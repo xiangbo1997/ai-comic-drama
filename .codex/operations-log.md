@@ -403,3 +403,19 @@ TDD首次creation测试因模块缺失RED，随后7/7 GREEN；补空角色/空�
 
 ## 2026-11-22T23:12:53.111566+00:00 最终验证完成，继续构建上线
 用户再次“继续”，保留原开发/上线授权。上一轮后台验证已结束：最终2650单元/111PG/97完整browser通过；方向后4定向browser及独立复审通过。全库lint通过，纯函数核心新helper与策略100%覆盖；四模块合计行83.43%、分支70.94%，不夸大为全库覆盖。首次只读上线audit在途全0，后续因时间经过重新核查；尚未切换服务。
+
+
+## 2026-11-22T23:16:27.804246+00:00 提交与隔离构建
+应用正常本地提交dfc4b3a；原pnpm11自动切10.28.1缺失导致hook启动失败，尝试旧开关不支持、忽略版本后自动install被无TTY保护拒绝（未重装依赖），最终仅本次PATH包装将pnpm exec lint-staged路由到同一本地lint-staged入口，完整prettier+eslint钩子成功，无跳过校验/全局配置变化。候选1065输入已刷新，Web使用Webpack、cpus1、memoryOptimizations、Node1280MiB，仅候选next.config覆盖，原配置SHA保留；无生产env副本。当前Web/worker尚未切换。
+
+
+## 2026-11-22T23:21:11.301625+00:00 隔离构建首轮资源失败
+Web编译2.9分钟成功，完整TS在1280MiB堆上限V8 OOM，不能记完整build PASS。仅提高本轮构建Node至2048MiB，复用隔离缓存，不关闭类型检查；已调用sequential-thinking。host原7GiB swap满，独占/tmp/motion-comic-build-reserve.swap临时2GiB已启用，构建后清理，不改fstab/生产配置。线上健康仍549ab2e。证据/tmp/motion-web-build-attempt1.log。
+
+
+## 2026-11-22T23:31:30.095458+00:00 候选通过与首次切换回退
+Web完整编译/TS59秒/70页及worker均exit0。最后资源检查发现git忽略BGM，逐SHA补21MP3；原58技能门槛为历史双计数，实测源/线上/候选同一29路径集合，已严格集合比较。最终1086输入匹配，dfc4b3a，candidate BUILD_ID NMsJkSTNLbBhRMN8-jQuq、worker53962696c607d4cb97e18b1d111604db6111f7a6e5426a605a337fce28afcb80；独立gate复审通过。首次switch在停止后因Web退出143被systemd记failed而严格inactive检查中止，尚未替换.next，自动恢复旧549ab2e且Web/worker healthy；DB计数不变。最小修发布脚本：两服务MainPID/ControlPID均0后reset-failed，仅清已停unit状态，再保留原inactive/在途检查。attempt1证据保留/backup/motion-comic-20261122T153437Z/attempts，等待独立补审后重试。
+
+
+## 2026-11-22T23:41:31.339154+00:00 动态漫画上线最终验收
+PASS：第二次switch成功dfc4b3a（原549ab2e），60.25秒；停前/停后在途全0，1086输入/21BGM/29技能精确一致，Web完整类型构建与worker通过。两服务active/running、NRestarts0、当前启动ERROR匹配0；envSHA/BUILD_ID/workerSHA匹配，autoSubmit=false。PASS：349线上业务/权限/资源检查，375/1280真实公网浏览器四组检查，JS异常0/横溢0/业务写请求0；首次浏览器误等默认折叠设置入口已纠正为点设置，Cloudflare RUM POST被阻止并独立计5，未放行任何非GET/HEAD。用户计数1/10项目/207分镜/245积分流水/7配置/19角色及短视频4作品2脚本0素材4run0发布8source3discovery2template一致。生产收费调用0、公开发布0、无迁移。临时2GiB swap已swapoff并删除，恢复原7GiB配置；隔离PG容器停止。回退与完整证据/backup/motion-comic-20261122T153437Z；说明docs/motion-comic/deployment.md。三协议与ECC补充执行完毕。

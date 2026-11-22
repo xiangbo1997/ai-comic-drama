@@ -46,3 +46,19 @@
 ## 最终小修放行
 
 只读补查最终 preview-impact-css.ts、motion-comic-pan.test.ts 及 motion-comic.spec.ts 的方向和覆盖断言后，代码层面最终放行。已读取完整浏览器 `/tmp/motion-browser-all.log` 的97/97、隔离PG `/tmp/motion-postgres.log` 的7文件111/111结果。方向修复后的定向浏览器4/4另有独立日志，不能将之前97项说成方向修复后重新全量。最终全单元覆盖率及独立Web/worker构建仍由主 agent执行和汇总，未在本次重复启动。发布工具保持冻结，未改应用或工具。
+
+## 候选构建与输入独立核查
+
+候选 `/tmp/motion-comic-build-9zq3_bk8` 的1086个 manifest 输入逐一核对通过：工作区原始SHA与记录一致，候选SHA仅 `app/next.config.ts` 按显式 sourceSha256/buildSha256/reason 白名单覆盖，其他输入完全一致。21个BGM均补入manifest并逐SHA一致；补入的是公共运行时素材，未改变已编译源代码。Prisma/schema、package与lock对线上549ab2e无差异；候选app无.env文件。
+
+助手消息路由NFT实测候选和当前线上均为29个技能路径，保留 `.claude`/`.agents` 来源后逐路径集合完全相同、无缺失或新增；此前历史文档58不是本轮单路由门槛。构建日志核对：第二轮Web编译67秒、完整TypeScript59秒、单worker生成70/70页、worker构建成功。第一轮1280MiB Node堆在TS阶段OOM的失败日志独立保留，不混记为通过。
+
+应用提交 `dfc4b3a1295e9b2dd0704c3511379fc482a013e9`，候选BUILD_ID `NMsJkSTNLbBhRMN8-jQuq`，worker SHA256 `53962696c607d4cb97e18b1d111604db6111f7a6e5426a605a337fce28afcb80`。release/tools中的四个脚本与先前冻结版本逐字节相同；source-manifest/override形状与switch校验兼容，没有放宽源SHA。release元数据门禁文件由主agent写入后还需核对其值，switch会在停机前强制验证。此次仅只读核查候选与日志，不重测、不部署、不改应用或工具。
+
+release gate落盘后已最终核对通过：build-verification必填布尔门禁、短commit与完整application-commit/HEAD、release及候选manifest字节、override内容、workerSHA/BUILD_ID、原envSHA/版本标记均一致；app工作区干净、候选无env、无历史switch结果或备份目录冲突。参数化switch兼容且仍严格核对每个原始源码SHA。独立审核放行由主agent执行已授权发布；审查者没有执行切换或重测试。
+
+## 停机状态守卫修复复审
+
+首次switch在停机后严格inactive审计失败，尚未rename任何.next；自动恢复旧549ab2e，两服务重新active/running，候选完整，attempt1日志/脚本/结果已保存在release/attempts。主agent结合systemd日志确认Next wrapper正常TERM后返回143，使已无进程的Web unit处于failed状态。
+
+独立复审修正后的实际脚本与attempt1逐行diff：仅在两次stop之后新增两个指定unit的MainPID/ControlPID全部为0断言，再reset-failed这两个unit，然后继续原严格inactive与只读数据库在途检查。不会修改unit文件/退出码策略，不清理仍运行进程，不放宽源码SHA或数据库守卫。此前一次写入遗漏已被独立读取拦截；实际落盘后/tmp与release/tools脚本逐字节相同、AST通过、候选与重试前置状态完整，审核放行主agent重试。审查者未执行部署。

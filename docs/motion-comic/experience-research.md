@@ -10,16 +10,16 @@
 
 ## 当前证据
 
-| 位置 | 当前能力与缺口 |
-| --- | --- |
-| `app/src/app/(dashboard)/editor/[id]/components/SettingsPanel.tsx` | 只有 full/hybrid 开关；缺少纯图片动态漫选项。hybrid 仍对高潮镜调用视频模型，不满足无视频模型目标。 |
-| `app/src/components/short-video/workbench.tsx:1377` | 图片模型与视频模型同时显示；查看计划按钮无条件要求 videoModel；请求始终发送 video 模型。 |
-| `app/src/components/project-assistant/AssistantExecutionPanel.tsx:365` | 已有 generateVideos=false 分支，但初始默认 true，文案“同时生成视频”不能明确说明纯图片成片能力。 |
-| `app/src/services/video-synthesis.ts:802` | 优先视频，再使用图片；图片分支有运镜与配音时长协调。图片模式需明确是否强制选图，避免历史视频让预览/成片与所选模式不一致。 |
-| `app/src/components/preview-player.tsx:295` | 图片默认按 cameraMovement 派生运镜，否则 zoomIn；有视频时走视频。与导出相同默认选材逻辑。 |
-| `app/src/services/video-synthesis/filters/motion.ts` | 已支持 zoomIn/zoomOut/panLeft/panRight，以及 shake/flash/freeze。 |
-| `app/src/app/(dashboard)/editor/[id]/components/SceneEffectDialog.tsx:259` | 已有逐镜运镜与冲击选项，支持默认、关闭和指定；无需重复开发第二套配置。 |
-| `app/src/lib/impact-effect-params.ts` | 运镜倍率、帧率及冲击时长共享，适合继续复用。 |
+| 位置                                                                       | 当前能力与缺口                                                                                                            |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `app/src/app/(dashboard)/editor/[id]/components/SettingsPanel.tsx`         | 只有 full/hybrid 开关；缺少纯图片动态漫选项。hybrid 仍对高潮镜调用视频模型，不满足无视频模型目标。                        |
+| `app/src/components/short-video/workbench.tsx:1377`                        | 图片模型与视频模型同时显示；查看计划按钮无条件要求 videoModel；请求始终发送 video 模型。                                  |
+| `app/src/components/project-assistant/AssistantExecutionPanel.tsx:365`     | 已有 generateVideos=false 分支，但初始默认 true，文案“同时生成视频”不能明确说明纯图片成片能力。                           |
+| `app/src/services/video-synthesis.ts:802`                                  | 优先视频，再使用图片；图片分支有运镜与配音时长协调。图片模式需明确是否强制选图，避免历史视频让预览/成片与所选模式不一致。 |
+| `app/src/components/preview-player.tsx:295`                                | 图片默认按 cameraMovement 派生运镜，否则 zoomIn；有视频时走视频。与导出相同默认选材逻辑。                                 |
+| `app/src/services/video-synthesis/filters/motion.ts`                       | 已支持 zoomIn/zoomOut/panLeft/panRight，以及 shake/flash/freeze。                                                         |
+| `app/src/app/(dashboard)/editor/[id]/components/SceneEffectDialog.tsx:259` | 已有逐镜运镜与冲击选项，支持默认、关闭和指定；无需重复开发第二套配置。                                                    |
+| `app/src/lib/impact-effect-params.ts`                                      | 运镜倍率、帧率及冲击时长共享，适合继续复用。                                                                              |
 
 ## 最小可上线体验
 
