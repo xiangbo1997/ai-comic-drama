@@ -24,10 +24,9 @@ export interface SettingsPanelProps {
   aspectRatio: string;
   onStyleChange: (style: string) => void;
   onAspectRatioChange: (aspectRatio: string) => void;
-  /** 混合出片策略（一键管线读取）；缺省 "full"（全部生成视频） */
-  renderStrategy?: "full" | "hybrid";
-  /** 切换混合出片开关（持久化到 generationParams.renderStrategy） */
-  onRenderStrategyChange: (strategy: "full" | "hybrid") => void;
+  /** 出片策略；缺省 full，兼容已有项目。 */
+  renderStrategy?: "full" | "hybrid" | "motion";
+  onRenderStrategyChange: (strategy: "full" | "hybrid" | "motion") => void;
 }
 
 export function SettingsPanel({
@@ -38,7 +37,6 @@ export function SettingsPanel({
   renderStrategy,
   onRenderStrategyChange,
 }: SettingsPanelProps) {
-  const hybridOn = renderStrategy === "hybrid";
   return (
     <div className="border-border bg-card/50 flex flex-wrap items-center gap-6 border-b px-4 py-3">
       <div className="flex items-center gap-2">
@@ -78,22 +76,30 @@ export function SettingsPanel({
           ))}
         </select>
       </div>
-      {/* 混合出片（经济模式）：一键全自动管线只对高动态/冲击/高潮镜生成视频，
-          其余镜走图片运镜（零视频成本）。默认关，开启后行为改变仅作用于一键管线。 */}
-      <label
-        className="flex cursor-pointer items-center gap-2 text-sm"
-        title="一键全自动时，只对高动态、冲击和高潮镜生成视频，其余镜走图片运镜；实际费用按生成任务计费"
-      >
-        <input
-          type="checkbox"
-          checked={hybridOn}
-          onChange={(e) =>
-            onRenderStrategyChange(e.target.checked ? "hybrid" : "full")
-          }
-          className="accent-primary"
-        />
-        <span className="text-muted-foreground">混合出片（经济模式）</span>
-      </label>
+      <div className="min-w-0 space-y-1">
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted-foreground">出片模式:</span>
+          <select
+            aria-label="出片模式"
+            className="bg-secondary min-w-0 rounded px-2 py-1 text-sm"
+            value={renderStrategy ?? "full"}
+            onChange={(e) =>
+              onRenderStrategyChange(
+                e.target.value as "full" | "hybrid" | "motion"
+              )
+            }
+          >
+            <option value="full">完整视频</option>
+            <option value="hybrid">混合出片（经济模式）</option>
+            <option value="motion">图片动态漫（无需视频模型）</option>
+          </select>
+        </label>
+        {renderStrategy === "motion" && (
+          <p className="text-muted-foreground max-w-xl text-xs">
+            连续分镜图片配合运镜、配音合成成片，不生成视频素材；图片与配音仍可能计费。人物不会自动完成连续动作。
+          </p>
+        )}
+      </div>
     </div>
   );
 }

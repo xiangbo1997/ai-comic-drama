@@ -24,6 +24,7 @@
  */
 
 import { estimateSpeechSeconds } from "@/lib/shot-timing";
+import { selectSceneVisuals, type RenderStrategy } from "@/lib/scene-visuals";
 import type { ReviewFreshness } from "@/lib/review-freshness";
 import type { HookType } from "@/types/series-bible";
 // 合规（广电总局令第 16 号）：AI 提示标识缺省契约解析 + 片头信息位编号类型
@@ -202,6 +203,8 @@ export interface ReviewReport {
 /** assembleReviewReport 的入参 */
 export interface AssembleReviewReportInput {
   scenes: ReviewScene[];
+  /** 与预览、导出共用出片模式；动态漫画只要求图片。 */
+  renderStrategy?: RenderStrategy;
   /** 最新短剧脚本的结尾钩子类型；解析型项目 / 漏标时为空 */
   hookType?: HookType | null;
   /** 2.3 连贯性摘要；从未运行过 continuity_check 时为空 */
@@ -251,7 +254,9 @@ function fmtSec(n: number): string {
 export function assembleReviewReport(
   input: AssembleReviewReportInput
 ): ReviewReport {
-  const scenes = [...input.scenes].sort((a, b) => a.order - b.order);
+  const scenes = selectSceneVisuals(input.scenes, input.renderStrategy).sort(
+    (a, b) => a.order - b.order
+  );
   const suggestions: ReviewSuggestion[] = [];
 
   const pacing = buildPacingSection(scenes, suggestions);
@@ -260,7 +265,11 @@ export function assembleReviewReport(
     input.continuitySummary ?? null,
     suggestions
   );
-  const completeness = buildCompletenessSection(scenes, suggestions);
+  const completeness = buildCompletenessSection(
+    scenes,
+    suggestions,
+    input.renderStrategy
+  );
   const redline = buildRedlineSection(
     scenes,
     input.cardExtraSec ?? 0,
@@ -540,7 +549,8 @@ function buildContinuitySection(
  */
 function buildCompletenessSection(
   scenes: ReviewScene[],
-  suggestions: ReviewSuggestion[]
+  suggestions: ReviewSuggestion[],
+  renderStrategy?: RenderStrategy
 ): ReviewSection {
   const lines: string[] = [];
 
@@ -553,14 +563,18 @@ function buildCompletenessSection(
     };
   }
 
-  const missingImage = scenes.filter((s) => !s.imageUrl);
-  const missingVideo = scenes.filter((s) => !s.videoUrl);
+  const isMotion = renderStrategy === "motion";
+  const missingImage = scenes.filter((s) =>
+    isMotion ? !s.imageUrl?.trim() : !s.imageUrl
+  );
+  const missingVideo = isMotion ? [] : scenes.filter((s) => !s.videoUrl);
   const missingAudio = scenes.filter((s) => !s.audioUrl);
   // 空镜：既无对白也无旁白（无声画面，通常需补台词或确认是否有意为之）
   const emptyShots = scenes.filter((s) => !hasSpeech(s));
 
   lines.push(
-    `缺图 ${missingImage.length} / 缺视频 ${missingVideo.length} / ` +
+    `缺图 ${missingImage.length} / ` +
+      (isMotion ? "动态漫画无需视频 / " : `缺视频 ${missingVideo.length} / `) +
       `缺配音 ${missingAudio.length} / 无对白无旁白 ${emptyShots.length}（共 ${scenes.length} 镜）。`
   );
 
@@ -576,7 +590,7 @@ function buildCompletenessSection(
   // 衔接镜下一镜缺图：videoLinkNext 依赖下一镜图片做尾帧，缺图则衔接静默失效
   let brokenLinks = 0;
   for (let i = 0; i < scenes.length - 1; i++) {
-    if (scenes[i].videoLinkNext && !scenes[i + 1].imageUrl) {
+    if (!isMotion && scenes[i].videoLinkNext && !scenes[i + 1].imageUrl) {
       brokenLinks += 1;
       suggestions.push({
         sceneId: scenes[i].id,

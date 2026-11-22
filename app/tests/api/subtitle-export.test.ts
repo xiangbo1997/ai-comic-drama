@@ -92,3 +92,52 @@ describe("独立字幕导出贯穿", () => {
     );
   });
 });
+
+describe("动态漫画导出素材策略", () => {
+  const request = () =>
+    new NextRequest("http://local/api/projects/p1/export", {
+      method: "POST",
+      body: JSON.stringify({ sync: true }),
+    });
+  const params = { params: Promise.resolve({ id: "p1" }) };
+  it("成片和草稿均选择图片，不删除已有视频", async () => {
+    const p = {
+      ...project("字幕"),
+      scenes: [{ ...scenes[0], videoUrl: "/uploads/old.mp4" }],
+      generationParams: { renderStrategy: "motion" },
+    };
+    m.project.mockResolvedValue(p);
+    expect((await exportVideo(request(), params)).status).toBe(200);
+    expect(m.synthesize.mock.calls[0][0][0]).toMatchObject({
+      imageUrl: scenes[0].imageUrl,
+      videoUrl: null,
+    });
+    expect((await exportDraft(request(), params)).status).toBe(200);
+    expect(m.draft.mock.calls[0][0].scenes[0].videoUrl).toBeNull();
+    expect(p.scenes[0].videoUrl).toBe("/uploads/old.mp4");
+  });
+  it.each([exportVideo, exportDraft])(
+    "缺图返回可读错误，不静默跳过分镜",
+    async (route) => {
+      m.project.mockResolvedValue({
+        ...project("字幕"),
+        scenes: [
+          scenes[0],
+          {
+            ...scenes[0],
+            id: "s2",
+            order: 1,
+            imageUrl: null,
+            videoUrl: "/uploads/old.mp4",
+          },
+        ],
+        generationParams: { renderStrategy: "motion" },
+      });
+      const response = await route(request(), params);
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toContain("图片");
+      expect(m.synthesize).not.toHaveBeenCalled();
+      expect(m.draft).not.toHaveBeenCalled();
+    }
+  );
+});

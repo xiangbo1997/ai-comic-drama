@@ -234,6 +234,54 @@ describe("assembleReviewReport · 连贯性", () => {
 });
 
 describe("assembleReviewReport · 完整性", () => {
+  it("动态漫画图片齐全时无需视频，不因缺视频降级", () => {
+    const report = assembleReviewReport({
+      scenes: [scene({ videoUrl: null })],
+      renderStrategy: "motion",
+    });
+    const completeness = findSection(report, "completeness");
+    expect(completeness.status).toBe("ok");
+    expect(completeness.lines.join(" ")).toContain("无需视频");
+    expect(completeness.lines.join(" ")).not.toContain("缺视频");
+  });
+
+  it.each([null, "   "])(
+    "动态漫画不以旧视频代替缺图 %s，也不报告视频尾帧衔接",
+    (imageUrl) => {
+      const report = assembleReviewReport({
+        scenes: [
+          scene({ id: "a", order: 0, videoLinkNext: true }),
+          scene({ id: "b", order: 1, imageUrl }),
+        ],
+        renderStrategy: "motion",
+      });
+      const completeness = findSection(report, "completeness");
+      expect(completeness.status).toBe("bad");
+      expect(completeness.lines.join(" ")).toContain("缺图 1");
+      expect(
+        report.suggestions.some(
+          (s) => s.sceneId === "b" && s.text.includes("缺少图片")
+        )
+      ).toBe(true);
+      expect(report.suggestions.some((s) => s.text.includes("尾帧衔接"))).toBe(
+        false
+      );
+    }
+  );
+
+  it.each([undefined, "full", "hybrid"] as const)(
+    "%s策略保留缺视频提示",
+    (renderStrategy) => {
+      const report = assembleReviewReport({
+        scenes: [scene({ videoUrl: null })],
+        renderStrategy,
+      });
+      expect(findSection(report, "completeness").status).toBe("warn");
+      expect(findSection(report, "completeness").lines.join(" ")).toContain(
+        "缺视频 1"
+      );
+    }
+  );
   it("缺图统计 + 逐镜可跳转建议 + bad", () => {
     const report = assembleReviewReport({
       scenes: [

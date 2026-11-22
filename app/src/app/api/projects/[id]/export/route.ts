@@ -29,6 +29,7 @@ import type { AiDisclosure } from "@/lib/ai-disclosure";
 import { resolveEpisodeEndingHook } from "@/lib/series";
 import { parseStoryBible } from "@/types/series-bible";
 import { applySubtitleOverrides } from "@/lib/subtitle-overrides";
+import { selectSceneVisuals, missingMotionImages } from "@/lib/scene-visuals";
 
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api:projects:[id]:export");
@@ -180,10 +181,26 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // 检查是否有足够的内容可以导出。
     // keepMask 与全量分镜等长，记录每个镜是否进入导出——转场按全量索引对齐，
     // 滤镜后必须按这份掩码重建（见下方 remapTransitionsByKeepMask）。
-    const keepMask = project.scenes.map(
+    const missingImages = missingMotionImages(
+      project.scenes,
+      genParams.renderStrategy
+    );
+    if (missingImages.length) {
+      return NextResponse.json(
+        {
+          error: `动态漫画还有${missingImages.length}个分镜缺少图片，请补齐后导出`,
+        },
+        { status: 400 }
+      );
+    }
+    const selectedScenes = selectSceneVisuals(
+      project.scenes,
+      genParams.renderStrategy
+    );
+    const keepMask = selectedScenes.map(
       (s: Scene) => !!(s.videoUrl || s.imageUrl)
     );
-    const scenesWithContent = project.scenes.filter(
+    const scenesWithContent = selectedScenes.filter(
       (_: Scene, i: number) => keepMask[i]
     );
     if (scenesWithContent.length === 0) {

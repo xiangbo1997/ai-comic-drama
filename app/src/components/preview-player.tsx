@@ -15,6 +15,7 @@ import type {
 } from "@/types/export-style";
 // 混合出片成本路由：图片分镜默认运镜先按导演 cameraMovement 派生（双端同构单一真源）。
 import { resolveDefaultMotion } from "@/lib/render-mode";
+import { selectSceneVisuals, type RenderStrategy } from "@/lib/scene-visuals";
 import {
   resolveSubtitleFontPx,
   SUBTITLE_QUICK_POSITIONS,
@@ -89,6 +90,7 @@ import { PlayerControls } from "./preview-player/player-controls";
 
 interface PreviewPlayerProps {
   scenes: ScenePreview[];
+  renderStrategy?: RenderStrategy;
   aspectRatio: string;
   onSceneChange?: (sceneId: string) => void;
   currentSceneId?: string;
@@ -161,6 +163,7 @@ interface PreviewPlayerProps {
 
 export function PreviewPlayer({
   scenes: rawScenes,
+  renderStrategy,
   aspectRatio,
   onSceneChange,
   currentSceneId,
@@ -212,8 +215,12 @@ export function PreviewPlayer({
   // outro 后置到时间轴。所有既有播放/计时/进度/转场逻辑都以 `scenes`（下面重绑为
   // 有效数组）为准，虚拟分镜天然融入无需改动；cardSpecById 供卡片文字覆盖层查询。
   const { scenes, cardSpecById } = useMemo(
-    () => injectTitleCards(rawScenes, titleCards),
-    [rawScenes, titleCards]
+    () =>
+      injectTitleCards(
+        selectSceneVisuals(rawScenes, renderStrategy),
+        titleCards
+      ),
+    [rawScenes, titleCards, renderStrategy]
   );
 
   const currentScene = scenes[currentIndex];

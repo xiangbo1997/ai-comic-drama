@@ -206,6 +206,7 @@ function ProjectExecution({
       {!state.loading && !state.pollError && showSettings && (
         <ExecutionSettings
           key={execution?.id ?? projectId}
+          projectId={projectId}
           execution={execution?.status === "planned" ? execution : null}
           llmConfigId={llmConfigId}
           pending={state.pending}
@@ -344,6 +345,7 @@ function ProjectExecution({
 }
 
 function ExecutionSettings({
+  projectId,
   execution,
   llmConfigId,
   pending,
@@ -351,6 +353,7 @@ function ExecutionSettings({
   onPlan,
   onConfirm,
 }: {
+  projectId: string;
   execution: AssistantExecutionSnapshot | null;
   llmConfigId?: string;
   pending: boolean;
@@ -367,6 +370,27 @@ function ExecutionSettings({
   );
   const [imageId, setImageId] = useState(execution?.options.imageConfigId);
   const [videoId, setVideoId] = useState(execution?.options.videoConfigId);
+  const project = useQuery({
+    queryKey: ["assistant-project-mode", projectId],
+    enabled: !execution,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}`,
+        { signal }
+      );
+      if (!response.ok) throw new Error("无法读取项目出片模式");
+      return response.json() as Promise<{
+        generationParams?: { renderStrategy?: string } | null;
+      }>;
+    },
+    staleTime: 0,
+    retry: false,
+  });
+  // 已有计划以快照为准，项目切换模式不能静默改写待确认计划。
+  const motionOnly = execution
+    ? execution.options.renderMode === "motion"
+    : project.data?.generationParams?.renderStrategy === "motion";
+  const generateVideos = motionOnly ? false : videos;
   const configs = useQuery({
     queryKey: ["ai-configs"],
     queryFn: async () => {
@@ -392,9 +416,10 @@ function ExecutionSettings({
   const options: AssistantExecutionOptions = {
     maxCredits,
     maxRepairRounds: rounds as 0 | 1 | 2,
-    generateVideos: videos,
+    generateVideos,
+    ...(motionOnly && { renderMode: "motion" as const }),
     ...(chosenImage && { imageConfigId: chosenImage }),
-    ...(videos && chosenVideo && { videoConfigId: chosenVideo }),
+    ...(generateVideos && chosenVideo && { videoConfigId: chosenVideo }),
     ...(llmConfigId && { llmConfigId }),
   };
   const valid =
@@ -403,9 +428,9 @@ function ExecutionSettings({
     !!execution &&
     (execution.options.maxCredits !== maxCredits ||
       execution.options.maxRepairRounds !== rounds ||
-      execution.options.generateVideos !== videos ||
+      execution.options.generateVideos !== generateVideos ||
       execution.options.imageConfigId !== chosenImage ||
-      (videos && execution.options.videoConfigId !== chosenVideo) ||
+      (generateVideos && execution.options.videoConfigId !== chosenVideo) ||
       execution.options.llmConfigId !== llmConfigId);
   return (
     <div className="space-y-4">
@@ -444,15 +469,21 @@ function ExecutionSettings({
             </select>
           </label>
         </div>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={videos}
-            onChange={(event) => setVideos(event.target.checked)}
-            disabled={pending}
-          />
-          同时生成视频
-        </label>
+        {motionOnly ? (
+          <p className="text-muted-foreground text-sm">
+            图片动态漫：本计划只制作分镜图片，不调用视频模型。配音和成片导出请回编辑器完成；如需视频生成，请先在编辑器切换出片模式。
+          </p>
+        ) : (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={videos}
+              onChange={(event) => setVideos(event.target.checked)}
+              disabled={pending}
+            />
+            同时生成视频
+          </label>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span>图片模型</span>
           <ModelSelector
@@ -463,7 +494,7 @@ function ExecutionSettings({
             size="sm"
           />
         </div>
-        {videos && (
+        {generateVideos && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span>视频模型</span>
             <ModelSelector
@@ -485,7 +516,14 @@ function ExecutionSettings({
         )}
         <Button
           variant="outline"
-          disabled={pending || !valid || configs.isPending || !!configs.error}
+          disabled={
+            pending ||
+            !valid ||
+            configs.isPending ||
+            !!configs.error ||
+            (!execution &&
+              (project.isPending || project.isFetching || !!project.error))
+          }
           onClick={() => void onPlan(options)}
         >
           {pending && <Loader2 size={15} className="animate-spin" />}
@@ -495,6 +533,18 @@ function ExecutionSettings({
           <p className="text-destructive text-sm">
             无法读取模型配置，请关闭面板后重试。
           </p>
+        )}
+        {!execution && project.error && (
+          <div role="alert" className="text-destructive space-y-2 text-sm">
+            <p>无法读取项目出片模式，请重试后再查看计划。</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void project.refetch()}
+            >
+              重试读取出片模式
+            </Button>
+          </div>
         )}
       </div>
       {execution && (

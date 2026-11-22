@@ -272,3 +272,46 @@ describe("server assistant generation adapters", () => {
     );
   });
 });
+
+describe("motion助手能力隔离", () => {
+  it("不读取或校验无关视频配置，不报价、警告或生成视频衔接", async () => {
+    mocks.video.mockRejectedValue(new Error("无关视频配置不可用"));
+    const options = {
+      renderMode: "motion" as const,
+      videoConfigId: "stale-video",
+    };
+    const caps = await describeAssistantCapabilities({
+      userId: "u1",
+      projectId: "p1",
+      options,
+    });
+    expect(mocks.video).not.toHaveBeenCalled();
+    expect(
+      mocks.configRow.mock.calls.some(
+        ([arg]) => arg.where.provider.category === "VIDEO"
+      )
+    ).toBe(false);
+    expect(caps.models.video).toBe("");
+    expect(caps.videoCosts).toEqual({});
+    expect(caps.canLink).toBe(false);
+    expect(caps.warnings.join(" ")).not.toContain("视频");
+  });
+  it("视频配置变化不影响motion指纹，旧无marker计划仍按原配置生成指纹", async () => {
+    const motion = {
+      userId: "u1",
+      projectId: "p1",
+      options: { renderMode: "motion" as const },
+    };
+    const before = await describeAssistantCapabilities(motion);
+    mocks.video.mockResolvedValue({ apiKey: "changed", model: "changed" });
+    expect(
+      (await describeAssistantCapabilities(motion)).configFingerprint
+    ).toBe(before.configFingerprint);
+    const legacy = await describeAssistantCapabilities({
+      ...motion,
+      options: {},
+    });
+    expect(legacy.models.video).toBe("changed");
+    expect(legacy.configFingerprint).not.toBe(before.configFingerprint);
+  });
+});

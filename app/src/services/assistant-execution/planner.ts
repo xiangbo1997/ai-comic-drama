@@ -95,6 +95,8 @@ export async function buildAssistantExecutionPlan(
   });
   const blockers: string[] = [];
   const referenceWarnings: string[] = [];
+  const generateVideos =
+    options.generateVideos && options.renderMode !== "motion";
   const needsImages = project.scenes.filter((scene) => !scene.imageUrl);
   if (needsImages.length && caps.supportsCharacterReferences === false) {
     referenceWarnings.push(
@@ -177,7 +179,7 @@ export async function buildAssistantExecutionPlan(
   )
     blockers.push("请先选择可用的图像模型，以补齐参考板、缺失图片或修复画面");
   if (
-    options.generateVideos &&
+    generateVideos &&
     project.scenes.some((scene) => !scene.videoUrl) &&
     !caps.videoReady
   )
@@ -208,7 +210,7 @@ export async function buildAssistantExecutionPlan(
     label: "检查画面与连续性",
     maxCredits: 0,
   });
-  if (caps.canLink)
+  if (caps.canLink && options.renderMode !== "motion")
     steps.push({
       id: "links",
       kind: "links",
@@ -216,7 +218,7 @@ export async function buildAssistantExecutionPlan(
       maxCredits: 0,
     });
   for (const scene of project.scenes)
-    if (options.generateVideos && !scene.videoUrl) {
+    if (generateVideos && !scene.videoUrl) {
       const cost = caps.videoCosts[scene.id];
       if (!Number.isSafeInteger(cost) || cost < 0)
         blockers.push(`第${scene.order + 1}镜缺少可用的视频模型报价`);

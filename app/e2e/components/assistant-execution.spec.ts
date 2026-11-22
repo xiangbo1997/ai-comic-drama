@@ -76,6 +76,9 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/ai-models/configs", (route) =>
     route.fulfill({ json: { configs: [] } })
   );
+  await page.route("**/api/projects/*", (route) =>
+    route.fulfill({ json: { generationParams: { renderStrategy: "full" } } })
+  );
   await page.route("**/api/assistant?**", (route) =>
     route.fulfill({
       json: {
@@ -553,5 +556,91 @@ test("进度连接失败提示状态未知，恢复后从后台读取真实结�
   await expect(page.getByRole("status")).toContainText("制作已完成");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByText("6 / 100", { exact: true })).toBeVisible();
+  expect(writeRequests.get(page)).toHaveLength(0);
+});
+
+test("动态漫项目新计划固定图片模式并省略视频模型", async ({ page }) => {
+  await page.route("**/api/projects/*", (route) =>
+    route.fulfill({ json: { generationParams: { renderStrategy: "motion" } } })
+  );
+  await reopen(page);
+  await expect(
+    page.getByText(/图片动态漫：本计划只制作分镜图片/)
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "同时生成视频" })
+  ).toHaveCount(0);
+  await expect(page.getByText("视频模型", { exact: true })).toHaveCount(0);
+  await page.route("**/api/assistant/executions", async (route) => {
+    const body = route.request().postDataJSON();
+    expect(body.options).toMatchObject({
+      renderMode: "motion",
+      generateVideos: false,
+    });
+    expect(body.options).not.toHaveProperty("videoConfigId");
+    return route.fulfill({
+      json: {
+        execution: execution({
+          options: {
+            maxCredits: 100,
+            maxRepairRounds: 1,
+            generateVideos: false,
+            renderMode: "motion",
+          },
+        }),
+      },
+    });
+  });
+  await page.getByRole("button", { name: "查看执行计划", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "执行计划 · 等待你的确认" })
+  ).toBeVisible();
+  expect(writeRequests.get(page)).toHaveLength(1);
+});
+
+test("已有视频计划保留原快照，不随项目动态漫设置切换", async ({ page }) => {
+  await page.route("**/api/projects/*", (route) =>
+    route.fulfill({ json: { generationParams: { renderStrategy: "motion" } } })
+  );
+  await page.route("**/api/assistant/executions?**", (route) =>
+    route.fulfill({ json: { execution: execution() } })
+  );
+  await reopen(page);
+  await expect(
+    page.getByRole("heading", { name: "执行计划 · 等待你的确认" })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "同时生成视频" })
+  ).toBeChecked();
+  await expect(
+    page.getByText("视频：测试视频模型", { exact: true })
+  ).toBeVisible();
+  await expect(page.getByText(/图片动态漫：本计划只制作分镜图片/)).toHaveCount(
+    0
+  );
+  expect(writeRequests.get(page)).toHaveLength(0);
+});
+
+test("读取项目模式失败时阻止新计划并允许重试", async ({ page }) => {
+  await page.route("**/api/projects/*", (route) =>
+    route.fulfill({ status: 503, json: { error: "unavailable" } })
+  );
+  await reopen(page);
+  await expect(
+    page.getByText("无法读取项目出片模式，请重试后再查看计划。")
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "查看执行计划", exact: true })
+  ).toBeDisabled();
+  await page.route("**/api/projects/*", (route) =>
+    route.fulfill({ json: { generationParams: { renderStrategy: "motion" } } })
+  );
+  await page.getByRole("button", { name: "重试读取出片模式" }).click();
+  await expect(
+    page.getByRole("button", { name: "查看执行计划", exact: true })
+  ).toBeEnabled();
+  await expect(
+    page.getByText(/图片动态漫：本计划只制作分镜图片/)
+  ).toBeVisible();
   expect(writeRequests.get(page)).toHaveLength(0);
 });

@@ -149,6 +149,56 @@ beforeEach(() => {
 });
 
 describe("审片报告只复用对应当前输入的历史结果", () => {
+  it("动态漫画以图片检查完整性，无视频模型或视频素材不产生缺视频警告", async () => {
+    vi.mocked(prisma.project.findFirst).mockResolvedValue({
+      id: "owned",
+      seriesId: null,
+      style: "anime",
+      series: null,
+      generationParams: { renderStrategy: "motion" },
+      characters: [{ character: { id: "char-a", name: "阿宁" } }],
+    } as never);
+    vi.mocked(prisma.scene.findMany).mockResolvedValue(
+      source.map((s) => ({
+        ...s,
+        audioUrl: "/uploads/voice.mp3",
+        dialogue: "短句",
+      })) as never
+    );
+    const result = await section("completeness");
+    expect(result.status).toBe("ok");
+    expect(result.lines.join(" ")).toContain("无需视频");
+    expect(result.lines.join(" ")).not.toContain("缺视频");
+    expect(chatCompletion).not.toHaveBeenCalled();
+  });
+  it("动态漫画旧视频不掩盖空白图片，且不显示视频尾帧告警", async () => {
+    vi.mocked(prisma.project.findFirst).mockResolvedValue({
+      id: "owned",
+      seriesId: null,
+      style: "anime",
+      series: null,
+      generationParams: { renderStrategy: "motion" },
+      characters: [{ character: { id: "char-a", name: "阿宁" } }],
+    } as never);
+    vi.mocked(prisma.scene.findMany).mockResolvedValue([
+      { ...source[0], videoLinkNext: true },
+      { ...source[1], imageUrl: " ", videoUrl: "/uploads/old.mp4" },
+    ] as never);
+    const response = await get();
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    const completeness = body.report.sections.find(
+      (s: { key: string }) => s.key === "completeness"
+    );
+    expect(completeness.status).toBe("bad");
+    expect(completeness.lines.join(" ")).toContain("缺图 1");
+    expect(
+      body.report.suggestions.some((s: { text: string }) =>
+        s.text.includes("尾帧衔接")
+      )
+    ).toBe(false);
+    expect(source[1].imageUrl).toBe("/uploads/b.png");
+  });
   it("未登录不读项目或报告", async () => {
     vi.mocked(auth).mockResolvedValue(null as never);
     expect((await get()).status).toBe(401);

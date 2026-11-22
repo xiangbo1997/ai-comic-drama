@@ -387,3 +387,19 @@ TDD首次creation测试因模块缺失RED，随后7/7 GREEN；补空角色/空�
 ## 2026-11-20T06:22:32.610127+00:00 用户授权上线已完成
 
 用户明确“上线吧”，已部署549ab2e（原1e3be60）。624源码/Schema/依赖输入SHA与候选一致；旧静态JS保留。备份/backup/short-video-simple-20261120T061605Z，switch67.22秒成功；Web2056659/worker2058925 active/running NRestarts0，启动错误0。88本机/公网只读业务+44资源SHA+375/1280新详情GFM/完整简报TXT/本地示例导入与完整提示词下载通过；生产写请求0。env/BUILD_ID/workerSHA匹配，付费开关false。原计数1用户/9项目/201分镜/243积分/7配置/17角色与3短视频/0脚本/0素材/2run/0发布/7来源/3搜索/2模板不变。无迁移、收费调用、公开发布、生产测试种子。回退脚本已语法验证，不为演示回退健康版本。使用文档与部署验收同步。
+
+
+## 2026-11-22T15:15:40.066964+00:00 动态漫画探索
+三协议已加载，五项MCP enabled，sequential-thinking已调用。沿用现有权限，不修改全局配置。ECC openspec-explore仅辅助只读探索；openspec list --json因CLI不存在exit127，改读changes目录。初次查找steps/video.ts路径错误，改用rg定位videos.ts并读源码。已有图片运镜与混合渲染路由；独立出图不能保证帧间动作连续。仅更新过程记录。
+
+
+## 2026-11-22T15:18:40.579258+00:00 动态漫画任务启动
+用户明确要求多agent研究讨论、制定方案审核、开发后复审并通过后上线。已派pipeline_research/experience_research/review_release；初始业务代码干净，保留上一轮三项.codex改动。三协议+TDD/security/verification加载，sequential-thinking成功，五项MCP enabled。生产549ab2e Web/worker active，RAM可用1.4GiB、swap余963MiB；重验证串行，构建隔离，避免活跃.next。
+
+
+## 2026-11-22T15:31:07.361544+00:00 方案审核与实现进展
+三agent已完成研究与方案审核，docs/motion-comic/implementation-plan.md确定不迁移/不接新模型。已实现项目motion模式、预览/MP4/草稿共享素材策略与缺图阻断、旧workflow禁视频保TTS、助手新marker与原请求幂等、短视频motion计划/本轮图片凭证合成。横移黑边经300px真实Chromium复现8.88px后修正。独立implementation-review暂无阻断。首轮完整单元229文件2634通过；其后补充workflow5项与pipeline2项单独通过，最终汇总待收尾。隔离PG专用库55439/ai_comic_verify_motion_20261122已建立，完整PG串行执行中。
+
+
+## 2026-11-22T23:12:53.111566+00:00 最终验证完成，继续构建上线
+用户再次“继续”，保留原开发/上线授权。上一轮后台验证已结束：最终2650单元/111PG/97完整browser通过；方向后4定向browser及独立复审通过。全库lint通过，纯函数核心新helper与策略100%覆盖；四模块合计行83.43%、分支70.94%，不夸大为全库覆盖。首次只读上线audit在途全0，后续因时间经过重新核查；尚未切换服务。

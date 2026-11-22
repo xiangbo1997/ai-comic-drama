@@ -421,9 +421,12 @@ export function normalizeGenerationParams(
   if (normalizedProducerReview) {
     out.producerReview = normalizedProducerReview;
   }
-  // 混合出片策略（成本路由）：仅接受 "full" / "hybrid" 两个枚举值 —— 不加这段则
-  // 编辑器「混合出片（经济模式）」开关怎么存都进不了 DB，一键管线读不到策略。
-  if (src.renderStrategy === "full" || src.renderStrategy === "hybrid") {
+  // 出片策略白名单：动态漫画须完整保存，避免重读后误走视频生成。
+  if (
+    src.renderStrategy === "full" ||
+    src.renderStrategy === "hybrid" ||
+    src.renderStrategy === "motion"
+  ) {
     out.renderStrategy = src.renderStrategy;
   }
   // 题材（批 3）：非空字符串截 64 后放行 —— 不加这段则题材选择怎么存都进不了 DB，

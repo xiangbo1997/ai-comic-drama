@@ -18,14 +18,18 @@ export function PipelineProgress({ project }: { project: ProjectDetail }) {
   const total = project.scenes.length;
   if (total === 0) return null;
 
-  const readiness = summarizeEditorReadiness(project.scenes);
+  const strategy = project.generationParams?.renderStrategy;
+  const motionOnly = strategy === "motion";
+  const readiness = summarizeEditorReadiness(project.scenes, strategy);
   const videos = getMediaBatchState(project.scenes, "video");
   const audio = getMediaBatchState(project.scenes, "audio");
 
   const steps: Array<{ label: string; done: number; total: number }> = [
     { label: "分镜", done: total, total },
     { label: "画面", done: readiness.visualCount, total },
-    { label: "视频（可选）", done: videos.done, total },
+    motionOnly
+      ? { label: "视频", done: 0, total: 0 }
+      : { label: "视频（可选）", done: videos.done, total },
     { label: "配音", done: audio.done, total: audio.total },
   ];
 
@@ -56,13 +60,19 @@ export function PipelineProgress({ project }: { project: ProjectDetail }) {
       <span className="text-border mx-1">›</span>
       <span
         className={readiness.allVisualsReady ? "text-primary" : ""}
-        title="图片可直接运镜成片；无画面的分镜会在导出时跳过。配音请按剧情需要补齐。"
+        title={
+          motionOnly
+            ? "图片动态漫需每镜都有图片，导出不会跳过分镜。配音请按剧情需要补齐。"
+            : "图片可直接运镜成片；无画面的分镜会在导出时跳过。配音请按剧情需要补齐。"
+        }
       >
         {readiness.allVisualsReady
           ? "画面齐全，可导出"
-          : readiness.canExport
-            ? `可导出预览 · 将跳过 ${readiness.missingVisualCount} 镜`
-            : "先为分镜生成图片或视频"}
+          : motionOnly
+            ? `先补齐 ${readiness.missingVisualCount} 镜图片`
+            : readiness.canExport
+              ? `可导出预览 · 将跳过 ${readiness.missingVisualCount} 镜`
+              : "先为分镜生成图片或视频"}
       </span>
     </div>
   );

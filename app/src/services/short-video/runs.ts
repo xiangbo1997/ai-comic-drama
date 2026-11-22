@@ -28,7 +28,7 @@ export async function validatePlan(
   const plan = PlanZ.parse(run.plan);
   const [config, prices] = await Promise.all([
     configState(userId, plan.configIds),
-    priceState(),
+    priceState(plan.renderMode),
   ]);
   invariant(
     config.fingerprint === run.configFingerprint &&

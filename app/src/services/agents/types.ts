@@ -60,8 +60,9 @@ export interface WorkflowConfig {
      * 混合出片策略：
      *   - "full"（缺省）：全部镜生成视频，行为完全不变；
      *   - "hybrid"：按 lib/render-mode 只对高动态/冲击/高潮镜生成视频，其余镜走图片运镜（零成本）。
+     *   - "motion"：仅图片运镜与可选配音，不提交视频或视频评审。
      */
-    renderStrategy?: "full" | "hybrid";
+    renderStrategy?: "full" | "hybrid" | "motion";
   };
   /** P3.5：四闭环策略（可选，缺省用 DEFAULT_CLOSED_LOOP_POLICIES） */
   closedLoops?: {

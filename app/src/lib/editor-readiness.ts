@@ -1,4 +1,5 @@
 import { buildTtsTextPayload } from "@/lib/tts-request";
+import { selectSceneVisuals } from "@/lib/scene-visuals";
 
 export type EditorMediaKind = "image" | "video" | "audio";
 
@@ -35,13 +36,20 @@ export function getMediaBatchState<T extends EditorMediaScene>(
 }
 
 /** 与导出端的 imageUrl || videoUrl 判据对齐；部分可导出不等于全片画面齐全。 */
-export function summarizeEditorReadiness(scenes: readonly EditorMediaScene[]) {
-  const visualCount = scenes.filter((s) => s.imageUrl || s.videoUrl).length;
+export function summarizeEditorReadiness(
+  scenes: readonly EditorMediaScene[],
+  renderStrategy?: string
+) {
+  const visualCount = selectSceneVisuals(scenes, renderStrategy).filter(
+    (s) => s.imageUrl?.trim() || s.videoUrl
+  ).length;
   return {
     total: scenes.length,
     visualCount,
     missingVisualCount: scenes.length - visualCount,
-    canExport: visualCount > 0,
+    canExport:
+      visualCount > 0 &&
+      (renderStrategy !== "motion" || visualCount === scenes.length),
     allVisualsReady: scenes.length > 0 && visualCount === scenes.length,
   };
 }

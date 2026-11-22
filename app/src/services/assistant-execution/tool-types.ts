@@ -1,4 +1,5 @@
 export interface AssistantToolOptions {
+  renderMode?: "motion";
   imageConfigId?: string;
   videoConfigId?: string;
   llmConfigId?: string;

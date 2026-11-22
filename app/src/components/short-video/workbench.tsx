@@ -89,6 +89,7 @@ type Run = {
   maxCredits: number;
   errorSummary?: string;
   plan: {
+    renderMode?: "video" | "motion";
     models: { id: string; category: string; model: string }[];
     upperBoundCredits: number;
     supplierFees: string;
@@ -290,6 +291,7 @@ export function ShortVideoWorkbench({
   const [llm, setLlm] = useState("");
   const [image, setImage] = useState("");
   const [videoModel, setVideoModel] = useState("");
+  const [renderMode, setRenderMode] = useState<"video" | "motion">("video");
   const [tts, setTts] = useState("");
   const [ttsEnabled, setTtsEnabled] = useState(false);
   const [budget, setBudget] = useState(100);
@@ -1375,8 +1377,26 @@ export function ShortVideoWorkbench({
             </div>
           </Panel>
           <Panel id="sv-generation" title="2 · 生成计划与预算">
+            <Label title="出片方式">
+              <select
+                className={inputClass}
+                value={renderMode}
+                onChange={(e) =>
+                  setRenderMode(e.target.value as "video" | "motion")
+                }
+              >
+                <option value="video">视频生成</option>
+                <option value="motion">图片动态漫（无需视频模型）</option>
+              </select>
+            </Label>
+            {renderMode === "motion" && (
+              <p className="text-muted-foreground text-sm">
+                用连续分镜图片与推拉、平移合成成片，可选配音；免视频生成费用，图片与配音仍可能计费。人物不会自动完成连续动作。
+              </p>
+            )}
             {modelSelect("IMAGE", image, setImage)}
-            {modelSelect("VIDEO", videoModel, setVideoModel)}
+            {renderMode === "video" &&
+              modelSelect("VIDEO", videoModel, setVideoModel)}
             <label className="flex gap-2">
               <input
                 type="checkbox"
@@ -1403,7 +1423,7 @@ export function ShortVideoWorkbench({
                 !scriptId ||
                 scriptDirty ||
                 !image ||
-                !videoModel ||
+                (renderMode === "video" && !videoModel) ||
                 (ttsEnabled && !tts)
               }
               onClick={() =>
@@ -1411,9 +1431,10 @@ export function ShortVideoWorkbench({
                   acceptRun(
                     await write<Run>(`videos/${id}/render-plans`, {
                       scriptVersionId: scriptId,
+                      renderMode,
                       modelConfigIds: {
                         image,
-                        video: videoModel,
+                        ...(renderMode === "video" && { video: videoModel }),
                         tts: ttsEnabled ? tts : null,
                       },
                       ttsEnabled,
@@ -1444,6 +1465,16 @@ export function ShortVideoWorkbench({
                 计划上限：{run.plan.upperBoundCredits} 积分。
                 {run.plan.supplierFees}
               </p>
+              {run.kind === "RENDER" && (
+                <p className="text-sm">
+                  出片方式：
+                  <span aria-label="计划出片方式">
+                    {run.plan.renderMode === "motion"
+                      ? "图片动态漫"
+                      : "视频生成"}
+                  </span>
+                </p>
+              )}
               {run.plan.estimatedDuration && (
                 <p>
                   各镜预计秒数：{run.plan.estimatedDuration.join("、")}

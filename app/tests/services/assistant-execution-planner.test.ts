@@ -181,3 +181,23 @@ describe("助手地点计划", () => {
     ).toEqual([]);
   });
 });
+
+it("motion标记不允许客户端generateVideos=true引入视频步骤或报价阻断", async () => {
+  mocks.project.mockResolvedValue({
+    id: "p",
+    seriesId: null,
+    locations: [{ locationKey: "门厅", imageUrl: "plate" }],
+    characters: [],
+    scenes: [{ id: "s", order: 0, imageUrl: "image", locationKey: "门厅" }],
+  });
+  const plan = await buildAssistantExecutionPlan("u", "p", {
+    maxCredits: 100,
+    maxRepairRounds: 0,
+    generateVideos: true,
+    renderMode: "motion",
+  });
+  expect(
+    plan.steps.some((step) => step.kind === "video" || step.kind === "links")
+  ).toBe(false);
+  expect(plan.blockers.join(" ")).not.toContain("视频");
+});

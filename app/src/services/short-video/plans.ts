@@ -20,6 +20,7 @@ import {
 import { scriptSnapshot } from "./scripts";
 export const PlanZ = z.object({
   kind: z.enum(["SCRIPT", "RENDER"]),
+  renderMode: z.enum(["video", "motion"]).optional(),
   videoVersion: z.number().int(),
   scriptHash: z.string().optional(),
   projectFingerprint: z.string().optional(),
@@ -114,9 +115,9 @@ export async function configState(userId: string, ids: Record<string, string>) {
     })),
   };
 }
-export async function priceState() {
+export async function priceState(renderMode?: "video" | "motion") {
   const c = await getSystemConfigs();
-  const tiers = await getVideoTierCosts();
+  const tiers = renderMode === "motion" ? {} : await getVideoTierCosts();
   const prices = {
     image: Math.max(c.COST_IMAGE_NORMAL, c.COST_IMAGE_WITH_REF),
     tts: c.COST_TTS_PER_100_CHARS,
@@ -232,8 +233,9 @@ export async function createRenderPlan(
   if (replay) return replay;
   const configIds: Record<string, string> = {
     IMAGE: input.modelConfigIds.image,
-    VIDEO: input.modelConfigIds.video,
   };
+  const isMotion = input.renderMode === "motion";
+  if (!isMotion) configIds.VIDEO = input.modelConfigIds.video!;
   if (input.ttsEnabled) {
     invariant(
       input.modelConfigIds.tts,
@@ -244,7 +246,7 @@ export async function createRenderPlan(
     configIds.TTS = input.modelConfigIds.tts;
   }
   const config = await configState(userId, configIds);
-  const prices = await priceState();
+  const prices = await priceState(input.renderMode);
   return receipt(userId, `render-plan:${videoId}`, input, async (tx) => {
     let video = await ownedVideo(userId, videoId, tx);
     await assertIdle(tx, videoId);
@@ -283,8 +285,10 @@ export async function createRenderPlan(
       aspectRatio: project.aspectRatio,
       generationParams: project.generationParams,
     });
-    const vm = config.models.find((m) => m.category === "VIDEO")!;
-    const capability = getVideoModelCapability(vm.protocol, vm.model);
+    const vm = config.models.find((m) => m.category === "VIDEO");
+    const capability = vm
+      ? getVideoModelCapability(vm.protocol, vm.model)
+      : undefined;
     const steps: Plan["steps"] = [];
     const sceneMap: Plan["sceneMap"] = [];
     const estimatedDuration: number[] = [];
@@ -328,19 +332,23 @@ export async function createRenderPlan(
           configId: configIds.IMAGE,
         },
       });
-      steps.push({
-        key: `video:${shot.key}:1`,
-        kind: "VIDEO",
-        cost: estimateVideoCost(shot.durationSec, capability, prices.tiers),
-        input: {
-          sceneId: scene.id,
-          prompt: shot.videoPrompt,
-          duration: shot.durationSec,
-          configId: configIds.VIDEO,
-        },
-      });
+      if (capability)
+        steps.push({
+          key: `video:${shot.key}:1`,
+          kind: "VIDEO",
+          cost: estimateVideoCost(shot.durationSec, capability, prices.tiers),
+          input: {
+            sceneId: scene.id,
+            prompt: shot.videoPrompt,
+            duration: shot.durationSec,
+            configId: configIds.VIDEO,
+          },
+        });
       estimatedDuration.push(
-        planVideoSegments(shot.durationSec, capability).estimatedTotalSeconds
+        capability
+          ? planVideoSegments(shot.durationSec, capability)
+              .estimatedTotalSeconds
+          : shot.durationSec
       );
       const text = [shot.dialogue, shot.narration].filter(Boolean).join("\n");
       if (input.ttsEnabled && text)
@@ -361,6 +369,7 @@ export async function createRenderPlan(
     );
     const plan: Plan = {
       kind: "RENDER",
+      ...(input.renderMode && { renderMode: input.renderMode }),
       videoVersion: video.version,
       scriptHash: version.contentHash,
       projectFingerprint,

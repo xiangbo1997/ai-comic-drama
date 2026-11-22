@@ -52,7 +52,7 @@ export function executionSnapshot(
 async function assertProject(userId: string, projectId: string) {
   const project = await prisma.project.findFirst({
     where: { id: projectId, userId },
-    select: { id: true, seriesId: true },
+    select: { id: true, seriesId: true, generationParams: true },
   });
   if (!project) throw new AssistantExecutionError("当前集不存在", 404);
   if (
@@ -63,6 +63,7 @@ async function assertProject(userId: string, projectId: string) {
     }))
   )
     throw new AssistantExecutionError("系列不存在", 404);
+  return project;
 }
 export async function readAssistantExecution(userId: string, id: string) {
   const task = await prisma.generationTask.findFirst({
@@ -91,8 +92,7 @@ export async function createAssistantExecution(
   options: AssistantExecutionOptions
 ) {
   await assertProject(userId, projectId);
-  // 同requestId重取原计划，不要求已确认任务的素材仍等于创建时。
-  const plan = await buildAssistantExecutionPlan(userId, projectId, options);
+  const requestedOptions = options;
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`assistant-execution-create:${userId}:${requestId}`},0))`;
     const existing = await tx.generationTask.findFirst({
@@ -107,10 +107,12 @@ export async function createAssistantExecution(
     if (existing) {
       const previous = existing.input as unknown as {
         options: AssistantExecutionOptions;
+        requestedOptions?: AssistantExecutionOptions;
       };
+      const previousRequest = previous.requestedOptions ?? previous.options;
       if (
         existing.projectId !== projectId ||
-        JSON.stringify(previous.options) !==
+        JSON.stringify(previousRequest) !==
           JSON.stringify(JSON.parse(JSON.stringify(options)))
       ) {
         // JSONB对象键顺序不固定，下面按固定字段比较。
@@ -121,16 +123,37 @@ export async function createAssistantExecution(
           value.imageConfigId ?? null,
           value.videoConfigId ?? null,
           value.llmConfigId ?? null,
+          value.renderMode ?? null,
         ];
         if (
           existing.projectId !== projectId ||
-          JSON.stringify(stable(previous.options)) !==
+          JSON.stringify(stable(previousRequest)) !==
             JSON.stringify(stable(options))
         )
           throw new AssistantExecutionError("该请求编号已用于另一份计划");
       }
       return executionSnapshot(existing);
     }
+    // 重放先读取原请求；新计划才按服务端项目模式派生，不能让客户端伪造或升级旧任务。
+    await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} AND "userId" = ${userId} FOR SHARE`;
+    const project = await tx.project.findFirst({
+      where: { id: projectId, userId },
+      select: { generationParams: true },
+    });
+    if (!project) throw new AssistantExecutionError("当前集不存在", 404);
+    const params = project.generationParams as Record<string, unknown> | null;
+    const { renderMode: _mode, ...withoutMode } = requestedOptions;
+    if (params?.renderStrategy === "motion") {
+      const { videoConfigId: _video, ...motionOptions } = withoutMode;
+      options = {
+        ...motionOptions,
+        generateVideos: false,
+        renderMode: "motion",
+      };
+    } else {
+      options = withoutMode;
+    }
+    const plan = await buildAssistantExecutionPlan(userId, projectId, options);
     const state: AssistantExecutionState = {
       status: "planned",
       version: 1,
@@ -157,6 +180,7 @@ export async function createAssistantExecution(
           projectId,
           requestId,
           options,
+          requestedOptions,
         }),
         output: executionJson(state),
         completedAt: new Date(),

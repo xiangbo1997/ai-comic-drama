@@ -7,6 +7,8 @@ export const AssistantExecutionOptionsZ = z
       .union([z.literal(0), z.literal(1), z.literal(2)])
       .default(1),
     generateVideos: z.boolean().default(true),
+    // 仅新动态漫画计划持久化；旧任务缺省时保持原配置指纹。
+    renderMode: z.literal("motion").optional(),
     imageConfigId: z.string().min(1).max(255).optional(),
     videoConfigId: z.string().min(1).max(255).optional(),
     llmConfigId: z.string().min(1).max(255).optional(),

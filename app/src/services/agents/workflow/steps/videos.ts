@@ -100,11 +100,13 @@ export async function executeMediaGeneration(
   // 的 beatType/isClimax/cameraMovement（recommendRenderMode 单一真源）。
   const isHybridRender =
     ctx.config.generationParams?.renderStrategy === "hybrid";
+  const isMotionRender =
+    ctx.config.generationParams?.renderStrategy === "motion";
   let hybridSkippedCount = 0;
 
   // 视频档位单价走系统配置（与手动路径 api/generate/video 同源）；
   // 循环外读一次，避免逐镜重复查配置
-  const videoTierCosts = await getVideoTierCosts();
+  const videoTierCosts = isMotionRender ? {} : await getVideoTierCosts();
 
   for (const dbScene of dbScenes) {
     const sceneArtifact = scenes.find((s) => s.order === dbScene.order);
@@ -126,7 +128,7 @@ export async function executeMediaGeneration(
     }
 
     // 视频生成
-    if (ctx.config.video && !skipVideoForHybrid) {
+    if (ctx.config.video && !isMotionRender && !skipVideoForHybrid) {
       // v2：从预查好的角色查表取场景角色上下文（参考图 / identityPrompt / seed），
       // 纯内存查表，无 DB 往返
       const charContext = buildSceneCharacterContext(
@@ -435,9 +437,11 @@ export async function executeMediaGeneration(
   }
 
   // 混合策略摘要：写明有多少镜按成本路由走了图片运镜（未生成视频），供 UI/日志追溯。
-  const videoDoneMessage = isHybridRender
-    ? `视频和配音生成完成（混合策略：${hybridSkippedCount} 镜按成本路由走图片运镜，未生成视频）`
-    : "视频和配音生成完成";
+  const videoDoneMessage = isMotionRender
+    ? "动态漫画图片与可选配音已就绪，未生成视频；可在编辑器预览和导出成片"
+    : isHybridRender
+      ? `视频和配音生成完成（混合策略：${hybridSkippedCount} 镜按成本路由走图片运镜，未生成视频）`
+      : "视频和配音生成完成";
   if (isHybridRender) {
     log.info(
       `[workflow] 混合出片：${hybridSkippedCount} 镜走图片运镜（跳过视频生成）`

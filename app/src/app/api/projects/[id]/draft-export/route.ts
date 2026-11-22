@@ -21,6 +21,7 @@ import { runWithGenerationSlot } from "@/lib/generation-concurrency";
 import { NextRequest, NextResponse } from "next/server";
 import { createLogger } from "@/lib/logger";
 import { normalizeSubtitleOverrides } from "@/lib/subtitle-overrides";
+import { selectSceneVisuals, missingMotionImages } from "@/lib/scene-visuals";
 
 const log = createLogger("api:projects:[id]:draft-export");
 
@@ -79,8 +80,24 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
+    const genParams =
+      (project.generationParams as Record<string, unknown> | null) ?? {};
+    const strategy =
+      typeof genParams.renderStrategy === "string"
+        ? genParams.renderStrategy
+        : undefined;
+    const missingImages = missingMotionImages(project.scenes, strategy);
+    if (missingImages.length) {
+      return NextResponse.json(
+        {
+          error: `动态漫画还有${missingImages.length}个分镜缺少图片，请补齐后导出`,
+        },
+        { status: 400 }
+      );
+    }
+    const selectedScenes = selectSceneVisuals(project.scenes, strategy);
     // 无可用素材（零「有图/有视频」分镜）→ 400 可读错误
-    const hasUsable = project.scenes.some((s) => s.videoUrl || s.imageUrl);
+    const hasUsable = selectedScenes.some((s) => s.videoUrl || s.imageUrl);
     if (!hasUsable) {
       return NextResponse.json(
         { error: "没有可导出的素材，请先生成分镜图或视频" },
@@ -89,8 +106,6 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     }
 
     // BGM 配置（generationParams.backgroundMusic，与导出端读法一致）
-    const genParams =
-      (project.generationParams as Record<string, unknown> | null) ?? {};
     const rawBgm = genParams.backgroundMusic;
     const bgm =
       rawBgm && typeof rawBgm === "object"
@@ -105,7 +120,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         userId,
         projectTitle: project.title,
         aspectRatio: project.aspectRatio,
-        scenes: project.scenes,
+        scenes: selectedScenes,
         subtitleOverrides: normalizeSubtitleOverrides(
           genParams.subtitleOverrides
         ),

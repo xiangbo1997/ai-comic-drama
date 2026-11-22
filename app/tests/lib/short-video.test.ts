@@ -4,6 +4,7 @@ import {
   MetricZ,
   PublicationPayloadZ,
   VideoListZ,
+  RenderPlanZ,
 } from "@/lib/short-video/contracts";
 import { stableHash } from "@/lib/short-video/hash";
 import { canonicalSource, platformPostUrl } from "@/lib/short-video/source";
@@ -12,6 +13,40 @@ import { publicationTransition, dueStatus } from "@/lib/short-video/state";
 
 import { script } from "../fixtures/short-video";
 describe("short video contracts", () => {
+  const renderRequest = {
+    requestId: "550e8400-e29b-41d4-a716-446655440000",
+    scriptVersionId: "script",
+    modelConfigIds: { image: "image" },
+    maxCredits: 10,
+    ttsEnabled: false,
+  };
+  it("accepts motion without video while preserving legacy request hashes", () => {
+    expect(
+      RenderPlanZ.parse({ ...renderRequest, renderMode: "motion" })
+    ).toEqual({ ...renderRequest, renderMode: "motion" });
+    const legacy = {
+      ...renderRequest,
+      modelConfigIds: { image: "image", video: "video" },
+    };
+    expect(RenderPlanZ.parse(legacy)).toEqual(legacy);
+    expect(stableHash(RenderPlanZ.parse(legacy))).toBe(stableHash(legacy));
+  });
+  it("requires video for old or explicit video mode and rejects invalid modes", () => {
+    expect(RenderPlanZ.safeParse(renderRequest).success).toBe(false);
+    expect(
+      RenderPlanZ.safeParse({ ...renderRequest, renderMode: "video" }).success
+    ).toBe(false);
+    expect(
+      RenderPlanZ.safeParse({ ...renderRequest, renderMode: "unknown" }).success
+    ).toBe(false);
+    expect(
+      RenderPlanZ.safeParse({
+        ...renderRequest,
+        renderMode: "motion",
+        modelConfigIds: { video: "video" },
+      }).success
+    ).toBe(false);
+  });
   it("validates workflow filters and trims user search while accepting pagination parameters", () => {
     expect(
       VideoListZ.parse({ q: " coffee ", status: "READY", limit: "2" })

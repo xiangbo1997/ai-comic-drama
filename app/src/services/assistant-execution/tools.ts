@@ -37,7 +37,10 @@ async function assertSelectedConfigs(
 ) {
   for (const [configId, category] of [
     [options.imageConfigId, "IMAGE"],
-    [options.videoConfigId, "VIDEO"],
+    [
+      options.renderMode === "motion" ? undefined : options.videoConfigId,
+      "VIDEO",
+    ],
     [options.llmConfigId, "LLM"],
   ] as const) {
     if (
@@ -69,10 +72,14 @@ export async function describeAssistantCapabilities(input: {
   await assertSelectedConfigs(input.userId, input.options);
   const [image, video, llm, prices, tiers] = await Promise.all([
     getUserImageConfig(input.userId, input.options.imageConfigId),
-    getUserVideoConfig(input.userId, input.options.videoConfigId),
+    input.options.renderMode === "motion"
+      ? Promise.resolve(null)
+      : getUserVideoConfig(input.userId, input.options.videoConfigId),
     getUserLLMConfig(input.userId, input.options.llmConfigId),
     getSystemConfigs(),
-    getVideoTierCosts(),
+    input.options.renderMode === "motion"
+      ? Promise.resolve({})
+      : getVideoTierCosts(),
   ]);
   const imageCap = image
     ? getImageProviderCapability(image.protocol, image.model)
@@ -87,7 +94,8 @@ export async function describeAssistantCapabilities(input: {
   };
   const warnings: string[] = [];
   if (!image) warnings.push("尚未配置图像模型");
-  if (!video) warnings.push("尚未配置视频模型");
+  if (!video && input.options.renderMode !== "motion")
+    warnings.push("尚未配置视频模型");
   if (!llm || !supportsVisionReview(llm))
     warnings.push("当前文本模型不能执行视觉检查");
   return {
@@ -100,18 +108,21 @@ export async function describeAssistantCapabilities(input: {
       prices.COST_IMAGE_WITH_REF
     ),
     locationCost: prices.COST_LOCATION_PLATE,
-    videoCosts: Object.fromEntries(
-      project.scenes.map((scene) => [
-        scene.id,
-        videoCap
-          ? estimateVideoCost(
-              clampSceneDuration(scene.duration),
-              videoCap,
-              tiers
-            )
-          : -1,
-      ])
-    ),
+    videoCosts:
+      input.options.renderMode === "motion"
+        ? {}
+        : Object.fromEntries(
+            project.scenes.map((scene) => [
+              scene.id,
+              videoCap
+                ? estimateVideoCost(
+                    clampSceneDuration(scene.duration),
+                    videoCap,
+                    tiers
+                  )
+                : -1,
+            ])
+          ),
     canRepair: !!imageCap?.supportsReferenceImage,
     supportsCharacterReferences: !!imageCap?.supportsReferenceImage,
     canInspect: !!llm && supportsVisionReview(llm),
@@ -214,6 +225,12 @@ async function awaitOwnTask(
 export async function executeAssistantAction(
   input: AssistantActionInput
 ): Promise<AssistantActionResult> {
+  if (
+    input.options.renderMode === "motion" &&
+    (input.kind === "video" || input.kind === "links")
+  ) {
+    throw new Error("动态漫画计划不生成视频或视频衔接，请重新查看计划");
+  }
   const project = await prisma.project.findFirst({
     where: { id: input.projectId, userId: input.userId },
     select: { id: true, style: true, aspectRatio: true },

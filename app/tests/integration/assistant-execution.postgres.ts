@@ -213,6 +213,87 @@ afterAll(async () => {
 });
 
 describe("自主执行真实PG状态、租约与预算", () => {
+  it("motion新计划由服务端派生且重放保留原快照，客户端不能在full伪造marker", async () => {
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { generationParams: { renderStrategy: "motion" } },
+    });
+    const requestId = randomUUID();
+    const requested = { ...options, videoConfigId: "unavailable-video" };
+    const created = await createAssistantExecution(
+      userId,
+      requestId,
+      projectId,
+      requested
+    );
+    expect(created.options).toMatchObject({
+      renderMode: "motion",
+      generateVideos: false,
+    });
+    expect(created.options.videoConfigId).toBeUndefined();
+    expect(
+      created.steps.some(
+        (step) => step.kind === "video" || step.kind === "links"
+      )
+    ).toBe(false);
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { generationParams: { renderStrategy: "full" } },
+    });
+    vi.mocked(describeAssistantCapabilities).mockRejectedValueOnce(
+      new Error("重放不应重查模型")
+    );
+    const replayed = await createAssistantExecution(
+      userId,
+      requestId,
+      projectId,
+      requested
+    );
+    expect(replayed).toEqual(created);
+    vi.mocked(describeAssistantCapabilities)
+      .mockReset()
+      .mockResolvedValue(caps());
+    const full = await plan({ renderMode: "motion" });
+    expect(full.options.renderMode).toBeUndefined();
+    expect(full.options.generateVideos).toBe(true);
+    await expect(
+      createAssistantExecution(userId, requestId, projectId, {
+        ...requested,
+        maxCredits: 99,
+      })
+    ).rejects.toMatchObject({ status: 409 });
+  });
+  it("旧无marker计划确认和恢复保留原选项，motion计划确认不插视频步骤", async () => {
+    const legacy = await plan();
+    expect(legacy.options.renderMode).toBeUndefined();
+    await confirm(legacy.id);
+    expect((await readAssistantExecution(userId, legacy.id)).options).toEqual(
+      options
+    );
+    await runAssistantExecution(legacy.id);
+    expect((await readAssistantExecution(userId, legacy.id)).status).toBe(
+      "completed"
+    );
+    await prisma.project.update({
+      where: { id: projectId },
+      data: { generationParams: { renderStrategy: "motion" } },
+    });
+    const motion = await plan();
+    await confirm(motion.id);
+    vi.mocked(executeAssistantAction).mockClear();
+    await runAssistantExecution(motion.id);
+    expect(
+      vi
+        .mocked(executeAssistantAction)
+        .mock.calls.every(
+          ([input]) => input.kind !== "video" && input.kind !== "links"
+        )
+    ).toBe(true);
+    expect((await readAssistantExecution(userId, motion.id)).status).toBe(
+      "completed"
+    );
+  });
+
   it("计划仅预览，未确认worker不得执行，requestId幂等", async () => {
     const requestId = randomUUID();
     const first = await createAssistantExecution(
@@ -228,6 +309,19 @@ describe("自主执行真实PG状态、租约与预算", () => {
       options
     );
     expect(second.id).toBe(first.id);
+    // 模拟历史任务input没有requestedOptions，重放仍比较原options且不重建计划。
+    const row = await prisma.generationTask.findUniqueOrThrow({
+      where: { id: first.id },
+    });
+    const legacyInput = { ...(row.input as Record<string, unknown>) };
+    delete legacyInput.requestedOptions;
+    await prisma.generationTask.update({
+      where: { id: first.id },
+      data: { input: legacyInput as never },
+    });
+    expect(
+      (await createAssistantExecution(userId, requestId, projectId, options)).id
+    ).toBe(first.id);
     expect(first.status).toBe("planned");
     await runAssistantExecution(first.id);
     expect(executeAssistantAction).not.toHaveBeenCalled();

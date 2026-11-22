@@ -90,11 +90,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 获取用户 AI 配置
+    // Stage 1.10：从 Project.generationParams 读用户可调参数，注入到 WorkflowConfig。
+    // 缺失或非对象时回落到 {}，保持老项目兼容。
+    const rawGenParams = (project as unknown as { generationParams?: unknown })
+      .generationParams;
+    const generationParams =
+      rawGenParams && typeof rawGenParams === "object"
+        ? (rawGenParams as WorkflowConfig["generationParams"])
+        : undefined;
+
+    // 动态漫画不读取视频配置，避免已有默认配置触发视频生成。
     const [llm, image, video, tts] = await Promise.all([
       getUserLLMConfig(session.user.id),
       getUserImageConfig(session.user.id),
-      getUserVideoConfig(session.user.id),
+      generationParams?.renderStrategy === "motion"
+        ? Promise.resolve(null)
+        : getUserVideoConfig(session.user.id),
       getUserTTSConfig(session.user.id),
     ]);
 
@@ -104,15 +115,6 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-
-    // Stage 1.10：从 Project.generationParams 读用户可调参数，注入到 WorkflowConfig。
-    // 缺失或非对象时回落到 {}，保持老项目兼容。
-    const rawGenParams = (project as unknown as { generationParams?: unknown })
-      .generationParams;
-    const generationParams =
-      rawGenParams && typeof rawGenParams === "object"
-        ? (rawGenParams as WorkflowConfig["generationParams"])
-        : undefined;
 
     const config: WorkflowConfig = {
       llm: llm ?? undefined,

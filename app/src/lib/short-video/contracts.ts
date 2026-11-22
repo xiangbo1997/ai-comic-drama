@@ -108,12 +108,22 @@ export const ScriptRunZ = RequestZ.extend({
 }).strict();
 export const RenderPlanZ = RequestZ.extend({
   scriptVersionId: id,
+  renderMode: z.enum(["video", "motion"]).optional(),
   modelConfigIds: z
-    .object({ image: id, video: id, tts: id.nullable().optional() })
+    .object({ image: id, video: id.optional(), tts: id.nullable().optional() })
     .strict(),
   maxCredits: z.number().int().min(0).max(100000),
   ttsEnabled: z.boolean(),
-}).strict();
+})
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.renderMode !== "motion" && !value.modelConfigIds.video)
+      ctx.addIssue({
+        code: "custom",
+        path: ["modelConfigIds", "video"],
+        message: "视频模式请选择视频模型",
+      });
+  });
 export const RunActionZ = VersionZ.extend({
   action: z.enum(["confirm", "stop", "resume", "reconcile"]),
   planHash: z.string().length(64).optional(),

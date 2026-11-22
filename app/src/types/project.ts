@@ -76,8 +76,9 @@ export interface GenerationParams {
    * 混合出片策略（一键管线 generate_videos 步骤读取）：
    *   - "full"（缺省）：全部镜生成视频，行为不变；
    *   - "hybrid"：按 lib/render-mode 只对高动态/冲击/高潮镜生成视频，其余镜走图片运镜（零成本）。
+   *   - "motion"：纯图片动态漫画；生成、预览和导出均不使用视频。
    */
-  renderStrategy?: "full" | "hybrid";
+  renderStrategy?: "full" | "hybrid" | "motion";
   /**
    * AI 生成内容提示标识（合规）——《微短剧管理办法》（国家广播电视总局令
    * 第 16 号，2026-09-01 施行）第三十四条要求 AI 生成制作的微短剧

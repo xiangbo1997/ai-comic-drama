@@ -33,6 +33,7 @@ import {
   resolveContinuityReviewPalette,
 } from "@/lib/review-freshness";
 import { parseOutfitEntries } from "@/services/generation/scene-looks-match";
+import { selectSceneVisuals } from "@/lib/scene-visuals";
 import { NextRequest, NextResponse } from "next/server";
 
 const log = createLogger("api:projects:[id]:review-report");
@@ -140,7 +141,10 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
       resolveContinuityReviewPalette(project.style, project.series?.storyBible)
     );
 
-    const reviewScenes: ReviewScene[] = scenes.map((s) => {
+    const reviewScenes: ReviewScene[] = selectSceneVisuals(
+      scenes,
+      genParams.renderStrategy
+    ).map((s) => {
       const speed = speedBySceneId.get(s.id) ?? 1;
       return {
         id: s.id,
@@ -186,6 +190,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
 
     const report = assembleReviewReport({
       scenes: reviewScenes,
+      renderStrategy: genParams.renderStrategy,
       hookType,
       continuitySummary,
       cardExtraSec,

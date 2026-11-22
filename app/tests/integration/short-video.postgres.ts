@@ -52,7 +52,7 @@ import {
 } from "@/services/generation/jobs/operation";
 import { submitImageJob } from "@/services/generation/jobs/image";
 import { submitVideoJob } from "@/services/generation/jobs/video";
-import { uploadFileFromPath } from "@/services/storage";
+import { uploadFileFromPath, copyStorageToPath } from "@/services/storage";
 import {
   importSource,
   createVideo,
@@ -98,6 +98,8 @@ import {
   fenced,
 } from "@/services/short-video/leases";
 import { driveRun, sweepShortVideo } from "@/services/short-video/worker";
+import { executeStep } from "@/services/short-video/executor";
+import { PlanZ } from "@/services/short-video/plans";
 import { publicationExport } from "@/services/short-video/export";
 import { script } from "../fixtures/short-video";
 import type { InternalGenerationOptions } from "@/services/generation/jobs/types";
@@ -151,6 +153,42 @@ async function planRender(withTts = false) {
       ttsEnabled: withTts,
     })
   ).id;
+}
+async function planMotion(withTts = false, twoShots = false) {
+  const video = await videoDetail(userId, videoId);
+  const shot = {
+    ...script.shots[0],
+    ...(withTts ? { dialogue: "会议先休息" } : {}),
+  };
+  const saved = await saveScript(userId, videoId, {
+    requestId: req(),
+    expectedVideoVersion: video.version,
+    content: {
+      ...script,
+      shots: twoShots
+        ? [
+            { ...shot, durationSec: 7 },
+            { ...shot, key: "s2", durationSec: 8, description: "午休特写" },
+          ]
+        : [shot],
+    },
+  });
+  const input = {
+    requestId: req(),
+    scriptVersionId: saved.id,
+    renderMode: "motion",
+    // 无关甚至不可用的VIDEO配置不应进入纯图计划与指纹。
+    modelConfigIds: {
+      image: configs.IMAGE,
+      video: "unavailable-video-config",
+      ...(withTts ? { tts: configs.TTS } : {}),
+    },
+    maxCredits: 200,
+    ttsEnabled: withTts,
+  };
+  const plan = await createRenderPlan(userId, videoId, input);
+  expect((await createRenderPlan(userId, videoId, input)).id).toBe(plan.id);
+  return plan.id;
 }
 async function confirm(id: string) {
   const run = await readRun(userId, id);
@@ -422,6 +460,140 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 describe("short video isolated PostgreSQL", () => {
+  it.each([false, true])(
+    "composes two motion shots without a video model, audio=%s, and settles once",
+    async (withTts) => {
+      await prisma.userAIConfig.delete({ where: { id: configs.VIDEO } });
+      vi.mocked(synthesizeSpeech).mockResolvedValue(await readFile(audioFile));
+      const id = await planMotion(withTts, true);
+      const initial = await readRun(userId, id);
+      const plan = PlanZ.parse(initial.plan);
+      expect(plan.renderMode).toBe("motion");
+      expect(plan.configIds).not.toHaveProperty("VIDEO");
+      expect(plan.models.some((m) => m.category === "VIDEO")).toBe(false);
+      expect(plan.steps.some((s) => s.kind === "VIDEO")).toBe(false);
+      expect(plan.estimatedDuration).toEqual([7, 8]);
+      expect(plan.upperBoundCredits).toBe(
+        plan.steps.reduce((sum, s) => sum + s.cost, 0)
+      );
+      await confirm(id);
+      const lease = (await acquireRunLease(id, req(), "motion-test"))!;
+      // 配音版在生成后模拟暂停；关闭付费提交仍可恢复本地合成。
+      if (withTts) {
+        await driveRun(
+          lease,
+          () => vi.mocked(synthesizeSpeech).mock.calls.length === 2
+        );
+        const generated = await readRun(userId, id);
+        expect(
+          generated.steps
+            .filter((s) => s.kind !== "COMPOSE")
+            .every((s) => s.status === "COMPLETED")
+        ).toBe(true);
+        await prisma.svRun.update({
+          where: { id },
+          data: { status: "PAUSED", errorCode: "COMPOSE_FAILED" },
+        });
+        vi.stubEnv("SHORT_VIDEO_AUTO_SUBMIT_ENABLED", "false");
+        const paused = await readRun(userId, id);
+        await controlRun(userId, id, {
+          requestId: req(),
+          action: "resume",
+          expectedVersion: paused.version,
+        });
+      }
+      await driveRun(lease);
+      const run = await readRun(userId, id);
+      expect(run).toMatchObject({ status: "COMPLETED", reservedCredits: 0 });
+      expect(submitVideoJob).not.toHaveBeenCalled();
+      expect(submitImageJob).toHaveBeenCalledTimes(2);
+      expect(synthesizeSpeech).toHaveBeenCalledTimes(withTts ? 2 : 0);
+      const artifact = await prisma.svArtifact.findUniqueOrThrow({
+        where: { id: (await videoDetail(userId, videoId)).currentArtifactId! },
+      });
+      expect(artifact).toMatchObject({
+        kind: "VIDEO",
+        width: 720,
+        height: 1280,
+      });
+      expect(artifact.durationMs).toBeGreaterThanOrEqual(14900);
+      expect(artifact.durationMs).toBeLessThanOrEqual(15200);
+      const composedFile = path.join(root, `motion-${id}.mp4`);
+      await copyStorageToPath(
+        { storageBackend: "LOCAL", storageKey: artifact.storageKey },
+        composedFile
+      );
+      const media = JSON.parse(
+        (
+          await promisify(execFile)("ffprobe", [
+            "-v",
+            "error",
+            "-show_streams",
+            "-of",
+            "json",
+            composedFile,
+          ])
+        ).stdout
+      ) as { streams: Array<{ codec_type: string }> };
+      expect(media.streams.some((s) => s.codec_type === "audio")).toBe(withTts);
+      const ledger = await prisma.creditTransaction.findMany({
+        where: { userId },
+      });
+      expect(ledger).toHaveLength(withTts ? 4 : 2);
+      expect(-ledger.reduce((sum, row) => sum + row.delta, 0)).toBe(
+        run.spentCredits
+      );
+      await driveRun(lease);
+      expect(await prisma.creditTransaction.count({ where: { userId } })).toBe(
+        ledger.length
+      );
+    },
+    60000
+  );
+  it.each(["kind", "owner", "video", "run", "unverified", "archived"])(
+    "rejects motion composition with an invalid %s artifact",
+    async (mutation) => {
+      const id = await planMotion();
+      await confirm(id);
+      const lease = (await acquireRunLease(id, req(), "motion-invalid"))!;
+      await driveRun(
+        lease,
+        () => vi.mocked(submitImageJob).mock.calls.length === 1
+      );
+      const run = await readRun(userId, id);
+      const image = run.steps.find((s) => s.kind === "IMAGE")!;
+      const artifactId = (image.output as Record<string, unknown>)
+        .artifactId as string;
+      const otherVideo =
+        mutation === "video"
+          ? await createVideo(userId, {
+              requestId: req(),
+              title: "其他作品",
+              brief: "",
+              sourceIds: [],
+            })
+          : undefined;
+      await prisma.svArtifact.update({
+        where: { id: artifactId },
+        data: {
+          ...(mutation === "kind" ? { kind: "VIDEO" } : {}),
+          ...(mutation === "owner" ? { userId: otherId } : {}),
+          ...(mutation === "video" ? { videoId: otherVideo!.id } : {}),
+          ...(mutation === "run" ? { runId: null } : {}),
+          ...(mutation === "unverified" ? { verifiedAt: null } : {}),
+          ...(mutation === "archived" ? { archivedAt: new Date() } : {}),
+        },
+      });
+      await expect(
+        executeStep(
+          lease,
+          run.steps.find((s) => s.kind === "COMPOSE")!,
+          PlanZ.parse(run.plan)
+        )
+      ).rejects.toMatchObject({ code: "ARTIFACT_SCOPE" });
+      expect(submitVideoJob).not.toHaveBeenCalled();
+    }
+  );
   it("attaches an owned template to a template-free brief and unlocks an unconfirmed script plan", async () => {
     const draft = await createVideo(userId, {
       requestId: req(),

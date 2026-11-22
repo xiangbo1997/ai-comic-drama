@@ -177,12 +177,14 @@ async function executeWorkflow(
     }
 
     // ===== Step 5: 视频 + 音频（并行 Fan-out） =====
-    if (config.video || config.tts) {
+    const videoEnabled =
+      config.video && config.generationParams?.renderStrategy !== "motion";
+    if (videoEnabled || config.tts) {
       // v2：把 characterBible 传给视频阶段，激活身份前缀 + 多参考图
       await executeMediaGeneration(storyboard.scenes, ctx, characterBible);
 
       // ===== 闭环4：视频连贯评审（P3.5，默认关闭，开启后评分并记录） =====
-      if (config.video) {
+      if (videoEnabled) {
         await reviewVideoCoherence(storyboard, ctx);
       }
     }

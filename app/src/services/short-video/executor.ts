@@ -441,39 +441,76 @@ export async function executeStep(
     async (dir) => {
       const scenes = [];
       const allowedFiles = new Set<string>();
+      const isMotion = plan.renderMode === "motion";
+      const materializeStep = async (
+        sourceStep: SvRunStep | undefined,
+        kind: "IMAGE" | "VIDEO" | "AUDIO",
+        destination: string
+      ) => {
+        const output = sourceStep?.output as Record<string, unknown> | null;
+        invariant(
+          sourceStep?.status === "COMPLETED" &&
+            typeof output?.artifactId === "string",
+          409,
+          "ARTIFACT_SCOPE",
+          "合成步骤缺少已完成的素材凭证"
+        );
+        // 不使用Scene当前URL；只消费本轮、当前作品、已验证且未归档的素材。
+        const artifact = await prisma.svArtifact.findFirst({
+          where: {
+            id: output.artifactId as string,
+            userId: lease.userId,
+            videoId: run.videoId,
+            runId: run.id,
+            operationKey: sourceStep.operationKey,
+            kind,
+            verifiedAt: { not: null },
+            archivedAt: null,
+          },
+        });
+        invariant(
+          artifact,
+          409,
+          "ARTIFACT_SCOPE",
+          "合成素材凭证不属于当前步骤"
+        );
+        await materializeArtifact(lease.userId, artifact.id, destination);
+        return artifact;
+      };
       for (const [index, mapped] of plan.sceneMap.entries()) {
-        const videoStep = run.steps.find(
+        const visualStep = run.steps.find(
           (s) =>
-            s.kind === "VIDEO" &&
+            s.kind === (isMotion ? "IMAGE" : "VIDEO") &&
             (s.input as Record<string, unknown>).sceneId === mapped.sceneId
-        )!;
+        );
         const audioStep = run.steps.find(
           (s) =>
             s.kind === "TTS" &&
             (s.input as Record<string, unknown>).sceneId === mapped.sceneId
         );
-        const videoPath = path.join(dir, `video-${index}.mp4`);
-        const video = await materializeArtifact(
-          lease.userId,
-          String((videoStep.output as Record<string, unknown>).artifactId),
-          videoPath
+        const visualPath = path.join(
+          dir,
+          isMotion ? `image-${index}.img` : `video-${index}.mp4`
+        );
+        const visual = await materializeStep(
+          visualStep,
+          isMotion ? "IMAGE" : "VIDEO",
+          visualPath
         );
         let audioPath: string | undefined;
         if (audioStep) {
           audioPath = path.join(dir, `audio-${index}.mp3`);
-          await materializeArtifact(
-            lease.userId,
-            String((audioStep.output as Record<string, unknown>).artifactId),
-            audioPath
-          );
+          await materializeStep(audioStep, "AUDIO", audioPath);
         }
-        allowedFiles.add(videoPath);
+        allowedFiles.add(visualPath);
         if (audioPath) allowedFiles.add(audioPath);
         scenes.push({
           id: mapped.sceneId,
           order: index,
-          duration: (video.durationMs || mapped.duration * 1000) / 1000,
-          videoUrl: videoPath,
+          duration: isMotion
+            ? mapped.duration
+            : (visual.durationMs || mapped.duration * 1000) / 1000,
+          ...(isMotion ? { imageUrl: visualPath } : { videoUrl: visualPath }),
           audioUrl: audioPath,
           subtitleText: mapped.subtitle,
           dialogue: mapped.dialogue,

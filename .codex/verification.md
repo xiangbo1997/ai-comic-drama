@@ -569,3 +569,19 @@ Rollback backup /backup/short-video-shared-search-20261119T135738Z includes old 
 ## 2026-11-20T06:22:32.610127+00:00 用户授权上线已完成
 
 用户明确“上线吧”，已部署549ab2e（原1e3be60）。624源码/Schema/依赖输入SHA与候选一致；旧静态JS保留。备份/backup/short-video-simple-20261120T061605Z，switch67.22秒成功；Web2056659/worker2058925 active/running NRestarts0，启动错误0。88本机/公网只读业务+44资源SHA+375/1280新详情GFM/完整简报TXT/本地示例导入与完整提示词下载通过；生产写请求0。env/BUILD_ID/workerSHA匹配，付费开关false。原计数1用户/9项目/201分镜/243积分/7配置/17角色与3短视频/0脚本/0素材/2run/0发布/7来源/3搜索/2模板不变。无迁移、收费调用、公开发布、生产测试种子。回退脚本已语法验证，不为演示回退健康版本。使用文档与部署验收同步。
+
+
+## 2026-11-22T15:15:40.066964+00:00 无视频模型动态漫画：探索验证
+PASS：codex mcp list五项enabled；sequential-thinking调用成功；源码核对图片合成分支、推拉/平移/震屏/闪白、角色/场景参考和混合策略。openspec CLI不存在，降级读取changes目录。结论为具备基础能力，未声称已有完整纯图片自动流程或逐帧动画效果。仅分析与过程记录，不运行应用测试，不调用生成模型，不部署。init/taskflow/governance已执行，ECC只补充。
+
+
+## 2026-11-22T15:18:40.579258+00:00 动态漫画优化：启动基线
+PASS：git基线797ed64，生产记录549ab2e；两服务active/running、NRestarts0。五项MCP enabled且sequential-thinking成功。尚未实现/验收本轮功能，尚未上线。已授权范围为研究、实现、验证通过后部署；不重复付费生成或公开发布。
+
+
+## 2026-11-22T15:31:07.361544+00:00 动态漫画开发验证阶段
+RED：共享素材helper缺失、导出错误用旧视频/缺图返回200；助手motion读取视频/指纹随视频变；短视频motion契约不接受；SettingsPanel缺入口、横移超出裁剪余量、PipelineProgress旧视频误算就绪。GREEN：首轮完整单元229文件2634项（/tmp/motion-unit-all.log），改动lint/format通过；后补workflow5+既有surface4、pipeline2定向通过。真实媒体PASS 6.433333s/480x480/193帧、音轨/字幕/可解码、运动差56.50、静止差0.0066、旧视频下载0，/tmp/motion-comic-media-eu6OXF。独立方案/代码审核通过，后续PG/浏览器/构建/上线未完成。
+
+
+## 2026-11-22T23:12:53.111566+00:00 动态漫画最终开发验证
+PASS：最终完整单元231文件2650/2650，/tmp/motion-unit-final.log；新增共享选材helper及render-mode行/分支/函数100%，四模块行83.43%/语句80.31%/函数82.75%/分支70.94%（仅定向范围，非全库）。PASS：隔离PG7文件111/111，/tmp/motion-postgres.log，显式55439/ai_comic_verify_motion_20261122，真实图片/配音/存储/FFmpeg及模拟模型；没有生产测试写入。PASS：完整browser97/97（/tmp/motion-browser-all.log）；最后CSS方向4行修正后定向4/4（/tmp/motion-comic-browser-final.log），不混称修正后重新97全量。PASS：全库ESLint、改动Prettier、git diff --check。独立代码审核和最终方向复审通过。未完成项目：隔离Web/worker构建与授权上线验收。

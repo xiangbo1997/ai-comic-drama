@@ -22,14 +22,18 @@ import type { SceneMotion, SceneImpact } from "@/types/export-style";
 const SHAKE_LIGHT_EM = 0.6;
 const SHAKE_HEAVY_EM = 1.8;
 
+// CSS 的 scale 会同时放大 translate；按实际裁剪余量反推平移，避免图片边缘露黑。
+const PAN_TRANSLATE_PERCENT =
+  ((KEN_BURNS_PARAMS.maxScale - 1) / (2 * KEN_BURNS_PARAMS.maxScale)) * 100;
+
 /**
  * 运镜 + 震屏关键帧（注入预览舞台内 <style>，仅需一份）。
  *
  * - kenBurnsZoomIn/Out  缓慢推近/拉远（scale 1→maxScale / maxScale→1）
- * - kenBurnsPanLeft/Right 固定放大 + 横向平移（translateX ±panRatio 画面宽近似）
+ * - kenBurnsPanLeft/Right 固定放大 + 在可裁剪余量内横向平移
  * - impactShakeLight/Heavy 正弦式左右+上下抖动，末尾归位（衰减用关键帧幅度递减近似）
  *
- * 平移量用百分比近似导出端 panRatio（相对画面宽），推拉倍率用共享 maxScale。
+ * 平移量使用与导出端相同的可裁剪余量，推拉倍率用共享 maxScale。
  */
 export const IMPACT_KEYFRAMES_CSS = `
 @keyframes kenBurnsZoomIn {
@@ -41,12 +45,12 @@ export const IMPACT_KEYFRAMES_CSS = `
   to { transform: scale(1) }
 }
 @keyframes kenBurnsPanLeft {
-  from { transform: scale(${KEN_BURNS_PARAMS.maxScale}) translateX(${KEN_BURNS_PARAMS.panRatio * 100}%) }
-  to { transform: scale(${KEN_BURNS_PARAMS.maxScale}) translateX(-${KEN_BURNS_PARAMS.panRatio * 100}%) }
+  from { transform: scale(${KEN_BURNS_PARAMS.maxScale}) translateX(-${PAN_TRANSLATE_PERCENT}%) }
+  to { transform: scale(${KEN_BURNS_PARAMS.maxScale}) translateX(${PAN_TRANSLATE_PERCENT}%) }
 }
 @keyframes kenBurnsPanRight {
-  from { transform: scale(${KEN_BURNS_PARAMS.maxScale}) translateX(-${KEN_BURNS_PARAMS.panRatio * 100}%) }
-  to { transform: scale(${KEN_BURNS_PARAMS.maxScale}) translateX(${KEN_BURNS_PARAMS.panRatio * 100}%) }
+  from { transform: scale(${KEN_BURNS_PARAMS.maxScale}) translateX(${PAN_TRANSLATE_PERCENT}%) }
+  to { transform: scale(${KEN_BURNS_PARAMS.maxScale}) translateX(-${PAN_TRANSLATE_PERCENT}%) }
 }
 @keyframes impactShakeLight {
   0% { transform: translate(0, 0) }

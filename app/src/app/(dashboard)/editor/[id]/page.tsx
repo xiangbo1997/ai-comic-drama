@@ -524,7 +524,12 @@ export default function EditorPage() {
         showTimeline={showTimeline}
         showSettings={showSettings}
         hasScenes={project.scenes.length > 0}
-        canExport={summarizeEditorReadiness(project.scenes).canExport}
+        canExport={
+          summarizeEditorReadiness(
+            project.scenes,
+            project.generationParams?.renderStrategy
+          ).canExport
+        }
         projectId={projectId}
         episodeNumber={project.episodeNumber}
         series={project.series}
@@ -884,6 +889,7 @@ export default function EditorPage() {
           <div className="flex min-h-0 flex-1 p-4">
             <PreviewPlayer
               scenes={renderedScenes}
+              renderStrategy={project.generationParams?.renderStrategy}
               aspectRatio={project.aspectRatio}
               onSceneChange={editor.setSelectedSceneId}
               currentSceneId={editor.selectedSceneId ?? undefined}
