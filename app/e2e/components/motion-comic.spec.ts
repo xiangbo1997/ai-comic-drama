@@ -25,7 +25,11 @@ const script = {
   suggestedCaption: "未来来信",
   hashtags: [],
 };
-async function shortVideo(page: Page) {
+async function shortVideo(
+  page: Page,
+  options: { saved?: boolean; defaultImage?: boolean } = {}
+) {
+  let saved = options.saved !== false;
   let planned = false;
   const plan = {
     id: "motion-run",
@@ -63,6 +67,7 @@ async function shortVideo(page: Page) {
             {
               id: "image-model",
               selectedModel: "image",
+              isDefault: !!options.defaultImage,
               provider: { category: "IMAGE", name: "test" },
             },
           ],
@@ -74,13 +79,35 @@ async function shortVideo(page: Page) {
           id: "video-1",
           title: script.title,
           version: 1,
-          scripts: [
-            { id: "script-1", version: 1, origin: "MANUAL", content: script },
-          ],
+          currentScriptVersionId: saved ? "script-1" : null,
+          scripts: saved
+            ? [
+                {
+                  id: "script-1",
+                  version: 1,
+                  origin: "MANUAL",
+                  content: script,
+                },
+              ]
+            : [],
           artifacts: [],
           runs: planned ? [plan] : [],
         },
       });
+    if (
+      path === "videos/video-1/scripts" &&
+      route.request().method() === "POST"
+    ) {
+      saved = true;
+      return route.fulfill({
+        json: {
+          id: "script-1",
+          version: 1,
+          origin: "MANUAL",
+          content: route.request().postDataJSON().content,
+        },
+      });
+    }
     if (path === "runs/motion-run") return route.fulfill({ json: plan });
     if (path === "videos/video-1/render-plans") {
       planned = true;
@@ -124,13 +151,13 @@ test("无视频模型也能创建动态漫计划，切换表单不改变已建�
     exact: true,
   });
   await page
-    .getByRole("combobox", { name: "IMAGE模型" })
+    .getByRole("combobox", { name: "图片模型（必选）" })
     .selectOption("image-model");
   await expect(create).toBeDisabled();
   await page.getByRole("combobox", { name: "出片方式" }).selectOption("motion");
-  await expect(page.getByRole("combobox", { name: "VIDEO模型" })).toHaveCount(
-    0
-  );
+  await expect(
+    page.getByRole("combobox", { name: "视频模型（视频出片必选）" })
+  ).toHaveCount(0);
   await expect(create).toBeEnabled();
   const request = page.waitForRequest(
     (req) => req.url().endsWith("/render-plans") && req.method() === "POST"
@@ -208,4 +235,74 @@ test("动态漫预览优先图片，切回完整视频复用原视频素材", as
     "/legacy-video.mp4"
   );
   await expect(preview.locator("img")).toHaveCount(0);
+});
+
+test("默认图片模型自动带入，显式清空不会被刷新覆盖", async ({ page }) => {
+  await shortVideo(page, { defaultImage: true });
+  await page.goto("/short-video.html");
+  const image = page.getByRole("combobox", { name: "图片模型（必选）" });
+  await expect(image).toHaveValue("image-model");
+  await page.getByRole("combobox", { name: "出片方式" }).selectOption("motion");
+  const create = page.getByRole("button", {
+    name: "查看生成计划",
+    exact: true,
+  });
+  await expect(create).toBeEnabled();
+  await image.selectOption("");
+  await expect(create).toBeDisabled();
+  await expect(
+    page.getByText("请选择图片模型。", { exact: true })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "重新读取状态", exact: true }).click();
+  await expect(image).toHaveValue("");
+  await expect(create).toBeDisabled();
+  await image.selectOption("image-model");
+  await expect(create).toBeEnabled();
+  const request = page.waitForRequest(
+    (req) => req.url().endsWith("/render-plans") && req.method() === "POST"
+  );
+  await create.click();
+  expect((await request).postDataJSON()).toMatchObject({
+    renderMode: "motion",
+    modelConfigIds: { image: "image-model" },
+  });
+});
+
+test("空白作品明确要求保存脚本，导入保存后才可查看动态漫计划", async ({
+  page,
+}) => {
+  await shortVideo(page, { saved: false, defaultImage: true });
+  const writes: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST") writes.push(req.url());
+  });
+  await page.goto("/short-video.html");
+  await page.getByRole("combobox", { name: "出片方式" }).selectOption("motion");
+  const create = page.getByRole("button", {
+    name: "查看生成计划",
+    exact: true,
+  });
+  await expect(create).toBeDisabled();
+  await expect(
+    page.getByText("还没有已保存的脚本：", { exact: false })
+  ).toBeVisible();
+  await page.getByRole("link", { name: "去填写并保存脚本" }).click();
+  await expect(page).toHaveURL(/#sv-script$/);
+  expect(writes).toEqual([]);
+  await page.getByText("粘贴 AI 返回的脚本", { exact: true }).click();
+  await page
+    .getByLabel("脚本内容（支持 JSON 或带 JSON 代码块的回复）")
+    .fill(JSON.stringify(script));
+  await page.getByRole("button", { name: "应用到脚本表单" }).click();
+  await expect(create).toBeDisabled();
+  await page.getByRole("button", { name: "保存为新版本", exact: true }).click();
+  await expect(create).toBeEnabled();
+  await page.getByLabel("镜头1 · 台词", { exact: true }).fill("等一等");
+  await expect(create).toBeDisabled();
+  await expect(
+    page.getByText("脚本有未保存的修改，请先点击「保存为新版本」。", {
+      exact: true,
+    })
+  ).toBeVisible();
+  expect(writes.filter((url) => url.endsWith("/render-plans"))).toHaveLength(0);
 });

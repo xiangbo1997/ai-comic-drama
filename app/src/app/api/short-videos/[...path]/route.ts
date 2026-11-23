@@ -101,9 +101,11 @@ async function handle(request: NextRequest, context: Context) {
       result = {
         items: await prisma.userAIConfig.findMany({
           where: { userId, isEnabled: true, provider: { isActive: true } },
+          orderBy: [{ isDefault: "desc" }, { id: "asc" }],
           select: {
             id: true,
             selectedModel: true,
+            isDefault: true,
             provider: { select: { category: true, name: true } },
           },
         }),

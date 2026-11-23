@@ -261,8 +261,8 @@ test("a newly created generation plan survives a stale latest-run list", async (
     route.fulfill({ json: run("run-new") })
   );
   await page.goto("/short-video.html");
-  await page.getByLabel("IMAGE模型").selectOption("image");
-  await page.getByLabel("VIDEO模型").selectOption("video");
+  await page.getByLabel("图片模型（必选）").selectOption("image");
+  await page.getByLabel("视频模型（视频出片必选）").selectOption("video");
   await page.getByRole("button", { name: "查看生成计划", exact: true }).click();
   await page.getByText("任务编号", { exact: true }).click();
   await expect(page.getByText("run-new", { exact: true })).toBeVisible();

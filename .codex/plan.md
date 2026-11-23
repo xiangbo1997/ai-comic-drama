@@ -304,3 +304,10 @@ Plan docs/short-video/hot-discovery-plan.md. New source adapters (Douyin public 
 
 ### 2026-11-22T23:41:31.339154+00:00 动态漫画上线完成
 应用dfc4b3a已上线，最终全部已授权步骤完成。349线上检查与375/1280公网浏览器通过；用户数据/环境/付费开关不变。回退备份/backup/motion-comic-20261122T153437Z；临时swap已禁用并删除，隔离PG容器停止。发布文档docs/motion-comic/deployment.md，后续正常文档提交不改变线上应用版本。
+
+
+## 2026-11-23T15:05:03.294819+00:00 图片动态漫计划按钮与使用引导
+- [x] sequential-thinking、taskflow/governance与ECC TDD/verification；线上只读核对最新作品无保存脚本、模型默认值未带入。
+- [ ] TDD实现有效默认模型选择（不覆盖手选/手动清空）、可读阻断原因、脚本保存跳转及指导。
+- [ ] 定向单元/浏览器、类型/lint/格式、独立复审、隔离构建；沿用已有验证后上线授权备份切换与只读验收。
+输入为模式切换后按钮不可点；输出为可操作引导与默认模型。无schema/依赖变更，不绕过脚本保存/模型权限/预算，不自动生成或保存生产内容。

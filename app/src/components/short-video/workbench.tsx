@@ -15,6 +15,10 @@ import { ScriptEditor, scriptValidationMessage } from "./script-editor";
 import { CreationTools } from "./creation-tools";
 import { AssistantMarkdown } from "@/components/project-assistant/AssistantMarkdown";
 import { parseScriptInput } from "@/lib/short-video/creation";
+import {
+  resolvePlanningModel,
+  renderPlanBlockers,
+} from "@/lib/short-video/render-readiness";
 import { Check, RefreshCw, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { useRouter } from "next/navigation";
@@ -106,7 +110,8 @@ type Run = {
 };
 type Model = {
   id: string;
-  selectedModel: string;
+  selectedModel: string | null;
+  isDefault?: boolean;
   provider: { category: string; name: string };
 };
 type Capability = {
@@ -288,11 +293,15 @@ export function ShortVideoWorkbench({
   const [sourcePlatform, setSourcePlatform] = useState("");
   const [scriptText, setScriptText] = useState("");
   const [scriptId, setScriptId] = useState("");
-  const [llm, setLlm] = useState("");
-  const [image, setImage] = useState("");
-  const [videoModel, setVideoModel] = useState("");
+  const [llmChoice, setLlm] = useState<string>();
+  const [imageChoice, setImage] = useState<string>();
+  const [videoChoice, setVideoModel] = useState<string>();
   const [renderMode, setRenderMode] = useState<"video" | "motion">("video");
-  const [tts, setTts] = useState("");
+  const [ttsChoice, setTts] = useState<string>();
+  const llm = resolvePlanningModel(models, "LLM", llmChoice);
+  const image = resolvePlanningModel(models, "IMAGE", imageChoice);
+  const videoModel = resolvePlanningModel(models, "VIDEO", videoChoice);
+  const tts = resolvePlanningModel(models, "TTS", ttsChoice);
   const [ttsEnabled, setTtsEnabled] = useState(false);
   const [budget, setBudget] = useState(100);
   const [file, setFile] = useState<File | null>(null);
@@ -319,6 +328,18 @@ export function ShortVideoWorkbench({
   const artifactSelectionRef = useRef("");
   const pollingBusy = useRef(false);
   const [scriptDirty, setScriptDirty] = useState(false);
+  const planBlockers = renderPlanBlockers({
+    models,
+    scriptId,
+    scriptDirty,
+    renderMode,
+    image,
+    video: videoModel,
+    tts,
+    ttsEnabled,
+    budget,
+    busy,
+  });
   const pending = useRef(
     new Map<string, { input: string; requestId: string }>()
   );
@@ -1377,6 +1398,9 @@ export function ShortVideoWorkbench({
             </div>
           </Panel>
           <Panel id="sv-generation" title="2 · 生成计划与预算">
+            <p className="text-muted-foreground text-sm">
+              先填写并保存脚本，再选择模型、查看计划。查看计划不会开始生成，确认前可核对镜头和费用。
+            </p>
             <Label title="出片方式">
               <select
                 className={inputClass}
@@ -1394,9 +1418,14 @@ export function ShortVideoWorkbench({
                 用连续分镜图片与推拉、平移合成成片，可选配音；免视频生成费用，图片与配音仍可能计费。人物不会自动完成连续动作。
               </p>
             )}
-            {modelSelect("IMAGE", image, setImage)}
-            {renderMode === "video" &&
-              modelSelect("VIDEO", videoModel, setVideoModel)}
+            <Label title="图片模型（必选）">
+              {modelSelect("IMAGE", image, setImage)}
+            </Label>
+            {renderMode === "video" && (
+              <Label title="视频模型（视频出片必选）">
+                {modelSelect("VIDEO", videoModel, setVideoModel)}
+              </Label>
+            )}
             <label className="flex gap-2">
               <input
                 type="checkbox"
@@ -1405,7 +1434,11 @@ export function ShortVideoWorkbench({
               />
               启用配音
             </label>
-            {ttsEnabled && modelSelect("TTS", tts, setTts)}
+            {ttsEnabled && (
+              <Label title="配音模型（启用配音时必选）">
+                {modelSelect("TTS", tts, setTts)}
+              </Label>
+            )}
             <Label title="站内积分上限">
               <input
                 className={inputClass}
@@ -1418,13 +1451,9 @@ export function ShortVideoWorkbench({
             </Label>
             <button
               className={buttonClass}
-              disabled={
-                busy ||
-                !scriptId ||
-                scriptDirty ||
-                !image ||
-                (renderMode === "video" && !videoModel) ||
-                (ttsEnabled && !tts)
+              disabled={planBlockers.length > 0}
+              aria-describedby={
+                planBlockers.length ? "sv-render-prerequisites" : undefined
               }
               onClick={() =>
                 void action(async () =>
@@ -1446,6 +1475,40 @@ export function ShortVideoWorkbench({
             >
               查看生成计划
             </button>
+            {planBlockers.length > 0 && (
+              <div
+                id="sv-render-prerequisites"
+                role="region"
+                aria-label="生成计划前置条件"
+                aria-live="polite"
+                className="text-muted-foreground space-y-2 text-sm"
+              >
+                <p className="font-medium">完成以下步骤后即可查看计划：</p>
+                <ul className="list-disc space-y-1 pl-5">
+                  {planBlockers.map((blocker) => (
+                    <li key={blocker.key}>{blocker.message}</li>
+                  ))}
+                </ul>
+                {planBlockers.some((blocker) => blocker.key === "script") && (
+                  <a
+                    href="#sv-script"
+                    className="text-primary inline-block underline"
+                  >
+                    去填写并保存脚本
+                  </a>
+                )}
+                {planBlockers.some((blocker) =>
+                  ["image", "video", "tts"].includes(blocker.key)
+                ) && (
+                  <Link
+                    href="/settings/ai-models"
+                    className="text-primary ml-3 inline-block underline"
+                  >
+                    管理模型配置
+                  </Link>
+                )}
+              </div>
+            )}
           </Panel>
           {run && (
             <Panel title={`任务 · ${statuses[run.status] || run.status}`}>

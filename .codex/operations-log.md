@@ -419,3 +419,11 @@ Web完整编译/TS59秒/70页及worker均exit0。最后资源检查发现git忽�
 
 ## 2026-11-22T23:41:31.339154+00:00 动态漫画上线最终验收
 PASS：第二次switch成功dfc4b3a（原549ab2e），60.25秒；停前/停后在途全0，1086输入/21BGM/29技能精确一致，Web完整类型构建与worker通过。两服务active/running、NRestarts0、当前启动ERROR匹配0；envSHA/BUILD_ID/workerSHA匹配，autoSubmit=false。PASS：349线上业务/权限/资源检查，375/1280真实公网浏览器四组检查，JS异常0/横溢0/业务写请求0；首次浏览器误等默认折叠设置入口已纠正为点设置，Cloudflare RUM POST被阻止并独立计5，未放行任何非GET/HEAD。用户计数1/10项目/207分镜/245积分流水/7配置/19角色及短视频4作品2脚本0素材4run0发布8source3discovery2template一致。生产收费调用0、公开发布0、无迁移。临时2GiB swap已swapoff并删除，恢复原7GiB配置；隔离PG容器停止。回退与完整证据/backup/motion-comic-20261122T153437Z；说明docs/motion-comic/deployment.md。三协议与ECC补充执行完毕。
+
+
+## 2026-11-23T15:05:03.294819+00:00 计划按钮问题排查
+加载项目taskflow/governance和ECC TDD/verification，sequential-thinking调用。初始工作区干净，线上dfc4b3a健康。只读查最新作品无script版本，原前端模型初值全空而DTO无isDefault，按钮无禁用理由。用户追问空白脚本提示用法，已解释铺垫与反转/保存脚本/选图模型/查看计划流程。补默认选择与显式引导，复用review_release作只读独立审核。
+
+
+## 2026-11-23T15:13:25.055417+00:00 计划按钮修复验证
+TDD：新helper缺失RED；实现后29相关单元通过，readiness全部行/语句/分支/函数100%。23项浏览器首轮19pass4fail：新增中文可访问标签令旧IMAGE/VIDEO定位过时，前置条件status与复制通知status重复；改用中文label定位并将前置条件改为命名region+aria-live，第二轮23/23通过（/tmp/motion-button-browser-final.log）。覆盖空白导入->保存解锁->编辑再禁用、默认模型与清空刷新、POST resolved值、旧创作/上传/计划恢复。只读独立方案和diff审核无阻断；应用待隔离构建上线，无生产业务写入或付费调用。
