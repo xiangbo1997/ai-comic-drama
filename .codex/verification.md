@@ -605,3 +605,11 @@ PASS：第二次switch成功dfc4b3a（原549ab2e），60.25秒；停前/停后�
 
 ## 2026-11-23T15:13:25.055417+00:00 计划按钮修复验证
 TDD：新helper缺失RED；实现后29相关单元通过，readiness全部行/语句/分支/函数100%。23项浏览器首轮19pass4fail：新增中文可访问标签令旧IMAGE/VIDEO定位过时，前置条件status与复制通知status重复；改用中文label定位并将前置条件改为命名region+aria-live，第二轮23/23通过（/tmp/motion-button-browser-final.log）。覆盖空白导入->保存解锁->编辑再禁用、默认模型与清空刷新、POST resolved值、旧创作/上传/计划恢复。只读独立方案和diff审核无阻断；应用待隔离构建上线，无生产业务写入或付费调用。
+
+
+## 2026-11-23T15:23:44.737694+00:00 候选就绪，等待生成安全窗口
+应用2048587已正常提交；隔离Web/TS47秒/70页/worker构建通过，1088输入/21BGM/29skills与当前源码精确匹配，独立gate审核通过；无schema/依赖变化。临时2GiB swap已清理，恢复原配置。发布前audit检测generation1正确拦截，未停止服务。只读确认是30镜项目的逐张图片生成，已完成若干镜并仍有后续。已异步询问可选时间偏好（等整批完成或用户停止后续批次），默认继续等，不取消/改写任务。候选/tmp/motion-button-build-tbxea11j，证据/backup/motion-comic-plan-button-20261123T151436Z。
+
+
+## 2026-11-23T16:12:44.840246+00:00 计划按钮修复最终验证
+PASS：29相关单元，readiness行/分支/语句/函数100%；23浏览器，改动lint与正常提交hook格式/lint通过；隔离1088输入/21BGM/29skills，完整Web/TS47s/70页/worker构建全部通过，独立方案/diff/gate审核无阻断。PASS：线上2048587 switch59.57秒；349业务/权限/资源检查；375/1280空白与保存作品四组公网browser，默认IMAGE自动带入、缺脚本提示、保存脚本按钮enabled及手清空模型disabled均验证，未点创建生产计划。envSHA/BUILD_ID/workerSHA/旧资源一致，计数不变，NRestarts0，ERROR0；生产业务写入0/付费0/公开发布0。所有证据/backup/motion-comic-plan-button-20261123T151436Z，临时swap removed。
