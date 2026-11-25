@@ -868,3 +868,9 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 - 最终音频探测发现侧链对白EOF令配乐提前结束：先保留原artifact并免费增加低音量固定CC0配乐床，成片audio24.066秒、尾隙0.000667秒，-50dB/1秒静默0、均值-19.2dB、峰-0.9dB；没有声称人工听审。前一未交付ZIP已归档，最终URL不变。
 - 源码根修复apad/atrim有限覆盖总时长，真实FFmpeg先RED短对白输出0.5秒、长对白6秒，修复两者严格3秒且末尾RMS>0.005，58项回归/lint/格式通过。后台单独精确构建与验证中，不重建生产Web。
 - 下载 https://comic.cloudsentryai.com/api/short-videos/automations/cmwwafr1z0000nf32wcoukzjt/items/cmwwafrtf0010nf32p5odvmii/package；作品 https://comic.cloudsentryai.com/short-videos/cmwwafr7t0004nf32w37bqkou。私有回执/tmp/comic-quality-upgrade与.codex/artifacts/quality-upgrade-20261125；单次任务保持暂停，原每日任务保持启用。无平台投稿、浏览器进程或目录重装。
+
+
+## 2026-11-25T16:05:55.803873+00:00 配乐EOF后台修复上线完成
+- 源码84b8cf2，1130输入SHA精确匹配、完整类型/后台构建通过，候选无生产env；worker SHA 429aca36a7d743cb9ed16253981eb2d149aecdc17cfd09121934549ad6e31984。
+- 全0在途审计后仅切换worker，55.41秒成功，Web仍8ac5692且PID不变；配置、业务数量与迁移保持。新后台已含有限补足侧链修复，未执行新付费请求。备份/backup/motion-comic-quality-20261125T153846Z/audio-refinement含旧worker/env私密备份、来源SHA与成功回执，失败自动恢复旧worker。
+- 最新真实包已下载/解包/逐帧与音轨检测通过，三agent内容/导演/运维复核结束。最终仅保留未跟踪私有artifacts，不提交媒体或凭据；init/taskflow/governance完成，ECC为补充。
