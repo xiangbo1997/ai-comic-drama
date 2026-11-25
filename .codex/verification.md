@@ -709,3 +709,32 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 - 隔离PG测试容器已停止；构建临时swap待内存余量足够后安全清理，避免打断正在扫码的浏览器。项目三协议沿用，ECC只补充；sequential-thinking已执行，无新agent。MCP Playwright在最终辅助检查中缺少默认Chrome，实际线上HTTP/驱动验证不依赖该工具，未安装或更改浏览器配置。
 
 2026-11-25T05:36:54.639794+00:00 清理补充：隔离容器停止；临时构建swap因线上扫码浏览器占用保留安全余量，已配置瞬态ai-comic-qr-fix-swap-cleanup.timer，12分钟后检查，此后每5分钟重试；仅在内存+其他swap空余超过本swap占用512MiB时关闭删除指定/tmp/comic-qr-fix.swap，成功后停止timer。原swap不动，回执在私有发布备份temporary-swap-cleanup.json。未结束正在登录的浏览器。
+
+
+## 2026-11-25T08:54:31.232884+00:00 本人反馈已扫码后的状态核验
+用户称已扫码。按sequential-thinking与项目init/taskflow/governance、安全补充执行，只读查询会话/任务与凭据存在布尔值，不读取Cookie或登录密文。最新会话SCAN_REQUIRED、账号PENDING、encryptedLoginSaved=false，CHECK任务运行；08:48:56Z原LOGIN被取消后新CHECK创建。源码确认check会取消当前LOGIN并创建新浏览器，可能使已扫码上下文丢失；当前不重置、不重启服务、不上传/投稿，先核实手机确认结果。前次构建临时swap已于05:49:19Z移除，原swap保留。回退为仅撤销本次文档记录，无生产修改。
+
+
+## 2026-11-25T09:08:11.593059+00:00 手机成功识别修复验证
+- 三协议/TDD/security/verification沿用，sequential-thinking调用；五项MCP enabled。公开主脚本main.acc410ed.js确认本人接口/aweme/v1/creator/pc/user/info/及uid、user_profile.nick_name，不读取真实账号响应或Cookie。Context7确认Playwright response.text及事件时序。
+- TDD原实现2失败/17通过：check动作取消当前LOGIN并改写会话，原始长ID/当前昵称结构不识别。实现检查时复用活跃扫码任务；读取原始JSON并用Node22 reviver source保留ID；限制本人接口并拒绝失败/关联账号响应。
+- 最终27定向（13隔离PG/8驱动/6契约）通过，2页面通过；覆盖行90.33%、分支79.57%、函数82.1%。改动ESLint通过；一次从根目录运行lint无配置失败，改app工作目录后通过，非业务失败。
+- 最新生产会话ERROR/BROWSER_QR_UNAVAILABLE，未保存登录；该次官方手机成功不能当服务器已CONNECTED。保留原账号记录，不伪造绑定。无生产上传/收费/投稿。
+- 精确1117项源码含21首既有BGM，隔离Web/worker构建中；私有备份/backup/short-video-login-fix-20261125T090708Z。无schema/依赖/env变化，回退仅恢复593881e构建和版本，保留登录记录。
+
+
+## 2026-11-25T09:16:58.000619+00:00 扫码后90秒误判补充修复
+- 中间版本ae44a94已部署，18项线上检查通过，但恢复登录请求的二维码验收失败BROWSER_QR_UNAVAILABLE；未把中间结果误报连接成功。
+- 复审发现：首次取码90秒guard在二维码出现后仍会执行，若扫码使二维码消失而身份请求尚未完成，可误判并关闭已确认上下文。TDD新回归在原实现失败；最终按qrShown只约束首次加载，完整登录期限仍由worker的10分钟截止控制。等待身份显示CONFIRM_IN_APP，清理旧码时间戳，未核实身份不保存凭据。
+- 最终28定向/2UI、ESLint通过；隔离真实浏览器覆盖120秒后扫码再返回身份，PG覆盖先隐藏旧码/未保存凭据、后确认身份加密保存。新增模块覆盖行90.83%、分支79.72%、函数84.21%。
+- 最终源提交18ea948，正常钩子通过，1117项SHA与构建快照匹配；完整Web/worker构建中。真实未登录官方驱动取码21322字节，不保存图片、不读取账号凭据。最终私有备份/backup/short-video-login-confirm-20261125T091604Z，前版ae44a94；原593881e备份仍保留。
+- 测试隔离PG停止。临时构建swap在首次构建后已安全删除；为补充回归/构建重新建立同名2GiB临时文件，最终清理不动原swap。无生产迁移/env/发布开关变更、无上传/收费/投稿。
+
+
+## 2026-11-25T09:26:58.611053+00:00 最终上线与既有会话验收
+- 应用18ea948 Web/worker精确构建通过，最终切换65.32秒；18项内外网/匿名权限/旧JS/环境/业务数量/worker心跳检查通过（心跳3秒），两服务active、NRestarts=0。环境逐字节不变、无迁移/开关修改。
+- 线上恢复原绑定记录后初次取码仍遇BROWSER_QR_UNAVAILABLE，如实保留失败日志；没有据此声称已连接。之后只读定位实际后台页面状态：DOM complete、唯一二维码容器180x180、IMG naturalWidth512、无平台验证，安全重试成功。
+- 定位使用临时localhost Node inspector，仅抽取页面URL origin/path、已知控件数量/尺寸与状态布尔值，不读取Cookie/Token/用户文本。前两次探针因bundle变量page重命名为page2取错对象失败；第三次按编译源码正确取得状态。未改应用二进制，断点/临时引用清除，9229端口已确认关闭。
+- 原绑定二维码端点最终HTTP200/image/png/16683字节/no-store，匿名401；线上check实测sameLoginJob=true/noNewBrowserJob=true/originalDeadlinePreserved=true/frameStillAvailable=true。不新增账号，不替换成功取码后的浏览器。证据production-qr-result.json、production-check-result.json。
+- 已明确告知用户旧扫码上下文失效，需要在最上方现有绑定记录扫码确认新码一次；当前服务器尚未CONNECTED，等待本人操作，不把手机提示当服务端保存结果。没有登录代操作、上传、收费或投稿。
+- 隔离PG容器已停止；临时构建swap保留至后台扫码结束后，瞬态ai-comic-login-confirm-swap-cleanup.timer每5分钟在安全内存余量下清理指定文件，成功停止timer；原swap不动。三协议及ECC补充执行，verification已更新。
