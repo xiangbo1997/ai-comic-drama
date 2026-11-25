@@ -168,6 +168,9 @@ export interface SceneMedia {
 export interface ExportOptions {
   format: "mp4" | "webm";
   quality: "480p" | "720p" | "1080p";
+  /** 服务端资源策略：缺省保持旧中间片规格与并发，仅短动态漫显式选择。 */
+  clipQuality?: "480p" | "720p" | "1080p";
+  clipConcurrency?: 1 | 2 | 3;
   aspectRatio: "9:16" | "16:9" | "1:1";
   includeSubtitles: boolean;
   includeAudio: boolean;
@@ -778,7 +781,9 @@ async function sceneToVideoClip(
   voiceDuration?: number,
   mediaDownloader: typeof downloadFile = downloadFile
 ): Promise<SceneClip> {
-  const { width, height } = ASPECT_RATIOS[options.aspectRatio];
+  const { width, height } = options.clipQuality
+    ? resolveOutputDimensions(options.clipQuality, options.aspectRatio)
+    : ASPECT_RATIOS[options.aspectRatio];
   const outputPath = path.join(outputDir, `scene_${scene.order}.mp4`);
 
   const { effect, speed, motion, impact } = resolveSceneEffect(
@@ -1045,7 +1050,10 @@ export async function synthesizeVideoToPath<T>(
     // （20 镜 ≈ 100s+）。这里按 CLIP_CONCURRENCY 分批并发，让 IO 重叠、CPU 跑满
     // 多核，同时避免全并发同时 spawn 几十个 ffmpeg 进程导致 OOM/CPU 过载。
     // 关键：clips 必须按原 index 归位（成片分镜顺序），不能用完成顺序。
-    const CLIP_CONCURRENCY = 3;
+    const CLIP_CONCURRENCY =
+      options.clipConcurrency === 1 || options.clipConcurrency === 2
+        ? options.clipConcurrency
+        : 3;
     const clips: SceneClip[] = new Array(scenes.length);
     let doneCount = 0;
     for (let i = 0; i < scenes.length; i += CLIP_CONCURRENCY) {

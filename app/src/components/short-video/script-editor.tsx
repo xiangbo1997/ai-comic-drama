@@ -312,7 +312,7 @@ export function ScriptEditor({
           </details>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-medium">
-              分镜 · {script.shots.length} / 5
+              分镜 · {script.shots.length} / 12
             </p>
             <p
               className={
@@ -453,7 +453,7 @@ export function ScriptEditor({
           <button
             type="button"
             className={secondaryClass}
-            disabled={script.shots.length >= 5}
+            disabled={script.shots.length >= 12}
             onClick={() =>
               update({
                 ...script,

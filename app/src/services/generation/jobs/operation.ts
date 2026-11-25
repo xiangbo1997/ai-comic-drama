@@ -46,6 +46,15 @@ export async function createGenerationJob(
   if (options.executionRunId && options.shortVideoParent)
     throw new GenerationJobError(409, { error: "生成父任务范围不能混用" });
   if (
+    options.referenceArtifactIdentity !== undefined &&
+    (!options.shortVideoParent ||
+      typeof options.referenceArtifactIdentity !== "string" ||
+      !options.referenceArtifactIdentity.trim())
+  )
+    throw new GenerationJobError(409, {
+      error: "稳定参考素材身份仅允许已绑定的短视频父任务使用",
+    });
+  if (
     options.maxCost !== undefined &&
     (!Number.isSafeInteger(options.maxCost) ||
       options.maxCost < 0 ||
@@ -56,13 +65,21 @@ export async function createGenerationJob(
     });
   }
   const originalInput = data.input as Prisma.InputJsonObject;
+  // 签名URL可续期，素材身份不可变；只归一化指纹，实际请求仍保存原始交付URL。
+  const fingerprintInput = options.referenceArtifactIdentity
+    ? {
+        ...originalInput,
+        referenceImage: options.referenceArtifactIdentity,
+        referenceImages: [options.referenceArtifactIdentity],
+      }
+    : originalInput;
   const requestFingerprint = createHash("sha256")
     .update(
       JSON.stringify({
         type: data.type,
         projectId: data.projectId,
         sceneId: data.sceneId,
-        input: originalInput,
+        input: fingerprintInput,
         maxCost: options.maxCost,
         expectedSceneImageUrl: options.expectedSceneImageUrl,
         expectedVideoUrl: options.expectedVideoUrl,

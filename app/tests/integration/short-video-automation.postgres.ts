@@ -43,6 +43,7 @@ import { createAccount } from "@/services/short-video/accounts";
 import { listTemplates, json } from "@/services/short-video/store";
 import { encrypt } from "@/lib/encryption";
 import { script } from "../fixtures/short-video";
+import { directedScript } from "../fixtures/short-video-directed";
 import { localDay } from "@/lib/short-video/automation";
 import { insertScript } from "@/services/short-video/scripts";
 import { operationId } from "@/services/short-video/automation-helpers";
@@ -771,7 +772,7 @@ describe("每日自动运营持久化", () => {
     current = await act(a.id, current.version, "pause");
     vi.mocked(chatCompletion)
       .mockClear()
-      .mockResolvedValue(JSON.stringify(script));
+      .mockResolvedValue(JSON.stringify(directedScript));
     await driveRun(lease!);
     expect(chatCompletion).not.toHaveBeenCalled();
     await act(a.id, current.version, "enable");
@@ -785,6 +786,33 @@ describe("每日自动运营持久化", () => {
         })
       ).status
     ).toBe("COMPLETED");
+  });
+  it("新动态漫脚本质量拒绝为确定失败且保留输出，不进入UNKNOWN或开始生图", async () => {
+    const { dayId } = await searched();
+    await sweepAutomations();
+    await sweepAutomations();
+    await sweepAutomations();
+    const item = await firstItem(dayId);
+    const lease = await acquireRunLease(
+      item.scriptRunId!,
+      randomUUID(),
+      "quality-rejection"
+    );
+    vi.mocked(chatCompletion).mockResolvedValue(JSON.stringify(script));
+    await driveRun(lease!);
+    const run = await prisma.svRun.findUniqueOrThrow({
+      where: { id: item.scriptRunId! },
+      include: { steps: true },
+    });
+    expect(run.status).toBe("FAILED");
+    expect(run.reservedCredits).toBe(0);
+    expect(run.steps[0].status).toBe("FAILED");
+    expect(run.steps[0].output).toMatchObject({
+      reviewRequired: true,
+      rejectionCode: "SCRIPT_DIRECTION_INVALID",
+      rejectedScript: { title: script.title },
+    });
+    expect(await prisma.svArtifact.count({ where: { runId: run.id } })).toBe(0);
   });
   it("计划落库但条目未记录时，重启按同一请求键找回原计划", async () => {
     const { dayId } = await searched();

@@ -8,7 +8,12 @@ import {
 import { getVideoModelCapability } from "@/services/ai/video-capabilities";
 import { stableHash } from "@/lib/short-video/hash";
 import { invariant } from "@/lib/short-video/errors";
-import { ScriptRunZ, RenderPlanZ, ScriptZ } from "@/lib/short-video/contracts";
+import {
+  ScriptRunZ,
+  RenderPlanZ,
+  ScriptZ,
+  ShotDirectionZ,
+} from "@/lib/short-video/contracts";
 import {
   receipt,
   replayReceipt,
@@ -37,6 +42,7 @@ export const PlanZ = z.object({
   sceneMap: z
     .array(
       z.object({
+        ...ShotDirectionZ.shape,
         key: z.string(),
         sceneId: z.string(),
         description: z.string(),
@@ -176,7 +182,7 @@ export async function createScriptPlan(
   const replay = await replayReceipt(userId, `script-plan:${videoId}`, input);
   if (replay) return replay;
   const config = await configState(userId, { LLM: input.llmConfigId });
-  const prices = await priceState();
+  const prices = await priceState(input.renderMode);
   return receipt(userId, `script-plan:${videoId}`, input, async (tx) => {
     const video = await ownedVideo(userId, videoId, tx);
     await assertIdle(tx, videoId);
@@ -192,6 +198,7 @@ export async function createScriptPlan(
     );
     const plan: Plan = {
       kind: "SCRIPT",
+      ...(input.renderMode ? { renderMode: input.renderMode } : {}),
       videoVersion: video.version,
       snapshot: json(scriptSnapshot(video)),
       configIds: { LLM: input.llmConfigId },
@@ -314,6 +321,7 @@ export async function createRenderPlan(
         narration: shot.narration,
         duration: shot.durationSec,
         subtitle: shot.subtitle,
+        ...ShotDirectionZ.parse(shot),
       });
       const characters = script.characters
         .filter((c) => shot.characterKeys.includes(c.key))
@@ -325,11 +333,24 @@ export async function createRenderPlan(
         cost: prices.image,
         input: {
           sceneId: scene.id,
-          prompt: `${shot.imagePrompt}\n原创角色设定：${characters}`.slice(
-            0,
-            6000
-          ),
+          prompt:
+            `${shot.visualState ? `静态关键帧：${shot.visualState}\n` : ""}${shot.imagePrompt}\n原创角色设定：${characters}\n画面内不生成文字、字幕、字母、商标或水印；对话和梗由后期字幕表达。`.slice(
+              0,
+              6000
+            ),
           configId: configIds.IMAGE,
+          ...(isMotion && shot.visualState
+            ? (() => {
+                const anchor = script.shots
+                  .slice(0, i)
+                  .find((s) =>
+                    s.characterKeys.some((k) => shot.characterKeys.includes(k))
+                  );
+                return anchor
+                  ? { referenceStepKey: `image:${anchor.key}:1` }
+                  : {};
+              })()
+            : {}),
         },
       });
       if (capability)

@@ -11,6 +11,8 @@ export class GenerationJobError extends Error {
 export interface InternalGenerationOptions {
   operationKey?: string;
   shortVideoParent?: { runId: string; leaseToken: string };
+  /** 执行器核对归属后的参考素材ID+摘要；仅短视频使用，签名URL不作为幂等身份。 */
+  referenceArtifactIdentity?: string;
   awaitCompletion?: boolean;
   beforeUpstream?: () => Promise<void>;
   executionRunId?: string;

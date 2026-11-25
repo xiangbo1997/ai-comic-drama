@@ -11,6 +11,7 @@ import {
 } from "@/lib/short-video/automation";
 import { invariant } from "@/lib/short-video/errors";
 import { shortVideoConfig } from "@/lib/short-video/config";
+import { assertTtsReady } from "./tts-preflight";
 import { configState } from "./plans";
 import { dto, json, receipt, type Tx } from "./store";
 
@@ -22,6 +23,7 @@ async function validateConfig(userId: string, config: AutomationConfig) {
   if (config.renderMode === "video") ids.VIDEO = config.videoConfigId!;
   if (config.ttsEnabled) ids.TTS = config.ttsConfigId!;
   await configState(userId, ids);
+  if (config.ttsEnabled) await assertTtsReady(userId, config.ttsConfigId!);
   if (config.searchConfigId) {
     const { searchConfig } = await import("./hot-discovery/store");
     await searchConfig(userId, config.searchConfigId);

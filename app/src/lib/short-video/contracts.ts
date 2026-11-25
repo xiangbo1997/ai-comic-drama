@@ -7,6 +7,33 @@ export const RequestZ = z.object({ requestId: z.uuid() });
 export const VersionZ = RequestZ.extend({
   expectedVersion: z.number().int().positive(),
 });
+// 导演字段可选，旧脚本及请求指纹保持不变；新动态漫生成另做节奏验收。
+export const ShotDirectionZ = z.object({
+  visualState: text(1600).min(1).optional(),
+  beat: z
+    .enum(["hook", "setup", "escalation", "reversal", "payoff"])
+    .optional(),
+  shotSize: z.enum(["wide", "medium", "closeup", "detail"]).optional(),
+  motion: z
+    .enum(["zoomIn", "zoomOut", "panLeft", "panRight"])
+    .nullable()
+    .optional(),
+  impact: z.enum(["shake", "flash", "freeze"]).nullable().optional(),
+});
+export const TrendContextZ = z
+  .object({
+    topicTitle: text(200).min(1),
+    sourceUrl: z.url().max(2048).nullable(),
+    evidenceKind: z.enum([
+      "PUBLIC_BOARD",
+      "AGGREGATE_BOARD",
+      "WEB_SEARCH",
+      "EVERGREEN",
+    ]),
+    observedAt: z.iso.datetime({ offset: true }).nullable(),
+    adaptation: text(1000).min(1),
+  })
+  .strict();
 export const ScriptZ = z
   .object({
     schemaVersion: z.literal(1),
@@ -15,6 +42,7 @@ export const ScriptZ = z
     premise: text(1000).min(1),
     targetDurationSec: z.number().int().min(15).max(30),
     aspectRatio: z.literal("9:16"),
+    trendContext: TrendContextZ.optional(),
     characters: z
       .array(
         z
@@ -30,6 +58,7 @@ export const ScriptZ = z
       .array(
         z
           .object({
+            ...ShotDirectionZ.shape,
             key: id,
             durationSec: z.number().int().min(1).max(15),
             description: text(3000).min(1),
@@ -43,7 +72,7 @@ export const ScriptZ = z
           .strict()
       )
       .min(1)
-      .max(5),
+      .max(12),
     ending: text(1000),
     suggestedCaption: text(2000),
     hashtags: z.array(text(80).min(1)).max(10),
@@ -102,6 +131,7 @@ export const ScriptSaveZ = RequestZ.extend({
   content: ScriptZ,
 }).strict();
 export const ScriptRunZ = RequestZ.extend({
+  renderMode: z.enum(["video", "motion"]).optional(),
   llmConfigId: id,
   templateVersion: z.number().int().positive(),
   expectedVideoVersion: z.number().int().positive(),

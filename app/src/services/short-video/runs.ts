@@ -4,7 +4,15 @@ import { RunActionZ } from "@/lib/short-video/contracts";
 import { invariant } from "@/lib/short-video/errors";
 import { shortVideoConfig } from "@/lib/short-video/config";
 import { PlanZ, configState, priceState, type Plan } from "./plans";
-import { receipt, runLock, assertIdle, dto, type Tx } from "./store";
+import {
+  receipt,
+  replayReceipt,
+  runLock,
+  assertIdle,
+  dto,
+  type Tx,
+} from "./store";
+import { assertTtsReady } from "./tts-preflight";
 export async function ownedRun(userId: string, id: string, tx: Tx = prisma) {
   const run = await tx.svRun.findFirst({
     where: { id, userId },
@@ -123,6 +131,17 @@ export async function verifyScenes(
 }
 export async function controlRun(userId: string, id: string, raw: unknown) {
   const input = RunActionZ.parse(raw);
+  const replay = await replayReceipt(userId, `run:${id}:action`, input);
+  if (replay) return readRun(userId, replay.id);
+  // 能力探针在事务外执行，避免网络等待持有用户/运行锁；真正确认仍复查配置指纹。
+  if (input.action === "confirm") {
+    const run = await ownedRun(userId, id);
+    if (run.kind === "RENDER" && run.status === "PLANNED") {
+      const plan = PlanZ.parse(run.plan);
+      if (plan.ttsEnabled && plan.configIds.TTS)
+        await assertTtsReady(userId, plan.configIds.TTS);
+    }
+  }
   await receipt(userId, `run:${id}:action`, input, async (tx) => {
     await runLock(tx, id);
     const run = await ownedRun(userId, id, tx);

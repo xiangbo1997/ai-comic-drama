@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 const mocks = vi.hoisted(() => ({
   find: vi.fn(),
   run: vi.fn(),
@@ -7,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   ownProject: vi.fn(),
   ownScene: vi.fn(),
+  shortVideoRun: vi.fn(),
+  shortVideoStep: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
@@ -17,6 +21,8 @@ vi.mock("@/lib/prisma", () => {
       create: mocks.create,
       updateMany: mocks.update,
     },
+    svRun: { findUnique: mocks.shortVideoRun },
+    svRunStep: { findFirst: mocks.shortVideoStep },
   };
   return {
     prisma: {
@@ -50,6 +56,7 @@ beforeEach(() => {
   mocks.update.mockResolvedValue({ count: 1 });
   mocks.run.mockResolvedValue({ output: { status: "running" } });
 });
+afterEach(() => vi.unstubAllEnvs());
 describe("durable generation operation receipts", () => {
   it("locks and persists PENDING before notifying the runner", async () => {
     const callback = vi.fn(async () => {
@@ -125,6 +132,175 @@ describe("durable generation operation receipts", () => {
     ).rejects.toMatchObject({ status: 409 });
     expect(mocks.create).toHaveBeenCalledOnce();
   });
+  it("reuses one short-video reference job when only delivery URL signatures change", async () => {
+    const referenced = {
+      ...data,
+      input: {
+        userId: "u1",
+        prompt: "same scene",
+        referenceImage: "https://store.test/image?signature=old",
+        referenceImages: ["https://store.test/image?signature=old"],
+      },
+    };
+    const scoped = {
+      operationKey: "sv-image-op",
+      shortVideoParent: { runId: "sv1", leaseToken: "lease1" },
+      referenceArtifactIdentity: "artifact1:" + "a".repeat(64),
+      maxCost: 3,
+    };
+    const original = await createGenerationJob(
+      { data: referenced },
+      "u1",
+      scoped
+    );
+    mocks.find.mockResolvedValue(original);
+    const replay = await createGenerationJob(
+      {
+        data: {
+          ...referenced,
+          input: {
+            ...referenced.input,
+            referenceImage: "https://store.test/image?signature=new",
+            referenceImages: ["https://store.test/image?signature=new"],
+          },
+        },
+      },
+      "u1",
+      scoped
+    );
+    expect(replay.id).toBe(original.id);
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.update).not.toHaveBeenCalled();
+    const savedInput = original.input as Prisma.JsonObject;
+    expect(savedInput.referenceImage).toBe(referenced.input.referenceImage);
+    expect(savedInput.referenceImages).toEqual(
+      referenced.input.referenceImages
+    );
+    expect(referenced.input.referenceImage).toContain("signature=old");
+  });
+  it("stable reference receipts still reject changed identity, prompt, user or run", async () => {
+    const referenced = {
+      ...data,
+      input: {
+        userId: "u1",
+        prompt: "scene",
+        referenceImage: "https://store.test/image?signature=old",
+      },
+    };
+    const scoped = {
+      operationKey: "sv-image-op",
+      shortVideoParent: { runId: "sv1", leaseToken: "lease1" },
+      referenceArtifactIdentity: "artifact1:" + "a".repeat(64),
+      maxCost: 3,
+    };
+    const original = await createGenerationJob(
+      { data: referenced },
+      "u1",
+      scoped
+    );
+    mocks.find.mockResolvedValue(original);
+    await expect(
+      createGenerationJob({ data: referenced }, "u1", {
+        ...scoped,
+        referenceArtifactIdentity: "artifact2:" + "a".repeat(64),
+      })
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      createGenerationJob({ data: referenced }, "u1", {
+        ...scoped,
+        referenceArtifactIdentity: "artifact1:" + "b".repeat(64),
+      })
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      createGenerationJob(
+        {
+          data: {
+            ...referenced,
+            input: { ...referenced.input, prompt: "changed" },
+          },
+        },
+        "u1",
+        scoped
+      )
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      createGenerationJob({ data: referenced }, "other", scoped)
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      createGenerationJob({ data: referenced }, "u1", {
+        ...scoped,
+        shortVideoParent: { runId: "sv2", leaseToken: "lease2" },
+      })
+    ).rejects.toMatchObject({ status: 409 });
+    expect(mocks.create).toHaveBeenCalledOnce();
+  });
+  it("rejects stable reference identity outside a short-video parent before creating a job", async () => {
+    for (const scope of [{}, { executionRunId: "assistant-run" }])
+      await expect(
+        createGenerationJob({ data }, "u1", {
+          ...scope,
+          operationKey: "op",
+          referenceArtifactIdentity: "artifact:hash",
+        })
+      ).rejects.toMatchObject({ status: 409 });
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.lock).not.toHaveBeenCalled();
+  });
+  it("rejects empty stable identity instead of disabling reference conflict checks", async () => {
+    for (const referenceArtifactIdentity of ["", " "])
+      await expect(
+        createGenerationJob({ data }, "u1", {
+          operationKey: "sv-op",
+          shortVideoParent: { runId: "sv1", leaseToken: "lease" },
+          referenceArtifactIdentity,
+        })
+      ).rejects.toMatchObject({ status: 409 });
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+  it("preserves the original fingerprint for callers without stable reference identity", async () => {
+    const legacy = {
+      ...data,
+      input: {
+        userId: "u1",
+        prompt: "legacy",
+        referenceImage: "https://store.test/image?signature=old",
+      },
+    };
+    const task = await createGenerationJob({ data: legacy }, "u1", options);
+    const expected = createHash("sha256")
+      .update(
+        JSON.stringify({
+          type: legacy.type,
+          projectId: legacy.projectId,
+          sceneId: legacy.sceneId,
+          input: legacy.input,
+          maxCost: options.maxCost,
+          expectedSceneImageUrl: undefined,
+          expectedVideoUrl: undefined,
+          llmConfigId: undefined,
+          disableRetries: undefined,
+        })
+      )
+      .digest("hex");
+    expect((task.input as Prisma.JsonObject).requestFingerprint).toBe(expected);
+    mocks.find.mockResolvedValue(task);
+    await expect(
+      createGenerationJob(
+        {
+          data: {
+            ...legacy,
+            input: {
+              ...legacy.input,
+              referenceImage: "https://store.test/image?signature=new",
+            },
+          },
+        },
+        "u1",
+        options
+      )
+    ).rejects.toMatchObject({ status: 409 });
+    expect(mocks.create).toHaveBeenCalledOnce();
+  });
   it("locks the running parent before claiming a child", async () => {
     expect(await claimGenerationJob("task1", true, "run1")).toBe(true);
     expect(mocks.run).toHaveBeenCalledWith({
@@ -154,5 +330,51 @@ describe("durable generation operation receipts", () => {
       projectId: "p1",
       project: { userId: "u1" },
     });
+  });
+  it("a short-video reference receipt is claimable only with its current parent lease and scope", async () => {
+    vi.stubEnv("SHORT_VIDEO_ENABLED", "true");
+    vi.stubEnv("SHORT_VIDEO_AUTO_SUBMIT_ENABLED", "true");
+    const parent = {
+      id: "sv1",
+      userId: "u1",
+      status: "RUNNING",
+      confirmedAt: new Date(),
+      leaseToken: "lease",
+      leaseUntil: new Date(Date.now() + 60_000),
+      video: { projectId: "p1" },
+      user: { id: "u1", role: "ADMIN", status: "ACTIVE" },
+    };
+    const child = {
+      ...data,
+      input: { userId: "u1", shortVideoRunId: "sv1", operationKey: "sv-op" },
+    };
+    mocks.shortVideoRun.mockResolvedValue(parent);
+    mocks.shortVideoStep.mockResolvedValue({ operationKey: "sv-op" });
+    mocks.run.mockResolvedValue(child);
+    const scope = { runId: "sv1", leaseToken: "lease" };
+    expect(await claimGenerationJob("task1", true, undefined, scope)).toBe(
+      true
+    );
+    expect(mocks.update).toHaveBeenCalledOnce();
+    mocks.update.mockClear();
+    for (const changed of [
+      { ...parent, leaseUntil: new Date(Date.now() - 1_000) },
+      { ...parent, leaseToken: "old-lease" },
+      { ...parent, status: "STOPPED" },
+    ]) {
+      mocks.shortVideoRun.mockResolvedValue(changed);
+      expect(await claimGenerationJob("task1", true, undefined, scope)).toBe(
+        false
+      );
+    }
+    mocks.shortVideoRun.mockResolvedValue(parent);
+    mocks.run.mockResolvedValue({
+      ...child,
+      input: { ...child.input, userId: "other" },
+    });
+    expect(await claimGenerationJob("task1", true, undefined, scope)).toBe(
+      false
+    );
+    expect(mocks.update).not.toHaveBeenCalled();
   });
 });

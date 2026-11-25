@@ -150,6 +150,7 @@ async function advanceItem(
     const ref = await createScriptPlan(userId, video.id, {
       requestId: operationId(item.id, "script"),
       llmConfigId: config.llmConfigId,
+      renderMode: config.renderMode,
       templateVersion: video.template.version,
       expectedVideoVersion: video.version,
     });

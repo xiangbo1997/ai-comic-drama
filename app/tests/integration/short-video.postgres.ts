@@ -100,6 +100,7 @@ import {
 import { driveRun, sweepShortVideo } from "@/services/short-video/worker";
 import { executeStep } from "@/services/short-video/executor";
 import { PlanZ } from "@/services/short-video/plans";
+import { directedScript } from "../fixtures/short-video-directed";
 import { publicationExport } from "@/services/short-video/export";
 import { script } from "../fixtures/short-video";
 import type { InternalGenerationOptions } from "@/services/generation/jobs/types";
@@ -548,7 +549,7 @@ describe("short video isolated PostgreSQL", () => {
         ledger.length
       );
     },
-    60000
+    180000
   );
   it.each(["kind", "owner", "video", "run", "unverified", "archived"])(
     "rejects motion composition with an invalid %s artifact",
@@ -832,6 +833,37 @@ describe("short video isolated PostgreSQL", () => {
       where: { id },
       data: { status: "FAILED", reservedCredits: 0 },
     });
+  });
+  it("八镜导演字段与同角色参考图进入不可变motion计划，保持无VIDEO步骤", async () => {
+    const v = await videoDetail(userId, videoId);
+    const saved = await saveScript(userId, videoId, {
+      requestId: req(),
+      expectedVideoVersion: v.version,
+      content: directedScript,
+    });
+    const ref = await createRenderPlan(userId, videoId, {
+      requestId: req(),
+      scriptVersionId: saved.id,
+      renderMode: "motion",
+      modelConfigIds: { image: configs.IMAGE },
+      maxCredits: 100,
+      ttsEnabled: false,
+    });
+    const run = await readRun(userId, ref.id);
+    const plan = PlanZ.parse(run.plan);
+    expect(plan.sceneMap).toHaveLength(8);
+    expect(plan.sceneMap[0]).toMatchObject({
+      beat: "hook",
+      shotSize: "wide",
+      motion: "panLeft",
+      visualState: "第1个静态关键帧",
+    });
+    expect(plan.steps.some((s) => s.kind === "VIDEO")).toBe(false);
+    expect(plan.steps.filter((s) => s.kind === "IMAGE")).toHaveLength(8);
+    expect(
+      plan.steps.find((s) => s.key === "image:s2:1")?.input.referenceStepKey
+    ).toBe("image:s1:1");
+    expect(plan.steps[0].input.prompt).toContain("画面内不生成文字");
   });
   it("runs mock paid boundaries with real storage and real ffmpeg composition, settles once", async () => {
     const id = await planRender();

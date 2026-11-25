@@ -7,10 +7,20 @@ import {
 import { invariant } from "@/lib/short-video/errors";
 import { stableHash } from "@/lib/short-video/hash";
 import { receipt, ownedVideo, assertIdle, json, type Tx } from "./store";
+import { selectedTrendFromBrief } from "@/lib/short-video/trend-context";
 export function scriptSnapshot(video: Awaited<ReturnType<typeof ownedVideo>>) {
   return {
     title: video.title,
     brief: video.brief,
+    selectedTrend:
+      selectedTrendFromBrief(video.brief) ??
+      video.sources
+        .map(({ source }) => {
+          const meta = source.rawMetadata as { selectedTrend?: unknown } | null;
+          return meta?.selectedTrend;
+        })
+        .find(Boolean) ??
+      null,
     sources: video.sources.map(({ source }) => ({
       id: source.id,
       summary: source.summary,

@@ -18,6 +18,42 @@ afterEach(() => {
 });
 
 describe("多分镜导出内存回归", () => {
+  it("短动态漫可按输出尺寸串行合成，中间片不放大成1080p", async () => {
+    let active = 0,
+      peak = 0;
+    vi.mocked(runFFmpeg).mockImplementation(async (args) => {
+      if (/scene_\d+\.mp4$/.test(args.at(-1) || "")) {
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active--;
+      }
+    });
+    await synthesizeVideoToPath(
+      Array.from({ length: 3 }, (_, i) => ({
+        id: `c${i}`,
+        order: i,
+        duration: 1,
+      })),
+      {
+        format: "mp4",
+        quality: "720p",
+        clipQuality: "720p",
+        clipConcurrency: 1,
+        aspectRatio: "9:16",
+        includeSubtitles: false,
+        includeAudio: false,
+        aiDisclosure: { enabled: false },
+      },
+      async () => "done"
+    );
+    expect(peak).toBe(1);
+    const clips = vi
+      .mocked(runFFmpeg)
+      .mock.calls.filter(([args]) => /scene_\d+\.mp4$/.test(args.at(-1) || ""));
+    expect(clips).toHaveLength(3);
+    for (const [args] of clips) expect(args.join(" ")).toContain("720x1280");
+  });
   it("29 镜转场合并限制每路解码、滤镜和编码线程，并保留全部转场", async () => {
     vi.stubEnv("ENABLE_VIDEO_XFADE", "1");
     const scenes = Array.from({ length: 29 }, (_, i) => ({

@@ -77,6 +77,40 @@ describe("short video contracts", () => {
       }).success
     ).toBe(false);
   });
+  it("accepts eight directed comic frames and preserves legacy scripts exactly", () => {
+    expect(ScriptZ.parse(script)).toEqual(script);
+    const directed = {
+      ...script,
+      targetDurationSec: 24,
+      trendContext: {
+        topicTitle: "DJ炒饭",
+        sourceUrl: "https://www.douyin.com/hot",
+        evidenceKind: "PUBLIC_BOARD",
+        observedAt: "2026-11-25T13:37:00Z",
+        adaptation: "把订单当打碟指令，食客成为节拍器",
+      },
+      shots: Array.from({ length: 8 }, (_, i) => ({
+        ...script.shots[0],
+        key: `s${i}`,
+        durationSec: 3,
+        visualState: "一只猫举着锅铲的静态关键帧",
+        beat: i === 0 ? "hook" : "escalation",
+        shotSize: "closeup",
+        motion: "zoomOut",
+        impact: null,
+      })),
+    };
+    expect(ScriptZ.parse(directed)).toEqual(directed);
+    expect(
+      ScriptZ.safeParse({
+        ...directed,
+        shots: directed.shots.map((s) => ({
+          ...s,
+          motion: "arbitrary_filter",
+        })),
+      }).success
+    ).toBe(false);
+  });
   it("hashes content independent of object insertion order", () => {
     expect(stableHash({ a: 1, b: { x: 2, y: 3 } })).toBe(
       stableHash({ b: { y: 3, x: 2 }, a: 1 })
