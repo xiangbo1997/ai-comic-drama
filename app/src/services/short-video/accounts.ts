@@ -74,7 +74,7 @@ export async function disconnectAccount(
 ) {
   const input = VersionZ.strict().parse(raw);
   await receipt(userId, `account:${id}:disconnect`, input, async (tx) => {
-    await ownedAccount(userId, id, tx);
+    const account = await ownedAccount(userId, id, tx);
     invariant(
       (
         await tx.svAccount.updateMany({
@@ -89,6 +89,22 @@ export async function disconnectAccount(
         })
       ).count
     );
+    if (account.mode === "BROWSER") {
+      await tx.svBrowserSession.updateMany({
+        where: { accountId: id, userId },
+        data: {
+          revokedAt: new Date(),
+          status: "REVOKED",
+          automationAllowedAt: null,
+          frameUpdatedAt: null,
+          version: { increment: 1 },
+        },
+      });
+      await tx.svBrowserJob.updateMany({
+        where: { userId, session: { accountId: id }, status: "PENDING" },
+        data: { status: "CANCELLED" },
+      });
+    }
     return { id };
   });
   return ownedAccount(userId, id);

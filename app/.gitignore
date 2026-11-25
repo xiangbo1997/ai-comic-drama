@@ -49,6 +49,7 @@ next-env.d.ts
 # Playwright
 /test-results/
 /playwright-report/
+/.private/
 app/.claude/agent-memory/
 
 # 本地存储降级产物（未配 R2 时用户上传与生成的媒体落在此处）。

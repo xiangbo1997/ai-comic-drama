@@ -10,6 +10,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { HotDiscovery } from "./hot-discovery";
+import { BrowserAccounts } from "./browser-accounts";
 import { PublicationMetrics } from "./publication-metrics";
 import { ScriptEditor, scriptValidationMessage } from "./script-editor";
 import { CreationTools } from "./creation-tools";
@@ -156,6 +157,7 @@ const statuses: Record<string, string> = {
   SCRIPT: "脚本",
   RENDER: "成片生成",
   VERIFIED: "已核验",
+  BROWSER: "本人扫码浏览器账号",
   APPROVED: "已批准，待排期",
   SCHEDULED: "已排期",
   AWAITING_MANUAL: "待人工发布",
@@ -864,6 +866,7 @@ export function ShortVideoWorkbench({
           </Panel>
         </>
       )}
+      {mode === "accounts" && <BrowserAccounts onChanged={() => void load()} />}
       {mode === "accounts" && (
         <Panel title="新增人工发布账号">
           <p>账号昵称仅供识别，不代表完成平台授权；AUTO 在权限核验后开放。</p>
@@ -1769,7 +1772,7 @@ export function ShortVideoWorkbench({
                         caps?.platforms.some(
                           (c) =>
                             c.platform === a.platform &&
-                            c.publish === "VERIFIED"
+                            ["VERIFIED", "EXPERIMENTAL"].includes(c.publish)
                         )
                     )
                   }

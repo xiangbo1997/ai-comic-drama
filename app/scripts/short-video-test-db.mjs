@@ -30,33 +30,38 @@ try {
   await client.query(
     "CREATE TABLE IF NOT EXISTS sv_test_migrations (name text primary key, applied_at timestamptz not null default now())"
   );
-  const name = "20261119000000_add_short_video";
-  const applied = await client.query(
-    "SELECT name FROM sv_test_migrations WHERE name=$1",
-    [name]
-  );
-  if (!applied.rowCount) {
-    await client.query("BEGIN");
-    try {
-      await client.query(
-        await readFile(
-          new URL(
-            `../prisma/migrations/${name}/migration.sql`,
-            import.meta.url
-          ),
-          "utf8"
-        )
-      );
-      await client.query("INSERT INTO sv_test_migrations(name) VALUES ($1)", [
-        name,
-      ]);
-      await client.query("COMMIT");
-      console.log("隔离库：新增迁移已应用");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    }
-  } else console.log("隔离库：迁移已登记，重复部署不重复执行SQL");
+  for (const name of [
+    "20261119000000_add_short_video",
+    "20261124000000_add_short_video_automations",
+    "20261124010000_add_short_video_browser",
+  ]) {
+    const applied = await client.query(
+      "SELECT name FROM sv_test_migrations WHERE name=$1",
+      [name]
+    );
+    if (!applied.rowCount) {
+      await client.query("BEGIN");
+      try {
+        await client.query(
+          await readFile(
+            new URL(
+              `../prisma/migrations/${name}/migration.sql`,
+              import.meta.url
+            ),
+            "utf8"
+          )
+        );
+        await client.query("INSERT INTO sv_test_migrations(name) VALUES ($1)", [
+          name,
+        ]);
+        await client.query("COMMIT");
+        console.log("隔离库：新增迁移已应用");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
+    } else console.log("隔离库：迁移已登记，重复部署不重复执行SQL");
+  }
   const sentinel = await client.query(
     "SELECT id FROM \"User\" WHERE id='sv-migration-sentinel'"
   );

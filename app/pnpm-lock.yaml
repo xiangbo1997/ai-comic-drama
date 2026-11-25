@@ -93,6 +93,9 @@ importers:
       pg:
         specifier: ^8.16.3
         version: 8.17.2
+      playwright-core:
+        specifier: 1.61.1
+        version: 1.61.1
       radix-ui:
         specifier: ^1.4.3
         version: 1.4.3(@types/react-dom@19.2.3(@types/react@19.2.9))(@types/react@19.2.9)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)

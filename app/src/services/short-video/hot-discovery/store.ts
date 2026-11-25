@@ -23,8 +23,10 @@ import {
   searchConfigurationVerified,
 } from "@/lib/ai-web-search";
 import { searchWebWithModel } from "@/services/ai/web-search";
+import { automationAllowed } from "../automation-access";
+import { automationEnabled } from "@/lib/short-video/automation";
 const log = createLogger("short-video:hot-discovery");
-async function searchConfig(userId: string, id: string) {
+export async function searchConfig(userId: string, id: string) {
   const row = await prisma.userAIConfig.findFirst({
     where: {
       id,
@@ -71,7 +73,15 @@ export async function createHotBrief(userId: string, raw: unknown) {
   const ref = await receipt(userId, "hot-brief:create", input, async (tx) => {
     invariant(
       !(await tx.svDiscoveryJob.findFirst({
-        where: { userId, status: { in: ["PENDING", "RUNNING"] } },
+        where: {
+          userId,
+          status: { in: ["PENDING", "RUNNING"] },
+          // 暂停的周期任务不阻塞用户手动搜索或其他每日任务。
+          OR: [
+            { automationId: null },
+            ...(automationEnabled() ? [{ automation: { enabled: true } }] : []),
+          ],
+        },
       })),
       409,
       "DISCOVERY_ACTIVE",
@@ -156,6 +166,12 @@ export async function sweepHotBriefs(
   for (const job of jobs) {
     if (stopping()) break;
     if (!canAccessShortVideo(job.user)) continue;
+    if (
+      !(await automationAllowed(job.automationId, prisma, {
+        discoveryId: job.id,
+      }))
+    )
+      continue;
     const storedInput = HotInputZ.parse(job.keywords);
     if (storedInput.searchConfigId && job.status === "RUNNING") {
       // 收费搜索的失效租约代表原请求需核对，不能重用免费抓榜的自动重试规则。
@@ -204,7 +220,12 @@ export async function sweepHotBriefs(
       );
       const report = buildHotBrief(input, boards);
       if (input.searchConfigId) {
-        if (stopping()) {
+        if (
+          stopping() ||
+          !(await automationAllowed(job.automationId, prisma, {
+            discoveryId: job.id,
+          }))
+        ) {
           await prisma.svDiscoveryJob.updateMany({
             where: { id: job.id, leaseToken: token, status: "RUNNING" },
             data: { status: "PENDING", leaseToken: null, leaseUntil: null },

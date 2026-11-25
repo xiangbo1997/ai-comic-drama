@@ -12,6 +12,19 @@ async function main() {
     for (const executable of ["ffmpeg", "ffprobe"])
       if (spawnSync(executable, ["-version"], { stdio: "ignore" }).status !== 0)
         throw new Error("媒体处理工具不可用");
+    const { browserEnabled } = await import("../src/lib/short-video/browser");
+    if (browserEnabled()) {
+      const { chromium } = await import("playwright-core");
+      const executable =
+        process.env.SHORT_VIDEO_BROWSER_EXECUTABLE_PATH ||
+        chromium.executablePath();
+      if (
+        spawnSync(executable, ["--version"], { stdio: "ignore" }).status !== 0
+      )
+        throw new Error("专用Chromium不可用，请安装浏览器后再启用个人号接入");
+      await prisma.svBrowserSession.count();
+      await prisma.svBrowserJob.count();
+    }
     console.log(
       JSON.stringify({
         ok: true,
@@ -59,6 +72,9 @@ async function main() {
       });
     } while (!stopping);
   } finally {
+    const { closeBrowserDrivers } =
+      await import("../src/services/short-video/browser/worker");
+    await closeBrowserDrivers();
     await prisma.$disconnect();
   }
 }

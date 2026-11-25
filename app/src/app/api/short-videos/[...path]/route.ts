@@ -63,6 +63,23 @@ import {
 } from "@/services/short-video/artifacts";
 import { publicationExport } from "@/services/short-video/export";
 import { workerHealth } from "@/services/short-video/worker";
+import { automationEnabled } from "@/lib/short-video/automation";
+import { browserEnabled, browserAutoEnabled } from "@/lib/short-video/browser";
+import {
+  startBrowserSession,
+  listBrowserSessions,
+  readBrowserSession,
+  controlBrowserSession,
+  probeBrowserUpload,
+  readBrowserFrame,
+} from "@/services/short-video/browser/sessions";
+import {
+  listAutomations,
+  createAutomation,
+  updateAutomation,
+  controlAutomation,
+  readAutomation,
+} from "@/services/short-video/automations";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -94,9 +111,53 @@ async function handle(request: NextRequest, context: Context) {
         enabled: true,
         userId,
         autoSubmitEnabled: shortVideoConfig().autoSubmit,
+        automationEnabled: automationEnabled(),
+        browserEnabled: browserEnabled(),
+        browserAutoEnabled: browserAutoEnabled(),
         platforms: capabilities(),
         defaultTimeZone: shortVideoConfig().timeZone,
       };
+    else if (is("GET", "browser-sessions"))
+      result = await listBrowserSessions(userId);
+    else if (is("POST", "browser-sessions")) {
+      result = await startBrowserSession(userId, await body());
+      status = 202;
+    } else if (is("GET", "browser-sessions/:id"))
+      result = await readBrowserSession(userId, id);
+    else if (is("POST", "browser-sessions/:id/actions"))
+      result = await controlBrowserSession(userId, id, await body());
+    else if (is("POST", "browser-sessions/:id/probe")) {
+      result = await probeBrowserUpload(userId, id, await body());
+      status = 202;
+    } else if (is("GET", "browser-sessions/:id/frame")) {
+      invariant(
+        request.headers.get("sec-fetch-site") !== "cross-site",
+        403,
+        "ORIGIN_DENIED",
+        "二维码只能在本站查看"
+      );
+      return new NextResponse(
+        new Uint8Array(await readBrowserFrame(userId, id)),
+        {
+          headers: {
+            "content-type": "image/png",
+            "cache-control": "private, no-store, max-age=0",
+            "cross-origin-resource-policy": "same-origin",
+            "x-content-type-options": "nosniff",
+            "x-frame-options": "DENY",
+          },
+        }
+      );
+    } else if (is("GET", "automations")) result = await listAutomations(userId);
+    else if (is("POST", "automations")) {
+      result = await createAutomation(userId, await body());
+      status = 201;
+    } else if (is("GET", "automations/:id"))
+      result = await readAutomation(userId, id);
+    else if (is("PATCH", "automations/:id"))
+      result = await updateAutomation(userId, id, await body());
+    else if (is("POST", "automations/:id/actions"))
+      result = await controlAutomation(userId, id, await body());
     else if (is("GET", "models"))
       result = {
         items: await prisma.userAIConfig.findMany({

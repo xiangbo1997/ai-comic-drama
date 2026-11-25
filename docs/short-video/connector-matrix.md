@@ -1,6 +1,6 @@
 # 平台连接器核查矩阵
 
-核查日期：2026-11-19。生产注册表 `app/src/services/short-video/connectors/index.ts` 当前为空。下面所有自动能力均 **BLOCKED**，MANUAL 是降级方式，不表示自动接通。
+官方接口核查日期：2026-11-19。官方自动发布能力仍未接通，MANUAL 不表示自动接通。2026-11-24新增默认关闭的 `douyin-browser-v1` 网页通道，明确标记EXPERIMENTAL，逐账号扫码、草稿验证和本人启用；没有因此将官方接口标为VERIFIED。详见[个人号浏览器接入](./browser-publishing.md)。下面矩阵记录的是官方接口核验边界。
 
 ## 资料和场景边界
 

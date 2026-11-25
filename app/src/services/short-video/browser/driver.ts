@@ -1,0 +1,416 @@
+import type { Browser, BrowserContext, Locator } from "playwright-core";
+import {
+  safeCreatorUrl,
+  parseIdentity,
+  parseSubmission,
+  type BrowserIdentity,
+  type BrowserSubmission,
+} from "@/lib/short-video/browser";
+import { invariant, SvError } from "@/lib/short-video/errors";
+export type BrowserStorage = Awaited<
+  ReturnType<BrowserContext["storageState"]>
+>;
+export type BrowserCaption = {
+  title: string;
+  text: string;
+  hashtags: string[];
+  aiGenerated: boolean;
+  commercial: boolean;
+};
+export type BrowserLookup =
+  | { status: "published"; postId: string; url: string; publishedAt: string }
+  | { status: "processing" | "rejected" };
+export interface CreatorDriver {
+  login(): Promise<void>;
+  pollLogin(): Promise<{
+    identity: BrowserIdentity | null;
+    frame: Buffer | null;
+    challenge: boolean;
+  }>;
+  prepare(
+    file: string,
+    caption: BrowserCaption,
+    expectedId: string
+  ): Promise<void>;
+  saveDraft(): Promise<void>;
+  publish(beforeClick: () => Promise<void>): Promise<BrowserSubmission>;
+  lookup(postId: string, expectedId: string): Promise<BrowserLookup>;
+  storage(): Promise<BrowserStorage>;
+  close(): Promise<void>;
+}
+type Options = {
+  storage?: BrowserStorage;
+  fixtureOrigin?: string;
+  executablePath?: string;
+  chromiumSandbox?: boolean;
+};
+export async function createCreatorDriver(
+  options: Options = {}
+): Promise<CreatorDriver> {
+  const { chromium } = await import("playwright-core");
+  const fixture = options.fixtureOrigin ? new URL(options.fixtureOrigin) : null;
+  // 测试入口只允许本机模拟站点；生产调用从不接受前端传入URL。
+  invariant(
+    !fixture ||
+      (fixture.protocol === "http:" &&
+        ["127.0.0.1", "localhost"].includes(fixture.hostname)),
+    500,
+    "INVALID_FIXTURE",
+    "模拟站点必须在本机"
+  );
+  let browser: Browser;
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      executablePath:
+        options.executablePath ||
+        process.env.SHORT_VIDEO_BROWSER_EXECUTABLE_PATH ||
+        undefined,
+      chromiumSandbox:
+        options.chromiumSandbox ??
+        process.env.SHORT_VIDEO_BROWSER_NO_SANDBOX !== "true",
+    });
+  } catch {
+    throw new SvError(
+      503,
+      "BROWSER_UNAVAILABLE",
+      "专用浏览器未就绪，请检查Chromium安装及运行账号的沙箱权限"
+    );
+  }
+  let context: BrowserContext;
+  try {
+    context = await browser.newContext({
+      storageState: options.storage,
+      viewport: { width: 1280, height: 900 },
+      acceptDownloads: false,
+      permissions: [],
+    });
+  } catch {
+    await browser.close();
+    throw new SvError(
+      503,
+      "BROWSER_STATE_INVALID",
+      "登录状态无法恢复，请重新扫码"
+    );
+  }
+  await context.route("**/*", async (route) => {
+    const request = route.request();
+    let u: URL;
+    try {
+      u = new URL(request.url());
+    } catch {
+      return route.abort();
+    }
+    const localFixture = !!fixture && u.origin === fixture.origin;
+    const privateHost =
+      /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[|metadata\.)/i.test(
+        u.hostname
+      );
+    if (
+      !localFixture &&
+      (privateHost || !["https:", "data:", "blob:"].includes(u.protocol))
+    )
+      return route.abort();
+    if (
+      request.isNavigationRequest() &&
+      request.frame() === request.frame().page().mainFrame() &&
+      !localFixture &&
+      !safeCreatorUrl(u.href)
+    )
+      return route.abort();
+    return route.continue();
+  });
+  context.on("page", async (popup) => {
+    if (context.pages().length > 1) await popup.close().catch(() => {});
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(25000);
+  let identity: BrowserIdentity | null = null;
+  let notifyIdentity: ((i: BrowserIdentity) => void) | null = null;
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    const ownOrigin = fixture
+      ? url.origin === fixture.origin
+      : url.hostname === "creator.douyin.com";
+    if (
+      !ownOrigin ||
+      !/\/(user\/info|user_info|account\/info)(\/|\?|$)/.test(url.pathname)
+    )
+      return;
+    void (async () => {
+      const size = Number(response.headers()["content-length"] || 0);
+      if (size > 1048576) return;
+      const parsed = parseIdentity(await response.json());
+      if (parsed) {
+        identity = parsed;
+        notifyIdentity?.(parsed);
+      }
+    })().catch(() => {});
+  });
+  const target = (pathname: string) =>
+    fixture
+      ? new URL(pathname, fixture.origin).href
+      : `https://creator.douyin.com${pathname}`;
+  const visible = async (locator: Locator) =>
+    (await locator.count()) === 1 && (await locator.isVisible());
+  async function single(locator: Locator, code: string, message: string) {
+    invariant((await locator.count()) === 1, 409, code, message);
+    return locator;
+  }
+  async function challenge() {
+    return await page
+      .getByText(/请完成安全验证|拖动滑块|请完成下方验证|账号存在异常/)
+      .first()
+      .isVisible()
+      .catch(() => false);
+  }
+  async function assertIdentity(expectedId: string) {
+    if (!identity) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          new Promise<BrowserIdentity>((resolve) => {
+            notifyIdentity = resolve;
+          }),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 3000);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+        notifyIdentity = null;
+      }
+    }
+    invariant(
+      !(await challenge()),
+      409,
+      "BROWSER_CHALLENGE",
+      "抖音要求本人验证，请在手机端处理或重新扫码"
+    );
+    invariant(
+      identity,
+      409,
+      "BROWSER_LOGIN_REQUIRED",
+      "未取得账号身份凭证，请重新扫码"
+    );
+    invariant(
+      identity.id === expectedId,
+      409,
+      "BROWSER_ACCOUNT_CHANGED",
+      "扫码账号与原绑定账号不一致，已停止本次操作"
+    );
+  }
+  async function navigateVerified(pathname: string, expectedId: string) {
+    identity = null;
+    await page.goto(target(pathname), { waitUntil: "domcontentloaded" });
+    await assertIdentity(expectedId);
+  }
+  async function configureAi() {
+    const checkbox = page.getByRole("checkbox", {
+      name: /AI生成|人工智能生成/,
+    });
+    if ((await checkbox.count()) === 1) {
+      await checkbox.check();
+      invariant(await checkbox.isChecked());
+      return;
+    }
+    const declaration = page.getByRole("button", { name: /自主声明|作品声明/ });
+    invariant(
+      await visible(declaration),
+      409,
+      "AI_DISCLOSURE_UNAVAILABLE",
+      "页面的AI声明控件未识别，未发布；请先核对适配器"
+    );
+    await declaration.click();
+    await (
+      await single(
+        page.getByText("内容由AI生成", { exact: true }),
+        "AI_DISCLOSURE_UNAVAILABLE",
+        "未识别AI声明选项"
+      )
+    ).click();
+    invariant(
+      await page.getByRole("button", { name: /内容由AI生成/ }).isVisible(),
+      409,
+      "AI_DISCLOSURE_UNCONFIRMED",
+      "无法确认AI声明已生效，未发布"
+    );
+  }
+  return {
+    async login() {
+      await page.goto(target("/creator-micro/home"), {
+        waitUntil: "domcontentloaded",
+      });
+      const qrTab = page.getByText("扫码登录", { exact: true });
+      if (await visible(qrTab)) await qrTab.click();
+    },
+    async pollLogin() {
+      if (await challenge())
+        return { identity: null, frame: null, challenge: true };
+      if (identity) return { identity, frame: null, challenge: false };
+      const qr = page.locator(
+        '[data-testid="login-qrcode"], [class*="qrcode"] canvas, img[alt*="二维码"], [class*="qrcode"] img'
+      );
+      const count = await qr.count();
+      return {
+        identity: null,
+        frame:
+          count === 1 && (await qr.isVisible())
+            ? await qr.screenshot({ type: "png" })
+            : null,
+        challenge: false,
+      };
+    },
+    async prepare(file, caption, expectedId) {
+      invariant(
+        caption.aiGenerated && !caption.commercial,
+        409,
+        "BROWSER_PAYLOAD_UNSUPPORTED",
+        "浏览器通道仅支持明确AI声明的非商业作品"
+      );
+      await navigateVerified("/creator-micro/content/upload", expectedId);
+      const fileInput = await single(
+        page.locator(
+          'input[type="file"][accept*="video"], input[type="file"][accept*=".mp4"]'
+        ),
+        "UPLOAD_CONTROL_CHANGED",
+        "视频上传控件已变化，请核对页面后重试草稿验证"
+      );
+      await fileInput.setInputFiles(file);
+      await page
+        .getByText(/上传成功|重新上传|更换视频/)
+        .first()
+        .waitFor({ state: "visible", timeout: 120000 });
+      invariant(
+        !(await challenge()),
+        409,
+        "BROWSER_CHALLENGE",
+        "上传过程需要本人验证，未发布"
+      );
+      await (
+        await single(
+          page.locator('input[placeholder*="标题"], input[aria-label*="标题"]'),
+          "TITLE_CONTROL_CHANGED",
+          "未识别唯一的标题输入框"
+        )
+      ).fill(caption.title);
+      const editor = await single(
+        page.locator(
+          '[contenteditable="true"][data-placeholder*="简介"], [contenteditable="true"][data-placeholder*="描述"], [contenteditable="true"][role="textbox"]'
+        ),
+        "CAPTION_CONTROL_CHANGED",
+        "未识别唯一的简介编辑器"
+      );
+      await editor.fill(
+        [
+          caption.text,
+          ...caption.hashtags.map((t) => `#${t.replace(/^#/, "")}`),
+        ]
+          .filter(Boolean)
+          .join("\n")
+      );
+      await configureAi();
+      const publicRadio = await single(
+        page.getByRole("radio", { name: "公开", exact: true }),
+        "VISIBILITY_UNCONFIRMED",
+        "未识别公开可见设置，未发布"
+      );
+      await publicRadio.check();
+      invariant(await publicRadio.isChecked());
+    },
+    async saveDraft() {
+      await (
+        await single(
+          page.getByRole("button", { name: /^(存草稿|保存草稿|暂存草稿)$/ }),
+          "DRAFT_CONTROL_CHANGED",
+          "未识别保存草稿按钮，未公开发布"
+        )
+      ).click();
+      await page
+        .getByText(/草稿已保存|保存成功|存草稿成功/)
+        .first()
+        .waitFor({ state: "visible" });
+    },
+    async publish(beforeClick) {
+      invariant(
+        !(await challenge()),
+        409,
+        "BROWSER_CHALLENGE",
+        "发布前需要本人验证，未点击发布"
+      );
+      const button = await single(
+        page.getByRole("button", { name: "发布", exact: true }),
+        "PUBLISH_CONTROL_CHANGED",
+        "未识别唯一发布按钮"
+      );
+      invariant(
+        await button.isEnabled(),
+        409,
+        "PUBLISH_NOT_READY",
+        "平台尚未允许发布，请核对上传和必填内容"
+      );
+      await beforeClick();
+      const response = page
+        .waitForResponse(
+          (r) => {
+            const u = new URL(r.url());
+            return (
+              (fixture
+                ? u.origin === fixture.origin
+                : u.hostname === "creator.douyin.com") &&
+              /\/aweme\/create\/?$/.test(u.pathname) &&
+              r.request().method() === "POST"
+            );
+          },
+          { timeout: 60000 }
+        )
+        .catch(() => null);
+      try {
+        await button.click({ timeout: 10000 });
+      } catch {
+        await response;
+        return { status: "unknown" };
+      }
+      const result = await response;
+      return result
+        ? parseSubmission(await result.json().catch(() => null))
+        : { status: "unknown" };
+    },
+    async lookup(postId, expectedId) {
+      invariant(/^\d{5,40}$/.test(postId));
+      await navigateVerified("/creator-micro/content/manage", expectedId);
+      const link = page.locator(
+        `a[href="https://www.douyin.com/video/${postId}"]`
+      );
+      if ((await link.count()) !== 1) return { status: "processing" };
+      const card = link.locator(
+        'xpath=ancestor::*[@data-post-id or contains(@class,"card")][1]'
+      );
+      if ((await card.count()) !== 1) return { status: "processing" };
+      if (await card.getByText(/审核不通过|发布失败/).count())
+        return { status: "rejected" };
+      if (!(await card.getByText("已发布", { exact: true }).count()))
+        return { status: "processing" };
+      const date = await card
+        .locator("time[datetime]")
+        .getAttribute("datetime")
+        .catch(() => null);
+      if (
+        !date ||
+        !/^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(date) ||
+        !Number.isFinite(Date.parse(date)) ||
+        Date.parse(date) > Date.now()
+      )
+        return { status: "processing" };
+      return {
+        status: "published",
+        postId,
+        url: `https://www.douyin.com/video/${postId}`,
+        publishedAt: new Date(date).toISOString(),
+      };
+    },
+    storage: () => context.storageState({ indexedDB: true }),
+    close: () => browser.close(),
+  };
+}

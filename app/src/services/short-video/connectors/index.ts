@@ -1,11 +1,33 @@
 import type { Capability, ShortVideoConnector } from "./contracts";
-// 只有具备官方权限与实测证据的适配器才登记；不通过环境变量注入任意发布端点。
-export const productionConnectors: readonly ShortVideoConnector[] = [];
+import { browserEnabled, browserCapability } from "@/lib/short-video/browser";
+// 能力展示不触发数据库或浏览器初始化，默认关闭时保持原人工流程。
+const douyinBrowserConnector: ShortVideoConnector = {
+  capability: browserCapability,
+  validate: async (...args) =>
+    (await import("../browser/connector")).douyinBrowserConnector.validate!(
+      ...args
+    ),
+  submit: async (...args) =>
+    (await import("../browser/connector")).douyinBrowserConnector.submit!(
+      ...args
+    ),
+  reconcile: async (...args) =>
+    (await import("../browser/connector")).douyinBrowserConnector.reconcile!(
+      ...args
+    ),
+};
+// 浏览器通道明确标注EXPERIMENTAL；逐账号草稿验证与本人启用，不冒充官方VERIFIED。
+export const productionConnectors: readonly ShortVideoConnector[] = [
+  douyinBrowserConnector,
+];
 export function capabilities(): Capability[] {
   return (["DOUYIN", "KUAISHOU", "XIAOHONGSHU"] as const).map(
     (platform) =>
-      productionConnectors.find((c) => c.capability.platform === platform)
-        ?.capability ?? {
+      productionConnectors.find(
+        (c) =>
+          c.capability.platform === platform &&
+          (c.capability.mode !== "BROWSER" || browserEnabled())
+      )?.capability ?? {
         platform,
         connectorId: `${platform.toLowerCase()}-manual`,
         discovery: "MANUAL",

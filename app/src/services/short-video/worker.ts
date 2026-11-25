@@ -18,6 +18,9 @@ import { executeStep, reconcileStep, settleRunCompletion } from "./executor";
 import { sweepPublications } from "./publications";
 import { sweepHotBriefs } from "./hot-discovery/store";
 import { sweepDiscovery } from "./discovery";
+import { sweepAutomations } from "./automation-runner";
+import { automationAllowed } from "./automation-access";
+import { sweepBrowserJobs } from "./browser/worker";
 const log = createLogger("short-video:worker");
 export async function driveRun(
   lease: RunLease,
@@ -91,6 +94,8 @@ export async function driveRun(
       return;
     }
     if (!["QUEUED", "RUNNING"].includes(run.status)) return;
+    if (!(await automationAllowed(run.automationId, prisma, { runId: run.id })))
+      return;
     const plan = await validatePlan(lease.userId, run, true);
     await verifyScenes(prisma, run, plan);
     const nextPlan = plan.steps.find(
@@ -111,6 +116,10 @@ export async function driveRun(
         where: { id: lease.userId },
       });
       if (!canAccessShortVideo(user)) return false;
+      if (
+        !(await automationAllowed(fresh.automationId, tx, { runId: fresh.id }))
+      )
+        return false;
       // 新模块的全局副作用限额由数据库状态控制，未知任务也占用，不依赖进程内闸门。
       const other = await tx.svRunStep.findFirst({
         where: {
@@ -275,6 +284,8 @@ export async function sweepShortVideo(
   }, shortVideoConfig().heartbeatMs);
   const shouldStop = () => lost || stopping();
   try {
+    if (!shouldStop()) await sweepBrowserJobs(shouldStop);
+    if (!shouldStop()) await sweepAutomations(new Date(), shouldStop);
     const runs = await prisma.svRun.findMany({
       where: {
         confirmedAt: { not: null },

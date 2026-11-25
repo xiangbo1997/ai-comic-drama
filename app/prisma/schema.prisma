@@ -59,6 +59,9 @@ model User {
   svMetricSnapshotRecords   SvMetricSnapshot[]
   svDiscoveryJobRecords     SvDiscoveryJob[]
   svRequestReceiptRecords   SvRequestReceipt[]
+  svAutomations             SvAutomation[]
+  svBrowserSessions         SvBrowserSession[]
+  svBrowserJobs             SvBrowserJob[]
 
   @@index([role])
   @@index([status])
@@ -1097,6 +1100,8 @@ model SvScriptVersion {
 
 // 抽象短视频独立业务；保留历史记录，不级联销毁外部操作凭证。
 model SvRun {
+  automationId      String?
+  automation        SvAutomation?    @relation(fields: [automationId], references: [id], onDelete: Restrict)
   id                String           @id @default(cuid())
   userId            String
   user              User             @relation(fields: [userId], references: [id], onDelete: Restrict)
@@ -1200,17 +1205,17 @@ model SvArtifact {
 
 // 抽象短视频独立业务；保留历史记录，不级联销毁外部操作凭证。
 model SvAccount {
-  id                   String          @id @default(cuid())
+  id                   String            @id @default(cuid())
   userId               String
-  user                 User            @relation(fields: [userId], references: [id], onDelete: Restrict)
-  createdAt            DateTime        @default(now())
-  updatedAt            DateTime        @updatedAt
+  user                 User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
   platform             String
   externalAccountId    String
   displayName          String
-  version              Int             @default(1)
-  mode                 String          @default("MANUAL")
-  status               String          @default("MANUAL")
+  version              Int               @default(1)
+  mode                 String            @default("MANUAL")
+  status               String            @default("MANUAL")
   connectorId          String?
   credentialCiphertext String?
   credentialIv         String?
@@ -1218,6 +1223,7 @@ model SvAccount {
   capabilitySnapshot   Json
   lastVerifiedAt       DateTime?
   disabledAt           DateTime?
+  browserSession       SvBrowserSession?
   publications         SvPublication[]
 
   @@unique([userId, platform, externalAccountId])
@@ -1226,6 +1232,8 @@ model SvAccount {
 
 // 抽象短视频独立业务；保留历史记录，不级联销毁外部操作凭证。
 model SvPublication {
+  automationId         String?
+  automation           SvAutomation?        @relation(fields: [automationId], references: [id], onDelete: Restrict)
   id                   String               @id @default(cuid())
   userId               String
   user                 User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
@@ -1318,21 +1326,23 @@ model SvMetricSnapshot {
 
 // 抽象短视频独立业务；保留历史记录，不级联销毁外部操作凭证。
 model SvDiscoveryJob {
-  id              String    @id @default(cuid())
+  automationId    String?
+  automation      SvAutomation? @relation(fields: [automationId], references: [id], onDelete: Restrict)
+  id              String        @id @default(cuid())
   userId          String
-  user            User      @relation(fields: [userId], references: [id], onDelete: Restrict)
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  user            User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
   platform        String
   connectorId     String
   keywords        Json
-  requestedAt     DateTime  @default(now())
-  status          String    @default("PENDING")
+  requestedAt     DateTime      @default(now())
+  status          String        @default("PENDING")
   requestId       String
   requestHash     String
   leaseToken      String?
   leaseUntil      DateTime?
-  resultSourceIds Json      @default("[]")
+  resultSourceIds Json          @default("[]")
   errorCode       String?
   errorSummary    String?
 
@@ -1366,4 +1376,126 @@ model SvWorker {
   metadata    Json      @default("{}")
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+}
+
+// 每日任务配置仅保存模型引用，不复制密钥；启用后才允许产生周期性副作用。
+model SvAutomation {
+  id           String             @id @default(cuid())
+  userId       String
+  user         User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  name         String
+  config       Json
+  enabled      Boolean            @default(false)
+  version      Int                @default(1)
+  nextRunAt    DateTime
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  days         SvAutomationDay[]
+  items        SvAutomationItem[]
+  runs         SvRun[]
+  publications SvPublication[]
+  discoveries  SvDiscoveryJob[]
+
+  @@index([enabled, nextRunAt])
+  @@index([userId, createdAt, id])
+}
+
+// 每个任务每个本地日期至多一个批次，立即执行也使用相同唯一键。
+model SvAutomationDay {
+  id               String             @id @default(cuid())
+  automationId     String
+  automation       SvAutomation       @relation(fields: [automationId], references: [id], onDelete: Restrict)
+  localDate        String
+  config           Json
+  status           String             @default("SEARCHING")
+  discoveryId      String?
+  allocatedCredits Int                @default(0)
+  errorCode        String?
+  errorSummary     String?
+  leaseToken       String?
+  leaseUntil       DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  items            SvAutomationItem[]
+
+  @@unique([automationId, localDate])
+  @@index([status, leaseUntil])
+}
+
+// 每条内容持久保留各阶段凭证；不因重试、暂停或任务修改删除。
+model SvAutomationItem {
+  id               String          @id @default(cuid())
+  automationId     String
+  automation       SvAutomation    @relation(fields: [automationId], references: [id], onDelete: Restrict)
+  dayId            String
+  day              SvAutomationDay @relation(fields: [dayId], references: [id], onDelete: Restrict)
+  slot             Int
+  topicKey         String
+  ideaId           String
+  status           String          @default("SCRIPTING")
+  videoId          String?
+  scriptRunId      String?
+  renderRunId      String?
+  publicationId    String?
+  allocatedCredits Int             @default(0)
+  errorCode        String?
+  errorSummary     String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([automationId, topicKey])
+  @@unique([dayId, slot])
+}
+
+// 浏览器登录态复用SvAccount的加密凭据列，不返回给网页或日志。
+model SvBrowserSession {
+  id                    String         @id @default(cuid())
+  userId                String
+  user                  User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  accountId             String         @unique
+  account               SvAccount      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  status                String         @default("WAITING_WORKER")
+  version               Int            @default(1)
+  consentAt             DateTime
+  loginExpiresAt        DateTime
+  frameUpdatedAt        DateTime?
+  validatedAt           DateTime?
+  verifiedDriverVersion String?
+  validatedArtifactSha  String?
+  automationAllowedAt   DateTime?
+  revokedAt             DateTime?
+  errorCode             String?
+  errorSummary          String?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+  jobs                  SvBrowserJob[]
+
+  @@index([userId, createdAt, id])
+}
+
+// 点击发布前持久化submissionStartedAt；结果未知时只能核对，不重投。
+model SvBrowserJob {
+  id                  String           @id @default(cuid())
+  userId              String
+  user                User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  sessionId           String
+  session             SvBrowserSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  kind                String
+  status              String           @default("PENDING")
+  requestId           String
+  operationKey        String?          @unique
+  payload             Json             @default("{}")
+  result              Json?
+  leaseToken          String?
+  leaseUntil          DateTime?
+  submissionStartedAt DateTime?
+  nextCheckAt         DateTime?
+  errorCode           String?
+  errorSummary        String?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  @@unique([userId, requestId])
+  @@index([status, nextCheckAt])
+  @@index([sessionId, createdAt])
 }

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 
 const items = [
   { href: "/short-videos", label: "作品", icon: Clapperboard },
+  { href: "/short-videos/automations", label: "每日任务", icon: CalendarClock },
   { href: "/short-videos/trends", label: "热点与导入", icon: Flame },
   {
     href: "/short-videos/publications",
@@ -26,7 +27,7 @@ export function ShortVideoNavigation() {
   return (
     <nav
       aria-label="短视频导航"
-      className="bg-muted/40 border-border grid grid-cols-4 gap-1 rounded-xl border p-1"
+      className="bg-muted/40 border-border grid grid-cols-5 gap-1 rounded-xl border p-1"
     >
       {items.map(({ href, label, icon: Icon }) => (
         <Link

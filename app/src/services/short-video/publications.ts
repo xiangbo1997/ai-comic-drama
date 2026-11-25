@@ -28,6 +28,8 @@ import {
 } from "./store";
 import { ownedAccount, accountSelect } from "./accounts";
 import { productionConnectors } from "./connectors";
+import { automationAllowed } from "./automation-access";
+import { canPublishWith } from "./browser/connector";
 import {
   SubmitResultZ,
   ReconcileResultZ,
@@ -192,8 +194,7 @@ export async function createPublication(userId: string, raw: unknown) {
     );
     if (input.mode === "AUTO")
       invariant(
-        account.status === "CONNECTED" &&
-          connector?.capability.publish === "VERIFIED",
+        await canPublishWith(connector, account, userId, tx),
         503,
         "CONNECTOR_BLOCKED",
         "自动发布能力尚未核验或账号未授权"
@@ -419,7 +420,7 @@ async function reconcilePublication(
     (c) =>
       c.capability.connectorId === row.account.connectorId &&
       c.capability.supportsSubmissionLookup &&
-      c.capability.publish === "VERIFIED"
+      ["VERIFIED", "EXPERIMENTAL"].includes(c.capability.publish)
   );
   let result: z.infer<typeof ReconcileResultZ> = { status: "unknown" };
   if (connector?.reconcile) {
@@ -514,6 +515,12 @@ export async function sweepPublications(
   });
   for (const row of due) {
     if (!canAccessShortVideo(row.user)) continue;
+    if (
+      !(await automationAllowed(row.automationId, prisma, {
+        publicationId: row.id,
+      }))
+    )
+      continue;
     const claimed = await prisma.$transaction(async (tx) => {
       await userLock(tx, row.userId);
       const current = await ownedPublication(row.userId, row.id, tx);
@@ -568,7 +575,7 @@ export async function sweepPublications(
     const connector = connectors.find(
       (c) =>
         c.capability.connectorId === claimed.account.connectorId &&
-        c.capability.publish === "VERIFIED"
+        ["VERIFIED", "EXPERIMENTAL"].includes(c.capability.publish)
     );
     // 尚未核验的平台没有任何生产submit实现；测试可显式注入契约适配器。
     if (
@@ -610,6 +617,12 @@ export async function sweepPublications(
         current.leaseUntil <= new Date() ||
         current.account.disabledAt ||
         !shortVideoConfig().autoSubmit
+      )
+        return false;
+      if (
+        !(await automationAllowed(current.automationId, tx, {
+          publicationId: current.id,
+        }))
       )
         return false;
       const hash = await reviewHash(

@@ -8,7 +8,7 @@ export const CapabilityZ = z
     platform: SocialPlatformZ,
     connectorId: z.string(),
     discovery: z.enum(["UNAVAILABLE", "MANUAL", "VERIFIED"]),
-    publish: z.enum(["UNAVAILABLE", "MANUAL", "VERIFIED"]),
+    publish: z.enum(["UNAVAILABLE", "MANUAL", "VERIFIED", "EXPERIMENTAL"]),
     metrics: z.enum(["UNAVAILABLE", "MANUAL", "VERIFIED"]),
     mode: z.enum(["OFFICIAL_API", "BROWSER", "MANUAL"]),
     supportsSubmissionLookup: z.boolean(),
