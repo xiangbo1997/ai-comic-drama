@@ -844,3 +844,27 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 - 线上真实鉴权下载HTTP200/application/zip/no-store、匿名401，已下载12,544,389字节ZIP，解包9文件。MP4实际19.933秒，720x1280，有效视频与音轨；视频/封面SHA与manifest一致，1/3秒帧不同，1/8/15秒联系图目视确认漫画猫厨师、中文字幕与三镜画面。ZIP SHA256 81f2c5eb13fbd70323dbc477dec9e6e7840e7d05ccf21a3883730a8c32640556。
 - 包含video.mp4、cover.jpg、caption.txt、script.json、script.txt、subtitles.txt、sources.json、manifest.json、README.txt；字幕文字是脚本参考，成片含字幕。仅真实成片，无测试占位。私有验收回执.codex/artifacts/real-motion-package-20261125，不提交媒体或凭据。下载 https://comic.cloudsentryai.com/api/short-videos/automations/cmww63iu20000sq32axueh1mj/items/cmww680du0002n032dbrkgxnt/package 。作品 https://comic.cloudsentryai.com/short-videos/cmww688lf0008n032jxyobj5n 。
 - 当前任务继续原启用状态，下次2026-11-26 09:00 Asia/Shanghai；motion且videoConfigId=null，未提高100积分预算。无活跃/未知/预留运行，无平台上传或公开投稿，未重装浏览器。供应方搜索/脚本费用另计，站内积分不等于人民币。Init/taskflow/governance与最新verification同步，ECC仅补充安全/验证。
+
+
+## 2026-11-25T15:36:17.112201+00:00 多Agent动态漫质量优化实现阶段验证
+- 三独立agent已交付内容/画面/资深运维报告，源码与旧真实样片共同核对：DJ炒饭原梗丢失、系统1—5镜、每镜统一推近、字幕小、音轨14.8秒短于19.93秒画面且有长静默。新版8—10短镜/22—30秒、不同景别、关键帧静态状态、话题与来源时间严格绑定、较大字幕与低音量CC0音乐/最多两处SFX已接入。旧脚本最多12镜兼容，旧计划声音/导演保持原行为。
+- Ops独立审计并修复3阻断：质量拒绝保持FAILED+rejectedScript（不记UNKNOWN）；选题保存在作品自身brief不可变快照且缺证据只能EVERGREEN；参考图每次R2签名变化用artifact.id:sha256归一幂等身份，真实URL仍交付，改提示/身份/用户/run仍拒绝。confirm先replay原收据再做Grok只读模型精确ID预检，OpenAI列表缺失不一刀切。
+- 55核心定向、TTS16、generation-operation15及内存媒体mock2通过。240文件2729完整单元通过；最终完整类型/改动lint通过。两个关联PG套件31通过，短视频PG定向6通过。首次并行运行类型/全单元/真实1080媒体使主机内存不足、测试超时，已转串行；纯schema未附历史部分索引导致一条不应重复创建测试失效，独立质量库补既有SvRun_one_active_video索引。生产不迁移。两镜1080媒体显式60秒超时，改测试容许180秒且单独串行复核，不修改断言。
+- 已清理无活动进程引用的旧隔离构建webpack可再生缓存约760MiB，线上.next/存储/其他服务未清理。主机资源紧张，新导演合成显式单路720p中间片，避免旧先1080再降720增加内存和时延；无新依赖/schema/浏览器。
+- 新真实脚本模型输出8镜24秒，但独立内容审核未放行：只是盖碗成功吃饭的谜题，反转不足、米圈拓扑难画，尚未花费生图。内容agent改稿后人工复审再生成，预算仍100积分，只新增一条真实对比样片。功能代码提交/隔离构建/备份切换进行中。
+
+
+## 2026-11-25T15:45:11.776872+00:00 质量升级上线与新版真实样片开始
+- 应用8ac5692（1130输入SHA）隔离Web编译76秒/完整类型50秒/71页及worker通过，BUILD_ID=RrGDq7jTEvstJYZHsG44A，worker SHA=c501fcb3c691f039daa9424f336d3dfede68614582f55fb58e3caf8c6bf4dbaa。正常提交钩子通过。2729完整单元、55核心定向、31关联PG、6计划安全PG、8真实媒体PG及内存2测试通过；实际1080两镜旧回归在当前主机需108秒整体，单用例60秒超时，串行且容许180秒后全部8通过，无断言放宽。独立库db push未带历史部分索引，已仅在测试库补既有索引，生产未迁移。
+- 首次切换原worker自然退出与新ExecStartPre交界，我误向service发SIGKILL，击中新的预检控制进程；自动回退完整恢复0fa4389，业务与账单数据未变。错误已向用户明确说明。重新使用保留的精确候选、全0在途预检后按原流程切换57.42秒成功；第二次不干预进程，Web/worker正常。备份/backup/motion-comic-quality-20261125T153846Z含首错/自动回退与成功两次回执，env逐字节不变，浏览器/投稿开关关闭。18项公网/本机健康、旧资源、权限、心跳与业务数量检查通过。
+- 新脚本模型初稿8镜24秒被独立内容agent否决：盖碗吃饭只是解谜、无语义反转，未生图。人工审核改稿《来一份DJ炒饭：没让你把我加进去》，同一顾客目标吃饭，三次催菜被DJ规则字面误读，大份=音量、快点=节拍、最后顾客上台，冷锅舞台首镜建好、无伤害；6段短对白/2镜无口播。最新来源观察15:33Z公开榜单DJ炒饭第34/热度值7730869，不冒充播放量；脚本有明确原创改编。
+- 单次作品cmwwafr7t0004nf32w37bqkou，run cmwwafrpe000inf326tw5i07e上限36积分，maxCredits91，8IMAGE/6TTS/1COMPOSE、VIDEO步骤0。生成工作为单次手工审核对比，关联的‘效果对比：DJ炒饭8镜（单次）’任务保持暂停，不增加每日收费；用户原每日任务按原配置继续启用。Script源为MODEL初稿+EDITORIAL改稿，不冒充完全自动写作。运行已confirm并由新worker执行，尚未冒充成片完成；保留原包和全部收据，失败不重放未知请求。
+
+
+## 2026-11-25T16:03:33.929892+00:00 真实8镜新版包最终验收
+- 新作《来一份DJ炒饭：没让你把我加进去》run COMPLETED，8张参考连续漫画图、6段短配音，0视频模型；真实24.066667秒、720×1280竖屏，14笔流水合计34积分、预留0。原样片及9积分历史保留，总43积分仍在原100上限内。
+- 三agent图审确认6顾客入锅、7戴耳机、8回扣可见；第8原模型图出现重复前景顾客，人工裁切后免费替换末镜，原图/原视频凭证保留。1/3/4/5仍同类越肩构图，不能声称连续人物动画或爆款保证。脚本经过人工审核修改，不冒充纯自动生成。
+- 线上本人真实HTTP200/application/zip/no-store下载16207112字节包，解包9文件，视频/封面SHA与manifest匹配；匿名401。ZIP SHA 73c0504ab6ff8d44d5b1c5c461546d0bc2615962b6f2353ffa8ac96a74560dba。全部6语音长度可容纳，实际帧目视确认中文字幕和反转，视频逐帧差异检查通过。
+- 最终音频探测发现侧链对白EOF令配乐提前结束：先保留原artifact并免费增加低音量固定CC0配乐床，成片audio24.066秒、尾隙0.000667秒，-50dB/1秒静默0、均值-19.2dB、峰-0.9dB；没有声称人工听审。前一未交付ZIP已归档，最终URL不变。
+- 源码根修复apad/atrim有限覆盖总时长，真实FFmpeg先RED短对白输出0.5秒、长对白6秒，修复两者严格3秒且末尾RMS>0.005，58项回归/lint/格式通过。后台单独精确构建与验证中，不重建生产Web。
+- 下载 https://comic.cloudsentryai.com/api/short-videos/automations/cmwwafr1z0000nf32wcoukzjt/items/cmwwafrtf0010nf32p5odvmii/package；作品 https://comic.cloudsentryai.com/short-videos/cmwwafr7t0004nf32w37bqkou。私有回执/tmp/comic-quality-upgrade与.codex/artifacts/quality-upgrade-20261125；单次任务保持暂停，原每日任务保持启用。无平台投稿、浏览器进程或目录重装。

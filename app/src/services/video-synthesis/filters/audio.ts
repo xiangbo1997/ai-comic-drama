@@ -130,8 +130,12 @@ export function buildBgmFilter(
     // ffmpeg 会以 `Stream specifier 'voice' ... matches no streams` 报错并
     // 整个导出失败（凡「有 BGM + 有对白 + ducking 开」即命中，而这三者都是
     // 默认值）。已用真实 ffmpeg 复现并验证 asplit 修复。
+    // 侧链也必须覆盖有限的成片时长；对白先结束会使sidechaincompress提前EOF，
+    // 导致末句后BGM一起消失。先补静音再截断并重置时间戳，不能无限apad。
+    const voiceDuration = Math.max(0, totalDuration).toFixed(3);
     filters.push(
-      `${voiceLabels.join("")}amix=inputs=${voiceLabels.length}:normalize=0[voicemixed]`
+      `${voiceLabels.join("")}amix=inputs=${voiceLabels.length}:normalize=0,` +
+        `apad=whole_dur=${voiceDuration},atrim=0:${voiceDuration},asetpts=N/SR/TB[voicemixed]`
     );
     filters.push(`[voicemixed]asplit=2[voice][voicedry]`);
     // 2) 用 [voice] 侧链压 [bgmout]。threshold 从 0.03 提到 0.05：0.03 太灵敏，

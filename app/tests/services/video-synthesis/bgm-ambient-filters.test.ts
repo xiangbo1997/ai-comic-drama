@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   buildBgmFilter,
   buildSfxFilters,
@@ -26,6 +28,63 @@ function trimLengths(filters: string[]): number[] {
     .filter(isSegmentLine)
     .map((f) => Number(/atrim=0:([\d.]+)/.exec(f)![1]));
 }
+
+describe("真实FFmpeg：对白结束后配乐仍覆盖整片", () => {
+  it.each([0.5, 6])(
+    "对白长%s秒、BGM为3秒，输出严格3秒且末尾不静默",
+    async (voiceDuration) => {
+      const { filters, outLabel } = buildBgmFilter(
+        {
+          ...BGM,
+          volume: 0.5,
+          loop: false,
+          fadeIn: 0,
+          fadeOut: 0,
+          ducking: true,
+        },
+        1,
+        3,
+        ["[a0]"]
+      );
+      const { stdout } = await promisify(execFile)(
+        "ffmpeg",
+        [
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          `sine=frequency=880:sample_rate=48000:duration=${voiceDuration}`,
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=220:sample_rate=48000:duration=3",
+          "-filter_complex",
+          ["[0:a]anull[a0]", ...filters].join(";"),
+          "-map",
+          outLabel,
+          "-ac",
+          "1",
+          "-ar",
+          "48000",
+          "-f",
+          "f32le",
+          "pipe:1",
+        ],
+        { encoding: "buffer", timeout: 10000, maxBuffer: 2 * 1024 * 1024 }
+      );
+      const sampleCount = stdout.length / 4;
+      expect(sampleCount / 48000).toBeCloseTo(3, 2);
+      let energy = 0;
+      const tailSamples = 12000;
+      for (let i = sampleCount - tailSamples; i < sampleCount; i++) {
+        const sample = stdout.readFloatLE(i * 4);
+        energy += sample * sample;
+      }
+      expect(Math.sqrt(energy / tailSamples)).toBeGreaterThan(0.005);
+    }
+  );
+});
 
 describe("buildBgmFilter — 单曲路径（向后兼容）", () => {
   it("不传 segments 时行为与原单曲路径一致（aloop+atrim 到全片时长）", () => {
