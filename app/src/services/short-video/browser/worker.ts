@@ -198,6 +198,13 @@ async function runJob(
             data: { status: "SCAN_REQUIRED", frameUpdatedAt: new Date() },
           })
         );
+      } else {
+        await fenced(job, token, (tx) =>
+          tx.svBrowserSession.update({
+            where: { id: session.id },
+            data: { status: "LOADING_QR" },
+          })
+        );
       }
       return false;
     }

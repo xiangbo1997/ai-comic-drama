@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -53,6 +53,14 @@ beforeAll(async () => {
       return res.end(
         `<article data-post-id="123456789"><a href="https://www.douyin.com/video/123456789">作品</a><span>${mode === "review" ? "审核中" : "已发布"}</span><time datetime="2026-11-23T12:00:00Z"></time></article><script>fetch('/api/user/info')</script>`
       );
+    if (mode === "missing-qr" && !loggedIn)
+      return res.end(
+        '<div id="douyin_login_comp_scan_code_qrcode" style="width:140px;height:140px"><span>logo</span></div>'
+      );
+    if (["late-qr", "native-qr"].includes(mode) && !loggedIn)
+      return res.end(`<html><body><canvas class="particles" width="120" height="120"></canvas><canvas class="qrcode" hidden width="120" height="120"></canvas><div id="login"></div><script>
+      setTimeout(()=>{const b=document.createElement('button');b.textContent='扫码登录';b.onclick=()=>{const q=document.createElement('div');q.id='douyin_login_comp_scan_code_qrcode';q.style.cssText='width:140px;height:140px;${mode === "native-qr" ? "" : "background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6ZWQAAAAASUVORK5CYII=)"}';b.replaceWith(q);${mode === "native-qr" ? `setTimeout(()=>{const img=document.createElement('img');img.className='RhjdbXj8';img.width=140;img.height=140;img.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22140%22 height=%22140%22%3E%3Crect width=%22140%22 height=%22140%22/%3E%3C/svg%3E';q.append(img)},100);` : ""}};document.querySelector('#login').append(b)},100);
+      </script></body></html>`);
     return res.end(`<html lang="zh-CN"><body>
       ${mode === "challenge" ? "<p>请完成安全验证</p>" : ""}
       ${!loggedIn ? '<canvas data-testid="login-qrcode" width="120" height="120"></canvas>' : ""}
@@ -90,6 +98,44 @@ async function using(fn: (d: CreatorDriver) => Promise<void>) {
   }
 }
 describe("真实浏览器与本地模拟创作者站点", () => {
+  it("登录控件延迟出现时仍能切换扫码，忽略隐藏二维码与装饰canvas", async () => {
+    loggedIn = false;
+    mode = "late-qr";
+    await using(async (d) => {
+      await d.login();
+      await expect
+        .poll(async () => (await d.pollLogin()).frame?.length, {
+          timeout: 10000,
+        })
+        .toBeGreaterThan(10);
+    });
+  });
+  it("真实登录组件的哈希类名码图加载后截图，插入前不把中心logo当二维码", async () => {
+    loggedIn = false;
+    mode = "native-qr";
+    await using(async (d) => {
+      await d.login();
+      await expect
+        .poll(async () => (await d.pollLogin()).frame?.length)
+        .toBeGreaterThan(10);
+    });
+  });
+  it("登录组件迟迟没有真实码图时返回明确超时原因", async () => {
+    loggedIn = false;
+    mode = "missing-qr";
+    await using(async (d) => {
+      await d.login();
+      expect((await d.pollLogin()).frame).toBeNull();
+      const time = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 91000);
+      try {
+        await expect(d.pollLogin()).rejects.toMatchObject({
+          code: "BROWSER_QR_UNAVAILABLE",
+        });
+      } finally {
+        time.mockRestore();
+      }
+    });
+  });
   it("扫码截图只返回二维码，收到明确身份后完成连接；支持加密前的状态快照", async () => {
     loggedIn = false;
     mode = "normal";

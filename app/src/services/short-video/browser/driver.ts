@@ -127,6 +127,8 @@ export async function createCreatorDriver(
   page.setDefaultTimeout(10000);
   page.setDefaultNavigationTimeout(25000);
   let identity: BrowserIdentity | null = null;
+  let loginStartedAt = 0;
+  let scanTabClicked = false;
   let notifyIdentity: ((i: BrowserIdentity) => void) | null = null;
   page.on("response", (response) => {
     const url = new URL(response.url());
@@ -239,28 +241,84 @@ export async function createCreatorDriver(
   }
   return {
     async login() {
-      await page.goto(target("/creator-micro/home"), {
-        waitUntil: "domcontentloaded",
-      });
-      const qrTab = page.getByText("扫码登录", { exact: true });
-      if (await visible(qrTab)) await qrTab.click();
+      loginStartedAt = Date.now();
+      scanTabClicked = false;
+      try {
+        await page.goto(target("/creator-micro/home"), {
+          waitUntil: "domcontentloaded",
+        });
+      } catch {
+        throw new SvError(
+          503,
+          "BROWSER_LOGIN_LOAD_FAILED",
+          "抖音登录页面加载超时或网络不可达，请刷新扫码登录；未提交账号信息"
+        );
+      }
     },
     async pollLogin() {
       if (await challenge())
         return { identity: null, frame: null, challenge: true };
       if (identity) return { identity, frame: null, challenge: false };
-      const qr = page.locator(
-        '[data-testid="login-qrcode"], [class*="qrcode"] canvas, img[alt*="二维码"], [class*="qrcode"] img'
+      // 登录组件会在首页加载后异步注入；每轮检查到出现再切换，不把装饰canvas当二维码。
+      const qrTab = page
+        .getByText("扫码登录", { exact: true })
+        .filter({ visible: true });
+      if (!scanTabClicked && (await qrTab.count()) === 1) {
+        await qrTab.click({ timeout: 5000 });
+        scanTabClicked = true;
+      }
+      const container = page
+        .locator("#douyin_login_comp_scan_code_qrcode")
+        .filter({ visible: true });
+      const qr =
+        (await container.count()) === 1
+          ? container
+          : page
+              .locator(
+                '[data-testid="login-qrcode"], [class*="qrcode" i] canvas, img[alt*="二维码"], [class*="qrcode" i] img'
+              )
+              .filter({ visible: true });
+      if ((await qr.count()) === 1) {
+        // 稳定id容器初始只有中心logo，异步取得二维码后才插入哈希类名IMG。
+        const ready = await qr.evaluate((n) => {
+          const r = n.getBoundingClientRect();
+          if (r.width < 80 || r.height < 80) return false;
+          if (n.tagName === "IMG") {
+            const img = n as HTMLImageElement;
+            return img.complete && img.naturalWidth >= 80;
+          }
+          if (n.tagName === "CANVAS")
+            return (n as HTMLCanvasElement).width >= 80;
+          const images = [...n.querySelectorAll("img")].filter((img) => {
+            const rect = img.getBoundingClientRect();
+            return (
+              rect.width >= 80 &&
+              rect.height >= 80 &&
+              img.complete &&
+              img.naturalWidth >= 80
+            );
+          });
+          if (images.length === 1) return true;
+          return getComputedStyle(n).backgroundImage !== "none";
+        });
+        if (ready)
+          return {
+            identity: null,
+            frame: await qr.screenshot({
+              type: "png",
+              animations: "disabled",
+              timeout: 10000,
+            }),
+            challenge: false,
+          };
+      }
+      invariant(
+        !loginStartedAt || Date.now() - loginStartedAt < 90000,
+        503,
+        "BROWSER_QR_UNAVAILABLE",
+        "抖音登录组件未在90秒内返回可用二维码，可能是网络或页面变化；请刷新扫码登录"
       );
-      const count = await qr.count();
-      return {
-        identity: null,
-        frame:
-          count === 1 && (await qr.isVisible())
-            ? await qr.screenshot({ type: "png" })
-            : null,
-        challenge: false,
-      };
+      return { identity: null, frame: null, challenge: false };
     },
     async prepare(file, caption, expectedId) {
       invariant(
