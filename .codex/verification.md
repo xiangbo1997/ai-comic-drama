@@ -776,3 +776,57 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 - 业务数量保持1用户/11项目/237分镜/275积分流水/7模型配置/19角色/5作品/4运行/0发布/7账号。无实际短信请求、验证码提交、上传、收费或公开投稿。
 - 备份/backup/short-video-sms-verification-20261125T110658Z含旧18ea948构建/worker/版本、env私密备份、精确候选/测试/新路由与线上UI/QR回执；回退保留账号/队列历史，关闭功能时排队验证码密文会清理，未知操作不重放。
 - 自建隔离PG容器停止；临时2GiB swap由ai-comic-sms-verification-swap-cleanup.timer在15分钟后检查并每5分钟重试，仅安全余量足够时关闭删除指定/tmp/comic-verification-entry.swap，完成即停止timer；原swap不动。三协议/ECC补充与最新verification已完成，无新agent。
+
+
+## 2026-11-25T13:02:50.667618+00:00 验证预览超时隔离测试通过
+- 最新线上错误当时只记BROWSER_ERROR，原浏览器已关闭；不能认定已保留当前用户会话，也不能仅凭推测声称线上根因最终确认。无OOM/worker重启。
+- TDD在真实本地浏览器阻塞woff2资源，原实现locator.screenshot明确“waiting for fonts to load”超时并终止pollLogin（23.88秒）；修复为1500ms有界可选预览，截图失败返回frameIssue固定枚举，仍保留验证控件与同一浏览器。该回归修复后完成短信选择/提交及身份确认通过。无未遮罩截图fallback。
+- 队列验证覆盖frame=null/CHALLENGE/短信按钮可用、factory只调用一次；额外generic异常仅存stage/kind固定枚举，模拟异常含登录秘密/验证码字符串不出现在诊断结果。发布已提交时不覆盖原回执。
+- 36项定向全过（18PG/11真实本地浏览器/7契约），3组件页面过；新增浏览器模块行92.42%、分支80.82%、函数85.71%。改动ESLint、正常Git格式/lint钩子、diff通过。首次文档命令误用app相对cwd失败，改根目录后完成，无源码回退或重复付费操作。
+- 源03dc129，1118项输入SHA与提交后匹配。完整生产Web/worker隔离构建中；无schema/env/依赖/开关变化，沿用既有部署授权。生产8类业务及浏览器在途全0，业务账号记录8条保留。备份/backup/short-video-verification-frame-20261125T130216Z保留旧de072a5，回退只恢复应用不恢复整库。
+- 隔离测试PG停止；临时2GiB swap仅本次构建，完成后按安全余量清理。未执行真实短信发送/验证码提交、账号登录代操作、视频上传/付费/公开投稿。
+
+
+## 2026-11-25T13:08:07.694058+00:00 独立resume会话只读恢复核验
+- 已调用sequential-thinking，读取项目init/taskflow/governance与ECC verification-loop；五项MCP已enabled。现行权限为unrestricted/never，未修改全局权限配置。
+- 回执及实时核对确认03dc129已上线；BUILD_ID=ejNpqR0HCjDhC7DAlEdU5、worker SHA=1172463476e8a950b4a88a4bbe92a52a2418a84595e679d5c5c10bd12676ed4a一致，两服务active/running、NRestarts0；实时18项健康检查通过，已有4项验证端点权限检查通过。env/业务数量保持，付费提交和公开发布关闭。
+- 原账号记录当前SCAN_REQUIRED、LOGIN RUNNING、credentialSaved=false；私有二维码公网200/image/png/22609字节/no-store，匿名401。未执行刷新、扫码、SMS、验证码提交、上传或发布。临时构建swap已有removed回执。
+- 只读状态查询初次误用expiresAt字段失败，查阅Prisma后用loginExpiresAt/credentialCiphertext存在布尔值成功；未读取凭据。
+- 1118项源清单复查时发现测试文件新增回归，进一步只读核对任务列表，原会话01a20de4-bb0f-71a2-be66-5b65b3469fe9仍active，正在补测二维码截图与扫码并发消失。因此不重复实现、提交或部署，不把最新工作区声明为已发布精确快照。本会话只追加恢复记录，原任务继续负责剩余修复和最终交付。
+
+
+## 2026-11-25T13:11:38.240182+00:00 扫码时二维码消失的补充验证
+- 03dc129完整Web/worker构建/类型通过，64.21秒切换，18健康/旧资源/权限/心跳+4新接口检查通过；原记录QR真实端点200/PNG22609字节/no-store、匿名401。无schema/env变化、无付费/发布，临时swap首次清理成功。
+- 最后复审确认二维码预览也存在同样未隔离超时，扫码过程中二维码移除会使正在截图的poll失败；另一个真实本地浏览器失败回归明确locator.screenshot等待字体10秒超时。新增try/catch将二维码预览限制1500ms，成功扫码期间继续轮询身份，首次真实取码仍受90秒整体期限。
+- 安全诊断已在线上捕获13:09:37Z同一login_poll/timeout（无异常原文或身份资料），中间恢复任务再次NEEDS_ACTION，未误称已连接。最终worker源2d20f47补上二维码路径，网页仍03dc129；只换后台worker，不重启Web。
+- 最终37定向全过（18隔离PG/12真实本地浏览器/7契约），行92.46%/分支80.81%/函数85.71%，3UI沿用同一未改前端版本通过。正常钩子/lint/format/diff通过；最终1118源码SHA、全应用tsc --noEmit --incremental false及worker单独打包通过。生产env不复制快照。
+- 只换worker候选前后新鲜审计所有业务与浏览器在途0，浏览器无已确认会话，旧worker备份至/backup/short-video-verification-frame-20261125T130216Z/worker-refinement；失败自动恢复worker，网页构建和版本不动。前次worker全构建版本de072a5仍在父备份，网页03dc129完整候选回执保留。
+- 该补充构建因宿主内存紧张重新启用同名2GiB临时swap，完成后继续执行内存余量保护清理；隔离PG已停止。没有触发真实短信/验证码提交、上传/付费/发布。
+
+
+## 2026-11-25T13:12:52.116724+00:00 用户改变目标：扫码修复工作停止
+收到来自线程01a212cf-fc21-7211-b7f2-8d1542e100aa的明确委派：停止自动发布/扫码开发，改每日自动生成完整可下载发布包、本人手动发布，由主会话实现并清理之前下载的高内存浏览器。此线程立即停止新的扫码修复/部署/重启，不再开浏览器或恢复扫码任务。
+当前无切换执行中；前次完整Web/worker切换已成功到03dc129，后台补充worker-only切换2d20f47已成功，网页未重启且仍03dc129。正常源码HEAD2d20f47，尚未提交本轮运维记录。私有备份父目录/backup/short-video-verification-frame-20261125T130216Z，worker-refinement保存原worker/精确源码/类型检查/回退回执。
+最终37定向/3UI/完整类型/worker构建通过；18健康资源权限与4验证路由权限检查通过。最新扫码任务曾报login_poll/timeout，已保存安全枚举诊断；真实账号仍未核实CONNECTED。最新恢复二维码只读验证尚在等待，不作通过声明，已终止本线程该临时观察进程。
+临时构建swap已于13:11:22Z安全移除，原swap不动，隔离PG已停止。专用Chromium/生产worker与会话数据尚保留，交主会话按新授权停用/清理；本线程不与主会话竞争操作，不删除账号/任务/凭据或生产文件，不发短信/提交验证码/上传/收费/投稿。
+回退和成果全部保留；本扫码实施计划被用户新目标取代，停止执行未完成的扫码验收步骤。
+
+
+## 2026-11-25T13:25:28.803888+00:00 每日下载包实现及浏览器清理验证
+- 用户取消扫码/自动发布，原会话已停止；本会话仅内部协调原任务停止，无新增agent。sequential-thinking与三项目协议执行，ECC TDD/security/verification补充。
+- 两个未撤销浏览器会话经既有revoke动作取消、清理临时验证及加密登录授权；保持账号/任务历史。生产非浏览器在途全0后停止worker，SHORT_VIDEO_BROWSER_ENABLED/PUBLISH_ENABLED关闭、可执行路径清空；确认专用进程0后删除仅/opt/ai-comic-browser，回收272987776字节（约260MiB，以browser-removal.json精确值为准）。Web/worker已恢复active，HTTP健康。其他服务/测试浏览器未操作。备份/backup/daily-package-browser-removal-20261125T131338Z。
+- 新每日流程不要求账号，兼容旧AUTO/REVIEW为PACKAGE，移除审核排期投稿调用；旧每日关联发布不获提交授权，保留历史。旧待审核/待接入可以run_now恢复原生成收据。
+- 自动生成ZIP持久存储为SvArtifact PACKAGE、唯一item操作键，无schema/依赖修改；含本次MP4/首帧JPG/标题简介话题/JSON与文本脚本/字幕文字参考/来源/摘要/说明。流式打包避免整包内存缓存；下载本人鉴权、no-store、全包SHA核对，GET不触发生成。
+- TDD先红：旧schema拒绝无账号PACKAGE；新模块缺失为预期RED。首实现重复import解析失败修正；旧隔离库有另一测试遗留SUBMITTING TTS，影响全局并发用例，改用全新ai_comic_verify_package_20261125。该库从零migrate遭既有历史Series缺表，使用db push仅同步新空测试库；生产未迁移或reset。数次相对cwd工具命令失败后已纠正，未修改生产数据。
+- 最终24项定向通过（17PG+7单元），实际FFmpeg/文件存储/ZIP解包/并发幂等/摘要损坏/跨用户/匿名与历史恢复；新增打包模块行与函数100%、分支94.73%；每日相关模块合计行94.83%、分支80.21%、函数93.75%，非全库覆盖。235文件2682完整单元通过；3组件页面通过，375宽无溢出。完整类型、改动ESLint/Prettier与diff检查通过。
+- 准备精确源码提交/隔离Web-worker构建，随后依据已有上线授权备份切换。生成模型开关将只在无在途、无启用每日任务时开放功能入口，任务仍须本人确认费用及启用；本轮不运行真实付费生成或投稿，浏览器开关保持false。回退保留包/历史且不重启扫码。
+
+
+## 2026-11-25T13:33:12.524054+00:00 每日下载发布包上线完成
+- 源码0fa4389正常Git钩子提交；首次系统pnpm因缺失10.28.1链接拒绝，临时PATH使用已缓存10.28.1后正常prettier/lint-staged通过，未跳过钩子。1119项源SHA与提交和线上候选完整匹配；Web编译/完整类型/71页及worker构建通过。BUILD_ID=k4cyJIf9QgIv2IDhDOFl8，worker SHA256=be2095e4d05981d5d6808c9c9e124cd4ad070a53efa3054560a13d6199933868。生产env未复制到构建候选，未修改schema/依赖。
+- 浏览器revoke后原RUNNING LOGIN因通道停用不再被worker处理；只读确认未提交且关联已撤销会话后，明确CANCELLED并清理租约，未触及投稿任务。专用/opt/ai-comic-browser已删除、进程0，回收272987776字节；两个会话已撤销，账号与任务历史保留。浏览器入口及公开发布关闭，执行路径清空。
+- 切换前/停止后9类在途全0、无已启用每日任务。按用户本次自动生成要求开放SHORT_VIDEO_AUTO_SUBMIT_ENABLED功能入口，其他配置与模型密钥逐字节保留；每个任务仍须本人费用确认和启用。切换57.59秒成功，无自动回退。原Web03dc129/补充worker2d20f47与关闭浏览器后的env备份在/backup/daily-download-package-20261125T132706Z；回退仅恢复旧应用及生成开关，不重启浏览器或恢复整库。
+- 20项内外网健康/匿名权限/旧JS摘要/业务数量/worker心跳/开关与零启用任务检查通过；Web-worker均active/running、NRestarts0。业务1用户/11项目/237分镜/275积分流水/7模型配置/19角色/5作品/4运行/0发布/8账号保持。
+- 375/1280各真实空任务页与合成PACKAGE_READY历史，共4组线上JS验收通过，溢出0、JS错误0；所有非GET拦截，业务写尝试0。最初把Cloudflare /cdn-cgi/rum遥测也计作业务写导致2次检查失败；明确区分并继续拦截该遥测后第3次4组通过，未削弱业务零写断言。新下载接口匿名401、本人不存在条目404通过；真实ZIP/MP4/封面内容已在独立PG与真实媒体中验收，线上未为测试生成或投稿。
+- 最终验证沿用24定向（17PG+7单元）、2682完整单元、3本地UI及完整类型/lint/格式结果。新增package模块行/函数100%、分支94.73%；每日相关合计行94.83%、分支80.21%、函数93.75%。自用隔离PG容器已停止，本轮没有新建临时swap，测试浏览器全部关闭。
+- Init/taskflow/governance与最新verification完成；ECC仅补充，未新派agent。没有真实模型收费调用、SMS、验证码提交、视频上传或公开投稿。入口/short-videos/automations，配置并本人启用后才开始每日生成下载包。
