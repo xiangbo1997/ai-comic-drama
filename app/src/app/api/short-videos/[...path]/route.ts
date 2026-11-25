@@ -81,6 +81,7 @@ import {
   controlAutomation,
   readAutomation,
 } from "@/services/short-video/automations";
+import { automationPackageDownload } from "@/services/short-video/automation-package";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -160,6 +161,18 @@ async function handle(request: NextRequest, context: Context) {
       result = await readAutomation(userId, id);
     else if (is("PATCH", "automations/:id"))
       result = await updateAutomation(userId, id, await body());
+    else if (is("GET", "automations/:id/items/:item/package"))
+      return new Response(
+        await automationPackageDownload(userId, id, parts[3]),
+        {
+          headers: {
+            "Content-Type": "application/zip",
+            "Content-Disposition": `attachment; filename="short-video-${parts[3].replace(/[^a-zA-Z0-9_-]/g, "")}.zip"`,
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+        }
+      );
     else if (is("POST", "automations/:id/actions"))
       result = await controlAutomation(userId, id, await body());
     else if (is("GET", "models"))

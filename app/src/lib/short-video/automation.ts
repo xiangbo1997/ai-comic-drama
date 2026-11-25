@@ -9,7 +9,7 @@ export const AutomationConfigZ = z
     name: z.string().trim().min(1).max(80),
     timeZone: TimeZoneZ,
     runAt: ClockTimeZ,
-    publishAt: ClockTimeZ,
+    publishAt: ClockTimeZ.default("20:00"),
     videosPerDay: z.number().int().min(1).max(5),
     query: z.string().trim().min(1).max(500),
     excludeKeywords: z.array(z.string().trim().min(1).max(80)).max(20),
@@ -24,8 +24,11 @@ export const AutomationConfigZ = z
     templateId: id,
     renderMode: z.enum(["video", "motion"]),
     ttsEnabled: z.boolean(),
-    accountId: id,
-    publishMode: z.enum(["REVIEW", "AUTO"]),
+    accountId: id.nullable().default(null),
+    // 兼容旧任务快照；每日流程统一以下载包结束，不再排期投稿。
+    publishMode: z
+      .enum(["PACKAGE", "REVIEW", "AUTO"])
+      .transform(() => "PACKAGE" as const),
     allowPaidCalls: z.boolean(),
   })
   .strict()
@@ -34,7 +37,6 @@ export const AutomationConfigZ = z
     if (v.renderMode === "video" && !v.videoConfigId)
       fail("视频模式请选择视频模型");
     if (v.ttsEnabled && !v.ttsConfigId) fail("配音开启时请选择语音模型");
-    if (v.publishAt <= v.runAt) fail("每日发布时间应晚于开始制作时间");
   });
 export type AutomationConfig = z.infer<typeof AutomationConfigZ>;
 export const AutomationCreateZ = z

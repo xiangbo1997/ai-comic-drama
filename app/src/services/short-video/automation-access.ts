@@ -14,6 +14,8 @@ export async function automationAllowed(
   now = new Date()
 ) {
   if (!id) return true;
+  // 旧每日任务的发布记录只保留历史，不能再由worker自动投稿。
+  if (context?.publicationId) return false;
   if (!automationEnabled()) return false;
   const task = await tx.svAutomation.findUnique({
     where: { id },

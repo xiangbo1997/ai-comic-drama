@@ -6,7 +6,6 @@ import {
   AutomationConfigZ,
   automationEnabled,
   localDay,
-  dailyTime,
   nextDailyTime,
   type AutomationConfig,
 } from "@/lib/short-video/automation";
@@ -25,14 +24,7 @@ import { ensureAutomationDay } from "./automations";
 import { ownedVideo, userLock } from "./store";
 import { createScriptPlan, createRenderPlan, PlanZ } from "./plans";
 import { ownedRun, controlRun } from "./runs";
-import { ownedAccount } from "./accounts";
-import { productionConnectors } from "./connectors";
-import { canPublishWith } from "./browser/connector";
-import {
-  createPublication,
-  readPublication,
-  controlPublication,
-} from "./publications";
+import { ensureAutomationPackage } from "./automation-package";
 const log = createLogger("short-video:automation");
 const working = ["SEARCHING", "PRODUCING", "PUBLISHING"];
 type Day = SvAutomationDay & {
@@ -59,7 +51,7 @@ async function check(day: Day, token: string, now: Date) {
       localDay(now, AutomationConfigZ.parse(day.config).timeZone),
     409,
     "DAY_EXPIRED",
-    "当天执行窗口已结束；素材与原请求已保留，不补发"
+    "当天执行窗口已结束；素材与原请求已保留，不补跑"
   );
 }
 async function confirm(userId: string, id: string, owner: string) {
@@ -182,7 +174,7 @@ async function advanceItem(
       video.currentScriptVersionId === scriptRun.scriptVersionId,
       409,
       "SCRIPT_CHANGED",
-      "脚本已被修改，请打开作品核对；每日任务不会覆盖或自动发布手动修改的脚本"
+      "脚本已被修改，请打开作品核对；每日任务不会覆盖或打包手动修改的脚本"
     );
     const version = await prisma.svScriptVersion.findFirst({
       where: { id: video.currentScriptVersionId!, userId, videoId: video.id },
@@ -196,7 +188,7 @@ async function advanceItem(
       ),
       409,
       "EXCLUDED_CONTENT",
-      "生成脚本包含排除词，已停止，不生成或发布"
+      "生成脚本包含排除词，已停止，不继续生成"
     );
     const fresh = await prisma.svAutomationDay.findUniqueOrThrow({
       where: { id: day.id },
@@ -271,121 +263,14 @@ async function advanceItem(
     !video.archivedAt && video.currentArtifactId === artifact.id,
     409,
     "ARTIFACT_CHANGED",
-    "作品或当前成片已变化，已停止自动发布"
+    "作品或当前成片已变化，已停止自动打包"
   );
-  const account = await ownedAccount(userId, config.accountId);
-  invariant(!account.disabledAt, 409, "ACCOUNT_UNAVAILABLE", "发布账号已停用");
-  if (config.publishMode === "AUTO") {
-    const connector = productionConnectors.find(
-      (c) => c.capability.connectorId === account.connectorId
-    );
-    if (
-      !(await canPublishWith(connector, account, userId)) ||
-      !connector?.submit ||
-      !connector.validate ||
-      !connector.reconcile ||
-      (!connector.capability.supportsIdempotencyKey &&
-        !connector.capability.supportsSubmissionLookup)
-    ) {
-      await prisma.svAutomationItem.update({
-        where: { id: item.id },
-        data: {
-          status: "WAITING_CONNECTION",
-          errorCode: "CONNECTOR_BLOCKED",
-          errorSummary:
-            "成片已保留；抖音真实自动发布尚未接通或账号未授权，可打开作品人工发布",
-        },
-      });
-      return;
-    }
-  }
-  if (!item.publicationId) {
-    const script = await prisma.svScriptVersion.findFirstOrThrow({
-      where: { id: render.scriptVersionId!, userId },
-    });
-    const content = ScriptZ.parse(script.content);
-    const publication = await createPublication(userId, {
-      requestId: operationId(item.id, "publication"),
-      videoId: item.videoId,
-      accountId: config.accountId,
-      artifactId: artifact.id,
-      mode: config.publishMode === "AUTO" ? "AUTO" : "MANUAL",
-      payload: {
-        title: content.title,
-        text: content.suggestedCaption,
-        hashtags: content.hashtags,
-        aiGenerated: true,
-        commercial: false,
-      },
-    });
-    await prisma.$transaction(async (tx) => {
-      await tx.svPublication.update({
-        where: { id: publication.id, userId },
-        data: { automationId: day.automationId },
-      });
-      await tx.svAutomationItem.update({
-        where: { id: item.id },
-        data: {
-          publicationId: publication.id,
-          status:
-            config.publishMode === "REVIEW" ? "AWAITING_REVIEW" : "PUBLISHING",
-        },
-      });
-    });
-    return;
-  }
-  if (config.publishMode === "REVIEW") return;
-  const publication = await readPublication(userId, item.publicationId);
-  if (publication.status === "PUBLISHED") {
-    await prisma.svAutomationItem.update({
-      where: { id: item.id },
-      data: { status: "PUBLISHED", errorCode: null, errorSummary: null },
-    });
-    return;
-  }
-  invariant(
-    ![
-      "REJECTED",
-      "FAILED",
-      "EXPIRED",
-      "CANCELLED",
-      "BLOCKED",
-      "NEEDS_RECONCILIATION",
-    ].includes(publication.status),
-    409,
-    publication.errorCode || "PUBLISH_NEEDS_ATTENTION",
-    publication.errorSummary || "发布需核对，未自动重投"
-  );
-  if (publication.status === "DRAFT") {
-    await check(day, token, now);
-    await controlPublication(userId, publication.id, {
-      requestId: operationId(item.id, "approve"),
-      action: "approve",
-      expectedVersion: publication.version,
-      approvedHash: publication.reviewHash,
-    });
-  } else if (publication.status === "APPROVED") {
-    const scheduledAt = dailyTime(
-      day.localDate,
-      config.publishAt,
-      config.timeZone
-    );
-    invariant(
-      scheduledAt && scheduledAt.getTime() >= now.getTime() + 60000,
-      409,
-      "PUBLISH_WINDOW_MISSED",
-      "当天发布时间已错过；成片已保留，不自动顺延补发"
-    );
-    await check(day, token, now);
-    await controlPublication(userId, publication.id, {
-      requestId: operationId(item.id, "schedule"),
-      action: "schedule",
-      expectedVersion: publication.version,
-      approvedHash: publication.reviewHash,
-      scheduledAt: scheduledAt.toISOString(),
-      timeZone: config.timeZone,
-    });
-  }
+  await ensureAutomationPackage(userId, item.id);
+  await check(day, token, now);
+  await prisma.svAutomationItem.update({
+    where: { id: item.id },
+    data: { status: "PACKAGE_READY", errorCode: null, errorSummary: null },
+  });
 }
 async function advance(day: Day, token: string, now: Date) {
   const config = AutomationConfigZ.parse(day.config);
@@ -462,6 +347,7 @@ async function advance(day: Day, token: string, now: Date) {
   for (const item of day.items) {
     if (
       [
+        "PACKAGE_READY",
         "PUBLISHED",
         "AWAITING_REVIEW",
         "WAITING_CONNECTION",
@@ -499,6 +385,7 @@ async function advance(day: Day, token: string, now: Date) {
     items.length &&
     items.every((i) =>
       [
+        "PACKAGE_READY",
         "PUBLISHED",
         "AWAITING_REVIEW",
         "WAITING_CONNECTION",

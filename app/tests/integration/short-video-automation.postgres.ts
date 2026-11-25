@@ -7,14 +7,28 @@ import {
   it,
   vi,
 } from "vitest";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+vi.hoisted(() => {
+  process.env.LOCAL_STORAGE_DIR = `/tmp/comic-package-pg-${process.pid}`;
+  process.env.LOCAL_STORAGE_URL_PREFIX = "/uploads";
+  delete process.env.R2_ENDPOINT;
+  delete process.env.R2_ACCESS_KEY_ID;
+  delete process.env.R2_SECRET_ACCESS_KEY;
+});
+import { persistArtifact } from "@/services/short-video/artifacts";
+import {
+  ensureAutomationPackage,
+  automationPackageDownload,
+} from "@/services/short-video/automation-package";
 import type { ShortVideoConnector } from "@/services/short-video/connectors/contracts";
 const registry = vi.hoisted(() => ({ list: [] as ShortVideoConnector[] }));
 vi.mock("@/services/short-video/connectors", async (original) => ({
   ...(await original<typeof import("@/services/short-video/connectors")>()),
   productionConnectors: registry.list,
 }));
-import { sweepPublications } from "@/services/short-video/publications";
 import { prisma } from "@/lib/prisma";
 import {
   createAutomation,
@@ -55,6 +69,23 @@ const otherId = `${userId}-other`;
 const providers: string[] = [];
 let config = { ...automationConfig };
 beforeAll(async () => {
+  await mkdir(process.env.LOCAL_STORAGE_DIR!, { recursive: true });
+  await promisify(execFile)("ffmpeg", [
+    "-y",
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=blue:s=64x96:d=15:r=5",
+    "-c:v",
+    "libx264",
+    "-threads",
+    "1",
+    "-pix_fmt",
+    "yuv420p",
+    `${process.env.LOCAL_STORAGE_DIR}/source.mp4`,
+  ]);
   process.env.ENCRYPTION_KEY = "0".repeat(64);
   process.env.SHORT_VIDEO_ENABLED = "true";
   process.env.SHORT_VIDEO_AUTOMATION_ENABLED = "true";
@@ -146,6 +177,7 @@ afterAll(async () => {
   await prisma.aIProvider.deleteMany({ where: { id: { in: providers } } });
   await prisma.user.deleteMany({ where: { id: { in: ids } } });
   await prisma.$disconnect();
+  await rm(process.env.LOCAL_STORAGE_DIR!, { recursive: true, force: true });
 });
 afterEach(async () => {
   registry.list.length = 0;
@@ -273,25 +305,14 @@ async function renderComplete(dayId: string) {
     action: "confirm",
     planHash: run.planHash,
   });
+  const a = await persistArtifact(
+    userId,
+    item.videoId!,
+    `${process.env.LOCAL_STORAGE_DIR}/source.mp4`,
+    "VIDEO",
+    { runId: run.id }
+  );
   await prisma.$transaction(async (tx) => {
-    const a = await tx.svArtifact.create({
-      data: {
-        userId,
-        videoId: item.videoId!,
-        runId: run.id,
-        version: 1,
-        kind: "VIDEO",
-        storageBackend: "LOCAL",
-        storageKey: "isolated-test/orchestration.mp4",
-        mimeType: "video/mp4",
-        bytes: BigInt(100),
-        sha256: createHash("sha256").update(run.id).digest("hex"),
-        verifiedAt: new Date(),
-        width: 720,
-        height: 1280,
-        durationMs: 15000,
-      },
-    });
     await tx.svVideo.update({
       where: { id: item.videoId! },
       data: { currentArtifactId: a.id },
@@ -449,31 +470,24 @@ describe("每日自动运营持久化", () => {
     expect(body.items.length).toBeGreaterThan(0);
     expect(JSON.stringify(body)).not.toContain("leaseToken");
   });
-  it("逐阶段持久化到待审核，重复扫描不重复创建计划或发布", async () => {
+  it("逐阶段持久化下载包，重复扫描不重复创建计划或投稿", async () => {
     const { dayId } = await searched();
     const item = await renderComplete(dayId);
     await sweepAutomations();
     await sweepAutomations();
     const saved = await firstItem(dayId);
-    expect(saved.status).toBe("AWAITING_REVIEW");
-    expect(saved.publicationId).toBeTruthy();
-    expect(
-      (
-        await prisma.svPublication.findUniqueOrThrow({
-          where: { id: saved.publicationId! },
-        })
-      ).status
-    ).toBe("DRAFT");
+    expect(saved.status).toBe("PACKAGE_READY");
+    expect(saved.publicationId).toBeNull();
     expect(
       (await prisma.svAutomationDay.findUniqueOrThrow({ where: { id: dayId } }))
         .status
-    ).toBe("AWAITING_REVIEW");
+    ).toBe("COMPLETED");
     expect(
       await prisma.svRun.count({ where: { videoId: item.videoId! } })
     ).toBe(2);
     expect(
       await prisma.svPublication.count({ where: { videoId: item.videoId! } })
-    ).toBe(1);
+    ).toBe(0);
     const render = await prisma.svRun.findUniqueOrThrow({
       where: { id: item.renderRunId! },
     });
@@ -482,27 +496,154 @@ describe("每日自动运营持久化", () => {
         .allocatedCredits
     ).toBe(PlanZ.parse(render.plan).upperBoundCredits);
   });
-  it("自动发布未接通时保留成片为待接入，绝不显示已发布", async () => {
-    const { dayId } = await searched({ publishMode: "AUTO" });
+  it("无账号即可生成完整ZIP；旧AUTO配置也不投稿，重复打包复用原文件", async () => {
+    const { dayId, task: a } = await searched({
+      accountId: null,
+      publishMode: "AUTO",
+    });
     await renderComplete(dayId);
     await sweepAutomations();
     await sweepAutomations();
     const item = await firstItem(dayId);
-    expect(item.status).toBe("WAITING_CONNECTION");
-    expect(item.publicationId).toBeNull();
+    expect(item.status).toBe("PACKAGE_READY");
+    const pkg = await ensureAutomationPackage(userId, item.id);
+    expect((await ensureAutomationPackage(userId, item.id)).id).toBe(pkg.id);
     expect(
-      (await prisma.svAutomationDay.findUniqueOrThrow({ where: { id: dayId } }))
-        .status
-    ).toBe("WAITING_CONNECTION");
-    const task = await prisma.svAutomation.findUniqueOrThrow({
-      where: { id: item.automationId },
-    });
-    await act(task.id, task.version, "run_now");
-    await sweepAutomations();
-    expect((await firstItem(dayId)).status).toBe("WAITING_CONNECTION");
-    expect(await prisma.svRun.count({ where: { automationId: task.id } })).toBe(
-      2
+      await prisma.svArtifact.count({
+        where: { videoId: item.videoId!, kind: "PACKAGE" },
+      })
+    ).toBe(1);
+    expect(
+      await prisma.svPublication.count({ where: { automationId: a.id } })
+    ).toBe(0);
+    const ctx = {
+      params: Promise.resolve({
+        path: ["automations", a.id, "items", item.id, "package"],
+      }),
+    };
+    const request = () =>
+      new NextRequest(
+        `http://localhost/api/short-videos/automations/${a.id}/items/${item.id}/package`
+      );
+    auth.session.mockResolvedValue(null);
+    expect((await GET(request(), ctx)).status).toBe(401);
+    auth.session.mockResolvedValue({ user: { id: otherId } });
+    expect((await GET(request(), ctx)).status).toBe(404);
+    auth.session.mockResolvedValue({ user: { id: userId } });
+    const response = await GET(request(), ctx);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/zip");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    const stream = response.body!;
+    const zip = `${process.env.LOCAL_STORAGE_DIR}/download.zip`;
+    await writeFile(zip, Buffer.from(await new Response(stream).arrayBuffer()));
+    const { stdout } = await promisify(execFile)("unzip", ["-Z1", zip]);
+    for (const file of [
+      "video.mp4",
+      "cover.jpg",
+      "caption.txt",
+      "script.json",
+      "script.txt",
+      "subtitles.txt",
+      "sources.json",
+      "manifest.json",
+      "README.txt",
+    ])
+      expect(stdout.split("\n")).toContain(file);
+    const manifest = JSON.parse(
+      (await promisify(execFile)("unzip", ["-p", zip, "manifest.json"])).stdout
     );
+    expect(manifest.delivery).toBe("DOWNLOAD_PACKAGE");
+    expect(manifest).not.toHaveProperty("accountId");
+    expect(
+      (await promisify(execFile)("unzip", ["-p", zip, "caption.txt"])).stdout
+    ).toContain(script.suggestedCaption);
+    await expect(
+      automationPackageDownload(otherId, a.id, item.id)
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      automationPackageDownload(userId, "wrong-task", item.id)
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const row = await prisma.svArtifact.findUniqueOrThrow({
+      where: { id: pkg.id },
+    });
+    const file = `${process.env.LOCAL_STORAGE_DIR}/${row.storageKey}`;
+    const original = await readFile(file);
+    await writeFile(file, Buffer.from("broken"));
+    await expect(
+      automationPackageDownload(userId, a.id, item.id)
+    ).rejects.toMatchObject({ code: "PACKAGE_CHANGED" });
+    await writeFile(file, original);
+  });
+  it("未完成或成片摘要被破坏时不能产生就绪包，恢复只打包原成片", async () => {
+    const { dayId, task: a } = await searched({
+      accountId: null,
+      publishMode: "PACKAGE",
+    });
+    const early = await firstItem(dayId);
+    await expect(
+      automationPackageDownload(userId, a.id, early.id)
+    ).rejects.toMatchObject({ code: "PACKAGE_NOT_READY" });
+    const item = await renderComplete(dayId);
+    const artifact = await prisma.svArtifact.findFirstOrThrow({
+      where: { runId: item.renderRunId!, kind: "VIDEO" },
+    });
+    await prisma.svArtifact.update({
+      where: { id: artifact.id },
+      data: { sha256: "0".repeat(64) },
+    });
+    await sweepAutomations();
+    expect((await firstItem(dayId)).errorCode).toBe("MEDIA_CHANGED");
+    expect(
+      await prisma.svArtifact.count({
+        where: { videoId: item.videoId!, kind: "PACKAGE" },
+      })
+    ).toBe(0);
+    await prisma.svArtifact.update({
+      where: { id: artifact.id },
+      data: { sha256: artifact.sha256 },
+    });
+    const [one, two] = await Promise.all([
+      ensureAutomationPackage(userId, item.id),
+      ensureAutomationPackage(userId, item.id),
+    ]);
+    expect(one.id).toBe(two.id);
+    expect(
+      await prisma.svArtifact.count({
+        where: { videoId: item.videoId!, kind: "PACKAGE" },
+      })
+    ).toBe(1);
+    expect(
+      await prisma.svRun.count({ where: { videoId: item.videoId! } })
+    ).toBe(2);
+  });
+  it("旧待审核批次恢复为打包，不创建新生成计划或平台草稿", async () => {
+    const { dayId, task: a } = await searched({
+      accountId: null,
+      publishMode: "PACKAGE",
+    });
+    const item = await renderComplete(dayId);
+    await prisma.svAutomationItem.update({
+      where: { id: item.id },
+      data: { status: "AWAITING_REVIEW" },
+    });
+    await prisma.svAutomationDay.update({
+      where: { id: dayId },
+      data: { status: "AWAITING_REVIEW" },
+    });
+    const fresh = await prisma.svAutomation.findUniqueOrThrow({
+      where: { id: a.id },
+    });
+    await act(a.id, fresh.version, "run_now");
+    await sweepAutomations();
+    await sweepAutomations();
+    expect((await firstItem(dayId)).status).toBe("PACKAGE_READY");
+    expect(
+      await prisma.svRun.count({ where: { videoId: item.videoId! } })
+    ).toBe(2);
+    expect(
+      await prisma.svPublication.count({ where: { videoId: item.videoId! } })
+    ).toBe(0);
   });
   it("预算不足时保留脚本，不确认渲染也不重复消耗预算", async () => {
     const { dayId } = await searched({ dailyMaxCredits: 1 });
@@ -581,7 +722,7 @@ describe("每日自动运营持久化", () => {
       where: { dayId },
       orderBy: { slot: "asc" },
     });
-    expect(items[0].status).toBe("AWAITING_REVIEW");
+    expect(items[0].status).toBe("PACKAGE_READY");
     expect(items[1].errorCode).toBe("BUDGET_EXCEEDED");
     expect(items[1].scriptRunId).toBeNull();
     expect(
@@ -660,87 +801,19 @@ describe("每日自动运营持久化", () => {
       await prisma.svRun.count({ where: { videoId: before.videoId! } })
     ).toBe(1);
   });
-  it("已核验的适配器经审核排期后提交；收到真实格式公开回执前不标成功", async () => {
-    const submit = vi.fn().mockResolvedValue({
-      status: "accepted",
-      submissionId: "isolated-submission",
-    });
-    const reconcile = vi.fn().mockResolvedValue({
-      status: "published",
-      postId: "123",
-      url: "https://www.douyin.com/video/123",
-      publishedAt: new Date().toISOString(),
-    });
-    const capability = {
-      platform: "DOUYIN" as const,
-      connectorId: "isolated-adapter",
-      discovery: "MANUAL" as const,
-      publish: "VERIFIED" as const,
-      metrics: "MANUAL" as const,
-      mode: "OFFICIAL_API" as const,
-      supportsSubmissionLookup: true,
-      supportsIdempotencyKey: true,
-      verifiedAt: new Date().toISOString(),
-      reason: null,
-    };
-    registry.list.push({
-      capability,
-      validate: async () => ({ valid: true, reason: null }),
-      submit,
-      reconcile,
-    });
-    await prisma.svAccount.update({
-      where: { id: config.accountId },
-      data: {
-        status: "CONNECTED",
-        mode: "AUTO",
-        connectorId: capability.connectorId,
-        capabilitySnapshot: json(capability),
-      },
-    });
-    const { dayId } = await searched({
-      publishMode: "AUTO",
-      timeZone: "UTC",
-      runAt: "00:00",
-      publishAt: "23:59",
-    });
+  it("即使旧任务有账号和自动发布配置，也只生成包；发布worker失去每日任务授权", async () => {
+    const { dayId, task: a } = await searched({ publishMode: "AUTO" });
     await renderComplete(dayId);
     await sweepAutomations();
     await sweepAutomations();
-    await sweepAutomations();
-    const item = await firstItem(dayId);
-    const publication = await prisma.svPublication.findUniqueOrThrow({
-      where: { id: item.publicationId! },
-    });
-    expect(publication.status).toBe("SCHEDULED");
-    expect(item.status).toBe("PUBLISHING");
-    const due = new Date(Date.now() - 1000);
-    await prisma.svPublication.update({
-      where: { id: publication.id },
-      data: { scheduledAt: due },
-    });
-    await sweepPublications(randomUUID(), registry.list);
-    expect(submit).toHaveBeenCalledTimes(1);
+    expect((await firstItem(dayId)).status).toBe("PACKAGE_READY");
     expect(
-      (
-        await prisma.svPublication.findUniqueOrThrow({
-          where: { id: publication.id },
-        })
-      ).status
-    ).toBe("PROCESSING");
-    await prisma.svPublication.update({
-      where: { id: publication.id },
-      data: { nextCheckAt: due, leaseUntil: null },
-    });
-    await sweepPublications(randomUUID(), registry.list);
-    await sweepAutomations();
-    await sweepAutomations();
-    expect(reconcile).toHaveBeenCalledTimes(1);
-    expect((await firstItem(dayId)).status).toBe("PUBLISHED");
+      await automationAllowed(a.id, prisma, {
+        publicationId: "legacy-publication",
+      })
+    ).toBe(false);
     expect(
-      (await prisma.svAutomationDay.findUniqueOrThrow({ where: { id: dayId } }))
-        .status
-    ).toBe("COMPLETED");
-    expect(submit).toHaveBeenCalledTimes(1);
+      await prisma.svPublication.count({ where: { automationId: a.id } })
+    ).toBe(0);
   });
 });

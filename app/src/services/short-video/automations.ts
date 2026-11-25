@@ -12,7 +12,6 @@ import {
 import { invariant } from "@/lib/short-video/errors";
 import { shortVideoConfig } from "@/lib/short-video/config";
 import { configState } from "./plans";
-import { ownedAccount } from "./accounts";
 import { dto, json, receipt, type Tx } from "./store";
 
 async function validateConfig(userId: string, config: AutomationConfig) {
@@ -35,13 +34,6 @@ async function validateConfig(userId: string, config: AutomationConfig) {
     "TEMPLATE_UNAVAILABLE",
     "请选择可用的创作模板"
   );
-  const account = await ownedAccount(userId, config.accountId);
-  invariant(
-    account.platform === "DOUYIN" && !account.disabledAt,
-    409,
-    "ACCOUNT_UNAVAILABLE",
-    "请选择有效的抖音发布账号"
-  );
 }
 async function owned(userId: string, id: string, tx: Tx = prisma) {
   const task = await tx.svAutomation.findFirst({ where: { id, userId } });
@@ -58,6 +50,7 @@ export async function readAutomation(userId: string, id: string) {
   });
   return dto({
     ...task,
+    config: AutomationConfigZ.parse(task.config),
     days: days.map(({ leaseToken: _token, leaseUntil: _lease, ...day }) => {
       void _token;
       void _lease;
@@ -193,14 +186,24 @@ export async function controlAutomation(
         invariant(task.enabled, 409, "AUTOMATION_PAUSED", "请先启用任务");
         const day = await ensureAutomationDay(tx, task, new Date());
         // 继续原批次，仅重新核对原凭证；不删除失败搜索、不创建新生成请求。
-        if (["NEEDS_ATTENTION", "WAITING_CONNECTION"].includes(day.status)) {
+        if (
+          ["NEEDS_ATTENTION", "WAITING_CONNECTION", "AWAITING_REVIEW"].includes(
+            day.status
+          )
+        ) {
           const count = await tx.svAutomationItem.count({
             where: { dayId: day.id },
           });
           await tx.svAutomationItem.updateMany({
             where: {
               dayId: day.id,
-              status: { in: ["NEEDS_ATTENTION", "WAITING_CONNECTION"] },
+              status: {
+                in: [
+                  "NEEDS_ATTENTION",
+                  "WAITING_CONNECTION",
+                  "AWAITING_REVIEW",
+                ],
+              },
             },
             data: { status: "SCRIPTING", errorCode: null, errorSummary: null },
           });

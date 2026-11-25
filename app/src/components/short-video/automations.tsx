@@ -20,12 +20,6 @@ type Model = {
   isDefault?: boolean;
   provider: { category: string; name: string };
 };
-type Account = {
-  id: string;
-  platform: string;
-  displayName: string;
-  disabledAt?: string | null;
-};
 type Item = {
   id: string;
   slot: number;
@@ -74,11 +68,12 @@ const initial: AutomationConfig = {
   templateId: "",
   renderMode: "motion",
   ttsEnabled: false,
-  accountId: "",
-  publishMode: "REVIEW",
+  accountId: null,
+  publishMode: "PACKAGE",
   allowPaidCalls: false,
 };
 const states: Record<string, string> = {
+  PACKAGE_READY: "发布包已就绪，待下载",
   SEARCHING: "正在搜索",
   PRODUCING: "正在制作",
   SCRIPTING: "正在创作脚本",
@@ -124,7 +119,6 @@ export function ShortVideoAutomations() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [config, setConfig] = useState(initial);
   const [models, setModels] = useState<Model[]>([]);
-  const [accounts, setAccounts] = useState<Account[]>([]);
   const [templates, setTemplates] = useState<{ id: string; name: string }[]>(
     []
   );
@@ -150,18 +144,13 @@ export function ShortVideoAutomations() {
     Promise.all([
       refresh(),
       api<{ items: Model[] }>("models"),
-      api<{ items: Account[] }>("accounts?limit=100"),
       api<{ items: { id: string; name: string }[] }>("templates"),
       api<Capabilities>("capabilities"),
     ])
-      .then(([, m, a, t, c]) => {
+      .then(([, m, t, c]) => {
         if (!mounted) return;
         const available = m.items.filter((x) => x.selectedModel);
-        const accounts = a.items.filter(
-          (x) => x.platform === "DOUYIN" && !x.disabledAt
-        );
         setModels(available);
-        setAccounts(accounts);
         setTemplates(t.items);
         setCaps(c);
         const model = (category: string) =>
@@ -174,7 +163,6 @@ export function ShortVideoAutomations() {
           videoConfigId: model("VIDEO") || null,
           ttsConfigId: model("TTS") || null,
           templateId: t.items[0]?.id || "",
-          accountId: accounts[0]?.id || "",
         }));
       })
       .catch((e) => {
@@ -307,27 +295,13 @@ export function ShortVideoAutomations() {
         </h2>
         <p className="text-muted-foreground text-sm">
           定时搜索 → 原创脚本 → 视频、配音与字幕 →
-          审核或发布。每天每个任务至多一个批次。
+          完整发布包。下载后自行上传发布，每天每个任务至多一个批次。
         </p>
       </div>
-      {caps &&
-        !["VERIFIED", "EXPERIMENTAL"].includes(
-          caps.platforms.find((p) => p.platform === "DOUYIN")?.publish || ""
-        ) && (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-            <strong>抖音自动发布尚未接通</strong>
-            <p className="mt-1">
-              可以自动制作并保留成片。选择自动发布时会停在“待接入”，完成接口接入和账号授权后才能自动提交。
-            </p>
-          </div>
-        )}
-      {caps?.platforms.some(
-        (p) => p.platform === "DOUYIN" && p.publish === "EXPERIMENTAL"
-      ) && (
-        <p className="bg-muted rounded-lg p-3 text-sm">
-          个人号浏览器通道已部署；请到发布账号扫码绑定、通过草稿验证并开启账号自动发布。平台公开投稿接口尚未接通。
-        </p>
-      )}
+      <p className="bg-muted rounded-lg p-3 text-sm">
+        自动生成可下载的 ZIP
+        发布包，包含成片、首帧封面、文案话题、脚本和字幕文字。无需绑定抖音账号；请检查成片后自行发布。
+      </p>
       {!loading && (!enabled || !caps?.autoSubmitEnabled) && (
         <p className="bg-muted rounded-lg p-3 text-sm">
           每日任务运行开关尚未开启，或模型自动提交已关闭。可以保存设置；启用需管理员完成迁移和运行配置。
@@ -381,15 +355,6 @@ export function ShortVideoAutomations() {
               required
               value={config.runAt}
               onChange={(e) => change("runAt", e.target.value)}
-            />
-          </Field>
-          <Field label="每天发布时间">
-            <input
-              className={fieldClass}
-              type="time"
-              required
-              value={config.publishAt}
-              onChange={(e) => change("publishAt", e.target.value)}
             />
           </Field>
           <Field label="每天最多生成条数">
@@ -516,33 +481,6 @@ export function ShortVideoAutomations() {
             自动配音
           </label>
           {config.ttsEnabled && modelSelect("ttsConfigId", "TTS", "语音模型")}
-          <Field label="抖音发布账号">
-            <select
-              className={fieldClass}
-              required
-              value={config.accountId}
-              onChange={(e) => change("accountId", e.target.value)}
-            >
-              <option value="">请选择</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.displayName}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="发布方式">
-            <select
-              className={fieldClass}
-              value={config.publishMode}
-              onChange={(e) =>
-                change("publishMode", e.target.value as "REVIEW" | "AUTO")
-              }
-            >
-              <option value="REVIEW">生成后待我审核与发布</option>
-              <option value="AUTO">自动发布（需真实授权接入）</option>
-            </select>
-          </Field>
           <label className="flex items-start gap-2 text-sm sm:col-span-2">
             <input
               className="mt-1"
@@ -554,7 +492,7 @@ export function ShortVideoAutomations() {
           </label>
         </fieldset>
         <p className="text-muted-foreground text-xs">
-          积分预算约束本任务当天的生成计划，不等于供应方金额上限。无合适新话题不凑数；错过当天发布时刻不补发。修改设置前先暂停，新设置用于后续批次。
+          积分预算约束本任务当天的生成计划，不等于供应方金额上限。无合适新话题不凑数；当天未完成的任务保留已有素材。修改设置前先暂停，新设置用于后续批次。
         </p>
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy || loading}>
@@ -584,18 +522,6 @@ export function ShortVideoAutomations() {
             刷新记录
           </Button>
         </div>
-        {!accounts.length && !loading && (
-          <p className="text-sm">
-            请先到
-            <Link
-              className="text-primary underline"
-              href="/short-videos/accounts"
-            >
-              发布账号
-            </Link>
-            添加抖音账号，再保存任务。
-          </p>
-        )}
       </form>
       {loading && <p role="status">正在加载每日任务…</p>}
       {!loading && !tasks.length && (
@@ -615,9 +541,9 @@ export function ShortVideoAutomations() {
             </span>
           </div>
           <p className="text-muted-foreground text-sm break-words">
-            每天 {task.config.runAt} 制作 / {task.config.publishAt} 发布 ·{" "}
-            {task.config.timeZone} · 最多 {task.config.videosPerDay} 条 ·{" "}
-            {task.config.dailyMaxCredits} 积分
+            每天 {task.config.runAt} 开始制作并打包 · {task.config.timeZone} ·
+            最多 {task.config.videosPerDay} 条 · {task.config.dailyMaxCredits}{" "}
+            积分
             <br />
             下一次：
             {new Date(task.nextRunAt).toLocaleString("zh-CN", {
@@ -660,7 +586,7 @@ export function ShortVideoAutomations() {
               disabled={busy || task.enabled}
               onClick={() => {
                 setEditing(task);
-                setConfig(task.config);
+                setConfig(AutomationConfigZ.parse(task.config));
                 requestId.current = null;
                 setError("");
                 window.scrollTo({ top: 0, behavior: "smooth" });
@@ -713,6 +639,15 @@ export function ShortVideoAutomations() {
                         >
                           打开作品 {item.slot + 1}
                         </Link>
+                      )}
+                      {item.status === "PACKAGE_READY" && (
+                        <a
+                          className="text-primary ml-3 text-xs underline"
+                          href={`/api/short-videos/automations/${task.id}/items/${item.id}/package`}
+                          download
+                        >
+                          下载完整发布包 {item.slot + 1}
+                        </a>
                       )}
                       {item.publicationId && (
                         <Link

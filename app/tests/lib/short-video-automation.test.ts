@@ -20,7 +20,6 @@ describe("每日任务配置", () => {
       { dailyMaxCredits: -1 },
       { renderMode: "video" },
       { ttsEnabled: true },
-      { publishAt: "08:00" },
     ])
       expect(
         AutomationConfigZ.safeParse({ ...automationConfig, ...patch }).success
@@ -28,6 +27,21 @@ describe("每日任务配置", () => {
     expect(AutomationConfigZ.parse(automationConfig)).toMatchObject({
       renderMode: "motion",
     });
+  });
+  it("无需账号或发布时间即可自动生成包，旧自动发布配置仅兼容为打包", () => {
+    const {
+      accountId: _account,
+      publishAt: _time,
+      ...config
+    } = automationConfig;
+    void _account;
+    void _time;
+    expect(
+      AutomationConfigZ.parse({ ...config, publishMode: "PACKAGE" })
+    ).toMatchObject({ accountId: null, publishMode: "PACKAGE" });
+    expect(
+      AutomationConfigZ.parse({ ...automationConfig, publishMode: "AUTO" })
+    ).toMatchObject({ publishMode: "PACKAGE" });
   });
   it("拒绝绕过字段和空搜索方向", () => {
     expect(

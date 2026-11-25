@@ -74,12 +74,14 @@ async function setup(page: Page, enabled = true) {
   });
   return { tasks, writes };
 }
-test("创建、费用授权、启停和立即执行；小屏无横向溢出且如实提示发布能力", async ({
+test("无需账号即可创建打包任务、费用授权、启停和立即执行；小屏无溢出", async ({
   page,
 }) => {
   const { writes } = await setup(page);
   await page.goto("/short-video-automation.html");
-  await expect(page.getByText("抖音自动发布尚未接通")).toBeVisible();
+  await expect(page.getByText(/无需绑定抖音账号/)).toBeVisible();
+  await expect(page.getByLabel("抖音发布账号")).toHaveCount(0);
+  await expect(page.getByLabel("发布方式")).toHaveCount(0);
   await page.getByLabel("任务名称").fill("每日猫咪");
   await page.getByLabel("搜索与创作方向").fill("猫咪打工");
   await page
@@ -91,7 +93,8 @@ test("创建、费用授权、启停和立即执行；小屏无横向溢出且�
     query: "猫咪打工",
     allowPaidCalls: true,
     renderMode: "motion",
-    publishMode: "REVIEW",
+    publishMode: "PACKAGE",
+    accountId: null,
   });
   await page.getByRole("button", { name: "启用", exact: true }).click();
   await expect(
@@ -128,7 +131,9 @@ test("运行开关关闭时可保存计划但不能启用", async ({ page }) => 
   ).toBeDisabled();
   await expect(page.getByText(/每日任务运行开关尚未开启/)).toBeVisible();
 });
-test("运行历史区分待接入与真实发布，可打开生成作品", async ({ page }) => {
+test("历史提供已完成发布包下载，未完成条目不能下载且不声称发布成功", async ({
+  page,
+}) => {
   const { tasks } = await setup(page);
   tasks.push({
     id: "a1",
@@ -141,22 +146,28 @@ test("运行历史区分待接入与真实发布，可打开生成作品", async
       {
         id: "day",
         localDate: "2026-11-24",
-        status: "WAITING_CONNECTION",
+        status: "COMPLETED",
         allocatedCredits: 30,
         items: [
           {
             id: "item",
             slot: 0,
-            status: "WAITING_CONNECTION",
+            status: "PACKAGE_READY",
             videoId: "video1",
-            errorSummary: "成片已保留，待授权",
+            errorSummary: null,
           },
         ],
       },
     ],
   });
   await page.goto("/short-video-automation.html");
-  await expect(page.getByText("成片已保留，待授权")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "下载完整发布包 1" })
+  ).toHaveAttribute(
+    "href",
+    "/api/short-videos/automations/a1/items/item/package"
+  );
+  await expect(page.getByText("发布包已就绪，待下载")).toBeVisible();
   await expect(page.getByRole("link", { name: "打开作品 1" })).toHaveAttribute(
     "href",
     "/short-videos/video1"
