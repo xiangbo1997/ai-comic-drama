@@ -112,6 +112,7 @@ beforeAll(async () => {
       setTimeout(()=>{const b=document.createElement('button');b.textContent='扫码登录';b.onclick=()=>{const q=document.createElement('div');q.id='douyin_login_comp_scan_code_qrcode';q.style.cssText='width:140px;height:140px;${mode === "native-qr" ? "" : "background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6ZWQAAAAASUVORK5CYII=)"}';b.replaceWith(q);${mode === "native-qr" ? `setTimeout(()=>{const img=document.createElement('img');img.className='RhjdbXj8';img.width=140;img.height=140;img.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22140%22 height=%22140%22%3E%3Crect width=%22140%22 height=%22140%22/%3E%3C/svg%3E';q.append(img)},100);` : ""}};document.querySelector('#login').append(b)},100);
       </script></body></html>`);
     return res.end(`<html lang="zh-CN"><body>
+      ${mode === "qr-blocked-font" ? "<style>@font-face{font-family:Delayed;src:url(/pending-font.woff2)}body{font-family:Delayed}</style><span>字体加载中</span>" : ""}
       ${mode === "challenge" ? "<p>请完成安全验证</p>" : ""}
       ${!loggedIn ? '<canvas data-testid="login-qrcode" width="120" height="120"></canvas>' : ""}
       <input type="file" accept="video/mp4" onchange="document.querySelector('#uploaded').hidden=false"/><p id="uploaded" hidden>上传成功</p>
@@ -150,6 +151,22 @@ async function using(fn: (d: CreatorDriver) => Promise<void>) {
   }
 }
 describe("真实浏览器与本地模拟创作者站点", () => {
+  it("二维码预览超时时仍继续轮询身份，不丢弃正在完成的扫码", async () => {
+    loggedIn = false;
+    mode = "qr-blocked-font";
+    await using(async (d) => {
+      await d.login();
+      const state = await d.pollLogin();
+      expect(state.identity).toBeNull();
+      expect(state.frame).toBeNull();
+      loggedIn = true;
+      await expect
+        .poll(async () => (await d.pollLogin()).identity?.id, {
+          timeout: 20000,
+        })
+        .toBe("123456");
+    });
+  }, 30000);
   it("验证面板字体未加载导致截图超时也保留验证控件和同一浏览器", async () => {
     loggedIn = false;
     mode = "sms-blocked-font";

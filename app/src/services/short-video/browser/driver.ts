@@ -387,17 +387,28 @@ export async function createCreatorDriver(
           return getComputedStyle(n).backgroundImage !== "none";
         });
         if (ready) {
-          const frame = await qr.screenshot({
-            type: "png",
-            animations: "disabled",
-            timeout: 10000,
-          });
-          qrShown = true;
-          return {
-            identity: null,
-            frame,
-            challenge: false,
-          };
+          try {
+            const frame = await qr.screenshot({
+              type: "png",
+              animations: "disabled",
+              timeout: 1500,
+            });
+            qrShown = true;
+            return { identity: null, frame, challenge: false };
+          } catch {
+            // 扫码时二维码会被移除；预览取图失败后继续读取身份和验证回执。
+            if (
+              qrShown ||
+              !loginStartedAt ||
+              Date.now() - loginStartedAt < 90000
+            )
+              return {
+                identity: null,
+                frame: null,
+                challenge: false,
+                confirming: qrShown,
+              };
+          }
         }
       }
       invariant(
