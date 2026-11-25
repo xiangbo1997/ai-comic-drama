@@ -30,6 +30,7 @@ export interface CreatorDriver {
     challenge: boolean;
     confirming?: boolean;
     verification?: BrowserVerificationView;
+    frameIssue?: "timeout" | "unavailable";
   }>;
   verify(input: BrowserVerificationAction): Promise<void>;
   prepare(
@@ -316,18 +317,31 @@ export async function createCreatorDriver(
       if (identity) return { identity, frame: null, challenge: false };
       if (await challenge()) {
         const panel = verificationPanel();
+        const verification = await verificationView();
+        let frame: Buffer | null = null;
+        let frameIssue: "timeout" | "unavailable" | undefined;
+        if (await visible(panel)) {
+          try {
+            // 平台字体或动画未就绪时截图可能超时；预览不能中断本人短信验证。
+            frame = await panel.screenshot({
+              type: "png",
+              animations: "disabled",
+              timeout: 1500,
+              mask: [panel.locator("input")],
+            });
+          } catch (error) {
+            frameIssue =
+              error instanceof Error && error.name === "TimeoutError"
+                ? "timeout"
+                : "unavailable";
+          }
+        }
         return {
           identity: null,
           challenge: true,
-          frame: (await visible(panel))
-            ? await panel.screenshot({
-                type: "png",
-                animations: "disabled",
-                timeout: 5000,
-                mask: [panel.locator("input")],
-              })
-            : null,
-          verification: await verificationView(),
+          frame,
+          ...(frameIssue ? { frameIssue } : {}),
+          verification,
         };
       }
       // 登录组件会在首页加载后异步注入；每轮检查到出现再切换，不把装饰canvas当二维码。

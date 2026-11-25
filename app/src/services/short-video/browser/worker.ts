@@ -318,14 +318,16 @@ async function runJob(
               status: "CHALLENGE",
               frameUpdatedAt: polled.frame ? new Date() : null,
               errorCode: "BROWSER_CHALLENGE",
-              errorSummary:
-                "抖音要求额外身份验证，请在下方验证窗口本人完成；无需反复扫码",
+              errorSummary: polled.frameIssue
+                ? "抖音验证窗口图片暂未加载，下方短信验证控件仍可使用；无需重新扫码"
+                : "抖音要求额外身份验证，请在下方验证窗口本人完成；无需反复扫码",
             },
           });
           await tx.svBrowserJob.update({
             where: { id: job.id },
             data: {
               result: json({
+                ...(polled.frameIssue ? { frameIssue: polled.frameIssue } : {}),
                 verification: polled.verification || {
                   smsSelectable: false,
                   canRequestCode: false,
@@ -693,6 +695,7 @@ export async function sweepBrowserJobs(
     let driver = cached?.driver;
     let done = true;
     let lost = false;
+    let stage = "initialize";
     const heartbeat = setInterval(() => {
       void prisma.svBrowserJob
         .updateMany({
@@ -724,8 +727,12 @@ export async function sweepBrowserJobs(
             : undefined;
         driver = await factory(storage);
         held.set(job.id, { driver, token, sessionId: job.sessionId });
-        if (["LOGIN", "CHECK"].includes(job.kind)) await driver.login();
+        if (["LOGIN", "CHECK"].includes(job.kind)) {
+          stage = "login_page";
+          await driver.login();
+        }
       }
+      stage = ["LOGIN", "CHECK"].includes(job.kind) ? "login_poll" : "job";
       done = await runJob(job, token, driver, () => lost || stopping());
     } catch (error) {
       const code = error instanceof SvError ? error.code : "BROWSER_ERROR";
@@ -743,6 +750,23 @@ export async function sweepBrowserJobs(
                 error instanceof SvError
                   ? error.message
                   : "专用浏览器执行受阻；未输出登录资料，请检查会话与任务状态",
+              // 仅记录固定枚举，不记录可能含验证码、Cookie或页面内容的异常消息。
+              ...(!fresh.submissionStartedAt
+                ? {
+                    result: json({
+                      failure: {
+                        stage,
+                        kind:
+                          error instanceof SvError
+                            ? "platform"
+                            : error instanceof Error &&
+                                error.name === "TimeoutError"
+                              ? "timeout"
+                              : "unexpected",
+                      },
+                    }),
+                  }
+                : {}),
               leaseToken: null,
               leaseUntil: null,
             },

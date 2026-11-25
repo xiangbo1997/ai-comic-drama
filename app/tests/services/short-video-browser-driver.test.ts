@@ -18,6 +18,7 @@ let drafted = 0;
 let scanned = false;
 let smsRequests = 0;
 let smsSubmissions = 0;
+const blockedFonts = new Set<import("node:http").ServerResponse>();
 const identity = {
   data: { user: { uid: "123456", nickname: "隔离测试个人号" } },
 };
@@ -34,6 +35,12 @@ beforeAll(async () => {
   await writeFile(file, "local-fixture-only");
   server = createServer(async (req, res) => {
     res.setHeader("content-type", "text/html;charset=utf-8");
+    if (req.url === "/pending-font.woff2") {
+      res.setHeader("content-type", "font/woff2");
+      blockedFonts.add(res);
+      res.on("close", () => blockedFonts.delete(res));
+      return;
+    }
     if (req.url === "/passport/web/check_qrconnect/") {
       res.setHeader("content-type", "application/json");
       return res.end(JSON.stringify({ data: { error_code: 2046 } }));
@@ -95,8 +102,8 @@ beforeAll(async () => {
       return res.end(
         '<div id="douyin_login_comp_scan_code_qrcode" style="width:140px;height:140px"><span>logo</span></div>'
       );
-    if (mode === "sms-verification" && !loggedIn)
-      return res.end(`<div class="second_verify_panel-fixture" style="width:320px;height:220px;background:white">身份验证<button id="choice">接收短信验证码</button></div><input type="password" placeholder="不允许填写的密码"/><script>
+    if (["sms-verification", "sms-blocked-font"].includes(mode) && !loggedIn)
+      return res.end(`${mode === "sms-blocked-font" ? "<style>@font-face{font-family:Delayed;src:url(/pending-font.woff2)}.second_verify_panel-fixture{font-family:Delayed}</style>" : ""}<div class="second_verify_panel-fixture" style="width:320px;height:220px;background:white">身份验证<button id="choice">接收短信验证码</button></div><input type="password" placeholder="不允许填写的密码"/><script>
         fetch('/passport/web/check_qrconnect/');
         document.querySelector('#choice').onclick=()=>{document.querySelector('.second_verify_panel-fixture').innerHTML='<h2>接收短信验证码</h2><input placeholder="请输入验证码" maxlength="5"/><button id="submit">验证</button><button id="resend">重新发送</button>';fetch('/api/sms/request',{method:'POST'});document.querySelector('#resend').onclick=()=>fetch('/api/sms/request',{method:'POST'});document.querySelector('#submit').onclick=()=>fetch('/api/sms/verify',{method:'POST',body:document.querySelector('.second_verify_panel-fixture input').value}).then(()=>fetch('/api/user/info'));};
       </script>`);
@@ -121,6 +128,7 @@ beforeAll(async () => {
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 afterAll(async () => {
+  for (const response of blockedFonts) response.destroy();
   await new Promise<void>((r) => server.close(() => r()));
   await rm(root, { recursive: true, force: true });
 });
@@ -142,6 +150,29 @@ async function using(fn: (d: CreatorDriver) => Promise<void>) {
   }
 }
 describe("真实浏览器与本地模拟创作者站点", () => {
+  it("验证面板字体未加载导致截图超时也保留验证控件和同一浏览器", async () => {
+    loggedIn = false;
+    mode = "sms-blocked-font";
+    smsRequests = 0;
+    smsSubmissions = 0;
+    await using(async (d) => {
+      await d.login();
+      await expect
+        .poll(async () => (await d.pollLogin()).challenge, { timeout: 12000 })
+        .toBe(true);
+      const state = await d.pollLogin();
+      expect(state.frame).toBeNull();
+      expect(state.frameIssue).toBe("timeout");
+      expect(state.verification?.smsSelectable).toBe(true);
+      expect(smsRequests).toBe(0);
+      await d.verify({ action: "start_sms" });
+      await expect.poll(() => smsRequests).toBe(1);
+      await d.verify({ action: "submit_sms", code: "12345" });
+      await expect
+        .poll(async () => (await d.pollLogin()).identity?.id)
+        .toBe("123456");
+    });
+  }, 30000);
   it("2046即使没有安全提示文字也显示官方验证面板，只有明确本人动作才发送并提交短信", async () => {
     loggedIn = false;
     mode = "sms-verification";

@@ -304,6 +304,52 @@ describe("个人号浏览器持久队列与权限", () => {
     await sweepBrowserJobs(() => false, factory);
     expect((await readBrowserSession(uid, s.id)).status).toBe("CONNECTED");
   });
+  it("验证截图超时仍保留同一浏览器和短信操作；错误诊断不含异常消息", async () => {
+    const s = await start();
+    mockDriver();
+    vi.mocked(driver.pollLogin).mockResolvedValue({
+      identity: null,
+      frame: null,
+      challenge: true,
+      frameIssue: "timeout",
+      verification: {
+        smsSelectable: true,
+        canRequestCode: false,
+        canSubmitCode: false,
+      },
+    });
+    await sweepBrowserJobs(() => false, factory);
+    const current = await readBrowserSession(uid, s.id);
+    expect(current.status).toBe("CHALLENGE");
+    expect(current.frameAvailable).toBe(false);
+    expect(current.verification?.smsSelectable).toBe(true);
+    expect(driver.close).not.toHaveBeenCalled();
+    await requestBrowserVerification(uid, s.id, {
+      requestId: randomUUID(),
+      expectedVersion: current.version,
+      action: "start_sms",
+    });
+    await sweepBrowserJobs(() => false, factory);
+    expect(driver.verify).toHaveBeenCalledExactlyOnceWith({
+      action: "start_sms",
+    });
+    expect(factory).toHaveBeenCalledTimes(1);
+    const unsafeError = new Error(
+      "secret-session private-cookie-value OTP12345"
+    );
+    unsafeError.name = "TimeoutError";
+    vi.mocked(driver.pollLogin).mockRejectedValueOnce(unsafeError);
+    await sweepBrowserJobs(() => false, factory);
+    const job = await prisma.svBrowserJob.findFirstOrThrow({
+      where: { sessionId: s.id, kind: "LOGIN" },
+    });
+    expect(job.result).toEqual({
+      failure: { stage: "login_poll", kind: "timeout" },
+    });
+    expect(JSON.stringify(job.result) + job.errorSummary).not.toMatch(
+      /private-cookie|OTP12345/
+    );
+  });
   it("短信请求限频、撤销清理临时验证码，结果未知时不自动重发", async () => {
     const s = await start();
     mockDriver();
