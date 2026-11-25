@@ -12,6 +12,11 @@ type Session = {
   revokedAt: string | null;
   errorSummary: string | null;
   autoPublishingAvailable: boolean;
+  verification?: {
+    smsSelectable: boolean;
+    canRequestCode: boolean;
+    canSubmitCode: boolean;
+  } | null;
   account: { displayName: string; id: string };
   jobs: {
     id: string;
@@ -48,7 +53,87 @@ const kinds: Record<string, string> = {
   CHECK: "检查登录",
   PROBE: "上传并保存草稿",
   PUBLISH: "发布",
+  VERIFY: "身份验证",
 };
+function SmsVerification({
+  session,
+  busy,
+  send,
+}: {
+  session: Session;
+  busy: boolean;
+  send: (action: string, code?: string) => Promise<boolean>;
+}) {
+  const [code, setCode] = useState("");
+  const view = session.verification;
+  const pending = session.jobs.some(
+    (j) =>
+      j.kind === "VERIFY" &&
+      ["PENDING", "RUNNING", "UNKNOWN"].includes(j.status)
+  );
+  if (!view) return null;
+  return (
+    <div className="space-y-3 rounded border p-3">
+      <p className="font-medium">抖音身份验证</p>
+      <p className="text-muted-foreground text-sm">
+        请在此完成抖音的短信验证。验证码只填写在下方，不要发送到聊天里。完成前保持本页打开，无需刷新二维码。
+      </p>
+      {view.smsSelectable && (
+        <Button
+          disabled={busy || pending}
+          onClick={() => void send("start_sms")}
+        >
+          接收短信验证码
+        </Button>
+      )}
+      {view.canRequestCode && (
+        <Button
+          variant="outline"
+          disabled={busy || pending}
+          onClick={() => void send("request_sms")}
+        >
+          获取短信验证码
+        </Button>
+      )}
+      {view.canSubmitCode && (
+        <div className="space-y-2">
+          <label className="block space-y-1 text-sm">
+            <span>抖音短信验证码</span>
+            <input
+              className="bg-background w-full rounded border p-2"
+              type="password"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={8}
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+            />
+          </label>
+          <Button
+            disabled={busy || pending || !/^\d{4,8}$/.test(code)}
+            onClick={async () => {
+              const value = code;
+              setCode("");
+              await send("submit_sms", value);
+            }}
+          >
+            提交短信验证
+          </Button>
+        </div>
+      )}
+      {pending && (
+        <p role="status" className="text-sm">
+          验证操作处理中；若结果未确认，请先核对上方抖音窗口，不要重复发送。
+        </p>
+      )}
+      {!view.smsSelectable && !view.canRequestCode && !view.canSubmitCode && (
+        <p className="text-sm">
+          正在读取抖音验证窗口；若当前验证方式不支持短信，请保留页面并联系管理员核对。
+        </p>
+      )}
+    </div>
+  );
+}
 async function api<T>(url: string, body?: unknown): Promise<T> {
   const r = await fetch(
     `/api/short-videos/${url}`,
@@ -132,8 +217,10 @@ export function BrowserAccounts({ onChanged }: { onChanged?: () => void }) {
       setEnabled(r.enabled);
       setNotice(message);
       onChanged?.();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "操作未完成");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -259,15 +346,38 @@ export function BrowserAccounts({ onChanged }: { onChanged?: () => void }) {
           {s.frameAvailable && (
             <div className="space-y-2">
               <p className="text-sm">
-                用手机抖音扫描下方二维码，并在手机上确认。确认后会自动更新为已连接，无需刷新二维码。二维码只供本人使用。
+                {s.status === "CHALLENGE"
+                  ? "抖音身份验证窗口，请按下方控件完成验证。"
+                  : "用手机抖音扫描下方二维码，并在手机上确认。确认后会自动更新为已连接，无需刷新二维码。二维码只供本人使用。"}
               </p>
               {/* 私有短期二维码直接请求同源鉴权接口，不经过图片缓存。 */}
               <img
                 className="max-h-80 max-w-full rounded border"
-                alt="抖音本人扫码绑定二维码"
+                alt={
+                  s.status === "CHALLENGE"
+                    ? "抖音身份验证窗口"
+                    : "抖音本人扫码绑定二维码"
+                }
                 src={`/api/short-videos/browser-sessions/${s.id}/frame?v=${encodeURIComponent(s.frameUpdatedAt || "")}`}
               />
             </div>
+          )}
+          {s.status === "CHALLENGE" && (
+            <SmsVerification
+              session={s}
+              busy={busy || !enabled}
+              send={(action, code) =>
+                perform(
+                  `browser-sessions/${s.id}/verification`,
+                  {
+                    expectedVersion: s.version,
+                    action,
+                    ...(code ? { code } : {}),
+                  },
+                  "验证操作已提交给抖音，请等待窗口与连接状态更新。"
+                )
+              }
+            />
           )}
           <div className="flex flex-wrap gap-2">
             <Button

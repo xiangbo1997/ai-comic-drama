@@ -19,6 +19,7 @@ import {
   browserEnabled,
   browserAutoEnabled,
   browserCapability,
+  BrowserVerificationViewZ,
 } from "@/lib/short-video/browser";
 import { invariant } from "@/lib/short-video/errors";
 import { ScriptZ } from "@/lib/short-video/contracts";
@@ -54,9 +55,37 @@ export async function readBrowserSession(userId: string, id: string) {
       submissionStartedAt: true,
     },
   });
+  const verificationJob =
+    row.status === "CHALLENGE" &&
+    !row.revokedAt &&
+    row.loginExpiresAt > new Date()
+      ? await prisma.svBrowserJob.findFirst({
+          where: {
+            sessionId: id,
+            userId,
+            kind: { in: ["LOGIN", "CHECK"] },
+            status: "RUNNING",
+          },
+          orderBy: { createdAt: "desc" },
+          select: { result: true },
+        })
+      : null;
   return dto({
     ...row,
     jobs,
+    verification: (() => {
+      if (
+        row.status !== "CHALLENGE" ||
+        row.revokedAt ||
+        row.loginExpiresAt <= new Date()
+      )
+        return null;
+      const parsed = BrowserVerificationViewZ.safeParse(
+        (verificationJob?.result as Record<string, unknown> | null)
+          ?.verification
+      );
+      return parsed.success ? parsed.data : null;
+    })(),
     frameAvailable:
       !!row.frameUpdatedAt &&
       frameStates.includes(row.status) &&
@@ -155,6 +184,19 @@ export async function controlBrowserSession(
         (!s.revokedAt || input.action === "refresh_login")
     );
     if (input.action === "revoke") {
+      await tx.svBrowserJob.updateMany({
+        where: {
+          sessionId: id,
+          kind: "VERIFY",
+          status: { in: ["PENDING", "RUNNING", "UNKNOWN"] },
+        },
+        data: {
+          status: "CANCELLED",
+          payload: {},
+          leaseToken: null,
+          leaseUntil: null,
+        },
+      });
       await tx.svBrowserSession.update({
         where: { id },
         data: {
@@ -227,10 +269,15 @@ export async function controlBrowserSession(
       await tx.svBrowserJob.updateMany({
         where: {
           sessionId: id,
-          kind: { in: ["LOGIN", "CHECK"] },
+          kind: { in: ["LOGIN", "CHECK", "VERIFY"] },
           status: { in: ["PENDING", "RUNNING"] },
         },
-        data: { status: "CANCELLED", leaseToken: null, leaseUntil: null },
+        data: {
+          status: "CANCELLED",
+          leaseToken: null,
+          leaseUntil: null,
+          payload: {},
+        },
       });
       await tx.svBrowserSession.update({
         where: { id },

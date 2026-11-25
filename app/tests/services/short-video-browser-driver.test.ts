@@ -16,6 +16,8 @@ let mode = "normal";
 let submitted = 0;
 let drafted = 0;
 let scanned = false;
+let smsRequests = 0;
+let smsSubmissions = 0;
 const identity = {
   data: { user: { uid: "123456", nickname: "隔离测试个人号" } },
 };
@@ -32,6 +34,21 @@ beforeAll(async () => {
   await writeFile(file, "local-fixture-only");
   server = createServer(async (req, res) => {
     res.setHeader("content-type", "text/html;charset=utf-8");
+    if (req.url === "/passport/web/check_qrconnect/") {
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify({ data: { error_code: 2046 } }));
+    }
+    if (req.url === "/api/sms/request") {
+      smsRequests++;
+      return res.end("ok");
+    }
+    if (req.url === "/api/sms/verify") {
+      let text = "";
+      for await (const part of req) text += part;
+      smsSubmissions++;
+      loggedIn = text === "12345";
+      return res.end("ok");
+    }
     if (req.url === "/scanned") {
       res.setHeader("content-type", "application/json");
       return res.end(JSON.stringify(scanned));
@@ -78,6 +95,11 @@ beforeAll(async () => {
       return res.end(
         '<div id="douyin_login_comp_scan_code_qrcode" style="width:140px;height:140px"><span>logo</span></div>'
       );
+    if (mode === "sms-verification" && !loggedIn)
+      return res.end(`<div class="second_verify_panel-fixture" style="width:320px;height:220px;background:white">身份验证<button id="choice">接收短信验证码</button></div><input type="password" placeholder="不允许填写的密码"/><script>
+        fetch('/passport/web/check_qrconnect/');
+        document.querySelector('#choice').onclick=()=>{document.querySelector('.second_verify_panel-fixture').innerHTML='<h2>接收短信验证码</h2><input placeholder="请输入验证码" maxlength="5"/><button id="submit">验证</button><button id="resend">重新发送</button>';fetch('/api/sms/request',{method:'POST'});document.querySelector('#resend').onclick=()=>fetch('/api/sms/request',{method:'POST'});document.querySelector('#submit').onclick=()=>fetch('/api/sms/verify',{method:'POST',body:document.querySelector('.second_verify_panel-fixture input').value}).then(()=>fetch('/api/user/info'));};
+      </script>`);
     if (["late-qr", "native-qr"].includes(mode) && !loggedIn)
       return res.end(`<html><body><canvas class="particles" width="120" height="120"></canvas><canvas class="qrcode" hidden width="120" height="120"></canvas><div id="login"></div><script>
       setTimeout(()=>{const b=document.createElement('button');b.textContent='扫码登录';b.onclick=()=>{const q=document.createElement('div');q.id='douyin_login_comp_scan_code_qrcode';q.style.cssText='width:140px;height:140px;${mode === "native-qr" ? "" : "background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6ZWQAAAAASUVORK5CYII=)"}';b.replaceWith(q);${mode === "native-qr" ? `setTimeout(()=>{const img=document.createElement('img');img.className='RhjdbXj8';img.width=140;img.height=140;img.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22140%22 height=%22140%22%3E%3Crect width=%22140%22 height=%22140%22/%3E%3C/svg%3E';q.append(img)},100);` : ""}};document.querySelector('#login').append(b)},100);
@@ -120,6 +142,33 @@ async function using(fn: (d: CreatorDriver) => Promise<void>) {
   }
 }
 describe("真实浏览器与本地模拟创作者站点", () => {
+  it("2046即使没有安全提示文字也显示官方验证面板，只有明确本人动作才发送并提交短信", async () => {
+    loggedIn = false;
+    mode = "sms-verification";
+    smsRequests = 0;
+    smsSubmissions = 0;
+    await using(async (d) => {
+      await d.login();
+      await expect.poll(async () => (await d.pollLogin()).challenge).toBe(true);
+      const view = await d.pollLogin();
+      expect(view.frame?.length).toBeGreaterThan(10);
+      expect(view.verification?.smsSelectable).toBe(true);
+      expect(smsRequests).toBe(0);
+      await d.verify({ action: "start_sms" });
+      await expect.poll(() => smsRequests).toBe(1);
+      expect((await d.pollLogin()).verification?.canSubmitCode).toBe(true);
+      expect((await d.pollLogin()).verification?.smsSelectable).toBe(false);
+      await expect(
+        d.verify({ action: "submit_sms", code: "password" })
+      ).rejects.toMatchObject({ code: "INVALID_VERIFICATION_CODE" });
+      expect(smsSubmissions).toBe(0);
+      await d.verify({ action: "submit_sms", code: "12345" });
+      await expect
+        .poll(async () => (await d.pollLogin()).identity?.id)
+        .toBe("123456");
+      expect(smsSubmissions).toBe(1);
+    });
+  });
   it("登录控件延迟出现时仍能切换扫码，忽略隐藏二维码与装饰canvas", async () => {
     loggedIn = false;
     mode = "late-qr";

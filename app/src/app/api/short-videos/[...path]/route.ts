@@ -73,6 +73,7 @@ import {
   probeBrowserUpload,
   readBrowserFrame,
 } from "@/services/short-video/browser/sessions";
+import { requestBrowserVerification } from "@/services/short-video/browser/verification";
 import {
   listAutomations,
   createAutomation,
@@ -126,7 +127,10 @@ async function handle(request: NextRequest, context: Context) {
       result = await readBrowserSession(userId, id);
     else if (is("POST", "browser-sessions/:id/actions"))
       result = await controlBrowserSession(userId, id, await body());
-    else if (is("POST", "browser-sessions/:id/probe")) {
+    else if (is("POST", "browser-sessions/:id/verification")) {
+      result = await requestBrowserVerification(userId, id, await body());
+      status = 202;
+    } else if (is("POST", "browser-sessions/:id/probe")) {
       result = await probeBrowserUpload(userId, id, await body());
       status = 202;
     } else if (is("GET", "browser-sessions/:id/frame")) {

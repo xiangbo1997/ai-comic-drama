@@ -9,8 +9,39 @@ import {
   safeCreatorUrl,
   mayPublish,
   BROWSER_DRIVER_VERSION,
+  BrowserVerificationZ,
 } from "@/lib/short-video/browser";
 describe("个人号浏览器发布边界", () => {
+  it("身份验证只接受本人选择短信和短数字验证码，不接受密码、地址或远程点击", () => {
+    const base = {
+      requestId: "af49935e-d29c-4ca9-b180-bcc402b0d0fd",
+      expectedVersion: 1,
+    };
+    expect(
+      BrowserVerificationZ.safeParse({ ...base, action: "start_sms" }).success
+    ).toBe(true);
+    expect(
+      BrowserVerificationZ.safeParse({ ...base, action: "request_sms" }).success
+    ).toBe(true);
+    expect(
+      BrowserVerificationZ.safeParse({
+        ...base,
+        action: "submit_sms",
+        code: "12345",
+      }).success
+    ).toBe(true);
+    for (const patch of [
+      { action: "submit_sms" },
+      { action: "submit_sms", code: "abc123" },
+      { action: "start_sms", code: "12345" },
+      { action: "password", code: "secret" },
+      { action: "start_sms", url: "https://example.test" },
+      { action: "click", x: 10, y: 10 },
+    ])
+      expect(
+        BrowserVerificationZ.safeParse({ ...base, ...patch }).success
+      ).toBe(false);
+  });
   it("只接受本人同意的绑定与明确的草稿验证，不接受凭据/地址注入", () => {
     const requestId = "af49935e-d29c-4ca9-b180-bcc402b0d0fd";
     expect(

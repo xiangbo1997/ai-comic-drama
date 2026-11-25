@@ -13,6 +13,7 @@ import {
   browserEnabled,
   browserAutoEnabled,
   mayPublish,
+  BrowserVerificationZ,
 } from "@/lib/short-video/browser";
 import { SvError, invariant } from "@/lib/short-video/errors";
 import { stableHash } from "@/lib/short-video/hash";
@@ -28,6 +29,10 @@ import {
   type BrowserStorage,
   type BrowserCaption,
 } from "./driver";
+import {
+  clearExpiredVerifications,
+  discardVerificationContext,
+} from "./verification";
 type Factory = (storage?: BrowserStorage) => Promise<CreatorDriver>;
 type Held = { driver: CreatorDriver; token: string; sessionId: string };
 const held = new Map<string, Held>();
@@ -164,6 +169,125 @@ async function hashFile(file: string) {
   for await (const part of createReadStream(file)) hash.update(part);
   return hash.digest("hex");
 }
+async function runVerificationCommand(
+  parent: SvBrowserJob,
+  token: string,
+  driver: CreatorDriver,
+  stopping: () => boolean
+) {
+  const command = await prisma.svBrowserJob.findFirst({
+    where: {
+      sessionId: parent.sessionId,
+      userId: parent.userId,
+      kind: "VERIFY",
+      status: { in: ["PENDING", "RUNNING"] },
+      payload: { path: ["parentId"], equals: parent.id },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!command) return;
+  if (command.status === "RUNNING") {
+    if (command.leaseUntil && command.leaseUntil > new Date()) return;
+    await prisma.svBrowserJob.updateMany({
+      where: { id: command.id, status: "RUNNING" },
+      data: {
+        status: "UNKNOWN",
+        payload: { parentId: parent.id },
+        leaseToken: null,
+        leaseUntil: null,
+        errorCode: "BROWSER_VERIFICATION_UNKNOWN",
+        errorSummary:
+          "原验证操作结果未知，请核对抖音窗口；不会自动重发短信或提交",
+      },
+    });
+    return;
+  }
+  const payload = command.payload as Record<string, unknown>;
+  const secret = payload.secret as
+    | { encrypted: string; iv: string }
+    | undefined;
+  const commandToken = randomUUID();
+  let claimed = false;
+  try {
+    await fenced(parent, token, async (tx) => {
+      invariant(
+        !stopping(),
+        409,
+        "BROWSER_VERIFICATION_PAUSED",
+        "验证操作已暂停"
+      );
+      const s = await tx.svBrowserSession.findUniqueOrThrow({
+        where: { id: parent.sessionId },
+      });
+      invariant(
+        s.status === "CHALLENGE" && s.loginExpiresAt > new Date(),
+        409,
+        "BROWSER_VERIFICATION_EXPIRED",
+        "验证会话已结束"
+      );
+      const changed = await tx.svBrowserJob.updateMany({
+        where: { id: command.id, status: "PENDING" },
+        data: {
+          status: "RUNNING",
+          leaseToken: commandToken,
+          leaseUntil: new Date(Date.now() + 60000),
+          submissionStartedAt: new Date(),
+          payload: json({ parentId: parent.id, action: payload.action }),
+        },
+      });
+      claimed = changed.count === 1;
+    });
+    if (!claimed) return;
+    // 执行意图先持久化并清除数据库中的临时密文；中断后禁止自动重放。
+    const input = BrowserVerificationZ.parse({
+      requestId: command.requestId,
+      expectedVersion: 1,
+      action: payload.action,
+      ...(secret ? { code: decrypt(secret.encrypted, secret.iv) } : {}),
+    });
+    invariant(
+      !stopping(),
+      409,
+      "BROWSER_VERIFICATION_PAUSED",
+      "验证操作已暂停"
+    );
+    await driver.verify({
+      action: input.action,
+      ...(input.code ? { code: input.code } : {}),
+    });
+    await finish(command, commandToken, "COMPLETED", {
+      verificationActionPerformed: true,
+    });
+  } catch (error) {
+    const beforeInteraction =
+      error instanceof SvError &&
+      ["BROWSER_VERIFICATION_CHANGED", "INVALID_VERIFICATION_CODE"].includes(
+        error.code
+      );
+    await prisma.svBrowserJob.updateMany({
+      where: {
+        id: command.id,
+        ...(claimed ? { leaseToken: commandToken } : { status: "PENDING" }),
+      },
+      data: {
+        status: claimed && !beforeInteraction ? "UNKNOWN" : "NEEDS_ACTION",
+        payload: json({ parentId: parent.id, action: payload.action }),
+        leaseToken: null,
+        leaseUntil: null,
+        errorCode:
+          error instanceof SvError
+            ? error.code
+            : "BROWSER_VERIFICATION_UNCONFIRMED",
+        errorSummary:
+          beforeInteraction && error instanceof SvError
+            ? error.message
+            : claimed
+              ? "验证操作结果未确认，请核对抖音验证窗口；不会自动重复发送或提交"
+              : "验证会话已变化，请重新查看状态",
+      },
+    });
+  }
+}
 async function runJob(
   job: SvBrowserJob,
   token: string,
@@ -176,13 +300,8 @@ async function runJob(
   });
   const body = job.payload as Record<string, unknown>;
   if (["LOGIN", "CHECK"].includes(job.kind)) {
+    await runVerificationCommand(job, token, driver, stopping);
     const polled = await driver.pollLogin();
-    if (polled.challenge)
-      throw new SvError(
-        409,
-        "BROWSER_CHALLENGE",
-        "抖音要求本人验证；请在手机端处理后重新扫码"
-      );
     if (!polled.identity) {
       invariant(
         session.loginExpiresAt > new Date(),
@@ -190,6 +309,34 @@ async function runJob(
         "BROWSER_LOGIN_EXPIRED",
         "扫码已超时，请重新生成二维码"
       );
+      if (polled.challenge) {
+        if (polled.frame) await saveBrowserFrame(session.id, polled.frame);
+        await fenced(job, token, async (tx) => {
+          await tx.svBrowserSession.update({
+            where: { id: session.id },
+            data: {
+              status: "CHALLENGE",
+              frameUpdatedAt: polled.frame ? new Date() : null,
+              errorCode: "BROWSER_CHALLENGE",
+              errorSummary:
+                "抖音要求额外身份验证，请在下方验证窗口本人完成；无需反复扫码",
+            },
+          });
+          await tx.svBrowserJob.update({
+            where: { id: job.id },
+            data: {
+              result: json({
+                verification: polled.verification || {
+                  smsSelectable: false,
+                  canRequestCode: false,
+                  canSubmitCode: false,
+                },
+              }),
+            },
+          });
+        });
+        return false;
+      }
       if (polled.frame) {
         await saveBrowserFrame(session.id, polled.frame);
         await fenced(job, token, (tx) =>
@@ -429,6 +576,7 @@ export async function sweepBrowserJobs(
   stopping: () => boolean = () => false,
   factory: Factory = (storage) => createCreatorDriver({ storage })
 ) {
+  await clearExpiredVerifications(!browserEnabled());
   if (!browserEnabled() || stopping()) {
     await closeBrowserDrivers();
     return;
@@ -451,6 +599,7 @@ export async function sweepBrowserJobs(
   const jobs = await prisma.svBrowserJob.findMany({
     where: {
       status: { in: active },
+      kind: { not: "VERIFY" },
       OR: [{ nextCheckAt: null }, { nextCheckAt: { lte: new Date() } }],
     },
     orderBy: { createdAt: "asc" },
@@ -564,6 +713,8 @@ export async function sweepBrowserJobs(
     }, 15000);
     try {
       if (!driver) {
+        if (["LOGIN", "CHECK"].includes(job.kind))
+          await discardVerificationContext(job.id, token);
         const account = job.session.account;
         const storage =
           account.credentialCiphertext && account.credentialIv

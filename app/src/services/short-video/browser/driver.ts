@@ -5,6 +5,8 @@ import {
   parseSubmission,
   type BrowserIdentity,
   type BrowserSubmission,
+  type BrowserVerificationView,
+  type BrowserVerificationAction,
 } from "@/lib/short-video/browser";
 import { invariant, SvError } from "@/lib/short-video/errors";
 export type BrowserStorage = Awaited<
@@ -27,7 +29,9 @@ export interface CreatorDriver {
     frame: Buffer | null;
     challenge: boolean;
     confirming?: boolean;
+    verification?: BrowserVerificationView;
   }>;
+  verify(input: BrowserVerificationAction): Promise<void>;
   prepare(
     file: string,
     caption: BrowserCaption,
@@ -131,12 +135,27 @@ export async function createCreatorDriver(
   let loginStartedAt = 0;
   let scanTabClicked = false;
   let qrShown = false;
+  let platformVerificationRequired = false;
   let notifyIdentity: ((i: BrowserIdentity) => void) | null = null;
   page.on("response", (response) => {
     const url = new URL(response.url());
     const ownOrigin = fixture
       ? url.origin === fixture.origin
       : url.hostname === "creator.douyin.com";
+    if (
+      ownOrigin &&
+      response.ok() &&
+      url.pathname === "/passport/web/check_qrconnect/"
+    ) {
+      void (async () => {
+        if (Number(response.headers()["content-length"] || 0) > 1048576) return;
+        const text = await response.text();
+        if (Buffer.byteLength(text) > 1048576) return;
+        const value = JSON.parse(text);
+        if (value?.data?.error_code === 2046)
+          platformVerificationRequired = true;
+      })().catch(() => {});
+    }
     if (
       !ownOrigin ||
       !response.ok() ||
@@ -152,6 +171,7 @@ export async function createCreatorDriver(
       if (size > 1048576) return;
       const parsed = parseIdentityResponse(await response.text());
       if (parsed) {
+        platformVerificationRequired = false;
         identity = parsed;
         notifyIdentity?.(parsed);
       }
@@ -168,11 +188,39 @@ export async function createCreatorDriver(
     return locator;
   }
   async function challenge() {
-    return await page
-      .getByText(/请完成安全验证|拖动滑块|请完成下方验证|账号存在异常/)
-      .first()
-      .isVisible()
-      .catch(() => false);
+    return (
+      platformVerificationRequired ||
+      (await page
+        .getByText(/请完成安全验证|拖动滑块|请完成下方验证|账号存在异常/)
+        .first()
+        .isVisible()
+        .catch(() => false))
+    );
+  }
+  const verificationPanel = () =>
+    page.locator('[class*="second_verify_panel"]').filter({ visible: true });
+  const codeInput = () =>
+    verificationPanel()
+      .locator(
+        'input[placeholder*="验证码"], input[autocomplete="one-time-code"]'
+      )
+      .filter({ visible: true });
+  const smsChoice = () =>
+    verificationPanel()
+      .getByText("接收短信验证码", { exact: true })
+      .filter({ visible: true });
+  const smsRequest = () =>
+    verificationPanel()
+      .getByText(/^(获取验证码|重新发送|重新获取|发送验证码)$/, { exact: true })
+      .filter({ visible: true });
+  async function verificationView(): Promise<BrowserVerificationView> {
+    return {
+      smsSelectable:
+        (await visible(smsChoice())) && !(await visible(codeInput())),
+      canRequestCode:
+        (await visible(smsRequest())) && (await smsRequest().isEnabled()),
+      canSubmitCode: await visible(codeInput()),
+    };
   }
   async function assertIdentity(expectedId: string) {
     if (!identity) {
@@ -251,6 +299,7 @@ export async function createCreatorDriver(
       loginStartedAt = Date.now();
       scanTabClicked = false;
       qrShown = false;
+      platformVerificationRequired = false;
       try {
         await page.goto(target("/creator-micro/home"), {
           waitUntil: "domcontentloaded",
@@ -264,9 +313,23 @@ export async function createCreatorDriver(
       }
     },
     async pollLogin() {
-      if (await challenge())
-        return { identity: null, frame: null, challenge: true };
       if (identity) return { identity, frame: null, challenge: false };
+      if (await challenge()) {
+        const panel = verificationPanel();
+        return {
+          identity: null,
+          challenge: true,
+          frame: (await visible(panel))
+            ? await panel.screenshot({
+                type: "png",
+                animations: "disabled",
+                timeout: 5000,
+                mask: [panel.locator("input")],
+              })
+            : null,
+          verification: await verificationView(),
+        };
+      }
       // 登录组件会在首页加载后异步注入；每轮检查到出现再切换，不把装饰canvas当二维码。
       const qrTab = page
         .getByText("扫码登录", { exact: true })
@@ -336,6 +399,67 @@ export async function createCreatorDriver(
         challenge: false,
         confirming: qrShown,
       };
+    },
+    async verify(input) {
+      invariant(
+        !identity && (await visible(verificationPanel())),
+        409,
+        "BROWSER_VERIFICATION_CHANGED",
+        "抖音验证窗口已变化，请重新查看状态"
+      );
+      if (input.action === "start_sms") {
+        invariant(
+          !(await visible(codeInput())),
+          409,
+          "BROWSER_VERIFICATION_CHANGED",
+          "短信验证已打开，请直接填写验证码"
+        );
+        await (
+          await single(
+            smsChoice(),
+            "BROWSER_VERIFICATION_CHANGED",
+            "未识别接收短信验证入口"
+          )
+        ).click({ timeout: 5000 });
+      } else if (input.action === "request_sms") {
+        invariant(
+          (await visible(smsRequest())) && (await smsRequest().isEnabled()),
+          409,
+          "BROWSER_VERIFICATION_CHANGED",
+          "请等待抖音允许重新发送验证码"
+        );
+        await (
+          await single(
+            smsRequest(),
+            "BROWSER_VERIFICATION_CHANGED",
+            "请等待抖音允许重新发送验证码"
+          )
+        ).click({ timeout: 5000 });
+      } else {
+        invariant(
+          input.action === "submit_sms" && /^\d{4,8}$/.test(input.code || ""),
+          422,
+          "INVALID_VERIFICATION_CODE",
+          "请输入短信验证码"
+        );
+        const field = await single(
+          codeInput(),
+          "BROWSER_VERIFICATION_CHANGED",
+          "未识别短信验证码输入框"
+        );
+        // 只填写官方短信验证面板，不接受密码、手机号或通用浏览器输入。
+        const submit = await single(
+          verificationPanel()
+            .getByText(/^(验证|确认验证|验证并登录|确定|确认|下一步)$/, {
+              exact: true,
+            })
+            .filter({ visible: true }),
+          "BROWSER_VERIFICATION_CHANGED",
+          "未识别抖音验证提交按钮"
+        );
+        await field.fill(input.code!, { timeout: 5000 });
+        await submit.click({ timeout: 5000 });
+      }
     },
     async prepare(file, caption, expectedId) {
       invariant(

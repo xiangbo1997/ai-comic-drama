@@ -33,6 +33,7 @@ import {
   readPublication,
 } from "@/services/short-video/publications";
 import type { CreatorDriver } from "@/services/short-video/browser/driver";
+import { requestBrowserVerification } from "@/services/short-video/browser/verification";
 const auth = vi.hoisted(() => ({ value: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ auth: auth.value }));
 vi.mock("@/lib/rate-limit", () => ({
@@ -134,6 +135,7 @@ afterAll(async () => {
 function mockDriver(accountId = String(Date.now())) {
   driver = {
     login: vi.fn().mockResolvedValue(undefined),
+    verify: vi.fn().mockResolvedValue(undefined),
     pollLogin: vi.fn().mockResolvedValue({
       identity: { id: accountId, name: "本人测试号" },
       frame: null,
@@ -236,6 +238,212 @@ async function publication(accountId: string) {
   return readPublication(uid, p.id);
 }
 describe("个人号浏览器持久队列与权限", () => {
+  it("2046验证保留当前浏览器，短信输入加密且显式提交只执行一次", async () => {
+    const s = await start();
+    mockDriver();
+    vi.mocked(driver.pollLogin).mockResolvedValue({
+      identity: null,
+      frame: Buffer.from("private-verification-panel"),
+      challenge: true,
+      verification: {
+        smsSelectable: true,
+        canRequestCode: false,
+        canSubmitCode: true,
+      },
+    });
+    await sweepBrowserJobs(() => false, factory);
+    const current = await readBrowserSession(uid, s.id);
+    expect(current.status).toBe("CHALLENGE");
+    expect(current.verification?.canSubmitCode).toBe(true);
+    expect(driver.close).not.toHaveBeenCalled();
+    await expect(
+      requestBrowserVerification(other, s.id, {
+        requestId: randomUUID(),
+        expectedVersion: current.version,
+        action: "start_sms",
+      })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const input = {
+      requestId: randomUUID(),
+      expectedVersion: current.version,
+      action: "submit_sms",
+      code: "81937",
+    };
+    await requestBrowserVerification(uid, s.id, input);
+    await requestBrowserVerification(uid, s.id, input);
+    const pending = await prisma.svBrowserJob.findMany({
+      where: { sessionId: s.id, kind: "VERIFY" },
+    });
+    expect(pending).toHaveLength(1);
+    expect(JSON.stringify(pending)).not.toContain("81937");
+    expect(
+      JSON.stringify(
+        await prisma.svRequestReceipt.findMany({ where: { userId: uid } })
+      )
+    ).not.toContain("81937");
+    expect(JSON.stringify(await readBrowserSession(uid, s.id))).not.toMatch(
+      /secret|ciphertext|81937/
+    );
+    await sweepBrowserJobs(() => false, factory);
+    expect(driver.verify).toHaveBeenCalledExactlyOnceWith({
+      action: "submit_sms",
+      code: "81937",
+    });
+    await sweepBrowserJobs(() => false, factory);
+    expect(driver.verify).toHaveBeenCalledTimes(1);
+    expect(factory).toHaveBeenCalledTimes(1);
+    const done = await prisma.svBrowserJob.findUniqueOrThrow({
+      where: { id: pending[0].id },
+    });
+    expect(JSON.stringify(done.payload)).not.toMatch(/encrypted|81937/);
+    vi.mocked(driver.pollLogin).mockResolvedValue({
+      identity: { id: String(Date.now()), name: "测试本人" },
+      frame: null,
+      challenge: false,
+    });
+    await sweepBrowserJobs(() => false, factory);
+    expect((await readBrowserSession(uid, s.id)).status).toBe("CONNECTED");
+  });
+  it("短信请求限频、撤销清理临时验证码，结果未知时不自动重发", async () => {
+    const s = await start();
+    mockDriver();
+    vi.mocked(driver.pollLogin).mockResolvedValue({
+      identity: null,
+      frame: null,
+      challenge: true,
+      verification: {
+        smsSelectable: true,
+        canRequestCode: true,
+        canSubmitCode: true,
+      },
+    });
+    await sweepBrowserJobs(() => false, factory);
+    const input = { expectedVersion: s.version, action: "request_sms" };
+    await requestBrowserVerification(uid, s.id, {
+      requestId: randomUUID(),
+      ...input,
+    });
+    await sweepBrowserJobs(() => false, factory);
+    await expect(
+      requestBrowserVerification(uid, s.id, {
+        requestId: randomUUID(),
+        ...input,
+      })
+    ).rejects.toMatchObject({ code: "BROWSER_SMS_RATE_LIMITED" });
+    vi.mocked(driver.verify).mockRejectedValueOnce(
+      new Error("do not log secret code")
+    );
+    await requestBrowserVerification(uid, s.id, {
+      requestId: randomUUID(),
+      expectedVersion: s.version,
+      action: "start_sms",
+    });
+    await sweepBrowserJobs(() => false, factory);
+    await sweepBrowserJobs(() => false, factory);
+    expect(driver.verify).toHaveBeenCalledTimes(2);
+    await expect(
+      requestBrowserVerification(uid, s.id, {
+        requestId: randomUUID(),
+        ...input,
+      })
+    ).rejects.toMatchObject({ code: "BROWSER_VERIFICATION_BUSY" });
+    const unknown = await prisma.svBrowserJob.findFirstOrThrow({
+      where: { sessionId: s.id, kind: "VERIFY", status: "UNKNOWN" },
+    });
+    expect(unknown.errorSummary).not.toContain("secret code");
+    await controlBrowserSession(uid, s.id, {
+      requestId: randomUUID(),
+      expectedVersion: s.version,
+      action: "revoke",
+    });
+    expect(
+      (
+        await prisma.svBrowserJob.findUniqueOrThrow({
+          where: { id: unknown.id },
+        })
+      ).status
+    ).toBe("CANCELLED");
+  });
+  it("会话过期或撤销时清理尚未执行的验证码密文，不触发验证动作", async () => {
+    for (const action of ["expire", "revoke"]) {
+      const s = await start();
+      mockDriver();
+      vi.mocked(driver.pollLogin).mockResolvedValue({
+        identity: null,
+        frame: null,
+        challenge: true,
+        verification: {
+          smsSelectable: false,
+          canRequestCode: false,
+          canSubmitCode: true,
+        },
+      });
+      await sweepBrowserJobs(() => false, factory);
+      await requestBrowserVerification(uid, s.id, {
+        requestId: randomUUID(),
+        expectedVersion: s.version,
+        action: "submit_sms",
+        code: "71926",
+      });
+      const pending = await prisma.svBrowserJob.findFirstOrThrow({
+        where: { sessionId: s.id, kind: "VERIFY", status: "PENDING" },
+      });
+      expect(JSON.stringify(pending.payload)).toContain("encrypted");
+      if (action === "expire")
+        await prisma.svBrowserSession.update({
+          where: { id: s.id },
+          data: { loginExpiresAt: new Date(0) },
+        });
+      else
+        await controlBrowserSession(uid, s.id, {
+          requestId: randomUUID(),
+          expectedVersion: s.version,
+          action: "revoke",
+        });
+      await sweepBrowserJobs(() => false, factory);
+      const cleared = await prisma.svBrowserJob.findUniqueOrThrow({
+        where: { id: pending.id },
+      });
+      expect(cleared.status).toBe("CANCELLED");
+      expect(JSON.stringify(cleared.payload)).not.toMatch(/encrypted|71926/);
+      expect(driver.verify).not.toHaveBeenCalled();
+    }
+  });
+  it("浏览器中断后不把旧验证码提交到新浏览器", async () => {
+    const s = await start();
+    mockDriver();
+    vi.mocked(driver.pollLogin).mockResolvedValue({
+      identity: null,
+      frame: null,
+      challenge: true,
+      verification: {
+        smsSelectable: false,
+        canRequestCode: false,
+        canSubmitCode: true,
+      },
+    });
+    await sweepBrowserJobs(() => false, factory);
+    await requestBrowserVerification(uid, s.id, {
+      requestId: randomUUID(),
+      expectedVersion: s.version,
+      action: "submit_sms",
+      code: "63815",
+    });
+    await closeBrowserDrivers();
+    await prisma.svBrowserJob.updateMany({
+      where: { sessionId: s.id, kind: "LOGIN" },
+      data: { leaseUntil: new Date(0) },
+    });
+    await sweepBrowserJobs(() => false, factory);
+    await sweepBrowserJobs(() => false, factory);
+    const old = await prisma.svBrowserJob.findFirstOrThrow({
+      where: { sessionId: s.id, kind: "VERIFY" },
+    });
+    expect(old.status).toBe("CANCELLED");
+    expect(JSON.stringify(old.payload)).not.toMatch(/encrypted|63815/);
+    expect(driver.verify).not.toHaveBeenCalled();
+    expect(factory).toHaveBeenCalledTimes(2);
+  });
   it("仅个人会话可读、写；创建幂等且DTO不泄露加密登录态", async () => {
     const input = { requestId: randomUUID(), displayName: "我", consent: true };
     const s = await startBrowserSession(uid, input);

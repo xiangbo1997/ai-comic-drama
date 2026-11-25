@@ -43,6 +43,34 @@ export const BrowserProbeZ = VersionZ.extend({
   artifactId: z.string().min(1).max(100),
   consentSaveDraft: z.literal(true),
 }).strict();
+export const BrowserVerificationViewZ = z
+  .object({
+    smsSelectable: z.boolean(),
+    canRequestCode: z.boolean(),
+    canSubmitCode: z.boolean(),
+  })
+  .strict();
+export type BrowserVerificationView = z.infer<typeof BrowserVerificationViewZ>;
+export const BrowserVerificationZ = VersionZ.extend({
+  action: z.enum(["start_sms", "request_sms", "submit_sms"]),
+  code: z
+    .string()
+    .regex(/^\d{4,8}$/, "请输入4至8位短信验证码")
+    .optional(),
+})
+  .strict()
+  .superRefine((v, ctx) => {
+    if ((v.action === "submit_sms") !== !!v.code)
+      ctx.addIssue({
+        code: "custom",
+        message: "仅提交短信验证时填写验证码",
+        path: ["code"],
+      });
+  });
+export type BrowserVerificationAction = Pick<
+  z.infer<typeof BrowserVerificationZ>,
+  "action" | "code"
+>;
 export function safeCreatorUrl(raw: string) {
   try {
     const u = new URL(raw);

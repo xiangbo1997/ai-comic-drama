@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-async function setup(page: Page, enabled = true) {
+async function setup(page: Page, enabled = true, verification = false) {
   const writes: Record<string, unknown>[] = [];
   let s: Record<string, unknown> | null = null;
   await page.route("**/api/short-videos/**", async (route) => {
@@ -25,7 +25,7 @@ async function setup(page: Page, enabled = true) {
       if (p === "browser-sessions")
         s = {
           id: "session1",
-          status: "SCAN_REQUIRED",
+          status: verification ? "CHALLENGE" : "SCAN_REQUIRED",
           version: 1,
           account: { id: "account1", displayName: "我的抖音" },
           jobs: [],
@@ -35,7 +35,27 @@ async function setup(page: Page, enabled = true) {
           revokedAt: null,
           automationAllowedAt: null,
           autoPublishingAvailable: true,
+          verification: verification
+            ? {
+                smsSelectable: true,
+                canRequestCode: false,
+                canSubmitCode: false,
+              }
+            : null,
         };
+      if (s && p.endsWith("/verification")) {
+        if (body.action === "start_sms")
+          s.verification = {
+            smsSelectable: false,
+            canRequestCode: true,
+            canSubmitCode: true,
+          };
+        if (body.action === "submit_sms") {
+          s.status = "CONNECTED";
+          s.frameAvailable = false;
+          s.verification = null;
+        }
+      }
       if (s && p.endsWith("/actions")) {
         s.version = Number(s.version) + 1;
         if (body.action === "check") {
@@ -122,4 +142,35 @@ test("管理员未启用时不生成扫码会话", async ({ page }) => {
     page.getByRole("button", { name: "生成绑定二维码" })
   ).toBeDisabled();
   expect(writes).toHaveLength(0);
+});
+test("2046展示验证窗口，由本人选择短信和输入验证码，页面加载不自动发送", async ({
+  page,
+}) => {
+  const writes = await setup(page, true, true);
+  await page.goto("/short-video-browser.html");
+  await page
+    .getByLabel("我同意扫码连接自己的抖音号，并在服务器加密保存登录状态")
+    .check();
+  await page.getByRole("button", { name: "生成绑定二维码" }).click();
+  await expect(page.getByAltText("抖音身份验证窗口")).toBeVisible();
+  expect(writes).toHaveLength(1);
+  await page
+    .getByRole("button", { name: "接收短信验证码", exact: true })
+    .click();
+  await expect(page.getByLabel("抖音短信验证码")).toBeVisible();
+  expect(writes[1]).toMatchObject({ action: "start_sms" });
+  await expect(
+    page.getByRole("button", { name: "提交短信验证" })
+  ).toBeDisabled();
+  await page.getByLabel("抖音短信验证码").fill("12345");
+  await expect(page.getByLabel("抖音短信验证码")).toHaveAttribute(
+    "type",
+    "password"
+  );
+  await page.getByRole("button", { name: "提交短信验证" }).click();
+  expect(writes[2]).toMatchObject({ action: "submit_sms", code: "12345" });
+  await expect(page.getByAltText("抖音身份验证窗口")).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "我的抖音 · 已连接" })
+  ).toBeVisible();
 });
