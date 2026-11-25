@@ -25,6 +25,7 @@ type Video = { id: string; title: string; currentArtifactId?: string | null };
 const names: Record<string, string> = {
   WAITING_WORKER: "等待浏览器启动",
   LOADING_QR: "正在加载抖音扫码登录组件",
+  CONFIRM_IN_APP: "等待手机确认及登录结果",
   SCAN_REQUIRED: "请用抖音扫码",
   CONNECTED: "已连接",
   CHALLENGE: "需要本人验证",

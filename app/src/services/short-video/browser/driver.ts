@@ -26,6 +26,7 @@ export interface CreatorDriver {
     identity: BrowserIdentity | null;
     frame: Buffer | null;
     challenge: boolean;
+    confirming?: boolean;
   }>;
   prepare(
     file: string,
@@ -129,6 +130,7 @@ export async function createCreatorDriver(
   let identity: BrowserIdentity | null = null;
   let loginStartedAt = 0;
   let scanTabClicked = false;
+  let qrShown = false;
   let notifyIdentity: ((i: BrowserIdentity) => void) | null = null;
   page.on("response", (response) => {
     const url = new URL(response.url());
@@ -248,6 +250,7 @@ export async function createCreatorDriver(
     async login() {
       loginStartedAt = Date.now();
       scanTabClicked = false;
+      qrShown = false;
       try {
         await page.goto(target("/creator-micro/home"), {
           waitUntil: "domcontentloaded",
@@ -306,24 +309,33 @@ export async function createCreatorDriver(
           if (images.length === 1) return true;
           return getComputedStyle(n).backgroundImage !== "none";
         });
-        if (ready)
+        if (ready) {
+          const frame = await qr.screenshot({
+            type: "png",
+            animations: "disabled",
+            timeout: 10000,
+          });
+          qrShown = true;
           return {
             identity: null,
-            frame: await qr.screenshot({
-              type: "png",
-              animations: "disabled",
-              timeout: 10000,
-            }),
+            frame,
             challenge: false,
           };
+        }
       }
       invariant(
-        !loginStartedAt || Date.now() - loginStartedAt < 90000,
+        // 首次取码期限不适用于扫码后的跳转/身份请求；总登录期限由队列统一校验。
+        qrShown || !loginStartedAt || Date.now() - loginStartedAt < 90000,
         503,
         "BROWSER_QR_UNAVAILABLE",
         "抖音登录组件未在90秒内返回可用二维码，可能是网络或页面变化；请刷新扫码登录"
       );
-      return { identity: null, frame: null, challenge: false };
+      return {
+        identity: null,
+        frame: null,
+        challenge: false,
+        confirming: qrShown,
+      };
     },
     async prepare(file, caption, expectedId) {
       invariant(

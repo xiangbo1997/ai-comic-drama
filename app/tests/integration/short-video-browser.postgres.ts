@@ -259,11 +259,18 @@ describe("个人号浏览器持久队列与权限", () => {
   it("扫码截图私有、过期不可读；接收身份后清理图片并AES加密保存状态", async () => {
     const s = await start();
     mockDriver();
-    vi.mocked(driver.pollLogin).mockResolvedValueOnce({
-      identity: null,
-      frame: Buffer.from("png-frame"),
-      challenge: false,
-    });
+    vi.mocked(driver.pollLogin)
+      .mockResolvedValueOnce({
+        identity: null,
+        frame: Buffer.from("png-frame"),
+        challenge: false,
+      })
+      .mockResolvedValueOnce({
+        identity: null,
+        frame: null,
+        challenge: false,
+        confirming: true,
+      });
     await sweepBrowserJobs(() => false, factory);
     expect((await readBrowserFrame(uid, s.id)).toString()).toBe("png-frame");
     await expect(readBrowserFrame(other, s.id)).rejects.toMatchObject({
@@ -273,6 +280,15 @@ describe("个人号浏览器持久队列与权限", () => {
       (await stat(`${process.env.SHORT_VIDEO_BROWSER_FRAME_DIR}/${s.id}.png`))
         .mode & 0o777
     ).toBe(0o600);
+    await sweepBrowserJobs(() => false, factory);
+    expect((await readBrowserSession(uid, s.id)).status).toBe("CONFIRM_IN_APP");
+    await expect(readBrowserFrame(uid, s.id)).rejects.toMatchObject({
+      code: "FRAME_UNAVAILABLE",
+    });
+    expect(
+      (await prisma.svAccount.findUniqueOrThrow({ where: { id: s.accountId } }))
+        .credentialCiphertext
+    ).toBeNull();
     await sweepBrowserJobs(() => false, factory);
     const fresh = await readBrowserSession(uid, s.id);
     expect(fresh.status).toBe("CONNECTED");

@@ -15,6 +15,7 @@ let loggedIn = false;
 let mode = "normal";
 let submitted = 0;
 let drafted = 0;
+let scanned = false;
 const identity = {
   data: { user: { uid: "123456", nickname: "隔离测试个人号" } },
 };
@@ -31,6 +32,10 @@ beforeAll(async () => {
   await writeFile(file, "local-fixture-only");
   server = createServer(async (req, res) => {
     res.setHeader("content-type", "text/html;charset=utf-8");
+    if (req.url === "/scanned") {
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify(scanned));
+    }
     if (
       ["/api/user/info", "/aweme/v1/creator/pc/user/info/"].includes(
         req.url || ""
@@ -87,6 +92,7 @@ beforeAll(async () => {
       <button onclick="fetch('/api/draft',{method:'POST'}).then(()=>document.querySelector('#saved').hidden=false)">保存草稿</button><p hidden id="saved">草稿已保存</p>
       <button onclick="fetch('/api/aweme/create',{method:'POST'})">发布</button>
       <script>const identityPath='${mode === "creator-identity" ? "/aweme/v1/creator/pc/user/info/" : "/api/user/info"}';fetch(identityPath);${!loggedIn ? "setInterval(()=>fetch(identityPath),100)" : ""}${mode === "creator-identity" ? ";setInterval(()=>fetch('/api/account/info'),100)" : ""}</script>
+      ${mode === "confirming-login" ? "<script>setInterval(()=>fetch('/scanned').then(r=>r.json()).then(v=>{if(v)document.querySelector('canvas')?.remove()}),50)</script>" : ""}
     </body></html>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -179,6 +185,26 @@ describe("真实浏览器与本地模拟创作者站点", () => {
           id: "7291234567890123456",
           name: "当前创作者",
         });
+    });
+  });
+  it("二维码已出现超过90秒后扫码，等待身份期间不误判组件加载超时", async () => {
+    loggedIn = false;
+    scanned = false;
+    mode = "confirming-login";
+    await using(async (d) => {
+      await d.login();
+      expect((await d.pollLogin()).frame?.length).toBeGreaterThan(10);
+      scanned = true;
+      const time = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120000);
+      try {
+        await expect.poll(async () => (await d.pollLogin()).frame).toBeNull();
+        loggedIn = true;
+        await expect
+          .poll(async () => (await d.pollLogin()).identity?.id)
+          .toBe("123456");
+      } finally {
+        time.mockRestore();
+      }
     });
   });
   it("上传与AI声明检查后只保存草稿，不点击发布", async () => {

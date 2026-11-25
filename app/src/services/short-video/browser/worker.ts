@@ -202,7 +202,10 @@ async function runJob(
         await fenced(job, token, (tx) =>
           tx.svBrowserSession.update({
             where: { id: session.id },
-            data: { status: "LOADING_QR" },
+            data: {
+              status: polled.confirming ? "CONFIRM_IN_APP" : "LOADING_QR",
+              frameUpdatedAt: null,
+            },
           })
         );
       }
