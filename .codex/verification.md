@@ -836,3 +836,11 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 今天批次cmww66nri0003sq3214wemrr9，作品cmww688lf0008n032jxyobj5n，脚本真实搜索后生成3镜，原motion渲染上限15积分。首张gpt-image-2图片成功、实际1积分。第一条Grok TTS被网关HTTP404/72ms拒绝（request QgWztsuntky5H7UE）；只读/models未列出配置的grok-voice-latest，/tts/voices返回model_not_found；SQLite路由实际为Console/grok-voice-*前缀，原请求无generation audit或上游attempt。不是传输未知，不重发原Grok请求。
 依用户真实成片目标，使用其已配置的OpenAI chatgpt-tts（此前已告知用户）继续。通过既有控制接口暂停任务、修改仅任务的TTS及videoConfigId=null；原日配置快照保留。核对确定拒绝后将唯一原UNKNOWN语音记FAILED/0积分，释放2积分预留，清除旧执行租约并通过stop保留原run。第一次维护事务JSON equals null与SQL NULL不匹配被保护检查拒绝，事务已回滚；移除该冗余过滤、保留精确ID/状态/预留额断言后执行成功。
 通过既有createRenderPlan重新确认同一脚本的motion计划（cmww6irs30006pb3251kuptbt），复制原已验证图片的存储凭证到新run第一镜，第一IMAGE标已复用、actualCredits=0，不再调用模型或重复扣费。其余未完成步骤上限12+原实耗1=13，不超过原15积分分配；每日预算100未提高。旧run STOPPED保留1积分，任务/条目关联新run并按原启用状态继续，未来任务使用现有OpenAI TTS，未改用户模型配置/默认。没有视频模型、平台上传或投稿。
+
+
+## 2026-11-25T13:57:21.102226+00:00 真实图片动态漫下载包完成
+- 本人授权今天单条真实执行。批次cmww66nri0003sq3214wemrr9完成，作品cmww688lf0008n032jxyobj5n，条目cmww680du0002n032dbrkgxnt PACKAGE_READY，最终run cmww6irs30006pb3251kuptbt COMPLETED；无代码/schema/env/服务切换。真实联网搜索49话题/5引用后生成原创脚本《夜班猫主厨的炒饭演出》，3镜motion，不调用视频模型。
+- 实际3个IMAGE_GENERATE任务全部COMPLETED、每个1积分，3段OpenAI chatgpt-tts配音各2积分，共9积分，账单6笔累计-9，与旧run1+新run8及余额98993一致。第一张复用只新增存储凭证、不再生成或扣费；旧Grok拒绝与run保留，预留归零。模型网关实际要求Console/grok-voice-*名称，原无前缀配置失配；未来每日任务改用用户已有OpenAI TTS，原模型配置/默认保留。初次账单验证误用枚举IMAGE，查schema纠正为IMAGE_GENERATE后通过，只读且未触发重复调用。
+- 线上真实鉴权下载HTTP200/application/zip/no-store、匿名401，已下载12,544,389字节ZIP，解包9文件。MP4实际19.933秒，720x1280，有效视频与音轨；视频/封面SHA与manifest一致，1/3秒帧不同，1/8/15秒联系图目视确认漫画猫厨师、中文字幕与三镜画面。ZIP SHA256 81f2c5eb13fbd70323dbc477dec9e6e7840e7d05ccf21a3883730a8c32640556。
+- 包含video.mp4、cover.jpg、caption.txt、script.json、script.txt、subtitles.txt、sources.json、manifest.json、README.txt；字幕文字是脚本参考，成片含字幕。仅真实成片，无测试占位。私有验收回执.codex/artifacts/real-motion-package-20261125，不提交媒体或凭据。下载 https://comic.cloudsentryai.com/api/short-videos/automations/cmww63iu20000sq32axueh1mj/items/cmww680du0002n032dbrkgxnt/package 。作品 https://comic.cloudsentryai.com/short-videos/cmww688lf0008n032jxyobj5n 。
+- 当前任务继续原启用状态，下次2026-11-26 09:00 Asia/Shanghai；motion且videoConfigId=null，未提高100积分预算。无活跃/未知/预留运行，无平台上传或公开投稿，未重装浏览器。供应方搜索/脚本费用另计，站内积分不等于人民币。Init/taskflow/governance与最新verification同步，ECC仅补充安全/验证。
