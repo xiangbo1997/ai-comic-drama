@@ -738,3 +738,41 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 - 原绑定二维码端点最终HTTP200/image/png/16683字节/no-store，匿名401；线上check实测sameLoginJob=true/noNewBrowserJob=true/originalDeadlinePreserved=true/frameStillAvailable=true。不新增账号，不替换成功取码后的浏览器。证据production-qr-result.json、production-check-result.json。
 - 已明确告知用户旧扫码上下文失效，需要在最上方现有绑定记录扫码确认新码一次；当前服务器尚未CONNECTED，等待本人操作，不把手机提示当服务端保存结果。没有登录代操作、上传、收费或投稿。
 - 隔离PG容器已停止；临时构建swap保留至后台扫码结束后，瞬态ai-comic-login-confirm-swap-cleanup.timer每5分钟在安全内存余量下清理指定文件，成功停止timer；原swap不动。三协议及ECC补充执行，verification已更新。
+
+
+## 2026-11-25T09:48:09.565926+00:00 用户重新扫码后的真实平台回执
+- 用户再次报告扫码登录成功；只读核验最新会话CONFIRM_IN_APP，LOGIN RUNNING、账号PENDING、加密登录态尚未保存。没有刷新/重建、重启worker或操作上传/发布。sequential-thinking已调用，项目init/taskflow/governance与安全规则沿用。
+- 为保留真实扫码上下文，使用已验证临时localhost诊断；只读页面origin/path、DOM已知标签/布尔值，以及抖音自己身份接口GET状态/响应键名。网页自身身份接口HTTP200/status_code8（未登录），补充正常aid/字符串ID请求仍为8。没有读取或输出Cookie/Token/账号ID/昵称。
+- Context7确认Playwright1.61.1 page.requests最近100条及request.response；读取浏览器已完成扫码轮询的最后一个响应，仅记录状态/键名：/passport/web/check_qrconnect/ HTTP200，data.error_code=2046，包含verify_ways/passport_scene等额外安全验证结构。非网站成功绑定，不把手机提示当身份凭据。
+- 官方公开753.01453f56.js匹配2046进入验证SDK show流程，确认安全验证分支。已向本人说明具体根因并询问手机是否出现安全验证/新设备提示，不再要求重复扫码。当前不关闭或重建会话，不尝试绕过验证。
+- 辅助资源探针首次因模板正则转义失败，改字符串includes后通过；等待未来qr响应超时6秒，按Context7改读取已有最近响应成功，不重放扫码请求。临时引用/断点均清理，调试端口关闭；仅诊断记录，尚无应用代码/生产配置变更。
+
+2026-11-25T09:48:47.806735+00:00 官方2046原话已确认：“为保障你的账号安全，请前往抖音APP完成验证后再进行登录”。当前只能由本人在App完成；暂不要求再次扫码。临时调试端口关闭，记录归档/backup/short-video-login-confirm-20261125T091604Z/platform-verification-20261125T0946Z（只存回执状态/键名与通用错误消息，去除失败头像资源路径），无代码/服务/env变更。
+
+
+## 2026-11-25T10:38:03.455108+00:00 额外验证本人最少操作说明
+只读核对原会话已EXPIRED/BROWSER_LOGIN_EXPIRED、encryptedLoginSaved=false。沿用真实抖音2046原话要求本人在App验证；返回结构未明确验证类型，不编造短信/实名必需项。Exa官方入口搜索401，降级为当前真实回执及通用账号与安全入口说明；无新增扫码、账号/凭据或生产变更。sequential-thinking与项目协议沿用，回退仅撤销说明记录。
+
+
+## 2026-11-25T10:42:00.840470+00:00 新扫码回执核验
+用户说扫完码。直接查询当前续期会话CONFIRM_IN_APP/LOGIN RUNNING/credentialSaved=false；未刷新、重建或重启。sequential-thinking执行，临时安全只读探针读取当前会话最近扫码响应（不是复用上次结果），仍HTTP200/data.error_code2046，身份尚未获准。无二维码截图/账号身份值/Cookie/Token输出；调试端口已关闭。继续等待本人完成App安全验证，不能把扫码确认代替验证完成。无应用/环境/上传/付费/投稿操作；回退仅撤销本轮记录。
+
+
+## 2026-11-25T11:08:20.634391+00:00 网站短信验证入口完成测试
+- 官方现有页面只读确认second_verify_panel身份验证选择，接收短信验证码/验证登录密码/发送短信验证均在服务器网页，手机App无提示合理。sslocal:webview配置没有独立验证页URL，不能凭空构造手机入口。没有代替本人点击发送SMS/输入验证码。
+- 最小接收短信流程：检测2046后CHALLENGE并保留原浏览器到期限；受限短信选择/发送/提交命令通过原LOGIN的VERIFY子任务执行；私有验证图遮罩所有输入；UI仅接收短信验证码，不提供密码或任意远程控制。
+- 临时输入AES-GCM、回执HMAC、执行前清理密文且持久化意图、跨用户与Origin校验、短信限频/验证码次数限频、过期/撤销/新浏览器清理；未知操作不自动重放，前置控件变化允许重新读取。
+- TDD首个契约失败后实现；最终34定向（17PG/10真实本地浏览器/7契约）通过，3页面通过；完整单元235文件2679项通过。完整首次有1个真实浏览器旧用例超过全库默认5秒，2678项通过；未降低断言，改CLI testTimeout20秒复跑全库2679通过。定向配置本来30秒均通过。
+- 新增浏览器模块覆盖行92.28%、分支80.48%、函数85.71%，不是全库覆盖。ESLint/格式/diff与正常提交钩子通过，源提交6cee0dd；1118项输入（含21首既有BGM）与提交后SHA完全一致。
+- 无schema/依赖/env变更；独立构建不复制生产秘密。Web/worker生产构建进行中，线上旧18ea948保持健康；生产在途为0，7账号记录均保留。最终备份/backup/short-video-sms-verification-20261125T110658Z。回退只恢复应用构建/worker/版本，保持现有表和外部记录，不触发付费或公开发布。
+- 隔离PG测试容器已停止；临时2GiB swap待构建/扫码验收后按内存余量清理，原swap不动。三协议按项目规则执行，ECC只补充TDD/security/frontend/verification，sequential-thinking已调用，无新agent。
+
+
+## 2026-11-25T11:15:57.279562+00:00 短信验证入口上线完成
+- 最终de072a5（功能6cee0dd + 回执类型结构修正）。首次构建类型检查拒绝对{requestId}参数直接传额外codeHash字面量，改为结构类型变量，逻辑不变；正常钩子复核通过，1条隔离PG加密/幂等验证回归通过。初次从根目录执行app格式化因插件解析位置失败，正常app钩子已完成格式/lint，未跳过。
+- 精确候选1118项SHA核对，最终完整Web编译41秒/类型25.9秒/71页及worker通过，BUILD_ID alM94lRKa0E7KIF7Da6_r；生产env未复制候选。切换67.97秒，无自动回退、无迁移/env/付费与发布开关变更。
+- 两服务active/running、NRestarts0；18项健康/旧资源/匿名权限/环境与数量/心跳检查，另4项新接口匿名401/跨源403/密码参数422/不存在会话404通过。真实线上JS在375/1280、短信选择/输入两种合成状态4组页面通过，JS错误0、溢出0、所有非GET拦截；该UI验收未触发真实短信，不冒充真实验证码验证成功。
+- 原账号记录复用恢复，实际线上二维码200/image/png/21032字节/no-store，匿名401；不新建账号。当前仍未登录/未保存身份，等待本人手机扫码及网站短信操作；不把入口上线当账号已连接。
+- 业务数量保持1用户/11项目/237分镜/275积分流水/7模型配置/19角色/5作品/4运行/0发布/7账号。无实际短信请求、验证码提交、上传、收费或公开投稿。
+- 备份/backup/short-video-sms-verification-20261125T110658Z含旧18ea948构建/worker/版本、env私密备份、精确候选/测试/新路由与线上UI/QR回执；回退保留账号/队列历史，关闭功能时排队验证码密文会清理，未知操作不重放。
+- 自建隔离PG容器停止；临时2GiB swap由ai-comic-sms-verification-swap-cleanup.timer在15分钟后检查并每5分钟重试，仅安全余量足够时关闭删除指定/tmp/comic-verification-entry.swap，完成即停止timer；原swap不动。三协议/ECC补充与最新verification已完成，无新agent。
