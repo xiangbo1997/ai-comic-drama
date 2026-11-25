@@ -613,3 +613,99 @@ TDD：新helper缺失RED；实现后29相关单元通过，readiness全部行/�
 
 ## 2026-11-23T16:12:44.840246+00:00 计划按钮修复最终验证
 PASS：29相关单元，readiness行/分支/语句/函数100%；23浏览器，改动lint与正常提交hook格式/lint通过；隔离1088输入/21BGM/29skills，完整Web/TS47s/70页/worker构建全部通过，独立方案/diff/gate审核无阻断。PASS：线上2048587 switch59.57秒；349业务/权限/资源检查；375/1280空白与保存作品四组公网browser，默认IMAGE自动带入、缺脚本提示、保存脚本按钮enabled及手清空模型disabled均验证，未点创建生产计划。envSHA/BUILD_ID/workerSHA/旧资源一致，计数不变，NRestarts0，ERROR0；生产业务写入0/付费0/公开发布0。所有证据/backup/motion-comic-plan-button-20261123T151436Z，临时swap removed。
+
+## 2026-11-24 磁盘构建缓存清理验证
+
+webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运行产物保留。清理前后 http://127.0.0.1:3100/ 均返回 200；ai-comic-drama 与 ai-comic-short-video-worker 服务均 active。无应用源码变更，未执行重建以避免重新生成刚清除的缓存。跨项目记录：/root/disk-cleanup-20261124/other-projects-cleanup/REPORT.md。
+
+
+## 2026-11-24T14:14:31.791265+00:00 抽象短视频每日自动运营需求探索
+- 已执行codex mcp list：sequential-thinking/context7/desktop-commander/playwright/exa均enabled，无新增安装或全局权限修改。
+- 已读取init/taskflow/governance，ECC仅以openspec-explore补充；无子agent。
+- 源码验证：worker仅处理既有run/discovery/publication；publications.schedule为单条作品排期；Prisma模型未见完整每日运营任务实体。
+- 平台验证：connectors/index.ts生产注册表为空，DOUYIN publish=MANUAL，与connector-matrix.md一致；不能声称抖音自动发布已可用。未核验外部平台最新权限或账号。
+- 工具降级：openspec CLI缺失（127）；connectors.ts旧路径读取失败后按实际目录重新核对，均不影响需求结论。
+- 变更仅.codex调查记录；JSON解析与git diff --check作为本轮检查，无应用行为变化，未运行应用测试。无生产变更、付费调用或公开发布。
+
+
+## 2026-11-24 每日任务阶段验证
+- 契约/时区/幂等/筛选6项通过；手机浏览器3项通过；全量单元233文件2662项通过（最终原生搜索补充前）。
+- 独立Docker PostgreSQL:55441，新增迁移实跑通过并重复部署检查通过，旧数据sentinel保留。首次5项、扩充10项均通过。
+- 扩充14项发现测试成片均使用同一sha256导致发布去重命中，改为每次run独立测试hash；不是绕开生产去重。
+- 覆盖率mergeConfig合并include导致误跑整个PG集合并出现资源超时；已停止本轮测试进程，修正为显式覆盖include，创建新的独立final测试库重跑。旧测试库遗留TTS SUBMITTING记录曾使15项中worker暂停测试0次提交，已通过只读查询定位；不删除或修改生产数据。
+- 改动ESLint最终无警告，测试BigInt字面量已改为兼容项目target的BigInt(100)。Web/worker正在无生产环境的源码快照构建；只在快照启用单worker内存优化。
+
+
+## 2026-11-24T15:32:23.776279+00:00 每日任务最终验收
+- 完成默认暂停的每日任务配置、修改、启停/立即执行、14个批次历史；独立模型与预算配置、公开/联网搜索、原创脚本/渲染/配音合成复用现有服务，真实回执前不标发布成功。
+- 定向21项通过：6项契约/时区/幂等/筛选 + 15项隔离PG（并发唯一、预算、恢复、费用授权、跨用户/同源、实际worker提交前暂停、测试适配器真实格式回执）。新增五模块行94.19%、分支83.08%、函数92.45%、语句90.79%，不是全库覆盖率。命令COMIC_POSTGRES_TEST_URL=<本机隔离final库> node node_modules/vitest/vitest.mjs run --config vitest.automation.config.ts --coverage。
+- 最终手机浏览器3项全过，13.8秒：创建/授权/启停/立即执行、开关关闭、待接入记录/作品链接。命令node node_modules/@playwright/test/cli.js test --config playwright.components.config.ts short-video-automation.spec.ts --timeout=60000。
+- 早期全量单元233文件2662项通过；最终新增联网推荐路径由定向集覆盖。追加完整PG和8项浏览器回归受主机内存紧张而超时，已终止本轮进程，不记为通过；此前/最终3项功能浏览器均通过。
+- 改动ESLint零警告、格式检查通过（末次仅一个测试文件格式修正）、git diff --check通过。迁移只新增3表及可空外键，无删表/删列或数据重写；独立库旧数据sentinel保留。
+- 无生产环境源码快照构建：初次1280MB堆限制使类型检查OOM，旧进程及崩溃收集已停止；一次重试遇旧构建锁，确认旧进程退出后清理快照锁；2048MB最终Web构建通过，编译44秒、完整类型54秒、71页。BUILD_ID=fXqhkHHpQLvXMOHqrhaAw。worker构建通过，SHA256=7d88f9bc4d3c633928de18c6bac76ec0fb97041e2926d6100abaa0323eba796b。
+- 构建目录/tmp/comic-automation-build-5jvk4koo，1082项输入核对；仅快照单worker内存优化。最终仅测试文件格式变化不影响应用源码或类型结果，已单独格式核验。完整回执build-verification.json，覆盖率/tmp/ai-comic-automation-coverage/coverage-summary.json。
+- 自建Docker隔离测试容器已停止。为构建临时增加的2GiB swap已关闭并删除，保留原swap状态；未修改全局权限或生产环境，无实际收费/投稿。
+- 三协议按项目规则执行，ECC仅补充TDD/security/verification/frontend；未使用子agent。当前真实抖音连接器仍为空，开发交付不等于真实平台接入或上线。
+
+
+## 2026-11-24T15:34:49.153679+00:00 抖音授权说明验证
+已读项目连接器矩阵；官方网站授权文档确认scope、HTTPS回调、扫码后code回传及服务端client_secret交换token。三次Context7查询中视频发布搜索返回小程序按钮资料，未据此声称网站后台发布权限可用；具体发布资格和权限需控制台核验。Exa401已降级。只读说明，无应用变更、秘密读取或授权/投稿，未运行应用测试。三协议沿用、sequential-thinking已调用、ECC安全仅补充，最新JSON可解析。
+
+
+## 2026-11-24T15:43:24.674362+00:00 个人抖音号研究最终验证
+- 两agent已独立完成，用户有明确多agent指令；主agent已调用sequential-thinking并按taskflow/governance与market-research补充规则整理。
+- 官网HTTP200正文复核：开发者入驻FAQ Q2/Q3个人支持小程序/小游戏/小玩法，投稿规范SDK/H5有主体及正式应用门槛且手动发布；未将小程序任务或登录OAuth当无人值守投稿。
+- 蚁小二官方CLI页面HTTP200正文可见抖音账号/上传/validate/dry-run/publish与云/本机clientId；未据此声称其支持任意个人号或免确认。创作者中心未登录，用户账号的网页发布/排期资格待本人核实。
+- 仅研究文档与.codex记录变更，无应用、数据库、账号或生产操作；无需应用测试。资料doc附官方链接和截至日期，JSON可解析，git diff --check作为收尾检查。
+
+
+## 2026-11-24T17:53:07.951320+00:00 个人号浏览器通道测试阶段完成
+- 三协议与ECC TDD/security/verification/frontend/e2e补充；sequential-thinking已执行，MCP五项enabled，无新委派或全局权限修改。
+- 先写契约失败测试；实现后5项单元和4项本地Chromium驱动测试通过。扩大为21项定向（含12项隔离PG）通过；覆盖行92.71%、分支80.72%、函数85.39%、语句89.46%，仅新增浏览器模块。日志/tmp/comic-browser-coverage-final.log。
+- 全量单元235文件2671项通过（53.49秒）；完整隔离PG9文件138项通过（191.40秒，含真实FFmpeg），库为本机55441/ai_comic_verify_browser_20261124，无生产访问。
+- 最终10项浏览器回归29.2秒通过，覆盖个人号扫码/草稿/单独启用/撤销、每日任务与既有人工/自动回执UI。此前首次混跑9过1失败发生在前端格式化/HMR期间，重跑稳定源码后全部通过；无降低断言。日志/tmp/comic-browser-ui-final.log。
+- 改动ESLint零警告，原unusedPage/import和无用disable已清理；git diff --check通过。增量SQL只有2张新表、外键/索引，无删除或重写；旧schema哨兵数据保留。新增playwright-core直接依赖，锁文件仅3行增量。
+- 真实抖音未登录、未上传、未投稿；选择器只在本地站点验证，能力保持EXPERIMENTAL且默认关闭。本人草稿验证/独立启用与全局开关均不能省略；未知提交不再次点击。
+- Web/worker最终源码快照构建进行中；构建隔离且未复制生产环境，临时2GiB swap用于构建后清理。
+
+
+## 2026-11-24T17:55:53.463574+00:00 个人号浏览器通道最终验收
+- 本地实现完成；新增通道21项定向、235文件2671单元、9文件138隔离PG、10项最终页面回归均通过。新增模块覆盖行92.71%、分支80.72%、函数85.39%；不是全库覆盖。
+- 改动ESLint零警告；Prettier与git diff --check通过。此前页面格式化/HMR期间1条回归失败，稳定源码最终重跑10/10通过；未修改断言。
+- 最终源码快照/tmp/comic-browser-build-z8r_52td：1096项输入SHA核对，未复制.env或生产秘密。Web编译84秒，完整类型49秒，71页静态生成；BUILD_ID=x2FqHZ6N87eDKF7zkUHQ-。worker构建通过，SHA256=1bb5d80e1ff030bacf01fc6009614f457f1a4eac06c328382e32b268d116ca6c。快照仅调整单worker/内存优化，运行时依赖仅playwright-core1.61.1。
+- 新增两个表的SQL已在独立库迁移与回归通过，旧schema数据保留；未迁移生产。Web私有目录排除Git/追踪；登录快照AES-GCM，不出现在安全DTO；扫码图本人鉴权、no-store且过期拒绝。
+- 最终worker --check已输出ok=true/mode=check-only/noSubmissions=true；仅连接独立库、检查新表/ffmpeg/ffprobe和Chromium版本，未启动真实账号浏览器。首次预检与容器清理时序冲突失败，重新启动独立库后顺序复核成功。
+- 临时2GiB swap已关闭删除；等待只读check进程退出后停止隔离容器。线上服务、环境、全局权限、账号数据未操作，无真实扫码、视频上传或投稿。
+- 能力明确EXPERIMENTAL，真实抖音选择器和账号绑定/草稿/公开作品回执仍待用户验收。未声明官方API或已验证生产适配器，不保证持续无人值守。
+
+清理最终确认：worker只读预检退出码0；自建隔离容器已停止，临时swap文件不存在，生产服务未操作。
+
+
+## 2026-11-25T04:08:37.720226+00:00 用户授权上线每日任务/个人号浏览器接入完成
+- Init/taskflow/governance按项目规则执行，ECC verification仅补充；sequential-thinking调用，MCP五项enabled，未改全局权限或委派新agent。用户“上线吧”明确授权本次迁移/配置/切换。
+- 候选1096项SHA与当前源码及正常提交ba80230完全匹配，旧版2048587；Web/worker完整构建回执沿用，未为部署重建或复制生产秘密至候选。正常钩子首次因系统pnpm入口缺失失败，临时PATH指向缓存pnpm10.28.1后prettier/lint-staged通过；没有跳过钩子。
+- 生产8类在途为0，停服务后复核为0。数据库dump/schema已备份，独立测试容器恢复并核对10类数量一致，恢复库和临时dump随即删除并停止容器。pg_restore --list第一次因提前关闭stdin出现EPIPE；改为独立容器读取文件并成功完整恢复。
+- 只应用两份增量迁移，增加5表与可空关联；9迁移校验和匹配。无reset/db push或down SQL。ba80230切换成功，74.03秒，旧静态chunk保留；未触发回退。
+- 开启扫码/每日任务入口；原收费提交false与浏览器公开发布false。其他所有已有环境键值逐项保持不变。二维码共享私有目录/var/lib/ai-comic-browser-frames为700，文件600。Chromium149.0.7827.55移至/opt独立部署目录。主机拒绝非特权userns，部署选择关闭浏览器内部沙箱并增强既有root worker的ProtectHome/PrivateDevices/内核/控制组保护与空capabilities；同属性临时服务about:blank启动验证成功，无账号操作。
+- 349项内外网健康/API/匿名权限/安全DTO/JS/21BGM/旧资源/心跳/配置检查通过。首次音乐检查仅顶层失败，修正递归枚举后全过，业务无变化。两服务active/running、NRestarts=0、启动错误匹配0。
+- 375/1280公网四组页面：个人号扫码同意前禁用、同意后按钮可用；每日任务时间/费用授权默认值、EXPERIMENTAL说明可见；横向溢出及页面JS错误0。所有非GET/HEAD拦截（只有6个RUM统计POST），未点击生成QR，未创建账号/任务/草稿或公开发布。运维JWT仅内存5分钟，无新增用户/密码/持久会话。
+- 上线验收数据不变：1用户/11项目/237分镜/275积分流水/7模型配置/19角色/5视频/4短视频任务/0发布/0账号，新增任务/浏览器会话/job均0。没有实际付费模型调用或投稿。真实账号/DOM与草稿/投稿仍待本人验收。
+- 长期私有备份/backup/short-video-browser-20261125T035815Z，含数据库恢复回执、旧.next/env/worker、迁移、切换、349检查和截图；回退脚本仅恢复应用/env/drop-in，保留表和凭证，已语法检查未执行。部署文档docs/short-video/deployment-personal-browser-2026-11-25.md。
+
+
+## 2026-11-25T05:29:58.262615+00:00 QR修复验证阶段
+- 调用sequential-thinking；沿用项目协议与TDD/security/verification。读取线上状态不含凭据，未上传/投稿。
+- TDD：延迟扫码/隐藏候选失败用例复现；新增稳定容器哈希IMG及logo占位、90s超时三项回归。24项定向全过，覆盖新增浏览器模块行90.3%/分支78.07%/函数82.6%，如实区分口径，不宣称全库80%分支。2项扫码UI通过。
+- 修复代码真实官方未登录探针成功：仅返回码图21209字节，没有登录用户；临时二维码图已删除，未展示/记录内容。原页面加载因宿主内存压力也存在超时，新增typed登录加载错误避免笼统等待。
+- 改动ESLint/Prettier/diff通过；新源码快照构建进行中，无schema/依赖/环境变化；待可回退切换并恢复用户已有请求后只读核验frame端点。
+
+
+## 2026-11-25T05:36:06.388536+00:00 扫码二维码修复上线完成
+- 原因：抖音扫码组件异步出现，稳定容器内先显示logo，随后插入无语义哈希class的IMG；旧选择器未捕获。修复等待扫码入口和真实加载的码图，新增LOADING_QR与明确加载/90秒超时错误。
+- 应用593881e；1096项源码SHA与提交及候选一致。Web/完整类型/worker隔离构建通过，BUILD_ID GDR_YvBryERSG4d-QH_PZ；24项定向及2项UI、ESLint/格式/diff/正常提交钩子通过。新增浏览器模块行90.3%、分支78.07%、函数82.6%，不混称全库覆盖。
+- 实际未登录官方页驱动取得21209字节码图，临时图已删除；线上复用用户已有绑定请求、不新建账号。鉴权公网frame返回HTTP200/image/png/21298字节/no-store，匿名401；验证时间2026-11-25T05:34:21Z，不保存或展示码图/Token。实际扫码确认仍由用户完成。
+- 切换60.08秒，Web/worker均active/running、NRestarts=0；追加18项内外网健康/匿名权限/旧JS资源/环境和数量/worker心跳检查通过，心跳2秒。环境逐字节不变，无迁移、收费或投稿；业务数量与上线前一致（已有2账号记录），当前只有本人扫码LOGIN任务。
+- 备份/回退：/backup/short-video-qr-fix-20261125T052808Z，旧版本ba80230；脚本已预检、切换成功，无回退。回退仅恢复Web/worker/版本，保留会话和外部状态，不修改env/schema。
+- 隔离PG测试容器已停止；构建临时swap待内存余量足够后安全清理，避免打断正在扫码的浏览器。项目三协议沿用，ECC只补充；sequential-thinking已执行，无新agent。MCP Playwright在最终辅助检查中缺少默认Chrome，实际线上HTTP/驱动验证不依赖该工具，未安装或更改浏览器配置。
+
+2026-11-25T05:36:54.639794+00:00 清理补充：隔离容器停止；临时构建swap因线上扫码浏览器占用保留安全余量，已配置瞬态ai-comic-qr-fix-swap-cleanup.timer，12分钟后检查，此后每5分钟重试；仅在内存+其他swap空余超过本swap占用512MiB时关闭删除指定/tmp/comic-qr-fix.swap，成功后停止timer。原swap不动，回执在私有发布备份temporary-swap-cleanup.json。未结束正在登录的浏览器。
