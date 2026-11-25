@@ -830,3 +830,9 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 - 375/1280各真实空任务页与合成PACKAGE_READY历史，共4组线上JS验收通过，溢出0、JS错误0；所有非GET拦截，业务写尝试0。最初把Cloudflare /cdn-cgi/rum遥测也计作业务写导致2次检查失败；明确区分并继续拦截该遥测后第3次4组通过，未削弱业务零写断言。新下载接口匿名401、本人不存在条目404通过；真实ZIP/MP4/封面内容已在独立PG与真实媒体中验收，线上未为测试生成或投稿。
 - 最终验证沿用24定向（17PG+7单元）、2682完整单元、3本地UI及完整类型/lint/格式结果。新增package模块行/函数100%、分支94.73%；每日相关合计行94.83%、分支80.21%、函数93.75%。自用隔离PG容器已停止，本轮没有新建临时swap，测试浏览器全部关闭。
 - Init/taskflow/governance与最新verification完成；ECC仅补充，未新派agent。没有真实模型收费调用、SMS、验证码提交、视频上传或公开投稿。入口/short-videos/automations，配置并本人启用后才开始每日生成下载包。
+
+
+## 2026-11-25T13:49:24.683384+00:00 真实样片配音模型不匹配恢复
+今天批次cmww66nri0003sq3214wemrr9，作品cmww688lf0008n032jxyobj5n，脚本真实搜索后生成3镜，原motion渲染上限15积分。首张gpt-image-2图片成功、实际1积分。第一条Grok TTS被网关HTTP404/72ms拒绝（request QgWztsuntky5H7UE）；只读/models未列出配置的grok-voice-latest，/tts/voices返回model_not_found；SQLite路由实际为Console/grok-voice-*前缀，原请求无generation audit或上游attempt。不是传输未知，不重发原Grok请求。
+依用户真实成片目标，使用其已配置的OpenAI chatgpt-tts（此前已告知用户）继续。通过既有控制接口暂停任务、修改仅任务的TTS及videoConfigId=null；原日配置快照保留。核对确定拒绝后将唯一原UNKNOWN语音记FAILED/0积分，释放2积分预留，清除旧执行租约并通过stop保留原run。第一次维护事务JSON equals null与SQL NULL不匹配被保护检查拒绝，事务已回滚；移除该冗余过滤、保留精确ID/状态/预留额断言后执行成功。
+通过既有createRenderPlan重新确认同一脚本的motion计划（cmww6irs30006pb3251kuptbt），复制原已验证图片的存储凭证到新run第一镜，第一IMAGE标已复用、actualCredits=0，不再调用模型或重复扣费。其余未完成步骤上限12+原实耗1=13，不超过原15积分分配；每日预算100未提高。旧run STOPPED保留1积分，任务/条目关联新run并按原启用状态继续，未来任务使用现有OpenAI TTS，未改用户模型配置/默认。没有视频模型、平台上传或投稿。

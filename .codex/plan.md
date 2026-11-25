@@ -461,3 +461,12 @@ Plan docs/short-video/hot-discovery-plan.md. New source adapters (Douyin public 
 
 
 最终交付：0fa4389已上线，专用浏览器已移除，每日流程统一为持久下载包；本人配置费用授权并启用任务后运行。4组公网页面与20项只读检查通过。
+
+
+## 2026-11-25T13:39:10.354233+00:00 用户授权生成真实图片动态漫下载包
+用户已配置并启用每日任务，明确请求真实成片与下载包、只用动态漫不使用视频模型。只读核对原任务cmww63iu20000sq32axueh1mj，renderMode=motion、videosPerDay=1、ttsEnabled=true、dailyMaxCredits=100、allowPaidCalls=true；今天尚无批次。无活跃生成，旧PLANNED任务不操作。配置虽保留历史videoConfigId，但motion分支不纳入VIDEO计划或调用。
+- [x] sequential-thinking、项目init/taskflow/governance与既有安全约束复核。
+- [ ] 通过真实线上run_now幂等入口执行今天批次，仅一条，不新建重复收费任务。
+- [ ] 核验真实搜索/脚本/图片/语音/合成/持久ZIP收据，未知结果只查原单；必要修复按TDD/隔离验证，不盲重试。
+- [ ] 鉴权下载ZIP、解包核对实际MP4/封面/文案/脚本与来源，提供下载及作品链接，verification归档。
+授权包括本次已配置模型的真实费用，预算沿用100积分，不增加预算或新增视频模型；无平台上传/发布。回退为暂停本次后续步骤并保留原收费收据和素材，绝不删除/重投未知外部任务。
