@@ -31,120 +31,114 @@ export async function requestBrowserVerification(
         .update(`${userId}:${id}:${code}`)
         .digest("hex")
     : null;
-  await receipt(
-    userId,
-    `browser:${id}:verification`,
-    { ...safe, codeHash },
-    async (tx) => {
-      const s = await ownedBrowserSession(userId, id, tx);
-      invariant(
-        s.version === input.expectedVersion,
-        409,
-        "VERSION_CONFLICT",
-        "会话已变化，请重新查看状态"
-      );
-      invariant(
-        !s.revokedAt &&
-          s.status === "CHALLENGE" &&
-          s.loginExpiresAt > new Date(),
-        409,
-        "BROWSER_VERIFICATION_EXPIRED",
-        "验证会话已结束，请先查看登录状态"
-      );
-      const parent = await tx.svBrowserJob.findFirst({
-        where: {
-          sessionId: id,
-          userId,
-          kind: { in: ["LOGIN", "CHECK"] },
-          status: "RUNNING",
-          leaseUntil: { gt: new Date() },
-        },
-        orderBy: { createdAt: "desc" },
-      });
-      invariant(
-        parent,
-        409,
-        "BROWSER_LOGIN_REQUIRED",
-        "原登录浏览器已结束，请重新连接"
-      );
-      const view = BrowserVerificationViewZ.safeParse(
-        (parent.result as Record<string, unknown> | null)?.verification
-      );
-      invariant(
-        view.success &&
-          (input.action === "start_sms"
-            ? view.data.smsSelectable
-            : input.action === "request_sms"
-              ? view.data.canRequestCode
-              : view.data.canSubmitCode),
-        409,
-        "BROWSER_VERIFICATION_CHANGED",
-        "抖音验证步骤已变化，请等待页面更新"
-      );
-      const children = {
+  const request = { ...safe, codeHash };
+  await receipt(userId, `browser:${id}:verification`, request, async (tx) => {
+    const s = await ownedBrowserSession(userId, id, tx);
+    invariant(
+      s.version === input.expectedVersion,
+      409,
+      "VERSION_CONFLICT",
+      "会话已变化，请重新查看状态"
+    );
+    invariant(
+      !s.revokedAt && s.status === "CHALLENGE" && s.loginExpiresAt > new Date(),
+      409,
+      "BROWSER_VERIFICATION_EXPIRED",
+      "验证会话已结束，请先查看登录状态"
+    );
+    const parent = await tx.svBrowserJob.findFirst({
+      where: {
         sessionId: id,
-        kind: "VERIFY",
-        AND: [{ payload: { path: ["parentId"], equals: parent.id } }],
-      };
+        userId,
+        kind: { in: ["LOGIN", "CHECK"] },
+        status: "RUNNING",
+        leaseUntil: { gt: new Date() },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    invariant(
+      parent,
+      409,
+      "BROWSER_LOGIN_REQUIRED",
+      "原登录浏览器已结束，请重新连接"
+    );
+    const view = BrowserVerificationViewZ.safeParse(
+      (parent.result as Record<string, unknown> | null)?.verification
+    );
+    invariant(
+      view.success &&
+        (input.action === "start_sms"
+          ? view.data.smsSelectable
+          : input.action === "request_sms"
+            ? view.data.canRequestCode
+            : view.data.canSubmitCode),
+      409,
+      "BROWSER_VERIFICATION_CHANGED",
+      "抖音验证步骤已变化，请等待页面更新"
+    );
+    const children = {
+      sessionId: id,
+      kind: "VERIFY",
+      AND: [{ payload: { path: ["parentId"], equals: parent.id } }],
+    };
+    invariant(
+      !(await tx.svBrowserJob.findFirst({
+        where: {
+          ...children,
+          status: { in: ["PENDING", "RUNNING", "UNKNOWN"] },
+        },
+      })),
+      409,
+      "BROWSER_VERIFICATION_BUSY",
+      "上一次验证操作仍在处理或结果未知，请先核对原结果"
+    );
+    if (input.action !== "submit_sms")
       invariant(
         !(await tx.svBrowserJob.findFirst({
           where: {
             ...children,
-            status: { in: ["PENDING", "RUNNING", "UNKNOWN"] },
+            createdAt: { gt: new Date(Date.now() - 60000) },
+            AND: [
+              ...children.AND,
+              { payload: { path: ["action"], equals: input.action } },
+            ],
           },
         })),
-        409,
-        "BROWSER_VERIFICATION_BUSY",
-        "上一次验证操作仍在处理或结果未知，请先核对原结果"
+        429,
+        "BROWSER_SMS_RATE_LIMITED",
+        "请稍候一分钟再请求短信验证"
       );
-      if (input.action !== "submit_sms")
-        invariant(
-          !(await tx.svBrowserJob.findFirst({
-            where: {
-              ...children,
-              createdAt: { gt: new Date(Date.now() - 60000) },
-              AND: [
-                ...children.AND,
-                { payload: { path: ["action"], equals: input.action } },
-              ],
-            },
-          })),
-          429,
-          "BROWSER_SMS_RATE_LIMITED",
-          "请稍候一分钟再请求短信验证"
-        );
-      else
-        invariant(
-          (await tx.svBrowserJob.count({
-            where: {
-              ...children,
-              createdAt: { gt: new Date(Date.now() - 60000) },
-              AND: [
-                ...children.AND,
-                { payload: { path: ["action"], equals: "submit_sms" } },
-              ],
-            },
-          })) < 5,
-          429,
-          "BROWSER_CODE_RATE_LIMITED",
-          "验证码尝试过于频繁，请稍后再试"
-        );
-      await tx.svBrowserJob.create({
-        data: {
-          userId,
-          sessionId: id,
-          kind: "VERIFY",
-          requestId: input.requestId,
-          payload: json({
-            parentId: parent.id,
-            action: input.action,
-            ...(code ? { secret: encrypt(code) } : {}),
-          }),
-        },
-      });
-      return { id };
-    }
-  );
+    else
+      invariant(
+        (await tx.svBrowserJob.count({
+          where: {
+            ...children,
+            createdAt: { gt: new Date(Date.now() - 60000) },
+            AND: [
+              ...children.AND,
+              { payload: { path: ["action"], equals: "submit_sms" } },
+            ],
+          },
+        })) < 5,
+        429,
+        "BROWSER_CODE_RATE_LIMITED",
+        "验证码尝试过于频繁，请稍后再试"
+      );
+    await tx.svBrowserJob.create({
+      data: {
+        userId,
+        sessionId: id,
+        kind: "VERIFY",
+        requestId: input.requestId,
+        payload: json({
+          parentId: parent.id,
+          action: input.action,
+          ...(code ? { secret: encrypt(code) } : {}),
+        }),
+      },
+    });
+    return { id };
+  });
   return readBrowserSession(userId, id);
 }
 
