@@ -4,6 +4,7 @@ import {
   BrowserActionZ,
   BrowserProbeZ,
   parseIdentity,
+  parseIdentityResponse,
   parseSubmission,
   safeCreatorUrl,
   mayPublish,
@@ -70,6 +71,33 @@ describe("个人号浏览器发布边界", () => {
     expect(parseIdentity({ data: { nickname: "猫咪" } })).toBeNull();
     expect(
       parseIdentity({ data: { uid: "../escape", nickname: "猫咪" } })
+    ).toBeNull();
+  });
+  it("识别当前创作者身份结构，保留JSON中长整数ID且拒绝失败回执", () => {
+    expect(
+      parseIdentityResponse(
+        '{"status_code":0,"uid":7291234567890123456,"user_profile":{"nick_name":"测试创作者"}}'
+      )
+    ).toEqual({ id: "7291234567890123456", name: "测试创作者" });
+    expect(
+      parseIdentityResponse(
+        '{"status_code":0,"data":{"user":{"user_id":7291234567890123457,"nickname":"测试"}}}'
+      )
+    ).toEqual({ id: "7291234567890123457", name: "测试" });
+    expect(parseIdentityResponse("not-json")).toBeNull();
+    expect(parseIdentityResponse(" ".repeat(1048577))).toBeNull();
+    expect(
+      parseIdentity({ uid: 7291234567890123456, nickname: "失真" })
+    ).toBeNull();
+    expect(
+      parseIdentityResponse(
+        '{"status_code":8,"uid":"123456","nickname":"旧账号"}'
+      )
+    ).toBeNull();
+    expect(
+      parseIdentityResponse(
+        '{"data":{"error_code":1,"uid":"123456","nickname":"旧账号"}}'
+      )
     ).toBeNull();
   });
   it("创建响应仅表明受理，不能冒充公开成功", () => {

@@ -31,9 +31,25 @@ beforeAll(async () => {
   await writeFile(file, "local-fixture-only");
   server = createServer(async (req, res) => {
     res.setHeader("content-type", "text/html;charset=utf-8");
-    if (req.url === "/api/user/info") {
+    if (
+      ["/api/user/info", "/aweme/v1/creator/pc/user/info/"].includes(
+        req.url || ""
+      )
+    ) {
       res.setHeader("content-type", "application/json");
+      if (mode === "creator-identity")
+        return res.end(
+          loggedIn
+            ? '{"status_code":0,"uid":7291234567890123456,"user_profile":{"nick_name":"当前创作者"}}'
+            : "{}"
+        );
       return res.end(JSON.stringify(loggedIn ? identity : {}));
+    }
+    if (req.url === "/api/account/info") {
+      res.setHeader("content-type", "application/json");
+      return res.end(
+        JSON.stringify({ uid: "987654", nickname: "关联账号不作为本人身份" })
+      );
     }
     if (req.url === "/api/aweme/create") {
       submitted++;
@@ -70,7 +86,7 @@ beforeAll(async () => {
       <label><input type="radio" name="visibility"/>公开</label>
       <button onclick="fetch('/api/draft',{method:'POST'}).then(()=>document.querySelector('#saved').hidden=false)">保存草稿</button><p hidden id="saved">草稿已保存</p>
       <button onclick="fetch('/api/aweme/create',{method:'POST'})">发布</button>
-      <script>fetch('/api/user/info');${!loggedIn ? "setInterval(()=>fetch('/api/user/info'),100)" : ""}</script>
+      <script>const identityPath='${mode === "creator-identity" ? "/aweme/v1/creator/pc/user/info/" : "/api/user/info"}';fetch(identityPath);${!loggedIn ? "setInterval(()=>fetch(identityPath),100)" : ""}${mode === "creator-identity" ? ";setInterval(()=>fetch('/api/account/info'),100)" : ""}</script>
     </body></html>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -148,6 +164,21 @@ describe("真实浏览器与本地模拟创作者站点", () => {
         .toBe("123456");
       expect((await d.pollLogin()).frame).toBeNull();
       expect(await d.storage()).toMatchObject({ cookies: [], origins: [] });
+    });
+  });
+  it("当前官方创作者回执结构在手机确认后识别且长ID不失真", async () => {
+    loggedIn = false;
+    mode = "creator-identity";
+    await using(async (d) => {
+      await d.login();
+      expect((await d.pollLogin()).frame?.length).toBeGreaterThan(10);
+      loggedIn = true;
+      await expect
+        .poll(async () => (await d.pollLogin()).identity)
+        .toEqual({
+          id: "7291234567890123456",
+          name: "当前创作者",
+        });
     });
   });
   it("上传与AI声明检查后只保存草稿，不点击发布", async () => {

@@ -288,6 +288,51 @@ describe("个人号浏览器持久队列与权限", () => {
     ).toContain("private-cookie-value");
     expect(JSON.stringify(fresh)).not.toContain("private-cookie-value");
   });
+  it("扫码时检查登录复用当前浏览器，保留二维码、截止时间及回执并完成连接", async () => {
+    const s = await start();
+    mockDriver();
+    vi.mocked(driver.pollLogin).mockResolvedValueOnce({
+      identity: null,
+      frame: Buffer.from("current-login-qr"),
+      challenge: false,
+    });
+    await sweepBrowserJobs(() => false, factory);
+    const before = await prisma.svBrowserSession.findUniqueOrThrow({
+      where: { id: s.id },
+    });
+    const job = await prisma.svBrowserJob.findFirstOrThrow({
+      where: { sessionId: s.id },
+    });
+    const input = {
+      requestId: randomUUID(),
+      expectedVersion: before.version,
+      action: "check",
+    };
+    await controlBrowserSession(uid, s.id, input);
+    await controlBrowserSession(uid, s.id, input);
+    const after = await prisma.svBrowserSession.findUniqueOrThrow({
+      where: { id: s.id },
+    });
+    expect(after).toEqual(before);
+    expect(
+      await prisma.svBrowserJob.count({ where: { sessionId: s.id } })
+    ).toBe(1);
+    expect(
+      (await prisma.svBrowserJob.findUniqueOrThrow({ where: { id: job.id } }))
+        .status
+    ).toBe("RUNNING");
+    expect((await readBrowserFrame(uid, s.id)).toString()).toBe(
+      "current-login-qr"
+    );
+    await sweepBrowserJobs(() => false, factory);
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(driver.login).toHaveBeenCalledTimes(1);
+    expect((await readBrowserSession(uid, s.id)).status).toBe("CONNECTED");
+    expect(
+      (await prisma.svAccount.findUniqueOrThrow({ where: { id: s.accountId } }))
+        .credentialCiphertext
+    ).toBeTruthy();
+  });
   it("草稿验证只上传自己的已验证成片；启用需单独同意并通过当前驱动验证", async () => {
     let s = await connect();
     await expect(

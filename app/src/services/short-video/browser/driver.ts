@@ -1,7 +1,7 @@
 import type { Browser, BrowserContext, Locator } from "playwright-core";
 import {
   safeCreatorUrl,
-  parseIdentity,
+  parseIdentityResponse,
   parseSubmission,
   type BrowserIdentity,
   type BrowserSubmission,
@@ -137,13 +137,18 @@ export async function createCreatorDriver(
       : url.hostname === "creator.douyin.com";
     if (
       !ownOrigin ||
-      !/\/(user\/info|user_info|account\/info)(\/|\?|$)/.test(url.pathname)
+      !response.ok() ||
+      // 只认当前登录创作者自己的身份接口，避免关联账号/其他用户响应覆盖身份。
+      ![
+        "/aweme/v1/creator/pc/user/info/",
+        ...(fixture ? ["/api/user/info"] : []),
+      ].includes(url.pathname)
     )
       return;
     void (async () => {
       const size = Number(response.headers()["content-length"] || 0);
       if (size > 1048576) return;
-      const parsed = parseIdentity(await response.json());
+      const parsed = parseIdentityResponse(await response.text());
       if (parsed) {
         identity = parsed;
         notifyIdentity?.(parsed);

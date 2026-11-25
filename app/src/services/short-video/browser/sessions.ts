@@ -200,6 +200,18 @@ export async function controlBrowserSession(
       });
     } else {
       invariant(browserEnabled(), 409, "BROWSER_DISABLED", "浏览器接入已关闭");
+      // 检查正在扫码的任务只读取当前进度；重建浏览器会丢失手机刚确认的登录。
+      if (
+        input.action === "check" &&
+        (await tx.svBrowserJob.findFirst({
+          where: {
+            sessionId: id,
+            kind: { in: ["LOGIN", "CHECK"] },
+            status: { in: ["PENDING", "RUNNING"] },
+          },
+        }))
+      )
+        return { id };
       invariant(
         !(await tx.svBrowserJob.findFirst({
           where: {

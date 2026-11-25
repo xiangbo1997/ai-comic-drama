@@ -149,7 +149,9 @@ export function BrowserAccounts({ onChanged }: { onChanged?: () => void }) {
       },
       action === "revoke"
         ? "绑定已撤销，登录资料已清除；已提交的发布仍需核对原结果。"
-        : "操作已保存，请等待状态更新。"
+        : action === "check"
+          ? "正在检查登录。扫码后请在手机确认，页面会自动更新；检查不会更换当前二维码。"
+          : "操作已保存，请等待状态更新。"
     );
   return (
     <section className="bg-card space-y-4 rounded-xl border p-4">
@@ -256,7 +258,7 @@ export function BrowserAccounts({ onChanged }: { onChanged?: () => void }) {
           {s.frameAvailable && (
             <div className="space-y-2">
               <p className="text-sm">
-                用手机抖音扫描下方二维码，并在手机上确认。二维码只供本人使用。
+                用手机抖音扫描下方二维码，并在手机上确认。确认后会自动更新为已连接，无需刷新二维码。二维码只供本人使用。
               </p>
               {/* 私有短期二维码直接请求同源鉴权接口，不经过图片缓存。 */}
               <img

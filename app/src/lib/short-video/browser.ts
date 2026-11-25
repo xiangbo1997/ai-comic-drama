@@ -63,13 +63,38 @@ const identityZ = z.object({
   user_id: z.union([z.string(), z.number()]).optional(),
   nickname: z.string().optional(),
   nick_name: z.string().optional(),
+  user_profile: z.object({ nick_name: z.string().optional() }).optional(),
 });
+export function parseIdentityResponse(text: string): BrowserIdentity | null {
+  if (Buffer.byteLength(text) > 1048576) return null;
+  try {
+    // Node22保留数字原文，避免64位账号ID先经JS浮点解析后失真。
+    return parseIdentity(
+      JSON.parse(text, (key, value, context?: { source?: string }) =>
+        ["uid", "user_id"].includes(key) && typeof value === "number"
+          ? (context?.source ?? value)
+          : value
+      )
+    );
+  } catch {
+    return null;
+  }
+}
 export function parseIdentity(raw: unknown): BrowserIdentity | null {
   if (!raw || typeof raw !== "object") return null;
   const outer = raw as Record<string, unknown>;
   const data = (
     outer.data && typeof outer.data === "object" ? outer.data : outer
   ) as Record<string, unknown>;
+  if (
+    [
+      outer.status_code,
+      outer.error_code,
+      data.status_code,
+      data.error_code,
+    ].some((code) => code !== undefined && code !== 0)
+  )
+    return null;
   const parsed = identityZ.safeParse(data.user ?? data.user_info ?? data);
   if (!parsed.success) return null;
   const id = String(parsed.data.uid ?? parsed.data.user_id ?? "");
@@ -79,7 +104,10 @@ export function parseIdentity(raw: unknown): BrowserIdentity | null {
     )
   )
     return null;
-  const name = parsed.data.nickname || parsed.data.nick_name;
+  const name =
+    parsed.data.nickname ||
+    parsed.data.nick_name ||
+    parsed.data.user_profile?.nick_name;
   return /^\d{3,40}$/.test(id) && name
     ? { id, name: name.slice(0, 100) }
     : null;
