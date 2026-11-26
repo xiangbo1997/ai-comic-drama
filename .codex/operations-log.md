@@ -724,3 +724,15 @@ TDD：先写契约/调度测试并观察缺失实现失败，后6项通过。页
 - 本人线上鉴权下载HTTP200/application/zip/no-store，15484051字节ZIP实际解包9文件，视频/封面SHA与manifest匹配。720×1280竖屏24.033333秒，audio24秒/尾隙0.033333秒，-50dB且>=1秒静默0、均值-19.3dB；721包DTS严格递增、重复PTS0、最大帧隙约0.033334秒。4段配音皆完整容纳镜内；没有声称听审。
 - ZIP SHA ae0861c576dadd6ab337b13119f71c25cf6a5c48bf500060aa7a6650e540f824；下载 https://comic.cloudsentryai.com/api/short-videos/automations/cmwx4gkdf0000ot3217sesy6g/items/cmwx4gktk000yot32k1dhxurq/package；作品 https://comic.cloudsentryai.com/short-videos/cmwx4gkh30004ot3277fbpywz。匿名401，未投稿。内容与最终图审agent放行；仍是关键帧运镜剪辑，部分过肩相近，非连续人物动画/爆款保证。
 - 全部业务/生成无在途，Web/worker active/running且重启0；精确后台43fac20已上线、Web8ac5692保持，隔离PG停止。项目init/taskflow/governance与最新verification更新，ECC仅补充，私有凭据与媒体不提交。
+
+
+## 2026-11-26T06:29:42.459815+00:00 动物模板方向草案
+用户建议动物模板更适合；沿用content-engine与已读项目协议，sequential-thinking先行。新增docs/short-video/drafts/animal-kitchen-dj.json：橘猫妈妈/黑猫成年儿子，保留厨房DJ来源锚点；简化猫爪交接、7纯反应近景/8空碗静物，减少已见双人物与双耳机错误。ScriptZ/validateDirectedScript/assertMemeDirection真实执行通过，8镜24秒；无新付费/生产配置/服务/数据库写入。仅待生成脚本，不声称动物版已有成片或必定传播更好；回退删除本草案。
+
+
+## 2026-11-26T08:48:26.032191+00:00 用户追加：每次脚本必须AI审核后才生图
+动物原计划仍PLANNED/未确认/未收费。独立AI审稿v1/v2拦截全角色后缀与单猫特写/持碗冲突，v3修改后六维通过；保留三版报告。新增REVIEW首步骤与独立模型调用、审核持久报告/脚本hash/版本/planhash/来源快照hash、submitted CAS防重入；拒绝/坏报告确定FAILED，传输未知不重试。IMAGE/VIDEO/TTS硬门禁，旧未审核计划须重建；报告在界面可见。无schema迁移，供应方审稿费独立说明。
+- [x] 独立AI实质审稿并修正动物脚本，v3无阻断。
+- [ ] REVIEW门禁、未知/并发/篡改回归与完整类型/lint/隔离构建。
+- [ ] 备份上线后停止原未确认计划，依据v3重建并只确认一次，正式审稿通过才产图。
+- [ ] 新动物版真实素材/音轨/ZIP下载与实际账单验收。

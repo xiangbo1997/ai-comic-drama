@@ -56,7 +56,7 @@ export const PlanZ = z.object({
   steps: z.array(
     z.object({
       key: z.string(),
-      kind: z.enum(["SCRIPT", "IMAGE", "VIDEO", "TTS", "COMPOSE"]),
+      kind: z.enum(["SCRIPT", "REVIEW", "IMAGE", "VIDEO", "TTS", "COMPOSE"]),
       cost: z.number().int().nonnegative(),
       input: z.record(z.string(), z.unknown()),
     })
@@ -241,6 +241,21 @@ export async function createRenderPlan(
   const configIds: Record<string, string> = {
     IMAGE: input.modelConfigIds.image,
   };
+  const reviewer = await prisma.userAIConfig.findFirst({
+    where: {
+      userId,
+      isEnabled: true,
+      provider: { category: "LLM", isActive: true },
+    },
+    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+  });
+  invariant(
+    reviewer?.selectedModel,
+    409,
+    "SCRIPT_REVIEW_CONFIG_REQUIRED",
+    "生图前需要可用的文字模型进行AI审稿，请先配置文字模型"
+  );
+  configIds.LLM = reviewer.id;
   const isMotion = input.renderMode === "motion";
   if (!isMotion) configIds.VIDEO = input.modelConfigIds.video!;
   if (input.ttsEnabled) {
@@ -296,7 +311,18 @@ export async function createRenderPlan(
     const capability = vm
       ? getVideoModelCapability(vm.protocol, vm.model)
       : undefined;
-    const steps: Plan["steps"] = [];
+    const steps: Plan["steps"] = [
+      {
+        key: "review:script:1",
+        kind: "REVIEW",
+        cost: 0,
+        input: {
+          scriptVersionId: version.id,
+          scriptHash: version.contentHash,
+          configId: reviewer.id,
+        },
+      },
+    ];
     const sceneMap: Plan["sceneMap"] = [];
     const estimatedDuration: number[] = [];
     const offset = await tx.scene.count({
@@ -393,6 +419,7 @@ export async function createRenderPlan(
       ...(input.renderMode && { renderMode: input.renderMode }),
       videoVersion: video.version,
       scriptHash: version.contentHash,
+      snapshot: json(scriptSnapshot(video)),
       projectFingerprint,
       configIds,
       models: config.models,
@@ -400,7 +427,7 @@ export async function createRenderPlan(
       steps,
       upperBoundCredits,
       supplierFees:
-        "供应方可能另行收费，未取得账单；积分预留仅约束本任务，不冻结账户余额。",
+        "先由文字模型AI审稿，通过后才生成图片、视频和配音；审稿及生成供应方可能另行收费，未取得账单。积分预留仅约束本任务，不冻结账户余额。",
       ttsEnabled: input.ttsEnabled,
       estimatedDuration,
     };

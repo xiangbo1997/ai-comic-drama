@@ -36,7 +36,8 @@ export const geminiLLM: LLMProvider = {
         }),
         signal: options.signal,
       },
-      "Gemini API error"
+      "Gemini API error",
+      options.disableRetries ? "none" : "standard"
     );
 
     const data = await response.json();

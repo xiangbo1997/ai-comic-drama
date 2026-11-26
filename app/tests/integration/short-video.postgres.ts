@@ -101,6 +101,7 @@ import { driveRun, sweepShortVideo } from "@/services/short-video/worker";
 import { executeStep } from "@/services/short-video/executor";
 import { PlanZ } from "@/services/short-video/plans";
 import { directedScript } from "../fixtures/short-video-directed";
+import { SCRIPT_REVIEW_DIMENSIONS } from "@/lib/short-video/script-review";
 import { publicationExport } from "@/services/short-video/export";
 import { script } from "../fixtures/short-video";
 import type { InternalGenerationOptions } from "@/services/generation/jobs/types";
@@ -300,6 +301,14 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   vi.clearAllMocks();
+  vi.mocked(chatCompletion).mockResolvedValue(
+    JSON.stringify({
+      approved: true,
+      summary: "独立测试审稿通过",
+      reviewDimensions: [...SCRIPT_REVIEW_DIMENSIONS],
+      issues: [],
+    })
+  );
   acceptedUnknown = false;
   vi.stubEnv("SHORT_VIDEO_ENABLED", "true");
   vi.stubEnv("SHORT_VIDEO_AUTO_SUBMIT_ENABLED", "true");
@@ -461,6 +470,149 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 describe("short video isolated PostgreSQL", () => {
+  it("AI审稿先独立执行并绑定脚本，通过之前图片配音调用为零", async () => {
+    const id = await planMotion(false, true);
+    const initial = await readRun(userId, id);
+    expect(PlanZ.parse(initial.plan).steps[0].kind).toBe("REVIEW");
+    await confirm(id);
+    const lease = (await acquireRunLease(id, req(), "review-first"))!;
+    await driveRun(
+      lease,
+      () => vi.mocked(chatCompletion).mock.calls.length > 0
+    );
+    const reviewed = await readRun(userId, id);
+    const step = reviewed.steps.find((s) => s.kind === "REVIEW")!;
+    expect(step.status).toBe("COMPLETED");
+    expect(step.output).toMatchObject({
+      scriptHash: PlanZ.parse(reviewed.plan).scriptHash,
+      scriptVersionId: reviewed.scriptVersionId,
+      review: { approved: true },
+    });
+    expect(submitImageJob).not.toHaveBeenCalled();
+    expect(synthesizeSpeech).not.toHaveBeenCalled();
+    await driveRun(
+      lease,
+      () => vi.mocked(submitImageJob).mock.calls.length > 0
+    );
+    expect(chatCompletion).toHaveBeenCalledTimes(1);
+    expect(submitImageJob).toHaveBeenCalledTimes(1);
+  });
+  it.each(["rejected", "bad-json", "blocker-approved"])(
+    "AI审稿%s确定失败且不生图，原审核报告保留",
+    async (mode) => {
+      const rejected = {
+        approved: mode === "blocker-approved",
+        summary: "角色连续性不成立",
+        reviewDimensions: [...SCRIPT_REVIEW_DIMENSIONS],
+        issues: [
+          {
+            severity: "BLOCKER",
+            shotKeys: ["s1"],
+            reason: "重复人物",
+            fix: "只保留本镜角色",
+          },
+        ],
+      };
+      vi.mocked(chatCompletion).mockResolvedValue(
+        mode === "bad-json" ? "invalid json" : JSON.stringify(rejected)
+      );
+      const id = await planMotion(true, true);
+      await confirm(id);
+      const lease = (await acquireRunLease(id, req(), "review-reject"))!;
+      await driveRun(lease);
+      await driveRun(lease);
+      const run = await readRun(userId, id);
+      expect(run.status).toBe("FAILED");
+      expect(run.spentCredits).toBe(0);
+      expect(run.reservedCredits).toBe(0);
+      const review = run.steps.find((s) => s.kind === "REVIEW")!;
+      expect(review.status).toBe("FAILED");
+      expect(review.output).toBeTruthy();
+      expect(chatCompletion).toHaveBeenCalledTimes(1);
+      expect(submitImageJob).not.toHaveBeenCalled();
+      expect(synthesizeSpeech).not.toHaveBeenCalled();
+      expect(await prisma.creditTransaction.count({ where: { userId } })).toBe(
+        0
+      );
+    }
+  );
+  it("AI审稿传输未知不自动重发或开始生图", async () => {
+    vi.mocked(chatCompletion).mockRejectedValue(new Error("transport aborted"));
+    const id = await planMotion(false, true);
+    await confirm(id);
+    const lease = (await acquireRunLease(id, req(), "review-unknown"))!;
+    await driveRun(lease);
+    await driveRun(lease);
+    const run = await readRun(userId, id);
+    expect(run.status).toBe("NEEDS_RECONCILIATION");
+    expect(run.steps[0].status).toBe("UNKNOWN");
+    expect(chatCompletion).toHaveBeenCalledTimes(1);
+    expect(submitImageJob).not.toHaveBeenCalled();
+  });
+  it("AI审稿同一步并发重入只能提交一次，过期批准不能放行新来源快照", async () => {
+    const id = await planMotion(false, true);
+    await confirm(id);
+    const lease = (await acquireRunLease(id, req(), "review-cas"))!;
+    const run = await readRun(userId, id);
+    const plan = PlanZ.parse(run.plan);
+    const step = run.steps.find((s) => s.kind === "REVIEW")!;
+    await prisma.svRun.update({ where: { id }, data: { status: "RUNNING" } });
+    await prisma.svRunStep.update({
+      where: { id: step.id },
+      data: { status: "SUBMITTING" },
+    });
+    let finish!: (value: string) => void;
+    let started!: () => void;
+    const began = new Promise<void>((r) => {
+      started = r;
+    });
+    vi.mocked(chatCompletion).mockImplementationOnce(() => {
+      started();
+      return new Promise<string>((r) => {
+        finish = r;
+      });
+    });
+    const first = executeStep(lease, step, plan);
+    await began;
+    await expect(executeStep(lease, step, plan)).rejects.toMatchObject({
+      code: "SCRIPT_REVIEW_UNKNOWN",
+    });
+    finish(
+      JSON.stringify({
+        approved: true,
+        summary: "独立通过",
+        reviewDimensions: [...SCRIPT_REVIEW_DIMENSIONS],
+        issues: [],
+      })
+    );
+    await first;
+    expect(chatCompletion).toHaveBeenCalledTimes(1);
+    const image = run.steps.find((s) => s.kind === "IMAGE")!;
+    await expect(
+      executeStep(lease, image, { ...plan, snapshot: { tamperedSource: true } })
+    ).rejects.toMatchObject({ code: "SCRIPT_REVIEW_REQUIRED" });
+    expect(submitImageJob).not.toHaveBeenCalled();
+  });
+  it("AI审稿缺失的旧制作计划不能确认或绕过执行门禁", async () => {
+    const id = await planMotion(false, true);
+    const saved = await readRun(userId, id);
+    const plan = PlanZ.parse(saved.plan);
+    plan.steps = plan.steps.filter((s) => s.kind !== "REVIEW");
+    await prisma.svRun.update({ where: { id }, data: { plan: json(plan) } });
+    await expect(confirm(id)).rejects.toMatchObject({
+      code: "SCRIPT_REVIEW_REQUIRED",
+    });
+    await prisma.svRun.update({
+      where: { id },
+      data: { status: "QUEUED", confirmedAt: new Date() },
+    });
+    const step = saved.steps.find((s) => s.kind === "IMAGE")!;
+    const lease = (await acquireRunLease(id, req(), "review-bypass"))!;
+    await expect(executeStep(lease, step, plan)).rejects.toMatchObject({
+      code: "SCRIPT_REVIEW_REQUIRED",
+    });
+    expect(submitImageJob).not.toHaveBeenCalled();
+  });
   it.each([false, true])(
     "composes two motion shots without a video model, audio=%s, and settles once",
     async (withTts) => {
@@ -863,7 +1015,9 @@ describe("short video isolated PostgreSQL", () => {
     expect(
       plan.steps.find((s) => s.key === "image:s2:1")?.input.referenceStepKey
     ).toBe("image:s1:1");
-    expect(plan.steps[0].input.prompt).toContain("画面内不生成文字");
+    expect(plan.steps.find((s) => s.kind === "IMAGE")!.input.prompt).toContain(
+      "画面内不生成文字"
+    );
   });
   it("runs mock paid boundaries with real storage and real ffmpeg composition, settles once", async () => {
     const id = await planRender();
@@ -919,6 +1073,7 @@ describe("short video isolated PostgreSQL", () => {
     expect(completed.status).toBe("COMPLETED");
     expect(completed.reservedCredits).toBe(0);
     expect(completed.steps.map((s) => s.kind)).toEqual([
+      "REVIEW",
       "IMAGE",
       "VIDEO",
       "TTS",

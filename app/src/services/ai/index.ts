@@ -177,6 +177,7 @@ export async function chatCompletion(
               maxTokens,
               model: options.model,
               signal,
+              disableRetries: options.disableRetries,
             });
           }
 
@@ -194,7 +195,13 @@ export async function chatCompletion(
           return provider.chatCompletion(
             messages,
             { apiKey, baseUrl: `${baseUrl}/v1`, model, protocol: "openai" },
-            { temperature, maxTokens, model, signal }
+            {
+              temperature,
+              maxTokens,
+              model,
+              signal,
+              disableRetries: options.disableRetries,
+            }
           );
         },
         timeoutMs,

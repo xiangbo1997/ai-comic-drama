@@ -21,6 +21,11 @@ import {
   MOTION_COMIC_SUBTITLE_STYLE,
 } from "@/lib/short-video/motion-direction";
 import { ScriptZ } from "@/lib/short-video/contracts";
+import { stableHash } from "@/lib/short-video/hash";
+import {
+  assertScriptReview,
+  buildScriptReviewPrompt,
+} from "@/lib/short-video/script-review";
 import {
   buildMemeDirectionPrompt,
   assertMemeDirection,
@@ -200,6 +205,8 @@ async function reconcileGeneration(lease: RunLease, step: SvRunStep) {
   return "completed" as const;
 }
 export async function reconcileStep(lease: RunLease, step: SvRunStep) {
+  // 审稿同样可能产生供应方用量；没有已提交完成的本地回执时绝不重发。
+  if (step.kind === "REVIEW") return "unknown" as const;
   if (["IMAGE", "VIDEO"].includes(step.kind))
     return reconcileGeneration(lease, step);
   if (step.kind === "SCRIPT") {
@@ -235,6 +242,139 @@ export async function executeStep(
 ) {
   const run = await ownedRun(lease.userId, lease.runId);
   const input = step.input as Record<string, unknown>;
+  if (step.kind === "REVIEW") {
+    const saved = run.steps.find(
+      (s) =>
+        s.id === step.id &&
+        s.kind === "REVIEW" &&
+        s.operationKey === step.operationKey &&
+        s.requestFingerprint === step.requestFingerprint
+    );
+    invariant(saved, 409, "TASK_SCOPE", "审核步骤不属于当前任务");
+    if (saved.status === "COMPLETED") return "completed" as const;
+    const version = await prisma.svScriptVersion.findFirst({
+      where: {
+        id: run.scriptVersionId!,
+        userId: lease.userId,
+        videoId: run.videoId,
+      },
+    });
+    invariant(
+      version &&
+        stableHash(version.content) === version.contentHash &&
+        version.contentHash === plan.scriptHash &&
+        input.scriptHash === version.contentHash &&
+        input.scriptVersionId === version.id,
+      409,
+      "SCRIPT_REVIEW_STALE",
+      "待审脚本已变化，请重新计划"
+    );
+    const script = ScriptZ.parse(version.content);
+    const config = await getUserLLMConfig(lease.userId, plan.configIds.LLM);
+    invariant(config, 409, "SCRIPT_REVIEW_CONFIG_REQUIRED", "AI审稿模型不可用");
+    await paidGuard(lease);
+    const claimed = await fenced(
+      lease,
+      async (tx) =>
+        tx.$executeRaw`UPDATE "SvRunStep" SET output=${JSON.stringify({ reviewSubmitted: true, scriptHash: version.contentHash, scriptVersionId: version.id })}::jsonb WHERE id=${step.id} AND "runId"=${run.id} AND status='SUBMITTING' AND output IS NULL AND "settledAt" IS NULL`
+    );
+    invariant(
+      claimed === 1,
+      409,
+      "SCRIPT_REVIEW_UNKNOWN",
+      "原审核已提交或状态已变化，不能重复调用，请核对原回执"
+    );
+    const response = await chatCompletion(
+      [
+        {
+          role: "system",
+          content: buildScriptReviewPrompt(
+            script,
+            (
+              plan.snapshot as
+                | { memeEvidence?: MemeDirectionEvidence }
+                | undefined
+            )?.memeEvidence
+          ),
+        },
+        {
+          role: "user",
+          content:
+            "请独立审核上述待审引用JSON，逐项检查实际内容，返回六维审稿JSON。",
+        },
+      ],
+      {
+        config,
+        temperature: 0.2,
+        maxTokens: 4000,
+        timeoutMs: 90000,
+        disableRetries: true,
+      }
+    );
+    let review: unknown;
+    try {
+      review = parseScriptInput(response);
+    } catch {
+      await fenced(lease, async (tx) => {
+        await tx.svRunStep.update({
+          where: { id: step.id },
+          data: {
+            output: json({
+              scriptHash: version.contentHash,
+              scriptVersionId: version.id,
+              rawReview: response.slice(0, 24000),
+            }),
+          },
+        });
+      });
+      throw new SvError(
+        422,
+        "SCRIPT_REVIEW_INVALID",
+        "AI审稿报告不是有效JSON，已保留结果；未开始生图"
+      );
+    }
+    const output = {
+      planHash: run.planHash,
+      snapshotHash: stableHash(plan.snapshot ?? null),
+      scriptHash: version.contentHash,
+      scriptVersionId: version.id,
+      review,
+      model: config.model,
+    };
+    await fenced(lease, async (tx) => {
+      await tx.svRunStep.update({
+        where: { id: step.id },
+        data: { output: json(output) },
+      });
+    });
+    assertScriptReview(script, review);
+    await finishStep(lease, step.id, output, 0);
+    return "completed" as const;
+  }
+  if (["IMAGE", "VIDEO", "TTS"].includes(step.kind)) {
+    const reviewed = run.steps.find((s) => s.kind === "REVIEW");
+    const result = reviewed?.output as {
+      planHash?: string;
+      snapshotHash?: string;
+      scriptHash?: string;
+      scriptVersionId?: string;
+      review?: unknown;
+    } | null;
+    invariant(
+      reviewed?.status === "COMPLETED" &&
+        result?.planHash === run.planHash &&
+        result?.snapshotHash === stableHash(plan.snapshot ?? null) &&
+        result?.scriptHash === plan.scriptHash &&
+        result?.scriptVersionId === run.scriptVersionId,
+      409,
+      "SCRIPT_REVIEW_REQUIRED",
+      "当前脚本尚未通过AI审核，不能开始生成素材"
+    );
+    assertScriptReview(
+      { shots: plan.sceneMap.map((s) => ({ key: s.key })) },
+      result.review
+    );
+  }
   if (["IMAGE", "VIDEO"].includes(step.kind)) {
     await paidGuard(lease);
     const options = {

@@ -107,6 +107,18 @@ type Run = {
     status: string;
     estimatedCredits: number;
     actualCredits?: number;
+    output?: {
+      review?: {
+        approved?: boolean;
+        summary?: string;
+        issues?: {
+          severity: string;
+          shotKeys: string[];
+          reason: string;
+          fix: string;
+        }[];
+      };
+    };
   }[];
 };
 type Model = {
@@ -1556,8 +1568,22 @@ export function ShortVideoWorkbench({
               <ol className="list-inside list-decimal">
                 {run.steps?.map((s) => (
                   <li key={s.id}>
-                    {s.key}：{statuses[s.status] || s.status} · 上限
+                    {s.kind === "REVIEW" ? "AI脚本审核" : s.key}：
+                    {statuses[s.status] || s.status} · 上限
                     {s.estimatedCredits} / 实扣{s.actualCredits ?? "未结算"}
+                    {s.kind === "REVIEW" && s.output?.review && (
+                      <details className="my-2 ml-4 text-sm">
+                        <summary>查看审稿意见</summary>
+                        <p>{s.output.review.summary}</p>
+                        {s.output.review.issues?.map((issue, index) => (
+                          <p key={index}>
+                            {issue.severity === "BLOCKER" ? "需修改" : "建议"}{" "}
+                            {issue.shotKeys.join("、")}：{issue.reason}{" "}
+                            修改建议：{issue.fix}
+                          </p>
+                        ))}
+                      </details>
+                    )}
                   </li>
                 ))}
               </ol>

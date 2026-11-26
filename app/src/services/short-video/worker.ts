@@ -232,6 +232,14 @@ export async function driveRun(
       await fenced(lease, async (tx, fresh) => {
         const saved = fresh.steps.find((s) => s.id === step.id)!;
         if (saved.status === "COMPLETED") return;
+        const reviewRejected =
+          step.kind === "REVIEW" &&
+          error instanceof SvError &&
+          [
+            "SCRIPT_REVIEW_REJECTED",
+            "SCRIPT_REVIEW_INVALID",
+            "SCRIPT_REVIEW_STALE",
+          ].includes(error.code);
         // 结构校验失败是确定失败；外部传输/落库失败保守按未知处理。
         const invalidScript =
           step.kind === "SCRIPT" &&
@@ -246,24 +254,39 @@ export async function driveRun(
         await tx.svRunStep.update({
           where: { id: step.id },
           data: {
-            status: invalidScript ? "FAILED" : "UNKNOWN",
-            errorCode: invalidScript ? "INVALID_SCRIPT" : "UPSTREAM_UNKNOWN",
-            errorSummary: invalidScript
-              ? "模型输出未通过结构校验，未创建有效脚本"
-              : "原操作结果不明，需核对",
+            status: invalidScript || reviewRejected ? "FAILED" : "UNKNOWN",
+            errorCode: reviewRejected
+              ? error.code
+              : invalidScript
+                ? "INVALID_SCRIPT"
+                : "UPSTREAM_UNKNOWN",
+            errorSummary: reviewRejected
+              ? error.message
+              : invalidScript
+                ? "模型输出未通过结构校验，未创建有效脚本"
+                : "原操作结果不明，需核对",
           },
         });
         await tx.svRun.update({
           where: { id: run.id },
           data: {
-            status: invalidScript ? "FAILED" : "NEEDS_RECONCILIATION",
-            ...(invalidScript
+            status:
+              invalidScript || reviewRejected
+                ? "FAILED"
+                : "NEEDS_RECONCILIATION",
+            ...(invalidScript || reviewRejected
               ? { reservedCredits: { decrement: step.estimatedCredits } }
               : {}),
-            errorCode: invalidScript ? "INVALID_SCRIPT" : "UPSTREAM_UNKNOWN",
-            errorSummary: invalidScript
-              ? "脚本校验失败，不自动再次调用"
-              : "保留原凭证，不会重提付费请求",
+            errorCode: reviewRejected
+              ? error.code
+              : invalidScript
+                ? "INVALID_SCRIPT"
+                : "UPSTREAM_UNKNOWN",
+            errorSummary: reviewRejected
+              ? error.message
+              : invalidScript
+                ? "脚本校验失败，不自动再次调用"
+                : "保留原凭证，不会重提付费请求",
           },
         });
       });

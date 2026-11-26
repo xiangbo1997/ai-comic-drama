@@ -35,7 +35,8 @@ export const claudeLLM: LLMProvider = {
         }),
         signal: options.signal,
       },
-      "Claude API error"
+      "Claude API error",
+      options.disableRetries ? "none" : "standard"
     );
 
     const data = await response.json();

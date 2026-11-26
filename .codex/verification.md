@@ -897,3 +897,18 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 - 本人线上鉴权下载HTTP200/application/zip/no-store，15484051字节ZIP实际解包9文件，视频/封面SHA与manifest匹配。720×1280竖屏24.033333秒，audio24秒/尾隙0.033333秒，-50dB且>=1秒静默0、均值-19.3dB；721包DTS严格递增、重复PTS0、最大帧隙约0.033334秒。4段配音皆完整容纳镜内；没有声称听审。
 - ZIP SHA ae0861c576dadd6ab337b13119f71c25cf6a5c48bf500060aa7a6650e540f824；下载 https://comic.cloudsentryai.com/api/short-videos/automations/cmwx4gkdf0000ot3217sesy6g/items/cmwx4gktk000yot32k1dhxurq/package；作品 https://comic.cloudsentryai.com/short-videos/cmwx4gkh30004ot3277fbpywz。匿名401，未投稿。内容与最终图审agent放行；仍是关键帧运镜剪辑，部分过肩相近，非连续人物动画/爆款保证。
 - 全部业务/生成无在途，Web/worker active/running且重启0；精确后台43fac20已上线、Web8ac5692保持，隔离PG停止。项目init/taskflow/governance与最新verification更新，ECC仅补充，私有凭据与媒体不提交。
+
+
+## 2026-11-26T06:29:42.459815+00:00 动物模板方向草案
+用户建议动物模板更适合；沿用content-engine与已读项目协议，sequential-thinking先行。新增docs/short-video/drafts/animal-kitchen-dj.json：橘猫妈妈/黑猫成年儿子，保留厨房DJ来源锚点；简化猫爪交接、7纯反应近景/8空碗静物，减少已见双人物与双耳机错误。ScriptZ/validateDirectedScript/assertMemeDirection真实执行通过，8镜24秒；无新付费/生产配置/服务/数据库写入。仅待生成脚本，不声称动物版已有成片或必定传播更好；回退删除本草案。
+
+
+## 2026-11-26T09:16:20.068261+00:00 AI审稿硬门禁验证
+用户要求每次脚本须AI审核后生图；动物原32积分计划仍PLANNED，未confirm/未生图扣费。独立内容agent两次驳回（全角色后缀/持碗状态冲突），v3六维通过。新增REVIEW首步骤、独立模型调用、脚本/计划/来源快照摘要绑定、提交CAS避免重入；REVIEW结果未知不重发，拒绝/坏JSON/批准含BLOCKER确定FAILED。UI展示审核意见，旧缺审核计划未生成素材时不能确认；历史包和纯合成恢复保留。
+- 7项纯模块/全覆盖通过；56项相关provider测试含13禁重试回归通过，OpenAI/Claude/Gemini及env透传disableRetries，默认重试不变。
+- 完整PG65项首次64通过，仅旧测试索引0假设IMAGE、现新增REVIEW导致断言失败，改为按kind定位；最新8项PG含驳回/坏JSON/未知不重发/并发CAS/批准快照防篡改/旧计划硬门禁和八镜图参考全过。测试启动初次fork超时为宿主资源不足，无业务操作。完整媒体最长180秒沿原断言串行验证。
+- 先前绕过测试人工设置QUEUED却没confirmedAt导致lease=null，已按真实确认态补时间，非业务门禁缺陷。本轮代码尚未部署或真实收费请求。
+
+
+## 2026-11-26T09:18:08.936278+00:00 审稿门禁最终回归
+245文件2780完整单元通过，新增六维审核7测试全覆盖、provider56（13新禁重试）通过；完整关联PG65中64通过，旧索引0视IMAGE断言改按kind后，最新8项定向含并发重入CAS、来源快照篡改、未知不重发、旧计划门禁与8镜参考通过。改动ESLint/Prettier/diff通过；准备精确隔离Web/worker构建，无在途，动物计划仍未确认。

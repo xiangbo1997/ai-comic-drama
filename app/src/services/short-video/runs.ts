@@ -34,6 +34,19 @@ export async function validatePlan(
   checkVersion: boolean
 ) {
   const plan = PlanZ.parse(run.plan);
+  if (
+    plan.kind === "RENDER" &&
+    run.steps.some(
+      (s) =>
+        ["IMAGE", "VIDEO", "TTS"].includes(s.kind) && s.status !== "COMPLETED"
+    )
+  )
+    invariant(
+      plan.steps[0]?.kind === "REVIEW",
+      409,
+      "SCRIPT_REVIEW_REQUIRED",
+      "旧计划未包含AI审稿，请重新生成制作计划，审核通过后才能生图"
+    );
   const [config, prices] = await Promise.all([
     configState(userId, plan.configIds),
     priceState(plan.renderMode),

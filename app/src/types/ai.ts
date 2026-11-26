@@ -41,6 +41,8 @@ export interface LLMOptions {
   temperature?: number;
   maxTokens?: number;
   config?: AIServiceConfig;
+  /** 已确认自动执行：禁止传输层重试，未知结果交由持久回执核对。 */
+  disableRetries?: boolean;
   /**
    * 单次调用超时（毫秒）。Hotfix2 引入：
    * 上游 LLM 中转站偶发卡住到 100+ 秒会导致 Cloudflare 524。

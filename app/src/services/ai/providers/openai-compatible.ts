@@ -132,7 +132,8 @@ export const openaiCompatibleLLM: LLMProvider = {
         }),
         signal: options.signal,
       },
-      "LLM API error"
+      "LLM API error",
+      options.disableRetries ? "none" : "standard"
     );
 
     const data = await response.json();
