@@ -884,3 +884,16 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 - 243文件2759完整单元通过（之后小补原始script裸<解析，新增1回归；最新两文件21项通过）；32关联PG通过，完整types/lint通过。初轮PG四失败：新合法脚本fixture缺memeDirection按新规则正确拒绝；主机swap满并行tsc导致媒体ffprobe15秒超时与单测30秒超时，修正fixture并串行90秒测试期限后32全过，不改媒体断言/生产timeout。
 - 原生图conversation只GET确认上游明确拒绝/0图片，由ops原单事务精确对账FAILED/reserved0，原unknown:true、cost/error保留，账单退款均0；day原35预算不释放、自动任务enabled保持。收费未知不冒充免费。
 - 两个无进程引用的备份webpack缓存删除共1442588941字节，父备份/线上构建/源/用户媒体全部保留。
+
+
+## 2026-11-26T05:42:14.574326+00:00 梗机制后台上线与真实样片开始
+- worker43fac20/1136输入SHA精确验证、完整类型/worker构建通过，SHA cc48ad677bdcbfbf3b60d24ca633c5946712d0f6242f58470aa538af3055d503；仅后台切换52.46秒成功，Web8ac5692/PID不变。无env/schema/业务数量变化，原worker/env私密备份/回退回执在/backup/meme-evidence-upgrade-20261126。隔离PG停止，正常Git钩子通过。
+- 新单次厨房DJ样片cmwx4gkh30004ot3277fbpywz已经确认一次，8图4配音0视频模型，上限32，maxCredits65；今天原35分配保留，合计67不超过原100。单次关联任务暂停，无重复周期；原daily继续enabled。人工审核脚本、明确历史热榜日期与原创尾梗；仅后台生成，不投稿。
+
+
+## 2026-11-26T05:55:29.594073+00:00 原梗识别优化真实下载包验收完成
+- 新作品《DJ炒饭·漫画改编：点了份饭，接了个班》已完成8图/4TTS/1合成，实际30积分与12笔流水一致、预留0、视频模型0；在原day35预算分配保留基础上，新增计划32未超过原100授权。单次任务暂停、原每日任务enabled。
+- 实际画面首镜家常妈妈/厨房/耳机/炒饭盘当唱盘，2俯视/3近景改变构图；6妈妈吃饭儿子接班可读。图审拦下7背景多余耳机和8双妈妈，免费裁切7、8复用6为收尾定格；8镜实际7张不同合格原画，不声称8张全新画面或纯自动成片，原生成8图与原视频保留。修正artifact cmwx4xtnf0000q032ho9p92mw，收费0。
+- 本人线上鉴权下载HTTP200/application/zip/no-store，15484051字节ZIP实际解包9文件，视频/封面SHA与manifest匹配。720×1280竖屏24.033333秒，audio24秒/尾隙0.033333秒，-50dB且>=1秒静默0、均值-19.3dB；721包DTS严格递增、重复PTS0、最大帧隙约0.033334秒。4段配音皆完整容纳镜内；没有声称听审。
+- ZIP SHA ae0861c576dadd6ab337b13119f71c25cf6a5c48bf500060aa7a6650e540f824；下载 https://comic.cloudsentryai.com/api/short-videos/automations/cmwx4gkdf0000ot3217sesy6g/items/cmwx4gktk000yot32k1dhxurq/package；作品 https://comic.cloudsentryai.com/short-videos/cmwx4gkh30004ot3277fbpywz。匿名401，未投稿。内容与最终图审agent放行；仍是关键帧运镜剪辑，部分过肩相近，非连续人物动画/爆款保证。
+- 全部业务/生成无在途，Web/worker active/running且重启0；精确后台43fac20已上线、Web8ac5692保持，隔离PG停止。项目init/taskflow/governance与最新verification更新，ECC仅补充，私有凭据与媒体不提交。
