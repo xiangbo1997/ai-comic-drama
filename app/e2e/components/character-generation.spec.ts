@@ -1,5 +1,98 @@
 import { expect, test } from "@playwright/test";
 
+for (const scenario of ["upload", "empty", "candidates"] as const) {
+  test(`${scenario}：参考图保存后直接展示新图`, async ({ page }) => {
+    const id = scenario === "empty" ? "empty" : "hero";
+    const name = id === "empty" ? "无图角色" : "测试角色";
+    const oldImages = id === "empty" ? [] : ["/portrait.svg"];
+    let images = oldImages;
+    const generatedUrl = "/generated-portrait.svg";
+    await page.route("**/generated-portrait.svg", (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#287c62"/></svg>',
+      })
+    );
+    await page.route("**/api/characters?*", (route) => {
+      // 保存已成功，即使随后的列表刷新失败，也应立即显示保存响应中的新图。
+      if (scenario === "upload" && images !== oldImages) return route.abort();
+      return route.fulfill({
+        json: {
+          items: [{ id, name, referenceImages: images, tags: [] }],
+          nextCursor: null,
+        },
+      });
+    });
+    await page.route(`**/api/characters/${id}/generate-reference/*`, (route) =>
+      route.fulfill({
+        json: {
+          status: "COMPLETED",
+          result: {
+            candidates: (scenario === "candidates"
+              ? ["/portrait.svg", generatedUrl]
+              : [generatedUrl]
+            ).map((imageUrl) => ({
+              imageUrl,
+              vlmScore: null,
+              recommended: imageUrl === generatedUrl,
+            })),
+            cost: 5,
+          },
+        },
+      })
+    );
+    await page.route(`**/api/characters/${id}/select-reference`, (route) => {
+      expect(route.request().postDataJSON().imageUrl).toBe(generatedUrl);
+      images = [...oldImages, generatedUrl];
+      return route.fulfill({
+        json: {
+          imageUrl: generatedUrl,
+          character: { id, referenceImages: images },
+        },
+      });
+    });
+    await page.reload();
+    await page
+      .getByRole("button", { name: "上传垫图生成参考图", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: "reference.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jgWQAAAAASUVORK5CYII=",
+        "base64"
+      ),
+    });
+    await expect(dialog.getByAltText("参考图预览")).toBeVisible();
+    if (scenario === "candidates")
+      await dialog.getByRole("button", { name: "2 张", exact: true }).click();
+    const submitted = page.waitForRequest(
+      (req) =>
+        req.method() === "POST" && req.url().endsWith("generate-reference")
+    );
+    await dialog.getByRole("button", { name: /生成参考图.*积分/ }).click();
+    expect((await submitted).postDataJSON().baseImage).toMatch(
+      /^data:image\/png;base64,/
+    );
+    if (scenario === "candidates") {
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: /选这张/ })
+        .last()
+        .click();
+    }
+    const result = page.getByAltText(name, { exact: true });
+    await expect(result).toHaveAttribute("src", generatedUrl);
+    await expect(result).toHaveJSProperty("naturalWidth", 200);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    if (oldImages.length) {
+      await page.getByRole("button", { name: "上一张图片" }).click();
+      await expect(result).toHaveAttribute("src", oldImages[0]);
+    }
+  });
+}
+
 test.beforeEach(async ({ page }) => {
   await page.route("**/portrait.svg", (route) =>
     route.fulfill({

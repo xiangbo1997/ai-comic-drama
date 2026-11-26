@@ -205,7 +205,13 @@ export async function selectReference(
   id: string,
   imageUrl: string,
   options: { setCanonical?: boolean } = {}
-) {
+): Promise<{
+  imageUrl: string;
+  character?: Pick<
+    CharacterListItem,
+    "id" | "referenceImages" | "canonicalImageUrl"
+  >;
+}> {
   const res = await fetch(`/api/characters/${id}/select-reference`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

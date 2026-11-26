@@ -6,6 +6,7 @@ import {
   useInfiniteQuery,
   useMutation,
   useQueryClient,
+  type InfiniteData,
 } from "@tanstack/react-query";
 import { Plus, Settings, Loader2 } from "lucide-react";
 import type { CursorPage, CharacterListItem, Tag } from "@/types";
@@ -281,7 +282,8 @@ export default function CharactersPage() {
   const {
     data: characterPages,
     isLoading,
-    isError,
+    // 后台刷新失败时保留已有卡片，不能隐藏刚从保存响应同步的新图。
+    isLoadingError: isError,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
@@ -364,7 +366,33 @@ export default function CharactersPage() {
   const selectMutation = useMutation({
     mutationFn: ({ id, imageUrl }: { id: string; imageUrl: string }) =>
       selectReference(id, imageUrl),
-    onSuccess: () => {
+    onSuccess: (data, { id, imageUrl }) => {
+      const savedCharacter = data.character;
+      const images =
+        savedCharacter?.referenceImages ??
+        characters?.find((character) => character.id === id)?.referenceImages;
+      const imageIndex = images?.indexOf(imageUrl) ?? -1;
+      // 新图追加在末尾：先同步已保存的图片列表，再把轮播切到这张，避免继续显示旧图。
+      if (savedCharacter) {
+        queryClient.setQueryData<InfiniteData<CursorPage<CharacterListItem>>>(
+          ["characters", debouncedSearchQuery, selectedTagIds],
+          (old) =>
+            old && {
+              ...old,
+              pages: old.pages.map((page) => ({
+                ...page,
+                items: page.items.map((character) =>
+                  character.id === id
+                    ? { ...character, ...savedCharacter }
+                    : character
+                ),
+              })),
+            }
+        );
+      }
+      if (imageIndex >= 0) {
+        setCurrentImageIndices((prev) => ({ ...prev, [id]: imageIndex }));
+      }
       queryClient.invalidateQueries({ queryKey: ["characters"] });
       setCandidateQueue((prev) => prev.slice(1));
       toast.success("参考图已保存");
