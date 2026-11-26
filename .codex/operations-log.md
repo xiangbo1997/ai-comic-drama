@@ -736,3 +736,12 @@ TDD：先写契约/调度测试并观察缺失实现失败，后6项通过。页
 - [ ] REVIEW门禁、未知/并发/篡改回归与完整类型/lint/隔离构建。
 - [ ] 备份上线后停止原未确认计划，依据v3重建并只确认一次，正式审稿通过才产图。
 - [ ] 新动物版真实素材/音轨/ZIP下载与实际账单验收。
+
+
+## 2026-11-26T11:03:09.428139+00:00 动物版真实包完成
+- 8图/4TTS/1合成完成，run cmwxdmmjd000bj732hzoqf7yx COMPLETED，12笔流水与站内30积分一致、预留0、VIDEO调用0。独立AI审稿v3批准后放行；官方审稿原单110.9秒200但报告未持久化，正文未知凭证保留，未重发，供应费$0.038216另计。
+- 8张不同猫关键帧真实生成并目视：橘猫妈妈绿围裙/黑猫儿子橙卫衣，饭盘与唱盘、耳机交接、妈妈吃饭/儿子接班、黑猫无奈特写与末镜空碗回扣清楚。无重复角色或多余耳机；第6碗内误生米饭902像素免费局部修正，原图/原成片保留，新artifact cmwxfjdgp00006o324mjj18ks；猫爪拟人、空碗首镜蓝边不明显、锅铲材质变化属实际局限，不承诺爆款/连续动画。
+- 线上本人真实HTTP200/application/zip/no-store下载12208784字节ZIP，9文件解包/视频封面SHA与manifest一致；匿名401。720×1280/24秒，audio24秒、尾隙0、-50dB>=1秒静默0、均值-19.1dB；4语音皆镜内完整，帧抽取与目视字幕/剧情通过。ZIP SHA 47a08ed87b4ed60ebe89e9b20e075a1ea84a60bda07a6744c21f074ac13bbed4。
+- 下载 https://comic.cloudsentryai.com/api/short-videos/automations/cmwx6elxz0000a432ulv7rsme/items/cmwx6embk000xa432g9t87now/package；作品 https://comic.cloudsentryai.com/short-videos/cmwx6em0w0003a432jwvo19cz。单次任务保持暂停、原daily继续enabled；当日分配35+32+32=99不超过100，无投稿/浏览器。
+- 审稿期限180秒修正3b62297已仅worker上线59.25秒成功，精确1139输入SHA、worker SHA 5c5668bacec13083fd1cd0a7f4ea4e892d24b21d3a43a98af0dddf1362b95a6f；仅90→180常量，沿用已通过类型与2780全单元/相关PG/传输测试，独立重新worker打包正常钩子通过。Web仍be1aad2且不重启，env/业务数量不变，备份/backup/script-review-gate-20261126/timeout-refinement。临时1GiB swap已删除/timer停止，原swap不动。
+- init/taskflow/governance与verification已完成，ECC为补充。无额外收费重试，私有媒体/回执不提交。

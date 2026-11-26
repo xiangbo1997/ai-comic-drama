@@ -912,3 +912,38 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 
 ## 2026-11-26T09:18:08.936278+00:00 审稿门禁最终回归
 245文件2780完整单元通过，新增六维审核7测试全覆盖、provider56（13新禁重试）通过；完整关联PG65中64通过，旧索引0视IMAGE断言改按kind后，最新8项定向含并发重入CAS、来源快照篡改、未知不重发、旧计划门禁与8镜参考通过。改动ESLint/Prettier/diff通过；准备精确隔离Web/worker构建，无在途，动物计划仍未确认。
+
+
+## 2026-11-26T09:46:30.761909+00:00 隔离构建资源故障与恢复
+首次完整Web候选被宿主全局OOM SIGKILL，dmesg原构建node峰RSS约1.48GiB；同宿主多服务占用，RAM可用212MiB、swap7GiB满。线上Web/worker未切换且重启0，动物仍未确认。仅移除无进程引用的login-confirm备份webpack可再生缓存660168372字节，完整回退备份保留；临时1GiB指定swap/tmp/comic-review-build.swap、V8上限降1024MiB/单CPU重建同一候选。cleanup timer15分钟后按内存余量重试，每5分钟一次，仅安全时关闭删除本swap；原swap不动。
+
+
+## 2026-11-26T09:52:12.102384+00:00 编译与类型检查拆分
+第二次候选在1024MiB内成功编译（3.2分钟），内置TypeScript worker明确堆1024MiB耗尽。第三次采用候选only typescript.ignoreBuildErrors跳过内置并行类型worker，编译/页面生成1024MiB后独立tsc1536MiB；验收与部署仍强制full-types退出0，不跳过类型检查。原生产next.config.ts不修改，候选配置override SHA单独保存且最终清单明示。
+
+
+## 2026-11-26T09:54:17.721902+00:00 审稿版精确构建完成
+第三次拆分构建全部成功：Web编译/71页、独立完整tsc1536MiB、worker退出均0，1139输入SHA匹配be1aad2，BUILD_ID uOpbHJ76hrvIG4DNy1hiW，worker SHA 1e5f3baa5eb07493812752cf14ef7a1facf7f4ac341ead5b4a50adeda86b049e。候选编译单CPU1024MiB，独立类型1536MiB，生产env未复制，候选ignoreBuildErrors仅跳过内置类型worker，full-types实际执行通过。原服务健康/无在途，已启动备份切换；不干预service启动进程。
+
+
+## 2026-11-26T09:56:11.473794+00:00 审稿门禁上线完成
+Web/worker be1aad2完整切换61.36秒成功，18公网/本机/旧资源/权限/心跳检查通过，无env/schema/既有业务数量改变，服务active且重启0；备份/backup/script-review-gate-20261126保留原8ac5692网页和43fac20worker及回退。动物旧计划cmwx6em99000ha432av1sj4zo未确认已STOPPED/0收费；v3脚本新版本cmwxdmmd30001j732066tum3a、新run cmwxdmmjd000bj732hzoqf7yx首步骤REVIEW，上限32、max33、0VIDEO，保持原day32分配和暂停单次任务，不叠加100预算。正在按新门禁正式确认一次；独立agent审稿v3已通过，真实模型结果另行保存。
+
+
+## 2026-11-26T09:58:57.107870+00:00 正式AI审稿超时，未生成图片
+新run REVIEW在09:56:21Z提交一次，09:57:51Z约90秒后UNKNOWN/NEEDS_RECONCILIATION；持久submitted标记与脚本hash/版本保留，8IMAGE/4TTS均PENDING、站内实耗/预留0、artifact0。没有重发；ops仅只读核对原上游响应。独立Codex内容审稿v3六维已批准，但不能伪称供应方正式审稿返回，不能替换未知原请求。临时构建swap已安全关闭删除（build-swap-removed.json），原swap不动；两生产服务active重启0。
+
+
+## 2026-11-26T10:14:48.022435+00:00 动物版以独立AI备用审核凭证继续
+原官方请求只读确认网关110.922秒HTTP200、6583输入/2505输出、实际供应费$0.038216，网关内部503重试一次；应用90秒超时，正文未持久化无法回收，不能声称原API批准。依据用户AI审核后继续生成授权，使用真实独立Codex审稿v3（六维/0阻断）作为明确来源CODEX_INDEPENDENT_EDITOR_V3凭证人工对账，不重发原审稿；官方未取回正文状态和原submitted标记备份保留。
+录入备用凭证时误用JSON.stringify哈希而非stableHash导致门禁拒绝，IMAGE记UNKNOWN但generationTaskId=null、无同operationKey GenerationTask/无artifact/站内0扣费。原事务备份后按统一stableHash修正，严格断言未创建外部任务再将该IMAGE恢复PENDING并释放本地预留3，不重投未知外部单。首次修正脚本因include steps未排序取到PENDING s2受断言拒绝、事务回滚；改精确s1 key后修正成功。10:14:01Z正式开始唯一第一张图。
+未来审稿请求期限由90改180秒（源码待发布），不改未知不重试原则。
+
+
+## 2026-11-26T11:03:09.428139+00:00 动物版真实包完成
+- 8图/4TTS/1合成完成，run cmwxdmmjd000bj732hzoqf7yx COMPLETED，12笔流水与站内30积分一致、预留0、VIDEO调用0。独立AI审稿v3批准后放行；官方审稿原单110.9秒200但报告未持久化，正文未知凭证保留，未重发，供应费$0.038216另计。
+- 8张不同猫关键帧真实生成并目视：橘猫妈妈绿围裙/黑猫儿子橙卫衣，饭盘与唱盘、耳机交接、妈妈吃饭/儿子接班、黑猫无奈特写与末镜空碗回扣清楚。无重复角色或多余耳机；第6碗内误生米饭902像素免费局部修正，原图/原成片保留，新artifact cmwxfjdgp00006o324mjj18ks；猫爪拟人、空碗首镜蓝边不明显、锅铲材质变化属实际局限，不承诺爆款/连续动画。
+- 线上本人真实HTTP200/application/zip/no-store下载12208784字节ZIP，9文件解包/视频封面SHA与manifest一致；匿名401。720×1280/24秒，audio24秒、尾隙0、-50dB>=1秒静默0、均值-19.1dB；4语音皆镜内完整，帧抽取与目视字幕/剧情通过。ZIP SHA 47a08ed87b4ed60ebe89e9b20e075a1ea84a60bda07a6744c21f074ac13bbed4。
+- 下载 https://comic.cloudsentryai.com/api/short-videos/automations/cmwx6elxz0000a432ulv7rsme/items/cmwx6embk000xa432g9t87now/package；作品 https://comic.cloudsentryai.com/short-videos/cmwx6em0w0003a432jwvo19cz。单次任务保持暂停、原daily继续enabled；当日分配35+32+32=99不超过100，无投稿/浏览器。
+- 审稿期限180秒修正3b62297已仅worker上线59.25秒成功，精确1139输入SHA、worker SHA 5c5668bacec13083fd1cd0a7f4ea4e892d24b21d3a43a98af0dddf1362b95a6f；仅90→180常量，沿用已通过类型与2780全单元/相关PG/传输测试，独立重新worker打包正常钩子通过。Web仍be1aad2且不重启，env/业务数量不变，备份/backup/script-review-gate-20261126/timeout-refinement。临时1GiB swap已删除/timer停止，原swap不动。
+- init/taskflow/governance与verification已完成，ECC为补充。无额外收费重试，私有媒体/回执不提交。
