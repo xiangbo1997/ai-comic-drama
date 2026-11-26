@@ -947,3 +947,31 @@ Web/worker be1aad2完整切换61.36秒成功，18公网/本机/旧资源/权限/
 - 下载 https://comic.cloudsentryai.com/api/short-videos/automations/cmwx6elxz0000a432ulv7rsme/items/cmwx6embk000xa432g9t87now/package；作品 https://comic.cloudsentryai.com/short-videos/cmwx6em0w0003a432jwvo19cz。单次任务保持暂停、原daily继续enabled；当日分配35+32+32=99不超过100，无投稿/浏览器。
 - 审稿期限180秒修正3b62297已仅worker上线59.25秒成功，精确1139输入SHA、worker SHA 5c5668bacec13083fd1cd0a7f4ea4e892d24b21d3a43a98af0dddf1362b95a6f；仅90→180常量，沿用已通过类型与2780全单元/相关PG/传输测试，独立重新worker打包正常钩子通过。Web仍be1aad2且不重启，env/业务数量不变，备份/backup/script-review-gate-20261126/timeout-refinement。临时1GiB swap已删除/timer停止，原swap不动。
 - init/taskflow/governance与verification已完成，ECC为补充。无额外收费重试，私有媒体/回执不提交。
+
+
+## 2026-11-26T11:29:42.227328+00:00 原片优先核查（分析阶段）
+- sequential-thinking已调用；init/taskflow/governance及content-engine复用，codex mcp list核心5服务均enabled。现有项目权限配置优先，不改全局权限。
+- 独立内容Agent与媒体运维Agent只读检查实际分镜、脚本、TTS计划与合成路径：重复姿势/接班梗分流/口播字幕不一致、角色同声、镜首排音、无局部角色运动。未做主观听感结论。
+- 两YouTube候选登录验证，抖音403/移动分享壳，B站412；Playwright因已移除Chrome不可用，未安装。原片媒体仍不可得，不能宣称完整分析；等待用户指定可播放原片。
+- 报告 docs/short-video/animal-dj-analysis-2026-11-26.md；原始研究/tmp/comic-reference-analysis，运维报告/tmp/comic-animal-dj/audio-audit-20261126.md。
+- 无应用代码修改/部署/付费生成/投稿/定时任务变更。仅文档分析不跑构建测试；核验图片与已存在音频时长/源码，不把格式校验当成内容合格。
+
+
+## 2026-11-26T11:37:11.604944+00:00 自行搜索取得实际视频并完成画面对照
+- 独立搜索Agent通过具体X转发及官方syndication获取14.884秒/989250字节完整MP4，SHA验证一致。主Agent与内容Agent查看0.5秒30帧联系图，证实连续操作与10秒后火焰升级。
+- 修正“必须先普通灶台变DJ”推测：源片开头已有DJ台，关键是持续动作与升级，而非道具出现顺序。
+- 原音提取/低频起音与能量测量完成，后段约+7.5dB；tiny本地ASR首次PyAV参数不兼容，改传numpy音频后运行成功但低可信，转写排除。没有主观听审，不伪称听过或认定歌曲/台词。
+- 报告 docs/short-video/dj-reference-comparison-2026-11-26.md。无付费生成、生产/任务变更、浏览器安装；仅文档分析，不运行应用构建测试。三协议已复用、ECC content-engine仅补充。
+
+
+## 2026-11-26T11:53:59.729406+00:00 产品优化验证进展
+- 新字段契约/角色声线解析/音效时点/字幕与口播延迟：定向51项通过。新声线模块覆盖率100%，脚本导演/审稿定向行100%分支91.48%。组件7项SSR+实际回调测试通过（浏览器已移除，未重装，未宣称浏览器E2E）。
+- 全量单元最终249文件2816通过；此前一次全量在独立Agent写UI红测试时提前运行，仅其5项预期失败，其余248文件通过，完成UI后串行全量通过。
+- 隔离55441/ai_comic_verify_quality_20261125 PG15项通过（含真实声音越界合成与resume不重付费）。初次PG发现审核后内容变化漏查，补实际内容hash后通过；RED收据保留。fixture用户0→0，专用容器恢复停止。
+- 本地免费真实FFmpeg smoke：复用旧图+0.8秒本地正弦作时间验证，成片3秒，字幕0.600秒/音频测0.605秒开始；不是音色/喜剧质量样片。首次TSX ESM命名导入不兼容，改CJS包装后通过，未涉及外部请求。
+- 运维只读预检9类active均0，业务数量记录 /backup/quality-product-20261126/latest-audit.json；浏览器/公开发布仍false，未改env或自动任务。
+- 隔离快照1145文件、无生产env，串行完整类型/worker/Web构建进行中；Web禁磁盘webpack缓存以控制空间，不清原素材/历史备份。
+
+完整tsc首轮1280MiB堆耗尽（exit -6，日志types-first.log），未跳过类型；恢复推理后在同快照用1536MiB堆+任务临时512MiB swap串行重试。原swap不动，30分钟清理计时器兜底。
+
+完整类型第二次正常运行后发现一处新增PG测试的InputJsonValue/JsonValue赋值类型不匹配；只修测试对象复制，不改执行代码，刷新该测试快照SHA后再做完整类型/构建。

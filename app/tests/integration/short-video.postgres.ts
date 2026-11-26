@@ -102,6 +102,7 @@ import { executeStep } from "@/services/short-video/executor";
 import { PlanZ } from "@/services/short-video/plans";
 import { directedScript } from "../fixtures/short-video-directed";
 import { SCRIPT_REVIEW_DIMENSIONS } from "@/lib/short-video/script-review";
+import { stableHash } from "@/lib/short-video/hash";
 import { publicationExport } from "@/services/short-video/export";
 import { script } from "../fixtures/short-video";
 import type { InternalGenerationOptions } from "@/services/generation/jobs/types";
@@ -133,13 +134,22 @@ async function seedUser() {
   users.push(row.id);
   return row.id;
 }
-async function planRender(withTts = false) {
+async function planRender(withTts = false, speechStartSec?: number) {
   const v = await videoDetail(userId, videoId);
   const saved = await saveScript(userId, videoId, {
     requestId: req(),
     expectedVideoVersion: v.version,
     content: withTts
-      ? { ...script, shots: [{ ...script.shots[0], dialogue: "会议先休息" }] }
+      ? {
+          ...script,
+          shots: [
+            {
+              ...script.shots[0],
+              dialogue: "会议先休息",
+              ...(speechStartSec !== undefined ? { speechStartSec } : {}),
+            },
+          ],
+        }
       : script,
   });
   return (
@@ -200,6 +210,56 @@ async function confirm(id: string) {
     expectedVersion: run.version,
     planHash: run.planHash,
   });
+}
+async function planRoleSpeech() {
+  const video = await videoDetail(userId, videoId);
+  const saved = await saveScript(userId, videoId, {
+    requestId: req(),
+    expectedVideoVersion: video.version,
+    content: {
+      ...script,
+      characters: [
+        { ...script.characters[0], voice: { voiceId: "nova", speed: 0.95 } },
+        {
+          key: "cat",
+          name: "猫",
+          appearance: "橙色围裙",
+          voice: { voiceId: "onyx", speed: 1.1 },
+        },
+      ],
+      shots: [
+        {
+          ...script.shots[0],
+          durationSec: 7,
+          dialogue: "先等一下",
+          subtitle: "先等一下",
+          speakerKey: "capybara",
+          speechStartSec: 0.35,
+          sfxOffsetSec: 0.8,
+        },
+        {
+          ...script.shots[0],
+          key: "s2",
+          durationSec: 8,
+          dialogue: "现在开饭",
+          subtitle: "现在开饭",
+          characterKeys: ["cat"],
+          speakerKey: "cat",
+          speechStartSec: 0.2,
+        },
+      ],
+    },
+  });
+  return (
+    await createRenderPlan(userId, videoId, {
+      requestId: req(),
+      scriptVersionId: saved.id,
+      renderMode: "motion",
+      modelConfigIds: { image: configs.IMAGE, tts: configs.TTS },
+      maxCredits: 200,
+      ttsEnabled: true,
+    })
+  ).id;
 }
 async function createManual() {
   const artifact = await acceptUpload(
@@ -470,6 +530,185 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 describe("short video isolated PostgreSQL", () => {
+  it("声音越界暂停合成并显示明确原因，保留配音且恢复不重发模型", async () => {
+    vi.mocked(synthesizeSpeech).mockResolvedValue(await readFile(audioFile));
+    // 声明镜长15秒，但实际mock视频1秒；配音1秒从0.5秒开始会超过真实镜尾。
+    const id = await planRender(true, 0.5);
+    await confirm(id);
+    const lease = (await acquireRunLease(id, req(), "speech-overflow"))!;
+    await driveRun(lease);
+    const paused = await readRun(userId, id);
+    expect(paused).toMatchObject({
+      status: "PAUSED",
+      reservedCredits: 0,
+      errorCode: "SPEECH_TIMING_INVALID",
+    });
+    expect(paused.errorSummary).toContain("超出");
+    const compose = paused.steps.find((step) => step.kind === "COMPOSE")!;
+    expect(compose).toMatchObject({
+      status: "PENDING",
+      errorCode: "SPEECH_TIMING_INVALID",
+    });
+    expect(compose.errorSummary).toContain("超出");
+    expect(
+      paused.steps
+        .filter((step) => step.kind !== "COMPOSE")
+        .every((step) => step.status === "COMPLETED")
+    ).toBe(true);
+    const speech = paused.steps.find((step) => step.kind === "TTS")!;
+    const artifactId = (speech.output as { artifactId: string }).artifactId;
+    const audio = await prisma.svArtifact.findUniqueOrThrow({
+      where: { id: artifactId },
+    });
+    expect(audio).toMatchObject({ kind: "AUDIO", userId, videoId });
+    const ledgerCount = await prisma.creditTransaction.count({
+      where: { userId },
+    });
+    expect(ledgerCount).toBe(3);
+    vi.stubEnv("SHORT_VIDEO_AUTO_SUBMIT_ENABLED", "false");
+    await controlRun(userId, id, {
+      requestId: req(),
+      action: "resume",
+      expectedVersion: paused.version,
+    });
+    await driveRun(lease);
+    const retried = await readRun(userId, id);
+    expect(retried).toMatchObject({
+      status: "PAUSED",
+      errorCode: "SPEECH_TIMING_INVALID",
+      reservedCredits: 0,
+    });
+    expect(submitImageJob).toHaveBeenCalledOnce();
+    expect(submitVideoJob).toHaveBeenCalledOnce();
+    expect(synthesizeSpeech).toHaveBeenCalledOnce();
+    expect(await prisma.creditTransaction.count({ where: { userId } })).toBe(
+      ledgerCount
+    );
+    expect(await prisma.svArtifact.count({ where: { id: artifactId } })).toBe(
+      1
+    );
+  }, 60000);
+  it("角色声线与声音时点写入不可变计划，审核后执行固定voice和speed", async () => {
+    vi.mocked(synthesizeSpeech).mockResolvedValue(await readFile(audioFile));
+    const id = await planRoleSpeech();
+    const initial = await readRun(userId, id);
+    const plan = PlanZ.parse(initial.plan);
+    expect(plan.sceneMap[0]).toMatchObject({
+      speakerKey: "capybara",
+      speechStartSec: 0.35,
+      sfxOffsetSec: 0.8,
+    });
+    expect(plan.sceneMap[1]).toMatchObject({
+      speakerKey: "cat",
+      speechStartSec: 0.2,
+    });
+    const tts = plan.steps.filter((step) => step.kind === "TTS");
+    expect(tts[0].input).toMatchObject({
+      text: "先等一下",
+      voiceId: "nova",
+      speed: 0.95,
+    });
+    expect(tts[1].input).toMatchObject({
+      text: "现在开饭",
+      voiceId: "onyx",
+      speed: 1.1,
+    });
+    expect(stableHash(plan)).toBe(initial.planHash);
+    for (const field of ["speechStartSec", "sfxOffsetSec"] as const) {
+      const changed = structuredClone(plan);
+      changed.sceneMap[0][field] = 0.5;
+      expect(stableHash(changed)).not.toBe(initial.planHash);
+    }
+    await confirm(id);
+    const lease = (await acquireRunLease(id, req(), "role-speech"))!;
+    await driveRun(
+      lease,
+      () => vi.mocked(synthesizeSpeech).mock.calls.length === 2
+    );
+    expect(chatCompletion).toHaveBeenCalledOnce();
+    expect(synthesizeSpeech).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        text: "先等一下",
+        voiceId: "nova",
+        speed: 0.95,
+      })
+    );
+    expect(synthesizeSpeech).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ text: "现在开饭", voiceId: "onyx", speed: 1.1 })
+    );
+    const generated = await readRun(userId, id);
+    expect(
+      generated.steps
+        .filter((step) => step.kind === "TTS")
+        .every((step) => step.status === "COMPLETED")
+    ).toBe(true);
+  });
+  it("旧脚本计划保持缺省配音行为且不注入声音时点", async () => {
+    const id = await planMotion(true, true);
+    const run = await readRun(userId, id);
+    const plan = PlanZ.parse(run.plan);
+    for (const shot of plan.sceneMap) {
+      expect(shot).not.toHaveProperty("speakerKey");
+      expect(shot).not.toHaveProperty("speechStartSec");
+      expect(shot).not.toHaveProperty("sfxOffsetSec");
+    }
+    for (const step of plan.steps.filter((step) => step.kind === "TTS")) {
+      expect(step.input).not.toHaveProperty("voiceId");
+      expect(step.input).not.toHaveProperty("speed");
+    }
+    expect(stableHash(plan)).toBe(run.planHash);
+  });
+  it.each(["plan-timing", "plan-voice", "step-voice", "script-content"])(
+    "角色配音审核后篡改%s仍阻断且不调用TTS",
+    async (mode) => {
+      const id = await planRoleSpeech();
+      await confirm(id);
+      const lease = (await acquireRunLease(id, req(), "role-speech-tamper"))!;
+      await driveRun(
+        lease,
+        () => vi.mocked(chatCompletion).mock.calls.length > 0
+      );
+      const reviewed = await readRun(userId, id);
+      const plan = PlanZ.parse(reviewed.plan);
+      const step = reviewed.steps.find(
+        (candidate) => candidate.kind === "TTS"
+      )!;
+      if (mode === "plan-timing") plan.sceneMap[0].speechStartSec = 0.5;
+      if (mode === "plan-voice")
+        plan.steps.find(
+          (candidate) => candidate.kind === "TTS"
+        )!.input.voiceId = "echo";
+      if (mode === "step-voice")
+        step.input = {
+          ...(step.input as object),
+          voiceId: "echo",
+        };
+      if (mode === "script-content") {
+        const version = await prisma.svScriptVersion.findUniqueOrThrow({
+          where: { id: reviewed.scriptVersionId! },
+        });
+        await prisma.svScriptVersion.update({
+          where: { id: version.id },
+          data: {
+            content: json({
+              ...(version.content as Record<string, unknown>),
+              title: "篡改后的脚本",
+            }),
+          },
+        });
+      }
+      await expect(executeStep(lease, step, plan)).rejects.toMatchObject({
+        code: "SCRIPT_REVIEW_REQUIRED",
+      });
+      expect(synthesizeSpeech).not.toHaveBeenCalled();
+      expect(submitImageJob).not.toHaveBeenCalled();
+      expect(await prisma.creditTransaction.count({ where: { userId } })).toBe(
+        0
+      );
+    }
+  );
   it("AI审稿先独立执行并绑定脚本，通过之前图片配音调用为零", async () => {
     const id = await planMotion(false, true);
     const initial = await readRun(userId, id);

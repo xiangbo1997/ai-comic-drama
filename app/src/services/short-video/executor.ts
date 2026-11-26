@@ -242,6 +242,23 @@ export async function executeStep(
 ) {
   const run = await ownedRun(lease.userId, lease.runId);
   const input = step.input as Record<string, unknown>;
+  if (["IMAGE", "VIDEO", "TTS", "COMPOSE"].includes(step.kind)) {
+    const planned = plan.steps.find((s) => s.key === step.key);
+    const saved = run.steps.find((s) => s.id === step.id);
+    // 声线与时间点也是审核内容，禁止在审稿后替换计划或单步输入。
+    invariant(
+      stableHash(plan) === run.planHash &&
+        planned?.kind === step.kind &&
+        planned.cost === step.estimatedCredits &&
+        saved?.operationKey === step.operationKey &&
+        stableHash(input) === step.requestFingerprint &&
+        saved.requestFingerprint === step.requestFingerprint &&
+        stableHash(planned.input) === step.requestFingerprint,
+      409,
+      "SCRIPT_REVIEW_REQUIRED",
+      "生成计划或配音参数已变化，请重新计划并审核"
+    );
+  }
   if (step.kind === "REVIEW") {
     const saved = run.steps.find(
       (s) =>
@@ -352,6 +369,13 @@ export async function executeStep(
     return "completed" as const;
   }
   if (["IMAGE", "VIDEO", "TTS"].includes(step.kind)) {
+    const currentVersion = await prisma.svScriptVersion.findFirst({
+      where: {
+        id: run.scriptVersionId!,
+        userId: lease.userId,
+        videoId: run.videoId,
+      },
+    });
     const reviewed = run.steps.find((s) => s.kind === "REVIEW");
     const result = reviewed?.output as {
       planHash?: string;
@@ -362,6 +386,9 @@ export async function executeStep(
     } | null;
     invariant(
       reviewed?.status === "COMPLETED" &&
+        currentVersion &&
+        currentVersion.contentHash === plan.scriptHash &&
+        stableHash(currentVersion.content) === currentVersion.contentHash &&
         result?.planHash === run.planHash &&
         result?.snapshotHash === stableHash(plan.snapshot ?? null) &&
         result?.scriptHash === plan.scriptHash &&
@@ -598,7 +625,12 @@ export async function executeStep(
     const config = await getUserTTSConfig(lease.userId, String(input.configId));
     invariant(config, 409, "CONFIG_UNAVAILABLE", "语音配置不可用");
     await paidGuard(lease);
-    const bytes = await synthesizeSpeech({ text: String(input.text), config });
+    const bytes = await synthesizeSpeech({
+      text: String(input.text),
+      ...(typeof input.voiceId === "string" ? { voiceId: input.voiceId } : {}),
+      ...(typeof input.speed === "number" ? { speed: input.speed } : {}),
+      config,
+    });
     await withMediaTemp(async (dir) => {
       const file = path.join(dir, "speech.audio");
       await writeFile(file, bytes);
@@ -772,6 +804,9 @@ export async function executeStep(
             : (visual.durationMs || mapped.duration * 1000) / 1000,
           ...(isMotion ? { imageUrl: visualPath } : { videoUrl: visualPath }),
           audioUrl: audioPath,
+          ...(mapped.speechStartSec !== undefined
+            ? { speechStartSec: mapped.speechStartSec }
+            : {}),
           subtitleText: mapped.subtitle,
           dialogue: mapped.dialogue,
           narration: mapped.narration,

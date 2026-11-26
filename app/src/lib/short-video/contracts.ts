@@ -8,8 +8,17 @@ export const RequestZ = z.object({ requestId: z.uuid() });
 export const VersionZ = RequestZ.extend({
   expectedVersion: z.number().int().positive(),
 });
+export const VoiceProfileZ = z
+  .object({
+    voiceId: z.enum(["alloy", "echo", "fable", "onyx", "nova", "shimmer"]),
+    speed: z.number().min(0.7).max(1.3).optional(),
+  })
+  .strict();
 // 导演字段可选，旧脚本及请求指纹保持不变；新动态漫生成另做节奏验收。
 export const ShotDirectionZ = z.object({
+  speakerKey: id.optional(),
+  speechStartSec: z.number().nonnegative().optional(),
+  sfxOffsetSec: z.number().nonnegative().optional(),
   visualState: text(1600).min(1).optional(),
   beat: z
     .enum(["hook", "setup", "escalation", "reversal", "payoff"])
@@ -52,6 +61,7 @@ export const ScriptZ = z
             key: id,
             name: text(80).min(1),
             appearance: text(1000).min(1),
+            voice: VoiceProfileZ.optional(),
           })
           .strict()
       )
@@ -95,6 +105,26 @@ export const ScriptZ = z
       )
     )
       fail("引用的角色不存在");
+    for (const shot of s.shots) {
+      if (
+        shot.speakerKey &&
+        (!s.characters.some((c) => c.key === shot.speakerKey) ||
+          !shot.dialogue ||
+          !!shot.narration)
+      )
+        fail("说话人须引用既有角色，且单镜只能包含该角色的对白");
+      if (
+        shot.speechStartSec !== undefined &&
+        (shot.speechStartSec >= shot.durationSec ||
+          !(shot.dialogue || shot.narration))
+      )
+        fail("配音起点须在镜头内，且该镜有口播");
+      if (
+        shot.sfxOffsetSec !== undefined &&
+        shot.sfxOffsetSec >= shot.durationSec
+      )
+        fail("音效时点须在镜头内");
+    }
   });
 export type SvScript = z.infer<typeof ScriptZ>;
 export const SourceZ = RequestZ.extend({

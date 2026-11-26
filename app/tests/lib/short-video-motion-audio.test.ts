@@ -64,6 +64,21 @@ describe("图片动态漫的克制音效与可信配乐", () => {
     ).toHaveLength(1);
   });
 
+  it("明确包袱时点优先于镜首，越界时点拒绝", () => {
+    const options = buildMotionAudioOptions([
+      { sceneId: "s1", beat: "reversal", duration: 3, sfxOffsetSec: 1.2 },
+      { sceneId: "s2", beat: "payoff", duration: 3, sfxOffsetSec: 2.1 },
+    ]);
+    expect(options.sfx.map((s) => s.offsetSec)).toEqual([1.2, 2.1]);
+    for (const sfxOffsetSec of [-1, 3, NaN, Infinity]) {
+      expect(() =>
+        buildMotionAudioOptions([
+          { sceneId: "s1", beat: "payoff", duration: 3, sfxOffsetSec },
+        ])
+      ).toThrow();
+    }
+  });
+
   it("空片不启用配乐，返回值独立，不污染下一个作品", () => {
     expect(buildMotionAudioOptions([]).backgroundMusic.enabled).toBe(false);
     const a = buildMotionAudioOptions([{ sceneId: "s1", beat: "payoff" }]);

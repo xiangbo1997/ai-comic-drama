@@ -1,6 +1,7 @@
 import { BGM_TRACKS } from "@/lib/bgm-library";
 import { SFX_LIBRARY } from "@/lib/sfx-library";
 import type { BackgroundMusic, SceneSfx } from "@/types/export-style";
+import { SvError } from "./errors";
 
 const groove = BGM_TRACKS.find((track) => track.id === "upbeat-tibet-groove");
 const boing = SFX_LIBRARY.find((entry) => entry.id === "comedy-boing");
@@ -18,7 +19,12 @@ export function trustedMotionAudioAssetPathname(
   return audioAssets.has(pathname) ? pathname : null;
 }
 
-type MotionAudioScene = { sceneId: string; beat?: string | null };
+type MotionAudioScene = {
+  sceneId: string;
+  beat?: string | null;
+  duration?: number;
+  sfxOffsetSec?: number;
+};
 export type MotionAudioOptions = {
   backgroundMusic: BackgroundMusic;
   sfx: SceneSfx[];
@@ -29,6 +35,16 @@ export type MotionAudioOptions = {
 export function buildMotionAudioOptions(
   sceneMap: readonly MotionAudioScene[]
 ): MotionAudioOptions {
+  for (const shot of sceneMap) {
+    if (
+      shot.sfxOffsetSec !== undefined &&
+      (!Number.isFinite(shot.sfxOffsetSec) ||
+        shot.sfxOffsetSec < 0 ||
+        !Number.isFinite(shot.duration) ||
+        shot.sfxOffsetSec >= shot.duration!)
+    )
+      throw new SvError(422, "SFX_TIMING_INVALID", "音效时点须在镜头内");
+  }
   const sfx: SceneSfx[] = [];
   const reversal = sceneMap
     .slice(0, -1)
@@ -39,7 +55,7 @@ export function buildMotionAudioOptions(
     sfx.push({
       sceneId: reversal.sceneId,
       sfxId: "comedy-boing",
-      offsetSec: 0,
+      offsetSec: reversal.sfxOffsetSec ?? 0,
       volume: 0.28,
       mode: "oneshot",
     });
@@ -47,7 +63,7 @@ export function buildMotionAudioOptions(
     sfx.push({
       sceneId: last.sceneId,
       sfxId: "comedy-rimshot",
-      offsetSec: 0,
+      offsetSec: last.sfxOffsetSec ?? 0,
       volume: 0.24,
       mode: "oneshot",
     });

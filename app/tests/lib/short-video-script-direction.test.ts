@@ -18,7 +18,7 @@ function directed(): DirectedScriptInput {
   return {
     targetDurationSec: 24,
     ending: "顾客点炒饭却买到演出票，回到开场空盘形成回环",
-    characters: [{ name: "阿鼓" }],
+    characters: [{ key: "lead", name: "阿鼓" }],
     trendContext: {
       topicTitle: "来一份DJ炒饭",
       sourceUrl: "https://www.douyin.com/search/dj",
@@ -34,8 +34,9 @@ function directed(): DirectedScriptInput {
       impact: index === 6 ? "shake" : null,
       visualState: `关键帧${index}：猫与锅的可见状态`,
       dialogue: index === 0 ? "饭呢？" : "这单不对。",
+      speakerKey: "lead",
       narration: "",
-      subtitle: "DJ炒饭",
+      subtitle: index === 0 ? "饭呢？" : "这单不对。",
     })),
   };
 }
@@ -49,6 +50,55 @@ describe("新动态漫脚本导演约束", () => {
     expect(() => validateDirectedScript(directed(), "motion")).not.toThrow();
     expect(() => validateDirectedScript({ shots: [] })).not.toThrow();
     expect(() => validateDirectedScript({ shots: [] }, "video")).not.toThrow();
+  });
+  it("允许15秒五镜单次升级，避免为达到旧镜数时长而重复姿势", () => {
+    const compact = directed();
+    compact.targetDurationSec = 15;
+    compact.shots = compact.shots.slice(0, 5).map((shot, index) => ({
+      ...shot,
+      durationSec: [2, 3, 3, 3, 4][index],
+      beat: ["hook", "setup", "escalation", "setup", "payoff"][index],
+    }));
+    expect(() => validateDirectedScript(compact, "motion")).not.toThrow();
+    compact.targetDurationSec = 14;
+    invalid(compact);
+  });
+  it("有口播的字幕须对应原话；标点空白可不同，无口播仍可使用短字卡", () => {
+    const mismatch = directed();
+    mismatch.shots[0].subtitle = "等的是饭，不是下一首";
+    invalid(mismatch);
+    mismatch.shots[0].subtitle = "";
+    invalid(mismatch);
+    const punctuation = directed();
+    punctuation.shots[0].subtitle = "饭 呢!";
+    expect(() => validateDirectedScript(punctuation, "motion")).not.toThrow();
+    punctuation.shots[0].dialogue = "";
+    delete punctuation.shots[0].speakerKey;
+    punctuation.shots[0].subtitle = "同一个道具，更离谱的后果";
+    expect(() => validateDirectedScript(punctuation, "motion")).not.toThrow();
+  });
+  it("新对白必须标明已有角色，旁白不能伪装成同一句角色对白", () => {
+    const missing = directed();
+    delete missing.shots[0].speakerKey;
+    invalid(missing);
+    missing.shots[0].speakerKey = "unknown";
+    invalid(missing);
+    const mixed = directed();
+    mixed.shots[1].narration = "他没发现";
+    mixed.shots[1].subtitle =
+      mixed.shots[1].dialogue + mixed.shots[1].narration;
+    invalid(mixed);
+  });
+  it("把口播开始前的反应停顿计入时长，拒绝把对白挤到下一镜", () => {
+    const pause = directed();
+    pause.shots[0].speechStartSec = 1.6;
+    invalid(pause);
+    pause.shots[0].speechStartSec = 0.5;
+    expect(() => validateDirectedScript(pause, "motion")).not.toThrow();
+    for (const value of [-1, 2, Number.NaN, Number.POSITIVE_INFINITY]) {
+      pause.shots[0].speechStartSec = value;
+      invalid(pause);
+    }
   });
   it("拒绝三张长图、首镜慢铺垫和时长错配", () => {
     const short = directed();
@@ -134,8 +184,8 @@ describe("新动态漫脚本导演约束", () => {
   it("导演示例只保留字段节拍，不预设具体题材，并指导人物目标与口播留白", () => {
     const system = buildScriptDirection("motion");
     for (const token of [
-      "8—10镜",
-      "22—30秒",
+      "5—10镜",
+      "15—30秒",
       "文字后期添加",
       "不能制造人物连续运动",
       '"visualState"',
@@ -143,7 +193,11 @@ describe("新动态漫脚本导演约束", () => {
     ])
       expect(system).toContain(token);
     expect(system).toContain("主角目标");
-    expect(system).toContain("身份反转");
+    expect(system).toContain("无需强行身份反转");
+    expect(system).toContain("同一笑点");
+    expect(system).toContain("口播时subtitle必须对应原话");
+    expect(system).toContain("不是视频已分析");
+    expect(system).toContain("speechStartSec");
     expect(system).toContain("6—10");
     expect(system).toContain("至少2镜无口播");
     expect(system).not.toContain("DJ炒饭");

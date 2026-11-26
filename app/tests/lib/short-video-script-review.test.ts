@@ -143,6 +143,13 @@ describe("生图前独立脚本审核", () => {
       "不能保证",
       "不自动改写",
       "连续人物动画",
+      "封面或摘要不是视频已分析",
+      "去掉标题与解释字幕",
+      "单一笑点",
+      "摆姿势",
+      "字幕与口播不一致",
+      "speechStartSec",
+      "角色音色",
     ])
       expect(prompt).toContain(constraint);
     expect(prompt).toContain(JSON.stringify(candidate));

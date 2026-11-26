@@ -7,6 +7,7 @@ import { writeFile, unlink, mkdir } from "fs/promises";
 import path from "path";
 import os from "os";
 import { createLogger } from "@/lib/logger";
+import { SpeechTimingError } from "@/lib/speech-timing-error";
 
 const log = createLogger("services:video-synthesis");
 // 字幕样式 / 水印类型统一从 types/export-style 导入（单一权威来源），
@@ -135,6 +136,8 @@ export interface SceneMedia {
   imageUrl?: string | null;
   videoUrl?: string | null;
   audioUrl?: string | null;
+  /** 镜内口播起点；缺省保持旧镜首行为，与字幕共用同一时间轴。 */
+  speechStartSec?: number;
   dialogue?: string | null;
   narration?: string | null;
   /**
@@ -585,14 +588,18 @@ async function generateSubtitleFile(
       // 逐句化：把整段切成短句 + 按视觉宽度比例分配时间窗（与预览端同源），
       // 每句一条 Dialogue 事件，按所选动效构造 libass 覆盖标签让字幕「活起来」。
       const segments = splitSubtitleSegments(text);
+      const startOffset =
+        voiceDuration !== undefined
+          ? optionsSpeechStart(scene, effDuration)
+          : 0;
       const windows = allocateSubtitleWindows(
         segments,
-        effDuration,
+        effDuration - startOffset,
         voiceDuration
       );
       for (const win of windows) {
-        const start = formatAssTime(currentTime + win.start);
-        const end = formatAssTime(currentTime + win.end);
+        const start = formatAssTime(currentTime + startOffset + win.start);
+        const end = formatAssTime(currentTime + startOffset + win.end);
         const wrapped = wrapSubtitleText(win.text, maxCharsPerLine);
         const eventText = buildAssEventText(
           wrapped,
@@ -721,6 +728,15 @@ export function buildSceneStarts(effDurations: number[]): number[] {
     cursor += d;
   }
   return starts;
+}
+
+/** 声音时点以成片秒为准；仅显式启用的新脚本严格校验，旧片保持镜首行为。 */
+function optionsSpeechStart(scene: SceneMedia, duration: number): number {
+  if (scene.speechStartSec === undefined) return 0;
+  const start = scene.speechStartSec ?? 0;
+  if (!Number.isFinite(start) || start < 0 || start >= duration)
+    throw new SpeechTimingError("start");
+  return start;
 }
 
 /** 成片总时长 = 各镜实测有效时长之和（BGM atrim/afade out 起点用）。 */
@@ -1187,7 +1203,8 @@ export async function synthesizeVideoToPath<T>(
             scene.id,
             options.sceneEffects
           );
-          const delayMs = Math.round(currentTime * 1000);
+          const speechStart = optionsSpeechStart(scene, effDurations[i]);
+          const delayMs = Math.round((currentTime + speechStart) * 1000);
           const tempoChain =
             voiceSpeed !== 1 ? buildAtempoChain(voiceSpeed) : [];
           // 顺序：atempo → VOICE_CHAIN → adelay，三段都不能换位。
@@ -1207,11 +1224,18 @@ export async function synthesizeVideoToPath<T>(
           // 探测配音真实时长供字幕对齐（探测失败留 undefined，字幕回退按镜时长分配）。
           // 变速后成片里的配音实长 = 源实长 / speed，字幕逐句节奏须按变速后的值分配，
           // 否则末句会被推到镜外（与 declaredDuration = duration/speed 同公式）。
+          let probed: number | undefined;
           try {
-            const probed = await getMediaDuration(audioPath);
+            probed = await getMediaDuration(audioPath);
             if (probed > 0) voiceDurations[i] = probed / voiceSpeed;
           } catch {
             // ffprobe 失败不阻塞导出，该镜字幕退化为按 effDuration 分配
+          }
+          if (scene.speechStartSec !== undefined) {
+            if (!probed || !Number.isFinite(probed) || probed <= 0)
+              throw new SpeechTimingError("duration");
+            if (speechStart + probed / voiceSpeed > effDurations[i] + 0.04)
+              throw new SpeechTimingError("overflow");
           }
         }
         currentTime += effDurations[i];

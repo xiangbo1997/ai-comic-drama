@@ -23,6 +23,7 @@ import {
   type Tx,
 } from "./store";
 import { scriptSnapshot } from "./scripts";
+import { resolveShotSpeech } from "@/lib/short-video/speech-direction";
 export const PlanZ = z.object({
   kind: z.enum(["SCRIPT", "RENDER"]),
   renderMode: z.enum(["video", "motion"]).optional(),
@@ -348,6 +349,9 @@ export async function createRenderPlan(
         duration: shot.durationSec,
         subtitle: shot.subtitle,
         ...ShotDirectionZ.parse(shot),
+        ...(input.ttsEnabled && shot.speakerKey
+          ? { speechStartSec: shot.speechStartSec ?? 0 }
+          : {}),
       });
       const characters = script.characters
         .filter((c) => shot.characterKeys.includes(c.key))
@@ -397,13 +401,20 @@ export async function createRenderPlan(
               .estimatedTotalSeconds
           : shot.durationSec
       );
-      const text = [shot.dialogue, shot.narration].filter(Boolean).join("\n");
+      const speech = input.ttsEnabled
+        ? resolveShotSpeech(
+            script,
+            shot,
+            config.models.find((m) => m.category === "TTS")?.protocol || ""
+          )
+        : { text: "" };
+      const { text } = speech;
       if (input.ttsEnabled && text)
         steps.push({
           key: `tts:${shot.key}:1`,
           kind: "TTS",
           cost: Math.ceil(text.length / 100) * prices.tts,
-          input: { sceneId: scene.id, text, configId: configIds.TTS },
+          input: { sceneId: scene.id, ...speech, configId: configIds.TTS },
         });
     }
     steps.push({ key: "compose:1", kind: "COMPOSE", cost: 0, input: {} });

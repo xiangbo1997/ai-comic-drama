@@ -1332,8 +1332,9 @@ export function ShortVideoWorkbench({
               }}
             />
             <p className="text-muted-foreground text-sm">
-              9:16 竖屏 · 1–5 镜 · 总时长 15–30
-              秒。每个镜头填写首帧和视频动作，角色可跨镜头复用。
+              9:16 竖屏 · 总时长 15–30 秒。自动动态漫按内容生成 5–10
+              镜，手工脚本最多 12
+              镜。对白可指定说话人、音色和开口时间；有口播时字幕应与原话一致。
             </p>
             {scriptDirty && (
               <p role="status" className="text-primary text-sm">

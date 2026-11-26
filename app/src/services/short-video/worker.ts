@@ -5,6 +5,7 @@ import {
   shortVideoConfig,
 } from "@/lib/short-video/config";
 import { SvError, invariant } from "@/lib/short-video/errors";
+import { SpeechTimingError } from "@/lib/speech-timing-error";
 import { activeRuns } from "@/lib/short-video/state";
 import {
   acquireWorkerLease,
@@ -205,14 +206,20 @@ export async function driveRun(
     } catch (error) {
       if (error instanceof SvError && error.code === "LEASE_LOST") throw error;
       if (step.kind === "COMPOSE") {
+        const errorCode =
+          error instanceof SpeechTimingError
+            ? "SPEECH_TIMING_INVALID"
+            : "COMPOSE_FAILED";
         await fenced(lease, async (tx, fresh) => {
           await tx.svRunStep.update({
             where: { id: step.id },
             data: {
               status: "PENDING",
-              errorCode: "COMPOSE_FAILED",
+              errorCode,
               errorSummary:
-                "本地合成失败，请检查媒体、磁盘和FFmpeg；原生成素材已保留",
+                error instanceof SpeechTimingError
+                  ? error.message
+                  : "本地合成失败，请检查媒体、磁盘和FFmpeg；原生成素材已保留",
             },
           });
           await tx.svRun.update({
@@ -220,9 +227,11 @@ export async function driveRun(
             data: {
               status: "PAUSED",
               reservedCredits: { decrement: step.estimatedCredits },
-              errorCode: "COMPOSE_FAILED",
+              errorCode,
               errorSummary:
-                "本地合成受阻，可修复环境后恢复；不会重新调用已完成的模型步骤",
+                error instanceof SpeechTimingError
+                  ? error.message
+                  : "本地合成受阻，可修复环境后恢复；不会重新调用已完成的模型步骤",
             },
           });
         });

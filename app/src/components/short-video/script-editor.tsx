@@ -2,8 +2,13 @@
 
 import { z } from "zod";
 import { Plus, Trash2, Clapperboard, Users } from "lucide-react";
-import { ScriptZ, type SvScript } from "@/lib/short-video/contracts";
+import {
+  ScriptZ,
+  VoiceProfileZ,
+  type SvScript,
+} from "@/lib/short-video/contracts";
 import { parseScriptInput } from "@/lib/short-video/creation";
+import { SHORT_VIDEO_OPENAI_VOICES } from "@/lib/short-video/speech-direction";
 
 const fieldClass =
   "border-input bg-background focus-visible:border-ring focus-visible:ring-ring/30 w-full min-w-0 rounded-lg border px-3 py-2 text-sm outline-none focus-visible:ring-2";
@@ -21,6 +26,7 @@ const EditableScriptZ = z.object({
     ScriptZ.shape.characters.element.extend({
       name: z.string(),
       appearance: z.string(),
+      voice: VoiceProfileZ.extend({ speed: z.number().optional() }).optional(),
     })
   ),
   shots: z.array(
@@ -29,6 +35,8 @@ const EditableScriptZ = z.object({
       description: z.string(),
       imagePrompt: z.string(),
       videoPrompt: z.string(),
+      speechStartSec: z.number().optional(),
+      sfxOffsetSec: z.number().optional(),
     })
   ),
 });
@@ -81,6 +89,12 @@ const fieldNames: Record<string, string> = {
   name: "名称",
   appearance: "外观",
   durationSec: "秒数",
+  voice: "角色配音",
+  voiceId: "音色",
+  speed: "语速",
+  speakerKey: "说话人",
+  speechStartSec: "开口时间",
+  sfxOffsetSec: "音效时间",
   hashtags: "话题",
 };
 export function scriptValidationMessage(value: string): string | null {
@@ -235,6 +249,10 @@ export function ScriptEditor({
             <p className="text-muted-foreground mt-3 text-xs">
               需要保持一致的角色在这里定义，再勾选出场镜头。纯物件场景可留空。
             </p>
+            <p className="text-muted-foreground mt-2 text-xs">
+              自动区分与指定音色仅适用于 OpenAI
+              兼容语音服务；其他服务请保留自动选项。
+            </p>
             <div className="mt-3 space-y-3">
               {script.characters.map((character, index) => (
                 <div
@@ -268,6 +286,84 @@ export function ScriptEditor({
                       })
                     }
                   />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block space-y-1.5">
+                      <span className="text-sm font-medium">
+                        角色{index + 1} · 配音音色
+                      </span>
+                      <select
+                        className={fieldClass}
+                        value={character.voice?.voiceId ?? ""}
+                        onChange={(event) =>
+                          update({
+                            ...script,
+                            characters: script.characters.map((item, n) =>
+                              n === index
+                                ? {
+                                    ...item,
+                                    voice: event.target.value
+                                      ? {
+                                          ...item.voice,
+                                          voiceId:
+                                            VoiceProfileZ.shape.voiceId.parse(
+                                              event.target.value
+                                            ),
+                                        }
+                                      : undefined,
+                                  }
+                                : item
+                            ),
+                          })
+                        }
+                      >
+                        <option value="">自动区分角色</option>
+                        {SHORT_VIDEO_OPENAI_VOICES.map((voiceId) => (
+                          <option key={voiceId} value={voiceId}>
+                            {voiceId.charAt(0).toUpperCase() + voiceId.slice(1)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {character.voice && (
+                      <label className="block space-y-1.5">
+                        <span className="text-sm font-medium">
+                          角色{index + 1} · 语速
+                        </span>
+                        <input
+                          type="number"
+                          className={fieldClass}
+                          min={0.7}
+                          max={1.3}
+                          step={0.1}
+                          placeholder="默认语速"
+                          value={character.voice.speed ?? ""}
+                          onChange={(event) =>
+                            update({
+                              ...script,
+                              characters: script.characters.map((item, n) =>
+                                n === index && item.voice
+                                  ? {
+                                      ...item,
+                                      voice: {
+                                        ...item.voice,
+                                        speed:
+                                          event.target.value === ""
+                                            ? undefined
+                                            : Number(event.target.value),
+                                      },
+                                    }
+                                  : item
+                              ),
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                  </div>
+                  <p className="text-muted-foreground text-xs">
+                    自动区分及以上音色仅适用于 OpenAI
+                    兼容语音服务；其他服务沿用所选配置。
+                  </p>
                   <button
                     type="button"
                     className={secondaryClass}
@@ -279,6 +375,10 @@ export function ScriptEditor({
                         ),
                         shots: script.shots.map((shot) => ({
                           ...shot,
+                          speakerKey:
+                            shot.speakerKey === character.key
+                              ? undefined
+                              : shot.speakerKey,
                           characterKeys: shot.characterKeys.filter(
                             (key) => key !== character.key
                           ),
@@ -331,6 +431,12 @@ export function ScriptEditor({
           </div>
           <div className="space-y-4">
             {script.shots.map((shot, index) => {
+              const hasSfx =
+                (shot.beat === "payoff" && index === script.shots.length - 1) ||
+                (shot.beat === "reversal" &&
+                  index < script.shots.length - 1 &&
+                  script.shots.findIndex((item) => item.beat === "reversal") ===
+                    index);
               const setShot = (patch: Partial<SvScript["shots"][number]>) =>
                 update({
                   ...script,
@@ -401,13 +507,54 @@ export function ScriptEditor({
                       label={`镜头${index + 1} · 台词`}
                       value={shot.dialogue}
                       maxLength={500}
-                      onChange={(dialogue) => setShot({ dialogue })}
+                      onChange={(dialogue) =>
+                        setShot({
+                          dialogue,
+                          ...(shot.subtitle === shot.dialogue
+                            ? { subtitle: dialogue }
+                            : {}),
+                          ...(!dialogue.trim()
+                            ? { speakerKey: undefined }
+                            : {}),
+                          ...(!dialogue.trim() && !shot.narration.trim()
+                            ? { speechStartSec: undefined }
+                            : {}),
+                        })
+                      }
                     />
+                    <label className="block space-y-1.5">
+                      <span className="text-sm font-medium">
+                        镜头{index + 1} · 说话人
+                      </span>
+                      <select
+                        className={fieldClass}
+                        value={shot.speakerKey ?? ""}
+                        onChange={(event) =>
+                          setShot({
+                            speakerKey: event.target.value || undefined,
+                          })
+                        }
+                      >
+                        <option value="">默认 / 旁白</option>
+                        {script.characters.map((character) => (
+                          <option key={character.key} value={character.key}>
+                            {character.name || "未命名角色"}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <Field
                       label={`镜头${index + 1} · 旁白`}
                       value={shot.narration}
                       maxLength={500}
-                      onChange={(narration) => setShot({ narration })}
+                      onChange={(narration) =>
+                        setShot({
+                          narration,
+                          ...(!narration.trim() && !shot.dialogue.trim()
+                            ? { speechStartSec: undefined }
+                            : {}),
+                        })
+                      }
                     />
                     <Field
                       label={`镜头${index + 1} · 字幕`}
@@ -415,6 +562,57 @@ export function ScriptEditor({
                       maxLength={1000}
                       onChange={(subtitle) => setShot({ subtitle })}
                     />
+                    <label className="block space-y-1.5">
+                      <span className="text-sm font-medium">
+                        镜头{index + 1} · 开口时间（秒）
+                      </span>
+                      <input
+                        type="number"
+                        className={fieldClass}
+                        min={0}
+                        max={Math.max(0, shot.durationSec - 0.1)}
+                        step={0.1}
+                        placeholder="默认从镜头开始"
+                        value={shot.speechStartSec ?? ""}
+                        disabled={
+                          !shot.dialogue.trim() && !shot.narration.trim()
+                        }
+                        onChange={(event) =>
+                          setShot({
+                            speechStartSec:
+                              event.target.value === ""
+                                ? undefined
+                                : Number(event.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="block space-y-1.5">
+                      <span className="text-sm font-medium">
+                        镜头{index + 1} · 音效时间（秒）
+                      </span>
+                      <input
+                        type="number"
+                        className={fieldClass}
+                        min={0}
+                        max={Math.max(0, shot.durationSec - 0.1)}
+                        step={0.1}
+                        placeholder="留空自动安排"
+                        value={shot.sfxOffsetSec ?? ""}
+                        disabled={!hasSfx}
+                        onChange={(event) =>
+                          setShot({
+                            sfxOffsetSec:
+                              event.target.value === ""
+                                ? undefined
+                                : Number(event.target.value),
+                          })
+                        }
+                      />
+                      <span className="text-muted-foreground block text-xs">
+                        仅首个反转或结尾包袱镜头使用内置音效。
+                      </span>
+                    </label>
                     {script.characters.length > 0 && (
                       <fieldset className="space-y-2">
                         <legend className="mb-1 text-sm font-medium">
