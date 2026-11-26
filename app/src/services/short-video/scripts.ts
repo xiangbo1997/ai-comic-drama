@@ -8,10 +8,16 @@ import { invariant } from "@/lib/short-video/errors";
 import { stableHash } from "@/lib/short-video/hash";
 import { receipt, ownedVideo, assertIdle, json, type Tx } from "./store";
 import { selectedTrendFromBrief } from "@/lib/short-video/trend-context";
+import { trustedMemeEvidenceFromBrief } from "@/lib/short-video/meme-brief";
 export function scriptSnapshot(video: Awaited<ReturnType<typeof ownedVideo>>) {
+  const memeEvidence = trustedMemeEvidenceFromBrief(
+    video.brief,
+    video.sources.map(({ source }) => source.rawMetadata)
+  );
   return {
     title: video.title,
     brief: video.brief,
+    ...(memeEvidence ? { memeEvidence } : {}),
     selectedTrend:
       selectedTrendFromBrief(video.brief) ??
       video.sources

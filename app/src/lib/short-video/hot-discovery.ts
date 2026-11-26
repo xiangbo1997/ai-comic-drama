@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SocialPlatformZ, ScriptZ } from "./contracts";
 import { WebSearchResultZ } from "../ai-web-search";
+import { MemeDirectionEvidenceZ } from "./meme-direction";
 export const HOT_BRIEF_CONNECTOR = "public-hot-brief-v1";
 export const HotInputZ = z
   .object({
@@ -76,5 +77,6 @@ export const HotReportZ = z.object({
   recommendation: z.string().nullable(),
   notes: z.array(z.string()),
   ai: WebSearchResultZ.optional(),
+  memeEvidence: MemeDirectionEvidenceZ.optional(),
 });
 export type HotReport = z.infer<typeof HotReportZ>;

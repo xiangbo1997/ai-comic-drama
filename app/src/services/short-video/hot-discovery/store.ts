@@ -18,6 +18,12 @@ import { insertScript } from "../scripts";
 import { fetchHotBoard } from "./sources";
 import { selectTrendEvidence } from "@/lib/short-video/trend-context";
 import { buildHotBrief } from "./ideas";
+import { buildMemeBrief } from "@/lib/short-video/meme-brief";
+import {
+  buildMemeResearchRequest,
+  verifyMemeResearch,
+  titleOnlyMemeEvidence,
+} from "./meme-research";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import {
   webSearchTransport,
@@ -286,8 +292,18 @@ export async function sweepHotBriefs(
                   snapshotAt: t.snapshotAt,
                 })),
               }))
-            )
+            ) +
+            "\n" +
+            buildMemeResearchRequest()
         );
+        const selectedTopic = selectTrendEvidence(
+          report,
+          new Date(),
+          input.windowDays
+        );
+        report.memeEvidence = selectedTopic
+          ? await verifyMemeResearch(report.ai, selectedTopic.topicTitle)
+          : titleOnlyMemeEvidence("常青原创");
         report.notes.unshift(
           "下方AI分析使用共用模型配置实际联网生成；规则草案与AI回答分别标注。供应方费用未取得账单，展示上游token记录，不推算金额。"
         );
@@ -374,6 +390,42 @@ export async function saveAiHotBrief(
         new Date(),
         HotInputZ.parse(job.keywords).windowDays
       );
+      const memeEvidence =
+        report.memeEvidence &&
+        report.memeEvidence.topicTitle === selectedTrend?.topicTitle
+          ? report.memeEvidence
+          : titleOnlyMemeEvidence(selectedTrend?.topicTitle || "常青原创");
+      if (memeEvidence.mechanismStatus === "VERIFIED") {
+        const source = await tx.svSource.upsert({
+          where: {
+            userId_platform_canonicalKey: {
+              userId,
+              platform: "OTHER",
+              canonicalKey: `meme-research:${job.id}`,
+            },
+          },
+          update: {},
+          create: {
+            userId,
+            platform: "OTHER",
+            canonicalKey: `meme-research:${job.id}`,
+            canonicalUrl: memeEvidence.evidence[0].url,
+            title: memeEvidence.topicTitle,
+            summary: memeEvidence.mechanism!,
+            observedAt: new Date(report.ai.retrievedAt),
+            ingestionMode: "CONNECTOR",
+            connectorId: HOT_BRIEF_CONNECTOR,
+            rawMetadata: json({
+              kind: "MEME_RESEARCH",
+              briefId: job.id,
+              memeEvidence,
+            }),
+            rightsNote:
+              "只核对公开正文玩法描述，未核实最早起源，未使用来源视频或音乐",
+          },
+        });
+        sourceIds.push(source.id);
+      }
       if (selectedTrend) {
         const topic = report.topics.find(
           (t) =>
@@ -446,13 +498,12 @@ export async function saveAiHotBrief(
         data: {
           userId,
           title: input.title,
-          brief: `AI热点简报 ${briefId}
-${
-  selectedTrend
-    ? `本片唯一选题（不得改成其他梗）：${JSON.stringify(selectedTrend)}
-`
-    : ""
-}${report.ai.answer}`.slice(0, 4000),
+          brief: buildMemeBrief(
+            `AI热点简报 ${briefId}`,
+            selectedTrend,
+            memeEvidence,
+            report.ai.answer
+          ),
           sources: {
             create: sourceIds.map((sourceId) => ({ userId, sourceId })),
           },
@@ -530,7 +581,12 @@ export async function saveHotIdea(
         data: {
           userId,
           title: input.content?.title ?? idea.title,
-          brief: `${idea.outline}\n创作联想来源：${topic.title}，${topic.sourceName}；${topic.sourceUrl}`,
+          brief: buildMemeBrief(
+            "公开话题原创草案",
+            null,
+            titleOnlyMemeEvidence(topic.title),
+            `${idea.outline}\n创作联想来源：${topic.title}，${topic.sourceName}；${topic.sourceUrl}`
+          ),
           sources: { create: { userId, sourceId: source.id } },
         },
       });

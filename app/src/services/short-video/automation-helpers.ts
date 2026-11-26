@@ -11,11 +11,20 @@ export function automationChoices(
   const choices = eligibleIdeas(report, excludes, used).map(
     ({ idea, topicKey }) => ({ ideaId: idea.id, topicKey })
   );
-  if (choices.length || !report.ai) return choices.slice(0, limit);
-  const topicKey = stableHash({
-    aiRecommendation: report.ai.answer.trim(),
-    sources: report.ai.sources.map((s) => s.url).sort(),
-  });
+  // 有真实联网回答时使用其单一推荐，不能被按题名分类的通用两镜模板抢先。
+  if (!report.ai) return choices.slice(0, limit);
+  const topic =
+    report.memeEvidence &&
+    report.topics.find((t) => t.title === report.memeEvidence!.topicTitle);
+  const topicKey = topic
+    ? stableHash({
+        platform: topic.platform,
+        title: topic.title.trim().toLocaleLowerCase(),
+      })
+    : stableHash({
+        aiRecommendation: report.ai.answer.trim(),
+        sources: report.ai.sources.map((s) => s.url).sort(),
+      });
   if (
     used.includes(topicKey) ||
     excludes.some((k) =>

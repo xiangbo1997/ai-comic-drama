@@ -874,3 +874,13 @@ webpack 缓存约 630 MiB 已移除；运行依赖、上传文件和 .next 运�
 - 源码84b8cf2，1130输入SHA精确匹配、完整类型/后台构建通过，候选无生产env；worker SHA 429aca36a7d743cb9ed16253981eb2d149aecdc17cfd09121934549ad6e31984。
 - 全0在途审计后仅切换worker，55.41秒成功，Web仍8ac5692且PID不变；配置、业务数量与迁移保持。新后台已含有限补足侧链修复，未执行新付费请求。备份/backup/motion-comic-quality-20261125T153846Z/audio-refinement含旧worker/env私密备份、来源SHA与成功回执，失败自动恢复旧worker。
 - 最新真实包已下载/解包/逐帧与音轨检测通过，三agent内容/导演/运维复核结束。最终仅保留未跟踪私有artifacts，不提交媒体或凭据；init/taskflow/governance完成，ECC为补充。
+
+
+## 2026-11-26T05:39:07.044926+00:00 梗机制来源与镜头绑定验证
+- Exa401/后续工具不可用已降级公开GET，具体YouTube官方封面与两篇正文交叉核对：家常厨房/饭盘DJ/做饭变打碟，而非顾客进锅；起源、原曲与完整动作未核实。研究报告docs/short-video/meme-research-2026-11-26.md。
+- 新研究结构逐字机制句+原文摘录+两个来源锚点，实际safeFetch有限抓正文；只认原生引用清单，SSR​​F/账号链接/搜索榜页/隐藏元素/脚本不充证据，正文失败保留原收费搜索为TITLE_ONLY；没有重复收费模型搜索。已真实核验smzdm a7047e3l正文，另一页偶发挑战降级，样片只绑定可读取来源。
+- 新脚本SOURCE_ADAPTATION须精确复制已核验机制和两个可见锚点，首三镜已出现；TITLE_ONLY允许明确原创联想，不冒充原梗。来源资料先锁作品brief、再保留服务端source metadata，用户手改VERIFIED不能绕过信任；旧无marker快照不新增null，旧hash兼容。
+- 修复联网推荐被通用规则草案抢先，并按话题去重。新免费榜路径同样声明TITLE_ONLY。新版失败输出保留且确定FAILED，不记录UNKNOWN。
+- 243文件2759完整单元通过（之后小补原始script裸<解析，新增1回归；最新两文件21项通过）；32关联PG通过，完整types/lint通过。初轮PG四失败：新合法脚本fixture缺memeDirection按新规则正确拒绝；主机swap满并行tsc导致媒体ffprobe15秒超时与单测30秒超时，修正fixture并串行90秒测试期限后32全过，不改媒体断言/生产timeout。
+- 原生图conversation只GET确认上游明确拒绝/0图片，由ops原单事务精确对账FAILED/reserved0，原unknown:true、cost/error保留，账单退款均0；day原35预算不释放、自动任务enabled保持。收费未知不冒充免费。
+- 两个无进程引用的备份webpack缓存删除共1442588941字节，父备份/线上构建/源/用户媒体全部保留。

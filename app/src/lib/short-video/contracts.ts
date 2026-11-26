@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MemeDirectionZ } from "./meme-direction";
 export const PlatformZ = z.enum(["DOUYIN", "KUAISHOU", "XIAOHONGSHU", "OTHER"]);
 export const SocialPlatformZ = PlatformZ.exclude(["OTHER"]);
 const id = z.string().min(1).max(100);
@@ -43,6 +44,7 @@ export const ScriptZ = z
     targetDurationSec: z.number().int().min(15).max(30),
     aspectRatio: z.literal("9:16"),
     trendContext: TrendContextZ.optional(),
+    memeDirection: MemeDirectionZ.optional(),
     characters: z
       .array(
         z

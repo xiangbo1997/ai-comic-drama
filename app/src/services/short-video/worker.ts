@@ -238,9 +238,11 @@ export async function driveRun(
           (error instanceof SyntaxError ||
             (error instanceof Error && error.name === "ZodError") ||
             (error instanceof SvError &&
-              ["SCRIPT_DIRECTION_INVALID", "TREND_BINDING_LOST"].includes(
-                error.code
-              )));
+              [
+                "SCRIPT_DIRECTION_INVALID",
+                "TREND_BINDING_LOST",
+                "MEME_DIRECTION_INVALID",
+              ].includes(error.code)));
         await tx.svRunStep.update({
           where: { id: step.id },
           data: {

@@ -22,6 +22,10 @@ vi.mock("@/services/short-video/hot-discovery/sources", async (original) => {
   return { ...actual, fetchHotBoard: vi.fn() };
 });
 vi.mock("@/services/ai/web-search", () => ({ searchWebWithModel: vi.fn() }));
+vi.mock("@/lib/url-guard", async (original) => ({
+  ...(await original<typeof import("@/lib/url-guard")>()),
+  safeFetch: vi.fn(),
+}));
 vi.mock("@/lib/ai-config", async (original) => ({
   ...(await original<typeof import("@/lib/ai-config")>()),
   getUserLLMConfig: vi.fn(async () => ({
@@ -50,6 +54,8 @@ import {
 import { sweepDiscovery } from "@/services/short-video/discovery";
 import { HotReportZ } from "@/lib/short-video/hot-discovery";
 import { searchWebWithModel } from "@/services/ai/web-search";
+import { safeFetch } from "@/lib/url-guard";
+import { scriptSnapshot } from "@/services/short-video/scripts";
 const searchProviders: string[] = [];
 async function modelConfig(owner = userId) {
   const provider = await prisma.aIProvider.create({
@@ -165,6 +171,68 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 describe("persistent free hot-topic discovery", () => {
+  it("真实正文研究跨保存与脚本快照保持，编辑brief不能伪造已核实机制", async () => {
+    const config = await modelConfig();
+    const sourceURL = "https://example.com/articles/calm";
+    const mechanism = "吃饭的人不慌不忙，催促者反而排队等待，把急事变成等饭。";
+    const evidence = {
+      topicTitle: "慌啥子嘛要好好吃饭呀",
+      mechanismStatus: "VERIFIED",
+      mechanism,
+      evidence: [{ url: sourceURL, excerpt: mechanism }],
+      recognitionAnchors: [
+        {
+          id: "meal",
+          description: "饭",
+          visibleCue: "吃饭的人",
+          evidenceUrl: sourceURL,
+        },
+        {
+          id: "queue",
+          description: "队",
+          visibleCue: "排队等待",
+          evidenceUrl: sourceURL,
+        },
+      ],
+      adaptationBoundary: "来源玩法句，未核实起源；剧情原创",
+    };
+    vi.mocked(safeFetch).mockResolvedValue(
+      new Response(`<article>${mechanism}</article>`, {
+        headers: { "content-type": "text/html" },
+      })
+    );
+    vi.mocked(searchWebWithModel).mockResolvedValue({
+      ...aiResult(),
+      answer: `首推慌啥子嘛要好好吃饭呀\n\`\`\`meme-research\n${JSON.stringify(evidence)}\n\`\`\``,
+      sources: [{ title: "玩法正文", url: sourceURL }],
+    });
+    const job = await createHotBrief(userId, {
+      ...input(),
+      searchConfigId: config.id,
+    });
+    await sweepHotBriefs();
+    expect(
+      (await readHotBrief(userId, job.id)).report?.memeEvidence
+    ).toMatchObject(evidence);
+    const saved = await saveAiHotBrief(userId, job.id, {
+      requestId: randomUUID(),
+      title: "慢慢吃饭",
+    });
+    const video = await prisma.svVideo.findUniqueOrThrow({
+      where: { id: saved.videoId },
+      include: { sources: { include: { source: true } }, template: true },
+    });
+    expect(scriptSnapshot(video).memeEvidence).toEqual(evidence);
+    expect(
+      scriptSnapshot({
+        ...video,
+        brief: video.brief.replace(mechanism, "臆造的来源玩法"),
+      }).memeEvidence?.mechanismStatus
+    ).toBe("TITLE_ONLY");
+    expect(
+      scriptSnapshot({ ...video, brief: "旧版普通简报" })
+    ).not.toHaveProperty("memeEvidence");
+  });
   it("rechecks user access before the paid request after fetching public sources", async () => {
     const config = await modelConfig();
     const job = await createHotBrief(userId, {

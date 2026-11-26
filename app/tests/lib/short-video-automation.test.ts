@@ -8,8 +8,10 @@ import {
 import {
   operationId,
   eligibleIdeas,
+  automationChoices,
 } from "@/services/short-video/automation-helpers";
 import { automationConfig } from "../fixtures/short-video-automation";
+import type { HotReport } from "@/lib/short-video/hot-discovery";
 
 describe("每日任务配置", () => {
   it("拒绝无效时区、时刻、数量、预算和缺失视频/配音模型", () => {
@@ -54,6 +56,39 @@ describe("每日任务配置", () => {
   });
 });
 describe("每日任务调度", () => {
+  it("已联网研究时优先AI单一推荐，不被泛化规则草案抢先", () => {
+    const report = {
+      ideas: [{ id: "rule", topicId: "t", title: "食物打工", outline: "打工" }],
+      topics: [
+        {
+          id: "t",
+          title: "来一份DJ炒饭",
+          platform: "DOUYIN",
+          url: "https://example.com/topic",
+        },
+      ],
+      ai: {
+        answer: "首推来一份DJ炒饭",
+        sources: [{ url: "https://example.com/article" }],
+      },
+    } as HotReport;
+    expect(automationChoices(report, [], [], 1)[0].ideaId).toBe(
+      "ai-recommendation"
+    );
+    expect(automationChoices(report, ["DJ炒饭"], [], 1)).toEqual([]);
+    report.memeEvidence = {
+      topicTitle: "来一份DJ炒饭",
+      mechanismStatus: "TITLE_ONLY",
+      mechanism: null,
+      evidence: [],
+      recognitionAnchors: [],
+      adaptationBoundary: "原创",
+    };
+    const key = automationChoices(report, [], [], 1)[0].topicKey;
+    report.ai!.answer = "同一话题换措辞：DJ炒饭";
+    expect(automationChoices(report, [], [], 1)[0].topicKey).toBe(key);
+    expect(automationChoices(report, [], [key], 1)).toEqual([]);
+  });
   it("按北京时间跨UTC日期调度，错过的天数不补跑", () => {
     const now = new Date("2026-11-24T01:01:00Z");
     expect(localDay(now, "Asia/Shanghai")).toBe("2026-11-24");

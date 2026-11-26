@@ -772,7 +772,29 @@ describe("每日自动运营持久化", () => {
     current = await act(a.id, current.version, "pause");
     vi.mocked(chatCompletion)
       .mockClear()
-      .mockResolvedValue(JSON.stringify(directedScript));
+      .mockResolvedValue(
+        JSON.stringify({
+          ...directedScript,
+          memeDirection: {
+            mode: "ORIGINAL_INSPIRED",
+            sourceClaim: "UNVERIFIED",
+            mechanism: "仅为测试的原创画面递进规则",
+            anchorShots: [
+              {
+                anchorId: "a",
+                shotKeys: ["s1"],
+                visibleCue: "第1个静态关键帧",
+              },
+              {
+                anchorId: "b",
+                shotKeys: ["s2"],
+                visibleCue: "第2个静态关键帧",
+              },
+            ],
+            originalTwist: "本片原创反转",
+          },
+        })
+      );
     await driveRun(lease!);
     expect(chatCompletion).not.toHaveBeenCalled();
     await act(a.id, current.version, "enable");
