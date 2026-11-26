@@ -86,12 +86,193 @@ for (const scenario of ["upload", "empty", "candidates"] as const) {
     await expect(result).toHaveAttribute("src", generatedUrl);
     await expect(result).toHaveJSProperty("naturalWidth", 200);
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    if (scenario !== "upload") {
+      await page.reload();
+      await expect(result).toHaveAttribute("src", generatedUrl);
+    }
     if (oldImages.length) {
       await page.getByRole("button", { name: "上一张图片" }).click();
       await expect(result).toHaveAttribute("src", oldImages[0]);
     }
   });
 }
+
+for (const initialStatus of ["COMPLETED", "PROCESSING"] as const) {
+  test(`${initialStatus}：刷新恢复原任务候选，选图后再次刷新仍可见`, async ({
+    page,
+  }) => {
+    let saved = false;
+    let polls = 0;
+    const generationPosts: string[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        request.url().endsWith("generate-reference")
+      )
+        generationPosts.push(request.url());
+    });
+    await page.route("**/recovered-*.svg", (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#287c62"/></svg>',
+      })
+    );
+    await page.route("**/api/characters/reference-generations", (route) =>
+      route.fulfill({
+        json: {
+          tasks: saved ? [] : [{ taskId: "recover-task", characterId: "hero" }],
+        },
+      })
+    );
+    await page.route("**/api/characters?*", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              id: "hero",
+              name: "测试角色",
+              referenceImages: saved
+                ? ["/portrait.svg", "/recovered-b.svg"]
+                : ["/portrait.svg"],
+              canonicalImageUrl: "/portrait.svg",
+              tags: [],
+            },
+          ],
+          nextCursor: null,
+        },
+      })
+    );
+    await page.route(
+      "**/api/characters/hero/generate-reference/recover-task",
+      (route) => {
+        polls++;
+        return route.fulfill({
+          json:
+            initialStatus === "PROCESSING" && polls === 1
+              ? { status: "PROCESSING" }
+              : {
+                  status: "COMPLETED",
+                  result: {
+                    candidates: ["/recovered-a.svg", "/recovered-b.svg"].map(
+                      (imageUrl) => ({
+                        imageUrl,
+                        vlmScore: null,
+                        recommended: false,
+                      })
+                    ),
+                    cost: 6,
+                  },
+                },
+        });
+      }
+    );
+    await page.route("**/api/characters/hero/select-reference", (route) => {
+      expect(route.request().postDataJSON().imageUrl).toBe("/recovered-b.svg");
+      saved = true;
+      return route.fulfill({
+        json: {
+          imageUrl: "/recovered-b.svg",
+          character: {
+            id: "hero",
+            referenceImages: ["/portrait.svg", "/recovered-b.svg"],
+            canonicalImageUrl: "/portrait.svg",
+          },
+        },
+      });
+    });
+    await page.reload();
+    if (initialStatus === "PROCESSING")
+      await expect(
+        page.getByRole("button", { name: "AI 生成参考图", exact: true })
+      ).toBeDisabled();
+    await expect(
+      page.getByRole("dialog").getByAltText("候选参考图")
+    ).toHaveCount(2);
+    await page.reload();
+    await expect(
+      page.getByRole("dialog").getByAltText("候选参考图")
+    ).toHaveCount(2);
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /选这张/ })
+      .last()
+      .click();
+    await expect(
+      page.getByAltText("测试角色", { exact: true })
+    ).toHaveAttribute("src", "/recovered-b.svg");
+    await page.reload();
+    await expect(
+      page.getByAltText("测试角色", { exact: true })
+    ).toHaveAttribute("src", "/recovered-b.svg");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(generationPosts).toHaveLength(0);
+    await expect(
+      page.getByRole("button", { name: "设为定妆照" }).first()
+    ).toBeVisible();
+  });
+}
+
+test("恢复单张自动保存时保留其它角色的多候选", async ({ page }) => {
+  let saved = false;
+  let releaseSingle: () => void = () => {};
+  const singleReady = new Promise<void>((resolve) => {
+    releaseSingle = resolve;
+  });
+  await page.route("**/api/characters/reference-generations", (route) =>
+    route.fulfill({
+      json: {
+        tasks: [
+          ...(!saved ? [{ taskId: "single-task", characterId: "empty" }] : []),
+          { taskId: "multi-task", characterId: "hero" },
+        ],
+      },
+    })
+  );
+  await page.route(
+    "**/api/characters/*/generate-reference/*",
+    async (route) => {
+      const single = route.request().url().endsWith("single-task");
+      if (single) await singleReady;
+      await route.fulfill({
+        json: {
+          status: "COMPLETED",
+          result: {
+            candidates: (single
+              ? ["/portrait.svg"]
+              : ["/portrait.svg", "/other.svg"]
+            ).map((imageUrl) => ({
+              imageUrl,
+              vlmScore: null,
+              recommended: false,
+            })),
+            cost: 3,
+          },
+        },
+      });
+    }
+  );
+  await page.route("**/api/characters/empty/select-reference", (route) => {
+    saved = true;
+    return route.fulfill({
+      json: {
+        imageUrl: "/portrait.svg",
+        character: { id: "empty", referenceImages: ["/portrait.svg"] },
+      },
+    });
+  });
+  await page.reload();
+  await expect(page.getByRole("dialog").getByAltText("候选参考图")).toHaveCount(
+    2
+  );
+  releaseSingle();
+  await expect(page.getByAltText("无图角色", { exact: true })).toHaveAttribute(
+    "src",
+    "/portrait.svg"
+  );
+  await expect(page.getByRole("dialog").getByAltText("候选参考图")).toHaveCount(
+    2
+  );
+});
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/portrait.svg", (route) =>

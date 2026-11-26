@@ -139,6 +139,16 @@ export interface ReferenceCandidate {
   recommended: boolean;
 }
 
+export async function fetchReferenceGenerations(): Promise<{
+  tasks: { taskId: string; characterId: string }[];
+}> {
+  const res = await fetch("/api/characters/reference-generations", {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("恢复生成记录失败，请稍后重试");
+  return res.json();
+}
+
 /**
  * 生成角色参考图（批次 2 · 1.4B：多候选抽卡 + VLM 择优）。
  *
@@ -156,7 +166,7 @@ export async function generateReference(
     /** 多候选档位 1 / 2 / 4，缺省 1 */
     count?: number;
   } = {}
-): Promise<{ candidates: ReferenceCandidate[]; cost: number }> {
+): Promise<{ candidates: ReferenceCandidate[]; cost: number; taskId: string }> {
   const startRes = await fetch(`/api/characters/${id}/generate-reference`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -170,6 +180,14 @@ export async function generateReference(
   }
   const { taskId } = (await startRes.json()) as { taskId: string };
 
+  return pollReferenceGeneration(id, taskId);
+}
+
+/** 刷新只继续查询原任务，不能再次 POST 触发收费生成。 */
+export async function pollReferenceGeneration(
+  id: string,
+  taskId: string
+): Promise<{ candidates: ReferenceCandidate[]; cost: number; taskId: string }> {
   // 轮询：N 张候选，给足 5 分钟（150 × 2s）
   const POLL_INTERVAL_MS = 2000;
   const MAX_POLLS = 150;
@@ -187,7 +205,8 @@ export async function generateReference(
       result?: { candidates: ReferenceCandidate[]; cost: number };
       error?: string;
     };
-    if (data.status === "COMPLETED" && data.result) return data.result;
+    if (data.status === "COMPLETED" && data.result)
+      return { ...data.result, taskId };
     if (data.status === "FAILED")
       throw new Error(data.error || "生成参考图失败");
   }

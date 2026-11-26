@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useMemo, useRef } from "react";
+import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import {
   useQuery,
   useInfiniteQuery,
@@ -21,6 +21,8 @@ import {
   deleteCharacter,
   fetchCharacterUsage,
   generateReference,
+  pollReferenceGeneration,
+  fetchReferenceGenerations,
   selectReference,
   generateThreeViews,
   generateExpressions,
@@ -63,6 +65,7 @@ export default function CharactersPage() {
     useState<CharacterGenerationKind>("reference");
   // 同角色不同类型允许并行；同步锁仅防止同类任务在状态更新前重复提交。
   const generationLocks = useRef(new Set<string>());
+  const recoveredReferenceTasks = useRef(new Set<string>());
   const [generateModalCharacterId, setGenerateModalCharacterId] = useState<
     string | null
   >(null);
@@ -121,7 +124,8 @@ export default function CharactersPage() {
     (characterId: string, totalImages: number) => {
       setCurrentImageIndices((prev) => ({
         ...prev,
-        [characterId]: ((prev[characterId] || 0) + 1) % totalImages,
+        [characterId]:
+          ((prev[characterId] ?? totalImages - 1) + 1) % totalImages,
       }));
     },
     []
@@ -132,7 +136,8 @@ export default function CharactersPage() {
       setCurrentImageIndices((prev) => ({
         ...prev,
         [characterId]:
-          ((prev[characterId] || 0) - 1 + totalImages) % totalImages,
+          ((prev[characterId] ?? totalImages - 1) - 1 + totalImages) %
+          totalImages,
       }));
     },
     []
@@ -246,7 +251,12 @@ export default function CharactersPage() {
     } else if (generateOptions.source === "existing") {
       options.useExistingImage = true;
       options.existingImageIndex =
-        currentImageIndices[generateModalCharacterId] || 0;
+        currentImageIndices[generateModalCharacterId] ??
+        Math.max(
+          0,
+          (characters?.find((c) => c.id === generateModalCharacterId)
+            ?.referenceImages.length ?? 0) - 1
+        );
     }
     // 多候选档位（缺省 1，零回归）
     options.count = generateOptions.count ?? 1;
@@ -394,7 +404,18 @@ export default function CharactersPage() {
         setCurrentImageIndices((prev) => ({ ...prev, [id]: imageIndex }));
       }
       queryClient.invalidateQueries({ queryKey: ["characters"] });
-      setCandidateQueue((prev) => prev.slice(1));
+      queryClient.invalidateQueries({
+        queryKey: ["character-reference-generations"],
+      });
+      setCandidateQueue((prev) =>
+        prev.filter(
+          (batch) =>
+            batch.characterId !== id ||
+            !batch.candidates.some(
+              (candidate) => candidate.imageUrl === imageUrl
+            )
+        )
+      );
       toast.success("参考图已保存");
     },
     onError: (error) => {
@@ -441,8 +462,10 @@ export default function CharactersPage() {
     mutationFn: ({
       id,
       options,
+      taskId,
     }: {
       id: string;
+      taskId?: string;
       options?: {
         baseImage?: string;
         customPrompt?: string;
@@ -451,11 +474,15 @@ export default function CharactersPage() {
         imageConfigId?: string;
         count?: number;
       };
-    }) => generateReference(id, options || {}),
+    }) =>
+      taskId
+        ? pollReferenceGeneration(id, taskId)
+        : generateReference(id, options || {}),
     onMutate: ({ id }) => {
       setGeneratingIds((prev) => new Set(prev).add(id));
     },
     onSuccess: (data, { id }) => {
+      recoveredReferenceTasks.current.add(data.taskId);
       const candidates = data.candidates ?? [];
       if (candidates.length === 0) {
         toast.error("未生成任何候选参考图，请重试");
@@ -490,6 +517,26 @@ export default function CharactersPage() {
       setUploadingBaseImageId(null);
     },
   });
+
+  const referenceRecovery = useQuery({
+    queryKey: ["character-reference-generations"],
+    queryFn: fetchReferenceGenerations,
+    refetchOnWindowFocus: false,
+  });
+  const { mutate: resumeReferenceGeneration } = generateMutation;
+  useEffect(() => {
+    for (const task of referenceRecovery.data?.tasks ?? []) {
+      const lockKey = `reference:${task.characterId}`;
+      if (
+        recoveredReferenceTasks.current.has(task.taskId) ||
+        generationLocks.current.has(lockKey)
+      )
+        continue;
+      recoveredReferenceTasks.current.add(task.taskId);
+      generationLocks.current.add(lockKey);
+      resumeReferenceGeneration({ id: task.characterId, taskId: task.taskId });
+    }
+  }, [referenceRecovery.data, generatingIds, resumeReferenceGeneration]);
 
   // 一键三视图（正/侧/背，防生成崩坏）
   const generateThreeViewsMutation = useMutation({
@@ -691,6 +738,13 @@ export default function CharactersPage() {
         tagsByCategory={tagsByCategory}
       />
 
+      {referenceRecovery.isError && (
+        <ErrorState
+          message="生成记录恢复失败，请重试"
+          onRetry={() => void referenceRecovery.refetch()}
+        />
+      )}
+
       {isLoading && <LoadingState />}
 
       {/* 补 error 分支：此前加载失败页面直接空白，用户误判"没数据"且无重试
@@ -735,7 +789,10 @@ export default function CharactersPage() {
               showAppearanceEditor={showAppearanceEditor}
               onToggleAppearanceEditor={toggleAppearanceEditor}
               tags={tags}
-              currentImageIndex={currentImageIndices[character.id] || 0}
+              currentImageIndex={
+                currentImageIndices[character.id] ??
+                Math.max(0, character.referenceImages.length - 1)
+              }
               onNextImage={handleNextImage}
               onPrevImage={handlePrevImage}
               onDeleteImage={handleDeleteImage}
@@ -814,7 +871,14 @@ export default function CharactersPage() {
           characters={characters}
           generateOptions={generateOptions}
           onOptionsChange={setGenerateOptions}
-          currentImageIndex={currentImageIndices[generateModalCharacterId] || 0}
+          currentImageIndex={
+            currentImageIndices[generateModalCharacterId] ??
+            Math.max(
+              0,
+              (characters.find((c) => c.id === generateModalCharacterId)
+                ?.referenceImages.length ?? 0) - 1
+            )
+          }
           onClose={closeGenerateModal}
           onGenerate={handleGenerate}
           generatePending={(generationKind === "reference"

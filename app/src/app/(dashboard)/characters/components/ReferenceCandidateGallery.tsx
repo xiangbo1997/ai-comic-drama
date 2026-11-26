@@ -50,6 +50,7 @@ export function ReferenceCandidateGallery({
             共生成 {candidates.length} 张候选，点选一张作为角色参考图入库
             {candidates.some((c) => c.vlmScore !== null) &&
               "（分数越高越贴合角色）"}
+            。候选已保存，刷新页面后可继续选择。
           </DialogDescription>
         </DialogHeader>
 
