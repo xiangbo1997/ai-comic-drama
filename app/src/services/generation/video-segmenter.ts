@@ -188,7 +188,9 @@ function tierCost(
   costs: VideoTierCosts = TIER_COST
 ): number {
   if (tier === undefined) return costs[TIERLESS_SEGMENT_TIER];
-  return costs[tier] ?? costs[TIERLESS_SEGMENT_TIER];
+  // 整数秒模型仍按现有 5/10/15 秒积分档估算，不能把所有非整档都算成 10 秒。
+  const billingTier = tier <= 5 ? 5 : tier <= 10 ? 10 : 15;
+  return costs[tier] ?? costs[billingTier] ?? costs[TIERLESS_SEGMENT_TIER];
 }
 
 /**

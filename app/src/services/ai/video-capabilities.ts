@@ -125,6 +125,17 @@ const VIDEO_MODEL_CAPABILITIES: ReadonlyArray<{
   capability: VideoModelCapability;
 }> = [
   {
+    // 2026-12-01 用户提供的创想 gv6 型号文档：整数 1–15 秒，无首尾帧。
+    match: ["gv6-grok-imagine-video-1.5"],
+    capability: {
+      nativeClipSeconds: 15,
+      requestableDurations: Array.from({ length: 15 }, (_, i) => i + 1),
+      acceptsDurationParam: true,
+      supportsFirstLastFrame: false,
+      maxChainSegments: 6,
+    },
+  },
+  {
     // Veo 首尾帧插值档：flow2api-video.ts#chooseModel 对 lastFrameImage 路由
     // `veo_3_1_i2v_s_fast_fl`，planImageInputs 亦按 `_fl` 后缀分槽首/尾帧。
     // 时长语义同其他 Veo（忽略 duration、固定 ~8s，见 protocol 表 flow2api 条目）。

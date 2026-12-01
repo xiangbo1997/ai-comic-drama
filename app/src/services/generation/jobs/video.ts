@@ -632,8 +632,28 @@ export async function submitVideoJob(
       // （isSelfHosted=true）；单段透传路径返回 provider 临时 URL（下方转存）。
       await options.beforeUpstream?.();
       upstreamStarted = true;
+      const upstreamVideoTasks: Array<{
+        taskId: string;
+        segmentIndex: number;
+      }> = [];
       const segResult = await generateSceneVideoSegmented({
         beforeSegment: options.beforeUpstream,
+        onTaskSubmitted: async (taskId, segmentIndex) => {
+          upstreamVideoTasks.push({ taskId, segmentIndex });
+          const current = await prisma.generationTask.findUniqueOrThrow({
+            where: { id: task.id },
+            select: { input: true },
+          });
+          await prisma.generationTask.update({
+            where: { id: task.id },
+            data: {
+              input: {
+                ...(current.input as Prisma.JsonObject),
+                upstreamVideoTasks,
+              },
+            },
+          });
+        },
         imageUrl,
         requestedSeconds: duration,
         capability,

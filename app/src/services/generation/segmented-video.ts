@@ -33,6 +33,8 @@ import { writeFile, unlink, mkdir } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
 import os from "os";
+import { usesAsyncVideoApi } from "@/lib/async-video-settings";
+import { absolutizeUrl } from "@/services/video-synthesis/ffmpeg-run";
 
 const log = createLogger("services:generation:segmented-video");
 
@@ -40,6 +42,7 @@ const log = createLogger("services:generation:segmented-video");
 export interface SegmentedVideoArgs {
   /** 新执行器逐段核对租约/停止/预算；旧调用不传时保持原行为。 */
   beforeSegment?: () => Promise<void>;
+  onTaskSubmitted?: (taskId: string, segmentIndex: number) => Promise<void>;
   /** 分镜首帧图 URL（第 1 段的 image_url） */
   imageUrl: string;
   /** 用户设定的分镜时长（秒，1–60），据此规划分段 */
@@ -166,7 +169,7 @@ function resolveSegmentPrompt(prompts: string[], index: number): string {
 async function downloadSegment(
   url: string
 ): Promise<{ buffer: Buffer; seconds: number }> {
-  const { buffer } = await safeDownload(url);
+  const { buffer } = await safeDownload(absolutizeUrl(url));
   // 落临时文件 ffprobe（getMediaDuration 接受本地路径）
   const tmpDir = path.join(os.tmpdir(), "ai-comic-seg-probe");
   if (!existsSync(tmpDir)) {
@@ -252,6 +255,10 @@ export async function generateSceneVideoSegmented(
       seed: args.seed,
       lastFrameImage: lastFrameForSeg,
       config: args.config,
+      storageContext: { userId: args.userId, projectId: args.projectId },
+      onTaskSubmitted: args.onTaskSubmitted
+        ? (taskId) => args.onTaskSubmitted!(taskId, seg.index)
+        : undefined,
     });
   };
 
@@ -272,7 +279,7 @@ export async function generateSceneVideoSegmented(
       // 零回归透传（不下载、不裁剪、不上传）——URL 是 provider 临时地址，route 转存
       return {
         videoUrl: url,
-        isSelfHosted: false,
+        isSelfHosted: usesAsyncVideoApi(args.config),
         segments: [{ url, seconds: seg.targetSeconds }],
       };
     }
@@ -316,7 +323,7 @@ export async function generateSceneVideoSegmented(
       });
       return {
         videoUrl: url,
-        isSelfHosted: false,
+        isSelfHosted: usesAsyncVideoApi(args.config),
         segments: [{ url, seconds: seg.targetSeconds }],
       };
     }

@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { assertSafeUrl, safeFetch } from "@/lib/url-guard";
+import {
+  usesAsyncVideoApi,
+  asyncVideoApiBase,
+} from "@/lib/async-video-settings";
 
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api:ai-models:models");
@@ -117,6 +121,9 @@ async function fetchModelsFromProvider(
   baseUrl: string | null,
   apiProtocol?: string | null
 ): Promise<Array<{ id: string; name: string }> | null> {
+  if (baseUrl && usesAsyncVideoApi({ baseUrl })) {
+    return fetchOpenAICompatibleModels(apiKey, asyncVideoApiBase(baseUrl));
+  }
   // 自定义提供商：根据 apiProtocol 决定如何获取模型
   if (slug.startsWith("custom-") || apiProtocol) {
     const protocol = apiProtocol || "openai";

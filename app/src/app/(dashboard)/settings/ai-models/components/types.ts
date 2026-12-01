@@ -1,4 +1,8 @@
 import { Cpu, Image, Video, Volume2 } from "lucide-react";
+import {
+  asyncVideoApiBase,
+  usesAsyncVideoApi,
+} from "@/lib/async-video-settings";
 
 export type AICategory = "LLM" | "IMAGE" | "VIDEO" | "TTS";
 
@@ -52,7 +56,7 @@ export const API_PROTOCOLS: APIProtocol[] = [
     endpoints: {
       LLM: { main: "/chat/completions", list: "/models" },
       IMAGE: { main: "/images/generations" },
-      VIDEO: { main: "/videos/generations" },
+      VIDEO: { main: "/videos/generations", list: "/models" },
       TTS: { main: "/audio/speech" },
     },
   },
@@ -386,6 +390,9 @@ export function generateUrlPreview(
   endpointType: "main" | "list" = "main"
 ): string {
   const { normalized } = normalizeBaseUrl(baseUrl);
+  if (category === "VIDEO" && usesAsyncVideoApi({ baseUrl: normalized })) {
+    return `${asyncVideoApiBase(normalized)}${endpointType === "list" ? "/models" : "/videos/generations"}`;
+  }
   const path = protocol.endpoints[category]?.[endpointType];
   if (!path) return normalized;
   // /v1 去重：当协议 path 以 /v1 开头、用户填的 base 又以 /v1 结尾时，去掉 base

@@ -87,6 +87,14 @@ export interface VideoGenerationOptions {
    * 分段生成（segmented-video）会为每段传入已规划好的档位或 undefined。
    */
   duration?: number;
+  /** 视频输出档位；异步视频中转站（如 gv6）支持 480p/720p/1080p。 */
+  resolution?: "480p" | "720p" | "1080p";
+  /** 受鉴权保护的视频下载先转存到当前用户目录，返回可预览的普通 URL。 */
+  storageContext?: { userId: string; projectId?: string };
+  /** 上游接受后立即留存原任务 ID；回调失败时不得再次提交。 */
+  onTaskSubmitted?: (taskId: string) => Promise<void>;
+  /** 已有上游任务时只续查/下载，不重新创建。由受信任的服务端设置。 */
+  resumeTaskId?: string;
   /** 画幅；与图像端一致，便于 i2v provider 路由（flow2api/Veo 横/竖屏）。 */
   aspectRatio?: "1:1" | "9:16" | "16:9";
   /** 参考图 URL 列表（R2V 多参考图语义；目前 flow2api-video 使用） */

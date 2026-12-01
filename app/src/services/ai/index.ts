@@ -22,6 +22,10 @@ import {
 import { createLogger } from "@/lib/logger";
 import { observeLLM } from "@/lib/observability/langfuse";
 import { TimeoutAbortError, throwIfAborted } from "./abort";
+import {
+  ASYNC_VIDEO_TIMEOUT_MS,
+  usesAsyncVideoApi,
+} from "@/lib/async-video-settings";
 
 export type {
   LLMMessage,
@@ -356,7 +360,11 @@ export async function generateVideo(
   options: VideoGenerationOptions
 ): Promise<string> {
   const { config, imageUrl, duration, prompt } = options;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_VIDEO_TIMEOUT_MS;
+  const timeoutMs =
+    options.timeoutMs ??
+    (usesAsyncVideoApi(config)
+      ? ASYNC_VIDEO_TIMEOUT_MS
+      : DEFAULT_VIDEO_TIMEOUT_MS);
 
   // Stage 2.10：Langfuse trace
   return observeLLM(

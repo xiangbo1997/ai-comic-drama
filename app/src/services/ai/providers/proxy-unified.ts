@@ -12,6 +12,8 @@
 import type { ImageProvider, VideoProvider } from "../types";
 import { trimUrl, fetchWithError } from "./base";
 import { nearestVideoDuration } from "@/services/generation/video-segmenter";
+import { usesAsyncVideoApi } from "@/lib/async-video-settings";
+import { asyncVideo } from "./async-video";
 
 /** 中转协议通用时长档位（秒）；具体后端不支持的档位由中转站自行处理 */
 const PROXY_DURATIONS = [5, 10, 15] as const;
@@ -142,6 +144,10 @@ export const proxyUnifiedImage: ImageProvider = {
 
 export const proxyUnifiedVideo: VideoProvider = {
   async generateVideo(options, config, requestOptions) {
+    if (usesAsyncVideoApi(config)) {
+      return asyncVideo.generateVideo(options, config, requestOptions);
+    }
+
     const { imageUrl, prompt = "gentle camera movement" } = options;
     // 请求时长就近吸附到通用档位，防越界值直达中转站
     const duration = nearestVideoDuration(options.duration, PROXY_DURATIONS);

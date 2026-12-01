@@ -55,6 +55,8 @@ import { resolveKlingCredentials } from "./providers/kling";
 import { testTTSModelListing } from "./connectivity-test-tts";
 import { webSearchTransport } from "@/lib/ai-web-search";
 import { searchWebWithModel } from "./web-search";
+import { usesAsyncVideoApi } from "@/lib/async-video-settings";
+import { testAsyncVideoModelListing } from "./connectivity-test-video";
 
 const log = createLogger("services:ai:connectivity-test");
 
@@ -81,6 +83,13 @@ export async function testProviderConnectivity(
 ): Promise<TestResult> {
   const { modelId } = config;
   try {
+    if (config.category === "VIDEO" && usesAsyncVideoApi(config)) {
+      return await testAsyncVideoModelListing(
+        config.apiKey,
+        config.baseUrl || "",
+        modelId
+      );
+    }
     // 在模型聊天探测和自定义提供商兜底之前分发，兼容缺少 apiProtocol 的旧预设。
     if (
       config.category === "VIDEO" &&
