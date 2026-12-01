@@ -165,7 +165,21 @@ describe("buildVideoScenePrompt — 半动纪律接入", () => {
     expect(out).toContain("snappy, forceful motion");
   });
 
-  it("FL 首尾帧模式跳过视差与视角 delta（关键帧已钉死两端角度）", () => {
+  it("明确的镜内动作优先于微表情限制，不把取物表演冻结成静帧", () => {
+    const out = buildVideoScenePrompt({
+      description: "林萧站在书桌左侧，信封放在桌面中央",
+      actionBeat: "林萧右手伸向信封，指尖捏住封口后提到胸前，目光落在封口上",
+      cameraMovement: "static",
+    });
+    expect(out).not.toContain(MICRO_EXPRESSION_RULES);
+    expect(out).not.toContain("only subtle in-scene motion");
+    expect(out).toContain(
+      "Do not substitute camera movement for the described subject action"
+    );
+    expect(out).toContain(NO_APPEARANCE_RESTATEMENT);
+  });
+
+  it("FL 首尾帧模式跳过微表情限制、视差与视角 delta，让主体到达尾帧", () => {
     const out = buildVideoScenePrompt({
       description: "人物转身",
       hasLastFrame: true,
@@ -173,7 +187,7 @@ describe("buildVideoScenePrompt — 半动纪律接入", () => {
     expect(out).not.toContain(PARALLAX_RULES);
     expect(out).not.toContain(CAMERA_DELTA_RULES);
     expect(out).toContain(NO_APPEARANCE_RESTATEMENT);
-    expect(out).toContain(MICRO_EXPRESSION_RULES);
+    expect(out).not.toContain(MICRO_EXPRESSION_RULES);
   });
 
   it("半动纪律紧跟连续性段之后、音频指令之前", () => {
@@ -210,4 +224,15 @@ describe("buildVideoScenePrompt — 半动纪律接入", () => {
     const out = buildVideoScenePrompt({ description: "人物站立" });
     expect(out).not.toMatch(/hair color|wearing a|outfit is/i);
   });
+});
+
+it("相机视角限制不会否定主体明确的转身动作", () => {
+  const prompt = buildVideoScenePrompt({
+    description: "林萧侧身站在门前",
+    actionBeat: "林萧从侧面转为背对镜头，面向门口站定",
+    cameraMovement: "static",
+  });
+  expect(prompt).toContain("面向门口站定");
+  expect(prompt).not.toContain("no sudden profile-to-back turns");
+  expect(prompt).toContain("camera viewpoint only");
 });

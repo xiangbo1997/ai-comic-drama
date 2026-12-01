@@ -323,7 +323,7 @@ describe("describeCameraMovement — 已知/未知/空", () => {
       "slow, smooth push-in that gradually tightens on the subject"
     );
     expect(describeCameraMovement("static")).toBe(
-      "locked-off static frame with only subtle in-scene motion (hair, cloth, breathing)"
+      "locked-off camera, fixed framing and perspective; subject motion follows the described action"
     );
     expect(describeCameraMovement("crane")).toBe(
       "crane shot rising to reveal the full scale of the scene"
@@ -388,6 +388,15 @@ describe("buildVideoScenePrompt — hasDialogue 口型指令（批3 lip flap）"
       description: "对话",
       shotType: "近景",
       hasDialogue: true,
+    });
+    expect(out).toContain(LIP_FLAP);
+  });
+
+  it("复合景别保留说话表演，不因历史景别别名而关闭口型", () => {
+    const out = buildVideoScenePrompt({
+      description: "林萧抬眼回答",
+      shotType: "大特写·急推",
+      dialogue: "林萧：信在我这里。",
     });
     expect(out).toContain(LIP_FLAP);
   });

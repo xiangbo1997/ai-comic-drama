@@ -1,9 +1,5 @@
 import { getVideoTierCosts } from "@/lib/system-config";
-import {
-  getUserVideoConfig,
-  getUserLLMConfig,
-  getUserImageConfig,
-} from "@/lib/ai-config";
+import { getUserVideoConfig, getUserLLMConfig } from "@/lib/ai-config";
 import { contentSafetyMiddleware } from "@/lib/content-safety";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
@@ -14,8 +10,6 @@ import { buildVideoScenePrompt } from "@/lib/prompts";
 import {
   directVideoScene,
   generateSceneVideoSegmented,
-  generateIntraShotTailFrame,
-  shouldGenerateTailFrame,
   estimateVideoCost,
   resolveFinalVideoCost,
   planVideoSegments,
@@ -42,9 +36,8 @@ export const maxDuration = 1800;
 /**
  * 视频导演增强结果：导演产出 + 项目风格 + prompt 重建闭包。
  *
- * buildPrompt(hasLastFrame) 延迟到「尾帧来源裁决」后再调用——因为 hasLastFrame
- * 取决于客户端跨镜尾帧或镜内尾帧任一是否存在，而镜内尾帧的裁决又依赖导演产出的
- * variationType。故本函数先拿到 direction，把 prompt 组装做成闭包由主流程回调。
+ * buildPrompt(hasLastFrame) 依据用户实际选择的尾帧构建指令。
+ * 可选导演仅补缺失动作；自动辅助尾帧须有独立终态审核后才能恢复。
  */
 interface DirectedVideoResult {
   /** 导演产出（含 variationType / endFrameDesc，供尾帧裁决） */
@@ -78,6 +71,7 @@ async function buildDirectedVideoPrompt(params: {
   sceneId?: string;
   duration: number;
   llmConfigId?: string;
+  authoredPrompt: string;
 }): Promise<DirectedVideoResult | null> {
   const { userId, projectId, sceneId, duration } = params;
   if (!projectId || !sceneId) return null;
@@ -159,11 +153,13 @@ async function buildDirectedVideoPrompt(params: {
           actionBeat: scene.actionBeat,
           shotType: scene.shotType,
           cameraAngle: scene.cameraAngle,
+          cameraMovement: scene.cameraMovement,
           lighting: scene.lighting,
           emotion: scene.emotion,
           duration: scene.duration,
           dialogue: scene.dialogue,
         },
+        authoredPrompt: params.authoredPrompt,
         characters,
         prevScene: prevScene ?? null,
         nextScene: nextScene ?? null,
@@ -181,23 +177,30 @@ async function buildDirectedVideoPrompt(params: {
     const buildPrompt = async (
       hasLastFrame: boolean
     ): Promise<string | null> => {
-      // 服务端重建：导演产出优先，缺失回落 DB 值；氛围走 atmosphereOverride
-      const finalPrompt = buildVideoScenePrompt({
-        description: sceneDescription,
-        actionBeat: direction.actionBeat ?? scene.actionBeat,
-        style: project?.style,
-        shotType: scene.shotType,
-        cameraAngle: scene.cameraAngle,
-        cameraMovement: direction.cameraMovement ?? scene.cameraMovement,
-        lighting: scene.lighting,
-        emotion: scene.emotion,
-        beatType: scene.beatType,
-        atmosphereOverride: direction.atmosphere,
-        duration,
-        hasLastFrame,
-        // 有对白 + 景别看得清嘴 → lip flap 口型指令（批3）
-        dialogue: scene.dialogue,
-      });
+      // 已确认提示词是制作意图真源，不能被可选导演重写成另一个动作。
+      // 无调用方提示词才从已有动作优先构建；首尾帧补充只约束实际已传入的帧。
+      const finalPrompt = params.authoredPrompt.trim()
+        ? params.authoredPrompt +
+          (hasLastFrame
+            ? ". End on the supplied final frame while completing the described action; do not restart the action."
+            : "")
+        : buildVideoScenePrompt({
+            description: sceneDescription,
+            actionBeat: scene.actionBeat?.trim() || direction.actionBeat,
+            style: project?.style,
+            shotType: scene.shotType,
+            cameraAngle: scene.cameraAngle,
+            cameraMovement:
+              scene.cameraMovement?.trim() || direction.cameraMovement,
+            lighting: scene.lighting,
+            emotion: scene.emotion,
+            beatType: scene.beatType,
+            atmosphereOverride: direction.atmosphere,
+            duration,
+            hasLastFrame,
+            // 有对白 + 景别看得清嘴 → lip flap 口型指令（批3）
+            dialogue: scene.dialogue,
+          });
 
       // 重建后的 prompt 含 LLM 输出（actionBeat），必须重新过内容安全
       const safety = await contentSafetyMiddleware(finalPrompt, "video");
@@ -413,8 +416,7 @@ export async function submitVideoJob(
   }
 
   // 创建生成任务记录（input.userId 供轮询端点做归属校验，同 script/parse 模式）
-  // tailFrameSource 初始为 client（有客户端跨镜尾帧）或 null；后台裁决出镜内尾帧
-  // 后回填 "intra_shot"（见 run() 内的 patch）。
+  // 尾帧只取用户显式选择；没有独立终态审核时不生成导演辅助尾帧。
   const task = await createGenerationJob(
     {
       data: {
@@ -431,7 +433,7 @@ export async function submitVideoJob(
           // 排障留痕：尾帧衔接与身份前缀是否生效（identityPrompt ≤200 字）
           lastFrameImage: safeLastFrame ?? null,
           identityPrompt: safeIdentityPrompt ?? null,
-          // 尾帧来源：client=客户端跨镜尾帧 / intra_shot=镜内尾帧 / null=无
+          // 尾帧来源：client=用户显式选择 / null=无
           tailFrameSource: safeLastFrame ? "client" : null,
         },
         projectId,
@@ -485,49 +487,13 @@ export async function submitVideoJob(
             sceneId,
             duration,
             llmConfigId: options.llmConfigId,
+            authoredPrompt: safePrompt,
           });
 
-      // 镜内尾帧裁决 + 生成（包 B）：variationType==="large" 且无客户端跨镜尾帧
-      // 且模型支持 FL 且有首帧图时，为本镜生成一张专属尾帧图走 FL 首尾帧插值，
-      // 锁死大动作终态。任何失败返回 null 走原路径，绝不阻断视频生成。
-      let intraShotLastFrame: string | undefined;
-      let tailFrameSource: "client" | "intra_shot" | null = safeLastFrame
-        ? "client"
-        : null;
-      if (
-        !options.executionRunId &&
-        !options.shortVideoParent &&
-        directed &&
-        shouldGenerateTailFrame({
-          variationType: directed.direction.variationType,
-          hasClientLastFrame: !!safeLastFrame,
-          supportsLastFrame: capability.supportsFirstLastFrame,
-          hasSceneImage: !!imageUrl,
-        }) &&
-        directed.direction.endFrameDesc
-      ) {
-        const imageConfig = await getUserImageConfig(userId);
-        if (imageConfig) {
-          const tail = await generateIntraShotTailFrame({
-            endFrameDesc: directed.direction.endFrameDesc,
-            sceneImageUrl: imageUrl,
-            style: directed.style,
-            aspectRatio,
-            imageConfig,
-            userId,
-            projectId,
-            sceneId,
-          });
-          if (tail) {
-            intraShotLastFrame = tail;
-            tailFrameSource = "intra_shot";
-          }
-        }
-      }
-
-      // 尾帧来源裁决：客户端跨镜尾帧优先，否则用镜内尾帧（二者互斥，不会同存）
-      const effectiveLastFrame = safeLastFrame ?? intraShotLastFrame;
-      // hasLastFrame：客户端或镜内尾帧任一存在即 true，让 prompt 用 FL 文案。
+      // 导演终态尚无独立语义核对，不自动生成/提交辅助尾帧。
+      // 用户显式选择的尾帧仍按原先优先级使用，作者动作原文保持不变。
+      const effectiveLastFrame = safeLastFrame;
+      const tailFrameSource = safeLastFrame ? "client" : null;
       const hasLastFrame = !!effectiveLastFrame;
 
       // 用最终裁决的 hasLastFrame 重建 prompt（闭包内做内容安全）；重建失败/不安全
@@ -536,38 +502,6 @@ export async function submitVideoJob(
         ? await directed.buildPrompt(hasLastFrame)
         : null;
       const finalPrompt = enhancedPrompt ?? safePrompt;
-
-      // 排障留痕：把尾帧来源回填 GenerationTask.input（不阻塞生成，失败忽略）
-      if (tailFrameSource === "intra_shot") {
-        try {
-          // 合并式回填：读已有 input 展开后只覆盖本次变化的字段。
-          // 逐字段重列会在未来新增字段时静默丢失既有键（含鉴权用的 userId），
-          // 故改为 spread-merge，保证 create 时写入的字段一个不少。
-          const existing = await prisma.generationTask.findUnique({
-            where: { id: task.id },
-            select: { input: true },
-          });
-          const existingInput =
-            existing?.input && typeof existing.input === "object"
-              ? (existing.input as Record<string, unknown>)
-              : {};
-          await prisma.generationTask.update({
-            where: { id: task.id },
-            data: {
-              input: {
-                ...existingInput,
-                lastFrameImage: effectiveLastFrame ?? null,
-                tailFrameSource,
-              },
-            },
-          });
-        } catch (patchErr) {
-          log.warn("回填 tailFrameSource 失败（不影响生成）", {
-            sceneId,
-            error: patchErr instanceof Error ? patchErr.message : patchErr,
-          });
-        }
-      }
 
       // 剪辑裁剪豁免决策（批2）：拉本镜 emotion/actionBeat/cameraMovement 做启发式，
       // 高潮/动作/长镜豁免裁剪（保完整动作弧线），常规镜裁到叙事目标恢复快节奏。
@@ -588,7 +522,9 @@ export async function submitVideoJob(
             },
           });
           const effectiveActionBeat =
-            directed?.direction.actionBeat ?? sceneMeta?.actionBeat ?? null;
+            sceneMeta?.actionBeat?.trim() ||
+            directed?.direction.actionBeat ||
+            null;
           exemptFromTrim = isTrimExemptShot({
             emotion: sceneMeta?.emotion ?? null,
             actionBeat: effectiveActionBeat,
@@ -596,19 +532,19 @@ export async function submitVideoJob(
             isClimax: sceneMeta?.isClimax ?? null,
             beatType: sceneMeta?.beatType ?? null,
           });
-          // cameraMovement 来源：导演增强 > DB 解析层 > 派生（video-prompt 兜底）
-          const cameraMovementSource = directed?.direction.cameraMovement
-            ? "director"
-            : sceneMeta?.cameraMovement
-              ? "db"
+          // 既有作者运镜优先于导演补缺，与实际构建顺序一致。
+          const cameraMovementSource = sceneMeta?.cameraMovement
+            ? "db"
+            : directed?.direction.cameraMovement
+              ? "director"
               : "derived";
           log.info("视频剪辑遥测", {
             sceneId,
             exemptFromTrim,
             cameraMovementSource,
             cameraMovement:
-              directed?.direction.cameraMovement ??
               sceneMeta?.cameraMovement ??
+              directed?.direction.cameraMovement ??
               null,
           });
         } catch (metaErr) {

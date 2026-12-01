@@ -28,7 +28,9 @@ const DEFAULT_TTL_SECONDS = 7 * 24 * 60 * 60;
  *        不再一刀切禁口型（批3 配音表演修复，与 video-prompt 的 lip flap 指令呼应）。
  */
 // v4：声音来源进入导演约束，画外对白不能重用旧的张嘴动作。
-const KEY_PREFIX = "vdcache:scene:v4:";
+// v5：纠正尾帧为动作终态，并要求可执行的动作起态、路径与落点。
+// v6：既定运镜和已确认制作指令进入导演上下文与缓存身份。
+const KEY_PREFIX = "vdcache:scene:v6:";
 
 function normalize(s: string): string {
   return s.trim().replace(/\s+/g, " ").toLowerCase();
@@ -45,6 +47,8 @@ function buildKey(input: VideoDirectorInput): string {
     scene.actionBeat ? normalize(scene.actionBeat) : "",
     scene.shotType ?? "",
     scene.cameraAngle ?? "",
+    scene.cameraMovement ?? "",
+    input.authoredPrompt ? normalize(input.authoredPrompt) : "",
     scene.lighting ? normalize(scene.lighting) : "",
     scene.emotion ?? "",
     String(scene.duration),

@@ -42,7 +42,11 @@ import {
 } from "./adaptation-rules";
 import { buildSfxTagListForPrompt } from "@/lib/sfx-library";
 
+import { SHOT_DIRECTION_RULES } from "./shot-direction";
+
 export const SCRIPT_PARSE_SYSTEM = `你是一个专业的漫剧分镜编剧，熟悉镜头语言与视觉叙事。你的任务是将小说文本拆解为结构化的分镜脚本。
+
+${SHOT_DIRECTION_RULES}
 
 输出要求：
 1. 每个分镜必须包含：镜号(id)、景别(shotType)、画面描述(description)、出场角色(characters)、对话(dialogue)、旁白(narration)、情感(emotion)、时长(duration)
@@ -74,7 +78,7 @@ ${buildSfxTagListForPrompt()}
 15. screenSide: 角色站位（可选对象，多人对话戏必填）。格式 {"角色名":"left"|"right"|"center"}。
     【180 度轴线纪律 —— 违反会让观众看晕】同一 locationKey 内的连续对话戏，某角色首次被定为 left，之后【所有分镜他都必须是 left】，不得翻转。
     两人对话的标准配置：A 在 left（面向右），B 在 right（面向左）——这个左右关系整场戏不得互换。
-    唯一例外：角色在镜内实际走位换边时可改，此时该镜 description 必须写明走位过程（如"绕过桌子走到窗边"）。
+    唯一例外：角色在镜内实际走位换边时可改，此时该镜 actionBeat 必须写明走位过程，description 保留首帧站位（如"绕过桌子走到窗边"）。
     单人镜/空镜一律【省略】该字段。description 里的角色面向必须与 screenSide 一致（left 的角色面向右，right 的角色面向左）。
 
 【环境与空间一致性（务必遵守）】
@@ -123,7 +127,7 @@ ${NARRATION_DISCIPLINE_RULES}
 {
   "id": 12,
   "shotType": "全景",
-  "description": "婚礼殿堂中央，林萧身着婚纱缓步走向圣坛，宾客起立注视",
+  "description": "婚礼殿堂中央，林萧身着婚纱站在通道起点，双手提起裙摆，面向背景圣坛；前景通道两侧宾客已站定",
   "characters": ["林萧"],
   "dialogue": null,
   "narration": null,
@@ -131,7 +135,7 @@ ${NARRATION_DISCIPLINE_RULES}
   "duration": 5,
   "cameraAngle": "low-angle",
   "lighting": "warm golden light through stained glass windows",
-  "composition": "centered symmetry, subject walking toward the altar",
+  "composition": "centered symmetry, subject at the aisle entrance facing the altar",
   "colorPalette": "warm ivory & gold with soft rose accents",
   "cameraMovement": "dolly_in",
   "actionBeat": "林萧提起裙摆缓步前行，目光坚定望向圣坛，纱裙随步伐轻摆",
@@ -143,7 +147,7 @@ ${NARRATION_DISCIPLINE_RULES}
 {
   "id": 18,
   "shotType": "特写",
-  "description": "酒杯从陆霆骁手中滑落，在大理石地面炸裂成碎片，酒液四溅",
+  "description": "陆霆骁右手松握一只完整酒杯的杯柄，杯底悬在大理石地面上方；手与杯在前景，鞋尖虚化于后景",
   "characters": ["陆霆骁"],
   "dialogue": null,
   "narration": null,
@@ -151,7 +155,7 @@ ${NARRATION_DISCIPLINE_RULES}
   "duration": 2,
   "cameraAngle": "high-angle",
   "lighting": "cold overhead spotlight with hard shadows",
-  "composition": "shattered glass in the center foreground, feet blurred in background",
+  "composition": "intact glass held above the floor in the center foreground, feet blurred in background",
   "colorPalette": "cold steel blue with amber liquid accents",
   "cameraMovement": "static",
   "actionBeat": "酒杯脱手坠落，触地炸裂，碎片与酒液向四周迸溅",
@@ -165,7 +169,7 @@ ${NARRATION_DISCIPLINE_RULES}
 {
   "id": 24,
   "shotType": "近景",
-  "description": "林萧直视陆霆骁，眼神从隐忍转为决绝，一字一句掷地有声",
+  "description": "林萧位于画面左侧，侧脸朝右，下颌绷紧，嘴唇微抿，视线停在画面右外的陆霆骁身上",
   "characters": ["林萧"],
   "dialogue": "这段婚姻，我不要了。",
   "narration": null,
@@ -181,7 +185,7 @@ ${NARRATION_DISCIPLINE_RULES}
   "beatType": "emotional",
   "isClimax": true,
   "emphasis": true,
-  "screenSide": { "林萧": "left", "陆沉": "right" }
+  "screenSide": { "林萧": "left" }
 }
 
 【断点优先（顶层 hookType / endingHook）】

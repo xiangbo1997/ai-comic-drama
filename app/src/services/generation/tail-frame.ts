@@ -60,7 +60,7 @@ function buildTailFramePrompt(
 ): string {
   const base =
     `Based on the reference image (the first frame of this shot), generate the END state of the same shot: ${endFrameDesc}. ` +
-    `Keep the same environment, characters' identities, art style and camera framing; only change poses, positions and expressions as described.`;
+    `Keep the same environment, characters' identities and art style. Use the ending framing explicitly described above; otherwise preserve the first frame's camera framing. Change only the described poses, positions, expressions and action outcomes.`;
   const stylePrefix = style ? getSimpleStylePrefix(style) : "";
   return stylePrefix ? `${base} ${stylePrefix}` : base;
 }

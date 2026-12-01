@@ -20,7 +20,8 @@ const log = createLogger("lib:analysis-cache");
 const DEFAULT_TTL_SECONDS = 7 * 24 * 60 * 60;
 // v2：key 形状变更（纳入 continuityLighting）。旧 key 的缓存值缺少光线承接维度，
 // 直接沿用会让同地点相邻镜命中不含光线指令的旧分析，故换前缀作废旧缓存。
-const KEY_PREFIX = "acache:scene:v2:";
+// v3：单一首帧/接触点/场景保真规则生效，旧摘要不得绕过新分析约束。
+const KEY_PREFIX = "acache:scene:v3:";
 
 export interface AnalysisCacheKeyInput {
   sceneDescription: string;

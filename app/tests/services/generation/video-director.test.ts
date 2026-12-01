@@ -1,9 +1,19 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   buildDirectorPrompt,
   parseDirectorResponse,
+  directVideoScene,
   type VideoDirectorInput,
 } from "@/services/generation/video-director";
+
+const { chatCompletionMock } = vi.hoisted(() => ({
+  chatCompletionMock: vi.fn(),
+}));
+vi.mock("@/services/ai", () => ({ chatCompletion: chatCompletionMock }));
+vi.mock("@/lib/cache/video-direction-cache", () => ({
+  getVideoDirectionCache: vi.fn().mockResolvedValue(null),
+  setVideoDirectionCache: vi.fn().mockResolvedValue(undefined),
+}));
 
 /** 构造最小合法输入 */
 function baseInput(
@@ -20,6 +30,27 @@ function baseInput(
 }
 
 describe("buildDirectorPrompt — 上下文注入", () => {
+  it("passes the authored movement and instructions to the director without rewriting them", () => {
+    const out = buildDirectorPrompt(
+      baseInput({
+        authoredPrompt: "先拉门再停住，左手持杯不变",
+        scene: {
+          description: "阿宁站在门旁",
+          duration: 5,
+          cameraMovement: "static",
+        },
+      })
+    );
+    expect(out).toContain("先拉门再停住，左手持杯不变");
+    expect(out).toContain("既定运镜（保留）：static");
+    expect(out).toContain("不能替换原动作");
+  });
+  it("把动作起态、路径、接触落点及终态作为导演执行要求", () => {
+    const out = buildDirectorPrompt(baseInput());
+    expect(out).toContain("起态→动作路径→终态");
+    expect(out).toContain("支撑点");
+    expect(out).toContain("不新增道具");
+  });
   it("按名字列出角色（身份供理解，禁止复述）", () => {
     const out = buildDirectorPrompt(
       baseInput({
@@ -86,6 +117,22 @@ describe("buildDirectorPrompt — 上下文注入", () => {
     expect(out).toContain("林萧站在窗边望向远方");
     expect(out).toContain("近景");
     expect(out).toContain("sad");
+  });
+});
+
+describe("directVideoScene — 实际发送的导演系统约束", () => {
+  it("尾帧描述动作完成后的终态，禁止把动作起点当作尾帧", async () => {
+    chatCompletionMock.mockResolvedValueOnce(
+      '{"actionBeat":"转身后面向门口停住","variationType":"medium","endFrameDesc":"人物面向门口站定"}'
+    );
+    await directVideoScene(baseInput(), {} as never);
+    const messages = chatCompletionMock.mock.calls.at(-1)?.[0];
+    const system = messages?.[0].content as string;
+    expect(system).toContain("动作完成后的终态");
+    expect(system).toContain("末端景别");
+    expect(system).not.toContain("起始瞬间的凝固态");
+    expect(system).not.toContain("取起始端景别");
+    expect(system).toContain("起态→动作路径→终态");
   });
 });
 

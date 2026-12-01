@@ -17,8 +17,6 @@ import { isTrimExemptShot } from "@/lib/shot-timing";
 import {
   directVideoScene,
   generateSceneVideoSegmented,
-  generateIntraShotTailFrame,
-  shouldGenerateTailFrame,
   estimateVideoCost,
 } from "@/services/generation";
 import { getVideoModelCapability } from "@/services/ai/video-capabilities";
@@ -164,6 +162,7 @@ export async function executeMediaGeneration(
             actionBeat: sceneArtifact.actionBeat,
             shotType: sceneArtifact.shotType,
             cameraAngle: sceneArtifact.cameraAngle,
+            cameraMovement: sceneArtifact.cameraMovement,
             lighting: sceneArtifact.lighting,
             emotion: sceneArtifact.emotion,
             duration: sceneArtifact.duration,
@@ -195,46 +194,21 @@ export async function executeMediaGeneration(
         ctx.config.video?.model
       );
 
-      // 镜内尾帧（包 B，与手动路径对等）：导演判定本镜变化幅度为 large 且模型
-      // 支持 FL 时，以本镜首帧图编辑式生成「终态」尾帧图走首尾帧插值，锁死大
-      // 动作终点。workflow 无客户端跨镜尾帧（hasClientLastFrame 恒 false）。
-      // 任何失败返回 null 走原路径，绝不阻断视频生成。
-      let intraShotLastFrame: string | undefined;
-      if (
-        ctx.config.image &&
-        direction?.endFrameDesc &&
-        shouldGenerateTailFrame({
-          variationType: direction.variationType,
-          hasClientLastFrame: false,
-          supportsLastFrame: videoCapability.supportsFirstLastFrame,
-          hasSceneImage: !!dbScene.imageUrl,
-        })
-      ) {
-        intraShotLastFrame =
-          (await generateIntraShotTailFrame({
-            endFrameDesc: direction.endFrameDesc,
-            sceneImageUrl: dbScene.imageUrl,
-            style: ctx.config.style,
-            aspectRatio: projectAspectRatio,
-            imageConfig: ctx.config.image,
-            userId: ctx.userId,
-            projectId: ctx.projectId,
-            sceneId: dbScene.id,
-          })) ?? undefined;
-      }
+      // 无独立终态语义核验时不生成导演辅助尾帧；动作继续由视频模型执行。
+      const intraShotLastFrame: string | undefined = undefined;
 
       // 统一视频 prompt 构建器：镜头语言 + 运镜 + 氛围 + 连续性 + 负面词。
       // 修复：身份前缀此前内联 + provider 双重注入 —— 现在 prompt 不含身份前缀，
       // 仅通过 identityPrompt 选项透传，由 provider 单次 prepend。
-      // 导演产出（cameraMovement/actionBeat/atmosphere）优先，缺失回落 artifact 值。
+      // 作者动作与运镜优先；导演只补缺失，不能用微表情抹掉已编排的表演。
       const videoPrompt = buildVideoScenePrompt({
         description: sceneArtifact.description,
-        actionBeat: direction?.actionBeat ?? sceneArtifact.actionBeat,
+        actionBeat: sceneArtifact.actionBeat?.trim() || direction?.actionBeat,
         style: ctx.config.style,
         shotType: sceneArtifact.shotType,
         cameraAngle: sceneArtifact.cameraAngle,
         cameraMovement:
-          direction?.cameraMovement ?? sceneArtifact.cameraMovement,
+          sceneArtifact.cameraMovement?.trim() || direction?.cameraMovement,
         lighting: sceneArtifact.lighting,
         emotion: sceneArtifact.emotion,
         atmosphereOverride: direction?.atmosphere,
@@ -280,7 +254,10 @@ export async function executeMediaGeneration(
           // 判据用 DB Scene 已落库的强信号（isClimax/beatType）+ 情绪/动作启发式。
           exemptFromTrim: isTrimExemptShot({
             emotion: dbScene.emotion,
-            actionBeat: direction?.actionBeat ?? dbScene.actionBeat,
+            actionBeat:
+              sceneArtifact.actionBeat?.trim() ||
+              dbScene.actionBeat ||
+              direction?.actionBeat,
             targetDuration: sceneArtifact.duration,
             isClimax: dbScene.isClimax,
             beatType: dbScene.beatType,

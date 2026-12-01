@@ -4,6 +4,7 @@
  */
 
 import { PROMPT_FIDELITY_RULES } from "../prompt-fidelity";
+import { IMAGE_FRAME_RULES } from "../image-frame";
 
 export const STORYBOARD_SYSTEM = `你是一个资深的漫剧分镜导演，擅长将粗粒度的场景描述补全为可执行的分镜指令。
 
@@ -12,6 +13,8 @@ export const STORYBOARD_SYSTEM = `你是一个资深的漫剧分镜导演，擅�
 2. 为每个分镜生成详细的图像生成提示词
 3. 安排合理的时长和转场效果
 4. 确保角色描述与角色圣经完全一致
+
+${IMAGE_FRAME_RULES}
 
 ${PROMPT_FIDELITY_RULES}`;
 
@@ -111,6 +114,8 @@ ${refinement.trim()}
 
   return `${refinementBlock}基于以下场景和角色圣经，为每个分镜生成完整的图像生成提示词。
 
+${IMAGE_FRAME_RULES}
+
 角色标准提示词（所有场景必须复用）：
 ${charRefMap}${speechBlock}
 
@@ -142,8 +147,8 @@ imagePrompt 构造规则（顺序即权重，高权重在前，与手动出图�
 1. 开头放画面风格（如 anime style）
 2. 镜头语言：把上方「镜头语言」标注的机位/光线/构图/色调【必须原样复用】翻译成英文前置（如 low-angle shot, rule of thirds），不得省略或改写
 3. 然后放角色的 canonicalPrompt（从上方角色标准提示词中复制，不要修改）
-4. 接着放角色在此场景中的动作和【夸张表情】——情绪要画出来（如 furious gritted teeth）而非只标注 mood
-5. 然后放环境/背景描述
+4. 接着放单一首帧的可见姿态、朝向、持物手、接触点和【夸张表情】——情绪要画出来（如 furious gritted teeth），不得在首帧演完后续动作
+5. 然后放已有的环境/背景地标、空间层次与道具关系，不新增元素凑细节
 6. 光线与色彩（复用上方标注）
 7. 结尾放质量标签：masterpiece, best quality, highly detailed
 

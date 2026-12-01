@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   persist: vi.fn(),
   charge: vi.fn(),
   claim: vi.fn(),
+  sceneRead: vi.fn(),
+  director: vi.fn(),
+  tail: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
@@ -22,12 +25,16 @@ vi.mock("@/lib/prisma", () => {
       scene: {
         ...tx.scene,
         findFirst: async () => ({ id: "s1" }),
-        findUnique: async () => null,
+        findUnique: mocks.sceneRead,
       },
+      project: { findUnique: async () => ({ style: "anime", seriesId: null }) },
       $transaction: (fn: (tx: unknown) => unknown) => fn(tx),
     },
   };
 });
+vi.mock("@/lib/series-memory", () => ({
+  loadSeriesMemoryDigest: async () => null,
+}));
 vi.mock("@/lib/content-safety", () => ({
   contentSafetyMiddleware: async () => ({ safe: true }),
 }));
@@ -55,6 +62,9 @@ vi.mock("@/services/storage", () => ({ isStorageConfigured: () => false }));
 vi.mock("@/lib/credits", () => ({ chargeCredits: mocks.charge }));
 vi.mock("@/services/generation", () => ({
   orchestrateImageGeneration: mocks.image,
+  directVideoScene: mocks.director,
+  shouldGenerateTailFrame: () => true,
+  generateIntraShotTailFrame: mocks.tail,
   generateSceneVideoSegmented: mocks.video,
   normalizeCandidateCount: () => 1,
   pickRecommendedIndex: () => 0,
@@ -99,6 +109,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.background.length = 0;
   mocks.claim.mockResolvedValue(true);
+  mocks.sceneRead.mockResolvedValue(null);
+  mocks.director.mockResolvedValue(null);
   mocks.scene.mockResolvedValue({ count: 1 });
   mocks.persist.mockResolvedValue([]);
   mocks.image.mockResolvedValue({
@@ -114,6 +126,135 @@ beforeEach(() => {
 });
 
 describe("confirmed generation job safety", () => {
+  it("preserves an authored video prompt after director success and supplies the authored camera", async () => {
+    const authored =
+      "固定机位；阿宁右手握门把，向内拉门直到全开，末段停住，左手始终持杯";
+    mocks.sceneRead.mockResolvedValue({
+      order: 0,
+      description: "阿宁侧身站在半掩门旁",
+      actionBeat: "右手拉门",
+      cameraMovement: "static",
+      duration: 5,
+      selectedCharacterIds: [],
+    });
+    mocks.director.mockResolvedValue({
+      actionBeat: "微微抬眼",
+      cameraMovement: "orbit",
+    });
+    await submitVideoJob(
+      "u1",
+      {
+        prompt: authored,
+        imageUrl: "image",
+        projectId: "p1",
+        sceneId: "s1",
+      },
+      internal
+    );
+    await Promise.all(mocks.background);
+    expect(mocks.director).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authoredPrompt: authored,
+        scene: expect.objectContaining({ cameraMovement: "static" }),
+      }),
+      null
+    );
+    expect(mocks.video).toHaveBeenCalledOnce();
+    expect(mocks.video.mock.calls[0][0].prompts).toEqual([authored]);
+  });
+
+  it("does not generate an unverified director tail even when the action text matches", async () => {
+    const action = "右手放下杯子";
+    mocks.sceneRead.mockResolvedValue({
+      order: 0,
+      description: "阿宁站在桌边",
+      actionBeat: action,
+      cameraMovement: "static",
+      duration: 5,
+      selectedCharacterIds: [],
+    });
+    mocks.director.mockResolvedValue({
+      actionBeat: action,
+      cameraMovement: "static",
+      variationType: "large",
+      endFrameDesc: "杯子仍举在头顶，手指握着杯柄",
+    });
+    await submitVideoJob("u1", {
+      prompt: "固定机位，" + action,
+      imageUrl: "image",
+      projectId: "p1",
+      sceneId: "s1",
+    });
+    await Promise.all(mocks.background);
+    expect(mocks.tail).not.toHaveBeenCalled();
+    expect(mocks.video).toHaveBeenCalledOnce();
+    expect(mocks.video.mock.calls[0][0].prompts[0]).toContain(action);
+    expect(mocks.video.mock.calls[0][0].lastFrameImage).toBeUndefined();
+  });
+
+  it("preserves an explicitly supplied final frame", async () => {
+    await submitVideoJob(
+      "u1",
+      {
+        prompt: "放下杯子",
+        imageUrl: "image",
+        lastFrameImage: "approved-tail",
+      },
+      internal
+    );
+    await Promise.all(mocks.background);
+    expect(mocks.tail).not.toHaveBeenCalled();
+    expect(mocks.video.mock.calls[0][0].lastFrameImage).toBe("approved-tail");
+  });
+
+  it("uses persisted action and camera before director replacements when no prompt was supplied", async () => {
+    mocks.sceneRead.mockResolvedValue({
+      order: 0,
+      description: "阿宁站在门旁",
+      actionBeat: "右手拉门直到全开",
+      cameraMovement: "static",
+      duration: 5,
+      selectedCharacterIds: [],
+    });
+    mocks.director.mockResolvedValue({
+      actionBeat: "微微抬眼",
+      cameraMovement: "orbit",
+    });
+    await submitVideoJob(
+      "u1",
+      {
+        imageUrl: "image",
+        projectId: "p1",
+        sceneId: "s1",
+      },
+      internal
+    );
+    await Promise.all(mocks.background);
+    const prompt = mocks.video.mock.calls[0][0].prompts[0];
+    expect(prompt).toContain("右手拉门直到全开");
+    expect(prompt).toContain("locked-off");
+    expect(prompt).not.toContain("微微抬眼");
+    expect(prompt).not.toContain("orbiting");
+  });
+
+  it("does not reinterpret an immutable short-video plan with the optional director", async () => {
+    await submitVideoJob(
+      "u1",
+      {
+        prompt: "沿已确认路径把杯子放在桌面中央",
+        imageUrl: "image",
+        projectId: "p1",
+        sceneId: "s1",
+      },
+      { ...internal, shortVideoParent: { runId: "r1", leaseToken: "lease" } }
+    );
+    await Promise.all(mocks.background);
+    expect(mocks.director).not.toHaveBeenCalled();
+    expect(mocks.video.mock.calls[0][0].prompts).toEqual([
+      "沿已确认路径把杯子放在桌面中央",
+    ]);
+  });
+
   it("image transport failures leave unknown receipts without charging or retrying", async () => {
     mocks.image.mockRejectedValue(new Error("network timeout"));
     await submitImageJob("u1", { prompt: "draw" }, internal);

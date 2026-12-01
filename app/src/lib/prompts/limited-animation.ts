@@ -59,9 +59,9 @@ export const PARALLAX_RULES =
  * 于是幻觉出不存在的侧脸/后脑/服装细节。按档位递进是把一致性风险钉在可控范围内。
  */
 export const CAMERA_DELTA_RULES =
-  "Limit the viewpoint change within this shot: the camera angle may shift by at most one " +
-  "30-degree step from the first frame. Never swing to an unseen angle of the subject " +
-  "(no sudden profile-to-back turns), so the model never has to invent unseen detail";
+  "Limit the camera viewpoint only: the camera angle may shift by at most one " +
+  "30-degree step from the first frame. Avoid camera orbits that reveal unsupported detail. " +
+  "This camera constraint does not restrict the subject turns or pose changes explicitly described in the action";
 
 /**
  * 半动纪律块顺序（固定）：不重述外貌 → 微表情 → 视差 → 视角 delta。

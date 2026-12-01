@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   capability: vi.fn(),
   charge: vi.fn(),
   emit: vi.fn(),
+  prompt: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -78,7 +79,7 @@ vi.mock("@/services/agents/scene-character-context", () => ({
     seed: 1,
   }),
 }));
-vi.mock("@/lib/prompts", () => ({ buildVideoScenePrompt: () => "motion" }));
+vi.mock("@/lib/prompts", () => ({ buildVideoScenePrompt: mocks.prompt }));
 vi.mock("@/services/generation", () => ({
   directVideoScene: mocks.director,
   generateSceneVideoSegmented: mocks.video,
@@ -120,6 +121,7 @@ const service = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.prompt.mockImplementation((input) => JSON.stringify(input));
   mocks.createRun.mockResolvedValue({ id: "run" });
   mocks.findRun.mockResolvedValue({
     id: "run",
@@ -189,6 +191,46 @@ async function run(
 }
 
 describe("workflow motion generation boundaries", () => {
+  it("keeps authored action and camera when the director proposes a different performance", async () => {
+    const authored = {
+      ...scenes[0],
+      actionBeat: "右手提起信封到胸前，末段停住",
+      cameraMovement: "static",
+    };
+    mocks.storyboard.mockResolvedValue({ scenes: [authored, scenes[1]] });
+    mocks.director.mockResolvedValue({
+      actionBeat: "微微抬眼",
+      cameraMovement: "orbit",
+    });
+    await run("full", false);
+    expect(mocks.director.mock.calls[0][0].scene.cameraMovement).toBe("static");
+    const prompt = mocks.video.mock.calls[0][0].prompts[0];
+    expect(prompt).toContain(authored.actionBeat);
+    expect(prompt).toContain('"cameraMovement":"static"');
+    expect(prompt).not.toContain("微微抬眼");
+  });
+  it("does not create an unverified auxiliary tail for a matching action but conflicting ending", async () => {
+    const authored = {
+      ...scenes[0],
+      actionBeat: "右手放下杯子",
+      cameraMovement: "static",
+    };
+    mocks.storyboard.mockResolvedValue({ scenes: [authored] });
+    mocks.director.mockResolvedValue({
+      actionBeat: authored.actionBeat,
+      cameraMovement: "static",
+      variationType: "large",
+      endFrameDesc: "杯子仍举在头顶",
+    });
+    mocks.capability.mockReturnValue({ supportsFirstLastFrame: true });
+    mocks.shouldTail.mockReturnValue(true);
+    await run("full", false);
+    expect(mocks.tail).not.toHaveBeenCalled();
+    expect(mocks.video.mock.calls[0][0].prompts[0]).toContain(
+      authored.actionBeat
+    );
+    expect(mocks.video.mock.calls[0][0].lastFrameImage).toBeUndefined();
+  });
   it("generates image and TTS but never quotes, directs, generates or reviews video in motion", async () => {
     mocks.tiers.mockRejectedValue(new Error("video quotation unavailable"));
     await run("motion");

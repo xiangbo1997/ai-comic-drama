@@ -27,6 +27,10 @@ import {
 } from "@/lib/prompts";
 import { normalizeCameraAngle } from "@/lib/prompts/camera-angles";
 import {
+  IMAGE_FRAME_RULES,
+  IMAGE_FRAME_RENDER_RULES,
+} from "@/lib/prompts/image-frame";
+import {
   buildEmotionPhrase,
   inferEmotionIntensity,
   type EmotionIntensity,
@@ -222,6 +226,10 @@ export function buildEnhancedPrompt(options: BuildPromptOptions): string {
     );
   }
 
+  // 原始场景先于提炼分析，防止手、道具、地标等具体信息被粗略摘要压低权重。
+  parts.push(IMAGE_FRAME_RENDER_RULES);
+  if (originalPrompt?.trim()) parts.push(originalPrompt.trim());
+
   // 3. 角色外貌描述（冻结文本，逐字不变）
   //    收口到 canonical-appearance.ts：此前这里只拼 性别/年龄/description，
   //    **完全忽略结构化外貌的 9 个字段**——同一角色在定妆照 prompt 里是
@@ -282,9 +290,6 @@ export function buildEnhancedPrompt(options: BuildPromptOptions): string {
 
   // 7. 氛围
   if (analysis.mood) parts.push(`${analysis.mood} atmosphere`);
-
-  // 8. 原始提示词（自定义内容）
-  if (originalPrompt) parts.push(originalPrompt);
 
   // 9. 一致性护栏 + 画风/打光锁定 + 质量词
   //    （质量词按协议分风格：SD 系用 booru 标签，指令类用自然语言）
@@ -513,6 +518,8 @@ ${prevSceneDescription ? `上一镜：${prevSceneDescription}\n` : ""}${nextScen
     : "";
 
   return `你是一个专业的分镜师，请分析以下场景，提取图片生成所需的关键信息。
+
+${IMAGE_FRAME_RULES}
 
 ## 场景描述
 ${sceneDescription}

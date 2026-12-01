@@ -20,6 +20,8 @@ import {
 } from "../adaptation-rules";
 import { buildGenreContextBlock } from "@/lib/genre-matrix";
 
+import { SHOT_DIRECTION_RULES } from "../shot-direction";
+
 export const DRAMA_SCRIPT_SYSTEM = `你是一位专业的 AI 短剧编剧，擅长把"世界观设定"扩写为可直接用于 AI 视频生成 / 分镜制作的短剧脚本。
 
 你的核心能力：
@@ -27,6 +29,8 @@ export const DRAMA_SCRIPT_SYSTEM = `你是一位专业的 AI 短剧编剧，擅�
 2. 控制短视频平台适合的节奏（开场抓人、中段升级、结尾留钩）
 3. 把抽象设定转化为视觉化、可生成的场景描述
 4. 用短切镜头堆爽点，而非拉长镜头凑时长
+
+${SHOT_DIRECTION_RULES}
 
 输出要求（严格遵守）：
 - 输出纯 JSON，不要 markdown 代码块，不要额外文字

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import {
   selectTrendEvidence,
   assertTrendBinding,
@@ -23,6 +23,13 @@ const topic = (id: string, title: string) => ({
   snippet: "",
 });
 describe("热点到脚本的事实绑定", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-26T00:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it("优先AI首推真实话题，保留榜单快照而不冒充发布时间", () => {
     const selected = selectTrendEvidence({
       topics: [topic("news", "某重要会议召开"), topic("dj", "来一份DJ炒饭")],

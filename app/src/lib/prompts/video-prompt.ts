@@ -77,7 +77,7 @@ export interface VideoScenePromptInput {
    * 视角 delta ≤30°）。
    *
    * 置 false 时完全不注入，prompt 与本次改动前逐字相同（廉价回滚）。
-   * impact 节拍镜（beatType==="impact"）自动放宽微表情限制——打击镜本就该大动。
+   * 明确 actionBeat、首尾帧或 impact 镜自动放宽微表情限制，避免冻结剧情动作。
    */
   limitedAnimation?: boolean;
 }
@@ -119,7 +119,7 @@ export { CAMERA_MOVEMENTS, type CameraMovement };
 /** 运镜标识符 → 视频模型可理解的复合运镜短语（升级自旧 12 个单动词） */
 const CAMERA_MOVEMENT_MAP: Record<string, string> = {
   static:
-    "locked-off static frame with only subtle in-scene motion (hair, cloth, breathing)",
+    "locked-off camera, fixed framing and perspective; subject motion follows the described action",
   zoom_in: "slow, smooth push-in that gradually tightens on the subject",
   zoom_out: "gentle pull-out revealing more of the surrounding environment",
   dolly_in: "slow dolly-in on the subject with background parallax",
@@ -292,8 +292,9 @@ const LIP_FLAP_SHOT_TYPES = new Set(["特写", "近景", "中景"]);
  * FL 首尾帧模式不特殊处理（插值本身不涉及口型，沿用景别判据）。
  */
 function buildAudioDirective(input: VideoScenePromptInput): string {
-  const shotVisible = input.shotType
-    ? LIP_FLAP_SHOT_TYPES.has(input.shotType)
+  const normalizedShotType = normalizeShotType(input.shotType);
+  const shotVisible = normalizedShotType
+    ? LIP_FLAP_SHOT_TYPES.has(normalizedShotType)
     : false;
   const onscreen =
     input.dialogue !== undefined
@@ -377,14 +378,21 @@ export function buildVideoScenePrompt(input: VideoScenePromptInput): string {
   const audioDirective = buildAudioDirective(input);
   const negatives = buildNegatives(input.style);
 
-  // 半动纪律（C2）：默认开启。impact 节拍镜放宽微表情限制（打击镜本该大动）；
+  // 明确动作必须优先于微表情模板：取物/走位不一定是 impact，不能被半动规则冻结。
+  const hasAuthoredMotion = Boolean(
+    actionBeat || input.hasLastFrame || input.beatType === "impact"
+  );
+  const performance = hasAuthoredMotion
+    ? "Execute only the described subject action in order, with clear contact and a readable ending pose; preserve spatial relationships and prop continuity. Do not substitute camera movement for the described subject action"
+    : "";
+  // 半动纪律（C2）：默认开启，但明确动作镜放宽微表情限制；
   // FL 首尾帧模式跳过视差与视角 delta（两端关键帧已钉死角度，插值自带位移，
   // 再叠视差指令会与插值打架）。
   const limitedAnimationEnabled = input.limitedAnimation !== false;
   const limitedAnimation = limitedAnimationEnabled
     ? buildLimitedAnimationBlock({
-        allowLargeMotion: input.beatType === "impact",
-        skipParallax: input.hasLastFrame,
+        allowLargeMotion: hasAuthoredMotion,
+        skipParallax: input.hasLastFrame || input.cameraMovement === "static",
         skipCameraDelta: input.hasLastFrame,
       })
     : "";
@@ -415,6 +423,7 @@ export function buildVideoScenePrompt(input: VideoScenePromptInput): string {
     const sections = [
       cinematography,
       action,
+      performance,
       ambiance,
       keepArc ? arc : undefined,
       continuity,
