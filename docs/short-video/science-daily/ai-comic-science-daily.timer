@@ -1,0 +1,11 @@
+[Unit]
+Description=Generate three Chinese science video packages at 09:00 Beijing time
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 Asia/Shanghai
+AccuracySec=60s
+Persistent=false
+Unit=ai-comic-science-daily.service
+
+[Install]
+WantedBy=timers.target

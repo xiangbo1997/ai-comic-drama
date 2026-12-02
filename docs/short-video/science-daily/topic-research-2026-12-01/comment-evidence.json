@@ -1,0 +1,94 @@
+[
+  {
+    "url": "https://api.bilibili.com/x/v2/reply?type=1&oid=117710155420126&sort=2&pn=1&ps=20",
+    "observedAt": "2026-12-01T11:28:20.248610+00:00",
+    "sampleSelection": "endpoint sort=2, returned top-level comments only; not representative",
+    "countReturned": 3,
+    "samples": [
+      {
+        "message": "所以毕导是直的还是弯的取决于我的视角[doge_金箍]",
+        "likes": 654,
+        "createdAt": "2026-12-01T08:50:52+00:00"
+      },
+      {
+        "message": "原来如此，难怪“看起来绕远路其实是在走捷径”能引发螺旋之力[doge]",
+        "likes": 312,
+        "createdAt": "2026-12-01T08:57:46+00:00"
+      },
+      {
+        "message": "螺旋是直线这个我懂[doge]就是测地线嘛",
+        "likes": 393,
+        "createdAt": "2026-12-01T09:45:25+00:00"
+      }
+    ]
+  },
+  {
+    "url": "https://api.bilibili.com/x/v2/reply?type=1&oid=332958981&sort=2&pn=1&ps=20",
+    "observedAt": "2026-12-01T11:28:20.315564+00:00",
+    "sampleSelection": "endpoint sort=2, returned top-level comments only; not representative",
+    "countReturned": 3,
+    "samples": [
+      {
+        "message": "省流：不会",
+        "likes": 15926,
+        "createdAt": "2021-05-06T07:12:29+00:00"
+      },
+      {
+        "message": "开局直接讲结论好评[OK]最讨厌营销号类型巴拉巴拉的不讲重点",
+        "likes": 4085,
+        "createdAt": "2021-05-06T17:01:56+00:00"
+      },
+      {
+        "message": "如果真的有伤害，请问为什么战斗机飞行员要戴降噪耳机？加快自己变聋的速度吗[思考]",
+        "likes": 3322,
+        "createdAt": "2021-05-07T12:00:33+00:00"
+      }
+    ]
+  },
+  {
+    "url": "https://api.bilibili.com/x/v2/reply?type=1&oid=114947350595587&sort=2&pn=1&ps=20",
+    "observedAt": "2026-12-01T11:28:20.534192+00:00",
+    "sampleSelection": "endpoint sort=2, returned top-level comments only; not representative",
+    "countReturned": 3,
+    "samples": [
+      {
+        "message": "刚看别人的笑话，带墨镜了就当特斯拉开",
+        "likes": 720,
+        "createdAt": "2025-08-01T02:56:38+00:00"
+      },
+      {
+        "message": "省流：由于物理特性，现实中反射产生的眩光多为某一方向的偏振光，所以专门制造屏蔽这一方向偏振光的墨镜以消除眩光。而恰好hud也是基于反射原理，并且它增强反射的材料也是针对这一偏振方向的，所以就刚好也被这种墨镜屏蔽了。至于采用增强另一方向偏振光的材料，理论上可行，但相关材料还没完全攻克。",
+        "likes": 604,
+        "createdAt": "2025-07-31T12:08:54+00:00"
+      },
+      {
+        "message": "选浅色内饰的最惨，带偏光吧看不见hud，不带偏光吧内饰反光影响视线，一根筋变两头堵[doge]",
+        "likes": 152,
+        "createdAt": "2025-07-31T18:24:48+00:00"
+      }
+    ]
+  },
+  {
+    "url": "https://api.bilibili.com/x/v2/reply?type=1&oid=907523378&sort=2&pn=1&ps=20",
+    "observedAt": "2026-12-01T11:28:20.662582+00:00",
+    "sampleSelection": "endpoint sort=2, returned top-level comments only; not representative",
+    "countReturned": 3,
+    "samples": [
+      {
+        "message": "老师这口中文生肉对我来说是需要字幕的程度",
+        "likes": 59892,
+        "createdAt": "2023-02-28T01:42:03+00:00"
+      },
+      {
+        "message": "这一手玩好了，物理老师能收获小学里一个班的崇拜[妙啊][妙啊][妙啊]",
+        "likes": 34920,
+        "createdAt": "2023-02-27T00:10:57+00:00"
+      },
+      {
+        "message": "打开视频：使塑料丝漂浮在空中🧐\n关视频：使数学老师漂浮在空中😨",
+        "likes": 34707,
+        "createdAt": "2023-02-27T14:30:31+00:00"
+      }
+    ]
+  }
+]

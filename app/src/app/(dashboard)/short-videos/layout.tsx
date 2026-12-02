@@ -37,9 +37,9 @@ export default async function ShortVideoLayout({
           <Clapperboard className="size-6" aria-hidden="true" />
         </div>
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight">AI 抽象短视频</h1>
+          <h1 className="text-2xl font-bold tracking-tight">AI 短视频</h1>
           <p className="text-muted-foreground mt-2 max-w-2xl text-sm leading-relaxed">
-            从一个有趣的梗出发，完成原创改编、视频制作和审核发布。
+            从一个好问题出发，完成原创脚本、视频制作和发布包下载。
           </p>
         </div>
       </header>

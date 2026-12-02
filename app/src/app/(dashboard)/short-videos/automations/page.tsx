@@ -1,4 +1,4 @@
-import { ShortVideoAutomations } from "@/components/short-video/automations";
+import { DailyTasks } from "@/components/short-video/daily-tasks";
 export default function AutomationsPage() {
-  return <ShortVideoAutomations />;
+  return <DailyTasks />;
 }

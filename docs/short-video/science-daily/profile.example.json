@@ -1,0 +1,15 @@
+{
+  "enabled": true,
+  "userId": "REPLACE_WITH_OWNER_ID",
+  "llmConfigId": "REPLACE_WITH_EXISTING_VERIFIED_SEARCH_MODEL",
+  "timeZone": "Asia/Shanghai",
+  "runAt": "09:00",
+  "videosPerDay": 3,
+  "voiceId": "zh-CN-YunjianNeural",
+  "allowPaidCalls": true,
+  "python": "/usr/bin/python3",
+  "pythonPackages": "/opt/ai-comic-science/python",
+  "scriptsDir": "/software/ai-comic-drama/app/scripts/science-daily",
+  "stateRoot": "/var/lib/ai-comic-science-daily",
+  "publicOrigin": "https://comic.cloudsentryai.com"
+}

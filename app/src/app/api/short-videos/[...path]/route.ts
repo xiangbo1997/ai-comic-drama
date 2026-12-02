@@ -82,6 +82,7 @@ import {
   readAutomation,
 } from "@/services/short-video/automations";
 import { automationPackageDownload } from "@/services/short-video/automation-package";
+import { readScienceTask } from "@/services/short-video/science-task";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -119,6 +120,8 @@ async function handle(request: NextRequest, context: Context) {
         platforms: capabilities(),
         defaultTimeZone: shortVideoConfig().timeZone,
       };
+    else if (is("GET", "science-daily"))
+      result = { task: await readScienceTask(userId) };
     else if (is("GET", "browser-sessions"))
       result = await listBrowserSessions(userId);
     else if (is("POST", "browser-sessions")) {

@@ -1,0 +1,240 @@
+{
+  "observedAt": "2026-12-01T11:26:51Z",
+  "priorityIsEditorialJudgment": true,
+  "notViewsForecast": true,
+  "candidates": [
+    {
+      "priority": 1,
+      "id": "active-noise-cancellation",
+      "field": "声音/耳机",
+      "question": "为什么降噪耳机能压住嗡嗡声，却不能让世界完全安静？",
+      "audienceReason": "通勤常见体验；直接纠正“按下就全静音”的期待",
+      "demandEvidence": [
+        "https://www.bilibili.com/video/BV1ZA41137uG",
+        "https://www.bilibili.com/video/BV1Xk8t6GETt"
+      ],
+      "evidenceLevel": "多个账号/年份同类内容有观看；常青线索，非近期热榜",
+      "scienceSources": [
+        "https://www.explainthatstuff.com/noisecancellingheadphones.html",
+        "https://www.bose.com/stories/how-do-noise-cancelling-headphones-work"
+      ],
+      "lesson": "反相信号叠加可减弱部分噪声，实际效果依频率、变化速度与佩戴条件；并非全频全时消声",
+      "openingA": "先呈现“嗡嗡声变弱、说话声仍在”的对比，再问原因",
+      "openingB": "画出两条相反波形，让观众预测相加后会怎样",
+      "visualNeed": "新建相位/波形叠加图与低频稳定噪声对比，不能复用金属门网wave模板",
+      "status": "待开发演示",
+      "scienceBoundary": "不做听力健康结论，不承诺具体耳机性能；示范声音需明确合成示意并验证响度"
+    },
+    {
+      "priority": 2,
+      "id": "polarized-screen-rotation",
+      "field": "光学/屏幕",
+      "question": "为什么戴偏光镜看某些液晶屏，转一下会明显变暗？",
+      "audienceReason": "可立即感知的反差，能迁移到车内屏幕/反光体验",
+      "demandEvidence": [
+        "https://www.bilibili.com/video/BV19s82z2EjF"
+      ],
+      "evidenceLevel": "一条相关HUD/偏光镜题的观看和抱怨评论；非精确同题的需求规模",
+      "scienceSources": [
+        "https://www.physicsclassroom.com/class/light/Lesson-1/Polarization",
+        "http://hyperphysics.phy-astr.gsu.edu/hbase/phyopt/polclas.html",
+        "https://www.explainthatstuff.com/lcdtv.html"
+      ],
+      "lesson": "线偏振光与偏振片方向相关，不是屏幕没电；不是所有手机屏都同样表现",
+      "openingA": "同一画面，偏振片转动时亮暗改变",
+      "openingB": "先问“屏幕没关，为什么看不见了？”再揭开偏振方向",
+      "visualNeed": "新增旋转偏振片/偏振方向及亮度变化，限定LCD与条件，不拿箭头数量代表亮度",
+      "status": "待开发演示",
+      "scienceBoundary": "HUD现象不能直接当LCD同题；只借用受众困惑，科学机制分别核查"
+    },
+    {
+      "priority": 3,
+      "id": "balance-center-support",
+      "field": "运动/平衡",
+      "question": "东西会不会倒，为什么不能只看它重不重？",
+      "audienceReason": "可视化倾倒/不倒反差，日常摆放可迁移",
+      "demandEvidence": [
+        "https://www.bilibili.com/video/BV1j6421f7qa",
+        "https://www.bilibili.com/video/BV1JH4y1c7Cr"
+      ],
+      "evidenceLevel": "相关平衡题跨作品有观看；原片含真实动作，不能外推代码图效果",
+      "scienceSources": [
+        "http://hyperphysics.phy-astr.gsu.edu/hbase/cm.html",
+        "http://hyperphysics.phy-astr.gsu.edu/hbase/torq2.html"
+      ],
+      "lesson": "结合重心、支撑与重力力矩判断稳定性；必须先确定具体物体和条件",
+      "openingA": "同样重的两个物体，一推一个倒一个不倒",
+      "openingB": "先让人猜哪个更稳，再显示重力作用线和支撑区",
+      "visualNeed": "新增重心/支撑面/力矩可控几何图，先选定模型验证稳定性",
+      "status": "先补具体模型证据，再开发",
+      "scienceBoundary": "不能只凭“低重心”口号解释所有物体或把实际运动当纯静力问题"
+    },
+    {
+      "priority": 4,
+      "id": "down-air-insulation",
+      "field": "衣物/材料",
+      "question": "羽绒服为什么蓬起来更暖，压扁后就不一样？",
+      "audienceReason": "冬季生活决策与触感反差，具实用关联",
+      "demandEvidence": [
+        "https://aweme-lq.snssdk.com/aweme/v1/hot/search/list/?aid=1128&version_code=880"
+      ],
+      "evidenceLevel": "当日有冬季外套相关词，非本物理问题直接数据；定向搜索受限，需求待验证",
+      "scienceSources": [
+        "http://hyperphysics.phy-astr.gsu.edu/hbase/thermo/heatra.html"
+      ],
+      "lesson": "保暖涉及气层、传导与对流等；不把绒重/蓬松度之一当全部性能",
+      "openingA": "同一填充层：蓬松与受压剖面对比",
+      "openingB": "问“暖的是羽绒，还是它留住的空气？”再分清材料与结构",
+      "visualNeed": "需衣物纤维/空气层图，不能把真空保温杯三层图改标签",
+      "status": "先补衣物专门科学证据与需求",
+      "scienceBoundary": "本次“keeping-warm”链接实际跳到Water density，已排除；GSU传热只能支撑基础机制"
+    },
+    {
+      "priority": 5,
+      "id": "induction-cooktop-pan",
+      "field": "电器/厨房",
+      "question": "电磁炉为什么挑锅，没火也能把锅烧热？",
+      "audienceReason": "常见使用困惑和可见反差",
+      "demandEvidence": [],
+      "evidenceLevel": "本轮定向请求受限，没有核实直接需求规模",
+      "scienceSources": [
+        "https://www.explainthatstuff.com/induction-cooktops.html"
+      ],
+      "lesson": "变化磁场与锅内感应电流等引起加热，材料/结构影响兼容性",
+      "openingA": "兼容锅与不兼容锅的条件对比",
+      "openingB": "先展示线圈与锅的能量路径，再问为什么要挑锅",
+      "visualNeed": "线圈/变化磁场/锅中电流分层图，不把磁力箭头当能量全部说明",
+      "status": "待补需求及开发演示",
+      "scienceBoundary": "不引导用手摸炉面，炉面可能被锅传热；不夸称全部热量只来自一种损耗"
+    },
+    {
+      "priority": 6,
+      "id": "dry-air-static",
+      "field": "天气/衣物/静电",
+      "question": "为什么冬天脱毛衣，常更容易听到噼啪声？",
+      "audienceReason": "冬季反复出现的切身体验",
+      "demandEvidence": [
+        "https://www.bilibili.com/video/BV1JM4y1f7Kx"
+      ],
+      "evidenceLevel": "静电演示有常青观看；本轮近期冬季搜索多广告/零播放，不能证明当前火",
+      "scienceSources": [
+        "http://hyperphysics.phy-astr.gsu.edu/hbase/electric/elefor.html"
+      ],
+      "lesson": "区分电荷转移/积累/放电与环境导电条件，摩擦不等于凭空造电荷",
+      "openingA": "先给脱衣噼啪的现象，再解释积累和释放",
+      "openingB": "从接触后分开的两种材料，追踪电荷去向",
+      "visualNeed": "需电荷转移与放电示意；现有气球/金属罐静电感应图不适用",
+      "status": "先补湿度/材料专门来源",
+      "scienceBoundary": "与已做静电感应概念接近，排期需间隔；LOC挑战页不能当来源"
+    },
+    {
+      "priority": 7,
+      "id": "evaporation-fan-drying",
+      "field": "清洁/天气",
+      "question": "吹的是常温风，湿衣服为什么可能更快干？",
+      "audienceReason": "晾衣场景实用，常温风也促干有反差",
+      "demandEvidence": [],
+      "evidenceLevel": "联合关键词检索多数家电广告或无关，尚无有效直接需求证据",
+      "scienceSources": [
+        "http://hyperphysics.phy-astr.gsu.edu/hbase/Kinetic/vappre.html"
+      ],
+      "lesson": "蒸发与水汽交换、湿度等共同作用；不写成只有温度决定",
+      "openingA": "同样温度，一边空气静止、一边流动",
+      "openingB": "把衣物附近水汽层可视化，再解释空气交换",
+      "visualNeed": "新增表面蒸发/水汽边界与流动图；不套用结露反方向",
+      "status": "先补空气流动和具体条件证据",
+      "scienceBoundary": "不是加速倍数实测，不保证所有湿度/织物条件一致"
+    },
+    {
+      "priority": 8,
+      "id": "suction-cup-seal",
+      "field": "家居/压强",
+      "question": "吸盘边缘进一点气，为什么就容易掉？",
+      "audienceReason": "浴室挂钩常见问题，密封破坏容易可视化",
+      "demandEvidence": [],
+      "evidenceLevel": "本轮吸管+吸盘组合查询被母婴广告污染，单独查询受限，无有效需求证据",
+      "scienceSources": [],
+      "lesson": "压差、密封、接触和受力条件，不能笼统称真空在拉",
+      "openingA": "密封与边缘进气的分屏",
+      "openingB": "问“它在吸墙，还是空气在压它？”并讲清受力",
+      "visualNeed": "专用吸盘剖面/内外压力与漏气变化",
+      "status": "先补科学和需求证据",
+      "scienceBoundary": "与已做静水压不同；不能用ρgh资料证明吸盘机制"
+    },
+    {
+      "priority": 9,
+      "id": "ice-floating-density",
+      "field": "材料/水",
+      "question": "同样是水，结冰后为什么能浮在水上？",
+      "audienceReason": "熟悉现象、结构反直觉，有迁移价值",
+      "demandEvidence": [
+        "https://www.bilibili.com/video/BV16ALB6UEiy"
+      ],
+      "evidenceLevel": "相关冰山稳定性题有观看，非冰密度问题直接规模",
+      "scienceSources": [
+        "https://www.sciencelearn.org.nz/resources/1009-water-density"
+      ],
+      "lesson": "读取页面实际为Water density：结冰形成开放结构密度变小；液态水密度随温度非单调",
+      "openingA": "等质量水与冰的体积对比",
+      "openingB": "问“同一种物质，固体怎么反倒浮起来？”",
+      "visualNeed": "新增开放结构与密度/浮力图；普通加热膨胀图不能代替冰晶结构",
+      "status": "待选题去重与开发",
+      "scienceBoundary": "原请求错误slug页面canonical为1009-water-density，现以正确题名和规范地址引用；不能把水密度材料当保暖依据。"
+    },
+    {
+      "priority": 10,
+      "id": "spiral-water-current-event",
+      "field": "水流/观察",
+      "question": "这道水流为什么看起来自己扭成螺旋？",
+      "audienceReason": "当日可见怪现象，天然评论提问入口",
+      "demandEvidence": [
+        "https://www.bilibili.com/video/BV1Cv1vzNEVA"
+      ],
+      "evidenceLevel": "当日B站热门与公开评论已取到；原视频未完整观看、机制未核清",
+      "scienceSources": [],
+      "lesson": "待确认是何种流动、观察条件与机制，当前不能写确定答案",
+      "openingA": "须先取得并理解具体可播放原片，再拟原创开头",
+      "openingB": "不能从标题或评论的“测地线”猜物理机制",
+      "visualNeed": "待核机制后判断，可能需真实实验或复杂流动制作",
+      "status": "研究候选，不进入制作",
+      "scienceBoundary": "只研究需求，不搬运原视频；不能套用锅内对流图解释"
+    },
+    {
+      "priority": 11,
+      "id": "hot-cold-water-sound",
+      "field": "声音/厨房",
+      "question": "为什么同样倒水，冷热水的声音可能不一样？",
+      "audienceReason": "听觉盲猜互动性强，先体验再解释",
+      "demandEvidence": [
+        "https://www.bilibili.com/video/BV1GH4y1p7vE"
+      ],
+      "evidenceLevel": "多年前大号长视频高累计量，不能证明我们短视频能复制",
+      "scienceSources": [],
+      "lesson": "需要核对具体声源机制及条件，不先用一个术语包揽",
+      "openingA": "先放两段可核实的原始/自录声音让观众猜",
+      "openingB": "给答案后解释差别来自哪种变化",
+      "visualNeed": "需可信的真实或明确合成实验声音；单纯换TTS不是演示",
+      "status": "先补原片/来源与可靠音频",
+      "scienceBoundary": "现有13分钟原视频的标题和数字不等于已理解全部因果；不冒充音频实测"
+    },
+    {
+      "priority": 12,
+      "id": "microwave-metal-variation",
+      "field": "厨房/电器",
+      "question": "炉腔也是金属，为什么使用说明又限制金属容器？",
+      "audienceReason": "熟悉规则中的表面矛盾，有明确疑问",
+      "demandEvidence": [
+        "https://www.bilibili.com/video/BV1VHmGBCEkV",
+        "https://www.bilibili.com/video/BV1ns76zgELA"
+      ],
+      "evidenceLevel": "多作品有累计观看，但混有搬运/危险实验，应去重降权",
+      "scienceSources": [],
+      "lesson": "材料形状、边缘、电场与设备许可条件需分别核查",
+      "openingA": "仅解释炉腔和容器条件差别，不做危险模仿",
+      "openingB": "用准确场分布说明边缘条件，而非夸张打火",
+      "visualNeed": "需新电场边缘/放电图",
+      "status": "暂缓：近期微波炉已做两题",
+      "scienceBoundary": "优先题材多样性；不得以“金属都安全/全危险”绝对化"
+    }
+  ]
+}
