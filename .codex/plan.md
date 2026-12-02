@@ -851,5 +851,5 @@ Plan docs/short-video/hot-discovery-plan.md. New source adapters (Douyin public 
 - [x] 复用项目初始化/任务流/治理及 verification-loop；核对当前分支与远端。
 - [x] 明确选择63个源码/测试/文档文件，排除私有收据、运行数据和生成媒体。
 - [x] 全量单元2978项、Python16项通过；提交前浏览器与钩子复核。
-- [ ] 正常提交并推送当前分支，核对远端SHA与同步状态。
+- [x] 正常提交并推送当前分支，核对远端SHA与同步状态。
 - 无schema/线上运行变更；失败保留本地提交重试，禁止force push。
