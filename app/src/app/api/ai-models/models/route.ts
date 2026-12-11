@@ -6,6 +6,7 @@ import {
   usesAsyncVideoApi,
   asyncVideoApiBase,
 } from "@/lib/async-video-settings";
+import { MUSE_VIDEO_MODEL } from "@/lib/muse2api-settings";
 
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api:ai-models:models");
@@ -128,6 +129,14 @@ async function fetchModelsFromProvider(
   if (slug.startsWith("custom-") || apiProtocol) {
     const protocol = apiProtocol || "openai";
     switch (protocol) {
+      case "muse2api": {
+        if (!baseUrl) return null;
+        const models = await fetchOpenAICompatibleModels(
+          apiKey,
+          asyncVideoApiBase(baseUrl)
+        );
+        return models?.filter(({ id }) => id === MUSE_VIDEO_MODEL) ?? null;
+      }
       case "openai":
       case "mistral":
       case "cohere":

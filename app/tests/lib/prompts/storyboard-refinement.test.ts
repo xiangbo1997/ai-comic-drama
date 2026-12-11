@@ -31,6 +31,35 @@ const bible = [
 ];
 
 describe("buildStoryboardPrompt · 叙事评审修订回注", () => {
+  it("补全读取原镜动作、时长与连续性依据，首帧不能提前演完交接", () => {
+    const prompt = buildStoryboardPrompt(
+      [
+        {
+          ...scenes[0],
+          duration: 7,
+          actionBeat: "林小满右手把蛋糕盒放到餐桌左沿，松手后盒留在桌上",
+          cameraMovement: "static",
+          locationKey: "别墅客厅",
+          screenSide: { 林小满: "left" },
+          characterOutfits: [{ name: "林小满", outfit: "灰色外套" }],
+        },
+      ],
+      bible
+    );
+    for (const detail of [
+      "7",
+      "右手把蛋糕盒放到餐桌左沿",
+      "static",
+      "别墅客厅",
+      "left",
+      "灰色外套",
+    ]) {
+      expect(prompt).toContain(detail);
+    }
+    expect(prompt).toContain("起始状态→");
+    expect(prompt).toContain('"actionBeat"');
+  });
+
   it("无 refinement（首轮）→ 不出现修订块，行为与接入前一致", () => {
     const prompt = buildStoryboardPrompt(scenes, bible);
     expect(prompt).not.toContain("修订重生成");

@@ -1,3 +1,5 @@
+import { ProductionReadinessError } from "./production-readiness";
+
 type ValidationFeedback = { validationError: string };
 
 // 仅捕获同步稿件校验错误；模型请求在catch外，未知结果不能触发下一次请求。
@@ -19,6 +21,8 @@ export async function prepareWithCorrections<Batch>(
     try {
       return { batch: actions.parse(draft), attempts };
     } catch (error) {
+      // 缺少物理图解是开发任务，继续付费修稿也不能凭空增加绘图能力。
+      if (error instanceof ProductionReadinessError) throw error;
       if (attempts >= 2) throw error;
       feedback = {
         validationError:
@@ -53,6 +57,7 @@ export async function reviewWithCorrections<Batch, Review>(
       actions.assertApproved(review, batch);
       return { batch, review };
     } catch (error) {
+      if (error instanceof ProductionReadinessError) throw error;
       if (attempt >= 2) throw error;
     }
     const raw = await actions.repair(batch, review, attempt + 1);

@@ -33,6 +33,8 @@ import {
 } from "./types";
 import { ModelSelector } from "./ModelSelector";
 import { useToast } from "@/components/ui/toast";
+import { usesChatGPTSpeechTest } from "@/lib/tts-connectivity";
+import { JIMENG_VIDEO_MODELS } from "@/lib/jimeng-cli-settings";
 
 interface ConfigDialogProps {
   provider: AIProvider;
@@ -51,13 +53,21 @@ export function ConfigDialog({
   const supportedAuth = providerAuthMethods[provider.slug] || [
     "API_KEY" as AuthType,
   ];
-  const showAuthTabs = supportedAuth.length > 1;
   const [authType, setAuthType] = useState<AuthType>(
     existingConfig?.authType || "API_KEY"
   );
   const [apiKey, setApiKey] = useState("");
+  const initialProtocol =
+    existingConfig?.apiProtocol ||
+    provider.apiProtocol ||
+    getDefaultProtocolForProvider(provider.slug);
+  const initialModel =
+    existingConfig?.selectedModel || provider.models[0]?.id || "";
   const [selectedModel, setSelectedModel] = useState(
-    existingConfig?.selectedModel || provider.models[0]?.id || ""
+    initialProtocol === "jimeng-cli" &&
+      !Object.hasOwn(JIMENG_VIDEO_MODELS, initialModel)
+      ? "seedance2.0_fast_vision"
+      : initialModel
   );
   const [isDefault, setIsDefault] = useState(
     existingConfig?.isDefault || false
@@ -110,7 +120,14 @@ export function ConfigDialog({
       getDefaultProtocolForProvider(provider.slug)
   );
 
-  const urlValidation = customBaseUrl ? normalizeBaseUrl(customBaseUrl) : null;
+  const isJimengCli = selectedProtocol === "jimeng-cli";
+  const showAuthTabs = !isJimengCli && supportedAuth.length > 1;
+  const effectiveAuthType = isJimengCli ? "OAUTH" : authType;
+  const urlValidation =
+    !isJimengCli && customBaseUrl ? normalizeBaseUrl(customBaseUrl) : null;
+  const testSpeech =
+    provider.category === "TTS" &&
+    usesChatGPTSpeechTest(selectedProtocol, customBaseUrl || provider.baseUrl);
   const currentProtocol = API_PROTOCOLS.find((p) => p.id === selectedProtocol);
   const availableProtocols = useMemo(
     () => getProtocolsForCategory(provider.category),
@@ -137,7 +154,7 @@ export function ConfigDialog({
   const handleTest = async () => {
     const currentApiKey =
       apiKey || (existingConfig?.hasApiKey ? "__EXISTING__" : "");
-    if (existingConfig || !currentApiKey) {
+    if (existingConfig || (!currentApiKey && !isJimengCli)) {
       if (existingConfig) {
         setTesting(true);
         setTestResult(null);
@@ -149,9 +166,11 @@ export function ConfigDialog({
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 modelId: selectedModel || undefined,
-                customBaseUrl: customBaseUrl.trim() || undefined,
+                customBaseUrl: isJimengCli
+                  ? undefined
+                  : customBaseUrl.trim() || undefined,
                 apiProtocol: selectedProtocol || undefined,
-                apiKey: apiKey.trim() || undefined,
+                apiKey: isJimengCli ? undefined : apiKey.trim() || undefined,
                 extraConfig,
               }),
             }
@@ -159,7 +178,10 @@ export function ConfigDialog({
           const data = await res.json();
           setTestResult({
             success: data.success,
-            message: data.message || (data.success ? "连接成功" : "连接失败"),
+            message:
+              data.message ||
+              data.error ||
+              (data.success ? "连接成功" : "连接失败"),
             latency: data.latency,
             errorType: data.errorType,
             suggestion: data.suggestion,
@@ -190,18 +212,21 @@ export function ConfigDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           providerId: provider.id,
-          apiKey,
-          customBaseUrl: customBaseUrl.trim() || null,
+          apiKey: isJimengCli ? undefined : apiKey,
+          customBaseUrl: isJimengCli ? null : customBaseUrl.trim() || null,
           extraConfig: Object.keys(extraConfig).length > 0 ? extraConfig : null,
           modelId: selectedModel || undefined,
           apiProtocol: selectedProtocol || undefined,
-          authType,
+          authType: effectiveAuthType,
         }),
       });
       const data = await res.json();
       setTestResult({
         success: data.success,
-        message: data.message || (data.success ? "连接成功" : "连接失败"),
+        message:
+          data.message ||
+          data.error ||
+          (data.success ? "连接成功" : "连接失败"),
         latency: data.latency,
         errorType: data.errorType,
         suggestion: data.suggestion,
@@ -228,10 +253,11 @@ export function ConfigDialog({
         providerId: provider.id,
         selectedModel,
         isDefault,
-        customBaseUrl:
-          urlValidation?.normalized || customBaseUrl.trim() || null,
+        customBaseUrl: isJimengCli
+          ? null
+          : urlValidation?.normalized || customBaseUrl.trim() || null,
         apiProtocol: selectedProtocol,
-        authType,
+        authType: effectiveAuthType,
       };
 
       // ChatGPT token 设置 30 天过期
@@ -241,9 +267,9 @@ export function ConfigDialog({
         body.tokenExpiresAt = expires.toISOString();
       }
 
-      if (apiKey) {
+      if (!isJimengCli && apiKey) {
         body.apiKey = apiKey;
-      } else if (!existingConfig) {
+      } else if (!isJimengCli && !existingConfig) {
         toast.warning(
           authType === "CHATGPT_TOKEN"
             ? "请输入 Access Token"
@@ -325,7 +351,7 @@ export function ConfigDialog({
           )}
 
           {/* ChatGPT Token 引导 */}
-          {authType === "CHATGPT_TOKEN" && (
+          {!isJimengCli && authType === "CHATGPT_TOKEN" && (
             <div className="space-y-2 rounded-lg border border-yellow-500/20 bg-yellow-500/10 p-3">
               <div className="flex items-start gap-2">
                 <Info
@@ -408,7 +434,17 @@ export function ConfigDialog({
           )}
 
           {/* 凭证输入 */}
-          {authType === "CHATGPT_TOKEN" ? (
+          {isJimengCli ? (
+            <div className="border-primary/20 bg-primary/10 space-y-2 rounded-lg border p-3 text-sm">
+              <p>使用服务器已授权的即梦账号，无需填写 API Key。</p>
+              <p className="text-muted-foreground text-xs">
+                请由管理员完成即梦登录授权，并绑定当前网站账号。检查授权和模型列表不会提交视频任务或消耗生成积分。
+              </p>
+              <p className="text-muted-foreground text-xs">
+                此通道目前用于视频画板的参考图模式。逐镜和按段生成暂不可用，请到视频画板选择参考图生成视频。
+              </p>
+            </div>
+          ) : authType === "CHATGPT_TOKEN" ? (
             <div>
               <label className="text-muted-foreground mb-1 block text-sm">
                 Access Token
@@ -475,7 +511,7 @@ export function ConfigDialog({
           )}
 
           {/* ChatGPT Token 需要代理地址 */}
-          {authType === "CHATGPT_TOKEN" && (
+          {!isJimengCli && authType === "CHATGPT_TOKEN" && (
             <div>
               <label className="text-muted-foreground mb-1 block text-sm">
                 代理地址 <span className="text-red-400">*</span>
@@ -495,14 +531,32 @@ export function ConfigDialog({
             </div>
           )}
 
-          <ModelSelector
-            provider={provider}
-            selectedModel={selectedModel}
-            onModelChange={setSelectedModel}
-            apiKey={apiKey}
-            customBaseUrl={customBaseUrl}
-            existingConfig={existingConfig}
-          />
+          {isJimengCli ? (
+            <label className="block space-y-1 text-sm">
+              <span>选择即梦视频模型</span>
+              <select
+                aria-label="选择即梦视频模型"
+                disabled={testing || saving}
+                value={selectedModel}
+                onChange={(e) => setSelectedModel(e.target.value)}
+                className="bg-secondary text-foreground w-full rounded-lg px-4 py-2"
+              >
+                <option value="seedance2.0_fast_vision">
+                  Seedance 2.0 Fast
+                </option>
+                <option value="Seedance_2.5_flash">Seedance 2.5 Flash</option>
+              </select>
+            </label>
+          ) : (
+            <ModelSelector
+              provider={provider}
+              selectedModel={selectedModel}
+              onModelChange={setSelectedModel}
+              apiKey={apiKey}
+              customBaseUrl={customBaseUrl}
+              existingConfig={existingConfig}
+            />
+          )}
 
           {provider.category === "LLM" && selectedProtocol === "openai" && (
             <label className="block space-y-2">
@@ -562,7 +616,17 @@ export function ConfigDialog({
               <div className="space-y-2">
                 <select
                   value={selectedProtocol}
-                  onChange={(e) => setSelectedProtocol(e.target.value)}
+                  aria-label="API 协议"
+                  disabled={testing || saving}
+                  onChange={(e) => {
+                    setSelectedProtocol(e.target.value);
+                    setTestResult(null);
+                    if (
+                      e.target.value === "jimeng-cli" &&
+                      !Object.hasOwn(JIMENG_VIDEO_MODELS, selectedModel)
+                    )
+                      setSelectedModel("seedance2.0_fast_vision");
+                  }}
                   className="bg-secondary text-foreground focus:ring-primary w-full rounded-lg px-4 py-2 focus:ring-2 focus:outline-none"
                 >
                   {visibleProtocols.map((protocol) => (
@@ -595,11 +659,17 @@ export function ConfigDialog({
                 <p className="text-muted-foreground text-xs">
                   {currentProtocol.description}
                 </p>
-                {provider.category === "TTS" ? (
+                {isJimengCli ? (
+                  <p className="text-muted-foreground text-xs">
+                    授权状态由服务器管理；需要登录或绑定时，请联系管理员。
+                  </p>
+                ) : provider.category === "TTS" ? (
                   <p className="text-muted-foreground text-xs">
                     Grok 网关 /tts 请选择 Grok；chatgpt-tts 的 /audio/speech
-                    请选择 OpenAI
-                    兼容。测试仅检查鉴权和模型登记，不生成付费音频。
+                    请选择 OpenAI 兼容。
+                    {testSpeech
+                      ? "测试将生成一小段语音，供应方可能计费。"
+                      : "测试仅检查鉴权和模型登记。"}
                   </p>
                 ) : (
                   <p className="text-muted-foreground text-xs">
@@ -624,73 +694,51 @@ export function ConfigDialog({
             )}
           </div>
 
-          <div>
-            <label className="text-muted-foreground mb-1 block text-sm">
-              自定义中转节点{" "}
-              <span className="text-muted-foreground">(可选)</span>
-            </label>
-            <input
-              type="url"
-              value={customBaseUrl}
-              onChange={(e) => setCustomBaseUrl(e.target.value)}
-              placeholder={
-                currentProtocol?.defaultBaseUrl ||
-                provider.baseUrl ||
-                "留空使用默认地址"
-              }
-              className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary w-full rounded-lg px-4 py-2 focus:ring-2 focus:outline-none"
-            />
+          {!isJimengCli && (
+            <div>
+              <label className="text-muted-foreground mb-1 block text-sm">
+                自定义中转节点{" "}
+                <span className="text-muted-foreground">(可选)</span>
+              </label>
+              <input
+                type="url"
+                value={customBaseUrl}
+                onChange={(e) => setCustomBaseUrl(e.target.value)}
+                placeholder={
+                  currentProtocol?.defaultBaseUrl ||
+                  provider.baseUrl ||
+                  "留空使用默认地址"
+                }
+                className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary w-full rounded-lg px-4 py-2 focus:ring-2 focus:outline-none"
+              />
 
-            {urlValidation && urlValidation.warnings.length > 0 && (
-              <div className="mt-2 rounded-lg border border-yellow-500/30 bg-yellow-500/20 p-2">
-                <div className="flex items-start gap-2">
-                  <AlertTriangle
-                    size={14}
-                    className="mt-0.5 flex-shrink-0 text-yellow-400"
-                  />
-                  <div className="space-y-1 text-xs text-yellow-300">
-                    {urlValidation.warnings.map((warning, i) => (
-                      <p key={i}>{warning}</p>
-                    ))}
+              {urlValidation && urlValidation.warnings.length > 0 && (
+                <div className="mt-2 rounded-lg border border-yellow-500/30 bg-yellow-500/20 p-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle
+                      size={14}
+                      className="mt-0.5 flex-shrink-0 text-yellow-400"
+                    />
+                    <div className="space-y-1 text-xs text-yellow-300">
+                      {urlValidation.warnings.map((warning, i) => (
+                        <p key={i}>{warning}</p>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {(customBaseUrl || currentProtocol) && (
-              <div className="bg-secondary/50 mt-2 rounded-lg p-2">
-                <p className="text-muted-foreground mb-1 text-xs">
-                  API 地址预览：
-                </p>
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-muted-foreground w-12 text-xs">
-                      接口:
-                    </span>
-                    <code className="bg-card rounded px-2 py-0.5 text-xs break-all text-green-400">
-                      {generateUrlPreview(
-                        customBaseUrl ||
-                          currentProtocol?.defaultBaseUrl ||
-                          provider.baseUrl ||
-                          "",
-                        currentProtocol!,
-                        provider.category,
-                        "main"
-                      ).replace(
-                        /\/chat\/completions$/,
-                        provider.category === "LLM" &&
-                          extraConfig.webSearchTransport === "responses"
-                          ? "/responses"
-                          : "/chat/completions"
-                      )}
-                    </code>
-                  </div>
-                  {currentProtocol?.endpoints[provider.category]?.list && (
+              {(customBaseUrl || currentProtocol) && (
+                <div className="bg-secondary/50 mt-2 rounded-lg p-2">
+                  <p className="text-muted-foreground mb-1 text-xs">
+                    API 地址预览：
+                  </p>
+                  <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <span className="text-muted-foreground w-12 text-xs">
-                        模型:
+                        接口:
                       </span>
-                      <code className="bg-card text-primary rounded px-2 py-0.5 text-xs break-all">
+                      <code className="bg-card rounded px-2 py-0.5 text-xs break-all text-green-400">
                         {generateUrlPreview(
                           customBaseUrl ||
                             currentProtocol?.defaultBaseUrl ||
@@ -698,19 +746,43 @@ export function ConfigDialog({
                             "",
                           currentProtocol!,
                           provider.category,
-                          "list"
+                          "main"
+                        ).replace(
+                          /\/chat\/completions$/,
+                          provider.category === "LLM" &&
+                            extraConfig.webSearchTransport === "responses"
+                            ? "/responses"
+                            : "/chat/completions"
                         )}
                       </code>
                     </div>
-                  )}
+                    {currentProtocol?.endpoints[provider.category]?.list && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-muted-foreground w-12 text-xs">
+                          模型:
+                        </span>
+                        <code className="bg-card text-primary rounded px-2 py-0.5 text-xs break-all">
+                          {generateUrlPreview(
+                            customBaseUrl ||
+                              currentProtocol?.defaultBaseUrl ||
+                              provider.baseUrl ||
+                              "",
+                            currentProtocol!,
+                            provider.category,
+                            "list"
+                          )}
+                        </code>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            <p className="text-muted-foreground mt-1 text-xs">
-              如需使用代理或中转服务，请填写基础 URL（不含接口路径）
-            </p>
-          </div>
+              <p className="text-muted-foreground mt-1 text-xs">
+                如需使用代理或中转服务，请填写基础 URL（不含接口路径）
+              </p>
+            </div>
+          )}
 
           <label className="flex cursor-pointer items-center gap-2">
             <input
@@ -819,11 +891,11 @@ export function ConfigDialog({
             </div>
           )}
 
-          <div className="flex gap-3 pt-4">
+          <div className="grid grid-cols-2 gap-3 pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="bg-secondary text-foreground hover:bg-secondary/80 rounded-lg px-4 py-2 transition"
+              className="bg-secondary text-foreground hover:bg-secondary/80 order-2 rounded-lg px-4 py-2 whitespace-nowrap transition"
             >
               取消
             </button>
@@ -831,22 +903,34 @@ export function ConfigDialog({
               type="button"
               onClick={handleTest}
               disabled={testing || saving}
-              className="bg-secondary text-foreground hover:bg-secondary/80 flex items-center gap-2 rounded-lg px-4 py-2 transition disabled:opacity-50"
+              aria-busy={testing || undefined}
+              className="bg-secondary text-foreground hover:bg-secondary/80 order-1 col-span-2 flex items-center justify-center gap-2 rounded-lg px-4 py-2 whitespace-nowrap transition disabled:opacity-50"
             >
               {testing ? (
                 <Loader2 size={16} className="animate-spin" />
               ) : (
                 <TestTube size={16} />
               )}
-              测试
+              {isJimengCli
+                ? testing
+                  ? "正在检查即梦授权…"
+                  : "检查即梦授权和模型"
+                : testSpeech
+                  ? testing
+                    ? "正在测试语音合成…"
+                    : "测试语音合成"
+                  : testing
+                    ? "正在测试连接…"
+                    : "测试"}
             </button>
             <button
               type="submit"
               disabled={saving || testing}
-              className="bg-primary text-foreground hover:bg-primary/90 flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 transition disabled:opacity-50"
+              aria-busy={saving || undefined}
+              className="bg-primary text-foreground hover:bg-primary/90 order-3 flex items-center justify-center gap-2 rounded-lg px-4 py-2 whitespace-nowrap transition disabled:opacity-50"
             >
               {saving && <Loader2 size={16} className="animate-spin" />}
-              保存
+              {saving ? "正在保存配置…" : "保存配置"}
             </button>
           </div>
         </form>

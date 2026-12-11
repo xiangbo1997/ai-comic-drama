@@ -131,6 +131,7 @@ export const openaiCompatibleLLM: LLMProvider = {
           max_tokens: options.maxTokens,
         }),
         signal: options.signal,
+        headersTimeout: options.headersTimeout,
       },
       "LLM API error",
       options.disableRetries ? "none" : "standard"
@@ -429,7 +430,8 @@ export const openaiCompatibleImage: ImageProvider = {
       );
     }
 
-    const size = ASPECT_RATIO_TO_SIZE[aspectRatio] || "1024x1024";
+    const size =
+      options.size ?? ASPECT_RATIO_TO_SIZE[aspectRatio] ?? "1024x1024";
     // 用户显式配置的模型一律直接使用，不再因「不在 SUPPORTED_IMAGE_MODELS 白名单」
     // 就静默替换成 dall-e-3。
     //

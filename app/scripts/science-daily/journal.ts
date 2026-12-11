@@ -75,3 +75,15 @@ export class ModelJournal {
     }
   }
 }
+
+/** 恢复复用提交时的真实输入，提示升级不能覆盖原请求或改变指纹。 */
+export async function frozenPrompt(file: string, build: () => string) {
+  try {
+    return await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const input = build();
+  await writeFile(file, input, { mode: 0o600, flag: "wx" });
+  return input;
+}

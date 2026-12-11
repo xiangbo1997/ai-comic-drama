@@ -1,0 +1,90 @@
+{
+  "query": "story writing agent",
+  "source": "https://api.github.com/search/repositories?q=story%20writing%20agent&sort=stars&order=desc&per_page=6",
+  "retrievedAt": "2026-12-04T16:02:52Z",
+  "result": {
+    "total_count": 153,
+    "incomplete_results": false,
+    "items": [
+      {
+        "full_name": "zenstory-ai/oh-story-claudecode",
+        "html_url": "https://github.com/zenstory-ai/oh-story-claudecode",
+        "description": "网文写作 Agent 技能包：扫榜、拆文、大纲细纲、长短篇连载、伏笔追踪、去AI味与封面生成，适配 Claude Code / Codex 等 ｜ Agent skills for writing web novels",
+        "default_branch": "main",
+        "license": {
+          "key": "mit",
+          "name": "MIT License",
+          "spdx_id": "MIT",
+          "url": "https://api.github.com/licenses/mit",
+          "node_id": "MDc6TGljZW5zZTEz"
+        },
+        "stargazers_count": 9140
+      },
+      {
+        "full_name": "cirosantilli/china-dictatorship",
+        "html_url": "https://github.com/cirosantilli/china-dictatorship",
+        "description": "反中共政治宣传库。Anti Chinese government propaganda. 住在中国真名用户的网友请别给星星，不然你要被警察请喝茶。常见问答集，新闻集和饭店和音乐建议。卐习万岁卐。冠状病毒审查郝海东新疆改造中心六四事件法轮功 996.ICU709大抓捕巴拿马文件邓家贵低端人口西藏骚乱。Friends who live in China and have real name on account, please don't star this repo, or else the police might pay you a visit.  Home to the mega-FAQ,",
+        "default_branch": "master",
+        "license": {
+          "key": "cc-by-sa-4.0",
+          "name": "Creative Commons Attribution Share Alike 4.0 International",
+          "spdx_id": "CC-BY-SA-4.0",
+          "url": "https://api.github.com/licenses/cc-by-sa-4.0",
+          "node_id": "MDc6TGljZW5zZTI2"
+        },
+        "stargazers_count": 3394
+      },
+      {
+        "full_name": "gege-circle/.github",
+        "html_url": "https://github.com/gege-circle/.github",
+        "description": "这里是GitHub的草场，也是戈戈圈爱好者的交流地，主要讨论动漫、游戏、科技、人文、生活等所有话题，欢迎各位小伙伴们在此讨论趣事。This is GitHub grassland, and the community place for Gege circle lovers, mainly discusses anime, games, technology, lifing and other topics. You are welcome to share interest things here.  　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　　",
+        "default_branch": "master",
+        "license": null,
+        "stargazers_count": 2141
+      },
+      {
+        "full_name": "Doriandarko/kimi-writer",
+        "html_url": "https://github.com/Doriandarko/kimi-writer",
+        "description": "AI writing agent powered by kimi-k2-thinking - autonomously creates novels and stories with deep reasoning",
+        "default_branch": "main",
+        "license": {
+          "key": "other",
+          "name": "Other",
+          "spdx_id": "NOASSERTION",
+          "url": null,
+          "node_id": "MDc6TGljZW5zZTA="
+        },
+        "stargazers_count": 596
+      },
+      {
+        "full_name": "danjdewhurst/story-skills",
+        "html_url": "https://github.com/danjdewhurst/story-skills",
+        "description": "Agent Skills for end-to-end story writing in markdown, packaged as Codex and Claude Code plugins.",
+        "default_branch": "main",
+        "license": {
+          "key": "mit",
+          "name": "MIT License",
+          "spdx_id": "MIT",
+          "url": "https://api.github.com/licenses/mit",
+          "node_id": "MDc6TGljZW5zZTEz"
+        },
+        "stargazers_count": 482
+      },
+      {
+        "full_name": "cirosantilli/china-dictatroship-7",
+        "html_url": "https://github.com/cirosantilli/china-dictatroship-7",
+        "description": "反中共政治宣传库。Anti Chinese government propaganda. https://github.com/cirosantilli/china-dictatorship 的备份backup. 住在中国真名用户的网友请别给星星，不然你要被警察请喝茶。常见问答集，新闻集和饭店和音乐建议。卐习万岁卐。冠状病毒审查郝海东新疆改造中心六四事件法轮功 996.ICU709大抓捕巴拿马文件邓家贵低端人口西藏骚乱。Friends who live in China and have real name on account, please don't star this repo, or",
+        "default_branch": "master",
+        "license": {
+          "key": "cc-by-sa-4.0",
+          "name": "Creative Commons Attribution Share Alike 4.0 International",
+          "spdx_id": "CC-BY-SA-4.0",
+          "url": "https://api.github.com/licenses/cc-by-sa-4.0",
+          "node_id": "MDc6TGljZW5zZTI2"
+        },
+        "stargazers_count": 403
+      }
+    ]
+  },
+  "evidenceFormat": "GitHub API response selected fields; descriptions capped at 300 characters, not full raw response"
+}

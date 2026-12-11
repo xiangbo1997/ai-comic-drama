@@ -1,0 +1,80 @@
+[
+  {
+    "type": "WordBoundary",
+    "offset": 1015410,
+    "duration": 3608330,
+    "text": "不过"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 7458750,
+    "duration": 4767910,
+    "text": "真空"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 12355830,
+    "duration": 1932910,
+    "text": "挡"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 14288750,
+    "duration": 902080,
+    "text": "不"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 15190830,
+    "duration": 1546250,
+    "text": "住"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 16865830,
+    "duration": 1804160,
+    "text": "热"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 18670000,
+    "duration": 3608330,
+    "text": "辐射"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 24984580,
+    "duration": 2963750,
+    "text": "还要"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 27948330,
+    "duration": 2061660,
+    "text": "靠"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 30267910,
+    "duration": 4252500,
+    "text": "反射"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 34649580,
+    "duration": 4510410,
+    "text": "表面"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 40190830,
+    "duration": 5670000,
+    "text": "减少"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 45989580,
+    "duration": 4897080,
+    "text": "散热"
+  }
+]

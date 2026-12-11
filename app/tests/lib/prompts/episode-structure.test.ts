@@ -174,7 +174,7 @@ describe("结尾钩子规则：无条件适用（含第 1 集）", () => {
   });
 });
 
-describe("九宫格分镜表：钩子分明", () => {
+describe("九宫格分镜表：保留原稿顺序与结局", () => {
   const script: DramaScriptArtifact = {
     filmTitle: "苍潮",
     genre: "热血",
@@ -197,11 +197,14 @@ describe("九宫格分镜表：钩子分明", () => {
     ],
   };
 
-  it("system + user 强调第 1 格冲突最高点、第 9 格悬念钩子", () => {
-    expect(STORYBOARD_TABLE_SYSTEM).toContain("冲突最高点");
-    expect(STORYBOARD_TABLE_SYSTEM).toContain("悬念钩子");
+  it("概览保留揭秘时机与完结，不用固定套路篡改故事", () => {
+    expect(STORYBOARD_TABLE_SYSTEM).toContain("不提前展示后段揭秘");
+    expect(STORYBOARD_TABLE_SYSTEM).toContain("独立完结故事保留结局");
+    expect(STORYBOARD_TABLE_SYSTEM).not.toContain("绝不完整收尾");
     const u = buildStoryboardTableUserPrompt(script);
-    expect(u).toContain("冲突最高点");
+    expect(u).toContain("保留原稿顺序、揭晓时机和结局");
+    expect(u).toContain("省略不表示从生产分镜删除");
+    expect(u).not.toContain("第 1 格是冲突最高点");
   });
 });
 

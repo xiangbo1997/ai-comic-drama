@@ -6,8 +6,10 @@
  */
 
 import { createHmac } from "node:crypto";
+import { safeFetch } from "@/lib/url-guard";
 import type { VideoProvider } from "../types";
 import { trimUrl, fetchWithError } from "./base";
+import { requestSignal } from "./async-video-transport";
 import { pollUntilDone, type PollStep } from "./poll";
 import { nearestVideoDuration } from "@/services/generation/video-segmenter";
 
@@ -16,6 +18,9 @@ const KLING_DURATIONS = [5, 10] as const;
 const KLING_DEFAULT_BASE_URL = "https://api-beijing.klingai.com";
 const KLING_POLL_INTERVAL_MS = 5_000;
 const KLING_POLL_TIMEOUT_MS = 600_000;
+const KLING_DATA_IMAGE =
+  /^data:image\/(?:jpeg|png);base64,([A-Za-z0-9+/]+={0,2})$/;
+const KLING_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 type KlingExtraConfig = Record<string, string> | undefined;
 
@@ -119,6 +124,10 @@ export const klingVideo: VideoProvider = {
     if (!["std", "pro"].includes(mode)) {
       throw new Error("Kling 生成模式必须为 std 或 pro");
     }
+    const sound = config.extraConfig?.sound;
+    if (sound !== undefined && sound !== "on" && sound !== "off") {
+      throw new Error("Kling sound 必须为 on 或 off");
+    }
     const prompt = [
       options.identityPrompt?.trim(),
       options.prompt?.trim() || "gentle camera movement",
@@ -126,9 +135,20 @@ export const klingVideo: VideoProvider = {
       .filter(Boolean)
       .join("\n");
     const baseUrl = config.baseUrl || KLING_DEFAULT_BASE_URL;
-    const submitResponse = await fetchWithError(
-      klingUrl(baseUrl, "/videos/image2video"),
-      {
+    const submitUrl = klingUrl(baseUrl, "/videos/image2video");
+    let taskId = options.resumeTaskId?.trim();
+    if (!taskId) {
+      const privateImage = options.imageUrl.startsWith("data:");
+      const image = privateImage
+        ? KLING_DATA_IMAGE.exec(options.imageUrl)?.[1]
+        : options.imageUrl;
+      if (
+        !image ||
+        (privateImage &&
+          Buffer.byteLength(image, "base64") > KLING_MAX_IMAGE_BYTES)
+      )
+        throw new Error("可灵首帧需为 10 MiB 内的 JPEG 或 PNG 图片");
+      const init = {
         method: "POST",
         headers: {
           Authorization: authorization,
@@ -136,28 +156,53 @@ export const klingVideo: VideoProvider = {
         },
         body: JSON.stringify({
           model_name: config.model || "kling-v2-6",
-          image: options.imageUrl,
+          image,
           prompt,
           mode,
+          // 仅显式配置时传音频参数，避免改变现有任务行为和费用。
+          ...(sound !== undefined ? { sound } : {}),
           duration: String(duration),
         }),
-        signal,
-      },
-      "Kling 视频生成提交失败",
-      "submit"
-    );
-    const submitData = assertKlingSuccess(
-      await submitResponse.json(),
-      "视频生成提交"
-    );
-    const taskId = submitData.task_id;
-    if (typeof taskId !== "string" || !taskId) {
-      throw new Error("Kling 视频生成提交失败：响应缺少任务 id");
+        signal: privateImage ? requestSignal(signal, 60_000) : signal,
+      };
+      // 私有图片上游拒绝时只报告 HTTP 与业务码，避免正文回显提交图。
+      if (privateImage) {
+        const response = await safeFetch(submitUrl, {
+          ...init,
+          redirect: "error",
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || result?.code !== 0) {
+          const code =
+            typeof result?.code === "number" ? `，业务码 ${result.code}` : "";
+          throw new Error(`可灵视频提交失败（HTTP ${response.status}${code}）`);
+        }
+        taskId =
+          typeof result?.data?.task_id === "string"
+            ? result.data.task_id
+            : undefined;
+      } else {
+        const response = await fetchWithError(
+          submitUrl,
+          init,
+          "Kling 视频生成提交失败",
+          "submit"
+        );
+        const result = assertKlingSuccess(
+          await response.json(),
+          "视频生成提交"
+        );
+        taskId =
+          typeof result.task_id === "string" ? result.task_id : undefined;
+      }
+      if (!taskId) throw new Error("Kling 视频生成提交失败：响应缺少任务 id");
     }
+    await options.onTaskSubmitted?.(taskId);
+    const encodedTaskId = encodeURIComponent(taskId);
 
     const step = async (): Promise<PollStep<string>> => {
       const response = await fetchWithError(
-        klingUrl(baseUrl, `/videos/image2video/${encodeURIComponent(taskId)}`),
+        klingUrl(baseUrl, `/videos/image2video/${encodedTaskId}`),
         {
           headers: {
             Authorization: createKlingAuthorization(config),

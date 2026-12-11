@@ -10,6 +10,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { prisma } from "@/lib/prisma";
 import { ScriptZ } from "@/lib/short-video/contracts";
+import { AutomationConfigZ } from "@/lib/short-video/automation";
 import { invariant } from "@/lib/short-video/errors";
 import { uploadFileFromPath, storageIdentityFromUrl } from "@/services/storage";
 import {
@@ -223,17 +224,35 @@ export async function automationPackageDownload(
 ) {
   const item = await ownedItem(userId, itemId, automationId);
   invariant(
-    item.status === "PACKAGE_READY",
+    [
+      "PACKAGE_READY",
+      "AWAITING_REVIEW",
+      "WAITING_CONNECTION",
+      "PUBLISHED",
+      "AWAITING_SCHEDULE",
+      "SCHEDULED",
+      "PUBLISHING",
+      "AWAITING_MANUAL",
+      "PUBLICATION_CANCELLED",
+    ].includes(item.status),
     409,
     "PACKAGE_NOT_READY",
     "发布包尚未就绪，请查看任务记录"
   );
+  const day = await prisma.svAutomationDay.findUniqueOrThrow({
+    where: { id: item.dayId },
+  });
+  const science =
+    AutomationConfigZ.parse(day.config).contentType === "LIFE_PHYSICS";
+  const operationKey = science
+    ? `science:${item.automationId}:${day.localDate}:${item.ideaId.slice("science:".length)}:package`
+    : key(itemId);
   const artifact = await prisma.svArtifact.findFirst({
     where: {
       userId,
       videoId: item.videoId!,
       runId: item.renderRunId,
-      operationKey: key(itemId),
+      operationKey,
       kind: "PACKAGE",
       archivedAt: null,
       verifiedAt: { not: null },

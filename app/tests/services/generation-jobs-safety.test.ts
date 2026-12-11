@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   sceneRead: vi.fn(),
   director: vi.fn(),
   tail: vi.fn(),
+  videoConfig: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
@@ -44,11 +45,7 @@ vi.mock("@/lib/ai-config", () => ({
     model: "test",
     apiKey: "test",
   }),
-  getUserVideoConfig: async () => ({
-    protocol: "runway",
-    model: "test",
-    apiKey: "test",
-  }),
+  getUserVideoConfig: mocks.videoConfig,
   getUserLLMConfig: async () => null,
 }));
 vi.mock("@/lib/system-config", () => ({
@@ -107,6 +104,11 @@ const internal = {
 };
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.videoConfig.mockResolvedValue({
+    protocol: "runway",
+    model: "test",
+    apiKey: "test",
+  });
   mocks.background.length = 0;
   mocks.claim.mockResolvedValue(true);
   mocks.sceneRead.mockResolvedValue(null);
@@ -126,6 +128,47 @@ beforeEach(() => {
 });
 
 describe("confirmed generation job safety", () => {
+  it("blocks Jimeng on the legacy endpoint before creating or charging a task", async () => {
+    mocks.videoConfig.mockResolvedValueOnce({
+      protocol: "jimeng-cli",
+      model: "seedance2.0_fast_vision",
+      apiKey: "",
+    });
+    await expect(
+      submitVideoJob("u1", { imageUrl: "image", prompt: "move" })
+    ).rejects.toMatchObject({ status: 409 });
+    expect(mocks.background).toHaveLength(0);
+    expect(mocks.charge).not.toHaveBeenCalled();
+    expect(mocks.video).not.toHaveBeenCalled();
+  });
+  it("reserves the scene before returning an exclusive editor video task", async () => {
+    await submitVideoJob("u1", {
+      imageUrl: "image",
+      projectId: "p1",
+      sceneId: "s1",
+      singleScene: true,
+    });
+    expect(mocks.scene).toHaveBeenCalledWith({
+      where: { id: "s1", projectId: "p1", videoStatus: { not: "PROCESSING" } },
+      data: { videoStatus: "PROCESSING" },
+    });
+    await Promise.all(mocks.background);
+  });
+
+  it("rejects a duplicate exclusive editor video request before spending provider credits", async () => {
+    mocks.scene.mockResolvedValueOnce({ count: 0 });
+    await expect(
+      submitVideoJob("u1", {
+        imageUrl: "image",
+        projectId: "p1",
+        sceneId: "s1",
+        singleScene: true,
+      })
+    ).rejects.toMatchObject({ status: 409 });
+    expect(mocks.video).not.toHaveBeenCalled();
+    expect(mocks.charge).not.toHaveBeenCalled();
+  });
+
   it("preserves an authored video prompt after director success and supplies the authored camera", async () => {
     const authored =
       "固定机位；阿宁右手握门把，向内拉门直到全开，末段停住，左手始终持杯";

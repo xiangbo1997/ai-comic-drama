@@ -1076,3 +1076,1059 @@ Web 生产构建退出0：编译75秒、完整 TypeScript 56秒、72静态页面
 
 ## 2026-12-02T12:40:50.760102+00:00 正常推送成功
 1839f9d已推送，远端SHA核对一致、ahead/behind=0/0；提交钩子无源码修改。本次仅补交验收记录，私有产物保留本地。
+
+
+## 视频提交HTTP402排查（2026-12-02）
+
+2026-12-02只读排查视频生成失败：两次14:51 UTC请求在创建阶段被cn-vapi返回HTTP402，未取得正文任务ID，没有进入轮询/下载；默认配置仍kling-o3。402通常为付款、额度或费用预留校验问题，但Provider丢弃上游正文，不能断言具体余额或账单。两任务积分流水0条、变动0，task.cost=10是预估而非实扣；14:52一笔-3是另一个图片任务，与视频无关。无付费复现、配置或业务数据写入、部署/重启或应用源码修改。先前模型列表测试只证明登记/鉴权，不证明付费权限或余额。最新线上健康版本prompt-quality-3874da8011ea。证据.codex/artifacts/video-failure-20261202/。已用sequential-thinking，沿用项目init/taskflow/governance；MCP五核心enabled，不修改全局权限。一次只读SQL误用amount列后按schema改delta成功。
+
+
+## 2026-12-03 日更能力衔接排查
+
+已先调用sequential-thinking，读取项目init/taskflow/governance、ECC TDD/security补充，MCP五核心enabled；沿用现有权限。timer准时启动，4次模型全COMPLETED，初稿topics=[]，两修稿试图用compare/layers/flow冒充尚未实现的摩尔纹、薄膜干涉及双金属温控，质量门禁阻止后续语音/成片。原稿与收据已私有备份，不重投收费请求。需把能力缺口与可修格式错误分开，保留候选待开发及具体原因，不减物理演示。
+
+
+## 2026-12-03 日更能力衔接：已修流程，今日内容仍待开发
+
+今天北京时间09:00定时器正常触发，约09:07在稿件/图解校验阶段停止。真实当日4份模型请求均COMPLETED，初稿topics为空，两轮修稿选了摩尔纹、薄膜干涉、双金属温控，但renderer均未实现；最终水壶explain为flow被质量门禁阻止。今天没有进入语音/成片制作，与昨日中转视频402无关。
+
+本轮实现ProductionReadinessError与三项实际已核实能力缺口，写稿/修稿支持productionBlockers结构；缺renderer不再作为可修格式错误继续收费修稿，普通格式/审稿错误仍共用原两轮额度。runner保存待开发原因/错误码，能力不足保留NEEDS_ATTENTION，不伪造成片通过。未开发三种新renderer，不能称今天三条已恢复。
+
+测试RED为新模块尚未实现；实现后6文件48回归通过。能力+恢复局部行100%、分支87.5%、函数100%，非全项目。完整pnpm type-check退出0，定向eslint/格式及diff检查通过；独立esbuild与原配置--check、替换后--check均通过。离线重放今天原写稿/第一修稿发现三项NEEDS_RENDERER，无任何新模型调用；原账本SHA029f9a86cd8f16e7d25e470a05dfb92101d1328adbb27a8bd981dd1632a83c5b不变。
+
+仅在flock锁内原子更新独立science-daily bundle。私有回退/backup/science-readiness-20261203T012500Z含旧源码、旧bundle、原state及请求账本；Web/worker PID、profile/env、今日全部原文件哈希均未变，timer enabled/active；未重启今日生产任务、没有reset-failed伪装成功、未更改Key/模型/质量审核、未公开发布。新付费模型/配音调用0，未产生新成片；原自动4次模型调用金额未知。
+
+用户可选澄清已给出，尚未收到回复；先按“修流程并保留待开发”范围完成可独立进行的修复。三题物理图解开发、真实稿件与成片审核和今天交付尚未完成。证据.codex/artifacts/science-readiness-20261203/，应用补丁未提交Git。
+
+
+## 2026-12-03T11:57:21.612874+00:00 12月3日日更完整恢复
+用户反馈今日再次中断，继续执行实际恢复。加载init/taskflow/governance与ECC TDD/verification；未授权/未使用子Agent。只改独立科普流程与图解，主站和worker保持。
+
+
+## 2026-12-03T12:07:30.295871+00:00 恢复制作
+三专用renderer实际实现；50TS+5新Python+16旧Python、完整类型/lint/格式/独立bundle检查通过。独立真实图文审核1/3次已通过，原4请求未改。flock内安装编辑稿与真实审核proof，已恢复同日service，013正在SPEECH；成片门禁仍待。辅助脚本两次cwd错误、首轮ImageChops.colorize错误均已记录修复，无未知重投。
+
+
+## 2026-12-03T12:14:54.489212+00:00 原拒绝与定点修订
+013原成片被真实模型拒绝：抽帧不足以看清小位移→大花纹变化。保留原COMPLETED拒绝及旧媒体，按用户本轮恢复授权使用已有有界人工修订门禁；改为同尺度移动前/后并排。新增回归先RED后GREEN，6Python通过；原配音SHA记录待终验。014/015已READY，不复做。人工图文审核的原预览因一次预览重建被覆盖，已按保存的原renderer重建并逐一SHA匹配原审核证据，新预览分目录保留，未冒用新图旧审批。已实现机制错配改回可修稿Error（原两轮内），真正productionBlockers仍停止。最新49相关TS、完整类型/lint/build/check通过，013修订正在原service制作，成片复核尚待。
+
+
+## 2026-12-03T12:17:49.468033+00:00 最终验收
+013修订真实复核通过，013/014/015全部READY/COMPLETED，原service exit0。264文件2987单元+6新/16旧Python、完整类型/lint/格式/bundle/check通过；三包CRC/12文件SHA与本人HTTP视频/封面/ZIP、每日任务3/3、匿名401通过。完成日重入全部当日文件SHA不变。原4模型/来源/提示均不变，共9直接模型（本轮新5），供应方金额未知；013原TTS复用。原拒绝与媒体保留，未降门槛。主站/worker启动时间仍12月1日，定时器下一次12月4日09:00，无投稿。完整听审/连续观看/观众效果未验证。
+
+
+## 2026-12-03T14:07:31.738562+00:00 短剧质量与热榜审计
+加载三项目协议及TDD/verification-loop；五MCP已安装，权限维持平台基线。已保留science-daily工作区，分派trend_audit/storyboard_quality/independent_review。
+
+
+### 2026-12-03T14:18:52.464588+00:00 短剧质量阶段验证
+已复现4项红灯：制作上下文丢失、真实补全声口缺失、九格终局串原稿中段、无效/重复源镜绑定；修复后43项通过。追加API保存/权限等回归后6文件80项通过。类型检查首轮暴露CharacterBibleEntry遗漏speechFingerprint，进一步确认上游本地schema也剥离语言指纹/人物功能；新增真实agent回归先失败，再复用共享schema补齐，5文件45项通过且类型检查通过。全量首次265文件3021项通过（新增上游测试前快照）。多段时长/实测配音由独立agent实现并审核，未付费生成/部署。
+
+
+## 2026-12-03T14:25:09.527671+00:00 短剧质量最终验收
+最终源码650文件与隔离构建快照SHA256全一致；隔离Next/webpack编译、完整TS及72静态页构建通过（使用合成build-only配置，不复制生产env，不连生产DB）。最终串行全量266文件3022项通过。第二轮在并行build时原short-video-browser-driver二维码等待用例5秒超时（1failed/3021passed）；未改测试，构建结束后单独12项通过，再完整3022项通过。定向ESLint/Prettier/diff与文档链接/36秒示例求和通过。未付费调用、迁移、发布、提交/推送或部署；已有science-daily差异保留。
+
+
+## 2026-12-03T14:42:02.900250+00:00 剧查查接入与钩子研究
+本轮加载market-research与项目本域剧作/镜头技能，沿用TDD/安全/验证及三项目协议。重用三个已有agent：来源调查、钩子实现、独立审核。Exa缺key401已记录；官方DataEye页发现adxray-app.dataeye.com真实Web入口。
+
+
+## 2026-12-03T15:09:57.055600+00:00 剧查查与钩子实现验收
+真实公开JS核出官方listHotRanking及content字段，匿名实际401；Google新闻解析公共原链接+safeFetch原文读取已跑通11月AI当期报道。复用已验证本人responses配置执行一次真实native搜索；另2次文字分析，首UNKNOWN保留，后PARTIAL五部。金额未知，无媒体请求。TDD与独立复核修复500残留数据假成功、BOARD_DATA误当剧情、元数据/正文编辑自报PASS、删计划绕过、任务缺owner读取失败稿问题。类型测试auth null断言已正确修复。最终隔离webpack/完整TS/72静态页通过，659源码SHA完全一致；8浏览器通过；最终全单元进行中。
+
+
+### 2026-12-03T15:10:44.652828+00:00 最终全量通过
+最终源码全量279文件3122项全部通过（45.62s），含本轮poll缺owner403与所有稿分镜门禁。8项组件浏览器、完整TS、定向lint/format/diff、659源码零差异隔离build全部通过。公开搜索及两次分析真实请求共3笔、搜索tools10/citations4，费用未知；无媒体、发布、迁移、部署或线上配置变化。原有science-daily和前轮短剧本地差异保留。
+
+
+## 2026-12-03T15:22:47.092605+00:00 制片人导入与动态市场上线
+只读核实生产Web/worker、基线snapshot及deploy旧脚本全dirty同步风险，采用已验证基线白名单overlay。agent后续任务传递失败，未将其当实现完成。
+
+
+## 2026-12-03T15:44:14.408284+00:00 制片人导入与定期市场上线完成
+最终部署 producer-import-8a0380441cc9。工作区3146项、精确release3093项、浏览器10项通过；完整TS/定向lint/format/diff通过。隔离1042输入文件、Web73页/worker build+check/market bundle通过。切换57.82秒、零在途、counts/env不变，旧静态1162保留；32+9内外网检查通过，两服务active/零重启。市场timer按日08:30北京已启用（首次12月4日08:30:24，仅主动获取过市场参考用户）。science bundleSHA与timer不变。备份/backup/producer-import-20261203T153911Z；无schema/模型配置/发布开关修改，无新媒体生成或公开发布。新增导入/市场主线程完成，无新增独立终审或真实AI导入质量验收，边界详文档。
+
+
+## 2026-12-03 Import parser hotfix
+Import hotfix begun. Read taskflow/governance/init and supplementary TDD/verification skills. Existing init retained, no permission modifications. Baseline six parser tests passed. Added six regressions fail as expected. First append attempt used wrong relative path and did not modify source; corrected path. Retain unrelated dirty science files.
+
+
+## 2026-12-03 Import hotfix verification
+Implemented explicit shot/camera enums in prompt, reusable composite shot normalization plus exact English aliases, strict unknown rejection, concise path-only JSON validation errors, metadata/action-labelled/multiline speech handling. Offline original source: 109 blocks, all offsets retained; 12 explicit labelled dialogue entries; unattributed quotes warned for review. 55 tests passed, coverage lines94.64%/branches80.76%. Isolated source differs from deployed manifest in exactly service + regression test. Backed up current build/environment/database. Worker/science/market bundles remain untouched. Superseded initial build stopped (143) before deploying because offline test found one metadata edge case.
+
+
+## 2026-12-03 Import hotfix deployed
+Published import-fix-fc6d5c06cf97 from frozen latest-release source. Only two app source/test files differ from previous manifest. Web-only switch 3.8s, worker PID unchanged; business counts/environment unchanged. 34 smoke checks passed. Science/market bundles and timers preserved. Failed input task remains FAILED, checkpoint and source retained. No live LLM/paid generation or independent reviewer used for this hotfix. Private copied input fixture removed after offline regression.
+
+
+## 2026-12-04 Import description hotfix
+Started description hotfix, failedTask cmx88jmef00000q32cwh6l65d (2026-12-04 00:19 UTC). Prior taskflow/TDD/verification/governance skills reused. Read-only DB only so far. Exact invalid description and code unknown; do not claim confirmed too-short.
+
+
+## 2026-12-04 Producer AI review/refinement
+Implemented user-requested automatic reviewer/refiner, bounded total3 model calls. Failed content candidates yield saved needs_review draft rather than task FAILED; unknown networking/config errors still technical failures. Pending review pauses producer with no red failure and no character/scene progression; backend rejects bypass. Only pending script can be replaced. Completed pending import does not stay permanently cached. New source-dialogue bindings require adjacent original evidence naming character; subtitle quotes excluded from speech. Separate pure validator and safe diagnostics retained. Validation tests:72 PASS, coverage94.35% lines/82.01% branches; browser3 PASS. Intermediate line-newline regex regression fixed; browser fixture missing worldviewDraft corrected. First real LLM test hit90s timeout introduced in provisional budget; restored original300s per call, route900s matches max3 calls/client16min poll. Second read-only real text run in progress. No media generation/DB writes in tests.
+
+
+## 2026-12-04 Final source and review verification
+Real model checks exposed source-level issues beyond mocked regression: relation evidence for gender, genuine sourceQuote lacking canonical name, and reference-only segments missing duration. Fixed with precise grounded normalization and separate discriminated reference/shot contracts; invalid invented quotes remain rejected. Batched cast errors sent to reviewer with named problems. Metadata does not create 1-second placeholder shots. Re-audit may resume saved candidate; final reviewer reuse1 call produced9 scenes/7 characters/SOURCE_BOUND with needs_review for cake box/luggage continuity and90sec natural performance. No business DB writes/media from live checks. First internal release61ca published with pause safeguards; final corrected release377764e8f734 being built before second web-only switch. No independent developer agent review claimed.
+
+
+## 2026-12-04 Review/refinement final deployment
+Published final import-review-377764e8f734 after real source verification. Frozen app has14 explicit overlays, no science dirty sources. Web-only switch 3.52s, worker PID unchanged. Business counts/env unchanged,34 smoke PASS. Science/market bundle hashes/timers unchanged. Real source2018chars retained,9scenes/7roles; reviewer needs_review for actual continuity/performance questions, no false approved state. Read-only live text checks used configured model; no business writes/media. Existing failed task/checkpoint untouched; resume original draft uses new pipeline.
+
+
+## 2026-12-04 Screenplay writing module
+Applying taskflow plus TDD/security/backend/frontend and verification-loop supplements. Read reference workflow, existing producer persistence, model selector, auth and schema. Context7 consulted for schema-driven prompt. No subagents spawned; no new permission requirements.
+
+
+## 2026-12-04 Design/review scope update
+Spawned3 design agents (product, architecture, UX), all analysis-only. User explicitly requested2 independent reviewers; queue after designers release concurrency slots. No new app implementation in this design phase; proposed TDD outline archived outside test discovery. Architecture audit differentiates browser continuation from durable scheduling.
+
+
+## 2026-12-04 Screenplay design and audit completed
+Completed three design reports, consolidated plan and acceptance cases, two independent audit reports. Quality reviewer closed5 design blockers and incorporated4 acceptance points; engineering reviewer confirmed6P0+9P1 design contracts explicit. Both independently re-reviewed final design. No app source implementation; initial proposed tests archived as non-discovered text. Main decisions: formal dedicated tables+durable worker, per-medium units, object locks/raw revision authority, manifest-backed review, bounded authorized revisions, disabled transport retries+attempt ledger, safe unknown/pause/late commit, unique handoff, privacy/budget/ops integration.
+
+
+## 2026-12-04 Screenplay implementation
+Started implementation of reviewed screenplay design, user explicitly requested coding and deployment. Created shared type contract and task artifacts. Reuse taskflow/TDD/security/frontend/backend/verification skills already read. No deployment or data mutations yet.
+
+
+## 2026-12-04 Asset library design / implementation paused
+Active task changed by explicit user instruction: asset-library design only. Spawned3 design-only agents. Stopped further screenplay coding/tests/build and new real validation submissions; preserved partial code, DB test fixtures, reviewer reports and outstanding bugs. No production schema migration or deployment occurred. Paused isolated workspace with lock/runEpoch and SIGTERM to dedicated validation worker; current paid request may finish/candidate preserved, no new calls.
+
+### 2026-12-04 Asset design final review
+Three design-only agents delivered product, generation and architecture reports. Root consolidated design and37 acceptance cases. Separate independent quality and engineering reviewers inspected final contracts and source facts; quality3P1 and engineering2P1+3P2 closed at design level by original reviewers. Integrated §8.1–8.3 covers immutable outputs, legacy write cutover, finalize/private delivery/async APIs. README indexed design. No app/schema writes, model submissions or deployment in this phase.
+
+
+## 2026-12-04 Asset library implementation
+User authorized development. Re-read init/taskflow/governance and TDD/security/verification skills; MCP five core servers already enabled. Existing permissions preserved under current unrestricted profile. Saved tracked file content baseline for unrelated-change verification; queried current Prisma transaction docs. Started three bounded implementation agents.
+
+
+## 2026-12-04T11:16:16.027859+00:00 Asset library development delivery
+三位实现者完成数据/生成/前端，root完成API、严格分镜生成和旧writer保护。两位全新审核者独立红测并复审：工程4P1/2P2、质量4P1及编辑草稿P2关闭。开发使用两个ai_comic_verify_assets前缀隔离库；从旧committed schema只重放3份资产migration，16Library表/0Writing表/退款索引成立。首次隔离build软链越Turbopack根失败，改副本内依赖硬链接后code0，不改变生产配置。真实gpt-image-2七次输出转私有，隔离账本-15，供应商金额未知，生产0写入。独立静态复核同框空间错误保留待修，未补抽或假批准。未重启服务；science文件相对任务起始hash零变更。凭据/私有媒体加入gitignore。
+
+
+## 2026-12-04T11:28:54.772497+00:00 Asset library release
+Release start: production health import-review-377764e8f734; Web/short-video worker active, science service preexisting failed, market/science timers waiting. No production changes yet. Taskflow/governance retained; authorize deploy from latest user message.
+
+
+## 2026-12-04 五仓库研究
+
+初始化：读取备用路径三个项目技能及market-research；sequential-thinking已触发；codex mcp list显示五核心server enabled；exa抓取401，回退shell git。权限服从本会话developer danger-full-access/never，无需改变全局settings。保留此前部署context，新增repositoryResearch20261204子段。已按用户授权启动三个研究agent。
+
+
+## 2026-12-04 五仓库研究完成
+
+完成：三agent交付五份源码研究；主agent完成00基线和综合README，12项提取任务。两路独立复核已纳入（Jellyfish前端更正React/Vite、样貌定义不等于输出保证、T08估时范围）。全部内容仅文档，无业务、DB、服务、外部项目运行或付费模型调用。
+
+
+## 2026-12-04T11:47:47.631868+00:00 Asset library deployed
+Deployed assets-ec16401902d1 to comic.cloudsentryai.com/assets. User explicitly authorized production migration/deployment; no repeated permission. Exact prior production snapshot plus asset allowlist/generic privacy dependency, no Writing routes/nav/schema/client. Three additive SQLs recorded in migration history. Shared short-video worker was necessarily rebuilt/restarted because its bundled image/video persistence also needed asset fencing; original entry/source/other business preserved. Web+both generation workers active NRestarts0; unrelated failed science service and active timers/bundles unchanged. Only3asset env keys changed, private directories700. Production business counts unchanged;0new paid/model calls. Backup /backup/asset-library-20261204T113214Z includes old.next/client/env/worker/DB and new exact source/client/bundles.1408 old static resources retained.
+
+## 2026-12-04 今日科普恢复
+已复用前段诊断；创建science-recovery-20261204原始快照。遵循init/taskflow/governance，ECC TDD补充。顺序思考已触发；权限以当前danger-full-access/never为准，不改权限配置。原SEARCH UNKNOWN与WRITE COMPLETED保留。
+
+
+## 2026-12-04 开源研究首批开发
+
+已读取taskflow/tdd-workflow/verification-loop及security-review（处理来源用户输入与导出回执）；sequential-thinking完成初始推理；保存本轮文件before快照，沿用已有init权限，未改变全局设置。
+
+新增三机制与21模式；先写Python和契约失败用例后实现，修复初轮缺少6种独立图景的问题。新增5物理测试与56项TS通过。辅助命令首次相对路径错误/缺tsx根目录解析与unittest discover不能识别连字符文件均未调用模型，已纠正绝对目录/显式测试运行。真实图文审稿1次三题全通过，证据/图片hash和COMPLETED收据绑定。原2请求未变。
+
+成片实审结果：016首版前3镜布局重复被拒；017批准；018预测镜错误把同力标成同效果被拒。均为真实COMPLETED，未伪造通过。先新增无文字区域画面区分和预测标注回归，016改外观/分层/磁场与涡流联动/食物传热，018修同力预测标签。原媒体/拒绝/21段TTS归档，通过既有first轮最多2条人工媒体修订恢复，单独有界复核，不动正常3条上限。8项新Python测试通过，真实trace仅目标模块行覆盖98.15%（216行中212行），首个trace命令因unittest argv未执行测试，保留失败日志，未将虚假100%计作验收。
+
+首批RED：缺少新模块的预期失败；GREEN首轮测试fixture误将工厂函数作结构克隆，修正为调用hookScript()，随后54项通过。实际媒体和导出/审核98项通过；移动浏览器1项通过。初次tsc发现已有生成Prisma缺Writing模型，prisma generate仅更新本地node_modules，重试全量tsc通过，无DB操作。新增核心模块覆盖率lines100%、branches93.38%。
+
+今日三条全部READY，真实下载与幂等核验通过。最终发布独立bundle能力提示与修订renderer一致，未改变原quality gates或额度。Web/asset/shortvideo PID不变。完整恢复文档与证据已同步。
+
+
+## 2026-12-04 开源研究首批开发验收
+
+最终全量3324/3324通过0跳过；第一轮全量唯一失败旧prompt测试要求强制高潮/悬念，与新原稿保真规则冲突，改为保留顺序/结局回归后通过，未删/跳过测试。新增核心3模块覆盖lines/statements/functions100%、branches95.77%。浏览器1/1通过；真实合成器输出与工具不可用故障回归通过。tsc、task eslint、隔离next build --webpack通过。build副本与最终源码仅storyboard-coverage.ts存在Prettier换行差异，逐段diff已核对，无行为差异。
+
+
+## 2026-12-04 恢复剧本撰写
+
+读取暂停handoff和工程/内容review；沿用本会话init，已触发sequential-thinking，启用taskflow/TDD/security/verification/E2E；保存源码和专项测试before。当前已有多项先前修复，禁止以旧审计直接推断代码现状。
+
+
+## 2026-12-04 剧本撰写模块参考研究（本轮）
+
+用户明确要求参考所贴产品流程并在 GitHub 搜索，分多个 agent 分析生成文档。交付为可指导后续开发的总报告和产品、源码模式、质量验收三份专题。保留现有业务实现与未关闭审核，不扩散代码改动、不调用付费模型、不部署。
+MCP 五项已启用（codex mcp list）。沿用现有初始化，不改全局权限。当前环境权限由 developer 指定，未执行旧模板中的全局权限同步。前序单测会话36337结果已收集：3文件34测试通过，仅是此前三项局部改动验证，不能作为模块验收。三个 agent 写不同专题；本轮主 agent 负责整合与复核。
+
+
+## 2026-12-04 剧本模块参考研究交付
+
+- 已完成3个专题agent与主agent整合：总报告＋产品、GitHub、质量验收、开发计划共5份文档；约4.6万字符。既有5仓＋新增3仓，新增4组GitHub搜索与18条固定SHA源码引用检查。
+- 文档见 `docs/research/screenplay-module-reference-2026-12-04/README.md`，已更新motion-comic文档入口。
+- 校验：128个本地引用（含URL解码和绝对路径行号）、20个源文件SHA256指纹、JSON解析及文档路径通过；证据 `verification.json`。首轮检查器未处理%28与:path行号产生假阳性，修正检查器后通过，无需修改原有效引用。
+- 明确旧实现未关闭风险：列表活跃规划统计、失败候选画布文案、预算12及累计语义、未保存局部job、Part控制、历史恢复与事件台账。245次调用仅流程推算。
+- 本轮仅研究文档，未修改业务代码、运行付费模型或生产迁移/部署；不能称40集质量或模块发布通过。前序34个局部单测通过记录仅归属前序修订，不替代本轮后续实现验收。
+
+
+## 2026-12-04 文档审核后继续剧本开发
+
+用户授权审核后直接开发。先文档交叉审核，修正阻断；再完成P0统计/预算/前置失败回归以及历史查看恢复。保存本轮before快照，不动其他未提交工作，不执行生产迁移部署。验收为单元、隔离数据库、浏览器、类型/构建及独立复核。
+
+
+### 剧本开发首轮验证与后续核心交互
+
+- 两路交叉审核可进入开发，已回写修订/锁定、单段广告交接、历史API和beforeunload边界。
+- 第一批：全量单元3363/3363无跳过，合并隔离DB35/35无跳过，前端9/9，history服务行覆盖100%、分支86.79%。
+- 首次全量Vitest未限制workers，与两份tsc并发导致6GB环境内存/交换压力；主动终止未完成命令，不记通过。限定maxWorkers=2后全量单元通过。后续重检查串行，额外重复tsc已停止。
+- 隔离临时source copy的默认Turbopack拒绝跨根node_modules symlink；使用同份源代码Webpack构建，编译成功，但TS指出isSaved type predicate错误收窄never及DB测试scripts隐式any。已回交对应agent修复，不把编译成功当构建通过。
+- 首批闭环后继续补Part持久化续写范围和真实事件编辑。沿用Job.snapshot存scope，无生产schema变更；事件编辑只改当前schema字段，保存为完整JSON人工原文、全局规划锁与下游stale，不承诺节点级锁。新的改动将重新运行相关验证和最终构建。
+
+
+## 2026-12-04 剧本审核后首批开发完成
+
+- 已完成文档两路交叉审核及口径修订；完成可靠性/当前规划统计、预算累计恢复/估算、全局未保存保护、历史分页对照恢复、Part持久续写范围、事件编辑与轮询保稿。
+- 最终：全量单元3366/3366（947 suites）、隔离PostgreSQL46/46、移动端组件浏览器19/19，均无失败/跳过；scoped ESLint通过。
+- 隔离Webpack完整构建通过（包含TS与路由）；独立worker构建及禁用状态隔离DB自检通过，无提交。37个最终源文件指纹一致。
+- 验证JSON：`.codex/artifacts/screenplay-development-20261204/verification-final.json`，具体日志与RED→GREEN均保留；实现入口 `docs/motion-comic/screenplay-writing-implementation-2026-12-04.md`，使用说明 `screenplay-writing-guide.md`。
+- 历史service lines100%/branches86.79%，展示helper lines91.48%；不是全模块覆盖率。
+- 没有部署、生产迁移或付费模型；不声称真实40集内容/独立文学审阅通过。完整资源/时间/认知台账、细粒度锁、多方案、跨单元交接等保留后续。
+- 整体工作区其他未提交任务均保留；本轮before快照用于按文件回退，不整体reset。
+
+
+## 2026-12-04 剧本模块部署
+
+用户明确授权部署。以当前assets-ec16401902d1准确源码为基线，只叠加已验证剧本文件和必需共享依赖；先备份/隔离构建/preview，再单独事务应用增量Writing迁移、原子切换和独立worker启用。排查Writing/资产/其他生成在途，回退保留新表与稿件。真实40集文学审阅尚未完成，不将功能发布写成内容质量验收。
+
+
+### 剧本发布准备与保护性失败记录
+
+- 从assets-ec16401902d1精确源码构造写作叠加版，其他工作区变化未带入；3272个快照单元/API与46个数据库测试通过。
+- 预发布schema合并首次遗漏User.writingAuthors反向关系，被Prisma校验拦下，补齐后通过。构建配置曾重复experimental，被TS拦下，恢复既有Next配置后完整构建通过。
+- 初次预览资产只读API500，定位为写作隔离测试库原无Library表；仅给隔离库补既有资产增量schema后33项HTTP通过，未放宽检查/未改生产资产schema。
+- 已备份数据库custom dump并pg_restore --list验证。生产增量Writing迁移在事务中完成；迁移保护扫描初次把FK的ON DELETE RESTRICT误判成DELETE语句，事务回滚且未写表，改为语句起始检查后仅11表新增成功。
+- 切换前源码指纹校验捕获运行版本标记.git-commit由旧版变新版的元数据差异；未停服务。改为运行标记不参与源码内容hash，重新预览通过，实际版本screenplay-e02a31d6a7c7，正在受控切换。
+- 源码与测试未因此放宽；所有故障均在生产切换之前停止或回滚对应动作，业务来源、环境及稿件未被覆盖。
+
+
+## 2026-12-04 剧本模块部署完成
+
+- 用户明确授权部署；精确基线assets-ec16401902d1叠加已验收写作模块，线上版本screenplay-e02a31d6a7c7，入口https://comic.cloudsentryai.com/screenplays。
+- 准确快照3272单元/API＋46隔离DB通过、完整Web/TS与文字worker构建、自检通过；33预览HTTP、44生产HTTP及桌面/手机真实浏览器通过。
+- 生产新增11Writing表与1迁移，资产16表保留，仅新增SCREENPLAY_WRITING_ENABLED=true；Web/文字/资产/短视频worker均active，文字worker enabled，NRestarts=0，业务计数/其他bundle/timer不变。
+- 备份/backup/screenplay-20261204T164754Z，含dump/旧.next/环境/client/worker/精确新源码release-source-final.tar.gz与回执。
+- 第一次新版本HTTP通过后，收尾检查字段healthyWorkers与PG返回healthyworkers不一致，自动回退成功；修正后再次发布验证通过。记录真实失败，不隐去。准备阶段Prisma/TS/preview及扫描假阳性已在部署文档记录。
+- 无生产smoke业务写入/付费模型请求，不声称真实40集文学质量通过。最终证据`.codex/artifacts/screenplay-deployment-20261204/final-verification.json`与`docs/motion-comic/screenplay-writing-deployment-2026-12-04.md`。
+
+
+## 2026-12-04 剧本研究与时间分镜
+
+- `codex mcp list` 确认五个核心服务配置为 enabled。Exa 返回缺少 API key 的 401，回退 Google News 公开检索与直接读取媒体、GitHub。当前运行时已注入权限，Linux 未发现旧版 `settings.local.json`，按 `.codex/AGENTS.md` 保留现有全局配置。
+
+- 用户确认采用独立时间分镜模块并授权自审后上线。实现基于已有编剧和项目入口，原稿版本与正式制作草稿分开保存。首版批量时序规则化，真实账号模型逐集显式细化；付费通道结果未知时不自动重复提交。
+- 基于已发布源包白名单叠加变更，Prisma 仅增量 schema patch。隔离数据库和浏览器预览通过后迁移、备份、上线。第一次生产烟测错误触发自动回退，修复会话测试口径后生产验证通过。
+
+## 2026-12-05 时间分镜制作优化上线
+
+- 用上次生产发布的源码白名单构建 Web。增量合并传统稿时按集场及原文引用保留镜头，单句对白可匹配时只替换对应镜。帧位无法安全对齐时重排当场。后续场次标记连戏待核对。
+- 在分镜页面新增逐镜表单、镜头锁定、制片时长预检。编剧审核意见可从确切证据定位到正文。预检与交接共用时长计算。
+- 首次生产切换时 Python 默认客户端的公网健康探测收到 403，自动回退。用可用的 curl 检查公网后重新切换成功，当前版本为 timed-storyboard-66b852b022ad。
+
+## 2026-12-05 永和春首集剧本撰写
+
+已读取项目 init、taskflow、governance 和 content-engine。codex mcp list 五项均 enabled，sequential-thinking 实际可用。Playwright MCP 指定 Chrome 路径缺失，转用 HTTP 与已安装 Playwright Chromium。当前会话权限由运行环境提供，用户级旧 settings.local.json 缺失，未为写作新增本地授权。线上未登录 HTTP 跳转到登录页。
+
+起草并自审第一集，补书面分红承诺和围裙离手动作，将遗嘱范围收束为永和春股份。首次上下文写入调用用了不可用的 python，改用 python3 后两个快照均通过 JSON 校验。现有 Chromium 访问工作台跳转至登录页，API 401。稿件落在工作区单独版本。
+
+## 2026-12-05 剧本撰写功能 1
+
+工作区已有大量编辑。先检查截图和当前源码，启用项目 taskflow、frontend-patterns 和 tdd-workflow。委派产品核对、多方案骨架、开源证据和资料导入，实施沿用现有 Prisma 写作表和任务通道。
+
+用户随后明确截图只作有价值的借鉴。继续沿用现有工作台样式，参考 short-drama 的创作分类、novel-studio 的资料用途、oh-story 的原稿续接和 AI_NovelGenerator 的采用前来源核对。加入明确主稿选择、续写保留主稿末两块、候选过期标识与重生成、参考资料版本校验。三位 agent 并行参与，交叉复核时补主稿歧义、多方案过期后的重生成出口和长文本代理项边界。采用现有 WritingRevision 及任务快照保存多套候选，无额外数据库迁移。
+
+## 2026-12-05 剧本体裁标签与模板
+
+- Codex CLI 核对 5 个核心 MCP 均启用，sequential-thinking 两步已执行。执行环境由会话配置提供权限，按项目配置优先原则保留缺省的全局 settings.local.json。
+- 截图展示参考页面，与当前代码分组存在差异。已备份本轮目标文件，采用复用原标签 ID 的扩展方式。
+
+- 旧标签 ID 保留，新增可下钻选项和家庭伦理冲突。作品设置继续保存标签 ID，写作输入解析完整路径并针对选项附加创作约束。
+- 用单一新表保存个人模板。按登录账号隔离，重复提交同名同组合复用结果，同名不同组合返回冲突。套用只更新表单标签。
+- 定向测试先红后绿。空库全量迁移遇旧 Series 表缺失，改用本轮前 Prisma 结构作为隔离基线，执行本轮 SQL 后校验无差异。
+- 浏览器首轮与源文件格式化并行触发 Vite 重新载入，模板断言也匹配到两个 status。稳定源码重跑全组 23 项通过，补充手选路径断言后定向复测通过。定向 TS 首轮隐式扫描到 bcryptjs 占位，指定 Node 类型后通过。
+
+## 2026-12-05 发布剧本体裁标签与模板
+
+- 用户明确要求执行发布。公网与本机旧健康版本一致。生产尚无 WritingTagTemplate；编剧队列只有 2 条已经成功的历史作业。
+- 使用固定上线源码作为基线。逐处合并本轮标签差异，保留线上特别要求和参考资料行为，并排除工作区已有其他未发布改动。清单保存在 screenplay-tags-release-20261205/exact-manifest.json。
+
+- 固定发布包 screenplay-tags-4e4656c9d3af 完成 Prisma、编剧 worker 和 Web 构建。真实账号在隔离库经桌面和手机验证模板保存、复用、删除和账号隔离。
+- 首次切换的直接编剧自检缺数据库环境变量，旧 Web 和 worker 已自动恢复，确认公网版本正常。事务已安全新增模板表。自检显式加载服务环境后重试成功，复用同一迁移回执。
+- 上线与验收完成，回滚包 /backup/screenplay-tags-20261205T041935Z。隔离预演容器已停止。
+
+## 2026-12-05 特别要求集成核对
+
+- 五个核心 MCP 已启用，沿用会话权限配置。公网健康接口返回 `screenplay-tags-4e4656c9d3af`，该版本的发布脚本有意只取标签及模板改动。发布源码有「表达与特别要求」文本框，工作区另有与截图对应的两组 18 项勾选。
+- 从已发布快照单独叠加现有勾选、校验、设置类型和提示组装。仍使用作品 settings JSON，不涉及 Prisma 迁移。预演补丁含定向测试，可对原发布源码执行 `git apply --check`。预演没有带上参考资料意图和多套骨架。
+- 更新使用说明，标明当前线上与工作区入口状态。
+
+## 2026-12-05 编剧慢请求与特别要求联合发布
+
+- 生产骨架任务等待 300 秒后断开。网关在 328.595 秒后返回 HTTP 200，确认单笔用量与扣费去重凭证，应用没有落盘正文。
+- 编剧等待增至 660 秒。超出默认上限的文字请求把同一时限传到 Undici 响应头。保留超时暂停及禁止自动重发，记录独立超时代码。编剧服务退出限时增为 690 秒。
+- 基于当前生产发布包叠加功能与修复，备份后切换 Web 和编剧 worker。使用原库结构与客户端。旧未知任务按核对结果关闭，工作区置暂停，保留调用尝试和一次预算，无新增调用。
+- 发布版本 screenplay-timeout-279cae5c0c58。可按备份内原 .next、worker、systemd 单元及版本标记恢复运行包。
+
+## 2026-12-05 剧本当前版本审核
+
+五个核心 MCP 均已配置并启用。沿用会话现有权限配置。本次只读核对定位到版本 12 的作品快照，故事骨架 v3 已解析且尚无审核，选择该版执行单步审核。
+
+骨架 v3 审核任务 cmx9yri6900003232ybzjmt2y 已完成，回执 cmx9ytex900061s326513x81o，当前稿和依赖哈希一致，结论 needs_review。文字调用累计从 3 增至 4。用户随后指出操作入口难找并要求重视用户体验。保留现有保存、解析和审核契约，调整编辑器与规划页入口、反馈；回退仅恢复本轮组件、测试、指南和 AGENTS.md 第 8 节。
+
+## 2026-12-05 拆迁款短剧按审核修订
+
+只读确认线上工作区版本 14、骨架 v3 已解析待修订且未锁定。
+
+保存逐条修订稿前版本保护发现工作台已发起按审核修订，故保留独立本地稿并只读跟踪线上两项任务。工作台保留 v3 并生成 v4，当前 v4 复审报告仍待修订。
+
+## 2026-12-05 剧本审核界面发布
+
+运用项目任务流、verification-loop 和 Playwright。用户授权正式发布，切分混合工作区中的 UI 补丁并创建独立构建目录。
+
+上线 screenplay-review-ui-4c6b41ee153c。首次探测回滚后根据实际 Next.js 清单修正括号编码，再切换并核验成功。当前第 4 版留给用户手动操作。
+
+## 2026-12-05 骨架与人物按审核修订探索
+
+在 codex-bootstrap 找到并读取三份项目协议，五项核心 MCP 已启用，采用会话权限。OpenSpec CLI 未安装，读取变更目录及项目文档。核对代码与拆迁款案例，不变更应用代码或生产稿件，无生产模型调用。
+
+## 2026-12-05 骨架局部修订与全剧十维
+
+OpenSpec CLI 在本环境缺失，手动编写 proposal/design/spec/tasks。实现局部替换、候选复审/采用、新版评分覆盖及全剧十维入口。用只读事务核对拆迁款短剧第 7 版及上一份报告，在文档目录保存局部修订稿和审核对照。测试使用独立 PostgreSQL 和模拟模型/API。业务数据无需迁移，线上未变更。
+
+## 2026-12-05 骨架局部修订与全剧十维终审上线
+
+顺序推理和发布验收已记录。上一版源码上仅叠加本轮编剧审核及修订。首次准备脚本定位设置面板函数名有误，修正后生成固定清单。真实浏览器、隔离库预演后备份旧构建和 worker，生产编剧队列空闲时切换。上线成功，隔离运行环境已清理。
+
+## 2026-12-05 拆迁款短剧候选采用
+
+五项核心 MCP 已配置。沿用本会话权限设置。Playwright MCP 缺系统 Chrome，先使用生产数据库只读事务和部署源码定位。上一份候选复审待核对，作品已有新修订任务。
+
+## 2026-12-05 拆迁款短剧候选采用核对
+
+新修订任务成功，输出候选仍保留第 10 集转场为待核对项。逐行核对正文，确认「返回第七日」未注明过渡房。未追加模型调用或替换线上稿。
+
+## 2026-12-05 骨架候选复审反复未过诊断
+
+生产只读查询确认两次候选生成与两次候选复审使用同一 gpt-6.1-sol 配置且都正常返回。两个生成作业使用相同原审核。检查到另一次已有作业继续沿用同一原审核。本轮只读。
+
+## 2026-12-05 剧本候选连续修订
+
+修订重用现有版本记录。保存候选父版本、父版本复审及对应改动，候选复审仍绑定独立记录。遇内容校验失败，保留原修订候选和作业回执。浏览器测试使用本地 Chromium 和模拟 API。
+
+## 2026-12-05 剧本候选连续修订上线
+
+用户明确要求上线。发布快照只合入连续修订，隔离 PostgreSQL 已验收。首次补丁准备的 Python diff 与 GNU diff 边界有差异，统一使用 GNU diff 挑选增量，再用原快照验证补丁。
+
+## 2026-12-05 剧本候选连续修订发布完成
+
+已切换线上 Web 与编剧 worker。候选和复审记录经生产只读核对仍可用。回滚备份在 /backup/screenplay-revision-memory-20261205T075630Z。隔离数据库已停。
+
+## 2026-12-05 修订候选采用按钮排查
+
+使用只读事务核对拆迁款短剧。最近的继续修订任务以内容校验失败结束，未产生新候选。复审列出的读演计时与外部核验仍需补充依据。
+
+## 2026-12-05 骨架采用审核范围修复
+
+线上需求已有原创虚构。最新候选为第 12 份，旧复审仍指出 28 万元首次诉求的文本动机问题，也要求读演、征收、服务、交易和平台核验。引擎保留所有核验意见和证据，标出应在读演或制作处理的事项，从自动局部修订目标排除这些事项。未改采用服务的复审结果、正文哈希或依赖哈希条件。
+
+等待活跃修订完成后运行既有回滚式发布流程。线上同一作品成功生成第 13 份候选，经版本、现行审核依赖核对后通过应用服务提交一次独立候选复审。发布回滚目录为 /backup/screenplay-basis-review-20261205T083303Z。
+
+## 2026-12-05 剧本工作台按钮加载反馈
+
+工作台共享任务提交对象，编辑区按操作、稿件类型和单元匹配后台任务，候选复审与当前稿审核独立反馈。自动运行期间依据触发入口和运行范围选择一个加载按钮。生产状态仍由已有任务轮询提供。回退可还原本轮工作台组件和验收规则改动。
+
+## 2026-12-05 全剧规划修订与审核
+
+已审核骨架第 14 份写建军代第 35 日晚，建国次晚接回已签代班。规划第 2 版改到第 42 日导致两稿冲突，用户明确指出第 42 日有误。规划审稿须引用两稿原句验证冲突，制作核验与读演计时可继续留在报告。编剧后台单独更新，回滚包在 /backup/screenplay-plan-review-20261205T090212Z。
+
+## 2026-12-05 分集大纲和节拍审核
+
+第 1 集大纲审核把转账实现条件、补偿权属和片长实测当作当前环节的问题。大纲与节拍复用已有后续核验字段，严重问题与不匹配证据继续拦截，只有对白意图的稿件可标对白不适用。后台独立更新，回滚包在 /backup/screenplay-unit-draft-review-20261205T092706Z。用户已提交第 1 集第 4 版复审，沿用该任务。
+
+## 2026-12-05 第 1 集写作至制作草稿验收
+
+以已通过的大纲与节拍继续，记录首集从编剧工作台到制作草稿的实际路径。正文复审曾误计制作说明与分镜提示，且需补用户明确要求的真人视频分镜。合并使用传统剧本解析中的台词类型，正文内真实超时继续阻塞。编剧后台回滚包在 /backup/screenplay-script-review-20261205T094243Z。已通过编辑入口补分镜并提交解析。
+
+
+## 2026-12-05 剧本提取资产入口探索
+
+读取 bootstrap 三份项目协议与 openspec-explore。codex mcp list 显示五个核心 MCP 均已启用，当前会话权限沿用生效设置，未改全局配置。根目录和本地 bin 均无 OpenSpec CLI，读取既有变更目录及资产库产品设计作为上下文。资产提取取项目原文或结构化稿快照，支持逐项建档，现有成功回调会关闭提取弹窗。编剧模块当前可通过制作交接把单元正文写入项目。资产提取入口目前从制作项目取稿。定时分镜页面已有资产清单导出。
+
+
+## 2026-12-05 开发并发布剧本资产导入
+
+OpenSpec CLI 不在环境中，依照现有目录格式填写提案、设计、增量规范与任务。目标 ESLint 与既有资产四文件 25 项回归通过。默认 Turbopack 拒绝隔离构建目录指向复用依赖目录的符号链接，改用该站既有 Webpack 构建方式。
+
+
+## 2026-12-05 剧本资产导入发布完成
+
+修正预览脚本的登录重定向断言、测试模型成功状态和本机测试模型的运维 origin 配置，以及保存后候选选择器。全路径重跑通过。使用精确 Web 源码快照和功能覆盖发布。现有 worker PID 核对一致，无数据库迁移，已停止并移除隔离测试容器。回滚及验证记录见部署回执。
+
+
+## 2026-12-05 资产库创建、真实画幅和同人换装设计
+
+读取项目三个协议，五个核心 MCP 已启用，沿用会话权限。OpenSpec CLI 不在 PATH，直接阅读现有剧本资产导入变更，以 openspec-explore 处理本轮设计。三个只读 agent 分别交付导航兼容、创建体验与生成数据调查。查看用户截图，按反馈保留现有创建角色为基准。方案见 docs/motion-comic/asset-library-authoring-design-2026-12-05.md。
+
+
+## 2026-12-05 资产库三级入口、画幅与定妆造型
+
+读取 OpenSpec 提案与实施技能、项目初始化与任务流协议。现有 CLI 不在 PATH，直接维护 refine-asset-authoring。角色沿用现有弹窗，通过事务写入资产记录、兼容角色及原 ID 映射。保留既有单资产计划与历史画幅请求，新增真实规格、独立构图、引导图和造型依赖校验。旧角色从列表按 ID 关联设定，已有图片可通过候选上传。验证仅使用本地隔离库及测试供应商。
+
+## 2026-12-05 资产库创建与换装发布准备
+
+用户明确要求上线。以 script-assets-ef7354ce1c03 发布源码为基线，覆盖 23 个资产创建、站内入口和生成链路文件。生产数据库结构沿用前版。生产资产计划和任务为空，新后台以只读检查验证数据库及退款幂等索引。构建缓存关闭以降低同盘容量占用。第一次发布构建完成编译和类型检查，收集页面数据时缺少独立 DATABASE_URL。改用仅本机隔离 PostgreSQL 和临时凭据重跑，首次后台自检的同一环境缺项也已补齐。
+
+Web 与资产后台切换完成。发布收据位于 .codex/artifacts/asset-authoring-release-20261205/deploy-result.json，回退目录为 /backup/asset-authoring-20261205T124528Z。
+
+
+## 2026-12-05 道具库与场景库卡片设计
+
+核对五项核心 MCP，调用 sequential-thinking，使用 OpenSpec 探索。CLI 未在 PATH，读取工作区现有变更文档。两位只读 agent 报告道具与场景体验、绑定和测试建议。整合见 docs/motion-comic/prop-and-scene-library-design-2026-12-05.md。
+
+
+## 2026-12-05 道具库与场景库卡片开发验收
+
+采用 prop-scene-card-workflows 实施。新增卡片快捷入口、结构化创建和编辑、作品采用失败重试、具体变体字段、审核用途与分镜匹配。工作区前期角色库和六画幅改动沿用。未切换线上版本。
+
+
+## 2026-12-05 道具库、场景库卡片及原角色库上线
+
+以 `asset-authoring-5fc389cb2158` 为基线叠加 26 份源码，范围包括此前已确认的原角色库入口和六画幅改动。Web 与资产后台上线，回退目录 `/backup/prop-scene-20261205T140613Z`，详细收据见 .codex/artifacts/prop-scene-release-20261205/deploy-result.json。
+
+## 2026-12-05 科普日更恢复
+
+- 顺序思考工具已执行，五个核心 MCP 均启用。本 Linux 会话权限由运行配置提供，未生成另一套全局许可文件。
+- 09:00 定时启动。三题在图解能力检查处暂停，市场指导服务同期返回成功。原日状态与请求备份至私有任务证据目录。
+
+- 保留原三题，已补上常白型扭曲向列液晶、耳塞有缝/密合和尺子组合重心的专用图解。图文预审首轮拒绝液晶方向表达及封面断词。用独立横截面标明偏振方向并修正断行，第二轮三题通过。
+- 14:17 UTC 首次补跑发现当日配置指纹与当前已启用配置不符。原配置记录在 04:26 UTC 更新。核对尚无配音或成片请求后，在原锁内对账当天状态的配置指纹，保留原状态副本和原请求回执。14:19 UTC 由服务继续制作。
+- 14:24 UTC 三集全部就绪。网站鉴权下载及同日重启验证通过。流程和证据见当日恢复记录。
+
+
+## 2026-12-05 角色参考图 9:16
+
+核心 MCP 五项已启用，会话权限由 Linux 运行配置提供。线上仍为 prop-scene-41fa6de5a836。已核对该版本源码和本地差异，本地映射匹配供应商代码。
+
+使用 ECC 的 e2e-testing 补足桌面和手机浏览器回归，并补齐带垫图和纯文生图的请求检查。此次验证使用模拟响应，线上仍为 prop-scene-41fa6de5a836。
+
+## 2026-12-05 用户确认发布参考图画幅修复
+
+继续采用项目初始化、任务流、治理协议与 ECC 浏览器验收流程。数据库只读确认 chat2api 的成功配置使用 OpenAI 兼容协议和 gpt-image-2.6。应用共用画幅映射。供应商网页线路声明 1:1、4:3、3:4、16:9、9:16，Codex 线路接收尺寸值。
+
+生产基线叠加两份应用源文件和三份测试。隔离库 db push 后补建已有的退款幂等部分索引，自检通过。构建初次写穿临时基线硬链接，已用上次发布校验通过的归档恢复该副本，生产原包未受影响。切换 Web 与资产后台完成，沿用原生产数据库。回退目录 /backup/reference-ratios-20261205T151631Z。隔离站和数据库已停止。
+
+## 2026-12-05 剧内资产
+已审计顺序思考 MCP、现有 .codex 文档与技能路径。本会话未找到三项旧协议的技能文件，按根 AGENTS 执行现有上下文、计划与验证记录流程。
+- 新增剧内资产归属、命名套装及时间分镜关联。首轮隔离库完整迁移链在旧迁移找不到 Series，改建现有结构基线，单独应用本次迁移并通过 Prisma 差异检查。
+- 隔离 PostgreSQL 通过并发提交、项目隔离和套装版本持久化测试。停止本次启动的临时数据库。
+
+## 2026-12-05 剧内资产上线
+以 reference-ratios-3e006e1458af 为基线隔离构建，覆盖本次资产与分镜改动。数据库备份经 pg_restore 清单检查，从生产结构复制到隔离库预演增量迁移。生产应用迁移后切换 Web，资产后台健康，保留前版构建用于回退。部署和回滚记录见 .codex/artifacts/project-asset-sets-release-20261205/deploy-result.json。
+
+## 2026-12-05 十二集剧本工作台实测
+
+Sequential Thinking 前置完成，MCP 五项已配置。使用 /software/codex-bootstrap/codex/skills 中的三项项目协议与现行 Codex 会话权限。MCP Playwright 指定的 Chrome 不存在，改用项目已安装的 Playwright Chromium。分三个 agent 并行排查后台审核链、界面与独立编辑审核。生产初始工作区 cmx9wwa5t00007832nrdisri9，v123，调用 56/300，骨架 14、规划 5 有审核，第 1 集大纲 v5 当前待审。
+
+2026-12-06 实测恢复：E1 通过精确目标审核后重新绑定节拍、正文依赖。E2 首次租约未知经核对无保存响应后由网页显式恢复，可能产生一次额外渠道费用。冻结发布包上线，发布回退副本记录于实测目录。保留生产现行工作区及其他服务进程。
+
+2026-12-06 完稿：第6集节拍经两轮自动修订复审通过；第8集识别同条意见混写当轮修改与后续读演后上线独立字段，现行大纲和节拍复审通过。第9集两轮自动大纲修订后仍超时，经工作台保存两场人工大纲、解析、复审后继续。第12集保存审核回执后遇到锁定规划终审入队拒绝，worker v4 恢复提交，未重新发出第12集审核。首轮终审多行引文误判，v6 使用实际提供的源文本字段校验并重新终审，报告 cmxb70nah0001iz32doqyqgi3。经界面确认与交接 12 个当前版本。重复交接第12集复用原记录。生产脚本、项目输入、制作草稿一致。
+
+## 2026-12-06 漫剧制作流程串联
+
+已查看五张原始参考图并启动三个并行实现任务。测试使用本机 55446 端口的独立临时 PostgreSQL 容器 `comic-workflow-verify-20261206`。项目技能目录与全局权限同步文件未找到，使用现行会话权限及项目 AGENTS 的本地记录流程。
+
+三个 agent 分别完成剧本与分镜、资产创作、视频项目交接。主线程完成导航、共用资产库、命名套装链接及综合验收。角色音色更新使用独立的版本字段，新增 20261206020000_project_asset_voice 迁移已在隔离库执行。后续回退可撤销本轮应用改动，保留兼容的可空列及已保存音色。
+
+## 2026-12-06 时间分镜单集目标
+
+Sequential Thinking 已调用。三个流程技能由 /software/codex-bootstrap/codex/skills 提供。五项核心 MCP 已配置，沿用当前工具权限。现有 CLI 会话不读取旧 settings.local.json，未改变全局配置。ECC 使用 TDD 和验证流程作补充。
+- 生成按动作和对白基准估算时间，仅在既有 250–700ms 镜尾留白范围内分配可调整时长。放不下时保留原稿和草稿并量化偏差，重排使用当前设置。
+- 局部替换场次保持原有场次重建逻辑，避免把整集预算分给单场。沿用既有存档结构。
+
+## 2026-12-06 画布工作区拆分方案
+
+读入 /software/codex-bootstrap/codex/skills 下的项目协议，五项核心 MCP 已启用，沿用当前会话权限。旧 settings.local.json 缺失，当前设计所需工具可用，使用现行权限。三个 agent 并行检查路由边界、画板参考与资产管线。OpenSpec 通过固定版本 npx 执行。入口采用四个模块，旧画布定位到时间分镜下的分镜视频。首版设计为审核资产参与首帧生成，再图生视频。已加入剪辑的版本独立持久化。
+
+## 2026-12-06 时间分镜时长发布
+
+以线上 screenplay-full-run-v6 的源码快照为基线，只移植时间分镜的三份业务文件和定向测试。使用既有发布锁及健康检查回退流程替换 Web 构建。上一版备份在 /backup/timed-storyboard-duration-web-20261206T074133Z。未发布工作区其它功能。验收收据见 .codex/artifacts/timed-storyboard-duration-release-20261206。
+
+## 2026-12-06 画布拆分生产发布
+
+以 timed-storyboard-duration-a17657f2538b 源码快照为发布基线，按清单叠加本次 Web 代码和已有分镜导入、套装音色等依赖。独立生成可回退构建，不用当前杂合工作区直接覆盖生产。先在隔离 PostgreSQL 应用两项新增迁移，再备份生产并通过发布锁应用迁移和切换 Web。生产版本 split-canvas-c00e6ade0c6c，回退目录 /backup/split-canvas-web-20261206T102347Z。数据库增量保留，原版本 Web 可从备份切回。三个后台服务继续运行原进程。
+
+## 2026-12-06 资产创作入口 404
+
+使用 Sequential Thinking、项目初始化、任务流和治理协议。核心 MCP 五项可用，沿用当前会话权限。补充 ECC 的 Playwright 验收流程。当前线上构建保留了侧边栏链接，路由清单缺少页面与对应的分镜保存处理器。冻结生产源码基线，仅叠加九份资产创作相关源码，沿用生产已应用的数据库结构。
+
+首轮隔离访问发现登录重定向缺少回跳参数。原生产基线还缺少工作区已有的 `/asset-creation/:path*` 登录拦截配置。补入该文件后重建，首轮构建未上线。
+
+新版本 asset-creation-20247c0b085b 已使用既有发布锁上线。十份源码包括登录拦截配置。Web 备份位于 /backup/asset-creation-web-20261206T121757Z。隔离数据库已停止。
+
+## 2026-12-06 全剧分镜超时
+
+在 /software/codex-bootstrap 找到三个项目协议。codex mcp list 显示五个核心 MCP 均已启用，已调用 Sequential Thinking。本会话权限由运行时提供，项目协议所列 macOS 本地覆盖文件在本机不存在。生产数据库只读查到 1 份仅保存原稿与目标的版本，没有保存生成草稿。以暂存原稿复现 309.6 秒，未提交生产写入。
+
+针对正文、制作注和分镜附录的红测在 Vitest 和两种浏览器尺寸均复现混算。修复后同份线上原稿生成 12 集，解析提示从 31 条降为 0，首集 180.1 秒，其余集 155–198.2 秒。维持已有 100 秒目标，全部仍显示待核对。复用了章节切换、重排确认、原文输入、设置项及已有制作预检。生产基线采用上一版的冻结源码，只覆盖 2 个源码文件，隔离库验证。
+
+发布 timed-storyboard-appendix-e260849c2bc9。复用部署锁，前一版 Web 保留在 /backup/timed-storyboard-appendix-web-20261206T125755Z。隔离 PostgreSQL 与只读获取的原稿临时副本已清理，部署后只读核对生产分镜版本和章节数量。
+
+## 2026-12-06 全剧分镜重排入口
+
+Sequential Thinking 定位按钮不可用。生产已保存版本 3 有 12 集，批量入口的禁用条件只检查待生成章节。用户补充明确当前受阻是点击，修复范围为入口和显式重排，复用单章锁定保护与原有版本保存。
+
+批量分镜入口已上线。桌面和手机都使用线上 2158.8 秒、12 集已生成版本的隔离副本核对取消、确认、保存和刷新，旧版本可读取。本次按用户补充优先交付无法点击的问题。
+
+## 2026-12-06 ChatGPT 网关语音测试
+
+用户明确网关音频端点以及 model 只用于回显。使用现有线上设置做了一次实际合成，当前配置为 gpt-tts，诊断输出未包含凭据。按 security-review 沿用固定文本、同域精确匹配、safeFetch 和现有音频校验。设置页显示真实合成、等待与按次可能计费。
+
+发布 chatgpt-tts-speech-test-22df413161c7，基于已包含分镜重排的线上版本，仅覆盖五个语音测试与设置源码文件。两批 Web 发布均使用已有锁与自动回退流程。
+
+## 2026-12-06 剧集资产创作保存与恢复
+
+复用现有剧内资产保存与任务查询。把候选区的保存按钮移到清单顶部，按账号在浏览器标签页保留项目、分镜范围、候选编辑、资产筛选和选中项。文件仍由用户选择，识别后的编辑草稿可恢复。主动指定其他项目或分镜的链接优先使用自身参数。
+
+已发布 asset-creation-resume-64d5fab32eee。原 Web 保留于 /backup/asset-creation-resume-web-20261206T140031Z。草稿只在同标签页自动恢复，已保存资产及任务经项目接口恢复。
+
+## 2026-12-06 编剧工作台重设计
+
+- 项目初始化、任务流和沟通技能取自 `/software/codex-bootstrap/codex/skills`，前端模式作为补充。Codex CLI 列出的五个核心 MCP 均已启用，Sequential Thinking 实际调用两次。Linux 环境不存在初始化技能所指的用户权限 JSON，当前运行时权限由会话配置提供。
+- 三个 Agent 只读并行，核对长截图与现有写作、规划、画布和制作代码。按用户补充将中栏长页改为阶段布局，手机用单列和抽屉。
+- 设计与双端线框存放于 `docs/motion-comic/screenplay-workspace-redesign-2026-12-06.md`，含画布、直出、互动、工具和全局入口的交互及数据设计。本轮工作区变更为设计稿与记录。
+
+## 2026-12-06 编剧工作台开发与发布
+
+- 首批包含独立新建入口、列表搜索、桌面阶段栏、手机概要、阶段及单元深链接和作品历史。故事需求和新建表单在当前标签页恢复草稿，按账号和作品关联。保存失败后容许重试，版本冲突保留本地稿并展示服务器版。
+- 从 asset-creation-resume-64d5fab32eee 的源码快照叠加 7 份业务源码。仅切换 Web 构建，数据库与后台 worker 沿用原部署。线上版本 screenplay-workspace-77af09c831ed，回退目录 /backup/screenplay-workspace-web-20261206T142301Z。验收收据见 .codex/artifacts/screenplay-workspace-release-20261206。
+
+
+## 2026-12-06 剧本撰写配置核查
+
+- 从共享 bootstrap 读取初始化、任务流和治理协议。五个核心 MCP 均已启用。当前为 Linux 无限制权限，协议中的 macOS 权限文件路径不适用。
+- 线上健康版本为 screenplay-workspace-77af09c831ed。比对该版本保存的构建源码，涉及文件差异仅有列表字段和 worker 版本标记。核查未提交生成任务或更新业务数据。
+
+## 2026-12-06 短剧故事骨架对照
+
+- 已调用 Sequential Thinking。五个核心 MCP 已启用，权限采用本会话 Linux 配置。
+- 三位 Agent 先审外稿，再比本地十二集修订稿。综合结论逐项回查工作台导出的第 14 版骨架和《永和春》首集修订稿。
+- 用户指定《五十二岁，我把三个刺头宠成了大佬》为正确参照。使用只读数据库事务取得工作台现行骨架《同春楼的三个孩子》，三位 Agent 独立重审。历史会话中的同标题 60 集方案是用户当时提供的外部参考。
+
+## 2026-12-06 编剧工作台写作 Skill
+
+- 在项目技能目录整理短剧叙事与场面 Skill，配置入口复用短剧新建与故事需求表单。设置按作品保存，默认未启用。后台在调用模型前读取所选内置 Skill，配置变更沿用现有稿件与审核依赖机制。
+- Prisma 7 已移除 db push 的 skip-generate 参数，改用当前命令。隔离数据库试跑发现新增测试传错上下文构造参数，改用实际服务签名后全组通过。
+
+## 2026-12-06 外部故事架构 Skill 评审
+
+- Sequential Thinking 已调用。三位 Agent 从剧作、提示词和架构独立审阅。核对当前项目的阶段、审核权限、提示输入和版本边界。建议将关键知情与重复冲突升级保留为具体规则，工程上优先补已审正文的跨集事实来源。
+
+## 2026-12-06 剧情架构 Skill 与跨集连续性
+
+- 从外稿提炼知情来源、重复冲突的新代价、可成立的对抗与情绪兑现，作为与叙事场面并存的作品级 Skill。后台按当前集规划提取经现行审核的较早正文事件原句，写入提示词及审稿读取清单，并将适用的版本纳入依赖指纹。
+- 首轮红测确认旧契约拒绝新 ID。后续验证发现单个双字道具匹配被阈值遗漏，修正后覆盖「金镯」。纯生成测试新增依赖断言时补上数据库模块模拟。
+
+## 2026-12-06 骨架生成参数与剧本入口分析
+
+- 已调用 Sequential Thinking，使用 tdd-workflow 与 e2e-testing。生产只读确认新模型任务保存了12集、90秒、600字，选定模型不在通道可用范围，任务未提交模型，保留的旧稿为40集。
+- 当前规格写入提示词，重新生成排除过时骨架，模型输出的明确逐集列表按当前集数校验。保留现有稿件历史，并改进模型失效时的错误与重试入口。项目入口本身已是主导航的带项目参数路由，建议统一创作工作区并保留制作项目快捷入口。
+
+## 2026-12-06 统一剧本入口并发布
+
+- Sequential Thinking 已用。通过项目归属解析到统一工作台，已关联的直接打开对应写作单元，未关联的按项目保存空白草稿。确认稿版本和哈希随项目分镜输入保存。按用户要求新草稿从空白需求开始。
+- 从 screenplay-workspace-77af09c831ed 的准确快照按文件叠加准备发布。线上版本 screenplay-unified-20261206-1，回退目录 /backup/screenplay-unified-20261206T153720Z，沿用生产库结构。
+
+## 2026-12-06 个人写作 Skill 上传与编辑
+
+- 新增按账号隔离的个人 Skill 库，作品保存选用时的版本。复用编剧鉴权和保存入口。从 screenplay-unified-20261206-1 精确基线叠加发布，事务应用 WritingSkill 单表迁移，回退备份 /backup/screenplay-personal-skills-20261206T155006Z。
+
+## 2026-12-06 科普日更补跑
+
+- 核查 systemd 与当天回执，单独备份生产前原工作目录。项目 bootstrap 三技能均已读，`codex mcp list` 五个核心服务均已启用，本会话直接具备对应工具。当前审批由会话管理，仓库本机约定优先使用项目级配置。
+- Exa 搜索接口返回 401，改以公开原文直读补齐四条科学来源，原 UNKNOWN 模型请求保留。新增三种专用动态机制与严格模式。首轮图文复核拒绝双麦的重复镜头，按原意见画出正中与侧入的真实路径及差分残余，第二轮三题通过。
+- 模型指纹一致。15:16 UTC 在原运行锁内安装独立 bundle，备份目录为 `/backup/science-recovery-20261206T20261206151643669`，随后启动原服务补跑。
+- 15:20 UTC 三集成片和发布包全部入库。网站本人下载与本地 SHA-256 校验一致，任务页为 3/3。15:22 UTC 原服务再启动并成功读回原成片，187 份当日文件摘要一致。
+
+## 2026-12-06 骨架模型与 Skill
+
+本次从 /software/codex-bootstrap 读取初始化、任务流和沟通规范。Codex MCP 列表五项已启用。当前会话权限由运行环境管理，沿用项目设置。
+
+## 2026-12-06 短剧骨架审稿 Skill
+
+复用现有审核维度、问题卡片与历史弹层。新增来源版本与 Skill 摘要、P0–P3、集号覆盖回执。审核返回无效时仅保留原始调用结果，旧失败稿候选也不能采用。空白隔离数据库执行历史迁移在旧迁移缺少 Series 表处中止，另建隔离库用当前 Prisma schema 建表完成持久化验收。
+
+## 2026-12-06 骨架设置与审稿上线
+
+锁定上版快照 screenplay-personal-skills-20261206-1。上线前确认 WritingSkill 表和后台心跳有效。隔离预览由当前发布 schema 建表，本次发布无生产表变更。
+
+## 抽象短视频科普 Skill 库
+
+- 使用 sequential-thinking 和项目任务流程。三个 agent 分别查证手绘/蓝图、机械/产线、解剖/实验项目。TinyCharts 有非商业与再分发限制。采用带来源的原创内置参考和原生动画演示。上传文本按账号保存，脚本生成需在当前计划明确勾选。
+
+发布已完成，版本、回退路径与命令结果见本轮验证记录。
+
+## 2026-12-06 内置审稿 Skill 选择
+
+基于线上上一版叠加选项改动。默认组件测试端口已被占用，使用隔离副本在 4322 验收。
+- 完成短视频 Skill 库、独立个人数据表及可勾选的版本快照。脚本计划确认前可查看 Skill 名称与版本，现有科普日更生产入口独立。16 项浏览器、141 项单元及 56 项隔离 PostgreSQL 集成验收通过。
+
+按用户补充说明将骨架配置限定为审核与候选复审，重新生产构建、复验并上线。
+
+## 动画 Skill 生产发布
+
+- 触发 sequential-thinking，复用项目 taskflow、governance 和已加载的 verification-loop。按用户明确要求上线。当前版本为 `screenplay-doctor-option-0a7edbcc8846`，已从其源码快照叠加 17 个本次变更文件，以隔离构建替代全工作区发布。
+- 生产迁移已记录 `20261206050000_short_video_skills`。首轮切换等待 30 秒超时后恢复原版。延长 worker 等待后于 17:16 UTC 复跑通过，版本 `short-video-skills-024c96488690`，已完成真实登录的线上读验。数据库写流程使用隔离库完成。
+
+## 2026-12-06 全剧规划模型与 Skill 分析
+
+- 三位 Agent 并行核对界面、队列和 Skill。复用已有骨架审核与规划审核边界。建议短剧默认使用架构与连续性，并提供本次规划模型和可选个人 Skill。
+- `codex mcp list` 显示五个核心服务已启用。`openspec list --json` 因 CLI 不在 PATH 退出 127，改读本地 change 目录及重设计文档。
+
+## 2026-12-07 骨架审稿与全局故事画布
+
+- 查明按钮经 WritingArtifactEditor 和 WritingWorkspace 提交到 jobs API，再由 store、worker、generation 执行和保存。新增阶段规则并在现行 Schema 校验、审核与历史卡片中展示。
+- 短剧骨架复审固定使用 Drama Story Doctor。短剧全局故事画布内使用全剧规划师，规划完成和事件编辑后安排审核。没有数据库结构变更。
+- 首轮隔离验收发现旧测试仍手动排队复审。更新测试复用后台自动排队结果，并把候选报告样本绑定到候选修订，而后重验。
+
+## 2026-12-07 全局故事画布与骨架审稿上线
+
+按用户要求发布。生产源码以现行 Web 快照为基线，编剧后台上版从上次发布的准确归档取得。切换前确认在途文字任务为零，持发布锁备份 Web、编剧后台和审稿 Skill。验证回执在 `.codex/artifacts/screenplay-planning-canvas-release-20261207/`。
+
+## 2026-12-07 编剧工作台模块设置与画布设计
+
+- sequential-thinking 已执行。Codex 五个项目核心 MCP 已启用，当前会话使用宿主的权限配置。OpenSpec CLI 本地不可用，读取既有骨架修订变更和重设计文档。
+- 按请求分派三位 Agent，分别检查管理员 Skill 目录、骨架生成和审核隔离、全局规划任务及画布。核对工作区组件、API、持久化和 worker，更新本轮设计记录。
+
+## 2026-12-07 编剧工作台模块设置与画布上线
+
+- 复用现有 SystemConfig、管理员鉴权、事务审计和 WritingJob 快照。阶段模型与内置 Skill 版本一起固定，旧个人 Skill 留作历史。生产无需数据库迁移。
+- 以已上线的全局规划画布源码快照作为构建基线。旧隔离库已回收，重建本机隔离库并补齐已上线的 WritingSkill 迁移用于历史回归。
+- 在发布锁内备份并切换 Web 和编剧 worker。线上版本为 `screenplay-module-skills-846a55ede3b2`，回退备份位于 `/backup/screenplay-module-skills-20261207T020104Z`。
+
+## 2026-12-07 剧本撰写模块的内置与个人 Skill
+
+五个核心 MCP 在 `codex mcp list` 中均已启用。当前会话权限由运行环境管理，现有权限已覆盖所需本地操作。读取仓库关联的初始化、任务流和治理规范，记录独立上下文，并保留工作区既有改动。
+
+- 内置目录关闭写入 API。已发布内置内容通过原目录读取。个人库按账号和版本校验，模块选择由服务端还原可信快照，入队时固定使用版本。
+- 骨架主操作区显示「按审核修订」。候选完成复审且有可定位的问题时，从该候选继续修订。用户可以使用已审核的当前骨架手动生成规划，规划保留尚未解决的意见。
+- 隔离库的既有迁移链缺少 `Series` 基表。改用当前 Prisma schema 初始化隔离库，验证实际 PostgreSQL 事务和编剧任务。本次未改数据库表结构。
+
+## 2026-12-07 剧本个人 Skill 与可选骨架修订发布
+
+- 从线上 Web 源快照叠加 21 个功能文件，独立构建 Web 与编剧后台。已确认线上存在 WritingSkill 表。隔离库补齐上次发布已应用的个人 Skill 迁移后复验通过。
+- 持发布锁备份并切换服务。线上版本为 `screenplay-personal-skills-669bb617354e`，回退备份为 `/backup/screenplay-personal-skills-20261207T022952Z`。发布回执位于 `.codex/artifacts/screenplay-personal-skills-release-20261207/deploy-result.json`。
+
+## 2026-12-07 故事架构 Skill 适配评估
+
+- 已执行 sequential-thinking。初始化检查确认五个核心 MCP 已启用，沿用会话提供的权限。
+- 对照编剧需求表单、内置 Skill 来源、生成提示词、骨架结构和独立审核。优先采纳创作条款，沿用各阶段结构和评分口径。
+
+## 2026-12-07 专业短剧故事架构师升级
+
+- 执行 sequential-thinking，沿用本会话已核对的项目初始化状态。
+- 内置默认版本升级至 1.1.0，继续使用原 Skill ID。工作台显示名和使用指南同步更新。骨架按现有 JSON 输出，既有系统配置和任务快照的解析规则照常适用。
+
+## 2026-12-07 专业短剧故事架构师上线
+
+- 已执行 sequential-thinking。以生产准确快照为基线，只覆盖故事架构 Skill 和目录配置。生产库无此 Skill 的覆盖记录，无需迁移。
+- 持发布锁切换 Web 和编剧后台，生产版本为 `screenplay-architect-faa22f59f733`。上一版 Web、编剧后台和 Skill 已归档到 `/backup/screenplay-architect-20261207T025000Z`。
+
+## 2026-12-07 剧本内置 Skill 管理恢复
+
+- 已执行 sequential-thinking。追溯到个人 Skill 上线时关闭了内置目录的管理员写入。复用 SystemConfig 与管理审计，支持新增、读取、修改、下架和恢复。下架对新任务生效，入队任务沿用快照。
+- 生产版本为 `screenplay-builtin-management-2cec2f9c2dd1`。Web 与编剧后台已切换，回退备份位于 `/backup/screenplay-builtin-management-20261207T030441Z`。
+
+## 2026-12-07 剧本 Skill V2
+
+五个核心 MCP 已启用。此宿主实际权限由会话环境管理，使用项目配置，沿用已部署环境的权限设置。两轮设计审核问题记录在任务设计中。
+
+- 剧本 Skill V2 在双审核通过后隔离实现。用户更新范围，新项目和旧项目重新生成使用当前分阶段默认。清理一项重复 Skill 和四条精确匹配的旧默认覆盖。
+- 锁定并切换生产 Web、编剧 Worker 与五项动态 Skill。旧文件及系统配置记录归档。发布后复核公网、本机、实际静态资源及后台心跳。
+
+## 2026-12-07 骨架作者建议修订
+
+- 已触发 sequential-thinking。CLI 核对五个 MCP 已启用。当前工具权限由会话提供，并依项目规则沿用项目配置。
+- 通过生产数据库只读查询确认最新骨架审核通过且原稿未锁定，包含三条有原句的作者建议与四条后续核对事项。使用显式逐项选择加现有候选复审流程。
+- 只叠加本任务的十份源码到上次已发布的源码基线。生产首次切换因静态资源探测错误编码路由组括号触发自动回退。按浏览器实际 URL 修正探测后重新发布，保留上个 Web 构建和 Worker 备份。
+
+## 2026-12-07 骨架候选复审可选建议
+
+- 顺序思考工具已运行。新增回归先复现相同报告返回待修，再验证通过。沿用原版本和独立复审约束，既有候选通过重新复审获得新报告。
+
+## 2026-12-07 剧本修订全链路
+
+- 隔离 PostgreSQL 用例先验证旧行为会直接切换规划。调整后确认采用才切换规划、同步分集并标记下游旧稿。继续沿用手动锁和版本校验。
+
+
+## 2026-12-07 分段续写状态排查
+
+以只读事务核对任务与候选。第 2 集节拍曾因合计时长和总估时不一致退出自动链，随后手动生成成功。五项核心 MCP 均已启用，使用当前会话权限。
+
+## 2026-12-07 时间分镜章节栏溢出
+
+调用 sequential-thinking 并确认五项核心 MCP 已启用。沿用会话权限和既有初始化文件。对照截图，桌面章节栏的多列 Flex 布局让长标题决定按钮宽度。移动端单列网格的隐式轨道可随内容变宽。将桌面改为单列纵向排列，手机网格限制在可用宽度内，长标题允许换行。回退可单独移除本轮样式和回归断言。
+
+## 2026-12-07 时间分镜章节栏修复发布
+
+用户授权部署。已执行 sequential-thinking，确认五项核心 MCP 可用。选择以生产版本 screenplay-plan-candidate-10ea2850fcb8 的隔离源快照为基线。组件源码逐行对比仅包含章节布局调整。浏览器验收使用本机独立 PostgreSQL 测试数据。
+
+生产 Web 已切换至 timed-storyboard-layout-135c2c68a926，三项后台进程 PID 与切换前一致。保留旧构建、版本标记与回执于 /backup/timed-storyboard-layout-web-20261207T140820Z。隔离 PostgreSQL 容器已回收。
+
+## 2026-12-07 剧集资产创作改版
+
+已执行 sequential-thinking，五项核心 MCP 已启用。沿用会话权限。并行完成参考图与工程调研。原 PNG 截断，恢复可读区域用于设计。
+两位独立 Agent 分别提出导入编辑保护、项目缓存隔离和未知任务优先。设计补齐并复审通过后开始开发。快捷生成复用原组件的提交逻辑。详情首屏以选定主图为主，候选选用与审核继续由原流程完成。生产构建只叠加六份资产组件。
+
+## 2026-12-07 时间分镜工作台设计
+
+- 审核截图与工作区代码。由三位 agent 分查产品体验、分镜设置及制作链路，原 OpenSpec 用文件读取核对，本环境无 openspec CLI。
+- 从 /software/codex-bootstrap 读取初始化、任务流程与沟通技能。codex mcp list 显示五项核心 MCP 已启用，顺序分析工具运行成功。当前权限由会话提供，沿用项目配置。
+- 设计位于 docs/motion-comic/timed-storyboard-workspace-redesign-2026-12-07.md。初稿后由两位 agent 独立审核。已修订全工作区保存提示、手机操作、原分镜回链、原子版本核验、镜头身份、任务恢复、设置发出状态及导出快照。
+- 两个隔离 PostgreSQL 仅用于测试，容器均由测试脚本清理。真实编码冒烟的认证、媒体入库和下载为测试边界，业务路由和剪辑合成使用当前实现。
+以当前线上时间分镜构建的源码快照为基础，只叠加本轮 Web 组件。线上切换使用部署锁，保留旧构建和版本标记 /backup/asset-creation-workspace-web-20261207T142944Z。三项后台进程继续运行。独立验收数据库已停止。
+
+## 2026-12-07 时间分镜发布实施
+- 规则生成与细化分开记录。导演使用服务端保存的分镜，结果进入待采用候选。重排先展示候选。制作页回链使用原工作区、版本和集。
+- 按资产创作线上基线做 Web 隔离构建。首次组件测试涉及 Zod refined pick 和新版设置折叠入口，已调整。共享工作区的既有编剧集成测试有静态类型错误，生产基线另行执行有效类型检查。
+- 时间分镜 Web 已发布 timed-storyboard-workspace-02149ad60651，叠加在 asset-creation-workspace-8ba50b4c7ac7 上。数据库沿用当前 schema。发布回滚备份 /backup/timed-storyboard-workspace-web-20261207T145605Z。
+
+## 2026-12-07 分镜道具资产纠偏
+
+已运行 sequential-thinking，五项核心 MCP 已启用。三路 Agent 分查并补回归和提示词测试。筛选依据区分道具栏、镜头动作、对白和场景锚点。保留原有出图请求手动提交，新增从保存回执跳转到有可见文字的道具。
+沿用当前生产基线，只发布六份 Web 源文件，保留上一版 Web 备份 /backup/storyboard-asset-props-web-20261207T151113Z。隔离数据库验收完成后停止。
+
+## 2026-12-07 科普日更恢复
+
+- 北京时间 09:00:02 启动，09:03:28 退出生产准备。原联网 UNKNOWN，写稿 COMPLETED，记录橡皮筋滞后发热和直流电机两个缺口，0 件进入制作。
+- 初始化沿用当前会话已启用 MCP 与上层权限。采用现有任务流、治理和验证技能，保全当日文件与待编辑源文件。
+
+## 2026-12-07 分镜资产识别和镜头状态设计
+
+已调用 sequential-thinking，使用项目任务流程和 openspec-explore。OpenSpec CLI 在当前环境不可用，读取仓库已有资产变更设计。三位 Agent 并行核对配置、识别与状态交接，结果合入 docs/motion-comic/storyboard-asset-recognition-and-states-design-2026-12-07.md。
+- 保留两项原题，第三项采用铝箔团与船的排水对照。Exa 401 后用直读原文和公开搜索页，受众检索 8 题，科学来源与平台结果分别保存。真实稿件图文审核一次三题通过。
+- 15:42 UTC 在原锁内安装专用 bundle 并启动原服务。备份 `/backup/science-recovery-20261207T20261207154224629`。定向 Vitest、TS、ESLint、Python 和 18 个实际模式验证已通过。
+- 15:46 UTC 原服务记录 COMPLETED，025—027 均 READY。站内登录下载和 ZIP 核验通过。完成后同日再次启动只复用现有成片。
+
+## 2026-12-07 资产识别与状态开发
+
+按设计加入后台任务、两步确认和套装映射。第一次打包的 Worker 自检发现分镜来源依赖 Next 会话入口，拆出共用错误类后自检通过。第一次浏览器测试的个人 Skill 响应包裹和隔离冒烟的 POST 匹配有误，按实际合同修正。第一版 storyboard-analysis-c7e9b14674ba 已上线。随后在隔离构建补充文件镜头指纹和视频首帧动作提示。隔离数据库删去前次冒烟留下的待运行测试任务后，三项集成验证通过。
+最终 Web 与 Worker 版 storyboard-analysis-10e4ffb5a2fa 已切换，旧 Web、Worker 和版本标记有同批发布备份。停用隔离数据库容器。
+
+## 2026-12-07 本集视频连贯性
+已调用 sequential-thinking，codex mcp list 核实五个核心工具。三路 agent 并行核查。当前运行时权限由会话配置提供，项目无全局权限改动。决定持久化逐镜输入模式、从私有已生成视频提取实际末帧、发布时仅叠加本任务改动。
+
+两路独立审核发现衔接引用需检查祖先视频版本、画面模式和镜头时长及运镜，视频编辑采用前需再次确认资产来源。已实现对应保护。Muse 已受理真实任务，服务在内存压力下被系统终止，首件成片无文件。主工作目录 tsc 也被 SIGKILL，后续复验改为串行。
+
+正式版本 episode-video-3fadb809a55b 已上线。首次上线探针误用只接受 POST 路由的 GET 后自动回退，修正探针重新上线并验证。线上只附加了当前作者可见的非默认 Muse 视频配置，以及视频服务的精确回环地址。保留发布前备份 /backup/episode-video-20261207T181704Z。
+
+## 2026-12-08 五十二岁前三集制作
+已调用 sequential-thinking。现有编剧工作区包含前三集正文，旧第 1 集制作草稿有 45 镜且无现成图或视频，单镜长达 13 秒。已分派原稿与分镜、模型能力、项目生产和导出三路。
+
+## 2026-12-08 Seedance 分镜与关联项目调研
+
+核心 MCP 五项已启用，权限由当前会话提供。外部仓库浅克隆到临时目录只读核对。三位调研 agent 并行核对主项目、关联项目和本地制作链。
+
+- 外部引用和本地适配分别由两位新 agent 在初稿完成后独立审核。采用发现，修订逐镜与段级预览边界、版本与导出已有能力、工作台收片和数字人重拍说明。
+
+三集正文 e1 v1、e2/e3 v3，当前审核通过。上线新时间分镜版本 2，共 67 个分镜，最长 10 秒。以 27 个经目视确认的角色、场景、道具资产，加方琴两个伤前伤后状态，逐镜在项目中绑定。43 段对话写入原项目，三角色使用中文语音重录并经回传检查。首镜试拍在项目内导出，采用期换套装使试拍绑定过期，按最终套装重生成。现按单并发生产，保留真实任务 ID，区分已完成、已失败和待核对。
+
+Web 版本 video-speech-timing-30c948ae070a 上线，增加剪辑时的对白开始时间、字幕同偏移和溢出保护。Muse 成片任务在批次边界完成后切换。继续录制并逐镜复核。
+
+Muse 当日额度耗尽。现有 Kling 配置通过实际小样请求返回余额不足。已从现行生产备份复制独立构建目录及 Web 切换回退脚本，备用通道未发布。MCP 五个核心工具可用，沿用会话权限。候选镜头继续通过正式剪辑接口按复核的渲染 ID 核对并保存，整集编辑进度以 `timeline-checkpoint.json` 中的应用回读为准。
+
+核对 Seedance 2.0 Fast 的项目账号后，用现行生产备份复制出隔离目录，叠加六个业务源文件及两项测试文件。24 个定向用例和 ESLint 通过。首次完整构建编译阶段通过，TypeScript 子进程在 1536 MB V8 堆触顶，保留日志，以单 worker 和 2400 MB 重跑。隔离编译仍在继续。
+
+2400 MB 重跑通过编译和类型，静态采集要求 `DATABASE_URL`。随后开环回隔离库、应用相同 schema，一次性认证配置下完成构建，库自动停止。Web 从 `video-speech-timing-30c948ae070a` 切到 `episode-video-fallback-c36b670ca845`，隔离目录与工作区叠加文件指纹一致，桌面、手机、公网授权接口和后台 PID 检查通过。真实供应方生成由视频队列继续跟进。
+
+## 2026-12-08 分镜提示词模板补充
+
+在原调研报告增加模板章节。两位原审核 agent 完成本轮独立复审，按意见拆分首尾帧和多参考、对齐初始画面、加画外声用例，并按现有代码说明默认后期配音和宫格的入口边界。
+
+## 2026-12-08 分镜提示词与制作输入预检
+
+测试先红，随后将三段模板及素材槽放到现有时间分镜和视频制作页。复用真实下单的资产输入、模型和时长判断。服务端在只读查询中核对版本、资产审核和前驱；脱离模型调用即可确认输入与复制模板。
+
+## 2026-12-08 分镜提示词与制作预检上线
+
+Web 从 episode-video-fallback-c36b670ca845 切换至 storyboard-prompt-preview-d9c7f2a36fb7，叠加 12 个应用源文件，发布前核对进行中的生成任务为零。归档提供前版 Web、版本标记和本版源码，路径 /backup/storyboard-prompt-preview-20261208T145600Z。隔离容器已停止。
+
+## 2026-12-08 故事骨架与审稿 Skill 更新
+
+把开场的可见动作、关键决定前的权属与资源状态，以及专业信息怎样影响人物选择写入三个现有 Skill。应用目录同步版本，沿用现有阶段路由和入队快照。空测试库的历史迁移缺少 `Series` 表，Prisma 拒绝了强制重置，改用独立容器的另一个空库加载当前 schema，继续持久化验收。
+
+## 2026-12-08 故事骨架与审稿 Skill 发布
+
+用当前 Web 源码归档构建，编剧 Worker 先重建并核对旧产物，再叠加三个版本变更。隔离站补齐既有个人 Skill 表后，桌面与手机均通过实际登录及版本核对。首次切换因验证进程未及时退出而自动回退。修复退出处理，并从构建清单识别当前静态入口。等待编剧任务结束后再次切换，生产生效摘要与隔离站一致。
+
+## 2026-12-08 《你的房间，已经租出去了》全剧制作
+
+- 线上确认唯一现行工作区 cmxewbme7008fi13268vh60tg，20 集、9:16、中国现实主义 AI 真人、目标单集约 90 秒。过往《五十二岁》为历史项目。
+- 截至工作区版本 23，正式骨架 v1，候选 v3，当前制作项目数 0。候选复审要求补齐第 9、14、15、19 集资金。写作 agent 在骨架审核模块按项目录入创作数字，经正常候选链、独立复审和采纳流程推进。
+- 逐集生产文件统一存放在 `.codex/artifacts/your-room-production-20261208`，各阶段使用版本化输入与独立回执。
+
+## 2026-12-09 《你的房间，已经租出去了》资产与镜头续作
+
+- 保留原分镜版本。第 4–5 集 37 镜完成资产绑定并入首帧队列。前八集 127 条对白完成下载、解码与时间窗口校验。第 6–8 集新增道具和顾客角色已入正式资产队列。
+- 第 2–3 集实看后记录动作起点、手机归属、版式误生、纸面后期和卧床连续性。补拍经正式绑定 API 保存新版本，原候选回执可定位，原稿和时间分镜可独立回读。
+- Muse 与 Seedance 按当天只读结果核实额度。首集原两条失败回执保存在制作目录，仍待动态生成。
+
+- 2026-12-09：检查骨架编辑器、审核面板、写作任务事务、报告协议和回归用例。隔离 PostgreSQL 空库迁移缺少历史 Series 表，使用当前 schema 初始化同一临时库进行持久化测试。
+
+- 2026-12-09：完成骨架直接修复和自动审核、十维自检展开及原句定位。中断后根据现有日志恢复。核心浏览器回归 4 项与隔离 PostgreSQL 全部 73 项通过，临时数据库容器已关闭。
+
+- 2026-12-09：用户授权上线骨架与人物。sequential-thinking 已执行，依据 AGENTS.md 和 verification-loop。已部署源码为基线，叠加骨架相关 12 个文件和移除旧候选组件。首次构建会话收到 SIGTERM，保留日志，改用独立 transient service 重跑。隔离库 Worker 无提交自检通过。
+
+- 2026-12-09：骨架与人物发布为 `screenplay-direct-repair-d15c1518483d`。完全采用已验证的隔离源码，生产切换成功。回执在 `.codex/artifacts/screenplay-direct-repair-release-20261209/deploy-result.json`，备份位于 `/backup/screenplay-direct-repair-20261209T045146Z`。隔离服务与数据库已关闭。
+
+- 2026-12-09：全剧规划与分集大纲、节拍、正文接入直接修复和自动审核。验证规划同步、已有分集稿保留、自动审核故障及恢复。修复前后跑定向单测、隔离 PostgreSQL 和浏览器。完整浏览器结果补录到 verification。
+
+- 2026-12-09：完成全剧规划和分集直接修复实现。核心测试与隔离数据库通过，完整浏览器已跑到旧候选与终审段，直接修复核心 6 项通过。本轮不自动发布，等待用户确认。
+
+- 2026-12-09：收到全剧规划与分集直接修复发布授权。以线上版本 screenplay-direct-repair-d15c1518483d 冻结源码，单独构建 Web 和 Worker。首次构建中 Next 子进程拒绝继承 Node 的 --env-file 参数，改用 systemd EnvironmentFile 后重跑。
+
+- 2026-12-09：全剧规划与分集直接修复上线 `screenplay-stage-repair-8773d91a8ab0`。生产回执 `.codex/artifacts/screenplay-stage-repair-release-20261209/deploy-result.json`。隔离预览和数据库已关闭。
+
+## 2026-12-09 《你的房间，已经租出去了》Muse 恢复
+- 按用户本轮指示恢复实际视频，三位 agent 并行补末集、资产音轨、Muse 动态镜头，主 agent 复核开场连戏及节奏。任何镜头的未通过版保留历史；只在已核对版本采用，不改作者默认模型配置。
+- 宿主机可用磁盘初始 4.3 GiB。逐镜保存授权媒体和最小必要本地审核文件，确认实际输出大小后按集检查剩余空间。
+
+## 2026-12-09 按用户要求停止《你的房间，已经租出去了》制作
+- 用户明确表示不再需要制作，已中断本轮视频 agent，其他两个 agent此前因服务过载停止。工作区当前无活跃写作任务，目标作品无排队或运行的关联资产计划及媒体任务。
+
+## 2026-12-09 《你的房间，已经租出去了》首集视频质量诊断
+
+- sequential-thinking 已执行，五个核心 MCP 均已配置。按用户要求分三位 agent 并行核对剧情、角色和请求，主 agent 复核实际素材与配音波形。采用只读查询及本地分析，无生成任务、生产数据修改或发布。
+
+## 2026-12-09 按段生成连续视频
+
+- sequential-thinking 已执行。依据截图和公开模型文档，将时钟、角色、道具状态和声音分工并入整段提示词。作品原有逐镜入口和成片继续可用。
+- 为段级生成复用私有媒体、积分结算和任务记录。隔离 PostgreSQL 使用当前 schema，模型响应由测试代替。首次数据库用例重跑修复了测试样本拆段和隔离测试密钥配置。
+
+## 2026-12-09 按段生成部署
+
+- 用户授权上线。sequential-thinking 已执行。基于现行版本叠加 10 个应用及依赖文件，复用现有发布锁与静态资源留存。仅重启 Web，生产数据库无迁移。
+- 首轮隔离浏览器用例的桌面模拟任务影响了手机初始态。清理精确测试记录后两端通过。切换时在途生成 0 项。版本 `storyboard-segment-video-cac26ac1892e`，回退目录 `/backup/storyboard-segment-video-20261209T102218Z`。
+
+## 2026-12-09 分镜视频工作台改版
+
+- Sequential Thinking 已运行，CLI 五项 MCP 已启用。按初始化模板同步本环境的 Codex 本地配置。
+- 三个 agent 分工确认逐镜编辑、按段设计及独立浏览器验证。入口为 `/editor/[id]`，复用项目、分镜、资产与视频任务接口。
+- 工作台以米白画布和绿色操作按钮重排，桌面侧栏与手机分镜选择复用同一编辑区。已具备首帧时折叠首帧工具。用 URL 保持逐镜模式。
+- Playwright MCP 环境缺少系统 Chrome，改用项目 Playwright 的 Chromium。测试资源沿用原项目运行目录编译 Tailwind，并复核两端的实际截图。
+
+## 2026-12-09 分镜视频工作台发布
+
+- 用户授权发布。已执行 Sequential Thinking，以生产源码归档为基线，叠加六个视频工作台文件。隔离构建、浏览器和数据库验收使用同一冻结版本，不改生产数据。
+- 隔离预览首次启动缺少 `NEXTAUTH_SECRET`，补齐隔离变量后健康回读与桌面、手机通过。
+- 持发布锁切换 Web 至 `storyboard-video-redesign-e9599cd1f92d`，切换时在途生成 0 项。三项 Worker PID 一致。隔离 Web 和数据库已关闭，旧版备份位于 `/backup/storyboard-video-redesign-20261209T120258Z`。
+
+## 2026-12-09 科普定时恢复
+已执行 Sequential Thinking 和初始化审计，五项 MCP 已启用。沿用项目三协议、TDD 和 verification-loop；原请求 search UNKNOWN、write COMPLETED，缺三项专用图解，原日目录已备份。计划：科学证据与选题研究→专用图解和单测→独立图文审核→原锁恢复→成片与下载验收。Exa 401 改读公开原文，不重投未知请求。
+
+2026-12-09 科普三次图文审查退回均保留。重新运行 Sequential Thinking，修复磁畴标量示意与预测揭底；人工定点返工增加一次独立稿件审查，总写稿与稿件审查5次，仍在7次稿件额度内；没有更改成片审核门禁。
+
+2026-12-09 14:25 UTC：第四次独立稿件图解复审通过后，在原flock锁安装编辑稿与独立任务bundle，14:25:39恢复原service。原模型/声音/定时器配置一致；原自动搜索与写稿不变。回退路径见 installed.json。
+
+## 2026-12-09 视频画板功能设计续接核查
+
+- 读取三项项目协议及磁盘主设计和双审报告，触发 Sequential Thinking；五项核心 MCP 均 enabled，无须安装。
+- 主设计为 1.1，初审的 F1-F6 和六组工程修订已有对应章节；磁盘尚无独立复核结论，已重新委派并以 `.codex/video-board-review-task.md` 保留完整任务以应对消息正文不可读取。
+- 当前只完成设计修订。未将旧布局测试当作新功能验收；原主题 CSS 仅本地恢复，未发布。共享工作区存在大量其他任务增量，均保留。
+
+## 2026-12-09 科普定时恢复完成
+三条READY，日任务COMPLETED；独立成片复核、解码/字幕/声音边界、封面、ZIP清单与登录下载全部通过。桌面和手机任务页通过，195文件完成后重启摘要一致。定向TS68、Python回归41、新图解7测试通过，局部覆盖87%，类型/lint/格式通过。明日北京时间09:00定时器active。完整主观听审与观众效果待核验。过程失败及回执保留，恢复报告docs/short-video/science-daily/recovery-2026-12-09.md。
+
+- 工程独立复核已落盘并通过，产品复核任务因消息读取故障仍待完成。交付状态已在主设计明确，未伪造审核结果、实现或发布状态。文档本地链接 33 项、CSS 格式与 diff 检查通过。
+
+## 2026-12-09 用户授权上线原配色恢复
+
+- 沿用项目 taskflow/governance 协议，Sequential Thinking 已触发。线上实际版本为 storyboard-video-redesign-e9599cd1f92d。新资产关联业务尚未实现，本次上线范围为用户要求保留的原配色。
+- 从生产 release-source 归档隔离展开，仅叠加一个 CSS 文件。首次安全解包拒绝归档内 public 绝对链接，排除该链接后重试，显式复用已知 public 目录，未改生产。
+
+- 构建第1次缺少归档使用的 --webpack 参数；第2次编译通过、1400MB 类型检查堆不足退出。第3次保持源码不变，调整为 2400MB 堆继续，不跳过类型检查。隔离建库首次移除已废弃 --skip-generate 后成功，未触及生产库。
+
+- 原配色恢复已持发布锁上线，内外网目标版本与18项探针通过。归档与回退已保留，worker未重启，生产库未修改。桌面手机验收使用隔离模拟配置。
+
+## 2026-12-09 完整画板功能继续实现
+
+- 用户明确要求全部上线，范围为本次视频页面设计，已经授权实现、测试与发布。继续沿用原深色琥珀主题。
+- 加载项目taskflow/governance和ECC TDD补充，Sequential Thinking已执行。并行三agent负责保存、引用编译、前端；主agent负责持久生成、上传和结果采用及发布集成。
+- 共享契约写入 `.codex/tasks/video-board-implementation.md`，避免前后端接口猜测；现有数据和未发布任务改动保留。
+
+
+## 2026-12-09 即梦视频模型与官方 CLI 接入
+
+已读取 codex-init/taskflow/governance Skills，启用用户要求的双 agent 调研。官方脚本已下载至 /tmp 审阅，版本1.0.15。运行环境权限已为 unrestricted/never，不增加全局许可。
+
+
+## 2026-12-09 即梦视频接入验证更新
+
+官方CLI1.0.15和Skill安装完成；用户官方授权，CLI登录、account、10项video目录真实回读通过。三个agent完成调研、配置与安全桥。添加OAUTH无Key配置、参考图视频适配与私有媒体持久化、原任务恢复。首次TDD缺实现为预期红测；随后模型名对象键未引号导致解析失败已修复。全量类型检查仍由既有剧本测试759/772/773阻挡，应用源码与即梦单测定向tsc通过。浏览器追加入口阶段受系统资源挤压服务Killed，按真实失败保留，资源恢复后最后复核。未提交真实生成、未绑定/发布生产。
+
+
+### 即梦本地接入准备最终记录
+
+本地接入准备收尾；三agent独立调研/实现/复核和用户授权均完成。生产账号绑定/发布及真实出片仍待后续验证。官方Skill要求真实费用确认，用户尚未答复参考24积分测试请求。未据安装、登录、目录或模拟测试宣称真实出片成功。
+
+
+## 2026-12-10 即梦真实验证与发布
+
+用户已于2026-12-10明确同意上一轮4秒720p横屏Seedance2.0Fast参考24积分测试，并授权测试完上线。复用已读三协议、官方jimeng Skill、安全与TDD；已调用Sequential Thinking。仅一次生成，保存回执，未知不重投；生产隔离验证后带备份发布。
+
+
+## 2026-12-10 视频生成页任务状态核对
+
+已找到原会话01a25a62-1218-7c23-9350-b76705509dbd。公网与本机均回读storyboard-theme-restore-beee7f306f20。候选构建后8文件变化，新增8文件不在原overlay；旧构建不能直接发布。未修改源码、生产数据库或服务。三协议读取、五项MCP enabled、Sequential Thinking完成；ECC verification-loop仅补充验证。
+
+
+### 即梦正式联调与首次发布回退
+
+真实一次生成成功，官方实扣1积分；同原任务适配器恢复、私有MP4与ZIP哈希、真实worker持久恢复、1366/390浏览器播放通过。正式联调修复OAuth空Key解密（12项回归）及手机两处名称输入宽度。最终候选cf157d80dc64，27项浏览器检查通过。首次switch在pg_restore --list校验失败时自动回退成功，未交换.next/环境/worker、未应用SQL。原1.189GB PGDMP已用新无缓冲stdin重新校验成功，根因BufferedReader预读后继承FD偏移；正在修脚本流式hash、可验证备份复用与停Web前备份，保留first失败/rollback回执。当前线上旧版已恢复。
+
+
+## 2026-12-10 完整视频画板收尾与上线
+
+用户已明确继续完成验收并上线。以即梦会话最终发布归档为基线追加完整画板，禁止覆盖其配置/CLI及稳定UI修复。先配音真实PG与ffmpeg、优化API幂等、桌面手机状态验收，再冻结构建、持全局部署锁带备份切换。回退只恢复Web/asset-worker，增量表和历史保留。
+
+
+## 2026-12-10 即梦实测与上线完成
+
+用户2026-12-10授权真实测试与上线已完成。实际一次4秒720p横屏生成，回执实扣1积分；适配器、正式后台执行器均仅续查原任务，实际编码/独立帧核对/哈希/完整解码通过。修复OAuth空Key读取和手机名称宽度，完整候选Web/TypeScript与worker构建通过。版本jimeng-video-cf157d80dc64已上线，27项预览、32项部署、23项已登录线上检查通过，含实际1.5秒非黑帧播放、私有MP4与ZIP、owner绑定、原默认模型保留。唯一超级管理员即梦OAUTH配置已启用、testStatus=SUCCESS。样片https://comic.cloudsentryai.com/editor/cmxgx654c00003p32poyzrbzd?workspace=board。最终备份/backup/jimeng-video-20261210T020819Z，首轮备份FD校验失败回退及修复后第二次成功回执均保留。独立审核最终通过。协调文件已写可追加发布基线及source SHA。
+
+
+## 本轮漫剧调研 2026-12-10
+
+2026-12-10 调研初始化：已调用 sequential-thinking；协议在 /software/codex-bootstrap/codex/skills 找到；codex mcp list 五核心 enabled。依本仓 .codex/AGENTS.md 保留全局权限配置。已浅克隆两个目标，三 agent 正并行只读调查；保留既有脏工作区。
+
+
+## 2026-12-10 完整画板收尾验证进展
+
+41项单测、21项既有画板PG、9项配音PG、3项优化PG通过。8项组件浏览器通过。首次正式构建全类型通过，正式双端36项流程检查与ZIP/完整解码通过；截图发现手机素材名受挤压，已修复并启动最终重建，不复用旧构建直接上线。新增角色音色名/授权安全回归的初次红测与预览脚本失败均保留。四项临时目录部署生命周期检查通过。无额外付费供应商提交。
+
+
+## 漫剧调研完成 2026-12-10
+
+6 个 agent 完成。第二搜索 agent 因服务高需求临时中断后沿既有证据恢复；Exa 缺 KEY 401 后降级 GitHub，不重试收费生成。独立审核促成3类修订：全能输入配置条件、双路线图、audit 运行/效果边界。根协议来自 /software/codex-bootstrap，ECC未引入不相关技能，本地jimeng仅作对照。
+
+
+## 2026-12-10 视频画板收尾完成并上线
+
+已发布video-board-f1146fba7b57，基线jimeng-video-cf157d80dc64，14文件有界叠加。单测41、真实隔离PG33、组件浏览器8通过；最终Web全类型构建、worker自检、正式双端41项、发布36项、公网登录双端29项通过。原主题、即梦owner/OAuth与旧工作台保留；新增配音两表和优化回执表。回退/backup/video-board-complete-20261210T031039Z，当前env与其他worker保留。首次备份通配符错误在停服前受阻，旧版健康；修复后发布成功。满盘时清理约478MB可重建缓存，生产数据和回退包保留。无新增付费模型生成；配音验收为本地模拟音轨的真实混音，不冒称实际角色听感或口型通过。最终证据artifacts/video-board-completion-20261210/final-verification.json。
+
+
+## 2026-12-10 漫剧调研落地
+
+初始化已沿前轮协议；TDD/security技能补充；多agent继续用户已授权分工。当前生产video-board-f1146fba7b57。磁盘不足约0.3GB，工程agent盘点可重建闲置缓存；不得删生产/回退/素材。
+
+
+## 2026-12-10 角色视角与用途链路已发布
+
+正式构建169秒含类型检查成功；worker构建自检通过；49隔离PG、50定向单测、6新双端组件、19正式预览通过。11文件以video-board-f1146fba7b57精确源叠加，无schema变更，移除非本轮projectStyle改动。switch已持同一部署锁完成36项检查，版本drama-pipeline-884d5520deb9。回退/backup/drama-pipeline-20261210T042029Z，生产env与默认模型保留；写作/短视频worker PID未变。29项原功能登录公网验证通过，新入口追加抽查进行中。失败与恢复详见implementation/failure-notes.md。
+
+
+## 2026-12-10 参考提示词吸收
+读取项目 init/taskflow/governance 和补充 tdd-workflow/verification-loop。三个 agent 已分工；dirty worktree 保留，禁止通用 rsync 发布。核心 MCP 全部已安装，无新增安装；全局权限不改，仅项目副本同步。
+
+2026-12-10 参考提示词：准确生产基线80单测/7双端浏览器通过，PG60过2失败定位已存画风交接问题，本轮相关最小修复纳入。首次候选单测缺隔离 docs 文本fixture已补齐；type-check900MB OOM调至2200MB。失败原始日志保留。
+
+
+### 2026-12-10 参考提示词交付完成
+发布 reference-prompts-91b2ce96b669，基线 drama-pipeline-884d5520deb9，回退 /backup/reference-prompts-20261210T121445Z。Web/资产/编剧worker已切换，科普worker保持原PID；env/schema/模型配置不改。隔离预览停止，无付费生成。源归档 cdfe0acd72e4d3064d88ad044b69c152359b9b06b0ee7c2e0988d53d490eec30。
+
+
+## 2026-12-10 科普定时任务继续
+
+用户要求“定时任务进行”，按现有授权继续生活物理日更。今日service01:00:01UTC启动、01:04:21退出，NEEDS_ATTENTION；市场指导success。三协议及ECC TDD已读。初始化路径原skills不存在，已定位/software/codex-bootstrap/codex/skills。未重启或重复提交。
+
+科普恢复：Exa401，降级直读来源；原科普中国页面含二次编码实体导致旧截断正文不可读，本轮重新读取4443字正文独立追加来源，原sources前缀保留。Google原文18743字已读。8候选覆盖出行天气、手机光学、衣物、声音、厨房、生活光学；未知指标留空。TDD红测缺模块；首轮绿测发现采光点两个采样时刻因周期重合看似静止，已修复并5/5通过。稿件格式初查发现夜景217字超过215字，已删冗余且保留科学边界。
+
+独立内容审核第1次退回夜景三入四出的对应错误和提亮未实际演示；已改为完整4帧输入，并显示同一随机噪声帧提亮前后。第2次三题全部通过；原拒绝保留。71 TS单测、9新增Python与83%行覆盖、既有Python回归、定向tsc/lint与bundle检查均通过。未写业务schema，接下来持原flock锁安装并续跑同日。
+
+成片复核：034首版因缺少剪切位移可视化真实拒绝，035/036首版通过。新增表层原位空心轮廓、移动后实心点、相对固定内部晶格的短位移箭头，保持口播不变；暂存候选第3次独立稿件图解审核通过后，等待service退出持flock安装。10项新增renderer测试通过、最终行覆盖84%；原034媒体和拒绝记录完整归档，未重配音，035/036的114文件摘要保持。当前034修订成片复核中。
+
+2026-12-10科普定时任务全部收尾：COMPLETED 3/3，第034—036集完整包已鉴权下载复验；双端实际截图/无溢出与JS异常通过。重复进入alreadyCompleted，全193文件不变。science service exit0/Result=success，主站/业务workers未重启，下次北京时间12月11日09:00。最终证据与恢复文档已同步。原UNKNOWN、拒绝版与费用未知均保留。
+
+
+## Minimax2API视频接入 2026-12-10
+沿用init/taskflow/governance/tdd/verification，新增security-review用于凭据和远端URL处理。原工作区保留；本轮不委派agent。
+
+
+## 2026-12-10 中老年家庭伦理90秒真人剧
+已读取位于 /software/codex-bootstrap/codex/skills 的init/taskflow/governance，以及jimeng-drama。五核心MCP enabled，现有权限配置条目齐全，沿用上层权限。用户明确授权多agent；story_creation负责独立目录创作，pipeline_inspect只读当前项目链路。CLI 1.0.15已登录且自动续期；尚未扣费或生成。
+
+2026-12-10 视频模型接入：Minimax2API三模型真实公网catalog检查通过，专用key仅600临时文件及加密DB；隔离配置登记采用三个独立provider+三配置事务，不改默认。84单测、35PG、6组件通过，正式构建进行中。
+
+
+### 2026-12-10 Minimax2API交付完成
+上线 minimax2api-b6b07c2e753d，基线 reference-prompts-91b2ce96b669，12业务文件有界叠加；准确归档 467be5a01c62adfde6973a6caebd73a5d8c7f603382d2f3a03d2c4ac0c35feba，回退 /backup/reference-prompts-20261210T162422Z。创建专用网关key与当前用户三份独立私有模型配置，原默认保持。env/schema/上游账号不改，未发付费视频。
+
+
+### 2026-12-10 家庭剧免费准备与原声合成修复
+原创创作+独立故事审核A+工程审核B共3名子agent。文稿v1热饭未兑现已修v2并复核，5参考prompt和6段视频prompt/17句字幕文本完成。即梦画布18990270701580同步8卡并diff ok；5图节点设定完成，正式参考报价20，6x15s有声视频参考540，余额125，affordable=false，等待用户收费确认，账本deductedTotal=0/runs=0。当前项目已事务保存cmxhrnnlb0000ya320a27qs5l，3角色/6x15秒分镜/原文逐字回读、未生成媒体。第一次生产DB名称guard不匹配拒绝，核实/comic后首次事务因通用时长算法压缩而校验失败并回滚，保留作者已审核15秒后成功；无旧项目修改。MCP Playwright缺Chrome，降级现有playwright-core+已安装headless_shell，只读验收中。
+
+
+### 2026-12-10 家庭剧封版与费用等待
+最终v3修复隔桌触碗/跨端落碗；A-r2冻结14输入后关闭两项P1，17句不变、6段90秒。项目原稿与新ShortDramaScript v3一起保存，v2保留，6原Scene ID不变且无媒体。保存6制作卡到正式画板v2，未选视频模型以保留未配置状态，未提交生成。正式API和网页桌面1366/手机390共23只读检查通过，并目视手机截图；匿名拒绝。画布同步仅更新story/E01，其余7卡unchanged，之前diff ok。当前收费确认仍待用户回复。
+
+
+### 2026-12-10 用户纠偏：使用当前项目其它模型继续本片
+用户指出当前项目有多个可用视频模型，撤销即梦单通道阻塞。继续使用当前项目已配置的GPT Image 2.6及候选MiniMax H3等；用户已授权本片生成，除即梦专属计费外不新增审批流。保留原v3正文与17句对白、90秒六段和两个独立审核。只读核全部通道当前额度与原生声音能力；开始实际项目图像生成，提交前落receipt、禁自动重试，未知保留原请求。原声修复源码仍需独立验证采用，当前部署有其它并行变更不整体覆盖。
+
+
+### 家庭剧实际制作继续（Muse，取代即梦额度等待）
+五角色/场景道具资产已由项目GPT Image 2.6生成并导入私人资产库；实际审图报告与hash保存。Muse实际支持最长10秒，当前十卡9/10/10/6/10/10/6/10/10/9共90秒，17句原对白保留。C01初版实际画面两侧说话脸裁切被退回；补拍f383429d实际9秒已生成，脸/同桌/汤碗移动采样改善，两agent复核进行中；ASR无注入原稿，出现汤/烫识别差异，未称完整听审。C02已沿用补拍真实尾帧提交，task_bb92d59a11b44527837c，正在原任务处理，不重复提交。
+项目范围runner源码选项通过作者10单测、26隔离PG及B独立6单测/26PG，无参默认不变；未部署；仅本项目临时源runner已调用一次，未领取（全局worker已领取C02）。原声合成修复151tests的既有通过证据保留。仍无整集通过或已交付记录。
+
+家庭剧C01v2复核纠正：初步小拼图未看出两汤，A放大4.5s后确认儿子饭碗转汤、原中央汤仍在；B/主agent复看证实。撤回初步“可继续”结论，旧报告保留且标记失效。C02此前已沿尾提交且完成，未知不重投；该素材暂不采用、不扩散。新方案C01v3取消推/拿碗，C02–C07独立使用已审同场起画，仅眼神/说话、保留17句，C08/09保留真实端饭与热饭归还行动。稳定稿审核中，未伪造通过。
+
+
+### 2026-12-11 家庭剧继续与真实阻断
+已选择可用7段：C01=821da034、C02=7faa49be、C03=eaca8450、C04=fbc4ce85、C06=e1e8f02f、C08=672f27d0、C09=2a05dbc0。A/B实际编码帧审查、技术检查及ASR报告已落；C08饭汤端进厨房、C09先送饭/母亲入口成立，完整主观听审未知。C05原英文、C07原串人退回。Muse三缺口首轮和有界重试均失败，四账号轮换，不把登录healthy当生成可用。私有Seedance C05明确失败。H3 C10与H3Max C07的HTTP请求125s被公共入口中断，原会话确切台词已只读匹配；当前session仍started/running，artifacts0/无已观察付费submit，不把queue空当闲置，不重置UNKNOWN。
+已经独立复核后给本机/etc/hosts增加一条自有域名→自有公网origin，TLS/SNI/鉴权/SSRF不变，不重启服务；备份和精确移除回退见origin-host-route.json。MiniMax provider headersTimeout修复与请求timeout共用，先RED2条，修后37tests与lint/格式通过；原声修复151、scope 10unit/26PG（B独立6/26）、artifact MIME下载名19测试（100%行/90%分支）既有证据保留。所有应用源码本任务尚未部署。
+H3 C05因之前明确FAILED，已新提交在直连+长headersTimeout的源进程中正常等待，台词和当前三人同场参考不变；仍未得到实际视频，不能宣称本片完成。已检查官方即梦报价：原25秒150积分、余额125；缩成9/4/7秒=120参考积分会使整集约83.6秒，尚未授权即梦新批，未执行即梦收费生成。当前两类路线都不得伪造通过。
+Script4已真实保存且重复执行复用，6来源Scene ID/旧文稿/媒体保持；当前board12。最终采用、完整MP4、字幕/封面、双agent整集复核、private artifact与浏览器验证仍待完成。
+
+
+### 家庭剧本轮收尾状态（未完成整集）
+最新真实状态已保存docs/productions/family-ethics-20261210/verification-current-20261211.json：可用7段，缺C05/C07/C10，整集MP4/最终字幕/封面/双agent终审未完成。H3 C05直连请求结束仍UNKNOWN；三个原H3会话API继续报告started/running，没有实际视频，全部原UNKNOWN保留，未绕门禁或伪造失败/通过。一次C07替换提交被native409门禁拒绝，未产生新候选或收费，原记录保留。
+官方即梦原画布已免费准备并绑定R05(10s)/R07(6s)/R10(9s)，A按最终保存稿/实际参考图复核通过。服务端credit estimate总150、balance125，generateAudio=true，三节点ready、runId=null，尚未付费生成。已通过原生提问工具询问用户补足至少25积分与本批扣费授权，解释jimeng-drama/SKILL.md第56行“用户明确同意后再提交”的来源。没有把未答复当同意，不自动充值。待用户回复，后续只对获授权的新批执行；已有未知任务只读核对。
+
+
+### 2026-12-11 用户明确同意即梦150积分补拍
+用户“同意”授权原三段/约89秒方案；后续不重复询问同批权限。实际核余额仍125，未代充值。先提交预算覆盖R05/R10共114参考积分，真实runId e6f65159-de4d-45a3-8fd4-aaca59ab8e2a、ce5a3c73-2e24-4898-9633-1e328f6dbd67，CLI已返回submitted。R07参考36，按此批合计仍缺至少25积分，待实际余额足够自动续交，不重问授权。所有实际扣费仅以node result/ledger，不以余额差推算。
+
+
+### 2026-12-11 即梦会员门禁与可灵有声小修复
+用户已明确同意即梦150参考积分原3段，余额仍125。先提交R05/R10参考114，真实返回Fast仅会员可用，结算实扣0；继续核同预算普通Mini，保持相同25秒/3段/150总预算，R05/R10同样会员拒绝、实扣0。没有购买会员或代充值，没有把充值25当已解决权限。2.5Flash只做报价375未提交，R05的临时模型已改回Mini，原稿/图片/旧失败保留。
+可灵已配置2.6但原payload没有音频开关；quick agent依据官方1080p/pro能力映射，补显式extraConfig.sound on/off透传，缺省保持省略；9项RED后5文件60tests全GREEN，lint/格式/diff过，未部署。Legacy sound字段官方原文尚未检出，已如实记而非假证。现仅用项目既有配置、内存显式pro/sound:on，执行5秒C07真人母亲单人中文试拍，固定wx记录、拿到taskID即保存，未知有ID只续查、不重复POST。Kling API实际费用未知，不从余额差推算。
+
+2026-12-11 家庭剧续做：两独立agent实际v3帧审发现C09字幕压饭碗，保留v3整包并只改C09 MarginV210、封面0.3秒无对白帧。v4重渲染中；完整集仍缺3段、会员真实拒绝实扣0，150授权保留。既有UNKNOWN不复投，/etc/hosts既有自有origin路由保留及原回滚证据不变。
+
+预览v4复核：仅抬高C09两条后，第17条新位置与移动汤碗相交，A据实际61.29s帧仍判P1。保留v4，不把技术通过当质量通过。已按镜头动作仅第17条MarginV300，先单帧实际编码查看两碗均清楚，再重渲染v5。非同参数盲重试；生成供应商请求未新增。
+
+2026-12-11 家庭剧预览v6最终私有保存与26项双端技术播放验证通过；两独立报告为preview_usable_with_limits，完整版仍incomplete。用户150预算授权持续有效，真正缺片阻断未解除，不自动充值/买会员或重复UNKNOWN。已同步README/verification-current，所有旧失败保留，源代码未部署。
+
+
+### 2026-12-11 生活物理定时任务
+读取bootstrap目录三项项目技能和ECC verification-loop；五核心MCP已启用。现有工作区有大量未提交变更，按文件保留。公开小红书检索不能证明全站排名；Skill目前仅手动文本参考，科普production-readiness负责真实图解能力。
+
+2026-12-11 用户“部署吧”已授权本轮质量源码上线。当前内网健康minimax2api-b6b07c2e753d；MCP五核心enabled，沿用project init/taskflow/governance，补充verification-loop。工作区约600处脏修改，严格以已归档生产源码加本轮有限overlay发布，独立scope/ops agent只读复核。
+
+
+### 2026-12-11 生活物理定时任务最终记录
+最终复用科普runner并增加每笔新模型请求前的配置/暂停核对；保存设置使用版本校验、文件锁、原子替换与settings-history。新增JSON字段保持旧publishMode兼容打包。新平台选择不伪称已经接通投稿。初轮资源争用导致浏览器/FFprobe超时，改为串行；修复旧mock返回数据、POST等待拦截器被GET消耗、新PG测试漏MANUAL字段及既有暂停测试的旧对白fixture。最终结果见artifacts/science-automation-20261211/verification.json。没有调用新生成模型或公开投稿。
+
+2026-12-11 完成用户授权部署family-quality-c62d8b8ba8db；独立scope/ops审核+精确候选构建/双端正式站验证通过。归档新baseline供后续发布，dirty workspace未覆盖；原模型UNKNOWN保留，未生成/扣费。
+
+
+### 2026-12-11 生活物理任务部署完成
+用户明确要求先部署上线。基于family-quality准确源码归档构造37文件有界候选；首次pnpm启动缺本地CLI改用项目Next，预览alert定位歧义修正。实际手机截图发现设置在14天历史之后，移到概览后并重建；完整构建/TS通过，未关闭类型检查。隔离BindPaths+数据库验证真实保存与冲突恢复33项，67单测及20PG通过。已执行有部署锁/在途门禁/UNKNOWN摘要/原子切换与自动回滚的switch.py，发布science-automation-70acf8f1b653，正式站25项通过。生产profile/env/schema和52项未知回执保留。备份/backup/science-automation-20261211T082509Z。
+
+
+### 2026-12-11 Spider_XHS 适用性评估
+按用户链接静态审阅Spider_XHS的搜索、详情、评论、媒体、创作者投稿/定时与已发作品查询。固定HEAD 23dab803；未安装执行第三方代码、未登录、未改线上。许可冲突与发布重试/转码/封面门禁差距保留。

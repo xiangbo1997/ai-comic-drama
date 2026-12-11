@@ -18,6 +18,11 @@ import path from "path";
 import os from "os";
 
 import { safeDownload } from "@/lib/url-guard";
+import {
+  readAssetPipelineImage,
+  saveAssetDerivedResult,
+  snapshotAssetDownstream,
+} from "@/services/assets/downstream";
 import { uploadFile } from "@/services/storage";
 import {
   buildCoverAss,
@@ -96,6 +101,12 @@ export async function generateProjectCover(
   input: GenerateProjectCoverInput
 ): Promise<string> {
   const resolved = resolveCoverText(input.text);
+  const assetSnapshot = await snapshotAssetDownstream(
+    input.userId,
+    input.projectId,
+    { sourceUrl: input.sourceUrl, text: resolved },
+    [input.sourceUrl]
+  );
 
   const tmpDir = path.join(
     os.tmpdir(),
@@ -112,8 +123,15 @@ export async function generateProjectCover(
     // 1. 下载底图（钉 IP 防 SSRF；URL 已过白名单）
     let buffer: Buffer;
     try {
-      const dl = await safeDownload(absolutizeUrl(input.sourceUrl));
-      buffer = dl.buffer;
+      const privateImage = await readAssetPipelineImage(
+        input.userId,
+        input.projectId,
+        input.sourceUrl,
+        assetSnapshot
+      );
+      buffer =
+        privateImage ??
+        (await safeDownload(absolutizeUrl(input.sourceUrl))).buffer;
     } catch (err) {
       log.error(`封面底图下载失败 (project=${input.projectId}):`, err);
       throw new Error("封面底图下载失败，请稍后重试");
@@ -156,6 +174,14 @@ export async function generateProjectCover(
     }
 
     // 5. 上传（R2/本地盘自动降级），返回可访问 URL
+    if (assetSnapshot.parents.length)
+      return (
+        await saveAssetDerivedResult(input.userId, assetSnapshot, {
+          kind: "cover",
+          bytes: coverBuffer,
+          mimeType: "image/jpeg",
+        })
+      ).url;
     const coverUrl = await uploadFile(coverBuffer, {
       fileName: `cover_${Date.now()}.jpg`,
       contentType: "image/jpeg",

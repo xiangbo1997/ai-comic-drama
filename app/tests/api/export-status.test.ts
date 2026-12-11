@@ -79,4 +79,23 @@ describe("恢复最近导出结果", () => {
     expect(result.status).toBe(404);
     expect(await result.json()).toEqual({ error: "暂无导出记录" });
   });
+  it("续查只读取EXPORT，并保留编码检查范围与待审状态", async () => {
+    const verification = {
+      scope: "encoded_file_technical",
+      technicalStatus: "passed",
+      deliveryStatus: "needs_review",
+    };
+    vi.mocked(prisma.generationTask.findFirst).mockResolvedValue({
+      id: "e1",
+      status: "COMPLETED",
+      output: { verification },
+      updatedAt: new Date(),
+    } as never);
+    expect(await (await get("?taskId=e1")).json()).toMatchObject({
+      verification,
+    });
+    expect(prisma.generationTask.findFirst).toHaveBeenCalledWith({
+      where: { id: "e1", projectId: "owned-project", type: "EXPORT" },
+    });
+  });
 });

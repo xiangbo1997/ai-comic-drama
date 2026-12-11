@@ -5,6 +5,7 @@
 
 import { PROMPT_FIDELITY_RULES } from "../prompt-fidelity";
 import { IMAGE_FRAME_RULES } from "../image-frame";
+import { SHOT_DIRECTION_RULES } from "../shot-direction";
 
 export const STORYBOARD_SYSTEM = `你是一个资深的漫剧分镜导演，擅长将粗粒度的场景描述补全为可执行的分镜指令。
 
@@ -15,6 +16,8 @@ export const STORYBOARD_SYSTEM = `你是一个资深的漫剧分镜导演，擅�
 4. 确保角色描述与角色圣经完全一致
 
 ${IMAGE_FRAME_RULES}
+
+${SHOT_DIRECTION_RULES}
 
 ${PROMPT_FIDELITY_RULES}`;
 
@@ -28,6 +31,11 @@ export function buildStoryboardPrompt(
     narration: string | null;
     emotion: string;
     duration: number;
+    actionBeat?: string | null;
+    cameraMovement?: string | null;
+    locationKey?: string | null;
+    screenSide?: Record<string, string>;
+    characterOutfits?: Array<{ name: string; outfit: string }>;
     // 解析层已产出的镜头语言四字段（必须原样复用进 imagePrompt，勿改写）
     cameraAngle?: string;
     lighting?: string;
@@ -107,7 +115,16 @@ ${refinement.trim()}
         `场景${s.id} [${s.shotType}] ${s.emotion}: ${s.description}` +
         (s.dialogue ? ` 对话: "${s.dialogue}"` : "") +
         (s.narration ? ` 旁白: "${s.narration}"` : "") +
-        (cine ? ` 镜头语言: ${cine}` : "")
+        (cine ? ` 镜头语言: ${cine}` : "") +
+        `\n制作依据：${JSON.stringify({
+          duration: s.duration,
+          characters: s.characters,
+          actionBeat: s.actionBeat,
+          cameraMovement: s.cameraMovement,
+          locationKey: s.locationKey,
+          screenSide: s.screenSide,
+          characterOutfits: s.characterOutfits,
+        })}`
       );
     })
     .join("\n");
@@ -115,6 +132,8 @@ ${refinement.trim()}
   return `${refinementBlock}基于以下场景和角色圣经，为每个分镜生成完整的图像生成提示词。
 
 ${IMAGE_FRAME_RULES}
+
+${SHOT_DIRECTION_RULES}
 
 角色标准提示词（所有场景必须复用）：
 ${charRefMap}${speechBlock}
@@ -137,6 +156,7 @@ ${sceneList}
       "emotion": "neutral",
       "duration": 3,
       "cameraMovement": "zoom_in",
+      "actionBeat": "沿用输入动作的起始、路径与结束状态，缺失时按原文补全，不新增事件",
       "transition": "cut"
     }
   ]
@@ -144,6 +164,7 @@ ${sceneList}
 
 imagePrompt 构造规则（顺序即权重，高权重在前，与手动出图路径对齐）：
 0. 每个输入场景必须恰好输出一镜，id与输入一致，不增删/重复或重排；无对白/旁白时填null，镜长须容纳完整台词
+0a. 制作依据中的动作、地点、站位与换装是原稿连续性约束；首帧必须能启动该动作，不能提前画出动作终态。时长按对白、动作及必要反应停顿分配，不按统一秒数或模型档位填写；调整时长需仍承载原有事件
 1. 开头放画面风格（如 anime style）
 2. 镜头语言：把上方「镜头语言」标注的机位/光线/构图/色调【必须原样复用】翻译成英文前置（如 low-angle shot, rule of thirds），不得省略或改写
 3. 然后放角色的 canonicalPrompt（从上方角色标准提示词中复制，不要修改）

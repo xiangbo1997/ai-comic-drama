@@ -63,6 +63,7 @@ export interface TraceContext {
   sessionId?: string;
   metadata?: Record<string, unknown>;
   tags?: string[];
+  redactPayload?: boolean;
 }
 
 export interface GenerationInput {
@@ -105,7 +106,7 @@ export async function observeLLM<T>(
   const gen = trace.generation({
     name: ctx.name,
     model: ctx.model,
-    input: ctx.input,
+    input: ctx.redactPayload ? { redacted: true } : ctx.input,
     metadata: ctx.metadata,
     startTime: new Date(),
   });
@@ -114,7 +115,9 @@ export async function observeLLM<T>(
     const result = await fn();
     const extracted = extract?.(result) ?? {};
     gen.end({
-      output: extracted.output ?? result,
+      output: ctx.redactPayload
+        ? { redacted: true }
+        : (extracted.output ?? result),
       usage: extracted.usage,
       level: extracted.level,
       statusMessage: extracted.statusMessage,
@@ -124,7 +127,11 @@ export async function observeLLM<T>(
     gen.end({
       output: null,
       level: "ERROR",
-      statusMessage: err instanceof Error ? err.message : String(err),
+      statusMessage: ctx.redactPayload
+        ? "Private model request failed"
+        : err instanceof Error
+          ? err.message
+          : String(err),
     });
     throw err;
   }

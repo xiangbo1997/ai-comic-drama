@@ -10,6 +10,7 @@ import { generateGridImage } from "@/services/drama-script";
 import { buildGridImagePrompt } from "@/lib/prompts/grid-prompt";
 import { contentSafetyMiddleware } from "@/lib/content-safety";
 import type { StoryboardTableArtifact } from "@/types/drama";
+import { inspectStoryboardCoverage } from "@/lib/storyboard-coverage";
 
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api:drama-script:grid-image");
@@ -60,6 +61,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         { status: 400 }
       );
     }
+    if (inspectStoryboardCoverage(script.scriptDoc, table).status !== "current")
+      return NextResponse.json(
+        { error: "概览尚未对应当前剧本，请核对来源并保存后再生成九宫格图" },
+        { status: 409 }
+      );
 
     // 内容安全（对合成 prompt 审核）
     const prompt = buildGridImagePrompt(table.cells, script.style);

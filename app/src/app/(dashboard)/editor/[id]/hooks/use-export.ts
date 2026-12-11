@@ -6,6 +6,7 @@ import type { ColorGrade } from "@/lib/color-grade";
 import type { AiDisclosure } from "@/lib/ai-disclosure";
 import { classifyPollFailure } from "@/lib/generation-task-client";
 import { hasExportPollTimedOut } from "@/lib/export-progress";
+import type { ExportVerification } from "@/lib/export-verification";
 
 interface ExportStatus {
   isExporting: boolean;
@@ -13,6 +14,7 @@ interface ExportStatus {
   progress: number;
   error: string | null;
   videoUrl: string | null;
+  verification?: ExportVerification | null;
 }
 
 interface ExportOptions {
@@ -33,6 +35,8 @@ interface ExportOptions {
    * body 覆盖 generationParams.aiDisclosure；缺省由导出端按「缺省即启用」解析。
    */
   aiDisclosure?: AiDisclosure;
+  videoEditVersion?: number;
+  videoEditScope?: import("@/lib/video-edit").VideoEditExportScope;
 }
 
 const INITIAL_STATUS: ExportStatus = {
@@ -49,7 +53,7 @@ const INITIAL_STATUS: ExportStatus = {
  * - pollExportProgress：每 2s 查询，最多等待 30 分钟；等待超限仍保留原任务以便续查
  * - stopExportPoll：清理定时器，卸载时自动调用避免僵尸轮询
  */
-export function useExport(projectId: string) {
+export function useExport(projectId: string, videoEdit = false) {
   const [exportStatus, setExportStatus] = useState<ExportStatus>({
     ...INITIAL_STATUS,
   });
@@ -84,10 +88,15 @@ export function useExport(projectId: string) {
 
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "导出失败");
+        setExportStatus({
+          ...INITIAL_STATUS,
+          error: data.error || "导出失败",
+          verification: data.verification ?? null,
+        });
+        return;
       }
 
-      const { taskId, status, videoUrl } = await res.json();
+      const { taskId, status, videoUrl, verification } = await res.json();
 
       if (status === "completed" && videoUrl) {
         // 不再自动 window.open：调用点在 await 之后已脱离用户手势调用栈，
@@ -99,6 +108,7 @@ export function useExport(projectId: string) {
           progress: 100,
           error: null,
           videoUrl,
+          verification: verification ?? null,
         });
       } else {
         setExportStatus((prev) => ({ ...prev, taskId }));
@@ -170,6 +180,7 @@ export function useExport(projectId: string) {
             progress: 100,
             error: null,
             videoUrl: data.videoUrl || null,
+            verification: data.verification ?? null,
           });
         } else if (data.status === "failed") {
           stopExportPoll();
@@ -179,6 +190,7 @@ export function useExport(projectId: string) {
             progress: 0,
             error: data.error || "导出失败",
             videoUrl: null,
+            verification: data.verification ?? null,
           });
         } else {
           setExportStatus((prev) => ({
@@ -221,7 +233,9 @@ export function useExport(projectId: string) {
     stopExportPoll();
     setExportStatus((prev) => ({ ...prev, isExporting: true, error: null }));
     try {
-      const res = await fetch(`/api/projects/${projectId}/export?latest=1`);
+      const res = await fetch(
+        `/api/projects/${projectId}/export?latest=1${videoEdit ? "&videoEdit=1" : ""}`
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "获取导出结果失败");
       if (data.status === "completed") {
@@ -229,9 +243,14 @@ export function useExport(projectId: string) {
           ...INITIAL_STATUS,
           progress: 100,
           videoUrl: data.videoUrl || null,
+          verification: data.verification ?? null,
         });
       } else if (data.status === "failed") {
-        setExportStatus({ ...INITIAL_STATUS, error: data.error || "导出失败" });
+        setExportStatus({
+          ...INITIAL_STATUS,
+          error: data.error || "导出失败",
+          verification: data.verification ?? null,
+        });
       } else {
         setExportStatus({
           ...INITIAL_STATUS,

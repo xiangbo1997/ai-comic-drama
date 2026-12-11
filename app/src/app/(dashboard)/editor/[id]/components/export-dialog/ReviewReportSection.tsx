@@ -79,7 +79,7 @@ export function ReviewReportSection({
           className="flex items-center gap-2 text-sm font-medium"
         >
           <ClipboardCheck size={16} className="text-primary" />
-          <span>审片报告</span>
+          <span>导出前检查</span>
           {report && (
             <span
               className={`rounded border px-1.5 py-0.5 text-xs font-semibold ${
@@ -119,6 +119,18 @@ export function ReviewReportSection({
 
           {report && (
             <>
+              <div className="bg-secondary rounded-lg p-2 text-xs" role="note">
+                <p>等级仅表示导出前检查结果，不代表完整成片已通过。</p>
+                <p>
+                  尚待核对：
+                  {(
+                    report.evidenceScope?.unverified ?? [
+                      "实际成片画面、字幕、全片听审与封面",
+                    ]
+                  ).join("、")}
+                  。
+                </p>
+              </div>
               {/* 各节（节数由后端 assembleReviewReport 决定，此处不写死） */}
               <div className="space-y-2">
                 {report.sections.map((section) => (
@@ -133,7 +145,7 @@ export function ReviewReportSection({
                 </p>
                 {report.suggestions.length === 0 ? (
                   <p className="text-muted-foreground text-xs">
-                    未发现明显问题，可直接导出。
+                    已检查范围内未发现明显问题；导出后仍需核对实际成片。
                   </p>
                 ) : (
                   <ul className="space-y-1.5">

@@ -149,6 +149,22 @@ beforeEach(() => {
 });
 
 describe("审片报告只复用对应当前输入的历史结果", () => {
+  it("明确只汇总当前文本/图片审核，不签发成片或听审通过", async () => {
+    const response = await get();
+    const { report } = await response.json();
+    expect(report.evidenceScope).toMatchObject({
+      kind: "project_preflight",
+      narrative: "current",
+      continuity: "current",
+    });
+    expect(report.evidenceScope.unverified).toContain("全片主观听审与音画同步");
+    expect(
+      report.sections
+        .find((s: { key: string }) => s.key === "redline")
+        .lines.join(" ")
+    ).not.toContain("音画同步 / 角色跨镜一致由连贯性体检");
+    expect(chatCompletion).not.toHaveBeenCalled();
+  });
   it("动态漫画以图片检查完整性，无视频模型或视频素材不产生缺视频警告", async () => {
     vi.mocked(prisma.project.findFirst).mockResolvedValue({
       id: "owned",

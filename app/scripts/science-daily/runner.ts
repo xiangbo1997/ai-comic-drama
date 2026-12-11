@@ -9,7 +9,10 @@ import { pipeline } from "node:stream/promises";
 import { ZipArchive } from "archiver";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig } from "@/lib/ai-config";
-import { canAccessShortVideo } from "@/lib/short-video/config";
+import {
+  shortVideoConfig,
+  canAccessShortVideo,
+} from "@/lib/short-video/config";
 import { configState } from "@/services/short-video/plans";
 import { searchWebWithModel } from "@/services/ai/web-search";
 import { chatCompletion } from "@/services/ai";
@@ -29,6 +32,7 @@ import {
 import { uploadFileFromPath, storageIdentityFromUrl } from "@/services/storage";
 import { operationId } from "@/services/short-video/automation-helpers";
 import { stableHash } from "@/lib/short-video/hash";
+import { SvError } from "@/lib/short-video/errors";
 import { withRetry, isTransientNetworkError } from "@/lib/retry";
 import {
   DailyBatchZ,
@@ -45,7 +49,7 @@ import {
   type Used,
   type Topic,
 } from "./contracts";
-import { ModelJournal, atomicJson, loadJson } from "./journal";
+import { ModelJournal, atomicJson, loadJson, frozenPrompt } from "./journal";
 import {
   SERIES,
   searchPrompt,
@@ -65,17 +69,44 @@ import {
   mediaReviewFiles,
 } from "./final-quality";
 import { researchBrief, type TopicResearch } from "./topic-research";
+import {
+  assertProductionReadiness,
+  ProductionReadinessError,
+  type ProductionBlocker,
+} from "./production-readiness";
+
+import {
+  AutomationConfigZ,
+  ClockTimeZ,
+  localDay,
+} from "@/lib/short-video/automation";
+import { TimeZoneZ } from "@/lib/short-video/contracts";
+import { SkillSnapshotZ } from "@/lib/short-video/skills";
+import {
+  scienceWorkflowDirection,
+  hasRequestedPlatformSource,
+} from "@/lib/short-video/science-workflow";
+import { snapshotSkills } from "@/services/short-video/skills";
+import { prepareWorkflowPublication } from "@/services/short-video/automation-publication";
+import { automationAllowed } from "@/services/short-video/automation-access";
 
 const execute = promisify(execFile);
 export const ProfileZ = z.object({
   enabled: z.boolean(),
   userId: z.string().min(1),
   llmConfigId: z.string().min(1),
-  timeZone: z.literal("Asia/Shanghai"),
-  runAt: z.literal("09:00"),
+  timeZone: TimeZoneZ,
+  runAt: ClockTimeZ,
+  automationId: z.string().optional(),
+  localDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  workflow: AutomationConfigZ.optional(),
+  skillSnapshot: SkillSnapshotZ.optional(),
   videosPerDay: z.literal(3),
   voiceId: z.literal("zh-CN-YunjianNeural"),
-  allowPaidCalls: z.literal(true),
+  allowPaidCalls: z.boolean(),
   python: z.string().startsWith("/"),
   pythonPackages: z.string().startsWith("/"),
   scriptsDir: z.string().startsWith("/"),
@@ -90,6 +121,9 @@ type Item = {
   videoId?: string;
   url?: string;
   packageUrl?: string;
+  publicationId?: string;
+  publicationStatus?: string;
+  publicationError?: string;
   error?: string;
 };
 type State = {
@@ -100,6 +134,8 @@ type State = {
   items: Item[];
   completedAt?: string;
   error?: string;
+  errorCode?: string;
+  pendingDevelopment?: ProductionBlocker[];
 };
 type History = (Used & { date: string; episode: number })[];
 const nowIso = () => new Date().toISOString();
@@ -211,6 +247,24 @@ async function sourceText(
   return { id, url, title, text, retrievedAt: nowIso() };
 }
 async function active(profile: Profile) {
+  const sourceFile = profile.automationId
+    ? path.join(
+        profile.stateRoot,
+        profile.localDate!,
+        "automation-profile.json"
+      )
+    : path.join(profile.stateRoot, "profile.json");
+  const fresh = await loadJson<unknown | null>(sourceFile, null);
+  if (fresh && stableHash(ProfileZ.parse(fresh)) !== stableHash(profile))
+    throw Error("SCIENCE_TASK_PAUSED_OR_CHANGED");
+  if (
+    profile.automationId &&
+    (!shortVideoConfig().enabled ||
+      !shortVideoConfig().autoSubmit ||
+      !(await automationAllowed(profile.automationId)) ||
+      profile.localDate !== localDay(new Date(), profile.timeZone))
+  )
+    throw Error("SCIENCE_TASK_PAUSED_OR_EXPIRED");
   const user = await prisma.user.findUniqueOrThrow({
     where: { id: profile.userId },
   });
@@ -219,10 +273,25 @@ async function active(profile: Profile) {
   const config = await getUserLLMConfig(user.id, profile.llmConfigId);
   if (!config || !process.env.R2_PUBLIC_URL)
     throw Error("SCIENCE_CONFIG_UNAVAILABLE");
+  const scriptFingerprint = (
+    await configState(user.id, { LLM: profile.llmConfigId })
+  ).fingerprint;
+  const searchId = profile.workflow?.searchConfigId || profile.llmConfigId;
+  const searchConfig =
+    searchId === profile.llmConfigId
+      ? config
+      : await getUserLLMConfig(user.id, searchId);
+  if (!searchConfig) throw Error("SCIENCE_SEARCH_CONFIG_UNAVAILABLE");
   return {
     config,
-    fingerprint: (await configState(user.id, { LLM: profile.llmConfigId }))
-      .fingerprint,
+    searchConfig,
+    fingerprint:
+      searchId === profile.llmConfigId
+        ? scriptFingerprint
+        : stableHash({
+            script: scriptFingerprint,
+            search: (await configState(user.id, { LLM: searchId })).fingerprint,
+          }),
   };
 }
 async function child(profile: Profile, program: string, root: string) {
@@ -265,6 +334,7 @@ async function reviewFinalMedia(
   root: string,
   episode: number
 ) {
+  await active(profile);
   await child(profile, "quality-frames.py", root);
   const frameSet = z
     .object({
@@ -346,8 +416,34 @@ async function reviewFinalMedia(
       review: unknown;
     } | null>(path.join(root, reviewFiles.proof), null);
     text +=
-      "\n本次是用户要求的已拒绝版本修订，原拒绝记录保留。请核对实际新帧是否解决重复构图、轴向投影角度对照和充电电路字号；科学脚本未改、复用原已完成配音。不以旧拒绝或旧批准代替本次判断。修订renderer代码：" +
-      (await readFile(path.join(profile.scriptsDir, "mechanisms.py"), "utf8"));
+      "\n本次是用户要求的已拒绝版本修订，原拒绝记录保留。请依据原拒绝具体问题核对新实际帧。科学脚本未改、复用原已完成配音。不以旧拒绝或旧批准代替本次判断。修订renderer代码：" +
+      (await readFile(
+        path.join(
+          profile.scriptsDir,
+          ["iceSurface", "snowChain", "nightStack"].includes(
+            topic.scenes[0].diagram.kind
+          )
+            ? "ice_chain_night.py"
+            : ["heatRecovery", "floorStorage", "magneticHysteresis"].includes(
+                  topic.scenes[0].diagram.kind
+                )
+              ? "heat_magnet.py"
+              : ["soundMasking", "crtScan", "plasmaCell"].includes(
+                    topic.scenes[0].diagram.kind
+                  )
+                ? "sound_crt_plasma.py"
+                : ["inductionCooktop", "evaporation", "leverArm"].includes(
+                      topic.scenes[0].diagram.kind
+                    )
+                  ? "everyday_mechanics.py"
+                  : ["moire", "thinFilm", "bimetal"].includes(
+                        topic.scenes[0].diagram.kind
+                      )
+                    ? "optics_thermostat.py"
+                    : "mechanisms.py"
+        ),
+        "utf8"
+      ));
     assertMediaRevision(
       originals.find((e) => e.key === `episode-${episode}`),
       previous,
@@ -361,6 +457,7 @@ async function reviewFinalMedia(
     reviewFiles.limit
   );
   const input = JSON.stringify({ policyVersion: 1, text, frameSet });
+  await active(profile);
   const raw = await journal.call(`episode-${episode}`, input, () =>
     visionChat({
       system:
@@ -459,7 +556,8 @@ async function deliver(
   item: Item,
   sources: Source[]
 ) {
-  const owner = `science:${profile.userId}:${day}:${topic.conceptKey}`;
+  await active(profile);
+  const owner = `science:${profile.automationId || profile.userId}:${day}:${topic.conceptKey}`;
   const number = String(item.episode).padStart(3, "0");
   const title = `${SERIES} ${number}｜${topic.title}`;
   const video = await createVideo(profile.userId, {
@@ -562,10 +660,22 @@ async function syncCollection(profile: Profile, state: State) {
     videoId: string;
     samplePackageUrl?: string;
   } | null>(path.join(profile.stateRoot, "collection.json"), null);
-  if (!pointer) return;
-  const collection = await ownedVideo(profile.userId, pointer.videoId);
+  // 持久化历史目录与可选的合集作品分别处理，删除合集后每日任务仍可继续。
+  const collection = pointer
+    ? await ownedVideo(profile.userId, pointer.videoId).catch(
+        (error: unknown) => {
+          if (
+            error instanceof SvError &&
+            error.status === 404 &&
+            error.code === "NOT_FOUND"
+          )
+            return null;
+          throw error;
+        }
+      )
+    : null;
   const backup = path.join(profile.stateRoot, "collection-original.json");
-  if (!(await loadJson(backup, null)))
+  if (collection && !(await loadJson(backup, null)))
     await atomicJson(backup, {
       id: collection.id,
       title: collection.title,
@@ -593,6 +703,7 @@ async function syncCollection(profile: Profile, state: State) {
       });
   }
   await atomicJson(file, catalog);
+  if (!pointer || !collection) return;
   const latest = catalog.slice(-10).reverse();
   const today = catalog.filter((i) => i.date === state.date);
   const progress =
@@ -631,6 +742,15 @@ export async function run(profileFile: string, checkOnly = false) {
     JSON.parse(await readFile(profileFile, "utf8"))
   );
   const live = await active(profile);
+  if (profile.workflow?.scienceSkills.length) {
+    const selected = await snapshotSkills(
+      prisma,
+      profile.userId,
+      profile.workflow.scienceSkills
+    );
+    if (stableHash(selected) !== stableHash(profile.skillSnapshot || []))
+      throw Error("SCIENCE_SKILL_SNAPSHOT_CHANGED");
+  }
   const day = new Intl.DateTimeFormat("en-CA", {
     timeZone: profile.timeZone,
     year: "numeric",
@@ -688,11 +808,18 @@ export async function run(profileFile: string, checkOnly = false) {
   }
   state.status = "PREPARING";
   delete state.error;
+  delete state.errorCode;
+  delete state.pendingDevelopment;
   await atomicJson(stateFile, state);
   const journal = await ModelJournal.open(
     path.join(dayRoot, "model-requests.json"),
     7
   );
+  const guardedCall: typeof journal.call = async (key, input, action) => {
+    if ((await active(profile)).fingerprint !== state.configFingerprint)
+      throw Error("SCIENCE_CONFIG_CHANGED_RECONCILE_FIRST");
+    return journal.call(key, input, action);
+  };
   const historyFile = path.join(profile.stateRoot, "history.json");
   const history = await loadJson<History>(historyFile, [
     {
@@ -713,18 +840,22 @@ export async function run(profileFile: string, checkOnly = false) {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       query = searchPrompt(day, used);
+      if (profile.workflow)
+        query +=
+          "\n本次任务要求优先于默认平台/场景偏好：\n" +
+          scienceWorkflowDirection(profile.workflow, profile.skillSnapshot);
       await writeFile(searchPromptFile, query, { mode: 0o600 });
     }
     const searchInput = JSON.stringify({ query, reasoningEffort: "medium" });
     let candidates: { url: string; title: string }[];
     let discoveredResearch: TopicResearch;
     try {
-      const search = await journal.call("search", searchInput, () =>
+      const search = await guardedCall("search", searchInput, () =>
         searchWebWithModel(
           {
-            ...live.config,
+            ...live.searchConfig,
             extraConfig: {
-              ...live.config.extraConfig,
+              ...live.searchConfig.extraConfig,
               webSearchReasoningEffort: "medium",
             },
           },
@@ -769,8 +900,23 @@ export async function run(profileFile: string, checkOnly = false) {
       researchFile,
       null
     );
-    const research = researchBrief(savedResearch || discoveredResearch);
     if (!savedResearch) await atomicJson(researchFile, discoveredResearch);
+    if (
+      profile.workflow &&
+      !hasRequestedPlatformSource(
+        profile.workflow.sourcePlatforms,
+        (savedResearch || discoveredResearch).sources
+      )
+    )
+      throw Error(
+        "SCIENCE_PLATFORM_EVIDENCE_MISSING：未取得所选平台的真实来源，等待核查，不用常青题冒充热门"
+      );
+    const research =
+      researchBrief(savedResearch || discoveredResearch) +
+      (profile.workflow
+        ? "\n" +
+          scienceWorkflowDirection(profile.workflow, profile.skillSnapshot)
+        : "");
     const sourcesFile = path.join(dayRoot, "sources-private.json");
     const sources = await loadJson<Source[]>(sourcesFile, []);
     if (!sources.length) {
@@ -802,7 +948,7 @@ export async function run(profileFile: string, checkOnly = false) {
       writeInput = writingPrompt(sources, used, research);
       await writeFile(promptFile, writeInput, { mode: 0o600 });
     }
-    const written = await journal.call("write", writeInput, () =>
+    const written = await guardedCall("write", writeInput, () =>
       chatCompletion(
         [
           {
@@ -834,6 +980,7 @@ export async function run(profileFile: string, checkOnly = false) {
       ? { topics: editorial.topics }
       : parseModelJson(written);
     const parseDraft = (draft: unknown) => {
+      assertProductionReadiness(draft);
       const candidate = DailyBatchZ.parse(draft);
       assertNovel(candidate.topics, used);
       for (const topic of candidate.topics) {
@@ -849,19 +996,11 @@ export async function run(profileFile: string, checkOnly = false) {
       feedback: unknown,
       attempt: number
     ) => {
-      const input = correctionPrompt(
-        candidate,
-        feedback,
-        sources,
-        used,
-        research
-      );
-      await writeFile(
+      const input = await frozenPrompt(
         path.join(dayRoot, `repair-${attempt}-prompt.txt`),
-        input,
-        { mode: 0o600 }
+        () => correctionPrompt(candidate, feedback, sources, used, research)
       );
-      const raw = await journal.call(`repair-${attempt}`, input, () =>
+      const raw = await guardedCall(`repair-${attempt}`, input, () =>
         chatCompletion(
           [
             {
@@ -922,7 +1061,7 @@ export async function run(profileFile: string, checkOnly = false) {
     }
     const reviewed = commissioned
       ? null
-      : await journal.call("review", reviewInput, () =>
+      : await guardedCall("review", reviewInput, () =>
           chatCompletion(
             [
               {
@@ -957,13 +1096,11 @@ export async function run(profileFile: string, checkOnly = false) {
         repair: repairDraft,
         parse: parseDraft,
         review: async (candidate, attempt) => {
-          const input = reviewPrompt(candidate, sources, used, research);
-          await writeFile(
+          const input = await frozenPrompt(
             path.join(dayRoot, `review-${attempt}-prompt.txt`),
-            input,
-            { mode: 0o600 }
+            () => reviewPrompt(candidate, sources, used, research)
           );
-          const raw = await journal.call(`review-${attempt}`, input, () =>
+          const raw = await guardedCall(`review-${attempt}`, input, () =>
             chatCompletion(
               [
                 {
@@ -1062,6 +1199,29 @@ export async function run(profileFile: string, checkOnly = false) {
           ),
           { status: "READY" }
         );
+        if (
+          !profile.automationId &&
+          profile.workflow &&
+          profile.workflow.deliveryMode !== "PACKAGE" &&
+          !item.publicationId
+        ) {
+          try {
+            const publication = await prepareWorkflowPublication(
+              profile.userId,
+              item.videoId!,
+              profile.workflow,
+              topic,
+              `science:${profile.userId}:${day}:${topic.conceptKey}`
+            );
+            item.publicationId = publication.id;
+            item.publicationStatus = "AWAITING_REVIEW";
+          } catch {
+            // 发布受阻不抹掉已经通过成片复核的下载包，保留入口供核对账号或人工发布。
+            item.publicationStatus = "WAITING_CONNECTION";
+            item.publicationError =
+              "发布草稿创建受阻，请核对平台账号或下载发布包人工发布；没有自动投稿";
+          }
+        }
         delete item.error;
         await atomicJson(path.join(root, "delivery.json"), item);
       } catch (error) {
@@ -1093,6 +1253,29 @@ export async function run(profileFile: string, checkOnly = false) {
       throw Error("DAILY_BATCH_NEEDS_ATTENTION");
   } catch (error) {
     state.status = "NEEDS_ATTENTION";
+    if (
+      error instanceof Error &&
+      error.message.startsWith("SCIENCE_PLATFORM_EVIDENCE_MISSING")
+    )
+      state.errorCode = "SCIENCE_PLATFORM_EVIDENCE_MISSING";
+    if (error instanceof ProductionReadinessError) {
+      state.errorCode = error.code;
+      state.pendingDevelopment = error.blockers;
+      await atomicJson(path.join(dayRoot, "production-readiness.json"), {
+        status: "NEEDS_RENDERER",
+        checkedAt: nowIso(),
+        blockers: error.blockers,
+        // 能力不足不能靠重试写稿修复；原始研究和已完成请求始终保留。
+        automaticRepairAllowed: false,
+      });
+      console.error(
+        JSON.stringify({
+          date: day,
+          errorCode: error.code,
+          pendingConcepts: error.blockers.map((item) => item.conceptKey),
+        })
+      );
+    }
     state.error =
       error instanceof Error
         ? error.message.slice(0, 1000)

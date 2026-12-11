@@ -140,6 +140,96 @@ describe("Kling provider", () => {
     });
   });
 
+  it.each([
+    ["on", options.imageUrl],
+    ["off", options.imageUrl],
+    ["on", "data:image/jpeg;base64,YWJjZA=="],
+    ["off", "data:image/jpeg;base64,YWJjZA=="],
+  ])("submits explicit sound=%s for image %s", async (sound, imageUrl) => {
+    safeFetchMock
+      .mockResolvedValueOnce(submitted())
+      .mockResolvedValueOnce(completed());
+    await klingVideo.generateVideo(
+      { ...options, imageUrl },
+      {
+        ...config,
+        model: "kling-v2-6",
+        extraConfig: { mode: "pro", sound },
+      }
+    );
+    expect(JSON.parse(safeFetchMock.mock.calls[0][1].body)).toMatchObject({
+      model_name: "kling-v2-6",
+      mode: "pro",
+      sound,
+    });
+    expect(safeFetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["", "ON", "native", "true", " on "])(
+    "rejects invalid explicit sound=%j before any request",
+    async (sound) => {
+      await expect(
+        klingVideo.generateVideo(options, {
+          ...config,
+          extraConfig: { mode: "pro", sound },
+        })
+      ).rejects.toThrow("Kling sound 必须为 on 或 off");
+      expect(safeFetchMock).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it("sends encoded private images inline and persists the task ID before polling", async () => {
+    safeFetchMock
+      .mockResolvedValueOnce(submitted())
+      .mockResolvedValueOnce(completed());
+    const recorded = vi.fn().mockResolvedValue(undefined);
+    await klingVideo.generateVideo(
+      {
+        imageUrl: "data:image/jpeg;base64,YWJjZA==",
+        onTaskSubmitted: recorded,
+      },
+      config
+    );
+    expect(JSON.parse(safeFetchMock.mock.calls[0][1].body)).toMatchObject({
+      image: "YWJjZA==",
+    });
+    expect(recorded).toHaveBeenCalledWith("task/1");
+    expect(recorded.mock.invocationCallOrder[0]).toBeLessThan(
+      safeFetchMock.mock.invocationCallOrder[1]
+    );
+  });
+
+  it("resumes a known Kling task with no second POST", async () => {
+    safeFetchMock.mockResolvedValueOnce(completed());
+    await expect(
+      klingVideo.generateVideo(
+        {
+          imageUrl: "",
+          resumeTaskId: "known",
+        },
+        config
+      )
+    ).resolves.toBe("https://cdn.example/video.mp4");
+    expect(safeFetchMock).toHaveBeenCalledOnce();
+    expect(safeFetchMock.mock.calls[0][0]).toContain(
+      "/videos/image2video/known"
+    );
+  });
+
+  it("does not expose provider reply with private image or retry balance rejections", async () => {
+    safeFetchMock.mockResolvedValueOnce(
+      Response.json({ code: 1102, message: "private bytes" }, { status: 429 })
+    );
+    await expect(
+      klingVideo.generateVideo(
+        { imageUrl: "data:image/png;base64,YWJjZA==" },
+        config
+      )
+    ).rejects.toThrow("可灵视频提交失败（HTTP 429，业务码 1102）");
+    expect(safeFetchMock).toHaveBeenCalledOnce();
+  });
+
   it("uses documented default host, model, prompt and duration", async () => {
     safeFetchMock
       .mockResolvedValueOnce(submitted())
@@ -156,6 +246,9 @@ describe("Kling provider", () => {
       prompt: "gentle camera movement",
       duration: "5",
     });
+    expect(JSON.parse(safeFetchMock.mock.calls[0][1].body)).not.toHaveProperty(
+      "sound"
+    );
   });
 
   it.each([

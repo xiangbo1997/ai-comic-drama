@@ -329,6 +329,89 @@ test("参考图弹窗只有一个生成操作，四张候选的总价清楚", as
   ).toHaveCount(0);
 });
 
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(`参考图 9:16 画幅可提交并显示等待状态（${viewport.width}px）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const configId = "chat2api-image";
+    const model = "gpt-image-2.6";
+    await page.route("**/api/ai-models/configs", (route) =>
+      route.fulfill({
+        json: {
+          configs: [
+            {
+              id: configId,
+              selectedModel: model,
+              isDefault: true,
+              testStatus: "SUCCESS",
+              provider: {
+                category: "IMAGE",
+                name: "chat2api",
+                slug: "openai-compatible",
+                models: [{ id: model, name: model }],
+              },
+            },
+          ],
+        },
+      })
+    );
+    let finishCanvas!: () => void;
+    const canvasReady = new Promise<void>((resolve) => {
+      finishCanvas = resolve;
+    });
+    await page.route("**/api/assets/image-options?*", async (route) => {
+      expect(
+        Object.fromEntries(new URL(route.request().url()).searchParams)
+      ).toMatchObject({
+        configId,
+        modelId: model,
+        usage: "character-reference",
+      });
+      await canvasReady;
+      await route.fulfill({
+        json: {
+          data: {
+            options: [
+              { value: "1:1", label: "1:1 方图", size: "1024x1024" },
+              { value: "9:16", label: "9:16 竖图", size: "864x1536" },
+            ],
+          },
+        },
+      });
+    });
+    await page.reload();
+    await page
+      .getByRole("button", { name: "AI 生成参考图", exact: true })
+      .first()
+      .click();
+    const dialog = page.getByRole("dialog", { name: "生成参考图" });
+    const portrait = dialog.getByRole("button", { name: "9:16", exact: true });
+    const submit = dialog.getByRole("button", { name: /生成参考图.*3 积分/ });
+    await expect(dialog.getByText("正在读取模型画幅…")).toBeVisible();
+    await expect(portrait).toBeDisabled();
+    await expect(submit).toBeDisabled();
+    finishCanvas();
+    await portrait.click();
+    await expect(portrait).toHaveAttribute("aria-pressed", "true");
+    await expect(dialog.getByText(/864 × 1536/)).toBeVisible();
+    const submitted = page.waitForRequest(
+      "**/api/characters/hero/generate-reference"
+    );
+    await submit.click();
+    expect((await submitted).postDataJSON()).toMatchObject({
+      imageConfigId: configId,
+      aspectRatio: "9:16",
+    });
+    await expect(
+      page.getByRole("button", { name: "AI 生成参考图", exact: true }).first()
+    ).toBeDisabled();
+  });
+}
+
 test("三视图和表情集独立确认，不展示无效的来源或候选张数", async ({ page }) => {
   for (const [name, cost] of [
     ["三视图", 9],

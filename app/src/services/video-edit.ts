@@ -1,0 +1,406 @@
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { prisma } from "@/lib/prisma";
+import {
+  videoEditClipSchema,
+  videoEditClipsSchema,
+  videoEditSpeechFits,
+  type VideoEditAction,
+  type VideoEditClip,
+  type VideoEditTimelineData,
+  type VideoEditWorkspaceData,
+} from "@/lib/video-edit";
+import {
+  assertAssetSceneOutputsCurrent,
+  createAssetMediaDownloader,
+  snapshotAssetDownstream,
+} from "@/services/assets/downstream";
+import { WritingHttpError } from "@/services/screenplay/errors";
+
+const execute = promisify(execFile);
+const emptyTimeline: VideoEditTimelineData = { version: 0, clips: [] };
+
+export function videoEditTimelineData(
+  row: { version: number; clips: unknown } | null
+) {
+  return row
+    ? { version: row.version, clips: videoEditClipsSchema.parse(row.clips) }
+    : emptyTimeline;
+}
+
+export async function readVideoEditWorkspace(
+  userId: string,
+  projectId: string
+): Promise<VideoEditWorkspaceData> {
+  const project = await prisma.project.findFirst({
+    where: { id: projectId, userId },
+    select: {
+      id: true,
+      title: true,
+      aspectRatio: true,
+      videoEditTimeline: true,
+      scenes: {
+        orderBy: { order: "asc" },
+        select: {
+          id: true,
+          order: true,
+          description: true,
+          videoUrl: true,
+          videoStatus: true,
+        },
+      },
+    },
+  });
+  if (!project) throw new WritingHttpError("作品不存在", 404);
+  const { videoEditTimeline, scenes, ...metadata } = project;
+  return {
+    project: metadata,
+    scenes,
+    timeline: videoEditTimelineData(videoEditTimeline),
+  };
+}
+
+async function probeVideo(
+  userId: string,
+  projectId: string,
+  sceneId: string,
+  url: string
+) {
+  const snapshot = await snapshotAssetDownstream(
+    userId,
+    projectId,
+    { sceneId },
+    [url]
+  );
+  const render = snapshot.parents.find((parent) => parent.url === url);
+  if (render && (render.kind !== "video" || render.sceneId !== sceneId))
+    throw new WritingHttpError("视频素材与所选分镜不一致", 409);
+
+  const directory = await mkdtemp(path.join(tmpdir(), "ai-comic-video-edit-"));
+  try {
+    const file = await createAssetMediaDownloader(userId, snapshot)(
+      url,
+      "clip.mp4",
+      directory
+    );
+    const { stdout } = await execute(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration:stream=codec_type,duration",
+        "-of",
+        "json",
+        file,
+      ],
+      { timeout: 15_000, maxBuffer: 64 * 1024 }
+    );
+    const info = JSON.parse(stdout) as {
+      format?: { duration?: string };
+      streams?: Array<{ codec_type: string; duration?: string }>;
+    };
+    const video = info.streams?.find((stream) => stream.codec_type === "video");
+    const durationMs = Math.round(
+      (Number(video?.duration) || Number(info.format?.duration)) * 1_000
+    );
+    if (
+      !video ||
+      !Number.isFinite(durationMs) ||
+      durationMs < 1 ||
+      durationMs > 3_600_000
+    )
+      throw new Error("Invalid video stream or duration");
+    await execute(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-xerror",
+        "-threads",
+        "1",
+        "-i",
+        file,
+        "-map",
+        "0:v:0",
+        "-frames:v",
+        "1",
+        "-f",
+        "null",
+        "-",
+      ],
+      { timeout: 15_000, maxBuffer: 64 * 1024 }
+    );
+    return {
+      durationMs,
+      version: render?.id ?? createHash("sha256").update(url).digest("hex"),
+      hasEmbeddedAudio:
+        info.streams?.some((stream) => stream.codec_type === "audio") ?? false,
+    };
+  } catch {
+    throw new WritingHttpError(
+      "分镜视频待核对，当前无法读取或解码。请回到分镜画布检查后重试。",
+      422
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function assertSpeechFits(
+  userId: string,
+  projectId: string,
+  clip: VideoEditClip
+) {
+  if (!clip.speechStartMs) return;
+  if (!clip.audioUrl || !videoEditSpeechFits(clip))
+    throw new WritingHttpError("对白起点须在有配音的片段内", 422);
+  const snapshot = await snapshotAssetDownstream(
+    userId,
+    projectId,
+    { sceneId: clip.sceneId },
+    [clip.audioUrl]
+  );
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "ai-comic-video-edit-audio-")
+  );
+  let seconds: number;
+  try {
+    const input = await createAssetMediaDownloader(userId, snapshot)(
+      clip.audioUrl,
+      "voice.mp3",
+      directory
+    );
+    const result = await execute(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=codec_type,duration:format=duration",
+        "-of",
+        "json",
+        input,
+      ],
+      { timeout: 15_000, maxBuffer: 64 * 1024 }
+    );
+    const info = JSON.parse(result.stdout) as {
+      streams?: Array<{ codec_type?: string; duration?: string }>;
+      format?: { duration?: string };
+    };
+    const audio = info.streams?.[0];
+    seconds =
+      audio?.codec_type === "audio"
+        ? Number(audio.duration) || Number(info.format?.duration)
+        : NaN;
+  } catch {
+    throw new WritingHttpError("无法确认配音时长，请核对音频后再保存", 422);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+  if (!Number.isFinite(seconds) || seconds <= 0)
+    throw new WritingHttpError("无法确认配音时长，请核对音频后再保存", 422);
+  if (!videoEditSpeechFits(clip, seconds * 1000))
+    throw new WritingHttpError(
+      "对白超出片段末尾，请将对白起点提前或延长片段",
+      422
+    );
+}
+
+export async function updateVideoEditTimeline(
+  userId: string,
+  projectId: string,
+  action: VideoEditAction
+) {
+  let target: VideoEditClip | undefined;
+  if (action.action === "edit") {
+    const { timeline } = await readVideoEditWorkspace(userId, projectId);
+    const clip = timeline.clips.find(
+      ({ sceneId }) => sceneId === action.sceneId
+    );
+    if (clip && timeline.version === action.expectedVersion)
+      await assertSpeechFits(userId, projectId, {
+        ...clip,
+        ...action,
+        speechStartMs: action.speechStartMs ?? clip.speechStartMs,
+      });
+  }
+  if (action.action === "adopt" || action.action === "replace") {
+    const workspace = await readVideoEditWorkspace(userId, projectId);
+    const pinned = workspace.timeline.clips.find(
+      (clip) => clip.sceneId === action.sceneId
+    );
+    if (pinned?.videoUrl === action.videoUrl) return workspace.timeline;
+    if (pinned && action.action === "adopt")
+      throw new WritingHttpError(
+        "此分镜已加入，请在视频编辑中选择替换版本",
+        409
+      );
+    const scene = await prisma.scene.findFirst({
+      where: {
+        id: action.sceneId,
+        projectId,
+        videoUrl: action.videoUrl,
+        videoStatus: "COMPLETED",
+      },
+    });
+    if (!scene?.videoUrl)
+      throw new WritingHttpError(
+        "此分镜视频版本已变更或尚未生成完成，请刷新后重试",
+        409
+      );
+    await assertAssetSceneOutputsCurrent(userId, projectId, [scene], "full");
+    const media = await probeVideo(userId, projectId, scene.id, scene.videoUrl);
+    const oldFullRange =
+      pinned?.startMs === 0 && pinned.endMs === pinned.sourceDurationMs;
+    if (pinned && !oldFullRange && pinned.endMs > media.durationMs)
+      throw new WritingHttpError(
+        "新版本短于现有裁剪区间，请先调整当前裁剪",
+        409
+      );
+    target = videoEditClipSchema.parse({
+      sceneId: scene.id,
+      sourceOrder: scene.order,
+      sourceVersion: media.version,
+      videoUrl: scene.videoUrl,
+      imageUrl: scene.imageUrl,
+      audioUrl: scene.audioUrl,
+      sourceDurationMs: media.durationMs,
+      startMs: pinned?.startMs ?? 0,
+      endMs: pinned && !oldFullRange ? pinned.endMs : media.durationMs,
+      speed: pinned?.speed ?? 1,
+      ...(pinned?.speechStartMs !== undefined && {
+        speechStartMs: pinned.speechStartMs,
+      }),
+      ...(pinned?.filter !== undefined && { filter: pinned.filter }),
+      ...(pinned?.outgoingTransition && {
+        outgoingTransition: pinned.outgoingTransition,
+      }),
+      dialogue: scene.dialogue,
+      narration: scene.narration,
+      hasEmbeddedAudio: media.hasEmbeddedAudio,
+    });
+    await assertSpeechFits(userId, projectId, target);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const owners = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM "Project" WHERE id = ${projectId} AND "userId" = ${userId} FOR UPDATE
+    `;
+    if (!owners.length) throw new WritingHttpError("作品不存在", 404);
+    const state = videoEditTimelineData(
+      await tx.videoEditTimeline.findUnique({ where: { projectId } })
+    );
+    const clips = [...state.clips];
+    const currentIndex =
+      "sceneId" in action
+        ? clips.findIndex((clip) => clip.sceneId === action.sceneId)
+        : -1;
+    const current = clips[currentIndex];
+    if (target && current?.videoUrl === target.videoUrl) return state;
+    if ("expectedVersion" in action && action.expectedVersion !== state.version)
+      throw new WritingHttpError("剪辑已在其他页面更新，请重新读取后保存", 409);
+    if (target) {
+      const matchingScenes = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM "Scene"
+        WHERE id = ${target.sceneId} AND "projectId" = ${projectId}
+          AND "videoUrl" = ${target.videoUrl} AND "videoStatus" = 'COMPLETED'
+        FOR UPDATE
+      `;
+      if (!matchingScenes.length)
+        throw new WritingHttpError(
+          "核对期间分镜视频版本已变更，请刷新后重试",
+          409
+        );
+      // 解码期间资产绑定或上一镜可能更新，采用前用事务内版本复核。
+      await assertAssetSceneOutputsCurrent(
+        userId,
+        projectId,
+        [
+          {
+            id: target.sceneId,
+            imageUrl: target.imageUrl,
+            videoUrl: target.videoUrl,
+          },
+        ],
+        "full",
+        tx
+      );
+    }
+
+    if (action.action === "transitions") {
+      if (action.transitions.length !== clips.length - 1)
+        throw new WritingHttpError("请重新读取时间线后设置转场", 409);
+      for (const [index, transition] of action.transitions.entries()) {
+        clips[index] = {
+          ...clips[index],
+          outgoingTransition: {
+            nextSceneId: clips[index + 1].sceneId,
+            transition,
+          },
+        };
+      }
+    } else if (action.action === "adopt" && target) {
+      if (current)
+        throw new WritingHttpError(
+          "此分镜已加入，请在视频编辑中选择替换版本",
+          409
+        );
+      const sourceOrder = target.sourceOrder;
+      const firstLaterClip = clips.findIndex(
+        (clip) => clip.sourceOrder > sourceOrder
+      );
+      clips.splice(
+        firstLaterClip < 0 ? clips.length : firstLaterClip,
+        0,
+        target
+      );
+    } else {
+      if (!current) throw new WritingHttpError("此分镜尚未加入视频编辑", 404);
+      if (action.action === "replace" && target) clips[currentIndex] = target;
+      if (action.action === "remove") clips.splice(currentIndex, 1);
+      if (action.action === "move") {
+        const destination =
+          currentIndex + (action.direction === "earlier" ? -1 : 1);
+        if (destination < 0 || destination >= clips.length) return state;
+        clips.splice(currentIndex, 1);
+        clips.splice(destination, 0, current);
+      }
+      if (action.action === "edit") {
+        if (
+          action.startMs >= action.endMs ||
+          action.endMs > current.sourceDurationMs
+        )
+          throw new WritingHttpError(
+            "裁剪终点须晚于起点，并位于原片范围内",
+            422
+          );
+        clips[currentIndex] = {
+          ...current,
+          startMs: action.startMs,
+          endMs: action.endMs,
+          speed: action.speed,
+          ...(action.speechStartMs !== undefined && {
+            speechStartMs: action.speechStartMs,
+          }),
+          ...(action.filter !== undefined && { filter: action.filter }),
+        };
+      }
+    }
+    const version = state.version + 1;
+    if (clips.length > 500)
+      throw new WritingHttpError("时间线最多可加入 500 个分镜片段", 409);
+    await tx.videoEditTimeline.upsert({
+      where: { projectId },
+      create: { projectId, version, clips },
+      update: { version, clips },
+    });
+    return { version, clips };
+  });
+}

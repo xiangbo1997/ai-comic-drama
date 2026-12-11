@@ -52,11 +52,18 @@ import {
 } from "./connectivity-test-connection-probes";
 import { resolveVolcengineCredentials } from "./providers/tts/volcengine-config";
 import { resolveKlingCredentials } from "./providers/kling";
-import { testTTSModelListing } from "./connectivity-test-tts";
+import {
+  testChatGPTSpeech,
+  testTTSModelListing,
+} from "./connectivity-test-tts";
+import { usesChatGPTSpeechTest } from "@/lib/tts-connectivity";
 import { webSearchTransport } from "@/lib/ai-web-search";
 import { searchWebWithModel } from "./web-search";
 import { usesAsyncVideoApi } from "@/lib/async-video-settings";
+import { MUSE_VIDEO_MODEL } from "@/lib/muse2api-settings";
 import { testAsyncVideoModelListing } from "./connectivity-test-video";
+import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
+import { runJimengCommand } from "./providers/jimeng-cli-command";
 
 const log = createLogger("services:ai:connectivity-test");
 
@@ -83,6 +90,62 @@ export async function testProviderConnectivity(
 ): Promise<TestResult> {
   const { modelId } = config;
   try {
+    if ((config.apiProtocol || config.slug) === "jimeng-cli") {
+      const issue = jimengCliAccessIssue(config.configOwnerId);
+      if (issue || config.category !== "VIDEO")
+        return {
+          success: false,
+          message: issue || "即梦CLI仅用于视频模型。",
+          errorType: "config",
+        };
+      const status = await runJimengCommand(["status", "-j"]);
+      if (status.data.logged_in !== true)
+        return {
+          success: false,
+          message: "请先由管理员完成即梦CLI登录授权。",
+          errorType: "auth",
+        };
+      const result = await runJimengCommand([
+        "model",
+        "list",
+        "--type",
+        "video",
+        "--team-id",
+        "0",
+        "-j",
+      ]);
+      const models = Array.isArray(result.data.models)
+        ? result.data.models
+        : [];
+      const found = models.some(
+        (model) =>
+          model &&
+          typeof model === "object" &&
+          "modelId" in model &&
+          model.modelId === modelId
+      );
+      return {
+        success: !modelId || found,
+        message:
+          modelId && !found
+            ? "即梦目录中未找到当前模型，请重新选择。"
+            : "即梦授权与视频模型目录连通；尚未验证实际生成权限或成片。",
+        ...(modelId && !found ? { errorType: "model" as const } : {}),
+      };
+    }
+    if (
+      config.category === "VIDEO" &&
+      ["muse2api", "minimax2api"].includes(config.apiProtocol || config.slug)
+    ) {
+      return await testAsyncVideoModelListing(
+        config.apiKey,
+        config.baseUrl || "",
+        modelId ||
+          ((config.apiProtocol || config.slug) === "minimax2api"
+            ? "minimax-h3-max"
+            : MUSE_VIDEO_MODEL)
+      );
+    }
     if (config.category === "VIDEO" && usesAsyncVideoApi(config)) {
       return await testAsyncVideoModelListing(
         config.apiKey,
@@ -108,6 +171,8 @@ export async function testProviderConnectivity(
           config.slug
         ] ||
         config.slug;
+      if (config.baseUrl && usesChatGPTSpeechTest(protocol, config.baseUrl))
+        return await testChatGPTSpeech(config.apiKey, config.baseUrl, modelId);
       if (protocol === "openai" || protocol === "grok") {
         return await testTTSModelListing(
           config.apiKey,

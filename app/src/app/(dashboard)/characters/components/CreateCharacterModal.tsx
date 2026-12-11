@@ -1,6 +1,7 @@
 "use client";
 
-import { Loader2, Wand2 } from "lucide-react";
+import Link from "next/link";
+import { FileText, Loader2, Wand2 } from "lucide-react";
 import type { Tag } from "@/types";
 import {
   AppearanceEditor,
@@ -26,6 +27,8 @@ interface CreateCharacterModalProps {
   onClose: () => void;
   onCreate: () => void;
   createPending: boolean;
+  createError?: string;
+  importHref?: string;
   generateDescriptionMutation: UseMutationResult<
     { description: string },
     Error,
@@ -42,6 +45,8 @@ export function CreateCharacterModal({
   onClose,
   onCreate,
   createPending,
+  createError,
+  importHref = "/assets/import-script",
   generateDescriptionMutation,
 }: CreateCharacterModalProps) {
   // 组件仅在父级为真时挂载，故恒为打开；关闭统一走 onClose。
@@ -49,7 +54,7 @@ export function CreateCharacterModal({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !createPending) onClose();
       }}
     >
       <DialogContent className="flex max-h-[90vh] max-w-md flex-col p-0">
@@ -60,12 +65,21 @@ export function CreateCharacterModal({
           </DialogDescription>
         </DialogHeader>
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          <Link
+            href={importHref}
+            className="border-border hover:bg-muted flex items-center gap-2 rounded-lg border p-3 text-sm font-medium"
+          >
+            <FileText size={18} className="shrink-0" />
+            从剧本生成资产
+          </Link>
           <div>
             <label className="text-muted-foreground mb-1 block text-sm">
               角色名称 *
             </label>
             <input
               type="text"
+              aria-label="角色名称"
+              maxLength={100}
               value={formData.name}
               onChange={(e) =>
                 onFormDataChange({ ...formData, name: e.target.value })
@@ -128,10 +142,13 @@ export function CreateCharacterModal({
                 ) : (
                   <Wand2 size={12} />
                 )}
-                AI 生成
+                {generateDescriptionMutation.isPending
+                  ? "生成外貌描述中…"
+                  : "AI 生成"}
               </button>
             </div>
             <textarea
+              aria-label="外貌描述"
               value={formData.description}
               onChange={(e) =>
                 onFormDataChange({ ...formData, description: e.target.value })
@@ -231,20 +248,30 @@ export function CreateCharacterModal({
             </div>
           )}
         </div>
+        {createError && (
+          <p role="alert" className="text-destructive px-4 text-sm">
+            {createError}
+          </p>
+        )}
         <DialogFooter className="border-border shrink-0 flex-row gap-3 border-t p-4">
           <button
             onClick={onClose}
+            disabled={createPending}
             className="bg-secondary hover:bg-secondary/80 flex-1 rounded-lg py-2"
           >
             取消
           </button>
           <button
             onClick={onCreate}
-            disabled={!formData.name.trim() || createPending}
+            disabled={
+              !formData.name.trim() ||
+              createPending ||
+              generateDescriptionMutation.isPending
+            }
             className="bg-primary hover:bg-primary/90 disabled:bg-secondary flex flex-1 items-center justify-center gap-2 rounded-lg py-2"
           >
             {createPending && <Loader2 size={18} className="animate-spin" />}
-            创建
+            {createPending ? "创建角色中…" : "创建角色"}
           </button>
         </DialogFooter>
       </DialogContent>

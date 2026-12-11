@@ -1,0 +1,1019 @@
+import {
+  matchStoryboardAssets,
+  storyboardAssetSetZ,
+  type AssetSet,
+} from "@/lib/assets/sets";
+import { z } from "zod";
+import { estimateSpeechSeconds } from "./shot-timing";
+import { WRITING_TECHNIQUES } from "./screenplay/techniques";
+import { TIMED_SOURCE_LIMIT } from "./screenplay/storyboard-source";
+
+export const timedSkills = {
+  standard: {
+    label: "标准时间分镜",
+    direction:
+      "每镜只承担一项主要信息。先确立空间和视线，用可见动作承接因果并保护原声与原文。",
+  },
+  motion_comic: {
+    label: "漫剧分镜",
+    direction: WRITING_TECHNIQUES.motion_comic.draft,
+  },
+  live_drama: {
+    label: "真人短剧分镜",
+    direction: WRITING_TECHNIQUES.live_drama.draft,
+  },
+  commerce_story: {
+    label: "带货剧情分镜",
+    direction: WRITING_TECHNIQUES.commerce_story.draft,
+  },
+};
+export const additionalTimedSkills = {
+  continuity: {
+    label: "空间与连戏",
+    direction:
+      "输出空间基准、进出方向、朝向、持物和段尾状态，重视轴线与听者反应。",
+  },
+  sound: {
+    label: "对白与声音",
+    direction:
+      "明确同期声、画外声、电话、环境音与实际可配时长，保留必要反应停顿。",
+  },
+  commerce: {
+    label: "商品演示复核",
+    direction: WRITING_TECHNIQUES.commerce_story.review,
+  },
+};
+const timedOptionsObject = z.object({
+  skill: z.enum(["standard", "motion_comic", "live_drama", "commerce_story"]),
+  additional: z.array(z.enum(["continuity", "sound", "commerce"])).max(3),
+  custom: z.string().max(5000),
+  extra: z.string().max(5000),
+  route: z.enum(["standard", "family_business", "cinematic"]),
+  clipSec: z.union([z.literal(15), z.literal(30)]),
+  minSec: z.number().int().min(1).max(600),
+  maxSec: z.number().int().min(1).max(600),
+  rhythm: z.enum(["standard", "quick", "hold"]),
+  aspect: z.enum(["9:16", "16:9"]),
+  lighting: z.boolean(),
+  camera: z.boolean(),
+  dynamic: z.boolean(),
+});
+export const timedOptionsSchema = timedOptionsObject.refine(
+  (options) => options.minSec <= options.maxSec,
+  "单集最短时长不能大于最长时长"
+);
+export const timedDirectorOptionsSchema = timedOptionsObject.pick({
+  skill: true,
+  additional: true,
+  custom: true,
+  extra: true,
+  lighting: true,
+  camera: true,
+});
+export type TimedDirectorOptions = z.infer<typeof timedDirectorOptionsSchema>;
+
+export type TimedOptions = z.infer<typeof timedOptionsSchema>;
+export const timedDefaults: TimedOptions = {
+  skill: "standard",
+  additional: ["continuity"],
+  custom: "",
+  extra: "",
+  route: "standard",
+  clipSec: 15,
+  minSec: 60,
+  maxSec: 80,
+  rhythm: "standard",
+  aspect: "9:16",
+  lighting: true,
+  camera: true,
+  dynamic: false,
+};
+
+type SourceLine = {
+  line: number;
+  text: string;
+  kind: "action" | "speech";
+  speaker?: string;
+};
+export type SourceScene = {
+  id: string;
+  location: string;
+  characters: string[];
+  props: string[];
+  lines: SourceLine[];
+};
+export type SourceEpisode = {
+  id: string;
+  title: string;
+  scenes: SourceScene[];
+};
+const words = (max = 200) => z.string().max(max);
+const stringList = z.array(words()).max(100);
+export const timedShotSchema = z.object({
+  id: words(),
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().positive(),
+  sourceLine: z.number().int().positive().optional(),
+  actionRefs: z
+    .array(z.object({ line: z.number().int().positive(), text: words(4000) }))
+    .max(12)
+    .optional(),
+  locked: z.boolean().optional(),
+  measuredSpeechMs: z.number().int().positive().max(600000).optional(),
+  visual: words(3000),
+  action: words(4000).optional(),
+  shotSize: words(),
+  camera: words(),
+  lighting: words(),
+  speaker: words().optional(),
+  dialogue: words(4000).optional(),
+  sound: words(600).optional(),
+  continuity: words(1200).optional(),
+});
+export type TimedShot = z.infer<typeof timedShotSchema>;
+const segmentSchema = z.object({
+  id: words(),
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().positive(),
+  shots: z.array(timedShotSchema).min(1).max(150),
+});
+export const timedEpisodeSchema = z.object({
+  episodeId: words(),
+  title: words(),
+  assetSet: storyboardAssetSetZ.optional(),
+  durationMs: z.number().int().positive().max(14_400_000),
+  options: timedOptionsSchema,
+  directorOptions: timedDirectorOptionsSchema.optional(),
+  warnings: z.array(words(400)).max(150),
+  scenes: z
+    .array(
+      z.object({
+        id: words(),
+        location: words(),
+        characters: stringList,
+        props: stringList,
+        assetIds: z.array(z.string().min(1).max(160)).optional(),
+        anchor: words(1500),
+        opening: words(1500),
+        reviewAfterEdit: z.boolean().optional(),
+        segments: z.array(segmentSchema).min(1).max(150),
+      })
+    )
+    .min(1)
+    .max(150),
+});
+export type TimedEpisode = z.infer<typeof timedEpisodeSchema>;
+export type TimedScene = TimedEpisode["scenes"][number];
+export type TimedSegment = TimedScene["segments"][number];
+
+function episodeNumber(value: string) {
+  if (/^\d+$/.test(value)) return String(Number(value));
+  const digits = "零一二三四五六七八九";
+  const [tens, units] = value.split("十");
+  if (units === undefined) return String(digits.indexOf(tens));
+  return String(
+    (tens ? digits.indexOf(tens) : 1) * 10 + (units ? digits.indexOf(units) : 0)
+  );
+}
+
+export function parseTraditionalScript(source: string): {
+  episodes: SourceEpisode[];
+  issues: string[];
+} {
+  const episodes: SourceEpisode[] = [];
+  const issues: string[] = [];
+  let episode: SourceEpisode | undefined;
+  let scene: SourceScene | undefined;
+  let inStoryboardAppendix = false;
+  const openEpisode = (id: string, title: string) => {
+    if (episodes.some((entry) => entry.id === id)) {
+      issues.push(`重复集号 ${id}，请确认原文的章节标题。`);
+      id = `${id}-${episodes.length + 1}`;
+    }
+    episode = { id, title, scenes: [] };
+    episodes.push(episode);
+    scene = undefined;
+    return episode;
+  };
+  const openScene = (id: string, location = "") => {
+    const owner = episode ?? openEpisode("1", "第一集");
+    if (owner.scenes.some((entry) => entry.id === id)) {
+      issues.push(`第 ${owner.id} 集重复场号 ${id}，已分开保留。`);
+      id = `${id}-${owner.scenes.length + 1}`;
+    }
+    const next = { id, location, characters: [], props: [], lines: [] };
+    owner.scenes.push(next);
+    scene = next;
+    return next as SourceScene;
+  };
+  const assetNames = (value: string) => [
+    ...new Set(
+      value
+        .replace(/[。；;]+$/, "")
+        .split(/[、，,；;]/)
+        .map((name) => name.trim())
+        .filter(Boolean)
+    ),
+  ];
+  source
+    .replace(/^\ufeff/, "")
+    .split(/\r\n|\n|\r/)
+    .forEach((raw, index) => {
+      const text = raw.trim();
+      if (!text) return;
+      const heading = text.match(
+        /^(?:第\s*([\d零一二三四五六七八九十]+)\s*[集章]|(?:EP|Episode)\s*0*(\d+))(?=$|\s|[：:、.-])/i
+      );
+      if (heading) {
+        openEpisode(episodeNumber(heading[1] ?? heading[2]), text);
+        inStoryboardAppendix = false;
+        return;
+      }
+      // 分镜附录只供制作参考。逐行跳过可保留真实对白和动作的原文行号。
+      if (/^【(?:AI真人视频生成)?分镜提示词】$/u.test(text))
+        inStoryboardAppendix = true;
+      if (
+        inStoryboardAppendix ||
+        /^(?:制作注|拍摄注)(?:\s*[（(][^）)]*[）)])?\s*[：:]/u.test(text)
+      )
+        return;
+      const sceneHeading = text.match(/^(\d+[-–—]\d+)(?:\s+(.+))?$/);
+      if (sceneHeading) {
+        if (!episode)
+          openEpisode(
+            sceneHeading[1].split(/[-–—]/)[0],
+            `第 ${sceneHeading[1].split(/[-–—]/)[0]} 集`
+          );
+        openScene(sceneHeading[1], sceneHeading[2] ?? "");
+        return;
+      }
+      const current = scene ?? openScene(`${episode?.id ?? "1"}-1`);
+      if (/^(人物|角色|场景|道具)\s*[：:]/u.test(text)) {
+        for (const field of text.split(
+          /[。；;]\s*(?=(?:人物|角色|场景|道具)\s*[：:])/u
+        )) {
+          const match = field.match(/^(人物|角色|场景|道具)\s*[：:]\s*(.*)$/u);
+          if (!match) continue;
+          if (match[1] === "场景") current.location = match[2];
+          else if (match[1] === "道具") current.props = assetNames(match[2]);
+          else current.characters = assetNames(match[2]);
+        }
+        return;
+      }
+      const speech = text.match(/^([^：:△\n]{1,64})[：:]\s*(.+)$/);
+      if (speech) {
+        current.lines.push({
+          line: index + 1,
+          text: speech[2],
+          kind: "speech",
+          speaker: speech[1].trim(),
+        });
+        return;
+      }
+      current.lines.push({
+        line: index + 1,
+        text: text.replace(/^△\s*/, ""),
+        kind: "action",
+      });
+      if (!text.startsWith("△"))
+        issues.push(`第 ${index + 1} 行按动作或场面说明保留，请核对归属。`);
+    });
+  for (const item of episodes) {
+    if (!item.scenes.some((entry) => entry.lines.length))
+      issues.push(`${item.title}没有可拍内容。`);
+    for (const entry of item.scenes.filter((value) => !value.location))
+      issues.push(`${entry.id} 缺少明确地点。`);
+  }
+  if (!episodes.length) issues.push("没有可导入的剧本内容。");
+  return { episodes, issues };
+}
+
+const interactiveSchema = z.object({
+  start: words(),
+  nodes: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(80),
+        script: z.string().min(1).max(60000),
+        choices: z
+          .array(
+            z.object({
+              text: words(),
+              target: words(),
+              condition: words(800).optional(),
+            })
+          )
+          .max(30)
+          .default([]),
+      })
+    )
+    .min(1)
+    .max(100),
+});
+export function parseInteractiveScript(source: string) {
+  const graph = interactiveSchema.parse(JSON.parse(source));
+  const issues: string[] = [];
+  const visited = new Set<string>();
+  const active = new Set<string>();
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  if (nodes.size !== graph.nodes.length)
+    throw new Error("互动剧本存在重复节点 ID");
+  const walk = (id: string) => {
+    if (active.has(id)) {
+      issues.push(`互动路径存在循环 ${id}，路径时长待定。`);
+      return;
+    }
+    if (visited.has(id) || !nodes.has(id)) return;
+    visited.add(id);
+    active.add(id);
+    for (const choice of nodes.get(id)!.choices) walk(choice.target);
+    active.delete(id);
+  };
+  walk(graph.start);
+  if (!nodes.has(graph.start)) issues.push(`入口节点 ${graph.start} 不存在。`);
+  const episodes = graph.nodes.map((node) => {
+    for (const choice of node.choices)
+      if (!nodes.has(choice.target))
+        issues.push(`${node.id} 指向未知节点 ${choice.target}。`);
+    if (!visited.has(node.id)) issues.push(`节点 ${node.id} 从入口不可达。`);
+    const parsed = parseTraditionalScript(node.script);
+    issues.push(...parsed.issues.map((issue) => `${node.id} · ${issue}`));
+    return {
+      id: node.id,
+      title: `节点 ${node.id}`,
+      scenes: parsed.episodes.flatMap((episode) =>
+        episode.scenes.map((scene) => ({
+          ...scene,
+          id: `${node.id}/${scene.id}`,
+        }))
+      ),
+    };
+  });
+  return {
+    episodes,
+    issues,
+    choices: Object.fromEntries(
+      graph.nodes.map((node) => [node.id, node.choices])
+    ),
+  };
+}
+
+function speechParts(text: string, cap: number): string[] {
+  if (estimateSpeechSeconds(text) * 1000 + 900 <= cap) return [text];
+  const clauses = text.match(
+    /[^，。；、！？…,.!?;]+[，。；、！？…,.!?;]*|[，。；、！？…,.!?;]+/g
+  ) ?? [text];
+  const parts: string[] = [];
+  let previous = "";
+  for (const clause of clauses) {
+    if (
+      previous &&
+      estimateSpeechSeconds(previous + clause) * 1000 + 900 > cap
+    ) {
+      parts.push(previous);
+      previous = "";
+    }
+    previous += clause;
+  }
+  if (previous) parts.push(previous);
+  return parts;
+}
+
+function visualActionParts(text: string): string[] {
+  return text.match(/[^。！？]+[。！？]*|[。！？]+/g) ?? [text];
+}
+
+export function timedDurationWarning(
+  durationMs: number,
+  { minSec, maxSec }: Pick<TimedOptions, "minSec" | "maxSec">
+) {
+  if (durationMs > maxSec * 1000)
+    return `分镜估时 ${durationMs / 1000} 秒，超出目标上限 ${(durationMs - maxSec * 1000) / 1000} 秒。`;
+  if (durationMs < minSec * 1000)
+    return `分镜估时 ${durationMs / 1000} 秒，低于目标下限 ${(minSec * 1000 - durationMs) / 1000} 秒。`;
+  return undefined;
+}
+
+export function isTimedDurationWarning(message: string) {
+  return /^(分镜估时 |本章长于目标上限|本章短于目标下限|原文节拍长于|当前节拍短于)/.test(
+    message
+  );
+}
+
+function planShotParts(
+  scenes: SourceScene[],
+  options: TimedOptions,
+  fitDuration: boolean
+) {
+  const cap = options.clipSec * 1000;
+  const hold =
+    options.rhythm === "hold" || options.route === "cinematic"
+      ? 700
+      : options.rhythm === "quick"
+        ? 250
+        : 450;
+  const plans = scenes.map((scene) =>
+    scene.lines.flatMap((line) => {
+      const spoken = line.kind === "speech";
+      const parts = spoken
+        ? speechParts(line.text, cap)
+        : visualActionParts(line.text);
+      return parts.map((part) => {
+        const punctuation = (part.match(/[，、,：:；;。？！?!…]/g) ?? [])
+          .length;
+        const baseMs = spoken
+          ? estimateSpeechSeconds(part) * 1000 + punctuation * 130
+          : 2500 + Array.from(part).length * 50;
+        const duration = (pause: number) =>
+          Math.min(
+            cap,
+            Math.max(2000, Math.ceil((baseMs + pause) / 100) * 100)
+          );
+        return {
+          line,
+          part,
+          spoken,
+          duration: duration(
+            !spoken && options.dynamic && hold === 450 ? 250 : hold
+          ),
+          shortest: duration(250),
+          longest: duration(700),
+          speechOverCap: spoken && baseMs + hold > cap,
+        };
+      });
+    })
+  );
+  if (!fitDuration) return plans;
+
+  const shots = plans.flat();
+  const preferred = shots.reduce((total, shot) => total + shot.duration, 0);
+  const target = Math.min(
+    options.maxSec * 1000,
+    Math.max(options.minSec * 1000, preferred)
+  );
+  if (target === preferred) return plans;
+
+  const shortening = target < preferred;
+  const flex = shots.map((shot) =>
+    shortening ? shot.duration - shot.shortest : shot.longest - shot.duration
+  );
+  const totalFlex = flex.reduce((total, available) => total + available, 0);
+  if (!totalFlex) return plans;
+
+  // 按镜头的可用停顿占比分配，累计取整使 100ms 时间码的总和精确命中可达目标。
+  const fraction = Math.min(1, Math.abs(target - preferred) / totalFlex);
+  let used = 0;
+  let adjusted = 0;
+  shots.forEach((shot, index) => {
+    used += flex[index];
+    const nextAdjustment = Math.round((used * fraction) / 100) * 100;
+    shot.duration += (shortening ? -1 : 1) * (nextAdjustment - adjusted);
+    adjusted = nextAdjustment;
+  });
+  return plans;
+}
+
+export function buildTimedEpisode(
+  episode: SourceEpisode,
+  options: TimedOptions,
+  assetSet?: AssetSet,
+  { fitDuration = true } = {}
+): TimedEpisode {
+  timedOptionsSchema.parse(options);
+  const warnings = new Set<string>();
+  const cap = options.clipSec * 1000;
+  const sourceScenes = episode.scenes.filter((scene) => scene.lines.length);
+  const shotParts = planShotParts(sourceScenes, options, fitDuration);
+  let cursor = 0;
+  const scenes = sourceScenes.map((scene, sceneIndex) => {
+    const segments: TimedSegment[] = [];
+    const speakers = scene.lines.flatMap((line) =>
+      line.speaker && !/旁白|口播|OS|VO/u.test(line.speaker)
+        ? [line.speaker.replace(/[（(].*$/, "")]
+        : []
+    );
+    const characters = [...new Set([...scene.characters, ...speakers])];
+    let open: TimedSegment | undefined;
+    let shotIndex = 0;
+    let lastAction = "";
+    let previousSpeaker = "";
+    for (const { line, part, spoken, duration, speechOverCap } of shotParts[
+      sceneIndex
+    ]) {
+      if (speechOverCap)
+        warnings.add(
+          `${scene.id} 第 ${line.line} 行对白超出段长，确认断句或外置声轨。`
+        );
+      if (!open || cursor + duration - open.startMs > cap) {
+        open = {
+          id: `${scene.id}/G${segments.length + 1}`,
+          startMs: cursor,
+          endMs: cursor,
+          shots: [],
+        };
+        segments.push(open);
+      }
+      const offscreen =
+        spoken && /电话|画外|旁白|OS|VO/iu.test(line.speaker ?? "");
+      const changeSpeaker = spoken && line.speaker !== previousSpeaker;
+      const shotSize = spoken
+        ? offscreen
+          ? "听者近景"
+          : changeSpeaker
+            ? "中近景"
+            : "近景"
+        : shotIndex
+          ? "中景 / 按动作取景"
+          : "场景建立";
+      const framing =
+        options.aspect === "9:16"
+          ? "竖屏，保留主体与字幕安全区"
+          : "横屏，保留人物关系与动作空间";
+      const focus =
+        options.skill === "commerce_story"
+          ? "商品与操作区域可读"
+          : options.skill === "motion_comic"
+            ? "动作轮廓与关键姿态清晰"
+            : options.route === "family_business"
+              ? "对话关系与权责道具可读"
+              : framing;
+      const visual = spoken
+        ? `${offscreen ? "保持发声者画外，画面给听者或已建立场景" : `以${line.speaker}为说话主体`}。${focus}。`
+        : part;
+      open.shots.push({
+        id: `${scene.id}/S${++shotIndex}`,
+        startMs: cursor,
+        endMs: cursor + duration,
+        sourceLine: line.line,
+        visual,
+        shotSize,
+        camera:
+          options.camera && !spoken
+            ? options.dynamic
+              ? "按动作短跟，机位守轴"
+              : "按动作设机位，固定或小幅跟随"
+            : "static",
+        lighting: options.lighting
+          ? "沿用本场光源，变光须由动作或时空变化触发"
+          : "沿用场景基础光",
+        ...(spoken
+          ? {
+              speaker: line.speaker,
+              dialogue: part,
+              sound: offscreen ? "独立画外声轨" : "对白独立声轨",
+            }
+          : { action: part, sound: "保留与可见动作匹配的环境声与动作声" }),
+        continuity: lastAction
+          ? `承接上一动作：${lastAction.slice(0, 250)}`
+          : "以本场起始状态建立轴线和物件位置。",
+      });
+      cursor += duration;
+      open.endMs = cursor;
+      if (!spoken) lastAction = part;
+      if (spoken) previousSpeaker = line.speaker ?? "";
+    }
+    return {
+      id: scene.id,
+      location: scene.location || "地点待核对",
+      characters,
+      props: scene.props,
+      ...(assetSet
+        ? {
+            assetIds: matchStoryboardAssets(
+              assetSet,
+              { location: scene.location, characters, props: scene.props },
+              scene.lines
+                .filter((line) => line.kind === "action")
+                .map((line) => line.text)
+                .join("\n")
+            ).map(({ assetId }) => assetId),
+          }
+        : {}),
+      anchor: "空间锚点待导演稿落位，复核出入口、朝向和互相视线。",
+      opening:
+        scene.lines
+          .find((line) => line.kind === "action")
+          ?.text.slice(0, 1500) ?? "按原文核对在场人物及持物。",
+      segments,
+    };
+  });
+  if (!scenes.length) throw new Error(`${episode.title}没有可拍内容`);
+  const durationWarning = timedDurationWarning(cursor, options);
+  if (durationWarning) warnings.add(durationWarning);
+  return {
+    episodeId: episode.id,
+    title: episode.title,
+    ...(assetSet ? { assetSet: { id: assetSet.id, name: assetSet.name } } : {}),
+    durationMs: cursor,
+    options,
+    scenes,
+    warnings: [...warnings],
+  };
+}
+
+export function assertBoardTiming(board: TimedEpisode) {
+  let cursor = 0;
+  const sceneIds = new Set<string>();
+  const shotIds = new Set<string>();
+  for (const scene of board.scenes) {
+    if (sceneIds.has(scene.id)) throw new Error(`重复场次 ${scene.id}`);
+    sceneIds.add(scene.id);
+    const segmentIds = new Set<string>();
+    for (const segment of scene.segments) {
+      if (segmentIds.has(segment.id))
+        throw new Error(`重复生成段 ${segment.id}`);
+      segmentIds.add(segment.id);
+      if (
+        segment.startMs !== cursor ||
+        segment.endMs - segment.startMs > board.options.clipSec * 1000
+      )
+        throw new Error(`${segment.id} 时间码或段长无效`);
+      for (const shot of segment.shots) {
+        if (shotIds.has(shot.id)) throw new Error(`重复镜头 ${shot.id}`);
+        shotIds.add(shot.id);
+        if (shot.startMs !== cursor || shot.endMs <= shot.startMs)
+          throw new Error(`${shot.id} 时间码间断、重叠或倒序`);
+        cursor = shot.endMs;
+      }
+      if (segment.endMs !== cursor)
+        throw new Error(`${segment.id} 时间合计不匹配`);
+    }
+  }
+  if (board.durationMs !== cursor) throw new Error("章节总时长与镜头不匹配");
+}
+
+function splitCsv(raw: string): string[][] {
+  const rows: string[][] = [[]];
+  let field = "";
+  let quoted = false;
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index];
+    if (char === '"') {
+      if (quoted && raw[index + 1] === '"') {
+        field += '"';
+        index++;
+      } else if (quoted || !field) quoted = !quoted;
+      else field += char;
+    } else if (!quoted && (char === "," || char === "\n" || char === "\r")) {
+      rows.at(-1)!.push(field.trim());
+      field = "";
+      if (char !== ",") {
+        if (char === "\r" && raw[index + 1] === "\n") index++;
+        rows.push([]);
+      }
+    } else field += char;
+  }
+  if (quoted) throw new Error("CSV 存在未结束的引号");
+  rows.at(-1)!.push(field.trim());
+  return rows.filter((row) => row.some(Boolean));
+}
+
+function csvTime(text: string) {
+  if (!/^\d+(?:\.\d{1,3})?$/.test(text))
+    throw new Error("分镜表时间须为以秒计的非负数字");
+  return Math.round(Number(text) * 1000);
+}
+
+export function parseBoardTable(raw: string): TimedEpisode[] {
+  raw = raw.trim();
+  if (/^[\[{]/.test(raw)) {
+    const data = JSON.parse(raw);
+    const boards = z
+      .array(timedEpisodeSchema)
+      .min(1)
+      .max(100)
+      .parse(Array.isArray(data) ? data : data.boards);
+    if (new Set(boards.map((entry) => entry.episodeId)).size !== boards.length)
+      throw new Error("分镜表包含重复集号");
+    boards.forEach(assertBoardTiming);
+    return boards;
+  }
+  const [header, ...rows] = splitCsv(raw);
+  const required = ["集", "场次", "场景", "开始", "结束", "画面"];
+  if (!header || !rows.length || required.some((key) => !header.includes(key)))
+    throw new Error(`CSV 请提供 ${required.join("、")} 列`);
+  const episodes = new Map<string, TimedEpisode>();
+  for (const row of rows) {
+    const field = (name: string) => row[header.indexOf(name)] ?? "";
+    const episodeId = field("集"),
+      sceneId = field("场次"),
+      location = field("场景");
+    const startMs = csvTime(field("开始")),
+      endMs = csvTime(field("结束"));
+    const visual = field("画面"),
+      speaker = field("说话人"),
+      dialogue = field("台词");
+    if (!episodeId || !sceneId || !location || !visual)
+      throw new Error("CSV 存在空集号、场号、场景或画面");
+    const board = episodes.get(episodeId) ?? {
+      episodeId,
+      title: `第 ${episodeId} 集`,
+      durationMs: 0,
+      options: { ...timedDefaults, clipSec: 30 as const },
+      warnings: ["导入表未绑定原稿，反向结果为整理稿。"],
+      scenes: [],
+    };
+    episodes.set(episodeId, board);
+    let scene = board.scenes.at(-1);
+    if (scene?.id !== sceneId) {
+      scene = {
+        id: sceneId,
+        location,
+        characters: [],
+        props: [],
+        anchor: "导入表未指定",
+        opening: visual,
+        segments: [],
+      };
+      board.scenes.push(scene);
+    }
+    const id = `${sceneId}/S${scene.segments.length + 1}`;
+    const shot = {
+      id,
+      startMs,
+      endMs,
+      visual,
+      shotSize: field("景别"),
+      camera: field("运镜"),
+      lighting: field("光线"),
+      action: visual,
+      ...(dialogue ? { speaker: speaker || "说话人待核对", dialogue } : {}),
+    };
+    scene.segments.push({
+      id: `${sceneId}/G${scene.segments.length + 1}`,
+      startMs,
+      endMs,
+      shots: [shot],
+    });
+    board.durationMs = endMs;
+  }
+  const boards = z
+    .array(timedEpisodeSchema)
+    .max(100)
+    .parse([...episodes.values()]);
+  boards.forEach(assertBoardTiming);
+  return boards;
+}
+
+export function planFromStoryboard(
+  board: TimedEpisode,
+  source?: SourceEpisode
+): string {
+  if (source)
+    return [
+      source.title,
+      ...source.scenes.map((scene) =>
+        [
+          scene.id,
+          `场景：${scene.location || "待核对"}`,
+          `人物：${scene.characters.join("、")}`,
+          `道具：${scene.props.join("、")}`,
+          ...scene.lines.map((line) =>
+            line.kind === "speech"
+              ? `${line.speaker}：${line.text}`
+              : `△${line.text}`
+          ),
+        ].join("\n")
+      ),
+    ].join("\n\n");
+  return [
+    board.title,
+    ...board.scenes.map((scene) =>
+      [
+        scene.id,
+        `场景：${scene.location}`,
+        `人物：${scene.characters.join("、")}`,
+        `道具：${scene.props.join("、")}`,
+        ...scene.segments.flatMap((segment) =>
+          segment.shots.flatMap((shot) =>
+            [
+              shot.action || (!shot.dialogue && shot.visual)
+                ? `△${shot.action || shot.visual}`
+                : "",
+              shot.dialogue
+                ? `${shot.speaker || "说话人待核对"}：${shot.dialogue}`
+                : "",
+            ].filter(Boolean)
+          )
+        ),
+      ].join("\n")
+    ),
+  ].join("\n\n");
+}
+
+export function storyboardTime(ms: number) {
+  const minutes = Math.floor(ms / 60000);
+  const seconds = ((ms % 60000) / 1000).toFixed(3).replace(/\.?0+$/, "");
+  return `${String(minutes).padStart(2, "0")}:${Number(seconds) < 10 ? "0" : ""}${seconds || "0"}`;
+}
+
+export function timedEpisodeText(board: TimedEpisode) {
+  const line = (shot: TimedShot) =>
+    [
+      `${storyboardTime(shot.startMs)}–${storyboardTime(shot.endMs)}  ${shot.id}${shot.sourceLine ? ` · 原文第 ${shot.sourceLine} 行` : ""}`,
+      [shot.shotSize, shot.camera, shot.lighting].filter(Boolean).join(" · "),
+      shot.visual,
+      shot.dialogue ? `${shot.speaker}：${shot.dialogue}` : "",
+      shot.sound ? `声音 ${shot.sound}` : "",
+      shot.continuity ? `连戏 ${shot.continuity}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  return [
+    `${board.title} · ${board.durationMs / 1000}s`,
+    ...board.warnings,
+    ...board.scenes.map((scene) =>
+      [
+        scene.id + "  " + scene.location,
+        `人物 ${scene.characters.join("、")}`,
+        `道具 ${scene.props.join("、")}`,
+        `空间锚点 ${scene.anchor}`,
+        `初始状态 ${scene.opening}`,
+        ...scene.segments.map((segment) =>
+          [
+            `${segment.id} · 生成段 ${(segment.endMs - segment.startMs) / 1000}s · ${storyboardTime(segment.startMs)}–${storyboardTime(segment.endMs)}`,
+            ...segment.shots.map(line),
+          ].join("\n\n")
+        ),
+      ].join("\n\n")
+    ),
+  ].join("\n\n");
+}
+
+export function exportTimedAssets(boards: TimedEpisode[]) {
+  const assets = new Map<
+    string,
+    { kind: string; name: string; scenes: string[]; status: "待绑定" }
+  >();
+  for (const board of boards)
+    for (const scene of board.scenes) {
+      const add = (kind: string, name: string) => {
+        const key = `${kind}/${name}`;
+        const entry = assets.get(key) ?? {
+          kind,
+          name,
+          scenes: [],
+          status: "待绑定" as const,
+        };
+        if (!entry.scenes.includes(scene.id)) entry.scenes.push(scene.id);
+        assets.set(key, entry);
+      };
+      if (scene.location !== "地点待核对") add("场景", scene.location);
+      scene.characters.forEach((name) => add("人物", name));
+      scene.props.forEach((name) => add("道具", name));
+      for (const shot of scene.segments.flatMap((segment) => segment.shots))
+        if (shot.speaker && shot.dialogue)
+          add("音色", shot.speaker.replace(/[（(].*$/, ""));
+    }
+  return [...assets.values()];
+}
+
+export function searchTimedStoryboard(
+  episodes: SourceEpisode[],
+  boards: TimedEpisode[],
+  query: string
+) {
+  const term = query.trim().toLocaleLowerCase();
+  if (!term) return [];
+  const has = (text: string) => text.toLocaleLowerCase().includes(term);
+  const found = episodes.flatMap((episode) =>
+    episode.scenes.flatMap((scene) =>
+      scene.lines
+        .filter((line) => has(`${line.speaker ?? ""}${line.text}`))
+        .map((line) => ({
+          episodeId: episode.id,
+          sceneId: scene.id,
+          kind: "原文",
+          text: line.text,
+          id: `line-${line.line}`,
+        }))
+    )
+  );
+  for (const board of boards)
+    for (const scene of board.scenes)
+      for (const segment of scene.segments)
+        for (const shot of segment.shots) {
+          if (
+            has(
+              `${scene.location} ${shot.speaker ?? ""} ${shot.dialogue ?? ""} ${shot.visual}`
+            )
+          )
+            found.push({
+              episodeId: board.episodeId,
+              sceneId: scene.id,
+              kind: "镜头",
+              text: shot.dialogue ?? shot.visual,
+              id: shot.id,
+            });
+        }
+  return found.slice(0, 100);
+}
+
+export const storyboardMode = z.enum(["script", "interactive", "table"]);
+export type StoryboardMode = z.infer<typeof storyboardMode>;
+export const timedDocumentSchema = z.object({
+  mode: storyboardMode,
+  source: z
+    .string()
+    .max(TIMED_SOURCE_LIMIT)
+    .refine((source) => !source.includes("\0")),
+  filename: z.string().max(200),
+  sourceBasis: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  assetSet: storyboardAssetSetZ.optional(),
+  options: timedOptionsSchema,
+  boards: z.array(timedEpisodeSchema).max(100),
+});
+export type TimedDocument = z.infer<typeof timedDocumentSchema>;
+export const emptyTimedDocument: TimedDocument = {
+  mode: "script",
+  source: "",
+  filename: "",
+  options: timedDefaults,
+  boards: [],
+};
+
+export function storyboardSource(document: TimedDocument) {
+  if (document.mode === "table")
+    return {
+      episodes: [] as SourceEpisode[],
+      issues: document.boards.length ? ["导入表未校验原稿来源。"] : [],
+      choices: {} as ReturnType<typeof parseInteractiveScript>["choices"],
+    };
+  if (!document.source.trim()) return { episodes: [], issues: [], choices: {} };
+  if (document.mode === "interactive")
+    return parseInteractiveScript(document.source);
+  return { ...parseTraditionalScript(document.source), choices: {} };
+}
+
+export function validateStoryboardDocument(document: TimedDocument) {
+  const ids = new Set<string>();
+  const sources = new Map(
+    storyboardSource(document).episodes.map((episode) => [episode.id, episode])
+  );
+  for (const board of document.boards) {
+    assertBoardTiming(board);
+    if (ids.has(board.episodeId)) throw new Error("存在重复集号");
+    ids.add(board.episodeId);
+    if (document.mode === "table") continue;
+    const episode = sources.get(board.episodeId);
+    if (!episode) throw new Error(`${board.title}缺少对应原稿`);
+    const sourceScenes = episode.scenes.filter((scene) => scene.lines.length);
+    if (
+      board.scenes.length !== sourceScenes.length ||
+      board.scenes.some((scene, index) => scene.id !== sourceScenes[index].id)
+    )
+      throw new Error(`${board.title} 的场次或原文顺序有变化`);
+    for (const [index, sourceScene] of sourceScenes.entries()) {
+      const shots = board.scenes[index].segments.flatMap(
+        (segment) => segment.shots
+      );
+      const known = new Map(sourceScene.lines.map((line) => [line.line, line]));
+      let precedingLine = 0;
+      for (const shot of shots) {
+        if (
+          shot.dialogue &&
+          (!shot.sourceLine || known.get(shot.sourceLine)?.kind !== "speech")
+        )
+          throw new Error(`${shot.id} 没有可核对的对白来源`);
+        const refs = [
+          shot.sourceLine,
+          ...(shot.actionRefs?.map(({ line }) => line) ?? []),
+        ].filter((line): line is number => line !== undefined);
+        if (refs.some((line) => !known.has(line)))
+          throw new Error(`${shot.id} 的原文定位无效`);
+        if (shot.sourceLine !== undefined) {
+          if (shot.sourceLine < precedingLine)
+            throw new Error(`${shot.id} 的事件顺序有变化`);
+          precedingLine = shot.sourceLine;
+        }
+      }
+      for (const source of sourceScene.lines) {
+        const matching = shots.filter(
+          (shot) => shot.sourceLine === source.line
+        );
+        const references = shots.flatMap(
+          (shot) =>
+            shot.actionRefs?.filter((ref) => ref.line === source.line) ?? []
+        );
+        const projected = matching
+          .map((shot) =>
+            source.kind === "speech"
+              ? shot.speaker === source.speaker
+                ? shot.dialogue
+                : ""
+              : shot.action
+          )
+          .join("");
+        const covered =
+          source.kind === "action" && references.length
+            ? references.every((ref) => ref.text === source.text)
+            : matching.length > 0 && projected === source.text;
+        if (!covered)
+          throw new Error(`${sourceScene.id} 第 ${source.line} 行与原文不一致`);
+      }
+    }
+  }
+}

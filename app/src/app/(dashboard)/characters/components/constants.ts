@@ -1,3 +1,4 @@
+import type { AssetImageRatio } from "@/lib/assets/image-options";
 import type { CharacterListItem, Tag } from "@/types";
 import { formatApiError } from "@/lib/error-copy";
 
@@ -63,6 +64,8 @@ export type GenerateOptions = {
   customPrompt: string;
   uploadedImage: string | null;
   imageConfigId?: string;
+  imageModelId?: string;
+  aspectRatio?: AssetImageRatio;
   /** 多候选抽卡档位（1 / 2 / 4，缺省 1）批次 2 · 1.4B */
   count?: 1 | 2 | 4;
 };
@@ -163,6 +166,7 @@ export async function generateReference(
     useExistingImage?: boolean;
     existingImageIndex?: number;
     imageConfigId?: string;
+    aspectRatio?: AssetImageRatio;
     /** 多候选档位 1 / 2 / 4，缺省 1 */
     count?: number;
   } = {}

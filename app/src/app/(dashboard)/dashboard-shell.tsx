@@ -2,13 +2,25 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { FolderOpen, Users, Coins, Cpu, Clapperboard } from "lucide-react";
+import {
+  FolderOpen,
+  Coins,
+  Cpu,
+  Clapperboard,
+  BookOpen,
+  PanelsTopLeft,
+  Box,
+  Users,
+} from "lucide-react";
 import { UserMenu } from "@/components/user-menu";
 import { CreditsDisplay } from "@/components/credits-display";
 
 const navItems = [
-  { href: "/projects", label: "项目", icon: FolderOpen },
-  { href: "/characters", label: "角色库", icon: Users },
+  { href: "/screenplays", label: "剧本撰写", icon: BookOpen },
+  { href: "/storyboards", label: "时间分镜", icon: PanelsTopLeft },
+  { href: "/asset-creation", label: "剧集资产创作", icon: Users },
+  { href: "/assets", label: "资产库", icon: Box },
+  { href: "/projects", label: "视频创作", icon: FolderOpen },
   { href: "/credits", label: "积分", icon: Coins },
   { href: "/settings/ai-models", label: "模型配置", icon: Cpu },
 ];
@@ -27,29 +39,38 @@ export default function DashboardShell({
         { href: "/short-videos", label: "抽象短视频", icon: Clapperboard },
       ]
     : navItems;
+  const isCurrent = (href: string) =>
+    pathname === href ||
+    pathname.startsWith(`${href}/`) ||
+    (href === "/assets" && pathname.startsWith("/characters")) ||
+    (href === "/projects" && pathname.startsWith("/editor/"));
 
   return (
     <div className="bg-background text-foreground min-h-screen">
       {/* Header */}
-      <header className="border-border border-b px-6 py-4">
+      <header className="border-border border-b px-4 py-3 sm:px-6">
         <div className="container mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-8">
+          <div className="flex items-center gap-4">
             <Link
               href="/"
-              className="flex items-center gap-2 text-xl font-bold"
+              className="flex items-center gap-1 text-base font-bold whitespace-nowrap sm:text-xl"
             >
               <span className="text-2xl">🎬</span>
               AI 漫剧<span className="text-primary">工作台</span>
             </Link>
-            <nav className="hidden items-center gap-1 md:flex">
+            <nav
+              aria-label="制作工作台"
+              className="hidden items-center gap-1 xl:flex"
+            >
               {visibleNavItems.map((item) => {
                 const Icon = item.icon;
-                const isActive = pathname.startsWith(item.href);
+                const isActive = isCurrent(item.href);
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`flex items-center gap-2 rounded-lg px-4 py-2 transition ${
+                    aria-current={isActive ? "page" : undefined}
+                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-2 whitespace-nowrap transition ${
                       isActive
                         ? "bg-secondary text-foreground"
                         : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
@@ -62,7 +83,7 @@ export default function DashboardShell({
               })}
             </nav>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-1 sm:gap-4">
             <CreditsDisplay />
             <UserMenu />
           </div>
@@ -70,16 +91,22 @@ export default function DashboardShell({
       </header>
 
       {/* Mobile Nav */}
-      <nav className="border-border flex justify-around border-b px-4 py-2 md:hidden">
+      <nav
+        aria-label="制作工作台"
+        className="border-border grid grid-cols-4 gap-1 border-b px-3 py-2 sm:grid-cols-8 xl:hidden"
+      >
         {visibleNavItems.map((item) => {
           const Icon = item.icon;
-          const isActive = pathname.startsWith(item.href);
+          const isActive = isCurrent(item.href);
           return (
             <Link
               key={item.href}
               href={item.href}
-              className={`flex flex-col items-center gap-1 rounded-lg px-4 py-2 transition ${
-                isActive ? "text-primary" : "text-muted-foreground"
+              aria-current={isActive ? "page" : undefined}
+              className={`flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 transition ${
+                isActive
+                  ? "bg-secondary text-foreground"
+                  : "text-muted-foreground"
               }`}
             >
               <Icon size={20} />

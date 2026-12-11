@@ -109,6 +109,42 @@ describe("chatgpt-tts使用OpenAI语音协议", () => {
     );
     expect(safeFetchMock).toHaveBeenCalledOnce();
   });
+  it.each([200, 401, 502])(
+    "线上 ChatGPT 网关用一次语音请求验证 HTTP %s",
+    async (status) => {
+      safeFetchMock.mockImplementation(() =>
+        status === 200
+          ? new Response(Buffer.from([73, 68, 51, 1]), {
+              headers: { "Content-Type": "audio/mpeg" },
+            })
+          : new Response("local-test-only upstream body", { status })
+      );
+      const result = await testProviderConnectivity({
+        category: "TTS",
+        slug: "openai-tts",
+        apiKey: config.apiKey,
+        baseUrl: "https://chatgpt2api.cloudsentryai.com/v1/",
+        modelId: "gpt-tts",
+        apiProtocol: "openai",
+        extraConfig: null,
+      });
+      expect(safeFetchMock).toHaveBeenCalledExactlyOnceWith(
+        "https://chatgpt2api.cloudsentryai.com/v1/audio/speech",
+        expect.objectContaining({ method: "POST" })
+      );
+      const body = JSON.parse(safeFetchMock.mock.calls[0][1].body);
+      expect(body).toMatchObject({
+        model: "gpt-tts",
+        voice: "alloy",
+        response_format: "mp3",
+      });
+      expect(body.input).toBeTruthy();
+      expect(result.success).toBe(status === 200);
+      if (status === 200) expect(result.message).toContain("收到 MP3");
+      else expect(result.message).toContain(`HTTP ${status}`);
+      expect(result.message).not.toContain(config.apiKey);
+    }
+  );
   it.each([
     Response.json({ error: "failure" }),
     new Response("<html>error</html>", {

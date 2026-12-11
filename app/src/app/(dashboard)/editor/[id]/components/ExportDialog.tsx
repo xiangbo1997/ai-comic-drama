@@ -11,6 +11,7 @@ import {
 import { ReviewReportSection } from "./export-dialog/ReviewReportSection";
 import { ExportForm } from "./export-dialog/ExportForm";
 import type { ExportDialogProps } from "./export-dialog/types";
+import { ExportVerificationSummary } from "@/components/export-verification-summary";
 
 // 子组件与类型已拆分到 export-dialog/ 目录（纯结构拆分，行为不变）；
 // 此处原样再导出，既有 import 路径（"./ExportDialog"）不变。
@@ -20,6 +21,8 @@ export type {
 } from "./export-dialog/types";
 
 export function ExportDialog({
+  videoEditVersion,
+  videoEditScope,
   isOpen,
   exportStatus,
   projectId,
@@ -46,7 +49,10 @@ export function ExportDialog({
   // 头，浏览器直接触发下载。<a> 导航不受 CORS 约束，失败由浏览器自身提示。
   const handleDownload = (url: string) => {
     const a = document.createElement("a");
-    a.href = `/api/download?url=${encodeURIComponent(url)}`;
+    a.href = url.startsWith("/")
+      ? url
+      : `/api/download?url=${encodeURIComponent(url)}`;
+    a.download = "";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -91,6 +97,9 @@ export function ExportDialog({
           ) : exportStatus.error ? (
             <div className="py-8 text-center">
               <p className="mb-4 text-red-400">{exportStatus.error}</p>
+              <ExportVerificationSummary
+                verification={exportStatus.verification}
+              />
               <button
                 onClick={onRetry}
                 className="bg-secondary hover:bg-secondary/80 rounded-lg px-4 py-2"
@@ -108,6 +117,9 @@ export function ExportDialog({
             <div className="py-8 text-center">
               <CheckCircle2 size={40} className="text-primary mx-auto mb-4" />
               <p className="mb-4 text-lg">导出完成</p>
+              <ExportVerificationSummary
+                verification={exportStatus.verification}
+              />
               <button
                 onClick={() => handleDownload(exportStatus.videoUrl!)}
                 className="bg-primary hover:bg-primary/90 mx-auto flex w-fit items-center gap-2 rounded-lg px-4 py-2 text-sm"
@@ -137,6 +149,8 @@ export function ExportDialog({
                 onClose={onClose}
               />
               <ExportForm
+                videoEditVersion={videoEditVersion}
+                videoEditScope={videoEditScope}
                 onExport={onExport}
                 onCancel={onClose}
                 initialSubtitleStyle={initialSubtitleStyle}

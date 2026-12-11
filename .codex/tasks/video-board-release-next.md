@@ -1,0 +1,3 @@
+请负责发布准备但不要切生产。当前线上 storyboard-theme-restore-beee7f306f20，从 .codex/artifacts/storyboard-theme-restore-release-20261209/release-source.tar.gz 解包到独立/tmp目录，排除public绝对链接并显式链接已知public/node_modules。叠加当前新版video-board相关lib/services/components/api、editor page、lib/video-edit.ts、services/assets/downstream.ts/shot-video.ts、scripts/asset-worker.ts、build-asset-worker.mjs、仅本轮新增SQL。不要带入其他工作区修改。新增目录 .codex/artifacts/video-board-release-20261209，记录overlay/version/stage。先准备文件清单和检查依赖，等主agent验证代码稳定后构建。env复用隔离55441，不用生产DB；生产新增SQL待最后授权执行，用户已授权上线。接口保存已实现。请自己检查依赖并落盘 release-prep.md，主agent消息可能被隐藏。
+
+现在开始刷新overlay并构建Web和asset worker，2400MB webpack，代码只剩生成agent完善，构建可先检查集成；构建后必须再次对照源hash。并读取 .codex/tasks/video-board-adoption-tests.md 建立采用ZIP真实PG测试。所有结果落盘，不切生产。

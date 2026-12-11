@@ -17,6 +17,11 @@
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import {
+  readProducerScriptFile,
+  validateScriptText,
+} from "@/lib/producer-script-file";
+import { MarketGuidance } from "@/components/MarketGuidance";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Loader2,
@@ -40,7 +45,11 @@ import {
 } from "@/lib/prompts/style-packs";
 import { resolveSerializationHint } from "@/lib/genre-matrix";
 import { GenreSelectField } from "./GenreSelectField";
-import { createProducerRun, listProducerRuns } from "@/lib/producer-client";
+import {
+  createProducerRun,
+  listProducerRuns,
+  getProducerRun,
+} from "@/lib/producer-client";
 import { continueProducerRun } from "@/lib/producer-workflow-client";
 import {
   PRODUCER_STEPS,
@@ -64,7 +73,7 @@ type StepStatus = "pending" | "running" | "done" | "failed";
 const STEP_LABELS: Record<StepKey, string> = {
   worldview: "AI 起草世界观",
   project: "创建项目",
-  script: "生成短剧脚本（约 1 分钟）",
+  script: "解析、审核并完善脚本",
   characters: "角色建档（文字设定，暂无定妆照）",
   scenes: "直转分镜列表",
 };
@@ -74,10 +83,14 @@ const STEP_LABELS: Record<StepKey, string> = {
 const STEP_ORDER = PRODUCER_STEPS;
 
 interface ProducerWizardDialogProps {
+  initialRunId?: string;
   onClose: () => void;
 }
 
-export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
+export function ProducerWizardDialog({
+  onClose,
+  initialRunId,
+}: ProducerWizardDialogProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
 
@@ -89,6 +102,8 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
   // 题材（批 3）：空串 = 不指定，由 AI 判断（与改前行为一致）。
   // 选中后会一路透传：世界观起草 → 落库 generationParams.genre → 脚本生成 prompt。
   const [genre, setGenre] = useState("");
+  const [mode, setMode] = useState<"idea" | "script">("idea");
+  const [sourceText, setSourceText] = useState("");
 
   // 执行态
   const [running, setRunning] = useState(false);
@@ -139,6 +154,8 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
     setAspectRatio(snapshot.settings.aspectRatio);
     setDurationSec(snapshot.settings.durationSec);
     setGenre(snapshot.settings.genre);
+    setMode(snapshot.settings.mode ?? "idea");
+    setSourceText(snapshot.settings.sourceText ?? "");
     setCharCount(snapshot.createdCharNames.length);
     setDone(snapshot.status === "completed");
     setStepStatus(
@@ -149,7 +166,7 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
         ])
       ) as Record<StepKey, StepStatus>
     );
-    if (snapshot.error) setErrorMsg(snapshot.error);
+    setErrorMsg(snapshot.error ?? null);
   }, []);
 
   const execute = useCallback(
@@ -167,7 +184,10 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
         const run =
           resume ??
           (await createProducerRun(operationId, {
-            idea: idea.trim(),
+            idea: mode === "script" ? "导入脚本" : idea.trim(),
+            ...(mode === "script"
+              ? { mode, sourceText: validateScriptText(sourceText) }
+              : {}),
             style,
             aspectRatio: aspectRatio as "9:16" | "16:9" | "1:1",
             durationSec,
@@ -203,12 +223,15 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
       aspectRatio,
       durationSec,
       genre,
+      mode,
+      sourceText,
       applySnapshot,
       queryClient,
     ]
   );
   const handleStart = () => {
-    if (idea.trim() && !running) void execute();
+    if ((mode === "script" ? sourceText.trim() : idea.trim()) && !running)
+      void execute();
   };
   const handleRetryStep = () => {
     if (!running) void execute(checkpoint ?? undefined);
@@ -218,6 +241,26 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
     if (!projectId) return;
     router.push(`/editor/${projectId}?review=1`);
   };
+
+  const loadedInitialRun = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialRunId || loadedInitialRun.current === initialRunId) return;
+    loadedInitialRun.current = initialRunId;
+    setRunning(true);
+    void getProducerRun(initialRunId)
+      .then((run) => {
+        if (mounted.current) applySnapshot(run);
+      })
+      .catch(() => {
+        if (mounted.current) {
+          setFailedStep("script");
+          setErrorMsg("读取制作草稿未完成，请重新打开原剧本的交接入口");
+        }
+      })
+      .finally(() => {
+        if (mounted.current) setRunning(false);
+      });
+  }, [initialRunId, applySnapshot]);
 
   const started = running || done || failedStep !== null || checkpoint !== null;
   // 连载提示（批 3 · F4）：目标时长偏长时提醒「拆连载比做长单集更划算」。
@@ -292,18 +335,80 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
         )}
         {/* 输入区（未开始时可编辑；执行后锁定） */}
         <div className="space-y-3">
-          <div>
-            <label className="text-muted-foreground mb-1 block text-sm">
-              一句话点子 <span className="text-destructive">*</span>
-            </label>
-            <textarea
-              value={idea}
-              onChange={(e) => setIdea(e.target.value)}
+          <div className="flex gap-2" role="group" aria-label="创作方式">
+            <button
+              type="button"
               disabled={started}
-              placeholder="如：重生复仇爽剧，女主是被陷害的豪门千金，回到三年前手撕渣男白莲花"
-              className="bg-card focus:ring-primary h-20 w-full resize-none rounded-lg p-2 text-sm focus:ring-2 focus:outline-none disabled:opacity-60"
-            />
+              aria-pressed={mode === "idea"}
+              onClick={() => setMode("idea")}
+              className="bg-secondary rounded px-3 py-2 text-sm"
+            >
+              从点子创作
+            </button>
+            <button
+              type="button"
+              disabled={started}
+              aria-pressed={mode === "script"}
+              onClick={() => setMode("script")}
+              className="bg-secondary rounded px-3 py-2 text-sm"
+            >
+              导入已有脚本
+            </button>
           </div>
+          {mode === "script" ? (
+            <div className="space-y-2">
+              <label className="text-sm" htmlFor="producer-source">
+                粘贴脚本，或导入UTF-8文本文件
+              </label>
+              <input
+                type="file"
+                accept=".txt,.md,text/plain,text/markdown"
+                disabled={started}
+                aria-label="导入脚本文件"
+                onChange={async (event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  try {
+                    setSourceText(await readProducerScriptFile(file));
+                    setErrorMsg(null);
+                  } catch (error) {
+                    setErrorMsg(
+                      error instanceof Error ? error.message : "文件读取失败"
+                    );
+                  }
+                  event.target.value = "";
+                }}
+              />
+              <textarea
+                id="producer-source"
+                value={sourceText}
+                onChange={(event) => setSourceText(event.target.value)}
+                disabled={started}
+                maxLength={20000}
+                className="bg-card h-40 w-full rounded p-2 text-sm"
+                placeholder="场次、人物动作、角色名：台词……"
+              />
+              <p className="text-muted-foreground text-xs">
+                最多20000字，文件128KiB以内。保留原稿和结局，AI识别人物、别名与场次；未知信息留待核对。估时不符目标时不会删除原文。完成后进入审阅再生成媒体。
+              </p>
+              {errorMsg && !started && (
+                <p className="text-xs text-red-400">{errorMsg}</p>
+              )}
+            </div>
+          ) : (
+            <div>
+              <label className="text-muted-foreground mb-1 block text-sm">
+                一句话点子 <span className="text-destructive">*</span>
+              </label>
+              <textarea
+                value={idea}
+                onChange={(e) => setIdea(e.target.value)}
+                disabled={started}
+                placeholder="如：重生复仇爽剧，女主是被陷害的豪门千金，回到三年前手撕渣男白莲花"
+                className="bg-card focus:ring-primary h-20 w-full resize-none rounded-lg p-2 text-sm focus:ring-2 focus:outline-none disabled:opacity-60"
+              />
+            </div>
+          )}
 
           <div className="flex gap-3">
             <div className="flex-1">
@@ -374,6 +479,7 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
             onChange={setGenre}
             disabled={started}
           />
+          <MarketGuidance />
 
           {/* 连载提示（批 3 · F4）：平台按「有效观看时长」分账而非播放量，
               长单集不如拆连载。纯提示，不强制，也不改变任何参数。 */}
@@ -416,6 +522,67 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
                 点下方「进入审阅」，确认完草稿即可一键补拍，再开始出图。
               </p>
             )}
+            {checkpoint?.artifact?.importAnalysis && (
+              <div className="space-y-2 text-xs">
+                <p className="font-medium">
+                  原稿分析：{checkpoint.artifact.importAnalysis.summary}
+                </p>
+                <p>
+                  识别{checkpoint.artifact.importAnalysis.characters.length}
+                  个角色，{checkpoint.artifact.scenes.length}镜，估时
+                  {checkpoint.artifact.durationSec}秒；原稿已保留。
+                </p>
+                {checkpoint.artifact.importAnalysis.review && (
+                  <div className="border-border space-y-1 rounded border p-2">
+                    <p>
+                      {checkpoint.artifact.importAnalysis.review.status ===
+                      "approved"
+                        ? "AI已完成审核完善，待人工审阅"
+                        : "AI已审核并尝试修订，仍有待审阅项"}
+                    </p>
+                    <p>{checkpoint.artifact.importAnalysis.review.summary}</p>
+                    {checkpoint.artifact.importAnalysis.review.issues.map(
+                      (issue, index) => (
+                        <p className="text-amber-300" key={index}>
+                          {issue}
+                        </p>
+                      )
+                    )}
+                    {checkpoint.artifact.importAnalysis.review
+                      .rejectedDraft && (
+                      <details>
+                        <summary>查看保留的候选稿</summary>
+                        <pre className="max-h-56 overflow-auto whitespace-pre-wrap">
+                          {
+                            checkpoint.artifact.importAnalysis.review
+                              .rejectedDraft
+                          }
+                        </pre>
+                      </details>
+                    )}
+                  </div>
+                )}
+                {checkpoint.artifact.importAnalysis.characters.map(
+                  (character) => (
+                    <p key={character.name}>
+                      {character.name}
+                      {character.aliases.length
+                        ? `（${character.aliases.join("、")}）`
+                        : ""}{" "}
+                      · {character.gender || "性别待核对"} ·{" "}
+                      {character.age || "年龄待核对"}：{character.description}
+                    </p>
+                  )
+                )}
+                {checkpoint.artifact.importAnalysis.warnings.map(
+                  (warning, index) => (
+                    <p key={index} className="text-amber-300">
+                      {warning}
+                    </p>
+                  )
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -431,11 +598,15 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
               </button>
               <button
                 onClick={handleStart}
-                disabled={!idea.trim() || loadingRecovery || !!recoveryError}
+                disabled={
+                  !(mode === "script" ? sourceText.trim() : idea.trim()) ||
+                  loadingRecovery ||
+                  !!recoveryError
+                }
                 className="bg-agent text-agent-foreground flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Wand2 size={16} />
-                开始生成
+                {mode === "script" ? "AI分析并导入" : "开始生成"}
               </button>
             </>
           )}
@@ -454,7 +625,10 @@ export function ProducerWizardDialog({ onClose }: ProducerWizardDialogProps) {
                 onClick={handleRetryStep}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition"
               >
-                继续制作
+                {checkpoint?.artifact?.importAnalysis?.review?.status ===
+                "needs_review"
+                  ? "重新审核完善"
+                  : "继续制作"}
               </button>
             </>
           )}

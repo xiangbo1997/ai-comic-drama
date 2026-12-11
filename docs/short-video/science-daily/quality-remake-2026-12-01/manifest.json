@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "episode": 8,
+  "revision": "2026-12-01 visual remake",
+  "files": {
+    "video.mp4": {
+      "bytes": 2804971,
+      "sha256": "df4ac3e626a9812736edc67928661c770160c37eddb48822253f134d221f0ee6"
+    },
+    "cover.jpg": {
+      "bytes": 216905,
+      "sha256": "d79282cfef85b0f40ed6be83b5586a454c66b96773803b7082d8defaf7f97a6e"
+    },
+    "caption.txt": {
+      "bytes": 537,
+      "sha256": "980180926f29e73a6cf31e54329d51a1b045e5e1f3a54b8db4558c1b877d80e6"
+    },
+    "script.json": {
+      "bytes": 6476,
+      "sha256": "855138b1b28fb6054e4eb85eb122401b398b353717d00d2f1bc88f093310fe0f"
+    },
+    "render-script.json": {
+      "bytes": 9895,
+      "sha256": "98a7856c2287905db6c47b418b8a3b705ed4b360c6e2920d1a7c4d65fa282743"
+    },
+    "subtitles.srt": {
+      "bytes": 1438,
+      "sha256": "ba4ec4a63d3621e03b1e5703769d8597f981a6c33e069d5d5c89ec5b54d39ffb"
+    },
+    "timeline.json": {
+      "bytes": 897,
+      "sha256": "f8ca6ac80e0b864166d792a5883a32f5fa34d1bcd94e9fbcef37e59629d6390f"
+    },
+    "sources.json": {
+      "bytes": 956,
+      "sha256": "964db1072626206475bb7cd86e88e94c9f10c411106f9e950c9ef812d946931a"
+    },
+    "series.json": {
+      "bytes": 219,
+      "sha256": "3b692d0510c366df2b6962710548035130a9c63ea8b63daeaacc90b2240fc1ce"
+    },
+    "storyboard.jpg": {
+      "bytes": 138312,
+      "sha256": "f70f739572fe5c17ea7a8ca3d069fd4c5b55a886e738904f6f33da4e37c7c137"
+    },
+    "README.txt": {
+      "bytes": 581,
+      "sha256": "26ecbebfe9f3e17c99a1e0ead76ee448d243e81fd927d49ee8da486c0e18a58c"
+    },
+    "quality-review.json": {
+      "bytes": 936,
+      "sha256": "b200bf5da2243c9a70a0910a037d41d252a43de49e09bc9f0dac3b325ecbd6db"
+    }
+  }
+}

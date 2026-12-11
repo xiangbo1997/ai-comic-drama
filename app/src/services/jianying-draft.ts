@@ -29,6 +29,12 @@ import { createWriteStream } from "fs";
 import sharp from "sharp";
 
 import { safeDownload } from "@/lib/url-guard";
+import {
+  createAssetMediaDownloader,
+  saveAssetDerivedResult,
+  snapshotAssetDownstream,
+} from "@/services/assets/downstream";
+import { downloadFile } from "@/services/video-synthesis/ffmpeg-run";
 import { uploadFile } from "@/services/storage";
 import { getMediaDuration } from "@/services/video-synthesis";
 import {
@@ -51,6 +57,7 @@ import {
   type DraftSubtitle,
 } from "@/lib/jianying-draft";
 import { createLogger } from "@/lib/logger";
+import type { VideoEditClip } from "@/lib/video-edit";
 
 const log = createLogger("services:jianying-draft");
 
@@ -82,6 +89,7 @@ export interface AssembleJianyingDraftInput {
     audioUrl: string | null;
     dialogue: string | null;
     narration: string | null;
+    videoEdit?: VideoEditClip;
   }>;
   /** 背景音乐配置（generationParams.backgroundMusic），缺省/未启用则不混入 */
   bgm?: {
@@ -160,7 +168,10 @@ class MaterialDownloader {
   private readonly cache = new Map<string, string>();
   private counter = 0;
 
-  constructor(private readonly materialDir: string) {}
+  constructor(
+    private readonly materialDir: string,
+    private readonly downloader?: typeof downloadFile
+  ) {}
 
   /** 下载并返回 material/ 下文件名；已下过的 URL 直接复用 */
   async fetch(url: string, kind: "video" | "image" | "audio"): Promise<string> {
@@ -175,8 +186,11 @@ class MaterialDownloader {
     const dest = path.join(this.materialDir, fileName);
 
     // SSRF 防护：钉 IP 下载（URL 均为本项目已落库产物，absolutize 后校验）
-    const { buffer } = await safeDownload(absolutizeUrl(url));
-    await writeFile(dest, buffer);
+    if (this.downloader) await this.downloader(url, fileName, this.materialDir);
+    else {
+      const { buffer } = await safeDownload(absolutizeUrl(url));
+      await writeFile(dest, buffer);
+    }
 
     this.cache.set(url, fileName);
     return fileName;
@@ -281,7 +295,22 @@ export async function assembleJianyingDraft(
 
   try {
     await mkdir(materialDir, { recursive: true });
-    const downloader = new MaterialDownloader(materialDir);
+    const assetSnapshot = await snapshotAssetDownstream(
+      input.userId,
+      input.projectId,
+      {
+        scenes: input.scenes,
+        subtitleOverrides: input.subtitleOverrides,
+        bgm: input.bgm,
+      },
+      input.scenes.flatMap((s) =>
+        [s.imageUrl, s.videoUrl].filter((u): u is string => !!u)
+      )
+    );
+    const downloader = new MaterialDownloader(
+      materialDir,
+      createAssetMediaDownloader(input.userId, assetSnapshot)
+    );
 
     // 全草稿共用的大写 UUID（素材路径占位符，见 lib/jianying-draft）
     const placeholderUuid = crypto.randomUUID().toUpperCase();
@@ -313,6 +342,7 @@ export async function assembleJianyingDraft(
         // source/target < 1 把视频慢放拉伸（画面变慢）。用实测值后 source==target，
         // speedRatio 自然归 1，视频原速播放。
         let realDurationUs = declaredDurationUs;
+        const edit = scene.videoEdit;
         try {
           const durSec = await getMediaDuration(filePath);
           if (durSec > 0) {
@@ -321,7 +351,16 @@ export async function assembleJianyingDraft(
             shotDurationSec = durSec;
           }
         } catch {
+          if (edit) throw new Error("剪辑视频时长待核对，请检查视频后重试");
           log.warn(`视频时长探测失败，回退声明值: ${fileName}`);
+        }
+        if (edit) {
+          const startUs = edit.startMs * 1_000;
+          const endUs = Math.min(realDurationUs, edit.endMs * 1_000);
+          if (endUs <= startUs)
+            throw new Error("剪辑裁剪区间超出视频，请重新选择片段");
+          shotDurationUs = Math.round((endUs - startUs) / edit.speed);
+          shotDurationSec = shotDurationUs / 1_000_000;
         }
         const dims = await probeVideoDimensions(filePath);
         videoShots.push({
@@ -332,6 +371,14 @@ export async function assembleJianyingDraft(
           materialDurationUs: realDurationUs,
           startUs: cursorUs,
           durationUs: shotDurationUs,
+          ...(edit && {
+            sourceRange: {
+              startUs: edit.startMs * 1_000,
+              durationUs:
+                Math.min(realDurationUs, edit.endMs * 1_000) -
+                edit.startMs * 1_000,
+            },
+          }),
         });
       } else if (scene.imageUrl) {
         const fileName = await downloader.fetch(scene.imageUrl, "image");
@@ -359,7 +406,9 @@ export async function assembleJianyingDraft(
         });
       }
 
-      // 配音（该镜起点对齐；实测配音长供字幕节奏）
+      // 配音与字幕共用剪辑片段内起点。
+      const requestedSpeechUs = (scene.videoEdit?.speechStartMs ?? 0) * 1_000;
+      let speechStartUs = 0;
       let voiceDurationSec: number | undefined;
       if (scene.audioUrl) {
         const fileName = await downloader.fetch(scene.audioUrl, "audio");
@@ -374,11 +423,25 @@ export async function assembleJianyingDraft(
         } catch {
           log.warn(`配音时长探测失败，回退声明值: ${fileName}`);
         }
+        if (requestedSpeechUs) {
+          const speed = scene.videoEdit?.speed ?? 1;
+          if (
+            !voiceDurationSec ||
+            requestedSpeechUs >= shotDurationUs ||
+            requestedSpeechUs + voiceUs / speed > shotDurationUs
+          )
+            throw new Error(
+              "对白超出片段末尾或配音时长无法核对，请检查片段设置"
+            );
+          speechStartUs = requestedSpeechUs;
+          voiceDurationSec /= speed;
+        }
         voiceClips.push({
           materialFileName: fileName,
           materialDurationUs: voiceUs,
-          startUs: cursorUs,
-          durationUs: shotDurationUs,
+          startUs: cursorUs + speechStartUs,
+          durationUs: shotDurationUs - speechStartUs,
+          ...(speechStartUs && { speed: scene.videoEdit?.speed }),
         });
       }
 
@@ -389,14 +452,14 @@ export async function assembleJianyingDraft(
         const pieces = splitSubtitleSegments(subtitleText);
         const windows = allocateSubtitleWindows(
           pieces,
-          shotDurationSec,
+          shotDurationSec - speechStartUs / 1_000_000,
           voiceDurationSec
         );
         for (const w of windows) {
           if (!w.text.trim()) continue;
           subtitles.push({
             text: w.text,
-            startUs: cursorUs + secondsToMicros(w.start),
+            startUs: cursorUs + speechStartUs + secondsToMicros(w.start),
             durationUs: secondsToMicros(w.end - w.start),
           });
         }
@@ -458,12 +521,38 @@ export async function assembleJianyingDraft(
       "utf-8"
     );
 
+    if (assetSnapshot.parents.length)
+      await writeFile(
+        path.join(draftDir, "资产版本清单.json"),
+        JSON.stringify(
+          {
+            inputHash: assetSnapshot.inputHash,
+            inputs: assetSnapshot.inputs,
+            parents: assetSnapshot.parents.map((p) => ({
+              id: p.id,
+              hash: p.outputHash,
+              bindingId: p.bindingId,
+            })),
+          },
+          null,
+          2
+        ),
+        "utf8"
+      );
     // ── 打 zip（根 = 草稿文件夹，解压出「项目名」文件夹） ──
     const zipPath = path.join(tmpRoot, `${folderName}.zip`);
     await zipDirectory(draftDir, folderName, zipPath);
 
     // ── 上传（zip 借用 video 分类；contentType=application/zip） ──
     const { readFile } = await import("fs/promises");
+    if (assetSnapshot.parents.length) {
+      const saved = await saveAssetDerivedResult(input.userId, assetSnapshot, {
+        kind: "draft",
+        path: zipPath,
+        mimeType: "application/zip",
+      });
+      return { zipUrl: saved.url, sizeBytes: saved.size };
+    }
     const zipBuffer = await readFile(zipPath);
     const zipUrl = await uploadFile(zipBuffer, {
       fileName: `${folderName}_剪映草稿_${Date.now()}.zip`,

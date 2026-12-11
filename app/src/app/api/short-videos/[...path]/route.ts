@@ -82,7 +82,19 @@ import {
   readAutomation,
 } from "@/services/short-video/automations";
 import { automationPackageDownload } from "@/services/short-video/automation-package";
-import { readScienceTask } from "@/services/short-video/science-task";
+import {
+  editSkill,
+  importSkill,
+  listSkills,
+} from "@/services/short-video/skills";
+import {
+  readScienceTask,
+  systemSchedule,
+} from "@/services/short-video/science-task";
+import {
+  readScienceSettings,
+  saveScienceSettings,
+} from "@/services/short-video/science-settings";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -122,6 +134,18 @@ async function handle(request: NextRequest, context: Context) {
       };
     else if (is("GET", "science-daily"))
       result = { task: await readScienceTask(userId) };
+    else if (is("GET", "science-daily/settings"))
+      result = await readScienceSettings(userId);
+    else if (is("PATCH", "science-daily/settings"))
+      result = await saveScienceSettings(userId, await body(), {
+        running: async () => (await systemSchedule()).running,
+      });
+    else if (is("GET", "skills")) result = await listSkills(userId);
+    else if (is("POST", "skills")) {
+      result = await importSkill(userId, await body());
+      status = 201;
+    } else if (is("PATCH", "skills/:id"))
+      result = await editSkill(userId, id, await body());
     else if (is("GET", "browser-sessions"))
       result = await listBrowserSessions(userId);
     else if (is("POST", "browser-sessions")) {

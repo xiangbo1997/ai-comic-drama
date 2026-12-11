@@ -33,6 +33,15 @@ describe("纯图片动态漫素材契约", () => {
     );
     expect(computeDurations(scenes, undefined, { s: 9 }).totalDuration).toBe(9);
   });
+  it("播放私有资产视频，同时保留图片动态漫的选择", () => {
+    const imageUrl = "/api/asset-renders/asset-image/content";
+    const videoUrl = "/api/asset-renders/asset-video/content";
+    const bound = [{ ...scenes[0], imageUrl, videoUrl }];
+    expect(selectSceneVisuals(bound, "full")[0].videoUrl).toBe(videoUrl);
+    expect(selectSceneVisuals(bound, "motion")[0].videoUrl).toBeNull();
+    const legacy = [{ ...bound[0], videoUrl: "old-unbound-video" }];
+    expect(selectSceneVisuals(legacy, "full")[0].videoUrl).toBeNull();
+  });
   it("缺图片不能借旧视频就绪或静默丢镜", () => {
     const partial = [...scenes, { id: "missing", videoUrl: "old-video" }];
     expect(missingMotionImages(partial, "motion").map((s) => s.id)).toEqual([

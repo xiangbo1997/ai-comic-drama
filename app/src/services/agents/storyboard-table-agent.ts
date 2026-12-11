@@ -15,6 +15,10 @@ import {
 import { createLogger } from "@/lib/logger";
 import { parseLooseJSON } from "@/lib/json-repair";
 import { resolveLLMParams } from "./llm-params";
+import {
+  buildStoryboardSourceBasis,
+  inspectStoryboardCoverage,
+} from "@/lib/storyboard-coverage";
 import type { Agent, AgentResult, WorkflowContext } from "./types";
 import type {
   DramaScriptArtifact,
@@ -24,7 +28,8 @@ import type {
 const log = createLogger("agent:storyboard-table");
 
 const CellSchema = z.object({
-  index: z.number().min(1).max(9),
+  index: z.number().int().min(1).max(9),
+  sourceSceneIndex: z.number().int().positive().optional(),
   sceneTitle: z.string().min(1),
   shot: z.string().min(1),
   dialogue: z.string().nullable(),
@@ -105,10 +110,22 @@ export class StoryboardTableAgent implements Agent<
         const result = StoryboardTableSchema.safeParse(parsed);
 
         if (result.success) {
+          const table = {
+            ...result.data,
+            sourceBasis: buildStoryboardSourceBasis(script),
+          };
+          const coverage = inspectStoryboardCoverage(script, table);
+          if (coverage.status === "invalid") {
+            lastZodError = null;
+            lastNonZodError = coverage.issues
+              .map((issue) => issue.message)
+              .join("；");
+            continue;
+          }
           log.info(`Storyboard table generated on attempt ${attempt}`);
           return {
             success: true,
-            data: result.data as StoryboardTableArtifact,
+            data: table,
             reasoning: `成功生成九宫格分镜表（9 格）`,
             attempts: attempt,
             tokensUsed: totalTokens,

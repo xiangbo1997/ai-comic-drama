@@ -1,0 +1,130 @@
+import { z } from "zod";
+import type { AssetSetMember } from "@/lib/assets/sets";
+import type { VideoBoardReference } from "@/lib/video-board-references";
+import { VideoBoardReferenceZ } from "@/lib/video-board-references";
+export type { VideoBoardReference } from "@/lib/video-board-references";
+
+const id = z.string().min(1).max(160);
+const aspect = z.enum(["9:16", "16:9", "1:1"]);
+const reference = VideoBoardReferenceZ.strict();
+const params = {
+  duration: z.number().int().min(1).max(60),
+  aspectRatio: aspect,
+  videoConfigId: id.optional(),
+  candidateCount: z.number().int().min(1).max(4).optional(),
+};
+export const videoBoardCardSchema = z
+  .object({
+    id,
+    title: z.string().max(160),
+    prompt: z.string().max(48_000),
+    references: z.array(reference).max(80),
+    ...params,
+    sourceSceneIds: z.array(id).max(200),
+    sourceSnapshots: z
+      .array(
+        z
+          .object({
+            sceneId: id,
+            sourceHash: z.string().max(128),
+            sourceRevisionId: z.string().max(160).optional(),
+            bindingId: id.optional(),
+            bindingHash: z.string().max(128).optional(),
+            bindingEpoch: z.number().int().nonnegative().optional(),
+            snapshot: z.record(z.string(), z.unknown()),
+          })
+          .strict()
+      )
+      .max(200)
+      .optional(),
+    predecessorCardId: id.optional(),
+    startImageReferenceId: id.optional(),
+    version: z.number().int().positive().optional(),
+  })
+  .strict();
+export const videoBoardDocumentSchema = z
+  .object({
+    name: z.string().trim().min(1).max(160),
+    defaults: z.object(params).strict(),
+    cards: z.array(videoBoardCardSchema).max(100),
+    assetSetId: id.optional(),
+  })
+  .strict()
+  .superRefine((document, ctx) => {
+    const ids = new Set<string>();
+    for (const [index, card] of document.cards.entries()) {
+      const add = (message: string) =>
+        ctx.addIssue({ code: "custom", path: ["cards", index], message });
+      if (ids.has(card.id)) add("卡片标识不能重复");
+      ids.add(card.id);
+      const refs = new Set<string>(),
+        aliases = new Set<string>();
+      for (const ref of card.references) {
+        if (refs.has(ref.id) || aliases.has(`@${ref.alias.slice(1)}`))
+          add("引用标识或别名不能重复");
+        refs.add(ref.id);
+        aliases.add(`@${ref.alias.slice(1)}`);
+        if (!/^[@＠]/u.test(ref.alias)) add("引用别名须以 @ 开始");
+      }
+      if (
+        card.startImageReferenceId &&
+        !card.references.some(
+          (ref) => ref.id === card.startImageReferenceId && ref.type === "image"
+        )
+      )
+        add("起画图必须来自本卡图片引用");
+    }
+    for (const card of document.cards) {
+      const visited = new Set([card.id]);
+      let next = card.predecessorCardId;
+      while (next) {
+        if (!ids.has(next)) {
+          ctx.addIssue({ code: "custom", message: "前驱卡片不存在" });
+          break;
+        }
+        if (visited.has(next)) {
+          ctx.addIssue({ code: "custom", message: "连戏依赖不能形成循环" });
+          break;
+        }
+        visited.add(next);
+        next = document.cards.find(
+          (candidate) => candidate.id === next
+        )?.predecessorCardId;
+      }
+    }
+  });
+export const videoBoardSaveSchema = z.union([
+  z
+    .object({
+      action: z.literal("save").optional(),
+      operationId: id,
+      expectedVersion: z.number().int().nonnegative(),
+      document: videoBoardDocumentSchema,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("restore"),
+      operationId: id,
+      expectedVersion: z.number().int().nonnegative(),
+      version: z.number().int().positive(),
+    })
+    .strict(),
+]);
+export type VideoBoardDocument = z.infer<typeof videoBoardDocumentSchema>;
+export type VideoBoardCard = z.infer<typeof videoBoardCardSchema>;
+export type VideoBoardSave = z.infer<typeof videoBoardSaveSchema>;
+export interface VideoBoardWorkspace {
+  id: string;
+  version: number;
+  document: VideoBoardDocument;
+  history: Array<{ version: number; createdAt: string }>;
+  assets: AssetSetMember[];
+}
+export const emptyVideoBoardDocument = (): VideoBoardDocument => ({
+  name: "视频画板",
+  defaults: { duration: 8, aspectRatio: "9:16" },
+  cards: [],
+});
+// 文件/浏览器兼容接口保持同一个引用类型，避免选择器与保存各自解释别名。
+export type VideoBoardImageReference = VideoBoardReference;

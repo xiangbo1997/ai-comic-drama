@@ -9,6 +9,7 @@ import type { SubtitleStyle, Watermark } from "@/types/export-style";
 import type { ColorGrade } from "@/lib/color-grade";
 import type { TitleCardsConfig } from "@/lib/title-cards";
 import type { AiDisclosure } from "@/lib/ai-disclosure";
+import type { ExportVerification } from "@/lib/export-verification";
 
 export interface ExportStatus {
   isExporting: boolean;
@@ -16,6 +17,7 @@ export interface ExportStatus {
   progress: number;
   error: string | null;
   videoUrl?: string | null;
+  verification?: ExportVerification | null;
 }
 
 /** 封面底图候选项（导出弹窗封面区块的底图下拉，白名单来源单一真源） */
@@ -60,6 +62,8 @@ export type ExportPersistHandler = (patch: {
 }) => void;
 
 export interface ExportDialogProps {
+  videoEditVersion?: number;
+  videoEditScope?: import("@/lib/video-edit").VideoEditExportScope;
   isOpen: boolean;
   exportStatus: ExportStatus;
   /** 项目 ID，用于拉取审片报告 */
@@ -102,6 +106,8 @@ export interface ExportDialogProps {
 
 /** ExportForm 的 props（拆分前为内联字面量类型，字段逐一保持一致） */
 export interface ExportFormProps {
+  videoEditVersion?: number;
+  videoEditScope?: import("@/lib/video-edit").VideoEditExportScope;
   onExport: (options: ExportDialogOptions) => void;
   onCancel: () => void;
   initialSubtitleStyle?: SubtitleStyle;

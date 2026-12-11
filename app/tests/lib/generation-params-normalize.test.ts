@@ -88,6 +88,11 @@ const FULL_FIXTURE: Required<GenerationParams> = {
   renderStrategy: "hybrid",
   // 题材 id（GENRE_OPTIONS 内的稳定 id）；矩阵外自由文本同样放行，见下方专项断言
   genre: "yineng",
+  dramaWriting: {
+    worldview: "城中每晚停电，主角负责调查原因。",
+    protagonist: "值夜班的工程师",
+    research: { taskId: "research-1", genre: "yineng", style: "anime" },
+  },
   // AI 生成内容提示标识（合规第三十四条）：每个字段都取合法值，
   // fontScale/opacity/headSec 落在 clamp 区间内，position/mode 走枚举白名单
   aiDisclosure: {

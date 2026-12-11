@@ -1,0 +1,167 @@
+{
+  "checkedSources": 18,
+  "checks": [
+    {
+      "repository": "YILING0013/AI_NovelGenerator",
+      "sha": "3f1ce0f0028f35b29dafbfac6c9ea0646c153f2d",
+      "path": "backend/services/llm/candidate_contract.py",
+      "start": 30,
+      "end": 87,
+      "lineCount": 282,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "YILING0013/AI_NovelGenerator",
+      "sha": "3f1ce0f0028f35b29dafbfac6c9ea0646c153f2d",
+      "path": "backend/services/llm/candidate_contract.py",
+      "start": 229,
+      "end": 268,
+      "lineCount": 282,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "YILING0013/AI_NovelGenerator",
+      "sha": "3f1ce0f0028f35b29dafbfac6c9ea0646c153f2d",
+      "path": "backend/services/novel/writing_generation.py",
+      "start": 181,
+      "end": 227,
+      "lineCount": 278,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "YILING0013/AI_NovelGenerator",
+      "sha": "3f1ce0f0028f35b29dafbfac6c9ea0646c153f2d",
+      "path": "backend/services/novel/writing_context.py",
+      "start": 64,
+      "end": 87,
+      "lineCount": 968,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "YILING0013/AI_NovelGenerator",
+      "sha": "3f1ce0f0028f35b29dafbfac6c9ea0646c153f2d",
+      "path": "backend/services/novel/writing_context.py",
+      "start": 116,
+      "end": 143,
+      "lineCount": 968,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "YILING0013/AI_NovelGenerator",
+      "sha": "3f1ce0f0028f35b29dafbfac6c9ea0646c153f2d",
+      "path": "backend/services/novel/writing_context.py",
+      "start": 666,
+      "end": 692,
+      "lineCount": 968,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "Xiaoyangy/novel-studio",
+      "sha": "ed04a106f665f456246af3c4414ba62992a2a1d1",
+      "path": "internal/host/flow/router.go",
+      "start": 1,
+      "end": 120,
+      "lineCount": 501,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "Xiaoyangy/novel-studio",
+      "sha": "ed04a106f665f456246af3c4414ba62992a2a1d1",
+      "path": "internal/store/checkpoints.go",
+      "start": 58,
+      "end": 160,
+      "lineCount": 389,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "Xiaoyangy/novel-studio",
+      "sha": "ed04a106f665f456246af3c4414ba62992a2a1d1",
+      "path": "internal/host/resume.go",
+      "start": 12,
+      "end": 85,
+      "lineCount": 114,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "Xiaoyangy/novel-studio",
+      "sha": "ed04a106f665f456246af3c4414ba62992a2a1d1",
+      "path": "internal/rag/policy.go",
+      "start": 10,
+      "end": 76,
+      "lineCount": 174,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "Xiaoyangy/novel-studio",
+      "sha": "ed04a106f665f456246af3c4414ba62992a2a1d1",
+      "path": "internal/store/chapter_delivery_budget.go",
+      "start": 20,
+      "end": 119,
+      "lineCount": 915,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "zenstory-ai/oh-story-claudecode",
+      "sha": "b9e743e6901b6bcfb24e702dad37e24ca0472f68",
+      "path": "skills/story-long-write/SKILL.md",
+      "start": 42,
+      "end": 73,
+      "lineCount": 79,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "zenstory-ai/oh-story-claudecode",
+      "sha": "b9e743e6901b6bcfb24e702dad37e24ca0472f68",
+      "path": "skills/story-long-write/references/flow-drafting.md",
+      "start": 9,
+      "end": 86,
+      "lineCount": 87,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "zenstory-ai/oh-story-claudecode",
+      "sha": "b9e743e6901b6bcfb24e702dad37e24ca0472f68",
+      "path": "skills/story-long-write/scripts/tracking_commit.js",
+      "start": 1,
+      "end": 10,
+      "lineCount": 2693,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "zenstory-ai/oh-story-claudecode",
+      "sha": "b9e743e6901b6bcfb24e702dad37e24ca0472f68",
+      "path": "skills/story-long-write/scripts/tracking_commit.js",
+      "start": 317,
+      "end": 371,
+      "lineCount": 2693,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "zenstory-ai/oh-story-claudecode",
+      "sha": "b9e743e6901b6bcfb24e702dad37e24ca0472f68",
+      "path": "skills/story-long-write/scripts/tracking_commit.js",
+      "start": 396,
+      "end": 432,
+      "lineCount": 2693,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "zenstory-ai/oh-story-claudecode",
+      "sha": "b9e743e6901b6bcfb24e702dad37e24ca0472f68",
+      "path": "skills/story-review/SKILL.md",
+      "start": 9,
+      "end": 28,
+      "lineCount": 129,
+      "status": "path_range_commit_verified"
+    },
+    {
+      "repository": "zenstory-ai/oh-story-claudecode",
+      "sha": "b9e743e6901b6bcfb24e702dad37e24ca0472f68",
+      "path": "skills/story-review/SKILL.md",
+      "start": 78,
+      "end": 118,
+      "lineCount": 129,
+      "status": "path_range_commit_verified"
+    }
+  ]
+}

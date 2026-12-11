@@ -1,0 +1,372 @@
+{
+  "kind": "authored-storyboard",
+  "sourceSHA256": "9ce9e4025362aaee16856943f61b9deb741051320760caf1d35f1765f529828e",
+  "episodeCount": 10,
+  "sceneCount": 20,
+  "shotCount": 144,
+  "segmentCount": 56,
+  "durationMs": 636300,
+  "speechLineCount": 95,
+  "actionLineCount": 61,
+  "assets": 96,
+  "episodes": [
+    {
+      "id": "1",
+      "title": "第一集",
+      "durationMs": 83800
+    },
+    {
+      "id": "2",
+      "title": "第二集",
+      "durationMs": 60800
+    },
+    {
+      "id": "3",
+      "title": "第三集",
+      "durationMs": 67500
+    },
+    {
+      "id": "4",
+      "title": "第四集",
+      "durationMs": 61700
+    },
+    {
+      "id": "5",
+      "title": "第五集",
+      "durationMs": 65500
+    },
+    {
+      "id": "6",
+      "title": "第六集",
+      "durationMs": 56600
+    },
+    {
+      "id": "7",
+      "title": "第七集",
+      "durationMs": 63500
+    },
+    {
+      "id": "8",
+      "title": "第八集",
+      "durationMs": 60400
+    },
+    {
+      "id": "9",
+      "title": "第九集",
+      "durationMs": 57900
+    },
+    {
+      "id": "10",
+      "title": "第十集",
+      "durationMs": 58600
+    }
+  ],
+  "speechAudit": [
+    {
+      "id": "1-1/S2",
+      "seconds": 6,
+      "conservativeSeconds": 7.2
+    },
+    {
+      "id": "1-1/S3",
+      "seconds": 6,
+      "conservativeSeconds": 7.2
+    },
+    {
+      "id": "1-1/S4",
+      "seconds": 6.3,
+      "conservativeSeconds": 8
+    },
+    {
+      "id": "1-1/S7",
+      "seconds": 5.2,
+      "conservativeSeconds": 6
+    },
+    {
+      "id": "1-1/S8",
+      "seconds": 2.1,
+      "conservativeSeconds": 2
+    },
+    {
+      "id": "1-1/S9",
+      "seconds": 7.1,
+      "conservativeSeconds": 8
+    },
+    {
+      "id": "1-1/S11",
+      "seconds": 3.3,
+      "conservativeSeconds": 3.6
+    },
+    {
+      "id": "1-2/S2",
+      "seconds": 6.4,
+      "conservativeSeconds": 8.8
+    },
+    {
+      "id": "1-2/S4",
+      "seconds": 6.8,
+      "conservativeSeconds": 9.6
+    },
+    {
+      "id": "1-2/S6",
+      "seconds": 2.9,
+      "conservativeSeconds": 3.2
+    },
+    {
+      "id": "2-1/S2",
+      "seconds": 6.2,
+      "conservativeSeconds": 8
+    },
+    {
+      "id": "2-1/S3",
+      "seconds": 4.8,
+      "conservativeSeconds": 6
+    },
+    {
+      "id": "2-1/S4",
+      "seconds": 8,
+      "conservativeSeconds": 10.4
+    },
+    {
+      "id": "2-1/S5",
+      "seconds": 2.4,
+      "conservativeSeconds": 2.4
+    },
+    {
+      "id": "2-1/S6",
+      "seconds": 4.9,
+      "conservativeSeconds": 7.2
+    },
+    {
+      "id": "2-1/S8",
+      "seconds": 4.3,
+      "conservativeSeconds": 4.8
+    },
+    {
+      "id": "3-1/S3",
+      "seconds": 6.6,
+      "conservativeSeconds": 8.8
+    },
+    {
+      "id": "3-1/S4",
+      "seconds": 6.4,
+      "conservativeSeconds": 7.6
+    },
+    {
+      "id": "3-1/S6",
+      "seconds": 4,
+      "conservativeSeconds": 4.8
+    },
+    {
+      "id": "3-1/S8",
+      "seconds": 3.4,
+      "conservativeSeconds": 3.6
+    },
+    {
+      "id": "3-2/S3",
+      "seconds": 4.8,
+      "conservativeSeconds": 5.2
+    },
+    {
+      "id": "3-2/S4",
+      "seconds": 6.4,
+      "conservativeSeconds": 8.4
+    },
+    {
+      "id": "3-2/S5",
+      "seconds": 5,
+      "conservativeSeconds": 6.4
+    },
+    {
+      "id": "4-1/S2",
+      "seconds": 6.6,
+      "conservativeSeconds": 8.8
+    },
+    {
+      "id": "4-1/S3",
+      "seconds": 3,
+      "conservativeSeconds": 3.2
+    },
+    {
+      "id": "4-1/S4",
+      "seconds": 3.5,
+      "conservativeSeconds": 4
+    },
+    {
+      "id": "4-1/S6",
+      "seconds": 4,
+      "conservativeSeconds": 4.4
+    },
+    {
+      "id": "4-1/S7",
+      "seconds": 2.5,
+      "conservativeSeconds": 2.4
+    },
+    {
+      "id": "4-2/S3",
+      "seconds": 5.7,
+      "conservativeSeconds": 6.8
+    },
+    {
+      "id": "4-2/S6",
+      "seconds": 3.8,
+      "conservativeSeconds": 4.4
+    },
+    {
+      "id": "5-1/S2",
+      "seconds": 5,
+      "conservativeSeconds": 5.2
+    },
+    {
+      "id": "5-1/S7",
+      "seconds": 4.2,
+      "conservativeSeconds": 4.4
+    },
+    {
+      "id": "5-2/S2",
+      "seconds": 6.6,
+      "conservativeSeconds": 8.4
+    },
+    {
+      "id": "5-2/S3",
+      "seconds": 4.6,
+      "conservativeSeconds": 4.8
+    },
+    {
+      "id": "5-2/S4",
+      "seconds": 3.5,
+      "conservativeSeconds": 3.6
+    },
+    {
+      "id": "6-1/S5",
+      "seconds": 7,
+      "conservativeSeconds": 8.8
+    },
+    {
+      "id": "6-1/S6",
+      "seconds": 6.2,
+      "conservativeSeconds": 7.6
+    },
+    {
+      "id": "6-2/S2",
+      "seconds": 5.4,
+      "conservativeSeconds": 6
+    },
+    {
+      "id": "7-1/S2",
+      "seconds": 4.8,
+      "conservativeSeconds": 5.6
+    },
+    {
+      "id": "7-1/S3",
+      "seconds": 5.5,
+      "conservativeSeconds": 6
+    },
+    {
+      "id": "7-1/S4",
+      "seconds": 2.5,
+      "conservativeSeconds": 2.4
+    },
+    {
+      "id": "7-1/S6",
+      "seconds": 6.5,
+      "conservativeSeconds": 8
+    },
+    {
+      "id": "7-1/S8",
+      "seconds": 4.1,
+      "conservativeSeconds": 4
+    },
+    {
+      "id": "7-2/S2",
+      "seconds": 4.6,
+      "conservativeSeconds": 5.2
+    },
+    {
+      "id": "7-2/S3",
+      "seconds": 3.8,
+      "conservativeSeconds": 4.4
+    },
+    {
+      "id": "7-2/S5",
+      "seconds": 6.2,
+      "conservativeSeconds": 7.6
+    },
+    {
+      "id": "7-2/S6",
+      "seconds": 2.4,
+      "conservativeSeconds": 2.4
+    },
+    {
+      "id": "7-2/S7",
+      "seconds": 2.8,
+      "conservativeSeconds": 3.6
+    },
+    {
+      "id": "8-1/S2",
+      "seconds": 4.8,
+      "conservativeSeconds": 5.2
+    },
+    {
+      "id": "8-1/S4",
+      "seconds": 6.4,
+      "conservativeSeconds": 8.4
+    },
+    {
+      "id": "8-1/S5",
+      "seconds": 4.5,
+      "conservativeSeconds": 5.6
+    },
+    {
+      "id": "8-1/S6",
+      "seconds": 2.5,
+      "conservativeSeconds": 2.8
+    },
+    {
+      "id": "8-1/S7",
+      "seconds": 4.7,
+      "conservativeSeconds": 4.8
+    },
+    {
+      "id": "8-2/S2",
+      "seconds": 8,
+      "conservativeSeconds": 10.4
+    },
+    {
+      "id": "8-2/S4",
+      "seconds": 6.6,
+      "conservativeSeconds": 8.4
+    },
+    {
+      "id": "9-1/S2",
+      "seconds": 6.4,
+      "conservativeSeconds": 8.4
+    },
+    {
+      "id": "9-1/S3",
+      "seconds": 3.9,
+      "conservativeSeconds": 4
+    },
+    {
+      "id": "9-1/S4",
+      "seconds": 5,
+      "conservativeSeconds": 5.6
+    },
+    {
+      "id": "10-1/S2",
+      "seconds": 5.8,
+      "conservativeSeconds": 6.8
+    },
+    {
+      "id": "10-1/S4",
+      "seconds": 4.5,
+      "conservativeSeconds": 5.2
+    },
+    {
+      "id": "10-2/S2",
+      "seconds": 6.7,
+      "conservativeSeconds": 7.6
+    }
+  ],
+  "reviewScope": "原稿、导演时序与文字连戏，实际配音及画面待核对"
+}

@@ -25,6 +25,8 @@ import { ownedVideo, userLock } from "./store";
 import { createScriptPlan, createRenderPlan, PlanZ } from "./plans";
 import { ownedRun, controlRun } from "./runs";
 import { ensureAutomationPackage } from "./automation-package";
+import { advanceScienceAutomation } from "./science-automation";
+import { ensureAutomationPublication } from "./automation-publication";
 const log = createLogger("short-video:automation");
 const working = ["SEARCHING", "PRODUCING", "PUBLISHING"];
 type Day = SvAutomationDay & {
@@ -272,16 +274,32 @@ async function advanceItem(
     where: { id: item.id },
     data: { status: "PACKAGE_READY", errorCode: null, errorSummary: null },
   });
+  const version = await prisma.svScriptVersion.findFirst({
+    where: { id: render.scriptVersionId!, userId },
+  });
+  if (config.deliveryMode !== "PACKAGE") {
+    invariant(version, 409, "SCRIPT_MISSING", "缺少当前成片脚本");
+    await ensureAutomationPublication(
+      userId,
+      item,
+      config,
+      ScriptZ.parse(version.content)
+    );
+  }
 }
 async function advance(day: Day, token: string, now: Date) {
   const config = AutomationConfigZ.parse(day.config);
   await check(day, token, now);
   const userId = day.automation.userId;
+  if (config.contentType === "LIFE_PHYSICS") {
+    await advanceScienceAutomation(day, token);
+    return;
+  }
   if (!day.discoveryId) {
     const job = await createHotBrief(userId, {
       requestId: operationId(day.id, "search"),
       query: config.query,
-      platforms: ["DOUYIN"],
+      platforms: config.sourcePlatforms,
       style: config.style,
       windowDays: config.windowDays,
       ...(config.searchConfigId

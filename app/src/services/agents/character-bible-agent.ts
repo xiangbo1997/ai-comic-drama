@@ -11,6 +11,7 @@ import {
 } from "@/lib/prompts/agent-prompts";
 import { createLogger } from "@/lib/logger";
 import { resolveLLMParams } from "./llm-params";
+import { SpeechFingerprintZ, DramaticFunctionZ } from "./schemas";
 import type {
   Agent,
   AgentResult,
@@ -47,6 +48,8 @@ const CharacterBibleEntrySchema = z.object({
   canonicalPrompt: z.string().min(10),
   appearance: AppearanceSchema,
   voiceProfile: VoiceProfileSchema,
+  speechFingerprint: SpeechFingerprintZ.optional().catch(undefined),
+  dramaticFunction: DramaticFunctionZ.optional().catch(undefined),
   appearances: z.array(z.number()),
 });
 

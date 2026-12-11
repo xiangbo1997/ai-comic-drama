@@ -23,6 +23,7 @@ import {
   type Tx,
 } from "./store";
 import { scriptSnapshot } from "./scripts";
+import { snapshotSkills } from "./skills";
 import { resolveShotSpeech } from "@/lib/short-video/speech-direction";
 export const PlanZ = z.object({
   kind: z.enum(["SCRIPT", "RENDER"]),
@@ -197,11 +198,19 @@ export async function createScriptPlan(
       "TEMPLATE_CHANGED",
       "请选择当前模板版本"
     );
+    const scienceSkills = await snapshotSkills(
+      tx,
+      userId,
+      input.scienceSkills ?? []
+    );
     const plan: Plan = {
       kind: "SCRIPT",
       ...(input.renderMode ? { renderMode: input.renderMode } : {}),
       videoVersion: video.version,
-      snapshot: json(scriptSnapshot(video)),
+      snapshot: json({
+        ...scriptSnapshot(video),
+        ...(scienceSkills.length && { scienceSkills }),
+      }),
       configIds: { LLM: input.llmConfigId },
       models: config.models,
       sceneMap: [],

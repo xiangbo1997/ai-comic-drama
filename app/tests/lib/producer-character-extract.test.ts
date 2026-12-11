@@ -19,6 +19,38 @@ function scene(dialogue: string | null): DramaSceneScript {
 }
 
 describe("extractProducerCharacterNames", () => {
+  it("导入支持超过6人的外文/无台词角色，别名不能重复建档", () => {
+    const characters = [
+      "Alex",
+      "Rose",
+      "Bo",
+      "林秀兰",
+      "顾野",
+      "苏小满",
+      "周野",
+    ].map((name) => ({
+      name,
+      aliases: name === "林秀兰" ? ["妈妈"] : [],
+      gender: "",
+      age: "",
+      description: "待核对",
+      sourceQuote: name,
+    }));
+    const names = extractProducerCharacterNames({
+      protagonist: "林秀兰",
+      scenes: [scene("妈妈：回来了")],
+      importAnalysis: {
+        summary: "家庭",
+        sourceHash: "a".repeat(64),
+        sourceLength: 10,
+        characters,
+        warnings: [],
+        fidelityStatus: "SOURCE_BOUND",
+      },
+    });
+    expect(names).toEqual(characters.map((character) => character.name));
+    expect(names).not.toContain("妈妈");
+  });
   it("主角人名从 protagonist 抽出且排第一", () => {
     const names = extractProducerCharacterNames({
       protagonist: "林烬，被家族背叛的天才炼丹师",

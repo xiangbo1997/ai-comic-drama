@@ -26,6 +26,7 @@ vi.mock("@/services/video-synthesis", () => ({
 }));
 
 import { generateSceneVideoSegmented } from "@/services/generation/segmented-video";
+import { isTrimExemptShot } from "@/lib/shot-timing";
 import { getVideoModelCapability } from "@/services/ai/video-capabilities";
 
 const baseArgs = {
@@ -39,7 +40,7 @@ const baseArgs = {
 
 describe("generateSceneVideoSegmented — 单段路径零回归透传（豁免裁剪）", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   it("exemptFromTrim=true：generateVideo 调用一次，原样返回 URL，不下载/裁剪/拼接/上传", async () => {
@@ -117,7 +118,7 @@ describe("generateSceneVideoSegmented — 单段路径零回归透传（豁免�
 
 describe("generateSceneVideoSegmented — 单段裁剪路径（剪辑节奏回归）", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   it("默认裁剪：provider 出 5s，裁到叙事目标 3s，下载→裁剪→上传自有存储", async () => {
@@ -144,6 +145,51 @@ describe("generateSceneVideoSegmented — 单段裁剪路径（剪辑节奏回�
     expect(result.isSelfHosted).toBe(true);
     // 回写用裁剪后实测时长（3s），保留原始 5s 供排障
     expect(result.measuredDurationSeconds).toBe(3);
+    expect(result.rawMeasuredDurationSeconds).toBe(5);
+  });
+
+  it("动作高潮3秒预算不会被provider8秒档位覆盖", async () => {
+    generateVideoMock.mockResolvedValue("https://provider/action.mp4");
+    safeDownloadMock.mockResolvedValue({ buffer: Buffer.from("raw-action") });
+    getMediaDurationMock.mockResolvedValueOnce(8).mockResolvedValueOnce(3);
+    trimVideoToDurationMock.mockResolvedValue(Buffer.from("action-edit"));
+    uploadFileMock.mockResolvedValue("https://storage/action-edit.mp4");
+
+    const result = await generateSceneVideoSegmented({
+      ...baseArgs,
+      requestedSeconds: 3,
+      capability: getVideoModelCapability("flow2api"),
+      exemptFromTrim: isTrimExemptShot({
+        targetDuration: 3,
+        actionBeat: "右手把蛋糕推离茶几边缘，蛋糕落地",
+        emotion: "angry",
+        isClimax: true,
+        beatType: "impact",
+      }),
+    });
+
+    expect(trimVideoToDurationMock).toHaveBeenCalledWith(
+      Buffer.from("raw-action"),
+      3
+    );
+    expect(result.rawMeasuredDurationSeconds).toBe(8);
+    expect(result.measuredDurationSeconds).toBe(3);
+  });
+
+  it("裁剪后测长失败不把目标预算伪装成实测", async () => {
+    generateVideoMock.mockResolvedValue("https://provider/raw.mp4");
+    safeDownloadMock.mockResolvedValue({ buffer: Buffer.from("raw") });
+    getMediaDurationMock
+      .mockResolvedValueOnce(5)
+      .mockRejectedValueOnce(new Error("probe failed"));
+    trimVideoToDurationMock.mockResolvedValue(Buffer.from("trimmed"));
+    uploadFileMock.mockResolvedValue("https://storage/trimmed.mp4");
+    const result = await generateSceneVideoSegmented({
+      ...baseArgs,
+      requestedSeconds: 3,
+      capability: getVideoModelCapability("runway"),
+    });
+    expect(result.measuredDurationSeconds).toBeUndefined();
     expect(result.rawMeasuredDurationSeconds).toBe(5);
   });
 
@@ -186,7 +232,91 @@ describe("generateSceneVideoSegmented — 单段裁剪路径（剪辑节奏回�
 
 describe("generateSceneVideoSegmented — 多段链式生成", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+  });
+
+  it("多段按叙事剩余预算裁剪，并以裁后末帧承接", async () => {
+    generateVideoMock
+      .mockResolvedValueOnce("https://provider/one.mp4")
+      .mockResolvedValueOnce("https://provider/two.mp4");
+    safeDownloadMock
+      .mockResolvedValueOnce({ buffer: Buffer.from("raw12") })
+      .mockResolvedValueOnce({ buffer: Buffer.from("raw5") });
+    getMediaDurationMock
+      .mockResolvedValueOnce(12)
+      .mockResolvedValueOnce(10)
+      .mockResolvedValueOnce(5)
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(12);
+    trimVideoToDurationMock
+      .mockResolvedValueOnce(Buffer.from("edit10"))
+      .mockResolvedValueOnce(Buffer.from("edit2"));
+    extractLastFrameMock.mockResolvedValue(Buffer.from("frame10"));
+    uploadFileMock
+      .mockResolvedValueOnce("https://storage/frame10.jpg")
+      .mockResolvedValueOnce("https://storage/edit12.mp4");
+    concatVideosMock.mockResolvedValue(Buffer.from("edit12"));
+
+    const result = await generateSceneVideoSegmented({
+      ...baseArgs,
+      requestedSeconds: 12,
+      capability: getVideoModelCapability("runway"),
+    });
+
+    expect(trimVideoToDurationMock.mock.calls).toEqual([
+      [Buffer.from("raw12"), 10],
+      [Buffer.from("raw5"), 2],
+    ]);
+    expect(extractLastFrameMock).toHaveBeenCalledWith(Buffer.from("edit10"));
+    expect(concatVideosMock).toHaveBeenCalledWith([
+      Buffer.from("edit10"),
+      Buffer.from("edit2"),
+    ]);
+    expect(result.measuredDurationSeconds).toBe(12);
+    expect(result.rawMeasuredDurationSeconds).toBe(17);
+    expect(result.segments.map((segment) => segment.seconds)).toEqual([12, 5]);
+    expect(result.segments.map((segment) => segment.retainedSeconds)).toEqual([
+      10, 2,
+    ]);
+  });
+
+  it("规划产物不足目标时报告真实16秒，不伪报18也不暗增付费段", async () => {
+    generateVideoMock.mockResolvedValue("https://provider/clip.mp4");
+    safeDownloadMock.mockResolvedValue({ buffer: Buffer.from("clip8") });
+    getMediaDurationMock.mockImplementation(async (file: string) =>
+      file.includes("merged_") ? 16 : 8
+    );
+    extractLastFrameMock.mockResolvedValue(Buffer.from("frame"));
+    uploadFileMock.mockResolvedValue("https://storage/clip.mp4");
+    concatVideosMock.mockResolvedValue(Buffer.from("merged16"));
+    const result = await generateSceneVideoSegmented({
+      ...baseArgs,
+      requestedSeconds: 18,
+      capability: getVideoModelCapability("flow2api"),
+    });
+    expect(generateVideoMock).toHaveBeenCalledTimes(2);
+    expect(result.measuredDurationSeconds).toBe(16);
+    expect(trimVideoToDurationMock).not.toHaveBeenCalled();
+  });
+
+  it("多段FL保留末帧锚点，真实超长不能伪报为叙事目标", async () => {
+    generateVideoMock.mockResolvedValue("https://provider/fl.mp4");
+    safeDownloadMock.mockResolvedValue({ buffer: Buffer.from("fl8") });
+    getMediaDurationMock.mockImplementation(async (file: string) =>
+      file.includes("merged_") ? 24 : 8
+    );
+    extractLastFrameMock.mockResolvedValue(Buffer.from("frame"));
+    uploadFileMock.mockResolvedValue("https://storage/fl.mp4");
+    concatVideosMock.mockResolvedValue(Buffer.from("fl24"));
+
+    const result = await generateSceneVideoSegmented({
+      ...baseArgs,
+      requestedSeconds: 20,
+      capability: getVideoModelCapability("flow2api"),
+      lastFrameImage: "https://cdn/last.jpg",
+    });
+    expect(trimVideoToDurationMock).not.toHaveBeenCalled();
+    expect(result.measuredDurationSeconds).toBe(24);
   });
 
   it("Veo 20s（3 段）：链式 3 次生成 + 2 次末帧提取 + 1 次拼接上传", async () => {
@@ -197,7 +327,10 @@ describe("generateSceneVideoSegmented — 多段链式生成", () => {
       .mockResolvedValueOnce("https://provider/seg2.mp4");
     // 下载每段返回字节 + 探测时长（8s/段）
     safeDownloadMock.mockResolvedValue({ buffer: Buffer.from("v") });
-    getMediaDurationMock.mockResolvedValue(8);
+    getMediaDurationMock.mockImplementation(async (file: string) =>
+      file.includes("merged_") ? 20 : file.includes("trim_") ? 4 : 8
+    );
+    trimVideoToDurationMock.mockResolvedValue(Buffer.from("tail4"));
     // 末帧提取返回帧字节
     extractLastFrameMock.mockResolvedValue(Buffer.from("frame"));
     // 上传：末帧图 URL（2 次）+ 拼接视频 URL（1 次）

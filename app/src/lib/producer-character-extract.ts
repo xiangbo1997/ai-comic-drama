@@ -48,7 +48,13 @@ const VALID_NAME = /^[一-龥]{2,8}$/;
 /** 判断一个候选说话人是否为非角色叙事标记 */
 function isNarrationMarker(name: string): boolean {
   const lower = name.toLowerCase();
-  return NARRATION_MARKERS.some((marker) => lower.includes(marker));
+  return NARRATION_MARKERS.some((marker) =>
+    /[a-z]/.test(marker)
+      ? new RegExp(
+          `^${marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:[（(].*)?$`
+        ).test(lower)
+      : lower.includes(marker)
+  );
 }
 
 /**
@@ -96,15 +102,23 @@ function extractSpeakersFromDialogue(
 export function extractProducerCharacterNames(doc: {
   protagonist: DramaScriptArtifact["protagonist"] | null | undefined;
   scenes: DramaScriptArtifact["scenes"];
+  importAnalysis?: DramaScriptArtifact["importAnalysis"];
 }): string[] {
   const ordered: string[] = [];
   const seen = new Set<string>();
 
   const add = (name: string) => {
+    name = name.trim();
+    if (!name || isNarrationMarker(name)) return;
     if (seen.has(name)) return;
     seen.add(name);
     ordered.push(name);
   };
+
+  // 结构化声明可覆盖无台词人物、外文名和群演；不因旧中文冒号启发式静默漏人。
+  for (const character of doc.importAnalysis?.characters ?? [])
+    add(character.name);
+  if (doc.importAnalysis) return ordered;
 
   // 主角永远排第一
   const protagonist = extractProtagonistName(doc.protagonist);
@@ -112,10 +126,13 @@ export function extractProducerCharacterNames(doc: {
 
   // 各场景对白说话人
   for (const scene of doc.scenes ?? []) {
+    for (const character of scene.characters ?? []) add(character);
     for (const speaker of extractSpeakersFromDialogue(scene.dialogue)) {
       add(speaker);
     }
   }
 
-  return ordered.slice(0, MAX_PRODUCER_CHARACTERS);
+  return doc.importAnalysis
+    ? ordered
+    : ordered.slice(0, MAX_PRODUCER_CHARACTERS);
 }

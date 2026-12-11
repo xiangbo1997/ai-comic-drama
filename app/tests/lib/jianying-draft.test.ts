@@ -108,6 +108,27 @@ describe("buildJianyingDraft — 顶层与画布", () => {
 });
 
 describe("buildJianyingDraft — 四轨结构", () => {
+  it("保留已剪辑对白的起点、时长和倍速", () => {
+    const draft = buildJianyingDraft(
+      makeInput({
+        voiceClips: [
+          {
+            materialFileName: "voice_1.mp3",
+            materialDurationUs: 2_000_000,
+            startUs: 650_000,
+            durationUs: 2_350_000,
+            speed: 1.25,
+          },
+        ],
+      })
+    );
+    expect(draft.tracks[1].segments[0]).toMatchObject({
+      source_timerange: { start: 0, duration: 2_000_000 },
+      target_timerange: { start: 650_000, duration: 1_600_000 },
+      speed: 1.25,
+    });
+  });
+
   it("四条轨道，两条 audio 轨 name 不同，导出序即 render_index", () => {
     const draft = buildJianyingDraft(makeInput());
     expect(draft.tracks).toHaveLength(4);

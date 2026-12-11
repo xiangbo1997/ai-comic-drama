@@ -1,0 +1,323 @@
+import { z } from "zod";
+import { stableHash } from "@/lib/short-video/hash";
+import { estimateSpeechSeconds } from "@/lib/shot-timing";
+import type {
+  DramaScriptArtifact,
+  DramaHookReview,
+  DramaHookDimensionReview,
+} from "@/types/drama";
+
+export const DRAMA_HOOK_DIMENSIONS = [
+  "opening_conflict",
+  "causal_escalation",
+  "promise_payoff",
+  "ending_bridge",
+  "shootability",
+] as const;
+const line = z.string().trim().min(1).max(1000);
+const index = z.number().int().positive();
+const indices = z.array(index).min(1).max(30);
+export const DramaHookPlanZ = z.object({
+  opening: z.object({
+    sceneIndices: indices,
+    visibleConflict: line,
+    audienceQuestion: line,
+    promisedPayoff: line,
+  }),
+  escalation: z
+    .array(
+      z.object({
+        sceneIndex: index,
+        cause: line,
+        action: line,
+        consequence: line,
+      })
+    )
+    .min(1)
+    .max(30),
+  payoff: z.object({
+    sceneIndices: indices,
+    observableResult: line,
+    fulfillsPromise: line,
+  }),
+  ending: z.object({
+    sceneIndex: index,
+    nextQuestion: line,
+    causedByResult: line,
+  }),
+});
+export const DramaHookDimensionReviewZ = z.object({
+  dimension: z.enum(DRAMA_HOOK_DIMENSIONS),
+  score: z.number().min(0).max(100),
+  verdict: z.enum(["PASS", "NEEDS_REVISION", "UNKNOWN"]),
+  reason: line,
+  evidence: z
+    .array(
+      z.object({
+        sceneIndex: index,
+        field: z.enum(["description", "actionBeat", "dialogue", "narration"]),
+        quote: z.string().trim().min(4).max(400),
+      })
+    )
+    .min(1)
+    .max(10),
+  suggestions: z.array(line).max(10),
+});
+const VerdictZ = z.object({
+  dimensions: z
+    .array(DramaHookDimensionReviewZ)
+    .length(DRAMA_HOOK_DIMENSIONS.length),
+  summary: line,
+});
+export interface DramaHookReviewMeta {
+  reviewedAt: string;
+  model: string | null;
+}
+
+/** 只指纹化审核实际看到的正文和计划；附加审核结果不会递归影响指纹。 */
+export function buildDramaHookFingerprint(script: DramaScriptArtifact): string {
+  const { hookReview: _review, ...source } = script;
+  return `sha256:drama-hook-v1:${stableHash(source)}`;
+}
+
+/** 结构检查只能确认计划可定位，不能替代独立模型判断承诺是否真正兑现。 */
+export function validateDramaHookPlan(script: DramaScriptArtifact): string[] {
+  const plan = DramaHookPlanZ.safeParse(script.hookPlan);
+  if (!plan.success)
+    return [
+      "缺少完整钩子计划：请补齐开场承诺、因果升级、本集兑现和结尾新问题。",
+    ];
+  const scenes = script.scenes;
+  if (!Array.isArray(scenes) || scenes.length < 2 || scenes.length > 500)
+    return ["分镜数量不足或超出审核范围，无法核对承诺与兑现。"];
+  if (
+    scenes.some(
+      (scene) =>
+        !Number.isSafeInteger(scene.index) ||
+        scene.index <= 0 ||
+        !Number.isFinite(scene.durationSec) ||
+        scene.durationSec < 1 ||
+        scene.durationSec > 60
+    )
+  )
+    return ["分镜镜号或时长无效，请修正后重新审核。"];
+  // 能确定计算的口播下限先拦截，模型高分不能覆盖台词装不下的硬事实。
+  if (
+    scenes.some(
+      (scene) =>
+        scene.durationSec + 0.04 <
+        estimateSpeechSeconds(scene.dialogue ?? "") +
+          estimateSpeechSeconds(scene.narration ?? "")
+    )
+  )
+    return [
+      "分镜口播预算不足：对白与旁白须依次念完，请精简台词、合理延长或拆镜后再审核。",
+    ];
+  const position = new Map(scenes.map((scene, at) => [scene.index, at]));
+  if (position.size !== scenes.length)
+    return ["分镜原镜号重复，无法绑定审核证据。"];
+  const { opening, escalation, payoff, ending } = plan.data;
+  const referenced = [
+    ...opening.sceneIndices,
+    ...escalation.map((beat) => beat.sceneIndex),
+    ...payoff.sceneIndices,
+    ending.sceneIndex,
+  ];
+  if (referenced.some((ref) => !position.has(ref)))
+    return ["钩子计划引用了不存在的原镜号。"];
+  if (
+    new Set(opening.sceneIndices).size !== opening.sceneIndices.length ||
+    new Set(payoff.sceneIndices).size !== payoff.sceneIndices.length ||
+    new Set(escalation.map((beat) => beat.sceneIndex)).size !==
+      escalation.length
+  )
+    return ["钩子计划的阶段镜号重复，不能靠重复引用凑齐结构。"];
+  const ordered = (refs: number[]) => refs.map((ref) => position.get(ref)!);
+  const openingAt = ordered(opening.sceneIndices);
+  const payoffAt = ordered(payoff.sceneIndices);
+  const escalationAt = ordered(escalation.map((beat) => beat.sceneIndex));
+  if (!opening.sceneIndices.includes(scenes[0].index))
+    return ["开场承诺须落到第一镜的可见事件，不能只在中段声明钩子。"];
+  if (Math.min(...payoffAt) <= Math.max(...openingAt))
+    return ["本集兑现须发生在开场承诺之后。"];
+  if (
+    escalationAt.some(
+      (at, i) =>
+        at <= Math.min(...openingAt) ||
+        at > Math.max(...payoffAt) ||
+        (i > 0 && at <= escalationAt[i - 1])
+    )
+  )
+    return ["因果升级须按实际镜序推进，并服务于本集兑现。"];
+  if (
+    ending.sceneIndex !== scenes.at(-1)!.index ||
+    position.get(ending.sceneIndex)! < Math.max(...payoffAt)
+  )
+    return ["结尾新问题须落在实际末镜，并承接本集结果。"];
+  return [];
+}
+
+export function unavailableDramaHookReview(
+  script: DramaScriptArtifact,
+  issues: string[],
+  meta: DramaHookReviewMeta,
+  status: "UNKNOWN" | "NEEDS_REVISION" = "UNKNOWN"
+): DramaHookReview {
+  return {
+    version: 1,
+    status,
+    pass: false,
+    inputFingerprint: buildDramaHookFingerprint(script),
+    reviewedAt: meta.reviewedAt,
+    model: meta.model,
+    dimensions: [],
+    summary:
+      status === "UNKNOWN"
+        ? "钩子独立审核未完成，当前不能视为通过。"
+        : "钩子计划需要修订后重新审核。",
+    issues,
+    scope: "script_text",
+  };
+}
+
+function evidenceIssues(
+  script: DramaScriptArtifact,
+  dimensions: DramaHookDimensionReview[]
+): string[] {
+  const scenes = new Map(script.scenes.map((scene) => [scene.index, scene]));
+  const issues: string[] = [];
+  const plan = script.hookPlan!;
+  for (const dimension of dimensions) {
+    if (
+      dimension.evidence.some((proof) => {
+        const source = scenes.get(proof.sceneIndex)?.[proof.field];
+        return typeof source !== "string" || !source.includes(proof.quote);
+      })
+    )
+      issues.push(`${dimension.dimension} 的原镜号、字段或原文摘录无法核对。`);
+    const proves = (refs: number[], visible = false) =>
+      dimension.evidence.some(
+        (proof) =>
+          refs.includes(proof.sceneIndex) &&
+          (!visible || ["description", "actionBeat"].includes(proof.field))
+      );
+    if (
+      dimension.dimension === "opening_conflict" &&
+      !proves([script.scenes[0].index], true)
+    )
+      issues.push(
+        "开场可见冲突缺少首帧或动作的原文证据，不能只凭台词或计划自述通过。"
+      );
+    if (
+      dimension.dimension === "causal_escalation" &&
+      (!proves(plan.opening.sceneIndices) ||
+        !proves(
+          plan.escalation.map((beat) => beat.sceneIndex),
+          true
+        ))
+    )
+      issues.push(
+        "因果升级须同时引用开场压力与实际升级行动，不能只报升级标签。"
+      );
+    if (
+      dimension.dimension === "promise_payoff" &&
+      (!proves(plan.opening.sceneIndices) ||
+        !proves(plan.payoff.sceneIndices, true))
+    )
+      issues.push(
+        "兑现判断须同时引用开场承诺的事件与本集可见结果，不能把新悬念当作兑现。"
+      );
+    if (
+      dimension.dimension === "ending_bridge" &&
+      (!proves(plan.payoff.sceneIndices) || !proves([plan.ending.sceneIndex]))
+    )
+      issues.push("结尾承接须引用本集结果与末镜新问题的原文证据。");
+    if (
+      dimension.dimension === "shootability" &&
+      !dimension.evidence.some((proof) =>
+        ["description", "actionBeat"].includes(proof.field)
+      )
+    )
+      issues.push("可拍摄性须有动作或道具状态的原文证据，不能只看台词。");
+  }
+  return issues;
+}
+
+/** 模型自报 pass/总分无权放行；完整五维、真实引用和逐维阈值共同决定状态。 */
+export function validateDramaHookReview(
+  script: DramaScriptArtifact,
+  raw: unknown,
+  meta: DramaHookReviewMeta
+): DramaHookReview {
+  const planIssues = validateDramaHookPlan(script);
+  if (planIssues.length)
+    return unavailableDramaHookReview(
+      script,
+      planIssues,
+      meta,
+      "NEEDS_REVISION"
+    );
+  const parsed = VerdictZ.safeParse(raw);
+  if (!parsed.success)
+    return unavailableDramaHookReview(
+      script,
+      ["独立审核缺少完整五维结论或有效证据，当前结果不可用。"],
+      meta
+    );
+  const { dimensions, summary } = parsed.data;
+  if (
+    new Set(dimensions.map((dimension) => dimension.dimension)).size !==
+    DRAMA_HOOK_DIMENSIONS.length
+  )
+    return unavailableDramaHookReview(
+      script,
+      ["独立审核维度重复或缺失，不能视为通过。"],
+      meta
+    );
+  const invalidEvidence = evidenceIssues(script, dimensions);
+  if (invalidEvidence.length)
+    return unavailableDramaHookReview(script, invalidEvidence, meta);
+  const status = dimensions.some((dimension) => dimension.verdict === "UNKNOWN")
+    ? "UNKNOWN"
+    : dimensions.every(
+          (dimension) => dimension.verdict === "PASS" && dimension.score >= 70
+        )
+      ? "PASS"
+      : "NEEDS_REVISION";
+  return {
+    version: 1,
+    status,
+    pass: status === "PASS",
+    scope: "script_text",
+    inputFingerprint: buildDramaHookFingerprint(script),
+    reviewedAt: meta.reviewedAt,
+    model: meta.model,
+    dimensions,
+    summary,
+    issues: dimensions
+      .filter(
+        (dimension) => dimension.verdict !== "PASS" || dimension.score < 70
+      )
+      .map((dimension) => `${dimension.dimension}：${dimension.reason}`),
+  };
+}
+
+/** 历史数据缺审核、正文变更或伪造自报通过均不能复用为当前通过记录。 */
+export function hasCurrentPassingDramaHookReview(
+  script: DramaScriptArtifact
+): boolean {
+  const stored = script.hookReview;
+  if (
+    !stored ||
+    stored.inputFingerprint !== buildDramaHookFingerprint(script) ||
+    stored.version !== 1 ||
+    stored.scope !== "script_text" ||
+    stored.status !== "PASS" ||
+    stored.pass !== true
+  )
+    return false;
+  return validateDramaHookReview(script, stored, {
+    reviewedAt: stored.reviewedAt,
+    model: stored.model,
+  }).pass;
+}

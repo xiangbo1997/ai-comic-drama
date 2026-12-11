@@ -11,7 +11,11 @@ export function selectSceneVisuals<T extends SceneVisual>(
   renderStrategy?: string
 ): T[] {
   return scenes.map((scene) =>
-    renderStrategy === "motion" ? { ...scene, videoUrl: null } : scene
+    renderStrategy === "motion" ||
+    (scene.imageUrl?.startsWith("/api/asset-renders/") &&
+      !scene.videoUrl?.startsWith("/api/asset-renders/"))
+      ? { ...scene, videoUrl: null }
+      : scene
   );
 }
 

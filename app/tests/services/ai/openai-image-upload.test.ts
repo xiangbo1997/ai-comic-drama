@@ -28,6 +28,30 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("OpenAI 图像上传与限额", () => {
+  it.each([true, false])(
+    "角色参考图按 9:16 规格请求 chat2api（垫图=%s）",
+    async (withReference) => {
+      safeFetchMock.mockResolvedValueOnce(success());
+      const model = "gpt-image-2.6";
+      await openaiCompatibleImage.generateImage(
+        {
+          prompt: "角色全身参考图",
+          aspectRatio: "9:16",
+          size: "864x1536",
+          ...(withReference ? { referenceImage: ref } : {}),
+        },
+        { ...config, model }
+      );
+      const [[endpoint, { body }]] = safeFetchMock.mock.calls;
+      expect(endpoint).toBe(
+        `${config.baseUrl}/images/${withReference ? "edits" : "generations"}`
+      );
+      const fields =
+        body instanceof FormData ? Object.fromEntries(body) : JSON.parse(body);
+      expect(fields).toMatchObject({ model, size: "864x1536" });
+    }
+  );
+
   it("自动执行不重试连接失败，也不从编辑端点另发文生图", async () => {
     safeFetchMock.mockRejectedValueOnce(
       Object.assign(new Error("connect failed"), { code: "ECONNREFUSED" })

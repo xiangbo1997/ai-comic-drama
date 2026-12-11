@@ -9,13 +9,27 @@ export const PRODUCER_STEPS = [
   "scenes",
 ] as const;
 export type ProducerStep = (typeof PRODUCER_STEPS)[number];
-export const ProducerSettingsZ = z.object({
-  idea: z.string().trim().min(1).max(10000),
-  style: z.string().trim().min(1).max(50),
-  aspectRatio: z.enum(["9:16", "16:9", "1:1"]),
-  durationSec: z.number().int().min(10).max(600),
-  genre: z.string().trim().max(100).default(""),
-});
+export const ProducerSettingsZ = z
+  .object({
+    idea: z.string().trim().min(1).max(10000),
+    style: z.string().trim().min(1).max(50),
+    aspectRatio: z.enum(["9:16", "16:9", "1:1"]),
+    durationSec: z.number().int().min(10).max(600),
+    genre: z.string().trim().max(100).default(""),
+    mode: z.enum(["idea", "script"]).optional(),
+    sourceText: z.string().max(20000).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (
+      value.mode === "script" &&
+      (!value.sourceText?.trim() || value.sourceText.includes("\0"))
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["sourceText"],
+        message: "请导入有效的脚本文本，最多20000字",
+      });
+  });
 export type ProducerSettings = z.infer<typeof ProducerSettingsZ>;
 export const WorldviewDraftZ = z.object({
   worldview: z.string().trim().min(1).max(50000),

@@ -31,6 +31,9 @@ import { klingVideo } from "./providers/kling";
 import { falVideo } from "./providers/fal";
 import { proxyUnifiedVideo } from "./providers/proxy-unified";
 import { flow2apiVideo } from "./providers/flow2api-video";
+import { minimax2apiVideo } from "./providers/minimax2api";
+import { muse2apiVideo } from "./providers/muse2api";
+import { jimengCliVideo } from "./providers/jimeng-cli";
 
 // TTS providers
 import { volcengineTTS } from "./providers/tts/volcengine";
@@ -305,6 +308,12 @@ export function getVideoProvider(
       return falVideo;
     case "flow2api":
       return flow2apiVideo;
+    case "muse2api":
+      return muse2apiVideo;
+    case "minimax2api":
+      return minimax2apiVideo;
+    case "jimeng-cli":
+      return jimengCliVideo;
     case "proxy-unified":
     case "openai":
       return proxyUnifiedVideo;

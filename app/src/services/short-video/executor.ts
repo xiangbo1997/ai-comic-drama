@@ -31,6 +31,10 @@ import {
   assertMemeDirection,
   type MemeDirectionEvidence,
 } from "@/lib/short-video/meme-direction";
+import {
+  SHORT_VIDEO_SKILL_DIRECTION,
+  SkillSnapshotZ,
+} from "@/lib/short-video/skills";
 import { parseScriptInput } from "@/lib/short-video/creation";
 import {
   shortVideoConfig,
@@ -533,12 +537,19 @@ export async function executeStep(
       suggestedCaption: "文案",
       hashtags: ["原创"],
     };
+    const scienceSkills = (
+      plan.snapshot as { scienceSkills?: unknown } | undefined
+    )?.scienceSkills;
+    if (scienceSkills !== undefined) SkillSnapshotZ.parse(scienceSkills);
+    const skillDirection = scienceSkills
+      ? `\n${SHORT_VIDEO_SKILL_DIRECTION}`
+      : "";
     const response = await chatCompletion(
       [
         {
           role: "system",
           content:
-            plan.renderMode === "motion"
+            (plan.renderMode === "motion"
               ? buildScriptDirection("motion") +
                 "\n" +
                 buildMemeDirectionPrompt(
@@ -548,7 +559,8 @@ export async function executeStep(
                       | undefined
                   )?.memeEvidence
                 )
-              : `${buildScriptDirection("video")}\n1—12镜，每镜1—15秒，总时长15—30秒，与targetDurationSec一致；角色引用有效。形状：${JSON.stringify(shape)}`,
+              : `${buildScriptDirection("video")}\n1—12镜，每镜1—15秒，总时长15—30秒，与targetDurationSec一致；角色引用有效。形状：${JSON.stringify(shape)}`) +
+            skillDirection,
         },
         { role: "user", content: JSON.stringify(plan.snapshot) },
       ],

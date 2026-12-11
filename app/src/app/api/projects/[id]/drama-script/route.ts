@@ -4,7 +4,15 @@ import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { checkDramaScriptWorldviewSafety } from "@/lib/content-safety";
 import { getUserLLMConfig } from "@/lib/ai-config";
-import { generateDramaScript } from "@/services/drama-script";
+import {
+  generateDramaScript,
+  DramaScriptReviewError,
+} from "@/services/drama-script";
+import {
+  dramaResearchDate,
+  loadDramaResearch,
+} from "@/services/drama-market-research";
+import { DramaResearchInputZ } from "@/lib/drama-market-research";
 import {
   derivePreviousEpisodeRecap,
   readStoredGenre,
@@ -35,6 +43,7 @@ const GenerateSchema = z.object({
   aspectRatio: z.string().max(20).optional(),
   style: z.string().max(50).optional(),
   reuseProducerTask: z.literal(true).optional(),
+  researchTaskId: z.string().min(1).max(100).optional(),
 });
 
 /**
@@ -90,7 +99,26 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       ...scriptParams,
       ...(genre ? { genre } : {}),
       ...(previousEpisodeRecap ? { previousEpisodeRecap } : {}),
+      researchAsOf: dramaResearchDate(),
     };
+    if (input.researchTaskId) {
+      try {
+        input.marketResearch = await loadDramaResearch(
+          session.user.id,
+          id,
+          input.researchTaskId,
+          DramaResearchInputZ.parse(input)
+        );
+      } catch (error) {
+        return NextResponse.json(
+          {
+            error:
+              error instanceof Error ? error.message : "研究不可用，请重新检索",
+          },
+          { status: 409 }
+        );
+      }
+    }
 
     // 内容安全（对世界观文本审核）
     const safetyCheck = checkDramaScriptWorldviewSafety(input.worldview);
@@ -132,6 +160,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         kind: "drama_script",
         projectId: id,
         userId: session.user.id,
+        researchAsOf: input.researchAsOf,
+        ...(input.marketResearch
+          ? { marketResearch: JSON.parse(JSON.stringify(input.marketResearch)) }
+          : {}),
         ...(producerRequestHash ? { producerRequestHash } : {}),
       },
       projectId: id,
@@ -223,7 +255,8 @@ async function runDramaScriptTask(
   try {
     const artifact: DramaScriptArtifact = await generateDramaScript(
       input,
-      llmConfig ?? undefined
+      llmConfig ?? undefined,
+      { userId: series.userId }
     );
 
     const created = await prisma.shortDramaScript.create({
@@ -278,6 +311,16 @@ async function runDramaScriptTask(
         where: { id: taskId },
         data: {
           status: "FAILED",
+          ...(err instanceof DramaScriptReviewError
+            ? {
+                output: {
+                  rejectedDraft: JSON.parse(JSON.stringify(err.artifact)),
+                  hookReview: JSON.parse(
+                    JSON.stringify(err.artifact.hookReview)
+                  ),
+                },
+              }
+            : {}),
           error: message.slice(0, 2000),
           completedAt: new Date(),
         },
@@ -313,7 +356,33 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       orderBy: { updatedAt: "desc" },
     });
 
-    return NextResponse.json({ scripts });
+    if (request.nextUrl.searchParams.get("task") !== "latest")
+      return NextResponse.json({ scripts });
+
+    const task = await prisma.generationTask.findFirst({
+      where: {
+        projectId: id,
+        type: "SCRIPT_PARSE",
+        createdAt: { gte: new Date(Date.now() - 16 * 60_000) },
+        AND: [
+          { input: { path: ["kind"], equals: "drama_script" } },
+          { input: { path: ["userId"], equals: session.user.id } },
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+      select: { status: true, error: true, output: true },
+    });
+    return NextResponse.json({
+      scripts,
+      task: task && {
+        status: task.status,
+        error: task.error,
+        rejectedDraft:
+          task.status === "FAILED"
+            ? (task.output as { rejectedDraft?: unknown } | null)?.rejectedDraft
+            : undefined,
+      },
+    });
   } catch (error) {
     log.error("Drama script GET error:", error);
     return NextResponse.json({ error: "获取短剧脚本失败" }, { status: 500 });

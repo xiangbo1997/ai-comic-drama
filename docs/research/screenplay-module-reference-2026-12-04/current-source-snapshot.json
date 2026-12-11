@@ -1,0 +1,106 @@
+{
+  "capturedAt": "2026-12-04T16:05:32.620214+00:00",
+  "scope": "Local working-tree source inspection, not deployed production state or a release commit",
+  "files": [
+    {
+      "path": "app/prisma/schema.prisma",
+      "sha256": "aeaa3e73fd80365d6394c5640430965c337a31c580fd584407df334fffe4b9aa",
+      "lines": 1998
+    },
+    {
+      "path": "app/src/components/screenplay/WritingArtifactEditor.tsx",
+      "sha256": "8012f12f83f2b4de067921cc8efef17481782f1cb981b8d44f158d8b08e273af",
+      "lines": 335
+    },
+    {
+      "path": "app/src/components/screenplay/WritingAuthors.tsx",
+      "sha256": "7df30abbc87019a4db55cb71a2828ee9e1a101d4f745edd9ce0dcad8bc85a7bf",
+      "lines": 173
+    },
+    {
+      "path": "app/src/components/screenplay/WritingList.tsx",
+      "sha256": "d36c4dc8db7aecf0a7a09657e4573cff38a397239c2a671d3723421dac21a1cb",
+      "lines": 219
+    },
+    {
+      "path": "app/src/components/screenplay/WritingReferences.tsx",
+      "sha256": "1a778533a729dcbff7a40499baee2de10958f7efc16c1e9f6463629d6bb9cc7d",
+      "lines": 155
+    },
+    {
+      "path": "app/src/components/screenplay/WritingReviewPanel.tsx",
+      "sha256": "98ed8ce978a9cc84ae6d7849d5665d8ad7ad22c135fb8ee46f87c73ccd6e6519",
+      "lines": 144
+    },
+    {
+      "path": "app/src/components/screenplay/WritingSettingsForm.tsx",
+      "sha256": "68f423c69bbe0791cb10e2ca302644a57eabb5d809edc7d8c365d280f0549e27",
+      "lines": 572
+    },
+    {
+      "path": "app/src/components/screenplay/WritingStoryCanvas.tsx",
+      "sha256": "5591179e07a0c8495ab2e3d9090744d14b497f8e2406bb4560dcde90cffa1dd0",
+      "lines": 227
+    },
+    {
+      "path": "app/src/components/screenplay/WritingWorkspace.tsx",
+      "sha256": "85267af892f10692f26f19063591058122c59fd930492c57c09363be515651c7",
+      "lines": 775
+    },
+    {
+      "path": "app/src/components/screenplay/writing-api.ts",
+      "sha256": "efb8d43507cea02fc538d3c9e1e10b54062a78cb75f4236332614e9e46578c30",
+      "lines": 74
+    },
+    {
+      "path": "app/src/lib/screenplay/contracts.ts",
+      "sha256": "0ab56ff97f4bca9d2ab45c7e9282caec25971b567560249dcfcbb3d58065d82d",
+      "lines": 708
+    },
+    {
+      "path": "app/src/lib/screenplay/document.ts",
+      "sha256": "3cdef59588951e2a7530f875eb6099b0ed8a0b9b960728290d3af66b799d9d67",
+      "lines": 102
+    },
+    {
+      "path": "app/src/lib/screenplay/tags.ts",
+      "sha256": "33b32270ed56a42e33176c7515b38cb2452d135baea8b9271f726fab1e3a5ab6",
+      "lines": 226
+    },
+    {
+      "path": "app/src/lib/screenplay/types.ts",
+      "sha256": "42bd93b5e5b48c72e05b6fc1376e92277913547e6b0e37869ff8a5e2ec31c8e4",
+      "lines": 201
+    },
+    {
+      "path": "app/src/services/screenplay/export.ts",
+      "sha256": "2b9ffe26277de614b0ac721f718eadcb324b3f0e2cd5bfb88d4956859d15f754",
+      "lines": 69
+    },
+    {
+      "path": "app/src/services/screenplay/generation.ts",
+      "sha256": "8a9c4ae757ccf6d27fcd09bb6c8387bda52a1b55d331288bcecdb31ba56a6c2c",
+      "lines": 821
+    },
+    {
+      "path": "app/src/services/screenplay/handoff.ts",
+      "sha256": "d17f90c7acc53d036eeeea8e4dfdcc8f6c06556a380938d37ecc775b9594e801",
+      "lines": 282
+    },
+    {
+      "path": "app/src/services/screenplay/http.ts",
+      "sha256": "822386ace2abd4d649a7e83b46bcde7e015f25871a86dbfc460494689784fda8",
+      "lines": 114
+    },
+    {
+      "path": "app/src/services/screenplay/store.ts",
+      "sha256": "ea26b278cf5beaa21bc78de28e683a8d0a07462aef6d9cc55bd32bcf65fb4057",
+      "lines": 1138
+    },
+    {
+      "path": "app/src/services/screenplay/worker.ts",
+      "sha256": "630f6161b07012b1baa59dae9f8026539ab465f9a0ae5dd087e0eb36b6af47a4",
+      "lines": 645
+    }
+  ]
+}

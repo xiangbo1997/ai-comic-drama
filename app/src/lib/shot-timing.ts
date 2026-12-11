@@ -10,10 +10,9 @@
  *   与 lib/prompts/episode-structure.ts 的 SHOT_RHYTHM_RULES 数值同源，避免漂移。
  *
  * 纯函数、无 IO、无 LLM。校准而非替换 LLM：
- * - 有对白：时长不得短于对白朗读时长（保证配音不被截断），且不短于景别下限。
- * - 无对白：按景别 + 情绪派生。
- * - 始终尊重 LLM 给的值作为「叙事意图」：若 LLM 值落在 [算出下限, 合理上限] 内则采信，
- *   否则夹到区间——只纠正明显不合理（对白镜太短 / 空镜拉太长）的值。
+ * - 有对白：时长不得短于对白与旁白的合计朗读时长（最终还需实测音频检查）。
+ * - 有效的明确镜长优先于景别、情绪和开场/结尾模板；实际口播下限仍不可突破。
+ * - 无对白长镜须有动作依据；无有效预算时才按景别、情绪和位置派生。
  */
 
 import { normalizeShotType } from "./shot-type-normalize";
@@ -89,8 +88,10 @@ export interface ShotTimingInput {
   shotType?: string | null;
   /** 情绪：neutral|happy|sad|angry|surprised|fear */
   emotion?: string | null;
-  /** LLM 给的原始时长（作为叙事意图参考，落在合理区间则采信） */
+  /** LLM 给的原始叙事预算；合法时优先于镜位模板，口播下限仍受保护。 */
   llmDuration?: number | null;
+  /** 明确的动作过程，可为无对白长镜提供叙事依据。 */
+  actionBeat?: string | null;
 
   // ---- 以下为「全片节奏曲线」的位置上下文（全部可选，缺省即退回逐镜独立计算） ----
 
@@ -167,14 +168,9 @@ export function estimateSpeechSeconds(text: string): number {
 /**
  * 计算单镜确定性时长（秒，整数）。
  *
- * 逻辑：
- * 1. 算「口播下限」= 对白 + 旁白 的朗读时长（二者叠加，因为都要念完）。
- * 2. 算「景别下限」：有台词用 SHOT_TYPE_DIALOGUE_MIN，无台词用 SHOT_TYPE_BASE
- *    （快情绪再打 0.7 折，让冲突镜更短更密）。
- * 3. floor = max(口播下限, 景别下限, ABSOLUTE_MIN)。
- * 4. 若 LLM 值 >= floor 且 <= 合理上限，采信 LLM（尊重叙事意图，如长动作镜）。
- *    否则取 floor 向上取整（对白镜被 LLM 填太短时，强制补到能念完）。
- * 5. 全程夹在 [ABSOLUTE_MIN, ABSOLUTE_MAX]。
+ * 明确预算在合理区间内时按预算取整，并补足对白+旁白的朗读下限。
+ * 有动作依据时允许长镜；无依据的超长空镜及非法/缺失预算按原景别/情绪/位置规则兜底。
+ * 全程受数据库整数秒与 1–60 秒能力边界约束。
  */
 export function computeShotDuration(input: ShotTimingInput): number {
   const dialogue = input.dialogue?.trim() ?? "";
@@ -184,6 +180,22 @@ export function computeShotDuration(input: ShotTimingInput): number {
   // 1. 口播下限：对白与旁白都要念完，时长叠加
   const speechFloor =
     estimateSpeechSeconds(dialogue) + estimateSpeechSeconds(narration);
+
+  // 明确预算优先于开场/结尾和景别模板；动作长镜不能被当作空镜压回 3 秒。
+  // 无动作依据的超长镜仍回落旧规则，口播下限则始终保护对白与旁白的总时长。
+  const llm = input.llmDuration;
+  const explicitCeiling = input.actionBeat?.trim()
+    ? ABSOLUTE_MAX
+    : Math.max(speechFloor, hasSpeech ? speechFloor + 4 : 8);
+  if (
+    typeof llm === "number" &&
+    Number.isFinite(llm) &&
+    llm >= ABSOLUTE_MIN &&
+    llm <= ABSOLUTE_MAX &&
+    llm <= explicitCeiling
+  ) {
+    return clamp(Math.max(Math.round(llm), Math.ceil(speechFloor)));
+  }
 
   // 2. 景别下限。查表前归一：复合值（「大特写·急推」）与别名（「大全景」）在
   //    精确匹配下必然 miss，全片景别时长差异被抹平成统一的 3s/2s 兜底。
@@ -212,21 +224,6 @@ export function computeShotDuration(input: ShotTimingInput): number {
   // 缺省 sceneIndex 时 phase 恒为 "normal"、floor === rawFloor，与改动前逐字等价。
   const phase = resolvePacingPhase(input);
   const floor = applyPacingFloor(rawFloor, phase, speechFloor);
-
-  // 4. LLM 值裁决：落在 [floor, 合理上限] 内则采信
-  const llm = input.llmDuration;
-  // 合理上限：无对白空镜不宜超过 8s（防 LLM 凑时长拉长空镜）；
-  // 有对白/长动作时按 floor 放宽，允许长台词镜。
-  const softCeiling = Math.max(floor, hasSpeech ? floor + 4 : 8);
-  if (
-    typeof llm === "number" &&
-    llm >= floor &&
-    llm <= Math.max(softCeiling, floor)
-  ) {
-    // DB 镜长为整数：合理的小数值也不能向下取整到口播下限之下。
-    // 无口播仍按原规则四舍五入，保留开场快切；对白与旁白共同保护。
-    return clamp(Math.max(Math.round(llm), Math.ceil(speechFloor)));
-  }
 
   // 5. 否则取下限取整。
   //
@@ -289,21 +286,10 @@ function applyPacingFloor(
 /**
  * 判断某镜是否豁免「剪辑裁剪」（批2 剪辑节奏回归）。
  *
- * 常规漫剧单镜 1–4s 快切，provider 返回的 5–8s 片段应被裁到叙事目标时长。
- * 但高潮 / 动作 / 大动态镜需要完整时长承载动作弧线，不应被砍尾——否则动作
- * 半途截断（挥拳到一半、转身没转完）。判据分两层：
- *
- * 强信号（解析层已落库的显式标注，优先级最高，命中即豁免）：
- * - isClimax === true：解析层判定的高潮镜，成片的情绪顶点，必须保完整时长。
- * - beatType === "impact"：冲击节拍（爆点/反转瞬间），动作弧线不容截断。
- *
- * 启发式（强信号缺失时的兜底，沿用原判据）：
- * - 快节奏情绪（angry/surprised/fear）：冲突 / 反转瞬间，动作往往需要完整呈现。
- * - actionBeat 存在且非空：LLM/导演标注了「这一镜什么在动」，说明是动作镜。
- * - 叙事目标时长本就较长（≥6s）：长镜是刻意设计（长台词 / 慢推），不该裁。
- *
- * 这些判据都在解析层 / DB 可得，故豁免决策放在调用方（route / workflow，二者
- * 都有 scene 数据）而非 segmented-video（只有秒数）。缺省不豁免（裁剪，恢复快节奏）。
+ * 有效叙事预算已由编剧/导演按动作和台词制定，不因情绪、高潮或非空动作而
+ * 无条件保留 provider 的 5/8 秒档位。源片段和剪辑目标必须分开看待。
+ * 缺少有效目标的旧调用仍沿用动作/高潮/情绪启发式，以免擅自砍掉未知动作。
+ * 首尾帧插值及调用方显式豁免由分段器单独保留，不由本函数推断。
  */
 export function isTrimExemptShot(input: {
   emotion?: string | null;
@@ -314,7 +300,17 @@ export function isTrimExemptShot(input: {
   /** 解析层落库的节拍类型（强信号，"impact" 直接豁免） */
   beatType?: string | null;
 }): boolean {
-  // 强信号优先：显式标注比情绪启发式可靠得多
+  // 有效的叙事目标已经承载动作与台词；不能因有动作/高潮就改用 provider 档位。
+  // 无目标的旧调用仍保留保守豁免，避免对未知长度的动作任意砍尾。
+  if (
+    typeof input.targetDuration === "number" &&
+    Number.isFinite(input.targetDuration) &&
+    input.targetDuration >= ABSOLUTE_MIN &&
+    input.targetDuration <= ABSOLUTE_MAX
+  )
+    return false;
+
+  // 无预算的旧调用：显式标注优先于情绪启发式。
   if (input.isClimax === true) return true;
   if (input.beatType?.trim().toLowerCase() === "impact") return true;
 
@@ -332,6 +328,7 @@ export interface CalibratableScene {
   narration?: string | null;
   emotion?: string | null;
   duration?: number | null;
+  actionBeat?: string | null;
   /** 高潮标记（解析层落库）；驱动高潮段的节奏压缩 */
   isClimax?: boolean | null;
   /** 节拍类型（解析层落库）；"impact" 与 isClimax 等效触发高潮段 */
@@ -345,8 +342,7 @@ export interface CalibratableScene {
  * 确定值」。下游（视频分段 / TTS / 导出时轴）无需改动即受益。
  *
  * 数组下标即分镜顺序（两条调用路径都在落库前、按下标写 order），故直接用
- * index/length 作为节奏曲线的位置上下文——开场前 3 镜快切、高潮镜压缩、
- * 末镜留白。
+ * index/length 作为缺少有效预算时的节奏上下文；明确预算仍优先，不机械改写末镜。
  *
  * 泛型保留原 scene 的所有其它字段，只覆盖 duration。
  */
@@ -361,6 +357,7 @@ export function calibrateSceneDurations<T extends CalibratableScene>(
       shotType: scene.shotType,
       emotion: scene.emotion,
       llmDuration: scene.duration ?? null,
+      actionBeat: scene.actionBeat,
       sceneIndex: index,
       totalScenes: scenes.length,
       isClimax: scene.isClimax,

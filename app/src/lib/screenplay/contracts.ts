@@ -1,0 +1,1240 @@
+import { resolveReviewEvidence } from "./review-evidence";
+import { z } from "zod";
+import {
+  BUILTIN_WRITING_SKILL_IDS,
+  PLANNING_SKILL_IDS,
+  SERIES_PLANNER_SKILL_ID,
+  WRITING_SKILL_MODULES,
+  WRITING_SKILL_IDS,
+  isBundledWritingSkillId,
+  isRetiredWritingSkill,
+  type SharedWritingSkillId,
+  writingSkillAvailable,
+} from "./skills";
+import { DRAMA_TECHNIQUE_IDS } from "./techniques";
+import {
+  normalizeWritingTags,
+  WRITING_LOCATION_REQUIREMENTS,
+  WRITING_REFERENCE_INTENTS,
+  WRITING_SPECIAL_REQUIREMENTS,
+  WRITING_TAG_OPTIONS,
+  type WritingSpecialRequirement,
+} from "./tags";
+import type {
+  WritingAction,
+  WritingArtifactKind,
+  WritingArtifactSnapshot,
+  WritingReview,
+  WritingDimension,
+  WritingMedium,
+  WritingSettings,
+  WritingRunScope,
+  WritingSnapshot,
+  WritingSpecification,
+} from "./types";
+
+const text = z.string().trim();
+export const CatalogWritingSkillIdZ = z.union([
+  z.enum(BUILTIN_WRITING_SKILL_IDS),
+  z
+    .templateLiteral(["shared-", z.uuid()])
+    .transform((id): SharedWritingSkillId => id),
+]);
+const writingTagIds = z.array(text.min(1).max(100)).max(50);
+const id = text
+  .min(1)
+  .max(120)
+  .regex(/^[\p{L}\p{N}_:.\-]+$/u);
+const contentText = (max: number) =>
+  text
+    .max(max)
+    .refine(
+      (v) => !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v),
+      "不能包含二进制控制字符"
+    );
+export const WritingTagTemplateInputZ = z.object({
+  name: contentText(80)
+    .min(1)
+    .refine((name) => !/[\t\r\n]/.test(name)),
+  tags: writingTagIds
+    .min(1)
+    .refine((ids) => ids.every((id) => WRITING_TAG_OPTIONS.has(id)))
+    .transform((ids) => normalizeWritingTags(ids).sort()),
+});
+export const WritingSpecificationZ = z.discriminatedUnion("medium", [
+  z.object({
+    medium: z.literal("short_drama"),
+    episodeCount: z.number().int().min(1).max(100),
+    targetEpisodeSeconds: z.number().int().min(10).max(600),
+  }),
+  z.object({
+    medium: z.literal("film"),
+    targetRuntimeSeconds: z.number().int().min(60).max(14400),
+    sceneCount: z.number().int().min(1).max(300),
+  }),
+  z.object({
+    medium: z.literal("spoken_ad"),
+    targetSeconds: z.number().int().min(5).max(600),
+    segmentCount: z.number().int().min(1).max(20),
+    audience: contentText(1000),
+    productClaims: z
+      .array(
+        z.object({
+          id,
+          claim: contentText(1000).min(1),
+          evidence: contentText(3000),
+        })
+      )
+      .max(20),
+    callToAction: contentText(1000),
+  }),
+]);
+export const WritingSkillInputZ = z.object({
+  name: contentText(100)
+    .min(1)
+    .refine((value) => !/[\r\n]/.test(value)),
+  content: contentText(16000).min(1),
+});
+export const WritingSkillSnapshotZ = WritingSkillInputZ.extend({
+  id: z.uuid(),
+  version: z.number().int().positive(),
+});
+const normalizeWritingSkillIds = (input: unknown) => {
+  if (!Array.isArray(input) || !input.length) return input;
+  const ids = input.filter((id) => !isRetiredWritingSkill(id));
+  return ids.length ? ids : undefined;
+};
+
+const WritingSkillSelectionZ = z.object({
+  personalSkills: z
+    .array(WritingSkillSnapshotZ)
+    .max(4)
+    .refine((list) => new Set(list.map((item) => item.id)).size === list.length)
+    .optional()
+    .transform((list) =>
+      list?.length
+        ? [...list].sort((a, b) => a.id.localeCompare(b.id))
+        : undefined
+    ),
+  skillIds: z.preprocess(
+    normalizeWritingSkillIds,
+    z
+      .array(z.enum(WRITING_SKILL_IDS))
+      .max(WRITING_SKILL_IDS.length)
+      .optional()
+      .transform((ids) => (ids?.length ? [...new Set(ids)].sort() : undefined))
+  ),
+});
+export const WritingSettingsZ = WritingSkillSelectionZ.extend({
+  moduleSkills: z
+    .partialRecord(
+      z.enum(WRITING_SKILL_MODULES),
+      WritingSkillSelectionZ.pick({ personalSkills: true }).extend({
+        builtinIds: z.preprocess(
+          normalizeWritingSkillIds,
+          z
+            .array(CatalogWritingSkillIdZ)
+            .max(30)
+            .transform((ids) => [...new Set(ids)].sort())
+            .optional()
+        ),
+      })
+    )
+    .optional(),
+  specification: WritingSpecificationZ,
+  technique: z.enum(DRAMA_TECHNIQUE_IDS).optional(),
+  skeletonSettings: z
+    .object({
+      model: z
+        .object({
+          configId: text.min(1).max(128),
+          modelId: text.min(1).max(200),
+        })
+        .optional(),
+      skills: WritingSkillSelectionZ.optional(),
+      storyDoctorEnabled: z.boolean().optional(),
+    })
+    .optional(),
+  planSettings: z
+    .object({
+      model: z
+        .object({
+          configId: text.min(1).max(128),
+          modelId: text.min(1).max(200),
+        })
+        .optional(),
+      skillId: z.enum(PLANNING_SKILL_IDS).optional(),
+    })
+    .optional(),
+  commerceBrief: WritingSpecificationZ.options[2]
+    .pick({ audience: true, productClaims: true, callToAction: true })
+    .optional(),
+  requirements: contentText(20000).min(1),
+  tags: writingTagIds,
+  specialRequirements: z
+    .array(
+      z.enum(
+        Object.keys(WRITING_SPECIAL_REQUIREMENTS) as WritingSpecialRequirement[]
+      )
+    )
+    .max(Object.keys(WRITING_SPECIAL_REQUIREMENTS).length)
+    .refine((ids) => new Set(ids).size === ids.length, "特别要求不能重复")
+    .refine(
+      (ids) => !WRITING_LOCATION_REQUIREMENTS.every((id) => ids.includes(id)),
+      "真实与虚构地名要求只能选一项"
+    )
+    .optional(),
+  referenceIntent: z.enum(WRITING_REFERENCE_INTENTS).optional(),
+  referencePrimaryId: text.min(1).max(128).optional(),
+  mustKeep: contentText(5000),
+  avoid: contentText(5000),
+  expression: contentText(5000),
+  creationMode: z.enum([
+    "original",
+    "faithful_adaptation",
+    "authorized_adaptation",
+  ]),
+  wordsPerUnit: z.number().int().min(100).max(8000),
+  configId: text.max(128),
+  modelId: text.max(200),
+  authorId: text.max(128).nullable(),
+  referenceIds: z.array(text.min(1).max(128)).max(3),
+  style: text.min(1).max(50),
+  aspectRatio: z.enum(["9:16", "16:9", "1:1"]),
+})
+  .refine(
+    (settings) =>
+      WRITING_SKILL_MODULES.every((skillModule) => {
+        const ids = settings.moduleSkills?.[skillModule]?.builtinIds;
+        return (
+          ids === undefined ||
+          ((skillModule !== "planning" || ids.length <= 1) &&
+            ids.every(
+              (id) =>
+                !isBundledWritingSkillId(id) ||
+                writingSkillAvailable(
+                  id,
+                  skillModule,
+                  settings.specification.medium
+                )
+            ))
+        );
+      }),
+    {
+      path: ["moduleSkills"],
+      message: "请选择当前模块和作品类型可用的内置 Skill",
+    }
+  )
+  .refine(
+    (settings) =>
+      settings.specification.medium === "short_drama" ||
+      settings.planSettings?.skillId !== SERIES_PLANNER_SKILL_ID,
+    { path: ["planSettings", "skillId"], message: "全剧规划师适用于短剧" }
+  )
+  .refine(
+    (settings) =>
+      settings.specification.medium === "short_drama" ||
+      !settings.skillIds?.length,
+    { path: ["skillIds"], message: "写作 Skill 适用于短剧" }
+  )
+  .refine(
+    (settings) =>
+      !settings.referencePrimaryId ||
+      settings.referenceIds.includes(settings.referencePrimaryId),
+    { path: ["referencePrimaryId"], message: "主稿须为已保存的参考资料" }
+  );
+export function defaultWritingSettings(
+  medium: WritingMedium = "short_drama"
+): WritingSettings {
+  return {
+    specification:
+      medium === "short_drama"
+        ? { medium, episodeCount: 40, targetEpisodeSeconds: 90 }
+        : medium === "film"
+          ? { medium, targetRuntimeSeconds: 5400, sceneCount: 30 }
+          : {
+              medium,
+              targetSeconds: 60,
+              segmentCount: 3,
+              audience: "",
+              productClaims: [],
+              callToAction: "",
+            },
+    requirements: "",
+    tags: [],
+    mustKeep: "",
+    avoid: "",
+    expression: "",
+    creationMode: "original",
+    wordsPerUnit: 1000,
+    configId: "",
+    modelId: "",
+    authorId: null,
+    referenceIds: [],
+    style: "anime",
+    aspectRatio: medium === "film" ? "16:9" : "9:16",
+  };
+}
+export function writingUnitCount(
+  settings: WritingSettings | WritingSpecification
+): number {
+  const s = "specification" in settings ? settings.specification : settings;
+  return s.medium === "short_drama"
+    ? s.episodeCount
+    : s.medium === "film"
+      ? s.sceneCount
+      : s.segmentCount;
+}
+export function writingUnitType(
+  settings: WritingSettings | WritingSpecification
+): "episode" | "scene" | "segment" {
+  const s = "specification" in settings ? settings.specification : settings;
+  return s.medium === "short_drama"
+    ? "episode"
+    : s.medium === "film"
+      ? "scene"
+      : "segment";
+}
+export function writingUnitLabel(
+  settings: WritingSettings | WritingSpecification
+): string {
+  const type = writingUnitType(settings);
+  return type === "episode" ? "集" : type === "scene" ? "场" : "段";
+}
+export function writingUnitKey(
+  settings: WritingSettings | WritingSpecification,
+  order: number
+): string {
+  const type = writingUnitType(settings);
+  return `${type === "episode" ? "e" : type}${order}`;
+}
+export const WRITING_ARTIFACT_KINDS = [
+  "skeleton",
+  "plan",
+  "outline",
+  "beats",
+  "script",
+] as const;
+export const WRITING_ACTIONS = [
+  "skeleton",
+  "plan",
+  "outline",
+  "beats",
+  "script",
+  "review",
+  "revise",
+  "polish",
+  "parse",
+  "final_review",
+] as const;
+
+export const WritingCharacterZ = z.object({
+  id,
+  name: text.min(1).max(100),
+  aliases: z.array(text.min(1).max(100)).max(15),
+  description: text.min(1).max(3000),
+  goal: text.min(1).max(1000),
+  flaw: text.max(1000),
+  arc: text.min(1).max(2000),
+});
+export const WritingFactZ = z.object({
+  id,
+  subjectId: id,
+  value: text.min(1).max(1000),
+  unit: text.max(50),
+  establishedUnitKey: text.max(120),
+  evidence: text.max(2000),
+});
+export const WritingSkeletonZ = z.object({
+  title: text.min(1).max(200),
+  logline: text.min(1).max(1000),
+  synopsis: text.min(20).max(14000),
+  ending: text.min(1).max(3000),
+  characters: z.array(WritingCharacterZ).max(60),
+  arcs: z
+    .array(
+      z.object({
+        id,
+        characterId: id,
+        start: text.min(1).max(1000),
+        turn: text.min(1).max(2000),
+        end: text.min(1).max(1000),
+      })
+    )
+    .max(60),
+  facts: z.array(WritingFactZ).max(100),
+  relationships: z
+    .array(
+      z.object({
+        id,
+        characterIds: z.array(id).min(2).max(10),
+        development: text.min(1).max(2000),
+      })
+    )
+    .max(30)
+    .optional(),
+  promise: text.min(1).max(2000),
+});
+export const WritingUnitZ = z.object({
+  key: id,
+  order: z.number().int().positive(),
+  title: text.min(1).max(200),
+  unitType: z.enum(["episode", "scene", "segment"]),
+  parentKey: id.nullable(),
+  summary: text.min(1).max(1200),
+});
+export const WritingEventZ = z.object({
+  id,
+  unitKey: id,
+  actorId: id,
+  action: text.min(1).max(1000),
+  object: text.max(500),
+  outcome: text.min(1).max(1000),
+  characterIds: z.array(id).max(40),
+  props: z.array(text.min(1).max(100)).max(40),
+  evidence: text.max(2000),
+});
+export const WritingPlanZ = z.object({
+  title: text.min(1).max(200),
+  parts: z
+    .array(
+      z.object({
+        id,
+        title: text.min(1).max(200),
+        start: z.number().int().positive(),
+        end: z.number().int().positive(),
+        goal: text.min(1).max(2000),
+      })
+    )
+    .min(1)
+    .max(30),
+  units: z.array(WritingUnitZ).min(1).max(300),
+  storylines: z
+    .array(
+      z.object({
+        id,
+        kind: z.enum(["main", "subplot"]),
+        title: text.min(1).max(200),
+        start: text.min(1).max(2000),
+        turns: z.array(text.min(1).max(1000)).max(20),
+        ending: text.min(1).max(2000),
+        unitKeys: z.array(id).min(1).max(300),
+        eventIds: z.array(id).max(300),
+      })
+    )
+    .max(20),
+  relationships: z
+    .array(
+      z.object({
+        id,
+        characterIds: z.array(id).min(2).max(10),
+        start: text.min(1).max(1000),
+        changes: z
+          .array(
+            z.object({
+              eventId: id,
+              unitKey: id,
+              change: text.min(1).max(1000),
+            })
+          )
+          .max(100),
+        ending: text.min(1).max(1000),
+      })
+    )
+    .max(30),
+  threads: z
+    .array(
+      z.object({
+        id,
+        promise: text.min(1).max(1000),
+        plantedUnitKey: id,
+        payoffUnitKey: id.nullable(),
+        payoffEventId: id.nullable(),
+        status: z.enum(["planned", "resolved", "open_intentionally"]),
+        reason: text.max(1000),
+      })
+    )
+    .max(80),
+  events: z.array(WritingEventZ).max(300),
+  continuityRecords: z
+    .array(
+      z.object({
+        id,
+        kind: z.enum(["timeline", "knowledge", "prop", "finance", "fact"]),
+        unitKey: id,
+        eventId: id,
+        change: text.min(1).max(1000),
+      })
+    )
+    .max(300)
+    .optional(),
+  ending: text.min(1).max(3000),
+});
+export const WritingOutlineZ = z.object({
+  unitKey: id,
+  title: text.min(1).max(200),
+  cause: text.min(1).max(3000),
+  action: text.min(1).max(4000),
+  result: text.min(1).max(3000),
+  opening: text.min(1).max(2000),
+  hook: text.max(2000),
+  characterIds: z.array(id).max(40),
+  props: z.array(text.min(1).max(100)).max(40),
+  eventIds: z.array(id).max(40),
+  events: z.array(WritingEventZ).min(1).max(30),
+  facts: z.array(WritingFactZ).max(60),
+});
+export const WritingBeatsZ = z.object({
+  unitKey: id,
+  title: text.min(1).max(200),
+  beats: z
+    .array(
+      z.object({
+        id,
+        eventIds: z.array(id).max(20),
+        location: text.min(1).max(200),
+        action: text.min(1).max(2000),
+        characterIds: z.array(id).max(40),
+        props: z.array(text.min(1).max(100)).max(40),
+        dialogueIntent: text.max(1500),
+        change: text.min(1).max(1500),
+        durationSec: z.number().min(1).max(1200),
+      })
+    )
+    .min(1)
+    .max(50),
+  estimatedSeconds: z.number().min(1).max(14400),
+});
+export const WritingScriptZ = z.object({
+  unitKey: id,
+  title: text.min(1).max(200),
+  text: contentText(20000).min(20),
+  characterIds: z.array(id).max(40),
+  props: z.array(text.min(1).max(100)).max(40),
+  events: z.array(WritingEventZ).min(1).max(60),
+  estimatedSeconds: z.number().min(1).max(14400),
+});
+export function writingArtifactSchema(kind: WritingArtifactKind) {
+  return kind === "skeleton"
+    ? WritingSkeletonZ
+    : kind === "plan"
+      ? WritingPlanZ
+      : kind === "outline"
+        ? WritingOutlineZ
+        : kind === "beats"
+          ? WritingBeatsZ
+          : WritingScriptZ;
+}
+export const SKELETON_DIMENSIONS = [
+  ["completeness", "故事完整性"],
+  ["character", "人物塑造"],
+  ["arc", "人物弧光"],
+  ["rhythm", "情节节奏"],
+  ["conflict", "冲突设计"],
+  ["dialogue", "对白质量"],
+  ["emotion", "情感共鸣"],
+  ["commercial", "商业表达"],
+  ["distinctiveness", "创新辨识"],
+  ["facts", "内容与事实风险"],
+] as const;
+export const PLAN_DIMENSIONS = [
+  ["coverage", "线索覆盖"],
+  ["interweaving", "线索交织"],
+  ["events", "情节点完整"],
+  ["turns", "转折悬念"],
+  ["relationships", "人物关系"],
+  ["alignment", "素材设定对齐"],
+  ["continuity", "因果与跨集连续性"],
+  ["rhythm", "分集节奏与事件容量"],
+  ["payoff", "伏笔与结局兑现"],
+  ["facts", "设定与事实风险"],
+] as const;
+export const STORY_DOCTOR_DIMENSIONS = [
+  ["completeness", "故事完整性"],
+  ["character", "人物塑造、成长与关系"],
+  ["antagonist", "反派与阻力持续性"],
+  ["causality", "剧情因果"],
+  ["finance", "现金流与经营逻辑"],
+  ["rhythm", "分集节奏与目标时长"],
+  ["emotion", "情绪与爽点"],
+  ["production", "视觉拍摄可行性"],
+  ["continuity", "时间线与连续性"],
+  ["facts", "设定与事实风险"],
+] as const;
+export const UNIT_DIMENSIONS = [
+  ["completeness", "本单元完整性"],
+  ["continuity", "因果与连续性"],
+  ["action", "动作道具可演性"],
+  ["dialogue", "对白表达"],
+  ["rhythm", "时长与节奏"],
+  ["alignment", "上游事实对齐"],
+  ["character", "人物动机与选择"],
+  ["conflict", "冲突与转折"],
+  ["emotion", "情感推进"],
+  ["facts", "设定与事实风险"],
+] as const;
+export const WritingReviewOutputZ = z.object({
+  status: z.enum(["pass", "needs_review", "unknown"]),
+  summary: text.min(1).max(3000),
+  dimensions: z
+    .array(
+      z.object({
+        key: id,
+        label: text.min(1).max(100),
+        status: z.enum(["assessed", "unknown", "not_applicable"]),
+        score: z.number().min(0).max(10).nullable(),
+        reason: text.min(1).max(2000),
+        evidence: z.array(text.min(1).max(1000)).max(10),
+      })
+    )
+    .min(1)
+    .max(12),
+  issues: z
+    .array(
+      z.object({
+        severity: z.enum(["critical", "warning", "suggestion"]),
+        dimensionKey: id.optional(),
+        priority: z.enum(["P0", "P1", "P2", "P3"]).optional(),
+        followUp: z.enum(["readthrough", "production"]).optional(),
+        location: text.min(1).max(200),
+        message: text.min(1).max(2000),
+        evidence: text.max(2000),
+        proposedChange: text.min(1).max(2000),
+        requiredTextChange: z
+          .object({
+            evidence: text.min(1).max(2000),
+            message: text.min(1).max(2000),
+            proposedChange: text.min(1).max(2000),
+          })
+          .optional(),
+      })
+    )
+    .max(50),
+});
+export const StoryDoctorReviewOutputZ = WritingReviewOutputZ.extend({
+  coveredEpisodes: z.array(z.number().int().positive().max(100)).max(100),
+  issues: WritingReviewOutputZ.shape.issues.element
+    .extend({
+      priority: z.enum(["P0", "P1", "P2", "P3"]),
+      episodes: z.array(z.number().int().positive().max(100)).max(100),
+      comparison: z
+        .object({
+          before: text.min(1).max(2000),
+          after: text.min(1).max(2000),
+        })
+        .nullable(),
+      repair: z.enum(["automatic", "author", "follow_up"]),
+    })
+    .array()
+    .max(100),
+  recheck: z
+    .object({
+      timeline: z.enum(["clear", "advisory", "issues", "unknown"]),
+      relationships: z.enum(["clear", "advisory", "issues", "unknown"]),
+      finance: z.enum(["clear", "advisory", "issues", "unknown"]),
+      causality: z.enum(["clear", "advisory", "issues", "unknown"]),
+      previousIssues: z.enum(["clear", "advisory", "issues", "unknown"]),
+      protectedSettings: z.enum(["clear", "issues", "unknown"]),
+    })
+    .optional(),
+});
+
+export function validatePlanCoverage(
+  parts: Array<{ start: number; end: number }>,
+  total: number
+): string[] {
+  const issues: string[] = [];
+  let expected = 1;
+  for (const [at, p] of parts.entries()) {
+    if (p.start !== expected || p.end < p.start || p.end > total)
+      issues.push(
+        `第${at + 1}段范围须从${expected}开始并连续覆盖，不能缺漏或重叠`
+      );
+    expected = p.end + 1;
+  }
+  if (expected !== total + 1) issues.push(`规划没有覆盖到最后一个单元${total}`);
+  return issues;
+}
+export function validateEpisodeText(value: string, number?: number): string[] {
+  const issues: string[] = [];
+  if (
+    !/^\s*\d+[-－—]\d+\s+(?:内|外|内\/外|内外)[\s·，,]*(?:日|夜|晨|昏|黄昏|清晨|傍晚)/m.test(
+      value
+    )
+  )
+    issues.push("缺少传统场次头（如1-1 内 日 客厅）");
+  if (!/^\s*△\s*\S/m.test(value)) issues.push("缺少以△开头的可见动作");
+  if (!/^\s*[^：:\n]{1,80}[：:]\s*\S/m.test(value))
+    issues.push("缺少角色或旁白台词");
+  if (
+    number !== undefined &&
+    !new RegExp(`^\\s*${number}[-－—]\\d+\\s`, "m").test(value)
+  )
+    issues.push(`缺少本集/场${number}的场次编号`);
+  if (/(?:未完待续|以下省略|其余同上|待补写|此处省略|\.\.\.续写)/.test(value))
+    issues.push("文本包含未完成占位标记，不能当作完整剧本");
+  return issues;
+}
+export function reviewScoreSummary(dimensions: WritingDimension[]) {
+  const assessed = dimensions.filter(
+    (d) => d.status === "assessed" && d.score !== null
+  );
+  return {
+    score: assessed.reduce((n, d) => n + d.score!, 0),
+    maximum: assessed.length * 10,
+    assessed: assessed.length,
+    total: dimensions.length,
+    complete: dimensions.every((d) => d.status !== "unknown"),
+  };
+}
+export function currentReview(a: WritingArtifactSnapshot): boolean {
+  return a.review?.status === "pass" && writingReviewMatchesArtifact(a);
+}
+export function writingReviewMatchesArtifact(
+  a: WritingArtifactSnapshot | null | undefined,
+  review = a?.review
+): boolean {
+  return (
+    !!a &&
+    !!review &&
+    !a.stale &&
+    a.projectionStatus === "current" &&
+    review.status !== "stale" &&
+    review.contentHash === a.contentHash &&
+    review.dependenciesHash === a.dependenciesHash &&
+    (!review.reviewSkill ||
+      review.reviewSkill.sourceRevisionId === a.revisionId)
+  );
+}
+export function writingUpstreamReady(a: WritingArtifactSnapshot | undefined) {
+  if (!a) return false;
+  if (a.kind !== "skeleton") return currentReview(a);
+  const review = a.review;
+  return (
+    !!a.revisionId &&
+    !!a.text.trim() &&
+    !a.stale &&
+    a.projectionStatus === "current" &&
+    !!review &&
+    review.status !== "stale" &&
+    review.contentHash === a.contentHash &&
+    review.dependenciesHash === a.dependenciesHash &&
+    (!review.reviewSkill ||
+      review.reviewSkill.sourceRevisionId === a.revisionId)
+  );
+}
+const writingStageKinds: WritingArtifactKind[] = [
+  "skeleton",
+  "plan",
+  "outline",
+  "beats",
+  "script",
+];
+export function writingUpstreamKinds(kind: WritingArtifactKind) {
+  return writingStageKinds.slice(0, writingStageKinds.indexOf(kind));
+}
+export function finalReviewMatchesScripts(snapshot: WritingSnapshot): boolean {
+  const { finalReview } = snapshot;
+  const plan = snapshot.artifacts.find(
+    (a) => a.kind === "plan" && a.unitKey === "global"
+  );
+  if (
+    !finalReview ||
+    finalReview.status === "stale" ||
+    !plan ||
+    !currentReview(plan) ||
+    finalReview.contentHash !== plan.contentHash ||
+    finalReview.dependenciesHash !== plan.dependenciesHash ||
+    snapshot.units.length !== writingUnitCount(snapshot.settings)
+  )
+    return false;
+  return snapshot.units.every(({ key }) => {
+    const script = snapshot.artifacts.find(
+      (a) => a.kind === "script" && a.unitKey === key
+    );
+    return (
+      !!script?.text.trim() &&
+      currentReview(script) &&
+      finalReview.readManifest.some(
+        (entry) =>
+          entry.id === script.revisionId && entry.hash === script.contentHash
+      )
+    );
+  });
+}
+export function hasCurrentFinalReview(snapshot: WritingSnapshot): boolean {
+  return (
+    snapshot.finalReview?.status === "pass" &&
+    finalReviewMatchesScripts(snapshot)
+  );
+}
+export const WritingRunScopeZ = z.object({
+  planRevisionId: z.string().min(1).max(128),
+  unitKeys: z.array(z.string().min(1).max(100)).min(1).max(300),
+});
+export function writingScopeMatchesPlan(
+  snapshot: WritingSnapshot,
+  scope: WritingRunScope
+): boolean {
+  const plan = snapshot.artifacts.find(
+    (a) => a.kind === "plan" && a.unitKey === "global"
+  );
+  if (
+    plan?.revisionId !== scope.planRevisionId ||
+    !scope.unitKeys.length ||
+    snapshot.units.length !== writingUnitCount(snapshot.settings)
+  )
+    return false;
+  let previous = -1;
+  for (const key of scope.unitKeys) {
+    const unit = snapshot.units.find((u) => u.key === key);
+    if (!unit || unit.order <= previous) return false;
+    previous = unit.order;
+  }
+  return true;
+}
+export function writingScopeFullyReviewed(
+  snapshot: WritingSnapshot,
+  scope: WritingRunScope
+): boolean {
+  if (!writingScopeMatchesPlan(snapshot, scope)) return false;
+  for (const kind of ["skeleton", "plan"] as const) {
+    const artifact = snapshot.artifacts.find(
+      (a) => a.kind === kind && a.unitKey === "global"
+    );
+    if (!writingUpstreamReady(artifact)) return false;
+  }
+  return scope.unitKeys.every((key) =>
+    ["outline", "beats", "script"].every((kind) => {
+      const artifact = snapshot.artifacts.find(
+        (a) => a.kind === kind && a.unitKey === key
+      );
+      return (
+        !!artifact?.revisionId &&
+        !!artifact.text.trim() &&
+        currentReview(artifact)
+      );
+    })
+  );
+}
+export function skeletonRevisionIssues(
+  artifact: WritingArtifactSnapshot | null | undefined,
+  review: WritingReview | null | undefined = artifact?.review,
+  selectedIssueNumbers?: readonly number[]
+) {
+  if (
+    !artifact ||
+    artifact.stale ||
+    artifact.projectionStatus !== "current" ||
+    !review ||
+    review.status === "stale" ||
+    review.contentHash !== artifact.contentHash ||
+    review.dependenciesHash !== artifact.dependenciesHash ||
+    (review.reviewSkill &&
+      review.reviewSkill.sourceRevisionId !== artifact.revisionId)
+  )
+    return [];
+  const content = JSON.stringify(artifact.content);
+  const evidence = artifact.text + "\n" + content;
+  const isUniqueQuote = (quote: string) => {
+    if (quote.length < 4) return false;
+    const source = artifact.text.includes(quote) ? artifact.text : content;
+    const index = source.indexOf(quote);
+    return index >= 0 && index === source.lastIndexOf(quote);
+  };
+  return review.issues.map((issue, index) => {
+    const { matched, missing } = resolveReviewEvidence(
+      issue.evidence,
+      evidence
+    );
+    // 部分引文失配时，用剩余可唯一定位的原句继续修订，具体替换仍须逐字校验。
+    const number = index + 1;
+    const hasComparisonAnchor =
+      !!issue.comparison &&
+      !missing.length &&
+      matched.includes(issue.comparison.before);
+    const canConfirm =
+      issue.repair === "author" &&
+      !issue.followUp &&
+      !!issue.comparison &&
+      !!matched.length &&
+      !missing.length &&
+      isUniqueQuote(issue.comparison.before);
+    return {
+      ...issue,
+      number,
+      matched,
+      canConfirm,
+      actionable:
+        (canConfirm && !!selectedIssueNumbers?.includes(number)) ||
+        (review.status !== "pass" &&
+          !issue.followUp &&
+          issue.severity !== "suggestion" &&
+          (!issue.repair || issue.repair === "automatic") &&
+          (issue.repair !== "automatic" || hasComparisonAnchor) &&
+          !!matched.length &&
+          (!missing.length || matched.some(isUniqueQuote))),
+    };
+  });
+}
+
+export function writingRevisionIssues(
+  artifact: WritingArtifactSnapshot | null | undefined,
+  review = artifact?.review,
+  selectedIssueNumbers?: readonly number[]
+) {
+  if (artifact?.kind === "skeleton")
+    return skeletonRevisionIssues(artifact, review, selectedIssueNumbers);
+  if (!artifact || !review || !writingReviewMatchesArtifact(artifact, review))
+    return [];
+  const source = [artifact.text, JSON.stringify(artifact.content)];
+  return review.issues.map((issue, index) => {
+    const { matched, missing } = resolveReviewEvidence(issue.evidence, source);
+    const number = index + 1;
+    const hasSource = matched.length > 0 && missing.length === 0;
+    const canConfirm =
+      !issue.followUp && hasSource && issue.severity === "suggestion";
+    return {
+      ...issue,
+      number,
+      matched,
+      canConfirm,
+      actionable:
+        !issue.followUp &&
+        (canConfirm
+          ? !!selectedIssueNumbers?.includes(number)
+          : review.status !== "pass" &&
+            issue.severity !== "suggestion" &&
+            (matched.length > 0 || issue.source === "validation")),
+    };
+  });
+}
+
+export function skeletonCandidateArtifact(
+  artifact?: WritingArtifactSnapshot | null
+) {
+  return writingCandidateArtifact(
+    artifact,
+    artifact?.candidate?.skeletonRevision
+  );
+}
+
+export function planningCandidateArtifact(
+  artifact?: WritingArtifactSnapshot | null
+) {
+  return writingCandidateArtifact(
+    artifact,
+    artifact?.candidate?.planningRevision
+  );
+}
+
+function writingCandidateArtifact(
+  artifact: WritingArtifactSnapshot | null | undefined,
+  details?: { stale: boolean; review: WritingReview | null }
+) {
+  const candidate = artifact?.candidate;
+  if (!artifact || !candidate || !details || details.stale) return undefined;
+  const { content, text, revisionId } = candidate;
+  const contentHash =
+    candidate.contentHash ?? details.review?.contentHash ?? "";
+  const review = details.review;
+  return {
+    ...artifact,
+    content,
+    text,
+    revisionId,
+    contentHash,
+    confirmed: false,
+    review:
+      review?.contentHash === contentHash &&
+      review.dependenciesHash === artifact.dependenciesHash &&
+      review.status !== "stale" &&
+      (!review.reviewSkill ||
+        review.reviewSkill.sourceRevisionId === revisionId)
+        ? review
+        : null,
+  };
+}
+
+export function nextWritingStep(
+  snapshot: WritingSnapshot,
+  scope?: WritingRunScope | null
+): {
+  action: WritingAction;
+  artifactKind: WritingArtifactKind;
+  unitKey: string;
+} | null {
+  if (snapshot.activeJob) return null;
+  if (scope && !writingScopeMatchesPlan(snapshot, scope)) return null;
+  const find = (kind: WritingArtifactKind, key: string) =>
+    snapshot.artifacts.find((a) => a.kind === kind && a.unitKey === key);
+  const check = (
+    kind: WritingArtifactKind,
+    key: string
+  ):
+    | {
+        action: WritingAction;
+        artifactKind: WritingArtifactKind;
+        unitKey: string;
+      }
+    | null
+    | undefined => {
+    const a = find(kind, key);
+    if (!a) return { action: kind, artifactKind: kind, unitKey: key };
+    if (!a.revisionId)
+      return a.candidate ||
+        a.skeletonCandidates?.some((candidate) => !candidate.stale)
+        ? null
+        : { action: kind, artifactKind: kind, unitKey: key };
+    if (a.projectionStatus === "stale")
+      return { action: "parse", artifactKind: kind, unitKey: key };
+    if (currentReview(a)) return undefined;
+    if (
+      a.stale ||
+      !a.review ||
+      a.review.status === "stale" ||
+      a.review.contentHash !== a.contentHash ||
+      a.review.dependenciesHash !== a.dependenciesHash
+    )
+      return { action: "review", artifactKind: kind, unitKey: key };
+    if (a.review.status === "unknown" || a.locked) return null;
+    if (a.automaticRevisionFailed || (a.automaticRevisionDepth ?? 0) >= 2)
+      return null;
+    const actionable = writingRevisionIssues(a).some(
+      (issue) => issue.actionable
+    );
+    return actionable
+      ? { action: "revise", artifactKind: kind, unitKey: key }
+      : null;
+  };
+  const plan = find("plan", "global");
+  for (const kind of ["skeleton", "plan"] as const) {
+    // 手动生成规划后，自动续写沿用用户选定的当前骨架。
+    const global = find(kind, "global");
+    if (scope) {
+      if (!writingUpstreamReady(global)) return null;
+    } else {
+      if (
+        kind === "skeleton" &&
+        plan?.revisionId &&
+        !plan.stale &&
+        writingUpstreamReady(global)
+      )
+        continue;
+      const next = check(kind, "global");
+      if (next !== undefined) return next;
+    }
+  }
+  if (snapshot.units.length !== writingUnitCount(snapshot.settings))
+    return null;
+  for (const unit of [...snapshot.units]
+    .filter((u) => !scope || scope.unitKeys.includes(u.key))
+    .sort((a, b) => a.order - b.order))
+    for (const kind of ["outline", "beats", "script"] as const) {
+      const next = check(kind, unit.key);
+      if (next !== undefined) return next;
+    }
+  if (scope) return null;
+  // 已审终稿留给作者处理终审反馈，稿件变更并逐集通过后再自动终审。
+  return finalReviewMatchesScripts(snapshot)
+    ? null
+    : { action: "final_review", artifactKind: "plan", unitKey: "global" };
+}
+export function writingProgress(
+  snapshot: Pick<WritingSnapshot, "settings" | "artifacts" | "units">
+) {
+  const expected = writingUnitCount(snapshot.settings);
+  const keys = new Set(snapshot.units.map((u) => u.key));
+  const count = (kind: WritingArtifactKind) =>
+    snapshot.artifacts.filter(
+      (a) => a.kind === kind && keys.has(a.unitKey) && !!a.text.trim()
+    ).length;
+  const scripts = count("script"),
+    beats = count("beats"),
+    outlines = count("outline");
+  const scriptArtifacts = snapshot.artifacts.filter(
+    (a) => a.kind === "script" && keys.has(a.unitKey)
+  );
+  const reviewed = scriptArtifacts.filter(currentReview).length,
+    confirmed = scriptArtifacts.filter((a) => a.confirmed && !a.stale).length;
+  return {
+    expected,
+    outlines,
+    beats,
+    scripts,
+    reviewed,
+    confirmed,
+    percent: Math.min(100, Math.floor((scripts / expected) * 100)),
+    complete:
+      scripts === expected &&
+      snapshot.units.length === expected &&
+      scriptArtifacts.every(
+        (a) =>
+          !a.stale &&
+          a.projectionStatus === "current" &&
+          validateEpisodeText(
+            a.text,
+            snapshot.units.find((u) => u.key === a.unitKey)?.order
+          ).length === 0
+      ),
+    reviewComplete: reviewed === expected && snapshot.units.length === expected,
+  };
+}
+export interface WritingReferenceBlock {
+  block: number;
+  start: number;
+  end: number;
+  text: string;
+}
+export const MAX_WRITING_REFERENCE_BYTES = 512 * 1024;
+export const MAX_WRITING_REFERENCE_CHARS = 200000;
+export function validateWritingReferenceText(raw: string): string {
+  const value = raw.replace(/^\uFEFF/, "");
+  if (!value.trim() || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value))
+    throw new Error("参考资料必须是有效纯文本，不能包含二进制字符");
+  if (value.length > MAX_WRITING_REFERENCE_CHARS)
+    throw new Error("参考资料最多200000字，请分章导入");
+  return value;
+}
+export async function readWritingReferenceFile(file: File): Promise<string> {
+  if (
+    !/\.(txt|md)$/i.test(file.name) ||
+    file.size > MAX_WRITING_REFERENCE_BYTES
+  )
+    throw new Error("仅支持512KiB以内的UTF-8 TXT/MD参考资料");
+  let value: string;
+  try {
+    value = new TextDecoder("utf-8", { fatal: true }).decode(
+      await file.arrayBuffer()
+    );
+  } catch {
+    throw new Error("参考资料不是有效UTF-8编码，请另存为UTF-8");
+  }
+  return validateWritingReferenceText(value);
+}
+export function splitWritingReference(text: string): WritingReferenceBlock[] {
+  const blocks: WritingReferenceBlock[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + 1800, text.length);
+    if (end < text.length) {
+      const cut = text.lastIndexOf("\n", end);
+      if (cut > start + 500) end = cut + 1;
+    }
+    blocks.push({
+      block: blocks.length + 1,
+      start,
+      end,
+      text: text.slice(start, end),
+    });
+    start = end;
+  }
+  return blocks;
+}
+export function writingReferenceSearchTerms(query: string): string[] {
+  const tokens = query.match(/[A-Za-z0-9_]{2,}|[\u3400-\u9fff]{2,12}/g) ?? [];
+  return [
+    ...new Set(
+      tokens.flatMap((term) => [
+        term,
+        ...(/^[\u3400-\u9fff]{5,}$/.test(term)
+          ? Array.from({ length: term.length - 1 }, (_, i) =>
+              term.slice(i, i + 2)
+            )
+          : []),
+      ])
+    ),
+  ].slice(0, 80);
+}
+export function selectWritingReferenceExcerpts(
+  reference: { id: string; hash: string; text: string },
+  query: string,
+  maxChars = 12000
+) {
+  const budget = Math.max(0, Math.min(20000, maxChars));
+  const terms = writingReferenceSearchTerms(query);
+  const blocks = splitWritingReference(reference.text)
+    .map((block) => ({
+      ...block,
+      score: terms.reduce(
+        (n, term) => n + (block.text.includes(term) ? term.length : 0),
+        0
+      ),
+    }))
+    .sort((a, b) => b.score - a.score || a.block - b.block);
+  let remaining = budget;
+  const selected: Array<{
+    id: string;
+    hash: string;
+    block: number;
+    start: number;
+    end: number;
+    text: string;
+  }> = [];
+  for (const block of blocks) {
+    if (remaining <= 0) break;
+    const matchPositions = terms
+      .map((term) => block.text.indexOf(term))
+      .filter((position) => position >= 0);
+    const localStart =
+      remaining < block.text.length && matchPositions.length
+        ? Math.max(0, Math.min(...matchPositions) - Math.floor(remaining / 4))
+        : 0;
+    const excerpt = block.text.slice(localStart, localStart + remaining);
+    selected.push({
+      id: reference.id,
+      hash: reference.hash,
+      block: block.block,
+      start: block.start + localStart,
+      end: block.start + localStart + excerpt.length,
+      text: excerpt,
+    });
+    remaining -= excerpt.length;
+  }
+  return selected.sort((a, b) => a.start - b.start);
+}
+export function formatWritingText(
+  snapshot: WritingSnapshot,
+  scope?:
+    | string
+    | string[]
+    | {
+        unitKeys?: string[];
+        kind?: WritingArtifactKind;
+        includeMetadata?: boolean;
+      }
+): string {
+  const keys =
+    typeof scope === "string"
+      ? [scope]
+      : Array.isArray(scope)
+        ? scope
+        : scope?.unitKeys;
+  const kind =
+    typeof scope === "object" && !Array.isArray(scope)
+      ? (scope.kind ?? "script")
+      : "script";
+  const includeMetadata =
+    typeof scope === "object" && !Array.isArray(scope)
+      ? scope.includeMetadata !== false
+      : true;
+  const selected = snapshot.artifacts
+    .filter((a) => a.kind === kind && (!keys || keys.includes(a.unitKey)))
+    .sort(
+      (a, b) =>
+        (snapshot.units.find((u) => u.key === a.unitKey)?.order ?? 0) -
+        (snapshot.units.find((u) => u.key === b.unitKey)?.order ?? 0)
+    );
+  const header = includeMetadata
+    ? [
+        snapshot.title,
+        `形态：${snapshot.settings.specification.medium}；导出${selected.length}个已保存${kind}单元`,
+        ...selected.map(
+          (a) =>
+            `${a.unitKey} · 版本${a.version} · ${a.stale ? "上游已变更" : (a.review?.status ?? "未审")} · ${a.confirmed ? "人工已确认" : "待人工确认"}`
+        ),
+        "",
+      ].join("\n")
+    : "";
+  return header + selected.map((a) => a.text).join("\n\n");
+}

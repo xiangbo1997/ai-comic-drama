@@ -405,9 +405,11 @@ export function useGenerationActions(
         continue;
       }
       try {
-        await apiUpdateScene(projectId, scene.id, {
-          [opts.statusField]: "PROCESSING",
-        } as Partial<Scene>);
+        if (kind !== "video") {
+          await apiUpdateScene(projectId, scene.id, {
+            [opts.statusField]: "PROCESSING",
+          } as Partial<Scene>);
+        }
         patchSceneInCache(scene.id, {
           [opts.statusField]: "PROCESSING",
         } as Partial<Scene>);
@@ -419,11 +421,13 @@ export function useGenerationActions(
         } as Partial<Scene>);
         results.push({ sceneId: scene.id, success: true });
       } catch (err) {
-        await apiUpdateScene(projectId, scene.id, {
-          [opts.statusField]: "FAILED",
-        } as Partial<Scene>);
+        if (kind !== "video") {
+          await apiUpdateScene(projectId, scene.id, {
+            [opts.statusField]: "FAILED",
+          } as Partial<Scene>);
+        }
         patchSceneInCache(scene.id, {
-          [opts.statusField]: "FAILED",
+          [opts.statusField]: kind === "video" ? scene.videoStatus : "FAILED",
         } as Partial<Scene>);
         results.push({
           sceneId: scene.id,
@@ -463,7 +467,11 @@ export function useGenerationActions(
   };
 
   // 单次视频/配音生成请求（单张与批量共用，保证参数派生完全一致）
-  const requestVideo = async (scene: Scene, videoConfigId?: string) => {
+  const requestVideo = async (
+    scene: Scene,
+    videoConfigId?: string,
+    assetVideoInput?: import("@/lib/video-storyboard").StoryboardVideoInput
+  ) => {
     // 复用图像端的派生：拿到与图像生成相同的 referenceImages
     // 让 flow2api-video / Veo 能走 R2V 路由
     const { referenceImages } = derivePromptInputs(scene, project);
@@ -471,13 +479,21 @@ export function useGenerationActions(
     // 人物一致性：主角色身份前缀（此前编辑器路径缺失，视频人物漂移的根因）
     const identityPrompt = deriveIdentityPrompt(scene, project);
     // 尾帧衔接下一镜（videoLinkNext 开启且下一镜已出图时才有值）
-    const lastFrameImage = deriveTailFrame(scene, project);
+    const withoutStill =
+      !!assetVideoInput && assetVideoInput !== "image-to-video";
+    const privateFirstFrame =
+      withoutStill ||
+      /^\/api\/asset-renders\/[^/]+\/content$/.test(scene.imageUrl ?? "");
+    const lastFrameImage = privateFirstFrame
+      ? undefined
+      : deriveTailFrame(scene, project);
 
     // 异步化：发起任务并轮询到终态（等待期刷新页面不丢任务）
     return runGenerationTask<{ videoUrl?: string }>(
       "/api/generate/video",
       {
-        imageUrl: scene.imageUrl,
+        imageUrl: withoutStill ? undefined : scene.imageUrl,
+        assetVideoInput,
         // 统一视频 prompt 构建器：镜头语言 + 运镜 + 氛围 + 连续性 + 负面词。
         // 身份前缀由 provider 单独 prepend（identityPrompt），此处不内联。
         prompt: buildVideoScenePrompt({
@@ -503,12 +519,13 @@ export function useGenerationActions(
         // 超过单段时长自动拆成 N 段无缝拼接（不再在客户端预先压成 5/10/15 档）。
         duration: clampSceneDuration(scene.duration),
         aspectRatio,
-        referenceImages,
-        identityPrompt,
+        referenceImages: privateFirstFrame ? undefined : referenceImages,
+        identityPrompt: privateFirstFrame ? undefined : identityPrompt,
         lastFrameImage,
         projectId,
         sceneId: scene.id,
         videoConfigId,
+        singleScene: true,
       },
       { timeoutMs: GENERATION_TIMEOUTS.video, fallbackError: "视频生成失败" }
     );
@@ -615,34 +632,35 @@ export function useGenerationActions(
       sceneId,
       scene,
       videoConfigId,
+      assetVideoInput,
     }: {
       sceneId: string;
       scene: Scene;
       videoConfigId?: string;
+      assetVideoInput?: import("@/lib/video-storyboard").StoryboardVideoInput;
     }) => {
-      if (!scene.imageUrl) throw new Error("请先生成图片");
+      if (
+        !scene.imageUrl &&
+        (!assetVideoInput || assetVideoInput === "image-to-video")
+      )
+        throw new Error("请先生成图片");
 
-      // 先落库 + 写缓存 PROCESSING 再发起同步生成（对齐图像端写法）：
-      // 此前 PROCESSING patch 写在 await fetch 之后，请求返回时立刻被
-      // onSuccess 覆写成 COMPLETED，「视频中」角标与条件轮询从未生效
-      // （ux-editor P0-1：用户在 30-120s 等待期看不到任何生成中迹象）
-      await apiUpdateScene(projectId, sceneId, { videoStatus: "PROCESSING" });
       patchSceneInCache(sceneId, { videoStatus: "PROCESSING" });
 
       // 同步路径：服务端已把 videoUrl 落库并返回，onSuccess 精确写回缓存
-      return requestVideo(scene, videoConfigId);
+      return requestVideo(scene, videoConfigId, assetVideoInput);
     },
     onSuccess: (result, { sceneId }) =>
       patchSceneInCache(sceneId, {
         videoStatus: "COMPLETED",
         ...(result?.videoUrl ? { videoUrl: result.videoUrl } : {}),
       }),
-    onError: async (error, { sceneId }) => {
-      await apiUpdateScene(projectId, sceneId, { videoStatus: "FAILED" });
-      patchSceneInCache(sceneId, { videoStatus: "FAILED" });
+    onError: (error, { sceneId, scene }) => {
+      patchSceneInCache(sceneId, { videoStatus: scene.videoStatus });
       const fe = toFriendlyError(error, "视频生成失败");
       toast.error(fe.message, fe.cta);
     },
+    onSettled: invalidateProject,
   });
 
   const generateAudioMutation = useMutation({
@@ -721,9 +739,14 @@ export function useGenerationActions(
     mutationFn: ({
       scenes,
       videoConfigId,
+      assetVideoInputs,
     }: {
       scenes: Scene[];
       videoConfigId?: string;
+      assetVideoInputs?: Record<
+        string,
+        import("@/lib/video-storyboard").StoryboardVideoInput | undefined
+      >;
     }) => {
       // 视频批量按 order 串行（尾帧衔接依赖下一镜已出图，顺序稳定才可靠）
       const ordered = [...scenes].sort((a, b) => a.order - b.order);
@@ -734,7 +757,8 @@ export function useGenerationActions(
       if (project) {
         const byOrder = [...project.scenes].sort((a, b) => a.order - b.order);
         const fallbackCount = ordered.filter((scene) => {
-          if (!scene.videoLinkNext) return false;
+          if (!scene.videoLinkNext || assetVideoInputs?.[scene.id])
+            return false;
           const idx = byOrder.findIndex((s) => s.id === scene.id);
           const next = idx >= 0 ? byOrder[idx + 1] : undefined;
           return next ? !next.imageUrl : false;
@@ -749,8 +773,10 @@ export function useGenerationActions(
       return runBatch("video", ordered, {
         statusField: "videoStatus",
         run: async (scene) => {
-          if (!scene.imageUrl) throw new Error("请先生成图片");
-          const data = await requestVideo(scene, videoConfigId);
+          const input = assetVideoInputs?.[scene.id];
+          if (!scene.imageUrl && (!input || input === "image-to-video"))
+            throw new Error("请先生成图片");
+          const data = await requestVideo(scene, videoConfigId, input);
           return (
             data?.videoUrl ? { videoUrl: data.videoUrl } : {}
           ) as Partial<Scene>;

@@ -1,0 +1,50 @@
+[
+  {
+    "key": "s1",
+    "startSec": 0,
+    "durationSec": 5.466666666666667,
+    "speechSec": 5.136
+  },
+  {
+    "key": "s2",
+    "startSec": 5.466666666666667,
+    "durationSec": 7.933333333333334,
+    "speechSec": 7.056
+  },
+  {
+    "key": "s3",
+    "startSec": 13.4,
+    "durationSec": 6.833333333333333,
+    "speechSec": 6.504
+  },
+  {
+    "key": "s4",
+    "startSec": 20.233333333333334,
+    "durationSec": 5.0,
+    "speechSec": 4.68
+  },
+  {
+    "key": "s5",
+    "startSec": 25.233333333333334,
+    "durationSec": 5.366666666666666,
+    "speechSec": 5.064
+  },
+  {
+    "key": "s6",
+    "startSec": 30.6,
+    "durationSec": 5.9,
+    "speechSec": 5.592
+  },
+  {
+    "key": "s7",
+    "startSec": 36.5,
+    "durationSec": 7.333333333333333,
+    "speechSec": 7.008
+  },
+  {
+    "key": "s8",
+    "startSec": 43.833333333333336,
+    "durationSec": 7.033333333333333,
+    "speechSec": 6.72
+  }
+]

@@ -109,8 +109,8 @@ describe("computeShotDuration", () => {
     ).toBe(4);
   });
 
-  it("空镜被 LLM 拉太长时夹回上限", () => {
-    // 无对白 LLM 给 30s（凑时长）→ 夹回软上限 8
+  it("无动作依据的超长空镜仍使用合理fallback", () => {
+    // 无对白也无动作预算，保留旧空镜保护
     const d = computeShotDuration({
       shotType: "中景",
       llmDuration: 30,
@@ -156,6 +156,84 @@ describe("computeShotDuration", () => {
   });
 });
 
+describe("明确叙事预算优先于镜位模板", () => {
+  it.each([
+    { shotType: "远景", llmDuration: 2, sceneIndex: 6, totalScenes: 8 },
+    {
+      shotType: "中景",
+      llmDuration: 5,
+      dialogue: "一二三四五六七八九十",
+      sceneIndex: 7,
+      totalScenes: 8,
+    },
+    { shotType: "近景", llmDuration: 2, sceneIndex: 7, totalScenes: 8 },
+    {
+      shotType: "特写",
+      llmDuration: 9,
+      actionBeat: "慢慢揭开封条，展示里面的遗嘱",
+      sceneIndex: 0,
+      totalScenes: 8,
+    },
+  ])("保留本镜预算，不按位置和景别强行改写：%j", (input) => {
+    expect(computeShotDuration(input)).toBe(input.llmDuration);
+  });
+
+  it("有明确动作依据的无对白长镜保留完整预算", () => {
+    expect(
+      computeShotDuration({
+        shotType: "全景",
+        llmDuration: 12,
+        actionBeat: "律师展开折叠遗嘱，移到林秀兰面前，她读完后签名",
+        sceneIndex: 7,
+        totalScenes: 8,
+      })
+    ).toBe(12);
+    expect(
+      calibrateSceneDurations([
+        { duration: 12, actionBeat: "推门走进办公室，停在桌前" },
+      ])[0].duration
+    ).toBe(12);
+  });
+
+  it("明确预算仍不得短于对白和旁白之和", () => {
+    expect(
+      computeShotDuration({
+        llmDuration: 2,
+        dialogue: "一二三四五六七八九十",
+        narration: "甲乙丙丁戊己庚辛壬癸",
+        sceneIndex: 7,
+        totalScenes: 8,
+      })
+    ).toBe(8);
+  });
+
+  it.each([null, undefined, NaN, Infinity, 0, -1, 61])(
+    "缺失或非法预算 %s 继续使用原有位置fallback",
+    (llmDuration) => {
+      expect(
+        computeShotDuration({
+          shotType: "全景",
+          llmDuration,
+          sceneIndex: 7,
+          totalScenes: 8,
+        })
+      ).toBe(
+        computeShotDuration({ shotType: "全景", sceneIndex: 7, totalScenes: 8 })
+      );
+    }
+  );
+
+  it.each([
+    { emotion: "angry" },
+    { actionBeat: "抬手把蛋糕推落" },
+    { isClimax: true },
+    { beatType: "impact" },
+    { targetDuration: 12 },
+  ])("有效预算不被动作或高潮信号无条件豁免：%j", (input) => {
+    expect(isTrimExemptShot({ targetDuration: 3, ...input })).toBe(false);
+  });
+});
+
 describe("isTrimExemptShot — 裁剪豁免（批2）", () => {
   it("快节奏情绪（angry/surprised/fear）豁免", () => {
     expect(isTrimExemptShot({ emotion: "angry" })).toBe(true);
@@ -176,9 +254,9 @@ describe("isTrimExemptShot — 裁剪豁免（批2）", () => {
     expect(isTrimExemptShot({ actionBeat: null })).toBe(false);
   });
 
-  it("长镜（目标 ≥6s）豁免", () => {
-    expect(isTrimExemptShot({ targetDuration: 6 })).toBe(true);
-    expect(isTrimExemptShot({ targetDuration: 12 })).toBe(true);
+  it("长镜同样保留明确预算，不能自动变成模型档位", () => {
+    expect(isTrimExemptShot({ targetDuration: 6 })).toBe(false);
+    expect(isTrimExemptShot({ targetDuration: 12 })).toBe(false);
     expect(isTrimExemptShot({ targetDuration: 4 })).toBe(false);
     expect(isTrimExemptShot({ targetDuration: null })).toBe(false);
   });
@@ -194,7 +272,7 @@ describe("isTrimExemptShot — 裁剪豁免（批2）", () => {
   });
 
   describe("强信号（解析层落库标注）优先于情绪启发式", () => {
-    it("isClimax=true 豁免，即使其余判据全为常规值", () => {
+    it("isClimax=true 也不能覆盖明确预算", () => {
       expect(
         isTrimExemptShot({
           emotion: "neutral",
@@ -202,7 +280,7 @@ describe("isTrimExemptShot — 裁剪豁免（批2）", () => {
           targetDuration: 3,
           isClimax: true,
         })
-      ).toBe(true);
+      ).toBe(false);
     });
 
     it("beatType=impact 豁免，大小写不敏感且容忍空白", () => {

@@ -34,6 +34,7 @@ export const claudeLLM: LLMProvider = {
           })),
         }),
         signal: options.signal,
+        headersTimeout: options.headersTimeout,
       },
       "Claude API error",
       options.disableRetries ? "none" : "standard"

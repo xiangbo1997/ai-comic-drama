@@ -1,6 +1,43 @@
 import { safeFetch } from "@/lib/url-guard";
 import { trimUrl } from "./providers/base";
 import type { TestResult } from "./connectivity-test-types";
+import { openaiCompatibleTTS } from "./providers/tts/openai-compatible";
+
+export async function testChatGPTSpeech(
+  apiKey: string,
+  baseUrl: string,
+  model?: string | null
+): Promise<TestResult> {
+  try {
+    await openaiCompatibleTTS.synthesizeSpeech(
+      { text: "你好，这是一段语音合成的测试。", voiceId: "alloy" },
+      {
+        apiKey,
+        baseUrl: baseUrl.trim(),
+        model: model || "gpt-tts",
+        protocol: "openai",
+      },
+      { signal: AbortSignal.timeout(25_000) }
+    );
+    return { success: true, message: "语音合成测试通过，已收到 MP3 音频。" };
+  } catch (error) {
+    const status =
+      error instanceof Error
+        ? error.message.match(/HTTP (\d{3})/)?.[1]
+        : undefined;
+    const denied = status === "401" || status === "403";
+    return {
+      success: false,
+      errorType: denied ? "auth" : "network",
+      message: status
+        ? `语音接口请求失败（HTTP ${status}）。`
+        : "语音接口未返回有效音频，请稍后重试。",
+      suggestion: denied
+        ? "请核对 API Key 和语音合成权限。"
+        : "请检查网关及其上游语音服务。",
+    };
+  }
+}
 
 /** 只检查登记与鉴权，不向聊天端点提交语音模型，也不偷偷产生付费音频。 */
 export async function testTTSModelListing(

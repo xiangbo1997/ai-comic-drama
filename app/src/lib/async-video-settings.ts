@@ -23,3 +23,39 @@ export function asyncVideoApiBase(baseUrl: string): string {
 }
 
 export const ASYNC_VIDEO_TIMEOUT_MS = 900_000;
+
+export const SEEDANCE_PRIVATE_FRAME_MODEL = "sd11-seedance-2.0-fast";
+export const GROK_PRIVATE_FRAME_MODEL = "gv6-grok-imagine-video-1.5";
+
+export function isPrivateAsyncFrameModel(
+  config?: {
+    model?: string;
+    protocol?: string;
+    baseUrl?: string;
+  } | null
+): boolean {
+  if (
+    !config ||
+    ![SEEDANCE_PRIVATE_FRAME_MODEL, GROK_PRIVATE_FRAME_MODEL].includes(
+      config.model ?? ""
+    ) ||
+    !["openai", "proxy-unified"].includes(config.protocol ?? "")
+  )
+    return false;
+  try {
+    const url = new URL(config.baseUrl || "");
+    return (
+      [
+        "https://cn-vapi.chuangxiangai.asia",
+        "https://vapi.chuangxiangai.asia",
+      ].includes(url.origin) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      ["", "/v1"].includes(url.pathname.replace(/\/+$/, ""))
+    );
+  } catch {
+    return false;
+  }
+}

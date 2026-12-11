@@ -1,0 +1,65 @@
+{
+  "version": 4,
+  "durationSec": 47.063,
+  "width": 720,
+  "height": 1280,
+  "fps": 24,
+  "voiceId": "zh-CN-YunjianNeural",
+  "locale": "zh-CN",
+  "gender": "Male",
+  "subtitleTiming": "provider WordBoundary, original punctuation grouped",
+  "createdAt": "2026-11-28T14:17:55.157642+00:00",
+  "publicPosted": false,
+  "files": {
+    "video.mp4": {
+      "bytes": 1516610,
+      "sha256": "a62509294da9261ec495bb41840b4f63942b99749290aed9cf58dd5b1cc1767f"
+    },
+    "cover.jpg": {
+      "bytes": 103986,
+      "sha256": "39c9925fcab261e7cc571a7df7562cb86b60ea3a94dfd6bd0395353dd5b05ab1"
+    },
+    "caption.txt": {
+      "bytes": 452,
+      "sha256": "adf04a1ae525e2cb6d0f5db0894f16f12c417d781a9dc534075a4546e62e3213"
+    },
+    "script.json": {
+      "bytes": 4524,
+      "sha256": "fc5632ee315b5b114d895ee4df87745aae83ae3391e44471ba6e87fd5429d08e"
+    },
+    "render-script.json": {
+      "bytes": 7802,
+      "sha256": "741c28085fde57a4766bc37b5243c7452ebde54b926f35a3e93397a4515f14f1"
+    },
+    "subtitles.srt": {
+      "bytes": 1361,
+      "sha256": "ddcaf607742106bac5dcc771171fd9f24117392d7f185a7aed5ac6459558c84b"
+    },
+    "timeline.json": {
+      "bytes": 1588,
+      "sha256": "501192938b45ecaf5daf3c2dd570429ecbad68410e43388f2ef2c0dc4cffcdb8"
+    },
+    "sources.json": {
+      "bytes": 593,
+      "sha256": "9b538c979d6aefd0bcc094785159cce1fe45779b50e0a838277f2c1b58655b75"
+    },
+    "README.md": {
+      "bytes": 2289,
+      "sha256": "186af80804ae8d94872d48c1ff246266436a15df43064f92481b7e9805108dd7"
+    },
+    "voice-preview.mp3": {
+      "bytes": 100293,
+      "sha256": "136d92e286282a356ec8471d401cee9b8de504d8fe7270535f5727ce8f9fa335"
+    },
+    "voice.json": {
+      "bytes": 499,
+      "sha256": "4925e65f5da22b4af377990c2b935de55e830d0a48ad74d9fb16b260362522f8"
+    },
+    "storyboard.jpg": {
+      "bytes": 167273,
+      "sha256": "56d98214fde95c2554eb163fa160e58c832971d04e11021510ebf73b8ba487fa"
+    }
+  },
+  "visualRevision": "remove-voice-footer-v1",
+  "audioTrackSha256": "27a95816be02177274339c6bfb44003b20fb8ef57f61ea003ce9284a9493e61b"
+}

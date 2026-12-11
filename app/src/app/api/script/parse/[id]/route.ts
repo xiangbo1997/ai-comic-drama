@@ -54,7 +54,7 @@ export async function GET(
 
     // 鉴权：input.userId 必须匹配当前 session
     const input = (task.input ?? {}) as { userId?: string };
-    if (input.userId && input.userId !== session.user.id) {
+    if (input.userId !== session.user.id) {
       log.warn(
         `User ${session.user.id} tried to read task ${id} owned by ${input.userId}`
       );
@@ -65,9 +65,13 @@ export async function GET(
       return NextResponse.json({ status: "COMPLETED", result: task.output });
     }
     if (task.status === "FAILED") {
+      const output = task.output as { rejectedDraft?: unknown } | null;
       return NextResponse.json({
         status: "FAILED",
         error: task.error ?? "Unknown error",
+        ...(output?.rejectedDraft
+          ? { rejectedDraft: output.rejectedDraft }
+          : {}),
       });
     }
     // PENDING / PROCESSING

@@ -13,6 +13,7 @@ import {
   type ProducerSettings,
 } from "@/lib/producer-run";
 import type { DramaScriptArtifact } from "@/types";
+import { createHash } from "node:crypto";
 
 const KIND = "producer_checkpoint";
 const LEASE_MS = 90000;
@@ -168,6 +169,13 @@ export async function advanceProducerRun(
           if (!project)
             throw new ProducerRunError("项目已删除，无法继续该草稿", 404);
         }
+        if (
+          ["roster", "character", "characters", "finalize"].includes(
+            action.action
+          ) &&
+          state.artifact?.importAnalysis?.review?.status === "needs_review"
+        )
+          throw new ProducerRunError("脚本已保留待审阅，请先完成审核修订");
         if (action.action === "worldview") {
           if (!state.completedSteps.includes("worldview"))
             state.worldviewDraft = action.draft;
@@ -181,6 +189,9 @@ export async function advanceProducerRun(
                 style: settings.style,
                 aspectRatio: settings.aspectRatio,
                 userId,
+                ...(settings.mode === "script"
+                  ? { inputText: settings.sourceText }
+                  : {}),
                 generationParams: json(
                   settings.genre ? { genre: settings.genre } : {}
                 ),
@@ -191,7 +202,10 @@ export async function advanceProducerRun(
           complete("project");
         } else if (action.action === "script") {
           requireStep("script");
-          if (state.completedSteps.includes("script")) {
+          if (
+            state.completedSteps.includes("script") &&
+            state.artifact?.importAnalysis?.review?.status !== "needs_review"
+          ) {
             if (state.scriptId !== action.scriptId)
               throw new ProducerRunError(
                 "该草稿已锁定脚本，请新建制作草稿使用另一版脚本"
@@ -204,6 +218,21 @@ export async function advanceProducerRun(
               throw new ProducerRunError(
                 "已生成脚本不存在或不属于本项目，请重试脚本步骤"
               );
+            if (settings.mode === "script") {
+              const imported =
+                script.scriptDoc as unknown as DramaScriptArtifact;
+              const hash = createHash("sha256")
+                .update(settings.sourceText ?? "")
+                .digest("hex");
+              if (
+                !imported.importAnalysis ||
+                imported.importAnalysis.sourceHash !== hash ||
+                imported.worldview !== settings.sourceText
+              )
+                throw new ProducerRunError(
+                  "导入分析与原稿不一致，请重新分析当前脚本"
+                );
+            }
             state.scriptId = script.id;
             state.artifact = script.scriptDoc as unknown as DramaScriptArtifact;
             complete("script");
@@ -299,7 +328,10 @@ export async function advanceProducerRun(
           await tx.project.update({
             where: { id: task.projectId },
             data: {
-              inputText: scriptToInputText(state.artifact),
+              inputText:
+                settings.mode === "script"
+                  ? settings.sourceText
+                  : scriptToInputText(state.artifact),
               generationParams: json({
                 ...params,
                 producerReview,

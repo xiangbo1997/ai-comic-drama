@@ -138,3 +138,15 @@ ssh team-register-server 'docker ps --filter name=comic-postgres'
 启动时若日志里出现 `启动配置校验失败 — XXX`，说明 `.env.local` 里必填变量缺失
 或格式错（`DATABASE_URL` / `NEXTAUTH_SECRET` / `ENCRYPTION_KEY`），生产下进程会
 直接退出，systemd 会按 `Restart=on-failure` 反复重启——先看日志改配置，别盯着重启计数。
+
+## 2026-12-04 当前发布注意
+
+剧本模块已通过[有界发布](../../docs/motion-comic/screenplay-writing-deployment-2026-12-04.md)上线。当前工作区包含其他未发布改动，后续发布应从归档的准确生产源码叠加，勿直接用上文通用rsync/db-push覆盖。运行版本、11个Writing增量表、独立文字worker与备份回退以该发布记录为准；新增表和稿件不得通过DROP回滚。
+
+## 2026-12-11 家庭剧质量修复
+
+当前Web/资产链路版本 `family-quality-c62d8b8ba8db`，发布归档与回退见[上线记录](../../docs/motion-comic/family-quality-deployment-2026-12-11.md)。后续继续从准确归档叠加，不用脏工作区通用rsync；short-video独立bundle未更新。
+
+## 2026-12-11 生活物理定时任务
+
+当前Web版本 `science-automation-70acf8f1b653`，基线 `family-quality-c62d8b8ba8db`；short-video及science bundles已更新，资产/剧本worker保留。后续从准确生产源码归档叠加，发布、验证和回滚见[上线记录](../../docs/short-video/science-automation-deployment-2026-12-11.md)。

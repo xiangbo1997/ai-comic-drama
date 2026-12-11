@@ -11,6 +11,13 @@ import { generateImage } from "./ai";
 import { uploadFileFromUrl, isStorageConfigured } from "./storage";
 import { buildGridImagePrompt } from "@/lib/prompts/grid-prompt";
 import { createLogger } from "@/lib/logger";
+import { DramaResearchInputZ } from "@/lib/drama-market-research";
+import {
+  researchDramaMarket,
+  getUserDramaSearchConfig,
+} from "./drama-market-research";
+import { reviewDramaHooks } from "./drama-hook-review";
+import { hasCurrentPassingDramaHookReview } from "@/lib/drama-hook-review";
 import type { WorkflowContext } from "./agents/types";
 import type { AIServiceConfig } from "@/types";
 import type {
@@ -21,6 +28,15 @@ import type {
 } from "@/types/drama";
 
 const log = createLogger("services:drama-script");
+
+export class DramaScriptReviewError extends Error {
+  constructor(readonly artifact: DramaScriptArtifact) {
+    super(
+      `钩子审核${artifact.hookReview?.status === "UNKNOWN" ? "未完成" : "未通过"}，稿件保留待修：${artifact.hookReview?.issues.slice(0, 3).join("；") || artifact.hookReview?.summary || "请重新审核"}`
+    );
+    this.name = "DramaScriptReviewError";
+  }
+}
 
 /** 构造独立于 workflow 的最小化上下文（复用 parseScriptWithAgent 同款模式） */
 function buildStandaloneContext(config?: AIServiceConfig): WorkflowContext {
@@ -50,17 +66,45 @@ function buildStandaloneContext(config?: AIServiceConfig): WorkflowContext {
  */
 export async function generateDramaScript(
   input: DramaScriptInput,
-  config?: AIServiceConfig
+  config?: AIServiceConfig,
+  options?: { userId: string }
 ): Promise<DramaScriptArtifact> {
+  const marketResearch =
+    input.marketResearch ??
+    (await researchDramaMarket(
+      DramaResearchInputZ.parse(input),
+      config,
+      options?.userId
+        ? await getUserDramaSearchConfig(options.userId)
+        : undefined
+    ));
   const agent = new DramaScriptAgent();
   const ctx = buildStandaloneContext(config);
-  const result = await agent.run(input, ctx);
+  const marketGuidance = options?.userId
+    ? await (
+        await import("./market-guidance")
+      ).readMarketGuidance(options.userId)
+    : null;
+  const result = await agent.run(
+    { ...input, marketResearch, ...(marketGuidance ? { marketGuidance } : {}) },
+    ctx
+  );
 
   if (!result.success || !result.data) {
     throw new Error(result.error ?? "短剧脚本生成失败");
   }
 
-  return result.data;
+  // 写与审分离；完整研究快照先附原稿再审核，确保审核指纹绑定实际输入。
+  const artifact = {
+    ...result.data,
+    marketResearch,
+    ...(marketGuidance ? { marketGuidance } : {}),
+  };
+  const hookReview = await reviewDramaHooks(artifact, config);
+  const reviewed = { ...artifact, hookReview };
+  if (!hookReview.pass || hookReview.status !== "PASS")
+    throw new DramaScriptReviewError(reviewed);
+  return reviewed;
 }
 
 /**
@@ -71,6 +115,8 @@ export async function generateStoryboardTable(
   script: DramaScriptArtifact,
   config?: AIServiceConfig
 ): Promise<StoryboardTableArtifact> {
+  if (!hasCurrentPassingDramaHookReview(script))
+    throw new Error("脚本缺少当前有效的钩子审核，请重新创作并审核后生成分镜表");
   const agent = new StoryboardTableAgent();
   const ctx = buildStandaloneContext(config);
   const result = await agent.run(script, ctx);

@@ -29,6 +29,7 @@ import {
 } from "@/lib/ai-disclosure";
 import type { GenerationParams } from "@/types/project";
 import { normalizeSubtitleOverrides } from "@/lib/subtitle-overrides";
+import { z } from "zod";
 
 const log = createLogger("lib:generation-params-normalize");
 
@@ -72,10 +73,22 @@ export const GENERATION_PARAM_KEY_MAP: Record<keyof GenerationParams, true> = {
   producerReview: true,
   renderStrategy: true,
   genre: true,
+  dramaWriting: true,
   aiDisclosure: true,
 };
 
 const GENERATION_PARAM_KEYS = new Set(Object.keys(GENERATION_PARAM_KEY_MAP));
+const DramaWritingZ = z.object({
+  worldview: z.string().trim().min(1).max(8000),
+  protagonist: z.string().trim().max(2000),
+  research: z
+    .object({
+      taskId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+      genre: z.string().max(100),
+      style: z.string().max(100),
+    })
+    .optional(),
+});
 
 /**
  * 白名单 + 范围校验 generationParams，防止任意 JSON 落库。
@@ -87,6 +100,8 @@ export function normalizeGenerationParams(
   if (!input || typeof input !== "object") return undefined;
   const src = input as Record<string, unknown>;
   const out: Record<string, unknown> = {};
+  const writing = DramaWritingZ.safeParse(src.dramaWriting);
+  if (writing.success) out.dramaWriting = writing.data;
   if (Array.isArray(src.subtitleOverrides)) {
     out.subtitleOverrides = normalizeSubtitleOverrides(src.subtitleOverrides);
   }

@@ -76,8 +76,8 @@ export interface SegmentedVideoArgs {
   /**
    * 剪辑节奏回归（批2）：单段路径下，把 provider 返回的片段裁到 requestedSeconds
    * 的叙事目标时长（保头砍尾），恢复漫剧 1–4s 快切节奏。true 时豁免裁剪（高潮/
-   * 动作镜需要完整时长）。缺省 false（裁剪）。仅作用于单段路径——多段是用户明确
-   * 要的长视频（>单档能力），永不裁剪。
+   * 动作镜的显式保留）。缺省 false，单段与多段均按叙事目标裁剪。
+   * 首尾帧插值保留整链末帧锚点，不裁掉其终态；输出仍报告真实素材时长。
    */
   exemptFromTrim?: boolean;
 }
@@ -93,7 +93,7 @@ export interface SegmentedVideoResult {
    */
   measuredDurationSeconds?: number;
   /**
-   * 裁剪前 provider 返回的原始实测时长（秒），仅单段裁剪路径填充。
+   * 裁剪前 provider 返回的原始实测时长（秒）；多段为全部已生成原片的实测总长。
    * 保留原始值供排障（对比目标 vs provider 实出），不用于回写。
    */
   rawMeasuredDurationSeconds?: number;
@@ -110,7 +110,10 @@ export interface SegmentedVideoResult {
 /** 单段元数据（排障 / 部分失败留痕） */
 export interface SegmentMeta {
   url: string;
+  /** 原片URL的实测长度（探测未知时仍保留旧规划估值）。 */
   seconds: number;
+  /** 实际保留并参与拼接的长度；裁剪时记录，不能改写原片URL的长度。 */
+  retainedSeconds?: number;
 }
 
 /**
@@ -230,6 +233,10 @@ export async function generateSceneVideoSegmented(
 ): Promise<SegmentedVideoResult> {
   const plan = planVideoSegments(args.requestedSeconds, args.capability);
   const total = plan.segments.length;
+  const providerStoresResult =
+    args.config?.protocol === "muse2api" ||
+    args.config?.protocol === "jimeng-cli" ||
+    usesAsyncVideoApi(args.config);
 
   // 生成单段（内部辅助）：按段序决定首帧图、是否下发 duration / 尾帧。
   const generateOneSegment = async (
@@ -279,7 +286,7 @@ export async function generateSceneVideoSegmented(
       // 零回归透传（不下载、不裁剪、不上传）——URL 是 provider 临时地址，route 转存
       return {
         videoUrl: url,
-        isSelfHosted: usesAsyncVideoApi(args.config),
+        isSelfHosted: providerStoresResult,
         segments: [{ url, seconds: seg.targetSeconds }],
       };
     }
@@ -293,13 +300,13 @@ export async function generateSceneVideoSegmented(
       const finalBuffer = needTrim
         ? await trimVideoToDuration(buffer, target)
         : buffer;
-      // 实测裁剪后时长（回写 Scene.duration 用真实值，探测失败回落目标）
-      let measured = target;
+      // 目标不等于实测：探测失败保留未知，让调用方重探，不伪造目标已兑现。
+      let measured: number | undefined;
       try {
-        measured = await measureBufferDuration(finalBuffer);
-        if (measured <= 0) measured = target;
+        const probed = await measureBufferDuration(finalBuffer);
+        if (Number.isFinite(probed) && probed > 0) measured = probed;
       } catch {
-        measured = target;
+        measured = undefined;
       }
       const trimmedUrl = await uploadFile(finalBuffer, {
         fileName: `scene_${args.sceneId ?? "unknown"}_trimmed_${Date.now()}.mp4`,
@@ -313,7 +320,9 @@ export async function generateSceneVideoSegmented(
         measuredDurationSeconds: measured,
         rawMeasuredDurationSeconds: rawSeconds > 0 ? rawSeconds : undefined,
         isSelfHosted: true,
-        segments: [{ url: trimmedUrl, seconds: Math.round(measured) }],
+        segments: [
+          { url: trimmedUrl, seconds: Math.round(measured ?? target) },
+        ],
       };
     } catch (err) {
       log.warn("单段裁剪失败，降级透传 provider 原片段", {
@@ -323,7 +332,7 @@ export async function generateSceneVideoSegmented(
       });
       return {
         videoUrl: url,
-        isSelfHosted: usesAsyncVideoApi(args.config),
+        isSelfHosted: providerStoresResult,
         segments: [{ url, seconds: seg.targetSeconds }],
       };
     }
@@ -339,8 +348,17 @@ export async function generateSceneVideoSegmented(
   const buffers: Buffer[] = [];
   const segmentMeta: SegmentMeta[] = [];
   let nextFirstFrame = args.imageUrl;
+  const narrativeTarget = clampSceneDuration(args.requestedSeconds);
+  const trimChain =
+    !args.exemptFromTrim &&
+    !(args.capability.supportsFirstLastFrame && !!args.lastFrameImage);
+  let retainedSeconds = 0;
+  let rawTotalSeconds = 0;
+  let rawDurationKnown = true;
 
   for (let i = 0; i < total; i += 1) {
+    // 预算已实际用尽时不再提交后续付费段；正常路径每段都被限制在本段预算内。
+    if (trimChain && narrativeTarget - retainedSeconds <= 0.04) break;
     const seg = plan.segments[i];
     const isLast = i === total - 1;
 
@@ -349,15 +367,41 @@ export async function generateSceneVideoSegmented(
       const rawUrl = await generateOneSegment(seg, nextFirstFrame, isLast);
 
       // 下载该段字节 + 实测时长（供拼接与总时长）
-      const { buffer, seconds } = await downloadSegment(rawUrl);
-      buffers.push(buffer);
-      segmentMeta.push({
+      let { buffer, seconds } = await downloadSegment(rawUrl);
+      if (Number.isFinite(seconds) && seconds > 0) rawTotalSeconds += seconds;
+      else rawDurationKnown = false;
+      const meta: SegmentMeta = {
         url: rawUrl,
         seconds: seconds > 0 ? seconds : seg.targetSeconds,
-      });
+      };
+      segmentMeta.push(meta);
+      if (trimChain) {
+        // targetSeconds 是生成档位；最后一段只占用剩余叙事预算，不能拿档位作镜长。
+        const budget = Math.min(
+          seg.targetSeconds,
+          narrativeTarget - retainedSeconds
+        );
+        if (
+          !Number.isFinite(seconds) ||
+          seconds <= 0 ||
+          seconds > budget + 0.1
+        ) {
+          buffer = await trimVideoToDuration(buffer, budget);
+          seconds = await measureBufferDuration(buffer);
+          if (
+            !Number.isFinite(seconds) ||
+            seconds <= 0 ||
+            seconds > budget + 0.1
+          )
+            throw new Error("裁剪后实际时长无法确认或超出叙事预算");
+          meta.retainedSeconds = seconds;
+        }
+      }
+      buffers.push(buffer);
+      retainedSeconds += meta.retainedSeconds ?? meta.seconds;
 
-      // 为下一段准备首帧：提取本段末帧 → 上传得自有 URL（storage 门面）
-      if (!isLast) {
+      // 下一段从实际保留片段末帧承接，不能取已被剪掉的未来状态。
+      if (!isLast && (!trimChain || narrativeTarget - retainedSeconds > 0.04)) {
         const frameBuffer = await extractLastFrame(buffer);
         nextFirstFrame = await uploadFile(frameBuffer, {
           fileName: `scene_${args.sceneId ?? "unknown"}_seg${i}_lastframe_${Date.now()}.jpg`,
@@ -413,7 +457,8 @@ export async function generateSceneVideoSegmented(
     await mkdir(path.dirname(probeTmp), { recursive: true });
     await writeFile(probeTmp, merged);
     const seconds = await getMediaDuration(probeTmp);
-    if (seconds > 0) measuredDurationSeconds = seconds;
+    if (Number.isFinite(seconds) && seconds > 0)
+      measuredDurationSeconds = seconds;
   } catch (err) {
     log.warn("拼接视频总时长探测失败", {
       error: err instanceof Error ? err.message : String(err),
@@ -429,6 +474,7 @@ export async function generateSceneVideoSegmented(
   return {
     videoUrl,
     measuredDurationSeconds,
+    rawMeasuredDurationSeconds: rawDurationKnown ? rawTotalSeconds : undefined,
     isSelfHosted: true,
     segments: segmentMeta,
   };

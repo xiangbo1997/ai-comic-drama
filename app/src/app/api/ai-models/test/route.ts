@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
 import { prisma } from "@/lib/prisma";
 import { assertSafeUrl } from "@/lib/url-guard";
 import {
@@ -30,9 +31,9 @@ export async function POST(request: Request) {
       apiProtocol,
     } = body;
 
-    if (!providerId || !apiKey) {
+    if (!providerId) {
       return NextResponse.json(
-        { error: "providerId 和 apiKey 是必填项" },
+        { error: "providerId 是必填项" },
         { status: 400 }
       );
     }
@@ -46,7 +47,22 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "提供商不存在" }, { status: 404 });
     }
 
-    const effectiveBaseUrl = customBaseUrl || provider.baseUrl;
+    const effectiveProtocol = apiProtocol || provider.apiProtocol;
+    const isJimengCli = effectiveProtocol === "jimeng-cli";
+    if (isJimengCli) {
+      if (provider.category !== "VIDEO")
+        return NextResponse.json(
+          { error: "即梦 CLI 仅支持视频模型" },
+          { status: 400 }
+        );
+      const issue = jimengCliAccessIssue(session.user.id);
+      if (issue) return NextResponse.json({ error: issue }, { status: 403 });
+    } else if (!apiKey) {
+      return NextResponse.json({ error: "请输入 API Key" }, { status: 400 });
+    }
+    const effectiveBaseUrl = isJimengCli
+      ? null
+      : customBaseUrl || provider.baseUrl;
 
     // SSRF 防护：customBaseUrl 由用户完全控制，直接 fetch 会被诱导访问
     // 云元数据(169.254.169.254)/内网。校验协议白名单 + DNS 解析后内网拦截。
@@ -61,13 +77,12 @@ export async function POST(request: Request) {
       }
     }
 
-    const effectiveProtocol = apiProtocol || provider.apiProtocol;
-
     const startTime = Date.now();
     const testResult = await testProviderConnectivity({
       category: provider.category as ProviderCategory,
       slug: provider.slug,
-      apiKey,
+      apiKey: isJimengCli ? "" : apiKey,
+      configOwnerId: session.user.id,
       baseUrl: effectiveBaseUrl,
       modelId,
       extraConfig,

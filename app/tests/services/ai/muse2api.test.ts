@@ -1,0 +1,222 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AIServiceConfig } from "@/types";
+
+const deps = vi.hoisted(() => ({ fetch: vi.fn(), upload: vi.fn() }));
+vi.mock("@/lib/url-guard", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/url-guard")>()),
+  safeFetch: deps.fetch,
+}));
+vi.mock("@/services/storage", () => ({ uploadFile: deps.upload }));
+
+import {
+  generateMuseVideoToFile,
+  muse2apiVideo,
+} from "@/services/ai/providers/muse2api";
+import { getVideoProvider } from "@/services/ai/provider-factory";
+import { testProviderConnectivity } from "@/services/ai/connectivity-test";
+import {
+  API_PROTOCOLS,
+  generateUrlPreview,
+} from "@/app/(dashboard)/settings/ai-models/components/types";
+
+const config: AIServiceConfig = {
+  protocol: "muse2api",
+  model: "muse-video",
+  baseUrl: "https://muse.example/v1/",
+  apiKey: "fake-muse-key",
+};
+const firstFrame = "data:image/png;base64,AAAA";
+const reference = "data:image/jpeg;base64,BBBB";
+const mp4 = Buffer.from("0000ftyp0000", "ascii");
+
+function completeWith(result: { filename?: string; url?: string }) {
+  deps.fetch
+    .mockResolvedValueOnce(Response.json({ id: "task_123", status: "queued" }))
+    .mockResolvedValueOnce(Response.json({ status: "completed", result }))
+    .mockResolvedValueOnce(
+      new Response(Uint8Array.from(mp4), {
+        headers: { "Content-Type": "video/mp4" },
+      })
+    );
+}
+
+describe("Muse2API 视频适配", () => {
+  let directory: string;
+  let path: string;
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    directory = await mkdtemp(join(tmpdir(), "muse-video-test-"));
+    path = join(directory, "output.mp4");
+  });
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("起始画面与资产参考保持顺序，鉴权和下载均留在配置源站", async () => {
+    completeWith({ url: "https://different.example/v1/media/video_1.mp4" });
+    const submitted = vi.fn().mockResolvedValue(undefined);
+    await generateMuseVideoToFile(
+      {
+        imageUrl: firstFrame,
+        referenceImages: [reference],
+        onTaskSubmitted: submitted,
+        prompt: "镜头跟拍。",
+        identityPrompt: "保留发型。",
+        aspectRatio: "9:16",
+        duration: 7,
+      },
+      config,
+      path
+    );
+    expect(await readFile(path)).toEqual(mp4);
+    expect(submitted).toHaveBeenCalledWith("task_123");
+    expect(submitted.mock.invocationCallOrder[0]).toBeLessThan(
+      deps.fetch.mock.invocationCallOrder[1]
+    );
+    const [create, query, media] = deps.fetch.mock.calls;
+    expect([create[0], query[0], media[0]]).toEqual([
+      "https://muse.example/v1/videos",
+      "https://muse.example/v1/videos/task_123",
+      "https://muse.example/v1/media/video_1.mp4",
+    ]);
+    expect(media[1]).toMatchObject({
+      redirect: "error",
+      headers: { Authorization: "Bearer fake-muse-key" },
+    });
+    const payload = JSON.parse(create[1].body);
+    expect(payload).toMatchObject({
+      model: "muse-video",
+      images: [{ url: firstFrame }, { url: reference }],
+      aspect_ratio: "9:16",
+      duration: 7,
+    });
+    expect(payload.prompt).toContain("[图1] 是运动起点");
+    expect(payload.prompt).toContain("保留发型");
+  });
+
+  it("直接提交资产参考可以省略分镜图", async () => {
+    completeWith({ filename: "asset_reference.mp4" });
+    await generateMuseVideoToFile(
+      { referenceImages: [reference] },
+      config,
+      path
+    );
+    const payload = JSON.parse(deps.fetch.mock.calls[0][1].body);
+    expect(payload.images).toEqual([{ url: reference }]);
+    expect(payload.prompt).toContain("[图1] 及其余附图只用于");
+    expect(payload.prompt).toContain("重新构图");
+  });
+
+  it("从已有任务续查，不创建重复任务，完成后按用户存储", async () => {
+    deps.fetch
+      .mockResolvedValueOnce(
+        Response.json({ status: "completed", result: { filename: "same.mp4" } })
+      )
+      .mockResolvedValueOnce(new Response(Uint8Array.from(mp4)));
+    deps.upload.mockResolvedValue("/media/saved.mp4");
+    expect(getVideoProvider("muse2api")).toBe(muse2apiVideo);
+    await expect(
+      muse2apiVideo.generateVideo(
+        {
+          imageUrl: "",
+          resumeTaskId: "existing_task",
+          storageContext: { userId: "owner", projectId: "project" },
+        },
+        config
+      )
+    ).resolves.toBe("/media/saved.mp4");
+    expect(deps.fetch).toHaveBeenCalledTimes(2);
+    expect(deps.fetch.mock.calls[0][0]).toBe(
+      "https://muse.example/v1/videos/existing_task"
+    );
+    expect(deps.upload).toHaveBeenCalledWith(
+      mp4,
+      expect.objectContaining({
+        userId: "owner",
+        projectId: "project",
+        contentType: "video/mp4",
+      })
+    );
+  });
+
+  it("模糊的提交异常只调用一次，牵涉上游密钥的正文不回显", async () => {
+    deps.fetch.mockResolvedValue(
+      new Response("fake-muse-key", { status: 502 })
+    );
+    await expect(generateMuseVideoToFile({}, config, path)).rejects.toThrow(
+      "Muse 视频创建结果需核对（HTTP 502）"
+    );
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("校验尾帧和参考图数量，拒绝后无上游请求", async () => {
+    await expect(
+      generateMuseVideoToFile({ lastFrameImage: firstFrame }, config, path)
+    ).rejects.toThrow("关闭指定结束画面");
+    await expect(
+      generateMuseVideoToFile(
+        {
+          imageUrl: firstFrame,
+          referenceImages: Array.from(
+            { length: 10 },
+            (_, index) => `https://assets.example/${index}.png`
+          ),
+        },
+        config,
+        path
+      )
+    ).rejects.toThrow("最多接收 10 张图");
+    expect(deps.fetch).not.toHaveBeenCalled();
+  });
+
+  it("拒绝异常取片路径和假 MP4", async () => {
+    deps.fetch.mockResolvedValueOnce(
+      Response.json({
+        status: "completed",
+        result: {
+          filename: "../secret.mp4",
+          url: "https://redirect.example/admin",
+        },
+      })
+    );
+    await expect(
+      generateMuseVideoToFile({ resumeTaskId: "bad_file" }, config, path)
+    ).rejects.toThrow("缺少 MP4 文件名");
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+    deps.fetch
+      .mockResolvedValueOnce(
+        Response.json({ status: "completed", url: "/v1/media/invalid.mp4" })
+      )
+      .mockResolvedValueOnce(new Response("<html>bad</html>"));
+    await expect(
+      generateMuseVideoToFile({ resumeTaskId: "bad_content" }, config, path)
+    ).rejects.toThrow("非 MP4 内容");
+  });
+
+  it("模型设置显示实际接口，连通测试只查询模型登记", async () => {
+    const protocol = API_PROTOCOLS.find((item) => item.id === "muse2api")!;
+    expect(generateUrlPreview(config.baseUrl, protocol, "VIDEO")).toBe(
+      "https://muse.example/v1/videos"
+    );
+    deps.fetch.mockResolvedValue(
+      Response.json({ data: [{ id: "muse-video" }] })
+    );
+    const result = await testProviderConnectivity({
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+      apiProtocol: config.protocol,
+      slug: "custom-muse",
+      category: "VIDEO",
+      extraConfig: null,
+    });
+    expect(result.success).toBe(true);
+    expect(deps.fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://muse.example/v1/models",
+      expect.objectContaining({ method: "GET" })
+    );
+  });
+});

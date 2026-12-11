@@ -17,6 +17,9 @@ interface CharacterManagerDialogProps {
   allCharacters: Character[];
   selectedCharacterIds: Set<string>;
   isSaving: boolean;
+  isLoading?: boolean;
+  loadError?: string;
+  onRetry?: () => void;
   onToggleCharacter: (id: string) => void;
   onSave: () => void;
   onClose: () => void;
@@ -27,6 +30,9 @@ export function CharacterManagerDialog({
   allCharacters,
   selectedCharacterIds,
   isSaving,
+  isLoading,
+  loadError,
+  onRetry,
   onToggleCharacter,
   onSave,
   onClose,
@@ -46,7 +52,20 @@ export function CharacterManagerDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex-1 overflow-y-auto p-4">
-          {allCharacters.length === 0 ? (
+          {isLoading ? (
+            <p role="status">正在读取角色…</p>
+          ) : loadError ? (
+            <div role="alert" className="space-y-2">
+              <p>{loadError}</p>
+              <button
+                type="button"
+                className="text-primary hover:underline"
+                onClick={onRetry}
+              >
+                重新读取角色
+              </button>
+            </div>
+          ) : allCharacters.length === 0 ? (
             <div className="text-muted-foreground py-8 text-center">
               <Users size={48} className="mx-auto mb-4 opacity-50" />
               <p>暂无角色</p>
@@ -116,7 +135,8 @@ export function CharacterManagerDialog({
           </button>
           <button
             onClick={onSave}
-            disabled={isSaving}
+            disabled={isSaving || isLoading || !!loadError}
+            aria-busy={isSaving || undefined}
             className="bg-primary hover:bg-primary/90 disabled:bg-secondary flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 transition"
           >
             {isSaving ? (
@@ -124,7 +144,7 @@ export function CharacterManagerDialog({
             ) : (
               <Check size={18} />
             )}
-            保存
+            {isSaving ? "正在保存项目角色…" : "保存项目角色"}
           </button>
         </DialogFooter>
       </DialogContent>

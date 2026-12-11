@@ -1,0 +1,24 @@
+[Unit]
+Description=AI Comic Drama durable asset library worker
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/software/ai-comic-drama/app
+EnvironmentFile=/software/ai-comic-drama/app/.env.local
+Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--max-old-space-size=768
+ExecStartPre=/usr/bin/node /software/ai-comic-drama/app/build/asset-worker.cjs --check
+ExecStart=/usr/bin/node /software/ai-comic-drama/app/build/asset-worker.cjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=360
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -198,6 +198,13 @@ export interface ReviewReport {
   grade: ReviewGrade;
   sections: ReviewSection[];
   suggestions: ReviewSuggestion[];
+  /** 本报告不是最终成片放行凭证。 */
+  evidenceScope?: {
+    kind: "project_preflight";
+    narrative: "current" | "stale" | "unknown";
+    continuity: "current" | "stale" | "unknown";
+    unverified: string[];
+  };
 }
 
 /** assembleReviewReport 的入参 */
@@ -303,7 +310,22 @@ export function assembleReviewReport(
   ];
   const grade = computeGrade(sections);
 
-  return { grade, sections, suggestions };
+  return {
+    grade,
+    sections,
+    suggestions,
+    evidenceScope: {
+      kind: "project_preflight",
+      narrative: input.narrativeReview?.freshness ?? "unknown",
+      continuity: input.continuitySummary?.freshness ?? "unknown",
+      unverified: [
+        "实际成片连续动作",
+        "全片主观听审与音画同步",
+        "实际字幕内容与可读性",
+        "封面承诺兑现",
+      ],
+    },
+  };
 }
 
 /**
@@ -652,7 +674,7 @@ function splitDialogueSentences(text: string): string[] {
  *  4) 对白单句 >15 字 → 逐镜 suggestion（最多列 5 条，超出汇总一条）。
  *  5) 单镜 >4s 且 cameraMovement∈{static,空} 且无 actionBeat → 逐镜「加镜内运动」建议。
  *
- * 节末注明：画风统一 / 音画同步 / 角色跨镜一致由连贯性体检（AI 场记）覆盖。
+ * 节末注明：AI 场记仅比较实际分镜图片及文本；连续动作、音轨与音画同步仍需检查实际成片。
  */
 function buildRedlineSection(
   scenes: ReviewScene[],
@@ -668,7 +690,7 @@ function buildRedlineSection(
       status: "warn",
       lines: [
         "尚无分镜，无法体检红线。",
-        "画风统一 / 音画同步 / 角色跨镜一致由连贯性体检（AI 场记）覆盖。",
+        "AI 场记仅比较实际分镜图片及文本；连续动作、音轨与音画同步仍需检查实际成片。",
       ],
     };
   }
@@ -808,7 +830,9 @@ function buildRedlineSection(
   }
 
   // 分工声明：非机检可覆盖的视觉红线归属连贯性体检
-  lines.push("画风统一 / 音画同步 / 角色跨镜一致由连贯性体检（AI 场记）覆盖。");
+  lines.push(
+    "AI 场记仅比较实际分镜图片及文本；连续动作、音轨与音画同步仍需检查实际成片。"
+  );
 
   const status: ReviewSectionStatus = badHit ? "bad" : warnHit ? "warn" : "ok";
   return { key: "redline", title: "红果红线", status, lines };

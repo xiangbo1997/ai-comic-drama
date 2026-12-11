@@ -6,6 +6,7 @@ import {
   createProducerDraftFinalizer,
   getProducerRun,
   runDramaScript,
+  runImportedScript,
 } from "@/lib/producer-client";
 import { draftWorldview, draftCharacterRoster } from "@/lib/assist-client";
 import type { ProducerRunSnapshot } from "@/lib/producer-run";
@@ -17,6 +18,7 @@ vi.mock("@/lib/producer-client", () => ({
   createProducerDraftFinalizer: vi.fn(() => finalizer),
   getProducerRun: vi.fn(),
   runDramaScript: vi.fn(),
+  runImportedScript: vi.fn(),
 }));
 vi.mock("@/lib/assist-client", () => ({
   draftWorldview: vi.fn(),
@@ -79,6 +81,85 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 describe("服务端checkpoint驱动续跑", () => {
+  it("导入脚本复用原稿分析人物，不起草世界观或猜外貌", async () => {
+    const imported = {
+      ...artifact,
+      importAnalysis: {
+        summary: "母亲与Alex相遇",
+        sourceHash: "a".repeat(64),
+        sourceLength: 10,
+        characters: [
+          {
+            name: "Alex",
+            aliases: [],
+            gender: "",
+            age: "",
+            description: "门旁的人",
+            sourceQuote: "Alex站在门旁",
+          },
+        ],
+        warnings: [],
+        fidelityStatus: "SOURCE_BOUND" as const,
+      },
+    };
+    let run = {
+      ...makeRun(),
+      projectId: null as string | null,
+      completedSteps: [] as ProducerRunSnapshot["completedSteps"],
+      settings: {
+        ...makeRun().settings,
+        mode: "script" as const,
+        sourceText: "Alex站在门旁。",
+      },
+      createdCharNames: [] as string[],
+    };
+    vi.mocked(runImportedScript).mockResolvedValue({
+      scriptId: "imported",
+      artifact: imported,
+    });
+    vi.mocked(advanceProducerRun).mockImplementation(async (_id, action) => {
+      if (action.action === "worldview")
+        run = {
+          ...run,
+          worldviewDraft: action.draft,
+          completedSteps: ["worldview"],
+        };
+      if (action.action === "project")
+        run = {
+          ...run,
+          projectId: "p1",
+          completedSteps: [...run.completedSteps, "project"],
+        };
+      if (action.action === "script")
+        run = {
+          ...run,
+          artifact: imported,
+          scriptId: "imported",
+          completedSteps: [...run.completedSteps, "script"],
+        };
+      if (action.action === "roster")
+        run = { ...run, roster: action.roster } as typeof run;
+      if (action.action === "character")
+        run = { ...run, createdCharNames: [action.name] };
+      if (action.action === "characters")
+        run = { ...run, completedSteps: [...run.completedSteps, "characters"] };
+      return run;
+    });
+    await continueProducerRun("run1", vi.fn(), vi.fn());
+    expect(draftWorldview).not.toHaveBeenCalled();
+    expect(runDramaScript).not.toHaveBeenCalled();
+    expect(draftCharacterRoster).not.toHaveBeenCalled();
+    expect(runImportedScript).toHaveBeenCalledWith(
+      "p1",
+      expect.objectContaining({ sourceText: "Alex站在门旁。" })
+    );
+    expect(createAndLinkCharacter).toHaveBeenCalledWith(
+      "p1",
+      "Alex",
+      expect.objectContaining({ gender: "", age: "" }),
+      { skipAppearance: true }
+    );
+  });
   it("从空checkpoint完整执行五步并持久保存每步产物", async () => {
     let run: ProducerRunSnapshot = {
       ...makeRun(),
@@ -302,4 +383,61 @@ describe("服务端checkpoint驱动续跑", () => {
     );
     expect(finalizer).not.toHaveBeenCalled();
   });
+});
+
+it("AI审核仍待确认时保存草稿并暂停，不展示失败或继续建角色/分镜", async () => {
+  const pendingArtifact = {
+    ...artifact,
+    importAnalysis: {
+      summary: "待审阅",
+      sourceHash: "a".repeat(64),
+      sourceLength: 10,
+      characters: [],
+      warnings: [],
+      fidelityStatus: "UNVERIFIED" as const,
+      review: {
+        status: "needs_review" as const,
+        summary: "还有待核对项",
+        issues: ["画面信息不足"],
+        rounds: 3,
+        repaired: false,
+      },
+    },
+  };
+  let run: ProducerRunSnapshot = {
+    ...makeRun(),
+    artifact: undefined,
+    completedSteps: ["worldview", "project"],
+    settings: { ...makeRun().settings, mode: "script", sourceText: "原稿" },
+    createdCharNames: [],
+  };
+  vi.mocked(runImportedScript).mockResolvedValue({
+    scriptId: "pending",
+    artifact: pendingArtifact,
+  });
+  vi.mocked(advanceProducerRun).mockImplementation(async (_id, action) => {
+    if (action.action === "claim") run = { ...run, status: "running" };
+    if (action.action === "script")
+      run = {
+        ...run,
+        artifact: pendingArtifact,
+        scriptId: action.scriptId,
+        completedSteps: ["worldview", "project", "script"],
+      };
+    if (action.action === "release")
+      run = { ...run, status: "paused", error: action.error ?? null };
+    return run;
+  });
+  const result = await continueProducerRun("run1", vi.fn(), vi.fn());
+  expect(result.status).toBe("paused");
+  expect(result.error).toBeNull();
+  expect(createAndLinkCharacter).not.toHaveBeenCalled();
+  expect(finalizer).not.toHaveBeenCalled();
+  expect(advanceProducerRun).toHaveBeenCalledWith(
+    "run1",
+    expect.objectContaining({ action: "release" })
+  );
+  // 再次继续会重新进入审核，不把待审阅当作已通过而跳到角色建档。
+  await continueProducerRun("run1", vi.fn(), vi.fn());
+  expect(runImportedScript).toHaveBeenCalledTimes(2);
 });

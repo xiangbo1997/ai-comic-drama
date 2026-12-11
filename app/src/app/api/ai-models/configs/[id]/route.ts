@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
 import { prisma } from "@/lib/prisma";
 import {
   encrypt,
@@ -68,10 +69,14 @@ export async function GET(
           ? null
           : config.testStatus,
       lastTestedAt: config.lastTestedAt,
-      hasApiKey: !!config.apiKey,
-      apiKeyMasked: config.apiKey
-        ? maskApiKey(decrypt(config.apiKey, config.apiKeyIv))
-        : null,
+      hasApiKey:
+        (config.apiProtocol || config.provider.apiProtocol) !== "jimeng-cli" &&
+        !!config.apiKey,
+      apiKeyMasked:
+        (config.apiProtocol || config.provider.apiProtocol) !== "jimeng-cli" &&
+        config.apiKey
+          ? maskApiKey(decrypt(config.apiKey, config.apiKeyIv))
+          : null,
       // 先解密再掩码：库中敏感值是 enc:v1: 密文，直接掩码等于把密文前后缀
       // 回吐给前端（既无意义，也会让 PUT 的「掩码即未编辑」判据失效）。
       extraConfig: maskExtraConfig(decryptExtraConfig(config.extraConfig)),
@@ -123,6 +128,20 @@ export async function PUT(
       return NextResponse.json({ error: "配置不存在" }, { status: 404 });
     }
 
+    const isJimengCli =
+      (apiProtocol ||
+        existingConfig.apiProtocol ||
+        existingConfig.provider.apiProtocol) === "jimeng-cli";
+    if (isJimengCli) {
+      if (existingConfig.provider.category !== "VIDEO")
+        return NextResponse.json(
+          { error: "即梦 CLI 仅支持视频模型" },
+          { status: 400 }
+        );
+      const issue = jimengCliAccessIssue(session.user.id);
+      if (issue) return NextResponse.json({ error: issue }, { status: 403 });
+    }
+
     const effectiveExtra = {
       ...(existingConfig.extraConfig &&
       typeof existingConfig.extraConfig === "object"
@@ -148,8 +167,8 @@ export async function PUT(
     // 准备更新数据
     const updateData: Record<string, unknown> = {};
 
-    if (apiKey !== undefined) {
-      const { encrypted, iv } = encrypt(apiKey);
+    if (isJimengCli || apiKey !== undefined) {
+      const { encrypted, iv } = encrypt(isJimengCli ? "" : apiKey);
       updateData.apiKey = encrypted;
       updateData.apiKeyIv = iv;
       updateData.testStatus = null;
@@ -218,9 +237,9 @@ export async function PUT(
       updateData.isDefault = isDefault;
     }
 
-    if (customBaseUrl !== undefined) {
+    if (isJimengCli || customBaseUrl !== undefined) {
       // SSRF 第一道闸：落库前拦非法协议 / 内网字面量（运行时再做 DNS 级校验）
-      if (customBaseUrl) {
+      if (!isJimengCli && customBaseUrl) {
         try {
           assertSafeUrlLiteral(customBaseUrl);
         } catch (e) {
@@ -230,7 +249,7 @@ export async function PUT(
           );
         }
       }
-      updateData.customBaseUrl = customBaseUrl || null;
+      updateData.customBaseUrl = isJimengCli ? null : customBaseUrl || null;
       if ((customBaseUrl || null) !== existingConfig.customBaseUrl) {
         updateData.testStatus = null;
         updateData.lastTestedAt = null;
@@ -249,14 +268,13 @@ export async function PUT(
       updateData.customModels = customModels || null;
     }
 
-    if (authType !== undefined) {
-      updateData.authType = authType;
+    if (isJimengCli || authType !== undefined) {
+      updateData.authType = isJimengCli ? "OAUTH" : authType;
     }
 
-    if (tokenExpiresAt !== undefined) {
-      updateData.tokenExpiresAt = tokenExpiresAt
-        ? new Date(tokenExpiresAt)
-        : null;
+    if (isJimengCli || tokenExpiresAt !== undefined) {
+      updateData.tokenExpiresAt =
+        !isJimengCli && tokenExpiresAt ? new Date(tokenExpiresAt) : null;
     }
 
     const config = await prisma.userAIConfig.update({

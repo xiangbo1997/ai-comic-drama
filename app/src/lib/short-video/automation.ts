@@ -1,5 +1,22 @@
 import { z } from "zod";
-import { TimeZoneZ, VersionZ } from "./contracts";
+import { SocialPlatformZ, TimeZoneZ, VersionZ } from "./contracts";
+import { SkillSelectionZ } from "./skills";
+
+export const SCIENCE_CATEGORIES = {
+  ALL: "生活物理综合",
+  KITCHEN: "厨房与食物",
+  MATERIALS: "衣物与材料",
+  SOUND: "声音与耳机",
+  OPTICS: "光学与屏幕",
+  APPLIANCES: "电器与电磁",
+  BALANCE: "运动与平衡",
+  WEATHER: "出行与天气",
+} as const;
+export const PLATFORM_LABELS = {
+  DOUYIN: "抖音",
+  XIAOHONGSHU: "小红书",
+  KUAISHOU: "快手",
+} as const;
 const id = z.string().min(1).max(100);
 export const ClockTimeZ = z
   .string()
@@ -7,6 +24,24 @@ export const ClockTimeZ = z
 export const AutomationConfigZ = z
   .object({
     name: z.string().trim().min(1).max(80),
+    contentType: z.enum(["ABSTRACT", "LIFE_PHYSICS"]).default("ABSTRACT"),
+    scienceCategory: z
+      .enum(
+        Object.keys(SCIENCE_CATEGORIES) as [
+          keyof typeof SCIENCE_CATEGORIES,
+          ...Array<keyof typeof SCIENCE_CATEGORIES>,
+        ]
+      )
+      .default("ALL"),
+    sourcePlatforms: z
+      .array(SocialPlatformZ)
+      .min(1)
+      .max(3)
+      .refine((v) => new Set(v).size === v.length, "请勿重复选择来源平台")
+      .default(["DOUYIN"]),
+    scienceSkills: SkillSelectionZ.default([]),
+    targetPlatform: SocialPlatformZ.default("DOUYIN"),
+    deliveryMode: z.enum(["PACKAGE", "REVIEW", "AUTO"]).default("PACKAGE"),
     timeZone: TimeZoneZ,
     runAt: ClockTimeZ,
     publishAt: ClockTimeZ.default("20:00"),
@@ -17,11 +52,11 @@ export const AutomationConfigZ = z
     windowDays: z.number().int().min(1).max(7),
     dailyMaxCredits: z.number().int().min(1).max(100000),
     llmConfigId: id,
-    imageConfigId: id,
+    imageConfigId: z.string().max(100).default(""),
     videoConfigId: id.nullable(),
     ttsConfigId: id.nullable(),
     searchConfigId: id.nullable(),
-    templateId: id,
+    templateId: z.string().max(100).default(""),
     renderMode: z.enum(["video", "motion"]),
     ttsEnabled: z.boolean(),
     accountId: id.nullable().default(null),
@@ -34,9 +69,21 @@ export const AutomationConfigZ = z
   .strict()
   .superRefine((v, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: "custom", message });
-    if (v.renderMode === "video" && !v.videoConfigId)
+    if (v.contentType === "LIFE_PHYSICS") {
+      if (v.videosPerDay !== 3)
+        fail("生活物理当前每批审核3题，质量不足时不凑数");
+    } else if (!v.imageConfigId || !v.templateId)
+      fail("请选择图片模型和创作模板");
+    if (v.deliveryMode !== "PACKAGE" && !v.accountId)
+      fail("请选择目标平台的发布账号");
+    if (
+      v.contentType !== "LIFE_PHYSICS" &&
+      v.renderMode === "video" &&
+      !v.videoConfigId
+    )
       fail("视频模式请选择视频模型");
-    if (v.ttsEnabled && !v.ttsConfigId) fail("配音开启时请选择语音模型");
+    if (v.contentType !== "LIFE_PHYSICS" && v.ttsEnabled && !v.ttsConfigId)
+      fail("配音开启时请选择语音模型");
   });
 export type AutomationConfig = z.infer<typeof AutomationConfigZ>;
 export const AutomationCreateZ = z

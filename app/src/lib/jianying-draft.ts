@@ -61,6 +61,7 @@ export interface DraftVideoShot {
   materialHeight: number;
   /** 素材时长（μs）：视频=ffprobe 实测；图片=PHOTO_MATERIAL_DURATION_US */
   materialDurationUs: number;
+  sourceRange?: { startUs: number; durationUs: number };
   /** 镜头在视频轨上的起点（μs，逐镜累加，闭合无缝） */
   startUs: number;
   /**
@@ -81,6 +82,8 @@ export interface DraftVoiceClip {
   startUs: number;
   /** 片段时长（μs，= min(配音实长, 镜头时长)） */
   durationUs: number;
+  /** 跟随剪辑片段速度，旧配音保持原速。 */
+  speed?: number;
 }
 
 /** 全片背景音乐（单条主音乐） */
@@ -383,7 +386,9 @@ export function buildJianyingDraft(
 
     // source_timerange.end 不得超素材时长（对齐 video_segment.py:454）：
     // source 取 min(素材实长, 镜头时长)；图片素材时长≈3h，恒能容纳镜头时长。
-    const sourceDurationUs = Math.min(shot.materialDurationUs, shot.durationUs);
+    const sourceDurationUs =
+      shot.sourceRange?.durationUs ??
+      Math.min(shot.materialDurationUs, shot.durationUs);
     // 剪映的片段时间不变式：source.duration = target.duration * speed（video_segment.py:449）。
     // 视频实长 < 镜头时长时（source < target），必须把 speed 设为 source/target（<1，即慢放拉伸），
     // 让短视频铺满整个镜头且首尾对齐——这与参考库 pyJianYingDraft 完全一致。若强行 speed=1.0
@@ -405,7 +410,10 @@ export function buildJianyingDraft(
     speed.json.speed = speedRatio; // 变速素材与片段 speed 字段须同值
     videoSegments.push({
       ...seg,
-      source_timerange: { start: 0, duration: sourceDurationUs },
+      source_timerange: {
+        start: shot.sourceRange?.startUs ?? 0,
+        duration: sourceDurationUs,
+      },
       speed: speedRatio,
       volume: 1.0,
       extra_material_refs: [speed.id],
@@ -424,9 +432,14 @@ export function buildJianyingDraft(
       clip.materialDurationUs
     );
     const speed = buildSpeed();
+    const speedRatio = clip.speed ?? 1;
+    speed.json.speed = speedRatio;
     speedMaterials.push(speed.json);
 
-    const durationUs = Math.min(clip.materialDurationUs, clip.durationUs);
+    const durationUs = Math.min(
+      Math.round(clip.materialDurationUs / speedRatio),
+      clip.durationUs
+    );
     const seg = baseSegmentJson(
       genHexId(),
       materialId,
@@ -435,8 +448,14 @@ export function buildJianyingDraft(
     );
     voiceSegments.push({
       ...seg,
-      source_timerange: { start: 0, duration: durationUs },
-      speed: 1.0,
+      source_timerange: {
+        start: 0,
+        duration: Math.min(
+          clip.materialDurationUs,
+          Math.round(durationUs * speedRatio)
+        ),
+      },
+      speed: speedRatio,
       volume: 1.0,
       extra_material_refs: [speed.id],
       is_tone_modify: false,

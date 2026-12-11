@@ -24,6 +24,22 @@ import { isTrimExemptShot } from "@/lib/shot-timing";
 
 import { createLogger } from "@/lib/logger";
 import { runWithGenerationSlot } from "@/lib/generation-concurrency";
+import {
+  legacySceneHasFrozenAssets,
+  lockLegacySceneWriter,
+} from "@/services/assets/legacy-guard";
+import {
+  assetVideoInputIsCurrent,
+  generatePrivateShotVideo,
+  lockAssetVideoInput,
+  recordPrivateShotVideo,
+  resolveAssetVideoInput,
+  resolveAssetVideoModel,
+} from "@/services/assets/shot-video";
+import {
+  storyboardVideoInputs,
+  type StoryboardVideoInput,
+} from "@/lib/video-storyboard";
 const log = createLogger("api:generate:video");
 
 /**
@@ -306,6 +322,8 @@ export interface VideoJobBody {
   projectId?: string;
   sceneId?: string;
   videoConfigId?: string;
+  singleScene?: boolean;
+  assetVideoInput?: StoryboardVideoInput;
 }
 
 export async function submitVideoJob(
@@ -328,18 +346,69 @@ export async function submitVideoJob(
 
   await assertGenerationOwnership(userId, projectId, sceneId);
 
-  if (!imageUrl) {
+  const mode = rawBody.assetVideoInput ?? "image-to-video";
+  if (!storyboardVideoInputs.includes(mode))
+    throw new GenerationJobError(400, { error: "视频画面来源无效" });
+  const withoutStill = mode !== "image-to-video";
+  if (!withoutStill && (typeof imageUrl !== "string" || !imageUrl)) {
     throw new GenerationJobError(400, { error: "Image URL is required" });
   }
+  if (referenceImages !== undefined && !Array.isArray(referenceImages))
+    throw new GenerationJobError(400, { error: "参考图必须是数组" });
+  const isPrivateAssetUrl = (url: unknown) =>
+    typeof url === "string" && /\/api\/asset-(renders|media)\//.test(url);
+  const privateFrame = /^\/api\/asset-renders\/[A-Za-z0-9_-]+\/content$/.test(
+    imageUrl ?? ""
+  );
+  const anyPrivateInput = [
+    imageUrl,
+    lastFrameImage,
+    ...(referenceImages ?? []),
+  ].some(isPrivateAssetUrl);
+  if (
+    (anyPrivateInput || withoutStill) &&
+    ((!privateFrame && !withoutStill) ||
+      (withoutStill && imageUrl !== undefined) ||
+      !projectId ||
+      !sceneId ||
+      lastFrameImage ||
+      referenceImages?.length ||
+      options.shortVideoParent)
+  )
+    throw new GenerationJobError(409, {
+      error: "请在视频创作中选择本镜画面来源，并使用作品中已匹配的资产。",
+    });
+  const assetInput =
+    (privateFrame || withoutStill) && sceneId && projectId
+      ? await resolveAssetVideoInput(
+          userId,
+          projectId,
+          sceneId,
+          imageUrl,
+          prisma,
+          mode
+        )
+      : null;
+  if (
+    !assetInput &&
+    sceneId &&
+    (await legacySceneHasFrozenAssets(userId, sceneId))
+  )
+    throw new GenerationJobError(409, {
+      error: "此镜头已绑定资产，请按当前绑定生成分镜图，再用它生成视频。",
+    });
 
   // duration 现接受整数 1–60 秒：系统按模型能力自动分段（超过单段时长拆成 N 段
   // 无缝拼接）。越界/非数值一律钳到 [1,60]，杜绝非法值直达规划器/计费/DB。
-  const duration = clampSceneDuration(rawDuration);
+  const duration = clampSceneDuration(assetInput?.duration ?? rawDuration);
 
   // 内容安全检查（如果有提示词）
-  let safePrompt = prompt ?? "";
-  if (prompt) {
-    const safetyCheck = await contentSafetyMiddleware(prompt, "video");
+  const requestedPrompt = [prompt, assetInput?.statePrompt]
+    .filter(Boolean)
+    .join("\n");
+  let safePrompt = requestedPrompt;
+  if (requestedPrompt) {
+    const safetyCheck = await contentSafetyMiddleware(requestedPrompt, "video");
     if (!safetyCheck.safe) {
       throw new GenerationJobError(400, {
         error: "内容不符合安全规范",
@@ -347,7 +416,7 @@ export async function submitVideoJob(
         blockedKeywords: safetyCheck.blockedKeywords,
       });
     }
-    safePrompt = safetyCheck.sanitizedText || prompt;
+    safePrompt = safetyCheck.sanitizedText || requestedPrompt;
   }
 
   // 身份前缀（角色 DNA，视频人物一致性锚）同样过内容安全：
@@ -378,14 +447,25 @@ export async function submitVideoJob(
   // runway/fal 接受档位），必须先知道 protocol 才能规划分段与估算成本。
   // 生成主体仍在后台 run() 里执行，此处仅用于「计费 + 分段规划」的前置决策。
   const videoConfig = await getUserVideoConfig(userId, videoConfigId);
+  if (videoConfig?.protocol === "jimeng-cli")
+    throw new GenerationJobError(409, {
+      error: "即梦视频请在视频画板生成；此入口尚未接入原任务续查。",
+    });
+  const assetVideoConfig = assetInput
+    ? resolveAssetVideoModel(videoConfig, aspectRatio, assetInput)
+    : null;
   const capability = getVideoModelCapability(
     videoConfig?.protocol ?? "",
-    videoConfig?.model
+    assetVideoConfig?.model ?? videoConfig?.model
   );
   // 分段计划（决定段数与计费）；成本 = 各段档位成本之和（与客户端预览同源估算器）。
   // 这是「下单估算」：余额预检、task.cost、202 响应都用它，是告知用户的金额上限。
   // 实扣金额在生成成功后按真实交付时长重算（见 run() 内 chargedCost）。
   const plan = planVideoSegments(duration, capability);
+  if (assetInput && duration > capability.nativeClipSeconds)
+    throw new GenerationJobError(409, {
+      error: `当前资产首帧模型单次最长 ${capability.nativeClipSeconds} 秒，请缩短本镜或拆成多个镜头。`,
+    });
   // 档位单价走系统配置（后台可调）；估算与实扣共用同一份，避免中途改价对不上
   const videoTierCosts = await getVideoTierCosts();
   const estimatedCost = estimateVideoCost(duration, capability, videoTierCosts);
@@ -417,33 +497,98 @@ export async function submitVideoJob(
 
   // 创建生成任务记录（input.userId 供轮询端点做归属校验，同 script/parse 模式）
   // 尾帧只取用户显式选择；没有独立终态审核时不生成导演辅助尾帧。
-  const task = await createGenerationJob(
-    {
-      data: {
-        type: "VIDEO_GENERATE",
-        status: "PROCESSING",
-        input: {
-          userId,
-          imageUrl,
-          prompt,
-          duration,
-          aspectRatio,
-          referenceImages,
-          videoConfigId,
-          // 排障留痕：尾帧衔接与身份前缀是否生效（identityPrompt ≤200 字）
-          lastFrameImage: safeLastFrame ?? null,
-          identityPrompt: safeIdentityPrompt ?? null,
-          // 尾帧来源：client=用户显式选择 / null=无
-          tailFrameSource: safeLastFrame ? "client" : null,
-        },
-        projectId,
-        sceneId,
-        cost: estimatedCost,
+  const job = {
+    data: {
+      type: "VIDEO_GENERATE",
+      status: "PROCESSING",
+      input: {
+        userId,
+        imageUrl,
+        prompt,
+        duration,
+        aspectRatio,
+        referenceImages,
+        videoConfigId,
+        ...(assetInput && assetVideoConfig
+          ? {
+              assetVideo: {
+                sourceRevisionId: assetInput.sourceRevisionId,
+                bindingId: assetInput.bindingId,
+                bindingHash: assetInput.bindingHash,
+                mode: assetInput.mode,
+                firstFrameId: assetInput.still?.renderId ?? null,
+                firstFrameHash: assetInput.still?.outputHash ?? null,
+                previousVideoId: assetInput.lineage[0]?.renderId ?? null,
+                previousVideoHash: assetInput.lineage[0]?.outputHash ?? null,
+                model: assetVideoConfig.model,
+              },
+            }
+          : {}),
+        // 排障留痕：尾帧衔接与身份前缀是否生效（identityPrompt ≤200 字）
+        lastFrameImage: safeLastFrame ?? null,
+        identityPrompt: safeIdentityPrompt ?? null,
+        // 尾帧来源：client=用户显式选择 / null=无
+        tailFrameSource: safeLastFrame ? "client" : null,
       },
+      projectId,
+      sceneId,
+      cost: estimatedCost,
     },
-    userId,
-    options
-  );
+  } satisfies { data: Prisma.GenerationTaskUncheckedCreateInput };
+  const singleScene =
+    projectId &&
+    sceneId &&
+    !options.operationKey &&
+    !options.onTaskCreated &&
+    !options.executionRunId &&
+    !options.shortVideoParent &&
+    (!!assetInput || rawBody.singleScene === true)
+      ? { projectId, sceneId }
+      : null;
+  const task = singleScene
+    ? await prisma.$transaction(async (tx) => {
+        if (assetInput)
+          await lockAssetVideoInput(
+            tx,
+            singleScene.projectId,
+            singleScene.sceneId,
+            assetInput
+          );
+        else await lockLegacySceneWriter(tx, singleScene.sceneId);
+        if (
+          assetInput &&
+          !(await assetVideoInputIsCurrent(
+            userId,
+            singleScene.projectId,
+            singleScene.sceneId,
+            assetInput,
+            tx
+          ))
+        )
+          throw new GenerationJobError(409, {
+            error: "分镜或资产绑定已更新，请重新确认分镜首帧。",
+          });
+        const changed = await tx.scene.updateMany({
+          where: {
+            id: singleScene.sceneId,
+            projectId: singleScene.projectId,
+            videoStatus: { not: "PROCESSING" },
+            ...(assetInput
+              ? {
+                  imageUrl: assetInput.imageUrl,
+                  videoUrl: assetInput.previousVideoUrl,
+                }
+              : {}),
+          },
+          data: { videoStatus: "PROCESSING" },
+        });
+        if (!changed.count)
+          throw new GenerationJobError(409, {
+            error: "本镜已有视频生成任务，请等待完成后再试。",
+          });
+        return createGenerationJob(job, userId, options, tx);
+      })
+    : await createGenerationJob(job, userId, options);
 
   // 异步化（2026-07-04）：生成主体 fire-and-forget 后台执行，POST 立即
   // 返回 taskId，客户端轮询 GET /api/generate/tasks/[taskId] 取结果。
@@ -460,9 +605,36 @@ export async function submitVideoJob(
     )
       return;
     let upstreamStarted = false;
+    let assetShotStarted = !!singleScene && !!assetInput;
     let producedVideoUrl: string | undefined;
     try {
-      if (projectId && sceneId) {
+      if (projectId && sceneId && assetInput && !singleScene) {
+        await prisma.$transaction(async (tx) => {
+          await lockAssetVideoInput(tx, projectId, sceneId, assetInput);
+          if (
+            !(await assetVideoInputIsCurrent(
+              userId,
+              projectId,
+              sceneId,
+              assetInput,
+              tx
+            ))
+          )
+            throw new Error("分镜或资产绑定已更新，请重新确认分镜首帧。");
+          const changed = await tx.scene.updateMany({
+            where: {
+              id: sceneId,
+              projectId,
+              videoStatus: { not: "PROCESSING" },
+              videoUrl: assetInput.previousVideoUrl,
+            },
+            data: { videoStatus: "PROCESSING" },
+          });
+          if (!changed.count)
+            throw new Error("本镜已有视频生成任务，请等待完成后再试。");
+        });
+        assetShotStarted = true;
+      } else if (projectId && sceneId && !singleScene) {
         const changed = await prisma.scene.updateMany({
           where: {
             id: sceneId,
@@ -476,19 +648,31 @@ export async function submitVideoJob(
         if (!changed.count)
           throw new Error("分镜视频已改变，请重新确认执行计划");
       }
+      if (
+        singleScene &&
+        assetInput &&
+        !(await assetVideoInputIsCurrent(
+          userId,
+          singleScene.projectId,
+          singleScene.sceneId,
+          assetInput
+        ))
+      )
+        throw new Error("分镜或资产绑定已更新，请重新确认分镜首帧。");
       // LLM 导演增强（Deliverable 2 + 镜内首尾帧分解 · 包 B）：服务端导演一次
       // 「运动 + 镜内变化幅度」，拿到 direction（含 variationType/endFrameDesc）与
       // prompt 重建闭包。任一步失败/无导演返回 null，沿用客户端 safePrompt。
-      const directed = options.shortVideoParent
-        ? null
-        : await buildDirectedVideoPrompt({
-            userId,
-            projectId,
-            sceneId,
-            duration,
-            llmConfigId: options.llmConfigId,
-            authoredPrompt: safePrompt,
-          });
+      const directed =
+        options.shortVideoParent || assetInput
+          ? null
+          : await buildDirectedVideoPrompt({
+              userId,
+              projectId,
+              sceneId,
+              duration,
+              llmConfigId: options.llmConfigId,
+              authoredPrompt: safePrompt,
+            });
 
       // 导演终态尚无独立语义核对，不自动生成/提交辅助尾帧。
       // 用户显式选择的尾帧仍按原先优先级使用，作者动作原文保持不变。
@@ -572,38 +756,61 @@ export async function submitVideoJob(
         taskId: string;
         segmentIndex: number;
       }> = [];
-      const segResult = await generateSceneVideoSegmented({
-        beforeSegment: options.beforeUpstream,
-        onTaskSubmitted: async (taskId, segmentIndex) => {
-          upstreamVideoTasks.push({ taskId, segmentIndex });
-          const current = await prisma.generationTask.findUniqueOrThrow({
-            where: { id: task.id },
-            select: { input: true },
-          });
-          await prisma.generationTask.update({
-            where: { id: task.id },
-            data: {
-              input: {
-                ...(current.input as Prisma.JsonObject),
-                upstreamVideoTasks,
-              },
+      const onTaskSubmitted = async (taskId: string, segmentIndex: number) => {
+        upstreamVideoTasks.push({ taskId, segmentIndex });
+        const current = await prisma.generationTask.findUniqueOrThrow({
+          where: { id: task.id },
+          select: { input: true },
+        });
+        await prisma.generationTask.update({
+          where: { id: task.id },
+          data: {
+            input: {
+              ...(current.input as Prisma.JsonObject),
+              upstreamVideoTasks,
             },
+          },
+        });
+      };
+      const privateVideo =
+        assetInput && assetVideoConfig
+          ? await generatePrivateShotVideo({
+              userId,
+              image: assetInput.still ?? undefined,
+              previousVideo: assetInput.lineage[0],
+              references: assetInput.references,
+              config: assetVideoConfig,
+              prompt: finalPrompt,
+              duration,
+              aspectRatio,
+              trim: true,
+              onTaskSubmitted: (taskId) => onTaskSubmitted(taskId, 0),
+            })
+          : null;
+      const segResult = privateVideo
+        ? {
+            videoUrl: "",
+            isSelfHosted: true,
+            measuredDurationSeconds: privateVideo.duration,
+            segments: [],
+          }
+        : await generateSceneVideoSegmented({
+            beforeSegment: options.beforeUpstream,
+            onTaskSubmitted,
+            imageUrl: imageUrl!,
+            requestedSeconds: duration,
+            capability,
+            prompts: [finalPrompt],
+            aspectRatio,
+            referenceImages,
+            identityPrompt: safeIdentityPrompt,
+            lastFrameImage: effectiveLastFrame,
+            config: videoConfig ?? undefined,
+            userId,
+            projectId,
+            sceneId,
+            exemptFromTrim,
           });
-        },
-        imageUrl,
-        requestedSeconds: duration,
-        capability,
-        prompts: [finalPrompt],
-        aspectRatio,
-        referenceImages,
-        identityPrompt: safeIdentityPrompt,
-        lastFrameImage: effectiveLastFrame,
-        config: videoConfig ?? undefined,
-        userId,
-        projectId,
-        sceneId,
-        exemptFromTrim,
-      });
       const rawVideoUrl = segResult.videoUrl;
       producedVideoUrl = rawVideoUrl;
 
@@ -701,21 +908,72 @@ export async function submitVideoJob(
             return;
         }
         let conflict = false;
-        if (projectId && sceneId) {
+        if (
+          privateVideo &&
+          assetInput &&
+          assetVideoConfig &&
+          projectId &&
+          sceneId
+        ) {
+          await lockAssetVideoInput(tx, projectId, sceneId, assetInput);
+          if (
+            !(await assetVideoInputIsCurrent(
+              userId,
+              projectId,
+              sceneId,
+              assetInput,
+              tx
+            ))
+          )
+            throw new Error(
+              "生成期间分镜或资产绑定有变更，请按当前版本重新生成。"
+            );
+          videoUrl = await recordPrivateShotVideo(tx, {
+            taskId: task.id,
+            userId,
+            sceneId,
+            source: assetInput,
+            protocol: assetVideoConfig.protocol,
+            model: assetVideoConfig.model,
+            prompt: finalPrompt,
+            duration,
+            aspectRatio,
+            media: privateVideo.media,
+            firstFrameHash: privateVideo.firstFrameHash,
+          });
           const changed = await tx.scene.updateMany({
             where: {
               id: sceneId,
               projectId,
-              ...(options.expectedVideoUrl !== undefined
-                ? { videoUrl: options.expectedVideoUrl }
-                : {}),
+              imageUrl: assetInput.imageUrl,
+              videoStatus: "PROCESSING",
+              videoUrl: assetInput.previousVideoUrl,
             },
             data: {
               videoUrl,
               videoStatus: "COMPLETED",
-              duration: resolvedDuration,
             },
           });
+          if (!changed.count) throw new Error("分镜视频状态已变化，请重试。");
+        } else if (projectId && sceneId) {
+          await lockLegacySceneWriter(tx, sceneId);
+          const frozen = await legacySceneHasFrozenAssets(userId, sceneId, tx);
+          const changed = frozen
+            ? { count: 0 }
+            : await tx.scene.updateMany({
+                where: {
+                  id: sceneId,
+                  projectId,
+                  ...(options.expectedVideoUrl !== undefined
+                    ? { videoUrl: options.expectedVideoUrl }
+                    : {}),
+                },
+                data: {
+                  videoUrl,
+                  videoStatus: "COMPLETED",
+                  duration: resolvedDuration,
+                },
+              });
           conflict = changed.count === 0;
         }
         // 更新任务状态
@@ -739,10 +997,12 @@ export async function submitVideoJob(
               duration: resolvedDuration,
               // 展开成纯字面量：Prisma 的 InputJsonValue 不接受带命名接口的
               // 数组（缺少 index signature），映射一次即可满足。
-              segments: segResult.segments.map((s) => ({
-                url: s.url,
-                seconds: s.seconds,
-              })),
+              segments: privateVideo
+                ? [{ url: videoUrl, seconds: resolvedDuration }]
+                : segResult.segments.map((s) => ({
+                    url: s.url,
+                    seconds: s.seconds,
+                  })),
             },
             completedAt: new Date(),
           },
@@ -821,16 +1081,29 @@ export async function submitVideoJob(
       });
 
       // 如果有场景ID，更新场景状态
-      if (projectId && sceneId) {
-        await prisma.scene.updateMany({
-          where: {
-            id: sceneId,
-            projectId,
-            ...(options.expectedVideoUrl !== undefined
-              ? { videoUrl: options.expectedVideoUrl }
-              : {}),
-          },
-          data: { videoStatus: "FAILED" },
+      if (projectId && sceneId && (!assetInput || assetShotStarted)) {
+        await prisma.$transaction(async (tx) => {
+          await lockLegacySceneWriter(tx, sceneId);
+          if (
+            !assetInput &&
+            (await legacySceneHasFrozenAssets(userId, sceneId, tx))
+          )
+            return;
+          await tx.scene.updateMany({
+            where: {
+              id: sceneId,
+              projectId,
+              ...(assetInput
+                ? {
+                    videoStatus: "PROCESSING",
+                    videoUrl: assetInput.previousVideoUrl,
+                  }
+                : options.expectedVideoUrl !== undefined
+                  ? { videoUrl: options.expectedVideoUrl }
+                  : {}),
+            },
+            data: { videoStatus: "FAILED" },
+          });
         });
       }
 

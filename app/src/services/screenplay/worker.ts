@@ -1,0 +1,924 @@
+import { writingPlanningImpact } from "@/lib/screenplay/planning-impact";
+import {
+  planningCandidateArtifact,
+  skeletonCandidateArtifact,
+} from "@/lib/screenplay/contracts";
+import { STORY_DOCTOR_SKILL } from "@/lib/screenplay/skills";
+import {
+  usesPlanningSettings,
+  usesSkeletonReviewSettings,
+} from "@/lib/screenplay/settings";
+import { isTimeoutAbortError } from "@/services/ai/abort";
+import { randomUUID } from "node:crypto";
+import { prisma } from "@/lib/prisma";
+import { getUserLLMConfig } from "@/lib/ai-config";
+import { stableHash } from "@/lib/short-video/hash";
+import {
+  nextWritingStep,
+  writingScopeFullyReviewed,
+  writingScopeMatchesPlan,
+} from "@/lib/screenplay/contracts";
+import {
+  generateWritingArtifact,
+  preflightWritingGeneration,
+} from "./generation";
+import {
+  buildWritingGenerationContext,
+  readWritingRunScope,
+  readWritingSkeletonOptionCount,
+  readWritingRevisionJob,
+  readWritingExecution,
+  requireWritingReviewCandidate,
+  syncWritingPlanUnits,
+  assertWritingRunScope,
+  computeWritingDependencies,
+  enqueueWritingJob,
+  lockWritingWorkspace,
+  snapshotWritingWorkspace,
+  WRITING_LEASE_MS,
+  WritingStoreError,
+  writingJson,
+  writingFullyReviewed,
+} from "./store";
+import type {
+  WritingArtifactKind,
+  WritingEngineResult,
+  WritingGenerationContext,
+  WritingJobRequest,
+  WritingReview,
+} from "@/lib/screenplay/types";
+
+export const WRITING_WORKER_VERSION = "writing-worker-v1";
+export const writingEnabled = () =>
+  process.env.SCREENPLAY_WRITING_ENABLED === "true";
+const activeStatuses = ["CLAIMED", "SUBMITTING", "PROCESSING", "COMMITTING"];
+export async function writingWorkerHeartbeat(id = "global") {
+  return prisma.writingWorker.upsert({
+    where: { id },
+    create: {
+      id,
+      version: WRITING_WORKER_VERSION,
+      heartbeatAt: new Date(),
+      metadata: writingJson({
+        enabled: writingEnabled(),
+        schemaVersion: 1,
+        pid: process.pid,
+      }),
+    },
+    update: {
+      version: WRITING_WORKER_VERSION,
+      heartbeatAt: new Date(),
+      metadata: writingJson({
+        enabled: writingEnabled(),
+        schemaVersion: 1,
+        pid: process.pid,
+      }),
+    },
+  });
+}
+export async function recoverWritingLeases(userId?: string) {
+  const rows = await prisma.writingJob.findMany({
+    where: {
+      ...(userId ? { userId } : {}),
+      status: { in: activeStatuses },
+      leaseUntil: { lt: new Date() },
+    },
+    select: { id: true, userId: true, workspaceId: true },
+    take: 50,
+  });
+  for (const row of rows) {
+    const recovered = await prisma.$transaction(async (tx) => {
+      await lockWritingWorkspace(tx, row.userId, row.workspaceId);
+      const job = await tx.writingJob.findUnique({
+        where: { id: row.id },
+        include: { attempts: { orderBy: { number: "desc" }, take: 1 } },
+      });
+      if (
+        !job ||
+        !activeStatuses.includes(job.status) ||
+        !job.leaseUntil ||
+        job.leaseUntil > new Date()
+      )
+        return null;
+      const attempt = job.attempts[0];
+      // 响应可能在扫描和取得锁之间落盘；锁内重读凭证，不能用旧快照误判unknown。
+      if (attempt?.status === "RESPONSE_SAVED" && attempt.response)
+        return {
+          id: job.id,
+          token: job.leaseToken!,
+          fence: job.fence,
+          result: attempt.response as unknown as WritingEngineResult,
+        };
+      const uncertain = !!attempt?.submissionIntentAt;
+      await tx.writingJob.update({
+        where: { id: job.id },
+        data: {
+          status: uncertain
+            ? "UNKNOWN"
+            : job.stopRequestedAt
+              ? "CANCELLED"
+              : "QUEUED",
+          leaseToken: null,
+          leaseUntil: null,
+          error: uncertain
+            ? "模型调用结果未知，已停止自动重发；请核对后显式处理"
+            : null,
+        },
+      });
+      if (uncertain) {
+        await tx.writingAttempt.update({
+          where: { id: attempt!.id },
+          data: { status: "UNKNOWN", errorCode: "LEASE_EXPIRED_AFTER_INTENT" },
+        });
+        await tx.writingWorkspace.update({
+          where: { id: job.workspaceId },
+          data: {
+            status: "unknown",
+            activeJobId: null,
+            error: "模型调用结果未知，自动流程已暂停；不自动重复计费",
+            version: { increment: 1 },
+          },
+        });
+      }
+      return null;
+    });
+    if (recovered)
+      await commitWritingResult(
+        recovered.id,
+        recovered.token,
+        recovered.fence,
+        recovered.result
+      );
+  }
+}
+export async function claimWritingJob(userId?: string) {
+  if (!writingEnabled()) return null;
+  return prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<
+      Array<{ id: string; workspaceId: string; userId: string }>
+    >`SELECT j.id,j."workspaceId",j."userId" FROM "WritingJob" j JOIN "WritingWorkspace" w ON w.id=j."workspaceId" WHERE j.status='QUEUED' AND (${userId ?? null}::text IS NULL OR j."userId"=${userId ?? null}) AND j."availableAt"<=now() AND j."stopRequestedAt" IS NULL AND w."deletedAt" IS NULL AND w.status='running' AND w."runEpoch"=j."runEpoch" AND NOT EXISTS(SELECT 1 FROM "WritingJob" x WHERE x."userId"=j."userId" AND x.status IN ('CLAIMED','SUBMITTING','PROCESSING','COMMITTING')) ORDER BY j."availableAt",j."createdAt" LIMIT 1`;
+    const row = rows[0];
+    if (!row) return null;
+    // 工作区/用户锁顺序固定，跨worker也只能领取同用户一个文字调用。
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`writing-user:${row.userId}`},0))`;
+    const workspace = await lockWritingWorkspace(
+      tx,
+      row.userId,
+      row.workspaceId
+    );
+    if (workspace.status !== "running") return null;
+    const jobs = await tx.$queryRaw<
+      Array<{ id: string }>
+    >`SELECT id FROM "WritingJob" WHERE id=${row.id} AND status='QUEUED' AND "stopRequestedAt" IS NULL FOR UPDATE SKIP LOCKED`;
+    if (!jobs.length) return null;
+    if (
+      await tx.writingJob.count({
+        where: { userId: row.userId, status: { in: activeStatuses } },
+      })
+    )
+      return null;
+    return tx.writingJob.update({
+      where: { id: row.id },
+      data: {
+        status: "CLAIMED",
+        leaseToken: randomUUID(),
+        leaseUntil: new Date(Date.now() + WRITING_LEASE_MS),
+        fence: { increment: 1 },
+      },
+    });
+  });
+}
+export async function heartbeatWritingJob(
+  id: string,
+  token: string,
+  fence: number
+) {
+  const updated = await prisma.writingJob.updateMany({
+    where: { id, leaseToken: token, fence, status: { in: activeStatuses } },
+    data: { leaseUntil: new Date(Date.now() + WRITING_LEASE_MS) },
+  });
+  return updated.count === 1;
+}
+const autoFinished = writingFullyReviewed;
+export async function commitWritingResult(
+  jobId: string,
+  token: string,
+  fence: number,
+  result: WritingEngineResult
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      const initial = await tx.writingJob.findUnique({ where: { id: jobId } });
+      if (!initial) return null;
+      const w = await lockWritingWorkspace(
+        tx,
+        initial.userId,
+        initial.workspaceId
+      );
+      const job = await tx.writingJob.findUnique({ where: { id: jobId } });
+      if (
+        !job ||
+        job.fence !== fence ||
+        job.leaseToken !== token ||
+        !activeStatuses.includes(job.status)
+      )
+        return null;
+      const snapshot = await snapshotWritingWorkspace(tx, w.userId, w.id);
+      const current = snapshot.artifacts.find(
+        (a) => a.kind === job.artifactKind && a.unitKey === job.unitKey
+      );
+      const dependency = computeWritingDependencies(
+        snapshot,
+        job.artifactKind as WritingArtifactKind,
+        job.unitKey
+      );
+      const scope = readWritingRunScope(job.snapshot);
+      const {
+        candidateId,
+        reviewId,
+        parentRevisionId,
+        parentReviewId,
+        directRepair,
+      } = readWritingRevisionJob(job.snapshot);
+      const reviewCandidate = candidateId
+        ? (skeletonCandidateArtifact(current) ??
+          planningCandidateArtifact(current))
+        : undefined;
+      const revisionParent = parentRevisionId
+        ? skeletonCandidateArtifact(current)
+        : undefined;
+      const changed =
+        (!!parentRevisionId &&
+          (revisionParent?.revisionId !== parentRevisionId ||
+            revisionParent.review?.id !== parentReviewId)) ||
+        (!!reviewId && reviewId !== current?.review?.id) ||
+        (!!candidateId && reviewCandidate?.revisionId !== candidateId) ||
+        (!!scope && !writingScopeMatchesPlan(snapshot, scope)) ||
+        job.runEpoch !== w.runEpoch ||
+        !!job.stopRequestedAt ||
+        w.status !== "running" ||
+        dependency !== job.dependenciesHash ||
+        (current?.revisionId ?? null) !== job.targetRevisionId;
+      const reviewing =
+        job.action === "review" || job.action === "final_review";
+      const preserveText = reviewing || job.action === "parse";
+      const content =
+        preserveText && current
+          ? job.action === "parse"
+            ? result.content
+            : current.content
+          : result.content;
+      const text = preserveText && current ? current.text : result.text;
+      const contentHash = stableHash({ content, text });
+      let artifact = await tx.writingArtifact.findUnique({
+        where: {
+          workspaceId_kind_unitKey: {
+            workspaceId: w.id,
+            kind: job.artifactKind,
+            unitKey: job.unitKey,
+          },
+        },
+      });
+      if (!artifact)
+        artifact = await tx.writingArtifact.create({
+          data: {
+            workspaceId: w.id,
+            kind: job.artifactKind,
+            unitKey: job.unitKey,
+          },
+        });
+      const candidate =
+        changed || (!reviewing && job.action !== "parse" && artifact.locked);
+      const alternatives = result.skeletonAlternatives;
+      const scopedRevision = result.skeletonRevision;
+      const repairedDraft = directRepair && job.action === "revise";
+      const scopedCandidate = scopedRevision && !repairedDraft;
+      const planningRevision =
+        job.action === "revise" &&
+        job.artifactKind === "plan" &&
+        w.runMode !== "auto" &&
+        !repairedDraft;
+      const planningImpact =
+        job.artifactKind === "plan" && !preserveText
+          ? writingPlanningImpact(current?.content, result.content)
+          : undefined;
+      const priorDepth = current?.automaticRevisionDepth ?? 0;
+      const automaticRevisionDepth =
+        job.action === "revise" && w.runMode === "auto"
+          ? priorDepth + 1
+          : preserveText
+            ? priorDepth
+            : 0;
+      let revisionId = candidateId
+        ? reviewCandidate?.revisionId
+        : current?.revisionId;
+      const rebaseReview =
+        reviewing &&
+        !candidateId &&
+        current &&
+        result.review?.status !== "unknown" &&
+        !changed &&
+        (current.stale || current.dependenciesHash !== job.dependenciesHash);
+      if (!candidateId && (!reviewing || !revisionId || rebaseReview)) {
+        const last = await tx.writingRevision.aggregate({
+          where: { artifactId: artifact.id },
+          _max: { number: true },
+        });
+        for (const [index, draft] of (
+          alternatives ?? [{ content, text }]
+        ).entries()) {
+          const rev = await tx.writingRevision.create({
+            data: {
+              artifactId: artifact.id,
+              number: (last._max.number ?? 0) + index + 1,
+              content: writingJson(draft.content),
+              text: draft.text,
+              contentHash: stableHash(draft),
+              dependenciesHash: job.dependenciesHash,
+              inputManifest: writingJson({
+                jobId,
+                action: job.action,
+                targetRevisionId: job.targetRevisionId,
+                ...(automaticRevisionDepth ? { automaticRevisionDepth } : {}),
+                ...(reviewId ? { baseReviewId: reviewId } : {}),
+                ...(repairedDraft ? { directRepair: true } : {}),
+                ...(parentRevisionId
+                  ? { parentRevisionId, parentReviewId }
+                  : {}),
+                references: result.referenceManifest ?? [],
+                ...(planningImpact ? { planningImpact } : {}),
+                ...(planningRevision ? { planningRevision: true } : {}),
+                schemaVersion: 1,
+                ...(scopedRevision
+                  ? {
+                      skeletonRevision: scopedRevision,
+                      baseReviewId: reviewId ?? current?.review?.id,
+                    }
+                  : {}),
+                ...(alternatives ? { skeletonOption: index + 1 } : {}),
+              }),
+              source: "ai",
+              jobId,
+              candidate:
+                candidate ||
+                !!alternatives ||
+                !!scopedCandidate ||
+                planningRevision,
+            },
+          });
+          if (!alternatives || index === 0) revisionId = rev.id;
+        }
+      }
+      if (result.review && revisionId && !(candidateId && changed)) {
+        const targetHash = candidateId
+          ? result.review.contentHash
+          : reviewing && current
+            ? current.contentHash
+            : contentHash;
+        const report: WritingReview = {
+          ...result.review,
+          ...(rebaseReview && result.review.reviewSkill
+            ? {
+                reviewSkill: {
+                  ...result.review.reviewSkill,
+                  sourceRevisionId: revisionId,
+                },
+              }
+            : {}),
+          action: job.action === "final_review" ? "final_review" : "review",
+          contentHash: targetHash,
+          dependenciesHash: job.dependenciesHash,
+          status: changed ? "stale" : result.review.status,
+          readManifest: result.review.readManifest.map((entry) =>
+            rebaseReview && entry.id === job.targetRevisionId
+              ? { ...entry, id: revisionId! }
+              : entry
+          ),
+          createdAt: new Date().toISOString(),
+        };
+        await tx.writingReview.create({
+          data: {
+            revisionId,
+            contentHash: targetHash,
+            dependenciesHash: job.dependenciesHash,
+            status: report.status,
+            report: writingJson(report),
+          },
+        });
+      }
+      if (
+        !candidate &&
+        !alternatives &&
+        !scopedCandidate &&
+        !planningRevision &&
+        !candidateId
+      ) {
+        if (!reviewing || rebaseReview)
+          await tx.writingArtifact.update({
+            where: { id: artifact.id },
+            data: {
+              currentRevisionId: revisionId,
+              version: { increment: 1 },
+              stale: false,
+              confirmed: false,
+              projectionStatus: result.projectionStatus ?? "current",
+            },
+          });
+        if (result.units) await syncWritingPlanUnits(tx, w.id, result.units);
+      }
+      await tx.writingJob.update({
+        where: { id: jobId },
+        data: {
+          status: candidate ? "CONFLICT" : "SUCCEEDED",
+          resultRevisionId: revisionId,
+          leaseUntil: null,
+          leaseToken: null,
+          error: candidate
+            ? repairedDraft
+              ? "稿件、上游设定、人工锁或任务状态已变化，请刷新后核对当前稿件。"
+              : "上游、人工锁或暂停状态已变化，结果保留为候选"
+            : null,
+        },
+      });
+      await tx.writingWorkspace.update({
+        where: { id: w.id },
+        data: {
+          activeJobId: null,
+          version: { increment: 1 },
+          ...(candidate
+            ? {
+                status: "paused",
+                error: repairedDraft
+                  ? "本次修复未写入，请刷新后核对当前稿件。"
+                  : "本次结果已保留为候选，请审阅差异",
+              }
+            : { error: null }),
+        },
+      });
+      const after = await snapshotWritingWorkspace(tx, w.userId, w.id);
+      const candidateReviewId =
+        scopedCandidate &&
+        (snapshot.settings.specification.medium === "short_drama" ||
+          (revisionParent?.review ?? current?.review)?.reviewSkill?.id ===
+            STORY_DOCTOR_SKILL.id)
+          ? revisionId
+          : undefined;
+      const reviewPlan =
+        job.action === "plan" &&
+        snapshot.settings.specification.medium === "short_drama" &&
+        w.runMode !== "auto";
+      if (
+        !candidate &&
+        !alternatives &&
+        !candidateId &&
+        (repairedDraft ||
+          candidateReviewId ||
+          reviewPlan ||
+          (!scopedCandidate && w.runMode === "auto"))
+      ) {
+        const step = candidateReviewId
+          ? {
+              action: "review" as const,
+              artifactKind: "skeleton" as const,
+              unitKey: "global",
+              reviewCandidateRevisionId: candidateReviewId,
+            }
+          : repairedDraft
+            ? {
+                action: "review" as const,
+                artifactKind: job.artifactKind as WritingArtifactKind,
+                unitKey: job.unitKey,
+              }
+            : reviewPlan
+              ? {
+                  action: "review" as const,
+                  artifactKind: "plan" as const,
+                  unitKey: "global",
+                }
+              : nextWritingStep(after, scope);
+        if (step && after.budgetUsed < after.budgetLimit) {
+          // 后续步骤的业务校验失败时，保留本次已经保存的稿件和审核。
+          await tx.$executeRaw`SAVEPOINT writing_continuation`;
+          try {
+            await enqueueWritingJob(
+              tx,
+              w.userId,
+              w.id,
+              {
+                ...step,
+                expectedVersion: after.version,
+                idempotencyKey: `auto:${w.id}:${w.runEpoch}:${after.version}:${step.action}:${step.unitKey}`,
+                auto:
+                  !candidateReviewId &&
+                  !reviewPlan &&
+                  (!repairedDraft || w.runMode === "auto"),
+                budgetLimit: w.budgetLimit,
+                scope: candidateReviewId || reviewPlan ? null : scope,
+              },
+              step.action === "review" &&
+                step.artifactKind === job.artifactKind &&
+                (scopedCandidate || job.action === "plan")
+                ? readWritingExecution(job.snapshot)
+                : undefined,
+              repairedDraft
+            );
+          } catch (error) {
+            if (!(error instanceof WritingStoreError)) throw error;
+            await tx.$executeRaw`ROLLBACK TO SAVEPOINT writing_continuation`;
+            await tx.writingWorkspace.update({
+              where: { id: w.id },
+              data: {
+                status: "needs_review",
+                error: repairedDraft
+                  ? `修复已保存。自动审核未启动，${error.message}。可审核当前版本。`
+                  : error.message,
+              },
+            });
+          }
+          await tx.$executeRaw`RELEASE SAVEPOINT writing_continuation`;
+        } else {
+          const scopeComplete =
+            !!scope && writingScopeFullyReviewed(after, scope);
+          const complete = !scope && autoFinished(after);
+          await tx.writingWorkspace.update({
+            where: { id: w.id },
+            data: {
+              status: scopeComplete
+                ? "scope_completed"
+                : complete
+                  ? "completed"
+                  : "needs_review",
+              error:
+                scopeComplete || complete
+                  ? null
+                  : step && after.budgetUsed >= after.budgetLimit
+                    ? "文字调用预算已用完，已保存稿件；调整累计总上限后可继续"
+                    : "已保留稿件，仍有审稿/锁定/过时问题需确认",
+            },
+          });
+        }
+      } else if (!candidate)
+        await tx.writingWorkspace.update({
+          where: { id: w.id },
+          data: {
+            status:
+              job.action === "final_review" && autoFinished(after)
+                ? "completed"
+                : alternatives ||
+                    scopedRevision ||
+                    planningRevision ||
+                    candidateId ||
+                    result.review?.status === "needs_review" ||
+                    result.review?.status === "unknown"
+                  ? "needs_review"
+                  : "idle",
+          },
+        });
+      return snapshotWritingWorkspace(tx, w.userId, w.id);
+    },
+    { timeout: 20000 }
+  );
+}
+async function prepareAttempt(
+  jobId: string,
+  token: string,
+  fence: number,
+  context: WritingGenerationContext
+) {
+  return prisma.$transaction(async (tx) => {
+    const job = await tx.writingJob.findUnique({ where: { id: jobId } });
+    if (!job) throw new Error("JOB_MISSING");
+    const w = await lockWritingWorkspace(tx, job.userId, job.workspaceId);
+    const user = await tx.user.findFirst({
+      where: { id: job.userId, status: "ACTIVE" },
+      select: { id: true },
+    });
+    if (!user) throw new Error("USER_INACTIVE");
+    if (
+      job.leaseToken !== token ||
+      job.fence !== fence ||
+      job.stopRequestedAt ||
+      job.runEpoch !== w.runEpoch ||
+      w.status !== "running" ||
+      !writingEnabled()
+    )
+      throw new Error("JOB_STOPPED");
+    if (w.budgetUsed >= w.budgetLimit) throw new Error("BUDGET_EXHAUSTED");
+    const snapshot = await snapshotWritingWorkspace(tx, w.userId, w.id);
+    const scope = readWritingRunScope(job.snapshot);
+    if (scope) assertWritingRunScope(snapshot, scope, job.unitKey);
+    const { candidateId, reviewId, parentRevisionId, parentReviewId } =
+      readWritingRevisionJob(job.snapshot);
+    const current = snapshot.artifacts.find(
+      (item) => item.kind === job.artifactKind && item.unitKey === job.unitKey
+    );
+    if (
+      (current?.revisionId ?? null) !== job.targetRevisionId ||
+      (reviewId && current?.review?.id !== reviewId)
+    )
+      throw new Error("REVISION_CHANGED");
+    if (candidateId) requireWritingReviewCandidate(current, candidateId);
+    if (parentRevisionId) {
+      const parent = skeletonCandidateArtifact(current);
+      if (
+        parent?.revisionId !== parentRevisionId ||
+        !parentReviewId ||
+        parent.review?.id !== parentReviewId ||
+        context.target?.revisionId !== parentRevisionId
+      )
+        throw new Error("REVISION_CHANGED");
+    }
+    if (
+      computeWritingDependencies(
+        snapshot,
+        job.artifactKind as WritingArtifactKind,
+        job.unitKey
+      ) !== job.dependenciesHash
+    )
+      throw new Error("DEPENDENCIES_CHANGED");
+    const last = await tx.writingAttempt.aggregate({
+      where: { jobId },
+      _max: { number: true },
+    });
+    const attempt = await tx.writingAttempt.create({
+      data: {
+        jobId,
+        number: (last._max.number ?? 0) + 1,
+        status: "SUBMITTING",
+        fence,
+        inputHash: stableHash(context),
+        configId: context.settings.configId,
+        model: context.settings.modelId,
+        submissionIntentAt: new Date(),
+      },
+    });
+    await tx.writingWorkspace.update({
+      where: { id: w.id },
+      data: { budgetUsed: { increment: 1 } },
+    });
+    await tx.writingJob.update({
+      where: { id: jobId },
+      data: { status: "SUBMITTING" },
+    });
+    return attempt;
+  });
+}
+export async function runOneWritingJob(userId?: string) {
+  await recoverWritingLeases(userId);
+  const job = await claimWritingJob(userId);
+  if (!job) return false;
+  let attemptId: string | undefined;
+  let responseSaved = false;
+  let pending = false;
+  const skeletonOptionCount = readWritingSkeletonOptionCount(job.snapshot);
+  const {
+    candidateId,
+    parentRevisionId,
+    parentReviewId,
+    revisionIssueNumbers,
+  } = readWritingRevisionJob(job.snapshot);
+  const revisingSkeleton =
+    job.action === "revise" && job.artifactKind === "skeleton";
+  const timer = setInterval(() => {
+    if (pending) return;
+    pending = true;
+    void Promise.all([
+      heartbeatWritingJob(job.id, job.leaseToken!, job.fence),
+      writingWorkerHeartbeat(),
+    ])
+      .catch(() => {})
+      .finally(() => {
+        pending = false;
+      });
+  }, 15000);
+  try {
+    const context = await buildWritingGenerationContext(
+      prisma,
+      job.userId,
+      job.workspaceId,
+      job.action as WritingJobRequest["action"],
+      job.artifactKind as WritingArtifactKind,
+      job.unitKey,
+      candidateId,
+      parentRevisionId
+        ? { revisionId: parentRevisionId, reviewId: parentReviewId }
+        : undefined,
+      readWritingExecution(job.snapshot)
+    );
+    if (skeletonOptionCount > 1)
+      context.skeletonOptionCount = skeletonOptionCount;
+    if (revisionIssueNumbers)
+      context.revisionIssueNumbers = revisionIssueNumbers;
+    if (!context.settings.configId || !context.settings.modelId)
+      throw new Error("CONFIG_UNAVAILABLE");
+    const config = await getUserLLMConfig(
+      job.userId,
+      context.settings.configId,
+      context.settings.modelId
+    ).catch(() => null);
+    if (!config) throw new Error("CONFIG_UNAVAILABLE");
+    preflightWritingGeneration(context);
+    const attempt = await prepareAttempt(
+      job.id,
+      job.leaseToken!,
+      job.fence,
+      context
+    );
+    attemptId = attempt.id;
+    const result = await generateWritingArtifact(context, config);
+    await prisma.writingAttempt.update({
+      where: { id: attempt.id },
+      data: {
+        status: "RESPONSE_SAVED",
+        responseSavedAt: new Date(),
+        response: writingJson(result),
+      },
+    });
+    responseSaved = true;
+    await commitWritingResult(job.id, job.leaseToken!, job.fence, result);
+  } catch (error) {
+    if (responseSaved) {
+      // 响应已落盘时仅待补提交，不把已知返回改成未知或再次调用模型。
+      await prisma.writingJob.updateMany({
+        where: {
+          id: job.id,
+          leaseToken: job.leaseToken,
+          fence: job.fence,
+          status: { in: activeStatuses },
+        },
+        data: {
+          status: "COMMITTING",
+          leaseUntil: new Date(),
+          error: "模型结果已保存，等待恢复提交",
+        },
+      });
+      return true;
+    }
+    const rejected =
+      error &&
+      typeof error === "object" &&
+      "candidateText" in error &&
+      typeof error.candidateText === "string"
+        ? error.candidateText
+        : null;
+    const timedOut = isTimeoutAbortError(error);
+    const reviewing = job.action === "review" || job.action === "final_review";
+    await prisma.$transaction(async (tx) => {
+      const w = await lockWritingWorkspace(tx, job.userId, job.workspaceId);
+      const current = await tx.writingJob.findUnique({ where: { id: job.id } });
+      if (
+        !current ||
+        current.fence !== job.fence ||
+        current.leaseToken !== job.leaseToken
+      )
+        return;
+      const beforeSubmit = !attemptId;
+      const status = rejected
+        ? "FAILED_CONTENT"
+        : beforeSubmit
+          ? "FAILED"
+          : "UNKNOWN";
+      const episodeMismatch =
+        job.artifactKind === "skeleton" &&
+        error instanceof Error &&
+        /^(?:方案\d+：)?骨架分集需要\d+集且编号连续，实际列出\d+集$/.test(
+          error.message
+        )
+          ? error.message
+          : null;
+      const safeMessage = rejected
+        ? candidateId
+          ? "候选复审未返回有效报告，请重试复审"
+          : reviewing
+            ? "审核未返回有效报告，请重新审核。当前稿件已保留。"
+            : episodeMismatch
+              ? `${episodeMismatch}。旧稿和本次候选已保留，请按当前需求重新生成。`
+              : revisingSkeleton && error instanceof Error
+                ? error.message
+                : "已保存模型候选，但结构/来源校验仍有问题，请修订"
+        : beforeSubmit
+          ? error instanceof Error && error.message === "CONFIG_UNAVAILABLE"
+            ? usesSkeletonReviewSettings(
+                job.artifactKind as WritingArtifactKind,
+                job.action as WritingJobRequest["action"]
+              )
+              ? "骨架与人物的文字 AI 模型已不可用。请在骨架与人物重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
+              : usesPlanningSettings(
+                    job.artifactKind as WritingArtifactKind,
+                    job.action as WritingJobRequest["action"]
+                  )
+                ? "全局规划的文字 AI 模型已不可用。请在全局规划重新选择模型并保存。此次未发起模型调用。"
+                : "作品保存的文字 AI 模型已不可用。请返回故事需求，重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
+            : error instanceof Error && error.message === "BUDGET_EXHAUSTED"
+              ? "文字调用预算已用完，请调整预算后继续"
+              : "任务前置条件已变化。请刷新工作区并核对当前需求与稿件后重试。"
+          : timedOut
+            ? "等待模型返回超时，已暂停。请先核对通道用量再决定是否重试。系统不会自动重发。"
+            : "模型调用结果未知，已暂停；不会自动重复计费，请核对后再处理";
+      if (rejected && !reviewing && !parentRevisionId) {
+        const artifact = await tx.writingArtifact.upsert({
+          where: {
+            workspaceId_kind_unitKey: {
+              workspaceId: w.id,
+              kind: job.artifactKind,
+              unitKey: job.unitKey,
+            },
+          },
+          create: {
+            workspaceId: w.id,
+            kind: job.artifactKind,
+            unitKey: job.unitKey,
+          },
+          update: {},
+        });
+        const last = await tx.writingRevision.aggregate({
+          where: { artifactId: artifact.id },
+          _max: { number: true },
+        });
+        await tx.writingRevision.create({
+          data: {
+            artifactId: artifact.id,
+            number: (last._max.number ?? 0) + 1,
+            text: rejected.slice(0, 100000),
+            content: writingJson({
+              rejectedDraft: true,
+              ...(revisingSkeleton ? { rejectedSkeletonRevision: true } : {}),
+              ...(skeletonOptionCount > 1
+                ? { rejectedSkeletonAlternatives: true }
+                : {}),
+              issues:
+                "issues" in (error as object)
+                  ? (error as { issues: unknown }).issues
+                  : [],
+            }),
+            contentHash: stableHash(rejected),
+            dependenciesHash: job.dependenciesHash,
+            inputManifest: writingJson({
+              jobId: job.id,
+              ...(job.action === "revise" && w.runMode === "auto"
+                ? {
+                    automaticRevisionFailed: true,
+                    targetRevisionId: job.targetRevisionId,
+                    baseReviewId: readWritingRevisionJob(job.snapshot).reviewId,
+                  }
+                : {}),
+              ...(revisingSkeleton ? { rejectedSkeletonRevision: true } : {}),
+              ...(skeletonOptionCount > 1
+                ? { rejectedSkeletonAlternatives: true }
+                : {}),
+            }),
+            source: "ai",
+            jobId: job.id,
+            candidate: true,
+          },
+        });
+      }
+      if (attemptId)
+        await tx.writingAttempt.update({
+          where: { id: attemptId },
+          data: {
+            status: rejected ? "RESPONSE_SAVED" : "UNKNOWN",
+            errorCode: rejected
+              ? "CONTENT_VALIDATION"
+              : timedOut
+                ? "UPSTREAM_TIMEOUT"
+                : "UPSTREAM_UNKNOWN",
+            ...(rejected
+              ? {
+                  responseSavedAt: new Date(),
+                  response: writingJson({
+                    candidateText: rejected.slice(0, 100000),
+                  }),
+                }
+              : {}),
+          },
+        });
+      await tx.writingJob.update({
+        where: { id: job.id },
+        data: {
+          status,
+          leaseToken: null,
+          leaseUntil: null,
+          error: safeMessage,
+        },
+      });
+      if (w.activeJobId === job.id)
+        await tx.writingWorkspace.update({
+          where: { id: w.id },
+          data: {
+            status: rejected
+              ? "needs_review"
+              : beforeSubmit
+                ? "failed"
+                : "unknown",
+            activeJobId: null,
+            error: safeMessage,
+            version: { increment: 1 },
+          },
+        });
+    });
+  } finally {
+    clearInterval(timer);
+  }
+  return true;
+}

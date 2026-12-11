@@ -23,6 +23,7 @@ import type { Agent, AgentResult, WorkflowContext } from "./types";
 import type { DramaScriptInput, DramaScriptArtifact } from "@/types/drama";
 import { HOOK_TYPES } from "@/types/series-bible";
 import { CAMERA_MOVEMENTS } from "@/lib/prompts";
+import { DramaHookPlanZ } from "@/lib/drama-hook-review";
 
 const log = createLogger("agent:drama-script");
 
@@ -70,6 +71,8 @@ const DramaScriptSchema = z.object({
   // 本集结尾钩子类型（爆款方法论）；与 series-bible HOOK_TYPES 对齐，供史官读取。
   // 可选 + 非法回落 undefined：LLM 漏填 / 写错不阻断整脚本校验。
   hookType: z.enum(HOOK_TYPES).optional().catch(undefined),
+  // 旧稿可缺省，新生成由独立审核门禁检查；已有但畸形的计划不能静默丢弃。
+  hookPlan: DramaHookPlanZ.optional(),
   // 节拍表：强制 LLM「先规划后落笔」的中间产物。爆款短剧的剧本交付物里，
   // 节拍表与正文同等重要——制片人验收先看节拍表再看正文，因为它能一眼看出
   // 爽点分布是否均匀、有没有 20 秒空窗。没有它，每一镜单看都合格但合起来节奏是塌的。

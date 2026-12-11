@@ -21,6 +21,7 @@ import { rateLimiters, rateLimitHeaders } from "@/lib/rate-limit";
 import { contentSafetyMiddleware } from "@/lib/content-safety";
 import { resolveCoverSource } from "@/lib/cover";
 import { generateProjectCover } from "@/services/cover";
+import { adoptAssetProjectCover } from "@/services/assets/downstream";
 import { deleteFile } from "@/services/storage";
 import { runWithGenerationSlot } from "@/lib/generation-concurrency";
 import { NextRequest, NextResponse } from "next/server";
@@ -168,17 +169,38 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     }
 
     // 落库（免费功能，不扣积分）
-    await prisma.project.update({
-      where: { id },
-      data: { coverImageUrl },
-    });
+    // 资产源换版或另一封面先完成时保留候选，不覆盖当前封面。
+    const assetCover = coverImageUrl.startsWith("/api/asset-renders/");
+    const adopted = assetCover
+      ? await adoptAssetProjectCover(
+          userId,
+          id,
+          coverImageUrl,
+          project.coverImageUrl
+        )
+      : (
+          await prisma.project.updateMany({
+            where: { id, userId },
+            data: { coverImageUrl },
+          })
+        ).count === 1;
+    if (!adopted)
+      return NextResponse.json({
+        coverImageUrl,
+        adopted: false,
+        message: "输入或当前封面已变化，结果已保留为历史候选",
+      });
 
     // 旧封面清理：新封面已落库成功才删（顺序不可颠倒——先删后落库若落库失败，
     // 项目就指向一个已被删除的 URL）。fire-and-forget + 失败仅记日志，对齐
     // cleanupProjectMedia 策略：孤儿文件可后续批量清理，不该阻塞用户拿到新封面。
     // 同 URL（理论上不会，文件名带时间戳）跳过，避免自删新封面。
     const previousCover = project.coverImageUrl;
-    if (previousCover && previousCover !== coverImageUrl) {
+    if (
+      previousCover &&
+      previousCover !== coverImageUrl &&
+      !previousCover.startsWith("/api/asset-renders/")
+    ) {
       void deleteFile(previousCover).catch((err) =>
         log.warn(`旧封面清理失败 (project=${id})，留为存储孤儿:`, err)
       );

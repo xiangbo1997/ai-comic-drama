@@ -3,6 +3,10 @@
 import { useState } from "react";
 import { Grid3x3, Loader2, ImageIcon } from "lucide-react";
 import { ModelSelector } from "@/components/ai-models";
+import {
+  buildStoryboardSourceBasis,
+  inspectStoryboardCoverage,
+} from "@/lib/storyboard-coverage";
 import type { StoryboardCell, StoryboardTableArtifact } from "@/types";
 import {
   useDramaScript,
@@ -49,6 +53,16 @@ export function StoryboardTablePanel({
   }
 
   const hasCells = cells.length === 9;
+  const hasUnsavedChanges =
+    JSON.stringify(cells) !== JSON.stringify(remoteCells);
+  const sourceScenes = Array.isArray(script.scriptDoc.scenes)
+    ? (script.scriptDoc.scenes as Array<{ index: number; title: string }>)
+    : [];
+  const coverage = inspectStoryboardCoverage(script.scriptDoc, {
+    cells,
+    sourceBasis: (script.storyboard as StoryboardTableArtifact | null)
+      ?.sourceBasis,
+  });
 
   const updateCell = (index: number, patch: Partial<StoryboardCell>) => {
     setCells((prev) =>
@@ -62,6 +76,35 @@ export function StoryboardTablePanel({
         <Grid3x3 size={16} className="text-blue-500" />
         <h3 className="text-sm font-semibold">九宫格分镜表</h3>
       </div>
+      {hasCells && (
+        <div
+          role="status"
+          className="bg-secondary space-y-1 rounded-lg p-2 text-xs"
+        >
+          <p>
+            {coverage.status === "current"
+              ? "概览来源已对应当前剧本"
+              : coverage.status === "stale"
+                ? "剧本已更新，概览已过期；旧内容不会合入分镜"
+                : coverage.status === "invalid"
+                  ? "概览存在无法对应的来源，请核对后保存"
+                  : "历史概览缺少版本依据，请逐格核对后保存"}
+          </p>
+          <p>
+            展示{coverage.representedSceneIndices.length}个原镜；未展示的
+            {coverage.unrepresentedSceneIndices.length}个原镜仍保留在生产分镜。
+          </p>
+          {!!coverage.ambiguousSceneIndices.length && (
+            <p>
+              原镜{coverage.ambiguousSceneIndices.join("、")}
+              有多个概览，打磨不会自动合入该镜。
+            </p>
+          )}
+          {coverage.issues.map((issue, i) => (
+            <p key={i}>{issue.message}</p>
+          ))}
+        </div>
+      )}
 
       {/* 阶段2：生成分镜表 */}
       <button
@@ -98,7 +141,28 @@ export function StoryboardTablePanel({
               >
                 <div className="text-muted-foreground text-[10px] font-medium">
                   {cell.index}. {cell.sceneTitle}
+                  {cell.sourceSceneIndex !== undefined &&
+                    `（原镜${cell.sourceSceneIndex}）`}
                 </div>
+                <select
+                  aria-label={`第${cell.index}格来源镜头`}
+                  value={cell.sourceSceneIndex ?? ""}
+                  onChange={(e) =>
+                    updateCell(cell.index, {
+                      sourceSceneIndex: Number(e.target.value),
+                    })
+                  }
+                  className="bg-card w-full rounded px-1 py-1 text-[11px]"
+                >
+                  <option value="" disabled>
+                    选择原稿镜头
+                  </option>
+                  {sourceScenes.map((scene) => (
+                    <option key={scene.index} value={scene.index}>
+                      原镜{scene.index}：{scene.title}
+                    </option>
+                  ))}
+                </select>
                 <input
                   value={cell.shot}
                   onChange={(e) =>
@@ -129,17 +193,33 @@ export function StoryboardTablePanel({
 
           <button
             onClick={() =>
-              updateStoryboardMutation.mutate({ scriptId: script.id, cells })
+              updateStoryboardMutation.mutate({
+                scriptId: script.id,
+                cells,
+                expectedSourceBasis: buildStoryboardSourceBasis(
+                  script.scriptDoc
+                ),
+                expectedVersion: script.version,
+              })
             }
-            disabled={updateStoryboardMutation.isPending}
+            disabled={
+              updateStoryboardMutation.isPending ||
+              coverage.status === "invalid" ||
+              coverage.status === "stale"
+            }
             className="bg-secondary hover:bg-secondary/80 w-full rounded-lg px-3 py-1.5 text-xs transition"
           >
             {updateStoryboardMutation.isPending
               ? "保存中..."
               : "保存分镜表打磨"}
           </button>
+          {updateStoryboardMutation.isError && (
+            <p role="alert" className="text-xs text-red-400">
+              {updateStoryboardMutation.error.message}
+            </p>
+          )}
           <p className="text-muted-foreground text-[10px] leading-relaxed">
-            保存后，打磨的镜头 / 特写会在上方「直接生成分镜列表」时合入对应分镜
+            九宫格用于全片概览，不限制成片镜数。仅能唯一对应原稿镜头的打磨内容会在「直接生成分镜列表」时合入
           </p>
 
           {/* 阶段3：一键九宫格图 */}
@@ -157,7 +237,11 @@ export function StoryboardTablePanel({
                   imageConfigId,
                 })
               }
-              disabled={generateGridImageMutation.isPending}
+              disabled={
+                generateGridImageMutation.isPending ||
+                coverage.status !== "current" ||
+                hasUnsavedChanges
+              }
               className="disabled:bg-secondary flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed"
             >
               {generateGridImageMutation.isPending ? (
@@ -178,6 +262,9 @@ export function StoryboardTablePanel({
             <p className="text-muted-foreground text-center text-[10px]">
               九宫格图为整体氛围预览，不进入分镜与成片导出
             </p>
+            {hasUnsavedChanges && (
+              <p className="text-xs">请先保存本次概览修改，再生成九宫格图。</p>
+            )}
             {script.gridImageUrl && (
               <img
                 src={script.gridImageUrl}

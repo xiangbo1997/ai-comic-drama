@@ -1,0 +1,56 @@
+[
+  {
+    "type": "WordBoundary",
+    "offset": 1015410,
+    "duration": 1546250,
+    "text": "你"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 2561660,
+    "duration": 2577500,
+    "text": "猜"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 7587500,
+    "duration": 2190830,
+    "text": "靠"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 9778330,
+    "duration": 5799160,
+    "text": "杯壁厚"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 18025830,
+    "duration": 3865830,
+    "text": "还是"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 22020410,
+    "duration": 2061660,
+    "text": "靠"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 24340000,
+    "duration": 2061660,
+    "text": "这"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 26402080,
+    "duration": 1804160,
+    "text": "圈"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 28335000,
+    "duration": 4639160,
+    "text": "夹层"
+  }
+]

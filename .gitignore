@@ -80,6 +80,12 @@ dump.rdb
 .codex/review-report.md
 .codex/testing.md
 
+# 隔离验收凭据及私有媒体不得随工件提交。
+.codex/artifacts/**/.env*
+.codex/artifacts/**/.private*
+.codex/artifacts/**/.available-*.json
+.codex/artifacts/**/private-media/
+
 # 临时文件
 *.tmp
 *.temp

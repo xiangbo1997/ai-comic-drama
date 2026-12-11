@@ -40,7 +40,8 @@ export async function assertGenerationOwnership(
 export async function createGenerationJob(
   args: { data: Prisma.GenerationTaskUncheckedCreateInput },
   userId: string,
-  options: InternalGenerationOptions = {}
+  options: InternalGenerationOptions = {},
+  db: Prisma.TransactionClient = prisma
 ) {
   const { data } = args;
   if (options.executionRunId && options.shortVideoParent)
@@ -133,7 +134,7 @@ export async function createGenerationJob(
           },
         });
       })
-    : await prisma.generationTask.create({ data });
+    : await db.generationTask.create({ data });
   // 必须先让runner持久关联，再允许任何上游调用；失败时任务保持PENDING可恢复。
   await options.onTaskCreated?.(task.id);
   return task;

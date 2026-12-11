@@ -1,0 +1,96 @@
+{
+  "query": "novel writing outline language:Python",
+  "source": "https://api.github.com/search/repositories?q=novel%20writing%20outline%20language%3APython&sort=stars&order=desc&per_page=6",
+  "retrievedAt": "2026-12-04T16:02:51Z",
+  "result": {
+    "total_count": 20,
+    "incomplete_results": false,
+    "items": [
+      {
+        "full_name": "neobruk/pulpgen",
+        "html_url": "https://github.com/neobruk/pulpgen",
+        "description": "AI novel writing agent 🤖 Turns your idea into a complete first draft using Gemini. Features outlining, auto-writing, interactive AI editing, and CLI control. 📚✍️",
+        "default_branch": "main",
+        "license": {
+          "key": "mit",
+          "name": "MIT License",
+          "spdx_id": "MIT",
+          "url": "https://api.github.com/licenses/mit",
+          "node_id": "MDc6TGljZW5zZTEz"
+        },
+        "stargazers_count": 16
+      },
+      {
+        "full_name": "ynnyh/jarvis-write",
+        "html_url": "https://github.com/ynnyh/jarvis-write",
+        "description": "A controllable, revisable, consistency-first AI system for long-form novel writing — temporal story bible, foreshadowing scheduler, cascading outline engine, and tag-based style control wrapped around any LLM.",
+        "default_branch": "main",
+        "license": {
+          "key": "apache-2.0",
+          "name": "Apache License 2.0",
+          "spdx_id": "Apache-2.0",
+          "url": "https://api.github.com/licenses/apache-2.0",
+          "node_id": "MDc6TGljZW5zZTI="
+        },
+        "stargazers_count": 15
+      },
+      {
+        "full_name": "narrastory/story-architect-skill",
+        "html_url": "https://github.com/narrastory/story-architect-skill",
+        "description": "An engineering-driven story & novel writing toolkit for Claude Code. Structured worldbuilding, character sheets, plot outlines, scene contracts, and full creative lifecycle management — from idea to final manuscript.",
+        "default_branch": "main",
+        "license": {
+          "key": "mit",
+          "name": "MIT License",
+          "spdx_id": "MIT",
+          "url": "https://api.github.com/licenses/mit",
+          "node_id": "MDc6TGljZW5zZTEz"
+        },
+        "stargazers_count": 9
+      },
+      {
+        "full_name": "pasteurmonga/The-Crucible-Writing-System-For-Claude",
+        "html_url": "https://github.com/pasteurmonga/The-Crucible-Writing-System-For-Claude",
+        "description": "📝 Streamline your epic fantasy novel with the Crucible Suite, featuring a 36-beat framework and tools for planning, outlining, writing, and editing.",
+        "default_branch": "main",
+        "license": {
+          "key": "mit",
+          "name": "MIT License",
+          "spdx_id": "MIT",
+          "url": "https://api.github.com/licenses/mit",
+          "node_id": "MDc6TGljZW5zZTEz"
+        },
+        "stargazers_count": 7
+      },
+      {
+        "full_name": "Niger12138/novel-outline-craft",
+        "html_url": "https://github.com/Niger12138/novel-outline-craft",
+        "description": "中文网文结构层创作引擎：四级大纲/细纲（全书 → 人物 → 卷纲 → 逐章细纲）+ 番茄小说风格档位 + 结构层去 AI 味机检。WorkBuddy / Claude Code Skill。",
+        "default_branch": "main",
+        "license": {
+          "key": "mit",
+          "name": "MIT License",
+          "spdx_id": "MIT",
+          "url": "https://api.github.com/licenses/mit",
+          "node_id": "MDc6TGljZW5zZTEz"
+        },
+        "stargazers_count": 2
+      },
+      {
+        "full_name": "wsly2006/AINovelStudio",
+        "html_url": "https://github.com/wsly2006/AINovelStudio",
+        "description": "Open-source AI writing studio for novelists. One-click book outlines, streaming chapter drafting, AI-suggested titles and synopses, and auto-extraction of characters, items, world settings, and plot threads from your text — keeping your novel consistent across hundreds of chapters.",
+        "default_branch": "main",
+        "license": {
+          "key": "agpl-3.0",
+          "name": "GNU Affero General Public License v3.0",
+          "spdx_id": "AGPL-3.0",
+          "url": "https://api.github.com/licenses/agpl-3.0",
+          "node_id": "MDc6TGljZW5zZTE="
+        },
+        "stargazers_count": 2
+      }
+    ]
+  },
+  "evidenceFormat": "GitHub API response selected fields; descriptions capped at 300 characters, not full raw response"
+}

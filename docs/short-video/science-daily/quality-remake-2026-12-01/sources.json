@@ -1,0 +1,25 @@
+[
+  {
+    "id": "src-7",
+    "url": "http://hyperphysics.phy-astr.gsu.edu/hbase/thermo/heatra.html",
+    "title": "Georgia State University：传热",
+    "retrievedAt": "2026-12-01T01:03:07.335Z",
+    "claims": [
+      {
+        "text": "水受热后密度降低，产生的流动搬运能量。",
+        "sourceId": "src-7",
+        "quote": "Hot water is likewise less dense than cold water and rises, causing convection currents which transport energy."
+      },
+      {
+        "text": "对流通过流体的整体运动搬运能量。",
+        "sourceId": "src-7",
+        "quote": "Convection is heat transfer by mass motion of a fluid such as air or water when the heated fluid is caused to move away from the source of heat, carrying energy with it."
+      },
+      {
+        "text": "水受热会膨胀，浮力效应增加。",
+        "sourceId": "src-7",
+        "quote": "Heated water expands and becomes more buoyant."
+      }
+    ]
+  }
+]

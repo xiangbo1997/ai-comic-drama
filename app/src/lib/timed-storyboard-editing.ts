@@ -1,0 +1,411 @@
+import { estimateSpeechSeconds } from "./shot-timing";
+import {
+  assertBoardTiming,
+  buildTimedEpisode,
+  isTimedDurationWarning,
+  parseTraditionalScript,
+  timedDurationWarning,
+  timedEpisodeSchema,
+  type SourceScene,
+  type TimedDocument,
+  type TimedEpisode,
+  type TimedScene,
+  type TimedSegment,
+  type TimedShot,
+} from "./timed-storyboard";
+
+export type ShotEdit = Partial<
+  Pick<
+    TimedShot,
+    | "visual"
+    | "shotSize"
+    | "camera"
+    | "lighting"
+    | "sound"
+    | "continuity"
+    | "dialogue"
+    | "speaker"
+    | "locked"
+  >
+> & { durationMs?: number; measuredSpeechMs?: number | null };
+
+function duration(shot: TimedShot) {
+  return shot.endMs - shot.startMs;
+}
+
+export function timedProductionSeconds(shot: TimedShot) {
+  return Math.max(
+    1,
+    Math.round(shot.endMs / 1000) - Math.round(shot.startMs / 1000)
+  );
+}
+
+export type StoryboardIssue =
+  | {
+      kind: "speech";
+      sceneId: string;
+      shotId: string;
+      sourceLine?: number;
+      requiredMs: number;
+      availableMs: number;
+      measured: boolean;
+    }
+  | { kind: "continuity"; sceneId: string };
+
+export function inspectStoryboardTiming(
+  board: TimedEpisode,
+  { forProduction = false } = {}
+): StoryboardIssue[] {
+  return board.scenes.flatMap((scene) => {
+    const issues: StoryboardIssue[] = scene.reviewAfterEdit
+      ? [{ kind: "continuity", sceneId: scene.id }]
+      : [];
+    for (const segment of scene.segments)
+      for (const shot of segment.shots) {
+        if (!shot.dialogue?.trim()) continue;
+        const requiredMs =
+          shot.measuredSpeechMs ??
+          Math.round(estimateSpeechSeconds(shot.dialogue) * 1000);
+        const availableMs = forProduction
+          ? Math.min(duration(shot), timedProductionSeconds(shot) * 1000)
+          : duration(shot);
+        if (requiredMs > availableMs + (shot.measuredSpeechMs ? 0 : 20))
+          issues.push({
+            kind: "speech",
+            sceneId: scene.id,
+            shotId: shot.id,
+            sourceLine: shot.sourceLine,
+            requiredMs,
+            availableMs,
+            measured: shot.measuredSpeechMs !== undefined,
+          });
+      }
+    return issues;
+  });
+}
+
+export function verifyStoryboardContinuity(
+  board: TimedEpisode,
+  sceneId: string
+) {
+  return {
+    ...board,
+    scenes: board.scenes.map((scene) =>
+      scene.id === sceneId ? { ...scene, reviewAfterEdit: undefined } : scene
+    ),
+  };
+}
+
+function rebaseBoard(board: TimedEpisode): TimedEpisode {
+  let cursor = 0;
+  const cap = board.options.clipSec * 1000;
+  const scenes = board.scenes.map((scene): TimedScene => {
+    const segments: TimedSegment[] = [];
+    const reserved = new Set(scene.segments.map((segment) => segment.id));
+    let nextId = 1;
+    for (const origin of scene.segments) {
+      let open: TimedSegment | undefined;
+      for (const shot of origin.shots) {
+        const length = duration(shot);
+        if (!Number.isInteger(length) || length <= 0 || length > cap)
+          throw new Error(
+            `${shot.id} 镜长须大于 0，且在 ${board.options.clipSec} 秒的段长内。`
+          );
+        if (!open || cursor + length - open.startMs > cap) {
+          let id = origin.id;
+          if (open) {
+            do id = `${origin.id}/P${nextId++}`;
+            while (reserved.has(id));
+            reserved.add(id);
+          }
+          open = { id, startMs: cursor, endMs: cursor, shots: [] };
+          segments.push(open);
+        }
+        open.shots.push({ ...shot, startMs: cursor, endMs: cursor + length });
+        cursor += length;
+        open.endMs = cursor;
+      }
+    }
+    return { ...scene, segments };
+  });
+  const warnings = board.warnings.filter(
+    (text) => !isTimedDurationWarning(text)
+  );
+  const durationWarning = timedDurationWarning(cursor, board.options);
+  if (durationWarning) warnings.push(durationWarning);
+  const result = timedEpisodeSchema.parse({
+    ...board,
+    scenes,
+    durationMs: cursor,
+    warnings,
+  });
+  assertBoardTiming(result);
+  return result;
+}
+
+export function applyShotEdits(
+  board: TimedEpisode,
+  edits: Record<string, ShotEdit>,
+  dialogueEditable: boolean
+) {
+  const scenes = board.scenes.map((scene) => ({
+    ...scene,
+    segments: scene.segments.map((segment) => ({
+      ...segment,
+      shots: segment.shots.map((shot) => {
+        const edit = Object.hasOwn(edits, shot.id) ? edits[shot.id] : undefined;
+        if (!edit) return shot;
+        const { durationMs, measuredSpeechMs, ...fields } = edit;
+        if (
+          !dialogueEditable &&
+          (fields.dialogue !== undefined || fields.speaker !== undefined)
+        )
+          throw new Error("此镜的对白来自原文，请先改剧本正文。");
+        const changedText =
+          (fields.dialogue !== undefined &&
+            fields.dialogue !== shot.dialogue) ||
+          (fields.speaker !== undefined && fields.speaker !== shot.speaker);
+        return {
+          ...shot,
+          ...fields,
+          endMs: shot.startMs + (durationMs ?? duration(shot)),
+          measuredSpeechMs: changedText
+            ? undefined
+            : measuredSpeechMs === null
+              ? undefined
+              : (measuredSpeechMs ?? shot.measuredSpeechMs),
+        };
+      }),
+    })),
+  }));
+  return rebaseBoard({ ...board, scenes });
+}
+
+function sceneLines(scene: SourceScene) {
+  return scene.lines.map(({ kind, text, speaker }) => [kind, text, speaker]);
+}
+
+function sameScene(left: SourceScene, right: SourceScene) {
+  return (
+    JSON.stringify([
+      left.location,
+      left.characters,
+      left.props,
+      sceneLines(left),
+    ]) ===
+    JSON.stringify([
+      right.location,
+      right.characters,
+      right.props,
+      sceneLines(right),
+    ])
+  );
+}
+
+function rebindScene(
+  scene: TimedScene,
+  old: SourceScene,
+  next: SourceScene
+): TimedScene {
+  const mapping = new Map(
+    old.lines.map((line, index) => [line.line, next.lines[index].line])
+  );
+  return {
+    ...scene,
+    segments: scene.segments.map((segment) => ({
+      ...segment,
+      shots: segment.shots.map((shot) => ({
+        ...shot,
+        sourceLine:
+          shot.sourceLine === undefined
+            ? undefined
+            : mapping.get(shot.sourceLine),
+        actionRefs: shot.actionRefs?.map((reference) => ({
+          ...reference,
+          line: mapping.get(reference.line) ?? reference.line,
+        })),
+      })),
+    })),
+  };
+}
+
+function replaceChangedLines(
+  previous: TimedScene,
+  generated: TimedScene,
+  old: SourceScene,
+  next: SourceScene
+): TimedScene | null {
+  const identicalMetadata = sameScene(
+    { ...old, lines: [] },
+    { ...next, lines: [] }
+  );
+  if (!identicalMetadata || old.lines.length !== next.lines.length) return null;
+  const changed = new Map<number, TimedShot[]>();
+  const newShots = generated.segments.flatMap((segment) => segment.shots);
+  const oldShots = previous.segments.flatMap((segment) => segment.shots);
+  for (const [index, line] of old.lines.entries()) {
+    const updated = next.lines[index];
+    if (
+      line.kind === updated.kind &&
+      line.text === updated.text &&
+      line.speaker === updated.speaker
+    )
+      continue;
+    if (
+      line.kind !== "speech" ||
+      updated.kind !== "speech" ||
+      line.speaker !== updated.speaker
+    )
+      return null;
+    const replacements = newShots.filter(
+      (shot) => shot.sourceLine === updated.line
+    );
+    const originals = oldShots.filter((shot) => shot.sourceLine === line.line);
+    if (
+      !replacements.length ||
+      replacements.length !== originals.length ||
+      originals.some((shot) => shot.actionRefs?.length)
+    )
+      return null;
+    changed.set(updated.line, replacements);
+  }
+  const rebound = rebindScene(previous, old, next);
+  return {
+    ...rebound,
+    segments: rebound.segments.map((segment) => ({
+      ...segment,
+      shots: segment.shots.map((shot) => {
+        const replacement =
+          shot.sourceLine && changed.get(shot.sourceLine)?.shift();
+        return replacement ? { ...replacement, id: shot.id } : shot;
+      }),
+    })),
+  };
+}
+
+export function updateStoryboardSource(
+  previous: TimedDocument,
+  next: TimedDocument
+) {
+  let rebuiltSceneCount = 0;
+  let reusedSceneCount = 0;
+  let replacedLockedShots = 0;
+  if (previous.mode !== "script" || next.mode !== "script")
+    return {
+      document: next,
+      rebuiltSceneCount,
+      reusedSceneCount,
+      replacedLockedShots,
+    };
+
+  const oldEpisodes = parseTraditionalScript(previous.source).episodes;
+  const nextEpisodes = parseTraditionalScript(next.source).episodes;
+  const before = new Map(oldEpisodes.map((episode) => [episode.id, episode]));
+  const oldBoards = new Map(
+    previous.boards.map((board) => [board.episodeId, board])
+  );
+  const nextEpisodeIds = new Set(nextEpisodes.map((episode) => episode.id));
+  const countLocked = (scene: TimedScene) =>
+    scene.segments.reduce(
+      (sum, segment) =>
+        sum + segment.shots.filter((shot) => shot.locked).length,
+      0
+    );
+  for (const board of previous.boards)
+    if (!nextEpisodeIds.has(board.episodeId))
+      replacedLockedShots += board.scenes.reduce(
+        (sum, scene) => sum + countLocked(scene),
+        0
+      );
+  const orderChanged =
+    JSON.stringify(oldEpisodes.map((episode) => episode.id)) !==
+    JSON.stringify(nextEpisodes.map((episode) => episode.id));
+
+  // 章节间可能承接同一物件或信息。已变更点之后保留镜头并要求复核连戏。
+  let downstream = false;
+  const boards = nextEpisodes.flatMap((episode) => {
+    const existing = oldBoards.get(episode.id);
+    const old = before.get(episode.id);
+    const nextScenes = episode.scenes.filter((scene) => scene.lines.length);
+    if (!old || !existing || !nextScenes.length) {
+      const same =
+        old &&
+        old.scenes.length === episode.scenes.length &&
+        old.scenes.every(
+          (scene, index) =>
+            scene.id === episode.scenes[index].id &&
+            sameScene(scene, episode.scenes[index])
+        );
+      if (!same) downstream = true;
+      if (existing && !nextScenes.length)
+        replacedLockedShots += existing.scenes.reduce(
+          (sum, scene) => sum + countLocked(scene),
+          0
+        );
+      return [];
+    }
+    const oldScenes = new Map(old.scenes.map((scene) => [scene.id, scene]));
+    const oldShots = new Map(existing.scenes.map((scene) => [scene.id, scene]));
+    const nextIds = new Set(nextScenes.map((scene) => scene.id));
+    replacedLockedShots += existing.scenes
+      .filter((scene) => !nextIds.has(scene.id))
+      .reduce((sum, scene) => sum + countLocked(scene), 0);
+    const reordered =
+      existing.scenes
+        .filter((scene) => nextIds.has(scene.id))
+        .map((scene) => scene.id)
+        .join("\n") !==
+      nextScenes
+        .filter((scene) => oldShots.has(scene.id))
+        .map((scene) => scene.id)
+        .join("\n");
+    if (
+      reordered ||
+      old.scenes.some((scene) => scene.lines.length && !nextIds.has(scene.id))
+    )
+      downstream = true;
+    let changedHere = false;
+    const scenes = nextScenes.map((sourceScene) => {
+      const oldSource = oldScenes.get(sourceScene.id);
+      const earlier = oldShots.get(sourceScene.id);
+      if (oldSource && earlier && sameScene(oldSource, sourceScene)) {
+        reusedSceneCount++;
+        const retained = rebindScene(earlier, oldSource, sourceScene);
+        return downstream || orderChanged
+          ? { ...retained, reviewAfterEdit: true }
+          : retained;
+      }
+      downstream = true;
+      changedHere = true;
+      rebuiltSceneCount++;
+      const generated = buildTimedEpisode(
+        { ...episode, scenes: [sourceScene] },
+        existing.options,
+        undefined,
+        { fitDuration: false }
+      ).scenes[0];
+      const revised =
+        oldSource && earlier
+          ? replaceChangedLines(earlier, generated, oldSource, sourceScene)
+          : null;
+      if (earlier)
+        replacedLockedShots +=
+          countLocked(earlier) - (revised ? countLocked(revised) : 0);
+      return { ...(revised ?? generated), reviewAfterEdit: true };
+    });
+    return [
+      rebaseBoard({
+        ...existing,
+        title: episode.title,
+        warnings: changedHere ? [] : existing.warnings,
+        scenes,
+      }),
+    ];
+  });
+  return {
+    document: { ...next, boards },
+    rebuiltSceneCount,
+    reusedSceneCount,
+    replacedLockedShots,
+  };
+}

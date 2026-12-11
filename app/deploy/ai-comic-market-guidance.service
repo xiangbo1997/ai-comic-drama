@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh opted-in comic market guidance from public sources
+After=network-online.target
+[Service]
+Type=oneshot
+WorkingDirectory=/software/ai-comic-drama/app
+EnvironmentFile=/software/ai-comic-drama/app/.env.local
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /software/ai-comic-drama/app/build/market-guidance.cjs
+TimeoutStartSec=3600
+NoNewPrivileges=true

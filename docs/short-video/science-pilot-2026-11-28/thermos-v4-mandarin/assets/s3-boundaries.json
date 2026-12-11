@@ -1,0 +1,80 @@
+[
+  {
+    "type": "WordBoundary",
+    "offset": 1015410,
+    "duration": 4123750,
+    "text": "答案"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 5267910,
+    "duration": 2448330,
+    "text": "藏"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 7716660,
+    "duration": 1288750,
+    "text": "在"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 9134160,
+    "duration": 3865830,
+    "text": "这里"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 16995000,
+    "duration": 2190410,
+    "text": "两"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 19185410,
+    "duration": 1932910,
+    "text": "层"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 21247500,
+    "duration": 3865830,
+    "text": "杯壁"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 25242080,
+    "duration": 3737080,
+    "text": "之间"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 30912500,
+    "duration": 3092500,
+    "text": "抽"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 34005000,
+    "duration": 1804160,
+    "text": "走"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 35809160,
+    "duration": 1030830,
+    "text": "了"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 37097910,
+    "duration": 5927910,
+    "text": "大部分"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 43154580,
+    "duration": 4252500,
+    "text": "空气"
+  }
+]

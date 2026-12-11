@@ -64,6 +64,64 @@ const storyboard: StoryboardTableArtifact = {
 };
 
 describe("dramaScriptToScenes", () => {
+  it("九宫格第9格终局不能污染原稿第9镜中段", () => {
+    const doc = makeDoc({
+      scenes: Array.from({ length: 20 }, (_, i) => ({
+        index: i + 1,
+        title: `厨房镜${i + 1}`,
+        description: "厨房里母亲手持完整蛋糕盒",
+        dialogue: null,
+        narration: null,
+        emotion: "neutral",
+        durationSec: 3,
+      })),
+    });
+    const table = {
+      cells: [
+        {
+          ...storyboard.cells[0],
+          index: 9,
+          sceneTitle: "办公室终局",
+          closeup: "银行卡落在办公室桌面",
+        },
+      ],
+    };
+    expect(dramaScriptToScenes(doc, table)[8].description).not.toContain(
+      "银行卡"
+    );
+    Object.assign(table.cells[0], { sourceSceneIndex: 20 });
+    const bound = dramaScriptToScenes(doc, table);
+    expect(bound[8].description).not.toContain("银行卡");
+    expect(bound[19].description).toContain("银行卡");
+    expect(bound).toHaveLength(20);
+  });
+
+  it("无效或重复源镜绑定不合并，旧表仅在镜号与标题同时相符时兼容", () => {
+    const doc = makeDoc();
+    const base = storyboard.cells[0];
+    const ambiguous = {
+      cells: [
+        { ...base, sourceSceneIndex: 1 },
+        { ...base, index: 2, sourceSceneIndex: 1 },
+      ],
+    };
+    expect(dramaScriptToScenes(doc, ambiguous)[0].description).toBe(
+      doc.scenes[0].description
+    );
+    for (const sourceSceneIndex of [999, 0, -1, 1.5, null]) {
+      const invalid = {
+        cells: [{ ...base, sourceSceneIndex }],
+      } as unknown as StoryboardTableArtifact;
+      expect(dramaScriptToScenes(doc, invalid)[0].description).toBe(
+        doc.scenes[0].description
+      );
+    }
+    const mismatched = { cells: [{ ...base, sceneTitle: "另一个地点的终局" }] };
+    expect(dramaScriptToScenes(doc, mismatched)[0].description).toBe(
+      doc.scenes[0].description
+    );
+  });
+
   it("剧情标题不能直接充当地点，缺独立地点时交给地点标注", () => {
     const scenes = dramaScriptToScenes(makeDoc(), null);
     expect(scenes.map((scene) => scene.locationKey)).toEqual([null, null]);
@@ -90,6 +148,20 @@ describe("dramaScriptToScenes", () => {
       duration: 4,
     });
     expect(scenes[1].dialogue).toBe("林烬：不……这不可能！");
+  });
+
+  it("创作直转保留有动作依据的无对白长镜，不被开场/末镜模板覆盖", () => {
+    const doc = makeDoc();
+    for (const scene of doc.scenes)
+      Object.assign(scene, {
+        durationSec: 12,
+        dialogue: null,
+        narration: null,
+        actionBeat: "右手缓缓移开蛋糕盒盖，停顿后推到桌沿，盒底保持接触桌面",
+      });
+    expect(
+      dramaScriptToScenes(doc, null).map((scene) => scene.duration)
+    ).toEqual([12, 12]);
   });
 
   it("有九宫格：shot 归一进 shotType、特写并入描述、按 index 对位", () => {

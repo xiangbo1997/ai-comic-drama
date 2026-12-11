@@ -4,6 +4,12 @@ import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Coins, Loader2, Wand2, Upload, X, Sparkles } from "lucide-react";
+import { ImageAspectOptions } from "@/components/assets/ImageAspectOptions";
+import { assetRequest } from "@/components/assets/asset-api";
+import type {
+  AssetImageOption,
+  AssetImageRatio,
+} from "@/lib/assets/image-options";
 import { ModelSelector } from "@/components/ai-models";
 import type { CharacterListItem } from "@/types";
 import type { GenerateOptions } from "./constants";
@@ -43,7 +49,7 @@ interface GenerateReferenceModalProps {
   onOptionsChange: (options: GenerateOptions) => void;
   currentImageIndex: number;
   onClose: () => void;
-  onGenerate: () => void;
+  onGenerate: (aspectRatio?: AssetImageRatio) => void;
   generatePending: boolean;
 }
 
@@ -62,6 +68,22 @@ export function GenerateReferenceModal({
   const character = characters.find((c) => c.id === characterId);
   const hasImages = (character?.referenceImages?.length ?? 0) > 0;
   const isReference = kind === "reference";
+  const configId = generateOptions.imageConfigId;
+  const modelId = generateOptions.imageModelId;
+  const canvas = useQuery({
+    queryKey: ["character-reference-canvas", configId, modelId],
+    queryFn: () =>
+      assetRequest<{ options: AssetImageOption[] }>(
+        `/api/assets/image-options?${new URLSearchParams({ configId: configId!, modelId: modelId!, usage: "character-reference" })}`
+      ),
+    enabled: isReference && Boolean(configId && modelId),
+    retry: false,
+  });
+  const options = canvas.data?.options ?? [];
+  const activeRatio =
+    options.find((option) => option.value === generateOptions.aspectRatio) ??
+    options.find((option) => option.value === "1:1") ??
+    options[0];
   const title = isReference
     ? "生成参考图"
     : kind === "threeViews"
@@ -241,10 +263,13 @@ export function GenerateReferenceModal({
               <ModelSelector
                 category="IMAGE"
                 value={generateOptions.imageConfigId}
-                onChange={(configId) =>
+                autoSelect={isReference}
+                onChange={(configId, modelId) =>
                   onOptionsChange({
                     ...generateOptions,
                     imageConfigId: configId,
+                    imageModelId: modelId,
+                    aspectRatio: undefined,
                   })
                 }
                 size="sm"
@@ -258,6 +283,24 @@ export function GenerateReferenceModal({
 
           {isReference && (
             <>
+              <ImageAspectOptions
+                options={options}
+                value={activeRatio?.value}
+                disabled={generatePending}
+                onChange={(aspectRatio) =>
+                  onOptionsChange({ ...generateOptions, aspectRatio })
+                }
+              />
+              {configId && canvas.isFetching && (
+                <p role="status" className="text-muted-foreground text-xs">
+                  正在读取模型画幅…
+                </p>
+              )}
+              {canvas.error && (
+                <p role="alert" className="text-destructive text-xs">
+                  {canvas.error.message}。请更换图片模型或重试。
+                </p>
+              )}
               <div className="space-y-2">
                 <label className="text-muted-foreground text-sm">
                   图片来源
@@ -552,12 +595,15 @@ export function GenerateReferenceModal({
             取消
           </button>
           <button
-            onClick={onGenerate}
+            onClick={() =>
+              onGenerate(isReference ? activeRatio?.value : undefined)
+            }
             disabled={
               generatePending ||
               insufficient ||
               (isReference &&
-                (readingImage ||
+                ((configId && !activeRatio) ||
+                  readingImage ||
                   (generateOptions.source === "upload" &&
                     !generateOptions.uploadedImage))) ||
               (kind === "expressions" && !anchorImage)

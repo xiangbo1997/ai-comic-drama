@@ -24,6 +24,11 @@ import { Check, RefreshCw, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
+import {
+  MAX_SELECTED_SKILLS,
+  type SkillItem,
+  type SkillSelection,
+} from "@/lib/short-video/skills";
 import { ScriptZ, PublicationPayloadZ } from "@/lib/short-video/contracts";
 type Item = {
   id: string;
@@ -95,6 +100,9 @@ type Run = {
   errorSummary?: string;
   plan: {
     renderMode?: "video" | "motion";
+    snapshot?: {
+      scienceSkills?: { id: string; name: string; version: number }[];
+    };
     models: { id: string; category: string; model: string }[];
     upperBoundCredits: number;
     supplierFees: string;
@@ -308,6 +316,37 @@ export function ShortVideoWorkbench({
   const [scriptText, setScriptText] = useState("");
   const [scriptId, setScriptId] = useState("");
   const [llmChoice, setLlm] = useState<string>();
+  const [skills, setSkills] = useState<SkillItem[] | null>(null);
+  const [skillChoices, setSkillChoices] = useState<SkillSelection>([]);
+  const [skillLoadError, setSkillLoadError] = useState(false);
+  const [skillLoading, setSkillLoading] = useState(false);
+  const [scriptPlanning, setScriptPlanning] = useState(false);
+
+  const loadSkills = useCallback(async () => {
+    setSkillLoading(true);
+    setSkillLoadError(false);
+    try {
+      const { items } = await read<{ items: SkillItem[] }>("skills");
+      setSkills(items.filter((item) => item.enabled));
+      setSkillChoices((current) =>
+        current.filter((choice) =>
+          items.some(
+            (item) =>
+              item.enabled &&
+              choice.id === item.id &&
+              choice.version === item.version
+          )
+        )
+      );
+    } catch {
+      setSkillLoadError(true);
+    } finally {
+      setSkillLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (mode === "detail") void Promise.resolve().then(loadSkills);
+  }, [id, loadSkills, mode]);
   const [imageChoice, setImage] = useState<string>();
   const [videoChoice, setVideoModel] = useState<string>();
   const [renderMode, setRenderMode] = useState<"video" | "motion">("video");
@@ -1254,6 +1293,71 @@ export function ShortVideoWorkbench({
                   保存改编模板
                 </button>
                 {modelSelect("LLM", llm, setLlm)}
+                <fieldset
+                  className="border-border space-y-2 rounded-lg border p-3"
+                  disabled={busy || skillLoading}
+                >
+                  <legend className="px-1 text-sm font-medium">
+                    本次脚本使用的科普 Skill
+                  </legend>
+                  {skillLoading && <p role="status">正在读取 Skill…</p>}
+                  {skillLoadError && (
+                    <p role="alert">Skill 列表读取失败。刷新后可继续勾选。</p>
+                  )}
+                  {!skillLoading && !skillLoadError && skills?.length === 0 && (
+                    <p>在 Skill 库启用后，可在这里为本次脚本勾选。</p>
+                  )}
+                  {!skillLoadError &&
+                    skills?.map((item) => {
+                      const checked = skillChoices.some(
+                        (choice) => choice.id === item.id
+                      );
+                      return (
+                        <label
+                          key={item.id}
+                          className="flex min-h-10 items-center gap-2 text-sm"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={
+                              !checked &&
+                              skillChoices.length >= MAX_SELECTED_SKILLS
+                            }
+                            onChange={(event) => {
+                              const enabled = event.currentTarget.checked;
+                              setSkillChoices((current) =>
+                                enabled
+                                  ? [
+                                      ...current,
+                                      { id: item.id, version: item.version },
+                                    ]
+                                  : current.filter(
+                                      (choice) => choice.id !== item.id
+                                    )
+                              );
+                            }}
+                          />
+                          {item.name}
+                        </label>
+                      );
+                    })}
+                  <div className="flex flex-wrap gap-3">
+                    <Link
+                      href="/short-videos/skills"
+                      className="text-primary underline"
+                    >
+                      管理科普 Skill
+                    </Link>
+                    <button
+                      type="button"
+                      className="text-primary underline"
+                      onClick={() => void loadSkills()}
+                    >
+                      {skillLoading ? "正在刷新 Skill" : "刷新 Skill 列表"}
+                    </button>
+                  </div>
+                </fieldset>
                 {!models.some((model) => model.provider.category === "LLM") && (
                   <p className="text-muted-foreground text-sm">
                     还没有可用的文本模型。可先手写脚本，或前往{" "}
@@ -1268,20 +1372,32 @@ export function ShortVideoWorkbench({
                 )}
                 <button
                   className={buttonClass}
-                  disabled={busy || !llm || !video.template}
-                  onClick={() =>
-                    void action(async () =>
+                  disabled={
+                    busy ||
+                    !llm ||
+                    !video.template ||
+                    (skillChoices.length > 0 &&
+                      (skillLoading || skillLoadError))
+                  }
+                  onClick={() => {
+                    setScriptPlanning(true);
+                    void action(async () => {
                       acceptRun(
                         await write<Run>(`videos/${id}/script-runs`, {
                           llmConfigId: llm,
                           templateVersion: video.template!.version,
                           expectedVideoVersion: video.version,
+                          ...(skillChoices.length > 0 && {
+                            scienceSkills: skillChoices,
+                          }),
                         })
-                      )
-                    )
-                  }
+                      );
+                    }).finally(() => setScriptPlanning(false));
+                  }}
                 >
-                  查看脚本改编计划
+                  {scriptPlanning
+                    ? "正在创建脚本改编计划…"
+                    : "查看脚本改编计划"}
                 </button>
                 {!video.template && (
                   <p>
@@ -1543,6 +1659,14 @@ export function ShortVideoWorkbench({
               <p>
                 计划上限：{run.plan.upperBoundCredits} 积分。
                 {run.plan.supplierFees}
+                {run.plan.snapshot?.scienceSkills?.length ? (
+                  <span className="mt-1 block">
+                    科普 Skill ·{" "}
+                    {run.plan.snapshot.scienceSkills
+                      .map((skill) => `${skill.name} v${skill.version}`)
+                      .join("、")}
+                  </span>
+                ) : null}
               </p>
               {run.kind === "RENDER" && (
                 <p className="text-sm">

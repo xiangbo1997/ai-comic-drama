@@ -1,3 +1,4 @@
+import { storyboardReferenceBlock } from "@/lib/video-storyboard";
 import { contentSafetyMiddleware } from "@/lib/content-safety";
 import { prisma } from "@/lib/prisma";
 import { chatCompletion } from "@/services/ai";
@@ -33,6 +34,10 @@ import {
   type AnalysisCacheKeyInput,
 } from "@/lib/cache/analysis-cache";
 import { loadSeriesMemoryDigest } from "@/lib/series-memory";
+import {
+  legacySceneHasFrozenAssets,
+  lockLegacySceneWriter,
+} from "@/services/assets/legacy-guard";
 
 const log = createLogger("api:generate:image");
 
@@ -108,6 +113,11 @@ export async function submitImageJob(
   } = normalizeImageRequest(rawBody, imageCosts);
 
   await assertGenerationOwnership(userId, projectId, sceneId);
+  if (sceneId && (await legacySceneHasFrozenAssets(userId, sceneId)))
+    throw new GenerationJobError(409, {
+      error:
+        "本镜已冻结资产，请在镜头资产面板查看计划并生成，避免旧路径丢失参考",
+    });
   if (
     options.maxCost !== undefined &&
     Math.max(imageCosts.normal, imageCosts.withRef) * candidateCount >
@@ -167,11 +177,16 @@ export async function submitImageJob(
   if (sceneId) {
     const ownsScene = await prisma.scene.findFirst({
       where: { id: sceneId, project: { userId: userId } },
-      select: { id: true },
+      select: { id: true, project: { select: { generationParams: true } } },
     });
     if (!ownsScene) {
       throw new GenerationJobError(404, { error: "Scene not found" });
     }
+    const blocked = storyboardReferenceBlock(
+      ownsScene.project?.generationParams,
+      sceneId
+    );
+    if (blocked) throw new GenerationJobError(409, { error: blocked });
   }
 
   // 创建生成任务记录（input.userId 供轮询端点做归属校验，同 script/parse 模式）
@@ -630,6 +645,10 @@ export async function submitImageJob(
       // candidateIndex：多候选抽卡时每张走不同 seed 与不同缓存 key，
       // 否则第 2 张起全部命中第 1 张写入的缓存，用户为同一张图付 N 倍积分
       const generateOneCandidate = async (candidateIndex: number) => {
+        if (sceneId && (await legacySceneHasFrozenAssets(userId, sceneId)))
+          throw new GenerationJobError(409, {
+            error: "分镜已改用冻结资产，旧生成已停止提交",
+          });
         await options.beforeUpstream?.();
         upstreamStarted = true;
         const result = await orchestrateImageGeneration({
@@ -823,15 +842,19 @@ export async function submitImageJob(
 
       // 如果有场景ID，更新场景状态
       if (projectId && sceneId) {
-        await prisma.scene.updateMany({
-          where: {
-            id: sceneId,
-            projectId,
-            ...(options.expectedSceneImageUrl !== undefined
-              ? { imageUrl: options.expectedSceneImageUrl }
-              : {}),
-          },
-          data: { imageStatus: "FAILED" },
+        await prisma.$transaction(async (tx) => {
+          await lockLegacySceneWriter(tx, sceneId);
+          if (await legacySceneHasFrozenAssets(userId, sceneId, tx)) return;
+          await tx.scene.updateMany({
+            where: {
+              id: sceneId,
+              projectId,
+              ...(options.expectedSceneImageUrl !== undefined
+                ? { imageUrl: options.expectedSceneImageUrl }
+                : {}),
+            },
+            data: { imageStatus: "FAILED" },
+          });
         });
       }
 

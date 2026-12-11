@@ -1,0 +1,253 @@
+import { writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
+import { asyncVideoApiBase } from "@/lib/async-video-settings";
+import {
+  MUSE_VIDEO_MAX_REFERENCES,
+  MUSE_VIDEO_MODEL,
+  MUSE_VIDEO_TIMEOUT_MS,
+} from "@/lib/muse2api-settings";
+import { isPrivateOrReservedIp, safeFetch } from "@/lib/url-guard";
+import { uploadFile } from "@/services/storage";
+import type { AIServiceConfig, VideoGenerationOptions } from "@/types";
+import { throwIfAborted } from "../abort";
+import type { ProviderRequestOptions, VideoProvider } from "../types";
+import {
+  requestSignal,
+  temporaryNetworkError,
+  videoBytes,
+} from "./async-video-transport";
+import { pollUntilDone } from "./poll";
+
+type MuseOptions = Omit<VideoGenerationOptions, "imageUrl"> &
+  Partial<Pick<VideoGenerationOptions, "imageUrl">>;
+
+const PENDING = new Set([
+  "queued",
+  "pending",
+  "processing",
+  "running",
+  "in_progress",
+]);
+const COMPLETED = new Set(["completed", "succeeded", "success", "done"]);
+const FAILED = new Set(["failed", "error", "canceled", "cancelled"]);
+const TASK_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+const MEDIA_NAME = /^[a-zA-Z0-9_-]+\.mp4$/i;
+const DATA_IMAGE = /^data:image\/(?:jpeg|png|gif|webp|heic|heif|avif);base64,/i;
+
+function imageReference(value: string): string {
+  if (DATA_IMAGE.test(value)) return value;
+  let url: URL;
+  try {
+    const site = process.env.APP_BASE_URL || process.env.NEXT_PUBLIC_SITE_URL;
+    url =
+      value.startsWith("/") && !value.startsWith("//") && site
+        ? new URL(value, site)
+        : new URL(value);
+  } catch {
+    throw new Error("Muse 视频参考图需要图片数据或公开 HTTPS 地址");
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    host === "localhost" ||
+    (isIP(host) && isPrivateOrReservedIp(host))
+  ) {
+    throw new Error("Muse 视频参考图需要图片数据或公开 HTTPS 地址");
+  }
+  return url.href;
+}
+
+function buildPayload(options: MuseOptions) {
+  if (options.lastFrameImage)
+    throw new Error("Muse 视频支持起始参考图，请关闭指定结束画面");
+  const first = options.imageUrl?.trim();
+  const references = [first, ...(options.referenceImages ?? [])]
+    .filter((url): url is string => Boolean(url?.trim()))
+    .map((url) => imageReference(url.trim()));
+  if (references.length > MUSE_VIDEO_MAX_REFERENCES)
+    throw new Error(
+      `Muse 视频最多接收 ${MUSE_VIDEO_MAX_REFERENCES} 张图（含起始参考图）`
+    );
+
+  // [图N] 让 Muse 按明确用途解释附件。只传资产图时，首张也属于资产参考。
+  const referencePrompt = first
+    ? references.length > 1
+      ? "[图1] 是运动起点。其余附图只用于人物、场景或道具参考。"
+      : "[图1] 是运动起点。"
+    : references.length
+      ? "[图1] 及其余附图只用于人物、场景或道具参考。按镜头描述重新构图并开始动作。"
+      : undefined;
+
+  return {
+    model: MUSE_VIDEO_MODEL,
+    prompt: [
+      referencePrompt,
+      options.identityPrompt?.trim(),
+      options.prompt?.trim() || "保持构图，镜头缓慢移动。",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    images: references.map((url) => ({ url })),
+    ...(options.aspectRatio ? { aspect_ratio: options.aspectRatio } : {}),
+    ...(options.duration && options.duration > 0
+      ? { duration: Math.ceil(options.duration) }
+      : {}),
+    ...(options.resolution ? { resolution: options.resolution } : {}),
+  };
+}
+
+function mediaName(task: {
+  result?: { filename?: string; url?: string };
+  video?: { url?: string };
+  url?: string;
+}): string {
+  const filename = task.result?.filename;
+  if (typeof filename === "string" && MEDIA_NAME.test(filename))
+    return filename;
+  const rawUrl = task.result?.url || task.video?.url || task.url;
+  if (typeof rawUrl === "string") {
+    try {
+      const path = new URL(rawUrl, "https://invalid.example").pathname;
+      const name = path.match(/\/v1\/media\/([^/]+)$/)?.[1];
+      if (name && MEDIA_NAME.test(name)) return name;
+    } catch {
+      // 返回结构异常时，报原任务的取片错误。
+    }
+  }
+  throw new Error("Muse 已完成任务缺少 MP4 文件名");
+}
+
+async function requestMuseVideo(
+  options: MuseOptions,
+  config: AIServiceConfig,
+  requestOptions?: ProviderRequestOptions
+): Promise<Buffer> {
+  const signal = requestSignal(
+    requestOptions?.signal,
+    options.timeoutMs ?? MUSE_VIDEO_TIMEOUT_MS
+  );
+  throwIfAborted(signal);
+  const apiKey = config.apiKey.trim();
+  if (!apiKey) throw new Error("Muse 视频配置缺少 API Key");
+  if (config.model.trim() && config.model.trim() !== MUSE_VIDEO_MODEL)
+    throw new Error(`Muse 视频模型请选择 ${MUSE_VIDEO_MODEL}`);
+  const base = asyncVideoApiBase(config.baseUrl);
+  const headers = { Authorization: `Bearer ${apiKey}` };
+  const videos = `${base}/videos`;
+  let taskId = options.resumeTaskId?.trim();
+  if (taskId && !TASK_ID.test(taskId))
+    throw new Error("Muse 视频原任务 ID 格式异常");
+
+  if (!taskId) {
+    const payload = buildPayload(options);
+    // Muse 创建接口没有幂等键。提交后连接中断时，保留未知结果供核对。
+    try {
+      const response = await safeFetch(videos, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        redirect: "error",
+        signal: requestSignal(signal, 75_000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const task = await response.json();
+      taskId = task?.id || task?.task_id;
+      if (typeof taskId !== "string" || !TASK_ID.test(taskId))
+        throw new Error("响应缺少任务 ID");
+    } catch (error) {
+      const detail =
+        error instanceof Error && /^HTTP \d{3}$/.test(error.message)
+          ? `（${error.message}）`
+          : "";
+      throw new Error(
+        `Muse 视频创建结果需核对${detail}，请先检查上游任务再重试。`
+      );
+    }
+  }
+  const taskUrl = `${videos}/${taskId}`;
+  try {
+    await options.onTaskSubmitted?.(taskId);
+    return await pollUntilDone(
+      async () => {
+        try {
+          const statusResponse = await safeFetch(taskUrl, {
+            headers,
+            redirect: "error",
+            signal: requestSignal(signal, 25_000),
+          });
+          if (!statusResponse.ok) {
+            await statusResponse.body?.cancel();
+            if (statusResponse.status === 429 || statusResponse.status >= 500)
+              return { pending: true };
+            throw new Error(
+              `Muse 视频查询失败（HTTP ${statusResponse.status}）`
+            );
+          }
+          const task = await statusResponse.json();
+          const status =
+            typeof task?.status === "string" ? task.status.toLowerCase() : "";
+          if (FAILED.has(status))
+            throw new Error(`Muse 视频任务已结束（${status}）`);
+          if (PENDING.has(status)) return { pending: true };
+          if (!COMPLETED.has(status)) throw new Error("Muse 视频任务状态未知");
+          // 本地部署 v1.6.14 在 /media 提供成片。只取返回文件名，鉴权始终使用配置源站。
+          const media = await safeFetch(`${base}/media/${mediaName(task)}`, {
+            headers,
+            redirect: "error",
+            signal: requestSignal(signal, 120_000),
+          });
+          if (!media.ok) {
+            await media.body?.cancel();
+            if (media.status === 429 || media.status >= 500)
+              return { pending: true };
+            throw new Error(`Muse 视频下载失败（HTTP ${media.status}）`);
+          }
+          return { done: true, result: await videoBytes(media) };
+        } catch (error) {
+          throwIfAborted(signal);
+          if (temporaryNetworkError(error)) return { pending: true };
+          throw error;
+        }
+      },
+      {
+        intervalMs: 5_000,
+        timeoutMs: 840_000,
+        timeoutLabel: "Muse 视频",
+        signal,
+      }
+    );
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "未知错误";
+    throw new Error(`Muse 原任务 ${taskId} 可继续核对。 ${detail}`);
+  }
+}
+
+export async function generateMuseVideoToFile(
+  options: MuseOptions,
+  config: AIServiceConfig,
+  outputPath: string,
+  requestOptions?: ProviderRequestOptions
+): Promise<void> {
+  await writeFile(
+    outputPath,
+    await requestMuseVideo(options, config, requestOptions)
+  );
+}
+
+export const muse2apiVideo: VideoProvider = {
+  async generateVideo(options, config, requestOptions) {
+    if (!options.storageContext?.userId)
+      throw new Error("Muse 视频下载缺少当前用户存储归属");
+    return uploadFile(await requestMuseVideo(options, config, requestOptions), {
+      ...options.storageContext,
+      fileName: "muse_video.mp4",
+      fileType: "video",
+      contentType: "video/mp4",
+    });
+  },
+};

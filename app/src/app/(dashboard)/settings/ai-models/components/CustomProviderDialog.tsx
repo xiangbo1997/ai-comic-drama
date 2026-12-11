@@ -18,6 +18,7 @@ import {
   generateUrlPreview,
 } from "./types";
 import { useToast } from "@/components/ui/toast";
+import { JIMENG_VIDEO_MODELS } from "@/lib/jimeng-cli-settings";
 
 interface CustomProviderDialogProps {
   category: AICategory;
@@ -49,7 +50,16 @@ export function CustomProviderDialog({
   const [newModelId, setNewModelId] = useState("");
   const [newModelName, setNewModelName] = useState("");
 
-  const urlValidation = baseUrl ? normalizeBaseUrl(baseUrl) : null;
+  const isJimengCli = apiProtocol === "jimeng-cli";
+  const cliModels = Object.keys(JIMENG_VIDEO_MODELS).map((id) => ({
+    id,
+    name:
+      id === "seedance2.0_fast_vision"
+        ? "Seedance 2.0 Fast"
+        : "Seedance 2.5 Flash",
+  }));
+  const urlValidation =
+    !isJimengCli && baseUrl ? normalizeBaseUrl(baseUrl) : null;
   const currentProtocol = API_PROTOCOLS.find((p) => p.id === apiProtocol);
 
   const handleAddModel = () => {
@@ -74,7 +84,7 @@ export function CustomProviderDialog({
       return;
     }
 
-    if (!baseUrl.trim()) {
+    if (!isJimengCli && !baseUrl.trim()) {
       toast.warning("请输入 API 基础地址");
       return;
     }
@@ -86,9 +96,11 @@ export function CustomProviderDialog({
         name: name.trim(),
         category,
         description: description.trim() || null,
-        baseUrl: urlValidation?.normalized || baseUrl.trim(),
+        baseUrl: isJimengCli
+          ? null
+          : urlValidation?.normalized || baseUrl.trim(),
         apiProtocol,
-        models,
+        models: isJimengCli ? cliModels : models,
       };
 
       const url = existingProvider
@@ -183,6 +195,8 @@ export function CustomProviderDialog({
               }
               return (
                 <select
+                  aria-label="API 协议"
+                  disabled={saving}
                   value={apiProtocol}
                   onChange={(e) => setApiProtocol(e.target.value)}
                   className="bg-secondary text-foreground focus:ring-primary w-full rounded-lg px-4 py-2 focus:ring-2 focus:outline-none"
@@ -202,111 +216,131 @@ export function CustomProviderDialog({
             )}
           </div>
 
-          <div>
-            <label className="text-muted-foreground mb-1 block text-sm">
-              API 基础地址 <span className="text-red-400">*</span>
-            </label>
-            <input
-              type="url"
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder={
-                currentProtocol?.defaultBaseUrl || "https://api.example.com/v1"
-              }
-              className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary w-full rounded-lg px-4 py-2 focus:ring-2 focus:outline-none"
-            />
+          {isJimengCli ? (
+            <div className="border-primary/20 bg-primary/10 space-y-2 rounded-lg border p-3 text-sm">
+              <p>
+                无需 API 地址或 API
+                Key。创建后使用服务器已授权账号，并由管理员绑定当前网站账号。
+              </p>
+              <p className="text-muted-foreground text-xs">
+                此通道目前用于视频画板的参考图模式。逐镜和按段生成暂不可用。
+              </p>
+            </div>
+          ) : (
+            <div>
+              <label className="text-muted-foreground mb-1 block text-sm">
+                API 基础地址 <span className="text-red-400">*</span>
+              </label>
+              <input
+                type="url"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder={
+                  currentProtocol?.defaultBaseUrl ||
+                  "https://api.example.com/v1"
+                }
+                className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary w-full rounded-lg px-4 py-2 focus:ring-2 focus:outline-none"
+              />
 
-            {urlValidation && urlValidation.warnings.length > 0 && (
-              <div className="mt-2 rounded-lg border border-yellow-500/30 bg-yellow-500/20 p-2">
-                <div className="flex items-start gap-2">
-                  <AlertTriangle
-                    size={14}
-                    className="mt-0.5 flex-shrink-0 text-yellow-400"
-                  />
-                  <div className="space-y-1 text-xs text-yellow-300">
-                    {urlValidation.warnings.map((warning, i) => (
-                      <p key={i}>{warning}</p>
-                    ))}
+              {urlValidation && urlValidation.warnings.length > 0 && (
+                <div className="mt-2 rounded-lg border border-yellow-500/30 bg-yellow-500/20 p-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle
+                      size={14}
+                      className="mt-0.5 flex-shrink-0 text-yellow-400"
+                    />
+                    <div className="space-y-1 text-xs text-yellow-300">
+                      {urlValidation.warnings.map((warning, i) => (
+                        <p key={i}>{warning}</p>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {baseUrl && currentProtocol && (
-              <div className="bg-secondary/50 mt-2 rounded-lg p-2">
-                <p className="text-muted-foreground mb-1 text-xs">
-                  API 地址预览：
-                </p>
-                <code className="bg-card rounded px-2 py-0.5 text-xs break-all text-green-400">
-                  {generateUrlPreview(
-                    baseUrl,
-                    currentProtocol,
-                    category,
-                    "main"
-                  )}
-                </code>
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label className="text-muted-foreground mb-1 block text-sm">
-              预置模型
-            </label>
-            <p className="text-muted-foreground mb-2 text-xs">
-              添加常用模型，方便后续快速选择
-            </p>
-
-            {models.length > 0 && (
-              <div className="mb-3 space-y-1">
-                {models.map((model, index) => (
-                  <div
-                    key={index}
-                    className="bg-secondary/50 flex items-center gap-2 rounded p-2 text-sm"
-                  >
-                    <span className="text-foreground flex-1 truncate">
-                      {model.name}
-                    </span>
-                    <code className="bg-secondary text-muted-foreground rounded px-1.5 py-0.5 text-xs">
-                      {model.id}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveModel(index)}
-                      className="text-muted-foreground p-1 hover:text-red-400"
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newModelId}
-                onChange={(e) => setNewModelId(e.target.value)}
-                placeholder="模型 ID"
-                className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary flex-1 rounded px-3 py-1.5 text-sm focus:ring-1 focus:outline-none"
-              />
-              <input
-                type="text"
-                value={newModelName}
-                onChange={(e) => setNewModelName(e.target.value)}
-                placeholder="显示名称（可选）"
-                className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary flex-1 rounded px-3 py-1.5 text-sm focus:ring-1 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleAddModel}
-                disabled={!newModelId.trim()}
-                className="bg-secondary text-foreground hover:bg-secondary/80 rounded px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Plus size={16} />
-              </button>
+              {baseUrl && currentProtocol && (
+                <div className="bg-secondary/50 mt-2 rounded-lg p-2">
+                  <p className="text-muted-foreground mb-1 text-xs">
+                    API 地址预览：
+                  </p>
+                  <code className="bg-card rounded px-2 py-0.5 text-xs break-all text-green-400">
+                    {generateUrlPreview(
+                      baseUrl,
+                      currentProtocol,
+                      category,
+                      "main"
+                    )}
+                  </code>
+                </div>
+              )}
             </div>
-          </div>
+          )}
+
+          {isJimengCli ? (
+            <div className="text-sm">
+              <p className="text-muted-foreground mb-1">预置视频模型</p>
+              <p>{cliModels.map((model) => model.name).join("、")}</p>
+            </div>
+          ) : (
+            <div>
+              <label className="text-muted-foreground mb-1 block text-sm">
+                预置模型
+              </label>
+              <p className="text-muted-foreground mb-2 text-xs">
+                添加常用模型，方便后续快速选择
+              </p>
+
+              {models.length > 0 && (
+                <div className="mb-3 space-y-1">
+                  {models.map((model, index) => (
+                    <div
+                      key={index}
+                      className="bg-secondary/50 flex items-center gap-2 rounded p-2 text-sm"
+                    >
+                      <span className="text-foreground flex-1 truncate">
+                        {model.name}
+                      </span>
+                      <code className="bg-secondary text-muted-foreground rounded px-1.5 py-0.5 text-xs">
+                        {model.id}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveModel(index)}
+                        className="text-muted-foreground p-1 hover:text-red-400"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newModelId}
+                  onChange={(e) => setNewModelId(e.target.value)}
+                  placeholder="模型 ID"
+                  className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary flex-1 rounded px-3 py-1.5 text-sm focus:ring-1 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={newModelName}
+                  onChange={(e) => setNewModelName(e.target.value)}
+                  placeholder="显示名称（可选）"
+                  className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary flex-1 rounded px-3 py-1.5 text-sm focus:ring-1 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddModel}
+                  disabled={!newModelId.trim()}
+                  className="bg-secondary text-foreground hover:bg-secondary/80 rounded px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Plus size={16} />
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="flex gap-3 pt-4">
             <button
@@ -319,10 +353,17 @@ export function CustomProviderDialog({
             <button
               type="submit"
               disabled={saving}
+              aria-busy={saving || undefined}
               className="bg-primary text-foreground hover:bg-primary/90 flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 transition disabled:opacity-50"
             >
               {saving && <Loader2 size={16} className="animate-spin" />}
-              {existingProvider ? "保存修改" : "创建提供商"}
+              {saving
+                ? existingProvider
+                  ? "正在保存提供商…"
+                  : "正在创建提供商…"
+                : existingProvider
+                  ? "保存修改"
+                  : "创建提供商"}
             </button>
           </div>
         </form>

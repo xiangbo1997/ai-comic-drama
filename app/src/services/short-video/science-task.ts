@@ -8,6 +8,7 @@ const execute = promisify(execFile);
 const ProfileZ = z.object({
   userId: z.string(),
   enabled: z.boolean(),
+  allowPaidCalls: z.boolean().default(true),
   timeZone: z.literal("Asia/Shanghai"),
   runAt: z.literal("09:00"),
   videosPerDay: z.literal(3),
@@ -22,9 +23,13 @@ const ItemZ = z.object({
     .regex(/^[a-zA-Z0-9_-]+$/)
     .optional(),
   packageUrl: z.string().optional(),
+  publicationId: z.string().optional(),
+  publicationStatus: z.string().optional(),
+  publicationError: z.string().optional(),
 });
 const StateZ = z.object({
   date: z.string(),
+  errorCode: z.string().max(80).optional(),
   status: z.string().max(50),
   items: z.array(ItemZ).max(3),
 });
@@ -45,7 +50,7 @@ async function json(file: string): Promise<unknown | undefined> {
     throw error;
   }
 }
-async function systemSchedule(): Promise<Schedule> {
+export async function systemSchedule(): Promise<Schedule> {
   const results = await Promise.all([
     execute(
       "/usr/bin/systemctl",
@@ -141,7 +146,11 @@ export async function readScienceTask(
   } catch {
     /* 系统状态未知时不把配置开关当作实际启用。 */
   }
-  const enabled = profile.enabled && !!schedule?.enabled && !!schedule.active;
+  const enabled =
+    profile.enabled &&
+    profile.allowPaidCalls &&
+    !!schedule?.enabled &&
+    !!schedule.active;
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: profile.timeZone,
     year: "numeric",
@@ -175,9 +184,20 @@ export async function readScienceTask(
       : { topics: [] };
     days.push({
       date,
+      errorSummary:
+        "errorCode" in state &&
+        state.errorCode === "SCIENCE_PLATFORM_EVIDENCE_MISSING"
+          ? "未取得所选平台的有效作品引用，请核对选题来源或改用可读取的平台；没有用常青题冒充热门"
+          : "errorCode" in state &&
+              state.errorCode === "VISUAL_CAPABILITY_UNAVAILABLE"
+            ? "所选机制缺少可用图解，须先开发并审核对应动画；不能用文字卡凑数"
+            : null,
       status: state.status,
       ready: state.items.filter((x) => x.status === "READY").length,
       items: state.items.map((item) => ({
+        publicationId: item.publicationId || null,
+        publicationStatus: item.publicationStatus || null,
+        publicationError: item.publicationError || null,
         episode: item.episode,
         status: item.status,
         title:
@@ -206,13 +226,14 @@ export async function readScienceTask(
   return {
     series: "这东西，凭什么？",
     enabled,
-    schedulerStatus: !profile.enabled
-      ? "PAUSED"
-      : !schedule
-        ? "UNKNOWN"
-        : enabled
-          ? "ENABLED"
-          : "STOPPED",
+    schedulerStatus:
+      !profile.enabled || !profile.allowPaidCalls
+        ? "PAUSED"
+        : !schedule
+          ? "UNKNOWN"
+          : enabled
+            ? "ENABLED"
+            : "STOPPED",
     runAt: profile.runAt,
     timeZone: profile.timeZone,
     videosPerDay: profile.videosPerDay,

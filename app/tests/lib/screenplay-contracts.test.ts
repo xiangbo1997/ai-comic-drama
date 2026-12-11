@@ -1,0 +1,562 @@
+import { expect, it } from "vitest";
+import {
+  WritingSettingsZ,
+  defaultWritingSettings,
+  writingUnitCount,
+  nextWritingStep,
+  writingProgress,
+  validatePlanCoverage,
+  validateEpisodeText,
+  readWritingReferenceFile,
+  splitWritingReference,
+  selectWritingReferenceExcerpts,
+  formatWritingText,
+  reviewScoreSummary,
+  skeletonRevisionIssues,
+} from "@/lib/screenplay/contracts";
+import type {
+  WritingSnapshot,
+  WritingArtifactSnapshot,
+} from "@/lib/screenplay/types";
+
+it("作品 Skill 可保存和取消，只接受短剧支持的内置 ID", () => {
+  const settings = { ...defaultWritingSettings(), requirements: "重开老店" };
+  const skillIds = ["short-drama-story-architect"];
+  expect(WritingSettingsZ.parse({ ...settings, skillIds }).skillIds).toEqual(
+    skillIds
+  );
+  expect(
+    WritingSettingsZ.parse({
+      ...settings,
+      skillIds: [...skillIds, "short-drama-story-craft"],
+    }).skillIds
+  ).toEqual(["short-drama-story-architect"]);
+  expect(
+    WritingSettingsZ.parse({ ...settings, skillIds: [] }).skillIds
+  ).toBeUndefined();
+  expect(
+    WritingSettingsZ.safeParse({ ...settings, skillIds: ["../local"] }).success
+  ).toBe(false);
+  expect(
+    WritingSettingsZ.safeParse({
+      ...settings,
+      specification: defaultWritingSettings("film").specification,
+      skillIds,
+    }).success
+  ).toBe(false);
+});
+const state = (): WritingSnapshot => ({
+  id: "w",
+  title: "故事",
+  version: 1,
+  settings: defaultWritingSettings(),
+  status: "idle",
+  runMode: "auto",
+  budgetLimit: 100,
+  budgetUsed: 0,
+  activeJob: null,
+  error: null,
+  units: [],
+  artifacts: [],
+  references: [],
+  jobs: [],
+  updatedAt: "2026-12-04",
+});
+it("旧需求保留原形，新增特别要求和资料用途通过保存契约", () => {
+  const settings = {
+    ...defaultWritingSettings(),
+    requirements: "整理旧店的账",
+  };
+  expect(WritingSettingsZ.parse(settings)).toEqual(settings);
+  const updated = {
+    ...settings,
+    specialRequirements: ["fictional_places", "industry_knowledge"],
+    referenceIntent: "continue",
+  };
+  expect(WritingSettingsZ.parse(updated)).toEqual(updated);
+  for (const options of [
+    ["fictional_places", "real_places"],
+    ["industry_knowledge", "industry_knowledge"],
+    ["unknown_requirement"],
+  ]) {
+    expect(
+      WritingSettingsZ.safeParse({ ...updated, specialRequirements: options })
+        .success
+    ).toBe(false);
+  }
+});
+const artifact = (
+  kind: WritingArtifactSnapshot["kind"],
+  unitKey = "global"
+): WritingArtifactSnapshot => ({
+  id: kind + unitKey,
+  kind,
+  unitKey,
+  revisionId: kind + unitKey + "r1",
+  version: 1,
+  content: { text: "稿件" },
+  text: "稿件",
+  contentHash: "h",
+  dependenciesHash: "d",
+  locked: false,
+  stale: false,
+  confirmed: false,
+  projectionStatus: "current",
+  review: null,
+});
+it("三形态的单位与规格不同", () => {
+  expect(writingUnitCount(defaultWritingSettings())).toBe(40);
+  expect(writingUnitCount(defaultWritingSettings("film"))).toBe(30);
+  expect(writingUnitCount(defaultWritingSettings("spoken_ad"))).toBe(3);
+  expect(
+    WritingSettingsZ.safeParse({
+      ...defaultWritingSettings(),
+      specification: { medium: "film", episodeCount: 40 },
+    }).success
+  ).toBe(false);
+});
+it("自动流程从真实产物推进，未知审核/人工锁不会变成完成", () => {
+  const s = state();
+  expect(nextWritingStep(s)).toEqual({
+    action: "skeleton",
+    artifactKind: "skeleton",
+    unitKey: "global",
+  });
+  s.artifacts = [artifact("skeleton")];
+  expect(nextWritingStep(s)?.action).toBe("review");
+  s.artifacts[0].locked = true;
+  s.artifacts[0].review = {
+    status: "needs_review",
+    summary: "待确认",
+    dimensions: [],
+    issues: [],
+    contentHash: "h",
+    dependenciesHash: "d",
+    readManifest: [],
+    model: "m",
+    createdAt: "now",
+  };
+  expect(nextWritingStep(s)).toBeNull();
+  expect(writingProgress(s).percent).toBeLessThan(100);
+});
+it("全剧段落覆盖连续到末尾", () => {
+  expect(
+    validatePlanCoverage(
+      [
+        { start: 1, end: 10 },
+        { start: 11, end: 40 },
+      ],
+      40
+    )
+  ).toEqual([]);
+  expect(
+    validatePlanCoverage(
+      [
+        { start: 1, end: 10 },
+        { start: 12, end: 39 },
+      ],
+      40
+    ).length
+  ).toBeGreaterThan(0);
+  expect(
+    validatePlanCoverage(
+      [
+        { start: 1, end: 10 },
+        { start: 10, end: 40 },
+      ],
+      40
+    ).length
+  ).toBeGreaterThan(0);
+});
+it("传统脚本需要场次、动作和台词，梗概不能算写完", () => {
+  expect(validateEpisodeText("起因：赶出门。结果：继承公司。", 1)).not.toEqual(
+    []
+  );
+  expect(
+    validateEpisodeText(
+      "第一集\n1-1 内 日 客厅\n人物：林秀兰\n道具：钥匙\n△她把钥匙放下。\n林秀兰：钥匙我拿回来了。",
+      1
+    )
+  ).toEqual([]);
+});
+it("参考书严格UTF8解码和控制字符校验", async () => {
+  await expect(
+    readWritingReferenceFile({
+      name: "a.txt",
+      size: 4,
+      arrayBuffer: async () => new Uint8Array([255, 254, 0, 0]).buffer,
+    } as File)
+  ).rejects.toThrow("UTF-8");
+  await expect(
+    readWritingReferenceFile({
+      name: "a.pdf",
+      size: 2,
+      arrayBuffer: async () => new ArrayBuffer(2),
+    } as File)
+  ).rejects.toThrow("TXT");
+});
+it("参考分块完整保留原文offset，检索显示实际读取片段", () => {
+  const text = "序言\n" + "厨房的钥匙。".repeat(600) + "\n结尾在餐厅。";
+  const blocks = splitWritingReference(text);
+  expect(blocks.map((b) => text.slice(b.start, b.end)).join("")).toBe(text);
+  const excerpts = selectWritingReferenceExcerpts(
+    { id: "r", hash: "h", text },
+    "餐厅",
+    80
+  );
+  expect(excerpts.length).toBeGreaterThan(0);
+  for (const b of excerpts) expect(text.slice(b.start, b.end)).toBe(b.text);
+  expect(excerpts.reduce((n, b) => n + b.text.length, 0)).toBeLessThanOrEqual(
+    80
+  );
+});
+it("已评/未知分开，不把七维分数归一成100", () => {
+  const result = reviewScoreSummary([
+    {
+      key: "a",
+      label: "故事",
+      status: "assessed",
+      score: 8,
+      reason: "有依据",
+      evidence: ["原句"],
+    },
+    {
+      key: "b",
+      label: "对白",
+      status: "unknown",
+      score: null,
+      reason: "无对白",
+      evidence: [],
+    },
+  ]);
+  expect(result).toMatchObject({
+    score: 8,
+    maximum: 10,
+    assessed: 1,
+    total: 2,
+    complete: false,
+  });
+});
+it("导出按已保存稿件统计，不用字数推测集数", () => {
+  const s = state();
+  s.units = [
+    {
+      id: "u1",
+      key: "e1",
+      order: 1,
+      title: "开门",
+      unitType: "episode",
+      parentKey: null,
+      summary: "重新开门",
+    },
+  ];
+  s.artifacts = [
+    {
+      ...artifact("script", "e1"),
+      text: "第一集\n1-1 内 日 客厅\n△她开门。\n林秀兰：钥匙拿回来了。",
+    },
+  ];
+  expect(writingProgress(s).scripts).toBe(1);
+  expect(writingProgress(s).expected).toBe(40);
+  expect(formatWritingText(s)).toContain("△她开门。");
+  expect(formatWritingText(s)).not.toContain("第二集");
+});
+it("读取正常UTF8参考书保留全文，超限拒绝而非截尾", async () => {
+  const { validateWritingReferenceText } =
+    await import("@/lib/screenplay/contracts");
+  const bytes = new TextEncoder().encode("第一章\n钥匙在门边。");
+  expect(
+    await readWritingReferenceFile({
+      name: "书.md",
+      size: bytes.length,
+      arrayBuffer: async () => bytes.buffer,
+    } as File)
+  ).toBe("第一章\n钥匙在门边。");
+  expect(() => validateWritingReferenceText("x".repeat(200001))).toThrow(
+    "200000"
+  );
+  expect(() => validateWritingReferenceText("正文\0数据")).toThrow("二进制");
+  const excerpts = selectWritingReferenceExcerpts(
+    {
+      id: "r",
+      hash: "h",
+      text: "x".repeat(1600) + "餐厅钥匙" + "x".repeat(500),
+    },
+    "餐厅",
+    40
+  );
+  expect(excerpts[0].text).toContain("餐厅");
+});
+it("完整当前审稿链推进到逐集写作和全剧核验，空标题不算正文", () => {
+  const s = state();
+  s.settings.specification = {
+    medium: "short_drama",
+    episodeCount: 1,
+    targetEpisodeSeconds: 15,
+  };
+  const pass = (kind: WritingArtifactSnapshot["kind"], key = "global") => {
+    const a = artifact(kind, key);
+    a.review = {
+      status: "pass",
+      summary: "当前版通过",
+      dimensions: [],
+      issues: [],
+      contentHash: a.contentHash,
+      dependenciesHash: a.dependenciesHash,
+      readManifest: [],
+      model: "m",
+      createdAt: "now",
+    };
+    return a;
+  };
+  s.artifacts = [pass("skeleton"), pass("plan")];
+  s.units = [
+    {
+      id: "u",
+      key: "e1",
+      order: 1,
+      title: "开门",
+      unitType: "episode",
+      parentKey: null,
+      summary: "开门",
+    },
+  ];
+  expect(nextWritingStep(s)).toEqual({
+    action: "outline",
+    artifactKind: "outline",
+    unitKey: "e1",
+  });
+  s.artifacts.push(pass("outline", "e1"), pass("beats", "e1"), {
+    ...pass("script", "e1"),
+    text: "第一集\n1-1 内 日 客厅\n△她开门。\n林秀兰：请进。",
+  });
+  expect(nextWritingStep(s)?.action).toBe("final_review");
+  const script = s.artifacts.at(-1)!;
+  s.finalReview = {
+    ...s.artifacts[1].review!,
+    status: "needs_review",
+    readManifest: [
+      { id: script.revisionId, hash: script.contentHash, scope: "summary" },
+    ],
+  };
+  expect(nextWritingStep(s)).toBeNull();
+  s.finalReview.status = "pass";
+  expect(nextWritingStep(s)).toBeNull();
+  expect(writingProgress(s)).toMatchObject({
+    scripts: 1,
+    reviewed: 1,
+    complete: true,
+  });
+  script.stale = true;
+  expect(nextWritingStep(s)?.action).toBe("review");
+  script.stale = false;
+  script.projectionStatus = "stale";
+  expect(nextWritingStep(s)?.action).toBe("parse");
+});
+it("导出选定范围和正文保留，不混入另一单元", () => {
+  const s = state();
+  s.artifacts = [
+    { ...artifact("script", "e1"), text: "甲的正文" },
+    { ...artifact("script", "e2"), text: "乙的正文" },
+  ];
+  expect(
+    formatWritingText(s, { unitKeys: ["e2"], includeMetadata: false })
+  ).toBe("乙的正文");
+});
+
+function currentOneUnit(): WritingSnapshot {
+  const s = state();
+  s.settings.specification = {
+    medium: "short_drama",
+    episodeCount: 1,
+    targetEpisodeSeconds: 15,
+  };
+  s.units = [
+    {
+      id: "u1",
+      key: "e1",
+      order: 1,
+      title: "开门",
+      unitType: "episode",
+      parentKey: null,
+      summary: "开门",
+    },
+  ];
+  s.artifacts = [
+    artifact("skeleton"),
+    artifact("plan"),
+    ...(["outline", "beats", "script"] as const).map((kind) =>
+      artifact(kind, "e1")
+    ),
+  ];
+  for (const a of s.artifacts) {
+    a.review = {
+      status: "pass",
+      summary: "当前稿已审",
+      dimensions: [],
+      issues: [],
+      contentHash: a.contentHash,
+      dependenciesHash: a.dependenciesHash,
+      readManifest: [],
+      model: "test",
+      createdAt: "now",
+    };
+  }
+  s.artifacts.at(-1)!.text =
+    "第一集\n1-1 内 日 客厅\n△她开门。\n林秀兰：请进。";
+  return s;
+}
+
+it("终审调度只按当前单元覆盖，历史正文不会触发无尽全剧审核", () => {
+  const s = currentOneUnit();
+  const active = s.artifacts.at(-1)!;
+  s.finalReview = {
+    ...s.artifacts.find((a) => a.kind === "plan")!.review!,
+    readManifest: [
+      { id: active.revisionId, hash: active.contentHash, scope: "summary" },
+    ],
+  };
+  s.artifacts.push({ ...artifact("script", "e99"), text: "历史规划原稿" });
+  expect(nextWritingStep(s)).toBeNull();
+  expect(writingProgress(s)).toMatchObject({
+    expected: 1,
+    scripts: 1,
+    reviewed: 1,
+    complete: true,
+  });
+});
+
+it("失败初稿仅有候选时保持正文0/1，摘要标题不能伪装完稿", () => {
+  const s = currentOneUnit();
+  const a = s.artifacts.at(-1)!;
+  a.revisionId = "";
+  a.text = "";
+  a.review = null;
+  a.candidate = {
+    revisionId: "rejected-candidate",
+    text: "未通过结构校验的原始回答",
+    content: {},
+  };
+  expect(writingProgress(s)).toMatchObject({
+    scripts: 0,
+    reviewed: 0,
+    confirmed: 0,
+    percent: 0,
+    complete: false,
+    reviewComplete: false,
+  });
+  expect(nextWritingStep(s)).toBeNull();
+});
+
+it("自动修订只计算现稿自己的两轮，人工更换稿件后可重新修订", () => {
+  const s = currentOneUnit();
+  const outline = s.artifacts.find((a) => a.kind === "outline")!;
+  outline.review!.status = "needs_review";
+  outline.review!.issues = [
+    {
+      severity: "warning",
+      location: "第1集开场",
+      message: "交接时间不明确",
+      evidence: outline.text,
+      proposedChange: "补上交接时间",
+    },
+  ];
+  s.jobs = [
+    {
+      action: "revise",
+      artifactKind: "outline",
+      unitKey: "e1",
+      status: "SUCCEEDED",
+    } as WritingSnapshot["jobs"][number],
+  ];
+  expect(nextWritingStep(s)?.action).toBe("revise");
+  outline.automaticRevisionDepth = 1;
+  expect(nextWritingStep(s)?.action).toBe("revise");
+  outline.automaticRevisionDepth = 2;
+  expect(nextWritingStep(s)).toBeNull();
+  outline.revisionId = "new-manual-outline";
+  outline.automaticRevisionDepth = 0;
+  expect(nextWritingStep(s)?.action).toBe("revise");
+  outline.automaticRevisionFailed = true;
+  expect(nextWritingStep(s)).toBeNull();
+  outline.automaticRevisionFailed = false;
+  outline.review!.issues[0].followUp = "production";
+  expect(nextWritingStep(s)).toBeNull();
+});
+
+it.each(["unknown", "needs_review"] as const)(
+  "全局%s时停止自动推进，不能从分集通过推导全剧已审",
+  (status) => {
+    const s = currentOneUnit();
+    const plan = s.artifacts.find((a) => a.kind === "plan")!;
+    plan.review!.status = status;
+    plan.locked = true;
+    expect(writingProgress(s).reviewComplete).toBe(true);
+    expect(nextWritingStep(s)).toBeNull();
+  }
+);
+
+it("以能唯一定位的原句恢复部分引号不匹配的审核意见", () => {
+  const target = {
+    text: "②字幕“第六日晚，启动前交接”。\n返回第七日。建军手机响。",
+    content: {},
+    contentHash: "body",
+    dependenciesHash: "deps",
+    projectionStatus: "current",
+  } as WritingArtifactSnapshot;
+  const issue = {
+    severity: "warning" as const,
+    location: "E10",
+    message: "缺少地点",
+    proposedChange: "标注过渡房",
+    evidence: "“②字幕‘第六日晚，启动前交接’”；“返回第七日。”",
+  };
+  const review = {
+    status: "needs_review",
+    contentHash: "body",
+    dependenciesHash: "deps",
+    issues: [issue, { ...issue, evidence: "“错误引文”；“。”" }],
+  } as NonNullable<WritingArtifactSnapshot["review"]>;
+  const [located, ambiguous] = skeletonRevisionIssues(target, review);
+  expect(located).toMatchObject({
+    actionable: true,
+    matched: ["返回第七日。"],
+  });
+  expect(ambiguous.actionable).toBe(false);
+});
+
+it("已通过的骨架审核只修订作者明确选中的可定位建议", () => {
+  const target = currentOneUnit().artifacts.find((a) => a.kind === "skeleton")!;
+  const before = "当面拿回收据";
+  target.text = `林秀兰${before}，回到老店重新开门。`;
+  const suggestion = {
+    severity: "suggestion" as const,
+    repair: "author" as const,
+    location: "开场",
+    message: "补足交接动作",
+    evidence: `“${before}”`,
+    proposedChange: "补写签收",
+    comparison: { before, after: "签字后拿回收据" },
+  };
+  const review = {
+    ...target.review!,
+    status: "pass" as const,
+    issues: [
+      suggestion,
+      { ...suggestion, followUp: "production" as const },
+      { ...suggestion, evidence: "另一稿原句" },
+      suggestion,
+    ],
+  };
+  expect(skeletonRevisionIssues(target, review).some((i) => i.actionable)).toBe(
+    false
+  );
+  expect(
+    skeletonRevisionIssues(target, review, [1, 2, 3])
+      .filter((i) => i.actionable)
+      .map((i) => i.number)
+  ).toEqual([1]);
+  expect(
+    skeletonRevisionIssues({ ...target, stale: true }, review, [1])
+  ).toEqual([]);
+});

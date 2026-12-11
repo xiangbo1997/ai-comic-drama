@@ -9,6 +9,8 @@ import {
 } from "@/types/pagination";
 
 import { createLogger } from "@/lib/logger";
+import { AssetStoreError, createAssetRecord } from "@/services/assets/store";
+import { assetApi, assetJsonResponse } from "@/services/assets/http";
 const log = createLogger("api:characters");
 
 /**
@@ -50,6 +52,13 @@ export async function GET(request: NextRequest) {
         ? { tags: { some: { tagId: { in: tagIds } } } }
         : {}),
     };
+    if (searchParams.get("unlinked") === "1") {
+      const links = await prisma.libraryAssetLegacyLink.findMany({
+        where: { userId: session.user.id, legacyType: "character" },
+        select: { legacyId: true },
+      });
+      where.id = { notIn: links.map((link) => link.legacyId) };
+    }
 
     const rows = await prisma.character.findMany({
       where,
@@ -107,10 +116,31 @@ export async function POST(request: NextRequest) {
       tagIds,
       appearance,
       producerProjectId,
+      libraryOperationId,
     } = body;
 
     if (typeof name !== "string" || !name.trim() || name.length > 100) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
+    }
+    if (
+      libraryOperationId !== undefined &&
+      (typeof libraryOperationId !== "string" ||
+        !/^[a-f0-9-]{36}$/.test(libraryOperationId) ||
+        producerProjectId !== undefined ||
+        (tagIds !== undefined &&
+          (!Array.isArray(tagIds) ||
+            tagIds.length > 100 ||
+            tagIds.some((id: unknown) => typeof id !== "string"))) ||
+        referenceImages !== undefined ||
+        [gender, age, voiceId, voiceProvider].some(
+          (value) =>
+            value !== undefined &&
+            (typeof value !== "string" || value.length > 160)
+        ) ||
+        (description !== undefined &&
+          (typeof description !== "string" || description.length > 16000)))
+    ) {
+      return NextResponse.json({ error: "角色创建参数无效" }, { status: 400 });
     }
     if (
       producerProjectId !== undefined &&
@@ -127,7 +157,7 @@ export async function POST(request: NextRequest) {
     ) =>
       client.character.create({
         data: {
-          name: producerProjectId ? name.trim() : name,
+          name: producerProjectId || libraryOperationId ? name.trim() : name,
           gender: gender || null,
           age: age || null,
           description: description || null,
@@ -183,6 +213,53 @@ export async function POST(request: NextRequest) {
         },
       });
 
+    if (libraryOperationId) {
+      return assetApi(request, async (userId) => {
+        const result = await prisma.$transaction(async (tx) => {
+          const operationId = `role-create:${libraryOperationId}`;
+          const ids: string[] = [...new Set<string>(tagIds ?? [])];
+          if (
+            ids.length &&
+            (await tx.tag.count({
+              where: { id: { in: ids }, OR: [{ userId }, { isSystem: true }] },
+            })) !== ids.length
+          )
+            throw new AssetStoreError("请选择自己的角色标签", 400);
+          const assetId = await createAssetRecord(tx, userId, {
+            kind: "character",
+            name: name.trim(),
+            operationId,
+            source: { kind: "manual" },
+            definition: {
+              description: description ?? "",
+              gender: gender ?? "",
+              age: age ?? "",
+              appearance: appearance ?? {},
+              voiceId: voiceId ?? "",
+              voiceProvider: voiceProvider ?? "",
+              tagIds: ids,
+            },
+          });
+          const existing = await tx.libraryAssetLegacyLink.findFirst({
+            where: { userId, legacyType: "character", assetId },
+            select: { legacyId: true },
+          });
+          if (existing) return { assetId, id: existing.legacyId };
+          const character = await createCharacter(tx);
+          await tx.libraryAssetLegacyLink.create({
+            data: {
+              userId,
+              legacyType: "character",
+              legacyId: character.id,
+              assetId,
+              snapshot: { legacyId: character.id },
+            },
+          });
+          return { assetId, id: character.id };
+        });
+        return assetJsonResponse(result, 201);
+      });
+    }
     if (producerProjectId) {
       const result = await prisma.$transaction(async (tx) => {
         const project = await tx.project.findFirst({

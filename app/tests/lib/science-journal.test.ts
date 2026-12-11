@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ModelJournal } from "../../scripts/science-daily/journal";
+import {
+  ModelJournal,
+  frozenPrompt,
+} from "../../scripts/science-daily/journal";
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0))
@@ -14,6 +17,20 @@ async function journal() {
   return { dir, j: await ModelJournal.open(path.join(dir, "model.json")) };
 }
 describe("日更模型调用不会重复计费", () => {
+  it("恢复优先读取原提示，不覆盖原指纹", async () => {
+    const { dir } = await journal();
+    const file = path.join(dir, "prompt.txt");
+    const build = vi.fn(() => "new prompt");
+    await writeFile(file, "original prompt");
+    expect(await frozenPrompt(file, build)).toBe("original prompt");
+    expect(build).not.toHaveBeenCalled();
+    expect(await frozenPrompt(path.join(dir, "first.txt"), build)).toBe(
+      "new prompt"
+    );
+    expect(
+      await frozenPrompt(path.join(dir, "first.txt"), () => "changed")
+    ).toBe("new prompt");
+  });
   it("重启后读取成功结果，不再次请求模型", async () => {
     const { dir, j } = await journal();
     const call = vi.fn(async () => ({ answer: "result" }));

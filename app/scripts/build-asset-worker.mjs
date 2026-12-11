@@ -1,0 +1,17 @@
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+const require = createRequire(import.meta.url);
+const tsxRequire = createRequire(require.resolve("tsx"));
+const { build } = await import(tsxRequire.resolve("esbuild"));
+await build({
+  entryPoints: [fileURLToPath(new URL("./asset-worker.ts", import.meta.url))],
+  outfile: fileURLToPath(new URL("../build/asset-worker.cjs", import.meta.url)),
+  bundle: true,
+  packages: "external",
+  platform: "node",
+  target: "node22",
+  format: "cjs",
+  tsconfig: fileURLToPath(new URL("../tsconfig.json", import.meta.url)),
+  sourcemap: false,
+  logLevel: "info",
+});

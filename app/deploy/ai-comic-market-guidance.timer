@@ -1,0 +1,8 @@
+[Unit]
+Description=Daily market guidance at 08:30 Beijing
+[Timer]
+OnCalendar=*-*-* 00:30:00 UTC
+Persistent=true
+RandomizedDelaySec=60
+[Install]
+WantedBy=timers.target

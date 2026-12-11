@@ -334,7 +334,7 @@ export async function safeDownload(
  */
 export async function safeFetch(
   input: string,
-  init?: RequestInit
+  init?: RequestInit & { headersTimeout?: number }
 ): Promise<Response> {
   let parsed: URL;
   try {
@@ -371,6 +371,7 @@ export async function safeFetch(
     body = form;
   }
   const dispatcher = new Agent({
+    headersTimeout: init?.headersTimeout,
     connect: {
       // 钉住已校验 IP：undici 用此 lookup 结果建连，检查与连接同一地址
       // （undici v7 的 connect 选项是联合类型，无法上下文推断，需显式标注）

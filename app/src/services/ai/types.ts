@@ -33,6 +33,7 @@ export interface LLMProvider {
       maxTokens: number;
       model?: string;
       signal?: AbortSignal;
+      headersTimeout?: number;
       disableRetries?: boolean;
     }
   ): Promise<string>;

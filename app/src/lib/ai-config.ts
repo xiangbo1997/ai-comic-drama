@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { decrypt, decryptExtraConfig } from "@/lib/encryption";
 import { assertSafeUrl } from "@/lib/url-guard";
 import { isAIProviderProtocol } from "@/types/ai";
+import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
 import type { AIServiceConfig } from "@/types";
 
 export type { AIServiceConfig };
@@ -82,6 +83,7 @@ function narrowExtraConfig(raw: unknown): Record<string, string> | undefined {
  */
 async function assembleServiceConfig(
   config: {
+    userId: string;
     apiKey: string;
     apiKeyIv: string;
     customBaseUrl: string | null;
@@ -127,7 +129,12 @@ async function assembleServiceConfig(
   }
 
   return {
-    apiKey: decrypt(config.apiKey, config.apiKeyIv),
+    // CLI凭据由官方本机OAuth存储持有，数据库没有可解密的API密钥。
+    apiKey:
+      rawProtocol === "jimeng-cli"
+        ? ""
+        : decrypt(config.apiKey, config.apiKeyIv),
+    configOwnerId: config.userId,
     baseUrl,
     model: config.selectedModel || fallbackModel,
     protocol: rawProtocol,
@@ -292,11 +299,13 @@ export async function getUserImageConfig(
  */
 export async function getUserVideoConfig(
   userId: string,
-  configId?: string
+  configId?: string,
+  options?: { db: Pick<typeof prisma, "userAIConfig">; exact?: boolean }
 ): Promise<AIServiceConfig | null> {
+  const db = options?.db ?? prisma;
   // C4：传入 configId 时优先取指定配置（多模型并行生成据此用不同 provider）
   const selectedConfig = configId
-    ? await prisma.userAIConfig.findFirst({
+    ? await db.userAIConfig.findFirst({
         where: {
           id: configId,
           userId,
@@ -307,10 +316,21 @@ export async function getUserVideoConfig(
       })
     : null;
 
+  if (options?.exact) {
+    if (
+      (selectedConfig?.apiProtocol || selectedConfig?.provider.apiProtocol) ===
+      "jimeng-cli"
+    ) {
+      const issue = jimengCliAccessIssue(userId);
+      if (issue) throw new Error(issue);
+    }
+    return selectedConfig ? assembleServiceConfig(selectedConfig) : null;
+  }
+
   // 合并"默认优先、否则最早创建"为单次查询（orderBy isDefault desc）
   const effectiveConfig =
     selectedConfig ||
-    (await prisma.userAIConfig.findFirst({
+    (await db.userAIConfig.findFirst({
       where: {
         userId,
         isEnabled: true,
@@ -329,7 +349,7 @@ export async function getUserVideoConfig(
   const finalConfig =
     effectiveConfig ||
     (PLATFORM_FALLBACK_USER_ID && userId !== PLATFORM_FALLBACK_USER_ID
-      ? await prisma.userAIConfig.findFirst({
+      ? await db.userAIConfig.findFirst({
           where: {
             userId: PLATFORM_FALLBACK_USER_ID,
             isEnabled: true,
@@ -344,6 +364,14 @@ export async function getUserVideoConfig(
     return null;
   }
 
+  // CLI 登录态只供绑定账号使用，不能随平台默认配置回落给其他用户。
+  if (
+    (finalConfig.apiProtocol || finalConfig.provider.apiProtocol) ===
+    "jimeng-cli"
+  ) {
+    const issue = jimengCliAccessIssue(userId);
+    if (issue) throw new Error(issue);
+  }
   return await assembleServiceConfig(finalConfig);
 }
 

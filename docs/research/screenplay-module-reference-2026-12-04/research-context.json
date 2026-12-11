@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-04T16:03:18.966861+00:00",
+  "request": "参考用户40集写作流程＋GitHub源码，多 agent 研究并生成模块文档",
+  "output": "docs/research/screenplay-module-reference-2026-12-04",
+  "agents": [
+    "writing_product_reference",
+    "writing_github_research",
+    "writing_quality_reference"
+  ],
+  "scope": "research and documentation; preserve in-progress code; no production enablement",
+  "baseline": "Existing screenplay implementation is incomplete/unreleased; prior designs are not completion evidence."
+}

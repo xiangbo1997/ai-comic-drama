@@ -1,4 +1,6 @@
 import { test, expect } from "@playwright/test";
+import { AutomationConfigZ } from "@/lib/short-video/automation";
+import { automationConfig } from "../../tests/fixtures/short-video-automation";
 const task = {
   series: "这东西，凭什么？",
   enabled: true,
@@ -36,7 +38,25 @@ for (const width of [375, 1280])
         writes.push(route.request().url());
         return route.abort();
       }
-      return route.fulfill({ json: { task } });
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/science-daily"))
+        return route.fulfill({ json: { task } });
+      if (url.pathname.endsWith("/science-daily/settings"))
+        return route.fulfill({
+          json: {
+            version: "a".repeat(64),
+            config: AutomationConfigZ.parse({
+              ...automationConfig,
+              contentType: "LIFE_PHYSICS",
+              videosPerDay: 3,
+            }),
+          },
+        });
+      if (url.pathname.endsWith("/capabilities"))
+        return route.fulfill({
+          json: { platforms: [], autoSubmitEnabled: true },
+        });
+      return route.fulfill({ json: { items: [], enabled: true } });
     });
     await page.goto("/science-task.html");
     await expect(page.getByText("《这东西，凭什么？》科普日更")).toBeVisible();

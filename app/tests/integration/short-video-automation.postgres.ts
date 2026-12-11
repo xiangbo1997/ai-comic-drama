@@ -34,6 +34,7 @@ import {
   createAutomation,
   controlAutomation,
   listAutomations,
+  readAutomation,
   updateAutomation,
 } from "@/services/short-video/automations";
 import { sweepAutomations } from "@/services/short-video/automation-runner";
@@ -775,6 +776,12 @@ describe("每日自动运营持久化", () => {
       .mockResolvedValue(
         JSON.stringify({
           ...directedScript,
+          shots: directedScript.shots.map((shot) => ({
+            ...shot,
+            dialogue: "",
+            narration: "",
+            subtitle: "关键帧反差",
+          })),
           memeDirection: {
             mode: "ORIGINAL_INSPIRED",
             sourceClaim: "UNVERIFIED",
@@ -865,5 +872,90 @@ describe("每日自动运营持久化", () => {
     expect(
       await prisma.svPublication.count({ where: { automationId: a.id } })
     ).toBe(0);
+  });
+  it("生活物理配置写入真实PostgreSQL，独立场景与平台快照可回读且不依赖图片模板", async () => {
+    const runtimeFile = `${process.env.LOCAL_STORAGE_DIR}/science-runtime.json`;
+    await writeFile(
+      runtimeFile,
+      JSON.stringify({
+        python: "/usr/bin/python3",
+        pythonPackages: process.env.LOCAL_STORAGE_DIR,
+        scriptsDir: `${process.cwd()}/scripts/science-daily`,
+        stateRoot: process.env.LOCAL_STORAGE_DIR,
+        publicOrigin: "https://example.test",
+      })
+    );
+    process.env.SHORT_VIDEO_SCIENCE_PROFILE = runtimeFile;
+    try {
+      const a = await task({
+        contentType: "LIFE_PHYSICS",
+        videosPerDay: 3,
+        scienceCategory: "SOUND",
+        sourcePlatforms: ["XIAOHONGSHU"],
+        targetPlatform: "XIAOHONGSHU",
+        imageConfigId: "",
+        templateId: "",
+        scienceSkills: [],
+      });
+      expect(a.config).toMatchObject({
+        contentType: "LIFE_PHYSICS",
+        scienceCategory: "SOUND",
+        sourcePlatforms: ["XIAOHONGSHU"],
+      });
+      const enabled = await act(a.id, a.version, "enable");
+      await act(a.id, enabled.version, "run_now");
+      const day = await prisma.svAutomationDay.findFirstOrThrow({
+        where: { automationId: a.id },
+      });
+      expect(day.config).toMatchObject({
+        contentType: "LIFE_PHYSICS",
+        scienceCategory: "SOUND",
+        sourcePlatforms: ["XIAOHONGSHU"],
+      });
+      expect(day.discoveryId).toBeNull(); // 未运行通用热梗检索或提交模型。
+    } finally {
+      delete process.env.SHORT_VIDEO_SCIENCE_PROFILE;
+    }
+  });
+  it("选择平台发布后生成待审草稿，绑定当前成片且重复扫描不创建第二份、不伪造批准", async () => {
+    const account = await createAccount(userId, {
+      requestId: randomUUID(),
+      platform: "XIAOHONGSHU",
+      mode: "MANUAL",
+      displayName: "科普小红书",
+    });
+    const { dayId, task: a } = await searched({
+      deliveryMode: "REVIEW",
+      targetPlatform: "XIAOHONGSHU",
+      accountId: account.id,
+    });
+    await renderComplete(dayId);
+    await sweepAutomations();
+    await sweepAutomations();
+    const item = await firstItem(dayId);
+    expect(item.status).toBe("AWAITING_REVIEW");
+    const publication = await prisma.svPublication.findUniqueOrThrow({
+      where: { id: item.publicationId! },
+    });
+    expect(publication).toMatchObject({
+      userId,
+      accountId: account.id,
+      automationId: a.id,
+      status: "DRAFT",
+      mode: "MANUAL",
+      approvedAt: null,
+      scheduledAt: null,
+    });
+    expect(
+      await prisma.svPublication.count({ where: { automationId: a.id } })
+    ).toBe(1);
+    await prisma.svPublication.update({
+      where: { id: publication.id },
+      data: { status: "PUBLISHED" },
+    });
+    const refreshed = await readAutomation(userId, a.id);
+    expect(refreshed.days[0].items[0].status).toBe("PUBLISHED");
+    const pack = await automationPackageDownload(userId, a.id, item.id);
+    await pack.cancel();
   });
 });

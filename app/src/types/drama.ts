@@ -6,9 +6,12 @@
  */
 
 import type { HookType } from "@/types/series-bible";
+import type { DramaMarketResearch } from "@/lib/drama-market-research";
+import type { MarketGuidance } from "@/lib/market-guidance";
 
 /** 生成结构化短剧脚本的输入（创作者提供世界观 + 参数） */
 export interface DramaScriptInput {
+  marketGuidance?: MarketGuidance;
   /** 世界观设定（必填，创作的源头） */
   worldview: string;
   /** 主角身份描述 */
@@ -30,6 +33,12 @@ export interface DramaScriptInput {
    * 注入 prompt 让本集剧情承接上一集结尾；客户端不传此字段。
    */
   previousEpisodeRecap?: string;
+  /** 服务端核实的研究快照；HTTP不接收客户端自报正文。 */
+  marketResearch?: DramaMarketResearch;
+  /** 服务端注入研究日，纳入制片人重试指纹，避免隔日沿用旧研究。 */
+  researchAsOf?: string;
+  /** 客户端仅选择本项目服务端已完成的研究任务。 */
+  researchTaskId?: string;
 }
 
 /** 结构化脚本中的单个场景 */
@@ -81,6 +90,107 @@ export interface DramaSceneScript {
   isClimax?: boolean;
   /** 金句花字标记：落 generationParams.emphasis 的 sceneId 数组，非 Scene 字段 */
   emphasis?: boolean;
+  shotType?: string;
+  linkNext?: boolean;
+  screenSide?: Record<string, "left" | "right" | "center">;
+  characterOutfits?: Array<{ name: string; outfit: string }>;
+  sourceStart?: number;
+  sourceEnd?: number;
+}
+
+export interface ScriptImportAnalysis {
+  summary: string;
+  sourceHash: string;
+  sourceLength: number;
+  characters: Array<{
+    name: string;
+    aliases: string[];
+    gender: string;
+    age: string;
+    description: string;
+    sourceQuote: string;
+  }>;
+  warnings: string[];
+  fidelityStatus: "SOURCE_BOUND" | "UNVERIFIED";
+  sourceSections?: Array<{
+    sourceStart: number;
+    sourceEnd: number;
+    label: string;
+  }>;
+  review?: {
+    status: "approved" | "needs_review";
+    summary: string;
+    issues: string[];
+    rounds: number;
+    repaired: boolean;
+    validation?: {
+      version: 1;
+      stage: "json" | "schema";
+      issues: Array<{
+        path: string;
+        code: string;
+        receivedType?: string;
+        stringLength?: number;
+      }>;
+    };
+    /** 未通过结构/来源校验的候选，仅供审阅，不可用于制作。 */
+    rejectedDraft?: string;
+  };
+}
+
+/** 编剧对本集承诺、兑现和下一集问题的可核对计划；镜号引用 scenes.index。 */
+export interface DramaHookPlan {
+  opening: {
+    sceneIndices: number[];
+    visibleConflict: string;
+    audienceQuestion: string;
+    promisedPayoff: string;
+  };
+  escalation: Array<{
+    sceneIndex: number;
+    cause: string;
+    action: string;
+    consequence: string;
+  }>;
+  payoff: {
+    sceneIndices: number[];
+    observableResult: string;
+    fulfillsPromise: string;
+  };
+  ending: { sceneIndex: number; nextQuestion: string; causedByResult: string };
+}
+
+export type DramaHookDimension =
+  | "opening_conflict"
+  | "causal_escalation"
+  | "promise_payoff"
+  | "ending_bridge"
+  | "shootability";
+export interface DramaHookEvidence {
+  sceneIndex: number;
+  field: "description" | "actionBeat" | "dialogue" | "narration";
+  quote: string;
+}
+export interface DramaHookDimensionReview {
+  dimension: DramaHookDimension;
+  score: number;
+  verdict: "PASS" | "NEEDS_REVISION" | "UNKNOWN";
+  reason: string;
+  evidence: DramaHookEvidence[];
+  suggestions: string[];
+}
+export interface DramaHookReview {
+  version: 1;
+  status: "PASS" | "NEEDS_REVISION" | "UNKNOWN";
+  pass: boolean;
+  inputFingerprint: string;
+  reviewedAt: string;
+  model: string | null;
+  dimensions: DramaHookDimensionReview[];
+  summary: string;
+  issues: string[];
+  /** 仅为当前脚本文本审核，不代表实际成片、完整听审或流量效果。 */
+  scope: "script_text";
 }
 
 /**
@@ -89,6 +199,9 @@ export interface DramaSceneScript {
  * 对应创作者手动流程第 3 步：根据世界观生成含片名/类型/时长/画幅/风格/主角身份/世界观/分场景的完整脚本。
  */
 export interface DramaScriptArtifact {
+  marketGuidance?: MarketGuidance;
+  importAnalysis?: ScriptImportAnalysis;
+  marketResearch?: DramaMarketResearch;
   filmTitle: string;
   genre: string;
   durationSec: number;
@@ -104,6 +217,9 @@ export interface DramaScriptArtifact {
    * 供史官（chronicler）直接读取沉淀到故事圣经。
    */
   hookType?: HookType;
+  /** 历史脚本可缺省，新生成须通过独立审核后才可认为钩子设计通过。 */
+  hookPlan?: DramaHookPlan;
+  hookReview?: DramaHookReview;
   /**
    * 节拍表（beat sheet）：强制 LLM「先规划后落笔」的中间产物。
    * 爆款短剧的剧本交付物里，节拍表与正文同等重要——制片人验收先看节拍表，
@@ -119,6 +235,8 @@ export interface DramaScriptArtifact {
 export interface StoryboardCell {
   /** 格序号 1-9 */
   index: number;
+  /** 原稿镜号；概览格号不是源镜号，缺失时仅允许同镜号且同标题的旧表兼容。 */
+  sourceSceneIndex?: number;
   /** 场景标题 */
   sceneTitle: string;
   /** 镜头语言（景别 + 运镜） */
@@ -136,4 +254,6 @@ export interface StoryboardCell {
 /** 九宫格分镜表产物（阶段2，存 ShortDramaScript.storyboard） */
 export interface StoryboardTableArtifact {
   cells: StoryboardCell[];
+  /** 服务端保存的创作来源内容；用于精确比较版本，不是客户端自报审核。 */
+  sourceBasis?: string;
 }

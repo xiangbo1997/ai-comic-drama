@@ -1,0 +1,1 @@
+独立审查整个画板代码，重点optimize修复后的原文保护、generation已修复G1-G10、前端UX及voice后续新增，读现有设计/初审/复核。主agent继续发布集成，另agent做voice。请真实找剩余P1/P2并写tasks/video-board-final-audit-result.md，不改代码。可以先审核当前服务并指出阻塞，voice出现后复核。不要把模拟测试当真实成片。

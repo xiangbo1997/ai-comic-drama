@@ -1,0 +1,77 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  generateDramaScript,
+  generateStoryboardTable,
+  DramaScriptReviewError,
+} from "@/services/drama-script";
+import { DramaScriptAgent } from "@/services/agents/drama-script-agent";
+import { reviewDramaHooks } from "@/services/drama-hook-review";
+import { researchDramaMarket } from "@/services/drama-market-research";
+vi.mock("@/services/agents/drama-script-agent", () => ({
+  DramaScriptAgent: vi.fn(),
+}));
+vi.mock("@/services/drama-hook-review", () => ({ reviewDramaHooks: vi.fn() }));
+vi.mock("@/services/drama-market-research", () => ({
+  researchDramaMarket: vi.fn(),
+}));
+vi.mock("@/services/ai", () => ({ generateImage: vi.fn() }));
+vi.mock("@/services/storage", () => ({
+  uploadFileFromUrl: vi.fn(),
+  isStorageConfigured: vi.fn(),
+}));
+const run = vi.fn();
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(DramaScriptAgent).mockImplementation(function () {
+    return { run };
+  } as never);
+  vi.mocked(researchDramaMarket).mockResolvedValue({
+    version: 1,
+    analysis: { status: "PARTIAL" },
+  } as never);
+  run.mockResolvedValue({
+    success: true,
+    data: { filmTitle: "老店", scenes: [] },
+  });
+  vi.mocked(reviewDramaHooks).mockResolvedValue({
+    pass: true,
+    status: "PASS",
+    issues: [],
+  } as never);
+});
+describe("所有短剧生成入口共用研究与钩子门禁", () => {
+  it("删除hookPlan或伪造缺失审核不能把新稿伪装旧稿进入九宫格", async () => {
+    await expect(
+      generateStoryboardTable({ filmTitle: "老店", scenes: [] } as never)
+    ).rejects.toThrow("缺少当前有效的钩子审核");
+    expect(run).not.toHaveBeenCalled();
+  });
+  it("先研究再写稿，完整快照附到成稿后再独立审核", async () => {
+    const result = await generateDramaScript({ worldview: "母亲重开老店" });
+    expect(researchDramaMarket).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][0].marketResearch).toBeDefined();
+    expect(
+      vi.mocked(reviewDramaHooks).mock.calls[0][0].marketResearch
+    ).toBeDefined();
+    expect(result.hookReview?.status).toBe("PASS");
+  });
+  it.each(["NEEDS_REVISION", "UNKNOWN"])(
+    "审核%s不能返回可交付剧本，保留失败草稿",
+    async (status) => {
+      vi.mocked(reviewDramaHooks).mockResolvedValue({
+        pass: false,
+        status,
+        issues: ["开场承诺未兑现"],
+      } as never);
+      try {
+        await generateDramaScript({ worldview: "母亲重开老店" });
+        throw new Error("unexpected pass");
+      } catch (error) {
+        expect(error).toBeInstanceOf(DramaScriptReviewError);
+        expect(
+          (error as DramaScriptReviewError).artifact.hookReview?.status
+        ).toBe(status);
+      }
+    }
+  );
+});

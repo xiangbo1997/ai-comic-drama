@@ -29,6 +29,8 @@ export interface ResolvedTestConfig {
   /** Prisma AIProvider.slug */
   slug: string;
   apiKey: string;
+  /** 由路由鉴权绑定，不接受extraConfig提供的账号归属。 */
+  configOwnerId?: string;
   baseUrl: string | null;
   /** 有值则测模型可用性，否则只测提供商连通性 */
   modelId?: string | null;

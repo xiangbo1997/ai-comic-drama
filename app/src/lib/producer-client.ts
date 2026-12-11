@@ -132,6 +132,26 @@ export async function runDramaScript(
   return pollDramaScriptTask(taskId);
 }
 
+export async function runImportedScript(
+  projectId: string,
+  input: {
+    sourceText: string;
+    style: string;
+    aspectRatio: string;
+    durationSec: number;
+    genre?: string;
+  }
+): Promise<DramaScriptResult> {
+  const response = await fetch(`/api/projects/${projectId}/script-import`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...input, reuseProducerTask: true }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(formatApiError(data, "脚本导入分析失败"));
+  return pollDramaScriptTask(data.taskId);
+}
+
 /** 已知 taskId 可直接续接轮询；调用者不必再次提交生成。鉴权由状态接口执行。 */
 export async function pollDramaScriptTask(
   taskId: string
@@ -352,7 +372,8 @@ async function findExistingCharacterId(
 export async function createAndLinkCharacter(
   projectId: string,
   name: string,
-  profile?: { gender?: string; age?: string; description?: string }
+  profile?: { gender?: string; age?: string; description?: string },
+  options?: { skipAppearance?: boolean }
 ): Promise<ProducerCharacterResult> {
   // 幂等护栏：命中同名已存在角色则复用，跳过 CREATE（详见 findExistingCharacterId）
   const existing = await findExistingCharacterId(projectId, name);
@@ -372,12 +393,13 @@ export async function createAndLinkCharacter(
   // 先尝试外貌预填（带上画像三字段让性别/年龄/人设有据；失败降级为空外貌，不阻断建档）
   let appearance: AppearanceFormData | null = null;
   try {
-    appearance = await draftAppearance({
-      name,
-      ...(gender ? { gender } : {}),
-      ...(age ? { age } : {}),
-      ...(description ? { description } : {}),
-    });
+    if (!options?.skipAppearance)
+      appearance = await draftAppearance({
+        name,
+        ...(gender ? { gender } : {}),
+        ...(age ? { age } : {}),
+        ...(description ? { description } : {}),
+      });
   } catch {
     appearance = null;
   }

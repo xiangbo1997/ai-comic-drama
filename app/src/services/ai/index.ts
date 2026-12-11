@@ -26,6 +26,9 @@ import {
   ASYNC_VIDEO_TIMEOUT_MS,
   usesAsyncVideoApi,
 } from "@/lib/async-video-settings";
+import { MINIMAX2API_TIMEOUT_MS } from "@/lib/minimax2api-settings";
+import { MUSE_VIDEO_TIMEOUT_MS } from "@/lib/muse2api-settings";
+import { JIMENG_VIDEO_TIMEOUT_MS } from "@/lib/jimeng-cli-settings";
 
 export type {
   LLMMessage,
@@ -160,6 +163,7 @@ export async function chatCompletion(
       name: "chat_completion",
       model: resolvedModel,
       input: messages,
+      redactPayload: options.redactObservability,
       metadata: {
         temperature,
         maxTokens,
@@ -181,6 +185,7 @@ export async function chatCompletion(
               maxTokens,
               model: options.model,
               signal,
+              headersTimeout: timeoutMs > 300_000 ? timeoutMs : undefined,
               disableRetries: options.disableRetries,
             });
           }
@@ -204,6 +209,7 @@ export async function chatCompletion(
               maxTokens,
               model,
               signal,
+              headersTimeout: timeoutMs > 300_000 ? timeoutMs : undefined,
               disableRetries: options.disableRetries,
             }
           );
@@ -362,16 +368,25 @@ export async function generateVideo(
   const { config, imageUrl, duration, prompt } = options;
   const timeoutMs =
     options.timeoutMs ??
-    (usesAsyncVideoApi(config)
-      ? ASYNC_VIDEO_TIMEOUT_MS
-      : DEFAULT_VIDEO_TIMEOUT_MS);
+    (config?.protocol === "jimeng-cli"
+      ? JIMENG_VIDEO_TIMEOUT_MS
+      : config?.protocol === "minimax2api"
+        ? MINIMAX2API_TIMEOUT_MS
+        : config?.protocol === "muse2api"
+          ? MUSE_VIDEO_TIMEOUT_MS
+          : usesAsyncVideoApi(config)
+            ? ASYNC_VIDEO_TIMEOUT_MS
+            : DEFAULT_VIDEO_TIMEOUT_MS);
 
   // Stage 2.10：Langfuse trace
   return observeLLM(
     {
       name: "generate_video",
       model: config?.model,
-      input: { imageUrl, duration, prompt },
+      input:
+        config?.protocol === "muse2api"
+          ? { hasImage: Boolean(imageUrl), duration }
+          : { imageUrl, duration, prompt },
       metadata: { protocol: config?.protocol ?? "env", timeoutMs },
       tags: ["video"],
     },

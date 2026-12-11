@@ -21,6 +21,8 @@ export interface AIServiceConfig {
    */
   protocol: AIProviderProtocol | "";
   authType?: AuthType;
+  /** 服务端从配置行绑定的归属；不能由浏览器扩展配置覆盖。 */
+  configOwnerId?: string;
   /**
    * provider 特有的扩展配置：来自 UserAIConfig.extraConfig（jsonb）。
    * 承载各家非标准字段，如 GPT-SoVITS 的参考音频路径 refAudioPath / promptText 等。
@@ -43,6 +45,8 @@ export interface LLMOptions {
   config?: AIServiceConfig;
   /** 已确认自动执行：禁止传输层重试，未知结果交由持久回执核对。 */
   disableRetries?: boolean;
+  /** 私有写作素材仅记录脱敏观测元数据，原文不进入外部trace。 */
+  redactObservability?: boolean;
   /**
    * 单次调用超时（毫秒）。Hotfix2 引入：
    * 上游 LLM 中转站偶发卡住到 100+ 秒会导致 Cloudflare 524。
@@ -61,7 +65,9 @@ export interface ImageGenerationOptions {
   referenceImages?: string[];
   /** 负向提示词（Stage 1.4 引入；provider 能支持则传递，否则降级拼到 prompt 中） */
   negativePrompt?: string;
-  aspectRatio?: "1:1" | "9:16" | "16:9";
+  aspectRatio?: import("@/lib/assets/image-options").AssetImageRatio;
+  /** 经服务端模型能力校验的精确像素尺寸。 */
+  size?: string;
   style?: string;
   /**
    * 随机种子；同一角色跨镜头复用同一 seed，可显著提升外貌一致性。
@@ -155,6 +161,9 @@ export const AI_PROVIDER_PROTOCOLS = [
   "siliconflow",
   "proxy-unified",
   "flow2api",
+  "muse2api",
+  "minimax2api",
+  "jimeng-cli",
   "runway",
   "kling",
   "volcengine",

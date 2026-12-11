@@ -1,5 +1,9 @@
 # 漫剧优化：分析与回退（2026-11-13）
 
+## 2026-12-07 编剧工作台模块设置与画布设计
+
+按界面动作、服务端校验、worker 实际调用三处核对职责。骨架审核设置当前仅覆盖 review。扩展到按审核修订及候选复审时，局部修订仍使用独立的结构合同。规划设置要从故事依赖哈希剥离。管理员编辑站点内置 Skill 时，新任务读新版本，先前已入队任务及它触发的自动复核按入队版本执行。旧项目模型可继承显式显示的作品默认值，旧个人 Skill 保存在历史，新任务解析站点内置目录。设计阶段的改动限于项目记录。
+
 ## 2026-11-15 服务无响应：导出内存回收阻塞
 
 用户追加助手“无法使用所选大语言模型配置”报错：只读核查发现两配置的selectedModel已保存但模型列表为空，UI把该值传回后误触发覆盖白名单。只允许当前保存值作为额外可信选项，绝不允许任意模型或其他用户配置；先复现失败后修复，使用真实配置装配（不调用上游）验收。与导出限额同次热修复发布，schema/配置密钥不变。
@@ -412,3 +416,437 @@ Stage 0：已先调用 sequential-thinking。设置页 VIDEO modelId 落入聊�
 
 ## 2026-12-02T10:47:11.588674+00:00 12月2日修复与当日生产
 用户明确授权优化上线并生成今天三条。复用init/taskflow/governance，ECC TDD/verification补充。保留原UNKNOWN及全部收据；补实现降噪/偏振/感应机制图，逐字来源核验，真实图解/稿件独立审核，再运行原成片门禁；日常上限不变、人工复核独立有界账本。回退独立bundle与本轮源码，不动原素材。
+
+
+## 视频提交HTTP402排查（2026-12-02）
+
+2026-12-02只读排查视频生成失败：两次14:51 UTC请求在创建阶段被cn-vapi返回HTTP402，未取得正文任务ID，没有进入轮询/下载；默认配置仍kling-o3。402通常为付款、额度或费用预留校验问题，但Provider丢弃上游正文，不能断言具体余额或账单。两任务积分流水0条、变动0，task.cost=10是预估而非实扣；14:52一笔-3是另一个图片任务，与视频无关。无付费复现、配置或业务数据写入、部署/重启或应用源码修改。先前模型列表测试只证明登记/鉴权，不证明付费权限或余额。最新线上健康版本prompt-quality-3874da8011ea。证据.codex/artifacts/video-failure-20261202/。已用sequential-thinking，沿用项目init/taskflow/governance；MCP五核心enabled，不修改全局权限。一次只读SQL误用amount列后按schema改delta成功。
+
+
+## 2026-12-03 日更能力衔接排查
+
+已先调用sequential-thinking，读取项目init/taskflow/governance、ECC TDD/security补充，MCP五核心enabled；沿用现有权限。timer准时启动，4次模型全COMPLETED，初稿topics=[]，两修稿试图用compare/layers/flow冒充尚未实现的摩尔纹、薄膜干涉及双金属温控，质量门禁阻止后续语音/成片。原稿与收据已私有备份，不重投收费请求。需把能力缺口与可修格式错误分开，保留候选待开发及具体原因，不减物理演示。
+
+
+## 2026-12-03T11:57:21.612874+00:00 12月3日日更完整恢复
+已触发sequential-thinking。原4请求均已完成，缺的是实际三种renderer。复用Painter与审核/上传/包收据；先实现与测试，再以有界独立图文审核绑定原写稿及来源，恢复同日生产。原自动请求与失败记录保留。
+
+
+## 2026-12-03T14:07:31.738562+00:00 短剧质量与热榜审计
+已调用sequential-thinking。核查现状后按内容分配镜头时长，区分物理场次/分镜与模型生成片段；多agent分析、独立审核，保留来源证据与未知。回滚仅限本次范围。
+
+
+## 2026-12-03T14:42:02.900250+00:00 剧查查接入与钩子研究
+已调用sequential-thinking。用户授权真实公开搜索和项目接入；先查DataEye正式入口与可读数据，官方榜与报道分开。中心服务承接所有写稿入口，研究快照绑定输入与来源，钩子写审分离、UNKNOWN不能算PASS。保留之前本地成果，不新增付费媒体/发布。
+
+
+## 2026-12-03T15:09:57.055600+00:00 剧查查与钩子实现验收
+最终研究使用真实已配置原生联网模型，一次返回10次tool调用/4引用；DataEye官方API介绍仅游戏定制服务，剧查查授权API未知，匿名榜401如实。最新已读11月AI月榜发布12月3日；真人10月，不混热力/播放增量/红果峰值。首次真实分析引文不连续正确UNKNOWN，补明确指令后第二次PARTIAL五部引文逐条独立核对。未通过作者→独立审核不得进新脚本或九宫格/MCP转镜。手工场景编辑为独立功能，不扩大声称全站导出硬gate。
+
+
+## 2026-12-03T15:22:47.092605+00:00 制片人导入与动态市场上线
+用户明确授权上线且追加功能，不重复求批。导入不能复用会压缩改编的小说解析提示词，复用结构合同与镜长工具但独立忠实模式。市场定期研究不是自动训练模型；无后台观众数据不宣称进化收益。
+
+
+## 2026-12-03 Import parser hotfix
+Confirmed live task cmx7qjtsi00028j32zgpt3jnz failed strict scenes.shotType enum. Raw model output unavailable; exact invalid values unknown. Source is mixed proposal with colon headings/action-labelled and multiline dialogue. Reuse shot normalization; preserve full source and reject unknown values/speakers. No automatic paid replay. Rollback by restoring previous Next build. Sequential-thinking already invoked before compaction.
+
+
+## 2026-12-04 Import description hotfix
+Sequential-thinking invoked. Confirmed latest producer import FAILED at scene23.description; previous generic error hides exact rule. Model output not retained. Length alone is not image quality: accept nonempty concise descriptions with explicit manual review warning, keep empty/type/size rejection. Send exact schema constraints to model and persist sanitized issue metadata for future triage. Never fabricate details/quality approval.
+
+
+## 2026-12-04 Screenplay writing module
+Sequential-thinking invoked. Build independent screenplays workspace with typed JSON data persisted in GenerationTask, bounded one-unit jobs and revision locks; reuse auth/config/producer. User wants actual workflow, not a copied score screen. Reviews independently generated and hash-bound; missing ending/episode coverage not passing. Reference input untrusted, no arbitrary URL retrieval. Existing init permissions retained.
+
+
+## 2026-12-04 Screenplay implementation
+Sequential-thinking invoked. User explicitly authorized coding/deployment after reviewed design. Implement additive dedicated tables+durable worker, owner/version/lock/receipt contracts, bounded no-retry privacy-safe text attempts, real exports and unit handoff. Three implementation agents with file boundaries, root integrates APIs/deploy. Isolated latest-release baseline protects science dirty work.
+
+## 2026-12-04 Asset library design completion
+Latest user instruction limits work to design. Sequential-thinking continued after handoff. Reuse existing GenerationAttempt/GenerationTask history, specifying immutable render input/output snapshots and CAS current pointers. Migration fences legacy writers as well as new workers. Finalize/private delivery/idempotent async API contracts are explicit. User-source banquet case remains distinct from supplemental cake/rain stress fixture. Three design agents and two independent reviewers completed; all five P1 design findings closed. No app changes, model submissions, migration or deployment; previous screenplay implementation remains paused and incomplete.
+
+
+## 2026-12-04 Asset library implementation
+Sequential-thinking run before implementation. Three agents own data/schema, generation/private media, UI; root owns APIs and scene integration. Reviewed immutable version/instance/state/render contracts are implementation requirements; existing public storage and implicit reference truncation are unsuitable for asset-bound work. Do not resume paused Writing or migrate production.
+
+
+## 2026-12-04T11:16:16.027859+00:00 Asset library development delivery
+Final boundary: development technical success and limited asset-reference static success do not imply all37design acceptance or production visual release. Seven-call verification ceiling is exhausted; retain faulty same-frame output as needs_review instead of silently cropping/substituting/reforging approval. No more media calls. First release supports assets and still-image downstream; keep dedicated video explicitly blocked and legacy import/cutover unexecuted. Independent migration replay avoids queued Writing migration. Scope authorized development only; no production deploy performed.
+
+
+## 2026-12-04T11:28:54.772403+00:00 Asset library release
+Sequential-thinking before release. User explicitly authorizes necessary production additive migrations and publication; no new confirmation needed. Existing mixed working tree must not be blindly deployed. Build from exact current production source snapshot plus asset allowlist; generic observability-redaction dependency permitted, Writing tables/routes/nav excluded. Preserve failed real composite needs_review, dedicated video/legacy migration off. Science service already failed before task; do not alter unrelated operational state.
+
+
+## 2026-12-04 五仓库研究
+
+Stage 0: 用户明确要求多agent详析五仓库。先固定commit，再核对真实调用链、许可证及本项目差距。只写文档；不运行外部代码、不调用付费媒体、不修改业务或部署。回滚仅移除本任务新增文档及附加记录，不能清理既有dirty工作。
+
+
+## 2026-12-04 五仓库研究完成
+
+Stage 3结论：复用现有业务底座，优先来源/知情、实际输入、证据范围和实片检查；火宝NC/SA和LingGuo缺许可证正文决定当前独立实现路线。研究完成，无需新增权限确认，不进入实施或上线。
+
+
+## 2026-12-04 开源研究首批开发
+
+先复用现有九宫格/直转、review freshness和导出任务；新增只读来源覆盖及编码文件检查，不跑外部仓库代码、不改数据库。来源基准需防止旧概览混入新稿；技术通过不能宣称独立成片通过。
+
+
+## 2026-12-04 开源研究首批开发验收
+
+完成首批闭环：所有引用/版本与技术报告均保留真实边界，不用技术PASS冒充交付；UNKNOWN仍待审。项目其余dirty改动完整保留，本轮不进入后续批次或部署。
+
+
+## 2026-12-04 恢复剧本撰写
+
+用户撤销编剧暂停；先复现再修：提交意图前校验、历史活跃规划过滤、无正文候选导出、最终聚合审核/预算与恢复。复用已有隔离测试库，不改生产；真实调用不重放原UNKNOWN；不自动部署。
+
+
+## 2026-12-04 剧本撰写模块参考研究（本轮）
+
+用户明确要求参考所贴产品流程并在 GitHub 搜索，分多个 agent 分析生成文档。交付为可指导后续开发的总报告和产品、源码模式、质量验收三份专题。保留现有业务实现与未关闭审核，不扩散代码改动、不调用付费模型、不部署。
+分析先从用户旅程提炼合同，再核对当前实现与固定 commit 外部源码，事实/推断/建议分别标记。回滚只删除本轮新增报告和新增日志段，不覆盖其他任务。
+
+
+## 2026-12-04 文档审核后继续剧本开发
+
+用户授权审核后直接开发。先文档交叉审核，修正阻断；再完成P0统计/预算/前置失败回归以及历史查看恢复。保存本轮before快照，不动其他未提交工作，不执行生产迁移部署。验收为单元、隔离数据库、浏览器、类型/构建及独立复核。
+
+
+## 2026-12-04 剧本模块部署
+
+用户明确授权部署。以当前assets-ec16401902d1准确源码为基线，只叠加已验证剧本文件和必需共享依赖；先备份/隔离构建/preview，再单独事务应用增量Writing迁移、原子切换和独立worker启用。排查Writing/资产/其他生成在途，回退保留新表与稿件。真实40集文学审阅尚未完成，不将功能发布写成内容质量验收。
+
+
+## 2026-12-04 剧本研究与时间分镜
+
+- Sequential-thinking 已触发。以用户提供的传统剧本为样例权威来源。公开热度、剧情观察和转化指标分别标注，防止来源误读。复用剧本写作、制片、资产和计时基础，新设计单独落盘便于回滚。
+
+## 2026-12-05 时间分镜制作优化
+
+- 已触发 sequential thinking。线上首版的当前分镜随重新导入清空，交接对白检查未在编辑中提前呈现。优先保留确认的画面、修改传播范围和可核验的音长。发布基于上一次实际部署快照，滚回旧包与版本标记即可恢复。
+
+## 2026-12-05 永和春首集剧本撰写
+
+已触发 sequential-thinking。按用户更正，将范围改为漫剧剧本撰写。使用最近已有十集原稿的《永和春》第一集试写。原稿的主要问题是拒签转签的动机、儿子威胁重复、遗嘱范围表达过大。目标窗口取原方案的 60–80 秒，实读后才能定长。修订稿单独版本化，便于保留原稿和既有分镜及回退本次创作选择。
+
+## 2026-12-05 剧本撰写功能 1
+
+已触发 sequential-thinking。根据截图中「② 故事内容」的位置，将功能 1 解释为故事需求、参考书、故事骨架和骨架自检。复用既有剧本工作区、引用记录、候选、锁、审核与预算。采用可选配置字段兼容旧工作区。并行查证产品差距、开源实现和资料导入，避免冲突修改同一段代码。
+
+## 2026-12-05 剧本体裁标签与模板
+
+- sequential-thinking 2 步，先对照截图与代码，再衔接层级兼容、账户存储和实际生成输入。关键风险是同义选择、旧 ID 漂移及跨账户访问。回退仅恢复本轮目标文件，数据库采用新增表。
+
+## 2026-12-05 发布剧本体裁标签与模板
+
+- sequential-thinking 2 步。当前线上版本 timed-storyboard-66b852b022ad。基于固定线上源码叠加本轮差异，处理工作区另有特别要求、原稿、骨架等未发布差异的风险。用隔离生产结构预演增量 SQL 与真实登录保存流程。
+- 切换前备份 DB、Prisma Client、Web 和编剧 worker。失败恢复旧运行包，新增表是旧程序可忽略的数据结构，不以删表回退。
+
+## 2026-12-05 特别要求集成核对
+
+- 已触发 sequential-thinking。将截图的 18 项、工作区现有实现和实际发布源码逐一对照。发布版是固定白名单构建，需要验证单独补齐后与体裁标签、模板共用页面是否正常。通过副本验证，原线上源码作为回退基线。
+
+## 2026-12-05 编剧慢请求与特别要求联合发布
+
+- Sequential-thinking 已执行。根据已提交意图、未保存的正文、网关成功日志和计费记录区分应用等待超时与上游失败。延长时限也须贯通 Undici 默认 300 秒响应头时限及 systemd 优雅停止。使用原发布快照叠加变更，无数据迁移。切换失败恢复旧 Web、worker、版本标记和服务配置。
+
+## 2026-12-05 剧本当前版本审核
+
+sequential-thinking 已执行。按提示原句定位剧本撰写门槛，核对当前版本、解析、审核和任务回执。针对明确命中的作品经现有服务提交单步审核。保留审核意见及尝试记录，回退范围只涉及本节工作日志。
+
+## 2026-12-05 拆迁款短剧按审核修订
+
+sequential-thinking 已执行，按当前版本及用户列出的十一项意见开展定向修订；保留原稿可供对照和恢复。
+
+## 2026-12-05 剧本审核界面发布
+
+sequential-thinking 已执行，线上源码副本按既有发布指纹检查。只叠加四个应用文件和一个回归用例；恢复前一构建及标记即可回退。
+
+## 2026-12-05 骨架与人物按审核修订探索
+
+已调用 sequential-thinking。以当前骨架、人物与审核版本为输入，核对写回范围及上下游依赖。推荐以可核实的问题为起点，沿人物知情、行动代价和因果关系界定改动范围。回退仅移除本轮附加的记录。
+
+## 2026-12-05 骨架局部修订与全剧十维
+
+调用 sequential-thinking 后制定 OpenSpec。沿用可重放的持久化任务、版本历史、候选和审核。只允许可定位的字段与文字替换，绑定原稿、原审核和依赖。第 7 版与前一份线上报告六个共有维度逐项比较，并核对三个失配引文。全剧评分基于逐集已审材料与核对后的对白片段，资料不足保持待核对。候选流程回退前需处理新候选，避免旧界面绕过候选审核。
+
+## 2026-12-05 拆迁款短剧候选采用
+
+已执行 sequential-thinking。先确认作品、当前稿与候选的对应关系，再核对真实复审及后台任务，按现有采用条件操作。候选若待核对，保持真实结论。
+
+## 2026-12-05 骨架候选复审反复未过诊断
+
+用线上报告对照发布源码检查意见进入修订及复审状态规则。模型调用结果正常，文稿与审核证据分别核对。
+
+## 2026-12-05 剧本候选连续修订
+
+执行 sequential-thinking 后核对版本、审核与 worker 重试边界。采用已有版本链和审核记录，提示词只加载同链最近五份版本的简要内容。
+
+## 2026-12-05 剧本候选连续修订上线
+
+依次核对线上版本和变更边界，沿用在用源码快照，仅合入上一轮连续修订。切换失败由发布脚本恢复 web、后台和版本标记。
+
+
+## 2026-12-05 剧本提取资产入口探索
+
+顺序思考工具已调用。以用户提出的“创建角色”入口定位现有三类提取流程，核对制作项目与编剧正文的来源边界，再确认建档、生图与审核的衔接。风险来自不同版本或同名实体被混用，以及批量调用难以恢复。现阶段仅产品探索，回退可移除本节及同名上下文条目。
+
+
+## 2026-12-05 开发并发布剧本资产导入
+
+已调用 sequential-thinking。批量操作沿用资产事务，分析沿用文字模型和 GenerationTask 回执。编剧来源读取属于当前用户的选定正文版本，上传来源保留固定快照。发布从生产 Web 版本的精确源码快照叠加功能文件。
+
+
+## 2026-12-05 资产库创建、真实画幅和同人换装设计
+
+sequential-thinking 三步覆盖并行调查、画幅与主参考证据、用户截图和角色创建偏好。按可逆的文档改动交付，保留原角色流程；拟以统一资产承载新候选与造型，分镜固定实际选图。
+
+
+## 2026-12-05 资产库三级入口、画幅与定妆造型
+
+sequential-thinking 先拆分导航与旧角色兼容，再复用生成与审核。动态画幅按实际模型请求返回，保留既有任务参数。换装按父图、内容哈希及审核校验，晚回历史与新分镜使用分开处理。隔离环境验证完成后停止临时服务和 PostgreSQL。
+
+
+## 2026-12-05 道具库与场景库卡片设计
+
+角色卡交互作为共用基准。道具的参考与剧情持有分开，场景按物理地点及机位时段提供版本。在已选且已审的主图基础上按具体用途补图，复用生成和绑定边界。
+
+
+## 2026-12-05 道具库与场景库卡片开发验收
+
+sequential-thinking 先梳理卡片入口、结构化字段和旧资产绑定。新数据使用现有变体和用途合同，保留主参考、内容哈希及历史。
+
+
+## 2026-12-05 角色参考图 9:16
+
+顺序思考已完成。线上缺少 gpt-image-2.6 的尺寸映射，八百六十四乘一千五百三十六会由网关解析为 9:16。复用现有选项与生成请求，保留旧计划的尺寸合同。
+
+## 2026-12-05 剧内资产与分镜关联
+已调用 sequential-thinking，并查看用户参考图。现有剧本分析能提取三类资产，现有图片计划和作业能恢复生成状态。复用这些入口，新增剧内归属、整套命名快照与分镜关联。回滚范围为本次路由、组件与新增迁移，不覆盖既有工作区变更。
+
+## 2026-12-05 十二集剧本工作台实测
+
+先核对真实工作区，复用已有审核和规划。从 UI 触发自动续写后，第 1 集大纲报告误把正文下游的节拍当作审核对象。当前同集下游修订会抬高 readManifest 依赖，并可反向使大纲过时。切断反向依赖后重审，保持每稿独立审核。终审与规划报告各自绑定当前依赖。工作区随版本保存，源代码使用冻结发布副本及回退包。
+
+## 2026-12-06 漫剧制作流程串联
+
+已调用 sequential-thinking。五张参考图覆盖连续视频的分镜 `@` 关联、角色音色选择、单项资产展示、命名套装选择与套装成员浏览。现有剧本、时间分镜、剧内资产与生成任务均可复用，优先补齐交接。三名 agent 独立负责剧本与分镜、剧集资产、视频制作，主线程负责共用资产库、导航与综合验收。旧工作树已有大量待提交改动，本轮保留。回退时按本轮文件与改动块撤销，测试库与本地服务独立。
+
+## 2026-12-06 画布工作区拆分方案
+
+Sequential Thinking 前置成功。保留四个项目入口，将已有画布作为时间分镜的生成视图。资产引用沿用项目资产及审核绑定，私有分镜视频采用独立生成契约。入轨锁定视频版本以隔离重生成。当前为设计阶段，回退仅撤回本次文档增量。
+
+## 2026-12-06 全剧分镜超时
+
+Sequential Thinking 已核对输入、故障及回退范围。100 秒上限下第 1 集实际生成估时 309.6 秒。正文末尾明确标记的制作注和影片提示词属于制作参考，原文保留，生成及搜索按照可拍正文。真实超时需在全剧结果中可定位，并提供修改导入稿、调整目标的入口。改动收敛在解析和工作区，无回写或迁移。
+
+## 2026-12-06 编剧工作台重设计
+
+已使用 Sequential Thinking。截图为同一页面的长图，三组并行逐项核对。根据用户的补充，功能完整、桌面与手机任务体验优先，采用阶段工作区。沿用已有写作记录、版本和任务语义。本轮交付设计，回退范围为当轮文档增量。
+
+## 2026-12-06 编剧工作台开发与发布
+
+Sequential Thinking 已核对 409 个既有改动条目、生产快照和 UX 目标。首批从准确线上基线发独立 Web 构建，实现工作台入口、阶段定位、概要、保存与历史。后续按设计逐项实现写作及工具入口。先构建和隔离库复验，再使用发布锁切换及健康回退。
+
+
+## 2026-12-06 剧本撰写配置核查
+
+Sequential Thinking 核查表单、保存、任务、提示、模型通道和制作交接。区分后端强制检查与模型生成目标。按只读审计执行，回退范围为本轮工作记录。
+
+## 2026-12-06 科普日更
+
+已触发 sequential-thinking。12月6日国内 09:00 正常触发，写稿端识别三个新机制待开发，原联网回执 UNKNOWN，原写稿 COMPLETED。应扩展真实图解并用原服务恢复，先备份、同一运行锁串行，未知调用保留。若部署失败回退单独 bundle 和当日未启动生产前的备份，保留所有新旧外部回执。
+
+## 2026-12-06 骨架模型与 Skill
+
+已调用 sequential-thinking。骨架任务解析有效设置，沿用原有版本和任务防重检查。非骨架阶段继续读取作品配置。回退本轮代码可忽略可选的骨架配置。
+
+## 2026-12-06 短剧骨架审稿 Skill
+
+已调用 sequential-thinking 并分派三项只读评审。骨架允许只有全剧梗概，原稿能识别的集号才参与覆盖校验。现有 JSON 结构可存 Skill 指纹、来源版本及问题优先级。修订复用现行逐字补丁与候选，候选复审在预算允许时排队。
+
+## 2026-12-06 骨架设置与审稿上线
+
+调用 sequential-thinking。工作区含其他待发布内容。以现行发布源码叠加本轮明确文件，恢复点使用切换前的 Web、文字后台与版本号。
+
+## 2026-12-06 内置审稿 Skill 选择
+
+已运行 sequential-thinking。数据库用骨架设置 JSON 持久化关闭值。缺省仍启用，现有作品无需补写。关闭状态影响骨架审核依赖。
+
+## 2026-12-06 全剧规划模型与 Skill 分析
+
+调用 sequential-thinking，按界面、后端和技能三条路径交叉核对源码。区分重设计参考、当前运行链路及实稿质量。分析成果只写入项目核验记录，可删除本轮记录回退。
+
+## 2026-12-07 骨架审稿与全局故事画布
+
+调用 sequential-thinking。现有骨架修订、版本历史、审核任务及锁定可复用。短剧按不同阶段加载 Skill，新增的结构化报告及规划关联检查沿用 JSON。画布的单事件编辑由服务端比对原版本，仅提交确认过的事件，检查任务绑定到新版本。
+
+## 2026-12-07 剧本撰写模块的内置与个人 Skill
+
+Sequential Thinking 已执行。复用已有个人库和任务执行快照，覆盖故事、骨架审核、规划、分集和终审。选择时由服务器核对归属及版本，保留已保存快照。关闭管理后台内置写入口，已发布内容继续作为只读内置版本。
+
+## 2026-12-07 剧本个人 Skill 与可选骨架修订发布
+
+Sequential Thinking 已执行。按线上准确源快照构建，叠加本次功能文件。隔离环境登录验收后，在发布锁内保存上版构建和编剧后台包并一起切换。
+
+## 2026-12-07 剧本 Skill V2
+
+使用 sequential-thinking。先审计 ZIP、入口和线上准确基线，再双审设计。工作区同时承载生产，使用隔离源码开发。动态读取的 Skill 与 Web、Worker 一起受锁切换，回退保留对应原件。
+
+## 2026-12-07 骨架作者建议修订
+
+- 线上已通过的报告中可定点处理的建议被原先只接受待修问题的按钮规则挡住。三条建议证据全部存在，修改前原句可唯一定位。其中两条同时引用了不同的上下文原句。
+- 以作者逐项勾选控制修订范围，入队绑定当前稿版本与报告 ID。已有审核、锁定、必保原句、事实、候选复审门槛继续参与校验。若出现发布故障，恢复发布前 Web、Worker 与版本文件。
+
+
+## 2026-12-07 分段续写状态排查
+
+核对线上任务回执、候选校验与工作区实际投影，区分任务停止和后台故障。只读排查，无须生产回退。
+
+## 2026-12-07 剧集资产创作改版
+
+已触发 sequential-thinking，完成核心 MCP 审计，沿用会话权限。当前资产创作优先显示导入表单，实际资产与参考图沉在第二层工作区。以项目内资产为默认面，保留分镜草稿、图像任务和用途审核的既有数据来源。回退单独恢复本次组件和上一套 Web 构建。
+
+## 2026-12-07 时间分镜工作台设计
+
+已执行 sequential-thinking。先分开确认截图、检出代码与可运行的证据，再按设置作用点和已存版本推导完整制作路径。关键风险为旧镜头贴新设置、分镜回传覆盖人工输入、视频剪辑时间与剧本估时错位、成功反馈超出证据范围。设计需要保留既有稿件、资产和两条下游入口，改写应用行为留待后续实现。验证用独立容器和无计费测试，文档可独立撤回。
+
+## 2026-12-07 科普日更恢复
+
+已调用 sequential-thinking。定时器正常，任务在写稿后的能力校验处停止。恢复沿用两项原题，第三题选不同机制，保留原搜索 UNKNOWN 与原写稿响应，使用独立稿件图文审核与原成片门禁。
+
+## 2026-12-08 Seedance 分镜与关联项目调研
+
+sequential-thinking 已触发。采用外部仓库固定提交与本地工作树静态核对，关注误读外部工具能力、重复建设及误用许可证。回退范围为本报告及本任务记录。
+
+## 2026-12-08 分镜提示词模板补充
+
+sequential-thinking 已运行。资料采用用户贴文，当前工作区与常见技能路径未找到原始 Skill。将写法映射到现有版本、声音、素材与通道字段。用原创固定样例和双审控制误读；回退范围为本轮文档及记录。
+
+## 2026-12-08 分镜提示词与制作输入预检
+
+已触发顺序思考。先落已保存生成段模板和基于现有资产服务的逐镜预检，保持纯文本输出与实际下单证据的对应范围。历史分镜缺少段身份时按单镜核对。回退只涉及本次源码与文档，没有 schema 迁移。
+
+## 2026-12-08 分镜提示词与制作预检上线
+
+已运行 sequential-thinking。以当前 Web 生产归档为基线，仅叠加本功能文件。用隔离构建、认证页面实测和原 Web 备份控制影响范围。
+
+## 2026-12-08 故事骨架与审稿 Skill 更新
+
+已运行 sequential-thinking。沿用此前定位到的前三集制作快照，骨架生成、骨架审稿与分集审核均有独立 Skill，应用目录版本用于区分新增任务的指令。项目列出的 init、taskflow 与 governance 目录未找到，以现有项目记录和验收文档执行。回退范围为本次 Skill 正文、目录版本、对应测试期望和项目记录。
+
+## 2026-12-08 故事骨架与审稿 Skill 发布
+
+已运行 sequential-thinking。Web 与编剧 Worker 使用各自的线上源码基线。共叠加三个 Skill 文件和对应版本常量。线上仅只读核对配置和生效摘要，发布锁内保存 Web、Worker、版本与上一版 Skill，待活动任务结束后切换。
+
+## 2026-12-08 《你的房间，已经租出去了》全剧制作
+
+- 实际触发 sequential-thinking。先用线上工作台和只读事务锁定唯一现行作品。父任务统筹，三个 agent 分别负责写作、时间分镜、资产与视频。
+- 读取 codex-bootstrap 下的初始化、任务流、治理技能。五个核心 MCP 配置均 enabled。Playwright MCP 的 Chrome 缺失，可用已安装的 Playwright headless Chromium。当前 API 权限由会话直接给出，未对全局权限进行覆盖。
+- 骨架保留在历史版本。按当前复审修订候选并独立审核，原稿、审核、依赖匹配后采用。下游按集记录原文版本和产物，回滚以历史版本和逐集任务回执追溯。
+
+## 2026-12-09 骨架与人物直接修复
+
+已触发 sequential-thinking。项目列出的 init、taskflow、governance 协议技能未在仓库或本地技能目录找到，按 AGENTS.md 原文执行。直接修复沿用版本、审核、锁和依赖核对，保存并自动审核；原稿保留于历史。十维面板展示评分、原句及建议。
+
+## 2026-12-09 骨架与人物上线
+
+Web 与写作 Worker 使用各自的现行生产源码，合并本次相同业务改动。当前无数据库迁移。上线验证用独立库与只读生产检查。切换记录上一版 Web、Worker、技能和版本号以便恢复。
+
+## 2026-12-09 全剧规划与分集直接修复
+
+已执行 sequential-thinking。直接修复在工作区锁内提交新版本，规划同步单元，持久化审核同版继续任务。旧任务快照兼容，人工锁、调用预算及作品依赖检查沿用。按阶段添加规划和分集十维。
+
+## 2026-12-09 全剧规划与分集上线
+
+已执行 sequential-thinking。核对已部署源码与九份上线变更。利用已验证的发布锁和回退流程切换 Web 与写作 Worker。隔离使用当前数据库结构，生产不需要迁移。
+
+## 2026-12-09 分镜视频工作台改版
+
+- 参考图为拼接长图，采用固定分工的工具栏、左侧导航、宽脚本卡和叶绿色主操作。沿用真实模型、来源、资产及任务状态。
+- 保留逐镜/按段入口与 query 参数，避免挂载多套编辑器或产生重复任务。回退以本次页面补丁为单位。
+
+## 2026-12-09 视频画板功能纠偏
+
+- 手动任务拆解。补齐五路独立分析，以用户宴会厅原文为边界样例，形成完整设计再双审。当前 Sequential Thinking 工具不可用，改用此记录保留范围与回退。
+- 用户明确沿用原主题，回退页面的局部配色覆盖。引用需具备稳定媒体绑定与正文位置，编号不得根据当前数组位置重排。
+
+## 2026-12-09 科普定时恢复
+已执行 Sequential Thinking 和初始化审计，五项 MCP 已启用。沿用项目三协议、TDD 和 verification-loop；原请求 search UNKNOWN、write COMPLETED，缺三项专用图解，原日目录已备份。计划：科学证据与选题研究→专用图解和单测→独立图文审核→原锁恢复→成片与下载验收。Exa 401 改读公开原文，不重投未知请求。
+
+
+## 2026-12-09 即梦视频模型与官方 CLI 接入
+
+已调用 sequential-thinking。先核实官方 CLI 能否单独视频生成与任务查询，再决定适配；安装前下载审阅脚本。Context7 无匹配，使用官方文档。工作树已有大量改动，定向增量、保留历史。
+
+
+## 2026-12-09 即梦视频接入验证更新
+
+独立审核发现普通逐镜和按段未完整实现UNKNOWN恢复。本轮将即梦限定为已持久化UNKNOWN/resume的视频画板，服务端workflow门禁和普通提交409双重阻断；明确失败与未知分流。服务器OAuth只授权绑定用户，平台默认配置不能使其他用户借用登录态。
+
+
+## 2026-12-10 即梦真实验证与发布
+
+用户已于2026-12-10明确同意上一轮4秒720p横屏Seedance2.0Fast参考24积分测试，并授权测试完上线。复用已读三协议、官方jimeng Skill、安全与TDD；已调用Sequential Thinking。仅一次生成，保存回执，未知不重投；生产隔离验证后带备份发布。
+
+
+## 2026-12-10 视频生成页任务状态核对
+
+已执行Sequential Thinking。区分已上线旧布局/主题恢复与未上线新版画板，以运行版本和构建文件哈希为证。当前仅状态核对；上线前须刷新候选并完成配音及最终联调，回退材料沿用发布流程。
+
+
+## 2026-12-10 完整视频画板收尾与上线
+
+用户已明确继续完成验收并上线。以即梦会话最终发布归档为基线追加完整画板，禁止覆盖其配置/CLI及稳定UI修复。先配音真实PG与ffmpeg、优化API幂等、桌面手机状态验收，再冻结构建、持全局部署锁带备份切换。回退只恢复Web/asset-worker，增量表和历史保留。
+
+
+## 本轮漫剧调研 2026-12-10
+
+固定源码 commit、逐文件证据；两项目分析、两路 skill 搜索，之后两人独立审核。仅研究不运行外部脚本、不收费生成。风险为 README 过度推断、skill 误分类、许可证遗漏；以源码核查与独立审核控制。
+
+
+## 2026-12-10 漫剧调研落地
+
+新授权开发上线，不将整套外部skill复制进产品。现有版本/审核/任务持久化更强，保留；新增角色独立视角按现有受控变体实现，视频请求编译保留用途与附件顺序，预览对应实际正文。未知状态先续查，不收费生成验收。
+
+
+## 2026-12-10 参考提示词吸收
+已调用 sequential-thinking。按小说剧本、角色资产、分镜三路分析。保留已覆盖能力，拒绝无依据热度承诺/模型参数保证和版权豁免。仅采纳可通过真实请求链路验证的增量。
+
+2026-12-10 参考提示词：准确生产基线80单测/7双端浏览器通过，PG60过2失败定位已存画风交接问题，本轮相关最小修复纳入。首次候选单测缺隔离 docs 文本fixture已补齐；type-check900MB OOM调至2200MB。失败原始日志保留。
+
+
+### 2026-12-10 参考提示词交付完成
+研究→4文件增量→真实请求契约→隔离PG→双端→确切构建→独立审核→有界发布闭环完成。拒绝版权豁免、固定15秒、seed保证与审美硬编码。保留旧冻结计划、版本/审核/人工锁和质量门禁。
+
+
+## 2026-12-10 科普定时任务继续
+
+核对今日任务确认为图解能力缺口，0/3且未配音。先补证据与专用机制，三种模式必须实际渲染；原未知不重投，独立审核通过才制作，成片待核对不伪报通过。
+
+
+## Minimax2API视频接入 2026-12-10
+已触发sequential-thinking；依据本地服务源码合同。同步POST返回data/params/status，无GET任务API；添加独立minimax2api协议，不能复用async-generations。凭据经管理API专用key加密保存；不提交真实付费生成。
+
+
+## 2026-12-10 中老年家庭伦理90秒真人剧
+背景：以实际90秒AI真人成片为目标，保留既有项目改动。风险：跨镜头脸/空间/道具/音色漂移、收费与未知任务重复提交、将静帧误说成听审。最小路径：完整创作与预审→资产与视频精确报价→已授权批次生成→字幕合成→两名独立审核→修订。回退：仅撤销本任务新增文档/独立脚本及作品记录，不覆盖现有源码或旧视频。
+
+
+### 2026-12-10 Minimax2API交付完成
+完成连接模型目标：与官方minimax/异步协议区分，用真实同步回执消费data/params，pending与网络/存储未知不猜任务不重投。3provider满足现有唯一约束，事务登记且原默认保全。源归档隔离所有无关工作区改动，复用已审发布回退机制。
+
+
+### 2026-12-10 用户纠偏：使用当前项目其它模型继续本片
+用户指出当前项目有多个可用视频模型，撤销即梦单通道阻塞。继续使用当前项目已配置的GPT Image 2.6及候选MiniMax H3等；用户已授权本片生成，除即梦专属计费外不新增审批流。保留原v3正文与17句对白、90秒六段和两个独立审核。只读核全部通道当前额度与原生声音能力；开始实际项目图像生成，提交前落receipt、禁自动重试，未知保留原请求。原声修复源码仍需独立验证采用，当前部署有其它并行变更不整体覆盖。
+
+
+### 2026-12-11 生活物理定时任务
+已触发sequential-thinking。优先复用已有科普图解、原文主张绑定、实际帧独立复核和回执去重；通用动态漫不能作为物理机制演示的替代。新增JSON配置兼容旧任务；平台能力不足保留待接入。
+
+
+### 2026-12-11 生活物理定时任务最终记录
+最终按能力兑现：Skill文本进入版本快照但不提升物理renderer能力；所选平台须有真实作品引用，跨平台研究须逐平台有引用；来源不够保留待核查。实际成片静帧/声音技术边界与封面检查继续门禁，发布中心保留本人实际观看和审核。旧AUTO不会因新功能意外投稿。源码与隔离验证已完成，Web部署及未接入平台不伪报完成。

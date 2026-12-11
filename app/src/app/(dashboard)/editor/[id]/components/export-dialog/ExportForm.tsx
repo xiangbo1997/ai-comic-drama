@@ -29,6 +29,8 @@ import { FinishingPackagePanel } from "./FinishingPackagePanel";
 import type { ExportFormProps } from "./types";
 
 export function ExportForm({
+  videoEditVersion,
+  videoEditScope,
   onExport,
   onCancel,
   initialSubtitleStyle,
@@ -239,7 +241,12 @@ export function ExportForm({
 
       {/* ---- 剪映草稿（导出草稿包供二次精修，可折叠分节） ---- */}
       <CollapsibleSection title="剪映草稿">
-        <JianyingDraftPanel projectId={projectId} />
+        <JianyingDraftPanel
+          key={videoEditVersion}
+          projectId={projectId}
+          videoEditVersion={videoEditVersion}
+          videoEditScope={videoEditScope}
+        />
       </CollapsibleSection>
 
       {/* ---- 合规标识（广电总局令第 16 号：AI 提示标识 + 片头信息位）----

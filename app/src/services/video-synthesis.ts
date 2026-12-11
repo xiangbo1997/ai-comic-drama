@@ -95,6 +95,7 @@ import {
 // 独立媒体操作（探测时长等）：video-synthesis/media-ops.ts
 import { getMediaDuration } from "@/services/video-synthesis/media-ops";
 import { mergeClipsWithTransitions } from "@/services/video-synthesis/merge-clips";
+import { hasEmbeddedAudio } from "@/services/video-synthesis/embedded-audio";
 
 export type {
   SubtitleStyle,
@@ -135,6 +136,12 @@ export interface SceneMedia {
   duration: number;
   imageUrl?: string | null;
   videoUrl?: string | null;
+  videoTrim?: {
+    startMs: number;
+    endMs: number;
+    sourceDurationMs: number;
+    hasEmbeddedAudio: boolean;
+  };
   audioUrl?: string | null;
   /** 镜内口播起点；缺省保持旧镜首行为，与字幕共用同一时间轴。 */
   speechStartSec?: number;
@@ -830,18 +837,30 @@ async function sceneToVideoClip(
     // 视频带音轨：用 filter_complex 同时处理画面与音频变速。
     // 不再用 -t scene.duration 截断——DB 声明时长常短于真实视频长度，硬截会
     // 砍掉真实内容并让时轴错乱；真实视频长度即分镜时长，变速后由 ffprobe 实测。
-    const filterComplex =
-      speed !== 1
-        ? `[0:v]${vf}[v];[0:a]${buildAtempoChain(speed).join(",")}[a]`
-        : `[0:v]${vf}[v]`;
+    const embeddedAudioFiltered =
+      speed !== 1 && (await hasEmbeddedAudio(videoPath));
+    const filterComplex = embeddedAudioFiltered
+      ? `[0:v]${vf}[v];[0:a]${buildAtempoChain(speed).join(",")}[a]`
+      : `[0:v]${vf}[v]`;
+    const trim = scene.videoTrim;
+    const inputRange =
+      trim && (trim.startMs > 0 || trim.endMs < trim.sourceDurationMs)
+        ? [
+            "-ss",
+            (trim.startMs / 1_000).toFixed(3),
+            "-t",
+            ((trim.endMs - trim.startMs) / 1_000).toFixed(3),
+          ]
+        : [];
     const args = [
+      ...inputRange,
       "-i",
       videoPath,
       "-filter_complex",
       filterComplex,
       "-map",
       "[v]",
-      ...(speed !== 1 ? ["-map", "[a]"] : ["-map", "0:a?"]),
+      ...(embeddedAudioFiltered ? ["-map", "[a]"] : ["-map", "0:a?"]),
       "-c:v",
       "libx264",
       "-preset",
@@ -1138,6 +1157,15 @@ export async function synthesizeVideoToPath<T>(
     const mergedPath = path.join(tmpDir, "merged.mp4");
     const xfadeEnabled =
       process.env.ENABLE_VIDEO_XFADE !== "0" && videoClips.length >= 2;
+    // 每个镜头占用的时间扣除与下一镜的重叠；字幕、声音、配乐和贴图共用此轴。
+    const timelineDurations = effDurations.map(
+      (duration, i) =>
+        duration -
+        (xfadeEnabled && i < scenes.length - 1
+          ? resolveTransition(i).duration
+          : 0)
+    );
+    const timelineDuration = sumDurations(timelineDurations);
 
     if (xfadeEnabled) {
       await mergeClipsWithTransitions(
@@ -1187,6 +1215,20 @@ export async function synthesizeVideoToPath<T>(
       let currentTime = 0;
       for (let i = 0; i < scenes.length; i += 1) {
         const scene = scenes[i];
+        // 转场中间片只负责画面；从已裁剪/变速的原片独立取对白，避免合并或BGM吞掉原声。
+        // 有单独配音时沿用替换语义，不能把新旧对白同时播放。
+        if (
+          scene.videoUrl &&
+          !scene.audioUrl &&
+          (await hasEmbeddedAudio(clips[i].path))
+        ) {
+          audioInputs.push("-i", clips[i].path);
+          const delayMs = Math.round(currentTime * 1000);
+          audioFilters.push(
+            `[${audioIndex + 1}:a:0]atrim=0:${effDurations[i].toFixed(3)},asetpts=PTS-STARTPTS,adelay=${delayMs}|${delayMs}[a${audioIndex}]`
+          );
+          audioIndex++;
+        }
         if (scene.audioUrl) {
           const audioPath = await mediaDownloader(
             scene.audioUrl,
@@ -1231,14 +1273,21 @@ export async function synthesizeVideoToPath<T>(
           } catch {
             // ffprobe 失败不阻塞导出，该镜字幕退化为按 effDuration 分配
           }
-          if (scene.speechStartSec !== undefined) {
-            if (!probed || !Number.isFinite(probed) || probed <= 0)
-              throw new SpeechTimingError("duration");
-            if (speechStart + probed / voiceSpeed > effDurations[i] + 0.04)
-              throw new SpeechTimingError("overflow");
-          }
+          if (
+            scene.speechStartSec !== undefined &&
+            (!probed || !Number.isFinite(probed) || probed <= 0)
+          )
+            throw new SpeechTimingError("duration");
+          // 普通短剧同样不能截断实测配音；素材短于口播时保留待修，不靠导出吞掉尾句。
+          if (
+            probed &&
+            Number.isFinite(probed) &&
+            probed > 0 &&
+            speechStart + probed / voiceSpeed > effDurations[i] + 0.04
+          )
+            throw new SpeechTimingError("overflow");
         }
-        currentTime += effDurations[i];
+        currentTime += timelineDurations[i];
       }
     }
 
@@ -1257,7 +1306,7 @@ export async function synthesizeVideoToPath<T>(
       path: string;
     }[] = [];
     if (bgm?.enabled && bgm.url) {
-      bgmTotalDuration = sumDurations(effDurations);
+      bgmTotalDuration = timelineDuration;
 
       // ── 先尝试情绪分段（默认开；用户手动选定曲目时尊重其选择，不分段）──
       // 判据用 `!== false`：存量项目无此字段，缺省要落在「已分段」一侧才能
@@ -1266,8 +1315,8 @@ export async function synthesizeVideoToPath<T>(
       if (wantSegments) {
         const plan = planBgmSegments(
           scenes.map((s) => ({ emotion: s.emotion, isClimax: s.isClimax })),
-          buildSceneStarts(effDurations),
-          effDurations
+          buildSceneStarts(timelineDurations),
+          timelineDurations
         );
         // 仅 ≥2 段才值得走分段路径（单段与原行为等价，省一次多余下载）
         if (plan.length >= 2) {
@@ -1328,12 +1377,11 @@ export async function synthesizeVideoToPath<T>(
 
     // 4.6 准备音效（SFX）：解析时间表 → 下载到本地 → 预备第三音频层混音。
     //
-    // 触发时刻用 buildSceneStarts(effDurations)（与配音/字幕/BGM 同源的非重叠
-    // 时间轴，转场重叠误差 ~0.3s 可忽略）。转场自动 whoosh：仅当本次导出携带
+    // 触发时刻与配音/字幕/BGM共用已扣除转场重叠的时间轴。转场自动 whoosh：仅当本次导出携带
     // sfx 配置（options.sfx !== undefined）且未显式关（autoTransitionSfx !== false）
     // 时，在「显式配置的非硬切转场」（fade/fadeblack/fadewhite 等，非 none）的衔接
     // 点补一记 whoosh——存量项目（无 sfx 配置）零回归。
-    const sceneStarts = buildSceneStarts(effDurations);
+    const sceneStarts = buildSceneStarts(timelineDurations);
     const sceneIds = scenes.map((s) => s.id);
     const wantAutoTransitionSfx =
       options.sfx !== undefined && options.autoTransitionSfx !== false;
@@ -1354,7 +1402,7 @@ export async function synthesizeVideoToPath<T>(
       sceneStarts,
       sceneIds,
       transitionSfxPoints,
-      effDurations,
+      timelineDurations,
       scenes.map((s) => s.locationKey)
     );
     // 下载各音效到本地（失败项置 null，后续按索引对齐过滤跳过 → 优雅降级）
@@ -1403,7 +1451,7 @@ export async function synthesizeVideoToPath<T>(
     if (needSubtitleFile) {
       subtitlePath = await generateSubtitleFile(
         scenes,
-        effDurations,
+        timelineDurations,
         tmpDir,
         quality.width,
         quality.height,
@@ -1437,7 +1485,12 @@ export async function synthesizeVideoToPath<T>(
     // 6.5 准备贴图（按分镜时间窗 overlay，时间窗用实测有效时长对齐）
     const preparedStickers =
       options.stickers && options.stickers.length > 0
-        ? await prepareStickers(options.stickers, scenes, effDurations, tmpDir)
+        ? await prepareStickers(
+            options.stickers,
+            scenes,
+            timelineDurations,
+            tmpDir
+          )
         : [];
 
     // 7. 最终合成（quality 已在第 5 步提前解析，供 ASS 与编码共用）
@@ -1578,8 +1631,12 @@ export async function synthesizeVideoToPath<T>(
         sfxLabels: sfxLabelsWm,
         bgmSegments: bgmSegmentsWm,
       });
-      const audioOutLabel = audioChain?.outLabel ?? null;
+      const audioOutLabel = audioChain ? "[exportaudio]" : null;
       if (audioChain) filterParts.push(...audioChain.filters);
+      if (audioChain)
+        filterParts.push(
+          `${audioChain.outLabel}apad=whole_dur=${timelineDuration.toFixed(3)},atrim=0:${timelineDuration.toFixed(3)}[exportaudio]`
+        );
 
       ffmpegArgs.push("-filter_complex", filterParts.join(";"));
 
@@ -1587,11 +1644,11 @@ export async function synthesizeVideoToPath<T>(
       ffmpegArgs.push("-map", "[outv]");
       if (audioOutLabel) {
         ffmpegArgs.push("-map", audioOutLabel);
+      } else {
+        ffmpegArgs.push("-an");
       }
       // BGM loop=longest 时用总时长兜底截断，防 amix duration 拖尾
-      if (hasBgm) {
-        ffmpegArgs.push("-t", bgmTotalDuration.toFixed(3));
-      }
+      ffmpegArgs.push("-t", timelineDuration.toFixed(3));
 
       // ── 编码参数（按 format 选编码器，webm≠mp4） ─────────────────────
       ffmpegArgs.push(
@@ -1677,6 +1734,7 @@ export async function synthesizeVideoToPath<T>(
           ...audioFilters,
           ...sfxFilterPartsNoWm,
           ...audioChainNoWm.filters,
+          `${audioChainNoWm.outLabel}apad=whole_dur=${timelineDuration.toFixed(3)},atrim=0:${timelineDuration.toFixed(3)}[exportaudio]`,
         ];
         ffmpegArgs.push(
           "-filter_complex",
@@ -1684,13 +1742,13 @@ export async function synthesizeVideoToPath<T>(
           "-map",
           "0:v",
           "-map",
-          audioChainNoWm.outLabel
+          "[exportaudio]"
         );
-        if (hasBgm && (bgmIdxNoWm >= 0 || hasBgmSegments)) {
-          // BGM loop=longest 时用总时长兜底截断，防拖尾
-          ffmpegArgs.push("-t", bgmTotalDuration.toFixed(3));
-        }
+      } else {
+        // concat/单镜头可能仍带原声；关闭音频时必须显式禁用自动选流。
+        ffmpegArgs.push("-an");
       }
+      ffmpegArgs.push("-t", timelineDuration.toFixed(3));
 
       // 输出设置（按 format 选编码器，webm≠mp4）
       ffmpegArgs.push(

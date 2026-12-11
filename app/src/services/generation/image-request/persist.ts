@@ -8,6 +8,10 @@
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import {
+  legacySceneHasFrozenAssets,
+  lockLegacySceneWriter,
+} from "@/services/assets/legacy-guard";
 import { chargeCredits } from "@/lib/credits";
 import { mergeSimilarityScores } from "@/services/generation";
 import type { CandidateScore } from "@/services/generation";
@@ -124,16 +128,20 @@ export async function persistImageResult(
     // 无 sceneId（罕见的无分镜生成）时不落 attempt（无版本历史意义），
     // 但仍返回候选（此时 attemptId 为空字符串占位，前端点选走 sceneId 分支）。
     if (projectId && sceneId) {
-      const updated = await tx.scene.updateMany({
-        where: {
-          id: sceneId,
-          projectId,
-          ...(expectedSceneImageUrl !== undefined
-            ? { imageUrl: expectedSceneImageUrl }
-            : {}),
-        },
-        data: { imageUrl, imageStatus: "COMPLETED" },
-      });
+      await lockLegacySceneWriter(tx, sceneId);
+      const frozen = await legacySceneHasFrozenAssets(userId, sceneId, tx);
+      const updated = frozen
+        ? { count: 0 }
+        : await tx.scene.updateMany({
+            where: {
+              id: sceneId,
+              projectId,
+              ...(expectedSceneImageUrl !== undefined
+                ? { imageUrl: expectedSceneImageUrl }
+                : {}),
+            },
+            data: { imageUrl, imageStatus: "COMPLETED" },
+          });
       conflict = updated.count === 0;
 
       // 上传图/老workflow图可能没有版本记录；修复前补一条可回滚的历史。

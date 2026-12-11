@@ -1,5 +1,10 @@
 import { auth } from "@/lib/auth";
 import { getUserImageConfig, getUserLLMConfig } from "@/lib/ai-config";
+import {
+  ASSET_IMAGE_RATIOS,
+  type AssetImageRatio,
+} from "@/lib/assets/image-options";
+import { assetImageOptions } from "@/services/assets/generation-provider";
 import { prisma } from "@/lib/prisma";
 import { generateImage } from "@/services/ai";
 import { uploadFileFromUrl, isStorageConfigured } from "@/services/storage";
@@ -56,6 +61,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       style,
       // 多候选档位（1 / 2 / 4，缺省 1）
       count,
+      aspectRatio,
     } = body as {
       baseImage?: string;
       customPrompt?: string;
@@ -64,6 +70,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       imageConfigId?: string;
       style?: string;
       count?: number;
+      aspectRatio?: unknown;
     };
 
     const candidateCount = normalizeCandidateCount(count);
@@ -108,6 +115,26 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         { error: "所选图片供应商不可用，请重新选择已测试成功的图像模型配置。" },
         { status: 400 }
       );
+    }
+    let canvas: { value: AssetImageRatio; size?: string } = { value: "1:1" };
+    if (aspectRatio !== undefined) {
+      if (
+        !ASSET_IMAGE_RATIOS.some((ratio) => ratio === aspectRatio) ||
+        !imageConfig
+      )
+        return NextResponse.json(
+          { error: "请先选择支持此画幅的图像模型" },
+          { status: 400 }
+        );
+      const option = assetImageOptions(imageConfig).find(
+        (item) => item.value === aspectRatio
+      );
+      if (!option)
+        return NextResponse.json(
+          { error: "所选模型不支持这个画幅，请重新选择" },
+          { status: 400 }
+        );
+      canvas = option;
     }
     const llmConfig = await getUserLLMConfig(userId);
 
@@ -155,6 +182,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           characterId: id,
           userId,
           count: candidateCount,
+          aspectRatio: canvas.value,
+          ...(canvas.size ? { size: canvas.size } : {}),
         },
         cost,
         startedAt: new Date(),
@@ -171,6 +200,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       referenceImage,
       hasReferenceImage,
       candidateCount,
+      canvas,
       imageConfig,
       llmConfig,
     }).catch((err) => {
@@ -208,6 +238,7 @@ async function runReferenceCandidatesTask(args: {
   referenceImage: string | undefined;
   hasReferenceImage: boolean;
   candidateCount: number;
+  canvas: { value: AssetImageRatio; size?: string };
   imageConfig: Awaited<ReturnType<typeof getUserImageConfig>>;
   llmConfig: Awaited<ReturnType<typeof getUserLLMConfig>>;
 }): Promise<void> {
@@ -221,6 +252,7 @@ async function runReferenceCandidatesTask(args: {
     referenceImage,
     hasReferenceImage,
     candidateCount,
+    canvas,
     imageConfig,
     llmConfig,
   } = args;
@@ -231,7 +263,8 @@ async function runReferenceCandidatesTask(args: {
       let url = await generateImage({
         prompt,
         referenceImage,
-        aspectRatio: "1:1",
+        aspectRatio: canvas.value,
+        ...(canvas.size ? { size: canvas.size, disableRetries: true } : {}),
         config: imageConfig || undefined,
       });
       if (isStorageConfigured()) {

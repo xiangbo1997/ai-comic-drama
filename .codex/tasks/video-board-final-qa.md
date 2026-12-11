@@ -1,0 +1,1 @@
+负责最终QA准备及真实PG采用/下载测试。读取video-board-adoption-tests.md执行。然后编写正式生产构建上的Playwright验收脚本，使用独立55441数据库登录fixture，测试完整画板桌面1366及手机390的原主题、多卡、粘贴原文、@具体媒体、上传保存刷新、失败保留、缺图受阻、生成等待恢复（DB模拟队列，勿真实供应商下单）、完成结果采用及下载。stage路径见 artifacts/video-board-release-20261209/stage.path，尚未最终刷新构建，先用例准备与PG测试。不要切生产，不覆盖其他工作。结果写 tasks/video-board-final-qa-result.md。

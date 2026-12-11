@@ -7,12 +7,12 @@
 | 模型                                                | API 协议    | Base URL                                   | 实际合成路径    |
 | --------------------------------------------------- | ----------- | ------------------------------------------ | --------------- |
 | `grok-voice-latest`、`grok-voice-think-fast-1.0` 等 | Grok (xAI)  | `https://grok2api.cloudsentryai.com/v1`    | `/tts`          |
-| `chatgpt-tts`                                       | OpenAI 兼容 | `https://chatgpt2api.cloudsentryai.com/v1` | `/audio/speech` |
+| `gpt-tts`                                          | OpenAI 兼容 | `https://chatgpt2api.cloudsentryai.com/v1` | `/audio/speech` |
 
 Grok 发送 `model`、`text`、`voice_id`、`language` 和 `output_format: { codec: "mp3" }`；默认音色 `eve`、语言 `zh`。OpenAI 兼容发送 `model`、`input`、`voice`、`response_format: "mp3"` 和 `speed`；默认音色 `alloy`。模型名保留用户选择，不在两套模型之间偷偷替换。
 
 Base URL 填到 `/v1`，不要包含 `/tts` 或 `/audio/speech`；API Key 填对应网关的真实Key，示例中的 `g2a_your_api_key` 是占位符。在编辑已有配置时，Key留空会继续使用原Key；测试会使用当前表单选中的协议。
 
-「测试」只调用 `/models` 检查鉴权和所选模型是否登记，不调用 `/chat/completions`，也不会生成付费音频。测试成功会明确写「未执行真实语音合成」；这不证明上游合成额度、音色或实时生成一定成功。模型未在列表中只说明未登记，需向供应商核对别名；不是聊天接口报错所代表的“模型不支持聊天”。
+ChatGPT 网关的 `model` 字段用于回显，`/models` 目录可省略语音条目。OpenAI 兼容配置使用此网关时，点击「测试语音合成」会提交一句固定测试文本并检查 MP3 响应，供应方可能计费。其他 OpenAI 兼容和 Grok 配置继续用「测试」检查鉴权与模型登记，界面会注明测试范围。
 
-未保存表单的测试不会覆盖原配置测试状态。上游返回网页、JSON错误或空音频时不会保存为MP3；合成失败不会自动重新下单。浏览器验收使用本地模拟接口，没有对生产项目执行测试写入或付费合成。
+表单使用临时参数测试时，结果仅显示在当前表单。语音测试遇到权限拒绝、JSON 错误或空音频时显示失败，可核对网关配置后重试。

@@ -9,6 +9,10 @@ import type {
 } from "@/types";
 import { useToast } from "@/components/ui/toast";
 import { toFriendlyError } from "@/lib/error-copy";
+import type {
+  DramaMarketResearch,
+  DramaResearchInput,
+} from "@/lib/drama-market-research";
 
 const POLL_INTERVAL_MS = 2000;
 const MAX_POLLS = 90; // 通用轻任务最多等待 3 分钟
@@ -31,6 +35,17 @@ export interface ShortDramaScriptRecord {
   version: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** 质量门禁失败仍返回待修稿供审阅，错误不能被转换成一次生成成功。 */
+export class DramaScriptGenerationError extends Error {
+  constructor(
+    message: string,
+    readonly rejectedDraft?: DramaScriptArtifact
+  ) {
+    super(message);
+    this.name = "DramaScriptGenerationError";
+  }
 }
 
 /**
@@ -62,21 +77,34 @@ async function generateDramaScript(
     const data = (await pollRes.json()) as {
       status: string;
       result?: { scriptId: string } & DramaScriptArtifact;
+      rejectedDraft?: DramaScriptArtifact;
       error?: string;
     };
     if (data.status === "COMPLETED" && data.result) {
       return data.result;
     }
     if (data.status === "FAILED") {
-      throw new Error(data.error ?? "短剧脚本生成失败");
+      throw new DramaScriptGenerationError(
+        data.error ?? "短剧脚本生成失败",
+        data.rejectedDraft
+      );
     }
   }
   throw new Error("生成超时，请稍后在脚本列表中查看");
 }
 
 /** 通用 task 轮询（复用 /api/script/parse/[taskId]，所有创作链 task 均 SCRIPT_PARSE 类型） */
-async function pollTask<T>(startUrl: string, body?: unknown): Promise<T> {
+async function pollTask<T>(
+  startUrl: string,
+  body?: unknown,
+  options?: {
+    signal?: AbortSignal;
+    onTaskCreated?: (taskId: string) => void;
+    maxPolls?: number;
+  }
+): Promise<T> {
   const startRes = await fetch(startUrl, {
+    signal: options?.signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
@@ -86,10 +114,16 @@ async function pollTask<T>(startUrl: string, body?: unknown): Promise<T> {
     throw new Error(err?.error ?? `请求失败 (HTTP ${startRes.status})`);
   }
   const { taskId } = (await startRes.json()) as { taskId: string };
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(taskId))
+    throw new Error("任务编号无效，请重试");
+  options?.onTaskCreated?.(taskId);
 
-  for (let i = 0; i < MAX_POLLS; i++) {
-    await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-    const pollRes = await fetch(`/api/script/parse/${taskId}`);
+  for (let i = 0; i < (options?.maxPolls ?? MAX_POLLS); i++) {
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    options?.signal?.throwIfAborted();
+    const pollRes = await fetch(`/api/script/parse/${taskId}`, {
+      signal: options?.signal,
+    });
     if (!pollRes.ok) {
       const err = await pollRes.json().catch(() => ({}));
       throw new Error(err?.error ?? `轮询失败 (HTTP ${pollRes.status})`);
@@ -105,8 +139,32 @@ async function pollTask<T>(startUrl: string, body?: unknown): Promise<T> {
   throw new Error("生成超时，请稍后刷新查看");
 }
 
+/** 显式研究与生成脚本共用异步任务状态接口；这里只返回真实完成任务。 */
+export async function researchDramaMarket(
+  projectId: string,
+  input: DramaResearchInput,
+  signal?: AbortSignal
+): Promise<{ taskId: string; report: DramaMarketResearch }> {
+  let taskId = "";
+  const report = await pollTask<DramaMarketResearch>(
+    `/api/projects/${encodeURIComponent(projectId)}/drama-research`,
+    input,
+    {
+      signal,
+      maxPolls: 180, // 来源搜索与分析各有独立超时，研究单独允许6分钟。
+      onTaskCreated: (id) => {
+        taskId = id;
+      },
+    }
+  );
+  return { taskId, report };
+}
+
 /** 短剧脚本创作 hook：生成 + 列表查询 + 打磨更新 + 九宫格分镜表 + 九宫格图 */
-export function useDramaScript(projectId: string) {
+export function useDramaScript(
+  projectId: string,
+  { enabled = true, recoverTask = false } = {}
+) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const queryKey = ["drama-script", projectId];
@@ -118,13 +176,27 @@ export function useDramaScript(projectId: string) {
     toast.error(fe.message, fe.cta);
   };
 
-  const listQuery = useQuery<{ scripts: ShortDramaScriptRecord[] }>({
-    queryKey,
+  const listQuery = useQuery<{
+    scripts: ShortDramaScriptRecord[];
+    task?: {
+      status: string;
+      error?: string;
+      rejectedDraft?: DramaScriptArtifact;
+    } | null;
+  }>({
+    queryKey: recoverTask ? [...queryKey, "task"] : queryKey,
     queryFn: async () => {
-      const res = await fetch(`/api/projects/${projectId}/drama-script`);
+      const res = await fetch(
+        `/api/projects/${projectId}/drama-script${recoverTask ? "?task=latest" : ""}`
+      );
       if (!res.ok) throw new Error("获取脚本列表失败");
       return res.json();
     },
+    enabled,
+    refetchInterval: (query) =>
+      isDramaScriptProcessing(query.state.data?.task?.status)
+        ? POLL_INTERVAL_MS
+        : false,
   });
 
   const generateMutation = useMutation({
@@ -133,7 +205,10 @@ export function useDramaScript(projectId: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey });
     },
-    onError: (error) => reportError(error, "短剧脚本生成失败"),
+    onError: (error) => {
+      if (recoverTask) void queryClient.invalidateQueries({ queryKey });
+      reportError(error, "短剧脚本生成失败");
+    },
   });
 
   const updateMutation = useMutation({
@@ -173,13 +248,22 @@ export function useDramaScript(projectId: string) {
 
   // 阶段2：逐格打磨分镜表（提交完整 9 格）
   const updateStoryboardMutation = useMutation({
-    mutationFn: async (args: { scriptId: string; cells: StoryboardCell[] }) => {
+    mutationFn: async (args: {
+      scriptId: string;
+      cells: StoryboardCell[];
+      expectedSourceBasis: string;
+      expectedVersion: number;
+    }) => {
       const res = await fetch(
         `/api/projects/${projectId}/drama-script/${args.scriptId}/storyboard`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ storyboard: { cells: args.cells } }),
+          body: JSON.stringify({
+            storyboard: { cells: args.cells },
+            expectedSourceBasis: args.expectedSourceBasis,
+            expectedVersion: args.expectedVersion,
+          }),
         }
       );
       if (!res.ok) {
@@ -216,10 +300,18 @@ export function useDramaScript(projectId: string) {
   return {
     scripts: listQuery.data?.scripts ?? [],
     isLoading: listQuery.isLoading,
+    listError: listQuery.error,
+    retryList: listQuery.refetch,
+    task: listQuery.data?.task,
+    taskProcessing: isDramaScriptProcessing(listQuery.data?.task?.status),
     generateMutation,
     updateMutation,
     generateStoryboardMutation,
     updateStoryboardMutation,
     generateGridImageMutation,
   };
+}
+
+function isDramaScriptProcessing(status?: string) {
+  return status === "PENDING" || status === "PROCESSING";
 }

@@ -17,6 +17,7 @@ import {
 import type { AIProvider, UserConfig } from "./types";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/toast";
+import { usesChatGPTSpeechTest } from "@/lib/tts-connectivity";
 
 interface ProviderCardProps {
   provider: AIProvider;
@@ -37,6 +38,16 @@ export function ProviderCard({
 }: ProviderCardProps) {
   const [testing, setTesting] = useState(false);
   const toast = useToast();
+  const isJimengCli =
+    (config?.apiProtocol || provider.apiProtocol) === "jimeng-cli";
+  const testSpeech =
+    provider.category === "TTS" &&
+    usesChatGPTSpeechTest(
+      config?.apiProtocol ||
+        provider.apiProtocol ||
+        (provider.slug === "openai-tts" ? "openai" : provider.slug),
+      config?.customBaseUrl || provider.baseUrl
+    );
 
   const testConnection = async () => {
     if (!config) return;
@@ -47,9 +58,15 @@ export function ProviderCard({
       });
       const data = await res.json();
       if (data.success) {
-        toast.success(`连接成功！延迟: ${data.latency}ms`);
+        toast.success(
+          testSpeech || isJimengCli
+            ? data.message
+            : `连接成功！延迟: ${data.latency}ms`
+        );
       } else {
-        toast.error(`连接失败: ${data.message}`);
+        toast.error(
+          `连接失败: ${data.message || data.error || "请检查配置后重试"}`
+        );
       }
       onRefresh();
     } catch {
@@ -127,8 +144,8 @@ export function ProviderCard({
         isDisabled ? "opacity-60" : ""
       }`}
     >
-      <div className="flex items-start justify-between">
-        <div className="flex-1">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
           <div className="mb-2 flex items-center gap-3">
             <h3 className="text-foreground text-lg font-semibold">
               {provider.name}
@@ -156,6 +173,8 @@ export function ProviderCard({
                 连接失败
               </Badge>
             )}
+            {(config?.apiProtocol || provider.apiProtocol) === "jimeng-cli" &&
+              config && <Badge>服务器 OAuth</Badge>}
             {config?.authType === "CHATGPT_TOKEN" && (
               <Badge variant="warning">ChatGPT Token</Badge>
             )}
@@ -192,10 +211,15 @@ export function ProviderCard({
 
           {config ? (
             <div className="text-foreground text-sm">
-              <span className="text-muted-foreground">API Key: </span>
-              <code className="bg-secondary rounded px-2 py-0.5">
-                {config.apiKeyMasked}
-              </code>
+              {(config.apiProtocol || provider.apiProtocol) !==
+                "jimeng-cli" && (
+                <>
+                  <span className="text-muted-foreground">API Key: </span>
+                  <code className="bg-secondary rounded px-2 py-0.5">
+                    {config.apiKeyMasked}
+                  </code>
+                </>
+              )}
               {config.selectedModel && (
                 <span className="ml-4">
                   <span className="text-muted-foreground">模型: </span>
@@ -206,13 +230,20 @@ export function ProviderCard({
               {config.webSearchTransport === "responses" && (
                 <Badge className="ml-2">联网搜索</Badge>
               )}
+              {testSpeech && (
+                <p className="text-muted-foreground mt-1 text-xs" role="status">
+                  {testing
+                    ? "正在测试语音合成…"
+                    : "语音测试会生成一小段音频，供应方可能计费。"}
+                </p>
+              )}
             </div>
           ) : (
             <p className="text-muted-foreground text-sm">未配置</p>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {provider.isCustom && (
             <>
               {onEditProvider && (
@@ -255,13 +286,25 @@ export function ProviderCard({
               <button
                 onClick={testConnection}
                 disabled={testing}
+                aria-busy={testing || undefined}
                 className="text-muted-foreground hover:bg-secondary hover:text-foreground rounded-lg p-2 transition"
-                title="测试连接"
+                title={
+                  isJimengCli
+                    ? "检查即梦授权和模型"
+                    : testSpeech
+                      ? "测试语音合成"
+                      : "测试连接"
+                }
               >
                 {testing ? (
                   <Loader2 size={18} className="animate-spin" />
                 ) : (
                   <TestTube size={18} />
+                )}
+                {isJimengCli && (
+                  <span className="ml-1 text-xs">
+                    {testing ? "正在检查即梦授权…" : "检查授权和模型"}
+                  </span>
                 )}
               </button>
               {!config.isDefault && (

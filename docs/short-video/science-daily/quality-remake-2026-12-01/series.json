@@ -1,0 +1,11 @@
+{
+  "name": "这东西，凭什么？",
+  "episode": 8,
+  "revision": "2026-12-01 visual remake",
+  "publicPosted": false,
+  "voice": {
+    "id": "zh-CN-YunjianNeural",
+    "locale": "zh-CN",
+    "gender": "Male"
+  }
+}

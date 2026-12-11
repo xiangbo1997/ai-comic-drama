@@ -1,0 +1,68 @@
+[
+  {
+    "type": "WordBoundary",
+    "offset": 1015410,
+    "duration": 5025830,
+    "text": "换成"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 6299160,
+    "duration": 4639160,
+    "text": "冰水"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 11067080,
+    "duration": 1288750,
+    "text": "也"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 12484580,
+    "duration": 2835000,
+    "text": "一样"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 18025830,
+    "duration": 3221660,
+    "text": "只是"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 21376250,
+    "duration": 3995000,
+    "text": "热量"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 25628750,
+    "duration": 2190830,
+    "text": "从"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 27819580,
+    "duration": 3350410,
+    "text": "外面"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 31299160,
+    "duration": 3608330,
+    "text": "进来"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 36969160,
+    "duration": 3995000,
+    "text": "升温"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 41092910,
+    "duration": 4123750,
+    "text": "变慢"
+  }
+]

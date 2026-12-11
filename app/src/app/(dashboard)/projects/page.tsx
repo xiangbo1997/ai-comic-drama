@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   useQuery,
   useInfiniteQuery,
@@ -9,7 +9,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Plus, Loader2, Clapperboard, Wand2, Search } from "lucide-react";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import type { CursorPage, ProjectListItem, SeriesSummary } from "@/types";
 import { useDebounce } from "@/hooks/use-debounce";
 import { CardGridSkeleton, ErrorState } from "@/components/ui/query-state";
@@ -81,13 +81,27 @@ async function dissolveSeries(id: string) {
 }
 
 export default function ProjectsPage() {
+  return (
+    <Suspense fallback={<CardGridSkeleton count={4} />}>
+      <ProjectsWorkspace />
+    </Suspense>
+  );
+}
+
+function ProjectsWorkspace() {
   const router = useRouter();
+  const runId = useSearchParams().get("producerRun");
+  const linkedProducerRunId =
+    runId && /^[A-Za-z0-9_-]{1,128}$/.test(runId) ? runId : undefined;
+  const [initialProducerRunId, setInitialProducerRunId] =
+    useState(linkedProducerRunId);
   const queryClient = useQueryClient();
   const toast = useToast();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showCreateSeries, setShowCreateSeries] = useState(false);
-  const [showProducerWizard, setShowProducerWizard] = useState(false);
+  const [showProducerWizard, setShowProducerWizard] =
+    useState(!!initialProducerRunId);
   const [creatingEpisodeSeriesId, setCreatingEpisodeSeriesId] = useState<
     string | null
   >(null);
@@ -240,13 +254,15 @@ export default function ProjectsPage() {
     !isLoading && !error && isSearching && projects?.length === 0;
 
   return (
-    <div className="container mx-auto px-6 py-8">
-      <div className="mb-8 flex items-center justify-between">
+    <div className="container mx-auto px-4 py-6 sm:px-6 sm:py-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 sm:mb-8">
         <div>
-          <h1 className="text-foreground text-2xl font-bold">我的项目</h1>
-          <p className="text-muted-foreground mt-1">创建和管理你的漫剧项目</p>
+          <h1 className="text-foreground text-2xl font-bold">视频创作</h1>
+          <p className="text-muted-foreground mt-1 text-sm">
+            打开项目后可导入分镜并关联资产。
+          </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* 一键 AI 制片人（3.1）：一句话点子 → 完整草稿 → 审阅 → 出图 */}
           <button
             onClick={() => setShowProducerWizard(true)}
@@ -272,7 +288,7 @@ export default function ProjectsPage() {
             ) : (
               <Plus size={20} />
             )}
-            新建项目
+            {createMutation.isPending ? "正在新建项目…" : "新建项目"}
           </button>
         </div>
       </div>
@@ -453,7 +469,13 @@ export default function ProjectsPage() {
       )}
 
       {showProducerWizard && (
-        <ProducerWizardDialog onClose={() => setShowProducerWizard(false)} />
+        <ProducerWizardDialog
+          initialRunId={initialProducerRunId}
+          onClose={() => {
+            setShowProducerWizard(false);
+            setInitialProducerRunId(undefined);
+          }}
+        />
       )}
     </div>
   );

@@ -1,0 +1,2190 @@
+import { expect, test } from "@playwright/test";
+import {
+  defaultWritingSettings,
+  SKELETON_DIMENSIONS,
+  PLAN_DIMENSIONS,
+  UNIT_DIMENSIONS,
+  WritingSettingsZ,
+} from "../../src/lib/screenplay/contracts";
+import {
+  DEFAULT_WRITING_SKILL_OPTIONS,
+  STORY_ARCHITECT_SKILL_ID,
+} from "../../src/lib/screenplay/skills";
+import type {
+  WritingArtifactSnapshot,
+  WritingSnapshot,
+} from "../../src/lib/screenplay/types";
+
+function snapshot(): WritingSnapshot {
+  const artifact: WritingArtifactSnapshot = {
+    id: "skeleton-1",
+    kind: "skeleton",
+    unitKey: "global",
+    revisionId: "rev-1",
+    version: 1,
+    content: { title: "开门", characters: [] },
+    text: "林秀兰通过选择拿回老店，三个年轻人各自独立，结局完整。",
+    contentHash: "hash-1",
+    dependenciesHash: "dependencies-1",
+    locked: false,
+    stale: false,
+    confirmed: false,
+    projectionStatus: "current",
+    review: {
+      status: "pass",
+      summary: "当前稿已审",
+      dimensions: [
+        {
+          key: "dialogue",
+          label: "对白质量",
+          status: "unknown",
+          score: null,
+          reason: "无对白原文",
+          evidence: [],
+        },
+      ],
+      issues: [],
+      contentHash: "hash-1",
+      dependenciesHash: "dependencies-1",
+      readManifest: [],
+      model: "test-model",
+      createdAt: new Date().toISOString(),
+    },
+  };
+  return {
+    id: "writing-1",
+    title: "被赶出门那天",
+    version: 1,
+    settings: {
+      ...defaultWritingSettings(),
+      requirements: "林秀兰拿回老店。",
+      configId: "llm-1",
+      modelId: "model-1",
+    },
+    status: "paused",
+    runMode: "step",
+    budgetLimit: 20,
+    budgetUsed: 2,
+    activeJob: null,
+    error: null,
+    units: [],
+    artifacts: [artifact],
+    references: [],
+    jobs: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+for (const viewport of [
+  { width: 375, height: 812 },
+  { width: 1280, height: 900 },
+]) {
+  test(`骨架模型与 Skill 独立保存并恢复（${viewport.width}px）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    let state = snapshot();
+    const configs = ["需求模型", "骨架模型"].map((name, index) => ({
+      id: `llm-${index + 1}`,
+      selectedModel: `model-${index + 1}`,
+      provider: {
+        category: "LLM",
+        name: "测试通道",
+        models: [{ id: `model-${index + 1}`, name }],
+      },
+      testStatus: "SUCCESS",
+    }));
+    let saves = 0;
+    let releaseSave!: () => void;
+    const pendingSave = new Promise<void>((resolve) => {
+      releaseSave = resolve;
+    });
+    await page.route("**/api/**", async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/writing-skills")
+        return route.fulfill({ json: DEFAULT_WRITING_SKILL_OPTIONS });
+      if (path === "/api/screenplays/writing-1") {
+        if (request.method() === "PATCH") {
+          if (++saves === 1) {
+            await pendingSave;
+            return route.fulfill({
+              status: 503,
+              json: { error: "暂时无法保存，请重试" },
+            });
+          }
+          state = {
+            ...state,
+            settings: request.postDataJSON().settings,
+            version: state.version + 1,
+          };
+        }
+        return route.fulfill({ json: state });
+      }
+      if (path === "/api/writing-skills")
+        return route.fulfill({ json: DEFAULT_WRITING_SKILL_OPTIONS });
+      return route.fulfill({
+        json: path.endsWith("/configs") ? { configs } : [],
+      });
+    });
+
+    await page.goto("/screenplay.html");
+    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    const region = page.getByRole("region", { name: "骨架审核模型与 Skill" });
+    const doctor = region.getByRole("checkbox", { name: /Drama Story Doctor/ });
+    const save = region.getByRole("button", {
+      name: "保存骨架审核设置",
+      exact: true,
+    });
+    await expect(doctor).toBeChecked();
+    await expect(doctor).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "重新生成故事骨架", exact: true })
+    ).toHaveCount(0);
+    await region.getByRole("button", { name: "需求模型", exact: true }).click();
+    await region.getByRole("button", { name: "骨架模型 测试通道" }).click();
+    await save.click();
+    try {
+      await expect(
+        region.getByRole("button", { name: "保存骨架审核设置中…" })
+      ).toBeDisabled();
+    } finally {
+      releaseSave();
+    }
+    await expect(region.getByRole("alert")).toContainText("当前选择已保留");
+    await expect(region.getByText("骨架审核模型 · model-2")).toBeVisible();
+    await save.click();
+    await expect(save).toBeDisabled();
+    expect(state.settings).toMatchObject({
+      configId: "llm-1",
+      modelId: "model-1",
+      skeletonSettings: { model: { configId: "llm-2", modelId: "model-2" } },
+    });
+    await page.reload();
+    await expect(region.getByText("骨架审核模型 · model-2")).toBeVisible();
+    await expect(doctor).toBeChecked();
+    await region.getByRole("button", { name: "沿用作品模型" }).click();
+    await save.click();
+    await expect(save).toBeDisabled();
+    await expect(region.getByText("沿用作品模型 · model-1")).toBeVisible();
+    expect(state.settings.skeletonSettings).toBeUndefined();
+
+    await page.getByRole("button", { name: "3. 全剧规划" }).click();
+    const planning = page.getByRole("region", { name: "规划模型与 Skill" });
+    await expect(
+      planning.getByRole("radio", { name: "全剧规划师" })
+    ).toBeChecked();
+    await planning
+      .getByRole("button", { name: "需求模型", exact: true })
+      .click();
+    await planning.getByRole("button", { name: "骨架模型 测试通道" }).click();
+    await planning.getByRole("radio", { name: "情节与连续性规划" }).check();
+    await planning
+      .getByRole("button", { name: "保存规划设置", exact: true })
+      .click();
+    await expect
+      .poll(() => state.settings.planSettings)
+      .toEqual({
+        model: { configId: "llm-2", modelId: "model-2" },
+        skillId: "story-continuity-planner",
+      });
+    await page.reload();
+    await expect(
+      planning.getByRole("radio", { name: "情节与连续性规划" })
+    ).toBeChecked();
+    await expect(planning.getByText("规划模型 · model-2")).toBeVisible();
+  });
+}
+
+test("特别要求可组合，互斥地名自动替换，保存后恢复用途", async ({ page }) => {
+  let state = snapshot();
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/screenplays/writing-1") {
+      if (request.method() === "PATCH") {
+        state = {
+          ...state,
+          settings: request.postDataJSON().settings,
+          version: state.version + 1,
+        };
+      }
+      return route.fulfill({ json: state });
+    }
+    return route.fulfill({
+      json: path.endsWith("/configs") ? { configs: [] } : [],
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByLabel("对齐真实地名").check();
+  await page.getByLabel("避开真实地名").check();
+  await expect(page.getByLabel("对齐真实地名")).not.toBeChecked();
+  await page.getByLabel("嵌入行业知识").check();
+  await page.getByLabel("参考资料用途").selectOption("continue");
+  await page.getByRole("button", { name: "保存故事需求" }).click();
+  await expect
+    .poll(() => state.settings.specialRequirements)
+    .toEqual(["fictional_places", "industry_knowledge"]);
+  await page.reload();
+  await expect(page.getByLabel("避开真实地名")).toBeChecked();
+  await expect(page.getByLabel("嵌入行业知识")).toBeChecked();
+  await expect(page.getByLabel("参考资料用途")).toHaveValue("continue");
+  await expect(
+    page.getByRole("button", { name: "重新生成故事骨架" })
+  ).toBeDisabled();
+});
+for (const viewport of [
+  { width: 375, height: 812 },
+  { width: 1280, height: 900 },
+]) {
+  test(`保存12集重新生成，模型失效时指出旧稿并可返回需求（${viewport.width}）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    let state = snapshot();
+    state.artifacts[0].text = "第40集：旧结局。";
+    let queuedVersion: number | undefined;
+    const modelUnavailable =
+      "作品保存的文字 AI 模型已不可用。请返回故事需求，重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。";
+    await page.route("**/api/**", async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/screenplays/writing-1") {
+        if (request.method() === "PATCH") {
+          state = {
+            ...state,
+            settings: request.postDataJSON().settings,
+            version: state.version + 1,
+          };
+          state.artifacts = state.artifacts.map((artifact) => ({
+            ...artifact,
+            stale: true,
+          }));
+        }
+        return route.fulfill({ json: state });
+      }
+      if (path.endsWith("/writing-1/jobs")) {
+        queuedVersion = request.postDataJSON().expectedVersion;
+        state = {
+          ...state,
+          status: "failed",
+          error: modelUnavailable,
+          version: state.version + 1,
+        };
+        return route.fulfill({ json: state });
+      }
+      return route.fulfill({
+        json: path.endsWith("/configs") ? { configs: [] } : [],
+      });
+    });
+    await page.goto("/screenplay.html");
+    await page.getByLabel("全剧集数").fill("12");
+    await page.getByLabel("每单元目标字数").fill("600");
+    const generate = page.getByRole("button", {
+      name: "重新生成故事骨架",
+      exact: true,
+    });
+    await expect(generate).toBeDisabled();
+    await page
+      .getByRole("button", { name: "保存故事需求", exact: true })
+      .click();
+    await expect(
+      page.getByText(
+        "已保存的生成规格 · 12 集 · 单集目标 90 秒 · 正文约 600 字/集"
+      )
+    ).toBeVisible();
+    await generate.click();
+    expect(queuedVersion).toBe(2);
+    await expect(page.getByRole("alert")).toContainText(modelUnavailable);
+    await page.getByRole("button", { name: "查看骨架与人物" }).click();
+    await expect(
+      page.getByText("下方是旧版骨架。", { exact: false })
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "返回故事与需求", exact: true })
+      .click();
+    await expect(page.getByLabel("全剧集数")).toHaveValue("12");
+  });
+}
+for (const viewport of [
+  { width: 375, height: 812 },
+  { width: 1280, height: 900 },
+]) {
+  test(`短剧默认启用各阶段 Skill，旧 Skill 已从目录移除（${viewport.width}px）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.route("**/api/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const json =
+        path === "/api/screenplays/writing-1"
+          ? snapshot()
+          : path === "/api/writing-skills"
+            ? DEFAULT_WRITING_SKILL_OPTIONS
+            : path.endsWith("/configs")
+              ? { configs: [] }
+              : [];
+      return route.fulfill({ json });
+    });
+
+    await page.goto("/screenplay.html?mode=new");
+    const architect = page.getByRole("checkbox", {
+      name: "专业短剧故事架构师",
+    });
+    const retiredSkill = page.getByRole("checkbox", { name: "短剧叙事与场面" });
+    await expect(architect).toBeChecked();
+    await expect(retiredSkill).toHaveCount(0);
+
+    await page.goto("/screenplay.html");
+    await expect(architect).toBeChecked();
+    await expect(retiredSkill).toHaveCount(0);
+    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    await expect(
+      page.getByRole("checkbox", { name: /Drama Story Doctor/ })
+    ).toBeChecked();
+    await page.getByRole("button", { name: "3. 全剧规划" }).click();
+    await expect(page.getByRole("radio", { name: "全剧规划师" })).toBeChecked();
+    await page.getByRole("button", { name: "4. 分集写作" }).click();
+    await expect(
+      page.getByRole("checkbox", { name: "分集剧本撰写" })
+    ).toBeChecked();
+    const auditor = page.getByRole("checkbox", { name: "剧本质量审核" });
+    await expect(auditor).toBeChecked();
+    await page.getByRole("button", { name: "5. 审阅交接" }).click();
+    await expect(auditor).toBeChecked();
+  });
+
+  test(`故事需求 Skill 可取消、失败后重试并恢复（${viewport.width}px）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    let state = snapshot();
+    let saveCount = 0;
+    let releaseSave!: () => void;
+    const savePending = new Promise<void>((resolve) => (releaseSave = resolve));
+    await page.route("**/api/**", async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/writing-skills")
+        return route.fulfill({ json: DEFAULT_WRITING_SKILL_OPTIONS });
+      if (path === "/api/screenplays/writing-1") {
+        if (request.method() === "PATCH") {
+          saveCount += 1;
+          if (saveCount === 1) {
+            await savePending;
+            return route.fulfill({
+              status: 503,
+              json: { error: "保存暂不可用，请重试" },
+            });
+          }
+          state = {
+            ...state,
+            settings: WritingSettingsZ.parse(request.postDataJSON().settings),
+            version: state.version + 1,
+          };
+        }
+        return route.fulfill({ json: state });
+      }
+      return route.fulfill({
+        json:
+          path === "/api/writing-skills"
+            ? DEFAULT_WRITING_SKILL_OPTIONS
+            : path.endsWith("/configs")
+              ? { configs: [] }
+              : [],
+      });
+    });
+
+    await page.goto("/screenplay.html");
+    const architect = page.getByRole("checkbox", {
+      name: "专业短剧故事架构师",
+    });
+    const save = page.getByRole("button", {
+      name: "保存故事需求",
+      exact: true,
+    });
+    await expect(architect).toBeChecked();
+    await architect.uncheck();
+    await expect(
+      page.getByRole("button", { name: "重新生成故事骨架" })
+    ).toBeDisabled();
+    await save.click();
+    try {
+      await expect(
+        page.getByRole("button", { name: "保存故事需求中…" })
+      ).toBeDisabled();
+      await expect(architect).toBeDisabled();
+    } finally {
+      releaseSave();
+    }
+    await expect(page.getByRole("alert")).toContainText("保存暂不可用，请重试");
+    await expect(architect).not.toBeChecked();
+    await save.click();
+    await expect
+      .poll(() => state.settings.moduleSkills?.story?.builtinIds)
+      .toEqual([]);
+    await expect(save).toBeDisabled();
+    await page.reload();
+    await expect(architect).not.toBeChecked();
+    await architect.check();
+    await save.click();
+    await expect
+      .poll(() => state.settings.moduleSkills?.story?.builtinIds)
+      .toEqual([STORY_ARCHITECT_SKILL_ID]);
+    await expect(save).toBeDisabled();
+    await page.reload();
+    await expect(architect).toBeChecked();
+  });
+}
+test("三体裁字段独立，大类标签随需求真实保存", async ({ page }) => {
+  let created: Record<string, unknown> | undefined;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays") {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: [] });
+      created = route.request().postDataJSON();
+      return route.fulfill({
+        json: { ...snapshot(), settings: created!.settings },
+      });
+    }
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/writing-skills")
+      return route.fulfill({ json: DEFAULT_WRITING_SKILL_OPTIONS });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html?mode=new");
+  await page.getByRole("button", { name: "电影", exact: true }).click();
+  await expect(page.getByLabel("目标片长（分钟）")).toBeVisible();
+  await expect(page.getByLabel("全剧集数")).toHaveCount(0);
+  await page.getByRole("button", { name: "广告口播", exact: true }).click();
+  await expect(page.getByLabel("目标受众")).toBeVisible();
+  await page.getByRole("button", { name: "短剧", exact: true }).click();
+  await expect(
+    page.getByRole("checkbox", { name: "专业短剧故事架构师" })
+  ).toBeChecked();
+  await page.getByRole("button", { name: "展开标签库" }).click();
+  await page.getByRole("button", { name: "身份认知冲突", exact: true }).click();
+  await page
+    .getByLabel("故事需求")
+    .fill("林秀兰拿回老店，把三个年轻人培养成能独当一面的人。");
+  await page.getByRole("button", { name: "创建写作草稿" }).click();
+  await expect.poll(() => created).toBeTruthy();
+  const settings = created!.settings as {
+    tags: string[];
+    specification: { medium: string };
+  };
+  expect(settings.specification.medium).toBe("short_drama");
+  expect(settings.tags.length).toBe(1);
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-navigation",
+    "/screenplays/writing-1"
+  );
+});
+test("人工修改CAS保存并锁定，不因切阶段或轮询丢输入；未知维度不虚补分", async ({
+  page,
+}) => {
+  let state = snapshot();
+  let patch: Record<string, unknown> | undefined;
+  let media = 0;
+  await page.route("**/api/**", async (route) => {
+    const request = route.request(),
+      path = new URL(request.url()).pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    if (path === "/api/screenplays/writing-1/artifacts") {
+      patch = request.postDataJSON();
+      state = {
+        ...state,
+        version: 2,
+        artifacts: state.artifacts.map((a) => ({
+          ...a,
+          text: patch!.text as string,
+          locked: true,
+          version: 2,
+          revisionId: "human-revision",
+          projectionStatus: "stale",
+          stale: true,
+        })),
+      };
+      return route.fulfill({ json: state });
+    }
+    if (/generate\/(image|video|tts)/.test(path)) media++;
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+  await expect(page.getByText("证据不足", { exact: true })).toBeVisible();
+  const text = page.getByLabel("故事骨架编辑区");
+  await text.fill("人工确认主角必须亲手拿回钥匙，结局保留老店。");
+  await page.getByRole("button", { name: "3. 全剧规划" }).click();
+  await expect(
+    page.getByText("请先保存当前修改，再切换写作阶段或单元。")
+  ).toBeVisible();
+  await expect(text).toHaveValue(
+    "人工确认主角必须亲手拿回钥匙，结局保留老店。"
+  );
+  await page.getByRole("button", { name: "保存并锁定" }).click();
+  await expect
+    .poll(() => patch)
+    .toMatchObject({ expectedVersion: 1, locked: true });
+  await expect(
+    page
+      .getByRole("region", { name: "十维自检" })
+      .getByText("审核已过时", { exact: true })
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "解锁此对象" })).toBeVisible();
+  expect(media).toBe(0);
+});
+for (const width of [375, 1280]) {
+  test(`全剧规划按钮从提交到后台完成持续反馈（${width}）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const state = snapshot();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => (release = resolve));
+    let requests = 0;
+    await page.route("**/api/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/jobs")) {
+        requests++;
+        await pending;
+        state.activeJob = {
+          id: "plan-job",
+          action: "plan",
+          artifactKind: "plan",
+          unitKey: "global",
+          status: "SUBMITTING",
+          error: null,
+          createdAt: state.updatedAt,
+          updatedAt: state.updatedAt,
+        };
+        state.version++;
+      }
+      return route.fulfill({
+        json: path.includes("/screenplays/")
+          ? state
+          : path.endsWith("/configs")
+            ? { configs: [] }
+            : [],
+      });
+    });
+    const planStage = page.getByRole("button", { name: "3. 全剧规划" });
+    const plan = page.getByRole("group", { name: "全剧规划操作" });
+    const loading = plan.getByRole("button", { name: "生成全剧规划中…" });
+    await page.goto("/screenplay.html");
+    await planStage.click();
+    await plan.getByRole("button", { name: "生成全剧规划" }).click();
+    await expect(loading).toBeDisabled();
+    await expect(loading).toHaveAttribute("aria-busy", "true");
+    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    const review = page.getByRole("button", { name: "重新审核" });
+    await expect(review).toBeDisabled();
+    await expect(review).not.toHaveAttribute("aria-busy", "true");
+    release();
+    await expect(page.getByText("全剧规划 · 全剧规划 · 处理中")).toBeVisible();
+    await page.reload();
+    await planStage.click();
+    await expect(loading).toBeDisabled();
+    state.activeJob = null;
+    state.error = "规划生成未完成，请重试";
+    state.version++;
+    await expect(page.getByRole("alert")).toHaveText("规划生成未完成，请重试");
+    await expect(
+      plan.getByRole("button", { name: "生成全剧规划" })
+    ).toBeEnabled();
+    await plan.getByRole("button", { name: "生成全剧规划" }).click();
+    await expect(loading).toBeDisabled();
+    state.activeJob = null;
+    state.error = null;
+    state.version++;
+    state.artifacts.push({
+      ...state.artifacts[0],
+      kind: "plan",
+      id: "plan-1",
+      text: "十二集全剧规划。",
+      review: null,
+    });
+    await expect(page.getByLabel("全剧规划编辑区")).toHaveValue(
+      "十二集全剧规划。"
+    );
+    await expect(loading).toHaveCount(0);
+    expect(requests).toBe(2);
+  });
+}
+
+test("全剧规划指向待审骨架，保存并解析后可在十维区审核当前稿", async ({
+  page,
+}) => {
+  const state = snapshot();
+  const skeleton = state.artifacts[0];
+  skeleton.review = null;
+  const actions: unknown[] = [];
+  const editedText = "林秀兰签收还款，重新安排工作与探望。";
+  let releaseSave!: () => void;
+  let releaseReview!: () => void;
+  const savePending = new Promise<void>((resolve) => (releaseSave = resolve));
+  const reviewPending = new Promise<void>(
+    (resolve) => (releaseReview = resolve)
+  );
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/screenplays/writing-1/artifacts") {
+      const body = request.postDataJSON();
+      actions.push(body);
+      await savePending;
+      skeleton.projectionStatus = "stale";
+      skeleton.text = body.text;
+      state.version++;
+    }
+    if (path === "/api/screenplays/writing-1/jobs") {
+      const body = request.postDataJSON();
+      actions.push(body);
+      if (body.action === "parse") skeleton.projectionStatus = "current";
+      if (body.action === "review") {
+        await reviewPending;
+        skeleton.review = {
+          ...snapshot().artifacts[0].review!,
+          status: "needs_review",
+        };
+      }
+      state.version++;
+    }
+    return route.fulfill({
+      json: path.startsWith("/api/screenplays/writing-1")
+        ? state
+        : path.endsWith("/configs")
+          ? { configs: [] }
+          : [],
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "3. 全剧规划" }).click();
+  await expect(
+    page.getByRole("button", { name: "生成全剧规划" })
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "前往故事骨架" }).click();
+  const toolbar = page.getByRole("group", { name: "故事骨架操作" });
+  const save = toolbar.getByRole("button", { name: "保存并锁定" });
+  const reviewActions = page.getByRole("group", { name: "骨架审核与修复" });
+  const review = reviewActions.getByRole("button", { name: "审核当前版本" });
+  await expect(save).toBeDisabled();
+  await expect(review).toBeEnabled();
+  await page.getByLabel("故事骨架编辑区").fill(editedText);
+  await expect(review).toBeDisabled();
+  await save.click();
+  await expect(toolbar.getByRole("button", { name: "保存中…" })).toBeDisabled();
+  releaseSave();
+  await expect(
+    page.getByText("原稿已保存。重新解析后可审核当前版本。")
+  ).toBeVisible();
+  await expect(review).toBeDisabled();
+  await toolbar.getByRole("button", { name: "重新解析原稿" }).click();
+  await expect(review).toBeEnabled();
+  await review.click();
+  await expect(
+    reviewActions.getByRole("button", { name: "审核中…" })
+  ).toBeDisabled();
+  await expect(
+    page.getByText("正在审核当前版本。离开页面后审核会继续。")
+  ).toBeVisible();
+  releaseReview();
+  await expect(page.getByText("当前版本审核已完成，需修订。")).toBeVisible();
+  await expect(page.getByRole("region", { name: "十维自检" })).toBeInViewport();
+  await expect
+    .poll(() => actions)
+    .toMatchObject([
+      { text: editedText, expectedVersion: 1, locked: true },
+      { action: "parse", artifactKind: "skeleton", expectedVersion: 2 },
+      { action: "review", artifactKind: "skeleton", expectedVersion: 3 },
+    ]);
+});
+test("待审稿不能交接制作，下载仅指向真实格式接口", async ({ page }) => {
+  const state = snapshot();
+  state.units = [
+    {
+      id: "u1",
+      key: "ep1",
+      order: 1,
+      title: "拿回钥匙",
+      unitType: "episode",
+      parentKey: null,
+      summary: "她拿回老店钥匙",
+    },
+  ];
+  state.artifacts.push({
+    ...state.artifacts[0],
+    id: "script-1",
+    kind: "script",
+    unitKey: "ep1",
+    confirmed: false,
+    review: null,
+  });
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "5. 审阅交接" }).click();
+  await expect(
+    page.getByRole("button", { name: "以当前单元创建制作草稿" })
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("link", { name: "下载当前集 .docx" })
+  ).toHaveAttribute(
+    "href",
+    "/api/screenplays/writing-1/export?format=docx&unitKey=ep1"
+  );
+});
+
+test("预算恢复为作品累计上限，显示剩余基础步骤估算且刷新不回12", async ({
+  page,
+}) => {
+  const state = snapshot();
+  state.budgetLimit = 300;
+  state.budgetUsed = 21;
+  state.artifacts = [];
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await expect(page.getByLabel("作品累计文字调用上限")).toHaveValue("300");
+  await expect(
+    page.getByText("剩余可用 279 次", { exact: false })
+  ).toBeVisible();
+  await expect(
+    page.getByText("待写及待审基础步骤估算：245 次", { exact: false })
+  ).toBeVisible();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByLabel("作品累计文字调用上限")).toHaveValue("300");
+});
+
+test("另一编辑器未保存时全部生成入口禁用，锁稿修订与润色也禁用", async ({
+  page,
+}) => {
+  const state = snapshot();
+  state.units = [
+    {
+      id: "u1",
+      key: "e1",
+      order: 1,
+      title: "拿回钥匙",
+      unitType: "episode",
+      parentKey: null,
+      summary: "她拿回钥匙",
+    },
+  ];
+  const base = state.artifacts[0];
+  state.artifacts.push({
+    ...base,
+    id: "outline-1",
+    kind: "outline",
+    unitKey: "e1",
+    revisionId: "outline-rev",
+  });
+  state.artifacts.push({
+    ...base,
+    id: "script-1",
+    kind: "script",
+    unitKey: "e1",
+    revisionId: "script-rev",
+    locked: true,
+  });
+  let jobs = 0;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/jobs")) jobs++;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "4. 分集写作" }).click();
+  const script = page.getByRole("region", { name: "传统剧本", exact: true });
+  await expect(
+    script.getByRole("button", { name: "按审核修复" })
+  ).toBeDisabled();
+  await expect(script.getByRole("button", { name: "台词润色" })).toBeDisabled();
+  await page
+    .getByLabel("本单元大纲编辑区")
+    .fill("尚未保存的大纲，必须先提交再写毛坯。");
+  await expect(
+    page.getByRole("button", { name: "生成节拍毛坯" })
+  ).toBeDisabled();
+  await expect(script.getByRole("button", { name: "重新审核" })).toBeDisabled();
+  await expect(
+    page.getByText("有未保存修改，请先保存后再生成或审核。", { exact: true })
+  ).toBeVisible();
+  expect(jobs).toBe(0);
+});
+
+test("只有失败候选的单元画布不称正文已保存", async ({ page }) => {
+  const state = snapshot();
+  state.units = [
+    {
+      id: "u1",
+      key: "e1",
+      order: 1,
+      title: "拿回钥匙",
+      unitType: "episode",
+      parentKey: null,
+      summary: "她拿回钥匙",
+    },
+  ];
+  state.artifacts.push({
+    ...state.artifacts[0],
+    id: "script-1",
+    kind: "script",
+    unitKey: "e1",
+    revisionId: "",
+    text: "",
+    review: null,
+    candidate: {
+      revisionId: "bad-candidate",
+      text: "未通过结构校验的候选",
+      content: {},
+    },
+  });
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "3. 全剧规划" }).click();
+  await expect(
+    page.getByText("仅候选，正文待写", { exact: false })
+  ).toBeVisible();
+  await expect(page.getByText("正文已保存", { exact: false })).toHaveCount(0);
+  await page.getByRole("button", { name: "4. 分集写作" }).click();
+  await expect(
+    page.getByText("仅有候选，当前正文尚未保存。", { exact: true })
+  ).toBeVisible();
+});
+
+for (const width of [375, 1280]) {
+  test(`全剧规划和分集直接修复后自动审核（${width}px）`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width, height: 900 });
+    const state = snapshot();
+    const base = state.artifacts[0];
+    const reportFor = (
+      target: WritingArtifactSnapshot,
+      score: number,
+      final = false
+    ) => ({
+      ...base.review!,
+      id: `review-${target.revisionId}`,
+      status: final ? ("pass" as const) : ("needs_review" as const),
+      contentHash: target.contentHash,
+      dimensions: (target.kind === "plan"
+        ? PLAN_DIMENSIONS
+        : UNIT_DIMENSIONS
+      ).map(([key, label]) => ({
+        key,
+        label,
+        status: "assessed" as const,
+        score,
+        reason: "原稿依据",
+        evidence: [target.text],
+      })),
+      issues: final
+        ? []
+        : [
+            {
+              severity: "warning" as const,
+              dimensionKey: "rhythm",
+              location: "开场",
+              message: "补足节奏变化",
+              evidence: target.text,
+              proposedChange: "补交接动作",
+            },
+          ],
+    });
+    const plan: WritingArtifactSnapshot = {
+      ...base,
+      id: "plan",
+      kind: "plan",
+      revisionId: "plan-original",
+      text: "当前全剧规划",
+    };
+    const episodes = (["outline", "beats", "script"] as const).map((kind) => ({
+      ...base,
+      id: kind,
+      kind,
+      unitKey: "e1",
+      revisionId: kind + "-original",
+      text: kind + "原稿",
+    }));
+    for (const target of [plan, ...episodes])
+      target.review = reportFor(target, 7);
+    state.units = [
+      {
+        id: "u1",
+        key: "e1",
+        order: 1,
+        title: "第1集",
+        unitType: "episode",
+        parentKey: null,
+        summary: "开门",
+      },
+    ];
+    state.artifacts.push(plan, ...episodes);
+    const active = (
+      target: WritingArtifactSnapshot,
+      action: "revise" | "review" | "polish"
+    ) => ({
+      id: `${target.id}-${action}`,
+      status: "PROCESSING",
+      action,
+      artifactKind: target.kind,
+      unitKey: target.unitKey,
+      directRepair: action !== "polish",
+      error: null,
+      createdAt: state.updatedAt,
+      updatedAt: state.updatedAt,
+    });
+    await page.route("**/api/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/jobs")) {
+        const { action, artifactKind, reviewCandidateRevisionId } = route
+          .request()
+          .postDataJSON();
+        expect(reviewCandidateRevisionId).toBeUndefined();
+        const target = state.artifacts.find(
+          (artifact) => artifact.kind === artifactKind
+        )!;
+        state.activeJob = {
+          ...active(target, action),
+          directRepair: action === "revise",
+        };
+        state.status = "running";
+        state.version++;
+      }
+      return route.fulfill({
+        json: path.includes("/screenplays/")
+          ? state
+          : path.endsWith("/configs")
+            ? { configs: [] }
+            : [],
+      });
+    });
+    const finish = () => {
+      state.activeJob = null;
+      state.status = "idle";
+      state.version++;
+    };
+    const repair = async (
+      target: WritingArtifactSnapshot,
+      label: string,
+      canFail = false
+    ) => {
+      const region = page.getByRole("region", { name: label, exact: true });
+      const report = region.getByRole("region", { name: "十维自检" });
+      const actions = region.getByRole("group", { name: label + "审核与修复" });
+      const editor = region.getByLabel(label + "编辑区");
+      await expect(
+        report.locator("summary").filter({ hasText: "/10" })
+      ).toHaveCount(10);
+      await expect(report.getByText("70 / 100")).toBeVisible();
+      expect((await actions.boundingBox())!.y).toBeGreaterThan(
+        (await report.boundingBox())!.y
+      );
+      await expect(report.getByText("补足节奏变化")).toBeHidden();
+      await report.locator("summary").filter({ hasText: "节奏" }).click();
+      await expect(report.getByText("修改建议：补交接动作")).toBeVisible();
+      await report.getByRole("button", { name: "定位到原句" }).click();
+      await expect(editor).toBeFocused();
+      await actions.getByRole("button", { name: "按审核修复" }).click();
+      await expect(
+        actions.getByRole("button", { name: "修复当前稿中…" })
+      ).toBeDisabled();
+      await expect.poll(() => state.activeJob?.artifactKind).toBe(target.kind);
+      await expect(editor).toHaveValue(target.text);
+      target.text += "已修复";
+      target.revisionId += "-repaired";
+      target.contentHash += "-repaired";
+      target.review = null;
+      state.activeJob = active(target, "review");
+      state.version++;
+      await page.reload();
+      await expect(
+        actions.getByRole("button", { name: "自动审核中…" })
+      ).toBeDisabled();
+      await expect(editor).toHaveValue(target.text);
+      await expect(
+        report.locator("summary").filter({ hasText: "待审核" })
+      ).toHaveCount(10);
+      if (canFail) {
+        state.jobs = [
+          {
+            ...active(target, "review"),
+            status: "FAILED_CONTENT",
+            error: "自动审核失败",
+          },
+        ];
+        finish();
+        await expect(
+          region.getByText("自动审核失败 可审核当前版本。", { exact: true })
+        ).toBeVisible();
+        await actions.getByRole("button", { name: "审核当前版本" }).click();
+        await expect(
+          actions.getByRole("button", { name: "审核中…", exact: true })
+        ).toBeDisabled();
+        await expect.poll(() => state.activeJob?.action).toBe("review");
+      }
+      target.review = reportFor(target, 9, true);
+      state.jobs = [];
+      finish();
+      await page.reload();
+      await expect(report.getByText("90 / 100")).toBeVisible();
+      await expect(
+        region.getByRole("button", { name: /应用候选|审核规划候选/ })
+      ).toHaveCount(0);
+    };
+    await page.goto("/screenplay.html");
+    await page.getByRole("button", { name: "3. 全剧规划" }).click();
+    await repair(plan, "全剧规划", true);
+    await page.getByRole("button", { name: "4. 分集写作" }).click();
+    for (const [index, label] of [
+      "本单元大纲",
+      "节拍毛坯",
+      "传统剧本",
+    ].entries())
+      await repair(episodes[index], label);
+    const script = page.getByRole("region", { name: "传统剧本", exact: true });
+    await script.getByRole("button", { name: "台词润色", exact: true }).click();
+    await expect(
+      script.getByRole("button", { name: "台词润色中…" })
+    ).toBeDisabled();
+    await expect.poll(() => state.activeJob?.action).toBe("polish");
+    episodes[2].text += "润色";
+    episodes[2].review = { ...base.review!, status: "stale" };
+    finish();
+    await page.reload();
+    await expect(script.getByLabel("传统剧本编辑区")).toHaveValue(
+      episodes[2].text
+    );
+    await expect(
+      script.getByRole("button", { name: "按审核修复" })
+    ).toBeDisabled();
+  });
+}
+
+test("体裁数字范围与服务器合同一致", async ({ page }) => {
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: snapshot() });
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await expect(page.getByLabel("全剧集数")).toHaveAttribute("max", "100");
+  await page.getByRole("button", { name: "电影", exact: true }).click();
+  await expect(page.getByLabel("规划场次数")).toHaveAttribute("max", "300");
+});
+
+test("历史分页可比对，候选不可恢复，恢复追加新锁定版本并撤回旧审核", async ({
+  page,
+}) => {
+  const historicalReview = snapshot().artifacts[0].review!;
+  let state = snapshot();
+  let restored: Record<string, unknown> | undefined;
+  const cursors: Array<string | null> = [];
+  const revision = (
+    id: string,
+    version: number,
+    text: string,
+    candidate = false
+  ) => ({
+    id,
+    version,
+    text,
+    content: {},
+    source: "human",
+    candidate,
+    isCurrent: id === "rev-1",
+    contentHash: id,
+    createdAt: new Date().toISOString(),
+  });
+  await page.route("**/api/**", async (route) => {
+    const request = route.request(),
+      url = new URL(request.url()),
+      path = url.pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path === "/api/screenplays/writing-1/history") {
+      expect(url.searchParams.get("artifactId")).toBe("skeleton-1");
+      expect(url.searchParams.get("limit")).toBe("10");
+      const cursor = url.searchParams.get("cursor");
+      cursors.push(cursor);
+      return route.fulfill({
+        json: {
+          revisions: cursor
+            ? [
+                {
+                  ...revision("history-old", 1, "最早的原稿，保留手艺传承。"),
+                  dependenciesHash: "dependencies-1",
+                  review: {
+                    ...historicalReview,
+                    summary: "历史审核保留了手艺传承",
+                    reviewSkill: { id: "drama-story-doctor", version: "2.0.0" },
+                  },
+                },
+              ]
+            : [
+                revision("rev-1", 3, state.artifacts[0].text),
+                revision("candidate", 2, "未采用的候选", true),
+              ],
+          nextCursor: cursor ? null : "cursor-2",
+        },
+      });
+    }
+    if (path === "/api/screenplays/writing-1/restore") {
+      restored = request.postDataJSON();
+      state = {
+        ...state,
+        version: 2,
+        artifacts: [
+          {
+            ...state.artifacts[0],
+            revisionId: "restored-rev",
+            version: 4,
+            text: "最早的原稿，保留手艺传承。",
+            locked: true,
+            confirmed: false,
+            projectionStatus: "stale",
+            review: null,
+          },
+        ],
+      };
+      return route.fulfill({ json: state });
+    }
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+  await page.getByRole("button", { name: "历史版本", exact: true }).click();
+  const history = page.getByRole("region", { name: "故事骨架历史版本" });
+  await history.getByLabel("选择历史版本").selectOption("candidate");
+  await expect(
+    history.getByRole("button", { name: "恢复为新版本并锁定" })
+  ).toBeDisabled();
+  await history.getByRole("button", { name: "加载更多版本" }).click();
+  await history.getByLabel("选择历史版本").selectOption("history-old");
+  await expect(
+    history.getByText("最早的原稿，保留手艺传承。", { exact: true })
+  ).toBeVisible();
+  await history.getByText("所选版本的审核报告").click();
+  await expect(history.getByText("历史审核保留了手艺传承")).toBeVisible();
+  await expect(history.getByText("drama-story-doctor · 2.0.0")).toBeVisible();
+  await history.getByRole("button", { name: "恢复为新版本并锁定" }).click();
+  await expect
+    .poll(() => restored)
+    .toMatchObject({
+      artifactId: "skeleton-1",
+      revisionId: "history-old",
+      expectedVersion: 1,
+    });
+  await expect(page.getByLabel("故事骨架编辑区")).toHaveValue(
+    "最早的原稿，保留手艺传承。"
+  );
+  await expect(page.getByRole("button", { name: "解锁此对象" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "十维自检" })
+      .getByText("待审核", { exact: true })
+  ).toHaveCount(10);
+  expect(cursors).toContain("cursor-2");
+});
+
+test("历史恢复遇并发冲突保留当前稿，未保存时禁止恢复", async ({ page }) => {
+  const state = snapshot();
+  let restores = 0;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path.endsWith("/history"))
+      return route.fulfill({
+        json: {
+          revisions: [
+            {
+              id: "history-old",
+              version: 1,
+              text: "历史原文",
+              content: {},
+              createdAt: new Date().toISOString(),
+              source: "human",
+              contentHash: "old",
+              candidate: false,
+              isCurrent: false,
+            },
+          ],
+          nextCursor: null,
+        },
+      });
+    if (path.endsWith("/restore")) {
+      restores++;
+      return route.fulfill({
+        status: 409,
+        json: { error: "工作区已有更新，请重新读取" },
+      });
+    }
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+  await page.getByRole("button", { name: "历史版本", exact: true }).click();
+  const restore = page.getByRole("button", { name: "恢复为新版本并锁定" });
+  await restore.click();
+  await expect(page.getByRole("alert")).toContainText(
+    "工作区已有更新，请重新读取"
+  );
+  await expect(page.getByLabel("故事骨架编辑区")).toHaveValue(
+    state.artifacts[0].text
+  );
+  await page.getByLabel("故事骨架编辑区").fill("尚未保存的重要手改");
+  await expect(restore).toBeDisabled();
+  expect(restores).toBe(1);
+});
+
+function partSnapshot(): WritingSnapshot {
+  const state = snapshot();
+  state.budgetLimit = 300;
+  state.settings.specification = {
+    medium: "short_drama",
+    episodeCount: 20,
+    targetEpisodeSeconds: 90,
+  };
+  state.units = Array.from({ length: 20 }, (_, index) => ({
+    id: `u${index + 1}`,
+    key: `e${index + 1}`,
+    order: index + 1,
+    title: `第${index + 1}集事件`,
+    unitType: "episode" as const,
+    parentKey: null,
+    summary: "她通过选择拿回钥匙。",
+  }));
+  const base = state.artifacts[0];
+  state.artifacts.push({
+    ...base,
+    id: "plan-1",
+    kind: "plan",
+    revisionId: "plan-rev-1",
+    content: {
+      title: state.title,
+      parts: [
+        { id: "p1", title: "开端", start: 1, end: 10, goal: "拿回老店" },
+        { id: "p2", title: "上升", start: 11, end: 20, goal: "重开门店" },
+      ],
+      units: state.units.map((unit) => ({
+        key: unit.key,
+        order: unit.order,
+        title: unit.title,
+        unitType: unit.unitType,
+        parentKey: unit.parentKey,
+        summary: unit.summary,
+      })),
+      storylines: [],
+      relationships: [],
+      threads: [],
+      events: [],
+      ending: "她拿回招牌，重新开业。",
+    },
+  });
+  for (const unit of state.units.slice(0, 12))
+    for (const kind of ["outline", "beats", "script"] as const)
+      state.artifacts.push({
+        ...base,
+        id: `${kind}-${unit.key}`,
+        kind,
+        unitKey: unit.key,
+        revisionId: `${kind}-${unit.key}-rev`,
+      });
+  return state;
+}
+
+test("Part续写显示真实范围与进度，提交当前规划版本和本段单元，不重写已完成集", async ({
+  page,
+}) => {
+  const state = partSnapshot();
+  state.artifacts = state.artifacts.filter(
+    (artifact) => artifact.unitKey !== "e1"
+  );
+  let job: Record<string, unknown> | undefined;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path.endsWith("/jobs")) {
+      job = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          ...state,
+          status: "running",
+          runMode: "auto",
+          runScope: job!.scope,
+          activeJob: {
+            id: "part-job",
+            action: "outline",
+            artifactKind: "outline",
+            unitKey: "e13",
+            status: "SUBMITTING",
+            error: null,
+            createdAt: state.updatedAt,
+            updatedAt: state.updatedAt,
+          },
+        },
+      });
+    }
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "4. 分集写作" }).click();
+  await page.getByLabel("选择写作分段").selectOption("p2");
+  await expect(
+    page.getByText("本段正文 2/10 · 当前已审 2/10", { exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByText("下一步：第 13 集", { exact: false })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "续写本段", exact: true }).click();
+  await expect
+    .poll(() => job)
+    .toMatchObject({
+      action: "outline",
+      artifactKind: "outline",
+      unitKey: "e13",
+      auto: true,
+      scope: {
+        planRevisionId: "plan-rev-1",
+        unitKeys: Array.from({ length: 10 }, (_, index) => `e${index + 11}`),
+      },
+    });
+  const actions = page.getByRole("region", { name: "分段续写" });
+  await expect(
+    actions.getByRole("button", { name: "本段写作中…" })
+  ).toHaveAttribute("aria-busy", "true");
+  await expect(
+    actions.getByRole("button", { name: "自动写完剩余" })
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "生成本单元大纲" })
+  ).not.toHaveAttribute("aria-busy", "true");
+});
+
+test("手动审核后idle继续保留本段范围，全剧自动写完显式清除范围，本段完成不冒充全剧完成", async ({
+  page,
+}) => {
+  let state = partSnapshot();
+  const scope = {
+    planRevisionId: "plan-rev-1",
+    unitKeys: state.units.slice(10).map((unit) => unit.key),
+  };
+  Object.assign(state, { runScope: scope, status: "idle" });
+  let resumed: Record<string, unknown> | undefined,
+    job: Record<string, unknown> | undefined;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path.endsWith("/resume")) {
+      resumed = route.request().postDataJSON();
+      state = { ...state, status: "scope_completed" };
+      return route.fulfill({ json: state });
+    }
+    if (path.endsWith("/jobs")) {
+      job = route.request().postDataJSON();
+      return route.fulfill({
+        json: { ...state, status: "running", runScope: null },
+      });
+    }
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "继续本段写作", exact: true }).click();
+  await expect
+    .poll(() => resumed)
+    .toMatchObject({ expectedVersion: 1, budgetLimit: 300 });
+  expect(resumed).not.toHaveProperty("scope");
+  await expect(
+    page.getByText("本段写作与审核已完成，全剧仍按实际进度统计", {
+      exact: true,
+    })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "4. 分集写作" }).click();
+  await page.getByRole("button", { name: "自动写完剩余", exact: true }).click();
+  await expect
+    .poll(() => job)
+    .toMatchObject({ auto: true, scope: null, unitKey: "e13" });
+});
+
+test("规划已过时不能启动Part续写", async ({ page }) => {
+  const state = partSnapshot();
+  state.artifacts.find((artifact) => artifact.kind === "plan")!.stale = true;
+  let calls = 0;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path.endsWith("/jobs") || path.endsWith("/resume")) calls++;
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "4. 分集写作" }).click();
+  await expect(
+    page.getByText("当前规划尚未通过有效审核，请先完成规划审核再按段续写。", {
+      exact: true,
+    })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "续写本段", exact: true })
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "前往全剧规划" }).click();
+  await expect(
+    page.getByRole("button", { name: "3. 全剧规划" })
+  ).toHaveAttribute("aria-current", "step");
+  expect(calls).toBe(0);
+});
+
+test("同页未保存改稿时Part续写和全剧续写均不提交", async ({ page }) => {
+  const state = partSnapshot();
+  let calls = 0;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path.endsWith("/jobs") || path.endsWith("/resume")) calls++;
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({
+      status: 500,
+      json: { error: `Unexpected ${path}` },
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "4. 分集写作" }).click();
+  await page.getByLabel("选择写作分段").selectOption("p2");
+  await page
+    .getByLabel("本单元大纲编辑区")
+    .fill("重要修改尚未保存，先保留这一稿。");
+  await expect(
+    page.getByRole("button", { name: "续写本段", exact: true })
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "自动写完剩余", exact: true })
+  ).toBeDisabled();
+  expect(calls).toBe(0);
+});
+
+test("生成多套骨架后逐套对比，采用前仍显示原骨架", async ({ page }) => {
+  let state = snapshot();
+  let queued: Record<string, unknown> | undefined;
+  let adopted: Record<string, unknown> | undefined;
+  const options = [
+    {
+      revisionId: "variant-one",
+      option: 1,
+      content: { title: "守住老店", logline: "让老店回到街坊手中" },
+      text: "林秀兰收回租约，将店交给老邻居共同经营。",
+    },
+    {
+      revisionId: "variant-two",
+      option: 2,
+      content: { title: "另起一灶", logline: "离开老店开新的食堂" },
+      text: "林秀兰放下旧招牌，带着年轻同伴另起一灶。",
+    },
+  ];
+  const original = state.artifacts[0];
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/screenplays/writing-1/jobs") {
+      queued = request.postDataJSON();
+      state = {
+        ...state,
+        version: 2,
+        artifacts: [{ ...original, skeletonCandidates: options }],
+      };
+      return route.fulfill({ json: state });
+    }
+    if (path === "/api/screenplays/writing-1/artifacts") {
+      adopted = request.postDataJSON();
+      state = {
+        ...state,
+        version: 3,
+        artifacts: [
+          {
+            ...original,
+            ...options[1],
+            review: null,
+            skeletonCandidates: [options[0]],
+          },
+        ],
+      };
+      return route.fulfill({ json: state });
+    }
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: state });
+    if (path === "/api/writing-authors") return route.fulfill({ json: [] });
+    if (path === "/api/ai-models/configs")
+      return route.fulfill({ json: { configs: [] } });
+    return route.fulfill({ status: 500, json: { error: path } });
+  });
+
+  await page.goto("/screenplay.html");
+  await page.getByLabel("骨架方案数").selectOption("2");
+  await expect(
+    page.getByText("生成多套骨架使用一次文字模型调用", { exact: false })
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "重新生成故事骨架", exact: true })
+    .click();
+  await expect
+    .poll(() => queued)
+    .toMatchObject({ skeletonOptionCount: 2, auto: false });
+  await page.getByRole("button", { name: "查看骨架与人物" }).click();
+  await expect(page.getByLabel("故事骨架编辑区")).toHaveValue(original.text);
+  await page.getByText("方案 2 · 另起一灶").click();
+  await expect(page.getByText(options[1].text, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "采用方案 2", exact: true }).click();
+  await expect
+    .poll(() => adopted)
+    .toMatchObject({
+      applyCandidateRevisionId: options[1].revisionId,
+      expectedVersion: 2,
+    });
+  await expect(page.getByLabel("故事骨架编辑区")).toHaveValue(options[1].text);
+  await expect(
+    page.getByRole("button", { name: "采用方案 1", exact: true })
+  ).toBeVisible();
+});
+
+test("套用内置标签、保存个人模板并在另一个草稿复用", async ({ page }) => {
+  let template: { id: string; name: string; tags: string[] } | undefined;
+  let created: WritingSnapshot["settings"] | undefined;
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/writing-tag-templates") {
+      if (request.method() === "POST") {
+        template = { id: "saved-template", ...request.postDataJSON() };
+        return route.fulfill({ json: template });
+      }
+      return route.fulfill({ json: template ? [template] : [] });
+    }
+    if (path === "/api/writing-tag-templates/saved-template") {
+      template = undefined;
+      return route.fulfill({ json: { deleted: true } });
+    }
+    if (path === "/api/screenplays/writing-1")
+      return route.fulfill({ json: snapshot() });
+    if (path === "/api/screenplays" && request.method() === "POST") {
+      created = request.postDataJSON().settings;
+      return route.fulfill({ json: { ...snapshot(), settings: created } });
+    }
+    return route.fulfill({
+      json: path.endsWith("/configs") ? { configs: [] } : [],
+    });
+  });
+  await page.goto("/screenplay.html");
+  await page.getByRole("button", { name: "展开标签库" }).click();
+  await page.getByRole("button", { name: "现实生活", exact: true }).click();
+  await page.getByRole("button", { name: "乡村社会", exact: true }).click();
+  await page.getByRole("button", { name: "当代村庄", exact: true }).click();
+  await expect(page.getByRole("button", { name: "当代村庄 ×" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "现实生活 · 大类 ×" })
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "标签模板", exact: true }).click();
+  await page
+    .getByLabel("选择标签模板")
+    .selectOption({ label: "乡村家庭伦理 · 照护与权益（内置）" });
+  await page.getByRole("button", { name: "套用模板", exact: true }).click();
+  await page.getByRole("button", { name: "家庭伦理冲突", exact: true }).click();
+  await page.getByRole("button", { name: "夫妻矛盾", exact: true }).click();
+  await page.getByLabel("模板名称").fill("农村家庭短剧");
+  await page.getByRole("button", { name: "保存为模板" }).click();
+  await expect(page.getByText("标签模板已保存", { exact: true })).toBeVisible();
+  expect(template?.tags).toContain("conflict:family:夫妻矛盾");
+  await page.goto("/screenplay.html?mode=new");
+  await page.getByLabel("故事需求").fill("隔壁两家因为轮流照顾父亲吵起来。");
+  await page.getByRole("button", { name: "标签模板", exact: true }).click();
+  await page.getByLabel("选择标签模板").selectOption({ label: "农村家庭短剧" });
+  await page.getByRole("button", { name: "套用模板", exact: true }).click();
+  await expect(page.getByRole("button", { name: "夫妻矛盾 ×" })).toBeVisible();
+  await expect(page.getByLabel("故事需求")).toHaveValue(
+    "隔壁两家因为轮流照顾父亲吵起来。"
+  );
+  await page.getByRole("button", { name: "删除模板" }).click();
+  await page.getByRole("button", { name: "确认删除" }).click();
+  await expect(page.getByText("标签模板已删除", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "夫妻矛盾 ×" })).toBeVisible();
+  await page.getByRole("button", { name: "创建写作草稿" }).click();
+  await expect.poll(() => created?.tags).toContain("conflict:family:夫妻矛盾");
+  expect(created?.requirements).toBe("隔壁两家因为轮流照顾父亲吵起来。");
+});
+
+for (const viewport of [
+  { width: 375, height: 812 },
+  { width: 1280, height: 900 },
+]) {
+  test(`骨架十维内定位和勾选，直接修复后自动审核（${viewport.width}）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const state = snapshot();
+    const original = state.artifacts[0];
+    const originalText = original.text;
+    const before = "林秀兰通过选择拿回老店";
+    const issue = {
+      severity: "suggestion" as const,
+      repair: "author" as const,
+      dimensionKey: "character",
+      location: "开场",
+      evidence: before,
+      message: "补足交接动作",
+      proposedChange: "增加签收",
+      comparison: { before, after: "林秀兰签下收据，拿回老店" },
+    };
+    const dimensions = SKELETON_DIMENSIONS.map(([key, label]) => ({
+      key,
+      label,
+      status: "assessed" as const,
+      score: 7,
+      reason: "已核对原句",
+      evidence: [before],
+    }));
+    original.review = { ...original.review!, dimensions, issues: [issue] };
+    const requests: Array<{ action: string; revisionIssueNumbers?: number[] }> =
+      [];
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => (release = resolve));
+    const active = (
+      action: "revise" | "review"
+    ): NonNullable<WritingSnapshot["activeJob"]> => ({
+      id: action === "revise" ? "repair" : "automatic-audit",
+      status: "PROCESSING",
+      action,
+      artifactKind: "skeleton",
+      unitKey: "global",
+      directRepair: true,
+      createdAt: state.updatedAt,
+      updatedAt: state.updatedAt,
+      error: null,
+    });
+    await page.route("**/api/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/jobs")) {
+        const body = route.request().postDataJSON();
+        requests.push(body);
+        if (body.action === "revise") {
+          await pending;
+          state.activeJob = active("revise");
+          state.status = "running";
+        } else {
+          state.activeJob = null;
+          state.status = "idle";
+          state.jobs = [];
+          original.review = {
+            ...snapshot().artifacts[0].review!,
+            contentHash: original.contentHash,
+            dimensions: dimensions.map((dimension) => ({
+              ...dimension,
+              score: 9,
+              evidence: [issue.comparison.after],
+            })),
+            issues: [
+              {
+                ...issue,
+                repair: "follow_up",
+                followUp: "readthrough",
+                dimensionKey: "rhythm",
+                evidence: issue.comparison.after,
+                message: "实际节奏待读演计时",
+                location: "第 1 集",
+              },
+            ],
+            summary: "修复后的骨架已审核",
+          };
+        }
+        state.version++;
+      }
+      return route.fulfill({
+        json: path.includes("/api/screenplays/writing-1")
+          ? state
+          : path.endsWith("/configs")
+            ? { configs: [] }
+            : [],
+      });
+    });
+
+    await page.goto("/screenplay.html");
+    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    const report = page.getByRole("region", { name: "十维自检" });
+    const actions = page.getByRole("group", { name: "骨架审核与修复" });
+    const revise = actions.getByRole("button", { name: "按审核修复" });
+    const review = actions.getByRole("button", {
+      name: "重新审核",
+      exact: true,
+    });
+    await expect(
+      report.locator("details > summary").filter({ hasText: "/10" })
+    ).toHaveCount(10);
+    await expect(report.getByText("70 / 100")).toBeVisible();
+    expect((await actions.boundingBox())!.y).toBeGreaterThan(
+      (await report.boundingBox())!.y
+    );
+    await expect(revise).toBeDisabled();
+    await expect(
+      report.getByText("补足交接动作", { exact: true })
+    ).toBeHidden();
+    await report.locator("summary").filter({ hasText: "人物塑造" }).click();
+    await expect(report.getByText("修改建议：增加签收")).toBeVisible();
+    await report.getByRole("button", { name: "定位到原句" }).click();
+    const editor = page.getByLabel("故事骨架编辑区");
+    await expect(editor).toBeFocused();
+    expect(
+      await editor.evaluate((field: HTMLTextAreaElement) =>
+        field.value.slice(field.selectionStart, field.selectionEnd)
+      )
+    ).toBe(before);
+    await report.getByRole("checkbox", { name: /纳入本次修复/ }).check();
+    await revise.click();
+    const repairing = actions.getByRole("button", { name: "修复骨架中…" });
+    await expect(repairing).toHaveAttribute("aria-busy", "true");
+    await expect(review).toBeDisabled();
+    await expect
+      .poll(() =>
+        requests.map(({ action, revisionIssueNumbers }) => [
+          action,
+          revisionIssueNumbers,
+        ])
+      )
+      .toEqual([["revise", [1]]]);
+    release();
+    await expect(
+      page.getByText("按审核修复 · 故事骨架 · 正在处理结果")
+    ).toBeVisible();
+    await page.reload();
+    await expect(repairing).toBeDisabled();
+    await expect(editor).toHaveValue(originalText);
+
+    original.version++;
+    original.revisionId = "repaired";
+    original.contentHash = "hash-repaired";
+    original.text = originalText.replace(before, issue.comparison.after);
+    original.review = null;
+    state.activeJob = active("review");
+    state.version++;
+    const autoReview = actions.getByRole("button", { name: "自动审核中…" });
+    await expect(autoReview).toHaveAttribute("aria-busy", "true");
+    await expect(editor).toHaveValue(original.text);
+    await expect(report.getByText("70 / 100")).toHaveCount(0);
+    await page.reload();
+    await expect(autoReview).toBeDisabled();
+    await expect(
+      report.locator("summary").filter({ hasText: "待审核" })
+    ).toHaveCount(10);
+
+    state.jobs = [
+      {
+        ...active("review"),
+        status: "FAILED_CONTENT",
+        error: "自动审核暂时失败",
+      },
+    ];
+    state.activeJob = null;
+    state.status = "needs_review";
+    state.version++;
+    await expect(
+      page.getByText("自动审核暂时失败 可审核当前版本。", { exact: true })
+    ).toBeVisible();
+    await expect(editor).toHaveValue(original.text);
+    await actions.getByRole("button", { name: "审核当前版本" }).click();
+    await expect(report.getByText("90 / 100")).toBeVisible();
+    await expect(report.getByText("实际节奏待读演计时")).toBeHidden();
+    await report.locator("summary").filter({ hasText: "情节节奏" }).click();
+    await expect(report.getByText("实际节奏待读演计时")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /采用修订候选|复审修订候选/ })
+    ).toHaveCount(0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBe(viewport.width);
+  });
+}
+
+for (const width of [375, 1280]) {
+  test(`全剧终审在审阅交接中定位需修分集，刷新后恢复终审状态（${width}）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const state = partSnapshot();
+    state.settings.specification = {
+      medium: "short_drama",
+      episodeCount: 12,
+      targetEpisodeSeconds: 90,
+    };
+    state.units = state.units.slice(0, 12);
+    const plan = state.artifacts.find((artifact) => artifact.kind === "plan")!;
+    const script = state.artifacts.find(
+      (artifact) => artifact.kind === "script" && artifact.unitKey === "e2"
+    )!;
+    const episodeReview = script.review;
+    script.review = null;
+    let submitted = 0;
+    await page.route("**/api/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/jobs")) {
+        expect(route.request().postDataJSON()).toMatchObject({
+          action: "final_review",
+          artifactKind: "plan",
+          unitKey: "global",
+        });
+        submitted++;
+        state.activeJob = {
+          id: "final-job",
+          action: "final_review",
+          artifactKind: "plan",
+          unitKey: "global",
+          status: "PROCESSING",
+          error: null,
+          createdAt: state.updatedAt,
+          updatedAt: state.updatedAt,
+        };
+        state.status = "running";
+      }
+      return route.fulfill({
+        json: path.includes("/screenplays/")
+          ? state
+          : path.endsWith("/configs")
+            ? { configs: [] }
+            : [],
+      });
+    });
+    await page.goto("/screenplay.html");
+    const handoff = page.getByRole("button", { name: "5. 审阅交接" });
+    const final = page.getByRole("region", { name: "全剧终审", exact: true });
+    const start = final.getByRole("button", { name: "审核全剧十维" });
+    await handoff.click();
+    await expect(start).toBeDisabled();
+    await expect(
+      final.getByText("全部单元的稿件通过审核后可进行全剧终审。")
+    ).toBeVisible();
+    script.review = episodeReview;
+    await page.reload();
+    await expect(start).toBeEnabled();
+    await start.click();
+    await expect(
+      final.getByRole("button", { name: "全剧终审中…" })
+    ).toBeDisabled();
+    await page.reload();
+    await expect(handoff).toHaveAttribute("aria-current", "step");
+    await expect(
+      final.getByRole("button", { name: "全剧终审中…" })
+    ).toBeDisabled();
+    state.activeJob = null;
+    state.status = "needs_review";
+    state.finalReview = {
+      ...plan.review!,
+      status: "needs_review",
+      summary: "第 2 集钥匙的交接需要补足。",
+      issues: [
+        {
+          severity: "critical",
+          location: "第 2 集",
+          message: "钥匙的持有人前后不一致",
+          evidence: "她通过选择拿回钥匙。",
+          proposedChange: "补交接动作",
+        },
+      ],
+    };
+    await final.getByRole("button", { name: "前往第 2 集" }).click();
+    await expect(page.getByLabel("当前写作单元")).toHaveValue("e2");
+    await expect(
+      page.getByRole("button", { name: "4. 分集写作" })
+    ).toHaveAttribute("aria-current", "step");
+    await page.reload();
+    await expect(page.getByLabel("当前写作单元")).toHaveValue("e2");
+    await page.getByRole("button", { name: "3. 全剧规划" }).click();
+    await expect(page.getByText("当前版本审核通过。")).toBeVisible();
+    await expect(page.getByText("第 2 集钥匙的交接需要补足。")).toHaveCount(0);
+    expect(submitted).toBe(1);
+  });
+}
+
+for (const viewport of [
+  { width: 1366, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(`工作台阶段深链接和概要在 ${viewport.width}px 恢复`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const state = snapshot();
+    state.units = [1, 2].map((order) => ({
+      id: `u-${order}`,
+      key: `ep-${order}`,
+      order,
+      title: `第 ${order} 集测试故事`,
+      unitType: "episode",
+      parentKey: null,
+      summary: "开店",
+    }));
+    await page.route("**/api/**", (route) =>
+      route.fulfill({
+        json: route.request().url().endsWith("/writing-1") ? state : [],
+      })
+    );
+    await page.goto("/screenplay.html?stage=script&unit=ep-2");
+    await expect(
+      page.getByRole("button", { name: "4. 分集写作" })
+    ).toHaveAttribute("aria-current", "step");
+    await expect(page.getByLabel("当前写作单元")).toHaveValue("ep-2");
+    await expect(
+      page.getByText("项目概要", { exact: true }).filter({ visible: true })
+    ).toBeVisible();
+    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("stage"))
+      .toBe("skeleton");
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: "2. 骨架与人物" })
+    ).toHaveAttribute("aria-current", "step");
+    expect(
+      await page.locator("body").evaluate((body) => body.scrollWidth)
+    ).toBeLessThanOrEqual(viewport.width);
+  });
+}
+
+test("按名称搜索作品并找到独立新建入口", async ({ page }) => {
+  const first = snapshot();
+  const second = { ...first, id: "writing-2", title: "找回旧围巾" };
+  await page.route("**/api/**", (route) =>
+    route.fulfill({ json: [first, second] })
+  );
+  await page.goto("/screenplay.html?mode=list");
+  await expect(page.getByRole("link", { name: "新建剧本" })).toHaveAttribute(
+    "href",
+    "/screenplays/new"
+  );
+  await page.getByRole("searchbox", { name: "搜索作品" }).fill("围巾");
+  await expect(page.getByRole("link", { name: /找回旧围巾/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /被赶出门那天/ })).toHaveCount(0);
+});
+
+for (const width of [375, 1280]) {
+  test(`各模块使用个人 Skill 库并保留已保存版本（${width}px）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let state = snapshot();
+    const first = {
+      id: "0dae2cdd-cdfa-498c-a614-e5b0e1972883",
+      name: "人物动作规则",
+      content: "用可见动作交代人物选择。",
+      version: 1,
+    };
+    let entries: (typeof first)[] = [];
+    let saveAttempts = 0;
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    await page.route("**/api/**", async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/writing-skills/personal") {
+        if (request.method() === "POST") {
+          if (++saveAttempts === 1) {
+            await wait;
+            return route.fulfill({
+              status: 503,
+              json: { error: "暂时无法保存，请重试" },
+            });
+          }
+          entries = [first];
+          return route.fulfill({ json: first });
+        }
+        if (request.method() === "PATCH") {
+          entries = [{ ...first, ...request.postDataJSON(), version: 2 }];
+          return route.fulfill({ json: entries[0] });
+        }
+        if (request.method() === "DELETE") {
+          entries = [];
+          return route.fulfill({ json: { id: first.id } });
+        }
+        return route.fulfill({ json: entries });
+      }
+      if (path === "/api/screenplays/writing-1") {
+        if (request.method() === "PATCH") {
+          state = {
+            ...state,
+            settings: request.postDataJSON().settings,
+            version: state.version + 1,
+          };
+        }
+        return route.fulfill({ json: state });
+      }
+      return route.fulfill({
+        json: path.endsWith("/configs") ? { configs: [] } : [],
+      });
+    });
+    await page.goto("/screenplay.html");
+    const manage = page.getByRole("button", { name: "管理我的 Skill" });
+    await manage.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Skill 名称").fill(first.name);
+    await dialog.getByLabel("Skill 正文").fill(first.content);
+    const save = dialog.getByRole("button", {
+      name: "保存 Skill",
+      exact: true,
+    });
+    await save.click();
+    try {
+      await expect(
+        dialog.getByRole("button", { name: "保存 Skill 中…" })
+      ).toBeDisabled();
+    } finally {
+      finish();
+    }
+    await expect(dialog.getByRole("alert")).toContainText("暂时无法保存");
+    await expect(dialog.getByLabel("Skill 正文")).toHaveValue(first.content);
+    await save.click();
+    await expect(dialog.getByText(/已保存.*第 1 版/)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("checkbox", { name: first.name }).check();
+    await page
+      .getByRole("button", { name: "保存故事需求", exact: true })
+      .click();
+    await expect
+      .poll(
+        () => state.settings.moduleSkills?.story?.personalSkills?.[0].version
+      )
+      .toBe(1);
+
+    for (const [stage, label] of [
+      ["2. 骨架与人物", "保存骨架审核设置"],
+      ["3. 全剧规划", "保存规划设置"],
+      ["4. 分集写作", "保存分集写作 Skill"],
+      ["5. 审阅交接", "保存全剧终审 Skill"],
+    ]) {
+      await page.getByRole("button", { name: stage, exact: true }).click();
+      await expect(
+        page.getByRole("group", { name: "内置 Skill" })
+      ).toBeVisible();
+      const option = page.getByRole("checkbox", { name: first.name });
+      await expect(option).not.toBeChecked();
+      await option.check();
+      const saveStage = page.getByRole("button", { name: label, exact: true });
+      await saveStage.click();
+      await expect(saveStage).toBeDisabled();
+    }
+    await page.reload();
+    await expect(
+      page.getByRole("checkbox", { name: first.name })
+    ).toBeChecked();
+    await manage.click();
+    await dialog.getByRole("button", { name: `编辑 ${first.name}` }).click();
+    await dialog.getByLabel("Skill 正文").fill("交代行动的实际代价。");
+    await save.click();
+    await expect(dialog.getByText(/已保存.*第 2 版/)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByText(`${first.name} · 第 1 版`, { exact: true })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "使用第 2 版" })
+    ).toBeVisible();
+    await manage.click();
+    await dialog.getByRole("button", { name: `删除 ${first.name}` }).click();
+    await dialog.getByRole("button", { name: "确认删除" }).click();
+    await expect(dialog.getByText(/已从个人库删除/)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByText(/第 1 版 · 已从个人库删除/)).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(width);
+  });
+}

@@ -34,6 +34,19 @@ export interface APIProtocol {
 
 export const API_PROTOCOLS: APIProtocol[] = [
   {
+    id: "jimeng-cli",
+    name: "即梦视频（官方 CLI）",
+    description:
+      "使用服务器已授权的即梦账号，仅允许管理员绑定的网站账号调用视频模型",
+    authHeader: "OAuth",
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "" },
+      VIDEO: { main: "jimeng-novel generate-video --no-canvas" },
+      TTS: { main: "" },
+    },
+  },
+  {
     id: "proxy-unified",
     name: "通用中转 (统一端点)",
     description: "适用于通过 /chat/completions 统一处理所有请求的中转站",
@@ -156,6 +169,32 @@ export const API_PROTOCOLS: APIProtocol[] = [
     },
   },
   {
+    id: "minimax2api",
+    name: "MiniMax2API 视频",
+    description:
+      "自部署MiniMax网关：H3/H3 Max为5–15秒，Hailuo 2.3为6/10秒无声视频。连接测试仅检查目录，生成按上游计费。",
+    authHeader: "Bearer",
+    defaultBaseUrl: "https://minimax2api.cloudsentryai.com/v1",
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "" },
+      VIDEO: { main: "/v1/videos/generations", list: "/v1/models" },
+      TTS: { main: "" },
+    },
+  },
+  {
+    id: "muse2api",
+    name: "Muse2API",
+    description: "Muse 视频接口，支持起始参考图及多图参考",
+    authHeader: "Bearer",
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "" },
+      VIDEO: { main: "/v1/videos", list: "/v1/models" },
+      TTS: { main: "" },
+    },
+  },
+  {
     id: "kling",
     name: "Kling 可灵",
     description: "可灵原生图生视频接口（API Key，兼容旧版 AK/SK）",
@@ -194,7 +233,7 @@ export function getProtocolsForCategory(category: AICategory): APIProtocol[] {
 const PRIMARY_PROTOCOL_IDS: Record<AICategory, string[]> = {
   LLM: ["openai", "claude", "gemini"],
   IMAGE: ["openai", "grok"],
-  VIDEO: ["openai"],
+  VIDEO: ["openai", "muse2api", "minimax2api", "jimeng-cli"],
   TTS: ["openai", "grok"],
 };
 
@@ -256,6 +295,7 @@ export function getProviderConfigFields(
   provider: Pick<AIProvider, "configSchema">,
   protocol: string
 ): NonNullable<AIProvider["configSchema"]>["fields"] {
+  if (protocol === "jimeng-cli") return [];
   if (protocol === "kling") {
     return [
       {
@@ -390,7 +430,11 @@ export function generateUrlPreview(
   endpointType: "main" | "list" = "main"
 ): string {
   const { normalized } = normalizeBaseUrl(baseUrl);
-  if (category === "VIDEO" && usesAsyncVideoApi({ baseUrl: normalized })) {
+  if (
+    category === "VIDEO" &&
+    protocol.id !== "muse2api" &&
+    usesAsyncVideoApi({ baseUrl: normalized })
+  ) {
     return `${asyncVideoApiBase(normalized)}${endpointType === "list" ? "/models" : "/videos/generations"}`;
   }
   const path = protocol.endpoints[category]?.[endpointType];
@@ -417,6 +461,9 @@ export function getDefaultProtocolForProvider(slug: string): string {
     cohere: "cohere",
     "gpt-sovits": "gpt-sovits",
     kling: "kling",
+    muse2api: "muse2api",
+    minimax2api: "minimax2api",
+    "jimeng-cli": "jimeng-cli",
   };
   return protocolMap[slug] || "openai";
 }

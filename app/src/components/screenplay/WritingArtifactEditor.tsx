@@ -1,0 +1,739 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Lock, Unlock } from "lucide-react";
+import type {
+  WritingAction,
+  WritingArtifactKind,
+  WritingSnapshot,
+} from "@/lib/screenplay/types";
+import {
+  writingRequest,
+  writingUrl,
+  WRITING_BUTTON,
+  WRITING_PRIMARY,
+  WRITING_INPUT,
+  type WritingJobTarget,
+} from "./writing-api";
+import { WritingActionButton } from "./WritingActionButton";
+import {
+  WritingReviewPanel,
+  type WritingRevisionSelection,
+} from "./WritingReviewPanel";
+import {
+  SKELETON_DIMENSIONS,
+  STORY_DOCTOR_DIMENSIONS,
+  writingRevisionIssues,
+  PLAN_DIMENSIONS,
+  UNIT_DIMENSIONS,
+} from "@/lib/screenplay/contracts";
+import { WritingHistory } from "./WritingHistory";
+import {
+  selectedWritingModuleBuiltins,
+  writingSettingsForJob,
+} from "@/lib/screenplay/settings";
+import { STORY_DOCTOR_SKILL } from "@/lib/screenplay/skills";
+import {
+  hasCurrentReview,
+  isSavedWritingArtifact,
+} from "@/lib/screenplay/presentation";
+
+export function WritingArtifactEditor({
+  snapshot,
+  busy: workspaceBusy,
+  jobTarget,
+  kind,
+  unitKey,
+  label,
+  blockedBy,
+  onContinueToPlan,
+  onSnapshot,
+  onJob,
+  onError,
+  onDirtyChange,
+  hasUnsaved = false,
+}: {
+  snapshot: WritingSnapshot;
+  busy: boolean;
+  jobTarget: WritingJobTarget | null;
+  kind: WritingArtifactKind;
+  unitKey: string;
+  label: string;
+  blockedBy?: string;
+  onContinueToPlan?: () => void;
+  onSnapshot: (s: WritingSnapshot) => void;
+  onJob: (
+    action: WritingAction,
+    kind: WritingArtifactKind,
+    unitKey: string,
+    candidateId?: string,
+    revisionIssueNumbers?: number[]
+  ) => Promise<void>;
+  onError: (message: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  hasUnsaved?: boolean;
+}) {
+  const artifact = snapshot.artifacts.find(
+    (a) => a.kind === kind && a.unitKey === unitKey
+  );
+  const [text, setText] = useState(artifact?.text ?? "");
+  const [structured, setStructured] = useState(
+    artifact ? JSON.stringify(artifact.content, null, 2) : "{}"
+  );
+  const [dirty, setDirty] = useState(false);
+  const [savingAction, setSavingAction] = useState<string | null>(null);
+  const saving = savingAction !== null;
+  const [advanced, setAdvanced] = useState(false);
+  const [candidateOpen, setCandidateOpen] = useState(false);
+  const [revisionSelection, setRevisionSelection] = useState<{
+    reviewKey: string;
+    numbers: number[];
+  } | null>(null);
+  const baseVersion = useRef(snapshot.version);
+  const [editBaseVersion, setEditBaseVersion] = useState(snapshot.version);
+  const dirtyRef = useRef(false);
+  const textArea = useRef<HTMLTextAreaElement>(null);
+  const revision = artifact?.revisionId;
+  useEffect(() => {
+    if (!dirtyRef.current) {
+      setText(artifact?.text ?? "");
+      setStructured(JSON.stringify(artifact?.content ?? {}, null, 2));
+      baseVersion.current = snapshot.version;
+    }
+  }, [revision, snapshot.version, artifact?.text, artifact?.content]);
+  const activeJob =
+    jobTarget?.artifactKind === kind && jobTarget.unitKey === unitKey
+      ? jobTarget
+      : null;
+  const activeAction = activeJob?.action;
+  const busy = workspaceBusy || !!snapshot.activeJob || saving;
+  const missingModel = (action: WritingAction) => {
+    const model = writingSettingsForJob(snapshot.settings, kind, action);
+    return !model.configId || !model.modelId;
+  };
+  const missingReviewModel = missingModel("review");
+  const missingWritingModel = missingModel(kind);
+  const generationBlocked = busy || hasUnsaved || dirty;
+  const hasCurrent = isSavedWritingArtifact(artifact);
+  const markDirty = () => {
+    if (!dirtyRef.current) {
+      baseVersion.current = snapshot.version;
+      setEditBaseVersion(snapshot.version);
+    }
+    dirtyRef.current = true;
+    setDirty(true);
+    onDirtyChange?.(true);
+  };
+  const patch = async (
+    data: Record<string, unknown>,
+    action: string,
+    useBase = false
+  ) => {
+    if (!artifact) return;
+    setSavingAction(action);
+    try {
+      const result = await writingRequest<WritingSnapshot>(
+        `${writingUrl(snapshot.id)}/artifacts`,
+        {
+          artifactId: artifact.id,
+          expectedVersion: useBase ? baseVersion.current : snapshot.version,
+          ...data,
+        },
+        "PATCH"
+      );
+      dirtyRef.current = false;
+      setDirty(false);
+      onDirtyChange?.(false);
+      onSnapshot(result);
+      onError("");
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "保存未完成；本地输入已保留");
+    } finally {
+      setSavingAction(null);
+    }
+  };
+  const save = async () => {
+    let content: Record<string, unknown> | undefined;
+    if (advanced) {
+      try {
+        const parsed: unknown = JSON.parse(structured);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+          throw Error();
+        content = parsed as Record<string, unknown>;
+      } catch {
+        onError("结构化内容应为有效 JSON 对象，本地修改仍保留");
+        return;
+      }
+    }
+    await patch(
+      { text, ...(content ? { content } : {}), locked: true },
+      "save",
+      true
+    );
+  };
+  const pass = !!artifact && hasCurrentReview(artifact);
+  const needsParse = hasCurrent && artifact?.projectionStatus === "stale";
+  const generating = activeAction === kind;
+  const parsing = activeAction === "parse";
+  const reviewing =
+    activeAction === "review" && !activeJob?.reviewCandidateRevisionId;
+  const reviewStatus = artifact?.review?.status;
+  const reportId = `writing-review-${kind}-${unitKey}`;
+  const skeleton = kind === "skeleton";
+  const planning = kind === "plan";
+  const revising = activeAction === "revise";
+  const polishing = activeAction === "polish";
+  const repairReviewing = reviewing && !!activeJob?.directRepair;
+  const usesStoryDoctor = artifact?.review
+    ? artifact.review.reviewSkill?.id === STORY_DOCTOR_SKILL.id
+    : selectedWritingModuleBuiltins(
+        snapshot.settings,
+        "skeletonReview"
+      ).includes(STORY_DOCTOR_SKILL.id) &&
+      snapshot.settings.skeletonSettings?.storyDoctorEnabled !== false;
+  const job = snapshot.jobs[0];
+  const failedJob =
+    !snapshot.activeJob &&
+    job?.artifactKind === kind &&
+    job.unitKey === unitKey &&
+    (job.status === "FAILED" ||
+      job.status === "FAILED_CONTENT" ||
+      job.status === "UNKNOWN" ||
+      (job.directRepair && job.status === "CONFLICT"))
+      ? job
+      : undefined;
+  const latestReviewFailed =
+    failedJob?.action === "review" && !failedJob.reviewCandidateRevisionId;
+  const unknownCall = snapshot.jobs.some((item) => item.status === "UNKNOWN");
+  const revisionIssues = writingRevisionIssues(artifact);
+  const automaticRevision = revisionIssues.some((issue) => issue.actionable);
+  const confirmable = revisionIssues
+    .filter((issue) => issue.canConfirm)
+    .map((issue) => issue.number);
+  const reviewKey = artifact?.review
+    ? `${artifact.revisionId}:${artifact.review.id ?? artifact.review.createdAt}`
+    : "";
+  const selectedNumbers =
+    reviewKey && revisionSelection?.reviewKey === reviewKey
+      ? revisionSelection.numbers.filter((number) =>
+          confirmable.includes(number)
+        )
+      : [];
+  const revisionBlocked = !automaticRevision && !confirmable.length;
+  const reviseButtonId = `${reportId}-revise`;
+  const selection: WritingRevisionSelection | undefined =
+    confirmable.length && !artifact?.locked
+      ? {
+          confirmable,
+          selected: selectedNumbers,
+          disabled: generationBlocked || missingModel("revise"),
+          reviseButtonId,
+          toggle: (number) => {
+            const numbers = selectedNumbers.includes(number)
+              ? selectedNumbers.filter((selected) => selected !== number)
+              : [...selectedNumbers, number];
+            setRevisionSelection({ reviewKey, numbers });
+          },
+        }
+      : undefined;
+  const revise = () => {
+    void onJob(
+      "revise",
+      kind,
+      unitKey,
+      undefined,
+      selectedNumbers.length ? selectedNumbers : undefined
+    );
+  };
+  let statusText: string | undefined;
+  if (saving) statusText = "正在保存修改…";
+  else if (generating)
+    statusText = `正在生成${label}，结果保存后会显示在这里。`;
+  else if (polishing) statusText = "正在润色台词，完成后将更新当前剧本。";
+  else if (parsing) statusText = "正在解析已保存的原稿…";
+  else if (repairReviewing)
+    statusText = `${label}已保存，正在审核修复后的版本。`;
+  else if (revising)
+    statusText = `正在按审核意见修复${label}，保存后会自动审核。`;
+  else if (reviewing) statusText = "正在审核当前版本。离开页面后审核会继续。";
+  else if (dirty) statusText = "保存修改后可继续解析和审核。";
+  else if (hasUnsaved) statusText = "请先保存本页其他修改。";
+  else if (workspaceBusy || snapshot.activeJob)
+    statusText = "本作品有其他操作正在进行。";
+  else if (needsParse) statusText = "原稿已保存。重新解析后可审核当前版本。";
+  let reviewText: string | undefined;
+  if (hasCurrent && artifact) {
+    if (latestReviewFailed)
+      reviewText = "本次审核未完成，请核对状态后重新审核。";
+    else if (pass) reviewText = "当前版本审核通过。";
+    else if (artifact.stale || reviewStatus === "stale")
+      reviewText = "当前稿需要重新审核。";
+    else if (reviewStatus === "needs_review")
+      reviewText = "当前版本审核已完成，需修订。";
+    else if (reviewStatus === "unknown") reviewText = "审核结果待核对。";
+    else reviewText = "当前版本待审核。";
+  }
+  return (
+    <section className="space-y-4" aria-label={label}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-lg font-semibold">{label}</h2>
+          {artifact && hasCurrent ? (
+            <p className="text-muted-foreground mt-1 text-xs">
+              版本 {artifact.version} ·{" "}
+              {dirty
+                ? "尚未保存"
+                : `已保存${new Date(snapshot.updatedAt).toLocaleTimeString("zh-CN")}`}{" "}
+              ·{" "}
+              {artifact.locked
+                ? "本对象已人工锁定"
+                : "允许 AI 在授权范围内完善"}
+            </p>
+          ) : artifact?.candidate || artifact?.skeletonCandidates?.length ? (
+            <p className="text-muted-foreground mt-1 text-xs">
+              仅有候选，当前正文尚未保存。
+            </p>
+          ) : null}
+        </div>
+        <div
+          role="group"
+          aria-label={`${label}操作`}
+          className="flex flex-wrap gap-2"
+        >
+          {artifact && (
+            <WritingActionButton
+              className={WRITING_PRIMARY}
+              pending={savingAction === "save"}
+              pendingLabel="保存中…"
+              disabled={!dirty || busy}
+              onClick={() => void save()}
+            >
+              保存并锁定
+            </WritingActionButton>
+          )}
+          {kind !== "skeleton" && !hasCurrent && (
+            <WritingActionButton
+              pending={generating}
+              pendingLabel={`生成${label}中…`}
+              className={WRITING_PRIMARY}
+              disabled={
+                generationBlocked ||
+                missingWritingModel ||
+                artifact?.locked ||
+                !!blockedBy
+              }
+              onClick={() => void onJob(kind, kind, unitKey)}
+            >
+              {hasCurrent ? "重新生成" : "生成"}
+              {label}
+            </WritingActionButton>
+          )}
+          {artifact && hasCurrent && (
+            <>
+              {needsParse && (
+                <WritingActionButton
+                  pending={parsing}
+                  pendingLabel="解析中…"
+                  className={WRITING_BUTTON}
+                  disabled={generationBlocked || missingModel("parse")}
+                  onClick={() => void onJob("parse", kind, unitKey)}
+                >
+                  {parsing ? "解析中…" : "重新解析原稿"}
+                </WritingActionButton>
+              )}
+              {kind === "script" && (
+                <WritingActionButton
+                  pending={polishing}
+                  pendingLabel="台词润色中…"
+                  className={WRITING_BUTTON}
+                  disabled={generationBlocked || artifact.locked}
+                  title={
+                    artifact.locked ? "此对象已锁定，请先解锁再润色" : undefined
+                  }
+                  onClick={() => void onJob("polish", kind, unitKey)}
+                >
+                  台词润色
+                </WritingActionButton>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      {kind === "skeleton" && needsParse && missingModel("parse") && (
+        <p className="text-muted-foreground text-xs">
+          解析原稿前，请在故事与需求中保存文字 AI 模型。
+        </p>
+      )}
+      {planning && !hasCurrent && missingWritingModel && (
+        <p className="text-muted-foreground text-xs">
+          请在上方选择并保存规划模型。
+        </p>
+      )}
+      {!hasCurrent && blockedBy && (
+        <p className="text-sm text-amber-200">
+          请先完成「{blockedBy}」的当前版本审核。
+        </p>
+      )}
+      {!hasCurrent && failedJob && (
+        <p className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-200">
+          {failedJob.error || "上次操作未完成，请重试生成。"}
+        </p>
+      )}
+      {artifact ? (
+        <>
+          {hasCurrent && artifact.stale && (
+            <p className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-200">
+              上游设定已更新，本稿仍保留；相关审核需要重新完成。
+            </p>
+          )}
+          {dirty && editBaseVersion !== snapshot.version && (
+            <p className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-200">
+              服务器已有较新版本；当前输入仍保留。保存冲突时可先复制文本，再重新载入。
+            </p>
+          )}
+          <label className="block text-sm">
+            {label}编辑区
+            <textarea
+              ref={textArea}
+              aria-label={`${label}编辑区`}
+              className={`${WRITING_INPUT} mt-2 min-h-72 font-mono leading-7`}
+              value={text}
+              onChange={(e) => {
+                markDirty();
+                setText(e.target.value);
+              }}
+              spellCheck={false}
+            />
+          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-muted-foreground text-xs">
+              {text.length.toLocaleString()} 字符 · 人工修改保存后会锁定当前稿
+            </p>
+            <div className="flex gap-2">
+              <button
+                className={WRITING_BUTTON}
+                disabled={saving}
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(text)
+                    .catch(() => onError("复制失败，请在编辑区手动复制"));
+                }}
+              >
+                复制正文
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <WritingActionButton
+              pending={savingAction === "lock"}
+              pendingLabel={artifact.locked ? "解锁中…" : "锁定中…"}
+              className={`${WRITING_BUTTON} flex items-center gap-1`}
+              disabled={busy || dirty}
+              onClick={() => void patch({ locked: !artifact.locked }, "lock")}
+            >
+              {artifact.locked ? <Unlock size={14} /> : <Lock size={14} />}{" "}
+              {artifact.locked ? "解锁此对象" : "锁定此对象"}
+            </WritingActionButton>
+            {kind === "script" && (
+              <WritingActionButton
+                pending={savingAction === "confirm"}
+                pendingLabel={
+                  artifact.confirmed ? "撤回确认中…" : "确认脚本中…"
+                }
+                className={WRITING_BUTTON}
+                disabled={busy || dirty || !pass}
+                onClick={() =>
+                  void patch({ confirmed: !artifact.confirmed }, "confirm")
+                }
+              >
+                {artifact.confirmed ? "撤回人工确认" : "确认当前脚本"}
+              </WritingActionButton>
+            )}
+            <button
+              className={WRITING_BUTTON}
+              disabled={saving}
+              onClick={() => setAdvanced(!advanced)}
+            >
+              {advanced ? "收起结构化编辑" : "结构化内容"}
+            </button>
+          </div>
+          {advanced && (
+            <label className="block text-xs">
+              结构化内容（修改后需重新核对）
+              <textarea
+                aria-label={`${label}结构化内容`}
+                className={`${WRITING_INPUT} mt-2 min-h-64 font-mono text-xs`}
+                value={structured}
+                onChange={(e) => {
+                  markDirty();
+                  setStructured(e.target.value);
+                }}
+              />
+            </label>
+          )}
+          {!!artifact.skeletonCandidates?.length && (
+            <section
+              aria-label="骨架候选方案"
+              className="border-primary/30 space-y-3 rounded-xl border p-4"
+            >
+              <h3 className="font-medium">骨架候选方案</h3>
+              <p className="text-muted-foreground text-xs">
+                选定一套后，以该方案启动独立审核。
+                {artifact.locked && " 当前稿已人工锁定，采用前需解锁。"}
+              </p>
+              <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+                {artifact.skeletonCandidates.map((option) => (
+                  <div
+                    key={option.revisionId}
+                    className="border-border min-w-0 space-y-2 rounded-lg border p-3"
+                  >
+                    <details>
+                      <summary className="cursor-pointer text-sm font-medium">
+                        方案 {option.option}
+                        {typeof option.content.title === "string" &&
+                          ` · ${option.content.title}`}
+                      </summary>
+                      <pre className="bg-background mt-2 max-h-80 overflow-auto rounded-lg p-3 text-xs break-words whitespace-pre-wrap">
+                        {option.text}
+                      </pre>
+                    </details>
+                    {typeof option.content.logline === "string" && (
+                      <p className="text-muted-foreground text-xs break-words">
+                        {option.content.logline}
+                      </p>
+                    )}
+                    <WritingActionButton
+                      pending={savingAction === option.revisionId}
+                      pendingLabel={`采用方案 ${option.option} 中…`}
+                      className={WRITING_PRIMARY}
+                      disabled={
+                        generationBlocked || artifact.locked || option.stale
+                      }
+                      onClick={() =>
+                        void patch(
+                          {
+                            applyCandidateRevisionId: option.revisionId,
+                          },
+                          option.revisionId
+                        )
+                      }
+                    >
+                      采用方案 {option.option}
+                    </WritingActionButton>
+                    {option.stale && (
+                      <p className="text-muted-foreground text-xs">
+                        需求或资料已更新，请重新生成方案。
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+          {!skeleton && !hasCurrent && artifact.candidate && (
+            <div className="border-primary/30 space-y-3 rounded-xl border p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-medium">生成结果已保留</p>
+                <button
+                  className={WRITING_BUTTON}
+                  onClick={() => setCandidateOpen(!candidateOpen)}
+                >
+                  {candidateOpen ? "收起候选" : "对比修改候选"}
+                </button>
+              </div>
+              {candidateOpen && (
+                <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+                  <div>
+                    <p className="mb-2 text-xs">当前稿</p>
+                    <pre className="bg-background max-h-96 overflow-auto rounded-lg p-3 text-xs break-words whitespace-pre-wrap">
+                      {artifact.text}
+                    </pre>
+                  </div>
+                  <div>
+                    <p className="mb-2 text-xs">修订候选</p>
+                    <pre className="bg-background max-h-96 overflow-auto rounded-lg p-3 text-xs break-words whitespace-pre-wrap">
+                      {artifact.candidate.text ||
+                        JSON.stringify(artifact.candidate.content, null, 2)}
+                    </pre>
+                  </div>
+                </div>
+              )}
+              {artifact.candidate.content.rejectedDraft === true ||
+              artifact.candidate.content.rejectedSkeletonAlternatives ===
+                true ||
+              artifact.candidate.content.rejectedSkeletonRevision === true ? (
+                <p className="text-muted-foreground text-xs">
+                  校验未通过。请核对原始返回或审核意见后重试。
+                </p>
+              ) : (
+                <WritingActionButton
+                  pending={savingAction === artifact.candidate?.revisionId}
+                  pendingLabel="应用候选中…"
+                  className={WRITING_PRIMARY}
+                  disabled={generationBlocked || artifact.locked}
+                  onClick={() =>
+                    void patch(
+                      {
+                        applyCandidateRevisionId:
+                          artifact.candidate!.revisionId,
+                      },
+                      artifact.candidate!.revisionId
+                    )
+                  }
+                >
+                  应用候选版本
+                </WritingActionButton>
+              )}
+              {artifact.locked && (
+                <p className="text-muted-foreground text-xs">
+                  请先明确解锁，再应用候选；旧稿会保留在版本记录中。
+                </p>
+              )}
+            </div>
+          )}
+          {hasCurrent && (
+            <WritingReviewPanel
+              id={reportId}
+              artifact={artifact}
+              label="十维自检"
+              reviewDimensions={
+                skeleton
+                  ? usesStoryDoctor
+                    ? STORY_DOCTOR_DIMENSIONS
+                    : SKELETON_DIMENSIONS
+                  : planning
+                    ? PLAN_DIMENSIONS
+                    : UNIT_DIMENSIONS
+              }
+              latestFailed={latestReviewFailed}
+              revisionSelection={selection}
+              onLocate={(evidence) => {
+                const field = textArea.current;
+                const index = text.indexOf(evidence);
+                if (!field || index < 0) {
+                  onError("当前编辑稿已改动，找不到这条审核引用。");
+                  return;
+                }
+                field.scrollIntoView({ block: "center" });
+                field.focus({ preventScroll: true });
+                field.setSelectionRange(index, index + evidence.length);
+              }}
+            />
+          )}
+          {!skeleton && (
+            <p role="status" className="text-muted-foreground text-sm">
+              {statusText ?? reviewText}
+            </p>
+          )}
+          {hasCurrent && (
+            <div className="space-y-2">
+              <div
+                className="grid gap-2 sm:flex sm:flex-wrap"
+                role="group"
+                aria-label={skeleton ? "骨架审核与修复" : `${label}审核与修复`}
+              >
+                <WritingActionButton
+                  pending={reviewing && !repairReviewing}
+                  pendingLabel="审核中…"
+                  className={WRITING_BUTTON}
+                  disabled={
+                    generationBlocked ||
+                    missingReviewModel ||
+                    needsParse ||
+                    unknownCall
+                  }
+                  onClick={() => void onJob("review", kind, unitKey)}
+                >
+                  {artifact.review ? "重新审核" : "审核当前版本"}
+                </WritingActionButton>
+                <WritingActionButton
+                  id={reviseButtonId}
+                  pending={revising || repairReviewing}
+                  pendingLabel={
+                    repairReviewing
+                      ? "自动审核中…"
+                      : skeleton
+                        ? "修复骨架中…"
+                        : "修复当前稿中…"
+                  }
+                  className={WRITING_PRIMARY}
+                  disabled={
+                    generationBlocked ||
+                    missingReviewModel ||
+                    artifact.locked ||
+                    needsParse ||
+                    unknownCall ||
+                    revisionBlocked ||
+                    (!automaticRevision && !selectedNumbers.length)
+                  }
+                  onClick={revise}
+                >
+                  按审核修复
+                </WritingActionButton>
+              </div>
+              <p role="status" className="text-muted-foreground text-sm">
+                {statusText ??
+                  (missingReviewModel
+                    ? planning
+                      ? "请在上方选择并保存规划模型。"
+                      : skeleton
+                        ? "请在上方选择并保存骨架审核模型。"
+                        : "请在故事与需求选择并保存文字 AI 模型。"
+                    : artifact.locked
+                      ? "当前稿已锁定。可审核稿件，解锁后可修复。"
+                      : artifact.stale || reviewStatus === "stale"
+                        ? "请重新审核当前版本后再修复。"
+                        : selectedNumbers.length
+                          ? `已选 ${selectedNumbers.length} 条建议，修复后会自动审核。`
+                          : confirmable.length && !automaticRevision
+                            ? "展开十维评分，勾选需要修复的建议。"
+                            : pass && revisionBlocked
+                              ? "当前版本审核通过，暂无可自动修复的问题。"
+                              : reviewText)}
+              </p>
+              {failedJob && (
+                <p className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-200">
+                  {failedJob.error || "上次操作未完成，已保存内容保留。"}
+                  {failedJob.status !== "UNKNOWN" &&
+                    (failedJob.action === "review"
+                      ? " 可审核当前版本。"
+                      : " 可核对当前审核意见后重试修复。")}
+                </p>
+              )}
+              {unknownCall && (
+                <a
+                  href="#writing-unknown"
+                  className="text-primary text-sm underline"
+                >
+                  核对上次调用后继续
+                </a>
+              )}
+              {onContinueToPlan && (
+                <button
+                  type="button"
+                  className={WRITING_BUTTON}
+                  disabled={generationBlocked}
+                  onClick={onContinueToPlan}
+                >
+                  使用当前骨架，继续全剧规划
+                </button>
+              )}
+            </div>
+          )}
+          <WritingHistory
+            snapshot={snapshot}
+            artifact={artifact}
+            label={label}
+            blocked={generationBlocked}
+            onSnapshot={onSnapshot}
+            onError={onError}
+          />
+        </>
+      ) : (
+        <div className="border-border text-muted-foreground rounded-xl border border-dashed p-8 text-center text-sm">
+          尚未生成{label}。生成结果会保存为独立版本，可随时回来继续。
+        </div>
+      )}
+    </section>
+  );
+}

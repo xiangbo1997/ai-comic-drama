@@ -72,6 +72,12 @@ export interface GenerationParams {
    * 刻意不加 Project.genre 列 —— 题材是创作参数，与 generationParams 的其它参数同质。
    */
   genre?: string;
+  /** 剧本撰写保存的设定，供时间分镜生成短剧脚本。 */
+  dramaWriting?: {
+    worldview: string;
+    protagonist: string;
+    research?: { taskId: string; genre: string; style: string };
+  };
   /**
    * 混合出片策略（一键管线 generate_videos 步骤读取）：
    *   - "full"（缺省）：全部镜生成视频，行为不变；

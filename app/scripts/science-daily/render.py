@@ -285,6 +285,42 @@ def diagram(d, spec, t):
 
 
 def frame(topic, scene, local, duration, episode, cover=False):
+    if scene["diagram"]["kind"] in ("iceSurface", "snowChain", "nightStack"):
+        import ice_chain_night
+        if cover:
+            return ice_chain_night.cover(topic, episode)
+        return ice_chain_night.render_frame(topic, scene, local, duration, episode)
+    if scene["diagram"]["kind"] in ("heatRecovery", "floorStorage", "magneticHysteresis"):
+        import heat_magnet
+        if cover:
+            return heat_magnet.cover(topic, episode)
+        return heat_magnet.render_frame(topic, scene, local, duration, episode)
+    if scene["diagram"]["kind"] in ("soundMasking", "crtScan", "plasmaCell"):
+        import sound_crt_plasma
+        if cover:
+            return sound_crt_plasma.cover(topic, episode)
+        return sound_crt_plasma.render_frame(topic, scene, local, duration, episode)
+    if scene["diagram"]["kind"] in ("rubberHysteresis", "dcMotor", "foilBuoyancy"):
+        import rubber_motor_buoyancy
+        if cover:
+            return rubber_motor_buoyancy.cover(topic, episode)
+        return rubber_motor_buoyancy.render_frame(topic, scene, local, duration, episode)
+    if scene["diagram"]["kind"] in ("dualMic", "lcdColor", "openBoiling"):
+        import mic_rgb_boiling
+        if cover:
+            return mic_rgb_boiling.cover(topic, episode)
+        return mic_rgb_boiling.render_frame(topic, scene, local, duration, episode)
+    if scene["diagram"]["kind"] in ("lcdPixel", "earIsolation", "massBalance"):
+        import pixel_ear_balance
+        if cover:
+            return pixel_ear_balance.cover(topic, episode)
+        return pixel_ear_balance.render_frame(topic, scene, local, duration, episode)
+    if scene["diagram"]["kind"] in ["inductionCooktop","evaporation","leverArm"]:
+        import everyday_mechanics
+        return everyday_mechanics.cover(topic,episode) if cover else everyday_mechanics.render_frame(topic,scene,local,duration,episode)
+    if scene["diagram"]["kind"] in ["moire","thinFilm","bimetal"]:
+        import optics_thermostat
+        return optics_thermostat.cover(topic,episode) if cover else optics_thermostat.render_frame(topic,scene,local,duration,episode)
     if scene["diagram"]["kind"] in ["noiseCancellation","polarization","induction"]:
         import mechanisms
         return mechanisms.cover(topic,episode) if cover else mechanisms.render_frame(topic,scene,local,duration,episode)

@@ -1,0 +1,328 @@
+import type { SkeletonRevisionDetails } from "./skeleton-revision";
+
+import type { DramaTechnique } from "./techniques";
+import type {
+  CatalogWritingSkillId,
+  PlanningSkillId,
+  WritingSkillModule,
+  WritingSkillId,
+  WritingSkillVersion,
+} from "./skills";
+import type {
+  WritingSpecialRequirement,
+  WRITING_REFERENCE_INTENTS,
+} from "./tags";
+
+export type WritingMedium = "short_drama" | "film" | "spoken_ad";
+export type WritingSkillSnapshot = {
+  id: string;
+  name: string;
+  content: string;
+  version: number;
+};
+export type WritingSkillSelection = {
+  skillIds?: WritingSkillId[];
+  personalSkills?: WritingSkillSnapshot[];
+};
+export type WritingModuleSkills = {
+  builtinIds?: CatalogWritingSkillId[];
+  personalSkills?: WritingSkillSnapshot[];
+};
+export type WritingSkeletonSettings = {
+  model?: { configId: string; modelId: string };
+  skills?: WritingSkillSelection;
+  storyDoctorEnabled?: boolean;
+};
+export type WritingPlanningSettings = {
+  model?: { configId: string; modelId: string };
+  skillId?: PlanningSkillId;
+};
+export interface WritingTagTemplate {
+  id: string;
+  name: string;
+  tags: string[];
+}
+export type WritingSpecification =
+  | {
+      medium: "short_drama";
+      episodeCount: number;
+      targetEpisodeSeconds: number;
+    }
+  | { medium: "film"; targetRuntimeSeconds: number; sceneCount: number }
+  | {
+      medium: "spoken_ad";
+      targetSeconds: number;
+      segmentCount: number;
+      audience: string;
+      productClaims: Array<{ id: string; claim: string; evidence: string }>;
+      callToAction: string;
+    };
+export interface WritingSettings extends WritingSkillSelection {
+  moduleSkills?: Partial<Record<WritingSkillModule, WritingModuleSkills>>;
+  specification: WritingSpecification;
+  technique?: DramaTechnique;
+  skeletonSettings?: WritingSkeletonSettings;
+  planSettings?: WritingPlanningSettings;
+  commerceBrief?: Pick<
+    Extract<WritingSpecification, { medium: "spoken_ad" }>,
+    "audience" | "productClaims" | "callToAction"
+  >;
+  requirements: string;
+  tags: string[];
+  specialRequirements?: WritingSpecialRequirement[];
+  referenceIntent?: (typeof WRITING_REFERENCE_INTENTS)[number];
+  referencePrimaryId?: string;
+  mustKeep: string;
+  avoid: string;
+  expression: string;
+  creationMode: "original" | "faithful_adaptation" | "authorized_adaptation";
+  wordsPerUnit: number;
+  configId: string;
+  modelId: string;
+  authorId: string | null;
+  referenceIds: string[];
+  style: string;
+  aspectRatio: "9:16" | "16:9" | "1:1";
+}
+export type WritingArtifactKind =
+  | "skeleton"
+  | "plan"
+  | "outline"
+  | "beats"
+  | "script";
+export type WritingAction =
+  | "skeleton"
+  | "plan"
+  | "outline"
+  | "beats"
+  | "script"
+  | "review"
+  | "revise"
+  | "polish"
+  | "parse"
+  | "final_review";
+export interface WritingDimension {
+  key: string;
+  label: string;
+  status: "assessed" | "unknown" | "not_applicable";
+  score: number | null;
+  reason: string;
+  evidence: string[];
+}
+export interface WritingIssue {
+  severity: "critical" | "warning" | "suggestion";
+  dimensionKey?: string;
+  priority?: "P0" | "P1" | "P2" | "P3";
+  source?: "validation";
+  followUp?: "readthrough" | "production";
+  location: string;
+  message: string;
+  evidence: string;
+  proposedChange: string;
+  episodes?: number[];
+  comparison?: { before: string; after: string } | null;
+  repair?: "automatic" | "author" | "follow_up";
+}
+export interface WritingReview {
+  id?: string;
+  action?: "review" | "final_review";
+  status: "pass" | "needs_review" | "unknown" | "stale";
+  summary: string;
+  dimensions: WritingDimension[];
+  issues: WritingIssue[];
+  contentHash: string;
+  dependenciesHash: string;
+  readManifest: Array<{
+    id: string;
+    hash: string;
+    scope: "full" | "excerpt" | "summary";
+    historical?: true;
+  }>;
+  model: string;
+  reviewSkill?: {
+    id: string;
+    version: string;
+    digest: string;
+    sourceRevisionId: string;
+    coveredEpisodes?: number[];
+    recheck?: Record<string, "clear" | "advisory" | "issues" | "unknown">;
+  };
+  createdAt: string;
+}
+export interface WritingCandidateSnapshot {
+  revisionId: string;
+  contentHash?: string;
+  text: string;
+  content: Record<string, unknown>;
+  skeletonRevision?: SkeletonRevisionDetails & {
+    stale: boolean;
+    parentRevisionId?: string;
+    parentReviewId?: string;
+    review: WritingReview | null;
+  };
+  planningRevision?: { stale: boolean; review: WritingReview | null };
+}
+export interface WritingArtifactSnapshot {
+  id: string;
+  kind: WritingArtifactKind;
+  unitKey: string;
+  revisionId: string;
+  version: number;
+  content: Record<string, unknown>;
+  text: string;
+  contentHash: string;
+  dependenciesHash: string;
+  locked: boolean;
+  stale: boolean;
+  confirmed: boolean;
+  projectionStatus: "current" | "stale";
+  review: WritingReview | null;
+  planningImpact?: {
+    changedUnits: string[];
+    nextUnits: string[];
+    characters: string[];
+    storylines: string[];
+    relationships: string[];
+    threads: string[];
+    continuity: string[];
+  };
+  automaticRevisionDepth?: number;
+  automaticRevisionFailed?: boolean;
+  candidate?: WritingCandidateSnapshot;
+  skeletonCandidates?: Array<
+    WritingCandidateSnapshot & { option: number; stale?: boolean }
+  >;
+}
+export interface WritingUnitSnapshot {
+  id: string;
+  key: string;
+  order: number;
+  title: string;
+  unitType: "episode" | "scene" | "segment";
+  parentKey: string | null;
+  summary: string;
+}
+export interface WritingJobSnapshot {
+  id: string;
+  reviewCandidateRevisionId?: string;
+  directRepair?: boolean;
+  action: WritingAction;
+  artifactKind: WritingArtifactKind;
+  unitKey: string;
+  status: string;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface WritingReferenceSnapshot {
+  id: string;
+  title: string;
+  length: number;
+  hash: string;
+  blocks: number;
+  createdAt: string;
+}
+export interface WritingAuthorSnapshot {
+  id: string;
+  name: string;
+  profile: string;
+  version: number;
+}
+export interface WritingRunScope {
+  planRevisionId: string;
+  unitKeys: string[];
+}
+export interface WritingSnapshot {
+  id: string;
+  title: string;
+  version: number;
+  settings: WritingSettings;
+  status: string;
+  runMode: "step" | "auto";
+  runScope?: WritingRunScope | null;
+  budgetLimit: number;
+  budgetUsed: number;
+  activeJob: WritingJobSnapshot | null;
+  error: string | null;
+  units: WritingUnitSnapshot[];
+  artifacts: WritingArtifactSnapshot[];
+  finalReview?: WritingReview | null;
+  references: WritingReferenceSnapshot[];
+  jobs: WritingJobSnapshot[];
+  updatedAt: string;
+}
+export interface WritingGenerationContext {
+  settings: WritingSettings;
+  builtinSkills?: WritingSkillVersion[];
+  personalSkills?: WritingSkillSnapshot[];
+  action: WritingAction;
+  artifactKind: WritingArtifactKind;
+  unitKey: string;
+  unit: WritingUnitSnapshot | null;
+  artifacts: WritingArtifactSnapshot[];
+  units: WritingUnitSnapshot[];
+  author: { name: string; profile: string } | null;
+  referenceExcerpts: Array<{
+    id: string;
+    hash: string;
+    block: number;
+    start: number;
+    end: number;
+    text: string;
+    isEnding?: boolean;
+    title?: string;
+  }>;
+  target: WritingArtifactSnapshot | null;
+  review: WritingReview | null;
+  priorRepairReview?: WritingReview;
+  storyDoctorEnabled?: boolean;
+  skeletonOptionCount?: number;
+  revisionIssueNumbers?: number[];
+  reviewingSkeletonCandidate?: SkeletonRevisionDetails;
+  skeletonRepairChanges?: SkeletonRevisionDetails;
+  originalSkeleton?: WritingArtifactSnapshot;
+  revisionMemory?: Array<{
+    revisionId: string;
+    changes: string[];
+    pending: string[];
+    review?: { status: WritingReview["status"]; summary: string };
+  }>;
+}
+export interface WritingEngineResult {
+  content: Record<string, unknown>;
+  text: string;
+  skeletonAlternatives?: Array<
+    Pick<WritingCandidateSnapshot, "content" | "text">
+  >;
+  review?: Omit<WritingReview, "id">;
+  units?: Array<{
+    key: string;
+    order: number;
+    title: string;
+    unitType: "episode" | "scene" | "segment";
+    parentKey: string | null;
+    summary: string;
+  }>;
+  projectionStatus?: "current" | "stale";
+  skeletonRevision?: SkeletonRevisionDetails;
+  referenceManifest?: Array<{
+    id: string;
+    hash: string;
+    block: number;
+    start: number;
+    end: number;
+  }>;
+}
+export interface WritingJobRequest {
+  action: WritingAction;
+  artifactKind: WritingArtifactKind;
+  unitKey: string;
+  idempotencyKey: string;
+  expectedVersion: number;
+  auto?: boolean;
+  budgetLimit?: number;
+  reviewCandidateRevisionId?: string;
+  revisionIssueNumbers?: number[];
+  scope?: WritingRunScope | null;
+  skeletonOptionCount?: number;
+}

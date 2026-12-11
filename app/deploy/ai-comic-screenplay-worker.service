@@ -1,0 +1,24 @@
+[Unit]
+Description=AI Comic Drama durable screenplay text worker
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/software/ai-comic-drama/app
+EnvironmentFile=/software/ai-comic-drama/app/.env.local
+Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--max-old-space-size=768
+ExecStartPre=/usr/bin/node /software/ai-comic-drama/app/build/screenplay-worker.cjs --check
+ExecStart=/usr/bin/node /software/ai-comic-drama/app/build/screenplay-worker.cjs
+Restart=on-failure
+RestartSec=5
+# 660 秒模型调用结束后保留 30 秒用于保存和退出。
+TimeoutStopSec=690
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

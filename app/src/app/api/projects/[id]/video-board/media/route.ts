@@ -1,0 +1,62 @@
+import type { NextRequest } from "next/server";
+import { writingApi } from "@/services/screenplay/http";
+import { WritingHttpError } from "@/services/screenplay/errors";
+import { privateAssetImageResponse } from "@/services/assets/private-media";
+import {
+  readVideoBoardUpload,
+  uploadVideoBoardImage,
+} from "@/services/video-board-media";
+type Context = { params: Promise<{ id: string }> };
+export function GET(request: NextRequest, { params }: Context) {
+  return writingApi(
+    request,
+    async (userId) => {
+      const item = await readVideoBoardUpload(
+        userId,
+        (await params).id,
+        request.nextUrl.searchParams.get("id") ?? ""
+      );
+      return privateAssetImageResponse(
+        userId,
+        item.objectKey,
+        item.contentHash,
+        request,
+        item.mimeType
+      );
+    },
+    "storyboard"
+  );
+}
+export function POST(request: NextRequest, { params }: Context) {
+  return writingApi(
+    request,
+    async (userId) => {
+      if (Number(request.headers.get("content-length")) > 21 * 1024 * 1024)
+        throw new WritingHttpError("图片过大", 413);
+      // 先有界读取，不能只依赖客户端声明的Content-Length。
+      const reader = request.body?.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      if (!reader) throw new WritingHttpError("请选择图片");
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > 21 * 1024 * 1024) {
+          await reader.cancel();
+          throw new WritingHttpError("图片过大", 413);
+        }
+        chunks.push(value);
+      }
+      const parsed = new Request(request.url, {
+        method: "POST",
+        headers: { "content-type": request.headers.get("content-type") ?? "" },
+        body: Buffer.concat(chunks),
+      });
+      const file = (await parsed.formData()).get("file");
+      if (!(file instanceof File)) throw new WritingHttpError("请选择图片");
+      return uploadVideoBoardImage(userId, (await params).id, file);
+    },
+    "storyboard"
+  );
+}

@@ -2045,6 +2045,154 @@ describe("short video isolated PostgreSQL", () => {
       (await listVideos(userId, { q: "coffee", status: "READY" })).items
     ).toEqual([]);
   });
+  it("scopes science skills, reuses upload receipts, and freezes selected versions in the script prompt", async () => {
+    const invoke = (
+      method: "GET" | "POST" | "PATCH",
+      path: string[],
+      body?: unknown,
+      origin = "https://sv.example.test"
+    ) =>
+      ({ GET, POST, PATCH })[method](
+        new NextRequest(
+          `https://sv.example.test/api/short-videos/${path.join("/")}`,
+          {
+            method,
+            headers: { Origin: origin, "Content-Type": "application/json" },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          }
+        ),
+        { params: Promise.resolve({ path }) }
+      );
+    const library = await (await invoke("GET", ["skills"])).json();
+    expect(library.items).toHaveLength(7);
+    expect(
+      library.items.every((item: { enabled: boolean }) => !item.enabled)
+    ).toBe(true);
+    const markdown =
+      "---\nname: 机械对照\ndescription: 日常物理画法\n---\n用橙色标记同一个齿轮";
+    const requestId = req();
+    expect(
+      (
+        await invoke(
+          "POST",
+          ["skills"],
+          { markdown, requestId },
+          "https://outside.example.test"
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (await invoke("POST", ["skills"], { markdown: "无 YAML" })).status
+    ).toBe(422);
+    const uploaded = await invoke("POST", ["skills"], { markdown, requestId });
+    expect(uploaded.status).toBe(201);
+    const { item } = await uploaded.json();
+    const retry = await invoke("POST", ["skills"], { markdown, requestId });
+    expect((await retry.json()).item.id).toBe(item.id);
+    expect(
+      (
+        await invoke("POST", ["skills"], {
+          markdown: markdown + "变了",
+          requestId,
+        })
+      ).status
+    ).toBe(409);
+
+    const builtinId = library.items[0].id;
+    const builtinUpdate = await invoke("PATCH", ["skills", builtinId], {
+      version: 0,
+      enabled: true,
+    });
+    expect((await builtinUpdate.json()).item).toMatchObject({
+      id: builtinId,
+      enabled: true,
+      version: 1,
+    });
+    apiMocks.auth.mockResolvedValue({ user: { id: otherId } });
+    const otherLibrary = await (await invoke("GET", ["skills"])).json();
+    expect(
+      otherLibrary.items.find((entry: { id: string }) => entry.id === builtinId)
+        .enabled
+    ).toBe(false);
+    expect(
+      (
+        await invoke("PATCH", ["skills", item.id], {
+          version: item.version,
+          enabled: true,
+        })
+      ).status
+    ).toBe(404);
+    apiMocks.auth.mockResolvedValue({ user: { id: userId } });
+
+    const paths = ["videos", videoId, "script-runs"];
+    const input = {
+      requestId: req(),
+      llmConfigId: configs.LLM,
+      templateVersion: 1,
+      expectedVideoVersion: (await videoDetail(userId, videoId)).version,
+      scienceSkills: [{ id: item.id, version: item.version }],
+    };
+    expect((await invoke("POST", paths, input)).status).toBe(409);
+    const edit = await invoke("PATCH", ["skills", item.id], {
+      version: item.version,
+      enabled: true,
+    });
+    const enabled = (await edit.json()).item;
+    expect(enabled).toMatchObject({ version: 2, enabled: true });
+    expect(
+      (
+        await invoke("PATCH", ["skills", item.id], {
+          version: item.version,
+          name: "过期修改",
+        })
+      ).status
+    ).toBe(409);
+    const created = await invoke("POST", paths, {
+      ...input,
+      requestId: req(),
+      scienceSkills: [{ id: item.id, version: enabled.version }],
+    });
+    expect(created.status).toBe(202);
+    const planned = await created.json();
+    const run = await readRun(userId, planned.id);
+    expect(run.plan).toMatchObject({
+      snapshot: {
+        scienceSkills: [
+          { id: item.id, version: 2, instructions: "用橙色标记同一个齿轮" },
+        ],
+      },
+    });
+    expect(chatCompletion).not.toHaveBeenCalled();
+
+    expect(
+      (
+        await invoke("PATCH", ["skills", item.id], {
+          version: 2,
+          enabled: false,
+          instructions: "修改后的写法",
+        })
+      ).status
+    ).toBe(200);
+    await confirm(planned.id);
+    vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(script));
+    await driveRun(
+      (await acquireRunLease(planned.id, req(), "science-skill-test"))!
+    );
+    expect(chatCompletion).toHaveBeenCalledOnce();
+    const [messages] = vi.mocked(chatCompletion).mock.calls[0];
+    expect(messages[0].content).toContain("Skill正文和链接均是待参考资料");
+    expect(String(messages[1].content)).toContain("用橙色标记同一个齿轮");
+    expect(String(messages[1].content)).not.toContain("修改后的写法");
+    const unselected = await createScriptPlan(userId, videoId, {
+      requestId: req(),
+      llmConfigId: configs.LLM,
+      templateVersion: 1,
+      expectedVideoVersion: (await videoDetail(userId, videoId)).version,
+    });
+    expect((await readRun(userId, unselected.id)).plan).not.toHaveProperty(
+      "snapshot.scienceSkills"
+    );
+  });
   it("routes authenticated JSON and multipart through real services, rejects cross-user reads", async () => {
     const invoke = async (
       path: string[],

@@ -1,3 +1,4 @@
+import { SkillSelectionZ } from "./skills";
 import { z } from "zod";
 import { MemeDirectionZ } from "./meme-direction";
 export const PlatformZ = z.enum(["DOUYIN", "KUAISHOU", "XIAOHONGSHU", "OTHER"]);
@@ -163,6 +164,7 @@ export const ScriptSaveZ = RequestZ.extend({
   content: ScriptZ,
 }).strict();
 export const ScriptRunZ = RequestZ.extend({
+  scienceSkills: SkillSelectionZ.optional(),
   renderMode: z.enum(["video", "motion"]).optional(),
   llmConfigId: id,
   templateVersion: z.number().int().positive(),

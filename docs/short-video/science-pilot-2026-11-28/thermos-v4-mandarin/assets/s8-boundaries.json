@@ -1,0 +1,86 @@
+[
+  {
+    "type": "WordBoundary",
+    "offset": 1015410,
+    "duration": 3479580,
+    "text": "所以"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 7974160,
+    "duration": 5541250,
+    "text": "保温杯"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 13773330,
+    "duration": 1417500,
+    "text": "不"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 15190830,
+    "duration": 4252500,
+    "text": "加热"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 20602910,
+    "duration": 1675410,
+    "text": "也"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 22278330,
+    "duration": 1030830,
+    "text": "不"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 23309160,
+    "duration": 3737080,
+    "text": "制冷"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 30010410,
+    "duration": 1675000,
+    "text": "只"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 31685410,
+    "duration": 1417500,
+    "text": "让"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 33232080,
+    "duration": 4252500,
+    "text": "热量"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 37742080,
+    "duration": 4381250,
+    "text": "进出"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 42123750,
+    "duration": 1160000,
+    "text": "得"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 43412500,
+    "duration": 2706250,
+    "text": "更"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 46118750,
+    "duration": 2190830,
+    "text": "慢"
+  }
+]

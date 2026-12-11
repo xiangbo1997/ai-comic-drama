@@ -17,6 +17,13 @@ import { getUserLLMConfig } from "@/lib/ai-config";
 import { checkTextSafety } from "@/lib/content-safety";
 import { runStructuredDraft } from "@/services/assist-draft";
 import { generateDramaScript } from "@/services/drama-script";
+import { DramaScriptReviewError } from "@/services/drama-script";
+import { hasCurrentPassingDramaHookReview } from "@/lib/drama-hook-review";
+import {
+  dramaResearchDate,
+  loadDramaResearch,
+} from "@/services/drama-market-research";
+import { DramaResearchInputZ } from "@/lib/drama-market-research";
 import {
   derivePreviousEpisodeRecap,
   readStoredGenre,
@@ -253,6 +260,14 @@ export function registerTools(server: McpServer, ctx: McpToolContext): void {
           .describe("目标时长（秒），短剧常用 60-120"),
         aspectRatio: z.string().max(20).optional().describe("画幅"),
         style: z.enum(STYLE_VALUES).optional().describe(STYLE_DESCRIPTION),
+        researchTaskId: z
+          .string()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe(
+            "本项目已完成的研究任务ID；缺省会实际查询剧查查公开入口与公开报道"
+          ),
       }),
       outputSchema: z.object({
         scriptId: z.string(),
@@ -323,7 +338,15 @@ export function registerTools(server: McpServer, ctx: McpToolContext): void {
         ...(args.style ? { style: args.style } : {}),
         ...(genre ? { genre } : {}),
         ...(previousEpisodeRecap ? { previousEpisodeRecap } : {}),
+        researchAsOf: dramaResearchDate(),
       };
+      if (args.researchTaskId)
+        input.marketResearch = await loadDramaResearch(
+          ctx.userId,
+          args.projectId,
+          args.researchTaskId,
+          DramaResearchInputZ.parse(input)
+        );
 
       // 长任务期间定期心跳，避免客户端 5 分钟空闲超时
       let pct = 10;
@@ -335,7 +358,31 @@ export function registerTools(server: McpServer, ctx: McpToolContext): void {
       let artifact: DramaScriptArtifact;
       try {
         await notifyProgress(10, "AI 正在创作剧本…");
-        artifact = await generateDramaScript(input, llmConfig ?? undefined);
+        artifact = await generateDramaScript(input, llmConfig ?? undefined, {
+          userId: ctx.userId,
+        });
+      } catch (error) {
+        if (error instanceof DramaScriptReviewError) {
+          const rejected = await prisma.generationTask.create({
+            data: {
+              projectId: project.id,
+              type: "SCRIPT_PARSE",
+              status: "FAILED",
+              input: {
+                kind: "drama_script",
+                userId: ctx.userId,
+                projectId: project.id,
+              },
+              output: {
+                rejectedDraft: JSON.parse(JSON.stringify(error.artifact)),
+              },
+              error: error.message.slice(0, 2000),
+              completedAt: new Date(),
+            },
+          });
+          return fail(`${error.message}；待修稿任务：${rejected.id}`);
+        }
+        throw error;
       } finally {
         clearInterval(heartbeat);
       }
@@ -426,6 +473,8 @@ export function registerTools(server: McpServer, ctx: McpToolContext): void {
       if (!doc?.scenes?.length) {
         return fail("脚本内容为空，请先用 generate_drama_script 生成脚本");
       }
+      if (!hasCurrentPassingDramaHookReview(doc))
+        return fail("稿件缺少当前有效的钩子审核，请重新创作并审核后应用分镜");
 
       const characters = await prisma.projectCharacter.findMany({
         where: { projectId: project.id },

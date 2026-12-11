@@ -13,6 +13,8 @@ import {
   assertVisualQuality,
 } from "../../scripts/science-daily/contracts";
 
+import { assertProductionReadiness } from "../../scripts/science-daily/production-readiness";
+
 const source = {
   id: "source-1",
   url: "https://www.kepuchina.cn/article/123",
@@ -159,6 +161,60 @@ describe("每日三条科普的内容边界与证据", () => {
       );
       expect(DiagramZ.safeParse({ ...base, kind }).success).toBe(false);
     }
+  });
+  it.each([
+    [
+      "elastic-hysteresis-heating",
+      "rubberHysteresis",
+      "rubber-loop",
+      "rubber-work",
+    ],
+    ["electric-motor-magnetic-force", "dcMotor", "motor-force", "motor-switch"],
+    [
+      "foil-boat-water-displacement",
+      "foilBuoyancy",
+      "foil-displace",
+      "foil-compare",
+    ],
+    [
+      "dual-microphone-spatial-noise-rejection",
+      "dualMic",
+      "mic-paths",
+      "mic-subtract",
+    ],
+    ["lcd-subpixel-color-filtering", "lcdColor", "rgb-filter", "rgb-mix"],
+    [
+      "boiling-temperature-plateau",
+      "openBoiling",
+      "boil-phase",
+      "boil-compare",
+    ],
+  ])("要求 %s 的解释和对比均使用实际专用图", (key, kind, explain, compare) => {
+    const draft = topic(key);
+    expect(() => assertProductionReadiness({ topics: [draft] })).toThrow(
+      "专用机制模式不匹配"
+    );
+    const explanation = draft.scenes.find(
+      (scene) => scene.stage === "explain"
+    )!;
+    const comparison = draft.scenes.find((scene) => scene.stage === "compare")!;
+    explanation.diagram = DiagramZ.parse({
+      ...explanation.diagram,
+      kind,
+      mode: explain,
+    });
+    expect(() => assertProductionReadiness({ topics: [draft] })).toThrow(
+      "专用机制模式不匹配"
+    );
+    comparison.diagram = DiagramZ.parse({
+      ...comparison.diagram,
+      kind,
+      mode: compare,
+    });
+    expect(() => assertProductionReadiness({ topics: [draft] })).not.toThrow();
+    expect(
+      DiagramZ.safeParse({ ...comparison.diagram, mode: "open-sealed" }).success
+    ).toBe(false);
   });
   it("专用图固定模式可补显示字段，但不能自动修改物理模式或错误输入", () => {
     const d = DiagramZ.parse({
@@ -325,6 +381,9 @@ it("新机制图必须选择匹配的实际模式，不能用旧网格波形冒�
     ["noiseCancellation", "headphones", "pressure-sum"],
     ["polarization", "screen", "projection"],
     ["induction", "toothbrush", "two-coils"],
+    ["moire", "window", "mesh-close"],
+    ["thinFilm", "bubble", "film-rays"],
+    ["bimetal", "kettle", "strip-bend"],
   ]) {
     expect(
       DiagramZ.safeParse({ kind, object, mode, message: "机制图解" }).success

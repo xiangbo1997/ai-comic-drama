@@ -19,6 +19,7 @@ import {
 } from "@/lib/tts-voice";
 import { applyEmotionSpeed, NARRATION_SPEED_FACTOR } from "@/lib/tts-emotion";
 import { z } from "zod";
+import { resolveStoryboardVoice } from "@/services/video-storyboard";
 const log = createLogger("api:generate:tts");
 
 // TTS 成本：每100字 2积分
@@ -99,6 +100,21 @@ export async function POST(request: NextRequest) {
     // 复用到后台 run，避免二次查询。缺失时 protocol 视为空家族。
     const ttsConfig = await getUserTTSConfig(userId, ttsConfigId);
     const activeFamily = normalizeVoiceFamily(ttsConfig?.protocol);
+    // 资产试听显式绑定所选音色的模型家族，避免用其他厂商合成或扣费。
+    if (body.voiceProvider !== undefined) {
+      const expectedFamily =
+        typeof body.voiceProvider === "string" &&
+        normalizeVoiceFamily(body.voiceProvider);
+      if (!expectedFamily || expectedFamily !== activeFamily) {
+        return NextResponse.json(
+          {
+            error:
+              "当前语音模型与所选音色不兼容，请在模型设置中启用火山语音后重试。",
+          },
+          { status: 400 }
+        );
+      }
+    }
 
     /*
      * voiceId 解析顺序：
@@ -218,6 +234,30 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Scene not found" }, { status: 404 });
       }
       sceneEmotion = ownsScene.emotion ?? undefined;
+      if (
+        !voiceIdFromBody &&
+        kind === "dialogue" &&
+        typeof sceneId === "string" &&
+        typeof projectId === "string"
+      ) {
+        const voice = await resolveStoryboardVoice(userId, projectId, sceneId);
+        if (voice) {
+          const resolved = resolveDialogueVoiceId({
+            characterVoiceId: voice.id,
+            characterVoiceProvider: voice.provider,
+            activeFamily,
+          });
+          if (!resolved)
+            return NextResponse.json(
+              {
+                error:
+                  "本镜角色音色与当前配音模型不匹配，请切换到该音色的配音服务。",
+              },
+              { status: 409 }
+            );
+          voiceId = resolved;
+        }
+      }
     }
 
     // 如果有场景ID，先更新状态为处理中

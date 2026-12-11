@@ -1,0 +1,1821 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { WritingHistory } from "./WritingHistory";
+import { readWritingDraft, storeWritingDraft } from "./writing-draft-storage";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { screenplayStoryboardHref } from "@/lib/screenplay/storyboard-source";
+import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowLeft,
+  Loader2,
+  Pause,
+  Play,
+  BookOpen,
+  Download,
+  ExternalLink,
+} from "lucide-react";
+import type {
+  WritingAction,
+  WritingArtifactKind,
+  WritingAuthorSnapshot,
+  WritingSettings,
+  WritingSnapshot,
+  WritingRunScope,
+} from "@/lib/screenplay/types";
+import {
+  nextWritingStep,
+  writingProgress,
+  writingUpstreamKinds,
+  writingUpstreamReady,
+} from "@/lib/screenplay/contracts";
+import {
+  estimateWritingCalls,
+  hasCurrentReview,
+  MAX_WRITING_CALLS,
+  writingPartProgress,
+} from "@/lib/screenplay/presentation";
+import { WritingSettingsForm } from "./WritingSettingsForm";
+import { WritingStageSettings } from "./WritingStageSettings";
+import { writingSettingsForJob } from "@/lib/screenplay/settings";
+import { WritingAuthors } from "./WritingAuthors";
+import { WritingReferences } from "./WritingReferences";
+import { WritingArtifactEditor } from "./WritingArtifactEditor";
+import { WritingActionButton } from "./WritingActionButton";
+import { WritingReviewPanel } from "./WritingReviewPanel";
+import { WritingStoryCanvas } from "./WritingStoryCanvas";
+import {
+  writingRequest,
+  writingUrl,
+  unitLabel,
+  snapshotProgress,
+  specificationLabel,
+  WRITING_BUTTON,
+  WRITING_PRIMARY,
+  WRITING_INPUT,
+  type WritingJobTarget,
+} from "./writing-api";
+
+const STAGES = [
+  "故事需求",
+  "骨架与人物",
+  "全剧规划",
+  "分集写作",
+  "审阅交接",
+] as const;
+const STAGE_KEYS = [
+  "requirements",
+  "skeleton",
+  "plan",
+  "script",
+  "review",
+] as const;
+const JOB_ACTIONS: Record<WritingAction, string> = {
+  skeleton: "故事骨架",
+  plan: "全剧规划",
+  outline: "单元大纲",
+  beats: "节拍毛坯",
+  script: "传统剧本",
+  review: "独立文字审核",
+  revise: "按审核修复",
+  polish: "台词润色",
+  parse: "解析人工稿",
+  final_review: "全剧十维终审",
+};
+const STATUS_LABELS: Record<string, string> = {
+  idle: "草稿已保存",
+  running: "后台写作中",
+  queued: "正在排队",
+  pause_requested: "已请求暂停，当前调用结束后停止推进",
+  paused: "已暂停，可从保存处继续",
+  needs_review: "有待审阅内容",
+  unknown: "上游结果待核对，未自动重复请求",
+  failed: "本次任务中断，已保存内容保留",
+  completed: "本次写作流程已完成",
+  scope_completed: "本段写作与审核已完成，全剧仍按实际进度统计",
+};
+const ACTIVE_JOB_LABELS: Record<string, string> = {
+  QUEUED: "等待处理",
+  CLAIMED: "正在准备",
+  SUBMITTING: "处理中",
+  PROCESSING: "正在处理结果",
+  COMMITTING: "正在保存结果",
+};
+
+type AutoButton = "header" | "settings" | "part" | "remaining";
+
+function restoredLocation(key: string): {
+  stage: number;
+  unitKey: string;
+  part: string;
+} {
+  const fallback = { stage: 0, unitKey: "", part: "" };
+  if (typeof window === "undefined") return fallback;
+  let saved = fallback;
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    if (
+      raw &&
+      Number.isInteger(raw.stage) &&
+      raw.stage >= 0 &&
+      raw.stage < STAGES.length
+    ) {
+      saved = {
+        stage: raw.stage,
+        unitKey: typeof raw.unitKey === "string" ? raw.unitKey : "",
+        part: typeof raw.part === "string" ? raw.part : "",
+      };
+    }
+  } catch {
+    // 会话不可读时仍可打开 URL 指定的阶段。
+  }
+  const params = new URLSearchParams(window.location.search);
+  const stage = STAGE_KEYS.findIndex((value) => value === params.get("stage"));
+  return {
+    stage: stage < 0 ? saved.stage : stage,
+    unitKey: params.get("unit") ?? saved.unitKey,
+    part: params.get("part") ?? saved.part,
+  };
+}
+
+export function WritingWorkspace({
+  id,
+  accountId = "component",
+  project,
+}: {
+  id: string;
+  accountId?: string;
+  project?: { id: string; title: string; unitKey?: string };
+}) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const locationKey = `screenplay-location:${accountId}:${id}`;
+  const [initialLocation] = useState(() => restoredLocation(locationKey));
+  const [stage, setStage] = useState(initialLocation.stage);
+  const [selected, setSelected] = useState(initialLocation.unitKey);
+  const [selectedPart, setSelectedPart] = useState(initialLocation.part);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("stage", STAGE_KEYS[stage]);
+    if (selected) url.searchParams.set("unit", selected);
+    else url.searchParams.delete("unit");
+    if (selectedPart) url.searchParams.set("part", selectedPart);
+    else url.searchParams.delete("part");
+    window.history.replaceState(null, "", url);
+    try {
+      sessionStorage.setItem(
+        locationKey,
+        JSON.stringify({ stage, unitKey: selected, part: selectedPart })
+      );
+    } catch {
+      // 关闭会话存储后仍可以通过当前地址恢复位置。
+    }
+  }, [locationKey, selected, selectedPart, stage]);
+  const [busy, setBusy] = useState(false);
+  const [pendingJob, setPendingJob] = useState<
+    | (WritingJobTarget & { auto: boolean; scope?: WritingRunScope | null })
+    | null
+  >(null);
+  const [pendingControl, setPendingControl] = useState<
+    "pause" | "resume" | "handoff" | "apply-project" | null
+  >(null);
+  const [autoButton, setAutoButton] = useState<AutoButton | null>(null);
+  const [localError, setLocalError] = useState<{
+    message: string;
+    version: number;
+  } | null>(null);
+  const [showAuthors, setShowAuthors] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyArtifactId, setHistoryArtifactId] = useState("");
+  const [editedBudget, setEditedBudget] = useState<{
+    id: string;
+    value: number;
+  } | null>(null);
+  const [dirtyIds, setDirtyIds] = useState<Record<string, boolean>>({});
+  const hasUnsaved = Object.values(dirtyIds).some(Boolean);
+  useEffect(() => {
+    if (!hasUnsaved) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasUnsaved]);
+  const queryKey = ["screenplay", id];
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) =>
+      writingRequest<WritingSnapshot>(writingUrl(id), undefined, "GET", signal),
+    retry: false,
+    refetchInterval: (q) =>
+      q.state.data?.activeJob || q.state.data?.status === "running"
+        ? 3000
+        : 15000,
+    refetchOnWindowFocus: true,
+  });
+  const authors = useQuery({
+    queryKey: ["writing-authors"],
+    queryFn: () =>
+      writingRequest<WritingAuthorSnapshot[]>("/api/writing-authors"),
+    retry: false,
+  });
+  const snapshot = query.data;
+  const budget =
+    editedBudget?.id === id
+      ? editedBudget.value
+      : (snapshot?.budgetLimit ?? 12);
+  const apply = useCallback(
+    (next: WritingSnapshot) => {
+      // 先取消正在读取的旧快照，避免它覆盖刚保存的结果。
+      void queryClient.cancelQueries({
+        queryKey: ["screenplay", id],
+        exact: true,
+      });
+      queryClient.setQueryData(["screenplay", id], next);
+      setLocalError(null);
+    },
+    [id, queryClient]
+  );
+  const error = (message: string) =>
+    setLocalError(
+      message ? { message, version: snapshot?.version ?? 0 } : null
+    );
+  const perform = async (path: string, body: unknown, method = "POST") => {
+    setBusy(true);
+    try {
+      const next = await writingRequest<WritingSnapshot>(path, body, method);
+      apply(next);
+      return next;
+    } catch (e) {
+      error(e instanceof Error ? e.message : "操作未完成，请稍后重试");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const job = async (
+    action: WritingAction,
+    artifactKind: WritingArtifactKind,
+    unitKey: string,
+    auto = false,
+    scope?: WritingRunScope | null,
+    skeletonOptionCount?: number,
+    reviewCandidateRevisionId?: string,
+    revisionIssueNumbers?: number[]
+  ) => {
+    if (!snapshot || busy || snapshot.activeJob) return;
+    if (hasUnsaved) {
+      error("有未保存修改，请先保存后再生成或审核。");
+      return;
+    }
+    if (budget <= snapshot.budgetUsed) {
+      error("作品累计调用上限已用完，请提高总上限后继续；已保存稿件保留。");
+      return;
+    }
+    setPendingJob({
+      action,
+      artifactKind,
+      unitKey,
+      directRepair: action === "revise",
+      reviewCandidateRevisionId,
+      auto,
+      scope,
+    });
+    const next = await perform(`${writingUrl(id)}/jobs`, {
+      action,
+      artifactKind,
+      unitKey,
+      idempotencyKey: crypto.randomUUID(),
+      expectedVersion: snapshot.version,
+      auto,
+      budgetLimit: budget,
+      ...(auto ? { scope: scope ?? null } : {}),
+      ...(skeletonOptionCount ? { skeletonOptionCount } : {}),
+      ...(reviewCandidateRevisionId ? { reviewCandidateRevisionId } : {}),
+      ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
+    });
+    setPendingJob(null);
+    if (next) {
+      setEditedBudget(null);
+      if (scope && unitKey !== "global") {
+        setSelected(unitKey);
+        setStage(3);
+      }
+    }
+  };
+  const auto = async (
+    button: AutoButton,
+    scope: WritingRunScope | null = null
+  ) => {
+    if (!snapshot || busy || snapshot.activeJob) return;
+    if (hasUnsaved) {
+      error("有未保存修改，请先保存后再生成或审核。");
+      return;
+    }
+    const next = nextWritingStep(snapshot, scope);
+    if (next) {
+      setAutoButton(button);
+      await job(next.action, next.artifactKind, next.unitKey, true, scope);
+    } else
+      error(
+        scope
+          ? "本段均已审，或有锁定、未知结果、上游问题需要先处理。"
+          : "当前没有可自动推进的步骤，请先处理审核、锁定或待核对问题。"
+      );
+  };
+  const resume = async () => {
+    if (!snapshot || hasUnsaved || busy) return;
+    if (budget <= snapshot.budgetUsed) {
+      error("作品累计调用上限已用完，请提高总上限后继续；已保存稿件保留。");
+      return;
+    }
+    setPendingControl("resume");
+    setAutoButton("header");
+    const next = await perform(`${writingUrl(id)}/resume`, {
+      expectedVersion: snapshot.version,
+      budgetLimit: budget,
+    });
+    setPendingControl(null);
+    if (next) setEditedBudget(null);
+  };
+  const pause = async () => {
+    setPendingControl("pause");
+    await perform(`${writingUrl(id)}/pause`, {});
+    setPendingControl(null);
+  };
+  const selectStage = (next: number) => {
+    if (hasUnsaved) {
+      error("请先保存当前修改，再切换写作阶段或单元。");
+      return;
+    }
+    setStage(next);
+  };
+  const selectUnit = (key: string) => {
+    if (hasUnsaved) {
+      error("请先保存当前修改，再切换写作单元。");
+      return;
+    }
+    setSelected(key);
+  };
+  const selectedKey = snapshot?.units.some((unit) => unit.key === selected)
+    ? selected
+    : snapshot?.units[0]?.key || "";
+  const currentUnit = snapshot?.units.find((u) => u.key === selectedKey);
+  const currentScript = snapshot?.artifacts.find(
+    (a) => a.kind === "script" && a.unitKey === selectedKey
+  );
+  const canHandoff = !!(
+    currentScript?.confirmed &&
+    !currentScript.stale &&
+    currentScript.projectionStatus === "current" &&
+    currentScript.review?.status === "pass" &&
+    currentScript.review.contentHash === currentScript.contentHash &&
+    currentScript.review.dependenciesHash === currentScript.dependenciesHash
+  );
+  const applyToProject = async () => {
+    if (!snapshot || !currentScript || !project || !canHandoff) return;
+    setBusy(true);
+    setPendingControl("apply-project");
+    try {
+      const next = await writingRequest<{ url: string }>(
+        `${writingUrl(id)}/apply-to-project`,
+        {
+          projectId: project.id,
+          unitKey: selectedKey,
+          revisionId: currentScript.revisionId,
+          expectedVersion: snapshot.version,
+        }
+      );
+      setLocalError(null);
+      router.push(next.url);
+    } catch (e) {
+      error(e instanceof Error ? e.message : "应用剧本失败，请重试");
+    } finally {
+      setPendingControl(null);
+      setBusy(false);
+    }
+  };
+  const handoff = async () => {
+    if (!snapshot || !currentScript) return;
+    setBusy(true);
+    setPendingControl("handoff");
+    try {
+      const result = await writingRequest<{
+        url: string;
+        producerRunId: string;
+      }>(`${writingUrl(id)}/handoff`, {
+        unitKey: selectedKey,
+        revisionId: currentScript.revisionId,
+        expectedVersion: snapshot.version,
+      });
+      setLocalError(null);
+      router.push(result.url);
+    } catch (e) {
+      error(e instanceof Error ? e.message : "交接未完成，请重试同一稿件");
+    } finally {
+      setBusy(false);
+      setPendingControl(null);
+    }
+  };
+  if (query.isPending)
+    return (
+      <div className="text-muted-foreground flex items-center justify-center gap-2 py-20">
+        <Loader2 className="animate-spin" size={20} />
+        正在恢复写作草稿…
+      </div>
+    );
+  if (!snapshot)
+    return (
+      <div className="container mx-auto max-w-xl space-y-4 px-4 py-16">
+        <p className="text-destructive" role="alert">
+          {query.error?.message || "找不到写作草稿"}
+        </p>
+        <button className={WRITING_BUTTON} onClick={() => void query.refetch()}>
+          重新读取
+        </button>
+        <Link
+          className={`${WRITING_BUTTON} ml-2 inline-block`}
+          href="/screenplays"
+        >
+          返回作品列表
+        </Link>
+      </div>
+    );
+  const p = snapshotProgress(snapshot);
+  const active = !!snapshot.activeJob;
+  const runningAuto = active && snapshot.runMode === "auto";
+  const autoRunning = pendingJob?.auto || runningAuto;
+  const autoScope = pendingJob?.auto ? pendingJob.scope : snapshot.runScope;
+  const partRunning = Boolean(autoRunning && autoScope);
+  const fallbackAutoButton =
+    stage === 3
+      ? partRunning
+        ? "part"
+        : "remaining"
+      : stage === 0 && !partRunning
+        ? "settings"
+        : "header";
+  const visibleAutoButton =
+    autoButton === "header" ||
+    (autoButton === "settings" && stage === 0) ||
+    ((autoButton === "part" || autoButton === "remaining") && stage === 3);
+  const activeAutoButton = autoRunning
+    ? visibleAutoButton
+      ? autoButton
+      : fallbackAutoButton
+    : null;
+  const manualJob = pendingJob
+    ? pendingJob.auto
+      ? null
+      : pendingJob
+    : runningAuto
+      ? null
+      : snapshot.activeJob;
+  const skeleton = snapshot.artifacts.find(
+    (a) => a.kind === "skeleton" && a.unitKey === "global"
+  );
+  const plan = snapshot.artifacts.find(
+    (a) => a.kind === "plan" && a.unitKey === "global"
+  );
+  const planApproved = !!plan && hasCurrentReview(plan);
+  const finalReady = planApproved && writingProgress(snapshot).reviewComplete;
+  const finalReview = snapshot.finalReview;
+  const latestJob = snapshot.activeJob ?? snapshot.jobs[0];
+  const viewLatestJob = () => {
+    if (!latestJob) return;
+    if (latestJob.unitKey !== "global") selectUnit(latestJob.unitKey);
+    selectStage(
+      latestJob.action === "final_review"
+        ? 4
+        : latestJob.artifactKind === "skeleton"
+          ? 1
+          : latestJob.artifactKind === "plan"
+            ? 2
+            : 3
+    );
+  };
+  const parts = writingPartProgress(snapshot);
+  const part =
+    parts.find((part) => part.id === selectedPart) ??
+    parts.find((part) => part.nextOrder !== null) ??
+    parts[0];
+  const nextInPart = part ? nextWritingStep(snapshot, part.scope) : null;
+  const nextAuto = nextWritingStep(snapshot, snapshot.runScope ?? null);
+  const nextAutoSettings = writingSettingsForJob(
+    snapshot.settings,
+    nextAuto?.artifactKind ?? "plan",
+    nextAuto?.action ?? "plan"
+  );
+  const displayError =
+    localError && localError.version === snapshot.version
+      ? localError.message
+      : snapshot.error;
+  const jobHandler = (
+    action: WritingAction,
+    kind: WritingArtifactKind,
+    key: string,
+    candidateId?: string,
+    revisionIssueNumbers?: number[]
+  ) =>
+    job(
+      action,
+      kind,
+      key,
+      false,
+      undefined,
+      undefined,
+      candidateId,
+      revisionIssueNumbers
+    );
+  const selection = (
+    <label className="flex flex-wrap items-center gap-2 text-sm">
+      当前{unitLabel(snapshot.settings)}
+      <select
+        aria-label="当前写作单元"
+        className={`${WRITING_INPUT} w-full max-w-md`}
+        value={selectedKey}
+        onChange={(e) => selectUnit(e.target.value)}
+      >
+        {snapshot.units.map((u) => (
+          <option value={u.key} key={u.id}>
+            第 {u.order} {unitLabel(snapshot.settings)} · {u.title}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const historyArtifact =
+    snapshot.artifacts.find((item) => item.id === historyArtifactId) ??
+    (stage === 3 || stage === 4
+      ? currentScript
+      : stage === 2
+        ? plan
+        : skeleton) ??
+    snapshot.artifacts[0];
+  const overviewRows = [
+    ["体裁", specificationLabel(snapshot.settings)],
+    ["标签", `${snapshot.settings.tags.length} 个`],
+    ["参考书", `${snapshot.references.length} 份`],
+    [
+      "故事骨架",
+      skeleton
+        ? hasCurrentReview(skeleton)
+          ? "当前稿已审"
+          : "待核对"
+        : "待生成",
+    ],
+    [
+      "故事线 / 人物关系",
+      plan
+        ? `${Array.isArray(plan.content.storylines) ? plan.content.storylines.length : 0} / ${Array.isArray(plan.content.relationships) ? plan.content.relationships.length : 0}`
+        : "待规划",
+    ],
+    ["节拍毛坯", `${p.beats}/${p.total}`],
+    ["剧本 / 已审", `${p.scripts}/${p.total} · ${p.reviewed}/${p.total}`],
+  ];
+  const editor = (kind: WritingArtifactKind, key: string, label: string) => {
+    const blockedBy = writingUpstreamKinds(kind).find((upstream) => {
+      const global = upstream === "skeleton" || upstream === "plan";
+      const artifact = snapshot.artifacts.find(
+        (item) =>
+          item.kind === upstream && item.unitKey === (global ? "global" : key)
+      );
+      return !writingUpstreamReady(artifact);
+    });
+    return (
+      <WritingArtifactEditor
+        key={`${kind}:${key}`}
+        snapshot={snapshot}
+        busy={busy}
+        jobTarget={manualJob}
+        kind={kind}
+        unitKey={key}
+        label={label}
+        blockedBy={blockedBy && JOB_ACTIONS[blockedBy]}
+        onContinueToPlan={
+          kind === "skeleton" && writingUpstreamReady(skeleton)
+            ? () => selectStage(2)
+            : undefined
+        }
+        onSnapshot={apply}
+        onJob={jobHandler}
+        onError={error}
+        onDirtyChange={(dirty) =>
+          setDirtyIds((prev) => ({ ...prev, [`${kind}:${key}`]: dirty }))
+        }
+        hasUnsaved={hasUnsaved}
+      />
+    );
+  };
+  return (
+    <div className="container mx-auto max-w-[1480px] space-y-4 px-4 py-6 sm:px-6">
+      <Link
+        href="/screenplays"
+        className="text-muted-foreground inline-flex items-center gap-1 text-xs hover:underline"
+      >
+        <ArrowLeft size={13} />
+        返回剧本撰写
+      </Link>
+      {project && (
+        <div className="border-border flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm">
+          <span className="min-w-0 break-words">
+            视频项目 · {project.title}
+          </span>
+          <Link
+            href={`/storyboards?project=${encodeURIComponent(project.id)}`}
+            className={WRITING_BUTTON}
+          >
+            返回项目时间分镜
+          </Link>
+        </div>
+      )}
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold break-words">{snapshot.title}</h1>
+          <p className="text-muted-foreground mt-2 text-xs">
+            {specificationLabel(snapshot.settings)} · 版本 {snapshot.version} ·
+            最近保存 {new Date(snapshot.updatedAt).toLocaleString("zh-CN")}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/screenplays/new" className={WRITING_BUTTON}>
+            新建剧本
+          </Link>
+          <Dialog open={showHistory} onOpenChange={setShowHistory}>
+            <DialogTrigger asChild>
+              <button type="button" className={WRITING_BUTTON}>
+                历史
+              </button>
+            </DialogTrigger>
+            <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+              <DialogHeader>
+                <DialogTitle>作品历史</DialogTitle>
+                <DialogDescription>
+                  选择稿件查看、比较或恢复保存过的版本。
+                </DialogDescription>
+              </DialogHeader>
+              {historyArtifact ? (
+                <>
+                  <label className="text-sm">
+                    稿件
+                    <select
+                      className={`${WRITING_INPUT} mt-1 w-full`}
+                      value={historyArtifact.id}
+                      onChange={(event) =>
+                        setHistoryArtifactId(event.target.value)
+                      }
+                    >
+                      {snapshot.artifacts.map((item) => (
+                        <option value={item.id} key={item.id}>
+                          {JOB_ACTIONS[item.kind]}
+                          {item.unitKey !== "global" &&
+                            ` · ${snapshot.units.find((unit) => unit.key === item.unitKey)?.title ?? item.unitKey}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <WritingHistory
+                    key={historyArtifact.id}
+                    initiallyOpen
+                    snapshot={snapshot}
+                    artifact={historyArtifact}
+                    label={JOB_ACTIONS[historyArtifact.kind]}
+                    blocked={active || busy || hasUnsaved}
+                    onSnapshot={apply}
+                    onError={error}
+                  />
+                </>
+              ) : (
+                <p className="text-muted-foreground text-sm">
+                  保存第一份稿件后，这里会显示它的历史版本。
+                </p>
+              )}
+            </DialogContent>
+          </Dialog>
+          <Link href={screenplayStoryboardHref(id)} className={WRITING_BUTTON}>
+            全剧转分镜
+          </Link>
+          <WritingActionButton
+            pending={pendingControl === "pause"}
+            pendingLabel="请求暂停中…"
+            className={`${WRITING_BUTTON} flex items-center gap-1`}
+            disabled={busy || (!active && snapshot.status !== "running")}
+            onClick={() => void pause()}
+          >
+            <Pause size={14} />
+            暂停后续步骤
+          </WritingActionButton>
+          <WritingActionButton
+            pending={
+              pendingControl === "resume" || activeAutoButton === "header"
+            }
+            pendingLabel={
+              (autoRunning ? partRunning : !!snapshot.runScope)
+                ? "本段写作中…"
+                : "自动写作中…"
+            }
+            disabled={
+              busy ||
+              active ||
+              hasUnsaved ||
+              !nextAutoSettings.configId ||
+              !nextAutoSettings.modelId ||
+              snapshot.status === "scope_completed"
+            }
+            onClick={() =>
+              void (snapshot.runScope ||
+              ["paused", "failed", "needs_review", "unknown"].includes(
+                snapshot.status
+              )
+                ? resume()
+                : auto("header"))
+            }
+          >
+            <Play size={14} />
+            {snapshot.runScope
+              ? "继续本段写作"
+              : snapshot.status === "paused" || snapshot.status === "failed"
+                ? "继续自动写作"
+                : "自动完稿"}
+          </WritingActionButton>
+        </div>
+      </header>
+      {query.isRefetchError && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-500/10 p-3 text-sm"
+        >
+          <p>暂时无法获取最新状态，页面仍显示上次读取的稿件。</p>
+          <WritingActionButton
+            className={WRITING_BUTTON}
+            pending={query.isFetching}
+            pendingLabel="读取最新状态中…"
+            onClick={() => void query.refetch()}
+          >
+            读取最新状态
+          </WritingActionButton>
+        </div>
+      )}
+      <section
+        className="border-border bg-card space-y-3 rounded-xl border p-4"
+        aria-label="写作进度"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="flex items-center gap-2 text-sm font-medium">
+            {active && (
+              <Loader2 size={15} className="text-primary animate-spin" />
+            )}
+            {STATUS_LABELS[snapshot.status] || snapshot.status}
+          </p>
+          <label className="text-muted-foreground flex items-center gap-2 text-xs">
+            作品累计文字调用上限
+            <input
+              aria-label="作品累计文字调用上限"
+              className={`${WRITING_INPUT} w-20 py-1`}
+              type="number"
+              min={Math.max(1, snapshot.budgetUsed)}
+              max={MAX_WRITING_CALLS}
+              value={budget}
+              disabled={active || busy}
+              onChange={(e) =>
+                setEditedBudget({
+                  id,
+                  value: Math.min(
+                    MAX_WRITING_CALLS,
+                    Math.max(1, Number(e.target.value) || 1)
+                  ),
+                })
+              }
+            />
+          </label>
+        </div>
+        {snapshot.activeJob && (
+          <p role="status" className="text-muted-foreground text-xs">
+            {snapshot.activeJob.directRepair
+              ? snapshot.activeJob.action === "review"
+                ? "修复后自动审核"
+                : "按审核修复"
+              : JOB_ACTIONS[snapshot.activeJob.action]}{" "}
+            ·{" "}
+            {snapshot.units.find((u) => u.key === snapshot.activeJob?.unitKey)
+              ?.title || JOB_ACTIONS[snapshot.activeJob.artifactKind]}{" "}
+            · {ACTIVE_JOB_LABELS[snapshot.activeJob.status] ?? "进行中"}
+          </p>
+        )}
+        {latestJob &&
+          (active ||
+            snapshot.status === "needs_review" ||
+            snapshot.status === "failed") && (
+            <button
+              type="button"
+              className={WRITING_BUTTON}
+              onClick={viewLatestJob}
+            >
+              {active ? "查看正在处理的稿件" : "前往最近的写作任务"}
+            </button>
+          )}
+        {snapshot.runScope && (
+          <p className="text-muted-foreground text-xs">
+            当前后台计划仅含 {snapshot.runScope.unitKeys.length} 个
+            {unitLabel(snapshot.settings)}，绑定规划版本{" "}
+            {snapshot.runScope.planRevisionId.slice(0, 12)}
+            。暂停后继续保留该范围；切换全剧请使用“自动写完剩余”。
+          </p>
+        )}
+        <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
+          {[
+            ["大纲", p.outlines],
+            ["节拍", p.beats],
+            ["正文", p.scripts],
+            ["当前已审", p.reviewed],
+            ["人工确认", p.confirmed],
+          ].map(([label, count]) => (
+            <div className="bg-background rounded-lg p-2" key={label}>
+              <span className="text-muted-foreground">{label}</span>
+              <p className="mt-1 text-base font-medium">
+                {count}/{p.total}
+              </p>
+            </div>
+          ))}
+        </div>
+        <div
+          className="bg-secondary h-1.5 overflow-hidden rounded-full"
+          aria-label="正文覆盖进度"
+        >
+          <div
+            className="bg-primary h-full transition-all"
+            style={{ width: `${Math.min(100, (p.scripts / p.total) * 100)}%` }}
+          />
+        </div>
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          后台逐单元写作并保存，关闭页面后可继续。暂停不撤销已提交调用的费用；遇到结果未知或待确认问题会保留稿件。已使用/预占{" "}
+          {snapshot.budgetUsed}/{snapshot.budgetLimit} 次文字调用。
+        </p>
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          剩余可用 {Math.max(0, budget - snapshot.budgetUsed)} 次 ·
+          待写及待审基础步骤估算：{estimateWritingCalls(snapshot)} 次。
+          按当前保存进度推算，未计额外修订、失败重试与重新解析，不是费用报价；锁定或待核对问题会停止自动推进。
+        </p>
+        {hasUnsaved && (
+          <p role="status" className="text-sm text-amber-200">
+            有未保存修改，请先保存后再生成或审核。
+          </p>
+        )}
+      </section>
+      {snapshot.jobs.some((job) => job.status === "UNKNOWN") && (
+        <section
+          id="writing-unknown"
+          className="space-y-3 rounded-xl border border-amber-500/40 p-4 text-sm"
+          aria-label="核对未知调用"
+        >
+          <p>
+            上一次模型调用未能确认结果，可能已经产生供应商费用。请先核对通道记录；系统不会自动重发。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              className={WRITING_BUTTON}
+              disabled={busy || hasUnsaved}
+              onClick={() =>
+                void perform(`${writingUrl(id)}/resolve-unknown`, {
+                  jobId: snapshot.jobs.find((job) => job.status === "UNKNOWN")!
+                    .id,
+                  expectedVersion: snapshot.version,
+                  decision: "stop",
+                })
+              }
+            >
+              保留记录并停止
+            </button>
+            <button
+              className={WRITING_BUTTON}
+              disabled={busy || hasUnsaved}
+              onClick={() =>
+                void perform(`${writingUrl(id)}/resolve-unknown`, {
+                  jobId: snapshot.jobs.find((job) => job.status === "UNKNOWN")!
+                    .id,
+                  expectedVersion: snapshot.version,
+                  decision: "retry",
+                })
+              }
+            >
+              我已核对，接受可能重复费用后允许重试
+            </button>
+          </div>
+          <p className="text-muted-foreground text-xs">
+            确认后不会立即发起调用；请再点击继续自动写作。
+          </p>
+        </section>
+      )}
+      {displayError && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-2 rounded-xl bg-red-500/10 p-4 text-sm text-red-300"
+        >
+          <p>{displayError}</p>
+          {stage !== 0 &&
+            (displayError.includes("文字 AI 模型") ||
+              displayError.includes("审核模型")) && (
+              <button
+                type="button"
+                className="shrink-0 underline"
+                onClick={() =>
+                  selectStage(
+                    displayError.includes("全局规划")
+                      ? 2
+                      : displayError.includes("骨架与人物")
+                        ? 1
+                        : 0
+                  )
+                }
+              >
+                {displayError.includes("全局规划")
+                  ? "前往全局规划"
+                  : displayError.includes("骨架与人物")
+                    ? "前往骨架设置"
+                    : "返回故事需求"}
+              </button>
+            )}
+          {localError && (
+            <button
+              className="shrink-0 underline"
+              onClick={() => setLocalError(null)}
+            >
+              关闭
+            </button>
+          )}
+        </div>
+      )}
+      <div className="grid items-start gap-4 lg:grid-cols-[160px_minmax(0,1fr)] xl:grid-cols-[184px_minmax(0,1fr)_226px]">
+        <nav
+          aria-label="写作阶段"
+          className="border-border flex min-w-0 flex-wrap gap-1 rounded-xl border p-2 lg:sticky lg:top-4 lg:flex-col"
+        >
+          {STAGES.map((label, i) => (
+            <button
+              key={label}
+              className={`min-h-11 shrink-0 rounded-lg px-3 py-2 text-left text-sm ${stage === i ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-secondary"}`}
+              aria-current={stage === i ? "step" : undefined}
+              onClick={() => selectStage(i)}
+            >
+              {i + 1}. {label}
+            </button>
+          ))}
+        </nav>
+        <aside className="border-border bg-card min-w-0 rounded-xl border p-4 lg:col-start-2 xl:sticky xl:top-4 xl:col-start-3 xl:row-start-1">
+          <details className="group xl:hidden">
+            <summary className="cursor-pointer text-sm font-semibold">
+              项目概要
+            </summary>
+            <dl className="mt-3 space-y-2 text-xs">
+              {overviewRows.map(([label, value]) => (
+                <div
+                  key={label}
+                  className="grid grid-cols-[auto_minmax(0,1fr)] gap-4"
+                >
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="text-right">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+          <div className="hidden xl:block">
+            <h2 className="mb-3 text-sm font-semibold">项目概要</h2>
+            <dl className="space-y-3 text-xs">
+              {overviewRows.map(([label, value]) => (
+                <div
+                  key={label}
+                  className="grid grid-cols-[auto_minmax(0,1fr)] gap-2"
+                >
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="text-right">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </aside>
+        <div className="border-border bg-card min-w-0 rounded-2xl border p-4 sm:p-6 lg:col-start-2 xl:row-start-1">
+          {stage === 0 && (
+            <SettingsStage
+              key={id}
+              draftKey={`screenplay:requirements:${accountId}:${id}`}
+              snapshot={snapshot}
+              authors={authors.data ?? []}
+              busy={busy}
+              generating={manualJob?.action === "skeleton"}
+              autoRunning={activeAutoButton === "settings"}
+              onSnapshot={apply}
+              onError={error}
+              onManageAuthors={() => setShowAuthors(true)}
+              onDirtyChange={(dirty) =>
+                setDirtyIds((prev) => ({ ...prev, settings: dirty }))
+              }
+              onReload={() => query.refetch()}
+              onReferencesDirtyChange={(dirty) =>
+                setDirtyIds((prev) => ({ ...prev, references: dirty }))
+              }
+              onSkeleton={(optionCount) =>
+                job(
+                  "skeleton",
+                  "skeleton",
+                  "global",
+                  false,
+                  undefined,
+                  optionCount
+                )
+              }
+              onAuto={() => auto("settings")}
+              onViewSkeleton={() => selectStage(1)}
+            />
+          )}
+          {stage === 1 && (
+            <div className="space-y-3">
+              <WritingStageSettings
+                key="skeletonReview"
+                scope="skeletonReview"
+                snapshot={snapshot}
+                disabled={
+                  busy ||
+                  !!snapshot.activeJob ||
+                  Object.entries(dirtyIds).some(
+                    ([key, dirty]) => key !== "skeletonSettings" && dirty
+                  )
+                }
+                onSnapshot={apply}
+                onReload={() => void query.refetch()}
+                onDirtyChange={(dirty) =>
+                  setDirtyIds((prev) => ({ ...prev, skeletonSettings: dirty }))
+                }
+              />
+              {(!skeleton?.revisionId || skeleton.stale) && (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <p role="status" className="text-muted-foreground">
+                    {skeleton?.stale
+                      ? "下方是旧版骨架。"
+                      : "请先生成故事骨架。"}
+                  </p>
+                  <button
+                    type="button"
+                    className={WRITING_BUTTON}
+                    onClick={() => selectStage(0)}
+                  >
+                    返回故事与需求
+                  </button>
+                </div>
+              )}
+              {editor("skeleton", "global", "故事骨架")}
+            </div>
+          )}
+          {stage === 2 && (
+            <div className="space-y-8">
+              {!writingUpstreamReady(skeleton) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-500/10 p-3 text-sm">
+                  <p>请先审核当前版本的故事骨架，再生成全剧规划。</p>
+                  <button
+                    className={WRITING_BUTTON}
+                    onClick={() => selectStage(1)}
+                  >
+                    前往故事骨架
+                  </button>
+                </div>
+              )}
+              <WritingStageSettings
+                key="planning"
+                scope="planning"
+                snapshot={snapshot}
+                disabled={
+                  busy ||
+                  active ||
+                  Object.entries(dirtyIds).some(
+                    ([key, dirty]) => key !== "planSettings" && dirty
+                  )
+                }
+                onSnapshot={apply}
+                onReload={() => void query.refetch()}
+                onDirtyChange={(dirty) =>
+                  setDirtyIds((prev) => ({ ...prev, planSettings: dirty }))
+                }
+              />
+              {editor("plan", "global", "全剧规划")}
+              <WritingStoryCanvas
+                snapshot={snapshot}
+                selected={selectedKey}
+                onSnapshot={apply}
+                onError={error}
+                onDirtyChange={(dirty) =>
+                  setDirtyIds((prev) => ({ ...prev, canvas: dirty }))
+                }
+                blocked={
+                  busy ||
+                  active ||
+                  Object.entries(dirtyIds).some(
+                    ([key, dirty]) => key !== "canvas" && dirty
+                  )
+                }
+                onSelect={(key) => {
+                  if (hasUnsaved) {
+                    error("请先保存当前修改，再切换写作单元。");
+                    return;
+                  }
+                  setSelected(key);
+                  setStage(3);
+                }}
+              />
+            </div>
+          )}
+          {stage === 3 && (
+            <div className="space-y-7">
+              <WritingStageSettings
+                key="screenplay"
+                scope="screenplay"
+                snapshot={snapshot}
+                disabled={
+                  busy ||
+                  active ||
+                  Object.entries(dirtyIds).some(
+                    ([key, dirty]) => key !== "screenplaySkills" && dirty
+                  )
+                }
+                onSnapshot={apply}
+                onReload={() => void query.refetch()}
+                onDirtyChange={(dirty) =>
+                  setDirtyIds((prev) => ({ ...prev, screenplaySkills: dirty }))
+                }
+              />
+              <section
+                className="border-border space-y-3 rounded-xl border p-4"
+                aria-label="分段续写"
+              >
+                <h2 className="font-medium">按分段继续写作</h2>
+                {part ? (
+                  <>
+                    <label className="block text-sm">
+                      选择写作分段
+                      <select
+                        aria-label="选择写作分段"
+                        className={`${WRITING_INPUT} mt-2`}
+                        value={part.id}
+                        disabled={busy || active || hasUnsaved}
+                        onChange={(event) =>
+                          setSelectedPart(event.target.value)
+                        }
+                      >
+                        {parts.map((part) => (
+                          <option key={part.id} value={part.id}>
+                            Part {part.number} · {part.title}（{part.start}—
+                            {part.end}
+                            {unitLabel(snapshot.settings)}）
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <p className="text-sm">
+                      本段正文 {part.written}/{part.total} · 当前已审{" "}
+                      {part.reviewed}/{part.total}
+                    </p>
+                    <p className="text-muted-foreground text-xs">
+                      {part.nextOrder
+                        ? `下一步：第 ${part.nextOrder} ${unitLabel(snapshot.settings)} · 先完成该单元尚缺或待审的步骤`
+                        : "本段大纲、节拍和正文已审；可以选择其他分段或继续全剧。"}
+                    </p>
+                  </>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-muted-foreground text-sm">
+                      当前规划尚未通过有效审核，请先完成规划审核再按段续写。
+                    </p>
+                    {snapshot.units.length > 0 && (
+                      <button
+                        type="button"
+                        className={WRITING_BUTTON}
+                        onClick={() => selectStage(2)}
+                      >
+                        前往全剧规划
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <WritingActionButton
+                    pending={activeAutoButton === "part"}
+                    pendingLabel="本段写作中…"
+                    className={WRITING_PRIMARY}
+                    disabled={
+                      !part ||
+                      !nextInPart ||
+                      busy ||
+                      active ||
+                      hasUnsaved ||
+                      !snapshot.settings.configId
+                    }
+                    onClick={() => part && void auto("part", part.scope)}
+                  >
+                    续写本段
+                  </WritingActionButton>
+                  <WritingActionButton
+                    pending={activeAutoButton === "remaining"}
+                    pendingLabel="自动写作中…"
+                    className={WRITING_BUTTON}
+                    disabled={
+                      busy ||
+                      active ||
+                      hasUnsaved ||
+                      !snapshot.settings.configId
+                    }
+                    onClick={() => void auto("remaining")}
+                  >
+                    自动写完剩余
+                  </WritingActionButton>
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  本段按当前规划版本逐单元保存，已完成且审核有效的稿件会跳过；锁定或未知问题先停下核对。自动写完剩余将切换为全剧范围，不覆盖已有有效稿。
+                </p>
+              </section>
+              {snapshot.units.length ? (
+                <>
+                  {selection}
+                  <p className="text-muted-foreground text-sm">
+                    {currentUnit?.summary}
+                  </p>
+                  <div className="space-y-8">
+                    {editor("outline", selectedKey, "本单元大纲")}
+                    <hr className="border-border" />
+                    {editor("beats", selectedKey, "节拍毛坯")}
+                    <hr className="border-border" />
+                    {editor("script", selectedKey, "传统剧本")}
+                  </div>
+                </>
+              ) : (
+                <div className="text-muted-foreground space-y-3 py-12 text-center">
+                  <BookOpen size={30} className="mx-auto" />
+                  <p>先完成骨架和全剧规划，逐集/场/段写作单元会保存在这里。</p>
+                  <button
+                    className={WRITING_BUTTON}
+                    onClick={() => selectStage(2)}
+                  >
+                    前往全剧规划
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          {stage === 4 && (
+            <div className="space-y-6">
+              <WritingStageSettings
+                key="finalReview"
+                scope="finalReview"
+                snapshot={snapshot}
+                disabled={
+                  busy ||
+                  active ||
+                  Object.entries(dirtyIds).some(
+                    ([key, dirty]) => key !== "finalReviewSkills" && dirty
+                  )
+                }
+                onSnapshot={apply}
+                onReload={() => void query.refetch()}
+                onDirtyChange={(dirty) =>
+                  setDirtyIds((prev) => ({ ...prev, finalReviewSkills: dirty }))
+                }
+              />
+              <div>
+                <h2 className="text-lg font-semibold">审阅、导出与制作交接</h2>
+                <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
+                  写齐、AI
+                  已审和人工确认分别统计。可以下载现有待修稿；进入制作前须确认所选单元的当前脚本。
+                </p>
+              </div>
+              <section
+                aria-label="全剧终审"
+                className="border-border space-y-3 rounded-xl border p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-medium">全剧终审</h3>
+                  <WritingActionButton
+                    pending={
+                      (pendingJob ?? snapshot.activeJob)?.action ===
+                      "final_review"
+                    }
+                    pendingLabel="全剧终审中…"
+                    type="button"
+                    className={WRITING_PRIMARY}
+                    disabled={!finalReady || active || busy || hasUnsaved}
+                    onClick={() => void job("final_review", "plan", "global")}
+                  >
+                    {finalReview ? "重新终审全剧" : "审核全剧十维"}
+                  </WritingActionButton>
+                </div>
+                {!finalReady && (
+                  <div className="flex flex-wrap items-center gap-2 text-sm text-amber-200">
+                    <p>
+                      {planApproved
+                        ? "全部单元的稿件通过审核后可进行全剧终审。"
+                        : "请先完成当前全剧规划的审核。"}
+                    </p>
+                    <button
+                      type="button"
+                      className={WRITING_BUTTON}
+                      onClick={() => selectStage(planApproved ? 3 : 2)}
+                    >
+                      {planApproved ? "前往分集写作" : "前往全剧规划"}
+                    </button>
+                  </div>
+                )}
+                {plan && finalReview && (
+                  <WritingReviewPanel
+                    artifact={{ ...plan, review: finalReview }}
+                    label="全剧终审意见"
+                    actionLabel="全剧终审"
+                    onLocateIssue={(issue) => {
+                      const order = issue.location.match(
+                        /(?:第\s*)?(\d+)\s*(?:集|场|段)/
+                      )?.[1];
+                      const unit = snapshot.units.find(
+                        (item) => item.order === Number(order)
+                      );
+                      if (!unit) return null;
+                      return {
+                        label: `前往第 ${unit.order} ${unitLabel(snapshot.settings)}`,
+                        go: () => {
+                          selectUnit(unit.key);
+                          selectStage(3);
+                        },
+                      };
+                    }}
+                  />
+                )}
+              </section>
+              {snapshot.units.length > 0 && selection}
+              <div className="border-border space-y-3 rounded-xl border p-4">
+                <h3 className="font-medium">下载剧本正文</h3>
+                <div className="flex flex-wrap gap-2">
+                  {currentScript?.revisionId && currentScript.text.trim() ? (
+                    ["txt", "json", "docx"].map((format) => (
+                      <a
+                        key={format}
+                        href={`${writingUrl(id)}/export?format=${format}&unitKey=${encodeURIComponent(selectedKey)}`}
+                        className={`${WRITING_BUTTON} flex items-center gap-1`}
+                      >
+                        <Download size={14} />
+                        下载当前{unitLabel(snapshot.settings)} .{format}
+                      </a>
+                    ))
+                  ) : (
+                    <p className="text-muted-foreground text-sm">
+                      当前{unitLabel(snapshot.settings)}保存正文后即可下载。
+                    </p>
+                  )}
+                  {!!currentScript?.revisionId &&
+                    !!currentScript.text.trim() && (
+                      <Link
+                        href={screenplayStoryboardHref(id, selectedKey)}
+                        className={WRITING_BUTTON}
+                      >
+                        当前{unitLabel(snapshot.settings)}转分镜
+                      </Link>
+                    )}
+                </div>
+                {snapshot.units.some(({ key }) =>
+                  snapshot.artifacts.some(
+                    (item) =>
+                      item.kind === "script" &&
+                      item.unitKey === key &&
+                      item.revisionId &&
+                      item.text.trim()
+                  )
+                ) && (
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={`${writingUrl(id)}/export?format=txt`}
+                      className={WRITING_BUTTON}
+                    >
+                      下载已有全剧 TXT
+                    </a>
+                    <a
+                      href={`${writingUrl(id)}/export?format=json`}
+                      className={WRITING_BUTTON}
+                    >
+                      下载全剧 JSON
+                    </a>
+                    <a
+                      href={`${writingUrl(id)}/export?format=docx`}
+                      className={WRITING_BUTTON}
+                    >
+                      下载全剧 DOCX
+                    </a>
+                  </div>
+                )}
+                <p className="text-muted-foreground text-xs">
+                  下载包含当前已保存的正文和对应版本。TXT、JSON 和 DOCX
+                  均可导入时间分镜。
+                </p>
+              </div>
+              {currentScript && (
+                <>
+                  <div className="border-border rounded-xl border p-4">
+                    <p className="text-sm font-medium">
+                      第 {currentUnit?.order} {unitLabel(snapshot.settings)} ·{" "}
+                      {currentUnit?.title}
+                    </p>
+                    <p className="text-muted-foreground mt-2 text-xs">
+                      正文 {currentScript.text.length} 字符 · 版本{" "}
+                      {currentScript.version} ·{" "}
+                      {currentScript.confirmed ? "已人工确认" : "待人工确认"}
+                    </p>
+                    <button
+                      className={`${WRITING_BUTTON} mt-3`}
+                      onClick={() => selectStage(3)}
+                    >
+                      前往脚本审核与确认
+                    </button>
+                  </div>
+                  <div className="border-border space-y-3 rounded-xl border p-4">
+                    <h3 className="font-medium">
+                      {project ? "应用到视频项目" : "交给一键 AI 制片人"}
+                    </h3>
+                    <p className="text-muted-foreground text-sm">
+                      {project
+                        ? "将已确认的正文设为项目分镜的输入原文，进入时间分镜后可以核对并导入。"
+                        : "交接当前所选单元及其版本，保留角色身份和来源。"}
+                    </p>
+                    <WritingActionButton
+                      pending={
+                        pendingControl ===
+                        (project ? "apply-project" : "handoff")
+                      }
+                      pendingLabel={
+                        project ? "应用确认稿中…" : "创建制作草稿中…"
+                      }
+                      className={`${WRITING_PRIMARY} inline-flex items-center gap-2`}
+                      disabled={
+                        busy ||
+                        active ||
+                        hasUnsaved ||
+                        !canHandoff ||
+                        (!!project?.unitKey && project.unitKey !== selectedKey)
+                      }
+                      onClick={() =>
+                        project ? void applyToProject() : void handoff()
+                      }
+                    >
+                      <ExternalLink size={15} />
+                      {project
+                        ? "应用确认稿并打开项目分镜"
+                        : "以当前单元创建制作草稿"}
+                    </WritingActionButton>
+                    {!canHandoff && (
+                      <p className="text-xs text-amber-200">
+                        当前版本须完成有效审核、结构解析及人工确认后再交接；可以先下载待修稿。
+                      </p>
+                    )}
+                    {project?.unitKey && project.unitKey !== selectedKey && (
+                      <button
+                        className={WRITING_BUTTON}
+                        onClick={() => selectUnit(project.unitKey!)}
+                      >
+                        切回项目关联单元
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+      <details className="border-border rounded-xl border p-4">
+        <summary className="text-muted-foreground cursor-pointer text-sm">
+          任务与恢复记录（{snapshot.jobs.length}）
+        </summary>
+        <div className="mt-3 space-y-2">
+          {snapshot.jobs.map((j) => (
+            <div key={j.id} className="border-border border-t pt-2 text-xs">
+              <p>
+                {JOB_ACTIONS[j.action]} · {j.unitKey} · {j.status}
+              </p>
+              <p className="text-muted-foreground mt-1">
+                {new Date(j.createdAt).toLocaleString("zh-CN")} · {j.id}
+              </p>
+              {j.error && (
+                <p className="mt-1 text-amber-200">历史记录：{j.error}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      </details>
+      {showAuthors && (
+        <WritingAuthors
+          authors={authors.data ?? []}
+          onClose={() => setShowAuthors(false)}
+          onRefresh={() => authors.refetch()}
+        />
+      )}
+    </div>
+  );
+}
+
+function SettingsStage({
+  draftKey,
+  snapshot,
+  authors,
+  busy,
+  generating,
+  autoRunning,
+  onSnapshot,
+  onError,
+  onManageAuthors,
+  onReload,
+  onSkeleton,
+  onViewSkeleton,
+  onAuto,
+  onDirtyChange,
+  onReferencesDirtyChange,
+}: {
+  draftKey: string;
+  snapshot: WritingSnapshot;
+  authors: WritingAuthorSnapshot[];
+  busy: boolean;
+  generating: boolean;
+  autoRunning: boolean;
+  onSnapshot: (s: WritingSnapshot) => void;
+  onError: (s: string) => void;
+  onManageAuthors: () => void;
+  onReload: () => Promise<unknown>;
+  onSkeleton: (optionCount: number) => Promise<void>;
+  onViewSkeleton: () => void;
+  onAuto: () => Promise<void>;
+  onDirtyChange: (dirty: boolean) => void;
+  onReferencesDirtyChange: (dirty: boolean) => void;
+}) {
+  const [restored] = useState(() => readWritingDraft(draftKey));
+  const [title, setTitle] = useState(restored?.title ?? snapshot.title);
+  const [settings, setSettings] = useState<WritingSettings>(
+    restored?.settings ?? snapshot.settings
+  );
+  const [dirty, setDirty] = useState(!!restored);
+  const [saveError, setSaveError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [referencesDirty, setReferencesDirty] = useState(false);
+  const [optionCount, setOptionCount] = useState(1);
+  const savedSpec = snapshot.settings.specification;
+  const skeleton = snapshot.artifacts.find(
+    (artifact) => artifact.kind === "skeleton"
+  );
+  const hasSkeleton = !!skeleton?.revisionId;
+  const latestSkeletonJob = snapshot.jobs.find(
+    (entry) => entry.action === "skeleton"
+  );
+  const failedSkeleton =
+    latestSkeletonJob &&
+    ["FAILED", "FAILED_CONTENT", "CONFLICT"].includes(latestSkeletonJob.status);
+  const needsReference =
+    (settings.referenceIntent === "continue" ||
+      settings.referenceIntent === "rewrite") &&
+    settings.referenceIds.length === 0;
+  const startBlocked =
+    dirty ||
+    referencesDirty ||
+    busy ||
+    saving ||
+    !!snapshot.activeJob ||
+    needsReference;
+  const nextAuto = nextWritingStep(snapshot);
+  const autoModel = writingSettingsForJob(
+    settings,
+    nextAuto?.artifactKind ?? "plan",
+    nextAuto?.action ?? "plan"
+  );
+  const [base, setBase] = useState(restored?.version ?? snapshot.version);
+  const dirtyRef = useRef(!!restored);
+  const conflict = dirty && base !== snapshot.version;
+  const onDirty = useRef(onDirtyChange);
+  useEffect(() => {
+    if (restored) onDirty.current(true);
+    // 恢复的需求草稿仍参与工作台的未保存检查。
+  }, [restored]);
+
+  useEffect(() => {
+    if (!dirtyRef.current) {
+      setSettings(snapshot.settings);
+      setTitle(snapshot.title);
+    }
+  }, [snapshot.settings, snapshot.title, snapshot.version]);
+  const change = (value: WritingSettings, nextTitle = title) => {
+    const version = dirtyRef.current ? base : snapshot.version;
+    setBase(version);
+    dirtyRef.current = true;
+    setDirty(true);
+    onDirtyChange(true);
+    setSettings(value);
+    setTitle(nextTitle);
+    setSaveError("");
+    storeWritingDraft(draftKey, {
+      title: nextTitle,
+      settings: value,
+      version,
+      operationId: "",
+    });
+  };
+  const save = async () => {
+    setSaving(true);
+    setSaveError("");
+    try {
+      const result = await writingRequest<WritingSnapshot>(
+        writingUrl(snapshot.id),
+        { title, settings, expectedVersion: base },
+        "PATCH"
+      );
+      storeWritingDraft(draftKey, null);
+      dirtyRef.current = false;
+      setDirty(false);
+      onDirtyChange(false);
+      onSnapshot(result);
+      onError("");
+    } catch (e) {
+      setSaveError(
+        e instanceof Error ? e.message : "保存未完成，当前输入已保留"
+      );
+      void onReload();
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="space-y-6">
+      <div className="border-border bg-card sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+        <p className="text-muted-foreground text-xs">
+          {dirty
+            ? "尚未保存；启动新任务前请先保存需求。"
+            : "需求已保存。修改上游要求会保留现有稿件并使相关审核过时。"}
+        </p>
+        <WritingActionButton
+          pending={saving}
+          pendingLabel="保存故事需求中…"
+          className={WRITING_PRIMARY}
+          disabled={
+            !dirty ||
+            saving ||
+            referencesDirty ||
+            !!snapshot.activeJob ||
+            !settings.requirements.trim() ||
+            conflict
+          }
+          onClick={() => void save()}
+        >
+          保存故事需求
+        </WritingActionButton>
+      </div>
+      {saveError && (
+        <p role="alert" className="text-destructive text-sm">
+          {saveError}。当前输入仍在此处。
+        </p>
+      )}
+      {conflict && (
+        <div
+          role="alert"
+          className="space-y-2 rounded-lg border border-amber-500/40 p-3 text-sm"
+        >
+          <p>服务器已有较新的故事需求。本地输入已保留，请先比较再保存。</p>
+          <details>
+            <summary className="cursor-pointer">查看服务器版本</summary>
+            <p className="mt-2 font-medium">{snapshot.title}</p>
+            <p className="break-words whitespace-pre-wrap">
+              {snapshot.settings.requirements}
+            </p>
+          </details>
+          <button
+            type="button"
+            className={WRITING_BUTTON}
+            onClick={() => {
+              setBase(snapshot.version);
+              storeWritingDraft(draftKey, {
+                title,
+                settings,
+                version: snapshot.version,
+                operationId: "",
+              });
+              setSaveError("");
+            }}
+          >
+            已核对，继续编辑本地稿
+          </button>
+        </div>
+      )}
+      <label className="block text-sm">
+        作品名称
+        <input
+          aria-label="作品名称"
+          className={`${WRITING_INPUT} mt-2`}
+          value={title}
+          disabled={saving || referencesDirty || !!snapshot.activeJob}
+          onChange={(e) => change(settings, e.target.value)}
+        />
+      </label>
+      <WritingSettingsForm
+        value={settings}
+        onChange={change}
+        authors={authors}
+        references={snapshot.references}
+        disabled={saving || referencesDirty || !!snapshot.activeJob}
+        onManageAuthors={onManageAuthors}
+      />
+      <WritingReferences
+        snapshot={snapshot}
+        onReload={onReload}
+        onError={onError}
+        blocked={dirty || saving || busy}
+        onDirtyChange={(value) => {
+          setReferencesDirty(value);
+          onReferencesDirtyChange(value);
+        }}
+      />
+      {savedSpec.medium === "short_drama" && (
+        <p className="text-muted-foreground text-sm">
+          已保存的生成规格 · {savedSpec.episodeCount} 集 · 单集目标{" "}
+          {savedSpec.targetEpisodeSeconds} 秒 · 正文约{" "}
+          {snapshot.settings.wordsPerUnit} 字/集
+        </p>
+      )}
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="block text-xs">
+          骨架方案数
+          <select
+            className={`${WRITING_INPUT} mt-1`}
+            value={optionCount}
+            disabled={busy || !!snapshot.activeJob}
+            onChange={(event) => setOptionCount(Number(event.target.value))}
+          >
+            <option value={1}>1 套</option>
+            <option value={2}>2 套</option>
+            <option value={3}>3 套</option>
+          </select>
+        </label>
+        <WritingActionButton
+          pending={generating}
+          pendingLabel={hasSkeleton ? "重新生成故事骨架中…" : "生成故事骨架中…"}
+          className={WRITING_BUTTON}
+          disabled={
+            startBlocked ||
+            skeleton?.locked ||
+            !settings.configId ||
+            !settings.modelId
+          }
+          onClick={() => void onSkeleton(optionCount)}
+        >
+          {hasSkeleton ? "重新生成故事骨架" : "先写故事骨架"}
+        </WritingActionButton>
+        <WritingActionButton
+          pending={autoRunning}
+          pendingLabel="自动写作中…"
+          className={WRITING_PRIMARY}
+          disabled={startBlocked || !autoModel.configId || !autoModel.modelId}
+          onClick={() => void onAuto()}
+        >
+          自动完稿
+        </WritingActionButton>
+      </div>
+      {(hasSkeleton || latestSkeletonJob?.status === "SUCCEEDED") && (
+        <button
+          type="button"
+          className={WRITING_BUTTON}
+          onClick={onViewSkeleton}
+        >
+          查看骨架与人物
+        </button>
+      )}
+      {skeleton?.locked && (
+        <p role="status" className="text-muted-foreground text-xs">
+          当前骨架已锁定。请先在「骨架与人物」解锁。
+        </p>
+      )}
+      {failedSkeleton && (
+        <p role="alert" className="text-destructive text-sm">
+          {latestSkeletonJob.error || "生成故事骨架未完成。"} 可在上方重试。
+        </p>
+      )}
+      {optionCount > 1 && (
+        <p className="text-muted-foreground text-xs">
+          生成多套骨架使用一次文字模型调用。选定一套后可独立审核并继续规划。
+        </p>
+      )}
+      {needsReference && (
+        <p className="text-muted-foreground text-xs">
+          重写或续写需要先保存参考资料。
+        </p>
+      )}
+      {(!settings.configId || !settings.modelId) && (
+        <p className="text-xs text-amber-200">
+          请先选择可用的文字 AI 模型并保存需求。
+        </p>
+      )}
+    </div>
+  );
+}

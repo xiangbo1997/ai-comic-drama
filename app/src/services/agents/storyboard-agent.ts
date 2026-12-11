@@ -62,6 +62,7 @@ export class StoryboardAgent implements Agent<
       name: c.name,
       canonicalPrompt: c.canonicalPrompt,
       appearance: c.appearance,
+      speechFingerprint: c.speechFingerprint,
     }));
 
     // 分批处理（超长剧本场景数可能超过 15）
@@ -122,6 +123,7 @@ export class StoryboardAgent implements Agent<
       name: string;
       canonicalPrompt: string;
       appearance: Record<string, string>;
+      speechFingerprint?: StoryboardInput["characterBible"]["characters"][number]["speechFingerprint"];
     }>,
     ctx: WorkflowContext,
     /** 叙事评审回注的修订约束（闭环3 重生成轮），首轮为 undefined */

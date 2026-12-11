@@ -39,6 +39,7 @@ interface ModelSelectorProps {
   size?: "sm" | "md";
   capability?: "web-search";
   autoSelect?: boolean;
+  placeholder?: string;
 }
 
 // 获取用户已配置的模型
@@ -58,6 +59,7 @@ export function ModelSelector({
   size = "md",
   capability,
   autoSelect = false,
+  placeholder,
 }: ModelSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -94,7 +96,9 @@ export function ModelSelector({
   // 当前选中的配置
   const selectedConfig = value
     ? configs.find((c) => c.id === value)
-    : defaultConfig;
+    : placeholder
+      ? undefined
+      : defaultConfig;
 
   useEffect(() => {
     if (autoSelect && !value && defaultConfig)
@@ -170,7 +174,9 @@ export function ModelSelector({
           className={`flex items-center ${sizeClasses} bg-secondary hover:bg-secondary/80 rounded-lg transition disabled:cursor-not-allowed disabled:opacity-50`}
         >
           <span className="max-w-[120px] truncate">
-            {selectedConfig ? getDisplayName(selectedConfig) : "选择模型"}
+            {selectedConfig
+              ? getDisplayName(selectedConfig)
+              : (placeholder ?? "选择模型")}
           </span>
           <ChevronDown
             size={size === "sm" ? 12 : 14}

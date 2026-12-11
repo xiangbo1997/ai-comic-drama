@@ -8,6 +8,8 @@ datasource db {
 
 // 用户表
 model User {
+  libraryAssetSets LibraryAssetSet[]
+  timedStoryboardRevisions TimedStoryboardRevision[]
   id            String     @id @default(cuid())
   email         String     @unique
   password      String? // 密码哈希（邮箱登录）
@@ -47,6 +49,7 @@ model User {
   assistantThreads          AssistantThread[]
   svSourceRecords           SvSource[]
   svTemplateRecords         SvTemplate[]
+  svSkills                  SvSkill[]
   svVideoRecords            SvVideo[]
   svVideoSourceRecords      SvVideoSource[]
   svScriptVersionRecords    SvScriptVersion[]
@@ -62,6 +65,11 @@ model User {
   svAutomations             SvAutomation[]
   svBrowserSessions         SvBrowserSession[]
   svBrowserJobs             SvBrowserJob[]
+
+  writingWorkspaces WritingWorkspace[]
+  writingAuthors    WritingAuthor[]
+  writingTagTemplates WritingTagTemplate[]
+  writingSkills WritingSkill[]
 
   @@index([role])
   @@index([status])
@@ -279,6 +287,7 @@ model Project {
   locations         ProjectLocation[]
   assistantThread   AssistantThread?
   shortVideo        SvVideo?
+  videoEditTimeline VideoEditTimeline?
 
   @@index([userId]) // 项目列表页按 userId 查询，无此索引则全表扫描
   @@index([seriesId, episodeNumber]) // 系列分组/上下集导航按此查询
@@ -1029,6 +1038,25 @@ model SvTemplate {
   @@index([userId, createdAt, id])
 }
 
+// 抽象短视频的个人 Skill 和内置 Skill 的个人覆盖。
+model SvSkill {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  builtinId    String?
+  name         String
+  description  String   @db.Text
+  instructions String   @db.Text
+  renderer     String?
+  enabled      Boolean  @default(false)
+  version      Int      @default(1)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, builtinId])
+  @@index([userId, createdAt, id])
+}
+
 // 抽象短视频独立业务；保留历史记录，不级联销毁外部操作凭证。
 model SvVideo {
   id                     String            @id @default(cuid())
@@ -1498,4 +1526,559 @@ model SvBrowserJob {
   @@unique([userId, requestId])
   @@index([status, nextCheckAt])
   @@index([sessionId, createdAt])
+}
+
+// 长篇编剧独立持久化：正文逐单元分行，历史只增不改。
+model WritingWorkspace {
+  id             String             @id @default(cuid())
+  userId         String
+  user           User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  operationId    String
+  title          String
+  settings       Json
+  version        Int                @default(1)
+  status         String             @default("idle")
+  runMode        String             @default("step")
+  runEpoch       Int                @default(0)
+  activeJobId    String?
+  budgetLimit    Int                @default(300)
+  budgetUsed     Int                @default(0)
+  authorSnapshot Json?
+  error          String?
+  deletedAt      DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  units          WritingUnit[]
+  artifacts      WritingArtifact[]
+  jobs           WritingJob[]
+  references     WritingReference[]
+  handoffs       WritingHandoff[]
+
+  @@unique([userId, operationId])
+  @@index([userId, updatedAt])
+}
+
+model WritingUnit {
+  id          String           @id @default(cuid())
+  workspaceId String
+  workspace   WritingWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  key         String
+  order       Int
+  title       String
+  unitType    String
+  parentKey   String?
+  summary     String
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([workspaceId, key])
+  @@unique([workspaceId, order])
+}
+
+model WritingArtifact {
+  id                String            @id @default(cuid())
+  workspaceId       String
+  workspace         WritingWorkspace  @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  kind              String
+  unitKey           String            @default("global")
+  version           Int               @default(0)
+  locked            Boolean           @default(false)
+  stale             Boolean           @default(false)
+  confirmed         Boolean           @default(false)
+  projectionStatus  String            @default("current")
+  currentRevisionId String?           @unique
+  currentRevision   WritingRevision?  @relation("WritingCurrentRevision", fields: [currentRevisionId], references: [id], onDelete: Restrict)
+  revisions         WritingRevision[] @relation("WritingArtifactHistory")
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@unique([workspaceId, kind, unitKey])
+}
+
+model WritingRevision {
+  id               String           @id @default(cuid())
+  artifactId       String
+  artifact         WritingArtifact  @relation("WritingArtifactHistory", fields: [artifactId], references: [id], onDelete: Restrict)
+  currentFor       WritingArtifact? @relation("WritingCurrentRevision")
+  number           Int
+  content          Json
+  text             String
+  contentHash      String
+  dependenciesHash String
+  inputManifest    Json
+  source           String
+  jobId            String?
+  candidate        Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  reviews          WritingReview[]
+
+  @@unique([artifactId, number])
+  @@index([artifactId, createdAt])
+}
+
+model WritingReview {
+  id               String          @id @default(cuid())
+  revisionId       String
+  revision         WritingRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+  contentHash      String
+  dependenciesHash String
+  status           String
+  report           Json
+  createdAt        DateTime        @default(now())
+
+  @@index([revisionId, createdAt])
+}
+
+model WritingJob {
+  id               String           @id @default(cuid())
+  workspaceId      String
+  workspace        WritingWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  userId           String
+  idempotencyKey   String
+  inputHash        String
+  action           String
+  artifactKind     String
+  unitKey          String           @default("global")
+  status           String           @default("QUEUED")
+  baseVersion      Int
+  targetRevisionId String?
+  dependenciesHash String
+  snapshot         Json
+  runEpoch         Int
+  fence            Int              @default(0)
+  leaseToken       String?
+  leaseUntil       DateTime?
+  availableAt      DateTime         @default(now())
+  stopRequestedAt  DateTime?
+  error            String?
+  resultRevisionId String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  attempts         WritingAttempt[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([status, availableAt, leaseUntil])
+  @@index([workspaceId, createdAt])
+}
+
+model WritingAttempt {
+  id                 String     @id @default(cuid())
+  jobId              String
+  job                WritingJob @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  number             Int
+  status             String     @default("PREPARED")
+  fence              Int
+  inputHash          String
+  configId           String
+  model              String
+  submissionIntentAt DateTime?
+  responseSavedAt    DateTime?
+  response           Json?
+  errorCode          String?
+  budgetUnits        Int        @default(1)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  @@unique([jobId, number])
+  @@index([status, createdAt])
+}
+
+model WritingAuthor {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  name      String
+  profile   String
+  version   Int       @default(1)
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([userId, updatedAt])
+}
+
+model WritingTagTemplate {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  tags      String[]
+  createdAt DateTime @default(now())
+
+  @@unique([userId, name])
+}
+
+model WritingSkill {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  content   String
+  version   Int      @default(1)
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, updatedAt])
+}
+
+model WritingReference {
+  id          String           @id @default(cuid())
+  workspaceId String
+  workspace   WritingWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  title       String
+  text        String
+  contentHash String
+  blocks      Json
+  deletedAt   DateTime?
+  createdAt   DateTime         @default(now())
+
+  @@index([workspaceId, createdAt])
+}
+
+model WritingHandoff {
+  id               String           @id @default(cuid())
+  workspaceId      String
+  workspace        WritingWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  userId           String
+  unitKey          String
+  sourceRevisionId String
+  sourceHash       String
+  operationKey     String           @unique
+  producerRunId    String?
+  projectId        String?
+  seriesId         String?
+  characterMap     Json             @default("{}")
+  status           String           @default("PREPARED")
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([workspaceId, unitKey])
+}
+
+model WritingWorker {
+  id          String   @id
+  version     String
+  heartbeatAt DateTime
+  metadata    Json     @default("{}")
+}
+
+// 统一资产历史只追加，当前指针由服务端事务CAS维护。
+model LibraryAsset {
+  projectId         String?
+  id                String                 @id @default(cuid())
+  userId            String
+  kind              String
+  name              String
+  version           Int                    @default(1)
+  currentRevisionId String
+  voice             Json?
+  operationId       String
+  deletedAt         DateTime?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  revisions         LibraryAssetRevision[]
+  instances         LibraryAssetInstance[]
+  plans             LibraryAssetPlan[]
+
+  @@unique([userId, operationId])
+  @@index([userId, kind, updatedAt])
+  @@index([userId, projectId])
+}
+
+model LibraryAssetRevision {
+  id          String                @id @default(cuid())
+  assetId     String
+  asset       LibraryAsset          @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  number      Int
+  definition  Json
+  source      Json
+  contentHash String
+  createdAt   DateTime              @default(now())
+  variants    LibraryAssetVariant[]
+
+  @@unique([assetId, number])
+}
+
+model LibraryAssetVariant {
+  id               String                  @id @default(cuid())
+  userId           String
+  assetId          String
+  revisionId       String
+  revision         LibraryAssetRevision    @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+  name             String
+  role             String                  @default("derived")
+  axes             Json
+  parentMediaIds   Json                    @default("[]")
+  selectedMediaId  String?
+  selectionVersion Int                     @default(0)
+  createdAt        DateTime                @default(now())
+  media            LibraryAssetMedia[]
+  selections       LibraryAssetSelection[]
+
+  @@index([assetId, revisionId])
+}
+
+model LibraryAssetMedia {
+  id              String               @id @default(cuid())
+  userId          String
+  variantId       String
+  variant         LibraryAssetVariant  @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  objectKey       String
+  contentHash     String
+  mimeType        String
+  width           Int
+  height          Int
+  byteSize        Int
+  technicalStatus String
+  source          String
+  receipt         Json                 @default("{}")
+  attemptId       String?              @unique
+  createdAt       DateTime             @default(now())
+  reviews         LibraryAssetReview[]
+
+  @@index([userId, variantId, createdAt])
+}
+
+model LibraryAssetSelection {
+  id          String              @id @default(cuid())
+  variantId   String
+  variant     LibraryAssetVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  mediaId     String
+  contentHash String
+  number      Int
+  createdAt   DateTime            @default(now())
+
+  @@unique([variantId, number])
+}
+
+model LibraryAssetReview {
+  id          String            @id @default(cuid())
+  mediaId     String
+  media       LibraryAssetMedia @relation(fields: [mediaId], references: [id], onDelete: Restrict)
+  userId      String
+  contentHash String
+  scope       Json
+  status      String
+  aiStatus    String            @default("unknown")
+  note        String
+  revokedAt   DateTime?
+  createdAt   DateTime          @default(now())
+
+  @@index([mediaId, createdAt])
+}
+
+model LibraryAssetInstance {
+  id          String                 @id @default(cuid())
+  userId      String
+  projectId   String
+  assetId     String
+  asset       LibraryAsset           @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  revisionId  String
+  name        String
+  version     Int                    @default(1)
+  operationId String
+  createdAt   DateTime               @default(now())
+  states      LibraryAssetState[]
+  adoptions   LibraryAssetAdoption[]
+
+  @@unique([userId, operationId])
+  @@index([projectId, assetId])
+}
+
+model LibraryAssetState {
+  id               String               @id @default(cuid())
+  instanceId       String
+  instance         LibraryAssetInstance @relation(fields: [instanceId], references: [id], onDelete: Restrict)
+  scriptRevisionId String
+  occurrenceId     String
+  storyBranchId    String
+  storyTime        String
+  data             Json
+  contentHash      String
+  parentStateId    String?
+  operationId      String
+  createdAt        DateTime             @default(now())
+
+  @@unique([instanceId, operationId])
+  @@index([instanceId, storyBranchId, storyTime])
+}
+
+model LibraryShotPointer {
+  sceneId          String   @id
+  userId           String
+  projectId        String
+  version          Int      @default(0)
+  currentBindingId String?
+  currentRenderId  String?
+  epoch            Int      @default(0)
+  updatedAt        DateTime @updatedAt
+}
+
+model LibraryAssetBinding {
+  id               String   @id @default(cuid())
+  userId           String
+  sceneId          String
+  projectId        String
+  version          Int
+  scriptRevisionId String
+  occurrenceId     String
+  storyBranchId    String
+  storyTime        String
+  items            Json
+  contentHash      String
+  createdAt        DateTime @default(now())
+
+  @@unique([sceneId, version])
+  @@index([userId, projectId])
+}
+
+model LibraryAssetPlan {
+  id                   String            @id @default(cuid())
+  userId               String
+  assetId              String
+  asset                LibraryAsset      @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  variantId            String
+  status               String            @default("DRAFT")
+  version              Int               @default(1)
+  baseAssetVersion     Int
+  baseSelectionVersion Int
+  planHash             String
+  request              Json
+  maxCalls             Int
+  usedCalls            Int               @default(0)
+  runEpoch             Int               @default(0)
+  confirmationKey      String?
+  error                String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  jobs                 LibraryAssetJob[]
+
+  @@unique([userId, confirmationKey])
+  @@index([userId, status, createdAt])
+}
+
+model LibraryAssetJob {
+  id              String                @id @default(cuid())
+  planId          String
+  plan            LibraryAssetPlan      @relation(fields: [planId], references: [id], onDelete: Restrict)
+  userId          String
+  ordinal         Int
+  status          String                @default("QUEUED")
+  runEpoch        Int
+  fence           Int                   @default(0)
+  leaseToken      String?
+  leaseUntil      DateTime?
+  stopRequestedAt DateTime?
+  error           String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  attempts        LibraryAssetAttempt[]
+
+  @@unique([planId, ordinal])
+  @@index([status, createdAt, leaseUntil])
+}
+
+model LibraryAssetAttempt {
+  id                 String          @id @default(cuid())
+  jobId              String
+  job                LibraryAssetJob @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  number             Int
+  status             String          @default("PREPARED")
+  fence              Int
+  inputHash          String
+  configId           String
+  model              String
+  submissionIntentAt DateTime?
+  responseSavedAt    DateTime?
+  response           Json?
+  errorCode          String?
+  budgetUnits        Int             @default(1)
+  outputMediaId      String?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  @@unique([jobId, number])
+  @@index([status, createdAt])
+}
+
+model LibraryAssetRender {
+  id              String   @id @default(cuid())
+  userId          String
+  sceneId         String
+  bindingId       String
+  kind            String
+  inputManifest   Json
+  inputHash       String
+  outputKey       String
+  outputHash      String
+  parentRenderIds Json     @default("[]")
+  jobId           String?
+  attemptId       String?
+  scope           Json
+  createdAt       DateTime @default(now())
+
+  @@index([sceneId, createdAt])
+}
+
+model LibraryAssetLegacyLink {
+  id               String   @id @default(cuid())
+  userId           String
+  legacyType       String
+  legacyId         String
+  assetId          String
+  authority        String   @default("legacy_authoritative")
+  writeEpoch       Int      @default(0)
+  migrationVersion Int      @default(1)
+  snapshot         Json
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([userId, legacyType, legacyId])
+}
+
+model LibraryAssetAdoption {
+  id          String               @id @default(cuid())
+  instanceId  String
+  instance    LibraryAssetInstance @relation(fields: [instanceId], references: [id], onDelete: Restrict)
+  revisionId  String
+  number      Int
+  operationId String
+  createdAt   DateTime             @default(now())
+
+  @@unique([instanceId, number])
+  @@unique([instanceId, operationId])
+}
+
+model TimedStoryboardRevision {
+  id        String   @id @default(cuid())
+  userId    String
+  scope     String
+  version   Int
+  document  Json
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, scope, version])
+}
+
+model LibraryAssetSet {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId    String
+  projectTitle String
+  name         String
+  operationId  String
+  members      Json
+  createdAt    DateTime @default(now())
+
+  @@unique([userId, operationId])
+  @@index([userId, createdAt])
+}
+
+model VideoEditTimeline {
+  projectId String   @id
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  version   Int      @default(1)
+  clips     Json
+  updatedAt DateTime @updatedAt
 }

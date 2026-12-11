@@ -14,8 +14,7 @@ export async function automationAllowed(
   now = new Date()
 ) {
   if (!id) return true;
-  // 旧每日任务的发布记录只保留历史，不能再由worker自动投稿。
-  if (context?.publicationId) return false;
+
   if (!automationEnabled()) return false;
   const task = await tx.svAutomation.findUnique({
     where: { id },
@@ -46,5 +45,14 @@ export async function automationAllowed(
   });
   if (!day) return false;
   const snapshot = AutomationConfigZ.parse(day.config);
+  if (context.publicationId) {
+    // 旧配置仍按打包处理，只有显式选择新自动发布方式的快照可进入原有审核排期链路。
+    return (
+      snapshot.deliveryMode === "AUTO" &&
+      config.data.deliveryMode === "AUTO" &&
+      snapshot.accountId === config.data.accountId &&
+      snapshot.targetPlatform === config.data.targetPlatform
+    );
+  }
   return day.localDate === localDay(now, snapshot.timeZone);
 }

@@ -5,6 +5,7 @@ import {
   createProducerDraftFinalizer,
   getProducerRun,
   runDramaScript,
+  runImportedScript,
 } from "@/lib/producer-client";
 import { extractProducerCharacterNames } from "@/lib/producer-character-extract";
 import {
@@ -50,45 +51,79 @@ export async function continueProducerRun(
   try {
     for (const step of PRODUCER_STEPS) {
       check();
-      if (current.completedSteps.includes(step)) continue;
+      const needsScriptReview =
+        current.artifact?.importAnalysis?.review?.status === "needs_review";
+      if (
+        current.completedSteps.includes(step) &&
+        !(step === "script" && needsScriptReview)
+      )
+        continue;
       onStep(step);
       const settings = current.settings;
       if (step === "worldview") {
-        const draft = await draftWorldview({
-          idea: settings.idea,
-          ...(settings.genre ? { genre: settings.genre } : {}),
-        });
+        const draft =
+          settings.mode === "script"
+            ? {
+                filmTitle: "导入脚本",
+                worldview: settings.sourceText!,
+                protagonist: "",
+                genre: settings.genre,
+              }
+            : await draftWorldview({
+                idea: settings.idea,
+                ...(settings.genre ? { genre: settings.genre } : {}),
+              });
         await save({ action: "worldview", token, draft });
       } else if (step === "project") {
         await save({ action: "project", token });
       } else if (step === "script") {
         if (!current.projectId || !current.worldviewDraft)
           throw new Error("项目或世界观缺失");
-        const result = await runDramaScript(current.projectId, {
-          worldview: current.worldviewDraft.worldview,
-          protagonist: current.worldviewDraft.protagonist,
-          durationSec: settings.durationSec,
-          aspectRatio: settings.aspectRatio,
-          style: settings.style,
-          ...(settings.genre ? { genre: settings.genre } : {}),
-        });
+        const result =
+          settings.mode === "script"
+            ? await runImportedScript(current.projectId, {
+                sourceText: settings.sourceText!,
+                style: settings.style,
+                aspectRatio: settings.aspectRatio,
+                durationSec: settings.durationSec,
+                genre: settings.genre,
+              })
+            : await runDramaScript(current.projectId, {
+                worldview: current.worldviewDraft.worldview,
+                protagonist: current.worldviewDraft.protagonist,
+                durationSec: settings.durationSec,
+                aspectRatio: settings.aspectRatio,
+                style: settings.style,
+                ...(settings.genre ? { genre: settings.genre } : {}),
+              });
         await save({ action: "script", token, scriptId: result.scriptId });
+        if (
+          current.artifact?.importAnalysis?.review?.status === "needs_review"
+        ) {
+          await save({ action: "release", token });
+          return current;
+        }
       } else if (step === "characters") {
         if (!current.projectId || !current.artifact)
           throw new Error("脚本状态缺失");
         const names = extractProducerCharacterNames(current.artifact);
         if (!current.roster) {
-          let roster: NonNullable<ProducerRunSnapshot["roster"]> = [];
+          let roster: NonNullable<ProducerRunSnapshot["roster"]> =
+            current.artifact.importAnalysis?.characters ?? [];
           try {
-            const result = await draftCharacterRoster({
-              names,
-              worldview: current.artifact.worldview,
-              protagonist: current.artifact.protagonist,
-              scenesDigest: current.artifact.scenes
-                .map((s) => `${s.title}：${s.description}\n${s.dialogue ?? ""}`)
-                .join("\n"),
-            });
-            roster = result.characters;
+            if (settings.mode !== "script") {
+              const result = await draftCharacterRoster({
+                names,
+                worldview: current.artifact.worldview,
+                protagonist: current.artifact.protagonist,
+                scenesDigest: current.artifact.scenes
+                  .map(
+                    (s) => `${s.title}：${s.description}\n${s.dialogue ?? ""}`
+                  )
+                  .join("\n"),
+              });
+              roster = result.characters;
+            }
           } catch {
             /* 画像服务不可用时保存降级状态，不影响已建档资源。 */
           }
@@ -97,11 +132,17 @@ export async function continueProducerRun(
         for (const name of names) {
           check();
           if (current.createdCharNames.includes(name)) continue;
-          await createAndLinkCharacter(
-            current.projectId!,
-            name,
-            current.roster?.find((item) => item.name === name)
-          );
+          const profile = current.roster?.find((item) => item.name === name);
+          if (settings.mode === "script")
+            await createAndLinkCharacter(current.projectId!, name, profile, {
+              skipAppearance: true,
+            });
+          else
+            await createAndLinkCharacter(
+              current.projectId!,
+              name,
+              current.roster?.find((item) => item.name === name)
+            );
           await save({ action: "character", token, name });
         }
         await save({ action: "characters", token });

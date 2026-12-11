@@ -1,0 +1,92 @@
+[
+  {
+    "type": "WordBoundary",
+    "offset": 1015410,
+    "duration": 2190830,
+    "text": "那"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 3206250,
+    "duration": 1804160,
+    "text": "它"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 5010410,
+    "duration": 1675410,
+    "text": "能"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 6943330,
+    "duration": 3995000,
+    "text": "一直"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 11067080,
+    "duration": 1546250,
+    "text": "不"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 12613330,
+    "duration": 2835000,
+    "text": "凉"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 15448330,
+    "duration": 2190830,
+    "text": "吗"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 23453750,
+    "duration": 3221660,
+    "text": "不能"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 29510410,
+    "duration": 4510410,
+    "text": "杯口"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 34278330,
+    "duration": 1417500,
+    "text": "和"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 35695830,
+    "duration": 2190830,
+    "text": "杯"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 37886660,
+    "duration": 2319580,
+    "text": "盖"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 40463750,
+    "duration": 2577500,
+    "text": "还"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 43041250,
+    "duration": 1417500,
+    "text": "会"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 44587500,
+    "duration": 4510410,
+    "text": "散热"
+  }
+]

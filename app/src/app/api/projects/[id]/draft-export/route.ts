@@ -22,6 +22,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { createLogger } from "@/lib/logger";
 import { normalizeSubtitleOverrides } from "@/lib/subtitle-overrides";
 import { selectSceneVisuals, missingMotionImages } from "@/lib/scene-visuals";
+import { assertAssetSceneOutputsCurrent } from "@/services/assets/downstream";
+import { AssetStoreError } from "@/services/assets/store";
+import {
+  videoEditExportCoverage,
+  applyVideoEditTimeline,
+} from "@/lib/video-edit";
+import { videoEditTimelineData } from "@/services/video-edit";
 
 const log = createLogger("api:projects:[id]:draft-export");
 
@@ -80,13 +87,51 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
+    const { videoEditVersion, videoEditScope } =
+      (await request.json().catch(() => ({}))) ?? {};
+    const editTimeline =
+      videoEditVersion !== undefined
+        ? videoEditTimelineData(
+            await prisma.videoEditTimeline.findUnique({
+              where: { projectId: id },
+            })
+          )
+        : null;
+    if (editTimeline && editTimeline.version !== videoEditVersion)
+      return NextResponse.json(
+        { error: "剪辑已更新，请重新读取时间线后导出" },
+        { status: 409 }
+      );
+    if (
+      videoEditScope !== undefined &&
+      (!editTimeline ||
+        (videoEditScope !== "full" && videoEditScope !== "preview"))
+    )
+      return NextResponse.json(
+        { error: "请选择当前时间线的导出范围" },
+        { status: 400 }
+      );
+    const coverage = editTimeline
+      ? videoEditExportCoverage(project.scenes, editTimeline.clips)
+      : undefined;
+    if (videoEditScope === "full" && coverage?.missing.length)
+      return NextResponse.json(
+        {
+          error: `完整集缺少分镜 ${coverage.missing.join("、")}。请加入缺失镜头，或导出部分预览。`,
+          coverage,
+        },
+        { status: 409 }
+      );
+
     const genParams =
       (project.generationParams as Record<string, unknown> | null) ?? {};
     const strategy =
       typeof genParams.renderStrategy === "string"
         ? genParams.renderStrategy
         : undefined;
-    const missingImages = missingMotionImages(project.scenes, strategy);
+    const missingImages = editTimeline
+      ? []
+      : missingMotionImages(project.scenes, strategy);
     if (missingImages.length) {
       return NextResponse.json(
         {
@@ -95,7 +140,16 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         { status: 400 }
       );
     }
-    const selectedScenes = selectSceneVisuals(project.scenes, strategy);
+    if (!editTimeline)
+      await assertAssetSceneOutputsCurrent(
+        session.user.id,
+        id,
+        project.scenes,
+        strategy
+      );
+    const selectedScenes = editTimeline
+      ? applyVideoEditTimeline(project.scenes, editTimeline.clips)
+      : selectSceneVisuals(project.scenes, strategy);
     // 无可用素材（零「有图/有视频」分镜）→ 400 可读错误
     const hasUsable = selectedScenes.some((s) => s.videoUrl || s.imageUrl);
     if (!hasUsable) {
@@ -128,8 +182,17 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       })
     );
 
-    return NextResponse.json(result);
+    return NextResponse.json({
+      ...result,
+      ...(coverage && { coverage }),
+      ...(videoEditScope && { videoEditScope }),
+    });
   } catch (error) {
+    if (error instanceof AssetStoreError)
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.status }
+      );
     log.error("剪映草稿导出失败:", error);
     // 组装层的可读错误（如「没有可导出的素材」）透传给用户
     const message =

@@ -69,3 +69,45 @@ test("手机设置显示Grok且没有横向溢出", async ({ page }) => {
     fullPage: true,
   });
 });
+
+for (const width of [375, 1440]) {
+  test(`ChatGPT 网关显示实际语音测试及等待状态 ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let complete: () => void = () => {};
+    const responseReady = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    await page.route(
+      "**/api/ai-models/configs/tts-config/test",
+      async (route) => {
+        await responseReady;
+        return route.fulfill({
+          json: {
+            success: true,
+            message: "语音合成测试通过，已收到 MP3 音频。",
+          },
+        });
+      }
+    );
+    await page.goto("/tts-models.html?provider=chatgpt");
+    await expect(
+      page.getByText(/测试将生成一小段语音，供应方可能计费/)
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "测试语音合成", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "正在测试语音合成…" })
+    ).toBeDisabled();
+    complete();
+    await expect(
+      page.getByText("语音合成测试通过，已收到 MP3 音频。")
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "测试语音合成", exact: true })
+    ).toBeEnabled();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(width);
+  });
+}

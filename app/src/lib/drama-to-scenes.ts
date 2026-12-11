@@ -7,7 +7,7 @@
  *
  * 本模块做确定性转换（零 LLM、零积分）：
  * - 脚本场景逐一映射为 Scene（POST /api/projects/[id]/scenes 契约）
- * - 若九宫格分镜表已生成/打磨，按 index 对位把镜头语言合入对应分镜
+ * - 若九宫格分镜表已生成/打磨，按 sourceSceneIndex 把镜头语言合入对应分镜
  *   （shot → shotType；特写要点并入画面描述；格内对白兜底场景对白）
  * - 登场角色写入 characters（LLM 场景声明 ∪ 项目角色名文本子串匹配），由后端
  *   匹配落库 selectedCharacterIds（全量，驱动 UI 自动选中与多角色一致性）与
@@ -22,6 +22,7 @@ import type {
 import type { TransitionType } from "@/types/export-style";
 import { computeShotDuration } from "@/lib/shot-timing";
 import { parseCompositeShot } from "@/lib/shot-type-normalize";
+import { buildStoryboardSourceBasis } from "@/lib/storyboard-coverage";
 
 /** POST /api/projects/[id]/scenes 接受的单镜字段（route 侧按此消费） */
 export interface SceneDraft {
@@ -167,11 +168,37 @@ export function dramaScriptToScenes(
   storyboard: StoryboardTableArtifact | null | undefined,
   characterNames: string[] = []
 ): SceneDraft[] {
-  const cellByIndex = new Map<number, StoryboardCell>(
-    (storyboard?.cells ?? []).map((c) => [c.index, c])
-  );
-
   const allScenes = doc.scenes ?? [];
+  const cellByIndex = new Map<number, StoryboardCell>();
+  const ambiguous = new Set<number>();
+  const stale =
+    storyboard?.sourceBasis !== undefined &&
+    storyboard.sourceBasis !== buildStoryboardSourceBasis(doc);
+  for (const cell of stale ? [] : (storyboard?.cells ?? [])) {
+    // 九宫格是全片概览，不能把第9格终局并入原稿第9镜中段。
+    // 旧表没有源镜绑定时，只有镜号和标题同时匹配才接受。
+    const sourceIndex =
+      cell.sourceSceneIndex === undefined ? cell.index : cell.sourceSceneIndex;
+    const matches = allScenes.filter((scene) => scene.index === sourceIndex);
+    if (
+      !Number.isInteger(sourceIndex) ||
+      sourceIndex <= 0 ||
+      matches.length !== 1 ||
+      (cell.sourceSceneIndex === undefined &&
+        matches[0].title !== cell.sceneTitle)
+    )
+      continue;
+    // 新表的对白只能来自对应原镜；不能借概览兜底添加原稿没有的台词。
+    if (
+      storyboard?.sourceBasis &&
+      cell.dialogue?.trim() &&
+      !matches[0].dialogue?.includes(cell.dialogue.trim())
+    )
+      continue;
+    if (cellByIndex.has(sourceIndex)) ambiguous.add(sourceIndex);
+    cellByIndex.set(sourceIndex, cell);
+  }
+  for (const index of ambiguous) cellByIndex.delete(index);
 
   return allScenes.map((scene, sceneIndex) => {
     const cell = cellByIndex.get(scene.index);
@@ -188,7 +215,7 @@ export function dramaScriptToScenes(
     // 景别归一（断裂修复）：九宫格 prompt 要求 LLM 产出复合值（「大特写·急推」），
     // 而下游 SHOT_MAP / FRAMING_MAP / SHOT_TYPE_BASE 全是精确键匹配，复合值一律
     // miss 回落默认中景——用户打磨的镜头语言被静默丢弃。这里拆成正交两字段。
-    const parsedShot = parseCompositeShot(cell?.shot);
+    const parsedShot = parseCompositeShot(cell?.shot ?? scene.shotType);
 
     const dialogue = scene.dialogue ?? cell?.dialogue ?? null;
     const narration = scene.narration ?? null;
@@ -228,6 +255,7 @@ export function dramaScriptToScenes(
         shotType: parsedShot.shotType,
         emotion: scene.emotion ?? null,
         llmDuration: scene.durationSec ?? null,
+        actionBeat: scene.actionBeat,
         sceneIndex,
         totalScenes: allScenes.length,
         isClimax: scene.isClimax ?? null,
@@ -242,6 +270,11 @@ export function dramaScriptToScenes(
       ...(scene.composition ? { composition: scene.composition } : {}),
       ...(scene.colorPalette ? { colorPalette: scene.colorPalette } : {}),
       ...(scene.actionBeat ? { actionBeat: scene.actionBeat } : {}),
+      ...(scene.linkNext !== undefined ? { linkNext: scene.linkNext } : {}),
+      ...(scene.screenSide ? { screenSide: scene.screenSide } : {}),
+      ...(scene.characterOutfits
+        ? { characterOutfits: scene.characterOutfits }
+        : {}),
       // 运镜：脚本自带优先（LLM 在场景级显式产出的 13 值枚举），缺席时用九宫格
       // 复合景别里拆出的运镜补位（「大特写·急推」的「急推」→ dolly_in），
       // 两者都无则缺席（video-prompt 按 shotType+emotion 派生默认运镜）。

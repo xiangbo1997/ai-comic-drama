@@ -9,7 +9,15 @@ import { Loader2, Download, Clapperboard } from "lucide-react";
  * 用户解压到剪映草稿目录即可打开继续精修。调 POST /api/projects/[id]/draft-export
  * （免费，不扣积分），成功后给下载链接。zip 即时返回不落库，故每次点击都重新打包。
  */
-export function JianyingDraftPanel({ projectId }: { projectId: string }) {
+export function JianyingDraftPanel({
+  projectId,
+  videoEditVersion,
+  videoEditScope,
+}: {
+  projectId: string;
+  videoEditVersion?: number;
+  videoEditScope?: import("@/lib/video-edit").VideoEditExportScope;
+}) {
   const [zipUrl, setZipUrl] = useState<string | null>(null);
 
   const mutation = useMutation({
@@ -17,7 +25,7 @@ export function JianyingDraftPanel({ projectId }: { projectId: string }) {
       const res = await fetch(`/api/projects/${projectId}/draft-export`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ videoEditVersion, videoEditScope }),
       });
       const data = (await res.json()) as {
         zipUrl?: string;

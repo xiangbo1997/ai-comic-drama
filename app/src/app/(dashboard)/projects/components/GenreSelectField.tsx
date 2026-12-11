@@ -72,7 +72,7 @@ export function GenreSelectField({
       <label className="text-muted-foreground mb-1 block text-sm">
         {label}
         <span className="ml-1 text-xs opacity-70">
-          （按平台数据分档，可不选）
+          （历史研究参考，可不选；非实时热榜）
         </span>
       </label>
       <select

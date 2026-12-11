@@ -58,6 +58,36 @@ const input = (ids = [10, 20]) => ({
 beforeEach(() => vi.clearAllMocks());
 
 describe("分镜补全生产契约", () => {
+  it("实际补全调用携带导演动作、地点、时长及角色语言指纹", async () => {
+    vi.mocked(chatCompletion).mockResolvedValue(
+      JSON.stringify({ scenes: [output(10)] })
+    );
+    const args = input([10]);
+    args.characterBible = {
+      characters: [
+        {
+          name: "阿宁",
+          canonicalPrompt: "a woman in a blue coat",
+          appearance: {},
+          speechFingerprint: { register: "朴素口语", verbalTic: "先吃口热的" },
+        },
+      ],
+    } as never;
+    await new StoryboardAgent().run(args, ctx);
+    const messages = vi.mocked(chatCompletion).mock.calls[0][0];
+    const prompt = messages.map((m) => m.content).join("\n");
+    for (const detail of [
+      "攥紧门把手",
+      "旧宅",
+      "蓝色风衣",
+      "left",
+      "朴素口语",
+      "先吃口热的",
+    ]) {
+      expect(prompt).toContain(detail);
+    }
+  });
+
   it.each([
     { locationKey: null, characterOutfits: [], screenSide: {} },
     { locationKey: 42, characterOutfits: null, screenSide: null },

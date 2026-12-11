@@ -1,3 +1,5 @@
+import { SEEDANCE_PRIVATE_FRAME_MODEL } from "@/lib/async-video-settings";
+
 /**
  * 视频模型能力表
  *
@@ -56,6 +58,22 @@ const DEFAULT_VIDEO_CAPABILITY: VideoModelCapability = {
  * proxy-unified：中转协议透传 duration，能力随后端模型而定，取通用 5/10/15。
  */
 const VIDEO_PROVIDER_CAPABILITIES: Record<string, VideoModelCapability> = {
+  "jimeng-cli": {
+    // 官方2.0 Fast的整数时长；无画布只开放参考视频，禁止分段尾帧续接。
+    nativeClipSeconds: 15,
+    requestableDurations: Array.from({ length: 12 }, (_, i) => i + 4),
+    acceptsDurationParam: true,
+    supportsFirstLastFrame: false,
+    maxChainSegments: 1,
+  },
+  muse2api: {
+    // Muse 把时长写进提示词，编排按约 10 秒估算，成片时长由媒体实测。
+    nativeClipSeconds: 10,
+    requestableDurations: [],
+    acceptsDurationParam: false,
+    supportsFirstLastFrame: false,
+    maxChainSegments: 1,
+  },
   flow2api: {
     nativeClipSeconds: 8,
     requestableDurations: [],
@@ -124,6 +142,16 @@ const VIDEO_MODEL_CAPABILITIES: ReadonlyArray<{
   match: readonly string[];
   capability: VideoModelCapability;
 }> = [
+  {
+    match: [SEEDANCE_PRIVATE_FRAME_MODEL],
+    capability: {
+      nativeClipSeconds: 10,
+      requestableDurations: Array.from({ length: 7 }, (_, i) => i + 4),
+      acceptsDurationParam: true,
+      supportsFirstLastFrame: false,
+      maxChainSegments: 6,
+    },
+  },
   {
     // 2026-12-01 用户提供的创想 gv6 型号文档：整数 1–15 秒，无首尾帧。
     match: ["gv6-grok-imagine-video-1.5"],
@@ -215,6 +243,31 @@ export function getVideoModelCapability(
   protocol: string,
   model?: string
 ): VideoModelCapability {
+  if (protocol === "minimax2api" && model === "minimax-hailuo-2-3")
+    return {
+      nativeClipSeconds: 10,
+      requestableDurations: [6, 10],
+      acceptsDurationParam: true,
+      supportsFirstLastFrame: false,
+      maxChainSegments: 1,
+    };
+  if (protocol === "minimax2api")
+    return {
+      nativeClipSeconds: 15,
+      requestableDurations: Array.from({ length: 11 }, (_, i) => i + 5),
+      acceptsDurationParam: true,
+      supportsFirstLastFrame: true,
+      maxChainSegments: 1,
+    };
+  if (protocol === "muse2api") return VIDEO_PROVIDER_CAPABILITIES.muse2api;
+  if (protocol === "jimeng-cli") {
+    const max = model === "Seedance_2.5_flash" ? 30 : 15;
+    return {
+      ...VIDEO_PROVIDER_CAPABILITIES["jimeng-cli"],
+      nativeClipSeconds: max,
+      requestableDurations: Array.from({ length: max - 3 }, (_, i) => i + 4),
+    };
+  }
   if (model) {
     const byModel = matchModelCapability(model);
     if (byModel) return byModel;

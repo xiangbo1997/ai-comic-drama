@@ -1,13 +1,27 @@
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { AssetStoreError } from "@/services/assets/store";
 import { NextRequest, NextResponse } from "next/server";
 import type { Scene } from "@prisma/client";
 import {
   synthesizeVideoToPath,
+  resolveOutputDimensions,
   type ExportOptions,
   type SceneMedia,
 } from "@/services/video-synthesis";
+import {
+  consumeVerifiedExport,
+  ExportVerificationError,
+} from "@/services/export-verification";
+import type { ExportVerification } from "@/lib/export-verification";
 import { uploadFileFromPath } from "@/services/storage";
+import {
+  createAssetMediaDownloader,
+  saveAssetDerivedResult,
+  snapshotAssetDownstream,
+  assertAssetSceneOutputsCurrent,
+  type AssetDownstreamSnapshot,
+} from "@/services/assets/downstream";
 import { runWithGenerationSlot } from "@/lib/generation-concurrency";
 import { mergeProgressIntoOutput } from "@/lib/export-progress";
 import {
@@ -30,6 +44,13 @@ import { resolveEpisodeEndingHook } from "@/lib/series";
 import { parseStoryBible } from "@/types/series-bible";
 import { applySubtitleOverrides } from "@/lib/subtitle-overrides";
 import { selectSceneVisuals, missingMotionImages } from "@/lib/scene-visuals";
+import {
+  videoEditExportCoverage,
+  applyVideoEditTimeline,
+  videoEditTransitions,
+  type VideoEditClip,
+} from "@/lib/video-edit";
+import { videoEditTimelineData } from "@/services/video-edit";
 
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api:projects:[id]:export");
@@ -95,7 +116,43 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       endCard: bodyEndCard,
       // AI 生成内容提示标识（合规，第三十四条）的 body 覆盖
       aiDisclosure: bodyAiDisclosure,
+      videoEditVersion,
+      videoEditScope,
     } = await request.json();
+
+    const usesVideoEdit = videoEditVersion !== undefined;
+    const editTimeline = usesVideoEdit
+      ? videoEditTimelineData(
+          await prisma.videoEditTimeline.findUnique({
+            where: { projectId: id },
+          })
+        )
+      : null;
+    if (editTimeline && editTimeline.version !== videoEditVersion)
+      return NextResponse.json(
+        { error: "剪辑已更新，请重新读取时间线后导出" },
+        { status: 409 }
+      );
+    if (
+      videoEditScope !== undefined &&
+      (!editTimeline ||
+        (videoEditScope !== "full" && videoEditScope !== "preview"))
+    )
+      return NextResponse.json(
+        { error: "请选择当前时间线的导出范围" },
+        { status: 400 }
+      );
+    const coverage = editTimeline
+      ? videoEditExportCoverage(project.scenes, editTimeline.clips)
+      : undefined;
+    if (videoEditScope === "full" && coverage?.missing.length)
+      return NextResponse.json(
+        {
+          error: `完整集缺少分镜 ${coverage.missing.join("、")}。请加入缺失镜头，或导出部分预览。`,
+          coverage,
+        },
+        { status: 409 }
+      );
 
     // 从 generationParams 中解析样式配置（兼容旧项目：缺失时使用默认值）
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -121,12 +178,24 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       : undefined;
     // 转场配置 / 分镜画面调节（滤镜+变速）：从 generationParams 读取，
     // 缺省时 video-synthesis 自动回退默认行为（fade 0.3s / 不加滤镜变速）。
-    const resolvedTransitions = Array.isArray(genParams.transitions)
-      ? genParams.transitions
-      : undefined;
-    const resolvedSceneEffects = Array.isArray(genParams.sceneEffects)
+    const resolvedTransitions = editTimeline
+      ? videoEditTransitions(editTimeline.clips)
+      : Array.isArray(genParams.transitions)
+        ? genParams.transitions
+        : undefined;
+    const storedSceneEffects = Array.isArray(genParams.sceneEffects)
       ? genParams.sceneEffects
       : undefined;
+    const resolvedSceneEffects = editTimeline
+      ? editTimeline.clips.map((clip) => ({
+          ...storedSceneEffects?.find(
+            (effect: { sceneId?: string }) => effect.sceneId === clip.sceneId
+          ),
+          sceneId: clip.sceneId,
+          speed: clip.speed,
+          ...(clip.filter !== undefined && { effect: clip.filter }),
+        }))
+      : storedSceneEffects;
     // 背景音乐（BGM）：从 generationParams 读取，缺省/未启用时合成端不混入。
     const resolvedBackgroundMusic =
       genParams.backgroundMusic && typeof genParams.backgroundMusic === "object"
@@ -181,10 +250,9 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // 检查是否有足够的内容可以导出。
     // keepMask 与全量分镜等长，记录每个镜是否进入导出——转场按全量索引对齐，
     // 滤镜后必须按这份掩码重建（见下方 remapTransitionsByKeepMask）。
-    const missingImages = missingMotionImages(
-      project.scenes,
-      genParams.renderStrategy
-    );
+    const missingImages = editTimeline
+      ? []
+      : missingMotionImages(project.scenes, genParams.renderStrategy);
     if (missingImages.length) {
       return NextResponse.json(
         {
@@ -193,15 +261,24 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         { status: 400 }
       );
     }
-    const selectedScenes = selectSceneVisuals(
-      project.scenes,
-      genParams.renderStrategy
-    );
+    if (!editTimeline)
+      await assertAssetSceneOutputsCurrent(
+        userId,
+        id,
+        project.scenes,
+        genParams.renderStrategy
+      );
+    const selectedScenes: Array<
+      Partial<Scene> &
+        Pick<Scene, "id" | "order" | "duration"> & { videoEdit?: VideoEditClip }
+    > = editTimeline
+      ? applyVideoEditTimeline(project.scenes, editTimeline.clips)
+      : selectSceneVisuals(project.scenes, genParams.renderStrategy);
     const keepMask = selectedScenes.map(
-      (s: Scene) => !!(s.videoUrl || s.imageUrl)
+      (scene) => !!(scene.videoUrl || scene.imageUrl)
     );
     const scenesWithContent = selectedScenes.filter(
-      (_: Scene, i: number) => keepMask[i]
+      (_, index) => keepMask[index]
     );
     if (scenesWithContent.length === 0) {
       return NextResponse.json(
@@ -248,7 +325,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     // 卡片底图：片头取首个有图分镜、片尾取末个有图分镜（卡片是普通图片分镜，
     // 底图自带 Ken Burns 缓推）。全片无图时对应卡跳过（下方 buildTitleCards 后判 null）。
-    const scenesWithImage = scenesWithContent.filter((s: Scene) => s.imageUrl);
+    const scenesWithImage = scenesWithContent.filter((scene) => scene.imageUrl);
     const coverImageUrl = scenesWithImage[0]?.imageUrl ?? null;
     const endImageUrl =
       scenesWithImage[scenesWithImage.length - 1]?.imageUrl ?? null;
@@ -277,6 +354,17 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       dialogue: scene.dialogue,
       narration: scene.narration,
       subtitleText: scene.subtitleText,
+      ...(scene.videoEdit && {
+        ...(scene.videoEdit.speechStartMs && {
+          speechStartSec: scene.videoEdit.speechStartMs / 1_000,
+        }),
+        videoTrim: {
+          startMs: scene.videoEdit.startMs,
+          endMs: scene.videoEdit.endMs,
+          sourceDurationMs: scene.videoEdit.sourceDurationMs,
+          hasEmbeddedAudio: scene.videoEdit.hasEmbeddedAudio,
+        },
+      }),
       // 导演运镜：供图片分镜默认 Ken Burns 运镜按 resolveDefaultMotion 派生（尊重导演意图）
       cameraMovement: scene.cameraMovement,
       // 情绪/高潮：驱动 BGM 按情绪分段切换（planBgmSegments）
@@ -386,6 +474,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           includeSubtitles,
           includeAudio,
           scenesCount: scenesWithContent.length + cardCount,
+          ...(editTimeline && {
+            videoEditVersion: editTimeline.version,
+            videoEdit: true,
+            ...(coverage && { coverage }),
+            ...(videoEditScope && { videoEditScope }),
+          }),
         },
         projectId: id,
       },
@@ -421,6 +515,14 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       aiDisclosure: resolvedAiDisclosure,
     };
 
+    const assetSnapshot = await snapshotAssetDownstream(
+      userId,
+      id,
+      { scenes: sceneMediaList, options: exportOptions },
+      sceneMediaList.flatMap((s) =>
+        [s.imageUrl, s.videoUrl].filter((u): u is string => !!u)
+      )
+    );
     // 如果是同步模式，立即处理
     if (sync) {
       try {
@@ -431,18 +533,46 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         // R2 已配走云存储，未配自动降级本地盘（public/uploads），
         // 不再因缺 R2 而丢弃合成产物导致导出"无产物"。
         // 流式上传（uploadFileFromPath）避免把整部成片读进内存。
-        const { url: videoUrl, size } = await runWithGenerationSlot(
-          `export:${task.id}`,
-          () =>
-            synthesizeVideoToPath(sceneMediaList, exportOptions, (outputPath) =>
-              uploadFileFromPath(outputPath, {
-                fileName: `${project.title}_export_${Date.now()}.${format}`,
-                contentType: format === "mp4" ? "video/mp4" : "video/webm",
-                fileType: "video",
-                userId,
-                projectId: id,
-              })
-            )
+        const {
+          url: videoUrl,
+          size,
+          verification,
+        } = await runWithGenerationSlot(`export:${task.id}`, () =>
+          synthesizeVideoToPath(
+            sceneMediaList,
+            exportOptions,
+            (outputPath) =>
+              consumeVerifiedExport(
+                outputPath,
+                {
+                  ...resolveOutputDimensions(
+                    exportOptions.quality,
+                    exportOptions.aspectRatio
+                  ),
+                  requireAudio:
+                    !!exportOptions.includeAudio &&
+                    sceneMediaList.some((scene) => !!scene.audioUrl),
+                },
+                () =>
+                  assetSnapshot.parents.length
+                    ? saveAssetDerivedResult(userId, assetSnapshot, {
+                        kind: "export",
+                        path: outputPath,
+                        mimeType: format === "mp4" ? "video/mp4" : "video/webm",
+                        jobId: task.id,
+                      })
+                    : uploadFileFromPath(outputPath, {
+                        fileName: `${project.title}_export_${Date.now()}.${format}`,
+                        contentType:
+                          format === "mp4" ? "video/mp4" : "video/webm",
+                        fileType: "video",
+                        userId,
+                        projectId: id,
+                      })
+              ),
+            undefined,
+            createAssetMediaDownloader(userId, assetSnapshot)
+          )
         );
 
         // 更新任务状态
@@ -450,7 +580,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           where: { id: task.id },
           data: {
             status: "COMPLETED",
-            output: { videoUrl, size },
+            output: {
+              videoUrl,
+              size,
+              verification: JSON.parse(JSON.stringify(verification ?? null)),
+            },
             completedAt: new Date(),
           },
         });
@@ -466,6 +600,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           status: "completed",
           videoUrl,
           size,
+          verification,
         });
       } catch (error) {
         // 更新任务状态为失败
@@ -474,6 +609,15 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           data: {
             status: "FAILED",
             error: error instanceof Error ? error.message : "Unknown error",
+            ...(error instanceof ExportVerificationError
+              ? {
+                  output: {
+                    verification: JSON.parse(
+                      JSON.stringify(error.verification)
+                    ),
+                  },
+                }
+              : {}),
             completedAt: new Date(),
           },
         });
@@ -496,6 +640,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       userId,
       projectTitle: project.title,
       format,
+      assetSnapshot,
     }).catch((err) => log.error("后台导出任务失败:", err));
 
     return NextResponse.json({
@@ -506,6 +651,16 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       estimatedTime: Math.ceil((scenesWithContent.length + cardCount) * 5),
     });
   } catch (error) {
+    if (error instanceof ExportVerificationError)
+      return NextResponse.json(
+        { error: error.message, verification: error.verification },
+        { status: 422 }
+      );
+    if (error instanceof AssetStoreError)
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.status }
+      );
     log.error("Export error:", error);
     return NextResponse.json(
       { error: "Failed to start export" },
@@ -556,30 +711,53 @@ async function processExportAsync(
     userId: string;
     projectTitle: string;
     format: string;
+    assetSnapshot: AssetDownstreamSnapshot;
   }
 ) {
   try {
     // 合成 + 上传在全局生成闸内串行排队（ffmpeg 是本机最重的 CPU 消耗者），
     // 与 image/video/tts 路由共用同一把闸。
     // 流式上传（uploadFileFromPath）避免把整部成片读进内存。
-    const { url: videoUrl, size } = await runWithGenerationSlot(
-      `export:${taskId}`,
-      () =>
-        synthesizeVideoToPath(
-          scenes,
-          options,
-          (outputPath) =>
-            // R2 已配走云存储，未配自动降级本地盘（public/uploads），
-            // 与同步分支一致，确保导出始终产出可访问的 videoUrl。
-            uploadFileFromPath(outputPath, {
-              fileName: `${meta.projectTitle}_export_${Date.now()}.${meta.format}`,
-              contentType: meta.format === "mp4" ? "video/mp4" : "video/webm",
-              fileType: "video",
-              userId: meta.userId,
-              projectId: meta.projectId,
-            }),
-          (progress) => writeExportProgress(taskId, progress)
-        )
+    const {
+      url: videoUrl,
+      size,
+      verification,
+    } = await runWithGenerationSlot(`export:${taskId}`, () =>
+      synthesizeVideoToPath(
+        scenes,
+        options,
+        (outputPath) =>
+          consumeVerifiedExport(
+            outputPath,
+            {
+              ...resolveOutputDimensions(options.quality, options.aspectRatio),
+              requireAudio:
+                !!options.includeAudio &&
+                scenes.some((scene) => !!scene.audioUrl),
+            },
+            () =>
+              // R2 已配走云存储，未配自动降级本地盘（public/uploads），
+              // 与同步分支一致，确保导出始终产出可访问的 videoUrl。
+              meta.assetSnapshot.parents.length
+                ? saveAssetDerivedResult(meta.userId, meta.assetSnapshot, {
+                    kind: "export",
+                    path: outputPath,
+                    mimeType:
+                      meta.format === "mp4" ? "video/mp4" : "video/webm",
+                    jobId: taskId,
+                  })
+                : uploadFileFromPath(outputPath, {
+                    fileName: `${meta.projectTitle}_export_${Date.now()}.${meta.format}`,
+                    contentType:
+                      meta.format === "mp4" ? "video/mp4" : "video/webm",
+                    fileType: "video",
+                    userId: meta.userId,
+                    projectId: meta.projectId,
+                  })
+          ),
+        (progress) => writeExportProgress(taskId, progress),
+        createAssetMediaDownloader(meta.userId, meta.assetSnapshot)
+      )
     );
 
     // 更新任务状态。
@@ -590,7 +768,12 @@ async function processExportAsync(
       where: { id: taskId },
       data: {
         status: "COMPLETED",
-        output: { videoUrl, size, progress: 100 },
+        output: {
+          videoUrl,
+          size,
+          progress: 100,
+          verification: JSON.parse(JSON.stringify(verification ?? null)),
+        },
         completedAt: new Date(),
       },
     });
@@ -609,6 +792,13 @@ async function processExportAsync(
       data: {
         status: "FAILED",
         error: error instanceof Error ? error.message : "Unknown error",
+        ...(error instanceof ExportVerificationError
+          ? {
+              output: {
+                verification: JSON.parse(JSON.stringify(error.verification)),
+              },
+            }
+          : {}),
         completedAt: new Date(),
       },
     });
@@ -634,6 +824,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const { searchParams } = new URL(request.url);
     const taskId = searchParams.get("taskId");
     const latest = searchParams.get("latest") === "1";
+    const videoEdit = searchParams.get("videoEdit") === "1";
 
     if (!taskId && !latest) {
       return NextResponse.json({ error: "Task ID required" }, { status: 400 });
@@ -651,10 +842,14 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     // 恢复入口仍先验项目归属，且仅检索该项目的 EXPORT，不能读到其他生成结果。
     const task = taskId
       ? await prisma.generationTask.findFirst({
-          where: { id: taskId, projectId: id },
+          where: { id: taskId, projectId: id, type: "EXPORT" },
         })
       : await prisma.generationTask.findFirst({
-          where: { projectId: id, type: "EXPORT" },
+          where: {
+            projectId: id,
+            type: "EXPORT",
+            ...(videoEdit && { input: { path: ["videoEdit"], equals: true } }),
+          },
           orderBy: { createdAt: "desc" },
         });
 
@@ -701,6 +896,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       progress: output?.progress ?? 0,
       videoUrl: output?.videoUrl,
       size: output?.size,
+      verification: output?.verification as ExportVerification | undefined,
       error: effectiveError,
       createdAt: task.createdAt,
       completedAt: task.completedAt,

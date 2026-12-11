@@ -1,0 +1,1 @@
+请新增并运行 tests/integration/video-board-adoption.postgres.ts：真实ffmpeg造1秒64px测试MP4→savePrivateDerivedFile→raw INSERT group/candidate已完成，调用adoptVideoBoardResult验证采用/重放/同来源重叠replace或append/CAS/越权，snapshotAssetDownstream与createAssetMediaDownloader可读取card私有路径，downloadVideoBoardResults输出ZIP。用已有55441 test.env，不动生产。你是存储实现者已熟悉PG；可在构建等待时完成。明确模拟结果不代表真实成片。

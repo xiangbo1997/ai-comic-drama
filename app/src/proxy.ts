@@ -20,7 +20,10 @@ export function proxy(req: NextRequest) {
 
   if (!hasSession) {
     const url = new URL("/login", req.url);
-    url.searchParams.set("callbackUrl", req.nextUrl.pathname);
+    url.searchParams.set(
+      "callbackUrl",
+      req.nextUrl.pathname + req.nextUrl.search
+    );
     return NextResponse.redirect(url);
   }
 
@@ -35,7 +38,11 @@ export const config = {
   // 改为显式列出受保护路径前缀（:path* 允许零段，/projects 本身也命中）。
   matcher: [
     "/projects/:path*",
+    "/screenplays/:path*",
+    "/storyboards/:path*",
+    "/asset-creation/:path*",
     "/characters/:path*",
+    "/assets/:path*",
     "/editor/:path*",
     "/credits/:path*",
     "/settings/:path*",

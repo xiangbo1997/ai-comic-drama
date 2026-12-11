@@ -376,3 +376,95 @@ test("video filtering and next page keep the same query and progress", async ({
   expect(last.get("status")).toBe("SCRIPTED");
   expect(last.get("cursor")).toBe("cursor-token");
 });
+
+test("script plans include only explicitly selected enabled skills and show the pinned version", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.route("**/api/short-videos/videos/video-1", (route) =>
+    route.fulfill({
+      json: {
+        id: "video-1",
+        title: "齿轮为什么转得快",
+        version: 1,
+        template: { version: 1 },
+        scripts: [],
+        artifacts: [],
+        runs: [],
+      },
+    })
+  );
+  await page.route("**/api/short-videos/models", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: "llm",
+            selectedModel: "test",
+            provider: { category: "LLM", name: "文本" },
+          },
+        ],
+      },
+    })
+  );
+  await page.route("**/api/short-videos/skills", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: "chosen", name: "机械联动", enabled: true, version: 2 },
+          { id: "omitted", name: "蓝图流程", enabled: true, version: 3 },
+          { id: "disabled", name: "停用的技能", enabled: false, version: 1 },
+        ],
+      },
+    })
+  );
+  const run = {
+    id: "skill-plan",
+    kind: "SCRIPT",
+    status: "PLANNED",
+    version: 1,
+    plan: {
+      models: [],
+      snapshot: {
+        scienceSkills: [{ id: "chosen", name: "机械联动", version: 2 }],
+      },
+    },
+  };
+  let finishPlan!: () => void;
+  const holdPlan = new Promise<void>((resolve) => {
+    finishPlan = resolve;
+  });
+  await page.route(
+    "**/api/short-videos/videos/video-1/script-runs",
+    async (route) => {
+      expect(route.request().postDataJSON().scienceSkills).toEqual([
+        { id: "chosen", version: 2 },
+      ]);
+      await holdPlan;
+      await route.fulfill({ json: run });
+    }
+  );
+  await page.route("**/api/short-videos/runs/skill-plan", (route) =>
+    route.fulfill({ json: run })
+  );
+
+  await page.goto("/short-video.html");
+  await page.getByText("站内模型改编（可选）", { exact: true }).click();
+  await page.getByLabel("LLM模型").selectOption("llm");
+  await expect(
+    page.getByRole("checkbox", { name: "机械联动" })
+  ).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "停用的技能" })).toHaveCount(
+    0
+  );
+  await page.getByRole("checkbox", { name: "机械联动" }).check();
+  await expect(
+    page.getByRole("checkbox", { name: "蓝图流程" })
+  ).not.toBeChecked();
+  await page.getByRole("button", { name: "查看脚本改编计划" }).click();
+  await expect(
+    page.getByRole("button", { name: "正在创建脚本改编计划…" })
+  ).toBeDisabled();
+  finishPlan();
+  await expect(page.getByText("科普 Skill · 机械联动 v2")).toBeVisible();
+});

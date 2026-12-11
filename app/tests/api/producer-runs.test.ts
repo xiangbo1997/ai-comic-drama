@@ -318,3 +318,59 @@ describe("制片人持久 checkpoint", () => {
     expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
   });
 });
+
+it("服务端拒绝跳过待审阅脚本直接建档", async () => {
+  const existing = {
+    ...run(),
+    projectId: "p1",
+    output: {
+      ...state(),
+      completedSteps: ["worldview", "project", "script"],
+      artifact: { importAnalysis: { review: { status: "needs_review" } } },
+      lease: { token: "mine", expiresAt: Date.now() + 60000 },
+    },
+  };
+  vi.mocked(prisma.generationTask.findFirst).mockResolvedValue(
+    existing as never
+  );
+  const response = await patch({ action: "characters", token: "mine" });
+  expect(response.status).toBe(409);
+  expect(prisma.projectCharacter.findMany).not.toHaveBeenCalled();
+  expect(prisma.generationTask.update).not.toHaveBeenCalled();
+});
+
+it("仅待审阅的脚本允许换成修订稿，已审核脚本继续锁定", async () => {
+  const existing = {
+    ...run(),
+    projectId: "p1",
+    output: {
+      ...state(),
+      scriptId: "old",
+      completedSteps: ["worldview", "project", "script"],
+      artifact: { importAnalysis: { review: { status: "needs_review" } } },
+      lease: { token: "mine", expiresAt: Date.now() + 60000 },
+    },
+  };
+  vi.mocked(prisma.generationTask.findFirst).mockResolvedValue(
+    existing as never
+  );
+  vi.mocked(prisma.shortDramaScript.findFirst).mockResolvedValue({
+    id: "revised",
+    projectId: "p1",
+    scriptDoc: {
+      scenes: [],
+      importAnalysis: { review: { status: "approved" } },
+    },
+  } as never);
+  expect(
+    (await patch({ action: "script", token: "mine", scriptId: "revised" }))
+      .status
+  ).toBe(200);
+  existing.output.artifact.importAnalysis.review.status = "approved";
+  vi.mocked(prisma.generationTask.findFirst).mockResolvedValue(
+    existing as never
+  );
+  expect(
+    (await patch({ action: "script", token: "mine", scriptId: "other" })).status
+  ).toBe(409);
+});

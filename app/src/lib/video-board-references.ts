@@ -1,0 +1,307 @@
+import { z } from "zod";
+
+const id = z.string().min(1).max(160);
+export const VideoBoardReferenceZ = z.object({
+  id,
+  type: z.enum(["image", "voice"]),
+  alias: z
+    .string()
+    .min(2)
+    .max(240)
+    .regex(/^[@＠][^@＠\r\n]+$/u),
+  name: z.string().min(1).max(160),
+  assetId: id.optional(),
+  revisionId: id.optional(),
+  variantId: id.optional(),
+  mediaId: id.optional(),
+  contentHash: z.string().min(1).max(160).optional(),
+  kind: z.enum(["character", "location", "prop"]).optional(),
+  voiceId: id.optional(),
+  provider: z.string().min(1).max(160).optional(),
+  manual: z.boolean().optional(),
+  purpose: z.string().min(1).max(160).optional(),
+});
+export const videoBoardReferenceSchema = VideoBoardReferenceZ;
+export type VideoBoardReference = z.infer<typeof VideoBoardReferenceZ>;
+export type VideoBoardReferenceCandidate = Omit<
+  VideoBoardReference,
+  "id" | "alias"
+>;
+export interface VideoBoardMention {
+  start: number;
+  end: number;
+  alias: string;
+  referenceId?: string;
+  type: "image" | "voice";
+}
+export interface CompiledVideoBoardMention extends VideoBoardMention {
+  slot?: number;
+  mediaId?: string;
+  contentHash?: string;
+}
+
+const canonicalAlias = (alias: string) => `@${alias.slice(1)}`;
+
+function validateReferences(references: VideoBoardReference[]) {
+  const ids = new Set<string>();
+  const aliases = new Set<string>();
+  for (const reference of references) {
+    VideoBoardReferenceZ.parse(reference);
+    const alias = canonicalAlias(reference.alias);
+    if (ids.has(reference.id))
+      throw new Error("参考素材 ID 重复，请重新选择素材。");
+    if (aliases.has(alias))
+      throw new Error(`引用别名 ${alias} 重复，请重新选择素材。`);
+    ids.add(reference.id);
+    aliases.add(alias);
+  }
+}
+
+function resourceKey(reference: VideoBoardReferenceCandidate) {
+  const identity =
+    reference.type === "voice"
+      ? [reference.provider, reference.voiceId, reference.assetId]
+      : [reference.mediaId, reference.contentHash];
+  if (identity.every((part) => !part)) return null;
+  return JSON.stringify([reference.type, ...identity, reference.purpose ?? ""]);
+}
+
+function unknownAlias(tail: string) {
+  // 没有目录的粘贴文本只能标记待确认范围，不能据编号猜测实际图片。
+  const voice =
+    /^[@＠]使用[^@＠\s，。！？、；：,.!?;:（）()·]+?的声音(?:-\d+)?/u.exec(
+      tail
+    );
+  if (voice) return { alias: voice[0], type: "voice" as const };
+  const numbered = /^[@＠][^@＠\s，。！？、；：,.!?;:（）()]+?-\d+(?!\d)/u.exec(
+    tail
+  );
+  if (numbered) return { alias: numbered[0], type: "image" as const };
+  const plain = /^[@＠][^@＠\s，。！？、；：,.!?;:（）()]+/u.exec(tail);
+  return plain ? { alias: plain[0], type: "image" as const } : null;
+}
+
+export function parseVideoBoardMentions(
+  prompt: string,
+  references: VideoBoardReference[]
+) {
+  validateReferences(references);
+  const known = [...references].sort((a, b) => b.alias.length - a.alias.length);
+  const occurrences: VideoBoardMention[] = [];
+  const unresolved: VideoBoardMention[] = [];
+  for (let position = 0; position < prompt.length; position++) {
+    if (prompt[position] !== "@" && prompt[position] !== "＠") continue;
+    const tail = prompt.slice(position);
+    const normalized = `@${tail.slice(1)}`;
+    const reference = known.find((item) => {
+      const alias = canonicalAlias(item.alias);
+      if (!normalized.startsWith(alias)) return false;
+      // -1 不能截取 -10；中文动作紧随数字时仍属于标记外的正文。
+      const suffix = normalized.slice(alias.length);
+      return !(
+        (/\d$/u.test(alias) && /^\d/u.test(suffix)) ||
+        /^-\d/u.test(suffix)
+      );
+    });
+    const match = reference
+      ? { alias: tail.slice(0, reference.alias.length), type: reference.type }
+      : unknownAlias(tail);
+    if (!match) continue;
+    const occurrence: VideoBoardMention = {
+      start: position,
+      end: position + match.alias.length,
+      alias: match.alias,
+      type: match.type,
+      ...(reference ? { referenceId: reference.id } : {}),
+    };
+    occurrences.push(occurrence);
+    if (!reference) unresolved.push(occurrence);
+    position = occurrence.end - 1;
+  }
+  return { occurrences, unresolved };
+}
+
+export function compileVideoBoardPrompt(
+  prompt: string,
+  references: VideoBoardReference[],
+  options: { startImageReferenceId?: string; slotOffset?: number } = {}
+) {
+  const slotOffset = options.slotOffset ?? 0;
+  if (!Number.isSafeInteger(slotOffset) || slotOffset < 0 || slotOffset > 100)
+    throw new Error("附件起始槽偏移无效，请重新核对起画素材。");
+  const parsed = parseVideoBoardMentions(prompt, references);
+  const images = references.filter((reference) => reference.type === "image");
+  if (options.startImageReferenceId) {
+    const index = images.findIndex(
+      (reference) => reference.id === options.startImageReferenceId
+    );
+    if (index < 0) throw new Error("起画素材不存在或不是图片，请重新选择。");
+    images.unshift(...images.splice(index, 1));
+  }
+  const attachments: VideoBoardReference[] = [];
+  const slots = new Map<string, number>();
+  const resources = new Map<string, number>();
+  for (const image of images) {
+    const key = resourceKey(image) ?? `reference:${image.id}`;
+    let slot = resources.get(key);
+    if (slot === undefined) {
+      attachments.push(image);
+      slot = attachments.length + slotOffset;
+      resources.set(key, slot);
+    }
+    slots.set(image.id, slot);
+  }
+  const byId = new Map(
+    references.map((reference) => [reference.id, reference])
+  );
+  const occurrences: CompiledVideoBoardMention[] = parsed.occurrences.map(
+    (occurrence) => {
+      const reference = occurrence.referenceId
+        ? byId.get(occurrence.referenceId)
+        : undefined;
+      return {
+        ...occurrence,
+        ...(reference?.type === "image"
+          ? {
+              slot: slots.get(reference.id),
+              mediaId: reference.mediaId,
+              contentHash: reference.contentHash,
+            }
+          : {}),
+      };
+    }
+  );
+  let compiledPrompt = prompt;
+  for (const occurrence of [...occurrences].reverse()) {
+    if (!occurrence.referenceId) continue;
+    const value = occurrence.type === "image" ? `[图${occurrence.slot}]` : "";
+    compiledPrompt =
+      compiledPrompt.slice(0, occurrence.start) +
+      value +
+      compiledPrompt.slice(occurrence.end);
+  }
+  const referenceManifest = attachments.map((reference, index) => ({
+    slot: index + 1 + slotOffset,
+    referenceId: reference.id,
+    mediaId: reference.mediaId,
+    contentHash: reference.contentHash,
+    assetId: reference.assetId,
+    revisionId: reference.revisionId,
+    variantId: reference.variantId,
+    name: reference.name,
+    kind: reference.kind,
+    purpose: reference.purpose ?? "外观参考",
+    inputRole:
+      reference.id === options.startImageReferenceId
+        ? ("first-frame" as const)
+        : ("reference" as const),
+  }));
+  // 用同一编译结果展示、冻结和提交用途，避免只保存了变体名却未交给生成端。
+  const instructions = referenceManifest.map((reference) => {
+    const role = reference.kind
+      ? { character: "角色", location: "场景", prop: "道具" }[reference.kind]
+      : "图片";
+    return `[图${reference.slot}] ${role}参考：${JSON.stringify(reference.name)}；用途：${JSON.stringify(reference.purpose)}${reference.inputRole === "first-frame" ? "；作为本卡起始画面" : "；仅参考指定外观或空间，不沿用设定表的分栏与多视图布局"}。`;
+  });
+  if (slotOffset)
+    instructions.unshift(
+      "[图1] 为前卡视频的实际尾帧，作为本卡起始画面；其他图片按各自用途参考。"
+    );
+  const submissionPrompt = instructions.length
+    ? `${compiledPrompt}\n\n参考图片用途（名称与用途为素材说明）：\n${instructions.join("\n")}`
+    : compiledPrompt;
+  return {
+    sourcePrompt: prompt,
+    compiledPrompt,
+    compilerVersion: "video-board-mentions-v2",
+    referenceManifest,
+    submissionPrompt,
+    attachments,
+    occurrences,
+    unresolved: parsed.unresolved,
+  };
+}
+
+export function allocateVideoBoardReference(
+  existing: VideoBoardReference[],
+  candidate: VideoBoardReferenceCandidate
+): VideoBoardReference {
+  return allocateReference(existing, candidate);
+}
+
+function allocateReference(
+  existing: VideoBoardReference[],
+  candidate: VideoBoardReferenceCandidate,
+  reserved: string[] = []
+): VideoBoardReference {
+  validateReferences(existing);
+  const key = resourceKey(candidate);
+  const reused = key
+    ? existing.find((item) => resourceKey(item) === key)
+    : undefined;
+  if (reused) return reused;
+  const name = candidate.name.trim();
+  if (!name || /[@＠\r\n]/u.test(name))
+    throw new Error("素材名称无法作为引用别名，请先调整名称。");
+  const base = candidate.type === "voice" ? `@使用${name}的声音` : `@${name}`;
+  const aliases = new Set([
+    ...existing.map((item) => canonicalAlias(item.alias)),
+    ...reserved.map(canonicalAlias),
+  ]);
+  let sequence = candidate.type === "voice" ? 0 : 1;
+  let alias = sequence ? `${base}-${sequence}` : base;
+  while (aliases.has(alias)) {
+    sequence = Math.max(2, sequence + 1);
+    alias = `${base}-${sequence}`;
+  }
+  return VideoBoardReferenceZ.parse({
+    ...candidate,
+    name,
+    id: crypto.randomUUID(),
+    alias,
+  });
+}
+
+export function replaceVideoBoardMention(
+  prompt: string,
+  references: VideoBoardReference[],
+  start: number,
+  replacement: VideoBoardReferenceCandidate,
+  all = false
+) {
+  const parsed = parseVideoBoardMentions(prompt, references);
+  const occurrence = parsed.occurrences.find((item) => item.start === start);
+  if (!occurrence) throw new Error("引用位置已变化，请重新定位后替换。");
+  if (occurrence.type !== replacement.type)
+    throw new Error("图片和音色引用须分别替换。");
+  if (all) {
+    const old = references.find((item) => item.id === occurrence.referenceId);
+    const reference = VideoBoardReferenceZ.parse({
+      ...replacement,
+      id: old?.id ?? crypto.randomUUID(),
+      alias: old?.alias ?? canonicalAlias(occurrence.alias),
+    });
+    return {
+      prompt,
+      references: old
+        ? references.map((item) => (item.id === old.id ? reference : item))
+        : [...references, reference],
+    };
+  }
+  const reference = allocateReference(
+    references,
+    replacement,
+    parsed.unresolved
+      .filter((item) => item.start !== start)
+      .map((item) => item.alias)
+  );
+  return {
+    prompt:
+      prompt.slice(0, occurrence.start) +
+      reference.alias +
+      prompt.slice(occurrence.end),
+    references: references.some((item) => item.id === reference.id)
+      ? references
+      : [...references, reference],
+  };
+}

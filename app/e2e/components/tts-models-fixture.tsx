@@ -6,22 +6,30 @@ import type {
   UserConfig,
 } from "@/app/(dashboard)/settings/ai-models/components/types";
 import "@/app/globals.css";
-const openai =
-  new URLSearchParams(location.search).get("provider") === "openai";
+const testProvider = new URLSearchParams(location.search).get("provider");
+const chatgpt = testProvider === "chatgpt";
+const openai = testProvider === "openai" || chatgpt;
+const model = chatgpt
+  ? "gpt-tts"
+  : openai
+    ? "chatgpt-tts"
+    : "grok-voice-latest";
 const provider: AIProvider = {
   id: "tts-provider",
   name: openai ? "OpenAI TTS" : "grok",
   slug: openai ? "openai-tts" : "custom-grok",
   category: "TTS",
   description: null,
-  baseUrl: openai
-    ? "https://chatgpt2api.example/v1"
-    : "https://grok2api.example/v1",
+  baseUrl: chatgpt
+    ? "https://chatgpt2api.cloudsentryai.com/v1"
+    : openai
+      ? "https://chatgpt2api.example/v1"
+      : "https://grok2api.example/v1",
   apiProtocol: "openai",
   models: [
     {
-      id: openai ? "chatgpt-tts" : "grok-voice-latest",
-      name: openai ? "chatgpt-tts" : "grok-voice-latest",
+      id: model,
+      name: model,
     },
   ],
   configSchema: null,

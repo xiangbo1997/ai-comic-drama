@@ -5,6 +5,7 @@
 
 import type { AIServiceConfig, ParsedScript, CharacterInfo } from "@/types";
 import type { SceneCharacterInfo } from "@/services/generation/types";
+import type { InferredCharacterBible } from "./schemas";
 
 // ============ Agent 基础接口 ============
 
@@ -294,6 +295,9 @@ export interface CharacterBibleEntry {
   };
   /** 出场场景 ID 列表 */
   appearances: number[];
+  /** 与节点schema同源，避免生产校验后保留的信息被类型或下游映射漏掉。 */
+  speechFingerprint?: InferredCharacterBible["characters"][number]["speechFingerprint"];
+  dramaticFunction?: InferredCharacterBible["characters"][number]["dramaticFunction"];
 }
 
 /** StoryboardAgent 输入 */

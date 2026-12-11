@@ -1,0 +1,92 @@
+[
+  {
+    "type": "WordBoundary",
+    "offset": 1015410,
+    "duration": 4252500,
+    "text": "气体"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 5397080,
+    "duration": 2448330,
+    "text": "少"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 7845410,
+    "duration": 1417500,
+    "text": "了"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 12097910,
+    "duration": 4123750,
+    "text": "气体"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 16350410,
+    "duration": 3608330,
+    "text": "导热"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 20216660,
+    "duration": 1160000,
+    "text": "和"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 21505000,
+    "duration": 3865830,
+    "text": "对流"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 25628750,
+    "duration": 1546250,
+    "text": "就"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 27175410,
+    "duration": 2577080,
+    "text": "弱"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 29752500,
+    "duration": 1160000,
+    "text": "了"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 33618750,
+    "duration": 3865830,
+    "text": "热量"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 37742080,
+    "duration": 2706250,
+    "text": "更"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 40448330,
+    "duration": 1804160,
+    "text": "难"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 42381250,
+    "duration": 2319580,
+    "text": "散"
+  },
+  {
+    "type": "WordBoundary",
+    "offset": 44700830,
+    "duration": 3737080,
+    "text": "出去"
+  }
+]

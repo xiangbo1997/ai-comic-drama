@@ -1,0 +1,27 @@
+{
+  "scriptAndDiagramApproved": true,
+  "finalFramesApproved": true,
+  "checks": {
+    "durationSec": 50.887696,
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "audioCodec": "aac",
+    "maxVolumeDb": -1.3,
+    "voice": "zh-CN-YunjianNeural",
+    "ttsRequests": 8,
+    "subtitleSourceMatches": true,
+    "audioFitsScenes": true,
+    "finalFramesExtracted": 8,
+    "fullDecode": true
+  },
+  "limits": [
+    "原理图解为定性示意，非实拍实验、温度实测或流体数值模拟",
+    "流动路径和体积变化为解释而简化夸张",
+    "成片帧审核不等于完整主观听审或真实观众效果验证"
+  ],
+  "suggestions": [
+    "锅体画面在后几镜较为相似，可进一步突出“冷水下沉补位”和“热量被带走”各自对应的路径，让两步更容易区分。",
+    "部分辅助说明文字偏小、对比度偏低；放大或加深后，手机观看会更轻松。"
+  ]
+}

@@ -11,6 +11,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  BookOpen,
   Coins,
   LayoutDashboard,
   Receipt,
@@ -29,6 +30,12 @@ const navItems = [
   { href: "/admin/users", label: "用户", icon: Users, exact: false },
   { href: "/admin/orders", label: "订单", icon: Receipt, exact: false },
   { href: "/admin/credits", label: "积分流水", icon: Coins, exact: false },
+  {
+    href: "/admin/writing-skills",
+    label: "剧本内置 Skill",
+    icon: BookOpen,
+    exact: false,
+  },
   { href: "/admin/settings", label: "系统设置", icon: Settings, exact: false },
   { href: "/admin/ops", label: "运维", icon: Wrench, exact: false },
   { href: "/admin/audit", label: "审计日志", icon: ScrollText, exact: false },

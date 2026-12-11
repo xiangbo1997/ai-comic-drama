@@ -1,0 +1,16 @@
+.workspace {
+  min-height: 100dvh;
+}
+
+.title {
+  font-family: inherit;
+}
+
+.action {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.action:hover {
+  background-color: color-mix(in srgb, var(--primary) 90%, transparent);
+}

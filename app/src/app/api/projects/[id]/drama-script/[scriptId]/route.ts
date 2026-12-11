@@ -68,6 +68,42 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
 
     const data = parsed.data;
+    // 派生报告只能由服务端生成；编辑正文时清掉旧审核和研究，不能客户端自报PASS。
+    if (data.scriptDoc) {
+      delete data.scriptDoc.hookReview;
+      delete data.scriptDoc.marketResearch;
+    }
+    if (Object.keys(data).some((key) => key !== "scriptDoc")) {
+      const current = await prisma.shortDramaScript.findFirst({
+        where: {
+          id: scriptId,
+          projectId: id,
+          project: { userId: session.user.id },
+        },
+        select: { scriptDoc: true },
+      });
+      const doc =
+        data.scriptDoc ??
+        (current?.scriptDoc &&
+        typeof current.scriptDoc === "object" &&
+        !Array.isArray(current.scriptDoc)
+          ? { ...current.scriptDoc }
+          : {});
+      delete doc.hookReview;
+      delete doc.marketResearch;
+      // 顶层元信息与实际剧本同步，避免读取旧标题/设定却显示新元信息。
+      for (const key of [
+        "filmTitle",
+        "genre",
+        "durationSec",
+        "aspectRatio",
+        "style",
+        "protagonist",
+        "worldview",
+      ] as const)
+        if (data[key] !== undefined) doc[key] = data[key];
+      data.scriptDoc = doc;
+    }
     const updated = await prisma.shortDramaScript.update({
       where: { id: scriptId },
       data: {

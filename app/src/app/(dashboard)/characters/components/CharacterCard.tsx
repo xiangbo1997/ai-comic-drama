@@ -33,6 +33,10 @@ import type { CharacterGenerationKind } from "./GenerateReferenceModal";
 
 interface CharacterCardProps {
   character: CharacterListItem;
+  onPrepareLooks?: () => void;
+  preparingLooks?: boolean;
+  prepareLooksDisabled?: boolean;
+  prepareLooksError?: string;
   isEditing: boolean;
   formData: CharacterFormData;
   onFormDataChange: (data: CharacterFormData) => void;
@@ -77,6 +81,10 @@ interface CharacterCardProps {
 
 function CharacterCardImpl({
   character,
+  onPrepareLooks,
+  preparingLooks,
+  prepareLooksDisabled,
+  prepareLooksError,
   isEditing,
   formData,
   onFormDataChange,
@@ -243,6 +251,24 @@ function CharacterCardImpl({
         </div>
       </div>
 
+      {onPrepareLooks && (
+        <div className="border-border space-y-2 border-b p-3">
+          <button
+            type="button"
+            disabled={prepareLooksDisabled}
+            onClick={onPrepareLooks}
+            className="border-border hover:bg-secondary flex w-full items-center justify-center gap-2 rounded-lg border px-2 py-2 text-sm"
+          >
+            {preparingLooks && <Loader2 size={14} className="animate-spin" />}
+            {preparingLooks ? "打开定妆与换装中…" : "定妆与换装"}
+          </button>
+          {prepareLooksError && (
+            <p role="alert" className="text-destructive text-xs">
+              {prepareLooksError}
+            </p>
+          )}
+        </div>
+      )}
       {/* 三视图三联展示（防生成崩坏的转面图，与普通参考图区分） */}
       <ThreeViewStrip
         character={character}

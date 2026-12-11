@@ -129,6 +129,7 @@ export function DailyTasks() {
               </Link>
             )}
           </article>
+          <ShortVideoAutomations legacy />
           <section className="space-y-4" aria-label="最近14天制作记录">
             <h3 className="font-semibold">最近制作记录（14 天内）</h3>
             {task.days.map((day) => (
@@ -146,6 +147,9 @@ export function DailyTasks() {
                     {task.videosPerDay} 条
                   </p>
                 </div>
+                {day.errorSummary && (
+                  <p className="text-destructive text-sm">{day.errorSummary}</p>
+                )}
                 {day.status === "NEEDS_ATTENTION" && (
                   <p className="text-muted-foreground text-sm">
                     当天尚未全部完成；已有素材和请求记录已保留。
@@ -162,6 +166,19 @@ export function DailyTasks() {
                         {status[item.status] || "状态待核对"}
                       </p>
                       <div className="flex flex-wrap gap-3">
+                        {item.publicationError && (
+                          <p className="text-destructive text-xs">
+                            {item.publicationError}
+                          </p>
+                        )}
+                        {item.publicationId && (
+                          <Link
+                            className="text-primary text-sm underline"
+                            href="/short-videos/publications"
+                          >
+                            进入发布中心审核与排期
+                          </Link>
+                        )}
                         {item.url && (
                           <Link
                             className="text-primary inline-flex min-h-10 items-center text-sm underline underline-offset-4"

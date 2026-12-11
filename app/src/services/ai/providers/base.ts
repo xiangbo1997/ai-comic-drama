@@ -117,7 +117,7 @@ export type RetryMode = "standard" | "submit" | "none";
  */
 export async function fetchWithError(
   url: string,
-  init: RequestInit,
+  init: NonNullable<Parameters<typeof safeFetch>[1]>,
   errorPrefix: string,
   retryMode: RetryMode = "standard"
 ): Promise<Response> {

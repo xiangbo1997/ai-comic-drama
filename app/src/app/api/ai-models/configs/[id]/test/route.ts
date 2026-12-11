@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
+import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
 import { prisma } from "@/lib/prisma";
 import { decrypt, decryptExtraConfig } from "@/lib/encryption";
 import { AI_PROVIDER_PROTOCOLS } from "@/types/ai";
@@ -96,9 +97,25 @@ export async function POST(
       return NextResponse.json({ error: "配置不存在" }, { status: 404 });
     }
 
+    const apiProtocol =
+      bodyApiProtocol || config.apiProtocol || config.provider.apiProtocol;
+    const isJimengCli = apiProtocol === "jimeng-cli";
+    if (isJimengCli) {
+      if (config.provider.category !== "VIDEO")
+        return NextResponse.json(
+          { error: "即梦 CLI 仅支持视频模型" },
+          { status: 400 }
+        );
+      const issue = jimengCliAccessIssue(session.user.id);
+      if (issue) return NextResponse.json({ error: issue }, { status: 403 });
+    }
+
     // 解密 API Key
-    const savedApiKey = decrypt(config.apiKey, config.apiKeyIv);
-    const apiKey = bodyApiKey || savedApiKey;
+    const savedApiKey =
+      (config.apiProtocol || config.provider.apiProtocol) === "jimeng-cli"
+        ? ""
+        : decrypt(config.apiKey, config.apiKeyIv);
+    const apiKey = isJimengCli ? "" : bodyApiKey || savedApiKey;
     // extraConfig 里的 accessToken / secretKey 等在库中是 enc:v1: 密文，
     // 必须解密后再交给连通性测试，否则火山 / 百度 / Kling 一律测出鉴权失败。
     const savedExtraConfig = decryptExtraConfig(config.extraConfig) as Record<
@@ -117,8 +134,9 @@ export async function POST(
 
     // 优先使用请求体中的参数，否则使用保存的配置
     const effectiveModelId = bodyModelId || config.selectedModel;
-    const effectiveBaseUrl =
-      bodyCustomBaseUrl !== undefined
+    const effectiveBaseUrl = isJimengCli
+      ? null
+      : bodyCustomBaseUrl !== undefined
         ? bodyCustomBaseUrl || config.provider.baseUrl
         : config.customBaseUrl || config.provider.baseUrl;
 
@@ -136,14 +154,13 @@ export async function POST(
     }
 
     // 获取 API 协议（优先使用配置级别的，否则使用提供商默认的）
-    const apiProtocol =
-      bodyApiProtocol || config.apiProtocol || config.provider.apiProtocol;
 
     const startTime = Date.now();
     const testResult = await testProviderConnectivity({
       category: config.provider.category as ProviderCategory,
       slug: config.provider.slug,
       apiKey,
+      configOwnerId: session.user.id,
       baseUrl: effectiveBaseUrl,
       modelId: effectiveModelId,
       extraConfig,
@@ -163,7 +180,10 @@ export async function POST(
       effectiveModelId === config.selectedModel &&
       effectiveBaseUrl === (config.customBaseUrl || config.provider.baseUrl);
     let verificationStored = false;
-    if (testsSavedConfig && webSearchTransport(extraConfig) === "responses") {
+    if (
+      testsSavedConfig &&
+      (isJimengCli || webSearchTransport(extraConfig) === "responses")
+    ) {
       // 联网请求可能耗时数分钟；只认证发起时那份配置，不能覆盖期间的新设置。
       const saved = await prisma.userAIConfig.updateMany({
         where: {

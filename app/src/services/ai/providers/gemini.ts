@@ -35,6 +35,7 @@ export const geminiLLM: LLMProvider = {
             : undefined,
         }),
         signal: options.signal,
+        headersTimeout: options.headersTimeout,
       },
       "Gemini API error",
       options.disableRetries ? "none" : "standard"

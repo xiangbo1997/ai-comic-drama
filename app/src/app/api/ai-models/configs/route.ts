@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
 import { prisma } from "@/lib/prisma";
 import {
   encrypt,
@@ -72,9 +73,14 @@ export async function GET() {
           ? null
           : config.testStatus,
       lastTestedAt: config.lastTestedAt,
-      hasApiKey: !!config.apiKey,
+      hasApiKey:
+        (config.apiProtocol || config.provider.apiProtocol) !== "jimeng-cli" &&
+        !!config.apiKey,
       // 先解密再掩码：展示真实 Key 的首尾若干位（旧实现误对密文掩码，无意义）
-      apiKeyMasked: maskDecryptedKey(config.apiKey, config.apiKeyIv),
+      apiKeyMasked:
+        (config.apiProtocol || config.provider.apiProtocol) === "jimeng-cli"
+          ? null
+          : maskDecryptedKey(config.apiKey, config.apiKeyIv),
       createdAt: config.createdAt,
       updatedAt: config.updatedAt,
     }));
@@ -115,9 +121,27 @@ export async function POST(request: Request) {
       );
     }
 
-    // ChatGPT Token 认证需要 token（存在 apiKey 字段）和代理地址
-    const effectiveAuthType = authType || "API_KEY";
-    if (!apiKey) {
+    // 检查提供商是否存在
+    const provider = await prisma.aIProvider.findUnique({
+      where: { id: providerId },
+    });
+
+    if (!provider) {
+      return NextResponse.json({ error: "提供商不存在" }, { status: 400 });
+    }
+
+    const isJimengCli = (apiProtocol || provider.apiProtocol) === "jimeng-cli";
+    if (isJimengCli) {
+      if (provider.category !== "VIDEO")
+        return NextResponse.json(
+          { error: "即梦 CLI 仅支持视频模型" },
+          { status: 400 }
+        );
+      const issue = jimengCliAccessIssue(session.user.id);
+      if (issue) return NextResponse.json({ error: issue }, { status: 403 });
+    }
+    const effectiveAuthType = isJimengCli ? "OAUTH" : authType || "API_KEY";
+    if (!isJimengCli && !apiKey)
       return NextResponse.json(
         {
           error:
@@ -127,16 +151,6 @@ export async function POST(request: Request) {
         },
         { status: 400 }
       );
-    }
-
-    // 检查提供商是否存在
-    const provider = await prisma.aIProvider.findUnique({
-      where: { id: providerId },
-    });
-
-    if (!provider) {
-      return NextResponse.json({ error: "提供商不存在" }, { status: 400 });
-    }
 
     if (
       !validWebSearchSetting(extraConfig) ||
@@ -152,7 +166,7 @@ export async function POST(request: Request) {
 
     // SSRF 第一道闸：customBaseUrl 落库前拦非法协议 / 内网字面量。
     // 运行时 provider fetch 前仍会经 assertSafeUrl 做 DNS 解析级校验。
-    if (customBaseUrl) {
+    if (!isJimengCli && customBaseUrl) {
       try {
         assertSafeUrlLiteral(customBaseUrl);
       } catch (e) {
@@ -164,7 +178,7 @@ export async function POST(request: Request) {
     }
 
     // 加密 API Key
-    const { encrypted, iv } = encrypt(apiKey);
+    const { encrypted, iv } = encrypt(isJimengCli ? "" : apiKey);
 
     // 加密 extraConfig 中的凭据（accessToken / secretKey 等），与 apiKey 同等级别。
     // upsert 的 update/create 两个分支共用同一份密文，避免加密两次产生不同 IV。
@@ -193,14 +207,15 @@ export async function POST(request: Request) {
       update: {
         apiKey: encrypted,
         apiKeyIv: iv,
-        customBaseUrl: customBaseUrl || null,
+        customBaseUrl: isJimengCli ? null : customBaseUrl || null,
         apiProtocol: apiProtocol || null,
         customModels: customModels || null,
         extraConfig: encryptedExtraConfig,
         selectedModel: selectedModel || undefined,
         isDefault: isDefault || false,
         authType: effectiveAuthType,
-        tokenExpiresAt: tokenExpiresAt ? new Date(tokenExpiresAt) : null,
+        tokenExpiresAt:
+          !isJimengCli && tokenExpiresAt ? new Date(tokenExpiresAt) : null,
         testStatus: null,
         lastTestedAt: null,
       },
@@ -209,14 +224,15 @@ export async function POST(request: Request) {
         providerId,
         apiKey: encrypted,
         apiKeyIv: iv,
-        customBaseUrl: customBaseUrl || null,
+        customBaseUrl: isJimengCli ? null : customBaseUrl || null,
         apiProtocol: apiProtocol || null,
         customModels: customModels || null,
         extraConfig: encryptedExtraConfig,
         selectedModel: selectedModel || undefined,
         isDefault: isDefault || false,
         authType: effectiveAuthType,
-        tokenExpiresAt: tokenExpiresAt ? new Date(tokenExpiresAt) : null,
+        tokenExpiresAt:
+          !isJimengCli && tokenExpiresAt ? new Date(tokenExpiresAt) : null,
       },
     });
 

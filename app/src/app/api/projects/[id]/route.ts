@@ -406,12 +406,32 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         if (!merged.value) return { conflicts: merged.conflicts } as const;
         nextParams = merged.value;
       }
+      const saved = current.generationParams;
+      const currentParams =
+        saved && typeof saved === "object" && !Array.isArray(saved)
+          ? saved
+          : {};
+      const storyboardParams = Object.fromEntries(
+        [
+          "videoStoryboard",
+          "storyboardAssetSet",
+          "timedStoryboardHandoff",
+          "timedStoryboardSource",
+          "timedStoryboardDraft",
+          "writingSource",
+        ]
+          .filter((key) => Object.hasOwn(currentParams, key))
+          .map((key) => [key, currentParams[key]])
+      );
       const project = await tx.project.update({
         where: { id },
         data: {
           ...updateData,
           ...(nextParams !== undefined && {
-            generationParams: nextParams as Prisma.InputJsonValue,
+            generationParams: {
+              ...nextParams,
+              ...storyboardParams,
+            } as Prisma.InputJsonValue,
           }),
         },
       });

@@ -194,6 +194,7 @@ export function useEditorProject(projectId: string) {
 
   const {
     data: project,
+    dataUpdatedAt: projectUpdatedAt,
     isLoading,
     error,
   } = useQuery({
@@ -215,11 +216,12 @@ export function useEditorProject(projectId: string) {
     },
   });
 
-  const { data: allCharacters = [] } = useQuery({
+  const characterQuery = useQuery({
     queryKey: ["characters"],
     queryFn: fetchAllCharacters,
     enabled: showCharacterManager,
   });
+  const allCharacters = characterQuery.data ?? [];
 
   const invalidateProject = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["project", projectId] });
@@ -390,9 +392,11 @@ export function useEditorProject(projectId: string) {
   return {
     // 数据
     project,
+    projectUpdatedAt,
     isLoading,
     error,
     allCharacters,
+    characterQuery,
     selectedScene,
 
     // UI 状态

@@ -12,6 +12,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
+import {
+  AssetLegacyWriteConflict,
+  legacySceneHasFrozenAssets,
+  lockLegacySceneWriter,
+} from "@/services/assets/legacy-guard";
 
 const log = createLogger("api:scenes:attempts");
 
@@ -91,6 +96,11 @@ export async function PATCH(
     }
 
     const { attemptId } = await request.json();
+    if (await legacySceneHasFrozenAssets(session.user.id, sceneId))
+      return NextResponse.json(
+        { error: "本镜已冻结资产，请通过资产绑定采用版本" },
+        { status: 409 }
+      );
     if (!attemptId || typeof attemptId !== "string") {
       return NextResponse.json(
         { error: "attemptId is required" },
@@ -109,23 +119,28 @@ export async function PATCH(
 
     // 切换当前版本：旧版取消 isCurrent + 目标置 isCurrent + 回写 Scene.imageUrl
     // （Scene.imageUrl 仍是唯一真相，导出/视频/尾帧据此消费）。不扣积分、不删历史。
-    await prisma.$transaction([
-      prisma.generationAttempt.updateMany({
+    await prisma.$transaction(async (tx) => {
+      await lockLegacySceneWriter(tx, sceneId);
+      if (await legacySceneHasFrozenAssets(session.user.id!, sceneId, tx))
+        throw new AssetLegacyWriteConflict("资产绑定已改变，请重新载入");
+      await tx.generationAttempt.updateMany({
         where: { sceneId, isCurrent: true },
         data: { isCurrent: false },
-      }),
-      prisma.generationAttempt.update({
+      });
+      await tx.generationAttempt.update({
         where: { id: target.id },
         data: { isCurrent: true },
-      }),
-      prisma.scene.update({
+      });
+      await tx.scene.update({
         where: { id: sceneId },
         data: { imageUrl: target.outputUrl, imageStatus: "COMPLETED" },
-      }),
-    ]);
+      });
+    });
 
     return NextResponse.json({ imageUrl: target.outputUrl });
   } catch (error) {
+    if (error instanceof AssetLegacyWriteConflict)
+      return NextResponse.json({ error: error.message }, { status: 409 });
     log.error("Switch scene version error:", error);
     return NextResponse.json({ error: "切换版本失败" }, { status: 500 });
   }

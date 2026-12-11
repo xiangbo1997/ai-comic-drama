@@ -4,6 +4,10 @@ import { auth } from "@/lib/auth";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { generateStoryboardTable } from "@/services/drama-script";
 import { prisma } from "@/lib/prisma";
+import {
+  buildStoryboardSourceBasis,
+  inspectStoryboardCoverage,
+} from "@/lib/storyboard-coverage";
 import type {
   DramaScriptArtifact,
   StoryboardTableArtifact,
@@ -70,7 +74,13 @@ export async function POST(_request: NextRequest, { params }: RouteParams) {
       },
     });
 
-    void runStoryboardTask(task.id, scriptId, doc, llmConfig).catch((err) => {
+    void runStoryboardTask(
+      task.id,
+      scriptId,
+      doc,
+      script.version,
+      llmConfig
+    ).catch((err) => {
       log.error(`Background storyboard task ${task.id} unhandled:`, err);
     });
 
@@ -86,6 +96,7 @@ async function runStoryboardTask(
   taskId: string,
   scriptId: string,
   doc: DramaScriptArtifact,
+  baseVersion: number,
   llmConfig: Awaited<ReturnType<typeof getUserLLMConfig>>
 ): Promise<void> {
   try {
@@ -94,16 +105,34 @@ async function runStoryboardTask(
       llmConfig ?? undefined
     );
 
-    await prisma.shortDramaScript.update({
-      where: { id: scriptId },
-      data: { storyboard: JSON.parse(JSON.stringify(table)) },
+    const savedTable = {
+      ...table,
+      sourceBasis: buildStoryboardSourceBasis(doc),
+    };
+    const coverage = inspectStoryboardCoverage(doc, savedTable);
+    if (coverage.status !== "current")
+      throw new Error(
+        coverage.issues.map((i) => i.message).join("；") || "来源核对失败"
+      );
+    const saved = await prisma.shortDramaScript.updateMany({
+      where: {
+        id: scriptId,
+        version: baseVersion,
+        scriptDoc: { equals: JSON.parse(JSON.stringify(doc)) },
+      },
+      data: {
+        storyboard: JSON.parse(JSON.stringify(savedTable)),
+        version: { increment: 1 },
+      },
     });
+    if (saved.count !== 1)
+      throw new Error("剧本或分镜已更新，本次候选未覆盖新版本，请重新生成概览");
 
     await prisma.generationTask.update({
       where: { id: taskId },
       data: {
         status: "COMPLETED",
-        output: { scriptId, ...JSON.parse(JSON.stringify(table)) },
+        output: { scriptId, ...JSON.parse(JSON.stringify(savedTable)) },
         completedAt: new Date(),
       },
     });
@@ -126,11 +155,14 @@ async function runStoryboardTask(
 
 // 逐格打磨：整张表替换（前端编辑后提交完整 cells）
 const PatchSchema = z.object({
+  expectedSourceBasis: z.string().min(1).max(500000),
+  expectedVersion: z.number().int().positive(),
   storyboard: z.object({
     cells: z
       .array(
         z.object({
-          index: z.number(),
+          index: z.number().int().min(1).max(9),
+          sourceSceneIndex: z.number().int().positive().optional(),
           sceneTitle: z.string(),
           shot: z.string(),
           dialogue: z.string().nullable(),
@@ -168,13 +200,40 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    const updated = await prisma.shortDramaScript.update({
-      where: { id: scriptId },
+    const sourceBasis = buildStoryboardSourceBasis(script.scriptDoc);
+    if (
+      parsed.data.expectedSourceBasis !== sourceBasis ||
+      parsed.data.expectedVersion !== script.version
+    )
+      return NextResponse.json(
+        { error: "剧本已改变，请按当前剧本重新核对概览后再保存" },
+        { status: 409 }
+      );
+    const storyboard = { ...parsed.data.storyboard, sourceBasis };
+    const coverage = inspectStoryboardCoverage(script.scriptDoc, storyboard);
+    if (coverage.status !== "current")
+      return NextResponse.json(
+        { error: "概览来源核对失败", issues: coverage.issues },
+        { status: 400 }
+      );
+    // 读后条件写：正文或其他窗口的分镜变化不能被迟到保存覆盖。
+    const saved = await prisma.shortDramaScript.updateMany({
+      where: {
+        id: scriptId,
+        version: script.version,
+        scriptDoc: { equals: script.scriptDoc! },
+      },
       data: {
-        storyboard: JSON.parse(JSON.stringify(parsed.data.storyboard)),
+        storyboard: JSON.parse(JSON.stringify(storyboard)),
         version: { increment: 1 },
       },
     });
+    if (saved.count !== 1)
+      return NextResponse.json(
+        { error: "剧本或分镜已更新，请刷新后核对再保存" },
+        { status: 409 }
+      );
+    const updated = await findOwnedScript(session.user.id, id, scriptId);
 
     return NextResponse.json({ script: updated });
   } catch (error) {
