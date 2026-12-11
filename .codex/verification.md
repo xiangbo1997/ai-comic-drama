@@ -2405,3 +2405,7 @@ PASS部署：science-automation-70acf8f1b653，基线family-quality-c62d8b8ba8db
 
 ### 2026-12-11 Spider_XHS 适用性评估
 Spider_XHS评估：公开源码功能核对完成，git工作树无改动；GitHub元数据与当前提交树未发现LICENSE，README有MIT标识和禁止商业化冲突。未进行真实登录或平台调用，不宣称采集/发布已验证。报告docs/research/spider-xhs-assessment-2026-12-11.md。
+
+
+### 2026-12-11 本地源码版本保全与清理
+本地代码提交、敏感模式筛选、隔离工作树预提交检查、Git 完整恢复核验通过；16 个闲置目录和3个旧入口已移除，运行容器状态/启动时间/重启次数未变。原有未完成产品验收仍按既有记录；未推送远程、未发布应用、未触发生成。具体提交与恢复记录见 context-server-source-preservation-2026-12-11.md 及 /root/software-commit-cleanup-20261211/。
