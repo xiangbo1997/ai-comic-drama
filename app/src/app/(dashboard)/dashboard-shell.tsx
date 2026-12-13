@@ -6,7 +6,6 @@ import {
   FolderOpen,
   Coins,
   Cpu,
-  Clapperboard,
   BookOpen,
   PanelsTopLeft,
   Box,
@@ -27,18 +26,10 @@ const navItems = [
 
 export default function DashboardShell({
   children,
-  showShortVideos = false,
 }: {
   children: React.ReactNode;
-  showShortVideos?: boolean;
 }) {
   const pathname = usePathname();
-  const visibleNavItems = showShortVideos
-    ? [
-        ...navItems,
-        { href: "/short-videos", label: "抽象短视频", icon: Clapperboard },
-      ]
-    : navItems;
   const isCurrent = (href: string) =>
     pathname === href ||
     pathname.startsWith(`${href}/`) ||
@@ -62,7 +53,7 @@ export default function DashboardShell({
               aria-label="制作工作台"
               className="hidden items-center gap-1 xl:flex"
             >
-              {visibleNavItems.map((item) => {
+              {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = isCurrent(item.href);
                 return (
@@ -95,7 +86,7 @@ export default function DashboardShell({
         aria-label="制作工作台"
         className="border-border grid grid-cols-4 gap-1 border-b px-3 py-2 sm:grid-cols-8 xl:hidden"
       >
-        {visibleNavItems.map((item) => {
+        {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = isCurrent(item.href);
           return (

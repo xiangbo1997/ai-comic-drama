@@ -35,7 +35,10 @@ vi.mock("@/services/screenplay/store", () => ({
   readWritingWorkspace: vi.fn(async () => ({ id: "w1" })),
   updateWritingWorkspace: vi.fn(),
   editWritingArtifact: vi.fn(),
+  saveWritingScriptDraft: vi.fn(async () => ({ id: "w1" })),
   startWritingJob: vi.fn(),
+  confirmWritingRequirements: vi.fn(async () => ({ id: "w1" })),
+  applyWritingRequirementsSuggestions: vi.fn(async () => ({ id: "w1" })),
   pauseWritingWorkspace: vi.fn(),
   resumeWritingWorkspace: vi.fn(),
   addWritingReference: vi.fn(),
@@ -85,6 +88,23 @@ it("all writing access requires authentication before reading workspaces", async
   expect(store.listWritingWorkspaces).not.toHaveBeenCalled();
   expect(store.readWritingWorkspace).not.toHaveBeenCalled();
 });
+it("首稿接口以会话账号保存原文，包括换行和尾部空白", async () => {
+  const text = "\n1-1 内 日 店\n△林秀兰推开木门。\n林秀兰：开门了。\n ";
+  const body = { unitKey: "e1", expectedVersion: 2, text };
+  const result = await command(
+    req("/api/screenplays/w1/script-draft", "POST", body),
+    {
+      params: Promise.resolve({ path: ["w1", "script-draft"] }),
+    }
+  );
+  expect(result.status).toBe(200);
+  expect(store.saveWritingScriptDraft).toHaveBeenCalledWith(
+    "owner",
+    "w1",
+    body
+  );
+});
+
 it("session owner is passed to store, body cannot select another user", async () => {
   const settings = {
     ...defaultWritingSettings(),
@@ -125,6 +145,43 @@ it("invalid job action cannot dispatch model calls", async () => {
   );
   expect(response.status).toBe(400);
   expect(store.startWritingJob).not.toHaveBeenCalled();
+});
+
+it("requirements commands bind the authenticated owner to explicit versions and choices", async () => {
+  const post = (resource: string, body: unknown) =>
+    command(req(`/api/screenplays/w1/${resource}`, "POST", body), {
+      params: Promise.resolve({ path: ["w1", resource] }),
+    });
+  const confirmation = { expectedVersion: 4, revisionId: "draft-2" };
+  const adoption = {
+    expectedVersion: 4,
+    candidateRevisionId: "candidate-2",
+    suggestionIds: ["suggestion-1"],
+  };
+  expect(
+    (
+      await post("requirements-baseline", {
+        ...confirmation,
+        userId: "other",
+      })
+    ).status
+  ).toBe(200);
+  expect(store.confirmWritingRequirements).toHaveBeenCalledWith(
+    "owner",
+    "w1",
+    confirmation
+  );
+  expect((await post("requirements-suggestions", adoption)).status).toBe(200);
+  expect(store.applyWritingRequirementsSuggestions).toHaveBeenCalledWith(
+    "owner",
+    "w1",
+    adoption
+  );
+  expect(
+    (await post("requirements-suggestions", { ...adoption, suggestionIds: [] }))
+      .status
+  ).toBe(400);
+  expect(store.applyWritingRequirementsSuggestions).toHaveBeenCalledTimes(1);
 });
 
 it("reference replacement is versioned and routed to the authenticated owner", async () => {

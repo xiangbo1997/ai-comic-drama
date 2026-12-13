@@ -145,8 +145,16 @@ ssh team-register-server 'docker ps --filter name=comic-postgres'
 
 ## 2026-12-11 家庭剧质量修复
 
-当前Web/资产链路版本 `family-quality-c62d8b8ba8db`，发布归档与回退见[上线记录](../../docs/motion-comic/family-quality-deployment-2026-12-11.md)。后续继续从准确归档叠加，不用脏工作区通用rsync；short-video独立bundle未更新。
+家庭剧质量修复版本 `family-quality-c62d8b8ba8db` 的发布归档与回退见[上线记录](../../docs/motion-comic/family-quality-deployment-2026-12-11.md)。
 
-## 2026-12-11 生活物理定时任务
+## 2026-12-12 资产提示词上线
 
-当前Web版本 `science-automation-70acf8f1b653`，基线 `family-quality-c62d8b8ba8db`；short-video及science bundles已更新，资产/剧本worker保留。后续从准确生产源码归档叠加，发布、验证和回滚见[上线记录](../../docs/short-video/science-automation-deployment-2026-12-11.md)。
+线上 Web 版本为 `asset-prompts-76afac25e9e3`，基线为 `comic-standalone-20261212`。发布记录和回退产物位于 `/backup/asset-prompts-76afac25e9e3-20261212T065925Z`。后续发布以该目录的 `source-stage` 指向的源码为基线。
+
+## 2026-12-12 剧本选题搜索上线
+
+线上 Web 版本为 `screenplay-research-110b8c185299`。从 `asset-prompts-76afac25e9e3` 基线叠加七个文件。新建剧本页支持四平台公开检索和选题建议，发布无需数据库迁移。发布回执、前一版构建及下一次发布使用的 `source-stage` 指针位于 `/backup/screenplay-research-110b8c185299-20261212T092928Z`。
+
+## 2026-12-12 剧本体裁标签体系上线
+
+线上版本 `screenplay-tags-b9d56877e11d` 发布了 Web、剧本写作后台和模板表增量迁移，包含 FAMILY-001。备份与下一次发布使用的 `source-stage` 指针位于 `/backup/screenplay-tags-b9d56877e11d-20261212T103316Z`。

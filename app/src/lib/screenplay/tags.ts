@@ -1,3 +1,13 @@
+import {
+  CONFLICT_DETAILS,
+  EMOTION_DETAILS,
+  FANTASY_DETAILS,
+  HISTORICAL_DETAILS,
+  REALITY_DETAILS,
+  SPECIAL_SETTING_DETAILS,
+  type RawWritingTag as RawTag,
+} from "./tag-catalog";
+
 export interface WritingTagOption {
   id: string;
   label: string;
@@ -10,7 +20,6 @@ export interface WritingTagGroup {
   description: string;
   categories: WritingTagOption[];
 }
-type RawTag = string | { label: string; tags: RawTag[] };
 const RAW_TAG_GROUPS: Array<
   Omit<WritingTagGroup, "categories"> & {
     categories: Array<{ id: string; label: string; tags: RawTag[] }>;
@@ -46,26 +55,28 @@ const RAW_TAG_GROUPS: Array<
       },
       {
         id: "imagination",
-        label: "幻想与历史",
+        label: "幻想世界",
         tags: [
           "科幻未来",
           "末日灾变",
           "东方幻想",
           "西方幻想",
-          "过去历史",
           "灵异诡秘",
           "超能力",
           "虚拟游戏",
           "时空幻想",
           "犯罪黑暗",
+          ...FANTASY_DETAILS,
         ],
       },
+      { id: "history", label: "历史与古代", tags: HISTORICAL_DETAILS },
+      { id: "special", label: "特殊社会环境", tags: SPECIAL_SETTING_DETAILS },
     ],
   },
   {
     id: "conflict",
     label: "核心冲突机制",
-    description: "先点大类，也可继续选择具体冲突",
+    description: "选择主冲突及需要的辅助冲突",
     categories: [
       {
         id: "identity",
@@ -135,6 +146,7 @@ const RAW_TAG_GROUPS: Array<
           "人类与未知",
         ],
       },
+      { id: "rules", label: "规则与价值冲突", tags: [] },
     ],
   },
   {
@@ -182,6 +194,10 @@ const RAW_TAG_GROUPS: Array<
           "重生穿越",
         ],
       },
+      { id: "release", label: "情绪释放与爽感", tags: [] },
+      { id: "suspense", label: "悬念与反转", tags: [] },
+      { id: "healing", label: "催泪与治愈", tags: [] },
+      { id: "tension", label: "紧张与危机体验", tags: [] },
     ],
   },
 ];
@@ -324,7 +340,7 @@ function writingTagOption(
     tags: tags.map((tag) =>
       typeof tag === "string"
         ? writingTagOption(`${id}:${tag}`, tag, [])
-        : writingTagOption(`${id}:${tag.label}`, tag.label, tag.tags)
+        : writingTagOption(tag.id ?? `${id}:${tag.label}`, tag.label, tag.tags)
     ),
   };
 }
@@ -332,39 +348,89 @@ function writingTagOption(
 export const WRITING_TAG_GROUPS: WritingTagGroup[] = RAW_TAG_GROUPS.map(
   (group) => ({
     ...group,
-    categories: group.categories.map(({ id, label, tags }) =>
-      writingTagOption(`${group.id}:${id}`, label, tags)
-    ),
+    categories: group.categories.map(({ id, label, tags }) => {
+      const details =
+        group.id === "conflict"
+          ? CONFLICT_DETAILS[id]
+          : group.id === "payoff"
+            ? EMOTION_DETAILS[id]
+            : undefined;
+      const expanded =
+        id === "reality" && group.id === "world"
+          ? tags.map((tag) => {
+              const name = typeof tag === "string" ? tag : tag.label;
+              return {
+                label: name,
+                tags: [
+                  ...(typeof tag === "string" ? [] : tag.tags),
+                  ...REALITY_DETAILS[name as keyof typeof REALITY_DETAILS],
+                ],
+              };
+            })
+          : [...tags, ...(details ?? [])];
+      return writingTagOption(`${group.id}:${id}`, label, expanded);
+    }),
   })
 );
 
-const tagOptions = new Map<string, { label: string; path: string }>();
-function indexTagOptions(options: WritingTagOption[], parent?: string) {
-  for (const { id, label, tags } of options) {
-    const path = parent ? `${parent} / ${label}` : label;
-    tagOptions.set(id, { label, path: parent ? path : `${label}（大类）` });
-    indexTagOptions(tags, path);
-  }
+type TagMetadata = {
+  label: string;
+  path: string;
+  type: "world" | "conflict" | "payoff";
+  categoryId: string;
+  parentId?: string;
+};
+const tagOptions = new Map<string, TagMetadata>();
+function indexTagOptions(
+  option: WritingTagOption,
+  type: TagMetadata["type"],
+  categoryId: string,
+  parentId?: string
+) {
+  const parent = parentId && tagOptions.get(parentId);
+  const path = parent
+    ? `${parent.path.replace(/（大类）$/, "")} / ${option.label}`
+    : `${option.label}（大类）`;
+  tagOptions.set(option.id, {
+    label: option.label,
+    path,
+    type,
+    categoryId,
+    parentId,
+  });
+  for (const child of option.tags)
+    indexTagOptions(child, type, categoryId, option.id);
 }
-for (const group of WRITING_TAG_GROUPS) indexTagOptions(group.categories);
-export const WRITING_TAG_OPTIONS: ReadonlyMap<
-  string,
-  { label: string; path: string }
-> = tagOptions;
+for (const group of WRITING_TAG_GROUPS)
+  for (const category of group.categories)
+    indexTagOptions(category, group.id as TagMetadata["type"], category.id);
+
+export const WRITING_TAG_OPTIONS: ReadonlyMap<string, TagMetadata> = tagOptions;
+
+export function isWritingTagDescendant(id: string, ancestor: string): boolean {
+  for (
+    let parent = tagOptions.get(id)?.parentId;
+    parent;
+    parent = tagOptions.get(parent)?.parentId
+  )
+    if (parent === ancestor) return true;
+  return false;
+}
 
 export function normalizeWritingTags(ids: string[]): string[] {
   const unique = [...new Set(ids)];
   return unique.filter(
-    (id) =>
-      !tagOptions.has(id) ||
-      !unique.some(
-        (other) => other.startsWith(`${id}:`) && tagOptions.has(other)
-      )
+    (id) => !unique.some((other) => isWritingTagDescendant(other, id))
   );
 }
 
 export function resolveWritingTagLabels(ids: string[]): string[] {
-  return normalizeWritingTags(ids).map((id) => tagOptions.get(id)?.path ?? id);
+  return normalizeWritingTags(ids).map((id) => {
+    const tag = readCategorizedWritingTag(id);
+    return tag
+      ? `${STORY_TAG_CATEGORIES[tag.category].label} · ${tag.label}`
+      : (tagOptions.get(id)?.path ?? id);
+  });
 }
 
 const writingTagInstructions = new Map(
@@ -372,7 +438,9 @@ const writingTagInstructions = new Map(
     "conflict:wealth:拆迁补偿分配":
       "分清补偿项目与归属、照护投入、家庭承诺和子女赡养责任。按征收材料、相关约定与证据推进，照护时长或口头承诺本身不足以预定补偿归属；政策地点或事实缺失时保留待核对。",
     "conflict:family:养老照护责任":
-      "写清谁实际照护、谁分担时间与开支、谁承担后续义务。主角设立照护边界时安排现实可行的交接，体现被照护者的安全和尊严。",
+      "写清谁实际照护、谁分担时间与开支、谁承担后续义务。主角设立照护边界时安排现实可行的交接，体现被照护者的安全和尊严。用照护安排、当事人确认过的记录或照护支出支持人物的具体决定。结局通过当事人能决定的居住、开支或照护安排体现生活主动权。",
+    "conflict:wealth:财产争夺":
+      "涉及家庭房产时，分别交代登记权属、实际居住安排、签署或处置权限，以及照护投入与家庭约定。关键材料应在反转前交代来历和谁能取得，在反转后写清它能证明什么、改变了谁的决定。法律和手续缺少依据时保留待核对。",
     "payoff:emotion:女性成长:女性觉醒":
       "让主角从说出不公到记录事实、提出要求、决定下一步。用看得见的行动写觉醒，同时交代她为选择承担的代价。",
     "payoff:emotion:婚姻家庭:付出被辜负":
@@ -410,3 +478,232 @@ export const RURAL_FAMILY_DRAMA_TEMPLATE = {
     "payoff:comeback:翻盘",
   ],
 };
+
+// 背景与情绪区间用于提示，世界观及冲突上限用于保存校验。
+export const WRITING_TAG_RULES = {
+  worldCategories: 1,
+  background: { min: 1, max: 5 },
+  auxiliaryConflicts: 3,
+  emotion: { min: 3, max: 8 },
+};
+
+export function classifyWritingTags(
+  ids: string[],
+  primaryConflictTag?: string | null
+) {
+  const tags = normalizeWritingTags(ids);
+  const worldTags = tags.filter((id) => tagOptions.get(id)?.type === "world");
+  const worlds = [
+    ...new Set(worldTags.map((id) => tagOptions.get(id)!.categoryId)),
+  ];
+  const background = worldTags.filter((id) => tagOptions.get(id)?.parentId);
+  const conflicts = tags.filter(
+    (id) => tagOptions.get(id)?.type === "conflict"
+  );
+  return {
+    worlds,
+    background,
+    conflicts,
+    primaryConflict:
+      primaryConflictTag && conflicts.includes(primaryConflictTag)
+        ? primaryConflictTag
+        : undefined,
+    auxiliaryConflicts: conflicts.filter((id) => id !== primaryConflictTag),
+    emotions: tags.filter((id) => tagOptions.get(id)?.type === "payoff"),
+  };
+}
+
+export function writingTagSelectionError(
+  ids: string[],
+  primaryConflictTag?: string | null
+) {
+  if (primaryConflictTag === undefined) return undefined;
+  const selection = classifyWritingTags(ids, primaryConflictTag);
+  const { worldCategories, auxiliaryConflicts } = WRITING_TAG_RULES;
+  if (!selection.primaryConflict) return "请选择一个主冲突";
+  if (selection.worlds.length > worldCategories)
+    return `最多选择 ${worldCategories} 个世界观一级分类`;
+  if (selection.auxiliaryConflicts.length > auxiliaryConflicts)
+    return `辅助冲突最多选择 ${auxiliaryConflicts} 个`;
+}
+
+const relatedTags: Array<{ when: string[]; recommend: string[] }> = [
+  {
+    when: ["world:reality:家庭伦理", "conflict:family:养老照护责任"],
+    recommend: [
+      "world:reality:家庭伦理:多代同堂",
+      "world:reality:家庭伦理:养老生活",
+      "world:reality:家庭伦理:子女不孝",
+      "conflict:family:养老照护责任",
+      "conflict:family:家庭偏心",
+      "conflict:family:亲情背叛",
+      "payoff:comeback",
+      "payoff:emotion",
+    ],
+  },
+  {
+    when: ["world:reality:职场行业", "world:reality:商业斗争"],
+    recommend: [
+      "conflict:power:职位争夺",
+      "conflict:wealth:利益分配不公",
+      "payoff:comeback:事业崛起",
+      "payoff:release:讨回公道",
+    ],
+  },
+  {
+    when: ["world:imagination:玄幻修仙", "world:imagination:系统世界"],
+    recommend: [
+      "conflict:growth:能力突破",
+      "conflict:survival:资源争夺",
+      "payoff:comeback:低谷崛起",
+      "payoff:suspense:伏笔揭晓",
+    ],
+  },
+  {
+    when: ["world:reality:豪门家族", "conflict:wealth:继承竞争"],
+    recommend: [
+      "conflict:identity:真假继承人",
+      "conflict:power:继承权争夺",
+      "payoff:suspense:利益反转",
+      "payoff:release:身份揭晓",
+    ],
+  },
+  {
+    when: ["world:reality:都市情感"],
+    recommend: [
+      "conflict:relationship:夫妻信任危机",
+      "conflict:growth:摆脱依赖",
+      "payoff:comeback:重新掌控人生",
+      "payoff:healing:遗憾与释怀",
+    ],
+  },
+  {
+    when: ["world:history"],
+    recommend: [
+      "conflict:power:继位之争",
+      "conflict:rules:个人与集体冲突",
+      "payoff:suspense:立场反转",
+      "payoff:tension:重大抉择",
+    ],
+  },
+];
+
+export function recommendWritingTags(ids: string[]) {
+  const selected = normalizeWritingTags(ids);
+  const matches = relatedTags
+    .filter(({ when }) =>
+      when.some((trigger) =>
+        selected.some(
+          (id) => id === trigger || isWritingTagDescendant(id, trigger)
+        )
+      )
+    )
+    .flatMap(({ recommend }) => recommend);
+  const siblings = selected.flatMap((id) => {
+    const parentId = tagOptions.get(id)?.parentId;
+    return [...tagOptions]
+      .filter(([, node]) => node.parentId === (parentId ?? id))
+      .slice(0, 4)
+      .map(([sibling]) => sibling);
+  });
+  return [...new Set([...matches, ...siblings])]
+    .filter(
+      (id) =>
+        !selected.some((tag) => tag === id || isWritingTagDescendant(tag, id))
+    )
+    .slice(0, 8);
+}
+
+export function writingTagCreativeConstraints(
+  ids: string[],
+  primaryConflictTag?: string | null,
+  storyPositioning?: string
+) {
+  const selection = classifyWritingTags(ids, primaryConflictTag);
+  const {
+    worlds,
+    background,
+    primaryConflict,
+    conflicts,
+    auxiliaryConflicts,
+    emotions,
+  } = selection;
+  if (
+    !worlds.length &&
+    !conflicts.length &&
+    !emotions.length &&
+    !storyPositioning
+  )
+    return undefined;
+  return {
+    world: resolveWritingTagLabels(worlds),
+    background: resolveWritingTagLabels(background),
+    mainConflict: primaryConflict
+      ? resolveWritingTagLabels([primaryConflict])[0]
+      : undefined,
+    supportingConflicts: primaryConflict
+      ? resolveWritingTagLabels(auxiliaryConflicts)
+      : [],
+    conflictThemes: primaryConflict ? [] : resolveWritingTagLabels(conflicts),
+    emotionalTargets: resolveWritingTagLabels(emotions),
+    storyPositioning,
+    execution: [
+      "以背景下可见的生活规则、资源与人物关系建立故事。为关键人物写清利益诉求、约束和可承担的代价。",
+      primaryConflict
+        ? "以已指定主冲突组织开场事件、全剧因果与结局兑现。辅助冲突须改变主角的选择、筹码或后果。"
+        : "从已选冲突和故事需求确定一条主线，让副线改变主角的选择或后果。",
+      "按阶段安排情绪递进与具体爽点。把伏笔放在反转前，由行动、证据和可见后果兑现。每集结尾从本集结果引出下一集问题。",
+    ],
+  };
+}
+
+export const STORY_TAG_CATEGORIES = {
+  genre: { label: "题材", options: ["家庭伦理", "都市", "玄幻", "悬疑"] },
+  storyType: { label: "故事类型", options: ["逆袭", "复仇", "成长", "爱情"] },
+  style: { label: "叙事风格", options: ["现实主义", "轻喜剧", "温情"] },
+  experience: {
+    label: "观众体验",
+    options: ["爽感", "悬念", "压迫感", "情感共鸣"],
+  },
+} as const;
+
+export type StoryTagCategory = keyof typeof STORY_TAG_CATEGORIES;
+
+export function categorizedWritingTag(
+  category: StoryTagCategory,
+  label: string
+) {
+  return `story-tag:${category}:${label}`;
+}
+
+function readCategorizedWritingTag(id: string) {
+  const match = /^story-tag:(genre|storyType|style|experience):(.+)$/u.exec(id);
+  if (!match) return;
+  return { category: match[1] as StoryTagCategory, label: match[2] };
+}
+
+export function writingTagCategory(id: string) {
+  return readCategorizedWritingTag(id)?.category;
+}
+
+export function writingStoryTagCategory(
+  id: string
+): StoryTagCategory | undefined {
+  const catalog = tagOptions.get(id)?.type;
+  return (
+    writingTagCategory(id) ??
+    (catalog === "world"
+      ? "genre"
+      : catalog === "conflict"
+        ? "storyType"
+        : catalog === "payoff"
+          ? "experience"
+          : "genre")
+  );
+}
+
+export function writingStoryTagLabel(id: string) {
+  return (
+    readCategorizedWritingTag(id)?.label ?? tagOptions.get(id)?.label ?? id
+  );
+}

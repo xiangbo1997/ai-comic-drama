@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { chatCompletion } from "@/services/ai";
 import { AssetStoreError } from "./store";

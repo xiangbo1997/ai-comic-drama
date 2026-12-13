@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { hasCurrentReview } from "@/lib/screenplay/presentation";
+import { writingProductionManifest } from "@/lib/screenplay/production-manifest";
 import {
   lockWritingWorkspace,
   snapshotWritingWorkspace,
@@ -89,6 +90,8 @@ export async function applyWritingToProject(
     );
     if (!script?.confirmed || !hasCurrentReview(script) || !script.text.trim())
       throw new WritingStoreError("请先审核并确认当前正文", 409);
+    const unit = snapshot.units.find(({ key }) => key === script.unitKey);
+    if (!unit) throw new WritingStoreError("写作单元不存在", 404);
     const params = entry.project.generationParams;
     const saved = await tx.project.updateMany({
       where: {
@@ -108,6 +111,11 @@ export async function applyWritingToProject(
             revisionId: script.revisionId,
             contentHash: script.contentHash,
           },
+          writingProduction: writingProductionManifest(
+            script,
+            unit,
+            snapshot.settings.specification
+          ),
         }),
       },
     });

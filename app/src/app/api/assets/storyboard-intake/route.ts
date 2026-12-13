@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import {
   normalizeStoryboardAssetName,
   SaveStoryboardAssetsZ,

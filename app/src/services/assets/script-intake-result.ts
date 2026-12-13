@@ -1,4 +1,4 @@
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import type {
   ScriptIntakeCandidate,
   ScriptIntakeResult,

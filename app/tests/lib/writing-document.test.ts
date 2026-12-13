@@ -81,11 +81,15 @@ it("剧本下载再导入分镜时保留单集和全集集号、场次、对白"
     id: "a1",
     revisionId: "r1",
     unitKey: "ep-1",
-    text: "第一集\n1-1 内 日 老店\n△她拿起钥匙。\n林秀兰：开门。",
+    text: "# 第一集\n1-1 内 日 老店\n△她拿起钥匙。\n林秀兰：开门。",
   });
   const parse = (text: string) =>
     parseTraditionalScript(readScreenplayStoryboardSource(text));
-  const fromText = parse(writingExportText(full));
+  const storyboardSource = readScreenplayStoryboardSource(
+    writingExportText(full)
+  );
+  expect(storyboardSource).not.toContain("# 第一集");
+  const fromText = parseTraditionalScript(storyboardSource);
   expect(fromText.issues).toEqual([]);
   expect(
     fromText.episodes.map(({ id, scenes }) => [

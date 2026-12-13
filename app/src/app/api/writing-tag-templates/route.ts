@@ -13,7 +13,7 @@ export function GET(request: NextRequest) {
 export function POST(request: NextRequest) {
   return writingApi(request, async (userId) => {
     const input = WritingTagTemplateInputZ.parse(
-      await writingBody(request, 16_384)
+      await writingBody(request, 48 * 1024)
     );
     return saveWritingTagTemplate(userId, input);
   });

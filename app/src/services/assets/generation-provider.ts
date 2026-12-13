@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { safeFetch } from "@/lib/url-guard";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import { getImageProviderCapability } from "@/services/ai/provider-factory";
 import { adaptModelOrientation } from "@/services/ai/providers/flow2api-image";
 import { assertReferenceCoverage } from "@/lib/assets/contracts";

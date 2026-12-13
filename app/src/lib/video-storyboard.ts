@@ -1,5 +1,12 @@
 import { type AssetSet, type AssetSetMember } from "@/lib/assets/sets";
 
+import type {
+  TimedDirection,
+  TimedDirectionState,
+  TimedEvidenceLayer,
+} from "./timed-storyboard-direction";
+import type { TimedShot } from "./timed-storyboard";
+
 export const storyboardVideoInputs = [
   "image-to-video",
   "previous-tail",
@@ -40,6 +47,13 @@ export interface ProjectStoryboardShot {
   sourceSceneId?: string;
   characters: string[];
   props: string[];
+  direction?: TimedDirection;
+  stateBefore?: TimedDirectionState;
+  stateAfter?: TimedDirectionState;
+  evidenceLayers?: TimedEvidenceLayer[];
+  generation?: TimedShot["generation"];
+  castReferences?: TimedShot["castReferences"];
+  propAssets?: { assetId: string; name: string }[];
   speaker?: string;
   action: string;
   selectedIds: string[];
@@ -85,7 +99,7 @@ export function storyboardShotMatches(
   set: Pick<AssetSet, "members">,
   shot: Pick<
     ProjectStoryboardShot,
-    "location" | "characters" | "speaker" | "props" | "action"
+    "location" | "characters" | "speaker" | "props" | "action" | "direction"
   >
 ): AssetSetMember[] {
   const normalize = (text: string) =>
@@ -111,11 +125,13 @@ export function storyboardShotMatches(
     }
   }
   const names = {
-    character: [...shot.characters, shot.speaker ?? ""],
+    character: shot.direction
+      ? shot.characters
+      : [...shot.characters, shot.speaker ?? ""],
     prop: shot.props,
     location: [shot.location],
   };
-  const action = normalize(shot.action);
+  const action = shot.direction ? "" : normalize(shot.action);
   const location = normalize(shot.location);
   return set.members.filter((member) =>
     namesOf(member).some((name) => {
@@ -143,13 +159,15 @@ export function storyboardMatchIssues(
   set: Pick<AssetSet, "members">,
   shot: Pick<
     ProjectStoryboardShot,
-    "location" | "characters" | "speaker" | "props"
+    "location" | "characters" | "speaker" | "props" | "direction"
   >,
   selectedIds: string[]
 ) {
   const names = {
     location: [shot.location],
-    character: [...shot.characters, shot.speaker ?? ""],
+    character: shot.direction
+      ? shot.characters
+      : [...shot.characters, shot.speaker ?? ""],
     prop: shot.props,
   };
   const normalize = (text: string) =>

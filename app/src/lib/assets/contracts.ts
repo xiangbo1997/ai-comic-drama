@@ -2,7 +2,7 @@ import { scopeCovers } from "./authoring";
 export { scopeCovers } from "./authoring";
 import { z } from "zod";
 import { ASSET_IMAGE_RATIOS } from "./image-options";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import type {
   AssetBindingItem,
   AssetCapability,

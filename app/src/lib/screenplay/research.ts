@@ -1,0 +1,79 @@
+import { z } from "zod";
+
+export const SCREENPLAY_RESEARCH_PLATFORMS = {
+  wechat_channels: { label: "微信视频号", domain: "channels.weixin.qq.com" },
+  xiaohongshu: { label: "小红书", domain: "xiaohongshu.com" },
+  douyin: { label: "抖音", domain: "douyin.com" },
+  kuaishou: { label: "快手", domain: "kuaishou.com" },
+} as const;
+
+const PlatformZ = z.enum([
+  "wechat_channels",
+  "xiaohongshu",
+  "douyin",
+  "kuaishou",
+]);
+export const ScreenplayResearchInputZ = z.object({
+  keywords: z.string().trim().max(120).default(""),
+  requirements: z.string().trim().min(1).max(20000),
+  platforms: z
+    .array(PlatformZ)
+    .min(1)
+    .max(4)
+    .transform((items) => [...new Set(items)]),
+});
+export type ScreenplayResearchInput = z.infer<typeof ScreenplayResearchInputZ>;
+export type ScreenplayResearchPlatform = z.infer<typeof PlatformZ>;
+
+const field = (max: number) => z.string().trim().min(1).max(max);
+const DirectionZ = z.object({
+  title: field(100),
+  premise: field(600),
+  opening: field(400),
+  progression: field(600),
+  rationale: field(600),
+  sourceIds: z.array(z.string()).max(12),
+});
+export const ScreenplayDirectionsZ = z.object({
+  directions: z.array(DirectionZ).min(1).max(3),
+});
+export type ScreenplayDirection = z.infer<typeof DirectionZ>;
+export const ScreenplayResearchReportZ = ScreenplayDirectionsZ.extend({
+  keywords: field(120),
+  platforms: z
+    .array(
+      z.object({
+        platform: PlatformZ,
+        status: z.enum(["found", "empty", "unavailable"]),
+        sources: z
+          .array(
+            z.object({
+              id: z.string(),
+              url: z.url(),
+              title: z.string(),
+              snippet: z.string(),
+              kind: z.enum(["platform", "news"]).default("platform"),
+            })
+          )
+          .max(3),
+      })
+    )
+    .max(4),
+});
+export type ScreenplayResearchReport = z.infer<
+  typeof ScreenplayResearchReportZ
+>;
+
+export type ScreenplayResearchTask =
+  | { status: "processing" }
+  | { status: "failed"; error: string }
+  | { status: "completed"; report: ScreenplayResearchReport };
+
+export function screenplayDirectionBrief(direction: ScreenplayDirection) {
+  return [
+    `采用的原创方向《${direction.title}》`,
+    `故事设定：${direction.premise}`,
+    `开场钩子：${direction.opening}`,
+    `推进与兑现：${direction.progression}`,
+  ].join("\n");
+}

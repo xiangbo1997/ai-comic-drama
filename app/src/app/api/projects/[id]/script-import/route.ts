@@ -5,7 +5,7 @@ import { getUserLLMConfig } from "@/lib/ai-config";
 import { rateLimiters, rateLimitHeaders } from "@/lib/rate-limit";
 import { checkDramaScriptWorldviewSafety } from "@/lib/content-safety";
 import { ScriptImportInputZ } from "@/lib/script-import";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import { importProducerScript } from "@/services/script-import";
 
 export const maxDuration = 900;

@@ -1,0 +1,3 @@
+ALTER TABLE "WritingReference"
+ADD COLUMN "purpose" TEXT NOT NULL DEFAULT 'other',
+ADD COLUMN "notes" TEXT NOT NULL DEFAULT '';

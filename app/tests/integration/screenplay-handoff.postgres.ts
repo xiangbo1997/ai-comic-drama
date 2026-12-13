@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, afterAll, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import { defaultWritingSettings } from "@/lib/screenplay/contracts";
 import {
   computeWritingDependencies,
@@ -187,6 +187,15 @@ it("confirmed script updates only its linked project input and version", async (
   expect(saved.generationParams).toMatchObject({
     ...params,
     writingSource: { ...params.writingSource, revisionId: f.revision.id },
+    writingProduction: {
+      source: { unitKey: "e1", revisionId: f.revision.id },
+      review: { text: "pass", production: "awaiting_verification" },
+      assets: {
+        characters: ["林秀兰"],
+        props: ["钥匙"],
+        status: "awaiting_binding",
+      },
+    },
   });
 });
 it("same-source concurrent handoff commits one project, producer checkpoint and lineage receipt", async () => {

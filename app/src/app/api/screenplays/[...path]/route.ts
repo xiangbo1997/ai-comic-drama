@@ -7,9 +7,19 @@ import {
   writingBody,
   WritingHttpError,
 } from "@/services/screenplay/http";
-import { WritingSettingsZ, WritingRunScopeZ } from "@/lib/screenplay/contracts";
+import {
+  WritingSettingsZ,
+  WritingRunScopeZ,
+  WritingRepairSelectionZ,
+  WritingScriptTextZ,
+} from "@/lib/screenplay/contracts";
 import { exportWritingDocument } from "@/services/screenplay/export";
 import { handoffWritingUnit } from "@/services/screenplay/handoff";
+import { acceptWritingPlanDeviation } from "@/services/screenplay/plan-deviation";
+import {
+  writingRepairBatch,
+  WritingRepairBatchZ,
+} from "@/services/screenplay/repair-batch";
 import {
   applyWritingToProject,
   WritingProjectIdZ,
@@ -27,6 +37,10 @@ const ReferenceZ = z
   .object({
     title: z.string().trim().min(1).max(200),
     text: z.string().min(1).max(200000),
+    purpose: z
+      .enum(["source", "plot", "character", "style", "background", "other"])
+      .optional(),
+    notes: z.string().trim().max(500).optional(),
     replaceId: z.string().min(1).max(128).optional(),
     expectedVersion: VersionZ.optional(),
   })
@@ -48,6 +62,8 @@ const EditZ = z.object({
 });
 const JobZ = z.object({
   action: z.enum([
+    "analyze_requirements",
+    "inspect_requirements",
     "skeleton",
     "plan",
     "outline",
@@ -59,14 +75,23 @@ const JobZ = z.object({
     "parse",
     "final_review",
   ]),
-  artifactKind: z.enum(["skeleton", "plan", "outline", "beats", "script"]),
+  artifactKind: z.enum([
+    "idea",
+    "skeleton",
+    "plan",
+    "outline",
+    "beats",
+    "script",
+  ]),
   unitKey: z.string().max(100),
   idempotencyKey: z.string().regex(/^[a-zA-Z0-9:_-]{1,200}$/),
   expectedVersion: VersionZ,
   auto: z.boolean().optional(),
   budgetLimit: z.number().int().min(1).max(2000).optional(),
   scope: WritingRunScopeZ.nullable().optional(),
+  repairBaseReviewId: z.string().min(1).max(128).optional(),
   reviewCandidateRevisionId: z.string().min(1).max(128).optional(),
+  repairSelection: WritingRepairSelectionZ.optional(),
   revisionIssueNumbers: z
     .array(z.number().int().positive())
     .min(1)
@@ -113,8 +138,58 @@ async function handle(request: NextRequest, context: Context) {
       const body = await writingBody(request);
       if (resource === "jobs")
         return store.startWritingJob(user, id, JobZ.parse(body));
+      if (resource === "script-draft")
+        return store.saveWritingScriptDraft(
+          user,
+          id,
+          z
+            .object({
+              unitKey: z.string().min(1).max(100),
+              expectedVersion: VersionZ,
+              text: WritingScriptTextZ,
+            })
+            .parse(body)
+        );
+      if (resource === "requirements-baseline")
+        return store.confirmWritingRequirements(
+          user,
+          id,
+          z
+            .object({
+              expectedVersion: VersionZ,
+              revisionId: z.string().min(1).max(128),
+            })
+            .parse(body)
+        );
+      if (resource === "requirements-suggestions")
+        return store.applyWritingRequirementsSuggestions(
+          user,
+          id,
+          z
+            .object({
+              expectedVersion: VersionZ,
+              candidateRevisionId: z.string().min(1).max(128),
+              suggestionIds: z.array(z.string().min(1).max(120)).min(1).max(18),
+            })
+            .parse(body)
+        );
       if (resource === "restore")
         return restoreWritingRevision(user, id, WritingRestoreZ.parse(body));
+      if (resource === "repair-batch")
+        return writingRepairBatch(user, id, WritingRepairBatchZ.parse(body));
+      if (resource === "accept-deviation")
+        return acceptWritingPlanDeviation(
+          user,
+          id,
+          z
+            .object({
+              unitKey: z.string().min(1).max(120),
+              candidateRevisionId: z.string().min(1).max(128),
+              eventId: z.string().min(1).max(120),
+              expectedVersion: VersionZ,
+            })
+            .parse(body)
+        );
       if (resource === "pause") return store.pauseWritingWorkspace(user, id);
       if (resource === "resolve-unknown")
         return store.acknowledgeWritingUnknown(

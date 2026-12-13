@@ -1,4 +1,5 @@
 import { resolveReviewEvidence } from "./review-evidence";
+import { repairFields, uniqueRepairMatch } from "./repair-anchors";
 import { z } from "zod";
 import {
   BUILTIN_WRITING_SKILL_IDS,
@@ -18,6 +19,7 @@ import {
   WRITING_REFERENCE_INTENTS,
   WRITING_SPECIAL_REQUIREMENTS,
   WRITING_TAG_OPTIONS,
+  writingTagSelectionError,
   type WritingSpecialRequirement,
 } from "./tags";
 import type {
@@ -25,6 +27,7 @@ import type {
   WritingArtifactKind,
   WritingArtifactSnapshot,
   WritingReview,
+  WritingRepairSelection,
   WritingDimension,
   WritingMedium,
   WritingSettings,
@@ -45,6 +48,14 @@ const id = text
   .min(1)
   .max(120)
   .regex(/^[\p{L}\p{N}_:.\-]+$/u);
+export const WritingRepairSelectionZ = z.object({
+  reviewId: text.min(1).max(128),
+  issueIds: z
+    .array(id)
+    .min(1)
+    .max(30)
+    .refine((ids) => new Set(ids).size === ids.length, "所选问题不能重复"),
+});
 const contentText = (max: number) =>
   text
     .max(max)
@@ -52,14 +63,52 @@ const contentText = (max: number) =>
       (v) => !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v),
       "不能包含二进制控制字符"
     );
-export const WritingTagTemplateInputZ = z.object({
-  name: contentText(80)
-    .min(1)
-    .refine((name) => !/[\t\r\n]/.test(name)),
-  tags: writingTagIds
-    .min(1)
-    .refine((ids) => ids.every((id) => WRITING_TAG_OPTIONS.has(id)))
-    .transform((ids) => normalizeWritingTags(ids).sort()),
+
+const storyBriefField = contentText(2000).optional();
+export const WritingStoryBriefZ = z
+  .object({
+    coreIdea: storyBriefField,
+    protagonistSituation: storyBriefField,
+    sellingPoints: storyBriefField,
+    audience: storyBriefField,
+    background: storyBriefField,
+    coreConflict: storyBriefField,
+    protagonistGoal: storyBriefField,
+    mainCharacters: storyBriefField,
+    opposingForce: storyBriefField,
+    developmentDirection: storyBriefField,
+    emotionalPromise: storyBriefField,
+    storyType: storyBriefField,
+    endingDirection: storyBriefField,
+    creativeConstraints: storyBriefField,
+  })
+  .transform((fields) =>
+    Object.fromEntries(Object.entries(fields).filter(([, value]) => !!value))
+  );
+export const WritingTagTemplateInputZ = z
+  .object({
+    name: contentText(80)
+      .min(1)
+      .refine((name) => !/[\t\r\n]/.test(name)),
+    tags: writingTagIds
+      .min(1)
+      .refine((ids) => ids.every((id) => WRITING_TAG_OPTIONS.has(id)))
+      .transform((ids) => normalizeWritingTags(ids).sort()),
+    description: contentText(500).optional(),
+    primaryConflictTag: text.min(1).max(100).optional(),
+    technique: z.enum(DRAMA_TECHNIQUE_IDS).optional(),
+    storyPositioning: contentText(5000).optional(),
+  })
+  .refine(
+    (input) => !writingTagSelectionError(input.tags, input.primaryConflictTag),
+    {
+      path: ["primaryConflictTag"],
+      message: "请核对模板主冲突、辅助冲突和世界观",
+    }
+  );
+export const WritingTagTemplateUpdateZ = z.object({
+  template: WritingTagTemplateInputZ,
+  expectedUpdatedAt: z.iso.datetime(),
 });
 export const WritingSpecificationZ = z.discriminatedUnion("medium", [
   z.object({
@@ -170,7 +219,10 @@ export const WritingSettingsZ = WritingSkillSelectionZ.extend({
     .pick({ audience: true, productClaims: true, callToAction: true })
     .optional(),
   requirements: contentText(20000).min(1),
+  storyBrief: WritingStoryBriefZ.optional(),
   tags: writingTagIds,
+  primaryConflictTag: text.min(1).max(100).nullable().optional(),
+  tagStoryPositioning: contentText(5000).optional(),
   specialRequirements: z
     .array(
       z.enum(
@@ -188,7 +240,9 @@ export const WritingSettingsZ = WritingSkillSelectionZ.extend({
   referencePrimaryId: text.min(1).max(128).optional(),
   mustKeep: contentText(5000),
   avoid: contentText(5000),
-  expression: contentText(5000),
+  expression: contentText(7002),
+  minimize: contentText(5000).optional(),
+  requirementsFormat: z.literal(2).optional(),
   creationMode: z.enum([
     "original",
     "faithful_adaptation",
@@ -316,6 +370,8 @@ export const WRITING_ARTIFACT_KINDS = [
   "script",
 ] as const;
 export const WRITING_ACTIONS = [
+  "analyze_requirements",
+  "inspect_requirements",
   "skeleton",
   "plan",
   "outline",
@@ -386,6 +442,7 @@ export const WritingUnitZ = z.object({
 export const WritingEventZ = z.object({
   id,
   unitKey: id,
+  causedByEventIds: z.array(id).max(20).optional(),
   actorId: id,
   action: text.min(1).max(1000),
   object: text.max(500),
@@ -505,6 +562,14 @@ export const WritingBeatsZ = z.object({
     .max(50),
   estimatedSeconds: z.number().min(1).max(14400),
 });
+export const WritingScriptTextZ = z
+  .string()
+  .max(20000)
+  .refine((value) => value.trim().length >= 20)
+  .refine(
+    (value) => !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value),
+    "不能包含二进制控制字符"
+  );
 export const WritingScriptZ = z.object({
   unitKey: id,
   title: text.min(1).max(200),
@@ -515,6 +580,8 @@ export const WritingScriptZ = z.object({
   estimatedSeconds: z.number().min(1).max(14400),
 });
 export function writingArtifactSchema(kind: WritingArtifactKind) {
+  if (kind === "idea")
+    return z.object({ title: text, text: contentText(20000).min(1) });
   return kind === "skeleton"
     ? WritingSkeletonZ
     : kind === "plan"
@@ -677,14 +744,18 @@ export function validateEpisodeText(value: string, number?: number): string[] {
 }
 export function reviewScoreSummary(dimensions: WritingDimension[]) {
   const assessed = dimensions.filter(
-    (d) => d.status === "assessed" && d.score !== null
+    (d) =>
+      ["assessed", "PASS", "FIX_REQUIRED"].includes(d.status) &&
+      d.score !== null
   );
   return {
     score: assessed.reduce((n, d) => n + d.score!, 0),
     maximum: assessed.length * 10,
     assessed: assessed.length,
     total: dimensions.length,
-    complete: dimensions.every((d) => d.status !== "unknown"),
+    complete: dimensions.every(
+      (d) => d.status !== "unknown" && d.status !== "INSUFFICIENT_EVIDENCE"
+    ),
   };
 }
 export function currentReview(a: WritingArtifactSnapshot): boolean {
@@ -702,6 +773,7 @@ export function writingReviewMatchesArtifact(
     review.status !== "stale" &&
     review.contentHash === a.contentHash &&
     review.dependenciesHash === a.dependenciesHash &&
+    (!review.quality || review.quality.revisionId === a.revisionId) &&
     (!review.reviewSkill ||
       review.reviewSkill.sourceRevisionId === a.revisionId)
   );
@@ -719,6 +791,7 @@ export function writingUpstreamReady(a: WritingArtifactSnapshot | undefined) {
     review.status !== "stale" &&
     review.contentHash === a.contentHash &&
     review.dependenciesHash === a.dependenciesHash &&
+    (!review.quality || review.quality.revisionId === a.revisionId) &&
     (!review.reviewSkill ||
       review.reviewSkill.sourceRevisionId === a.revisionId)
   );
@@ -731,7 +804,9 @@ const writingStageKinds: WritingArtifactKind[] = [
   "script",
 ];
 export function writingUpstreamKinds(kind: WritingArtifactKind) {
-  return writingStageKinds.slice(0, writingStageKinds.indexOf(kind));
+  return kind === "idea"
+    ? []
+    : writingStageKinds.slice(0, writingStageKinds.indexOf(kind));
 }
 export function finalReviewMatchesScripts(snapshot: WritingSnapshot): boolean {
   const { finalReview } = snapshot;
@@ -830,6 +905,7 @@ export function skeletonRevisionIssues(
     review.status === "stale" ||
     review.contentHash !== artifact.contentHash ||
     review.dependenciesHash !== artifact.dependenciesHash ||
+    (review.quality && review.quality.revisionId !== artifact.revisionId) ||
     (review.reviewSkill &&
       review.reviewSkill.sourceRevisionId !== artifact.revisionId)
   )
@@ -843,10 +919,16 @@ export function skeletonRevisionIssues(
     return index >= 0 && index === source.lastIndexOf(quote);
   };
   return review.issues.map((issue, index) => {
-    const { matched, missing } = resolveReviewEvidence(
-      issue.evidence,
-      evidence
-    );
+    // 新报告已保存逐条引文。再按中文引号拆分会截断含对白的原句。
+    const quotes = issue.citations
+      ?.filter((citation) => citation.revisionId === artifact.revisionId)
+      .map((citation) => citation.quote);
+    const { matched, missing } = quotes
+      ? {
+          matched: quotes.filter((quote) => evidence.includes(quote)),
+          missing: quotes.filter((quote) => !evidence.includes(quote)),
+        }
+      : resolveReviewEvidence(issue.evidence, evidence);
     // 部分引文失配时，用剩余可唯一定位的原句继续修订，具体替换仍须逐字校验。
     const number = index + 1;
     const hasComparisonAnchor =
@@ -868,6 +950,9 @@ export function skeletonRevisionIssues(
       actionable:
         (canConfirm && !!selectedIssueNumbers?.includes(number)) ||
         (review.status !== "pass" &&
+          (!issue.status ||
+            (issue.status === "FIX_REQUIRED" &&
+              issue.repair === "automatic")) &&
           !issue.followUp &&
           issue.severity !== "suggestion" &&
           (!issue.repair || issue.repair === "automatic") &&
@@ -891,7 +976,10 @@ export function writingRevisionIssues(
   return review.issues.map((issue, index) => {
     const { matched, missing } = resolveReviewEvidence(issue.evidence, source);
     const number = index + 1;
-    const hasSource = matched.length > 0 && missing.length === 0;
+    const hasRequirementField =
+      artifact.kind === "idea" && !!issue.requirementField;
+    const hasSource =
+      (matched.length > 0 && missing.length === 0) || hasRequirementField;
     const canConfirm =
       !issue.followUp && hasSource && issue.severity === "suggestion";
     return {
@@ -900,12 +988,105 @@ export function writingRevisionIssues(
       matched,
       canConfirm,
       actionable:
+        (!issue.status ||
+          (issue.status === "FIX_REQUIRED" &&
+            (issue.repair === "automatic" || issue.source === "validation"))) &&
         !issue.followUp &&
         (canConfirm
           ? !!selectedIssueNumbers?.includes(number)
           : review.status !== "pass" &&
             issue.severity !== "suggestion" &&
-            (matched.length > 0 || issue.source === "validation")),
+            (matched.length > 0 ||
+              issue.source === "validation" ||
+              hasRequirementField)),
+    };
+  });
+}
+
+export function selectableWritingRepairIssues(
+  artifact: WritingArtifactSnapshot | null | undefined,
+  review = artifact?.review
+) {
+  if (
+    !artifact ||
+    !review?.id ||
+    review.action === "final_review" ||
+    !writingReviewMatchesArtifact(artifact, review)
+  )
+    return [];
+  const fields = repairFields(artifact);
+  return writingRevisionIssues(artifact, review).flatMap((issue) => {
+    const { id, status, followUp } = issue;
+    if (
+      !id ||
+      followUp ||
+      (status && status !== "FIX_REQUIRED") ||
+      (!issue.actionable &&
+        !issue.canConfirm &&
+        issue.repair !== "automatic") ||
+      ((issue.crossEpisode || (issue.episodes?.length ?? 0) > 1) &&
+        artifact.unitKey !== "global")
+    )
+      return [];
+    const quotes =
+      issue.citations
+        ?.filter((citation) => citation.revisionId === artifact.revisionId)
+        .map((citation) => citation.quote) ?? issue.matched;
+    const matched = [
+      ...new Set(
+        quotes.filter((quote) =>
+          fields.some((field) => uniqueRepairMatch(field.text, quote))
+        )
+      ),
+    ];
+    if (
+      (!matched.length &&
+        !(artifact.kind === "idea" && issue.requirementField)) ||
+      (artifact.kind === "skeleton" && !issue.canConfirm && !issue.actionable)
+    )
+      return [];
+    return [{ ...issue, id, matched, actionable: true }];
+  });
+}
+
+export function selectedWritingRepairIssues(
+  artifact: WritingArtifactSnapshot | null | undefined,
+  review: WritingReview | null | undefined,
+  selection: WritingRepairSelection
+) {
+  if (
+    review?.id !== selection.reviewId ||
+    !WritingRepairSelectionZ.safeParse(selection).success
+  )
+    return [];
+  const issues = selectableWritingRepairIssues(artifact, review).filter(
+    ({ id }) => selection.issueIds.includes(id)
+  );
+  return issues.length === selection.issueIds.length ? issues : [];
+}
+
+export function compareSkeletonRepairReviews(
+  base?: WritingReview | null,
+  candidate?: WritingReview | null
+) {
+  const comparable = (dimension: WritingDimension | undefined) =>
+    dimension?.status === "assessed" ||
+    dimension?.status === "PASS" ||
+    dimension?.status === "FIX_REQUIRED"
+      ? dimension.score
+      : null;
+  return (base?.dimensions ?? []).map((dimension) => {
+    const before = comparable(dimension);
+    const after = comparable(
+      candidate?.dimensions.find((item) => item.key === dimension.key)
+    );
+    return {
+      key: dimension.key,
+      label: dimension.label,
+      before,
+      after,
+      decreased: before !== null && after !== null && after < before,
+      missing: before !== null && after === null,
     };
   });
 }
@@ -928,6 +1109,17 @@ export function planningCandidateArtifact(
   );
 }
 
+export function batchCandidateArtifact(
+  artifact?: WritingArtifactSnapshot | null
+) {
+  if (
+    artifact?.candidate?.batchRepair?.baseRevisionId !== artifact?.revisionId ||
+    artifact?.stale
+  )
+    return;
+  return writingCandidateArtifact(artifact, artifact?.candidate?.batchRepair);
+}
+
 function writingCandidateArtifact(
   artifact: WritingArtifactSnapshot | null | undefined,
   details?: { stale: boolean; review: WritingReview | null }
@@ -943,12 +1135,14 @@ function writingCandidateArtifact(
     content,
     text,
     revisionId,
+    revisionNumber: candidate.revisionNumber,
     contentHash,
     confirmed: false,
     review:
       review?.contentHash === contentHash &&
       review.dependenciesHash === artifact.dependenciesHash &&
       review.status !== "stale" &&
+      (!review.quality || review.quality.revisionId === revisionId) &&
       (!review.reviewSkill ||
         review.reviewSkill.sourceRevisionId === revisionId)
         ? review
@@ -969,7 +1163,7 @@ export function nextWritingStep(
   const find = (kind: WritingArtifactKind, key: string) =>
     snapshot.artifacts.find((a) => a.kind === kind && a.unitKey === key);
   const check = (
-    kind: WritingArtifactKind,
+    kind: Exclude<WritingArtifactKind, "idea">,
     key: string
   ):
     | {
@@ -997,7 +1191,12 @@ export function nextWritingStep(
       a.review.dependenciesHash !== a.dependenciesHash
     )
       return { action: "review", artifactKind: kind, unitKey: key };
-    if (a.review.status === "unknown" || a.locked) return null;
+    if (
+      a.review.status === "unknown" ||
+      a.locked ||
+      (kind === "skeleton" && a.review.quality)
+    )
+      return null;
     if (a.automaticRevisionFailed || (a.automaticRevisionDepth ?? 0) >= 2)
       return null;
     const actionable = writingRevisionIssues(a).some(

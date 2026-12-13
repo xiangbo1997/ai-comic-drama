@@ -144,22 +144,22 @@ function resolvePacingPhase(input: ShotTimingInput): PacingPhase {
   return "normal";
 }
 
+export function countTextWords(text: string) {
+  // 表意字符（汉字/假名）逐字计：用 Unicode 脚本属性，避免手写码点区间出错
+  const cjkCount = (
+    text.match(/\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}/gu) ?? []
+  ).length;
+  // 连续 ASCII 字母数字串按「词」计
+  const enWords = (text.match(/[A-Za-z0-9]+/g) ?? []).length;
+  return { cjkCount, enWords };
+}
+
 /**
  * 估算一段中文 / 混合文本的口播时长（秒）。
  * 中文按字数 / 2.5；连续 ASCII 词按词数 / 2.5；两者相加，保留小数（不取整）。
  */
 export function estimateSpeechSeconds(text: string): number {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-
-  // 表意字符（汉字/假名）逐字计：用 Unicode 脚本属性，避免手写码点区间出错
-  const cjkCount = (
-    trimmed.match(/\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}/gu) ??
-    []
-  ).length;
-  // 连续 ASCII 字母数字串按「词」计
-  const enWords = (trimmed.match(/[A-Za-z0-9]+/g) ?? []).length;
-
+  const { cjkCount, enWords } = countTextWords(text);
   const cjkSeconds = cjkCount / CN_CHARS_PER_SEC;
   const enSeconds = enWords / EN_WORDS_PER_SEC;
   return cjkSeconds + enSeconds;

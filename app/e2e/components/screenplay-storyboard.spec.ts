@@ -1,3 +1,8 @@
+import { directorV2Fixture } from "../../tests/fixtures/timed-director-v2";
+import {
+  applyStoryboardDirection,
+  storyboardDirectorInput,
+} from "@/services/timed-storyboard-director";
 import { expect, test } from "@playwright/test";
 import { emptyTimedDocument, type TimedDocument } from "@/lib/timed-storyboard";
 
@@ -284,5 +289,135 @@ for (const viewport of [
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(viewport.width);
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(`15 秒导演稿等待、刷新恢复、重试与文字图层 ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const { options, episode, board, document, candidate } =
+      directorV2Fixture();
+    const directed = applyStoryboardDirection(
+      board,
+      storyboardDirectorInput(board, episode, options),
+      candidate,
+      options
+    );
+    let savedDocument: TimedDocument = {
+      ...document,
+      options: { ...options, skill: "standard" },
+    };
+    let savedVersion = 1;
+    let status = "";
+    let started = 0;
+    let finish: (() => void) | undefined;
+    await page.route("**/api/**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/api/ai-models/configs")
+        return route.fulfill({
+          json: {
+            configs: [
+              {
+                id: "director",
+                provider: {
+                  category: "LLM",
+                  name: "测试模型服务",
+                  models: [{ id: "test", name: "测试文字模型" }],
+                },
+                testStatus: "SUCCESS",
+                selectedModel: "test",
+                isDefault: true,
+              },
+            ],
+          },
+        });
+      if (url.pathname !== "/api/timed-storyboard")
+        return route.fulfill({ json: [] });
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        expect(body.expectedVersion).toBe(savedVersion);
+        if (body.action === "save") {
+          expect(body.document.options.skill).toBe("seedance_15");
+          savedDocument = body.document;
+          return route.fulfill({ json: { version: ++savedVersion } });
+        }
+        expect(body.settings.skill).toBe("seedance_15");
+        started++;
+        status = "running";
+        if (started === 1) {
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          return route
+            .fulfill({ status: 409, json: { error: "声画超出预算，可重排" } })
+            .catch(() => {});
+        }
+        status = "ready";
+        return route.fulfill({ json: { id: "test", board: directed } });
+      }
+      if (url.searchParams.has("directorEpisode"))
+        return route.fulfill({
+          json: {
+            receipt: status
+              ? {
+                  id: "test",
+                  version: savedVersion,
+                  model: "测试文字模型",
+                  status,
+                  ...(status === "ready" && { board: directed }),
+                  ...(status === "invalid" && {
+                    issue: "声画超出预算，可重排",
+                  }),
+                }
+              : null,
+          },
+        });
+      return route.fulfill({
+        json: {
+          version: savedVersion,
+          title: "时间分镜",
+          scope: "standalone:default",
+          document: savedDocument,
+          source: savedDocument.source,
+        },
+      });
+    });
+    await page.goto(fixture);
+    await expect(
+      page.getByRole("button", { name: "创建本集制作草稿" })
+    ).toBeDisabled();
+    await page.getByText("分镜设置", { exact: true }).click();
+    await page
+      .getByRole("combobox", { name: "分镜 Skill" })
+      .selectOption("seedance_15");
+    const regenerate = page.getByRole("button", {
+      name: "重新生成本集分镜",
+      exact: true,
+    });
+    await expect(regenerate).toBeEnabled();
+    await regenerate.click();
+    const running = page.getByRole("button", { name: "正在重新生成本集分镜…" });
+    await expect(running).toBeDisabled();
+    await expect.poll(() => started).toBe(1);
+    expect(savedVersion).toBe(2);
+    await page.reload();
+    await expect(running).toBeDisabled();
+    status = "invalid";
+    finish?.();
+    await expect(
+      page.getByText("声画超出预算，可重排", { exact: false })
+    ).toBeVisible();
+    await regenerate.click();
+    await page.getByRole("button", { name: "查看导演候选" }).click();
+    await page.getByRole("button", { name: "应用候选到草稿" }).click();
+    await expect(page.getByText(/证据文字图层 · 协议/)).toBeVisible();
+    await expect(
+      page.getByText("余款三万", { exact: false }).last()
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "保存分镜更改", exact: true })
+    ).toBeVisible();
   });
 }

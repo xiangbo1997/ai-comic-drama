@@ -52,7 +52,7 @@ export function writingSkillModuleForJob(
   if (action === "final_review") return "finalReview";
   if (usesSkeletonReviewSettings(kind, action)) return "skeletonReview";
   if (usesPlanningSettings(kind, action)) return "planning";
-  return kind === "skeleton" ? "story" : "screenplay";
+  return kind === "skeleton" || kind === "idea" ? "story" : "screenplay";
 }
 
 export function selectedWritingModuleBuiltins(
@@ -125,8 +125,17 @@ export function writingSkillIdsForJob(
 ): CatalogWritingSkillId[] {
   const skillModule = writingSkillModuleForJob(kind, action);
   if (!skillModule) return [];
+  if (kind === "idea" && !settings.moduleSkills?.story?.builtinIds) {
+    const evidenceDriven = settings.tags.some((tag) =>
+      /world:reality|家庭伦理|现实主义|历史|悬疑|纪实/.test(tag)
+    );
+    return action === "review" || action === "revise" || evidenceDriven
+      ? ["story-causality", "skeleton-evidence-review"]
+      : ["story-causality"];
+  }
   const reviewing = action === "review" || action === "final_review";
   return selectedWritingModuleBuiltins(settings, skillModule).filter((id) => {
+    if (kind === "idea" && id === STORY_ARCHITECT_SKILL_ID) return false;
     if (id === SCREENPLAY_WRITER_SKILL_ID || id === "screenplay-scene-craft")
       return !reviewing;
     if (

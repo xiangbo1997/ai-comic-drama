@@ -16,11 +16,13 @@ import type { AssetBindingItem, AssetScope } from "@/lib/assets/types";
 import {
   validateStoryboardDocument,
   timedDocumentSchema,
+  timedShotDirectionVisual,
   type TimedDocument,
 } from "@/lib/timed-storyboard";
 import {
   inspectStoryboardTiming,
   timedProductionSeconds,
+  timedDirectorProductionIssue,
 } from "@/lib/timed-storyboard-editing";
 import {
   storyboardShotMatches,
@@ -186,6 +188,9 @@ function productionBoards(document: TimedDocument, selected?: string[]) {
   if (!boards.length || (selected && new Set(selected).size !== boards.length))
     throw new WritingHttpError("没有找到选中的分镜集数");
   for (const board of boards) {
+    const directionIssue = timedDirectorProductionIssue(board);
+    if (directionIssue)
+      throw new WritingHttpError(`${board.title} · ${directionIssue}`, 409);
     const issue = inspectStoryboardTiming(board, { forProduction: true })[0];
     if (issue?.kind === "speech")
       throw new WritingHttpError(
@@ -568,9 +573,9 @@ export async function appendStoryboardScenes(
           projectId,
           order: startOrder + index + 1,
           shotType: shot.shotSize,
-          description: shot.visual,
+          description: timedShotDirectionVisual(shot),
           dialogue: shot.dialogue || null,
-          actionBeat: shot.action,
+          actionBeat: shot.direction?.performance ?? shot.action,
           lighting: shot.lighting,
           cameraMovement: shot.camera,
           locationKey: scene.location,
@@ -606,10 +611,25 @@ export async function appendStoryboardScenes(
       sound: shot.sound,
       continuity: shot.continuity,
       sourceContent: productionShotHash(scene.location, shot),
-      characters: scene.characters,
-      props: scene.props,
+      characters:
+        shot.direction?.characters.map(({ name }) => name) ?? scene.characters,
+      props: shot.direction?.props ?? scene.props,
+      direction: shot.direction,
+      evidenceLayers: shot.evidenceLayers,
+      generation: shot.generation,
+      castReferences: shot.castReferences,
+      stateBefore: shot.stateBefore,
+      stateAfter: shot.stateAfter,
+      propAssets: scene.propAssets?.filter(({ name }) =>
+        shot.direction?.props.includes(name)
+      ),
       speaker: shot.speaker,
-      action: [shot.visual, shot.action].filter(Boolean).join("\n"),
+      action: [
+        timedShotDirectionVisual(shot),
+        shot.direction?.performance ?? shot.action,
+      ]
+        .filter(Boolean)
+        .join("\n"),
       selectedIds: [],
       unavailableIds: [],
     })

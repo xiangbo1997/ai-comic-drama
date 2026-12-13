@@ -8,6 +8,13 @@ import { estimateSpeechSeconds } from "./shot-timing";
 import { WRITING_TECHNIQUES } from "./screenplay/techniques";
 import { TIMED_SOURCE_LIMIT } from "./screenplay/storyboard-source";
 
+import {
+  directionStateSchema,
+  timedDirectionSchema,
+  timedEvidenceLayersSchema,
+  timedEvidenceSpace,
+} from "./timed-storyboard-direction";
+
 export const timedSkills = {
   standard: {
     label: "标准时间分镜",
@@ -17,6 +24,11 @@ export const timedSkills = {
   motion_comic: {
     label: "漫剧分镜",
     direction: WRITING_TECHNIQUES.motion_comic.draft,
+  },
+  seedance_15: {
+    label: "即梦 SD2.0 · 真人 / 3D 漫 15 秒",
+    direction:
+      "按连续原文编排 15 秒生成段，在真人与 3D 漫中沿用已确认画风、站位、资产和声音，逐镜写自包含制作说明。",
   },
   live_drama: {
     label: "真人短剧分镜",
@@ -44,8 +56,15 @@ export const additionalTimedSkills = {
   },
 };
 const timedOptionsObject = z.object({
-  skill: z.enum(["standard", "motion_comic", "live_drama", "commerce_story"]),
+  skill: z.enum([
+    "standard",
+    "motion_comic",
+    "seedance_15",
+    "live_drama",
+    "commerce_story",
+  ]),
   additional: z.array(z.enum(["continuity", "sound", "commerce"])).max(3),
+  presentation: z.enum(["realistic", "3d"]).optional(),
   custom: z.string().max(5000),
   extra: z.string().max(5000),
   route: z.enum(["standard", "family_business", "cinematic"]),
@@ -64,6 +83,7 @@ export const timedOptionsSchema = timedOptionsObject.refine(
 );
 export const timedDirectorOptionsSchema = timedOptionsObject.pick({
   skill: true,
+  presentation: true,
   additional: true,
   custom: true,
   extra: true,
@@ -129,6 +149,29 @@ export const timedShotSchema = z.object({
   dialogue: words(4000).optional(),
   sound: words(600).optional(),
   continuity: words(1200).optional(),
+  direction: timedDirectionSchema.optional(),
+  stateBefore: directionStateSchema.optional(),
+  stateAfter: directionStateSchema.optional(),
+  evidenceLayers: timedEvidenceLayersSchema.optional(),
+  castReferences: z
+    .array(
+      z.object({
+        name: words(100),
+        look: words(350),
+        voice: words(),
+        seed: z.number().int().nonnegative(),
+      })
+    )
+    .max(30)
+    .optional(),
+  generation: z
+    .object({
+      sceneSeed: z.number().int().nonnegative(),
+      requestSeconds: z.number().int().min(3).max(5),
+      aspect: z.enum(["9:16", "16:9"]),
+      reference: z.enum(["assets", "previous_tail"]),
+    })
+    .optional(),
 });
 export type TimedShot = z.infer<typeof timedShotSchema>;
 const segmentSchema = z.object({
@@ -136,6 +179,9 @@ const segmentSchema = z.object({
   startMs: z.number().int().nonnegative(),
   endMs: z.number().int().positive(),
   shots: z.array(timedShotSchema).min(1).max(150),
+  hook: words().optional(),
+  function: words().optional(),
+  blocking: words(500).optional(),
 });
 export const timedEpisodeSchema = z.object({
   episodeId: words(),
@@ -155,6 +201,12 @@ export const timedEpisodeSchema = z.object({
         assetIds: z.array(z.string().min(1).max(160)).optional(),
         anchor: words(1500),
         opening: words(1500),
+        axis: words().optional(),
+        initialState: directionStateSchema.optional(),
+        propAssets: z
+          .array(z.object({ name: words(), assetId: words(160) }))
+          .optional(),
+        timingRationale: words().optional(),
         reviewAfterEdit: z.boolean().optional(),
         segments: z.array(segmentSchema).min(1).max(150),
       })
@@ -358,18 +410,40 @@ export function parseInteractiveScript(source: string) {
   };
 }
 
-function speechParts(text: string, cap: number): string[] {
-  if (estimateSpeechSeconds(text) * 1000 + 900 <= cap) return [text];
+function speechParts(
+  text: string,
+  cap: number,
+  directorCuts = false
+): string[] {
+  const limit = directorCuts ? Math.min(cap, 4500) : cap;
+  const fits = (value: string) =>
+    estimateSpeechSeconds(value) * 1000 + 900 <= limit &&
+    (!directorCuts ||
+      Array.from(value.replace(/[\s\p{P}]/gu, "")).length <= 25);
+  if (fits(text)) return [text];
   const clauses = text.match(
     /[^，。；、！？…,.!?;]+[，。；、！？…,.!?;]*|[，。；、！？…,.!?;]+/g
   ) ?? [text];
+  const pieces = directorCuts
+    ? clauses.flatMap((clause) => {
+        if (fits(clause)) return [clause];
+        const pieces: string[] = [];
+        let current = "";
+        for (const character of clause) {
+          if (current && !fits(current + character)) {
+            pieces.push(current);
+            current = "";
+          }
+          current += character;
+        }
+        if (current) pieces.push(current);
+        return pieces;
+      })
+    : clauses;
   const parts: string[] = [];
   let previous = "";
-  for (const clause of clauses) {
-    if (
-      previous &&
-      estimateSpeechSeconds(previous + clause) * 1000 + 900 > cap
-    ) {
+  for (const clause of pieces) {
+    if (previous && !fits(previous + clause)) {
       parts.push(previous);
       previous = "";
     }
@@ -403,7 +477,8 @@ export function isTimedDurationWarning(message: string) {
 function planShotParts(
   scenes: SourceScene[],
   options: TimedOptions,
-  fitDuration: boolean
+  fitDuration: boolean,
+  directorCuts: boolean
 ) {
   const cap = options.clipSec * 1000;
   const hold =
@@ -416,7 +491,7 @@ function planShotParts(
     scene.lines.flatMap((line) => {
       const spoken = line.kind === "speech";
       const parts = spoken
-        ? speechParts(line.text, cap)
+        ? speechParts(line.text, cap, directorCuts)
         : visualActionParts(line.text);
       return parts.map((part) => {
         const punctuation = (part.match(/[，、,：:；;。？！?!…]/g) ?? [])
@@ -477,13 +552,18 @@ export function buildTimedEpisode(
   episode: SourceEpisode,
   options: TimedOptions,
   assetSet?: AssetSet,
-  { fitDuration = true } = {}
+  { fitDuration = true, directorCuts = false } = {}
 ): TimedEpisode {
   timedOptionsSchema.parse(options);
   const warnings = new Set<string>();
   const cap = options.clipSec * 1000;
   const sourceScenes = episode.scenes.filter((scene) => scene.lines.length);
-  const shotParts = planShotParts(sourceScenes, options, fitDuration);
+  const shotParts = planShotParts(
+    sourceScenes,
+    options,
+    fitDuration,
+    directorCuts
+  );
   let cursor = 0;
   const scenes = sourceScenes.map((scene, sceneIndex) => {
     const segments: TimedSegment[] = [];
@@ -550,8 +630,8 @@ export function buildTimedEpisode(
         camera:
           options.camera && !spoken
             ? options.dynamic
-              ? "按动作短跟，机位守轴"
-              : "按动作设机位，固定或小幅跟随"
+              ? "tracking"
+              : "static"
             : "static",
         lighting: options.lighting
           ? "沿用本场光源，变光须由动作或时空变化触发"
@@ -807,12 +887,73 @@ export function storyboardTime(ms: number) {
   return `${String(minutes).padStart(2, "0")}:${Number(seconds) < 10 ? "0" : ""}${seconds || "0"}`;
 }
 
+export function timedShotDirectionVisual(shot: TimedShot) {
+  const direction = shot.direction;
+  if (!direction) return shot.visual;
+  const framing = direction.characters
+    .map(({ name, framing }) => `${name} ${framing}`)
+    .join("，");
+  return [
+    shot.visual,
+    `机位 ${direction.cameraPosition}。焦点 ${direction.focus}。`,
+    framing && `构图 ${framing}。`,
+    ...(shot.castReferences ?? []).map(
+      ({ name, look }) => `${name}外观 ${look}。`
+    ),
+    shot.stateBefore &&
+      `空间与陈设 ${shot.stateBefore.background}。光源 ${shot.stateBefore.light}。`,
+    ...(shot.stateBefore?.props ?? [])
+      .filter(({ name }) => direction.props.includes(name))
+      .map(
+        ({ name, position, state, holder }) =>
+          `${name} ${position}，${state}${holder ? `，由${holder}持有` : ""}。`
+      ),
+    direction.motion && `运镜幅度 ${direction.motion}。`,
+    timedEvidenceSpace(shot.evidenceLayers),
+    shot.generation &&
+      "避免人体变形、多手多脚、面部扭曲、文字水印、鱼眼和血腥。",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function timedEvidenceManifest(boards: TimedEpisode[]) {
+  return boards.flatMap((board) =>
+    board.scenes.flatMap((scene) =>
+      scene.segments.flatMap((segment) =>
+        segment.shots.flatMap((shot) =>
+          (shot.evidenceLayers ?? []).map((layer) => ({
+            ...layer,
+            episodeId: board.episodeId,
+            sceneId: scene.id,
+            segmentId: segment.id,
+            shotId: shot.id,
+            episodeStartMs: shot.startMs + layer.startMs,
+            episodeEndMs: shot.startMs + layer.endMs,
+          }))
+        )
+      )
+    )
+  );
+}
+
 export function timedEpisodeText(board: TimedEpisode) {
   const line = (shot: TimedShot) =>
     [
       `${storyboardTime(shot.startMs)}–${storyboardTime(shot.endMs)}  ${shot.id}${shot.sourceLine ? ` · 原文第 ${shot.sourceLine} 行` : ""}`,
       [shot.shotSize, shot.camera, shot.lighting].filter(Boolean).join(" · "),
-      shot.visual,
+      timedShotDirectionVisual(shot),
+      shot.direction &&
+        `导演意图 ${shot.direction.intent} · 景别理由 ${shot.direction.framingReason}\n主体动作 ${shot.direction.performance}`,
+      ...(shot.evidenceLayers ?? []).map(
+        (layer) =>
+          `证据文字图层 · ${layer.prop} · ${layer.assetId} · 镜内 ${layer.startMs}–${layer.endMs}ms · 原文第 ${layer.sourceLine} 行\n${layer.text}`
+      ),
+      shot.generation &&
+        `生成建议 ${shot.generation.aspect} · ${shot.generation.requestSeconds}s · 场景种子 ${shot.generation.sceneSeed} · ${shot.generation.reference === "previous_tail" ? "上镜尾帧" : "本镜参考资产"}`,
+      ...(shot.castReferences ?? []).map(
+        ({ name, voice, seed }) => `${name}音色 ${voice} · 角色种子 ${seed}`
+      ),
       shot.dialogue ? `${shot.speaker}：${shot.dialogue}` : "",
       shot.sound ? `声音 ${shot.sound}` : "",
       shot.continuity ? `连戏 ${shot.continuity}` : "",
@@ -829,9 +970,14 @@ export function timedEpisodeText(board: TimedEpisode) {
         `道具 ${scene.props.join("、")}`,
         `空间锚点 ${scene.anchor}`,
         `初始状态 ${scene.opening}`,
+        ...(scene.axis ? [`空间轴线 ${scene.axis}`] : []),
+        ...(scene.timingRationale ? [`场次预算 ${scene.timingRationale}`] : []),
         ...scene.segments.map((segment) =>
           [
             `${segment.id} · 生成段 ${(segment.endMs - segment.startMs) / 1000}s · ${storyboardTime(segment.startMs)}–${storyboardTime(segment.endMs)}`,
+            ...[segment.hook, segment.function, segment.blocking].filter(
+              Boolean
+            ),
             ...segment.shots.map(line),
           ].join("\n\n")
         ),
@@ -967,9 +1113,8 @@ export function validateStoryboardDocument(document: TimedDocument) {
     )
       throw new Error(`${board.title} 的场次或原文顺序有变化`);
     for (const [index, sourceScene] of sourceScenes.entries()) {
-      const shots = board.scenes[index].segments.flatMap(
-        (segment) => segment.shots
-      );
+      const scene = board.scenes[index];
+      const shots = scene.segments.flatMap((segment) => segment.shots);
       const known = new Map(sourceScene.lines.map((line) => [line.line, line]));
       let precedingLine = 0;
       for (const shot of shots) {
@@ -984,6 +1129,19 @@ export function validateStoryboardDocument(document: TimedDocument) {
         ].filter((line): line is number => line !== undefined);
         if (refs.some((line) => !known.has(line)))
           throw new Error(`${shot.id} 的原文定位无效`);
+        for (const layer of shot.evidenceLayers ?? []) {
+          if (
+            !known.get(layer.sourceLine)?.text.includes(layer.text) ||
+            !refs.includes(layer.sourceLine) ||
+            !shot.direction?.props.includes(layer.prop) ||
+            !scene.propAssets?.some(
+              ({ name, assetId }) =>
+                name === layer.prop && assetId === layer.assetId
+            ) ||
+            shot.visual.includes(layer.text)
+          )
+            throw new Error(`${shot.id} 的证据文字、原文定位或道具绑定不一致`);
+        }
         if (shot.sourceLine !== undefined) {
           if (shot.sourceLine < precedingLine)
             throw new Error(`${shot.id} 的事件顺序有变化`);

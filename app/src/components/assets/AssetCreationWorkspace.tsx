@@ -20,6 +20,7 @@ import type { TimedStoryboardSource as Source } from "@/lib/timed-storyboard-fil
 import type { AssetKind } from "@/lib/assets/types";
 import { StoryboardAssetAnalysis } from "./StoryboardAssetAnalysis";
 import { AssetCreationCandidates } from "./AssetCreationCandidates";
+import { JimengAssetPrompts } from "./JimengAssetPrompts";
 import { AssetsWorkspace } from "./AssetsWorkspace";
 import {
   EpisodeReferenceBatch,
@@ -868,6 +869,12 @@ function AssetCreationEditor({
             {save.error && (
               <p role="alert" className="text-destructive text-sm">
                 {save.error.message}
+              </p>
+            )}
+            <JimengAssetPrompts assets={selectedDrafts} />
+            {selectedDrafts.some(({ kind }) => kind === "character") && (
+              <p className="text-muted-foreground text-xs">
+                需要识别同一人物的多套服装、神兽或族群时，请使用「识别分镜资产」。
               </p>
             )}
             {discardImport && (

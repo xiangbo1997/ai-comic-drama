@@ -8,13 +8,31 @@ import {
 } from "@/lib/screenplay/contracts";
 import { readWritingReferenceImport } from "@/lib/screenplay/reference-import";
 import {
+  WRITING_REFERENCE_PURPOSES,
+  writingReferencePurpose,
+} from "@/lib/screenplay/reference-purpose";
+import {
   writingRequest,
   writingUrl,
   WRITING_BUTTON,
   WRITING_INPUT,
 } from "./writing-api";
 
-const emptyDraft = { title: "", text: "", replaceId: "" };
+const emptyDraft = {
+  title: "",
+  text: "",
+  replaceId: "",
+  purpose: writingReferencePurpose("other"),
+  notes: "",
+};
+const hasDraft = (draft: typeof emptyDraft) =>
+  !!(
+    draft.title ||
+    draft.text ||
+    draft.replaceId ||
+    draft.notes ||
+    draft.purpose !== "other"
+  );
 
 export function WritingReferences({
   snapshot,
@@ -37,11 +55,11 @@ export function WritingReferences({
     text: string;
   } | null>(null);
   const editing = loading || blocked || !!snapshot.activeJob;
-  const dirty = !!(draft.title || draft.text || draft.replaceId);
+  const dirty = hasDraft(draft);
   const noSlot = !draft.replaceId && snapshot.references.length >= 3;
   const changeDraft = (next: typeof emptyDraft) => {
     setDraft(next);
-    onDirtyChange?.(!!(next.title || next.text || next.replaceId));
+    onDirtyChange?.(hasDraft(next));
   };
   const upload = async (file: File) => {
     setLoading(true);
@@ -67,6 +85,8 @@ export function WritingReferences({
       await writingRequest(`${writingUrl(snapshot.id)}/references`, {
         title: draft.title.trim() || "参考原文",
         text,
+        purpose: draft.purpose,
+        notes: draft.notes,
         expectedVersion: snapshot.version,
         ...(draft.replaceId ? { replaceId: draft.replaceId } : {}),
       });
@@ -100,10 +120,19 @@ export function WritingReferences({
   const show = async (id: string, title: string, replace = false) => {
     setLoading(true);
     try {
-      const reference = await writingRequest<{ text: string }>(
-        `${writingUrl(snapshot.id)}/references/${id}`
-      );
-      if (replace) changeDraft({ title, text: reference.text, replaceId: id });
+      const reference = await writingRequest<{
+        text: string;
+        purpose: string;
+        notes: string;
+      }>(`${writingUrl(snapshot.id)}/references/${id}`);
+      if (replace)
+        changeDraft({
+          title,
+          text: reference.text,
+          replaceId: id,
+          purpose: writingReferencePurpose(reference.purpose),
+          notes: reference.notes ?? "",
+        });
       else setPreview({ title, text: reference.text });
       onError("");
     } catch (e) {
@@ -140,6 +169,42 @@ export function WritingReferences({
             }}
           />
         </label>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="block text-sm">
+            资料用途
+            <select
+              className={`${WRITING_INPUT} mt-1`}
+              value={draft.purpose}
+              disabled={editing || noSlot}
+              onChange={(event) =>
+                changeDraft({
+                  ...draft,
+                  purpose: writingReferencePurpose(event.target.value),
+                })
+              }
+            >
+              {Object.entries(WRITING_REFERENCE_PURPOSES).map(
+                ([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                )
+              )}
+            </select>
+          </label>
+          <label className="block text-sm">
+            资料备注（可选）
+            <input
+              className={`${WRITING_INPUT} mt-1`}
+              value={draft.notes}
+              disabled={editing || noSlot}
+              maxLength={500}
+              onChange={(event) =>
+                changeDraft({ ...draft, notes: event.target.value })
+              }
+            />
+          </label>
+        </div>
       </div>
       <div className="space-y-2">
         <label className="block text-sm">
@@ -202,6 +267,10 @@ export function WritingReferences({
             >
               <div>
                 <p className="text-sm">{ref.title}</p>
+                <p className="text-muted-foreground text-xs break-words">
+                  {WRITING_REFERENCE_PURPOSES[ref.purpose ?? "other"]}
+                  {ref.notes ? ` · ${ref.notes}` : ""}
+                </p>
                 <p className="text-muted-foreground mt-1 text-xs">
                   {ref.length.toLocaleString()} 字符 · {ref.blocks} 个索引片段 ·{" "}
                   {ref.hash.slice(0, 12)}
@@ -255,7 +324,7 @@ export function WritingReferences({
         </details>
       )}
       <p className="text-muted-foreground text-xs leading-relaxed">
-        保存后，模型按片段读取资料。替换或移除资料会使相关审核过时，正文保留。
+        模型按资料用途读取相关片段。替换或移除资料会使需求草稿的审核过时，已确认基准仍引用原资料。
       </p>
     </section>
   );

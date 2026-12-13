@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import {
   WritingSettingsZ,
   writingUnitCount,
@@ -12,6 +12,7 @@ import {
   computeWritingDependencies,
   lockWritingWorkspace,
   reviewSnapshot,
+  restoreWritingRequirementsDraft,
   snapshotWritingWorkspace,
   writingJson,
   writingUnitKeyOrder,
@@ -71,6 +72,10 @@ export async function readWritingHistory(
                   revision: { artifact: { kind: "plan" } },
                   NOT: { report: { path: ["action"], equals: "final_review" } },
                 },
+                {
+                  report: { path: ["quality", "protocol"], equals: 2 },
+                  NOT: { report: { path: ["action"], equals: "final_review" } },
+                },
               ],
             },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -103,6 +108,9 @@ export async function readWritingHistory(
             : {}),
           ...(typeof manifest.restoredFromRevisionId === "string"
             ? { restoredFromRevisionId: manifest.restoredFromRevisionId }
+            : {}),
+          ...(typeof manifest.requirementsConfirmedAt === "string"
+            ? { requirementsConfirmedAt: manifest.requirementsConfirmedAt }
             : {}),
         };
       });
@@ -139,6 +147,8 @@ export async function restoreWritingRevision(
       if (!source) throw new WritingStoreError("找不到历史版本", 404);
       if (source.candidate)
         throw new WritingStoreError("候选稿请通过采用候选处理，不能从历史恢复");
+      if (artifact.kind === "idea")
+        return restoreWritingRequirementsDraft(tx, workspace, source);
       if (artifact.kind === "plan") {
         const settings = WritingSettingsZ.parse(workspace.settings);
         const content = source.content as Record<string, unknown>;

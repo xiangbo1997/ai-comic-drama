@@ -63,9 +63,14 @@ export function inspectStoryboardTiming(
     for (const segment of scene.segments)
       for (const shot of segment.shots) {
         if (!shot.dialogue?.trim()) continue;
-        const requiredMs =
-          shot.measuredSpeechMs ??
-          Math.round(estimateSpeechSeconds(shot.dialogue) * 1000);
+        const rate = shot.direction?.speechRate;
+        const speechMs = Math.round(
+          estimateSpeechSeconds(shot.dialogue) * 1000 * (rate ? 2.5 / rate : 1)
+        );
+        const beatMs = shot.direction
+          ? (shot.dialogue.match(/[，、,：:；;。？！?!…]/gu) ?? []).length * 130
+          : 0;
+        const requiredMs = shot.measuredSpeechMs ?? speechMs + beatMs;
         const availableMs = forProduction
           ? Math.min(duration(shot), timedProductionSeconds(shot) * 1000)
           : duration(shot);
@@ -82,6 +87,33 @@ export function inspectStoryboardTiming(
       }
     return issues;
   });
+}
+
+export function timedDirectorProductionIssue(board: TimedEpisode) {
+  const preset = board.options.skill === "seedance_15";
+  if (preset && board.scenes.some(({ initialState }) => !initialState))
+    return "请先生成并保存即梦 15 秒导演稿。";
+  if (!board.scenes.some(({ initialState }) => initialState)) return;
+  if (timedDurationWarning(board.durationMs, board.options))
+    return "分镜时长超出制作目标，请先重排镜头。";
+  for (const { segments } of board.scenes) {
+    for (const segment of segments) {
+      if (
+        preset &&
+        (segment.endMs - segment.startMs !== 15000 ||
+          segment.shots.length < 3 ||
+          segment.shots.length > 5 ||
+          segment.shots.some(
+            (shot) => duration(shot) < 2500 || duration(shot) > 5000
+          ))
+      )
+        return `${segment.id} 需要 15 秒、3–5 镜，单镜 2.5–5 秒。请重排本段。`;
+      for (const shot of segment.shots) {
+        if (shot.evidenceLayers?.some(({ endMs }) => endMs > duration(shot)))
+          return `${shot.id} 的文字图层超出镜长，请重排或调整图层时间。`;
+      }
+    }
+  }
 }
 
 export function verifyStoryboardContinuity(
@@ -118,7 +150,7 @@ function rebaseBoard(board: TimedEpisode): TimedEpisode {
             while (reserved.has(id));
             reserved.add(id);
           }
-          open = { id, startMs: cursor, endMs: cursor, shots: [] };
+          open = { ...origin, id, startMs: cursor, endMs: cursor, shots: [] };
           segments.push(open);
         }
         open.shots.push({ ...shot, startMs: cursor, endMs: cursor + length });
@@ -150,6 +182,16 @@ export function applyShotEdits(
 ) {
   const scenes = board.scenes.map((scene) => ({
     ...scene,
+    reviewAfterEdit:
+      scene.reviewAfterEdit ||
+      (scene.initialState &&
+        scene.segments.some(({ shots }) =>
+          shots.some((shot) => {
+            const edit = edits[shot.id];
+            return edit && Object.keys(edit).some((key) => key !== "locked");
+          })
+        )) ||
+      undefined,
     segments: scene.segments.map((segment) => ({
       ...segment,
       shots: segment.shots.map((shot) => {

@@ -231,8 +231,7 @@ export async function submitImageJob(
       !(await claimGenerationJob(
         task.id,
         !!options.operationKey,
-        options.executionRunId,
-        options.shortVideoParent
+        options.executionRunId
       ))
     )
       return;
@@ -255,9 +254,7 @@ export async function submitImageJob(
       }
       // 获取用户的图像生成配置
       const imageConfig = await getUserImageConfig(userId, imageConfigId);
-      const llmConfig = options.shortVideoParent
-        ? null
-        : await getUserLLMConfig(userId, options.llmConfigId);
+      const llmConfig = await getUserLLMConfig(userId, options.llmConfigId);
 
       if (imageConfigId && !imageConfig) {
         throw new Error(
@@ -655,9 +652,7 @@ export async function submitImageJob(
           candidateIndex,
           maxRetries: options.disableRetries ? 1 : undefined,
           disableRetries: options.disableRetries,
-          disableAuxiliaryGeneration: !!(
-            options.executionRunId || options.shortVideoParent
-          ),
+          disableAuxiliaryGeneration: !!options.executionRunId,
           prompt: finalPrompt,
           sceneId,
           projectId,
@@ -699,9 +694,7 @@ export async function submitImageJob(
           } catch (uploadError) {
             log.error(
               "Failed to save candidate, using external URL:",
-              options.shortVideoParent
-                ? { taskId: task.id, code: "STORAGE_FAILED" }
-                : uploadError
+              uploadError
             );
             // 降级：继续使用外部 URL
           }
@@ -788,7 +781,7 @@ export async function submitImageJob(
       const candidatesOutput = await persistImageResult({
         taskId: task.id,
         expectedSceneImageUrl: options.expectedSceneImageUrl,
-        idempotentTaskSettlement: !!options.shortVideoParent,
+
         userId,
         projectId,
         sceneId,
@@ -819,16 +812,8 @@ export async function submitImageJob(
         where: { id: task.id },
         data: {
           status: "FAILED",
-          error: options.shortVideoParent
-            ? "生成未完成，请核对原任务"
-            : error instanceof Error
-              ? error.message
-              : "Unknown error",
-          ...(options.shortVideoParent && !upstreamStarted
-            ? { output: { notStarted: true, unknown: false } }
-            : {}),
-          ...((options.executionRunId || options.shortVideoParent) &&
-          upstreamStarted
+          error: error instanceof Error ? error.message : "Unknown error",
+          ...(options.executionRunId && upstreamStarted
             ? {
                 output: {
                   unknown: true,
@@ -858,16 +843,7 @@ export async function submitImageJob(
         });
       }
 
-      log.error(
-        "Image generation task failed:",
-        options.shortVideoParent
-          ? {
-              taskId: task.id,
-              runId: options.shortVideoParent.runId,
-              code: "GENERATION_FAILED",
-            }
-          : error
-      );
+      log.error("Image generation task failed:", error);
     }
   };
 
@@ -878,12 +854,7 @@ export async function submitImageJob(
     await runWithGenerationSlot(`image:${task.id}`, run);
   else
     void runWithGenerationSlot(`image:${task.id}`, run).catch((err) =>
-      log.error(
-        "Image task runner crashed:",
-        options.shortVideoParent
-          ? { taskId: task.id, code: "RUNNER_FAILED" }
-          : err
-      )
+      log.error("Image task runner crashed:", err)
     );
 
   return { taskId: task.id, cost };

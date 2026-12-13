@@ -4,7 +4,11 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { defaultWritingSettings } from "@/lib/screenplay/contracts";
 import { GET, POST } from "@/app/api/timed-storyboard/route";
-import { storyboardRevisionHref } from "@/lib/video-storyboard";
+import { directorV2Fixture } from "../fixtures/timed-director-v2";
+import {
+  storyboardRevisionHref,
+  projectStoryboardShots,
+} from "@/lib/video-storyboard";
 import {
   buildTimedEpisode,
   emptyTimedDocument,
@@ -309,4 +313,79 @@ it("项目来源交接保留水彩画风，其他用户不能读取或交接", a
   });
   expect(draft).toMatchObject({ userId: owner.id, style: "watercolor" });
   expect(draft.id).not.toBe(project.id);
+});
+
+it("持久化 15 秒导演候选与独立文字图层，制作镜读取逐镜资产", async () => {
+  stub.owner = (
+    await prisma.user.create({
+      data: { email: `director-v2-${randomUUID()}@test.invalid` },
+    })
+  ).id;
+  const { options, board, candidate, document } = directorV2Fixture();
+  const endpoint =
+    "http://localhost/api/timed-storyboard?board=director-v2-acceptance";
+  expect(
+    (await post({ action: "save", expectedVersion: 0, document }, endpoint))
+      .status
+  ).toBe(200);
+  stub.complete.mockResolvedValue(JSON.stringify(candidate));
+  const response = await post(
+    {
+      action: "direct",
+      expectedVersion: 1,
+      episodeId: board.episodeId,
+      configId: "config",
+      modelId: "",
+      settings: { ...options, presentation: "realistic" },
+    },
+    endpoint
+  );
+  const result = await response.json();
+  expect(response.status, JSON.stringify(result)).toBe(200);
+  const open = await GET(new NextRequest(endpoint + "&directorEpisode=1"));
+  expect((await open.json()).receipt).toMatchObject({
+    status: "ready",
+    board: result.board,
+  });
+  expect(
+    (
+      await post(
+        {
+          action: "save",
+          expectedVersion: 1,
+          document: { ...document, boards: [result.board] },
+        },
+        endpoint
+      )
+    ).status
+  ).toBe(200);
+  const handoff = await post(
+    {
+      action: "handoff",
+      expectedVersion: 2,
+      episodeId: board.episodeId,
+      confirmed: true,
+    },
+    endpoint
+  );
+  const production = await handoff.json();
+  expect(handoff.status, JSON.stringify(production)).toBe(200);
+  const project = await prisma.project.findUniqueOrThrow({
+    where: { id: production.projectId ?? production.id },
+    include: { scenes: { orderBy: { order: "asc" } } },
+  });
+  expect(project.style).toBe("realistic");
+  expect(project.scenes[0].description).toContain("保留无字底板");
+  expect(project.scenes[0].description).not.toContain("余款三万");
+  expect(project.scenes[0].actionBeat).not.toContain("余款三万");
+  expect(projectStoryboardShots(project.generationParams)[0]).toMatchObject({
+    characters: ["林昭"],
+    props: ["协议"],
+    evidenceLayers: [{ text: "余款三万", startMs: 1600, endMs: 3600 }],
+  });
+  expect(projectStoryboardShots(project.generationParams)[1]).toMatchObject({
+    characters: ["周砚"],
+    props: [],
+    speaker: "林昭",
+  });
 });

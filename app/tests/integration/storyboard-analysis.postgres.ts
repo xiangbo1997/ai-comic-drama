@@ -108,7 +108,7 @@ it.each(["internal", "boards"] as const)(
       },
     });
     const paper = "服务费用接班表";
-    const sourceText = `第1集\n1-1 周家\n人物：吴敏。道具：${paper}、普通笔。\n△吴敏摊开${paper}。\n△吴敏签认${paper}。`;
+    const sourceText = `第1集\n1-1 周家\n人物：吴敏。道具：${paper}、普通笔。\n△吴敏穿灰外套摊开${paper}。\n△吴敏换红礼服签认${paper}。`;
     const board = buildTimedEpisode(
       parseTraditionalScript(sourceText).episodes[0],
       timedDefaults,
@@ -159,6 +159,31 @@ it.each(["internal", "boards"] as const)(
               quote: paper,
             })),
           },
+          {
+            kind: "character",
+            name: "吴敏",
+            description: "两套服装",
+            priority: "P1",
+            reason: "换装出场",
+            appearances: [{ shot: s15.key, quote: "吴敏" }],
+            jimeng: {
+              identity: "吴敏的同一外貌",
+              outfits: [
+                {
+                  name: "日常",
+                  description: "灰外套",
+                  shot: s15.key,
+                  quote: "穿灰外套",
+                },
+                {
+                  name: "礼服",
+                  description: "红礼服",
+                  shot: s18.key,
+                  quote: "换红礼服",
+                },
+              ],
+            },
+          },
         ],
       })
     );
@@ -168,12 +193,17 @@ it.each(["internal", "boards"] as const)(
       origin.id,
       queued.id
     );
-    expect(recognized?.assets).toHaveLength(1);
+    expect(recognized?.assets).toHaveLength(2);
     const saved = await handleStoryboardAnalysis(user.id, {
       action: "save-assets",
       id: queued.id,
       selection: [
-        { key: recognized!.assets![0].key, name: paper, aspectRatio: "1:1" },
+        {
+          key: recognized!.assets![0].key,
+          name: paper,
+          aspectRatio: "1:1",
+          displayText: "已核对的表头",
+        },
       ],
     });
     const assetId = saved.saved![0].id;
@@ -204,6 +234,16 @@ it.each(["internal", "boards"] as const)(
       stateTask.id
     );
     expect(analyzed?.states).toHaveLength(2);
+    const parent = await getStoryboardAnalysis(
+      user.id,
+      origin.id,
+      analyzed?.parentId
+    );
+    expect(parent?.saved?.[0].displayText).toBe("已核对的表头");
+    expect(parent?.assets?.[1].jimeng?.outfits).toEqual([
+      { name: "日常", description: "灰外套" },
+      { name: "礼服", description: "红礼服" },
+    ]);
     await handleStoryboardAnalysis(user.id, {
       action: "confirm-states",
       id: stateTask.id,

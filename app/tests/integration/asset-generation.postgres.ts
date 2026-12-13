@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, afterAll, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import { safeFetch, safeDownload } from "@/lib/url-guard";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import { requireAssetImageConfig } from "@/services/assets/generation";
 import { compileAssetImageRequest } from "@/services/assets/generation-provider";
 import {

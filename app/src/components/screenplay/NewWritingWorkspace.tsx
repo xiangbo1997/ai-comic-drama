@@ -8,7 +8,14 @@ import type {
   WritingSnapshot,
   WritingAuthorSnapshot,
 } from "@/lib/screenplay/types";
+import { upgradeWritingRequirements } from "@/lib/screenplay/story-requirements";
 import { defaultWritingSettings } from "@/lib/screenplay/contracts";
+import { writingTagSelectionError } from "@/lib/screenplay/tags";
+import {
+  screenplayDirectionBrief,
+  type ScreenplayDirection,
+} from "@/lib/screenplay/research";
+import { WritingResearch } from "./WritingResearch";
 import { WritingSettingsForm } from "./WritingSettingsForm";
 import { WritingAuthors } from "./WritingAuthors";
 import { WritingActionButton } from "./WritingActionButton";
@@ -61,13 +68,19 @@ function NewWritingForm({
     () =>
       readWritingDraft(draftKey) ?? {
         title: project?.title.slice(0, 200) ?? "",
-        settings: defaultWritingSettings(),
+        settings: { ...defaultWritingSettings(), primaryConflictTag: null },
         operationId: "",
       }
   );
   const { title, settings } = draft;
+  const tagError = writingTagSelectionError(
+    settings.tags,
+    settings.primaryConflictTag || undefined
+  );
   const [error, setError] = useState("");
+  const [adoptionMessage, setAdoptionMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const [productionOpen, setProductionOpen] = useState(false);
   const [showAuthors, setShowAuthors] = useState(false);
   const authors = useQuery({
     queryKey: ["writing-authors"],
@@ -79,10 +92,34 @@ function NewWritingForm({
     setDraft(next);
     storeWritingDraft(draftKey, next);
   }
+  function adopt(direction: ScreenplayDirection) {
+    const requirements = [
+      settings.requirements.trim(),
+      screenplayDirectionBrief(direction),
+    ].join("\n\n");
+    if (requirements.length > 20000) {
+      setAdoptionMessage("采用建议会超过字数上限，请先缩短故事需求。");
+      return false;
+    }
+    change({
+      ...draft,
+      title: title.trim() ? title : direction.title,
+      settings: { ...settings, requirements },
+      operationId: "",
+    });
+    setAdoptionMessage(
+      `已将《${direction.title}》带入故事需求，可以继续编辑并创建写作草稿。`
+    );
+    return true;
+  }
   const create = async () => {
-    if (saving || !settings.requirements.trim()) return;
+    if (saving || !settings.requirements.trim() || tagError) return;
     const next = {
       ...draft,
+      settings: {
+        ...upgradeWritingRequirements(settings),
+        primaryConflictTag: settings.primaryConflictTag || undefined,
+      },
       operationId: draft.operationId || crypto.randomUUID(),
     };
     change(next);
@@ -95,6 +132,11 @@ function NewWritingForm({
         ...(project ? { projectId: project.id } : {}),
       });
       storeWritingDraft(draftKey, null);
+      try {
+        sessionStorage.removeItem(`${draftKey}:research`);
+      } catch {
+        // 会话存储不可用时直接打开工作区。
+      }
       void queryClient.invalidateQueries({ queryKey: ["screenplays"] });
       router.replace(
         project
@@ -122,24 +164,44 @@ function NewWritingForm({
         </p>
       )}
       <section className="border-border bg-card space-y-6 rounded-2xl border p-5 sm:p-7">
-        <label className="block text-sm">
-          作品名称
-          <input
-            aria-label="作品名称"
-            className={`${WRITING_INPUT} mt-2`}
-            value={title}
-            disabled={saving}
-            onChange={(e) => change({ ...draft, title: e.target.value })}
-            placeholder="给你的故事一个名字"
-            maxLength={200}
-          />
-        </label>
         <WritingSettingsForm
+          titleField={
+            <label className="block text-sm">
+              作品名称
+              <input
+                aria-label="作品名称"
+                className={`${WRITING_INPUT} mt-2`}
+                value={title}
+                disabled={saving}
+                onChange={(e) => change({ ...draft, title: e.target.value })}
+                placeholder="给你的故事一个名字"
+                maxLength={200}
+              />
+            </label>
+          }
+          productionOpen={productionOpen}
+          onProductionToggle={setProductionOpen}
+          autoSelectModel
           value={settings}
           onChange={(value) => change({ ...draft, settings: value })}
           authors={authors.data ?? []}
           onManageAuthors={() => setShowAuthors(true)}
           disabled={saving}
+          research={
+            <>
+              <WritingResearch
+                storageKey={`${draftKey}:research`}
+                requirements={settings.requirements}
+                disabled={saving}
+                onAdopt={adopt}
+              />
+              {adoptionMessage && (
+                <p role="status" className="text-sm">
+                  {adoptionMessage}
+                </p>
+              )}
+            </>
+          }
         />
         {authors.error && (
           <p className="text-destructive text-sm">
@@ -161,7 +223,7 @@ function NewWritingForm({
           </button>
           <WritingActionButton
             className={WRITING_PRIMARY}
-            disabled={saving || !settings.requirements.trim()}
+            disabled={saving || !settings.requirements.trim() || !!tagError}
             pending={saving}
             pendingLabel="创建写作草稿中…"
             onClick={() => void create()}
@@ -169,8 +231,13 @@ function NewWritingForm({
             {project ? "创建并关联剧本" : "创建写作草稿"}
           </WritingActionButton>
         </div>
+        {!!settings.requirements.trim() && tagError && (
+          <p className="text-muted-foreground text-sm" role="status">
+            {tagError}。可在体裁标签中选择或套用模板。
+          </p>
+        )}
         <p className="text-muted-foreground text-xs">
-          创建只保存需求。进入工作区后可导入参考资料、生成骨架或启动自动完稿。
+          创建后可以补充资料、分析需求并确认故事需求基准。
         </p>
       </section>
 

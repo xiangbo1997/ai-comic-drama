@@ -1,0 +1,292 @@
+import { describe, expect, it } from "vitest";
+import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
+import {
+  QualityReviewOutputZ,
+  type QualityReviewOutput,
+} from "@/lib/screenplay/quality-review";
+import type { WritingArtifactSnapshot } from "@/lib/screenplay/types";
+import { projectQualityReview } from "@/services/screenplay/quality-review";
+
+const quote = "林秀兰夺回钥匙，决定自己选新的住处。";
+const evidence = [{ revisionId: "draft-1", quote }];
+const target: WritingArtifactSnapshot = {
+  id: "artifact-1",
+  kind: "idea",
+  unitKey: "global",
+  revisionId: "draft-1",
+  version: 1,
+  content: {},
+  text: quote,
+  contentHash: "content-1",
+  dependenciesHash: "dependencies-1",
+  locked: false,
+  stale: false,
+  confirmed: false,
+  projectionStatus: "current",
+  review: null,
+};
+
+function output(
+  statuses: Partial<
+    Record<
+      QualityReviewOutput["dimensions"][number]["key"],
+      QualityReviewOutput["dimensions"][number]["status"]
+    >
+  > = {},
+  issues: QualityReviewOutput["issues"] = []
+): QualityReviewOutput {
+  return QualityReviewOutputZ.parse({
+    protocol: 2,
+    summary: "人物行动和主线可核对。",
+    dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+      key,
+      status: statuses[key] ?? "PASS",
+      score: 8,
+      reason: "按当前材料核对。",
+      evidence,
+    })),
+    issues,
+    chains: [],
+    coveredEpisodes: [],
+  });
+}
+
+function project(
+  report: QualityReviewOutput,
+  kind = target.kind,
+  rechecking = false
+) {
+  return projectQualityReview({
+    output: report,
+    target: { ...target, kind },
+    sources: [{ id: target.revisionId, text: [quote] }],
+    expectedEpisodes: [],
+    availableEpisodes: [],
+    finalReview: false,
+    validation: [],
+    rechecking,
+  });
+}
+
+describe("short drama review stage applicability", () => {
+  it("缺少故事需求字段可按结构定位，未定结局无需自动修复", () => {
+    const issue = {
+      dimensionKey: "completeness" as const,
+      priority: "P1" as const,
+      status: "FIX_REQUIRED" as const,
+      location: "故事需求",
+      episodes: [],
+      evidence: [],
+      message: "需要补充",
+      why: "当前没有填写此字段",
+      impact: "故事发力点不够明确",
+      proposedChange: "补充主角的目标",
+      crossEpisode: false,
+      acceptance: "目标可由角色行动表达",
+    };
+    const result = project(
+      output({}, [
+        { ...issue, requirementField: "protagonistGoal" },
+        { ...issue, requirementField: "endingDirection", location: "结局" },
+      ])
+    );
+    expect(result.issues[0]).toMatchObject({
+      requirementField: "protagonistGoal",
+      status: "FIX_REQUIRED",
+      repair: "automatic",
+      evidence: "",
+    });
+    expect(result.issues).toHaveLength(1);
+  });
+  it("excludes episode timing, production, continuity and absent finance from idea review scores", () => {
+    const review = project(
+      output({ finance: "NOT_APPLICABLE", rhythm: "INSUFFICIENT_EVIDENCE" }, [
+        {
+          dimensionKey: "production",
+          priority: "P1",
+          status: "FIX_REQUIRED",
+          location: "镜头",
+          episodes: [],
+          evidence,
+          message: "需要镜头计划",
+          why: "尚无镜头计划",
+          impact: "无法分镜",
+          proposedChange: "补充镜头描述",
+          crossEpisode: false,
+          acceptance: "确认镜头过渡",
+        },
+      ])
+    );
+    expect(review.status).toBe("pass");
+    expect(review.issues).toEqual([]);
+    expect(
+      review.dimensions
+        .filter(({ status }) => status === "NOT_APPLICABLE")
+        .map(({ key, score }) => [key, score])
+    ).toEqual([
+      ["finance", null],
+      ["rhythm", null],
+      ["production", null],
+      ["continuity", null],
+    ]);
+    const scored = review.dimensions.filter(({ score }) => score !== null);
+    expect(scored.reduce((total, item) => total + item.weight!, 0)).toBe(10);
+  });
+
+  it("requires continuity for series planning and separates missing evidence from defects", () => {
+    const review = project(output({ continuity: "NOT_APPLICABLE" }), "plan");
+    expect(review.status).toBe("unknown");
+    expect(review.quality.nextStage).toBe("evidence_required");
+    expect(review.issues).toEqual([]);
+    expect(
+      review.dimensions.find(({ key }) => key === "continuity")
+    ).toMatchObject({
+      status: "INSUFFICIENT_EVIDENCE",
+      score: null,
+      weight: 2,
+    });
+    expect(
+      review.dimensions.find(({ key }) => key === "character")?.weight
+    ).toBe(1);
+  });
+
+  it("retains matching dimension evidence and leaves unsupported dimensions unknown", () => {
+    const report = output();
+    const unverified = {
+      revisionId: target.revisionId,
+      quote: "未出现在稿件中的台词",
+    };
+    const character = report.dimensions.find(({ key }) => key === "character")!;
+    character.evidence.push(unverified);
+    const emotion = report.dimensions.find(({ key }) => key === "emotion")!;
+    emotion.evidence = [unverified];
+    expect(project(report, "plan").dimensions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: "character",
+          status: "PASS",
+          evidence: [quote],
+        }),
+        expect.objectContaining({
+          key: "emotion",
+          status: "INSUFFICIENT_EVIDENCE",
+          evidence: [],
+        }),
+      ])
+    );
+  });
+
+  it("keeps established financial problems if the model also marks finance inapplicable", () => {
+    const review = project(
+      output({ finance: "NOT_APPLICABLE" }, [
+        {
+          dimensionKey: "finance",
+          priority: "P1",
+          status: "FIX_REQUIRED",
+          location: "选新住处",
+          episodes: [],
+          evidence,
+          message: "主角没有说明可使用的押金来源",
+          why: "新住处依赖预付押金",
+          impact: "搬迁无法成立",
+          proposedChange: "交代已备押金",
+          crossEpisode: false,
+          acceptance: "可追溯押金来源",
+        },
+      ])
+    );
+    expect(review.status).toBe("needs_review");
+    expect(
+      review.dimensions.find(({ key }) => key === "finance")
+    ).toMatchObject({
+      status: "FIX_REQUIRED",
+      score: null,
+    });
+  });
+
+  it("carries applicable factual verification as unscored and supports a pass with follow-up", () => {
+    const review = project(output({ facts: "VERIFY_REQUIRED" }), "skeleton");
+    expect(review.status).toBe("pass");
+    expect(review.quality.nextStage).toBe("ready_with_verification");
+    expect(review.dimensions.find(({ key }) => key === "facts")).toMatchObject({
+      status: "VERIFY_REQUIRED",
+      score: null,
+    });
+  });
+
+  it("allows an idea with optional refinements and keeps core evidence mandatory", () => {
+    const report = output({ character: "INSUFFICIENT_EVIDENCE" }, [
+      {
+        dimensionKey: "emotion",
+        priority: "P2",
+        status: "FIX_REQUIRED",
+        location: "卖点",
+        requirementField: "sellingPoints",
+        episodes: [],
+        evidence,
+        message: "可以提炼卖点",
+        why: "当前表述侧重人物行动",
+        impact: "观众预期还可更明确",
+        proposedChange: "突出自主选择带来的情绪回报",
+        crossEpisode: false,
+        acceptance: "保留主角夺回钥匙的核心创意",
+      },
+    ]);
+    expect(project(report)).toMatchObject({
+      status: "pass",
+      quality: { nextStage: "ready_with_suggestions", counts: { P2: 1 } },
+    });
+    expect(
+      project(output({ completeness: "INSUFFICIENT_EVIDENCE" })).status
+    ).toBe("unknown");
+  });
+
+  it("故事需求复审按本版有依据的问题决定是否阻塞", () => {
+    const report: QualityReviewOutput = {
+      ...output(),
+      recheck: {
+        timeline: "issues",
+        relationships: "unknown",
+        finance: "unknown",
+        causality: "issues",
+        previousIssues: "issues",
+        protectedSettings: "clear",
+      },
+    };
+    expect(project(report, "idea", true).status).toBe("pass");
+    expect(project(report, "skeleton", true).status).toBe("needs_review");
+    report.issues.push({
+      dimensionKey: "causality",
+      priority: "P1",
+      status: "FIX_REQUIRED",
+      location: "主角动机",
+      requirementField: "protagonistGoal",
+      episodes: [],
+      evidence: [],
+      message: "缺少足以启动骨架的核心目标",
+      why: "没有明确主角要完成的事",
+      impact: "无法确定骨架的主线",
+      proposedChange: "明确主角目标",
+      crossEpisode: false,
+      acceptance: "已确定可由行动表现的目标",
+    });
+    expect(project(report, "idea", true).status).toBe("needs_review");
+  });
+
+  it("excludes inapplicable rechecks while retaining uncertainty about protected facts", () => {
+    const report: QualityReviewOutput = {
+      ...output({ finance: "NOT_APPLICABLE" }),
+      recheck: {
+        timeline: "unknown",
+        relationships: "clear",
+        finance: "unknown",
+        causality: "clear",
+        previousIssues: "clear",
+        protectedSettings: "clear",
+      },
+    };
+    expect(project(report, "idea", true).status).toBe("pass");
+    report.recheck!.protectedSettings = "unknown";
+    expect(project(report, "idea", true).status).toBe("unknown");
+  });
+});

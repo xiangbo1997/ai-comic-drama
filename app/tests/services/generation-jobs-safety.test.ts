@@ -280,24 +280,6 @@ describe("confirmed generation job safety", () => {
     expect(prompt).not.toContain("orbiting");
   });
 
-  it("does not reinterpret an immutable short-video plan with the optional director", async () => {
-    await submitVideoJob(
-      "u1",
-      {
-        prompt: "沿已确认路径把杯子放在桌面中央",
-        imageUrl: "image",
-        projectId: "p1",
-        sceneId: "s1",
-      },
-      { ...internal, shortVideoParent: { runId: "r1", leaseToken: "lease" } }
-    );
-    await Promise.all(mocks.background);
-    expect(mocks.director).not.toHaveBeenCalled();
-    expect(mocks.video.mock.calls[0][0].prompts).toEqual([
-      "沿已确认路径把杯子放在桌面中央",
-    ]);
-  });
-
   it("image transport failures leave unknown receipts without charging or retrying", async () => {
     mocks.image.mockRejectedValue(new Error("network timeout"));
     await submitImageJob("u1", { prompt: "draw" }, internal);

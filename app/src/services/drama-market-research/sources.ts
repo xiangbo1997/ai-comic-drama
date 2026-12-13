@@ -5,7 +5,7 @@ import { searchAssistantWeb } from "@/services/assistant-web-search";
 import { searchDramaNews } from "./news";
 import { searchWebWithModel } from "@/services/ai/web-search";
 import type { AIServiceConfig } from "@/types";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import {
   DramaResearchInputZ,
   isDataEyeUrl,

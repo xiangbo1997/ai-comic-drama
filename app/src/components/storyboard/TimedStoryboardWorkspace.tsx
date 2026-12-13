@@ -20,6 +20,7 @@ import { TimedSegmentPrompt } from "./StoryboardPromptPreview";
 import {
   applyShotEdits,
   inspectStoryboardTiming,
+  timedDirectorProductionIssue,
   updateStoryboardSource,
   verifyStoryboardContinuity,
   type ShotEdit,
@@ -48,6 +49,7 @@ import {
   timedDurationWarning,
   timedEpisodeSchema,
   timedEpisodeText,
+  timedShotDirectionVisual,
   timedOptionsSchema,
   timedSkills,
   validateStoryboardDocument,
@@ -74,7 +76,8 @@ type DirectorReceipt = {
   id: string;
   version: number;
   model: string;
-  status: "running" | "ready" | "unknown";
+  status: "running" | "ready" | "invalid" | "unknown";
+  issue?: string;
   board?: TimedEpisode;
 };
 const rhythmLabels = { standard: "标准", quick: "紧凑", hold: "留白" };
@@ -437,6 +440,7 @@ function BoardEditor({
     timedDurationWarning(entry.durationMs, entry.options)
   );
   const episode = parsed.episodes.find((item) => item.id === selected);
+  const seedance = current.options.skill === "seedance_15";
   const issues = board
     ? inspectStoryboardTiming(board, { forProduction: true })
     : [];
@@ -463,8 +467,12 @@ function BoardEditor({
     : "";
   const bulkLabel = regenerate
     ? lockedCount && bulkTargets.length
-      ? "重新生成未锁定分镜"
-      : "重新生成全部分镜"
+      ? seedance
+        ? "重排未锁定时序草稿"
+        : "重新生成未锁定分镜"
+      : seedance
+        ? "重排全部时序草稿"
+        : "重新生成全部分镜"
     : current.boards.length
       ? `生成剩余 ${missing.length} ${unitLabel}`
       : "全部生成分镜";
@@ -536,7 +544,7 @@ function BoardEditor({
       }
     }
   };
-  const handle = async (run: () => Promise<void> | void, action = "") => {
+  const handle = async (run: () => Promise<unknown> | void, action = "") => {
     if (busy) return;
     setError("");
     setFeedback("");
@@ -725,6 +733,7 @@ function BoardEditor({
       });
     setDirty(false);
     setFeedback(`已保存版本 ${result.version}`);
+    return result.version;
   };
   const restore = async () => {
     if (!guardEdit()) return;
@@ -744,17 +753,20 @@ function BoardEditor({
     setFeedback(`已读取版本 ${result.version}，保存后成为新的当前版本。`);
   };
   const direct = async () => {
-    if (!board || !model.configId || !version || sourceChanged || hasOpenEdit)
-      return;
+    if (!board || !model.configId || directorBlock) return;
     try {
+      const targetVersion =
+        seedance && (dirty || !version) ? await save() : version;
       await request(endpoint, {
         action: "direct",
-        expectedVersion: version,
+        expectedVersion: targetVersion,
         episodeId: board.episodeId,
         settings: timedDirectorOptionsSchema.parse(current.options),
         ...model,
       });
-      setFeedback("请查看本集的导演细化回执。");
+      setFeedback(
+        seedance ? "请查看本集的分镜生成回执。" : "请查看本集的导演细化回执。"
+      );
     } finally {
       await directorQuery.refetch();
     }
@@ -849,6 +861,94 @@ function BoardEditor({
     !!episode?.scenes.some((scene) => scene.lines.length) &&
     !sourceChanged &&
     !hasOpenEdit;
+  const lockedShot = board?.scenes
+    .flatMap(({ segments }) => segments.flatMap(({ shots }) => shots))
+    .find(({ locked }) => locked);
+  const editBlock = sourceChanged
+    ? "请先解析并导入修改后的原文。"
+    : hasOpenEdit
+      ? "请先应用或取消正在进行的镜头编辑。"
+      : undefined;
+  const lockBlock = lockedShot
+    ? `${lockedShot.id} 已锁定。请解除锁定后重新生成本集。`
+    : undefined;
+  const directorBlock =
+    editBlock ??
+    (seedance && current.mode === "table"
+      ? "请先导入剧本原文，再按即梦预设生成。"
+      : undefined) ??
+    (seedance ? lockBlock : undefined) ??
+    (seedance && (dirty || !version) && setChoice && assetSetBlocked
+      ? "请先完成资产套装关联。"
+      : undefined) ??
+    (!seedance && (dirty || !version) ? "保存分镜后可细化。" : undefined);
+  const replanBlock = editBlock ?? lockBlock;
+  const directorButton = (
+    <button
+      className={seedance ? primary : button}
+      type="button"
+      disabled={busy || directorRunning || !!directorBlock || !model.configId}
+      aria-busy={pending === "direct" || directorRunning || undefined}
+      onClick={() => void handle(direct, "direct")}
+    >
+      {pending === "direct" || directorRunning
+        ? seedance
+          ? "正在重新生成本集分镜…"
+          : "正在 AI 导演细化本集…"
+        : seedance
+          ? "重新生成本集分镜"
+          : "AI 导演细化本集"}
+    </button>
+  );
+  const directorControls = (
+    <>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span>文字模型</span>
+        <ModelSelector
+          category="LLM"
+          size="sm"
+          value={model.configId}
+          autoSelect={seedance}
+          disabled={busy || directorRunning}
+          onChange={(configId, modelId) =>
+            setModel((previous) =>
+              previous.configId === configId && previous.modelId === modelId
+                ? previous
+                : { configId, modelId }
+            )
+          }
+        />
+        {directorButton}
+      </div>
+      {(directorBlock || (!model.configId && !directorRunning)) && (
+        <p className="text-muted-foreground mt-1 text-xs">
+          {directorBlock ?? "请选择已通过连通性测试的文字模型。"}
+          {directorBlock === lockBlock && lockedShot && (
+            <button
+              type="button"
+              className="text-primary ml-2 underline"
+              onClick={() => setFocusId(`timed-${lockedShot.id}`)}
+            >
+              查看锁定镜头
+            </button>
+          )}
+        </p>
+      )}
+      {currentReceipt?.board && !candidate && (
+        <button
+          type="button"
+          className={button}
+          disabled={busy || dirty || hasOpenEdit || sourceChanged}
+          onClick={() => {
+            if (currentReceipt.board)
+              setCandidate({ base: current, boards: [currentReceipt.board] });
+          }}
+        >
+          查看导演候选
+        </button>
+      )}
+    </>
+  );
   const blockedHandoff = sourceChanged
     ? "请先导入正在编辑的原文"
     : hasOpenEdit
@@ -858,6 +958,7 @@ function BoardEditor({
         : sourceStale
           ? "来源正文已更新，请读取来源并重新导入"
           : (issueMessage ??
+            (board && timedDirectorProductionIssue(board)) ??
             (shotCount > 150 ? "超过 150 镜，请分批制作" : ""));
   return (
     <main className="mx-auto max-w-7xl space-y-4 px-4 pt-7 pb-24 sm:px-6 lg:pb-7">
@@ -1308,6 +1409,18 @@ function BoardEditor({
               前往导入原文
             </button>
           </p>
+        ) : readOnly ? (
+          <p className="text-muted-foreground w-full text-sm">
+            当前是制作采用版。
+            <Link
+              className="text-primary underline"
+              href={`/storyboards?${currentLink.searchParams}`}
+            >
+              前往当前版重新生成
+            </Link>
+          </p>
+        ) : hasOpenEdit ? (
+          <p className="text-muted-foreground w-full text-sm">{editBlock}</p>
         ) : lockedNotice ? (
           <p className="text-muted-foreground w-full text-sm">
             {lockedNotice}
@@ -1464,14 +1577,12 @@ function BoardEditor({
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {episode && board && !readOnly && (
+                  {episode && board && !readOnly && !seedance && (
                     <button
                       className={button}
-                      disabled={
-                        busy ||
-                        sourceChanged ||
-                        hasOpenEdit ||
-                        hasLockedShots(board)
+                      disabled={busy || !!replanBlock}
+                      aria-describedby={
+                        replanBlock ? "timed-chapter-replan-block" : undefined
                       }
                       onClick={() =>
                         void handle(() => generate(false), "generate-one")
@@ -1558,13 +1669,27 @@ function BoardEditor({
                   )}
                 </div>
               </div>
+              {board && !readOnly && seedance && (
+                <div className="border-border space-y-2 rounded-lg border px-3 py-2">
+                  {directorControls}
+                </div>
+              )}
+              {episode && board && !readOnly && !seedance && replanBlock && (
+                <p
+                  id="timed-chapter-replan-block"
+                  className="text-muted-foreground text-sm"
+                >
+                  {replanBlock}
+                </p>
+              )}
               {durationWarning && (
                 <div className="space-y-2 rounded-lg border border-amber-500/40 px-3 py-2 text-sm">
                   <p role="status">{durationWarning}</p>
                   {episode && board && (
                     <>
                       <p className="text-muted-foreground text-xs">
-                        修改原文后点「解析并导入」。修改时长目标后点「重排本章」。
+                        修改原文后点「解析并导入」。修改时长目标后点
+                        {seedance ? "「重新生成本集分镜」" : "「重排本章」"}。
                       </p>
                       <div className="flex flex-wrap gap-2">
                         <button
@@ -1723,7 +1848,7 @@ function BoardEditor({
                   )}
                 </div>
               )}
-              {board && !readOnly && (
+              {board && !readOnly && !seedance && (
                 <details className="border-border rounded-lg border px-3 py-2">
                   <summary className="cursor-pointer text-sm font-medium">
                     导演细化
@@ -1735,72 +1860,13 @@ function BoardEditor({
                           ? " · 候选待查看"
                           : ""}
                   </summary>
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span>导演细化模型</span>
-                    <ModelSelector
-                      category="LLM"
-                      size="sm"
-                      value={model.configId}
-                      autoSelect={false}
-                      onChange={(configId, modelId) =>
-                        setModel({ configId, modelId })
-                      }
-                    />
-                  </div>
-
-                  <button
-                    className={button}
-                    type="button"
-                    disabled={
-                      busy ||
-                      directorRunning ||
-                      !model.configId ||
-                      dirty ||
-                      sourceChanged ||
-                      hasOpenEdit ||
-                      !version
-                    }
-                    aria-busy={
-                      pending === "direct" || directorRunning || undefined
-                    }
-                    onClick={() => void handle(direct, "direct")}
-                  >
-                    {pending === "direct" || directorRunning
-                      ? "正在 AI 导演细化本集…"
-                      : "AI 导演细化本集"}
-                  </button>
-                  {(!version || dirty) && (
-                    <p className="text-muted-foreground mt-1 text-xs">
-                      保存分镜后可细化。
-                    </p>
-                  )}
-                  {currentReceipt && (
-                    <p role="status" className="mt-2 text-sm">
-                      {currentReceipt.model} ·{" "}
-                      {currentReceipt.status === "ready"
-                        ? "导演候选待查看"
-                        : currentReceipt.status === "running"
-                          ? "本集正在细化"
-                          : `结果待核对 · 回执 ${currentReceipt.id}`}
-                    </p>
-                  )}
-                  {currentReceipt?.board && !candidate && (
-                    <button
-                      type="button"
-                      className={button}
-                      disabled={busy || dirty || hasOpenEdit || sourceChanged}
-                      onClick={() =>
-                        currentReceipt.board &&
-                        setCandidate({
-                          base: current,
-                          boards: [currentReceipt.board],
-                        })
-                      }
-                    >
-                      查看导演候选
-                    </button>
-                  )}
+                  {directorControls}
                 </details>
+              )}
+              {board && !readOnly && currentReceipt?.status === "invalid" && (
+                <p role="status" className="text-sm">
+                  {currentReceipt.issue}
+                </p>
               )}
               {candidate && !readOnly && (
                 <section
@@ -1905,6 +1971,13 @@ function BoardEditor({
                     onClick={() => void handle(commitEdit)}
                   >
                     应用编辑
+                  </button>
+                  <button
+                    className={button}
+                    type="button"
+                    onClick={() => setRawBoard(null)}
+                  >
+                    取消编辑
                   </button>
                 </div>
               )}
@@ -2014,9 +2087,13 @@ function BoardOptions({
           <select
             className={input}
             value={options.skill}
-            onChange={(event) =>
-              onChange({ skill: event.target.value as TimedOptions["skill"] })
-            }
+            onChange={(event) => {
+              const skill = event.target.value as TimedOptions["skill"];
+              onChange({
+                skill,
+                ...(skill === "seedance_15" ? { clipSec: 15 } : {}),
+              });
+            }}
           >
             {Object.entries(timedSkills).map(([key, skill]) => (
               <option value={key} key={key}>
@@ -2025,6 +2102,29 @@ function BoardOptions({
             ))}
           </select>
         </label>
+        {options.skill === "seedance_15" && (
+          <label>
+            画面风格
+            <select
+              className={input}
+              value={options.presentation ?? ""}
+              onChange={(event) =>
+                onChange({
+                  presentation:
+                    event.target.value === "realistic"
+                      ? "realistic"
+                      : event.target.value === "3d"
+                        ? "3d"
+                        : undefined,
+                })
+              }
+            >
+              <option value="">沿用原稿或项目</option>
+              <option value="realistic">真人写实</option>
+              <option value="3d">3D 漫</option>
+            </select>
+          </label>
+        )}
         <label>
           链路
           <select
@@ -2044,6 +2144,7 @@ function BoardOptions({
           <select
             className={input}
             value={options.clipSec}
+            disabled={options.skill === "seedance_15"}
             onChange={(event) =>
               onChange({ clipSec: event.target.value === "30" ? 30 : 15 })
             }
@@ -2245,6 +2346,8 @@ function BoardDetail({
             )}
             <p>空间锚点 {scene.anchor}</p>
             <p>初始站位 {scene.opening}</p>
+            {scene.axis && <p>空间轴线 {scene.axis}</p>}
+            {scene.timingRationale && <p>场次预算 {scene.timingRationale}</p>}
             {scene.reviewAfterEdit && (
               <button
                 type="button"
@@ -2264,13 +2367,27 @@ function BoardDetail({
               <h4 className="text-sm font-medium">
                 {segment.id} · {(segment.endMs - segment.startMs) / 1000}s
               </h4>
+              {segment.hook && (
+                <p className="text-xs">
+                  {segment.hook} · {segment.function}
+                </p>
+              )}
+              {segment.blocking && (
+                <pre className="text-xs whitespace-pre-wrap">
+                  {segment.blocking}
+                </pre>
+              )}
               <TimedSegmentPrompt
                 key={promptVersion}
                 version={promptVersion}
                 blocked={promptBlocked}
                 aspect={board.options.aspect}
                 originMs={segment.startMs}
-                shots={segment.shots}
+                shots={segment.shots.map((shot) => ({
+                  ...shot,
+                  visual: timedShotDirectionVisual(shot),
+                  action: shot.direction?.performance ?? shot.action,
+                }))}
               />
               {segment.shots.map((shot) => (
                 <div
@@ -2296,6 +2413,35 @@ function BoardDetail({
                       .join(" · ")}
                   </p>
                   <p>{shot.visual}</p>
+                  {shot.direction && (
+                    <details className="text-xs" key={shot.id}>
+                      <summary className="cursor-pointer">导演设计</summary>
+                      <p>
+                        信息与焦点 {shot.direction.intent} ·{" "}
+                        {shot.direction.focus}
+                      </p>
+                      <p>景别理由 {shot.direction.framingReason}</p>
+                      <p>
+                        机位与动作 {shot.direction.cameraPosition} ·{" "}
+                        {shot.direction.performance}
+                      </p>
+                      <p>
+                        出镜人物{" "}
+                        {shot.direction.characters
+                          .map(({ name, framing }) => `${name} ${framing}`)
+                          .join("、") || "无"}
+                      </p>
+                      <p>出镜道具 {shot.direction.props.join("、") || "无"}</p>
+                    </details>
+                  )}
+                  {shot.evidenceLayers?.map((layer, index) => (
+                    <p className="text-xs" key={`${layer.assetId}/${index}`}>
+                      证据文字图层 · {layer.prop} · 第 {layer.sourceLine} 行 ·
+                      镜内 {layer.startMs}–{layer.endMs}ms
+                      <br />
+                      {layer.text}
+                    </p>
+                  ))}
                   {shot.dialogue && (
                     <p className="font-medium">
                       {shot.speaker}：{shot.dialogue}

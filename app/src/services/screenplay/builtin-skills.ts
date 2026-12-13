@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import {
   BUILTIN_WRITING_SKILL_IDS,
   CONTINUITY_PLANNER_SKILL_ID,

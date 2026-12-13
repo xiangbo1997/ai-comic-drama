@@ -12,22 +12,30 @@ import { isTimeoutAbortError } from "@/services/ai/abort";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig } from "@/lib/ai-config";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import {
   nextWritingStep,
+  batchCandidateArtifact,
   writingScopeFullyReviewed,
   writingScopeMatchesPlan,
 } from "@/lib/screenplay/contracts";
 import {
   generateWritingArtifact,
+  parseSavedWritingPlan,
   preflightWritingGeneration,
 } from "./generation";
+import {
+  WritingGenerationError,
+  WritingPlanDeviationError,
+  WritingRepairRegressionError,
+} from "./errors";
 import {
   buildWritingGenerationContext,
   readWritingRunScope,
   readWritingSkeletonOptionCount,
   readWritingRevisionJob,
   readWritingExecution,
+  readWritingJobTitle,
   requireWritingReviewCandidate,
   syncWritingPlanUnits,
   assertWritingRunScope,
@@ -39,6 +47,7 @@ import {
   WritingStoreError,
   writingJson,
   writingFullyReviewed,
+  writingWorkflowSnapshot,
 } from "./store";
 import type {
   WritingArtifactKind,
@@ -227,6 +236,7 @@ export async function commitWritingResult(
       const current = snapshot.artifacts.find(
         (a) => a.kind === job.artifactKind && a.unitKey === job.unitKey
       );
+      const workflow = writingWorkflowSnapshot(snapshot);
       const dependency = computeWritingDependencies(
         snapshot,
         job.artifactKind as WritingArtifactKind,
@@ -239,10 +249,12 @@ export async function commitWritingResult(
         parentRevisionId,
         parentReviewId,
         directRepair,
+        plannedRepair,
       } = readWritingRevisionJob(job.snapshot);
       const reviewCandidate = candidateId
         ? (skeletonCandidateArtifact(current) ??
-          planningCandidateArtifact(current))
+          planningCandidateArtifact(current) ??
+          batchCandidateArtifact(current))
         : undefined;
       const revisionParent = parentRevisionId
         ? skeletonCandidateArtifact(current)
@@ -262,13 +274,13 @@ export async function commitWritingResult(
       const reviewing =
         job.action === "review" || job.action === "final_review";
       const preserveText = reviewing || job.action === "parse";
+      const text = preserveText && current ? current.text : result.text;
       const content =
         preserveText && current
           ? job.action === "parse"
             ? result.content
             : current.content
           : result.content;
-      const text = preserveText && current ? current.text : result.text;
       const contentHash = stableHash({ content, text });
       let artifact = await tx.writingArtifact.findUnique({
         where: {
@@ -291,8 +303,23 @@ export async function commitWritingResult(
         changed || (!reviewing && job.action !== "parse" && artifact.locked);
       const alternatives = result.skeletonAlternatives;
       const scopedRevision = result.skeletonRevision;
-      const repairedDraft = directRepair && job.action === "revise";
-      const scopedCandidate = scopedRevision && !repairedDraft;
+      const inspectingRequirements = job.action === "inspect_requirements";
+      const requirementsCandidate =
+        job.artifactKind === "idea" &&
+        ["inspect_requirements", "analyze_requirements", "revise"].includes(
+          job.action
+        );
+      const requirementsBaseline =
+        job.snapshot &&
+        typeof job.snapshot === "object" &&
+        !Array.isArray(job.snapshot)
+          ? job.snapshot.requirementsBaseline
+          : undefined;
+      const repairedDraft =
+        directRepair && job.action === "revise" && !requirementsCandidate;
+      const savedDependencies = job.dependenciesHash;
+      const scopedCandidate =
+        (scopedRevision || plannedRepair) && !repairedDraft;
       const planningRevision =
         job.action === "revise" &&
         job.artifactKind === "plan" &&
@@ -309,6 +336,7 @@ export async function commitWritingResult(
           : preserveText
             ? priorDepth
             : 0;
+      let revisionNumber = current?.revisionNumber;
       let revisionId = candidateId
         ? reviewCandidate?.revisionId
         : current?.revisionId;
@@ -319,7 +347,11 @@ export async function commitWritingResult(
         result.review?.status !== "unknown" &&
         !changed &&
         (current.stale || current.dependenciesHash !== job.dependenciesHash);
-      if (!candidateId && (!reviewing || !revisionId || rebaseReview)) {
+      if (
+        !inspectingRequirements &&
+        !candidateId &&
+        (!reviewing || !revisionId || rebaseReview)
+      ) {
         const last = await tx.writingRevision.aggregate({
           where: { artifactId: artifact.id },
           _max: { number: true },
@@ -334,14 +366,16 @@ export async function commitWritingResult(
               content: writingJson(draft.content),
               text: draft.text,
               contentHash: stableHash(draft),
-              dependenciesHash: job.dependenciesHash,
+              dependenciesHash: savedDependencies,
               inputManifest: writingJson({
                 jobId,
                 action: job.action,
                 targetRevisionId: job.targetRevisionId,
                 ...(automaticRevisionDepth ? { automaticRevisionDepth } : {}),
                 ...(reviewId ? { baseReviewId: reviewId } : {}),
+                ...(requirementsBaseline ? { requirementsBaseline } : {}),
                 ...(repairedDraft ? { directRepair: true } : {}),
+                ...(plannedRepair ? { plannedRepair: true } : {}),
                 ...(parentRevisionId
                   ? { parentRevisionId, parentReviewId }
                   : {}),
@@ -363,10 +397,14 @@ export async function commitWritingResult(
                 candidate ||
                 !!alternatives ||
                 !!scopedCandidate ||
-                planningRevision,
+                planningRevision ||
+                requirementsCandidate,
             },
           });
-          if (!alternatives || index === 0) revisionId = rev.id;
+          if (!alternatives || index === 0) {
+            revisionId = rev.id;
+            revisionNumber = rev.number;
+          }
         }
       }
       if (result.review && revisionId && !(candidateId && changed)) {
@@ -375,8 +413,35 @@ export async function commitWritingResult(
           : reviewing && current
             ? current.contentHash
             : contentHash;
+        const rebaseCitation = <T extends { revisionId: string }>(
+          citation: T
+        ) =>
+          rebaseReview && citation.revisionId === job.targetRevisionId
+            ? { ...citation, revisionId: revisionId! }
+            : citation;
+        const quality = result.review.quality;
         const report: WritingReview = {
           ...result.review,
+          ...(rebaseReview && quality
+            ? {
+                quality: {
+                  ...quality,
+                  revisionId,
+                  version: revisionNumber ?? quality.version,
+                  chains: quality.chains.map((chain) => ({
+                    ...chain,
+                    steps: chain.steps.map((step) => ({
+                      ...step,
+                      evidence: rebaseCitation(step.evidence),
+                    })),
+                  })),
+                },
+                issues: result.review.issues.map((issue) => ({
+                  ...issue,
+                  citations: issue.citations?.map(rebaseCitation),
+                })),
+              }
+            : {}),
           ...(rebaseReview && result.review.reviewSkill
             ? {
                 reviewSkill: {
@@ -389,6 +454,9 @@ export async function commitWritingResult(
           contentHash: targetHash,
           dependenciesHash: job.dependenciesHash,
           status: changed ? "stale" : result.review.status,
+          ...(result.referenceManifest?.length
+            ? { referenceManifest: result.referenceManifest }
+            : {}),
           readManifest: result.review.readManifest.map((entry) =>
             rebaseReview && entry.id === job.targetRevisionId
               ? { ...entry, id: revisionId! }
@@ -411,6 +479,7 @@ export async function commitWritingResult(
         !alternatives &&
         !scopedCandidate &&
         !planningRevision &&
+        !requirementsCandidate &&
         !candidateId
       ) {
         if (!reviewing || rebaseReview)
@@ -431,6 +500,13 @@ export async function commitWritingResult(
         data: {
           status: candidate ? "CONFLICT" : "SUCCEEDED",
           resultRevisionId: revisionId,
+          ...(inspectingRequirements && {
+            snapshot: writingJson({
+              ...(job.snapshot as Record<string, unknown>),
+              requirementsAnalysis: content.requirementsAnalysis,
+              analysisReferences: result.referenceManifest ?? [],
+            }),
+          }),
           leaseUntil: null,
           leaseToken: null,
           error: candidate
@@ -458,19 +534,21 @@ export async function commitWritingResult(
       const after = await snapshotWritingWorkspace(tx, w.userId, w.id);
       const candidateReviewId =
         scopedCandidate &&
-        (snapshot.settings.specification.medium === "short_drama" ||
+        (plannedRepair ||
+          workflow.settings.specification.medium === "short_drama" ||
           (revisionParent?.review ?? current?.review)?.reviewSkill?.id ===
             STORY_DOCTOR_SKILL.id)
           ? revisionId
           : undefined;
       const reviewPlan =
         job.action === "plan" &&
-        snapshot.settings.specification.medium === "short_drama" &&
+        workflow.settings.specification.medium === "short_drama" &&
         w.runMode !== "auto";
       if (
         !candidate &&
         !alternatives &&
         !candidateId &&
+        !requirementsCandidate &&
         (repairedDraft ||
           candidateReviewId ||
           reviewPlan ||
@@ -495,7 +573,7 @@ export async function commitWritingResult(
                   artifactKind: "plan" as const,
                   unitKey: "global",
                 }
-              : nextWritingStep(after, scope);
+              : nextWritingStep(writingWorkflowSnapshot(after), scope);
         if (step && after.budgetUsed < after.budgetLimit) {
           // 后续步骤的业务校验失败时，保留本次已经保存的稿件和审核。
           await tx.$executeRaw`SAVEPOINT writing_continuation`;
@@ -676,6 +754,7 @@ export async function runOneWritingJob(userId?: string) {
     parentRevisionId,
     parentReviewId,
     revisionIssueNumbers,
+    repairSelection,
   } = readWritingRevisionJob(job.snapshot);
   const revisingSkeleton =
     job.action === "revise" && job.artifactKind === "skeleton";
@@ -705,10 +784,26 @@ export async function runOneWritingJob(userId?: string) {
         : undefined,
       readWritingExecution(job.snapshot)
     );
+    if (job.action === "skeleton")
+      context.workspaceTitle =
+        readWritingJobTitle(job.snapshot) ?? context.workspaceTitle;
     if (skeletonOptionCount > 1)
       context.skeletonOptionCount = skeletonOptionCount;
     if (revisionIssueNumbers)
       context.revisionIssueNumbers = revisionIssueNumbers;
+    if (repairSelection) context.repairSelection = repairSelection;
+    if (job.action === "parse" && job.artifactKind === "plan") {
+      const savedPlan = parseSavedWritingPlan(context);
+      if (savedPlan) {
+        await commitWritingResult(
+          job.id,
+          job.leaseToken!,
+          job.fence,
+          savedPlan
+        );
+        return true;
+      }
+    }
     if (!context.settings.configId || !context.settings.modelId)
       throw new Error("CONFIG_UNAVAILABLE");
     const config = await getUserLLMConfig(
@@ -786,16 +881,32 @@ export async function runOneWritingJob(userId?: string) {
         )
           ? error.message
           : null;
+      const planValidation =
+        job.artifactKind === "plan" &&
+        job.action === "revise" &&
+        error instanceof WritingGenerationError
+          ? error.issues.find((issue) =>
+              /^(?:规划单元未齐：需要\d+个，实际\d+个|规划修复改动了报告涉及范围外的分集、事件或连续性记录)$/.test(
+                issue
+              )
+            )
+          : undefined;
       const safeMessage = rejected
         ? candidateId
           ? "候选复审未返回有效报告，请重试复审"
           : reviewing
             ? "审核未返回有效报告，请重新审核。当前稿件已保留。"
-            : episodeMismatch
-              ? `${episodeMismatch}。旧稿和本次候选已保留，请按当前需求重新生成。`
-              : revisingSkeleton && error instanceof Error
-                ? error.message
-                : "已保存模型候选，但结构/来源校验仍有问题，请修订"
+            : error instanceof WritingPlanDeviationError
+              ? error.message
+              : error instanceof WritingRepairRegressionError
+                ? `${error.message}。当前稿件已保留。`
+                : episodeMismatch
+                  ? `${episodeMismatch}。旧稿和本次候选已保留，请按当前需求重新生成。`
+                  : planValidation
+                    ? `${planValidation}。当前稿件和候选已保留，可勾选具体问题后重新修复。`
+                    : revisingSkeleton && error instanceof Error
+                      ? error.message
+                      : "已保存模型候选，但结构/来源校验仍有问题，请修订"
         : beforeSubmit
           ? error instanceof Error && error.message === "CONFIG_UNAVAILABLE"
             ? usesSkeletonReviewSettings(
@@ -842,6 +953,9 @@ export async function runOneWritingJob(userId?: string) {
             text: rejected.slice(0, 100000),
             content: writingJson({
               rejectedDraft: true,
+              ...(error instanceof WritingPlanDeviationError
+                ? { planDeviations: error.deviations }
+                : {}),
               ...(revisingSkeleton ? { rejectedSkeletonRevision: true } : {}),
               ...(skeletonOptionCount > 1
                 ? { rejectedSkeletonAlternatives: true }

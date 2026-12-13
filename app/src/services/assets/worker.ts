@@ -8,7 +8,7 @@ import type {
 import { prisma } from "@/lib/prisma";
 import { chargeCredits, refundCredits } from "@/lib/credits";
 import { getSystemConfigs } from "@/lib/system-config";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import type {
   AssetBindingItem,
   AssetPlanRequest,

@@ -94,6 +94,11 @@ it.each([
     expect(prompt).not.toContain("九头身");
     expect(prompt).not.toContain("着装清凉");
     expect(prompt).not.toContain("真人电影写实");
+    if (framing.endsWith("全身")) {
+      expect(prompt).toContain("从头顶到鞋底完整入画");
+    } else {
+      expect(prompt).not.toContain("从头顶到鞋底完整入画");
+    }
     if ("costume" in axes) expect(prompt).toContain("深绿雨衣");
     if ("view" in axes) expect(prompt).toContain("背面视图不强行回头露脸");
   }
@@ -107,6 +112,7 @@ it("场景反打出站时保留空间锚点与通路，不自动拼研究板", a
     "反打机位"
   );
   expect(prompt).toContain("前后左右关系与通路");
+  expect(prompt).toContain("沿用空间尺度与陈设比例");
   expect(prompt).toContain("不自动拼接四视图");
   expect(prompt).toContain("不以镜像冒充不同机位");
   expect(prompt).toContain("由门口朝桌子方向");

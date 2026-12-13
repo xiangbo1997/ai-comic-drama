@@ -1,4 +1,14 @@
+import type {
+  QualityCitation,
+  QualityState,
+  WritingQualityReport,
+} from "./quality-review";
 import type { SkeletonRevisionDetails } from "./skeleton-revision";
+import type {
+  WritingConfirmedRequirements,
+  WritingStoryBrief,
+  WritingStoryRequirements,
+} from "./story-requirements";
 
 import type { DramaTechnique } from "./techniques";
 import type {
@@ -41,6 +51,12 @@ export interface WritingTagTemplate {
   id: string;
   name: string;
   tags: string[];
+  description?: string;
+  primaryConflictTag?: string;
+  technique?: DramaTechnique;
+  storyPositioning?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 export type WritingSpecification =
   | {
@@ -68,13 +84,18 @@ export interface WritingSettings extends WritingSkillSelection {
     "audience" | "productClaims" | "callToAction"
   >;
   requirements: string;
+  storyBrief?: WritingStoryBrief;
   tags: string[];
+  primaryConflictTag?: string | null;
+  tagStoryPositioning?: string;
   specialRequirements?: WritingSpecialRequirement[];
   referenceIntent?: (typeof WRITING_REFERENCE_INTENTS)[number];
   referencePrimaryId?: string;
   mustKeep: string;
   avoid: string;
   expression: string;
+  minimize?: string;
+  requirementsFormat?: 2;
   creationMode: "original" | "faithful_adaptation" | "authorized_adaptation";
   wordsPerUnit: number;
   configId: string;
@@ -85,12 +106,49 @@ export interface WritingSettings extends WritingSkillSelection {
   aspectRatio: "9:16" | "16:9" | "1:1";
 }
 export type WritingArtifactKind =
+  | "idea"
   | "skeleton"
   | "plan"
   | "outline"
   | "beats"
   | "script";
+export interface WritingStoryFact {
+  id: string;
+  kind: "character" | "timeline" | "finance" | "prop" | "event" | "setting";
+  unitKey: string;
+  path: string;
+  value: string | Record<string, unknown>;
+  evidence?: string;
+  source: {
+    kind:
+      | "user_setting"
+      | "confirmed_stage"
+      | "ai_inference"
+      | "pending_confirmation";
+    artifactKind: WritingArtifactKind;
+    revisionId: string;
+    contentHash: string;
+  };
+  status: "confirmed" | "proposed" | "stale";
+}
+export interface WritingCausalLink {
+  causeEventId: string;
+  causeUnitKey: string;
+  effectEventId: string;
+  effectUnitKey: string;
+  revisionId: string;
+}
+export interface WritingDependencyImpact {
+  artifactKind: WritingArtifactKind;
+  unitKey: string;
+  revisionId: string;
+  affectedUnitKeys: string[];
+  characterIds: string[];
+  eventIds: string[];
+}
 export type WritingAction =
+  | "analyze_requirements"
+  | "inspect_requirements"
   | "skeleton"
   | "plan"
   | "outline"
@@ -104,12 +162,21 @@ export type WritingAction =
 export interface WritingDimension {
   key: string;
   label: string;
-  status: "assessed" | "unknown" | "not_applicable";
+  status: "assessed" | "unknown" | "not_applicable" | QualityState;
   score: number | null;
+  weight?: number;
   reason: string;
   evidence: string[];
 }
 export interface WritingIssue {
+  id?: string;
+  requirementField?: import("./requirements-suggestions").WritingRequirementsSuggestionField;
+  status?: Exclude<QualityState, "PASS" | "NOT_APPLICABLE">;
+  citations?: QualityCitation[];
+  why?: string;
+  impact?: string;
+  crossEpisode?: boolean;
+  acceptance?: string;
   severity: "critical" | "warning" | "suggestion";
   dimensionKey?: string;
   priority?: "P0" | "P1" | "P2" | "P3";
@@ -136,9 +203,13 @@ export interface WritingReview {
     id: string;
     hash: string;
     scope: "full" | "excerpt" | "summary";
+    planUnitHash?: string;
     historical?: true;
   }>;
   model: string;
+  editorialReviewer?: { type: "human" | "codex"; name: string };
+  referenceManifest?: WritingEngineResult["referenceManifest"];
+  quality?: WritingQualityReport;
   reviewSkill?: {
     id: string;
     version: string;
@@ -149,16 +220,31 @@ export interface WritingReview {
   };
   createdAt: string;
 }
+export interface WritingRepairSelection {
+  reviewId: string;
+  issueIds: string[];
+}
 export interface WritingCandidateSnapshot {
+  requirementsRepair?: boolean;
   revisionId: string;
+  revisionNumber?: number;
   contentHash?: string;
   text: string;
   content: Record<string, unknown>;
+  batchRepair?: {
+    batchId: string;
+    reviewId: string;
+    issueId: string;
+    baseRevisionId: string;
+    stale: boolean;
+    review: WritingReview | null;
+  };
   skeletonRevision?: SkeletonRevisionDetails & {
     stale: boolean;
     parentRevisionId?: string;
     parentReviewId?: string;
     review: WritingReview | null;
+    plannedRepair?: boolean;
   };
   planningRevision?: { stale: boolean; review: WritingReview | null };
 }
@@ -168,6 +254,7 @@ export interface WritingArtifactSnapshot {
   unitKey: string;
   revisionId: string;
   version: number;
+  revisionNumber?: number;
   content: Record<string, unknown>;
   text: string;
   contentHash: string;
@@ -203,9 +290,12 @@ export interface WritingUnitSnapshot {
   summary: string;
 }
 export interface WritingJobSnapshot {
+  skills?: { id: string; label: string; version: string }[];
+  repairSelection?: WritingRepairSelection;
   id: string;
   reviewCandidateRevisionId?: string;
   directRepair?: boolean;
+  plannedRepair?: boolean;
   action: WritingAction;
   artifactKind: WritingArtifactKind;
   unitKey: string;
@@ -217,6 +307,8 @@ export interface WritingJobSnapshot {
 export interface WritingReferenceSnapshot {
   id: string;
   title: string;
+  purpose?: import("./reference-purpose").WritingReferencePurpose;
+  notes?: string;
   length: number;
   hash: string;
   blocks: number;
@@ -237,6 +329,9 @@ export interface WritingSnapshot {
   title: string;
   version: number;
   settings: WritingSettings;
+  storyRequirements?: WritingStoryRequirements;
+  requirementsAnalysis?: import("./requirements-suggestions").WritingRequirementsAnalysis;
+  requirementsBaseline?: WritingConfirmedRequirements | null;
   status: string;
   runMode: "step" | "auto";
   runScope?: WritingRunScope | null;
@@ -246,6 +341,9 @@ export interface WritingSnapshot {
   error: string | null;
   units: WritingUnitSnapshot[];
   artifacts: WritingArtifactSnapshot[];
+  factLedger?: WritingStoryFact[];
+  causalLinks?: WritingCausalLink[];
+  dependencyImpact?: WritingDependencyImpact[];
   finalReview?: WritingReview | null;
   references: WritingReferenceSnapshot[];
   jobs: WritingJobSnapshot[];
@@ -253,6 +351,13 @@ export interface WritingSnapshot {
 }
 export interface WritingGenerationContext {
   settings: WritingSettings;
+  storyRequirements?: WritingStoryRequirements;
+  requirementsBaseline?: Pick<
+    WritingConfirmedRequirements,
+    "revisionId" | "contentHash"
+  >;
+  workspaceTitle?: string;
+  legacyCharacterNotes?: string;
   builtinSkills?: WritingSkillVersion[];
   personalSkills?: WritingSkillSnapshot[];
   action: WritingAction;
@@ -260,6 +365,7 @@ export interface WritingGenerationContext {
   unitKey: string;
   unit: WritingUnitSnapshot | null;
   artifacts: WritingArtifactSnapshot[];
+  storyFacts?: WritingStoryFact[];
   units: WritingUnitSnapshot[];
   author: { name: string; profile: string } | null;
   referenceExcerpts: Array<{
@@ -271,6 +377,8 @@ export interface WritingGenerationContext {
     text: string;
     isEnding?: boolean;
     title?: string;
+    purpose?: import("./reference-purpose").WritingReferencePurpose;
+    notes?: string;
   }>;
   target: WritingArtifactSnapshot | null;
   review: WritingReview | null;
@@ -278,6 +386,7 @@ export interface WritingGenerationContext {
   storyDoctorEnabled?: boolean;
   skeletonOptionCount?: number;
   revisionIssueNumbers?: number[];
+  repairSelection?: WritingRepairSelection;
   reviewingSkeletonCandidate?: SkeletonRevisionDetails;
   skeletonRepairChanges?: SkeletonRevisionDetails;
   originalSkeleton?: WritingArtifactSnapshot;
@@ -321,8 +430,10 @@ export interface WritingJobRequest {
   expectedVersion: number;
   auto?: boolean;
   budgetLimit?: number;
+  repairBaseReviewId?: string;
   reviewCandidateRevisionId?: string;
   revisionIssueNumbers?: number[];
+  repairSelection?: WritingRepairSelection;
   scope?: WritingRunScope | null;
   skeletonOptionCount?: number;
 }

@@ -1,7 +1,3 @@
-import {
-  canAccessShortVideo,
-  shortVideoConfig,
-} from "@/lib/short-video/config";
 import { prisma } from "@/lib/prisma";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
@@ -44,17 +40,6 @@ export async function createGenerationJob(
   db: Prisma.TransactionClient = prisma
 ) {
   const { data } = args;
-  if (options.executionRunId && options.shortVideoParent)
-    throw new GenerationJobError(409, { error: "生成父任务范围不能混用" });
-  if (
-    options.referenceArtifactIdentity !== undefined &&
-    (!options.shortVideoParent ||
-      typeof options.referenceArtifactIdentity !== "string" ||
-      !options.referenceArtifactIdentity.trim())
-  )
-    throw new GenerationJobError(409, {
-      error: "稳定参考素材身份仅允许已绑定的短视频父任务使用",
-    });
   if (
     options.maxCost !== undefined &&
     (!Number.isSafeInteger(options.maxCost) ||
@@ -66,21 +51,13 @@ export async function createGenerationJob(
     });
   }
   const originalInput = data.input as Prisma.InputJsonObject;
-  // 签名URL可续期，素材身份不可变；只归一化指纹，实际请求仍保存原始交付URL。
-  const fingerprintInput = options.referenceArtifactIdentity
-    ? {
-        ...originalInput,
-        referenceImage: options.referenceArtifactIdentity,
-        referenceImages: [options.referenceArtifactIdentity],
-      }
-    : originalInput;
   const requestFingerprint = createHash("sha256")
     .update(
       JSON.stringify({
         type: data.type,
         projectId: data.projectId,
         sceneId: data.sceneId,
-        input: fingerprintInput,
+        input: originalInput,
         maxCost: options.maxCost,
         expectedSceneImageUrl: options.expectedSceneImageUrl,
         expectedVideoUrl: options.expectedVideoUrl,
@@ -103,8 +80,6 @@ export async function createGenerationJob(
             input.userId !== userId ||
             (input.executionRunId ?? null) !==
               (options.executionRunId ?? null) ||
-            (input.shortVideoRunId ?? null) !==
-              (options.shortVideoParent?.runId ?? null) ||
             (input.requestFingerprint &&
               input.requestFingerprint !== requestFingerprint) ||
             existing.type !== data.type ||
@@ -126,9 +101,6 @@ export async function createGenerationJob(
               userId,
               operationKey: options.operationKey!,
               executionRunId: options.executionRunId ?? null,
-              ...(options.shortVideoParent
-                ? { shortVideoRunId: options.shortVideoParent.runId }
-                : {}),
               requestFingerprint,
             },
           },
@@ -143,47 +115,10 @@ export async function createGenerationJob(
 export async function claimGenerationJob(
   taskId: string,
   internal: boolean,
-  executionRunId?: string,
-  shortVideoParent?: { runId: string; leaseToken: string }
+  executionRunId?: string
 ): Promise<boolean> {
-  if (executionRunId && shortVideoParent) return false;
   if (!internal) return true;
   return prisma.$transaction(async (tx) => {
-    if (shortVideoParent) {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`sv-run:${shortVideoParent.runId}`}, 0))`;
-      const run = await tx.svRun.findUnique({
-        where: { id: shortVideoParent.runId },
-        include: { user: true, video: true },
-      });
-      const child = await tx.generationTask.findUnique({
-        where: { id: taskId },
-      });
-      const input = child?.input as Record<string, unknown> | null;
-      const step = await tx.svRunStep.findFirst({
-        where: {
-          runId: shortVideoParent.runId,
-          generationTaskId: taskId,
-          status: "SUBMITTING",
-        },
-      });
-      if (
-        !run ||
-        !step ||
-        child?.projectId !== run.video.projectId ||
-        step.operationKey !== input?.operationKey ||
-        run.status !== "RUNNING" ||
-        !run.confirmedAt ||
-        run.stopRequestedAt ||
-        run.leaseToken !== shortVideoParent.leaseToken ||
-        !run.leaseUntil ||
-        run.leaseUntil <= new Date() ||
-        !shortVideoConfig().autoSubmit ||
-        !canAccessShortVideo(run.user) ||
-        input?.shortVideoRunId !== run.id ||
-        input?.userId !== run.userId
-      )
-        return false;
-    }
     if (executionRunId) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`assistant-execution-run:${executionRunId}`},0))`;
       const run = await tx.generationTask.findUnique({

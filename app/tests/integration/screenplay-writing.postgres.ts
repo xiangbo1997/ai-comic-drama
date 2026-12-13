@@ -1,4 +1,6 @@
+import { writingBaselineSettings } from "@/lib/screenplay/story-requirements";
 import { TimeoutAbortError } from "@/services/ai/abort";
+import { chatCompletion } from "@/services/ai";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -8,16 +10,22 @@ import {
   listPersonalWritingSkills,
   savePersonalWritingSkill,
 } from "@/services/screenplay/personal-skills";
-import { defaultWritingSettings } from "@/lib/screenplay/contracts";
+import {
+  defaultWritingSettings,
+  WritingPlanZ,
+} from "@/lib/screenplay/contracts";
+import { formatWritingPlan } from "@/lib/screenplay/story-dependencies";
 import {
   listBuiltinWritingSkills,
   mutateBuiltinWritingSkill,
   resolveBuiltinWritingSkills,
 } from "@/services/screenplay/builtin-skills";
 import {
+  applyWritingRequirementsSuggestions,
   createWritingWorkspace,
   readWritingWorkspace,
   startWritingJob,
+  saveWritingScriptDraft,
   editWritingArtifact,
   pauseWritingWorkspace,
   resumeWritingWorkspace,
@@ -36,7 +44,8 @@ import {
   recoverWritingLeases,
   runOneWritingJob,
 } from "@/services/screenplay/worker";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
+import { writingRepairBatch } from "@/services/screenplay/repair-batch";
 import {
   generateWritingArtifact,
   preflightWritingGeneration,
@@ -46,15 +55,26 @@ import type {
   WritingEngineResult,
   WritingReview,
 } from "@/lib/screenplay/types";
+import {
+  approveWritingDraft,
+  createApprovedWritingWorkspace,
+} from "../fixtures/screenplay-requirements";
 vi.mock("@/lib/ai-config", () => ({
   getUserLLMConfig: vi.fn(async () => ({
     model: "local-test",
     apiKey: "never-sent",
   })),
 }));
-vi.mock("@/services/screenplay/generation", () => ({
+vi.mock("@/services/screenplay/generation", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/services/screenplay/generation")
+  >()),
   generateWritingArtifact: vi.fn(),
   preflightWritingGeneration: vi.fn(),
+}));
+vi.mock("@/services/ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/ai")>()),
+  chatCompletion: vi.fn(),
 }));
 beforeEach(() => {
   // 隔离worker持久化协议测试；纯引擎校验另有测试及下方实际preflight样例。
@@ -103,7 +123,7 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 async function workspace() {
-  return createWritingWorkspace(owner, {
+  return createApprovedWritingWorkspace(owner, {
     title: "老号",
     settings: settings(),
     operationId: randomUUID(),
@@ -130,7 +150,7 @@ it("真实DB：骨架修订入队绑定原审核和作者所选建议", async ()
     draft
   ))!;
   const before = "林秀兰重新开门";
-  const original = state.artifacts[0];
+  const original = state.artifacts.find(({ kind }) => kind === "skeleton")!;
   const issue = {
     severity: "suggestion" as const,
     repair: "author" as const,
@@ -182,10 +202,13 @@ it("真实DB：骨架修订入队绑定原审核和作者所选建议", async ()
     where: { id: queued.activeJob!.id },
   });
   expect(job.snapshot).toMatchObject({
-    baseReviewId: state.artifacts[0].review!.id,
+    baseReviewId: state.artifacts.find(({ kind }) => kind === "skeleton")!
+      .review!.id,
     revisionIssueNumbers: [1],
   });
-  expect(queued.artifacts[0].text).toBe(draft.text);
+  expect(queued.artifacts.find(({ kind }) => kind === "skeleton")!.text).toBe(
+    draft.text
+  );
   vi.mocked(generateWritingArtifact).mockResolvedValueOnce({
     ...draft,
     text: draft.text.replace(before, issue.comparison.after),
@@ -197,9 +220,15 @@ it("真实DB：骨架修订入队绑定原审核和作者所选建议", async ()
   ).toEqual([1]);
   const completed = await readWritingWorkspace(owner, state.id);
   expect(completed.activeJob).toMatchObject({ action: "review" });
-  expect(completed.artifacts[0].text).toContain(issue.comparison.after);
-  expect(completed.artifacts[0].review).toBeNull();
-  expect(completed.artifacts[0].candidate).toBeUndefined();
+  expect(
+    completed.artifacts.find(({ kind }) => kind === "skeleton")!.text
+  ).toContain(issue.comparison.after);
+  expect(
+    completed.artifacts.find(({ kind }) => kind === "skeleton")!.review
+  ).toBeNull();
+  expect(
+    completed.artifacts.find(({ kind }) => kind === "skeleton")!.candidate
+  ).toBeUndefined();
   await pauseWritingWorkspace(owner, state.id);
 });
 
@@ -209,7 +238,7 @@ it("真实DB：续写预留来源末块，引用可按原文坐标回看", async
     settings: { ...settings(), referenceIntent: "continue" },
     operationId: randomUUID(),
   });
-  await expect(queue(w.id, w.version)).rejects.toMatchObject({ status: 400 });
+  await expect(queue(w.id, w.version)).rejects.toThrow("请先确认故事需求基准");
   const extra = await addWritingReference(owner, w.id, {
     title: "补充资料",
     text: "不能当作原稿结局。",
@@ -221,10 +250,11 @@ it("真实DB：续写预留来源末块，引用可按原文坐标回看", async
     text,
   });
   const current = await readWritingWorkspace(owner, w.id);
-  await updateWritingWorkspace(owner, w.id, {
+  const draftWithSource = await updateWritingWorkspace(owner, w.id, {
     expectedVersion: current.version,
     settings: { ...current.settings, referencePrimaryId: source.id },
   });
+  await approveWritingDraft(owner, draftWithSource);
   const context = await buildWritingGenerationContext(
     prisma,
     owner,
@@ -233,6 +263,7 @@ it("真实DB：续写预留来源末块，引用可按原文坐标回看", async
     "skeleton",
     "global"
   );
+  expect(context.workspaceTitle).toBe("继续老店");
   expect(context.referenceExcerpts).toHaveLength(6);
   expect(
     context.referenceExcerpts.filter((excerpt) => excerpt.isEnding)
@@ -293,7 +324,9 @@ it("真实DB：双标签提交只建一个job，两个worker只领取一次", as
   const job = jobs.find(Boolean)!;
   await commitWritingResult(job.id, job.leaseToken!, job.fence, draft);
   const now = await readWritingWorkspace(owner, w.id);
-  expect(now.artifacts[0].text).toBe(draft.text);
+  expect(now.artifacts.find(({ kind }) => kind === "skeleton")!.text).toBe(
+    draft.text
+  );
 });
 it("真实DB：暂停后的晚结果仅保留候选，不继续或伪报成功", async () => {
   const w = await workspace();
@@ -308,8 +341,12 @@ it("真实DB：暂停后的晚结果仅保留候选，不继续或伪报成功",
     draft
   );
   expect(result?.status).toBe("paused");
-  expect(result?.artifacts[0].text).toBe("");
-  expect(result?.artifacts[0].candidate?.text).toBe(draft.text);
+  expect(result?.artifacts.find(({ kind }) => kind === "skeleton")!.text).toBe(
+    ""
+  );
+  expect(
+    result?.artifacts.find(({ kind }) => kind === "skeleton")!.candidate?.text
+  ).toBe(draft.text);
   const row = await prisma.writingRevision.findFirst({
     where: { jobId: job!.id },
   });
@@ -371,9 +408,11 @@ it("真实DB：过期旧fence不能覆盖新fence的稿件", async () => {
     })
   ).toBeNull();
   await commitWritingResult(fresh!.id, fresh!.leaseToken!, fresh!.fence, draft);
-  expect((await readWritingWorkspace(owner, w.id)).artifacts[0].text).toBe(
-    draft.text
-  );
+  expect(
+    (await readWritingWorkspace(owner, w.id)).artifacts.find(
+      ({ kind }) => kind === "skeleton"
+    )!.text
+  ).toBe(draft.text);
 });
 it("真实DB：人工原文保存并锁定，旧版本CAS失败不丢正文", async () => {
   const w = await workspace();
@@ -382,18 +421,20 @@ it("真实DB：人工原文保存并锁定，旧版本CAS失败不丢正文", as
   await commitWritingResult(job!.id, job!.leaseToken!, job!.fence, draft);
   const current = await readWritingWorkspace(owner, w.id);
   const edited = await editWritingArtifact(owner, w.id, {
-    artifactId: current.artifacts[0].id,
+    artifactId: current.artifacts.find(({ kind }) => kind === "skeleton")!.id,
     expectedVersion: current.version,
     text: "我手写的完整原文",
   });
-  expect(edited.artifacts[0]).toMatchObject({
+  expect(
+    edited.artifacts.find(({ kind }) => kind === "skeleton")!
+  ).toMatchObject({
     locked: true,
     projectionStatus: "stale",
     text: "我手写的完整原文",
   });
   await expect(
     editWritingArtifact(owner, w.id, {
-      artifactId: current.artifacts[0].id,
+      artifactId: current.artifacts.find(({ kind }) => kind === "skeleton")!.id,
       expectedVersion: current.version,
       text: "陈旧标签页",
     })
@@ -401,8 +442,13 @@ it("真实DB：人工原文保存并锁定，旧版本CAS失败不丢正文", as
 });
 it("真实DB：每次调用先持久attempt与预算，响应/正文回执落盘", async () => {
   const w = await workspace();
-  await queue(w.id, w.version);
-  vi.mocked(generateWritingArtifact).mockImplementation(async () => {
+  const queued = await queue(w.id, w.version);
+  await updateWritingWorkspace(owner, w.id, {
+    expectedVersion: queued.version,
+    title: "改名后的老号",
+  });
+  vi.mocked(generateWritingArtifact).mockImplementation(async (context) => {
+    expect(context.workspaceTitle).toBe("老号");
     const attempt = await prisma.writingAttempt.findFirst({
       where: { job: { workspaceId: w.id } },
     });
@@ -415,7 +461,9 @@ it("真实DB：每次调用先持久attempt与预算，响应/正文回执落盘
   });
   expect(await runOneWritingJob(owner)).toBe(true);
   const current = await readWritingWorkspace(owner, w.id);
-  expect(current.artifacts[0].text).toBe(draft.text);
+  expect(current.artifacts.find(({ kind }) => kind === "skeleton")!.text).toBe(
+    draft.text
+  );
   expect(current.budgetUsed).toBe(1);
   expect(
     (
@@ -521,7 +569,9 @@ it("真实DB：预算用尽时仍保存当前单元，不回滚已产生的模�
   vi.mocked(generateWritingArtifact).mockResolvedValue(draft);
   await runOneWritingJob(owner);
   const current = await readWritingWorkspace(owner, w.id);
-  expect(current.artifacts).toHaveLength(1);
+  expect(
+    current.artifacts.filter(({ kind }) => kind === "skeleton")
+  ).toHaveLength(1);
   expect(current.activeJob).toBeNull();
   expect(current.status).toBe("needs_review");
   expect(current.error).toContain("预算");
@@ -532,7 +582,7 @@ it("真实DB：修改故事需求保留原稿，重审使用新依赖版本", as
   let job = await claimWritingJob(owner);
   await commitWritingResult(job!.id, job!.leaseToken!, job!.fence, draft);
   let current = await readWritingWorkspace(owner, w.id);
-  const a = current.artifacts[0];
+  const a = current.artifacts.find(({ kind }) => kind === "skeleton")!;
   await prisma.writingReview.create({
     data: {
       revisionId: a.revisionId,
@@ -543,7 +593,7 @@ it("真实DB：修改故事需求保留原稿，重审使用新依赖版本", as
     },
   });
   current = await readWritingWorkspace(owner, w.id);
-  const changed = await updateWritingWorkspace(owner, w.id, {
+  const drafted = await updateWritingWorkspace(owner, w.id, {
     expectedVersion: current.version,
     settings: {
       ...current.settings,
@@ -551,8 +601,16 @@ it("真实DB：修改故事需求保留原稿，重审使用新依赖版本", as
         current.settings.requirements + "。高潮让主角当面完成交接。",
     },
   });
-  expect(changed.artifacts[0].stale).toBe(true);
-  expect(changed.artifacts[0].text).toBe(draft.text);
+  expect(drafted.artifacts.find(({ kind }) => kind === "skeleton")?.stale).toBe(
+    false
+  );
+  const changed = await approveWritingDraft(owner, drafted);
+  expect(changed.artifacts.find(({ kind }) => kind === "skeleton")!.stale).toBe(
+    true
+  );
+  expect(changed.artifacts.find(({ kind }) => kind === "skeleton")!.text).toBe(
+    draft.text
+  );
   await startWritingJob(owner, w.id, {
     action: "review",
     artifactKind: "skeleton",
@@ -579,14 +637,22 @@ it("真实DB：修改故事需求保留原稿，重审使用新依赖版本", as
     review: report,
   });
   const reviewed = await readWritingWorkspace(owner, w.id);
-  expect(reviewed.artifacts[0].revisionId).not.toBe(a.revisionId);
-  expect(reviewed.artifacts[0].stale).toBe(false);
-  expect(reviewed.artifacts[0].review?.status).toBe("pass");
-  expect(reviewed.artifacts[0].text).toBe(draft.text);
+  expect(
+    reviewed.artifacts.find(({ kind }) => kind === "skeleton")!.revisionId
+  ).not.toBe(a.revisionId);
+  expect(
+    reviewed.artifacts.find(({ kind }) => kind === "skeleton")!.stale
+  ).toBe(false);
+  expect(
+    reviewed.artifacts.find(({ kind }) => kind === "skeleton")!.review?.status
+  ).toBe("pass");
+  expect(reviewed.artifacts.find(({ kind }) => kind === "skeleton")!.text).toBe(
+    draft.text
+  );
 });
 
 it("真实DB：骨架生成、骨架审核修订与全局规划使用各自配置", async () => {
-  const w = await createWritingWorkspace(owner, {
+  const w = await createApprovedWritingWorkspace(owner, {
     title: "配置隔离",
     operationId: randomUUID(),
     settings: { ...settings(), skillIds: ["short-drama-story-architect"] },
@@ -629,7 +695,9 @@ it("真实DB：骨架生成、骨架审核修订与全局规划使用各自配�
     w.settings.modelId
   );
   expect(generateWritingArtifact).toHaveBeenLastCalledWith(
-    expect.objectContaining({ settings: w.settings }),
+    expect.objectContaining({
+      settings: writingBaselineSettings(w.settings, w.requirementsBaseline),
+    }),
     expect.anything()
   );
   const attempt = await prisma.writingAttempt.findFirstOrThrow({
@@ -754,7 +822,7 @@ it("真实DB：内置 Skill 可发布、下架和恢复，排队快照仍使用�
     ...settings(),
     moduleSkills: { story: { builtinIds: [created.id] } },
   };
-  const w = await createWritingWorkspace(owner, {
+  const w = await createApprovedWritingWorkspace(owner, {
     title: "经营动作",
     settings: selected,
     operationId: randomUUID(),
@@ -845,12 +913,18 @@ it("真实DB：失败初稿候选可读但不计正文，也不可直接确认",
   await runOneWritingJob(owner);
   const current = await readWritingWorkspace(owner, w.id);
   expect(current.status).toBe("needs_review");
-  expect(current.artifacts[0].text).toBe("");
-  expect(current.artifacts[0].candidate?.text).toContain("候选");
-  expect(current.artifacts[0].projectionStatus).toBe("stale");
+  expect(current.artifacts.find(({ kind }) => kind === "skeleton")!.text).toBe(
+    ""
+  );
+  expect(
+    current.artifacts.find(({ kind }) => kind === "skeleton")!.candidate?.text
+  ).toContain("候选");
+  expect(
+    current.artifacts.find(({ kind }) => kind === "skeleton")!.projectionStatus
+  ).toBe("stale");
   await expect(
     editWritingArtifact(owner, w.id, {
-      artifactId: current.artifacts[0].id,
+      artifactId: current.artifacts.find(({ kind }) => kind === "skeleton")!.id,
       expectedVersion: current.version,
       confirmed: true,
     })
@@ -934,7 +1008,9 @@ it("真实DB：响应已保存的过期租约只补提交，不变unknown或再�
   const before = vi.mocked(generateWritingArtifact).mock.calls.length;
   await recoverWritingLeases(owner);
   const current = await readWritingWorkspace(owner, w.id);
-  expect(current.artifacts[0].text).toBe(draft.text);
+  expect(current.artifacts.find(({ kind }) => kind === "skeleton")!.text).toBe(
+    draft.text
+  );
   expect(current.jobs[0].status).toBe("SUCCEEDED");
   expect(vi.mocked(generateWritingArtifact).mock.calls.length).toBe(before);
 });
@@ -999,7 +1075,7 @@ it("真实DB：变更集数与体裁时新规划成为activeunit，旧稿归档�
   let job = await claimWritingJob(owner);
   await commitWritingResult(job!.id, job!.leaseToken!, job!.fence, draft);
   let current = await readWritingWorkspace(owner, w.id);
-  const skeleton = current.artifacts[0];
+  const skeleton = current.artifacts.find(({ kind }) => kind === "skeleton")!;
   await prisma.writingReview.create({
     data: {
       revisionId: skeleton.revisionId,
@@ -1074,7 +1150,7 @@ it("真实DB：锁定稿修订在排队前拒绝，不预占调用预算或生�
   await commitWritingResult(job!.id, job!.leaseToken!, job!.fence, draft);
   let now = await readWritingWorkspace(owner, w.id);
   now = await editWritingArtifact(owner, w.id, {
-    artifactId: now.artifacts[0].id,
+    artifactId: now.artifacts.find(({ kind }) => kind === "skeleton")!.id,
     expectedVersion: now.version,
     locked: true,
   });
@@ -1134,15 +1210,17 @@ it("真实DB：扫描租约后响应才落盘，恢复锁内重读会补提交�
   } finally {
     spy.mockRestore();
   }
-  expect((await readWritingWorkspace(owner, w.id)).artifacts[0].text).toBe(
-    draft.text
-  );
+  expect(
+    (await readWritingWorkspace(owner, w.id)).artifacts.find(
+      ({ kind }) => kind === "skeleton"
+    )!.text
+  ).toBe(draft.text);
   expect(
     (await prisma.writingJob.findUnique({ where: { id: job!.id } }))?.status
   ).toBe("SUCCEEDED");
 });
 
-async function fullyReviewedUnits() {
+async function fullyReviewedUnits(completeScripts = false) {
   const w = await workspace();
   const units = [1, 2].map((n) => ({
     key: `e${n}`,
@@ -1166,11 +1244,38 @@ async function fullyReviewedUnits() {
   ] as Array<["skeleton" | "plan" | "outline" | "beats" | "script", string]>) {
     const snapshot = await readWritingWorkspace(owner, w.id);
     const dependenciesHash = computeWritingDependencies(snapshot, kind, key);
-    const content = kind === "plan" ? { units } : { title: "开门" };
     const text =
       key === "global"
         ? "全剧开门计划"
         : `${key.slice(1)}-1 内 日 店\n△她推开门。\n林秀兰：开始。`;
+    const content =
+      kind === "plan"
+        ? { units }
+        : kind === "skeleton"
+          ? { title: "开门", characters: [{ id: "lin", name: "林秀兰" }] }
+          : kind === "script" && completeScripts
+            ? {
+                title: "开门",
+                unitKey: key,
+                text,
+                characterIds: ["lin"],
+                props: [],
+                estimatedSeconds: 10,
+                events: [
+                  {
+                    id: `${key}.open`,
+                    unitKey: key,
+                    actorId: "lin",
+                    action: "推开门",
+                    object: "门",
+                    outcome: "开门营业",
+                    characterIds: ["lin"],
+                    props: [],
+                    evidence: "她推开门。",
+                  },
+                ],
+              }
+            : { title: "开门" };
     const contentHash = stableHash({ content, text });
     const artifact = await prisma.writingArtifact.create({
       data: { workspaceId: w.id, kind, unitKey: key, version: 1 },
@@ -1205,6 +1310,89 @@ async function fullyReviewedUnits() {
   }
   return readWritingWorkspace(owner, w.id);
 }
+
+it("真实DB：本集首稿逐字落盘且并发保存只写一次，待上游审核后才能解析", async () => {
+  const state = await workspace();
+  await prisma.writingUnit.create({
+    data: {
+      workspaceId: state.id,
+      key: "e1",
+      order: 1,
+      title: "开门",
+      unitType: "episode",
+      summary: "林秀兰开店",
+    },
+  });
+  const text =
+    "  \r\n1-1 内 日 老店\r\n△林秀兰用钥匙推开门。\r\n林秀兰：今天还开门。\r\n";
+  const input = { unitKey: "e1", expectedVersion: state.version, text };
+  await expect(saveWritingScriptDraft(other, state.id, input)).rejects.toThrow(
+    "找不到剧本工作区"
+  );
+  await expect(
+    saveWritingScriptDraft(owner, state.id, {
+      ...input,
+      text: text.replace("1-1", "2-1"),
+    })
+  ).rejects.toThrow("缺少本集/场1");
+  const pending = await queue(state.id, state.version);
+  await expect(
+    saveWritingScriptDraft(owner, state.id, {
+      ...input,
+      expectedVersion: pending.version,
+    })
+  ).rejects.toThrow("本作品有写作任务");
+  const paused = await pauseWritingWorkspace(owner, state.id);
+  const request = { ...input, expectedVersion: paused.version };
+  const results = await Promise.allSettled([
+    saveWritingScriptDraft(owner, state.id, request),
+    saveWritingScriptDraft(owner, state.id, request),
+  ]);
+  expect(results.map(({ status }) => status).sort()).toEqual([
+    "fulfilled",
+    "rejected",
+  ]);
+  const saved = await readWritingWorkspace(owner, state.id);
+  const script = saved.artifacts.find(({ kind }) => kind === "script")!;
+  expect(script).toMatchObject({
+    text,
+    version: 1,
+    revisionNumber: 1,
+    locked: true,
+    confirmed: false,
+    projectionStatus: "stale",
+    review: null,
+  });
+  expect(
+    await prisma.writingRevision.count({ where: { artifactId: script.id } })
+  ).toBe(1);
+  expect(saved.budgetUsed).toBe(state.budgetUsed);
+  await expect(
+    saveWritingScriptDraft(owner, state.id, {
+      ...input,
+      expectedVersion: saved.version,
+    })
+  ).rejects.toThrow("已有当前正文");
+  const action = {
+    artifactKind: "script" as const,
+    unitKey: "e1",
+    expectedVersion: saved.version,
+  };
+  await expect(
+    startWritingJob(owner, state.id, {
+      ...action,
+      action: "parse",
+      idempotencyKey: randomUUID(),
+    })
+  ).rejects.toThrow("上游稿件需要先完成当前版本审核");
+  await expect(
+    startWritingJob(owner, state.id, {
+      ...action,
+      action: "review",
+      idempotencyKey: randomUUID(),
+    })
+  ).rejects.toThrow("请先解析确认结构");
+});
 
 it("真实DB：全剧规划直接修复时同步分集并独立审核新稿", async () => {
   const original = await fullyReviewedUnits();
@@ -1319,6 +1507,153 @@ it("真实DB：全剧规划直接修复时同步分集并独立审核新稿", as
   ).toMatchObject({ text: base.text, candidate: false });
 });
 
+it("真实DB：终审跨集修复先保留全部候选，独立复审后才原子采用", async () => {
+  const original = await fullyReviewedUnits(true);
+  const plan = original.artifacts.find(({ kind }) => kind === "plan")!;
+  const scripts = original.artifacts
+    .filter(({ kind }) => kind === "script")
+    .sort((a, b) => a.unitKey.localeCompare(b.unitKey));
+  await startWritingJob(owner, original.id, {
+    action: "final_review",
+    artifactKind: "plan",
+    unitKey: "global",
+    expectedVersion: original.version,
+    idempotencyKey: randomUUID(),
+  });
+  const job = (await claimWritingJob(owner))!;
+  const quote = "林秀兰：开始。";
+  const readManifest = [plan, ...scripts].map(
+    ({ revisionId: id, contentHash: hash }) => ({
+      id,
+      hash,
+      scope: "full" as const,
+    })
+  );
+  const reviewed = (await commitWritingResult(
+    job.id,
+    job.leaseToken!,
+    job.fence,
+    {
+      text: plan.text,
+      content: plan.content,
+      review: {
+        ...pass(plan.contentHash, plan.dependenciesHash),
+        status: "needs_review",
+        readManifest,
+        issues: [
+          {
+            id: "QC-cross-1",
+            status: "FIX_REQUIRED",
+            severity: "warning",
+            location: "第1、2集",
+            dimensionKey: "causality",
+            evidence: quote,
+            message: "交接的台词混淆",
+            proposedChange: "说明交接阶段",
+            crossEpisode: true,
+            episodes: [1, 2],
+            citations: scripts.map(({ revisionId }, index) => ({
+              revisionId,
+              quote,
+              episode: index + 1,
+            })),
+          },
+        ],
+      },
+    }
+  ))!;
+  const prepare = {
+    action: "prepare" as const,
+    reviewId: reviewed.finalReview!.id!,
+    issueId: "QC-cross-1",
+    expectedVersion: reviewed.version,
+    patches: scripts.map(({ revisionId }, index) => ({
+      revisionId,
+      before: quote,
+      after: index === 0 ? "林秀兰：先等交接。" : "林秀兰：现在开门。",
+    })),
+  };
+  await expect(
+    writingRepairBatch(owner, original.id, {
+      ...prepare,
+      patches: [
+        prepare.patches[0],
+        { ...prepare.patches[1], before: "未在报告引用的句子" },
+      ],
+    })
+  ).rejects.toThrow("第2集");
+  expect(
+    await prisma.writingRevision.count({
+      where: {
+        artifactId: { in: scripts.map(({ id }) => id) },
+        candidate: true,
+      },
+    })
+  ).toBe(0);
+  let state = await writingRepairBatch(owner, original.id, prepare);
+  const stagedScripts = scripts.map(
+    ({ id }) => state.artifacts.find((a) => a.id === id)!
+  );
+  expect(stagedScripts.map(({ revisionId }) => revisionId)).toEqual(
+    scripts.map(({ revisionId }) => revisionId)
+  );
+  const candidateRevisionIds = stagedScripts.map(
+    ({ candidate }) => candidate!.revisionId
+  );
+  const apply = () =>
+    writingRepairBatch(owner, original.id, {
+      action: "apply",
+      expectedVersion: state.version,
+      candidateRevisionIds,
+    });
+  await expect(apply()).rejects.toThrow("独立复审");
+
+  for (const script of stagedScripts) {
+    const candidate = script.candidate!;
+    await startWritingJob(owner, original.id, {
+      action: "review",
+      artifactKind: "script",
+      unitKey: script.unitKey,
+      reviewCandidateRevisionId: candidate.revisionId,
+      idempotencyKey: randomUUID(),
+      expectedVersion: state.version,
+    });
+    const review = (await claimWritingJob(owner))!;
+    const record = await prisma.writingRevision.findUniqueOrThrow({
+      where: { id: candidate.revisionId },
+    });
+    state = (await commitWritingResult(
+      review.id,
+      review.leaseToken!,
+      review.fence,
+      {
+        text: candidate.text,
+        content: candidate.content,
+        review: {
+          ...pass(record.contentHash, record.dependenciesHash),
+          readManifest: [
+            { id: record.id, hash: record.contentHash, scope: "full" },
+          ],
+        },
+      }
+    ))!;
+  }
+  await expect(apply()).resolves.toMatchObject({ status: "needs_review" });
+  const fresh = await readWritingWorkspace(owner, original.id);
+  const adoptedScripts = scripts.map(
+    ({ id }) => fresh.artifacts.find((a) => a.id === id)!
+  );
+  expect(adoptedScripts.map(({ revisionId }) => revisionId)).toEqual(
+    candidateRevisionIds
+  );
+  expect(adoptedScripts[1].stale).toBe(true);
+  expect(
+    await prisma.writingRevision.count({
+      where: { id: { in: scripts.map(({ revisionId }) => revisionId) } },
+    })
+  ).toBe(2);
+});
+
 it.each([
   ["outline", "revise"],
   ["beats", "revise"],
@@ -1425,6 +1760,121 @@ it.each([
   } else {
     expect(finished.activeJob).toBeNull();
   }
+});
+
+it("真实DB：超长正文修复保留已确认稿件和审核，记录校验失败及模型回执", async () => {
+  const original = await fullyReviewedUnits();
+  const base = original.artifacts.find(
+    ({ kind, unitKey }) => kind === "script" && unitKey === "e1"
+  )!;
+  const confirmed = await editWritingArtifact(owner, original.id, {
+    artifactId: base.id,
+    expectedVersion: original.version,
+    confirmed: true,
+  });
+  const submit = (action: "review" | "revise", expectedVersion: number) =>
+    startWritingJob(owner, original.id, {
+      action,
+      artifactKind: "script",
+      unitKey: "e1",
+      expectedVersion,
+      idempotencyKey: randomUUID(),
+    });
+  await submit("review", confirmed.version);
+  const audit = (await claimWritingJob(owner))!;
+  const reviewed = (await commitWritingResult(
+    audit.id,
+    audit.leaseToken!,
+    audit.fence,
+    {
+      content: base.content,
+      text: base.text,
+      review: {
+        ...pass(base.contentHash, base.dependenciesHash),
+        status: "needs_review",
+        issues: [
+          {
+            severity: "warning",
+            dimensionKey: "rhythm",
+            location: "时长",
+            evidence: "林秀兰：开始。",
+            message: "收紧开场节奏",
+            proposedChange: "聚焦开门动作",
+          },
+        ],
+      },
+    }
+  ))!;
+  const before = reviewed.artifacts.find(({ id }) => id === base.id)!;
+  expect(before.confirmed).toBe(true);
+  const queued = await submit("revise", reviewed.version);
+  const jobId = queued.activeJob!.id;
+  const response = JSON.stringify({
+    title: "开门",
+    unitKey: "e1",
+    text: `${base.text}\n△${"她在门口反复等待".repeat(30)}。`,
+    estimatedSeconds: 18,
+    characterIds: ["lin"],
+    props: [],
+    events: [
+      {
+        id: "e1.open",
+        unitKey: "e1",
+        actorId: "lin",
+        action: "推开门",
+        object: "门",
+        outcome: "开门营业",
+        characterIds: ["lin"],
+        props: [],
+        evidence: "她推开门。",
+      },
+    ],
+  });
+  const actual = await vi.importActual<
+    typeof import("@/services/screenplay/generation")
+  >("@/services/screenplay/generation");
+  vi.mocked(preflightWritingGeneration).mockImplementationOnce(
+    actual.preflightWritingGeneration
+  );
+  vi.mocked(generateWritingArtifact).mockImplementationOnce(
+    actual.generateWritingArtifact
+  );
+  vi.mocked(chatCompletion).mockResolvedValueOnce(response);
+  expect(await runOneWritingJob(owner)).toBe(true);
+
+  const refreshed = await readWritingWorkspace(owner, original.id);
+  expect(refreshed).toMatchObject({
+    status: "needs_review",
+    activeJob: null,
+    error: expect.stringContaining("请合并重复表述或以短句替换"),
+  });
+  expect(refreshed.jobs[0]).toMatchObject({
+    id: jobId,
+    action: "revise",
+    status: "FAILED_CONTENT",
+  });
+  expect(refreshed.artifacts.find(({ id }) => id === base.id)).toMatchObject({
+    revisionId: before.revisionId,
+    text: before.text,
+    confirmed: true,
+    review: before.review,
+  });
+  expect(
+    await prisma.writingAttempt.findFirstOrThrow({ where: { jobId } })
+  ).toMatchObject({
+    status: "RESPONSE_SAVED",
+    errorCode: "CONTENT_VALIDATION",
+    response: { candidateText: response },
+  });
+  expect(
+    await prisma.writingRevision.findFirstOrThrow({ where: { jobId } })
+  ).toMatchObject({
+    candidate: true,
+    content: { rejectedDraft: true },
+  });
+  expect(
+    await prisma.writingJob.count({ where: { workspaceId: original.id } })
+  ).toBe(2);
 });
 
 it("真实DB：列表与工作区均排除历史规划的正文和过时审核", async () => {
@@ -1750,7 +2200,7 @@ it("真实DB：个人 Skill 隔离账号和模块，已保存版本可在删除�
       },
     })
   ).rejects.toMatchObject({ status: 409 });
-  const initial = await createWritingWorkspace(owner, {
+  const initial = await createApprovedWritingWorkspace(owner, {
     title: "私人规则",
     operationId: randomUUID(),
     settings: {
@@ -1827,7 +2277,7 @@ it("真实DB：实际preflight缺目标在提交意图前失败，零调用零�
   );
 });
 
-it("真实DB：保存12集后旧模型失效保留旧稿，换模型重试使用新规格", async () => {
+it("真实DB：确认12集后旧模型失效保留旧稿，换模型重试使用新规格", async () => {
   const initial = await workspace();
   await queue(initial.id, initial.version);
   const originalJob = (await claimWritingJob(owner))!;
@@ -1838,7 +2288,7 @@ it("真实DB：保存12集后旧模型失效保留旧稿，换模型重试使用
     draft
   );
   const old = await readWritingWorkspace(owner, initial.id);
-  const edited = await updateWritingWorkspace(owner, initial.id, {
+  const draftEdited = await updateWritingWorkspace(owner, initial.id, {
     expectedVersion: old.version,
     settings: {
       ...old.settings,
@@ -1850,6 +2300,7 @@ it("真实DB：保存12集后旧模型失效保留旧稿，换模型重试使用
       },
     },
   });
+  const edited = await approveWritingDraft(owner, draftEdited);
   await queue(initial.id, edited.version);
   vi.mocked(getUserLLMConfig).mockRejectedValueOnce(
     new Error("所选模型不在当前配置的可用模型列表中")
@@ -1858,8 +2309,11 @@ it("真实DB：保存12集后旧模型失效保留旧稿，换模型重试使用
   const failed = await readWritingWorkspace(owner, initial.id);
   expect(failed.error).toContain("重新选择可用模型并保存");
   expect(failed.budgetUsed).toBe(edited.budgetUsed);
-  expect(failed.artifacts[0]).toMatchObject({
-    revisionId: old.artifacts[0].revisionId,
+  expect(
+    failed.artifacts.find(({ kind }) => kind === "skeleton")!
+  ).toMatchObject({
+    revisionId: old.artifacts.find(({ kind }) => kind === "skeleton")!
+      .revisionId,
     stale: true,
   });
   const reconfigured = await updateWritingWorkspace(owner, initial.id, {
@@ -1873,11 +2327,18 @@ it("真实DB：保存12集后旧模型失效保留旧稿，换模型重试使用
   });
   await runOneWritingJob(owner);
   expect(vi.mocked(generateWritingArtifact)).toHaveBeenLastCalledWith(
-    expect.objectContaining({ settings: reconfigured.settings }),
+    expect.objectContaining({
+      settings: writingBaselineSettings(
+        reconfigured.settings,
+        reconfigured.requirementsBaseline
+      ),
+    }),
     expect.anything()
   );
   const updated = await readWritingWorkspace(owner, initial.id);
-  expect(updated.artifacts[0]).toMatchObject({
+  expect(
+    updated.artifacts.find(({ kind }) => kind === "skeleton")!
+  ).toMatchObject({
     text: "重新生成的12集骨架",
     stale: false,
   });
@@ -1921,10 +2382,12 @@ it("真实DB：多套骨架只占一次预算，明确采用指定候选才切�
   });
   expect(await runOneWritingJob(owner)).toBe(true);
   const generated = await readWritingWorkspace(owner, workspaceSnapshot.id);
-  const artifact = generated.artifacts[0];
+  const artifact = generated.artifacts.find(({ kind }) => kind === "skeleton")!;
   expect(generated.budgetUsed).toBe(1);
   expect(generated.jobs[0].status).toBe("SUCCEEDED");
-  expect(artifact.revisionId).toBe(current.artifacts[0].revisionId);
+  expect(artifact.revisionId).toBe(
+    current.artifacts.find(({ kind }) => kind === "skeleton")!.revisionId
+  );
   expect(artifact.skeletonCandidates?.map((option) => option.text)).toEqual([
     "第一套独立骨架",
     "第二套独立骨架",
@@ -1934,11 +2397,16 @@ it("真实DB：多套骨架只占一次预算，明确采用指定候选才切�
     expectedVersion: generated.version,
     applyCandidateRevisionId: artifact.skeletonCandidates![1].revisionId,
   });
-  expect(adopted.artifacts[0].content.ending).toBe("结局二");
-  expect(adopted.artifacts[0].skeletonCandidates?.[0].content.ending).toBe(
-    "结局一"
-  );
-  expect(adopted.artifacts[0].review).toBeNull();
+  expect(
+    adopted.artifacts.find(({ kind }) => kind === "skeleton")!.content.ending
+  ).toBe("结局二");
+  expect(
+    adopted.artifacts.find(({ kind }) => kind === "skeleton")!
+      .skeletonCandidates?.[0].content.ending
+  ).toBe("结局一");
+  expect(
+    adopted.artifacts.find(({ kind }) => kind === "skeleton")!.review
+  ).toBeNull();
 });
 
 it("真实DB：候选未采用时更新需求，旧方案不可采用并可重新生成", async () => {
@@ -1964,21 +2432,27 @@ it("真实DB：候选未采用时更新需求，旧方案不可采用并可重�
     ],
   });
   const current = await readWritingWorkspace(owner, initial.id);
-  expect(current.artifacts[0].revisionId).toBe("");
-  const revised = await updateWritingWorkspace(owner, initial.id, {
+  expect(
+    current.artifacts.find(({ kind }) => kind === "skeleton")!.revisionId
+  ).toBe("");
+  const draftUpdated = await updateWritingWorkspace(owner, initial.id, {
     title: current.title,
     expectedVersion: current.version,
     settings: { ...current.settings, requirements: "调整后的故事需求" },
   });
+  const revised = await approveWritingDraft(owner, draftUpdated);
   expect(
-    revised.artifacts[0].skeletonCandidates?.every((option) => option.stale)
+    revised.artifacts
+      .find(({ kind }) => kind === "skeleton")!
+      .skeletonCandidates?.every((option) => option.stale)
   ).toBe(true);
   await expect(
     editWritingArtifact(owner, initial.id, {
-      artifactId: revised.artifacts[0].id,
+      artifactId: revised.artifacts.find(({ kind }) => kind === "skeleton")!.id,
       expectedVersion: revised.version,
-      applyCandidateRevisionId:
-        current.artifacts[0].skeletonCandidates![0].revisionId,
+      applyCandidateRevisionId: current.artifacts.find(
+        ({ kind }) => kind === "skeleton"
+      )!.skeletonCandidates![0].revisionId,
     })
   ).rejects.toThrow("候选依赖已变化");
   const regenerated = await startWritingJob(owner, initial.id, {
@@ -2020,7 +2494,7 @@ it.each(["manual", "doctor", "doctor_auto"])(
     const doctor = mode !== "manual";
     const workspaceSnapshot = doctor
       ? await workspace()
-      : await createWritingWorkspace(owner, {
+      : await createApprovedWritingWorkspace(owner, {
           title: "电影",
           settings: {
             ...settings(),
@@ -2036,7 +2510,7 @@ it.each(["manual", "doctor", "doctor_auto"])(
       generated.fence,
       draft
     );
-    const base = original!.artifacts[0];
+    const base = original!.artifacts.find(({ kind }) => kind === "skeleton")!;
     const enqueue = (
       version: number,
       action: "review" | "revise",
@@ -2110,7 +2584,7 @@ it.each(["manual", "doctor", "doctor_auto"])(
         },
       }
     );
-    const saved = pending!.artifacts[0];
+    const saved = pending!.artifacts.find(({ kind }) => kind === "skeleton")!;
     expect(saved.revisionId).not.toBe(base.revisionId);
     expect(saved.text).toBe(revised.text);
     expect(saved.review).toBeNull();
@@ -2155,7 +2629,9 @@ it.each(["manual", "doctor", "doctor_auto"])(
         },
       }
     );
-    expect(checked!.artifacts[0]).toMatchObject({
+    expect(
+      checked!.artifacts.find(({ kind }) => kind === "skeleton")!
+    ).toMatchObject({
       revisionId: saved.revisionId,
       text: revised.text,
       stale: false,
@@ -2243,7 +2719,7 @@ it("骨架自动审核失败后可重新审核当前稿，再按新意见修复"
 
   await queue(ws.id, ws.version);
   const origin = await commit(draft);
-  const base = origin.artifacts[0];
+  const base = origin.artifacts.find(({ kind }) => kind === "skeleton")!;
   await start(origin.version, "review");
   const reviewed = await commit({
     ...draft,
@@ -2267,7 +2743,7 @@ it("骨架自动审核失败后可重新审核当前稿，再按新意见修复"
     pending: [],
   };
   const saved = await commit({ ...revised, skeletonRevision: changes });
-  const repaired = saved.artifacts[0];
+  const repaired = saved.artifacts.find(({ kind }) => kind === "skeleton")!;
   await expect(start(saved.version, "revise")).rejects.toThrow("已有写作任务");
   vi.mocked(generateWritingArtifact)
     .mockReset()
@@ -2281,7 +2757,9 @@ it("骨架自动审核失败后可重新审核当前稿，再按新意见修复"
     status: "FAILED_CONTENT",
     directRepair: true,
   });
-  expect(failed.artifacts[0]).toMatchObject({
+  expect(
+    failed.artifacts.find(({ kind }) => kind === "skeleton")!
+  ).toMatchObject({
     revisionId: repaired.revisionId,
     text: revised.text,
     review: null,
@@ -2309,9 +2787,9 @@ it("骨架自动审核失败后可重新审核当前稿，再按新意见修复"
     });
   expect(await runOneWritingJob(owner)).toBe(true);
   const next = await readWritingWorkspace(owner, ws.id);
-  expect(next.artifacts[0].text).toContain(
-    "典当首饰重新开门，三个年轻人在店里完成交接"
-  );
+  expect(
+    next.artifacts.find(({ kind }) => kind === "skeleton")!.text
+  ).toContain("典当首饰重新开门，三个年轻人在店里完成交接");
   expect(next.activeJob).toMatchObject({
     action: "review",
     directRepair: true,
@@ -2320,7 +2798,15 @@ it("骨架自动审核失败后可重新审核当前稿，再按新意见修复"
 });
 
 it("画布仅保存所选事件，新规划自动审核关联且保留相邻集", async () => {
-  const w = await workspace();
+  const baseSettings = settings();
+  const w = await createApprovedWritingWorkspace(owner, {
+    title: "老号",
+    settings: {
+      ...baseSettings,
+      specification: { ...baseSettings.specification, episodeCount: 3 },
+    },
+    operationId: randomUUID(),
+  });
   const execute = async (result: WritingEngineResult) => {
     const job = (await claimWritingJob(owner))!;
     return (await commitWritingResult(
@@ -2335,7 +2821,7 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
     ...draft,
     content: { ...draft.content, characters: [{ id: "c1" }, { id: "c2" }] },
   });
-  const base = seeded.artifacts[0];
+  const base = seeded.artifacts.find(({ kind }) => kind === "skeleton")!;
   await startWritingJob(owner, w.id, {
     action: "review",
     artifactKind: "skeleton",
@@ -2354,7 +2840,7 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
     expectedVersion: reviewed.version,
     idempotencyKey: randomUUID(),
   });
-  const units = [1, 2].map((order) => ({
+  const units = [1, 2, 3].map((order) => ({
     key: `e${order}`,
     order,
     title: `第${order}集`,
@@ -2365,11 +2851,12 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
   const content = {
     title: "老号",
     ending: "重建家业",
-    parts: [{ id: "part", title: "重建", start: 1, end: 2, goal: "开门营业" }],
+    parts: [{ id: "part", title: "重建", start: 1, end: 3, goal: "开门营业" }],
     units,
     events: units.map(({ key }) => ({
       id: `${key}.event`,
       unitKey: key,
+      causedByEventIds: key === "e2" ? ["e1.event"] : [],
       actorId: "c1",
       action: "开门迎客",
       object: "店铺",
@@ -2378,6 +2865,15 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
       props: [],
       evidence: "",
     })),
+    continuityRecords: [
+      {
+        id: "payment",
+        kind: "finance",
+        unitKey: "e1",
+        eventId: "e1.event",
+        change: "支付首笔订金",
+      },
+    ],
     storylines: [
       {
         id: "main",
@@ -2393,13 +2889,92 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
     relationships: [],
     threads: [],
   };
-  const planned = await execute({ content, text: "全剧规划", units });
+  const planned = await execute({
+    content,
+    text: formatWritingPlan(WritingPlanZ.parse(content)),
+    units,
+  });
   const plan = planned.artifacts.find((artifact) => artifact.kind === "plan")!;
-  const ready = await execute({
+  const reviewedPlan = await execute({
     content,
     text: plan.text,
     review: pass(plan.contentHash, plan.dependenciesHash),
   });
+  expect(
+    reviewedPlan.factLedger?.find((fact) => fact.kind === "finance")
+  ).toMatchObject({
+    status: "proposed",
+    source: { kind: "ai_inference", revisionId: plan.revisionId },
+  });
+  let ready = await editWritingArtifact(owner, w.id, {
+    artifactId: plan.id,
+    expectedVersion: reviewedPlan.version,
+    confirmed: true,
+  });
+  const context = await buildWritingGenerationContext(
+    prisma,
+    owner,
+    w.id,
+    "outline",
+    "outline",
+    "e1"
+  );
+  expect(
+    context.storyFacts?.find((fact) => fact.kind === "finance")
+  ).toMatchObject({
+    status: "confirmed",
+    source: { kind: "confirmed_stage", revisionId: plan.revisionId },
+  });
+  const actual = await vi.importActual<
+    typeof import("@/services/screenplay/generation")
+  >("@/services/screenplay/generation");
+  for (const unitKey of ["e1", "e2", "e3"]) {
+    const request = { artifactKind: "outline" as const, unitKey };
+    const output = { content: {}, text: `分集大纲 ${unitKey}` };
+    await startWritingJob(owner, w.id, {
+      ...request,
+      action: "outline",
+      expectedVersion: ready.version,
+      idempotencyKey: randomUUID(),
+    });
+    ready = await execute(output);
+    const outline = ready.artifacts.find(
+      (artifact) => artifact.kind === "outline" && artifact.unitKey === unitKey
+    )!;
+    const reviewContext = await buildWritingGenerationContext(
+      prisma,
+      owner,
+      w.id,
+      "review",
+      "outline",
+      unitKey
+    );
+    const { built } = actual.preflightWritingGeneration(reviewContext);
+    expect(
+      built.readManifest.find(({ id }) => id === plan.revisionId)
+    ).toMatchObject({
+      scope: "excerpt",
+      planUnitHash: expect.any(String),
+    });
+    const selectedPlan = built.payload.artifacts.find(
+      ({ kind }) => kind === "plan"
+    );
+    if (unitKey === "e3")
+      expect(selectedPlan?.content?.events).toEqual([content.events[2]]);
+    await startWritingJob(owner, w.id, {
+      ...request,
+      action: "review",
+      expectedVersion: ready.version,
+      idempotencyKey: randomUUID(),
+    });
+    ready = await execute({
+      ...output,
+      review: {
+        ...pass(outline.contentHash, outline.dependenciesHash),
+        readManifest: built.readManifest,
+      },
+    });
+  }
   const nextContent = structuredClone(content);
   nextContent.events[0].actorId = "c2";
   nextContent.events[0].action = "带来收购合同";
@@ -2431,7 +3006,39 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
   expect(current.content.events).toEqual([
     nextContent.events[0],
     content.events[1],
+    content.events[2],
   ]);
+  expect(saved.causalLinks).toEqual([
+    {
+      causeEventId: "e1.event",
+      causeUnitKey: "e1",
+      effectEventId: "e2.event",
+      effectUnitKey: "e2",
+      revisionId: current.revisionId,
+    },
+  ]);
+  expect(saved.dependencyImpact).toContainEqual({
+    artifactKind: "plan",
+    unitKey: "global",
+    revisionId: current.revisionId,
+    affectedUnitKeys: ["e1", "e2"],
+    characterIds: ["c1", "c2"],
+    eventIds: ["e1.event", "e2.event"],
+  });
+  expect((await readWritingWorkspace(owner, w.id)).dependencyImpact).toEqual(
+    saved.dependencyImpact
+  );
+  expect(
+    saved.artifacts
+      .filter((artifact) => artifact.kind === "outline")
+      .map(({ unitKey, stale, review }) => [unitKey, stale, review?.status])
+  ).toEqual(
+    expect.arrayContaining([
+      ["e1", true, "stale"],
+      ["e2", true, "stale"],
+      ["e3", false, "pass"],
+    ])
+  );
   expect(saved.activeJob).toMatchObject({
     action: "review",
     targetRevisionId: current.revisionId,
@@ -2449,4 +3056,294 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
   expect(
     await prisma.writingReview.count({ where: { revisionId: plan.revisionId } })
   ).toBe(1);
+});
+
+it("真实DB：需求修复先保存建议，作者采用后版本和来源原子更新并重新审核", async () => {
+  let state = await createWritingWorkspace(owner, {
+    title: "老号",
+    settings: {
+      ...settings(),
+      storyBrief: { audience: "家庭剧观众", endingDirection: "   " },
+    },
+    operationId: randomUUID(),
+  });
+  const original = state.settings.requirements;
+  expect(state.storyRequirements).toMatchObject({
+    brief: { audience: "家庭剧观众" },
+    ending: { status: "undecided" },
+  });
+  const ideaOnSave = state.artifacts.find((item) => item.kind === "idea");
+  expect(ideaOnSave?.content.storyRequirements).toEqual(
+    state.storyRequirements
+  );
+  expect(state.factLedger).toContainEqual(
+    expect.objectContaining({
+      path: "storyRequirements.ending",
+      value: { status: "undecided" },
+      source: expect.objectContaining({
+        kind: "user_setting",
+        revisionId: ideaOnSave?.revisionId,
+      }),
+    })
+  );
+  const context = await buildWritingGenerationContext(
+    prisma,
+    owner,
+    state.id,
+    "skeleton",
+    "skeleton",
+    "global"
+  );
+  expect(context.storyRequirements).toEqual(state.storyRequirements);
+  const request = { artifactKind: "idea" as const, unitKey: "global" };
+  await startWritingJob(owner, state.id, {
+    ...request,
+    action: "review",
+    expectedVersion: state.version,
+    idempotencyKey: randomUUID(),
+  });
+  const job = (await claimWritingJob(owner))!;
+  state = await readWritingWorkspace(owner, state.id);
+  const idea = state.artifacts.find((item) => item.kind === "idea")!;
+  expect(idea.text).toBe(original);
+  state = (await commitWritingResult(job.id, job.leaseToken!, job.fence, {
+    content: idea.content,
+    text: idea.text,
+    review: {
+      ...pass(idea.contentHash, idea.dependenciesHash),
+      status: "needs_review",
+      quality: {
+        protocol: 2,
+        revisionId: idea.revisionId,
+        version: 1,
+        coveredEpisodes: [],
+        chains: [],
+        counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+        keyIssueIds: ["QC-test"],
+        repairOrder: ["QC-test"],
+        nextStage: "repair_required",
+      },
+      issues: [
+        {
+          id: "QC-test",
+          status: "FIX_REQUIRED",
+          dimensionKey: "character",
+          priority: "P1",
+          severity: "warning",
+          repair: "automatic",
+          location: "创意",
+          evidence: original,
+          message: "主角尚无选择",
+          proposedChange: "让母亲先选择重开",
+        },
+      ],
+    },
+  }))!;
+  await startWritingJob(owner, state.id, {
+    ...request,
+    action: "revise",
+    expectedVersion: state.version,
+    idempotencyKey: randomUUID(),
+  });
+  const revise = (await claimWritingJob(owner))!;
+  const text = "母亲选择重开老餐馆，儿女以劳动补偿当初毁约造成的损失。";
+  state = (await commitWritingResult(
+    revise.id,
+    revise.leaseToken!,
+    revise.fence,
+    {
+      content: {
+        ...idea.content,
+        text,
+        requirementsSuggestions: {
+          analysis: "补充主角的行动",
+          suggestions: [
+            {
+              id: "suggestion-1",
+              field: "requirements",
+              value: text,
+              reason: "让主角主动重开餐馆",
+              evidence: original,
+            },
+          ],
+        },
+      },
+      text,
+    }
+  ))!;
+  expect(state.settings.requirements).toBe(original);
+  expect(state.artifacts.find(({ kind }) => kind === "idea")?.revisionId).toBe(
+    idea.revisionId
+  );
+  const suggestion = state.artifacts.find(
+    ({ kind }) => kind === "idea"
+  )?.candidate;
+  state = await applyWritingRequirementsSuggestions(owner, state.id, {
+    expectedVersion: state.version,
+    candidateRevisionId: suggestion!.revisionId,
+    suggestionIds: ["suggestion-1"],
+  });
+  expect(state.settings.requirements).toBe(text);
+  const repaired = state.artifacts.find((item) => item.kind === "idea")!;
+  expect(repaired.content.storyRequirements).toEqual(state.storyRequirements);
+  expect(state.storyRequirements?.ending).toEqual({ status: "undecided" });
+  expect(repaired.revisionId).not.toBe(idea.revisionId);
+  expect(repaired.stale).toBe(false);
+  expect(
+    (
+      await prisma.writingRevision.findUniqueOrThrow({
+        where: { id: idea.revisionId },
+      })
+    ).text
+  ).toBe(original);
+  const refreshed = await readWritingWorkspace(owner, state.id);
+  expect(refreshed.activeJob).toMatchObject({
+    action: "review",
+    artifactKind: "idea",
+  });
+  await pauseWritingWorkspace(owner, state.id);
+});
+
+it("真实DB：定向修复保留原骨架，完整性退步阻止采用，复审通过后才切换版本", async () => {
+  let state = await workspace();
+  const commit = async (result: WritingEngineResult) => {
+    const job = (await claimWritingJob(owner))!;
+    return (await commitWritingResult(
+      job.id,
+      job.leaseToken!,
+      job.fence,
+      result
+    ))!;
+  };
+  const start = (action: "review" | "revise", extra = {}) =>
+    startWritingJob(owner, state.id, {
+      artifactKind: "skeleton",
+      unitKey: "global",
+      action,
+      idempotencyKey: randomUUID(),
+      expectedVersion: state.version,
+      ...extra,
+    });
+  await queue(state.id, state.version);
+  state = await commit(draft);
+  const original = state.artifacts.find(({ kind }) => kind === "skeleton")!;
+  const evidence = "林秀兰重新开门";
+  const dimensions = (
+    completeness: number,
+    character: number
+  ): WritingReview["dimensions"] => [
+    {
+      key: "completeness",
+      label: "故事完整性",
+      status: "PASS",
+      score: completeness,
+      reason: "有完整结局",
+      evidence: [evidence],
+    },
+    {
+      key: "character",
+      label: "人物塑造",
+      status: "PASS",
+      score: character,
+      reason: "角色有选择",
+      evidence: [evidence],
+    },
+  ];
+  await start("review");
+  state = await commit({
+    ...draft,
+    review: {
+      ...pass(original.contentHash, original.dependenciesHash),
+      status: "needs_review",
+      dimensions: dimensions(9, 8),
+      issues: [
+        {
+          severity: "warning",
+          location: "第1集",
+          evidence,
+          message: "补足开门动作",
+          proposedChange: "出示钥匙",
+        },
+      ],
+      quality: {
+        protocol: 2,
+        revisionId: original.revisionId,
+        version: 1,
+        coveredEpisodes: [1, 2],
+        chains: [],
+        counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+        keyIssueIds: [],
+        repairOrder: [],
+        nextStage: "repair_required",
+      },
+    },
+  });
+  await expect(start("revise")).rejects.toThrow("请先查看当前骨架的修复方案");
+  await expect(
+    start("revise", { repairBaseReviewId: "expired" })
+  ).rejects.toThrow("审核已更新");
+  await start("revise", {
+    repairBaseReviewId: state.artifacts.find(({ kind }) => kind === "skeleton")!
+      .review!.id,
+  });
+  const after = "林秀兰取出钥匙，重新开门";
+  const candidateDraft = {
+    ...draft,
+    text: draft.text.replace(evidence, after),
+    skeletonRevision: {
+      changes: [
+        {
+          issue: 1,
+          section: "synopsis" as const,
+          before: evidence,
+          after,
+          reason: "补足动作",
+        },
+      ],
+      pending: [],
+    },
+  };
+  state = await commit(candidateDraft);
+  const candidate = state.artifacts.find(
+    ({ kind }) => kind === "skeleton"
+  )!.candidate!;
+  expect(
+    state.artifacts.find(({ kind }) => kind === "skeleton")!.revisionId
+  ).toBe(original.revisionId);
+  expect(candidate.skeletonRevision?.plannedRepair).toBe(true);
+  expect(state.activeJob?.reviewCandidateRevisionId).toBe(candidate.revisionId);
+  const recheck = (score: number) =>
+    commit({
+      ...candidateDraft,
+      review: {
+        ...pass(candidate.contentHash!, original.dependenciesHash),
+        dimensions: dimensions(score, 9),
+      },
+    });
+  state = await recheck(7);
+  const adopt = () =>
+    editWritingArtifact(owner, state.id, {
+      artifactId: original.id,
+      expectedVersion: state.version,
+      applyCandidateRevisionId: candidate.revisionId,
+    });
+  await expect(adopt()).rejects.toThrow("有审核维度退步");
+  expect(
+    (await readWritingWorkspace(owner, state.id)).artifacts.find(
+      ({ kind }) => kind === "skeleton"
+    )!.text
+  ).toBe(draft.text);
+  await start("review", { reviewCandidateRevisionId: candidate.revisionId });
+  state = await recheck(9);
+  state = await adopt();
+  expect(
+    state.artifacts.find(({ kind }) => kind === "skeleton")!.revisionId
+  ).toBe(candidate.revisionId);
+  expect(
+    (
+      await prisma.writingRevision.findUniqueOrThrow({
+        where: { id: original.revisionId },
+      })
+    ).text
+  ).toBe(draft.text);
 });

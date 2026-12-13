@@ -3,7 +3,7 @@ import type { GenerationTask, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { chatCompletion } from "@/services/ai";
 import { productionShotHash } from "@/lib/assets/storyboard-shot-hash";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import { normalizeStoryboardAssetName } from "@/lib/assets/storyboard-intake";
 import {
   ASSET_ANALYSIS_SKILLS,
@@ -202,15 +202,17 @@ export async function getStoryboardAnalysis(
 
 const contracts = {
   recognize:
-    '输出 JSON {"assets":[{"kind":"prop","name":"服务费用接班表","description":"仅已有视觉证据","priority":"P0","reason":"理由","appearances":[{"shot":"传入的镜头key","quote":"镜头逐字引文"}],"aliases":[],"displayText":"确认的可见原文，可省略"}]}。kind 仅 character/location/prop。priority 可为 P0/P1/P2/review。每项须引用至少一个真实镜头。',
+    '输出 JSON {"assets":[{"kind":"prop","name":"服务费用接班表","description":"仅已有视觉证据","priority":"P0","reason":"理由","appearances":[{"shot":"传入的镜头key","quote":"镜头逐字引文"}],"aliases":[],"displayText":"确认的可见原文，可省略"}]}。kind 仅 character/location/prop。priority 可为 P0/P1/P2/review。每项须引用至少一个真实镜头。' +
+    '为即梦设定图提取人物换装、神兽和群像。人物实际穿过不同整套服装时，在同一 character 下另给 jimeng: {"identity":"各造型共用的可见脸型、发型、体态及辨识特征，不含服装","outfits":[{"name":"服装名","description":"本套服装的面料、剪裁、颜色、配饰及鞋履，仅基于证据","shot":"镜头key","quote":"能证明该人物此套服装的逐字引文"}]}。outfits 按出场顺序包含首套及后续每一套，重复造型合并，临时姿态及衣服破损不算换装。神兽、同族或异族群体明确入镜时，按独立 character 候选给 jimeng: {"subject":{"kind":"creature 或 same-clan 或 other-clan","shot":"镜头key","quote":"直接证明该神兽或该族群入镜的逐字引文"}}，description 记录其表面材质、体态、标志特征及可见的成员差异。仅提及或血统说明不作群像。普通候选省略 jimeng。',
   states:
     '输出 JSON {"states":[{"assetId":"已确认资产ID","shot":"镜头key","quote":"镜头逐字引文","start":"可见初态","end":"可见终态","variant":"首帧需补的状态图名称，可省略","displayText":"此状态的可见原文，可省略"}]}。只引用已确认资产。保持同一物件的身份，按镜头拆分。展示起止位置、开合、屏幕、页码、签认、持有与收纳。仅在可见细节必须固定时提出状态图。连续动作不要求额外出图。',
 };
 const builtin = {
   recognize:
-    "你是漫剧导演和资产设计师。合并同一人物、物件和连通空间，依据镜头而非名词列表决策。P0 是核心角色、核心空间和剧情或连戏必需道具。P1 是可复用但按需准备。P2 是普通背景和动作辅助道具，重复出现也可为P2。身份或细节待确认归review。电话声音没有角色图，遗像按载体判断。读得清的文件、屏显和付款页必须单列，手机接电话通常复用或随镜。不得编造文案、外貌、剧情和空间。默认角色场景9:16，道具1:1。",
+    "你是漫剧导演和资产设计师。合并同一人物、物件和连通空间，依据镜头决定资产用途。P0 是核心角色、核心空间和剧情或连戏必需道具。P1 是可复用但按需准备。P2 是普通背景和动作辅助道具，重复出现也可为P2。身份或细节待确认归review。电话声音没有角色图，遗像按载体判断。读得清的文件、屏显和付款页必须单列，手机接电话通常复用或随镜。" +
+    "人物描述记录原文可见的稳定特征与造型，同一人的不同服装沿用同一身份。特殊生物和群像仅在镜头明确出现且需要视觉参考时提取，记录有证据的共有外形和个体差异。场景描述记录门窗、通路、固定陈设、相对位置和主光方向。道具描述记录轮廓、材质、颜色、相对尺度、标记、可交互部位及已出现的状态。缺少证据的细节留空，剧情事实按原稿保留。",
   states:
-    "你是漫剧场记。依次核对全镜头的动作、持有人、页面、屏幕与空间。接班表空白和签认后同一版式。行李箱位置变化使用同一箱体。正本与副本身份不清时写待确认。照护记录翻页和交接是镜头状态。付款成功页按已知来源，勿编造日期、金额、人名或逐字文案。",
+    "你是漫剧场记。依次核对全镜头的动作、持有人、页面、屏幕与空间。记录镜头证据支持的破损、污渍或开合，延续未改变的材质、尺度和关键标记。接班表空白和签认后同一版式。行李箱位置变化使用同一箱体。正本与副本身份不清时写待确认。照护记录翻页和交接是镜头状态。付款成功页按已知来源，勿编造日期、金额、人名或逐字文案。",
 };
 
 async function getSource(userId: string, source: z.infer<typeof sourceZ>) {
@@ -570,6 +572,9 @@ export async function handleStoryboardAnalysis(
         key: item.key,
         id: assetId,
         name: reused?.name ?? item.name,
+        ...(candidate.kind === "prop" && item.displayText !== undefined
+          ? { displayText: item.displayText }
+          : {}),
       });
       for (const ref of candidate.appearances)
         (shotRefs[ref.shot] ??= []).push(assetId);

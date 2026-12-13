@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import { ProducerSettingsZ } from "@/lib/producer-run";
+import { writingProductionManifest } from "@/lib/screenplay/production-manifest";
 import {
   WritingStoreError as WritingHttpError,
   snapshotWritingWorkspace,
@@ -98,6 +99,7 @@ export async function handoffWritingUnit(
     const settings = workspace.settings as unknown as WritingSettings;
     const content = revision.content as Record<string, unknown>;
     const spec = settings.specification;
+    const production = writingProductionManifest(current, unit, spec);
     const estimated =
       typeof content.estimatedSeconds === "number"
         ? content.estimatedSeconds
@@ -154,6 +156,7 @@ export async function handoffWritingUnit(
             revisionId: revision.id,
             contentHash: revision.contentHash,
           },
+          writingProduction: production,
           producerReview: {
             createdByProducer: true,
             confirmed: {
@@ -175,6 +178,13 @@ export async function handoffWritingUnit(
       skeleton?.currentRevision?.content as { characters?: unknown } | undefined
     )?.characters;
     const cast = Array.isArray(castValue) ? castValue : [];
+    const plannedCast = Array.isArray(content.characterIds)
+      ? new Set(
+          content.characterIds.filter(
+            (id): id is string => typeof id === "string"
+          )
+        )
+      : new Set<string>();
     const previousMaps = await tx.writingHandoff.findMany({
       where: { workspaceId, userId },
       select: { characterMap: true },
@@ -192,7 +202,11 @@ export async function handoffWritingUnit(
       if (
         typeof c.id !== "string" ||
         typeof c.name !== "string" ||
-        !text.includes(c.name)
+        !(
+          plannedCast.has(c.id) ||
+          production.assets.characters.includes(c.name) ||
+          (!plannedCast.size && text.includes(c.name))
+        )
       )
         continue;
       const mapping = previousMaps

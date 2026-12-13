@@ -1,9 +1,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { chatCompletion } from "@/services/ai";
 import {
+  formatWritingArtifact,
   generateWritingArtifact,
   preflightWritingGeneration,
+  readWritingReviewResponse,
   WritingGenerationError,
+  WritingRepairRegressionError,
 } from "@/services/screenplay/generation";
 import {
   defaultWritingSettings,
@@ -18,6 +21,10 @@ import type {
 } from "@/lib/screenplay/types";
 import { writingPlanningImpact } from "@/lib/screenplay/planning-impact";
 import { computeWritingDependencies } from "@/services/screenplay/store";
+import {
+  writingIdeaContent,
+  writingStoryRequirements,
+} from "@/lib/screenplay/story-requirements";
 vi.mock("@/services/ai", () => ({ chatCompletion: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 const skeleton = {
@@ -89,6 +96,176 @@ const artifact = (): WritingArtifactSnapshot => ({
   review: null,
 });
 beforeEach(() => vi.clearAllMocks());
+
+function ideaContext(action: WritingGenerationContext["action"]) {
+  const ctx = context(action);
+  ctx.artifactKind = "idea";
+  ctx.settings.storyBrief = { audience: "家庭短剧观众" };
+  ctx.storyRequirements = writingStoryRequirements("老号", ctx.settings);
+  ctx.target = {
+    ...artifact(),
+    kind: "idea",
+    text: ctx.settings.requirements,
+    content: writingIdeaContent("老号", ctx.settings),
+  };
+  return ctx;
+}
+
+it("故事需求审核修复数组项间多余的右括号，保留报告证据并拒绝截断", async () => {
+  const ctx = ideaContext("review");
+  const evidence = [
+    { revisionId: ctx.target!.revisionId, quote: ctx.target!.text },
+  ];
+  const report = JSON.stringify({
+    protocol: 2,
+    summary: '原始意见保留 }},{ 和 "引文"。',
+    dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+      key,
+      status: "PASS",
+      score: 8,
+      evidence,
+      reason: "引用当前需求。",
+    })),
+    issues: [],
+    chains: [],
+    coveredEpisodes: [],
+  });
+  const content = report.replace('},{"key":', '}},{"key":');
+  expect(content).not.toBe(report);
+  vi.mocked(chatCompletion).mockResolvedValueOnce(content);
+  const result = await generateWritingArtifact(ctx, config);
+  expect(result.text).toBe(ctx.target!.text);
+  expect(result.review?.summary).toBe('原始意见保留 }},{ 和 "引文"。');
+  expect(result.review?.dimensions).toHaveLength(10);
+  expect(result.review?.dimensions[0].evidence).toContain(ctx.target!.text);
+  expect(chatCompletion).toHaveBeenCalledTimes(1);
+  expect(() =>
+    readWritingReviewResponse(content.slice(0, -2), ctx, config.model)
+  ).toThrow(WritingGenerationError);
+});
+
+it("故事需求分析只生成候选，并保留可核对的需求与参考引文", async () => {
+  const ctx = ideaContext("analyze_requirements");
+  ctx.referenceExcerpts = [
+    {
+      id: "ref-1",
+      hash: "h",
+      block: 0,
+      start: 0,
+      end: 8,
+      text: "深巷里有一间旧店",
+    },
+  ];
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({
+      analysis: "需要明确主角目标和执行场景。",
+      suggestions: [
+        {
+          id: "model-1",
+          field: "protagonistGoal",
+          value: "把旧餐馆重新开起来",
+          reason: "目标更具体",
+          evidence: "林秀兰重开老字号",
+        },
+        {
+          id: "model-2",
+          field: "background",
+          value: "老街商圈",
+          reason: "参考用作场景启发",
+          evidence: "深巷里有一间旧店",
+        },
+        {
+          id: "model-3",
+          field: "endingDirection",
+          value: "团圆结局可作候选",
+          reason: "留待作者选择",
+          evidence: "未提供的内容",
+        },
+      ],
+    })
+  );
+  const result = await generateWritingArtifact(ctx, config);
+  expect(result.text).toBe(ctx.target?.text);
+  expect(result.review).toBeUndefined();
+  expect(result.content).toMatchObject({
+    requirementsSuggestions: {
+      suggestions: [
+        { field: "protagonistGoal", evidence: "林秀兰重开老字号" },
+        { field: "background", evidence: "深巷里有一间旧店" },
+        { field: "endingDirection" },
+      ],
+    },
+  });
+  expect(JSON.stringify(result.content)).not.toContain("未提供的内容");
+  expect(preflightWritingGeneration(ctx).system).not.toContain(
+    "当前阶段 Skill（episode-screenplay-writer）"
+  );
+});
+
+it("需求按选中审核字段出候选，拒绝过时审核及非所选字段", async () => {
+  const ctx = ideaContext("revise");
+  ctx.review = {
+    id: "review-1",
+    status: "needs_review",
+    summary: "缺目标与背景",
+    dimensions: [],
+    readManifest: [],
+    createdAt: "",
+    model: "test",
+    contentHash: ctx.target!.contentHash,
+    dependenciesHash: ctx.target!.dependenciesHash,
+    issues: (["protagonistGoal", "background"] as const).map(
+      (requirementField) => ({
+        id: requirementField,
+        requirementField,
+        status: "FIX_REQUIRED",
+        repair: "automatic",
+        location: "故事需求",
+        message: "未填写",
+        evidence: "",
+        proposedChange: "补足信息",
+        severity: "warning",
+      })
+    ),
+  };
+  ctx.repairSelection = { reviewId: "review-1", issueIds: ["protagonistGoal"] };
+  expect(() =>
+    preflightWritingGeneration({
+      ...ctx,
+      repairSelection: { ...ctx.repairSelection!, reviewId: "old" },
+    })
+  ).toThrow("重新选择");
+  expect(() =>
+    preflightWritingGeneration({
+      ...ctx,
+      repairSelection: { ...ctx.repairSelection!, issueIds: ["unknown"] },
+    })
+  ).toThrow("重新选择");
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({
+      analysis: "补全已选问题。",
+      suggestions: [
+        {
+          id: "1",
+          field: "protagonistGoal",
+          value: "保住老字号",
+          reason: "缩小目标范围",
+        },
+        {
+          id: "2",
+          field: "background",
+          value: "老街商圈",
+          reason: "不在本轮范围",
+        },
+      ],
+    })
+  );
+  const result = await generateWritingArtifact(ctx, config);
+  expect(result.text).toBe(ctx.target?.text);
+  expect(result.content).toMatchObject({
+    requirementsSuggestions: { suggestions: [{ field: "protagonistGoal" }] },
+  });
+});
 it("历史个人 Skill 不参与新生成或解析", () => {
   const ctx = context();
   const entry = {
@@ -252,6 +429,7 @@ it("分集审核能引用较早审核通过的正文原句", () => {
     "当前阶段 Skill（screenplay-quality-auditor）"
   );
   expect(built.system).toContain("人物当时所知是否成立");
+  expect(built.system).toContain("引用删减处及其前后承接");
   expect(built.built.payload.continuityEvidence).toEqual([
     expect.objectContaining({
       unitKey: "e13",
@@ -299,6 +477,14 @@ it("各模块只注入对应 Skill，原稿解析不加入创作规则", () => {
     "当前阶段 Skill（short-drama-story-architect）"
   );
   expect(system("skeleton")).not.toContain("short-drama-story-craft");
+  expect(system("skeleton")).toContain("对龙套出场和次要支线逐一试删");
+  expect(system("skeleton")).toContain(
+    "每三至四集安排一次有前置伏笔的重要反转或关系变化"
+  );
+  expect(system("skeleton")).toContain(
+    "文件核验、办手续、咨询与调解只写影响当场选择的部分"
+  );
+  expect(system("skeleton")).toContain("在输出骨架前直接改正发现的问题");
   expect(system("review")).toContain("当前阶段 Skill（drama-story-doctor）");
   expect(system("review")).not.toContain("short-drama-story-architect");
   expect(system("parse")).not.toContain("当前阶段 Skill");
@@ -308,16 +494,55 @@ it("家庭标签保留可读层级，权益与照护约束进入写作提示", (
   ctx.settings.tags = [
     "world:reality:乡村社会:当代村庄",
     "conflict:wealth:拆迁补偿分配",
+    "conflict:wealth:财产争夺",
     "conflict:family:养老照护责任",
     "payoff:emotion:女性成长:女性觉醒",
   ];
-  const { payload } = preflightWritingGeneration(ctx).built;
+  ctx.settings.primaryConflictTag = "conflict:family:养老照护责任";
+  ctx.settings.tagStoryPositioning = "通过合法方式拿回财产与生活主动权。";
+  const {
+    built: { payload },
+    system,
+  } = preflightWritingGeneration(ctx);
   expect(payload.settings.tags).toContain("现实生活 / 乡村社会 / 当代村庄");
   expect(payload.settings.tags).toContain("关系与情绪 / 女性成长 / 女性觉醒");
   expect(payload.settings.tagGuidance?.join("\n")).toContain(
     "不足以预定补偿归属"
   );
   expect(payload.settings.tagGuidance?.join("\n")).toContain("现实可行的交接");
+  expect(payload.settings.tagGuidance?.join("\n")).toContain(
+    "分别交代登记权属、实际居住安排、签署或处置权限"
+  );
+  expect(payload.settings.tagCreativeConstraints).toMatchObject({
+    mainConflict: "家庭伦理冲突 / 养老照护责任",
+    supportingConflicts: [
+      "阶层财富冲突 / 拆迁补偿分配",
+      "阶层财富冲突 / 财产争夺",
+    ],
+    storyPositioning: ctx.settings.tagStoryPositioning,
+  });
+  expect(system).toContain(
+    "落实为人物行动、因果转折、伏笔、阶段兑现与每集钩子"
+  );
+});
+it("骨架提示使用已保存的剧名，默认名称留给模型拟定", () => {
+  const ctx = {
+    ...context(),
+    workspaceTitle: "《房本上的最后一笔》",
+    skeletonOptionCount: 2,
+  };
+  const { built, system } = preflightWritingGeneration(ctx);
+  expect(JSON.parse(built.serialized).workspaceTitle).toBe(ctx.workspaceTitle);
+  expect(system).toContain("每套方案沿用这个剧名");
+  expect(
+    preflightWritingGeneration({ ...ctx, workspaceTitle: "未命名剧本" }).built
+      .payload
+  ).not.toHaveProperty("workspaceTitle");
+});
+it("分集正文的实际写作提示保留对白取舍规则", () => {
+  const { system } = preflightWritingGeneration(staged("script"));
+  expect(system).toContain("对白优先压缩重复转述、无信息的应答和口头复读");
+  expect(system).toContain("确认每句回应仍有来由");
 });
 it("特别要求进入提示，续写使用原稿结尾并保留已发生事实", () => {
   const ctx = context();
@@ -509,6 +734,24 @@ const plan = () => ({
   continuityRecords: [],
   ending: "定下规矩",
 });
+it("解析已保存的结构化规划时逐字保留内容和伏笔，不请求模型", async () => {
+  const ctx = staged("plan");
+  const content = plan();
+  content.storylines[0].turns.push("保留后续反转的线索");
+  const text = JSON.stringify(content, null, 2);
+  const result = await generateWritingArtifact(
+    {
+      ...ctx,
+      action: "parse",
+      target: { ...artifact(), kind: "plan", content, text },
+    },
+    { model: "test" } as Parameters<typeof generateWritingArtifact>[1]
+  );
+  expect(result.content).toEqual(content);
+  expect(result.text).toBe(text);
+  expect(result.units).toEqual(content.units);
+  expect(chatCompletion).not.toHaveBeenCalled();
+});
 const outline = () => ({
   unitKey: "e1",
   title: "开门",
@@ -550,8 +793,28 @@ const script = () => ({
   events: [event()],
   estimatedSeconds: 12,
 });
+it("分集正文解析逐字保留首稿的段首、行尾和换行", async () => {
+  const ctx = staged("script");
+  const content = script();
+  content.text = `\n  ${content.text.replaceAll("\n", "\r\n")} \n`;
+  ctx.action = "parse";
+  ctx.target = {
+    ...artifact(),
+    kind: "script",
+    unitKey: "e1",
+    text: content.text,
+    content: { manualFirstDraft: true },
+    projectionStatus: "stale",
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(content));
+  const result = await generateWritingArtifact(ctx, {
+    model: "test",
+  } as Parameters<typeof generateWritingArtifact>[1]);
+  expect(result.text).toBe(content.text);
+  expect(result.content.text).toBe(content.text);
+});
 function staged(
-  kind: WritingArtifactSnapshot["kind"]
+  kind: Exclude<WritingArtifactSnapshot["kind"], "idea">
 ): WritingGenerationContext {
   const ctx = context(kind);
   ctx.artifactKind = kind;
@@ -623,6 +886,314 @@ it.each([
   expect(result.text.length).toBeGreaterThan(20);
   if (kind === "plan")
     expect(result.units?.map((u) => u.key)).toEqual(["e1", "e2"]);
+});
+
+function scriptRepair(original = script()): WritingGenerationContext {
+  const ctx = staged("script");
+  const target = {
+    ...artifact(),
+    kind: "script" as const,
+    unitKey: "e1",
+    content: original,
+    text: original.text,
+  };
+  return {
+    ...ctx,
+    action: "revise",
+    target,
+    review: {
+      status: "needs_review",
+      contentHash: target.contentHash,
+      dependenciesHash: target.dependenciesHash,
+      createdAt: "",
+      model: "test",
+      readManifest: [],
+      summary: "节奏需修订",
+      dimensions: [],
+      issues: [
+        {
+          dimensionKey: "rhythm",
+          severity: "warning",
+          location: "时长",
+          message: "合并重复说明",
+          evidence: "钥匙，我拿回来了。",
+          proposedChange: "聚焦钥匙交接",
+        },
+      ],
+    },
+  };
+}
+
+it("按选中问题修复规划，仅替换指定原文并保留其他分集", async () => {
+  const ctx = staged("plan");
+  ctx.action = "revise";
+  const data = plan();
+  const before = "把钥匙放在桌上让她看见";
+  const other = "进入餐馆当场定下新规";
+  data.units[0].summary = before;
+  data.units[1].summary = other;
+  ctx.target = {
+    ...artifact(),
+    kind: "plan",
+    content: data,
+    text: formatWritingArtifact("plan", data),
+  };
+  ctx.review = {
+    ...scriptRepair().review!,
+    id: "review-1",
+    issues: [
+      ["QC-1", before],
+      ["QC-2", other],
+    ].map(([id, evidence]) => ({
+      id,
+      severity: "warning",
+      status: "FIX_REQUIRED",
+      repair: "automatic",
+      location: "分集规划",
+      evidence,
+      message: "动作需更清楚",
+      proposedChange: "写清楚动作后果",
+    })),
+  };
+  ctx.repairSelection = { reviewId: "review-1", issueIds: ["QC-1"] };
+  const prompt = preflightWritingGeneration(ctx).built.payload;
+  expect(prompt.revisionIssues?.map((issue) => issue.id)).toEqual(["QC-1"]);
+  const selected = {
+    issueId: "QC-1",
+    field: "units.0.summary",
+    before,
+    after: "钥匙落在桌上，她及时认出",
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({ edits: [selected] })
+  );
+  const result = await generateWritingArtifact(ctx, config);
+  expect(result.units?.map((unit) => unit.summary)).toEqual([
+    selected.after,
+    other,
+  ]);
+  expect(result.content).toEqual({
+    ...data,
+    units: [{ ...data.units[0], summary: selected.after }, data.units[1]],
+  });
+
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({
+      edits: [
+        selected,
+        {
+          ...selected,
+          issueId: "QC-2",
+          field: "units.1.summary",
+          before: other,
+        },
+      ],
+    })
+  );
+  await expect(generateWritingArtifact(ctx, config)).rejects.toThrow(
+    "超出所选审核问题"
+  );
+  expect(() =>
+    preflightWritingGeneration({
+      ...ctx,
+      repairSelection: { ...ctx.repairSelection!, reviewId: "old" },
+    })
+  ).toThrow("重新选择");
+});
+
+it("节奏修复按实际正文拒绝扩写，允许短句补因果并排除分镜附录", async () => {
+  const ctx = scriptRepair();
+  const original = script();
+  const long = {
+    ...original,
+    text: `${original.text}\n△${"反复等待".repeat(10)}`,
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(long));
+  const error = await generateWritingArtifact(ctx, config).catch(
+    (reason) => reason
+  );
+  expect(error).toBeInstanceOf(WritingRepairRegressionError);
+  expect(error.message).toContain("本次上限");
+  expect(error.candidateText).toContain("反复等待");
+
+  const short = {
+    ...original,
+    text: `${original.text}\n△她指向门闩。\n【AI真人视频生成分镜提示词】\n${"近景门闩与屋内光线".repeat(25)}`,
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(short));
+  await expect(generateWritingArtifact(ctx, config)).resolves.toMatchObject({
+    text: short.text,
+  });
+});
+
+it("正文修订核对台词口播下限、稿件估时和其他集场次", async () => {
+  const ctx = scriptRepair();
+  const original = script();
+  ctx.settings.specification = {
+    medium: "short_drama",
+    episodeCount: 2,
+    targetEpisodeSeconds: 10,
+  };
+  for (const [candidate, message] of [
+    [
+      {
+        ...original,
+        text: original.text.replace(
+          "钥匙，我拿回来了。",
+          "我来解释这是我亲手一直保管到现在的那一把钥匙。"
+        ),
+        estimatedSeconds: 2,
+      },
+      "超过稿件估时",
+    ],
+    [{ ...original, estimatedSeconds: 15 }, "估时为15秒"],
+    [
+      { ...original, text: `${original.text}\n2-1 内 夜 店里\n△灯灭了。` },
+      "保留第1集",
+    ],
+  ] as const) {
+    vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(candidate));
+    const error = await generateWritingArtifact(ctx, config).catch(
+      (reason) => reason
+    );
+    expect(error).toBeInstanceOf(WritingRepairRegressionError);
+    expect(error.issues.join("\n")).toContain(message);
+  }
+});
+
+it("历史超目标的稿件保留可修复入口，正文和估时不能继续增长", async () => {
+  const original = script();
+  original.text += `\n△${"她站着没说话".repeat(24)}`;
+  original.estimatedSeconds = 140;
+  const ctx = scriptRepair(original);
+  ctx.settings.wordsPerUnit = 100;
+  const revised = {
+    ...original,
+    text: original.text.replace("钥匙，我拿回来了。", "钥匙，我收下了。"),
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(revised));
+  await expect(generateWritingArtifact(ctx, config)).resolves.toMatchObject({
+    text: revised.text,
+  });
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({ ...revised, estimatedSeconds: 141 })
+  );
+  await expect(generateWritingArtifact(ctx, config)).rejects.toThrow(
+    "本次上限为140秒"
+  );
+});
+
+it("修复保护明确要求保留的原句，非短剧估时沿用原合同", async () => {
+  const ctx = scriptRepair();
+  const original = script();
+  ctx.settings.mustKeep = "保留原句“钥匙，我拿回来了。”";
+  const revised = {
+    ...original,
+    text: original.text.replace("钥匙，我拿回来了。", "这把钥匙归我了。"),
+    estimatedSeconds: 150,
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(revised));
+  await expect(generateWritingArtifact(ctx, config)).rejects.toThrow(
+    "必须保留的原句"
+  );
+  ctx.settings.specification = {
+    medium: "film",
+    sceneCount: 2,
+    targetRuntimeSeconds: 120,
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(revised));
+  await expect(generateWritingArtifact(ctx, config)).resolves.toMatchObject({
+    text: revised.text,
+  });
+});
+
+it("局部修复不能移除已完整有效的骨架集号", async () => {
+  const ctx = staged("skeleton");
+  ctx.action = "revise";
+  const before = "第2集：她按约定再次开门。";
+  const content = { ...skeleton, synopsis: `第1集：她拿回了钥匙。\n${before}` };
+  ctx.target = {
+    ...artifact(),
+    content,
+    text: formatWritingArtifact("skeleton", content),
+  };
+  ctx.review = {
+    status: "needs_review",
+    contentHash: ctx.target.contentHash,
+    dependenciesHash: ctx.target.dependenciesHash,
+    createdAt: "",
+    model: "test",
+    readManifest: [],
+    summary: "尾声需要明确动作",
+    dimensions: [],
+    issues: [
+      {
+        severity: "warning",
+        location: "结尾",
+        message: "需要动作",
+        evidence: before,
+        proposedChange: "用按下门闩表现开门",
+      },
+    ],
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({
+      edits: [
+        {
+          issue: 1,
+          section: "synopsis",
+          before,
+          after: "结局：她按下门闩。",
+          reason: "补足可表演动作",
+        },
+      ],
+    })
+  );
+  await expect(generateWritingArtifact(ctx, config)).rejects.toThrow(
+    "保留各集并局部修复"
+  );
+});
+
+it("规划及分集只接收范围内已经确认且有来源的事实", () => {
+  const ctx = staged("script");
+  const source = ctx.artifacts.find(({ kind }) => kind === "plan")!;
+  const confirmed = {
+    kind: "prop" as const,
+    id: "confirmed-key",
+    unitKey: "e1",
+    path: "events.e1.open.props",
+    value: "钥匙由林秀兰持有",
+    source: {
+      kind: "confirmed_stage" as const,
+      artifactKind: source.kind,
+      revisionId: source.revisionId,
+      contentHash: source.contentHash,
+    },
+    status: "confirmed" as const,
+  };
+  ctx.storyFacts = [
+    confirmed,
+    { ...confirmed, id: "unconfirmed-key", status: "proposed" },
+    {
+      ...confirmed,
+      id: "unrelated-key",
+      source: { ...confirmed.source, revisionId: "unrelated" },
+    },
+    {
+      ...confirmed,
+      id: "stale-hash-key",
+      source: { ...confirmed.source, contentHash: "stale" },
+    },
+    { ...confirmed, id: "long-key", value: "证".repeat(6100) },
+  ];
+  const { built, system } = preflightWritingGeneration(ctx);
+  expect(JSON.parse(built.serialized).storyFacts).toEqual([confirmed]);
+  expect(system).toContain("均来自已确认的当前版本");
+  expect(built.readManifest).toContainEqual({
+    id: source.revisionId,
+    hash: source.contentHash,
+    scope: "full",
+  });
 });
 it("全剧规划使用当前已审核的骨架，待修意见随原稿传入", () => {
   const ctx = staged("plan");
@@ -1905,4 +2476,242 @@ it("选择骨架审核建议后拒绝模型提交未选建议的替换", async (
   const result = await generateWritingArtifact(ctx, config);
   expect(result.text).toBe(target.text.replace(before, after));
   expect(result.skeletonRevision?.pending).toEqual([]);
+});
+
+it("骨架审核保留核心报告并恢复独立可校验的附带因果链", () => {
+  const ctx = staged("skeleton");
+  ctx.action = "review";
+  const quote = "林秀兰当众收回钥匙。";
+  const synopsis = `第1集｜收钥匙\n${quote}\n第2集｜回家\n她同意儿子第二天来吃饭。`;
+  ctx.target = {
+    ...artifact(),
+    content: { ...skeleton, synopsis },
+    text: synopsis,
+  };
+  ctx.artifacts = [ctx.target];
+  const evidence = { revisionId: ctx.target.revisionId, episode: 1, quote };
+  const step = { phase: "首次建立", summary: "收回钥匙", evidence };
+  const chain = { subject: "钥匙", kind: "prop", steps: [step, step] };
+  const report = {
+    protocol: 2,
+    summary: "当前报告",
+    dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+      key,
+      status: "PASS",
+      score: 8,
+      reason: "核对已给原文。",
+      evidence: [evidence],
+    })),
+    issues: [],
+    chains: [chain, { ...chain, subject: "待核对" }],
+    coveredEpisodes: [1, 2],
+  };
+  const response = JSON.stringify(report).replace(
+    '}},{"phase":',
+    '},{"phase":'
+  );
+  const broken = response.replace(
+    JSON.stringify({ ...chain, subject: "待核对" }),
+    '{"subject":"待核对","kind":"prop","steps":[{]'
+  );
+  expect(broken).not.toBe(response);
+  const result = readWritingReviewResponse(broken, ctx, config.model);
+  expect(result.text).toBe(synopsis);
+  expect(result.review?.dimensions).toHaveLength(10);
+  expect(result.review?.summary).toContain("有 1 条附带因果链的结构无法恢复");
+  expect(result.review?.quality?.chains).toMatchObject([chain]);
+  expect(() =>
+    readWritingReviewResponse(broken.slice(0, -2), ctx, config.model)
+  ).toThrow("审核未返回有效 JSON");
+});
+
+it("十维新版审核保留已定位的跨集修复，独立标记失配证据和制作核验", async () => {
+  const ctx = staged("skeleton");
+  ctx.action = "review";
+  const first = "林秀兰当众收回钥匙。";
+  const second = "她同意儿子第二天来吃饭。";
+  const synopsis = `第1集｜收钥匙\n${first}\n第2集｜回家\n${second}`;
+  ctx.target = {
+    ...artifact(),
+    revisionNumber: 7,
+    content: { ...skeleton, synopsis },
+    text: synopsis,
+  };
+  ctx.artifacts = [ctx.target];
+  const revisionId = ctx.target.revisionId;
+  const one = { revisionId, episode: 1, quote: first };
+  const two = { revisionId, episode: 2, quote: second };
+  const baseIssue = {
+    dimensionKey: "causality",
+    requirementField: "specification",
+    priority: "P1",
+    status: "FIX_REQUIRED",
+    location: "第1–2集",
+    episodes: [1, 2],
+    evidence: [one, two],
+    message: "和解缺少前置行动",
+    why: "从收回钥匙到邀请吃饭之间没有行动",
+    impact: "削弱人物转折",
+    proposedChange: "先让儿子遵守归还钥匙的承诺",
+    crossEpisode: true,
+    acceptance: "先写归还，再有邀请",
+    comparison: {
+      before: second,
+      after: "儿子把钥匙交还后，她同意他次日来吃饭。",
+    },
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({
+      protocol: 2,
+      summary: "关键因果需修复",
+      coveredEpisodes: [1, 2],
+      dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+        key,
+        status: "PASS",
+        score: 8,
+        reason: "已审当前集节点",
+        evidence: [one],
+      })),
+      issues: [
+        baseIssue,
+        { ...baseIssue, dimensionKey: "character", priority: "P2" },
+        {
+          ...baseIssue,
+          dimensionKey: "continuity",
+          evidence: [{ ...one, episode: 2 }],
+          episodes: [2],
+          crossEpisode: false,
+          comparison: undefined,
+        },
+        {
+          ...baseIssue,
+          dimensionKey: "facts",
+          status: "VERIFY_REQUIRED",
+          priority: "P2",
+          followUp: "production",
+          evidence: [one],
+          episodes: [1],
+          crossEpisode: false,
+          comparison: undefined,
+          proposedChange: "核对门锁道具",
+        },
+      ],
+      chains: [
+        {
+          kind: "prop",
+          subject: "钥匙",
+          steps: [
+            { phase: "首次建立", evidence: one, summary: "收回钥匙" },
+            {
+              phase: "最终解决",
+              evidence: { ...two, quote: "原文中没有的内容" },
+              summary: "没有证据",
+            },
+          ],
+        },
+      ],
+    })
+  );
+  const { review } = await generateWritingArtifact(ctx, config);
+  expect(review?.status).toBe("needs_review");
+  expect(review?.quality?.version).toBe(7);
+  expect(review?.quality?.counts.P1).toBe(1);
+  expect(review?.quality?.counts.P2).toBe(0);
+  expect(review?.quality?.coveredEpisodes).toEqual([1, 2]);
+  expect(review?.quality?.chains[0].steps).toHaveLength(1);
+  expect(
+    review?.issues.find((issue) => issue.dimensionKey === "causality")
+  ).not.toHaveProperty("requirementField");
+  expect(
+    review?.issues.find((issue) => issue.dimensionKey === "causality")?.repair
+  ).toBe("automatic");
+  expect(
+    review?.issues.find((issue) => issue.dimensionKey === "continuity")?.status
+  ).toBe("INSUFFICIENT_EVIDENCE");
+  expect(review?.dimensions.find((item) => item.key === "facts")?.status).toBe(
+    "VERIFY_REQUIRED"
+  );
+});
+
+it("骨架修复识别含对白的逐条引文，允许同段上下文并保护相邻集", async () => {
+  const ctx = staged("skeleton");
+  ctx.action = "revise";
+  const quote = "周敏说：“那天在家签的。”";
+  const line = `${quote}林桂芳按住纸角。`;
+  const other = "林桂芳拿出住院材料。";
+  const synopsis = `第1集｜协议\n${line}\n第2集｜证据\n${other}`;
+  const target = {
+    ...artifact(),
+    text: synopsis,
+    content: { ...skeleton, synopsis },
+  };
+  ctx.target = target;
+  ctx.artifacts = [target];
+  const issue = {
+    severity: "warning" as const,
+    status: "FIX_REQUIRED" as const,
+    repair: "automatic" as const,
+    location: "第1—2集",
+    message: "需要准确写出时间",
+    evidence: `“${quote}”\n“${other}”`,
+    citations: [
+      { revisionId: target.revisionId, episode: 1, quote },
+      { revisionId: target.revisionId, episode: 2, quote: other },
+    ],
+    comparison: { before: quote, after: "周敏说是下午签的。" },
+    proposedChange: "说清下午的时间",
+  };
+  ctx.review = {
+    status: "needs_review",
+    summary: "补足原句",
+    dimensions: [],
+    issues: [
+      issue,
+      { ...issue, status: "VERIFY_REQUIRED", followUp: "production" },
+    ],
+    contentHash: target.contentHash,
+    dependenciesHash: target.dependenciesHash,
+    readManifest: [],
+    model: "test",
+    createdAt: "",
+    quality: {
+      protocol: 2,
+      revisionId: target.revisionId,
+      version: 1,
+      coveredEpisodes: [1, 2],
+      chains: [],
+      counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+      keyIssueIds: [],
+      repairOrder: [],
+      nextStage: "repair_required",
+    },
+  };
+  const { built, system } = preflightWritingGeneration(ctx);
+  expect(built.payload.revisionIssues).toMatchObject([
+    { number: 1, matched: [quote, other] },
+  ]);
+  expect(system).toContain("不得输出section=fact");
+
+  const after = "周敏说是下午签的。林桂芳按住纸角。";
+  const edits = (before: string) => ({
+    edits: (["synopsis", "text"] as const).map((section) => ({
+      section,
+      issue: 1,
+      before,
+      after,
+      reason: "补足时间线",
+    })),
+  });
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(edits(line)));
+  const result = await generateWritingArtifact(ctx, config);
+  expect(result.text).toBe(synopsis.replace(line, after));
+  expect(result.content.synopsis).toBe(result.text);
+  expect(result.content.facts).toEqual(skeleton.facts);
+
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify(edits(`${line}\n第2集｜证据`))
+  );
+  await expect(generateWritingArtifact(ctx, config)).rejects.toThrow(
+    "修复未落在审核引用所在段落"
+  );
 });

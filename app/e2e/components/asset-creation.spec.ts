@@ -695,8 +695,17 @@ for (const width of [390, 1366]) {
       route.fulfill({ json: [] })
     );
     await page.route("**/api/assets/storyboard-analysis**", (route) => {
-      if (route.request().method() === "GET")
-        return route.fulfill({ json: { data: task } });
+      if (route.request().method() === "GET") {
+        const id = new URL(route.request().url()).searchParams.get("id");
+        return route.fulfill({
+          json: {
+            data:
+              id === "analysis"
+                ? { ...initial, status: "COMPLETED", assets: [asset], saved }
+                : task,
+          },
+        });
+      }
       const input = route.request().postDataJSON();
       if (input.action === "recognize") {
         expect(input).toMatchObject({
@@ -747,6 +756,27 @@ for (const width of [390, 1366]) {
       page.getByRole("button", { name: "正在识别分镜资产…" })
     ).toBeDisabled();
     task = { ...initial, status: "COMPLETED", assets: [asset] };
+    await page.getByText("即梦资产提示词 · 1 条", { exact: true }).click();
+    await page
+      .getByLabel("要复制的提示词")
+      .selectOption({ label: "接班表 · 道具三视图 · 16:9" });
+    await expect(
+      page.getByRole("textbox", { name: "即梦提示词", exact: true })
+    ).toHaveValue(/哈苏 X1D[\s\S]*正面、侧面、背面三视图/);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: () => Promise.reject(new Error("剪贴板不可用")) },
+      });
+    });
+    await page
+      .getByRole("button", { name: "复制即梦提示词", exact: true })
+      .click();
+    await expect(
+      page.getByText("浏览器无法自动复制，已选中文字，请手动复制。", {
+        exact: true,
+      })
+    ).toBeVisible();
     await page.getByRole("button", { name: "确认 1 项资产" }).click();
     await page
       .getByRole("button", { name: "识别镜头状态", exact: true })
@@ -755,6 +785,29 @@ for (const width of [390, 1366]) {
     await page.getByLabel("出镜状态").fill("已签认");
     await page.getByRole("button", { name: "确认镜头状态" }).click();
     await expect(page.getByText(/状态已确认/)).toBeVisible();
+    await page.reload();
+    if ((await expand.getAttribute("aria-expanded")) === "false")
+      await expand.click();
+    await page.getByText("即梦资产提示词 · 1 条", { exact: true }).click();
+    await expect(
+      page.getByRole("textbox", { name: "全部即梦资产提示词", exact: true })
+    ).toHaveValue(/接班表[\s\S]*三视图/);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: (value: string) =>
+            Promise.resolve(
+              sessionStorage.setItem("copied-asset-prompts", value)
+            ),
+        },
+      });
+    });
+    await page.getByRole("button", { name: "复制全部即梦资产提示词" }).click();
+    await expect(page.getByText("已复制", { exact: true })).toBeVisible();
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("copied-asset-prompts"))
+    ).toContain("正面、侧面、背面三视图");
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(width);

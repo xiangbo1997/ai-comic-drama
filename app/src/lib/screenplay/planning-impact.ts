@@ -1,4 +1,4 @@
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import { WritingPlanZ } from "./contracts";
 import type { WritingArtifactSnapshot } from "./types";
 

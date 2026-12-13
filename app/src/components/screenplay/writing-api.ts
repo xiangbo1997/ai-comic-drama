@@ -11,6 +11,8 @@ export type WritingJobTarget = Pick<
   | "unitKey"
   | "reviewCandidateRevisionId"
   | "directRepair"
+  | "plannedRepair"
+  | "repairSelection"
 >;
 
 export async function writingRequest<T>(

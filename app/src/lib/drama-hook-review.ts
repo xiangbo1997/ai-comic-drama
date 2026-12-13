@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
 import { estimateSpeechSeconds } from "@/lib/shot-timing";
 import type {
   DramaScriptArtifact,

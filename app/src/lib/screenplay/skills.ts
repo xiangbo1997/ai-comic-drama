@@ -44,7 +44,7 @@ export const WRITING_SKILLS = {
 export const BUILTIN_WRITING_SKILLS = {
   [STORY_ARCHITECT_SKILL_ID]: {
     ...WRITING_SKILLS[STORY_ARCHITECT_SKILL_ID],
-    version: "1.3.0",
+    version: "1.3.3",
     scope: "story",
     shortDrama: true,
   },
@@ -68,14 +68,14 @@ export const BUILTIN_WRITING_SKILLS = {
     shortDrama: false,
   },
   [SCREENPLAY_WRITER_SKILL_ID]: {
-    version: "1.1.0",
+    version: "1.1.2",
     label: "分集剧本撰写",
     description: "逐集铺排因果、拆分节拍，并写成可表演的正文。",
     scope: "screenplay",
     shortDrama: true,
   },
   [SCREENPLAY_AUDITOR_SKILL_ID]: {
-    version: "1.2.0",
+    version: "1.2.2",
     label: "剧本质量审核",
     description: "按大纲、节拍和正文分别核对因果、对白、时长与连续性。",
     scope: "screenplay",

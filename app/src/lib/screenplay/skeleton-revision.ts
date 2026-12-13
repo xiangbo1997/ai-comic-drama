@@ -72,11 +72,15 @@ export function applySkeletonEdits(
   report: WritingReview | null,
   output: z.infer<typeof SkeletonEditsZ>,
   canonical: boolean,
-  selectedIssueNumbers?: readonly number[]
+  selectedIssueNumbers?: readonly number[],
+  exactIssues?: ReturnType<typeof skeletonRevisionIssues>
 ) {
-  const allowed = skeletonRevisionIssues(target, report, selectedIssueNumbers);
-  const supported = new Set(
-    allowed.filter((issue) => issue.actionable).map((issue) => issue.number)
+  const allowed =
+    exactIssues ?? skeletonRevisionIssues(target, report, selectedIssueNumbers);
+  const supported = new Map(
+    allowed
+      .filter((issue) => issue.actionable)
+      .map((issue) => [issue.number, issue])
   );
   const data = structuredClone(target.content) as z.infer<
     typeof WritingSkeletonZ
@@ -98,7 +102,20 @@ export function applySkeletonEdits(
   )
     throw new Error("有结构化改动缺少同一审核项的原稿替换");
   for (const item of output.edits) {
-    if (!supported.has(item.issue)) throw new Error("改动缺少当前审核的证据");
+    const issue = supported.get(item.issue);
+    if (!issue) throw new Error("改动缺少当前审核的证据");
+    if (
+      (report?.quality || exactIssues) &&
+      !issue.matched.some(
+        (quote) =>
+          quote.includes(item.before) ||
+          // 允许引用所在行的必要上下文，避免把相邻集或段落纳入替换。
+          (!/[\r\n]/.test(item.before) && item.before.includes(quote))
+      )
+    )
+      throw new Error(
+        `「${issue.location}」的修复未落在审核引用所在段落，请重试`
+      );
     if (item.section === "text") {
       if (!changes.some((change) => change.issue === item.issue))
         throw new Error("人工原稿的替换缺少对应结构改动");
@@ -123,6 +140,12 @@ export function applySkeletonEdits(
     byField.set(field, scoped);
     groups.set(row, byField);
   }
+  if (
+    exactIssues?.some(
+      (issue) => !changes.some((change) => change.issue === issue.number)
+    )
+  )
+    throw new Error("有选中的审核问题未形成有效修改，请核对候选后重试");
   for (const [row, byField] of groups) {
     const fields = row as Record<string, string>;
     for (const [field, edits] of byField)

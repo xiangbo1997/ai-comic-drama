@@ -1,0 +1,481 @@
+import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
+import {
+  QUALITY_PRIORITIES,
+  QUALITY_RULES,
+  type QualityCitation,
+  type QualityDimensionKey,
+  type QualityReviewOutput,
+} from "@/lib/screenplay/quality-review";
+import type {
+  WritingArtifactKind,
+  WritingArtifactSnapshot,
+  WritingDimension,
+  WritingGenerationContext,
+  WritingIssue,
+  WritingReview,
+} from "@/lib/screenplay/types";
+import { stableHash } from "@/lib/stable-hash";
+
+const reviewPriorities: Record<
+  WritingArtifactKind | "final_review",
+  readonly QualityDimensionKey[]
+> = {
+  idea: ["completeness", "antagonist", "causality", "emotion"],
+  skeleton: ["character", "antagonist", "causality"],
+  plan: ["causality", "rhythm", "continuity"],
+  outline: ["character", "causality", "rhythm", "continuity"],
+  beats: ["causality", "rhythm", "production", "continuity"],
+  script: ["character", "rhythm", "emotion", "production"],
+  final_review: [
+    "completeness",
+    "causality",
+    "production",
+    "continuity",
+    "facts",
+  ],
+};
+
+const ideaInapplicable: Partial<Record<QualityDimensionKey, string>> = {
+  rhythm: "故事需求只约定集数和目标时长，分集节奏由规划阶段审核。",
+  production: "故事需求阶段尚无场次、镜头或资产方案可供制作审核。",
+  continuity: "故事需求阶段尚无分集事件、场次和道具状态可供连续性审核。",
+};
+
+export function qualityReviewInstruction(ctx: WritingGenerationContext) {
+  const stage =
+    ctx.action === "final_review" ? "final_review" : ctx.artifactKind;
+  const focus =
+    stage === "final_review"
+      ? "全剧终审，核对各集正文或实际提供的摘录与上游。摘录只能支持被引事实，不能证明整集通过。"
+      : {
+          idea: "故事需求，判断已经保存的创意、创作要求和规格能否交给骨架与人物。只核对可辨认的主角处境、目标、主要阻力、基本行动因果和作品承诺。结局未定可以保留。",
+          skeleton:
+            "故事骨架，审核主线及各集结果、伏笔与兑现、人物转折和可视化冲突。依现有情节点估算容量，不要求成稿对白或实际读演。",
+          plan: "全剧规划，审核分集大纲、事件容量、跨集因果与关系和伏笔的改变，保留已经确定的骨架事实。先从目标规划的 units.summary、events.action 或 events.outcome 逐字挑选短引文，再判断该集可证明的问题。只引用既有叙事节点，审阅原文用目标规划的修订号。没有正文或实测的口播、停顿和镜头时长属于待核验事项。若现有节拍矛盾或具体动作容量已证明需改稿，引用当前分集依据后标需修复。",
+          outline:
+            "分集大纲，审核本集与前后集及全剧规划的衔接、人物行动、可视化冲突与情节容量。",
+          beats:
+            "分集节拍，审核本集动作、信息变化、场景切换和估计时长，并核对邻集状态。",
+          script:
+            "正式剧本，依据正文审核对白、表演动作、停顿、转场、冲突、结果与结尾。只评估可从稿件估计的时长，实际读演须另列核验。",
+        }[stage];
+  const scope =
+    stage === "idea"
+      ? `当前审核对象由 artifacts 中同一修订的梗概 text 和 storyRequirements 的结构化字段共同组成。结构化字段是作者已保存的需求与修改。只要某处已给出所需信息，就应计入当前证据，梗概可以概述，字段无需与梗概重复。明确冲突须引用现版两处相互排斥的原句；省略同一情节的展开细节不是冲突。需要确认缺失时，先逐项核对梗概及对应字段。字段表述已解决旧问题时，在该维度引用字段原文，不再报同一问题。priorRepairReview 仅用于逐项复核上轮仍相关的问题，当前版本为唯一结论来源。
+仅当整个当前需求缺少足以启动骨架的核心方向、明确的关键因果相互排斥或违反作者硬约束时，才标为 P0/P1。具体转发过程、精确台词、逐场行动、金额明细、现实手续和制作核验交给后续阶段；仍有价值的建议按 P2/P3 或 VERIFY_REQUIRED 留存。结局可以未定。mustKeep 和 avoid 是硬约束，minimize 是偏好。问题定位到可改的最小字段，缺失的核心字段允许省略引文；已写字段尚有具体缺陷时引用该字段原句。recheck 的缺口写进 issues 并附本版证据。以下维度填 NOT_APPLICABLE：${JSON.stringify(ideaInapplicable)}。summary 简述阶段结论及阻塞事项，评分由维度计分。`
+      : stage === "plan"
+        ? "规划已有每场动作或分段时间安排时，检查因果和表达资源是否具体。只有预计停顿、口播、实拍辨认时间不确定时，将相关意见写为 VERIFY_REQUIRED 并设置 followUp=readthrough，以便进入分集验证。不得把估计写成实测。"
+        : "";
+  return `独立审核当前版本，只输出审核报告。阶段要求：${focus}
+十维独立规则：${JSON.stringify(QUALITY_RULES)}
+本阶段重点维度 ${reviewPriorities[stage].join("、")} 按双倍权重计入已评总分，并逐项给出依据。${scope}
+每个维度给五种状态之一。PASS 引用支持结论的当前稿逐字原文。FIX_REQUIRED 指出已证实且需要改稿的问题。VERIFY_REQUIRED 说明具体待外部核实的问题及所需资料；如属读演或制作事项，给对应 followUp。INSUFFICIENT_EVIDENCE 说明缺少哪项本阶段必要信息或哪些提供的片段不足以判断。NOT_APPLICABLE 说明此阶段不承担的审核职责；finance 仅在当前材料没有影响剧情的收支、资金来源或经营约束时可标不适用。通过和修复状态可给证据支持的分数，其他状态 score=null。
+每个问题仅归到最相关的维度，按根因合并。${stage === "idea" ? "" : "本阶段不填写 requirementField。"}非分集文本的全局引用省略 episode。引用必须是同一来源中的逐字连续原句，逐条给 artifacts.id 对应 revisionId、可确认的集号和 quote，不能自行加【第N集】或省略号。涉及多集分别引各集并标 crossEpisode；同一稿的多个位置可一并修复，缺其他稿证据则说明。timingEvidence 是正文各场的最低口播估计和行数，不含实际表演停顿、动作与转场；审核 rhythm 时另行估量这些时间，引用具体超载段落。P0 为主线或交付失效，P1 为关键因果或人物转折断裂，P2 为局部实质问题，P3 为轻微改善。为什么是问题、影响、改法与验收标准分别给出；需要改稿时 comparison.before 取当前目标中可唯一定位的逐字原句，after 写最小替换建议。
+跟踪影响主线的事件、道具、秘密、承诺、债务、关系与伏笔。给已有的首次建立、触发事件、产生后果、证据出现、反转兑现、最终解决，各步必须有可核原文。阶段还未发生的环节用 openQuestion 标明，不补写事实。看到漏埋、漏收或结果无原因时，同时生成一条问题。coveredEpisodes 只列实际核对过的集。priorRepairReview 为旧问题清单，复审结合当前原文和相邻事件验证验收标准，已修复事项无需重复报错。
+${ctx.priorRepairReview?.quality || ctx.skeletonRepairChanges || ctx.reviewingSkeletonCandidate ? "复审必须填写 recheck，逐项核查原问题、必保设定和关联集的时间线、道具、知情、人物关系及资金。沿用原审核维度，对照原稿和候选，独立报告受这次修复影响而退步的内容和新问题。" : ""}`;
+}
+
+type EvidenceSource = {
+  id: string;
+  text: readonly string[];
+  episode?: number;
+};
+
+export function projectQualityReview({
+  output,
+  target,
+  sources,
+  expectedEpisodes,
+  availableEpisodes,
+  finalReview,
+  validation,
+  rechecking,
+  requireExactEvidence = false,
+}: {
+  output: QualityReviewOutput;
+  target: WritingArtifactSnapshot;
+  sources: EvidenceSource[];
+  expectedEpisodes: number[];
+  availableEpisodes: number[];
+  finalReview: boolean;
+  validation: WritingIssue[];
+  rechecking: boolean;
+  requireExactEvidence?: boolean;
+}) {
+  const stage = finalReview ? "final_review" : target.kind;
+  const inapplicable = stage === "idea" ? ideaInapplicable : {};
+  const hasQuote = ({ revisionId, quote, episode }: QualityCitation) =>
+    sources.some(
+      (source) =>
+        revisionId === source.id &&
+        (episode === undefined || source.episode === episode) &&
+        source.text.some((section) => section.includes(quote))
+    );
+  const isTarget = (citation: QualityCitation) =>
+    citation.revisionId === target.revisionId;
+  if (requireExactEvidence) {
+    const evidence = [
+      ...output.dimensions.flatMap((dimension) => dimension.evidence),
+      ...output.issues.flatMap((issue) => issue.evidence),
+      ...output.chains.flatMap((chain) =>
+        chain.steps.map((step) => step.evidence)
+      ),
+    ];
+    const invalid = evidence.find((citation) => !hasQuote(citation));
+    if (invalid)
+      throw new Error(
+        `审读引文在绑定版本中无法定位：${invalid.revisionId} ${invalid.quote}`
+      );
+  }
+  const allowedEpisodes = new Set([
+    ...expectedEpisodes,
+    ...sources.flatMap((source) => source.episode ?? []),
+  ]);
+  const issues: WritingIssue[] = [];
+  const seen = new Set<string>();
+  function add(issue: WritingIssue) {
+    const anchor = issue.citations
+      ?.map(({ revisionId, quote }) => [revisionId, quote])
+      .sort((a, b) => a.join().localeCompare(b.join()));
+    // 同一证据、同一位置的改稿诉求只计一次，先保留级别最高的条目。
+    const signature = stableHash([
+      issue.comparison?.before ?? (anchor?.length ? anchor : issue.location),
+      issue.status,
+      issue.comparison?.after ?? issue.proposedChange,
+      ...(issue.requirementField ? [issue.requirementField] : []),
+    ]);
+    if (seen.has(signature)) return;
+    seen.add(signature);
+    issues.push({ ...issue, id: `QC-${signature.slice(0, 12)}` });
+  }
+  const sorted = [...output.issues].sort((a, b) =>
+    a.priority.localeCompare(b.priority)
+  );
+  for (const raw of sorted) {
+    if (inapplicable[raw.dimensionKey]) continue;
+    const verified = raw.evidence.filter(hasQuote);
+    const targetQuotes = verified.filter(isTarget);
+    const citedEpisodes = new Set(
+      verified.flatMap((item) => item.episode ?? [])
+    );
+    const episodes = [...new Set(raw.episodes)].sort((a, b) => a - b);
+    const crossEpisode = raw.crossEpisode || episodes.length > 1;
+    const requirementField =
+      stage === "idea" ? raw.requirementField : undefined;
+    if (
+      requirementField === "endingDirection" &&
+      !raw.evidence.length &&
+      (
+        target.content.storyRequirements as
+          | { ending?: { status?: string } }
+          | undefined
+      )?.ending?.status !== "decided"
+    )
+      continue;
+    const storyRequirements = target.content.storyRequirements as
+      | {
+          brief?: Record<string, string>;
+          mustKeep?: string;
+          avoid?: string;
+          minimize?: string;
+          expression?: string;
+        }
+      | undefined;
+    const constraints = {
+      mustKeep: storyRequirements?.mustKeep,
+      avoid: storyRequirements?.avoid,
+      minimize: storyRequirements?.minimize,
+      expression: storyRequirements?.expression,
+    };
+    const value =
+      requirementField &&
+      (requirementField in constraints
+        ? constraints[requirementField as keyof typeof constraints]
+        : storyRequirements?.brief?.[requirementField]);
+    const fieldGap =
+      requirementField &&
+      requirementField !== "requirements" &&
+      requirementField !== "endingDirection" &&
+      !value &&
+      !raw.evidence.length &&
+      !episodes.length &&
+      !crossEpisode;
+    const verifiedFix =
+      fieldGap ||
+      (verified.length === raw.evidence.length &&
+        verified.length > 0 &&
+        episodes.every((episode) => allowedEpisodes.has(episode)) &&
+        (!crossEpisode ||
+          (episodes.length > 1 &&
+            episodes.every((episode) => citedEpisodes.has(episode)))));
+    const status =
+      raw.status === "FIX_REQUIRED" && !verifiedFix
+        ? "INSUFFICIENT_EVIDENCE"
+        : raw.status;
+    const missingAnchor = status !== raw.status;
+    const evidence =
+      targetQuotes.length === 1
+        ? targetQuotes[0].quote
+        : targetQuotes.map(({ quote }) => `“${quote}”`).join("\n");
+    const before = raw.comparison?.before;
+    const comparison =
+      before &&
+      targetQuotes.some(({ quote }) => quote === before) &&
+      [target.text, JSON.stringify(target.content)].some(
+        (source) =>
+          source.includes(before) &&
+          source.indexOf(before) === source.lastIndexOf(before)
+      )
+        ? raw.comparison
+        : undefined;
+    const repair =
+      status === "FIX_REQUIRED" &&
+      (targetQuotes.length > 0 || fieldGap) &&
+      (!crossEpisode || target.unitKey === "global") &&
+      (target.kind !== "skeleton" || !!comparison);
+    add({
+      status,
+      dimensionKey: raw.dimensionKey,
+      priority: raw.priority,
+      severity:
+        status === "FIX_REQUIRED"
+          ? raw.priority === "P0"
+            ? "critical"
+            : "warning"
+          : "suggestion",
+      ...(status === "VERIFY_REQUIRED" && raw.followUp
+        ? { followUp: raw.followUp }
+        : {}),
+      ...(repair ? { repair: "automatic" as const } : {}),
+      ...(comparison ? { comparison } : {}),
+      ...(requirementField && (fieldGap || targetQuotes.length)
+        ? { requirementField }
+        : {}),
+      location: raw.location,
+      message: raw.message,
+      evidence,
+      citations: verified,
+      why: missingAnchor
+        ? `当前版本缺少可校验的定位原句。模型意见：${raw.why}`
+        : raw.why,
+      impact: raw.impact,
+      proposedChange: raw.proposedChange,
+      episodes,
+      crossEpisode,
+      acceptance: raw.acceptance,
+    });
+  }
+  for (const issue of validation) {
+    add({
+      ...issue,
+      dimensionKey:
+        issue.location === "时长" && !inapplicable.rhythm
+          ? "rhythm"
+          : "completeness",
+      priority: issue.severity === "critical" ? "P0" : "P1",
+      status: "FIX_REQUIRED",
+      why: "当前文本或结构未满足该阶段的交付校验。",
+      impact: "影响当前稿件进入下一阶段。",
+      acceptance: "当前稿件通过对应结构或时长校验。",
+      crossEpisode: false,
+      episodes: [],
+    });
+  }
+  const covered = [
+    ...new Set(
+      output.coveredEpisodes.filter((episode) =>
+        availableEpisodes.includes(episode)
+      )
+    ),
+  ].sort((a, b) => a - b);
+  const missingEpisodes = expectedEpisodes.filter(
+    (episode) => !covered.includes(episode)
+  );
+  const keys = output.dimensions.map((item) => item.key);
+  const validKeys = new Set(keys).size === STORY_DOCTOR_DIMENSIONS.length;
+  const dimensions: WritingDimension[] = STORY_DOCTOR_DIMENSIONS.map(
+    ([key, label]) => {
+      const weight = reviewPriorities[stage].includes(key) ? 2 : 1;
+      const model = validKeys
+        ? output.dimensions.find((dimension) => dimension.key === key)
+        : undefined;
+      const matched = model?.evidence.filter(hasQuote) ?? [];
+      const related = issues.filter((issue) => issue.dimensionKey === key);
+      const inapplicableReason =
+        inapplicable[key] ??
+        (key === "finance" &&
+        model?.status === "NOT_APPLICABLE" &&
+        !related.length
+          ? model.reason
+          : undefined);
+      if (inapplicableReason)
+        return {
+          key,
+          label,
+          status: "NOT_APPLICABLE",
+          score: null,
+          reason: inapplicableReason,
+          evidence: [],
+        };
+      const fix = related.find((issue) => issue.status === "FIX_REQUIRED");
+      const verify = related.find(
+        (issue) => issue.status === "VERIFY_REQUIRED"
+      );
+      const missing = related.find(
+        (issue) => issue.status === "INSUFFICIENT_EVIDENCE"
+      );
+      const targetEvidence =
+        matched.some(isTarget) ||
+        (finalReview && matched.some((item) => item.episode !== undefined));
+      const verifiedDimension = !!model && targetEvidence;
+      const passed = model?.status === "PASS" && verifiedDimension;
+      const verification =
+        verify || (model?.status === "VERIFY_REQUIRED" && verifiedDimension);
+      const status = fix
+        ? "FIX_REQUIRED"
+        : missing && !passed
+          ? "INSUFFICIENT_EVIDENCE"
+          : verification
+            ? "VERIFY_REQUIRED"
+            : passed
+              ? "PASS"
+              : "INSUFFICIENT_EVIDENCE";
+      return {
+        key,
+        label,
+        status,
+        score:
+          (status === "PASS" || status === "FIX_REQUIRED") &&
+          verifiedDimension &&
+          model.status === status
+            ? (model?.score ?? null)
+            : null,
+        weight,
+        reason:
+          fix?.message ??
+          (!passed ? missing?.why : undefined) ??
+          verify?.message ??
+          (passed ||
+          model?.status === "INSUFFICIENT_EVIDENCE" ||
+          (model?.status === "VERIFY_REQUIRED" && verifiedDimension)
+            ? matched.length < model.evidence.length
+              ? `${model.reason} 部分引文无法定位，已略去；结论依下列可核对的引文。`
+              : model.reason
+            : model?.status === "NOT_APPLICABLE"
+              ? "该维度属于本阶段审核范围，需要当前稿件证据支持结论。"
+              : "缺少该维度可定位的当前原文或结构化审核结论，请复审核对。"),
+        evidence: matched.filter(isTarget).map((item) => item.quote),
+      };
+    }
+  );
+  const chains = output.chains.flatMap((chain) => {
+    const steps = chain.steps.filter(({ evidence }) => hasQuote(evidence));
+    return steps.length
+      ? [
+          {
+            ...chain,
+            steps,
+            ...(steps.length < chain.steps.length
+              ? { openQuestion: "部分链路引文未能定位，需以当前稿件复核。" }
+              : {}),
+          },
+        ]
+      : [];
+  });
+  const defects = issues
+    .filter((issue) => issue.status === "FIX_REQUIRED")
+    .sort((a, b) => a.priority!.localeCompare(b.priority!));
+  const isBlocking = (issue: WritingIssue) =>
+    stage !== "idea" || issue.priority === "P0" || issue.priority === "P1";
+  const applicableRechecks = output.recheck
+    ? Object.entries(output.recheck).filter(
+        ([key, result]) =>
+          result !== "unknown" ||
+          !dimensions.some(
+            (dimension) =>
+              dimension.status === "NOT_APPLICABLE" &&
+              dimension.key === (key === "timeline" ? "continuity" : key)
+          )
+      )
+    : [];
+  const recheckMissing =
+    rechecking &&
+    (stage === "idea"
+      ? output.recheck?.protectedSettings === "unknown"
+      : !output.recheck ||
+        applicableRechecks.some(([, result]) => result === "unknown"));
+  const recheckFailed =
+    stage !== "idea" &&
+    rechecking &&
+    !!output.recheck &&
+    Object.values(output.recheck).includes("issues");
+  const needsEvidence =
+    !validKeys ||
+    missingEpisodes.length > 0 ||
+    recheckMissing ||
+    issues.some(
+      (issue) => issue.status === "INSUFFICIENT_EVIDENCE" && isBlocking(issue)
+    ) ||
+    dimensions.some(
+      (dimension) =>
+        dimension.status === "INSUFFICIENT_EVIDENCE" &&
+        (stage !== "idea" ||
+          dimension.key === "completeness" ||
+          dimension.key === "causality")
+    );
+  const status =
+    defects.some(isBlocking) || recheckFailed
+      ? "needs_review"
+      : needsEvidence
+        ? "unknown"
+        : "pass";
+  const nextStage =
+    status === "needs_review"
+      ? "repair_required"
+      : status === "unknown"
+        ? "evidence_required"
+        : issues.some((issue) => issue.status === "VERIFY_REQUIRED") ||
+            dimensions.some(
+              (dimension) => dimension.status === "VERIFY_REQUIRED"
+            )
+          ? "ready_with_verification"
+          : stage === "idea" &&
+              (defects.length ||
+                dimensions.some(
+                  ({ status }) => status === "INSUFFICIENT_EVIDENCE"
+                ))
+            ? "ready_with_suggestions"
+            : "ready";
+  const quality: NonNullable<WritingReview["quality"]> = {
+    protocol: 2,
+    revisionId: target.revisionId,
+    version: target.revisionNumber ?? target.version,
+    coveredEpisodes: covered,
+    chains,
+    counts: Object.fromEntries(
+      QUALITY_PRIORITIES.map((priority) => [
+        priority,
+        defects.filter((issue) => issue.priority === priority).length,
+      ])
+    ) as NonNullable<WritingReview["quality"]>["counts"],
+    keyIssueIds: defects.slice(0, 3).map((issue) => issue.id!),
+    repairOrder: defects.map((issue) => issue.id!),
+    nextStage,
+  };
+  return {
+    status: status as WritingReview["status"],
+    summary: [
+      output.summary,
+      missingEpisodes.length
+        ? `本轮缺少第 ${missingEpisodes.join("、")} 集的审核覆盖。`
+        : "",
+      recheckMissing ? "修复后仍缺必要复审依据。" : "",
+      recheckFailed ? "修复后仍有未解决的连续性或必保设定问题。" : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    dimensions,
+    issues,
+    quality,
+  };
+}

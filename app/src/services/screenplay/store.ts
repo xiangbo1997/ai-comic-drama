@@ -4,7 +4,12 @@ import {
   writingPlanningImpact,
 } from "@/lib/screenplay/planning-impact";
 import { prisma } from "@/lib/prisma";
-import { stableHash } from "@/lib/short-video/hash";
+import { stableHash } from "@/lib/stable-hash";
+import {
+  writingReferencePurpose,
+  type WritingReferencePurpose,
+} from "@/lib/screenplay/reference-purpose";
+import { writingTagSelectionError } from "@/lib/screenplay/tags";
 import { resolveBuiltinWritingSkills } from "./builtin-skills";
 import {
   isBundledWritingSkillId,
@@ -25,11 +30,39 @@ import {
   writingUnitKeyOrder,
 } from "@/lib/screenplay/continuity";
 import {
+  selectWritingStoryFacts,
+  writingFactLedger,
+} from "@/lib/screenplay/story-facts";
+import {
+  writingCausalLinks,
+  writingDependencyImpact,
+  writingPlanEpisodeInput,
+} from "@/lib/screenplay/story-dependencies";
+import {
+  STORY_BRIEF_FIELDS,
+  STORY_CONSTRAINT_FIELDS,
+  upgradeWritingRequirements,
+  writingBaselineSettings,
+  writingCreativeSettings,
+  writingIdeaContent,
+  writingStoryRequirements,
+  type WritingConfirmedRequirements,
+} from "@/lib/screenplay/story-requirements";
+import {
+  readWritingRequirementsAnalysis,
+  readWritingRequirementsSuggestions,
+} from "@/lib/screenplay/requirements-suggestions";
+import {
   WritingSettingsZ,
+  WritingRepairSelectionZ,
+  selectedWritingRepairIssues,
   WritingPlanZ,
+  currentReview,
+  compareSkeletonRepairReviews,
   writingRevisionIssues,
   skeletonCandidateArtifact,
   planningCandidateArtifact,
+  batchCandidateArtifact,
   writingReviewMatchesArtifact,
   WritingRunScopeZ,
   writingScopeMatchesPlan,
@@ -41,6 +74,8 @@ import {
   nextWritingStep,
   writingProgress,
   writingReferenceSearchTerms,
+  validateEpisodeText,
+  WritingScriptTextZ,
 } from "@/lib/screenplay/contracts";
 import { type SkeletonRevisionDetails } from "@/lib/screenplay/skeleton-revision";
 import type {
@@ -99,15 +134,46 @@ export const writingJson = (value: unknown): Prisma.InputJsonValue =>
   JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 const jsonObject = (value: Prisma.JsonValue) =>
   value && typeof value === "object" && !Array.isArray(value) ? value : {};
+function splitWritingSettings(raw: Prisma.JsonValue) {
+  const { requirementsBaseline, ...settings } = jsonObject(raw);
+  return {
+    settings: settings as unknown as WritingSettings,
+    requirementsBaseline:
+      requirementsBaseline &&
+      typeof requirementsBaseline === "object" &&
+      !Array.isArray(requirementsBaseline) &&
+      typeof requirementsBaseline.revisionId === "string" &&
+      typeof requirementsBaseline.contentHash === "string"
+        ? (requirementsBaseline as unknown as WritingConfirmedRequirements)
+        : null,
+  };
+}
+
+export function writingWorkflowSnapshot(
+  snapshot: WritingSnapshot
+): WritingSnapshot {
+  return {
+    ...snapshot,
+    settings: writingBaselineSettings(
+      snapshot.settings,
+      snapshot.requirementsBaseline
+    ),
+  };
+}
 export function readWritingSkeletonOptionCount(snapshot: Prisma.JsonValue) {
   const { skeletonOptionCount } = jsonObject(snapshot);
   return skeletonOptionCount === 2 || skeletonOptionCount === 3
     ? skeletonOptionCount
     : 1;
 }
+export function readWritingJobTitle(snapshot: Prisma.JsonValue) {
+  const { workspaceTitle } = jsonObject(snapshot);
+  return typeof workspaceTitle === "string" ? workspaceTitle : undefined;
+}
 export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
   const fields = jsonObject(snapshot);
   return {
+    plannedRepair: fields.plannedRepair === true,
     directRepair:
       fields.directRepair === true || fields.skeletonRepair === true,
     candidateId:
@@ -124,6 +190,8 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
         : undefined,
     reviewId:
       typeof fields.baseReviewId === "string" ? fields.baseReviewId : undefined,
+    repairSelection: WritingRepairSelectionZ.safeParse(fields.repairSelection)
+      .data,
     revisionIssueNumbers: Array.isArray(fields.revisionIssueNumbers)
       ? fields.revisionIssueNumbers.filter(
           (n): n is number => typeof n === "number"
@@ -162,20 +230,42 @@ function checkVersion(actual: number, expected: number) {
 }
 export { writingUnitKeyOrder };
 export function computeWritingDependencies(
-  snapshot: Pick<WritingSnapshot, "settings" | "artifacts" | "references">,
+  snapshot: Pick<WritingSnapshot, "settings" | "artifacts" | "references"> &
+    Partial<Pick<WritingSnapshot, "title" | "requirementsBaseline">>,
   kind: WritingArtifactKind,
-  unitKey: string
+  unitKey: string,
+  useFullPlan = false
 ) {
+  const baseline = kind === "idea" ? null : snapshot.requirementsBaseline;
+  const effectiveSettings = writingBaselineSettings(
+    snapshot.settings,
+    baseline
+  );
   const kinds = writingUpstreamKinds(kind);
-  const refs = snapshot.references
-    .filter((r) => snapshot.settings.referenceIds.includes(r.id))
+  const refs = (baseline?.references ?? snapshot.references)
+    .filter((r) => effectiveSettings.referenceIds.includes(r.id))
     .map((r) => ({ id: r.id, hash: r.hash }))
     .sort((a, b) => a.id.localeCompare(b.id));
+  if (kind === "idea" && effectiveSettings.requirementsFormat === 2)
+    return stableHash({
+      title: snapshot.title,
+      settings: writingCreativeSettings(effectiveSettings),
+      refs,
+    });
   const source = snapshot.artifacts.filter(
     (a) =>
       kinds.includes(a.kind) &&
       (a.unitKey === "global" || a.unitKey === unitKey)
   );
+  const scopedPlan =
+    !useFullPlan &&
+    unitKey !== "global" &&
+    effectiveSettings.specification.medium === "short_drama"
+      ? writingPlanEpisodeInput(
+          source.find((a) => a.kind === "plan"),
+          unitKey
+        )
+      : undefined;
   const previous = snapshot.artifacts
     .filter(
       (a) =>
@@ -187,9 +277,12 @@ export function computeWritingDependencies(
       (a, b) => writingUnitKeyOrder(b.unitKey) - writingUnitKeyOrder(a.unitKey)
     )
     .slice(0, 2);
-  const continuity = selectWritingContinuity(snapshot, unitKey);
+  const continuity = selectWritingContinuity(
+    { ...snapshot, settings: effectiveSettings },
+    unitKey
+  );
   // 保留已有稿件的依赖摘要格式。规划偏好只用于执行，不进入故事版本。
-  const settings = writingStorySettings(snapshot.settings);
+  const settings = writingStorySettings(effectiveSettings);
   const review = snapshot.settings.skeletonSettings;
   const reviewSettings =
     kind === "skeleton"
@@ -204,12 +297,23 @@ export function computeWritingDependencies(
     schemaVersion: 1,
     promptVersion: "writing-v1",
     settings,
+    ...(settings.storyBrief || baseline
+      ? { storyTitle: baseline?.title ?? snapshot.title }
+      : {}),
+    ...(baseline
+      ? {
+          requirementsBaseline: {
+            revisionId: baseline.revisionId,
+            contentHash: baseline.contentHash,
+          },
+        }
+      : {}),
     // 两个任务共用骨架版本；配置相同时沿用已有的依赖摘要。
     ...(stableHash(reviewSettings) !== stableHash(settings)
       ? { reviewSettings }
       : {}),
     ...(kind === "skeleton" &&
-    snapshot.settings.specification.medium === "short_drama" &&
+    effectiveSettings.specification.medium === "short_drama" &&
     snapshot.settings.skeletonSettings?.storyDoctorEnabled === false
       ? { storyDoctorEnabled: false }
       : {}),
@@ -219,8 +323,9 @@ export function computeWritingDependencies(
     sources: [...source, ...previous]
       .map((a) => ({
         id: a.id,
-        revision: a.revisionId,
-        hash: a.contentHash,
+        revision:
+          a.kind === "plan" && scopedPlan ? "episode-plan-v1" : a.revisionId,
+        hash: a.kind === "plan" && scopedPlan ? scopedPlan.hash : a.contentHash,
       }))
       .sort((a, b) => a.id.localeCompare(b.id)),
   });
@@ -240,28 +345,55 @@ const jobSnapshot = ({
   snapshot?: Prisma.JsonValue;
 }): WritingJobSnapshot => ({
   ...job,
+  ...writingJobSkills(snapshot),
   reviewCandidateRevisionId: readWritingRevisionJob(snapshot ?? null)
     .candidateId,
+  repairSelection: readWritingRevisionJob(snapshot ?? null).repairSelection,
   ...(readWritingRevisionJob(snapshot ?? null).directRepair
     ? { directRepair: true }
+    : {}),
+  ...(readWritingRevisionJob(snapshot ?? null).plannedRepair
+    ? { plannedRepair: true }
     : {}),
   action: job.action as WritingJobSnapshot["action"],
   artifactKind: job.artifactKind as WritingArtifactKind,
   createdAt: job.createdAt.toISOString(),
   updatedAt: job.updatedAt.toISOString(),
 });
+function writingJobSkills(snapshot?: Prisma.JsonValue) {
+  const execution = readWritingExecution(snapshot ?? null);
+  if (!execution) return {};
+  return {
+    skills: [
+      ...execution.builtinSkills.map(({ id, label, version }) => ({
+        id,
+        label,
+        version,
+      })),
+      ...(execution.personalSkills ?? []).map(({ id, name, version }) => ({
+        id,
+        label: name,
+        version: String(version),
+      })),
+    ],
+  };
+}
 const refSnapshot = (ref: {
   id: string;
   title: string;
   text: string;
   contentHash: string;
   blocks: Prisma.JsonValue;
+  purpose: string;
+  notes: string;
   createdAt: Date;
 }): WritingReferenceSnapshot => ({
   id: ref.id,
   title: ref.title,
   length: ref.text.length,
   hash: ref.contentHash,
+  purpose: writingReferencePurpose(ref.purpose),
+  notes: ref.notes,
   blocks: Array.isArray(ref.blocks) ? ref.blocks.length : 0,
   createdAt: ref.createdAt.toISOString(),
 });
@@ -361,7 +493,7 @@ export async function snapshotWritingWorkspace(
       AND (snapshot->>'auto'='true' OR jsonb_typeof(snapshot->'scope')='object')
     ORDER BY "createdAt" DESC,id DESC LIMIT 1
   `;
-  const settings = w.settings as unknown as WritingSettings;
+  const { settings, requirementsBaseline } = splitWritingSettings(w.settings);
   const references = w.references.map(refSnapshot);
   const planRevision = w.artifacts.find(
     (a) => a.kind === "plan" && a.unitKey === "global"
@@ -376,7 +508,13 @@ export async function snapshotWritingWorkspace(
     : [];
   const finalReview = planReviews.find(isFinalPlanReview) ?? null;
   const skeletonDependencies = computeWritingDependencies(
-    { settings, references, artifacts: [] },
+    {
+      settings,
+      references,
+      artifacts: [],
+      title: w.title,
+      requirementsBaseline,
+    },
     "skeleton",
     "global"
   );
@@ -415,6 +553,11 @@ export async function snapshotWritingWorkspace(
           : undefined;
       const candidate = skeletonCandidates ? undefined : newest;
       const manifest = jsonObject(candidate?.inputManifest ?? null);
+      const currentIdeaCandidate =
+        a.kind !== "idea" ||
+        (manifest.targetRevisionId === rev?.id &&
+          candidate?.dependenciesHash === rev?.dependenciesHash &&
+          (!manifest.baseReviewId || manifest.baseReviewId === review?.id));
       const priorDepth = jsonObject(
         rev?.inputManifest ?? null
       ).automaticRevisionDepth;
@@ -422,6 +565,9 @@ export async function snapshotWritingWorkspace(
         | SkeletonRevisionDetails
         | undefined;
       const candidateReport = candidate?.reviews?.[0];
+      const batch = jsonObject(
+        (manifest.batchRepair as Prisma.JsonValue) ?? null
+      );
       const revisionStale =
         manifest.targetRevisionId !== rev?.id ||
         (!!manifest.baseReviewId && manifest.baseReviewId !== review?.id) ||
@@ -432,6 +578,7 @@ export async function snapshotWritingWorkspace(
         kind: a.kind as WritingArtifactKind,
         unitKey: a.unitKey,
         revisionId: rev?.id ?? "",
+        revisionNumber: rev?.number,
         version: a.version,
         content: (rev?.content ?? {}) as Record<string, unknown>,
         text: rev?.text ?? "",
@@ -461,55 +608,104 @@ export async function snapshotWritingWorkspace(
           ? { automaticRevisionFailed: true }
           : {}),
         skeletonCandidates,
-        candidate: candidate
-          ? {
-              revisionId: candidate.id,
-              contentHash: candidate.contentHash,
-              text: candidate.text,
-              content: candidate.content as Record<string, unknown>,
-              ...(a.kind === "plan" && manifest.planningRevision === true
-                ? {
-                    planningRevision: {
-                      stale: a.stale || revisionStale,
-                      review: candidateReport
-                        ? reviewSnapshot(candidateReport)
-                        : null,
-                    },
-                  }
-                : {}),
-              ...(revisionDetails
-                ? {
-                    skeletonRevision: {
-                      ...revisionDetails,
-                      stale: revisionStale,
-                      parentRevisionId: readWritingRevisionJob(
-                        candidate.inputManifest
-                      ).parentRevisionId,
-                      parentReviewId: readWritingRevisionJob(
-                        candidate.inputManifest
-                      ).parentReviewId,
-                      review: candidateReport
-                        ? {
-                            ...(candidateReport.report as unknown as WritingReview),
-                            id: candidateReport.id,
-                            status:
-                              candidateReport.status as WritingReview["status"],
-                            contentHash: candidateReport.contentHash,
-                            dependenciesHash: candidateReport.dependenciesHash,
-                          }
-                        : null,
-                    },
-                  }
-                : {}),
-            }
-          : undefined,
+        candidate:
+          candidate && currentIdeaCandidate
+            ? {
+                revisionId: candidate.id,
+                revisionNumber: candidate.number,
+                contentHash: candidate.contentHash,
+                text: candidate.text,
+                content: candidate.content as Record<string, unknown>,
+                ...(a.kind === "idea" && manifest.action === "revise"
+                  ? { requirementsRepair: true }
+                  : {}),
+                ...(a.kind === "script" &&
+                typeof batch.batchId === "string" &&
+                typeof batch.reviewId === "string" &&
+                typeof batch.issueId === "string" &&
+                typeof batch.baseRevisionId === "string"
+                  ? {
+                      batchRepair: {
+                        batchId: batch.batchId,
+                        reviewId: batch.reviewId,
+                        issueId: batch.issueId,
+                        baseRevisionId: batch.baseRevisionId,
+                        stale:
+                          a.stale ||
+                          batch.baseRevisionId !== rev?.id ||
+                          candidate.dependenciesHash !== rev?.dependenciesHash,
+                        review: candidateReport
+                          ? reviewSnapshot(candidateReport)
+                          : null,
+                      },
+                    }
+                  : {}),
+                ...(a.kind === "plan" && manifest.planningRevision === true
+                  ? {
+                      planningRevision: {
+                        stale: a.stale || revisionStale,
+                        review: candidateReport
+                          ? reviewSnapshot(candidateReport)
+                          : null,
+                      },
+                    }
+                  : {}),
+                ...(revisionDetails
+                  ? {
+                      skeletonRevision: {
+                        ...revisionDetails,
+                        stale: revisionStale,
+                        ...(manifest.plannedRepair === true
+                          ? { plannedRepair: true }
+                          : {}),
+                        parentRevisionId: readWritingRevisionJob(
+                          candidate.inputManifest
+                        ).parentRevisionId,
+                        parentReviewId: readWritingRevisionJob(
+                          candidate.inputManifest
+                        ).parentReviewId,
+                        review: candidateReport
+                          ? {
+                              ...(candidateReport.report as unknown as WritingReview),
+                              id: candidateReport.id,
+                              status:
+                                candidateReport.status as WritingReview["status"],
+                              contentHash: candidateReport.contentHash,
+                              dependenciesHash:
+                                candidateReport.dependenciesHash,
+                            }
+                          : null,
+                      },
+                    }
+                  : {}),
+              }
+            : undefined,
       };
     });
+  const activeIdea = artifacts.find((artifact) => artifact.kind === "idea");
+  const recentAnalysis = activeIdea?.revisionId
+    ? await db.writingJob.findFirst({
+        where: {
+          workspaceId: id,
+          action: "inspect_requirements",
+          targetRevisionId: activeIdea.revisionId,
+          dependenciesHash: activeIdea.dependenciesHash,
+          status: "SUCCEEDED",
+        },
+        orderBy: { createdAt: "desc" },
+        select: { snapshot: true },
+      })
+    : null;
   const result: WritingSnapshot = {
     id: w.id,
     title: w.title,
     version: w.version,
     settings,
+    storyRequirements: writingStoryRequirements(w.title, settings),
+    requirementsAnalysis: readWritingRequirementsAnalysis(
+      jsonObject(recentAnalysis?.snapshot ?? null)
+    ),
+    requirementsBaseline,
     status: w.status,
     runMode: w.runMode as "step" | "auto",
     runScope: readWritingRunScope(authorizations[0]?.snapshot),
@@ -536,7 +732,127 @@ export async function snapshotWritingWorkspace(
     jobs: w.jobs.map(jobSnapshot),
     updatedAt: w.updatedAt.toISOString(),
   };
-  return currentWritingProjection(result);
+  const projection = currentWritingProjection(result);
+  const revisionSources = new Map<string, string>();
+  const parents = new Map<string, string>();
+  for (const artifact of w.artifacts) {
+    const revision = artifact.currentRevision;
+    if (!revision) continue;
+    revisionSources.set(revision.id, revision.source);
+    if (!["skeleton", "plan", "outline", "script"].includes(artifact.kind))
+      continue;
+    const manifest = jsonObject(revision.inputManifest);
+    const parentId = manifest.targetRevisionId ?? manifest.parentRevisionId;
+    if (typeof parentId === "string") parents.set(revision.id, parentId);
+  }
+  const previous = parents.size
+    ? await db.writingRevision.findMany({
+        where: {
+          id: { in: [...new Set(parents.values())] },
+          artifact: { workspaceId: id },
+        },
+        select: { id: true, artifactId: true, content: true },
+      })
+    : [];
+  const previousById = new Map(
+    previous.map((revision) => [revision.id, revision])
+  );
+  projection.factLedger = writingFactLedger(projection, revisionSources);
+  projection.causalLinks = writingCausalLinks(
+    projection.artifacts.find((artifact) => artifact.kind === "plan"),
+    projection.units.map((unit) => unit.key)
+  );
+  projection.dependencyImpact = projection.artifacts.flatMap((artifact) => {
+    const parentId = parents.get(artifact.revisionId);
+    const source = parentId ? previousById.get(parentId) : undefined;
+    if (source?.artifactId !== artifact.id) return [];
+    return (
+      writingDependencyImpact(
+        projection,
+        artifact,
+        jsonObject(source.content)
+      ) ?? []
+    );
+  });
+  return projection;
+}
+async function saveWritingIdeaRevision(
+  tx: WritingTransaction,
+  snapshot: WritingSnapshot,
+  provenance?: {
+    restoredFromRevisionId?: string;
+    requirementsAdoption?: {
+      candidateRevisionId: string;
+      suggestionIds: string[];
+      reviewId?: string;
+    };
+  }
+) {
+  const content = writingIdeaContent(snapshot.title, snapshot.settings);
+  const { text } = content;
+  const current = snapshot.artifacts.find((item) => item.kind === "idea");
+  const contentHash = stableHash({ content, text });
+  const dependenciesHash = computeWritingDependencies(
+    snapshot,
+    "idea",
+    "global"
+  );
+  if (
+    !provenance?.restoredFromRevisionId &&
+    !provenance?.requirementsAdoption &&
+    current?.contentHash === contentHash &&
+    current.dependenciesHash === dependenciesHash
+  )
+    return;
+
+  const artifact = await tx.writingArtifact.upsert({
+    where: {
+      workspaceId_kind_unitKey: {
+        workspaceId: snapshot.id,
+        kind: "idea",
+        unitKey: "global",
+      },
+    },
+    create: { workspaceId: snapshot.id, kind: "idea" },
+    update: {},
+  });
+  const last = await tx.writingRevision.aggregate({
+    where: { artifactId: artifact.id },
+    _max: { number: true },
+  });
+  const revision = await tx.writingRevision.create({
+    data: {
+      artifactId: artifact.id,
+      number: (last._max.number ?? 0) + 1,
+      content: writingJson(content),
+      text,
+      contentHash,
+      dependenciesHash,
+      inputManifest: writingJson({
+        workspaceVersion: snapshot.version,
+        parentRevisionId: current?.revisionId,
+        ...(snapshot.settings.requirementsFormat === 2 &&
+        snapshot.settings.storyBrief?.mainCharacters
+          ? {
+              legacyCharacterNotes: snapshot.settings.storyBrief.mainCharacters,
+            }
+          : {}),
+        ...provenance,
+      }),
+      source: "human",
+    },
+  });
+  await tx.writingArtifact.update({
+    where: { id: artifact.id },
+    data: {
+      version: { increment: 1 },
+      currentRevisionId: revision.id,
+      locked: false,
+      stale: false,
+      confirmed: false,
+      projectionStatus: "current",
+    },
+  });
 }
 
 /** 列表与详情共用当前规划和动态依赖口径，历史产物不混入当前完成率。 */
@@ -566,14 +882,33 @@ function currentWritingProjection(result: WritingSnapshot): WritingSnapshot {
   );
   for (const a of ordered) {
     if (
-      a.dependenciesHash !==
-      computeWritingDependencies(result, a.kind, a.unitKey)
+      a.kind === "idea" &&
+      (a.content.title !== result.title ||
+        a.text !== result.settings.requirements)
+    )
+      a.stale = true;
+    const scopedPlan =
+      a.unitKey !== "global" &&
+      (
+        result.requirementsBaseline?.creativeSettings.specification ??
+        result.settings.specification
+      ).medium === "short_drama" &&
+      writingUpstreamKinds(a.kind).includes("plan")
+        ? writingPlanEpisodeInput(currentPlan, a.unitKey)
+        : undefined;
+    const dependencies = computeWritingDependencies(result, a.kind, a.unitKey);
+    if (
+      a.dependenciesHash !== dependencies &&
+      (!scopedPlan ||
+        a.dependenciesHash !==
+          computeWritingDependencies(result, a.kind, a.unitKey, true))
     )
       a.stale = true;
     if (
       a.review?.readManifest.some(
         (entry) =>
           !entry.historical &&
+          (!entry.planUnitHash || entry.planUnitHash !== scopedPlan?.hash) &&
           !result.artifacts.some(
             (other) =>
               other.revisionId === entry.id && other.contentHash === entry.hash
@@ -585,7 +920,10 @@ function currentWritingProjection(result: WritingSnapshot): WritingSnapshot {
     if (a.stale && a.candidate?.planningRevision)
       a.candidate.planningRevision.stale = true;
   }
-  if (result.finalReview && !finalReviewMatchesScripts(result))
+  if (
+    result.finalReview &&
+    !finalReviewMatchesScripts(writingWorkflowSnapshot(result))
+  )
     result.finalReview = { ...result.finalReview, status: "stale" };
   return result;
 }
@@ -659,7 +997,7 @@ export async function listWritingWorkspaces(userId: string) {
   return rows.map(({ units, references, ...row }) => {
     const snapshot = currentWritingProjection({
       ...row,
-      settings: row.settings as unknown as WritingSettings,
+      ...splitWritingSettings(row.settings),
       runMode: row.runMode as WritingSnapshot["runMode"],
       updatedAt: row.updatedAt.toISOString(),
       activeJob: null,
@@ -838,6 +1176,11 @@ export async function createWritingWorkspace(
   input: { title: string; settings: WritingSettings; operationId: string }
 ) {
   const requested = WritingSettingsZ.parse(input.settings);
+  const tagError = writingTagSelectionError(
+    requested.tags,
+    requested.primaryConflictTag
+  );
+  if (tagError) throw new WritingStoreError(tagError, 400);
   if (requested.referenceIds.length)
     throw new WritingStoreError("请先创建工作区再导入参考资料", 400);
   return prisma.$transaction(async (tx) => {
@@ -867,6 +1210,8 @@ export async function createWritingWorkspace(
         authorSnapshot: author ? writingJson(author) : Prisma.DbNull,
       },
     });
+    const snapshot = await snapshotWritingWorkspace(tx, userId, w.id);
+    await saveWritingIdeaRevision(tx, snapshot);
     return snapshotWritingWorkspace(tx, userId, w.id);
   });
 }
@@ -878,64 +1223,454 @@ export async function updateWritingWorkspace(
   return prisma.$transaction(async (tx) => {
     const w = await lockWritingWorkspace(tx, userId, id);
     checkVersion(w.version, input.expectedVersion);
-    const saved = w.settings as unknown as WritingSettings;
+    const { settings: saved } = splitWritingSettings(w.settings);
     const settings = input.settings
       ? WritingSettingsZ.parse(input.settings)
       : saved;
     if (input.settings) {
+      const tagError = writingTagSelectionError(
+        settings.tags,
+        settings.primaryConflictTag === undefined &&
+          saved.primaryConflictTag !== undefined
+          ? null
+          : settings.primaryConflictTag
+      );
+      if (tagError) throw new WritingStoreError(tagError, 400);
       preserveHistoricalWritingSkills(settings, saved);
       await resolveModuleWritingSkills(tx, userId, settings, saved);
     }
     await checkReferences(tx, id, settings.referenceIds);
     const author =
-      input.settings &&
-      settings.authorId !== (w.settings as unknown as WritingSettings).authorId
+      settings.authorId !== saved.authorId
         ? await resolveAuthor(tx, userId, settings.authorId)
         : w.authorSnapshot;
-    const changed = stableHash(settings) !== stableHash(w.settings);
-    const storyChanged =
-      stableHash(writingStorySettings(settings)) !==
-      stableHash(writingStorySettings(saved));
-    if (storyChanged) {
-      await tx.writingArtifact.updateMany({
-        where: { workspaceId: id },
-        data: { stale: true, confirmed: false },
-      });
-    }
-    if (changed && !storyChanged && w.activeJobId)
-      throw new WritingStoreError("请等待当前任务结束后再修改阶段设置");
-    if (storyChanged) {
-      await tx.writingJob.updateMany({
-        where: { workspaceId: id, status: "QUEUED" },
-        data: {
-          status: "CANCELLED",
-          stopRequestedAt: new Date(),
-          error: "上游需求已修改",
-        },
-      });
-    }
+    const title =
+      input.title === undefined ? w.title : input.title.trim() || "未命名剧本";
+    return persistWritingRequirementsDraft(tx, w, { title, settings, author });
+  });
+}
+
+type LockedWritingWorkspace = Awaited<ReturnType<typeof lockWritingWorkspace>>;
+
+async function invalidateWritingRequirements(
+  tx: WritingTransaction,
+  id: string
+) {
+  await tx.writingArtifact.updateMany({
+    where: { workspaceId: id, kind: { not: "idea" } },
+    data: { stale: true, confirmed: false },
+  });
+  await tx.writingJob.updateMany({
+    where: { workspaceId: id, status: "QUEUED" },
+    data: {
+      status: "CANCELLED",
+      stopRequestedAt: new Date(),
+      error: "上游需求已修改",
+    },
+  });
+}
+
+async function persistWritingRequirementsDraft(
+  tx: WritingTransaction,
+  workspace: LockedWritingWorkspace,
+  {
+    title,
+    settings,
+    author,
+    restoredFromRevisionId,
+    requirementsAdoption,
+  }: {
+    title: string;
+    settings: WritingSettings;
+    author: unknown;
+    restoredFromRevisionId?: string;
+    requirementsAdoption?: {
+      candidateRevisionId: string;
+      suggestionIds: string[];
+      reviewId?: string;
+    };
+  }
+) {
+  const { id, userId } = workspace;
+  const { settings: saved, requirementsBaseline } = splitWritingSettings(
+    workspace.settings
+  );
+  const changed = stableHash(settings) !== stableHash(saved);
+  const effectiveChanged =
+    stableHash(
+      writingStorySettings(
+        writingBaselineSettings(settings, requirementsBaseline)
+      )
+    ) !==
+      stableHash(
+        writingStorySettings(
+          writingBaselineSettings(saved, requirementsBaseline)
+        )
+      ) ||
+    (!requirementsBaseline && title !== workspace.title);
+  const executionChanged =
+    stableHash({ ...settings, ...writingCreativeSettings(saved) }) !==
+    stableHash(saved);
+  if (changed && executionChanged && !effectiveChanged && workspace.activeJobId)
+    throw new WritingStoreError("请等待当前任务结束后再修改阶段设置");
+  if (effectiveChanged) await invalidateWritingRequirements(tx, id);
+  await tx.writingWorkspace.update({
+    where: { id },
+    data: {
+      title,
+      settings: writingJson({
+        ...settings,
+        ...(requirementsBaseline ? { requirementsBaseline } : {}),
+      }),
+      authorSnapshot: author ? writingJson(author) : Prisma.DbNull,
+      version: { increment: 1 },
+      ...(effectiveChanged
+        ? {
+            runEpoch: { increment: 1 },
+            status: "paused",
+            activeJobId: null,
+            error: null,
+          }
+        : {}),
+    },
+  });
+  const snapshot = await snapshotWritingWorkspace(tx, userId, id);
+  if (
+    title !== workspace.title ||
+    stableHash(writingCreativeSettings(settings)) !==
+      stableHash(writingCreativeSettings(saved)) ||
+    restoredFromRevisionId ||
+    requirementsAdoption
+  )
+    await saveWritingIdeaRevision(tx, snapshot, {
+      restoredFromRevisionId,
+      requirementsAdoption,
+    });
+  return snapshotWritingWorkspace(tx, userId, id);
+}
+
+export async function confirmWritingRequirements(
+  userId: string,
+  id: string,
+  input: { expectedVersion: number; revisionId: string }
+) {
+  return prisma.$transaction(async (tx) => {
+    const workspace = await lockWritingWorkspace(tx, userId, id);
+    checkVersion(workspace.version, input.expectedVersion);
+    const snapshot = await snapshotWritingWorkspace(tx, userId, id);
+    const idea = snapshot.artifacts.find(
+      (artifact) => artifact.kind === "idea"
+    );
+    const content = writingIdeaContent(snapshot.title, snapshot.settings);
+    if (
+      !idea ||
+      idea.revisionId !== input.revisionId ||
+      idea.stale ||
+      idea.contentHash !== stableHash({ content, text: content.text })
+    )
+      throw new WritingStoreError("需求草稿已变化，请保存并确认当前版本");
+    if (snapshot.requirementsBaseline?.revisionId === idea.revisionId)
+      return snapshot;
+    if (!currentReview(idea))
+      throw new WritingStoreError("请先完成当前故事需求的审核，再确认基准");
+    if (workspace.activeJobId)
+      throw new WritingStoreError("请等待当前任务结束后再确认故事需求基准");
+    const creative = upgradeWritingRequirements(snapshot.settings);
+    const requirementsBaseline: WritingConfirmedRequirements = {
+      revisionId: idea.revisionId,
+      contentHash: idea.contentHash,
+      confirmedAt: new Date().toISOString(),
+      title: snapshot.title,
+      requirements: snapshot.settings.requirements,
+      storyRequirements: writingStoryRequirements(snapshot.title, creative),
+      references: snapshot.references.filter((ref) =>
+        snapshot.settings.referenceIds.includes(ref.id)
+      ),
+      creativeSettings: writingCreativeSettings(creative),
+    };
+    const source = await tx.writingRevision.findUniqueOrThrow({
+      where: { id: idea.revisionId },
+      select: { inputManifest: true },
+    });
+    await tx.writingRevision.update({
+      where: { id: idea.revisionId },
+      data: {
+        inputManifest: writingJson({
+          ...jsonObject(source.inputManifest),
+          requirementsConfirmedAt: requirementsBaseline.confirmedAt,
+          ...(snapshot.settings.storyBrief?.mainCharacters
+            ? {
+                legacyCharacterNotes:
+                  snapshot.settings.storyBrief.mainCharacters,
+              }
+            : {}),
+        }),
+      },
+    });
+    await tx.writingArtifact.update({
+      where: { id: idea.id },
+      data: { confirmed: true },
+    });
+    await invalidateWritingRequirements(tx, id);
     await tx.writingWorkspace.update({
       where: { id },
       data: {
-        ...(input.title !== undefined
-          ? { title: input.title.trim() || "未命名剧本" }
-          : {}),
-        settings: writingJson(settings),
-        authorSnapshot: author ? writingJson(author) : Prisma.DbNull,
+        settings: writingJson({ ...snapshot.settings, requirementsBaseline }),
         version: { increment: 1 },
-        ...(storyChanged
-          ? {
-              runEpoch: { increment: 1 },
-              status: "paused",
-              activeJobId: null,
-              error: null,
-            }
-          : {}),
+        runEpoch: { increment: 1 },
+        status: "paused",
+        activeJobId: null,
+        error: null,
       },
     });
     return snapshotWritingWorkspace(tx, userId, id);
   });
 }
+
+export async function restoreWritingRequirementsDraft(
+  tx: WritingTransaction,
+  workspace: LockedWritingWorkspace,
+  source: { id: string; content: Prisma.JsonValue; text: string }
+) {
+  const { settings } = splitWritingSettings(workspace.settings);
+  const content = jsonObject(source.content);
+  const stored = jsonObject(content.creativeSettings ?? null);
+  const savedBrief = writingCreativeSettings(settings).storyBrief;
+  const legacyBrief = Object.fromEntries(
+    Object.entries(settings.storyBrief ?? {}).filter(
+      ([key]) => !(key in (savedBrief ?? {}))
+    )
+  );
+  const historicalBrief =
+    stored.storyBrief && typeof stored.storyBrief === "object"
+      ? stored.storyBrief
+      : {};
+  const restored = WritingSettingsZ.parse({
+    ...settings,
+    ...("specification" in stored
+      ? writingCreativeSettings(stored as unknown as WritingSettings)
+      : {}),
+    ...(Object.keys(stored).length
+      ? {
+          storyBrief: { ...legacyBrief, ...historicalBrief },
+          requirementsFormat: stored.requirementsFormat,
+          minimize: stored.minimize,
+        }
+      : {}),
+    requirements: source.text,
+  });
+  if (Array.isArray(stored.referenceIds)) {
+    const ids = restored.referenceIds;
+    if (
+      new Set(ids).size !== ids.length ||
+      (await tx.writingReference.count({
+        where: { id: { in: ids }, workspaceId: workspace.id },
+      })) !== ids.length
+    )
+      throw new WritingStoreError("历史需求的参考资料已不可用");
+    await tx.writingReference.updateMany({
+      where: { workspaceId: workspace.id, id: { notIn: ids }, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    await tx.writingReference.updateMany({
+      where: {
+        workspaceId: workspace.id,
+        id: { in: ids },
+        deletedAt: { not: null },
+      },
+      data: { deletedAt: null },
+    });
+  }
+  await checkReferences(tx, workspace.id, restored.referenceIds);
+  return persistWritingRequirementsDraft(tx, workspace, {
+    title: typeof content.title === "string" ? content.title : workspace.title,
+    settings: restored,
+    author: workspace.authorSnapshot,
+    restoredFromRevisionId: source.id,
+  });
+}
+
+export async function applyWritingRequirementsSuggestions(
+  userId: string,
+  id: string,
+  input: {
+    expectedVersion: number;
+    candidateRevisionId: string;
+    suggestionIds: string[];
+  }
+) {
+  return prisma.$transaction(async (tx) => {
+    const workspace = await lockWritingWorkspace(tx, userId, id);
+    checkVersion(workspace.version, input.expectedVersion);
+    const snapshot = await snapshotWritingWorkspace(tx, userId, id);
+    const idea = snapshot.artifacts.find(
+      (artifact) => artifact.kind === "idea"
+    );
+    const candidate =
+      idea &&
+      (await tx.writingRevision.findFirst({
+        where: {
+          id: input.candidateRevisionId,
+          artifactId: idea.id,
+          candidate: true,
+        },
+      }));
+    const manifest = jsonObject(candidate?.inputManifest ?? null);
+    if (
+      !idea ||
+      !candidate ||
+      manifest.targetRevisionId !== idea.revisionId ||
+      candidate.dependenciesHash !==
+        computeWritingDependencies(snapshot, "idea", "global") ||
+      (manifest.baseReviewId && manifest.baseReviewId !== idea.review?.id) ||
+      !["analyze_requirements", "revise"].includes(String(manifest.action))
+    )
+      throw new WritingStoreError(
+        "需求、审核或建议来源已变化，请按当前草稿重新分析"
+      );
+    const proposed =
+      readWritingRequirementsSuggestions(jsonObject(candidate.content))
+        ?.suggestions ?? [];
+    const selected = proposed.filter(({ id }) =>
+      input.suggestionIds.includes(id)
+    );
+    if (
+      !selected.length ||
+      selected.length !== input.suggestionIds.length ||
+      new Set(selected.map(({ field }) => field)).size !== selected.length
+    )
+      throw new WritingStoreError("请选择当前候选中各字段的一条建议", 400);
+    const settings = upgradeWritingRequirements({
+      ...snapshot.settings,
+      storyBrief: { ...snapshot.settings.storyBrief },
+    });
+    for (const { field, value } of selected) {
+      if (field === "requirements") settings.requirements = value;
+      else if (field in STORY_CONSTRAINT_FIELDS)
+        settings[field as keyof typeof STORY_CONSTRAINT_FIELDS] = value;
+      else
+        settings.storyBrief![field as keyof typeof STORY_BRIEF_FIELDS] = value;
+    }
+    const saved = await persistWritingRequirementsDraft(tx, workspace, {
+      title: snapshot.title,
+      settings: WritingSettingsZ.parse(settings),
+      author: workspace.authorSnapshot,
+      requirementsAdoption: {
+        candidateRevisionId: candidate.id,
+        suggestionIds: selected.map(({ id }) => id),
+        ...(typeof manifest.baseReviewId === "string"
+          ? { reviewId: manifest.baseReviewId }
+          : {}),
+      },
+    });
+    if (manifest.action !== "revise") return saved;
+    await tx.$executeRaw`SAVEPOINT adopted_requirements_review`;
+    try {
+      return await enqueueWritingJob(tx, userId, id, {
+        action: "review",
+        artifactKind: "idea",
+        unitKey: "global",
+        expectedVersion: saved.version,
+        idempotencyKey: `review-adopted-requirements:${candidate.id}:${saved.version}`,
+      });
+    } catch (error) {
+      if (!(error instanceof WritingStoreError)) throw error;
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT adopted_requirements_review`;
+      if (!saved.activeJob)
+        await tx.writingWorkspace.update({
+          where: { id },
+          data: {
+            status: "needs_review",
+            error: `已保存所选修复。可审核当前需求。${error.message}`,
+          },
+        });
+    } finally {
+      await tx.$executeRaw`RELEASE SAVEPOINT adopted_requirements_review`;
+    }
+    return snapshotWritingWorkspace(tx, userId, id);
+  });
+}
+
+export async function saveWritingScriptDraft(
+  userId: string,
+  id: string,
+  {
+    unitKey,
+    expectedVersion,
+    text,
+  }: {
+    unitKey: string;
+    expectedVersion: number;
+    text: string;
+  }
+) {
+  return prisma.$transaction(async (tx) => {
+    const w = await lockWritingWorkspace(tx, userId, id);
+    checkVersion(w.version, expectedVersion);
+    if (
+      w.activeJobId ||
+      (await tx.writingJob.count({
+        where: { workspaceId: id, status: { in: liveJobs } },
+      }))
+    )
+      throw new WritingStoreError("本作品有写作任务，完成后可保存正文首稿");
+    const snapshot = await snapshotWritingWorkspace(tx, userId, id);
+    const unit = snapshot.units.find(
+      (item) => item.key === unitKey && item.unitType === "episode"
+    );
+    if (!unit) throw new WritingStoreError("分集不在当前规划中", 404);
+    if (!WritingScriptTextZ.safeParse(text).success)
+      throw new WritingStoreError("正文须为 20 到 20000 字符的剧本文本", 400);
+    const issues = validateEpisodeText(text, unit.order);
+    if (issues.length) throw new WritingStoreError(issues.join("。"), 400);
+    const artifact = await tx.writingArtifact.upsert({
+      where: {
+        workspaceId_kind_unitKey: { workspaceId: id, kind: "script", unitKey },
+      },
+      create: { workspaceId: id, kind: "script", unitKey },
+      update: {},
+    });
+    if (artifact.currentRevisionId || artifact.locked)
+      throw new WritingStoreError("已有当前正文，请在编辑区核对后修改");
+    const last = await tx.writingRevision.aggregate({
+      where: { artifactId: artifact.id },
+      _max: { number: true },
+    });
+    const content = { manualFirstDraft: true };
+    const revision = await tx.writingRevision.create({
+      data: {
+        artifactId: artifact.id,
+        number: (last._max.number ?? 0) + 1,
+        text,
+        content,
+        contentHash: stableHash({ content, text }),
+        dependenciesHash: computeWritingDependencies(
+          snapshot,
+          "script",
+          unitKey
+        ),
+        inputManifest: { manual: true, workspaceVersion: w.version },
+        source: "human",
+      },
+    });
+    await tx.writingArtifact.update({
+      where: { id: artifact.id },
+      data: {
+        currentRevisionId: revision.id,
+        version: { increment: 1 },
+        locked: true,
+        confirmed: false,
+        projectionStatus: "stale",
+      },
+    });
+    await tx.writingWorkspace.update({
+      where: { id },
+      data: { version: { increment: 1 } },
+    });
+    return snapshotWritingWorkspace(tx, userId, id);
+  });
+}
+
 export async function editWritingArtifact(
   userId: string,
   id: string,
@@ -948,6 +1683,7 @@ export async function editWritingArtifact(
     confirmed?: boolean;
     applyCandidateRevisionId?: string;
     planningEventId?: string;
+    approvedDeviationRevisionId?: string;
   }
 ) {
   return prisma.$transaction(async (tx) => {
@@ -960,6 +1696,8 @@ export async function editWritingArtifact(
         },
       },
     });
+    if (a?.kind === "idea")
+      throw new WritingStoreError("请在故事需求中修改创意");
     if (!a || (!a.currentRevision && !input.applyCandidateRevisionId))
       throw new WritingStoreError("稿件不存在，请先查看保留候选", 404);
     checkVersion(w.version, input.expectedVersion);
@@ -977,6 +1715,8 @@ export async function editWritingArtifact(
         include: { reviews: { orderBy: { createdAt: "desc" }, take: 1 } },
       });
       if (!candidate) throw new WritingStoreError("候选版本不存在", 404);
+      if (jsonObject(candidate.inputManifest).batchRepair)
+        throw new WritingStoreError("请从全剧终审一次采用同批复审稿件", 409);
       if (jsonObject(candidate.content).rejectedDraft === true)
         throw new WritingStoreError("该候选未通过校验，请重新生成或修订", 400);
       if (
@@ -999,7 +1739,11 @@ export async function editWritingArtifact(
       )
         throw new WritingStoreError("候选依赖已变化，请重新审核修订");
       const manifest = jsonObject(candidate.inputManifest);
-      if (manifest.skeletonRevision || manifest.planningRevision === true) {
+      if (
+        manifest.skeletonRevision ||
+        manifest.plannedRepair === true ||
+        manifest.planningRevision === true
+      ) {
         if (w.activeJobId)
           throw new WritingStoreError("请等待当前任务完成再采用候选");
         if (
@@ -1012,6 +1756,22 @@ export async function editWritingArtifact(
             "原稿或审核已更新，请按当前审核重新生成候选"
           );
         const report = candidate.reviews[0];
+        if (manifest.plannedRepair === true && report?.status === "pass") {
+          const base = snap.artifacts.find((item) => item.id === a.id);
+          const reviewedCandidate = skeletonCandidateArtifact(base);
+          const candidateReport = reviewedCandidate?.review;
+          if (
+            reviewedCandidate?.revisionId !== candidate.id ||
+            !candidateReport ||
+            !base?.review ||
+            compareSkeletonRepairReviews(base.review, candidateReport).some(
+              (score) => score.decreased || score.missing
+            )
+          )
+            throw new WritingStoreError(
+              "有审核维度退步或无法对比，请核对复审后再采用"
+            );
+        }
         if (
           report?.status !== "pass" ||
           report.contentHash !== candidate.contentHash ||
@@ -1083,6 +1843,12 @@ export async function editWritingArtifact(
           inputManifest: writingJson({
             manual: true,
             parentRevisionId: revision.id,
+            ...(input.approvedDeviationRevisionId
+              ? {
+                  approvedDeviationRevisionId:
+                    input.approvedDeviationRevisionId,
+                }
+              : {}),
             ...(planningImpact ? { planningImpact } : {}),
           }),
           source: "human",
@@ -1135,10 +1901,18 @@ export async function editWritingArtifact(
         where: { workspaceId: id, id: { not: a.id } },
         select: { id: true, kind: true, unitKey: true },
       });
+      const scopedStale = verifiedPlanEdit
+        ? new Set(
+            (await snapshotWritingWorkspace(tx, userId, id)).artifacts
+              .filter((artifact) => artifact.stale)
+              .map((artifact) => artifact.id)
+          )
+        : undefined;
       const ids = others
         .filter(
           (other) =>
-            ((a.unitKey === "global" || a.unitKey === other.unitKey) &&
+            ((!scopedStale || scopedStale.has(other.id)) &&
+              (a.unitKey === "global" || a.unitKey === other.unitKey) &&
               writingUpstreamKinds(other.kind as WritingArtifactKind).includes(
                 a.kind as WritingArtifactKind
               )) ||
@@ -1256,7 +2030,10 @@ function requireAction(
     throw new WritingStoreError("人工原稿已保存，请先解析确认结构");
   if (request.action === "revise" && !writingReviewMatchesArtifact(target))
     throw new WritingStoreError("请先审核当前版本，再按审核修订");
-  if (["plan", "outline", "beats", "script"].includes(request.action)) {
+  if (
+    ["plan", "outline", "beats", "script"].includes(request.action) ||
+    (request.action === "parse" && target?.content.manualFirstDraft === true)
+  ) {
     for (const kind of writingUpstreamKinds(request.artifactKind)) {
       const needed = snapshot.artifacts.find(
         (a) =>
@@ -1295,8 +2072,8 @@ export async function enqueueWritingJob(
       400
     );
   const w = await lockWritingWorkspace(tx, userId, id);
-  const snapshot = await snapshotWritingWorkspace(tx, userId, id);
-  const { revisionIssueNumbers } = request;
+  let snapshot = await snapshotWritingWorkspace(tx, userId, id);
+  const { revisionIssueNumbers, repairSelection } = request;
   const inputHash = stableHash({
     action: request.action,
     kind: request.artifactKind,
@@ -1307,6 +2084,10 @@ export async function enqueueWritingJob(
     scope: request.scope ?? null,
     ...(skeletonOptionCount > 1 ? { skeletonOptionCount } : {}),
     ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
+    ...(repairSelection ? { repairSelection } : {}),
+    ...(request.repairBaseReviewId
+      ? { repairBaseReviewId: request.repairBaseReviewId }
+      : {}),
     ...(request.reviewCandidateRevisionId
       ? { reviewCandidateRevisionId: request.reviewCandidateRevisionId }
       : {}),
@@ -1346,6 +2127,50 @@ export async function enqueueWritingJob(
         "分段写作只处理所选单元，不能生成或审核全局规划"
       );
   }
+  if (
+    request.action === "inspect_requirements" &&
+    request.artifactKind !== "idea"
+  )
+    throw new WritingStoreError("请在故事需求中分析当前创意", 400);
+  if (request.artifactKind === "idea") {
+    if (
+      ![
+        "analyze_requirements",
+        "inspect_requirements",
+        "review",
+        "revise",
+      ].includes(request.action) ||
+      request.unitKey !== "global" ||
+      request.auto
+    )
+      throw new WritingStoreError("故事需求仅支持单步分析、审核与修复", 400);
+    const content = writingIdeaContent(snapshot.title, snapshot.settings);
+    const { text } = content;
+    if (!text.trim()) throw new WritingStoreError("请先保存故事创意", 400);
+    const current = snapshot.artifacts.find((item) => item.kind === "idea");
+    if (
+      current?.contentHash !== stableHash({ content, text }) ||
+      current.dependenciesHash !==
+        computeWritingDependencies(snapshot, "idea", "global")
+    ) {
+      if (request.action === "revise")
+        throw new WritingStoreError("创意已更新，请先审核当前版本");
+      await saveWritingIdeaRevision(tx, snapshot);
+      snapshot = await snapshotWritingWorkspace(tx, userId, id);
+    }
+  } else {
+    if (request.action === "skeleton") {
+      const idea = snapshot.artifacts.find(({ kind }) => kind === "idea");
+      if (
+        !snapshot.requirementsBaseline ||
+        (snapshot.settings.requirementsFormat === 2 &&
+          idea &&
+          snapshot.requirementsBaseline.revisionId !== idea.revisionId)
+      )
+        throw new WritingStoreError("请先确认故事需求基准，再生成骨架");
+    }
+    snapshot = writingWorkflowSnapshot(snapshot);
+  }
   requireAction(snapshot, request);
   const budgetLimit = request.budgetLimit ?? w.budgetLimit;
   if (!Number.isInteger(budgetLimit) || budgetLimit < 1 || budgetLimit > 2000)
@@ -1358,19 +2183,50 @@ export async function enqueueWritingJob(
   if (request.reviewCandidateRevisionId) {
     if (
       request.action !== "review" ||
-      !["skeleton", "plan"].includes(request.artifactKind) ||
-      request.unitKey !== "global" ||
+      !["skeleton", "plan", "script"].includes(request.artifactKind) ||
+      (request.artifactKind !== "script" && request.unitKey !== "global") ||
       request.auto
     )
-      throw new WritingStoreError("只支持单步审核骨架或全剧规划候选", 400);
+      throw new WritingStoreError("请为当前稿件选择有效的单步候选复审", 400);
     requireWritingReviewCandidate(target, request.reviewCandidateRevisionId);
   }
   const revising = request.action === "revise";
+  const plannedRepair = request.repairBaseReviewId !== undefined;
+  if (
+    plannedRepair &&
+    (!revising ||
+      request.artifactKind !== "skeleton" ||
+      request.unitKey !== "global" ||
+      request.auto)
+  )
+    throw new WritingStoreError("修复方案仅支持故事骨架的单步修复", 400);
+  if (
+    revising &&
+    request.artifactKind === "skeleton" &&
+    target?.review?.quality &&
+    !plannedRepair
+  )
+    throw new WritingStoreError("请先查看当前骨架的修复方案，再生成候选");
+  if (plannedRepair && target?.review?.id !== request.repairBaseReviewId)
+    throw new WritingStoreError("审核已更新，请重新查看修复方案");
   if (revising && budgetLimit - w.budgetUsed < 2)
     throw new WritingStoreError(
       "修复和自动审核需要两次文字调用，请先增加剩余预算"
     );
   const issues = revising ? writingRevisionIssues(target) : [];
+  if (
+    repairSelection &&
+    (!revising ||
+      request.auto ||
+      revisionIssueNumbers ||
+      !selectedWritingRepairIssues(target, target?.review, repairSelection)
+        .length)
+  ) {
+    throw new WritingStoreError(
+      "所选问题或审核已变化，请在当前稿审核重新选择",
+      409
+    );
+  }
   if (revisionIssueNumbers) {
     const allowed = issues.filter(
       (issue) => issue.canConfirm && revisionIssueNumbers.includes(issue.number)
@@ -1389,6 +2245,7 @@ export async function enqueueWritingJob(
   if (
     revising &&
     !revisionIssueNumbers &&
+    !repairSelection &&
     !issues.some((issue) => issue.actionable)
   )
     throw new WritingStoreError(
@@ -1422,6 +2279,20 @@ export async function enqueueWritingJob(
       snapshot: writingJson({
         settings: snapshot.settings,
         execution,
+        ...(request.artifactKind !== "idea" && snapshot.requirementsBaseline
+          ? {
+              requirementsBaseline: {
+                revisionId: snapshot.requirementsBaseline.revisionId,
+                contentHash: snapshot.requirementsBaseline.contentHash,
+              },
+            }
+          : {}),
+        ...(request.action === "skeleton"
+          ? {
+              workspaceTitle:
+                snapshot.requirementsBaseline?.title ?? snapshot.title,
+            }
+          : {}),
         targetRevisionId: target?.revisionId ?? null,
         ...(request.reviewCandidateRevisionId
           ? { reviewCandidateRevisionId: request.reviewCandidateRevisionId }
@@ -1430,7 +2301,11 @@ export async function enqueueWritingJob(
           ? { baseReviewId: target.review.id }
           : {}),
         ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
-        ...(revising || reviewingDirectRepair ? { directRepair: true } : {}),
+        ...(repairSelection ? { repairSelection } : {}),
+        ...(plannedRepair ? { plannedRepair: true } : {}),
+        ...((revising && !plannedRepair) || reviewingDirectRepair
+          ? { directRepair: true }
+          : {}),
         auto: !!request.auto,
         scope,
         ...(skeletonOptionCount > 1 ? { skeletonOptionCount } : {}),
@@ -1496,7 +2371,9 @@ export async function resumeWritingWorkspace(
       throw new WritingStoreError(
         "有上游结果未知的调用，请先核对任务；不能自动重复计费"
       );
-    const snapshot = await snapshotWritingWorkspace(tx, userId, id);
+    const snapshot = writingWorkflowSnapshot(
+      await snapshotWritingWorkspace(tx, userId, id)
+    );
     const scope = snapshot.runScope ?? null;
     if (scope) assertWritingRunScope(snapshot, scope);
     const step = nextWritingStep(snapshot, scope);
@@ -1617,6 +2494,8 @@ export async function addWritingReference(
   input: {
     title: string;
     text: string;
+    purpose?: WritingReferencePurpose;
+    notes?: string;
     replaceId?: string;
     expectedVersion?: number;
   }
@@ -1661,9 +2540,11 @@ export async function addWritingReference(
         text: input.text,
         contentHash: stableHash(input.text),
         blocks: writingJson(splitWritingReferenceText(input.text)),
+        purpose: input.purpose,
+        notes: input.notes?.trim(),
       },
     });
-    const settings = w.settings as unknown as WritingSettings;
+    const { settings } = splitWritingSettings(w.settings);
     const referenceIds = settings.referenceIds.includes(input.replaceId ?? "")
       ? settings.referenceIds.map((refId) =>
           refId === input.replaceId ? ref.id : refId
@@ -1678,27 +2559,14 @@ export async function addWritingReference(
         where: { id: input.replaceId },
         data: { deletedAt: new Date() },
       });
-    await tx.writingWorkspace.update({
-      where: { id },
-      data: {
-        settings: writingJson({
-          ...settings,
-          referenceIds,
-          referencePrimaryId,
-        }),
-        version: { increment: 1 },
-        runEpoch: { increment: 1 },
-        status: "paused",
-        activeJobId: null,
+    await persistWritingRequirementsDraft(tx, w, {
+      title: w.title,
+      settings: {
+        ...settings,
+        referenceIds,
+        referencePrimaryId,
       },
-    });
-    await tx.writingArtifact.updateMany({
-      where: { workspaceId: id },
-      data: { stale: true, confirmed: false },
-    });
-    await tx.writingJob.updateMany({
-      where: { workspaceId: id, status: "QUEUED" },
-      data: { status: "CANCELLED", stopRequestedAt: new Date() },
+      author: w.authorSnapshot,
     });
     return refSnapshot(ref);
   });
@@ -1708,9 +2576,16 @@ export async function readWritingReference(
   id: string,
   referenceId: string
 ) {
-  await readWritingWorkspace(userId, id);
+  const snapshot = await readWritingWorkspace(userId, id);
+  const pinned = snapshot.requirementsBaseline?.references?.some(
+    (ref) => ref.id === referenceId
+  );
   const ref = await prisma.writingReference.findFirst({
-    where: { id: referenceId, workspaceId: id, deletedAt: null },
+    where: {
+      id: referenceId,
+      workspaceId: id,
+      ...(pinned ? {} : { deletedAt: null }),
+    },
   });
   if (!ref) throw new WritingStoreError("参考资料不存在", 404);
   return { ...refSnapshot(ref), text: ref.text, sourceBlocks: ref.blocks };
@@ -1722,36 +2597,27 @@ export async function deleteWritingReference(
 ) {
   return prisma.$transaction(async (tx) => {
     const w = await lockWritingWorkspace(tx, userId, id);
+    if (w.activeJobId)
+      throw new WritingStoreError(
+        "请等待当前写作任务结束或暂停后再修改参考资料"
+      );
     const deleted = await tx.writingReference.updateMany({
       where: { id: referenceId, workspaceId: id, deletedAt: null },
       data: { deletedAt: new Date() },
     });
     if (!deleted.count) throw new WritingStoreError("参考资料不存在", 404);
-    const settings = w.settings as unknown as WritingSettings;
-    await tx.writingWorkspace.update({
-      where: { id },
-      data: {
-        settings: writingJson({
-          ...settings,
-          referenceIds: settings.referenceIds.filter((r) => r !== referenceId),
-          referencePrimaryId:
-            settings.referencePrimaryId === referenceId
-              ? undefined
-              : settings.referencePrimaryId,
-        }),
-        version: { increment: 1 },
-        runEpoch: { increment: 1 },
-        status: "paused",
-        activeJobId: null,
+    const { settings } = splitWritingSettings(w.settings);
+    await persistWritingRequirementsDraft(tx, w, {
+      title: w.title,
+      settings: {
+        ...settings,
+        referenceIds: settings.referenceIds.filter((r) => r !== referenceId),
+        referencePrimaryId:
+          settings.referencePrimaryId === referenceId
+            ? undefined
+            : settings.referencePrimaryId,
       },
-    });
-    await tx.writingArtifact.updateMany({
-      where: { workspaceId: id },
-      data: { stale: true, confirmed: false },
-    });
-    await tx.writingJob.updateMany({
-      where: { workspaceId: id, status: "QUEUED" },
-      data: { status: "CANCELLED", stopRequestedAt: new Date() },
+      author: w.authorSnapshot,
     });
     return { ok: true };
   });
@@ -1764,7 +2630,11 @@ export function requireWritingReviewCandidate(
   if (
     !candidate ||
     candidate.revisionId !== id ||
-    !(skeletonCandidateArtifact(base) || planningCandidateArtifact(base))
+    !(
+      skeletonCandidateArtifact(base) ||
+      planningCandidateArtifact(base) ||
+      batchCandidateArtifact(base)
+    )
   )
     throw new WritingStoreError("修订候选已过时，请按当前审核重新生成候选");
   return candidate;
@@ -1892,7 +2762,10 @@ export async function buildWritingGenerationContext(
   parent?: { revisionId: string; reviewId?: string },
   execution?: WritingExecution
 ): Promise<WritingGenerationContext> {
-  const snapshot = await snapshotWritingWorkspace(db, userId, id);
+  const draft = await snapshotWritingWorkspace(db, userId, id);
+  const snapshot =
+    artifactKind === "idea" ? draft : writingWorkflowSnapshot(draft);
+  const baseline = artifactKind === "idea" ? null : draft.requirementsBaseline;
   const w = await db.writingWorkspace.findFirst({
     where: ownership(userId, id),
     select: { authorSnapshot: true },
@@ -1901,7 +2774,7 @@ export async function buildWritingGenerationContext(
     where: {
       workspaceId: id,
       id: { in: snapshot.settings.referenceIds },
-      deletedAt: null,
+      ...(baseline ? {} : { deletedAt: null }),
     },
   });
   const unit = snapshot.units.find((u) => u.key === unitKey) ?? null;
@@ -1914,7 +2787,9 @@ export async function buildWritingGenerationContext(
     : undefined;
   const candidateTarget =
     candidate || parent
-      ? (skeletonCandidateArtifact(target) ?? planningCandidateArtifact(target))
+      ? (skeletonCandidateArtifact(target) ??
+        planningCandidateArtifact(target) ??
+        batchCandidateArtifact(target))
       : undefined;
   if (
     parent &&
@@ -1948,7 +2823,9 @@ export async function buildWritingGenerationContext(
         : parent
           ? candidateTarget?.review
           : target?.review;
-  let priorRepairReview: WritingReview | undefined;
+  let priorRepairReview = candidate?.skeletonRevision?.plannedRepair
+    ? (target?.review ?? undefined)
+    : undefined;
   let skeletonRepairChanges: SkeletonRevisionDetails | undefined;
   let originalSkeleton = candidate?.skeletonRevision ? target : undefined;
   if (action === "review" && !candidate && generationTarget) {
@@ -1957,6 +2834,21 @@ export async function buildWritingGenerationContext(
       select: { inputManifest: true },
     });
     const manifest = jsonObject(revision?.inputManifest ?? null);
+    const adoption = jsonObject(manifest.requirementsAdoption ?? null);
+    if (
+      artifactKind === "idea" &&
+      typeof adoption.reviewId === "string" &&
+      typeof manifest.parentRevisionId === "string"
+    ) {
+      const report = await db.writingReview.findFirst({
+        where: {
+          id: adoption.reviewId,
+          revisionId: manifest.parentRevisionId,
+          revision: { artifactId: generationTarget.id },
+        },
+      });
+      if (report) priorRepairReview = reviewSnapshot(report);
+    }
     if (
       artifactKind === "skeleton" &&
       readWritingRevisionJob(manifest).directRepair
@@ -2033,6 +2925,8 @@ export async function buildWritingGenerationContext(
         end: block.end,
         text: block.text,
         title: ref.title,
+        purpose: writingReferencePurpose(ref.purpose),
+        notes: ref.notes,
         isEnding: ending && block === blocks.at(-1) ? true : undefined,
         previousEndingBlock: ending && block === blocks.at(-2),
         rank: keywords.reduce(
@@ -2071,11 +2965,47 @@ export async function buildWritingGenerationContext(
       artifactKind,
       action
     ));
+  const storyFacts = selectWritingStoryFacts(
+    snapshot,
+    artifactKind,
+    unitKey,
+    generationTarget?.revisionId
+  );
+  const baselineRevision =
+    action === "skeleton" && baseline?.creativeSettings.requirementsFormat === 2
+      ? await db.writingRevision.findUnique({
+          where: { id: baseline.revisionId },
+          select: { inputManifest: true },
+        })
+      : null;
+  const legacyCharacterNotes = jsonObject(
+    baselineRevision?.inputManifest ?? null
+  ).legacyCharacterNotes;
   return {
     settings: {
       ...writingSettingsForJob(snapshot.settings, artifactKind, action),
       ...model,
     },
+    ...(baseline || snapshot.settings.storyBrief || artifactKind === "idea"
+      ? {
+          storyRequirements:
+            baseline?.storyRequirements ?? snapshot.storyRequirements,
+        }
+      : {}),
+    ...(baseline
+      ? {
+          requirementsBaseline: {
+            revisionId: baseline.revisionId,
+            contentHash: baseline.contentHash,
+          },
+        }
+      : {}),
+    ...(action === "skeleton"
+      ? { workspaceTitle: baseline?.title ?? snapshot.title }
+      : {}),
+    ...(typeof legacyCharacterNotes === "string"
+      ? { legacyCharacterNotes }
+      : {}),
     builtinSkills,
     personalSkills,
     action,
@@ -2083,6 +3013,7 @@ export async function buildWritingGenerationContext(
     unitKey,
     unit,
     artifacts: snapshot.artifacts,
+    ...(storyFacts.length ? { storyFacts } : {}),
     units: snapshot.units,
     author: w?.authorSnapshot as WritingGenerationContext["author"],
     referenceExcerpts: excerpts,

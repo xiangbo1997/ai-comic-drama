@@ -3,7 +3,7 @@ import { z } from "zod";
 export const TIMED_SOURCE_LIMIT = 180000;
 
 const episodeHeading =
-  /^\s*(?:第\s*[\d零一二两三四五六七八九十百]+\s*[集章场段][^\r\n]*|(?:EP|Episode)\s*\d+[^\r\n]*)\r?\n/iu;
+  /^\s*(?:#{1,6}[ \t]+)?(?:第\s*[\d零一二两三四五六七八九十百]+\s*[集章场段][^\r\n]*|(?:EP|Episode)\s*\d+[^\r\n]*)\r?\n/iu;
 const exportHeading = /^第(\d+)(?:集|场|段) · (.+)$/u;
 const exportManifest = "——导出版本清单——";
 

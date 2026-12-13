@@ -372,8 +372,7 @@ export async function submitVideoJob(
       !projectId ||
       !sceneId ||
       lastFrameImage ||
-      referenceImages?.length ||
-      options.shortVideoParent)
+      referenceImages?.length)
   )
     throw new GenerationJobError(409, {
       error: "请在视频创作中选择本镜画面来源，并使用作品中已匹配的资产。",
@@ -541,7 +540,6 @@ export async function submitVideoJob(
     !options.operationKey &&
     !options.onTaskCreated &&
     !options.executionRunId &&
-    !options.shortVideoParent &&
     (!!assetInput || rawBody.singleScene === true)
       ? { projectId, sceneId }
       : null;
@@ -599,8 +597,7 @@ export async function submitVideoJob(
       !(await claimGenerationJob(
         task.id,
         !!options.operationKey,
-        options.executionRunId,
-        options.shortVideoParent
+        options.executionRunId
       ))
     )
       return;
@@ -662,17 +659,16 @@ export async function submitVideoJob(
       // LLM 导演增强（Deliverable 2 + 镜内首尾帧分解 · 包 B）：服务端导演一次
       // 「运动 + 镜内变化幅度」，拿到 direction（含 variationType/endFrameDesc）与
       // prompt 重建闭包。任一步失败/无导演返回 null，沿用客户端 safePrompt。
-      const directed =
-        options.shortVideoParent || assetInput
-          ? null
-          : await buildDirectedVideoPrompt({
-              userId,
-              projectId,
-              sceneId,
-              duration,
-              llmConfigId: options.llmConfigId,
-              authoredPrompt: safePrompt,
-            });
+      const directed = assetInput
+        ? null
+        : await buildDirectedVideoPrompt({
+            userId,
+            projectId,
+            sceneId,
+            duration,
+            llmConfigId: options.llmConfigId,
+            authoredPrompt: safePrompt,
+          });
 
       // 导演终态尚无独立语义核对，不自动生成/提交辅助尾帧。
       // 用户显式选择的尾帧仍按原先优先级使用，作者动作原文保持不变。
@@ -691,8 +687,8 @@ export async function submitVideoJob(
       // 高潮/动作/长镜豁免裁剪（保完整动作弧线），常规镜裁到叙事目标恢复快节奏。
       // 同时记录 cameraMovement 来源遥测（director/db/derived），供后续验证解析层
       // 13 值枚举实际到达频率（video-prompt.ts 断言「几乎恒为 null」，此处仅测不修）。
-      let exemptFromTrim = !!options.shortVideoParent;
-      if (sceneId && !options.shortVideoParent) {
+      let exemptFromTrim = false;
+      if (sceneId) {
         try {
           const sceneMeta = await prisma.scene.findUnique({
             where: { id: sceneId },
@@ -831,17 +827,9 @@ export async function submitVideoJob(
             userId,
             projectId,
           });
-          log.info(
-            "Video saved to storage:",
-            options.shortVideoParent ? { taskId: task.id } : videoUrl
-          );
+          log.info("Video saved to storage:", videoUrl);
         } catch (uploadError) {
-          log.error(
-            "视频转存存储失败，降级沿用外部 URL:",
-            options.shortVideoParent
-              ? { taskId: task.id, code: "STORAGE_FAILED" }
-              : uploadError
-          );
+          log.error("视频转存存储失败，降级沿用外部 URL:", uploadError);
         }
       }
 
@@ -899,14 +887,6 @@ export async function submitVideoJob(
       // 余额不足会抛错并自动回滚 task/scene 的本次写入。
       // R2：扣费时机为「生成成功后」，失败路径（catch）下用户从未被扣，无需退款。
       await prisma.$transaction(async (tx) => {
-        if (options.shortVideoParent) {
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`sv-settle:${task.id}`}, 0))`;
-          if (
-            (await tx.generationTask.findUnique({ where: { id: task.id } }))
-              ?.status === "COMPLETED"
-          )
-            return;
-        }
         let conflict = false;
         if (
           privateVideo &&
@@ -1021,11 +1001,8 @@ export async function submitVideoJob(
         });
       });
     } catch (error) {
-      const errorMessage = options.shortVideoParent
-        ? "生成未完成，请核对原任务"
-        : error instanceof Error
-          ? error.message
-          : "Unknown error";
+      const errorMessage =
+        error instanceof Error ? error.message : "Unknown error";
 
       // 部分失败留痕：多段链式生成中途失败时，已完成段真实烧掉了 provider
       // 配额但成片不存在。把这些段落到 task.output 供运维对账 / 手工续跑，
@@ -1060,12 +1037,8 @@ export async function submitVideoJob(
         data: {
           status: "FAILED",
           error: errorMessage,
-          ...(options.shortVideoParent && !upstreamStarted
-            ? { output: { notStarted: true, unknown: false } }
-            : {}),
           ...(partialOutput ? { output: partialOutput } : {}),
-          ...((options.executionRunId || options.shortVideoParent) &&
-          upstreamStarted
+          ...(options.executionRunId && upstreamStarted
             ? {
                 output: {
                   unknown: true,
@@ -1107,16 +1080,7 @@ export async function submitVideoJob(
         });
       }
 
-      log.error(
-        "Video generation task failed:",
-        options.shortVideoParent
-          ? {
-              taskId: task.id,
-              runId: options.shortVideoParent.runId,
-              code: "GENERATION_FAILED",
-            }
-          : error
-      );
+      log.error("Video generation task failed:", error);
     }
   };
 
@@ -1126,12 +1090,7 @@ export async function submitVideoJob(
     await runWithGenerationSlot(`video:${task.id}`, run);
   else
     void runWithGenerationSlot(`video:${task.id}`, run).catch((err) =>
-      log.error(
-        "Video task runner crashed:",
-        options.shortVideoParent
-          ? { taskId: task.id, code: "RUNNER_FAILED" }
-          : err
-      )
+      log.error("Video task runner crashed:", err)
     );
 
   return { taskId: task.id, cost: estimatedCost };

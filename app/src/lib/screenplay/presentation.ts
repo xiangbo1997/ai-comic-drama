@@ -1,11 +1,18 @@
 import {
+  finalReviewMatchesScripts,
   hasCurrentFinalReview,
   writingUnitCount,
   writingUnitKey,
   WritingPlanZ,
   validatePlanCoverage,
+  writingReviewMatchesArtifact,
 } from "./contracts";
-import type { WritingArtifactSnapshot, WritingSnapshot } from "./types";
+import type {
+  WritingArtifactSnapshot,
+  WritingJobSnapshot,
+  WritingReview,
+  WritingSnapshot,
+} from "./types";
 
 export const MAX_WRITING_CALLS = 2000;
 
@@ -23,6 +30,153 @@ export function hasCurrentReview(artifact: WritingArtifactSnapshot) {
     artifact.review.contentHash === artifact.contentHash &&
     artifact.review.dependenciesHash === artifact.dependenciesHash
   );
+}
+
+export function writingJobStage(job: WritingJobSnapshot): number {
+  if (job.action === "final_review") return 4;
+  switch (job.artifactKind) {
+    case "idea":
+      return 0;
+    case "skeleton":
+      return 1;
+    case "plan":
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+export function writingQualityOverview(snapshot: WritingSnapshot) {
+  const count = writingUnitCount(snapshot.settings);
+  const unitKeys = new Set(
+    snapshot.units.filter((unit) => unit.order <= count).map(({ key }) => key)
+  );
+  const activeStage = snapshot.activeJob
+    ? writingJobStage(snapshot.activeJob)
+    : -1;
+  const global = (kind: WritingArtifactSnapshot["kind"]) =>
+    snapshot.artifacts.filter(
+      (artifact) => artifact.kind === kind && artifact.unitKey === "global"
+    );
+  const episodeArtifacts = snapshot.artifacts.filter(
+    ({ kind, unitKey }) =>
+      unitKeys.has(unitKey) && ["outline", "beats", "script"].includes(kind)
+  );
+  const finalReview = finalReviewMatchesScripts(snapshot)
+    ? snapshot.finalReview
+    : null;
+  const stages = [
+    global("idea"),
+    global("skeleton"),
+    global("plan"),
+    episodeArtifacts,
+    [],
+  ].map((artifacts, stage) => {
+    const saved = artifacts.filter(isSavedWritingArtifact);
+    const current = saved.flatMap((artifact) =>
+      artifact.review && writingReviewMatchesArtifact(artifact)
+        ? [artifact.review]
+        : []
+    );
+    const reports = stage === 4 && finalReview ? [finalReview] : current;
+    const started =
+      saved.length > 0 ||
+      (stage === 0 && !!snapshot.settings.requirements.trim());
+    const complete =
+      stage === 4
+        ? reports.length > 0
+        : stage === 3
+          ? saved.filter(({ kind }) => kind === "script").length === count
+          : started;
+    const status = writingStageStatus({
+      running: activeStage === stage,
+      started: started || (stage === 4 && !!snapshot.finalReview),
+      complete,
+      artifacts: saved,
+      reports,
+      stale:
+        stage === 4
+          ? !!snapshot.finalReview && !finalReview
+          : saved.some(({ stale }) => stale),
+    });
+    const revision =
+      stage === 4
+        ? finalReview?.quality?.version
+        : stage === 3
+          ? undefined
+          : (saved[0]?.revisionNumber ?? saved[0]?.version);
+    return { status, reports, revision };
+  });
+  const counts = { P0: 0, P1: 0, P2: 0, verification: 0, crossEpisode: 0 };
+  const reports = stages.flatMap((stage) => stage.reports);
+  const seen = new Set<string>();
+  for (const { issues } of reports) {
+    for (const issue of issues) {
+      if (issue.id && seen.has(issue.id)) continue;
+      if (issue.id) seen.add(issue.id);
+      if (issue.status === "VERIFY_REQUIRED" || issue.followUp) {
+        counts.verification++;
+      } else if (issue.status === "FIX_REQUIRED" || !issue.status) {
+        if (
+          issue.priority === "P0" ||
+          issue.priority === "P1" ||
+          issue.priority === "P2"
+        )
+          counts[issue.priority]++;
+        if (issue.crossEpisode) counts.crossEpisode++;
+      }
+    }
+  }
+  return {
+    stages,
+    counts,
+    latestReview: reports
+      .map(({ createdAt }) => createdAt)
+      .sort()
+      .at(-1),
+    latestRepair: snapshot.jobs
+      .filter(
+        ({ action, status }) => action === "revise" && status === "SUCCEEDED"
+      )
+      .map(({ updatedAt }) => updatedAt)
+      .sort()
+      .at(-1),
+  };
+}
+
+function writingStageStatus({
+  running,
+  started,
+  complete,
+  artifacts,
+  reports,
+  stale,
+}: {
+  running: boolean;
+  started: boolean;
+  complete: boolean;
+  artifacts: WritingArtifactSnapshot[];
+  reports: WritingReview[];
+  stale: boolean;
+}) {
+  if (running) return "处理中";
+  if (reports.some(({ status }) => status === "needs_review")) return "需修复";
+  if (stale) return "待重新审核";
+  if (reports.some(({ status }) => status === "unknown")) return "证据不足";
+  if (!started) return "未开始";
+  if (!complete) return artifacts.length ? "写作中" : "待审核";
+  if (!reports.length || artifacts.length > reports.length) return "待审核";
+  if (artifacts.length && artifacts.every(({ confirmed }) => confirmed))
+    return "已确认";
+  if (
+    reports.some(({ issues }) =>
+      issues.some(
+        (issue) => issue.status === "VERIFY_REQUIRED" || issue.followUp
+      )
+    )
+  )
+    return "通过 · 有待核实项";
+  return "审核通过";
 }
 
 /** 只推算缺稿与待审基础步骤；修订、解析和未知结果可能使实际调用增加或停止。 */

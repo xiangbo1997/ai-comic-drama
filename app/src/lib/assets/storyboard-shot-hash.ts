@@ -15,5 +15,15 @@ export function productionShotHash(location: string, shot: TimedShot) {
     action: shot.action,
     sound: shot.sound,
     continuity: shot.continuity,
+    ...(shot.direction
+      ? {
+          direction: shot.direction,
+          stateBefore: shot.stateBefore,
+          stateAfter: shot.stateAfter,
+          evidenceLayers: shot.evidenceLayers,
+          generation: shot.generation,
+          castReferences: shot.castReferences,
+        }
+      : {}),
   });
 }

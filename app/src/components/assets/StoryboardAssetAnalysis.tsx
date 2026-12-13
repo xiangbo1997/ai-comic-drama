@@ -20,6 +20,7 @@ import { ASSET_INPUT, ASSET_LABEL, assetRequest } from "./asset-api";
 import type { TimedDocument } from "@/lib/timed-storyboard";
 import type { AssetKind } from "@/lib/assets/types";
 import { EpisodeReferenceBatch } from "./EpisodeReferenceBatch";
+import { JimengAssetPrompts } from "./JimengAssetPrompts";
 
 const endpoint = "/api/assets/storyboard-analysis";
 const active = (task?: StoryboardAnalysisTask | null) =>
@@ -67,6 +68,20 @@ export function StoryboardAssetAnalysis({
     retry: false,
   });
   const task = recent.data;
+  const parentId = task?.parentId;
+  const recognition = useQuery({
+    queryKey: ["storyboard-recognition", projectId, parentId],
+    queryFn: () =>
+      assetRequest<StoryboardAnalysisTask>(
+        `${endpoint}?${new URLSearchParams({ projectId, id: parentId ?? "" })}`
+      ),
+    enabled: enabled && Boolean(projectId && parentId),
+    retry: false,
+  });
+  const recognized = task?.stage === "recognize" ? task : recognition.data;
+  const savedAssets = new Map(
+    recognized?.saved?.map((asset) => [asset.key, asset])
+  );
   const stage =
     task?.stage === "recognize" && task.saved
       ? "states"
@@ -161,6 +176,11 @@ export function StoryboardAssetAnalysis({
           {waiting ? `正在${stageLabel}…` : stageLabel}
         </Button>
       </div>
+      {stage === "recognize" && (
+        <p className="text-muted-foreground text-xs">
+          识别后可查看并复制即梦资产提示词。
+        </p>
+      )}
       <details className="space-y-2">
         <summary className="cursor-pointer text-sm">
           Skill · {builtin ? ASSET_ANALYSIS_SKILLS[stage].label : "自定义"}
@@ -238,6 +258,32 @@ export function StoryboardAssetAnalysis({
           update={update}
         />
       )}
+      {recognized?.saved && (
+        <JimengAssetPrompts
+          assets={(recognized.assets ?? []).map((asset) => {
+            const saved = savedAssets.get(asset.key);
+            return {
+              ...asset,
+              name: saved?.name ?? asset.name,
+              displayText: saved?.displayText ?? asset.displayText,
+            };
+          })}
+        />
+      )}
+      {recognition.isError && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-destructive text-sm">
+            无法读取即梦资产提示词。
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void recognition.refetch()}
+          >
+            重新读取提示词
+          </Button>
+        </div>
+      )}
       {!!task?.saved?.length && (
         <EpisodeReferenceBatch
           key={task.saved.map(({ id }) => id).join("/")}
@@ -306,6 +352,7 @@ function RecognitionReview({
       <p role="status" className="text-sm">
         {task.source} · {items.length} 个候选 · 已选 {chosen.length} 项主参考
       </p>
+      <JimengAssetPrompts assets={items} />
       <div className="flex flex-wrap gap-2">
         {(["character", "location", "prop"] as const).map((kind) => (
           <Button

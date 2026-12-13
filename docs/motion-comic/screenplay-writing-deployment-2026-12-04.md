@@ -42,3 +42,9 @@
 这是首批功能上线，不是某部40集作品的内容定稿验收。完整真实模型40集流程、独立文学审阅、资金/时间/认知台账的全部语义、任意节点锁、多方案与跨单元交接仍按实现记录另验收。写作入口不会自动触发图片、配音或视频生成；所选模型调用由用户写作操作和持久化预算授权。
 
 验证与失败日志见`.codex/artifacts/screenplay-deployment-20261204/`，最终结论为`final-verification.json`。
+
+## 导入外部编审稿
+
+在 `app` 目录显式注入目标库的 `DATABASE_URL`，运行 `pnpm exec tsx scripts/screenplay-editorial.ts <global|structure|review> <作品所有者ID> <工作区ID> <JSON文件>`。全局结构、单集结构和独立审读的输入分别使用 `WritingEditorialGlobalZ`、`WritingEditorialStructureZ` 和 `WritingEditorialReviewZ`。保存后返回新工作区快照。
+
+正文结构读取已保存原文并逐字保留。独立审读使用现行报告校验，绑定当前修订、内容及依赖摘要，展示审读者与来源。标记覆盖的终审分集各须提供当前稿件的可定位引文。作品历史记录保留原稿与旧报告。

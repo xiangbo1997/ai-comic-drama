@@ -1,3 +1,8 @@
+import { directorV2Fixture } from "../fixtures/timed-director-v2";
+import {
+  applyStoryboardDirection,
+  storyboardDirectorInput,
+} from "@/services/timed-storyboard-director";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/timed-storyboard/route";
@@ -164,5 +169,100 @@ describe("时间分镜导演实际请求", () => {
       })
     );
     expect(document.boards[0]).toEqual(base);
+  });
+});
+
+describe("时间分镜导演 V2", () => {
+  it("超时后重排而非压缩台词，生成完整的 15 秒导演候选", async () => {
+    const { board, candidate, document, options } = directorV2Fixture();
+    const over = structuredClone(candidate);
+    over.scenes[0].segments[0].shots[3].durationMs = 3000;
+    stub.latest.mockResolvedValue({
+      version: 1,
+      document: {
+        ...document,
+        boards: [
+          {
+            ...board,
+            options: {
+              ...board.options,
+              skill: "standard",
+              minSec: 60,
+              maxSec: 80,
+            },
+          },
+        ],
+      },
+    });
+    stub.complete
+      .mockResolvedValueOnce(JSON.stringify(over))
+      .mockResolvedValueOnce(JSON.stringify(candidate));
+    const response = await POST(
+      new NextRequest("http://localhost/api/timed-storyboard?board=director", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "direct",
+          expectedVersion: 1,
+          episodeId: board.episodeId,
+          configId: "test-config",
+          modelId: "",
+          settings: options,
+        }),
+      })
+    );
+    const result = await response.json();
+    expect(response.status, JSON.stringify(result)).toBe(200);
+    expect(stub.complete).toHaveBeenCalledTimes(2);
+    const second = JSON.parse(stub.complete.mock.calls[1][0][1].content);
+    expect(second.budget.targetMs).toBe(15000);
+    expect(second.replanFeedback).toContain("超出生成段预算");
+    const shots = result.board.scenes[0].segments[0].shots;
+    expect(shots).toHaveLength(4);
+    expect(shots[1]).toMatchObject({
+      dialogue: "你签过字。",
+      speaker: "林昭",
+      direction: { role: "reaction" },
+      stateBefore: { props: [{ name: "协议", state: "已摊开" }] },
+    });
+    expect(shots[0].evidenceLayers[0]).toMatchObject({
+      text: "余款三万",
+      sourceLine: 4,
+      assetId: expect.stringMatching(/^prop-/),
+    });
+    expect(shots[3].generation.requestSeconds).toBe(3);
+  });
+
+  it("验证关联、文字来源和道具状态的回归", () => {
+    const { board, episode, candidate, options } = directorV2Fixture();
+    const input = storyboardDirectorInput(board, episode, options);
+    const check = (value: typeof candidate) =>
+      applyStoryboardDirection(board, input, value, options);
+    const draft = () => structuredClone(candidate);
+    const shots = (value: typeof candidate) =>
+      value.scenes[0].segments[0].shots;
+
+    expect(check(candidate).durationMs).toBe(15000);
+    const noCast = draft();
+    shots(noCast)[1].direction.characters = [];
+    expect(() => check(noCast)).toThrow("出镜清单未登记");
+    const noProp = draft();
+    shots(noProp)[0].direction.props = [];
+    expect(() => check(noProp)).toThrow("出镜清单未登记");
+    const noEvidence = draft();
+    shots(noEvidence)[0].layers = [];
+    expect(() => check(noEvidence)).toThrow("缺少可读的证据文字图层");
+    const wrongText = draft();
+    shots(wrongText)[0].layers[0].text = "余款八万";
+    expect(() => check(wrongText)).toThrow("证据文字必须来自");
+    const reset = draft();
+    shots(reset)[1].changes = { props: reset.scenes[0].initial.props };
+    expect(() => check(reset)).toThrow("必须继承上镜");
+    const crossing = draft();
+    shots(crossing)[1].direction.axisSide = "B";
+    expect(() => check(crossing)).toThrow("跨轴");
+    const lostLine = draft();
+    shots(lostLine)[1].units = [];
+    expect(() => check(lostLine)).toThrow("原文单位漏项");
   });
 });

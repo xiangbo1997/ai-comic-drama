@@ -6,6 +6,7 @@ import {
   writingExportText,
 } from "@/lib/screenplay/document";
 import type { WritingArtifactKind } from "@/lib/screenplay/types";
+import { writingProductionManifest } from "@/lib/screenplay/production-manifest";
 import { screenplayStoryboardBlock } from "@/lib/screenplay/storyboard-source";
 export async function exportWritingDocument(
   userId: string,
@@ -37,6 +38,23 @@ export async function exportWritingDocument(
     "X-Content-Type-Options": "nosniff",
   };
   if (format === "json") {
+    const production =
+      kind === "script"
+        ? selected.artifacts.flatMap((artifact) => {
+            const unit = snapshot.units.find(
+              ({ key }) => key === artifact.unitKey
+            );
+            return unit
+              ? [
+                  writingProductionManifest(
+                    artifact,
+                    unit,
+                    snapshot.settings.specification
+                  ),
+                ]
+              : [];
+          })
+        : [];
     const storyboardSource =
       kind === "script"
         ? selected.artifacts
@@ -65,6 +83,7 @@ export async function exportWritingDocument(
           manifest: selected.manifest,
           artifacts: selected.artifacts,
           ...(storyboardSource ? { storyboardSource } : {}),
+          ...(production.length ? { production } : {}),
         },
         null,
         2
