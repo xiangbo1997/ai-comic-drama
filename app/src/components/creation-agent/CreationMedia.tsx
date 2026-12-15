@@ -104,6 +104,7 @@ export function CreationMedia({
                 target={{ projectId: selected.projectId }}
                 title={selected.title}
                 llmConfigId={llmConfigId}
+                autoStart
               />
             </div>
           )}

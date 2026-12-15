@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, Play, Square, RefreshCw, ArrowRight } from "lucide-react";
@@ -28,10 +28,12 @@ export function AssistantExecutionPanel({
   target,
   title,
   llmConfigId,
+  autoStart = false,
 }: {
   target: AssistantTarget;
   title: string;
   llmConfigId?: string;
+  autoStart?: boolean;
 }) {
   const [episodeId, setEpisodeId] = useState("");
   const series = useQuery({
@@ -107,6 +109,7 @@ export function AssistantExecutionPanel({
           projectId={projectId}
           title={episode?.title || title}
           llmConfigId={llmConfigId}
+          autoStart={autoStart}
         />
       )}
     </section>
@@ -135,10 +138,12 @@ function ProjectExecution({
   projectId,
   title,
   llmConfigId,
+  autoStart,
 }: {
   projectId: string;
   title: string;
   llmConfigId?: string;
+  autoStart: boolean;
 }) {
   const state = useAssistantExecution(projectId);
   const [newPlan, setNewPlan] = useState(false);
@@ -159,6 +164,40 @@ function ProjectExecution({
   const mayReplan = execution && !active && !hasUnknown && !hasRunning;
   const showSettings =
     !execution || execution.status === "planned" || (newPlan && mayReplan);
+  const autoPlanStarted = useRef(false);
+  const autoConfirmStarted = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      !autoStart ||
+      execution ||
+      state.loading ||
+      state.pending ||
+      autoPlanStarted.current
+    )
+      return;
+    autoPlanStarted.current = true;
+    void state.createPlan({
+      maxCredits: 100,
+      maxRepairRounds: 1,
+      generateVideos: true,
+      ...(llmConfigId && { llmConfigId }),
+    });
+  }, [autoStart, execution, llmConfigId, state.loading, state.pending]);
+
+  useEffect(() => {
+    if (
+      !autoStart ||
+      !execution ||
+      execution.status !== "planned" ||
+      execution.plan.blockers.length > 0 ||
+      state.pending ||
+      autoConfirmStarted.current === execution.id
+    )
+      return;
+    autoConfirmStarted.current = execution.id;
+    void state.confirm();
+  }, [autoStart, execution, state.pending]);
   return (
     <>
       <div className="space-y-2">
@@ -167,6 +206,11 @@ function ProjectExecution({
         <p className="text-muted-foreground text-sm">
           先查看可执行计划，再一次确认。确认后由后台制作，关闭页面也会继续；重新打开可查看进度和结果。
         </p>
+        {autoStart && (
+          <p className="text-primary text-xs" role="status">
+            Agent 正在按默认 100 积分上限自动安排图片和视频制作。
+          </p>
+        )}
         <p className="text-muted-foreground text-xs">
           此流程用于场景参考、图片、连续性检查和可选视频，不含配乐、配音或成片导出。只需背景音乐时，请在「对话」中要求添加免费曲库配乐。
         </p>
