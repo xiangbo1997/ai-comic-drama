@@ -2327,3 +2327,5 @@ Sequential-thinking 已触发。MCP 五项启用，现有权限设置通过核�
 用户要求新增 Agent 对话模式，可自主填写创作需求并推进剧本、分镜、资产和视频。基于已上线的 task-reliability-4f3456c21168 建立隔离工作树。三名代理分别负责 UX、剧本产物持久化和媒体执行入口，后续两名代理审核。
 
 完成 creation-agent API、持久任务恢复 worker、剧本/分镜/资产原子保存和现有图片视频制作入口。两名审核代理分别检查安全可靠性与产品链路，报告及修复记录在 `.codex/artifacts/creation-agent-review-1.md` 和 `.codex/artifacts/creation-agent-review-2.md`。316 个 Vitest 文件共 3547 项通过，生产构建在隔离依赖与占位数据库配置下通过。提交 `9e7868e`，待按发布锁切换线上。
+
+按发布锁从 `task-reliability-4f3456c21168` 切换到 `creation-agent-90df1af`，公网与本机健康、登录保护和 Agent 路由回读通过。发布回执 `/backup/ai-comic-creation-agent-90df1af-20261215T172137Z/deploy-result.json`，回退构建保存在同目录，迁移 0 项，三个服务保持 active。

@@ -2898,4 +2898,5 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 全量 Vitest 316 个文件、3547 项通过。
 - 使用隔离工作树内依赖并设置构建期占位 `DATABASE_URL`，Next 生产构建成功，生成 98 个页面和 `/api/creation-agent` 路由。构建仅出现既有动态文件访问警告。
 - 两名审核代理报告已保存到 `.codex/artifacts/creation-agent-review-1.md` 和 `.codex/artifacts/creation-agent-review-2.md`。报告提出的空白对话、停止竞态、跨进程重复任务、损坏任务恢复、模型刷新和产物入口问题已修复。
-- 生产切换尚未完成，待记录版本、备份和公网回读。
+- 生产已发布 `creation-agent-90df1af`，公网和本机健康均回读该版本。`/creation-agent` 未登录返回 307，`/api/creation-agent` 未登录返回 401，首页返回 200，剧本和资产入口未登录返回 307。Web、资产 worker、剧本 worker 均 active。
+- 发布回执为 `/backup/ai-comic-creation-agent-90df1af-20261215T172137Z/deploy-result.json`，回退构建保存在同目录 `previous.next`，数据库迁移 0 项。
