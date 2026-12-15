@@ -1,3 +1,7 @@
+import type { CatalogWritingSkillId } from "@/lib/screenplay/skills";
+import { exportWritingDocument } from "@/services/screenplay/export";
+import { parseWritingScriptDownload } from "@/lib/screenplay/script-file";
+import { readScreenplayStoryboardSource } from "@/lib/screenplay/storyboard-source";
 import { writingBaselineSettings } from "@/lib/screenplay/story-requirements";
 import { TimeoutAbortError } from "@/services/ai/abort";
 import { chatCompletion } from "@/services/ai";
@@ -23,6 +27,7 @@ import {
 import {
   applyWritingRequirementsSuggestions,
   createWritingWorkspace,
+  importWritingScript,
   readWritingWorkspace,
   startWritingJob,
   saveWritingScriptDraft,
@@ -52,6 +57,7 @@ import {
 } from "@/services/screenplay/generation";
 import type {
   WritingArtifactSnapshot,
+  WritingSettings,
   WritingEngineResult,
   WritingReview,
 } from "@/lib/screenplay/types";
@@ -818,9 +824,10 @@ it("真实DB：内置 Skill 可发布、下架和恢复，排队快照仍使用�
     { action: "create", input },
     owner
   );
-  const selected = {
+  const skillId = created.id as CatalogWritingSkillId;
+  const selected: WritingSettings = {
     ...settings(),
-    moduleSkills: { story: { builtinIds: [created.id] } },
+    moduleSkills: { story: { builtinIds: [skillId] } },
   };
   const w = await createApprovedWritingWorkspace(owner, {
     title: "经营动作",
@@ -828,11 +835,11 @@ it("真实DB：内置 Skill 可发布、下架和恢复，排队快照仍使用�
     operationId: randomUUID(),
   });
   await queue(w.id, w.version);
-  const update = {
+  const update: Parameters<typeof mutateBuiltinWritingSkill>[0] = {
     action: "update" as const,
     input: {
       ...input,
-      id: created.id,
+      id: skillId,
       expectedVersion: created.version,
       content: "用动作兑现承诺。",
     },
@@ -3346,4 +3353,38 @@ it("真实DB：定向修复保留原骨架，完整性退步阻止采用，复�
       })
     ).text
   ).toBe(draft.text);
+});
+
+it("导入下载的剧本创建独立版本，保留原集数和正文，重复提交复用结果", async () => {
+  const script = {
+    title: "独立剧本",
+    specification: settings().specification,
+    units: [{ order: 2, title: "开店", text: "2-1 内 日 老店\n△她把门拉开。" }],
+  };
+  const requestId = randomUUID();
+  const first = await importWritingScript(owner, requestId, script);
+  const retry = await importWritingScript(owner, requestId, script);
+  expect(retry).toEqual(first);
+  await expect(readWritingWorkspace(other, first.id)).rejects.toThrow(
+    "找不到剧本工作区"
+  );
+  const snapshot = await readWritingWorkspace(owner, first.id);
+  expect(snapshot.units).toMatchObject([{ order: 2, title: "开店" }]);
+  expect(
+    snapshot.artifacts.find(({ kind }) => kind === "script")
+  ).toMatchObject({
+    text: script.units[0].text,
+    confirmed: false,
+    locked: false,
+  });
+  const download = await exportWritingDocument(
+    owner,
+    first.id,
+    new URLSearchParams({ format: "json" })
+  );
+  const raw = await download.text();
+  expect(parseWritingScriptDownload(JSON.parse(raw))).toEqual(script);
+  expect(readScreenplayStoryboardSource(raw)).toContain(
+    "第2集 开店\n2-1 内 日 老店"
+  );
 });

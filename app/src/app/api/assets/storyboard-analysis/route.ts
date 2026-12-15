@@ -20,7 +20,12 @@ export function GET(request: NextRequest) {
       : undefined;
     return getStoryboardAnalysis(
       userId,
-      z.string().min(1).max(256).parse(q.get("projectId")),
+      z
+        .string()
+        .min(1)
+        .max(256)
+        .optional()
+        .parse(q.get("projectId") ?? undefined),
       q.get("id") ?? undefined,
       source
     );

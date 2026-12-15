@@ -1,4 +1,8 @@
 import { expect, test } from "@playwright/test";
+import {
+  emptyTimedDocument,
+  parseBoardTable,
+} from "../../src/lib/timed-storyboard";
 
 test("AI优化与配音UI：原稿保留、角色隔离和刷新恢复", async ({ page }) => {
   const endpoint = "/api/projects/board-project/video-board";
@@ -275,7 +279,7 @@ for (const width of [390, 1366]) {
     expect(posts).toBe(0);
     expect(
       await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth
+        () => window.document.documentElement.scrollWidth <= window.innerWidth
       )
     ).toBe(true);
   });
@@ -419,29 +423,16 @@ for (const width of [390, 1366])
 
 test("粘贴引用选择具体图，单处替换与原文保真", async ({ page }) => {
   const first = { ...reference };
-  const assets = [
-    {
-      assetId: "asset",
-      revisionId: "revision",
-      kind: "character",
-      name: "林秀兰",
-      definition: { voiceId: "voice", voiceProvider: "volcano" },
-      images: [
-        {
-          variantId: "variant",
-          variantName: "正面",
-          mediaId: "media",
-          contentHash: "a".repeat(64),
-        },
-        {
-          variantId: "side",
-          variantName: "侧面",
-          mediaId: "side-media",
-          contentHash: "b".repeat(64),
-        },
-      ],
-    },
-  ];
+  const second = {
+    id: "side",
+    type: "image",
+    alias: "@林秀兰-2",
+    name: "林秀兰",
+    kind: "character",
+    mediaId: "upload:side-media",
+    contentHash: "b".repeat(64),
+    purpose: "侧面",
+  };
   const doc = {
     name: "引用测试",
     defaults: { duration: 8, aspectRatio: "9:16" },
@@ -450,7 +441,7 @@ test("粘贴引用选择具体图，单处替换与原文保真", async ({ page 
         id: "card",
         title: "宴会厅",
         prompt: original,
-        references: [first],
+        references: [first, second],
         duration: 8,
         aspectRatio: "9:16",
         sourceSceneIds: [],
@@ -460,7 +451,13 @@ test("粘贴引用选择具体图，单处替换与原文保真", async ({ page 
   await page.route(`**${endpoint}`, (route) =>
     route.fulfill({
       json: {
-        board: { id: "board", version: 1, document: doc, history: [], assets },
+        board: {
+          id: "board",
+          version: 1,
+          document: doc,
+          history: [],
+          assets: [],
+        },
       },
     })
   );
@@ -523,20 +520,11 @@ test("新卡数量、导入差异与图片上传失败反馈", async ({ page }) 
   await page.route("**/api/ai-models/configs", (route) =>
     route.fulfill({ json: { configs: [] } })
   );
-  await page.route("**/api/projects/board-project", (route) =>
-    route.fulfill({
-      json: {
-        scenes: [
-          {
-            id: "scene",
-            description: "林秀兰站在主桌边。",
-            duration: 5,
-            order: 0,
-          },
-        ],
-      },
-    })
-  );
+  const projectReads: string[] = [];
+  await page.route("**/api/projects/board-project", (route) => {
+    projectReads.push(route.request().url());
+    return route.fulfill({ json: {} });
+  });
   await page.route(`**${endpoint}/media`, (route) =>
     route.fulfill({ status: 422, json: { error: "图片解码失败，请更换文件" } })
   );
@@ -547,7 +535,25 @@ test("新卡数量、导入差异与图片上传失败反馈", async ({ page }) 
   await expect(page.getByRole("textbox", { name: "卡片提示词" })).toHaveCount(
     2
   );
-  await page.getByRole("button", { name: "导入当前项目分镜" }).click();
+  const input = page.getByLabel("导入分镜文件");
+  await input.setInputFiles({
+    name: "bad.json",
+    mimeType: "application/json",
+    buffer: Buffer.from("{"),
+  });
+  await expect(page.getByRole("alert")).toContainText("无法读取 JSON");
+  const storyboard = {
+    ...emptyTimedDocument,
+    mode: "table",
+    boards: parseBoardTable(
+      "集,场次,场景,开始,结束,画面\n1,1,宴会厅,0,5,林秀兰站在主桌边。"
+    ),
+  };
+  await input.setInputFiles({
+    name: "分镜.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(storyboard)),
+  });
   await expect(
     page.getByRole("region", { name: "分镜导入预览" })
   ).toContainText("林秀兰站在主桌边");
@@ -566,7 +572,8 @@ test("新卡数量、导入差异与图片上传失败反馈", async ({ page }) 
   await expect(page.getByRole("alert")).toContainText("图片解码失败");
   await expect(
     page.getByRole("textbox", { name: "卡片提示词" }).last()
-  ).toHaveValue("林秀兰站在主桌边。");
+  ).toHaveValue(/林秀兰站在主桌边/);
+  expect(projectReads).toEqual([]);
 });
 
 test("失败候选定向重试、UNKNOWN查询与指定结果ZIP下载", async ({ page }) => {
@@ -635,9 +642,11 @@ test("失败候选定向重试、UNKNOWN查询与指定结果ZIP下载", async (
     }
     return route.fulfill({ json: { groups: groups() } });
   });
-  await page.route("**/api/projects/board-project/video-edit", (route) =>
-    route.fulfill({ json: { timeline: { version: 0, clips: [] } } })
-  );
+  const editReads: string[] = [];
+  await page.route("**/api/projects/board-project/video-edit", (route) => {
+    editReads.push(route.request().url());
+    return route.fulfill({ json: { timeline: { version: 0, clips: [] } } });
+  });
   await page.route(`**${endpoint}/download`, (route) => {
     requests.push(route.request().postDataJSON());
     return route.fulfill({ json: { url: "/test-bundle.zip" } });
@@ -682,6 +691,7 @@ test("失败候选定向重试、UNKNOWN查询与指定结果ZIP下载", async (
     .getByRole("button", { name: "下载所选卡片结果", exact: true })
     .click();
   await download;
+  expect(editReads).toEqual([]);
   expect(requests.find((body) => Array.isArray(body.resultIds))).toEqual({
     resultIds: ["complete"],
   });

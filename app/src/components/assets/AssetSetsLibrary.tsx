@@ -11,18 +11,11 @@ import {
   ASSET_LABEL,
   ASSET_PANEL,
   assetRequest,
-  fetchAssetProjects,
 } from "./asset-api";
 
 export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
-  const [project, setProject] = useState("");
   const [selected, setSelected] = useState(initialSet);
   const [search, setSearch] = useState("");
-  const projects = useQuery({
-    queryKey: ["asset-projects"],
-    queryFn: fetchAssetProjects,
-    enabled: !!selected,
-  });
   const sets = useQuery({
     queryKey: ["asset-sets"],
     queryFn: () =>
@@ -49,7 +42,7 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">资产库</h1>
         <Button asChild variant="outline">
-          <Link href="/asset-creation">去角色创建</Link>
+          <Link href="/asset-creation">资产制作</Link>
         </Button>
       </header>
       <nav aria-label="单项资产子库" className="flex flex-wrap gap-2">
@@ -85,9 +78,7 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
             </div>
           )}
           {sets.data?.length === 0 && (
-            <p className="text-muted-foreground text-sm">
-              在角色创建中用「整套入库」保存本剧资产后，即可在这里查找和复用。
-            </p>
+            <p className="text-muted-foreground text-sm">暂无资产套装。</p>
           )}
           {term && matches?.length === 0 && (
             <p className="text-muted-foreground text-sm">没有匹配的套装。</p>
@@ -134,47 +125,14 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
                     {detail.data.projectTitle} · {detail.data.members.length} 项
                   </p>
                 </div>
-                <div className="flex flex-wrap items-end gap-2">
-                  <label className="min-w-40 flex-1 space-y-1 text-sm">
-                    <span>选择视频项目</span>
-                    <select
-                      className={ASSET_INPUT}
-                      value={project}
-                      disabled={!projects.data?.length}
-                      onChange={(event) => setProject(event.target.value)}
-                    >
-                      <option value="">
-                        {projects.isPending
-                          ? "正在读取项目…"
-                          : "请选择视频项目"}
-                      </option>
-                      {projects.data?.map(({ id, title }) => (
-                        <option key={id} value={id}>
-                          {title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {project && (
-                    <Button asChild>
-                      <Link
-                        href={`/editor/${encodeURIComponent(project)}?assetSet=${encodeURIComponent(detail.data.id)}`}
-                      >
-                        用此套装创作视频
-                      </Link>
-                    </Button>
-                  )}
-                </div>
-                {projects.error && (
-                  <p role="alert" className="text-destructive text-sm">
-                    {projects.error.message}
-                  </p>
-                )}
-                {projects.data?.length === 0 && (
-                  <Button asChild variant="outline">
-                    <Link href="/projects">新建视频项目</Link>
-                  </Button>
-                )}
+                <Button asChild variant="outline">
+                  <a
+                    href={`/api/assets/file?set=${encodeURIComponent(detail.data.id)}`}
+                    download
+                  >
+                    下载资产套装
+                  </a>
+                </Button>
                 <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   {detail.data.members.map((member) => {
                     const voice = assetSetVoice(member);

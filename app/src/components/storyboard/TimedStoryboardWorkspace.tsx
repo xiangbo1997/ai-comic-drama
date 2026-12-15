@@ -1,26 +1,22 @@
 "use client";
 
-import { ProjectDramaWorkspace } from "@/components/screenplay/ProjectDramaWorkspace";
-
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { assetRequest } from "@/components/assets/asset-api";
-import { projectAssetsHref, type AssetSet } from "@/lib/assets/sets";
 import { readWritingDocx } from "@/lib/screenplay/reference-import";
-import { readTimedStoryboardFile } from "@/lib/timed-storyboard-file";
+import {
+  portableTimedDocument,
+  readTimedStoryboardFile,
+} from "@/lib/timed-storyboard-file";
 import {
   readScreenplayStoryboardSource,
-  screenplayStoryboardHref,
   TIMED_SOURCE_LIMIT,
-  type StoryboardScreenplayUnit,
 } from "@/lib/screenplay/storyboard-source";
 import { StoryboardShotForm } from "./StoryboardShotForm";
 import { TimedSegmentPrompt } from "./StoryboardPromptPreview";
 import {
   applyShotEdits,
   inspectStoryboardTiming,
-  timedDirectorProductionIssue,
   updateStoryboardSource,
   verifyStoryboardContinuity,
   type ShotEdit,
@@ -63,15 +59,11 @@ import {
 
 type Workspace = {
   title: string;
-  scope?: string;
-  writingCoverage?: { saved: number; expected: number };
-  source: string;
   version: number;
-  sourceOverflow?: boolean;
-  sourceStale?: boolean;
-  handoffs?: Record<string, string>;
   document: TimedDocument;
 };
+type SavedWorkspace = { href: string; title: string; version: number };
+const savedWorkspacesEndpoint = "/api/timed-storyboard?list=1";
 type DirectorReceipt = {
   id: string;
   version: number;
@@ -86,11 +78,6 @@ const formatLabels = {
   script: "普通剧本",
   interactive: "互动剧本",
   table: "分镜表",
-};
-type ScreenplaySource = {
-  id: string;
-  title: string;
-  scriptUnits: StoryboardScreenplayUnit[];
 };
 const providerLabels = { 15: "15 秒", 30: "30 秒" };
 
@@ -130,124 +117,6 @@ function download(data: string | Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function InternalScreenplayPicker({
-  busy,
-  unsaved,
-}: {
-  busy: boolean;
-  unsaved: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const [writingId, setWritingId] = useState("");
-  const [unitKey, setUnitKey] = useState("");
-  const works = useQuery({
-    queryKey: ["screenplays-for-storyboard"],
-    queryFn: async () =>
-      (await request("/api/screenplays")).json() as Promise<ScreenplaySource[]>,
-    enabled: open,
-    retry: false,
-  });
-  const available =
-    works.data?.filter((work) => work.scriptUnits?.length) ?? [];
-  const selected = available.find((work) => work.id === writingId);
-  return (
-    <div className="space-y-2">
-      <button
-        className={button}
-        type="button"
-        disabled={busy}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        关联内部剧本
-      </button>
-      {open && (
-        <div className="space-y-2 rounded-lg border p-3 text-sm">
-          {works.isPending ? (
-            <p role="status">正在读取已保存剧本…</p>
-          ) : works.isError ? (
-            <div className="space-y-2">
-              <p role="alert">{works.error.message}</p>
-              <button className={button} onClick={() => void works.refetch()}>
-                重新读取内部剧本
-              </button>
-            </div>
-          ) : available.length ? (
-            <>
-              <label className="block space-y-1">
-                内部剧本
-                <select
-                  className={input}
-                  value={writingId}
-                  onChange={(event) => {
-                    setWritingId(event.target.value);
-                    setUnitKey("");
-                  }}
-                >
-                  <option value="">请选择剧本</option>
-                  {available.map((work) => (
-                    <option key={work.id} value={work.id}>
-                      {work.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {selected && (
-                <>
-                  <label className="block space-y-1">
-                    导入范围
-                    <select
-                      className={input}
-                      value={unitKey}
-                      onChange={(event) => setUnitKey(event.target.value)}
-                    >
-                      <option value="">
-                        全部已保存正文（{selected.scriptUnits.length}）
-                      </option>
-                      {selected.scriptUnits.map((unit) => (
-                        <option key={unit.key} value={unit.key}>
-                          第{unit.order}
-                          {unit.unitType === "episode"
-                            ? "集"
-                            : unit.unitType === "scene"
-                              ? "场"
-                              : "段"}{" "}
-                          · {unit.title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <Link
-                    className={button}
-                    href={screenplayStoryboardHref(selected.id, unitKey)}
-                    onClick={(event) => {
-                      if (
-                        unsaved &&
-                        !window.confirm(
-                          "当前分镜有未保存修改。确定打开所选内部剧本？"
-                        )
-                      )
-                        event.preventDefault();
-                    }}
-                  >
-                    {unitKey ? "打开所选章节分镜" : "打开全剧分镜"}
-                  </Link>
-                </>
-              )}
-            </>
-          ) : (
-            <p role="status">
-              还没有已保存的剧本正文。
-              <Link className="text-primary underline" href="/screenplays">
-                前往剧本撰写
-              </Link>
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 function selectFile(event: ChangeEvent<HTMLInputElement>, maxBytes: number) {
   const file = event.target.files?.[0];
   event.target.value = "";
@@ -259,11 +128,9 @@ const optionalText = (value: string) => (value.trim() ? value : "");
 
 export function TimedStoryboardWorkspace({
   query,
-  initialAssetSetId,
   initialEpisodeId,
 }: {
   query: string;
-  initialAssetSetId?: string;
   initialEpisodeId?: string;
 }) {
   const endpoint = `/api/timed-storyboard${query ? `?${query}` : ""}`;
@@ -292,8 +159,6 @@ export function TimedStoryboardWorkspace({
       key={endpoint}
       endpoint={endpoint}
       initial={remote.data}
-      projectId={new URLSearchParams(query).get("project") ?? undefined}
-      initialAssetSetId={initialAssetSetId}
       initialEpisodeId={initialEpisodeId}
     />
   );
@@ -302,44 +167,28 @@ export function TimedStoryboardWorkspace({
 function BoardEditor({
   endpoint,
   initial,
-  projectId,
-  initialAssetSetId,
   initialEpisodeId,
 }: {
-  projectId?: string;
-  initialAssetSetId?: string;
   initialEpisodeId?: string;
   endpoint: string;
   initial: Workspace;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const [showWorkspaces, setShowWorkspaces] = useState(false);
+  const workspaces = useQuery({
+    queryKey: ["timed-storyboard", savedWorkspacesEndpoint],
+    queryFn: async () =>
+      (await request(savedWorkspacesEndpoint)).json() as Promise<{
+        items: SavedWorkspace[];
+      }>,
+    enabled: showWorkspaces,
+    retry: false,
+  });
   const [current, setCurrent] = useState(initial.document);
   const [version, setVersion] = useState(initial.version);
   const [restoreVersion, setRestoreVersion] = useState("");
   const [dirty, setDirty] = useState(false);
-  const [setChoice, setSetChoice] = useState(
-    initialAssetSetId ?? initial.document.assetSet?.id ?? ""
-  );
-  const assetSets = useQuery({
-    queryKey: ["asset-sets"],
-    queryFn: () =>
-      assetRequest<Pick<AssetSet, "id" | "name" | "projectTitle">[]>(
-        "/api/assets/sets"
-      ),
-    enabled: !!projectId,
-    retry: false,
-  });
-  const assetSet = useQuery({
-    queryKey: ["asset-sets", setChoice],
-    queryFn: () =>
-      assetRequest<AssetSet>(
-        `/api/assets/sets?id=${encodeURIComponent(setChoice)}`
-      ),
-    enabled: !!projectId && !!setChoice,
-    retry: false,
-  });
-  const assetSetBlocked = !!projectId && (!assetSet.data || assetSet.isError);
-
   const [mode, setMode] = useState<StoryboardMode>(initial.document.mode);
   const [raw, setRaw] = useState(initial.document.source);
   const [filename, setFilename] = useState(initial.document.filename);
@@ -368,9 +217,6 @@ function BoardEditor({
   const [rawBoard, setRawBoard] = useState<string | null>(null);
   const [editingShot, setEditingShot] = useState<string | null>(null);
   const [model, setModel] = useState({ configId: "", modelId: "" });
-  const [confirmHandoff, setConfirmHandoff] = useState(false);
-  const [handoffs, setHandoffs] = useState(initial.handoffs ?? {});
-  const [acknowledgedSource, setAcknowledgedSource] = useState(false);
   const sourceSettings = useRef<HTMLDetailsElement>(null);
   const chapterHeading = useRef<HTMLHeadingElement>(null);
   const parsed = useMemo(
@@ -427,7 +273,6 @@ function BoardEditor({
     receipt?.version === version && receipt.id !== dismissedReceipt
       ? receipt
       : undefined;
-  const sourceStale = initial.sourceStale && !acknowledgedSource;
   useEffect(() => {
     if (!focusId) return;
     const element = document.getElementById(focusId);
@@ -478,21 +323,12 @@ function BoardEditor({
     : current.boards.length
       ? `生成剩余 ${missing.length} ${unitLabel}`
       : "全部生成分镜";
-  const assetCreationHref = (episodeId?: string) => {
-    const scope =
-      initial.scope ??
-      (projectId ? `project:${projectId}` : "standalone:default");
-    const query = new URLSearchParams({ scope, version: String(version) });
-    if (projectId) query.set("projectId", projectId);
-    if (episodeId) query.set("episodeId", episodeId);
-    return `/asset-creation?${query}`;
-  };
   const downloadBoards = (single?: TimedEpisode) => {
     const contents = single
-      ? { ...current, mode: "table", source: "", boards: [single] }
+      ? { ...current, mode: "table" as const, source: "", boards: [single] }
       : current;
     download(
-      new Blob([JSON.stringify(contents, null, 2)], {
+      new Blob([JSON.stringify(portableTimedDocument(contents), null, 2)], {
         type: "application/json;charset=utf-8",
       }),
       `${single?.title ?? "全剧"}-分镜.json`
@@ -501,7 +337,6 @@ function BoardEditor({
   const update = (document: TimedDocument) => {
     setCurrent(document);
     setDirty(true);
-    setConfirmHandoff(false);
   };
   const setOptions = (patch: Partial<TimedOptions>) =>
     update({ ...current, options: { ...current.options, ...patch } });
@@ -518,7 +353,6 @@ function BoardEditor({
     setMobileChapters(false);
     setRawBoard(null);
     setEditingShot(null);
-    setConfirmHandoff(false);
     return true;
   };
   const openSourceSetting = (field: string) => {
@@ -564,33 +398,33 @@ function BoardEditor({
     if (!raw.trim()) throw new Error("请粘贴原文或上传文件");
     const portable =
       mode === "table" && raw.trimStart().startsWith("{")
-        ? timedDocumentSchema.safeParse(JSON.parse(raw))
+        ? timedDocumentSchema.parse(JSON.parse(raw))
         : undefined;
     const source =
       mode === "script" ? readScreenplayStoryboardSource(raw) : raw;
-    if (!portable?.success && source.length > TIMED_SOURCE_LIMIT)
+    if (mode !== "table" && source.length > TIMED_SOURCE_LIMIT)
       throw new Error("原文超过 18 万字，请按章节分批导入。");
-    const incoming = portable?.success
-      ? portable.data
+    const incoming = portable
+      ? portableTimedDocument(portable)
       : timedDocumentSchema.parse({
           ...current,
-          source,
+          source: mode === "table" ? "" : source,
           mode,
           filename,
           boards: mode === "table" ? parseBoardTable(raw) : [],
         });
     const incremental =
-      !portable?.success &&
-      current.mode === "script" &&
-      incoming.mode === "script";
+      !portable && current.mode === "script" && incoming.mode === "script";
     const result = incremental
       ? updateStoryboardSource(current, incoming)
       : undefined;
     const document = result?.document ?? incoming;
     validateStoryboardDocument(document);
     const preview = storyboardSource(document);
-    if (mode !== "table" && !preview.episodes.length)
+    if (document.mode !== "table" && !preview.episodes.length)
       throw new Error("未识别到章节");
+    if (document.mode === "table" && !document.boards.length)
+      throw new Error("文件中没有可导入的分镜");
     if (
       result?.replacedLockedShots &&
       !window.confirm(
@@ -616,7 +450,6 @@ function BoardEditor({
     update(document);
     setRawBoard(null);
     setEditingShot(null);
-    setAcknowledgedSource(document.source.trim() === initial.source.trim());
     setRaw(document.source);
     setMode(document.mode);
     setFilename(document.filename);
@@ -639,7 +472,7 @@ function BoardEditor({
       try {
         text = docx
           ? await readWritingDocx(file)
-          : type === "table" && /\.zip$/i.test(file.name)
+          : type === "table" && /\.(zip|json)$/i.test(file.name)
             ? JSON.stringify(await readTimedStoryboardFile(file), null, 2)
             : new TextDecoder("utf-8", { fatal: true }).decode(
                 await file.arrayBuffer()
@@ -697,9 +530,7 @@ function BoardEditor({
     if (!targets.length) throw new Error("没有可生成的原文章节");
     if (!all && hasLockedShots(board))
       throw new Error("本集有已锁定镜头。逐镜解锁后可重排本章。");
-    const generated = targets.map((entry) =>
-      buildTimedEpisode(entry, options, assetSet.data)
-    );
+    const generated = targets.map((entry) => buildTimedEpisode(entry, options));
     if ((all && regenerate) || (!all && board)) {
       setCandidate({ base: current, boards: generated });
       setFeedback("已生成重排候选。当前分镜仍可查看。");
@@ -712,15 +543,8 @@ function BoardEditor({
   const save = async (document = current) => {
     if (hasOpenEdit) throw new Error("请先应用或取消镜头编辑。");
     if (sourceChanged) throw new Error("请先导入当前输入区的原稿");
-    if (setChoice && assetSetBlocked)
-      throw new Error("请等资产套装关联完成后再保存。");
     validateStoryboardDocument(document);
-    const savedDocument = assetSet.data
-      ? {
-          ...document,
-          assetSet: { id: assetSet.data.id, name: assetSet.data.name },
-        }
-      : document;
+    const savedDocument = portableTimedDocument(document);
     const result = (await (
       await request(endpoint, {
         action: "save",
@@ -728,10 +552,12 @@ function BoardEditor({
         document: savedDocument,
       })
     ).json()) as { version: number };
-    if (result.version !== version) setHandoffs({});
     setVersion(result.version);
     setCurrent(savedDocument);
     setDirty(false);
+    void queryClient.invalidateQueries({
+      queryKey: ["timed-storyboard", savedWorkspacesEndpoint],
+    });
     setFeedback(`已保存版本 ${result.version}`);
     return result.version;
   };
@@ -744,7 +570,6 @@ function BoardEditor({
       )
     ).json()) as Workspace;
     update(result.document);
-    setSetChoice(result.document.assetSet?.id ?? "");
     setRaw(result.document.source);
     setMode(result.document.mode);
     setFilename(result.document.filename);
@@ -781,7 +606,7 @@ function BoardEditor({
     if (!episode || !canGenerateSelected || !model.configId || directorBlock)
       return;
     const options = timedOptionsSchema.parse(current.options);
-    const draft = buildTimedEpisode(episode, options, assetSet.data);
+    const draft = buildTimedEpisode(episode, options);
     const targetVersion = await save(withBoards([draft]));
     setHits(null);
     setFeedback("时序已保存，正在生成镜头画面、表演和接镜。");
@@ -808,21 +633,6 @@ function BoardEditor({
     replace([revised]);
     setEditingShot(null);
     setFeedback("镜头已更新，保存后生成新版本。");
-  };
-  const handoff = async () => {
-    if (!board) return;
-    const result = (await (
-      await request(endpoint, {
-        action: "handoff",
-        expectedVersion: version,
-        episodeId: board.episodeId,
-        confirmed: confirmHandoff,
-      })
-    ).json()) as { id: string };
-    setHandoffs((previous) => ({ ...previous, [board.episodeId]: result.id }));
-    setConfirmHandoff(false);
-    setFeedback("已创建制作草稿。");
-    router.push(`/editor/${encodeURIComponent(result.id)}`);
   };
   const totalMs = current.boards.reduce(
     (sum, entry) => sum + entry.durationMs,
@@ -856,22 +666,6 @@ function BoardEditor({
         applied[key as keyof TimedOptions] !==
         current.options[key as keyof TimedOptions]
     );
-  const existingHandoff = selected ? handoffs[selected] : undefined;
-  const issueMessage =
-    issues[0] &&
-    (issues[0].kind === "speech"
-      ? `${issues[0].shotId} 对白需 ${issues[0].requiredMs / 1000} 秒，可用 ${issues[0].availableMs / 1000} 秒`
-      : `${issues[0].sceneId} 连戏待核对`);
-  const shotCount =
-    board?.scenes.reduce(
-      (total, scene) =>
-        total +
-        scene.segments.reduce(
-          (count, segment) => count + segment.shots.length,
-          0
-        ),
-      0
-    ) ?? 0;
   const canGenerateSelected =
     !board &&
     !!episode?.scenes.some((scene) => scene.lines.length) &&
@@ -885,35 +679,15 @@ function BoardEditor({
     : hasOpenEdit
       ? "请先应用或取消正在进行的镜头编辑。"
       : undefined;
-  const assetCreationBlock =
-    directorRunning || pending === "direct"
-      ? "本集分镜生成中，请等待处理完成。"
-      : (editBlock ??
-        (dirty || !version
-          ? "请先保存分镜更改。"
-          : sourceStale
-            ? "来源正文已更新，请读取来源并重新导入。"
-            : busy
-              ? "请等待当前操作完成。"
-              : undefined));
   const lockBlock = lockedShot
     ? `${lockedShot.id} 已锁定。请解除锁定后重新生成本集。`
     : undefined;
   const directorBlock =
     editBlock ??
-    (motionComic && sourceStale
-      ? "来源正文已更新，请先重新导入。"
-      : undefined) ??
     (seedance && current.mode === "table"
       ? "请先导入剧本原文，再按即梦预设生成。"
       : undefined) ??
     (seedance || motionComic ? lockBlock : undefined) ??
-    ((seedance || motionComic) &&
-    (dirty || !version || !board) &&
-    setChoice &&
-    assetSetBlocked
-      ? "请先完成资产套装关联。"
-      : undefined) ??
     (!seedance && !motionComic && (dirty || !version)
       ? "保存分镜后可细化。"
       : undefined);
@@ -988,17 +762,6 @@ function BoardEditor({
       )}
     </>
   );
-  const blockedHandoff = sourceChanged
-    ? "请先导入正在编辑的原文"
-    : hasOpenEdit
-      ? "请先应用或取消镜头编辑"
-      : dirty || !version
-        ? "请先保存分镜更改"
-        : sourceStale
-          ? "来源正文已更新，请读取来源并重新导入"
-          : (issueMessage ??
-            (board && timedDirectorProductionIssue(board)) ??
-            (shotCount > 150 ? "超过 150 镜，请分批制作" : ""));
   return (
     <main className="mx-auto max-w-7xl space-y-4 px-4 pt-7 pb-24 sm:px-6 lg:pb-7">
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -1009,11 +772,11 @@ function BoardEditor({
               ? filename || "独立工作区"
               : initial.title}{" "}
             · {version ? `版本 ${version}` : "尚未保存"}
-            {readOnly ? " · 制作采用版" : dirty ? " · 有未保存变更" : ""}
+            {readOnly ? " · 历史版本" : dirty ? " · 有未保存变更" : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {!projectId && !readOnly && (
+          {!readOnly && (
             <button
               className={button}
               disabled={busy}
@@ -1039,6 +802,52 @@ function BoardEditor({
           )}
         </div>
       </header>
+      <details
+        className={`${panel} text-sm`}
+        onToggle={(event) => setShowWorkspaces(event.currentTarget.open)}
+      >
+        <summary className="cursor-pointer font-medium">已保存的分镜</summary>
+        <div className="mt-3">
+          {workspaces.isPending ? (
+            <p role="status">正在读取已保存的分镜…</p>
+          ) : workspaces.isError ? (
+            <>
+              <p role="alert">{workspaces.error.message}</p>
+              <button
+                className={button}
+                onClick={() => void workspaces.refetch()}
+              >
+                重新读取已保存的分镜
+              </button>
+            </>
+          ) : workspaces.data.items.length ? (
+            <ul className="max-h-60 space-y-2 overflow-y-auto">
+              {workspaces.data.items.map(({ href, title, version }) => (
+                <li key={href}>
+                  <Link
+                    className="text-primary break-words underline"
+                    href={href}
+                    onClick={(event) => {
+                      if (
+                        busy ||
+                        ((dirty || sourceChanged || hasOpenEdit) &&
+                          !window.confirm(
+                            "当前分镜有未保存修改。确定打开其他分镜？"
+                          ))
+                      )
+                        event.preventDefault();
+                    }}
+                  >
+                    {title} · 版本 {version}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-muted-foreground">尚无已保存的分镜</p>
+          )}
+        </div>
+      </details>
       {!readOnly && version > 1 && (
         <details className={`${panel} text-sm`}>
           <summary className="cursor-pointer">历史版本</summary>
@@ -1064,29 +873,6 @@ function BoardEditor({
           </div>
         </details>
       )}
-      {initial.sourceOverflow && (
-        <p role="status" className="text-sm">
-          来源正文超过 18 万字，请按篇幅拆分导入。来源项目中的正文可完整下载。
-        </p>
-      )}
-      {initial.writingCoverage &&
-        initial.writingCoverage.saved < initial.writingCoverage.expected && (
-          <p role="status" className="text-muted-foreground text-sm">
-            内部剧本已保存 {initial.writingCoverage.saved}/
-            {initial.writingCoverage.expected} 个正文。
-            {initial.writingCoverage.saved
-              ? "可先转换已保存的正文。"
-              : "请先在剧本撰写中完成正文并保存。"}
-          </p>
-        )}
-      {initial.source &&
-        initial.source !== current.source &&
-        !sourceChanged &&
-        !endpoint.includes("board=") && (
-          <p className="text-muted-foreground text-xs">
-            当前分镜使用已保存的原文快照。可在导入区读取项目或写作工作区的当前正文。
-          </p>
-        )}
       {(error || feedback) && (
         <p
           className={`${panel} ${error ? "text-red-600 dark:text-red-300" : "text-foreground"} text-sm break-words`}
@@ -1095,26 +881,6 @@ function BoardEditor({
           {error || feedback}
         </p>
       )}
-      {projectId && !readOnly && (
-        <details className={panel}>
-          <summary className="cursor-pointer font-medium">生成短剧脚本</summary>
-          <ProjectDramaWorkspace
-            projectId={projectId}
-            mode="storyboard"
-            onApplyAsInput={(text) => {
-              if (
-                (dirty || sourceChanged) &&
-                !window.confirm("当前分镜有未保存修改。确定加载这份短剧脚本？")
-              )
-                return;
-              setRaw(text);
-              setMode("script");
-              setFilename("短剧脚本.txt");
-              setFeedback("已加载短剧脚本。请展开剧本来源，核对并导入。");
-            }}
-          />
-        </details>
-      )}
       {!readOnly && (
         <details
           ref={sourceSettings}
@@ -1122,20 +888,16 @@ function BoardEditor({
           open={ids.length ? undefined : true}
         >
           <summary className="cursor-pointer font-medium">
-            {ids.length ? "剧本来源" : "选择剧本"}
+            {ids.length ? "导入原文或分镜" : "导入剧本或分镜"}
           </summary>
           <div className="mt-4 space-y-4">
-            <InternalScreenplayPicker
-              busy={busy}
-              unsaved={dirty || sourceChanged || hasOpenEdit}
-            />
             <div className="flex flex-wrap gap-2">
               {(Object.keys(formatLabels) as StoryboardMode[]).map((key) => (
                 <label className={`${button} cursor-pointer`} key={key}>
                   {pending === `upload-${key}`
                     ? `正在读取${formatLabels[key]}…`
                     : key === "table"
-                      ? "导入分镜表"
+                      ? "上传分镜文件"
                       : key === "script"
                         ? "上传剧本文件"
                         : `上传${formatLabels[key]}`}
@@ -1154,22 +916,10 @@ function BoardEditor({
                   />
                 </label>
               ))}
-              {initial.source && raw !== initial.source && (
-                <button
-                  className={button}
-                  disabled={busy}
-                  onClick={() => {
-                    setRaw(initial.source);
-                    setMode("script");
-                    setFilename("");
-                  }}
-                >
-                  读取来源正文
-                </button>
-              )}
             </div>
             <p className="text-muted-foreground text-xs">
-              可上传单集或全剧 TXT、DOCX，也可使用剧本撰写下载的 JSON。
+              上传剧本 TXT、Markdown、DOCX 或剧本备份 JSON。已有分镜可导入
+              JSON、ZIP 或 CSV。
             </p>
             <label className="block text-sm">
               导入格式{" "}
@@ -1209,7 +959,7 @@ function BoardEditor({
                 disabled={busy || !raw.trim()}
                 onClick={() => void handle(importSource, "import")}
               >
-                {pending === "import" ? "正在解析剧本…" : "解析并导入"}
+                {pending === "import" ? "正在解析并导入…" : "解析并导入"}
               </button>
               <button
                 className={button}
@@ -1284,80 +1034,6 @@ function BoardEditor({
           </fieldset>
         </details>
       )}
-      {projectId && !readOnly && (
-        <section className={`${panel} space-y-2`} aria-label="分镜资产">
-          <label className="block space-y-1 text-sm">
-            <span className="font-medium">关联资产套装</span>
-            <select
-              className={input}
-              value={setChoice}
-              disabled={busy || assetSets.isPending}
-              onChange={(event) => {
-                setSetChoice(event.target.value);
-                update({ ...current, assetSet: undefined });
-              }}
-            >
-              <option value="">
-                {assetSets.isPending ? "正在读取资产套装…" : "请选择资产套装"}
-              </option>
-              {assetSets.data?.map((set) => (
-                <option key={set.id} value={set.id}>
-                  {set.name} · {set.projectTitle}
-                </option>
-              ))}
-            </select>
-          </label>
-          {assetSets.error && (
-            <div className="space-y-2">
-              <p role="alert" className="text-destructive text-sm">
-                {assetSets.error.message}
-              </p>
-              <button
-                className={button}
-                onClick={() => void assetSets.refetch()}
-              >
-                重新读取套装
-              </button>
-            </div>
-          )}
-          {setChoice && assetSet.isPending && (
-            <p role="status" className="text-sm">
-              正在关联资产套装…
-            </p>
-          )}
-          {assetSet.error && (
-            <div className="space-y-2">
-              <p role="alert" className="text-destructive text-sm">
-                {assetSet.error.message}
-              </p>
-              <button
-                className={button}
-                onClick={() => void assetSet.refetch()}
-              >
-                重试关联
-              </button>
-            </div>
-          )}
-          {assetSet.data ? (
-            <p className="text-sm" role="status">
-              已关联「{assetSet.data.name}」 · {assetSet.data.members.length}{" "}
-              项资产
-            </p>
-          ) : (
-            !setChoice && (
-              <p className="text-muted-foreground text-sm">
-                可先生成时序草稿。制作引用图片时需关联套装。
-                <Link
-                  className="text-primary underline"
-                  href={projectAssetsHref(projectId)}
-                >
-                  前往剧内资产
-                </Link>
-              </p>
-            )
-          )}
-        </section>
-      )}
       <div
         className={`${panel} flex flex-wrap items-center justify-between gap-3`}
       >
@@ -1382,11 +1058,6 @@ function BoardEditor({
           >
             {pending === "generate-all" ? `正在${bulkLabel}…` : bulkLabel}
           </button>
-          {!!current.boards.length && !assetCreationBlock && (
-            <Link className={button} href={assetCreationHref()}>
-              去创建剧集资产
-            </Link>
-          )}
           <button
             className={button}
             disabled={busy || !current.boards.length}
@@ -1446,7 +1117,7 @@ function BoardEditor({
           </p>
         ) : readOnly ? (
           <p className="text-muted-foreground w-full text-sm">
-            当前是制作采用版。
+            当前是分镜历史版本。
             <Link
               className="text-primary underline"
               href={`/storyboards?${currentLink.searchParams}`}
@@ -1607,7 +1278,6 @@ function BoardEditor({
                       {board.options.minSec}–{board.options.maxSec} 秒 ·
                       计划段长 {board.options.clipSec}s ·{" "}
                       {timedSkills[board.options.skill].label}
-                      {board.assetSet && ` · 资产套装 ${board.assetSet.name}`}
                     </p>
                   )}
                 </div>
@@ -1630,31 +1300,6 @@ function BoardEditor({
                   )}
                   {board && (
                     <>
-                      {assetCreationBlock ? (
-                        <div className="space-y-1">
-                          <button
-                            className={primary}
-                            type="button"
-                            disabled
-                            aria-describedby="timed-asset-creation-block"
-                          >
-                            创建本集资产
-                          </button>
-                          <p
-                            id="timed-asset-creation-block"
-                            className="text-muted-foreground text-xs"
-                          >
-                            {assetCreationBlock}
-                          </p>
-                        </div>
-                      ) : (
-                        <Link
-                          className={primary}
-                          href={assetCreationHref(board.episodeId)}
-                        >
-                          创建本集资产
-                        </Link>
-                      )}
                       <details className="relative">
                         <summary className={`${button} cursor-pointer`}>
                           本集更多
@@ -1802,7 +1447,7 @@ function BoardEditor({
                       <button
                         className={primary}
                         type="button"
-                        disabled={busy || !!editBlock || sourceStale}
+                        disabled={busy || !!editBlock}
                         onClick={showDirectorCandidate}
                       >
                         查看本集分镜候选
@@ -1862,23 +1507,13 @@ function BoardEditor({
                           ? "正在生成本章…"
                           : `生成${episode.title}时序草稿`}
                       </button>
-                    ) : existingHandoff ? (
-                      <Link
-                        className={primary}
-                        href={`/editor/${encodeURIComponent(existingHandoff)}`}
-                      >
-                        打开制作草稿
-                      </Link>
-                    ) : board && current.mode !== "interactive" ? (
+                    ) : board ? (
                       <button
                         className={primary}
-                        disabled={busy || !!blockedHandoff}
-                        aria-busy={pending === "handoff" || undefined}
-                        onClick={() => setConfirmHandoff(true)}
+                        disabled={busy}
+                        onClick={() => downloadBoards(board)}
                       >
-                        {pending === "handoff"
-                          ? "正在创建制作草稿…"
-                          : "创建本集制作草稿"}
+                        下载本集分镜 JSON
                       </button>
                     ) : null}
                     {canGenerateSelected && dirty && (
@@ -1931,50 +1566,10 @@ function BoardEditor({
                           : "生成后可先预览候选，再应用到本集。")}
                     </p>
                   )}
-                  {blockedHandoff &&
-                    (board || sourceChanged || hasOpenEdit) && (
-                      <p className="text-muted-foreground text-sm">
-                        {blockedHandoff}
-                      </p>
-                    )}
                   {dirty && (
                     <p className="text-muted-foreground text-xs">
                       保存当前工作区中修改的集、原文和设置。
                     </p>
-                  )}
-                  {board && current.mode === "interactive" && (
-                    <p className="text-sm">制作前请整理成单条路线。</p>
-                  )}
-                  {confirmHandoff && board && !blockedHandoff && (
-                    <div
-                      role="group"
-                      aria-label="确认制作交接"
-                      className="space-y-2 text-sm"
-                    >
-                      <p>
-                        将从「{board.title}」已保存版本 {version}{" "}
-                        创建独立制作草稿。
-                      </p>
-                      <p className="text-muted-foreground">
-                        素材、首帧和视频通道将在制作中核对。
-                      </p>
-                      <button
-                        className={primary}
-                        disabled={busy}
-                        onClick={() => void handle(handoff, "handoff")}
-                      >
-                        {pending === "handoff"
-                          ? "正在创建制作草稿…"
-                          : "确认并创建制作草稿"}
-                      </button>{" "}
-                      <button
-                        className={button}
-                        disabled={busy}
-                        onClick={() => setConfirmHandoff(false)}
-                      >
-                        取消
-                      </button>
-                    </div>
                   )}
                 </div>
               )}
@@ -2132,16 +1727,10 @@ function BoardEditor({
               )}
               {board ? (
                 <BoardDetail
-                  assetSet={
-                    board.assetSet?.id === assetSet.data?.id
-                      ? assetSet.data
-                      : undefined
-                  }
                   board={board}
                   promptVersion={version}
                   promptBlocked={
                     sourceChanged ||
-                    sourceStale ||
                     dirty ||
                     !version ||
                     hasOpenEdit ||
@@ -2174,18 +1763,6 @@ function BoardEditor({
           )}
         </article>
       </section>
-      <Link
-        href={
-          projectId
-            ? `/editor/${encodeURIComponent(projectId)}`
-            : currentLink.searchParams.has("writing")
-              ? `/screenplays/${encodeURIComponent(currentLink.searchParams.get("writing")!)}`
-              : "/screenplays"
-        }
-        className="text-muted-foreground text-sm underline"
-      >
-        {projectId ? "返回原项目" : "返回剧本撰写"}
-      </Link>
     </main>
   );
 }
@@ -2418,13 +1995,11 @@ function BoardDetail({
   onEdit,
   onSave,
   onReview,
-  assetSet,
   promptVersion,
   promptBlocked,
 }: {
   promptVersion: number;
   promptBlocked?: string;
-  assetSet?: AssetSet;
   board: TimedEpisode;
   episode?: SourceEpisode;
   issues: StoryboardIssue[];
@@ -2481,15 +2056,6 @@ function BoardDetail({
             </h3>
             <p>人物 {scene.characters.join("、") || "待核对"}</p>
             <p>道具 {scene.props.join("、") || "无已列道具"}</p>
-            {assetSet && scene.assetIds && (
-              <p>
-                关联资产{" "}
-                {assetSet.members
-                  .filter(({ assetId }) => scene.assetIds?.includes(assetId))
-                  .map(({ name }) => name)
-                  .join("、") || "本场未匹配到套装资产"}
-              </p>
-            )}
             <p>空间锚点 {scene.anchor}</p>
             <p>初始站位 {scene.opening}</p>
             {scene.axis && <p>空间轴线 {scene.axis}</p>}

@@ -2,13 +2,9 @@ import { afterAll, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { defaultWritingSettings } from "@/lib/screenplay/contracts";
 import { GET, POST } from "@/app/api/timed-storyboard/route";
 import { directorV2Fixture } from "../fixtures/timed-director-v2";
-import {
-  storyboardRevisionHref,
-  projectStoryboardShots,
-} from "@/lib/video-storyboard";
+import { readTimedStoryboardFile } from "@/lib/timed-storyboard-file";
 import {
   buildTimedEpisode,
   emptyTimedDocument,
@@ -39,7 +35,7 @@ const post = (body: object, endpoint = path) =>
   );
 const get = (query = "") => GET(new NextRequest(path + query));
 
-it("用已保存分镜细化，刷新恢复回执，交接幂等并能从制作回到采用版", async () => {
+it("用已保存分镜细化并恢复回执，再通过 ZIP 恢复独立副本", async () => {
   stub.owner = (
     await prisma.user.create({
       data: { email: `storyboard-workspace-${randomUUID()}@test.invalid` },
@@ -127,213 +123,150 @@ it("用已保存分镜细化，刷新恢复回执，交接幂等并能从制作�
   expect((await (await post(request)).json()).id).toBe(result.id);
   expect(stub.complete).toHaveBeenCalledTimes(1);
 
-  const handoff = {
-    action: "handoff",
-    expectedVersion: 1,
-    episodeId: base.episodeId,
-    confirmed: true,
-  };
-  const made = await Promise.all([post(handoff), post(handoff)]);
-  const [created, duplicate] = await Promise.all(
-    made.map((response) => response.json())
+  const zip = await post({ action: "zip", document });
+  expect(zip.status).toBe(200);
+  const imported = await readTimedStoryboardFile(
+    new File([await zip.arrayBuffer()], "分镜.zip")
   );
-  expect(made.map(({ status }) => status)).toEqual([200, 200]);
-  expect(duplicate.id).toBe(created.id);
-  expect((await (await get("&version=1")).json()).handoffs).toEqual({
-    "1": created.id,
-  });
-  const draft = await prisma.project.findUniqueOrThrow({
-    where: { id: created.id },
-  });
-  expect(draft.style).toBe("anime");
-  const params = draft.generationParams as {
-    timedStoryboardSource: Parameters<typeof storyboardRevisionHref>[0];
-    videoStoryboard: {
-      shots: { startMs: number; endMs: number; segmentId: string }[];
-    };
-  };
-  expect(storyboardRevisionHref(params.timedStoryboardSource)).toBe(
-    "/storyboards?board=workspace-acceptance&version=1&episodeId=1"
+  expect(imported).toEqual(document);
+  const copy = `${path}-copy`;
+  expect(
+    (
+      await post(
+        { action: "save", expectedVersion: 0, document: imported },
+        copy
+      )
+    ).status
+  ).toBe(200);
+  expect((await (await GET(new NextRequest(copy))).json()).document).toEqual(
+    document
   );
-  expect(params.videoStoryboard.shots[0]).toMatchObject({
-    startMs: 0,
-    endMs: base.scenes[0].segments[0].shots[0].endMs,
-    segmentId: "1-1/G1",
-  });
-});
-
-it.each(["standard", "motion_comic"] as const)(
-  "剧本的真人写实画风传给选用 %s 分镜 Skill 的制作项目",
-  async (skill) => {
-    stub.owner = (
-      await prisma.user.create({
-        data: { email: `storyboard-${skill}-${randomUUID()}@test.invalid` },
-      })
-    ).id;
-    const workspace = await prisma.writingWorkspace.create({
-      data: {
-        userId: stub.owner,
-        operationId: `style-inheritance-${skill}`,
-        title: "真人剧",
-        settings: {
-          ...defaultWritingSettings(),
-          style: "realistic",
-          ...(skill === "motion_comic" && {
-            technique: "motion_comic",
-            specification: {
-              medium: "short_drama",
-              episodeCount: 12,
-              targetEpisodeSeconds: 60,
-            },
-          }),
-        },
-      },
-    });
-    await prisma.writingUnit.create({
-      data: {
-        workspaceId: workspace.id,
-        key: "e1",
-        order: 1,
-        title: "老店",
-        unitType: "episode",
-        summary: "秀兰拿起钥匙",
-      },
-    });
-    const artifact = await prisma.writingArtifact.create({
-      data: { workspaceId: workspace.id, kind: "script", unitKey: "e1" },
-    });
-    const revision = await prisma.writingRevision.create({
-      data: {
-        artifactId: artifact.id,
-        number: 1,
-        text: "1-1 内 日 老店\n△秀兰拿起钥匙。\n秀兰：来。",
-        content: {},
-        contentHash: `style-inheritance-${skill}`,
-        dependenciesHash: "fixture",
-        inputManifest: {},
-        source: "fixture",
-      },
-    });
-    await prisma.writingArtifact.update({
-      where: { id: artifact.id },
-      data: { currentRevisionId: revision.id },
-    });
-    const endpoint = `http://localhost/api/timed-storyboard?writing=${workspace.id}`;
-    const opened = await GET(new NextRequest(endpoint));
-    const { source, document } = await opened.json();
-    expect(opened.status).toBe(200);
-    expect(source).toContain(revision.text);
-    expect(document.options.skill).toBe(skill);
-    if (skill === "motion_comic")
-      expect(document.options).toMatchObject({
-        aspect: "9:16",
-        minSec: 54,
-        maxSec: 66,
-      });
-    const options = document.options;
-    const board = buildTimedEpisode(
-      parseTraditionalScript(source).episodes[0],
-      options
-    );
-    const saved = await post(
-      {
-        action: "save",
-        expectedVersion: 0,
-        document: { ...emptyTimedDocument, source, options, boards: [board] },
-      },
-      endpoint
-    );
-    expect(saved.status, await saved.text()).toBe(200);
-    const response = await post(
-      {
+  const workspaces = await GET(new NextRequest(path + "&list=1"));
+  expect((await workspaces.json()).items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        href: "/storyboards?board=workspace-acceptance",
+        version: 1,
+      }),
+      expect.objectContaining({
+        href: "/storyboards?board=workspace-acceptance-copy",
+        version: 1,
+      }),
+    ])
+  );
+  expect(
+    (
+      await post({
         action: "handoff",
         expectedVersion: 1,
-        episodeId: "1",
+        episodeId: base.episodeId,
         confirmed: true,
-      },
-      endpoint
-    );
-    const result = await response.json();
-    expect(response.status, JSON.stringify(result)).toBe(200);
-    const project = await prisma.project.findUniqueOrThrow({
-      where: { id: result.id },
-    });
-    expect(project.style).toBe("realistic");
-  }
-);
+      })
+    ).status
+  ).toBe(400);
+  expect(await prisma.project.count({ where: { userId: stub.owner } })).toBe(0);
+});
 
-it("项目来源交接保留水彩画风，其他用户不能读取或交接", async () => {
+it("旧地址只读取自己的分镜快照，保留原稿并移除项目引用", async () => {
   const owner = await prisma.user.create({
-    data: { email: `storyboard-project-style-${randomUUID()}@test.invalid` },
+    data: { email: `storyboard-archive-${randomUUID()}@test.invalid` },
   });
   const outsider = await prisma.user.create({
-    data: {
-      email: `storyboard-project-style-outsider-${randomUUID()}@test.invalid`,
-    },
+    data: { email: `storyboard-archive-outsider-${randomUUID()}@test.invalid` },
   });
   stub.owner = owner.id;
-  const source = "第1集\n1-1 老店\n△秀兰拿起钥匙。\n秀兰：来。";
   const project = await prisma.project.create({
     data: {
       userId: owner.id,
       title: "水彩老店",
       style: "watercolor",
-      inputText: source,
-      generationParams: {
-        writingSource: { revisionId: "project-style-source-fixture" },
-      },
+      inputText: "项目中后来补写的正文。",
     },
   });
   const endpoint = `http://localhost/api/timed-storyboard?project=${project.id}`;
   const opened = await GET(new NextRequest(endpoint));
-  const loaded = await opened.json();
-  expect(opened.status, JSON.stringify(loaded)).toBe(200);
-  expect(loaded.source).toBe(source);
-  const options = { ...emptyTimedDocument.options, skill: "standard" as const };
+  expect(opened.status).toBe(404);
+  expect(await opened.text()).not.toContain("项目中后来补写");
+  const source = "第1集\n1-1 老店\n△秀兰拿起钥匙。\n秀兰：来。";
   const board = buildTimedEpisode(
-    parseTraditionalScript(loaded.source).episodes[0],
-    options
+    parseTraditionalScript(source).episodes[0],
+    emptyTimedDocument.options
   );
-  const saved = await post(
-    {
-      action: "save",
-      expectedVersion: 0,
-      document: { ...emptyTimedDocument, source, options, boards: [board] },
-    },
-    endpoint
-  );
-  expect(saved.status, await saved.text()).toBe(200);
-  const handoff = {
-    action: "handoff",
-    expectedVersion: 1,
-    episodeId: board.episodeId,
-    confirmed: true,
+  expect(
+    (
+      await post(
+        {
+          action: "save",
+          expectedVersion: 0,
+          document: { ...emptyTimedDocument, source, boards: [board] },
+        },
+        endpoint
+      )
+    ).status
+  ).toBe(404);
+
+  const assetSet = { id: "archived-assets", name: "旧套装" };
+  const archive = {
+    ...emptyTimedDocument,
+    filename: "已保存的老店.txt",
+    source,
+    sourceBasis: "a".repeat(64),
+    assetSet,
+    boards: [
+      {
+        ...board,
+        assetSet,
+        scenes: board.scenes.map((scene) => ({
+          ...scene,
+          assetIds: ["archived-character"],
+        })),
+      },
+    ],
   };
+  await prisma.timedStoryboardRevision.createMany({
+    data: [
+      {
+        userId: owner.id,
+        scope: `project:${project.id}`,
+        version: 1,
+        document: archive,
+      },
+      {
+        userId: owner.id,
+        scope: "writing:archived-screenplay:episode-1",
+        version: 1,
+        document: archive,
+      },
+    ],
+  });
 
   stub.owner = outsider.id;
-  const refusedRead = await GET(new NextRequest(endpoint));
-  expect(refusedRead.status).toBe(404);
-  expect(await refusedRead.text()).not.toContain(source);
-  const refusedHandoff = await post(handoff, endpoint);
-  expect(refusedHandoff.status).toBe(404);
-  expect(await refusedHandoff.text()).not.toContain(source);
-  expect(await prisma.project.count({ where: { userId: outsider.id } })).toBe(
-    0
-  );
-  expect(await prisma.project.count({ where: { userId: owner.id } })).toBe(1);
-
+  expect((await GET(new NextRequest(endpoint))).status).toBe(404);
+  expect(
+    (await (await GET(new NextRequest(path + "&list=1"))).json()).items
+  ).toEqual([]);
   stub.owner = owner.id;
-  const response = await post(handoff, endpoint);
-  const result = await response.json();
-  expect(response.status, JSON.stringify(result)).toBe(200);
-  const draft = await prisma.project.findUniqueOrThrow({
-    where: { id: result.id },
+  const archived = await GET(new NextRequest(endpoint));
+  const saved = await archived.json();
+  expect(archived.status).toBe(200);
+  expect(saved.document).toEqual({
+    ...emptyTimedDocument,
+    filename: archive.filename,
+    source,
+    boards: [board],
   });
-  expect(draft).toMatchObject({ userId: owner.id, style: "watercolor" });
-  expect(draft.id).not.toBe(project.id);
+  const writing = await GET(
+    new NextRequest(
+      "http://localhost/api/timed-storyboard?writing=archived-screenplay&unitKey=episode-1"
+    )
+  );
+  expect(await writing.json()).toEqual(saved);
+  const workspaces = await GET(new NextRequest(path + "&list=1"));
+  expect((await workspaces.json()).items).toHaveLength(2);
+  expect(await prisma.project.count({ where: { userId: owner.id } })).toBe(1);
 });
 
-it("持久化 15 秒导演候选与独立文字图层，制作镜读取逐镜资产", async () => {
+it("持久化 15 秒导演候选与独立文字图层并通过分镜文件保留证据", async () => {
   stub.owner = (
     await prisma.user.create({
       data: { email: `director-v2-${randomUUID()}@test.invalid` },
@@ -377,33 +310,22 @@ it("持久化 15 秒导演候选与独立文字图层，制作镜读取逐镜资
       )
     ).status
   ).toBe(200);
-  const handoff = await post(
-    {
-      action: "handoff",
-      expectedVersion: 2,
-      episodeId: board.episodeId,
-      confirmed: true,
-    },
+  const zip = await post(
+    { action: "zip", document: { ...document, boards: [result.board] } },
     endpoint
   );
-  const production = await handoff.json();
-  expect(handoff.status, JSON.stringify(production)).toBe(200);
-  const project = await prisma.project.findUniqueOrThrow({
-    where: { id: production.projectId ?? production.id },
-    include: { scenes: { orderBy: { order: "asc" } } },
-  });
-  expect(project.style).toBe("realistic");
-  expect(project.scenes[0].description).toContain("保留无字底板");
-  expect(project.scenes[0].description).not.toContain("余款三万");
-  expect(project.scenes[0].actionBeat).not.toContain("余款三万");
-  expect(projectStoryboardShots(project.generationParams)[0]).toMatchObject({
-    characters: ["林昭"],
-    props: ["协议"],
+  expect(zip.status).toBe(200);
+  const imported = await readTimedStoryboardFile(
+    new File([await zip.arrayBuffer()], "分镜.zip")
+  );
+  const shots = imported.boards[0].scenes[0].segments[0].shots;
+  expect(shots[0].visual).not.toContain("余款三万");
+  expect(shots[0]).toMatchObject({
+    direction: {
+      characters: [expect.objectContaining({ name: "林昭" })],
+      props: ["协议"],
+    },
     evidenceLayers: [{ text: "余款三万", startMs: 1600, endMs: 3600 }],
   });
-  expect(projectStoryboardShots(project.generationParams)[1]).toMatchObject({
-    characters: ["周砚"],
-    props: [],
-    speaker: "林昭",
-  });
+  expect(shots[1]).toMatchObject({ speaker: "林昭" });
 });

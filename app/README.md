@@ -1,5 +1,21 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## 独立创作模块
+
+各模块独立保存作品。需要将产物用于下一步时，先下载文件，再到目标模块上传。
+
+| 模块     | 导入                                               | 下载                             |
+| -------- | -------------------------------------------------- | -------------------------------- |
+| 剧本撰写 | 剧本 JSON、TXT、MD、DOCX                           | 剧本 TXT、JSON、DOCX，可按集下载 |
+| 时间分镜 | 剧本 TXT、MD、DOCX、JSON，或已保存的分镜 JSON、ZIP | 分镜 JSON、TXT、ZIP              |
+| 素材制作 | 剧本文件、分镜文件、参考图或素材备份               | 素材 JSON 和参考图               |
+| 视频生成 | 时间分镜 JSON、ZIP 和本地参考图                    | 生成的视频片段                   |
+| 视频剪辑 | 本地视频片段                                       | MP4 成片                         |
+
+例如，在剧本正文旁选择「下载当前集剧本 TXT」，到「时间分镜」导入刚下载的文件，核对正文后生成分镜。下载分镜 JSON 后，可以在素材制作或视频生成中上传使用。要剪辑生成的片段，先下载片段，再在视频剪辑中上传。较大的剧本可以逐集下载和导入。
+
+历史项目可从视频生成的「历史项目」入口查看。已有分镜也可从时间分镜的「已保存的分镜」打开和下载。
+
 ## Getting Started
 
 First, run the development server:

@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { ASSET_LIBRARIES } from "@/lib/assets/library";
 import { AssetsWorkspace } from "@/components/assets/AssetsWorkspace";
-import { ProjectWorkflowNav } from "@/components/project/ProjectWorkflowNav";
+import Link from "next/link";
 import { ProjectCharacters } from "@/components/assets/ProjectCharacters";
 
 export default async function ProjectAssetsPage({
@@ -35,8 +35,13 @@ export default async function ProjectAssetsPage({
     }));
   return (
     <>
-      <ProjectWorkflowNav projectId={project.id} active="assets" />
       <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6">
+        <Link
+          href="/assets"
+          className="text-primary mb-4 inline-block text-sm hover:underline"
+        >
+          返回资产库
+        </Link>
         <ProjectCharacters projectId={project.id} />
       </div>
       <AssetsWorkspace

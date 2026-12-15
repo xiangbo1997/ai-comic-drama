@@ -67,7 +67,7 @@ export type StoryboardAssetCandidate = z.infer<
 const idZ = z.string().trim().min(1).max(160);
 export const SaveStoryboardAssetsZ = z
   .object({
-    projectId: idZ,
+    projectId: idZ.optional(),
     operationId: idZ,
     source: labelZ,
     candidates: z.array(StoryboardAssetCandidateZ).min(1).max(200),

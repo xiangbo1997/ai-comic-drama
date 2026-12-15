@@ -70,7 +70,7 @@ const modelZ = z.object({
 export const StoryboardAnalysisRequestZ = z.discriminatedUnion("action", [
   modelZ.extend({
     action: z.literal("recognize"),
-    projectId: id,
+    projectId: id.optional(),
     source: sourceZ,
   }),
   modelZ.extend({ action: z.literal("states"), parentId: id }),
@@ -89,7 +89,7 @@ export const StoryboardAnalysisRequestZ = z.discriminatedUnion("action", [
 type Request = z.infer<typeof StoryboardAnalysisRequestZ>;
 type Input = {
   userId: string;
-  projectId: string;
+  projectId?: string;
   stage: "recognize" | "states";
   label: string;
   evidence: ShotEvidence[];
@@ -159,20 +159,21 @@ async function owned(
 
 export async function getStoryboardAnalysis(
   userId: string,
-  projectId: string,
+  projectId: string | undefined,
   taskId?: string,
   source?: InternalSource
 ) {
   if (taskId) {
     const task = await owned(userId, taskId);
-    if (task.projectId !== projectId)
+    if (task.projectId !== (projectId ?? null))
       throw new AssetStoreError("任务不属于当前项目", 404);
     return view(task);
   }
-  await ownProject(prisma, userId, projectId);
+  if (source && !projectId) throw new AssetStoreError("请选择分镜文件。", 400);
+  if (projectId) await ownProject(prisma, userId, projectId);
   const filters: Prisma.GenerationTaskWhereInput[] = [
     owner(userId),
-    { projectId },
+    { projectId: projectId ?? null },
   ];
   if (source) {
     filters.push(
@@ -280,11 +281,13 @@ async function enqueue(
   const stage = request.action;
   const model = await checkModel(userId, request.configId, request.modelId);
   let source: Awaited<ReturnType<typeof getSource>>;
-  let projectId: string;
+  let projectId: string | undefined;
   let selected: Input["selected"];
   if (stage === "recognize") {
     projectId = request.projectId;
-    await ownProject(prisma, userId, projectId);
+    if (projectId) await ownProject(prisma, userId, projectId);
+    if (!projectId && request.source.kind === "internal")
+      throw new AssetStoreError("请选择分镜文件。", 400);
     source = await getSource(userId, request.source);
   } else {
     const prior = await owned(userId, request.parentId);
@@ -293,7 +296,7 @@ async function enqueue(
       throw new AssetStoreError("请先保存已确认的资产。");
     const { label, evidence, source: reference } = inputOf(prior);
     projectId = inputOf(prior).projectId;
-    await ownProject(prisma, userId, projectId);
+    if (projectId) await ownProject(prisma, userId, projectId);
     source = {
       label,
       evidence,
@@ -362,7 +365,10 @@ async function enqueue(
       where: {
         AND: [
           owner(userId),
-          { projectId, status: { in: ["PENDING", "PROCESSING"] } },
+          {
+            projectId: projectId ?? null,
+            status: { in: ["PENDING", "PROCESSING"] },
+          },
         ],
       },
       orderBy: { createdAt: "desc" },
@@ -372,7 +378,7 @@ async function enqueue(
     );
     if (duplicate) return view(duplicate);
     if (prior.some((task) => !ageExpired(task)))
-      throw new AssetStoreError("本剧已有识别任务在处理，请等它完成。", 409);
+      throw new AssetStoreError("已有识别任务在处理，请等它完成。", 409);
     return view(
       await tx.generationTask.create({
         data: {
@@ -480,7 +486,7 @@ export async function handleStoryboardAnalysis(
       throw new AssetStoreError("请等待识别完成。");
     const input = inputOf(task);
     const output = outputOf(task);
-    await ownProject(tx, userId, input.projectId);
+    if (input.projectId) await ownProject(tx, userId, input.projectId);
     if (request.action === "confirm-states") {
       if (input.stage !== "states" || !output.states)
         throw new AssetStoreError("找不到待确认的状态。", 400);
@@ -523,7 +529,7 @@ export async function handleStoryboardAnalysis(
       output.assets.map((asset) => [asset.key, asset])
     );
     const existing = await tx.libraryAsset.findMany({
-      where: { projectId: input.projectId, userId, deletedAt: null },
+      where: { projectId: input.projectId ?? null, userId, deletedAt: null },
       select: { id: true, name: true, kind: true },
     });
     const saved: NonNullable<Output["saved"]> = [];

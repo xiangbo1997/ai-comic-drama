@@ -12,7 +12,11 @@ export function GET(request: NextRequest, { params }: Context) {
   return writingApi(
     request,
     async (userId) => {
-      return readVideoEditWorkspace(userId, (await params).id);
+      return readVideoEditWorkspace(
+        userId,
+        (await params).id,
+        request.nextUrl.searchParams.get("source") !== "files"
+      );
     },
     "storyboard"
   );

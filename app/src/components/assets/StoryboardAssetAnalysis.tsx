@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
@@ -27,12 +27,13 @@ const active = (task?: StoryboardAnalysisTask | null) =>
   task?.status === "PENDING" || task?.status === "PROCESSING";
 
 interface Props {
-  projectId: string;
+  projectId?: string;
   source?: { scope: string; version: number; episodeId?: string };
   file?: File;
   enabled: boolean;
   blocked: boolean;
   onBatchSubmitting?: (submitting: boolean) => void;
+  onAnalysisWaiting?: (waiting: boolean) => void;
 }
 
 export function StoryboardAssetAnalysis({
@@ -42,6 +43,7 @@ export function StoryboardAssetAnalysis({
   enabled,
   blocked,
   onBatchSubmitting,
+  onAnalysisWaiting,
 }: Props) {
   const client = useQueryClient();
   const [model, setModel] = useState({ configId: "", modelId: "" });
@@ -52,7 +54,7 @@ export function StoryboardAssetAnalysis({
     setModel({ configId, modelId });
     setOperationId(crypto.randomUUID());
   }, []);
-  const params = new URLSearchParams({ projectId });
+  const params = new URLSearchParams(projectId ? { projectId } : {});
   if (source) {
     params.set("scope", source.scope);
     params.set("version", String(source.version));
@@ -63,7 +65,7 @@ export function StoryboardAssetAnalysis({
     queryKey,
     queryFn: () =>
       assetRequest<StoryboardAnalysisTask | null>(endpoint + "?" + params),
-    enabled: enabled && Boolean(projectId),
+    enabled,
     refetchInterval: ({ state }) => (active(state.data) ? 2000 : false),
     retry: false,
   });
@@ -73,9 +75,9 @@ export function StoryboardAssetAnalysis({
     queryKey: ["storyboard-recognition", projectId, parentId],
     queryFn: () =>
       assetRequest<StoryboardAnalysisTask>(
-        `${endpoint}?${new URLSearchParams({ projectId, id: parentId ?? "" })}`
+        `${endpoint}?${new URLSearchParams({ ...(projectId ? { projectId } : {}), id: parentId ?? "" })}`
       ),
-    enabled: enabled && Boolean(projectId && parentId),
+    enabled: enabled && Boolean(parentId),
     retry: false,
   });
   const recognized = task?.stage === "recognize" ? task : recognition.data;
@@ -140,6 +142,7 @@ export function StoryboardAssetAnalysis({
     },
   });
   const waiting = start.isPending || active(task);
+  useEffect(() => onAnalysisWaiting?.(waiting), [onAnalysisWaiting, waiting]);
   const disabled = waiting || blocked;
   const stageLabel = stage === "states" ? "识别镜头状态" : "识别分镜资产";
   const canRun =
@@ -164,11 +167,7 @@ export function StoryboardAssetAnalysis({
         </div>
         <Button
           disabled={
-            disabled ||
-            !projectId ||
-            !model.modelId ||
-            !canRun ||
-            task?.status === "UNKNOWN"
+            disabled || !model.modelId || !canRun || task?.status === "UNKNOWN"
           }
           onClick={() => start.mutate(stage)}
         >
@@ -202,12 +201,7 @@ export function StoryboardAssetAnalysis({
           onChange={setPersonal}
         />
       </details>
-      {!projectId && (
-        <p className="text-muted-foreground text-sm">
-          选择制作项目后可提交模型识别。
-        </p>
-      )}
-      {projectId && !model.modelId && (
+      {!model.modelId && (
         <p className="text-muted-foreground text-sm">
           请选择已测试的文字模型。{" "}
           <Link href="/settings/ai-models" className="underline">
@@ -243,20 +237,10 @@ export function StoryboardAssetAnalysis({
             已确认 {task.saved.length} 项资产，可识别逐镜状态。
           </p>
         ) : (
-          <RecognitionReview
-            key={task.id}
-            task={task}
-            projectId={projectId}
-            update={update}
-          />
+          <RecognitionReview key={task.id} task={task} update={update} />
         ))}
       {task?.status === "COMPLETED" && task.stage === "states" && (
-        <StateReview
-          key={task.id}
-          task={task}
-          projectId={projectId}
-          update={update}
-        />
+        <StateReview key={task.id} task={task} update={update} />
       )}
       {recognized?.saved && (
         <JimengAssetPrompts
@@ -303,11 +287,9 @@ export function StoryboardAssetAnalysis({
 
 function RecognitionReview({
   task,
-  projectId,
   update,
 }: {
   task: StoryboardAnalysisTask;
-  projectId: string;
   update: (next: StoryboardAnalysisTask) => void;
 }) {
   const client = useQueryClient();
@@ -461,8 +443,7 @@ function RecognitionReview({
         disabled={
           save.isPending ||
           !chosen.length ||
-          chosen.some(({ name }) => !name.trim()) ||
-          !projectId
+          chosen.some(({ name }) => !name.trim())
         }
         onClick={() => save.mutate()}
       >
@@ -479,11 +460,9 @@ function RecognitionReview({
 
 function StateReview({
   task,
-  projectId,
   update,
 }: {
   task: StoryboardAnalysisTask;
-  projectId: string;
   update: (next: StoryboardAnalysisTask) => void;
 }) {
   const [states, setStates] = useState(task.states ?? []);
@@ -587,7 +566,6 @@ function StateReview({
         <Button
           disabled={
             confirm.isPending ||
-            !projectId ||
             states.some(({ start, end }) => !start.trim() || !end.trim())
           }
           onClick={() => confirm.mutate()}

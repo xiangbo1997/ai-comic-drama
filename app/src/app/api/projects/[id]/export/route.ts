@@ -50,6 +50,7 @@ import {
   videoEditTransitions,
   type VideoEditClip,
 } from "@/lib/video-edit";
+import { createVideoEditDownloader } from "@/services/video-edit-import";
 import { videoEditTimelineData } from "@/services/video-edit";
 
 import { createLogger } from "@/lib/logger";
@@ -75,32 +76,6 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // 提前定住 userId：闭包内（合成回调）拿不到 session.user 的收窄结果
     const userId = session.user.id;
 
-    // 获取项目和所有分镜（含 generationParams 以读取样式配置）。
-    // seriesId/episodeNumber + series.storyBible 供片头/片尾卡（批6）：
-    // 系列项目默认开双卡，片尾钩子文案取本集在圣经里的 endingHook。
-    const project = await prisma.project.findFirst({
-      where: { id, userId },
-      select: {
-        id: true,
-        title: true,
-        aspectRatio: true,
-        status: true,
-        generationParams: true,
-        seriesId: true,
-        episodeNumber: true,
-        series: {
-          select: { storyBible: true },
-        },
-        scenes: {
-          orderBy: { order: "asc" },
-        },
-      },
-    });
-
-    if (!project) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
-    }
-
     const {
       format = "mp4",
       quality = "720p",
@@ -120,6 +95,39 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       videoEditScope,
     } = await request.json();
 
+    // 获取项目和所有分镜（含 generationParams 以读取样式配置）。
+    // seriesId/episodeNumber + series.storyBible 供片头/片尾卡（批6）：
+    // 系列项目默认开双卡，片尾钩子文案取本集在圣经里的 endingHook。
+    const project = await prisma.project.findFirst({
+      where: { id, userId },
+      select: {
+        id: true,
+        title: true,
+        aspectRatio: true,
+        status: true,
+        generationParams: true,
+        seriesId: true,
+        episodeNumber: true,
+        series:
+          videoEditScope === "timeline"
+            ? false
+            : {
+                select: { storyBible: true },
+              },
+        scenes:
+          videoEditScope === "timeline"
+            ? false
+            : {
+                orderBy: { order: "asc" },
+              },
+      },
+    });
+
+    if (!project) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    const scenes = project.scenes ?? [];
     const usesVideoEdit = videoEditVersion !== undefined;
     const editTimeline = usesVideoEdit
       ? videoEditTimelineData(
@@ -136,15 +144,18 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     if (
       videoEditScope !== undefined &&
       (!editTimeline ||
-        (videoEditScope !== "full" && videoEditScope !== "preview"))
+        (videoEditScope !== "full" &&
+          videoEditScope !== "preview" &&
+          videoEditScope !== "timeline"))
     )
       return NextResponse.json(
         { error: "请选择当前时间线的导出范围" },
         { status: 400 }
       );
-    const coverage = editTimeline
-      ? videoEditExportCoverage(project.scenes, editTimeline.clips)
-      : undefined;
+    const coverage =
+      editTimeline && videoEditScope !== "timeline"
+        ? videoEditExportCoverage(scenes, editTimeline.clips)
+        : undefined;
     if (videoEditScope === "full" && coverage?.missing.length)
       return NextResponse.json(
         {
@@ -252,7 +263,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // 滤镜后必须按这份掩码重建（见下方 remapTransitionsByKeepMask）。
     const missingImages = editTimeline
       ? []
-      : missingMotionImages(project.scenes, genParams.renderStrategy);
+      : missingMotionImages(scenes, genParams.renderStrategy);
     if (missingImages.length) {
       return NextResponse.json(
         {
@@ -265,15 +276,15 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       await assertAssetSceneOutputsCurrent(
         userId,
         id,
-        project.scenes,
+        scenes,
         genParams.renderStrategy
       );
     const selectedScenes: Array<
       Partial<Scene> &
         Pick<Scene, "id" | "order" | "duration"> & { videoEdit?: VideoEditClip }
     > = editTimeline
-      ? applyVideoEditTimeline(project.scenes, editTimeline.clips)
-      : selectSceneVisuals(project.scenes, genParams.renderStrategy);
+      ? applyVideoEditTimeline(scenes, editTimeline.clips)
+      : selectSceneVisuals(scenes, genParams.renderStrategy);
     const keepMask = selectedScenes.map(
       (scene) => !!(scene.videoUrl || scene.imageUrl)
     );
@@ -571,7 +582,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
                       })
               ),
             undefined,
-            createAssetMediaDownloader(userId, assetSnapshot)
+            createVideoEditDownloader(
+              userId,
+              editTimeline?.clips ?? [],
+              createAssetMediaDownloader(userId, assetSnapshot)
+            )
           )
         );
 
@@ -641,6 +656,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       projectTitle: project.title,
       format,
       assetSnapshot,
+      editClips: editTimeline?.clips ?? [],
     }).catch((err) => log.error("后台导出任务失败:", err));
 
     return NextResponse.json({
@@ -712,6 +728,7 @@ async function processExportAsync(
     projectTitle: string;
     format: string;
     assetSnapshot: AssetDownstreamSnapshot;
+    editClips: VideoEditClip[];
   }
 ) {
   try {
@@ -756,7 +773,11 @@ async function processExportAsync(
                   })
           ),
         (progress) => writeExportProgress(taskId, progress),
-        createAssetMediaDownloader(meta.userId, meta.assetSnapshot)
+        createVideoEditDownloader(
+          meta.userId,
+          meta.editClips,
+          createAssetMediaDownloader(meta.userId, meta.assetSnapshot)
+        )
       )
     );
 

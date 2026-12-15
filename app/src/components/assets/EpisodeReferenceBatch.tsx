@@ -65,7 +65,7 @@ export function EpisodeReferenceBatch({
   source,
   onSubmitting,
 }: {
-  projectId: string;
+  projectId?: string;
   assets: EpisodeReferenceAsset[];
   source?: StoryboardReference;
   onSubmitting?: (submitting: boolean) => void;
@@ -185,10 +185,10 @@ export function EpisodeReferenceBatch({
           <ul className="grid gap-1 text-sm sm:grid-cols-2">
             {assets.map(({ id, name, kind }) => {
               const params = new URLSearchParams({
-                projectId,
                 assetId: id,
                 kind,
               });
+              if (projectId) params.set("projectId", projectId);
               if (source) {
                 params.set("scope", source.scope);
                 params.set("version", String(source.version));
@@ -197,7 +197,11 @@ export function EpisodeReferenceBatch({
               return (
                 <li key={id} className="min-w-0 break-words">
                   <Link
-                    href={`/asset-creation?${params}`}
+                    href={
+                      projectId
+                        ? `/assets/project/${encodeURIComponent(projectId)}?${params}`
+                        : `/asset-creation?${params}`
+                    }
                     className="underline"
                   >
                     {name}

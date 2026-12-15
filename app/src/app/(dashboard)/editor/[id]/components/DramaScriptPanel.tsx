@@ -155,8 +155,8 @@ export function DramaScriptPanel({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [saved, setSaved] = useState("");
-  const writingHref = `/screenplays?project=${encodeURIComponent(projectId)}`;
-  const storyboardHref = `/storyboards?project=${encodeURIComponent(projectId)}`;
+  const writingHref = "/screenplays";
+  const storyboardHref = "/storyboards";
   const genre = project.generationParams?.genre || "";
   const researchInput = {
     worldview: worldview.trim(),

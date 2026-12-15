@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  FolderOpen,
+  Film,
+  Scissors,
   Coins,
   Cpu,
   BookOpen,
@@ -17,9 +18,10 @@ import { CreditsDisplay } from "@/components/credits-display";
 const navItems = [
   { href: "/screenplays", label: "剧本撰写", icon: BookOpen },
   { href: "/storyboards", label: "时间分镜", icon: PanelsTopLeft },
-  { href: "/asset-creation", label: "剧集资产创作", icon: Users },
+  { href: "/asset-creation", label: "素材制作", icon: Users },
   { href: "/assets", label: "资产库", icon: Box },
-  { href: "/projects", label: "视频创作", icon: FolderOpen },
+  { href: "/video-generation", label: "视频生成", icon: Film },
+  { href: "/video-edit", label: "视频剪辑", icon: Scissors },
   { href: "/credits", label: "积分", icon: Coins },
   { href: "/settings/ai-models", label: "模型配置", icon: Cpu },
 ];
@@ -34,7 +36,9 @@ export default function DashboardShell({
     pathname === href ||
     pathname.startsWith(`${href}/`) ||
     (href === "/assets" && pathname.startsWith("/characters")) ||
-    (href === "/projects" && pathname.startsWith("/editor/"));
+    (href === "/video-edit" &&
+      /^\/editor\/[^/]+\/video-edit$/.test(pathname)) ||
+    (href === "/video-generation" && /^\/editor\/[^/]+$/.test(pathname));
 
   return (
     <div className="bg-background text-foreground min-h-screen">

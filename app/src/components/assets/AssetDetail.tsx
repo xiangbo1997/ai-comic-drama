@@ -168,7 +168,7 @@ export function AssetDetail({
           name: draft.name.trim(),
           definition: {
             ...asset.revision.definition,
-            ...(asset.projectId &&
+            ...((asset.projectId || creationWorkspace) &&
             (draft.imageAspectRatio ||
               "imageAspectRatio" in asset.revision.definition)
               ? { imageAspectRatio: draft.imageAspectRatio }
@@ -358,7 +358,7 @@ export function AssetDetail({
                 disabled={saving}
               />
             </label>
-            {asset.projectId && (
+            {(asset.projectId || creationWorkspace) && (
               <label className="block text-sm">
                 建议画幅
                 <select
@@ -408,25 +408,26 @@ export function AssetDetail({
               </Button>
             </div>
             <p className="text-muted-foreground text-xs">
-              新设定建立独立版本，已绑定的旧图和旧镜头继续保留。
+              新设定建立独立版本，既有参考图保留在对应版本。
             </p>
           </form>
           <aside className={`${ASSET_PANEL} min-w-0 space-y-4`}>
-            {asset.projectId && asset.kind === "character" && (
-              <AssetVoiceSettings
-                key={asset.id}
-                asset={asset}
-                disabled={saving}
-                onSaved={async (next) => {
-                  if (
-                    next.currentRevisionId === asset.currentRevisionId &&
-                    editingVersion === asset.version
-                  )
-                    setEditingVersion(next.version);
-                  await onRefresh();
-                }}
-              />
-            )}
+            {(asset.projectId || creationWorkspace) &&
+              asset.kind === "character" && (
+                <AssetVoiceSettings
+                  key={asset.id}
+                  asset={asset}
+                  disabled={saving}
+                  onSaved={async (next) => {
+                    if (
+                      next.currentRevisionId === asset.currentRevisionId &&
+                      editingVersion === asset.version
+                    )
+                      setEditingVersion(next.version);
+                    await onRefresh();
+                  }}
+                />
+              )}
             <h3 className="font-medium">来源与身份</h3>
             <dl className="space-y-2 text-xs">
               <div>
@@ -505,6 +506,21 @@ export function AssetDetail({
                   <p className="text-muted-foreground text-xs">
                     {selected ? "当前选定参考图" : "候选图 · 待选主图"}
                   </p>
+                )}
+                {preview && (
+                  <Button asChild variant="outline" size="sm">
+                    <a
+                      href={preview.contentUrl}
+                      download={
+                        asset.name +
+                        (preview.mimeType === "image/jpeg"
+                          ? ".jpg"
+                          : "." + preview.mimeType.split("/")[1])
+                      }
+                    >
+                      下载参考图
+                    </a>
+                  </Button>
                 )}
                 <div hidden={!isMain || generationOpen}>
                   <AssetMainImageActions

@@ -156,7 +156,7 @@ for (const width of [375, 1366]) {
       await page.setViewportSize({ width, height: 900 });
     });
 
-    test("保存分镜、刷新恢复等待、失败重试后加入视频编辑", async ({ page }) => {
+    test("保存分镜、刷新恢复等待、失败重试后下载视频", async ({ page }) => {
       const { scene, writes } = await mockWorkspace(page);
       const updatedDescription = "秀兰把钥匙推过木桌，阿宁抬头看她。";
       await page.goto(workspace);
@@ -194,13 +194,10 @@ for (const width of [375, 1366]) {
       await expect(controls.locator("video")).toHaveAttribute("src", videoUrl, {
         timeout: 10_000,
       });
-      await page
-        .getByRole("button", { name: "加入视频编辑", exact: true })
-        .click();
       await expect(
-        page.getByRole("link", { name: "已加入 · 打开视频编辑" })
-      ).toHaveAttribute("href", `/editor/${projectId}/video-edit?scene=s1`);
-      expect(writes.adoption).toBe(1);
+        page.getByRole("link", { name: "下载本镜视频" })
+      ).toHaveAttribute("href", videoUrl);
+      expect(writes.adoption).toBe(0);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth)
       ).toBeLessThanOrEqual(width);

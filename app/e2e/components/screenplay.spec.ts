@@ -566,7 +566,7 @@ for (const viewport of [
     ).toBeChecked();
     const auditor = page.getByRole("checkbox", { name: "剧本质量审核" });
     await expect(auditor).toBeChecked();
-    await page.getByRole("button", { name: "5. 审阅交接" }).click();
+    await page.getByRole("button", { name: "5. 审阅与下载" }).click();
     await expect(auditor).toBeChecked();
   });
 
@@ -936,7 +936,7 @@ test("全剧规划指向待审骨架，保存并解析后可在十维区审核�
       { action: "review", artifactKind: "skeleton", expectedVersion: 3 },
     ]);
 });
-test("待审稿不能交接制作，下载仅指向真实格式接口", async ({ page }) => {
+test("待审稿可以下载，剧本页由用户自行交接文件", async ({ page }) => {
   const state = snapshot();
   state.units = [
     {
@@ -970,10 +970,11 @@ test("待审稿不能交接制作，下载仅指向真实格式接口", async ({
     });
   });
   await page.goto("/screenplay.html");
-  await page.getByRole("button", { name: "5. 审阅交接" }).click();
+  await page.getByRole("button", { name: "5. 审阅与下载" }).click();
   await expect(
     page.getByRole("button", { name: "以当前单元创建制作草稿" })
-  ).toBeDisabled();
+  ).toHaveCount(0);
+  await expect(page.locator('a[href^="/storyboards"]')).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "下载当前集 .docx" })
   ).toHaveAttribute(
@@ -2244,7 +2245,7 @@ for (const viewport of [
 }
 
 for (const width of [375, 1280]) {
-  test(`全剧终审在审阅交接中定位需修分集，刷新后恢复终审状态（${width}）`, async ({
+  test(`全剧终审在审阅与下载中定位需修分集，刷新后恢复终审状态（${width}）`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 850 });
@@ -2293,7 +2294,7 @@ for (const width of [375, 1280]) {
       });
     });
     await page.goto("/screenplay.html");
-    const handoff = page.getByRole("button", { name: "5. 审阅交接" });
+    const handoff = page.getByRole("button", { name: "5. 审阅与下载" });
     const final = page.getByRole("region", { name: "全剧终审", exact: true });
     const start = final.getByRole("button", { name: "审核全剧十维" });
     await handoff.click();
@@ -2511,7 +2512,7 @@ for (const width of [375, 1280]) {
       ["2. 骨架与人物", "保存骨架审核设置"],
       ["3. 全剧规划", "保存规划设置"],
       ["4. 分集写作", "保存分集写作 Skill"],
-      ["5. 审阅交接", "保存全剧终审 Skill"],
+      ["5. 审阅与下载", "保存全剧终审 Skill"],
     ]) {
       await page.getByRole("button", { name: stage, exact: true }).click();
       await expect(
@@ -3282,5 +3283,52 @@ for (const width of [375, 1280]) {
     await page.reload();
     await expect(candidate.getByText("故事完整性 · 下降")).toBeVisible();
     expect(submitted).toBe(1);
+  });
+}
+
+for (const width of [375, 1280]) {
+  test(`从本地文件导入独立剧本，失败后可以重试（${width}px）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const submitted: unknown[] = [];
+    let completeRequest!: () => void;
+    const waitForRelease = new Promise<void>((resolve) => {
+      completeRequest = resolve;
+    });
+    await page.route("**/api/screenplays", (route) =>
+      route.fulfill({ json: [] })
+    );
+    await page.route("**/api/screenplays/import", async (route) => {
+      submitted.push(route.request().postDataJSON());
+      if (submitted.length === 1) {
+        await waitForRelease;
+        return route.fulfill({ status: 500, json: { error: "保存失败" } });
+      }
+      return route.fulfill({ json: { id: "imported-script" } });
+    });
+    await page.goto("/screenplay.html?mode=list");
+    const file = page.getByLabel("导入剧本文件");
+    const body = "1-1 内 日 老店\n△她把门拉开。";
+    await file.setInputFiles({
+      name: "老店.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from(body),
+    });
+    await expect(page.getByText("正在导入剧本…")).toBeVisible();
+    await expect(file).toBeDisabled();
+    completeRequest();
+    await expect(page.getByRole("alert")).toContainText("保存失败");
+    await page.getByRole("button", { name: "重试导入剧本" }).click();
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-navigation",
+      "/screenplays/imported-script?stage=script"
+    );
+    expect(submitted).toHaveLength(2);
+    expect(submitted[0]).toEqual(submitted[1]);
+    expect(submitted[0]).toMatchObject({
+      script: { title: "老店", units: [{ order: 1, text: body }] },
+    });
+    expect(submitted[0]).not.toHaveProperty("projectId");
   });
 }

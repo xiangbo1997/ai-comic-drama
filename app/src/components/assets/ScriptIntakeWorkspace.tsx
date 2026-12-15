@@ -9,30 +9,16 @@ import { Button } from "@/components/ui/button";
 import {
   SCRIPT_INTAKE_MAX_BYTES,
   SCRIPT_INTAKE_MAX_CHARS,
-  SCRIPT_INTAKE_MAX_UNITS,
   SCRIPT_INTAKE_URL,
   ScriptIntakeSourceZ,
   type ScriptIntakeTask,
-  type ScriptIntakeWritingUnit,
 } from "@/lib/assets/script-intake";
-import {
-  ASSET_INPUT,
-  ASSET_PANEL,
-  assetRequest,
-  fetchAssetProjects,
-} from "./asset-api";
-import { projectAssetsHref } from "@/lib/assets/sets";
+import { ASSET_PANEL, assetRequest } from "./asset-api";
 import { ScriptIntakeReview } from "./ScriptIntakeReview";
 
-type SourceKind = "upload" | "writing" | "project";
 type TaskSummary = Omit<ScriptIntakeTask, "saved" | "result"> & {
   candidateCount?: number;
   savedCount: number;
-};
-const sources: Record<SourceKind, string> = {
-  upload: "上传剧本",
-  writing: "内部编剧作品",
-  project: "已有制作项目",
 };
 const waiting = (task?: ScriptIntakeTask) =>
   task?.status === "PENDING" || task?.status === "PROCESSING";
@@ -44,23 +30,13 @@ const statusLabel = {
 };
 
 export function ScriptIntakeWorkspace({
-  initialProjectId,
   initialTaskId,
-  workspaceProjectId,
 }: {
-  initialProjectId?: string;
   initialTaskId?: string;
+  /** 兼容旧项目页调用，分析始终按上传文件进入独立资产库。 */
   workspaceProjectId?: string;
 }) {
   const client = useQueryClient();
-  const [kind, setKind] = useState<SourceKind>(
-    initialProjectId || workspaceProjectId ? "project" : "upload"
-  );
-  const [projectId, setProjectId] = useState(
-    workspaceProjectId ?? initialProjectId ?? ""
-  );
-  const [workspaceId, setWorkspaceId] = useState("");
-  const [selected, setSelected] = useState<Record<string, string>>({});
   const [file, setFile] = useState<{ filename: string; text: string }>();
   const [fileError, setFileError] = useState("");
   const [reading, setReading] = useState(false);
@@ -70,30 +46,6 @@ export function ScriptIntakeWorkspace({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const projects = useQuery({
-    queryKey: ["asset-projects"],
-    queryFn: fetchAssetProjects,
-    enabled: kind === "project",
-    retry: false,
-  });
-  const workspaces = useQuery({
-    queryKey: ["script-intake-workspaces"],
-    queryFn: () =>
-      assetRequest<{ id: string; title: string }[]>(
-        `${SCRIPT_INTAKE_URL}?view=sources`
-      ),
-    enabled: kind === "writing",
-    retry: false,
-  });
-  const units = useQuery({
-    queryKey: ["script-intake-units", workspaceId],
-    queryFn: () =>
-      assetRequest<ScriptIntakeWritingUnit[]>(
-        `${SCRIPT_INTAKE_URL}?view=units&workspaceId=${encodeURIComponent(workspaceId)}`
-      ),
-    enabled: kind === "writing" && !!workspaceId,
-    retry: false,
-  });
   const task = useQuery({
     queryKey: ["script-intake-task", taskId],
     queryFn: () =>
@@ -105,13 +57,8 @@ export function ScriptIntakeWorkspace({
     refetchInterval: (query) => (waiting(query.state.data) ? 2000 : false),
   });
   const history = useQuery({
-    queryKey: ["script-intake-history", workspaceProjectId],
-    queryFn: () =>
-      assetRequest<TaskSummary[]>(
-        workspaceProjectId
-          ? `${SCRIPT_INTAKE_URL}?projectId=${encodeURIComponent(workspaceProjectId)}`
-          : SCRIPT_INTAKE_URL
-      ),
+    queryKey: ["script-intake-history"],
+    queryFn: () => assetRequest<TaskSummary[]>(SCRIPT_INTAKE_URL),
     retry: false,
     refetchInterval: (query) =>
       query.state.data?.some(
@@ -124,15 +71,7 @@ export function ScriptIntakeWorkspace({
     submitting ||
     waiting(task.data) ||
     (!!taskId && task.isPending && !task.isError);
-  const selectedRevisions = Object.values(selected).filter(Boolean);
-  const source =
-    kind === "upload"
-      ? file && { kind, ...file }
-      : kind === "project"
-        ? projectId && { kind, projectId }
-        : workspaceId && selectedRevisions.length
-          ? { kind, workspaceId, revisionIds: selectedRevisions }
-          : null;
+  const source = file && { kind: "upload" as const, ...file };
 
   const openTask = (id: string) => {
     setTaskId(id);
@@ -184,7 +123,7 @@ export function ScriptIntakeWorkspace({
         resume
           ? `${SCRIPT_INTAKE_URL}?action=resume&taskId=${encodeURIComponent(taskId)}`
           : SCRIPT_INTAKE_URL,
-        resume ? {} : { source, llmConfigId: configId, workspaceProjectId }
+        resume ? {} : { source, llmConfigId: configId }
       );
       client.setQueryData(
         ["script-intake-task", data.id],
@@ -214,21 +153,14 @@ export function ScriptIntakeWorkspace({
     <main className="container mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
       <header className="space-y-3">
         <Link
-          href={
-            workspaceProjectId
-              ? projectAssetsHref(workspaceProjectId)
-              : "/assets"
-          }
+          href="/asset-creation"
           className="text-muted-foreground hover:text-foreground inline-flex items-center gap-2 text-sm"
         >
-          <ArrowLeft size={16} />{" "}
-          {workspaceProjectId ? "返回剧内资产" : "返回资产库"}
+          <ArrowLeft size={16} /> 返回资产制作
         </Link>
         <h1 className="text-2xl font-bold sm:text-3xl">从剧本生成资产</h1>
         <p className="text-muted-foreground text-sm">
-          {workspaceProjectId
-            ? "提取角色、场景和道具，确认后保存到本剧。"
-            : "提取人物、场景和道具，核对原文后保存到资产库。"}
+          提取人物、场景和道具，核对原文后保存到独立资产库。
         </p>
       </header>
 
@@ -241,179 +173,32 @@ export function ScriptIntakeWorkspace({
             剧本来源
           </h2>
           <fieldset disabled={busy || reading} className="space-y-4">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {(Object.keys(sources) as SourceKind[]).map((option) => (
-                <label
-                  key={option}
-                  className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${kind === option ? "border-primary bg-primary/10 font-medium" : "border-border"}`}
-                >
-                  <input
-                    name="script-source"
-                    type="radio"
-                    value={option}
-                    checked={kind === option}
-                    onChange={() => {
-                      setKind(option);
-                      setError("");
-                    }}
-                  />
-                  {sources[option]}
-                </label>
-              ))}
-            </div>
-            {kind === "upload" && (
-              <label className="border-border flex cursor-pointer flex-wrap items-center gap-3 rounded-lg border border-dashed p-4">
-                <Upload size={20} />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium break-all">
-                    {reading
-                      ? "正在读取剧本…"
-                      : (file?.filename ?? "选择剧本文件")}
-                  </span>
-                  <span className="text-muted-foreground text-xs">
-                    UTF-8 的 TXT、Markdown，最多 8 万字符
-                  </span>
+            <label className="border-border flex cursor-pointer flex-wrap items-center gap-3 rounded-lg border border-dashed p-4">
+              <Upload size={20} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium break-all">
+                  {reading
+                    ? "正在读取剧本…"
+                    : (file?.filename ?? "选择剧本文件")}
                 </span>
-                <input
-                  aria-label="上传剧本文件"
-                  type="file"
-                  accept=".txt,.md,text/plain,text/markdown"
-                  className="w-full text-sm file:mr-3 file:rounded file:border-0 file:px-3 file:py-2 sm:w-auto"
-                  onChange={(event) => void readFile(event.target.files?.[0])}
-                />
-              </label>
-            )}
-            {kind === "upload" && fileError && (
+                <span className="text-muted-foreground text-xs">
+                  UTF-8 的 TXT、Markdown，最多 8 万字符
+                </span>
+              </span>
+              <input
+                aria-label="上传剧本文件"
+                type="file"
+                accept=".txt,.md,text/plain,text/markdown"
+                className="w-full text-sm file:mr-3 file:rounded file:border-0 file:px-3 file:py-2 sm:w-auto"
+                onChange={(event) => void readFile(event.target.files?.[0])}
+              />
+            </label>
+            {fileError && (
               <p role="alert" className="text-destructive text-sm">
                 {fileError}
               </p>
             )}
-            {kind === "project" && (
-              <label className="block space-y-1 text-sm">
-                <span>{workspaceProjectId ? "本剧原稿" : "制作项目"}</span>
-                <select
-                  className={ASSET_INPUT}
-                  disabled={!!workspaceProjectId}
-                  value={projectId}
-                  onChange={(event) => setProjectId(event.target.value)}
-                >
-                  <option value="">
-                    {projects.isFetching
-                      ? "正在读取制作项目…"
-                      : "选择已有制作项目"}
-                  </option>
-                  {projects.data?.map(({ id, title }) => (
-                    <option key={id} value={id}>
-                      {title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {kind === "writing" && (
-              <>
-                <label className="block space-y-1 text-sm">
-                  <span>编剧作品</span>
-                  <select
-                    className={ASSET_INPUT}
-                    value={workspaceId}
-                    onChange={(event) => {
-                      setWorkspaceId(event.target.value);
-                      setSelected({});
-                    }}
-                  >
-                    <option value="">
-                      {workspaces.isFetching
-                        ? "正在读取编剧作品…"
-                        : "选择有已保存正文的作品"}
-                    </option>
-                    {workspaces.data?.map(({ id, title }) => (
-                      <option key={id} value={id}>
-                        {title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {workspaces.data?.length === 0 && (
-                  <p className="text-muted-foreground text-sm">
-                    请先保存一集编剧正文，或选择上传剧本。
-                  </p>
-                )}
-                {units.isFetching && (
-                  <p role="status" className="text-sm">
-                    正在读取正文版本…
-                  </p>
-                )}
-                {units.data?.length === 0 && (
-                  <p className="text-muted-foreground text-sm">
-                    这个作品暂无可分析的已保存正文。
-                  </p>
-                )}
-                {!!units.data?.length && (
-                  <div className="space-y-2">
-                    <p className="text-muted-foreground text-sm">
-                      已选择 {selectedRevisions.length} /{" "}
-                      {SCRIPT_INTAKE_MAX_UNITS} 个集段。按集段选择版本。
-                    </p>
-                    <div className="max-h-72 space-y-2 overflow-y-auto">
-                      {units.data.map(({ key, title, revisions }) => (
-                        <label
-                          key={key}
-                          className="grid items-center gap-1 text-sm sm:grid-cols-2"
-                        >
-                          <span>{title}</span>
-                          <select
-                            className={ASSET_INPUT}
-                            value={selected[key] ?? ""}
-                            disabled={
-                              !selected[key] &&
-                              selectedRevisions.length ===
-                                SCRIPT_INTAKE_MAX_UNITS
-                            }
-                            onChange={(event) =>
-                              setSelected({
-                                ...selected,
-                                [key]: event.target.value,
-                              })
-                            }
-                          >
-                            <option value="">不分析此集段</option>
-                            {revisions.map((revision) => (
-                              <option key={revision.id} value={revision.id}>
-                                第 {revision.number} 版
-                                {revision.current ? "（当前）" : ""}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
           </fieldset>
-          {((kind === "project" && projects.isError) ||
-            (kind === "writing" && (workspaces.isError || units.isError))) && (
-            <div className="flex flex-wrap items-center gap-2">
-              <p role="alert" className="text-destructive text-sm">
-                剧本列表读取失败。
-              </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void (kind === "project"
-                    ? projects.refetch()
-                    : units.isError
-                      ? units.refetch()
-                      : workspaces.refetch())
-                }
-              >
-                重新读取
-              </Button>
-            </div>
-          )}
           <div className="space-y-2">
             <p className="text-sm font-medium">文字模型</p>
             <ModelSelector

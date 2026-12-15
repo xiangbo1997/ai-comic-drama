@@ -1,4 +1,3 @@
-import { ProjectWorkflowNav } from "@/components/project/ProjectWorkflowNav";
 import { VideoEditWorkspace } from "./workspace";
 
 export default async function VideoEditPage({
@@ -10,12 +9,9 @@ export default async function VideoEditPage({
 }) {
   const [{ id }, { scene }] = await Promise.all([params, searchParams]);
   return (
-    <>
-      <ProjectWorkflowNav projectId={id} active="video-edit" />
-      <VideoEditWorkspace
-        projectId={id}
-        initialSceneId={typeof scene === "string" ? scene : undefined}
-      />
-    </>
+    <VideoEditWorkspace
+      projectId={id}
+      initialSceneId={typeof scene === "string" ? scene : undefined}
+    />
   );
 }

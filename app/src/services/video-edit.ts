@@ -37,7 +37,8 @@ export function videoEditTimelineData(
 
 export async function readVideoEditWorkspace(
   userId: string,
-  projectId: string
+  projectId: string,
+  includeScenes = true
 ): Promise<VideoEditWorkspaceData> {
   const project = await prisma.project.findFirst({
     where: { id: projectId, userId },
@@ -46,23 +47,25 @@ export async function readVideoEditWorkspace(
       title: true,
       aspectRatio: true,
       videoEditTimeline: true,
-      scenes: {
-        orderBy: { order: "asc" },
-        select: {
-          id: true,
-          order: true,
-          description: true,
-          videoUrl: true,
-          videoStatus: true,
-        },
-      },
+      scenes: includeScenes
+        ? {
+            orderBy: { order: "asc" },
+            select: {
+              id: true,
+              order: true,
+              description: true,
+              videoUrl: true,
+              videoStatus: true,
+            },
+          }
+        : false,
     },
   });
   if (!project) throw new WritingHttpError("作品不存在", 404);
   const { videoEditTimeline, scenes, ...metadata } = project;
   return {
     project: metadata,
-    scenes,
+    scenes: scenes ?? [],
     timeline: videoEditTimelineData(videoEditTimeline),
   };
 }

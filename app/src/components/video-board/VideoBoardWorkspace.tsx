@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { ModelSelector } from "@/components/ai-models";
 import { Button } from "@/components/ui/button";
+import { readTimedStoryboardFile } from "@/lib/timed-storyboard-file";
+import { storyboardVideoCards } from "@/lib/video-board-file";
 import { VideoBoardVoice } from "./VideoBoardVoice";
 import type { VideoBoardReference } from "@/lib/video-board-references";
 import type {
@@ -18,7 +19,6 @@ import {
 } from "@/lib/video-board-references";
 import {
   VideoBoardPrompt,
-  boardCandidates,
   mentionLabel,
   boardReferenceImageHref,
 } from "./VideoBoardPrompt";
@@ -42,7 +42,7 @@ type Group = {
   sourcePrompt?: string;
   references?: VideoBoardReference[];
 };
-type ApiError = Error & { status?: number; overlapClipIds?: string[] };
+type ApiError = Error & { status?: number };
 type OptimizationOperation = {
   cardId: string;
   original: string;
@@ -63,7 +63,6 @@ async function api<T>(url: string, body?: unknown): Promise<T> {
   if (!response.ok) {
     const error: ApiError = new Error(data?.error || "请求失败，请重试");
     error.status = response.status;
-    error.overlapClipIds = data?.overlapClipIds;
     throw error;
   }
   return data;
@@ -117,7 +116,6 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
   const [submitting, setSubmitting] = useState<string[]>([]);
   const [uploads, setUploads] = useState<Record<string, string>>({});
   const [uploadErrors, setUploadErrors] = useState<Record<string, string>>({});
-  const [adopting, setAdopting] = useState<string | null>(null);
   const [resuming, setResuming] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
   const retryOperations = useRef(new Map<string, string>());
@@ -125,35 +123,12 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
   const [chosenResults, setChosenResults] = useState<Record<string, string>>(
     {}
   );
-  const adoptionOperations = useRef(
-    new Map<
-      string,
-      {
-        operationId: string;
-        resultId: string;
-        expectedTimelineVersion: number;
-        overlap?: "replace" | "append";
-      }
-    >()
-  );
-  const [overlap, setOverlap] = useState<{
-    resultId: string;
-    clipIds: string[];
-  } | null>(null);
   const [generationUnknown, setGenerationUnknown] = useState<string[]>([]);
   const [quantity, setQuantity] = useState(1);
   const [importing, setImporting] = useState(false);
-  const [importCandidates, setImportCandidates] = useState<Array<{
-    id: string;
-    description: string;
-    duration: number;
-    order: number;
-  }> | null>(null);
-  const [matching, setMatching] = useState(false);
-  const [matchCandidates, setMatchCandidates] = useState<{
-    document: VideoBoardDocument;
-    count: number;
-  } | null>(null);
+  const [importCandidates, setImportCandidates] = useState<
+    VideoBoardCard[] | null
+  >(null);
   const [structure, setStructure] = useState<{
     cardId: string;
     original: string;
@@ -477,85 +452,40 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
     });
     setSelected(selected.filter((id) => id !== card.id));
   }
-  async function prepareImport() {
+  async function prepareImport(file: File) {
+    const current = documentRef.current;
+    if (!current) return;
     setImporting(true);
     setError("");
+    setImportCandidates(null);
     try {
-      const project = await api<{
-        scenes: Array<{
-          id: string;
-          description: string;
-          duration: number;
-          order: number;
-        }>;
-      }>(`/api/projects/${encodeURIComponent(projectId)}`);
-      setImportCandidates(project.scenes ?? []);
+      const storyboard = await readTimedStoryboardFile(file);
+      const cards = storyboardVideoCards(storyboard, current.defaults);
+      if (current.cards.length + cards.length > 100)
+        throw new Error(
+          "画板最多 100 张卡片，请分集导出分镜或新建画板再导入。"
+        );
+      setImportCandidates(cards);
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(cause instanceof Error ? cause.message : "无法读取分镜文件");
     } finally {
       setImporting(false);
     }
   }
   function applyImport() {
-    if (!document || !importCandidates) return;
-    const existing = new Set(
-      document.cards.flatMap((card) => card.sourceSceneIds)
-    );
-    const additions = importCandidates
-      .filter((scene) => !existing.has(scene.id))
-      .map((scene) => ({
-        id: uid(),
-        title: `分镜 ${scene.order + 1}`,
-        prompt: scene.description,
-        references: [],
-        ...document.defaults,
-        duration: scene.duration || document.defaults.duration,
-        sourceSceneIds: [scene.id],
-      }));
-    update({ ...document, cards: [...document.cards, ...additions] });
+    const current = documentRef.current;
+    if (!current || !importCandidates) return;
+    if (current.cards.length + importCandidates.length > 100) {
+      setError("画板最多 100 张卡片，请新建画板再导入。");
+      return;
+    }
+    update({ ...current, cards: [...current.cards, ...importCandidates] });
     setImportCandidates(null);
     setNotice(
-      `已导入 ${additions.length} 张来源卡，现有卡片与原分镜保持原样，请保存。`
+      "已导入 " +
+        importCandidates.length +
+        " 张卡片，可核对提示词和时长后生成。"
     );
-  }
-  function prepareMatch() {
-    if (!document || !board) return;
-    setMatching(true);
-    setError("");
-    try {
-      let count = 0;
-      const candidates = boardCandidates(board.assets);
-      const cards = document.cards.map((card) => {
-        let references = [...card.references];
-        for (const mention of parseVideoBoardMentions(
-          card.prompt,
-          card.references
-        ).unresolved) {
-          const name = mention.alias
-            .replace(/^[@＠](?:使用)?/u, "")
-            .replace(/的声音(?:-\d+)?$/u, "")
-            .replace(/-\d+$/u, "");
-          const hits = candidates.filter(
-            (candidate) =>
-              candidate.type === mention.type && candidate.name === name
-          );
-          if (
-            hits.length !== 1 ||
-            references.some((reference) => reference.alias === mention.alias)
-          )
-            continue;
-          const reference = allocateVideoBoardReference(references, hits[0]);
-          references = [...references, { ...reference, alias: mention.alias }];
-          count++;
-        }
-        return { ...card, references };
-      });
-      setMatchCandidates({ document: { ...document, cards }, count });
-    } catch (cause) {
-      setError((cause as Error).message);
-    } finally {
-      setMatching(false);
-    }
   }
   async function restore(version: number) {
     if (!board) return;
@@ -693,60 +623,18 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
     setUploads((previous) => ({ ...previous, [card.id]: "" }));
     setNotice(messages.join("；"));
   }
-  async function adopt(resultId: string, choice?: "replace" | "append") {
-    setAdopting(resultId);
-    setError("");
-    const key = `${resultId}:${choice ?? "check"}`;
-    try {
-      let request = adoptionOperations.current.get(key);
-      if (!request) {
-        const timeline = await api<{ timeline: { version: number } }>(
-          `/api/projects/${encodeURIComponent(projectId)}/video-edit`
-        );
-        request = {
-          operationId: uid(),
-          resultId,
-          expectedTimelineVersion: timeline.timeline.version,
-          ...(choice ? { overlap: choice } : {}),
-        };
-        adoptionOperations.current.set(key, request);
-      }
-      await api(`${endpoint}/adopt`, request);
-      adoptionOperations.current.delete(key);
-      setOverlap(null);
-      setNotice("已加入视频编辑，卡片重新生成不会自动替换已采用片段。");
-    } catch (cause) {
-      const failure = cause as ApiError;
-      if (failure.status) adoptionOperations.current.delete(key);
-      if (failure.overlapClipIds?.length)
-        setOverlap({ resultId, clipIds: failure.overlapClipIds });
-      else setError(failure.message);
-    } finally {
-      setAdopting(null);
-    }
-  }
   async function downloadSelected() {
     const current = documentRef.current;
     if (!current) return;
     setDownloading(true);
     setError("");
     try {
-      const timeline = await api<{
-        timeline: { clips: Array<{ cardId?: string; resultId?: string }> };
-      }>(`/api/projects/${encodeURIComponent(projectId)}/video-edit`);
       const selectedCards = current.cards.filter((card) =>
         selected.includes(card.id)
       );
-      const resultIds = selectedCards.map(
-        (card) =>
-          chosenResults[card.id] ??
-          timeline.timeline.clips.find((clip) => clip.cardId === card.id)
-            ?.resultId
-      );
+      const resultIds = selectedCards.map((card) => chosenResults[card.id]);
       if (resultIds.some((id) => !id)) {
-        setError(
-          "所选卡片尚未采用结果，请在每张卡片的完成结果上选择“选为批量下载版本”。"
-        );
+        setError("请在每张所选卡片的完成结果上选择“选为批量下载版本”。");
         return;
       }
       const data = await api<{ url: string }>(`${endpoint}/download`, {
@@ -766,7 +654,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
   if (loading)
     return (
       <section aria-label="视频画板" className="p-6">
-        <p role="status">正在读取画板与素材…</p>
+        <p role="status">正在读取视频画板…</p>
       </section>
     );
   if (!document || !board)
@@ -776,7 +664,6 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
         <Button onClick={() => location.reload()}>重新读取画板</Button>
       </section>
     );
-  const candidates = boardCandidates(board.assets);
   const selection = document.cards.filter((card) => selected.includes(card.id));
   return (
     <section
@@ -786,23 +673,8 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
       <header className="border-border space-y-4 border-b p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-primary text-sm">
-              完整提示词 · 具体资产 · 多卡生成
-            </p>
-            <h1 className="mt-1 text-2xl font-semibold">视频生成画板</h1>
+            <h1 className="text-2xl font-semibold">视频生成画板</h1>
           </div>
-          <Link
-            href={`/editor/${encodeURIComponent(projectId)}/video-edit`}
-            className="text-primary min-h-10 rounded px-3 py-2 underline"
-          >
-            打开视频编辑
-          </Link>
-          <Link
-            href={`/editor/${encodeURIComponent(projectId)}?workspace=shots`}
-            className="text-primary min-h-10 px-3 py-2 text-sm underline"
-          >
-            打开原逐镜工作台
-          </Link>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <label className="min-w-0 basis-full text-sm sm:flex-1 sm:basis-auto">
@@ -989,28 +861,24 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                 {index + 1}. {card.title}
               </a>
             ))}
-            <Button
-              variant="outline"
-              className="w-full"
-              disabled={importing}
-              onClick={() => void prepareImport()}
-            >
-              {importing ? "正在读取分镜来源…" : "导入当前项目分镜"}
-            </Button>
-            <Button
-              variant="outline"
-              className="w-full"
-              disabled={matching}
-              onClick={prepareMatch}
-            >
-              {matching ? "正在匹配正文标记…" : "匹配全部卡片资产"}
-            </Button>
-            <Link
-              className="text-primary inline-block min-h-10 py-2 text-sm underline"
-              href={`/assets/project/${encodeURIComponent(projectId)}`}
-            >
-              管理项目资产和音色
-            </Link>
+            <label className="bg-secondary block cursor-pointer rounded px-3 py-2 text-center text-sm">
+              {importing ? "正在读取分镜文件…" : "导入分镜文件"}
+              <input
+                type="file"
+                aria-label="导入分镜文件"
+                className="sr-only"
+                accept=".json,.zip"
+                disabled={importing}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) void prepareImport(file);
+                }}
+              />
+            </label>
+            <p className="text-muted-foreground text-xs">
+              支持时间分镜导出的 JSON 或 ZIP。
+            </p>
           </section>
           <details className="border-border rounded-xl border p-4 text-sm">
             <summary className="cursor-pointer font-medium">
@@ -1086,16 +954,15 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
               aria-label="分镜导入预览"
               className="border-primary/40 bg-card space-y-3 rounded-xl border p-4"
             >
-              <h2 className="font-medium">分镜来源导入预览</h2>
+              <h2 className="font-medium">分镜导入预览</h2>
               <p className="text-sm">
-                读取到 {importCandidates.length}{" "}
-                个分镜。已作为来源导入的镜头跳过；不会修改原分镜。
+                将新增 {importCandidates.length} 张卡片。
               </p>
               <ol className="max-h-60 space-y-2 overflow-y-auto">
-                {importCandidates.map((scene) => (
-                  <li key={scene.id} className="text-muted-foreground text-sm">
-                    分镜 {scene.order + 1} · {scene.duration} 秒 ·{" "}
-                    {scene.description.slice(0, 100)}
+                {importCandidates.map((card) => (
+                  <li key={card.id} className="text-muted-foreground text-sm">
+                    {card.title} · {card.duration} 秒 ·{" "}
+                    {card.prompt.slice(0, 100)}
                   </li>
                 ))}
               </ol>
@@ -1106,36 +973,6 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                   onClick={() => setImportCandidates(null)}
                 >
                   取消导入
-                </Button>
-              </div>
-            </section>
-          )}
-          {matchCandidates && (
-            <section
-              aria-label="资产匹配预览"
-              className="border-primary/40 bg-card space-y-3 rounded-xl border p-4"
-            >
-              <h2 className="font-medium">资产匹配候选</h2>
-              <p className="text-sm">
-                找到 {matchCandidates.count}{" "}
-                个唯一同名素材。多图或同名歧义保留待选；采用后才写入当前草稿。
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  disabled={!matchCandidates.count}
-                  onClick={() => {
-                    update(matchCandidates.document);
-                    setMatchCandidates(null);
-                    setNotice("已采用匹配候选，请核对实际素材并保存。");
-                  }}
-                >
-                  采用这些匹配
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => setMatchCandidates(null)}
-                >
-                  保留原引用
                 </Button>
               </div>
             </section>
@@ -1230,7 +1067,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                   projectId={projectId}
                   prompt={card.prompt}
                   references={card.references}
-                  candidates={candidates}
+                  candidates={[]}
                   onChange={(prompt, references) =>
                     patchCard(card.id, { prompt, references })
                   }
@@ -1354,7 +1191,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                   ))}
                   {!card.references.length && (
                     <p className="text-muted-foreground text-sm">
-                      尚未添加参考素材，可用 @ 关联项目资产或上传图片。
+                      上传参考图片后，可以在提示词中使用 @ 选择图片。
                     </p>
                   )}
                   {uploadErrors[card.id] && (
@@ -1654,7 +1491,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                               {result.duration
                                 ? `${result.duration} 秒 · `
                                 : ""}
-                              待成片复核
+                              视频可下载
                             </span>
                             <Button
                               size="sm"
@@ -1677,15 +1514,6 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                             >
                               下载这个结果
                             </a>
-                            <Button
-                              variant="outline"
-                              disabled={adopting !== null}
-                              onClick={() => void adopt(result.id)}
-                            >
-                              {adopting === result.id
-                                ? "正在加入视频编辑…"
-                                : "采用并加入视频编辑"}
-                            </Button>
                           </div>
                         )}
                         {result.status === "COMPLETED" &&
@@ -1786,40 +1614,6 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
           })}
         </main>
       </div>
-      {overlap && (
-        <section
-          role="dialog"
-          aria-modal="true"
-          aria-label="处理剪辑重叠"
-          className="bg-background/95 fixed inset-0 z-50 flex items-center justify-center p-4"
-        >
-          <div className="border-border bg-card w-full max-w-lg space-y-4 rounded-xl border p-5">
-            <h2 className="text-lg font-semibold">来源分镜已有采用片段</h2>
-            <p className="text-sm">
-              本结果与 {overlap.clipIds.length}{" "}
-              个已采用片段重叠。选择替换这些片段，或明确作为独立重复片段加入。
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                disabled={adopting !== null}
-                onClick={() => void adopt(overlap.resultId, "replace")}
-              >
-                替换列出的片段
-              </Button>
-              <Button
-                variant="outline"
-                disabled={adopting !== null}
-                onClick={() => void adopt(overlap.resultId, "append")}
-              >
-                作为独立片段加入
-              </Button>
-              <Button variant="ghost" onClick={() => setOverlap(null)}>
-                返回画板
-              </Button>
-            </div>
-          </div>
-        </section>
-      )}
     </section>
   );
 }

@@ -38,7 +38,7 @@ const screenplayBackupSchema = z.object({
         text: z.string(),
       })
     )
-    .max(100),
+    .max(300),
 });
 
 export function readScreenplayStoryboardSource(raw: string) {
@@ -68,13 +68,24 @@ export function readScreenplayStoryboardSource(raw: string) {
       .join("\n\n");
   }
 
+  const units = readWritingTextExport(text);
+  if (!units) return text;
+  return units
+    .map((unit) =>
+      screenplayStoryboardBlock(unit.order, unit.title, unit.lines.join("\n"))
+    )
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export function readWritingTextExport(text: string) {
   const lines = text.split(/\r\n|\n|\r/);
   const manifest = lines.lastIndexOf(exportManifest);
   if (
     manifest < 0 ||
     !/^导出已有\d+个正文单元 · 作品版本\d+$/.test(lines[1] ?? "")
   )
-    return text;
+    return null;
   // 导出的报告会附带作品名、单元标题和版本清单。入分镜时只取剧本段落。
   const units: Array<{ order: number; title: string; lines: string[] }> = [];
   let current: (typeof units)[number] | undefined;
@@ -87,16 +98,5 @@ export function readScreenplayStoryboardSource(raw: string) {
       current?.lines.push(line);
     }
   }
-  return units
-    .map((unit) =>
-      screenplayStoryboardBlock(unit.order, unit.title, unit.lines.join("\n"))
-    )
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-export function screenplayStoryboardHref(writingId: string, unitKey?: string) {
-  const query = new URLSearchParams({ writing: writingId });
-  if (unitKey) query.set("unitKey", unitKey);
-  return `/storyboards?${query}`;
+  return units;
 }

@@ -34,7 +34,6 @@ import { DramaScriptPanel } from "./components/DramaScriptPanel";
 import { SceneList } from "./components/SceneList";
 import { SceneEditor } from "./components/SceneEditor";
 import {
-  StoryboardIntake,
   StoryboardShotAssets,
   useVideoStoryboard,
 } from "./components/StoryboardIntake";
@@ -88,20 +87,6 @@ export default function EditorPage() {
   const editor = useEditorProject(projectId);
   const generation = useGenerationActions(projectId, editor.project);
   const storyboard = useVideoStoryboard(projectId, editor.invalidateProject);
-  const suggestedAssetSet = searchParams.get("assetSet") || undefined;
-  const linkedScope = searchParams.get("scope");
-  const linkedVersion = Number(searchParams.get("version"));
-  const sourceLink =
-    linkedScope && Number.isSafeInteger(linkedVersion) && linkedVersion > 0
-      ? {
-          scope: linkedScope,
-          version: linkedVersion,
-          episodeId: searchParams.get("episodeId") || "",
-        }
-      : undefined;
-  const [showStoryboardIntake, setShowStoryboardIntake] = useState<
-    boolean | null
-  >(() => (suggestedAssetSet || sourceLink ? true : null));
   // Workflow 完成后刷新分镜数据 + toast 通知——面板默认折叠在页面底部，
   // 跑完若无提示用户可能一直干等（ux-editor P1-6）
   const workflow = useWorkflow(projectId, () => {
@@ -583,21 +568,12 @@ export default function EditorPage() {
           剧内资产
         </Link>
         <Link
-          href={`/storyboards?project=${encodeURIComponent(projectId)}`}
+          href="/storyboards"
           className="text-primary text-xs hover:underline"
         >
           时间分镜 · 原稿与镜头
         </Link>
       </div>
-
-      <StoryboardIntake
-        key={projectId}
-        workspace={storyboard}
-        visible={showStoryboardIntake ?? project.scenes.length === 0}
-        setVisible={setShowStoryboardIntake}
-        suggestedAssetSet={suggestedAssetSet}
-        sourceLink={sourceLink}
-      />
 
       {/* 制片人审阅横幅（3.1）：向导项目仍有未确认项时提示，点开审阅弹窗。
           常规项目（无 producerReview）此横幅完全不出现，零 UI 变化。 */}
@@ -738,7 +714,6 @@ export default function EditorPage() {
                   shot={selectedStoryboardShot}
                   assetSet={storyboardAssetSet}
                   busy={storyboard.mutation.isPending}
-                  openIntake={() => setShowStoryboardIntake(true)}
                   onSave={(selectedIds) =>
                     storyboard.mutation.mutateAsync({
                       action: "references",

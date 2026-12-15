@@ -1,441 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const trackedBoard = {
-  scope: "writing:show-1",
-  title: "签字前夜",
-  version: 2,
-  episodes: [{ id: "1", title: "第一集", shotCount: 1 }],
-};
-
-for (const width of [375, 1440]) {
-  test(`${width}px 从本集分镜新建项目可确认或修改建议名称`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    const source =
-      width === 375
-        ? trackedBoard
-        : { ...trackedBoard, scope: "standalone:default", title: "时间分镜" };
-    const latest =
-      width === 375
-        ? source
-        : {
-            ...source,
-            version: 3,
-            episodes: [{ id: "1", title: "新版第一集", shotCount: 2 }],
-          };
-    let created: { title: string; aspectRatio: string } | undefined;
-    await page.route("**/api/**", async (route) => {
-      const url = new URL(route.request().url());
-      if (url.pathname === "/api/writing-skills/personal")
-        return route.fulfill({ json: [] });
-      if (url.pathname === "/api/projects") {
-        if (route.request().method() === "POST") {
-          created = route.request().postDataJSON();
-          return route.fulfill({
-            json: { id: "created-project", title: created?.title },
-          });
-        }
-        return route.fulfill({
-          json: { items: [{ id: "existing-project", title: "已有制作项目" }] },
-        });
-      }
-      if (url.pathname === "/api/timed-storyboard/sources") {
-        if (url.searchParams.has("version")) {
-          expect(url.searchParams.get("version")).toBe("2");
-          expect(url.searchParams.get("scope")).toBe(source.scope);
-          return route.fulfill({ json: { data: source } });
-        }
-        return route.fulfill({ json: { data: { items: [latest] } } });
-      }
-      if (url.pathname === "/api/assets")
-        return route.fulfill({ json: { data: { items: [], total: 0 } } });
-      if (url.pathname === "/api/assets/storyboard-analysis")
-        return route.fulfill({ json: { data: null } });
-      return route.fulfill({ json: [] });
-    });
-    const query = new URLSearchParams({
-      scope: source.scope,
-      version: "2",
-      episodeId: "1",
-    });
-    const linkedUrl = `/asset-creation.html?${query}`;
-    await page.goto(linkedUrl);
-    await expect(page.getByLabel("制作项目")).toHaveValue("");
-    await page.getByRole("button", { name: "新建项目" }).click();
-    const title = page.getByLabel("项目名称");
-    await expect(title).toHaveValue(
-      width === 375 ? "签字前夜 · 第一集" : "第一集"
-    );
-    await page.getByLabel("制作项目").selectOption("existing-project");
-    await expect(title).toHaveCount(0);
-    await expect(page.getByLabel("集数范围")).toHaveValue("1");
-    expect(created).toBeUndefined();
-
-    await page.evaluate(() => sessionStorage.clear());
-    await page.goto(linkedUrl);
-    await page.getByRole("button", { name: "新建项目" }).click();
-    await expect(title).toHaveValue(
-      width === 375 ? "签字前夜 · 第一集" : "第一集"
-    );
-    await title.fill("首集试制");
-    await page.getByRole("button", { name: "创建并选择项目" }).click();
-    await expect(page.getByLabel("制作项目")).toHaveValue("created-project");
-    await expect(page.getByLabel("分镜作品")).toHaveValue(source.scope);
-    await expect(page.getByLabel("集数范围")).toHaveValue("1");
-    expect(created).toEqual({ title: "首集试制", aspectRatio: "9:16" });
-    expect(new URL(page.url()).searchParams.get("version")).toBe("2");
-  });
-}
-
-for (const width of [375, 1440]) {
-  test(`${width}px 读取本集资产进度并打开同一集制作草稿`, async ({ page }) => {
-    test.setTimeout(90_000);
-    await page.setViewportSize({ width, height: 900 });
-    const source = {
-      ...trackedBoard,
-      episodes: [
-        ...trackedBoard.episodes,
-        { id: "2", title: "第二集", shotCount: 1 },
-      ],
-    };
-    const roster = [
-      {
-        id: "character-1",
-        name: "林秀兰",
-        kind: "character",
-        key: "character:林秀兰",
-      },
-      { id: "prop-1", name: "账单", kind: "prop", key: "prop:账单" },
-    ];
-    let queued = false;
-    const operationIds: string[] = [];
-    await page.route("**/api/**", async (route) => {
-      const { pathname, searchParams } = new URL(route.request().url());
-      if (pathname === "/api/writing-skills/personal")
-        return route.fulfill({ json: [] });
-      if (pathname === "/api/projects")
-        return route.fulfill({
-          json: { items: [{ id: "play-1", title: source.title }] },
-        });
-      if (pathname === "/api/assets")
-        return route.fulfill({ json: { data: { items: [], total: 0 } } });
-      if (pathname === "/api/timed-storyboard/sources")
-        return route.fulfill({ json: { data: { items: [source] } } });
-      if (pathname === "/api/assets/storyboard-analysis") {
-        expect(searchParams.get("scope")).toBe(source.scope);
-        expect(searchParams.get("version")).toBe("2");
-        const saved =
-          searchParams.get("episodeId") === "1"
-            ? {
-                id: "done",
-                stage: "states",
-                status: "COMPLETED",
-                confirmed: true,
-                saved: roster,
-              }
-            : null;
-        return route.fulfill({ json: { data: saved } });
-      }
-      if (pathname === "/api/assets/episode-references") {
-        expect(route.request().postDataJSON()).toEqual({
-          projectId: "play-1",
-          ids: ["character-1", "prop-1"],
-        });
-        return route.fulfill({
-          json: {
-            data: {
-              items: roster.map((asset) => ({
-                ...asset,
-                version: 1,
-                revision: {
-                  definition:
-                    asset.kind === "prop" ? { displayText: "已付清" } : {},
-                  variants: [
-                    {
-                      id: "base",
-                      role: "base",
-                      name: "主参考",
-                      axes: {},
-                      media: [],
-                    },
-                  ],
-                },
-                plans:
-                  queued && asset.kind === "character"
-                    ? [
-                        {
-                          variantId: "base",
-                          status: "QUEUED",
-                          request: { target: "asset" },
-                        },
-                      ]
-                    : [],
-              })),
-            },
-          },
-        });
-      }
-      if (pathname === "/api/assets/character-1/generate-main") {
-        operationIds.push(route.request().postDataJSON().operationId);
-        if (operationIds.length === 1)
-          return route.fulfill({
-            status: 400,
-            json: { error: "默认图像模型暂不可用" },
-          });
-        queued = true;
-        return route.fulfill({
-          json: { data: { id: "job-1", status: "QUEUED" } },
-        });
-      }
-      if (pathname === "/api/projects/play-1/asset-sets")
-        return route.fulfill({
-          json: { data: { id: "pack-1", name: "制作资产", members: roster } },
-        });
-      if (pathname === "/api/timed-storyboard") {
-        expect(searchParams.get("writing")).toBe("show-1");
-        expect(route.request().postDataJSON()).toEqual({
-          action: "handoff",
-          expectedVersion: 2,
-          episodeId: "1",
-          confirmed: true,
-        });
-        return route.fulfill({ json: { data: { id: "draft-1" } } });
-      }
-      return route.fulfill({ json: { data: [] } });
-    });
-    await page.goto(
-      "/asset-creation.html?projectId=play-1&scope=writing%3Ashow-1&version=2&episodeId=1"
-    );
-    const references = page.getByRole("region", { name: "已确认资产主参考" });
-    await expect(references.getByText(/账单.*带字道具，待准备/)).toBeVisible({
-      timeout: 20_000,
-    });
-    const generate = references.getByRole("button", {
-      name: "生成缺少的 1 张主参考",
-    });
-    await generate.click();
-    await expect(references.getByRole("alert")).toContainText(
-      "默认图像模型暂不可用"
-    );
-    await generate.click();
-    await expect(references.getByText(/林秀兰.*生成中/)).toBeVisible();
-    expect(operationIds).toHaveLength(2);
-    expect(new Set(operationIds).size).toBe(1);
-    await page.reload();
-    await expect(references.getByText(/林秀兰.*生成中/)).toBeVisible();
-    const episode = page.getByLabel("集数范围");
-    await episode.selectOption("2");
-    await expect(references).toHaveCount(0);
-    await episode.selectOption("1");
-    await expect(references.getByText(/林秀兰.*生成中/)).toBeVisible();
-    await page.getByRole("button", { name: "整套入库" }).click();
-    await page.getByLabel("套装名称").fill("制作资产");
-    await page.getByRole("button", { name: "保存资产套装" }).click();
-    await page.getByRole("button", { name: "带此套装去本集视频创作" }).click();
-    await expect(page.locator("body")).toHaveAttribute(
-      "data-navigation",
-      "/editor/draft-1?assetSet=pack-1&scope=writing%3Ashow-1&version=2&episodeId=1"
-    );
-  });
-}
-
-test("links a saved board on mobile and retries an interrupted asset save", async ({
-  page,
-}) => {
-  let finishReading!: () => void;
-  const reading = new Promise<void>((resolve) => {
-    finishReading = resolve;
-  });
-  let saveAttempts = 0;
-  await page.route("**/api/projects?limit=100", (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          { id: "play-1", title: "签字前夜" },
-          { id: "play-2", title: "另一部剧" },
-        ],
-      },
-    })
-  );
-  await page.route("**/api/timed-storyboard/sources**", async (route) => {
-    if (!route.request().url().includes("?"))
-      return route.fulfill({ json: { data: { items: [trackedBoard] } } });
-    expect(new URL(route.request().url()).searchParams.get("version")).toBe(
-      "2"
-    );
-    await reading;
-    return route.fulfill({
-      json: {
-        data: {
-          ...trackedBoard,
-          document: {
-            boards: [
-              {
-                episodeId: "1",
-                title: "第一集",
-                scenes: [
-                  {
-                    id: "1-1",
-                    location: "宴会厅",
-                    characters: ["林秀兰"],
-                    props: ["红色跑车", "车钥匙"],
-                    anchor: "",
-                    opening: "",
-                    segments: [
-                      {
-                        shots: [
-                          {
-                            speaker: "林秀兰",
-                            dialogue: "我不签。",
-                            visual: "林秀兰把车钥匙放在桌上。",
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      },
-    });
-  });
-  await page.route("**/api/assets?**", (route) =>
-    route.fulfill({
-      json: { data: { items: [], total: 0, page: 1, pageSize: 18 } },
-    })
-  );
-  await page.route("**/api/assets/storyboard-intake", (route) => {
-    const data = route.request().postDataJSON();
-    expect(data.projectId).toBe("play-1");
-    expect(
-      data.candidates.find(({ name }: { name: string }) => name === "红色跑车")
-        .aspectRatio
-    ).toBe("9:16");
-    expect(
-      data.candidates.find(({ name }: { name: string }) => name === "车钥匙")
-        .aspectRatio
-    ).toBe("1:1");
-    if (!saveAttempts++)
-      return route.fulfill({
-        status: 409,
-        json: { error: "提交未完成，请重试。" },
-      });
-    return route.fulfill({
-      json: {
-        data: {
-          items: data.candidates.map((asset: { name: string }) => ({
-            ...asset,
-            id: asset.name,
-            existing: false,
-          })),
-        },
-      },
-    });
-  });
-
-  await page.goto("/asset-creation.html?projectId=play-1");
-  await page.getByRole("button", { name: "从分镜导入" }).click();
-  await page.getByLabel("分镜作品").selectOption(trackedBoard.scope);
-  await page.getByRole("button", { name: "按规则识别" }).click();
-  await expect(
-    page.getByRole("button", { name: "正在按规则识别…" })
-  ).toBeDisabled();
-  finishReading();
-  await expect(
-    page.getByRole("group", { name: "林秀兰" }).getByLabel("角色音色")
-  ).not.toHaveValue("");
-  await expect(
-    page.getByRole("group", { name: "红色跑车" }).getByLabel("画幅")
-  ).toHaveValue("9:16");
-  await page
-    .getByRole("group", { name: "红色跑车" })
-    .getByLabel("视觉设定")
-    .fill("红色车漆");
-  await page.goto("/screenplay.html");
-  await page.goto("/asset-creation.html");
-  await expect(page.getByLabel("制作项目")).toHaveValue("play-1");
-  await expect(page.getByLabel("分镜作品")).toHaveValue(trackedBoard.scope);
-  await expect(
-    page.getByRole("group", { name: "红色跑车" }).getByLabel("视觉设定")
-  ).toHaveValue("红色车漆");
-  await expect(page.getByLabel("分镜作品")).toBeDisabled();
-  await page.getByLabel("制作项目").selectOption("play-2");
-  await expect(page.getByLabel("制作项目")).toHaveValue("play-1");
-  await expect(
-    page.getByText("请先保存或放弃待保存的导入，再切换项目。")
-  ).toBeVisible();
-  await page.getByRole("button", { name: "保存 4 项剧内资产" }).click();
-  await expect(page.getByText("提交未完成，请重试。")).toBeVisible();
-  await page.getByRole("button", { name: "保存 4 项剧内资产" }).click();
-  await expect(page.getByText(/已保存 4 项新资产/)).toBeVisible();
-  await page
-    .getByRole("navigation", { name: "资产子库" })
-    .getByRole("link", { name: "道具" })
-    .click();
-  await page.goto("/screenplay.html");
-  const refreshedAssets = page.waitForRequest((request) => {
-    const url = new URL(request.url());
-    return (
-      url.pathname === "/api/assets" &&
-      url.searchParams.get("projectId") === "play-1" &&
-      url.searchParams.get("kind") === "prop"
-    );
-  });
-  await page.goto("/asset-creation.html");
-  await refreshedAssets;
-  await expect(
-    page
-      .getByRole("navigation", { name: "资产子库" })
-      .getByRole("link", { name: "道具" })
-  ).toHaveAttribute("aria-current", "page");
-  await page.reload();
-  await expect(page.getByLabel("制作项目")).toHaveValue("play-1");
-  await expect(
-    page.getByRole("button", { name: "从分镜导入" })
-  ).toHaveAttribute("aria-expanded", "false");
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth)
-  ).toBeLessThanOrEqual(375);
-  await page.goto("/asset-creation.html?projectId=play-2");
-  await expect(page.getByLabel("制作项目")).toHaveValue("play-2");
-  await expect(page.getByRole("group", { name: "红色跑车" })).toHaveCount(0);
-});
-
-test("imports an annotated text board on desktop and blocks a save until a project is selected", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1440, height: 960 });
-  await page.route("**/api/projects?limit=100", (route) =>
-    route.fulfill({ json: { items: [] } })
-  );
-  await page.route("**/api/timed-storyboard/sources", (route) =>
-    route.fulfill({ json: { data: { items: [] } } })
-  );
-  await page.goto("/asset-creation.html?projectId=");
-  await page.getByRole("button", { name: "从分镜导入" }).click();
-  await page.getByRole("button", { name: "导入分镜文件" }).click();
-  await page
-    .getByLabel("分镜文件（ZIP、JSON、TXT 或 Markdown）")
-    .setInputFiles({
-      name: "分镜.txt",
-      mimeType: "text/plain",
-      buffer: Buffer.from(
-        "分镜01：15s\n场景：仓库\n人物：小林@小林-1\n道具：钥匙\n△小林拿出钥匙。\n台词（小林的声音：轻声）：来。"
-      ),
-    });
-  await page.getByRole("button", { name: "按规则识别" }).click();
-  await expect(page.getByRole("group", { name: "小林" })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "保存 3 项剧内资产" })
-  ).toBeDisabled();
-  await expect(page.getByText("选择归属项目后即可保存。")).toBeVisible();
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth)
-  ).toBeLessThanOrEqual(1440);
-});
+test.slow();
 
 for (const width of [375, 1440]) {
   test(`${width}px 角色出图在参考图区，等待可刷新，未知任务优先于草案`, async ({
@@ -448,6 +13,7 @@ for (const width of [375, 1440]) {
       id: "candidate",
       variantId: "base",
       source: "generated",
+      mimeType: "image/gif",
       technicalStatus: "valid",
       contentUrl: image,
       contentHash: "fixture",
@@ -502,7 +68,6 @@ for (const width of [375, 1440]) {
         return route.fulfill({ json: { data: null } });
       const asset = {
         id: "character-1",
-        projectId: "play-1",
         name: "林秀兰",
         kind: "character",
         version: 1,
@@ -522,7 +87,7 @@ for (const width of [375, 1440]) {
         });
       if (pathname === "/api/assets") {
         const items =
-          searchParams.get("projectId") === "play-1" &&
+          !searchParams.has("projectId") &&
           searchParams.get("kind") === "character"
             ? [asset]
             : [];
@@ -556,11 +121,8 @@ for (const width of [375, 1440]) {
       }
       return route.fulfill({ json: { data: [] } });
     });
-    await page.goto("/asset-creation.html?projectId=play-1");
-    await expect(
-      page.getByRole("button", { name: "从分镜导入" })
-    ).toHaveAttribute("aria-expanded", "false");
-    const list = page.getByRole("complementary", { name: "剧内资产列表" });
+    await page.goto("/asset-creation.html");
+    const list = page.getByRole("complementary", { name: "资产列表" });
     await list.getByRole("textbox", { name: "搜索资产" }).fill("林秀兰");
     await list.getByRole("button", { name: "搜索", exact: true }).click();
     await list.getByRole("button", { name: "打开林秀兰" }).click();
@@ -579,8 +141,9 @@ for (const width of [375, 1440]) {
     }
     await detail.getByRole("button", { name: "设定与音色" }).click();
     await detail.getByLabel("视觉设定").fill("修改中的设定");
-    await page.getByLabel("制作项目").selectOption("play-2");
-    await expect(page.getByLabel("制作项目")).toHaveValue("play-1");
+    await expect(
+      page.getByRole("button", { name: "下载当前资产" })
+    ).toBeDisabled();
     await expect(detail.getByLabel("视觉设定")).toHaveValue("修改中的设定");
     await detail.getByRole("button", { name: "放弃修改并载入当前版" }).click();
     await detail.getByRole("button", { name: "参考图", exact: true }).click();
@@ -656,7 +219,8 @@ test("keeps visible phone text as a square prop and opens the saved reference wo
     })
   );
   await page.route("**/api/assets/storyboard-intake", (route) => {
-    const { candidates } = route.request().postDataJSON();
+    const { candidates, projectId } = route.request().postDataJSON();
+    expect(projectId).toBeUndefined();
     expect(
       candidates
         .filter(({ kind }: { kind: string }) => kind === "character")
@@ -690,9 +254,8 @@ test("keeps visible phone text as a square prop and opens the saved reference wo
       },
     });
   });
-  await page.goto("/asset-creation.html?projectId=play-1");
-  await page.getByRole("button", { name: "从分镜导入" }).click();
-  await page.getByRole("button", { name: "导入分镜文件" }).click();
+  await page.goto("/asset-creation.html");
+
   await page
     .getByLabel("分镜文件（ZIP、JSON、TXT 或 Markdown）")
     .setInputFiles({
@@ -710,10 +273,10 @@ test("keeps visible phone text as a square prop and opens the saved reference wo
   await expect(
     page.getByRole("group", { name: "纸杯", exact: true })
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "保存 5 项剧内资产" }).click();
+  await page.getByRole("button", { name: "保存 5 项资产" }).click();
   await expect(
-    page.getByRole("link", { name: "为手机制作参考图" })
-  ).toHaveAttribute("href", "?projectId=play-1&kind=prop&assetId=phone-1");
+    page.getByRole("link", { name: "手机", exact: true })
+  ).toHaveAttribute("href", "/asset-creation?assetId=phone-1&kind=prop");
 });
 
 for (const width of [390, 1366]) {
@@ -742,9 +305,6 @@ for (const width of [390, 1366]) {
     let task: Record<string, unknown> | null = null;
     await page.route("**/api/projects?limit=100", (route) =>
       route.fulfill({ json: { items: [{ id: "play-1", title: "测试" }] } })
-    );
-    await page.route("**/api/timed-storyboard/sources", (route) =>
-      route.fulfill({ json: { data: { items: [trackedBoard] } } })
     );
     await page.route("**/api/assets?**", (route) =>
       route.fulfill({
@@ -790,12 +350,15 @@ for (const width of [390, 1366]) {
       const input = route.request().postDataJSON();
       if (input.action === "recognize") {
         expect(input).toMatchObject({
-          projectId: "play-1",
           configId: "llm1",
           modelId: "text",
           builtin: true,
           personal: [],
-          source: { scope: trackedBoard.scope, version: 2 },
+          source: {
+            kind: "text",
+            label: "第1集.txt",
+            text: "△吴敏摊开接班表。",
+          },
         });
         task = { ...initial, status: "PENDING" };
       } else if (input.action === "save-assets") {
@@ -820,9 +383,15 @@ for (const width of [390, 1366]) {
       }
       return route.fulfill({ json: { data: task } });
     });
-    await page.goto("/asset-creation.html?projectId=play-1");
-    await page.getByRole("button", { name: "从分镜导入" }).click();
-    await page.getByLabel("分镜作品").selectOption(trackedBoard.scope);
+    await page.goto("/asset-creation.html");
+
+    await page
+      .getByLabel("分镜文件（ZIP、JSON、TXT 或 Markdown）")
+      .setInputFiles({
+        name: "第1集.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("△吴敏摊开接班表。"),
+      });
     await page
       .getByRole("button", { name: "识别分镜资产", exact: true })
       .click();
@@ -830,9 +399,6 @@ for (const width of [390, 1366]) {
       page.getByRole("button", { name: "正在识别分镜资产…" })
     ).toBeDisabled();
     await page.reload();
-    const expand = page.getByRole("button", { name: "从分镜导入" });
-    if ((await expand.getAttribute("aria-expanded")) === "false")
-      await expand.click();
     await expect(
       page.getByRole("button", { name: "正在识别分镜资产…" })
     ).toBeDisabled();
@@ -867,8 +433,6 @@ for (const width of [390, 1366]) {
     await page.getByRole("button", { name: "确认镜头状态" }).click();
     await expect(page.getByText(/状态已确认/)).toBeVisible();
     await page.reload();
-    if ((await expand.getAttribute("aria-expanded")) === "false")
-      await expand.click();
     await page.getByText("即梦资产提示词 · 1 条", { exact: true }).click();
     await expect(
       page.getByRole("textbox", { name: "全部即梦资产提示词", exact: true })
@@ -889,6 +453,96 @@ for (const width of [390, 1366]) {
     expect(
       await page.evaluate(() => sessionStorage.getItem("copied-asset-prompts"))
     ).toContain("正面、侧面、背面三视图");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(width);
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(`${width}px 资产库文件下载、错误重试与导入`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const assetFile = {
+      format: "ai-comic-asset-library",
+      version: 1,
+      assets: [
+        {
+          name: "钥匙",
+          kind: "prop",
+          definition: { description: "黄铜钥匙" },
+          variants: [{ name: "主参考", role: "base", axes: {} }],
+        },
+      ],
+    };
+    const crossModuleRequests: string[] = [];
+    const attempts: string[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/**", async (route) => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      if (pathname === "/api/assets/file") {
+        if (route.request().method() === "GET")
+          return route.fulfill({ json: assetFile });
+        expect(route.request().postDataJSON()).toEqual(assetFile);
+        attempts.push(searchParams.get("operationId") ?? "");
+        if (attempts.length === 1) {
+          await pending;
+          return route.fulfill({
+            status: 503,
+            json: { error: "服务繁忙，请重试。" },
+          });
+        }
+        return route.fulfill({ json: { data: { items: [{ id: "key" }] } } });
+      }
+      if (
+        pathname === "/api/projects" ||
+        pathname.startsWith("/api/timed-storyboard") ||
+        pathname.startsWith("/api/screenplays")
+      )
+        crossModuleRequests.push(pathname);
+      expect(searchParams.has("projectId")).toBe(false);
+      if (pathname === "/api/assets")
+        return route.fulfill({
+          json: { data: { items: [], page: 1, pageSize: 18, total: 0 } },
+        });
+      if (pathname === "/api/writing-skills/personal")
+        return route.fulfill({ json: [] });
+      if (pathname === "/api/ai-models/configs")
+        return route.fulfill({ json: { configs: [] } });
+      return route.fulfill({ json: { data: null } });
+    });
+    await page.goto("/asset-creation.html");
+    await expect(
+      page.getByLabel("分镜文件（ZIP、JSON、TXT 或 Markdown）")
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "按规则识别资产" })
+    ).toBeDisabled();
+
+    const downloaded = page.waitForEvent("download");
+    await page.getByRole("button", { name: "下载资产库" }).click();
+    expect((await downloaded).suggestedFilename()).toBe("资产库.assets.json");
+    await page.getByLabel("选择资产文件", { exact: true }).setInputFiles({
+      name: "asset.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(assetFile)),
+    });
+    await page.getByRole("button", { name: "导入资产", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "正在导入资产…" })
+    ).toBeDisabled();
+    release();
+    await expect(
+      page.getByRole("alert").getByText("服务繁忙，请重试。")
+    ).toBeVisible();
+    await expect(page.getByText("asset.json")).toBeVisible();
+    await page.getByRole("button", { name: "导入资产", exact: true }).click();
+    await expect(page.getByText("已导入 1 项资产。")).toBeVisible();
+    expect(attempts[0]).toBeTruthy();
+    expect(attempts[0]).toBe(attempts[1]);
+    expect(crossModuleRequests).toEqual([]);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(width);

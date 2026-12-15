@@ -34,13 +34,13 @@ function LoginContent() {
   const isBanned = searchParams.get("banned") === "1";
 
   // 中间件把未登录用户踢来登录页时带上了 callbackUrl，此前登录成功
-  // 一律硬跳 /projects，深链（分享的编辑器链接等）与会话续期全部丢现场。
+  // 一律硬跳默认工作区，深链（分享的编辑器链接等）与会话续期全部丢现场。
   // 仅接受站内相对路径（排除 "//evil.com" 协议相对形式），防开放重定向。
   const callbackUrl = searchParams.get("callbackUrl");
   const redirectTarget =
     callbackUrl && callbackUrl.startsWith("/") && !callbackUrl.startsWith("//")
       ? callbackUrl
-      : "/projects";
+      : "/screenplays";
 
   // 验证邀请码
   useEffect(() => {

@@ -186,13 +186,40 @@ for (const width of [375, 1440]) {
           request: {
             ...body,
             target: "asset",
-            planned: [{ mediaId: "identity", purpose: "identity" }],
+            configId: "image-config",
+            modelId: "image-model",
+            count: 1,
+            aspectRatio: "9:16",
+            capability: {
+              maxReferences: 1,
+              supportsReference: true,
+              model: "image-model",
+              provider: "fixture",
+              version: "1",
+            },
+            planned: [
+              {
+                mediaId: "identity",
+                purpose: "identity",
+                assetId: state.value.id,
+                revisionId: "rev-1",
+                variantId: "view-back",
+                contentHash: "identity",
+                role: "character",
+                required: true,
+                order: 0,
+              },
+            ],
             prompt: "沿用身份与服装，仅生成一张背面全身图",
-            compiled: {},
+            compiled: [],
+            compilerVersion: "1",
           },
           jobs: [],
+          runEpoch: 0,
+          error: null,
+          updatedAt: state.value.createdAt,
           createdAt: state.value.createdAt,
-        } as AssetPlanSnapshot;
+        };
         state.value.plans = [plan];
         return plan;
       }

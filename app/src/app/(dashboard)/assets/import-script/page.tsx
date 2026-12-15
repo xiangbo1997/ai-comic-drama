@@ -4,15 +4,13 @@ export default async function ImportScriptAssetsPage({
   searchParams,
 }: {
   searchParams: Promise<{
-    projectId?: string;
     task?: string;
     workspaceProjectId?: string;
   }>;
 }) {
-  const { projectId, task, workspaceProjectId } = await searchParams;
+  const { task, workspaceProjectId } = await searchParams;
   return (
     <ScriptIntakeWorkspace
-      initialProjectId={projectId}
       initialTaskId={task}
       workspaceProjectId={workspaceProjectId}
     />

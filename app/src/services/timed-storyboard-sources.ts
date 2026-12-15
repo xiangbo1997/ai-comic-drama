@@ -76,6 +76,7 @@ function summarize(row: StoredRevision, titles: Map<string, string>) {
   } satisfies TimedStoryboardSource & { document: TimedDocument };
 }
 
+/** 旧历史工作台仍可读取列表，新的分镜入口不会调用此函数。 */
 export async function listTimedStoryboardSources(userId: string) {
   const rows = await prisma.$queryRaw<StoredRevision[]>`
     SELECT "scope", "version", "document" FROM (

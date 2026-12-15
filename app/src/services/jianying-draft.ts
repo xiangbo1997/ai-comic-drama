@@ -1,3 +1,4 @@
+import { createVideoEditDownloader } from "@/services/video-edit-import";
 /**
  * 剪映草稿导出组装服务。
  *
@@ -309,7 +310,13 @@ export async function assembleJianyingDraft(
     );
     const downloader = new MaterialDownloader(
       materialDir,
-      createAssetMediaDownloader(input.userId, assetSnapshot)
+      createVideoEditDownloader(
+        input.userId,
+        input.scenes.flatMap((scene) =>
+          scene.videoEdit ? [scene.videoEdit] : []
+        ),
+        createAssetMediaDownloader(input.userId, assetSnapshot)
+      )
     );
 
     // 全草稿共用的大写 UUID（素材路径占位符，见 lib/jianying-draft）

@@ -3,9 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowRight,
   Clapperboard,
   Layers,
   Loader2,
@@ -16,11 +14,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { EditorSkeleton } from "@/components/ui/query-state";
 import { ModelSelector, MultiGenerateDialog } from "@/components/ai-models";
-import { ProjectWorkflowNav } from "@/components/project/ProjectWorkflowNav";
 import { ProductionPromptPreflight } from "@/components/storyboard/ProductionPromptPreflight";
 import { StoryboardSegmentVideo } from "@/components/storyboard/StoryboardSegmentVideo";
 import { storyboardProductionSegmentShots } from "@/lib/storyboard-prompt-preview";
-import type { VideoEditTimelineData } from "@/lib/video-edit";
 import { useToast } from "@/components/ui/toast";
 import { useEditorProject } from "../hooks/use-editor-project";
 import { useGenerationActions } from "../hooks/use-generation-actions";
@@ -29,15 +25,10 @@ import { useMultiGenerate } from "../hooks/use-multi-generate";
 import { CharacterAnchorDialog } from "./CharacterAnchorDialog";
 import { ProducerReviewDialog } from "./ProducerReviewDialog";
 import { SceneEditor } from "./SceneEditor";
-import {
-  StoryboardIntake,
-  StoryboardShotAssets,
-  useVideoStoryboard,
-} from "./StoryboardIntake";
+import { useVideoStoryboard } from "./StoryboardIntake";
 import { StoryboardScriptField } from "./StoryboardScriptField";
 import {
   canContinueStoryboardShot,
-  storyboardRevisionHref,
   type StoryboardVideoInput,
 } from "@/lib/video-storyboard";
 import type { Scene } from "@/types";
@@ -63,8 +54,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
   const path = usePathname();
   const search = useSearchParams();
   const toast = useToast();
-  const queryClient = useQueryClient();
-  const [intake, setIntake] = useState<boolean>();
   const [review, setReview] = useState(search.get("review") === "1");
   const [imageConfig, setImageConfig] = useState<string>();
   const [videoConfig, setVideoConfig] = useState<string | undefined>(
@@ -74,7 +63,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
     search.get("videoMode") === "shot" ? "shot" : "segment";
   const [multiImage, setMultiImage] = useState(false);
   const [batch, setBatch] = useState(false);
-  const [adopted, setAdopted] = useState<Record<string, string>>({});
   const anchor = useCharacterAnchor({
     projectId,
     projectCharacters: project?.characters,
@@ -101,23 +89,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
     shots.find((item) => item.sceneId === previous?.id),
     shot
   );
-  const originalSource = shot?.source ?? shots[0]?.source;
-  const originalVersion =
-    originalSource && storyboardRevisionHref(originalSource);
-  const currentStoryboard =
-    originalSource && storyboardRevisionHref(originalSource, true);
-  const projectHref = `/editor/${encodeURIComponent(projectId)}`;
-  const editingHref = `${projectHref}/video-edit`;
-  const sourceScope = search.get("scope");
-  const sourceVersion = Number(search.get("version"));
-  const sourceEpisode = search.get("episodeId");
-  const sourceLink =
-    sourceScope &&
-    Number.isSafeInteger(sourceVersion) &&
-    sourceVersion > 0 &&
-    sourceEpisode
-      ? { scope: sourceScope, version: sourceVersion, episodeId: sourceEpisode }
-      : undefined;
   const multi = useMultiGenerate({
     selectedScene: selected,
     project,
@@ -126,59 +97,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
     onCloseImage: () => setMultiImage(false),
     onCloseVideo: () => {},
     onCloseAudio: () => {},
-  });
-
-  const adoption = useMutation({
-    mutationFn: async ({ id, videoUrl }: { id: string; videoUrl: string }) => {
-      const response = await fetch(
-        `/api/projects/${encodeURIComponent(projectId)}/video-edit`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "adopt", sceneId: id, videoUrl }),
-        }
-      );
-      const result = await response.json().catch(() => null);
-      if (!response.ok)
-        throw new Error(result?.error ?? "加入视频编辑失败，请重试");
-    },
-    onSuccess: (_, { id, videoUrl }) => {
-      setAdopted((current) => ({ ...current, [id]: videoUrl }));
-      void queryClient.invalidateQueries({
-        queryKey: ["video-edit", projectId],
-      });
-    },
-  });
-  const adoptSegment = useMutation({
-    mutationFn: async ({
-      taskId,
-      videoUrl,
-    }: {
-      taskId: string;
-      videoUrl: string;
-    }) => {
-      const response = await fetch(
-        `/api/projects/${encodeURIComponent(projectId)}/video-edit`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "adopt-segment", taskId }),
-        }
-      );
-      const result: (VideoEditTimelineData & { error?: string }) | null =
-        await response.json().catch(() => null);
-      if (!response.ok)
-        throw new Error(result?.error ?? "加入视频编辑失败，请重试");
-      const clip = result?.clips?.find((entry) => entry.videoUrl === videoUrl);
-      if (!clip) throw new Error("未读到已加入的片段，请重试");
-      return clip.sceneId;
-    },
-    onSuccess: (clipId) => {
-      void queryClient.invalidateQueries({
-        queryKey: ["video-edit", projectId],
-      });
-      router.push(`${editingHref}?scene=${encodeURIComponent(clipId)}`);
-    },
   });
 
   if (
@@ -322,7 +240,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
   };
   const videoReady =
     selected?.videoStatus === "COMPLETED" && !!selected.videoUrl;
-  const inEdit = selected && adopted[selected.id] === selected.videoUrl;
   const navigationEntries: { id: string; label: string; note: string }[] = [];
   const groupedSceneIds = new Set<string>();
   for (const [index, scene] of scenes.entries()) {
@@ -382,18 +299,10 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
       navigationEntries[
         navigationEntries.findIndex(({ id }) => id === segmentSceneId) + 1
       ];
-    const needsMatch =
-      set &&
-      segmentShots.some(({ matchedAtSetId }) => matchedAtSetId !== set.id);
-    const matchAssets = set
-      ? () =>
-          storyboard.mutation.mutate({ action: "match", assetSetId: set.id })
-      : undefined;
     const episodeList =
       project.series?.episodes?.filter(({ id }) => id !== projectId) ?? [];
     return (
       <main className={`${styles.workspace} bg-background text-foreground`}>
-        <ProjectWorkflowNav projectId={projectId} active="storyboard" />
         <div className="mx-auto max-w-[1280px] space-y-2.5 px-3 py-3 sm:px-6 sm:py-5">
           <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <div className="min-w-0">
@@ -433,30 +342,15 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
             selectedSceneId={selected.id}
             configId={videoConfig}
             revision={`${editor.projectUpdatedAt}:${storyboard.query.dataUpdatedAt}`}
-            busy={videoSaving || adoptSegment.isPending}
+            busy={videoSaving}
             onConfigChange={chooseVideoConfig}
             onChoose={choose}
             onOpenShot={(id) => choose(id, "shot")}
             onNextSegment={
               nextEntry ? () => choose(nextEntry.id, "segment") : undefined
             }
-            onAdoptSegment={(taskId, videoUrl) =>
-              adoptSegment.mutate({ taskId, videoUrl })
-            }
-            adoption={
-              adoptSegment.variables && {
-                taskId: adoptSegment.variables.taskId,
-                pending: adoptSegment.isPending,
-                error: adoptSegment.error?.message,
-              }
-            }
-            onMatchAssets={needsMatch ? matchAssets : undefined}
-            matchingAssets={matchingEpisode}
           />
-          <details
-            className="border-border rounded-lg border"
-            open={intake || undefined}
-          >
+          <details className="border-border rounded-lg border">
             <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium">
               项目工具
             </summary>
@@ -468,19 +362,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                   onClick={() => choose(selected.id, "shot")}
                 >
                   逐镜制作
-                </Button>
-                {matchAssets && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={storyboard.mutation.isPending}
-                    onClick={matchAssets}
-                  >
-                    {matchingEpisode ? "正在匹配本集资产…" : "匹配本集资产"}
-                  </Button>
-                )}
-                <Button asChild variant="outline" size="sm">
-                  <Link href={editingHref}>进入视频编辑</Link>
                 </Button>
                 {project.generationParams?.producerReview
                   ?.createdByProducer && (
@@ -494,23 +375,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                 )}
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-                <Link
-                  className="text-primary underline"
-                  href={
-                    originalVersion ||
-                    `/storyboards?project=${encodeURIComponent(projectId)}`
-                  }
-                >
-                  {originalVersion ? "返回采用的分镜" : "分镜脚本"}
-                </Link>
-                {currentStoryboard && (
-                  <Link
-                    className="text-primary underline"
-                    href={currentStoryboard}
-                  >
-                    查看分镜当前版
-                  </Link>
-                )}
                 {episodeList.map(({ id, episodeNumber }) => (
                   <Link
                     key={id}
@@ -520,15 +384,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                     第 {episodeNumber} 集
                   </Link>
                 ))}
-              </div>
-              <div id="storyboard-intake">
-                <StoryboardIntake
-                  workspace={storyboard}
-                  visible={!!intake}
-                  setVisible={setIntake}
-                  suggestedAssetSet={search.get("assetSet") ?? undefined}
-                  sourceLink={sourceLink}
-                />
               </div>
             </div>
           </details>
@@ -540,7 +395,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
 
   return (
     <main className={`${styles.workspace} bg-background text-foreground`}>
-      <ProjectWorkflowNav projectId={projectId} active="storyboard" />
       <header className="border-border bg-card border-b">
         <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-x-8 gap-y-4 px-4 py-5 sm:px-6 lg:px-8">
           <div className="min-w-0">
@@ -558,23 +412,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
               </p>
             </div>
             <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm">
-              <Link
-                className="text-primary underline"
-                href={
-                  originalVersion ||
-                  `/storyboards?project=${encodeURIComponent(projectId)}`
-                }
-              >
-                {originalVersion ? "返回采用的分镜" : "分镜脚本"}
-              </Link>
-              {currentStoryboard && (
-                <Link
-                  className="text-primary underline"
-                  href={currentStoryboard}
-                >
-                  查看分镜当前版
-                </Link>
-              )}
               {project.series?.episodes
                 ?.filter((episode) => episode.id !== projectId)
                 .map((episode) => (
@@ -628,11 +465,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                   : `生成本集可生成分镜（${batchCandidates.length}）`}
               </Button>
             )}
-            <Button asChild variant="outline" className="min-h-11">
-              <Link href={editingHref}>
-                进入视频编辑 <ArrowRight aria-hidden="true" />
-              </Link>
-            </Button>
             {project.generationParams?.producerReview?.createdByProducer && (
               <Button variant="outline" onClick={() => setReview(true)}>
                 继续审阅制片草稿
@@ -665,15 +497,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
           </div>
         </div>
       </header>
-      <div id="storyboard-intake" className="bg-card">
-        <StoryboardIntake
-          workspace={storyboard}
-          visible={intake ?? (!!sourceLink || scenes.length === 0)}
-          setVisible={setIntake}
-          suggestedAssetSet={search.get("assetSet") ?? undefined}
-          sourceLink={sourceLink}
-        />
-      </div>
       {selected ? (
         <div className="mx-auto grid max-w-[1680px] items-start gap-4 px-3 py-4 sm:px-6 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6 lg:px-8 lg:py-6 xl:grid-cols-[17rem_minmax(0,1fr)]">
           <aside className="min-w-0 space-y-3">
@@ -786,34 +609,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                     />
                   )
                 : undefined
-            }
-            storyboardAssetSlot={
-              shot && (
-                <StoryboardShotAssets
-                  shot={shot}
-                  assetSet={set}
-                  busy={storyboard.mutation.isPending}
-                  matching={
-                    pendingStoryboardChange?.action === "match" &&
-                    pendingStoryboardChange.sceneId === selected.id
-                  }
-                  openIntake={() => {
-                    setIntake(true);
-                    document
-                      .getElementById("storyboard-intake")
-                      ?.scrollIntoView({ block: "start" });
-                  }}
-                  onSave={saveReferences}
-                  onMatch={() =>
-                    set &&
-                    storyboard.mutation.mutate({
-                      action: "match",
-                      assetSetId: set.id,
-                      sceneId: selected.id,
-                    })
-                  }
-                />
-              )
             }
             videoControls={
               <section
@@ -952,31 +747,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                           ? "重试生成本镜视频"
                           : "生成本镜视频"}
                   </Button>
-                  {videoReady && !inEdit && (
-                    <Button
-                      variant="outline"
-                      className="min-h-11"
-                      disabled={adoption.isPending}
-                      onClick={() =>
-                        adoption.mutate({
-                          id: selected.id,
-                          videoUrl: selected.videoUrl!,
-                        })
-                      }
-                    >
-                      {adoption.isPending
-                        ? "正在加入视频编辑…"
-                        : "加入视频编辑"}
-                    </Button>
-                  )}
-                  {inEdit && (
-                    <Link
-                      className="text-primary text-sm underline"
-                      href={`${editingHref}?scene=${encodeURIComponent(selected.id)}`}
-                    >
-                      已加入 · 打开视频编辑
-                    </Link>
-                  )}
                 </div>
                 {!isGenerating &&
                   (currentBlock || videoSaving || (!!shot && !videoConfig)) && (
@@ -1019,11 +789,6 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                     视频生成失败，可调整设置后重试。
                   </p>
                 )}
-                {adoption.error && adoption.variables?.id === selected.id && (
-                  <p role="alert" className="text-destructive text-sm">
-                    {adoption.error.message}
-                  </p>
-                )}
                 {selected.videoUrl && (
                   <div className="space-y-2">
                     <p className="text-muted-foreground text-sm">
@@ -1039,6 +804,11 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                       preload="metadata"
                       className="mx-auto max-h-[54vh] w-full rounded-lg bg-black"
                     />
+                    <Button asChild variant="outline">
+                      <a href={selected.videoUrl} download>
+                        下载本镜视频
+                      </a>
+                    </Button>
                   </div>
                 )}
               </section>
@@ -1081,7 +851,7 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
         </div>
       ) : (
         <p className="text-muted-foreground px-6 py-8">
-          先导入分镜，或前往分镜脚本生成短剧脚本。
+          导入时间分镜导出的 JSON 或 ZIP 文件。
         </p>
       )}
       {multiImage && (

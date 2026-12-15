@@ -1,14 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Link2 } from "lucide-react";
+import { ChevronDown, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  readTimedStoryboardFile,
-  type TimedStoryboardSource,
-} from "@/lib/timed-storyboard-file";
+import { readTimedStoryboardFile } from "@/lib/timed-storyboard-file";
 import type { TimedDocument } from "@/lib/timed-storyboard";
 import {
   storyboardShotReferences,
@@ -61,7 +57,6 @@ export function useVideoStoryboard(projectId: string, onImport: () => void) {
   return { query, mutation };
 }
 type VideoStoryboard = ReturnType<typeof useVideoStoryboard>;
-type SourceLink = { scope: string; version: number; episodeId: string };
 
 const fieldClass =
   "border-border bg-background w-full min-w-0 rounded-md border px-2 py-2 text-sm";
@@ -72,157 +67,73 @@ export function StoryboardIntake({
   workspace,
   visible,
   setVisible,
-  suggestedAssetSet,
-  sourceLink,
 }: {
   workspace: VideoStoryboard;
   visible: boolean;
   setVisible: (visible: boolean) => void;
-  suggestedAssetSet?: string;
-  sourceLink?: SourceLink;
 }) {
-  const [method, setMethod] = useState<"internal" | "file">("internal");
-  const [selection, setSelection] = useState<string>();
-  const [episode, setEpisode] = useState(sourceLink?.episodeId ?? "");
+  const [episode, setEpisode] = useState("");
   const [file, setFile] = useState<PickedFile>();
   const [fileError, setFileError] = useState("");
   const [reading, setReading] = useState(false);
-  const [pack, setPack] = useState<string>();
-  const [pendingAction, setPendingAction] = useState<"import" | "match">();
+  const [pendingAction, setPendingAction] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const sources = useQuery({
-    queryKey: ["timed-storyboard-sources"],
-    queryFn: () =>
-      request<{ items: TimedStoryboardSource[] }>(
-        "/api/timed-storyboard/sources"
-      ),
-    enabled: visible,
-  });
-  const linked = useQuery({
-    queryKey: [
-      "timed-storyboard-source",
-      sourceLink?.scope,
-      sourceLink?.version,
-    ],
-    enabled: visible && !!sourceLink,
-    queryFn: () =>
-      request<TimedStoryboardSource>(
-        `/api/timed-storyboard/sources?${new URLSearchParams({
-          scope: sourceLink!.scope,
-          version: String(sourceLink!.version),
-        })}`
-      ),
-  });
-  const packs = useQuery({
-    queryKey: ["video-asset-sets"],
-    queryFn: () =>
-      request<{ data: { id: string; name: string; projectTitle: string }[] }>(
-        "/api/assets/sets"
-      ),
-    enabled: visible,
-  });
-  const savedSet = workspace.query.data?.assetSet;
-  const packId = pack ?? suggestedAssetSet ?? savedSet?.id ?? "";
-  const summaries = sources.data?.items ?? [];
-  const sourceKey = (source: TimedStoryboardSource) =>
-    `${source.scope}/${source.version}`;
-  const options =
-    linked.data &&
-    !summaries.some((summary) => sourceKey(summary) === sourceKey(linked.data!))
-      ? [linked.data, ...summaries]
-      : summaries;
-  const sourceId = selection ?? (linked.data ? sourceKey(linked.data) : "");
-  const internal = options.find((item) => sourceKey(item) === sourceId);
   const episodes =
-    method === "internal"
-      ? internal?.episodes
-      : file?.document.boards.map((board) => ({
-          id: board.episodeId,
-          title: board.title,
-        }));
-  const busy = workspace.mutation.isPending || reading || !!pendingAction;
-  const canImport = !!episodes?.length;
-  const canMatch = packs.data?.data.some((item) => item.id === packId);
+    file?.document.boards.map((board) => ({
+      id: board.episodeId,
+      title: board.title,
+    })) ?? [];
+  const busy = workspace.mutation.isPending || reading || pendingAction;
+  const canImport = episodes.length > 0;
   const total = workspace.query.data?.shots.length ?? 0;
-  const matched =
-    workspace.query.data?.shots.filter((shot) => shot.selectedIds.length)
-      .length ?? 0;
-  const unavailable =
-    workspace.query.data?.shots.reduce(
-      (count, shot) => count + shot.unavailableIds.length,
-      0
-    ) ?? 0;
   const [importPreview, setImportPreview] =
     useState<ProjectStoryboardContext["importPreview"]>();
-  const previewSelection = `${method}/${sourceId}/${episode}/${file?.name ?? ""}`;
+  const previewSelection = `${episode}/${file?.name ?? ""}`;
   const [previewedSelection, setPreviewedSelection] = useState("");
   const preview =
     previewedSelection === previewSelection ? importPreview : undefined;
-  const send = async (action: "import" | "match") => {
-    setPendingAction(action);
+  const send = async () => {
+    if (!file) return;
+    setPendingAction(true);
     setError("");
     setNotice("");
     try {
-      if (action === "match") {
-        const result = await workspace.mutation.mutateAsync({
-          action,
-          assetSetId: packId,
-        });
-        const count = result.shots.filter(
-          (shot) => shot.selectedIds.length
-        ).length;
-        setNotice(
-          result.shots.length
-            ? `已关联「${result.assetSet?.name}」，已匹配 ${count} / ${result.shots.length} 镜。`
-            : `已关联「${result.assetSet?.name}」。导入分镜后可匹配资产。`
-        );
-      } else {
-        const source =
-          method === "internal" && internal
-            ? {
-                kind: "internal",
-                scope: internal.scope,
-                version: internal.version,
-              }
-            : { kind: "file", document: file?.document };
-        const result = await workspace.mutation.mutateAsync({
-          action,
-          source,
-          ...(preview ? { token: preview.token } : { preview: true }),
-          ...(episode ? { episodeIds: [episode] } : {}),
-        });
-        if (result.importPreview) {
-          setImportPreview(result.importPreview);
-          setPreviewedSelection(previewSelection);
-          return;
-        }
-        setImportPreview(undefined);
-        setNotice(
-          result.imported
-            ? `已导入 ${result.imported} 镜，请匹配资产后开始制作。`
-            : "这些分镜已在项目中。"
-        );
+      const result = await workspace.mutation.mutateAsync({
+        action: "import",
+        source: { kind: "file", document: file.document },
+        ...(preview ? { token: preview.token } : { preview: true }),
+        ...(episode ? { episodeIds: [episode] } : {}),
+      });
+      if (result.importPreview) {
+        setImportPreview(result.importPreview);
+        setPreviewedSelection(previewSelection);
+        return;
       }
+      setImportPreview(undefined);
+      setNotice(
+        result.imported
+          ? `已从文件导入 ${result.imported} 镜。`
+          : "这些分镜已导入。"
+      );
     } catch (cause) {
       setImportPreview(undefined);
       setError(cause instanceof Error ? cause.message : "操作失败，请重试");
     } finally {
-      setPendingAction(undefined);
+      setPendingAction(false);
     }
   };
   return (
-    <section className="border-border border-b" aria-label="分镜与资产">
+    <section className="border-border border-b" aria-label="分镜文件导入">
       <button
         type="button"
         className="text-primary inline-flex min-h-11 max-w-full items-center gap-2 px-4 text-left text-sm font-medium hover:underline sm:px-6 lg:px-8"
         aria-expanded={visible}
         onClick={() => setVisible(!visible)}
       >
-        <Link2 aria-hidden="true" className="size-4 shrink-0" />
+        <Upload aria-hidden="true" className="size-4 shrink-0" />
         <span className="break-words">
-          分镜与资产{total ? ` · ${total} 镜` : ""}
-          {savedSet ? ` · ${savedSet.name}` : ""}
+          导入分镜文件{total ? ` · ${total} 镜` : ""}
         </span>
         <ChevronDown
           aria-hidden="true"
@@ -230,124 +141,48 @@ export function StoryboardIntake({
         />
       </button>
       {visible && (
-        <div className="mx-auto grid max-h-[52dvh] max-w-[1680px] gap-4 overflow-y-auto px-4 pb-4 sm:px-6 md:grid-cols-2 lg:px-8">
+        <div className="mx-auto grid max-h-[52dvh] max-w-[1680px] gap-4 overflow-y-auto px-4 pb-4 sm:px-6 lg:px-8">
           <fieldset className="min-w-0 space-y-2">
             <legend className="mb-1 text-sm font-semibold">导入时间分镜</legend>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant={method === "internal" ? "secondary" : "outline"}
-                disabled={busy}
-                onClick={() => {
-                  setMethod("internal");
+            <input
+              type="file"
+              aria-label="分镜文件"
+              accept=".json,.zip"
+              className={fieldClass}
+              disabled={busy}
+              onChange={async (event) => {
+                const input = event.currentTarget;
+                const selected = input.files?.[0];
+                if (!selected) return;
+                setFile(undefined);
+                setReading(true);
+                setFileError("");
+                setImportPreview(undefined);
+                try {
+                  setFile({
+                    name: selected.name,
+                    document: await readTimedStoryboardFile(selected),
+                  });
                   setEpisode("");
-                }}
-              >
-                关联内部分镜
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={method === "file" ? "secondary" : "outline"}
-                disabled={busy}
-                onClick={() => {
-                  setMethod("file");
-                  setEpisode("");
-                }}
-              >
-                导入文件
-              </Button>
-            </div>
-            {method === "internal" ? (
-              <>
-                <select
-                  aria-label="内部分镜"
-                  className={fieldClass}
-                  disabled={busy || sources.isPending}
-                  value={sourceId}
-                  onChange={(event) => {
-                    setSelection(event.target.value);
-                    setEpisode("");
-                  }}
-                >
-                  <option value="">
-                    {sources.isPending ? "读取已保存分镜…" : "选择已保存的分镜"}
-                  </option>
-                  {options.map((source) => (
-                    <option key={sourceKey(source)} value={sourceKey(source)}>
-                      {source.title} · v{source.version} ·{" "}
-                      {source.episodes.length} 集
-                    </option>
-                  ))}
-                </select>
-                {sources.isError ? (
-                  <button
-                    type="button"
-                    className="text-primary text-sm underline"
-                    onClick={() => void sources.refetch()}
-                  >
-                    读取失败，重新读取
-                  </button>
-                ) : (
-                  !sources.isPending &&
-                  !options.length && (
-                    <Link
-                      className="text-primary text-sm underline"
-                      href="/storyboards"
-                    >
-                      暂无内部分镜，去时间分镜保存
-                    </Link>
-                  )
-                )}
-                {linked.isError && (
-                  <p className={errorClass}>
-                    关联版本不可用，请选择已保存的分镜。
-                  </p>
-                )}
-              </>
-            ) : (
-              <>
-                <input
-                  type="file"
-                  aria-label="分镜文件"
-                  accept=".json,.zip"
-                  className={fieldClass}
-                  disabled={busy}
-                  onChange={async (event) => {
-                    const input = event.currentTarget;
-                    const selected = input.files?.[0];
-                    if (!selected) return;
-                    setReading(true);
-                    setFileError("");
-                    setImportPreview(undefined);
-                    try {
-                      setFile({
-                        name: selected.name,
-                        document: await readTimedStoryboardFile(selected),
-                      });
-                      setEpisode("");
-                    } catch (cause) {
-                      input.value = "";
-                      setFileError(
-                        cause instanceof Error ? cause.message : "无法读取文件"
-                      );
-                    } finally {
-                      setReading(false);
-                    }
-                  }}
-                />
-                {file && (
-                  <p className="text-muted-foreground truncate text-xs">
-                    {file.name}
-                  </p>
-                )}
-                {fileError && (
-                  <p role="alert" className={errorClass}>
-                    {fileError}
-                  </p>
-                )}
-              </>
+                } catch (cause) {
+                  input.value = "";
+                  setFileError(
+                    cause instanceof Error ? cause.message : "无法读取文件"
+                  );
+                } finally {
+                  setReading(false);
+                }
+              }}
+            />
+            {file && (
+              <p className="text-muted-foreground truncate text-xs">
+                {file.name}
+              </p>
+            )}
+            {fileError && (
+              <p role="alert" className={errorClass}>
+                {fileError}
+              </p>
             )}
             {canImport && (
               <select
@@ -384,20 +219,18 @@ export function StoryboardIntake({
                   </p>
                 )}
                 {preview.protectedCount > 0 && (
-                  <p>
-                    新版影响现有镜头。请从时间分镜创建独立制作草稿，现有项目可以继续编辑。
-                  </p>
+                  <p>新版影响现有镜头。可新建视频画板后导入这份分镜文件。</p>
                 )}
               </div>
             )}
             <Button
               size="sm"
               disabled={busy || !canImport || !!preview?.protectedCount}
-              onClick={() => void send("import")}
+              onClick={() => void send()}
             >
               {reading
                 ? "读取分镜文件中…"
-                : pendingAction === "import"
+                : pendingAction
                   ? preview
                     ? "导入所选分镜中…"
                     : "读取导入差异中…"
@@ -405,68 +238,6 @@ export function StoryboardIntake({
                     ? "确认导入分镜"
                     : "预览导入差异"}
             </Button>
-          </fieldset>
-          <fieldset className="min-w-0 space-y-2">
-            <legend className="mb-1 text-sm font-semibold">关联资产套装</legend>
-            <select
-              aria-label="资产套装"
-              className={fieldClass}
-              disabled={busy || packs.isPending}
-              value={packId}
-              onChange={(event) => setPack(event.target.value)}
-            >
-              <option value="">
-                {packs.isPending ? "读取套装…" : "选择资产库套装"}
-              </option>
-              {packs.data?.data.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · {item.projectTitle}
-                </option>
-              ))}
-            </select>
-            <Button
-              size="sm"
-              disabled={busy || !canMatch}
-              onClick={() => void send("match")}
-            >
-              {pendingAction === "match"
-                ? "匹配分镜资产中…"
-                : total
-                  ? "关联套装并匹配全部分镜"
-                  : "关联套装"}
-            </Button>
-            {packs.isError ? (
-              <button
-                type="button"
-                className="text-primary block text-sm underline"
-                onClick={() => void packs.refetch()}
-              >
-                读取失败，重新读取
-              </button>
-            ) : (
-              !packs.isPending &&
-              !packs.data?.data.length && (
-                <Link
-                  className="text-primary block text-sm underline"
-                  href="/asset-creation"
-                >
-                  暂无套装，去角色创建入库
-                </Link>
-              )
-            )}
-            {!!total && (
-              <p className="text-muted-foreground text-xs">
-                已匹配 {matched} / {total} 镜。
-                {unavailable
-                  ? `有 ${unavailable} 项引用需在资产库补图或完成审核，然后重新匹配。`
-                  : ""}
-              </p>
-            )}
-            {savedSet && (
-              <p className="text-muted-foreground text-xs">
-                参考图通过用途审核后，可生成分镜图并导出动态漫。
-              </p>
-            )}
           </fieldset>
           {error && (
             <p role="alert" className={errorClass + " md:col-span-2"}>
@@ -493,7 +264,6 @@ export function StoryboardShotAssets({
   busy,
   matching = false,
   onSave,
-  openIntake,
   onMatch,
 }: {
   shot: ProjectStoryboardShot;
@@ -501,7 +271,6 @@ export function StoryboardShotAssets({
   busy: boolean;
   matching?: boolean;
   onSave: (ids: string[]) => Promise<unknown>;
-  openIntake: () => void;
   onMatch?: () => void;
 }) {
   const [choice, setChoice] = useState("");
@@ -512,15 +281,6 @@ export function StoryboardShotAssets({
     assetSet?.members ?? [],
     shot.selectedIds
   );
-  const [sourceType, sourceId, unitKey] = shot.source?.scope.split(":") ?? [];
-  const sourceHref =
-    shot.source && sourceId
-      ? `/storyboards?${new URLSearchParams({
-          [sourceType === "standalone" ? "board" : sourceType]: sourceId,
-          version: String(shot.source.version),
-          ...(unitKey ? { unitKey } : {}),
-        })}`
-      : undefined;
   const speaker = assetSet?.members.find(
     (member) =>
       member.name === shot.speaker &&
@@ -545,11 +305,6 @@ export function StoryboardShotAssets({
     <div className="min-w-0 space-y-3" aria-label="分镜脚本资产引用">
       <p className="text-muted-foreground text-xs break-words">
         {shot.episodeTitle} · {shot.shotId}
-        {sourceHref && (
-          <Link href={sourceHref} className="text-primary ml-2 underline">
-            查看分镜来源
-          </Link>
-        )}
       </p>
       {refs.length > 0 ? (
         <ul className="flex flex-wrap gap-2">
@@ -582,7 +337,7 @@ export function StoryboardShotAssets({
         <p className="text-muted-foreground text-sm">
           {assetSet
             ? "暂无参考素材。匹配本镜资产，或在下方选择要添加的资产。"
-            : "关联资产套装后，才可添加本镜参考素材。"}
+            : "当前片段没有保存参考素材。"}
         </p>
       )}
       {speaker?.voiceName && (
@@ -639,15 +394,7 @@ export function StoryboardShotAssets({
             {pending ? "保存资产引用中…" : "添加 @资产"}
           </Button>
         </div>
-      ) : (
-        <button
-          type="button"
-          className="text-primary text-sm underline"
-          onClick={openIntake}
-        >
-          关联资产套装后可添加 @引用
-        </button>
-      )}
+      ) : null}
       {error && (
         <p role="alert" className={errorClass}>
           {error}

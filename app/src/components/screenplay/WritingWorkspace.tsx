@@ -20,7 +20,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { screenplayStoryboardHref } from "@/lib/screenplay/storyboard-source";
 import {
   STORY_BRIEF_FIELDS,
   STORY_CONSTRAINT_FIELDS,
@@ -28,7 +27,6 @@ import {
   writingBaselineSettings,
 } from "@/lib/screenplay/story-requirements";
 import { writingProductionManifest } from "@/lib/screenplay/production-manifest";
-import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -37,7 +35,6 @@ import {
   Play,
   BookOpen,
   Download,
-  ExternalLink,
 } from "lucide-react";
 import type {
   WritingAction,
@@ -93,7 +90,7 @@ const STAGES = [
   "骨架与人物",
   "全剧规划",
   "分集写作",
-  "审阅交接",
+  "审阅与下载",
 ] as const;
 const STAGE_KEYS = [
   "requirements",
@@ -176,13 +173,10 @@ function restoredLocation(key: string): {
 export function WritingWorkspace({
   id,
   accountId = "component",
-  project,
 }: {
   id: string;
   accountId?: string;
-  project?: { id: string; title: string; unitKey?: string };
 }) {
-  const router = useRouter();
   const queryClient = useQueryClient();
   const locationKey = `screenplay-location:${accountId}:${id}`;
   const [initialLocation] = useState(() => restoredLocation(locationKey));
@@ -196,7 +190,7 @@ export function WritingWorkspace({
     | null
   >(null);
   const [pendingControl, setPendingControl] = useState<
-    "pause" | "resume" | "handoff" | "apply-project" | null
+    "pause" | "resume" | null
   >(null);
   const [autoButton, setAutoButton] = useState<AutoButton | null>(null);
   const [localError, setLocalError] = useState<{
@@ -429,59 +423,6 @@ export function WritingWorkspace({
   const currentScript = snapshot?.artifacts.find(
     (a) => a.kind === "script" && a.unitKey === selectedKey
   );
-  const canHandoff = !!(
-    currentScript?.confirmed &&
-    !currentScript.stale &&
-    currentScript.projectionStatus === "current" &&
-    currentScript.review?.status === "pass" &&
-    currentScript.review.contentHash === currentScript.contentHash &&
-    currentScript.review.dependenciesHash === currentScript.dependenciesHash
-  );
-  const applyToProject = async () => {
-    if (!snapshot || !currentScript || !project || !canHandoff) return;
-    setBusy(true);
-    setPendingControl("apply-project");
-    try {
-      const next = await writingRequest<{ url: string }>(
-        `${writingUrl(id)}/apply-to-project`,
-        {
-          projectId: project.id,
-          unitKey: selectedKey,
-          revisionId: currentScript.revisionId,
-          expectedVersion: snapshot.version,
-        }
-      );
-      setLocalError(null);
-      router.push(next.url);
-    } catch (e) {
-      error(e instanceof Error ? e.message : "应用剧本失败，请重试");
-    } finally {
-      setPendingControl(null);
-      setBusy(false);
-    }
-  };
-  const handoff = async () => {
-    if (!snapshot || !currentScript) return;
-    setBusy(true);
-    setPendingControl("handoff");
-    try {
-      const result = await writingRequest<{
-        url: string;
-        producerRunId: string;
-      }>(`${writingUrl(id)}/handoff`, {
-        unitKey: selectedKey,
-        revisionId: currentScript.revisionId,
-        expectedVersion: snapshot.version,
-      });
-      setLocalError(null);
-      router.push(result.url);
-    } catch (e) {
-      error(e instanceof Error ? e.message : "交接未完成，请重试同一稿件");
-    } finally {
-      setBusy(false);
-      setPendingControl(null);
-    }
-  };
   if (query.isPending)
     return (
       <div className="text-muted-foreground flex items-center justify-center gap-2 py-20">
@@ -800,19 +741,6 @@ export function WritingWorkspace({
         <ArrowLeft size={13} />
         返回剧本撰写
       </Link>
-      {project && (
-        <div className="border-border flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm">
-          <span className="min-w-0 break-words">
-            视频项目 · {project.title}
-          </span>
-          <Link
-            href={`/storyboards?project=${encodeURIComponent(project.id)}`}
-            className={WRITING_BUTTON}
-          >
-            返回项目时间分镜
-          </Link>
-        </div>
-      )}
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold break-words">{snapshot.title}</h1>
@@ -876,9 +804,6 @@ export function WritingWorkspace({
               )}
             </DialogContent>
           </Dialog>
-          <Link href={screenplayStoryboardHref(id)} className={WRITING_BUTTON}>
-            全剧转分镜
-          </Link>
           <WritingActionButton
             pending={pendingControl === "pause"}
             pendingLabel="请求暂停中…"
@@ -1557,28 +1482,15 @@ export function WritingWorkspace({
                       }
                     />
                     {editor("script", selectedKey, "传统剧本")}
-                    {canHandoff &&
-                      (project ? (
-                        (!project.unitKey ||
-                          project.unitKey === selectedKey) && (
-                          <WritingActionButton
-                            pending={pendingControl === "apply-project"}
-                            pendingLabel="应用确认稿中…"
-                            disabled={busy || active || hasUnsaved}
-                            className={WRITING_PRIMARY}
-                            onClick={() => void applyToProject()}
-                          >
-                            打开本{unitLabel(snapshot.settings)}分镜
-                          </WritingActionButton>
-                        )
-                      ) : !busy && !active && !hasUnsaved ? (
-                        <Link
-                          href={screenplayStoryboardHref(id, selectedKey)}
-                          className={WRITING_PRIMARY}
-                        >
-                          打开本{unitLabel(snapshot.settings)}分镜
-                        </Link>
-                      ) : null)}
+                    {currentScript?.revisionId && currentScript.text.trim() && (
+                      <a
+                        href={`${writingUrl(id)}/export?format=txt&unitKey=${encodeURIComponent(selectedKey)}`}
+                        className={`${WRITING_BUTTON} inline-flex items-center gap-1`}
+                      >
+                        <Download size={14} />
+                        下载当前{unitLabel(snapshot.settings)}剧本 TXT
+                      </a>
+                    )}
                   </div>
                 </>
               ) : (
@@ -1615,10 +1527,9 @@ export function WritingWorkspace({
                 }
               />
               <div>
-                <h2 className="text-lg font-semibold">审阅、导出与制作交接</h2>
+                <h2 className="text-lg font-semibold">审阅与下载</h2>
                 <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
-                  写齐、AI
-                  已审和人工确认分别统计。可以下载现有待修稿；进入制作前须确认所选单元的当前脚本。
+                  写齐、AI 已审和人工确认分别统计。已保存的待修稿也可以下载。
                 </p>
               </div>
               <section
@@ -1710,7 +1621,7 @@ export function WritingWorkspace({
                   <h3 className="font-medium">制作核验</h3>
                   <p>
                     {production.review.production === "needs_review"
-                      ? "需核对分镜源稿"
+                      ? "需核对剧本正文"
                       : "待读演与制作验证"}
                   </p>
                   <p className="text-muted-foreground text-xs">
@@ -1752,15 +1663,6 @@ export function WritingWorkspace({
                       当前{unitLabel(snapshot.settings)}保存正文后即可下载。
                     </p>
                   )}
-                  {!!currentScript?.revisionId &&
-                    !!currentScript.text.trim() && (
-                      <Link
-                        href={screenplayStoryboardHref(id, selectedKey)}
-                        className={WRITING_BUTTON}
-                      >
-                        当前{unitLabel(snapshot.settings)}转分镜
-                      </Link>
-                    )}
                 </div>
                 {snapshot.units.some(({ key }) =>
                   snapshot.artifacts.some(
@@ -1793,8 +1695,8 @@ export function WritingWorkspace({
                   </div>
                 )}
                 <p className="text-muted-foreground text-xs">
-                  下载包含当前已保存的正文和对应版本。TXT、JSON 和 DOCX
-                  均可导入时间分镜。
+                  文件包含当前已保存的正文。使用「时间分镜」的导入入口可上传
+                  TXT、JSON 或 DOCX。
                 </p>
               </div>
               {currentScript && (
@@ -1815,54 +1717,6 @@ export function WritingWorkspace({
                     >
                       前往脚本审核与确认
                     </button>
-                  </div>
-                  <div className="border-border space-y-3 rounded-xl border p-4">
-                    <h3 className="font-medium">
-                      {project ? "应用到视频项目" : "交给一键 AI 制片人"}
-                    </h3>
-                    <p className="text-muted-foreground text-sm">
-                      {project
-                        ? "将已确认的正文设为项目分镜的输入原文，进入时间分镜后可以核对并导入。"
-                        : "交接当前所选单元及其版本，保留角色身份和来源。"}
-                    </p>
-                    <WritingActionButton
-                      pending={
-                        pendingControl ===
-                        (project ? "apply-project" : "handoff")
-                      }
-                      pendingLabel={
-                        project ? "应用确认稿中…" : "创建制作草稿中…"
-                      }
-                      className={`${WRITING_PRIMARY} inline-flex items-center gap-2`}
-                      disabled={
-                        busy ||
-                        active ||
-                        hasUnsaved ||
-                        !canHandoff ||
-                        (!!project?.unitKey && project.unitKey !== selectedKey)
-                      }
-                      onClick={() =>
-                        project ? void applyToProject() : void handoff()
-                      }
-                    >
-                      <ExternalLink size={15} />
-                      {project
-                        ? "应用确认稿并打开项目分镜"
-                        : "以当前单元创建制作草稿"}
-                    </WritingActionButton>
-                    {!canHandoff && (
-                      <p className="text-xs text-amber-200">
-                        当前版本须完成有效审核、结构解析及人工确认后再交接；可以先下载待修稿。
-                      </p>
-                    )}
-                    {project?.unitKey && project.unitKey !== selectedKey && (
-                      <button
-                        className={WRITING_BUTTON}
-                        onClick={() => selectUnit(project.unitKey!)}
-                      >
-                        切回项目关联单元
-                      </button>
-                    )}
                   </div>
                 </>
               )}

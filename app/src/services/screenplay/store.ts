@@ -54,6 +54,7 @@ import {
 } from "@/lib/screenplay/requirements-suggestions";
 import {
   WritingSettingsZ,
+  defaultWritingSettings,
   WritingRepairSelectionZ,
   selectedWritingRepairIssues,
   WritingPlanZ,
@@ -93,6 +94,8 @@ import type {
   WritingRunScope,
   WritingUnitSnapshot,
 } from "@/lib/screenplay/types";
+
+import type { WritingScriptImport } from "@/lib/screenplay/script-file";
 
 export class WritingStoreError extends Error {
   constructor(
@@ -1215,6 +1218,88 @@ export async function createWritingWorkspace(
     return snapshotWritingWorkspace(tx, userId, w.id);
   });
 }
+export async function importWritingScript(
+  userId: string,
+  requestId: string,
+  script: WritingScriptImport
+) {
+  const fileHash = stableHash(script);
+  const operationId = `screenplay-file:${requestId}:${fileHash}`;
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`writing-create:${userId}:${operationId}`},0))`;
+      const existing = await tx.writingWorkspace.findUnique({
+        where: { userId_operationId: { userId, operationId } },
+        select: { id: true },
+      });
+      if (existing) return { id: existing.id };
+
+      const { title, specification, units } = script;
+      const settings = {
+        ...defaultWritingSettings(specification.medium),
+        specification,
+      };
+      const workspace = await tx.writingWorkspace.create({
+        data: { userId, operationId, title, settings: writingJson(settings) },
+      });
+      const unitType =
+        specification.medium === "film"
+          ? "scene"
+          : specification.medium === "spoken_ad"
+            ? "segment"
+            : "episode";
+      const keyFor = (order: number) => `${unitType}-${order}`;
+      await tx.writingUnit.createMany({
+        data: units.map(({ order, title }) => ({
+          workspaceId: workspace.id,
+          key: keyFor(order),
+          order,
+          unitType,
+          title,
+          summary: "",
+        })),
+      });
+      const snapshot = await snapshotWritingWorkspace(tx, userId, workspace.id);
+      await saveWritingIdeaRevision(tx, snapshot);
+      for (const { order, text } of units) {
+        const unitKey = keyFor(order);
+        const artifact = await tx.writingArtifact.create({
+          data: {
+            workspaceId: workspace.id,
+            kind: "script",
+            unitKey,
+            version: 1,
+            projectionStatus: "stale",
+          },
+        });
+        const content = { imported: true };
+        const revision = await tx.writingRevision.create({
+          data: {
+            artifactId: artifact.id,
+            number: 1,
+            text,
+            content,
+            contentHash: stableHash({ content, text }),
+            dependenciesHash: computeWritingDependencies(
+              snapshot,
+              "script",
+              unitKey
+            ),
+            inputManifest: { importedFileHash: fileHash },
+            source: "human",
+          },
+        });
+        await tx.writingArtifact.update({
+          where: { id: artifact.id },
+          data: { currentRevisionId: revision.id },
+        });
+      }
+      return { id: workspace.id };
+    },
+    { timeout: 30_000 }
+  );
+}
+
 export async function updateWritingWorkspace(
   userId: string,
   id: string,

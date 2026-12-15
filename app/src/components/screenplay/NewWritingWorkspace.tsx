@@ -31,15 +31,7 @@ const subscribeToHydration = () => () => {};
 const browserReady = () => true;
 const serverReady = () => false;
 
-type WritingProject = { id: string; title: string };
-
-export function NewWritingWorkspace({
-  accountId,
-  project,
-}: {
-  accountId: string;
-  project?: WritingProject;
-}) {
+export function NewWritingWorkspace({ accountId }: { accountId: string }) {
   const ready = useSyncExternalStore(
     subscribeToHydration,
     browserReady,
@@ -51,23 +43,17 @@ export function NewWritingWorkspace({
         正在恢复草稿…
       </p>
     );
-  return <NewWritingForm accountId={accountId} project={project} />;
+  return <NewWritingForm accountId={accountId} />;
 }
 
-function NewWritingForm({
-  accountId,
-  project,
-}: {
-  accountId: string;
-  project?: WritingProject;
-}) {
+function NewWritingForm({ accountId }: { accountId: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const draftKey = `screenplay:new:${accountId}${project ? `:${project.id}` : ""}`;
+  const draftKey = `screenplay:new:${accountId}`;
   const [draft, setDraft] = useState(
     () =>
       readWritingDraft(draftKey) ?? {
-        title: project?.title.slice(0, 200) ?? "",
+        title: "",
         settings: {
           ...defaultWritingSettings(),
           specification: {
@@ -139,7 +125,6 @@ function NewWritingForm({
       const result = await writingRequest<WritingSnapshot>("/api/screenplays", {
         ...next,
         title: title.trim() || "未命名剧本",
-        ...(project ? { projectId: project.id } : {}),
       });
       storeWritingDraft(draftKey, null);
       try {
@@ -148,11 +133,7 @@ function NewWritingForm({
         // 会话存储不可用时直接打开工作区。
       }
       void queryClient.invalidateQueries({ queryKey: ["screenplays"] });
-      router.replace(
-        project
-          ? `/screenplays?project=${encodeURIComponent(project.id)}`
-          : `/screenplays/${result.id}`
-      );
+      router.replace(`/screenplays/${result.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "创建失败，请重试");
     } finally {
@@ -168,11 +149,6 @@ function NewWritingForm({
         返回剧本列表
       </Link>
       <h1 className="text-2xl font-semibold">新建剧本</h1>
-      {project && (
-        <p className="text-muted-foreground text-sm break-words">
-          为「{project.title}」创建剧本
-        </p>
-      )}
       <section className="border-border bg-card space-y-6 rounded-2xl border p-5 sm:p-7">
         <WritingSettingsForm
           quickStart
@@ -239,7 +215,7 @@ function NewWritingForm({
             pendingLabel="创建写作草稿中…"
             onClick={() => void create()}
           >
-            {project ? "创建并关联剧本" : "创建写作草稿"}
+            创建写作草稿
           </WritingActionButton>
         </div>
         {!!settings.requirements.trim() && tagError && (

@@ -60,6 +60,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     }
 
     // 项目 + 分镜（含 generationParams 以读取 BGM 配置）；校验归属
+    const { videoEditVersion, videoEditScope } =
+      (await request.json().catch(() => ({}))) ?? {};
     const project = await prisma.project.findFirst({
       where: { id, userId },
       select: {
@@ -67,19 +69,22 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         title: true,
         aspectRatio: true,
         generationParams: true,
-        scenes: {
-          orderBy: { order: "asc" },
-          select: {
-            id: true,
-            order: true,
-            duration: true,
-            imageUrl: true,
-            videoUrl: true,
-            audioUrl: true,
-            dialogue: true,
-            narration: true,
-          },
-        },
+        scenes:
+          videoEditScope === "timeline"
+            ? false
+            : {
+                orderBy: { order: "asc" },
+                select: {
+                  id: true,
+                  order: true,
+                  duration: true,
+                  imageUrl: true,
+                  videoUrl: true,
+                  audioUrl: true,
+                  dialogue: true,
+                  narration: true,
+                },
+              },
       },
     });
 
@@ -87,8 +92,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
-    const { videoEditVersion, videoEditScope } =
-      (await request.json().catch(() => ({}))) ?? {};
+    const scenes = project.scenes ?? [];
     const editTimeline =
       videoEditVersion !== undefined
         ? videoEditTimelineData(
@@ -105,15 +109,18 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     if (
       videoEditScope !== undefined &&
       (!editTimeline ||
-        (videoEditScope !== "full" && videoEditScope !== "preview"))
+        (videoEditScope !== "full" &&
+          videoEditScope !== "preview" &&
+          videoEditScope !== "timeline"))
     )
       return NextResponse.json(
         { error: "请选择当前时间线的导出范围" },
         { status: 400 }
       );
-    const coverage = editTimeline
-      ? videoEditExportCoverage(project.scenes, editTimeline.clips)
-      : undefined;
+    const coverage =
+      editTimeline && videoEditScope !== "timeline"
+        ? videoEditExportCoverage(scenes, editTimeline.clips)
+        : undefined;
     if (videoEditScope === "full" && coverage?.missing.length)
       return NextResponse.json(
         {
@@ -131,7 +138,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         : undefined;
     const missingImages = editTimeline
       ? []
-      : missingMotionImages(project.scenes, strategy);
+      : missingMotionImages(scenes, strategy);
     if (missingImages.length) {
       return NextResponse.json(
         {
@@ -144,12 +151,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       await assertAssetSceneOutputsCurrent(
         session.user.id,
         id,
-        project.scenes,
+        scenes,
         strategy
       );
     const selectedScenes = editTimeline
-      ? applyVideoEditTimeline(project.scenes, editTimeline.clips)
-      : selectSceneVisuals(project.scenes, strategy);
+      ? applyVideoEditTimeline(scenes, editTimeline.clips)
+      : selectSceneVisuals(scenes, strategy);
     // 无可用素材（零「有图/有视频」分镜）→ 400 可读错误
     const hasUsable = selectedScenes.some((s) => s.videoUrl || s.imageUrl);
     if (!hasUsable) {

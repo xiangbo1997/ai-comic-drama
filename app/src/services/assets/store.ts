@@ -348,14 +348,19 @@ export async function listAssets(
   return { items: rows.map(assetSnapshot), total, page, pageSize };
 }
 
-export async function readProjectAssets(
+export async function readAssetsByIds(
   userId: string,
-  projectId: string,
+  projectId: string | undefined,
   ids: string[]
 ) {
-  await ownProject(prisma, userId, projectId);
+  if (projectId) await ownProject(prisma, userId, projectId);
   const rows = await prisma.libraryAsset.findMany({
-    where: { userId, projectId, deletedAt: null, id: { in: ids } },
+    where: {
+      userId,
+      projectId: projectId ?? null,
+      deletedAt: null,
+      id: { in: ids },
+    },
     include: snapshotInclude,
   });
   return { items: rows.map(assetSnapshot) };
@@ -488,9 +493,9 @@ export async function reviseAssetVoice(
   const input = ReviseAssetVoiceZ.parse(raw);
   await assetTransaction(async (tx) => {
     const asset = await lockAsset(tx, userId, id);
-    if (!asset.projectId || asset.kind !== "character")
-      throw new AssetStoreError("此入口仅用于剧内角色音色", 400);
-    await ownProject(tx, userId, asset.projectId);
+    if (asset.kind !== "character")
+      throw new AssetStoreError("此入口仅用于角色音色", 400);
+    if (asset.projectId) await ownProject(tx, userId, asset.projectId);
     const voice = {
       voiceId: input.voiceId,
       voiceProvider: input.voiceId ? "volcano" : "",

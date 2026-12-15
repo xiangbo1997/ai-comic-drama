@@ -1,5 +1,4 @@
 import { TimedStoryboardWorkspace } from "@/components/storyboard/TimedStoryboardWorkspace";
-import { ProjectWorkflowNav } from "@/components/project/ProjectWorkflowNav";
 
 export default async function StoryboardPage({
   searchParams,
@@ -13,22 +12,11 @@ export default async function StoryboardPage({
     if (typeof value === "string") query.set(key, value);
   }
   return (
-    <>
-      {query.get("project") && (
-        <ProjectWorkflowNav
-          projectId={query.get("project")!}
-          active="storyboard"
-        />
-      )}
-      <TimedStoryboardWorkspace
-        query={query.toString()}
-        initialEpisodeId={
-          typeof values.episodeId === "string" ? values.episodeId : undefined
-        }
-        initialAssetSetId={
-          typeof values.assetSet === "string" ? values.assetSet : undefined
-        }
-      />
-    </>
+    <TimedStoryboardWorkspace
+      query={query.toString()}
+      initialEpisodeId={
+        typeof values.episodeId === "string" ? values.episodeId : undefined
+      }
+    />
   );
 }

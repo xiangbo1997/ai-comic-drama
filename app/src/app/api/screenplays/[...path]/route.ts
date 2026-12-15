@@ -14,16 +14,11 @@ import {
   WritingScriptTextZ,
 } from "@/lib/screenplay/contracts";
 import { exportWritingDocument } from "@/services/screenplay/export";
-import { handoffWritingUnit } from "@/services/screenplay/handoff";
 import { acceptWritingPlanDeviation } from "@/services/screenplay/plan-deviation";
 import {
   writingRepairBatch,
   WritingRepairBatchZ,
 } from "@/services/screenplay/repair-batch";
-import {
-  applyWritingToProject,
-  WritingProjectIdZ,
-} from "@/services/screenplay/project-entry";
 import {
   readWritingHistory,
   restoreWritingRevision,
@@ -216,31 +211,6 @@ async function handle(request: NextRequest, context: Context) {
         );
       if (resource === "references")
         return store.addWritingReference(user, id, ReferenceZ.parse(body));
-      if (resource === "handoff")
-        return handoffWritingUnit(
-          user,
-          id,
-          z
-            .object({
-              unitKey: z.string().min(1).max(100),
-              revisionId: z.string().min(1).max(128),
-              expectedVersion: VersionZ,
-            })
-            .parse(body)
-        );
-      if (resource === "apply-to-project")
-        return applyWritingToProject(
-          user,
-          id,
-          z
-            .object({
-              projectId: WritingProjectIdZ,
-              unitKey: z.string().min(1).max(100),
-              revisionId: z.string().min(1).max(128),
-              expectedVersion: VersionZ,
-            })
-            .parse(body)
-        );
     }
     throw new WritingHttpError("接口不存在", 404);
   });

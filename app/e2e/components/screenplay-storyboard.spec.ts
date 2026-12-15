@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { directorV2Fixture } from "../../tests/fixtures/timed-director-v2";
 import {
   applyStoryboardDirection,
@@ -14,7 +15,9 @@ for (const viewport of [
   { width: 375, height: 812 },
   { width: 1440, height: 900 },
 ]) {
-  test(`剧本导入和全剧分镜交接 ${viewport.width}`, async ({ page }) => {
+  test(`下载的剧本和分镜文件在独立工作区往返 ${viewport.width}`, async ({
+    page,
+  }) => {
     test.setTimeout(60_000);
     await page.setViewportSize(viewport);
     let version = 0;
@@ -23,29 +26,6 @@ for (const viewport of [
     let finishSave: (() => void) | undefined;
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url());
-      if (url.pathname === "/api/screenplays")
-        return route.fulfill({
-          json: [
-            {
-              id: "writing1",
-              title: "老字号",
-              scriptUnits: [
-                {
-                  key: "episode-1",
-                  order: 1,
-                  title: "开门",
-                  unitType: "episode",
-                },
-                {
-                  key: "episode-3",
-                  order: 3,
-                  title: "回家",
-                  unitType: "episode",
-                },
-              ],
-            },
-          ],
-        });
       if (url.pathname === "/api/timed-storyboard") {
         if (route.request().method() === "POST") {
           if (!saveAllowed)
@@ -59,18 +39,28 @@ for (const viewport of [
           document = route.request().postDataJSON().document;
           return route.fulfill({ json: { version: ++version } });
         }
-        const writing = url.searchParams.get("writing");
-        const key = url.searchParams.get("unitKey");
-        const source = writing ? (key ? third : `${first}\n\n${third}`) : "";
+        if (url.searchParams.has("list"))
+          return route.fulfill({
+            json: {
+              items: version
+                ? [
+                    {
+                      href: "/storyboards?board=default",
+                      title: document.filename,
+                      version,
+                    },
+                  ]
+                : [],
+            },
+          });
+        if (url.searchParams.has("directorEpisode"))
+          return route.fulfill({ json: { receipt: null } });
+        const roundTrip = url.searchParams.get("board") === "round-trip";
         return route.fulfill({
           json: {
-            title: writing ? "老字号" : "时间分镜",
-            scope: writing
-              ? `writing:${writing}${key ? `:${key}` : ""}`
-              : "standalone:default",
-            source,
-            document: version ? document : { ...document, source },
-            version,
+            title: "时间分镜",
+            document: roundTrip ? emptyTimedDocument : document,
+            version: roundTrip ? 0 : version,
           },
         });
       }
@@ -78,35 +68,18 @@ for (const viewport of [
     });
 
     await page.goto(fixture, { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "关联内部剧本" }).click();
-    await page
-      .getByRole("combobox", { name: "内部剧本", exact: true })
-      .selectOption("writing1");
     await expect(
-      page.getByRole("link", { name: "打开全剧分镜" })
-    ).toHaveAttribute("href", "/storyboards?writing=writing1");
-    await page
-      .getByRole("combobox", { name: "导入范围", exact: true })
-      .selectOption("episode-3");
+      page.getByRole("button", { name: "全部生成分镜" })
+    ).toBeDisabled();
     await expect(
-      page.getByRole("link", { name: "打开所选章节分镜" })
-    ).toHaveAttribute(
-      "href",
-      "/storyboards?writing=writing1&unitKey=episode-3"
-    );
-    await page.goto(
-      `${fixture}?scope=${encodeURIComponent("writing=writing1&unitKey=episode-3")}`,
-      { waitUntil: "domcontentloaded" }
-    );
-    await page.getByRole("button", { name: "全部生成分镜" }).click();
-    await expect(
-      page.getByText("已生成 1 集时序草稿，可细化和审阅")
-    ).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "第3集 回家" })
-    ).toBeVisible();
-
-    await page.goto(fixture, { waitUntil: "domcontentloaded" });
+      page.getByRole("button", { name: "关联内部剧本" })
+    ).toHaveCount(0);
+    await page.getByLabel("上传剧本文件").setInputFiles({
+      name: "无效剧本.json",
+      mimeType: "application/json",
+      buffer: Buffer.from("{}"),
+    });
+    await expect(page.getByRole("alert")).toContainText("无法读取剧本 JSON");
     const file = {
       name: "老字号.txt",
       mimeType: "text/plain",
@@ -143,16 +116,10 @@ for (const viewport of [
     await expect(
       page.getByText("已生成 2 集时序草稿，可细化和审阅")
     ).toBeVisible();
-    const pendingAssetLink = page.getByRole("button", { name: "创建本集资产" });
-    await expect(pendingAssetLink).toBeDisabled();
-    await expect(pendingAssetLink).toHaveAccessibleDescription(
-      "请先保存分镜更改。"
-    );
     await page
       .getByRole("button", { name: "保存分镜更改", exact: true })
       .click();
     await expect(page.getByRole("alert")).toHaveText("服务器版本已更新");
-    await expect(pendingAssetLink).toBeDisabled();
     await expect(
       page.getByRole("button", { name: "下载全剧分镜 JSON" })
     ).toBeEnabled();
@@ -166,31 +133,16 @@ for (const viewport of [
     ).toBeDisabled();
     await expect.poll(() => !!finishSave).toBe(true);
     finishSave?.();
+    await expect(page.getByText("已保存版本 1")).toBeVisible();
+    await page.getByText("已保存的分镜", { exact: true }).click();
     await expect(
-      page.getByRole("link", { name: "去创建剧集资产" })
-    ).toHaveAttribute(
-      "href",
-      "/asset-creation?scope=standalone%3Adefault&version=1"
-    );
+      page.getByRole("link", { name: "老字号.txt · 版本 1" })
+    ).toHaveAttribute("href", "/storyboards?board=default");
     expect(document.boards.map(({ episodeId }) => episodeId)).toEqual([
       "1",
       "3",
     ]);
     await page.reload({ waitUntil: "domcontentloaded" });
-    const assetLink = page.getByRole("link", { name: "创建本集资产" });
-    await expect(assetLink).toBeVisible();
-    await expect(assetLink).toHaveAttribute(
-      "href",
-      "/asset-creation?scope=standalone%3Adefault&version=1&episodeId=1"
-    );
-    await openChapters();
-    await chapters.getByRole("button", { name: "第3集 回家" }).click();
-    await expect(assetLink).toHaveAttribute(
-      "href",
-      "/asset-creation?scope=standalone%3Adefault&version=1&episodeId=3"
-    );
-    await openChapters();
-    await firstChapter.click();
     const prompt = page.getByText("本段提示词模板", { exact: true }).first();
     await prompt.click();
     await expect(page.getByRole("textbox", { name: "本段模板" })).toHaveValue(
@@ -205,6 +157,9 @@ for (const viewport of [
       page.getByRole("textbox", { name: "本段模板" })
     ).not.toHaveValue(/「开门。」/);
     await prompt.click();
+    await expect(
+      page.getByRole("button", { name: "下载本集分镜 JSON" })
+    ).toBeVisible();
     const regenerate = page.getByRole("button", {
       name: "重新生成全部分镜",
       exact: true,
@@ -212,7 +167,9 @@ for (const viewport of [
     await expect(regenerate).toBeEnabled();
     await regenerate.click();
     await expect(page.getByRole("region", { name: "分镜候选" })).toBeVisible();
-    await expect(assetLink).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "下载本集分镜 JSON" })
+    ).toBeEnabled();
     await page.getByRole("button", { name: "关闭候选" }).click();
     await expect(page.getByRole("region", { name: "分镜候选" })).toHaveCount(0);
 
@@ -238,6 +195,24 @@ for (const viewport of [
     expect(
       await page.evaluate(() => window.document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(viewport.width);
+    const downloading = page.waitForEvent("download");
+    await page.getByRole("button", { name: "下载全剧分镜 JSON" }).click();
+    const download = await downloading;
+    const filePath = await download.path();
+    const saved = JSON.parse(await readFile(filePath, "utf8")) as TimedDocument;
+    expect(saved.source).toBe(document.source);
+    expect(saved.boards.map(({ episodeId }) => episodeId)).toEqual(["1", "3"]);
+    await page.goto(`${fixture}?scope=board%3Dround-trip`, {
+      waitUntil: "domcontentloaded",
+    });
+    await page.getByLabel("上传分镜文件").setInputFiles({
+      name: download.suggestedFilename(),
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(saved)),
+    });
+    await page.getByRole("button", { name: "解析并导入" }).click();
+    await expect(page.getByText("已导入 2 集")).toBeVisible();
+    await expect(page.getByRole("heading", { name: firstTitle })).toBeVisible();
   });
 
   test(`单集目标约束新分镜并显示超出秒数 ${viewport.width}`, async ({
@@ -397,8 +372,8 @@ for (const width of [375, 1440]) {
     });
     await page.goto(fixture);
     await expect(
-      page.getByRole("button", { name: "创建本集制作草稿" })
-    ).toBeDisabled();
+      page.getByRole("button", { name: "下载本集分镜 JSON" })
+    ).toBeEnabled();
     await page.getByText("分镜设置", { exact: true }).click();
     await page
       .getByRole("combobox", { name: "分镜 Skill" })
@@ -411,16 +386,10 @@ for (const width of [375, 1440]) {
     await regenerate.click();
     const running = page.getByRole("button", { name: "正在重新生成本集分镜…" });
     await expect(running).toBeDisabled();
-    await expect(
-      page.getByRole("button", { name: "创建本集资产" })
-    ).toHaveAccessibleDescription("本集分镜生成中，请等待处理完成。");
     await expect.poll(() => started).toBe(1);
     expect(savedVersion).toBe(2);
     await page.reload();
     await expect(running).toBeDisabled();
-    await expect(
-      page.getByRole("button", { name: "创建本集资产" })
-    ).toBeDisabled();
     status = "invalid";
     finish?.();
     await expect(
@@ -436,115 +405,5 @@ for (const width of [375, 1440]) {
     await expect(
       page.getByRole("button", { name: "保存分镜更改", exact: true })
     ).toBeVisible();
-  });
-}
-
-for (const width of [375, 1440]) {
-  test(`漫剧一键生成本集，保存候选并带入资产 ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    let saved: TimedDocument = {
-      ...emptyTimedDocument,
-      source: first,
-      options: { ...emptyTimedDocument.options, skill: "motion_comic" },
-    };
-    let version = 0;
-    let directing = false;
-    let candidateReady = false;
-    let failAdoption = true;
-    const calls: string[] = [];
-    await page.route("**/api/**", async (route) => {
-      const request = route.request();
-      const url = new URL(request.url());
-      if (url.pathname === "/api/ai-models/configs")
-        return route.fulfill({
-          json: {
-            configs: [
-              {
-                id: "director",
-                provider: {
-                  category: "LLM",
-                  name: "测试服务",
-                  models: [{ id: "model", name: "文字模型" }],
-                },
-                selectedModel: "model",
-                testStatus: "SUCCESS",
-              },
-            ],
-          },
-        });
-      if (url.pathname !== "/api/timed-storyboard")
-        return route.fulfill({ json: [] });
-      if (request.method() === "POST") {
-        const body = request.postDataJSON();
-        calls.push(body.action);
-        expect(body.expectedVersion).toBe(version);
-        if (body.action === "save") {
-          if (version === 1 && failAdoption) {
-            failAdoption = false;
-            return route.fulfill({
-              status: 409,
-              json: { error: "保存失败，请重试。" },
-            });
-          }
-          saved = body.document;
-          return route.fulfill({ json: { version: ++version } });
-        }
-        expect(body).toMatchObject({
-          action: "direct",
-          episodeId: "1",
-          configId: "director",
-          settings: { skill: "motion_comic" },
-        });
-        directing = true;
-        await expect.poll(() => candidateReady, { timeout: 20_000 }).toBe(true);
-        return route.fulfill({ json: { ok: true } }).catch(() => {});
-      }
-      if (url.searchParams.has("directorEpisode"))
-        return route.fulfill({
-          json: {
-            receipt:
-              directing && version === 1
-                ? {
-                    id: "comic-director",
-                    version,
-                    model: "文字模型",
-                    status: candidateReady ? "ready" : "running",
-                    ...(candidateReady && { board: saved.boards[0] }),
-                  }
-                : null,
-          },
-        });
-      return route.fulfill({
-        json: { title: "漫剧", source: first, version, document: saved },
-      });
-    });
-
-    await page.goto(fixture);
-    const generate = page.getByRole("button", {
-      name: "生成本集分镜",
-      exact: true,
-    });
-    await expect(generate).toBeEnabled();
-    await generate.click();
-    await expect.poll(() => directing).toBe(true);
-    await expect(
-      page.getByRole("button", { name: "正在生成本集分镜…" })
-    ).toBeDisabled();
-    await page.reload();
-    await expect(
-      page.getByRole("button", { name: "正在生成本集分镜…" })
-    ).toBeDisabled();
-    candidateReady = true;
-    await page.getByRole("button", { name: "查看本集分镜候选" }).click();
-    const adopt = page.getByRole("button", { name: "应用并保存分镜" });
-    await adopt.click();
-    await expect(page.getByRole("alert")).toContainText("保存失败，请重试。");
-    await expect(adopt).toBeEnabled();
-    await adopt.click();
-    await expect(adopt).toHaveCount(0);
-    await expect(
-      page.getByRole("link", { name: "创建本集资产" })
-    ).toHaveAttribute("href", /version=2&episodeId=1/);
-    expect(calls).toEqual(["save", "direct", "save", "save"]);
   });
 }

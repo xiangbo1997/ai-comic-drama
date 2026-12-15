@@ -1,5 +1,6 @@
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { videoWorkspaceModules } from "@/lib/video-workspaces";
 import { NextRequest, NextResponse } from "next/server";
 import {
   parseCursor,
@@ -35,6 +36,9 @@ export async function GET(request: NextRequest) {
 
     const where = {
       userId: session.user.id,
+      NOT: Object.values(videoWorkspaceModules).map(({ prefix }) => ({
+        id: { startsWith: prefix },
+      })),
       ...(q ? { title: { contains: q, mode: "insensitive" as const } } : {}),
     };
 

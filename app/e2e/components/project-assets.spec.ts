@@ -359,7 +359,6 @@ test("上传剧本的候选保存到本剧，并能回到剧内列表", async ({
     return route.fulfill({ status: 404 });
   });
   await page.goto("/project-assets.html?mode=intake");
-  await page.getByRole("radio", { name: "上传剧本" }).check();
   await page.getByLabel("上传剧本文件").setInputFiles({
     name: "老字号.txt",
     mimeType: "text/plain",
@@ -373,7 +372,7 @@ test("上传剧本的候选保存到本剧，并能回到剧内列表", async ({
   ).toHaveAttribute("href", "/assets/project/play-1");
 });
 
-test("资产库可以按剧名查找套装、查看音色并带到视频项目", async ({ page }) => {
+test("资产库可以按剧名查找套装、查看音色并下载", async ({ page }) => {
   test.setTimeout(75_000);
   const withVoice: AssetSet = {
     ...set,
@@ -408,8 +407,7 @@ test("资产库可以按剧名查找套装、查看音色并带到视频项目",
   await page.getByRole("button", { name: "老字号第一季 老字号" }).click();
   await expect(page.getByText("道具 · 铜钥匙")).toBeVisible();
   await expect(page.getByText("音色 · 沉稳女声")).toBeVisible();
-  await page.getByLabel("选择视频项目").selectOption("play-2");
   await expect(
-    page.getByRole("link", { name: "用此套装创作视频" })
-  ).toHaveAttribute("href", "/editor/play-2?assetSet=set-1");
+    page.getByRole("link", { name: "下载资产套装" })
+  ).toHaveAttribute("href", "/api/assets/file?set=set-1");
 });

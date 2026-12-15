@@ -10,14 +10,8 @@ test.describe.configure({ timeout: 120_000 });
 const eventually = expect.configure({ timeout: 30_000 });
 
 for (const width of [375, 1366]) {
-  test(`${width}px 关联、上传分镜并匹配和补充资产`, async ({ page }) => {
+  test(`${width}px 上传分镜并保留历史资产引用`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    const source = {
-      scope: "standalone:test",
-      title: "老店",
-      version: 1,
-      episodes: [{ id: "1", title: "第 1 集", shotCount: 1 }],
-    };
     const pack = {
       id: "set-1",
       name: "老店套装",
@@ -31,7 +25,10 @@ for (const width of [375, 1366]) {
         { assetId: "prop", name: "铜钥匙", kind: "prop" },
       ],
     } as const;
-    let state: ProjectStoryboardContext = { assetSet: null, shots: [] };
+    let state: ProjectStoryboardContext = {
+      assetSet: { ...pack, members: [...pack.members] },
+      shots: [],
+    };
     let imported = false;
     let rejected = false;
     let finish = () => {};
@@ -41,14 +38,7 @@ for (const width of [375, 1366]) {
     await page.route("**/api/**", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      if (url.pathname === "/api/timed-storyboard/sources")
-        return route.fulfill({
-          json: url.search ? source : { items: [source] },
-        });
-      if (url.pathname === "/api/assets/sets")
-        return route.fulfill({
-          json: { data: [{ ...pack, projectTitle: "老店" }] },
-        });
+      expect(url.pathname).toBe("/api/projects/video/storyboard-import");
       if (request.method() === "GET") return route.fulfill({ json: state });
       const input = request.postDataJSON();
       if (input.action === "import") {
@@ -70,12 +60,12 @@ for (const width of [375, 1366]) {
             },
           });
         expect(input.token).toBe("a".repeat(64));
-        if (input.source.kind === "internal" && !imported) {
+        if (!imported) {
           expect(input.episodeIds).toEqual(["1"]);
           await wait;
         }
-        if (input.source.kind === "file")
-          expect(input.source.document.filename).toBe("整剧");
+        expect(input.source.kind).toBe("file");
+        expect(input.source.document.filename).toBe("整剧");
         const count = imported ? 0 : 1;
         imported = true;
         state = {
@@ -92,26 +82,12 @@ for (const width of [375, 1366]) {
               props: [],
               action: "回家",
               speaker: "秀兰",
-              selectedIds: [],
-              unavailableIds: [],
-            },
-          ],
-        };
-        return route.fulfill({ json: { ...state, imported: count } });
-      }
-      if (input.action === "match") {
-        state = {
-          ...state,
-          assetSet: { ...pack, members: [...pack.members] },
-          shots: [
-            {
-              ...state.shots[0],
               selectedIds: ["role"],
               unavailableIds: ["role"],
             },
           ],
         };
-        return route.fulfill({ json: state });
+        return route.fulfill({ json: { ...state, imported: count } });
       }
       if (!rejected) {
         rejected = true;
@@ -129,9 +105,22 @@ for (const width of [375, 1366]) {
       name: "预览导入差异",
       exact: true,
     });
-    await eventually(
-      page.getByRole("combobox", { name: "分镜集数" })
-    ).toHaveValue("1");
+    const boardFile = {
+      ...emptyTimedDocument,
+      mode: "table",
+      filename: "整剧",
+      boards: parseBoardTable(
+        "集,场次,场景,开始,结束,画面\n1,1,后厨,0,8,回到后厨"
+      ),
+    };
+    const zip = new ZipWriter(new BlobWriter());
+    await zip.add("storyboard.json", new TextReader(JSON.stringify(boardFile)));
+    await page.getByLabel("分镜文件").setInputFiles({
+      name: "分镜.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from(await (await zip.close()).arrayBuffer()),
+    });
+    await page.getByRole("combobox", { name: "分镜集数" }).selectOption("1");
     await importButton.click();
     await eventually(
       page.getByText("分镜画幅 16:9，导入后使用项目画幅 9:16。")
@@ -142,9 +131,8 @@ for (const width of [375, 1366]) {
     ).toBeDisabled();
     finish();
     await eventually(
-      page.getByRole("status").filter({ hasText: "已导入 1 镜" })
+      page.getByRole("status").filter({ hasText: "已从文件导入 1 镜" })
     ).toBeVisible();
-    await page.getByRole("button", { name: "关联套装并匹配全部分镜" }).click();
     await eventually(page.getByText("@秀兰（待备图或审核）")).toBeVisible();
     await eventually(page.getByText("@秀兰的音色 · 沉稳女声")).toBeVisible();
     const addition = page.getByRole("combobox", { name: "选择要添加的资产" });
@@ -160,21 +148,10 @@ for (const width of [375, 1366]) {
     await page.reload({ waitUntil: "commit" });
     await eventually(page.getByText("@铜钥匙", { exact: true })).toBeVisible();
 
-    const boardFile = {
-      ...emptyTimedDocument,
-      mode: "table",
-      filename: "整剧",
-      boards: parseBoardTable(
-        "集,场次,场景,开始,结束,画面\n1,1,后厨,0,8,回到后厨"
-      ),
-    };
-    const zip = new ZipWriter(new BlobWriter());
-    await zip.add("storyboard.json", new TextReader(JSON.stringify(boardFile)));
-    await page.getByRole("button", { name: "导入文件" }).click();
     await page.getByLabel("分镜文件").setInputFiles({
-      name: "分镜.zip",
-      mimeType: "application/zip",
-      buffer: Buffer.from(await (await zip.close()).arrayBuffer()),
+      name: "分镜.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(boardFile)),
     });
     await eventually(
       page.getByRole("combobox", { name: "分镜集数" })
@@ -182,7 +159,7 @@ for (const width of [375, 1366]) {
     await importButton.click();
     await page.getByRole("button", { name: "确认导入分镜" }).click();
     await eventually(
-      page.getByRole("status").filter({ hasText: "这些分镜已在项目中" })
+      page.getByRole("status").filter({ hasText: "这些分镜已导入" })
     ).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth)
