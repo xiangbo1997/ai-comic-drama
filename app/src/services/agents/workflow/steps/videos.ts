@@ -107,6 +107,7 @@ export async function executeMediaGeneration(
   const videoTierCosts = isMotionRender ? {} : await getVideoTierCosts();
 
   for (const dbScene of dbScenes) {
+    if (await ctx.isStopped?.()) return;
     const sceneArtifact = scenes.find((s) => s.order === dbScene.order);
     if (!sceneArtifact || !dbScene.imageUrl) continue;
 
@@ -185,6 +186,7 @@ export async function executeMediaGeneration(
         },
         ctx.config.llm
       );
+      if (await ctx.isStopped?.()) return;
 
       // 分段生成对齐手动路径：按模型能力自动分段（超单段时长拆 N 段无缝拼接），
       // 内部走 storage 门面落自有 URL。计费与手动路径同源（estimateVideoCost）。
@@ -347,7 +349,11 @@ export async function executeMediaGeneration(
     }
 
     // TTS 生成（批3：对白角色声线 + 旁白独立声线 + 情绪透传 + 旁白对白拼接）
-    if (ctx.config.tts && (sceneArtifact.dialogue || sceneArtifact.narration)) {
+    if (
+      ctx.config.tts &&
+      (sceneArtifact.dialogue || sceneArtifact.narration) &&
+      !(await ctx.isStopped?.())
+    ) {
       const ttsConfigForScene = ctx.config.tts;
       tasks.push(
         synthesizeSceneAudio({

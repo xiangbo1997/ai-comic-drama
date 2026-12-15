@@ -85,6 +85,7 @@ export interface WorkflowContext {
   userId: string;
   config: WorkflowConfig;
   artifacts: ArtifactStore;
+  isStopped?: () => Promise<boolean>;
   /** 发送实时事件（SSE） */
   emit: (event: WorkflowEvent) => void;
 }

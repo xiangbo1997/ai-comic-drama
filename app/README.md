@@ -16,6 +16,10 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 历史项目可从视频生成的「历史项目」入口查看。已有分镜也可从时间分镜的「已保存的分镜」打开和下载。
 
+## 历史项目的自动制作
+
+重新打开编辑器会读取本项目最近一次自动制作。运行中可选择「停止自动制作」。后台确认后会停止安排后续步骤，已发给模型的请求可能继续完成。停止请求失败时，面板会保留重试入口。
+
 ## Getting Started
 
 First, run the development server:

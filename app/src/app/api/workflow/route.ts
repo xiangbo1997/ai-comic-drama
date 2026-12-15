@@ -142,17 +142,18 @@ export async function POST(request: NextRequest) {
 }
 
 /** GET /api/workflow — 获取当前用户的 workflow 列表 */
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const session = await auth();
     if (!session?.user?.id) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const projectId = request.nextUrl.searchParams.get("projectId");
     const runs = await prisma.workflowRun.findMany({
-      where: { userId: session.user.id },
-      orderBy: { createdAt: "desc" },
-      take: 20,
+      where: { userId: session.user.id, ...(projectId && { projectId }) },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: projectId ? 1 : 20,
       select: {
         id: true,
         projectId: true,

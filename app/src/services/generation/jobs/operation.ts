@@ -66,46 +66,48 @@ export async function createGenerationJob(
       })
     )
     .digest("hex");
+  const createWithOperationKey = async (tx: Prisma.TransactionClient) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${options.operationKey}))`;
+    const existing = await tx.generationTask.findFirst({
+      where: {
+        input: { path: ["operationKey"], equals: options.operationKey },
+      },
+    });
+    if (existing) {
+      const input = existing.input as Record<string, unknown>;
+      if (
+        input.userId !== userId ||
+        (input.executionRunId ?? null) !== (options.executionRunId ?? null) ||
+        (input.requestFingerprint &&
+          input.requestFingerprint !== requestFingerprint) ||
+        existing.type !== data.type ||
+        existing.projectId !== (data.projectId ?? null) ||
+        existing.sceneId !== (data.sceneId ?? null)
+      ) {
+        throw new GenerationJobError(409, {
+          error: "执行操作与现有任务不匹配",
+        });
+      }
+      return existing;
+    }
+    return tx.generationTask.create({
+      data: {
+        ...data,
+        status: "PENDING",
+        input: {
+          ...originalInput,
+          userId,
+          operationKey: options.operationKey!,
+          executionRunId: options.executionRunId ?? null,
+          requestFingerprint,
+        },
+      },
+    });
+  };
   const task = options.operationKey
-    ? await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${options.operationKey}))`;
-        const existing = await tx.generationTask.findFirst({
-          where: {
-            input: { path: ["operationKey"], equals: options.operationKey },
-          },
-        });
-        if (existing) {
-          const input = existing.input as Record<string, unknown>;
-          if (
-            input.userId !== userId ||
-            (input.executionRunId ?? null) !==
-              (options.executionRunId ?? null) ||
-            (input.requestFingerprint &&
-              input.requestFingerprint !== requestFingerprint) ||
-            existing.type !== data.type ||
-            existing.projectId !== (data.projectId ?? null) ||
-            existing.sceneId !== (data.sceneId ?? null)
-          ) {
-            throw new GenerationJobError(409, {
-              error: "执行操作与现有任务不匹配",
-            });
-          }
-          return existing;
-        }
-        return tx.generationTask.create({
-          data: {
-            ...data,
-            status: "PENDING",
-            input: {
-              ...originalInput,
-              userId,
-              operationKey: options.operationKey!,
-              executionRunId: options.executionRunId ?? null,
-              requestFingerprint,
-            },
-          },
-        });
-      })
+    ? db === prisma
+      ? await prisma.$transaction(createWithOperationKey)
+      : await createWithOperationKey(db)
     : await db.generationTask.create({ data });
   // 必须先让runner持久关联，再允许任何上游调用；失败时任务保持PENDING可恢复。
   await options.onTaskCreated?.(task.id);

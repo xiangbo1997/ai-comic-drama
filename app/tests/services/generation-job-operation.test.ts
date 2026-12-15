@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 const mocks = vi.hoisted(() => ({
   find: vi.fn(),
@@ -70,6 +69,22 @@ describe("durable generation operation receipts", () => {
       userId: "u1",
     });
     expect(callback).toHaveBeenCalledWith("task1");
+  });
+  it("uses the caller transaction for the lock, lookup and receipt", async () => {
+    const lock = vi.fn();
+    const findFirst = vi.fn().mockResolvedValue(null);
+    const create = vi.fn().mockResolvedValue({ id: "outer-task" });
+    const tx = {
+      $executeRaw: lock,
+      generationTask: { findFirst, create },
+    } as unknown as Prisma.TransactionClient;
+    expect((await createGenerationJob({ data }, "u1", options, tx)).id).toBe(
+      "outer-task"
+    );
+    expect(lock).toHaveBeenCalledOnce();
+    expect(findFirst).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledOnce();
+    expect(mocks.create).not.toHaveBeenCalled();
   });
   it("reuses an existing receipt without creating another paid job", async () => {
     mocks.find.mockResolvedValue({

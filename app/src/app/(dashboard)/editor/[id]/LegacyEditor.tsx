@@ -787,6 +787,7 @@ export default function EditorPage() {
         status={workflow.status}
         events={workflow.events}
         isRunning={workflow.isRunning}
+        isCancelling={workflow.isCancelling}
         error={workflow.error}
         onCancel={workflow.cancel}
       />

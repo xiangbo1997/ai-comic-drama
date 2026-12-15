@@ -10,6 +10,7 @@ interface UseWorkflowReturn {
   events: WorkflowEvent[];
   /** 是否正在运行 */
   isRunning: boolean;
+  isCancelling: boolean;
   /** 启动 workflow */
   start: (text: string, options?: WorkflowStartOptions) => Promise<void>;
   /** 取消 workflow */
@@ -32,6 +33,10 @@ export function useWorkflow(
   const [status, setStatus] = useState<WorkflowStatus | null>(null);
   const [events, setEvents] = useState<WorkflowEvent[]>([]);
   const [isRunning, setIsRunning] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const cancelling = useRef(false);
+  const launch = useRef(0);
+  const readSequence = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
   const workflowIdRef = useRef<string | null>(null);
@@ -54,20 +59,32 @@ export function useWorkflow(
 
   // 拉取 workflow 最终状态。必须声明在 subscribeEvents 之前：后者在回调里引用它，
   // 先用后声明会被 react-hooks 判为「访问未声明变量」（拿不到后续更新）。
-  const fetchStatus = useCallback(async (workflowRunId: string) => {
-    try {
-      const res = await fetch(`/api/workflow/${workflowRunId}`);
-      if (res.ok) {
-        const data = (await res.json()) as WorkflowStatus;
-        setStatus(data);
-        if (data.status === "COMPLETED" || data.status === "FAILED") {
-          setIsRunning(false);
+  const fetchStatus = useCallback(
+    async (workflowRunId: string) => {
+      const sequence = ++readSequence.current;
+      try {
+        const res = await fetch(`/api/workflow/${workflowRunId}`);
+        if (res.ok) {
+          const data = (await res.json()) as WorkflowStatus;
+          if (
+            workflowIdRef.current !== workflowRunId ||
+            readSequence.current !== sequence
+          )
+            return;
+          setStatus(data);
+          if (data.status === "COMPLETED" || data.status === "FAILED") {
+            setIsRunning(false);
+            closeSSE();
+          } else {
+            setIsRunning(true);
+          }
         }
+      } catch {
+        // 静默失败
       }
-    } catch {
-      // 静默失败
-    }
-  }, []);
+    },
+    [closeSSE]
+  );
 
   // 订阅 SSE 事件
   const subscribeEvents = useCallback(
@@ -102,19 +119,46 @@ export function useWorkflow(
         }
       };
 
+      es.onopen = () => void fetchStatus(workflowRunId);
       es.onerror = () => {
-        // SSE 连接断开，尝试轮询获取最终状态
-        closeSSE();
-        if (workflowIdRef.current) {
-          fetchStatus(workflowIdRef.current);
-        }
+        // EventSource 自行重连。连接中断时先回读持久状态。
+        void fetchStatus(workflowRunId);
       };
     },
     [closeSSE, fetchStatus]
   );
 
+  useEffect(() => {
+    const currentLaunch = launch.current;
+    const controller = new AbortController();
+    void fetch(`/api/workflow?projectId=${encodeURIComponent(projectId)}`, {
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const [latest] = (await response.json()) as Array<
+          Pick<WorkflowStatus, "id" | "status">
+        >;
+        if (
+          controller.signal.aborted ||
+          currentLaunch !== launch.current ||
+          !latest
+        )
+          return;
+        workflowIdRef.current = latest.id;
+        if (latest.status === "RUNNING" || latest.status === "PENDING")
+          subscribeEvents(latest.id);
+        await fetchStatus(latest.id);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [projectId, subscribeEvents, fetchStatus]);
+
   const start = useCallback(
     async (text: string, options?: WorkflowStartOptions) => {
+      launch.current++;
+      workflowIdRef.current = null;
+      closeSSE();
       setError(null);
       setEvents([]);
       setStatus(null);
@@ -151,22 +195,43 @@ export function useWorkflow(
         setError(err instanceof Error ? err.message : "启动 workflow 失败");
       }
     },
-    [projectId, subscribeEvents, fetchStatus]
+    [projectId, closeSSE, subscribeEvents, fetchStatus]
   );
 
   const cancel = useCallback(async () => {
-    if (!workflowIdRef.current) return;
-
+    const id = workflowIdRef.current;
+    if (!id || cancelling.current) return;
+    cancelling.current = true;
+    setIsCancelling(true);
+    setError(null);
     try {
-      await fetch(`/api/workflow/${workflowIdRef.current}`, {
-        method: "DELETE",
-      });
+      const response = await fetch(`/api/workflow/${id}`, { method: "DELETE" });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        if (response.status === 409) await fetchStatus(id);
+        throw new Error(data?.error || "停止自动制作失败，请重试");
+      }
+      readSequence.current++;
+      setStatus(
+        (previous) =>
+          previous && {
+            ...previous,
+            status: "FAILED",
+            error: "用户取消",
+          }
+      );
       setIsRunning(false);
       closeSSE();
-    } catch {
-      // 静默
+      await fetchStatus(id);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "停止自动制作失败，请重试"
+      );
+    } finally {
+      cancelling.current = false;
+      setIsCancelling(false);
     }
-  }, [closeSSE]);
+  }, [closeSSE, fetchStatus]);
 
-  return { status, events, isRunning, start, cancel, error };
+  return { status, events, isRunning, isCancelling, start, cancel, error };
 }
