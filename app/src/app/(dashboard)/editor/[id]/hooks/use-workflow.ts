@@ -96,7 +96,10 @@ export function useWorkflow(
 
       es.onmessage = (e) => {
         try {
-          const event = JSON.parse(e.data) as WorkflowEvent;
+          const event = JSON.parse(e.data) as
+            | WorkflowEvent
+            | { type: "connected" };
+          if (event.type === "connected") return;
           setEvents((prev) => [...prev, event]);
 
           if (event.type === "workflow:completed") {

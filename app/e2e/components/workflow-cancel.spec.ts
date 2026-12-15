@@ -25,7 +25,7 @@ for (const width of [375, 1280]) {
     await page.route("**/api/workflow/fixture-run/events", (route) =>
       route.fulfill({
         contentType: "text/event-stream",
-        body: ": heartbeat\n\n",
+        body: 'data: {"type":"connected","workflowRunId":"fixture-run"}\n\n',
       })
     );
     await page.route("**/api/workflow/fixture-run", async (route) => {
