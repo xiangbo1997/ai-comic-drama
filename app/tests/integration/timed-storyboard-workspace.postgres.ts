@@ -175,7 +175,18 @@ it.each(["standard", "motion_comic"] as const)(
         userId: stub.owner,
         operationId: `style-inheritance-${skill}`,
         title: "真人剧",
-        settings: { ...defaultWritingSettings(), style: "realistic" },
+        settings: {
+          ...defaultWritingSettings(),
+          style: "realistic",
+          ...(skill === "motion_comic" && {
+            technique: "motion_comic",
+            specification: {
+              medium: "short_drama",
+              episodeCount: 12,
+              targetEpisodeSeconds: 60,
+            },
+          }),
+        },
       },
     });
     await prisma.writingUnit.create({
@@ -209,10 +220,17 @@ it.each(["standard", "motion_comic"] as const)(
     });
     const endpoint = `http://localhost/api/timed-storyboard?writing=${workspace.id}`;
     const opened = await GET(new NextRequest(endpoint));
-    const { source } = await opened.json();
+    const { source, document } = await opened.json();
     expect(opened.status).toBe(200);
     expect(source).toContain(revision.text);
-    const options = { ...emptyTimedDocument.options, skill };
+    expect(document.options.skill).toBe(skill);
+    if (skill === "motion_comic")
+      expect(document.options).toMatchObject({
+        aspect: "9:16",
+        minSec: 54,
+        maxSec: 66,
+      });
+    const options = document.options;
     const board = buildTimedEpisode(
       parseTraditionalScript(source).episodes[0],
       options

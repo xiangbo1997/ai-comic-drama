@@ -77,6 +77,7 @@ export function WritingSettingsForm({
   onProductionChange = onChange,
   productionFooter,
   productionDisabled = disabled,
+  quickStart = false,
 }: {
   value: WritingSettings;
   onChange: (settings: WritingSettings) => void;
@@ -97,6 +98,7 @@ export function WritingSettingsForm({
   onProductionChange?: (settings: WritingSettings) => void;
   productionFooter?: ReactNode;
   productionDisabled?: boolean;
+  quickStart?: boolean;
 }) {
   const specialRequirements = value.specialRequirements ?? [];
   const creative = upgradeWritingRequirements(value);
@@ -188,7 +190,7 @@ export function WritingSettingsForm({
     ["review", "05 需求审核与确认"],
   ].slice(0, reviewControls ? 5 : 3);
   const [expanded, setExpanded] = useState<string[]>(() =>
-    sections.map(([id]) => id)
+    quickStart ? ["idea"] : sections.map(([id]) => id)
   );
   const renderSection = (id: string, body: ReactNode) => (
     <details
@@ -208,6 +210,14 @@ export function WritingSettingsForm({
     >
       <summary className="text-primary cursor-pointer p-4 font-medium">
         {sections.find(([key]) => key === id)?.[1]}
+        {quickStart &&
+          id === "specification" &&
+          spec.medium === "short_drama" && (
+            <span className="text-muted-foreground ml-2 text-xs font-normal">
+              {WRITING_TECHNIQUES[value.technique ?? "live_drama"].label} ·{" "}
+              {spec.episodeCount} 集 · 每集 {spec.targetEpisodeSeconds} 秒
+            </span>
+          )}
       </summary>
       <div className="space-y-4 px-4 pb-4">{body}</div>
     </details>

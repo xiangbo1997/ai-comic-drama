@@ -68,7 +68,17 @@ function NewWritingForm({
     () =>
       readWritingDraft(draftKey) ?? {
         title: project?.title.slice(0, 200) ?? "",
-        settings: { ...defaultWritingSettings(), primaryConflictTag: null },
+        settings: {
+          ...defaultWritingSettings(),
+          specification: {
+            medium: "short_drama" as const,
+            episodeCount: 12,
+            targetEpisodeSeconds: 60,
+          },
+          wordsPerUnit: 600,
+          technique: "motion_comic" as const,
+          primaryConflictTag: null,
+        },
         operationId: "",
       }
   );
@@ -165,6 +175,7 @@ function NewWritingForm({
       )}
       <section className="border-border bg-card space-y-6 rounded-2xl border p-5 sm:p-7">
         <WritingSettingsForm
+          quickStart
           titleField={
             <label className="block text-sm">
               作品名称

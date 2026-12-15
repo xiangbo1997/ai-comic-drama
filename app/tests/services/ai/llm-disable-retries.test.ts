@@ -106,3 +106,59 @@ it("环境配置回退路径同样遵守disableRetries", async () => {
   await expect(chatCompletion(messages, options)).rejects.toThrow("503");
   expect(safeFetchMock).toHaveBeenCalledOnce();
 });
+
+function streamResponse(...frames: string[]) {
+  const bytes = new TextEncoder().encode(frames.join(""));
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        for (let offset = 0; offset < bytes.length; offset += 7)
+          controller.enqueue(bytes.slice(offset, offset + 7));
+        controller.close();
+      },
+    }),
+    { headers: { "content-type": "text/event-stream; charset=utf-8" } }
+  );
+}
+
+it("流式响应跨字节和帧边界拼接，忽略推理内容", async () => {
+  safeFetchMock.mockResolvedValueOnce(
+    streamResponse(
+      ": keep-alive\r\n\r\n",
+      'data: {"choices":[{"delta":{"reasoning_content":"内部推理"}}]}\r\n\r\n',
+      'data: {"choices":[{"delta":{"content":"新"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"面馆"}}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+      "data: [DONE]\n\n"
+    )
+  );
+  const options = {
+    config: config("openai"),
+    stream: true,
+    disableRetries: true,
+  };
+  await expect(chatCompletion(messages, options)).resolves.toBe("新面馆");
+  const [, init] = safeFetchMock.mock.calls[0];
+  expect(JSON.parse(init.body).stream).toBe(true);
+  expect(safeFetchMock).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["", "未收到完成标记"],
+  ['data: {"error":{"message":"private failure"}}\n\n', "流式响应返回错误"],
+  ['data: {"choices":[{"finish_reason":"length"}]}\n\n', "截断"],
+])("流式结果异常时不采用半截稿或重复提交", async (ending, error) => {
+  safeFetchMock.mockResolvedValueOnce(
+    streamResponse(
+      'data: {"choices":[{"delta":{"content":"片段"}}]}\n\n',
+      ending
+    )
+  );
+  const options = {
+    config: config("openai"),
+    stream: true,
+    disableRetries: true,
+  };
+  await expect(chatCompletion(messages, options)).rejects.toThrow(error);
+  expect(safeFetchMock).toHaveBeenCalledOnce();
+});

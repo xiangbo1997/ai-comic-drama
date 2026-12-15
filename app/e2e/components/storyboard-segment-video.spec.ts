@@ -43,6 +43,14 @@ const plan = {
       purpose: "运动起点",
       version: "b".repeat(64),
     },
+    {
+      slot: "[图2]",
+      name: "母亲定妆图",
+      kind: "character",
+      purpose: "角色参考",
+      version: "c".repeat(64),
+      previewUrl: "/api/asset-media/reference/content",
+    },
   ],
   prompt: defaultPrompt,
   model,
@@ -133,6 +141,13 @@ for (const width of [375, 1366]) {
       const prompt = page.getByRole("textbox", { name: "本段视频提示词" });
       const active = page.getByRole("button", { name: "正在生成本段视频…" });
       await expect(prompt).toHaveValue(defaultPrompt);
+      await expect(page.getByRole("img", { name: "母亲定妆图" })).toBeVisible();
+      await expect(page.getByText("原文台词用于后期配音。")).toBeHidden();
+      await expect(
+        page.locator("details", { hasText: "视频设置" })
+      ).not.toHaveAttribute("open", "");
+      await page.getByText("查看逐镜分镜与台词", { exact: true }).click();
+      await expect(page.getByText("原文台词用于后期配音。")).toBeVisible();
       await expect(
         page.getByText("镜头 1", { exact: false }).first()
       ).toBeVisible();
@@ -214,6 +229,10 @@ for (const width of [375, 1366]) {
 
       await page.goto("/storyboard-segment-video.html?long");
       await expect(page.getByText(issue, { exact: false })).toBeVisible();
+      await page.getByRole("button", { name: "更换视频模型" }).click();
+      await expect(
+        page.locator("details", { hasText: "视频设置" })
+      ).toHaveAttribute("open", "");
       await expect(
         page.getByRole("button", { name: "生成本段视频", exact: true })
       ).toBeDisabled();

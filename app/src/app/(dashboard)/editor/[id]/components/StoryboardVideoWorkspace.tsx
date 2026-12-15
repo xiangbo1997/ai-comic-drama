@@ -20,6 +20,7 @@ import { ProjectWorkflowNav } from "@/components/project/ProjectWorkflowNav";
 import { ProductionPromptPreflight } from "@/components/storyboard/ProductionPromptPreflight";
 import { StoryboardSegmentVideo } from "@/components/storyboard/StoryboardSegmentVideo";
 import { storyboardProductionSegmentShots } from "@/lib/storyboard-prompt-preview";
+import type { VideoEditTimelineData } from "@/lib/video-edit";
 import { useToast } from "@/components/ui/toast";
 import { useEditorProject } from "../hooks/use-editor-project";
 import { useGenerationActions } from "../hooks/use-generation-actions";
@@ -148,8 +149,43 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
       });
     },
   });
+  const adoptSegment = useMutation({
+    mutationFn: async ({
+      taskId,
+      videoUrl,
+    }: {
+      taskId: string;
+      videoUrl: string;
+    }) => {
+      const response = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/video-edit`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "adopt-segment", taskId }),
+        }
+      );
+      const result: (VideoEditTimelineData & { error?: string }) | null =
+        await response.json().catch(() => null);
+      if (!response.ok)
+        throw new Error(result?.error ?? "加入视频编辑失败，请重试");
+      const clip = result?.clips?.find((entry) => entry.videoUrl === videoUrl);
+      if (!clip) throw new Error("未读到已加入的片段，请重试");
+      return clip.sceneId;
+    },
+    onSuccess: (clipId) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["video-edit", projectId],
+      });
+      router.push(`${editingHref}?scene=${encodeURIComponent(clipId)}`);
+    },
+  });
 
-  if (editor.isLoading) return <EditorSkeleton />;
+  if (
+    editor.isLoading ||
+    (project && productionMode === "segment" && storyboard.query.isPending)
+  )
+    return <EditorSkeleton />;
   if (!project)
     return (
       <p role="alert" className="p-6">
@@ -309,7 +345,198 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
       });
     }
   }
-  const selectedNavigationId = segmentMode ? segmentSceneId : selected?.id;
+  const selectedNavigationId = selected?.id;
+
+  const projectDialogs = (
+    <>
+      {review &&
+        project.generationParams?.producerReview?.createdByProducer && (
+          <ProducerReviewDialog
+            isOpen
+            project={project}
+            updateProject={editor.updateProject}
+            invalidateProject={editor.invalidateProject}
+            onEnsureAnchors={anchor.ensureAnchors}
+            onJumpToScene={(sceneId) => {
+              choose(sceneId);
+              setReview(false);
+            }}
+            onClose={() => setReview(false)}
+          />
+        )}
+      {anchor.anchorPrompt && (
+        <CharacterAnchorDialog
+          missing={anchor.anchorPrompt.missing}
+          isAnchoring={anchor.isAnchoring}
+          anchorProgress={anchor.anchorProgress}
+          onConfirmAnchor={anchor.anchorPrompt.onConfirmAnchor}
+          onSkip={anchor.anchorPrompt.onSkip}
+          onCancel={anchor.anchorPrompt.onCancel}
+        />
+      )}
+    </>
+  );
+
+  if (segmentMode && segmentSceneId && selected) {
+    const nextEntry =
+      navigationEntries[
+        navigationEntries.findIndex(({ id }) => id === segmentSceneId) + 1
+      ];
+    const needsMatch =
+      set &&
+      segmentShots.some(({ matchedAtSetId }) => matchedAtSetId !== set.id);
+    const matchAssets = set
+      ? () =>
+          storyboard.mutation.mutate({ action: "match", assetSetId: set.id })
+      : undefined;
+    const episodeList =
+      project.series?.episodes?.filter(({ id }) => id !== projectId) ?? [];
+    return (
+      <main className={`${styles.workspace} bg-background text-foreground`}>
+        <ProjectWorkflowNav projectId={projectId} active="storyboard" />
+        <div className="mx-auto max-w-[1280px] space-y-2.5 px-3 py-3 sm:px-6 sm:py-5">
+          <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="min-w-0">
+              <p className="text-muted-foreground text-xs break-words">
+                {project.title}
+              </p>
+              <h1
+                className={`${styles.title} text-xl font-semibold sm:text-2xl`}
+              >
+                分镜视频
+              </h1>
+            </div>
+            <label className="flex max-w-full min-w-0 items-center gap-2 text-sm">
+              <span className="shrink-0">制作段</span>
+              <select
+                className="border-border bg-card min-h-10 min-w-0 rounded-lg border px-2"
+                value={segmentSceneId}
+                onChange={(event) => choose(event.target.value)}
+              >
+                {navigationEntries.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label.replace(/^制作段 · /u, "")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </header>
+          {storyboard.mutation.error && (
+            <p role="alert" className="text-destructive text-sm">
+              {storyboard.mutation.error.message}
+            </p>
+          )}
+          <StoryboardSegmentVideo
+            key={segmentSceneId}
+            projectId={projectId}
+            sceneId={segmentSceneId}
+            selectedSceneId={selected.id}
+            configId={videoConfig}
+            revision={`${editor.projectUpdatedAt}:${storyboard.query.dataUpdatedAt}`}
+            busy={videoSaving || adoptSegment.isPending}
+            onConfigChange={chooseVideoConfig}
+            onChoose={choose}
+            onOpenShot={(id) => choose(id, "shot")}
+            onNextSegment={
+              nextEntry ? () => choose(nextEntry.id, "segment") : undefined
+            }
+            onAdoptSegment={(taskId, videoUrl) =>
+              adoptSegment.mutate({ taskId, videoUrl })
+            }
+            adoption={
+              adoptSegment.variables && {
+                taskId: adoptSegment.variables.taskId,
+                pending: adoptSegment.isPending,
+                error: adoptSegment.error?.message,
+              }
+            }
+            onMatchAssets={needsMatch ? matchAssets : undefined}
+            matchingAssets={matchingEpisode}
+          />
+          <details
+            className="border-border rounded-lg border"
+            open={intake || undefined}
+          >
+            <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium">
+              项目工具
+            </summary>
+            <div className="space-y-3 px-3 pb-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => choose(selected.id, "shot")}
+                >
+                  逐镜制作
+                </Button>
+                {matchAssets && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={storyboard.mutation.isPending}
+                    onClick={matchAssets}
+                  >
+                    {matchingEpisode ? "正在匹配本集资产…" : "匹配本集资产"}
+                  </Button>
+                )}
+                <Button asChild variant="outline" size="sm">
+                  <Link href={editingHref}>进入视频编辑</Link>
+                </Button>
+                {project.generationParams?.producerReview
+                  ?.createdByProducer && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setReview(true)}
+                  >
+                    继续审阅制片草稿
+                  </Button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                <Link
+                  className="text-primary underline"
+                  href={
+                    originalVersion ||
+                    `/storyboards?project=${encodeURIComponent(projectId)}`
+                  }
+                >
+                  {originalVersion ? "返回采用的分镜" : "分镜脚本"}
+                </Link>
+                {currentStoryboard && (
+                  <Link
+                    className="text-primary underline"
+                    href={currentStoryboard}
+                  >
+                    查看分镜当前版
+                  </Link>
+                )}
+                {episodeList.map(({ id, episodeNumber }) => (
+                  <Link
+                    key={id}
+                    className="text-muted-foreground underline"
+                    href={`/editor/${encodeURIComponent(id)}?workspace=shots`}
+                  >
+                    第 {episodeNumber} 集
+                  </Link>
+                ))}
+              </div>
+              <div id="storyboard-intake">
+                <StoryboardIntake
+                  workspace={storyboard}
+                  visible={!!intake}
+                  setVisible={setIntake}
+                  suggestedAssetSet={search.get("assetSet") ?? undefined}
+                  sourceLink={sourceLink}
+                />
+              </div>
+            </div>
+          </details>
+        </div>
+        {projectDialogs}
+      </main>
+    );
+  }
 
   return (
     <main className={`${styles.workspace} bg-background text-foreground`}>
@@ -468,28 +695,14 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                 </span>
               </div>
               {segmentSceneId && (
-                <div
-                  role="group"
-                  aria-label="视频生成方式"
-                  className="bg-muted grid grid-cols-2 gap-1 rounded-lg p-1"
-                >
+                <div className="border-border border-t pt-3">
                   <Button
                     type="button"
-                    aria-pressed={segmentMode}
-                    variant={segmentMode ? "secondary" : "ghost"}
+                    variant="outline"
                     className="min-h-10 px-2"
                     onClick={() => choose(selected.id, "segment")}
                   >
                     按段生成
-                  </Button>
-                  <Button
-                    type="button"
-                    aria-pressed={!segmentMode}
-                    variant={!segmentMode ? "secondary" : "ghost"}
-                    className="min-h-10 px-2"
-                    onClick={() => choose(selected.id, "shot")}
-                  >
-                    逐镜生成
                   </Button>
                 </div>
               )}
@@ -507,15 +720,15 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
               )}
             </section>
             <section
-              aria-label={segmentMode ? "制作段列表" : "分镜列表"}
+              aria-label="分镜列表"
               className="border-border bg-card min-w-0 rounded-xl border p-2"
             >
               <h2 className="text-muted-foreground hidden items-center gap-2 px-2 py-2 text-sm font-semibold lg:flex">
                 <Layers className="size-4" aria-hidden="true" />
-                {segmentMode ? "制作段" : "分镜列表"}
+                分镜列表
               </h2>
               <label className="flex min-w-0 flex-col gap-1 px-2 py-1 text-sm lg:hidden">
-                {segmentMode ? "选择制作段" : "选择分镜"}
+                选择分镜
                 <select
                   className="bg-background border-border min-h-11 rounded border px-2"
                   value={selectedNavigationId}
@@ -546,350 +759,325 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
               </div>
             </section>
           </aside>
-          {segmentMode && segmentSceneId ? (
-            <StoryboardSegmentVideo
-              key={segmentSceneId}
-              projectId={projectId}
-              sceneId={segmentSceneId}
-              selectedSceneId={selected.id}
-              configId={videoConfig}
-              revision={`${editor.projectUpdatedAt}:${storyboard.query.dataUpdatedAt}`}
-              busy={
-                storyboard.mutation.isPending ||
-                editor.updateSceneMutation.isPending
-              }
-              onConfigChange={chooseVideoConfig}
-              onChoose={choose}
-              onOpenShot={() => choose(segmentSceneId, "shot")}
-            />
-          ) : (
-            <SceneEditor
-              key={selected.id}
-              scene={selected}
-              sceneNumber={selectedIndex + 1}
-              projectId={projectId}
-              aspectRatio={project.aspectRatio}
-              nextScene={scenes[selectedIndex + 1]}
-              productionLayout
-              storyboardReferencesPending={
-                !!shot &&
-                (!set ||
-                  shot.matchedAtSetId !== set.id ||
-                  !!shot.unavailableIds.length)
-              }
-              storyboardScript={
-                shot
-                  ? (props) => (
-                      <StoryboardScriptField
-                        {...props}
-                        members={set?.members ?? []}
-                        selectedIds={shot.selectedIds}
-                        onAdd={async (assetId) => {
-                          await saveReferences([...shot.selectedIds, assetId]);
-                        }}
-                      />
-                    )
-                  : undefined
-              }
-              storyboardAssetSlot={
-                shot && (
-                  <StoryboardShotAssets
-                    shot={shot}
-                    assetSet={set}
-                    busy={storyboard.mutation.isPending}
-                    matching={
-                      pendingStoryboardChange?.action === "match" &&
-                      pendingStoryboardChange.sceneId === selected.id
-                    }
-                    openIntake={() => {
-                      setIntake(true);
-                      document
-                        .getElementById("storyboard-intake")
-                        ?.scrollIntoView({ block: "start" });
-                    }}
-                    onSave={saveReferences}
-                    onMatch={() =>
-                      set &&
-                      storyboard.mutation.mutate({
-                        action: "match",
-                        assetSetId: set.id,
-                        sceneId: selected.id,
-                      })
-                    }
-                  />
-                )
-              }
-              videoControls={
-                <section
-                  aria-label="分镜视频生成"
-                  className="border-border bg-card space-y-4 border-t pt-5"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="mr-auto flex items-center gap-2 font-semibold">
-                      <Clapperboard
-                        aria-hidden="true"
-                        className="text-primary size-4"
-                      />
-                      生成与查看
-                    </h3>
-                    <label className="flex items-center gap-2 text-sm">
-                      目标秒数
-                      <input
-                        aria-label="目标秒数"
-                        type="number"
-                        min={1}
-                        max={60}
-                        key={selected.duration}
-                        defaultValue={selected.duration}
-                        disabled={isGenerating || batch}
-                        className="bg-background border-border min-h-11 w-20 rounded-md border px-2 py-1"
-                        onBlur={(event) => {
-                          const duration = Math.min(
-                            60,
-                            Math.max(
-                              1,
-                              Math.round(
-                                Number(event.currentTarget.value) ||
-                                  selected.duration
-                              )
-                            )
-                          );
-                          event.currentTarget.value = String(duration);
-                          if (duration !== selected.duration)
-                            editor.updateSceneMutation.mutate({
-                              sceneId: selected.id,
-                              data: { duration },
-                            });
-                        }}
-                      />
-                    </label>
-                  </div>
-                  {shot && (
-                    <div className="space-y-1">
-                      <label className="flex flex-wrap items-center gap-2 text-sm">
-                        视频画面来源
-                        <select
-                          className="bg-background border-border min-h-11 max-w-full rounded-md border px-2"
-                          value={videoInput}
-                          disabled={
-                            isGenerating ||
-                            batch ||
-                            storyboard.mutation.isPending
-                          }
-                          onChange={(event) =>
-                            storyboard.mutation.mutate({
-                              action: "video-input",
-                              sceneId: selected.id,
-                              mode: event.target.value,
-                            })
-                          }
-                        >
-                          <option value="image-to-video">本镜首帧图</option>
-                          <option
-                            value="previous-tail"
-                            disabled={
-                              !canContinue && videoInput !== "previous-tail"
-                            }
-                          >
-                            接上一镜尾帧
-                          </option>
-                          <option value="asset-references">
-                            用资产参考图直接生成
-                          </option>
-                        </select>
-                      </label>
-                      {storyboard.mutation.isPending &&
-                      (storyboard.mutation.variables as { action?: string })
-                        ?.action === "video-input" ? (
-                        <p
-                          role="status"
-                          className="text-muted-foreground text-sm"
-                        >
-                          正在保存画面来源…
-                        </p>
-                      ) : videoInput === "asset-references" ? (
-                        <p className="text-muted-foreground text-sm">
-                          选择 Muse
-                          视频。模型根据已匹配的资产图和分镜描述构图。即梦视频请使用视频画板。
-                        </p>
-                      ) : videoInput === "previous-tail" ? (
-                        <p className="text-muted-foreground text-sm">
-                          使用上一镜实际最后一帧起画，适合同场连续动作。
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
-                  {shot && (
-                    <ProductionPromptPreflight
-                      key={selected.id}
-                      projectId={projectId}
-                      sceneId={selected.id}
-                      configId={videoConfig}
-                      revision={`${editor.projectUpdatedAt}:${storyboard.query.dataUpdatedAt}`}
-                      busy={
-                        storyboard.mutation.isPending ||
-                        editor.updateSceneMutation.isPending
-                      }
-                      onChoose={choose}
+          <SceneEditor
+            key={selected.id}
+            scene={selected}
+            sceneNumber={selectedIndex + 1}
+            projectId={projectId}
+            aspectRatio={project.aspectRatio}
+            nextScene={scenes[selectedIndex + 1]}
+            productionLayout
+            storyboardReferencesPending={
+              !!shot &&
+              (!set ||
+                shot.matchedAtSetId !== set.id ||
+                !!shot.unavailableIds.length)
+            }
+            storyboardScript={
+              shot
+                ? (props) => (
+                    <StoryboardScriptField
+                      {...props}
+                      members={set?.members ?? []}
+                      selectedIds={shot.selectedIds}
+                      onAdd={async (assetId) => {
+                        await saveReferences([...shot.selectedIds, assetId]);
+                      }}
                     />
-                  )}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      className={`${styles.action} min-h-11`}
-                      disabled={
-                        Boolean(currentBlock) ||
-                        isGenerating ||
-                        batch ||
-                        (!!shot && !videoConfig) ||
-                        videoSaving
-                      }
-                      onClick={() => submit(selected)}
-                    >
-                      {isGenerating ? (
-                        <Loader2 aria-hidden="true" className="animate-spin" />
-                      ) : (
-                        <Video aria-hidden="true" />
-                      )}
-                      {isGenerating
-                        ? "正在生成本镜视频…"
-                        : videoReady
-                          ? "重新生成本镜视频"
-                          : selected.videoStatus === "FAILED"
-                            ? "重试生成本镜视频"
-                            : "生成本镜视频"}
-                    </Button>
-                    {videoReady && !inEdit && (
-                      <Button
-                        variant="outline"
-                        className="min-h-11"
-                        disabled={adoption.isPending}
-                        onClick={() =>
-                          adoption.mutate({
-                            id: selected.id,
-                            videoUrl: selected.videoUrl!,
+                  )
+                : undefined
+            }
+            storyboardAssetSlot={
+              shot && (
+                <StoryboardShotAssets
+                  shot={shot}
+                  assetSet={set}
+                  busy={storyboard.mutation.isPending}
+                  matching={
+                    pendingStoryboardChange?.action === "match" &&
+                    pendingStoryboardChange.sceneId === selected.id
+                  }
+                  openIntake={() => {
+                    setIntake(true);
+                    document
+                      .getElementById("storyboard-intake")
+                      ?.scrollIntoView({ block: "start" });
+                  }}
+                  onSave={saveReferences}
+                  onMatch={() =>
+                    set &&
+                    storyboard.mutation.mutate({
+                      action: "match",
+                      assetSetId: set.id,
+                      sceneId: selected.id,
+                    })
+                  }
+                />
+              )
+            }
+            videoControls={
+              <section
+                aria-label="分镜视频生成"
+                className="border-border bg-card space-y-4 border-t pt-5"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="mr-auto flex items-center gap-2 font-semibold">
+                    <Clapperboard
+                      aria-hidden="true"
+                      className="text-primary size-4"
+                    />
+                    生成与查看
+                  </h3>
+                  <label className="flex items-center gap-2 text-sm">
+                    目标秒数
+                    <input
+                      aria-label="目标秒数"
+                      type="number"
+                      min={1}
+                      max={60}
+                      key={selected.duration}
+                      defaultValue={selected.duration}
+                      disabled={isGenerating || batch}
+                      className="bg-background border-border min-h-11 w-20 rounded-md border px-2 py-1"
+                      onBlur={(event) => {
+                        const duration = Math.min(
+                          60,
+                          Math.max(
+                            1,
+                            Math.round(
+                              Number(event.currentTarget.value) ||
+                                selected.duration
+                            )
+                          )
+                        );
+                        event.currentTarget.value = String(duration);
+                        if (duration !== selected.duration)
+                          editor.updateSceneMutation.mutate({
+                            sceneId: selected.id,
+                            data: { duration },
+                          });
+                      }}
+                    />
+                  </label>
+                </div>
+                {shot && (
+                  <div className="space-y-1">
+                    <label className="flex flex-wrap items-center gap-2 text-sm">
+                      视频画面来源
+                      <select
+                        className="bg-background border-border min-h-11 max-w-full rounded-md border px-2"
+                        value={videoInput}
+                        disabled={
+                          isGenerating || batch || storyboard.mutation.isPending
+                        }
+                        onChange={(event) =>
+                          storyboard.mutation.mutate({
+                            action: "video-input",
+                            sceneId: selected.id,
+                            mode: event.target.value,
                           })
                         }
                       >
-                        {adoption.isPending
-                          ? "正在加入视频编辑…"
-                          : "加入视频编辑"}
-                      </Button>
-                    )}
-                    {inEdit && (
-                      <Link
-                        className="text-primary text-sm underline"
-                        href={`${editingHref}?scene=${encodeURIComponent(selected.id)}`}
-                      >
-                        已加入 · 打开视频编辑
-                      </Link>
-                    )}
-                  </div>
-                  {!isGenerating &&
-                    (currentBlock ||
-                      videoSaving ||
-                      (!!shot && !videoConfig)) && (
+                        <option value="image-to-video">本镜首帧图</option>
+                        <option
+                          value="previous-tail"
+                          disabled={
+                            !canContinue && videoInput !== "previous-tail"
+                          }
+                        >
+                          接上一镜尾帧
+                        </option>
+                        <option value="asset-references">
+                          用资产参考图直接生成
+                        </option>
+                      </select>
+                    </label>
+                    {storyboard.mutation.isPending &&
+                    (storyboard.mutation.variables as { action?: string })
+                      ?.action === "video-input" ? (
                       <p
                         role="status"
                         className="text-muted-foreground text-sm"
                       >
-                        <span>
-                          {currentBlock ||
-                            (videoSaving
-                              ? "正在保存本镜设置，保存后可生成视频。"
-                              : "请在视频设置中选择模型。")}
-                        </span>
-                        {storyboardBlock && storyboard.query.isError && (
-                          <button
-                            type="button"
-                            className="text-primary ml-2 underline"
-                            onClick={() => void storyboard.query.refetch()}
-                          >
-                            重新读取分镜
-                          </button>
-                        )}
-                        {currentBlock === "请先生成本镜首帧" && (
-                          <a
-                            className="text-primary ml-2 underline"
-                            href="#storyboard-first-frame"
-                          >
-                            打开首帧工具
-                          </a>
-                        )}
-                        {currentBlock === "请先匹配本镜资产" && (
-                          <a
-                            className="text-primary ml-2 underline"
-                            href="#storyboard-references"
-                          >
-                            查看参考素材
-                          </a>
-                        )}
+                        正在保存画面来源…
                       </p>
-                    )}
-                  {selected.videoStatus === "FAILED" && !isGenerating && (
-                    <p role="alert" className="text-destructive text-sm">
-                      视频生成失败，可调整设置后重试。
-                    </p>
-                  )}
-                  {adoption.error && adoption.variables?.id === selected.id && (
-                    <p role="alert" className="text-destructive text-sm">
-                      {adoption.error.message}
-                    </p>
-                  )}
-                  {selected.videoUrl && (
-                    <div className="space-y-2">
+                    ) : videoInput === "asset-references" ? (
                       <p className="text-muted-foreground text-sm">
-                        {videoReady ? "本镜视频预览" : "上一版视频预览"}
+                        选择 Muse
+                        视频。模型根据已匹配的资产图和分镜描述构图。即梦视频请使用视频画板。
                       </p>
-                      <video
-                        aria-label={
-                          videoReady ? "本镜视频预览" : "上一版视频预览"
-                        }
-                        src={selected.videoUrl}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        className="mx-auto max-h-[54vh] w-full rounded-lg bg-black"
-                      />
-                    </div>
+                    ) : videoInput === "previous-tail" ? (
+                      <p className="text-muted-foreground text-sm">
+                        使用上一镜实际最后一帧起画，适合同场连续动作。
+                      </p>
+                    ) : null}
+                  </div>
+                )}
+                {shot && (
+                  <ProductionPromptPreflight
+                    key={selected.id}
+                    projectId={projectId}
+                    sceneId={selected.id}
+                    configId={videoConfig}
+                    revision={`${editor.projectUpdatedAt}:${storyboard.query.dataUpdatedAt}`}
+                    busy={
+                      storyboard.mutation.isPending ||
+                      editor.updateSceneMutation.isPending
+                    }
+                    onChoose={choose}
+                  />
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    className={`${styles.action} min-h-11`}
+                    disabled={
+                      Boolean(currentBlock) ||
+                      isGenerating ||
+                      batch ||
+                      (!!shot && !videoConfig) ||
+                      videoSaving
+                    }
+                    onClick={() => submit(selected)}
+                  >
+                    {isGenerating ? (
+                      <Loader2 aria-hidden="true" className="animate-spin" />
+                    ) : (
+                      <Video aria-hidden="true" />
+                    )}
+                    {isGenerating
+                      ? "正在生成本镜视频…"
+                      : videoReady
+                        ? "重新生成本镜视频"
+                        : selected.videoStatus === "FAILED"
+                          ? "重试生成本镜视频"
+                          : "生成本镜视频"}
+                  </Button>
+                  {videoReady && !inEdit && (
+                    <Button
+                      variant="outline"
+                      className="min-h-11"
+                      disabled={adoption.isPending}
+                      onClick={() =>
+                        adoption.mutate({
+                          id: selected.id,
+                          videoUrl: selected.videoUrl!,
+                        })
+                      }
+                    >
+                      {adoption.isPending
+                        ? "正在加入视频编辑…"
+                        : "加入视频编辑"}
+                    </Button>
                   )}
-                </section>
-              }
-              selectedImageConfig={imageConfig}
-              onImageConfigChange={setImageConfig}
-              onOpenMultiImageDialog={() => setMultiImage(true)}
-              onUpdateScene={(sceneId, data) =>
-                editor.updateSceneMutation.mutate({ sceneId, data })
-              }
-              onGenerateImage={(sceneId, scene, count) => {
-                void anchor.ensureAnchors().then((ok) => {
-                  if (ok)
-                    generation.generateImageMutation.mutate({
-                      sceneId,
-                      scene,
-                      count,
-                      imageConfigId: imageConfig,
-                    });
-                });
-              }}
-              onIterateImage={(sceneId, scene, note) =>
-                generation.generateImageMutation.mutate({
-                  sceneId,
-                  scene,
-                  note,
-                  iterate: true,
-                  imageConfigId: imageConfig,
-                })
-              }
-              isGeneratingImage={generation.generateImageMutation.isPending}
-              projectCharacters={project.characters}
-              onCharacterRoleChange={(sceneId, orderedIds) =>
-                editor.updateSceneMutation.mutate({
-                  sceneId,
-                  data: { selectedCharacterIds: orderedIds },
-                })
-              }
-            />
-          )}
+                  {inEdit && (
+                    <Link
+                      className="text-primary text-sm underline"
+                      href={`${editingHref}?scene=${encodeURIComponent(selected.id)}`}
+                    >
+                      已加入 · 打开视频编辑
+                    </Link>
+                  )}
+                </div>
+                {!isGenerating &&
+                  (currentBlock || videoSaving || (!!shot && !videoConfig)) && (
+                    <p role="status" className="text-muted-foreground text-sm">
+                      <span>
+                        {currentBlock ||
+                          (videoSaving
+                            ? "正在保存本镜设置，保存后可生成视频。"
+                            : "请在视频设置中选择模型。")}
+                      </span>
+                      {storyboardBlock && storyboard.query.isError && (
+                        <button
+                          type="button"
+                          className="text-primary ml-2 underline"
+                          onClick={() => void storyboard.query.refetch()}
+                        >
+                          重新读取分镜
+                        </button>
+                      )}
+                      {currentBlock === "请先生成本镜首帧" && (
+                        <a
+                          className="text-primary ml-2 underline"
+                          href="#storyboard-first-frame"
+                        >
+                          打开首帧工具
+                        </a>
+                      )}
+                      {currentBlock === "请先匹配本镜资产" && (
+                        <a
+                          className="text-primary ml-2 underline"
+                          href="#storyboard-references"
+                        >
+                          查看参考素材
+                        </a>
+                      )}
+                    </p>
+                  )}
+                {selected.videoStatus === "FAILED" && !isGenerating && (
+                  <p role="alert" className="text-destructive text-sm">
+                    视频生成失败，可调整设置后重试。
+                  </p>
+                )}
+                {adoption.error && adoption.variables?.id === selected.id && (
+                  <p role="alert" className="text-destructive text-sm">
+                    {adoption.error.message}
+                  </p>
+                )}
+                {selected.videoUrl && (
+                  <div className="space-y-2">
+                    <p className="text-muted-foreground text-sm">
+                      {videoReady ? "本镜视频预览" : "上一版视频预览"}
+                    </p>
+                    <video
+                      aria-label={
+                        videoReady ? "本镜视频预览" : "上一版视频预览"
+                      }
+                      src={selected.videoUrl}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="mx-auto max-h-[54vh] w-full rounded-lg bg-black"
+                    />
+                  </div>
+                )}
+              </section>
+            }
+            selectedImageConfig={imageConfig}
+            onImageConfigChange={setImageConfig}
+            onOpenMultiImageDialog={() => setMultiImage(true)}
+            onUpdateScene={(sceneId, data) =>
+              editor.updateSceneMutation.mutate({ sceneId, data })
+            }
+            onGenerateImage={(sceneId, scene, count) => {
+              void anchor.ensureAnchors().then((ok) => {
+                if (ok)
+                  generation.generateImageMutation.mutate({
+                    sceneId,
+                    scene,
+                    count,
+                    imageConfigId: imageConfig,
+                  });
+              });
+            }}
+            onIterateImage={(sceneId, scene, note) =>
+              generation.generateImageMutation.mutate({
+                sceneId,
+                scene,
+                note,
+                iterate: true,
+                imageConfigId: imageConfig,
+              })
+            }
+            isGeneratingImage={generation.generateImageMutation.isPending}
+            projectCharacters={project.characters}
+            onCharacterRoleChange={(sceneId, orderedIds) =>
+              editor.updateSceneMutation.mutate({
+                sceneId,
+                data: { selectedCharacterIds: orderedIds },
+              })
+            }
+          />
         </div>
       ) : (
         <p className="text-muted-foreground px-6 py-8">
@@ -908,31 +1096,7 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
           }}
         />
       )}
-      {review &&
-        project.generationParams?.producerReview?.createdByProducer && (
-          <ProducerReviewDialog
-            isOpen
-            project={project}
-            updateProject={editor.updateProject}
-            invalidateProject={editor.invalidateProject}
-            onEnsureAnchors={anchor.ensureAnchors}
-            onJumpToScene={(sceneId) => {
-              choose(sceneId);
-              setReview(false);
-            }}
-            onClose={() => setReview(false)}
-          />
-        )}
-      {anchor.anchorPrompt && (
-        <CharacterAnchorDialog
-          missing={anchor.anchorPrompt.missing}
-          isAnchoring={anchor.isAnchoring}
-          anchorProgress={anchor.anchorProgress}
-          onConfirmAnchor={anchor.anchorPrompt.onConfirmAnchor}
-          onSkip={anchor.anchorPrompt.onSkip}
-          onCancel={anchor.anchorPrompt.onCancel}
-        />
-      )}
+      {projectDialogs}
     </main>
   );
 }

@@ -153,6 +153,19 @@ describe("Muse2API 视频适配", () => {
     expect(deps.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("识别上游已结束的生成超时，不继续轮询或重新创建", async () => {
+    deps.fetch.mockResolvedValueOnce(
+      Response.json({
+        status: "failed",
+        error: "等待生成超时，未出现新的生成结果",
+      })
+    );
+    await expect(
+      generateMuseVideoToFile({ resumeTaskId: "timed_out" }, config, path)
+    ).rejects.toThrow("Muse 视频生成超时，未返回成片。");
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("校验尾帧和参考图数量，拒绝后无上游请求", async () => {
     await expect(
       generateMuseVideoToFile({ lastFrameImage: firstFrame }, config, path)

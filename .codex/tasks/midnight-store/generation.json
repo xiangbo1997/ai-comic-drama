@@ -1,0 +1,71 @@
+{
+  "canvasId": "cf340ac7-6412-4306-bc01-83f6e389cece",
+  "canvasUrl": "https://dreamina.capcut.com/ai-tool/ai-canvas/cf340ac7-6412-4306-bc01-83f6e389cece",
+  "images": {
+    "blue-rim-bowls": {
+      "nodeId": "node_28weakf79z",
+      "submitId": "704f7536-b73e-41ed-baea-7bdbea55fc97",
+      "resourceId": "0f9b79b9-de08-4807-8f22-12d8cb3c4b96"
+    },
+    "brass-key": {
+      "nodeId": "node_epfr2xxtzc",
+      "submitId": "bffe37e1-b3a3-4072-abd4-8061143ab4b9",
+      "resourceId": "68ffb69f-6328-442b-be5f-323ac6bb2547"
+    },
+    "chensuqin": {
+      "nodeId": "node_ww2k5dx4dj",
+      "submitId": "1eb6c352-05b8-472c-bb42-bc0cefb14365",
+      "resourceId": "a82341fb-d50d-442b-bc30-ba91b8e8b276"
+    },
+    "door-sign": {
+      "nodeId": "node_g1n2qts52r",
+      "submitId": "de9e68a8-8633-4925-a37d-1e5ca368e7f0",
+      "resourceId": "4ecac76c-fd27-43df-9d9b-d6cafbb349fd"
+    },
+    "dough-box": {
+      "nodeId": "node_gec5w6n6a8",
+      "submitId": "68aa515e-dcfd-4219-9831-bc60b0b2b011",
+      "resourceId": "f783c605-abc7-432f-a4aa-ac4304a179f1"
+    },
+    "ep01-opening": {
+      "nodeId": "node_kxgsbtsd2b",
+      "submitId": "d6655bf9-5a78-493b-998a-97c53625f84a",
+      "resourceId": "e20447d4-fe73-48ff-824d-b683e1776e1d"
+    },
+    "ep02-choice": {
+      "nodeId": "node_css1n2feh9",
+      "submitId": "4c8e220e-d5f1-4491-b52e-e299dd4564f8",
+      "resourceId": "d176140c-3d1b-4946-998d-4c4aa10f120e"
+    },
+    "ep03-no-scallion": {
+      "nodeId": "node_e2p21pnbx6",
+      "submitId": "53bee50b-154b-493a-a794-d1a46988f159",
+      "resourceId": "7d5d49f3-0f41-4707-a51a-7b40737d90d8"
+    },
+    "noodle-shop": {
+      "nodeId": "node_crqvb5c65d",
+      "submitId": "a33fcc6e-c845-4e42-9dce-44e8771cdc03",
+      "resourceId": "5637a43f-c5f1-46b5-a853-c9d0daa63023"
+    },
+    "phone": {
+      "nodeId": "node_19rs5dq3gt",
+      "submitId": "49efc1d0-99ed-4434-8cf2-b47aba2f8810",
+      "resourceId": "f0f410aa-e3fd-49dd-8d99-ddbbe7581617"
+    },
+    "receipt-printer": {
+      "nodeId": "node_8hffsc45zp",
+      "submitId": "39bc57e9-ecb1-4573-930e-85c0a6b0c8cf",
+      "resourceId": "1b75cc51-5a26-49c6-9cf0-f32120d87048"
+    },
+    "receipt-slip": {
+      "nodeId": "node_y2105sgzp3",
+      "submitId": "c38d4c60-78b5-4d0b-8150-091e3c1d203f",
+      "resourceId": "55c7073e-0102-4d1e-bd9b-534f1ca1c7cb"
+    },
+    "xuhe": {
+      "nodeId": "node_b0r6rc0jdg",
+      "submitId": "552505d6-5969-4387-aeb3-364c2483abe7",
+      "resourceId": "4ee91d9f-7a87-430c-930b-342182ee3c7f"
+    }
+  }
+}

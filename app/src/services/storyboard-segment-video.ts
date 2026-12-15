@@ -183,6 +183,8 @@ function generationError(error: unknown) {
   if (error instanceof GenerationJobError && [404, 409].includes(error.status))
     return changed;
   if (error instanceof Error) {
+    if (error.message.endsWith("Muse 视频生成超时，未返回成片。"))
+      return "Muse 视频生成超时，未返回成片。可重试本段或换一个视频模型。";
     const status = error.message.match(/HTTP (401|402|403|429)\b/)?.[1];
     if (status === "402")
       return "视频通道余额不足，请充值或选择其他模型后重试。";

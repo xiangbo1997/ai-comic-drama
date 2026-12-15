@@ -191,8 +191,11 @@ async function requestMuseVideo(
           const task = await statusResponse.json();
           const status =
             typeof task?.status === "string" ? task.status.toLowerCase() : "";
-          if (FAILED.has(status))
+          if (FAILED.has(status)) {
+            if (task.error === "等待生成超时，未出现新的生成结果")
+              throw new Error("Muse 视频生成超时，未返回成片。");
             throw new Error(`Muse 视频任务已结束（${status}）`);
+          }
           if (PENDING.has(status)) return { pending: true };
           if (!COMPLETED.has(status)) throw new Error("Muse 视频任务状态未知");
           // 本地部署 v1.6.14 在 /media 提供成片。只取返回文件名，鉴权始终使用配置源站。

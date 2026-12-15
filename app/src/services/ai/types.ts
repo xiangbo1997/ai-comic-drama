@@ -35,6 +35,7 @@ export interface LLMProvider {
       signal?: AbortSignal;
       headersTimeout?: number;
       disableRetries?: boolean;
+      stream?: boolean;
     }
   ): Promise<string>;
 }

@@ -119,7 +119,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2026-12-13-v15";
+export const WRITING_PROMPT_VERSION = "screenplay-2026-12-14-v17";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -1715,6 +1715,12 @@ export function preflightWritingGeneration(ctx: WritingGenerationContext) {
     ctx.action === "parse" || ctx.artifactKind === "idea"
       ? ""
       : `\n创作策略（${technique.label}）：${isReview ? technique.review : technique.draft}`;
+  const comicScriptFormat =
+    technique.id === "motion_comic" &&
+    ctx.action === "script" &&
+    ctx.artifactKind === "script"
+      ? `\n每场的第一行按「${ctx.unit?.order ?? 1}-1 内 夜 旧面馆」的格式输出。使用半角连字符，编号、内或外、日或夜、地点之间用空格，第二场用 ${ctx.unit?.order ?? 1}-2。用实际地点替换示例，场次行不加标题符号、括号或冒号。随后写人物行、道具行、△动作行和角色名：台词。写完 text 后再填写 events.evidence，从同一个最终 text 复制一段连续可见动作，保持每个字和标点，避免拼接两行或引用对白总结。`
+      : "";
   const specification = settings.specification;
   const episodeInstruction =
     ctx.action !== "parse" && specification.medium === "short_drama"
@@ -1785,7 +1791,7 @@ export function preflightWritingGeneration(ctx: WritingGenerationContext) {
       : "";
   const systemBase =
     ctx.artifactKind === "idea" ? REQUIREMENTS_SYSTEM_BASE : SYSTEM_BASE;
-  const system = `${systemBase}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${repairScopeInstruction}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${factInstruction}${tagInstruction}${skillInstructions}${personalRules}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
+  const system = `${systemBase}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${repairScopeInstruction}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${factInstruction}${tagInstruction}${skillInstructions}${personalRules}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
   return { built, schema, isReview, system, reviewSkill };
 }
 
@@ -2009,6 +2015,9 @@ export async function generateWritingArtifact(
       // 网关可等待上游响应头 600 秒，额外留出排队及接收响应的时间。
       timeoutMs: 660_000,
       disableRetries: true,
+      stream:
+        ctx.settings.specification.medium === "short_drama" &&
+        ctx.settings.technique === "motion_comic",
       redactObservability: true,
     }
   );

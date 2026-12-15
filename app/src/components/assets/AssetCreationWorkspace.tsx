@@ -47,6 +47,13 @@ type Saved = {
 };
 const SOURCES_URL = "/api/timed-storyboard/sources";
 
+function readSavedSource(scope: string, version: string) {
+  const params = new URLSearchParams({ scope, version });
+  return assetRequest<Source & { document: TimedDocument }>(
+    `${SOURCES_URL}?${params}`
+  );
+}
+
 interface WorkspaceProps {
   userId: string;
   initialProjectId?: string;
@@ -152,7 +159,7 @@ function AssetCreationEditor({
   const [projectId, setProjectId] = useState(
     initialProjectId ?? progress?.projectId ?? ""
   );
-  const [projectTitle, setProjectTitle] = useState("");
+  const [projectTitleDraft, setProjectTitleDraft] = useState<string>();
   const [createdProject, setCreatedProject] = useState<AssetProject>();
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [scope, setScope] = useState(initialScope ?? progress?.scope ?? "");
@@ -202,6 +209,35 @@ function AssetCreationEditor({
   const selectedSource = sources.data?.items.find(
     (item) => item.scope === scope
   );
+  const prefillLinkedName =
+    showProjectForm &&
+    !projectId &&
+    mode === "internal" &&
+    !!initialScope &&
+    !!scope &&
+    !!version &&
+    !!episodeId;
+  const selectedVersionMatches = selectedSource?.version === Number(version);
+  const linkedSource = useQuery({
+    queryKey: ["timed-storyboard-source", scope, version],
+    queryFn: () => readSavedSource(scope, version ?? ""),
+    enabled: prefillLinkedName && !sources.isPending && !selectedVersionMatches,
+    retry: false,
+  });
+  const namingSource = selectedVersionMatches
+    ? selectedSource
+    : linkedSource.data;
+  const episodeTitle = prefillLinkedName
+    ? namingSource?.episodes.find(({ id }) => id === episodeId)?.title.trim()
+    : undefined;
+  const seriesTitle = scope.startsWith("writing:")
+    ? namingSource?.title.trim()
+    : undefined;
+  const suggestedProjectTitle =
+    episodeTitle && seriesTitle && seriesTitle !== episodeTitle
+      ? `${seriesTitle} · ${episodeTitle}`
+      : (episodeTitle ?? "");
+  const projectTitle = projectTitleDraft ?? suggestedProjectTitle.slice(0, 120);
   const project =
     projects.data?.find(({ id }) => id === projectId) ??
     (createdProject?.id === projectId ? createdProject : undefined);
@@ -249,6 +285,8 @@ function AssetCreationEditor({
     }
     setAssetLocation({ kind: undefined, id: undefined });
     setProjectId(id);
+    setShowProjectForm(false);
+    setProjectTitleDraft(undefined);
   };
   const createProject = useMutation({
     mutationFn: () =>
@@ -259,8 +297,6 @@ function AssetCreationEditor({
     onSuccess: (created) => {
       setCreatedProject(created);
       selectProject(created.id);
-      setShowProjectForm(false);
-      setProjectTitle("");
       void client.invalidateQueries({ queryKey: ["asset-projects"] });
     },
   });
@@ -291,14 +327,10 @@ function AssetCreationEditor({
           candidates: extractStoryboardAssets(board.boards),
         };
       }
-      const params = new URLSearchParams({ scope });
       const resolvedVersion = version ?? selectedSource?.version?.toString();
       if (!resolvedVersion)
         throw new Error("无法确认分镜版本，请重新选择已保存的分镜。");
-      params.set("version", resolvedVersion);
-      const selected = await assetRequest<Source & { document: TimedDocument }>(
-        `${SOURCES_URL}?${params}`
-      );
+      const selected = await readSavedSource(scope, resolvedVersion);
       const boards = episodeId
         ? selected.document.boards.filter(
             (board) => board.episodeId === episodeId
@@ -558,9 +590,18 @@ function AssetCreationEditor({
                     required
                     value={projectTitle}
                     maxLength={120}
-                    onChange={(event) => setProjectTitle(event.target.value)}
+                    onChange={(event) =>
+                      setProjectTitleDraft(event.target.value)
+                    }
                   />
                 </label>
+                {prefillLinkedName &&
+                  projectTitleDraft === undefined &&
+                  (sources.isPending || linkedSource.isFetching) && (
+                    <p role="status" className="text-muted-foreground text-xs">
+                      正在读取分镜名称…
+                    </p>
+                  )}
                 <Button
                   type="submit"
                   disabled={

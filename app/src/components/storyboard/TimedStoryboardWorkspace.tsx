@@ -441,6 +441,8 @@ function BoardEditor({
   );
   const episode = parsed.episodes.find((item) => item.id === selected);
   const seedance = current.options.skill === "seedance_15";
+  const motionComic =
+    current.mode === "script" && current.options.skill === "motion_comic";
   const issues = board
     ? inspectStoryboardTiming(board, { forProduction: true })
     : [];
@@ -671,20 +673,21 @@ function BoardEditor({
       setOptions({ [key]: text });
       setFeedback(`已读取 ${file.name}`);
     });
-  const replace = (boards: TimedEpisode[]) => {
+  const withBoards = (boards: TimedEpisode[]): TimedDocument => {
     const merged = new Map(
       current.boards.map((entry) => [entry.episodeId, entry])
     );
     boards.forEach((entry) => merged.set(entry.episodeId, entry));
     const order = ids.length ? ids : boards.map((entry) => entry.episodeId);
-    update({
+    return {
       ...current,
       boards: order.flatMap((id) => {
         const value = merged.get(id);
         return value ? [value] : [];
       }),
-    });
+    };
   };
+  const replace = (boards: TimedEpisode[]) => update(withBoards(boards));
   const generate = (all: boolean) => {
     if (hasOpenEdit) throw new Error("请先应用或取消镜头编辑。");
     const options = timedOptionsSchema.parse(current.options);
@@ -706,31 +709,28 @@ function BoardEditor({
     setHits(null);
     setFeedback(`已生成 ${targets.length} ${unitLabel}时序草稿，可细化和审阅`);
   };
-  const save = async () => {
+  const save = async (document = current) => {
     if (hasOpenEdit) throw new Error("请先应用或取消镜头编辑。");
     if (sourceChanged) throw new Error("请先导入当前输入区的原稿");
     if (setChoice && assetSetBlocked)
       throw new Error("请等资产套装关联完成后再保存。");
-    validateStoryboardDocument(current);
+    validateStoryboardDocument(document);
+    const savedDocument = assetSet.data
+      ? {
+          ...document,
+          assetSet: { id: assetSet.data.id, name: assetSet.data.name },
+        }
+      : document;
     const result = (await (
       await request(endpoint, {
         action: "save",
         expectedVersion: version,
-        document: {
-          ...current,
-          ...(assetSet.data
-            ? { assetSet: { id: assetSet.data.id, name: assetSet.data.name } }
-            : {}),
-        },
+        document: savedDocument,
       })
     ).json()) as { version: number };
     if (result.version !== version) setHandoffs({});
     setVersion(result.version);
-    if (assetSet.data)
-      setCurrent({
-        ...current,
-        assetSet: { id: assetSet.data.id, name: assetSet.data.name },
-      });
+    setCurrent(savedDocument);
     setDirty(false);
     setFeedback(`已保存版本 ${result.version}`);
     return result.version;
@@ -754,22 +754,38 @@ function BoardEditor({
   };
   const direct = async () => {
     if (!board || !model.configId || directorBlock) return;
+    const targetVersion =
+      (seedance || motionComic) && (dirty || !version) ? await save() : version;
+    await submitDirector(board.episodeId, targetVersion);
+  };
+  const submitDirector = async (episodeId: string, targetVersion: number) => {
     try {
-      const targetVersion =
-        seedance && (dirty || !version) ? await save() : version;
       await request(endpoint, {
         action: "direct",
         expectedVersion: targetVersion,
-        episodeId: board.episodeId,
+        episodeId,
+        ...(motionComic && { background: true }),
         settings: timedDirectorOptionsSchema.parse(current.options),
         ...model,
       });
       setFeedback(
-        seedance ? "请查看本集的分镜生成回执。" : "请查看本集的导演细化回执。"
+        motionComic
+          ? "已提交本集分镜生成，完成后可查看候选。"
+          : "已收到导演回执，可查看本集分镜结果。"
       );
     } finally {
       await directorQuery.refetch();
     }
+  };
+  const generateMotionComic = async () => {
+    if (!episode || !canGenerateSelected || !model.configId || directorBlock)
+      return;
+    const options = timedOptionsSchema.parse(current.options);
+    const draft = buildTimedEpisode(episode, options, assetSet.data);
+    const targetVersion = await save(withBoards([draft]));
+    setHits(null);
+    setFeedback("时序已保存，正在生成镜头画面、表演和接镜。");
+    await submitDirector(draft.episodeId, targetVersion);
   };
   const commitEdit = () => {
     const edited = timedEpisodeSchema.parse(JSON.parse(rawBoard || ""));
@@ -869,19 +885,38 @@ function BoardEditor({
     : hasOpenEdit
       ? "请先应用或取消正在进行的镜头编辑。"
       : undefined;
+  const assetCreationBlock =
+    directorRunning || pending === "direct"
+      ? "本集分镜生成中，请等待处理完成。"
+      : (editBlock ??
+        (dirty || !version
+          ? "请先保存分镜更改。"
+          : sourceStale
+            ? "来源正文已更新，请读取来源并重新导入。"
+            : busy
+              ? "请等待当前操作完成。"
+              : undefined));
   const lockBlock = lockedShot
     ? `${lockedShot.id} 已锁定。请解除锁定后重新生成本集。`
     : undefined;
   const directorBlock =
     editBlock ??
+    (motionComic && sourceStale
+      ? "来源正文已更新，请先重新导入。"
+      : undefined) ??
     (seedance && current.mode === "table"
       ? "请先导入剧本原文，再按即梦预设生成。"
       : undefined) ??
-    (seedance ? lockBlock : undefined) ??
-    (seedance && (dirty || !version) && setChoice && assetSetBlocked
+    (seedance || motionComic ? lockBlock : undefined) ??
+    ((seedance || motionComic) &&
+    (dirty || !version || !board) &&
+    setChoice &&
+    assetSetBlocked
       ? "请先完成资产套装关联。"
       : undefined) ??
-    (!seedance && (dirty || !version) ? "保存分镜后可细化。" : undefined);
+    (!seedance && !motionComic && (dirty || !version)
+      ? "保存分镜后可细化。"
+      : undefined);
   const replanBlock = editBlock ?? lockBlock;
   const directorButton = (
     <button
@@ -900,24 +935,31 @@ function BoardEditor({
           : "AI 导演细化本集"}
     </button>
   );
+  const directorModel = (
+    <ModelSelector
+      category="LLM"
+      size="sm"
+      value={model.configId}
+      autoSelect={seedance || motionComic}
+      disabled={busy || directorRunning}
+      onChange={(configId, modelId) =>
+        setModel((previous) =>
+          previous.configId === configId && previous.modelId === modelId
+            ? previous
+            : { configId, modelId }
+        )
+      }
+    />
+  );
+  const showDirectorCandidate = () => {
+    if (currentReceipt?.board)
+      setCandidate({ base: current, boards: [currentReceipt.board] });
+  };
   const directorControls = (
     <>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span>文字模型</span>
-        <ModelSelector
-          category="LLM"
-          size="sm"
-          value={model.configId}
-          autoSelect={seedance}
-          disabled={busy || directorRunning}
-          onChange={(configId, modelId) =>
-            setModel((previous) =>
-              previous.configId === configId && previous.modelId === modelId
-                ? previous
-                : { configId, modelId }
-            )
-          }
-        />
+        {directorModel}
         {directorButton}
       </div>
       {(directorBlock || (!model.configId && !directorRunning)) && (
@@ -939,10 +981,7 @@ function BoardEditor({
           type="button"
           className={button}
           disabled={busy || dirty || hasOpenEdit || sourceChanged}
-          onClick={() => {
-            if (currentReceipt.board)
-              setCandidate({ base: current, boards: [currentReceipt.board] });
-          }}
+          onClick={showDirectorCandidate}
         >
           查看导演候选
         </button>
@@ -1343,15 +1382,11 @@ function BoardEditor({
           >
             {pending === "generate-all" ? `正在${bulkLabel}…` : bulkLabel}
           </button>
-          {!!current.boards.length &&
-            version > 0 &&
-            !dirty &&
-            !busy &&
-            !sourceChanged && (
-              <Link className={primary} href={assetCreationHref()}>
-                去创建剧集资产
-              </Link>
-            )}
+          {!!current.boards.length && !assetCreationBlock && (
+            <Link className={button} href={assetCreationHref()}>
+              去创建剧集资产
+            </Link>
+          )}
           <button
             className={button}
             disabled={busy || !current.boards.length}
@@ -1595,6 +1630,31 @@ function BoardEditor({
                   )}
                   {board && (
                     <>
+                      {assetCreationBlock ? (
+                        <div className="space-y-1">
+                          <button
+                            className={primary}
+                            type="button"
+                            disabled
+                            aria-describedby="timed-asset-creation-block"
+                          >
+                            创建本集资产
+                          </button>
+                          <p
+                            id="timed-asset-creation-block"
+                            className="text-muted-foreground text-xs"
+                          >
+                            {assetCreationBlock}
+                          </p>
+                        </div>
+                      ) : (
+                        <Link
+                          className={primary}
+                          href={assetCreationHref(board.episodeId)}
+                        >
+                          创建本集资产
+                        </Link>
+                      )}
                       <details className="relative">
                         <summary className={`${button} cursor-pointer`}>
                           本集更多
@@ -1631,14 +1691,6 @@ function BoardEditor({
                           >
                             下载本章分镜 JSON
                           </button>
-                          {version > 0 && !dirty && !busy && !sourceChanged && (
-                            <Link
-                              className={button}
-                              href={assetCreationHref(board.episodeId)}
-                            >
-                              去创建本章资产
-                            </Link>
-                          )}
                           <button
                             className={button}
                             disabled={readOnly || busy || editingShot !== null}
@@ -1733,11 +1785,60 @@ function BoardEditor({
               {!readOnly && (
                 <div className="border-border bg-card sticky bottom-2 z-10 space-y-2 rounded-lg border px-3 py-2 shadow-sm lg:static lg:shadow-none">
                   <div className="flex flex-wrap items-center gap-2">
-                    {!canGenerateSelected &&
-                    (dirty ||
-                      hasOpenEdit ||
-                      sourceChanged ||
-                      (board && !version)) ? (
+                    {motionComic &&
+                    (pending === "direct" || directorRunning) ? (
+                      <button
+                        className={primary}
+                        type="button"
+                        disabled
+                        aria-busy
+                      >
+                        正在生成本集分镜…
+                      </button>
+                    ) : motionComic &&
+                      currentReceipt?.board &&
+                      !candidate &&
+                      !dirty ? (
+                      <button
+                        className={primary}
+                        type="button"
+                        disabled={busy || !!editBlock || sourceStale}
+                        onClick={showDirectorCandidate}
+                      >
+                        查看本集分镜候选
+                      </button>
+                    ) : motionComic && canGenerateSelected && episode ? (
+                      <button
+                        className={primary}
+                        type="button"
+                        disabled={busy || !model.configId || !!directorBlock}
+                        onClick={() =>
+                          void handle(generateMotionComic, "direct")
+                        }
+                      >
+                        生成本集分镜
+                      </button>
+                    ) : motionComic &&
+                      board &&
+                      !board.directorOptions &&
+                      !candidate &&
+                      !dirty &&
+                      currentReceipt?.status !== "unknown" ? (
+                      <button
+                        className={primary}
+                        type="button"
+                        disabled={busy || !model.configId || !!directorBlock}
+                        onClick={() => void handle(direct, "direct")}
+                      >
+                        {currentReceipt?.status === "invalid"
+                          ? "重试生成本集分镜"
+                          : "生成本集分镜"}
+                      </button>
+                    ) : !canGenerateSelected &&
+                      (dirty ||
+                        hasOpenEdit ||
+                        sourceChanged ||
+                        (board && !version)) ? (
                       <button
                         className={primary}
                         disabled={busy || hasOpenEdit || sourceChanged}
@@ -1801,6 +1902,35 @@ function BoardEditor({
                       </button>
                     )}
                   </div>
+                  {motionComic &&
+                    canGenerateSelected &&
+                    pending !== "direct" && (
+                      <details className="text-sm">
+                        <summary className="text-muted-foreground cursor-pointer">
+                          {model.configId ? "分镜模型" : "分镜模型与时序草稿"}
+                        </summary>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          {directorModel}
+                          <button
+                            className={button}
+                            disabled={busy}
+                            onClick={() =>
+                              void handle(() => generate(false), "generate-one")
+                            }
+                          >
+                            仅生成时序草稿
+                          </button>
+                        </div>
+                      </details>
+                    )}
+                  {motionComic && canGenerateSelected && !busy && (
+                    <p className="text-muted-foreground text-xs">
+                      {directorBlock ??
+                        (!model.configId
+                          ? "需要已通过连通性测试的文字模型。"
+                          : "生成后可先预览候选，再应用到本集。")}
+                    </p>
+                  )}
                   {blockedHandoff &&
                     (board || sourceChanged || hasOpenEdit) && (
                       <p className="text-muted-foreground text-sm">
@@ -1863,6 +1993,11 @@ function BoardEditor({
                   {directorControls}
                 </details>
               )}
+              {motionComic && currentReceipt?.status === "unknown" && (
+                <p role="status" className="text-muted-foreground text-sm">
+                  本次生成结果待核对，已保存时序草稿。请查看文字模型通道的任务记录。
+                </p>
+              )}
               {board && !readOnly && currentReceipt?.status === "invalid" && (
                 <p role="status" className="text-sm">
                   {currentReceipt.issue}
@@ -1900,15 +2035,26 @@ function BoardEditor({
                       sourceChanged ||
                       candidate.base !== current
                     }
-                    onClick={() => {
-                      replace(candidate.boards);
-                      if (currentReceipt)
-                        setDismissedReceipt(currentReceipt.id);
-                      setCandidate(null);
-                      setFeedback("已应用候选。请保存分镜更改。");
-                    }}
+                    aria-busy={pending === "apply-candidate" || undefined}
+                    onClick={() =>
+                      void handle(async () => {
+                        if (motionComic) {
+                          await save(withBoards(candidate.boards));
+                        } else {
+                          replace(candidate.boards);
+                          setFeedback("已应用候选。请保存分镜更改。");
+                        }
+                        if (currentReceipt)
+                          setDismissedReceipt(currentReceipt.id);
+                        setCandidate(null);
+                      }, "apply-candidate")
+                    }
                   >
-                    应用候选到草稿
+                    {motionComic
+                      ? pending === "apply-candidate"
+                        ? "正在应用并保存分镜…"
+                        : "应用并保存分镜"
+                      : "应用候选到草稿"}
                   </button>{" "}
                   <button
                     type="button"

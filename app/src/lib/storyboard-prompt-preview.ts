@@ -5,12 +5,19 @@ import {
 } from "@/lib/video-storyboard";
 
 const assetLabels = { character: "角色", location: "场景", prop: "道具" };
-type Reference = { name: string; kind: AssetKind; version: string };
+type Reference = {
+  name: string;
+  kind: AssetKind;
+  version: string;
+  previewUrl?: string;
+};
 export type StoryboardVideoSlot = {
   slot: string;
   name: string;
   purpose: string;
   version: string;
+  kind?: AssetKind;
+  previewUrl?: string;
 };
 export type StoryboardPromptShot = {
   id: string;
@@ -100,7 +107,7 @@ export function storyboardProductionSegmentShots(
 
 export function storyboardVideoSlots(
   protocol: string,
-  first: { name: string; version: string } | null,
+  first: { name: string; version: string; previewUrl?: string } | null,
   references: Reference[]
 ): StoryboardVideoSlot[] {
   const muse = protocol === "muse2api" || protocol === "jimeng-cli";
@@ -109,11 +116,13 @@ export function storyboardVideoSlots(
       ? [{ ...first, slot: muse ? "[图1]" : "首帧", purpose: "运动起点" }]
       : []),
     ...(muse
-      ? references.map(({ name, kind, version }, index) => ({
+      ? references.map(({ name, kind, version, previewUrl }, index) => ({
           slot: `[图${index + (first ? 2 : 1)}]`,
           name: storyboardPreviewText(name),
           purpose: `${assetLabels[kind]}参考`,
           version,
+          kind,
+          ...(previewUrl && { previewUrl }),
         }))
       : []),
   ];

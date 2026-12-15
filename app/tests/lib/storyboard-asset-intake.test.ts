@@ -149,6 +149,48 @@ describe("storyboard asset intake", () => {
     );
   });
 
+  it("keeps explicitly bound props and their text even when the shot uses a generic description", () => {
+    const [episode] = parseTraditionalScript(
+      "第一集\n1-1 面馆\n道具：纸杯、白黑小票机、神秘小票\n△一张白纸往前顶。"
+    ).episodes;
+    const board = buildTimedEpisode(episode, timedDefaults);
+    const [shot] = board.scenes[0].segments[0].shots;
+    shot.direction = {
+      intent: "建立异常",
+      focus: "纸口",
+      framingReason: "看清出纸",
+      cameraPosition: "柜台外侧",
+      axisSide: "neutral",
+      performance: "白纸顶出",
+      cut: "切许禾反应",
+      role: "detail",
+      characters: [],
+      props: ["白黑小票机", "神秘小票"],
+      performanceMs: 1000,
+      pauseMs: 0,
+    };
+    shot.evidenceLayers = [
+      {
+        prop: "神秘小票",
+        assetId: "receipt-slip",
+        sourceLine: 4,
+        text: "把店还给我",
+        x: 0.25,
+        y: 0.25,
+        width: 0.5,
+        height: 0.15,
+        startMs: 0,
+        endMs: 1000,
+      },
+    ];
+    const props = extractStoryboardAssets([board]).filter(
+      ({ kind }) => kind === "prop"
+    );
+    expect(props.map(({ name }) => name)).toEqual(["白黑小票机", "神秘小票"]);
+    expect(props[0].description).toContain("一张白纸往前顶。");
+    expect(props[1].displayText).toBe("把店还给我");
+  });
+
   it("keeps action-only phone displays and reclassifies paperwork in text imports", () => {
     const text = [
       "第一集",

@@ -4,6 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import {
   videoEditClipSchema,
@@ -17,6 +19,7 @@ import {
 import {
   assertAssetSceneOutputsCurrent,
   createAssetMediaDownloader,
+  privateRenderId,
   snapshotAssetDownstream,
 } from "@/services/assets/downstream";
 import { WritingHttpError } from "@/services/screenplay/errors";
@@ -68,7 +71,8 @@ async function probeVideo(
   userId: string,
   projectId: string,
   sceneId: string,
-  url: string
+  url: string,
+  kind: "video" | "segment-video" = "video"
 ) {
   const snapshot = await snapshotAssetDownstream(
     userId,
@@ -77,7 +81,7 @@ async function probeVideo(
     [url]
   );
   const render = snapshot.parents.find((parent) => parent.url === url);
-  if (render && (render.kind !== "video" || render.sceneId !== sceneId))
+  if (render && (render.kind !== kind || render.sceneId !== sceneId))
     throw new WritingHttpError("视频素材与所选分镜不一致", 409);
 
   const directory = await mkdtemp(path.join(tmpdir(), "ai-comic-video-edit-"));
@@ -151,6 +155,66 @@ async function probeVideo(
   }
 }
 
+const segmentManifest = z.object({
+  sceneIds: z.array(z.string().min(1).max(128)).min(2).max(150),
+});
+const segmentResult = z.object({
+  videoUrl: z.string().startsWith("/api/asset-renders/"),
+});
+
+async function segmentEditSource(
+  userId: string,
+  projectId: string,
+  taskId: string,
+  db: Prisma.TransactionClient
+) {
+  const task = await db.generationTask.findFirst({
+    where: {
+      id: taskId,
+      projectId,
+      type: "VIDEO_GENERATE",
+      status: "COMPLETED",
+      input: { path: ["userId"], equals: userId },
+    },
+    select: { output: true },
+  });
+  const output = segmentResult.safeParse(task?.output);
+  if (!output.success)
+    throw new WritingHttpError("该段视频尚未生成完成或不属于当前作品", 404);
+  const videoUrl = output.data.videoUrl;
+  const render = await db.libraryAssetRender.findFirst({
+    where: {
+      id: privateRenderId(videoUrl) ?? "",
+      userId,
+      kind: "segment-video",
+      jobId: taskId,
+    },
+    select: { id: true, sceneId: true, inputManifest: true },
+  });
+  const manifest = segmentManifest.safeParse(render?.inputManifest);
+  if (
+    !render ||
+    !manifest.success ||
+    manifest.data.sceneIds[0] !== render.sceneId
+  )
+    throw new WritingHttpError("该段视频的来源镜头待核对", 409);
+  const { sceneIds } = manifest.data;
+  const scenes = await db.scene.findMany({
+    where: { projectId, id: { in: sceneIds } },
+    select: { id: true, order: true },
+  });
+  const first = scenes.find(({ id }) => id === render.sceneId);
+  if (!first || scenes.length !== sceneIds.length)
+    throw new WritingHttpError("该段的来源镜头已变化，请重新核对", 409);
+  return {
+    renderId: render.id,
+    anchorId: first.id,
+    sourceOrder: first.order,
+    sceneIds,
+    videoUrl,
+  };
+}
+
 async function assertSpeechFits(
   userId: string,
   projectId: string,
@@ -219,6 +283,46 @@ export async function updateVideoEditTimeline(
   action: VideoEditAction
 ) {
   let target: VideoEditClip | undefined;
+  if (action.action === "adopt-segment") {
+    const workspace = await readVideoEditWorkspace(userId, projectId);
+    const source = await segmentEditSource(
+      userId,
+      projectId,
+      action.taskId,
+      prisma
+    );
+    if (
+      workspace.timeline.clips.some(
+        ({ videoUrl }) => videoUrl === source.videoUrl
+      )
+    )
+      return workspace.timeline;
+    const media = await probeVideo(
+      userId,
+      projectId,
+      source.anchorId,
+      source.videoUrl,
+      "segment-video"
+    );
+    const id = `segment:${source.renderId}`;
+    target = videoEditClipSchema.parse({
+      clipId: id,
+      sceneId: id,
+      sourceSceneIds: source.sceneIds,
+      sourceOrder: source.sourceOrder,
+      sourceVersion: source.renderId,
+      videoUrl: source.videoUrl,
+      imageUrl: null,
+      audioUrl: null,
+      sourceDurationMs: media.durationMs,
+      startMs: 0,
+      endMs: media.durationMs,
+      speed: 1,
+      dialogue: null,
+      narration: null,
+      hasEmbeddedAudio: media.hasEmbeddedAudio,
+    });
+  }
   if (action.action === "edit") {
     const { timeline } = await readVideoEditWorkspace(userId, projectId);
     const clip = timeline.clips.find(
@@ -306,7 +410,20 @@ export async function updateVideoEditTimeline(
     if (target && current?.videoUrl === target.videoUrl) return state;
     if ("expectedVersion" in action && action.expectedVersion !== state.version)
       throw new WritingHttpError("剪辑已在其他页面更新，请重新读取后保存", 409);
-    if (target) {
+    if (target && action.action === "adopt-segment") {
+      if (clips.some(({ videoUrl }) => videoUrl === target?.videoUrl))
+        return state;
+      const source = await segmentEditSource(
+        userId,
+        projectId,
+        action.taskId,
+        tx
+      );
+      if (source.videoUrl !== target.videoUrl)
+        throw new WritingHttpError("核对期间视频版本已变化，请刷新后重试", 409);
+      target.sourceOrder = source.sourceOrder;
+      target.sourceSceneIds = source.sceneIds;
+    } else if (target) {
       const matchingScenes = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM "Scene"
         WHERE id = ${target.sceneId} AND "projectId" = ${projectId}
@@ -346,10 +463,26 @@ export async function updateVideoEditTimeline(
           },
         };
       }
-    } else if (action.action === "adopt" && target) {
+    } else if (
+      (action.action === "adopt" || action.action === "adopt-segment") &&
+      target
+    ) {
       if (current)
         throw new WritingHttpError(
           "此分镜已加入，请在视频编辑中选择替换版本",
+          409
+        );
+      const chosen = new Set(target.sourceSceneIds ?? [target.sceneId]);
+      if (
+        clips.some(
+          (clip) =>
+            (action.action === "adopt-segment" ||
+              clip.sceneId.startsWith("segment:")) &&
+            (clip.sourceSceneIds ?? [clip.sceneId]).some((id) => chosen.has(id))
+        )
+      )
+        throw new WritingHttpError(
+          "时间线已有该范围的镜头。请先在视频编辑中处理重复片段",
           409
         );
       const sourceOrder = target.sourceOrder;

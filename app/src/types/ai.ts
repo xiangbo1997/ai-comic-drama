@@ -45,6 +45,8 @@ export interface LLMOptions {
   config?: AIServiceConfig;
   /** 已确认自动执行：禁止传输层重试，未知结果交由持久回执核对。 */
   disableRetries?: boolean;
+  /** 通过支持流式的兼容接口渐进接收，完成后仍返回整段正文。 */
+  stream?: boolean;
   /** 私有写作素材仅记录脱敏观测元数据，原文不进入外部trace。 */
   redactObservability?: boolean;
   /**

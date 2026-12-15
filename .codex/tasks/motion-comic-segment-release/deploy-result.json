@@ -1,0 +1,36 @@
+{
+  "ok": true,
+  "version": "motion-comic-segment-aec82588da37",
+  "rollback": "/backup/motion-comic-segment-aec82588da37-20261214T095520Z",
+  "routes": 22,
+  "static": 2,
+  "worker": {
+    "ok": true,
+    "schemaVersion": 1,
+    "version": "writing-worker-v1",
+    "enabled": true,
+    "noSubmissions": true
+  },
+  "workerPids": {
+    "screenplay": 704237,
+    "assets": 441062
+  },
+  "preview": {
+    "ok": true,
+    "widths": [
+      375,
+      1366
+    ],
+    "checks": [
+      "authenticated production editor",
+      "two-shot timeline",
+      "opening and closing state",
+      "confirmed image slot and thumbnail",
+      "original dialogue",
+      "segment submit available"
+    ],
+    "fixture": true,
+    "providerSubmissions": 0
+  },
+  "migrations": 0
+}

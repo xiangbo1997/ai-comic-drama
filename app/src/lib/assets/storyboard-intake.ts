@@ -78,6 +78,8 @@ type ShotEvidence = {
   details: string[];
   closeup?: boolean;
   sourceLine?: number;
+  props?: string[];
+  displayLayers?: Array<{ prop: string; text: string }>;
 };
 type SceneEvidence = {
   label: string;
@@ -231,6 +233,20 @@ function propScenes(scenes: SceneEvidence[], explicitProps: Set<string>) {
         phoneProp.test(name)
       );
       const collect = (shot: ShotEvidence, index: number) => {
+        const shotKey = shot.sourceLine
+          ? `line:${shot.sourceLine}`
+          : `shot:${index}`;
+        // 绑定和文字层已指明道具，即使画面只写「纸往前顶」也保留该物件。
+        for (const name of shot.props ?? []) {
+          const object = addObject(name, true);
+          object?.shots.add(shotKey);
+          if (shot.details[0]) object?.details.add(shot.details[0]);
+        }
+        for (const { prop, text } of shot.displayLayers ?? []) {
+          const object = addObject(prop, true);
+          object?.shots.add(shotKey);
+          object?.display.add(text);
+        }
         for (const detail of new Set(shot.details)) {
           for (const clause of visualClauses(detail)) {
             if (hiddenProp.test(clause)) continue;
@@ -256,9 +272,7 @@ function propScenes(scenes: SceneEvidence[], explicitProps: Set<string>) {
             }
             for (const obj of objects.values()) {
               if (!clause.includes(obj.name)) continue;
-              obj.shots.add(
-                shot.sourceLine ? `line:${shot.sourceLine}` : `shot:${index}`
-              );
+              obj.shots.add(shotKey);
               obj.details.add(clause.trim());
               obj.important ||=
                 !!shot.closeup ||
@@ -302,10 +316,15 @@ function propScenes(scenes: SceneEvidence[], explicitProps: Set<string>) {
 function candidatesFromEvidence(scenes: SceneEvidence[]) {
   const candidates = new Map<string, StoryboardAssetCandidate>();
   const explicitProps = new Set(
-    scenes.flatMap(({ props, keyProps }) =>
-      [...props, ...(keyProps ?? [])].map((name) =>
-        normalizeStoryboardAssetName(propName(name))
-      )
+    scenes.flatMap(({ props, keyProps, shots }) =>
+      [
+        ...props,
+        ...(keyProps ?? []),
+        ...shots.flatMap(({ props, displayLayers }) => [
+          ...(props ?? []),
+          ...(displayLayers?.map(({ prop }) => prop) ?? []),
+        ]),
+      ].map((name) => normalizeStoryboardAssetName(propName(name)))
     )
   );
   const { props, evidence } = propScenes(scenes, explicitProps);
@@ -416,9 +435,11 @@ export function extractStoryboardAssets(boards: TimedEpisode[]) {
           shots: shots.map((shot) => ({
             closeup: closeup.test(shot.shotSize),
             sourceLine: shot.sourceLine,
+            props: shot.direction?.props,
+            displayLayers: shot.evidenceLayers,
             details: [
-              shot.action,
               shot.visual,
+              shot.action,
               ...(shot.actionRefs?.map(({ text }) => text) ?? []),
             ].filter((text): text is string => !!text),
           })),

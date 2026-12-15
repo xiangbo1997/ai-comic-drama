@@ -1,0 +1,72 @@
+{
+  "durationMs": 50000,
+  "shots": 14,
+  "segments": 4,
+  "episodeId": "1",
+  "dialogueAndTimingPreserved": true,
+  "evidence": [
+    {
+      "text": "今夜停业",
+      "prop": "停业告示"
+    },
+    {
+      "text": "堂食一碗，慢用。",
+      "prop": "小票机"
+    },
+    {
+      "text": "车辆已到达",
+      "prop": "手机"
+    },
+    {
+      "text": "取消用车",
+      "prop": "手机"
+    }
+  ],
+  "assets": [
+    {
+      "name": "内 夜 旧面馆",
+      "kind": "location"
+    },
+    {
+      "name": "许禾",
+      "kind": "character"
+    },
+    {
+      "name": "陈素琴",
+      "kind": "character"
+    },
+    {
+      "name": "小票机",
+      "kind": "prop"
+    },
+    {
+      "name": "停业告示",
+      "kind": "prop"
+    },
+    {
+      "name": "手机",
+      "kind": "prop"
+    },
+    {
+      "name": "椅子",
+      "kind": "prop"
+    },
+    {
+      "name": "面锅",
+      "kind": "prop"
+    },
+    {
+      "name": "面碗",
+      "kind": "prop"
+    },
+    {
+      "name": "筷子",
+      "kind": "prop"
+    },
+    {
+      "name": "灯开关",
+      "kind": "prop"
+    }
+  ],
+  "assetReadback": true
+}

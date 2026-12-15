@@ -1557,6 +1557,28 @@ export function WritingWorkspace({
                       }
                     />
                     {editor("script", selectedKey, "传统剧本")}
+                    {canHandoff &&
+                      (project ? (
+                        (!project.unitKey ||
+                          project.unitKey === selectedKey) && (
+                          <WritingActionButton
+                            pending={pendingControl === "apply-project"}
+                            pendingLabel="应用确认稿中…"
+                            disabled={busy || active || hasUnsaved}
+                            className={WRITING_PRIMARY}
+                            onClick={() => void applyToProject()}
+                          >
+                            打开本{unitLabel(snapshot.settings)}分镜
+                          </WritingActionButton>
+                        )
+                      ) : !busy && !active && !hasUnsaved ? (
+                        <Link
+                          href={screenplayStoryboardHref(id, selectedKey)}
+                          className={WRITING_PRIMARY}
+                        >
+                          打开本{unitLabel(snapshot.settings)}分镜
+                        </Link>
+                      ) : null)}
                   </div>
                 </>
               ) : (

@@ -74,6 +74,7 @@ export type VideoEditClip = z.infer<typeof videoEditClipSchema>;
 
 export const videoEditActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("adopt"), sceneId, videoUrl }),
+  z.object({ action: z.literal("adopt-segment"), taskId: sceneId }),
   z.object({
     action: z.literal("replace"),
     sceneId,

@@ -1,0 +1,31 @@
+{
+  "ok": true,
+  "version": "motion-comic-edit-15dc623b7459",
+  "rollback": "/backup/motion-comic-edit-15dc623b7459-20261214T132731Z",
+  "routes": 28,
+  "static": 2,
+  "worker": {
+    "ok": true,
+    "schemaVersion": 1,
+    "version": "writing-worker-v1",
+    "enabled": true,
+    "noSubmissions": true
+  },
+  "workerPids": {
+    "screenplay": 704237,
+    "assets": 441062
+  },
+  "preview": {
+    "ok": true,
+    "widths": [
+      375,
+      1366
+    ],
+    "shots": 2,
+    "adoptedClips": 1,
+    "exportSeconds": 8,
+    "fixture": true,
+    "providerSubmissions": 0
+  },
+  "migrations": 0
+}

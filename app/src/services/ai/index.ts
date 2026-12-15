@@ -187,6 +187,7 @@ export async function chatCompletion(
               signal,
               headersTimeout: timeoutMs > 300_000 ? timeoutMs : undefined,
               disableRetries: options.disableRetries,
+              stream: options.stream,
             });
           }
 
@@ -211,6 +212,7 @@ export async function chatCompletion(
               signal,
               headersTimeout: timeoutMs > 300_000 ? timeoutMs : undefined,
               disableRetries: options.disableRetries,
+              stream: options.stream,
             }
           );
         },

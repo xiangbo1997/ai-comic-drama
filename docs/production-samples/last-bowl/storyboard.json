@@ -1,0 +1,2729 @@
+{
+  "mode": "script",
+  "source": "第1集 断电出票\n1-1 内 夜 旧面馆\n人物：许禾、陈素琴\n道具：小票机、停业告示、手机、椅子、面锅、面碗、筷子、灯开关\n△玻璃门贴着“今夜停业”。门边柜台，许禾刚拔掉小票机插头，出纸口却嗒地顶出一张纸：“堂食一碗，慢用。”\n△灶台前，陈素琴捏着一把生面，望向扣着椅子的餐桌。\n陈素琴：最后一碗，我想自己下。灯也留给我关。\n△许禾的手机亮起“车辆已到达”。她拇指悬了一拍，点下“取消用车”，把椅子从桌上搬下来，坐下。\n许禾：妈，堂食。你慢慢做。\n△陈素琴这才把面抖进滚水。白汽漫过灶台，再散开时，她端着面放到许禾面前，拇指从碗沿松开。\n△许禾挑起第一筷，吹了两下。叠化：碗底只剩一截葱花，她把筷子轻轻搁平。\n△陈素琴走到门边，手搭上开关，回头看许禾。许禾坐在原处，冲她点头。\n△陈素琴亲手按下开关，桌面最后一圈暖光灭了。",
+  "filename": "",
+  "sourceBasis": "7b3c8f277c216b704f2c4c76acd8ac0dc988d8812d49c3424880cb85e11d4395",
+  "options": {
+    "skill": "motion_comic",
+    "additional": [
+      "continuity"
+    ],
+    "custom": "",
+    "extra": "",
+    "route": "standard",
+    "clipSec": 15,
+    "minSec": 40,
+    "maxSec": 50,
+    "rhythm": "standard",
+    "aspect": "9:16",
+    "lighting": true,
+    "camera": true,
+    "dynamic": false
+  },
+  "boards": [
+    {
+      "episodeId": "1",
+      "title": "第1集 断电出票",
+      "durationMs": 50000,
+      "options": {
+        "skill": "motion_comic",
+        "additional": [
+          "continuity"
+        ],
+        "custom": "",
+        "extra": "",
+        "route": "standard",
+        "clipSec": 15,
+        "minSec": 40,
+        "maxSec": 50,
+        "rhythm": "standard",
+        "aspect": "9:16",
+        "lighting": true,
+        "camera": true,
+        "dynamic": false
+      },
+      "directorOptions": {
+        "skill": "motion_comic",
+        "additional": [
+          "continuity"
+        ],
+        "custom": "",
+        "extra": "",
+        "lighting": true,
+        "camera": true
+      },
+      "warnings": [],
+      "scenes": [
+        {
+          "id": "1-1",
+          "location": "内 夜 旧面馆",
+          "characters": [
+            "许禾",
+            "陈素琴"
+          ],
+          "props": [
+            "小票机",
+            "停业告示",
+            "手机",
+            "椅子",
+            "面锅",
+            "面碗",
+            "筷子",
+            "灯开关"
+          ],
+          "anchor": "许禾在门边与柜台，陈素琴在灶台与餐桌之间，二人隔着面馆相望。",
+          "opening": "玻璃门上的停业告示先映入夜色，店内灯光昏黄。",
+          "axis": "许禾与陈素琴之间的横向视线轴。",
+          "initialState": {
+            "characters": [
+              {
+                "name": "许禾",
+                "position": "门边柜台旁",
+                "facing": "朝向店内",
+                "gaze": "看向小票机与餐桌",
+                "pose": "一手握着插头"
+              },
+              {
+                "name": "陈素琴",
+                "position": "灶台前",
+                "facing": "朝向餐桌",
+                "gaze": "看着扣住的椅子",
+                "pose": "手里捏着一把生面"
+              }
+            ],
+            "props": [
+              {
+                "name": "小票机",
+                "holder": null,
+                "position": "门边柜台上",
+                "state": "插头接通，出纸口无纸"
+              },
+              {
+                "name": "停业告示",
+                "holder": null,
+                "position": "玻璃门上",
+                "state": "贴着"
+              },
+              {
+                "name": "手机",
+                "holder": "许禾",
+                "position": "手中",
+                "state": "屏幕熄灭"
+              },
+              {
+                "name": "椅子",
+                "holder": null,
+                "position": "餐桌旁",
+                "state": "扣在桌面上"
+              },
+              {
+                "name": "面锅",
+                "holder": null,
+                "position": "灶台上",
+                "state": "锅内有滚水"
+              },
+              {
+                "name": "面碗",
+                "holder": null,
+                "position": "灶台旁",
+                "state": "空着"
+              },
+              {
+                "name": "筷子",
+                "holder": null,
+                "position": "面碗旁",
+                "state": "整齐放置"
+              },
+              {
+                "name": "灯开关",
+                "holder": null,
+                "position": "门边墙面",
+                "state": "未按下"
+              }
+            ],
+            "light": "门外冷光混入店内暖光。",
+            "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+          },
+          "propAssets": [
+            {
+              "name": "小票机",
+              "assetId": "prop-ef04e7bf5a9a3740a3d9"
+            },
+            {
+              "name": "停业告示",
+              "assetId": "prop-0fdc889b0303afea8db9"
+            },
+            {
+              "name": "手机",
+              "assetId": "prop-6cdd93f56a5176693539"
+            },
+            {
+              "name": "椅子",
+              "assetId": "prop-345f670a0ddb22487a2e"
+            },
+            {
+              "name": "面锅",
+              "assetId": "prop-d5fc2c8f192b422e3a3a"
+            },
+            {
+              "name": "面碗",
+              "assetId": "prop-696f7800f32a1aad4cef"
+            },
+            {
+              "name": "筷子",
+              "assetId": "prop-b97f3d3793c7ae955169"
+            },
+            {
+              "name": "灯开关",
+              "assetId": "prop-598a8013575990f5c760"
+            }
+          ],
+          "timingRationale": "沿用已保存时序，按原动作与对白安排构图和接镜。",
+          "segments": [
+            {
+              "id": "1-1/G1",
+              "startMs": 0,
+              "endMs": 10500,
+              "shots": [
+                {
+                  "id": "1-1/S1",
+                  "startMs": 0,
+                  "endMs": 2900,
+                  "sourceLine": 5,
+                  "visual": "玻璃门上的停业告示贴在夜色映照的门面上。",
+                  "action": "玻璃门贴着“今夜停业”。",
+                  "shotSize": "大特写",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "门外传来低沉的城市环境声。",
+                  "continuity": "告示稳定可辨后切入店内动作。",
+                  "direction": {
+                    "intent": "先交代面馆已经停业。",
+                    "focus": "玻璃门上的停业告示。",
+                    "framingReason": "大特写强化异常的营业状态。",
+                    "cameraPosition": "正对玻璃门近距离机位。",
+                    "axisSide": "neutral",
+                    "performance": "画面保持静止并让门外反光缓慢掠过。",
+                    "cut": "告示稳定可辨后切入店内动作。",
+                    "role": "space",
+                    "characters": [],
+                    "props": [
+                      "停业告示"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "插头接通，出纸口无纸"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "手中",
+                        "state": "屏幕熄灭"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "插头接通，出纸口无纸"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "手中",
+                        "state": "屏幕熄灭"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": [
+                    {
+                      "prop": "停业告示",
+                      "sourceLine": 5,
+                      "text": "今夜停业",
+                      "x": 0.16,
+                      "y": 0.28,
+                      "width": 0.68,
+                      "height": 0.14,
+                      "startMs": 0,
+                      "endMs": 2900,
+                      "assetId": "prop-0fdc889b0303afea8db9"
+                    }
+                  ]
+                },
+                {
+                  "id": "1-1/S2",
+                  "startMs": 2900,
+                  "endMs": 7000,
+                  "sourceLine": 5,
+                  "visual": "许禾的手拔下小票机插头，出纸口突然顶出一张白纸。",
+                  "action": "门边柜台，许禾刚拔掉小票机插头，出纸口却嗒地顶出一张纸：“堂食一碗，慢用。”",
+                  "shotSize": "特写",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "插头拔出声后响起突兀的出纸声。",
+                  "continuity": "纸张完全弹出时切下一个反应镜头。",
+                  "direction": {
+                    "intent": "用机器的异常反应制造冲突。",
+                    "focus": "小票机出纸口和许禾的手。",
+                    "framingReason": "特写突出断电后仍动作的细节。",
+                    "cameraPosition": "从柜台侧前方贴近拍摄。",
+                    "axisSide": "A",
+                    "performance": "许禾的手先利落拔线，再因出纸声短暂停住。",
+                    "cut": "纸张完全弹出时切下一个反应镜头。",
+                    "role": "action",
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "framing": "画面右侧手部入画"
+                      }
+                    ],
+                    "props": [
+                      "小票机"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "插头接通，出纸口无纸"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "手中",
+                        "state": "屏幕熄灭"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "手中",
+                        "state": "屏幕熄灭"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": [
+                    {
+                      "prop": "小票机",
+                      "sourceLine": 5,
+                      "text": "堂食一碗，慢用。",
+                      "x": 0.16,
+                      "y": 0.46,
+                      "width": 0.68,
+                      "height": 0.14,
+                      "startMs": 0,
+                      "endMs": 4100,
+                      "assetId": "prop-ef04e7bf5a9a3740a3d9"
+                    }
+                  ]
+                },
+                {
+                  "id": "1-1/S3",
+                  "startMs": 7000,
+                  "endMs": 10500,
+                  "sourceLine": 6,
+                  "visual": "陈素琴捏着生面站在灶台前，视线越过面锅落到扣住的椅子。",
+                  "action": "灶台前，陈素琴捏着一把生面，望向扣着椅子的餐桌。",
+                  "shotSize": "中景",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "灶火与滚水声在空店里持续。",
+                  "continuity": "视线停稳后切到她开口。",
+                  "direction": {
+                    "intent": "展示陈素琴仍准备为人下面。",
+                    "focus": "陈素琴的手和她望向的椅子。",
+                    "framingReason": "中景同时保留人物、灶台和空桌关系。",
+                    "cameraPosition": "从灶台侧面朝餐桌拍摄。",
+                    "axisSide": "A",
+                    "performance": "她捏紧生面，目光在椅子上停住。",
+                    "cut": "视线停稳后切到她开口。",
+                    "role": "reaction",
+                    "characters": [
+                      {
+                        "name": "陈素琴",
+                        "framing": "画面左侧站在灶台前"
+                      }
+                    ],
+                    "props": [
+                      "面锅",
+                      "椅子"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "手中",
+                        "state": "屏幕熄灭"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "手中",
+                        "state": "屏幕熄灭"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": []
+                }
+              ]
+            },
+            {
+              "id": "1-1/G2",
+              "startMs": 10500,
+              "endMs": 24000,
+              "shots": [
+                {
+                  "id": "1-1/S4",
+                  "startMs": 10500,
+                  "endMs": 17300,
+                  "sourceLine": 7,
+                  "visual": "陈素琴面对店内说话，手里的生面仍悬在面锅上方。",
+                  "shotSize": "中近景",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "speaker": "陈素琴",
+                  "dialogue": "最后一碗，我想自己下。灯也留给我关。",
+                  "sound": "陈素琴的声音压低在灶火声上。",
+                  "continuity": "她的等待形成停顿后切许禾手机。",
+                  "direction": {
+                    "intent": "让陈素琴提出最后一次堂食请求。",
+                    "focus": "陈素琴克制的表情和悬停的生面。",
+                    "framingReason": "中近景保留情绪与动作停顿。",
+                    "cameraPosition": "灶台前正面机位。",
+                    "axisSide": "A",
+                    "performance": "她先看向餐桌，再把请求说完并等待回应。",
+                    "cut": "她的等待形成停顿后切许禾手机。",
+                    "role": "speaker",
+                    "characters": [
+                      {
+                        "name": "陈素琴",
+                        "framing": "画面中央偏左"
+                      }
+                    ],
+                    "props": [
+                      "面锅"
+                    ],
+                    "performanceMs": 0,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "手中",
+                        "state": "屏幕熄灭"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "手中",
+                        "state": "屏幕熄灭"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": []
+                },
+                {
+                  "id": "1-1/S5",
+                  "startMs": 17300,
+                  "endMs": 20300,
+                  "sourceLine": 8,
+                  "visual": "许禾手中的手机亮起通知界面，冷光映在她指节上。",
+                  "action": "许禾的手机亮起“车辆已到达”。",
+                  "shotSize": "特写",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "手机提示音短促响起。",
+                  "continuity": "拇指悬停时切到她的犹豫。",
+                  "direction": {
+                    "intent": "引入许禾可以离开的现实选择。",
+                    "focus": "手机亮起的通知界面。",
+                    "framingReason": "特写让选择压力集中在屏幕与手指上。",
+                    "cameraPosition": "从许禾胸前向下的近距离机位。",
+                    "axisSide": "A",
+                    "performance": "许禾的手腕微微收紧，拇指停在屏幕边缘。",
+                    "cut": "拇指悬停时切到她的犹豫。",
+                    "role": "detail",
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "framing": "画面下方手部入画"
+                      }
+                    ],
+                    "props": [
+                      "手机"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "手中",
+                        "state": "屏幕熄灭"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手中",
+                        "state": "通知界面已亮起"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": [
+                    {
+                      "prop": "手机",
+                      "sourceLine": 8,
+                      "text": "车辆已到达",
+                      "x": 0.16,
+                      "y": 0.32,
+                      "width": 0.68,
+                      "height": 0.14,
+                      "startMs": 0,
+                      "endMs": 3000,
+                      "assetId": "prop-6cdd93f56a5176693539"
+                    }
+                  ]
+                },
+                {
+                  "id": "1-1/S6",
+                  "startMs": 20300,
+                  "endMs": 24000,
+                  "sourceLine": 8,
+                  "visual": "许禾的拇指停顿后按下手机选项，她把扣在桌上的椅子搬下并坐定。",
+                  "action": "她拇指悬了一拍，点下“取消用车”，把椅子从桌上搬下来，坐下。",
+                  "shotSize": "中景",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "手机触控声、椅脚落地声和轻微摩擦声连续响起。",
+                  "continuity": "她坐稳后切到回应陈素琴。",
+                  "direction": {
+                    "intent": "把许禾的选择落实为留下吃面。",
+                    "focus": "从手机到椅子的连续手部动作。",
+                    "framingReason": "中景完整呈现决定与入座动作。",
+                    "cameraPosition": "门边斜对餐桌的机位。",
+                    "axisSide": "A",
+                    "performance": "她先迟疑一拍，再迅速收起手机并搬椅入座。",
+                    "cut": "她坐稳后切到回应陈素琴。",
+                    "role": "action",
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "framing": "画面右侧从站立到坐下"
+                      }
+                    ],
+                    "props": [
+                      "手机",
+                      "椅子"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手中",
+                        "state": "通知界面已亮起"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁",
+                        "state": "扣在桌面上"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": [
+                    {
+                      "prop": "手机",
+                      "sourceLine": 8,
+                      "text": "取消用车",
+                      "x": 0.16,
+                      "y": 0.34,
+                      "width": 0.68,
+                      "height": 0.14,
+                      "startMs": 0,
+                      "endMs": 3700,
+                      "assetId": "prop-6cdd93f56a5176693539"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "1-1/G3",
+              "startMs": 24000,
+              "endMs": 37200,
+              "shots": [
+                {
+                  "id": "1-1/S7",
+                  "startMs": 24000,
+                  "endMs": 27700,
+                  "sourceLine": 9,
+                  "visual": "许禾坐在餐桌旁抬头看向灶台，神情放松下来。",
+                  "shotSize": "中近景",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "speaker": "许禾",
+                  "dialogue": "妈，堂食。你慢慢做。",
+                  "sound": "许禾的声音温和落下，灶火声仍在背景中。",
+                  "continuity": "回应结束后切陈素琴下锅。",
+                  "direction": {
+                    "intent": "确认她愿意陪母亲完成这一碗面。",
+                    "focus": "许禾抬头后的表情。",
+                    "framingReason": "中近景突出回应中的亲密感。",
+                    "cameraPosition": "餐桌侧前方朝向许禾。",
+                    "axisSide": "A",
+                    "performance": "她先看向陈素琴，再轻轻点头示意留下。",
+                    "cut": "回应结束后切陈素琴下锅。",
+                    "role": "speaker",
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "framing": "画面中央坐在餐桌旁"
+                      }
+                    ],
+                    "props": [],
+                    "performanceMs": 0,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": []
+                },
+                {
+                  "id": "1-1/S8",
+                  "startMs": 27700,
+                  "endMs": 30600,
+                  "sourceLine": 10,
+                  "visual": "陈素琴把手里的生面抖散，送进滚水翻动的面锅。",
+                  "action": "陈素琴这才把面抖进滚水。",
+                  "shotSize": "近景",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "生面落入沸水，水声骤然加重。",
+                  "continuity": "面条完全落水时切白汽。",
+                  "direction": {
+                    "intent": "让决定转化为实际的下厨动作。",
+                    "focus": "陈素琴的手和落入锅中的面。",
+                    "framingReason": "近景强调动作的温度与力度。",
+                    "cameraPosition": "灶台正侧方机位。",
+                    "axisSide": "A",
+                    "performance": "她动作恢复利落，手腕连续抖动后松开生面。",
+                    "cut": "面条完全落水时切白汽。",
+                    "role": "action",
+                    "characters": [
+                      {
+                        "name": "陈素琴",
+                        "framing": "画面上方手部与躯干入画"
+                      }
+                    ],
+                    "props": [
+                      "面锅"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": []
+                },
+                {
+                  "id": "1-1/S9",
+                  "startMs": 30600,
+                  "endMs": 34300,
+                  "sourceLine": 10,
+                  "visual": "白汽漫过灶台后散开，陈素琴端着面碗走到许禾面前并松开碗沿。",
+                  "action": "白汽漫过灶台，再散开时，她端着面放到许禾面前，拇指从碗沿松开。",
+                  "shotSize": "中景",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "沸水声渐弱，碗底落桌声轻响。",
+                  "continuity": "她的手完全离开碗沿时切许禾动筷。",
+                  "direction": {
+                    "intent": "把母亲的照料交到许禾面前。",
+                    "focus": "面碗从陈素琴手中移到桌面的过程。",
+                    "framingReason": "中景保留两人的距离和递碗动作。",
+                    "cameraPosition": "灶台与餐桌之间的侧向机位。",
+                    "axisSide": "neutral",
+                    "performance": "陈素琴穿过白汽走近，放碗后拇指迟疑地松开。",
+                    "cut": "她的手完全离开碗沿时切许禾动筷。",
+                    "role": "action",
+                    "characters": [
+                      {
+                        "name": "陈素琴",
+                        "framing": "画面左侧走向餐桌"
+                      },
+                      {
+                        "name": "许禾",
+                        "framing": "画面右侧坐在桌前"
+                      }
+                    ],
+                    "props": [
+                      "面碗"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "灶台旁",
+                        "state": "空着"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "装满热面，碗沿已松手"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": []
+                },
+                {
+                  "id": "1-1/S10",
+                  "startMs": 34300,
+                  "endMs": 37200,
+                  "sourceLine": 11,
+                  "visual": "许禾挑起第一筷面，低头连续吹散热气。",
+                  "action": "许禾挑起第一筷，吹了两下。",
+                  "shotSize": "近景",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "筷子碰碗声与轻微吹气声贴近可闻。",
+                  "continuity": "第一口完成后转入时间流逝。",
+                  "direction": {
+                    "intent": "让许禾真正开始接受这份照料。",
+                    "focus": "筷子挑起的面和她吹气的动作。",
+                    "framingReason": "近景突出第一口之前的克制温柔。",
+                    "cameraPosition": "餐桌正前方略低机位。",
+                    "axisSide": "A",
+                    "performance": "她先挑面，再小心吹两下后送入口中。",
+                    "cut": "第一口完成后转入时间流逝。",
+                    "role": "action",
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "framing": "画面中央上半身与碗入画"
+                      }
+                    ],
+                    "props": [
+                      "面碗",
+                      "筷子"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "装满热面，碗沿已松手"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "装满热面，碗沿已松手"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": []
+                }
+              ]
+            },
+            {
+              "id": "1-1/G4",
+              "startMs": 37200,
+              "endMs": 50000,
+              "shots": [
+                {
+                  "id": "1-1/S11",
+                  "startMs": 37200,
+                  "endMs": 40500,
+                  "sourceLine": 11,
+                  "visual": "叠化后碗底只剩一截葱花，筷子被许禾轻轻放平。",
+                  "action": "叠化：碗底只剩一截葱花，她把筷子轻轻搁平。",
+                  "shotSize": "特写",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "筷子触碗的清脆声在安静店内回荡。",
+                  "continuity": "筷子稳定后切陈素琴走向开关。",
+                  "direction": {
+                    "intent": "用碗底证明这顿面被完整吃完。",
+                    "focus": "碗底的葱花和放平的筷子。",
+                    "framingReason": "特写压缩时间并留下满足后的余韵。",
+                    "cameraPosition": "餐桌上方俯拍机位。",
+                    "axisSide": "neutral",
+                    "performance": "画面由满碗叠化到空碗，筷子缓慢归位。",
+                    "cut": "筷子稳定后切陈素琴走向开关。",
+                    "role": "pause",
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "framing": "画外仅手部入画"
+                      }
+                    ],
+                    "props": [
+                      "面碗",
+                      "筷子"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "装满热面，碗沿已松手"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "面碗旁",
+                        "state": "整齐放置"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "碗底只剩一截葱花"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "碗边",
+                        "state": "并拢搁平"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": []
+                },
+                {
+                  "id": "1-1/S12",
+                  "startMs": 40500,
+                  "endMs": 43800,
+                  "sourceLine": 12,
+                  "visual": "陈素琴走到门边，手搭在灯开关上，回头看向桌边的许禾。",
+                  "action": "陈素琴走到门边，手搭上开关，回头看许禾。",
+                  "shotSize": "中景",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "她的脚步声在空店地面上短促回响。",
+                  "continuity": "视线交汇后切许禾点头。",
+                  "direction": {
+                    "intent": "把关灯的主动权交给母女最后一次确认。",
+                    "focus": "陈素琴搭在开关上的手和回望的脸。",
+                    "framingReason": "中景同时交代门边、开关和餐桌方向。",
+                    "cameraPosition": "门边朝餐桌的侧后方机位。",
+                    "axisSide": "A",
+                    "performance": "她按下前停住，回头等待许禾的回应。",
+                    "cut": "视线交汇后切许禾点头。",
+                    "role": "pause",
+                    "characters": [
+                      {
+                        "name": "陈素琴",
+                        "framing": "画面左侧靠近门边"
+                      },
+                      {
+                        "name": "许禾",
+                        "framing": "画面深处餐桌旁"
+                      }
+                    ],
+                    "props": [
+                      "灯开关"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "碗底只剩一截葱花"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "碗边",
+                        "state": "并拢搁平"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "碗底只剩一截葱花"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "碗边",
+                        "state": "并拢搁平"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": []
+                },
+                {
+                  "id": "1-1/S13",
+                  "startMs": 43800,
+                  "endMs": 46700,
+                  "sourceLine": 12,
+                  "visual": "许禾仍坐在原处，抬眼朝门边轻轻点头。",
+                  "action": "许禾坐在原处，冲她点头。",
+                  "shotSize": "近景",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "店内只剩低弱的灶火余声。",
+                  "continuity": "点头落下后切回开关的手。",
+                  "direction": {
+                    "intent": "确认许禾接受母亲关灯的决定。",
+                    "focus": "许禾短促而安定的点头。",
+                    "framingReason": "近景收住两人之间无需言明的默契。",
+                    "cameraPosition": "餐桌侧前方正对许禾。",
+                    "axisSide": "A",
+                    "performance": "她保持坐姿不动，只用一次点头完成回应。",
+                    "cut": "点头落下后切回开关的手。",
+                    "role": "reaction",
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "framing": "画面中央坐在餐桌旁"
+                      }
+                    ],
+                    "props": [],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "碗底只剩一截葱花"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "碗边",
+                        "state": "并拢搁平"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "碗底只剩一截葱花"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "碗边",
+                        "state": "并拢搁平"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": []
+                },
+                {
+                  "id": "1-1/S14",
+                  "startMs": 46700,
+                  "endMs": 50000,
+                  "sourceLine": 13,
+                  "visual": "陈素琴按下灯开关，餐桌最后一圈暖光熄灭，母女身影留在旧面馆的暗处。",
+                  "action": "陈素琴亲手按下开关，桌面最后一圈暖光灭了。",
+                  "shotSize": "大远景",
+                  "camera": "固定",
+                  "lighting": "门外冷光混入店内暖光。",
+                  "sound": "开关咔哒一声，随后只剩门外夜声。",
+                  "continuity": "暖光完全灭下后结束。",
+                  "direction": {
+                    "intent": "以熄灯留下告别与陪伴后的余韵。",
+                    "focus": "暖光消失后的餐桌和两人身影。",
+                    "framingReason": "大远景让人物融入即将结束营业的空间。",
+                    "cameraPosition": "面馆后方正对门边与餐桌的远机位。",
+                    "axisSide": "neutral",
+                    "performance": "陈素琴按下开关，许禾留在原处，两人都不再移动。",
+                    "cut": "暖光完全灭下后结束。",
+                    "role": "space",
+                    "characters": [
+                      {
+                        "name": "陈素琴",
+                        "framing": "画面左侧门边暗影中"
+                      },
+                      {
+                        "name": "许禾",
+                        "framing": "画面右侧餐桌旁暗影中"
+                      }
+                    ],
+                    "props": [
+                      "灯开关",
+                      "面碗",
+                      "椅子"
+                    ],
+                    "performanceMs": 1000,
+                    "pauseMs": 0
+                  },
+                  "stateBefore": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "碗底只剩一截葱花"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "碗边",
+                        "state": "并拢搁平"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "未按下"
+                      }
+                    ],
+                    "light": "门外冷光混入店内暖光。",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "stateAfter": {
+                    "characters": [
+                      {
+                        "name": "许禾",
+                        "position": "门边柜台旁",
+                        "facing": "朝向店内",
+                        "gaze": "看向小票机与餐桌",
+                        "pose": "一手握着插头"
+                      },
+                      {
+                        "name": "陈素琴",
+                        "position": "灶台前",
+                        "facing": "朝向餐桌",
+                        "gaze": "看着扣住的椅子",
+                        "pose": "手里捏着一把生面"
+                      }
+                    ],
+                    "props": [
+                      {
+                        "name": "小票机",
+                        "holder": null,
+                        "position": "门边柜台上",
+                        "state": "拔去插头，出纸口露出纸票"
+                      },
+                      {
+                        "name": "停业告示",
+                        "holder": null,
+                        "position": "玻璃门上",
+                        "state": "贴着"
+                      },
+                      {
+                        "name": "手机",
+                        "holder": "许禾",
+                        "position": "许禾手边",
+                        "state": "已取消用车"
+                      },
+                      {
+                        "name": "椅子",
+                        "holder": null,
+                        "position": "餐桌旁地面",
+                        "state": "椅腿落地，许禾已坐下"
+                      },
+                      {
+                        "name": "面锅",
+                        "holder": null,
+                        "position": "灶台上",
+                        "state": "锅内有滚水"
+                      },
+                      {
+                        "name": "面碗",
+                        "holder": null,
+                        "position": "许禾面前桌面",
+                        "state": "碗底只剩一截葱花"
+                      },
+                      {
+                        "name": "筷子",
+                        "holder": null,
+                        "position": "碗边",
+                        "state": "并拢搁平"
+                      },
+                      {
+                        "name": "灯开关",
+                        "holder": null,
+                        "position": "门边墙面",
+                        "state": "已按下"
+                      }
+                    ],
+                    "light": "暖光熄灭，仅门外余光",
+                    "background": "旧面馆的柜台、灶台、餐桌和玻璃门处于停业后的安静状态。"
+                  },
+                  "evidenceLayers": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "ok": true,
+  "version": "motion-comic-quickstart-2b25ac796d06",
+  "rollback": "/backup/motion-comic-quickstart-2b25ac796d06-20261213T170621Z",
+  "routes": 16,
+  "static": 4,
+  "worker": {
+    "ok": true,
+    "schemaVersion": 1,
+    "version": "writing-worker-v1",
+    "enabled": true,
+    "noSubmissions": true
+  },
+  "preview": {
+    "ok": true,
+    "widths": [
+      375,
+      1440
+    ],
+    "checks": [
+      "new screenplay quick start",
+      "model candidate review",
+      "revision persistence",
+      "evidence layer persistence",
+      "episode asset handoff"
+    ],
+    "fixture": true
+  },
+  "migrations": 0
+}

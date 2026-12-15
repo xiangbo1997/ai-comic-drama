@@ -8,6 +8,87 @@ const trackedBoard = {
 };
 
 for (const width of [375, 1440]) {
+  test(`${width}px 从本集分镜新建项目可确认或修改建议名称`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const source =
+      width === 375
+        ? trackedBoard
+        : { ...trackedBoard, scope: "standalone:default", title: "时间分镜" };
+    const latest =
+      width === 375
+        ? source
+        : {
+            ...source,
+            version: 3,
+            episodes: [{ id: "1", title: "新版第一集", shotCount: 2 }],
+          };
+    let created: { title: string; aspectRatio: string } | undefined;
+    await page.route("**/api/**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/api/writing-skills/personal")
+        return route.fulfill({ json: [] });
+      if (url.pathname === "/api/projects") {
+        if (route.request().method() === "POST") {
+          created = route.request().postDataJSON();
+          return route.fulfill({
+            json: { id: "created-project", title: created?.title },
+          });
+        }
+        return route.fulfill({
+          json: { items: [{ id: "existing-project", title: "已有制作项目" }] },
+        });
+      }
+      if (url.pathname === "/api/timed-storyboard/sources") {
+        if (url.searchParams.has("version")) {
+          expect(url.searchParams.get("version")).toBe("2");
+          expect(url.searchParams.get("scope")).toBe(source.scope);
+          return route.fulfill({ json: { data: source } });
+        }
+        return route.fulfill({ json: { data: { items: [latest] } } });
+      }
+      if (url.pathname === "/api/assets")
+        return route.fulfill({ json: { data: { items: [], total: 0 } } });
+      if (url.pathname === "/api/assets/storyboard-analysis")
+        return route.fulfill({ json: { data: null } });
+      return route.fulfill({ json: [] });
+    });
+    const query = new URLSearchParams({
+      scope: source.scope,
+      version: "2",
+      episodeId: "1",
+    });
+    const linkedUrl = `/asset-creation.html?${query}`;
+    await page.goto(linkedUrl);
+    await expect(page.getByLabel("制作项目")).toHaveValue("");
+    await page.getByRole("button", { name: "新建项目" }).click();
+    const title = page.getByLabel("项目名称");
+    await expect(title).toHaveValue(
+      width === 375 ? "签字前夜 · 第一集" : "第一集"
+    );
+    await page.getByLabel("制作项目").selectOption("existing-project");
+    await expect(title).toHaveCount(0);
+    await expect(page.getByLabel("集数范围")).toHaveValue("1");
+    expect(created).toBeUndefined();
+
+    await page.evaluate(() => sessionStorage.clear());
+    await page.goto(linkedUrl);
+    await page.getByRole("button", { name: "新建项目" }).click();
+    await expect(title).toHaveValue(
+      width === 375 ? "签字前夜 · 第一集" : "第一集"
+    );
+    await title.fill("首集试制");
+    await page.getByRole("button", { name: "创建并选择项目" }).click();
+    await expect(page.getByLabel("制作项目")).toHaveValue("created-project");
+    await expect(page.getByLabel("分镜作品")).toHaveValue(source.scope);
+    await expect(page.getByLabel("集数范围")).toHaveValue("1");
+    expect(created).toEqual({ title: "首集试制", aspectRatio: "9:16" });
+    expect(new URL(page.url()).searchParams.get("version")).toBe("2");
+  });
+}
+
+for (const width of [375, 1440]) {
   test(`${width}px 读取本集资产进度并打开同一集制作草稿`, async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width, height: 900 });

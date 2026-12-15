@@ -143,10 +143,16 @@ for (const viewport of [
     await expect(
       page.getByText("已生成 2 集时序草稿，可细化和审阅")
     ).toBeVisible();
+    const pendingAssetLink = page.getByRole("button", { name: "创建本集资产" });
+    await expect(pendingAssetLink).toBeDisabled();
+    await expect(pendingAssetLink).toHaveAccessibleDescription(
+      "请先保存分镜更改。"
+    );
     await page
       .getByRole("button", { name: "保存分镜更改", exact: true })
       .click();
     await expect(page.getByRole("alert")).toHaveText("服务器版本已更新");
+    await expect(pendingAssetLink).toBeDisabled();
     await expect(
       page.getByRole("button", { name: "下载全剧分镜 JSON" })
     ).toBeEnabled();
@@ -171,6 +177,20 @@ for (const viewport of [
       "3",
     ]);
     await page.reload({ waitUntil: "domcontentloaded" });
+    const assetLink = page.getByRole("link", { name: "创建本集资产" });
+    await expect(assetLink).toBeVisible();
+    await expect(assetLink).toHaveAttribute(
+      "href",
+      "/asset-creation?scope=standalone%3Adefault&version=1&episodeId=1"
+    );
+    await openChapters();
+    await chapters.getByRole("button", { name: "第3集 回家" }).click();
+    await expect(assetLink).toHaveAttribute(
+      "href",
+      "/asset-creation?scope=standalone%3Adefault&version=1&episodeId=3"
+    );
+    await openChapters();
+    await firstChapter.click();
     const prompt = page.getByText("本段提示词模板", { exact: true }).first();
     await prompt.click();
     await expect(page.getByRole("textbox", { name: "本段模板" })).toHaveValue(
@@ -185,13 +205,6 @@ for (const viewport of [
       page.getByRole("textbox", { name: "本段模板" })
     ).not.toHaveValue(/「开门。」/);
     await prompt.click();
-    await page.getByText("本集更多", { exact: true }).click();
-    await expect(
-      page.getByRole("link", { name: "去创建本章资产" })
-    ).toHaveAttribute(
-      "href",
-      "/asset-creation?scope=standalone%3Adefault&version=1&episodeId=1"
-    );
     const regenerate = page.getByRole("button", {
       name: "重新生成全部分镜",
       exact: true,
@@ -199,9 +212,7 @@ for (const viewport of [
     await expect(regenerate).toBeEnabled();
     await regenerate.click();
     await expect(page.getByRole("region", { name: "分镜候选" })).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: "去创建本章资产" })
-    ).toBeVisible();
+    await expect(assetLink).toBeVisible();
     await page.getByRole("button", { name: "关闭候选" }).click();
     await expect(page.getByRole("region", { name: "分镜候选" })).toHaveCount(0);
 
@@ -400,10 +411,16 @@ for (const width of [375, 1440]) {
     await regenerate.click();
     const running = page.getByRole("button", { name: "正在重新生成本集分镜…" });
     await expect(running).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "创建本集资产" })
+    ).toHaveAccessibleDescription("本集分镜生成中，请等待处理完成。");
     await expect.poll(() => started).toBe(1);
     expect(savedVersion).toBe(2);
     await page.reload();
     await expect(running).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "创建本集资产" })
+    ).toBeDisabled();
     status = "invalid";
     finish?.();
     await expect(
@@ -419,5 +436,115 @@ for (const width of [375, 1440]) {
     await expect(
       page.getByRole("button", { name: "保存分镜更改", exact: true })
     ).toBeVisible();
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(`漫剧一键生成本集，保存候选并带入资产 ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let saved: TimedDocument = {
+      ...emptyTimedDocument,
+      source: first,
+      options: { ...emptyTimedDocument.options, skill: "motion_comic" },
+    };
+    let version = 0;
+    let directing = false;
+    let candidateReady = false;
+    let failAdoption = true;
+    const calls: string[] = [];
+    await page.route("**/api/**", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.pathname === "/api/ai-models/configs")
+        return route.fulfill({
+          json: {
+            configs: [
+              {
+                id: "director",
+                provider: {
+                  category: "LLM",
+                  name: "测试服务",
+                  models: [{ id: "model", name: "文字模型" }],
+                },
+                selectedModel: "model",
+                testStatus: "SUCCESS",
+              },
+            ],
+          },
+        });
+      if (url.pathname !== "/api/timed-storyboard")
+        return route.fulfill({ json: [] });
+      if (request.method() === "POST") {
+        const body = request.postDataJSON();
+        calls.push(body.action);
+        expect(body.expectedVersion).toBe(version);
+        if (body.action === "save") {
+          if (version === 1 && failAdoption) {
+            failAdoption = false;
+            return route.fulfill({
+              status: 409,
+              json: { error: "保存失败，请重试。" },
+            });
+          }
+          saved = body.document;
+          return route.fulfill({ json: { version: ++version } });
+        }
+        expect(body).toMatchObject({
+          action: "direct",
+          episodeId: "1",
+          configId: "director",
+          settings: { skill: "motion_comic" },
+        });
+        directing = true;
+        await expect.poll(() => candidateReady, { timeout: 20_000 }).toBe(true);
+        return route.fulfill({ json: { ok: true } }).catch(() => {});
+      }
+      if (url.searchParams.has("directorEpisode"))
+        return route.fulfill({
+          json: {
+            receipt:
+              directing && version === 1
+                ? {
+                    id: "comic-director",
+                    version,
+                    model: "文字模型",
+                    status: candidateReady ? "ready" : "running",
+                    ...(candidateReady && { board: saved.boards[0] }),
+                  }
+                : null,
+          },
+        });
+      return route.fulfill({
+        json: { title: "漫剧", source: first, version, document: saved },
+      });
+    });
+
+    await page.goto(fixture);
+    const generate = page.getByRole("button", {
+      name: "生成本集分镜",
+      exact: true,
+    });
+    await expect(generate).toBeEnabled();
+    await generate.click();
+    await expect.poll(() => directing).toBe(true);
+    await expect(
+      page.getByRole("button", { name: "正在生成本集分镜…" })
+    ).toBeDisabled();
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: "正在生成本集分镜…" })
+    ).toBeDisabled();
+    candidateReady = true;
+    await page.getByRole("button", { name: "查看本集分镜候选" }).click();
+    const adopt = page.getByRole("button", { name: "应用并保存分镜" });
+    await adopt.click();
+    await expect(page.getByRole("alert")).toContainText("保存失败，请重试。");
+    await expect(adopt).toBeEnabled();
+    await adopt.click();
+    await expect(adopt).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "创建本集资产" })
+    ).toHaveAttribute("href", /version=2&episodeId=1/);
+    expect(calls).toEqual(["save", "direct", "save", "save"]);
   });
 }

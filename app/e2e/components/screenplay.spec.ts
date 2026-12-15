@@ -679,6 +679,10 @@ test("三体裁字段独立，大类标签随需求真实保存", async ({ page 
     });
   });
   await page.goto("/screenplay.html?mode=new");
+  await expect(page.getByLabel("故事需求", { exact: true })).toBeVisible();
+  await expect(page.getByText("漫剧 · 12 集 · 每集 60 秒")).toBeVisible();
+  await expect(page.getByRole("group", { name: "作品类型" })).toBeHidden();
+  await page.getByRole("link", { name: "01 项目规格" }).click();
   await page.getByRole("button", { name: "电影", exact: true }).click();
   await expect(page.getByLabel("目标片长（分钟）")).toBeVisible();
   await expect(page.getByLabel("全剧集数")).toHaveCount(0);
@@ -2031,6 +2035,7 @@ test("套用内置标签、保存个人模板并在另一个草稿复用", async
   await page
     .getByLabel("故事需求", { exact: true })
     .fill("隔壁两家因为轮流照顾父亲吵起来。");
+  await page.getByRole("link", { name: "03 创作要求" }).click();
   await page.getByText("标签库与模板", { exact: true }).click();
   await page.getByRole("button", { name: "标签模板", exact: true }).click();
   await page.getByLabel("选择标签模板").selectOption({ label: "农村家庭短剧" });
@@ -2647,6 +2652,7 @@ for (const width of [375, 1280]) {
     );
     await page.reload();
     await expect(page.getByLabel("作品名称")).toHaveValue("母亲的账本");
+    await page.getByRole("link", { name: "03 创作要求" }).click();
     await page.getByText("标签库与模板", { exact: true }).click();
     await page.getByRole("button", { name: "展开标签库" }).click();
     await page
@@ -2713,6 +2719,7 @@ for (const width of [375, 1280]) {
       .fill("写一个晚年母亲重新掌握生活的故事。");
     const create = page.getByRole("button", { name: "创建写作草稿" });
     await expect(create).toBeEnabled();
+    await page.getByRole("link", { name: "03 创作要求" }).click();
     await page.getByText("标签库与模板", { exact: true }).click();
     await page.getByRole("button", { name: "标签模板", exact: true }).click();
     await page

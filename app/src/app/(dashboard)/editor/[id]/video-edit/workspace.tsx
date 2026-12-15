@@ -370,7 +370,12 @@ export function VideoEditWorkspace({
           {clip ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-medium">预览 · 分镜 {clip.sourceOrder}</h2>
+                <h2 className="font-medium">
+                  预览 ·{" "}
+                  {clip.sceneId.startsWith("segment:")
+                    ? `制作段（${clip.sourceSceneIds?.length ?? 1} 镜）`
+                    : `分镜 ${clip.sourceOrder}`}
+                </h2>
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -551,8 +556,10 @@ export function VideoEditWorkspace({
                   aria-pressed={item.sceneId === clip.sceneId}
                   onClick={() => select(item.sceneId)}
                 >
-                  分镜 {item.sourceOrder} · {videoEditDuration(item).toFixed(2)}{" "}
-                  秒
+                  {item.sceneId.startsWith("segment:")
+                    ? `制作段（${item.sourceSceneIds?.length ?? 1} 镜）`
+                    : `分镜 ${item.sourceOrder}`}{" "}
+                  · {videoEditDuration(item).toFixed(2)} 秒
                 </Button>
               </li>
             ))}
