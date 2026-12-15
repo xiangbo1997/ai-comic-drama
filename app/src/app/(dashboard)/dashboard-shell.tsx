@@ -8,6 +8,7 @@ import {
   Coins,
   Cpu,
   BookOpen,
+  Bot,
   PanelsTopLeft,
   Box,
   Users,
@@ -16,6 +17,7 @@ import { UserMenu } from "@/components/user-menu";
 import { CreditsDisplay } from "@/components/credits-display";
 
 const navItems = [
+  { href: "/creation-agent", label: "Agent 创作", icon: Bot },
   { href: "/screenplays", label: "剧本撰写", icon: BookOpen },
   { href: "/storyboards", label: "时间分镜", icon: PanelsTopLeft },
   { href: "/asset-creation", label: "素材制作", icon: Users },

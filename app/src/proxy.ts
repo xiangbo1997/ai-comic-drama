@@ -39,6 +39,7 @@ export const config = {
   matcher: [
     "/projects/:path*",
     "/screenplays/:path*",
+    "/creation-agent/:path*",
     "/video-generation/:path*",
     "/video-edit/:path*",
     "/storyboards/:path*",
