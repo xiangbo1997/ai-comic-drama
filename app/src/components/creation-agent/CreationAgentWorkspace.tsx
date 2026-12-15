@@ -38,6 +38,8 @@ function readCreationDraft(accountId: string) {
     return JSON.parse(localStorage.getItem(draftKey(accountId)) ?? "null") as {
       brief?: Partial<CreationBrief>;
       messages?: CreationMessage[];
+      configId?: string;
+      modelId?: string;
     } | null;
   } catch {
     return null;
@@ -64,8 +66,8 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
   );
   const [message, setMessage] = useState("");
   const [run, setRun] = useState<CreationRun | null>(null);
-  const [configId, setConfigId] = useState("");
-  const [modelId, setModelId] = useState("");
+  const [configId, setConfigId] = useState(restored?.configId ?? "");
+  const [modelId, setModelId] = useState(restored?.modelId ?? "");
   const [sending, setSending] = useState(false);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -73,9 +75,9 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
   useEffect(() => {
     localStorage.setItem(
       draftKey(accountId),
-      JSON.stringify({ brief, messages })
+      JSON.stringify({ brief, messages, configId, modelId })
     );
-  }, [accountId, brief, messages]);
+  }, [accountId, brief, messages, configId, modelId]);
 
   useEffect(() => {
     let active = true;
@@ -116,7 +118,7 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
       !stopping &&
       brief.requirements.trim().length > 0 &&
       brief.episodeCount >= 1 &&
-      brief.episodeCount <= 6 &&
+      brief.episodeCount <= 10 &&
       brief.seconds >= 30 &&
       brief.seconds <= 120 &&
       !!configId &&
@@ -351,7 +353,7 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
                 aria-label="集数"
                 type="number"
                 min={1}
-                max={6}
+                max={10}
                 value={brief.episodeCount}
                 onChange={(event) =>
                   patchBrief({ episodeCount: Number(event.target.value) })
@@ -435,6 +437,8 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
             <CreationMedia
               episodes={run.result.episodes}
               llmConfigId={run.configId}
+              screenplayId={run.result.screenplayId}
+              storyboardId={run.result.storyboardId}
             />
           )}
           {run?.status === "ready" && (

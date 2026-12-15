@@ -1221,83 +1221,91 @@ export async function createWritingWorkspace(
 export async function importWritingScript(
   userId: string,
   requestId: string,
-  script: WritingScriptImport
+  script: WritingScriptImport,
+  options: {
+    db?: Prisma.TransactionClient | PrismaClient;
+    source?: string;
+  } = {}
 ) {
   const fileHash = stableHash(script);
   const operationId = `screenplay-file:${requestId}:${fileHash}`;
-  return prisma.$transaction(
-    async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`writing-create:${userId}:${operationId}`},0))`;
-      const existing = await tx.writingWorkspace.findUnique({
-        where: { userId_operationId: { userId, operationId } },
-        select: { id: true },
-      });
-      if (existing) return { id: existing.id };
+  const run = async (tx: Prisma.TransactionClient) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`writing-create:${userId}:${operationId}`},0))`;
+    const existing = await tx.writingWorkspace.findUnique({
+      where: { userId_operationId: { userId, operationId } },
+      select: { id: true },
+    });
+    if (existing) return { id: existing.id };
 
-      const { title, specification, units } = script;
-      const settings = {
-        ...defaultWritingSettings(specification.medium),
-        specification,
-      };
-      const workspace = await tx.writingWorkspace.create({
-        data: { userId, operationId, title, settings: writingJson(settings) },
-      });
-      const unitType =
-        specification.medium === "film"
-          ? "scene"
-          : specification.medium === "spoken_ad"
-            ? "segment"
-            : "episode";
-      const keyFor = (order: number) => `${unitType}-${order}`;
-      await tx.writingUnit.createMany({
-        data: units.map(({ order, title }) => ({
+    const { title, specification, units } = script;
+    const settings = {
+      ...defaultWritingSettings(specification.medium),
+      specification,
+    };
+    const workspace = await tx.writingWorkspace.create({
+      data: { userId, operationId, title, settings: writingJson(settings) },
+    });
+    const unitType =
+      specification.medium === "film"
+        ? "scene"
+        : specification.medium === "spoken_ad"
+          ? "segment"
+          : "episode";
+    const keyFor = (order: number) => `${unitType}-${order}`;
+    await tx.writingUnit.createMany({
+      data: units.map(({ order, title }) => ({
+        workspaceId: workspace.id,
+        key: keyFor(order),
+        order,
+        unitType,
+        title,
+        summary: "",
+      })),
+    });
+    const snapshot = await snapshotWritingWorkspace(tx, userId, workspace.id);
+    await saveWritingIdeaRevision(tx, snapshot);
+    for (const { order, text } of units) {
+      const unitKey = keyFor(order);
+      const artifact = await tx.writingArtifact.create({
+        data: {
           workspaceId: workspace.id,
-          key: keyFor(order),
-          order,
-          unitType,
-          title,
-          summary: "",
-        })),
+          kind: "script",
+          unitKey,
+          version: 1,
+          projectionStatus: "stale",
+        },
       });
-      const snapshot = await snapshotWritingWorkspace(tx, userId, workspace.id);
-      await saveWritingIdeaRevision(tx, snapshot);
-      for (const { order, text } of units) {
-        const unitKey = keyFor(order);
-        const artifact = await tx.writingArtifact.create({
-          data: {
-            workspaceId: workspace.id,
-            kind: "script",
-            unitKey,
-            version: 1,
-            projectionStatus: "stale",
+      const content = { imported: true };
+      const revision = await tx.writingRevision.create({
+        data: {
+          artifactId: artifact.id,
+          number: 1,
+          text,
+          content,
+          contentHash: stableHash({ content, text }),
+          dependenciesHash: computeWritingDependencies(
+            snapshot,
+            "script",
+            unitKey
+          ),
+          inputManifest: {
+            importedFileHash: fileHash,
+            ...(options.source ? { source: options.source } : {}),
           },
-        });
-        const content = { imported: true };
-        const revision = await tx.writingRevision.create({
-          data: {
-            artifactId: artifact.id,
-            number: 1,
-            text,
-            content,
-            contentHash: stableHash({ content, text }),
-            dependenciesHash: computeWritingDependencies(
-              snapshot,
-              "script",
-              unitKey
-            ),
-            inputManifest: { importedFileHash: fileHash },
-            source: "human",
-          },
-        });
-        await tx.writingArtifact.update({
-          where: { id: artifact.id },
-          data: { currentRevisionId: revision.id },
-        });
-      }
-      return { id: workspace.id };
-    },
-    { timeout: 30_000 }
-  );
+          source: options.source ?? "human",
+        },
+      });
+      await tx.writingArtifact.update({
+        where: { id: artifact.id },
+        data: { currentRevisionId: revision.id },
+      });
+    }
+    return { id: workspace.id };
+  };
+  const db = options.db ?? prisma;
+  return db === prisma
+    ? prisma.$transaction(run, { timeout: 30_000 })
+    : run(db);
 }
 
 export async function updateWritingWorkspace(
