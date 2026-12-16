@@ -185,6 +185,9 @@ export function WritingWorkspace({
   const [selectedPart, setSelectedPart] = useState(initialLocation.part);
   const [skeletonOptionCount, setSkeletonOptionCount] = useState(1);
   const [busy, setBusy] = useState(false);
+  const [openingStoryboard, setOpeningStoryboard] = useState(false);
+  const [storyboardError, setStoryboardError] = useState("");
+  const openingStoryboardRef = useRef(false);
   const [pendingJob, setPendingJob] = useState<
     | (WritingJobTarget & { auto: boolean; scope?: WritingRunScope | null })
     | null
@@ -1483,13 +1486,77 @@ export function WritingWorkspace({
                     />
                     {editor("script", selectedKey, "传统剧本")}
                     {currentScript?.revisionId && currentScript.text.trim() && (
-                      <a
-                        href={`${writingUrl(id)}/export?format=txt&unitKey=${encodeURIComponent(selectedKey)}`}
-                        className={`${WRITING_BUTTON} inline-flex items-center gap-1`}
-                      >
-                        <Download size={14} />
-                        下载当前{unitLabel(snapshot.settings)}剧本 TXT
-                      </a>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={`${writingUrl(id)}/export?format=txt&unitKey=${encodeURIComponent(selectedKey)}`}
+                          className={`${WRITING_BUTTON} inline-flex items-center gap-1`}
+                        >
+                          <Download size={14} />
+                          下载当前{unitLabel(snapshot.settings)}剧本 TXT
+                        </a>
+                        {currentUnit?.unitType === "episode" && (
+                          <WritingActionButton
+                            className={WRITING_PRIMARY}
+                            pending={openingStoryboard}
+                            pendingLabel="正在打开本集分镜…"
+                            disabled={
+                              busy ||
+                              active ||
+                              hasUnsaved ||
+                              currentScript.stale ||
+                              currentScript.projectionStatus !== "current" ||
+                              !(
+                                currentScript.confirmed ||
+                                currentReview(currentScript)
+                              )
+                            }
+                            onClick={() => {
+                              if (openingStoryboardRef.current) return;
+                              openingStoryboardRef.current = true;
+                              setOpeningStoryboard(true);
+                              setStoryboardError("");
+                              void writingRequest<{ href: string }>(
+                                "/api/timed-storyboard",
+                                {
+                                  action: "prepare-screenplay",
+                                  workspaceId: id,
+                                  unitKey: selectedKey,
+                                  revisionId: currentScript.revisionId,
+                                }
+                              )
+                                .then(({ href }) =>
+                                  window.location.assign(href)
+                                )
+                                .catch((error: Error) => {
+                                  setStoryboardError(error.message);
+                                  openingStoryboardRef.current = false;
+                                  setOpeningStoryboard(false);
+                                });
+                            }}
+                          >
+                            打开本集分镜
+                          </WritingActionButton>
+                        )}
+                        {currentUnit?.unitType === "episode" &&
+                          (currentScript.stale ||
+                            currentScript.projectionStatus !== "current" ||
+                            !(
+                              currentScript.confirmed ||
+                              currentReview(currentScript)
+                            )) && (
+                            <p className="text-muted-foreground w-full text-xs">
+                              审核通过或人工确认当前正文后可打开本集分镜。
+                            </p>
+                          )}
+                        {storyboardError && (
+                          <p
+                            role="alert"
+                            className="text-destructive w-full text-sm"
+                          >
+                            {storyboardError}
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
                 </>

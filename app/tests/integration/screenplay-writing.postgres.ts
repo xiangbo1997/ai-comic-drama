@@ -3388,3 +3388,55 @@ it("导入下载的剧本创建独立版本，保留原集数和正文，重复�
     "第2集 开店\n2-1 内 日 老店"
   );
 });
+
+it("已完成分集按原稿版本只创建一次分镜，拒绝他人及过时原稿", async () => {
+  const { prepareScreenplayStoryboard } =
+    await import("@/services/screenplay/storyboard");
+  const { downloadableTimedDocument } =
+    await import("@/lib/timed-storyboard-file");
+  const { timedDocumentSchema } = await import("@/lib/timed-storyboard");
+  const spec = defaultWritingSettings("short_drama").specification;
+  const text =
+    "第5集 调解\n5-1 内 日\n场景：社区调解室\n人物：周敏\n△周敏拿起协议。\n周敏：我带来了。";
+  const { id } = await importWritingScript(owner, randomUUID(), {
+    title: "都市短剧",
+    specification: {
+      ...spec,
+      medium: "short_drama",
+      episodeCount: 6,
+      targetEpisodeSeconds: 60,
+    },
+    units: [{ order: 5, title: "调解", text }],
+  });
+  const artifact = await prisma.writingArtifact.findFirstOrThrow({
+    where: { workspaceId: id, kind: "script" },
+  });
+  const revisionId = artifact.currentRevisionId!;
+  await expect(
+    prepareScreenplayStoryboard(owner, id, "episode-5", revisionId)
+  ).rejects.toMatchObject({ status: 409 });
+  await prisma.writingArtifact.update({
+    where: { id: artifact.id },
+    data: { projectionStatus: "current", confirmed: true },
+  });
+  await expect(
+    prepareScreenplayStoryboard(other, id, "episode-5", revisionId)
+  ).rejects.toMatchObject({ status: 404 });
+  await expect(
+    prepareScreenplayStoryboard(owner, id, "episode-5", "stale")
+  ).rejects.toMatchObject({ status: 409 });
+  const [first, second] = await Promise.all([
+    prepareScreenplayStoryboard(owner, id, "episode-5", revisionId),
+    prepareScreenplayStoryboard(owner, id, "episode-5", revisionId),
+  ]);
+  expect(first).toEqual(second);
+  expect(first.href).toContain("episodeId=5");
+  const rows = await prisma.timedStoryboardRevision.findMany({
+    where: { userId: owner, scope: `standalone:script-${revisionId}` },
+  });
+  expect(rows).toHaveLength(1);
+  const document = timedDocumentSchema.parse(rows[0].document);
+  expect(document.screenplay?.revisionId).toBe(revisionId);
+  expect(document.source).toContain("周敏：我带来了。");
+  expect(downloadableTimedDocument(document).screenplay).toBeUndefined();
+});

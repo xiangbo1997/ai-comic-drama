@@ -19,12 +19,15 @@ import {
   storyboardDirectorPrompt,
 } from "@/services/timed-storyboard-director";
 import { chatCompletion } from "@/services/ai";
+import { prepareScreenplayStoryboard } from "@/services/screenplay/storyboard";
+import { screenplayStoryboardReferences } from "@/services/screenplay/storyboard-references";
 import {
   WritingHttpError,
   writingApi,
   writingBody,
 } from "@/services/screenplay/http";
 import {
+  downloadableTimedDocument,
   portableTimedDocument,
   portableTimedEpisode,
 } from "@/lib/timed-storyboard-file";
@@ -50,6 +53,12 @@ const DIRECTOR_RECEIPT_GRACE_MS = 35_000;
 const idSchema = z.string().regex(/^[a-z0-9_-]{1,100}$/i);
 const episodeIdSchema = z.string().min(1).max(200);
 const inputSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("prepare-screenplay"),
+    workspaceId: idSchema,
+    unitKey: episodeIdSchema,
+    revisionId: idSchema,
+  }),
   z.object({
     action: z.literal("save"),
     expectedVersion: z.number().int().nonnegative(),
@@ -259,6 +268,12 @@ export async function GET(request: NextRequest) {
         title: document.filename || document.boards[0]?.title || "时间分镜",
         version: requested?.version ?? 0,
         document,
+        ...(document.screenplay && {
+          references: await screenplayStoryboardReferences(
+            userId,
+            document.source
+          ),
+        }),
       };
     },
     "storyboard"
@@ -292,6 +307,17 @@ async function save(
         "此工作区已有更新，请重新打开已保存版本。当前编辑内容可下载备份。",
         409
       );
+    const prior = current && timedDocumentSchema.parse(current.document);
+    if (
+      stableHash(prior?.screenplay ?? null) !==
+        stableHash(document.screenplay ?? null) ||
+      (prior?.screenplay &&
+        (prior.source !== document.source || prior.mode !== document.mode))
+    )
+      throw new WritingHttpError(
+        "此分镜绑定已保存的剧本正文。请回剧本打开新版分镜。",
+        409
+      );
     const stored = JSON.parse(
       JSON.stringify(portableTimedDocument(document))
     ) as Prisma.InputJsonValue;
@@ -306,7 +332,7 @@ async function save(
 
 function zipDocument(document: TimedDocument) {
   checkDocument(document);
-  document = portableTimedDocument(document);
+  document = downloadableTimedDocument(document);
   const zip = new ZipArchive();
   const out = new PassThrough();
   zip.on("error", (error) => out.destroy(error));
@@ -446,6 +472,24 @@ async function direct(
   const model = config.model;
   const style =
     settings.skill === "seedance_15" ? settings.presentation : undefined;
+  const screenplayStyle = document.screenplay?.style;
+  const references = document.screenplay
+    ? await screenplayStoryboardReferences(userId, document.source)
+    : [];
+  const knownReferences = references.map(({ sceneId, entries }) => ({
+    sceneId,
+    entries: entries.flatMap((entry) =>
+      "mediaId" in entry
+        ? [
+            {
+              name: entry.name,
+              kind: entry.kind,
+              variant: entry.variant,
+            },
+          ]
+        : []
+    ),
+  }));
   const comicDirector = !!input.background && settings.skill === "motion_comic";
   const fixedComic =
     comicDirector && planning && motionComicDirectorInput(board, planning);
@@ -456,7 +500,8 @@ async function direct(
     input,
     source: stableHash(document.source),
     sent,
-    assetContext: "[]", // 沿用无套装任务的指纹，重试可复用已有回执。
+    assetContext: JSON.stringify(references),
+    ...(screenplayStyle && { screenplayStyle }),
     style,
     system,
     channel: config.protocol,
@@ -608,6 +653,10 @@ async function direct(
                   additionalNote: settings.extra,
                 },
                 ...(style && { visualStyle: style }),
+                ...(screenplayStyle && { screenplayStyle }),
+                ...(knownReferences.length && {
+                  availableSceneReferences: knownReferences,
+                }),
               }),
             },
           ],
@@ -769,6 +818,13 @@ export async function POST(request: NextRequest) {
         await writingBody(request, 4 * 1024 * 1024)
       );
       if (input.action === "zip") return zipDocument(input.document);
+      if (input.action === "prepare-screenplay")
+        return prepareScreenplayStoryboard(
+          userId,
+          input.workspaceId,
+          input.unitKey,
+          input.revisionId
+        );
       const scope = resolveScope(request);
       if (input.action === "save")
         return save(userId, scope, input.expectedVersion, input.document);

@@ -2520,6 +2520,29 @@ it("骨架审核保留核心报告并恢复独立可校验的附带因果链", (
   expect(result.review?.dimensions).toHaveLength(10);
   expect(result.review?.summary).toContain("有 1 条附带因果链的结构无法恢复");
   expect(result.review?.quality?.chains).toMatchObject([chain]);
+  const pending = "核对钥匙后续归属";
+  const withPending = {
+    ...report,
+    chains: [
+      {
+        ...chain,
+        steps: [
+          ...Array.from({ length: 6 }, () => step),
+          { openQuestion: pending },
+        ],
+      },
+    ],
+  };
+  const normalized = readWritingReviewResponse(
+    JSON.stringify(withPending),
+    ctx,
+    config.model
+  );
+  expect(normalized.review?.dimensions).toHaveLength(10);
+  expect(normalized.review?.quality?.chains).toMatchObject([
+    { subject: chain.subject, openQuestion: pending },
+  ]);
+  expect(normalized.review?.quality?.chains[0].steps).toHaveLength(6);
   expect(() =>
     readWritingReviewResponse(broken.slice(0, -2), ctx, config.model)
   ).toThrow("审核未返回有效 JSON");

@@ -1029,6 +1029,21 @@ function usesQualityReview(ctx: WritingGenerationContext) {
   );
 }
 
+function normalizeReviewChain(raw: unknown) {
+  const chain = object(raw);
+  if (!Array.isArray(chain.steps) || chain.openQuestion !== undefined)
+    return raw;
+  const last = object(chain.steps.at(-1));
+  // 待核事项有时被放进 steps 的末项，保留原文并交回原有结构校验。
+  if (Object.keys(last).length !== 1 || typeof last.openQuestion !== "string")
+    return raw;
+  return {
+    ...chain,
+    steps: chain.steps.slice(0, -1),
+    openQuestion: last.openQuestion,
+  };
+}
+
 function qualityResult(
   raw: unknown,
   ctx: WritingGenerationContext,
@@ -1039,11 +1054,14 @@ function qualityResult(
 ): Omit<WritingReview, "id"> {
   const target = ctx.target!;
   const report = object(raw);
+  const normalized = Array.isArray(report.chains)
+    ? { ...report, chains: report.chains.map(normalizeReviewChain) }
+    : report;
   // requirementField 只用于故事需求定位。其他阶段按原报告校验正文和证据。
   const output = QualityReviewOutputZ.parse(
     ctx.artifactKind !== "idea" && Array.isArray(report.issues)
       ? {
-          ...report,
+          ...normalized,
           issues: report.issues.map((issue: unknown) => {
             if (!Object.hasOwn(object(issue), "requirementField")) return issue;
             const { requirementField: _requirementField, ...fields } =
@@ -1051,7 +1069,7 @@ function qualityResult(
             return fields;
           }),
         }
-      : raw
+      : normalized
   );
   const episodeCount =
     ctx.settings.specification.medium === "short_drama"

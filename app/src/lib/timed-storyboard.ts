@@ -1077,6 +1077,17 @@ export const timedDocumentSchema = z.object({
     .max(TIMED_SOURCE_LIMIT)
     .refine((source) => !source.includes("\0")),
   filename: z.string().max(200),
+  screenplay: z
+    .object({
+      workspaceId: z.string().regex(/^[a-z0-9_-]{1,100}$/i),
+      unitKey: z.string().min(1).max(160),
+      revisionId: z.string().regex(/^[a-z0-9_-]{1,100}$/i),
+      revisionNumber: z.number().int().positive(),
+      style: z.string().max(100),
+      configId: z.string().max(128),
+      modelId: z.string().max(200),
+    })
+    .optional(),
   sourceBasis: z
     .string()
     .regex(/^[a-f0-9]{64}$/)

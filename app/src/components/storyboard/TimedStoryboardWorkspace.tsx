@@ -5,9 +5,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { readWritingDocx } from "@/lib/screenplay/reference-import";
 import {
+  downloadableTimedDocument,
   portableTimedDocument,
   readTimedStoryboardFile,
 } from "@/lib/timed-storyboard-file";
+import type { ScreenplayStoryboardReferences } from "@/services/screenplay/storyboard-references";
 import {
   readScreenplayStoryboardSource,
   TIMED_SOURCE_LIMIT,
@@ -62,6 +64,7 @@ type Workspace = {
   title: string;
   version: number;
   document: TimedDocument;
+  references?: ScreenplayStoryboardReferences;
 };
 type SavedWorkspace = { href: string; title: string; version: number };
 const savedWorkspacesEndpoint = "/api/timed-storyboard?list=1";
@@ -217,7 +220,10 @@ function BoardEditor({
   const busy = !!pending;
   const [rawBoard, setRawBoard] = useState<string | null>(null);
   const [editingShot, setEditingShot] = useState<string | null>(null);
-  const [model, setModel] = useState({ configId: "", modelId: "" });
+  const [model, setModel] = useState({
+    configId: initial.document.screenplay?.configId ?? "",
+    modelId: initial.document.screenplay?.modelId ?? "",
+  });
   const sourceSettings = useRef<HTMLDetailsElement>(null);
   const chapterHeading = useRef<HTMLHeadingElement>(null);
   const parsed = useMemo(
@@ -289,6 +295,7 @@ function BoardEditor({
   const seedance = current.options.skill === "seedance_15";
   const motionComic =
     current.mode === "script" && current.options.skill === "motion_comic";
+  const episodeDirector = motionComic || Boolean(current.screenplay);
   const issues = board
     ? inspectStoryboardTiming(board, { forProduction: true })
     : [];
@@ -330,7 +337,7 @@ function BoardEditor({
       ? { ...current, mode: "table" as const, source: "", boards: [single] }
       : current;
     download(
-      new Blob([JSON.stringify(portableTimedDocument(contents), null, 2)], {
+      new Blob([JSON.stringify(downloadableTimedDocument(contents), null, 2)], {
         type: "application/json;charset=utf-8",
       }),
       `${single?.title ?? "全剧"}-分镜.json`
@@ -396,6 +403,8 @@ function BoardEditor({
     }
   };
   const importSource = (review = false) => {
+    if (current.screenplay)
+      throw new Error("此分镜绑定已保存的剧本正文。请回剧本打开新版分镜。");
     if (!guardEdit()) return;
     if (!raw.trim()) throw new Error("请粘贴原文或上传文件");
     const portable =
@@ -407,7 +416,7 @@ function BoardEditor({
     if (mode !== "table" && source.length > TIMED_SOURCE_LIMIT)
       throw new Error("原文超过 18 万字，请按章节分批导入。");
     const incoming = portable
-      ? portableTimedDocument(portable)
+      ? downloadableTimedDocument(portable)
       : timedDocumentSchema.parse({
           ...current,
           source: mode === "table" ? "" : source,
@@ -582,7 +591,9 @@ function BoardEditor({
   const direct = async () => {
     if (!board || !model.configId || directorBlock) return;
     const targetVersion =
-      (seedance || motionComic) && (dirty || !version) ? await save() : version;
+      (seedance || episodeDirector) && (dirty || !version)
+        ? await save()
+        : version;
     await submitDirector(board.episodeId, targetVersion);
   };
   const submitDirector = async (episodeId: string, targetVersion: number) => {
@@ -591,12 +602,12 @@ function BoardEditor({
         action: "direct",
         expectedVersion: targetVersion,
         episodeId,
-        ...(motionComic && { background: true }),
+        ...(episodeDirector && { background: true }),
         settings: timedDirectorOptionsSchema.parse(current.options),
         ...model,
       });
       setFeedback(
-        motionComic
+        episodeDirector
           ? "已提交本集分镜生成，完成后可查看候选。"
           : "已收到导演回执，可查看本集分镜结果。"
       );
@@ -604,7 +615,7 @@ function BoardEditor({
       await directorQuery.refetch();
     }
   };
-  const generateMotionComic = async () => {
+  const generateFromSource = async () => {
     if (!episode || !canGenerateSelected || !model.configId || directorBlock)
       return;
     const options = timedOptionsSchema.parse(current.options);
@@ -689,8 +700,8 @@ function BoardEditor({
     (seedance && current.mode === "table"
       ? "请先导入剧本原文，再按即梦预设生成。"
       : undefined) ??
-    (seedance || motionComic ? lockBlock : undefined) ??
-    (!seedance && !motionComic && (dirty || !version)
+    (seedance || episodeDirector ? lockBlock : undefined) ??
+    (!seedance && !episodeDirector && (dirty || !version)
       ? "保存分镜后可细化。"
       : undefined);
   const replanBlock = editBlock ?? lockBlock;
@@ -716,7 +727,7 @@ function BoardEditor({
       category="LLM"
       size="sm"
       value={model.configId}
-      autoSelect={seedance || motionComic}
+      autoSelect={seedance || episodeDirector}
       disabled={busy || directorRunning}
       onChange={(configId, modelId) =>
         setModel((previous) =>
@@ -804,6 +815,38 @@ function BoardEditor({
           )}
         </div>
       </header>
+      {current.screenplay && (
+        <section className={panel} aria-label="分集正文来源">
+          <p className="text-sm">
+            已载入正文版本 {current.screenplay.revisionNumber} ·{" "}
+            {current.options.aspect} · {current.screenplay.style}
+          </p>
+          <Link
+            className="text-primary text-sm underline"
+            href={`/screenplays/${current.screenplay.workspaceId}?stage=script&unit=${encodeURIComponent(current.screenplay.unitKey)}`}
+          >
+            返回分集正文
+          </Link>
+          {!!initial.references?.length && (
+            <details className="mt-2 text-sm">
+              <summary className="cursor-pointer">核对本集素材</summary>
+              <ul className="mt-2 space-y-1">
+                {initial.references.map(({ sceneId, entries }) => (
+                  <li key={sceneId}>
+                    {sceneId} ·{" "}
+                    {entries
+                      .map(
+                        (entry) =>
+                          `${entry.name}（${"issue" in entry ? entry.issue : "匹配已审核参考图"}）`
+                      )
+                      .join("、") || "原文未列出素材"}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
       <details
         className={`${panel} text-sm`}
         onToggle={(event) => setShowWorkspaces(event.currentTarget.open)}
@@ -883,7 +926,7 @@ function BoardEditor({
           {error || feedback}
         </p>
       )}
-      {!readOnly && (
+      {!readOnly && !current.screenplay && (
         <details
           ref={sourceSettings}
           className={panel}
@@ -1432,7 +1475,7 @@ function BoardEditor({
               {!readOnly && (
                 <div className="border-border bg-card sticky bottom-2 z-10 space-y-2 rounded-lg border px-3 py-2 shadow-sm lg:static lg:shadow-none">
                   <div className="flex flex-wrap items-center gap-2">
-                    {motionComic &&
+                    {episodeDirector &&
                     (pending === "direct" || directorRunning) ? (
                       <button
                         className={primary}
@@ -1442,7 +1485,7 @@ function BoardEditor({
                       >
                         正在生成本集分镜…
                       </button>
-                    ) : motionComic &&
+                    ) : episodeDirector &&
                       currentReceipt?.board &&
                       !candidate &&
                       !dirty ? (
@@ -1454,18 +1497,18 @@ function BoardEditor({
                       >
                         查看本集分镜候选
                       </button>
-                    ) : motionComic && canGenerateSelected && episode ? (
+                    ) : episodeDirector && canGenerateSelected && episode ? (
                       <button
                         className={primary}
                         type="button"
                         disabled={busy || !model.configId || !!directorBlock}
                         onClick={() =>
-                          void handle(generateMotionComic, "direct")
+                          void handle(generateFromSource, "direct")
                         }
                       >
                         生成本集分镜
                       </button>
-                    ) : motionComic &&
+                    ) : episodeDirector &&
                       board &&
                       !board.directorOptions &&
                       !candidate &&
@@ -1539,7 +1582,7 @@ function BoardEditor({
                       </button>
                     )}
                   </div>
-                  {motionComic &&
+                  {episodeDirector &&
                     canGenerateSelected &&
                     pending !== "direct" && (
                       <details className="text-sm">
@@ -1560,7 +1603,7 @@ function BoardEditor({
                         </div>
                       </details>
                     )}
-                  {motionComic && canGenerateSelected && !busy && (
+                  {episodeDirector && canGenerateSelected && !busy && (
                     <p className="text-muted-foreground text-xs">
                       {directorBlock ??
                         (!model.configId
@@ -1755,6 +1798,7 @@ function BoardEditor({
               )}
               {board ? (
                 <BoardDetail
+                  references={initial.references}
                   board={board}
                   promptVersion={version}
                   promptBlocked={
@@ -2015,6 +2059,7 @@ function BoardOptions({
 
 function BoardDetail({
   board,
+  references,
   episode,
   issues,
   editingShot,
@@ -2026,6 +2071,7 @@ function BoardDetail({
   promptVersion,
   promptBlocked,
 }: {
+  references?: ScreenplayStoryboardReferences;
   promptVersion: number;
   promptBlocked?: string;
   board: TimedEpisode;
@@ -2099,127 +2145,170 @@ function BoardDetail({
               </button>
             )}
           </div>
-          {scene.segments.map((segment) => (
-            <div
-              className="bg-muted/40 space-y-2 rounded-lg p-3"
-              key={segment.id}
-            >
-              <h4 className="text-sm font-medium">
-                {segment.id} · {(segment.endMs - segment.startMs) / 1000}s
-              </h4>
-              {segment.hook && (
-                <p className="text-xs">
-                  {segment.hook} · {segment.function}
-                </p>
-              )}
-              {segment.blocking && (
-                <pre className="text-xs whitespace-pre-wrap">
-                  {segment.blocking}
-                </pre>
-              )}
-              <TimedSegmentPrompt
-                key={promptVersion}
-                version={promptVersion}
-                blocked={promptBlocked}
-                aspect={board.options.aspect}
-                originMs={segment.startMs}
-                shots={segment.shots.map((shot) => ({
-                  ...shot,
-                  visual: timedShotDirectionVisual(shot),
-                  action: shot.direction?.performance ?? shot.action,
-                }))}
-              />
-              {segment.shots.map((shot) => (
-                <div
-                  className="border-border space-y-1 border-t pt-2 text-sm break-words"
-                  key={shot.id}
-                  id={`timed-${shot.id}`}
-                  tabIndex={-1}
-                >
-                  <p className="text-muted-foreground font-mono text-xs">
-                    集内 {storyboardTime(shot.startMs)}–
-                    {storyboardTime(shot.endMs)} · {shot.id}
-                    {shot.locked && " · 已锁定"}
-                    {overflow.has(shot.id) && " · 对白超时"}
-                    {shot.sourceLine ? ` · 原文第 ${shot.sourceLine} 行` : ""}
-                  </p>
+          {scene.segments.map((segment) => {
+            const pictured = new Set(
+              segment.shots.flatMap(
+                (shot) =>
+                  shot.direction?.characters.map(({ name }) => name) ?? []
+              )
+            );
+            const entries = references
+              ?.find(({ sceneId }) => sceneId === scene.id)
+              ?.entries.filter(
+                (entry) =>
+                  entry.kind !== "character" ||
+                  pictured.size === 0 ||
+                  pictured.has(entry.name)
+              );
+            return (
+              <div
+                className="bg-muted/40 space-y-2 rounded-lg p-3"
+                key={segment.id}
+              >
+                <h4 className="text-sm font-medium">
+                  {segment.id} · {(segment.endMs - segment.startMs) / 1000}s
+                </h4>
+                {!!entries?.length && (
+                  <ul
+                    className="flex flex-wrap gap-x-3 gap-y-1 text-xs"
+                    aria-label="本段素材参考"
+                  >
+                    {entries.map((entry) => (
+                      <li key={`${entry.kind}-${entry.name}`}>
+                        {"mediaId" in entry ? (
+                          <a
+                            className="text-primary underline"
+                            href={`/api/asset-media/${entry.mediaId}/content`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {entry.assetName} · {entry.variant}
+                          </a>
+                        ) : (
+                          <span className="text-amber-600">
+                            {entry.name} · {entry.issue}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {segment.hook && (
                   <p className="text-xs">
-                    {[
-                      shot.shotSize,
-                      shot.camera === "static" ? "固定机位" : shot.camera,
-                      shot.lighting,
-                    ]
-                      .filter(optionalText)
-                      .join(" · ")}
+                    {segment.hook} · {segment.function}
                   </p>
-                  <p>{shot.visual}</p>
-                  {shot.direction && (
-                    <details className="text-xs" key={shot.id}>
-                      <summary className="cursor-pointer">导演设计</summary>
-                      <p>
-                        信息与焦点 {shot.direction.intent} ·{" "}
-                        {shot.direction.focus}
+                )}
+                {segment.blocking && (
+                  <pre className="text-xs whitespace-pre-wrap">
+                    {segment.blocking}
+                  </pre>
+                )}
+                <TimedSegmentPrompt
+                  key={promptVersion}
+                  version={promptVersion}
+                  blocked={promptBlocked}
+                  aspect={board.options.aspect}
+                  originMs={segment.startMs}
+                  shots={segment.shots.map((shot) => ({
+                    ...shot,
+                    visual: timedShotDirectionVisual(shot),
+                    action: shot.direction?.performance ?? shot.action,
+                  }))}
+                />
+                {segment.shots.map((shot) => (
+                  <div
+                    className="border-border space-y-1 border-t pt-2 text-sm break-words"
+                    key={shot.id}
+                    id={`timed-${shot.id}`}
+                    tabIndex={-1}
+                  >
+                    <p className="text-muted-foreground font-mono text-xs">
+                      集内 {storyboardTime(shot.startMs)}–
+                      {storyboardTime(shot.endMs)} · {shot.id}
+                      {shot.locked && " · 已锁定"}
+                      {overflow.has(shot.id) && " · 对白超时"}
+                      {shot.sourceLine ? ` · 原文第 ${shot.sourceLine} 行` : ""}
+                    </p>
+                    <p className="text-xs">
+                      {[
+                        shot.shotSize,
+                        shot.camera === "static" ? "固定机位" : shot.camera,
+                        shot.lighting,
+                      ]
+                        .filter(optionalText)
+                        .join(" · ")}
+                    </p>
+                    <p>{shot.visual}</p>
+                    {shot.direction && (
+                      <details className="text-xs" key={shot.id}>
+                        <summary className="cursor-pointer">导演设计</summary>
+                        <p>
+                          信息与焦点 {shot.direction.intent} ·{" "}
+                          {shot.direction.focus}
+                        </p>
+                        <p>景别理由 {shot.direction.framingReason}</p>
+                        <p>
+                          机位与动作 {shot.direction.cameraPosition} ·{" "}
+                          {shot.direction.performance}
+                        </p>
+                        <p>
+                          出镜人物{" "}
+                          {shot.direction.characters
+                            .map(({ name, framing }) => `${name} ${framing}`)
+                            .join("、") || "无"}
+                        </p>
+                        <p>
+                          出镜道具 {shot.direction.props.join("、") || "无"}
+                        </p>
+                      </details>
+                    )}
+                    {shot.evidenceLayers?.map((layer, index) => (
+                      <p className="text-xs" key={`${layer.assetId}/${index}`}>
+                        证据文字图层 · {layer.prop} · 第 {layer.sourceLine} 行 ·
+                        镜内 {layer.startMs}–{layer.endMs}ms
+                        <br />
+                        {layer.text}
                       </p>
-                      <p>景别理由 {shot.direction.framingReason}</p>
-                      <p>
-                        机位与动作 {shot.direction.cameraPosition} ·{" "}
-                        {shot.direction.performance}
+                    ))}
+                    {shot.dialogue && (
+                      <p className="font-medium">
+                        {shot.speaker}：{shot.dialogue}
                       </p>
-                      <p>
-                        出镜人物{" "}
-                        {shot.direction.characters
-                          .map(({ name, framing }) => `${name} ${framing}`)
-                          .join("、") || "无"}
+                    )}
+                    {shot.sound && (
+                      <p className="text-muted-foreground text-xs">
+                        声音 {shot.sound}
                       </p>
-                      <p>出镜道具 {shot.direction.props.join("、") || "无"}</p>
-                    </details>
-                  )}
-                  {shot.evidenceLayers?.map((layer, index) => (
-                    <p className="text-xs" key={`${layer.assetId}/${index}`}>
-                      证据文字图层 · {layer.prop} · 第 {layer.sourceLine} 行 ·
-                      镜内 {layer.startMs}–{layer.endMs}ms
-                      <br />
-                      {layer.text}
-                    </p>
-                  ))}
-                  {shot.dialogue && (
-                    <p className="font-medium">
-                      {shot.speaker}：{shot.dialogue}
-                    </p>
-                  )}
-                  {shot.sound && (
-                    <p className="text-muted-foreground text-xs">
-                      声音 {shot.sound}
-                    </p>
-                  )}
-                  {editingShot === shot.id ? (
-                    <StoryboardShotForm
-                      shot={shot}
-                      editableDialogue={editableDialogue}
-                      original={original(shot)}
-                      onSave={(edit) => onSave(shot, edit)}
-                      onCancel={() => onEdit(null)}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      className={button}
-                      aria-label={`编辑镜头 ${shot.id}`}
-                      disabled={busy}
-                      onClick={() => onEdit(shot.id)}
-                    >
-                      编辑此镜
-                    </button>
-                  )}
-                  {shot.continuity && (
-                    <p className="text-muted-foreground text-xs">
-                      连戏 {shot.continuity}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          ))}
+                    )}
+                    {editingShot === shot.id ? (
+                      <StoryboardShotForm
+                        shot={shot}
+                        editableDialogue={editableDialogue}
+                        original={original(shot)}
+                        onSave={(edit) => onSave(shot, edit)}
+                        onCancel={() => onEdit(null)}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        className={button}
+                        aria-label={`编辑镜头 ${shot.id}`}
+                        disabled={busy}
+                        onClick={() => onEdit(shot.id)}
+                      >
+                        编辑此镜
+                      </button>
+                    )}
+                    {shot.continuity && (
+                      <p className="text-muted-foreground text-xs">
+                        连戏 {shot.continuity}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
         </section>
       ))}
     </div>

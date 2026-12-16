@@ -59,6 +59,13 @@ export function portableTimedDocument(document: TimedDocument): TimedDocument {
   };
 }
 
+export function downloadableTimedDocument(
+  document: TimedDocument
+): TimedDocument {
+  const { screenplay: _, ...contents } = portableTimedDocument(document);
+  return contents;
+}
+
 export async function readTimedStoryboardFile(
   file: File
 ): Promise<TimedDocument> {
@@ -114,7 +121,7 @@ export async function readTimedStoryboardFile(
   if (!parsed.success || !parsed.data.boards.length)
     throw new Error("文件中没有可导入的时间分镜");
   validateStoryboardDocument(parsed.data);
-  return portableTimedDocument(parsed.data);
+  return downloadableTimedDocument(parsed.data);
 }
 
 export interface TimedStoryboardSource {

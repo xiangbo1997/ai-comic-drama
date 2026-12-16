@@ -55,6 +55,13 @@ describe("所有短剧生成入口共用研究与钩子门禁", () => {
     ).toBeDefined();
     expect(result.hookReview?.status).toBe("PASS");
   });
+  it("自动创作可将 75 字风格完整交给市场研究和写稿", async () => {
+    const style = "国产都市写实。".repeat(10) + "克制的表演";
+    expect(style).toHaveLength(75);
+    await generateDramaScript({ worldview: "母亲重开老店", style });
+    expect(vi.mocked(researchDramaMarket).mock.calls[0][0].style).toBe(style);
+    expect(run.mock.calls[0][0].style).toBe(style);
+  });
   it.each(["NEEDS_REVISION", "UNKNOWN"])(
     "审核%s不能返回可交付剧本，保留失败草稿",
     async (status) => {

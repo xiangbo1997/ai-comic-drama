@@ -58,3 +58,7 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+### 从已完成的分集正文继续分镜
+
+在短剧「分集写作」中，审核通过或人工确认当前正文后，选择「打开本集分镜」。页面按当前正文版本打开独立分镜，带入剧本的画幅、画风和时长目标。选择「生成本集分镜」，后台回执可在刷新后恢复。先核对候选，再应用和保存。每段可查看已匹配的已审核素材及缺图项。视频制作仍从确认后的分镜及实际提交图片开始。
