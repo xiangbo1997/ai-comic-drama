@@ -35,6 +35,10 @@ const CreationOutputZ = z.object({
               cameraMovement: z.string().trim().max(120),
               duration: z.number().int().positive().max(60),
               characters: z.array(z.string().trim().min(1).max(120)).max(30),
+              props: z
+                .array(z.string().trim().min(1).max(120))
+                .max(20)
+                .optional(),
             })
           )
           .min(1)
@@ -65,6 +69,9 @@ function scriptText(episode: CreationOutput["episodes"][number]) {
       const characters = shot.characters.length
         ? "\n出场人物：" + shot.characters.join("、")
         : "";
+      const props = shot.props?.length
+        ? "\n道具：" + shot.props.join("、")
+        : "";
       const action = shot.description.trim()
         ? "\n△ " + shot.description.trim()
         : "";
@@ -75,7 +82,7 @@ function scriptText(episode: CreationOutput["episodes"][number]) {
         shot.speaker.trim() && shot.dialogue.trim()
           ? "\n" + shot.speaker.trim() + "：" + shot.dialogue.trim()
           : "";
-      return heading + characters + action + camera + dialogue;
+      return heading + characters + props + action + camera + dialogue;
     })
     .join("\n\n");
 }
@@ -145,12 +152,15 @@ function buildStoryboardEpisode(
         id: sceneId,
         location: shot.location || "地点待核对",
         characters: shot.characters,
-        props: [],
+        props: shot.props ?? [],
         assetIds: [
           ...shot.characters.map((name) =>
             assetIds.get(`character:${name.trim().toLocaleLowerCase()}`)
           ),
           assetIds.get(`location:${shot.location.trim().toLocaleLowerCase()}`),
+          ...(shot.props ?? []).map((name) =>
+            assetIds.get(`prop:${name.trim().toLocaleLowerCase()}`)
+          ),
         ].filter((id): id is string => Boolean(id)),
         anchor: "按原稿核对空间、视线与物件位置。",
         opening: visual,
@@ -240,6 +250,15 @@ export async function persistCreationArtifacts(
     assets.set(key, id);
   }
 
+  const series = await tx.series.create({
+    data: {
+      userId,
+      title: brief.title,
+      worldview: brief.requirements,
+      style: brief.style,
+      aspectRatio: brief.aspectRatio,
+    },
+  });
   const episodes: Result["episodes"] = [];
   for (const [index, episode] of output.episodes.entries()) {
     const project = await tx.project.create({
@@ -247,11 +266,15 @@ export async function persistCreationArtifacts(
         userId,
         title: brief.title + " · " + episode.title,
         inputText: scriptText(episode),
+        seriesId: series.id,
+        episodeNumber: index + 1,
         style: brief.style,
         aspectRatio: brief.aspectRatio,
         generationParams: {
           creationRunId: runId,
           screenplayId: screenplay.id,
+          seriesId: series.id,
+          assetIds: [...assets.values()],
           episodeNumber: index + 1,
         },
       },
@@ -335,7 +358,9 @@ export async function persistCreationArtifacts(
           output.assets
             .filter(
               (asset) =>
-                shot.characters.includes(asset.name) ||
+                (asset.kind === "character" &&
+                  shot.characters.includes(asset.name)) ||
+                (asset.kind === "prop" && shot.props?.includes(asset.name)) ||
                 (asset.kind === "location" && asset.name === shot.location)
             )
             .map(
@@ -368,6 +393,8 @@ export async function persistCreationArtifacts(
   }
   return {
     screenplayId: screenplay.id,
+    seriesId: series.id,
+    assetIds: [...assets.values()],
     storyboardId: "standalone:" + runId,
     episodes,
   };

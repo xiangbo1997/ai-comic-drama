@@ -39,6 +39,8 @@ export type CreationRun = {
   result?: {
     screenplayId: string;
     storyboardId: string;
+    seriesId?: string;
+    assetIds?: string[];
     episodes: Array<{
       projectId: string;
       title: string;
@@ -59,6 +61,7 @@ export type CreationOutput = {
       cameraMovement: string;
       duration: number;
       characters: string[];
+      props?: string[];
     }>;
   }>;
   assets: Array<{

@@ -111,7 +111,8 @@ export async function chatCreation(
   messages: CreationMessage[],
   currentBrief: CreationBrief,
   configId?: string,
-  modelId?: string
+  modelId?: string,
+  askWhenNeeded = false
 ) {
   const config = await getUserLLMConfig(userId, configId, modelId);
   if (!config) throw new Error("请先在「设置 > AI 模型配置」中配置大语言模型");
@@ -125,7 +126,10 @@ export async function chatCreation(
       {
         role: "system",
         content:
-          "你是短剧创作 Agent。根据对话填写结构化创作需求。只返回 JSON，格式为 {reply:string,brief:{title,requirements,audience,style,aspectRatio,episodeCount,seconds}}。保留用户明确的设定，缺少的字段使用当前 brief。episodeCount 范围 1-10，seconds 范围 30-120。reply 用中文简短说明已填写的内容。",
+          "你是短剧创作 Agent。根据对话填写结构化创作需求。只返回 JSON，格式为 {reply:string,brief:{title,requirements,audience,style,aspectRatio,episodeCount,seconds},question?:string}。保留用户明确的设定，缺少的字段使用当前 brief。episodeCount 范围 1-10，seconds 范围 30-120。reply 用中文简短说明已填写的内容。" +
+          (askWhenNeeded
+            ? " 用户发来可执行的故事构思就直接开始。若只打招呼、只想讨论、目标互相冲突，或确实无法确定作品内容，用 question 提一个聚焦问题，此时不会启动制作。已有上下文可确定时省略 question。"
+            : ""),
       },
       {
         role: "user",
@@ -135,7 +139,11 @@ export async function chatCreation(
     { config, model: modelId || config.model, maxTokens: 1800 }
   );
   const parsed = parseLooseJSON(response);
-  const result = parsed as { reply?: unknown; brief?: unknown };
+  const result = parsed as {
+    reply?: unknown;
+    brief?: unknown;
+    question?: unknown;
+  };
   const nextBrief = CreationBriefZ.parse({ ...brief, ...(result.brief ?? {}) });
   return {
     reply:
@@ -143,6 +151,9 @@ export async function chatCreation(
         ? result.reply.slice(0, 2000)
         : "我已根据你的描述更新创作需求。",
     brief: nextBrief,
+    ...(askWhenNeeded &&
+      typeof result.question === "string" &&
+      result.question.trim() && { question: result.question.slice(0, 1500) }),
   };
 }
 
@@ -151,7 +162,8 @@ export async function createCreationRun(
   briefInput: CreationBrief,
   configId: string,
   modelId: string,
-  operationId: string
+  operationId: string,
+  conversationThread?: string
 ) {
   const brief = CreationBriefZ.parse(briefInput);
   if (!configId || !modelId) throw new Error("请选择已测试成功的大语言模型");
@@ -179,6 +191,7 @@ export async function createCreationRun(
           kind: "creation_agent",
           userId,
           operationId,
+          ...(conversationThread && { conversationThread }),
           brief: JSON.parse(JSON.stringify(brief)),
           configId,
           modelId,
@@ -281,6 +294,13 @@ function toOutput(
     title: `第${offset + index + 1}集`,
     shots: artifact.scenes.map((scene) => {
       const characters = scene.characters ?? [];
+      const props = scene.props ?? [];
+      for (const name of props)
+        assets.set(`prop:${name}`, {
+          kind: "prop",
+          name,
+          description: `剧情道具：${name}`,
+        });
       for (const name of characters)
         assets.set(`character:${name}`, {
           kind: "character",
@@ -304,6 +324,7 @@ function toOutput(
         cameraMovement: scene.cameraMovement ?? "固定",
         duration: Math.max(1, Math.round(scene.durationSec)),
         characters,
+        props,
       };
     }),
   }));
@@ -395,7 +416,24 @@ export async function runOneCreationTask(id: string) {
         {
           worldview:
             brief.requirements +
-            `\n请生成第${episode}集，必须在本集结尾留下可继续的戏剧钩子。`,
+            `\n请生成第${episode}集（共${brief.episodeCount}集）。` +
+            (episode === brief.episodeCount
+              ? "收束全剧核心冲突，按用户的结尾要求保留余味。"
+              : "本集结尾留下可继续的戏剧钩子。") +
+            (checkpoint.episodes.length
+              ? "\n前面各集已经确定的关键场次（继承人物身份、关系和剧情结果）：\n" +
+                checkpoint.episodes
+                  .map(
+                    (item) =>
+                      item.title +
+                      "：" +
+                      item.shots
+                        .map((shot) => shot.description)
+                        .join(" ")
+                        .slice(-700)
+                  )
+                  .join("\n")
+              : ""),
           filmTitle: brief.title,
           genre: brief.audience,
           durationSec: brief.seconds,

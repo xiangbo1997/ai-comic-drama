@@ -42,8 +42,9 @@ ${SHOT_DIRECTION_RULES}
 输出要求（严格遵守）：
 - 输出纯 JSON，不要 markdown 代码块，不要额外文字
 - 顶层字段：filmTitle、genre、durationSec、aspectRatio、style、protagonist、worldview、logline、hookType、hookPlan、beatSheet、scenes
-- scenes 是场景数组，每个场景含：index(从1起)、title、locationKey、description、dialogue、narration、emotion、durationSec、characters，以及可选镜头语言字段
+- scenes 是场景数组，每个场景含：index(从1起)、title、locationKey、description、dialogue、narration、emotion、durationSec、characters、props，以及可选镜头语言字段
 - title 是剧情标题，locationKey 是独立的物理地点短标签（如“宗门刑台”）；同地点跨镜必须用完全相同的locationKey，换地点才换标签，禁止用“剑悬颈”“下令”等动作/情节标题作为地点。
+- props：本镜实际出现且需要保持外观或状态一致的关键道具名数组，例如书面搬离通知、银行卡。没有时给 []。
 - characters：本镜画面中实际登场的角色名数组；名字必须与"已有角色"列表完全一致（有列表时），不要写代词或身份描述；纯空镜/环境镜给 []；只列画面里出现的人，不要把全剧角色都塞进去
 - emotion 必须为：neutral、happy、sad、angry、surprised、fear 之一
 - hookType 为本集结尾钩子类型，必须是：悬念、反转、情绪、信息、危机 之一

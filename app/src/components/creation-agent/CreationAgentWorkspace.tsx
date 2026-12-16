@@ -1,504 +1,630 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Bot, Check, Loader2, Play, Send, Square } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent,
+} from "react";
+import {
+  Bot,
+  Clapperboard,
+  ExternalLink,
+  FileText,
+  Film,
+  ImageIcon,
+  Layers3,
+  Maximize2,
+  MessageSquare,
+  Minus,
+  PanelRight,
+  Plus,
+  Send,
+} from "lucide-react";
+import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { ModelSelector } from "@/components/ai-models/model-selector";
 import type {
-  CreationBrief,
-  CreationMessage,
-  CreationRun,
-} from "@/lib/creation-agent";
-import { CreationMedia } from "./CreationMedia";
+  CreationConversation,
+  CreationNode,
+} from "@/lib/creation-conversation";
 
-const draftKey = (accountId: string) => "creation-agent:" + accountId;
-const activeStatuses = new Set(["queued", "writing", "saving"]);
-const statusLabel: Record<string, string> = {
-  queued: "已排队",
-  writing: "正在生成剧本、分镜和资产计划",
-  saving: "正在保存制作结果",
-  ready: "制作完成",
-  failed: "制作失败",
-  unknown: "结果待核对",
-  stopped: "已停止",
-};
-const initialBrief: CreationBrief = {
-  title: "",
-  requirements: "",
-  audience: "女频 / 大众现实向",
-  style: "现实向都市短剧",
-  aspectRatio: "9:16",
-  episodeCount: 10,
-  seconds: 60,
-};
+const stages = [
+  { type: "script", label: "剧本", icon: FileText },
+  { type: "asset", label: "共享资产", icon: ImageIcon },
+  { type: "storyboard", label: "分集故事板", icon: Layers3 },
+  { type: "video", label: "片段视频", icon: Clapperboard },
+  { type: "export", label: "成片", icon: Film },
+] as const;
 
-function readCreationDraft(accountId: string) {
-  if (typeof window === "undefined") return null;
-  try {
-    return JSON.parse(localStorage.getItem(draftKey(accountId)) ?? "null") as {
-      brief?: Partial<CreationBrief>;
-      messages?: CreationMessage[];
-      configId?: string;
-      modelId?: string;
-    } | null;
-  } catch {
-    return null;
-  }
+const endpoint = "/api/creation-agent/conversation";
+const active = new Set(["queued", "writing", "saving"]);
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(path, { cache: "no-store", ...options });
+  const data = await response.json();
+  if (!response.ok)
+    throw new Error(data.error ?? "暂时无法连接创作工作区，请重试。");
+  return data as T;
 }
 
-async function readJson<T>(response: Response): Promise<T> {
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok)
-    throw new Error(
-      typeof body.error === "string" ? body.error : "请求未完成，请重试"
-    );
-  return body as T;
+function newThread() {
+  return "new-" + crypto.randomUUID();
 }
 
 export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
-  const [restored] = useState(() => readCreationDraft(accountId));
-  const [brief, setBrief] = useState<CreationBrief>({
-    ...initialBrief,
-    ...(restored?.brief ?? {}),
-  });
-  const [messages, setMessages] = useState<CreationMessage[]>(
-    restored?.messages ?? []
-  );
+  const [thread, setThread] = useState("new");
+  const [restored, setRestored] = useState(false);
+  const [snapshot, setSnapshot] = useState<CreationConversation>();
+  const [open, setOpen] = useState(true);
+  const [docked, setDocked] = useState(false);
+  const [selected, setSelected] = useState("");
   const [message, setMessage] = useState("");
-  const [run, setRun] = useState<CreationRun | null>(null);
-  const [configId, setConfigId] = useState(restored?.configId ?? "");
-  const [modelId, setModelId] = useState(restored?.modelId ?? "");
+  const [model, setModel] = useState<{ configId: string; modelId?: string }>();
   const [sending, setSending] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    localStorage.setItem(
-      draftKey(accountId),
-      JSON.stringify({ brief, messages, configId, modelId })
-    );
-  }, [accountId, brief, messages, configId, modelId]);
-
-  useEffect(() => {
-    let active = true;
-    void fetch("/api/creation-agent", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok || !active) return;
-        const data = await response.json();
-        if (active) {
-          setRun(data.run ?? null);
-          if (data.run?.brief) setBrief(data.run.brief);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!run || !activeStatuses.has(run.status)) return;
-    const timer = window.setInterval(async () => {
-      try {
-        const response = await fetch(
-          "/api/creation-agent?id=" + encodeURIComponent(run.id),
-          { cache: "no-store" }
-        );
-        if (response.ok) setRun((await response.json()).run ?? null);
-      } catch {
-        // 单次轮询失败保留当前状态，避免覆盖用户输入。
-      }
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [run]);
-
-  const canStart = useMemo(
-    () =>
-      !starting &&
-      !stopping &&
-      !retrying &&
-      brief.requirements.trim().length > 0 &&
-      brief.episodeCount >= 1 &&
-      brief.episodeCount <= 10 &&
-      brief.seconds >= 30 &&
-      brief.seconds <= 120 &&
-      !!configId &&
-      !!modelId &&
-      (!run || ["ready", "failed", "stopped", "unknown"].includes(run.status)),
-    [brief, configId, modelId, run, starting, stopping, retrying]
+  const [focusRequest, setFocusRequest] = useState(0);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [position, setPosition] = useState<{ left: number; top: number }>();
+  const input = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const drag = useRef<{ x: number; y: number } | null>(null);
+  const retryRequest = useRef<{ message: string; requestId: string } | null>(
+    null
   );
+  const syncGeneration = useRef(0);
+  const key = "creation-agent-workspace:" + accountId;
+  const pending = snapshot?.turns.some(
+    ({ status }) => status === "queued" || status === "processing"
+  );
+  const run = snapshot?.run;
 
-  function patchBrief(patch: Partial<CreationBrief>) {
-    setBrief((current) => ({ ...current, ...patch }));
+  useEffect(() => {
+    const search = new URLSearchParams(window.location.search).get("project");
+    const prior = search ?? localStorage.getItem(key) ?? "new";
+    setThread(/^[A-Za-z0-9_-]{1,100}$/.test(prior) ? prior : "new");
+    setRestored(true);
+  }, [key]);
+
+  useEffect(() => {
+    if (!restored) return;
+    localStorage.setItem(key, thread);
+  }, [key, restored, thread]);
+
+  useEffect(() => {
+    if (!restored) return;
+    const controller = new AbortController();
+    let timer: number;
+    const sync = async () => {
+      const version = syncGeneration.current;
+      try {
+        const current = await request<CreationConversation>(
+          endpoint + "?thread=" + encodeURIComponent(thread),
+          { signal: controller.signal }
+        );
+        if (!controller.signal.aborted && version === syncGeneration.current)
+          setSnapshot(current);
+      } catch (cause) {
+        if (!controller.signal.aborted && version === syncGeneration.current)
+          setError(
+            (prior) =>
+              prior ||
+              (cause instanceof Error ? cause.message : "状态读取失败。")
+          );
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(sync, 2500);
+      }
+    };
+    void sync();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [restored, thread, refreshToken]);
+
+  const last = snapshot?.turns.at(-1);
+  useEffect(() => {
+    if (open && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [open, last?.id, last?.status, run?.status]);
+
+  useEffect(() => {
+    if (open && focusRequest) input.current?.focus();
+  }, [focusRequest, open]);
+
+  useEffect(() => {
+    if (!position) return;
+    function onResize() {
+      const element = panel.current;
+      if (!element) return;
+      setPosition(
+        (prior) => prior && clampPosition(prior.left, prior.top, element)
+      );
+    }
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [position]);
+
+  function chooseThread(id: string) {
+    syncGeneration.current++;
+    setThread(id);
+    setSnapshot(undefined);
+    setSelected("");
+    setMessage("");
+    setError("");
+    setSending(false);
+    retryRequest.current = null;
   }
 
-  async function chat() {
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     const content = message.trim();
-    if (!content || sending) return;
-    const nextMessages = [...messages, { role: "user" as const, content }];
-    setMessages(nextMessages);
-    setMessage("");
+    if (!content || sending || pending) return;
+    const requestId =
+      retryRequest.current?.message === content
+        ? retryRequest.current.requestId
+        : crypto.randomUUID();
+    retryRequest.current = { message: content, requestId };
+    const version = ++syncGeneration.current;
     setSending(true);
     setError("");
     try {
-      const response = await fetch("/api/creation-agent", {
+      await request(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "chat",
-          messages: nextMessages,
-          brief,
-          configId,
-          modelId,
-        }),
+        body: JSON.stringify({ thread, requestId, message: content, ...model }),
       });
-      const data = await readJson<{ reply: string; brief: CreationBrief }>(
-        response
-      );
-      setMessages((current) => [
-        ...current,
-        { role: "assistant", content: data.reply },
-      ]);
-      setBrief({ ...initialBrief, ...data.brief });
+      if (version !== syncGeneration.current) return;
+      setMessage("");
+      retryRequest.current = null;
+      setSnapshot((prior) => {
+        if (prior?.turns.some(({ id }) => id === requestId)) return prior;
+        return {
+          run: prior?.run ?? null,
+          nodes: prior?.nodes ?? [],
+          projects: prior?.projects ?? [],
+          turns: [
+            ...(prior?.turns ?? []),
+            { id: requestId, message: content, status: "queued" },
+          ],
+        };
+      });
+      setRefreshToken((value) => value + 1);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "对话未完成");
-      setMessage(content);
+      if (version === syncGeneration.current)
+        setError(
+          cause instanceof Error ? cause.message : "发送失败，点击发送重试。"
+        );
     } finally {
-      setSending(false);
+      if (version === syncGeneration.current) setSending(false);
     }
   }
 
-  async function start() {
-    if (!canStart || starting) return;
-    setStarting(true);
-    setError("");
-    try {
-      const response = await fetch("/api/creation-agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "start",
-          brief,
-          configId,
-          modelId,
-          operationId: crypto.randomUUID(),
-        }),
-      });
-      setRun((await readJson<{ run: CreationRun }>(response)).run);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "自动制作未启动");
-    } finally {
-      setStarting(false);
-    }
+  function focusNode(id: string) {
+    setSelected(id);
+    const node = document.getElementById("creation-node-" + id);
+    if (!node) return;
+    if (window.innerWidth < 768) setOpen(false);
+    node.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+      behavior: "smooth",
+    });
+    node.focus({ preventScroll: true });
   }
 
-  async function stop() {
-    if (!run || stopping) return;
-    setStopping(true);
-    setError("");
-    try {
-      const response = await fetch("/api/creation-agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "stop", id: run.id }),
-      });
-      setRun((await readJson<{ run: CreationRun }>(response)).run);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "停止失败，请重试");
-    } finally {
-      setStopping(false);
-    }
+  function startDrag(event: PointerEvent<HTMLDivElement>) {
+    if (
+      !panel.current ||
+      docked ||
+      window.innerWidth < 768 ||
+      event.button !== 0
+    )
+      return;
+    const bounds = panel.current.getBoundingClientRect();
+    drag.current = {
+      x: event.clientX - bounds.left,
+      y: event.clientY - bounds.top,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
   }
 
-  async function retry() {
-    if (!run?.retry || retrying) return;
-    setRetrying(true);
-    setError("");
-    try {
-      const response = await fetch("/api/creation-agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "retry",
-          id: run.id,
-          token: run.retry.token,
-        }),
-      });
-      setRun((await readJson<{ run: CreationRun }>(response)).run);
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "重试未完成，请核对原任务"
-      );
-    } finally {
-      setRetrying(false);
-    }
+  function moveDrag(event: PointerEvent<HTMLDivElement>) {
+    if (!drag.current || !panel.current) return;
+    setPosition(
+      clampPosition(
+        event.clientX - drag.current.x,
+        event.clientY - drag.current.y,
+        panel.current
+      )
+    );
   }
 
+  const visibleNodes = snapshot?.nodes ?? [];
+  const projectSelected =
+    snapshot?.projects.find((project) => project.thread === thread)?.thread ??
+    "";
   return (
-    <main className="bg-background text-foreground min-h-[calc(100dvh-9rem)]">
-      <div className="mx-auto grid max-w-7xl gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,30rem)]">
-        <section className="border-border bg-card flex min-h-[70dvh] min-w-0 flex-col rounded-2xl border">
-          <header className="border-border flex items-center gap-3 border-b p-4">
-            <div className="bg-primary/10 text-primary rounded-xl p-2">
-              <Bot size={20} />
-            </div>
-            <div>
-              <h1 className="text-lg font-semibold">Agent 创作</h1>
-              <p className="text-muted-foreground text-xs">
-                告诉我故事，我会把它整理成可执行的剧本、分镜和制作计划。
-              </p>
-            </div>
-          </header>
-          <div className="flex-1 space-y-4 overflow-y-auto p-4">
-            {messages.length === 0 && (
-              <div className="bg-muted/40 rounded-xl p-4 text-sm">
-                <p className="font-medium">可以这样开始</p>
-                <p className="text-muted-foreground mt-2">
-                  “写一个银发母亲维权反击的 10 集都市现实短剧，每集 60
-                  秒，结尾保留边界重建。”
-                </p>
-              </div>
-            )}
-            {messages.map((item, index) => (
-              <article
-                key={item.role + "-" + index}
-                className={
-                  item.role === "user"
-                    ? "bg-primary/10 ml-8 rounded-xl p-3 text-sm"
-                    : "bg-muted/50 mr-8 rounded-xl p-3 text-sm"
-                }
-              >
-                <p className="text-muted-foreground mb-1 text-xs">
-                  {item.role === "user" ? "你" : "Agent"}
-                </p>
-                <p className="break-words whitespace-pre-wrap">
-                  {item.content}
-                </p>
-              </article>
-            ))}
-            {sending && (
-              <p
-                role="status"
-                className="text-muted-foreground flex items-center gap-2 text-sm"
-              >
-                <Loader2 size={15} className="animate-spin" />
-                正在理解并填写故事需求…
-              </p>
-            )}
-          </div>
-          <form
-            className="border-border space-y-3 border-t p-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void chat();
+    <main className="relative min-h-[calc(100dvh-5rem)] rounded-xl border border-zinc-800 bg-[#101318] text-zinc-100">
+      <header className="flex flex-wrap items-center gap-3 border-b border-zinc-800 px-4 py-4 sm:px-6">
+        <div className="mr-auto min-w-0">
+          <h1 className="truncate text-lg font-semibold">
+            {run?.brief.title ?? "Agent 创作"}
+          </h1>
+          {run && (
+            <p className="mt-1 text-xs text-zinc-400">
+              {run.brief.aspectRatio} · {run.brief.style}
+            </p>
+          )}
+        </div>
+        {snapshot?.projects.length ? (
+          <select
+            className="max-w-48 rounded-lg border border-zinc-700 bg-[#181c23] px-3 py-2 text-sm"
+            aria-label="切换创作项目"
+            value={projectSelected}
+            onChange={(event) => {
+              if (event.target.value) chooseThread(event.target.value);
             }}
           >
+            <option value="" disabled>
+              {run ? "切换项目" : "打开已有项目"}
+            </option>
+            {snapshot.projects.map((project) => (
+              <option key={project.id} value={project.thread}>
+                {project.title}
+              </option>
+            ))}
+          </select>
+        ) : null}
+        <Button
+          type="button"
+          variant="outline"
+          className="border-zinc-700 bg-[#181c23] text-zinc-100 hover:bg-zinc-800 hover:text-white"
+          onClick={() => {
+            chooseThread(newThread());
+            setOpen(true);
+            setFocusRequest((value) => value + 1);
+          }}
+        >
+          <Plus size={16} />
+          新项目
+        </Button>
+      </header>
+
+      <div className={open && docked ? "md:pr-[430px]" : undefined}>
+        {run && active.has(run.status) && (
+          <div
+            role="status"
+            className="border-b border-zinc-800 px-6 py-3 text-sm text-sky-300"
+          >
+            {run.status === "saving"
+              ? "正在保存剧本、资产和分镜"
+              : `正在制作 · 已处理 ${run.completedEpisodes ?? 0}/${run.brief.episodeCount} 集`}
+          </div>
+        )}
+        {run?.error && (
+          <div
+            role="alert"
+            className="border-b border-red-900 px-6 py-3 text-sm text-red-300"
+          >
+            {run.error}
+            {run.retry ? " 可在对话回复“重试制作”。" : ""}
+          </div>
+        )}
+        <div
+          aria-label="创作画布"
+          className="min-h-[65vh] overflow-auto [background-image:radial-gradient(#303744_1px,transparent_1px)] [background-size:22px_22px] p-4 sm:p-6"
+        >
+          {visibleNodes.length ? (
+            <div className="grid min-w-[1050px] grid-cols-5 gap-4">
+              {stages.map(({ type, label, icon: Icon }) => (
+                <section
+                  key={type}
+                  aria-label={label}
+                  className="rounded-xl border border-zinc-800 bg-[#13171e]/95 p-3"
+                >
+                  <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-zinc-200">
+                    <Icon size={16} className="text-sky-300" />
+                    {label}
+                  </h2>
+                  <div className="space-y-2">
+                    {visibleNodes
+                      .filter((node) => node.type === type)
+                      .map((node) => (
+                        <CanvasCard
+                          key={node.id}
+                          node={node}
+                          active={selected === node.id}
+                          related={visibleNodes
+                            .find(({ id }) => id === selected)
+                            ?.dependsOn?.includes(node.id)}
+                          onSelect={() => setSelected(node.id)}
+                        />
+                      ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <div className="max-w-sm rounded-xl border border-zinc-800 bg-[#181c23] p-5">
+              <h2 className="font-semibold">制作画布</h2>
+              <p className="mt-2 text-sm leading-relaxed text-zinc-400">
+                剧本、资产、故事板和成片保存后会出现在这里。
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {!open && (
+        <Button
+          className="fixed right-5 bottom-5 z-40 bg-sky-300 text-[#101820] hover:bg-sky-200"
+          onClick={() => {
+            setOpen(true);
+            setFocusRequest((value) => value + 1);
+          }}
+        >
+          <MessageSquare size={17} />与 Agent 对话{pending ? " · 处理中" : ""}
+        </Button>
+      )}
+
+      {open && (
+        <aside
+          ref={panel}
+          role="region"
+          aria-label="Agent 对话"
+          style={
+            !docked && position
+              ? ({
+                  "--agent-left": position.left + "px",
+                  "--agent-top": position.top + "px",
+                } as React.CSSProperties)
+              : undefined
+          }
+          className={`fixed inset-0 z-40 flex flex-col border border-zinc-700 bg-[#181c23] text-zinc-100 shadow-2xl md:inset-auto md:w-[410px] ${docked ? "md:top-18 md:right-3 md:bottom-3" : position ? "md:top-[var(--agent-top)] md:left-[var(--agent-left)] md:h-[min(690px,calc(100dvh-7rem))] md:rounded-2xl" : "md:right-6 md:bottom-5 md:h-[min(690px,calc(100dvh-7rem))] md:rounded-2xl"}`}
+        >
+          <header className="flex shrink-0 items-center gap-2 border-b border-zinc-700 px-3 py-2">
+            <div
+              aria-label="拖动对话窗口"
+              onPointerDown={startDrag}
+              onPointerMove={moveDrag}
+              onPointerUp={() => {
+                drag.current = null;
+              }}
+              onLostPointerCapture={() => {
+                drag.current = null;
+              }}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-2 md:cursor-grab md:touch-none"
+            >
+              <Bot size={19} className="shrink-0 text-sky-300" />
+              <h2 className="truncate text-sm font-semibold">Agent 对话</h2>
+            </div>
+            <button
+              type="button"
+              className="hidden rounded-md p-2 text-zinc-300 hover:bg-zinc-700 md:block"
+              aria-label={docked ? "取消停靠" : "停靠到右侧"}
+              onClick={() => setDocked((value) => !value)}
+            >
+              {docked ? <Maximize2 size={16} /> : <PanelRight size={16} />}
+            </button>
+            <button
+              type="button"
+              className="rounded-md p-2 text-zinc-300 hover:bg-zinc-700"
+              aria-label="收起对话"
+              onClick={() => setOpen(false)}
+            >
+              <Minus size={17} />
+            </button>
+          </header>
+
+          <div
+            ref={log}
+            role="log"
+            aria-label="创作对话记录"
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+          >
+            {!snapshot ? (
+              <p role="status" className="text-sm text-zinc-400">
+                正在恢复对话…
+              </p>
+            ) : (
+              !snapshot.turns.length && (
+                <p className="rounded-lg bg-zinc-800 p-3 text-sm leading-relaxed text-zinc-300">
+                  {run
+                    ? "告诉我下一步要做什么，比如“第 9 集分镜”或“查看制作进度”。"
+                    : "发来故事设定或剧本文字，我会开始制作。影响结果的选择会在这里问你。"}
+                </p>
+              )
+            )}
+            {snapshot?.turns.map((turn) => (
+              <div key={turn.id} className="space-y-3">
+                <p className="ml-8 rounded-xl bg-[#26354a] px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap">
+                  {turn.message}
+                </p>
+                <div className="mr-3 rounded-xl bg-[#202530] px-3 py-2 text-sm leading-relaxed">
+                  {turn.receipt ? (
+                    <>
+                      <p className="break-words whitespace-pre-wrap">
+                        {turn.receipt.text}
+                      </p>
+                      {turn.receipt.nodeId &&
+                        visibleNodes.some(
+                          ({ id }) => id === turn.receipt?.nodeId
+                        ) && (
+                          <button
+                            type="button"
+                            className="mt-2 text-sm text-sky-300 underline underline-offset-4"
+                            onClick={() =>
+                              turn.receipt?.nodeId &&
+                              focusNode(turn.receipt.nodeId)
+                            }
+                          >
+                            在画布查看
+                          </button>
+                        )}
+                      {turn.receipt.href && (
+                        <a
+                          href={turn.receipt.href}
+                          className="mt-2 ml-3 inline-flex text-sm text-sky-300 underline underline-offset-4"
+                        >
+                          打开产物
+                        </a>
+                      )}
+                      {last?.id === turn.id &&
+                        turn.receipt.pending?.budget !== undefined && (
+                          <button
+                            type="button"
+                            className="mt-2 block rounded-md border border-sky-800 px-2 py-1 text-sky-200"
+                            onClick={() => {
+                              setMessage("确认");
+                              setFocusRequest((value) => value + 1);
+                            }}
+                          >
+                            用对话确认预算
+                          </button>
+                        )}
+                      {turn.status === "failed" && (
+                        <button
+                          type="button"
+                          className="mt-2 block rounded-md border border-zinc-600 px-2 py-1"
+                          onClick={() => {
+                            setMessage(turn.message);
+                            setFocusRequest((value) => value + 1);
+                          }}
+                        >
+                          编辑并重试
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <p role="status" className="text-zinc-300">
+                      {turn.status === "queued"
+                        ? "指令已排队…"
+                        : "正在处理这条指令…"}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <form
+            onSubmit={submit}
+            className="shrink-0 space-y-2 border-t border-zinc-700 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          >
+            {error && (
+              <p role="alert" className="text-sm text-red-300">
+                {error}{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => {
+                    setError("");
+                    setRefreshToken((value) => value + 1);
+                  }}
+                >
+                  重新读取
+                </button>
+              </p>
+            )}
             <textarea
-              aria-label="与 Agent 对话"
+              ref={input}
               value={message}
               onChange={(event) => setMessage(event.target.value)}
-              placeholder="描述题材、人物、冲突或你想修改的字段…"
-              className="border-border bg-background min-h-24 w-full resize-y rounded-lg border p-3 text-sm"
+              aria-label="输入制作指令"
+              maxLength={6000}
+              placeholder="输入故事设定、分集制作或修改要求…"
+              rows={3}
+              className="w-full resize-none rounded-lg border border-zinc-700 bg-[#101318] px-3 py-2 text-sm text-white placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-sky-300"
             />
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center justify-between gap-2">
               <ModelSelector
                 category="LLM"
-                value={configId}
-                onChange={(id, model) => {
-                  setConfigId(id);
-                  setModelId(model);
-                }}
-                placeholder="选择对话模型"
+                value={model?.configId ?? ""}
+                placeholder="使用默认对话模型"
+                onChange={(configId, modelId) =>
+                  setModel({ configId, modelId })
+                }
               />
               <Button
                 type="submit"
-                disabled={sending || !message.trim()}
-                aria-busy={sending || undefined}
+                disabled={!snapshot || !message.trim() || sending || pending}
+                aria-busy={sending || pending || undefined}
+                className="bg-sky-300 text-[#101820] hover:bg-sky-200"
               >
                 <Send size={15} />
-                发送
+                {sending ? "正在发送…" : pending ? "正在处理…" : "发送"}
               </Button>
             </div>
           </form>
-        </section>
-
-        <aside className="border-border bg-card flex min-w-0 flex-col gap-4 rounded-2xl border p-4">
-          <div>
-            <h2 className="font-semibold">故事需求</h2>
-            <p className="text-muted-foreground mt-1 text-xs">
-              Agent 会直接填写这些字段，你可以继续手动修改。
-            </p>
-          </div>
-          <label className="text-sm">
-            作品名称
-            <input
-              aria-label="作品名称"
-              value={brief.title}
-              onChange={(event) => patchBrief({ title: event.target.value })}
-              className="border-border bg-background mt-1 min-h-10 w-full rounded-lg border p-2"
-            />
-          </label>
-          <label className="text-sm">
-            故事需求
-            <textarea
-              aria-label="故事需求"
-              value={brief.requirements}
-              onChange={(event) =>
-                patchBrief({ requirements: event.target.value })
-              }
-              className="border-border bg-background mt-1 min-h-36 w-full rounded-lg border p-2"
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm">
-              目标受众
-              <input
-                aria-label="目标受众"
-                value={brief.audience}
-                onChange={(event) =>
-                  patchBrief({ audience: event.target.value })
-                }
-                className="border-border bg-background mt-1 min-h-10 w-full rounded-lg border p-2"
-              />
-            </label>
-            <label className="text-sm">
-              风格
-              <input
-                aria-label="故事风格"
-                value={brief.style}
-                onChange={(event) => patchBrief({ style: event.target.value })}
-                className="border-border bg-background mt-1 min-h-10 w-full rounded-lg border p-2"
-              />
-            </label>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm">
-              集数
-              <input
-                aria-label="集数"
-                type="number"
-                min={1}
-                max={10}
-                value={brief.episodeCount}
-                onChange={(event) =>
-                  patchBrief({ episodeCount: Number(event.target.value) })
-                }
-                className="border-border bg-background mt-1 min-h-10 w-full rounded-lg border p-2"
-              />
-            </label>
-            <label className="text-sm">
-              单集秒数
-              <input
-                aria-label="单集秒数"
-                type="number"
-                min={30}
-                max={120}
-                value={brief.seconds}
-                onChange={(event) =>
-                  patchBrief({ seconds: Number(event.target.value) })
-                }
-                className="border-border bg-background mt-1 min-h-10 w-full rounded-lg border p-2"
-              />
-            </label>
-          </div>
-          <ModelSelector
-            category="LLM"
-            value={configId}
-            onChange={(id, model) => {
-              setConfigId(id);
-              setModelId(model);
-            }}
-            placeholder="选择制作模型"
-          />
-          <div className="border-border rounded-xl border p-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-medium">自动制作</h3>
-              {run && (
-                <span role="status" className="text-muted-foreground text-xs">
-                  {statusLabel[run.status] ?? run.status}
-                </span>
-              )}
-            </div>
-            {run && activeStatuses.has(run.status) && (
-              <p role="status" className="text-muted-foreground mt-2 text-xs">
-                后台正在处理。关闭页面不会清除任务，重新打开可继续查看。
-              </p>
-            )}
-            {run?.error && (
-              <p role="alert" className="text-destructive mt-2 text-xs">
-                {run.error}
-              </p>
-            )}
-            {run?.completedEpisodes !== undefined && run.status !== "ready" && (
-              <p className="text-muted-foreground mt-2 text-xs">
-                已保留 {run.completedEpisodes}/{run.brief.episodeCount}{" "}
-                集的制作结果
-              </p>
-            )}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                disabled={!canStart || starting}
-                onClick={() => void start()}
-                aria-busy={starting || undefined}
-              >
-                {starting ? (
-                  <Loader2 size={15} className="animate-spin" />
-                ) : (
-                  <Play size={15} />
-                )}
-                开始自动制作
-              </Button>
-              {run?.status === "failed" && run.retry && (
-                <Button
-                  variant="outline"
-                  disabled={retrying}
-                  onClick={() => void retry()}
-                >
-                  {retrying
-                    ? "正在提交阶段重试…"
-                    : run.retry.phase === "saving"
-                      ? "重试保存制作结果"
-                      : `重试生成第${(run.completedEpisodes ?? 0) + 1}集`}
-                </Button>
-              )}
-              {run && activeStatuses.has(run.status) && (
-                <Button
-                  variant="outline"
-                  disabled={stopping}
-                  onClick={() => void stop()}
-                >
-                  {stopping ? (
-                    <Loader2 size={15} className="animate-spin" />
-                  ) : (
-                    <Square size={15} />
-                  )}
-                  停止后续步骤
-                </Button>
-              )}
-            </div>
-          </div>
-          {run?.status === "ready" && run.result && (
-            <CreationMedia
-              episodes={run.result.episodes}
-              llmConfigId={run.configId}
-              screenplayId={run.result.screenplayId}
-              storyboardId={run.result.storyboardId}
-            />
-          )}
-          {run?.status === "ready" && (
-            <p className="flex items-center gap-2 text-xs text-green-600">
-              <Check size={15} />
-              剧本、分镜和资产结果已保存
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="text-destructive text-sm">
-              {error}
-            </p>
-          )}
         </aside>
-      </div>
+      )}
     </main>
+  );
+}
+
+function clampPosition(left: number, top: number, element: HTMLElement) {
+  return {
+    left: Math.max(
+      8,
+      Math.min(left, window.innerWidth - element.offsetWidth - 8)
+    ),
+    top: Math.max(
+      8,
+      Math.min(top, window.innerHeight - element.offsetHeight - 8)
+    ),
+  };
+}
+
+function CanvasCard({
+  node,
+  active,
+  related,
+  onSelect,
+}: {
+  node: CreationNode;
+  active: boolean;
+  related?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <article
+      className={`rounded-lg border p-2.5 ${active || related ? "border-sky-400 bg-[#172c3b]" : "border-zinc-700 bg-[#202530]"}`}
+    >
+      {node.image && (
+        <Image
+          src={node.image}
+          alt={node.title}
+          width={192}
+          height={110}
+          unoptimized
+          className="mb-2 h-24 w-full rounded-md object-cover"
+        />
+      )}
+      <button
+        type="button"
+        id={"creation-node-" + node.id}
+        aria-pressed={active}
+        onClick={onSelect}
+        className="block w-full rounded text-left text-sm font-medium break-words hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-300"
+      >
+        {node.title}
+      </button>
+      {node.detail && (
+        <p className="mt-1 text-xs leading-relaxed text-zinc-300">
+          {node.detail}
+        </p>
+      )}
+      {node.href && (
+        <a
+          href={node.href}
+          className="mt-2 inline-flex items-center gap-1 text-xs text-sky-300 underline-offset-2 hover:underline"
+        >
+          {node.type === "export" ? "播放或下载" : "打开"}
+          <ExternalLink size={11} />
+        </a>
+      )}
+    </article>
   );
 }

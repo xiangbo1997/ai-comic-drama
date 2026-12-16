@@ -64,6 +64,7 @@ export interface DramaSceneScript {
    * LLM 漏填时缺省——直转层回落场景文本子串匹配；显式声明能覆盖代词指代（"他/她"）。
    */
   characters?: string[];
+  props?: string[];
   /**
    * 镜头语言字段（全部可选）：对齐手动小说解析路径（scenes 路由已支持落库）。
    * 制片人直转分镜时透传，让一键制片走 LLM 出图/视频 prompt 增强电影感。
