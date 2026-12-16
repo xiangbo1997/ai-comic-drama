@@ -12,7 +12,13 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { POST as postScenes } from "@/app/api/projects/[id]/scenes/route";
 import { POST as postCharacter } from "@/app/api/characters/route";
-import { POST as postScript } from "@/app/api/projects/[id]/drama-script/route";
+import {
+  GET as getScripts,
+  POST as postScript,
+} from "@/app/api/projects/[id]/drama-script/route";
+import { chatCompletion } from "@/services/ai";
+import { buildDramaHookFingerprint } from "@/lib/drama-hook-review";
+import { hookScript, hookVerdict } from "../fixtures/drama-hooks";
 import { PATCH as patchProject } from "@/app/api/projects/[id]/route";
 import { POST as cleanup } from "@/app/api/admin/cleanup/route";
 import { saveScenesToProject } from "@/services/agents/workflow/scene-persistence";
@@ -31,8 +37,13 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/ai-config", () => ({
   getUserLLMConfig: vi.fn(async () => ({ model: "local-mock" })),
 }));
-vi.mock("@/services/drama-script", () => ({
+vi.mock("@/services/drama-script", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/drama-script")>()),
   generateDramaScript: vi.fn(() => new Promise(() => {})),
+}));
+vi.mock("@/services/ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/ai")>()),
+  chatCompletion: vi.fn(),
 }));
 vi.mock("@/services/drama-script-context", () => ({
   derivePreviousEpisodeRecap: vi.fn(async () => undefined),
@@ -486,6 +497,88 @@ describe("真实PostgreSQL并发与事务（模型和鉴权为替身）", () => 
     const outputs = await Promise.all(responses.map((r) => r.json()));
     expect(new Set(outputs.map((value) => value.taskId)).size).toBe(1);
     expect(await prisma.generationTask.count({ where: { projectId } })).toBe(1);
+  });
+
+  it("历史口播待修稿可原样重审，失败保留旧稿，并发重试只保存一份通过稿", async () => {
+    const draft = hookScript();
+    draft.scenes[1].durationSec = 1;
+    draft.scenes[1].dialogue = "这里有昨天盖章的原始收据，请你先核对付款流水。";
+    draft.scenes[1].narration = "这笔欠款的付款日期和账本记录相差整整两周。";
+    const oldReport = { issues: ["分镜口播预算不足"] };
+    const oldDraft = { ...draft, hookReview: oldReport };
+    const source = await prisma.generationTask.create({
+      data: {
+        projectId,
+        type: "SCRIPT_PARSE",
+        status: "FAILED",
+        input: { kind: "drama_script", userId: session.userId },
+        output: JSON.parse(JSON.stringify({ rejectedDraft: oldDraft })),
+        createdAt: new Date("2026-01-01"),
+      },
+    });
+    const path = `/api/projects/${projectId}/drama-script`;
+    const params = { params: Promise.resolve({ id: projectId }) };
+    const readTask = async () =>
+      (
+        await (
+          await getScripts(
+            new NextRequest(`http://localhost${path}?task=latest`),
+            params
+          )
+        ).json()
+      ).task;
+    const review = (id: string) =>
+      postScript(request(path, { reviewDraftTaskId: id }), params);
+    expect(await readTask()).toMatchObject({
+      id: source.id,
+      rejectedDraft: oldDraft,
+    });
+    expect((await review("foreign-task")).status).toBe(404);
+
+    vi.mocked(chatCompletion).mockRejectedValueOnce(
+      new Error("review unavailable")
+    );
+    const failed = await (await review(source.id)).json();
+    await expect.poll(readTask).toMatchObject({
+      id: failed.taskId,
+      status: "FAILED",
+      rejectedDraft: { ...draft, hookReview: { status: "UNKNOWN" } },
+    });
+    expect(await prisma.shortDramaScript.count({ where: { projectId } })).toBe(
+      0
+    );
+
+    vi.mocked(chatCompletion).mockResolvedValueOnce(
+      JSON.stringify(hookVerdict())
+    );
+    const responses = await Promise.all([
+      review(failed.taskId),
+      review(failed.taskId),
+    ]);
+    expect(responses.every((response) => response.ok)).toBe(true);
+    const ids = await Promise.all(
+      responses.map(async (response) => (await response.json()).taskId)
+    );
+    expect(new Set(ids).size).toBe(1);
+    await expect
+      .poll(readTask)
+      .toMatchObject({ id: ids[0], status: "COMPLETED" });
+    const scripts = await prisma.shortDramaScript.findMany({
+      where: { projectId },
+    });
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0].scriptDoc).toMatchObject({
+      ...draft,
+      hookReview: {
+        status: "PASS",
+        inputFingerprint: buildDramaHookFingerprint(draft),
+      },
+    });
+    const original = await prisma.generationTask.findUnique({
+      where: { id: source.id },
+    });
+    expect(original?.output).toEqual({ rejectedDraft: oldDraft });
+    expect(chatCompletion).toHaveBeenCalledTimes(2);
   });
 
   it("第二镜写入错误时整批回滚，第一镜正文和已有媒体保持原样", async () => {

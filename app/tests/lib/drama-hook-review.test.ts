@@ -57,16 +57,15 @@ describe("短剧钩子计划和独立审核合同", () => {
     expect(review.pass).toBe(false);
     expect(review.issues.length).toBeGreaterThan(0);
   });
-  it("再高的模型自评分也不能让1秒镜承载完整长台词", () => {
+  it("对白和旁白长度不阻断钩子计划及独立审核", () => {
     const script = hookScript();
     script.scenes[1].durationSec = 1;
     script.scenes[1].dialogue =
       "这里有昨天盖章的原始收据，请你先核对付款流水。";
-    expect(
-      validateDramaHookPlan(script).some((issue) => issue.includes("口播"))
-    ).toBe(true);
+    script.scenes[1].narration = "这笔欠款的付款日期和账本记录相差整整两周。";
+    expect(validateDramaHookPlan(script)).toEqual([]);
     expect(validateDramaHookReview(script, hookVerdict(), meta).pass).toBe(
-      false
+      true
     );
   });
 

@@ -7,6 +7,7 @@ import { getUserLLMConfig } from "@/lib/ai-config";
 import {
   generateDramaScript,
   DramaScriptReviewError,
+  reviewDramaScript,
 } from "@/services/drama-script";
 import {
   dramaResearchDate,
@@ -27,6 +28,7 @@ const log = createLogger("api:projects:drama-script");
 // 脚本生成为长文本 LLM 调用（8K maxTokens，实测上游需 130-180 秒）。
 // 虽为 fire-and-forget + 任务轮询，仍声明 maxDuration 兜底，与 export 路由一致。
 export const maxDuration = 300;
+const TASK_RECOVERY_MS = 16 * 60_000;
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -45,6 +47,20 @@ const GenerateSchema = z.object({
   reuseProducerTask: z.literal(true).optional(),
   researchTaskId: z.string().min(1).max(100).optional(),
 });
+const ReviewSchema = z.object({
+  reviewDraftTaskId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+});
+
+function dramaTaskScope(projectId: string, userId: string) {
+  return {
+    projectId,
+    type: "SCRIPT_PARSE" as const,
+    AND: [
+      { input: { path: ["kind"], equals: "drama_script" } },
+      { input: { path: ["userId"], equals: userId } },
+    ],
+  };
+}
 
 /**
  * POST /api/projects/[id]/drama-script
@@ -76,7 +92,17 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: "项目不存在" }, { status: 404 });
     }
 
-    const parsed = GenerateSchema.safeParse(await request.json());
+    const body = await request.json();
+    if (body && typeof body === "object" && "reviewDraftTaskId" in body) {
+      const reviewRequest = ReviewSchema.safeParse(body);
+      if (!reviewRequest.success)
+        return NextResponse.json({ error: "待修稿编号无效" }, { status: 400 });
+      return await startDraftReview(reviewRequest.data.reviewDraftTaskId, {
+        ...project,
+        userId: session.user.id,
+      });
+    }
+    const parsed = GenerateSchema.safeParse(body);
     if (!parsed.success) {
       log.warn("Drama script request rejected: invalid params", {
         projectId: id,
@@ -221,11 +247,16 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       });
     }
 
-    void runDramaScriptTask(task.id, id, input, llmConfig, {
-      userId: session.user.id,
-      seriesId: project.seriesId,
-      episodeNumber: project.episodeNumber,
-    }).catch((err) => {
+    void runDramaScriptTask(
+      task.id,
+      id,
+      () => generateDramaScript(input, llmConfig, { userId: session.user.id }),
+      {
+        userId: session.user.id,
+        seriesId: project.seriesId,
+        episodeNumber: project.episodeNumber,
+      }
+    ).catch((err) => {
       log.error(`Background drama-script task ${task.id} unhandled:`, err);
     });
 
@@ -240,12 +271,97 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   }
 }
 
-/** 后台生成短剧脚本，落 ShortDramaScript + 写回 GenerationTask。不抛错。 */
+async function startDraftReview(
+  sourceTaskId: string,
+  project: {
+    id: string;
+    userId: string;
+    seriesId: string | null;
+    episodeNumber: number | null;
+  }
+) {
+  const scope = dramaTaskScope(project.id, project.userId);
+  const source = await prisma.generationTask.findFirst({
+    where: { ...scope, id: sourceTaskId, status: "FAILED" },
+    select: { output: true },
+  });
+  const rejectedDraft = (
+    source?.output as {
+      rejectedDraft?: DramaScriptArtifact;
+    } | null
+  )?.rejectedDraft;
+  if (!rejectedDraft)
+    return NextResponse.json(
+      { error: "待修稿不存在，请刷新后重试" },
+      { status: 404 }
+    );
+
+  const config = await getUserLLMConfig(project.userId);
+  if (!config)
+    return NextResponse.json(
+      { error: "请先在「设置 > AI 模型配置」中配置大语言模型" },
+      { status: 400 }
+    );
+
+  const { task, reused } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`drama-draft-review:${project.id}:${sourceTaskId}`}, 0))`;
+    const existing = await tx.generationTask.findFirst({
+      where: {
+        ...scope,
+        status: { in: ["PROCESSING", "COMPLETED", "FAILED"] },
+        createdAt: { gte: new Date(Date.now() - TASK_RECOVERY_MS) },
+        AND: [
+          ...scope.AND,
+          { input: { path: ["reviewDraftTaskId"], equals: sourceTaskId } },
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, status: true, output: true },
+    });
+    if (existing && existing.status !== "COMPLETED")
+      return { task: existing, reused: true };
+    const savedScriptId = (existing?.output as { scriptId?: string } | null)
+      ?.scriptId;
+    if (
+      existing &&
+      savedScriptId &&
+      (await tx.shortDramaScript.findFirst({
+        where: { id: savedScriptId, projectId: project.id },
+        select: { id: true },
+      }))
+    )
+      return { task: existing, reused: true };
+    const task = await tx.generationTask.create({
+      data: {
+        projectId: project.id,
+        type: "SCRIPT_PARSE",
+        status: "PROCESSING",
+        input: {
+          kind: "drama_script",
+          userId: project.userId,
+          reviewDraftTaskId: sourceTaskId,
+        },
+        output: { rejectedDraft: JSON.parse(JSON.stringify(rejectedDraft)) },
+        startedAt: new Date(),
+      },
+    });
+    return { task, reused: false };
+  });
+  if (!reused)
+    void runDramaScriptTask(
+      task.id,
+      project.id,
+      () => reviewDramaScript(rejectedDraft, config),
+      project
+    );
+  return NextResponse.json({ taskId: task.id, status: task.status });
+}
+
+/** 后台创作或重审，审核通过后保存脚本并写回任务。 */
 async function runDramaScriptTask(
   taskId: string,
   projectId: string,
-  input: DramaScriptInput,
-  llmConfig: Awaited<ReturnType<typeof getUserLLMConfig>>,
+  prepareArtifact: () => Promise<DramaScriptArtifact>,
   series: {
     userId: string;
     seriesId: string | null;
@@ -253,36 +369,36 @@ async function runDramaScriptTask(
   }
 ): Promise<void> {
   try {
-    const artifact: DramaScriptArtifact = await generateDramaScript(
-      input,
-      llmConfig ?? undefined,
-      { userId: series.userId }
-    );
+    const artifact = await prepareArtifact();
 
-    const created = await prisma.shortDramaScript.create({
-      data: {
-        projectId,
-        filmTitle: artifact.filmTitle,
-        genre: artifact.genre,
-        durationSec: artifact.durationSec,
-        aspectRatio: artifact.aspectRatio,
-        style: artifact.style,
-        protagonist: artifact.protagonist,
-        worldview: artifact.worldview,
-        scriptDoc: JSON.parse(JSON.stringify(artifact)),
-      },
-    });
-
-    await prisma.generationTask.update({
-      where: { id: taskId },
-      data: {
-        status: "COMPLETED",
-        output: {
-          scriptId: created.id,
-          ...JSON.parse(JSON.stringify(artifact)),
+    const scriptDoc = JSON.parse(JSON.stringify(artifact));
+    const created = await prisma.$transaction(async (tx) => {
+      const script = await tx.shortDramaScript.create({
+        data: {
+          projectId,
+          filmTitle: artifact.filmTitle,
+          genre: artifact.genre,
+          durationSec: artifact.durationSec,
+          aspectRatio: artifact.aspectRatio,
+          style: artifact.style,
+          protagonist: artifact.protagonist,
+          worldview: artifact.worldview,
+          scriptDoc,
         },
-        completedAt: new Date(),
-      },
+      });
+
+      await tx.generationTask.update({
+        where: { id: taskId },
+        data: {
+          status: "COMPLETED",
+          output: {
+            scriptId: script.id,
+            ...scriptDoc,
+          },
+          completedAt: new Date(),
+        },
+      });
+      return script;
     });
     log.info(`Drama script task ${taskId} completed → script ${created.id}`);
 
@@ -351,37 +467,59 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: "项目不存在" }, { status: 404 });
     }
 
+    const includeTask = request.nextUrl.searchParams.get("task") === "latest";
+    const task = includeTask
+      ? await prisma.generationTask.findFirst({
+          where: dramaTaskScope(id, session.user.id),
+          orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            status: true,
+            error: true,
+            input: true,
+            output: true,
+            createdAt: true,
+          },
+        })
+      : null;
     const scripts = await prisma.shortDramaScript.findMany({
       where: { projectId: id },
       orderBy: { updatedAt: "desc" },
     });
-
-    if (request.nextUrl.searchParams.get("task") !== "latest")
-      return NextResponse.json({ scripts });
-
-    const task = await prisma.generationTask.findFirst({
-      where: {
-        projectId: id,
-        type: "SCRIPT_PARSE",
-        createdAt: { gte: new Date(Date.now() - 16 * 60_000) },
-        AND: [
-          { input: { path: ["kind"], equals: "drama_script" } },
-          { input: { path: ["userId"], equals: session.user.id } },
-        ],
-      },
-      orderBy: { createdAt: "desc" },
-      select: { status: true, error: true, output: true },
-    });
+    if (!includeTask) return NextResponse.json({ scripts });
+    const rejectedDraft = (
+      task?.output as {
+        rejectedDraft?: DramaScriptArtifact;
+      } | null
+    )?.rejectedDraft;
+    const recent =
+      task && task.createdAt.getTime() >= Date.now() - TASK_RECOVERY_MS;
+    const expiredReviewSource =
+      task?.status === "PROCESSING" && !recent && rejectedDraft
+        ? (task.input as { reviewDraftTaskId?: string }).reviewDraftTaskId
+        : undefined;
+    if (expiredReviewSource)
+      return NextResponse.json({
+        scripts,
+        task: {
+          id: expiredReviewSource,
+          status: "UNKNOWN",
+          error: "原稿重审状态未知，已保留原稿。可以重新审核。",
+          rejectedDraft,
+        },
+      });
+    const recover =
+      task && (recent || (task.status === "FAILED" && rejectedDraft));
     return NextResponse.json({
       scripts,
-      task: task && {
-        status: task.status,
-        error: task.error,
-        rejectedDraft:
-          task.status === "FAILED"
-            ? (task.output as { rejectedDraft?: unknown } | null)?.rejectedDraft
-            : undefined,
-      },
+      task: recover
+        ? {
+            id: task.id,
+            status: task.status,
+            error: task.error,
+            rejectedDraft,
+          }
+        : null,
     });
   } catch (error) {
     log.error("Drama script GET error:", error);

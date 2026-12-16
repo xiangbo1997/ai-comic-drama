@@ -130,8 +130,16 @@ export function DramaScriptPanel({
     retryList,
     task,
     taskProcessing,
-  } = useDramaScript(projectId, { recoverTask: mode === "storyboard" });
+  } = useDramaScript(projectId, { recoverTask: mode !== "writing" });
   const generating = generateMutation.isPending || taskProcessing;
+  const pendingInput = generateMutation.variables;
+  const reviewInput =
+    pendingInput && "reviewDraftTaskId" in pendingInput
+      ? pendingInput
+      : undefined;
+  const reviewing =
+    (generateMutation.isPending && !!reviewInput) ||
+    (taskProcessing && !!task?.rejectedDraft);
   const scriptBusy =
     generating || (mode === "storyboard" && (isLoading || !!listError));
   const toast = useToast();
@@ -264,15 +272,27 @@ export function DramaScriptPanel({
     mode === "storyboard" ? initialWorldview : worldview.trim();
   const sourceProtagonist =
     mode === "storyboard" ? initialProtagonist : protagonist.trim();
-  const rejectedDraft =
+  const rejectedResult =
     generateMutation.error instanceof DramaScriptGenerationError
-      ? generateMutation.error.rejectedDraft
-      : !generating && task?.status === "FAILED"
-        ? task.rejectedDraft
-        : undefined;
+      ? generateMutation.error
+      : undefined;
+  const retainedDraft =
+    (reviewing || generateMutation.isError) && reviewInput
+      ? reviewInput
+      : undefined;
+  const taskNeedsAttention =
+    task?.status === "FAILED" || task?.status === "UNKNOWN";
+  const rejectedDraft =
+    rejectedResult?.rejectedDraft ??
+    (reviewing || (!generating && taskNeedsAttention)
+      ? task?.rejectedDraft
+      : undefined) ??
+    retainedDraft?.draft;
+  const rejectedTaskId =
+    rejectedResult?.taskId ?? retainedDraft?.reviewDraftTaskId ?? task?.id;
   const generationError =
     generateMutation.error?.message ||
-    (!generating && task?.status === "FAILED" ? task.error : "");
+    (!generating && taskNeedsAttention ? task?.error : "");
   const latestDoc =
     rejectedDraft ?? (latest?.scriptDoc as DramaScriptArtifact | undefined);
 
@@ -545,15 +565,15 @@ export function DramaScriptPanel({
               durationSec > 600 ||
               scriptBusy
             }
-            aria-busy={generating || undefined}
+            aria-busy={(generating && !reviewing) || undefined}
             className="bg-agent text-agent-foreground disabled:bg-secondary disabled:text-foreground flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm transition hover:opacity-90 disabled:cursor-not-allowed"
           >
-            {generating ? (
+            {generating && !reviewing ? (
               <Loader2 size={18} className="animate-spin" />
             ) : (
               <Sparkles size={18} />
             )}
-            {generating
+            {generating && !reviewing
               ? mode === "storyboard"
                 ? "正在生成短剧脚本并审核…"
                 : "研究、创作与独立审核中…"
@@ -577,7 +597,7 @@ export function DramaScriptPanel({
               </button>
             </p>
           )}
-          {generationError && (
+          {generationError && !rejectedDraft && (
             <p role="alert" className="text-center text-xs text-red-400">
               {generationError}
             </p>
@@ -604,10 +624,12 @@ export function DramaScriptPanel({
               {rejectedDraft && (
                 <div className="space-y-2 rounded border border-amber-400/40 p-2 text-xs">
                   <p className="font-medium text-amber-400">
-                    待修稿 · 未通过生成验收
+                    {reviewing ? "待修稿" : "待修稿 · 未通过生成验收"}
                   </p>
                   <p>
-                    以下保留原稿与独立审核意见供修订，尚未作为通过的制作脚本保存。
+                    {reviewing
+                      ? "正在审核保留的原稿。"
+                      : "可直接重新审核这份稿件，或按当前设定重写。"}
                   </p>
                   <details>
                     <summary className="cursor-pointer">
@@ -620,14 +642,40 @@ export function DramaScriptPanel({
                       className="bg-card mt-2 h-48 w-full rounded p-2 font-mono text-xs"
                     />
                   </details>
-                  <button
-                    type="button"
-                    onClick={handleGenerate}
-                    disabled={scriptBusy || !sourceWorldview.trim()}
-                    className="border-agent/40 text-agent rounded border p-2 disabled:opacity-50"
-                  >
-                    以当前设定重写并审核
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    {rejectedTaskId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          generateMutation.mutate({
+                            reviewDraftTaskId: rejectedTaskId,
+                            draft: rejectedDraft,
+                          })
+                        }
+                        disabled={scriptBusy}
+                        aria-busy={reviewing || undefined}
+                        className="bg-agent text-agent-foreground inline-flex items-center gap-2 rounded p-2 disabled:opacity-50"
+                      >
+                        {reviewing && (
+                          <Loader2 size={14} className="animate-spin" />
+                        )}
+                        {reviewing ? "正在重新审核原稿…" : "重新审核原稿"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleGenerate}
+                      disabled={scriptBusy || !sourceWorldview.trim()}
+                      className="border-agent/40 text-agent rounded border p-2 disabled:opacity-50"
+                    >
+                      以当前设定重写并审核
+                    </button>
+                  </div>
+                  {generationError && (
+                    <p role="alert" className="text-red-400">
+                      {generationError}
+                    </p>
+                  )}
                 </div>
               )}
               {latestDoc.marketResearch && (

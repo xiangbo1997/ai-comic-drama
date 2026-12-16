@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { stableHash } from "@/lib/stable-hash";
-import { estimateSpeechSeconds } from "@/lib/shot-timing";
 import type {
   DramaScriptArtifact,
   DramaHookReview,
@@ -101,18 +100,6 @@ export function validateDramaHookPlan(script: DramaScriptArtifact): string[] {
     )
   )
     return ["分镜镜号或时长无效，请修正后重新审核。"];
-  // 能确定计算的口播下限先拦截，模型高分不能覆盖台词装不下的硬事实。
-  if (
-    scenes.some(
-      (scene) =>
-        scene.durationSec + 0.04 <
-        estimateSpeechSeconds(scene.dialogue ?? "") +
-          estimateSpeechSeconds(scene.narration ?? "")
-    )
-  )
-    return [
-      "分镜口播预算不足：对白与旁白须依次念完，请精简台词、合理延长或拆镜后再审核。",
-    ];
   const position = new Map(scenes.map((scene, at) => [scene.index, at]));
   if (position.size !== scenes.length)
     return ["分镜原镜号重复，无法绑定审核证据。"];

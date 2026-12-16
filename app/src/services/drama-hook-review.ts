@@ -17,11 +17,12 @@ export const DRAMA_HOOK_REVIEW_SYSTEM = `你是独立审核短剧的编剧顾问
 - causal_escalation：是否因为前一个选择/后果才产生升级，而非连续插入不相干反转；引用开场压力和升级动作。
 - promise_payoff：逐字指出开场到底许诺解决什么、本集用什么行动和可见结果阶段性兑现；不能用自报“已兑现”、嘴上说能翻身、字幕问来头或新的悬念替代结果。引用开场和兑现两处。
 - ending_bridge：新问题是否由刚兑现的结果自然生长，并给出继续追看的具体问题；引用本集结果和实际末镜，不拿突然掐断当好钩子。
-- shootability：检查每镜首帧→动作→终态、道具持有/交接/状态、场景转移、对白+旁白朗读预算和动作预算；长镜需依据，不能机械均分或靠快切掩盖看不懂。
+- shootability：检查每镜首帧→动作→终态、道具持有/交接/状态和场景转移，按动作和信息是否清楚评分。
+对白与旁白的字数、语速和估算朗读时长不参与任何维度的判定。
 每维给 score(0-100)、verdict(PASS/NEEDS_REVISION/UNKNOWN)、reason、evidence、suggestions；每维只有>=70且证据充分才PASS。不能确认必须UNKNOWN。
 evidence仅从 scenes 的 description/actionBeat/dialogue/narration逐字摘录4-400字，标明真实原镜号 sceneIndex 和字段 field。
 不得引用计划文案充当实际分镜证据，不得改写引用；声称兑现必须有开场及兑现镜头两处可定位证据。
-固定3秒羞辱、每3集反转、每10集升级仅为创作参考，不机械评分；按内容因果、可理解性与实际时长判断。
+固定3秒羞辱、每3集反转、每10集升级仅为创作参考，不机械评分；按内容因果与可理解性判断。
 输出纯JSON：{"dimensions":[{"dimension":"opening_conflict","score":0,"verdict":"UNKNOWN","reason":"具体判断","evidence":[{"sceneIndex":1,"field":"description","quote":"实际原文摘录"}],"suggestions":["针对具体镜号的可执行修改"]}],"summary":"总体判断"}。
 dimensions必须恰好包含opening_conflict、causal_escalation、promise_payoff、ending_bridge、shootability全部五维，不可重复。`;
 
@@ -29,7 +30,7 @@ export function buildDramaHookReviewPrompt(
   script: DramaScriptArtifact
 ): string {
   return `请独立审核下列稿件，不续写、不替作者补出缺失的因果、权限或道具。
-证据按原镜号定位，durationSec是叙事预算，并非已测过的真实音视频长度。
+证据按原镜号定位。durationSec 是计划镜头时长。
 ${JSON.stringify({
   filmTitle: script.filmTitle,
   genre: script.genre,

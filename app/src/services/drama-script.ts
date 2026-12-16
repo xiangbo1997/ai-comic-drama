@@ -100,6 +100,13 @@ export async function generateDramaScript(
     marketResearch,
     ...(marketGuidance ? { marketGuidance } : {}),
   };
+  return reviewDramaScript(artifact, config);
+}
+
+export async function reviewDramaScript(
+  artifact: DramaScriptArtifact,
+  config?: AIServiceConfig
+): Promise<DramaScriptArtifact> {
   const hookReview = await reviewDramaHooks(artifact, config);
   const reviewed = { ...artifact, hookReview };
   if (!hookReview.pass || hookReview.status !== "PASS")
