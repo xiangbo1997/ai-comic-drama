@@ -1,6 +1,7 @@
 import {
   formatStoryboardPrompt,
   storyboardPreviewText,
+  storyboardVideoSlotDuty,
   type StoryboardPromptShot,
   type StoryboardVideoSlot,
 } from "@/lib/storyboard-prompt-preview";
@@ -85,7 +86,8 @@ export function formatStoryboardSegmentVideo(input: {
     originMs,
     aspect: input.aspect,
     references: input.references.map(
-      ({ slot, purpose, name }) => `${slot} ${purpose} ${name}`
+      (reference) =>
+        `${reference.slot} ${reference.purpose} ${reference.name} · ${storyboardVideoSlotDuty(reference)}`
     ),
     soundMode: "post",
   });

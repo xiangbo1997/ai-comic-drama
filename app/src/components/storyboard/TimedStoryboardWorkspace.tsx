@@ -17,6 +17,7 @@ import { TimedSegmentPrompt } from "./StoryboardPromptPreview";
 import {
   applyShotEdits,
   inspectStoryboardTiming,
+  inspectStoryboardCuts,
   updateStoryboardSource,
   verifyStoryboardContinuity,
   type ShotEdit,
@@ -291,6 +292,7 @@ function BoardEditor({
   const issues = board
     ? inspectStoryboardTiming(board, { forProduction: true })
     : [];
+  const cutIssues = board ? inspectStoryboardCuts(board) : [];
   const sourceChanged =
     mode !== current.mode ||
     raw !== current.source ||
@@ -1666,7 +1668,7 @@ function BoardEditor({
                   className="rounded-lg border p-3 text-sm"
                 >
                   <h3 className="font-medium">制作预检</h3>
-                  {issues.length ? (
+                  {issues.length || cutIssues.length ? (
                     <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto">
                       {issues.map((issue) => {
                         const target =
@@ -1691,10 +1693,36 @@ function BoardEditor({
                           </li>
                         );
                       })}
+                      {cutIssues.map(
+                        ({ shotId, previousId, timeMs, details }) => (
+                          <li key={`cut-${shotId}`}>
+                            <button
+                              type="button"
+                              className="text-primary text-left underline"
+                              onClick={() => {
+                                const shot = document.getElementById(
+                                  `timed-${shotId}`
+                                );
+                                shot?.focus({ preventScroll: true });
+                                shot?.scrollIntoView({ block: "center" });
+                              }}
+                            >
+                              {storyboardTime(timeMs)} ·{" "}
+                              {previousId ? `${previousId} → ` : ""}
+                              {shotId} · 核对剪接
+                            </button>
+                            <ul className="text-muted-foreground mt-1 space-y-1 pl-3">
+                              {details.map((detail) => (
+                                <li key={detail}>{detail}</li>
+                              ))}
+                            </ul>
+                          </li>
+                        )
+                      )}
                     </ul>
                   ) : (
                     <p className="text-muted-foreground mt-1 text-xs">
-                      当前未发现对白超时或待复核的连戏。
+                      当前未发现对白超时、时间缺口或待复核的连戏。
                     </p>
                   )}
                 </section>

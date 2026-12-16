@@ -8,6 +8,7 @@ import { Download, Loader2, SlidersHorizontal, Video } from "lucide-react";
 import { ModelSelector } from "@/components/ai-models";
 import { Button } from "@/components/ui/button";
 import { storyboardTime } from "@/lib/timed-storyboard";
+import { storyboardVideoSlotDuty } from "@/lib/storyboard-prompt-preview";
 import type {
   StoryboardSegmentVideoPlan,
   StoryboardSegmentVideoTask,
@@ -234,8 +235,9 @@ export function StoryboardSegmentVideo({
                   </h3>
                   {plan.references.length ? (
                     <ul className="flex gap-2 overflow-x-auto pb-1">
-                      {plan.references.map(
-                        ({ slot, name, purpose, previewUrl }) => (
+                      {plan.references.map((reference) => {
+                        const { slot, name, purpose, previewUrl } = reference;
+                        return (
                           <li
                             key={slot}
                             className="border-border bg-background w-24 shrink-0 overflow-hidden rounded-lg border text-xs break-words sm:w-28"
@@ -255,10 +257,13 @@ export function StoryboardSegmentVideo({
                                 {slot} · {purpose}
                               </span>
                               {name}
+                              <p className="mt-1">
+                                {storyboardVideoSlotDuty(reference)}
+                              </p>
                             </div>
                           </li>
-                        )
-                      )}
+                        );
+                      })}
                     </ul>
                   ) : (
                     <p className="border-border text-muted-foreground text-sm">

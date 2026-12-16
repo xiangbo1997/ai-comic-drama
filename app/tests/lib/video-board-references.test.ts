@@ -123,6 +123,23 @@ describe("video board media references", () => {
     expect(result.compiledPrompt).toContain("林秀兰[图1]围裙");
     expect(result.compiledPrompt).toContain("股权转让协议[图4]");
   });
+  it("describes the duty of the exact submitted slots and can replay stored v2 prompts", () => {
+    const location = { ...refs[0], kind: "location" as const };
+    const refsForShot = [location, refs[1]];
+    const startImageReferenceId = refs[1].id;
+    const current = compileVideoBoardPrompt(prompt, refsForShot, {
+      startImageReferenceId,
+    });
+    const previous = compileVideoBoardPrompt(prompt, refsForShot, {
+      startImageReferenceId,
+      compilerVersion: "video-board-mentions-v2",
+    });
+    expect(current.referenceManifest).toEqual(previous.referenceManifest);
+    expect(current.submissionPrompt).toMatch(/\[图1\].*锁定起始构图/);
+    expect(current.submissionPrompt).toMatch(/\[图2\].*空间关系与主光方向/);
+    expect(previous.submissionPrompt).not.toContain("锁定起始构图");
+    expect(previous.submissionPrompt).toMatch(/\[图1\].*作为本卡起始画面。/);
+  });
   it("reserves external predecessor tail-frame slots without inventing an attachment", () => {
     const compiled = compileVideoBoardPrompt(prompt, refs, { slotOffset: 1 });
     expect(compiled.attachments).toHaveLength(4);

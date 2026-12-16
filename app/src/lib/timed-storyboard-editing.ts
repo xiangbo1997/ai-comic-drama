@@ -89,6 +89,79 @@ export function inspectStoryboardTiming(
   });
 }
 
+export function inspectStoryboardCuts(board: TimedEpisode) {
+  const issues: {
+    shotId: string;
+    previousId?: string;
+    timeMs: number;
+    details: string[];
+  }[] = [];
+  let coveredUntil = 0;
+  for (const scene of board.scenes) {
+    let previous: TimedShot | undefined;
+    for (const current of scene.segments.flatMap(({ shots }) => shots)) {
+      const details: string[] = [];
+      if (current.startMs !== coveredUntil)
+        details.push(
+          current.startMs > coveredUntil
+            ? `画面缺口 ${(current.startMs - coveredUntil) / 1000}s`
+            : `画面重叠 ${(coveredUntil - current.startMs) / 1000}s`
+        );
+      const lastSide = previous?.direction?.axisSide;
+      const side = current.direction?.axisSide;
+      if (
+        lastSide &&
+        side &&
+        lastSide !== "neutral" &&
+        side !== "neutral" &&
+        lastSide !== side
+      )
+        details.push(`轴线从 ${lastSide} 侧切到 ${side} 侧，请核对过渡机位`);
+      if (previous?.stateAfter && current.stateBefore) {
+        const before = current.stateBefore;
+        const oldProps = new Map(
+          previous.stateAfter.props.map((prop) => [prop.name, prop])
+        );
+        for (const prop of before.props) {
+          const old = oldProps.get(prop.name);
+          if (
+            old &&
+            (prop.holder !== old.holder ||
+              prop.position !== old.position ||
+              prop.state !== old.state)
+          )
+            details.push(
+              `${prop.name} · 上镜 ${old.holder ?? old.position}（${old.state}） · 本镜 ${prop.holder ?? prop.position}（${prop.state}）`
+            );
+        }
+        const oldCast = new Map(
+          previous.stateAfter.characters.map((person) => [person.name, person])
+        );
+        for (const person of before.characters) {
+          const old = oldCast.get(person.name);
+          if (
+            old &&
+            (person.position !== old.position || person.pose !== old.pose)
+          )
+            details.push(
+              `${person.name} · 上镜 ${old.position}、${old.pose} · 本镜 ${person.position}、${person.pose}`
+            );
+        }
+      }
+      if (details.length)
+        issues.push({
+          shotId: current.id,
+          previousId: previous?.id,
+          timeMs: current.startMs,
+          details,
+        });
+      coveredUntil = Math.max(coveredUntil, current.endMs);
+      previous = current;
+    }
+  }
+  return issues;
+}
+
 export function timedDirectorProductionIssue(board: TimedEpisode) {
   const preset = board.options.skill === "seedance_15";
   if (preset && board.scenes.some(({ initialState }) => !initialState))

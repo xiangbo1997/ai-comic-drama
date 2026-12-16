@@ -5,6 +5,7 @@ import { ModelSelector } from "@/components/ai-models";
 import { Button } from "@/components/ui/button";
 import { readTimedStoryboardFile } from "@/lib/timed-storyboard-file";
 import { storyboardVideoCards } from "@/lib/video-board-file";
+import { storyboardReferenceDuty } from "@/lib/storyboard-reference-duty";
 import { VideoBoardVoice } from "./VideoBoardVoice";
 import type { VideoBoardReference } from "@/lib/video-board-references";
 import type {
@@ -1381,7 +1382,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                 </details>
                 <details className="border-border rounded-lg border p-3">
                   <summary className="cursor-pointer text-sm">
-                    查看本地请求草稿预览
+                    核对提交图片和提示词
                   </summary>
                   <RequestPreview card={card} projectId={projectId} />
                 </details>
@@ -1721,7 +1722,11 @@ function RequestPreview({
         这是当前草稿预览，源正文不会被改写。前卡尾帧若启用将占图1；实际提交版本见生成历史，通道支持由服务端再次校验。
       </p>
       <ol aria-label="送出图片与用途" className="space-y-2">
-        {card.predecessorCardId && <li>图1 · 前卡实际尾帧 · 本卡起始画面</li>}
+        {card.predecessorCardId && (
+          <li>
+            图1 · 前卡实际尾帧 · {storyboardReferenceDuty(undefined, true)}
+          </li>
+        )}
         {result.referenceManifest.map((reference) => (
           <li
             key={reference.referenceId}
@@ -1738,10 +1743,16 @@ function RequestPreview({
               图{reference.slot} · {reference.name}
               <span className="text-muted-foreground block">
                 {reference.purpose} ·{" "}
-                {reference.inputRole === "first-frame"
-                  ? "本卡起始画面"
-                  : "外观或空间参考"}
+                {storyboardReferenceDuty(
+                  reference.kind,
+                  reference.inputRole === "first-frame"
+                )}
               </span>
+              {(reference.revisionId || reference.contentHash) && (
+                <span className="text-muted-foreground block text-xs break-all">
+                  素材版本 {reference.revisionId ?? reference.contentHash}
+                </span>
+              )}
             </span>
           </li>
         ))}

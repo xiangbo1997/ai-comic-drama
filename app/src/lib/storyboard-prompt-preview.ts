@@ -1,4 +1,5 @@
 import type { AssetKind } from "@/lib/assets/types";
+import { storyboardReferenceDuty } from "./storyboard-reference-duty";
 import {
   canContinueStoryboardShot,
   type ProjectStoryboardShot,
@@ -19,6 +20,10 @@ export type StoryboardVideoSlot = {
   kind?: AssetKind;
   previewUrl?: string;
 };
+
+export function storyboardVideoSlotDuty(slot: StoryboardVideoSlot) {
+  return storyboardReferenceDuty(slot.kind, slot.purpose === "运动起点");
+}
 export type StoryboardPromptShot = {
   id: string;
   startMs: number;

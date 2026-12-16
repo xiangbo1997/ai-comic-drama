@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { storyboardReferenceDuty } from "./storyboard-reference-duty";
 
 const id = z.string().min(1).max(160);
 export const VideoBoardReferenceZ = z.object({
@@ -124,8 +125,13 @@ export function parseVideoBoardMentions(
 export function compileVideoBoardPrompt(
   prompt: string,
   references: VideoBoardReference[],
-  options: { startImageReferenceId?: string; slotOffset?: number } = {}
+  options: {
+    startImageReferenceId?: string;
+    slotOffset?: number;
+    compilerVersion?: "video-board-mentions-v2" | "video-board-mentions-v3";
+  } = {}
 ) {
+  const compilerVersion = options.compilerVersion ?? "video-board-mentions-v3";
   const slotOffset = options.slotOffset ?? 0;
   if (!Number.isSafeInteger(slotOffset) || slotOffset < 0 || slotOffset > 100)
     throw new Error("附件起始槽偏移无效，请重新核对起画素材。");
@@ -201,7 +207,12 @@ export function compileVideoBoardPrompt(
     const role = reference.kind
       ? { character: "角色", location: "场景", prop: "道具" }[reference.kind]
       : "图片";
-    return `[图${reference.slot}] ${role}参考：${JSON.stringify(reference.name)}；用途：${JSON.stringify(reference.purpose)}${reference.inputRole === "first-frame" ? "；作为本卡起始画面" : "；仅参考指定外观或空间，不沿用设定表的分栏与多视图布局"}。`;
+    const firstFrame = reference.inputRole === "first-frame";
+    const use = firstFrame
+      ? "作为本卡起始画面"
+      : "仅参考指定外观或空间，不沿用设定表的分栏与多视图布局";
+    const duty = storyboardReferenceDuty(reference.kind, firstFrame);
+    return `[图${reference.slot}] ${role}参考：${JSON.stringify(reference.name)}；用途：${JSON.stringify(reference.purpose)}；${use}${compilerVersion === "video-board-mentions-v3" ? `；${duty}` : ""}。`;
   });
   if (slotOffset)
     instructions.unshift(
@@ -213,7 +224,7 @@ export function compileVideoBoardPrompt(
   return {
     sourcePrompt: prompt,
     compiledPrompt,
-    compilerVersion: "video-board-mentions-v2",
+    compilerVersion,
     referenceManifest,
     submissionPrompt,
     attachments,

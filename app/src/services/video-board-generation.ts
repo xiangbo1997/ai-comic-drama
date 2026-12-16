@@ -72,7 +72,8 @@ function assertFrozenCompilation(snapshot: Snapshot) {
   // 旧任务按原编译版本续查，新任务须保证用途、槽位、附件与已确认正文同源。
   if (snapshot.compilerVersion === "video-board-mentions-v1") return;
   if (
-    snapshot.compilerVersion !== "video-board-mentions-v2" ||
+    (snapshot.compilerVersion !== "video-board-mentions-v2" &&
+      snapshot.compilerVersion !== "video-board-mentions-v3") ||
     !snapshot.submissionPrompt ||
     !Array.isArray(snapshot.referenceManifest)
   )
@@ -86,6 +87,7 @@ function assertFrozenCompilation(snapshot: Snapshot) {
     {
       startImageReferenceId: snapshot.card.startImageReferenceId,
       slotOffset: snapshot.card.predecessorCardId ? 1 : 0,
+      compilerVersion: snapshot.compilerVersion,
     }
   );
   if (
