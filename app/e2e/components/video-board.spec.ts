@@ -809,3 +809,92 @@ test("失败候选定向重试、UNKNOWN查询与指定结果ZIP下载", async (
     resultIds: ["complete"],
   });
 });
+
+for (const width of [375, 1440]) {
+  test(`${width}px 四栏角色参考上传、失败重试和提交预览`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const document = {
+      name: "角色参考画板",
+      defaults: { duration: 8, aspectRatio: "9:16" },
+      cards: [
+        {
+          id: "card",
+          title: "周敏转身",
+          prompt: "周敏转身离开。",
+          references: [],
+          duration: 8,
+          aspectRatio: "9:16",
+          sourceSceneIds: [],
+        },
+      ],
+    };
+    await page.route(`**${endpoint}`, (route) =>
+      route.fulfill({
+        json: {
+          board: { id: "board", version: 1, document, history: [], assets: [] },
+        },
+      })
+    );
+    await page.route(`**${endpoint}/generate`, (route) =>
+      route.fulfill({ json: { groups: [] } })
+    );
+    await page.route("**/api/ai-models/configs", (route) =>
+      route.fulfill({ json: { configs: [] } })
+    );
+    let attempts = 0;
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**${endpoint}/media`, async (route) => {
+      expect(route.request().postData()).toContain("character-sheet");
+      if (++attempts === 1) {
+        await waiting;
+        return route.fulfill({
+          status: 422,
+          json: { error: "图片解码失败，请更换文件" },
+        });
+      }
+      return route.fulfill({
+        json: {
+          reference: {
+            id: "sheet",
+            alias: "@周敏-1",
+            name: "周敏",
+            type: "image",
+            kind: "character",
+            mediaId: "upload:sheet",
+            contentHash: "sheet-hash",
+            imageLayout: "character-sheet",
+            purpose: "四栏视频角色参考图",
+          },
+        },
+      });
+    });
+    await page.goto("/video-board.html");
+    await page.getByRole("checkbox", { name: "自动保存" }).uncheck();
+    const file = {
+      name: "周敏.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("test"),
+    };
+    const input = page.getByLabel("上传四栏视频角色参考图", { exact: true });
+    await input.setInputFiles(file);
+    await expect(
+      page.getByText("正在上传四栏视频角色参考图…", { exact: true })
+    ).toBeVisible();
+    await expect(input).toBeDisabled();
+    release();
+    await expect(page.getByRole("alert")).toContainText("图片解码失败");
+    await expect(input).toBeEnabled();
+    await input.setInputFiles(file);
+    await expect(page.getByText("参考素材 · 1")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "卡片提示词" })).toHaveValue(
+      "周敏转身离开。"
+    );
+    await page.getByText("核对提交图片和提示词", { exact: true }).click();
+    await expect(page.getByText(/四栏均为同一人物/).first()).toBeVisible();
+    await page.getByText("本卡设置、空间锚点与故事版", { exact: true }).click();
+    await expect(page.getByLabel("起画图").getByRole("option")).toHaveCount(1);
+  });
+}

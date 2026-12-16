@@ -8,6 +8,7 @@ import {
   type AssetCardAction,
 } from "@/lib/assets/authoring";
 import { requestedAssetRatios } from "@/lib/assets/storyboard-intake";
+import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import type { AssetPlanSnapshot, AssetSnapshot } from "@/lib/assets/types";
 import {
   ASSET_LABEL,
@@ -115,13 +116,22 @@ export function LibraryAssetCard({
           <AssetMainImageActions asset={asset} onOpen={onOpen} />
         )}
         {asset.kind === "character" && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => onOpen("character-view")}
-          >
-            补角色视角
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onOpen("character-view")}
+            >
+              补角色视角
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onOpen(CHARACTER_SHEET_INTENT)}
+            >
+              {ASSET_QUICK_VARIANTS[CHARACTER_SHEET_INTENT].label}
+            </Button>
+          </div>
         )}
         {isVisualLibrary && (
           <>

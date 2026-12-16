@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { storyboardReferenceDuty } from "./storyboard-reference-duty";
+import {
+  CHARACTER_SHEET_INTENT,
+  CHARACTER_SHEET_VIDEO_DUTY,
+} from "./assets/character-sheet";
 
 const id = z.string().min(1).max(160);
 export const VideoBoardReferenceZ = z.object({
@@ -21,6 +25,7 @@ export const VideoBoardReferenceZ = z.object({
   provider: z.string().min(1).max(160).optional(),
   manual: z.boolean().optional(),
   purpose: z.string().min(1).max(160).optional(),
+  imageLayout: z.literal(CHARACTER_SHEET_INTENT).optional(),
 });
 export const videoBoardReferenceSchema = VideoBoardReferenceZ;
 export type VideoBoardReference = z.infer<typeof VideoBoardReferenceZ>;
@@ -64,7 +69,12 @@ function resourceKey(reference: VideoBoardReferenceCandidate) {
       ? [reference.provider, reference.voiceId, reference.assetId]
       : [reference.mediaId, reference.contentHash];
   if (identity.every((part) => !part)) return null;
-  return JSON.stringify([reference.type, ...identity, reference.purpose ?? ""]);
+  return JSON.stringify([
+    reference.type,
+    ...identity,
+    reference.purpose ?? "",
+    ...(reference.imageLayout ? [reference.imageLayout] : []),
+  ]);
 }
 
 function unknownAlias(tail: string) {
@@ -142,6 +152,10 @@ export function compileVideoBoardPrompt(
       (reference) => reference.id === options.startImageReferenceId
     );
     if (index < 0) throw new Error("起画素材不存在或不是图片，请重新选择。");
+    if (images[index].imageLayout === CHARACTER_SHEET_INTENT)
+      throw new Error(
+        "四栏视频角色参考图用于角色外观。请选择实际开场画面作为起画图。"
+      );
     images.unshift(...images.splice(index, 1));
   }
   const attachments: VideoBoardReference[] = [];
@@ -196,6 +210,7 @@ export function compileVideoBoardPrompt(
     variantId: reference.variantId,
     name: reference.name,
     kind: reference.kind,
+    ...(reference.imageLayout && { imageLayout: reference.imageLayout }),
     purpose: reference.purpose ?? "外观参考",
     inputRole:
       reference.id === options.startImageReferenceId
@@ -211,7 +226,10 @@ export function compileVideoBoardPrompt(
     const use = firstFrame
       ? "作为本卡起始画面"
       : "仅参考指定外观或空间，不沿用设定表的分栏与多视图布局";
-    const duty = storyboardReferenceDuty(reference.kind, firstFrame);
+    const duty =
+      reference.imageLayout === CHARACTER_SHEET_INTENT
+        ? CHARACTER_SHEET_VIDEO_DUTY
+        : storyboardReferenceDuty(reference.kind, firstFrame);
     return `[图${reference.slot}] ${role}参考：${JSON.stringify(reference.name)}；用途：${JSON.stringify(reference.purpose)}；${use}${compilerVersion === "video-board-mentions-v3" ? `；${duty}` : ""}。`;
   });
   if (slotOffset)

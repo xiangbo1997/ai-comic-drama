@@ -1,4 +1,8 @@
 import type { AssetKind, AssetScope } from "./types";
+import {
+  CHARACTER_SHEET_INTENT,
+  CHARACTER_SHEET_LABEL,
+} from "./character-sheet";
 
 export type AssetAuthoringKind = Exclude<AssetKind, "character">;
 
@@ -20,6 +24,13 @@ export const ASSET_DEFINITION_FIELDS = {
 } as const;
 
 export const ASSET_QUICK_VARIANTS = {
+  [CHARACTER_SHEET_INTENT]: {
+    kind: "character",
+    axis: "视频角色参考",
+    label: "准备四栏视频角色参考图",
+    example: CHARACTER_SHEET_LABEL,
+    fields: [],
+  },
   "character-view": {
     kind: "character",
     axis: "视角",

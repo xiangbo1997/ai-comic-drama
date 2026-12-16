@@ -1,4 +1,8 @@
 import { assetVariantScope } from "@/lib/assets/authoring";
+import {
+  CHARACTER_SHEET_INTENT,
+  CHARACTER_SHEET_LABEL,
+} from "@/lib/assets/character-sheet";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -30,7 +34,8 @@ export async function readVideoBoardUpload(
 export async function uploadVideoBoardImage(
   userId: string,
   projectId: string,
-  file: File
+  file: File,
+  imageLayout?: VideoBoardReference["imageLayout"]
 ) {
   await requireVideoBoardProject(userId, projectId);
   if (file.size > 20 * 1024 * 1024 || !file.size)
@@ -41,9 +46,12 @@ export async function uploadVideoBoardImage(
     file.type
   );
   const id = randomUUID();
+  const stem = file.name.replace(/\.[^.]+$/, "");
   const name =
-    file.name
-      .replace(/\.[^.]+$/, "")
+    (imageLayout
+      ? stem.replace(new RegExp(` · ${CHARACTER_SHEET_LABEL}$`), "")
+      : stem
+    )
       .replace(/[@＠\r\n]/gu, " ")
       .trim()
       .slice(0, 120) || "上传图片";
@@ -56,7 +64,8 @@ export async function uploadVideoBoardImage(
     mediaId: `upload:${id}`,
     contentHash: media.contentHash,
     manual: true,
-    kind: "prop",
+    kind: imageLayout === CHARACTER_SHEET_INTENT ? "character" : "prop",
+    ...(imageLayout && { imageLayout, purpose: CHARACTER_SHEET_LABEL }),
   };
   return { reference };
 }

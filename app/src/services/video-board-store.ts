@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { videoWorkspaceModules } from "@/lib/video-workspaces";
 import { assetSetVoice, type AssetSetMember } from "@/lib/assets/sets";
+import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import { assetVoiceDefinition, readAssetVoice } from "@/lib/assets/voice";
 import { assetApprovedForScope, assetHash } from "@/lib/assets/contracts";
 import { assetVariantScope } from "@/lib/assets/authoring";
@@ -189,6 +190,13 @@ export async function validateVideoBoardReferences(
       const issue = (message: string) =>
         issues.push({ cardId: card.id, referenceId: ref.id, message });
       if (ref.type === "image") {
+        if (
+          ref.imageLayout === CHARACTER_SHEET_INTENT &&
+          ref.id === card.startImageReferenceId
+        )
+          issue(
+            "四栏视频角色参考图用于角色外观。请选择实际开场画面作为起画图。"
+          );
         if (!ref.mediaId) {
           issue(`${ref.alias} 尚未选择具体图片`);
           continue;

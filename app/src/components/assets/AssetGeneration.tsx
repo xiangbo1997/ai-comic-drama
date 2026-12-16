@@ -4,6 +4,11 @@ import { useCallback, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ImageAspectOptions } from "./ImageAspectOptions";
 import { requestedAssetRatios } from "@/lib/assets/storyboard-intake";
+import {
+  CHARACTER_SHEET_INTENT,
+  CHARACTER_SHEET_LABEL,
+  CHARACTER_SHEET_RATIOS,
+} from "@/lib/assets/character-sheet";
 import { Loader2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ModelSelector } from "@/components/ai-models/model-selector";
@@ -40,6 +45,7 @@ export function AssetGeneration({
   onRefresh: () => Promise<void>;
   uploadFirst?: boolean;
 }) {
+  const characterSheet = variant.axes.intent === CHARACTER_SHEET_INTENT;
   const [model, setModel] = useState({ configId: "", modelId: "" });
   const chooseModel = useCallback(
     (configId: string, modelId: string) => setModel({ configId, modelId }),
@@ -48,13 +54,15 @@ export function AssetGeneration({
   const [count, setCount] = useState(1);
   const [requestedRatio, setRequestedRatio] = useState<AssetImageRatio>();
   const [framing, setFraming] = useState<string>(
-    variant.axes.intent === "character-view"
-      ? characterViewFraming(String(variant.axes.view ?? ""))
-      : variant.axes.intent === "prop-hold"
-        ? "持握尺度"
-        : variant.axes.intent === "prop-view"
-          ? "指定视角"
-          : ASSET_FRAMINGS[asset.kind][0]
+    characterSheet
+      ? CHARACTER_SHEET_LABEL
+      : variant.axes.intent === "character-view"
+        ? characterViewFraming(String(variant.axes.view ?? ""))
+        : variant.axes.intent === "prop-hold"
+          ? "持握尺度"
+          : variant.axes.intent === "prop-view"
+            ? "指定视角"
+            : ASSET_FRAMINGS[asset.kind][0]
   );
   const [additionalPrompt, setAdditionalPrompt] = useState("");
   const [referenceMediaId, setReferenceMediaId] = useState("");
@@ -67,11 +75,15 @@ export function AssetGeneration({
     enabled: !!model.configId && !!model.modelId,
     retry: false,
   });
-  const options = optionsQuery.data?.options ?? [];
-  const prefer =
-    !asset.projectId &&
-    asset.kind === "character" &&
-    variant.axes.axis === "造型"
+  const options = (optionsQuery.data?.options ?? []).filter(
+    ({ value }) =>
+      !characterSheet || CHARACTER_SHEET_RATIOS.some((ratio) => ratio === value)
+  );
+  const prefer = characterSheet
+    ? CHARACTER_SHEET_RATIOS
+    : !asset.projectId &&
+        asset.kind === "character" &&
+        variant.axes.axis === "造型"
       ? ["9:16", "2:3", "4:7"]
       : requestedAssetRatios(
           asset.kind,
@@ -309,12 +321,14 @@ export function AssetGeneration({
           <select
             className={`${ASSET_INPUT} mt-1`}
             value={framing}
-            disabled={locked}
+            disabled={locked || characterSheet}
             onChange={(event) => setFraming(event.target.value)}
           >
-            {(variant.axes.intent === "prop-hold"
-              ? ["持握尺度"]
-              : ASSET_FRAMINGS[asset.kind]
+            {(characterSheet
+              ? [CHARACTER_SHEET_LABEL]
+              : variant.axes.intent === "prop-hold"
+                ? ["持握尺度"]
+                : ASSET_FRAMINGS[asset.kind]
             ).map((item) => (
               <option key={item}>{item}</option>
             ))}
@@ -344,6 +358,11 @@ export function AssetGeneration({
       {optionsQuery.error && (
         <p role="alert" className="text-destructive text-xs">
           {optionsQuery.error.message}。请切换图片模型。
+        </p>
+      )}
+      {characterSheet && optionsQuery.data && !options.length && (
+        <p role="status" className="text-sm text-amber-600">
+          此图片模型没有可用的横向画幅，请切换模型。
         </p>
       )}
       <ImageAspectOptions
@@ -478,9 +497,11 @@ export function AssetGeneration({
             {active && (
               <Button disabled>
                 <Loader2 size={15} className="animate-spin" />
-                {variant.axes.intent === "character-view"
-                  ? "正在生成角色视角…"
-                  : "正在生成候选…"}
+                {characterSheet
+                  ? "正在生成四栏视频角色参考图…"
+                  : variant.axes.intent === "character-view"
+                    ? "正在生成角色视角…"
+                    : "正在生成候选…"}
               </Button>
             )}
             {plan.status.toLowerCase() === "draft" && (

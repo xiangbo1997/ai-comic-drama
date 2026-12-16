@@ -10,6 +10,7 @@ export function videoBoardGenerationIssue(input: {
   duration: number;
   images: number;
   hasStart: boolean;
+  hasCharacterSheet?: boolean;
   promptLength?: number;
 }): string | null {
   if (!input.images) return "请先选择至少一张已核对的参考图。";
@@ -32,6 +33,8 @@ export function videoBoardGenerationIssue(input: {
       return "当前 Muse 单次生成目标时长为1–10秒，请调整整卡时长。";
     return null;
   }
+  if (input.hasCharacterSheet)
+    return "此通道只接收起画图。请选择支持角色参考的即梦直出、Muse 或 MiniMax H3 通道。";
   if (input.images > 1)
     return "此通道当前仅支持单张起画图，请换 Muse 或明确移除其他图片引用。";
   if (!input.hasStart)

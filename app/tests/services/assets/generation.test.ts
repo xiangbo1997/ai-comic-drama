@@ -52,6 +52,54 @@ const input = {
   count: 2,
   aspectRatio: "1:1" as const,
 };
+it("四栏视频角色图沿用定妆、锁定横图并为四格分配景别", async () => {
+  const variant = {
+    id: "sheet",
+    name: "四栏视频角色参考图",
+    role: "derived",
+    axes: { intent: "character-sheet", axis: "视频角色参考" },
+    parentMediaIds: ["anchor"],
+  };
+  vi.mocked(readAsset).mockResolvedValue({
+    ...source,
+    kind: "character",
+    revision: {
+      ...source.revision,
+      variants: [variant],
+      definition: { description: "青色开衫，低马尾" },
+    },
+  } as never);
+  vi.mocked(requireAssetMedia).mockResolvedValue({
+    id: "anchor",
+    variantId: "base",
+    contentHash: "anchor-hash",
+    objectKey: "anchor.png",
+    variant: {
+      name: "基础定妆",
+      role: "base",
+      assetId: "a",
+      revisionId: "r",
+      selectedMediaId: "anchor",
+      selectionVersion: 1,
+      revision: { asset: { kind: "character" } },
+    },
+  } as never);
+  await expect(
+    createAssetGenerationPlan("u", "a", { ...input, variantId: "sheet" })
+  ).rejects.toThrow("须使用横向画幅");
+  await createAssetGenerationPlan("u", "a", {
+    ...input,
+    variantId: "sheet",
+    aspectRatio: "3:2",
+  });
+  const { request } = vi.mocked(createAssetPlan).mock.calls[0][2];
+  expect(request.prompt).toContain(
+    "正面头肩特写、正面全身、人物自身左侧严格90度全身、严格背面全身"
+  );
+  expect(request.prompt).toContain("青色开衫，低马尾");
+  expect(request.prompt).not.toContain("不额外拼接");
+  expect(request.compiled).toMatchObject([{ mediaId: "anchor" }]);
+});
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(prisma.userAIConfig.findFirst).mockResolvedValue({

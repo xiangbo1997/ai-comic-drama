@@ -6,6 +6,10 @@ import { Button } from "@/components/ui/button";
 import { readTimedStoryboardFile } from "@/lib/timed-storyboard-file";
 import { storyboardVideoCards } from "@/lib/video-board-file";
 import { storyboardReferenceDuty } from "@/lib/storyboard-reference-duty";
+import {
+  CHARACTER_SHEET_INTENT,
+  CHARACTER_SHEET_VIDEO_DUTY,
+} from "@/lib/assets/character-sheet";
 import { VideoBoardVoice } from "./VideoBoardVoice";
 import { VideoBoardReshoot } from "./VideoBoardReshoot";
 import type { VideoBoardReference } from "@/lib/video-board-references";
@@ -118,7 +122,14 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
     Record<string, string>
   >({});
   const [submitting, setSubmitting] = useState<string[]>([]);
-  const [uploads, setUploads] = useState<Record<string, string>>({});
+  const [uploads, setUploads] = useState<
+    Record<
+      string,
+      | { message: string; imageLayout?: VideoBoardReference["imageLayout"] }
+      | undefined
+    >
+  >({});
+  const uploadingCards = useRef(new Set<string>());
   const [uploadErrors, setUploadErrors] = useState<Record<string, string>>({});
   const [resuming, setResuming] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
@@ -580,18 +591,29 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
       setSubmitting([]);
     }
   }
-  async function upload(card: VideoBoardCard, files: FileList | File[] | null) {
-    if (!files?.length) return;
+  async function upload(
+    card: VideoBoardCard,
+    files: FileList | File[] | null,
+    imageLayout?: VideoBoardReference["imageLayout"]
+  ) {
+    if (!files?.length || uploadingCards.current.has(card.id)) return;
+    uploadingCards.current.add(card.id);
     const messages: string[] = [];
     setUploadErrors((previous) => ({ ...previous, [card.id]: "" }));
     for (const file of Array.from(files)) {
       setUploads((previous) => ({
         ...previous,
-        [card.id]: `正在上传 ${file.name}…`,
+        [card.id]: {
+          message: imageLayout
+            ? "正在上传四栏视频角色参考图…"
+            : `正在上传 ${file.name}…`,
+          imageLayout,
+        },
       }));
       try {
         const body = new FormData();
         body.set("file", file);
+        if (imageLayout) body.set("imageLayout", imageLayout);
         const response = await fetch(`${endpoint}/media`, {
           method: "POST",
           body,
@@ -624,7 +646,8 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
         }));
       }
     }
-    setUploads((previous) => ({ ...previous, [card.id]: "" }));
+    uploadingCards.current.delete(card.id);
+    setUploads((previous) => ({ ...previous, [card.id]: undefined }));
     setNotice(messages.join("；"));
   }
   async function downloadSelected() {
@@ -1090,7 +1113,9 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                       参考素材 · {card.references.length}
                     </h3>
                     <label className="bg-secondary min-h-10 cursor-pointer rounded px-3 py-2 text-sm">
-                      {uploads[card.id] || "上传参考图片"}
+                      {(uploads[card.id]?.imageLayout === undefined &&
+                        uploads[card.id]?.message) ||
+                        "上传参考图片"}
                       <input
                         type="file"
                         aria-label="上传参考图片"
@@ -1100,6 +1125,27 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                         disabled={!!uploads[card.id]}
                         onChange={(event) => {
                           void upload(card, event.target.files);
+                          event.target.value = "";
+                        }}
+                      />
+                    </label>
+                    <label className="bg-secondary min-h-10 cursor-pointer rounded px-3 py-2 text-sm">
+                      {uploads[card.id]?.imageLayout === CHARACTER_SHEET_INTENT
+                        ? uploads[card.id]?.message
+                        : "上传四栏视频角色参考图"}
+                      <input
+                        type="file"
+                        aria-label="上传四栏视频角色参考图"
+                        className="sr-only"
+                        accept="image/png,image/jpeg,image/webp,image/avif"
+                        multiple
+                        disabled={!!uploads[card.id]}
+                        onChange={(event) => {
+                          void upload(
+                            card,
+                            event.target.files,
+                            CHARACTER_SHEET_INTENT
+                          );
                           event.target.value = "";
                         }}
                       />
@@ -1337,7 +1383,11 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                           按参考素材构图（Muse / 即梦 / H3）
                         </option>
                         {card.references
-                          .filter((reference) => reference.type === "image")
+                          .filter(
+                            (reference) =>
+                              reference.type === "image" &&
+                              reference.imageLayout !== CHARACTER_SHEET_INTENT
+                          )
                           .map((reference) => (
                             <option key={reference.id} value={reference.id}>
                               {mentionLabel(reference.alias)}
@@ -1780,10 +1830,12 @@ function RequestPreview({
               图{reference.slot} · {reference.name}
               <span className="text-muted-foreground block">
                 {reference.purpose} ·{" "}
-                {storyboardReferenceDuty(
-                  reference.kind,
-                  reference.inputRole === "first-frame"
-                )}
+                {reference.imageLayout === CHARACTER_SHEET_INTENT
+                  ? CHARACTER_SHEET_VIDEO_DUTY
+                  : storyboardReferenceDuty(
+                      reference.kind,
+                      reference.inputRole === "first-frame"
+                    )}
               </span>
               {(reference.revisionId || reference.contentHash) && (
                 <span className="text-muted-foreground block text-xs break-all">

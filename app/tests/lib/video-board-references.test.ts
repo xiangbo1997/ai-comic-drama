@@ -40,6 +40,33 @@ const refs: VideoBoardReference[] = [
   },
 ];
 describe("video board media references", () => {
+  it("将角色四栏作为单张附件，写入其外观职责并拒绝作为起画图", () => {
+    const sheet: VideoBoardReference = {
+      ...image("周敏", 1, "upload:sheet"),
+      imageLayout: "character-sheet",
+      purpose: "四栏视频角色参考图",
+    };
+    const start = image("开场", 1);
+    const compiled = compileVideoBoardPrompt(
+      "@周敏-1转身离开",
+      [sheet, start],
+      {
+        startImageReferenceId: start.id,
+      }
+    );
+    expect(compiled.attachments).toEqual([start, sheet]);
+    expect(compiled.referenceManifest[1]).toMatchObject({
+      slot: 2,
+      inputRole: "reference",
+      imageLayout: "character-sheet",
+    });
+    expect(compiled.submissionPrompt).toContain("[图2]转身离开");
+    expect(compiled.submissionPrompt).toContain("四栏均为同一人物");
+    expect(compiled.submissionPrompt).toContain("禁止复刻白底、分栏或并排人物");
+    expect(() =>
+      compileVideoBoardPrompt("", [sheet], { startImageReferenceId: sheet.id })
+    ).toThrow("请选择实际开场画面");
+  });
   it("preserves the whole banquet source and resolves eight image and two voice occurrences", () => {
     const parsed = parseVideoBoardMentions(prompt, refs);
     expect(parsed.unresolved).toEqual([]);

@@ -23,7 +23,10 @@ import {
   emptyVideoBoardDocument,
   type VideoBoardCard,
 } from "@/lib/video-board";
-import { saveVideoBoardWorkspace } from "@/services/video-board-store";
+import {
+  readVideoBoardWorkspace,
+  saveVideoBoardWorkspace,
+} from "@/services/video-board-store";
 import {
   submitVideoBoardGeneration,
   runOneVideoBoardGeneration,
@@ -189,6 +192,38 @@ afterEach(async () => {
 });
 afterAll(() => prisma.$disconnect());
 describe("视频画板真实PG生成契约，供应商模拟", () => {
+  it("回读四栏角色参考并以一个附件交给生成执行器", async () => {
+    const sheet = {
+      ...image(),
+      name: "周敏",
+      kind: "character" as const,
+      imageLayout: "character-sheet" as const,
+      purpose: "四栏视频角色参考图",
+    };
+    await setup([
+      {
+        id: "card",
+        title: "周敏转身",
+        prompt: `${sheet.alias}转身离开`,
+        references: [sheet],
+        duration: 8,
+        aspectRatio: "9:16",
+        sourceSceneIds: [],
+      },
+    ]);
+    const board = await readVideoBoardWorkspace(userId, projectId);
+    expect(board.document.cards[0].references).toEqual([sheet]);
+    const group = (await submit()).groups[0];
+    await runOneVideoBoardGeneration();
+    const [request] = vi.mocked(generatePrivateShotVideo).mock.calls[0];
+    expect(request.image).toBeUndefined();
+    expect(request.references).toMatchObject([
+      { id: sheet.mediaId, kind: "character" },
+    ]);
+    expect(request.prompt).toContain("[图1]转身离开");
+    expect(request.prompt).toContain("四栏均为同一人物");
+    expect((await candidate(group.results[0].id)).status).toBe("COMPLETED");
+  });
   it("保存区间片段后重试拼接，保持原候选和扣费记录", async () => {
     const board = await setup();
     const dir = await mkdtemp(join(tmpdir(), "board-reshoot-test-"));

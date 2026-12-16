@@ -193,6 +193,15 @@ for (const width of [375, 1440]) {
       detail.getByRole("img", { name: "林秀兰已选参考图" })
     ).toBeVisible();
     await expect(detail.getByText("已选定 · 待用途审核").first()).toBeVisible();
+    await detail
+      .getByRole("button", { name: "准备四栏视频角色参考图" })
+      .click();
+    await expect(
+      detail.getByRole("button", { name: "保存四栏设定并准备候选" })
+    ).toBeDisabled();
+    await expect(
+      detail.getByText("先选定主参考并审核其主图用途，再准备这个版本。")
+    ).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(width);

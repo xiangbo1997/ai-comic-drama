@@ -10,6 +10,7 @@ import { getUserVideoConfig } from "@/lib/ai-config";
 import { chargeCredits, refundCredits } from "@/lib/credits";
 import { contentSafetyMiddleware } from "@/lib/content-safety";
 import { getVideoTierCosts } from "@/lib/system-config";
+import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import {
   videoBoardFailureStatus,
   videoBoardGenerationIssue,
@@ -476,6 +477,9 @@ export async function submitVideoBoardGeneration(
       duration: card.duration,
       images: resolved.length + (parentResultId || waitingForCardId ? 1 : 0),
       hasStart,
+      hasCharacterSheet: compiled.attachments.some(
+        (reference) => reference.imageLayout === CHARACTER_SHEET_INTENT
+      ),
       promptLength: compiled.submissionPrompt.length,
     });
     if (issue) throw new WritingHttpError(`${card.title}：${issue}`, 409);

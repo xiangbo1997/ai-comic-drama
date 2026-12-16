@@ -104,7 +104,9 @@ export function AssetsWorkspace({
   );
   const [requestedVariantId, setRequestedVariantId] =
     useState(initialVariantId);
-  const [cardAction, setCardAction] = useState(assetCardAction(initialAction));
+  const [cardAction, setCardAction] = useState<AssetCardAction | undefined>(
+    assetCardAction(initialAction)
+  );
   const activeKind = kind === "all" ? "character" : kind;
   const standalone = creationWorkspace && !projectWorkspace;
   const importHref = projectWorkspace
