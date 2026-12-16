@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -27,18 +30,40 @@ import { getVideoModelCapability } from "@/services/ai/video-capabilities";
 import { estimateVideoCost } from "@/services/generation/video-segmenter";
 import { WritingHttpError } from "@/services/screenplay/errors";
 import {
+  privateDerivedFilePath,
+  savePrivateDerivedFile,
+} from "@/services/assets/derived-media";
+import {
   lockVideoBoard,
   readVideoBoardRow,
   requireVideoBoardProject,
   validateVideoBoardReferences,
 } from "./video-board-store";
-import { resolveVideoBoardImage } from "./video-board-media";
+import {
+  resolveVideoBoardImage,
+  uploadVideoBoardImage,
+} from "./video-board-media";
+import {
+  inspectReshootVideo,
+  mergeVideoBoardReshoot,
+  readReshootFrame,
+} from "./video-board-reshoot";
+
+const reshootSchema = z
+  .object({
+    sourceResultId: z.string().min(1).max(160),
+    startMs: z.number().int().nonnegative(),
+    endMs: z.number().int().positive().max(3_600_000),
+    prompt: z.string().trim().min(1).max(4_000),
+  })
+  .strict();
 
 export const videoBoardGenerateSchema = z
   .object({
     operationId: z.string().min(1).max(160),
     expectedVersion: z.number().int().nonnegative(),
     cardIds: z.array(z.string().min(1).max(160)).min(1).max(100),
+    reshoot: reshootSchema.optional(),
   })
   .strict();
 type GenerateRequest = z.infer<typeof videoBoardGenerateSchema>;
@@ -59,6 +84,7 @@ type Snapshot = {
   model: string;
   protocol: string;
   parentResultId?: string;
+  reshoot?: Pick<z.infer<typeof reshootSchema>, "startMs" | "endMs">;
   configIdentity: string;
   waitingForCardId?: string;
   predecessorHash?: string;
@@ -222,6 +248,12 @@ export async function listVideoBoardGenerations(
       id: group.id,
       cardId: group.cardId,
       cardVersion: group.cardVersion,
+      ...(group.snapshot.reshoot && {
+        reshoot: {
+          ...group.snapshot.reshoot,
+          sourceResultId: group.snapshot.parentResultId,
+        },
+      }),
       status,
       error: group.error,
       createdAt: group.createdAt.toISOString(),
@@ -237,6 +269,9 @@ export async function listVideoBoardGenerations(
         duration: r.duration,
         cost: r.cost,
         error: r.error,
+        ...(group.snapshot.reshoot && r.outputKey && r.status !== "COMPLETED"
+          ? { phase: "merge" as const }
+          : {}),
         canResume: r.status === "UNKNOWN" && Boolean(r.upstreamTaskId),
         ...(r.status === "COMPLETED"
           ? { videoUrl: `/api/video-board-results/${r.id}/content` }
@@ -265,11 +300,105 @@ export async function submitVideoBoardGeneration(
   if (!row || row.version !== request.expectedVersion)
     throw new WritingHttpError("画板已更新，请先保存当前提示词并重新读取", 409);
   const document = videoBoardDocumentSchema.parse(row.document);
-  const cards = request.cardIds.map((id) =>
+  let cards = request.cardIds.map((id) =>
     document.cards.find((c) => c.id === id)
   );
   if (cards.some((c) => !c) || new Set(request.cardIds).size !== cards.length)
     throw new WritingHttpError("所选卡片已变化，请重新选择", 409);
+  const reshoot = request.reshoot;
+  const source = reshoot
+    ? await readVideoBoardResult(userId, reshoot.sourceResultId)
+    : undefined;
+  if (
+    source &&
+    (source.projectId !== projectId ||
+      cards.length !== 1 ||
+      source.cardId !== cards[0]?.id)
+  )
+    throw new WritingHttpError("原片不属于当前画板卡片", 409);
+  if (reshoot && source) {
+    const { file } = await privateDerivedFilePath(
+      userId,
+      source.outputKey!,
+      source.contentHash!
+    );
+    const { durationMs, fps } = await inspectReshootVideo(file);
+    const length = reshoot.endMs - reshoot.startMs;
+    if (
+      reshoot.endMs > durationMs ||
+      length < Math.max(100, Math.ceil(1000 / fps)) ||
+      length > 15_000
+    )
+      throw new WritingHttpError("请在原片范围内选择 0.1–15 秒的区间", 422);
+    const current = cards[0]!;
+    const configId = current.videoConfigId ?? document.defaults.videoConfigId;
+    const config = await getUserVideoConfig(
+      userId,
+      configId,
+      configId ? { db: prisma, exact: true } : undefined
+    );
+    if (!config) throw new WritingHttpError("请先配置视频模型", 409);
+    const capability = getVideoModelCapability(
+      config.protocol ?? "",
+      config.model
+    );
+    const hasStart = config.protocol !== "jimeng-cli";
+    const target = Math.ceil(length / 1000);
+    const durations = capability.acceptsDurationParam
+      ? capability.requestableDurations
+      : Array.from(
+          { length: capability.nativeClipSeconds },
+          (_, index) => index + 1
+        );
+    const duration = durations.find(
+      (seconds) =>
+        seconds >= target &&
+        !videoBoardGenerationIssue({
+          protocol: config.protocol ?? "",
+          model: config.model,
+          duration: seconds,
+          images: 1,
+          hasStart,
+        })
+    );
+    if (!duration)
+      throw new WritingHttpError(
+        "当前模型无法一次重拍此区间，请缩短区间或更换视频模型",
+        409
+      );
+    resolveAssetVideoModel(
+      config,
+      source.snapshot.card.aspectRatio,
+      {
+        mode: hasStart ? "image-to-video" : "asset-references",
+        references: [],
+      },
+      "video-board"
+    );
+    const frame = await readReshootFrame(file, reshoot.startMs);
+    const { reference } = await uploadVideoBoardImage(
+      userId,
+      projectId,
+      new File([Uint8Array.from(frame)], "区间起始画面.png", {
+        type: "image/png",
+      })
+    );
+    cards = [
+      {
+        ...current,
+        aspectRatio: source.snapshot.card.aspectRatio,
+        sourceSceneIds: source.snapshot.card.sourceSceneIds,
+        duration,
+        prompt: `重拍原片选区的画面，动作发生在开头 ${length / 1000} 秒内。保留参考画面的角色、构图和空间关系。\n${reshoot.prompt}`,
+        references: [
+          { ...reference, kind: undefined, purpose: "原片选区起点" },
+        ],
+        candidateCount: 1,
+        predecessorCardId: undefined,
+        startImageReferenceId: hasStart ? reference.id : undefined,
+      },
+    ];
+  }
   const prepared: Array<{
     card: VideoBoardCard;
     snapshot: Snapshot;
@@ -307,7 +436,7 @@ export async function submitVideoBoardGeneration(
     if (card.predecessorCardId) {
       const predecessors = await prisma.$queryRaw<
         Array<{ id: string; snapshot: Snapshot }>
-      >`SELECT c.id,g.snapshot FROM "VideoBoardCandidate" c JOIN "VideoBoardGeneration" g ON c."groupId"=g.id WHERE g."userId"=${userId} AND g."projectId"=${projectId} AND g."cardId"=${card.predecessorCardId} AND c.status='COMPLETED' ORDER BY c."createdAt" DESC LIMIT 1`;
+      >`SELECT c.id,g.snapshot FROM "VideoBoardCandidate" c JOIN "VideoBoardGeneration" g ON c."groupId"=g.id WHERE g."userId"=${userId} AND g."projectId"=${projectId} AND g."cardId"=${card.predecessorCardId} AND c.status='COMPLETED' AND NOT (g.snapshot ? 'reshoot') ORDER BY c."createdAt" DESC LIMIT 1`;
       const predecessor = document.cards.find(
         (c) => c.id === card.predecessorCardId
       );
@@ -377,7 +506,10 @@ export async function submitVideoBoardGeneration(
       configId,
       model: config.model,
       protocol: config.protocol ?? "",
-      parentResultId,
+      parentResultId: source?.id ?? parentResultId,
+      ...(reshoot && {
+        reshoot: { startMs: reshoot.startMs, endMs: reshoot.endMs },
+      }),
       waitingForCardId,
       predecessorHash,
       configIdentity: assetHash({
@@ -395,7 +527,8 @@ export async function submitVideoBoardGeneration(
         resolved,
         model: config.model,
         protocol: config.protocol,
-        parentResultId,
+        parentResultId: source?.id ?? parentResultId,
+        reshoot,
       }),
       soundStrategy: "picture-only",
     };
@@ -415,6 +548,7 @@ export async function submitVideoBoardGeneration(
       }
       if ((await readVideoBoardRow(projectId, db))?.version !== row.version)
         throw new WritingHttpError("画板保存版本发生变化，请重新核对", 409);
+      if (source) await readVideoBoardResult(userId, source.id, db);
       for (const { card, snapshot, cost } of prepared) {
         const active = await db.$queryRaw<
           Array<{ id: string }>
@@ -452,10 +586,10 @@ export async function runOneVideoBoardGeneration(
     options.projectId === undefined
       ? await prisma.$queryRaw<
           Array<{ id: string }>
-        >`UPDATE "VideoBoardCandidate" SET status='UNKNOWN',error='后台执行中断，原通道任务待核对；请继续查询原任务。',"leaseToken"=NULL WHERE status='PROCESSING' AND "leaseUntil"<now() RETURNING id`
+        >`UPDATE "VideoBoardCandidate" SET status=CASE WHEN "outputKey" IS NULL THEN 'UNKNOWN' ELSE 'MERGE_FAILED' END,error=CASE WHEN "outputKey" IS NULL THEN '后台执行中断，原通道任务待核对；请继续查询原任务。' ELSE '视频拼接已中断，已保留重拍片段，可以重试拼接。' END,"leaseToken"=NULL WHERE status='PROCESSING' AND "leaseUntil"<now() RETURNING id`
       : await prisma.$queryRaw<
           Array<{ id: string }>
-        >`UPDATE "VideoBoardCandidate" SET status='UNKNOWN',error='后台执行中断，原通道任务待核对；请继续查询原任务。',"leaseToken"=NULL WHERE status='PROCESSING' AND "leaseUntil"<now() AND "groupId" IN (SELECT id FROM "VideoBoardGeneration" WHERE "projectId"=${options.projectId}) RETURNING id`;
+        >`UPDATE "VideoBoardCandidate" SET status=CASE WHEN "outputKey" IS NULL THEN 'UNKNOWN' ELSE 'MERGE_FAILED' END,error=CASE WHEN "outputKey" IS NULL THEN '后台执行中断，原通道任务待核对；请继续查询原任务。' ELSE '视频拼接已中断，已保留重拍片段，可以重试拼接。' END,"leaseToken"=NULL WHERE status='PROCESSING' AND "leaseUntil"<now() AND "groupId" IN (SELECT id FROM "VideoBoardGeneration" WHERE "projectId"=${options.projectId}) RETURNING id`;
   const refund =
     options.projectId === undefined
       ? await prisma.$queryRaw<
@@ -556,79 +690,131 @@ export async function runOneVideoBoardGeneration(
   }, 20_000);
   timer.unref();
   let submitted = Boolean(candidate.upstreamTaskId);
+  let merge = Boolean(snapshot.reshoot && candidate.outputKey);
   try {
     assertFrozenCompilation(snapshot);
     await requireVideoBoardProject(group.userId, group.projectId);
-    const config = await getUserVideoConfig(
-      group.userId,
-      snapshot.configId,
-      snapshot.configId ? { db: prisma, exact: true } : undefined
-    );
-    if (
-      !config ||
-      config.model !== snapshot.model ||
-      config.protocol !== snapshot.protocol ||
-      assetHash({
-        baseUrl: config.baseUrl ?? "",
-        apiKey: config.apiKey,
-        authType: config.authType,
-        extraConfig: config.extraConfig,
-        protocol: config.protocol,
-        model: config.model,
-      }) !== snapshot.configIdentity
-    )
-      throw new WritingHttpError("模型配置已变化，请重新核对后生成", 409);
-    const resolved = await Promise.all(
-      snapshot.attachments.map((ref) =>
-        resolveVideoBoardImage(group.userId, group.projectId, ref)
-      )
-    );
-    if (
-      snapshot.submissionPrompt &&
-      assetHash(resolved) !== assetHash(snapshot.resolved)
-    )
-      throw new WritingHttpError(
-        "参考图片与已保存的生成输入不一致，请重新核对",
-        409
-      );
-    const start = snapshot.card.startImageReferenceId ? resolved[0] : undefined;
     const parent = snapshot.parentResultId
       ? await readVideoBoardResult(group.userId, snapshot.parentResultId)
       : undefined;
-    const references = start ? resolved.slice(1) : resolved;
-    const video = await generatePrivateShotVideo({
-      workflow: "video-board",
-      userId: group.userId,
-      config,
-      prompt: snapshot.submissionPrompt ?? snapshot.compiledPrompt,
-      referencePromptCompiled: Boolean(snapshot.submissionPrompt),
-      duration: snapshot.card.duration,
-      aspectRatio: snapshot.card.aspectRatio,
-      trim: false,
-      image: start,
-      references: references as Parameters<
-        typeof generatePrivateShotVideo
-      >[0]["references"],
-      previousVideo: parent
-        ? {
-            sceneId: parent.cardId,
-            renderId: parent.id,
-            outputKey: parent.outputKey!,
-            outputHash: parent.contentHash!,
-            bindingId: "card",
-            bindingHash: parent.snapshot.inputHash,
-            bindingEpoch: 1,
-          }
-        : undefined,
-      resumeTaskId: candidate.upstreamTaskId ?? undefined,
-      onTaskSubmitted: async (taskId) => {
-        submitted = true;
-        await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET "upstreamTaskId"=${taskId},"updatedAt"=now() WHERE id=${candidate.id} AND "leaseToken"=${token}`;
-      },
-    });
+    if (parent && parent.projectId !== group.projectId)
+      throw new WritingHttpError("前驱结果不属于当前作品", 403);
+    let video;
+    if (snapshot.reshoot && candidate.outputKey && candidate.contentHash) {
+      video = await assemble(candidate.outputKey, candidate.contentHash);
+    } else {
+      video = await generate();
+      if (snapshot.reshoot) {
+        const saved =
+          await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET "outputKey"=${video.media.objectKey},"contentHash"=${video.media.contentHash},"mimeType"=${video.media.mimeType},"updatedAt"=now() WHERE id=${candidate.id} AND "leaseToken"=${token} AND status='PROCESSING'`;
+        if (saved !== 1) throw new Error("重拍任务执行权已变化");
+        merge = true;
+        video = await assemble(video.media.objectKey, video.media.contentHash);
+      }
+    }
+    async function assemble(outputKey: string, contentHash: string) {
+      if (!snapshot.reshoot || !parent)
+        throw new WritingHttpError("重拍原片不存在", 409);
+      const [source, patch] = await Promise.all([
+        privateDerivedFilePath(
+          group.userId,
+          parent.outputKey!,
+          parent.contentHash!
+        ),
+        privateDerivedFilePath(group.userId, outputKey, contentHash),
+      ]);
+      const directory = await mkdtemp(join(tmpdir(), "board-reshoot-"));
+      try {
+        const output = join(directory, "reshoot.mp4");
+        const duration = await mergeVideoBoardReshoot({
+          source: source.file,
+          replacement: patch.file,
+          output,
+          ...snapshot.reshoot,
+        });
+        const media = await savePrivateDerivedFile(
+          group.userId,
+          output,
+          "video/mp4"
+        );
+        return { media, duration };
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    }
+    async function generate() {
+      const config = await getUserVideoConfig(
+        group.userId,
+        snapshot.configId,
+        snapshot.configId ? { db: prisma, exact: true } : undefined
+      );
+      if (
+        !config ||
+        config.model !== snapshot.model ||
+        config.protocol !== snapshot.protocol ||
+        assetHash({
+          baseUrl: config.baseUrl ?? "",
+          apiKey: config.apiKey,
+          authType: config.authType,
+          extraConfig: config.extraConfig,
+          protocol: config.protocol,
+          model: config.model,
+        }) !== snapshot.configIdentity
+      )
+        throw new WritingHttpError("模型配置已变化，请重新核对后生成", 409);
+      const resolved = await Promise.all(
+        snapshot.attachments.map((ref) =>
+          resolveVideoBoardImage(group.userId, group.projectId, ref)
+        )
+      );
+      if (
+        snapshot.submissionPrompt &&
+        assetHash(resolved) !== assetHash(snapshot.resolved)
+      )
+        throw new WritingHttpError(
+          "参考图片与已保存的生成输入不一致，请重新核对",
+          409
+        );
+      const start = snapshot.card.startImageReferenceId
+        ? resolved[0]
+        : undefined;
+      const references = start ? resolved.slice(1) : resolved;
+      return generatePrivateShotVideo({
+        workflow: "video-board",
+        userId: group.userId,
+        config,
+        prompt: snapshot.submissionPrompt ?? snapshot.compiledPrompt,
+        referencePromptCompiled: Boolean(snapshot.submissionPrompt),
+        duration: snapshot.card.duration,
+        aspectRatio: snapshot.card.aspectRatio,
+        trim: false,
+        image: start,
+        references: references as Parameters<
+          typeof generatePrivateShotVideo
+        >[0]["references"],
+        previousVideo:
+          parent && !snapshot.reshoot
+            ? {
+                sceneId: parent.cardId,
+                renderId: parent.id,
+                outputKey: parent.outputKey!,
+                outputHash: parent.contentHash!,
+                bindingId: "card",
+                bindingHash: parent.snapshot.inputHash,
+                bindingEpoch: 1,
+              }
+            : undefined,
+        resumeTaskId: candidate.upstreamTaskId ?? undefined,
+        onTaskSubmitted: async (taskId) => {
+          submitted = true;
+          await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET "upstreamTaskId"=${taskId},"updatedAt"=now() WHERE id=${candidate.id} AND "leaseToken"=${token}`;
+        },
+      });
+    }
     await prisma.$transaction(
       async (db) => {
         await requireVideoBoardProject(group.userId, group.projectId, db);
+        if (parent) await readVideoBoardResult(group.userId, parent.id, db);
         for (const ref of snapshot.attachments)
           await resolveVideoBoardImage(group.userId, group.projectId, ref, db);
         const completed =
@@ -641,13 +827,17 @@ export async function runOneVideoBoardGeneration(
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : "视频任务未完成";
-    const status = videoBoardFailureStatus(message, submitted);
+    const status = merge
+      ? "MERGE_FAILED"
+      : videoBoardFailureStatus(message, submitted);
     const safeError =
-      status === "UNKNOWN"
-        ? "视频通道原任务待核对。请继续查询原任务，不能直接重复下单。"
-        : /积分不足|图片|参考|配置|权限|用途|审核|请选择/u.test(message)
-          ? message.slice(0, 240)
-          : "视频生成失败，请检查模型通道后重试；本次积分将自动退回。";
+      status === "MERGE_FAILED"
+        ? "已保留重拍片段。拼接未完成，可单独重试拼接。"
+        : status === "UNKNOWN"
+          ? "视频通道原任务待核对。请继续查询原任务，不能直接重复下单。"
+          : /积分不足|图片|参考|配置|权限|用途|审核|请选择/u.test(message)
+            ? message.slice(0, 240)
+            : "视频生成失败，请检查模型通道后重试；本次积分将自动退回。";
     await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status=${status},error=${safeError},"leaseUntil"=NULL,"leaseToken"=NULL,"updatedAt"=now() WHERE id=${candidate.id} AND "leaseToken"=${token}`;
   } finally {
     clearInterval(timer);
@@ -687,6 +877,21 @@ export async function retryVideoBoardResult(
     Array<{ attemptNumber: number }>
   >`SELECT "attemptNumber" FROM "VideoBoardRetry" WHERE "candidateId"=${resultId} AND "operationId"=${operationId}`;
   if (replay.length) return listVideoBoardGenerations(userId, projectId);
+  if (rows[0].status === "MERGE_FAILED") {
+    await prisma.$transaction(async (db) => {
+      await lockVideoBoard(db, projectId);
+      const repeated = await db.$queryRaw<
+        Array<{ attemptNumber: number }>
+      >`SELECT "attemptNumber" FROM "VideoBoardRetry" WHERE "candidateId"=${resultId} AND "operationId"=${operationId}`;
+      if (repeated.length) return;
+      const updated =
+        await db.$executeRaw`UPDATE "VideoBoardCandidate" SET status='QUEUED',error=NULL,"updatedAt"=now() WHERE id=${resultId} AND status='MERGE_FAILED' AND "outputKey" IS NOT NULL`;
+      if (!updated)
+        throw new WritingHttpError("拼接任务状态已更新，请刷新", 409);
+      await db.$executeRaw`INSERT INTO "VideoBoardRetry" ("candidateId","operationId","attemptNumber") VALUES (${resultId},${operationId},${rows[0].attemptNumber})`;
+    });
+    return listVideoBoardGenerations(userId, projectId);
+  }
   if (rows[0].status !== "FAILED")
     throw new WritingHttpError(
       "仅明确失败的候选可以重试，未知任务须查询原任务",

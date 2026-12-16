@@ -34,6 +34,8 @@ export type CreationRun = {
   modelId: string;
   configId: string;
   error: string | null;
+  completedEpisodes?: number;
+  retry?: { phase: "writing" | "saving"; token: string };
   result?: {
     screenplayId: string;
     storyboardId: string;

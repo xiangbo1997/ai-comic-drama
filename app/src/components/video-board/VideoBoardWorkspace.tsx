@@ -7,6 +7,7 @@ import { readTimedStoryboardFile } from "@/lib/timed-storyboard-file";
 import { storyboardVideoCards } from "@/lib/video-board-file";
 import { storyboardReferenceDuty } from "@/lib/storyboard-reference-duty";
 import { VideoBoardVoice } from "./VideoBoardVoice";
+import { VideoBoardReshoot } from "./VideoBoardReshoot";
 import type { VideoBoardReference } from "@/lib/video-board-references";
 import type {
   VideoBoardCard,
@@ -31,6 +32,7 @@ type Result = {
   duration?: number;
   error?: string;
   canResume?: boolean;
+  phase?: "merge";
 };
 type Group = {
   id: string;
@@ -42,6 +44,7 @@ type Group = {
   compiledPrompt?: string;
   sourcePrompt?: string;
   references?: VideoBoardReference[];
+  reshoot?: { startMs: number; endMs: number; sourceResultId?: string };
 };
 type ApiError = Error & { status?: number };
 type OptimizationOperation = {
@@ -1452,7 +1455,10 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                     className="border-border space-y-3 rounded-lg border p-3"
                   >
                     <h3 className="text-sm">
-                      生成历史 · 输入版本 {group.cardVersion} ·{" "}
+                      {group.reshoot
+                        ? `区间重拍 ${group.reshoot.startMs / 1000}–${group.reshoot.endMs / 1000} 秒`
+                        : "生成历史"}{" "}
+                      · 输入版本 {group.cardVersion} ·{" "}
                       {group.status === "COMPLETED"
                         ? "视频完成"
                         : group.status === "FAILED"
@@ -1528,7 +1534,33 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                               references={group.references}
                             />
                           )}
-                        {result.status === "FAILED" && (
+                        {result.status === "COMPLETED" && result.videoUrl && (
+                          <VideoBoardReshoot
+                            endpoint={endpoint}
+                            cardId={card.id}
+                            resultId={result.id}
+                            duration={result.duration ?? card.duration}
+                            disabled={
+                              isRunning || unknown || saving || isSubmitting
+                            }
+                            prepare={async () => (await save()).version}
+                            onSubmitted={() =>
+                              void refreshGroups().catch(() => {})
+                            }
+                          />
+                        )}
+                        {group.reshoot && activeStatus(result.status) && (
+                          <p
+                            role="status"
+                            className="text-muted-foreground text-sm"
+                          >
+                            {result.phase === "merge"
+                              ? "正在把重拍片段拼回原片…"
+                              : "后台正在生成重拍片段…"}
+                          </p>
+                        )}
+                        {(result.status === "FAILED" ||
+                          result.status === "MERGE_FAILED") && (
                           <Button
                             variant="outline"
                             disabled={
@@ -1536,6 +1568,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                             }
                             onClick={() => {
                               if (
+                                result.status !== "MERGE_FAILED" &&
                                 !window.confirm(
                                   "仅重试这个明确失败的候选，沿用其原始输入快照并按实际通道计费。继续？"
                                 )
@@ -1567,9 +1600,13 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                                 .finally(() => setRetrying(null));
                             }}
                           >
-                            {retrying === result.id
-                              ? "正在重试这个候选…"
-                              : "重试这个失败候选"}
+                            {result.status === "MERGE_FAILED"
+                              ? retrying === result.id
+                                ? "正在提交拼接重试…"
+                                : "重试拼接"
+                              : retrying === result.id
+                                ? "正在重试这个候选…"
+                                : "重试这个失败候选"}
                           </Button>
                         )}
                         {result.status === "UNKNOWN" &&

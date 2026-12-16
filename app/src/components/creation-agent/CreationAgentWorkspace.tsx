@@ -71,6 +71,7 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
   const [sending, setSending] = useState(false);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     localStorage.setItem(
@@ -116,6 +117,7 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
     () =>
       !starting &&
       !stopping &&
+      !retrying &&
       brief.requirements.trim().length > 0 &&
       brief.episodeCount >= 1 &&
       brief.episodeCount <= 10 &&
@@ -124,7 +126,7 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
       !!configId &&
       !!modelId &&
       (!run || ["ready", "failed", "stopped", "unknown"].includes(run.status)),
-    [brief, configId, modelId, run, starting, stopping]
+    [brief, configId, modelId, run, starting, stopping, retrying]
   );
 
   function patchBrief(patch: Partial<CreationBrief>) {
@@ -206,6 +208,30 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
       setError(cause instanceof Error ? cause.message : "停止失败，请重试");
     } finally {
       setStopping(false);
+    }
+  }
+
+  async function retry() {
+    if (!run?.retry || retrying) return;
+    setRetrying(true);
+    setError("");
+    try {
+      const response = await fetch("/api/creation-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "retry",
+          id: run.id,
+          token: run.retry.token,
+        }),
+      });
+      setRun((await readJson<{ run: CreationRun }>(response)).run);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "重试未完成，请核对原任务"
+      );
+    } finally {
+      setRetrying(false);
     }
   }
 
@@ -404,6 +430,12 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
                 {run.error}
               </p>
             )}
+            {run?.completedEpisodes !== undefined && run.status !== "ready" && (
+              <p className="text-muted-foreground mt-2 text-xs">
+                已保留 {run.completedEpisodes}/{run.brief.episodeCount}{" "}
+                集的制作结果
+              </p>
+            )}
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
                 disabled={!canStart || starting}
@@ -417,6 +449,19 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
                 )}
                 开始自动制作
               </Button>
+              {run?.status === "failed" && run.retry && (
+                <Button
+                  variant="outline"
+                  disabled={retrying}
+                  onClick={() => void retry()}
+                >
+                  {retrying
+                    ? "正在提交阶段重试…"
+                    : run.retry.phase === "saving"
+                      ? "重试保存制作结果"
+                      : `重试生成第${(run.completedEpisodes ?? 0) + 1}集`}
+                </Button>
+              )}
               {run && activeStatuses.has(run.status) && (
                 <Button
                   variant="outline"

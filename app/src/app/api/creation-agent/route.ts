@@ -12,6 +12,7 @@ import {
   chatCreation,
   createCreationRun,
   readCreationRun,
+  retryCreationRun,
   stopCreationRun,
 } from "@/services/creation-agent";
 import { createLogger } from "@/lib/logger";
@@ -38,6 +39,11 @@ const BodyZ = z.discriminatedUnion("action", [
     operationId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   }),
   z.object({ action: z.literal("stop"), id: z.string().min(1).max(100) }),
+  z.object({
+    action: z.literal("retry"),
+    id: z.string().min(1).max(100),
+    token: z.string().uuid(),
+  }),
 ]);
 
 export async function GET(request: NextRequest) {
@@ -107,7 +113,14 @@ export async function POST(request: NextRequest) {
       );
       return NextResponse.json({ run });
     }
-    const run = await stopCreationRun(session.user.id, parsed.data.id);
+    const run =
+      parsed.data.action === "retry"
+        ? await retryCreationRun(
+            session.user.id,
+            parsed.data.id,
+            parsed.data.token
+          )
+        : await stopCreationRun(session.user.id, parsed.data.id);
     if (!run)
       return NextResponse.json({ error: "任务不存在" }, { status: 404 });
     return NextResponse.json({ run });

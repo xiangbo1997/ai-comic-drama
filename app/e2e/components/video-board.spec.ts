@@ -4,6 +4,119 @@ import {
   parseBoardTable,
 } from "../../src/lib/timed-storyboard";
 
+for (const width of [375, 1280]) {
+  test(`区间重拍提交和拼接重试 ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 820 });
+    const endpoint = "/api/projects/board-project/video-board";
+    let phase = "";
+    const seen: unknown[] = [];
+    const card = {
+      id: "reshoot-card",
+      title: "走廊",
+      prompt: "走进长廊",
+      duration: 8,
+      aspectRatio: "9:16",
+      references: [],
+      sourceSceneIds: [],
+    };
+    await page.route("**/api/**", async (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname === endpoint)
+        return route.fulfill({
+          json: {
+            board: {
+              id: "board",
+              version: 1,
+              document: {
+                name: "测试",
+                defaults: { duration: 8, aspectRatio: "9:16" },
+                cards: [card],
+              },
+              history: [],
+              assets: [],
+            },
+          },
+        });
+      if (pathname === endpoint + "/generate") {
+        if (route.request().method() === "POST") {
+          const body = route.request().postDataJSON();
+          seen.push(body);
+          phase = body.action === "retry" ? "COMPLETED" : "MERGE_FAILED";
+        }
+        return route.fulfill({
+          json: {
+            groups: [
+              ...(phase
+                ? [
+                    {
+                      id: "new",
+                      cardId: card.id,
+                      cardVersion: 1,
+                      status: phase,
+                      reshoot: {
+                        startMs: 1250,
+                        endMs: 2500,
+                        sourceResultId: "source",
+                      },
+                      results: [
+                        {
+                          id: "result",
+                          status: phase,
+                          phase: "merge",
+                          ...(phase === "COMPLETED"
+                            ? { videoUrl: "/new.mp4", duration: 8 }
+                            : { error: "已保留重拍片段" }),
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+              {
+                id: "old",
+                cardId: card.id,
+                cardVersion: 1,
+                status: "COMPLETED",
+                results: [
+                  {
+                    id: "source",
+                    status: "COMPLETED",
+                    videoUrl: "/source.mp4",
+                    duration: 8,
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      return route.fulfill({ json: { configs: [], jobs: [] } });
+    });
+    await page.goto("/video-board.html");
+    await page.getByText("重拍视频区间", { exact: true }).click();
+    await page.getByLabel("开始（秒）").fill("1.25");
+    await page.getByLabel("结束（秒）").fill("2.50");
+    await page.getByLabel("区间重拍提示词").fill("改变走廊内的灯光");
+    await page.getByRole("button", { name: "生成并拼回所选区间" }).click();
+    await expect(page.getByText("已保留重拍片段")).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: "重试拼接" }).click();
+    await expect(page.locator('video[src="/new.mp4"]')).toBeVisible();
+    await expect(page.locator('video[src="/source.mp4"]')).toBeVisible();
+    expect(seen).toEqual([
+      expect.objectContaining({
+        expectedVersion: 1,
+        reshoot: {
+          sourceResultId: "source",
+          startMs: 1250,
+          endMs: 2500,
+          prompt: "改变走廊内的灯光",
+        },
+      }),
+      expect.objectContaining({ action: "retry", resultId: "result" }),
+    ]);
+  });
+}
+
 test("AI优化与配音UI：原稿保留、角色隔离和刷新恢复", async ({ page }) => {
   const endpoint = "/api/projects/board-project/video-board";
   const voice = {

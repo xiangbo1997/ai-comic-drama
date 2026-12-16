@@ -9,7 +9,15 @@ import {
   vi,
 } from "vitest";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runFFmpeg } from "@/services/video-synthesis/ffmpeg-run";
+import {
+  privateDerivedFilePath,
+  savePrivateDerivedFile,
+} from "@/services/assets/derived-media";
+import * as reshootMedia from "@/services/video-board-reshoot";
 import { prisma } from "@/lib/prisma";
 import {
   emptyVideoBoardDocument,
@@ -181,6 +189,161 @@ afterEach(async () => {
 });
 afterAll(() => prisma.$disconnect());
 describe("视频画板真实PG生成契约，供应商模拟", () => {
+  it("保存区间片段后重试拼接，保持原候选和扣费记录", async () => {
+    const board = await setup();
+    const dir = await mkdtemp(join(tmpdir(), "board-reshoot-test-"));
+    try {
+      const original = join(dir, "original.mp4");
+      const replacement = join(dir, "replacement.mp4");
+      await runFFmpeg([
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:s=128x192:r=25:d=4",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=4",
+        "-c:v",
+        "libx264",
+        "-c:a",
+        "aac",
+        original,
+      ]);
+      await runFFmpeg([
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=blue:s=128x192:r=25:d=2",
+        "-c:v",
+        "libx264",
+        replacement,
+      ]);
+      const sourceMedia = await savePrivateDerivedFile(
+        userId,
+        original,
+        "video/mp4"
+      );
+      const patchMedia = await savePrivateDerivedFile(
+        userId,
+        replacement,
+        "video/mp4"
+      );
+      vi.mocked(generatePrivateShotVideo)
+        .mockResolvedValueOnce({
+          media: sourceMedia,
+          duration: 4,
+          firstFrameHash: undefined,
+        })
+        .mockResolvedValueOnce({
+          media: patchMedia,
+          duration: 2,
+          firstFrameHash: undefined,
+        });
+      const source = (
+        await submitVideoBoardGeneration(userId, projectId, {
+          operationId: randomUUID(),
+          expectedVersion: board.version,
+          cardIds: ["card"],
+        })
+      ).groups[0].results[0].id;
+      await runOneVideoBoardGeneration({ projectId });
+      const request = {
+        operationId: randomUUID(),
+        expectedVersion: board.version,
+        cardIds: ["card"],
+        reshoot: {
+          sourceResultId: source,
+          startMs: 1000,
+          endMs: 3000,
+          prompt: "改变这一段的灯光",
+        },
+      };
+      const id = (
+        await submitVideoBoardGeneration(userId, projectId, request)
+      ).groups.find((group) => group.reshoot)!.results[0].id;
+      await submitVideoBoardGeneration(userId, projectId, request);
+      const splice = vi
+        .spyOn(reshootMedia, "mergeVideoBoardReshoot")
+        .mockRejectedValueOnce(new Error("模拟拼接失败"));
+      await runOneVideoBoardGeneration({ projectId });
+      expect(await candidate(id)).toMatchObject({
+        status: "MERGE_FAILED",
+        attemptNumber: 1,
+      });
+      const chargedBalance = await balance();
+      const retryId = randomUUID();
+      await retryVideoBoardResult(userId, projectId, id, retryId);
+      await runOneVideoBoardGeneration({ projectId });
+      await retryVideoBoardResult(userId, projectId, id, retryId);
+      expect(splice).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(generatePrivateShotVideo)).toHaveBeenCalledTimes(2);
+      expect(await balance()).toBe(chargedBalance);
+      expect(await candidate(id)).toMatchObject({
+        status: "COMPLETED",
+        attemptNumber: 1,
+      });
+      const output = await readVideoBoardResult(userId, id);
+      const { file } = await privateDerivedFilePath(
+        userId,
+        output.outputKey!,
+        output.contentHash!
+      );
+      expect(await reshootMedia.inspectReshootVideo(file)).toMatchObject({
+        durationMs: 4000,
+      });
+      const rgb = async (path: string, second: number) => {
+        const pixels = join(dir, "frame.rgb");
+        await runFFmpeg([
+          "-v",
+          "error",
+          "-ss",
+          String(second),
+          "-i",
+          path,
+          "-frames:v",
+          "1",
+          "-pix_fmt",
+          "rgb24",
+          "-f",
+          "rawvideo",
+          "-y",
+          pixels,
+        ]);
+        return [...(await readFile(pixels)).subarray(0, 3)];
+      };
+      expect((await rgb(file, 0.5))[0]).toBeGreaterThan(200);
+      expect((await rgb(file, 2))[2]).toBeGreaterThan(200);
+      expect((await rgb(file, 3.5))[0]).toBeGreaterThan(200);
+      const audio = async (path: string) => {
+        const file = join(dir, "audio.pcm");
+        await runFFmpeg([
+          "-v",
+          "error",
+          "-i",
+          path,
+          "-map",
+          "0:a:0",
+          "-f",
+          "s16le",
+          "-y",
+          file,
+        ]);
+        return readFile(file);
+      };
+      expect(await audio(file)).toEqual(await audio(original));
+      expect((await readVideoBoardResult(userId, source)).contentHash).toBe(
+        sourceMedia.contentHash
+      );
+    } finally {
+      vi.restoreAllMocks();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   it("MiniMax H3无同步视频回执持久化UNKNOWN且不退款或重新下单", async () => {
     control.config.protocol = "minimax2api";
     control.config.model = "minimax-h3";

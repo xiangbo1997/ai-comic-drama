@@ -44,6 +44,8 @@ function outputOf(task: NonNullable<TaskRow>) {
     result?: CreationRun["result"];
     claimToken?: string;
     leaseUntil?: number;
+    checkpoint?: CreationOutput;
+    retry?: CreationRun["retry"];
   };
 }
 
@@ -78,6 +80,10 @@ function view(task: NonNullable<TaskRow>): CreationRun {
     modelId: output.modelId ?? input.modelId ?? "",
     configId: output.configId ?? input.configId ?? "",
     error: output.error ?? task.error ?? null,
+    ...(output.checkpoint && {
+      completedEpisodes: output.checkpoint.episodes.length,
+    }),
+    ...(output.retry && status === "failed" && { retry: output.retry }),
     ...(output.result ? { result: output.result } : {}),
   };
 }
@@ -221,13 +227,58 @@ export async function stopCreationRun(userId: string, id: string) {
   });
 }
 
+export async function retryCreationRun(
+  userId: string,
+  id: string,
+  token: string
+) {
+  const updated = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`creation-task:${id}`}, 0))`;
+    const task = await tx.generationTask.findUnique({ where: { id } });
+    if (
+      !task ||
+      inputOf(task).kind !== "creation_agent" ||
+      inputOf(task).userId !== userId
+    )
+      return null;
+    const output = outputOf(task);
+    if (
+      task.status !== "FAILED" ||
+      output.status !== "failed" ||
+      output.retry?.token !== token
+    )
+      return task;
+    const {
+      claimToken: _claim,
+      leaseUntil: _lease,
+      retry: _retry,
+      ...saved
+    } = output;
+    return tx.generationTask.update({
+      where: { id },
+      data: {
+        status: "PROCESSING",
+        error: null,
+        completedAt: null,
+        output: { ...saved, status: "queued", error: null },
+      },
+    });
+  });
+  if (updated?.status === "PROCESSING" && !inFlight.has(id)) {
+    inFlight.add(id);
+    void runOneCreationTask(id).finally(() => inFlight.delete(id));
+  }
+  return updated ? view(updated) : null;
+}
+
 function toOutput(
   brief: CreationBrief,
-  artifacts: Awaited<ReturnType<typeof generateDramaScript>>[]
+  artifacts: Awaited<ReturnType<typeof generateDramaScript>>[],
+  offset = 0
 ): CreationOutput {
   const assets = new Map<string, CreationOutput["assets"][number]>();
   const episodes = artifacts.map((artifact, index) => ({
-    title: `第${index + 1}集`,
+    title: `第${offset + index + 1}集`,
     shots: artifact.scenes.map((scene) => {
       const characters = scene.characters ?? [];
       for (const name of characters)
@@ -274,7 +325,12 @@ export async function runOneCreationTask(id: string) {
       data: {
         output: {
           ...existing,
-          status: "writing",
+          status:
+            existing.checkpoint &&
+            existing.checkpoint.episodes.length ===
+              CreationBriefZ.safeParse(inputOf(row).brief).data?.episodeCount
+              ? "saving"
+              : "writing",
           claimToken,
           leaseUntil: Date.now() + 30 * 60_000,
         },
@@ -286,45 +342,14 @@ export async function runOneCreationTask(id: string) {
   const brief = CreationBriefZ.parse(input.brief);
   const configId = input.configId ?? "";
   const modelId = input.modelId ?? "";
-  try {
-    const config = await getUserLLMConfig(
-      input.userId ?? "",
-      configId,
-      modelId
-    );
-    if (!config) throw new Error("大语言模型配置不可用，请重新测试模型");
-    const artifacts = [];
-    for (let episode = 1; episode <= brief.episodeCount; episode++) {
-      const current = await prisma.generationTask.findUnique({
-        where: { id },
-        select: { status: true, output: true },
-      });
-      if (
-        current?.status !== "PROCESSING" ||
-        (current.output as { status?: string } | null)?.status === "stopped"
-      )
-        return;
-      artifacts.push(
-        await generateDramaScript(
-          {
-            worldview:
-              brief.requirements +
-              `\n请生成第${episode}集，必须在本集结尾留下可继续的戏剧钩子。`,
-            filmTitle: brief.title,
-            genre: brief.audience,
-            durationSec: brief.seconds,
-            aspectRatio: brief.aspectRatio,
-            style: brief.style,
-          },
-          config,
-          { userId: input.userId ?? "" }
-        )
-      );
-    }
-    const output = toOutput(brief, artifacts);
-    const safety = checkTextSafety(JSON.stringify({ brief, output }));
-    if (!safety.safe) throw new Error("生成内容未通过内容安全检查");
-    await prisma.generationTask.updateMany({
+  let checkpoint: CreationOutput = outputOf(task).checkpoint ?? {
+    episodes: [],
+    assets: [],
+  };
+  let phase: "writing" | "saving" =
+    checkpoint.episodes.length === brief.episodeCount ? "saving" : "writing";
+  async function saveCheckpoint() {
+    const saved = await prisma.generationTask.updateMany({
       where: {
         id,
         status: "PROCESSING",
@@ -332,15 +357,75 @@ export async function runOneCreationTask(id: string) {
       },
       data: {
         output: {
-          status: "saving",
+          status: phase,
           brief,
           configId,
           modelId,
           claimToken,
+          checkpoint,
           leaseUntil: Date.now() + 30 * 60_000,
         },
       },
     });
+    return saved.count === 1;
+  }
+  try {
+    const config =
+      phase === "writing"
+        ? await getUserLLMConfig(input.userId ?? "", configId, modelId)
+        : null;
+    if (phase === "writing" && !config)
+      throw new Error("大语言模型配置不可用，请重新测试模型");
+    for (
+      let episode = checkpoint.episodes.length + 1;
+      episode <= brief.episodeCount;
+      episode++
+    ) {
+      const current = await prisma.generationTask.findUnique({
+        where: { id },
+        select: { status: true, output: true },
+      });
+      if (
+        current?.status !== "PROCESSING" ||
+        (current.output as { claimToken?: string } | null)?.claimToken !==
+          claimToken
+      )
+        return;
+      const artifact = await generateDramaScript(
+        {
+          worldview:
+            brief.requirements +
+            `\n请生成第${episode}集，必须在本集结尾留下可继续的戏剧钩子。`,
+          filmTitle: brief.title,
+          genre: brief.audience,
+          durationSec: brief.seconds,
+          aspectRatio: brief.aspectRatio,
+          style: brief.style,
+        },
+        config ?? undefined,
+        { userId: input.userId ?? "" }
+      );
+      const next = toOutput(brief, [artifact], episode - 1);
+      if (!checkTextSafety(JSON.stringify(next)).safe)
+        throw new Error("本集生成内容未通过内容安全检查");
+      checkpoint = {
+        episodes: [...checkpoint.episodes, ...next.episodes],
+        assets: [
+          ...new Map(
+            [...checkpoint.assets, ...next.assets].map((asset) => [
+              `${asset.kind}:${asset.name}`,
+              asset,
+            ])
+          ).values(),
+        ],
+      };
+      if (!(await saveCheckpoint())) return;
+    }
+    const output = checkpoint;
+    const safety = checkTextSafety(JSON.stringify({ brief, output }));
+    if (!safety.safe) throw new Error("生成内容未通过内容安全检查");
+    phase = "saving";
+    if (!(await saveCheckpoint())) return;
     await prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`creation-task:${id}`}, 0))`;
@@ -396,6 +481,8 @@ export async function runOneCreationTask(id: string) {
               modelId,
               error: message.slice(0, 2000),
               claimToken,
+              checkpoint,
+              retry: { phase, token: claimToken },
             },
             error: message.slice(0, 2000),
             completedAt: new Date(),
