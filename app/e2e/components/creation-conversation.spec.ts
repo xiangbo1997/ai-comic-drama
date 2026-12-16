@@ -7,6 +7,10 @@ for (const width of [375, 1440]) {
     let failed = false;
     let submitted = false;
     let done = false;
+    let releaseSubmit!: () => void;
+    const submitDelay = new Promise<void>((resolve) => {
+      releaseSubmit = resolve;
+    });
     const data: CreationConversation = {
       run: null,
       turns: [],
@@ -34,6 +38,7 @@ for (const width of [375, 1440]) {
             json: { error: "暂时无法发送" },
           });
         }
+        await submitDelay;
         submitted = true;
         data.turns = [
           { id: body.requestId, message: body.message, status: "processing" },
@@ -71,8 +76,14 @@ for (const width of [375, 1440]) {
     await expect(input).toHaveValue("第9集分镜");
     await panel.getByRole("button", { name: "发送", exact: true }).click();
     await expect(
+      panel.getByRole("button", { name: "正在发送…" })
+    ).toBeDisabled();
+    await input.fill("10集");
+    releaseSubmit();
+    await expect(
       panel.getByRole("button", { name: "正在处理…" })
     ).toBeDisabled();
+    await expect(input).toHaveValue("10集");
     await panel.getByRole("button", { name: "收起对话" }).click();
     await expect(panel).toBeHidden();
     await page.reload();
