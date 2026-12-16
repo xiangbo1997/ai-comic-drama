@@ -176,7 +176,7 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
         body: JSON.stringify({ thread, requestId, message: content, ...model }),
       });
       if (version !== syncGeneration.current) return;
-      setMessage("");
+      setMessage((current) => (current.trim() === content ? "" : current));
       retryRequest.current = null;
       setSnapshot((prior) => {
         if (prior?.turns.some(({ id }) => id === requestId)) return prior;
