@@ -50,6 +50,7 @@ export function createAssistantTools(context: ToolContext) {
   let bgmSaved = false;
   let planSaved = false;
   const sources: string[] = [];
+  const toolCalls: string[] = [];
   let calls = 0;
   let queue = Promise.resolve();
   const projectWhere = () => {
@@ -306,6 +307,7 @@ export function createAssistantTools(context: ToolContext) {
       execute: async (...args: Parameters<typeof execute>) => {
         if (++calls > 12)
           throw new Error("本轮工具调用已达上限，请继续下一轮对话");
+        toolCalls.push(name);
         const previous = queue;
         let release!: () => void;
         queue = new Promise<void>((resolve) => {
@@ -330,6 +332,7 @@ export function createAssistantTools(context: ToolContext) {
     tools,
     receipts,
     sources,
+    toolCalls,
     shouldStop: () =>
       (bgmSaved && context.intent?.bgmOnly === true) ||
       (planSaved && (!context.intent?.allowBgmWrite || bgmSaved)),

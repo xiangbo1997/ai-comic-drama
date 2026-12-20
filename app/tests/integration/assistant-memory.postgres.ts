@@ -15,6 +15,7 @@ import {
   resolveAssistantScope,
   getAssistantState,
   sendAssistantMessage,
+  readAssistantDirector,
   updateAssistantMemory,
   clearAssistantMessages,
   type AssistantScope,
@@ -178,6 +179,11 @@ describe("助手真实PostgreSQL持久化和并发", () => {
       "assistant",
     ]);
     expect(second.messages).toEqual(first.messages);
+    expect(first.director?.request.mode).toBe("discuss");
+    expect(first.director?.plan.status).toBe("completed");
+    expect(
+      (await readAssistantDirector(userId, scope, request.requestId))?.plan.id
+    ).toBe(first.director?.plan.id);
     expect(generateAssistantReply).toHaveBeenCalledOnce();
     await expect(
       sendAssistantMessage(userId, scope, { ...request, content: "不同的问题" })

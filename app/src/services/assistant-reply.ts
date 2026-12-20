@@ -45,6 +45,7 @@ export async function generateAssistantReply(input: {
 }): Promise<{
   content: string;
   context: { sources: string[]; truncated: boolean };
+  director?: { toolCalls: string[] };
 }> {
   const sources: string[] = [];
   let truncated = false;
@@ -371,5 +372,9 @@ export async function generateAssistantReply(input: {
   const content = reply.content.trim();
   if (!content)
     throw new AssistantReplyError("模型未返回有效答复，请重试", 502);
-  return { content, context };
+  return {
+    content,
+    context,
+    director: { toolCalls: reply.toolCalls ?? [] },
+  };
 }

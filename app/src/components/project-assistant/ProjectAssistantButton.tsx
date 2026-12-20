@@ -28,6 +28,16 @@ import {
   type AssistantTarget,
 } from "./use-project-assistant";
 
+const DIRECTOR_STATUS: Record<string, string> = {
+  draft: "导演计划草拟中",
+  running: "导演正在分析并调用工具",
+  awaiting_confirmation: "导演计划已生成，等待确认",
+  completed: "导演本轮已完成",
+  paused: "导演计划已暂停",
+  failed: "导演执行未完成",
+  stale: "导演计划已过期",
+};
+
 type Props = AssistantTarget & {
   title: string;
   label?: string;
@@ -166,6 +176,15 @@ function AssistantPanel({
         <p className="text-muted-foreground text-xs">
           可联网查资料、使用项目技能，并按你的要求修改本集内容；制作计划在「自动制作」确认执行。
         </p>
+        {assistant.snapshot?.director && (
+          <p role="status" className="text-muted-foreground text-xs">
+            {DIRECTOR_STATUS[assistant.snapshot.director.plan.status] ||
+              "导演状态已记录"}
+            {assistant.snapshot.director.plan.toolCalls.length > 0
+              ? ` · 已调用 ${assistant.snapshot.director.plan.toolCalls.join("、")}`
+              : ""}
+          </p>
+        )}
         {assistant.snapshot?.context && (
           <p className="text-muted-foreground text-xs">
             已关联：
@@ -299,6 +318,15 @@ function AssistantPanel({
                 ) : (
                   <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">
                     {message.content}
+                  </p>
+                )}
+                {message.director && (
+                  <p className="text-muted-foreground mt-2 text-xs">
+                    {DIRECTOR_STATUS[message.director.plan.status] ||
+                      "导演状态已记录"}
+                    {message.director.plan.toolCalls.length > 0
+                      ? ` · 工具 ${message.director.plan.toolCalls.join("、")}`
+                      : ""}
                   </p>
                 )}
                 {message.role === "assistant" && (

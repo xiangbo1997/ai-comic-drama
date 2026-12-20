@@ -320,6 +320,8 @@ model AssistantRequest {
   requestId   String
   fingerprint String
   status      String             @default("PROCESSING")
+  // 主导演请求、计划和事件的结构化快照。原始消息与项目事实仍是权威来源。
+  director    Json?
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
   thread      AssistantThread    @relation(fields: [threadId], references: [id], onDelete: Cascade)

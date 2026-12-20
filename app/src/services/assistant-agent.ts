@@ -29,10 +29,11 @@ export async function runAssistantAgent(input: {
     content: input.messages.at(-1)?.content ?? "",
     history: [],
   };
-  const { tools, receipts, sources, shouldStop } = createAssistantTools({
-    ...input,
-    intent: resolveAssistantIntent(request.content, request.history),
-  });
+  const { tools, receipts, sources, toolCalls, shouldStop } =
+    createAssistantTools({
+      ...input,
+      intent: resolveAssistantIntent(request.content, request.history),
+    });
   const startedAt = Date.now();
   const signal = AbortSignal.timeout(75_000);
   let steps = 0;
@@ -120,5 +121,5 @@ export async function runAssistantAgent(input: {
   const receiptText = receipts.length
     ? `\n\n操作记录：\n${receipts.map((value) => `- ${value}`).join("\n")}`
     : "";
-  return { content: `${result}${receiptText}`.trim(), sources };
+  return { content: `${result}${receiptText}`.trim(), sources, toolCalls };
 }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import type { DirectorSession } from "@/lib/director";
 
 export type AssistantTarget =
   | { projectId: string; seriesId?: never }
@@ -11,6 +12,7 @@ export interface AssistantMessage {
   role: "user" | "assistant";
   content: string;
   createdAt: string;
+  director?: DirectorSession;
 }
 interface AssistantMemory {
   content: string;
@@ -29,6 +31,7 @@ interface AssistantSnapshot {
   busy?: boolean;
   hasMore?: boolean;
   context?: { sources: string[]; truncated: boolean };
+  director?: DirectorSession;
 }
 
 class AssistantError extends Error {

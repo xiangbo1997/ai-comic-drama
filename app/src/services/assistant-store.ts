@@ -1,6 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { generateAssistantReply } from "@/services/assistant-reply";
+import {
+  createDirectorRequest,
+  createDirectorSession,
+  DirectorSessionZ,
+  finishDirectorSession,
+  type DirectorSession,
+} from "@/lib/director";
 
 export interface AssistantScope {
   key: string;
@@ -20,6 +28,8 @@ export class AssistantStoreError extends Error {
 }
 const LEASE_MS = 150_000;
 const MESSAGE_LIMIT = 40;
+const directorJson = (value: DirectorSession) =>
+  JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 
 export async function resolveAssistantScope(
   userId: string,
@@ -76,21 +86,31 @@ export async function getAssistantState(userId: string, scope: AssistantScope) {
       messages: {
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: MESSAGE_LIMIT + 1,
+        include: { request: { select: { director: true } } },
       },
     },
   });
   const messages = (thread?.messages ?? [])
     .slice(0, MESSAGE_LIMIT)
     .reverse()
-    .map(({ id, role, content, createdAt }) => ({
-      id,
-      role,
-      content,
-      createdAt,
-    }));
+    .map(({ id, role, content, createdAt, request }) => {
+      const parsed = DirectorSessionZ.safeParse(request?.director);
+      return {
+        id,
+        role,
+        content,
+        createdAt,
+        ...(parsed.success &&
+          role === "assistant" && { director: parsed.data }),
+      };
+    });
+  const director = [...messages]
+    .reverse()
+    .find((message) => message.director)?.director;
   return {
     scope,
     messages,
+    ...(director && { director }),
     memory: {
       content: thread?.memoryContent ?? "",
       version: thread?.memoryVersion ?? 0,
@@ -112,6 +132,17 @@ export async function sendAssistantMessage(
   }
 ) {
   const token = randomUUID();
+  const director = createDirectorSession(
+    createDirectorRequest({
+      requestId: input.requestId,
+      scope: {
+        type: scope.type,
+        id: scope.id,
+        ...(scope.projectId && { projectId: scope.projectId }),
+      },
+      content: input.content,
+    })
+  );
   const fingerprint = createHash("sha256")
     .update(
       JSON.stringify({
@@ -166,8 +197,13 @@ export async function sendAssistantMessage(
       where: {
         threadId_requestId: { threadId: thread.id, requestId: input.requestId },
       },
-      create: { threadId: thread.id, requestId: input.requestId, fingerprint },
-      update: { status: "PROCESSING" },
+      create: {
+        threadId: thread.id,
+        requestId: input.requestId,
+        fingerprint,
+        director: directorJson(director),
+      },
+      update: { status: "PROCESSING", director: directorJson(director) },
     });
     return {
       replay: false as const,
@@ -204,6 +240,9 @@ export async function sendAssistantMessage(
       if (!committed.count)
         throw new AssistantStoreError(409, "本次回复已过期，请重新发送");
       const lastMessage = state.messages.at(-1);
+      const finishedDirector = finishDirectorSession(director, {
+        toolCalls: reply.director?.toolCalls,
+      });
       const createdAt = new Date(
         Math.max(
           Date.now(),
@@ -230,7 +269,10 @@ export async function sendAssistantMessage(
       });
       await tx.assistantRequest.update({
         where: { id: claim.requestId },
-        data: { status: "COMPLETED" },
+        data: {
+          status: "COMPLETED",
+          director: directorJson(finishedDirector),
+        },
       });
     });
     return {
@@ -247,11 +289,34 @@ export async function sendAssistantMessage(
       if (released.count)
         await tx.assistantRequest.updateMany({
           where: { id: claim.requestId, status: "PROCESSING" },
-          data: { status: "FAILED" },
+          data: {
+            status: "FAILED",
+            director: directorJson(
+              finishDirectorSession(director, {
+                error: "本轮导演回复未完成，请刷新后重试",
+              })
+            ),
+          },
         });
     });
     throw error;
   }
+}
+
+export async function readAssistantDirector(
+  userId: string,
+  scope: AssistantScope,
+  requestId: string
+) {
+  const request = await prisma.assistantRequest.findFirst({
+    where: {
+      requestId,
+      thread: { scopeKey: scope.key, userId },
+    },
+    select: { director: true },
+  });
+  const director = DirectorSessionZ.safeParse(request?.director);
+  return director.success ? director.data : null;
 }
 
 export async function updateAssistantMemory(
