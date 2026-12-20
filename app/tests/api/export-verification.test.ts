@@ -9,12 +9,18 @@ const m = vi.hoisted(() => ({
   update: vi.fn(),
   upload: vi.fn(),
   consume: vi.fn(),
+  timeline: vi.fn(),
+  quality: vi.fn(),
+}));
+vi.mock("@/services/video-quality", () => ({
+  assertTimelineQuality: m.quality,
 }));
 vi.mock("@/lib/auth", () => ({
   auth: async () => ({ user: { id: "owner" } }),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    videoEditTimeline: { findUnique: m.timeline },
     project: { findFirst: m.project, update: vi.fn() },
     generationTask: {
       create: m.create,
@@ -101,6 +107,63 @@ beforeEach(() => {
   }));
 });
 describe("同步与异步导出的编码检查回执", () => {
+  it.each([true, false])(
+    "sync=%s 合成中候选复核已变，不能沿用原审核上传",
+    async (sync) => {
+      m.timeline.mockResolvedValue({
+        version: 2,
+        clips: [
+          {
+            sceneId: "card:old",
+            cardId: "card",
+            resultId: "new",
+            sourceOrder: 1,
+            sourceVersion: "new",
+            videoUrl: "/api/video-board-results/new/content",
+            sourceDurationMs: 6000,
+            startMs: 0,
+            endMs: 6000,
+            speed: 1,
+            imageUrl: null,
+            audioUrl: null,
+            dialogue: null,
+            narration: null,
+            hasEmbeddedAudio: true,
+          },
+        ],
+      });
+      m.quality
+        .mockResolvedValueOnce(["review1"])
+        .mockResolvedValueOnce(["review2"]);
+      const result = await POST(
+        new NextRequest("http://localhost/api/projects/p1/export", {
+          method: "POST",
+          body: JSON.stringify({
+            sync,
+            videoEditVersion: 2,
+            videoEditScope: "timeline",
+          }),
+        }),
+        { params: Promise.resolve({ id: "p1" }) }
+      );
+      expect(result.status).toBe(sync ? 409 : 200);
+      await vi.waitFor(() =>
+        expect(m.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              status: "FAILED",
+              error: expect.stringContaining("审核"),
+            }),
+          })
+        )
+      );
+      expect(m.create.mock.calls[0][0].data.input.qualityReviewIds).toEqual([
+        "review1",
+      ]);
+      expect(m.quality).toHaveBeenCalledTimes(2);
+      expect(m.upload).not.toHaveBeenCalled();
+    }
+  );
   it.each([true, false])(
     "sync=%s 先检查本地输出再上传，完成任务保存同一回执",
     async (sync) => {

@@ -259,3 +259,32 @@ describe("实际FFmpeg导出保留原片对白（合成信号，不是主观听�
     expect((await spectrum(file, 1.4)).peak).toBeLessThan(0.001);
   }, 30_000);
 });
+
+it("1080 竖版导出保留实测视频源分辨率与放大标识", async () => {
+  const result = await exportScenes([0], {
+    quality: "1080p",
+    clipQuality: "720p",
+    aspectRatio: "9:16",
+  });
+  const { stdout } = await execute("ffprobe", [
+    "-v",
+    "error",
+    "-select_streams",
+    "v:0",
+    "-show_entries",
+    "stream=width,height,sample_aspect_ratio:format_tags=comment",
+    "-of",
+    "json",
+    result,
+  ]);
+  const data = JSON.parse(stdout);
+  expect(data.streams[0]).toMatchObject({
+    width: 1080,
+    height: 1920,
+    sample_aspect_ratio: "1:1",
+  });
+  expect(data.format.tags.comment).toContain("96x96");
+  expect(data.format.tags.comment).toContain("720x1280");
+  expect(data.format.tags.comment).toContain("Lanczos");
+  expect(data.format.tags.comment).toContain("非原生");
+}, 30_000);

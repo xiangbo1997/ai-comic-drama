@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
+import { VideoQualityPanel } from "@/components/video-board/VideoQualityPanel";
 import { Button } from "@/components/ui/button";
 import {
   videoEditDuration,
@@ -399,6 +400,11 @@ export function VideoEditWorkspace({
           </Button>
         </div>
       </header>
+      <VideoQualityPanel
+        projectId={projectId}
+        clips={clips}
+        disabledReason={busy ? "时间线正在保存，请稍后再试。" : undefined}
+      />
       {importErrors.length > 0 && (
         <div
           className="border-destructive/40 space-y-2 rounded-lg border p-3 text-sm"

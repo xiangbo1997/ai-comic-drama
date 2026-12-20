@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { inspectVideoBoardContinuity } from "@/lib/video-board-continuity";
+import { VideoBoardContinuity } from "./VideoBoardContinuity";
 import { ChevronLeft, ChevronRight, Users, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VideoBoardCard } from "@/lib/video-board";
@@ -60,9 +62,11 @@ const inputClass =
 
 export function VideoBoardDirector({
   card,
+  previousCard,
   onChange,
 }: {
   card: VideoBoardCard;
+  previousCard?: VideoBoardCard;
   onChange: (direction?: VideoBoardDirection) => void;
 }) {
   const [selected, setSelected] = useState(0);
@@ -73,11 +77,14 @@ export function VideoBoardDirector({
   const shots = card.direction?.shots ?? [];
   const count = Math.min(
     VIDEO_BOARD_MAX_SHOTS,
-    Math.max(1, shots.length, source.length)
+    Math.max(1, shots.length, source.length, card.shotSources?.length ?? 0)
   );
   const index = Math.min(selected, count - 1);
   const shot: VideoBoardShot = shots[index] ?? {};
-  const previous = shots[index - 1];
+  const origin = card.shotSources?.[index];
+  const continuity = inspectVideoBoardContinuity(
+    previousCard ? [previousCard, card] : [card]
+  ).filter((note) => note.cardId === card.id && note.shotIndex === index);
   const total = directedSeconds(shots);
   const issue = videoBoardDirectionIssue(
     card.direction,
@@ -89,13 +96,6 @@ export function VideoBoardDirector({
   const available = ids.filter((id) =>
     pictures.some((picture) => picture.id === id)
   );
-  const crossing =
-    shot.axis &&
-    shot.axis !== "neutral" &&
-    previous?.axis &&
-    previous.axis !== "neutral" &&
-    shot.axis !== previous.axis;
-
   function jumpTo(field: HTMLTextAreaElement | HTMLInputElement | null) {
     if (!panel.current || !field) return;
     panel.current.open = true;
@@ -116,7 +116,8 @@ export function VideoBoardDirector({
   function remove() {
     const next = [...shots];
     // 清除中间镜头时保留对应正文的序号，防止后续镜头错配。
-    if (source.length && index < next.length - 1) next[index] = {};
+    if ((source.length || card.shotSources?.length) && index < next.length - 1)
+      next[index] = {};
     else next.splice(index, 1);
     onChange(next.length ? { shots: next } : undefined);
     if (!source.length) setSelected(Math.max(0, index - 1));
@@ -268,11 +269,30 @@ export function VideoBoardDirector({
               </select>
             </label>
           </div>
-          {crossing && (
-            <p role="status" className="text-xs">
-              与前镜分处轴线两侧。可加入中性机位或写明过轴动作，保持视线和方位连贯。
+          {origin && (
+            <p className="text-muted-foreground text-xs leading-5 break-all">
+              原分镜 · 第 {origin.episodeId} 集 · {origin.shotId} ·{" "}
+              {origin.startMs / 1000}–{origin.endMs / 1000} 秒
             </p>
           )}
+          {continuity.length > 0 && (
+            <div
+              role="status"
+              className="space-y-1 rounded-md border border-amber-500/50 p-2 text-xs leading-5 break-words"
+            >
+              <p className="font-medium">
+                本镜有 {continuity.length} 项连戏待核对
+              </p>
+              {continuity.map((item, i) => (
+                <p key={i}>{item.message}</p>
+              ))}
+            </div>
+          )}
+          <VideoBoardContinuity
+            key={card.id + ":" + index}
+            shot={shot}
+            patch={patch}
+          />
           {notes("intent", "例如先交代两人距离，再让观众看到藏起的钥匙")}
           <fieldset className="min-w-0 space-y-1">
             <legend className="text-xs">本镜参考图 · 复用已关联图片</legend>

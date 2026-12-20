@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { videoBoardDirectionSchema } from "@/lib/video-board-direction";
+import {
+  VIDEO_BOARD_MAX_SHOTS,
+  videoBoardDirectionSchema,
+} from "@/lib/video-board-direction";
 import type { AssetSetMember } from "@/lib/assets/sets";
 import type { VideoBoardReference } from "@/lib/video-board-references";
 import { VideoBoardReferenceZ } from "@/lib/video-board-references";
@@ -14,6 +17,28 @@ const params = {
   videoConfigId: id.optional(),
   candidateCount: z.number().int().min(1).max(4).optional(),
 };
+// 文件中的原镜号仅用于溯源，不得作为数据库 Scene ID 或已审核的资产凭据。
+const sourceKey = z.string().trim().min(1).max(200);
+const shotSourceSchema = z
+  .object({
+    episodeId: sourceKey,
+    sceneId: sourceKey,
+    segmentId: sourceKey,
+    shotId: sourceKey,
+    startMs: z.number().int().nonnegative(),
+    endMs: z.number().int().positive(),
+    revisionId: sourceKey.optional(),
+    sourceBasis: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (item) => item.endMs > item.startMs,
+    "来源镜头的结束时间必须晚于起点"
+  );
+
 export const videoBoardCardSchema = z
   .object({
     id,
@@ -23,6 +48,10 @@ export const videoBoardCardSchema = z
     references: z.array(reference).max(80),
     ...params,
     sourceSceneIds: z.array(id).max(200),
+    shotSources: z
+      .array(shotSourceSchema)
+      .max(VIDEO_BOARD_MAX_SHOTS)
+      .optional(),
     sourceSnapshots: z
       .array(
         z

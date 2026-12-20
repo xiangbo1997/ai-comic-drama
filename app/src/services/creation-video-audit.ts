@@ -1,34 +1,29 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { storageIdentityFromUrl, copyStorageToPath } from "@/services/storage";
+import {
+  addFinding,
+  analysisFps,
+  checkFrames,
+  checkSound,
+  newVideoAudit,
+  readVideoMetadata,
+  silenceDb,
+  type VideoAuditExpectations,
+  type VideoAuditMetadata,
+  type VideoAuditReport,
+} from "./creation-video-findings";
+
+export type {
+  VideoAuditExpectations,
+  VideoAuditFinding,
+  VideoAuditReport,
+} from "./creation-video-findings";
 
 const execute = promisify(execFile);
-type Expectations = {
-  reviewFrames?: (file: string) => Promise<string[]>;
-  dialogue: boolean;
-  aspectRatio: string;
-  targetSeconds?: number;
-};
-type Audit = {
-  duration: number;
-  hasAudio: boolean;
-  issues: string[];
-  warnings: string[];
-};
-type Track = {
-  index: number;
-  codec_type: string;
-  duration?: string;
-  width?: number;
-  height?: number;
-  display_aspect_ratio?: string;
-  side_data_list?: { rotation?: number }[];
-  disposition?: { attached_pic?: number };
-};
-type Metadata = { streams?: Track[]; format?: { duration?: string } };
 
 // 只允许本地普通视频容器，避免探测器把播放列表当成新下载任务。
 const input = [
@@ -39,127 +34,14 @@ const input = [
   "-threads",
   "1",
 ];
-function ratio(value?: string) {
-  const [w, h] = (value ?? "").split(":").map(Number);
-  return w > 0 && h > 0 ? w / h : 0;
-}
-function dimensions(report: Audit, video: Track, expect: Expectations) {
-  const { width, height } = video;
-  if (!width || !height) {
-    report.issues.push("无法识别视频尺寸。");
-    return;
-  }
-  const display = ratio(video.display_aspect_ratio) || width / height;
-  const turns = Math.round(
-    (video.side_data_list?.find((s) => s.rotation)?.rotation ?? 0) / 90
-  );
-  const measured = turns % 2 ? 1 / display : display;
-  const requested = ratio(expect.aspectRatio);
-  if (requested) {
-    const difference = Math.abs(measured / requested - 1);
-    if (difference > 0.04)
-      (difference > 0.12 ? report.issues : report.warnings).push(
-        "视频画幅与 " +
-          expect.aspectRatio +
-          " 不符，编码尺寸 " +
-          width +
-          "×" +
-          height +
-          "。"
-      );
-  }
-  const target = expect.targetSeconds;
-  if (target && target > 0) {
-    const delta = report.duration - target;
-    // 厂商通常按档位向上取整，少量尾帧差异不阻断整集。
-    if (
-      delta < -Math.max(1.5, target * 0.25) ||
-      delta > Math.max(4, target * 0.2)
-    )
-      report.warnings.push(
-        "实测时长 " +
-          report.duration.toFixed(2) +
-          " 秒，计划 " +
-          target +
-          " 秒，请核对节奏与片尾。"
-      );
-  }
-}
 
-function checkFrames(report: Audit, stderr: string) {
-  const black = [
-    ...stderr.matchAll(
-      /black_start:([\d.]+)\s+black_end:[\d.]+\s+black_duration:([\d.]+)/g
-    ),
-  ].sort((a, b) => Number(b[2]) - Number(a[2]))[0];
-  if (black) {
-    const duration = Number(black[2]);
-    const severe = duration >= Math.min(5, report.duration * 0.85);
-    (severe ? report.issues : report.warnings).push(
-      "第 " +
-        Number(black[1]).toFixed(1) +
-        " 秒起连续黑屏 " +
-        duration.toFixed(1) +
-        " 秒。"
-    );
-    if (severe) return;
-  }
-  let start: number | undefined;
-  let longest = 0;
-  for (const event of stderr.matchAll(
-    /lavfi\.freezedetect\.freeze_(start|end):\s*([\d.]+)/g
-  )) {
-    if (event[1] === "start") start = Number(event[2]);
-    else if (start !== undefined) {
-      longest = Math.max(longest, Number(event[2]) - start);
-      start = undefined;
-    }
-  }
-  if (start !== undefined) longest = Math.max(longest, report.duration - start);
-  if (longest >= 2.5)
-    report.warnings.push(
-      "检测到约 " + longest.toFixed(1) + " 秒静帧，请核对是否为有意停顿。"
-    );
-}
-
-function checkSound(report: Audit, stderr: string, dialogue: boolean) {
-  if (!report.hasAudio) {
-    if (dialogue) report.issues.push("有台词但缺少音轨，请补齐人声。");
-    return;
-  }
-  // FFmpeg 初始化过滤器时也可能报告 n_samples=0，以实际解码后的采样和峰值为准。
-  const peaks = [...stderr.matchAll(/max_volume:\s*(-?[\d.]+)\s+dB/g)].map(
-    (m) => Number(m[1])
-  );
-  const peak = peaks.length ? Math.max(...peaks) : NaN;
-  const samples = Math.max(
-    ...[...stderr.matchAll(/n_samples:\s*(\d+)/g)].map((m) => Number(m[1]))
-  );
-  if (dialogue && (samples === 0 || peak <= -65)) {
-    report.issues.push("有台词但音轨全程静音或无声，请检查原声。");
-  } else if (dialogue && (!Number.isFinite(peak) || peak < -40)) {
-    report.warnings.push("音量过低或未能测量，需试听确认人声。");
-  } else if (dialogue) {
-    const silence = Math.max(
-      0,
-      ...[...stderr.matchAll(/silence_duration:\s*([\d.]+)/g)].map((m) =>
-        Number(m[1])
-      )
-    );
-    if (silence >= Math.max(2, report.duration * 0.8))
-      report.warnings.push(
-        "连续静音约 " + silence.toFixed(1) + " 秒，请核对台词是否完整。"
-      );
-  }
-}
-
-async function inspect(file: string, expect: Expectations): Promise<Audit> {
-  const report: Audit = {
-    duration: 0,
-    hasAudio: false,
-    issues: [],
-    warnings: [],
-  };
+async function inspect(
+  file: string,
+  expect: VideoAuditExpectations
+): Promise<VideoAuditReport> {
+  if (!isAbsolute(file) || !(await lstat(file).catch(() => null))?.isFile())
+    throw new Error("请选择可读取的本地视频文件。");
+  const report = newVideoAudit(expect);
   try {
     const probe = await execute(
       "ffprobe",
@@ -168,28 +50,19 @@ async function inspect(file: string, expect: Expectations): Promise<Audit> {
         "error",
         ...input,
         "-show_entries",
-        "stream=index,codec_type,width,height,duration,display_aspect_ratio:stream_side_data=rotation:stream_disposition=attached_pic:format=duration",
+        "stream=index,codec_type,width,height,duration,display_aspect_ratio,avg_frame_rate,r_frame_rate,sample_rate,channels:stream_side_data=rotation:stream_disposition=attached_pic:format=duration",
         "-of",
         "json",
         file,
       ],
       { timeout: 15000, maxBuffer: 128 * 1024 }
     );
-    const info = JSON.parse(probe.stdout) as Metadata;
-    const video = info.streams?.find(
-      (s) => s.codec_type === "video" && !s.disposition?.attached_pic
-    );
-    const audio = info.streams?.find((s) => s.codec_type === "audio");
-    report.hasAudio = !!audio;
-    const seconds = Number(video?.duration) || Number(info.format?.duration);
-    if (!video || !Number.isFinite(seconds) || seconds <= 0) {
-      report.issues.push("缺少有效视频流或时长。");
-      return report;
-    }
-    report.duration = seconds;
-    dimensions(report, video, expect);
-    if (!video.width || !video.height) return report;
-    // 全片解码，降采样仅用于画面统计。音频按原采样率检测，环境声不能证明台词正确。
+    const metadata = JSON.parse(probe.stdout) as VideoAuditMetadata;
+    expect.onProbe?.(metadata);
+    const tracks = readVideoMetadata(report, metadata, expect);
+    if (!tracks) return report;
+    const { video, audio } = tracks;
+    // 全片解码，画面统计降采样并限制长边。音频先测原始响度和真峰值，最后做整数采样统计。
     const decoded = await execute(
       "ffmpeg",
       [
@@ -207,13 +80,18 @@ async function inspect(file: string, expect: Expectations): Promise<Audit> {
         "-map",
         "0:" + video.index,
         "-vf",
-        "fps=8,scale=180:-2,blackdetect=d=1.5:pix_th=0.025:pic_th=0.995,freezedetect=n=0.00005:d=2.5",
+        "fps=" +
+          analysisFps +
+          ",scale=320:320:force_original_aspect_ratio=decrease:force_divisible_by=2,blackdetect=d=0.25:pix_th=0.025:pic_th=0.995,freezedetect=n=0.00005:d=0.75",
         ...(audio
           ? [
               "-map",
-              "0:" + audio.index,
-              "-af",
-              "silencedetect=n=-50dB:d=2,volumedetect",
+              // 保持编码检查的全音轨解码，响度、低声等以第一条音轨为准。
+              "0:a",
+              "-filter:a:0",
+              "silencedetect=n=" +
+                silenceDb +
+                "dB:d=0.35,ebur128=peak=true:framelog=verbose,volumedetect",
             ]
           : []),
         "-progress",
@@ -225,17 +103,33 @@ async function inspect(file: string, expect: Expectations): Promise<Audit> {
         "-",
       ],
       {
-        timeout: Math.max(30000, Math.min(180000, seconds * 2500)),
+        timeout: Math.max(30000, Math.min(180000, report.duration * 2500)),
         maxBuffer: 1024 * 1024,
       }
     );
     const frames = Number(
-      [...decoded.stdout.matchAll(/^frame=(\d+)/gm)].at(-1)?.[1]
+      [...decoded.stdout.matchAll(/^frame=\s*(\d+)/gm)].at(-1)?.[1]
     );
-    if (!frames || frames / 8 < seconds - Math.max(1, seconds * 0.1))
-      report.issues.push("解码画面明显短于视频标称时长，请检查截断或缺帧。");
+    if (
+      !frames ||
+      frames / analysisFps <
+        report.duration - Math.max(1, report.duration * 0.1)
+    ) {
+      report.metrics.decodeStatus = "failed";
+      addFinding(
+        report,
+        "TRUNCATED_VIDEO",
+        "P1",
+        "解码画面明显短于视频标称时长，请检查截断或缺帧。",
+        "重新下载完整文件，核实末尾动作和台词后复查。",
+        {
+          startMs: Math.round(((frames || 0) * 1000) / analysisFps),
+          endMs: Math.round(report.duration * 1000),
+        }
+      );
+    } else report.metrics.decodeStatus = "passed";
     checkFrames(report, decoded.stderr);
-    checkSound(report, decoded.stderr, expect.dialogue);
+    checkSound(report, decoded.stderr, expect);
   } catch (error) {
     const failure = error as {
       code?: unknown;
@@ -250,35 +144,63 @@ async function inspect(file: string, expect: Expectations): Promise<Audit> {
       )
     )
       throw new Error("视频审核工具暂不可用或超时，请稍后重试。");
-    report.issues.push("视频损坏或无法完整解码，请核对源文件。");
+    report.metrics.decodeStatus = "failed";
+    addFinding(
+      report,
+      "DECODE_ERROR",
+      "P0",
+      "视频损坏或无法完整解码，请核对源文件。",
+      "请检查下载是否完整及编码是否可用，重新导入后再审核。"
+    );
   }
+  if (!report.issues.length && expect.reviewFrames) {
+    const issues = await expect.reviewFrames(file);
+    report.metrics.visualCheck = "sampled";
+    for (const issue of issues)
+      addFinding(
+        report,
+        "VISUAL_REVIEW",
+        "P1",
+        issue,
+        "核对对应画面和参考素材，确认后选择修正或补拍。"
+      );
+  }
+  report.findings.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
   return report;
 }
 
-// 上游在项目权限范围内取 URL。这里严格绑定本应用的本地目录或对象桶，
-// 共用一条审核队列，限制内存和临时盘峰值，失败也不能阻塞下一条。
+// 两个入口共用一条本机审核队列，限制内存和临时盘峰值。失败不阻塞后续审核。
 let tail = Promise.resolve();
-export async function auditSeriesVideo(
-  url: string,
-  expect: Expectations
-): Promise<Audit> {
-  const identity = storageIdentityFromUrl(url);
-  const job = tail.then(async () => {
-    const dir = await mkdtemp(join(tmpdir(), "series-video-audit-"));
-    try {
-      const file = join(dir, "video");
-      await copyStorageToPath(identity, file);
-      const report = await inspect(file, expect);
-      if (!report.issues.length && expect.reviewFrames)
-        report.issues.push(...(await expect.reviewFrames(file)));
-      return report;
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
+function enqueue(run: () => Promise<VideoAuditReport>) {
+  const job = tail.then(run);
   tail = job.then(
     () => {},
     () => {}
   );
   return job;
+}
+
+/** 仅供服务端已校验归属的私有媒体路径使用，不接受客户端传入的路径。 */
+export async function inspectLocalVideo(
+  file: string,
+  expect: VideoAuditExpectations
+) {
+  return enqueue(() => inspect(file, expect));
+}
+
+export async function auditSeriesVideo(
+  url: string,
+  expect: VideoAuditExpectations
+): Promise<VideoAuditReport> {
+  const identity = storageIdentityFromUrl(url);
+  return enqueue(async () => {
+    const dir = await mkdtemp(join(tmpdir(), "series-video-audit-"));
+    try {
+      const file = join(dir, "video");
+      await copyStorageToPath(identity, file);
+      return await inspect(file, expect);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 }

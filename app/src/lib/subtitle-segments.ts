@@ -2,8 +2,8 @@
  * 字幕分句与时间窗分配（纯函数，无 Node API）
  *
  * 供预览端（preview-player.tsx 客户端组件）与导出端（video-synthesis.ts
- * 服务端）共用，保证「逐句字幕」的切分与时轴分配在两端完全一致——
- * 预览是导出的调试窗口，任何时轴/切句差异都会让用户看到「预览≠成片」。
+ * 服务端）共用，按相同的分句和音频证据给出同一时轴。
+ * 导出能读取已裁剪的原声音轨，缺少原声分析结果的预览沿用比例估时。
  *
  * 三个能力：
  *   1) buildSubtitleSourceText：从分镜取「该显示哪些文字」的单一真源
@@ -334,12 +334,14 @@ const MIN_WINDOW_DURATION = 1.2;
  * @param totalDuration 分镜总时长（秒），应为正数
  * @param voiceDuration 该镜配音真实音频秒长（可选）；短于 totalDuration 时字幕节奏
  *                      按它分配 + 末句停驻到分镜末
+ * @param secondOnsetSec 两句内嵌对白之间有明确停顿时，第二段声能的起始秒。
  * @returns 逐句时间窗数组；segments 为空时返回空数组
  */
 export function allocateSubtitleWindows(
   segments: string[],
   totalDuration: number,
-  voiceDuration?: number
+  voiceDuration?: number,
+  secondOnsetSec?: number
 ): SubtitleWindow[] {
   if (segments.length === 0) return [];
   const total = totalDuration > 0 ? totalDuration : 0;
@@ -383,6 +385,19 @@ export function allocateSubtitleWindows(
     const end = i === segments.length - 1 ? total : cursor + durations[i];
     windows.push({ text: segments[i], start, end });
     cursor = end;
+  }
+  // 只修正双句分界，不移动镜头或挤占最小阅读窗。大幅偏离可能是音效或漏词。
+  if (
+    windows.length === 2 &&
+    voiceDuration === undefined &&
+    secondOnsetSec !== undefined &&
+    Number.isFinite(secondOnsetSec) &&
+    secondOnsetSec >= MIN_WINDOW_DURATION &&
+    total - secondOnsetSec >= MIN_WINDOW_DURATION &&
+    Math.abs(secondOnsetSec - windows[1].start) <= Math.min(1.5, total * 0.2)
+  ) {
+    windows[0].end = secondOnsetSec;
+    windows[1].start = secondOnsetSec;
   }
   return windows;
 }

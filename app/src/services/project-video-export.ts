@@ -50,12 +50,38 @@ import {
 } from "@/lib/video-edit";
 import { createVideoEditDownloader } from "@/services/video-edit-import";
 import { videoEditTimelineData } from "@/services/video-edit";
+import { WritingHttpError } from "@/services/screenplay/errors";
+import {
+  assertExportBinding,
+  timelineAuditBinding,
+  type TimelineAuditBinding,
+} from "./export-media-review";
 
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api:projects:[id]:export");
 
 function editCoverageForAgent(scenes: Pick<Scene, "videoUrl">[]) {
   return scenes.length > 0 && scenes.every((scene) => !!scene.videoUrl);
+}
+
+// 只有环境声的导入片段也需避免丢轨，但不能把有意静音当作缺失对白。
+function audioExpectation(scenes: SceneMedia[], includeAudio: boolean) {
+  const dialogue =
+    includeAudio &&
+    scenes.some(
+      (scene) =>
+        !!(
+          scene.audioUrl ||
+          (scene.videoUrl && (scene.dialogue || scene.narration))
+        )
+    );
+  const requireAudio =
+    dialogue ||
+    (includeAudio && scenes.some((scene) => scene.videoTrim?.hasEmbeddedAudio));
+  return {
+    requireAudio,
+    ...(requireAudio && !dialogue && { dialogue: false }),
+  };
 }
 
 // 导出项目视频
@@ -134,28 +160,6 @@ export async function exportProjectVideo(
     }
 
     const scenes = project.scenes ?? [];
-    if (operationId) {
-      const prior = await prisma.generationTask.findFirst({
-        where: {
-          type: "EXPORT",
-          projectId: id,
-          input: { path: ["operationId"], equals: operationId },
-        },
-      });
-      if (prior)
-        return NextResponse.json({
-          taskId: prior.id,
-          status: prior.status.toLowerCase(),
-        });
-      if (!editCoverageForAgent(scenes) && videoEditVersion === undefined)
-        return NextResponse.json(
-          {
-            error: "本集还有片段视频未就绪，请先生成缺失视频。",
-            agentMissingClips: true,
-          },
-          { status: 409 }
-        );
-    }
     const usesVideoEdit = videoEditVersion !== undefined;
     const editTimeline = usesVideoEdit
       ? videoEditTimelineData(
@@ -192,6 +196,43 @@ export async function exportProjectVideo(
         },
         { status: 409 }
       );
+
+    const binding = editTimeline
+      ? await timelineAuditBinding(userId, id, editTimeline)
+      : null;
+    const checkReplay = (input: unknown) => {
+      const saved = (input as { timelineAuditKey?: string } | null)
+        ?.timelineAuditKey;
+      if (saved !== binding?.key && (saved || binding?.reviewIds.length))
+        throw new WritingHttpError(
+          "原导出任务与本次剪辑或审核不一致，请重新确认。",
+          409
+        );
+    };
+    if (operationId) {
+      const prior = await prisma.generationTask.findFirst({
+        where: {
+          type: "EXPORT",
+          projectId: id,
+          input: { path: ["operationId"], equals: operationId },
+        },
+      });
+      if (prior) {
+        checkReplay(prior.input);
+        return NextResponse.json({
+          taskId: prior.id,
+          status: prior.status.toLowerCase(),
+        });
+      }
+      if (!editCoverageForAgent(scenes) && videoEditVersion === undefined)
+        return NextResponse.json(
+          {
+            error: "本集还有片段视频未就绪，请先生成缺失视频。",
+            agentMissingClips: true,
+          },
+          { status: 409 }
+        );
+    }
 
     // 从 generationParams 中解析样式配置（兼容旧项目：缺失时使用默认值）
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -528,7 +569,11 @@ export async function exportProjectVideo(
     const assetSnapshot = await snapshotAssetDownstream(
       userId,
       id,
-      { scenes: sceneMediaList, options: exportOptions },
+      {
+        scenes: sceneMediaList,
+        options: exportOptions,
+        ...(binding && { timelineAuditKey: binding.key }),
+      },
       sceneMediaList.flatMap((s) =>
         [s.imageUrl, s.videoUrl].filter((u): u is string => !!u)
       )
@@ -548,6 +593,10 @@ export async function exportProjectVideo(
           includeAudio,
           scenesCount: scenesWithContent.length + cardCount,
           ...(editTimeline && {
+            ...(binding && {
+              timelineAuditKey: binding.key,
+              qualityReviewIds: binding.reviewIds,
+            }),
             videoEditVersion: editTimeline.version,
             videoEdit: true,
             ...(coverage && { coverage }),
@@ -578,6 +627,7 @@ export async function exportProjectVideo(
           input: { path: ["operationId"], equals: operationId },
         },
       });
+      checkReplay(prior.input);
       return NextResponse.json({
         taskId: prior.id,
         status: prior.status.toLowerCase(),
@@ -616,12 +666,14 @@ export async function exportProjectVideo(
                     exportOptions.quality,
                     exportOptions.aspectRatio
                   ),
-                  requireAudio:
-                    !!exportOptions.includeAudio &&
-                    sceneMediaList.some((scene) => !!scene.audioUrl),
+                  ...audioExpectation(
+                    sceneMediaList,
+                    !!exportOptions.includeAudio
+                  ),
                 },
-                () =>
-                  assetSnapshot.parents.length
+                async () => {
+                  await assertExportBinding(userId, id, binding);
+                  return assetSnapshot.parents.length
                     ? saveAssetDerivedResult(userId, assetSnapshot, {
                         kind: "export",
                         path: outputPath,
@@ -635,7 +687,8 @@ export async function exportProjectVideo(
                         fileType: "video",
                         userId,
                         projectId: id,
-                      })
+                      });
+                }
               ),
             undefined,
             createVideoEditDownloader(
@@ -713,6 +766,7 @@ export async function exportProjectVideo(
       format,
       assetSnapshot,
       editClips: editTimeline?.clips ?? [],
+      binding,
     }).catch((err) => log.error("后台导出任务失败:", err));
 
     return NextResponse.json({
@@ -728,7 +782,7 @@ export async function exportProjectVideo(
         { error: error.message, verification: error.verification },
         { status: 422 }
       );
-    if (error instanceof AssetStoreError)
+    if (error instanceof AssetStoreError || error instanceof WritingHttpError)
       return NextResponse.json(
         { error: error.message },
         { status: error.status }
@@ -785,6 +839,7 @@ async function processExportAsync(
     format: string;
     assetSnapshot: AssetDownstreamSnapshot;
     editClips: VideoEditClip[];
+    binding: TimelineAuditBinding | null;
   }
 ) {
   try {
@@ -804,14 +859,17 @@ async function processExportAsync(
             outputPath,
             {
               ...resolveOutputDimensions(options.quality, options.aspectRatio),
-              requireAudio:
-                !!options.includeAudio &&
-                scenes.some((scene) => !!scene.audioUrl),
+              ...audioExpectation(scenes, !!options.includeAudio),
             },
-            () =>
+            async () => {
+              await assertExportBinding(
+                meta.userId,
+                meta.projectId,
+                meta.binding
+              );
               // R2 已配走云存储，未配自动降级本地盘（public/uploads），
               // 与同步分支一致，确保导出始终产出可访问的 videoUrl。
-              meta.assetSnapshot.parents.length
+              return meta.assetSnapshot.parents.length
                 ? saveAssetDerivedResult(meta.userId, meta.assetSnapshot, {
                     kind: "export",
                     path: outputPath,
@@ -826,7 +884,8 @@ async function processExportAsync(
                     fileType: "video",
                     userId: meta.userId,
                     projectId: meta.projectId,
-                  })
+                  });
+            }
           ),
         (progress) => writeExportProgress(taskId, progress),
         createVideoEditDownloader(

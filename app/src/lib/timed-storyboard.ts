@@ -6,14 +6,18 @@ import {
 } from "@/lib/assets/sets";
 import { z } from "zod";
 import { estimateSpeechSeconds } from "./shot-timing";
+import { resolveDialogueDelivery } from "./dialogue-delivery";
+import { actorPlacement, propPlacement } from "./shot-continuity";
 import { WRITING_TECHNIQUES } from "./screenplay/techniques";
 import { TIMED_SOURCE_LIMIT } from "./screenplay/storyboard-source";
 
 import {
   directionStateSchema,
+  formatTimedDirectionCues,
   timedDirectionSchema,
   timedEvidenceLayersSchema,
   timedEvidenceSpace,
+  type TimedDirection,
 } from "./timed-storyboard-direction";
 
 export const timedSkills = {
@@ -176,6 +180,80 @@ export const timedShotSchema = z.object({
     .optional(),
 });
 export type TimedShot = z.infer<typeof timedShotSchema>;
+
+export function timedSpeechDelivery(
+  speaker: string | undefined,
+  dialogue: string | undefined,
+  visible: string[]
+) {
+  if (!dialogue?.trim()) return "silent";
+  if (/^(?:【|\[)?(?:旁白|解说)(?:】|\])?$/u.test(speaker ?? ""))
+    return "narration";
+  const actor = speaker?.replace(/[（(【\[].*$/u, "").trim();
+  if (
+    /电话|画外|旁白|听筒|免提|心声|来电人|隔门|客服|独白/iu.test(
+      speaker ?? ""
+    ) ||
+    resolveDialogueDelivery(speaker ? speaker + "：" + dialogue : dialogue) !==
+      "onscreen" ||
+    (actor && !visible.includes(actor))
+  )
+    return "offscreen";
+  return "onscreen";
+}
+
+export function timedSpeechBudgetMs(
+  shot: Pick<TimedShot, "dialogue" | "measuredSpeechMs">,
+  speed?: number
+) {
+  if (!shot.dialogue) return 0;
+  const punctuation = (shot.dialogue.match(/[，、,：:；;。？！?!…]/gu) ?? [])
+    .length;
+  const seconds = estimateSpeechSeconds(shot.dialogue);
+  return (
+    shot.measuredSpeechMs ??
+    Math.ceil(
+      (speed ? (seconds * 2.5) / speed : seconds) * 1000 + punctuation * 130
+    )
+  );
+}
+
+export function assertTimedCues(
+  shot: Pick<TimedShot, "id" | "speaker" | "dialogue" | "measuredSpeechMs">,
+  direction: TimedDirection,
+  durationMs: number,
+  minimumSpeechMs = timedSpeechBudgetMs(shot, direction.speechRate)
+) {
+  const visible = direction.characters.map(({ name }) => name);
+  const actors = direction.acting?.map(({ name }) => name) ?? [];
+  if (
+    new Set(actors).size !== actors.length ||
+    actors.some((name) => !visible.includes(name))
+  )
+    throw new Error(`${shot.id} 表演指导须对应本镜出镜角色且每人只登记一次。`);
+  const audio = direction.audio;
+  if (!audio) return;
+  if (
+    audio.delivery !== timedSpeechDelivery(shot.speaker, shot.dialogue, visible)
+  )
+    throw new Error(
+      `${shot.id} 声源与原稿或说话者出镜情况不一致。请核对电话、旁白和反应镜。`
+    );
+  const { speechStartMs: start, speechEndMs: end } = audio;
+  if (start === undefined && end === undefined) return;
+  if (
+    audio.delivery === "silent" ||
+    start === undefined ||
+    end === undefined ||
+    end <= start ||
+    end > durationMs ||
+    end - start < minimumSpeechMs ||
+    end - start + direction.pauseMs > durationMs
+  )
+    throw new Error(
+      `${shot.id} 的对白时间窗不完整、超出镜长或放不下口播和停顿，请保留原句并重排。`
+    );
+}
 const segmentSchema = z.object({
   id: words(),
   startMs: z.number().int().nonnegative(),
@@ -715,6 +793,8 @@ export function assertBoardTiming(board: TimedEpisode) {
         shotIds.add(shot.id);
         if (shot.startMs !== cursor || shot.endMs <= shot.startMs)
           throw new Error(`${shot.id} 时间码间断、重叠或倒序`);
+        if (shot.direction)
+          assertTimedCues(shot, shot.direction, shot.endMs - shot.startMs);
         cursor = shot.endMs;
       }
       if (segment.endMs !== cursor)
@@ -895,6 +975,23 @@ export function timedShotDirectionVisual(shot: TimedShot) {
   const framing = direction.characters
     .map(({ name, framing }) => `${name} ${framing}`)
     .join("，");
+  // 只投射本镜可见的状态。旧分镜继续使用原有描述，避免改变历史制作副本的校验值。
+  const cues = formatTimedDirectionCues(direction);
+  const boundary = (state: TimedShot["stateBefore"]) => {
+    if (!state) return "";
+    return [
+      ...state.characters
+        .filter((actor) =>
+          direction.characters.some((c) => c.name === actor.name)
+        )
+        .map((actor) => `${actor.name} ${actorPlacement(actor)}`),
+      ...state.props
+        .filter((prop) => direction.props.includes(prop.name))
+        .map((prop) => `${prop.name} ${propPlacement(prop)}`),
+    ].join("。");
+  };
+  const before = cues && boundary(shot.stateBefore);
+  const after = cues && boundary(shot.stateAfter);
   return [
     shot.visual,
     `机位 ${direction.cameraPosition}。焦点 ${direction.focus}。`,
@@ -904,13 +1001,16 @@ export function timedShotDirectionVisual(shot: TimedShot) {
     ),
     shot.stateBefore &&
       `空间与陈设 ${shot.stateBefore.background}。光源 ${shot.stateBefore.light}。`,
-    ...(shot.stateBefore?.props ?? [])
+    before && `入镜 ${before}。`,
+    after && before !== after && `镜末 ${after}。`,
+    ...(before ? [] : (shot.stateBefore?.props ?? []))
       .filter(({ name }) => direction.props.includes(name))
       .map(
         ({ name, position, state, holder }) =>
           `${name} ${position}，${state}${holder ? `，由${holder}持有` : ""}。`
       ),
     direction.motion && `运镜幅度 ${direction.motion}。`,
+    cues,
     timedEvidenceSpace(shot.evidenceLayers),
     shot.generation &&
       "避免人体变形、多手多脚、面部扭曲、文字水印、鱼眼和血腥。",

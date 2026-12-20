@@ -1,3 +1,4 @@
+import { timedDirectionCuesSchema } from "@/lib/timed-storyboard-direction";
 import type { TimedDocument, TimedShot } from "@/lib/timed-storyboard";
 import type { VideoBoardCard, VideoBoardDocument } from "@/lib/video-board";
 import {
@@ -7,44 +8,27 @@ import {
 
 function directedShot(shot: TimedShot): VideoBoardShot {
   const d = shot.direction;
+  // 只把画内对象编进本镜指令。后续修改直接作用于结构化状态，不复写成第二份描述。
+  const visible = (state?: TimedShot["stateBefore"]) =>
+    !d || !state
+      ? state
+      : {
+          ...state,
+          characters: state.characters.filter((actor) =>
+            d.characters.some((item) => item.name === actor.name)
+          ),
+          props: state.props.filter((prop) => d.props.includes(prop.name)),
+        };
   const result: VideoBoardShot = {
     seconds: (shot.endMs - shot.startMs) / 1000,
     size: shot.shotSize,
     movement: shot.camera,
     light: shot.lighting,
+    stateBefore: visible(shot.stateBefore),
+    stateAfter: visible(shot.stateAfter),
   };
   if (!d) return result;
-  // 只取本镜入画的角色和道具，避免把整场初始状态复制到每个镜头。
-  const blocking = d.characters.map(({ name, framing }) => {
-    const pose = (state?: TimedShot["stateBefore"]) => {
-      const actor = state?.characters.find((item) => item.name === name);
-      return (
-        actor &&
-        [actor.position, actor.facing, actor.gaze, actor.pose].join("，")
-      );
-    };
-    const before = pose(shot.stateBefore);
-    const after = pose(shot.stateAfter);
-    return [name, framing, before, after && before !== after && `镜末${after}`]
-      .filter(Boolean)
-      .join(" ");
-  });
-  const props = d.props.map((name) => {
-    const placement = (state?: TimedShot["stateBefore"]) => {
-      const item = state?.props.find((prop) => prop.name === name);
-      return (
-        item &&
-        [item.holder && `${item.holder}持有`, item.position, item.state]
-          .filter(Boolean)
-          .join("，")
-      );
-    };
-    const before = placement(shot.stateBefore);
-    const after = placement(shot.stateAfter);
-    return [name, before, after && before !== after && `镜末${after}`]
-      .filter(Boolean)
-      .join(" ");
-  });
+  const cues = timedDirectionCuesSchema.parse(d);
   return {
     ...result,
     intent: [d.intent, d.framingReason, d.motion && `运镜幅度${d.motion}`]
@@ -53,8 +37,17 @@ function directedShot(shot: TimedShot): VideoBoardShot {
     focus: d.focus,
     position: d.cameraPosition,
     axis: d.axisSide,
-    blocking: blocking.join("\n"),
-    props: props.join("\n"),
+    blocking: d.characters
+      .map(({ name, framing }) => [name, framing].join(" "))
+      .join("\n"),
+    props: d.props
+      .filter(
+        (name) =>
+          !result.stateBefore?.props.some((p) => p.name === name) &&
+          !result.stateAfter?.props.some((p) => p.name === name)
+      )
+      .join("、"),
+    ...(Object.keys(cues).length && { cues }),
     performance: [
       d.performance,
       d.performanceMs && `表演${d.performanceMs / 1000}秒`,
@@ -75,7 +68,9 @@ export function storyboardVideoCards(
   for (const board of document.boards) {
     for (const scene of board.scenes) {
       for (const segment of scene.segments) {
-        const directed = segment.shots.some((shot) => shot.direction);
+        const directed = segment.shots.some(
+          (shot) => shot.direction || shot.stateBefore || shot.stateAfter
+        );
         const direction = directed
           ? videoBoardDirectionSchema.safeParse({
               shots: segment.shots.map(directedShot),
@@ -108,10 +103,10 @@ export function storyboardVideoCards(
         });
         const prompt = [
           scene.location,
-          scene.characters.join("、"),
-          scene.props.join("、"),
+          directed ? undefined : scene.characters.join("、"),
+          directed ? undefined : scene.props.join("、"),
           scene.anchor,
-          scene.opening,
+          segment === scene.segments[0] && scene.opening,
           directed && scene.axis && `轴线：${scene.axis}`,
           segment.blocking,
           ...shotLines,
@@ -140,6 +135,18 @@ export function storyboardVideoCards(
             defaults.aspectRatio,
           references: [],
           sourceSceneIds: [],
+          shotSources: segment.shots.map((shot) => ({
+            episodeId: board.episodeId,
+            sceneId: scene.id,
+            segmentId: segment.id,
+            shotId: shot.id,
+            startMs: shot.startMs,
+            endMs: shot.endMs,
+            ...(document.screenplay && {
+              revisionId: document.screenplay.revisionId,
+            }),
+            ...(document.sourceBasis && { sourceBasis: document.sourceBasis }),
+          })),
         });
         if (cards.length > 100)
           throw new Error("分镜文件超过 100 个制作段，请分集导出再导入。");

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 let storage: string;
 let audit: typeof import("@/services/creation-video-audit").auditSeriesVideo;
+let inspect: typeof import("@/services/creation-video-audit").inspectLocalVideo;
 const execute = promisify(execFile);
 const expected = { dialogue: true, aspectRatio: "9:16", targetSeconds: 4 };
 const moving = "testsrc2=s=108x192:r=12:d=4";
@@ -43,7 +44,7 @@ beforeAll(async () => {
   storage = await mkdtemp(join(tmpdir(), "audit-sample-"));
   vi.stubEnv("LOCAL_STORAGE_DIR", storage);
   vi.stubEnv("LOCAL_STORAGE_URL_PREFIX", "/uploads");
-  ({ auditSeriesVideo: audit } =
+  ({ auditSeriesVideo: audit, inspectLocalVideo: inspect } =
     await import("@/services/creation-video-audit"));
 });
 afterAll(async () => {
@@ -89,4 +90,93 @@ it("只接受本应用存储中的对象，拒绝外部地址和越界路径", a
     audit("https://example.org/sample.mp4", expected)
   ).rejects.toThrow();
   await expect(audit("/uploads/%2e%2e/other.mp4", expected)).rejects.toThrow();
+});
+
+it("本机审核只接受绝对的普通文件，拒绝外部地址和目录", async () => {
+  for (const file of ["https://example.invalid/movie", "pipe:0", storage]) {
+    await expect(inspect(file, expected)).rejects.toThrow(/本地/);
+  }
+});
+
+it("目标六秒实得十秒，按实际时轴保留每段黑场、静帧和低声区间", async () => {
+  await clip(
+    "intervals",
+    "testsrc2=s=108x192:r=12:d=10,drawbox=w=iw:h=ih:color=black:t=fill:enable='between(t,1,2)+between(t,6,9)'",
+    "sine=frequency=650:sample_rate=16000:duration=10,volume=enable='between(t,2,3)+between(t,6,8)':volume=0"
+  );
+  const result = await inspect(join(storage, "intervals.mp4"), {
+    ...expected,
+    targetSeconds: 6,
+    dialogueWindows: [{ startMs: 6500, endMs: 7500 }],
+  });
+  expect(result.metrics).toMatchObject({
+    frameRate: 12,
+    sampleRate: 16000,
+    channels: 1,
+    width: 108,
+    height: 192,
+    subtitleTracks: 0,
+    dialogueCheck: "unverified",
+    visualCheck: "not_run",
+  });
+  expect(result.metrics.integratedLufs).toBeLessThan(-10);
+  expect(result.metrics.truePeakDbtp).toBeGreaterThan(-30);
+  expect(result.metrics.silenceIntervals).toHaveLength(2);
+  expect(result.findings).toContainEqual(
+    expect.objectContaining({
+      code: "DURATION_LONG",
+      severity: "P2",
+      startMs: 6000,
+      endMs: 10000,
+    })
+  );
+  expect(result.findings).toContainEqual(
+    expect.objectContaining({
+      code: "DIALOGUE_WINDOW_SILENT",
+      startMs: 6500,
+      endMs: 7500,
+    })
+  );
+  for (const code of ["BLACK", "FREEZE"]) {
+    const ranges = result.findings.filter((f) => f.code === code);
+    expect(ranges).toHaveLength(2);
+    expect(ranges.map((f) => f.startMs)).toEqual([1000, 6000]);
+  }
+  expect(JSON.parse(JSON.stringify(result))).toEqual(result);
+});
+
+it("音轨存在不证明台词正确，保留低响度提醒和可追踪的视觉回调结果", async () => {
+  const url = await clip("quiet", moving, tone + ",volume=0.15");
+  const result = await audit(url, {
+    ...expected,
+    reviewFrames: async () => ["中间出现角色卡拼版"],
+  });
+  expect(result.metrics.dialogueCheck).toBe("unverified");
+  expect(result.metrics.visualCheck).toBe("sampled");
+  expect(result.findings.map((f) => f.code)).toEqual(
+    expect.arrayContaining(["LOW_LOUDNESS", "VISUAL_REVIEW"])
+  );
+  expect(result.issues).toEqual(["中间出现角色卡拼版"]);
+});
+
+it("片尾静帧与尾部静音不能超过媒体时长，无台词时不误报缺对白", async () => {
+  const url = await clip(
+    "tail",
+    "color=c=blue:s=108x192:r=12:d=4",
+    "anullsrc=r=16000:cl=mono:d=4"
+  );
+  const result = await audit(url, {
+    ...expected,
+    dialogue: false,
+    targetSeconds: 7,
+  });
+  expect(result.metrics.dialogueCheck).toBe("not_requested");
+  expect(result.metrics.silenceIntervals).toEqual([
+    { startMs: 0, endMs: 4000 },
+  ]);
+  expect(result.findings).toContainEqual(
+    expect.objectContaining({ code: "FREEZE", startMs: 0, endMs: 4000 })
+  );
+  expect(result.findings.some((f) => f.code === "DURATION_SHORT")).toBe(true);
+  expect(result.issues).toEqual([]);
 });

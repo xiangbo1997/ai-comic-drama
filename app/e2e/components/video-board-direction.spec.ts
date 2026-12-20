@@ -193,3 +193,83 @@ test("优化遵从逐镜导演设置，过期的候选保留比较但不能覆�
   await expect(page.getByLabel("卡片提示词")).toHaveValue(original);
   await expect(page.getByLabel("导演意图")).toHaveValue("改为突出表情");
 });
+
+for (const width of [375, 1440]) {
+  test(`视频导演 ${width} 纠正持物手并在刷新后保留实例`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const mock = await mockDirectorBoard(page);
+    const [initial] = mock.state().saved.cards;
+    const state = (hand: "left" | "right") => ({
+      background: "窗外是江面",
+      light: "自然光",
+      characters: [],
+      props: [
+        {
+          name: "钥匙",
+          instanceId: "key-001",
+          holder: "林昭",
+          hand,
+          position: "手心",
+          state: "握紧",
+        },
+      ],
+    });
+    initial.direction = {
+      shots: [{ stateAfter: state("right") }, { stateBefore: state("left") }],
+    };
+    initial.shotSources = [
+      {
+        episodeId: "1",
+        sceneId: "渡口",
+        segmentId: "G1",
+        shotId: "S1",
+        startMs: 0,
+        endMs: 3000,
+      },
+      {
+        episodeId: "1",
+        sceneId: "渡口",
+        segmentId: "G1",
+        shotId: "S2",
+        startMs: 3000,
+        endMs: 8000,
+      },
+    ];
+    await page.goto("/video-board.html");
+    await page.getByLabel("自动保存").uncheck();
+    const card = page.getByRole("article", { name: "生成卡 1", exact: true });
+    const director = card.locator("details").filter({
+      has: page.locator("summary").filter({ hasText: "导演设置 · 站位与镜头" }),
+    });
+    const openSecond = async () => {
+      await director.locator("summary").click();
+      await director.getByLabel("选择导演镜头").selectOption("1");
+      await director
+        .getByRole("button", { name: "编辑入镜和镜末状态" })
+        .click();
+    };
+    await openSecond();
+    await expect(director.getByText(/原分镜.*S2/u)).toBeVisible();
+    await expect(director.getByRole("status")).toContainText(/右手.*左手/u);
+    await director
+      .getByRole("combobox", { name: "持物手", exact: true })
+      .selectOption("right");
+    await expect(director.getByRole("status")).toHaveCount(0);
+    await director.getByLabel("道具朝向").fill("齿尖朝外");
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+      )
+      .toBe(true);
+    await page.getByRole("button", { name: "保存画板", exact: true }).click();
+    await expect.poll(() => mock.state().version).toBe(2);
+    await page.reload();
+    await openSecond();
+    await expect(
+      director.getByRole("combobox", { name: "持物手", exact: true })
+    ).toHaveValue("right");
+    await expect(director.getByLabel("道具实例编号")).toHaveValue("key-001");
+    await expect(director.getByLabel("道具朝向")).toHaveValue("齿尖朝外");
+    expect(mock.state().generated).toBe(0);
+  });
+}

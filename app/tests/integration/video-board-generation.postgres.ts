@@ -154,6 +154,7 @@ beforeAll(async () => {
   for (const file of [
     "migrations/20261209060000_video_board/migration.sql",
     "sql/video-board-generation.sql",
+    "sql/video-quality.sql",
   ]) {
     const sql = await readFile(
       new URL("../../prisma/" + file, import.meta.url),
@@ -197,6 +198,56 @@ afterEach(async () => {
 });
 afterAll(() => prisma.$disconnect());
 describe("视频画板真实PG生成契约，供应商模拟", () => {
+  it("按当前审核只补一条，限制积分，重复提交不再扣费，不改画板原稿", async () => {
+    await setup();
+    const initial = (await submit()).groups[0];
+    await runOneVideoBoardGeneration();
+    const result = await readVideoBoardResult(userId, initial.results[0].id);
+    expect(result.snapshot.qualityPolicy).toBe("v1");
+    const reviewId = randomUUID();
+    const report = {
+      findings: [
+        { code: "FREEZE", startMs: 300, endMs: 1800, suggestion: "调整" },
+      ],
+    };
+    await prisma.$executeRaw`INSERT INTO "VideoQualityReview" (id,"userId","projectId",kind,"targetId","operationId","inputHash","contentHash",status,report) VALUES (${reviewId},${userId},${projectId},'candidate',${result.id},${randomUUID()},${result.snapshot.inputHash},${result.contentHash},'completed',${JSON.stringify(report)}::jsonb)`;
+    const request = {
+      operationId: "repair-" + reviewId,
+      expectedVersion: 1,
+      cardIds: ["card"],
+      repair: { reviewId, maxCost: result.cost },
+    };
+    const before = await balance();
+    await expect(
+      submitVideoBoardGeneration(userId, projectId, {
+        ...request,
+        repair: { reviewId, maxCost: 0 },
+      })
+    ).rejects.toThrow(/报价/);
+    await submitVideoBoardGeneration(userId, projectId, request);
+    const { groups } = await submitVideoBoardGeneration(
+      userId,
+      projectId,
+      request
+    );
+    expect(groups).toHaveLength(2);
+    const revision = groups.find((g) => g.repair?.originalId === result.id)!;
+    expect(revision.results).toHaveLength(1);
+    expect(revision.compiledPrompt).toContain("呼吸");
+    expect(
+      (await readVideoBoardWorkspace(userId, projectId)).document.cards[0]
+        .prompt
+    ).toBe(result.snapshot.card.prompt);
+    expect(await balance()).toBe(before - result.cost);
+    await runOneVideoBoardGeneration();
+    expect((await candidate(revision.results[0].id)).status).toBe("COMPLETED");
+    await expect(
+      submitVideoBoardGeneration(userId, projectId, {
+        ...request,
+        operationId: randomUUID(),
+      })
+    ).rejects.toThrow(/已为本次审核/);
+  });
   it("独立画板保留本人的已审角色、项目场景和关联道具，按镜头导演设置提交并拦截失效引用", async () => {
     const root = await mkdtemp(join(tmpdir(), "board-references-"));
     vi.stubEnv("ASSET_PRIVATE_MEDIA_DIR", root);

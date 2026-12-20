@@ -1,3 +1,5 @@
+import { qualityGuidance, type QualityReview } from "@/lib/video-quality";
+import { videoBoardCardInputHash } from "./video-board-store";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -36,6 +38,13 @@ import { resolveVideoBoardImage } from "./video-board-media";
 
 export const videoBoardGenerateSchema = z
   .object({
+    repair: z
+      .object({
+        reviewId: z.string().min(1).max(160),
+        maxCost: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
     operationId: z.string().min(1).max(160),
     expectedVersion: z.number().int().nonnegative(),
     cardIds: z.array(z.string().min(1).max(160)).min(1).max(100),
@@ -45,6 +54,14 @@ type GenerateRequest = z.infer<typeof videoBoardGenerateSchema>;
 type ResolvedImage = Awaited<ReturnType<typeof resolveVideoBoardImage>>;
 type Snapshot = {
   card: VideoBoardCard;
+  qualityPolicy?: "v1";
+  repair?: {
+    reviewId: string;
+    originalId: string;
+    guidance: string;
+    round: number;
+    baseCardHash: string;
+  };
   sourcePrompt: string;
   compiledPrompt: string;
   submissionPrompt?: string;
@@ -251,6 +268,10 @@ export async function listVideoBoardGenerations(
       id: group.id,
       cardId: group.cardId,
       operationId: group.operationId,
+      repair:
+        group.snapshot.soundStrategy === "picture-only"
+          ? group.snapshot.repair
+          : undefined,
       cardVersion: group.cardVersion,
       status,
       error: group.error,
@@ -303,12 +324,68 @@ export async function submitVideoBoardGeneration(
   );
   if (cards.some((c) => !c) || new Set(request.cardIds).size !== cards.length)
     throw new WritingHttpError("所选卡片已变化，请重新选择", 409);
+  let repair: Snapshot["repair"];
+  let originalResult:
+    | Awaited<ReturnType<typeof readVideoBoardResult>>
+    | undefined;
+  if (request.repair) {
+    if (cards.length !== 1)
+      throw new WritingHttpError("修复一次只能选择一个片段", 409);
+    const [row] = await prisma.$queryRaw<
+      QualityReview[]
+    >`SELECT * FROM "VideoQualityReview" WHERE id=${request.repair.reviewId} AND kind='candidate' AND "userId"=${userId} AND "projectId"=${projectId}`;
+    if (
+      !row ||
+      !row.report ||
+      row.status !== "completed" ||
+      row.decision?.approved
+    )
+      throw new WritingHttpError("请先审核并选择仍需修复的片段", 409);
+    const result = await readVideoBoardResult(userId, row.targetId);
+    const current = cards[0]!;
+    originalResult = result;
+    const base = result.snapshot;
+    const guidance = qualityGuidance(row);
+    if (
+      result.projectId !== projectId ||
+      !guidance ||
+      result.contentHash !== row.contentHash ||
+      base.inputHash !== row.inputHash ||
+      result.cardId !== current.id ||
+      base.card.version !== current.version ||
+      base.soundStrategy === "post-production" ||
+      (base.repair?.baseCardHash ?? videoBoardCardInputHash(base.card)) !==
+        videoBoardCardInputHash(current)
+    )
+      throw new WritingHttpError(
+        "原片、画板版本或修复依据不一致，请核对当前候选。配音成片请回原镜修复。",
+        409
+      );
+    const round = (base.repair?.round ?? 0) + 1;
+    if (round > 2)
+      throw new WritingHttpError(
+        "已连续修复两次，请人工调整分镜或素材后再生成",
+        409
+      );
+    repair = {
+      reviewId: row.id,
+      originalId: result.id,
+      guidance,
+      round,
+      baseCardHash: videoBoardCardInputHash(current),
+    };
+  }
   const prepared: Array<{
     card: VideoBoardCard;
     snapshot: Snapshot;
     cost: number;
   }> = [];
-  for (const card of cards as VideoBoardCard[]) {
+  for (const original of cards as VideoBoardCard[]) {
+    const card = repair
+      ? { ...original, prompt: original.prompt + "\n\n" + repair.guidance }
+      : original;
+    if (card.prompt.length > 48000)
+      throw new WritingHttpError("修复建议超出提示词长度，请先精简正文", 409);
     if (!card.prompt.trim())
       throw new WritingHttpError(`${card.title}：请先填写完整提示词`, 409);
     await validateVideoBoardReferences(
@@ -355,7 +432,8 @@ export async function submitVideoBoardGeneration(
       else if (
         predecessors[0] &&
         predecessorHash ===
-          assetHash({ ...predecessors[0].snapshot.card, version: undefined })
+          (predecessors[0].snapshot.repair?.baseCardHash ??
+            videoBoardCardInputHash(predecessors[0].snapshot.card))
       )
         parentResultId = predecessors[0].id;
       else
@@ -364,6 +442,14 @@ export async function submitVideoBoardGeneration(
           409
         );
     }
+    if (
+      originalResult &&
+      originalResult.snapshot.parentResultId !== parentResultId
+    )
+      throw new WritingHttpError(
+        "前驱候选已变化，请核对前后镜并按新版本生成",
+        409
+      );
     const resolved = await Promise.all(
       compiled.attachments.map((ref) =>
         resolveVideoBoardImage(userId, projectId, ref)
@@ -389,7 +475,17 @@ export async function submitVideoBoardGeneration(
       getVideoModelCapability(config.protocol ?? "", config.model),
       await getVideoTierCosts()
     );
+    if (
+      request.repair &&
+      cost > Math.min(request.repair.maxCost, originalResult?.cost ?? 0)
+    )
+      throw new WritingHttpError(
+        "当前报价超过上次单镜费用，请核对模型和预算",
+        409
+      );
     const snapshot: Snapshot = {
+      qualityPolicy: "v1",
+      ...(repair && { repair }),
       ...compiled,
       card,
       resolved,
@@ -434,6 +530,25 @@ export async function submitVideoBoardGeneration(
       }
       if ((await readVideoBoardRow(projectId, db))?.version !== row.version)
         throw new WritingHttpError("画板保存版本发生变化，请重新核对", 409);
+      if (repair) {
+        const latest = await db.$queryRaw<
+          QualityReview[]
+        >`SELECT * FROM "VideoQualityReview" WHERE "userId"=${userId} AND "projectId"=${projectId} AND "targetId"=${repair.originalId} AND kind='candidate' ORDER BY "createdAt" DESC,id DESC LIMIT 1 FOR UPDATE`;
+        if (
+          latest[0]?.id !== repair.reviewId ||
+          latest[0].decision?.approved ||
+          qualityGuidance(latest[0]) !== repair.guidance
+        )
+          throw new WritingHttpError("审核已变化，请按最新意见修复", 409);
+        const submitted = await db.$queryRaw<
+          { id: string }[]
+        >`SELECT id FROM "VideoBoardGeneration" WHERE "projectId"=${projectId} AND "userId"=${userId} AND snapshot->'repair'->>'reviewId'=${repair.reviewId} LIMIT 1`;
+        if (submitted.length)
+          throw new WritingHttpError(
+            "已为本次审核提交修复，请查看候选或续查原任务",
+            409
+          );
+      }
       for (const { card, snapshot, cost } of prepared) {
         const active = await db.$queryRaw<
           Array<{ id: string }>
@@ -445,7 +560,11 @@ export async function submitVideoBoardGeneration(
           );
         const id = randomUUID();
         await db.$executeRaw`INSERT INTO "VideoBoardGeneration" (id,"userId","projectId","operationId","requestHash","cardId","cardVersion",snapshot) VALUES (${id},${userId},${projectId},${request.operationId},${requestHash},${card.id},${card.version ?? row.version},${JSON.stringify(snapshot)}::jsonb)`;
-        for (let ordinal = 0; ordinal < (card.candidateCount ?? 1); ordinal++) {
+        for (
+          let ordinal = 0;
+          ordinal < (repair ? 1 : (card.candidateCount ?? 1));
+          ordinal++
+        ) {
           const candidateId = randomUUID();
           await chargeCredits(db, {
             userId,
@@ -523,7 +642,8 @@ export async function runOneVideoBoardGeneration(
     if (
       parentResult &&
       child.snapshot.predecessorHash ===
-        assetHash({ ...parentGroups[0].snapshot.card, version: undefined })
+        (parentGroups[0].snapshot.repair?.baseCardHash ??
+          videoBoardCardInputHash(parentGroups[0].snapshot.card))
     ) {
       await prisma.$transaction(async (db) => {
         await lockVideoBoard(db, child.projectId);

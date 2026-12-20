@@ -2,12 +2,17 @@ import { resolveStyleId } from "@/lib/prompts/style-packs";
 import type { Prisma } from "@prisma/client";
 import type { CreationRun } from "@/lib/creation-agent";
 import { resolveDialogueDelivery } from "@/lib/dialogue-delivery";
-import { MUSE_MAX_SECONDS } from "@/lib/muse2api-settings";
+import { MUSE_MAX_SECONDS, MUSE_MIN_SECONDS } from "@/lib/muse2api-settings";
 import { prisma } from "@/lib/prisma";
 import { currentReview } from "@/lib/screenplay/contracts";
 import { screenplayStoryboardBlock } from "@/lib/screenplay/storyboard-source";
 import { estimateSpeechSeconds } from "@/lib/shot-timing";
 import { stableHash } from "@/lib/stable-hash";
+import {
+  formatTimedDirectionCues,
+  suggestTimedBeat,
+  type TimedDirectionCues,
+} from "@/lib/timed-storyboard-direction";
 import {
   assertBoardTiming,
   parseTraditionalScript,
@@ -164,8 +169,13 @@ function soundAndCast(cast: Cast, lines: Speech[], visible: string[]) {
 
 // 正文没有导演分镜时，同一场里动作和说话可以同时发生。短问答同镜，
 // 不跨场、不混淆画内外声，避免每个标点或反应动作都产生一段计费视频。
-function draftScenes(scene: SourceScene, cast: Cast) {
-  const groups: { actions: string[]; lines: Speech[]; seconds: number }[] = [];
+export function draftScenes(scene: SourceScene, cast: Cast, directed = true) {
+  const groups: {
+    actions: string[];
+    lines: Speech[];
+    seconds: number;
+    camera: string;
+  }[] = [];
   let pending: string[] = [];
   let camera = "static";
   const locationKey =
@@ -181,6 +191,7 @@ function draftScenes(scene: SourceScene, cast: Cast) {
     const together = prev && prev.seconds + seconds + (line ? 0.3 : 0);
     if (
       prev &&
+      (!directed || prev.camera === camera) &&
       together !== undefined &&
       together <= MUSE_MAX_SECONDS &&
       (!line ||
@@ -194,13 +205,19 @@ function draftScenes(scene: SourceScene, cast: Cast) {
       if (line) prev.lines.push(line);
       prev.seconds = together;
     } else {
-      groups.push({ actions: pending, lines: line ? [line] : [], seconds });
+      groups.push({
+        actions: pending,
+        lines: line ? [line] : [],
+        seconds,
+        camera,
+      });
     }
     pending = [];
   }
   for (const item of scene.lines) {
     if (item.kind === "action") {
       if (item.text.startsWith("【运镜】")) {
+        if (directed && pending.length) group();
         camera = item.text.slice(4).trim() || camera;
         continue;
       }
@@ -215,82 +232,170 @@ function draftScenes(scene: SourceScene, cast: Cast) {
   }
   if (pending.length) group();
   const visuals = planSeriesVisuals(cast, groups);
-  return groups.map(({ lines, actions, seconds }, index) => {
-    const action = actions.join(" ");
-    const speakers = lines.filter((l) => !l.offscreen).map((l) => l.name);
-    const { visible, constraints } = visuals[index];
-    const focus = speakers.length
-      ? speakers.join("、") +
-        (speakers.length === 1 ? "开口，听者不跟读。" : "依次开口。")
-      : lines.length
-        ? visible.length
-          ? "保持发声者在画外，画面表现" +
-            visible.join("、") +
-            "的听者反应，人物不做口型。"
-          : "保持发声者在画外，只拍已建立场景，不新增人物。"
-        : "";
-    const opening = actions[0] || focus;
-    return {
-      ...soundAndCast(cast, lines, visible),
-      duration: Math.min(
-        MUSE_MAX_SECONDS,
-        Math.max(3, Math.ceil(seconds + 0.2), Math.ceil(action.length / 18))
-      ),
-      description: [
-        scene.location,
-        opening,
-        actions.length && focus,
-        constraints,
-      ]
-        .filter(Boolean)
-        .join("。"),
-      locationKey,
-      shotType: speakers.length === 1 ? "近景" : index === 0 ? "全景" : "中景",
-      actionBeat: actions.slice(1).join(" ") || null,
-      lighting: "沿用本场光源和人物站位",
-      cameraMovement: camera,
-    };
-  });
+  return groups.map(
+    ({ lines, actions, seconds, camera: shotCamera }, index) => {
+      const action = actions.join(" ");
+      const speakers = lines.filter((l) => !l.offscreen).map((l) => l.name);
+      const { visible, constraints } = visuals[index];
+      const focus = speakers.length
+        ? speakers.join("、") +
+          (speakers.length === 1 ? "开口，听者不跟读。" : "依次开口。")
+        : lines.length
+          ? visible.length
+            ? "保持发声者在画外，画面表现" +
+              visible.join("、") +
+              "的听者反应，人物不做口型。"
+            : "保持发声者在画外，只拍已建立场景，不新增人物。"
+          : "";
+      const opening = actions[0] || focus;
+      const reaction = Boolean(lines[0]?.offscreen && visible.length);
+      const beat = suggestTimedBeat(
+        [action, ...lines.map((line) => line.text)].join(" "),
+        reaction
+      );
+      const cutReason = {
+        setup: "先看清在场关系，待主体动作或对白落定",
+        conflict: "等对方听清质问，再看对方如何回应",
+        outburst: "留到情绪峰值后的第一次呼吸",
+        reveal: "信息完整呈现后再交给知情者的反应",
+        prop: "看清手与物件的接触和最终位置",
+        reversal: "留住认知改变的一拍，再接下一动作",
+        suspense: "问句或声音落下，保留等待回应的一拍",
+        reaction: "听完画外原句，待听者目光变化后再切",
+      }[beat];
+      const pause =
+        reaction || beat === "reveal" || beat === "suspense" ? 0.7 : 0.3;
+      const speechMs = Math.ceil(seconds * 1000);
+      const director: TimedDirectionCues | undefined = directed
+        ? {
+            beat,
+            cutReason,
+            audio: {
+              delivery: !lines.length
+                ? "silent"
+                : lines[0].narration
+                  ? "narration"
+                  : lines[0].offscreen
+                    ? "offscreen"
+                    : "onscreen",
+              ambient: "沿用本场底声",
+              sfx: actions.length ? "只保留动作对应声" : "无",
+              music: "无",
+              ...(speechMs && { speechStartMs: 0, speechEndMs: speechMs }),
+            },
+          }
+        : undefined;
+      const shotType =
+        speakers.length === 1 ? "近景" : index === 0 ? "全景" : "中景";
+      return {
+        ...soundAndCast(cast, lines, visible),
+        director,
+        duration: Math.min(
+          MUSE_MAX_SECONDS,
+          Math.max(
+            directed ? MUSE_MIN_SECONDS : 3,
+            Math.ceil(seconds + (directed ? pause : 0.2)),
+            Math.ceil(action.length / 18)
+          )
+        ),
+        description: [
+          scene.location,
+          opening,
+          actions.length && focus,
+          constraints,
+          director && formatTimedDirectionCues(director),
+        ]
+          .filter(Boolean)
+          .join("。"),
+        locationKey,
+        shotType: !directed
+          ? shotType
+          : reaction
+            ? "近景"
+            : (beat === "prop" || beat === "reveal") && !lines.length
+              ? "特写"
+              : speakers.length > 1 || (visible.length > 1 && speakers.length)
+                ? "中近景"
+                : shotType,
+        actionBeat: actions.slice(1).join(" ") || null,
+        lighting: "沿用本场光源和人物站位",
+        cameraMovement: directed ? shotCamera : camera,
+      };
+    }
+  );
 }
 
 const continuationPrefix = "【同镜续拍】";
 
-function boardScenes(board: TimedEpisode, cast: Cast) {
+export function boardScenes(board: TimedEpisode, cast: Cast) {
   return board.scenes.flatMap((scene) =>
     scene.segments.flatMap((segment) =>
       segment.shots.flatMap((shot) => {
-        const description = timedShotDirectionVisual(shot);
+        const director = shot.direction;
+        const description = [
+          timedShotDirectionVisual(shot),
+          director?.audio && shot.sound,
+          director?.cutReason && director.cut,
+        ]
+          .filter(Boolean)
+          .join("\n");
         const visible = shot.direction?.characters.map(({ name }) => name);
-        return clips(timedProductionSeconds(shot), shot.dialogue ?? null).map(
-          (part, partIndex) => {
-            const lines = part.dialogue
-              ? [speech(shot.speaker ?? "", part.dialogue, cast)]
-              : [];
-            const names =
-              visible ??
-              cast
-                .filter(
-                  ({ name }) =>
-                    ((description.includes(name) ||
-                      scene.characters.includes(name)) &&
-                      !lines.some((l) => l.offscreen && l.name === name)) ||
-                    lines.some((l) => !l.offscreen && l.name === name)
-                )
-                .map((c) => c.name);
-            return {
-              ...soundAndCast(cast, lines, names),
-              duration: part.duration,
-              // 分段序号在每个原始 shot 重新起算，不能把相邻分镜当作同镜续拍。
-              description:
-                partIndex > 0 ? continuationPrefix + description : description,
-              locationKey: scene.location,
-              shotType: shot.shotSize,
-              actionBeat: shot.direction?.performance ?? shot.action ?? null,
-              lighting: shot.lighting,
-              cameraMovement: shot.camera,
-            };
-          }
+        const end = director?.audio?.speechEndMs;
+        const duration = Math.max(
+          timedProductionSeconds(shot),
+          Math.ceil((end ?? 0) / 1000)
         );
+        // 已核对的实读/语速窗口优先，避免再次按通用语速拆句、截掉镜末关键字。
+        const parts =
+          end && duration <= MUSE_MAX_SECONDS
+            ? [{ duration, dialogue: shot.dialogue ?? null }]
+            : clips(duration, shot.dialogue ?? null);
+        return parts.map((part, partIndex) => {
+          const lines = part.dialogue
+            ? [speech(shot.speaker ?? "", part.dialogue, cast)]
+            : [];
+          if (
+            director?.audio?.delivery === "offscreen" &&
+            lines[0] &&
+            !lines[0].offscreen
+          ) {
+            lines[0].offscreen = true;
+            lines[0].label = "VO：" + lines[0].label;
+          }
+          const names =
+            visible ??
+            cast
+              .filter(
+                ({ name }) =>
+                  ((description.includes(name) ||
+                    scene.characters.includes(name)) &&
+                    !lines.some((l) => l.offscreen && l.name === name)) ||
+                  lines.some((l) => !l.offscreen && l.name === name)
+              )
+              .map((c) => c.name);
+          return {
+            ...soundAndCast(cast, lines, names),
+            director: director && {
+              ...director,
+              shotId: shot.id,
+              segmentId: segment.id,
+              startMs: shot.startMs,
+              endMs: shot.endMs,
+              partIndex,
+              stateBefore: shot.stateBefore,
+              stateAfter: shot.stateAfter,
+            },
+            duration: part.duration,
+            // 分段序号在每个原始 shot 重新起算，不能把相邻分镜当作同镜续拍。
+            description:
+              partIndex > 0 ? continuationPrefix + description : description,
+            locationKey: scene.location,
+            shotType: shot.shotSize,
+            actionBeat: shot.direction?.performance ?? shot.action ?? null,
+            lighting: shot.lighting,
+            cameraMovement: shot.camera,
+          };
+        });
       })
     )
   );
@@ -547,14 +652,31 @@ async function source(
       return resultFor(originId, original.scenes.length);
     board = selected;
   }
-  let planned: ReturnType<typeof boardScenes>;
+  let planned: ReturnType<typeof boardScenes> | ReturnType<typeof draftScenes>;
+  let directedDraft = false;
   if (!board) {
     const { episodes } = parseTraditionalScript(
       text.replace(/^出场人物[：:]/gmu, "人物：")
     );
     if (episodes.length !== 1 || episodes[0].id !== String(episode))
       throw new Error(label + "场次编号与正文不匹配，请先核对。");
-    planned = episodes[0].scenes.flatMap((scene) => draftScenes(scene, cast));
+    // 运行中的旧版制作计划继续按当时的拆镜规则校验，新计划使用新的制作副本。
+    directedDraft =
+      !expected ||
+      !!(await tx.project.findFirst({
+        where: {
+          userId,
+          id: expected.projectId,
+          generationParams: {
+            path: ["creationSeriesSource", "directorVersion"],
+            equals: 1,
+          },
+        },
+        select: { id: true },
+      }));
+    planned = episodes[0].scenes.flatMap((scene) =>
+      draftScenes(scene, cast, directedDraft)
+    );
   } else {
     assertBoardTiming(board);
     const issue = timedDirectorProductionIssue(board);
@@ -566,7 +688,13 @@ async function source(
       throw new Error(label + "时间分镜有对白时长或连戏问题，请先核对。");
     planned = boardScenes(board, cast);
   }
-  const rows = planned.map((scene, index) => ({
+  const directorTimeline = planned
+    .map(({ director }, index) => ({
+      order: index + 1,
+      director,
+    }))
+    .filter((item) => item.director);
+  const rows = planned.map(({ director: _director, ...scene }, index) => ({
     ...scene,
     order: index + 1,
   }));
@@ -581,6 +709,7 @@ async function source(
     ...(handoff && result.assetIds?.length && { propIds: result.assetIds }),
     // 仅隔离自动拆镜旧副本，不变更已发布分镜和原项目的复用条件。
     ...(!board && { draftVisuals: 1 }),
+    ...(directedDraft && { directorVersion: 1 }),
     ...(board &&
       rows.some((row) => row.description.startsWith(continuationPrefix)) && {
         boardContinuation: 1,
@@ -661,6 +790,7 @@ async function source(
         episodeNumber: episode,
         assetIds: result.assetIds,
         writingSource,
+        ...(directorTimeline.length && { directorTimeline }),
         creationSeriesSource: { ...provenance, key },
       }),
       characters: { create: cast.map((c) => ({ characterId: c.id })) },

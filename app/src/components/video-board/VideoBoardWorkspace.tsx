@@ -26,6 +26,8 @@ import {
   CHARACTER_SHEET_VIDEO_DUTY,
 } from "@/lib/assets/character-sheet";
 import { VideoBoardVoice } from "./VideoBoardVoice";
+import { VideoQualityPanel } from "./VideoQualityPanel";
+import { inspectVideoBoardContinuity } from "@/lib/video-board-continuity";
 import { VideoBoardDirector } from "./VideoBoardDirector";
 import {
   videoBoardDirectionSchema,
@@ -55,6 +57,7 @@ import {
 } from "./VideoBoardPrompt";
 
 type Result = {
+  cost?: number;
   id: string;
   status: string;
   videoUrl?: string;
@@ -63,6 +66,8 @@ type Result = {
   canResume?: boolean;
 };
 type Group = {
+  soundStrategy?: string;
+  repair?: { reviewId: string; originalId: string; round: number };
   id: string;
   cardId: string;
   operationId?: string;
@@ -163,6 +168,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
   const [showHistory, setShowHistory] = useState(false);
   const [restoring, setRestoring] = useState<number | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const reviewPanel = useRef<((id: string) => void) | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
   const [generationError, setGenerationError] = useState<
     Record<string, string>
@@ -749,6 +755,23 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
         );
         if (issue) throw new Error(`“${card.title}”${issue}`);
       }
+      const notes = inspectVideoBoardContinuity(current.document.cards).filter(
+        (note) => cardIds.includes(note.cardId)
+      );
+      if (
+        notes.length &&
+        !window.confirm(
+          "有 " +
+            notes.length +
+            " 处连戏待确认。\n" +
+            notes
+              .slice(0, 4)
+              .map((n) => n.shotId + " " + n.message)
+              .join("\n") +
+            "\n是否保留当前设计并继续生成？"
+        )
+      )
+        return;
       const body = JSON.stringify({
         expectedVersion: current.version,
         cardIds,
@@ -1274,6 +1297,32 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
           </section>
         )}
       </header>
+      <VideoQualityPanel
+        projectId={projectId}
+        cards={document.cards}
+        groups={groups}
+        version={board.version}
+        panelRef={reviewPanel}
+        onChange={refreshGroups}
+        onLocate={(id) => {
+          setFocus(id);
+          setPane("编辑");
+          requestAnimationFrame(() =>
+            globalThis.document
+              .getElementById("video-card-" + id)
+              ?.scrollIntoView()
+          );
+        }}
+        disabledReason={
+          conflict
+            ? "画板存在冲突，请先核对新版本。"
+            : dirty || saving
+              ? "请等画板保存完成，再采用或修复。"
+              : taskError || generationUnknown.length || submitting.length
+                ? "请先核对生成任务状态。"
+                : undefined
+        }
+      />
       {studio && tools && boardTools}
       {studio && activeCard && (
         <>
@@ -1594,6 +1643,13 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                   </div>
                 </div>
                 <VideoBoardDirector
+                  previousCard={
+                    card.predecessorCardId
+                      ? document.cards.find(
+                          (c) => c.id === card.predecessorCardId
+                        )
+                      : document.cards[index - 1]
+                  }
                   card={card}
                   onChange={(direction) => patchCard(card.id, { direction })}
                 />
@@ -2120,6 +2176,13 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                                 : ""}
                               视频可下载
                             </span>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => reviewPanel.current?.(result.id)}
+                            >
+                              审片与修复
+                            </Button>
                             <Button
                               size="sm"
                               variant="outline"

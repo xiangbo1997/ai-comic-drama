@@ -4,16 +4,24 @@ const detail = (max = 200) => z.string().trim().min(1).max(max);
 const name = detail(100);
 const characterState = z.object({
   name,
+  instanceId: detail(160).optional(),
   position: detail(),
   facing: detail(),
   gaze: detail(),
+  gazeTarget: name.optional(),
   pose: detail(),
 });
 const propState = z.object({
   name,
+  instanceId: detail(160).optional(),
   holder: name.nullable(),
   position: detail(),
   state: detail(),
+  hand: z.enum(["left", "right", "both", "none", "unknown"]).optional(),
+  orientation: detail().optional(),
+  isOpen: z.boolean().optional(),
+  inUse: z.boolean().optional(),
+  handover: z.boolean().optional(),
 });
 const layers = z
   .array(
@@ -38,7 +46,114 @@ export const directionStateSchema = z.object({
   background: detail(400),
 });
 
+const beatLabels = {
+  conflict: "冲突",
+  outburst: "情绪爆发",
+  reveal: "信息揭示",
+  prop: "关键道具",
+  reversal: "反转",
+  suspense: "悬念",
+  reaction: "人物反应",
+  setup: "铺垫",
+};
+const deliveryLabels = {
+  onscreen: "画内对白，仅说话者对口型",
+  offscreen: "画外声，听者不对口型",
+  narration: "旁白，画内人物不对口型",
+  silent: "无对白",
+};
+
+// 旧稿可以逐项补齐。时间窗是镜内相对时间，不能直接当作成片时码。
+export const timedDirectionCuesSchema = z.object({
+  beat: z
+    .enum([
+      "conflict",
+      "outburst",
+      "reveal",
+      "prop",
+      "reversal",
+      "suspense",
+      "reaction",
+      "setup",
+    ])
+    .optional(),
+  cutReason: detail().optional(),
+  acting: z
+    .array(
+      z.object({
+        name,
+        emotion: detail(80),
+        emotion_intensity: z.number().min(0).max(1),
+        facial_expression: detail(),
+        eye_direction: detail(),
+        body_language: detail(),
+        speaking_style: detail(),
+        movement_speed: detail(80),
+        emotional_transition: detail(),
+      })
+    )
+    .max(30)
+    .optional(),
+  audio: z
+    .object({
+      delivery: z.enum(["onscreen", "offscreen", "narration", "silent"]),
+      ambient: detail(),
+      sfx: detail(),
+      music: detail(),
+      speechStartMs: z.number().int().nonnegative().optional(),
+      speechEndMs: z.number().int().positive().optional(),
+    })
+    .optional(),
+});
+export type TimedDirectionCues = z.infer<typeof timedDirectionCuesSchema>;
+
+export function formatTimedDirectionCues({
+  beat,
+  cutReason,
+  acting,
+  audio,
+}: TimedDirectionCues) {
+  return [
+    beat && `叙事节拍 ${beatLabels[beat]}`,
+    ...(acting ?? []).map(
+      (a) =>
+        `${a.name}表演 ${a.emotion}（强度${a.emotion_intensity}），${a.emotional_transition}。表情 ${a.facial_expression}。视线 ${a.eye_direction}。肢体 ${a.body_language}。动作速度 ${a.movement_speed}。说话方式 ${a.speaking_style}。`
+    ),
+    audio &&
+      [
+        deliveryLabels[audio.delivery],
+        audio.speechStartMs !== undefined &&
+          audio.speechEndMs !== undefined &&
+          `镜内${audio.speechStartMs}–${audio.speechEndMs}ms`,
+        `环境音 ${audio.ambient}。音效 ${audio.sfx}。配乐 ${audio.music}。`,
+      ]
+        .filter(Boolean)
+        .join("，"),
+    cutReason && `切镜动机 ${cutReason}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** 只在没有指定导演节拍时提供保守建议，不改原文或补写人物行为。 */
+export function suggestTimedBeat(
+  text: string,
+  reaction = false
+): keyof typeof beatLabels {
+  if (reaction) return "reaction";
+  if (/没想到|竟然|原来|反倒|却是|反转/u.test(text)) return "reversal";
+  if (/怒吼|崩溃|爆发|痛哭|咆哮|嘶喊/u.test(text)) return "outburst";
+  if (/收款人|可辨|显示|写着|揭露|真相|告知|别提/u.test(text)) return "reveal";
+  if (/拒绝|质问|不许|不准|没答应|争执|拦住|谁准|凭什么|哪天问过/u.test(text))
+    return "conflict";
+  if (/悬念|未接来电|响起|[？?]$/u.test(text)) return "suspense";
+  if (/拿起|接过|递给|放下|合上|打开|撕下|抽回|推过去/u.test(text))
+    return "prop";
+  return "setup";
+}
+
 export const timedDirectionSchema = z.object({
+  ...timedDirectionCuesSchema.shape,
   intent: detail(),
   focus: detail(),
   framingReason: detail(),

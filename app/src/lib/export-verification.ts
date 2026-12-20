@@ -1,3 +1,5 @@
+import type { VideoAuditReport } from "@/services/creation-video-findings";
+
 export type TechnicalCheckStatus = "passed" | "failed" | "unknown";
 export interface EncodedMediaProbe {
   format?: { duration?: string | number };
@@ -14,11 +16,15 @@ export interface EncodedMediaObservation {
   size: number;
   probe: EncodedMediaProbe | null;
   decode: TechnicalCheckStatus;
+  /** undefined 兼容历史技术回执，null 表示本次检查未能完成。 */
+  audit?: VideoAuditReport | null;
 }
 export interface EncodedMediaExpectation {
   width: number;
   height: number;
   requireAudio: boolean;
+  dialogue?: boolean;
+  targetSeconds?: number;
 }
 export interface ExportVerification {
   version: 1;
@@ -27,6 +33,8 @@ export interface ExportVerification {
   contentHash: string | null;
   technicalStatus: TechnicalCheckStatus;
   deliveryStatus: "needs_review";
+  findings?: VideoAuditReport["findings"];
+  metrics?: VideoAuditReport["metrics"] | null;
   observed: {
     size: number;
     durationSec: number | null;
@@ -123,6 +131,26 @@ export function assessEncodedMedia(
             : "全片解码未完成",
     },
   ];
+  const { audit } = observation;
+  if (audit !== undefined) {
+    const status = audit?.issues.length
+      ? "failed"
+      : !audit || audit.metrics.decodeStatus !== "passed"
+        ? "unknown"
+        : "passed";
+    checks.push({
+      key: "media_audit",
+      status,
+      message:
+        status === "unknown"
+          ? "未能完成成片音画检测，请稍后重新检查。"
+          : status === "failed"
+            ? "成片存在阻断问题，请按下方时间定位修正。"
+            : audit?.warnings.length
+              ? "已完成音画检测，请复看标记时段。"
+              : "已完成黑场、静帧和音轨检测。",
+    });
+  }
   return {
     version: 1,
     scope: "encoded_file_technical",
@@ -134,6 +162,10 @@ export function assessEncodedMedia(
         ? "unknown"
         : "passed",
     deliveryStatus: "needs_review",
+    ...(audit !== undefined && {
+      findings: audit?.findings ?? [],
+      metrics: audit?.metrics ?? null,
+    }),
     observed: {
       size,
       durationSec,

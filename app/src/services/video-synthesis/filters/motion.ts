@@ -195,8 +195,20 @@ export function buildFreezeFilter(durationSec: number, speed: number): string {
   return `trim=0:${keep.toFixed(3)},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${tail.toFixed(3)}`;
 }
 
+/** 片段与成片共用等比缩放和居中补边，1080 档明确选用 Lanczos 插值。 */
+export function buildFitFilter(
+  width: number,
+  height: number,
+  lanczos: boolean
+): string {
+  const flags = lanczos ? ":force_divisible_by=2:flags=lanczos" : "";
+  const sar = lanczos ? ",setsar=1" : "";
+  return `scale=${width}:${height}:force_original_aspect_ratio=decrease${flags},pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black${sar}`;
+}
+
 /** 单片段滤镜链的运镜/冲击参数（Ken Burns 仅图片分镜生效，冲击两者通用） */
 export interface ClipMotionImpactParams {
+  lanczos?: boolean;
   /** 是否图片分镜（决定是否走 Ken Burns zoompan） */
   isImage: boolean;
   /** Ken Burns 运镜；null=不加运镜（图片分镜由调用方兜底默认 zoomIn） */
@@ -242,10 +254,7 @@ export function buildClipVideoFilter(
       )
     );
   } else {
-    parts.push(
-      `scale=${width}:${height}:force_original_aspect_ratio=decrease`,
-      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`
-    );
+    parts.push(buildFitFilter(width, height, motionImpact?.lanczos === true));
   }
 
   if (effect) parts.push(effect);

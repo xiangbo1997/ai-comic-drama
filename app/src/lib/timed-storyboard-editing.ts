@@ -1,3 +1,4 @@
+import { inspectShotCut, inspectShotState } from "./shot-continuity";
 import { estimateSpeechSeconds } from "./shot-timing";
 import {
   assertBoardTiming,
@@ -6,6 +7,8 @@ import {
   parseTraditionalScript,
   timedDurationWarning,
   timedEpisodeSchema,
+  timedSpeechDelivery,
+  timedSpeechBudgetMs,
   type SourceScene,
   type TimedDocument,
   type TimedEpisode,
@@ -107,47 +110,21 @@ export function inspectStoryboardCuts(board: TimedEpisode) {
             ? `画面缺口 ${(current.startMs - coveredUntil) / 1000}s`
             : `画面重叠 ${(coveredUntil - current.startMs) / 1000}s`
         );
-      const lastSide = previous?.direction?.axisSide;
-      const side = current.direction?.axisSide;
-      if (
-        lastSide &&
-        side &&
-        lastSide !== "neutral" &&
-        side !== "neutral" &&
-        lastSide !== side
-      )
-        details.push(`轴线从 ${lastSide} 侧切到 ${side} 侧，请核对过渡机位`);
-      if (previous?.stateAfter && current.stateBefore) {
-        const before = current.stateBefore;
-        const oldProps = new Map(
-          previous.stateAfter.props.map((prop) => [prop.name, prop])
-        );
-        for (const prop of before.props) {
-          const old = oldProps.get(prop.name);
-          if (
-            old &&
-            (prop.holder !== old.holder ||
-              prop.position !== old.position ||
-              prop.state !== old.state)
+      const notes = inspectShotState(current.stateBefore, current.stateAfter);
+      if (previous)
+        notes.push(
+          ...inspectShotCut(
+            {
+              axis: previous.direction?.axisSide,
+              stateAfter: previous.stateAfter,
+            },
+            {
+              axis: current.direction?.axisSide,
+              stateBefore: current.stateBefore,
+            }
           )
-            details.push(
-              `${prop.name} · 上镜 ${old.holder ?? old.position}（${old.state}） · 本镜 ${prop.holder ?? prop.position}（${prop.state}）`
-            );
-        }
-        const oldCast = new Map(
-          previous.stateAfter.characters.map((person) => [person.name, person])
         );
-        for (const person of before.characters) {
-          const old = oldCast.get(person.name);
-          if (
-            old &&
-            (person.position !== old.position || person.pose !== old.pose)
-          )
-            details.push(
-              `${person.name} · 上镜 ${old.position}、${old.pose} · 本镜 ${person.position}、${person.pose}`
-            );
-        }
-      }
+      details.push(...notes.map(({ message }) => message));
       if (details.length)
         issues.push({
           shotId: current.id,
@@ -280,7 +257,7 @@ export function applyShotEdits(
           (fields.dialogue !== undefined &&
             fields.dialogue !== shot.dialogue) ||
           (fields.speaker !== undefined && fields.speaker !== shot.speaker);
-        return {
+        const revised: TimedShot = {
           ...shot,
           ...fields,
           endMs: shot.startMs + (durationMs ?? duration(shot)),
@@ -290,6 +267,31 @@ export function applyShotEdits(
               ? undefined
               : (measuredSpeechMs ?? shot.measuredSpeechMs),
         };
+        const direction = revised.direction;
+        if (
+          direction?.audio &&
+          (changedText || measuredSpeechMs !== undefined)
+        ) {
+          const delivery = timedSpeechDelivery(
+            revised.speaker,
+            revised.dialogue,
+            direction.characters.map((actor) => actor.name)
+          );
+          const start = direction.audio.speechStartMs ?? 0;
+          revised.direction = {
+            ...direction,
+            audio: {
+              ...direction.audio,
+              delivery,
+              speechStartMs: delivery === "silent" ? undefined : start,
+              speechEndMs:
+                delivery === "silent"
+                  ? undefined
+                  : start + timedSpeechBudgetMs(revised, direction.speechRate),
+            },
+          };
+        }
+        return revised;
       }),
     })),
   }));

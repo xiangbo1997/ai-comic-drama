@@ -23,7 +23,19 @@ import {
   verifySeriesPortrait,
   type SeriesCast,
 } from "./creation-series-cast";
-import { auditSeriesVideo } from "./creation-video-audit";
+import type { VideoAuditReport } from "./creation-video-audit";
+import type { ExportVerification } from "@/lib/export-verification";
+import {
+  auditExportedEpisode,
+  auditSelectedVideo,
+  timelineAuditBinding,
+} from "./export-media-review";
+import {
+  videoEditDuration,
+  videoEditExportCoverage,
+  type VideoEditClip,
+} from "@/lib/video-edit";
+import { videoEditTimelineData } from "./video-edit";
 import type { GenerationTask, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
@@ -94,7 +106,7 @@ type Episode = {
     string,
     { key: string; duration: number; warnings: string[]; issues: string[] }
   >;
-  audit?: Awaited<ReturnType<typeof auditSeriesVideo>>;
+  audit?: VideoAuditReport;
   retries?: number;
   retryAt?: number;
   waitingSince?: number;
@@ -454,6 +466,11 @@ async function mediaKey(userId: string, projectId: string) {
   const project = await prisma.project.findFirstOrThrow({
     where: { id: projectId, userId },
     select: {
+      title: true,
+      style: true,
+      generationParams: true,
+      episodeNumber: true,
+      series: { select: { storyBible: true } },
       aspectRatio: true,
       scenes: {
         orderBy: { order: "asc" },
@@ -473,17 +490,38 @@ async function mediaKey(userId: string, projectId: string) {
       },
     },
   });
-  const timeline = await prisma.videoEditTimeline.findUnique({
+  const row = await prisma.videoEditTimeline.findUnique({
     where: { projectId },
-    select: { version: true },
+    select: { version: true, clips: true },
   });
+  const timeline = row ? videoEditTimelineData(row) : null;
+  const binding = timeline
+    ? await timelineAuditBinding(userId, projectId, timeline)
+    : null;
+  const clips = timeline?.clips;
+  const ready = clips
+    ? clips.length > 0 &&
+      !videoEditExportCoverage(project.scenes, clips).missing.length
+    : project.scenes.length > 0 &&
+      project.scenes.every((s) => s.videoUrl && s.videoStatus === "COMPLETED");
+  const spoken = new Set(
+    project.scenes.filter((s) => s.dialogue || s.narration).map((s) => s.id)
+  );
+  const hasDialogue = (clip: VideoEditClip) =>
+    !!(
+      clip.dialogue ||
+      clip.narration ||
+      (clip.sourceSceneIds ?? [clip.sceneId]).some((id) => spoken.has(id))
+    );
   return {
-    ready:
-      project.scenes.length > 0 &&
-      project.scenes.every((s) => s.videoUrl && s.videoStatus === "COMPLETED"),
-    dialogue: project.scenes.some((s) => !!(s.dialogue || s.narration)),
+    ready,
+    project,
+    clips,
+    binding,
+    hasDialogue,
+    dialogue: clips ? clips.some(hasDialogue) : spoken.size > 0,
     aspectRatio: project.aspectRatio ?? "9:16",
-    key: stableHash({ project, timeline }),
+    key: stableHash({ project, binding, auditVersion: 2 }),
     version: timeline?.version ?? 0,
   };
 }
@@ -503,6 +541,8 @@ async function planEpisode(
   e.stage = "prepare";
   const media = await mediaKey(userId, projectId);
   e.timeline = media.version;
+  if (media.clips && !media.ready)
+    throw Error("当前时间线未覆盖全部分镜，请加入缺失镜头后再确认整集制作。");
   if (media.ready) {
     e.stage = "audit";
     e.fingerprint = media.key;
@@ -524,6 +564,7 @@ async function planEpisode(
       const old = stateOf(row).episodes.find(
         (item) =>
           item.projectId === projectId &&
+          item.revisionId === e.revisionId &&
           item.mediaKey === media.key &&
           item.download
       );
@@ -533,7 +574,8 @@ async function planEpisode(
         !old.audit ||
         old.audit.issues.length ||
         !old.checked ||
-        Object.keys(old.checked).length !== e.sceneCount ||
+        Object.keys(old.checked).length !==
+          (media.clips?.length ?? e.sceneCount) ||
         Object.values(old.checked).some((c) => c.issues.length)
       )
         continue;
@@ -546,14 +588,26 @@ async function planEpisode(
           status: "COMPLETED",
           output: { path: ["videoUrl"], equals: old.download },
         },
-        select: { id: true },
+        select: { id: true, output: true, input: true },
       });
-      if (!original) continue;
-      const audit = await auditSeriesVideo(old.download, {
-        dialogue: media.dialogue,
-        aspectRatio: media.aspectRatio,
-        targetSeconds: old.audit.duration,
-      }).catch(() => null);
+      if (
+        !original ||
+        (original.input as { timelineAuditKey?: string } | null)
+          ?.timelineAuditKey !== media.binding?.key
+      )
+        continue;
+      const audit = await auditExportedEpisode(
+        userId,
+        projectId,
+        old.download,
+        {
+          dialogue: media.dialogue,
+          aspectRatio: media.aspectRatio,
+          targetSeconds: old.audit.duration,
+        },
+        (original.output as { verification?: ExportVerification } | null)
+          ?.verification
+      ).catch(() => null);
       if (!audit || audit.issues.length) continue;
       await assertSeriesSource(userId, run, e.episode, projectId, e.revisionId);
       if ((await mediaKey(userId, projectId)).key !== media.key)
@@ -765,37 +819,45 @@ async function retryFailedSteps(userId: string, e: Episode) {
   return true;
 }
 
-async function auditClips(userId: string, e: Episode) {
+async function auditClips(
+  userId: string,
+  e: Episode,
+  media: Awaited<ReturnType<typeof mediaKey>>
+) {
   e.stage = "audit";
-  const project = await prisma.project.findFirstOrThrow({
-    where: { id: e.projectId, userId },
-    select: {
-      aspectRatio: true,
-      style: true,
-      scenes: {
-        orderBy: { order: "asc" },
-        select: {
-          id: true,
-          order: true,
-          videoUrl: true,
-          description: true,
-          actionBeat: true,
-          dialogue: true,
-          narration: true,
-          duration: true,
-          audioUrl: true,
-        },
-      },
-    },
-  });
+  const { project, clips } = media;
+  // 时间线可包含多镜合一、重复采用或导入片段。按实际出现位置检查，不按分镜序号猜测来源。
+  const selected = clips
+    ? clips.map((clip, index) => ({
+        id: clip.clipId ?? clip.sceneId,
+        order: index + 1,
+        videoUrl: clip.videoUrl,
+        duration: clip.sourceDurationMs / 1000,
+        description: null,
+        actionBeat: null,
+        dialogue: clip.dialogue,
+        narration: clip.narration,
+        audioUrl: clip.audioUrl,
+      }))
+    : project.scenes;
   e.checked ??= {};
   for (const sceneId of Object.keys(e.checked))
-    if (!project.scenes.some((s) => s.id === sceneId))
-      delete e.checked[sceneId];
-  for (const [index, scene] of project.scenes.entries()) {
+    if (!selected.some((s) => s.id === sceneId)) delete e.checked[sceneId];
+  for (const [index, scene] of selected.entries()) {
+    const clip = clips?.[index];
+    const originalIndex = clip
+      ? project.scenes.findIndex(
+          (s) => s.id === clip.sceneId && s.videoUrl === clip.videoUrl
+        )
+      : index;
+    const original = project.scenes[originalIndex];
     if (!scene.videoUrl) throw Error("第 " + scene.order + " 镜没有视频。");
     const key = stableHash({
       scene,
+      clip,
+      original,
+      binding: media.binding?.key,
+      auditVersion: 2,
       aspectRatio: project.aspectRatio,
       style: project.style,
     });
@@ -807,7 +869,8 @@ async function auditClips(userId: string, e: Episode) {
         );
       continue;
     }
-    const receipt = e.shots?.find((item) => item.order === index + 1);
+    const receipt =
+      original && e.shots?.find((item) => item.order === originalIndex + 1);
     const reviewFrames =
       receipt && e.executionId && e.projectId
         ? async (file: string) => {
@@ -826,7 +889,7 @@ async function auditClips(userId: string, e: Episode) {
                 options: {},
                 maxCost: 0,
               },
-              scene.id
+              original.id
             );
             if (!context.trusted) throw Error("无法核验本集参考素材归属。");
             return reviewSeriesClip(file, config, {
@@ -834,8 +897,8 @@ async function auditClips(userId: string, e: Episode) {
                 resolveStyleId(project.style) === "realistic"
                   ? "真人摄影"
                   : project.style,
-                scene.description,
-                scene.actionBeat,
+                original.description,
+                original.actionBeat,
                 context.names.length &&
                   "本镜出镜人物为" + context.names.join("、"),
               ]
@@ -848,25 +911,29 @@ async function auditClips(userId: string, e: Episode) {
             });
           }
         : undefined;
-    const report = await auditSeriesVideo(scene.videoUrl, {
-      ...(reviewFrames && { reviewFrames }),
-      dialogue: !!(scene.dialogue || scene.narration) && !scene.audioUrl,
-      aspectRatio: project.aspectRatio ?? "9:16",
-      targetSeconds: scene.duration,
-    });
+    const report = await auditSelectedVideo(
+      userId,
+      e.projectId!,
+      clip ?? { videoUrl: scene.videoUrl },
+      {
+        ...(reviewFrames && { reviewFrames }),
+        dialogue:
+          (clip
+            ? media.hasDialogue(clip)
+            : !!(scene.dialogue || scene.narration)) && !scene.audioUrl,
+        aspectRatio: project.aspectRatio ?? "9:16",
+        targetSeconds: scene.duration,
+      }
+    );
     e.checked[scene.id] = {
       key,
-      duration: report.duration,
+      duration: clip ? videoEditDuration(clip) : report.duration,
       warnings: report.warnings,
       issues: report.issues,
     };
     e.status = "镜头审核中";
     e.detail =
-      "已检查 " +
-      Object.keys(e.checked).length +
-      "/" +
-      project.scenes.length +
-      " 镜";
+      "已检查 " + Object.keys(e.checked).length + "/" + selected.length + " 镜";
     if (report.issues.length)
       throw Error(
         "第 " + scene.order + " 镜复核未过，" + report.issues.join("、")
@@ -894,6 +961,7 @@ async function advanceEpisode(
     const output = task.output as {
       progress?: number;
       videoUrl?: string;
+      verification?: ExportVerification;
     } | null;
     if (task.status === "FAILED")
       throw Error(task.error || "合成失败，请检查片段后重试。");
@@ -910,17 +978,27 @@ async function advanceEpisode(
       throw Error("导出未返回可播放的文件，请核对任务。");
     await verify();
     const finalMedia = await mediaKey(userId, projectId);
-    if (finalMedia.key !== e.mediaKey)
+    if (
+      finalMedia.key !== e.mediaKey ||
+      (task.input as { timelineAuditKey?: string } | null)?.timelineAuditKey !==
+        finalMedia.binding?.key
+    )
       throw Error("导出时素材有变化，请重新核对当前集。");
     e.stage = "delivery";
-    e.audit = await auditSeriesVideo(output.videoUrl, {
-      dialogue: finalMedia.dialogue,
-      aspectRatio: finalMedia.aspectRatio,
-      targetSeconds: Object.values(e.checked ?? {}).reduce(
-        (n, item) => n + item.duration,
-        0
-      ),
-    });
+    e.audit = await auditExportedEpisode(
+      userId,
+      projectId,
+      output.videoUrl,
+      {
+        dialogue: finalMedia.dialogue,
+        aspectRatio: finalMedia.aspectRatio,
+        targetSeconds: Object.values(e.checked ?? {}).reduce(
+          (n, item) => n + item.duration,
+          0
+        ),
+      },
+      output.verification
+    );
     if (e.audit.issues.length)
       throw Error("整集复核未过，" + e.audit.issues.join("、"));
     await verify();
@@ -1070,7 +1148,7 @@ async function advanceEpisode(
     (!e.options && e.fingerprint !== media.key)
   )
     throw Error("剪辑或已有片段已变化，请重新核对。");
-  if (!(await auditClips(userId, e))) return;
+  if (!(await auditClips(userId, e, media))) return;
   if ((await mediaKey(userId, projectId)).key !== media.key)
     throw Error("镜头审核期间素材已变化，请重新核对。");
   e.stage = "export";
