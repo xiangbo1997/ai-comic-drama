@@ -115,7 +115,10 @@ export async function resolveVideoBoardImage(
   if (projectId.startsWith(EPISODE_BOARD_PREFIX)) {
     assertEpisodeAsset({ userId, ref, media: verified, start: false });
     // 进入制作后仍可能更换定妆主图，派生四栏图须继续对应当前已审主图。
-    if (ref.imageLayout === CHARACTER_SHEET_INTENT) {
+    if (
+      ref.imageLayout === CHARACTER_SHEET_INTENT &&
+      verified.variant.role === "derived"
+    ) {
       const base = await db.libraryAssetVariant.findFirst({
         where: {
           userId,

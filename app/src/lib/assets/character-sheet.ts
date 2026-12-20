@@ -1,4 +1,6 @@
 export const CHARACTER_SHEET_INTENT = "character-sheet";
+// 全剧直接生成的四栏卡可以作为主图入库，布局由服务端媒体来源确定。
+export const SERIES_SHEET_SOURCE = "creation_series_sheet";
 export const CHARACTER_SHEET_LABEL = "四栏视频角色参考图";
 export const CHARACTER_SHEET_RATIOS = ["16:9", "7:4", "3:2", "21:9"] as const;
 

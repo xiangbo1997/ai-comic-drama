@@ -1,3 +1,5 @@
+import { resolveStyleId } from "@/lib/prompts/style-packs";
+import { classifyFrameStyle } from "@/services/agents/vision-reviewer";
 import { prisma } from "@/lib/prisma";
 import { getUserImageConfig, getUserLLMConfig } from "@/lib/ai-config";
 import { getSystemConfig } from "@/lib/system-config";
@@ -160,18 +162,31 @@ export async function executeLocationTool(
       fileType: "image",
       userId: input.userId,
     });
+  // 供应商已经返回图片，风格不合格时保留真实回执和费用，但不选为场景参考。
+  const liveAction = resolveStyleId(project.style) === "realistic";
+  const vision = liveAction
+    ? await getUserLLMConfig(input.userId, input.options.llmConfigId).catch(
+        () => null
+      )
+    : null;
+  const usable =
+    !liveAction ||
+    (!!vision &&
+      (await classifyFrameStyle(imageUrl, vision)) === "live_action");
   const locationId = location.id;
   const previousUrl = location.imageUrl;
   const selected = await prisma.$transaction(async (tx) => {
     // 已提交的唯一任务允许收尾，但不能盖过用户运行中选的新背景。
-    const updated = await tx.projectLocation.updateMany({
-      where: {
-        id: locationId,
-        projectId: input.projectId,
-        imageUrl: previousUrl,
-      },
-      data: { imageUrl },
-    });
+    const updated =
+      usable &&
+      (await tx.projectLocation.updateMany({
+        where: {
+          id: locationId,
+          projectId: input.projectId,
+          imageUrl: previousUrl,
+        },
+        data: { imageUrl },
+      }));
     if (cost > 0)
       await chargeCredits(tx, {
         userId: input.userId,
@@ -181,16 +196,18 @@ export async function executeLocationTool(
         sourceId: taskId,
         note: `背景参考（${location.locationKey}）`,
       });
-    return updated.count > 0;
+    return updated && updated.count > 0;
   });
   return {
     taskId,
     actualCost: cost,
     ...(selected ? {} : { requiresReview: true }),
     artifact: {
-      title: selected
-        ? "背景参考已生成"
-        : "背景已被手动修改，新图保存在任务结果中",
+      title: !usable
+        ? "场景图未通过真人画风检查，已保留生成结果，请检查后重新制作"
+        : selected
+          ? "背景参考已生成"
+          : "背景已被手动修改，新图保存在任务结果中",
       imageUrl,
       locationId,
       selected,

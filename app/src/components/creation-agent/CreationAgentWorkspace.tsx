@@ -908,7 +908,7 @@ function CanvasCard({
           width={192}
           height={110}
           unoptimized
-          className="mb-2 h-24 w-full rounded-md object-cover"
+          className="mb-2 h-24 w-full rounded-md bg-black/20 object-contain"
         />
       )}
       <button
@@ -930,7 +930,13 @@ function CanvasCard({
           href={node.href}
           className="mt-2 inline-flex items-center gap-1 text-xs text-sky-300 underline-offset-2 hover:underline"
         >
-          {node.type === "export" ? "播放或下载" : "打开"}
+          {node.type === "export"
+            ? "播放或下载"
+            : node.type === "asset"
+              ? node.image
+                ? "查看资产图片"
+                : "打开资产制作"
+              : "打开"}
           <ExternalLink size={11} />
         </a>
       )}

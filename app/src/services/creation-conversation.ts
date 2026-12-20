@@ -5,6 +5,7 @@ import {
 } from "./creation-series";
 import { randomUUID } from "node:crypto";
 import { Prisma, type GenerationTask } from "@prisma/client";
+import { assetLibraryHref, ASSET_LIBRARIES } from "@/lib/assets/library";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { createLogger } from "@/lib/logger";
@@ -635,15 +636,19 @@ async function creationNodes(
           UNKNOWN: "结果待核对",
         } as Record<string, string>
       )[plan.status];
+    const library = ASSET_LIBRARIES.find((entry) => entry.kind === asset.kind);
     nodes.push({
       type: "asset",
       id: "asset:" + asset.id,
       title: asset.name,
-      detail: mediaId ? "已选主图" : detail || "资产设定已保存",
+      detail: mediaId ? "主图已入库" : detail || "仅有文字设定，尚未选定主图",
       ...(mediaId && {
         image: "/api/asset-media/" + encodeURIComponent(mediaId) + "/content",
       }),
-      href: `/asset-creation?assetId=${asset.id}&kind=${asset.kind}`,
+      href:
+        mediaId && library
+          ? assetLibraryHref(library.kind, { assetId: asset.id })
+          : `/asset-creation?assetId=${asset.id}&kind=${asset.kind}`,
       dependsOn: ["script"],
     });
   }

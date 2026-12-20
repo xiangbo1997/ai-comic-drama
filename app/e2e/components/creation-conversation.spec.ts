@@ -220,6 +220,21 @@ for (const width of [375, 1440]) {
       nodes: [
         { id: "script", title: "完整剧本", type: "script" },
         {
+          id: "asset:a",
+          type: "asset",
+          title: "桂芳",
+          image: "/api/asset-media/card/content",
+          detail: "主图已入库",
+          href: "/assets/characters?assetId=a",
+        },
+        {
+          id: "asset:b",
+          type: "asset",
+          title: "钥匙",
+          detail: "仅有文字设定，尚未选定主图",
+          href: "/asset-creation?assetId=b&kind=prop",
+        },
+        {
           id: "storyboard:9",
           title: "第 9 集故事板",
           type: "storyboard",
@@ -296,5 +311,15 @@ for (const width of [375, 1440]) {
       page.getByRole("button", { name: "第 9 集故事板" })
     ).toHaveAttribute("aria-pressed", "true");
     if (width < 768) await expect(panel).toBeHidden();
+    await expect(
+      page.getByRole("link", { name: "查看资产图片" })
+    ).toHaveAttribute("href", "/assets/characters?assetId=a");
+    await expect(page.getByRole("img", { name: "桂芳" })).toHaveAttribute(
+      "src",
+      "/api/asset-media/card/content"
+    );
+    await expect(
+      page.getByRole("link", { name: "打开资产制作" })
+    ).toHaveAttribute("href", "/asset-creation?assetId=b&kind=prop");
   });
 }

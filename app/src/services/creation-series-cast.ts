@@ -112,7 +112,8 @@ export async function seriesCastPlan(
             prior?.status === "FAILED" || checkExisting ? prior?.id : undefined,
         }),
       taskId: prior && prior.status !== "FAILED" ? prior.id : undefined,
-      ready: ready && !checkExisting,
+      // 非真人卡已有结果也要经过入库步骤，不重复调用生图。
+      ready: false,
       ...(checkExisting && { checkExisting }),
       maxCost:
         ready && !checkExisting

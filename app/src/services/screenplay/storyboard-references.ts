@@ -2,7 +2,10 @@ import type { Prisma } from "@prisma/client";
 import { sceneProductionFacts } from "@/lib/screenplay/production-manifest";
 import { prisma } from "@/lib/prisma";
 import { assetVariantScope } from "@/lib/assets/authoring";
-import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
+import {
+  CHARACTER_SHEET_INTENT,
+  SERIES_SHEET_SOURCE,
+} from "@/lib/assets/character-sheet";
 import { assetApprovedForScope } from "@/lib/assets/contracts";
 import type { AssetKind, AssetScope } from "@/lib/assets/types";
 import { parseTraditionalScript } from "@/lib/timed-storyboard";
@@ -162,8 +165,9 @@ export async function personalStoryboardReferences(
               variant: variant.name,
               variantId: variant.id,
               isSheet:
+                item.source === SERIES_SHEET_SOURCE ||
                 (variant.axes as Record<string, unknown>)?.intent ===
-                CHARACTER_SHEET_INTENT,
+                  CHARACTER_SHEET_INTENT,
               mediaId: item.id,
               revisionId: variant.revisionId,
               contentHash: item.contentHash,

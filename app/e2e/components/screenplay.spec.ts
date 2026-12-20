@@ -1223,6 +1223,13 @@ test("另一编辑器未保存时全部生成入口禁用，锁稿修订与润�
 
 test("只有失败候选的单元画布不称正文已保存", async ({ page }) => {
   const state = snapshot();
+  // 分集画布由已保存且已同步的全剧规划提供。
+  state.artifacts.push({
+    ...state.artifacts[0],
+    kind: "plan",
+    id: "plan-1",
+    revisionId: "plan-revision-1",
+  });
   state.units = [
     {
       id: "u1",

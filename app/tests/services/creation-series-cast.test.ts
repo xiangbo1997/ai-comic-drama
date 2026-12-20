@@ -89,6 +89,13 @@ it("明确动漫项目无须真人审核", async () => {
     ...run,
     brief: { ...run.brief, style: "anime" },
   });
-  expect(card).toMatchObject({ ready: true, taskId: "old", maxCost: 0 });
+  expect(card).toMatchObject({ ready: false, taskId: "old", maxCost: 0 });
+  await verifySeriesPortrait(
+    "u",
+    { ...run, brief: { ...run.brief, style: "anime" } },
+    card,
+    "old.jpg"
+  );
+  expect(card.ready).toBe(true);
   expect(mocks.classify).not.toHaveBeenCalled();
 });

@@ -1,6 +1,9 @@
 import type { Prisma } from "@prisma/client";
 import { assetVariantScope } from "@/lib/assets/authoring";
-import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
+import {
+  CHARACTER_SHEET_INTENT,
+  SERIES_SHEET_SOURCE,
+} from "@/lib/assets/character-sheet";
 import { assetApprovedForScope } from "@/lib/assets/contracts";
 import type { AssetKind, AssetScope } from "@/lib/assets/types";
 import { MUSE_VIDEO_MAX_REFERENCES } from "@/lib/muse2api-settings";
@@ -19,6 +22,7 @@ type NamedAsset = { kind: AssetKind; name: string };
 type EpisodeAssetWarning = NamedAsset & { cardId: string; message: string };
 
 type EpisodeMedia = {
+  source?: string;
   id: string;
   userId: string;
   variantId: string;
@@ -97,15 +101,18 @@ export function assertEpisodeAsset({
   )
     throw new WritingHttpError("参考图或所选素材版本已变化，请重新选图。", 409);
   const axes = variant.axes as Record<string, unknown>;
-  const isSheet = axes?.intent === CHARACTER_SHEET_INTENT;
+  const seriesSheet =
+    media.source === SERIES_SHEET_SOURCE && variant.role === "base";
+  const isSheet = seriesSheet || axes?.intent === CHARACTER_SHEET_INTENT;
   // 四栏身份由素材版本决定。客户端删除布局标记也不能将四栏图改成起始画面。
   if (
     isSheet !== (ref.imageLayout === CHARACTER_SHEET_INTENT) ||
     (isSheet &&
       (asset.kind !== "character" ||
-        variant.role !== "derived" ||
-        !Array.isArray(variant.parentMediaIds) ||
-        !variant.parentMediaIds.length)) ||
+        (!seriesSheet &&
+          (variant.role !== "derived" ||
+            !Array.isArray(variant.parentMediaIds) ||
+            !variant.parentMediaIds.length)))) ||
     (!isSheet && variant.role !== "base")
   )
     throw new WritingHttpError("请重新选择已确认的主图或四栏角色参考图。", 409);

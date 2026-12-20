@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   project: vi.fn(),
+  classify: vi.fn(),
   scenes: vi.fn(),
   locations: vi.fn(),
   location: vi.fn(),
@@ -16,6 +17,9 @@ const mocks = vi.hoisted(() => ({
   task: vi.fn(),
   run: vi.fn(),
   updateScene: vi.fn(),
+}));
+vi.mock("@/services/agents/vision-reviewer", () => ({
+  classifyFrameStyle: mocks.classify,
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -96,6 +100,27 @@ beforeEach(() => {
   mocks.updateScene.mockResolvedValue({ count: 1 });
 });
 describe("自主执行场景工具", () => {
+  it.each(["illustration", null, "live_action"])(
+    "真人场景按实图结果决定是否采用 %s",
+    async (style) => {
+      mocks.project.mockResolvedValue({
+        id: "p",
+        style: "国产都市写实风格",
+        aspectRatio: "9:16",
+      });
+      mocks.classify.mockResolvedValue(style);
+      const result = await executeLocationTool(input, "task");
+      expect(mocks.charge).toHaveBeenCalledOnce();
+      expect(mocks.updateLocation).toHaveBeenCalledTimes(
+        style === "live_action" ? 1 : 0
+      );
+      expect(!!result.requiresReview).toBe(style !== "live_action");
+      expect(result.artifact).toMatchObject({
+        selected: style === "live_action",
+        imageUrl: "https://assets.example.test/plate.png",
+      });
+    }
+  );
   const legacyScenes = () => [
     { id: "s1", order: 0, locationKey: "剑悬颈", description: "刑台：剑悬颈" },
     { id: "s2", order: 1, locationKey: "下令", description: "刑台：下令" },

@@ -1,3 +1,4 @@
+import { archiveSeriesImage } from "./creation-series-assets";
 import { randomUUID } from "node:crypto";
 import {
   seriesCastPlan,
@@ -68,6 +69,7 @@ type Episode = {
   retryAt?: number;
   parked?: boolean;
   timeline?: number;
+  archivedLocations?: string[];
 };
 type Series = {
   status: Stage;
@@ -688,6 +690,23 @@ async function advanceEpisode(
     }
     const execution = await readAssistantExecution(userId, e.executionId);
     if (execution.projectId !== projectId) throw Error("任务与本集不匹配。");
+    // 以已落库的地点任务为准。只同步实际生成的场景图，不把剧情分镜充当空景或道具。
+    for (const step of execution.steps) {
+      if (
+        step.kind !== "location" ||
+        step.status !== "completed" ||
+        !step.taskId ||
+        e.archivedLocations?.includes(step.taskId)
+      )
+        continue;
+      await archiveSeriesImage({
+        userId,
+        runId: run.id,
+        taskId: step.taskId,
+        projectId,
+      });
+      (e.archivedLocations ??= []).push(step.taskId);
+    }
     if (execution.status === "planned") {
       await verify();
       if (execution.plan.fingerprint !== e.fingerprint)
@@ -860,6 +879,14 @@ export async function stepSeries(id: string) {
                 ?.imageUrl;
               if (!imageUrl) throw Error("定妆图结果缺少图片，请检查。");
               await verifySeriesPortrait(userId, run, member, imageUrl);
+              if (member.ready && member.taskId)
+                await archiveSeriesImage({
+                  userId,
+                  runId: run.id,
+                  projectId: run.result.episodes[0].projectId,
+                  taskId: member.taskId,
+                  characterId: member.id,
+                });
             } else if (Date.now() - result.updatedAt.getTime() > 20 * 60000)
               throw Error(member.name + " 的定妆图待核对，未重复提交。");
           }

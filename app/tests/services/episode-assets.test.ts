@@ -287,6 +287,31 @@ describe("整集制作素材", () => {
     await expect(resolve()).rejects.toMatchObject({ status: 409 });
   });
 
+  it("主创作直接保存的四栏角色主图只能作为外观参考", async () => {
+    const entry = { ...image(base), source: "creation_series_sheet" };
+    const {
+      cards: [bound],
+    } = await bindEpisodeAssets(
+      "u",
+      episode(),
+      [card],
+      db([asset], [base], [entry])
+    );
+    const ref = bound.references[0];
+    expect(ref.imageLayout).toBe(CHARACTER_SHEET_INTENT);
+    const media = {
+      ...entry,
+      variant: { ...base, revision: { assetId: "x", id: "r", asset } },
+    };
+    const input = { media, ref, userId: "u", start: false };
+    expect(() => assertEpisodeAsset(input)).not.toThrow();
+    expect(() => assertEpisodeAsset({ ...input, start: true })).toThrow(
+      "四栏图"
+    );
+    expect(() =>
+      assertEpisodeAsset({ ...input, ref: { ...ref, imageLayout: undefined } })
+    ).toThrow();
+  });
   it("服务端拒绝冒用、撤审及起画四栏", async () => {
     const {
       cards: [next],
