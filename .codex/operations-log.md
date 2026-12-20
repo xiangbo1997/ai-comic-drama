@@ -2737,3 +2737,9 @@ Init confirmed all five MCP servers configured. Context7 returned quota errors. 
 - 运行 `pnpm db:generate` 和生产构建，重启 `ai-comic-drama.service`。服务 PID 为 551949，`ActiveState=active`，`SubState=running`，`NRestarts=0`。
 - 2026-12-20 15:58 UTC 收尾复核。`GET http://127.0.0.1:3100/api/health` 返回 200 和 commit `053676b`。两个导演计划接口在未登录状态均返回 401。没有提交真实媒体生成、没有重复提交外部任务。
 - 既有生产日志中的 Redis 与 Langfuse 未配置警告仍存在，本轮未引入新的服务错误。
+
+## 2026-12-20 主导演 Agent 公网复核
+
+- `https://comic.cloudsentryai.com/api/health` 返回 200，commit 为 `053676b`。
+- `https://comic.cloudsentryai.com/` 返回 200。
+- 公网计划和事件接口在未登录状态均返回 401 `请先登录`。

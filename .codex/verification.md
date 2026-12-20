@@ -3391,3 +3391,9 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 数据库安全性：生产备份已保存。检测到 Prisma schema 漂移后没有接受数据丢失执行 `db push`，只应用 `AssistantRequest.director` 的幂等增量列。
 - 工作区仍有既有未跟踪目录 `.codex/artifacts/`、`.codex/settings.local.json`、`.codex/tasks/`、`0/`、`img/`、`picture/`。这些目录没有被加入本次业务提交。
 - 结论：P1 第一批已达到上线验收。已知未完成项是统一 creation-conversation、知识条目证据层、完整 G0-G12 阶段图和系列级事件流，后续需单独开发验收。
+
+### 公网复核补充
+
+- `https://comic.cloudsentryai.com/api/health` 返回 200，commit `053676b`。
+- 公网首页返回 200。
+- `GET /api/assistant/plans/{requestId}` 和 `GET /api/assistant/plans/{requestId}/events` 在未登录状态均返回 401，鉴权边界生效。
