@@ -944,3 +944,7 @@ Checked commit and current production topology with sequential-thinking. Use a s
 
 ## 2026-12-20 分集制作与交付
 范围是已有视频入口。复用镜头审核和服务端冲突校验，资料绑定实际导出任务。发布之前核对源码范围、任务、路由与健康，备份旧构建供回滚。已触发 sequential-thinking。
+
+## 2026-12-20 主导演 Agent 设计
+
+用户的目标是项目总导演，而不是固定短语映射器。分析结论是把现有 assistant、creation-conversation、creation-agent 和 assistant-execution 统一到导演运行时，模型只负责理解和提出决策，领域服务负责校验和落库，worker 负责长任务。知识体系必须区分通用导演知识、项目圣经、版本事实、连续性、生产能力、用户偏好和建议，并为每条知识保存范围、来源、版本、证据、置信度、锁定与过时状态。自然语言先归一为 DirectorRequest，再生成计划，按副作用确认后调用工具。已将这些结论写入 `docs/main-director-agent-design-v0.3.md`。同时核对生产构建不完整导致的短暂 404，构建完成后健康检查恢复 200。

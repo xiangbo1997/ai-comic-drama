@@ -3370,3 +3370,11 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 线上发布标识为 `episode-studio-20261220-r2`，构建 ID `KEhrsL35y0DZ2d0uYzKQi`。回退构建保存在 `/backup/ai-comic-director-20261220.ESCz69/old-live.next`，本轮候选构建保存在 `/backup/ai-comic-director-20261220.ESCz69/new-live.next-r3`。
 - 发布后本机 `/api/health` 返回 `200`、`ok:true`、commit `episode-studio-20261220-r2`。未登录 `/api/projects/probe/video-board/manifest` 返回 `401`，`/editor/probe` 返回 `307` 到登录页，systemd `ai-comic-drama.service` 为 active/running，`NRestarts=0`。
 - 工作区仍保留未纳入本次提交的 `.codex/artifacts/`、`.codex/settings.local.json`、`.codex/tasks/`、`0/`、`img/`、`picture/`，避免把本地设置、审计大文件和素材带入远端。
+
+## 2026-12-20 主导演 Agent 总体设计 v0.3
+
+- 按用户要求将主 Agent 重新定位为整个漫剧项目的总导演，设计文档为 `docs/main-director-agent-design-v0.3.md`。
+- 文档覆盖统一导演运行时、自然语言 DirectorRequest、知识分层与条目合同、冲突和过时处理、专业导演能力、工具合同、G0-G12 阶段图、确认门禁、任务反馈、API 资源、实施顺序和验收标准。
+- 设计复用现有 `assistant-agent`、`assistant-tools`、`assistant-reply`、`creation-conversation`、`creation-agent`、`assistant-execution`、写作工作区、资产、分镜和 `GenerationTask`，明确当前缺口是统一运行时与结构化知识层，而不是继续堆固定关键词。
+- 本轮只新增设计文档，没有修改应用代码、Prisma schema、数据库数据、用户素材或付费生成任务。文档已通过 Prettier 检查和 `git diff --check`。
+- 生产服务检查时发现先前构建尚未完整生成，期间本机路由短暂返回 404。构建完成后 `ai-comic-drama.service` 的新 PID 为 430060，服务 active/running。`GET /api/health` 返回 `200` 与 `{"ok":true,"commit":"episode-studio-20261220-r2"}`，`/` 返回 200，未登录助手接口返回 401，未登录创作入口返回 307。日志显示启动配置校验通过，未见新的 creation-conversation 数据库超时。

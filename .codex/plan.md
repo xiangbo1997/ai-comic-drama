@@ -2607,3 +2607,12 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 - [x] 定位“重新生成剧本”被回退为制作状态查询的问题，保留原稿和历史版本。
 - [x] 增加明确重写指令与自然语言主 Agent 受限意图解析，询问保持只读，单集请求给出剧本入口。
 - [x] 完成创作对话单测、PostgreSQL 持久化回归、桌面/手机 Playwright 回归、类型检查和生产构建。
+
+## 2026-12-20 主导演 Agent 总体设计 v0.3
+
+- [x] 触发 sequential-thinking，核对现有 Agent、工具、对话、任务和制作阶段基础。
+- [x] 明确主 Agent 是漫剧项目总导演，包含专业判断、知识体系、统一规划和可靠执行，而不是固定按钮解析器。
+- [x] 新增 `docs/main-director-agent-design-v0.3.md`，覆盖 Director Runtime、知识条目、请求/计划/事件合同、G0-G12 阶段图、工具门禁、反馈恢复、API 和分期。
+- [x] 设计文档通过 Prettier 和 `git diff --check`。
+- [x] 构建完成后核对 Web 路由和服务健康，确认本机健康 200、首页 200、助手 401、创作入口 307。
+- [ ] 下一阶段按 P0/P1 落地统一导演协议，需先实现 DirectorRequest、DirectorPlan、DirectorEvent 和与现有创作入口的兼容适配。

@@ -2715,3 +2715,11 @@ Init confirmed all five MCP servers configured. Context7 returned quota errors. 
 - 发现并删除未跟踪的嵌套 `app/app/src/app/api/projects/[id]/video-board/manifest/route.ts`，避免 Next 错选路由根。修复后构建完整生成 99 个页面。
 - 2026-12-20 15:07 UTC 发布 `episode-studio-20261220-r2`，构建 ID `KEhrsL35y0DZ2d0uYzKQi`。健康、401 鉴权、307 入口和 systemd 状态均通过。保留 `/backup/ai-comic-director-20261220.ESCz69/new-live.next-r3`。
 - 按用户要求准备将当前代码提交到远端，排除本地设置、`.codex/artifacts/`、素材图片和临时 `0/` 目录。
+
+## 2026-12-20 主导演 Agent 总体设计 v0.3
+
+- 用户明确主 Agent 应是整个漫剧项目的总导演，能以自然语言对话、理解导演专业知识、分析和决策，并调用工具完成全流程。
+- 已触发 sequential-thinking，核对现有助手、创作对话、剧本队列、单集自动制作、工具注册、技能读取、任务恢复和制作文档。
+- 新增 `docs/main-director-agent-design-v0.3.md`。设计采用统一 Director Runtime、结构化 DirectorRequest/Plan/Event、分层知识条目、专业 Agent 阶段图和有副作用合同，保留现有领域服务作为事实源。
+- 本轮为设计阶段，未改业务代码、数据库或依赖，未发起真实模型/媒体付费任务。
+- 发现服务重启期间 `.next` 曾不完整并导致本机路由 404。构建完成后服务自动恢复，`/api/health` 200，首页 200，助手 401 边界和创作入口 307 边界通过。
