@@ -1,7 +1,56 @@
 import { expect, test } from "@playwright/test";
 import type { CreationConversation } from "../../src/lib/creation-conversation";
+import {
+  createDirectorRequest,
+  createDirectorSession,
+  finishDirectorSession,
+} from "../../src/lib/director";
 
 for (const width of [375, 1440]) {
+  test(`${width}px 显示创作对话的总导演计划状态`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 });
+    const director = finishDirectorSession(
+      createDirectorSession(
+        createDirectorRequest({
+          requestId: "00000000-0000-4000-8000-000000000001",
+          scope: { type: "project", id: "project-1" },
+          content: "制作全剧视频",
+        })
+      ),
+      { toolCalls: ["plan_production"] }
+    );
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "director-plan",
+          message: "制作全剧视频",
+          status: "ready",
+          director,
+          receipt: { text: "制作计划已生成，等待确认。" },
+        },
+      ],
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({ json: data })
+    );
+    await page.goto("/creation-conversation.html");
+    const panel = page.getByRole("region", { name: "Agent 对话" });
+    await expect(panel.getByText("总导演", { exact: false })).toBeVisible();
+    await expect(panel.getByText("媒体制作", { exact: false })).toBeVisible();
+    await expect(
+      panel.getByRole("status").getByText("等待确认", { exact: false })
+    ).toBeVisible();
+    await expect(
+      panel.getByText("需要确认后执行", { exact: false })
+    ).toBeVisible();
+    await expect(
+      panel.getByText("plan_production", { exact: false })
+    ).toBeVisible();
+  });
+
   test(`${width}px 制作状态建议沿用对话，保留尚未发送的输入`, async ({
     page,
   }) => {
