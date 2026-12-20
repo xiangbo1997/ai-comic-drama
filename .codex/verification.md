@@ -3378,3 +3378,5 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 设计复用现有 `assistant-agent`、`assistant-tools`、`assistant-reply`、`creation-conversation`、`creation-agent`、`assistant-execution`、写作工作区、资产、分镜和 `GenerationTask`，明确当前缺口是统一运行时与结构化知识层，而不是继续堆固定关键词。
 - 本轮只新增设计文档，没有修改应用代码、Prisma schema、数据库数据、用户素材或付费生成任务。文档已通过 Prettier 检查和 `git diff --check`。
 - 生产服务检查时发现先前构建尚未完整生成，期间本机路由短暂返回 404。构建完成后 `ai-comic-drama.service` 的新 PID 为 430060，服务 active/running。`GET /api/health` 返回 `200` 与 `{"ok":true,"commit":"episode-studio-20261220-r2"}`，`/` 返回 200，未登录助手接口返回 401，未登录创作入口返回 307。日志显示启动配置校验通过，未见新的 creation-conversation 数据库超时。
+
+- 远端同名分支 `feat/ai-abstract-short-video` 已有并行提交 `c722e47078e189a94cac51bb2c2df628fd9ccca9`。为避免覆盖该分支，未强推或丢弃其内容。本轮发布代码以独立分支 `release/shotcraft-p2-p4-20261220` 推送，远端回读为 `057f84a244fc93c0412a650053485a728c74be1d`，包含 `7746bd7` 与 `057f84a` 两个本地提交。

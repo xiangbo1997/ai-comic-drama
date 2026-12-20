@@ -2723,3 +2723,8 @@ Init confirmed all five MCP servers configured. Context7 returned quota errors. 
 - 新增 `docs/main-director-agent-design-v0.3.md`。设计采用统一 Director Runtime、结构化 DirectorRequest/Plan/Event、分层知识条目、专业 Agent 阶段图和有副作用合同，保留现有领域服务作为事实源。
 - 本轮为设计阶段，未改业务代码、数据库或依赖，未发起真实模型/媒体付费任务。
 - 发现服务重启期间 `.next` 曾不完整并导致本机路由 404。构建完成后服务自动恢复，`/api/health` 200，首页 200，助手 401 边界和创作入口 307 边界通过。
+
+## 2026-12-20 远端提交
+
+- 同名远端分支存在并行提交 `c722e47078e189a94cac51bb2c2df628fd9ccca9`，直接推送会非快进。为避免覆盖远端内容，未使用 force push，改推独立分支 `release/shotcraft-p2-p4-20261220`。
+- GitHub 回读独立分支为 `057f84a244fc93c0412a650053485a728c74be1d`。当前工作区仅剩未纳入提交的本地审计/设置/素材目录。
