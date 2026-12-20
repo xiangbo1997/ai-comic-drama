@@ -2728,3 +2728,12 @@ Init confirmed all five MCP servers configured. Context7 returned quota errors. 
 
 - 同名远端分支存在并行提交 `c722e47078e189a94cac51bb2c2df628fd9ccca9`，直接推送会非快进。为避免覆盖远端内容，未使用 force push，改推独立分支 `release/shotcraft-p2-p4-20261220`。
 - GitHub 回读独立分支为 `057f84a244fc93c0412a650053485a728c74be1d`。当前工作区仅剩未纳入提交的本地审计/设置/素材目录。
+
+## 2026-12-20 主导演 Agent P1 第一批开发与生产上线收尾
+
+- 在现有 `assistant-agent`、`assistant-tools`、`assistant-store` 和 `creation-conversation` 基础上增量接入 `app/src/lib/director.ts`。本轮没有重置工作区，也没有覆盖既有稿件、资产或任务。
+- 提交 `053676b feat: add main director request planning`。新增导演请求解析、计划与事件持久化、实际工具调用记录，以及两个计划读取接口。
+- 生产库先备份到 `/backup/db-2026-12-20.sql.gz`，上传目录备份到 `/backup/uploads-2026-12-20.tar.gz`。由于 Prisma schema 与生产库存在漂移，停止了可能删除 7 张非空视频表的 `prisma db push`，只执行 `ALTER TABLE "AssistantRequest" ADD COLUMN IF NOT EXISTS "director" JSONB`。
+- 运行 `pnpm db:generate` 和生产构建，重启 `ai-comic-drama.service`。服务 PID 为 551949，`ActiveState=active`，`SubState=running`，`NRestarts=0`。
+- 2026-12-20 15:58 UTC 收尾复核。`GET http://127.0.0.1:3100/api/health` 返回 200 和 commit `053676b`。两个导演计划接口在未登录状态均返回 401。没有提交真实媒体生成、没有重复提交外部任务。
+- 既有生产日志中的 Redis 与 Langfuse 未配置警告仍存在，本轮未引入新的服务错误。

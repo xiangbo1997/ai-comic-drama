@@ -948,3 +948,11 @@ Checked commit and current production topology with sequential-thinking. Use a s
 ## 2026-12-20 主导演 Agent 设计
 
 用户的目标是项目总导演，而不是固定短语映射器。分析结论是把现有 assistant、creation-conversation、creation-agent 和 assistant-execution 统一到导演运行时，模型只负责理解和提出决策，领域服务负责校验和落库，worker 负责长任务。知识体系必须区分通用导演知识、项目圣经、版本事实、连续性、生产能力、用户偏好和建议，并为每条知识保存范围、来源、版本、证据、置信度、锁定与过时状态。自然语言先归一为 DirectorRequest，再生成计划，按副作用确认后调用工具。已将这些结论写入 `docs/main-director-agent-design-v0.3.md`。同时核对生产构建不完整导致的短暂 404，构建完成后健康检查恢复 200。
+
+## 2026-12-20 主导演 Agent P1 第一批收尾判断
+
+用户要求主 Agent 具备总导演的对话、分析、决策和工具调用能力。第一批采用结构化请求、计划和事件作为稳定边界，模型或现有意图服务只负责理解，现有领域服务继续负责事实、权限、版本、审核和任务写入。这样可以先修复“重新创作剧本”无反馈的问题，同时避免把固定关键词解析误认为完整导演智能体。
+
+对生产库采取最小增量策略。备份完成后发现 Prisma schema 与生产库存在漂移，`db push` 会尝试删除 7 张非空视频表，因此停止该命令，不用 `--accept-data-loss`。`AssistantRequest.director` 采用 `ADD COLUMN IF NOT EXISTS`，可重复执行且不影响已有请求。
+
+本次上线结论只覆盖 P1 第一批。计划和事件已经持久化并可查询，确认门禁和失败状态已经建立。统一创作会话、证据化知识层、G0-G12 完整阶段编排和系列级事件流仍是后续工作，不能由当前结构化协议冒充已经完成。

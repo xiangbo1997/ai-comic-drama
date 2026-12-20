@@ -2615,4 +2615,15 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 - [x] 新增 `docs/main-director-agent-design-v0.3.md`，覆盖 Director Runtime、知识条目、请求/计划/事件合同、G0-G12 阶段图、工具门禁、反馈恢复、API 和分期。
 - [x] 设计文档通过 Prettier 和 `git diff --check`。
 - [x] 构建完成后核对 Web 路由和服务健康，确认本机健康 200、首页 200、助手 401、创作入口 307。
-- [ ] 下一阶段按 P0/P1 落地统一导演协议，需先实现 DirectorRequest、DirectorPlan、DirectorEvent 和与现有创作入口的兼容适配。
+- [x] 已在下方“主导演 Agent P1 第一批开发与上线收尾”中落地 DirectorRequest、DirectorPlan、DirectorEvent 和与现有创作入口的兼容适配。
+
+## 2026-12-20 主导演 Agent P1 第一批开发与上线收尾
+
+- [x] 将项目助手接入结构化 DirectorRequest、DirectorPlan 和 DirectorEvent，保留现有创作 Agent、制作队列和项目事实源。
+- [x] 记录每轮导演请求、计划、事件和实际工具名称，并提供计划与事件查询接口。
+- [x] 保留“重新创作剧本”的兼容路径，批量或外部生成动作继续要求确认，未知任务不自动重复提交。
+- [x] 生产库只执行安全增量 SQL，新增 `AssistantRequest.director` JSONB。未执行有数据丢失风险的 `prisma db push`。
+- [x] 完成生产构建、服务重启、健康检查和未登录鉴权边界检查。
+- [x] 完成定向测试、隔离 PostgreSQL 回归、类型检查和构建验证。
+
+当前已上线 P1 第一批。统一 creation-conversation、带来源版本证据的知识条目、G0-G12 完整专业 Agent 阶段图和系列级事件流属于后续阶段，不能把它们描述为本次已完成能力。

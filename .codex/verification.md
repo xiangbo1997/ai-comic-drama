@@ -3380,3 +3380,14 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 生产服务检查时发现先前构建尚未完整生成，期间本机路由短暂返回 404。构建完成后 `ai-comic-drama.service` 的新 PID 为 430060，服务 active/running。`GET /api/health` 返回 `200` 与 `{"ok":true,"commit":"episode-studio-20261220-r2"}`，`/` 返回 200，未登录助手接口返回 401，未登录创作入口返回 307。日志显示启动配置校验通过，未见新的 creation-conversation 数据库超时。
 
 - 远端同名分支 `feat/ai-abstract-short-video` 已有并行提交 `c722e47078e189a94cac51bb2c2df628fd9ccca9`。为避免覆盖该分支，未强推或丢弃其内容。本轮发布代码以独立分支 `release/shotcraft-p2-p4-20261220` 推送，远端回读为 `057f84a244fc93c0412a650053485a728c74be1d`，包含 `7746bd7` 与 `057f84a` 两个本地提交。
+
+## 2026-12-20 主导演 Agent P1 第一批最终验证
+
+- 代码提交：`053676b3759c49c6fa32db62279870b45f988b0c`。
+- 定向 Vitest：31 项通过，覆盖导演请求解析、计划状态、剧本重写、配乐、制作计划和助手工具。收尾复跑 `tests/lib/director.test.ts`、`tests/services/assistant-tools.test.ts`、`tests/services/assistant-store.test.ts`，3 个文件 23/23 通过。
+- 隔离 PostgreSQL：`assistant-memory.postgres.ts` 11 项通过，验证导演 metadata 持久化、读取和归属范围。
+- `pnpm type-check` 通过。`pnpm build` 通过，生成 99 个页面并包含 `/api/assistant/plans/[requestId]` 与 `/api/assistant/plans/[requestId]/events`。构建保留项目既有动态文件系统追踪警告，没有新增编译错误。
+- 线上本机验证：`GET /api/health` 返回 200，响应为 `{"ok":true,"commit":"053676b"}`。未登录计划接口和事件接口均返回 401 `请先登录`。systemd 服务 active/running，重启计数为 0。
+- 数据库安全性：生产备份已保存。检测到 Prisma schema 漂移后没有接受数据丢失执行 `db push`，只应用 `AssistantRequest.director` 的幂等增量列。
+- 工作区仍有既有未跟踪目录 `.codex/artifacts/`、`.codex/settings.local.json`、`.codex/tasks/`、`0/`、`img/`、`picture/`。这些目录没有被加入本次业务提交。
+- 结论：P1 第一批已达到上线验收。已知未完成项是统一 creation-conversation、知识条目证据层、完整 G0-G12 阶段图和系列级事件流，后续需单独开发验收。
