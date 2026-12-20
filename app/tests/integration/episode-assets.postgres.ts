@@ -91,6 +91,10 @@ it("整集入口复用个人已审图，排除同名项目和异主图，撤审�
     },
   });
   const mine = await fixture(owner.id);
+  await prisma.libraryAssetMedia.update({
+    where: { id: mine.mediaId },
+    data: { source: "creation_series_sheet" },
+  });
   const project = await fixture(owner.id, standalone.id);
   await fixture(stranger.id);
   const source = "第1集\n1-1 内 日 茶馆\n周敏：坐稳了。";
@@ -115,10 +119,34 @@ it("整集入口复用个人已审图，排除同名项目和异主图，撤审�
   });
   const { document } = await readVideoBoardWorkspace(owner.id, projectId);
   const first = document.cards[0].references;
-  expect(first).toMatchObject([{ ...mine, manual: true }]);
+  expect(first).toMatchObject([
+    { ...mine, manual: true, imageLayout: "character-sheet" },
+  ]);
+  const catalog = await readVideoBoardWorkspace(owner.id, standalone.id);
+  expect(
+    catalog.assets.find((a) => a.assetId === mine.assetId)?.images[0]
+  ).toMatchObject({ imageLayout: "character-sheet", autoBind: true });
+  await expect(
+    validateVideoBoardReferences(owner.id, standalone.id, {
+      ...document,
+      cards: [{ ...document.cards[0], startImageReferenceId: first[0].id }],
+    })
+  ).rejects.toThrow("四栏图");
+  await expect(
+    validateVideoBoardReferences(owner.id, standalone.id, {
+      ...document,
+      cards: [
+        {
+          ...document.cards[0],
+          references: [{ ...first[0], imageLayout: undefined }],
+        },
+      ],
+    })
+  ).rejects.toThrow("四栏");
+
   await expect(
     validateVideoBoardReferences(owner.id, standalone.id, document)
-  ).rejects.toMatchObject({ status: 422 });
+  ).resolves.toEqual([]);
   const saved = first[0];
   first[0] = { ...saved, ...project };
   await expect(

@@ -1,9 +1,68 @@
-import { museInputIssue } from "./muse2api-settings";
+import { MUSE_VIDEO_MAX_REFERENCES, museInputIssue } from "./muse2api-settings";
+import { CHARACTER_SHEET_INTENT } from "./assets/character-sheet";
+import type { VideoBoardCard, VideoBoardReference } from "./video-board";
+import { videoBoardDirectionIssue } from "./video-board-direction";
 import { minimax2apiInputIssue } from "./minimax2api-settings";
 import {
   jimengVideoInputIssue,
   JIMENG_VIDEO_MODELS,
 } from "./jimeng-cli-settings";
+
+// 同一画板可切换模型。保留用户全部素材，按实际编译结果校验送出的图片。
+export const VIDEO_BOARD_MAX_IMAGES = 9;
+type VideoBoardModel = { protocol?: string | null; model: string };
+function imageLimit({ protocol, model }: VideoBoardModel) {
+  if (protocol === "muse2api")
+    return Math.min(VIDEO_BOARD_MAX_IMAGES, MUSE_VIDEO_MAX_REFERENCES);
+  if (protocol === "jimeng-cli")
+    return Math.min(
+      VIDEO_BOARD_MAX_IMAGES,
+      JIMENG_VIDEO_MODELS[model as keyof typeof JIMENG_VIDEO_MODELS]
+        ?.maxImages ?? VIDEO_BOARD_MAX_IMAGES
+    );
+  if (protocol === "minimax2api" && model === "minimax-h3")
+    return VIDEO_BOARD_MAX_IMAGES;
+  return 1;
+}
+
+export function videoBoardInputCheck(
+  card: Pick<
+    VideoBoardCard,
+    "duration" | "startImageReferenceId" | "predecessorCardId" | "direction"
+  > & { references?: VideoBoardReference[] },
+  compiled: { attachments: VideoBoardReference[]; submissionPrompt?: string },
+  config?: VideoBoardModel
+) {
+  const hasStart = Boolean(
+    card.startImageReferenceId || card.predecessorCardId
+  );
+  // 起画图已在编译后的附件中，只有从前卡提取的尾帧会另外占一张。
+  const images = compiled.attachments.length + (card.predecessorCardId ? 1 : 0);
+  const limit = config ? imageLimit(config) : VIDEO_BOARD_MAX_IMAGES;
+  const directionIssue = videoBoardDirectionIssue(
+    card.direction,
+    card.duration,
+    card.references ?? compiled.attachments
+  );
+  if (directionIssue) return { images, limit, hasStart, issue: directionIssue };
+  const issue =
+    card.startImageReferenceId && card.predecessorCardId
+      ? "起画图和前卡尾帧只能选一个，请在本卡设置中取消一项。"
+      : !config
+        ? "请选择可用的视频模型，再生成本卡。"
+        : videoBoardGenerationIssue({
+            protocol: config.protocol ?? "",
+            model: config.model,
+            duration: card.duration,
+            images,
+            hasStart,
+            hasCharacterSheet: compiled.attachments.some(
+              (reference) => reference.imageLayout === CHARACTER_SHEET_INTENT
+            ),
+            promptLength: compiled.submissionPrompt?.length,
+          });
+  return { images, limit, hasStart, issue };
+}
 
 export function videoBoardGenerationIssue(input: {
   protocol: string;
@@ -15,6 +74,11 @@ export function videoBoardGenerationIssue(input: {
   promptLength?: number;
 }): string | null {
   if (!input.images) return "请先选择至少一张已核对的参考图。";
+  if (
+    input.images > VIDEO_BOARD_MAX_IMAGES &&
+    imageLimit(input) === VIDEO_BOARD_MAX_IMAGES
+  )
+    return `本卡最多提交 ${VIDEO_BOARD_MAX_IMAGES} 张图片，请移除 ${input.images - VIDEO_BOARD_MAX_IMAGES} 张图片或拆分卡片。`;
   if (input.protocol === "jimeng-cli") {
     if (input.hasStart)
       return "即梦直出通道只接收普通参考图，请将画面来源改为按参考素材构图。";

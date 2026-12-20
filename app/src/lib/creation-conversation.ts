@@ -1,5 +1,7 @@
-import type { CreationRun } from "./creation-agent";
+import type { CreationStage } from "./creation-production";
 import type { SeriesVideoSource } from "./assistant-execution";
+import type { CreationRun } from "./creation-agent";
+import type { AssetDecision } from "./assets/importance";
 
 export type CreationCommand =
   | "storyboard"
@@ -17,9 +19,17 @@ export type CreationIntent = {
   view?: "segments" | "remaining" | "rough-cut";
   budget?: number;
   seriesCount?: number;
-  seriesAction?: "plan" | "confirm" | "stop" | "resume" | "status";
+  seriesAction?:
+    | "plan"
+    | "confirm"
+    | "stop"
+    | "resume"
+    | "status"
+    | "reextract";
   seriesId?: string;
   edit?: { shot: number; field: "dialogue" | "visual"; value: string };
+  assetDecisionIds?: string[];
+  assetDecisionHash?: string;
 };
 
 export type CreationShotReceipt = {
@@ -41,6 +51,9 @@ export type CreationReceipt = {
   exportTaskId?: string;
   exportAfterVideo?: boolean;
   assetPlanIds?: string[];
+  /** 资产提取 Agent 的只读方案。存在时仅展示方案，不代表已建档或扣费。 */
+  decisions?: AssetDecision[];
+  decisionSummary?: string;
   intent?: CreationIntent;
   pending?: CreationIntent;
   series?: {
@@ -49,6 +62,10 @@ export type CreationReceipt = {
     total: number;
     completed: number;
     credits: number;
+    assetDecisions?: AssetDecision[];
+    assetPlanSummary?: string;
+    reextracting?: boolean;
+    missingPropImages?: { id: string; name: string }[];
     episodes: Array<{
       episode: number;
       status: string;
@@ -56,6 +73,17 @@ export type CreationReceipt = {
       href?: string;
       download?: string;
       shots?: CreationShotReceipt[];
+      projectId?: string;
+      stage?: CreationStage;
+      sceneCount?: number;
+      checked?: number;
+      retries?: number;
+      repairRounds?: number;
+      warnings?: string[];
+      credits?: number;
+      spent?: number;
+      reserved?: number;
+      parked?: boolean;
     }>;
   };
   suggestions?: Array<
@@ -110,9 +138,58 @@ const chineseEpisodes = [
 ];
 
 const episodeReference =
-  /(?:第\s*)?(\d{1,3}|[一二三四五六七八九十]{1,3})\s*集/gu;
+  /(?:第\s*)?(\d{1,3}|[一二两三四五六七八九十]{1,3})\s*集/gu;
 const episodeSelection =
-  /^(?:第\s*)?(?:\d{1,3}|[一二三四五六七八九十]{1,3})\s*集[。！!]?$/u;
+  /^(?:第\s*)?(?:\d{1,3}|[一二两三四五六七八九十]{1,3})\s*集[。！!]?$/u;
+
+const productionProblem =
+  /失败|出错|报错|卡住|受阻|有问题|没通过|未通过|没成功|没动静|没反应|异常|无法|不动了|哪里错|排查/u;
+const question =
+  /查看|看一下|看下|看看|请问|能否|能不能|是不是|可否|可不可以|是否|有没有|已经生成|已生成|生成了|生成的|完成了|有哪些|几个|几段|几条|多久|多少|怎么|为什么|如何|建议|推荐|下一步|[？?]|吗[。！!]?$/u;
+
+export function declinedCreationAction(message: string) {
+  return /不要|先别|别(?:再|做|生成|制作|继续|停|把|给|开始|导出|合成|确认|提交)|暂不|不(?:做|生成|确认|制作|继续|同意|想|用|需要|允许|开始|必|导出|合成|提交)|禁止|无需/u.test(
+    message
+  );
+}
+
+/** 讨论只返回建议。模型回复不能反过来成为执行、修改或确认指令。 */
+export function isCreationDiscussion(message: string) {
+  if (productionProblem.test(message) || /进度|状态|积分|预算/u.test(message))
+    return false;
+  return (
+    /讨论|聊聊|商量|给点创作建议|你觉得|你怎么看/u.test(message) ||
+    (question.test(message) &&
+      /故事|设定|题材|人设|主角|人物|角色|台词|反转|情节|剧情|冲突|动机|结局|节奏|画风|风格|镜头语言/u.test(
+        message
+      ))
+  );
+}
+
+export function isAssetExtractionPlanRequest(message: string) {
+  const normalized = message.normalize("NFKC").trim();
+  return (
+    /(?:资产提取|提取资产|关键资产|值得提取|提取方案|美术资产).*(?:分析|看看|哪些|什么|方案|建议|先提取)/u.test(
+      normalized
+    ) ||
+    /(?:哪些|什么)(?:资产|.*资产).*提取|资产.*值得提取/u.test(normalized) ||
+    /(?:精简|筛选|去掉多余的?|减少)(?:一下)?(?:全剧)?资产|资产(?:是不是)?太多/u.test(
+      normalized
+    ) ||
+    /(?:先|请|帮我)?提取(?:一下)?(?:关键|主要|可复用)?资产/u.test(normalized)
+  );
+}
+
+export function isAssetImageGenerationRequest(message: string) {
+  const normalized = message.normalize("NFKC");
+  return (
+    /(?:生成|制作|画|出|补齐).*(?:资产|主图|参考图|角色图|场景图)/u.test(
+      normalized
+    ) || /资产.*(?:出图|生图|主图)/u.test(normalized)
+  );
+}
+
+export const reextractSeriesMessage = "重新提取资产并核价";
 
 export function seriesConfirmation(message: string) {
   return message
@@ -125,6 +202,7 @@ export function seriesConfirmation(message: string) {
 
 function episodeNumber(value: string) {
   if (/^\d+$/u.test(value)) return Number(value);
+  if (value === "两") return 2;
   const parts = value.split("十");
   if (parts.length === 1) {
     const number = chineseEpisodes.indexOf(value);
@@ -148,7 +226,7 @@ export function resolveCreationIntent(
     .match(
       /^(?:请|帮我)?(?:把)?第\s*(\d{1,3})\s*集(?:分镜|故事板)\s*[,，、]?\s*(?:的)?第\s*(\d{1,3})\s*镜(?:的)?(台词|画面)(?:改为|改成|改作)[：:]?\s*(?:「([^」]+)」|“([^”]+)”|"([^"]+)"|(.+))$/u
     );
-  if (edit)
+  if (edit && !(edit[7] && /(?:[?？]|吗[。！!]?)$/u.test(message)))
     return {
       command: "edit_storyboard",
       episode: Number(edit[1]),
@@ -160,8 +238,14 @@ export function resolveCreationIntent(
     };
   const episodes = [...message.matchAll(episodeReference)];
   const episode = episodes[0] ? episodeNumber(episodes[0][1]) : undefined;
-  const budgetMatch = message.match(/(\d{1,5})\s*(?:个)?积分/u);
-  const budget = budgetMatch ? Number(budgetMatch[1]) : undefined;
+  // 多个报价或小数不能截取末尾数字作为可用预算。
+  const budgets = [
+    ...message.matchAll(/([+-]?\d+(?:[.,]\d+)*)\s*(?:个)?积分/gu),
+  ];
+  const budget =
+    budgets.length === 1 && /^\d{1,5}$/u.test(budgets[0][1])
+      ? Number(budgets[0][1])
+      : undefined;
   // 只有服务端当前待确认的计划能被确认。新计划不能从历史对话继承授权。
   const seriesConfirm = seriesConfirmation(message);
   if (pending?.command === "series") {
@@ -174,10 +258,10 @@ export function resolveCreationIntent(
     // 禁止后面的单集预算和集号补全逻辑把“继续”“10集”变成对整剧的授权。
     pending = undefined;
   }
-  if (/^确认全剧制作/u.test(message)) return;
+  if (/^确认全剧制作/u.test(message) || declinedCreationAction(message)) return;
 
   const range = message.match(
-    /(?:第\s*)?(\d{1,3}|[一二三四五六七八九十]{1,3})\s*集?\s*(?:到|至|-|~|—)\s*(?:第\s*)?(\d{1,3}|[一二三四五六七八九十]{1,3})\s*集/u
+    /(?:第\s*)?(\d{1,3}|[一二两三四五六七八九十]{1,3})\s*集?\s*(?:到|至|-|~|—)\s*(?:第\s*)?(\d{1,3}|[一二两三四五六七八九十]{1,3})\s*集/u
   );
   if (
     range &&
@@ -185,28 +269,43 @@ export function resolveCreationIntent(
       message.replace(range[0], "").match(episodeReference))
   )
     return;
-  const count = range ? episodeNumber(range[2]) : episode;
   const whole =
-    /全剧|整剧|全流程|整个流程|整部剧|整套流程|所有集|全部集数|每集|逐集/u.test(
+    /全剧|整剧|全流程|整个流程|整部剧|整套流程|所有集|全部集数|每集|逐集|全程自动/u.test(
       message
     );
   const output = /视频|成片|MP4/iu.test(message);
   // “第10集”是序号，“10集都做成片”是总量，不能把两个不连续的集号当范围。
   const quantity = episodes.length === 1 && !episodes[0][0].startsWith("第");
+  const count = range
+    ? episodeNumber(range[2])
+    : quantity
+      ? episode
+      : undefined;
+  const endToEnd =
+    /从(?:创意|创作|故事|构思|剧本|脚本|零).*?(?:到|直至)(?:成片|交付|导出|视频|剪辑)|(?:自主|自动|全程|全部|完整|整个).*?(?:漫剧|短剧)制作/u.test(
+      message
+    ) ||
+    (/(?:制作|生成|做成|做一部|创作|拍一部|交付|产出).*?漫剧/u.test(message) &&
+      !/只(?:写|做)|漫剧(?:的)?(?:剧本|脚本|大纲|分镜|故事板|设定|方案)/u.test(
+        message
+      ));
   const series =
     !!range ||
+    (endToEnd && (!episodes.length || quantity)) ||
     (whole && (output || /制作|进度|全流程|整个流程|状态/u.test(message))) ||
     (quantity && (output || /集(?:都|全部).*制作/u.test(message))) ||
     (output && /全部|所有/u.test(message) && !episodes.length);
   if (series) {
     if (
-      /不要|先别|别(?:再|做|生成|制作|继续|停|把|给|开始)|暂不|不(?:要|做|生成|确认|制作|继续|同意|想|用|需要|允许|开始|必)|禁止|无需/u.test(
-        message
-      )
-    )
-      return;
-    if (
-      /进度|状态|查询|查看|看一下|看看|看下|请问|如何|能否|能不能|是否|是不是|可否|可不可以|可以吗|有没有|建议|推荐|哪个|哪些|剩余|还剩|多少|几集|几条|怎么|为什么|吗|[?]|生成了|完成了|做到哪|好了没|做完了|需要多久/u.test(
+      question.test(message) ||
+      // 故事里的挫折并非任务报错。明确创作漫剧时只核对制作相关的报错。
+      (productionProblem.test(message) &&
+        (!endToEnd ||
+          /(?:制作|生成|出图|视频|导出|提交|审核|任务|成片)(?:时|又|一直|已)?(?:失败|异常|出错|报错|卡住|没通过)/u.test(
+            message
+          ))) ||
+      isCreationDiscussion(message) ||
+      /进度|状态|查询|哪个|哪些|剩余|还剩|几集|做到哪|好了没|做完了/u.test(
         message
       )
     )
@@ -248,7 +347,9 @@ export function resolveCreationIntent(
     /^(?:确认|同意|开始|可以|继续)[。！!]?$/u.test(message)
   )
     return pending;
-  if (pending && episodeSelection.test(message)) return { ...pending, episode };
+  // 仅补全集号，不能把上一次对其他集的报价视为本次授权。
+  if (pending && episodeSelection.test(message))
+    return { command: pending.command, episode };
   if (
     /^(?:(?:请|帮我)\s*)?(?:停止|暂停|取消)(?:制作|任务|后续步骤)?[。！!]?$/u.test(
       message
@@ -273,10 +374,8 @@ export function resolveCreationIntent(
       : /片段|分段/u.test(message)
         ? "segments"
         : undefined;
-  const question =
-    /查看|看一下|看下|看看|请问|能否|能不能|是否|有没有|已经生成|已生成|生成了|生成的|完成了|有哪些|几个|几段|几条|怎么做|如何|建议|推荐|下一步|[？?]|(?:吗|多少|怎么)[。！!]?$/u.test(
-      message
-    );
+  const asking = question.test(message) || isCreationDiscussion(message);
+  const issue = productionProblem.test(message);
   const requestsVideo =
     videoOperation &&
     /^(?:(?:请|帮我|给我|把|为|先|再|继续)\s*)*(?:生成|补齐|做|开始|制作|跑|渲染)(?!的|了|过)/u.test(
@@ -284,13 +383,21 @@ export function resolveCreationIntent(
     );
   if (
     /进度|做到哪|怎么样了|状态/u.test(message) ||
+    (episode !== undefined && isCreationDiscussion(message)) ||
     view === "rough-cut" ||
-    (view && (!requestsVideo || question)) ||
-    (question && /制作|视频|剪辑|推荐|建议|下一步/u.test(message))
+    (view && (!requestsVideo || asking)) ||
+    (issue &&
+      (previous ||
+        episode !== undefined ||
+        /制作|任务|视频|全剧|导出|分镜|资产|画板|审核/u.test(message))) ||
+    (asking &&
+      /制作|生成|视频|剪辑|推荐|建议|下一步|分镜|故事板|资产|参考图|角色图|场景图|合成|导出|成片/u.test(
+        message
+      ))
   )
     return {
       command: "status",
-      episode: episode ?? (view ? previous?.episode : undefined),
+      episode: episode ?? (view || issue ? previous?.episode : undefined),
       ...(view && { view }),
     };
   if (
@@ -307,6 +414,8 @@ export function resolveCreationIntent(
       message
     )
   )
+    return { command: "assets", episode, budget };
+  if (/资产.*(?:出图|生图|主图)/u.test(message))
     return { command: "assets", episode, budget };
   if (
     /分镜|故事板/u.test(message) &&

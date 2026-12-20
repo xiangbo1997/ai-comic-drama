@@ -4,11 +4,18 @@ import {
   SERIES_SHEET_SOURCE,
 } from "@/lib/assets/character-sheet";
 import { assetApprovedForScope } from "@/lib/assets/contracts";
-import { normalizeStoryboardAssetName } from "@/lib/assets/storyboard-intake";
+import { propContinuity } from "@/lib/assets/prop-continuity";
+import {
+  mergeContinuityProps,
+  mentionedProductionProps,
+  productionShotEvidence,
+  uniqueProductionShots,
+} from "@/lib/assets/production-shot-evidence";
 import type { AssetScope } from "@/lib/assets/types";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
-type Prop = { id: string; name: string; currentRevisionId: string };
+type Prop = { id: string; name: string };
 type PropReference = {
   assetId: string;
   revisionId: string;
@@ -18,81 +25,203 @@ type PropReference = {
   name: string;
 };
 
-function visibleAction(visual: string) {
-  // 导入的动作描述也可能夹带台词。先摘去引语，保留同一行随后的动作。
-  return normalizeStoryboardAssetName(
-    visual
-      .normalize("NFKC")
-      .replace(
-        /(?::[ \t]*)?(?:“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|"[^"\n]*"|‘[^’\n]*’|《[^》\n]*》)/gu,
-        " "
-      )
-      .replace(/(?:画面|动作|镜头|特写|构图|焦点|道具|场景|机位)[ \t]*:/gu, " ")
-      .replace(/(?::|【(?:对白|台词|旁白|画外音)】)[^\n]*/gu, " ")
-      .replace(
-        /(?:提到|提及|谈起|说起|聊到|提起(?=[^。,!?;\n]*的事))[^。,!?;\n]*/gu,
-        " "
-      )
-  );
+function propEvidence<T extends Prop>(
+  props: T[],
+  scene: Parameters<typeof productionShotEvidence>[0] & { projectId?: string }
+) {
+  const shot = productionShotEvidence(scene);
+  return {
+    ...shot,
+    episodeId: scene.projectId,
+    matches: mentionedProductionProps(props, shot.text),
+  };
 }
 
-function mentionedProps(assets: Prop[], visual: string) {
-  const names = new Map<string, Prop | null>();
-  for (const asset of assets) {
-    const name = normalizeStoryboardAssetName(asset.name);
-    if (
-      [...name].length < 2 ||
-      /^(?:道具|物品|物件|东西|暂无|未知|待定|待核对|无道具)$/u.test(name)
-    )
-      continue;
-    names.set(name, names.has(name) ? null : asset);
-  }
+// 只按各道具命中的短句分配优先级。「车钥匙特写，钥匙落地」不能把特写借给短名。
+function priorityProps(
+  props: Prop[],
+  shots: ReturnType<typeof propEvidence>[]
+) {
+  return props
+    .flatMap((prop) => {
+      const evidence = shots.flatMap(({ matches, important, episodeId }) => {
+        const match = matches.get(prop.id);
+        return match ? [{ text: match.text, important, episodeId }] : [];
+      });
+      const { priority, count } = propContinuity(prop.name, evidence);
+      return priority ? [{ prop, priority, count }] : [];
+    })
+    .sort((a, b) => b.priority - a.priority || b.count - a.count)
+    .map(({ prop }) => prop);
+}
 
-  // 歧义或未通过审核的长名也要占住其原文，不能把“车钥匙”降级成“钥匙”。
-  const matches: Prop[] = [];
-  for (const name of [...names.keys()].sort((a, b) => b.length - a.length)) {
-    const asset = names.get(name);
-    let found = false;
-    visual = visual.replaceAll(name, (text, index: number) => {
-      const left = visual.slice(0, index);
-      const right = visual.slice(index + text.length);
-      if (
-        (/[a-z0-9_]$/u.test(left) && /^[a-z0-9_]/u.test(name)) ||
-        (/[a-z0-9_]$/u.test(name) && /^[a-z0-9_]/u.test(right))
-      )
-        return text;
-      if (
-        !/(?:画外的?|未展示|不展示|不出现|不入镜)$/u.test(left) &&
-        !/^(?:未入镜|不入镜|不出现|不可见|在画外)/u.test(right)
-      )
-        found = true;
-      return "\0";
-    });
-    if (asset && found) matches.push(asset);
-  }
-  return matches;
+// 只统计本轮全剧实际使用的制作副本，不把同镜多次提及、原项目和旧副本当成跨镜复现。
+export async function planSeriesProps(
+  userId: string,
+  projectIds: string[],
+  assetIds: string[]
+) {
+  if (!assetIds.length || !projectIds.length) return [];
+  const assets = await prisma.libraryAsset.findMany({
+    where: {
+      id: { in: assetIds },
+      userId,
+      projectId: null,
+      kind: "prop",
+      deletedAt: null,
+    },
+    select: { id: true, name: true },
+    orderBy: { id: "asc" },
+  });
+  if (!assets.length) return [];
+  const scenes = await prisma.scene.findMany({
+    where: { projectId: { in: projectIds }, project: { userId } },
+    orderBy: { order: "asc" },
+    select: {
+      projectId: true,
+      shotType: true,
+      description: true,
+      actionBeat: true,
+    },
+  });
+  const unique = uniqueProductionShots(scenes);
+  const canonical = mergeContinuityProps(
+    assets.map((asset) => ({ ...asset, kind: "prop" })),
+    unique.map(productionShotEvidence)
+  );
+  const shots = unique.map((scene) => propEvidence(canonical, scene));
+  return priorityProps(canonical, shots).map((asset) => asset.id);
 }
 
 export async function seriesPropReferences(
   userId: string,
   assetIds: string[],
-  visual: string
+  visual: string,
+  priorityIds?: string[],
+  shotType?: string | null
 ): Promise<PropReference[]> {
-  if (!userId || !assetIds?.length || !visual?.trim()) return [];
-  const action = visibleAction(visual);
-  if (!action) return [];
+  if (
+    !userId ||
+    !assetIds?.length ||
+    !visual?.trim() ||
+    priorityIds?.length === 0
+  )
+    return [];
+  const shot = productionShotEvidence({ description: visual, shotType });
+  if (!shot.text) return [];
+  const props = await matchedPropAssets(
+    userId,
+    assetIds,
+    shot.text,
+    priorityIds
+  );
+  return approvedPropImages(userId, props, prisma);
+}
+
+/**
+ * 返回本镜实际提及、且通过消歧和全剧道具优先级筛选的候选道具。
+ * 生成视频前会用它检查是否有关键道具没有已审核主图，避免静默丢失一致性。
+ */
+async function matchedPropAssets(
+  userId: string,
+  assetIds: string[],
+  visual: string,
+  priorityIds?: string[]
+) {
   const owned = { userId, projectId: null, kind: "prop", deletedAt: null };
   const assets = await prisma.libraryAsset.findMany({
-    where: {
-      id: { in: assetIds },
-      ...owned,
-    },
+    where: { id: { in: assetIds }, ...owned },
     select: { id: true, name: true, currentRevisionId: true },
   });
-  const props = mentionedProps(assets, action);
-  if (!props.length) return [];
+  // 优先级只在消歧之后应用，低优先级长名也必须挡住短名。
+  const matches = mentionedProductionProps(assets, visual, priorityIds);
+  const visible = [...matches.values()].map(({ asset }) => asset);
+  const props = priorityIds
+    ? priorityIds.flatMap((id) => visible.filter((prop) => prop.id === id))
+    : visible;
+  if (priorityIds && props.length > 1) {
+    const shot = productionShotEvidence({ description: visual });
+    const focus = priorityProps(props, [
+      { ...shot, matches, episodeId: undefined },
+    ]);
+    const ranks = new Map(focus.map(({ id }, i) => [id, i]));
+    props.sort(
+      (a, b) =>
+        (ranks.get(a.id) ?? focus.length) - (ranks.get(b.id) ?? focus.length)
+    );
+  }
+  return props;
+}
 
-  const variants = await prisma.libraryAssetVariant.findMany({
+/**
+ * 只返回本镜真正命中的关键道具中没有可用已审核主图的部分。
+ * 普通背景陈设不会因为缺图阻断制作。
+ */
+export async function missingSeriesPropReferences(
+  userId: string,
+  assetIds: string[],
+  visual: string,
+  priorityIds?: string[],
+  shotType?: string | null
+) {
+  if (
+    !userId ||
+    !assetIds?.length ||
+    !visual?.trim() ||
+    priorityIds?.length === 0
+  )
+    return [];
+  const shot = productionShotEvidence({ description: visual, shotType });
+  if (!shot.text) return [];
+  const props = await matchedPropAssets(
+    userId,
+    assetIds,
+    shot.text,
+    priorityIds
+  );
+  if (!props.length) return [];
+  const approved = new Set(
+    (await approvedPropImages(userId, props, prisma)).map((p) => p.assetId)
+  );
+  return props
+    .filter((prop) => !approved.has(prop.id))
+    .map(({ id, name }) => ({ id, name }));
+}
+
+// 报价页和逐镜生成共用同一条审核链。计划里出现道具名称，不代表该道具已有可用图片。
+export async function missingSeriesPropImages(
+  userId: string,
+  ids: string[],
+  db: Prisma.TransactionClient = prisma
+) {
+  if (!ids.length) return [];
+  const props = await db.libraryAsset.findMany({
+    where: {
+      userId,
+      projectId: null,
+      kind: "prop",
+      deletedAt: null,
+      id: { in: ids },
+    },
+    select: { id: true, name: true, currentRevisionId: true },
+    orderBy: { name: "asc" },
+  });
+  const approved = new Set(
+    (await approvedPropImages(userId, props, db)).map((p) => p.assetId)
+  );
+  return props
+    .filter((p) => !approved.has(p.id))
+    .map(({ id, name }) => ({ id, name }));
+}
+
+async function approvedPropImages(
+  userId: string,
+  props: (Prop & { currentRevisionId: string })[],
+  db: Prisma.TransactionClient
+): Promise<PropReference[]> {
+  if (!props.length) return [];
+  const owned = { userId, projectId: null, kind: "prop", deletedAt: null };
+  const variants = await db.libraryAssetVariant.findMany({
     where: {
       userId,
       role: "base",
@@ -127,7 +256,7 @@ export async function seriesPropReferences(
   });
   if (!selected.length) return [];
 
-  const media = await prisma.libraryAssetMedia.findMany({
+  const media = await db.libraryAssetMedia.findMany({
     where: {
       userId,
       // 主图可能在前两次读取后被替换，取审核证据时复核完整的版本链。

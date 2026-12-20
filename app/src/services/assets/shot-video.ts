@@ -12,7 +12,10 @@ import {
 } from "@/lib/async-video-settings";
 import { assetHash } from "@/lib/assets/contracts";
 import type { AssetBindingItem, AssetKind } from "@/lib/assets/types";
-import { MUSE_VIDEO_MAX_REFERENCES } from "@/lib/muse2api-settings";
+import {
+  MUSE_VIDEO_MAX_REFERENCES,
+  museVideoModelForRequest,
+} from "@/lib/muse2api-settings";
 import { prisma } from "@/lib/prisma";
 import {
   canContinueStoryboardShot,
@@ -50,7 +53,7 @@ import { issueProviderFrameGrant } from "./provider-frame-grant";
 import { savedProjectSource } from "./scene-generation";
 import { AssetStoreError, recordAssetRender, requireAssetMedia } from "./store";
 
-type AspectRatio = "1:1" | "9:16" | "16:9";
+type AspectRatio = "1:1" | "9:16" | "16:9" | "21:9" | "4:3" | "3:4";
 type OutputImage = { outputKey: string; outputHash: string; mimeType: string };
 type FrameRender = OutputImage & { renderId: string };
 type VideoParent = {
@@ -133,7 +136,7 @@ export function resolveAssetVideoModel(
       videoConflict(
         `Muse 允许本镜使用最多 ${available} 张资产参考图，请调整本镜关联资产或改用分镜首帧图。`
       );
-    return { ...config, model: "muse-video" };
+    return { ...config, model: museVideoModelForRequest(config.model) };
   }
   if (input?.mode === "asset-references")
     videoConflict("请在视频模型中选择 Muse 或即梦视频，或改用本镜首帧图。");
@@ -142,7 +145,14 @@ export function resolveAssetVideoModel(
     return videoConflict(
       "请选择支持私有首帧的 Muse、Seedance、Grok Imagine 或 Flow2API 图生视频模型。"
     );
-  const model = chooseModel({ imageUrl: "first-frame", aspectRatio }, config);
+  const model = chooseModel(
+    {
+      imageUrl: "first-frame",
+      // Flow 当前按横/竖屏路由，Muse 才使用完整六种画幅。
+      aspectRatio: aspectRatio === "9:16" ? "9:16" : "16:9",
+    },
+    config
+  );
   if (!model.includes("_i2v_") || /(?:_fl(?:_|$)|interpolation)/.test(model))
     return videoConflict(
       "当前模型无法使用单张首帧，请选择 Flow2API 图生视频模型。"

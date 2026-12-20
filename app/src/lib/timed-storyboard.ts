@@ -56,7 +56,7 @@ export const additionalTimedSkills = {
     direction: WRITING_TECHNIQUES.commerce_story.review,
   },
 };
-export const timedClipDurations = [...MUSE_DURATION_TIERS, 15, 30] as const;
+export const timedClipDurations = MUSE_DURATION_TIERS;
 const timedOptionsObject = z.object({
   skill: z.enum([
     "standard",
@@ -455,14 +455,8 @@ function speechParts(
   return parts;
 }
 
-function visualActionParts(text: string, keepQuotes: boolean): string[] {
-  return (
-    text.match(
-      keepQuotes
-        ? /(?:“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|[^。！？])+[。！？]*|[。！？]+/g
-        : /[^。！？]+[。！？]*|[。！？]+/g
-    ) ?? [text]
-  );
+function visualActionParts(text: string): string[] {
+  return text.match(/[^。！？]+[。！？]*|[。！？]+/g) ?? [text];
 }
 
 export function timedDurationWarning(
@@ -489,7 +483,6 @@ function planShotParts(
   directorCuts: boolean
 ) {
   const cap = options.clipSec * 1000;
-  const comic = options.skill === "motion_comic";
   const hold =
     options.rhythm === "hold" || options.route === "cinematic"
       ? 700
@@ -501,7 +494,7 @@ function planShotParts(
       const spoken = line.kind === "speech";
       const parts = spoken
         ? speechParts(line.text, cap, directorCuts)
-        : visualActionParts(line.text, comic);
+        : visualActionParts(line.text);
       return parts.map((part) => {
         const punctuation = (part.match(/[，、,：:；;。？！?!…]/g) ?? [])
           .length;
@@ -520,14 +513,8 @@ function planShotParts(
           duration: duration(
             !spoken && options.dynamic && hold === 450 ? 250 : hold
           ),
-          shortest:
-            comic && !spoken
-              ? Math.min(
-                  cap,
-                  Math.ceil((1200 + Array.from(part).length * 35) / 100) * 100
-                )
-              : duration(250),
-          longest: comic && !spoken ? duration(2200) : duration(700),
+          shortest: duration(250),
+          longest: duration(700),
           speechOverCap: spoken && baseMs + hold > cap,
         };
       });

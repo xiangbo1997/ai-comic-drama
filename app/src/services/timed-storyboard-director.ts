@@ -4,16 +4,13 @@ import { stableHash, stableStringify } from "@/lib/stable-hash";
 import {
   buildTimedEpisode,
   isTimedDurationWarning,
-  timedDurationWarning,
   type SourceEpisode,
   type TimedDirectorOptions,
   type TimedEpisode,
   type TimedShot,
 } from "@/lib/timed-storyboard";
 import {
-  directionStateSchema,
   storyboardReplanSchema,
-  timedDirectionSchema,
   type StoryboardReplan,
   type TimedDirectionState,
 } from "@/lib/timed-storyboard-direction";
@@ -136,227 +133,18 @@ export function storyboardDirectorInput(
 
 type DirectorInput = ReturnType<typeof storyboardDirectorInput>;
 
-const replanShot =
-  storyboardReplanSchema.shape.scenes.element.shape.segments.element.shape.shots
-    .element;
-const comicShot = replanShot
-  .pick({
-    size: true,
-    visual: true,
-    sound: true,
-    camera: true,
-    changes: true,
-  })
-  .extend({
-    id: z.string(),
-    direction: timedDirectionSchema
-      .omit({ performanceMs: true, pauseMs: true })
-      .extend({
-        props: z
-          .array(
-            z.union([
-              timedDirectionSchema.shape.props.element,
-              directionStateSchema.shape.props.element
-                .pick({ name: true })
-                .transform(({ name }) => name),
-            ])
-          )
-          .max(30)
-          .default([]),
-      }),
-    lettering: z
-      .array(
-        z.object({
-          prop: z.string().min(1).max(100),
-          top: z.number().min(0).max(0.8),
-        })
-      )
-      .max(8)
-      .optional(),
-  });
-const comicResult = z.object({
-  scenes: storyboardReplanSchema.shape.scenes.element
-    .pick({
-      id: true,
-      anchor: true,
-      opening: true,
-      axis: true,
-    })
-    .extend({
-      initial: directionStateSchema,
-      shots: z.array(comicShot).min(1).max(150),
-    })
-    .array()
-    .min(1)
-    .max(80),
-});
-
-export const motionComicDirectorPrompt = `为已排好时序的漫剧逐镜做导演设计。只输出 JSON，每个文本字段用一句短句。
-{"scenes":[{"id":"场ID","anchor":"空间关系","opening":"首镜画面","axis":"视线轴","initial":{"characters":[{"name":"","position":"","facing":"","gaze":"","pose":""}],"props":[{"name":"","holder":null,"position":"","state":""}],"light":"","background":""},"shots":[{"id":"镜ID","size":"近景","visual":"只写画面里的内容","camera":"固定","sound":"有依据的声音","direction":{"intent":"信息意图","focus":"视觉焦点","framingReason":"景别理由","cameraPosition":"相对机位","axisSide":"A","performance":"表演节拍","cut":"接下一镜的时机","role":"action","characters":[{"name":"","framing":"画内位置"}],"props":[]}}]}]}
-场和镜的 ID 及顺序与输入一致。不得复述台词、输出时码、并镜或拆镜。首镜优先给出原文可见的异常或动作，通过站位、视线、手部动作与反应组织冲突，结尾留下原文的结果与余韵。size 用大远景、远景、全景、中景、中近景、近景、特写或大特写。role 用 space、speaker、reaction、detail、pause、action 或 pov。axisSide 是摄影机位于同一条视线轴的哪一侧。正拍、反拍、不同人物和不同景别可一直沿用这一侧。只有已用轴线上或正俯视的机位标记 neutral 后，才能从 A 切 B 或从 B 切 A。场末逐对检查。画外对白不添加出镜人物。
-按原文全名把出镜人物及原文提及的关键道具登记在 initial，后续复用。镜头的画内人物用 direction.characters，画内道具用 direction.props 的字符串数组，例如 ["手机"]。visual 中出现的每个人名都须在本镜 direction.characters 中。角色看向画外时，在 visual 写视线方向（如「看向画外门边」），在 direction.performance 写画外对象的名字。changes 可省略，只有原文出现状态变化时才用，格式与 initial 相同，只提交变化项；连续场继承终态。相同人物和物件保持画面识别特征。
-镜头给了 lettering 时，按输入的顺序为每段字返回 lettering:[{"prop":"该文字所在的已登记道具全名","top":0.4}]，top 为画面中承托文字区域的归一化上沿。文字载体须在本镜出画，画面和表演描述只写载体及清晰无字区域，证据原字不出现在任何输出文本字段。`;
-
-function shotLettering(
-  shot: TimedShot,
-  sourceAction: string,
-  required: DirectorInput["scenes"][number]["requiredEvidence"]
-) {
-  const action = shot.action ?? "";
-  const explicitlyVisible = Array.from(
-    sourceAction.matchAll(
-      /(?:贴着|写着|写有|印着|显示|亮起|顶出[^“「『"]{0,12}|点下|标注|内容为)\s*[：:]?\s*[“「『"]([^”」』"]+)[”」』"]/gu
-    ),
-    ([, text]) => text
-  ).filter((text) => action.includes(text));
-  return [
-    ...new Set([
-      ...explicitlyVisible,
-      ...required
-        .filter(
-          ({ sourceLine, text }) =>
-            sourceLine === shot.sourceLine && action.includes(text)
-        )
-        .map(({ text }) => text),
-      ...(shot.evidenceLayers ?? []).map(({ text }) => text),
-    ]),
-  ].sort((left, right) => action.indexOf(left) - action.indexOf(right));
-}
-
-export function motionComicDirectorInput(
-  board: TimedEpisode,
-  input: DirectorInput
-) {
-  if (timedDurationWarning(board.durationMs, board.options)) return;
-  const scenes = board.scenes.map((scene, index) => {
-    const { lines, requiredEvidence } = input.scenes[index];
-    const shots = scene.segments.flatMap(({ shots }) => shots);
-    return {
-      scene,
-      lines,
-      requiredEvidence,
-      shots,
-      lettering: shots.map((shot) =>
-        shotLettering(
-          shot,
-          lines.find(
-            ({ line, kind }) => line === shot.sourceLine && kind === "action"
-          )?.text ?? "",
-          requiredEvidence
-        )
-      ),
-    };
-  });
-  if (
-    scenes.some(({ shots, lettering, lines }) =>
-      shots.some(
-        (shot, index) =>
-          shot.endMs - shot.startMs < Math.max(800, directorSpeechMs(shot)) ||
-          shot.actionRefs?.some(({ line }) => line !== shot.sourceLine) ||
-          lettering[index].some(
-            (text) =>
-              !shot.sourceLine ||
-              !lines.some(
-                ({ line, text: original }) =>
-                  line === shot.sourceLine && original.includes(text)
-              ) ||
-              Math.max(900, Array.from(text).length * 130) >
-                shot.endMs - shot.startMs
-          )
-      )
-    )
-  )
-    return;
-  return scenes.map(({ scene, shots, lettering }) => ({
-    id: scene.id,
-    location: scene.location,
-    characters: scene.characters,
-    props: scene.props,
-    shots: shots.map((shot, index) => ({
-      id: shot.id,
-      durationMs: shot.endMs - shot.startMs,
-      action: shot.action,
-      dialogue: shot.dialogue,
-      speaker: shot.speaker,
-      ...(lettering[index].length && { lettering: lettering[index] }),
-    })),
-  }));
-}
-
-export function applyMotionComicDirection(
-  board: TimedEpisode,
+export function storyboardDirectorPrompt(
   input: DirectorInput,
-  scenes: NonNullable<ReturnType<typeof motionComicDirectorInput>>,
-  value: unknown,
-  settings: TimedDirectorOptions,
-  set?: AssetSet
+  compact = false
 ) {
-  const result = comicResult.parse(value);
-  check(result.scenes.length === scenes.length, "导演稿漏场或重复场次。");
-  const replan = result.scenes.map((candidate, sceneIndex) => {
-    const scene = board.scenes[sceneIndex];
-    const overview = scenes[sceneIndex];
-    check(
-      candidate.id === scene.id &&
-        overview.shots.length === candidate.shots.length,
-      `${scene.id} 的场次或镜头数量与已保存时序不符。`
-    );
-    let cursor = 0;
-    return {
-      ...candidate,
-      rationale: "沿用已保存时序，按原动作与对白安排构图和接镜。",
-      segments: scene.segments.map(({ shots }) => ({
-        shots: shots.map((shot) => {
-          const draft = candidate.shots[cursor];
-          const { lettering = [], durationMs } = overview.shots[cursor++];
-          check(draft.id === shot.id, `${shot.id} 镜头漏项、重复或顺序错误。`);
-          check(
-            (draft.lettering?.length ?? 0) === lettering.length,
-            `${shot.id} 的证据文字载体数量不符。`
-          );
-          return {
-            ...draft,
-            units: [shot.id],
-            durationMs,
-            direction: {
-              ...draft.direction,
-              performanceMs: shot.action ? 1000 : 0,
-              pauseMs: 0,
-            },
-            layers: lettering.map((text, index) => ({
-              prop: draft.lettering![index].prop,
-              sourceLine: shot.sourceLine!,
-              text,
-              x: 0.16,
-              y: draft.lettering![index].top,
-              width: 0.68,
-              height: 0.14,
-              startMs: 0,
-              endMs: durationMs,
-            })),
-          };
-        }),
-      })),
-    };
-  });
-  const fixedInput = {
-    ...input,
-    scenes: input.scenes.map((scene, index) => ({
-      ...scene,
-      units: board.scenes[index].segments.flatMap(({ shots }) => shots),
-    })),
-  };
-  return applyStoryboardDirection(
-    board,
-    fixedInput,
-    { scenes: replan },
-    settings,
-    set,
-    true
-  );
-}
-
-export function storyboardDirectorPrompt(input: DirectorInput) {
+  if (compact)
+    return `你为竖屏漫剧做可直接拍摄的分镜。只返回一个 JSON 对象，文字字段用一短句。不要重抄对白、原文、推理或模板。
+结构如下。方括号数组按原顺序填，每个场和段至少一镜。没有道具、人物、文字或变化就用空数组或省略可选的 changes。毫秒为整数。
+{"scenes":[{"id":"","anchor":"空间基准","opening":"首镜画面","axis":"视线轴","rationale":"时长分配","initial":{"characters":[{"name":"","position":"","facing":"","gaze":"","pose":""}],"props":[{"name":"","holder":null,"position":"","state":""}],"light":"","background":""},"segments":[{"shots":[{"units":["原文单位ID"],"durationMs":4000,"size":"近景","camera":"固定","visual":"可见画面","sound":"可听声音","direction":{"intent":"要传达什么","focus":"看哪里","framingReason":"景别理由","cameraPosition":"可定位的机位","axisSide":"A","performance":"可演动作","cut":"接下一镜的切点","role":"action","characters":[{"name":"","framing":"画内位置"}],"props":["道具全名"],"performanceMs":1100,"pauseMs":0},"changes":{"props":[{"name":"","holder":null,"position":"","state":""}]},"layers":[]}]}]}]}
+scenes.id、units 只能用提供的 ID，全部原文单位按顺序恰好覆盖一次。每镜只绑定同一句的连续对白。可把相邻且同时发生的动作放在一镜。镜长须容纳对白或动作的较长者加停顿，没有语速标注时按每秒约 2.5 字，标注 speechRate 可用 2–7。performanceMs 至少为第一条动作 1000，加每条额外动作 650。每段不超过 budget.clipSec。所有镜长之和落在 budget.minMs 与 budget.maxMs 内，优先接近 targetMs。
+size 用大远景、远景、全景、中景、中近景、近景、特写、大特写之一。role 用 space、speaker、reaction、detail、pause、action、pov 之一。axisSide 用 A、B 或 neutral。跨轴先用中性镜。先用可见异常或动作牵引观看，切点跟随信息或眼神变化。用道具细节、人物反应和画面结果交代因果。旁白和画外对白不新增出镜人物。
+本场出镜角色及道具先在 initial 登记，direction、changes、layers 复用完全相同的名称。visual 写到的人物或道具须登记出镜。环境背景写在 background 或 visual。changes 仅写本镜实际发生的状态变化，同地连续场保持道具终态。人物固定脸型与服装按素材设定。
+有需要读到的原文字样，在关联动作镜的 layers 写 {"prop":"登记的道具全名","sourceLine":1,"text":"原文逐字片段","x":0.2,"y":0.4,"width":0.6,"height":0.15,"startMs":300,"endMs":3000}。坐标归一化，起止以镜内毫秒计。逐条覆盖 requiredEvidence，留出至少 900 毫秒且每字 130 毫秒。visual、开场和空间描述写留白位置，原字只出现在文字层。例子中的值按实际场景替换。`;
   return `在写镜头前先按本集目标、场次偏好时长和原文必需动作，分配场、生成段、镜预算。整体规划后才输出完整 JSON，逐场逐段给出镜头。每场 rationale 说明时长取舍。超限时重新组织镜头，例如让反应镜承接原对白、把可同时发生的动作放在同一镜，保留因果及所有原文单位，禁止只改 durationMs。输出结构 ${JSON.stringify(z.toJSONSchema(storyboardReplanSchema))}。
 每镜用 direction 分别写信息意图、注意焦点、景别理由、相对可定位的机位、轴线侧、主体动作和通向下一镜的切点。先用空间镜确立必要地理关系，中景表现互动，中近景呈现关系变化，近景看表情，特写看手、眼睛、道具或文字。对峙可用同轴正反过肩，发现可用主观镜头。按叙事功能切镜。重要对白尽量跨说话者与听者反应或手部细节，留出有价值的停顿，冲突通过距离、焦点、构图或动作强化。对白可以留在画外并落在反应镜上。
 units 必须按输入顺序覆盖全部原文单位且恰好一次。每镜至多一个连续对白块，同一句的相邻片段可合并。动作相容时可与同镜对白并行。空 units 仅供已知空间、无新增事件的反应、细节、主观和停顿镜。给 performanceMs 预留可真实完成的动作时间，pauseMs 是动作和对白之外的停顿。角色和物品名称沿用原文。initial 为演员与物品的场内初始位置、持有人、状态和光源，characters 写本镜实际出画的角色及屏幕位置，props 写本镜可见的道具。changes 只记录本镜发生的状态变化，未列出的角色、道具、光源、陈设及破坏延续上一镜终态。跨生成段同样继承；同地连续场也要承接。跨轴先安排中性建立镜。
@@ -473,8 +261,7 @@ export function applyStoryboardDirection(
   input: DirectorInput,
   result: StoryboardReplan,
   settings: TimedDirectorOptions,
-  set?: AssetSet,
-  keepTiming = false
+  set?: AssetSet
 ): TimedEpisode {
   check(
     result.scenes.length === input.scenes.length,
@@ -586,10 +373,7 @@ export function applyStoryboardDirection(
     let shotIndex = 0;
     const layersUsed: { prop: string; sourceLine: number; text: string }[] = [];
     const segments = candidate.segments.map((segment, segmentIndex) => {
-      const savedSegment = keepTiming
-        ? board.scenes[index].segments[segmentIndex]
-        : undefined;
-      const id = savedSegment?.id ?? `${scene.id}/G${segmentIndex + 1}`;
+      const id = `${scene.id}/G${segmentIndex + 1}`;
       const startMs = cursor;
       if (input.sd15)
         check(
@@ -600,10 +384,8 @@ export function applyStoryboardDirection(
             segment.blocking,
           `${id} 即梦预设需要 3–5 镜、核心看点、戏剧功能和站位图。`
         );
-      const shots = segment.shots.map((draft, index) => {
-        const savedShot = savedSegment?.shots[index];
-        shotIndex++;
-        const shotId = savedShot?.id ?? `${scene.id}/S${shotIndex}`;
+      const shots = segment.shots.map((draft) => {
+        const shotId = `${scene.id}/S${++shotIndex}`;
         const next = units.slice(unitIndex, unitIndex + draft.units.length);
         check(
           next.length === draft.units.length &&
@@ -780,10 +562,6 @@ export function applyStoryboardDirection(
           stateBefore: prior,
           stateAfter: state,
           evidenceLayers: layers,
-          ...(savedShot && {
-            sourceLine: savedShot.sourceLine,
-            actionRefs: savedShot.actionRefs,
-          }),
           ...(input.sd15
             ? {
                 castReferences: visible.map((name) => cast.get(name)!),
@@ -811,14 +589,13 @@ export function applyStoryboardDirection(
       if (input.sd15)
         check(cursor - startMs === 15000, `${id} 必须恰好 15 秒。`);
       return {
-        ...savedSegment,
         id,
         startMs,
         endMs: cursor,
         shots,
-        hook: segment.hook ?? savedSegment?.hook,
-        function: segment.function ?? savedSegment?.function,
-        blocking: segment.blocking ?? savedSegment?.blocking,
+        hook: segment.hook,
+        function: segment.function,
+        blocking: segment.blocking,
       };
     });
     check(unitIndex === units.length, `${scene.id} 有原文单位尚未覆盖。`);

@@ -3,11 +3,19 @@ import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { reviewSeriesClip } from "./assistant-execution/series-clip-review";
 import { seriesImageReferences } from "./assistant-execution/series-continuity";
 import {
+  planSeriesProps,
+  missingSeriesPropImages,
+} from "./assistant-execution/series-props";
+import {
   planShotReceipts,
   readShotReceipts,
 } from "./assistant-execution/series-receipts";
 import type { CreationShotReceipt } from "@/lib/creation-conversation";
-import { archiveSeriesImage } from "./creation-series-assets";
+import type { CreationStage } from "@/lib/creation-production";
+import {
+  archiveSeriesImage,
+  pruneCreationAssets,
+} from "./creation-series-assets";
 import { randomUUID } from "node:crypto";
 import {
   seriesCastPlan,
@@ -24,8 +32,11 @@ import type {
   CreationReceipt,
 } from "@/lib/creation-conversation";
 import type { CreationRun } from "@/lib/creation-agent";
-import type { AssistantExecutionOptions } from "@/lib/assistant-execution";
-import { readCreationRun } from "./creation-agent";
+import type {
+  AssistantExecutionOptions,
+  AssistantExecutionSnapshot,
+} from "@/lib/assistant-execution";
+import { readCreationRun, stopCreationRun } from "./creation-agent";
 import {
   prepareSeriesSource,
   assertSeriesSource,
@@ -41,6 +52,11 @@ import {
 import { wakeAssistantExecutionWorker } from "./assistant-execution/worker";
 import { exportCreationEpisode } from "./creation-conversation-production";
 import { createLogger } from "@/lib/logger";
+import { videoGenerationHref } from "@/lib/video-workspaces";
+import {
+  planCreationAssets,
+  type AssetExtractionPlan,
+} from "./agents/asset-extraction-agent";
 
 const logger = createLogger("creation-series");
 const KIND = "creation_series_run";
@@ -56,6 +72,7 @@ type Stage =
   | "completed";
 type Episode = {
   episode: number;
+  stage?: CreationStage;
   status: string;
   detail?: string;
   projectId?: string;
@@ -63,6 +80,10 @@ type Episode = {
   sceneCount?: number;
   unconfirmed?: boolean;
   credits?: number;
+  spent?: number;
+  reserved?: number;
+  repairRounds?: number;
+  planWarnings?: string[];
   fingerprint?: string;
   options?: AssistantExecutionOptions;
   executionId?: string;
@@ -76,6 +97,7 @@ type Episode = {
   audit?: Awaited<ReturnType<typeof auditSeriesVideo>>;
   retries?: number;
   retryAt?: number;
+  waitingSince?: number;
   parked?: boolean;
   timeline?: number;
   archivedLocations?: string[];
@@ -83,13 +105,19 @@ type Episode = {
 };
 type Series = {
   status: Stage;
+  reextracting?: boolean;
   episodes: Episode[];
   models?: string;
   cast?: SeriesCast[];
+  propIds?: string[];
+  assetDecisions?: AssetExtractionPlan["decisions"];
+  assetPlanSummary?: string;
+  selectedAssetIds?: string[];
   confirmedAt?: string;
   error?: string;
   lease?: { token: string; expires: number };
   stop?: boolean;
+  managesScript?: boolean;
 };
 type Input = { kind: string; runId: string; userId: string };
 const stateOf = (row: GenerationTask) => row.output as unknown as Series;
@@ -120,6 +148,30 @@ function total(state: Series) {
     (state.cast ?? []).reduce((n, c) => n + c.maxCost, 0)
   );
 }
+function episodeWarnings(e: Episode) {
+  return [
+    ...new Set([
+      ...(e.planWarnings ?? []),
+      ...Object.values(e.checked ?? {}).flatMap((clip) => clip.warnings),
+      ...(e.audit?.warnings ?? []),
+    ]),
+  ];
+}
+
+function recordExecution(e: Episode, execution: AssistantExecutionSnapshot) {
+  e.spent = execution.budget.spent;
+  e.reserved = execution.budget.reserved;
+  e.repairRounds = execution.repairRounds;
+  const step =
+    execution.steps.find((item) => item.id === execution.currentStepId) ??
+    execution.steps.find((item) =>
+      ["unknown", "failed"].includes(item.status)
+    ) ??
+    execution.steps.find((item) => item.status === "pending");
+  if (step) e.stage = step.kind;
+  return step;
+}
+
 function receipt(row: GenerationTask): CreationReceipt {
   const state = stateOf(row);
   const count = state.episodes.length;
@@ -154,7 +206,7 @@ function receipt(row: GenerationTask): CreationReceipt {
       (state.models ?? "") +
       " 预计新增最多 " +
       credits +
-      " 积分。确认后自动完成画面、连续性检查、视频生成和逐集导出。回复“确认全剧制作”开始。",
+      " 积分。确认全剧制作后自动完成画面、连续性检查、视频生成和逐集导出。",
     running:
       "已交付 " +
       completed +
@@ -188,18 +240,42 @@ function receipt(row: GenerationTask): CreationReceipt {
       total: count,
       completed,
       credits,
-      episodes: state.episodes.map(
-        ({ episode, status, detail, projectId, download, shots }) => ({
+      ...(state.reextracting &&
+        state.status === "planning" && { reextracting: true }),
+      episodes: state.episodes.map((e) => {
+        const { episode, status, detail, projectId, download, shots } = e;
+        const warnings = episodeWarnings(e);
+        return {
           ...(shots?.length && { shots }),
           episode,
           status,
           detail,
+          stage: download
+            ? "delivery"
+            : (e.stage ??
+              (state.status === "waiting_script" ? "script" : "storyboard")),
+          sceneCount: e.sceneCount,
+          checked: Object.values(e.checked ?? {}).filter(
+            (c) => !c.issues.length
+          ).length,
+          retries: e.retries ?? 0,
+          repairRounds: e.repairRounds ?? 0,
+          credits: e.credits,
+          spent: e.spent,
+          reserved: e.reserved,
+          ...(warnings.length && { warnings }),
+          ...(e.parked && { parked: true }),
           ...(projectId && {
-            href: "/editor/" + encodeURIComponent(projectId) + "?legacy=1",
+            projectId,
+            href: videoGenerationHref(projectId),
           }),
           ...(download && { download }),
-        })
-      ),
+        };
+      }),
+      ...(state.assetDecisions && { assetDecisions: state.assetDecisions }),
+      ...(state.assetPlanSummary && {
+        assetPlanSummary: state.assetPlanSummary,
+      }),
     },
     ...(status === "awaiting_confirmation" && {
       pending: {
@@ -211,15 +287,30 @@ function receipt(row: GenerationTask): CreationReceipt {
     }),
   };
 }
-export async function readSeriesReceipt(userId: string, runId: string) {
-  const row = await latest(userId, runId);
-  return row ? receipt(row) : undefined;
+export async function readSeriesReceipt(
+  userId: string,
+  runId: string,
+  db: Prisma.TransactionClient = prisma
+) {
+  const row = await latest(userId, runId, db);
+  if (!row) return;
+  const result = receipt(row);
+  if (result.series?.status === "awaiting_confirmation") {
+    const ids = stateOf(row).propIds ?? [];
+    const missing = await missingSeriesPropImages(userId, ids, db);
+    if (missing.length) {
+      result.series.missingPropImages = missing;
+      result.text += ` 其中 ${missing.length} 项关键道具缺少可用的已审图。可先在道具库补图并刷新，直接制作时将按分镜描述呈现这些道具。`;
+    }
+  }
+  return result;
 }
 
 export async function performSeriesCommand(
   userId: string,
   run: CreationRun,
-  intent: CreationIntent
+  intent: CreationIntent,
+  managesScript = false
 ): Promise<CreationReceipt> {
   const count = run.result?.episodes.length ?? run.brief.episodeCount;
   if (intent.seriesCount !== undefined && intent.seriesCount !== count)
@@ -248,6 +339,31 @@ export async function performSeriesCommand(
     if (!original) throw Error("创作项目不存在。");
     const existing = await latest(userId, run.id, tx);
     const state = existing && stateOf(existing);
+    if (action === "reextract") {
+      // 同一把作品锁内替换未启动的报价，避免两份报价同时可确认或停掉执行中的任务。
+      if (
+        !existing ||
+        !state ||
+        existing.id !== intent.seriesId ||
+        state.status !== "awaiting_confirmation" ||
+        state.stop ||
+        state.lease ||
+        state.confirmedAt ||
+        state.episodes.some((e) => e.executionId)
+      )
+        return { text: "这份计划已更新或已开拍，未重新提取。请刷新进度核对。" };
+      state.status = "stopped";
+      await tx.generationTask.update({
+        where: { id: existing.id },
+        data: { output: executionJson(state) },
+      });
+    }
+    if (
+      (action === "stop" || action === "resume") &&
+      intent.seriesId &&
+      existing?.id !== intent.seriesId
+    )
+      return { text: "全剧计划已更新，请刷新制作进度后再操作。" };
     if (action === "status")
       return existing
         ? receipt(existing)
@@ -316,8 +432,10 @@ export async function performSeriesCommand(
       status: "待核对",
     }));
     const next: Series = {
+      ...(action === "reextract" && { reextracting: true }),
       status: run.result ? "planning" : "waiting_script",
       episodes,
+      ...(!run.result && managesScript && { managesScript: true }),
     };
     const created = await tx.generationTask.create({
       data: {
@@ -344,6 +462,9 @@ async function mediaKey(userId: string, projectId: string) {
           order: true,
           description: true,
           dialogue: true,
+          narration: true,
+          actionBeat: true,
+          imageUrl: true,
           videoUrl: true,
           audioUrl: true,
           duration: true,
@@ -360,6 +481,8 @@ async function mediaKey(userId: string, projectId: string) {
     ready:
       project.scenes.length > 0 &&
       project.scenes.every((s) => s.videoUrl && s.videoStatus === "COMPLETED"),
+    dialogue: project.scenes.some((s) => !!(s.dialogue || s.narration)),
+    aspectRatio: project.aspectRatio ?? "9:16",
     key: stableHash({ project, timeline }),
     version: timeline?.version ?? 0,
   };
@@ -371,14 +494,17 @@ async function planEpisode(
   e: Episode
 ) {
   if (!e.projectId || !e.revisionId) {
+    e.stage = "storyboard";
     Object.assign(e, await prepareSeriesSource(userId, run, e.episode));
     e.status = "正在核对镜头";
     return;
   }
   const projectId = e.projectId;
+  e.stage = "prepare";
   const media = await mediaKey(userId, projectId);
   e.timeline = media.version;
   if (media.ready) {
+    e.stage = "audit";
     e.fingerprint = media.key;
     e.credits = 0;
     e.status = "待合成";
@@ -401,22 +527,72 @@ async function planEpisode(
           item.mediaKey === media.key &&
           item.download
       );
-      if (old?.download && old.exportTaskId) {
-        Object.assign(e, {
-          download: old.download,
-          mediaKey: media.key,
-          exportTaskId: old.exportTaskId,
-          status: "已交付",
-        });
-        break;
-      }
+      if (
+        !old?.download ||
+        !old.exportTaskId ||
+        !old.audit ||
+        old.audit.issues.length ||
+        !old.checked ||
+        Object.keys(old.checked).length !== e.sceneCount ||
+        Object.values(old.checked).some((c) => c.issues.length)
+      )
+        continue;
+      // 历史记录本身不能证明文件仍可交付。原文件已丢失时，复用镜头重新导出。
+      const original = await prisma.generationTask.findFirst({
+        where: {
+          id: old.exportTaskId,
+          projectId,
+          type: "EXPORT",
+          status: "COMPLETED",
+          output: { path: ["videoUrl"], equals: old.download },
+        },
+        select: { id: true },
+      });
+      if (!original) continue;
+      const audit = await auditSeriesVideo(old.download, {
+        dialogue: media.dialogue,
+        aspectRatio: media.aspectRatio,
+        targetSeconds: old.audit.duration,
+      }).catch(() => null);
+      if (!audit || audit.issues.length) continue;
+      await assertSeriesSource(userId, run, e.episode, projectId, e.revisionId);
+      if ((await mediaKey(userId, projectId)).key !== media.key)
+        throw Error("复用成片时素材已变化，请重新核对。");
+      Object.assign(e, {
+        download: old.download,
+        mediaKey: media.key,
+        exportTaskId: old.exportTaskId,
+        checked: old.checked,
+        shots: old.shots,
+        audit,
+        stage: "delivery",
+        status: "已交付",
+        detail: "已复核并复用本版成片",
+      });
+      break;
     }
     return;
+  }
+  if (!state.cast) {
+    const projects = state.episodes.flatMap((ep) =>
+      ep.projectId ? [ep.projectId] : []
+    );
+    const [cast, props] = await Promise.all([
+      seriesCastPlan(userId, run, {}, projects),
+      planSeriesProps(
+        userId,
+        projects,
+        state.selectedAssetIds ?? run.result?.assetIds ?? []
+      ),
+    ]);
+    state.cast = cast;
+    state.propIds = props;
   }
   let options: AssistantExecutionOptions = {
     generateVideos: true,
     maxCredits: 10000,
     maxRepairRounds: 1,
+    seriesCastIds: state.cast.map((actor) => actor.id),
     ...(run.configId && { llmConfigId: run.configId }),
   };
   let plan = await buildAssistantExecutionPlan(
@@ -457,6 +633,7 @@ async function planEpisode(
   state.models = models;
   e.status = "待制作";
   e.credits = quote.estimatedCredits;
+  e.planWarnings = quote.warnings;
   e.options = options;
   e.fingerprint = quote.fingerprint;
   const shots = planShotReceipts(quote);
@@ -468,13 +645,19 @@ async function planEpisode(
     e.credits +
     " 积分上限";
 }
-async function stopCurrent(userId: string, state: Series, id: string) {
+async function stopCurrent(
+  userId: string,
+  runId: string,
+  state: Series,
+  id: string
+) {
   state.status = "stopping";
-  const e = state.episodes.find(
-    (item) => item.executionId && !item.download && !item.parked
-  );
-  if (e?.executionId) {
+  // 只有同一轮全剧请求启动的写作任务才可联动停止。已有剧本由原入口单独控制。
+  if (state.managesScript) await stopCreationRun(userId, runId);
+  for (const e of state.episodes) {
+    if (!e.executionId || e.download) continue;
     const current = await readAssistantExecution(userId, e.executionId);
+    recordExecution(e, current);
     if (["running", "stopping", "planned", "paused"].includes(current.status)) {
       const stopped = await controlAssistantExecution(
         userId,
@@ -482,6 +665,7 @@ async function stopCurrent(userId: string, state: Series, id: string) {
         "stop",
         "series-stop:" + id
       );
+      recordExecution(e, stopped);
       if (stopped.status === "stopping") return;
     }
   }
@@ -491,8 +675,9 @@ async function stopCurrent(userId: string, state: Series, id: string) {
 
 // 只重做有明确失败回执且未结算的动作。保留原任务号，使用新操作号再次领取，沿用原预算与模型指纹。
 async function retryFailedSteps(userId: string, e: Episode) {
-  if (!e.executionId || !e.projectId || (e.retries ?? 0) >= 3) return false;
-  const attempt = (e.retries ?? 0) + 1;
+  const scheduled = !!e.retryAt;
+  const attempt = (e.retries ?? 0) + Number(!scheduled);
+  if (!e.executionId || !e.projectId || attempt > 3 || !attempt) return false;
   const { result } = await mutateExecution(
     e.executionId,
     userId,
@@ -508,6 +693,12 @@ async function retryFailedSteps(userId: string, e: Episode) {
       )
         return false;
       const failed = state.steps.filter((step) => step.status === "failed");
+      // 重启可能发生在子任务换号之后、父任务恢复之前。只能接续同一次已登记的重试。
+      if (!failed.length && scheduled)
+        return state.steps.some(
+          (step) =>
+            step.status === "pending" && step.id.endsWith(":retry" + attempt)
+        );
       if (
         !failed.length ||
         failed.some(
@@ -526,6 +717,12 @@ async function retryFailedSteps(userId: string, e: Episode) {
             AND: [
               { input: { path: ["userId"], equals: userId } },
               { input: { path: ["executionRunId"], equals: task.id } },
+              {
+                input: {
+                  path: ["operationKey"],
+                  equals: "assistant:" + task.id + ":" + step.id,
+                },
+              },
             ],
           },
         });
@@ -547,6 +744,8 @@ async function retryFailedSteps(userId: string, e: Episode) {
         )
           return false;
       }
+      // 先在父任务保存重试次数与等待时间，再改子任务。断电不会丢失失败记录或重置次数。
+      if (!scheduled) return true;
       for (const step of failed) {
         step.id = step.id + ":retry" + attempt;
         step.status = "pending";
@@ -558,14 +757,16 @@ async function retryFailedSteps(userId: string, e: Episode) {
       return true;
     }
   );
-  if (!result) return false;
+  if (!result || scheduled) return result;
   e.retries = attempt;
   e.retryAt = Date.now() + 15000 * attempt;
+  e.status = "等待重试";
   e.detail = "将自动重试明确失败的镜头，已完成镜头保留。";
   return true;
 }
 
 async function auditClips(userId: string, e: Episode) {
+  e.stage = "audit";
   const project = await prisma.project.findFirstOrThrow({
     where: { id: e.projectId, userId },
     select: {
@@ -588,9 +789,16 @@ async function auditClips(userId: string, e: Episode) {
     },
   });
   e.checked ??= {};
+  for (const sceneId of Object.keys(e.checked))
+    if (!project.scenes.some((s) => s.id === sceneId))
+      delete e.checked[sceneId];
   for (const [index, scene] of project.scenes.entries()) {
     if (!scene.videoUrl) throw Error("第 " + scene.order + " 镜没有视频。");
-    const key = stableHash(scene);
+    const key = stableHash({
+      scene,
+      aspectRatio: project.aspectRatio,
+      style: project.style,
+    });
     const prev = e.checked[scene.id];
     if (prev?.key === key) {
       if (prev.issues.length)
@@ -628,10 +836,12 @@ async function auditClips(userId: string, e: Episode) {
                   : project.style,
                 scene.description,
                 scene.actionBeat,
+                context.names.length &&
+                  "本镜出镜人物为" + context.names.join("、"),
               ]
                 .filter(Boolean)
                 .join("\n"),
-              cast: context.names,
+              cast: context.cardNames,
               references: context.attachments
                 .filter((a) => a.kind === "character")
                 .map(({ name, url }) => ({ name, url })),
@@ -677,6 +887,7 @@ async function advanceEpisode(
   const verify = () =>
     assertSeriesSource(userId, run, episode, projectId, revisionId);
   if (e.exportTaskId) {
+    e.stage = "export";
     const task = await prisma.generationTask.findFirstOrThrow({
       where: { id: e.exportTaskId, type: "EXPORT", projectId },
     });
@@ -698,18 +909,13 @@ async function advanceEpisode(
     )
       throw Error("导出未返回可播放的文件，请核对任务。");
     await verify();
-    if ((await mediaKey(userId, projectId)).key !== e.mediaKey)
+    const finalMedia = await mediaKey(userId, projectId);
+    if (finalMedia.key !== e.mediaKey)
       throw Error("导出时素材有变化，请重新核对当前集。");
-    const finalProject = await prisma.project.findFirstOrThrow({
-      where: { id: projectId, userId },
-      select: {
-        aspectRatio: true,
-        scenes: { select: { dialogue: true, narration: true } },
-      },
-    });
+    e.stage = "delivery";
     e.audit = await auditSeriesVideo(output.videoUrl, {
-      dialogue: finalProject.scenes.some((s) => !!(s.dialogue || s.narration)),
-      aspectRatio: finalProject.aspectRatio ?? "9:16",
+      dialogue: finalMedia.dialogue,
+      aspectRatio: finalMedia.aspectRatio,
       targetSeconds: Object.values(e.checked ?? {}).reduce(
         (n, item) => n + item.duration,
         0
@@ -717,14 +923,12 @@ async function advanceEpisode(
     });
     if (e.audit.issues.length)
       throw Error("整集复核未过，" + e.audit.issues.join("、"));
+    await verify();
+    if ((await mediaKey(userId, projectId)).key !== e.mediaKey)
+      throw Error("复核期间素材已变化，请重新核对当前集。");
     e.download = output.videoUrl;
     e.status = "已交付";
-    const warnings = [
-      ...new Set([
-        ...e.audit.warnings,
-        ...Object.values(e.checked ?? {}).flatMap((c) => c.warnings),
-      ]),
-    ];
+    const warnings = episodeWarnings(e);
     e.detail =
       "720p MP4 · " +
       Math.round(e.audit.duration) +
@@ -736,6 +940,7 @@ async function advanceEpisode(
   }
   if (e.options) {
     if (!e.executionId) {
+      e.stage = "prepare";
       await verify();
       const execution = await createAssistantExecution(
         userId,
@@ -751,11 +956,13 @@ async function advanceEpisode(
       )
         throw Error("素材、模型或价格已变化，请重新核对计划。");
       e.executionId = execution.id;
+      recordExecution(e, execution);
       e.status = "准备开拍";
       return;
     }
     const execution = await readAssistantExecution(userId, e.executionId);
     if (execution.projectId !== projectId) throw Error("任务与本集不匹配。");
+    const activeStep = recordExecution(e, execution);
     if (
       e.shots?.length &&
       execution.steps.some((step) => step.videoSource && step.taskId)
@@ -770,12 +977,13 @@ async function advanceEpisode(
         e.archivedLocations?.includes(step.taskId)
       )
         continue;
-      await archiveSeriesImage({
-        userId,
-        runId: run.id,
-        taskId: step.taskId,
-        projectId,
-      });
+      if (run.result?.assetIds?.length)
+        await archiveSeriesImage({
+          userId,
+          runId: run.id,
+          taskId: step.taskId,
+          projectId,
+        });
       (e.archivedLocations ??= []).push(step.taskId);
     }
     if (execution.status === "planned") {
@@ -793,12 +1001,11 @@ async function advanceEpisode(
       return;
     }
     if (execution.status === "running" || execution.status === "stopping") {
-      const step = execution.steps.find(
-        (x) => x.id === execution.currentStepId
-      );
+      delete e.retryAt;
+      delete e.waitingSince;
       e.status = "制作中";
       e.detail =
-        (step?.label ?? "正在安排下一步") +
+        (activeStep?.label ?? "正在安排下一步") +
         " · " +
         execution.steps.filter((x) =>
           ["completed", "skipped"].includes(x.status)
@@ -809,19 +1016,6 @@ async function advanceEpisode(
       return;
     }
     if (execution.status === "paused") {
-      if (e.retryAt) {
-        if (Date.now() < e.retryAt) return;
-        await verify();
-        await controlAssistantExecution(
-          userId,
-          execution.id,
-          "resume",
-          "series-resume:" + id + ":" + e.retries
-        );
-        delete e.retryAt;
-        wakeAssistantExecutionWorker();
-        return;
-      }
       if (
         execution.steps.some(
           (step) => step.status === "unknown" || step.status === "running"
@@ -829,8 +1023,41 @@ async function advanceEpisode(
       ) {
         e.status = "待核对";
         e.detail = "正在等待原任务回执，不重复提交。";
-        if (Date.now() - Date.parse(execution.updatedAt) < 30000) return;
-      } else if (await retryFailedSteps(userId, e)) return;
+        e.waitingSince ??= Date.now();
+        if (Date.now() - e.waitingSince < 20 * 60000) return;
+        throw Error("原任务回执长时间未确认，请核对生成记录，未重复提交。");
+      }
+      if (execution.reconciledReceipt && !execution.resumeBlocked) {
+        await verify();
+        await controlAssistantExecution(
+          userId,
+          execution.id,
+          "resume",
+          "series-reconcile:" + id + ":" + execution.reconciledReceipt
+        );
+        delete e.waitingSince;
+        e.status = "制作中";
+        e.detail = "原任务回执已核实，继续制作。";
+        wakeAssistantExecutionWorker();
+        return;
+      }
+      if (e.retryAt) {
+        if (Date.now() < e.retryAt) return;
+        await verify();
+        if (!(await retryFailedSteps(userId, e)))
+          throw Error("原任务状态已变化，未重复提交，请核对生成记录。");
+        await controlAssistantExecution(
+          userId,
+          execution.id,
+          "resume",
+          "series-resume:" + id + ":" + e.retries
+        );
+        delete e.retryAt;
+        e.status = "重试中";
+        wakeAssistantExecutionWorker();
+        return;
+      }
+      if (await retryFailedSteps(userId, e)) return;
     }
     if (execution.status !== "completed")
       throw Error(execution.error ?? "分集任务已暂停，请核对后继续。");
@@ -844,6 +1071,9 @@ async function advanceEpisode(
   )
     throw Error("剪辑或已有片段已变化，请重新核对。");
   if (!(await auditClips(userId, e))) return;
+  if ((await mediaKey(userId, projectId)).key !== media.key)
+    throw Error("镜头审核期间素材已变化，请重新核对。");
+  e.stage = "export";
   const exported = await exportCreationEpisode(
     userId,
     projectId,
@@ -861,16 +1091,18 @@ async function advanceEpisode(
 export async function stepSeries(id: string) {
   const token = randomUUID();
   const claim = await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"series-step:" + id},0))`;
-    const row = await tx.generationTask.findFirst({
+    const task = await tx.generationTask.findFirst({
       where: {
         id,
         type: "SCRIPT_PARSE",
         input: { path: ["kind"], equals: KIND },
       },
+      select: { input: true },
     });
-    if (!row) return;
-    const input = row.input as unknown as Input;
+    if (!task) return;
+    const input = task.input as unknown as Input;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"series:" + input.userId + ":" + input.runId},0))`;
+    const row = await tx.generationTask.findUniqueOrThrow({ where: { id } });
     const state = stateOf(row);
     if (
       !active.includes(state.status) ||
@@ -892,7 +1124,7 @@ export async function stepSeries(id: string) {
   let current: Episode | undefined;
   try {
     if (state.stop || state.status === "stopping")
-      await stopCurrent(userId, state, id);
+      await stopCurrent(userId, runId, state, id);
     else {
       const run = await readCreationRun(userId, runId);
       if (!run) throw Error("创作项目已失效。");
@@ -907,11 +1139,33 @@ export async function stepSeries(id: string) {
         state.status === "waiting_script"
       ) {
         state.status = "planning";
-        current = state.episodes.find((e) => !e.fingerprint);
+        delete state.managesScript;
+        // 先绑定所有分集的实际制作副本，再用全剧出场证据选定妆角色和关键道具。
+        current =
+          state.episodes.find((e) => !e.projectId || !e.revisionId) ??
+          state.episodes.find((e) => !e.fingerprint);
+        if (
+          !state.assetDecisions &&
+          state.episodes.every((ep) => ep.projectId && ep.revisionId)
+        ) {
+          // 等待剧本和直接规划走同一路径，按实际制作副本取证，避免把未采用的草稿作为出镜依据。
+          const plan = await planCreationAssets(
+            userId,
+            run,
+            state.episodes.map((ep) => ep.projectId!)
+          );
+          await pruneCreationAssets(
+            userId,
+            run.id,
+            run.result?.assetIds ?? [],
+            plan.selectedAssetIds
+          );
+          state.assetDecisions = plan.decisions;
+          state.assetPlanSummary = plan.summary;
+          state.selectedAssetIds = plan.selectedAssetIds;
+        }
         if (current) await planEpisode(userId, run, state, current);
         if (state.episodes.every((e) => e.fingerprint)) {
-          if (state.episodes.some((e) => !!e.options))
-            state.cast = await seriesCastPlan(userId, run);
           state.status = state.episodes.every((e) => e.download)
             ? "completed"
             : "awaiting_confirmation";
@@ -924,6 +1178,7 @@ export async function stepSeries(id: string) {
         }
         const member = state.cast?.find((c) => !c.ready);
         if (member) {
+          if (current) current.stage = "cast";
           if (!member.taskId) {
             if (current?.projectId && current.revisionId)
               await assertSeriesSource(
@@ -950,11 +1205,17 @@ export async function stepSeries(id: string) {
                 ?.imageUrl;
               if (!imageUrl) throw Error("定妆图结果缺少图片，请检查。");
               await verifySeriesPortrait(userId, run, member, imageUrl);
-              if (member.ready && member.taskId)
+              if (
+                member.ready &&
+                member.taskId &&
+                run.result.assetIds?.length &&
+                !run.result.storyboardId.startsWith("screenplay:")
+              )
                 await archiveSeriesImage({
                   userId,
                   runId: run.id,
-                  projectId: run.result.episodes[0].projectId,
+                  projectId:
+                    member.projectId ?? run.result.episodes[0].projectId,
                   taskId: member.taskId,
                   characterId: member.id,
                 });
@@ -976,7 +1237,9 @@ export async function stepSeries(id: string) {
     if (
       state.status === "running" &&
       current &&
-      current.executionId &&
+      current.stage !== "cast" &&
+      (current.executionId ||
+        ["audit", "export", "delivery"].includes(current.stage ?? "")) &&
       !/模型|配置|计划|权限|余额|正文|归属|价格|版本/u.test(message) &&
       state.episodes.some((e) => e !== current && !e.download && !e.parked)
     ) {

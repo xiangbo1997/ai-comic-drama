@@ -1,0 +1,260 @@
+import type { AssetSetMember } from "./assets/sets";
+import type { AssetKind } from "./assets/types";
+import { chooseContinuityAssets } from "./assets/importance";
+import { buildAssetDecisions } from "./assets/asset-extraction-decisions";
+import {
+  characterShotEvidence,
+  locationIdentity,
+  visibleSpeakerName,
+} from "./assets/subject-evidence";
+import { sceneProductionFacts } from "./screenplay/production-manifest";
+import type {
+  TimedEpisode,
+  TimedScene,
+  TimedSegment,
+} from "./timed-storyboard";
+import type { VideoBoardCard, EpisodeBoardSource } from "./video-board";
+import { VIDEO_BOARD_MAX_IMAGES } from "./video-board-generation";
+import {
+  allocateVideoBoardReference,
+  compileVideoBoardPrompt,
+} from "./video-board-references";
+
+type NamedAsset = { kind: AssetKind; name: string };
+const normalized = (value: string) =>
+  value.normalize("NFKC").trim().toLowerCase();
+const keyOf = ({ kind, name }: NamedAsset) =>
+  kind +
+  ":" +
+  normalized(kind === "location" ? locationIdentity(name).name : name);
+
+function requestedAssets(scene: TimedScene, segment: TimedSegment) {
+  const wanted = new Map<string, NamedAsset>();
+  function add(kind: AssetKind, name: string) {
+    const key = keyOf({ kind, name });
+    if (name.trim() && !wanted.has(key))
+      wanted.set(key, { kind, name: name.trim() });
+  }
+  add("location", scene.location);
+  for (const shot of segment.shots) {
+    if (shot.direction) {
+      for (const person of shot.direction.characters)
+        add("character", person.name);
+      for (const prop of shot.direction.props) add("prop", prop);
+    } else {
+      // 本地时序稿没有导演出镜表。只用画面、动作、已注明的角色和当面对白作依据。
+      const text = [shot.visual, shot.action].filter(Boolean).join("\n");
+      for (const cast of shot.castReferences ?? []) add("character", cast.name);
+      for (const name of scene.characters)
+        if (
+          characterShotEvidence(name, { text, speaker: shot.speaker }).visible
+        )
+          add("character", name);
+      for (const name of scene.props)
+        if (text.includes(name)) add("prop", name);
+      if (shot.speaker && shot.dialogue) {
+        const facts = sceneProductionFacts({
+          id: scene.id,
+          location: scene.location,
+          characters: [],
+          props: [],
+          lines: [
+            {
+              line: shot.sourceLine ?? 1,
+              kind: "speech",
+              speaker: shot.speaker,
+              text: shot.dialogue,
+            },
+          ],
+        });
+        for (const name of facts.characters) add("character", name);
+      }
+    }
+    for (const layer of shot.evidenceLayers ?? []) add("prop", layer.prop);
+  }
+  return [...wanted.values()];
+}
+
+// 时间分镜交接和文件导入使用同一套逐镜名单，连戏价值按整份分镜计算。
+export function videoBoardAssetRequests(episodes: TimedEpisode[]) {
+  const scenes = episodes.flatMap((episode) => episode.scenes);
+  const segments = scenes.flatMap((scene) =>
+    scene.segments.map((segment) => requestedAssets(scene, segment))
+  );
+  const shots = episodes.flatMap((episode) =>
+    episode.scenes.flatMap((scene) =>
+      scene.segments.flatMap((segment) =>
+        segment.shots.map((shot) => ({
+          episodeId: episode.episodeId,
+          text: [
+            [shot.shotSize, shot.direction?.focus || shot.visual]
+              .filter(Boolean)
+              .join(" "),
+            shot.direction?.focus && shot.visual,
+            shot.action,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          characters: requestedAssets(scene, { ...segment, shots: [shot] })
+            .filter((item) => item.kind === "character")
+            .map((item) => item.name),
+          props: shot.direction?.props,
+          speaker: shot.dialogue
+            ? visibleSpeakerName(shot.speaker ?? "")
+            : undefined,
+          location: locationIdentity(scene.location).name,
+          important: shot.evidenceLayers?.map(({ prop }) => prop),
+        }))
+      )
+    )
+  );
+  const byKey = new Map<string, NamedAsset>();
+  for (const item of segments.flat()) {
+    const key = keyOf(item);
+    if (
+      !byKey.has(key) ||
+      (item.kind === "location" && !locationIdentity(item.name).period)
+    )
+      byKey.set(key, item);
+  }
+  const assets = [...byKey.values()].map((item) =>
+    item.kind === "location"
+      ? { ...item, name: locationIdentity(item.name).name }
+      : item
+  );
+  const subjects = new Set(
+    buildAssetDecisions(
+      assets.filter((asset) => asset.kind !== "prop"),
+      shots
+    )
+      .filter((item) => item.selected)
+      .map(keyOf)
+  );
+  const priority = new Map(
+    chooseContinuityAssets(assets, shots)
+      .filter((item) => item.kind === "prop" || subjects.has(keyOf(item)))
+      .map((item, index) => [keyOf(item), index])
+  );
+  return segments.map((requested) =>
+    requested
+      .filter((item) => priority.has(keyOf(item)))
+      .map((item) => byKey.get(keyOf(item))!)
+      .sort((a, b) => priority.get(keyOf(a))! - priority.get(keyOf(b))!)
+  );
+}
+
+// 逐镜只选本段已绑定、类型和名称唯一的图片，不从分镜文件接受外部素材 ID。
+export function linkDirectedShots(
+  episodes: TimedEpisode[],
+  cards: VideoBoardCard[]
+) {
+  const segments = episodes.flatMap((episode) =>
+    episode.scenes.flatMap((scene) =>
+      scene.segments.map((segment) => ({ scene, segment }))
+    )
+  );
+  return cards.map((card, index) => {
+    if (!card.direction) return card;
+    const { scene, segment } = segments[index];
+    const unique = new Map<string, string | null>();
+    for (const ref of card.references) {
+      if (ref.type !== "image" || !ref.kind) continue;
+      const key = keyOf({ kind: ref.kind, name: ref.name });
+      unique.set(key, unique.has(key) ? null : ref.id);
+    }
+    const shots = card.direction.shots.map((shot, i) => {
+      const source = segment.shots[i];
+      if (shot.referenceIds || !source) return shot;
+      const ids = requestedAssets(scene, { ...segment, shots: [source] })
+        .map((item) => unique.get(keyOf(item)))
+        .filter((id): id is string => Boolean(id));
+      return ids.length ? { ...shot, referenceIds: ids } : shot;
+    });
+    return { ...card, direction: { shots } };
+  });
+}
+
+export function linkStoryboardFileAssets(
+  episodes: TimedEpisode[],
+  cards: VideoBoardCard[],
+  catalog: AssetSetMember[],
+  limit: number = VIDEO_BOARD_MAX_IMAGES
+) {
+  const requests = videoBoardAssetRequests(episodes);
+  if (requests.length !== cards.length)
+    throw new Error("制作段与片段数量不一致，请重新核对分镜。");
+  const warnings: EpisodeBoardSource["warnings"] = [];
+  const available = new Map<string, AssetSetMember[]>();
+  for (const member of catalog) {
+    const key = keyOf(member);
+    const group = available.get(key) ?? [];
+    group.push(member);
+    available.set(key, group);
+  }
+  const linked = cards.map((card, index) => {
+    const references = [...card.references];
+    const capacity =
+      Math.min(limit, VIDEO_BOARD_MAX_IMAGES) -
+      Number(!!card.predecessorCardId);
+    for (const asset of requests[index]) {
+      const warn = (message: string) =>
+        warnings.push({ ...asset, cardId: card.id, message });
+      // 仅凭当前资产库的审核回执绑定，文件里的 assetId、套装和图片版本均不参与匹配。
+      let matches = available.get(keyOf(asset)) ?? [];
+      if (asset.kind === "location" && matches.length > 1) {
+        // 同一空间优先复用原场景。库内只有时段版时，仍允许唯一的同名版本。
+        const original = matches.filter(
+          (item) => !locationIdentity(item.name).period
+        );
+        const exact = matches.filter(
+          (item) => normalized(item.name) === normalized(asset.name)
+        );
+        if (original.length || exact.length)
+          matches = original.length ? original : exact;
+      }
+      const member = matches[0];
+      if (!member) {
+        warn("没有同类同名资产，可在资产库补齐后重新导入。");
+        continue;
+      }
+      const images = member.images.filter((image) => image.autoBind);
+      if (matches.length > 1 || images.length > 1) {
+        warn("有多个匹配项，请在本段手动选择参考图。");
+        continue;
+      }
+      const image = images[0];
+      if (!image) {
+        warn("没有可自动关联的已审主图，请核对资产版本和审核状态。");
+        continue;
+      }
+      try {
+        const ref = allocateVideoBoardReference(references, {
+          type: "image",
+          manual: true,
+          name: member.name,
+          kind: member.kind,
+          assetId: member.assetId,
+          revisionId: member.revisionId,
+          variantId: image.variantId,
+          purpose: image.variantName,
+          mediaId: image.mediaId,
+          contentHash: image.contentHash,
+          imageLayout: image.imageLayout,
+        });
+        if (references.some((item) => item.id === ref.id)) continue;
+        if (
+          compileVideoBoardPrompt("", [...references, ref]).attachments.length >
+          capacity
+        ) {
+          warn("本段已达参考图上限，请手动替换图片或拆分片段。");
+          continue;
+        }
+        references.push(ref);
+      } catch (cause) {
+        warn((cause as Error).message);
+      }
+    }
+    return { ...card, references };
+  });
+  return { cards: linkDirectedShots(episodes, linked), warnings };
+}

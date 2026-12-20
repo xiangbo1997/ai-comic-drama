@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assetSetMemberCandidates,
   allocateVideoBoardReference,
   compileVideoBoardPrompt,
   parseVideoBoardMentions,
@@ -40,6 +41,43 @@ const refs: VideoBoardReference[] = [
   },
 ];
 describe("video board media references", () => {
+  it("将项目资产目录转换为可关联的图片和音色候选，并保留四栏图用途", () => {
+    const candidates = assetSetMemberCandidates([
+      {
+        assetId: "character-1",
+        revisionId: "revision-1",
+        kind: "character",
+        name: "周敏",
+        definition: {
+          voiceId: "voice-1",
+          voiceName: "周敏女声",
+          voiceProvider: "volcano",
+        },
+        images: [
+          {
+            variantId: "sheet-variant",
+            variantName: "四栏视频角色参考图",
+            mediaId: "sheet-media",
+            contentHash: "sheet-hash",
+            imageLayout: "character-sheet",
+          },
+        ],
+      },
+    ]);
+    expect(candidates).toEqual([
+      expect.objectContaining({
+        type: "image",
+        kind: "character",
+        mediaId: "sheet-media",
+        imageLayout: "character-sheet",
+      }),
+      expect.objectContaining({
+        type: "voice",
+        voiceId: "voice-1",
+        provider: "volcano",
+      }),
+    ]);
+  });
   it("将角色四栏作为单张附件，写入其外观职责并拒绝作为起画图", () => {
     const sheet: VideoBoardReference = {
       ...image("周敏", 1, "upload:sheet"),

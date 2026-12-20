@@ -14,7 +14,7 @@ export function GET(request: NextRequest, { params }: Context) {
         userId,
         (await params).id,
         undefined,
-        false
+        true
       ),
     }),
     "storyboard"

@@ -120,7 +120,9 @@ export async function readTimedStoryboardFile(
   const parsed = timedDocumentSchema.safeParse(value);
   if (!parsed.success || !parsed.data.boards.length)
     throw new Error("文件中没有可导入的时间分镜");
-  validateStoryboardDocument(parsed.data);
+  // 允许没有附带原稿的独立分镜文件进入视频画板。若文件声明了原稿，仍执行完整来源校验。
+  if (parsed.data.mode === "table" || parsed.data.source.trim())
+    validateStoryboardDocument(parsed.data);
   return downloadableTimedDocument(parsed.data);
 }
 

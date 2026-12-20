@@ -1,4 +1,5 @@
 import { getUserLLMConfig } from "@/lib/ai-config";
+import { chooseContinuityAssets } from "@/lib/assets/importance";
 import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { classifyFrameStyle } from "./agents/vision-reviewer";
 import { prisma } from "@/lib/prisma";
@@ -9,6 +10,7 @@ import type { CreationRun } from "@/lib/creation-agent";
 
 export type SeriesCast = {
   id: string;
+  projectId?: string;
   name: string;
   prompt: string;
   key: string;
@@ -21,7 +23,8 @@ export type SeriesCast = {
 export async function seriesCastPlan(
   userId: string,
   run: CreationRun,
-  notes: Record<string, string> = {}
+  notes: Record<string, string> = {},
+  productionProjectIds?: string[]
 ): Promise<SeriesCast[]> {
   if (!run.result) return [];
   const workspaceId = run.writingWorkspaceId ?? run.result.screenplayId;
@@ -35,18 +38,17 @@ export async function seriesCastPlan(
   });
   const profiles = (
     skeleton?.currentRevision?.content as
-      | { characters?: { name?: string; description?: string }[] }
+      | {
+          characters?: { name?: string; description?: string; role?: string }[];
+        }
       | undefined
   )?.characters;
+  const projectIds = run.result.episodes.map((episode) => episode.projectId);
+  const scope = { projectId: { in: projectIds }, project: { userId } };
   const characters = await prisma.character.findMany({
     where: {
       userId,
-      projects: {
-        some: {
-          projectId: { in: run.result.episodes.map((e) => e.projectId) },
-          project: { userId },
-        },
-      },
+      projects: { some: scope },
     },
     select: {
       id: true,
@@ -54,14 +56,60 @@ export async function seriesCastPlan(
       description: true,
       canonicalImageUrl: true,
       referenceImages: true,
+      projects: { where: scope, select: { projectId: true } },
     },
     orderBy: { id: "asc" },
   });
+  // 按实际制作镜头核对出镜证据，不能因为手工项目关联了路人就给他计费定妆。
+  const scenes = await prisma.scene.findMany({
+    where: {
+      projectId: { in: productionProjectIds ?? projectIds },
+      project: { userId },
+    },
+    select: {
+      description: true,
+      actionBeat: true,
+      selectedCharacterIds: true,
+      sceneCharacters: { select: { characterId: true, dialogue: true } },
+    },
+  });
+  const names = new Map(characters.map((c) => [c.id, c.name]));
+  const leads = new Set(
+    (Array.isArray(profiles) ? profiles : [])
+      .filter((p) => /主角|主人公|protagonist/iu.test(String(p?.role ?? "")))
+      .map((p) => p.name)
+  );
+  const eligible = chooseContinuityAssets(
+    characters.map((c) => ({ ...c, kind: "character" as const })),
+    scenes.map((scene) => {
+      const visible = [
+        ...new Set([
+          ...scene.selectedCharacterIds,
+          ...scene.sceneCharacters.map((c) => c.characterId),
+        ]),
+      ].flatMap((id) => names.get(id) ?? []);
+      const speakers = scene.sceneCharacters
+        .filter((c) => c.dialogue?.trim())
+        .flatMap((c) => names.get(c.characterId) ?? []);
+      return {
+        text: [scene.description, scene.actionBeat].filter(Boolean).join("。"),
+        characters: visible,
+        important: visible.filter(
+          (name) => leads.has(name) || speakers.includes(name)
+        ),
+      };
+    })
+  );
   const liveAction = resolveStyleId(run.brief.style) === "realistic";
   const prices = await getSystemConfigs();
   const result: SeriesCast[] = [];
-  for (const c of characters) {
+  for (const c of eligible) {
     if (c.canonicalImageUrl || c.referenceImages.length) continue;
+    // 手工交接只绑定当集角色，定妆任务要挂在该角色实际出现的第一集。
+    const projectId = projectIds.find((id) =>
+      c.projects.some((binding) => binding.projectId === id)
+    );
+    if (!projectId) throw Error(c.name + " 未关联当前制作项目。");
     const desc =
       (Array.isArray(profiles) &&
         profiles.find((p) => p?.name === c.name)?.description) ||
@@ -83,7 +131,7 @@ export async function seriesCastPlan(
     const prior = await prisma.generationTask.findFirst({
       where: {
         type: "IMAGE_GENERATE",
-        projectId: run.result.episodes[0].projectId,
+        projectId,
         AND: [
           { input: { path: ["operationKey"], string_starts_with: key } },
           { input: { path: ["userId"], equals: userId } },
@@ -102,6 +150,7 @@ export async function seriesCastPlan(
     const checkExisting = liveAction && ready;
     result.push({
       id: c.id,
+      projectId,
       name: c.name,
       prompt,
       key:
@@ -130,7 +179,9 @@ export async function startSeriesPortrait(
   awaitCompletion = false
 ) {
   if (!run.result) throw Error("没有制作项目。");
-  const projectId = run.result.episodes[0].projectId;
+  const projectId = member.projectId ?? run.result.episodes[0].projectId;
+  if (!run.result.episodes.some((episode) => episode.projectId === projectId))
+    throw Error("定妆项目不属于当前作品。");
   const character = await prisma.projectCharacter.findFirst({
     where: {
       projectId,

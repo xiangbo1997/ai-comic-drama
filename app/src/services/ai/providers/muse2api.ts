@@ -8,6 +8,8 @@ import {
   MUSE_QUEUE_WAIT_MS,
   MuseTerminalFailure,
   MUSE_VIDEO_MODEL,
+  museVideoModelForRequest,
+  isMuseVideoModel,
   MUSE_VIDEO_TIMEOUT_MS,
 } from "@/lib/muse2api-settings";
 import { isPrivateOrReservedIp, safeFetch } from "@/lib/url-guard";
@@ -63,7 +65,7 @@ function imageReference(value: string): string {
   return url.href;
 }
 
-function buildPayload(options: MuseOptions) {
+function buildPayload(options: MuseOptions, configuredModel?: string) {
   if (options.lastFrameImage)
     throw new Error("Muse 视频支持起始参考图，请关闭指定结束画面");
   const first = options.imageUrl?.trim();
@@ -83,7 +85,7 @@ function buildPayload(options: MuseOptions) {
       : undefined;
 
   return {
-    model: MUSE_VIDEO_MODEL,
+    model: museVideoModelForRequest(configuredModel),
     reference_mode: first
       ? "first_frame"
       : references.length
@@ -138,8 +140,10 @@ async function requestMuseVideo(
   throwIfAborted(signal);
   const apiKey = config.apiKey.trim();
   if (!apiKey) throw new Error("Muse 视频配置缺少 API Key");
-  if (config.model.trim() && config.model.trim() !== MUSE_VIDEO_MODEL)
-    throw new Error(`Muse 视频模型请选择 ${MUSE_VIDEO_MODEL}`);
+  if (config.model.trim() && !isMuseVideoModel(config.model))
+    throw new Error(
+      `Muse 视频模型请选择 ${MUSE_VIDEO_MODEL}（兼容 muse-video / muse-video-2）`
+    );
   const base = asyncVideoApiBase(config.baseUrl);
   const headers = { Authorization: `Bearer ${apiKey}` };
   const videos = `${base}/videos`;
@@ -148,7 +152,7 @@ async function requestMuseVideo(
     throw new Error("Muse 视频原任务 ID 格式异常");
 
   if (!taskId) {
-    const payload = buildPayload(options);
+    const payload = buildPayload(options, config.model);
     // Muse 创建接口没有幂等键。提交后连接中断时，保留未知结果供核对。
     try {
       const response = await safeFetch(videos, {
@@ -167,6 +171,12 @@ async function requestMuseVideo(
       if (typeof taskId !== "string" || !TASK_ID.test(taskId))
         throw new Error("响应缺少任务 ID");
     } catch (error) {
+      // 输入校验失败时保留可执行的原因，只有上游 HTTP/网络异常才进入未知回执文案。
+      if (
+        error instanceof Error &&
+        /^(Muse 单次支持|Muse 最多接收|Muse 视频参考图)/u.test(error.message)
+      )
+        throw error;
       const detail =
         error instanceof Error && /^HTTP \d{3}$/.test(error.message)
           ? `（${error.message}）`

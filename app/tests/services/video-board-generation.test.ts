@@ -5,7 +5,7 @@ import {
 } from "@/lib/video-board-generation";
 
 describe("画板通道准入和未知任务", () => {
-  it("即梦按真实目录开放多图并拦固定首帧与超时长", () => {
+  it("即梦按当前九图门禁并拦固定首帧与超时长", () => {
     const input = {
       protocol: "jimeng-cli",
       model: "seedance2.0_fast_vision",
@@ -27,7 +27,7 @@ describe("画板通道准入和未知任务", () => {
         duration: 30,
         images: 10,
       })
-    ).toBeNull();
+    ).toContain("最多提交 9 张");
     expect(
       videoBoardGenerationIssue({ ...input, promptLength: 5001 })
     ).toContain("5000字");
@@ -43,13 +43,13 @@ describe("画板通道准入和未知任务", () => {
       })
     ).toContain("单张");
   });
-  it("Muse 的起画图计入10图上限", () => {
+  it("Muse 的起画图计入9图上限", () => {
     expect(
       videoBoardGenerationIssue({
         protocol: "muse2api",
         model: "muse-video",
         duration: 8,
-        images: 10,
+        images: 9,
         hasStart: true,
       })
     ).toBeNull();
@@ -58,10 +58,10 @@ describe("画板通道准入和未知任务", () => {
         protocol: "muse2api",
         model: "muse-video",
         duration: 8,
-        images: 11,
+        images: 10,
         hasStart: true,
       })
-    ).toContain("10");
+    ).toContain("9");
   });
   it("未取得任务ID和任务超时保留未知，不允许直接重新下单", () => {
     expect(videoBoardFailureStatus("Muse 视频创建结果需核对", false)).toBe(

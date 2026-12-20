@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { videoBoardDirectionSchema } from "@/lib/video-board-direction";
 import type { AssetSetMember } from "@/lib/assets/sets";
 import type { VideoBoardReference } from "@/lib/video-board-references";
 import { VideoBoardReferenceZ } from "@/lib/video-board-references";
 export type { VideoBoardReference } from "@/lib/video-board-references";
 
 const id = z.string().min(1).max(160);
-const aspect = z.enum(["9:16", "16:9", "1:1"]);
+const aspect = z.enum(["9:16", "16:9", "1:1", "21:9", "4:3", "3:4"]);
 const reference = VideoBoardReferenceZ.strict();
 const params = {
   duration: z.number().int().min(1).max(60),
@@ -18,6 +19,7 @@ export const videoBoardCardSchema = z
     id,
     title: z.string().max(160),
     prompt: z.string().max(48_000),
+    direction: videoBoardDirectionSchema.optional(),
     references: z.array(reference).max(80),
     ...params,
     sourceSceneIds: z.array(id).max(200),
@@ -48,6 +50,20 @@ export const videoBoardDocumentSchema = z
     defaults: z.object(params).strict(),
     cards: z.array(videoBoardCardSchema).max(100),
     assetSetId: id.optional(),
+    // 导入差异只用于提示。不能作为素材来源、审核凭据或模型指令。
+    importWarnings: z
+      .array(
+        z
+          .object({
+            cardId: id,
+            kind: z.enum(["character", "location", "prop"]),
+            name: z.string().min(1).max(500),
+            message: z.string().min(1).max(500),
+          })
+          .strict()
+      )
+      .max(5000)
+      .optional(),
   })
   .strict()
   .superRefine((document, ctx) => {

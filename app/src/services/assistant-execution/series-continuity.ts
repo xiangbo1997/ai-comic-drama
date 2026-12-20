@@ -1,27 +1,37 @@
 import { expectedPropText } from "./series-text";
 import type { SeriesAttachment } from "./series-video-references";
-import { compileSeriesVideoReferences } from "./series-video-references";
-import { seriesPropReferences } from "./series-props";
+import {
+  compileSeriesVideoReferences,
+  seriesDraftCamera,
+} from "./series-video-references";
+import {
+  missingSeriesPropReferences,
+  seriesPropReferences,
+} from "./series-props";
 import { stableHash } from "@/lib/stable-hash";
 import { readPrivateAssetImage } from "@/services/assets/private-media";
 import { requireAssetMedia } from "@/services/assets/store";
 import type { SeriesVideoSource } from "@/lib/assistant-execution";
 import { prisma } from "@/lib/prisma";
+import { MUSE_VIDEO_MAX_REFERENCES } from "@/lib/muse2api-settings";
 import type { AssistantActionInput } from "./tool-types";
 
 // 同一作品、同一角色的已完成单人镜头可作为造型参考，不能改写角色库的定妆图。
 export async function seriesImageReferences(
   input: AssistantActionInput,
-  sceneId: string
+  sceneId: string,
+  repair?: { original: string; anchor?: string; maxImages: number }
 ) {
   const empty = {
     prompt: "",
     references: [] as string[],
     attachments: [] as SeriesAttachment[],
     names: [] as string[],
+    cardNames: [] as string[],
     image: undefined as string | undefined,
     scope: "",
     trusted: false,
+    cameraMovement: undefined as string | null | undefined,
   };
   const scene = await prisma.scene.findFirst({
     where: {
@@ -39,7 +49,8 @@ export async function seriesImageReferences(
       lighting: true,
       shotType: true,
       locationKey: true,
-      project: { select: { generationParams: true } },
+      cameraMovement: true,
+      project: { select: { generationParams: true, inputText: true } },
       sceneCharacters: {
         where: { character: { userId: input.userId } },
         orderBy: { characterId: "asc" },
@@ -104,26 +115,47 @@ export async function seriesImageReferences(
     )
   )
     return empty;
+  if (repair && scene.imageUrl !== repair.original)
+    throw Error("待修复画面已变化，请重新核对。");
+  // 原图保持第一位，前镜锚由编排器追加到末位。两者均计入图像模型的限制。
+  const reserved = new Set(repair ? [repair.original] : []);
+  if (repair?.anchor) reserved.add(repair.anchor);
+  const repairSlots = repair
+    ? Math.max(0, repair.maxImages - reserved.size)
+    : 0;
   const prior = episodes.flatMap((e) =>
     e.download && e.projectId ? [e.projectId] : []
-  );
-  const cast = scene.sceneCharacters.sort(
-    (a, b) => Number(!!b.dialogue) - Number(!!a.dialogue)
   );
   const castCards = (
     parent?.output as {
       cast?: { id: string; taskId?: string; ready?: boolean }[];
     } | null
   )?.cast;
+  // 一次性角色保留在场面调度里，只有明确要维持造型的角色需要卡片和身份核验。
+  const visible = scene.sceneCharacters.sort(
+    (a, b) => Number(!!b.dialogue) - Number(!!a.dialogue)
+  );
+  const cast = visible.filter(
+    ({ character }) =>
+      !castCards ||
+      character.canonicalImageUrl?.trim() ||
+      character.referenceImages.some((url) => url.trim()) ||
+      castCards.some((card) => card.id === character.id)
+  );
   const attachments: SeriesAttachment[] = [];
   for (const { character } of cast) {
-    const url = character.canonicalImageUrl || character.referenceImages[0];
+    // 修复沿用原图和编排器已有的角色处理，不把角色卡重复塞进有限的纠错图位。
+    if (repair) break;
+    const url =
+      character.canonicalImageUrl?.trim() ||
+      character.referenceImages.find((url) => url.trim())?.trim();
     if (url) {
       attachments.push({
         id: character.id,
         kind: "character",
         name: character.name,
         url,
+        manual: true,
       });
       continue;
     }
@@ -200,7 +232,7 @@ export async function seriesImageReferences(
       },
       select: { id: true, imageUrl: true },
     });
-    if (room?.imageUrl)
+    if (room?.imageUrl && !reserved.has(room.imageUrl))
       attachments.push({
         id: room.id,
         kind: "location",
@@ -209,16 +241,67 @@ export async function seriesImageReferences(
       });
     else if (input.videoSource) throw Error("本镜场景图缺失，请重新核对。");
   }
-  const names = cast.map(({ character }) => character.name);
+  const names = visible.map(({ character }) => character.name);
+  const cardNames = cast.map(({ character }) => character.name);
   const visual = [scene.description, scene.actionBeat]
     .filter(Boolean)
     .join("\n");
   const assetIds = (
     scene.project.generationParams as { assetIds?: string[] } | null
   )?.assetIds;
-  if (input.videoSource && Array.isArray(assetIds)) {
-    const props = await seriesPropReferences(input.userId, assetIds, visual);
-    for (const { assetId, ...prop } of props) {
+  if (
+    (input.videoSource || input.kind === "image" || repairSlots > 0) &&
+    Array.isArray(assetIds)
+  ) {
+    const priority = (parent?.output as { propIds?: string[] } | null)?.propIds;
+    const props = await seriesPropReferences(
+      input.userId,
+      assetIds,
+      visual,
+      priority,
+      scene.shotType
+    );
+    // 关键道具必须真正进入参考图。没有已审核主图时阻断本镜，避免继续提交
+    // 一个看似成功但丢失道具一致性的 Muse 请求。背景陈设不在 priorityIds 中，
+    // 也不会触发这个检查。
+    if (input.videoSource) {
+      const missing = await missingSeriesPropReferences(
+        input.userId,
+        assetIds,
+        visual,
+        priority,
+        scene.shotType
+      );
+      if (missing.length) {
+        throw Error(
+          `本镜关键道具缺少已审核主图：${missing
+            .map(({ name }) => `「${name}」`)
+            .join("、")}。请先在道具库生成并审核主图，再重新生成本镜。`
+        );
+      }
+    }
+    // 起画图、上一镜尾帧各自作为本镜的唯一首帧。先保留本镜人物和场景，剩余槽位才读道具。
+    const used = new Set(attachments.map((ref) => ref.url));
+    if (input.videoSource && input.videoSource !== "references")
+      used.add(
+        scene.imageUrl && input.videoSource === "still"
+          ? scene.imageUrl
+          : "reserved:previous"
+      );
+    const available = repair
+      ? repairSlots
+      : Math.max(0, MUSE_VIDEO_MAX_REFERENCES - used.size);
+    // 修图请求先按复核点名排序，再截取有限图位，避免无关道具占满槽位。
+    // 普通生图仍沿用审核链返回的原顺序，保持既有优先级。
+    const candidateProps =
+      repair && input.note
+        ? [...props].sort((a, b) => {
+            const aNamed = input.note?.includes(a.name) ? 1 : 0;
+            const bNamed = input.note?.includes(b.name) ? 1 : 0;
+            return bNamed - aNamed;
+          })
+        : props;
+    for (const { assetId, ...prop } of candidateProps.slice(0, available)) {
       const media = await requireAssetMedia(input.userId, prop.mediaId);
       if (
         media.variant.assetId !== assetId ||
@@ -234,23 +317,47 @@ export async function seriesImageReferences(
         media.objectKey,
         media.contentHash
       );
+      const url =
+        "data:" + media.mimeType + ";base64," + bytes.toString("base64");
+      if (reserved.has(url) || used.has(url)) continue;
+      used.add(url);
       attachments.push({
         ...prop,
         id: assetId,
         kind: "prop",
-        url: "data:" + media.mimeType + ";base64," + bytes.toString("base64"),
+        url,
       });
+    }
+  }
+  if (repair) {
+    // 图位有限时优先保留本次复核点名的物件或地点，其余沿用场景、道具的原始优先级。
+    const priority = (item: SeriesAttachment) =>
+      input.note?.includes(item.name)
+        ? 2
+        : item.kind === "prop" && expectedPropText(visual).length
+          ? 1
+          : 0;
+    if (attachments.length > repairSlots) {
+      attachments.sort((a, b) => priority(b) - priority(a));
+      attachments.splice(repairSlots);
     }
   }
   const prompt = [
     visual,
+    ...attachments.flatMap((ref) =>
+      ref.kind === "prop"
+        ? [
+            `保持道具「${ref.name}」与对应参考图的材质、形状、色彩和版式一致。只按本镜要求改变位置和状态。`,
+          ]
+        : []
+    ),
     expectedPropText(visual).length
       ? "将承载可读文字的实物拉近镜头，正面平整、占画宽约三分之二，手指不遮字，按原文保留姓名和金额每一位。"
       : "",
     [scene.shotType, scene.locationKey, scene.lighting]
       .filter(Boolean)
       .join("，"),
-    ...cast.map(
+    ...visible.map(
       ({ character, dialogue }) =>
         character.name +
         (dialogue ? "（当前说话人）" : "") +
@@ -266,7 +373,9 @@ export async function seriesImageReferences(
   ]
     .filter(Boolean)
     .join("\n");
+  const cameraMovement = seriesDraftCamera(scene);
   const scope = stableHash({
+    cameraMovement,
     sceneId,
     visual,
     names,
@@ -277,13 +386,24 @@ export async function seriesImageReferences(
     image: scene.imageUrl,
   });
   return {
-    prompt,
+    prompt: repair
+      ? [
+          scene.description,
+          ...attachments.map((item, index) =>
+            item.kind === "location"
+              ? `[图${index + 2}] 场景「${item.name}」只用于核对空间布局和光位，不复原已移除的物品。`
+              : `[图${index + 2}] 道具「${item.name}」只用于核对外观、比例和版式，文字、位置和持有人按本镜要求修复。`
+          ),
+        ].join("\n")
+      : prompt,
     references: attachments.map((a) => a.url),
     attachments,
     names,
+    cardNames,
     image: scene.imageUrl ?? undefined,
     scope,
     trusted: true,
+    cameraMovement,
   };
 }
 
@@ -328,5 +448,11 @@ export async function seriesVideoInputs(
   ]
     .filter(Boolean)
     .join("\n");
-  return { ...compiled, labels, key, first };
+  return {
+    ...compiled,
+    labels,
+    key,
+    first,
+    cameraMovement: scene.cameraMovement,
+  };
 }

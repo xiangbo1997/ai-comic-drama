@@ -2,6 +2,7 @@ import {
   parseVideoBoardMentions,
   type VideoBoardReference,
 } from "./video-board-references";
+import { videoBoardShotLine } from "./video-board-direction";
 export function assertVideoBoardOptimization(
   source: string,
   candidate: string,
@@ -35,10 +36,7 @@ export function assertVideoBoardOptimization(
     if (line === changed) continue;
     if (/^\s*(台词|旁白)/u.test(line))
       throw new Error("优化候选改变了台词及说话人，请重新生成");
-    if (
-      /^\s*镜头[一二三四五六七八九十百零\d]+[：:]/u.test(line) &&
-      changed.startsWith(line)
-    ) {
+    if (videoBoardShotLine(line) && changed.startsWith(line)) {
       const extra = changed.slice(line.length);
       if (!/[@＠\d“”]/u.test(extra)) continue;
     }

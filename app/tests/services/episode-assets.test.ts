@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
 import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import {
+  emptyTimedDocument,
   timedDefaults,
   type TimedEpisode,
   type TimedShot,
 } from "@/lib/timed-storyboard";
+import { storyboardVideoCards } from "@/lib/video-board-file";
 import { compileVideoBoardPrompt } from "@/lib/video-board-references";
 import type { VideoBoardCard } from "@/lib/video-board";
 import {
@@ -135,6 +137,39 @@ function episode(shot: Partial<TimedShot> = {}): TimedEpisode {
   };
 }
 describe("整集制作素材", () => {
+  it("整集交接的导演信息与已核对的角色图共同进入视频提示词", async () => {
+    const source = episode({
+      camera: "缓推",
+      direction: {
+        ...direction,
+        characters: [{ name: "杨宁", framing: "左侧看向门口" }],
+        props: [],
+      },
+    });
+    const cards = storyboardVideoCards(
+      { ...emptyTimedDocument, boards: [source] },
+      { duration: 8, aspectRatio: "9:16" }
+    );
+    const result = await bindEpisodeAssets("u", source, cards, db());
+    const linked = result.cards[0];
+    expect(linked.direction?.shots[0].referenceIds).toEqual([
+      linked.references[0].id,
+    ]);
+    const compiled = compileVideoBoardPrompt(
+      linked.prompt,
+      linked.references,
+      linked
+    );
+    expect(compiled.attachments).toHaveLength(1);
+    expect(compiled.submissionPrompt).toContain("镜头1：8秒；本镜参考[图1]");
+    expect(compiled.submissionPrompt).toContain(
+      "角色站位与视线：杨宁 左侧看向门口"
+    );
+    expect(compiled.submissionPrompt).toContain("运镜：缓推");
+    expect(compiled.submissionPrompt).toContain("表演节拍：回头");
+    expect(compiled.submissionPrompt).toContain("切点与衔接：眼神");
+  });
+
   it("只绑定实际入镜人物及有效四栏图，保留原稿并按个人库查询", async () => {
     const tx = db();
     const doc = episode({
@@ -203,7 +238,7 @@ describe("整集制作素材", () => {
     expect(result.cards[0].references).toMatchObject([{ mediaId: "m" }]);
     expect(result.warnings).toEqual([]);
   });
-  it("多张图超出 Muse 容量仍保留引用并明示", async () => {
+  it("自动绑定不超 9 张，前卡尾帧另占一位，超出部分提示换图", async () => {
     const items = Array.from({ length: 11 }, (_, i) => ({
       ...asset,
       id: "a" + i,
@@ -219,6 +254,7 @@ describe("整集制作素材", () => {
       selectedMediaId: "m" + i,
     }));
     const doc = episode({
+      visual: "特写：" + items.map(({ name }) => name).join("、"),
       direction: {
         ...direction,
         characters: [],
@@ -231,8 +267,16 @@ describe("整集制作素材", () => {
       [card],
       db(items, variants, variants.map(image))
     );
-    expect(result.cards[0].references).toHaveLength(11);
-    expect(result.warnings.some((w) => w.message.includes("10"))).toBe(true);
+    expect(result.cards[0].references).toHaveLength(9);
+    expect(result.warnings).toHaveLength(2);
+    expect(result.warnings.every((w) => w.message.includes("9 张"))).toBe(true);
+    const linked = await bindEpisodeAssets(
+      "u",
+      doc,
+      [{ ...card, predecessorCardId: "prev" }],
+      db(items, variants, variants.map(image))
+    );
+    expect(linked.cards[0].references).toHaveLength(8);
   });
   it("本地稿按当前片段动作和对白匹配，地点近似与画外发声不自动绑定", async () => {
     const doc = episode({
@@ -250,7 +294,7 @@ describe("整集制作素材", () => {
       db([loc])
     );
     expect(cards[0].references).toEqual([]);
-    expect(warnings.map((w) => w.name)).toEqual(["茶馆入口", "杯子"]);
+    expect(warnings).toEqual([]);
     await expect(bindEpisodeAssets("u", doc, [], db())).rejects.toMatchObject({
       status: 409,
     });
@@ -287,31 +331,6 @@ describe("整集制作素材", () => {
     await expect(resolve()).rejects.toMatchObject({ status: 409 });
   });
 
-  it("主创作直接保存的四栏角色主图只能作为外观参考", async () => {
-    const entry = { ...image(base), source: "creation_series_sheet" };
-    const {
-      cards: [bound],
-    } = await bindEpisodeAssets(
-      "u",
-      episode(),
-      [card],
-      db([asset], [base], [entry])
-    );
-    const ref = bound.references[0];
-    expect(ref.imageLayout).toBe(CHARACTER_SHEET_INTENT);
-    const media = {
-      ...entry,
-      variant: { ...base, revision: { assetId: "x", id: "r", asset } },
-    };
-    const input = { media, ref, userId: "u", start: false };
-    expect(() => assertEpisodeAsset(input)).not.toThrow();
-    expect(() => assertEpisodeAsset({ ...input, start: true })).toThrow(
-      "四栏图"
-    );
-    expect(() =>
-      assertEpisodeAsset({ ...input, ref: { ...ref, imageLayout: undefined } })
-    ).toThrow();
-  });
   it("服务端拒绝冒用、撤审及起画四栏", async () => {
     const {
       cards: [next],

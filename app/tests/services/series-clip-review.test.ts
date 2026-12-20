@@ -128,6 +128,38 @@ it("空镜无需角色卡，仍须核实三个画面", async () => {
   ).toEqual([]);
 });
 
+it("群戏分批比对全部角色卡，每批含三帧也不超过九张图", async () => {
+  const cast = Array.from({ length: 7 }, (_, i) => "角色" + i);
+  const references = cast.map((name, i) => ({
+    name,
+    url: "https://example.invalid/" + i + ".png",
+  }));
+  request.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      choices: [
+        { message: { content: JSON.stringify({ ...pass, cards: 6 }) } },
+      ],
+    }),
+  });
+  const issues = await reviewSeriesClip(file, config, {
+    ...context,
+    cast,
+    references,
+  });
+  expect(issues).toEqual([]);
+  const urls = request.mock.calls.map(([, options]) =>
+    JSON.parse(options.body).messages[1].content.flatMap(
+      (part: { image_url?: { url: string } }) => part.image_url?.url ?? []
+    )
+  );
+  expect(urls.map((batch) => batch.length)).toEqual([9, 4]);
+  expect(urls[0].slice(-3)).toEqual(urls[1].slice(-3));
+  expect(urls.flatMap((batch) => batch.slice(0, -3))).toEqual(
+    references.map((ref) => ref.url)
+  );
+});
+
 it.each([
   { ...pass, middle: ["unknown"] },
   { ...pass, ending: undefined },

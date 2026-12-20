@@ -1,6 +1,7 @@
 import { validateDramaHookPlan } from "@/lib/drama-hook-review";
 
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig } from "@/lib/ai-config";
@@ -31,6 +32,9 @@ import {
   saveCreationWritingEpisode,
   type WritingTransaction,
 } from "./screenplay/store";
+
+// 每集最多允许六次自动恢复。旧任务的历史审核轮数不能充当本次重试次数。
+const MAX_EPISODE_RECOVERIES = 6;
 
 type TaskRow = Awaited<ReturnType<typeof prisma.generationTask.findFirst>>;
 
@@ -66,6 +70,7 @@ function outputOf(task: NonNullable<TaskRow>) {
     hookDrafts?: Array<{ episode: number; artifact: Prisma.JsonObject }>;
     hookFeedback?: string;
     hookRetry?: CreationRun["hookRetry"];
+    episodeRecoveries?: number;
     retry?: CreationRun["retry"];
     writingWorkspaceId?: string;
   };
@@ -138,12 +143,21 @@ function hookFeedbackFor(draft: DramaScriptArtifact) {
   );
 }
 
+// 已写完的剧本沿用剧本工作区规格，不改变新建创作任务的集数和时长限制。
+const ScreenplayRunBriefZ = CreationBriefZ.extend({
+  episodeCount: z.number().int().min(1).max(100),
+  seconds: z.number().int().min(10).max(600),
+});
+
 function view(task: NonNullable<TaskRow>): CreationRun {
   const input = inputOf(task);
   const output = outputOf(task);
   let brief: CreationBrief;
   try {
-    brief = CreationBriefZ.parse(output.brief ?? input.brief);
+    const schema = output.result?.storyboardId?.startsWith("screenplay:")
+      ? ScreenplayRunBriefZ
+      : CreationBriefZ;
+    brief = schema.parse(output.brief ?? input.brief);
   } catch {
     brief = {
       title: "未命名作品",
@@ -198,7 +212,8 @@ function view(task: NonNullable<TaskRow>): CreationRun {
     ...(output.checkpoint && {
       completedEpisodes: output.checkpoint.episodes.length,
     }),
-    ...(output.retry && status === "failed" && { retry: output.retry }),
+    ...(output.retry &&
+      (status === "failed" || status === "stopped") && { retry: output.retry }),
     ...(output.writingWorkspaceId && {
       writingWorkspaceId: output.writingWorkspaceId,
     }),
@@ -369,7 +384,15 @@ export async function stopCreationRun(userId: string, id: string) {
         status: "FAILED",
         error: "用户已停止自动制作",
         completedAt: new Date(),
-        output: { ...output, status: "stopped", error: "用户已停止自动制作" },
+        output: {
+          ...output,
+          status: "stopped",
+          error: "已停止自动制作，已保存的分集可以继续使用。",
+          retry: {
+            phase: output.status === "saving" ? "saving" : "writing",
+            token: randomUUID(),
+          },
+        },
       },
     });
     return view(updated);
@@ -393,7 +416,7 @@ export async function retryCreationRun(
     const output = outputOf(task);
     if (
       task.status !== "FAILED" ||
-      output.status !== "failed" ||
+      (output.status !== "failed" && output.status !== "stopped") ||
       output.retry?.token !== token
     )
       return task;
@@ -402,6 +425,7 @@ export async function retryCreationRun(
       leaseUntil: _lease,
       retry: _retry,
       hookFeedback: priorHookFeedback,
+      episodeRecoveries: _recoveries,
       ...saved
     } = output;
     const episode = (saved.checkpoint?.episodes.length ?? 0) + 1;
@@ -522,6 +546,13 @@ export async function runOneCreationTask(id: string) {
   let writingWorkspaceId = saved.writingWorkspaceId;
   let hookFeedback = saved.hookFeedback;
   let hookRetry = saved.hookRetry;
+  let recoveries = saved.episodeRecoveries ?? 0;
+  function scheduleRecovery(reason: string) {
+    if (recoveries >= MAX_EPISODE_RECOVERIES)
+      throw Error(`第 ${episode} 集已自动重试 ${MAX_EPISODE_RECOVERIES} 次，仍未通过。已保留稿件，请核对后重试。
+${reason.slice(0, 500)}`);
+    recoveries++;
+  }
   let episode = checkpoint.episodes.length + 1;
   let phase: "writing" | "saving" =
     checkpoint.episodes.length === brief.episodeCount ? "saving" : "writing";
@@ -632,6 +663,7 @@ export async function runOneCreationTask(id: string) {
           ...(writingWorkspaceId && { writingWorkspaceId }),
           ...(hookFeedback && { hookFeedback }),
           ...(hookRetry && { hookRetry }),
+          episodeRecoveries: recoveries,
           leaseUntil: retryAt ?? Date.now() + 30 * 60_000,
         },
       },
@@ -748,6 +780,7 @@ export async function runOneCreationTask(id: string) {
           feedback: hookFeedbackFor(failedDraft) ?? error.message,
           ...(retryAt && { retryAt }),
         };
+        scheduleRecovery(hookRetry.feedback);
         if (!(await saveCheckpoint(retryAt)) || retryAt) return;
         continue;
       }
@@ -767,6 +800,7 @@ export async function runOneCreationTask(id: string) {
           feedback: durationIssue,
           retryAt: Date.now() + 15_000,
         };
+        scheduleRecovery(durationIssue);
         await saveCheckpoint(hookRetry.retryAt);
         return;
       }
@@ -786,6 +820,7 @@ export async function runOneCreationTask(id: string) {
       };
       hookFeedback = undefined;
       hookRetry = undefined;
+      recoveries = 0;
       try {
         if (
           !(await withCurrentClaim((tx) =>
@@ -848,8 +883,15 @@ export async function runOneCreationTask(id: string) {
   } catch (error) {
     if (error instanceof DramaScriptReviewError)
       rememberHookDraft(error.artifact);
-    const message = error instanceof Error ? error.message : String(error);
-    if (isCreationModelTimeout(error)) {
+    const timeout = isCreationModelTimeout(error);
+    const message =
+      timeout && recoveries >= MAX_EPISODE_RECOVERIES
+        ? `第 ${episode} 集模型连续超时，多次重试未恢复。已保留稿件，请核对文字模型后重试。`
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    if (timeout && recoveries < MAX_EPISODE_RECOVERIES) {
+      recoveries++;
       const retryAt = Date.now() + 15_000;
       hookRetry = {
         round: (hookRetry?.round ?? 0) + 1,

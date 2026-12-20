@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  compileVideoBoardDirection,
+  type VideoBoardDirection,
+} from "./video-board-direction";
+import { assetSetVoice, type AssetSetMember } from "./assets/sets";
 import { storyboardReferenceDuty } from "./storyboard-reference-duty";
 import {
   CHARACTER_SHEET_INTENT,
@@ -33,6 +38,40 @@ export type VideoBoardReferenceCandidate = Omit<
   VideoBoardReference,
   "id" | "alias"
 >;
+
+/** 将项目资产目录转换为视频片段可选择的图片与音色候选。 */
+export function assetSetMemberCandidates(
+  assets: AssetSetMember[]
+): VideoBoardReferenceCandidate[] {
+  return assets.flatMap((member) => {
+    const images: VideoBoardReferenceCandidate[] = member.images.map(
+      (image) => ({
+        type: "image",
+        name: member.name,
+        assetId: member.assetId,
+        revisionId: member.revisionId,
+        kind: member.kind,
+        variantId: image.variantId,
+        mediaId: image.mediaId,
+        contentHash: image.contentHash,
+        purpose: image.variantName,
+        ...(image.imageLayout && { imageLayout: image.imageLayout }),
+      })
+    );
+    const voice = assetSetVoice(member);
+    if (voice)
+      images.push({
+        type: "voice",
+        name: member.name,
+        assetId: member.assetId,
+        revisionId: member.revisionId,
+        voiceId: voice.id,
+        provider: voice.provider,
+        kind: member.kind,
+      });
+    return images;
+  });
+}
 export interface VideoBoardMention {
   start: number;
   end: number;
@@ -136,6 +175,7 @@ export function compileVideoBoardPrompt(
   prompt: string,
   references: VideoBoardReference[],
   options: {
+    direction?: VideoBoardDirection;
     startImageReferenceId?: string;
     slotOffset?: number;
     compilerVersion?: "video-board-mentions-v2" | "video-board-mentions-v3";
@@ -200,6 +240,8 @@ export function compileVideoBoardPrompt(
       value +
       compiledPrompt.slice(occurrence.end);
   }
+  const direction = compileVideoBoardDirection(options.direction, slots);
+  if (direction) compiledPrompt += `\n\n${direction}`;
   const referenceManifest = attachments.map((reference, index) => ({
     slot: index + 1 + slotOffset,
     referenceId: reference.id,

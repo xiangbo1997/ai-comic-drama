@@ -7,6 +7,8 @@ export type AuthType = "API_KEY" | "CHATGPT_TOKEN" | "OAUTH";
 
 /** AI 服务配置（用户的 provider 配置） */
 export interface AIServiceConfig {
+  /** 已保存的用户模型配置 ID，供平台写作任务复用同一配置。 */
+  configId?: string;
   apiKey: string;
   baseUrl: string;
   model: string;
@@ -89,8 +91,8 @@ export interface VideoGenerationOptions {
   prompt?: string;
   /**
    * 请求时长（秒）。语义：调用方期望的单段时长。
-   * - 接受 duration 参数的 provider（runway/fal/proxy-unified）会在内部就近吸附
-   *   到自家档位（5/10/15），保证下发给上游 API 的是合法值。
+   * - 接受 duration 参数的 provider 会在内部吸附到自家合法档位。Muse Video 2
+   *   接受 4–30 秒整数，其他通道仍按各自能力表处理。
    * - 忽略 duration 的 provider（flow2api/Veo）透传忽略。
    * 分段生成（segmented-video）会为每段传入已规划好的档位或 undefined。
    */
@@ -104,7 +106,7 @@ export interface VideoGenerationOptions {
   /** 已有上游任务时只续查/下载，不重新创建。由受信任的服务端设置。 */
   resumeTaskId?: string;
   /** 画幅；与图像端一致，便于 i2v provider 路由（flow2api/Veo 横/竖屏）。 */
-  aspectRatio?: "1:1" | "9:16" | "16:9";
+  aspectRatio?: "1:1" | "9:16" | "16:9" | "21:9" | "4:3" | "3:4";
   /** 参考图 URL 列表（R2V 多参考图语义；目前 flow2api-video 使用） */
   referenceImages?: string[];
   /**

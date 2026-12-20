@@ -22,6 +22,59 @@ type Source = {
   characterId?: string;
 };
 
+/**
+ * 资产提取决策完成后，隐藏没有连戏价值的候选资产。
+ *
+ * 创建阶段会先保存完整候选清单，便于审核回溯。只有通过提取 Agent
+ * 选择的资产继续留在资产库，未选择项采用软删除，历史回执仍可追溯。
+ * 已被其他作品采用的资产保留，避免清理动作破坏已有作品。
+ */
+export async function pruneCreationAssets(
+  userId: string,
+  runId: string,
+  assetIds: readonly string[],
+  keptAssetIds: readonly string[]
+) {
+  const all = [...new Set(assetIds)];
+  const kept = new Set(keptAssetIds);
+  const candidates = all.filter((id) => !kept.has(id));
+  if (!candidates.length) return { deleted: 0, preservedAdopted: 0 };
+  return assetTransaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`creation-assets:${userId}:${runId}`}, 0))`;
+    for (const id of candidates) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"library-asset:" + id}, 0))`;
+    }
+    const rows = await tx.libraryAsset.findMany({
+      where: {
+        userId,
+        id: { in: candidates },
+        deletedAt: null,
+        operationId: { startsWith: `creation:${runId}:asset:` },
+      },
+      select: { id: true },
+    });
+    const adopted = await tx.libraryAssetInstance.findMany({
+      where: { userId, assetId: { in: rows.map((row) => row.id) } },
+      select: { assetId: true },
+      distinct: ["assetId"],
+    });
+    const adoptedIds = new Set(adopted.map((row) => row.assetId));
+    const removable = rows
+      .map((row) => row.id)
+      .filter((id) => !adoptedIds.has(id));
+    const deleted = removable.length
+      ? await tx.libraryAsset.updateMany({
+          where: { userId, id: { in: removable }, deletedAt: null },
+          data: { deletedAt: new Date(), version: { increment: 1 } },
+        })
+      : { count: 0 };
+    return {
+      deleted: deleted.count,
+      preservedAdopted: adoptedIds.size,
+    };
+  });
+}
+
 async function imageBytes(url: string) {
   if (!url.startsWith("/")) return loadGeneratedAssetImage(url);
   const identity = storageIdentityFromUrl(url);

@@ -16,7 +16,10 @@ export const AssistantExecutionOptionsZ = z
   .strict();
 export type AssistantExecutionOptions = z.infer<
   typeof AssistantExecutionOptionsZ
->;
+> & {
+  // 全剧规划时由服务端核定，不允许客户端自行指定或升级单集计划。
+  seriesCastIds?: string[];
+};
 export const CreateAssistantExecutionZ = z
   .object({
     projectId: z.string().min(1).max(100),
@@ -104,6 +107,8 @@ export interface AssistantExecutionSnapshot {
   error: string | null;
   requiresAttention: boolean;
   resumeBlocked?: boolean;
+  /** 全剧子任务中原本未知的结果已确认为成功，等待全剧核验来源后继续。 */
+  reconciledReceipt?: string;
   confirmedAt: string | null;
   createdAt: string;
   updatedAt: string;

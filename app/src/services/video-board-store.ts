@@ -1,10 +1,13 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { assertEpisodeAsset } from "./episode-assets";
+import { EPISODE_BOARD_PREFIX } from "@/lib/video-workspaces";
 import {
-  EPISODE_BOARD_PREFIX,
-  videoWorkspaceModules,
-} from "@/lib/video-workspaces";
+  assertBoardAssetScope,
+  generationBoardAssets,
+  isGenerationBoard,
+  linkedBoardAssets,
+} from "./video-board-assets";
 import { assetSetVoice, type AssetSetMember } from "@/lib/assets/sets";
 import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import { assetVoiceDefinition, readAssetVoice } from "@/lib/assets/voice";
@@ -65,8 +68,11 @@ async function assets(
   userId: string,
   projectId: string,
   setId: string | undefined,
-  db: Db
+  db: Db,
+  linkedAssetIds: string[] = []
 ) {
+  if (isGenerationBoard(projectId))
+    return generationBoardAssets(userId, projectId, linkedAssetIds, db);
   if (setId) {
     const set = await db.libraryAssetSet.findFirst({
       where: { id: setId, userId },
@@ -76,7 +82,14 @@ async function assets(
     return set.members as unknown as AssetSetMember[];
   }
   const rows = await db.libraryAsset.findMany({
-    where: { userId, projectId, deletedAt: null },
+    where: {
+      userId,
+      deletedAt: null,
+      OR: [
+        { projectId },
+        ...(linkedAssetIds.length ? [{ id: { in: linkedAssetIds } }] : []),
+      ],
+    },
     orderBy: { name: "asc" },
     include: {
       revisions: {
@@ -102,16 +115,22 @@ async function assets(
           revision.definition as Record<string, unknown>,
           readAssetVoice(asset.voice)
         ),
-        images: revision.variants.flatMap((variant) =>
-          variant.media
+        images: revision.variants.flatMap((variant) => {
+          const axes = variant.axes as Record<string, unknown>;
+          const imageLayout =
+            asset.kind === "character" && axes.intent === CHARACTER_SHEET_INTENT
+              ? CHARACTER_SHEET_INTENT
+              : undefined;
+          return variant.media
             .filter((media) => media.technicalStatus === "valid")
             .map((media) => ({
               variantId: variant.id,
               variantName: variant.name,
               mediaId: media.id,
               contentHash: media.contentHash,
-            }))
-        ),
+              ...(imageLayout && { imageLayout }),
+            }));
+        }),
       },
     ];
   });
@@ -135,7 +154,7 @@ export async function readVideoBoardWorkspace(
   const document = row
     ? videoBoardDocumentSchema.parse(row.document)
     : { ...emptyVideoBoardDocument(), name: project.title.slice(0, 160) };
-  const params = project.generationParams as {
+  const params = (project.generationParams ?? {}) as {
     videoStoryboard?: { assetSet?: { id?: string } };
     storyboardAssetSet?: { id?: string };
   };
@@ -157,7 +176,9 @@ export async function readVideoBoardWorkspace(
       version: item.version,
       createdAt: item.createdAt.toISOString(),
     })),
-    assets: includeAssets ? await assets(userId, projectId, setId, db) : [],
+    assets: includeAssets
+      ? await assets(userId, projectId, setId, db, linkedBoardAssets(params))
+      : [],
   };
 }
 
@@ -169,7 +190,9 @@ export async function validateVideoBoardReferences(
   strict = false,
   importing = false
 ): Promise<VideoBoardReferenceIssue[]> {
-  await requireVideoBoardProject(userId, projectId, db);
+  const project = await requireVideoBoardProject(userId, projectId, db);
+  const generation = isGenerationBoard(projectId);
+  const linked = linkedBoardAssets(project.generationParams);
   const episode = projectId.startsWith(EPISODE_BOARD_PREFIX);
   if (
     episode &&
@@ -181,21 +204,16 @@ export async function validateVideoBoardReferences(
       409
     );
   if (
-    projectId.startsWith(videoWorkspaceModules["video-generation"].prefix) &&
+    generation &&
     (document.assetSetId ||
       document.cards.some(
-        (card) =>
-          card.sourceSceneIds.length ||
-          card.sourceSnapshots?.length ||
-          card.references.some(
-            (ref) =>
-              ref.type !== "image" ||
-              (!episode && !ref.mediaId?.startsWith("upload:"))
-          )
+        (card) => card.sourceSceneIds.length || card.sourceSnapshots?.length
       ))
-  ) {
-    throw new WritingHttpError("请通过文件导入分镜与参考图片", 422);
-  }
+  )
+    throw new WritingHttpError(
+      "请通过文件导入分镜，不可指定外部来源或套装",
+      422
+    );
   const issues: VideoBoardReferenceIssue[] = [];
   for (const card of document.cards) {
     const mentions = parseVideoBoardMentions(card.prompt, card.references);
@@ -267,13 +285,16 @@ export async function validateVideoBoardReferences(
             "参考图片版本不一致，请重新选择具体素材",
             409
           );
-        if (episode)
+        if (generation) {
+          await assertBoardAssetScope(db, userId, projectId, asset, linked);
           assertEpisodeAsset({
+            linkedProjectId: asset.projectId,
             ref,
             media,
             userId,
             start: card.startImageReferenceId === ref.id,
           });
+        }
         if (media.technicalStatus !== "valid")
           issue(`${ref.alias} 图片技术检查未通过`);
         if (
@@ -303,6 +324,14 @@ export async function validateVideoBoardReferences(
         });
         if (!asset || asset.kind !== "character")
           throw new WritingHttpError("音色所属角色不存在或没有读取权限", 404);
+        if (generation) {
+          await assertBoardAssetScope(db, userId, projectId, asset, linked);
+          if (
+            asset.currentRevisionId !== ref.revisionId ||
+            ref.kind !== "character"
+          )
+            throw new WritingHttpError("音色角色版本已变化，请重新选择", 409);
+        }
         if (
           ref.name.normalize("NFKC").trim() !==
           asset.name.normalize("NFKC").trim()
@@ -353,7 +382,7 @@ export async function saveVideoBoardWorkspace(
   const requestHash = hash(request);
   const write = async (db: Prisma.TransactionClient) => {
     await lockVideoBoard(db, projectId);
-    await requireVideoBoardProject(userId, projectId, db);
+    const project = await requireVideoBoardProject(userId, projectId, db);
     if (
       initialImport &&
       (request.expectedVersion !== 0 ||
@@ -370,7 +399,17 @@ export async function saveVideoBoardWorkspace(
           "同一保存操作已用于不同内容，请保留输入并重新保存",
           409
         );
-      return prior[0].receipt;
+      const receipt = prior[0].receipt;
+      return {
+        ...receipt,
+        assets: await assets(
+          userId,
+          projectId,
+          receipt.document.assetSetId,
+          db,
+          linkedBoardAssets(project.generationParams)
+        ),
+      };
     }
     const row = await readVideoBoardRow(projectId, db);
     if ((row?.version ?? 0) !== request.expectedVersion)
@@ -515,13 +554,9 @@ export async function saveVideoBoardWorkspace(
       await db.$executeRaw`INSERT INTO "VideoCardRevision" ("boardId","cardId","version","document","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify(card)}::jsonb,${inputHash})`;
       await db.$executeRaw`INSERT INTO "VideoCardInputRevision" ("boardId","cardId","cardVersion","snapshot","issues","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify({ references: card.references, sourceSceneIds: card.sourceSceneIds, sourceSnapshots: card.sourceSnapshots, occurrences: parseVideoBoardMentions(card.prompt, card.references).occurrences })}::jsonb,${JSON.stringify(issues.filter((issue) => issue.cardId === card.id))}::jsonb,${inputHash})`;
     }
-    const receipt = await readVideoBoardWorkspace(
-      userId,
-      projectId,
-      db,
-      Boolean(nextDocument.assetSetId)
-    );
-    await db.$executeRaw`INSERT INTO "VideoBoardOperation" ("boardId","userId","action","operationId","requestHash","receipt") VALUES (${projectId},${userId},${action},${request.operationId},${requestHash},${JSON.stringify(receipt)}::jsonb)`;
+    const receipt = await readVideoBoardWorkspace(userId, projectId, db);
+    // 回执固化作品版本，候选目录始终按当前权限读取，避免每次保存复制整座个人素材库。
+    await db.$executeRaw`INSERT INTO "VideoBoardOperation" ("boardId","userId","action","operationId","requestHash","receipt") VALUES (${projectId},${userId},${action},${request.operationId},${requestHash},${JSON.stringify({ ...receipt, assets: [] })}::jsonb)`;
     return receipt;
   };
   return initialImport

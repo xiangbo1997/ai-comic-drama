@@ -18,6 +18,7 @@ import {
 import { getVideoProvider } from "@/services/ai/provider-factory";
 import {
   MUSE_ASSISTANT_VIDEO_TIMEOUT_MS,
+  MUSE_VIDEO_MODEL,
   MuseTerminalFailure,
 } from "@/lib/muse2api-settings";
 import { testProviderConnectivity } from "@/services/ai/connectivity-test";
@@ -165,10 +166,36 @@ describe("Muse2API 视频适配", () => {
       images: [{ url: firstFrame }, { url: reference }],
       reference_mode: "first_frame",
       aspect_ratio: "9:16",
-      duration: 8,
+      duration: 7,
     });
     expect(payload.prompt).toContain("[图1] 是运动起点");
     expect(payload.prompt).toContain("保留发型");
+  });
+
+  it("场景和道具引用会按图号说明随图片数组提交", async () => {
+    completeWith({ filename: "scene-prop.mp4" });
+    const location = "data:image/png;base64,LOCATION";
+    const prop = "data:image/png;base64,PROP";
+    await generateMuseVideoToFile(
+      {
+        imageUrl: firstFrame,
+        referenceImages: [location, prop],
+        prompt: "她把账本放在客厅桌面。",
+        identityPrompt:
+          "[图2] 场景参考「客厅」；只参考空间布局。\n[图3] 道具参考「账本」；只参考外观和比例。",
+        duration: 5,
+      },
+      config,
+      path
+    );
+    const payload = JSON.parse(deps.fetch.mock.calls[0][1].body);
+    expect(payload.images).toEqual([
+      { url: firstFrame },
+      { url: location },
+      { url: prop },
+    ]);
+    expect(payload.prompt).toContain("[图2] 场景参考");
+    expect(payload.prompt).toContain("[图3] 道具参考");
   });
 
   it("任务编号不符不能把别的失败当成本镜的终态", async () => {
@@ -181,32 +208,26 @@ describe("Muse2API 视频适配", () => {
     expect(deps.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    [1, 5],
-    [5, 5],
-    [5.5, 6],
-    [6, 6],
-    [7, 8],
-    [8, 8],
-    [9, 10],
-    [10, 10],
-  ])("目标 %s 秒只提交一次 %s 秒档", async (duration, tier) => {
-    completeWith({ filename: "clip.mp4" });
-    await generateMuseVideoToFile(
-      {
-        imageUrl: firstFrame,
-        referenceImages: Array(9).fill(reference),
-        prompt: "抬头",
-        duration,
-      },
-      config,
-      path
-    );
-    const body = JSON.parse(deps.fetch.mock.calls[0][1].body);
-    expect(body.duration).toBe(tier);
-    expect(body.images).toHaveLength(10);
-  });
-  it.each([0, 10.001, 15, NaN])(
+  it.each([4, 5, 5.5, 7, 10, 20, 30])(
+    "目标 %s 秒按新 Muse Video 2 时长提交",
+    async (duration) => {
+      completeWith({ filename: "clip.mp4" });
+      await generateMuseVideoToFile(
+        {
+          imageUrl: firstFrame,
+          referenceImages: Array(8).fill(reference),
+          prompt: "抬头",
+          duration,
+        },
+        config,
+        path
+      );
+      const body = JSON.parse(deps.fetch.mock.calls[0][1].body);
+      expect(body.duration).toBe(Math.round(duration));
+      expect(body.images).toHaveLength(9);
+    }
+  );
+  it.each([0, 3.49, 30.51, 60, NaN])(
     "拒绝非法 Muse 时长 %s，不提交",
     async (duration) => {
       await expect(
@@ -215,7 +236,7 @@ describe("Muse2API 视频适配", () => {
           config,
           path
         )
-      ).rejects.toThrow("10 秒");
+      ).rejects.toThrow("4–30 秒");
       expect(deps.fetch).not.toHaveBeenCalled();
     }
   );
@@ -298,14 +319,14 @@ describe("Muse2API 视频适配", () => {
         {
           imageUrl: firstFrame,
           referenceImages: Array.from(
-            { length: 10 },
+            { length: 9 },
             (_, index) => `https://assets.example/${index}.png`
           ),
         },
         config,
         path
       )
-    ).rejects.toThrow("最多接收 10 张图");
+    ).rejects.toThrow("最多接收 9 张图");
     expect(deps.fetch).not.toHaveBeenCalled();
   });
 
@@ -353,6 +374,18 @@ describe("Muse2API 视频适配", () => {
     expect(deps.fetch).toHaveBeenCalledExactlyOnceWith(
       "https://muse.example/v1/models",
       expect.objectContaining({ method: "GET" })
+    );
+  });
+
+  it("接受新官方模型名并保留旧别名配置", async () => {
+    completeWith({ filename: "new-model.mp4" });
+    await generateMuseVideoToFile(
+      { imageUrl: firstFrame, duration: 30 },
+      { ...config, model: MUSE_VIDEO_MODEL },
+      path
+    );
+    expect(JSON.parse(deps.fetch.mock.calls[0][1].body).model).toBe(
+      "muse-video-2.0"
     );
   });
 });

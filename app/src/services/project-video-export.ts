@@ -501,6 +501,39 @@ export async function exportProjectVideo(
     // 卡片数计入任务统计（scenesCount + estimatedTime）
     const cardCount = (introInjected ? 1 : 0) + (outroInjected ? 1 : 0);
 
+    // subtitleStyle / watermark 字段已由 video-synthesis 的 ExportOptions 显式声明，
+    // 使用类型注解而非断言，确保字段被真正类型检查。
+    const exportOptions: ExportOptions = {
+      format: format as "mp4" | "webm",
+      quality: quality as "480p" | "720p" | "1080p",
+      aspectRatio: project.aspectRatio as "9:16" | "16:9" | "1:1",
+      includeSubtitles,
+      includeAudio,
+      subtitleStyle: resolvedSubtitleStyle,
+      subtitlePositions: resolvedSubtitlePositions,
+      watermark: resolvedWatermark,
+      stickers: resolvedStickers,
+      // 已含片头/片尾卡边界转场位移（批6）
+      transitions: resolvedTransitionsWithCards,
+      sceneEffects: resolvedSceneEffects,
+      backgroundMusic: resolvedBackgroundMusic,
+      autoBgmSegments: resolvedAutoBgmSegments,
+      sfx: resolvedSfx,
+      emphasisSceneIds: resolvedEmphasis,
+      colorGrade: resolvedColorGrade,
+      // AI 生成提示标识（合规，第三十四条）：undefined 时合成端按「缺省即启用」解析
+      aiDisclosure: resolvedAiDisclosure,
+    };
+
+    const assetSnapshot = await snapshotAssetDownstream(
+      userId,
+      id,
+      { scenes: sceneMediaList, options: exportOptions },
+      sceneMediaList.flatMap((s) =>
+        [s.imageUrl, s.videoUrl].filter((u): u is string => !!u)
+      )
+    );
+
     // 创建导出任务
     const taskInput = {
       data: {
@@ -557,38 +590,6 @@ export async function exportProjectVideo(
       data: { status: "PROCESSING" },
     });
 
-    // subtitleStyle / watermark 字段已由 video-synthesis 的 ExportOptions 显式声明，
-    // 使用类型注解而非断言，确保字段被真正类型检查。
-    const exportOptions: ExportOptions = {
-      format: format as "mp4" | "webm",
-      quality: quality as "480p" | "720p" | "1080p",
-      aspectRatio: project.aspectRatio as "9:16" | "16:9" | "1:1",
-      includeSubtitles,
-      includeAudio,
-      subtitleStyle: resolvedSubtitleStyle,
-      subtitlePositions: resolvedSubtitlePositions,
-      watermark: resolvedWatermark,
-      stickers: resolvedStickers,
-      // 已含片头/片尾卡边界转场位移（批6）
-      transitions: resolvedTransitionsWithCards,
-      sceneEffects: resolvedSceneEffects,
-      backgroundMusic: resolvedBackgroundMusic,
-      autoBgmSegments: resolvedAutoBgmSegments,
-      sfx: resolvedSfx,
-      emphasisSceneIds: resolvedEmphasis,
-      colorGrade: resolvedColorGrade,
-      // AI 生成提示标识（合规，第三十四条）：undefined 时合成端按「缺省即启用」解析
-      aiDisclosure: resolvedAiDisclosure,
-    };
-
-    const assetSnapshot = await snapshotAssetDownstream(
-      userId,
-      id,
-      { scenes: sceneMediaList, options: exportOptions },
-      sceneMediaList.flatMap((s) =>
-        [s.imageUrl, s.videoUrl].filter((u): u is string => !!u)
-      )
-    );
     // 如果是同步模式，立即处理
     if (sync) {
       try {

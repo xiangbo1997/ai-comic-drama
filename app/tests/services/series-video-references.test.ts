@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { compileSeriesVideoReferences } from "@/services/assistant-execution/series-video-references";
+import {
+  compileSeriesVideoReferences,
+  seriesDraftCamera,
+} from "@/services/assistant-execution/series-video-references";
 
 const role = {
   kind: "character",
@@ -30,7 +33,7 @@ it("首帧占图一，角色、地点和道具按实际提交顺序编号，回�
   expect(result.manifest.map((r) => r.slot)).toEqual([2, 3, 4]);
   expect(JSON.stringify(result.manifest)).not.toContain("PRIVATE");
 });
-it("去掉重复项，不能用角色卡做首帧，不把空景塞入超过上限的请求", () => {
+it("首帧或上一镜尾帧计入九张上限，关键人物和场景优先于自动道具", () => {
   expect(
     compileSeriesVideoReferences("first", [role, room, room]).images
   ).toHaveLength(2);
@@ -40,12 +43,28 @@ it("去掉重复项，不能用角色卡做首帧，不把空景塞入超过上�
     id: "p" + i,
     url: "url" + i,
   }));
-  expect(
-    compileSeriesVideoReferences("first", batch).manifest.at(-1)?.slot
-  ).toBe(10);
-  expect(() => compileSeriesVideoReferences("first", [...batch, room])).toThrow(
-    "10"
-  );
+  for (const first of ["first", "reserved:previous", undefined]) {
+    const manifest = compileSeriesVideoReferences(first, [
+      ...batch,
+      room,
+      role,
+      { ...batch[8], manual: true },
+    ]).manifest;
+    expect(manifest).toHaveLength(first ? 8 : 9);
+    expect(manifest.at(-1)?.slot).toBe(9);
+    expect(manifest.slice(0, 3).map((m) => m.id)).toEqual([
+      "p8",
+      "actor",
+      "room",
+    ]);
+    expect(manifest.some((m) => m.id === "p7")).toBe(false);
+  }
+  expect(() =>
+    compileSeriesVideoReferences(
+      "first",
+      batch.map((entry) => ({ ...entry, manual: true }))
+    )
+  ).toThrow("9 张");
 });
 
 import { planSeriesSource } from "@/services/assistant-execution/series-video-references";
@@ -80,4 +99,53 @@ it("独立反打和电话听者只用资产，从图1编号；单张卡不得冒
   ]) {
     expect(planSeriesSource({ ...ordinary, ...change })).toBe("still");
   }
+});
+
+it("自动拆镜只在没有运镜指示时按动作补机位，保护实物文字、续拍和明确指令", () => {
+  const scene = {
+    project: {
+      generationParams: { creationSeriesSource: { draftVisuals: 1 } },
+      inputText: "母亲走出家门。",
+    },
+    description: "母亲走出家门",
+    cameraMovement: "static",
+    shotType: "中景",
+  };
+  expect(seriesDraftCamera(scene)).toBe("tracking");
+  expect(
+    seriesDraftCamera({
+      ...scene,
+      description: "抬头看向女儿",
+      shotType: "近景",
+    })
+  ).toBe("dolly_in");
+  expect(
+    seriesDraftCamera({ ...scene, description: "客厅", shotType: "全景" })
+  ).toBe("zoom_out");
+  for (const description of [
+    "【同镜续拍】走出家门",
+    "走向账桌。仅实物上可辨「壹万元」",
+    "递给对方后走出家门",
+  ])
+    expect(seriesDraftCamera({ ...scene, description })).toBe("static");
+  expect(
+    seriesDraftCamera({
+      ...scene,
+      project: { ...scene.project, inputText: "【运镜】固定机位" },
+    })
+  ).toBe("static");
+  expect(
+    seriesDraftCamera({
+      ...scene,
+      project: {
+        ...scene.project,
+        generationParams: {
+          creationSeriesSource: { storyboard: { version: 1 } },
+        },
+      },
+    })
+  ).toBe("static");
+  expect(seriesDraftCamera({ ...scene, cameraMovement: "pan_left" })).toBe(
+    "pan_left"
+  );
 });

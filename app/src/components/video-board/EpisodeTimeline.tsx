@@ -1,5 +1,7 @@
 "use client";
 
+import { VideoBoardImage } from "./VideoBoardImage";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -177,7 +179,7 @@ export function EpisodeTimeline(props: Props) {
                 <span className="flex items-center justify-between gap-1">
                   <span className="flex h-8 min-w-0 items-center gap-1.5">
                     {image?.mediaId ? (
-                      <img
+                      <VideoBoardImage
                         loading="lazy"
                         src={boardReferenceImageHref(projectId, image.mediaId)}
                         alt=""
@@ -307,7 +309,7 @@ export function EpisodePreview(props: Props) {
         <Status item={current} />
       </div>
       <div
-        className="relative mx-auto grid max-h-[46dvh] w-full min-w-0 place-items-center overflow-hidden rounded-lg bg-black"
+        className="relative mx-auto grid max-h-[46dvh] w-full min-w-0 place-items-center overflow-hidden rounded-lg bg-black lg:max-h-[max(13rem,calc(100dvh-35rem))]"
         style={{ aspectRatio: card.aspectRatio.replace(":", "/") }}
       >
         {result?.videoUrl ? (
@@ -319,7 +321,7 @@ export function EpisodePreview(props: Props) {
             controls
             playsInline
             preload="metadata"
-            className="h-full max-h-[46dvh] w-full object-contain"
+            className="h-full max-h-[46dvh] w-full object-contain lg:max-h-[max(13rem,calc(100dvh-35rem))]"
             onPlaying={() => setFeedback(undefined)}
             onEnded={advance}
             onError={() => {
@@ -333,10 +335,10 @@ export function EpisodePreview(props: Props) {
           />
         ) : image?.mediaId ? (
           <>
-            <img
+            <VideoBoardImage
               src={boardReferenceImageHref(projectId, image.mediaId)}
               alt={image.name}
-              className="h-full max-h-[46dvh] w-full object-contain"
+              className="h-full max-h-[46dvh] w-full object-contain lg:max-h-[max(13rem,calc(100dvh-35rem))]"
             />
             <span className="absolute bottom-2 left-2 rounded bg-black/75 px-2 py-1 text-xs text-white">
               {card.startImageReferenceId === image.id ? "起画图" : "素材参考"}
@@ -352,6 +354,17 @@ export function EpisodePreview(props: Props) {
                 : card.predecessorCardId
                   ? "本段使用前卡尾帧"
                   : "添加素材后可在这里查看参考图"}
+          </div>
+        )}
+        {current.busy && !result && image?.mediaId && (
+          <div className="absolute inset-0 grid place-items-center bg-black/25 p-3 text-xs text-white">
+            <div className="flex items-center gap-2 rounded-lg bg-black/70 p-3">
+              <LoaderCircle
+                size={16}
+                className="shrink-0 motion-safe:animate-spin"
+              />
+              <span>{current.label}，完成后自动更新</span>
+            </div>
           </div>
         )}
       </div>

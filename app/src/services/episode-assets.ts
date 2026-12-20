@@ -6,15 +6,17 @@ import {
 } from "@/lib/assets/character-sheet";
 import { assetApprovedForScope } from "@/lib/assets/contracts";
 import type { AssetKind, AssetScope } from "@/lib/assets/types";
-import { MUSE_VIDEO_MAX_REFERENCES } from "@/lib/muse2api-settings";
-import { sceneProductionFacts } from "@/lib/screenplay/production-manifest";
-import type {
-  TimedEpisode,
-  TimedScene,
-  TimedSegment,
-} from "@/lib/timed-storyboard";
+import { VIDEO_BOARD_MAX_IMAGES } from "@/lib/video-board-generation";
+import {
+  linkDirectedShots,
+  videoBoardAssetRequests,
+} from "@/lib/video-board-import-assets";
+import type { TimedEpisode } from "@/lib/timed-storyboard";
 import type { VideoBoardCard, VideoBoardReference } from "@/lib/video-board";
-import { allocateVideoBoardReference } from "@/lib/video-board-references";
+import {
+  allocateVideoBoardReference,
+  compileVideoBoardPrompt,
+} from "@/lib/video-board-references";
 import { WritingHttpError } from "./screenplay/errors";
 import { personalStoryboardReferences } from "./screenplay/storyboard-references";
 
@@ -22,12 +24,12 @@ type NamedAsset = { kind: AssetKind; name: string };
 type EpisodeAssetWarning = NamedAsset & { cardId: string; message: string };
 
 type EpisodeMedia = {
-  source?: string;
   id: string;
   userId: string;
   variantId: string;
   contentHash: string;
   technicalStatus: string;
+  source?: string;
   reviews: {
     userId: string;
     scope: unknown;
@@ -66,11 +68,14 @@ export function assertEpisodeAsset({
   media,
   userId,
   start,
+  linkedProjectId,
 }: {
   ref: VideoBoardReference;
   media: EpisodeMedia;
   userId: string;
   start: boolean;
+  /** 仅在服务端完成作品关联校验后传入。 */
+  linkedProjectId?: string | null;
 }) {
   const { variant } = media;
   const { asset } = variant.revision;
@@ -78,7 +83,7 @@ export function assertEpisodeAsset({
     media.userId !== userId ||
     variant.userId !== userId ||
     asset.userId !== userId ||
-    asset.projectId !== null ||
+    (asset.projectId !== null && asset.projectId !== linkedProjectId) ||
     asset.deletedAt
   )
     throw new WritingHttpError("请从本人的个人素材库选择参考图。", 403);
@@ -101,19 +106,19 @@ export function assertEpisodeAsset({
   )
     throw new WritingHttpError("参考图或所选素材版本已变化，请重新选图。", 409);
   const axes = variant.axes as Record<string, unknown>;
-  const seriesSheet =
-    media.source === SERIES_SHEET_SOURCE && variant.role === "base";
-  const isSheet = seriesSheet || axes?.intent === CHARACTER_SHEET_INTENT;
+  const baseSheet = media.source === SERIES_SHEET_SOURCE;
+  const derivedSheet = axes?.intent === CHARACTER_SHEET_INTENT;
+  const isSheet = baseSheet || derivedSheet;
   // 四栏身份由素材版本决定。客户端删除布局标记也不能将四栏图改成起始画面。
   if (
     isSheet !== (ref.imageLayout === CHARACTER_SHEET_INTENT) ||
-    (isSheet &&
-      (asset.kind !== "character" ||
-        (!seriesSheet &&
-          (variant.role !== "derived" ||
-            !Array.isArray(variant.parentMediaIds) ||
-            !variant.parentMediaIds.length)))) ||
-    (!isSheet && variant.role !== "base")
+    (isSheet && asset.kind !== "character") ||
+    (baseSheet && derivedSheet) ||
+    (derivedSheet
+      ? variant.role !== "derived" ||
+        !Array.isArray(variant.parentMediaIds) ||
+        !variant.parentMediaIds.length
+      : variant.role !== "base")
   )
     throw new WritingHttpError("请重新选择已确认的主图或四栏角色参考图。", 409);
   if (isSheet && start)
@@ -138,59 +143,13 @@ export function assertEpisodeAsset({
     );
 }
 
-function requestedAssets(scene: TimedScene, segment: TimedSegment) {
-  const wanted = new Map<string, NamedAsset>();
-  function add(kind: AssetKind, name: string) {
-    const key = kind + ":" + name.normalize("NFKC").trim().toLowerCase();
-    if (name.trim() && !wanted.has(key))
-      wanted.set(key, { kind, name: name.trim() });
-  }
-  add("location", scene.location);
-  for (const shot of segment.shots) {
-    if (shot.direction) {
-      for (const person of shot.direction.characters)
-        add("character", person.name);
-      for (const prop of shot.direction.props) add("prop", prop);
-    } else {
-      // 本地时序稿没有导演出镜表。只用画面、动作、已注明的角色和当面对白作依据。
-      const text = [shot.visual, shot.action].filter(Boolean).join("\n");
-      for (const cast of shot.castReferences ?? []) add("character", cast.name);
-      for (const name of scene.characters)
-        if (text.includes(name)) add("character", name);
-      for (const name of scene.props)
-        if (text.includes(name)) add("prop", name);
-      if (shot.speaker && shot.dialogue) {
-        const facts = sceneProductionFacts({
-          id: scene.id,
-          location: scene.location,
-          characters: [],
-          props: [],
-          lines: [
-            {
-              line: shot.sourceLine ?? 1,
-              kind: "speech",
-              speaker: shot.speaker,
-              text: shot.dialogue,
-            },
-          ],
-        });
-        for (const name of facts.characters) add("character", name);
-      }
-    }
-    for (const layer of shot.evidenceLayers ?? []) add("prop", layer.prop);
-  }
-  return [...wanted.values()];
-}
-
 export async function bindEpisodeAssets(
   userId: string,
   episode: TimedEpisode,
   cards: VideoBoardCard[],
   tx: Prisma.TransactionClient
 ) {
-  const segments = episode.scenes.flatMap((scene) =>
-    scene.segments.map((segment) => requestedAssets(scene, segment))
-  );
+  const segments = videoBoardAssetRequests([episode]);
   if (segments.length !== cards.length)
     throw new WritingHttpError("制作段与片段数量不一致，请重新核对分镜。", 409);
   const matches = await personalStoryboardReferences(
@@ -205,6 +164,8 @@ export async function bindEpisodeAssets(
   const warnings: EpisodeAssetWarning[] = [];
   const bound = cards.map((card, index) => {
     const references = [...card.references];
+    // 已选起画图包含在附件中，前卡尾帧额外占一位。音色不占图片名额。
+    const capacity = VIDEO_BOARD_MAX_IMAGES - Number(!!card.predecessorCardId);
     const warn = ({ kind, name }: NamedAsset, message: string) =>
       warnings.push({ cardId: card.id, kind, name, message });
     for (const entry of matches[index].entries) {
@@ -234,14 +195,19 @@ export async function bindEpisodeAssets(
         ...(entry.isSheet && { imageLayout: CHARACTER_SHEET_INTENT }),
       });
       if (references.some((item) => item.id === ref.id)) continue;
-      references.push(ref);
-      if (references.length === MUSE_VIDEO_MAX_REFERENCES + 1)
+      if (
+        compileVideoBoardPrompt("", [...references, ref]).attachments.length >
+        capacity
+      ) {
         warn(
           entry,
-          "本段参考图已超过 Muse 的 10 张上限，请拆分片段或调整引用。"
+          `本段已用满 ${VIDEO_BOARD_MAX_IMAGES} 张图片，未自动加入「${entry.name}」。需要时可替换参考图或拆分片段。`
         );
+        continue;
+      }
+      references.push(ref);
     }
     return { ...card, references };
   });
-  return { cards: bound, warnings };
+  return { cards: linkDirectedShots([episode], bound), warnings };
 }

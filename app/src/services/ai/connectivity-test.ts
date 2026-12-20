@@ -60,7 +60,7 @@ import { usesChatGPTSpeechTest } from "@/lib/tts-connectivity";
 import { webSearchTransport } from "@/lib/ai-web-search";
 import { searchWebWithModel } from "./web-search";
 import { usesAsyncVideoApi } from "@/lib/async-video-settings";
-import { MUSE_VIDEO_MODEL } from "@/lib/muse2api-settings";
+import { MUSE_VIDEO_MODEL, MUSE_VIDEO_MODELS } from "@/lib/muse2api-settings";
 import { testAsyncVideoModelListing } from "./connectivity-test-video";
 import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
 import { runJimengCommand } from "./providers/jimeng-cli-command";
@@ -143,7 +143,10 @@ export async function testProviderConnectivity(
         modelId ||
           ((config.apiProtocol || config.slug) === "minimax2api"
             ? "minimax-h3-max"
-            : MUSE_VIDEO_MODEL)
+            : MUSE_VIDEO_MODEL),
+        (config.apiProtocol || config.slug) === "muse2api"
+          ? MUSE_VIDEO_MODELS
+          : undefined
       );
     }
     if (config.category === "VIDEO" && usesAsyncVideoApi(config)) {

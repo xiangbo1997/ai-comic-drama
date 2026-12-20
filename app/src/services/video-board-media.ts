@@ -1,4 +1,4 @@
-import { EPISODE_BOARD_PREFIX } from "@/lib/video-workspaces";
+import { assertBoardAssetScope, isGenerationBoard } from "./video-board-assets";
 import { assertEpisodeAsset } from "./episode-assets";
 import { assetVariantScope } from "@/lib/assets/authoring";
 import {
@@ -112,8 +112,16 @@ export async function resolveVideoBoardImage(
     }),
     db
   );
-  if (projectId.startsWith(EPISODE_BOARD_PREFIX)) {
-    assertEpisodeAsset({ userId, ref, media: verified, start: false });
+  if (isGenerationBoard(projectId)) {
+    const { asset } = verified.variant.revision;
+    await assertBoardAssetScope(db, userId, projectId, asset);
+    assertEpisodeAsset({
+      userId,
+      ref,
+      media: verified,
+      start: false,
+      linkedProjectId: asset.projectId,
+    });
     // 进入制作后仍可能更换定妆主图，派生四栏图须继续对应当前已审主图。
     if (
       ref.imageLayout === CHARACTER_SHEET_INTENT &&

@@ -48,12 +48,21 @@ async function projects() {
   return { own: own.id, other: other.id };
 }
 function snapshot(cardId: string, extra: Record<string, unknown> = {}) {
+  const image = {
+    id: "reference",
+    alias: "@场景-1",
+    type: "image",
+    name: "场景",
+    mediaId: "upload:" + userId + "-" + cardId,
+    contentHash: "scope-ref",
+    manual: true,
+  };
   return {
     card: {
       id: cardId,
       title: cardId,
       prompt: cardId,
-      references: [],
+      references: [image],
       duration: 8,
       aspectRatio: "9:16",
       sourceSceneIds: [],
@@ -61,7 +70,7 @@ function snapshot(cardId: string, extra: Record<string, unknown> = {}) {
     sourcePrompt: cardId,
     compiledPrompt: cardId,
     compilerVersion: "video-board-mentions-v1",
-    attachments: [],
+    attachments: [image],
     occurrences: [],
     resolved: [],
     model: config.model,
@@ -86,6 +95,7 @@ async function group(
   extra: Record<string, unknown> = {}
 ) {
   const id = randomUUID();
+  await prisma.$executeRaw`INSERT INTO "VideoBoardUpload" (id,"userId","projectId",name,"objectKey","contentHash","mimeType") VALUES (${userId + "-" + cardId},${userId},${projectId},'场景','scope-only','scope-ref','image/png')`;
   await prisma.$executeRaw`INSERT INTO "VideoBoardGeneration" (id,"userId","projectId","operationId","requestHash","cardId","cardVersion",snapshot) VALUES (${id},${userId},${projectId},'scope-operation','scope-request',${cardId},1,${JSON.stringify(snapshot(cardId, extra))}::jsonb)`;
   return id;
 }
@@ -132,6 +142,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   if (!userId) return;
+  await prisma.$executeRaw`DELETE FROM "VideoBoardUpload" WHERE "userId"=${userId}`;
   await prisma.$executeRaw`DELETE FROM "VideoBoardAttempt" WHERE "candidateId" IN (SELECT c.id FROM "VideoBoardCandidate" c JOIN "VideoBoardGeneration" g ON g.id=c."groupId" WHERE g."userId"=${userId})`;
   await prisma.$executeRaw`DELETE FROM "VideoBoardCandidate" WHERE "groupId" IN (SELECT id FROM "VideoBoardGeneration" WHERE "userId"=${userId})`;
   await prisma.$executeRaw`DELETE FROM "VideoBoardGeneration" WHERE "userId"=${userId}`;

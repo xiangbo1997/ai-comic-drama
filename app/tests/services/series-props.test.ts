@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { seriesPropReferences } from "@/services/assistant-execution/series-props";
+import {
+  planSeriesProps,
+  missingSeriesPropImages,
+  missingSeriesPropReferences,
+  seriesPropReferences,
+} from "@/services/assistant-execution/series-props";
 
 const db = vi.hoisted(() => ({
   libraryAsset: { findMany: vi.fn() },
   libraryAssetVariant: { findMany: vi.fn() },
   libraryAssetMedia: { findMany: vi.fn() },
+  scene: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -68,6 +74,213 @@ beforeEach(() => {
 });
 
 describe("全剧镜头道具关联", () => {
+  it("逐镜只报告命中的关键道具缺图，不把未入镜或背景陈设算作阻断", async () => {
+    const ledger = prop("4", "账本");
+    const cup = prop("5", "纸杯");
+    load(key, ledger, cup);
+    db.libraryAssetMedia.findMany.mockResolvedValue([
+      { ...ledger.media, reviews: [] },
+      cup.media,
+    ]);
+    await expect(
+      missingSeriesPropReferences(
+        "u",
+        ["1", "4", "5"],
+        "她翻开账本核对记录，背景纸杯虚化。",
+        ["4"],
+        "近景"
+      )
+    ).resolves.toEqual([{ id: "4", name: "账本" }]);
+    await expect(
+      missingSeriesPropReferences(
+        "u",
+        ["1", "4", "5"],
+        "背景纸杯虚化，钥匙不入镜。",
+        ["4"],
+        "中景"
+      )
+    ).resolves.toEqual([]);
+  });
+
+  it("计划只提示没有当前已审图的道具，刷新后重新按生成用途核对", async () => {
+    const revoked = prop("4", "欠条");
+    load(key, revoked);
+    db.libraryAssetMedia.findMany.mockResolvedValue([
+      key.media,
+      { ...revoked.media, reviews: [] },
+    ]);
+    expect(await missingSeriesPropImages("u", ["1", "4"])).toEqual([
+      { id: "4", name: "欠条" },
+    ]);
+    load(key, revoked);
+    expect(await missingSeriesPropImages("u", ["1", "4"])).toEqual([]);
+  });
+  it("复现物件与剧情证据才进入全剧计划，普通物件及仅在对白出现的物件不占位", async () => {
+    load(key, car, phone, prop("4", "回单"), prop("5", "纸杯"));
+    db.scene.findMany.mockResolvedValue([
+      { description: "车钥匙落在地上，手机放在桌面，背景摆着纸杯。" },
+      {
+        description: "她捡起车钥匙，将手机放进包里。",
+        actionBeat: "递交回单。",
+      },
+      { description: "她说：“钥匙在桌上。”" },
+    ]);
+    const ids = ["1", "2", "3", "4", "5"];
+    const priority = await planSeriesProps("u", ["p1", "p2"], ids);
+    expect(priority).toEqual(["4", "2"]);
+    expect(db.scene.findMany.mock.calls[0][0].where).toEqual({
+      projectId: { in: ["p1", "p2"] },
+      project: { userId: "u" },
+    });
+    expect(
+      (
+        await seriesPropReferences(
+          "u",
+          ids,
+          "她拿着手机、纸杯和车钥匙。",
+          priority
+        )
+      ).map((p) => p.name)
+    ).toEqual(["车钥匙"]);
+    expect(
+      (
+        await seriesPropReferences(
+          "u",
+          ids,
+          "回单放在桌上，车钥匙特写。",
+          priority
+        )
+      ).map((p) => p.name)
+    ).toEqual(["车钥匙", "回单"]);
+    expect(
+      (await seriesPropReferences("u", ids, "特写：钥匙。")).map((p) => p.name)
+    ).toEqual(["钥匙"]);
+    expect(
+      await seriesPropReferences("u", ids, "她拿起手机。", priority)
+    ).toEqual([]);
+  });
+  it("特写按导演焦点取证，本镜优先焦点且不给背景纸杯分配参考图", async () => {
+    const ids = ["1", "2", "3", "4"];
+    const visual =
+      "车钥匙挂在墙上，手机亮起，背景纸杯虚化。\n机位 平视。焦点 手机。";
+    load(key, car, phone, prop("4", "纸杯"));
+    db.scene.findMany.mockResolvedValue([
+      { projectId: "p", shotType: "大特写", description: visual },
+    ]);
+    await expect(planSeriesProps("u", ["p"], ids)).resolves.toEqual(["3"]);
+    expect(db.scene.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ shotType: true, projectId: true }),
+        orderBy: { order: "asc" },
+      })
+    );
+    const refs = await seriesPropReferences(
+      "u",
+      ids,
+      visual,
+      ["2", "4", "3"],
+      "大特写"
+    );
+    expect(refs.map(({ assetId }) => assetId)).toEqual(["3", "2"]);
+    expect(
+      (
+        await seriesPropReferences("u", ids, "手机特写，背景纸杯。", ["4", "3"])
+      ).map(({ assetId }) => assetId)
+    ).toEqual(["3"]);
+  });
+
+  it("同镜续拍不虚增普通道具次数，跨集和改过动作的镜头另计", async () => {
+    const first = {
+      projectId: "p1",
+      description: "她放下车钥匙，车钥匙落地。",
+      shotType: "中景",
+    };
+    const continuation = {
+      ...first,
+      description: "【同镜续拍】" + first.description,
+    };
+    const plan = () => planSeriesProps("u", ["p1", "p2"], ["1", "2", "3"]);
+    db.scene.findMany.mockResolvedValue([first, continuation, continuation]);
+    await expect(plan()).resolves.toEqual([]);
+    db.scene.findMany.mockResolvedValue([
+      first,
+      { ...continuation, projectId: "p2" },
+    ]);
+    await expect(plan()).resolves.toEqual(["2"]);
+    db.scene.findMany.mockResolvedValue([
+      first,
+      { ...continuation, actionBeat: "她拿回车钥匙。" },
+    ]);
+    await expect(plan()).resolves.toEqual(["2"]);
+  });
+
+  it("只给长名的特写不会提升同镜普通短名，屏显文字中的物件也不算出镜", async () => {
+    const plan = () => planSeriesProps("u", ["p"], ["1", "2", "3"]);
+    db.scene.findMany.mockResolvedValue([
+      { projectId: "p", description: "车钥匙特写，钥匙落地。" },
+    ]);
+    await expect(plan()).resolves.toEqual(["2"]);
+    db.scene.findMany.mockResolvedValue([
+      { projectId: "p", description: "手机显示「车钥匙已送达」。" },
+    ]);
+    await expect(plan()).resolves.toEqual(["3"]);
+    db.scene.findMany.mockResolvedValue([
+      {
+        projectId: "p",
+        description:
+          "手机的文字区域保持正视、清晰、无遮挡、无反光，保留无字底板供后期叠加。",
+      },
+    ]);
+    await expect(plan()).resolves.toEqual(["3"]);
+  });
+
+  it("同集只递放的物件与电子单据不建图，纸质签认和跨集复用分别按证据保留", async () => {
+    const props = ["复诊单", "回款凭证", "证件袋", "入院回单", "移交单"].map(
+      (name, i) => prop(String(i), name)
+    );
+    load(...props);
+    db.scene.findMany.mockResolvedValue([
+      { projectId: "p1", description: "她把复诊单放好，回款凭证夹在手机边。" },
+      {
+        projectId: "p1",
+        description: "他递给妹妹复诊单，把入院回单夹在文件里。",
+      },
+      {
+        projectId: "p2",
+        description: "他打开手机上的回款凭证，特写手捏着证件袋。",
+      },
+      { projectId: "p2", description: "她签署移交单，收回入院回单。" },
+    ]);
+    expect(
+      await planSeriesProps(
+        "u",
+        ["p1", "p2"],
+        props.map(({ asset }) => asset.id)
+      )
+    ).toEqual(["4", "3"]);
+  });
+
+  it("同一外观别称收敛后能逐镜命中，不因库中备选颜色或时间码漏掉道具", async () => {
+    const plain = prop("plain", "记事本"),
+      black = prop("black", "黑记事本"),
+      variant = prop("variant", "黑色记事本");
+    const ids = ["plain", "black", "variant"];
+    load(plain, black, variant);
+    db.scene.findMany.mockResolvedValue([
+      { projectId: "a", description: "早上 07:40。记事本仍留在桌上。" },
+      { projectId: "b", description: "黑记事本翻到最后一页。" },
+    ]);
+    const priority = await planSeriesProps("u", ["a", "b"], ids);
+    expect(priority).toEqual(["black"]);
+    for (const visual of ["07:40。她把记事本交给女儿。", "他抚摸黑记事本。"]) {
+      const refs = await seriesPropReferences("u", ids, visual, priority);
+      expect(refs.map(({ assetId }) => assetId)).toEqual(["black"]);
+    }
+    expect(
+      await seriesPropReferences("u", ids, "桌上摆着白记事本。", priority)
+    ).toEqual([]);
+  });
+
   it("按作品、本人与道具类型限制查询，只返回主图引用和名称", async () => {
     expect(await resolve("动作：举起车钥匙，车钥匙落在掌中。")).toEqual([
       {

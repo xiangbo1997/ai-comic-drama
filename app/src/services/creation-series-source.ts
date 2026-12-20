@@ -332,6 +332,10 @@ async function source(
   const result = run.result;
   const originId = result?.episodes[episode - 1]?.projectId;
   const workspaceId = run.writingWorkspaceId ?? result?.screenplayId;
+  const handoff =
+    !!workspaceId &&
+    result?.screenplayId === workspaceId &&
+    result.storyboardId === "screenplay:" + workspaceId;
   const unitKey = "episode-" + episode;
   const label = "第 " + episode + " 集";
   const changed = label + "正文、分镜或制作项目已更新，请重新生成制作计划。";
@@ -340,11 +344,11 @@ async function source(
     !originId ||
     !workspaceId ||
     !result.screenplayId ||
-    result.storyboardId !== "standalone:" + run.id
+    (!handoff && result.storyboardId !== "standalone:" + run.id)
   )
     throw new Error(label + "缺少关联的创作项目。");
   const workspace = await lockWritingWorkspace(tx, userId, workspaceId);
-  if (workspace.operationId !== "creation:" + run.id)
+  if (!handoff && workspace.operationId !== "creation:" + run.id)
     throw new Error("剧本不属于当前创作项目。");
   const snapshot = writingWorkflowSnapshot(
     await snapshotWritingWorkspace(tx, userId, workspaceId)
@@ -366,6 +370,8 @@ async function source(
     throw new Error(changed);
   if (script.locked)
     throw new Error(label + "正文已锁定，请先在剧本撰写核对。");
+  if (handoff && (!script.confirmed || !currentReview(script)))
+    throw new Error(label + "请先审核并确认当前正文，再核对全剧制作计划。");
   if (
     script.review &&
     (!currentReview(script) ||
@@ -430,11 +436,33 @@ async function source(
     },
   });
   const params = object(original?.generationParams);
+  const writing = object(params.writingSource);
+  // 手工交接必须和同用户、同集、同版正文的交接记录相符，不凭客户端传入的项目编号建立信任。
+  const linked = handoff
+    ? result.seriesId &&
+      writing.workspaceId === workspaceId &&
+      writing.unitKey === unitKey &&
+      writing.revisionId === revisionId &&
+      writing.contentHash === script.contentHash &&
+      original?.inputText === script.text &&
+      (await tx.writingHandoff.findFirst({
+        where: {
+          userId,
+          workspaceId,
+          unitKey,
+          sourceRevisionId: revisionId,
+          sourceHash: script.contentHash,
+          projectId: originId,
+          seriesId: result.seriesId,
+          status: "COMPLETED",
+        },
+        select: { id: true },
+      }))
+    : params.creationRunId === run.id &&
+      params.screenplayId === result.screenplayId;
   if (
     !original ||
-    params.creationRunId !== run.id ||
-    // 旧回执和原项目指向导入副本，当前正文由上面的创作任务归属锁定。
-    params.screenplayId !== result.screenplayId ||
+    !linked ||
     original.characters.some(({ character }) => character.userId !== userId)
   )
     throw new Error(label + "原项目或角色归属已变化，请核对后重试。");
@@ -458,6 +486,7 @@ async function source(
 
   const text = screenplayStoryboardBlock(episode, unit.title, script.text);
   const initial =
+    !handoff &&
     script.revisionNumber === 1 &&
     manifest.source === "creation_agent" &&
     script.text === original.inputText;
@@ -549,6 +578,7 @@ async function source(
     dependenciesHash: script.dependenciesHash,
   };
   const provenance = {
+    ...(handoff && result.assetIds?.length && { propIds: result.assetIds }),
     // 仅隔离自动拆镜旧副本，不变更已发布分镜和原项目的复用条件。
     ...(!board && { draftVisuals: 1 }),
     ...(board &&
