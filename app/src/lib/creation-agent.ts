@@ -35,7 +35,11 @@ export type CreationRun = {
   configId: string;
   error: string | null;
   completedEpisodes?: number;
+  hookReviewedEpisode?: number;
+  hookRetry?: { round: number; feedback: string; retryAt?: number };
+  hookRecovery?: "review" | "revise" | "rewrite";
   retry?: { phase: "writing" | "saving"; token: string };
+  writingWorkspaceId?: string;
   result?: {
     screenplayId: string;
     storyboardId: string;
@@ -71,3 +75,18 @@ export type CreationOutput = {
   }>;
 };
 export type CreationAction = "chat" | "start" | "stop";
+
+export function creationHookRecoveryLabel(run: CreationRun) {
+  const episode = (run.completedEpisodes ?? 0) + 1;
+  if (run.hookRecovery === "review") return `重新审核第 ${episode} 集原稿`;
+  if (run.hookRecovery === "revise")
+    return `按审核意见修订并复审第 ${episode} 集`;
+  if (run.hookRecovery === "rewrite")
+    return `根据审核意见重写并审核第 ${episode} 集`;
+}
+
+export function creationRunError(run: CreationRun) {
+  return run.hookRecovery === "rewrite"
+    ? run.error?.replace("稿件保留待修：", "本次未保存原稿。")
+    : run.error;
+}

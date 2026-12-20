@@ -67,9 +67,30 @@ function buildStandaloneContext(config?: AIServiceConfig): WorkflowContext {
 export async function generateDramaScript(
   input: DramaScriptInput,
   config?: AIServiceConfig,
-  options?: { userId: string }
+  options?: {
+    userId: string;
+    hookRevision?: {
+      feedback: string;
+      draft?: DramaScriptArtifact;
+      history?: Array<{
+        attempt: number;
+        status: string;
+        issues: string[];
+        recurrenceCount?: number;
+        dimensions?: Array<{
+          dimension: string;
+          verdict: string;
+          sceneIndices: number[];
+          evidence: string[];
+          suggestions: string[];
+        }>;
+      }>;
+    };
+    repairInvalidReport?: boolean;
+  }
 ): Promise<DramaScriptArtifact> {
   const marketResearch =
+    options?.hookRevision?.draft?.marketResearch ??
     input.marketResearch ??
     (await researchDramaMarket(
       DramaResearchInputZ.parse(input),
@@ -80,14 +101,17 @@ export async function generateDramaScript(
     ));
   const agent = new DramaScriptAgent();
   const ctx = buildStandaloneContext(config);
-  const marketGuidance = options?.userId
-    ? await (
-        await import("./market-guidance")
-      ).readMarketGuidance(options.userId)
-    : null;
+  const marketGuidance = options?.hookRevision?.draft
+    ? options.hookRevision.draft.marketGuidance
+    : options?.userId
+      ? await (
+          await import("./market-guidance")
+        ).readMarketGuidance(options.userId)
+      : null;
   const result = await agent.run(
     { ...input, marketResearch, ...(marketGuidance ? { marketGuidance } : {}) },
-    ctx
+    ctx,
+    options?.hookRevision
   );
 
   if (!result.success || !result.data) {
@@ -100,14 +124,19 @@ export async function generateDramaScript(
     marketResearch,
     ...(marketGuidance ? { marketGuidance } : {}),
   };
-  return reviewDramaScript(artifact, config);
+  return reviewDramaScript(artifact, config, options?.repairInvalidReport);
 }
 
 export async function reviewDramaScript(
   artifact: DramaScriptArtifact,
-  config?: AIServiceConfig
+  config?: AIServiceConfig,
+  repairInvalidReport = false
 ): Promise<DramaScriptArtifact> {
-  const hookReview = await reviewDramaHooks(artifact, config);
+  const hookReview = await reviewDramaHooks(
+    artifact,
+    config,
+    repairInvalidReport
+  );
   const reviewed = { ...artifact, hookReview };
   if (!hookReview.pass || hookReview.status !== "PASS")
     throw new DramaScriptReviewError(reviewed);

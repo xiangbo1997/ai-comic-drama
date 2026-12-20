@@ -1,6 +1,9 @@
 import { after, type NextRequest } from "next/server";
 import { z } from "zod";
-import { ScreenplayResearchInputZ } from "@/lib/screenplay/research";
+import {
+  hasScreenplayResearchInput,
+  ScreenplayResearchInputZ,
+} from "@/lib/screenplay/research";
 import { rateLimiters, rateLimitHeaders } from "@/lib/rate-limit";
 import { writingApi, writingBody } from "@/services/screenplay/http";
 import {
@@ -9,7 +12,9 @@ import {
 } from "@/services/screenplay/research-task";
 
 export const maxDuration = 600;
-const RequestZ = ScreenplayResearchInputZ.extend({ operationId: z.uuid() });
+const RequestZ = ScreenplayResearchInputZ.extend({
+  operationId: z.uuid(),
+}).refine(hasScreenplayResearchInput, "请填写公开关键词或创作需求");
 
 export async function GET(request: NextRequest) {
   return writingApi(request, (userId) =>

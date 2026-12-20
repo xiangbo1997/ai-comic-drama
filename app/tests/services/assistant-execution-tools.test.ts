@@ -86,6 +86,7 @@ const task = (output: Record<string, unknown>, status = "COMPLETED") => ({
   output,
 });
 const scene = () => ({
+  project: { generationParams: null },
   id: "s1",
   description: "两人交谈",
   duration: 3,
@@ -314,4 +315,120 @@ describe("motion助手能力隔离", () => {
     expect(legacy.models.video).toBe("changed");
     expect(legacy.configFingerprint).not.toBe(before.configFingerprint);
   });
+});
+
+describe("Muse 整剧助手", () => {
+  it("预检按实际档位限制拦截超时镜，保留正常视频报价与用户模型", async () => {
+    mocks.image.mockResolvedValue({
+      model: "gpt-image-2.6",
+      protocol: "openai",
+    });
+    mocks.video.mockResolvedValue({
+      model: "muse-video",
+      protocol: "muse2api",
+    });
+    mocks.llm.mockResolvedValue({ model: "gpt-6.2-sol", protocol: "openai" });
+    mocks.project.mockResolvedValue({
+      scenes: [
+        { id: "one", duration: 7 },
+        { id: "tooLong", duration: 11 },
+      ],
+    });
+    const caps = await describeAssistantCapabilities({
+      userId: "u1",
+      projectId: "p1",
+      options: {},
+    });
+    expect(caps.models).toEqual({
+      image: "gpt-image-2.6",
+      llm: "gpt-6.2-sol",
+      video: "muse-video",
+    });
+    expect(caps.videoCosts.one).toBe(20);
+    expect(caps.videoInputIssues.one).toBeNull();
+    expect(caps.videoInputIssues.tooLong).toContain("10 秒");
+    expect(caps.canLink).toBe(false);
+  });
+  it.each([true, false])(
+    "从角色绑定读取说话人，不把旧衔接误当 Muse 尾帧，独立配音=%s",
+    async (dubbed) => {
+      const dialogue = "等一下。";
+      mocks.video.mockResolvedValue({
+        model: "muse-video",
+        protocol: "muse2api",
+      });
+      mocks.scene.mockResolvedValue({
+        ...scene(),
+        duration: 7,
+        imageUrl: "first",
+        dialogue,
+        audioUrl: dubbed ? "voice.mp3" : null,
+        videoLinkNext: true,
+        sceneCharacters: [{ dialogue, character: { name: "林遥" } }],
+      });
+      mocks.task.mockResolvedValue(task({ videoUrl: "video", cost: 20 }));
+      await executeAssistantAction({ ...input, kind: "video", maxCost: 20 });
+      expect(mocks.submitVideo).toHaveBeenCalledOnce();
+      expect(mocks.submitVideo.mock.calls[0][1]).toMatchObject({
+        imageUrl: "first",
+        duration: 7,
+        lastFrameImage: undefined,
+      });
+      const settings = mocks.videoPrompt.mock.calls.at(-1) as unknown as [
+        { nativeVoice?: { speaker?: string } },
+      ];
+      expect(settings[0].nativeVoice?.speaker).toBe(
+        dubbed ? undefined : "林遥"
+      );
+      expect(mocks.submitVideo.mock.calls[0][2].nativeVoiceLines).toEqual(
+        dubbed ? undefined : [dialogue]
+      );
+    }
+  );
+});
+
+it("整剧补充的单人镜头参考排在已选角色定妆之后，且不改写用户描述", async () => {
+  const sceneWithRoles = {
+    ...scene(),
+    project: { generationParams: { creationRunId: "creation" } },
+    sceneCharacters: [
+      {
+        dialogue: "来啦",
+        character: {
+          name: "林遥",
+          id: "role",
+          description: "灰色风衣",
+          canonicalImageUrl: "character-ref",
+          referenceImages: [],
+        },
+      },
+      {
+        dialogue: null,
+        character: {
+          name: "阿宁",
+          id: "secondary",
+          description: "蓝衬衫",
+          canonicalImageUrl: null,
+          referenceImages: [],
+        },
+      },
+    ],
+  };
+  mocks.scene
+    .mockResolvedValueOnce(sceneWithRoles)
+    .mockResolvedValueOnce(sceneWithRoles)
+    .mockResolvedValueOnce({ imageUrl: "prior" });
+  mocks.find
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ input: { requestId: "series:parent:episode" } })
+    .mockResolvedValueOnce({
+      output: { episodes: [{ projectId: "p1", executionId: "run1" }] },
+    });
+  await executeAssistantAction(input);
+  expect(mocks.submitImage).toHaveBeenCalledOnce();
+  expect(mocks.submitImage.mock.calls[0][1]).toMatchObject({
+    referenceImages: ["character-ref", "prior"],
+    prompt: expect.stringContaining(sceneWithRoles.description),
+  });
+  expect(mocks.submitImage.mock.calls[0][1].prompt).toContain("灰色风衣");
 });

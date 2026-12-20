@@ -228,13 +228,25 @@ describe("buildVideoScenePrompt — realistic vs anime 负面分支", () => {
     expect(out).not.toContain("plastic texture");
   });
 
-  it("realistic → 追加 cartoon/anime 负面（9 条上限截断 plastic texture）", () => {
+  it("realistic → 抑制漫画、插画与平涂", () => {
     const out = buildVideoScenePrompt({ description: "x", style: "realistic" });
-    // 7 通用 + 3 realistic = 10，上限 9 条截断末尾的 plastic texture
+    expect(out).toContain("cel shading");
     expect(out).toContain("cartoon");
     expect(out).toContain("anime");
     expect(out).not.toContain("plastic texture");
     expect(out).not.toContain("photorealistic rendering");
+  });
+
+  it("中文写实项目值与图片端使用同一真人写实风格", () => {
+    const localized = buildVideoScenePrompt({
+      description: "人物在客厅抬头",
+      style: "国产都市写实风格",
+      shotType: "中景",
+    });
+    expect(localized).toMatch(/photorealistic cinematic film look/i);
+    expect(localized).toContain("cartoon");
+    expect(localized).toContain("anime");
+    expect(localized).not.toContain("consistent 2D anime aesthetic");
   });
 
   it("负面词合并后不超过 9 条", () => {
@@ -375,6 +387,7 @@ describe("buildVideoScenePrompt — hasDialogue 口型指令（批3 lip flap）"
 
   it("有对白 + 特写 → lip flap 指令，不再禁口型", () => {
     const out = buildVideoScenePrompt({
+      style: "anime",
       description: "林萧开口说话",
       shotType: "特写",
       hasDialogue: true,
@@ -385,6 +398,7 @@ describe("buildVideoScenePrompt — hasDialogue 口型指令（批3 lip flap）"
 
   it("有对白 + 近景 → lip flap", () => {
     const out = buildVideoScenePrompt({
+      style: "anime",
       description: "对话",
       shotType: "近景",
       hasDialogue: true,
@@ -394,6 +408,7 @@ describe("buildVideoScenePrompt — hasDialogue 口型指令（批3 lip flap）"
 
   it("复合景别保留说话表演，不因历史景别别名而关闭口型", () => {
     const out = buildVideoScenePrompt({
+      style: "anime",
       description: "林萧抬眼回答",
       shotType: "大特写·急推",
       dialogue: "林萧：信在我这里。",
@@ -403,6 +418,7 @@ describe("buildVideoScenePrompt — hasDialogue 口型指令（批3 lip flap）"
 
   it("有对白 + 中景 → lip flap（看得清嘴的景别）", () => {
     const out = buildVideoScenePrompt({
+      style: "anime",
       description: "对话",
       shotType: "中景",
       hasDialogue: true,
@@ -412,6 +428,7 @@ describe("buildVideoScenePrompt — hasDialogue 口型指令（批3 lip flap）"
 
   it("有对白 + 全景（远景看不清嘴）→ 保持禁口型", () => {
     const out = buildVideoScenePrompt({
+      style: "anime",
       description: "远处交谈",
       shotType: "全景",
       hasDialogue: true,
@@ -422,6 +439,7 @@ describe("buildVideoScenePrompt — hasDialogue 口型指令（批3 lip flap）"
 
   it("有对白 + 远景 → 保持禁口型", () => {
     const out = buildVideoScenePrompt({
+      style: "anime",
       description: "远眺对话",
       shotType: "远景",
       hasDialogue: true,
@@ -431,6 +449,7 @@ describe("buildVideoScenePrompt — hasDialogue 口型指令（批3 lip flap）"
 
   it("无对白 + 特写 → 保持禁口型（不该动嘴）", () => {
     const out = buildVideoScenePrompt({
+      style: "anime",
       description: "沉默凝视",
       shotType: "特写",
       hasDialogue: false,
@@ -441,6 +460,7 @@ describe("buildVideoScenePrompt — hasDialogue 口型指令（批3 lip flap）"
 
   it("hasDialogue 缺省视同无对白 → 禁口型（零回归）", () => {
     const out = buildVideoScenePrompt({
+      style: "anime",
       description: "画面",
       shotType: "特写",
     });
@@ -449,6 +469,7 @@ describe("buildVideoScenePrompt — hasDialogue 口型指令（批3 lip flap）"
 
   it("有对白但无 shotType → 保持禁口型（景别未知不放行 lip flap）", () => {
     const out = buildVideoScenePrompt({
+      style: "anime",
       description: "说话",
       hasDialogue: true,
     });
@@ -468,4 +489,19 @@ describe("buildVideoScenePrompt — 身份无关（不做前缀注入）", () =>
     const matches = out.match(/Avoid:/g) ?? [];
     expect(matches.length).toBe(1);
   });
+});
+
+it("真人后期配音镜头只要求真人口型和动作，长指令也不能丢失真人约束", () => {
+  const prompt = buildVideoScenePrompt({
+    style: "国产都市写实风格",
+    description: "拍桌".repeat(500),
+    shotType: "近景",
+    dialogue: "怎么回事？",
+    beatType: "impact",
+  });
+  const [positive, negative] = prompt.split("Avoid:");
+  expect(positive).toMatch(/live-action/i);
+  expect(positive).toContain("no audible dialogue");
+  expect(positive).not.toMatch(/anime|lip flap|multi-plane parallax/i);
+  expect(negative).toContain("anime");
 });

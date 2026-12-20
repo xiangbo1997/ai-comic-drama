@@ -1,6 +1,10 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { videoWorkspaceModules } from "@/lib/video-workspaces";
+import { assertEpisodeAsset } from "./episode-assets";
+import {
+  EPISODE_BOARD_PREFIX,
+  videoWorkspaceModules,
+} from "@/lib/video-workspaces";
 import { assetSetVoice, type AssetSetMember } from "@/lib/assets/sets";
 import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import { assetVoiceDefinition, readAssetVoice } from "@/lib/assets/voice";
@@ -15,6 +19,7 @@ import {
   type VideoBoardCard,
   type VideoBoardDocument,
   type VideoBoardSave,
+  type EpisodeBoardSource,
   type VideoBoardWorkspace,
 } from "@/lib/video-board";
 import { WritingHttpError } from "@/services/screenplay/errors";
@@ -111,6 +116,14 @@ async function assets(
     ];
   });
 }
+// 来源只读事务内生成的交接回执，不信任客户端草稿或作品标题。
+async function readEpisodeSource(userId: string, projectId: string, db: Db) {
+  if (!projectId.startsWith(EPISODE_BOARD_PREFIX)) return undefined;
+  const rows = await db.$queryRaw<
+    Array<{ receipt: EpisodeBoardSource }>
+  >`SELECT receipt FROM "VideoBoardOperation" WHERE "boardId"=${projectId} AND "userId"=${userId} AND action='timed-import' LIMIT 1`;
+  return rows[0]?.receipt;
+}
 export async function readVideoBoardWorkspace(
   userId: string,
   projectId: string,
@@ -136,6 +149,7 @@ export async function readVideoBoardWorkspace(
       >`SELECT "version", "createdAt" FROM "VideoBoardRevision" WHERE "boardId"=${row.id} ORDER BY "version" DESC LIMIT 100`
     : [];
   return {
+    episodeSource: await readEpisodeSource(userId, projectId, db),
     id: row?.id ?? projectId,
     version: row?.version ?? 0,
     document,
@@ -152,9 +166,20 @@ export async function validateVideoBoardReferences(
   projectId: string,
   document: VideoBoardDocument,
   db: Db = prisma,
-  strict = false
+  strict = false,
+  importing = false
 ): Promise<VideoBoardReferenceIssue[]> {
   await requireVideoBoardProject(userId, projectId, db);
+  const episode = projectId.startsWith(EPISODE_BOARD_PREFIX);
+  if (
+    episode &&
+    !importing &&
+    !(await readEpisodeSource(userId, projectId, db))
+  )
+    throw new WritingHttpError(
+      "分镜来源不存在，请从时间分镜重新进入本集制作。",
+      409
+    );
   if (
     projectId.startsWith(videoWorkspaceModules["video-generation"].prefix) &&
     (document.assetSetId ||
@@ -163,7 +188,9 @@ export async function validateVideoBoardReferences(
           card.sourceSceneIds.length ||
           card.sourceSnapshots?.length ||
           card.references.some(
-            (ref) => ref.type !== "image" || !ref.mediaId?.startsWith("upload:")
+            (ref) =>
+              ref.type !== "image" ||
+              (!episode && !ref.mediaId?.startsWith("upload:"))
           )
       ))
   ) {
@@ -240,6 +267,13 @@ export async function validateVideoBoardReferences(
             "参考图片版本不一致，请重新选择具体素材",
             409
           );
+        if (episode)
+          assertEpisodeAsset({
+            ref,
+            media,
+            userId,
+            start: card.startImageReferenceId === ref.id,
+          });
         if (media.technicalStatus !== "valid")
           issue(`${ref.alias} 图片技术检查未通过`);
         if (
@@ -312,176 +346,185 @@ export async function validateVideoBoardReferences(
 export async function saveVideoBoardWorkspace(
   userId: string,
   projectId: string,
-  input: VideoBoardSave
+  input: VideoBoardSave,
+  initialImport?: Prisma.TransactionClient
 ): Promise<VideoBoardWorkspace> {
   const request = videoBoardSaveSchema.parse(input);
   const requestHash = hash(request);
-  return prisma.$transaction(
-    async (db) => {
-      await lockVideoBoard(db, projectId);
-      await requireVideoBoardProject(userId, projectId, db);
-      const action = request.action ?? "save";
-      const prior = await db.$queryRaw<
-        Array<{ requestHash: string; receipt: VideoBoardWorkspace }>
-      >`SELECT "requestHash", "receipt" FROM "VideoBoardOperation" WHERE "boardId"=${projectId} AND "userId"=${userId} AND "action"=${action} AND "operationId"=${request.operationId}`;
-      if (prior[0]) {
-        if (prior[0].requestHash !== requestHash)
-          throw new WritingHttpError(
-            "同一保存操作已用于不同内容，请保留输入并重新保存",
-            409
-          );
-        return prior[0].receipt;
-      }
-      const row = await readVideoBoardRow(projectId, db);
-      if ((row?.version ?? 0) !== request.expectedVersion)
+  const write = async (db: Prisma.TransactionClient) => {
+    await lockVideoBoard(db, projectId);
+    await requireVideoBoardProject(userId, projectId, db);
+    if (
+      initialImport &&
+      (request.expectedVersion !== 0 ||
+        !projectId.startsWith(EPISODE_BOARD_PREFIX))
+    )
+      throw new WritingHttpError("首次导入仅能用于空的整集制作工作台。", 409);
+    const action = request.action ?? "save";
+    const prior = await db.$queryRaw<
+      Array<{ requestHash: string; receipt: VideoBoardWorkspace }>
+    >`SELECT "requestHash", "receipt" FROM "VideoBoardOperation" WHERE "boardId"=${projectId} AND "userId"=${userId} AND "action"=${action} AND "operationId"=${request.operationId}`;
+    if (prior[0]) {
+      if (prior[0].requestHash !== requestHash)
         throw new WritingHttpError(
-          "服务器已有新版本，本地修改已保留，请读取最新画板后比较保存",
+          "同一保存操作已用于不同内容，请保留输入并重新保存",
           409
         );
-      let document: VideoBoardDocument;
-      if (request.action === "restore") {
-        const history = await db.$queryRaw<
-          Array<{ document: unknown }>
-        >`SELECT "document" FROM "VideoBoardRevision" WHERE "boardId"=${projectId} AND "version"=${request.version}`;
-        if (!history[0]) throw new WritingHttpError("历史版本不存在", 404);
-        document = videoBoardDocumentSchema.parse(history[0].document);
-      } else document = request.document;
-      const previousDocument = row
-        ? videoBoardDocumentSchema.parse(row.document)
-        : undefined;
-      for (const sceneId of [
-        ...new Set(document.cards.flatMap((card) => card.sourceSceneIds)),
-      ].sort())
-        await lockLegacySceneWriter(db, sceneId);
-      // 作者仅编辑正文时保留已采用来源；显式变更来源清单才重新读取快照。
-      document = {
-        ...document,
-        cards: await Promise.all(
-          document.cards.map(async (card) => {
-            if (request.action === "restore") return card;
-            const previous = previousDocument?.cards.find(
-              (item) => item.id === card.id
-            );
-            if (
-              previous &&
-              JSON.stringify(previous.sourceSceneIds) ===
-                JSON.stringify(card.sourceSceneIds)
-            )
-              return {
-                ...card,
-                sourceSnapshots: previous.sourceSnapshots ?? [],
-              };
-            const sourceSnapshots = await Promise.all(
-              card.sourceSceneIds.map(async (sceneId) => {
-                const scene = await db.scene.findFirst({
-                  where: { id: sceneId, projectId },
-                  select: {
-                    id: true,
-                    description: true,
-                    dialogue: true,
-                    narration: true,
-                    duration: true,
-                    cameraMovement: true,
-                    actionBeat: true,
-                    locationKey: true,
-                  },
-                });
-                if (!scene)
-                  throw new WritingHttpError(
-                    "来源分镜不存在或不属于当前作品",
-                    404
-                  );
-                const pointer = await db.libraryShotPointer.findFirst({
-                  where: { sceneId, userId, projectId },
-                });
-                const binding = pointer?.currentBindingId
-                  ? await db.libraryAssetBinding.findFirst({
-                      where: {
-                        id: pointer.currentBindingId,
-                        userId,
-                        projectId,
-                      },
-                    })
-                  : null;
-                return {
-                  sceneId,
-                  sourceHash: hash(scene),
-                  snapshot: {
-                    ...scene,
-                    ...(binding ? { bindingItems: binding.items } : {}),
-                  },
-                  ...(binding
-                    ? {
-                        sourceRevisionId: binding.scriptRevisionId,
-                        bindingId: binding.id,
-                        bindingHash: binding.contentHash,
-                        bindingEpoch: pointer?.epoch ?? 0,
-                      }
-                    : {}),
-                };
-              })
-            );
-            return { ...card, sourceSnapshots };
-          })
-        ),
-      };
-      const assetIds = [
-        ...new Set(
-          document.cards.flatMap((card) =>
-            card.references.flatMap((ref) => (ref.assetId ? [ref.assetId] : []))
+      return prior[0].receipt;
+    }
+    const row = await readVideoBoardRow(projectId, db);
+    if ((row?.version ?? 0) !== request.expectedVersion)
+      throw new WritingHttpError(
+        "服务器已有新版本，本地修改已保留，请读取最新画板后比较保存",
+        409
+      );
+    let document: VideoBoardDocument;
+    if (request.action === "restore") {
+      const history = await db.$queryRaw<
+        Array<{ document: unknown }>
+      >`SELECT "document" FROM "VideoBoardRevision" WHERE "boardId"=${projectId} AND "version"=${request.version}`;
+      if (!history[0]) throw new WritingHttpError("历史版本不存在", 404);
+      document = videoBoardDocumentSchema.parse(history[0].document);
+    } else document = request.document;
+    const previousDocument = row
+      ? videoBoardDocumentSchema.parse(row.document)
+      : undefined;
+    for (const sceneId of [
+      ...new Set(document.cards.flatMap((card) => card.sourceSceneIds)),
+    ].sort())
+      await lockLegacySceneWriter(db, sceneId);
+    // 作者仅编辑正文时保留已采用来源；显式变更来源清单才重新读取快照。
+    document = {
+      ...document,
+      cards: await Promise.all(
+        document.cards.map(async (card) => {
+          if (request.action === "restore") return card;
+          const previous = previousDocument?.cards.find(
+            (item) => item.id === card.id
+          );
+          if (
+            previous &&
+            JSON.stringify(previous.sourceSceneIds) ===
+              JSON.stringify(card.sourceSceneIds)
           )
-        ),
-      ].sort();
-      for (const assetId of assetIds)
-        await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`library-asset:${assetId}`},0))`;
-      const issues = await validateVideoBoardReferences(
-        userId,
-        projectId,
-        document,
-        db
-      );
-      const oldCards = await db.$queryRaw<
-        Array<{ cardId: string; version: number; inputHash: string }>
-      >`SELECT c."id" AS "cardId", c."currentVersion" AS "version", r."inputHash" FROM "VideoCard" c JOIN "VideoCardRevision" r ON r."boardId"=c."boardId" AND r."cardId"=c."id" AND r."version"=c."currentVersion" WHERE c."boardId"=${projectId}`;
-      const versions = new Map(oldCards.map((card) => [card.cardId, card]));
-      const nextDocument: VideoBoardDocument = {
-        ...document,
-        cards: document.cards.map((card) => {
-          const old = versions.get(card.id);
-          const inputHash = videoBoardCardInputHash(card);
-          return {
-            ...card,
-            version:
-              old && old.inputHash === inputHash
-                ? old.version
-                : (old?.version ?? 0) + 1,
-          };
-        }),
-      };
-      const nextVersion = (row?.version ?? 0) + 1;
-      if (!row)
-        await db.$executeRaw`INSERT INTO "VideoBoard" ("id","projectId","userId","version","document") VALUES (${projectId},${projectId},${userId},${nextVersion},${JSON.stringify(nextDocument)}::jsonb)`;
-      else
-        await db.$executeRaw`UPDATE "VideoBoard" SET "version"=${nextVersion},"document"=${JSON.stringify(nextDocument)}::jsonb,"updatedAt"=now() WHERE "id"=${projectId}`;
-      await db.$executeRaw`INSERT INTO "VideoBoardRevision" ("boardId","version","document") VALUES (${projectId},${nextVersion},${JSON.stringify(nextDocument)}::jsonb)`;
-      await db.$executeRaw`UPDATE "VideoCard" SET "archived"=true WHERE "boardId"=${projectId}`;
-      for (const card of nextDocument.cards) {
-        const version = card.version!;
+            return {
+              ...card,
+              sourceSnapshots: previous.sourceSnapshots ?? [],
+            };
+          const sourceSnapshots = await Promise.all(
+            card.sourceSceneIds.map(async (sceneId) => {
+              const scene = await db.scene.findFirst({
+                where: { id: sceneId, projectId },
+                select: {
+                  id: true,
+                  description: true,
+                  dialogue: true,
+                  narration: true,
+                  duration: true,
+                  cameraMovement: true,
+                  actionBeat: true,
+                  locationKey: true,
+                },
+              });
+              if (!scene)
+                throw new WritingHttpError(
+                  "来源分镜不存在或不属于当前作品",
+                  404
+                );
+              const pointer = await db.libraryShotPointer.findFirst({
+                where: { sceneId, userId, projectId },
+              });
+              const binding = pointer?.currentBindingId
+                ? await db.libraryAssetBinding.findFirst({
+                    where: {
+                      id: pointer.currentBindingId,
+                      userId,
+                      projectId,
+                    },
+                  })
+                : null;
+              return {
+                sceneId,
+                sourceHash: hash(scene),
+                snapshot: {
+                  ...scene,
+                  ...(binding ? { bindingItems: binding.items } : {}),
+                },
+                ...(binding
+                  ? {
+                      sourceRevisionId: binding.scriptRevisionId,
+                      bindingId: binding.id,
+                      bindingHash: binding.contentHash,
+                      bindingEpoch: pointer?.epoch ?? 0,
+                    }
+                  : {}),
+              };
+            })
+          );
+          return { ...card, sourceSnapshots };
+        })
+      ),
+    };
+    const assetIds = [
+      ...new Set(
+        document.cards.flatMap((card) =>
+          card.references.flatMap((ref) => (ref.assetId ? [ref.assetId] : []))
+        )
+      ),
+    ].sort();
+    for (const assetId of assetIds)
+      await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`library-asset:${assetId}`},0))`;
+    const issues = await validateVideoBoardReferences(
+      userId,
+      projectId,
+      document,
+      db,
+      false,
+      !!initialImport
+    );
+    const oldCards = await db.$queryRaw<
+      Array<{ cardId: string; version: number; inputHash: string }>
+    >`SELECT c."id" AS "cardId", c."currentVersion" AS "version", r."inputHash" FROM "VideoCard" c JOIN "VideoCardRevision" r ON r."boardId"=c."boardId" AND r."cardId"=c."id" AND r."version"=c."currentVersion" WHERE c."boardId"=${projectId}`;
+    const versions = new Map(oldCards.map((card) => [card.cardId, card]));
+    const nextDocument: VideoBoardDocument = {
+      ...document,
+      cards: document.cards.map((card) => {
+        const old = versions.get(card.id);
         const inputHash = videoBoardCardInputHash(card);
-        await db.$executeRaw`INSERT INTO "VideoCard" ("id","boardId","currentVersion","archived") VALUES (${card.id},${projectId},${version},false) ON CONFLICT ("boardId","id") DO UPDATE SET "currentVersion"=EXCLUDED."currentVersion","archived"=false`;
-        if (versions.get(card.id)?.version === version) continue;
-        await db.$executeRaw`INSERT INTO "VideoCardRevision" ("boardId","cardId","version","document","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify(card)}::jsonb,${inputHash})`;
-        await db.$executeRaw`INSERT INTO "VideoCardInputRevision" ("boardId","cardId","cardVersion","snapshot","issues","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify({ references: card.references, sourceSceneIds: card.sourceSceneIds, sourceSnapshots: card.sourceSnapshots, occurrences: parseVideoBoardMentions(card.prompt, card.references).occurrences })}::jsonb,${JSON.stringify(issues.filter((issue) => issue.cardId === card.id))}::jsonb,${inputHash})`;
-      }
-      const receipt = await readVideoBoardWorkspace(
-        userId,
-        projectId,
-        db,
-        false
-      );
-      await db.$executeRaw`INSERT INTO "VideoBoardOperation" ("boardId","userId","action","operationId","requestHash","receipt") VALUES (${projectId},${userId},${action},${request.operationId},${requestHash},${JSON.stringify(receipt)}::jsonb)`;
-      return receipt;
-    },
-    { timeout: 30_000 }
-  );
+        return {
+          ...card,
+          version:
+            old && old.inputHash === inputHash
+              ? old.version
+              : (old?.version ?? 0) + 1,
+        };
+      }),
+    };
+    const nextVersion = (row?.version ?? 0) + 1;
+    if (!row)
+      await db.$executeRaw`INSERT INTO "VideoBoard" ("id","projectId","userId","version","document") VALUES (${projectId},${projectId},${userId},${nextVersion},${JSON.stringify(nextDocument)}::jsonb)`;
+    else
+      await db.$executeRaw`UPDATE "VideoBoard" SET "version"=${nextVersion},"document"=${JSON.stringify(nextDocument)}::jsonb,"updatedAt"=now() WHERE "id"=${projectId}`;
+    await db.$executeRaw`INSERT INTO "VideoBoardRevision" ("boardId","version","document") VALUES (${projectId},${nextVersion},${JSON.stringify(nextDocument)}::jsonb)`;
+    await db.$executeRaw`UPDATE "VideoCard" SET "archived"=true WHERE "boardId"=${projectId}`;
+    for (const card of nextDocument.cards) {
+      const version = card.version!;
+      const inputHash = videoBoardCardInputHash(card);
+      await db.$executeRaw`INSERT INTO "VideoCard" ("id","boardId","currentVersion","archived") VALUES (${card.id},${projectId},${version},false) ON CONFLICT ("boardId","id") DO UPDATE SET "currentVersion"=EXCLUDED."currentVersion","archived"=false`;
+      if (versions.get(card.id)?.version === version) continue;
+      await db.$executeRaw`INSERT INTO "VideoCardRevision" ("boardId","cardId","version","document","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify(card)}::jsonb,${inputHash})`;
+      await db.$executeRaw`INSERT INTO "VideoCardInputRevision" ("boardId","cardId","cardVersion","snapshot","issues","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify({ references: card.references, sourceSceneIds: card.sourceSceneIds, sourceSnapshots: card.sourceSnapshots, occurrences: parseVideoBoardMentions(card.prompt, card.references).occurrences })}::jsonb,${JSON.stringify(issues.filter((issue) => issue.cardId === card.id))}::jsonb,${inputHash})`;
+    }
+    const receipt = await readVideoBoardWorkspace(
+      userId,
+      projectId,
+      db,
+      Boolean(nextDocument.assetSetId)
+    );
+    await db.$executeRaw`INSERT INTO "VideoBoardOperation" ("boardId","userId","action","operationId","requestHash","receipt") VALUES (${projectId},${userId},${action},${request.operationId},${requestHash},${JSON.stringify(receipt)}::jsonb)`;
+    return receipt;
+  };
+  return initialImport
+    ? write(initialImport)
+    : prisma.$transaction(write, { timeout: 30000 });
 }

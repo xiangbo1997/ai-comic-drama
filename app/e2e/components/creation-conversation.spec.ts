@@ -2,10 +2,212 @@ import { expect, test } from "@playwright/test";
 import type { CreationConversation } from "../../src/lib/creation-conversation";
 
 for (const width of [375, 1440]) {
+  test(`${width}px 制作状态建议沿用对话，保留尚未发送的输入`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 860 });
+    const submitted: string[] = [];
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "status",
+          message: "查看第十二集片段状态",
+          status: "ready",
+          receipt: {
+            text: "第 12 集已就绪 8 个片段。",
+            suggestions: [
+              {
+                label: "刷新第 12 集制作状态",
+                message: "查看第 12 集制作状态",
+              },
+              {
+                label: "打开第 12 集剪辑",
+                href: "/editor/episode-12/video-edit",
+              },
+            ],
+          },
+        },
+      ],
+    };
+    await page.route("**/api/creation-agent/conversation**", async (route) => {
+      if (route.request().method() === "POST") {
+        const { message, requestId } = route.request().postDataJSON();
+        submitted.push(message);
+        data.turns.push({
+          id: requestId,
+          message,
+          status: "ready",
+          receipt: { text: "还有 1 个片段正在处理。" },
+        });
+        return route.fulfill({ status: 202, json: { id: requestId } });
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html");
+    const panel = page.getByRole("region", { name: "Agent 对话" });
+    const input = panel.getByRole("textbox", { name: "输入制作指令" });
+    await input.fill("保留这段创作想法");
+    await expect(
+      panel.getByRole("link", { name: "打开第 12 集剪辑" })
+    ).toHaveAttribute("href", "/editor/episode-12/video-edit");
+    await panel.getByRole("button", { name: "刷新第 12 集制作状态" }).click();
+    await expect(panel.getByText("还有 1 个片段正在处理。")).toBeVisible();
+    await expect(input).toHaveValue("保留这段创作想法");
+    expect(submitted).toEqual(["查看第 12 集制作状态"]);
+  });
+
+  test(`${width}px 钩子复审回执丢失后恢复进度，刷新后读取复审结果`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 860 });
+    const run: NonNullable<CreationConversation["run"]> = {
+      id: "hook-retry",
+      status: "failed",
+      brief: {
+        title: "屋主拒售",
+        requirements: "一位屋主拒绝卖房并追问还款来由",
+        audience: "现实向",
+        style: "都市写实",
+        episodeCount: 2,
+        aspectRatio: "9:16",
+        seconds: 30,
+      },
+      configId: "config",
+      modelId: "model",
+      error: "钩子审核未通过，稿件保留待修：补齐拒售后的触发",
+      completedEpisodes: 1,
+      retry: { phase: "writing", token: "retry" },
+      hookRecovery: "revise",
+    };
+    let posts = 0;
+    let unavailable = false;
+    const data: CreationConversation = {
+      run,
+      turns: [],
+      projects: [],
+      nodes: [],
+    };
+    await page.route("**/api/creation-agent/conversation**", async (route) => {
+      if (route.request().method() === "POST") {
+        posts++;
+        const { message, requestId, retryToken } = route
+          .request()
+          .postDataJSON();
+        expect(message).toBe("重试制作");
+        expect(retryToken).toBe("retry");
+        unavailable = true;
+        data.run = { ...run, status: "writing", error: null, retry: undefined };
+        data.turns = [
+          {
+            id: requestId,
+            message,
+            status: "ready",
+            receipt: { text: "已安排按审核意见修订并复审第 2 集。" },
+          },
+        ];
+        return route.abort("failed");
+      }
+      if (unavailable) return route.abort("failed");
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html");
+    const panel = page.getByRole("region", { name: "Agent 对话" });
+    await expect(
+      panel.getByText("钩子审核未通过", { exact: false })
+    ).toBeVisible();
+    await panel
+      .getByRole("textbox", { name: "输入制作指令" })
+      .fill("先保留这段输入");
+    await panel
+      .getByRole("button", { name: "按审核意见修订并复审第 2 集" })
+      .click();
+    await expect(
+      panel.getByText("连接中断，暂时无法读取制作状态。")
+    ).toBeVisible();
+    unavailable = false;
+    await panel
+      .getByRole("button", { name: "重新读取制作状态", exact: true })
+      .click();
+    await expect(
+      panel.getByText("连接中断，暂时无法读取制作状态。")
+    ).toBeHidden();
+    await expect(
+      panel.getByText("发送回执暂时未收到。", { exact: false })
+    ).toBeHidden();
+    await expect(
+      panel.getByRole("textbox", { name: "输入制作指令" })
+    ).toHaveValue("先保留这段输入");
+    const progress = panel.getByRole("region", { name: "后台制作状态" });
+    await expect(
+      progress.getByText("后台运行中", { exact: true })
+    ).toBeVisible();
+    await expect(
+      progress.getByText("正在按审核意见修订并复审第 2 集")
+    ).toBeVisible();
+    const retryAt = Date.now() + 60_000;
+    data.run = {
+      ...run,
+      status: "queued",
+      error: null,
+      retry: undefined,
+      hookRecovery: "review",
+      hookRetry: {
+        round: 2,
+        feedback: "promise_payoff 的原镜号、字段或原文摘录无法核对。",
+        retryAt,
+      },
+    };
+    await page.reload();
+    await expect(progress.getByText("后台排队中")).toBeVisible();
+    await expect(progress).toContainText("等待重新审核第 2 集原稿");
+    await expect(progress).toContainText("自动开始");
+    await expect(progress.locator("time")).toHaveAttribute(
+      "datetime",
+      new Date(retryAt).toISOString()
+    );
+    await expect(progress).toBeInViewport();
+    await progress.getByText("上轮审核意见").click();
+    await expect(
+      progress.getByText("本集承诺兑现 的原镜号、字段或原文摘录无法核对。")
+    ).toBeVisible();
+    unavailable = true;
+    await expect(progress.getByText("状态暂未更新")).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(progress.locator("time")).toHaveCount(0);
+    unavailable = false;
+    await expect(progress.getByText("后台排队中")).toBeVisible({
+      timeout: 10000,
+    });
+    data.run = { ...data.run, status: "writing" };
+    await expect(progress.getByText("后台运行中")).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(progress).toContainText("正在重新审核第 2 集原稿");
+    await expect(progress).toContainText("正在重新核对审核证据与原稿。");
+    await expect(
+      panel.getByRole("button", { name: "按审核意见修订并复审第 2 集" })
+    ).toBeHidden();
+    data.run = {
+      ...run,
+      status: "ready",
+      error: null,
+      retry: undefined,
+      hookRecovery: undefined,
+      hookReviewedEpisode: 2,
+    };
+    await expect(panel.getByText("第 2 集已通过钩子复审。")).toBeVisible();
+    expect(posts).toBe(1);
+  });
+
   test(`${width}px 恢复对话、后台状态和产物定位`, async ({ page }) => {
     await page.setViewportSize({ width, height: 860 });
     let failed = false;
     let submitted = false;
+    let originalRequestId: string;
     let done = false;
     let releaseSubmit!: () => void;
     const submitDelay = new Promise<void>((resolve) => {
@@ -33,11 +235,10 @@ for (const width of [375, 1440]) {
         };
         if (!failed) {
           failed = true;
-          return route.fulfill({
-            status: 503,
-            json: { error: "暂时无法发送" },
-          });
+          originalRequestId = body.requestId;
+          return route.abort("failed");
         }
+        expect(body.requestId).toBe(originalRequestId);
         await submitDelay;
         submitted = true;
         data.turns = [
@@ -72,7 +273,7 @@ for (const width of [375, 1440]) {
     }
     await input.fill("第9集分镜");
     await panel.getByRole("button", { name: "发送", exact: true }).click();
-    await expect(panel.getByRole("alert")).toContainText("暂时无法发送");
+    await expect(panel.getByRole("alert")).toContainText("发送回执暂时未收到");
     await expect(input).toHaveValue("第9集分镜");
     await panel.getByRole("button", { name: "发送", exact: true }).click();
     await expect(

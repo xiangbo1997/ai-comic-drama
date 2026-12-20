@@ -219,6 +219,15 @@ export async function buildAssistantExecutionPlan(
     });
   for (const scene of project.scenes)
     if (generateVideos && !scene.videoUrl) {
+      const issue = caps.videoInputIssues?.[scene.id];
+      if (issue) {
+        blockers.push(`第${scene.order + 1}镜（${scene.duration} 秒）${issue}`);
+        continue;
+      }
+      if (scene.videoLinkNext && caps.supportsLastFrame === false)
+        referenceWarnings.push(
+          `第${scene.order + 1}镜所选视频模型不支持指定尾帧，将只提交本镜起画图，保留原有衔接设置。`
+        );
       const cost = caps.videoCosts[scene.id];
       if (!Number.isSafeInteger(cost) || cost < 0)
         blockers.push(`第${scene.order + 1}镜缺少可用的视频模型报价`);

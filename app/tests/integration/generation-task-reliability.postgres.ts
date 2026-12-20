@@ -44,3 +44,38 @@ it("only one concurrent timeout wins and a stale snapshot cannot roll back a com
     await prisma.generationTask.findUnique({ where: { id: completed.id } })
   ).toMatchObject({ status: "COMPLETED", output: { test: true } });
 });
+
+it("requeues stale creation-agent saving tasks with a retry receipt", async () => {
+  const task = await prisma.generationTask.create({
+    data: {
+      type: "SCRIPT_PARSE",
+      status: "PROCESSING",
+      input: { kind: "creation_agent" },
+      output: {
+        status: "saving",
+        checkpoint: { episodes: [{ title: "第1集" }] },
+        claimToken: "stale-claim",
+        leaseUntil: Date.now() - 1,
+      },
+    },
+  });
+  const recycled = await recycleStaleGenerationTask(
+    task,
+    "任务超时未完成（定时清理回收）"
+  );
+  expect(recycled).toBe(true);
+  const current = await prisma.generationTask.findUnique({
+    where: { id: task.id },
+  });
+  expect(current).toMatchObject({
+    status: "PROCESSING",
+    output: {
+      status: "queued",
+      retry: { phase: "saving" },
+      checkpoint: { episodes: [{ title: "第1集" }] },
+    },
+  });
+  expect(
+    (current?.output as { retry?: { token?: string } }).retry?.token
+  ).toBeTypeOf("string");
+});

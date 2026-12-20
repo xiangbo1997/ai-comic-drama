@@ -102,8 +102,8 @@ describe("buildCharacterBasePrompt（画风基线透传）", () => {
     expect(buildCharacterStyleBaseline("oil")).toBe("");
   });
 
-  it("未知 style：回落默认包但仍视为完整包（getStylePack 回落 anime）", () => {
-    // 未知 id 回落到 anime（完整包），故仍注入基线——与出图 prompt 层一致
+  it("未知 style：回落安全默认包但仍视为完整包", () => {
+    // 未知 id 回落到 realistic（完整包），故仍注入基线——与出图 prompt 层一致
     const baseline = buildCharacterStyleBaseline("__unknown__");
     expect(baseline.length).toBeGreaterThan(0);
   });

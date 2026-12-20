@@ -11,7 +11,7 @@ import { getStylePack } from "./style-packs";
 
 const log = createLogger("prompts:image-prompt");
 
-/** 风格前缀：取画风包的英文锚定词（anchor）。未知 style 由 getStylePack 回落 anime。 */
+/** 风格前缀：取已归一化画风包的英文锚定词，真人写实项目始终带有照片级护栏。 */
 export function getStylePrefix(style?: string): string {
   return getStylePack(style).anchor;
 }
@@ -146,7 +146,7 @@ export function buildConsistencyGuard(characterCount: number): string {
  *
  * 用于 script.ts / grid / tail-frame / character-look 等需要「轻量风格提示」的场景：
  * 只取锚定词的第一段（避免整段冗长锚词压制主体描述），末尾补逗号便于拼接。
- * 与 getStylePrefix 同源于画风包，未知 style 回落 anime。
+ * 与 getStylePrefix 同源于画风包，未知 style 使用安全默认风格。
  */
 export function getSimpleStylePrefix(style: string): string {
   const anchor = getStylePack(style).anchor;

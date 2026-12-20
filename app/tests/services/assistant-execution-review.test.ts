@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   run: vi.fn(),
   update: vi.fn(),
   compare: vi.fn(),
+  style: vi.fn(),
   capable: vi.fn(),
   video: vi.fn(),
   chat: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock("@/lib/ai-config", () => ({
 }));
 vi.mock("@/services/agents/vision-reviewer", () => ({
   compareImagePairWithVision: mocks.compare,
+  classifyFrameStyle: mocks.style,
   supportsVisionReview: mocks.capable,
 }));
 vi.mock("@/services/ai", () => ({ chatCompletion: mocks.chat }));
@@ -235,4 +237,48 @@ describe("自主执行视觉检查与衔接", () => {
     );
     expect(result.actualCost).toBe(0);
   });
+});
+
+it.each([1, 2])(
+  "写实项目在相邻镜检查前逐张识别实图，拒绝第一个插画镜头（共 %i 镜）",
+  async (count) => {
+    mocks.project.mockResolvedValue({
+      id: "p",
+      style: "国产都市写实风格",
+      seriesId: null,
+    });
+    mocks.scenes.mockResolvedValue((await mocks.scenes()).slice(0, count));
+    mocks.style
+      .mockResolvedValueOnce("illustration")
+      .mockResolvedValue("live_action");
+    const review = await executeReviewTool(input, "task");
+    expect(review.issues).toEqual([
+      { sceneId: "s0", note: expect.stringContaining("真人") },
+    ]);
+    expect(mocks.compare).not.toHaveBeenCalled();
+  }
+);
+it("识别服务失败时阻止后续视频和收费修复", async () => {
+  mocks.project.mockResolvedValue({
+    id: "p",
+    style: "realistic",
+    seriesId: null,
+  });
+  mocks.style.mockResolvedValue(null);
+  expect(await executeReviewTool(input, "task")).toMatchObject({
+    requiresReview: true,
+    issues: [],
+  });
+});
+it("真人项目实图通过后继续核对相邻镜头", async () => {
+  mocks.project.mockResolvedValue({
+    id: "p",
+    style: "realistic",
+    seriesId: null,
+  });
+  mocks.style.mockResolvedValue("live_action");
+  const result = await executeReviewTool(input, "task");
+  expect(mocks.style).toHaveBeenCalledTimes(2);
+  expect(mocks.compare).toHaveBeenCalledOnce();
+  expect(result.requiresReview).toBe(false);
 });

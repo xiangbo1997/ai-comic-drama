@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ZipArchive } from "archiver";
 import { PassThrough, Readable } from "node:stream";
 import { prisma } from "@/lib/prisma";
+import { openEpisodeWorkbench } from "@/services/episode-workbench";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { rateLimiters } from "@/lib/rate-limit";
 import { timedDirectorProductionIssue } from "@/lib/timed-storyboard-editing";
@@ -19,7 +20,10 @@ import {
   storyboardDirectorPrompt,
 } from "@/services/timed-storyboard-director";
 import { chatCompletion } from "@/services/ai";
-import { prepareScreenplayStoryboard } from "@/services/screenplay/storyboard";
+import {
+  prepareScreenplayStoryboard,
+  verifyDirectorSource,
+} from "@/services/screenplay/storyboard";
 import { screenplayStoryboardReferences } from "@/services/screenplay/storyboard-references";
 import {
   WritingHttpError,
@@ -53,8 +57,16 @@ const DIRECTOR_RECEIPT_GRACE_MS = 35_000;
 const idSchema = z.string().regex(/^[a-z0-9_-]{1,100}$/i);
 const episodeIdSchema = z.string().min(1).max(200);
 const inputSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.literal("prepare-video-board"),
+      expectedVersion: z.number().int().positive(),
+      episodeId: episodeIdSchema,
+    })
+    .strict(),
   z.object({
     action: z.literal("prepare-screenplay"),
+    expectedVersion: z.number().int().positive().optional(),
     workspaceId: idSchema,
     unitKey: episodeIdSchema,
     revisionId: idSchema,
@@ -420,6 +432,7 @@ async function direct(
           },
         }
       : base;
+  if (document.screenplay) await verifyDirectorSource(userId, document);
   const sent = JSON.stringify(board);
   const config = await getUserLLMConfig(
     userId,
@@ -823,9 +836,18 @@ export async function POST(request: NextRequest) {
           userId,
           input.workspaceId,
           input.unitKey,
-          input.revisionId
+          input.revisionId,
+          input.expectedVersion
         );
       const scope = resolveScope(request);
+      if (input.action === "prepare-video-board") {
+        if (request.nextUrl.searchParams.has("version"))
+          throw new WritingHttpError(
+            "历史分镜仅供查看，请先打开当前版本。",
+            409
+          );
+        return openEpisodeWorkbench(userId, scope, input);
+      }
       if (input.action === "save")
         return save(userId, scope, input.expectedVersion, input.document);
       return direct(userId, request, scope, input);

@@ -140,3 +140,21 @@ describe("OpenAI 图像上传与限额", () => {
     }
   );
 });
+
+it.each([
+  ["9:16", "864x1536"],
+  ["16:9", "1536x864"],
+] as const)(
+  "助手自动出图按 2.6 网关画幅 %s 发送像素尺寸",
+  async (aspectRatio, size) => {
+    safeFetchMock.mockResolvedValueOnce(success());
+    await openaiCompatibleImage.generateImage(
+      { prompt: "灯塔", aspectRatio, disableRetries: true },
+      { ...config, model: "gpt-image-2.6" }
+    );
+    expect(JSON.parse(safeFetchMock.mock.calls[0][1].body)).toMatchObject({
+      model: "gpt-image-2.6",
+      size,
+    });
+  }
+);

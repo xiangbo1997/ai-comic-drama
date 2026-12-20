@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { prisma } from "@/lib/prisma";
 import { CONTINUITY_REVIEW_VERSION } from "@/services/continuity-check";
 
@@ -63,6 +64,7 @@ export function buildAssistantReviewFingerprint(
       JSON.stringify(
         canonical({
           reviewVersion: CONTINUITY_REVIEW_VERSION,
+          ...(resolveStyleId(style) === "realistic" && { liveActionReview: 1 }),
           style,
           bible,
           scenes: inputs,

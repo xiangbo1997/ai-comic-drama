@@ -178,7 +178,7 @@ function NewWritingForm({ accountId }: { accountId: string }) {
             <>
               <WritingResearch
                 storageKey={`${draftKey}:research`}
-                requirements={settings.requirements}
+                settings={settings}
                 disabled={saving}
                 onAdopt={adopt}
               />

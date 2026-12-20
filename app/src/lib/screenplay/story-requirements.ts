@@ -84,6 +84,7 @@ export type WritingStoryRequirements = ReturnType<
 export function writingCreativeSettings(settings: WritingSettings) {
   const {
     specification,
+    writingAgentId,
     requirements,
     storyBrief,
     tags,
@@ -115,6 +116,7 @@ export function writingCreativeSettings(settings: WritingSettings) {
         }
       : {}),
     specification,
+    ...(writingAgentId ? { writingAgentId } : {}),
     requirements,
     storyBrief: brief,
     tags,
@@ -156,6 +158,7 @@ export function writingBaselineSettings(
     ...writingCreativeSettings(baseline.creativeSettings as WritingSettings),
     requirementsFormat: baseline.creativeSettings.requirementsFormat,
     minimize: baseline.creativeSettings.minimize,
+    writingAgentId: baseline.creativeSettings.writingAgentId,
     creationMode: settings.creationMode,
   };
 }

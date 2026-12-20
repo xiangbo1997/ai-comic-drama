@@ -112,6 +112,8 @@ export async function POST(request: NextRequest) {
         id: true,
         type: true,
         sceneId: true,
+        status: true,
+        output: true,
         input: true,
         createdAt: true,
         updatedAt: true,

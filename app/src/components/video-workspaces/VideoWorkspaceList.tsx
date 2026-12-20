@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
+  EPISODE_BOARD_PREFIX,
   videoWorkspaceModules,
   type VideoWorkspaceKind,
 } from "@/lib/video-workspaces";
@@ -30,6 +31,22 @@ export async function VideoWorkspaceList({
           历史项目
         </Link>
       </header>
+      {kind === "video-generation" && (
+        <section className="bg-card flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
+          <div className="space-y-1">
+            <h2 className="font-semibold">整集生产工作台</h2>
+            <p className="text-muted-foreground text-sm">
+              在时间分镜中选择一集，点击「进入本集制作」。已有画板也能切换到整集制作。
+            </p>
+          </div>
+          <Link
+            href="/storyboards"
+            className="bg-primary text-primary-foreground rounded-lg px-4 py-2 text-sm font-medium"
+          >
+            选择本集分镜
+          </Link>
+        </section>
+      )}
       <CreateVideoWorkspace kind={kind} />
       {projects.length ? (
         <ul className="grid gap-3 sm:grid-cols-2">
@@ -39,6 +56,11 @@ export async function VideoWorkspaceList({
                 href={`/${kind}/${encodeURIComponent(id)}`}
                 className="bg-card hover:bg-secondary block rounded-lg border p-4 break-words"
               >
+                {id.startsWith(EPISODE_BOARD_PREFIX) && (
+                  <span className="text-primary mb-1 block text-xs">
+                    整集制作
+                  </span>
+                )}
                 {title}
               </Link>
             </li>

@@ -11,6 +11,7 @@ import type {
   CreationIntent,
   CreationReceipt,
 } from "@/lib/creation-conversation";
+import { videoEditExportCoverage } from "@/lib/video-edit";
 import {
   createAssistantExecution,
   controlAssistantExecution,
@@ -22,6 +23,9 @@ import { readAsset } from "./assets/store";
 import { exportProjectVideo } from "./project-video-export";
 import { prepareScreenplayStoryboard } from "./screenplay/storyboard";
 import { lockWritingWorkspace } from "./screenplay/store";
+import { listVideoBoardGenerations } from "./video-board-generation";
+import { readVideoBoardWorkspace } from "./video-board-store";
+import { readVideoEditWorkspace } from "./video-edit";
 
 async function creationAssets(userId: string, run: CreationRun) {
   return prisma.libraryAsset.findMany({
@@ -51,7 +55,7 @@ export async function buildCreationStoryboard(
 ) {
   const result = run.result;
   if (!result) throw new Error("该项目还没有可操作的产物。");
-  const workspaceId = result.screenplayId;
+  const workspaceId = run.writingWorkspaceId ?? result.screenplayId;
   const unitKey = "episode-" + episode;
   const [artifact, original] = await Promise.all([
     prisma.writingArtifact.findFirst({
@@ -181,6 +185,214 @@ function statusLabel(status: string) {
   );
 }
 
+async function productionSourceIssue(
+  userId: string,
+  workspaceId: string,
+  episode: number,
+  projectId: string
+) {
+  const project = await prisma.project.findFirstOrThrow({
+    where: { id: projectId, userId },
+    select: { inputText: true, generationParams: true },
+  });
+  const currentScript = await prisma.writingArtifact.findFirst({
+    where: {
+      workspaceId,
+      unitKey: "episode-" + episode,
+      kind: "script",
+      workspace: { userId },
+    },
+    select: { currentRevision: { select: { id: true, text: true } } },
+  });
+  if (
+    currentScript?.currentRevision &&
+    project.inputText !== currentScript.currentRevision.text
+  )
+    return {
+      text: `第 ${episode} 集正文已更新。请先确认当前正文并同步到该集制作项目，再继续视频制作。`,
+      href: `/screenplays/${workspaceId}`,
+    };
+
+  if (currentScript?.currentRevision) {
+    const scope = "standalone:script-" + currentScript.currentRevision.id;
+    const published = await prisma.timedStoryboardRevision.findFirst({
+      where: { userId, scope },
+      orderBy: { version: "desc" },
+      select: { version: true },
+    });
+    const productionShots = (
+      project.generationParams as {
+        videoStoryboard?: {
+          shots?: Array<{
+            source?: { scope: string; version: number; episodeId: string };
+          }>;
+        };
+      } | null
+    )?.videoStoryboard?.shots;
+    const currentVersionInProduction =
+      productionShots?.length &&
+      productionShots.every(
+        ({ source }) =>
+          source?.scope === scope &&
+          source.version === published?.version &&
+          source.episodeId === String(episode)
+      );
+    const knownEarlierSource = productionShots?.some(
+      ({ source }) =>
+        source?.scope?.startsWith("standalone:script-") &&
+        source.scope !== scope
+    );
+    if (knownEarlierSource && !published)
+      return {
+        text: "制作项目的分镜仍带有旧正文来源。请从当前剧本核对分镜后再继续制作。",
+        href: "/screenplays/" + workspaceId,
+      };
+    if (
+      knownEarlierSource ||
+      (published && published.version > 1 && !currentVersionInProduction)
+    )
+      return {
+        text: `第 ${episode} 集分镜已有修订。请先将当前分镜交接到视频制作项目，确保沿用新版镜头。`,
+        href: `/storyboards?board=${encodeURIComponent(scope.slice("standalone:".length))}&episodeId=${episode}`,
+      };
+  }
+}
+
+async function episodeProductionStatus(
+  userId: string,
+  projectId: string,
+  workspaceId: string,
+  episode: number,
+  intent: CreationIntent
+): Promise<CreationReceipt> {
+  const [{ project, scenes, timeline }, board, execution, sourceIssue] =
+    await Promise.all([
+      readVideoEditWorkspace(userId, projectId),
+      readVideoBoardWorkspace(userId, projectId, undefined, false).catch(
+        () => null
+      ),
+      latestAssistantExecution(userId, projectId),
+      productionSourceIssue(userId, workspaceId, episode, projectId),
+    ]);
+  const cards = board?.document.cards ?? [];
+  const boardVideos = cards.length
+    ? await listVideoBoardGenerations(userId, projectId).catch(() => null)
+    : { groups: [] };
+  const boardReadFailed = !board || !boardVideos;
+  const currentGroups = cards.map((card) =>
+    boardVideos?.groups.find(
+      (group) =>
+        group.cardId === card.id &&
+        group.cardVersion === (card.version ?? board?.version)
+    )
+  );
+  const sceneReady = scenes.filter(
+    (scene) => scene.videoStatus === "COMPLETED" && scene.videoUrl
+  ).length;
+  const sceneRunning = scenes.filter(
+    (scene) => scene.videoStatus === "PROCESSING"
+  ).length;
+  const sceneFailed = scenes.filter(
+    (scene) => scene.videoStatus === "FAILED"
+  ).length;
+  const boardReady = currentGroups.filter((group) =>
+    group?.results.some((result) => result.status === "COMPLETED")
+  ).length;
+  const boardRunning = currentGroups.filter(
+    (group) => group?.status === "PROCESSING"
+  ).length;
+  const boardUnknown = currentGroups.filter(
+    (group) => group?.status === "UNKNOWN"
+  ).length;
+  const boardFailed = currentGroups.filter(
+    (group) => group?.status === "FAILED"
+  ).length;
+  const coverage = videoEditExportCoverage(scenes, timeline.clips);
+  const awaitingResult =
+    execution?.steps.some(({ status }) => status === "unknown") || boardUnknown;
+  const processing =
+    sceneRunning ||
+    boardRunning ||
+    execution?.status === "running" ||
+    execution?.status === "stopping";
+  const projectPath = "/editor/" + encodeURIComponent(projectId);
+  const boardPath = "/video-generation/" + encodeURIComponent(projectId);
+  const editPath = projectPath + "/video-edit";
+  const scenePending = scenes.length - sceneReady - sceneRunning - sceneFailed;
+  const group = "第 " + episode + " 集";
+  const suggestions: NonNullable<CreationReceipt["suggestions"]> = [];
+  const editSuggestion = { label: "打开" + group + "剪辑", href: editPath };
+
+  if (sourceIssue)
+    suggestions.push({
+      label: "核对当前剧本和制作来源",
+      href: sourceIssue.href,
+    });
+  if (intent.view === "rough-cut" || timeline.clips.length || sceneReady > 0)
+    suggestions.push(editSuggestion);
+  if (awaitingResult || processing)
+    suggestions.push({
+      label: "刷新" + group + "制作状态",
+      message: "查看" + group + "制作状态",
+    });
+  if (cards.length || sceneFailed || awaitingResult)
+    suggestions.push({
+      label: cards.length ? "打开" + group + "视频画板" : "查看分镜视频任务",
+      href: cards.length ? boardPath : projectPath + "?legacy=1",
+    });
+  if (
+    !sourceIssue &&
+    !boardReadFailed &&
+    !awaitingResult &&
+    !processing &&
+    !cards.length &&
+    scenePending > 0
+  )
+    suggestions.push({
+      label: "补齐" + group + "视频",
+      message: "生成" + group + "剩余视频",
+    });
+  if (!suggestions.length) suggestions.push(editSuggestion);
+
+  const editing =
+    timeline.clips.length && coverage.planned
+      ? `粗剪时间线已加入 ${timeline.clips.length} 个片段，覆盖 ${coverage.adopted}/${coverage.planned} 个分镜。`
+      : timeline.clips.length
+        ? `剪辑时间线已加入 ${timeline.clips.length} 个片段。`
+        : "剪辑时间线还没有加入片段。";
+  return {
+    text: [
+      `${group}《${project.title}》`,
+      ...(sourceIssue
+        ? [
+            sourceIssue.text,
+            "以下是现有制作项目的记录，须核对与新版的对应关系。",
+          ]
+        : []),
+      ...(intent.view === "rough-cut" ? [editing] : []),
+      scenes.length
+        ? `分镜视频 ${sceneReady}/${scenes.length} 已就绪，${scenePending} 待制作，${sceneRunning} 处理中，${sceneFailed} 失败。`
+        : "制作项目没有已保存的分镜。",
+      ...(boardReadFailed
+        ? ["暂时无法核对视频画板状态。"]
+        : cards.length
+          ? [
+              `视频画板有 ${cards.length} 张卡，${boardReady} 张有可选结果，${boardRunning} 张处理中，${boardFailed} 张有失败记录，${boardUnknown} 张待核对。`,
+            ]
+          : []),
+      ...(intent.view === "rough-cut" ? [] : [editing]),
+      ...(execution?.confirmedAt
+        ? [
+            `Agent 视频任务${statusLabel(execution.status)}，已用 ${execution.budget.spent} 积分。${execution.error ?? ""}`,
+          ]
+        : []),
+      ...(awaitingResult ? ["有任务结果待核对，建议先查看原任务。"] : []),
+    ].join("\n"),
+    intent: { ...intent, episode },
+    suggestions,
+  };
+}
+
 export async function performCreationCommand(
   userId: string,
   run: CreationRun,
@@ -194,18 +406,38 @@ export async function performCreationCommand(
   const target = episode && result.episodes[episode - 1];
   const pending = { ...intent, episode };
   if (intent.command === "status" && episode === undefined) {
-    const tasks = await Promise.all(
-      result.episodes.map((item) =>
-        latestAssistantExecution(userId, item.projectId).catch(() => null)
+    const snapshots = await Promise.allSettled(
+      result.episodes.map(({ projectId }) =>
+        readVideoEditWorkspace(userId, projectId)
       )
     );
-    return {
-      text: tasks
-        .map(
-          (task, index) =>
-            `第 ${index + 1} 集 · ${task ? statusLabel(task.status) : "剧本和初稿分镜已保存"}`
+    const next = snapshots.findIndex(
+      (snapshot) =>
+        snapshot.status === "fulfilled" &&
+        snapshot.value.scenes.some(
+          (scene) => scene.videoStatus !== "COMPLETED" || !scene.videoUrl
         )
+    );
+    return {
+      text: snapshots
+        .map((snapshot, index) => {
+          if (snapshot.status === "rejected")
+            return `第 ${index + 1} 集 · 暂时无法读取制作状态`;
+          const { scenes, timeline } = snapshot.value;
+          const ready = scenes.filter(
+            (scene) => scene.videoStatus === "COMPLETED" && scene.videoUrl
+          ).length;
+          return `第 ${index + 1} 集 · ${scenes.length ? `分镜视频 ${ready}/${scenes.length} 已就绪` : "暂无分镜"} · 时间线 ${timeline.clips.length} 个片段`;
+        })
         .join("\n"),
+      ...(next >= 0 && {
+        suggestions: [
+          {
+            label: `查看第 ${next + 1} 集剩余状态`,
+            message: `查看第 ${next + 1} 集剩余制作状态`,
+          },
+        ],
+      }),
     };
   }
 
@@ -271,7 +503,12 @@ export async function performCreationCommand(
     };
   }
 
-  if (!target)
+  if (!target && episode !== undefined)
+    return {
+      text: `当前作品有 ${result.episodes.length} 集，第 ${episode} 集没有制作项目。`,
+      suggestions: [{ label: "查看全剧制作进度", message: "查看制作进度" }],
+    };
+  if (!target || episode === undefined)
     return {
       text: `这个项目共 ${result.episodes.length} 集。要处理第几集？`,
       pending: { ...intent, episode: undefined },
@@ -307,17 +544,16 @@ export async function performCreationCommand(
     };
   }
 
-  const latest = await latestAssistantExecution(userId, target.projectId);
-  if (intent.command === "status") {
-    return {
-      text: latest
-        ? `第 ${episode} 集视频制作${statusLabel(latest.status)}，已用 ${latest.budget.spent} 积分。${latest.error ?? ""}`
-        : `第 ${episode} 集暂无视频制作任务。`,
-      nodeId,
-      href: editor,
-    };
-  }
+  if (intent.command === "status" && episode !== undefined)
+    return episodeProductionStatus(
+      userId,
+      target.projectId,
+      run.writingWorkspaceId ?? result.screenplayId,
+      episode,
+      intent
+    );
 
+  const latest = await latestAssistantExecution(userId, target.projectId);
   if (intent.command === "stop" || intent.command === "retry") {
     if (!latest) return { text: `第 ${episode} 集暂无可操作的视频制作任务。` };
     const current = await controlAssistantExecution(
@@ -336,58 +572,13 @@ export async function performCreationCommand(
     };
   }
 
-  const project = await prisma.project.findFirstOrThrow({
-    where: { id: target.projectId, userId },
-    select: { inputText: true, generationParams: true },
-  });
-  const currentScript = await prisma.writingArtifact.findFirst({
-    where: {
-      workspaceId: result.screenplayId,
-      unitKey: "episode-" + episode,
-      kind: "script",
-      workspace: { userId },
-    },
-    select: { currentRevision: { select: { id: true, text: true } } },
-  });
-  if (
-    currentScript?.currentRevision &&
-    project.inputText !== currentScript.currentRevision.text
-  )
-    return {
-      text: `第 ${episode} 集正文已更新。请先确认当前正文并同步到该集制作项目，再继续视频制作。`,
-      href: `/screenplays/${result.screenplayId}`,
-    };
-
-  if (currentScript?.currentRevision) {
-    const scope = "standalone:script-" + currentScript.currentRevision.id;
-    const published = await prisma.timedStoryboardRevision.findFirst({
-      where: { userId, scope },
-      orderBy: { version: "desc" },
-      select: { version: true },
-    });
-    const productionShots = (
-      project.generationParams as {
-        videoStoryboard?: {
-          shots?: Array<{
-            source?: { scope: string; version: number; episodeId: string };
-          }>;
-        };
-      } | null
-    )?.videoStoryboard?.shots;
-    const currentVersionInProduction =
-      productionShots?.length &&
-      productionShots.every(
-        ({ source }) =>
-          source?.scope === scope &&
-          source.version === published?.version &&
-          source.episodeId === String(episode)
-      );
-    if (published && published.version > 1 && !currentVersionInProduction)
-      return {
-        text: `第 ${episode} 集分镜已有修订。请先将当前分镜交接到视频制作项目，确保沿用新版镜头。`,
-        href: `/storyboards?board=${encodeURIComponent(scope.slice("standalone:".length))}&episodeId=${episode}`,
-      };
-  }
+  const sourceIssue = await productionSourceIssue(
+    userId,
+    run.writingWorkspaceId ?? result.screenplayId,
+    episode,
+    target.projectId
+  );
+  if (sourceIssue) return sourceIssue;
 
   const exportAfterVideo = intent.command === "export";
   if (exportAfterVideo) {

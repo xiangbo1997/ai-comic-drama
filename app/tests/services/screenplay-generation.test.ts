@@ -20,6 +20,7 @@ import type {
   WritingArtifactSnapshot,
 } from "@/lib/screenplay/types";
 import { writingPlanningImpact } from "@/lib/screenplay/planning-impact";
+import { WECHAT_FAMILY_WRITING_AGENT } from "@/lib/screenplay/writing-agents";
 import { computeWritingDependencies } from "@/services/screenplay/store";
 import {
   writingIdeaContent,
@@ -575,6 +576,27 @@ it("重写要求保存资料，不拦截已有稿件的审稿", () => {
   ctx.action = "review";
   ctx.target = artifact();
   expect(preflightWritingGeneration(ctx).isReview).toBe(true);
+});
+it("只为已选择视频号家庭伦理 Agent 的作品提供专用写作和审稿要求", () => {
+  const ctx = context();
+  expect(
+    JSON.parse(preflightWritingGeneration(ctx).built.serialized)
+  ).not.toHaveProperty("writingAgent");
+  ctx.settings.writingAgentId = WECHAT_FAMILY_WRITING_AGENT;
+  for (const action of ["skeleton", "review"] as const) {
+    ctx.action = action;
+    ctx.target = action === "review" ? artifact() : null;
+    const { writingAgent } = JSON.parse(
+      preflightWritingGeneration(ctx).built.serialized
+    );
+    expect(writingAgent).toMatchObject({
+      id: WECHAT_FAMILY_WRITING_AGENT,
+      audience: expect.stringContaining("45—65"),
+      instructions: expect.arrayContaining([
+        expect.stringContaining("区分借款、担保、联系人"),
+      ]),
+    });
+  }
 });
 it("生成一次只提交一个显式禁重试且隐藏正文观测的文字调用", async () => {
   vi.mocked(chatCompletion).mockResolvedValue(JSON.stringify(skeleton));

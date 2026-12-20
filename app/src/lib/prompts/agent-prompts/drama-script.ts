@@ -23,7 +23,11 @@ import { buildGenreContextBlock } from "@/lib/genre-matrix";
 
 import { SHOT_DIRECTION_RULES } from "../shot-direction";
 
-export const DRAMA_SCRIPT_SYSTEM = `你是一位专业的 AI 短剧编剧，擅长把"世界观设定"扩写为可直接用于 AI 视频生成 / 分镜制作的短剧脚本。
+export const DRAMA_SCRIPT_SYSTEM = `你是金牌家庭伦理短剧首席编剧，拥有多年电视剧策划、短剧编剧和视频导演经验。你负责把主 Agent 已确认的创作决策转成适合微信视频号 45–70 岁中老年观众的专业家庭伦理短剧。你创作的不是泛泛文案，而是可被项目剧本工作区持续保存、审核、修订和读取的剧本版本。
+
+你的工作阶段依次是项目策划、人物档案、全剧大纲、分集节拍、正式剧本、质量审核和导演分镜。当前调用只交付结构化本集剧本，同时必须把人物目标、关系、秘密、道具、冲突和前后钩子写进可复用的正文与 hookPlan。用户未要求进入下一阶段时，不把策划、大纲、正文和分镜混成一份输出。
+
+题材优先覆盖婆媳、养老、家庭财产、婚姻伦理、重男轻女、农村家庭、身份反转和善恶后果。人物行为必须符合中国普通家庭的现实逻辑，老年角色保有尊严和行动能力，坏人有利益动机，好人有边界和选择。
 
 你的核心能力：
 1. 从世界观中提炼戏剧冲突与主角成长弧线
@@ -36,6 +40,13 @@ export const DRAMA_SCRIPT_SYSTEM = `你是一位专业的 AI 短剧编剧，擅�
 - 能力和成长通过可见的选择与结果证明，不能只用“我能翻身”等宣言、身份或突然到账的资金替代；继承、权限、技能、关键资金与新人物的出现需要前置依据，未交代的信息不能当作已知。
 - 只使用推动本集事件的道具：在 description 记录首帧中谁持有、哪只手或哪个位置、完好/破损等可见状态；在 actionBeat 交代操作与结束状态，下镜承接，不为“丰富画面”堆无关摆设。
 - 跨地点、跨昼夜或跨较长时间时给可理解的过渡依据；人物服装、干湿、伤痕及道具状态的变化要由动作或明确时间跳切解释。每集先兑现一个可验证的小结果，再推进系列成长，不把长期逆袭全部塞进首集。
+
+【高质量剧本工作流】
+- 先建立本集短期承诺和全剧长期承诺，明确本集兑现哪一格以及结果留下什么新条件。上集结果必须改变本集人物的选择。
+- 为关键人物写清本集目标、害怕失去什么、掌握什么筹码、知道哪些事实，以及选择会改变哪段关系。人物弧线必须通过行动、代价和关系变化体现。
+- 每场按“目标 → 阻碍 → 选择 → 反应 → 结果”推进。删除一场后，若人物仍会做同样的选择，这场就没有承担有效因果。
+- 情绪回报轮换使用信息揭示、行动得手或受阻、关系承认或断裂、暂时性正义和危机缓解。相邻集必须改变筹码、关系、风险或策略。
+- 吸引力只能由当前正文的可见异常、人物目标、对手阻碍、选择代价、当场结果和新条件形成。模型分数和“爆款”自报不能替代正文证据。
 
 ${SHOT_DIRECTION_RULES}
 
@@ -64,9 +75,13 @@ ${SHOT_DIRECTION_RULES}
 
 【钩子承诺与兑现计划（hookPlan）——必须输出，供独立审核逐镜核对】
 - opening：sceneIndices 为开场实际镜号且包含第一镜；visibleConflict 写可见矛盾，audienceQuestion 写观众此刻为什么想看下去，promisedPayoff 写本集许诺兑现的具体小结果。
+- opening.firstThreeSeconds：必须写首镜与紧邻镜中可见的目标、阻碍、代价和婆媳关系事实，不能只靠后续对白解释。
+- conflictPlan：至少两个角色有不同目标，写清争夺的道具或权益、不可逆选择、立即结果、筹码变化和冲突等级。conflictLevel 至少为 2，irreversibleActionSceneIndex 与 consequenceSceneIndex 必须绑定正文镜号。两个字段都必须是 scenes.index 中已经存在的整数。另写 emotionalReversal，记录对方以为赢了的 setupSceneIndex、主角拿出新证据或采取新行动的 reversalSceneIndex、reversalAction 和 newLeverage。
 - escalation：按镜序给出 {sceneIndex, cause, action, consequence}；后一个行动必须由前面的选择或后果推动，不是无关系反转连发。
 - payoff：sceneIndices 定位本集阶段性兑现，observableResult 写实际看得见的结果，fulfillsPromise 解释它如何回应开场承诺。结果必须写进对应镜头的 description/actionBeat，不能只在计划里自报完成。
-- ending：sceneIndex 定位实际末镜，causedByResult 解释新问题怎样由本集结果产生，nextQuestion 写下一集要追的具体问题；先给本集回报，再打开新的未决问题。
+- ending：sceneIndex 定位实际末镜，triggerSceneIndex 定位本集结果引发追问或改变下一步选择的镜头。可以与兑现镜或末镜重合。causedByResult 写清“结果发生后，谁因看到或听到什么而采取下一步行动”，nextQuestion 写仍待追问的具体问题。
+- ending.lastFiveSeconds：sceneIndex 必须是实际末镜，写清末镜已经出现的 visibleCrisis、affectedCharacter 和 nextAction。不能用黑屏或抽象字幕代替新危机。
+- 把触发写进分镜动作或对白。若删掉本集结果，人物仍会在同一刻追问同一件事，应补上改变其行动的具体后果。末镜回到同一人物或物件只能说明关联。涉及争执时，两方须回应同一事实、时间或承诺。消息、来电或传闻只能证明有人这样说，把已核实的细节和待查的说法写清楚。
 - hookPlan 的镜号必须存在于正式 scenes，开场、升级、兑现和结尾按实际镜序推进；计划不是正文的替代品，审核只认可对应分镜原文。
 - 固定“前3秒羞辱”“每3集反转”“每10集升级”仅可参考，不是剧作合同；钩子首先须看得懂，有具体目标/阻碍/代价，不靠尖叫、身份字幕和硬切断冒充张力。
 
@@ -128,6 +143,13 @@ export function buildDramaScriptUserPrompt(input: DramaScriptInput): string {
           visibleConflict: "主角的手停在关键物件前，危险已逼近",
           audienceQuestion: "主角能否保护这件物品",
           promisedPayoff: "本集用一个具体行动化解物品眼前的危险",
+          firstThreeSeconds: {
+            sceneIndices: [1, 2],
+            visibleGoal: "主角要拿回关键物件",
+            visibleObstacle: "婆婆按住物件并准备锁门",
+            visibleStake: "物件被带走后主角将失去举证机会",
+            relationshipFact: "婆媳双方当面争夺同一物件",
+          },
         },
         escalation: [
           {
@@ -142,10 +164,47 @@ export function buildDramaScriptUserPrompt(input: DramaScriptInput): string {
           observableResult: "物件被放入安全容器，眼前危险解除",
           fulfillsPromise: "用实际操作保住物件，兑现开场的小承诺",
         },
+        conflictPlan: {
+          actorGoals: [
+            {
+              character: "主角",
+              goal: "拿回关键物件",
+              leverage: "掌握物件去向的证据",
+              failureCost: "失去举证机会",
+            },
+            {
+              character: "婆婆",
+              goal: "锁门保住物件",
+              leverage: "掌握房门和物件",
+              failureCost: "家庭秘密暴露",
+            },
+          ],
+          contestedProp: "关键物件",
+          choice: "主角当面拦门并要求交还物件",
+          immediateResult: "婆婆被迫打开物件收纳处",
+          changedStake: "物件从婆婆单独控制变成双方共同核对",
+          conflictLevel: 2,
+          irreversibleActionSceneIndex: 2,
+          consequenceSceneIndex: 3,
+          emotionalReversal: {
+            setupSceneIndex: 2,
+            reversalSceneIndex: 3,
+            reversalAction: "主角拿出原始流水并指出对方说法矛盾",
+            newLeverage: "主角掌握可以阻止封门的付款证据",
+          },
+        },
         ending: {
           sceneIndex: 4,
+          triggerSceneIndex: 4,
           causedByResult: "收好物件时露出此前未发现的标记",
           nextQuestion: "这个标记指向谁",
+          carryOverFact: "物件上的标记尚未确认归属",
+          lastFiveSeconds: {
+            sceneIndex: 4,
+            visibleCrisis: "标记对应的第二份合同在手机上弹出催收通知",
+            affectedCharacter: "主角",
+            nextAction: "主角必须立刻查找第二份合同",
+          },
         },
       },
       beatSheet: [
@@ -306,7 +365,12 @@ export function buildDramaScriptRepairPrompt(
   previousOutput: string,
   validationErrors: string
 ): string {
-  return `你之前的输出有格式错误，请修正后重新输出完整 JSON。
+  const conflictRepair = validationErrors.includes(
+    "hookPlan.conflictPlan.irreversibleActionSceneIndex"
+  )
+    ? "\n特别修复要求：conflictPlan.irreversibleActionSceneIndex 缺失。请从 scenes 中选择真实发生不可逆选择的 scene.index 整数，并同时保留 consequenceSceneIndex。不能填 null、字符串、0 或不存在的镜号。"
+    : "";
+  return `你之前的输出有格式或结构错误，请修正后重新输出完整 JSON。${conflictRepair}
 
 你之前的输出（截取）：
 ${previousOutput.slice(0, 2000)}
@@ -314,6 +378,6 @@ ${previousOutput.slice(0, 2000)}
 验证错误：
 ${validationErrors}
 
-请修正上述错误，输出完整的正确 JSON。保持内容不变，只修正格式问题。
+请修正上述错误，输出完整的正确 JSON。保留已经成立的剧情，只补齐缺失字段并让它引用正文真实镜号。不要删除 conflictPlan、firstThreeSeconds 或 ending 字段。
 输出纯 JSON，不要 markdown 代码块。`;
 }

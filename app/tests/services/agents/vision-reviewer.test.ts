@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { mkdir, mkdtemp, writeFile, rm } from "fs/promises";
 import path from "path";
 import {
+  classifyFrameStyle,
   reviewImageWithVision,
   supportsVisionReview,
   resolveImageUrlForVision,
@@ -37,6 +38,42 @@ describe("reviewImageWithVision()", () => {
   afterEach(() => {
     global.fetch = originalFetch;
     vi.restoreAllMocks();
+  });
+
+  it.each(["live_action", "illustration"] as const)(
+    "发送实图检查画风 %s",
+    async (style) => {
+      mockFetchOnce(style);
+      expect(await classifyFrameStyle(baseArgs.imageUrl, llmConfig)).toBe(
+        style
+      );
+      const call = vi.mocked(global.fetch).mock.calls[0];
+      expect(
+        JSON.parse(String(call[1]?.body)).messages[1].content
+      ).toContainEqual({
+        type: "image_url",
+        image_url: { url: baseArgs.imageUrl },
+      });
+    }
+  );
+  it.each(["unknown", "not live_action", "live_action or illustration", ""])(
+    "拒绝不明确的画风结果 %s",
+    async (reply) => {
+      mockFetchOnce(reply);
+      expect(await classifyFrameStyle(baseArgs.imageUrl, llmConfig)).toBeNull();
+    }
+  );
+  it("没有图片或模型不支持多模态时不提交，HTTP 失败也不放行", async () => {
+    mockFetchOnce("live_action", false, 500);
+    expect(await classifyFrameStyle("/missing.png", llmConfig)).toBeNull();
+    expect(
+      await classifyFrameStyle(baseArgs.imageUrl, {
+        ...llmConfig,
+        model: "deepseek-chat",
+      })
+    ).toBeNull();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(await classifyFrameStyle(baseArgs.imageUrl, llmConfig)).toBeNull();
   });
 
   it("解析合法的 ObserverVerdict JSON", async () => {

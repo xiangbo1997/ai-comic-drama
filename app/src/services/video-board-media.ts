@@ -1,3 +1,5 @@
+import { EPISODE_BOARD_PREFIX } from "@/lib/video-workspaces";
+import { assertEpisodeAsset } from "./episode-assets";
 import { assetVariantScope } from "@/lib/assets/authoring";
 import {
   CHARACTER_SHEET_INTENT,
@@ -101,7 +103,7 @@ export async function resolveVideoBoardImage(
   }
   const media = await requireAssetMedia(userId, ref.mediaId, undefined, db);
   // 先取可信用途，再以该用途复核审核，禁止客户端自行声明已审。
-  await requireAssetMedia(
+  const verified = await requireAssetMedia(
     userId,
     ref.mediaId,
     assetVariantScope({
@@ -110,6 +112,42 @@ export async function resolveVideoBoardImage(
     }),
     db
   );
+  if (projectId.startsWith(EPISODE_BOARD_PREFIX)) {
+    assertEpisodeAsset({ userId, ref, media: verified, start: false });
+    // 进入制作后仍可能更换定妆主图，派生四栏图须继续对应当前已审主图。
+    if (ref.imageLayout === CHARACTER_SHEET_INTENT) {
+      const base = await db.libraryAssetVariant.findFirst({
+        where: {
+          userId,
+          assetId: verified.variant.assetId,
+          revisionId: verified.variant.revisionId,
+          role: "base",
+        },
+        select: { id: true, selectedMediaId: true, name: true },
+      });
+      const parents = verified.variant.parentMediaIds;
+      if (
+        !base?.selectedMediaId ||
+        !Array.isArray(parents) ||
+        !parents.includes(base.selectedMediaId)
+      )
+        throw new WritingHttpError(
+          "角色定妆主图已变化，请重新选择对应的四栏图。",
+          409
+        );
+      const anchor = await requireAssetMedia(
+        userId,
+        base.selectedMediaId,
+        { purpose: base.name },
+        db
+      );
+      if (anchor.variantId !== base.id)
+        throw new WritingHttpError(
+          "角色定妆引用不一致，请重新选择参考图。",
+          409
+        );
+    }
+  }
   if (
     media.contentHash !== ref.contentHash ||
     media.variantId !== ref.variantId ||

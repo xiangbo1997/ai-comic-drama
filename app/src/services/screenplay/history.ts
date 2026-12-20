@@ -149,6 +149,7 @@ export async function restoreWritingRevision(
         throw new WritingStoreError("候选稿请通过采用候选处理，不能从历史恢复");
       if (artifact.kind === "idea")
         return restoreWritingRequirementsDraft(tx, workspace, source);
+      const before = await snapshotWritingWorkspace(tx, userId, workspaceId);
       if (artifact.kind === "plan") {
         const settings = WritingSettingsZ.parse(workspace.settings);
         const content = source.content as Record<string, unknown>;
@@ -163,7 +164,7 @@ export async function restoreWritingRevision(
                 : {};
             return (
               unit.order !== index + 1 ||
-              unit.key !== writingUnitKey(settings, index + 1) ||
+              unit.key !== writingUnitKey(settings, index + 1, before.units) ||
               unit.unitType !== writingUnitType(settings)
             );
           });
@@ -172,7 +173,6 @@ export async function restoreWritingRevision(
             "历史规划与当前集数或体裁不一致，请先调整写作规格后再恢复"
           );
       }
-      const before = await snapshotWritingWorkspace(tx, userId, workspaceId);
       if (!before.artifacts.some((item) => item.id === artifact.id))
         throw new WritingStoreError(
           "该稿件不在当前规划中，请先调整规划后再恢复"

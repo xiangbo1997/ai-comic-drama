@@ -237,6 +237,11 @@ for (const viewport of [
 
     await page.goto(fixture, { waitUntil: "domcontentloaded" });
     await page.getByText("分镜设置", { exact: true }).click();
+    const cap = page.getByLabel("生成段规划上限");
+    for (const tier of ["5", "6", "8", "10", "30", "15"]) {
+      await cap.selectOption(tier);
+      await expect(cap).toHaveValue(tier);
+    }
     await page.getByLabel("单集目标最短秒数").fill("60");
     await page.getByLabel("单集目标最长秒数").fill("80");
     await page.getByRole("button", { name: "全部生成分镜" }).click();

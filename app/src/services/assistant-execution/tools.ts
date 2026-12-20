@@ -1,3 +1,5 @@
+import { seriesImageReferences } from "./series-continuity";
+import { MUSE_VIDEO_MODEL, museInputIssue } from "@/lib/muse2api-settings";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import {
@@ -11,6 +13,7 @@ import { getVideoModelCapability } from "@/services/ai/video-capabilities";
 import { supportsVisionReview } from "@/services/agents/vision-reviewer";
 import { estimateVideoCost, clampSceneDuration } from "@/services/generation";
 import { buildVideoScenePrompt } from "@/lib/prompts";
+import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { submitImageJob } from "@/services/generation/jobs/image";
 import { submitVideoJob } from "@/services/generation/jobs/video";
 import {
@@ -89,7 +92,8 @@ export async function describeAssistantCapabilities(input: {
     : undefined;
   const models = {
     image: image?.model ?? "",
-    video: video?.model ?? "",
+    video:
+      video?.model || (video?.protocol === "muse2api" ? MUSE_VIDEO_MODEL : ""),
     llm: llm?.model ?? "",
   };
   const warnings: string[] = [];
@@ -103,6 +107,19 @@ export async function describeAssistantCapabilities(input: {
     warnings,
     imageReady: !!image,
     videoReady: !!video,
+    videoInputIssues: Object.fromEntries(
+      project.scenes.map((scene) => [
+        scene.id,
+        video?.protocol === "muse2api"
+          ? video.model?.trim() && video.model.trim() !== MUSE_VIDEO_MODEL
+            ? "Muse 视频模型请选择 " + MUSE_VIDEO_MODEL + "。"
+            : museInputIssue(scene.duration, 1)
+          : video?.protocol === "jimeng-cli"
+            ? "即梦视频请在视频画板生成，此入口尚未接入原任务续查。"
+            : null,
+      ])
+    ),
+    supportsLastFrame: video?.protocol !== "muse2api",
     imageMaxCost: Math.max(
       prices.COST_IMAGE_NORMAL,
       prices.COST_IMAGE_WITH_REF
@@ -264,8 +281,13 @@ export async function executeAssistantAction(
         sceneCharacters: {
           where: { character: { userId: input.userId } },
           select: {
+            dialogue: true,
             character: {
-              select: { canonicalImageUrl: true, referenceImages: true },
+              select: {
+                name: true,
+                canonicalImageUrl: true,
+                referenceImages: true,
+              },
             },
           },
         },
@@ -279,13 +301,29 @@ export async function executeAssistantAction(
           artifact: { skipped: true, reason: "已有视频" },
         };
       if (!scene.imageUrl) throw new Error("该分镜尚无图片，无法生成视频");
-      const next = scene.videoLinkNext
-        ? await prisma.scene.findFirst({
-            where: { projectId: input.projectId, order: { gt: scene.order } },
-            orderBy: { order: "asc" },
-            select: { imageUrl: true },
-          })
-        : null;
+      const model = await getUserVideoConfig(
+        input.userId,
+        input.options.videoConfigId
+      );
+      if (!model) throw new Error("请先配置视频模型");
+      const muse = model.protocol === "muse2api";
+      // 原声和后期独立配音只选择一种，不能叠出两条相同对白。
+      const lines = [scene.dialogue, scene.narration]
+        .map((value) => value?.trim())
+        .filter((value): value is string => !!value);
+      const useNativeVoice = muse && !scene.audioUrl && lines.length > 0;
+      const speaker = scene.sceneCharacters.find(
+        ({ dialogue }) =>
+          dialogue?.trim() && dialogue.trim() === scene.dialogue?.trim()
+      )?.character.name;
+      const next =
+        scene.videoLinkNext && !muse
+          ? await prisma.scene.findFirst({
+              where: { projectId: input.projectId, order: { gt: scene.order } },
+              orderBy: { order: "asc" },
+              select: { imageUrl: true },
+            })
+          : null;
       const submission = await submitVideoJob(
         input.userId,
         {
@@ -294,6 +332,13 @@ export async function executeAssistantAction(
           imageUrl: scene.imageUrl,
           prompt: buildVideoScenePrompt({
             dialogue: scene.dialogue,
+            ...(useNativeVoice && {
+              nativeVoice: { speaker, narration: scene.narration },
+            }),
+            ...(muse &&
+              resolveStyleId(project.style) === "realistic" && {
+                limitedAnimation: false,
+              }),
             shotType: scene.shotType,
             cameraAngle: scene.cameraAngle,
             lighting: scene.lighting,
@@ -311,7 +356,13 @@ export async function executeAssistantAction(
           videoConfigId: input.options.videoConfigId,
           lastFrameImage: next?.imageUrl ?? undefined,
         },
-        { ...internal, expectedVideoUrl: null }
+        {
+          ...internal,
+          // Muse 单槽排队可能超过普通后台任务等待上限。原任务结束再核算，避免误判未知。
+          ...(muse && { awaitCompletion: true }),
+          expectedVideoUrl: null,
+          ...(useNativeVoice && { nativeVoiceLines: lines }),
+        }
       );
       return awaitOwnTask(input, submission.taskId);
     }
@@ -344,17 +395,28 @@ export async function executeAssistantAction(
               ? [character.canonicalImageUrl]
               : character.referenceImages.slice(0, 1)
           );
+    const continuity =
+      input.kind === "image"
+        ? await seriesImageReferences(input, scene.id)
+        : undefined;
+    const references = continuity?.references.length
+      ? [...new Set([...refs, ...continuity.references])].slice(
+          0,
+          getImageProviderCapability(imageConfig.protocol, imageConfig.model)
+            .maxReferenceImages
+        )
+      : refs;
     const submission = await submitImageJob(
       input.userId,
       {
         projectId: input.projectId,
         sceneId: scene.id,
-        prompt: scene.description,
+        prompt: continuity?.prompt || scene.description,
         style: project.style,
         aspectRatio,
         imageConfigId: input.options.imageConfigId,
         count: 1,
-        referenceImages: refs,
+        referenceImages: references,
         iterate: input.kind === "repair",
         note: input.note,
         iterationAnchorUrl: anchor?.imageUrl ?? undefined,

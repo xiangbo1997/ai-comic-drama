@@ -1,3 +1,8 @@
+import {
+  museInputIssue,
+  MUSE_ASSISTANT_VIDEO_TIMEOUT_MS,
+  MuseTerminalFailure,
+} from "@/lib/muse2api-settings";
 import { getVideoTierCosts } from "@/lib/system-config";
 import { getUserVideoConfig, getUserLLMConfig } from "@/lib/ai-config";
 import { contentSafetyMiddleware } from "@/lib/content-safety";
@@ -450,6 +455,25 @@ export async function submitVideoJob(
     throw new GenerationJobError(409, {
       error: "即梦视频请在视频画板生成；此入口尚未接入原任务续查。",
     });
+  if (videoConfig?.protocol === "muse2api") {
+    const images = assetInput
+      ? assetInput.references.length +
+        (assetInput.mode === "asset-references" ? 0 : 1)
+      : 1 + (referenceImages?.length ?? 0);
+    const issue = museInputIssue(
+      assetInput?.duration ?? Number(rawDuration),
+      images
+    );
+    if (issue) throw new GenerationJobError(409, { error: issue });
+    if (options.nativeVoiceLines?.some((text) => !safePrompt.includes(text)))
+      throw new GenerationJobError(409, {
+        error: "原声台词未通过逐字核对，请检查分镜台词后再提交。",
+      });
+    if (safeLastFrame)
+      throw new GenerationJobError(409, {
+        error: "Muse 仅支持起画图，请取消指定结束画面。",
+      });
+  }
   const assetVideoConfig = assetInput
     ? resolveAssetVideoModel(videoConfig, aspectRatio, assetInput)
     : null;
@@ -528,6 +552,7 @@ export async function submitVideoJob(
         identityPrompt: safeIdentityPrompt ?? null,
         // 尾帧来源：client=用户显式选择 / null=无
         tailFrameSource: safeLastFrame ? "client" : null,
+        ...(options.nativeVoiceLines?.length && { nativeVoice: true }),
       },
       projectId,
       sceneId,
@@ -791,6 +816,9 @@ export async function submitVideoJob(
             segments: [],
           }
         : await generateSceneVideoSegmented({
+            ...(options.executionRunId && videoConfig?.protocol === "muse2api"
+              ? { timeoutMs: MUSE_ASSISTANT_VIDEO_TIMEOUT_MS }
+              : {}),
             beforeSegment: options.beforeUpstream,
             onTaskSubmitted,
             imageUrl: imageUrl!,
@@ -805,7 +833,11 @@ export async function submitVideoJob(
             userId,
             projectId,
             sceneId,
-            exemptFromTrim,
+            // Muse 按整档合成对白。硬裁到更短的分镜估时会截断尾句，保留实测原片。
+            exemptFromTrim:
+              exemptFromTrim ||
+              (videoConfig?.protocol === "muse2api" &&
+                !!options.nativeVoiceLines?.length),
           });
       const rawVideoUrl = segResult.videoUrl;
       producedVideoUrl = rawVideoUrl;
@@ -1038,7 +1070,9 @@ export async function submitVideoJob(
           status: "FAILED",
           error: errorMessage,
           ...(partialOutput ? { output: partialOutput } : {}),
-          ...(options.executionRunId && upstreamStarted
+          ...(options.executionRunId &&
+          upstreamStarted &&
+          !(error instanceof MuseTerminalFailure)
             ? {
                 output: {
                   unknown: true,

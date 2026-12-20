@@ -8,11 +8,16 @@ export type CreationCommand =
   | "export"
   | "status"
   | "retry"
-  | "stop";
+  | "stop"
+  | "series";
 export type CreationIntent = {
   command: CreationCommand;
   episode?: number;
+  view?: "segments" | "remaining" | "rough-cut";
   budget?: number;
+  seriesCount?: number;
+  seriesAction?: "plan" | "confirm" | "stop" | "resume" | "status";
+  seriesId?: string;
   edit?: { shot: number; field: "dialogue" | "visual"; value: string };
 };
 
@@ -26,6 +31,23 @@ export type CreationReceipt = {
   assetPlanIds?: string[];
   intent?: CreationIntent;
   pending?: CreationIntent;
+  series?: {
+    id: string;
+    status: string;
+    total: number;
+    completed: number;
+    credits: number;
+    episodes: Array<{
+      episode: number;
+      status: string;
+      detail?: string;
+      href?: string;
+      download?: string;
+    }>;
+  };
+  suggestions?: Array<
+    { label: string } & ({ message: string } | { href: string })
+  >;
 };
 
 export type CreationTurn = {
@@ -57,6 +79,7 @@ export type CreationConversation = {
     episodeCount: number;
     ready: boolean;
   }[];
+  series?: CreationReceipt;
 };
 
 const chineseEpisodes = [
@@ -72,6 +95,34 @@ const chineseEpisodes = [
   "九",
   "十",
 ];
+
+const episodeReference =
+  /(?:第\s*)?(\d{1,3}|[一二三四五六七八九十]{1,3})\s*集/gu;
+const episodeSelection =
+  /^(?:第\s*)?(?:\d{1,3}|[一二三四五六七八九十]{1,3})\s*集[。！!]?$/u;
+
+export function seriesConfirmation(message: string) {
+  return message
+    .normalize("NFKC")
+    .trim()
+    .match(
+      /^确认全剧制作(?:\s*(?:预算|上限)?\s*(\d{1,5})\s*(?:个)?积分)?[。!]?$/u
+    );
+}
+
+function episodeNumber(value: string) {
+  if (/^\d+$/u.test(value)) return Number(value);
+  const parts = value.split("十");
+  if (parts.length === 1) {
+    const number = chineseEpisodes.indexOf(value);
+    return number > 0 ? number : undefined;
+  }
+  if (parts.length === 2) {
+    const leading = parts[0] ? chineseEpisodes.indexOf(parts[0]) : 1;
+    const trailing = chineseEpisodes.indexOf(parts[1]);
+    if (leading > 0 && trailing >= 0) return leading * 10 + trailing;
+  }
+}
 
 export function resolveCreationIntent(
   content: string,
@@ -94,16 +145,81 @@ export function resolveCreationIntent(
         value: (edit[4] ?? edit[5] ?? edit[6] ?? edit[7]).trim(),
       },
     };
-  const match = message.match(
-    /(?:第\s*)?(\d{1,3}|[一二三四五六七八九十])\s*集/u
-  );
-  const episode = match
-    ? /^\d+$/u.test(match[1])
-      ? Number(match[1])
-      : chineseEpisodes.indexOf(match[1])
-    : undefined;
+  const episodes = [...message.matchAll(episodeReference)];
+  const episode = episodes[0] ? episodeNumber(episodes[0][1]) : undefined;
   const budgetMatch = message.match(/(\d{1,5})\s*(?:个)?积分/u);
   const budget = budgetMatch ? Number(budgetMatch[1]) : undefined;
+  // 只有服务端当前待确认的计划能被确认。新计划不能从历史对话继承授权。
+  const seriesConfirm = seriesConfirmation(message);
+  if (pending?.command === "series") {
+    if (seriesConfirm && pending.seriesId?.trim())
+      return {
+        ...pending,
+        seriesAction: "confirm",
+        ...(seriesConfirm[1] && { budget: Number(seriesConfirm[1]) }),
+      };
+    // 禁止后面的单集预算和集号补全逻辑把“继续”“10集”变成对整剧的授权。
+    pending = undefined;
+  }
+  if (/^确认全剧制作/u.test(message)) return;
+
+  const range = message.match(
+    /(?:第\s*)?(\d{1,3}|[一二三四五六七八九十]{1,3})\s*集?\s*(?:到|至|-|~|—)\s*(?:第\s*)?(\d{1,3}|[一二三四五六七八九十]{1,3})\s*集/u
+  );
+  if (
+    range &&
+    (episodeNumber(range[1]) !== 1 ||
+      message.replace(range[0], "").match(episodeReference))
+  )
+    return;
+  const count = range ? episodeNumber(range[2]) : episode;
+  const whole =
+    /全剧|整剧|全流程|整个流程|整部剧|整套流程|所有集|全部集数|每集|逐集/u.test(
+      message
+    );
+  const output = /视频|成片|MP4/iu.test(message);
+  // “第10集”是序号，“10集都做成片”是总量，不能把两个不连续的集号当范围。
+  const quantity = episodes.length === 1 && !episodes[0][0].startsWith("第");
+  const series =
+    !!range ||
+    (whole && (output || /制作|进度|全流程|整个流程|状态/u.test(message))) ||
+    (quantity && (output || /集(?:都|全部).*制作/u.test(message))) ||
+    (output && /全部|所有/u.test(message) && !episodes.length);
+  if (series) {
+    if (
+      /不要|先别|别(?:再|做|生成|制作|继续|停|把|给|开始)|暂不|不(?:要|做|生成|确认|制作|继续|同意|想|用|需要|允许|开始|必)|禁止|无需/u.test(
+        message
+      )
+    )
+      return;
+    if (
+      /进度|状态|查询|查看|看一下|看看|看下|请问|如何|能否|能不能|是否|是不是|可否|可不可以|可以吗|有没有|建议|推荐|哪个|哪些|剩余|还剩|多少|几集|几条|怎么|为什么|吗|[?]|生成了|完成了|做到哪|好了没|做完了|需要多久/u.test(
+        message
+      )
+    )
+      return { command: "series", seriesAction: "status" };
+    if (
+      /^(?:请|帮我)?(?:停止|暂停|取消)(?:全剧|整剧)(?:制作|视频制作|成片制作)?[。!]?$/u.test(
+        message
+      )
+    )
+      return { command: "series", seriesAction: "stop" };
+    if (
+      /^(?:请|帮我)?(?:继续|恢复|重试)(?:全剧|整剧)(?:制作|视频制作|成片制作)?[。!]?$/u.test(
+        message
+      )
+    )
+      return { command: "series", seriesAction: "resume" };
+    if ((!range && episodes.length > 1) || /取消|停止|暂停/u.test(message))
+      return;
+    return {
+      command: "series",
+      seriesAction: "plan",
+      ...(count !== undefined && { seriesCount: count }),
+      ...(budget !== undefined && { budget }),
+    };
+  }
+  if (episodes.length > 1 || (episodes.length && episode === undefined)) return;
   if (
     pending &&
     budget !== undefined &&
@@ -119,13 +235,7 @@ export function resolveCreationIntent(
     /^(?:确认|同意|开始|可以|继续)[。！!]?$/u.test(message)
   )
     return pending;
-  if (
-    pending &&
-    /^\s*(?:第\s*)?(?:\d{1,3}|[一二三四五六七八九十])\s*集[。！!]?$/u.test(
-      message
-    )
-  )
-    return { ...pending, episode };
+  if (pending && episodeSelection.test(message)) return { ...pending, episode };
   if (
     /^(?:(?:请|帮我)\s*)?(?:停止|暂停|取消)(?:制作|任务|后续步骤)?[。！!]?$/u.test(
       message
@@ -138,26 +248,47 @@ export function resolveCreationIntent(
     )
   )
     return { command: "retry" };
-  if (/进度|做到哪|怎么样了|状态/u.test(message))
-    return { command: "status", episode };
+
+  const videoOperation =
+    /(?:做|生成|补齐|开始|制作|跑|渲染).*(?:视频|片段)|(?:视频|片段).*(?:生成|制作)/u.test(
+      message
+    );
+  const view = /粗剪/u.test(message)
+    ? "rough-cut"
+    : /剩余|还剩|剩下|还缺|没完成|还有什么/u.test(message)
+      ? "remaining"
+      : /片段|分段/u.test(message)
+        ? "segments"
+        : undefined;
+  const question =
+    /查看|看一下|看下|看看|请问|能否|能不能|是否|有没有|已经生成|已生成|生成了|生成的|完成了|有哪些|几个|几段|几条|怎么做|如何|建议|推荐|下一步|[？?]|(?:吗|多少|怎么)[。！!]?$/u.test(
+      message
+    );
+  const requestsVideo =
+    videoOperation &&
+    /^(?:(?:请|帮我|给我|把|为|先|再|继续)\s*)*(?:生成|补齐|做|开始|制作|跑|渲染)(?!的|了|过)/u.test(
+      message.replace(episodeReference, "").trimStart()
+    );
+  if (
+    /进度|做到哪|怎么样了|状态/u.test(message) ||
+    view === "rough-cut" ||
+    (view && (!requestsVideo || question)) ||
+    (question && /制作|视频|剪辑|推荐|建议|下一步/u.test(message))
+  )
+    return {
+      command: "status",
+      episode: episode ?? (view ? previous?.episode : undefined),
+      ...(view && { view }),
+    };
   if (
     /不要|先别|暂不|别生成|不生成|不做|(?:吗|多少|怎么|如何)[？?。]?$|[？?]$/u.test(
       message
     )
   )
     return;
-  const episodes = [
-    ...message.matchAll(/(?:第\s*)?(\d{1,3}|[一二三四五六七八九十])\s*集/gu),
-  ];
-  if (episodes.length > 1) return;
   if (/合成|导出|剪辑成片|做成片/u.test(message))
     return { command: "export", episode, budget };
-  if (
-    /(?:做|生成|补齐|开始|制作|跑|渲染).*视频|视频.*(?:生成|制作)/u.test(
-      message
-    )
-  )
-    return { command: "video", episode, budget };
+  if (videoOperation) return { command: "video", episode, budget };
   if (
     /(?:做|生成|补齐|提取|创建|画|制作).*?(?:资产|参考图|角色图|场景图)/u.test(
       message
@@ -169,10 +300,7 @@ export function resolveCreationIntent(
     !/改|修|重画|重做|替换|删|调整/u.test(message)
   )
     return { command: "storyboard", episode };
-  if (
-    episode !== undefined &&
-    /^(?:第\s*)?(?:\d{1,3}|[一二三四五六七八九十])\s*集[。！!]?$/u.test(message)
-  ) {
+  if (episode !== undefined && episodeSelection.test(message)) {
     if (previous?.command === "storyboard")
       return { command: "storyboard", episode };
     if (previous?.command === "video" || previous?.command === "export")

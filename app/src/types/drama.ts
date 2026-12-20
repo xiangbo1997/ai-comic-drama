@@ -146,6 +146,13 @@ export interface DramaHookPlan {
     visibleConflict: string;
     audienceQuestion: string;
     promisedPayoff: string;
+    firstThreeSeconds?: {
+      sceneIndices: number[];
+      visibleGoal: string;
+      visibleObstacle: string;
+      visibleStake: string;
+      relationshipFact: string;
+    };
   };
   escalation: Array<{
     sceneIndex: number;
@@ -158,7 +165,40 @@ export interface DramaHookPlan {
     observableResult: string;
     fulfillsPromise: string;
   };
-  ending: { sceneIndex: number; nextQuestion: string; causedByResult: string };
+  conflictPlan?: {
+    actorGoals: Array<{
+      character: string;
+      goal: string;
+      leverage: string;
+      failureCost: string;
+    }>;
+    contestedProp: string;
+    choice: string;
+    immediateResult: string;
+    changedStake: string;
+    conflictLevel: 1 | 2 | 3 | 4;
+    irreversibleActionSceneIndex: number;
+    consequenceSceneIndex: number;
+    emotionalReversal?: {
+      setupSceneIndex: number;
+      reversalSceneIndex: number;
+      reversalAction: string;
+      newLeverage: string;
+    };
+  };
+  ending: {
+    sceneIndex: number;
+    triggerSceneIndex?: number;
+    nextQuestion: string;
+    causedByResult: string;
+    carryOverFact?: string;
+    lastFiveSeconds?: {
+      sceneIndex: number;
+      visibleCrisis: string;
+      affectedCharacter: string;
+      nextAction: string;
+    };
+  };
 }
 
 export type DramaHookDimension =

@@ -7,8 +7,10 @@ import {
   type CreationRun,
 } from "@/lib/creation-agent";
 import { defaultWritingSettings } from "@/lib/screenplay/contracts";
-import { importWritingScript } from "@/services/screenplay/store";
-import type { WritingScriptImport } from "@/lib/screenplay/script-file";
+import {
+  saveCreationWritingEpisode,
+  WritingStoreError,
+} from "@/services/screenplay/store";
 import { createAssetRecord } from "@/services/assets/store";
 import { estimateSpeechSeconds } from "@/lib/shot-timing";
 import { stableHash } from "@/lib/stable-hash";
@@ -61,7 +63,9 @@ const CreationOutputZ = z.object({
 type Tx = Prisma.TransactionClient;
 type Result = NonNullable<CreationRun["result"]>;
 
-function scriptText(episode: CreationOutput["episodes"][number]) {
+export function creationEpisodeText(
+  episode: CreationOutput["episodes"][number]
+) {
   return episode.shots
     .map((shot, index) => {
       const heading =
@@ -87,11 +91,11 @@ function scriptText(episode: CreationOutput["episodes"][number]) {
     .join("\n\n");
 }
 
-function validateDuration(
+export function creationEpisodeDurationIssue(
   brief: CreationBrief,
   episode: CreationOutput["episodes"][number],
   index: number
-) {
+): string | null {
   const total = episode.shots.reduce((sum, shot) => sum + shot.duration, 0);
   const speech = episode.shots.reduce(
     (sum, shot) => sum + estimateSpeechSeconds(shot.dialogue),
@@ -100,18 +104,28 @@ function validateDuration(
   const lower = Math.max(Math.ceil(speech), brief.seconds - 5);
   const upper = brief.seconds + 10;
   if (total < lower || total > upper)
-    throw new Error(
+    return (
       "第 " +
-        (index + 1) +
-        " 集时长为 " +
-        total +
-        " 秒，目标 " +
-        brief.seconds +
-        " 秒，且口播至少需要 " +
-        Math.ceil(speech) +
-        " 秒"
+      (index + 1) +
+      " 集时长为 " +
+      total +
+      " 秒，目标 " +
+      brief.seconds +
+      " 秒，且口播至少需要 " +
+      Math.ceil(speech) +
+      " 秒"
     );
-  return total;
+  return null;
+}
+
+function validateDuration(
+  brief: CreationBrief,
+  episode: CreationOutput["episodes"][number],
+  index: number
+) {
+  const issue = creationEpisodeDurationIssue(brief, episode, index);
+  if (issue) throw new Error(issue);
+  return episode.shots.reduce((sum, shot) => sum + shot.duration, 0);
 }
 
 function buildStoryboardEpisode(
@@ -188,6 +202,27 @@ function buildStoryboardEpisode(
   };
 }
 
+export function creationWritingSettings(
+  brief: CreationBrief,
+  configId = "",
+  modelId = ""
+) {
+  return {
+    ...defaultWritingSettings("short_drama"),
+    specification: {
+      medium: "short_drama" as const,
+      episodeCount: brief.episodeCount,
+      targetEpisodeSeconds: brief.seconds,
+    },
+    requirements: brief.requirements.slice(0, 20_000).trimEnd(),
+    storyBrief: { audience: brief.audience },
+    style: brief.style.slice(0, 50),
+    aspectRatio: brief.aspectRatio,
+    configId,
+    modelId,
+  };
+}
+
 export async function persistCreationArtifacts(
   tx: Tx,
   userId: string,
@@ -205,31 +240,29 @@ export async function persistCreationArtifacts(
     validateDuration(brief, episode, index)
   );
 
-  const units = output.episodes.map((episode, index) => ({
-    order: index + 1,
-    title: episode.title,
-    text: scriptText(episode),
-  }));
-  const specification = {
-    ...defaultWritingSettings("short_drama").specification,
-    medium: "short_drama" as const,
-    episodeCount: output.episodes.length,
-    targetEpisodeSeconds: brief.seconds,
-  };
-  const script: WritingScriptImport = {
-    title: brief.title,
-    specification,
-    units,
-  };
-  const screenplay = await importWritingScript(
-    userId,
-    "creation:" + runId,
-    script,
-    {
-      db: tx,
-      source: "ai_agent",
-    }
-  );
+  const settings = creationWritingSettings(brief);
+  let screenplay: { id: string } | undefined;
+  for (const [index, episode] of output.episodes.entries()) {
+    const text = creationEpisodeText(episode);
+    const saved = await saveCreationWritingEpisode(
+      tx,
+      userId,
+      "creation:" + runId,
+      {
+        title: brief.title,
+        settings,
+        episodeNumber: index + 1,
+        episodeTitle: episode.title,
+        text,
+      }
+    );
+    if (saved.text !== text)
+      throw new WritingStoreError(
+        `第${index + 1}集正文已编辑，请从剧本撰写打开当前稿继续制作`
+      );
+    screenplay = saved;
+  }
+  if (!screenplay) throw new Error("找不到已保存的剧本正文");
 
   const assets = new Map<string, string>();
   for (const asset of output.assets) {
@@ -265,7 +298,7 @@ export async function persistCreationArtifacts(
       data: {
         userId,
         title: brief.title + " · " + episode.title,
-        inputText: scriptText(episode),
+        inputText: creationEpisodeText(episode),
         seriesId: series.id,
         episodeNumber: index + 1,
         style: brief.style,
@@ -375,7 +408,7 @@ export async function persistCreationArtifacts(
       const document = timedDocumentSchema.parse({
         filename: brief.title + ".json",
         mode: "script",
-        source: units.map(({ text }) => text).join("\n\n"),
+        source: output.episodes.map(creationEpisodeText).join("\n\n"),
         options: { ...timedDefaults, aspect: brief.aspectRatio },
         boards: output.episodes.map((item, itemIndex) =>
           buildStoryboardEpisode(item, itemIndex, brief.aspectRatio, assets)

@@ -15,6 +15,10 @@ import {
   STORY_CONSTRAINT_FIELDS,
   upgradeWritingRequirements,
 } from "@/lib/screenplay/story-requirements";
+import {
+  getWritingAgentProfile,
+  WRITING_AGENT_PROFILES,
+} from "@/lib/screenplay/writing-agents";
 import type {
   WritingAuthorSnapshot,
   WritingMedium,
@@ -53,6 +57,15 @@ import {
 import { PersonalWritingSkills } from "./PersonalWritingSkills";
 
 const [shortDramaSpec, filmSpec, adSpec] = WritingSpecificationZ.options;
+const constraintFields = Object.keys(
+  STORY_CONSTRAINT_FIELDS
+) as (keyof typeof STORY_CONSTRAINT_FIELDS)[];
+const visualStyles = [
+  { value: "anime", label: "日漫风格" },
+  { value: "realistic", label: "真人写实" },
+  { value: "3d", label: "3D 动画" },
+  { value: "chinese_anime", label: "国漫风格" },
+];
 
 export const writingRequirementsFieldId = (field: string) =>
   `writing-requirements-${field}`;
@@ -125,6 +138,7 @@ export function WritingSettingsForm({
     update({ specialRequirements: next.length ? next : undefined });
   };
   const spec = value.specification;
+  const selectedAgent = getWritingAgentProfile(value.writingAgentId);
   const { data: skillCatalog } = useWritingSkillCatalog();
   const storyBuiltins = selectedWritingModuleBuiltins(productionValue, "story");
   const updateStorySkills = (patch: WritingModuleSkills) =>
@@ -158,6 +172,8 @@ export function WritingSettingsForm({
     update({
       specification: defaultWritingSettings(medium).specification,
       skillIds: medium === "short_drama" ? value.skillIds : undefined,
+      writingAgentId:
+        medium === "short_drama" ? value.writingAgentId : undefined,
       moduleSkills,
       ...(medium !== "short_drama" && value.planSettings
         ? { planSettings: { ...value.planSettings, skillId: undefined } }
@@ -174,6 +190,16 @@ export function WritingSettingsForm({
             callToAction: "",
           })
         : null;
+  const creativeFields =
+    spec.medium === "spoken_ad"
+      ? STORY_CREATIVE_FIELDS
+      : (["audience", ...STORY_CREATIVE_FIELDS] as const);
+  const filledCreative = creativeFields
+    .filter((key) => value.storyBrief?.[key]?.trim())
+    .map((key) => STORY_BRIEF_FIELDS[key]);
+  const filledConstraints = constraintFields
+    .filter((key) => creative[key]?.trim())
+    .map((key) => STORY_CONSTRAINT_FIELDS[key]);
   const updateCommerce = (
     patch: Partial<NonNullable<WritingSettings["commerceBrief"]>>
   ) => {
@@ -190,7 +216,7 @@ export function WritingSettingsForm({
     ["review", "05 需求审核与确认"],
   ].slice(0, reviewControls ? 5 : 3);
   const [expanded, setExpanded] = useState<string[]>(() =>
-    quickStart ? ["idea"] : sections.map(([id]) => id)
+    quickStart ? ["specification", "idea"] : sections.map(([id]) => id)
   );
   const renderSection = (id: string, body: ReactNode) => (
     <details
@@ -381,11 +407,49 @@ export function WritingSettingsForm({
       {renderSection(
         "idea",
         <>
+          {spec.medium === "short_drama" && (
+            <label className="block text-sm font-medium">
+              编剧 Agent
+              <select
+                aria-label="编剧 Agent"
+                className={`${WRITING_INPUT} mt-2`}
+                value={selectedAgent?.id ?? ""}
+                aria-describedby={
+                  selectedAgent ? "writing-agent-purpose" : undefined
+                }
+                disabled={disabled}
+                onChange={(event) =>
+                  update({
+                    writingAgentId: getWritingAgentProfile(event.target.value)
+                      ?.id,
+                  })
+                }
+              >
+                <option value="">通用编剧</option>
+                {WRITING_AGENT_PROFILES.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              {selectedAgent && (
+                <span
+                  id="writing-agent-purpose"
+                  className="text-muted-foreground mt-2 block text-xs font-normal"
+                >
+                  {selectedAgent.description}
+                </span>
+              )}
+            </label>
+          )}
           <label className="block text-sm font-medium">
             故事梗概
             <textarea
               id={writingRequirementsFieldId("requirements")}
               aria-label="故事需求"
+              aria-describedby={
+                value.requirements.trim() ? undefined : "writing-brief-hint"
+              }
               placeholder="主角面对什么处境？想达成什么？什么人或力量阻碍了主角？"
               value={value.requirements}
               maxLength={20000}
@@ -394,12 +458,25 @@ export function WritingSettingsForm({
               className={`${WRITING_INPUT} mt-2 min-h-32 leading-7`}
             />
           </label>
+          {!value.requirements.trim() && (
+            <p
+              id="writing-brief-hint"
+              className="text-muted-foreground text-xs"
+            >
+              先写一段故事梗概。受众、人物目标和创作约束可按需补充。
+            </p>
+          )}
           <details className="border-border rounded-lg border p-3">
             <summary className="cursor-pointer text-sm font-medium">
               细化故事创意
+              {filledCreative.length > 0 && (
+                <span className="text-muted-foreground ml-2 text-xs font-normal">
+                  {filledCreative.join("、")}
+                </span>
+              )}
             </summary>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              {STORY_CREATIVE_FIELDS.map((key) => (
+              {creativeFields.map((key) => (
                 <TextField
                   key={key}
                   id={writingRequirementsFieldId(key)}
@@ -619,14 +696,17 @@ export function WritingSettingsForm({
             </div>
           )}
 
-          <fieldset className="space-y-3">
-            <legend className="font-medium">创作约束</legend>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {(
-                Object.keys(
-                  STORY_CONSTRAINT_FIELDS
-                ) as (keyof typeof STORY_CONSTRAINT_FIELDS)[]
-              ).map((key) => (
+          <details className="border-border rounded-lg border p-3">
+            <summary className="cursor-pointer text-sm font-medium">
+              创作约束
+              {filledConstraints.length > 0 && (
+                <span className="text-muted-foreground ml-2 text-xs font-normal">
+                  {filledConstraints.join("、")}
+                </span>
+              )}
+            </summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {constraintFields.map((key) => (
                 <TextField
                   key={key}
                   id={writingRequirementsFieldId(key)}
@@ -639,36 +719,40 @@ export function WritingSettingsForm({
                 />
               ))}
             </div>
-            <details className="border-border space-y-4 rounded-xl border p-4">
-              <summary className="cursor-pointer font-medium">
-                表达要求预设{" "}
+          </details>
+          <details className="border-border space-y-4 rounded-lg border p-3">
+            <summary className="cursor-pointer text-sm font-medium">
+              表达要求预设
+              {specialRequirements.length > 0 && (
                 <span className="text-muted-foreground ml-2 text-xs">
-                  已选 {specialRequirements.length} 项
+                  {specialRequirements
+                    .map((id) => WRITING_SPECIAL_REQUIREMENTS[id][0])
+                    .join("、")}
                 </span>
-              </summary>
-              {WRITING_REQUIREMENT_GROUPS.map((group) => (
-                <fieldset key={group.label} disabled={disabled}>
-                  <legend className="text-sm font-medium">{group.label}</legend>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {group.ids.map((id) => (
-                      <label
-                        key={id}
-                        className="border-border has-checked:border-primary/40 has-checked:bg-primary/10 flex items-center gap-2 rounded-full border px-3 py-2 text-xs"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={specialRequirements.includes(id)}
-                          onChange={() => toggleRequirement(id)}
-                          className="accent-primary"
-                        />
-                        {WRITING_SPECIAL_REQUIREMENTS[id][0]}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-              ))}
-            </details>
-          </fieldset>
+              )}
+            </summary>
+            {WRITING_REQUIREMENT_GROUPS.map((group) => (
+              <fieldset key={group.label} disabled={disabled}>
+                <legend className="text-sm font-medium">{group.label}</legend>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {group.ids.map((id) => (
+                    <label
+                      key={id}
+                      className="border-border has-checked:border-primary/40 has-checked:bg-primary/10 flex items-center gap-2 rounded-full border px-3 py-2 text-xs"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={specialRequirements.includes(id)}
+                        onChange={() => toggleRequirement(id)}
+                        className="accent-primary"
+                      />
+                      {WRITING_SPECIAL_REQUIREMENTS[id][0]}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+          </details>
         </>
       )}
       {reviewControls &&
@@ -765,10 +849,18 @@ export function WritingSettingsForm({
                   disabled={productionDisabled}
                   onChange={(e) => updateProduction({ style: e.target.value })}
                 >
-                  <option value="anime">日漫风格</option>
-                  <option value="realistic">真人写实</option>
-                  <option value="3d">3D 动画</option>
-                  <option value="chinese_anime">国漫风格</option>
+                  {!visualStyles.some(
+                    ({ value }) => value === productionValue.style
+                  ) && (
+                    <option value={productionValue.style}>
+                      {productionValue.style}
+                    </option>
+                  )}
+                  {visualStyles.map(({ value, label }) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label className="block text-sm">

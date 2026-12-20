@@ -17,6 +17,8 @@ export interface InternalGenerationOptions {
   disableRetries?: boolean;
   expectedSceneImageUrl?: string | null;
   expectedVideoUrl?: string | null;
+  /** 已确认的原声台词，用于核对净化结果及防止按目标时长截断最后一句。 */
+  nativeVoiceLines?: string[];
   llmConfigId?: string;
   onTaskCreated?: (taskId: string) => Promise<void>;
 }

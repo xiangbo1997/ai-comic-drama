@@ -3,6 +3,7 @@
  * 同时支持 LLM 和图像生成
  */
 
+import { flexibleImageSize } from "@/lib/assets/image-options";
 import type { LLMProvider, ImageProvider } from "../types";
 import {
   trimUrl,
@@ -509,7 +510,12 @@ export const openaiCompatibleImage: ImageProvider = {
     }
 
     const size =
-      options.size ?? ASPECT_RATIO_TO_SIZE[aspectRatio] ?? "1024x1024";
+      options.size ??
+      (model?.toLowerCase() === "gpt-image-2.6"
+        ? flexibleImageSize(config, aspectRatio)
+        : undefined) ??
+      ASPECT_RATIO_TO_SIZE[aspectRatio] ??
+      "1024x1024";
     // 用户显式配置的模型一律直接使用，不再因「不在 SUPPORTED_IMAGE_MODELS 白名单」
     // 就静默替换成 dall-e-3。
     //

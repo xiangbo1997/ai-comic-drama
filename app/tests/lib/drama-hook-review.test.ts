@@ -116,6 +116,31 @@ describe("短剧钩子计划和独立审核合同", () => {
       "UNKNOWN"
     );
   });
+  it("新版结尾须给出结果之后的触发镜，独立审核通过时须引用该镜的实际动作或对白", () => {
+    const script = hookScript();
+    const ending = script.hookPlan!.ending;
+    ending.triggerSceneIndex = 2;
+    expect(validateDramaHookPlan(script)).toContain(
+      "结尾触发镜须存在，并落在本集结果出现后或结果所在镜。"
+    );
+    ending.triggerSceneIndex = 5;
+    script.scenes.splice(3, 0, {
+      ...script.scenes[3],
+      index: 5,
+      actionBeat: "经办人见款项结清，转过账单让她确认收款账号",
+    });
+    expect(validateDramaHookPlan(script)).toEqual([]);
+    const verdict = hookVerdict();
+    expect(validateDramaHookReview(script, verdict, meta).status).toBe(
+      "UNKNOWN"
+    );
+    verdict.dimensions[3].evidence.push({
+      sceneIndex: 5,
+      field: "actionBeat",
+      quote: "转过账单让她确认收款账号",
+    });
+    expect(validateDramaHookReview(script, verdict, meta).status).toBe("PASS");
+  });
   it("开场可见冲突不能仅凭对白引用证明", () => {
     const verdict = hookVerdict();
     verdict.dimensions[0].evidence = [
@@ -152,4 +177,53 @@ describe("短剧钩子计划和独立审核合同", () => {
     script.scenes[1].durationSec = 2;
     expect(buildDramaHookFingerprint(script)).not.toBe(original);
   });
+  it("新冲突合同要求前三秒和不可逆结果按镜号落地", () => {
+    const script = hookScript();
+    script.hookPlan!.opening.firstThreeSeconds = {
+      sceneIndices: [1],
+      visibleGoal: "拿回收据",
+      visibleObstacle: "经办人举起封条",
+      visibleStake: "饭店马上被封",
+      relationshipFact: "店主和经办人当面争执",
+    };
+    script.hookPlan!.conflictPlan = {
+      actorGoals: [
+        {
+          character: "林秀兰",
+          goal: "拿回收据",
+          leverage: "原始单据",
+          failureCost: "饭店被封",
+        },
+        {
+          character: "经办人",
+          goal: "完成封门",
+          leverage: "封条",
+          failureCost: "考核受阻",
+        },
+      ],
+      contestedProp: "封条",
+      choice: "林秀兰挡住店门",
+      immediateResult: "封条未贴上",
+      changedStake: "经办人必须核对流水",
+      conflictLevel: 2,
+      irreversibleActionSceneIndex: 1,
+      consequenceSceneIndex: 2,
+    };
+    script.scenes[0].durationSec = 3;
+    expect(validateDramaHookPlan(script)).toEqual([]);
+    script.scenes[0].durationSec = 4;
+    expect(validateDramaHookPlan(script)).toEqual([
+      expect.stringContaining("前三秒冲突必须从首镜开始"),
+    ]);
+  });
+});
+
+it("定位被标成兑现后的升级镜，反馈可用于修订原稿", () => {
+  const script = hookScript();
+  const plan = script.hookPlan!;
+  plan.payoff.sceneIndices = [2];
+  plan.escalation = [{ ...plan.escalation[0], sceneIndex: 3 }];
+  expect(validateDramaHookPlan(script)).toEqual([
+    expect.stringContaining("第 2 镜标为兑现，但第 3 镜的升级"),
+  ]);
 });

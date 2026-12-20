@@ -228,26 +228,51 @@ export async function listVideoBoardGenerations(
   projectId: string
 ) {
   await requireVideoBoardProject(userId, projectId);
-  const rows = await prisma.$queryRaw<
-    BoardGenerationRow[]
-  >`SELECT * FROM "VideoBoardGeneration" WHERE "userId"=${userId} AND "projectId"=${projectId} ORDER BY "createdAt" DESC LIMIT 200`;
+  // 长剧集反复重拍后，仍需看到每段的当前成片和未结束任务。避免每个历史组单独查库。
+  const rows = await prisma.$queryRaw<BoardGenerationRow[]>`
+    WITH owned AS (
+      SELECT id, "cardId", "cardVersion", "createdAt" FROM "VideoBoardGeneration"
+      WHERE "userId"=${userId} AND "projectId"=${projectId}
+    ), latest AS (
+      SELECT id FROM owned ORDER BY "createdAt" DESC, id DESC LIMIT 200
+    ), current_results AS (
+      SELECT DISTINCT ON (g."cardId") g.id FROM owned g
+      JOIN "VideoCard" v ON v."boardId"=${projectId} AND v.id=g."cardId"
+        AND NOT v.archived AND v."currentVersion"=g."cardVersion"
+      JOIN "VideoBoardCandidate" c ON c."groupId"=g.id AND c.status='COMPLETED'
+      ORDER BY g."cardId",g."createdAt" DESC,g.id DESC
+    ), pending AS (
+      SELECT g.id FROM owned g JOIN "VideoBoardCandidate" c ON c."groupId"=g.id
+      WHERE c.status IN ('QUEUED','PROCESSING','WAITING','UNKNOWN')
+    )
+    SELECT * FROM "VideoBoardGeneration" WHERE id IN (
+      SELECT id FROM latest UNION SELECT id FROM pending UNION SELECT id FROM current_results
+    ) ORDER BY "createdAt" DESC,id DESC`;
+  if (!rows.length) return { groups: [] };
+  const candidates = await prisma.$queryRaw<BoardCandidateRow[]>`
+    SELECT * FROM "VideoBoardCandidate" WHERE "groupId" = ANY(${rows.map((row) => row.id)}::text[]) ORDER BY ordinal`;
+  const grouped = new Map<string, BoardCandidateRow[]>();
+  for (const candidate of candidates) {
+    const list = grouped.get(candidate.groupId) ?? [];
+    list.push(candidate);
+    grouped.set(candidate.groupId, list);
+  }
   const groups = [];
   for (const group of rows) {
-    const results = await prisma.$queryRaw<
-      BoardCandidateRow[]
-    >`SELECT * FROM "VideoBoardCandidate" WHERE "groupId"=${group.id} ORDER BY ordinal`;
+    const results = grouped.get(group.id) ?? [];
     const status = results.some((r) =>
       ["QUEUED", "PROCESSING", "WAITING"].includes(r.status)
     )
       ? "PROCESSING"
       : results.some((r) => r.status === "UNKNOWN")
         ? "UNKNOWN"
-        : results.every((r) => r.status === "COMPLETED")
+        : results.length > 0 && results.every((r) => r.status === "COMPLETED")
           ? "COMPLETED"
           : "FAILED";
     groups.push({
       id: group.id,
       cardId: group.cardId,
+      operationId: group.operationId,
       cardVersion: group.cardVersion,
       ...(group.snapshot.reshoot && {
         reshoot: {

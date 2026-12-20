@@ -48,7 +48,7 @@ export interface ResolveStrategyOptions {
   lookOverrides?: Map<string, string>;
   /**
    * 项目画风 id（Project.style）。用于取画风包的英文角色规则（线条/上色/头身比区间）
-   * 注入到角色段之后。缺省时按默认画风（anime）解析——与 getStylePack 的回落一致。
+   * 注入到角色段之后。与视频和定妆照共用风格包。
    */
   style?: string | null;
   /**
@@ -233,6 +233,12 @@ function buildStrategyPrompt(
 ): string {
   const parts: string[] = [];
 
+  // 单人造型卡、参考图修复和分析降级可能绕过场景增强。
+  const pack = getStylePack(style);
+  if (pack.id === "realistic" && !basePrompt.includes(pack.anchor)) {
+    parts.push(pack.anchor);
+  }
+
   // 角色外貌描述（结构化优先，fallback 到 description）
   let hasCharacterFeatures = false;
   for (const char of characters) {
@@ -249,7 +255,7 @@ function buildStrategyPrompt(
   // （规则文本自带 "per-character spec overrides" 显式声明这个优先级）。
   // 无角色段时不注入（纯场景图不需要角色规则）；legacy 平面风格为空串自动跳过。
   if (hasCharacterFeatures) {
-    const characterRulesEn = getStylePack(style).characterRulesEn.trim();
+    const characterRulesEn = pack.characterRulesEn.trim();
     if (characterRulesEn) parts.push(characterRulesEn);
   }
 

@@ -253,7 +253,7 @@ export interface PlatePromptInput {
   description?: string | null;
   /** 该地点各分镜的画面描述样本（提取环境线索） */
   sceneHints: string[];
-  /** 项目画风 id（getStylePack 消费；未知/空回落日漫） */
+  /** 项目画风 id（getStylePack 消费；与角色、首帧和视频共用画风） */
   style?: string | null;
 }
 

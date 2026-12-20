@@ -165,3 +165,23 @@ describe("resolveStrategy（多角度参考图收集）", () => {
     expect(d.warnings?.[0]).toContain("不支持参考图");
   });
 });
+
+it("角色卡和无场景分析的首帧也携带真人约束，增强过的提示不再重复", () => {
+  const options = { style: "国产都市写实风格" };
+  const first = resolveStrategy(
+    [],
+    "单人四视图",
+    multiRefConfig,
+    undefined,
+    options
+  );
+  expect(first.enhancedPrompt).toContain("live-action cinematic");
+  const second = resolveStrategy(
+    [],
+    first.enhancedPrompt,
+    multiRefConfig,
+    undefined,
+    { ...options, iterateMode: true }
+  );
+  expect(second.enhancedPrompt.match(/live-action cinematic/g)).toHaveLength(1);
+});

@@ -16,6 +16,10 @@ import {
   muse2apiVideo,
 } from "@/services/ai/providers/muse2api";
 import { getVideoProvider } from "@/services/ai/provider-factory";
+import {
+  MUSE_ASSISTANT_VIDEO_TIMEOUT_MS,
+  MuseTerminalFailure,
+} from "@/lib/muse2api-settings";
 import { testProviderConnectivity } from "@/services/ai/connectivity-test";
 import {
   API_PROTOCOLS,
@@ -53,7 +57,75 @@ describe("Muse2API 视频适配", () => {
     path = join(directory, "output.mp4");
   });
   afterEach(async () => {
+    vi.useRealTimers();
     await rm(directory, { recursive: true, force: true });
+  });
+
+  it("已受理单镜长排队后仍按原任务核对，短暂掉线也不重新创建", async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const submitted = vi.fn();
+    deps.fetch.mockImplementation(async (url: string, init: RequestInit) => {
+      if (init.method === "POST")
+        return Response.json({ id: "one", status: "queued" });
+      if (url.endsWith("/media/one.mp4"))
+        return new Response(Uint8Array.from(mp4));
+      expect(url).toBe("https://muse.example/v1/videos/one");
+      const elapsed = Date.now() - start;
+      if (elapsed < 2_800_000) return Response.json({ status: "queued" });
+      if (elapsed < 3_000_000) return Response.json({ status: "processing" });
+      if (elapsed < 3_010_000) throw new TypeError("fetch failed");
+      return Response.json({
+        status: "completed",
+        result: { filename: "one.mp4" },
+      });
+    });
+    const outcome = generateMuseVideoToFile(
+      {
+        timeoutMs: MUSE_ASSISTANT_VIDEO_TIMEOUT_MS,
+        onTaskSubmitted: submitted,
+      },
+      config,
+      path
+    );
+    const checked = expect(outcome).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(3_100_000);
+    await checked;
+    expect(submitted).toHaveBeenCalledTimes(1);
+    expect(
+      deps.fetch.mock.calls.filter(([, init]) => init.method === "POST")
+    ).toHaveLength(1);
+    expect(await readFile(path)).toEqual(mp4);
+  });
+
+  it.each(["failed", "error", "cancelled", "canceled"])(
+    "明确终态 %s 可区分于断联和本地等待到期",
+    async (status) => {
+      deps.fetch.mockResolvedValueOnce(Response.json({ status }));
+      await expect(
+        generateMuseVideoToFile({ resumeTaskId: "known" }, config, path)
+      ).rejects.toBeInstanceOf(MuseTerminalFailure);
+      expect(deps.fetch).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("临时网络错误持续到生成预算用尽只提示核对，不标记终态失败", async () => {
+    vi.useFakeTimers();
+    deps.fetch
+      .mockResolvedValueOnce(Response.json({ status: "processing" }))
+      .mockRejectedValue(new TypeError("fetch failed"));
+    const checked = expect(
+      generateMuseVideoToFile(
+        { resumeTaskId: "known", timeoutMs: MUSE_ASSISTANT_VIDEO_TIMEOUT_MS },
+        config,
+        path
+      )
+    ).rejects.toThrow("原任务 known 可继续核对");
+    await vi.advanceTimersByTimeAsync(1_900_000);
+    await checked;
+    expect(
+      deps.fetch.mock.calls.every(([, init]) => init.method !== "POST")
+    ).toBe(true);
   });
 
   it("起始画面与资产参考保持顺序，鉴权和下载均留在配置源站", async () => {
@@ -92,11 +164,60 @@ describe("Muse2API 视频适配", () => {
       model: "muse-video",
       images: [{ url: firstFrame }, { url: reference }],
       aspect_ratio: "9:16",
-      duration: 7,
+      duration: 8,
     });
     expect(payload.prompt).toContain("[图1] 是运动起点");
     expect(payload.prompt).toContain("保留发型");
   });
+
+  it("任务编号不符不能把别的失败当成本镜的终态", async () => {
+    deps.fetch.mockResolvedValueOnce(
+      Response.json({ task_id: "other", status: "failed" })
+    );
+    await expect(
+      generateMuseVideoToFile({ resumeTaskId: "known" }, config, path)
+    ).rejects.toThrow("Muse 返回的任务编号与原任务不符");
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [1, 5],
+    [5, 5],
+    [5.5, 6],
+    [6, 6],
+    [7, 8],
+    [8, 8],
+    [9, 10],
+    [10, 10],
+  ])("目标 %s 秒只提交一次 %s 秒档", async (duration, tier) => {
+    completeWith({ filename: "clip.mp4" });
+    await generateMuseVideoToFile(
+      {
+        imageUrl: firstFrame,
+        referenceImages: Array(9).fill(reference),
+        prompt: "抬头",
+        duration,
+      },
+      config,
+      path
+    );
+    const body = JSON.parse(deps.fetch.mock.calls[0][1].body);
+    expect(body.duration).toBe(tier);
+    expect(body.images).toHaveLength(10);
+  });
+  it.each([0, 10.001, 15, NaN])(
+    "拒绝非法 Muse 时长 %s，不提交",
+    async (duration) => {
+      await expect(
+        generateMuseVideoToFile(
+          { imageUrl: firstFrame, prompt: "抬头", duration },
+          config,
+          path
+        )
+      ).rejects.toThrow("10 秒");
+      expect(deps.fetch).not.toHaveBeenCalled();
+    }
+  );
 
   it("直接提交资产参考可以省略分镜图", async () => {
     completeWith({ filename: "asset_reference.mp4" });

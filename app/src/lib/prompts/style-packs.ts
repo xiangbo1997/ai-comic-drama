@@ -99,7 +99,7 @@ export const STYLE_PACKS: readonly StylePack[] = [
     label: "写实风格",
     description: "照片级真实感，电影级布光与质感",
     anchor:
-      "photorealistic, highly detailed, cinematic lighting, natural skin texture, shallow depth of field, 8k resolution",
+      "photorealistic, live-action cinematic, highly detailed, natural skin texture, real fabric texture, physically accurate lighting, shallow depth of field, 8k resolution",
     colorSystem:
       "L1 硬约束：肤色贴合真实肤质与光照、发色自然。L2 软约束：环境色遵循真实物理光照。L3 例外：调色可做电影级色彩分级（如青橙对比）。色温随场景光源真实还原，饱和度中低 40-60%，避免卡通化平涂。",
     colorSystemEn:
@@ -364,14 +364,40 @@ const PACK_BY_ID: ReadonlyMap<string, StylePack> = new Map(
   STYLE_PACKS.map((pack) => [pack.id, pack])
 );
 
-/** 默认画风（未知 id / 空值回落） */
-const DEFAULT_PACK_ID = "anime";
+/** 安全默认画风。未知值不能静默变成插画风，避免项目风格与视频风格断层。 */
+const DEFAULT_PACK_ID = "realistic";
 
 /**
- * 取画风包。未知 id / 空值回落到日漫（anime），保证任何历史 style 值都能解析。
+ * 将项目中可能出现的中文展示名、历史自由文本和标准 id 归一为画风包 id。
+ * 项目设置来自用户输入或历史数据，不能假设它一定已经是注册表中的英文 id。
+ */
+export function resolveStyleId(style?: string | null): string {
+  const value = style?.trim().toLowerCase() ?? "";
+  if (!value) return DEFAULT_PACK_ID;
+  if (PACK_BY_ID.has(value)) return value;
+
+  const named = STYLE_PACKS.find((pack) => pack.label.toLowerCase() === value);
+  if (named) return named.id;
+  if (/真人|写真|实拍|live[- ]?action|photoreal/.test(value))
+    return "realistic";
+  if (/三维|3d/.test(value)) return "3d";
+  if (/水彩|watercolou?r/.test(value)) return "watercolor";
+  if (/油画|\boil\b/.test(value)) return "oil";
+  if (/素描|速写|sketch/.test(value)) return "sketch";
+  if (/日漫|二次元|动漫|动画|anime/.test(value)) return "anime";
+  if (/漫画|comic/.test(value)) return "comic";
+  if (/写实|realistic/.test(value)) return "realistic";
+  if (/赛博|cyberpunk/.test(value)) return "cyberpunk";
+  if (/奇幻|魔幻|fantasy/.test(value)) return "fantasy";
+
+  return DEFAULT_PACK_ID;
+}
+
+/**
+ * 取画风包。未知 id / 空值按安全默认值解析，保证历史自由文本不会误用插画风。
  */
 export function getStylePack(style?: string | null): StylePack {
-  const pack = style ? PACK_BY_ID.get(style) : undefined;
+  const pack = PACK_BY_ID.get(resolveStyleId(style));
   return pack ?? PACK_BY_ID.get(DEFAULT_PACK_ID)!;
 }
 

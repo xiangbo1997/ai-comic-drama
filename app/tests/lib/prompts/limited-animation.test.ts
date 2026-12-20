@@ -128,8 +128,9 @@ describe("半动运镜子集 — 与 13 值枚举对齐", () => {
 });
 
 describe("buildVideoScenePrompt — 半动纪律接入", () => {
-  it("默认开启：prompt 含半动四块", () => {
+  it("动漫画风默认开启半动四块", () => {
     const out = buildVideoScenePrompt({
+      style: "anime",
       description: "人物站在窗边",
       shotType: "近景",
     });
@@ -156,6 +157,7 @@ describe("buildVideoScenePrompt — 半动纪律接入", () => {
   it("impact 节拍镜自动放宽微表情限制（打击镜本该大动）", () => {
     const out = buildVideoScenePrompt({
       description: "拳头砸向桌面",
+      style: "anime",
       shotType: "特写",
       beatType: "impact",
     });

@@ -45,13 +45,7 @@ export async function exportWritingDocument(
               ({ key }) => key === artifact.unitKey
             );
             return unit
-              ? [
-                  writingProductionManifest(
-                    artifact,
-                    unit,
-                    snapshot.settings.specification
-                  ),
-                ]
+              ? [writingProductionManifest(artifact, unit, snapshot)]
               : [];
           })
         : [];

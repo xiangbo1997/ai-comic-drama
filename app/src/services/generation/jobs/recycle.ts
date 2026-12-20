@@ -1,4 +1,5 @@
-import type { GenerationTask } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import type { GenerationTask, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
 const sceneStatusFields = {
@@ -9,11 +10,49 @@ const sceneStatusFields = {
 
 type Task = Pick<
   GenerationTask,
-  "id" | "type" | "sceneId" | "createdAt" | "updatedAt"
+  | "id"
+  | "type"
+  | "sceneId"
+  | "createdAt"
+  | "updatedAt"
+  | "status"
+  | "input"
+  | "output"
 >;
 
 export async function recycleStaleGenerationTask(task: Task, error: string) {
   return prisma.$transaction(async (tx) => {
+    const input = (task.input ?? {}) as { kind?: string };
+    const output = (task.output ?? {}) as {
+      status?: string;
+      checkpoint?: { episodes?: unknown[] };
+      retry?: { phase?: "writing" | "saving" };
+      [key: string]: unknown;
+    };
+    if (
+      task.type === "SCRIPT_PARSE" &&
+      input.kind === "creation_agent" &&
+      Array.isArray(output.checkpoint?.episodes)
+    ) {
+      const phase: "writing" | "saving" =
+        output.status === "saving" ? "saving" : "writing";
+      const { count } = await tx.generationTask.updateMany({
+        where: { id: task.id, status: "PROCESSING", updatedAt: task.updatedAt },
+        data: {
+          status: "PROCESSING",
+          error: null,
+          completedAt: null,
+          output: {
+            ...output,
+            status: "queued",
+            claimToken: null,
+            leaseUntil: 0,
+            retry: { phase, token: randomUUID() },
+          } as Prisma.InputJsonValue,
+        },
+      });
+      return count > 0;
+    }
     const { count } = await tx.generationTask.updateMany({
       where: { id: task.id, status: "PROCESSING", updatedAt: task.updatedAt },
       data: { status: "FAILED", error, completedAt: new Date() },

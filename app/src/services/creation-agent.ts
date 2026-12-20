@@ -1,9 +1,17 @@
+import { validateDramaHookPlan } from "@/lib/drama-hook-review";
+
 import { randomUUID } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { checkTextSafety } from "@/lib/content-safety";
 import { chatCompletion } from "@/services/ai";
-import { generateDramaScript } from "@/services/drama-script";
+import {
+  DramaScriptReviewError,
+  generateDramaScript,
+  reviewDramaScript,
+} from "@/services/drama-script";
+import type { DramaScriptArtifact } from "@/types/drama";
 import { parseLooseJSON } from "@/lib/json-repair";
 import {
   CreationBriefZ,
@@ -12,7 +20,17 @@ import {
   type CreationOutput,
   type CreationRun,
 } from "@/lib/creation-agent";
-import { persistCreationArtifacts } from "./creation-agent-artifacts";
+import {
+  creationEpisodeText,
+  creationEpisodeDurationIssue,
+  creationWritingSettings,
+  persistCreationArtifacts,
+} from "./creation-agent-artifacts";
+import {
+  readWritingWorkspace,
+  saveCreationWritingEpisode,
+  type WritingTransaction,
+} from "./screenplay/store";
 
 type TaskRow = Awaited<ReturnType<typeof prisma.generationTask.findFirst>>;
 
@@ -45,8 +63,79 @@ function outputOf(task: NonNullable<TaskRow>) {
     claimToken?: string;
     leaseUntil?: number;
     checkpoint?: CreationOutput;
+    hookDrafts?: Array<{ episode: number; artifact: Prisma.JsonObject }>;
+    hookFeedback?: string;
+    hookRetry?: CreationRun["hookRetry"];
     retry?: CreationRun["retry"];
+    writingWorkspaceId?: string;
   };
+}
+
+function hookDraftFor(
+  drafts: ReturnType<typeof outputOf>["hookDrafts"],
+  episode: number
+) {
+  const stored: unknown = drafts?.findLast(
+    (item) => item.episode === episode
+  )?.artifact;
+  return stored as DramaScriptArtifact | undefined;
+}
+
+function hookRevisionHistoryFor(
+  drafts: ReturnType<typeof outputOf>["hookDrafts"],
+  episode: number
+) {
+  const history = (drafts ?? [])
+    .filter((item) => item.episode === episode)
+    .map((item, index) => {
+      const review = (item.artifact as unknown as DramaScriptArtifact)
+        .hookReview;
+      return {
+        attempt: index + 1,
+        status: review?.status ?? "UNKNOWN",
+        issues: review?.issues?.slice(0, 8) ?? ["审核结果缺少可用意见"],
+        recurrenceCount: 0,
+        dimensions: review?.dimensions?.map((dimension) => ({
+          dimension: dimension.dimension,
+          verdict: dimension.verdict,
+          sceneIndices: dimension.evidence.map((proof) => proof.sceneIndex),
+          evidence: dimension.evidence.map((proof) => proof.quote).slice(0, 4),
+          suggestions: dimension.suggestions.slice(0, 4),
+        })),
+      };
+    });
+  const seen = new Map<string, number>();
+  return history.map((entry) => {
+    const recurrenceCount = Math.max(
+      ...entry.issues.map((issue) => (seen.get(issue) ?? 0) + 1),
+      1
+    );
+    for (const issue of entry.issues)
+      seen.set(issue, (seen.get(issue) ?? 0) + 1);
+    return { ...entry, recurrenceCount };
+  });
+}
+
+const legacyCausalIssue = "因果升级须按实际镜序推进，并服务于本集兑现。";
+
+function isCreationModelTimeout(error: unknown) {
+  return (
+    error instanceof Error &&
+    /LLM chatCompletion timeout \(\d+ms\)/u.test(error.message)
+  );
+}
+
+function hookFeedbackFor(draft: DramaScriptArtifact) {
+  const review = draft.hookReview;
+  return (
+    review?.issues
+      .map((issue) =>
+        issue === legacyCausalIssue
+          ? (validateDramaHookPlan(draft)[0] ?? issue)
+          : issue
+      )
+      .join("\n") || review?.summary
+  );
 }
 
 function view(task: NonNullable<TaskRow>): CreationRun {
@@ -73,19 +162,59 @@ function view(task: NonNullable<TaskRow>): CreationRun {
       : task.status === "FAILED"
         ? "failed"
         : "queued");
+  const episode = (output.checkpoint?.episodes.length ?? 0) + 1;
+  const draft = hookDraftFor(output.hookDrafts, episode);
+  const feedback = output.hookFeedback ?? legacyHookFeedback(output.error);
+  const error = output.error ?? task.error ?? null;
+  const reviewedEpisode = output.hookDrafts?.findLast(
+    ({ episode: reviewed, artifact }) =>
+      (status === "ready" || reviewed < episode) &&
+      (artifact as unknown as DramaScriptArtifact).hookReview?.status === "PASS"
+  )?.episode;
+  const hookRecovery =
+    status === "ready" || status === "stopped" || status === "saving"
+      ? undefined
+      : draft
+        ? draft.hookReview?.status === "UNKNOWN"
+          ? "review"
+          : "revise"
+        : feedback
+          ? "rewrite"
+          : undefined;
   return {
     id: task.id,
     status,
     brief,
     modelId: output.modelId ?? input.modelId ?? "",
     configId: output.configId ?? input.configId ?? "",
-    error: output.error ?? task.error ?? null,
+    error:
+      status === "failed" && draft && error?.endsWith(legacyCausalIssue)
+        ? error.replace(
+            legacyCausalIssue,
+            hookFeedbackFor(draft) ?? legacyCausalIssue
+          )
+        : error,
+    ...(reviewedEpisode && { hookReviewedEpisode: reviewedEpisode }),
     ...(output.checkpoint && {
       completedEpisodes: output.checkpoint.episodes.length,
     }),
     ...(output.retry && status === "failed" && { retry: output.retry }),
+    ...(output.writingWorkspaceId && {
+      writingWorkspaceId: output.writingWorkspaceId,
+    }),
+    ...(hookRecovery && { hookRecovery }),
+    ...((status === "queued" || status === "writing") &&
+      output.hookRetry && {
+        hookRetry: output.hookRetry,
+      }),
     ...(output.result ? { result: output.result } : {}),
   };
+}
+
+function legacyHookFeedback(error?: string | null) {
+  return error?.match(
+    /^钩子审核(?:未完成|未通过)，稿件保留待修：([\s\S]+)$/u
+  )?.[1];
 }
 
 export async function readCreationRun(userId: string, id?: string) {
@@ -103,7 +232,14 @@ export async function readCreationRun(userId: string, id?: string) {
   if (!task) return null;
   const input = inputOf(task);
   if (input.userId !== userId) return null;
-  return view(task);
+  const run = view(task);
+  if (run.status !== "ready" || run.writingWorkspaceId) return run;
+  // 早期完工回执保留了导入副本链接，逐集工作区仍可按原任务找回。
+  const workspace = await prisma.writingWorkspace.findFirst({
+    where: { userId, operationId: `creation:${run.id}`, deletedAt: null },
+    select: { id: true },
+  });
+  return workspace ? { ...run, writingWorkspaceId: workspace.id } : run;
 }
 
 export async function chatCreation(
@@ -126,7 +262,7 @@ export async function chatCreation(
       {
         role: "system",
         content:
-          "你是短剧创作 Agent。根据对话填写结构化创作需求。只返回 JSON，格式为 {reply:string,brief:{title,requirements,audience,style,aspectRatio,episodeCount,seconds},question?:string}。保留用户明确的设定，缺少的字段使用当前 brief。episodeCount 范围 1-10，seconds 范围 30-120。reply 用中文简短说明已填写的内容。" +
+          "你是项目主 Agent，负责理解用户需求、分析取舍、发现设定矛盾并做创作决策。正式剧本由项目的专业剧本 Agent 负责生成、审核和修订，主 Agent 不直接冒充剧本作者。先把题材、受众、核心冲突、人物关系、集数和时长整理成结构化创作需求，再把决策交给剧本 Agent。只返回 JSON，格式为 {reply:string,brief:{title,requirements,audience,style,aspectRatio,episodeCount,seconds},question?:string}。保留用户明确的设定，缺少的字段使用当前 brief。episodeCount 范围 1-10，seconds 范围 30-120。reply 用中文简短说明已填写的内容。" +
           (askWhenNeeded
             ? " 用户发来可执行的故事构思就直接开始。若只打招呼、只想讨论、目标互相冲突，或确实无法确定作品内容，用 question 提一个聚焦问题，此时不会启动制作。已有上下文可确定时省略 question。"
             : ""),
@@ -265,15 +401,27 @@ export async function retryCreationRun(
       claimToken: _claim,
       leaseUntil: _lease,
       retry: _retry,
+      hookFeedback: priorHookFeedback,
       ...saved
     } = output;
+    const episode = (saved.checkpoint?.episodes.length ?? 0) + 1;
+    const hookFeedback = saved.hookDrafts?.some(
+      (item) => item.episode === episode
+    )
+      ? undefined
+      : (priorHookFeedback ?? legacyHookFeedback(saved.error));
     return tx.generationTask.update({
       where: { id },
       data: {
         status: "PROCESSING",
         error: null,
         completedAt: null,
-        output: { ...saved, status: "queued", error: null },
+        output: {
+          ...saved,
+          status: "queued",
+          error: null,
+          ...(hookFeedback && { hookFeedback }),
+        },
       },
     });
   });
@@ -341,19 +489,21 @@ export async function runOneCreationTask(id: string) {
     if (["stopped", "ready", "failed"].includes(existing.status ?? ""))
       return null;
     if (existing.leaseUntil && existing.leaseUntil > Date.now()) return null;
+    const nextStatus =
+      existing.checkpoint &&
+      existing.checkpoint.episodes.length ===
+        CreationBriefZ.safeParse(inputOf(row).brief).data?.episodeCount
+        ? "saving"
+        : "writing";
     return tx.generationTask.update({
       where: { id },
       data: {
         output: {
           ...existing,
-          status:
-            existing.checkpoint &&
-            existing.checkpoint.episodes.length ===
-              CreationBriefZ.safeParse(inputOf(row).brief).data?.episodeCount
-              ? "saving"
-              : "writing",
+          status: nextStatus,
           claimToken,
-          leaseUntil: Date.now() + 30 * 60_000,
+          leaseUntil:
+            Date.now() + (nextStatus === "saving" ? 10 * 60_000 : 6 * 60_000),
         },
       },
     });
@@ -363,14 +513,108 @@ export async function runOneCreationTask(id: string) {
   const brief = CreationBriefZ.parse(input.brief);
   const configId = input.configId ?? "";
   const modelId = input.modelId ?? "";
-  let checkpoint: CreationOutput = outputOf(task).checkpoint ?? {
+  const saved = outputOf(task);
+  let checkpoint: CreationOutput = saved.checkpoint ?? {
     episodes: [],
     assets: [],
   };
+  const hookDrafts = saved.hookDrafts ?? [];
+  let writingWorkspaceId = saved.writingWorkspaceId;
+  let hookFeedback = saved.hookFeedback;
+  let hookRetry = saved.hookRetry;
+  let episode = checkpoint.episodes.length + 1;
   let phase: "writing" | "saving" =
     checkpoint.episodes.length === brief.episodeCount ? "saving" : "writing";
-  async function saveCheckpoint() {
-    const saved = await prisma.generationTask.updateMany({
+  let durationRepairEpisode: number | undefined;
+  const invalidDurationIndex = checkpoint.episodes.findIndex((item, index) =>
+    creationEpisodeDurationIssue(brief, item, index)
+  );
+  if (invalidDurationIndex >= 0) {
+    durationRepairEpisode = invalidDurationIndex + 1;
+    const invalidEpisode = checkpoint.episodes[invalidDurationIndex];
+    checkpoint = {
+      ...checkpoint,
+      episodes: checkpoint.episodes.slice(0, invalidDurationIndex),
+    };
+    episode = durationRepairEpisode;
+    phase = "writing";
+    hookFeedback =
+      creationEpisodeDurationIssue(
+        brief,
+        invalidEpisode,
+        invalidDurationIndex
+      ) ?? "请修正本集对白与镜头总时长，再继续审核。";
+    hookRetry = {
+      round: saved.hookRetry?.round ?? 0,
+      feedback: hookFeedback,
+    };
+  }
+  function rememberHookDraft(artifact: DramaScriptArtifact) {
+    hookDrafts.push({
+      episode,
+      artifact: JSON.parse(JSON.stringify(artifact)) as Prisma.JsonObject,
+    });
+    const episodeDrafts = hookDrafts.filter((item) => item.episode === episode);
+    if (episodeDrafts.length > 6) {
+      const remove = episodeDrafts.length - 6;
+      let removed = 0;
+      for (
+        let index = 0;
+        index < hookDrafts.length && removed < remove;
+        index++
+      ) {
+        if (hookDrafts[index].episode === episode) {
+          hookDrafts.splice(index, 1);
+          index--;
+          removed++;
+        }
+      }
+    }
+  }
+  const userId = input.userId ?? "";
+  const settings = creationWritingSettings(brief, configId, modelId);
+  const operationId = `creation:${id}`;
+  async function persistEpisode(
+    tx: WritingTransaction,
+    item: CreationOutput["episodes"][number],
+    index: number,
+    artifact?: DramaScriptArtifact
+  ) {
+    const replaced = artifact ? saved.checkpoint?.episodes[index] : undefined;
+    const writing = await saveCreationWritingEpisode(tx, userId, operationId, {
+      title: brief.title,
+      settings,
+      episodeNumber: index + 1,
+      episodeTitle: item.title,
+      text: creationEpisodeText(item),
+      ...(replaced && { replacesText: creationEpisodeText(replaced) }),
+      ...(artifact && { newDraft: true, hookReview: artifact.hookReview }),
+    });
+    writingWorkspaceId = writing.id;
+  }
+  async function withCurrentClaim(
+    work: (tx: WritingTransaction) => Promise<void>
+  ) {
+    return prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`creation-task:${id}`}, 0))`;
+        const current = await tx.generationTask.findUnique({ where: { id } });
+        if (
+          current?.status !== "PROCESSING" ||
+          outputOf(current).claimToken !== claimToken
+        )
+          return false;
+        await work(tx);
+        return saveCheckpoint(undefined, tx);
+      },
+      { timeout: 30_000 }
+    );
+  }
+  async function saveCheckpoint(
+    retryAt?: number,
+    db: Pick<WritingTransaction, "generationTask"> = prisma
+  ) {
+    const saved = await db.generationTask.updateMany({
       where: {
         id,
         status: "PROCESSING",
@@ -378,30 +622,39 @@ export async function runOneCreationTask(id: string) {
       },
       data: {
         output: {
-          status: phase,
+          status: retryAt ? "queued" : phase,
           brief,
           configId,
           modelId,
           claimToken,
           checkpoint,
-          leaseUntil: Date.now() + 30 * 60_000,
+          hookDrafts,
+          ...(writingWorkspaceId && { writingWorkspaceId }),
+          ...(hookFeedback && { hookFeedback }),
+          ...(hookRetry && { hookRetry }),
+          leaseUntil: retryAt ?? Date.now() + 30 * 60_000,
         },
       },
     });
     return saved.count === 1;
   }
   try {
+    if (checkpoint.episodes.length || durationRepairEpisode !== undefined) {
+      if (
+        !(await withCurrentClaim(async (tx) => {
+          for (const [index, item] of checkpoint.episodes.entries())
+            await persistEpisode(tx, item, index);
+        }))
+      )
+        return;
+    }
     const config =
       phase === "writing"
         ? await getUserLLMConfig(input.userId ?? "", configId, modelId)
         : null;
     if (phase === "writing" && !config)
       throw new Error("大语言模型配置不可用，请重新测试模型");
-    for (
-      let episode = checkpoint.episodes.length + 1;
-      episode <= brief.episodeCount;
-      episode++
-    ) {
+    while (episode <= brief.episodeCount) {
       const current = await prisma.generationTask.findUnique({
         where: { id },
         select: { status: true, output: true },
@@ -412,40 +665,114 @@ export async function runOneCreationTask(id: string) {
           claimToken
       )
         return;
-      const artifact = await generateDramaScript(
-        {
-          worldview:
-            brief.requirements +
-            `\n请生成第${episode}集（共${brief.episodeCount}集）。` +
-            (episode === brief.episodeCount
-              ? "收束全剧核心冲突，按用户的结尾要求保留余味。"
-              : "本集结尾留下可继续的戏剧钩子。") +
-            (checkpoint.episodes.length
-              ? "\n前面各集已经确定的关键场次（继承人物身份、关系和剧情结果）：\n" +
-                checkpoint.episodes
-                  .map(
-                    (item) =>
-                      item.title +
-                      "：" +
-                      item.shots
-                        .map((shot) => shot.description)
-                        .join(" ")
-                        .slice(-700)
-                  )
-                  .join("\n")
-              : ""),
-          filmTitle: brief.title,
-          genre: brief.audience,
-          durationSec: brief.seconds,
-          aspectRatio: brief.aspectRatio,
-          style: brief.style,
-        },
-        config ?? undefined,
-        { userId: input.userId ?? "" }
+      const draft =
+        durationRepairEpisode === episode
+          ? undefined
+          : hookDraftFor(hookDrafts, episode);
+      const review = draft?.hookReview;
+      const feedback =
+        hookFeedback ?? (draft ? hookFeedbackFor(draft) : undefined);
+      const workspace = writingWorkspaceId
+        ? await readWritingWorkspace(userId, writingWorkspaceId)
+        : undefined;
+      const priorKeys = new Set(
+        checkpoint.episodes.map((_, index) => `episode-${index + 1}`)
       );
+      const previous = workspace?.units.flatMap(({ key, title }) => {
+        if (!priorKeys.has(key)) return [];
+        const script = workspace.artifacts.find(
+          (item) =>
+            item.kind === "script" && item.unitKey === key && item.revisionId
+        );
+        if (!script?.text.trim()) return [];
+        return [
+          `${title}：${
+            script.text.length > 1400
+              ? script.text.slice(0, 600) + "\n…\n" + script.text.slice(-800)
+              : script.text
+          }`,
+        ];
+      });
+      const candidate =
+        draft && review?.status === "UNKNOWN"
+          ? reviewDramaScript(draft, config ?? undefined, true)
+          : generateDramaScript(
+              {
+                worldview:
+                  brief.requirements +
+                  `\n请生成第${episode}集（共${brief.episodeCount}集）。` +
+                  (episode === brief.episodeCount
+                    ? "收束全剧核心冲突，按用户的结尾要求保留余味。"
+                    : "本集结尾留下可继续的戏剧钩子。") +
+                  (previous?.length
+                    ? "\n以下是剧本撰写中前面各集的当前正文摘录，仅作为人物、关系和已发生事件的依据：\n" +
+                      previous.join("\n\n")
+                    : ""),
+                filmTitle: brief.title,
+                genre: brief.audience,
+                durationSec: brief.seconds,
+                aspectRatio: brief.aspectRatio,
+                style: brief.style,
+              },
+              config ?? undefined,
+              {
+                userId: input.userId ?? "",
+                repairInvalidReport: true,
+                ...(feedback && {
+                  hookRevision: {
+                    feedback,
+                    ...(draft && { draft }),
+                    history: hookRevisionHistoryFor(hookDrafts, episode),
+                  },
+                }),
+              }
+            );
+      let artifact: DramaScriptArtifact;
+      try {
+        artifact = await candidate;
+      } catch (error) {
+        if (!(error instanceof DramaScriptReviewError)) throw error;
+        const failedDraft = error.artifact;
+        rememberHookDraft(failedDraft);
+        const round = (hookRetry?.round ?? 0) + 1;
+        const needsRevision =
+          failedDraft.hookReview?.status === "NEEDS_REVISION";
+        // 首次拿到有效修订意见后立即修稿，反复退回或审核不可用时让出执行槽。
+        const delay =
+          needsRevision && (round === 1 || review?.status === "UNKNOWN")
+            ? 0
+            : Math.min(15_000 * 2 ** Math.min(round - 1, 6), 15 * 60_000);
+        const retryAt = delay ? Date.now() + delay : undefined;
+        hookRetry = {
+          round,
+          feedback: hookFeedbackFor(failedDraft) ?? error.message,
+          ...(retryAt && { retryAt }),
+        };
+        if (!(await saveCheckpoint(retryAt)) || retryAt) return;
+        continue;
+      }
       const next = toOutput(brief, [artifact], episode - 1);
       if (!checkTextSafety(JSON.stringify(next)).safe)
         throw new Error("本集生成内容未通过内容安全检查");
+      const durationIssue = creationEpisodeDurationIssue(
+        brief,
+        next.episodes[0],
+        episode - 1
+      );
+      if (durationIssue) {
+        rememberHookDraft(artifact);
+        hookFeedback = durationIssue;
+        hookRetry = {
+          round: (hookRetry?.round ?? 0) + 1,
+          feedback: durationIssue,
+          retryAt: Date.now() + 15_000,
+        };
+        await saveCheckpoint(hookRetry.retryAt);
+        return;
+      }
+      if (draft || hookFeedback) rememberHookDraft(artifact);
+      const previousCheckpoint = checkpoint;
+      const previousWorkspaceId = writingWorkspaceId;
       checkpoint = {
         episodes: [...checkpoint.episodes, ...next.episodes],
         assets: [
@@ -457,7 +784,21 @@ export async function runOneCreationTask(id: string) {
           ).values(),
         ],
       };
-      if (!(await saveCheckpoint())) return;
+      hookFeedback = undefined;
+      hookRetry = undefined;
+      try {
+        if (
+          !(await withCurrentClaim((tx) =>
+            persistEpisode(tx, next.episodes[0], episode - 1, artifact)
+          ))
+        )
+          return;
+      } catch (error) {
+        checkpoint = previousCheckpoint;
+        writingWorkspaceId = previousWorkspaceId;
+        throw error;
+      }
+      episode++;
     }
     const output = checkpoint;
     const safety = checkTextSafety(JSON.stringify({ brief, output }));
@@ -487,16 +828,36 @@ export async function runOneCreationTask(id: string) {
           where: { id },
           data: {
             status: "COMPLETED",
-            output: { status: "ready", brief, configId, modelId, result },
+            output: {
+              status: "ready",
+              brief,
+              configId,
+              modelId,
+              result,
+              hookDrafts,
+            },
             completedAt: new Date(),
             error: null,
           },
         });
       },
-      { timeout: 60_000 }
+      // 十集创作会一次写入剧本、资产、系列、项目和分镜。保存事务必须覆盖完整导入，
+      // 但发布脚本会在有 PROCESSING 任务时阻止切换，避免中途留下半套产物。
+      { timeout: 300_000 }
     );
   } catch (error) {
+    if (error instanceof DramaScriptReviewError)
+      rememberHookDraft(error.artifact);
     const message = error instanceof Error ? error.message : String(error);
+    if (isCreationModelTimeout(error)) {
+      const retryAt = Date.now() + 15_000;
+      hookRetry = {
+        round: (hookRetry?.round ?? 0) + 1,
+        feedback: "模型调用超时，已保留当前检查点并安排自动重试。",
+        retryAt,
+      };
+      if (await saveCheckpoint(retryAt)) return;
+    }
     await prisma
       .$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`creation-task:${id}`}, 0))`;
@@ -520,6 +881,9 @@ export async function runOneCreationTask(id: string) {
               error: message.slice(0, 2000),
               claimToken,
               checkpoint,
+              hookDrafts,
+              ...(writingWorkspaceId && { writingWorkspaceId }),
+              ...(hookFeedback && { hookFeedback }),
               retry: { phase, token: claimToken },
             },
             error: message.slice(0, 2000),
@@ -535,15 +899,14 @@ export async function sweepCreationAgentTasks() {
   if (workerState.creationAgentSweep) return;
   workerState.creationAgentSweep = true;
   try {
-    const tasks = await prisma.generationTask.findMany({
-      where: {
-        type: "SCRIPT_PARSE",
-        status: "PROCESSING",
-        input: { path: ["kind"], equals: "creation_agent" },
-      },
-      orderBy: { updatedAt: "asc" },
-      take: 10,
-    });
+    const tasks = await prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM "GenerationTask"
+      WHERE type = 'SCRIPT_PARSE' AND status = 'PROCESSING'
+        AND input->>'kind' = 'creation_agent'
+        AND CASE WHEN jsonb_typeof(output->'leaseUntil') = 'number'
+             THEN (output->>'leaseUntil')::numeric <= ${Date.now()} ELSE true END
+      ORDER BY "updatedAt" ASC LIMIT 10
+    `;
     for (const task of tasks) {
       if (inFlight.has(task.id)) continue;
       inFlight.add(task.id);

@@ -3437,6 +3437,141 @@ it("已完成分集按原稿版本只创建一次分镜，拒绝他人及过时�
   expect(rows).toHaveLength(1);
   const document = timedDocumentSchema.parse(rows[0].document);
   expect(document.screenplay?.revisionId).toBe(revisionId);
+  const { readEpisodeProduction } =
+    await import("@/services/screenplay/storyboard");
+  const snapshot = await readWritingWorkspace(owner, id);
+  const request = {
+    unitKey: "episode-5",
+    revisionId,
+    expectedVersion: snapshot.version,
+  };
+  const report = await readEpisodeProduction(owner, id, request);
+  expect(report.references[0].entries).toContainEqual(
+    expect.objectContaining({ name: "周敏", issue: "缺素材" })
+  );
+  expect(report.manifest.audioPlan[0].text).toBe("我带来了。");
+  expect(document.screenplay?.production).toMatchObject({
+    contentHash: report.manifest.source.contentHash,
+    dependenciesHash: report.manifest.source.dependenciesHash,
+    storyboardSourceHash: stableHash(document.source),
+  });
+  const backup = await (
+    await exportWritingDocument(
+      owner,
+      id,
+      new URLSearchParams({ format: "json", unitKey: "episode-5" })
+    )
+  ).json();
+  expect(backup.production[0]).toEqual(report.manifest);
+  await expect(readEpisodeProduction(other, id, request)).rejects.toMatchObject(
+    { status: 404 }
+  );
+  await expect(
+    readEpisodeProduction(owner, id, {
+      ...request,
+      expectedVersion: snapshot.version + 1,
+    })
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(
+    prepareScreenplayStoryboard(
+      owner,
+      id,
+      "episode-5",
+      revisionId,
+      snapshot.version + 1
+    )
+  ).rejects.toMatchObject({ status: 409 });
   expect(document.source).toContain("周敏：我带来了。");
   expect(downloadableTimedDocument(document).screenplay).toBeUndefined();
+  const { verifyDirectorSource } =
+    await import("@/services/screenplay/storyboard");
+  await expect(verifyDirectorSource(owner, document)).resolves.toBeUndefined();
+  await expect(verifyDirectorSource(other, document)).rejects.toMatchObject({
+    status: 404,
+  });
+  await expect(
+    verifyDirectorSource(owner, { ...document, source: "其他剧本" })
+  ).rejects.toMatchObject({ status: 409 });
+  await prisma.writingArtifact.update({
+    where: { id: artifact.id },
+    data: { confirmed: false },
+  });
+  await expect(verifyDirectorSource(owner, document)).rejects.toMatchObject({
+    status: 409,
+  });
+});
+
+it("手写骨架、规划、大纲和节拍首稿走同一版本库，不启动创作对话和模型", async () => {
+  const { saveWritingArtifactDraft } =
+    await import("@/services/screenplay/store");
+  let state = await workspace();
+  await prisma.writingUnit.create({
+    data: {
+      workspaceId: state.id,
+      key: "e1",
+      order: 1,
+      title: "出门",
+      unitType: "episode",
+      summary: "女儿出门",
+    },
+  });
+  const text = "  林秀兰拿回店门钥匙。\r\n她推门走进店里。\n";
+  for (const kind of ["skeleton", "plan", "outline", "beats"] as const) {
+    const global = kind === "skeleton" || kind === "plan";
+    const input = {
+      kind,
+      text,
+      expectedVersion: state.version,
+      unitKey: global ? "global" : "e1",
+    };
+    await expect(
+      saveWritingArtifactDraft(other, state.id, input)
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      saveWritingArtifactDraft(owner, state.id, {
+        ...input,
+        unitKey: global ? "e1" : "global",
+      })
+    ).rejects.toThrow();
+    const results = await Promise.allSettled([
+      saveWritingArtifactDraft(owner, state.id, input),
+      saveWritingArtifactDraft(owner, state.id, input),
+    ]);
+    expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    state = await readWritingWorkspace(owner, state.id);
+    const a = state.artifacts.find((a) => a.kind === kind)!;
+    expect(a).toMatchObject({
+      text,
+      revisionNumber: 1,
+      locked: true,
+      confirmed: false,
+      stale: false,
+      projectionStatus: "stale",
+      review: null,
+      content: { manualFirstDraft: true },
+    });
+    expect(a.dependenciesHash).toBe(
+      computeWritingDependencies(state, kind, input.unitKey)
+    );
+    await expect(
+      saveWritingArtifactDraft(owner, state.id, {
+        ...input,
+        expectedVersion: state.version,
+      })
+    ).rejects.toThrow("已有当前");
+  }
+  expect(state.jobs).toHaveLength(0);
+  expect(state.budgetUsed).toBe(0);
+});
+
+it("按已确认规格建立空白集，重复操作不会覆盖首稿", async () => {
+  const { initializeWritingEpisodes } =
+    await import("@/services/screenplay/store");
+  const w = await workspace();
+  const saved = await initializeWritingEpisodes(owner, w.id, w.version);
+  expect(saved.units.map((unit) => unit.key)).toEqual(["e1", "e2"]);
+  expect(saved.artifacts.filter((a) => a.kind !== "idea")).toHaveLength(0);
+  await expect(
+    initializeWritingEpisodes(owner, w.id, saved.version)
+  ).rejects.toThrow("已有分集");
 });

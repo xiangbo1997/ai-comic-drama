@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WritingSettingsZ } from "./contracts";
 
 export const SCREENPLAY_RESEARCH_PLATFORMS = {
   wechat_channels: { label: "微信视频号", domain: "channels.weixin.qq.com" },
@@ -13,9 +14,24 @@ const PlatformZ = z.enum([
   "douyin",
   "kuaishou",
 ]);
+const ScreenplayResearchContextZ = z.object({
+  specification: WritingSettingsZ.shape.specification,
+  writingAgentId: WritingSettingsZ.shape.writingAgentId,
+  technique: WritingSettingsZ.shape.technique,
+  aspectRatio: WritingSettingsZ.shape.aspectRatio,
+  storyBrief: WritingSettingsZ.shape.storyBrief,
+  tags: WritingSettingsZ.shape.tags,
+  primaryConflictTag: WritingSettingsZ.shape.primaryConflictTag,
+  mustKeep: WritingSettingsZ.shape.mustKeep,
+  avoid: WritingSettingsZ.shape.avoid,
+  minimize: WritingSettingsZ.shape.minimize,
+  expression: WritingSettingsZ.shape.expression,
+  specialRequirements: WritingSettingsZ.shape.specialRequirements,
+});
 export const ScreenplayResearchInputZ = z.object({
   keywords: z.string().trim().max(120).default(""),
-  requirements: z.string().trim().min(1).max(20000),
+  requirements: z.string().trim().max(20000).default(""),
+  context: ScreenplayResearchContextZ.optional(),
   platforms: z
     .array(PlatformZ)
     .min(1)
@@ -23,7 +39,33 @@ export const ScreenplayResearchInputZ = z.object({
     .transform((items) => [...new Set(items)]),
 });
 export type ScreenplayResearchInput = z.infer<typeof ScreenplayResearchInputZ>;
+export type ScreenplayResearchContext = z.infer<
+  typeof ScreenplayResearchContextZ
+>;
 export type ScreenplayResearchPlatform = z.infer<typeof PlatformZ>;
+
+export function publicScreenplayKeywords(value: string) {
+  return value.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+export function hasScreenplayResearchInput({
+  keywords,
+  requirements,
+  context,
+}: Pick<ScreenplayResearchInput, "keywords" | "requirements" | "context">) {
+  return Boolean(
+    publicScreenplayKeywords(keywords) ||
+    requirements.trim() ||
+    (context &&
+      [
+        ...Object.values(context.storyBrief ?? {}),
+        context.mustKeep,
+        context.avoid,
+        context.minimize,
+        context.expression,
+      ].some((value) => value?.trim()))
+  );
+}
 
 const field = (max: number) => z.string().trim().min(1).max(max);
 const DirectionZ = z.object({

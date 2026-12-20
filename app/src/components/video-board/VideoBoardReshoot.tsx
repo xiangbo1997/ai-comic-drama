@@ -42,13 +42,39 @@ export function VideoBoardReshoot({
   const [notice, setNotice] = useState("");
   const submitting = useRef(false);
 
+  function changeDraft(field: "start" | "end" | "prompt", value: string) {
+    const next = { start, end, prompt, [field]: value };
+    setStart(next.start);
+    setEnd(next.end);
+    setPrompt(next.prompt);
+    try {
+      sessionStorage.setItem(key + "/draft", JSON.stringify(next));
+    } catch {
+      /* 本机存储不可用时保留当前输入。 */
+    }
+  }
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
         const request = JSON.parse(
           sessionStorage.getItem(key) ?? "null"
         ) as Request | null;
-        if (request?.reshoot.sourceResultId !== resultId) return;
+        if (request?.reshoot.sourceResultId !== resultId) {
+          const draft = JSON.parse(
+            sessionStorage.getItem(key + "/draft") ?? "null"
+          );
+          if (
+            draft &&
+            typeof draft.prompt === "string" &&
+            typeof draft.start === "string" &&
+            typeof draft.end === "string"
+          ) {
+            setStart(draft.start);
+            setEnd(draft.end);
+            setPrompt(draft.prompt);
+          }
+          return;
+        }
         setSaved(request);
         setStart(String(request.reshoot.startMs / 1000));
         setEnd(String(request.reshoot.endMs / 1000));
@@ -106,6 +132,7 @@ export function VideoBoardReshoot({
         setSaved(null);
         try {
           sessionStorage.removeItem(key);
+          if (response.ok) sessionStorage.removeItem(key + "/draft");
         } catch {}
       }
       if (!response.ok)
@@ -144,7 +171,7 @@ export function VideoBoardReshoot({
               step={0.001}
               value={start}
               disabled={pending || !!saved}
-              onChange={(event) => setStart(event.target.value)}
+              onChange={(event) => changeDraft("start", event.target.value)}
             />
           </label>
           <label>
@@ -156,7 +183,7 @@ export function VideoBoardReshoot({
               step={0.001}
               value={end}
               disabled={pending || !!saved}
-              onChange={(event) => setEnd(event.target.value)}
+              onChange={(event) => changeDraft("end", event.target.value)}
             />
           </label>
         </div>
@@ -167,7 +194,7 @@ export function VideoBoardReshoot({
             value={prompt}
             maxLength={4000}
             disabled={pending || !!saved}
-            onChange={(event) => setPrompt(event.target.value)}
+            onChange={(event) => changeDraft("prompt", event.target.value)}
           />
         </label>
         <Button

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { createLogger } from "@/lib/logger";
 import { auth } from "@/lib/auth";
 import { checkTextSafety } from "@/lib/content-safety";
 import { rateLimitHeaders, rateLimiters } from "@/lib/rate-limit";
@@ -8,11 +9,14 @@ import {
   submitCreationTurn,
 } from "@/services/creation-conversation";
 
+const log = createLogger("api:creation-conversation");
 const ThreadZ = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/u);
 const MessageZ = z
   .object({
     thread: ThreadZ,
     requestId: z.string().uuid(),
+    retryToken: z.string().uuid().optional(),
+    seriesId: ThreadZ.optional(),
     message: z.string().trim().min(1).max(6000),
     configId: z.string().trim().min(1).max(160).optional(),
     modelId: z.string().trim().min(1).max(160).optional(),
@@ -28,12 +32,18 @@ export async function GET(request: NextRequest) {
   );
   if (!thread.success)
     return NextResponse.json({ error: "会话编号无效" }, { status: 400 });
-  return NextResponse.json(
-    await readCreationConversation(session.user.id, thread.data),
-    {
-      headers: { "Cache-Control": "private, no-store" },
-    }
-  );
+  try {
+    return NextResponse.json(
+      await readCreationConversation(session.user.id, thread.data),
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
+  } catch (error) {
+    log.error("制作状态读取失败", error);
+    return NextResponse.json(
+      { error: "暂时无法读取制作状态，请稍后重试。" },
+      { status: 503, headers: { "Cache-Control": "private, no-store" } }
+    );
+  }
 }
 
 export async function POST(request: NextRequest) {

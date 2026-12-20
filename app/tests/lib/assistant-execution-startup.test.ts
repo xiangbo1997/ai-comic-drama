@@ -2,6 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerNode } from "@/instrumentation-node";
 import { startAssistantExecutionWorker } from "@/services/assistant-execution/worker";
 
+vi.mock("@/services/creation-agent", () => ({
+  startCreationAgentWorker: vi.fn(),
+}));
+vi.mock("@/services/creation-conversation", () => ({
+  startCreationConversationWorker: vi.fn(),
+}));
 vi.mock("@/lib/logger", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));

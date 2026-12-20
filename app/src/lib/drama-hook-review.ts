@@ -16,12 +16,53 @@ export const DRAMA_HOOK_DIMENSIONS = [
 const line = z.string().trim().min(1).max(1000);
 const index = z.number().int().positive();
 const indices = z.array(index).min(1).max(30);
+export const DramaFirstThreeSecondsZ = z.object({
+  sceneIndices: indices,
+  visibleGoal: line,
+  visibleObstacle: line,
+  visibleStake: line,
+  relationshipFact: line,
+});
+export const DramaConflictPlanZ = z.object({
+  actorGoals: z
+    .array(
+      z.object({
+        character: line,
+        goal: line,
+        leverage: line,
+        failureCost: line,
+      })
+    )
+    .min(2)
+    .max(6),
+  contestedProp: line,
+  choice: line,
+  immediateResult: line,
+  changedStake: line,
+  conflictLevel: z.union([
+    z.literal(1),
+    z.literal(2),
+    z.literal(3),
+    z.literal(4),
+  ]),
+  irreversibleActionSceneIndex: index,
+  consequenceSceneIndex: index,
+  emotionalReversal: z
+    .object({
+      setupSceneIndex: index,
+      reversalSceneIndex: index,
+      reversalAction: line,
+      newLeverage: line,
+    })
+    .optional(),
+});
 export const DramaHookPlanZ = z.object({
   opening: z.object({
     sceneIndices: indices,
     visibleConflict: line,
     audienceQuestion: line,
     promisedPayoff: line,
+    firstThreeSeconds: DramaFirstThreeSecondsZ.optional(),
   }),
   escalation: z
     .array(
@@ -39,10 +80,21 @@ export const DramaHookPlanZ = z.object({
     observableResult: line,
     fulfillsPromise: line,
   }),
+  conflictPlan: DramaConflictPlanZ.optional(),
   ending: z.object({
     sceneIndex: index,
+    triggerSceneIndex: index.optional(),
     nextQuestion: line,
     causedByResult: line,
+    carryOverFact: line.optional(),
+    lastFiveSeconds: z
+      .object({
+        sceneIndex: index,
+        visibleCrisis: line,
+        affectedCharacter: line,
+        nextAction: line,
+      })
+      .optional(),
   }),
 });
 export const DramaHookDimensionReviewZ = z.object({
@@ -112,6 +164,52 @@ export function validateDramaHookPlan(script: DramaScriptArtifact): string[] {
   ];
   if (referenced.some((ref) => !position.has(ref)))
     return ["钩子计划引用了不存在的原镜号。"];
+  if (plan.data.conflictPlan) {
+    const conflict = plan.data.conflictPlan;
+    if (conflict.conflictLevel < 2)
+      return ["本集主冲突至少需要达到第二级，必须形成明确的两难和代价。"];
+    if (
+      !position.has(conflict.irreversibleActionSceneIndex) ||
+      !position.has(conflict.consequenceSceneIndex) ||
+      position.get(conflict.consequenceSceneIndex)! <
+        position.get(conflict.irreversibleActionSceneIndex)!
+    )
+      return ["不可逆冲突动作及其结果必须绑定真实镜号并按顺序发生。"];
+    if (conflict.emotionalReversal) {
+      if (
+        !position.has(conflict.emotionalReversal.setupSceneIndex) ||
+        !position.has(conflict.emotionalReversal.reversalSceneIndex) ||
+        position.get(conflict.emotionalReversal.reversalSceneIndex)! <=
+          position.get(conflict.emotionalReversal.setupSceneIndex)!
+      )
+        return ["情绪反转必须绑定真实镜号，并发生在对方取得阶段性优势之后。"];
+      const reversalScene = scenes.find(
+        (scene) =>
+          scene.index === conflict.emotionalReversal!.reversalSceneIndex
+      );
+      if (!reversalScene?.actionBeat?.trim())
+        return ["情绪反转必须有主角新证据或新行动的可见动作。"];
+    }
+    if (
+      opening.firstThreeSeconds &&
+      (opening.firstThreeSeconds.sceneIndices.some(
+        (sceneIndex) => !position.has(sceneIndex)
+      ) ||
+        opening.firstThreeSeconds.sceneIndices[0] !== scenes[0].index ||
+        scenes[0].durationSec > 3)
+    )
+      return ["前三秒冲突必须从首镜开始，并在前三秒内完成可见动作。"];
+    if (opening.firstThreeSeconds && !scenes[0].actionBeat?.trim())
+      return ["前三秒必须有可见动作，不能用人物站着说话开场。"];
+  }
+  if (plan.data.ending.lastFiveSeconds) {
+    const lastFive = plan.data.ending.lastFiveSeconds;
+    const finalScene = scenes.at(-1)!;
+    if (lastFive.sceneIndex !== finalScene.index)
+      return ["最后五秒必须落在实际末镜，并展示下一集已经出现的新危机。"];
+    if (!finalScene.actionBeat?.trim())
+      return ["最后五秒新危机必须通过末镜动作呈现。"];
+  }
   if (
     new Set(opening.sceneIndices).size !== opening.sceneIndices.length ||
     new Set(payoff.sceneIndices).size !== payoff.sceneIndices.length ||
@@ -127,20 +225,27 @@ export function validateDramaHookPlan(script: DramaScriptArtifact): string[] {
     return ["开场承诺须落到第一镜的可见事件，不能只在中段声明钩子。"];
   if (Math.min(...payoffAt) <= Math.max(...openingAt))
     return ["本集兑现须发生在开场承诺之后。"];
-  if (
-    escalationAt.some(
-      (at, i) =>
-        at <= Math.min(...openingAt) ||
-        at > Math.max(...payoffAt) ||
-        (i > 0 && at <= escalationAt[i - 1])
-    )
-  )
-    return ["因果升级须按实际镜序推进，并服务于本集兑现。"];
+  const misplaced = escalation.filter(
+    (_, i) =>
+      escalationAt[i] <= Math.min(...openingAt) ||
+      escalationAt[i] > Math.max(...payoffAt) ||
+      (i > 0 && escalationAt[i] <= escalationAt[i - 1])
+  );
+  if (misplaced.length) {
+    return [
+      `因果升级须按实际镜序推进，并服务于本集兑现。计划把第 ${payoff.sceneIndices.join("、")} 镜标为兑现，但第 ${misplaced.map(({ sceneIndex }) => sceneIndex).join("、")} 镜的升级与开场、前一升级或兑现的顺序冲突。请根据正文区分阶段性进展、开场承诺的兑现和结尾触发，再对齐镜号。`,
+    ];
+  }
   if (
     ending.sceneIndex !== scenes.at(-1)!.index ||
     position.get(ending.sceneIndex)! < Math.max(...payoffAt)
   )
     return ["结尾新问题须落在实际末镜，并承接本集结果。"];
+  if (ending.triggerSceneIndex !== undefined) {
+    const triggerAt = position.get(ending.triggerSceneIndex);
+    if (triggerAt === undefined || triggerAt < Math.min(...payoffAt))
+      return ["结尾触发镜须存在，并落在本集结果出现后或结果所在镜。"];
+  }
   return [];
 }
 
@@ -220,6 +325,17 @@ function evidenceIssues(
     )
       issues.push("结尾承接须引用本集结果与末镜新问题的原文证据。");
     if (
+      dimension.dimension === "ending_bridge" &&
+      dimension.verdict === "PASS" &&
+      plan.ending.triggerSceneIndex !== undefined &&
+      !dimension.evidence.some(
+        (proof) =>
+          proof.sceneIndex === plan.ending.triggerSceneIndex &&
+          proof.field !== "narration"
+      )
+    )
+      issues.push("结尾承接通过前须引用触发镜实际发生的动作或对白。");
+    if (
       dimension.dimension === "shootability" &&
       !dimension.evidence.some((proof) =>
         ["description", "actionBeat"].includes(proof.field)
@@ -245,12 +361,23 @@ export function validateDramaHookReview(
       "NEEDS_REVISION"
     );
   const parsed = VerdictZ.safeParse(raw);
-  if (!parsed.success)
+  if (!parsed.success) {
+    const fields = [
+      ...new Set(parsed.error.issues.map(({ path }) => path.join("."))),
+    ]
+      .filter(Boolean)
+      .slice(0, 6);
     return unavailableDramaHookReview(
       script,
-      ["独立审核缺少完整五维结论或有效证据，当前结果不可用。"],
+      [
+        "独立审核缺少完整五维结论或有效证据，当前结果不可用。",
+        ...(fields.length
+          ? [`请重新核对审核输出字段 ${fields.join("、")}。`]
+          : []),
+      ],
       meta
     );
+  }
   const { dimensions, summary } = parsed.data;
   if (
     new Set(dimensions.map((dimension) => dimension.dimension)).size !==

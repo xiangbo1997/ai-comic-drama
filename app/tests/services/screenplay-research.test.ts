@@ -3,6 +3,7 @@ import { searchAssistantWeb } from "@/services/assistant-web-search";
 import { chatCompletion } from "@/services/ai";
 import { searchDramaNews } from "@/services/drama-market-research/news";
 import { researchScreenplay } from "@/services/screenplay/research";
+import { WECHAT_FAMILY_WRITING_AGENT } from "@/lib/screenplay/writing-agents";
 
 vi.mock("@/services/assistant-web-search", () => ({
   searchAssistantWeb: vi.fn(),
@@ -166,5 +167,48 @@ describe("screenplay research", () => {
     expect(vi.mocked(chatCompletion).mock.calls[0][0][1].content).toContain(
       "私密故事"
     );
+  });
+
+  it("uses keywords alone for public search and keeps private creative fields in the recommendation", async () => {
+    vi.clearAllMocks();
+    vi.mocked(searchAssistantWeb).mockResolvedValue({
+      query: "",
+      retrievedAt: "",
+      results: [],
+    });
+    vi.mocked(chatCompletion).mockResolvedValue(
+      '{"directions":[{"title":"留住老屋","premise":"母亲保住住处","opening":"门口出现中介","progression":"婆媳一起查明债务","rationale":"以居住选择推动养老冲突","sourceIds":[]}]}'
+    );
+    await researchScreenplay(
+      {
+        keywords: "家庭伦理 养老",
+        requirements: "",
+        platforms: ["wechat_channels"],
+        context: {
+          specification: {
+            medium: "short_drama",
+            episodeCount: 10,
+            targetEpisodeSeconds: 80,
+          },
+          writingAgentId: WECHAT_FAMILY_WRITING_AGENT,
+          aspectRatio: "9:16",
+          storyBrief: { protagonistGoal: "保留未公开的家书" },
+          tags: [],
+          mustKeep: "保留作者写好的终场对白",
+          avoid: "不加新债务",
+          expression: "人物当面表达",
+        },
+      },
+      {} as never
+    );
+    expect(searchAssistantWeb).toHaveBeenLastCalledWith(
+      "site:channels.weixin.qq.com 家庭伦理 养老 微信视频号"
+    );
+    expect(searchDramaNews).toHaveBeenLastCalledWith('"视频号" 家庭伦理 养老');
+    expect(chatCompletion).toHaveBeenCalledTimes(1);
+    const [prompt, input] = vi.mocked(chatCompletion).mock.calls[0][0];
+    expect(prompt.content).toContain("视频号·中老年女频家庭伦理");
+    expect(input.content).toContain("保留未公开的家书");
+    expect(input.content).toContain("保留作者写好的终场对白");
   });
 });

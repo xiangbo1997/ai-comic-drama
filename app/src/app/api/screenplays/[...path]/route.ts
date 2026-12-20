@@ -13,6 +13,7 @@ import {
   WritingRepairSelectionZ,
   WritingScriptTextZ,
 } from "@/lib/screenplay/contracts";
+import { readEpisodeProduction } from "@/services/screenplay/storyboard";
 import { exportWritingDocument } from "@/services/screenplay/export";
 import { acceptWritingPlanDeviation } from "@/services/screenplay/plan-deviation";
 import {
@@ -110,6 +111,18 @@ async function handle(request: NextRequest, context: Context) {
             Object.fromEntries(request.nextUrl.searchParams)
           )
         );
+      if (resource === "production" && !child)
+        return readEpisodeProduction(
+          user,
+          id,
+          z
+            .object({
+              unitKey: z.string().min(1).max(160),
+              revisionId: z.string().min(1).max(128),
+              expectedVersion: z.coerce.number().int().positive(),
+            })
+            .parse(Object.fromEntries(request.nextUrl.searchParams))
+        );
       if (resource === "export" && !child)
         return exportWritingDocument(user, id, request.nextUrl.searchParams);
     }
@@ -133,6 +146,29 @@ async function handle(request: NextRequest, context: Context) {
       const body = await writingBody(request);
       if (resource === "jobs")
         return store.startWritingJob(user, id, JobZ.parse(body));
+      if (resource === "initialize-episodes")
+        return store.initializeWritingEpisodes(
+          user,
+          id,
+          z.object({ expectedVersion: VersionZ }).parse(body).expectedVersion
+        );
+      if (resource === "artifact-draft")
+        return store.saveWritingArtifactDraft(
+          user,
+          id,
+          z
+            .object({
+              kind: z.enum(["skeleton", "plan", "outline", "beats"]),
+              unitKey: z.string().min(1).max(100),
+              expectedVersion: VersionZ,
+              text: z
+                .string()
+                .min(1)
+                .max(100000)
+                .refine((value) => !!value.trim()),
+            })
+            .parse(body)
+        );
       if (resource === "script-draft")
         return store.saveWritingScriptDraft(
           user,

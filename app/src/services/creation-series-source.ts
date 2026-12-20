@@ -1,0 +1,661 @@
+import { resolveStyleId } from "@/lib/prompts/style-packs";
+import type { Prisma } from "@prisma/client";
+import type { CreationRun } from "@/lib/creation-agent";
+import { resolveDialogueDelivery } from "@/lib/dialogue-delivery";
+import { MUSE_MAX_SECONDS } from "@/lib/muse2api-settings";
+import { prisma } from "@/lib/prisma";
+import { currentReview } from "@/lib/screenplay/contracts";
+import { screenplayStoryboardBlock } from "@/lib/screenplay/storyboard-source";
+import { estimateSpeechSeconds } from "@/lib/shot-timing";
+import { stableHash } from "@/lib/stable-hash";
+import {
+  assertBoardTiming,
+  parseTraditionalScript,
+  timedDocumentSchema,
+  timedShotDirectionVisual,
+  validateStoryboardDocument,
+  type TimedEpisode,
+  type SourceScene,
+} from "@/lib/timed-storyboard";
+import {
+  inspectStoryboardTiming,
+  timedDirectorProductionIssue,
+  timedProductionSeconds,
+} from "@/lib/timed-storyboard-editing";
+import {
+  lockWritingWorkspace,
+  snapshotWritingWorkspace,
+  writingJson,
+  writingWorkflowSnapshot,
+} from "./screenplay/store";
+
+type Tx = Prisma.TransactionClient;
+type BoundProject = { projectId: string; revisionId: string };
+type SeriesSource = BoundProject & {
+  sceneCount: number;
+  unconfirmed?: boolean;
+};
+
+function object(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+// 自动拆分仅影响制作副本。保留原句、标点和顺序，追加的动作镜不重复播音。
+function clips(duration: number, dialogue: string | null) {
+  const parts: string[] = [];
+  let text = "";
+  for (const char of dialogue ?? "") {
+    if (text && estimateSpeechSeconds(text + char) > MUSE_MAX_SECONDS) {
+      parts.push(text);
+      text = "";
+    }
+    text += char;
+  }
+  if (text) parts.push(text);
+  const count = Math.max(
+    1,
+    Math.ceil(duration / MUSE_MAX_SECONDS),
+    parts.length
+  );
+  let remaining = duration;
+  return Array.from({ length: count }, (_, i) => {
+    const dialogue = parts[i] || null;
+    const seconds = Math.max(
+      1,
+      Math.ceil(remaining / (count - i)),
+      Math.ceil(estimateSpeechSeconds(dialogue ?? ""))
+    );
+    remaining -= seconds;
+    return { duration: seconds, dialogue };
+  });
+}
+
+type Cast = { id: string; name: string; aliases: string[] }[];
+// 只采用本剧骨架中独占的别名，不按用户角色库全局同名匹配。
+function seriesCast(
+  characters: { id: string; name: string }[],
+  raw: unknown
+): Cast {
+  const roles = Array.isArray(raw) ? raw.map(object) : [];
+  const owners = new Map<string, Set<string>>();
+  for (const role of roles) {
+    if (typeof role.name !== "string" || !Array.isArray(role.aliases)) continue;
+    for (const alias of role.aliases) {
+      if (
+        typeof alias !== "string" ||
+        !alias.trim() ||
+        characters.some((c) => c.name === alias)
+      )
+        continue;
+      const names = owners.get(alias) ?? new Set<string>();
+      names.add(role.name);
+      owners.set(alias, names);
+    }
+  }
+  return characters.map(({ id, name }) => ({
+    id,
+    name,
+    aliases: [
+      name,
+      ...[...owners]
+        .filter(([, names]) => names.size === 1 && names.has(name))
+        .map(([alias]) => alias),
+    ],
+  }));
+}
+
+function speech(label: string, text: string, cast: Cast) {
+  const tag = label
+    .replace(/[（(【[].*$/u, "")
+    .replace(/说$/u, "")
+    .trim();
+  const name = cast.find((c) => c.aliases.includes(tag))?.name ?? tag;
+  const narration = /^(?:【|\[)?(?:旁白|解说)(?:】|\])?$/u.test(label);
+  const delivery = resolveDialogueDelivery(label + "：" + text);
+  const offscreen =
+    narration ||
+    delivery !== "onscreen" ||
+    /电话|画外|听筒|免提|来电人|隔门|客服|心声|独白|[（(· ](?:O\.?S|V\.?O)\b/iu.test(
+      label
+    );
+  if (!narration && offscreen && delivery === "onscreen")
+    label = "VO：" + label;
+  return { name, label, text, narration, offscreen };
+}
+type Speech = ReturnType<typeof speech>;
+
+function soundAndCast(cast: Cast, lines: Speech[], visible: string[]) {
+  const characters = cast.filter(({ name }) => visible.includes(name));
+  const narration =
+    lines
+      .filter((l) => l.narration)
+      .map((l) => l.text)
+      .join("\n") || null;
+  const dialogue =
+    lines
+      .filter((l) => !l.narration)
+      .map((l) => {
+        if (!l.label) return l.text;
+        const raw =
+          lines.length === 1 &&
+          !l.offscreen &&
+          l.name === l.label &&
+          characters.some((c) => c.name === l.name);
+        return raw ? l.text : l.label + "：" + l.text;
+      })
+      .join("\n") || null;
+  return {
+    dialogue,
+    narration,
+    selectedCharacterIds: characters.map((c) => c.id),
+    sceneCharacters: characters.map(({ id: characterId, name }) => ({
+      characterId,
+      dialogue:
+        lines
+          .filter((l) => l.name === name && !l.offscreen)
+          .map((l) => l.text)
+          .join("\n") || null,
+    })),
+  };
+}
+
+// 正文没有导演分镜时，同一场里动作和说话可以同时发生。短问答同镜，
+// 不跨场、不混淆画内外声，避免每个标点或反应动作都产生一段计费视频。
+function draftScenes(scene: SourceScene, cast: Cast) {
+  const groups: { actions: string[]; lines: Speech[]; seconds: number }[] = [];
+  let pending: string[] = [];
+  let camera = "static";
+  const locationKey =
+    scene.location
+      .replace(
+        /^(?:内外|内\/外|内|外)\s+(?:日|夜|清晨|晨|黄昏|昏|傍晚)\s+/u,
+        ""
+      )
+      .trim() || "地点待核对";
+  function group(line?: Speech) {
+    const seconds = line ? estimateSpeechSeconds(line.text) : 0;
+    const prev = groups.at(-1);
+    const together = prev && prev.seconds + seconds + (line ? 0.3 : 0);
+    if (
+      prev &&
+      together !== undefined &&
+      together <= MUSE_MAX_SECONDS &&
+      (!line ||
+        (prev.lines.length < 2 &&
+          prev.lines[0]?.offscreen === line.offscreen &&
+          prev.lines[0]?.narration === line.narration &&
+          (prev.seconds < 4.5 || seconds < 2.5))) &&
+      [...prev.actions, ...pending].join("").length <= 105
+    ) {
+      prev.actions.push(...pending);
+      if (line) prev.lines.push(line);
+      prev.seconds = together;
+    } else {
+      groups.push({ actions: pending, lines: line ? [line] : [], seconds });
+    }
+    pending = [];
+  }
+  for (const item of scene.lines) {
+    if (item.kind === "action") {
+      if (item.text.startsWith("【运镜】")) {
+        camera = item.text.slice(4).trim() || camera;
+        continue;
+      }
+      if (pending.length && pending.join("").length + item.text.length > 105)
+        group();
+      pending.push(item.text);
+    } else {
+      for (const part of clips(1, item.text))
+        if (part.dialogue)
+          group(speech(item.speaker ?? "", part.dialogue, cast));
+    }
+  }
+  if (pending.length) group();
+  return groups.map(({ lines, actions, seconds }, index) => {
+    const action = actions.join(" ");
+    const speakers = lines.filter((l) => !l.offscreen).map((l) => l.name);
+    const named = cast
+      .filter(
+        (c) =>
+          !lines.some((l) => l.offscreen && l.name === c.name) &&
+          c.aliases.some((alias) => alias.length >= 2 && action.includes(alias))
+      )
+      .map((c) => c.name);
+    const visible = [...new Set([...named, ...speakers])];
+    const focus = speakers.length
+      ? speakers.join("、") +
+        (speakers.length === 1 ? "开口，听者不跟读。" : "依次开口。")
+      : lines.length
+        ? "保持发声者在画外，画面表现听者反应，人物不做口型。"
+        : "";
+    const opening = actions[0] || focus;
+    return {
+      ...soundAndCast(cast, lines, visible),
+      duration: Math.min(
+        MUSE_MAX_SECONDS,
+        Math.max(3, Math.ceil(seconds + 0.2), Math.ceil(action.length / 18))
+      ),
+      description: [scene.location, opening, actions.length && focus]
+        .filter(Boolean)
+        .join("。"),
+      locationKey,
+      shotType: speakers.length === 1 ? "近景" : index === 0 ? "全景" : "中景",
+      actionBeat: actions.slice(1).join(" ") || null,
+      lighting: "沿用本场光源和人物站位",
+      cameraMovement: camera,
+    };
+  });
+}
+
+function boardScenes(board: TimedEpisode, cast: Cast) {
+  return board.scenes.flatMap((scene) =>
+    scene.segments.flatMap((segment) =>
+      segment.shots.flatMap((shot) => {
+        const description = timedShotDirectionVisual(shot);
+        const visible = shot.direction?.characters.map(({ name }) => name);
+        return clips(timedProductionSeconds(shot), shot.dialogue ?? null).map(
+          (part) => {
+            const lines = part.dialogue
+              ? [speech(shot.speaker ?? "", part.dialogue, cast)]
+              : [];
+            const names =
+              visible ??
+              cast
+                .filter(
+                  ({ name }) =>
+                    ((description.includes(name) ||
+                      scene.characters.includes(name)) &&
+                      !lines.some((l) => l.offscreen && l.name === name)) ||
+                    lines.some((l) => !l.offscreen && l.name === name)
+                )
+                .map((c) => c.name);
+            return {
+              ...soundAndCast(cast, lines, names),
+              duration: part.duration,
+              description,
+              locationKey: scene.location,
+              shotType: shot.shotSize,
+              actionBeat: shot.direction?.performance ?? shot.action ?? null,
+              lighting: shot.lighting,
+              cameraMovement: shot.camera,
+            };
+          }
+        );
+      })
+    )
+  );
+}
+
+const sceneFields = {
+  order: true,
+  description: true,
+  dialogue: true,
+  narration: true,
+  duration: true,
+  shotType: true,
+  locationKey: true,
+  actionBeat: true,
+  lighting: true,
+  cameraMovement: true,
+  selectedCharacterIds: true,
+  sceneCharacters: {
+    select: { characterId: true, dialogue: true },
+    orderBy: { characterId: "asc" },
+  },
+} satisfies Prisma.SceneSelect;
+
+async function timedRevision(tx: Tx, userId: string, scope: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"timed-storyboard:" + userId + ":" + scope},0))`;
+  return tx.timedStoryboardRevision.findFirst({
+    where: { userId, scope },
+    orderBy: { version: "desc" },
+  });
+}
+
+async function source(
+  tx: Tx,
+  userId: string,
+  run: CreationRun,
+  episode: number,
+  expected?: BoundProject
+): Promise<SeriesSource> {
+  const result = run.result;
+  const originId = result?.episodes[episode - 1]?.projectId;
+  const workspaceId = run.writingWorkspaceId ?? result?.screenplayId;
+  const unitKey = "episode-" + episode;
+  const label = "第 " + episode + " 集";
+  const changed = label + "正文、分镜或制作项目已更新，请重新生成制作计划。";
+  if (
+    !result ||
+    !originId ||
+    !workspaceId ||
+    !result.screenplayId ||
+    result.storyboardId !== "standalone:" + run.id
+  )
+    throw new Error(label + "缺少关联的创作项目。");
+  const workspace = await lockWritingWorkspace(tx, userId, workspaceId);
+  if (workspace.operationId !== "creation:" + run.id)
+    throw new Error("剧本不属于当前创作项目。");
+  const snapshot = writingWorkflowSnapshot(
+    await snapshotWritingWorkspace(tx, userId, workspaceId)
+  );
+  const unit = snapshot.units.find(
+    (u) => u.key === unitKey && u.order === episode && u.unitType === "episode"
+  );
+  const script = snapshot.artifacts.find(
+    (a) => a.unitKey === unitKey && a.kind === "script"
+  );
+  if (
+    !unit ||
+    !script?.text.trim() ||
+    !script.revisionId ||
+    script.stale ||
+    script.projectionStatus !== "current" ||
+    (expected && script.revisionId !== expected.revisionId)
+  )
+    throw new Error(changed);
+  if (script.locked)
+    throw new Error(label + "正文已锁定，请先在剧本撰写核对。");
+  if (
+    script.review &&
+    (!currentReview(script) ||
+      script.review.issues?.some((issue) => issue.severity === "critical"))
+  )
+    throw new Error(label + "当前正文尚未通过审核，请先核对审核意见。");
+  const revisionId = script.revisionId;
+  const revision = await tx.writingRevision.findFirst({
+    where: { id: revisionId, artifactId: script.id, candidate: false },
+    select: { source: true, inputManifest: true },
+  });
+  if (
+    !revision ||
+    script.contentHash !==
+      stableHash({ content: script.content, text: script.text })
+  )
+    throw new Error(changed);
+  const manifest = object(revision.inputManifest);
+  if (manifest.hookReview && object(manifest.hookReview).status !== "PASS")
+    throw new Error(label + "开篇审核尚未通过，请先完成审核。");
+  // 整剧制作允许明确标注的纯 Agent 草稿，人工稿继续走人工确认，不改写任何写作状态。
+  if (
+    !script.confirmed &&
+    (revision.source !== "ai_agent" ||
+      !["creation_agent", "editorial_adaptation"].includes(
+        String(manifest.source)
+      ) ||
+      (await tx.writingRevision.count({
+        where: {
+          artifactId: script.id,
+          candidate: false,
+          source: { not: "ai_agent" },
+        },
+      })))
+  )
+    throw new Error(label + "含未确认的人工稿，请先在剧本撰写确认当前版本。");
+
+  const original = await tx.project.findFirst({
+    where: {
+      id: originId,
+      userId,
+      episodeNumber: episode,
+      seriesId: result.seriesId,
+      series: { userId },
+    },
+    select: {
+      id: true,
+      inputText: true,
+      generationParams: true,
+      style: true,
+      aspectRatio: true,
+      characters: {
+        select: {
+          character: { select: { id: true, userId: true, name: true } },
+        },
+        orderBy: { characterId: "asc" },
+      },
+      locations: {
+        select: { locationKey: true, description: true, imageUrl: true },
+      },
+      scenes: { select: sceneFields, orderBy: { order: "asc" } },
+    },
+  });
+  const params = object(original?.generationParams);
+  if (
+    !original ||
+    params.creationRunId !== run.id ||
+    // 旧回执和原项目指向导入副本，当前正文由上面的创作任务归属锁定。
+    params.screenplayId !== result.screenplayId ||
+    original.characters.some(({ character }) => character.userId !== userId)
+  )
+    throw new Error(label + "原项目或角色归属已变化，请核对后重试。");
+  const cast = seriesCast(
+    original.characters.map(({ character }) => character),
+    snapshot.artifacts.find(
+      (a) => a.kind === "skeleton" && a.unitKey === "global" && !a.stale
+    )?.content.characters
+  );
+  const resultFor = (projectId: string, sceneCount: number) => {
+    if (expected && expected.projectId !== projectId) throw new Error(changed);
+    if (!sceneCount || sceneCount > 100)
+      throw new Error(label + "需要 1 到 100 个制作镜头，请先核对分镜。");
+    return {
+      projectId,
+      revisionId,
+      sceneCount,
+      unconfirmed: !script.confirmed,
+    };
+  };
+
+  const text = screenplayStoryboardBlock(episode, unit.title, script.text);
+  const initial =
+    script.revisionNumber === 1 &&
+    manifest.source === "creation_agent" &&
+    script.text === original.inputText;
+  const latest = await timedRevision(
+    tx,
+    userId,
+    "standalone:script-" + revisionId
+  );
+  let published = latest;
+  let board: TimedEpisode | undefined;
+  if (latest) {
+    const doc = timedDocumentSchema.parse(latest.document);
+    const binding = doc.screenplay;
+    const production = binding?.production;
+    if (
+      !binding ||
+      binding.workspaceId !== workspaceId ||
+      binding.unitKey !== unitKey ||
+      binding.revisionId !== revisionId ||
+      doc.source !== text ||
+      doc.mode !== "script" ||
+      (production &&
+        (production.contentHash !== script.contentHash ||
+          production.dependenciesHash !== script.dependenciesHash ||
+          production.storyboardSourceHash !== stableHash(text)))
+    )
+      throw new Error(changed);
+    const selected = doc.boards.find((b) => b.episodeId === String(episode));
+    if (!selected)
+      throw new Error(label + "时间分镜未完成，请先保存当前集分镜。");
+    if (!initial) validateStoryboardDocument(doc);
+    board = selected;
+  } else if (initial) {
+    published = await timedRevision(tx, userId, result.storyboardId);
+    if (!published) throw new Error(changed);
+    const selected = timedDocumentSchema
+      .parse(published.document)
+      .boards.find((b) => b.episodeId === unitKey);
+    if (!selected) throw new Error(changed);
+    const needsVoice = selected.scenes.some((s) =>
+      s.segments.some((segment) =>
+        segment.shots.some(
+          (shot) =>
+            shot.dialogue &&
+            speech(shot.speaker ?? "", shot.dialogue, cast).offscreen
+        )
+      )
+    );
+    if (
+      published.version === 1 &&
+      !needsVoice &&
+      original.scenes.every(
+        (scene) =>
+          scene.duration <= MUSE_MAX_SECONDS &&
+          scene.duration >= estimateSpeechSeconds(scene.dialogue ?? "")
+      )
+    )
+      return resultFor(originId, original.scenes.length);
+    board = selected;
+  }
+  let planned: ReturnType<typeof boardScenes>;
+  if (!board) {
+    const { episodes } = parseTraditionalScript(
+      text.replace(/^出场人物[：:]/gmu, "人物：")
+    );
+    if (episodes.length !== 1 || episodes[0].id !== String(episode))
+      throw new Error(label + "场次编号与正文不匹配，请先核对。");
+    planned = episodes[0].scenes.flatMap((scene) => draftScenes(scene, cast));
+  } else {
+    assertBoardTiming(board);
+    const issue = timedDirectorProductionIssue(board);
+    if (issue) throw new Error(label + issue);
+    if (
+      (latest || (published && published.version > 1)) &&
+      inspectStoryboardTiming(board, { forProduction: true }).length
+    )
+      throw new Error(label + "时间分镜有对白时长或连戏问题，请先核对。");
+    planned = boardScenes(board, cast);
+  }
+  const rows = planned.map((scene, index) => ({
+    ...scene,
+    order: index + 1,
+  }));
+  const writingSource = {
+    workspaceId,
+    unitKey,
+    revisionId,
+    contentHash: script.contentHash,
+    dependenciesHash: script.dependenciesHash,
+  };
+  const provenance = {
+    // 真人画风旧版副本可能带有漫画首帧和旧审核，隔离旧产物并保留原有编辑历史。
+    ...(resolveStyleId(original.style) === "realistic" && {
+      liveActionReview: 1,
+      style: original.style,
+    }),
+    originId,
+    writingSource,
+    storyboard: published && {
+      scope: published.scope,
+      version: published.version,
+      episodeId: board?.episodeId,
+    },
+  };
+  const key = stableHash(provenance);
+
+  // 写作工作区锁串行化并发准备。只复用输入仍相同的副本，图像、视频等生成结果不参与比较。
+  const saved = await tx.project.findFirst({
+    where: {
+      userId,
+      generationParams: { path: ["creationSeriesSource", "key"], equals: key },
+    },
+    select: {
+      id: true,
+      inputText: true,
+      generationParams: true,
+      scenes: {
+        select: {
+          ...sceneFields,
+          videoUrl: true,
+          videoStatus: true,
+          imageUrl: true,
+        },
+        orderBy: { order: "asc" },
+      },
+    },
+  });
+  if (saved) {
+    // 地点工具会补齐物理地点，视频成功会回填实测片长。这些输出不可覆盖对白、动作或其他预算输入。
+    const inputs = saved.scenes.map(
+      ({ videoUrl, videoStatus, imageUrl, ...scene }, index) => {
+        const planned = rows[index];
+        if (!planned) return scene;
+        if (videoStatus === "COMPLETED" && videoUrl && scene.duration > 0)
+          scene.duration = planned.duration;
+        if (!planned.locationKey || imageUrl || videoUrl)
+          scene.locationKey = planned.locationKey;
+        return scene;
+      }
+    );
+    if (
+      saved.inputText !== script.text ||
+      stableHash(object(saved.generationParams).writingSource) !==
+        stableHash(writingSource) ||
+      stableHash(inputs) !== stableHash(rows)
+    )
+      throw new Error(
+        label +
+          "制作副本已经手工改动，请先在制作项目核对镜头或从当前正文另存新版。"
+      );
+    return resultFor(saved.id, saved.scenes.length);
+  }
+  if (expected) throw new Error(changed);
+  const project = await tx.project.create({
+    data: {
+      userId,
+      title: `${workspace.title} · 第${episode}集 · 正文 v${script.revisionNumber}`,
+      inputText: script.text,
+      style: original.style,
+      aspectRatio: original.aspectRatio,
+      generationParams: writingJson({
+        creationRunId: run.id,
+        screenplayId: workspaceId,
+        seriesId: result.seriesId,
+        episodeNumber: episode,
+        assetIds: result.assetIds,
+        writingSource,
+        creationSeriesSource: { ...provenance, key },
+      }),
+      characters: { create: cast.map((c) => ({ characterId: c.id })) },
+      locations: {
+        create: original.locations.filter(({ locationKey }) =>
+          rows.some((row) => row.locationKey === locationKey)
+        ),
+      },
+      scenes: {
+        create: rows.map(({ sceneCharacters, ...row }) => ({
+          ...row,
+          sceneCharacters: { create: sceneCharacters },
+        })),
+      },
+    },
+    select: { id: true },
+  });
+  return resultFor(project.id, rows.length);
+}
+
+export async function prepareSeriesSource(
+  userId: string,
+  run: CreationRun,
+  episode: number
+): Promise<SeriesSource> {
+  return prisma.$transaction((tx) => source(tx, userId, run, episode), {
+    timeout: 30000,
+  });
+}
+
+export async function assertSeriesSource(
+  userId: string,
+  run: CreationRun,
+  episode: number,
+  projectId: string,
+  revisionId: string
+): Promise<void> {
+  await prisma.$transaction(
+    (tx) => source(tx, userId, run, episode, { projectId, revisionId }),
+    { timeout: 30000 }
+  );
+}

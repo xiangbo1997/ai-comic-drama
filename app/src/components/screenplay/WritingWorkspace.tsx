@@ -55,6 +55,7 @@ import {
 import {
   estimateWritingCalls,
   hasCurrentReview,
+  isSavedWritingArtifact,
   MAX_WRITING_CALLS,
   writingJobStage,
   writingPartProgress,
@@ -69,6 +70,7 @@ import { WritingStageSettings } from "./WritingStageSettings";
 import { writingSettingsForJob } from "@/lib/screenplay/settings";
 import { WritingAuthors } from "./WritingAuthors";
 import { WritingReferences } from "./WritingReferences";
+import { EpisodeProductionPanel } from "./EpisodeProductionPanel";
 import { WritingArtifactEditor } from "./WritingArtifactEditor";
 import { WritingActionButton } from "./WritingActionButton";
 import { WritingReviewPanel } from "./WritingReviewPanel";
@@ -137,13 +139,13 @@ const ACTIVE_JOB_LABELS: Record<string, string> = {
 type AutoButton = "header" | "part" | "remaining";
 
 function restoredLocation(key: string): {
-  stage: number;
+  stage: number | null;
   unitKey: string;
   part: string;
 } {
-  const fallback = { stage: 0, unitKey: "", part: "" };
+  const fallback = { stage: null, unitKey: "", part: "" };
   if (typeof window === "undefined") return fallback;
-  let saved = fallback;
+  let saved: { stage: number | null; unitKey: string; part: string } = fallback;
   try {
     const raw = JSON.parse(sessionStorage.getItem(key) ?? "null");
     if (
@@ -181,6 +183,8 @@ export function WritingWorkspace({
   const locationKey = `screenplay-location:${accountId}:${id}`;
   const [initialLocation] = useState(() => restoredLocation(locationKey));
   const [requestedStage, setStage] = useState(initialLocation.stage);
+  const [initializing, setInitializing] = useState(false);
+  const [supplementing, setSupplementing] = useState(false);
   const [selected, setSelected] = useState(initialLocation.unitKey);
   const [selectedPart, setSelectedPart] = useState(initialLocation.part);
   const [skeletonOptionCount, setSkeletonOptionCount] = useState(1);
@@ -254,8 +258,23 @@ export function WritingWorkspace({
   );
   const canVisitDownstream =
     !!draftSnapshot?.requirementsBaseline || hasHistoryDownstream;
-  const stage = draftSnapshot && !canVisitDownstream ? 0 : requestedStage;
+  const hasLoadedSnapshot = !!draftSnapshot;
+  const defaultStage =
+    draftSnapshot?.artifacts.some(
+      (item) => item.kind === "script" && isSavedWritingArtifact(item)
+    ) &&
+    !draftSnapshot.artifacts.some(
+      (item) =>
+        (item.kind === "skeleton" || item.kind === "plan") &&
+        isSavedWritingArtifact(item)
+    )
+      ? 3
+      : 0;
+  // 首次按已有稿件决定入口，之后由用户选页。
+  if (hasLoadedSnapshot && requestedStage === null) setStage(defaultStage);
+  const stage = canVisitDownstream ? (requestedStage ?? defaultStage) : 0;
   useEffect(() => {
+    if (!hasLoadedSnapshot) return;
     const url = new URL(window.location.href);
     url.searchParams.set("stage", STAGE_KEYS[stage]);
     if (selected) url.searchParams.set("unit", selected);
@@ -271,7 +290,7 @@ export function WritingWorkspace({
     } catch {
       // 关闭会话存储后仍可以通过当前地址恢复位置。
     }
-  }, [locationKey, selected, selectedPart, stage]);
+  }, [hasLoadedSnapshot, locationKey, selected, selectedPart, stage]);
   const budget =
     editedBudget?.id === id
       ? editedBudget.value
@@ -498,6 +517,33 @@ export function WritingWorkspace({
   const plan = snapshot.artifacts.find(
     (a) => a.kind === "plan" && a.unitKey === "global"
   );
+  const currentOutline = snapshot.artifacts.find(
+    (a) => a.kind === "outline" && a.unitKey === selectedKey
+  );
+  const currentBeats = snapshot.artifacts.find(
+    (a) => a.kind === "beats" && a.unitKey === selectedKey
+  );
+  const savedScript = isSavedWritingArtifact(currentScript);
+  const showSavedScriptFirst =
+    savedScript &&
+    !(
+      isSavedWritingArtifact(currentOutline) &&
+      isSavedWritingArtifact(currentBeats)
+    );
+  const planningDownloads = [
+    { kind: "skeleton", label: "故事骨架", artifact: skeleton },
+    { kind: "plan", label: "全剧规划", artifact: plan },
+    {
+      kind: "outline",
+      label: `当前${unitLabel(snapshot.settings)}大纲`,
+      artifact: currentOutline,
+    },
+    {
+      kind: "beats",
+      label: `当前${unitLabel(snapshot.settings)}节拍`,
+      artifact: currentBeats,
+    },
+  ].filter(({ artifact }) => isSavedWritingArtifact(artifact));
   const planApproved = !!plan && hasCurrentReview(plan);
   const finalReady = planApproved && writingProgress(snapshot).reviewComplete;
   const finalReview = snapshot.finalReview;
@@ -509,16 +555,21 @@ export function WritingWorkspace({
   };
   const quality = writingQualityOverview(snapshot);
   const production =
-    stage === 4 &&
+    (stage === 4 || stage === 3) &&
     currentUnit &&
     currentScript?.revisionId &&
     currentScript.text.trim()
-      ? writingProductionManifest(
-          currentScript,
-          currentUnit,
-          snapshot.settings.specification
-        )
+      ? writingProductionManifest(currentScript, currentUnit, snapshot)
       : null;
+  const episodePanel =
+    production && currentUnit?.unitType === "episode" ? (
+      <EpisodeProductionPanel
+        key={`${production.source.revisionId}:${snapshot.version}`}
+        manifest={production}
+        dirty={hasUnsaved}
+        disabled={hasUnsaved || busy || active}
+      />
+    ) : null;
   const parts = writingPartProgress(snapshot);
   const part =
     parts.find((part) => part.id === selectedPart) ??
@@ -630,8 +681,12 @@ export function WritingWorkspace({
         ]
       : [
           ["体裁", specificationLabel(snapshot.settings)],
-          ["标签", `${snapshot.settings.tags.length} 个`],
-          ["参考书", `${snapshot.references.length} 份`],
+          ...(snapshot.settings.tags.length
+            ? [["标签", `${snapshot.settings.tags.length} 个`]]
+            : []),
+          ...(snapshot.references.length
+            ? [["参考书", `${snapshot.references.length} 份`]]
+            : []),
           [
             "故事骨架",
             skeleton
@@ -669,16 +724,20 @@ export function WritingWorkspace({
           </div>
         ))}
       </dl>
-      <p>
-        修复问题 P0 {quality.counts.P0} · P1 {quality.counts.P1} · P2{" "}
-        {quality.counts.P2}
-      </p>
-      <p>
-        跨集修复 {quality.counts.crossEpisode} · 待核实{" "}
-        {quality.counts.verification}
-      </p>
       {quality.latestReview && (
-        <p>当前审核 {new Date(quality.latestReview).toLocaleString("zh-CN")}</p>
+        <>
+          <p>
+            修复问题 P0 {quality.counts.P0} · P1 {quality.counts.P1} · P2{" "}
+            {quality.counts.P2}
+          </p>
+          <p>
+            跨集修复 {quality.counts.crossEpisode} · 待核实{" "}
+            {quality.counts.verification}
+          </p>
+          <p>
+            当前审核 {new Date(quality.latestReview).toLocaleString("zh-CN")}
+          </p>
+        </>
       )}
       {quality.latestRepair && (
         <p>
@@ -709,7 +768,11 @@ export function WritingWorkspace({
         kind={kind}
         unitKey={key}
         label={label}
-        blockedBy={blockedBy && JOB_ACTIONS[blockedBy]}
+        blockedBy={
+          kind === "skeleton" && (!requirementsBaseline || requiresNewBaseline)
+            ? "故事需求基准"
+            : blockedBy && JOB_ACTIONS[blockedBy]
+        }
         onContinueToPlan={
           kind === "skeleton" && writingUpstreamReady(skeleton)
             ? () => selectStage(2)
@@ -735,6 +798,93 @@ export function WritingWorkspace({
       />
     );
   };
+  const scriptEditor = (
+    <div key="script" className="space-y-4">
+      <WritingPlanDeviations
+        candidate={currentScript?.candidate}
+        planRevisionId={plan?.revisionId}
+        blocked={busy || active || hasUnsaved}
+        onAccept={(candidateRevisionId, eventId) =>
+          perform(`${writingUrl(id)}/accept-deviation`, {
+            unitKey: selectedKey,
+            candidateRevisionId,
+            eventId,
+            expectedVersion: snapshot.version,
+          })
+        }
+      />
+      {editor("script", selectedKey, "传统剧本")}
+      {episodePanel}
+      {savedScript && currentScript && (
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={`${writingUrl(id)}/export?format=txt&unitKey=${encodeURIComponent(selectedKey)}`}
+            className={`${WRITING_BUTTON} inline-flex items-center gap-1`}
+          >
+            <Download size={14} />
+            下载当前{unitLabel(snapshot.settings)}剧本 TXT
+          </a>
+          {currentUnit?.unitType === "episode" && (
+            <WritingActionButton
+              className={WRITING_PRIMARY}
+              pending={openingStoryboard}
+              pendingLabel="正在打开本集分镜…"
+              disabled={
+                busy ||
+                active ||
+                hasUnsaved ||
+                !production ||
+                production.blockers.length > 0
+              }
+              onClick={() => {
+                if (openingStoryboardRef.current) return;
+                openingStoryboardRef.current = true;
+                setOpeningStoryboard(true);
+                setStoryboardError("");
+                void writingRequest<{ href: string }>("/api/timed-storyboard", {
+                  action: "prepare-screenplay",
+                  expectedVersion: snapshot.version,
+                  workspaceId: id,
+                  unitKey: selectedKey,
+                  revisionId: currentScript.revisionId,
+                })
+                  .then(({ href }) => window.location.assign(href))
+                  .catch((error: Error) => {
+                    setStoryboardError(error.message);
+                    openingStoryboardRef.current = false;
+                    setOpeningStoryboard(false);
+                  });
+              }}
+            >
+              打开本集分镜
+            </WritingActionButton>
+          )}
+          {storyboardError && (
+            <p role="alert" className="text-destructive w-full text-sm">
+              {storyboardError}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+  const outlineEditor =
+    !savedScript ||
+    supplementing ||
+    planApproved ||
+    isSavedWritingArtifact(currentOutline) ||
+    currentOutline?.candidate
+      ? editor("outline", selectedKey, "本单元大纲")
+      : null;
+  const beatsEditor =
+    !savedScript ||
+    supplementing ||
+    planApproved ||
+    isSavedWritingArtifact(currentOutline) ||
+    isSavedWritingArtifact(currentBeats) ||
+    currentBeats?.candidate
+      ? editor("beats", selectedKey, "节拍毛坯")
+      : null;
   return (
     <div className="container mx-auto max-w-[1480px] space-y-4 px-4 py-6 sm:px-6">
       <Link
@@ -1184,23 +1334,6 @@ export function WritingWorkspace({
           )}
           {stage === 1 && (
             <div className="space-y-3">
-              <WritingStageSettings
-                key="skeletonReview"
-                scope="skeletonReview"
-                snapshot={draftSnapshot}
-                disabled={
-                  busy ||
-                  !!snapshot.activeJob ||
-                  Object.entries(dirtyIds).some(
-                    ([key, dirty]) => key !== "skeletonSettings" && dirty
-                  )
-                }
-                onSnapshot={apply}
-                onReload={() => void query.refetch()}
-                onDirtyChange={(dirty) =>
-                  setDirtyIds((prev) => ({ ...prev, skeletonSettings: dirty }))
-                }
-              />
               <section
                 aria-label="生成骨架与人物"
                 className="border-border space-y-3 rounded-xl border p-4 text-sm"
@@ -1293,6 +1426,23 @@ export function WritingWorkspace({
                 )}
               </section>
               {editor("skeleton", "global", "故事骨架")}
+              <WritingStageSettings
+                key="skeletonReview"
+                scope="skeletonReview"
+                snapshot={draftSnapshot}
+                disabled={
+                  busy ||
+                  !!snapshot.activeJob ||
+                  Object.entries(dirtyIds).some(
+                    ([key, dirty]) => key !== "skeletonSettings" && dirty
+                  )
+                }
+                onSnapshot={apply}
+                onReload={() => void query.refetch()}
+                onDirtyChange={(dirty) =>
+                  setDirtyIds((prev) => ({ ...prev, skeletonSettings: dirty }))
+                }
+              />
             </div>
           )}
           {stage === 2 && (
@@ -1326,51 +1476,103 @@ export function WritingWorkspace({
                 }
               />
               {editor("plan", "global", "全剧规划")}
-              <WritingStoryCanvas
-                snapshot={snapshot}
-                selected={selectedKey}
-                onSnapshot={apply}
-                onError={error}
-                onDirtyChange={(dirty) =>
-                  setDirtyIds((prev) => ({ ...prev, canvas: dirty }))
-                }
-                blocked={
-                  busy ||
-                  active ||
-                  Object.entries(dirtyIds).some(
-                    ([key, dirty]) => key !== "canvas" && dirty
-                  )
-                }
-                onSelect={(key) => {
-                  if (hasUnsaved) {
-                    error("请先保存当前修改，再切换写作单元。");
-                    return;
-                  }
-                  setSelected(key);
-                  setStage(3);
-                }}
-              />
+              {isSavedWritingArtifact(plan) &&
+                plan?.projectionStatus === "current" && (
+                  <WritingStoryCanvas
+                    snapshot={snapshot}
+                    selected={selectedKey}
+                    onSnapshot={apply}
+                    onError={error}
+                    onDirtyChange={(dirty) =>
+                      setDirtyIds((prev) => ({ ...prev, canvas: dirty }))
+                    }
+                    blocked={
+                      busy ||
+                      active ||
+                      Object.entries(dirtyIds).some(
+                        ([key, dirty]) => key !== "canvas" && dirty
+                      )
+                    }
+                    onSelect={(key) => {
+                      if (hasUnsaved) {
+                        error("请先保存当前修改，再切换写作单元。");
+                        return;
+                      }
+                      setSelected(key);
+                      setStage(3);
+                    }}
+                  />
+                )}
             </div>
           )}
           {stage === 3 && (
             <div className="space-y-7">
-              <WritingStageSettings
-                key="screenplay"
-                scope="screenplay"
-                snapshot={draftSnapshot}
-                disabled={
-                  busy ||
-                  active ||
-                  Object.entries(dirtyIds).some(
-                    ([key, dirty]) => key !== "screenplaySkills" && dirty
-                  )
-                }
-                onSnapshot={apply}
-                onReload={() => void query.refetch()}
-                onDirtyChange={(dirty) =>
-                  setDirtyIds((prev) => ({ ...prev, screenplaySkills: dirty }))
-                }
-              />
+              {snapshot.units.length ? (
+                <>
+                  {selection}
+                  {currentUnit?.summary && (
+                    <p className="text-muted-foreground text-sm">
+                      {currentUnit.summary}
+                    </p>
+                  )}
+                  {(!outlineEditor || !beatsEditor) && (
+                    <button
+                      className={WRITING_BUTTON}
+                      onClick={() => setSupplementing(true)}
+                    >
+                      补写本集大纲与节拍
+                    </button>
+                  )}
+                  <div className="space-y-8">
+                    {showSavedScriptFirst
+                      ? [scriptEditor, outlineEditor, beatsEditor]
+                      : [outlineEditor, beatsEditor, scriptEditor]}
+                  </div>
+                </>
+              ) : (
+                <div className="text-muted-foreground space-y-3 py-12 text-center">
+                  <BookOpen size={30} className="mx-auto" />
+                  {requirementsBaseline?.creativeSettings.specification
+                    .medium === "short_drama" ? (
+                    <>
+                      <p>
+                        可先按确认的集数建立空白分集，直接写大纲、节拍或正文。后续规划按集号关联稿件。
+                      </p>
+                      <WritingActionButton
+                        className={WRITING_PRIMARY}
+                        disabled={active || busy || hasUnsaved}
+                        pending={initializing}
+                        pendingLabel="正在建立空白分集…"
+                        onClick={async () => {
+                          setInitializing(true);
+                          await perform(
+                            `${writingUrl(id)}/initialize-episodes`,
+                            { expectedVersion: snapshot.version }
+                          );
+                          setInitializing(false);
+                        }}
+                      >
+                        建立{" "}
+                        {
+                          requirementsBaseline.creativeSettings.specification
+                            .episodeCount
+                        }{" "}
+                        集空白稿
+                      </WritingActionButton>
+                    </>
+                  ) : (
+                    <p>
+                      先完成骨架和全剧规划，逐集/场/段写作单元会保存在这里。
+                    </p>
+                  )}
+                  <button
+                    className={WRITING_BUTTON}
+                    onClick={() => selectStage(2)}
+                  >
+                    前往全剧规划
+                  </button>
+                </div>
+              )}
               <section
                 className="border-border space-y-3 rounded-xl border p-4"
                 aria-label="分段续写"
@@ -1411,7 +1613,9 @@ export function WritingWorkspace({
                 ) : (
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-muted-foreground text-sm">
-                      当前规划尚未通过有效审核，请先完成规划审核再按段续写。
+                      {isSavedWritingArtifact(plan)
+                        ? "当前规划尚未通过有效审核，请先完成规划审核再按段续写。"
+                        : "保存并审核全剧规划后，即可按段续写。"}
                     </p>
                     {snapshot.units.length > 0 && (
                       <button
@@ -1460,145 +1664,104 @@ export function WritingWorkspace({
                   本段按当前规划版本逐单元保存，已完成且审核有效的稿件会跳过；锁定或未知问题先停下核对。自动写完剩余将切换为全剧范围，不覆盖已有有效稿。
                 </p>
               </section>
-              {snapshot.units.length ? (
-                <>
-                  {selection}
-                  <p className="text-muted-foreground text-sm">
-                    {currentUnit?.summary}
-                  </p>
-                  <div className="space-y-8">
-                    {editor("outline", selectedKey, "本单元大纲")}
-                    <hr className="border-border" />
-                    {editor("beats", selectedKey, "节拍毛坯")}
-                    <hr className="border-border" />
-                    <WritingPlanDeviations
-                      candidate={currentScript?.candidate}
-                      planRevisionId={plan?.revisionId}
-                      blocked={busy || active || hasUnsaved}
-                      onAccept={(candidateRevisionId, eventId) =>
-                        perform(`${writingUrl(id)}/accept-deviation`, {
-                          unitKey: selectedKey,
-                          candidateRevisionId,
-                          eventId,
-                          expectedVersion: snapshot.version,
-                        })
-                      }
-                    />
-                    {editor("script", selectedKey, "传统剧本")}
-                    {currentScript?.revisionId && currentScript.text.trim() && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <a
-                          href={`${writingUrl(id)}/export?format=txt&unitKey=${encodeURIComponent(selectedKey)}`}
-                          className={`${WRITING_BUTTON} inline-flex items-center gap-1`}
-                        >
-                          <Download size={14} />
-                          下载当前{unitLabel(snapshot.settings)}剧本 TXT
-                        </a>
-                        {currentUnit?.unitType === "episode" && (
-                          <WritingActionButton
-                            className={WRITING_PRIMARY}
-                            pending={openingStoryboard}
-                            pendingLabel="正在打开本集分镜…"
-                            disabled={
-                              busy ||
-                              active ||
-                              hasUnsaved ||
-                              currentScript.stale ||
-                              currentScript.projectionStatus !== "current" ||
-                              !(
-                                currentScript.confirmed ||
-                                currentReview(currentScript)
-                              )
-                            }
-                            onClick={() => {
-                              if (openingStoryboardRef.current) return;
-                              openingStoryboardRef.current = true;
-                              setOpeningStoryboard(true);
-                              setStoryboardError("");
-                              void writingRequest<{ href: string }>(
-                                "/api/timed-storyboard",
-                                {
-                                  action: "prepare-screenplay",
-                                  workspaceId: id,
-                                  unitKey: selectedKey,
-                                  revisionId: currentScript.revisionId,
-                                }
-                              )
-                                .then(({ href }) =>
-                                  window.location.assign(href)
-                                )
-                                .catch((error: Error) => {
-                                  setStoryboardError(error.message);
-                                  openingStoryboardRef.current = false;
-                                  setOpeningStoryboard(false);
-                                });
-                            }}
-                          >
-                            打开本集分镜
-                          </WritingActionButton>
-                        )}
-                        {currentUnit?.unitType === "episode" &&
-                          (currentScript.stale ||
-                            currentScript.projectionStatus !== "current" ||
-                            !(
-                              currentScript.confirmed ||
-                              currentReview(currentScript)
-                            )) && (
-                            <p className="text-muted-foreground w-full text-xs">
-                              审核通过或人工确认当前正文后可打开本集分镜。
-                            </p>
-                          )}
-                        {storyboardError && (
-                          <p
-                            role="alert"
-                            className="text-destructive w-full text-sm"
-                          >
-                            {storyboardError}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div className="text-muted-foreground space-y-3 py-12 text-center">
-                  <BookOpen size={30} className="mx-auto" />
-                  <p>先完成骨架和全剧规划，逐集/场/段写作单元会保存在这里。</p>
-                  <button
-                    className={WRITING_BUTTON}
-                    onClick={() => selectStage(2)}
-                  >
-                    前往全剧规划
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-          {stage === 4 && (
-            <div className="space-y-6">
               <WritingStageSettings
-                key="finalReview"
-                scope="finalReview"
+                key="screenplay"
+                scope="screenplay"
                 snapshot={draftSnapshot}
                 disabled={
                   busy ||
                   active ||
                   Object.entries(dirtyIds).some(
-                    ([key, dirty]) => key !== "finalReviewSkills" && dirty
+                    ([key, dirty]) => key !== "screenplaySkills" && dirty
                   )
                 }
                 onSnapshot={apply}
                 onReload={() => void query.refetch()}
                 onDirtyChange={(dirty) =>
-                  setDirtyIds((prev) => ({ ...prev, finalReviewSkills: dirty }))
+                  setDirtyIds((prev) => ({ ...prev, screenplaySkills: dirty }))
                 }
               />
+            </div>
+          )}
+          {stage === 4 && (
+            <div className="space-y-6">
               <div>
                 <h2 className="text-lg font-semibold">审阅与下载</h2>
                 <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
                   写齐、AI 已审和人工确认分别统计。已保存的待修稿也可以下载。
                 </p>
               </div>
+              {snapshot.units.length > 0 && selection}
+              <div className="border-border space-y-3 rounded-xl border p-4">
+                <h3 className="font-medium">下载剧本正文</h3>
+                <p className="text-muted-foreground text-sm">
+                  已保存正文 {p.scripts}/{p.total} · 当前已审 {p.reviewed}/
+                  {p.total}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {savedScript ? (
+                    ["txt", "json", "docx"].map((format) => (
+                      <a
+                        key={format}
+                        href={`${writingUrl(id)}/export?format=${format}&unitKey=${encodeURIComponent(selectedKey)}`}
+                        className={`${WRITING_BUTTON} flex items-center gap-1`}
+                      >
+                        <Download size={14} />
+                        下载当前{unitLabel(snapshot.settings)} .{format}
+                      </a>
+                    ))
+                  ) : (
+                    <p className="text-muted-foreground text-sm">
+                      当前{unitLabel(snapshot.settings)}保存正文后即可下载。
+                    </p>
+                  )}
+                </div>
+                {p.scripts > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={`${writingUrl(id)}/export?format=txt`}
+                      className={WRITING_BUTTON}
+                    >
+                      下载{p.scripts === p.total ? "全剧" : "已有正文"} TXT
+                    </a>
+                    <a
+                      href={`${writingUrl(id)}/export?format=json`}
+                      className={WRITING_BUTTON}
+                    >
+                      下载{p.scripts === p.total ? "全剧" : "已有正文"} JSON
+                    </a>
+                    <a
+                      href={`${writingUrl(id)}/export?format=docx`}
+                      className={WRITING_BUTTON}
+                    >
+                      下载{p.scripts === p.total ? "全剧" : "已有正文"} DOCX
+                    </a>
+                  </div>
+                )}
+                <p className="text-muted-foreground text-xs">
+                  文件包含当前已保存的正文。使用「时间分镜」的导入入口可上传
+                  TXT、JSON 或 DOCX。
+                </p>
+              </div>
+              {planningDownloads.length > 0 && (
+                <section
+                  aria-label="下载创作稿"
+                  className="border-border space-y-3 rounded-xl border p-4"
+                >
+                  <h3 className="font-medium">下载创作稿</h3>
+                  <div className="flex flex-wrap gap-2">
+                    {planningDownloads.map(({ kind, label, artifact }) => (
+                      <a
+                        key={kind}
+                        href={`${writingUrl(id)}/export?format=txt&kind=${kind}${artifact?.unitKey !== "global" ? `&unitKey=${encodeURIComponent(selectedKey)}` : ""}`}
+                        className={WRITING_BUTTON}
+                      >
+                        下载{label} TXT
+                      </a>
+                    ))}
+                  </div>
+                </section>
+              )}
               <section
                 aria-label="全剧终审"
                 className="border-border space-y-3 rounded-xl border p-4"
@@ -1668,7 +1831,6 @@ export function WritingWorkspace({
                   />
                 )}
               </section>
-              {snapshot.units.length > 0 && selection}
               <WritingRepairBatch
                 snapshot={snapshot}
                 blocked={busy || active || hasUnsaved}
@@ -1680,7 +1842,8 @@ export function WritingWorkspace({
                   jobHandler("review", "script", unitKey, candidateRevisionId)
                 }
               />
-              {production && (
+              {episodePanel}
+              {production && !episodePanel && (
                 <section
                   aria-label="制作核验"
                   className="border-border space-y-2 rounded-xl border p-4 text-sm"
@@ -1711,62 +1874,7 @@ export function WritingWorkspace({
                   )}
                 </section>
               )}
-              <div className="border-border space-y-3 rounded-xl border p-4">
-                <h3 className="font-medium">下载剧本正文</h3>
-                <div className="flex flex-wrap gap-2">
-                  {currentScript?.revisionId && currentScript.text.trim() ? (
-                    ["txt", "json", "docx"].map((format) => (
-                      <a
-                        key={format}
-                        href={`${writingUrl(id)}/export?format=${format}&unitKey=${encodeURIComponent(selectedKey)}`}
-                        className={`${WRITING_BUTTON} flex items-center gap-1`}
-                      >
-                        <Download size={14} />
-                        下载当前{unitLabel(snapshot.settings)} .{format}
-                      </a>
-                    ))
-                  ) : (
-                    <p className="text-muted-foreground text-sm">
-                      当前{unitLabel(snapshot.settings)}保存正文后即可下载。
-                    </p>
-                  )}
-                </div>
-                {snapshot.units.some(({ key }) =>
-                  snapshot.artifacts.some(
-                    (item) =>
-                      item.kind === "script" &&
-                      item.unitKey === key &&
-                      item.revisionId &&
-                      item.text.trim()
-                  )
-                ) && (
-                  <div className="flex flex-wrap gap-2">
-                    <a
-                      href={`${writingUrl(id)}/export?format=txt`}
-                      className={WRITING_BUTTON}
-                    >
-                      下载已有全剧 TXT
-                    </a>
-                    <a
-                      href={`${writingUrl(id)}/export?format=json`}
-                      className={WRITING_BUTTON}
-                    >
-                      下载全剧 JSON
-                    </a>
-                    <a
-                      href={`${writingUrl(id)}/export?format=docx`}
-                      className={WRITING_BUTTON}
-                    >
-                      下载全剧 DOCX
-                    </a>
-                  </div>
-                )}
-                <p className="text-muted-foreground text-xs">
-                  文件包含当前已保存的正文。使用「时间分镜」的导入入口可上传
-                  TXT、JSON 或 DOCX。
-                </p>
-              </div>
-              {currentScript && (
+              {savedScript && currentScript && (
                 <>
                   <div className="border-border rounded-xl border p-4">
                     <p className="text-sm font-medium">
@@ -1787,6 +1895,23 @@ export function WritingWorkspace({
                   </div>
                 </>
               )}
+              <WritingStageSettings
+                key="finalReview"
+                scope="finalReview"
+                snapshot={draftSnapshot}
+                disabled={
+                  busy ||
+                  active ||
+                  Object.entries(dirtyIds).some(
+                    ([key, dirty]) => key !== "finalReviewSkills" && dirty
+                  )
+                }
+                onSnapshot={apply}
+                onReload={() => void query.refetch()}
+                onDirtyChange={(dirty) =>
+                  setDirtyIds((prev) => ({ ...prev, finalReviewSkills: dirty }))
+                }
+              />
             </div>
           )}
         </div>

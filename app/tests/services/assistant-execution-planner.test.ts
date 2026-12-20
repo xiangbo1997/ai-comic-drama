@@ -201,3 +201,52 @@ it("motion标记不允许客户端generateVideos=true引入视频步骤或报价
   ).toBe(false);
   expect(plan.blockers.join(" ")).not.toContain("视频");
 });
+
+it("超长镜在补图前阻断，已出片的旧长镜保留，Muse 起画图降级提前告知", async () => {
+  mocks.project.mockResolvedValue({
+    id: "p",
+    seriesId: null,
+    characters: [],
+    locations: [],
+    scenes: [
+      { id: "long", order: 0, duration: 15, imageUrl: null, videoUrl: null },
+      {
+        id: "done",
+        order: 1,
+        duration: 20,
+        imageUrl: "image",
+        videoUrl: "clip",
+      },
+      {
+        id: "ok",
+        order: 2,
+        duration: 7,
+        imageUrl: "first",
+        videoLinkNext: true,
+      },
+    ],
+  });
+  mocks.caps.mockResolvedValue({
+    ...(await mocks.caps()),
+    videoReady: true,
+    supportsLastFrame: false,
+    videoInputIssues: {
+      long: "Muse 单次最长 10 秒。",
+      done: "Muse 单次最长 10 秒。",
+    },
+    videoCosts: { long: 20, done: 20, ok: 20 },
+  });
+  const plan = await buildAssistantExecutionPlan("u", "p", {
+    maxCredits: 100,
+    maxRepairRounds: 0,
+    generateVideos: true,
+  });
+  expect(plan.blockers).toHaveLength(1);
+  expect(plan.blockers[0]).toContain("第1镜（15 秒）");
+  expect(plan.warnings.join(" ")).toContain("只提交本镜起画图");
+  expect(
+    plan.steps
+      .filter((step) => step.kind === "video")
+      .map((step) => step.targetId)
+  ).toEqual(["ok"]);
+});

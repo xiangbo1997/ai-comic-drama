@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  MUSE_ASSISTANT_VIDEO_TIMEOUT_MS,
+  MuseTerminalFailure,
+} from "@/lib/muse2api-settings";
 
 const mocks = vi.hoisted(() => ({
   background: [] as Promise<unknown>[],
@@ -128,6 +132,35 @@ beforeEach(() => {
 });
 
 describe("confirmed generation job safety", () => {
+  it.each([true, false])(
+    "Muse 单镜明确终态与本地超时分别保存，均不自动重发或扣费，明确终态 %s",
+    async (terminal) => {
+      mocks.videoConfig.mockResolvedValueOnce({
+        protocol: "muse2api",
+        model: "muse-video",
+        apiKey: "test",
+      });
+      mocks.video.mockRejectedValueOnce(
+        terminal
+          ? new MuseTerminalFailure("Muse 视频任务已结束（failed）。")
+          : new Error("等待原任务生成超时。")
+      );
+      await submitVideoJob(
+        "u1",
+        { prompt: "转身", imageUrl: "image", projectId: "p1", sceneId: "s1" },
+        { ...internal, expectedVideoUrl: null, awaitCompletion: true }
+      );
+      expect(mocks.video).toHaveBeenCalledOnce();
+      expect(mocks.video.mock.calls[0][0].timeoutMs).toBe(
+        MUSE_ASSISTANT_VIDEO_TIMEOUT_MS
+      );
+      const saved = mocks.task.mock.calls[0][0].data;
+      expect(saved.status).toBe("FAILED");
+      expect(Boolean(saved.output?.unknown)).toBe(!terminal);
+      expect(mocks.charge).not.toHaveBeenCalled();
+    }
+  );
+
   it("blocks Jimeng on the legacy endpoint before creating or charging a task", async () => {
     mocks.videoConfig.mockResolvedValueOnce({
       protocol: "jimeng-cli",
@@ -347,6 +380,52 @@ describe("confirmed generation job safety", () => {
     expect(mocks.image).not.toHaveBeenCalled();
     expect(mocks.video).not.toHaveBeenCalled();
     expect(mocks.task).not.toHaveBeenCalled();
+    expect(mocks.charge).not.toHaveBeenCalled();
+  });
+});
+
+describe("助手 Muse 原声视频", () => {
+  const config = { protocol: "muse2api", model: "muse-video", apiKey: "test" };
+  const line = "快点，船要开了！";
+  it("给模型的原文完整，保留整档尾音并沿用任务计费", async () => {
+    mocks.videoConfig.mockResolvedValue(config);
+    const prompt = "她回过头。剧本对白\n" + line;
+    await submitVideoJob(
+      "u1",
+      {
+        prompt,
+        imageUrl: "image",
+        projectId: "p1",
+        sceneId: "s1",
+        duration: 7,
+      },
+      { ...internal, nativeVoiceLines: [line] }
+    );
+    await Promise.all(mocks.background);
+    expect(mocks.video).toHaveBeenCalledOnce();
+    expect(mocks.video.mock.calls[0][0]).toMatchObject({
+      prompts: [prompt],
+      exemptFromTrim: true,
+      config,
+    });
+    expect(mocks.charge).toHaveBeenCalledOnce();
+  });
+  it("净化后原句缺失则不发单，不扣费", async () => {
+    mocks.videoConfig.mockResolvedValue(config);
+    await expect(
+      submitVideoJob(
+        "u1",
+        {
+          prompt: "她回过头。",
+          imageUrl: "image",
+          projectId: "p1",
+          sceneId: "s1",
+          duration: 7,
+        },
+        { ...internal, nativeVoiceLines: [line] }
+      )
+    ).rejects.toThrow("原声台词");
+    expect(mocks.video).not.toHaveBeenCalled();
     expect(mocks.charge).not.toHaveBeenCalled();
   });
 });

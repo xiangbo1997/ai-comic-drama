@@ -1,8 +1,10 @@
+import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig, getUserVideoConfig } from "@/lib/ai-config";
 import { resolveContinuityReviewPalette } from "@/lib/review-freshness";
 import { chatCompletion } from "@/services/ai";
 import {
+  classifyFrameStyle,
   compareImagePairWithVision,
   supportsVisionReview,
 } from "@/services/agents/vision-reviewer";
@@ -229,6 +231,41 @@ export async function executeReviewTool(
     scenes,
     input.userId
   );
+  // 即使只有一张图或全场都画错，也必须先通过真人风格审核。
+  if (resolveStyleId(project.style) === "realistic") {
+    const issues: NonNullable<AssistantActionResult["issues"]> = [];
+    const pause = (title: string): AssistantActionResult => ({
+      taskId,
+      actualCost: 0,
+      requiresReview: true,
+      issues: [],
+      artifact: { title },
+    });
+    for (const scene of scenes) {
+      if (await isStopped(input)) return pause("真人实图审核已停止");
+      const style = await classifyFrameStyle(scene.imageUrl!, config);
+      if (!style)
+        return pause("无法确认真人画风，请核对图片和视觉模型后重新检查");
+      if (style === "illustration")
+        issues.push({
+          sceneId: scene.id,
+          note: "画面误用了插画风格，请按真人电影剧照重新生成，保留角色身份、服装、动作和构图，使用自然肤质、真实织物和实景光照。",
+        });
+    }
+    if (await isStopped(input)) return pause("真人实图审核已停止");
+    if (
+      (await readAssistantReviewFingerprint(input.userId, input.projectId)) !==
+      reviewFingerprint
+    )
+      return pause("素材已变化，请重新检查");
+    if (issues.length)
+      return {
+        taskId,
+        actualCost: 0,
+        issues,
+        artifact: { title: "发现非真人画面，需修复并复查" },
+      };
+  }
   const pairs = buildPairList(
     scenes.map((scene) => ({
       ...scene,
@@ -337,7 +374,7 @@ export async function executeReviewTool(
       stale,
       stopped,
       totalPairs: pairs.length,
-      reviewFingerprint,
+      ...(!requiresReview && !repair.size && { reviewFingerprint }),
     },
   };
 }

@@ -51,6 +51,7 @@ import {
   timedShotDirectionVisual,
   timedOptionsSchema,
   timedSkills,
+  timedClipDurations,
   validateStoryboardDocument,
   type SourceEpisode,
   type StoryboardMode,
@@ -83,7 +84,6 @@ const formatLabels = {
   interactive: "互动剧本",
   table: "分镜表",
 };
-const providerLabels = { 15: "15 秒", 30: "30 秒" };
 
 function hasLockedShots(board?: TimedEpisode) {
   return board?.scenes.some((scene) =>
@@ -216,6 +216,7 @@ function BoardEditor({
   > | null>(null);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
+  const [productionError, setProductionError] = useState("");
   const [pending, setPending] = useState("");
   const busy = !!pending;
   const [rawBoard, setRawBoard] = useState<string | null>(null);
@@ -354,6 +355,7 @@ function BoardEditor({
     window.confirm("镜头编辑尚未应用。确定放弃输入？选择取消可继续编辑。");
   const selectEpisode = (id: string) => {
     if (id !== selected && !guardEdit()) return false;
+    setProductionError("");
     if (id === selected) {
       setMobileChapters(false);
       return true;
@@ -392,12 +394,15 @@ function BoardEditor({
   const handle = async (run: () => Promise<unknown> | void, action = "") => {
     if (busy) return;
     setError("");
+    setProductionError("");
     setFeedback("");
     setPending(action || "处理");
     try {
       await run();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "操作未完成");
+      const message = failure instanceof Error ? failure.message : "操作未完成";
+      if (action === "production") setProductionError(message);
+      else setError(message);
     } finally {
       setPending("");
     }
@@ -566,6 +571,11 @@ function BoardEditor({
     setVersion(result.version);
     setCurrent(savedDocument);
     setDirty(false);
+    queryClient.setQueryData(["timed-storyboard", endpoint], {
+      ...initial,
+      version: result.version,
+      document: savedDocument,
+    });
     void queryClient.invalidateQueries({
       queryKey: ["timed-storyboard", savedWorkspacesEndpoint],
     });
@@ -705,6 +715,25 @@ function BoardEditor({
       ? "保存分镜后可细化。"
       : undefined);
   const replanBlock = editBlock ?? lockBlock;
+  const productionBlock =
+    editBlock ??
+    (directorRunning
+      ? "本集分镜正在生成，完成后请先核对当前稿。"
+      : candidate
+        ? "请先应用或关闭分镜候选，再进入制作。"
+        : undefined);
+  const openProduction = async () => {
+    if (!board || productionBlock || readOnly) return;
+    const expectedVersion = dirty || !version ? await save() : version;
+    const response = await request(endpoint, {
+      action: "prepare-video-board",
+      expectedVersion,
+      episodeId: board.episodeId,
+    });
+    const result = (await response.json()) as { href: string };
+    setFeedback("已准备本集视频画板，正在打开。");
+    router.push(result.href);
+  };
   const directorButton = (
     <button
       className={seedance ? primary : button}
@@ -1497,7 +1526,10 @@ function BoardEditor({
                       >
                         查看本集分镜候选
                       </button>
-                    ) : episodeDirector && canGenerateSelected && episode ? (
+                    ) : episodeDirector &&
+                      canGenerateSelected &&
+                      episode &&
+                      model.configId ? (
                       <button
                         className={primary}
                         type="button"
@@ -1510,6 +1542,7 @@ function BoardEditor({
                       </button>
                     ) : episodeDirector &&
                       board &&
+                      model.configId &&
                       !board.directorOptions &&
                       !candidate &&
                       !dirty &&
@@ -1537,7 +1570,7 @@ function BoardEditor({
                       >
                         {pending === "save" ? "正在保存版本…" : "保存分镜更改"}
                       </button>
-                    ) : canGenerateSelected && episode ? (
+                    ) : canGenerateSelected && episode && !episodeDirector ? (
                       <button
                         className={primary}
                         disabled={
@@ -1561,6 +1594,35 @@ function BoardEditor({
                         下载本集分镜 JSON
                       </button>
                     ) : null}
+                    {episodeDirector && canGenerateSelected && (
+                      <button
+                        type="button"
+                        className={model.configId ? button : primary}
+                        disabled={busy || directorRunning}
+                        onClick={() =>
+                          void handle(() => generate(false), "generate-one")
+                        }
+                      >
+                        仅生成时序草稿
+                      </button>
+                    )}
+                    {board && (
+                      <button
+                        type="button"
+                        className={primary}
+                        disabled={busy || !!productionBlock}
+                        aria-busy={pending === "production" || undefined}
+                        onClick={() =>
+                          void handle(openProduction, "production")
+                        }
+                      >
+                        {pending === "production"
+                          ? "正在进入本集制作…"
+                          : dirty || !version
+                            ? "保存并进入本集制作"
+                            : "进入本集制作"}
+                      </button>
+                    )}
                     {canGenerateSelected && dirty && (
                       <button
                         className={button}
@@ -1582,24 +1644,29 @@ function BoardEditor({
                       </button>
                     )}
                   </div>
+                  {board && (
+                    <p className="text-muted-foreground text-xs">
+                      {productionBlock ??
+                        "按本集当前分镜建立视频画板。同版再次打开会保留手动修改，新版另建画板。此操作不会生成视频。"}
+                    </p>
+                  )}
+                  {productionError && (
+                    <p
+                      role="alert"
+                      className="text-destructive text-sm break-words"
+                    >
+                      {productionError} 当前分镜仍保留，核对后可重试。
+                    </p>
+                  )}
                   {episodeDirector &&
                     canGenerateSelected &&
                     pending !== "direct" && (
                       <details className="text-sm">
                         <summary className="text-muted-foreground cursor-pointer">
-                          {model.configId ? "分镜模型" : "分镜模型与时序草稿"}
+                          分镜模型
                         </summary>
                         <div className="mt-2 flex flex-wrap items-center gap-2">
                           {directorModel}
-                          <button
-                            className={button}
-                            disabled={busy}
-                            onClick={() =>
-                              void handle(() => generate(false), "generate-one")
-                            }
-                          >
-                            仅生成时序草稿
-                          </button>
                         </div>
                       </details>
                     )}
@@ -1607,7 +1674,7 @@ function BoardEditor({
                     <p className="text-muted-foreground text-xs">
                       {directorBlock ??
                         (!model.configId
-                          ? "需要已通过连通性测试的文字模型。"
+                          ? "时序草稿可直接手动编辑。使用 AI 导演时，请选择已通过连通性测试的文字模型。"
                           : "生成后可先预览候选，再应用到本集。")}
                     </p>
                   )}
@@ -1941,16 +2008,22 @@ function BoardOptions({
             value={options.clipSec}
             disabled={options.skill === "seedance_15"}
             onChange={(event) =>
-              onChange({ clipSec: event.target.value === "30" ? 30 : 15 })
+              onChange({
+                clipSec: Number(event.target.value) as TimedOptions["clipSec"],
+              })
             }
           >
-            {Object.entries(providerLabels).map(([key, value]) => (
+            {timedClipDurations.map((key) => (
               <option key={key} value={key}>
-                {value}
+                {key} 秒
               </option>
             ))}
           </select>
         </label>
+        <p className="text-muted-foreground text-xs">
+          Muse 单次最多 10 秒，可选 5、6、8、10 秒规划上限。即梦 15
+          秒预设需先切换为普通分镜。成片以实际时长为准。
+        </p>
         <label>
           节奏
           <select

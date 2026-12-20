@@ -3,11 +3,16 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  hasScreenplayResearchInput,
   SCREENPLAY_RESEARCH_PLATFORMS,
   type ScreenplayDirection,
+  type ScreenplayResearchContext,
   type ScreenplayResearchPlatform,
   type ScreenplayResearchTask,
 } from "@/lib/screenplay/research";
+import { upgradeWritingRequirements } from "@/lib/screenplay/story-requirements";
+import type { WritingSettings } from "@/lib/screenplay/types";
+import { WECHAT_FAMILY_WRITING_AGENT } from "@/lib/screenplay/writing-agents";
 import { WritingActionButton } from "./WritingActionButton";
 import { WRITING_BUTTON, WRITING_INPUT, writingRequest } from "./writing-api";
 
@@ -18,9 +23,10 @@ const defaultPlatforms = Object.keys(
 
 type SearchDraft = {
   keywords: string;
-  platforms: ScreenplayResearchPlatform[];
+  platforms?: ScreenplayResearchPlatform[];
   operationId?: string;
   requirements?: string;
+  basis?: string;
 };
 
 function readSearchDraft(key: string): SearchDraft {
@@ -29,26 +35,27 @@ function readSearchDraft(key: string): SearchDraft {
     if (
       stored &&
       typeof stored.keywords === "string" &&
-      Array.isArray(stored.platforms) &&
-      stored.platforms.every((id: ScreenplayResearchPlatform) =>
-        defaultPlatforms.includes(id)
-      )
+      (stored.platforms === undefined ||
+        (Array.isArray(stored.platforms) &&
+          stored.platforms.every((id: ScreenplayResearchPlatform) =>
+            defaultPlatforms.includes(id)
+          )))
     )
       return stored;
   } catch {
     // 会话存储不可用时，表单仍可在当前页面内使用。
   }
-  return { keywords: "", platforms: defaultPlatforms };
+  return { keywords: "" };
 }
 
 export function WritingResearch({
   storageKey,
-  requirements,
+  settings,
   disabled,
   onAdopt,
 }: {
   storageKey: string;
-  requirements: string;
+  settings: WritingSettings;
   disabled: boolean;
   onAdopt: (direction: ScreenplayDirection) => boolean;
 }) {
@@ -57,6 +64,34 @@ export function WritingResearch({
   const [error, setError] = useState("");
   const activeSubmission = useRef(false);
   const queryClient = useQueryClient();
+  const current = upgradeWritingRequirements(settings);
+  const context: ScreenplayResearchContext = {
+    specification: current.specification,
+    writingAgentId: current.writingAgentId,
+    technique: current.technique,
+    aspectRatio: current.aspectRatio,
+    storyBrief: current.storyBrief,
+    tags: current.tags,
+    primaryConflictTag: current.primaryConflictTag,
+    mustKeep: current.mustKeep,
+    avoid: current.avoid,
+    minimize: current.minimize,
+    expression: current.expression,
+    specialRequirements: current.specialRequirements,
+  };
+  const platforms =
+    draft.platforms ??
+    (current.writingAgentId === WECHAT_FAMILY_WRITING_AGENT
+      ? ["wechat_channels" as const]
+      : defaultPlatforms);
+  const input = {
+    keywords: draft.keywords.trim(),
+    requirements: current.requirements.trim(),
+    context,
+    platforms,
+  };
+  const inputReady = hasScreenplayResearchInput(input);
+  const basis = JSON.stringify(input);
   const operationId = draft.operationId;
   const queryKey = ["screenplay-research", operationId];
   const query = useQuery({
@@ -84,7 +119,10 @@ export function WritingResearch({
     task?.status === "processing" ||
     (!!operationId && !task && !query.error);
   const report =
-    task?.status === "completed" && draft.requirements === requirements.trim()
+    task?.status === "completed" &&
+    (draft.basis
+      ? draft.basis === basis
+      : draft.requirements === input.requirements)
       ? task.report
       : null;
   function change(next: SearchDraft) {
@@ -96,10 +134,17 @@ export function WritingResearch({
     }
   }
   async function search() {
-    if (activeSubmission.current || busy || disabled) return;
+    if (
+      activeSubmission.current ||
+      busy ||
+      disabled ||
+      !inputReady ||
+      !platforms.length
+    )
+      return;
     const next = {
       ...draft,
-      requirements: requirements.trim(),
+      basis,
       operationId: crypto.randomUUID(),
     };
     activeSubmission.current = true;
@@ -107,7 +152,10 @@ export function WritingResearch({
     setError("");
     change(next);
     try {
-      const task = await writingRequest<ScreenplayResearchTask>(endpoint, next);
+      const task = await writingRequest<ScreenplayResearchTask>(endpoint, {
+        ...input,
+        operationId: next.operationId,
+      });
       queryClient.setQueryData(["screenplay-research", next.operationId], task);
     } catch (error) {
       setError(error instanceof Error ? error.message : "搜索未提交，请重试");
@@ -123,17 +171,20 @@ export function WritingResearch({
     (task?.status === "failed" ? task.error : "");
   return (
     <section
-      aria-label="搜索平台并推荐选题"
+      aria-label="选题搜索 Agent"
       className="border-border space-y-3 rounded-xl border p-4"
     >
-      <h3 className="font-semibold">搜索平台并推荐选题</h3>
+      <h3 className="font-semibold">选题搜索 Agent</h3>
+      <p className="text-muted-foreground text-sm">
+        公开平台只检索关键词。选题建议会参考已填的作品规格、故事创意、创作要求和编剧方向。
+      </p>
       <label className="block space-y-1 text-sm">
-        <span>公开搜索关键词（选填）</span>
+        <span>公开搜索关键词</span>
         <input
           className={WRITING_INPUT}
           value={draft.keywords}
           disabled={disabled || busy}
-          placeholder="留空时从故事需求提取通用关键词"
+          placeholder="如「家庭伦理 养老」；留空可从创作需求提取"
           maxLength={120}
           onChange={(e) =>
             change({ keywords: e.target.value, platforms: draft.platforms })
@@ -149,13 +200,13 @@ export function WritingResearch({
           <label key={key} className="flex items-center gap-2">
             <input
               type="checkbox"
-              checked={draft.platforms.includes(key)}
+              checked={platforms.includes(key)}
               onChange={(e) =>
                 change({
                   keywords: draft.keywords,
                   platforms: e.target.checked
-                    ? [...draft.platforms, key]
-                    : draft.platforms.filter((id) => id !== key),
+                    ? [...platforms, key]
+                    : platforms.filter((id) => id !== key),
                 })
               }
             />
@@ -165,17 +216,22 @@ export function WritingResearch({
       </fieldset>
       <WritingActionButton
         className={WRITING_BUTTON}
-        disabled={
-          disabled || busy || !requirements.trim() || !draft.platforms.length
-        }
+        disabled={disabled || busy || !inputReady || !platforms.length}
         pending={busy}
         pendingLabel="正在搜索平台并生成选题建议…"
         onClick={() => void search()}
       >
         搜索平台并推荐选题
       </WritingActionButton>
-      {!requirements.trim() && (
-        <p className="text-muted-foreground text-xs">请先填写故事需求。</p>
+      {!inputReady && (
+        <p className="text-muted-foreground text-xs">
+          填一组公开关键词或补充故事梗概，即可开始搜索。
+        </p>
+      )}
+      {!platforms.length && (
+        <p className="text-muted-foreground text-xs">
+          请至少选择一个搜索平台。
+        </p>
       )}
       {statusError && (
         <p role="alert" className="text-destructive text-sm">
@@ -184,7 +240,7 @@ export function WritingResearch({
       )}
       {task?.status === "completed" && !report && (
         <p role="status" className="text-muted-foreground text-sm">
-          故事需求已更新，请重新搜索以获取当前建议。
+          选题条件已更新，请重新搜索以获取当前建议。
         </p>
       )}
       {report && (
@@ -244,7 +300,7 @@ export function WritingResearch({
                 </ul>
               ) : (
                 <p className="text-muted-foreground text-xs">
-                  依据故事需求独立构思
+                  依据关键词与创作条件独立构思
                 </p>
               )}
               <button

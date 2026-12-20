@@ -1,8 +1,10 @@
+import type { Prisma } from "@prisma/client";
+import { sceneProductionFacts } from "@/lib/screenplay/production-manifest";
 import { prisma } from "@/lib/prisma";
 import { assetVariantScope } from "@/lib/assets/authoring";
 import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import { assetApprovedForScope } from "@/lib/assets/contracts";
-import type { AssetScope } from "@/lib/assets/types";
+import type { AssetKind, AssetScope } from "@/lib/assets/types";
 import { parseTraditionalScript } from "@/lib/timed-storyboard";
 
 export async function screenplayStoryboardReferences(
@@ -12,31 +14,51 @@ export async function screenplayStoryboardReferences(
   const scenes = parseTraditionalScript(source).episodes.flatMap(
     (episode) => episode.scenes
   );
-  const assets = await prisma.libraryAsset.findMany({
-    where: { userId, projectId: null, deletedAt: null },
-    select: { id: true, kind: true, name: true, currentRevisionId: true },
-  });
-  const normalize = (name: string) =>
-    name.normalize("NFKC").trim().toLowerCase();
-  const matches = scenes.map((scene) => {
+  const groups = scenes.map((scene) => {
     const requested = [
-      ...[
-        ...new Set([
-          ...scene.characters,
-          ...scene.lines.flatMap(({ speaker }) =>
-            speaker && !/旁白|口播|画外|电话|\bOS\b|\bVO\b/iu.test(speaker)
-              ? [speaker.replace(/[（(].*$/, "")]
-              : []
-          ),
-        ]),
-      ].map((name) => ({ name, kind: "character" as const })),
+      ...sceneProductionFacts(scene).characters.map((name) => ({
+        name,
+        kind: "character" as const,
+      })),
       ...(scene.location
         ? [{ name: scene.location, kind: "location" as const }]
         : []),
       ...scene.props.map((name) => ({ name, kind: "prop" as const })),
     ];
+    return { sceneId: scene.id, requested };
+  });
+  const references = await personalStoryboardReferences(
+    userId,
+    groups,
+    prisma,
+    "preview"
+  );
+  return references.map(({ sceneId, entries }) => ({
+    sceneId,
+    entries: entries.map((entry) => {
+      if (!("assetId" in entry)) return entry;
+      const { variantId: _variantId, isSheet: _isSheet, ...summary } = entry;
+      return summary;
+    }),
+  }));
+}
+
+// 预览允许给出近似地点，写入视频卡时仅绑定同类同名且唯一的已审素材。
+export async function personalStoryboardReferences(
+  userId: string,
+  groups: { sceneId: string; requested: { kind: AssetKind; name: string }[] }[],
+  db: Prisma.TransactionClient,
+  mode: "preview" | "bind"
+) {
+  const assets = await db.libraryAsset.findMany({
+    where: { userId, projectId: null, deletedAt: null },
+    select: { id: true, kind: true, name: true, currentRevisionId: true },
+  });
+  const normalize = (name: string) =>
+    name.normalize("NFKC").trim().toLowerCase();
+  const matches = groups.map(({ sceneId, requested }) => {
     return {
-      sceneId: scene.id,
+      sceneId,
       entries: requested.map((entry) => {
         const name = normalize(entry.name);
         const sameKind = assets.filter((asset) => asset.kind === entry.kind);
@@ -44,7 +66,7 @@ export async function screenplayStoryboardReferences(
           (asset) => normalize(asset.name) === name
         );
         const candidates =
-          exact.length || entry.kind !== "location"
+          mode === "bind" || exact.length || entry.kind !== "location"
             ? exact
             : sameKind.filter(
                 (asset) =>
@@ -64,7 +86,7 @@ export async function screenplayStoryboardReferences(
       )
     ),
   ];
-  const variants = await prisma.libraryAssetVariant.findMany({
+  const variants = await db.libraryAssetVariant.findMany({
     where: {
       userId,
       revisionId: { in: revisionIds },
@@ -72,7 +94,7 @@ export async function screenplayStoryboardReferences(
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
-  const media = await prisma.libraryAssetMedia.findMany({
+  const media = await db.libraryAssetMedia.findMany({
     where: {
       userId,
       id: {
@@ -86,8 +108,15 @@ export async function screenplayStoryboardReferences(
     sceneId,
     entries: entries.map(({ name, kind, candidates }) => {
       const asset = candidates.length === 1 ? candidates[0] : undefined;
-      const owned = variants.filter((variant) => variant.assetId === asset?.id);
-      const base = owned.find(({ role }) => role === "base");
+      const owned = variants.filter(
+        (variant) =>
+          variant.assetId === asset?.id &&
+          variant.revisionId === asset?.currentRevisionId
+      );
+      const bases = owned.filter(({ role }) => role === "base");
+      if (mode === "bind" && bases.length > 1)
+        return { name, kind, issue: "有多张主图，请核对" };
+      const base = bases[0];
       const options =
         kind === "character" && base?.selectedMediaId
           ? [
@@ -129,7 +158,12 @@ export async function screenplayStoryboardReferences(
               name,
               kind,
               assetName: asset!.name,
+              assetId: asset!.id,
               variant: variant.name,
+              variantId: variant.id,
+              isSheet:
+                (variant.axes as Record<string, unknown>)?.intent ===
+                CHARACTER_SHEET_INTENT,
               mediaId: item.id,
               revisionId: variant.revisionId,
               contentHash: item.contentHash,
@@ -141,8 +175,11 @@ export async function screenplayStoryboardReferences(
       if (
         base &&
         eligible.some(({ mediaId }) => mediaId === base.selectedMediaId)
-      )
+      ) {
+        if (mode === "bind" && eligible.length > 2)
+          return { name, kind, issue: "有多张已审核的四栏图，请核对" };
         return eligible[0];
+      }
       return {
         name,
         kind,

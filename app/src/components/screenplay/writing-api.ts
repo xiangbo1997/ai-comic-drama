@@ -1,3 +1,4 @@
+import { currentReview } from "@/lib/screenplay/contracts";
 import type {
   WritingJobSnapshot,
   WritingSnapshot,
@@ -71,12 +72,7 @@ export function snapshotProgress(snapshot: WritingSnapshot) {
     beats: count("beats"),
     scripts: count("script"),
     reviewed: snapshot.artifacts.filter(
-      (a) =>
-        a.kind === "script" &&
-        a.review?.status === "pass" &&
-        !a.stale &&
-        a.review.contentHash === a.contentHash &&
-        a.review.dependenciesHash === a.dependenciesHash
+      (a) => a.kind === "script" && currentReview(a)
     ).length,
     confirmed: snapshot.artifacts.filter(
       (a) => a.kind === "script" && a.confirmed && !a.stale

@@ -94,3 +94,9 @@ describe("buildEmotionPhrase", () => {
     expect(phrase.endsWith(",")).toBe(false);
   });
 });
+
+it("国产都市写实风格不添加漫画速度线", () => {
+  expect(
+    buildEmotionGrammar("angry", "climax", "国产都市写实风格").symbols
+  ).toBe("");
+});

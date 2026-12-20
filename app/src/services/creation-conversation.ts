@@ -1,3 +1,8 @@
+import {
+  performSeriesCommand,
+  readSeriesReceipt,
+  sweepSeries,
+} from "./creation-series";
 import { randomUUID } from "node:crypto";
 import { Prisma, type GenerationTask } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -5,6 +10,8 @@ import { getUserLLMConfig } from "@/lib/ai-config";
 import { createLogger } from "@/lib/logger";
 import {
   CreationBriefDraftZ,
+  creationHookRecoveryLabel,
+  creationRunError,
   type CreationBrief,
   type CreationRun,
 } from "@/lib/creation-agent";
@@ -50,6 +57,8 @@ type TurnInput = {
   thread: string;
   requestId: string;
   message: string;
+  retryToken?: string;
+  seriesId?: string;
   configId?: string;
   modelId?: string;
 };
@@ -57,6 +66,7 @@ type TurnOutput = {
   claim?: string;
   runId?: string;
   brief?: CreationBrief;
+  goal?: CreationIntent;
   receipt?: CreationReceipt;
 };
 
@@ -120,7 +130,12 @@ export async function submitCreationTurn(
       where: owned(userId, input.thread, input.requestId),
     });
     if (existing) {
-      if (inputOf(existing).message !== input.message)
+      const accepted = inputOf(existing);
+      if (
+        accepted.message !== input.message ||
+        accepted.retryToken !== input.retryToken ||
+        accepted.seriesId !== input.seriesId
+      )
         throw new Error("同一请求编号已提交另一条消息。");
       return existing;
     }
@@ -194,36 +209,72 @@ export async function runCreationTurn(id: string) {
   const prior = history.map(outputOf);
   let run: CreationRun | null = null;
   let brief = prior.find((item) => item.brief)?.brief;
+  let goal = prior[0]?.goal;
   let receipt: CreationReceipt;
   let status: "COMPLETED" | "FAILED" = "COMPLETED";
   try {
     run = await projectForThread(input.userId, input.thread, history);
     const previous = prior
       .map((item) => item.receipt?.intent)
-      .find(
-        (intent) =>
-          intent && ["storyboard", "video", "export"].includes(intent.command)
-      );
-    const pending = prior[0]?.receipt?.pending;
+      .find((intent) => intent?.episode !== undefined);
+    const series = run
+      ? await readSeriesReceipt(input.userId, run.id)
+      : undefined;
+    const pending = /^确认全剧制作/u.test(input.message.trim())
+      ? series?.pending
+      : prior[0]?.receipt?.pending;
     const intent = resolveCreationIntent(input.message, previous, pending);
-    if (run?.result) {
-      receipt = intent
-        ? await performCreationCommand(
-            input.userId,
-            run,
-            intent,
-            input.requestId
-          )
-        : {
-            text: "可以直接告诉我集数和操作，例如“第 9 集分镜”“生成第 5 集视频”“导出第 5 集”“把第 5 集分镜第 2 镜台词改成「我们回家」”或“查看制作进度”。",
-          };
+    if (input.retryToken && (!run || run.retry?.token !== input.retryToken)) {
+      receipt = { text: "制作状态已更新，请查看当前分集和审核结果。" };
+    } else if (
+      input.seriesId &&
+      (intent?.seriesAction !== "confirm" ||
+        input.seriesId !== series?.series?.id)
+    ) {
+      receipt = { text: "当前计划和确认内容不一致，请重新查看全剧计划。" };
+    } else if (run && intent?.command === "series") {
+      receipt = await performSeriesCommand(input.userId, run, intent);
+    } else if (
+      run &&
+      series?.series &&
+      (intent?.command === "stop" || intent?.command === "retry") &&
+      !intent.episode &&
+      (!run.retry || intent.command === "stop")
+    ) {
+      receipt = await performSeriesCommand(input.userId, run, {
+        command: "series",
+        seriesAction: intent.command === "stop" ? "stop" : "resume",
+      });
+    } else if (run?.result) {
+      receipt = await performCreationCommand(
+        input.userId,
+        run,
+        intent ?? { command: "status", episode: previous?.episode },
+        input.requestId
+      );
     } else if (run) {
       receipt = await controlCreationRun(input, run, intent);
-    } else if (intent && !brief) {
+    } else if (
+      (!intent &&
+        /不要|别生成|暂不|不制作/u.test(input.message) &&
+        /全剧|视频|成片/u.test(input.message)) ||
+      (intent?.command === "series" && intent.seriesAction !== "plan")
+    ) {
+      goal = undefined;
+      receipt = {
+        text: "尚未启动制作。请先选择已有作品，或发来要制作的故事设定。",
+      };
+    } else if (intent && !brief && intent.command !== "series") {
       receipt = {
         text: "当前对话还没有作品。请先发来故事设定，或在工作区选择已有创作项目。",
       };
     } else {
+      if (intent?.command === "series") goal = intent;
+      if (
+        goal?.seriesCount !== undefined &&
+        (goal.seriesCount < 1 || goal.seriesCount > 10)
+      )
+        throw Error("每部作品支持 1 到 10 集，请调整集数。");
       const options = await prisma.userAIConfig.findFirst({
         where: {
           userId: input.userId,
@@ -265,7 +316,10 @@ export async function runCreationTurn(id: string) {
         modelId,
         true
       );
-      brief = result.brief;
+      brief = {
+        ...result.brief,
+        ...(goal?.seriesCount && { episodeCount: goal.seriesCount }),
+      };
       if (result.question) {
         receipt = { text: result.question };
       } else {
@@ -277,9 +331,11 @@ export async function runCreationTurn(id: string) {
           input.requestId,
           input.thread
         );
-        receipt = {
-          text: `已开始制作《${brief.title}》的 ${brief.episodeCount} 集剧本、资产和分镜。后台会保存每集进度。`,
-        };
+        receipt = goal
+          ? await performSeriesCommand(input.userId, run, goal)
+          : {
+              text: `已开始制作《${brief.title}》的 ${brief.episodeCount} 集剧本、资产和分镜。后台会保存每集进度。`,
+            };
       }
     }
   } catch (cause) {
@@ -297,7 +353,12 @@ export async function runCreationTurn(id: string) {
     },
     data: {
       status,
-      output: json({ runId: run?.id, brief, receipt }),
+      output: json({
+        runId: run?.id,
+        brief,
+        receipt,
+        goal: run ? undefined : goal,
+      }),
       completedAt: new Date(),
     },
   });
@@ -309,16 +370,28 @@ async function controlCreationRun(
   intent?: CreationIntent
 ): Promise<CreationReceipt> {
   if (intent?.command === "retry" && run.retry) {
-    await retryCreationRun(input.userId, run.id, run.retry.token);
+    const resumed = await retryCreationRun(
+      input.userId,
+      run.id,
+      run.retry.token
+    );
+    if (resumed?.retry || !resumed)
+      return { text: "制作状态已更新，请查看当前任务后再重试。" };
+    const recovery = creationHookRecoveryLabel(resumed);
+    if (recovery) return { text: `已安排${recovery}。` };
     return { text: "已从上次的制作检查点继续。" };
   }
   if (intent?.command === "stop") {
     await stopCreationRun(input.userId, run.id);
     return { text: "已停止后续制作步骤。" };
   }
+  if (run.hookRetry)
+    return {
+      text: `Agent ${run.status === "queued" ? "稍后会自动" : "正在自动"}${creationHookRecoveryLabel(run)}。通过后会继续制作。`,
+    };
   return {
     text: run.error
-      ? `制作暂时受阻。 ${run.error}${run.retry ? " 你可以回复“重试制作”。" : ""}`
+      ? `制作暂时受阻。 ${creationRunError(run)}${run.retry ? " 你可以回复“重试制作”。" : ""}`
       : `正在制作《${run.brief.title}》，已完成 ${run.completedEpisodes ?? 0}/${run.brief.episodeCount} 集的生成检查点。`,
   };
 }
@@ -327,6 +400,7 @@ function wakeCreationConversation() {
   void sweepCreationConversation().catch((error) =>
     log.error("Agent 会话队列读取失败", error)
   );
+  void sweepSeries().catch((error) => log.error("全剧制作队列读取失败", error));
   void reconcileCreationExports().catch((error) =>
     log.error("Agent 整集导出队列读取失败", error)
   );
@@ -453,6 +527,7 @@ export async function readCreationConversation(
     }),
   ]);
   const run = await projectForThread(userId, thread, rows);
+  const series = run ? await readSeriesReceipt(userId, run.id) : undefined;
   const turns = rows.reverse().map((row) => ({
     id: inputOf(row).requestId,
     message: inputOf(row).message,
@@ -469,13 +544,25 @@ export async function readCreationConversation(
   return {
     run,
     turns,
+    series,
     nodes: run?.result
       ? await creationNodes(
           userId,
           run,
-          turns.flatMap((turn) => turn.receipt ?? [])
+          turns.flatMap((turn) => turn.receipt ?? []),
+          series
         )
-      : [],
+      : run?.writingWorkspaceId
+        ? [
+            {
+              type: "script" as const,
+              id: "writing-workspace",
+              title: "剧本撰写",
+              detail: `${run.completedEpisodes ?? 0} 集已保存，可继续读取`,
+              href: `/screenplays/${run.writingWorkspaceId}`,
+            },
+          ]
+        : [],
     projects: projects.map((project) => {
       const output = project.output as unknown as {
         brief?: CreationBrief;
@@ -497,7 +584,8 @@ export async function readCreationConversation(
 async function creationNodes(
   userId: string,
   run: CreationRun,
-  receipts: CreationReceipt[]
+  receipts: CreationReceipt[],
+  summary?: CreationReceipt
 ): Promise<CreationNode[]> {
   const result = run.result!;
   const assets = await creationAssets(userId, run);
@@ -507,7 +595,7 @@ async function creationNodes(
       id: "script",
       title: "完整剧本",
       detail: `${result.episodes.length} 集正文`,
-      href: `/screenplays/${result.screenplayId}`,
+      href: `/screenplays/${run.writingWorkspaceId ?? result.screenplayId}`,
     },
   ];
   const plans = [
@@ -609,6 +697,29 @@ async function creationNodes(
         ),
       ],
     });
+    const produced = summary?.series?.episodes[index];
+    if (produced?.href) {
+      nodes.push({
+        type: "video",
+        id: "video:" + episode,
+        episode,
+        title: "第 " + episode + " 集视频",
+        detail: produced.status + " · " + (produced.detail ?? ""),
+        href: produced.href,
+        dependsOn: [id],
+      });
+      if (produced.download)
+        nodes.push({
+          type: "export",
+          id: "export:" + episode,
+          episode,
+          title: "第 " + episode + " 集成片",
+          detail: "成片可播放与下载",
+          href: produced.download,
+          dependsOn: ["video:" + episode],
+        });
+      continue;
+    }
     const video = latestExecutions[index];
     if (video?.confirmedAt) {
       const labels = {

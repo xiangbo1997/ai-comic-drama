@@ -1,0 +1,135 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, expect, it, vi } from "vitest";
+import { prisma } from "@/lib/prisma";
+import {
+  buildTimedEpisode,
+  emptyTimedDocument,
+  parseTraditionalScript,
+} from "@/lib/timed-storyboard";
+import { openEpisodeWorkbench } from "@/services/episode-workbench";
+import {
+  readVideoBoardWorkspace,
+  validateVideoBoardReferences,
+} from "@/services/video-board-store";
+
+vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
+afterAll(() => prisma.$disconnect());
+
+async function fixture(userId: string, projectId?: string) {
+  const assetId = randomUUID(),
+    revisionId = randomUUID(),
+    mediaId = randomUUID();
+  await prisma.libraryAsset.create({
+    data: {
+      id: assetId,
+      userId,
+      projectId,
+      kind: "character",
+      name: "周敏",
+      currentRevisionId: revisionId,
+      operationId: randomUUID(),
+      revisions: {
+        create: {
+          id: revisionId,
+          number: 1,
+          definition: {},
+          source: {},
+          contentHash: "rev",
+        },
+      },
+    },
+  });
+  const variant = await prisma.libraryAssetVariant.create({
+    data: {
+      userId,
+      assetId,
+      revisionId,
+      name: "主参考",
+      role: "base",
+      axes: {},
+      selectedMediaId: mediaId,
+    },
+  });
+  await prisma.libraryAssetMedia.create({
+    data: {
+      id: mediaId,
+      userId,
+      variantId: variant.id,
+      contentHash: "hash",
+      technicalStatus: "valid",
+      source: "fixture",
+      objectKey: "fixture",
+      mimeType: "image/png",
+      width: 50,
+      height: 50,
+      byteSize: 30,
+      reviews: {
+        create: {
+          userId,
+          contentHash: "hash",
+          scope: { purpose: variant.name },
+          status: "approved",
+          note: "验收",
+        },
+      },
+    },
+  });
+  return { assetId, revisionId, mediaId, variantId: variant.id };
+}
+it("整集入口复用个人已审图，排除同名项目和异主图，撤审后拒绝复用", async () => {
+  const owner = await prisma.user.create({
+    data: { email: randomUUID() + "@episode.test" },
+  });
+  const stranger = await prisma.user.create({
+    data: { email: randomUUID() + "@episode.test" },
+  });
+  const standalone = await prisma.project.create({
+    data: {
+      id: "video-generation-" + randomUUID(),
+      title: "文件画板",
+      userId: owner.id,
+    },
+  });
+  const mine = await fixture(owner.id);
+  const project = await fixture(owner.id, standalone.id);
+  await fixture(stranger.id);
+  const source = "第1集\n1-1 内 日 茶馆\n周敏：坐稳了。";
+  const board = buildTimedEpisode(
+    parseTraditionalScript(source).episodes[0],
+    emptyTimedDocument.options
+  );
+  const scope = "standalone:" + randomUUID();
+  await prisma.timedStoryboardRevision.create({
+    data: {
+      userId: owner.id,
+      scope,
+      version: 1,
+      document: JSON.parse(
+        JSON.stringify({ ...emptyTimedDocument, source, boards: [board] })
+      ),
+    },
+  });
+  const { projectId } = await openEpisodeWorkbench(owner.id, scope, {
+    episodeId: board.episodeId,
+    expectedVersion: 1,
+  });
+  const { document } = await readVideoBoardWorkspace(owner.id, projectId);
+  const first = document.cards[0].references;
+  expect(first).toMatchObject([{ ...mine, manual: true }]);
+  await expect(
+    validateVideoBoardReferences(owner.id, standalone.id, document)
+  ).rejects.toMatchObject({ status: 422 });
+  const saved = first[0];
+  first[0] = { ...saved, ...project };
+  await expect(
+    validateVideoBoardReferences(owner.id, projectId, document)
+  ).rejects.toMatchObject({ status: 403 });
+  first[0] = saved;
+  await prisma.libraryAssetReview.updateMany({
+    where: { mediaId: mine.mediaId },
+    data: { revokedAt: new Date() },
+  });
+  await expect(
+    validateVideoBoardReferences(owner.id, projectId, document)
+  ).rejects.toMatchObject({ status: 409 });
+});

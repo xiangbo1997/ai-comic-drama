@@ -1,3 +1,4 @@
+import { MUSE_DURATION_TIERS } from "./muse2api-settings";
 import {
   matchStoryboardAssets,
   storyboardAssetSetZ,
@@ -55,6 +56,7 @@ export const additionalTimedSkills = {
     direction: WRITING_TECHNIQUES.commerce_story.review,
   },
 };
+export const timedClipDurations = [...MUSE_DURATION_TIERS, 15, 30] as const;
 const timedOptionsObject = z.object({
   skill: z.enum([
     "standard",
@@ -68,7 +70,7 @@ const timedOptionsObject = z.object({
   custom: z.string().max(5000),
   extra: z.string().max(5000),
   route: z.enum(["standard", "family_business", "cinematic"]),
-  clipSec: z.union([z.literal(15), z.literal(30)]),
+  clipSec: z.literal(timedClipDurations),
   minSec: z.number().int().min(1).max(600),
   maxSec: z.number().int().min(1).max(600),
   rhythm: z.enum(["standard", "quick", "hold"]),
@@ -1083,6 +1085,15 @@ export const timedDocumentSchema = z.object({
       unitKey: z.string().min(1).max(160),
       revisionId: z.string().regex(/^[a-z0-9_-]{1,100}$/i),
       revisionNumber: z.number().int().positive(),
+      production: z
+        .object({
+          contentHash: z.string().max(128),
+          dependenciesHash: z.string().max(128),
+          requirementsRevisionId: z.string().max(128).nullable(),
+          planRevisionId: z.string().max(128).nullable(),
+          storyboardSourceHash: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .optional(),
       style: z.string().max(100),
       configId: z.string().max(128),
       modelId: z.string().max(200),

@@ -4,6 +4,7 @@ import {
   STYLE_PACK_OPTIONS,
   getStylePack,
   getStylePaletteBaseline,
+  resolveStyleId,
   type StylePack,
 } from "@/lib/prompts/style-packs";
 import {
@@ -103,11 +104,18 @@ describe("getStylePack 向后兼容", () => {
     }
   });
 
-  it("未知 style 回落到 anime", () => {
-    expect(getStylePack("brutalist-xx").id).toBe("anime");
-    expect(getStylePack(undefined).id).toBe("anime");
-    expect(getStylePack(null).id).toBe("anime");
-    expect(getStylePack("").id).toBe("anime");
+  it("中文写实项目值归一到 realistic", () => {
+    expect(resolveStyleId("国产都市写实风格")).toBe("realistic");
+    expect(getStylePack("国产都市写实风格").id).toBe("realistic");
+    expect(getStylePack(" 真人写真 ").id).toBe("realistic");
+  });
+
+  it("未知或空 style 安全回落到 realistic", () => {
+    expect(resolveStyleId("brutalist-xx")).toBe("realistic");
+    expect(getStylePack("brutalist-xx").id).toBe("realistic");
+    expect(getStylePack(undefined).id).toBe("realistic");
+    expect(getStylePack(null).id).toBe("realistic");
+    expect(getStylePack("").id).toBe("realistic");
   });
 });
 
@@ -148,8 +156,10 @@ describe("getStylePrefix / getSimpleStylePrefix 从画风包派生", () => {
     expect(getStylePrefix("anime90s")).toBe(getStylePack("anime90s").anchor);
   });
 
-  it("getStylePrefix 未知风格回落 anime anchor", () => {
-    expect(getStylePrefix("unknown-xx")).toBe(getStylePack("anime").anchor);
+  it("getStylePrefix 中文写实风格使用 realistic anchor", () => {
+    expect(getStylePrefix("国产都市写实风格")).toBe(
+      getStylePack("realistic").anchor
+    );
   });
 
   it("getSimpleStylePrefix 取 anchor 首子句 + 尾逗号", () => {
@@ -160,9 +170,9 @@ describe("getStylePrefix / getSimpleStylePrefix 从画风包派生", () => {
     expect(simple).toBe(`${firstClause},`);
   });
 
-  it("getSimpleStylePrefix 未知风格回落 anime 首子句", () => {
+  it("getSimpleStylePrefix 未知风格回落 realistic 首子句", () => {
     expect(getSimpleStylePrefix("unknown-xx")).toBe(
-      getSimpleStylePrefix("anime")
+      getSimpleStylePrefix("realistic")
     );
   });
 });
@@ -194,4 +204,15 @@ describe("STYLE_PACK_OPTIONS（UI 派生）", () => {
   it("默认 anime 排在首位（默认选项）", () => {
     expect(STYLE_PACK_OPTIONS[0].value).toBe("anime");
   });
+});
+
+it("全部展示名保留对应的画风，不能丢失细分画风", () => {
+  for (const pack of STYLE_PACKS) {
+    expect(resolveStyleId(" " + pack.label + " ")).toBe(pack.id);
+    expect(resolveStyleId(pack.id.toUpperCase())).toBe(pack.id);
+  }
+  expect(resolveStyleId("真人漫剧")).toBe("realistic");
+  expect(resolveStyleId("3D 写实动画")).toBe("3d");
+  expect(resolveStyleId("写实漫画")).toBe("comic");
+  expect(resolveStyleId("Anime style")).toBe("anime");
 });

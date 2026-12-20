@@ -114,7 +114,21 @@ export const videoBoardSaveSchema = z.union([
 export type VideoBoardDocument = z.infer<typeof videoBoardDocumentSchema>;
 export type VideoBoardCard = z.infer<typeof videoBoardCardSchema>;
 export type VideoBoardSave = z.infer<typeof videoBoardSaveSchema>;
+export interface EpisodeBoardSource {
+  scope: string;
+  episodeId: string;
+  version: number;
+  revisionId: string;
+  href: string;
+  warnings: Array<{
+    cardId: string;
+    name: string;
+    kind: "character" | "location" | "prop";
+    message: string;
+  }>;
+}
 export interface VideoBoardWorkspace {
+  episodeSource?: EpisodeBoardSource;
   id: string;
   version: number;
   document: VideoBoardDocument;

@@ -1,3 +1,4 @@
+import { museInputIssue } from "./muse2api-settings";
 import { minimax2apiInputIssue } from "./minimax2api-settings";
 import {
   jimengVideoInputIssue,
@@ -27,12 +28,8 @@ export function videoBoardGenerationIssue(input: {
     return null;
   }
   if (input.protocol === "minimax2api") return minimax2apiInputIssue(input);
-  if (input.protocol === "muse2api") {
-    if (input.images > 10) return "Muse 最多接收10张图片，起画图也计入。";
-    if (input.duration < 1 || input.duration > 10)
-      return "当前 Muse 单次生成目标时长为1–10秒，请调整整卡时长。";
-    return null;
-  }
+  if (input.protocol === "muse2api")
+    return museInputIssue(input.duration, input.images);
   if (input.hasCharacterSheet)
     return "此通道只接收起画图。请选择支持角色参考的即梦直出、Muse 或 MiniMax H3 通道。";
   if (input.images > 1)

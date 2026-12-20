@@ -11,6 +11,7 @@ import type {
 } from "./story-requirements";
 
 import type { DramaTechnique } from "./techniques";
+import type { WritingAgentId } from "./writing-agents";
 import type {
   CatalogWritingSkillId,
   PlanningSkillId,
@@ -76,6 +77,7 @@ export type WritingSpecification =
 export interface WritingSettings extends WritingSkillSelection {
   moduleSkills?: Partial<Record<WritingSkillModule, WritingModuleSkills>>;
   specification: WritingSpecification;
+  writingAgentId?: WritingAgentId;
   technique?: DramaTechnique;
   skeletonSettings?: WritingSkeletonSettings;
   planSettings?: WritingPlanningSettings;

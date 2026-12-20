@@ -18,3 +18,5 @@ export function isVideoWorkspaceKind(
 ): value is VideoWorkspaceKind {
   return Object.prototype.hasOwnProperty.call(videoWorkspaceModules, value);
 }
+
+export const EPISODE_BOARD_PREFIX = "video-generation-episode-";

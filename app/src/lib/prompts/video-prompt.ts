@@ -19,6 +19,7 @@ import { normalizeShotType } from "@/lib/shot-type-normalize";
 import { CAMERA_MOVEMENTS, type CameraMovement } from "./camera-movements";
 import { normalizeCameraAngle, type CameraAngle } from "./camera-angles";
 import { buildLimitedAnimationBlock } from "./limited-animation";
+import { resolveStyleId } from "./style-packs";
 
 const log = createLogger("prompts:video-prompt");
 
@@ -68,6 +69,8 @@ export interface VideoScenePromptInput {
   hasDialogue?: boolean;
   /** 真实对白用于识别显式OS/VO；缺省保留旧hasDialogue兼容语义。 */
   dialogue?: string | null;
+  /** 仅需要模型自带原声时设置。已有独立配音的镜头仍按旧口型规则处理。 */
+  nativeVoice?: { speaker?: string; narration?: string | null };
   /**
    * 半动（limited animation）纪律（C2，默认开启）。
    *
@@ -155,12 +158,12 @@ const ATMOSPHERE_MAP: Record<string, string> = {
 
 /**
  * 风格 → 视频专用短句（不复用图像端冗长 getStylePrefix，避免 morphing）。
- * 每个 style id 一条极简短句；画风包新增的 5 个 id 同样给短句，未命中的 id
- * 由调用方（line 253 的 `input.style ? map[input.style] : undefined`）自动省略。
+ * 每个标准画风 ID 对应一条短句，中文展示名先通过与图片相同的解析器。
  */
 const VIDEO_STYLE_MAP: Record<string, string> = {
   anime: "consistent 2D anime aesthetic",
-  realistic: "photorealistic cinematic film look, natural physics",
+  realistic:
+    "photorealistic cinematic film look, live-action, natural skin texture, real fabric, physically accurate lighting, natural physics",
   comic: "bold comic-book cel-shaded look",
   watercolor: "soft watercolor painterly motion",
   cyberpunk: "neon cyberpunk mood, high contrast",
@@ -264,10 +267,12 @@ function buildCameraMove(input: VideoScenePromptInput): string {
 }
 
 /** 连续性段（固定）：FL 模式与普通 I2V 文案不同。 */
-function buildContinuity(hasLastFrame?: boolean): string {
-  return hasLastFrame
+function buildContinuity(hasLastFrame?: boolean, styleId?: string): string {
+  const continuity = hasLastFrame
     ? "Maintain character and setting continuity across the transition"
     : "Maintain the exact character appearance, outfit, and setting from the first frame; consistent lighting throughout";
+  if (styleId !== "realistic") return continuity;
+  return `${continuity}; preserve the live-action photo-grade appearance, natural skin texture, real fabric and physically accurate lighting`;
 }
 
 /** 无对白 / 远景镜的音频指令：禁口型（管线自叠 TTS 并丢弃模型音轨）。 */
@@ -291,7 +296,31 @@ const LIP_FLAP_SHOT_TYPES = new Set(["特写", "近景", "中景"]);
  * 音频指令：有对白 + 景别看得清嘴 → lip flap；否则禁口型。
  * FL 首尾帧模式不特殊处理（插值本身不涉及口型，沿用景别判据）。
  */
-function buildAudioDirective(input: VideoScenePromptInput): string {
+function buildAudioDirective(
+  input: VideoScenePromptInput,
+  styleId: string
+): string {
+  if (input.nativeVoice) {
+    const dialogue = input.dialogue?.trim();
+    const narration = input.nativeVoice.narration?.trim();
+    const speaker = input.nativeVoice.speaker?.trim();
+    const lines = [
+      dialogue && `剧本对白\n${dialogue}`,
+      narration && narration !== dialogue && `旁白\n${narration}`,
+    ].filter(Boolean);
+    if (lines.length) {
+      const visible = resolveDialogueDelivery(dialogue) === "onscreen";
+      return [
+        "生成清晰可听的中文原声人声与现场环境音，按原句和顺序表演，逐字保留台词，不增删、不改写，不念角色名标签、括号提示、声源标记或动作说明。不加配乐、字幕。",
+        speaker && dialogue && `对白角色为${speaker}。`,
+        visible && "仅当面说话的角色自然发声，嘴型同步，听者不跟读。",
+        "OS、心声、VO、画外音和旁白保留可听人声，画中人物不做口型。",
+        ...lines,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+  }
   const normalizedShotType = normalizeShotType(input.shotType);
   const shotVisible = normalizedShotType
     ? LIP_FLAP_SHOT_TYPES.has(normalizedShotType)
@@ -300,18 +329,22 @@ function buildAudioDirective(input: VideoScenePromptInput): string {
     input.dialogue !== undefined
       ? resolveDialogueDelivery(input.dialogue) === "onscreen"
       : input.hasDialogue;
-  return onscreen && shotVisible
-    ? AUDIO_DIRECTIVE_LIP_FLAP
-    : AUDIO_DIRECTIVE_SILENT;
+  if (!onscreen || !shotVisible) return AUDIO_DIRECTIVE_SILENT;
+  return styleId === "realistic"
+    ? "Natural live-action speech articulation for the visible speaker only, no audible dialogue, ambient sound only"
+    : AUDIO_DIRECTIVE_LIP_FLAP;
 }
 
 /** 负面词段（纯 ASCII）：通用列表 + 按风格分支，合并后上限 9 条。 */
-function buildNegatives(style?: string | null): string {
+function buildNegatives(styleId: string): string {
   const negatives = [...UNIVERSAL_NEGATIVES];
-  if (style === "anime" || style === "comic" || style === "watercolor") {
+  if (styleId === "anime" || styleId === "comic" || styleId === "watercolor") {
     negatives.push("photorealistic rendering", "live-action look");
-  } else if (style === "realistic") {
-    negatives.push("cartoon", "anime", "plastic texture");
+  } else if (styleId === "realistic") {
+    negatives.push(
+      "cartoon or anime",
+      "illustration or painting or cel shading"
+    );
   }
   return `Avoid: ${negatives.slice(0, 9).join(", ")}`;
 }
@@ -341,6 +374,7 @@ const LENGTH_LIMIT_LIMITED_ANIMATION = 1800;
  * 长度上限：开启半动时 1800，否则 900（见 LENGTH_LIMIT*）。
  */
 export function buildVideoScenePrompt(input: VideoScenePromptInput): string {
+  const styleId = resolveStyleId(input.style);
   const framing = buildFraming(input.shotType, input.cameraAngle);
   const cameraMove = buildCameraMove(input);
   // 取景 + 运镜合成运镜段（取景可空）
@@ -354,7 +388,9 @@ export function buildVideoScenePrompt(input: VideoScenePromptInput): string {
   const baseAction = input.description.trim();
   const impactClause =
     input.beatType === "impact"
-      ? " Dynamic anime action with snappy, forceful motion."
+      ? styleId === "realistic"
+        ? " Dynamic live-action movement with realistic physical impact"
+        : " Dynamic anime action with snappy, forceful motion"
       : "";
   const action =
     (actionBeat ? `${baseAction}。${actionBeat}` : baseAction) + impactClause;
@@ -364,7 +400,7 @@ export function buildVideoScenePrompt(input: VideoScenePromptInput): string {
   const atmosphere =
     overrideAtmosphere ||
     (input.emotion ? ATMOSPHERE_MAP[input.emotion] : undefined);
-  const styleClause = input.style ? VIDEO_STYLE_MAP[input.style] : undefined;
+  const styleClause = VIDEO_STYLE_MAP[styleId];
   const lighting = input.lighting?.trim() || undefined;
 
   const arc =
@@ -374,9 +410,9 @@ export function buildVideoScenePrompt(input: VideoScenePromptInput): string {
       ? "Beginning steady, then gradually intensifying the movement toward the end"
       : undefined;
 
-  const continuity = buildContinuity(input.hasLastFrame);
-  const audioDirective = buildAudioDirective(input);
-  const negatives = buildNegatives(input.style);
+  const continuity = buildContinuity(input.hasLastFrame, styleId);
+  const audioDirective = buildAudioDirective(input, styleId);
+  const negatives = buildNegatives(styleId);
 
   // 明确动作必须优先于微表情模板：取物/走位不一定是 impact，不能被半动规则冻结。
   const hasAuthoredMotion = Boolean(
@@ -392,7 +428,10 @@ export function buildVideoScenePrompt(input: VideoScenePromptInput): string {
   const limitedAnimation = limitedAnimationEnabled
     ? buildLimitedAnimationBlock({
         allowLargeMotion: hasAuthoredMotion,
-        skipParallax: input.hasLastFrame || input.cameraMovement === "static",
+        skipParallax:
+          styleId === "realistic" ||
+          input.hasLastFrame ||
+          input.cameraMovement === "static",
         skipCameraDelta: input.hasLastFrame,
       })
     : "";

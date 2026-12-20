@@ -42,6 +42,7 @@ const log = createLogger("services:generation:segmented-video");
 export interface SegmentedVideoArgs {
   /** 新执行器逐段核对租约/停止/预算；旧调用不传时保持原行为。 */
   beforeSegment?: () => Promise<void>;
+  timeoutMs?: number;
   onTaskSubmitted?: (taskId: string, segmentIndex: number) => Promise<void>;
   /** 分镜首帧图 URL（第 1 段的 image_url） */
   imageUrl: string;
@@ -251,10 +252,14 @@ export async function generateSceneVideoSegmented(
         : undefined;
     await args.beforeSegment?.();
     return generateVideo({
+      ...(args.timeoutMs && total === 1 ? { timeoutMs: args.timeoutMs } : {}),
       imageUrl: firstFrameUrl,
       prompt: resolveSegmentPrompt(args.prompts, seg.index),
       // 接受 duration 的模型下发档位；Veo 类为 undefined（不传，由 provider 忽略）
-      duration: seg.requestDuration,
+      duration:
+        args.config?.protocol === "muse2api"
+          ? args.requestedSeconds
+          : seg.requestDuration,
       aspectRatio: args.aspectRatio,
       // 参考图仅第 1 段注入（R2V 路由）；后续段首帧已是上一段末帧，不再混入参考图
       referenceImages: seg.index === 0 ? args.referenceImages : undefined,

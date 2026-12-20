@@ -1,3 +1,4 @@
+import { MUSE_MAX_SECONDS } from "@/lib/muse2api-settings";
 import { SEEDANCE_PRIVATE_FRAME_MODEL } from "@/lib/async-video-settings";
 
 /**
@@ -68,7 +69,7 @@ const VIDEO_PROVIDER_CAPABILITIES: Record<string, VideoModelCapability> = {
   },
   muse2api: {
     // Muse 把时长写进提示词，编排按约 10 秒估算，成片时长由媒体实测。
-    nativeClipSeconds: 10,
+    nativeClipSeconds: MUSE_MAX_SECONDS,
     requestableDurations: [],
     acceptsDurationParam: false,
     supportsFirstLastFrame: false,

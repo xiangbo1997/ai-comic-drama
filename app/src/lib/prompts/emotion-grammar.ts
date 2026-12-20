@@ -1,3 +1,4 @@
+import { resolveStyleId } from "./style-packs";
 /**
  * 情绪语法（Emotion Grammar）——把「情绪 × 强度」翻译成漫剧化的夸张表情词 + 漫画符号词
  *
@@ -11,7 +12,7 @@
  * - symbols（漫画符号）：仅 2D/动画/漫画类画风适用；写实/油画类画风【禁用】
  *   （速度线/冲击帧画在照片级画面上会崩坏），由 packAllowsMangaSymbols 门控。
  *
- * ⚠️ 依赖纪律：与 style-packs.ts 同级，零导入其它 app 代码，纯数据 + 微型查表，
+ * ⚠️ 依赖纪律：与 style-packs.ts 同级，仅依赖画风包解析，纯数据 + 微型查表，
  *    无副作用、无外部依赖（客户端也可 import）。
  */
 
@@ -155,10 +156,9 @@ const NO_MANGA_SYMBOL_STYLES: ReadonlySet<string> = new Set([
   "oil",
 ]);
 
-/** 判断画风是否允许漫画符号（写实/油画禁用，其余允许）。空/未知按允许处理（默认 anime 系）。 */
+/** 判断画风是否允许漫画符号（写实/油画禁用，其余允许）。与图像风格使用同一解析规则。 */
 export function packAllowsMangaSymbols(style?: string | null): boolean {
-  const id = style?.trim();
-  if (!id) return true;
+  const id = resolveStyleId(style);
   return !NO_MANGA_SYMBOL_STYLES.has(id);
 }
 

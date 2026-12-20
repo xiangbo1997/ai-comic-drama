@@ -10,11 +10,13 @@ import {
 import {
   Bot,
   Clapperboard,
+  Clock3,
   ExternalLink,
   FileText,
   Film,
   ImageIcon,
   Layers3,
+  Loader2,
   Maximize2,
   MessageSquare,
   Minus,
@@ -25,10 +27,17 @@ import {
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { ModelSelector } from "@/components/ai-models/model-selector";
-import type {
-  CreationConversation,
-  CreationNode,
+import {
+  creationHookRecoveryLabel,
+  creationRunError,
+  type CreationRun,
+} from "@/lib/creation-agent";
+import {
+  seriesConfirmation,
+  type CreationConversation,
+  type CreationNode,
 } from "@/lib/creation-conversation";
+import { CreationSeriesProgress } from "./CreationSeriesProgress";
 
 const stages = [
   { type: "script", label: "剧本", icon: FileText },
@@ -42,10 +51,15 @@ const endpoint = "/api/creation-agent/conversation";
 const active = new Set(["queued", "writing", "saving"]);
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(path, { cache: "no-store", ...options });
-  const data = await response.json();
-  if (!response.ok)
-    throw new Error(data.error ?? "暂时无法连接创作工作区，请重试。");
+  const timeout = AbortSignal.timeout(15_000);
+  const signal = options?.signal
+    ? AbortSignal.any([options.signal, timeout])
+    : timeout;
+  const response = await fetch(path, { ...options, cache: "no-store", signal });
+  if (response.status === 401) throw new Error("登录已失效，请重新登录。");
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data)
+    throw new Error(data?.error ?? "创作工作区暂时无法响应，请稍后重试。");
   return data as T;
 }
 
@@ -54,16 +68,30 @@ function newThread() {
 }
 
 export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
-  const [thread, setThread] = useState("new");
-  const [restored, setRestored] = useState(false);
+  return <AccountWorkspace key={accountId} accountId={accountId} />;
+}
+
+function AccountWorkspace({ accountId }: { accountId: string }) {
+  const key = "creation-agent-workspace:" + accountId;
+  const [thread, setThread] = useState(() => {
+    if (typeof window === "undefined") return "new";
+    const search = new URLSearchParams(window.location.search).get("project");
+    const prior = search ?? localStorage.getItem(key) ?? "new";
+    return /^[A-Za-z0-9_-]{1,100}$/.test(prior) ? prior : "new";
+  });
   const [snapshot, setSnapshot] = useState<CreationConversation>();
+  const [lastReadAt, setLastReadAt] = useState(0);
   const [open, setOpen] = useState(true);
   const [docked, setDocked] = useState(false);
   const [selected, setSelected] = useState("");
   const [message, setMessage] = useState("");
   const [model, setModel] = useState<{ configId: string; modelId?: string }>();
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
+  const [sendingMessage, setSendingMessage] = useState("");
+  const sending = Boolean(sendingMessage);
+  const [sendError, setSendError] = useState("");
+  const [readError, setReadError] = useState("");
+  const [reading, setReading] = useState(false);
+  const [repairToken, setRepairToken] = useState<string>();
   const [focusRequest, setFocusRequest] = useState(0);
   const [refreshToken, setRefreshToken] = useState(0);
   const [position, setPosition] = useState<{ left: number; top: number }>();
@@ -71,30 +99,40 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
   const log = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
-  const retryRequest = useRef<{ message: string; requestId: string } | null>(
-    null
-  );
+  const retryRequest = useRef<{
+    message: string;
+    requestId: string;
+    retryToken?: string;
+    seriesId?: string;
+    configId?: string;
+    modelId?: string;
+  } | null>(null);
+  const sendingRef = useRef(false);
   const syncGeneration = useRef(0);
-  const key = "creation-agent-workspace:" + accountId;
-  const pending = snapshot?.turns.some(
+  const pendingTurn = snapshot?.turns.find(
     ({ status }) => status === "queued" || status === "processing"
   );
+  const pending = !!pendingTurn;
+  const seriesReceipt =
+    snapshot?.series ??
+    snapshot?.turns.findLast((turn) => turn.receipt?.series)?.receipt;
+  const series = seriesReceipt?.series;
+  const activeMessage = sendingMessage || pendingTurn?.message || "";
   const run = snapshot?.run;
+  const repairing =
+    !!repairToken && repairToken === run?.retry?.token && (sending || pending);
+  const error = readError || sendError;
+
+  function refresh() {
+    setReading(true);
+    setRefreshToken((value) => value + 1);
+  }
 
   useEffect(() => {
-    const search = new URLSearchParams(window.location.search).get("project");
-    const prior = search ?? localStorage.getItem(key) ?? "new";
-    setThread(/^[A-Za-z0-9_-]{1,100}$/.test(prior) ? prior : "new");
-    setRestored(true);
-  }, [key]);
-
-  useEffect(() => {
-    if (!restored) return;
     localStorage.setItem(key, thread);
-  }, [key, restored, thread]);
+  }, [key, thread]);
 
   useEffect(() => {
-    if (!restored) return;
     const controller = new AbortController();
     let timer: number;
     const sync = async () => {
@@ -104,17 +142,39 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
           endpoint + "?thread=" + encodeURIComponent(thread),
           { signal: controller.signal }
         );
-        if (!controller.signal.aborted && version === syncGeneration.current)
-          setSnapshot(current);
+        if (controller.signal.aborted || version !== syncGeneration.current)
+          return;
+        setSnapshot(current);
+        setLastReadAt(Date.now());
+        setReadError("");
+        const submitted = retryRequest.current;
+        // 发送回执丢失时，用同一请求号确认后台已接单，保留用户随后输入的文字。
+        if (
+          submitted &&
+          current.turns.some(({ id }) => id === submitted.requestId)
+        ) {
+          retryRequest.current = null;
+          setSendError("");
+          if (!submitted.retryToken)
+            setMessage((value) =>
+              value.trim() === submitted.message ? "" : value
+            );
+        }
       } catch (cause) {
         if (!controller.signal.aborted && version === syncGeneration.current)
-          setError(
-            (prior) =>
-              prior ||
-              (cause instanceof Error ? cause.message : "状态读取失败。")
+          setReadError(
+            cause instanceof TypeError ||
+              (cause instanceof Error && cause.name === "TimeoutError")
+              ? "连接中断，暂时无法读取制作状态。"
+              : cause instanceof Error
+                ? cause.message
+                : "暂时无法读取制作状态。"
           );
       } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(sync, 2500);
+        if (!controller.signal.aborted) {
+          if (version === syncGeneration.current) setReading(false);
+          timer = window.setTimeout(sync, 2500);
+        }
       }
     };
     void sync();
@@ -122,7 +182,7 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [restored, thread, refreshToken]);
+  }, [thread, refreshToken]);
 
   const last = snapshot?.turns.at(-1);
   useEffect(() => {
@@ -152,36 +212,70 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
     setSnapshot(undefined);
     setSelected("");
     setMessage("");
-    setError("");
-    setSending(false);
+    setSendError("");
+    setReadError("");
+    setReading(false);
+    setRepairToken(undefined);
+    setSendingMessage("");
+    sendingRef.current = false;
     retryRequest.current = null;
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const content = message.trim();
-    if (!content || sending || pending) return;
-    const requestId =
-      retryRequest.current?.message === content
-        ? retryRequest.current.requestId
-        : crypto.randomUUID();
-    retryRequest.current = { message: content, requestId };
+    void send(message.trim());
+  }
+
+  async function send(content: string, retryToken?: string) {
+    if (!content || sendingRef.current || pending) return;
+    const confirming = !!seriesConfirmation(content);
+    if (
+      confirming &&
+      (readError ||
+        series?.status !== "awaiting_confirmation" ||
+        !series.id ||
+        seriesReceipt?.pending?.command !== "series" ||
+        seriesReceipt.pending.seriesId !== series.id)
+    ) {
+      setSendError("请先读取当前全剧计划，核对集数后再确认制作。");
+      return;
+    }
+    const seriesId = confirming ? series?.id : undefined;
+    const prior = retryRequest.current;
+    const submission =
+      prior?.message === content &&
+      prior.retryToken === retryToken &&
+      prior.seriesId === seriesId
+        ? prior
+        : {
+            message: content,
+            requestId: crypto.randomUUID(),
+            retryToken,
+            seriesId,
+            ...model,
+          };
+    retryRequest.current = submission;
+    const { requestId } = submission;
     const version = ++syncGeneration.current;
-    setSending(true);
-    setError("");
+    sendingRef.current = true;
+    setSendingMessage(content);
+    setRepairToken(retryToken);
+    setSendError("");
     try {
       await request(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ thread, requestId, message: content, ...model }),
+        body: JSON.stringify({ thread, ...submission }),
       });
       if (version !== syncGeneration.current) return;
-      setMessage((current) => (current.trim() === content ? "" : current));
+      if (!retryToken)
+        setMessage((current) => (current.trim() === content ? "" : current));
       retryRequest.current = null;
       setSnapshot((prior) => {
         if (prior?.turns.some(({ id }) => id === requestId)) return prior;
         return {
           run: prior?.run ?? null,
+          series: prior?.series,
           nodes: prior?.nodes ?? [],
           projects: prior?.projects ?? [],
           turns: [
@@ -190,14 +284,25 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
           ],
         };
       });
-      setRefreshToken((value) => value + 1);
+      refresh();
     } catch (cause) {
-      if (version === syncGeneration.current)
-        setError(
-          cause instanceof Error ? cause.message : "发送失败，点击发送重试。"
+      if (version !== syncGeneration.current) return;
+      if (retryRequest.current?.requestId === requestId) {
+        setSendError(
+          cause instanceof TypeError ||
+            (cause instanceof Error && cause.name === "TimeoutError")
+            ? "发送回执暂时未收到。可读取制作状态，或用原操作重试。"
+            : cause instanceof Error
+              ? cause.message
+              : "发送失败，请重试。"
         );
+      }
+      refresh();
     } finally {
-      if (version === syncGeneration.current) setSending(false);
+      if (version === syncGeneration.current) {
+        sendingRef.current = false;
+        setSendingMessage("");
+      }
     }
   }
 
@@ -245,6 +350,50 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
   const projectSelected =
     snapshot?.projects.find((project) => project.thread === thread)?.thread ??
     "";
+  const recovery = run && creationHookRecoveryLabel(run);
+  const planMessage = "规划全剧成片，每集一个 MP4";
+  const planning = activeMessage === planMessage;
+  const seriesNotice = seriesReceipt && series && (
+    <CreationSeriesProgress
+      receipt={seriesReceipt}
+      activeMessage={activeMessage}
+      stale={!!readError}
+      refreshing={reading}
+      refresh={refresh}
+      send={(content) => void send(content)}
+    />
+  );
+  const runNotice = run && (
+    <>
+      <CreationRunProgress
+        run={run}
+        lastReadAt={lastReadAt}
+        stale={!!readError}
+      />
+      {run.error && (
+        <div className="space-y-2 rounded-lg bg-[#202530] p-3 text-sm text-red-300">
+          <p role="alert" className="max-h-32 overflow-auto">
+            {creationRunError(run)}
+          </p>
+          {run.retry && (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-auto border-zinc-600 bg-transparent whitespace-normal text-zinc-100"
+              disabled={sending || pending}
+              aria-busy={repairing || undefined}
+              onClick={() => void send("重试制作", run.retry?.token)}
+            >
+              {repairing
+                ? `正在提交${recovery ?? "制作重试"}…`
+                : (recovery ?? "重试制作")}
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <main className="relative min-h-[calc(100dvh-5rem)] rounded-xl border border-zinc-800 bg-[#101318] text-zinc-100">
       <header className="flex flex-wrap items-center gap-3 border-b border-zinc-800 px-4 py-4 sm:px-6">
@@ -293,23 +442,10 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
       </header>
 
       <div className={open && docked ? "md:pr-[430px]" : undefined}>
-        {run && active.has(run.status) && (
-          <div
-            role="status"
-            className="border-b border-zinc-800 px-6 py-3 text-sm text-sky-300"
-          >
-            {run.status === "saving"
-              ? "正在保存剧本、资产和分镜"
-              : `正在制作 · 已处理 ${run.completedEpisodes ?? 0}/${run.brief.episodeCount} 集`}
-          </div>
-        )}
-        {run?.error && (
-          <div
-            role="alert"
-            className="border-b border-red-900 px-6 py-3 text-sm text-red-300"
-          >
-            {run.error}
-            {run.retry ? " 可在对话回复“重试制作”。" : ""}
+        {!open && (run || series) && (
+          <div className="mx-4 mt-3 space-y-2 sm:mx-6">
+            {seriesNotice}
+            {runNotice}
           </div>
         )}
         <div
@@ -424,12 +560,15 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
             aria-label="创作对话记录"
             className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
           >
-            {!snapshot ? (
+            {!snapshot && !readError ? (
               <p role="status" className="text-sm text-zinc-400">
                 正在恢复对话…
               </p>
             ) : (
-              !snapshot.turns.length && (
+              snapshot &&
+              !snapshot.turns.length &&
+              !run?.error &&
+              !active.has(run?.status ?? "") && (
                 <p className="rounded-lg bg-zinc-800 p-3 text-sm leading-relaxed text-zinc-300">
                   {run
                     ? "告诉我下一步要做什么，比如“第 9 集分镜”或“查看制作进度”。"
@@ -472,6 +611,40 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
                         </a>
                       )}
                       {last?.id === turn.id &&
+                        !turn.receipt.series &&
+                        Boolean(turn.receipt.suggestions?.length) && (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {turn.receipt.suggestions?.map((suggestion) =>
+                              "href" in suggestion ? (
+                                <a
+                                  key={suggestion.label}
+                                  href={suggestion.href}
+                                  className="rounded-md border border-zinc-600 px-2 py-1 text-sky-200"
+                                >
+                                  {suggestion.label}
+                                </a>
+                              ) : (
+                                <button
+                                  key={suggestion.label}
+                                  type="button"
+                                  className="rounded-md border border-sky-800 px-2 py-1 text-sky-200 disabled:opacity-60"
+                                  disabled={sending || pending || !!readError}
+                                  aria-busy={
+                                    sendingMessage === suggestion.message ||
+                                    undefined
+                                  }
+                                  onClick={() => void send(suggestion.message)}
+                                >
+                                  {sendingMessage === suggestion.message
+                                    ? "正在" + suggestion.label + "…"
+                                    : suggestion.label}
+                                </button>
+                              )
+                            )}
+                          </div>
+                        )}
+                      {last?.id === turn.id &&
+                        turn.receipt.pending?.command !== "series" &&
                         turn.receipt.pending?.budget !== undefined && (
                           <button
                             type="button"
@@ -509,24 +682,61 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
             ))}
           </div>
 
+          <div className="max-h-[min(46dvh,320px)] shrink-0 space-y-2 overflow-y-auto px-3 pb-2 empty:hidden">
+            {seriesNotice}
+            {runNotice}
+          </div>
           <form
             onSubmit={submit}
             className="shrink-0 space-y-2 border-t border-zinc-700 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           >
-            {error && (
-              <p role="alert" className="text-sm text-red-300">
-                {error}{" "}
+            {(error || reading) && (
+              <div className="flex flex-wrap items-center gap-x-2 text-sm">
+                {error && (
+                  <p role="alert" className="text-red-300">
+                    {error}
+                  </p>
+                )}
                 <button
                   type="button"
-                  className="underline"
+                  className="text-sky-300 underline disabled:no-underline"
+                  disabled={reading}
+                  aria-busy={reading}
+                  onClick={refresh}
+                >
+                  {reading ? "正在读取制作状态…" : "重新读取制作状态"}
+                </button>
+              </div>
+            )}
+            {!series && (
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-sky-800 px-2 text-sky-200 disabled:opacity-60"
+                  disabled={!snapshot || sending || pending || !!readError}
+                  aria-busy={planning || undefined}
                   onClick={() => {
-                    setError("");
-                    setRefreshToken((value) => value + 1);
+                    if (run) {
+                      void send(planMessage);
+                      return;
+                    }
+                    setMessage((value) =>
+                      value.includes(planMessage)
+                        ? value
+                        : (value ? value + "\n" : "") + planMessage + "。\n"
+                    );
+                    setFocusRequest((value) => value + 1);
                   }}
                 >
-                  重新读取
+                  <Film size={14} aria-hidden="true" />
+                  {planning ? "正在规划全剧成片…" : "规划全剧成片"}
                 </button>
-              </p>
+                <span className="text-zinc-300">
+                  {run
+                    ? "先看计划，再确认制作。"
+                    : "补充故事和集数，每集一个 MP4。"}
+                </span>
+              </div>
             )}
             <textarea
               ref={input}
@@ -561,6 +771,105 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
         </aside>
       )}
     </main>
+  );
+}
+
+function CreationRunProgress({
+  run,
+  lastReadAt,
+  stale,
+}: {
+  run: CreationRun;
+  lastReadAt: number;
+  stale: boolean;
+}) {
+  const running = active.has(run.status);
+  if (!running && !run.hookReviewedEpisode) return null;
+  const queued = run.status === "queued";
+  const episode = (run.completedEpisodes ?? 0) + 1;
+  const recovery = creationHookRecoveryLabel(run);
+  const action =
+    run.status === "saving"
+      ? "正在保存剧本、资产和分镜"
+      : recovery
+        ? `${queued ? "等待" : "正在"}${recovery}`
+        : `${queued ? "等待制作" : "正在制作"}第 ${episode} 集`;
+  const retryAt = queued ? run.hookRetry?.retryAt : undefined;
+  const reviewingEvidence = run.hookRecovery === "review";
+  const feedback = run.hookRetry?.feedback
+    .replaceAll("opening_conflict", "开场冲突")
+    .replaceAll("causal_escalation", "因果升级")
+    .replaceAll("promise_payoff", "本集承诺兑现")
+    .replaceAll("ending_bridge", "结尾承接")
+    .replaceAll("shootability", "可拍摄性");
+
+  return (
+    <section
+      aria-label="后台制作状态"
+      className="rounded-lg border border-sky-900/70 bg-[#17212d] px-3 py-2 text-sm"
+    >
+      <div role="status" className="space-y-1">
+        {running && (
+          <>
+            <p className="flex items-center gap-2 font-medium text-sky-200">
+              {queued || stale ? (
+                <Clock3 aria-hidden="true" size={16} className="shrink-0" />
+              ) : (
+                <Loader2
+                  aria-hidden="true"
+                  size={16}
+                  className="shrink-0 motion-safe:animate-spin"
+                />
+              )}
+              <span>
+                {stale ? "状态暂未更新" : queued ? "后台排队中" : "后台运行中"}
+              </span>
+              <span className="ml-auto shrink-0 text-xs font-normal text-zinc-300">
+                已完成 {run.completedEpisodes ?? 0}/{run.brief.episodeCount} 集
+              </span>
+            </p>
+            <p className="text-zinc-100">{action}</p>
+            {!stale && !queued && reviewingEvidence && (
+              <p className="text-xs text-zinc-300">
+                正在重新核对审核证据与原稿。
+              </p>
+            )}
+            {stale ? (
+              <p className="text-xs text-zinc-300">
+                显示上次读取的进度，连接恢复后会自动更新。
+              </p>
+            ) : retryAt ? (
+              <p className="text-xs text-zinc-300">
+                {retryAt > lastReadAt ? "预计 " : "原定 "}
+                <time dateTime={new Date(retryAt).toISOString()}>
+                  {new Date(retryAt).toLocaleString("zh-CN", {
+                    month: "numeric",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    timeZoneName: "short",
+                  })}
+                </time>
+                {retryAt > lastReadAt ? " 自动开始" : "，正在等待后台接手"}
+              </p>
+            ) : null}
+          </>
+        )}
+        {run.hookReviewedEpisode && (
+          <p className="text-emerald-300">
+            第 {run.hookReviewedEpisode} 集已通过钩子复审。
+          </p>
+        )}
+      </div>
+      {feedback && (
+        <details className="mt-1 text-xs text-zinc-300">
+          <summary className="cursor-pointer">上轮审核意见</summary>
+          <p className="mt-1 max-h-20 overflow-auto break-words whitespace-pre-wrap">
+            {feedback}
+          </p>
+        </details>
+      )}
+    </section>
   );
 }
 

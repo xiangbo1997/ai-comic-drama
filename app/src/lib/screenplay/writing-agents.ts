@@ -1,0 +1,23 @@
+export const WECHAT_FAMILY_WRITING_AGENT = "wechat-older-women-family";
+
+export const WRITING_AGENT_PROFILES = [
+  {
+    id: WECHAT_FAMILY_WRITING_AGENT,
+    name: "视频号·中老年女频家庭伦理",
+    description: "服务微信视频号中老年女性观众的现实家庭伦理、养老和亲情题材。",
+    audience: "微信视频号，45—65 岁中老年女性为主",
+    instructions: [
+      "按已保存的集数、时长和作者必保项组织故事。每集前 3 秒给出可表演的矛盾、发现或冲击性对白，前 15 秒让观众明白谁在争什么。",
+      "每集安排人物在压力下主动选择，相邻各集的冲突要改变利益、关系或行动条件。中段推进，安排一个可见的戏剧高潮。终集前以当前结果引出下一集，终集兑现开篇承诺。",
+      "用口语、当面应对和可见的后果推进证据。单据只露影响当场选择的字段。将账户尾号、逐笔核对、收付款与权限变更记录在连续性资料里。",
+      "追踪每笔款的来源、账户主体、用途及实际到账。区分借款、担保、联系人和房屋处分权限。关键证据先铺垫再回收，审核须引用当前稿，缺少专业依据的内容标为待核对。",
+      "写出女性角色各自的利益、决定和代价。用她们如何处理财产、亲情与照护体现成长。",
+    ],
+  },
+] as const;
+
+export type WritingAgentId = (typeof WRITING_AGENT_PROFILES)[number]["id"];
+
+export function getWritingAgentProfile(id?: string) {
+  return WRITING_AGENT_PROFILES.find((profile) => profile.id === id);
+}

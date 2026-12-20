@@ -1,3 +1,4 @@
+import { museRequestDuration } from "@/lib/muse2api-settings";
 import type { Prisma } from "@prisma/client";
 import { getUserVideoConfig } from "@/lib/ai-config";
 import { assetHash } from "@/lib/assets/contracts";
@@ -191,6 +192,13 @@ export async function prepareStoryboardSegmentVideo(
       issue = `当前通道单次可生成 ${minimum}–${capability.nativeClipSeconds} 秒，本段需要 ${duration} 秒。请换模型或在时间分镜拆段。`;
   }
 
+  if (!issue && config?.protocol === "muse2api") {
+    const tier = museRequestDuration(duration);
+    if (tier && tier !== duration)
+      warnings.push(
+        `本段目标 ${duration} 秒，Muse 将请求 ${tier} 秒档。请按成片实测时长剪辑。`
+      );
+  }
   let native: AIServiceConfig | undefined;
   let input: AssetVideoInput | undefined;
   const bindings: Awaited<ReturnType<typeof readShotVideoReferences>>[] = [];

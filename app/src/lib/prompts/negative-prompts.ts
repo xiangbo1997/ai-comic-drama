@@ -39,7 +39,7 @@ const NEGATIVE_BASELINE = [
   "centered passport-style framing",
 ].join(", ");
 
-import { STYLE_PACKS } from "./style-packs";
+import { STYLE_PACKS, resolveStyleId } from "./style-packs";
 
 /**
  * 风格特化负向词 —— 各风格常见的噪声。
@@ -56,11 +56,16 @@ export type NegativePromptPreset = keyof typeof STYLE_NEGATIVE | "default";
 
 /**
  * 取风格对应的 negative prompt。
- * - 传入未知风格 → 回落到 `anime`（与 `getStylePrefix` 保持一致）。
+ * - 传入中文展示名或未知风格 → 先归一化，未知值使用安全的真人写实默认值。
  * - 返回的字符串已经是 baseline + 风格特化的拼接结果。
  */
 export function getNegativePromptPreset(style?: string | null): string {
-  const key = style && STYLE_NEGATIVE[style] ? style : "anime";
+  // cinematic 是负向词库保留的非画风特例，不能被通用风格归一化吞掉。
+  const normalizedStyle = style?.trim().toLowerCase();
+  const key =
+    normalizedStyle === "cinematic"
+      ? "cinematic"
+      : resolveStyleId(normalizedStyle);
   return [NEGATIVE_BASELINE, STYLE_NEGATIVE[key]].filter(Boolean).join(", ");
 }
 

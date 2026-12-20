@@ -17,9 +17,18 @@ describe("negative-prompts presets", () => {
     expect(realistic).toContain("anime");
   });
 
-  it("falls back to anime negatives for unknown style", () => {
+  it("falls back to realistic negatives for unknown style", () => {
     const unknown = getNegativePromptPreset("brutalist-xx");
-    const anime = getNegativePromptPreset("anime");
-    expect(unknown).toBe(anime);
+    const realistic = getNegativePromptPreset("realistic");
+    expect(unknown).toBe(realistic);
+  });
+
+  it("maps Chinese live-action style to realistic negatives", () => {
+    const localized = getNegativePromptPreset("国产都市写实风格");
+    expect(localized).toBe(getNegativePromptPreset("realistic"));
+  });
+
+  it("keeps the cinematic negative preset", () => {
+    expect(getNegativePromptPreset("cinematic")).toContain("flat lighting");
   });
 });

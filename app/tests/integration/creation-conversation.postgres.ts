@@ -62,6 +62,24 @@ it("从第9集分镜承接10集，持久回读正文绑定、画布资产及作�
       ],
     })
   );
+  const writing = await prisma.writingWorkspace.findMany({
+    where: { userId: owner.id },
+    include: { units: true, artifacts: true },
+  });
+  expect(writing).toEqual([
+    expect.objectContaining({
+      id: result.screenplayId,
+      operationId: `creation:${row.id}`,
+      settings: expect.objectContaining({ requirements: brief.requirements }),
+      units: expect.arrayContaining([
+        expect.objectContaining({ key: "episode-10" }),
+      ]),
+    }),
+  ]);
+  expect(
+    writing[0].artifacts.filter(({ kind }) => kind === "script")
+  ).toHaveLength(10);
+
   await prisma.generationTask.update({
     where: { id: row.id },
     data: { output: { status: "ready", brief, result } },
@@ -162,6 +180,33 @@ it("从第9集分镜承接10集，持久回读正文绑定、画布资产及作�
     ],
   });
   expect(history[1].document).toEqual(linked.document);
+
+  const production = result.episodes[9];
+  const roughCut = {
+    thread: row.id,
+    requestId: randomUUID(),
+    message: "第十集粗剪",
+  };
+  await prisma.project.update({
+    where: { id: production.projectId },
+    data: { inputText: "旧制作正文" },
+  });
+  await submitCreationTurn(owner.id, roughCut);
+  await expect
+    .poll(
+      async () =>
+        (await readCreationConversation(owner.id, row.id)).turns.find(
+          ({ id }) => id === roughCut.requestId
+        )?.receipt
+    )
+    .toMatchObject({
+      text: expect.stringContaining("正文已更新"),
+      intent: { command: "status", episode: 10, view: "rough-cut" },
+      suggestions: [
+        { href: "/screenplays/" + result.screenplayId },
+        { href: "/editor/" + production.projectId + "/video-edit" },
+      ],
+    });
 
   await prisma.user.update({ where: { id: owner.id }, data: { credits: 0 } });
   const assets = {

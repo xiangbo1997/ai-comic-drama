@@ -193,12 +193,38 @@ export function WritingRequirementsPanel({
     ? baseline.storyRequirements
     : writingStoryRequirements(snapshot.title, settings);
   const previewSettings = confirmed ? baseline.creativeSettings : settings;
+  const specification = requirements.specification;
+  const populatedFields = Object.entries({
+    ...requirements.brief,
+    ...Object.fromEntries(
+      (
+        Object.keys(
+          STORY_CONSTRAINT_FIELDS
+        ) as (keyof typeof STORY_CONSTRAINT_FIELDS)[]
+      ).map((key) => [key, requirements[key]])
+    ),
+    endingDirection:
+      requirements.ending.status === "decided"
+        ? requirements.ending.direction
+        : undefined,
+  }).filter(([, value]) => value?.trim());
+  const fieldLabels = { ...STORY_BRIEF_FIELDS, ...STORY_CONSTRAINT_FIELDS };
   const references = confirmed
     ? (baseline.references ?? [])
     : snapshot.references.filter(({ id }) =>
         settings.referenceIds.includes(id)
       );
   const tags = resolveWritingTagLabels(requirements.tags);
+  let confirmationHint = "审核当前版本，通过后可确认基线。";
+  if (dirty) confirmationHint = "请先保存故事需求，再审核当前版本。";
+  else if (confirmed)
+    confirmationHint = `当前基准已确认 · 修订 ${idea?.revisionNumber ?? baseline.revisionId.slice(0, 8)}`;
+  else if (preview)
+    confirmationHint = "当前版本已通过审核。请核对基线预览并确认。";
+  else if (!settings.requirements.trim())
+    confirmationHint = "请先填写并保存故事梗概。";
+  else if (!settings.configId || !settings.modelId)
+    confirmationHint = "请在高级生产设置中选择并保存文字 AI 模型，再审核。";
   const confirm = async () => {
     if (!idea) return;
     setConfirming(true);
@@ -213,13 +239,7 @@ export function WritingRequirementsPanel({
     <section aria-label="分析与确认故事需求" className="space-y-4">
       {reviewControls}
       <p role="status" className="text-muted-foreground text-sm">
-        {confirmed
-          ? `当前基准已确认 · 修订 ${idea?.revisionNumber ?? baseline.revisionId.slice(0, 8)}`
-          : preview
-            ? "当前版本已通过审核。请核对基线预览并确认。"
-            : baseline
-              ? "当前草稿待审核与确认。"
-              : "保存并通过当前版本的审核后，即可预览和确认基线。"}
+        {confirmationHint}
       </p>
       {preview && (
         <section
@@ -232,47 +252,27 @@ export function WritingRequirementsPanel({
           <div>
             <p className="font-medium">{requirements.title}</p>
             <p className="text-muted-foreground">
-              {specificationLabel(settings)}
-              {settings.specification.medium === "short_drama" &&
-                ` · 单集 ${settings.specification.targetEpisodeSeconds} 秒`}
+              {specificationLabel({ ...settings, specification })}
+              {specification.medium === "short_drama" &&
+                ` · 单集 ${specification.targetEpisodeSeconds} 秒`}
               {` · ${previewSettings.wordsPerUnit} 字/单元`}
             </p>
           </div>
           <p className="break-words whitespace-pre-wrap">
             {confirmed ? baseline.requirements : settings.requirements}
           </p>
-          <dl className="grid gap-3 sm:grid-cols-2">
-            {Object.entries(requirements.brief).map(([key, value]) => (
-              <div key={key}>
-                <dt className="text-muted-foreground">
-                  {STORY_BRIEF_FIELDS[key as keyof typeof STORY_BRIEF_FIELDS]}
-                </dt>
-                <dd className="break-words whitespace-pre-wrap">{value}</dd>
-              </div>
-            ))}
-            <div>
-              <dt className="text-muted-foreground">结局方向</dt>
-              <dd>
-                {requirements.ending.status === "decided"
-                  ? requirements.ending.direction
-                  : "未决定"}
-              </dd>
-            </div>
-            {(
-              Object.keys(
-                STORY_CONSTRAINT_FIELDS
-              ) as (keyof typeof STORY_CONSTRAINT_FIELDS)[]
-            ).map((key) => (
-              <div key={key}>
-                <dt className="text-muted-foreground">
-                  {STORY_CONSTRAINT_FIELDS[key]}
-                </dt>
-                <dd className="break-words whitespace-pre-wrap">
-                  {requirements[key] || "未填写"}
-                </dd>
-              </div>
-            ))}
-          </dl>
+          {populatedFields.length > 0 && (
+            <dl className="grid gap-3 sm:grid-cols-2">
+              {populatedFields.map(([key, value]) => (
+                <div key={key}>
+                  <dt className="text-muted-foreground">
+                    {fieldLabels[key as keyof typeof fieldLabels]}
+                  </dt>
+                  <dd className="break-words whitespace-pre-wrap">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           {!!tags.length && <p className="break-words">{tags.join("、")}</p>}
           {!!previewSettings.specialRequirements?.length && (
             <p className="break-words">
@@ -282,16 +282,16 @@ export function WritingRequirementsPanel({
                 .join("、")}
             </p>
           )}
-          <div>
-            <h4 className="font-medium">参考资料</h4>
-            <p className="text-muted-foreground">
-              {previewSettings.referenceIntent === "rewrite"
-                ? "重写参考原稿"
-                : previewSettings.referenceIntent === "continue"
-                  ? "从参考原稿结尾续写"
-                  : "作为参考"}
-            </p>
-            {references.length ? (
+          {references.length > 0 && (
+            <div>
+              <h4 className="font-medium">参考资料</h4>
+              <p className="text-muted-foreground">
+                {previewSettings.referenceIntent === "rewrite"
+                  ? "重写参考原稿"
+                  : previewSettings.referenceIntent === "continue"
+                    ? "从参考原稿结尾续写"
+                    : "作为参考"}
+              </p>
               <ul className="mt-1 space-y-1">
                 {references.map(({ id, title, purpose, notes }) => (
                   <li key={id} className="break-words">
@@ -306,10 +306,8 @@ export function WritingRequirementsPanel({
                   </li>
                 ))}
               </ul>
-            ) : (
-              <p className="text-muted-foreground">未添加资料</p>
-            )}
-          </div>
+            </div>
+          )}
         </section>
       )}
       <div className="flex flex-wrap gap-2">

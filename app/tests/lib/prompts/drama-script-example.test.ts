@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildDramaScriptUserPrompt } from "@/lib/prompts/agent-prompts/drama-script";
+import {
+  buildDramaScriptRepairPrompt,
+  buildDramaScriptUserPrompt,
+} from "@/lib/prompts/agent-prompts/drama-script";
 import { buildStoryboardTableUserPrompt } from "@/lib/prompts/agent-prompts/storyboard-table";
 import type { DramaScriptArtifact } from "@/types/drama";
 import type { WorkflowContext } from "@/services/agents/types";
@@ -21,6 +24,17 @@ function readExample(prompt: string) {
 }
 
 describe("创作提示词的输出示例可直接遵循", () => {
+  it("缺少不可逆动作镜号时给出真实镜号修复要求", () => {
+    const prompt = buildDramaScriptRepairPrompt(
+      '{"hookPlan":{"conflictPlan":{}}}',
+      "- hookPlan.conflictPlan.irreversibleActionSceneIndex: Invalid input: expected number, received undefined"
+    );
+    expect(prompt).toContain(
+      "从 scenes 中选择真实发生不可逆选择的 scene.index 整数"
+    );
+    expect(prompt).toContain("不能填 null、字符串、0 或不存在的镜号");
+  });
+
   it.each([10, 30, 60, 90, 180, 600])(
     "%s 秒创作的示例是合法 JSON，节拍按目标时长排序且不越界",
     (durationSec) => {
@@ -59,6 +73,33 @@ describe("创作提示词的输出示例可直接遵循", () => {
       buildDramaScriptUserPrompt({ worldview: "海底图书馆" })
     );
     expect(example.durationSec).toBe(90);
+  });
+
+  it("修订请求携带历次审核记忆，要求重复问题必须落到正文修复", async () => {
+    const input = { worldview: "海底图书馆", durationSec: 30 };
+    const example = readExample(buildDramaScriptUserPrompt(input));
+    const mockedChat = vi.mocked(chatCompletion);
+    mockedChat.mockReset();
+    mockedChat.mockResolvedValueOnce(JSON.stringify(example));
+    const context = {
+      config: { mode: "auto", maxImageReflectionRounds: 0, style: "anime" },
+    } as WorkflowContext;
+
+    await new DramaScriptAgent().run(input, context, {
+      feedback: "首镜没有明确目标、阻碍和代价",
+      history: [
+        {
+          attempt: 1,
+          status: "NEEDS_REVISION",
+          issues: ["首镜没有明确目标、阻碍和代价"],
+        },
+      ],
+    });
+
+    const prompt = mockedChat.mock.calls[0][0][1].content;
+    expect(prompt).toContain("长期修订记忆必须逐条检查");
+    expect(prompt).toContain("首镜没有明确目标、阻碍和代价");
+    expect(prompt).toContain('"attempt":1');
   });
 
   it.each([10, 30, 60, 90, 180, 600])(
