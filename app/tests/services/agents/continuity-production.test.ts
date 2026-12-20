@@ -156,3 +156,53 @@ describe("实际图片场记中的道具与空间", () => {
     ).toBe(fingerprint);
   });
 });
+
+it("同场固定标识即使文字相同也要看形状及贴法，撕除后不要求保留", () => {
+  const prompt = buildComparePrompt({
+    ...args,
+    prevDescription: "门框贴红色「售」字。",
+    nextDescription: "若原处入镜，保持门框贴红色「售」字。",
+  });
+  expect(prompt).toContain("轮廓、朝向、贴附位置");
+  expect(prompt).toContain("撕除");
+  expect(
+    buildComparePrompt({
+      ...args,
+      prevDescription: "门框贴红色「售」字。",
+      nextLocationKey: "厨房",
+    })
+  ).not.toContain("贴附位置");
+});
+
+it("两个非相邻镜头仅查明确延续的标识，忽略其他变化", async () => {
+  const fetch = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              issues: ["空间站位", "道具状态"].map((dimension) => ({
+                dimension,
+                severity: "严重",
+                description: "样式变化",
+                fixNote: "恢复原样",
+              })),
+            }),
+          },
+        },
+      ],
+    }),
+  });
+  vi.stubGlobal("fetch", fetch);
+  const options = {
+    ...args,
+    nextOrder: 4,
+    fixedSign: "售",
+    nextDescription: "首帧门框保留「售」",
+  };
+  expect(buildComparePrompt(options)).toContain("中间有切镜");
+  expect(
+    (await compareImagePairWithVision(options))?.map((i) => i.dimension)
+  ).toEqual(["道具状态"]);
+});

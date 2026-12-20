@@ -1,3 +1,4 @@
+import { checkReadableProp } from "./series-text";
 import { execFile } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
@@ -233,5 +234,8 @@ export async function reviewSeriesClip(
   } catch {
     throw Error("片段视觉审核服务暂不可用，请稍后重试。");
   }
-  return readIssues(message, references.length);
+  const issues = readIssues(message, references.length);
+  const textIssue = await checkReadableProp(visual, frames, config);
+  if (textIssue) issues.push(textIssue);
+  return issues;
 }

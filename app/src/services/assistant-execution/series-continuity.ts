@@ -1,3 +1,4 @@
+import { expectedPropText } from "./series-text";
 import type { SeriesAttachment } from "./series-video-references";
 import { compileSeriesVideoReferences } from "./series-video-references";
 import { seriesPropReferences } from "./series-props";
@@ -243,6 +244,9 @@ export async function seriesImageReferences(
   }
   const prompt = [
     visual,
+    expectedPropText(visual).length
+      ? "将承载可读文字的实物拉近镜头，正面平整、占画宽约三分之二，手指不遮字，按原文保留姓名和金额每一位。"
+      : "",
     [scene.shotType, scene.locationKey, scene.lighting]
       .filter(Boolean)
       .join("，"),

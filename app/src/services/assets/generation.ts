@@ -87,17 +87,25 @@ export function buildAssetVisualPrompt(
     definition && typeof definition === "object"
       ? (definition as Record<string, unknown>)
       : {};
+  // 旧版创作 Agent 把整段描述复制到了可见文字，保留资料，避免把说明印到道具上。
+  const copiedDescription =
+    kind === "prop" &&
+    assetDefinition.source === "creation_agent" &&
+    typeof assetDefinition.description === "string" &&
+    assetDefinition.displayText === assetDefinition.description;
   const authoredDisplay = isDerived
     ? intent === "prop-state"
       ? structured.displayText
       : undefined
-    : assetDefinition.displayText;
+    : copiedDescription
+      ? undefined
+      : assetDefinition.displayText;
   const displayText =
     kind === "prop" && typeof authoredDisplay === "string"
       ? authoredDisplay.trim().slice(0, 500)
       : "";
   const visibleDefinition =
-    isDerived && kind === "prop"
+    (isDerived && kind === "prop") || copiedDescription
       ? Object.fromEntries(
           Object.entries(assetDefinition).filter(
             ([key]) => key !== "displayText"

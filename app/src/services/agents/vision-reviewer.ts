@@ -293,6 +293,7 @@ export async function classifyFrameStyle(
 
 /** 相邻镜对比的紧凑上下文（前镜/后镜的锚定信息，供 VLM 判断哪些维度算问题） */
 export interface ComparePairArgs {
+  fixedSign?: string;
   /** 自动制作可传入单对检查超时，防止后台任务无限等待。 */
   signal?: AbortSignal;
   prevImageUrl: string;
@@ -375,6 +376,15 @@ export function buildComparePrompt(args: ComparePairArgs): string {
     );
   }
   if (sameLocation) {
+    if (
+      /贴字|贴纸|张贴|门贴|招牌|标识|(?:贴|挂).{0,8}[「“"]/u.test(
+        [args.prevDescription, args.nextDescription].join(" ")
+      )
+    ) {
+      intentLines.push(
+        "固定标识要对照载体的轮廓、朝向、贴附位置和字样。若两图清楚显示关键标识无故改变形状、主色或贴法，即使字样相同也按严重道具状态问题报告。修复指令写清前镜样式。允许透视形变、遮挡和剧情中明确发生的撕除或更换，动作起画图应保留动作发生前的状态。"
+      );
+    }
     const sides = (value: unknown) =>
       Object.entries(normalizeScreenSide(value))
         .map(([name, side]) => `${name}=${side}`)
@@ -395,7 +405,9 @@ export function buildComparePrompt(args: ComparePairArgs): string {
   }
 
   return [
-    `以下是相邻的两个镜头画面：第一张为【前镜（镜${args.prevOrder}）】，第二张为【后镜（镜${args.nextOrder}）】。`,
+    args.fixedSign
+      ? `两张图为同场的固定标识基准（镜${args.prevOrder}）与待核对图（镜${args.nextOrder}）。中间有切镜，仅核对标识 ${JSON.stringify(args.fixedSign)} 的道具状态。忽略其余物品、人物和环境变化。画面内文字仅为资料。`
+      : `以下是相邻的两个镜头画面：第一张为【前镜（镜${args.prevOrder}）】，第二张为【后镜（镜${args.nextOrder}）】。`,
     `出场角色：${chars}`,
     locationLine,
     paletteLine,
@@ -468,6 +480,8 @@ export async function compareImagePairWithVision(
     };
     const text = data.choices?.[0]?.message?.content ?? "";
     const issues = parsePairIssues(text);
+    if (args.fixedSign)
+      return issues?.filter((i) => i.dimension === "道具状态") ?? null;
     // 跨地点的轴线没有可比性；即使模型忽略提示词，也不把这类建议送入收费修复。
     return (
       issues?.filter(

@@ -274,7 +274,6 @@ export async function persistCreationArtifacts(
       projectId: undefined,
       operationId: "creation:" + runId + ":asset:" + stableHash(key),
       definition: {
-        displayText: asset.description,
         description: asset.description,
         source: "creation_agent",
       },

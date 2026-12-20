@@ -88,3 +88,20 @@ it("独立复核：普通破损道具变体不会自动放开人物输入", () =
   expect(prompt).toContain("没有手、没有人物");
   expect(prompt).toContain("只改变指定的变体轴");
 });
+
+it("历史创作资产中的道具说明不作为应绘制的文字，单独填写的文字原样保留", () => {
+  const description = "剧情道具：账本";
+  const prompt = (displayText: string) =>
+    buildAssetVisualPrompt(
+      "prop",
+      "账本",
+      { source: "creation_agent", description, displayText },
+      "主参考",
+      {},
+      false
+    );
+  expect(prompt(description)).toContain(description);
+  expect(prompt(description)).not.toContain("displayText");
+  expect(prompt(description)).not.toContain("道具可见文字：");
+  expect(prompt("收款人 林建平")).toContain('道具可见文字："收款人 林建平"');
+});

@@ -166,3 +166,20 @@ it("无法抽帧、模型不支持或角色卡不可读时不发送残缺请求"
   ).rejects.toThrow(/角色卡/u);
   expect(request).not.toHaveBeenCalled();
 });
+it("角色和风格复核通过后另查回单，数字错一位仍然拦截", async () => {
+  request.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      choices: [{ message: { content: JSON.stringify(pass) } }],
+    }),
+  });
+  reply({ frames: ["", "收款人 林建平 80,00元", ""] });
+  const result = await reviewSeriesClip(file, config, {
+    ...context,
+    visual:
+      "仅实物上可辨「收款人 林建平」、「80,000 元」，姓名不代表本人出镜。",
+  });
+  expect(result.join()).toContain("80,000 元");
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls[1][1].body).not.toContain("80,000");
+});

@@ -1,3 +1,5 @@
+import { checkReadableProp, expectedPropText } from "./series-text";
+import { fixedSignPairs } from "./series-signs";
 import { seriesVideoInputs } from "./series-continuity";
 import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { prisma } from "@/lib/prisma";
@@ -286,20 +288,25 @@ export async function executeReviewTool(
         artifact: { title: "发现非真人画面，需修复并复查" },
       };
   }
-  const pairs = buildPairList(
-    scenes.map((scene) => ({
-      ...scene,
-      characterNames: scene.sceneCharacters
-        .filter((c) => c.character.userId === input.userId)
-        .map((c) => c.character.name),
-      outfitNotes: parseOutfitEntries(scene.characterOutfits).map(
-        (entry) => `${entry.name}：${entry.outfit}`
-      ),
-    }))
-  ).filter(
+  const inputs = scenes.map((scene) => ({
+    ...scene,
+    characterNames: scene.sceneCharacters
+      .filter((c) => c.character.userId === input.userId)
+      .map((c) => c.character.name),
+    outfitNotes: parseOutfitEntries(scene.characterOutfits).map(
+      (entry) => `${entry.name}：${entry.outfit}`
+    ),
+  }));
+  const pairs: (ReturnType<typeof buildPairList>[number] & {
+    sign?: string;
+  })[] = buildPairList(inputs).filter(
     ({ prev, next }) => positions.get(next.id) === positions.get(prev.id)! + 1
   );
-  if (!pairs.length)
+  if (modes.size) pairs.push(...fixedSignPairs(inputs));
+  const textShots = modes.size
+    ? scenes.filter((s) => s.imageUrl && expectedPropText(s.description).length)
+    : [];
+  if (!pairs.length && !textShots.length)
     return {
       taskId,
       actualCost: 0,
@@ -324,6 +331,7 @@ export async function executeReviewTool(
         pair.next.characterNames?.includes(name)
       ) ?? [];
     const issues = await compareImagePairWithVision({
+      ...(pair.sign && { fixedSign: pair.sign }),
       prevImageUrl: pair.prev.imageUrl!,
       nextImageUrl: pair.next.imageUrl!,
       prevOrder: positions.get(pair.prev.id)!,
@@ -351,6 +359,19 @@ export async function executeReviewTool(
       issues: issues ?? [],
     });
   }
+  const textNotes = new Map<string, string>();
+  for (const shot of textShots) {
+    if (stopped || (await isStopped(input))) {
+      stopped = true;
+      break;
+    }
+    const note = await checkReadableProp(
+      shot.description,
+      [shot.imageUrl!],
+      config
+    );
+    if (note) textNotes.set(shot.id, note);
+  }
   const report = assembleContinuityReport(results);
   // 检查基于固定素材快照；用户中途换图、改台词或排序后，旧报告不能授权下一步。
   const stale =
@@ -359,7 +380,7 @@ export async function executeReviewTool(
   stopped ||= await isStopped(input);
   const repair = new Map<
     string,
-    { sceneId: string; anchorSceneId: string; notes: Set<string> }
+    { sceneId: string; anchorSceneId?: string; notes: Set<string> }
   >();
   for (const issue of report.issues.filter(
     (issue) => issue.severity === "严重"
@@ -371,6 +392,11 @@ export async function executeReviewTool(
     };
     entry.notes.add(issue.fixNote);
     repair.set(issue.sceneId, entry);
+  }
+  for (const [sceneId, note] of textNotes) {
+    const entry = repair.get(sceneId) ?? { sceneId, notes: new Set<string>() };
+    entry.notes.add(note);
+    repair.set(sceneId, entry);
   }
   // 未完整检查不能继续收费生成视频；严重问题按镜合并，避免同一图反复收费修复。
   const requiresReview =
@@ -393,7 +419,9 @@ export async function executeReviewTool(
         ? "素材已变化，请重新检查"
         : stopped
           ? "视觉检查已停止"
-          : report.summary,
+          : textNotes.size
+            ? "有" + textNotes.size + "镜实物文字未能核对，需修复后复查"
+            : report.summary,
       report,
       stale,
       stopped,

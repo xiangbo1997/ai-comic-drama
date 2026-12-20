@@ -63,7 +63,12 @@ async function resolveImage({
   const input = task.input as { kind?: string; operationKey?: string };
   const output = task.output as {
     imageUrl?: string;
-    artifact?: { selected?: boolean; locationId?: string; imageUrl?: string };
+    artifact?: {
+      reusedFromTaskId?: string;
+      selected?: boolean;
+      locationId?: string;
+      imageUrl?: string;
+    };
   } | null;
   if (characterId) {
     if (
@@ -87,6 +92,7 @@ async function resolveImage({
   const plate = output?.artifact;
   if (
     input.kind !== "assistant_location" ||
+    plate?.reusedFromTaskId ||
     !plate?.selected ||
     !plate.locationId ||
     !plate.imageUrl

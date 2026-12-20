@@ -1,3 +1,4 @@
+import { reuseSeriesLocation } from "./series-location";
 import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { classifyFrameStyle } from "@/services/agents/vision-reviewer";
 import { prisma } from "@/lib/prisma";
@@ -54,7 +55,12 @@ export async function executeLocationTool(
 ): Promise<AssistantActionResult> {
   const project = await prisma.project.findFirst({
     where: { id: input.projectId, userId: input.userId },
-    select: { id: true, style: true, aspectRatio: true },
+    select: {
+      id: true,
+      style: true,
+      aspectRatio: true,
+      generationParams: true,
+    },
   });
   if (!project) throw new Error("项目不存在或无权访问");
   if (input.kind === "prepare") return prepareLocations(input, taskId);
@@ -103,6 +109,23 @@ export async function executeLocationTool(
         skipped: true,
       },
     };
+  const creationRunId = (
+    project.generationParams as { creationRunId?: string } | null
+  )?.creationRunId;
+  if (creationRunId) {
+    const plate = await reuseSeriesLocation(input, location, creationRunId);
+    if (plate)
+      return {
+        taskId,
+        actualCost: 0,
+        artifact: {
+          ...plate,
+          locationId: location.id,
+          selected: true,
+          title: "已沿用本剧同地点空景",
+        },
+      };
+  }
   const cost = await quoteLocationTool(input);
   if (!Number.isInteger(cost) || cost < 0 || cost > input.maxCost)
     throw new Error("背景生成费用超过本步骤预算，请重新确认计划");
