@@ -3,6 +3,7 @@ import type {
   CreationIntent,
   CreationReceipt,
 } from "@/lib/creation-conversation";
+import type { DirectorSession } from "@/lib/director";
 
 const mocks = vi.hoisted(() => ({
   turn: vi.fn(),
@@ -101,7 +102,11 @@ async function send(message: string, extra = {}) {
   await runCreationTurn("turn");
   const { data } = mocks.write.mock.calls.at(-1)![0];
   expect(data.status).toBe("COMPLETED");
-  return data.output as { receipt: CreationReceipt; goal?: CreationIntent };
+  return data.output as {
+    receipt: CreationReceipt;
+    goal?: CreationIntent;
+    director?: DirectorSession;
+  };
 }
 
 beforeEach(() => {
@@ -143,6 +148,35 @@ beforeEach(() => {
 });
 
 describe("主 Agent 对话衔接", () => {
+  it("每轮创作对话持久化主导演阶段和计划状态", async () => {
+    mocks.createRun.mockResolvedValue({ ...writing, status: "queued" });
+    const output = await send("重新创作剧本");
+    expect(output.director).toMatchObject({
+      request: {
+        mode: "mutate",
+        objective: "重新创作剧本",
+      },
+      plan: {
+        stage: "writing",
+        status: "completed",
+      },
+    });
+  });
+
+  it("全剧报价会在主导演计划中保留确认门禁", async () => {
+    mocks.series.mockResolvedValueOnce({
+      ...current,
+      status: "awaiting_confirmation",
+      pending: { command: "series", seriesAction: "confirm", budget: 40 },
+    });
+    const output = await send("制作全剧视频");
+    expect(output.director?.plan).toMatchObject({
+      status: "awaiting_confirmation",
+      requiresConfirmation: true,
+      toolCalls: ["plan_production"],
+    });
+  });
+
   it("追问后按用户指定的集数续接编剧和整剧计划，不能授权计费", async () => {
     const message = "请制作一部关于修表师找信的漫剧";
     mocks.brief

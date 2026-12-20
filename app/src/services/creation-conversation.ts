@@ -50,6 +50,13 @@ import {
   latestAssistantExecution,
   readAssistantExecution,
 } from "./assistant-execution/store";
+import {
+  createDirectorRequest,
+  createDirectorSession,
+  DirectorSessionZ,
+  finishDirectorSession,
+  type DirectorSession,
+} from "@/lib/director";
 
 const log = createLogger("creation-conversation");
 const KIND = "creation_conversation_turn";
@@ -85,12 +92,48 @@ type TurnOutput = {
   brief?: CreationBrief;
   goal?: CreationIntent;
   receipt?: CreationReceipt;
+  director?: DirectorSession;
 };
 
 const inputOf = (row: GenerationTask) => row.input as unknown as TurnInput;
 const outputOf = (row: GenerationTask) => (row.output ?? {}) as TurnOutput;
+const directorOf = (row: GenerationTask) => {
+  const parsed = DirectorSessionZ.safeParse(outputOf(row).director);
+  return parsed.success ? parsed.data : undefined;
+};
 const json = (value: unknown) =>
   JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+
+function creationDirector(input: TurnInput): DirectorSession {
+  return createDirectorSession(
+    createDirectorRequest({
+      requestId: input.requestId,
+      scope: {
+        type: input.seriesId ? "series" : "project",
+        id: input.seriesId ?? input.thread,
+      },
+      content: input.message,
+    })
+  );
+}
+
+function directorTools(receipt?: CreationReceipt): string[] {
+  const tools: string[] = [];
+  if (receipt?.series)
+    tools.push(
+      receipt.pending?.command === "series" ||
+        receipt.series.status === "awaiting_confirmation"
+        ? "plan_production"
+        : "series_production"
+    );
+  if (receipt?.assetPlanIds?.length || receipt?.decisions?.length)
+    tools.push("asset_planning");
+  if (receipt?.executionId) tools.push("assistant_execution");
+  if (receipt?.exportTaskId) tools.push("episode_export");
+  if (receipt?.intent?.command === "rewrite_script")
+    tools.push("create_creation_run");
+  return tools;
+}
 
 function owned(
   userId: string,
@@ -282,6 +325,19 @@ export async function runCreationTurn(id: string) {
   if (!claimed.count) return;
   const row = await prisma.generationTask.findUniqueOrThrow({ where: { id } });
   const input = inputOf(row);
+  const storedDirector = DirectorSessionZ.safeParse(outputOf(row).director);
+  const director = storedDirector.success
+    ? storedDirector.data
+    : creationDirector(input);
+  // 让处理中状态也保留同一份导演会话，避免 claim 写入覆盖已持久化的计划。
+  await prisma.generationTask.updateMany({
+    where: {
+      id,
+      status: "PROCESSING",
+      output: { path: ["claim"], equals: claim },
+    },
+    data: { output: json({ ...outputOf(row), claim, director }) },
+  });
   const history = await prisma.generationTask.findMany({
     where: {
       ...owned(input.userId, input.thread),
@@ -559,6 +615,10 @@ export async function runCreationTurn(id: string) {
         cause instanceof Error ? cause.message : "本轮处理失败，可重新发送。",
     };
   }
+  const finishedDirector = finishDirectorSession(director, {
+    toolCalls: directorTools(receipt),
+    ...(status === "FAILED" && { error: receipt.text }),
+  });
   await prisma.generationTask.updateMany({
     where: {
       id,
@@ -572,6 +632,7 @@ export async function runCreationTurn(id: string) {
         brief,
         receipt,
         goal: run ? undefined : goal,
+        director: finishedDirector,
       }),
       completedAt: new Date(),
     },
@@ -954,6 +1015,7 @@ export async function readCreationConversation(
             ? ("processing" as const)
             : ("queued" as const),
     receipt: outputOf(row).receipt,
+    ...(directorOf(row) && { director: directorOf(row) }),
   }));
   return {
     run,
