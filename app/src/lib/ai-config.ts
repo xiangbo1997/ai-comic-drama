@@ -83,6 +83,7 @@ function narrowExtraConfig(raw: unknown): Record<string, string> | undefined {
  */
 async function assembleServiceConfig(
   config: {
+    id: string;
     userId: string;
     apiKey: string;
     apiKeyIv: string;
@@ -129,6 +130,7 @@ async function assembleServiceConfig(
   }
 
   return {
+    configId: config.id,
     // CLI凭据由官方本机OAuth存储持有，数据库没有可解密的API密钥。
     apiKey:
       rawProtocol === "jimeng-cli"

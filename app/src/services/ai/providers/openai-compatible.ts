@@ -111,6 +111,75 @@ export function isLikelyWrongCategoryModel(modelId: string): boolean {
   return isLLMModel(modelId);
 }
 
+async function readChatCompletionStream(response: Response, maxTokens: number) {
+  if (!response.body) throw new Error("文字模型流式响应为空");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let end = false;
+  const data: string[] = [];
+  try {
+    while (!end) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const raw of lines) {
+        const line = raw.replace(/\r$/, "");
+        if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+        if (line || !data.length) continue;
+        const payload = data.join("\n").trim();
+        data.length = 0;
+        if (payload === "[DONE]") {
+          end = true;
+          break;
+        }
+        const frame = JSON.parse(payload) as {
+          error?: unknown;
+          choices?: Array<{
+            index?: number;
+            delta?: { content?: string | null; refusal?: string | null };
+            finish_reason?: string | null;
+          }>;
+        } | null;
+        if (frame?.error) throw new Error("文字模型流式响应返回错误");
+        const choice = frame?.choices?.find(
+          ({ index }) => index === 0 || index === undefined
+        );
+        if (typeof choice?.delta?.content === "string")
+          content += choice.delta.content;
+        if (content.length > 1_000_000) throw new Error("文字模型响应过长");
+        const finishReason = choice?.finish_reason;
+        if (finishReason === "length")
+          throw new TruncatedOutputError({
+            finishReason,
+            requestedMaxTokens: maxTokens,
+            partialContent: content,
+          });
+        if (choice?.delta?.refusal || (finishReason && finishReason !== "stop"))
+          throw new Error("文字模型未正常完成正文");
+        if (finishReason === "stop") {
+          end = true;
+          break;
+        }
+      }
+      if (
+        buffer.length + data.reduce((total, part) => total + part.length, 0) >
+        256_000
+      )
+        throw new Error("文字模型流式帧过长");
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  if (!end) throw new Error("文字模型流式响应未收到完成标记");
+  if (!content.trim()) throw new Error("文字模型未返回正文");
+  return content;
+}
+
 export const openaiCompatibleLLM: LLMProvider = {
   async chatCompletion(messages, config, options) {
     const baseUrl = trimUrl(config.baseUrl);
@@ -123,12 +192,16 @@ export const openaiCompatibleLLM: LLMProvider = {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${config.apiKey}`,
+          ...(options.stream && {
+            Accept: "text/event-stream, application/json",
+          }),
         },
         body: JSON.stringify({
           model,
           messages,
           temperature: options.temperature,
           max_tokens: options.maxTokens,
+          ...(options.stream && { stream: true }),
         }),
         signal: options.signal,
         headersTimeout: options.headersTimeout,
@@ -137,6 +210,11 @@ export const openaiCompatibleLLM: LLMProvider = {
       options.disableRetries ? "none" : "standard"
     );
 
+    if (
+      options.stream &&
+      response.headers.get("content-type")?.includes("text/event-stream")
+    )
+      return readChatCompletionStream(response, options.maxTokens);
     const data = await response.json();
     // 安全取值：中转站返回错误对象/非标准结构（无 choices）时裸下标必崩；
     // 这是全项目 LLM 主路径，pluckPath 在缺失处给可读错误（含响应片段）

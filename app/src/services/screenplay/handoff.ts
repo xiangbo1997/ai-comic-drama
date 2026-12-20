@@ -1,3 +1,8 @@
+import { currentReview } from "@/lib/screenplay/contracts";
+import {
+  chooseContinuityAssets,
+  continuityTextShots,
+} from "@/lib/assets/importance";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
@@ -7,15 +12,16 @@ import {
   WritingStoreError as WritingHttpError,
   snapshotWritingWorkspace,
 } from "./store";
-import type { WritingSettings } from "@/lib/screenplay/types";
+import type { WritingSettings, WritingSnapshot } from "@/lib/screenplay/types";
 const json = (value: unknown) =>
   JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 export async function handoffWritingUnit(
   userId: string,
   workspaceId: string,
-  input: { unitKey: string; revisionId: string; expectedVersion: number }
+  input: { unitKey: string; revisionId: string; expectedVersion: number },
+  batch?: { tx: Prisma.TransactionClient; snapshot: WritingSnapshot }
 ) {
-  return prisma.$transaction(async (tx) => {
+  const handoff = async (tx: Prisma.TransactionClient) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`writing-workspace:${workspaceId}`},0))`;
     const workspace = await tx.writingWorkspace.findFirst({
       where: { id: workspaceId, userId, deletedAt: null },
@@ -47,25 +53,18 @@ export async function handoffWritingUnit(
     const existing = await tx.writingHandoff.findUnique({
       where: { operationKey },
     });
-    if (existing?.producerRunId)
-      return {
-        producerRunId: existing.producerRunId,
-        projectId: existing.projectId,
-        url: `/projects?producerRun=${encodeURIComponent(existing.producerRunId)}`,
-        reused: true,
-      };
-    if (workspace.version !== input.expectedVersion)
+    if (!existing?.producerRunId && workspace.version !== input.expectedVersion)
       throw new WritingHttpError("工作区已有更新，请重新读取", 409);
-    const snapshot = await snapshotWritingWorkspace(tx, userId, workspaceId);
-    const current = snapshot.artifacts.find((item) => item.id === artifact.id);
+    const snapshot =
+      batch?.snapshot ??
+      (await snapshotWritingWorkspace(tx, userId, workspaceId));
     if (
-      !current ||
-      current.stale ||
-      current.projectionStatus !== "current" ||
-      current.review?.status !== "pass" ||
-      current.review.contentHash !== current.contentHash ||
-      current.review.dependenciesHash !== current.dependenciesHash
+      batch &&
+      (snapshot.id !== workspaceId || snapshot.version !== workspace.version)
     )
+      throw new WritingHttpError("全剧交接期间工作区已有更新，请重新核对", 409);
+    const current = snapshot.artifacts.find((item) => item.id === artifact.id);
+    if (!current || !currentReview(current))
       throw new WritingHttpError(
         "稿件依赖或审核范围已变化，请重新核对当前版本后交接",
         409
@@ -86,6 +85,13 @@ export async function handoffWritingUnit(
     const report = review.report as { issues?: Array<{ severity: string }> };
     if (report.issues?.some((issue) => issue.severity === "critical"))
       throw new WritingHttpError("正文仍有严重待核对项", 409);
+    if (existing?.producerRunId)
+      return {
+        producerRunId: existing.producerRunId,
+        projectId: existing.projectId,
+        url: `/projects?producerRun=${encodeURIComponent(existing.producerRunId)}`,
+        reused: true,
+      };
     const text = revision.text;
     if (!text.trim() || text.length > 20000)
       throw new WritingHttpError(
@@ -99,7 +105,7 @@ export async function handoffWritingUnit(
     const settings = workspace.settings as unknown as WritingSettings;
     const content = revision.content as Record<string, unknown>;
     const spec = settings.specification;
-    const production = writingProductionManifest(current, unit, spec);
+    const production = writingProductionManifest(current, unit, snapshot);
     const estimated =
       typeof content.estimatedSeconds === "number"
         ? content.estimatedSeconds
@@ -178,6 +184,18 @@ export async function handoffWritingUnit(
       skeleton?.currentRevision?.content as { characters?: unknown } | undefined
     )?.characters;
     const cast = Array.isArray(castValue) ? castValue : [];
+    // 导入剧本可能没有骨架。只为正文中实际出镜的关键人物建立本剧文字身份。
+    if (batch && !cast.length) {
+      const selected = chooseContinuityAssets(
+        production.assets.characters.map((name) => ({
+          kind: "character" as const,
+          name,
+        })),
+        continuityTextShots(text)
+      );
+      for (const { name } of selected)
+        cast.push({ name, id: "screenplay-" + stableHash(name) });
+    }
     const plannedCast = Array.isArray(content.characterIds)
       ? new Set(
           content.characterIds.filter(
@@ -305,5 +323,7 @@ export async function handoffWritingUnit(
       url: `/projects?producerRun=${encodeURIComponent(draft.id)}`,
       reused: false,
     };
-  });
+  };
+  // 整剧交接复用同一事务内锁定的快照，后续集失败时不留下半套项目。
+  return batch ? handoff(batch.tx) : prisma.$transaction(handoff);
 }

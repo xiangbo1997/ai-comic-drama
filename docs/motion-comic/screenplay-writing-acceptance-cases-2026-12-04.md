@@ -65,3 +65,9 @@ TXT保留当前确认内容，DOCX须为实际OOXML文档，台词蓝色只作�
 - 全剧规划按审核修复，保存、分集同步与新稿审核入队在同一事务。已有分集正文保留。检查目标修订、相关旧审核过时、自动审核失败可重审及旧规划历史。
 - 分集大纲、节拍、正文和台词润色的按钮在请求至任务完成期间显示相应动作。成功写入新版本后，历史保留旧版本。原报告过时、锁定及未保存输入都有明确反馈。
 - 在 app 目录运行 `pnpm test screenplay writing-document`、`pnpm test:postgres tests/integration/screenplay`（使用隔离测试库）、`pnpm exec playwright test --config playwright.components.config.ts screenplay.spec.ts`。模型输出通过测试数据验证，真实作品须按实际审核和结果判断。
+
+## 专用编剧 Agent 与已有作品补齐
+
+- 短剧的故事需求可以选择编剧 Agent。通用编剧沿用现有工作流。选用「视频号·中老年女频家庭伦理」的作品在写作与审稿时带入该 Agent 的受众、节奏和证据要求。切换体裁后保留作者已填的故事内容。
+- 来自创作 Agent 或导入文件的作品，已有正文时可直接定位到分集。阶段补齐后继续使用原集号和历史版本。模型与 Skill 优先展示当前继承或自定义状态，详细配置可展开。
+- 下载入口按已保存材料出现。案头复核稿可保存并下载，平台十维审核需要针对当前版本运行。手机和桌面验证见 `screenplay-agent-selection.spec.ts` 和 `screenplay.spec.ts`。

@@ -24,6 +24,7 @@ import {
   writingPlanEpisodeInput,
 } from "@/lib/screenplay/story-dependencies";
 import { writingTechnique } from "@/lib/screenplay/techniques";
+import { getWritingAgentProfile } from "@/lib/screenplay/writing-agents";
 import {
   isBundledWritingSkillId,
   STORY_DOCTOR_SKILL,
@@ -119,7 +120,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2026-12-13-v15";
+export const WRITING_PROMPT_VERSION = "screenplay-2026-12-14-v17";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -253,7 +254,7 @@ export function validateWritingContent(
     const data = WritingPlanZ.parse(content);
     const expected = writingUnitCount(ctx.settings);
     const expectedKeys = Array.from({ length: expected }, (_, i) =>
-      writingUnitKey(ctx.settings, i + 1)
+      writingUnitKey(ctx.settings, i + 1, ctx.units)
     );
     if (data.units.length !== expected)
       problems.push(
@@ -701,7 +702,13 @@ function buildContext(ctx: WritingGenerationContext) {
       ? selectWritingContinuity(ctx, ctx.unitKey)
       : [];
   const workspaceTitle = ctx.workspaceTitle?.trim();
+  const writingAgent =
+    ctx.action !== "parse" &&
+    ctx.settings.specification.medium === "short_drama"
+      ? getWritingAgentProfile(ctx.settings.writingAgentId)
+      : undefined;
   const payload = {
+    ...(writingAgent ? { writingAgent } : {}),
     ...(ctx.action === "skeleton" &&
     workspaceTitle &&
     workspaceTitle !== "未命名剧本"
@@ -1029,6 +1036,21 @@ function usesQualityReview(ctx: WritingGenerationContext) {
   );
 }
 
+function normalizeReviewChain(raw: unknown) {
+  const chain = object(raw);
+  if (!Array.isArray(chain.steps) || chain.openQuestion !== undefined)
+    return raw;
+  const last = object(chain.steps.at(-1));
+  // 待核事项有时被放进 steps 的末项，保留原文并交回原有结构校验。
+  if (Object.keys(last).length !== 1 || typeof last.openQuestion !== "string")
+    return raw;
+  return {
+    ...chain,
+    steps: chain.steps.slice(0, -1),
+    openQuestion: last.openQuestion,
+  };
+}
+
 function qualityResult(
   raw: unknown,
   ctx: WritingGenerationContext,
@@ -1039,11 +1061,14 @@ function qualityResult(
 ): Omit<WritingReview, "id"> {
   const target = ctx.target!;
   const report = object(raw);
+  const normalized = Array.isArray(report.chains)
+    ? { ...report, chains: report.chains.map(normalizeReviewChain) }
+    : report;
   // requirementField 只用于故事需求定位。其他阶段按原报告校验正文和证据。
   const output = QualityReviewOutputZ.parse(
     ctx.artifactKind !== "idea" && Array.isArray(report.issues)
       ? {
-          ...report,
+          ...normalized,
           issues: report.issues.map((issue: unknown) => {
             if (!Object.hasOwn(object(issue), "requirementField")) return issue;
             const { requirementField: _requirementField, ...fields } =
@@ -1051,7 +1076,7 @@ function qualityResult(
             return fields;
           }),
         }
-      : raw
+      : normalized
   );
   const episodeCount =
     ctx.settings.specification.medium === "short_drama"
@@ -1520,8 +1545,15 @@ function taskInstruction(ctx: WritingGenerationContext): string {
     return `本轮审核对象为${targetTitle}（${ctx.unitKey}）。${qualityReviewInstruction(ctx)}`;
   if (ctx.action === "review" || ctx.action === "final_review")
     return `你现在是独立审稿人，而非起草者。只审核本轮实际提供版本，不修改、重写或补齐正文。${ctx.action === "review" ? `本轮审核对象为${targetTitle}（${ctx.unitKey}）。只给artifacts中id等于targetRevisionId的稿件评分；其余稿件仅用于核对设定和连续性。` : ""}${skeletonReviewScope}${planReviewScope}${episodeDraftReviewScope}${scriptReviewScope}${candidateReviewScope}${reviewSeverity}每个assessed维度必须提供逐字原句，每条只引用一个连续片段，保留说话人和动作标签原样。每条issues的dimensionKey写入最相关的审核维度key。issues.evidence只给连续原句；确需多个位置时逐条用中文双引号引用，每个引文均须逐字匹配。缺材料设unknown，确实不适用设not_applicable；两者score=null。总分不可掩盖严重问题。骨架对白尚未成稿，不能给对白质量虚分。审核维度必须恰好为：${JSON.stringify(dimensionsFor(ctx))}。检查主线终局、动作主体、道具/资金/时空和人物知情状态；总经理冻结账户、商标受理即禁用招牌、封存物料擅自销毁、40分钟前空运、每人半薪变成只给一半人发薪等应定位具体问题而非泛写增强逻辑。${ctx.action === "final_review" ? finalReviewScope : ""}`;
-  if (ctx.action === "parse")
-    return `只把现存target原文解析为结构投影。必须逐字保留text，不纠正错别字、不删段、不润色；events.evidence必须引用原文连续文字，event.actorId只能引用已有角色。没有可靠证据时不得编造。其他类型的手稿把原文作为事实资料恢复相应结构，不能伪造原文没交代的剧情。`;
+  if (ctx.action === "parse") {
+    const ids =
+      ctx.artifactKind === "plan"
+        ? `按顺序列出全部单元，unitType 为 ${writingUnitType(ctx.settings)}，key 依次为 ${Array.from({ length: writingUnitCount(ctx.settings) }, (_, i) => writingUnitKey(ctx.settings, i + 1, ctx.units)).join("、")}。沿用骨架角色 ID。`
+        : ctx.artifactKind === "skeleton"
+          ? "按稿件中出现的人物建立唯一角色 ID。"
+          : `当前单元键为 ${ctx.unitKey}，沿用上游人物和事件 ID。`;
+    return `${ids}只把现存target原文解析为结构投影。必须逐字保留text，不纠正错别字、不删段、不润色；events.evidence必须引用原文连续文字，event.actorId只能引用已有角色。没有可靠证据时不得编造。其他类型的手稿把原文作为事实资料恢复相应结构，不能伪造原文没交代的剧情。`;
+  }
   if (isRequirementsAnalysis(ctx))
     return "只分析已保存的创意。说明主角处境、目标、冲突与对立力量是否清楚，概述卖点、发展方向、尚未决定之处以及约束矛盾。输出 analysis 和按 genre（题材）、storyType（故事类型）、style（叙事风格）、experience（观众体验）分类的推荐标签 tags。不写替换稿，不设计人物小传、性格、成长弧光或详细关系。";
   if (isRequirementsSuggestion(ctx))
@@ -1537,7 +1569,7 @@ function taskInstruction(ctx: WritingGenerationContext): string {
   if (ctx.artifactKind === "skeleton")
     return `${revision}。给出完整起因、目标/阻碍/代价、选择、高潮和明确结局，人物目标/缺陷/弧光及可追踪事实。${medium === "spoken_ad" ? "广告可没有人物，不强造反派或人物关系，synopsis写受众、卖点证据、演示逻辑与CTA。" : "必须有主角，通过行动实现成长，不只列三个月后变大佬的身份。"}`;
   if (ctx.artifactKind === "plan")
-    return `${revision}。沿用当前已审核骨架的日期、动作主体和既有约定。仅补足不改变既定事件的因果衔接；若审稿意见和骨架抵触，重新对照骨架原句，禁止用擅改日期解决冲突。分集容量通过分配事件、合并重复说明和保留必要动作处理；留存读演和制作核验事项。只生成全局阶段、主副线、关系、伏笔和单元摘要，本阶段仅规划，不写正文。需要恰好${writingUnitCount(ctx.settings)}个连续单元，按order=1..N排序，key依次${writingUnitKey(ctx.settings, 1)}..${writingUnitKey(ctx.settings, writingUnitCount(ctx.settings))}，unitType=${writingUnitType(ctx.settings)}。每单元summary描述完整因果，不是空标题。parts连续覆盖所有单元，可按情节合理分段，不硬固定10集一段。主线可稀疏出场，但要有明确起点、关键选择、高潮与最后单元的结局节点；副线结局不能代替主线完成。events每个单元至少一个关键事件，actorId用骨架角色，关系线changes引用同一eventId。${medium === "spoken_ad" ? "广告可以没有故事线/关系/伏笔，不强加人物成长；无角色时事件actorId用保留ID narrator（口播者）或product（产品），units为口播功能段、卖点有资料依据。" : "后段结局、反派收束和人物关系要真实纳入，不得写到半句被截断。"}`;
+    return `${revision}。沿用当前已审核骨架的日期、动作主体和既有约定。仅补足不改变既定事件的因果衔接；若审稿意见和骨架抵触，重新对照骨架原句，禁止用擅改日期解决冲突。分集容量通过分配事件、合并重复说明和保留必要动作处理；留存读演和制作核验事项。只生成全局阶段、主副线、关系、伏笔和单元摘要，本阶段仅规划，不写正文。需要恰好${writingUnitCount(ctx.settings)}个连续单元，按order=1..N排序，key依次${writingUnitKey(ctx.settings, 1, ctx.units)}..${writingUnitKey(ctx.settings, writingUnitCount(ctx.settings), ctx.units)}，unitType=${writingUnitType(ctx.settings)}。每单元summary描述完整因果，不是空标题。parts连续覆盖所有单元，可按情节合理分段，不硬固定10集一段。主线可稀疏出场，但要有明确起点、关键选择、高潮与最后单元的结局节点；副线结局不能代替主线完成。events每个单元至少一个关键事件，actorId用骨架角色，关系线changes引用同一eventId。${medium === "spoken_ad" ? "广告可以没有故事线/关系/伏笔，不强加人物成长；无角色时事件actorId用保留ID narrator（口播者）或product（产品），units为口播功能段、卖点有资料依据。" : "后段结局、反派收束和人物关系要真实纳入，不得写到半句被截断。"}`;
   if (ctx.artifactKind === "outline")
     return `${revision}。仅写${ctx.unitKey}，保留规划事件ID，细化开场、起因、角色行动、具体结果与尾声。人物动作主体和上下文一致，不提前泄露未来才获得的信息；facts只记录本单元已发生的状态变化，未发生的未来规划不是事实。`;
   if (ctx.artifactKind === "beats")
@@ -1715,6 +1747,12 @@ export function preflightWritingGeneration(ctx: WritingGenerationContext) {
     ctx.action === "parse" || ctx.artifactKind === "idea"
       ? ""
       : `\n创作策略（${technique.label}）：${isReview ? technique.review : technique.draft}`;
+  const comicScriptFormat =
+    technique.id === "motion_comic" &&
+    ctx.action === "script" &&
+    ctx.artifactKind === "script"
+      ? `\n每场的第一行按「${ctx.unit?.order ?? 1}-1 内 夜 旧面馆」的格式输出。使用半角连字符，编号、内或外、日或夜、地点之间用空格，第二场用 ${ctx.unit?.order ?? 1}-2。用实际地点替换示例，场次行不加标题符号、括号或冒号。随后写人物行、道具行、△动作行和角色名：台词。写完 text 后再填写 events.evidence，从同一个最终 text 复制一段连续可见动作，保持每个字和标点，避免拼接两行或引用对白总结。`
+      : "";
   const specification = settings.specification;
   const episodeInstruction =
     ctx.action !== "parse" && specification.medium === "short_drama"
@@ -1785,7 +1823,7 @@ export function preflightWritingGeneration(ctx: WritingGenerationContext) {
       : "";
   const systemBase =
     ctx.artifactKind === "idea" ? REQUIREMENTS_SYSTEM_BASE : SYSTEM_BASE;
-  const system = `${systemBase}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${repairScopeInstruction}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${factInstruction}${tagInstruction}${skillInstructions}${personalRules}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
+  const system = `${systemBase}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${repairScopeInstruction}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${factInstruction}${tagInstruction}${skillInstructions}${personalRules}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
   return { built, schema, isReview, system, reviewSkill };
 }
 
@@ -2009,6 +2047,9 @@ export async function generateWritingArtifact(
       // 网关可等待上游响应头 600 秒，额外留出排队及接收响应的时间。
       timeoutMs: 660_000,
       disableRetries: true,
+      stream:
+        ctx.settings.specification.medium === "short_drama" &&
+        ctx.settings.technique === "motion_comic",
       redactObservability: true,
     }
   );

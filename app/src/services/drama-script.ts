@@ -67,9 +67,14 @@ function buildStandaloneContext(config?: AIServiceConfig): WorkflowContext {
 export async function generateDramaScript(
   input: DramaScriptInput,
   config?: AIServiceConfig,
-  options?: { userId: string }
+  options?: {
+    userId: string;
+    hookRevision?: Parameters<DramaScriptAgent["run"]>[2];
+    repairInvalidReport?: boolean;
+  }
 ): Promise<DramaScriptArtifact> {
   const marketResearch =
+    options?.hookRevision?.draft?.marketResearch ??
     input.marketResearch ??
     (await researchDramaMarket(
       DramaResearchInputZ.parse(input),
@@ -80,14 +85,17 @@ export async function generateDramaScript(
     ));
   const agent = new DramaScriptAgent();
   const ctx = buildStandaloneContext(config);
-  const marketGuidance = options?.userId
-    ? await (
-        await import("./market-guidance")
-      ).readMarketGuidance(options.userId)
-    : null;
+  const marketGuidance = options?.hookRevision?.draft
+    ? options.hookRevision.draft.marketGuidance
+    : options?.userId
+      ? await (
+          await import("./market-guidance")
+        ).readMarketGuidance(options.userId)
+      : null;
   const result = await agent.run(
     { ...input, marketResearch, ...(marketGuidance ? { marketGuidance } : {}) },
-    ctx
+    ctx,
+    options?.hookRevision
   );
 
   if (!result.success || !result.data) {
@@ -100,7 +108,64 @@ export async function generateDramaScript(
     marketResearch,
     ...(marketGuidance ? { marketGuidance } : {}),
   };
-  const hookReview = await reviewDramaHooks(artifact, config);
+  // 全剧调度器会保存每一份原稿、审核意见和重试记录。避免在同一轮内重复改稿。
+  if (options?.repairInvalidReport || options?.hookRevision)
+    return reviewDramaScript(artifact, config, options.repairInvalidReport);
+  try {
+    return await reviewDramaScript(artifact, config);
+  } catch (error) {
+    if (!(error instanceof DramaScriptReviewError)) throw error;
+    const review = error.artifact.hookReview;
+    const canRepair =
+      review?.status === "NEEDS_REVISION" &&
+      Array.isArray(review.dimensions) &&
+      review.dimensions.some(
+        ({ dimension, verdict, score }) =>
+          (dimension === "causal_escalation" ||
+            dimension === "ending_bridge") &&
+          (verdict === "NEEDS_REVISION" || score < 70)
+      );
+    if (!canRepair) throw error;
+    let repaired: Awaited<ReturnType<typeof agent.run>>;
+    try {
+      repaired = await agent.run(
+        {
+          ...input,
+          marketResearch,
+          ...(marketGuidance ? { marketGuidance } : {}),
+        },
+        ctx,
+        {
+          feedback: review.issues.join("\n") || review.summary,
+          draft: error.artifact,
+        }
+      );
+    } catch {
+      // 修订模型调用失败时仍返回首稿审核错误，让调用方保存原稿和定位意见。
+      throw error;
+    }
+    if (!repaired.success || !repaired.data) throw error;
+    return reviewDramaScript(
+      {
+        ...repaired.data,
+        marketResearch,
+        ...(marketGuidance ? { marketGuidance } : {}),
+      },
+      config
+    );
+  }
+}
+
+export async function reviewDramaScript(
+  artifact: DramaScriptArtifact,
+  config?: AIServiceConfig,
+  repairInvalidReport = false
+): Promise<DramaScriptArtifact> {
+  const hookReview = await reviewDramaHooks(
+    artifact,
+    config,
+    repairInvalidReport
+  );
   const reviewed = { ...artifact, hookReview };
   if (!hookReview.pass || hookReview.status !== "PASS")
     throw new DramaScriptReviewError(reviewed);

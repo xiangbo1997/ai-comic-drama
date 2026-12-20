@@ -9,13 +9,25 @@ import {
   vi,
 } from "vitest";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
+import { savePrivateAssetImage } from "@/services/assets/private-media";
+import {
+  assetSetMemberCandidates,
+  allocateVideoBoardReference,
+} from "@/lib/video-board-references";
+import { validateVideoBoardReferences } from "@/services/video-board-store";
 import { prisma } from "@/lib/prisma";
 import {
   emptyVideoBoardDocument,
   type VideoBoardCard,
 } from "@/lib/video-board";
-import { saveVideoBoardWorkspace } from "@/services/video-board-store";
+import {
+  readVideoBoardWorkspace,
+  saveVideoBoardWorkspace,
+} from "@/services/video-board-store";
 import {
   submitVideoBoardGeneration,
   runOneVideoBoardGeneration,
@@ -138,9 +150,14 @@ beforeAll(async () => {
       "utf8"
     )
   );
-  for (const file of ["video-board-generation.sql"]) {
+  // 空白验收库通过 Prisma schema 初始化时，手写的画板历史表仍需单独创建。
+  for (const file of [
+    "migrations/20261209060000_video_board/migration.sql",
+    "sql/video-board-generation.sql",
+    "sql/video-quality.sql",
+  ]) {
     const sql = await readFile(
-      new URL("../../prisma/sql/" + file, import.meta.url),
+      new URL("../../prisma/" + file, import.meta.url),
       "utf8"
     );
     for (const statement of sql
@@ -181,6 +198,315 @@ afterEach(async () => {
 });
 afterAll(() => prisma.$disconnect());
 describe("视频画板真实PG生成契约，供应商模拟", () => {
+  it("按当前审核只补一条，限制积分，重复提交不再扣费，不改画板原稿", async () => {
+    await setup();
+    const initial = (await submit()).groups[0];
+    await runOneVideoBoardGeneration();
+    const result = await readVideoBoardResult(userId, initial.results[0].id);
+    expect(result.snapshot.qualityPolicy).toBe("v1");
+    const reviewId = randomUUID();
+    const report = {
+      findings: [
+        { code: "FREEZE", startMs: 300, endMs: 1800, suggestion: "调整" },
+      ],
+    };
+    await prisma.$executeRaw`INSERT INTO "VideoQualityReview" (id,"userId","projectId",kind,"targetId","operationId","inputHash","contentHash",status,report) VALUES (${reviewId},${userId},${projectId},'candidate',${result.id},${randomUUID()},${result.snapshot.inputHash},${result.contentHash},'completed',${JSON.stringify(report)}::jsonb)`;
+    const request = {
+      operationId: "repair-" + reviewId,
+      expectedVersion: 1,
+      cardIds: ["card"],
+      repair: { reviewId, maxCost: result.cost },
+    };
+    const before = await balance();
+    await expect(
+      submitVideoBoardGeneration(userId, projectId, {
+        ...request,
+        repair: { reviewId, maxCost: 0 },
+      })
+    ).rejects.toThrow(/报价/);
+    await submitVideoBoardGeneration(userId, projectId, request);
+    const { groups } = await submitVideoBoardGeneration(
+      userId,
+      projectId,
+      request
+    );
+    expect(groups).toHaveLength(2);
+    const revision = groups.find((g) => g.repair?.originalId === result.id)!;
+    expect(revision.results).toHaveLength(1);
+    expect(revision.compiledPrompt).toContain("呼吸");
+    expect(
+      (await readVideoBoardWorkspace(userId, projectId)).document.cards[0]
+        .prompt
+    ).toBe(result.snapshot.card.prompt);
+    expect(await balance()).toBe(before - result.cost);
+    await runOneVideoBoardGeneration();
+    expect((await candidate(revision.results[0].id)).status).toBe("COMPLETED");
+    await expect(
+      submitVideoBoardGeneration(userId, projectId, {
+        ...request,
+        operationId: randomUUID(),
+      })
+    ).rejects.toThrow(/已为本次审核/);
+  });
+  it("独立画板保留本人的已审角色、项目场景和关联道具，按镜头导演设置提交并拦截失效引用", async () => {
+    const root = await mkdtemp(join(tmpdir(), "board-references-"));
+    vi.stubEnv("ASSET_PRIVATE_MEDIA_DIR", root);
+    try {
+      userId = (
+        await prisma.user.create({
+          data: { email: randomUUID() + "@board.test", credits: 1000 },
+        })
+      ).id;
+      projectId = "video-generation-" + randomUUID();
+      const other = (
+        await prisma.project.create({ data: { userId, title: "另一剧" } })
+      ).id;
+      await prisma.project.create({
+        data: { id: projectId, userId, title: "第一集" },
+      });
+      async function createAsset(
+        kind: string,
+        name: string,
+        parent: string | null,
+        background: string
+      ) {
+        const id = randomUUID(),
+          revision = randomUUID(),
+          variant = randomUUID(),
+          media = randomUUID();
+        const image = await savePrivateAssetImage(
+          userId,
+          await sharp({
+            create: { width: 256, height: 256, channels: 3, background },
+          })
+            .png()
+            .toBuffer()
+        );
+        await prisma.libraryAsset.create({
+          data: {
+            id,
+            userId,
+            projectId: parent,
+            kind,
+            name,
+            currentRevisionId: revision,
+            operationId: randomUUID(),
+            revisions: {
+              create: {
+                id: revision,
+                number: 1,
+                definition: { privateText: "原稿" },
+                source: {},
+                contentHash: "revision",
+                variants: {
+                  create: {
+                    id: variant,
+                    assetId: id,
+                    userId,
+                    name: "主图",
+                    role: "base",
+                    axes: {},
+                    selectedMediaId: media,
+                    media: {
+                      create: {
+                        id: media,
+                        userId,
+                        ...image,
+                        source: "upload",
+                        reviews: {
+                          create: {
+                            userId,
+                            scope: { purpose: "主图" },
+                            contentHash: image.contentHash,
+                            status: "approved",
+                            note: "已核对",
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+        return { id, variant, media, revision };
+      }
+      const actor = await createAsset("character", "桂芳", null, "red");
+      const location = await createAsset("location", "店门", projectId, "blue");
+      const prop = await createAsset("prop", "房产证", other, "green");
+      const hidden = await createAsset("prop", "别剧道具", other, "white");
+      await prisma.libraryAssetInstance.create({
+        data: {
+          userId,
+          projectId,
+          assetId: prop.id,
+          revisionId: prop.revision,
+          name: "证件",
+          operationId: randomUUID(),
+        },
+      });
+      const pool = (await readVideoBoardWorkspace(userId, projectId)).assets;
+      expect(pool).toHaveLength(3);
+      expect(pool.some((a) => a.assetId === hidden.id)).toBe(false);
+      expect(
+        pool.every((a) => a.images[0]?.autoBind && !a.definition.privateText)
+      ).toBe(true);
+      const candidates = assetSetMemberCandidates(pool);
+      const refs = [actor, location, prop].map((a) =>
+        allocateVideoBoardReference(
+          [],
+          candidates.find((c) => c.assetId === a.id)!
+        )
+      );
+      const card: VideoBoardCard = {
+        id: "card",
+        title: "出示房产证",
+        prompt: refs.map((r) => r.alias).join(" "),
+        duration: 8,
+        aspectRatio: "9:16",
+        references: refs,
+        sourceSceneIds: [],
+        direction: {
+          shots: [
+            {
+              seconds: 8,
+              referenceIds: refs.map((r) => r.id),
+              blocking: "桂芳在门左侧",
+              size: "特写",
+              movement: "缓慢推近",
+            },
+          ],
+        },
+      };
+      const document = { ...emptyVideoBoardDocument(), cards: [card] };
+      const request = {
+        operationId: randomUUID(),
+        expectedVersion: 0,
+        document,
+      };
+      const save = () => saveVideoBoardWorkspace(userId, projectId, request);
+      expect((await save()).assets).toEqual(pool);
+      expect((await save()).assets).toEqual(pool);
+      expect(
+        (await readVideoBoardWorkspace(userId, projectId)).document.cards[0]
+          .direction
+      ).toEqual(card.direction);
+      await expect(
+        validateVideoBoardReferences(userId, projectId, {
+          ...document,
+          cards: [{ ...card, sourceSceneIds: ["external"] }],
+        })
+      ).rejects.toMatchObject({ status: 422 });
+      const group = (await submit()).groups[0];
+      await runOneVideoBoardGeneration();
+      expect((await candidate(group.results[0].id)).status).toBe("COMPLETED");
+      const [sent] = vi.mocked(generatePrivateShotVideo).mock.calls[0];
+      expect(sent.references).toMatchObject([
+        { kind: "character", id: actor.media },
+        { kind: "location", id: location.media },
+        { kind: "prop", id: prop.media },
+      ]);
+      for (const detail of [
+        "桂芳在门左侧",
+        "特写",
+        "缓慢推近",
+        "场景参考",
+        "道具参考",
+      ])
+        expect(sent.prompt).toContain(detail);
+      await prisma.libraryAssetInstance.deleteMany({
+        where: { userId, projectId, assetId: prop.id },
+      });
+      await expect(
+        validateVideoBoardReferences(userId, projectId, document)
+      ).rejects.toMatchObject({ status: 403 });
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { generationParams: { assetIds: [prop.id] } },
+      });
+      expect(
+        await validateVideoBoardReferences(userId, projectId, document)
+      ).toEqual([]);
+      await prisma.libraryAssetReview.updateMany({
+        where: { mediaId: prop.media },
+        data: { revokedAt: new Date() },
+      });
+      await expect(
+        validateVideoBoardReferences(userId, projectId, document)
+      ).rejects.toMatchObject({ status: 409 });
+      expect(
+        (await save()).assets.find((a) => a.assetId === prop.id)?.images
+      ).toEqual([]);
+      await prisma.libraryAssetVariant.update({
+        where: { id: actor.variant },
+        data: { selectedMediaId: null },
+      });
+      await expect(
+        validateVideoBoardReferences(userId, projectId, document)
+      ).rejects.toThrow("版本");
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it("九张图再接尾帧会阻断整批；原草稿和余额不变", async () => {
+    const references = Array.from({ length: 9 }, image);
+    const parent: VideoBoardCard = {
+      id: "first",
+      title: "灯塔",
+      prompt: "塔灯亮起。",
+      duration: 8,
+      aspectRatio: "9:16",
+      sourceSceneIds: [],
+      references: references.slice(0, 1),
+    };
+    await setup([
+      parent,
+      { ...parent, id: "second", predecessorCardId: parent.id, references },
+    ]);
+    await expect(submit(["first", "second"])).rejects.toThrow("移除 1 张图片");
+    expect(await balance()).toBe(1000);
+    expect(
+      (await listVideoBoardGenerations(userId, projectId)).groups
+    ).toHaveLength(0);
+    const board = await readVideoBoardWorkspace(userId, projectId);
+    expect(board.document.cards[1].references).toEqual(references);
+    expect(generatePrivateShotVideo).not.toHaveBeenCalled();
+  });
+
+  it("回读四栏角色参考并以一个附件交给生成执行器", async () => {
+    const sheet = {
+      ...image(),
+      name: "周敏",
+      kind: "character" as const,
+      imageLayout: "character-sheet" as const,
+      purpose: "四栏视频角色参考图",
+    };
+    await setup([
+      {
+        id: "card",
+        title: "周敏转身",
+        prompt: `${sheet.alias}转身离开`,
+        references: [sheet],
+        duration: 8,
+        aspectRatio: "9:16",
+        sourceSceneIds: [],
+      },
+    ]);
+    const board = await readVideoBoardWorkspace(userId, projectId);
+    expect(board.document.cards[0].references).toEqual([sheet]);
+    const group = (await submit()).groups[0];
+    await runOneVideoBoardGeneration();
+    const [request] = vi.mocked(generatePrivateShotVideo).mock.calls[0];
+    expect(request.image).toBeUndefined();
+    expect(request.references).toMatchObject([
+      { id: sheet.mediaId, kind: "character" },
+    ]);
+    expect(request.prompt).toContain("[图1]转身离开");
+    expect(request.prompt).toContain("四栏均为同一人物");
+    expect((await candidate(group.results[0].id)).status).toBe("COMPLETED");
+  });
   it("MiniMax H3无同步视频回执持久化UNKNOWN且不退款或重新下单", async () => {
     control.config.protocol = "minimax2api";
     control.config.model = "minimax-h3";

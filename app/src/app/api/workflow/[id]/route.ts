@@ -43,8 +43,8 @@ export async function GET(
       (run.status === "RUNNING" || run.status === "PENDING") &&
       Date.now() - run.updatedAt.getTime() > WORKFLOW_ZOMBIE_MS
     ) {
-      await prisma.workflowRun.update({
-        where: { id },
+      await prisma.workflowRun.updateMany({
+        where: { id, status: run.status, updatedAt: run.updatedAt },
         data: {
           status: "FAILED",
           error: "任务已中断（服务重启或长时间无响应），请重新发起",
@@ -85,14 +85,12 @@ export async function DELETE(
       return NextResponse.json({ error: "Workflow 不存在" }, { status: 404 });
     }
 
-    if (run.status === "COMPLETED" || run.status === "FAILED") {
+    if (!(await cancelWorkflow(id))) {
       return NextResponse.json(
-        { error: "Workflow 已结束，无法取消" },
-        { status: 400 }
+        { error: "Workflow 已结束，请刷新查看结果" },
+        { status: 409 }
       );
     }
-
-    await cancelWorkflow(id);
     return NextResponse.json({ success: true });
   } catch (error) {
     log.error("Cancel workflow error:", error);

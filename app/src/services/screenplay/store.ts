@@ -54,6 +54,7 @@ import {
 } from "@/lib/screenplay/requirements-suggestions";
 import {
   WritingSettingsZ,
+  defaultWritingSettings,
   WritingRepairSelectionZ,
   selectedWritingRepairIssues,
   WritingPlanZ,
@@ -76,6 +77,8 @@ import {
   writingReferenceSearchTerms,
   validateEpisodeText,
   WritingScriptTextZ,
+  writingUnitKey,
+  WRITING_ARTIFACT_KINDS,
 } from "@/lib/screenplay/contracts";
 import { type SkeletonRevisionDetails } from "@/lib/screenplay/skeleton-revision";
 import type {
@@ -93,6 +96,9 @@ import type {
   WritingRunScope,
   WritingUnitSnapshot,
 } from "@/lib/screenplay/types";
+
+import type { WritingScriptImport } from "@/lib/screenplay/script-file";
+import { formatWritingArtifact, validateWritingContent } from "./generation";
 
 export class WritingStoreError extends Error {
   constructor(
@@ -1215,6 +1221,224 @@ export async function createWritingWorkspace(
     return snapshotWritingWorkspace(tx, userId, w.id);
   });
 }
+export async function importWritingScript(
+  userId: string,
+  requestId: string,
+  script: WritingScriptImport
+) {
+  const fileHash = stableHash(script);
+  const operationId = `screenplay-file:${requestId}:${fileHash}`;
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`writing-create:${userId}:${operationId}`},0))`;
+      const existing = await tx.writingWorkspace.findUnique({
+        where: { userId_operationId: { userId, operationId } },
+        select: { id: true },
+      });
+      if (existing) return { id: existing.id };
+
+      const { title, specification, units } = script;
+      const settings = {
+        ...defaultWritingSettings(specification.medium),
+        specification,
+      };
+      const workspace = await tx.writingWorkspace.create({
+        data: { userId, operationId, title, settings: writingJson(settings) },
+      });
+      const unitType =
+        specification.medium === "film"
+          ? "scene"
+          : specification.medium === "spoken_ad"
+            ? "segment"
+            : "episode";
+      const keyFor = (order: number) => `${unitType}-${order}`;
+      await tx.writingUnit.createMany({
+        data: units.map(({ order, title }) => ({
+          workspaceId: workspace.id,
+          key: keyFor(order),
+          order,
+          unitType,
+          title,
+          summary: "",
+        })),
+      });
+      const snapshot = await snapshotWritingWorkspace(tx, userId, workspace.id);
+      await saveWritingIdeaRevision(tx, snapshot);
+      for (const { order, text } of units) {
+        const unitKey = keyFor(order);
+        const artifact = await tx.writingArtifact.create({
+          data: {
+            workspaceId: workspace.id,
+            kind: "script",
+            unitKey,
+            version: 1,
+            projectionStatus: "stale",
+          },
+        });
+        const content = { imported: true };
+        const revision = await tx.writingRevision.create({
+          data: {
+            artifactId: artifact.id,
+            number: 1,
+            text,
+            content,
+            contentHash: stableHash({ content, text }),
+            dependenciesHash: computeWritingDependencies(
+              snapshot,
+              "script",
+              unitKey
+            ),
+            inputManifest: { importedFileHash: fileHash },
+            source: "human",
+          },
+        });
+        await tx.writingArtifact.update({
+          where: { id: artifact.id },
+          data: { currentRevisionId: revision.id },
+        });
+      }
+      return { id: workspace.id };
+    },
+    { timeout: 30_000 }
+  );
+}
+
+export async function saveCreationWritingEpisode(
+  tx: WritingTransaction,
+  userId: string,
+  operationId: string,
+  input: {
+    title: string;
+    settings: WritingSettings;
+    episodeNumber: number;
+    episodeTitle: string;
+    text: string;
+    replacesText?: string;
+    newDraft?: boolean;
+    hookReview?: import("@/types/drama").DramaHookReview;
+  }
+) {
+  const { episodeNumber, episodeTitle, text } = input;
+  if (!WritingScriptTextZ.safeParse(text).success)
+    throw new WritingStoreError("分集正文不满足剧本正文长度要求", 400);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`writing-create:${userId}:${operationId}`},0))`;
+  const entry = await tx.writingWorkspace.upsert({
+    where: { userId_operationId: { userId, operationId } },
+    create: {
+      userId,
+      operationId,
+      title: input.title,
+      settings: writingJson(input.settings),
+    },
+    update: {},
+    select: { id: true },
+  });
+  const workspace = await lockWritingWorkspace(tx, userId, entry.id);
+  let snapshot = await snapshotWritingWorkspace(tx, userId, workspace.id);
+  if (
+    !snapshot.settings.requirements.trim() &&
+    !snapshot.requirementsBaseline
+  ) {
+    await tx.writingWorkspace.update({
+      where: { id: workspace.id },
+      data: {
+        settings: writingJson({
+          ...snapshot.settings,
+          requirements: input.settings.requirements,
+          storyBrief: input.settings.storyBrief,
+          ...(snapshot.settings.configId
+            ? {}
+            : {
+                configId: input.settings.configId,
+                modelId: input.settings.modelId,
+              }),
+        }),
+        version: { increment: 1 },
+      },
+    });
+    snapshot = await snapshotWritingWorkspace(tx, userId, workspace.id);
+  }
+  if (!snapshot.artifacts.some(({ kind }) => kind === "idea"))
+    await saveWritingIdeaRevision(tx, snapshot);
+
+  const unitKey = `episode-${episodeNumber}`;
+  const current = snapshot.artifacts.find(
+    (item) =>
+      item.kind === "script" && item.unitKey === unitKey && item.revisionId
+  );
+  if (current && (current.text === text || !input.newDraft))
+    return { id: workspace.id, text: current.text };
+  if (
+    current &&
+    (current.locked || current.confirmed || current.text !== input.replacesText)
+  )
+    throw new WritingStoreError(
+      "分集正文已修改或锁定，请在剧本撰写核对当前版本"
+    );
+
+  await tx.writingUnit.upsert({
+    where: { workspaceId_key: { workspaceId: workspace.id, key: unitKey } },
+    create: {
+      workspaceId: workspace.id,
+      key: unitKey,
+      order: episodeNumber,
+      unitType: "episode",
+      title: episodeTitle,
+      summary: "",
+    },
+    update: {},
+  });
+  const artifact = await tx.writingArtifact.upsert({
+    where: {
+      workspaceId_kind_unitKey: {
+        workspaceId: workspace.id,
+        kind: "script",
+        unitKey,
+      },
+    },
+    create: { workspaceId: workspace.id, kind: "script", unitKey },
+    update: {},
+  });
+  if (artifact.locked || artifact.confirmed)
+    throw new WritingStoreError("分集正文已锁定，请在剧本撰写核对当前版本");
+  const last = await tx.writingRevision.aggregate({
+    where: { artifactId: artifact.id },
+    _max: { number: true },
+  });
+  const content = { creationAgent: true, episodeNumber };
+  const revision = await tx.writingRevision.create({
+    data: {
+      artifactId: artifact.id,
+      number: (last._max.number ?? 0) + 1,
+      text,
+      content,
+      contentHash: stableHash({ content, text }),
+      dependenciesHash: computeWritingDependencies(snapshot, "script", unitKey),
+      inputManifest: writingJson({
+        source: "creation_agent",
+        episodeNumber,
+        ...(current && { parentRevisionId: current.revisionId }),
+        ...(input.hookReview && { hookReview: input.hookReview }),
+      }),
+      source: "ai_agent",
+    },
+  });
+  await tx.writingArtifact.update({
+    where: { id: artifact.id },
+    data: {
+      currentRevisionId: revision.id,
+      version: { increment: 1 },
+      stale: false,
+      projectionStatus: "current",
+    },
+  });
+  await tx.writingWorkspace.update({
+    where: { id: workspace.id },
+    data: { version: { increment: 1 } },
+  });
+  return { id: workspace.id, text };
+}
+
 export async function updateWritingWorkspace(
   userId: string,
   id: string,
@@ -1248,6 +1472,158 @@ export async function updateWritingWorkspace(
       input.title === undefined ? w.title : input.title.trim() || "未命名剧本";
     return persistWritingRequirementsDraft(tx, w, { title, settings, author });
   });
+}
+
+type WritingAdaptationDraft = {
+  expectedVersion: number;
+  settings: WritingSettings;
+  skeleton: Record<string, unknown>;
+  plan: Record<string, unknown>;
+  episodes: Array<{
+    outline: Record<string, unknown>;
+    beats: Record<string, unknown>;
+    script: Record<string, unknown>;
+  }>;
+};
+
+/** 在原工作区接收整套改编稿。旧正文留在历史，审核继续绑定各自版本。 */
+export async function saveWritingAdaptationDraft(
+  userId: string,
+  id: string,
+  draft: WritingAdaptationDraft
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      const workspace = await lockWritingWorkspace(tx, userId, id);
+      checkVersion(workspace.version, draft.expectedVersion);
+      if (
+        workspace.activeJobId ||
+        (await tx.writingJob.count({
+          where: { workspaceId: id, status: { in: [...liveJobs, "UNKNOWN"] } },
+        }))
+      )
+        throw new WritingStoreError("请先处理当前写作任务，再保存全剧改编稿");
+      const settings = WritingSettingsZ.parse(draft.settings);
+      if (splitWritingSettings(workspace.settings).requirementsBaseline)
+        throw new WritingStoreError("作品已有确认的需求基准，请先核对新需求");
+      const plan = WritingPlanZ.parse(draft.plan);
+      const before = await snapshotWritingWorkspace(tx, userId, id);
+      if (
+        settings.specification.medium !== "short_drama" ||
+        draft.episodes.length !== plan.units.length ||
+        before.units.map((unit) => unit.key).join(",") !==
+          plan.units.map((unit) => unit.key).join(",")
+      )
+        throw new WritingStoreError(
+          "改编稿须覆盖当前全部分集并保留分集编号",
+          400
+        );
+      const tagError = writingTagSelectionError(
+        settings.tags,
+        settings.primaryConflictTag
+      );
+      if (tagError) throw new WritingStoreError(tagError, 400);
+      await checkReferences(tx, id, settings.referenceIds);
+      const author =
+        settings.authorId !== before.settings.authorId
+          ? await resolveAuthor(tx, userId, settings.authorId)
+          : workspace.authorSnapshot;
+      let snapshot = await persistWritingRequirementsDraft(tx, workspace, {
+        title: before.title,
+        settings,
+        author,
+      });
+      const save = async (
+        kind: "skeleton" | "plan" | "outline" | "beats" | "script",
+        unitKey: string,
+        content: Record<string, unknown>
+      ) => {
+        const unit =
+          snapshot.units.find((item) => item.key === unitKey) ?? null;
+        const target = snapshot.artifacts.find(
+          (item) => item.kind === kind && item.unitKey === unitKey
+        );
+        if (target?.locked)
+          throw new WritingStoreError(`稿件已锁定：${unitKey} ${kind}`);
+        const issues = validateWritingContent(kind, content, {
+          settings,
+          action: kind,
+          artifactKind: kind,
+          unitKey,
+          unit,
+          units: snapshot.units,
+          artifacts: snapshot.artifacts,
+          author: null,
+          referenceExcerpts: [],
+          target: target ?? null,
+          review: null,
+        });
+        if (issues.length) throw new WritingStoreError(issues.join("。"), 400);
+        const text = formatWritingArtifact(kind, content);
+        const dependenciesHash = computeWritingDependencies(
+          snapshot,
+          kind,
+          unitKey
+        );
+        const contentHash = stableHash({ content, text });
+        if (
+          target?.contentHash === contentHash &&
+          target.dependenciesHash === dependenciesHash &&
+          !target.stale
+        )
+          return;
+        const artifact = await tx.writingArtifact.upsert({
+          where: {
+            workspaceId_kind_unitKey: { workspaceId: id, kind, unitKey },
+          },
+          create: { workspaceId: id, kind, unitKey },
+          update: {},
+        });
+        const last = await tx.writingRevision.aggregate({
+          where: { artifactId: artifact.id },
+          _max: { number: true },
+        });
+        const revision = await tx.writingRevision.create({
+          data: {
+            artifactId: artifact.id,
+            number: (last._max.number ?? 0) + 1,
+            content: writingJson(content),
+            text,
+            contentHash,
+            dependenciesHash,
+            inputManifest: writingJson({
+              source: "editorial_adaptation",
+              parentRevisionId: target?.revisionId,
+            }),
+            source: "ai_agent",
+          },
+        });
+        await tx.writingArtifact.update({
+          where: { id: artifact.id },
+          data: {
+            currentRevisionId: revision.id,
+            version: { increment: 1 },
+            stale: false,
+            confirmed: false,
+            projectionStatus: "current",
+          },
+        });
+        snapshot = await snapshotWritingWorkspace(tx, userId, id);
+      };
+      await save("skeleton", "global", draft.skeleton);
+      await save("plan", "global", plan);
+      await syncWritingPlanUnits(tx, id, plan.units);
+      snapshot = await snapshotWritingWorkspace(tx, userId, id);
+      for (const [index, episode] of draft.episodes.entries()) {
+        const { key } = plan.units[index];
+        await save("outline", key, episode.outline);
+        await save("beats", key, episode.beats);
+        await save("script", key, episode.script);
+      }
+      return snapshot;
+    },
+    { timeout: 30_000 }
+  );
 }
 
 type LockedWritingWorkspace = Awaited<ReturnType<typeof lockWritingWorkspace>>;
@@ -1591,47 +1967,113 @@ export async function applyWritingRequirementsSuggestions(
   });
 }
 
-export async function saveWritingScriptDraft(
+interface FirstDraft {
+  unitKey: string;
+  expectedVersion: number;
+  text: string;
+}
+
+export function saveWritingScriptDraft(
   userId: string,
   id: string,
-  {
-    unitKey,
-    expectedVersion,
-    text,
-  }: {
-    unitKey: string;
-    expectedVersion: number;
-    text: string;
-  }
+  input: FirstDraft
+) {
+  return saveWritingArtifactDraft(userId, id, { ...input, kind: "script" });
+}
+
+async function lockManualWriting(
+  tx: WritingTransaction,
+  userId: string,
+  id: string,
+  version: number
+) {
+  const w = await lockWritingWorkspace(tx, userId, id);
+  checkVersion(w.version, version);
+  if (
+    w.activeJobId ||
+    (await tx.writingJob.count({
+      where: { workspaceId: id, status: { in: liveJobs } },
+    }))
+  )
+    throw new WritingStoreError("本作品有写作任务，请等待完成或暂停后再保存");
+  return w;
+}
+
+export async function initializeWritingEpisodes(
+  userId: string,
+  id: string,
+  expectedVersion: number
 ) {
   return prisma.$transaction(async (tx) => {
-    const w = await lockWritingWorkspace(tx, userId, id);
-    checkVersion(w.version, expectedVersion);
-    if (
-      w.activeJobId ||
-      (await tx.writingJob.count({
-        where: { workspaceId: id, status: { in: liveJobs } },
-      }))
-    )
-      throw new WritingStoreError("本作品有写作任务，完成后可保存正文首稿");
+    const w = await lockManualWriting(tx, userId, id, expectedVersion);
+    const { requirementsBaseline } = splitWritingSettings(w.settings);
+    const spec = requirementsBaseline?.creativeSettings.specification;
+    if (spec?.medium !== "short_drama")
+      throw new WritingStoreError("请先确认短剧的故事需求基准");
+    // 隐藏的旧分集也要保留，不能用空白单元覆盖。
+    if (await tx.writingUnit.count({ where: { workspaceId: id } }))
+      throw new WritingStoreError("已有分集，请刷新并在原分集上编辑");
+    await tx.writingUnit.createMany({
+      data: Array.from({ length: spec.episodeCount }, (_, i) => ({
+        workspaceId: id,
+        key: writingUnitKey(spec, i + 1),
+        order: i + 1,
+        title: `第${i + 1}集`,
+        unitType: "episode",
+        summary: "",
+      })),
+    });
+    await tx.writingWorkspace.update({
+      where: { id },
+      data: { version: { increment: 1 } },
+    });
+    return snapshotWritingWorkspace(tx, userId, id);
+  });
+}
+
+export async function saveWritingArtifactDraft(
+  userId: string,
+  id: string,
+  input: FirstDraft & { kind: Exclude<WritingArtifactKind, "idea"> }
+) {
+  const { kind, unitKey, expectedVersion, text } = input;
+  if (!WRITING_ARTIFACT_KINDS.includes(kind))
+    throw new WritingStoreError("稿件类型无效", 400);
+  const isScript = kind === "script";
+  if (
+    !text.trim() ||
+    text.length > 100000 ||
+    /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)
+  )
+    throw new WritingStoreError("请填写有效原稿，长度不超过 100000 字符", 400);
+  return prisma.$transaction(async (tx) => {
+    const w = await lockManualWriting(tx, userId, id, expectedVersion);
     const snapshot = await snapshotWritingWorkspace(tx, userId, id);
-    const unit = snapshot.units.find(
-      (item) => item.key === unitKey && item.unitType === "episode"
-    );
-    if (!unit) throw new WritingStoreError("分集不在当前规划中", 404);
-    if (!WritingScriptTextZ.safeParse(text).success)
-      throw new WritingStoreError("正文须为 20 到 20000 字符的剧本文本", 400);
-    const issues = validateEpisodeText(text, unit.order);
-    if (issues.length) throw new WritingStoreError(issues.join("。"), 400);
+    const unit = snapshot.units.find((item) => item.key === unitKey);
+    const global = kind === "skeleton" || kind === "plan";
+    if (global ? unitKey !== "global" : unitKey === "global" || !unit)
+      throw new WritingStoreError("稿件与当前写作单元不匹配", 404);
+    if (isScript) {
+      if (!unit || unit.unitType !== "episode")
+        throw new WritingStoreError("分集不在当前规划中", 404);
+      if (!WritingScriptTextZ.safeParse(text).success)
+        throw new WritingStoreError("正文须为 20 到 20000 字符的剧本文本", 400);
+      const issues = validateEpisodeText(text, unit.order);
+      if (issues.length) throw new WritingStoreError(issues.join("。"), 400);
+    }
     const artifact = await tx.writingArtifact.upsert({
       where: {
-        workspaceId_kind_unitKey: { workspaceId: id, kind: "script", unitKey },
+        workspaceId_kind_unitKey: { workspaceId: id, kind, unitKey },
       },
-      create: { workspaceId: id, kind: "script", unitKey },
+      create: { workspaceId: id, kind, unitKey },
       update: {},
     });
     if (artifact.currentRevisionId || artifact.locked)
-      throw new WritingStoreError("已有当前正文，请在编辑区核对后修改");
+      throw new WritingStoreError(
+        isScript
+          ? "已有当前正文，请在编辑区核对后修改"
+          : "已有当前稿件，请在编辑区核对后修改"
+      );
     const last = await tx.writingRevision.aggregate({
       where: { artifactId: artifact.id },
       _max: { number: true },
@@ -1644,11 +2086,7 @@ export async function saveWritingScriptDraft(
         text,
         content,
         contentHash: stableHash({ content, text }),
-        dependenciesHash: computeWritingDependencies(
-          snapshot,
-          "script",
-          unitKey
-        ),
+        dependenciesHash: computeWritingDependencies(snapshot, kind, unitKey),
         inputManifest: { manual: true, workspaceVersion: w.version },
         source: "human",
       },
@@ -1659,6 +2097,7 @@ export async function saveWritingScriptDraft(
         currentRevisionId: revision.id,
         version: { increment: 1 },
         locked: true,
+        stale: false,
         confirmed: false,
         projectionStatus: "stale",
       },
@@ -1794,7 +2233,11 @@ export async function editWritingArtifact(
       changed = true;
     } else if (input.text !== undefined || input.content !== undefined) {
       const text = input.text ?? revision.text;
-      const content = input.content ?? revision.content;
+      // 结构编辑不能提前结束首稿的待解析状态。
+      const content =
+        input.content && jsonObject(revision.content).manualFirstDraft === true
+          ? { ...input.content, manualFirstDraft: true }
+          : (input.content ?? revision.content);
       if (text.length > 100000 || JSON.stringify(content).length > 250000)
         throw new WritingStoreError("单份稿件过大，请按单元编辑", 400);
       const last = await tx.writingRevision.aggregate({
@@ -1861,13 +2304,7 @@ export async function editWritingArtifact(
       const qualification = (
         await snapshotWritingWorkspace(tx, userId, id)
       ).artifacts.find((item) => item.id === a.id);
-      if (
-        changed ||
-        !qualification ||
-        qualification.stale ||
-        qualification.projectionStatus !== "current" ||
-        qualification.review?.status !== "pass"
-      )
+      if (changed || !qualification || !currentReview(qualification))
         throw new WritingStoreError(
           "请先完成当前版本的解析与独立审核，再确认定稿"
         );
@@ -2159,7 +2596,14 @@ export async function enqueueWritingJob(
       snapshot = await snapshotWritingWorkspace(tx, userId, id);
     }
   } else {
-    if (request.action === "skeleton") {
+    if (
+      request.action === "skeleton" ||
+      (request.action === "parse" &&
+        request.artifactKind === "skeleton" &&
+        snapshot.artifacts.some(
+          (a) => a.kind === "skeleton" && a.content.manualFirstDraft === true
+        ))
+    ) {
       const idea = snapshot.artifacts.find(({ kind }) => kind === "idea");
       if (
         !snapshot.requirementsBaseline ||

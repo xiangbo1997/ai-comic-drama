@@ -11,6 +11,7 @@ interface AIModel {
 }
 
 interface AIProvider {
+  apiProtocol?: string | null;
   id: string;
   name: string;
   slug: string;
@@ -19,6 +20,7 @@ interface AIProvider {
 }
 
 interface UserConfig {
+  apiProtocol?: string | null;
   id: string;
   providerId: string;
   provider: AIProvider;

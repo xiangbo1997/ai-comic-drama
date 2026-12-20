@@ -30,6 +30,7 @@ import { prisma } from "@/lib/prisma";
 import { resolveAdmin, type AdminUser } from "@/lib/admin";
 import { writeAuditLog, requestIp } from "@/lib/admin-audit";
 import { createLogger } from "@/lib/logger";
+import { recycleStaleGenerationTask } from "@/services/generation/jobs/recycle";
 import { pruneSceneAttempts } from "@/lib/cleanup/attempt-retention";
 
 const log = createLogger("api:admin:cleanup");
@@ -107,41 +108,26 @@ export async function POST(request: NextRequest) {
     // ③ 主动回收僵尸：GenerationTask + 关联 Scene 三态 + WorkflowRun
     const zombieCandidates = await prisma.generationTask.findMany({
       where: { status: "PROCESSING", updatedAt: { lt: zombieCutoff } },
-      select: { id: true, type: true, sceneId: true, input: true },
+      select: {
+        id: true,
+        type: true,
+        sceneId: true,
+        input: true,
+        createdAt: true,
+        updatedAt: true,
+      },
     });
     // 自主执行job的未知结果只能由所属run核对，不能降为可重复派单的普通失败。
     const zombieTasks = zombieCandidates.filter(
       (task) =>
         !(task.input as { executionRunId?: unknown } | null)?.executionRunId
     );
-    const sceneField: Record<
-      string,
-      "imageStatus" | "videoStatus" | "audioStatus"
-    > = {
-      IMAGE_GENERATE: "imageStatus",
-      VIDEO_GENERATE: "videoStatus",
-      AUDIO_GENERATE: "audioStatus",
-    };
-    for (const t of zombieTasks) {
-      const field = sceneField[t.type];
-      await prisma.$transaction([
-        prisma.generationTask.update({
-          where: { id: t.id },
-          data: {
-            status: "FAILED",
-            error: "任务超时未完成（定时清理回收）",
-            completedAt: new Date(),
-          },
-        }),
-        ...(t.sceneId && field
-          ? [
-              prisma.scene.updateMany({
-                where: { id: t.sceneId },
-                data: { [field]: "FAILED" },
-              }),
-            ]
-          : []),
-      ]);
+    let recycledZombieTasks = 0;
+    for (const task of zombieTasks) {
+      if (
+        await recycleStaleGenerationTask(task, "任务超时未完成（定时清理回收）")
+      )
+        recycledZombieTasks++;
     }
 
     const zombieWorkflows = await prisma.workflowRun.updateMany({
@@ -159,7 +145,7 @@ export async function POST(request: NextRequest) {
       deletedTasks,
       deletedWorkflows: deletedWorkflows.count,
       expiredOrders: expiredOrders.count,
-      recycledZombieTasks: zombieTasks.length,
+      recycledZombieTasks,
       recycledZombieWorkflows: zombieWorkflows.count,
       prunedAttempts: pruned?.deletedAttempts ?? 0,
       prunedAttemptFiles: pruned?.deletedFiles ?? 0,

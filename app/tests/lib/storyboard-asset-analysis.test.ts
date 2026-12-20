@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { parseTraditionalScript } from "@/lib/timed-storyboard";
+import {
+  buildTimedEpisode,
+  parseTraditionalScript,
+  timedDefaults,
+} from "@/lib/timed-storyboard";
 import {
   buildJimengAssetPrompts,
   JIMENG_ASSET_STYLE,
 } from "@/lib/assets/jimeng-prompts";
 import {
+  readRecognitionReport,
+  readRecognitionDecisions,
   readRecognitionResult,
+  storyboardEvidence,
   readStateResult,
 } from "@/lib/assets/storyboard-analysis";
 
@@ -56,6 +63,152 @@ describe("分镜资产识别合同", () => {
       aspectRatio: "1:1",
       priority: "P0",
     });
+  });
+
+  it("用独立镜号和对应的逐字引文核对保留项，不能靠 P0、重复引文或台词强行入选", () => {
+    const shot = evidence[0].key;
+    const next = "1/1-1/S16";
+    const refs = [
+      {
+        ...evidence[0],
+        text: "场次道具：镜子、火柴\n吴敏放下手帕，拿起皮箱，特写铜锁，台灯照亮床头。\n对白：吴敏：火柴在哪？",
+      },
+      {
+        ...evidence[0],
+        key: next,
+        shotId: "S16",
+        text: "皮箱落地，台灯熄灭。",
+      },
+    ];
+    const prop = (name: string, quote = name, id = shot) => ({
+      name,
+      kind: "prop",
+      priority: "P0",
+      reason: "模型认为重要",
+      description: "",
+      appearances: [{ shot: id, quote }],
+    });
+    const raw = JSON.stringify({
+      assets: [
+        prop("手帕"),
+        prop("手帕", "放下手帕"),
+        prop("铜锁"),
+        prop("皮箱"),
+        prop("皮箱", "皮箱落地", next),
+        {
+          ...prop("台灯"),
+          priority: "P2",
+          appearances: [
+            { shot, quote: "台灯" },
+            { shot: next, quote: "台灯" },
+          ],
+        },
+        prop("镜子"),
+        prop("火柴"),
+        prop("手镯", "吴敏放下手帕"),
+        prop("花盆", "花盆", "无效镜头"),
+      ],
+    });
+    const report = readRecognitionReport(raw, refs);
+    expect(readRecognitionResult(raw, refs)).toEqual(report.assets);
+    expect(readRecognitionDecisions(raw, refs)).toEqual(report.decisions);
+    expect(report.assets.map(({ name }) => name)).toEqual(["铜锁", "皮箱"]);
+    expect(report.assets[1].appearances.map(({ shot }) => shot)).toEqual([
+      shot,
+      next,
+    ]);
+    expect(report.decisions).toMatchObject([
+      { name: "手帕", occurrences: 1, selected: false },
+      { name: "铜锁", occurrences: 1, selected: true },
+      { name: "皮箱", occurrences: 2, selected: true },
+      { name: "台灯", occurrences: 2, selected: false, score: 0 },
+    ]);
+  });
+
+  it("只给屏显文字的实际载体建档，镜头中的普通背景不能借用焦点或文字", () => {
+    const shot = evidence[0].key;
+    const refs = [
+      {
+        ...evidence[0],
+        text: "台历没有特写，纸杯放在桌上，手机显示「通过」。特写钥匙。",
+      },
+    ];
+    const raw = JSON.stringify({
+      assets: ["纸杯", "手机", "台历", "车钥匙"].map((name) => ({
+        name,
+        kind: "prop",
+        priority: "P1",
+        reason: "文字",
+        description: "",
+        displayText: "通过",
+        aliases: name === "车钥匙" ? ["钥匙"] : [],
+        appearances: [{ shot, quote: name === "车钥匙" ? "钥匙" : name }],
+      })),
+    });
+    const report = readRecognitionReport(raw, refs);
+    expect(report.assets).toMatchObject([
+      { name: "手机", displayText: "通过" },
+      { name: "车钥匙", displayText: undefined },
+    ]);
+    expect(
+      report.decisions
+        .filter(({ selected }) => !selected)
+        .map(({ name }) => name)
+    ).toEqual(["纸杯", "台历"]);
+  });
+
+  it("保留屏显金额中的标点，屏幕里写到的道具不算实际入镜", () => {
+    const shot = evidence[0].key;
+    const displayText = "钥匙赔偿 8,500 元";
+    const refs = [{ ...evidence[0], text: `手机屏显「${displayText}」。` }];
+    const raw = JSON.stringify({
+      assets: ["手机", "钥匙"].map((name) => ({
+        name,
+        kind: "prop",
+        priority: "P0",
+        reason: "显示",
+        description: "",
+        displayText,
+        appearances: [{ shot, quote: name }],
+      })),
+    });
+    const report = readRecognitionReport(raw, refs);
+    expect(report.assets).toMatchObject([{ name: "手机", displayText }]);
+    expect(report.decisions).toMatchObject([{ name: "手机", selected: true }]);
+  });
+
+  it("把导演景别绑定到焦点，不让场次清单和画外对白伪造镜头", () => {
+    const board = buildTimedEpisode(
+      parseTraditionalScript(
+        "第1集\n1-1 周家\n人物：吴敏。道具：时钟、旧扇、木盒。\n△吴敏放下旧扇，手指抚过木盒。"
+      ).episodes[0],
+      timedDefaults,
+      undefined,
+      { fitDuration: false }
+    );
+    const first = board.scenes[0].segments[0].shots[0];
+    first.shotSize = "特写";
+    first.direction = {
+      focus: "木盒",
+      characters: [{ name: "吴敏", framing: "偏右" }],
+      props: ["木盒", "旧扇"],
+    } as typeof first.direction;
+    first.dialogue = "时钟呢？";
+    first.speaker = "旁白";
+    const refs = storyboardEvidence([board]);
+    const raw = JSON.stringify({
+      assets: ["时钟", "旧扇", "木盒"].map((name) => ({
+        name,
+        kind: "prop",
+        priority: "P0",
+        reason: "模型判断",
+        description: "",
+        appearances: [{ shot: refs[0].key, quote: name }],
+      })),
+    });
+    const report = readRecognitionReport(raw, refs);
+    expect(report.assets.map(({ name }) => name)).toEqual(["木盒"]);
+    expect(report.decisions.map(({ name }) => name)).toEqual(["旧扇", "木盒"]);
   });
 
   it("状态绑定使用已确认的资产 ID 和存在的镜头", () => {

@@ -57,16 +57,15 @@ describe("短剧钩子计划和独立审核合同", () => {
     expect(review.pass).toBe(false);
     expect(review.issues.length).toBeGreaterThan(0);
   });
-  it("再高的模型自评分也不能让1秒镜承载完整长台词", () => {
+  it("对白和旁白长度不阻断钩子计划及独立审核", () => {
     const script = hookScript();
     script.scenes[1].durationSec = 1;
     script.scenes[1].dialogue =
       "这里有昨天盖章的原始收据，请你先核对付款流水。";
-    expect(
-      validateDramaHookPlan(script).some((issue) => issue.includes("口播"))
-    ).toBe(true);
+    script.scenes[1].narration = "这笔欠款的付款日期和账本记录相差整整两周。";
+    expect(validateDramaHookPlan(script)).toEqual([]);
     expect(validateDramaHookReview(script, hookVerdict(), meta).pass).toBe(
-      false
+      true
     );
   });
 
@@ -116,6 +115,31 @@ describe("短剧钩子计划和独立审核合同", () => {
     expect(validateDramaHookReview(hookScript(), verdict, meta).status).toBe(
       "UNKNOWN"
     );
+  });
+  it("新版结尾须给出结果之后的触发镜，独立审核通过时须引用该镜的实际动作或对白", () => {
+    const script = hookScript();
+    const ending = script.hookPlan!.ending;
+    ending.triggerSceneIndex = 2;
+    expect(validateDramaHookPlan(script)).toContain(
+      "结尾触发镜须存在，并落在本集结果出现后或结果所在镜。"
+    );
+    ending.triggerSceneIndex = 5;
+    script.scenes.splice(3, 0, {
+      ...script.scenes[3],
+      index: 5,
+      actionBeat: "经办人见款项结清，转过账单让她确认收款账号",
+    });
+    expect(validateDramaHookPlan(script)).toEqual([]);
+    const verdict = hookVerdict();
+    expect(validateDramaHookReview(script, verdict, meta).status).toBe(
+      "UNKNOWN"
+    );
+    verdict.dimensions[3].evidence.push({
+      sceneIndex: 5,
+      field: "actionBeat",
+      quote: "转过账单让她确认收款账号",
+    });
+    expect(validateDramaHookReview(script, verdict, meta).status).toBe("PASS");
   });
   it("开场可见冲突不能仅凭对白引用证明", () => {
     const verdict = hookVerdict();

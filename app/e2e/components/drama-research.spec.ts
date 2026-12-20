@@ -354,3 +354,71 @@ test("未通过的生成任务保留待修稿和五维原因，不当作成功�
     page.getByRole("button", { name: "以当前设定重写并审核", exact: true })
   ).toBeEnabled();
 });
+
+for (const width of [375, 1280]) {
+  test(`待修稿原样重审并恢复状态（${width}px）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const approved = record();
+    const draft = {
+      ...approved.scriptDoc,
+      hookReview: {
+        ...approved.scriptDoc.hookReview!,
+        status: "NEEDS_REVISION",
+        pass: false,
+        issues: ["分镜口播预算不足"],
+      },
+    };
+    let status = "FAILED";
+    const requests: unknown[] = [];
+    await page.route("**/api/**", async (route) => {
+      if (route.request().method() === "POST") {
+        requests.push(route.request().postDataJSON());
+        if (requests.length === 1)
+          return route.fulfill({
+            status: 400,
+            json: { error: "请先配置审核模型" },
+          });
+        status = "PROCESSING";
+        return route.fulfill({ json: { taskId: "review-task" } });
+      }
+      return route.fulfill({
+        json: {
+          scripts: status === "COMPLETED" ? [approved] : [],
+          task: {
+            id: status === "FAILED" ? "old-task" : "review-task",
+            status,
+            rejectedDraft: status === "COMPLETED" ? undefined : draft,
+          },
+        },
+      });
+    });
+    await page.goto("/drama-research.html");
+    const retry = page.getByRole("button", {
+      name: "重新审核原稿",
+      exact: true,
+    });
+    await retry.click();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "请先配置审核模型" }).first()
+    ).toBeVisible();
+    await expect(retry).toBeEnabled();
+    await retry.click();
+    const reviewing = page.getByRole("button", { name: "正在重新审核原稿…" });
+    await expect(reviewing).toBeDisabled();
+    await expect.poll(() => requests.length).toBe(2);
+    expect(requests).toEqual([
+      { reviewDraftTaskId: "old-task" },
+      { reviewDraftTaskId: "old-task" },
+    ]);
+    await page.reload();
+    await expect(reviewing).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "生成短剧脚本", exact: true })
+    ).toBeDisabled();
+    status = "COMPLETED";
+    await expect(
+      page.getByText("脚本文本审核通过", { exact: true })
+    ).toBeVisible();
+    await expect(retry).toHaveCount(0);
+  });
+}

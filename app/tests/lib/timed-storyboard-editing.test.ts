@@ -9,6 +9,7 @@ import {
 } from "@/lib/timed-storyboard";
 import {
   applyShotEdits,
+  inspectStoryboardCuts,
   inspectStoryboardTiming,
   updateStoryboardSource,
   verifyStoryboardContinuity,
@@ -28,6 +29,45 @@ const createDocument = () => ({
 });
 
 describe("时间分镜逐场更新", () => {
+  it("定位同场剪接缺口和道具持有人变化，切场不比较人物状态", () => {
+    const board = createDocument().boards[0];
+    const first = board.scenes[0].segments[0].shots[0];
+    const second = {
+      ...first,
+      id: "next-shot",
+      startMs: first.endMs + 300,
+      endMs: first.endMs + 1000,
+    };
+    const state = {
+      characters: [],
+      light: "侧光",
+      background: "门",
+      props: [
+        { name: "手机", holder: "小林", position: "手中", state: "亮屏" },
+      ],
+    };
+    first.stateAfter = state;
+    second.stateBefore = {
+      ...state,
+      props: [{ ...state.props[0], holder: "小李" }],
+    };
+    board.scenes[0].segments[0].shots = [first, second];
+    expect(inspectStoryboardCuts(board)[0]).toEqual({
+      shotId: second.id,
+      previousId: first.id,
+      timeMs: second.startMs,
+      details: [
+        "画面缺口 0.3s",
+        "手机 · 上镜 小林（亮屏） · 本镜 小李（亮屏）",
+      ],
+    });
+    board.scenes[1].segments[0].shots[0].stateBefore = state;
+    expect(
+      inspectStoryboardCuts(board).some(
+        ({ previousId }) => previousId === second.id
+      )
+    ).toBe(false);
+  });
   it("只重排修改场次，后续原文行号移动时保留画面和镜长", () => {
     const previous = createDocument();
     const preserved = previous.boards[0].scenes[1].segments[0].shots[0];

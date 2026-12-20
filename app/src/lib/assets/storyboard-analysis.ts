@@ -1,3 +1,5 @@
+import type { AssetDecision, ContinuityShot } from "./importance";
+import { buildAssetDecisions } from "./asset-extraction-decisions";
 import { z } from "zod";
 import type { TimedEpisode, TimedShot } from "@/lib/timed-storyboard";
 import { ASSET_IMAGE_RATIOS } from "./image-options";
@@ -77,20 +79,39 @@ export function storyboardEvidence(
           shotHash: fingerprint?.(scene.location, shot),
           text: [
             scene.location,
-            scene.anchor,
-            scene.opening,
+            scene.anchor && `场次空间：${scene.anchor}`,
+            scene.opening && `场次开场：${scene.opening}`,
             segmentIndex === 0 && shotIndex === 0 && scene.characters.length
               ? `场次人物：${scene.characters.join("、")}`
               : "",
             segmentIndex === 0 && shotIndex === 0 && scene.props.length
               ? `场次道具：${scene.props.join("、")}`
               : "",
-            shot.visual,
-            shot.action,
+            shot.direction?.characters
+              .map((character) =>
+                typeof character === "string" ? character : character.name
+              )
+              .join("、"),
+            shot.direction?.props.join("、"),
+            [shot.shotSize, shot.direction?.focus || shot.visual]
+              .filter(Boolean)
+              .join(" "),
+            shot.direction?.focus && shot.visual,
+            shot.action !== shot.visual && shot.action,
+            shot.direction?.performance,
+            ...(shot.evidenceLayers ?? []).map(
+              ({ prop, text }) => `${prop}屏显「${text}」`
+            ),
             shot.speaker && shot.dialogue
-              ? `${shot.speaker}：${shot.dialogue}`
+              ? `对白：${shot.speaker}：${shot.dialogue.replace(/[\r\n]+/gu, " ")}`
               : "",
-            ...(shot.actionRefs?.map(({ text }) => text) ?? []),
+            ...(shot.actionRefs
+              ?.filter(
+                ({ text }) => text !== shot.action && text !== shot.visual
+              )
+              .map(
+                ({ text }) => `原文动作：${text.replace(/[\r\n]+/gu, " ")}`
+              ) ?? []),
           ]
             .filter(Boolean)
             .join("\n"),
@@ -115,48 +136,153 @@ function evidenceCheck(evidence: ShotEvidence[]) {
     Boolean(shots.get(shot)?.includes(quote));
 }
 
-export function readRecognitionResult(raw: string, evidence: ShotEvidence[]) {
+type RecognitionCandidate = z.infer<typeof asset>;
+
+// 只依据本镜的动作、焦点与出镜名单判断连戏，保留场次清单及对白给模型理解上下文。
+function visibleSource(text: string) {
+  return text.replace(
+    /^(?:场次(?:人物|道具|空间|开场)|对白|原文动作)[：:].*$/gmu,
+    ""
+  );
+}
+
+function recognitionShot(
+  candidate: RecognitionCandidate,
+  id: string,
+  source: string
+): ContinuityShot {
+  const { kind, name, aliases, displayText } = candidate;
+  // 保留屏显引文中的标点和完整金额。屏幕上出现物件名不代表该物件入镜。
+  const parts =
+    source.match(
+      /(?:「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*"|[^，,。；;！？!?\n「『“"])+/gu
+    ) ?? [];
+  const clauses = parts.flatMap((part) => {
+    const subject = part.replace(/「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"/gu, "");
+    // 只替换实际出现的别名，避免把「车钥匙」里的「钥匙」再次改成「车钥匙」。
+    const matched = subject.includes(name)
+      ? name
+      : aliases?.find((alias) => subject.includes(alias));
+    if (!matched) return [];
+    return [
+      part
+        .replace(matched, () => name)
+        .replace(/(?:不需要|没有|无需|不做|没|无|非)特写/gu, ""),
+    ];
+  });
+  const fixedText =
+    kind === "prop" &&
+    displayText &&
+    source.includes(displayText) &&
+    clauses.some(
+      (part) =>
+        part.includes(displayText) &&
+        !/不入镜|未入镜|看不清|不可见/u.test(part) &&
+        /显示|屏显|写着|印着|刻着|屏幕|字样|可读|文字|表头|[「『“"]/u.test(part)
+    );
+  return {
+    id,
+    text: clauses.join("。"),
+    ...(fixedText && { important: [name] }),
+    ...(kind === "prop" && { props: [name] }),
+    ...(kind === "location" && { location: name }),
+    ...(kind === "character" && { characters: [name] }),
+  };
+}
+
+export function readRecognitionReport(raw: string, evidence: ShotEvidence[]) {
   const result = z
     .object({ assets: z.array(asset).max(200) })
     .parse(parseResponse(raw));
   const valid = evidenceCheck(evidence);
-  const found = new Set<string>();
-  return result.assets.flatMap(
-    ({ appearances, displayText, jimeng, ...candidate }) => {
-      const unique = [
-        ...new Map(
-          appearances.filter(valid).map((item) => [item.shot, item])
-        ).values(),
-      ];
-      const key = `${candidate.kind}:${normalizeStoryboardAssetName(candidate.name)}`;
-      if (!unique.length || found.has(key)) return [];
-      found.add(key);
-      const appearance =
-        candidate.kind === "character" && jimeng
-          ? readJimengAppearance(
-              jimeng,
-              [candidate.name, ...(candidate.aliases ?? [])],
-              valid
-            )
-          : undefined;
-      return [
-        {
-          ...candidate,
-          key,
-          appearances: unique,
-          ...(appearance ? { jimeng: appearance } : {}),
-          aspectRatio:
-            candidate.kind === "prop" ? ("1:1" as const) : ("9:16" as const),
-          displayText:
-            candidate.kind === "prop" &&
-            displayText &&
-            unique.some(({ shot }) => valid({ shot, quote: displayText }))
-              ? displayText
-              : undefined,
-        },
-      ];
-    }
+  const sources = new Map(
+    evidence.map(({ key, text }) => [key, visibleSource(text)])
   );
+  const groups = new Map<string, RecognitionCandidate>();
+  for (const item of result.assets) {
+    const names = [item.name, ...(item.aliases ?? [])];
+    const appearances = item.appearances.filter((appearance) => {
+      // 不允许拿同一镜中另一主体的引文替一件无关物品作证。
+      return (
+        sources.get(appearance.shot)?.includes(appearance.quote) &&
+        names.some((name) => appearance.quote.includes(name))
+      );
+    });
+    if (!appearances.length) continue;
+    const key = `${item.kind}:${normalizeStoryboardAssetName(item.name)}`;
+    const prior = groups.get(key);
+    if (!prior || (prior.priority === "P2" && item.priority !== "P2")) {
+      groups.set(key, { ...item, appearances });
+    } else if (item.priority !== "P2" || prior.priority === "P2") {
+      prior.appearances.push(...appearances);
+      prior.aliases = [
+        ...new Set([
+          ...(prior.aliases ?? []),
+          ...(item.aliases ?? []),
+          item.name,
+        ]),
+      ].filter((name) => name !== prior.name);
+      prior.displayText ??= item.displayText;
+    }
+  }
+  const decisions: AssetDecision[] = [];
+  const assets = [...groups].flatMap(([key, item]) => {
+    const { appearances, displayText, jimeng, ...candidate } = item;
+    const unique = [
+      ...new Map(appearances.map((item) => [item.shot, item])).values(),
+    ]
+      .map((ref) => ({
+        ref,
+        shot: recognitionShot(item, ref.shot, sources.get(ref.shot)!),
+      }))
+      .filter(({ shot }) => shot.text);
+    if (!unique.length) return [];
+    const shots = unique.map(({ shot }) => shot);
+    const [decision] = buildAssetDecisions([candidate], shots);
+    const fixed = shots.some((shot) => shot.important);
+    if (candidate.priority === "P2") {
+      decision.selected = false;
+      decision.score = 0;
+      decision.reason = "普通背景或动作辅助素材，保留在画面描述中。";
+    } else if (fixed && decision.selected) {
+      decision.reason = "镜头明确展示了文字，需要固定内容与版式。";
+    } else if (!decision.selected && decision.occurrences > 1) {
+      decision.reason = "虽在多镜出现，但没有需要固定的身份、细节或状态。";
+    }
+    decisions.push(decision);
+    if (!decision.selected) return [];
+    const appearance =
+      candidate.kind === "character" && jimeng
+        ? readJimengAppearance(
+            jimeng,
+            [candidate.name, ...(candidate.aliases ?? [])],
+            valid
+          )
+        : undefined;
+    return [
+      {
+        ...candidate,
+        key,
+        appearances: unique.map(({ ref }) => ref),
+        ...(appearance ? { jimeng: appearance } : {}),
+        aspectRatio:
+          candidate.kind === "prop" ? ("1:1" as const) : ("9:16" as const),
+        displayText: fixed ? displayText : undefined,
+      },
+    ];
+  });
+  return { assets, decisions };
+}
+
+export function readRecognitionResult(raw: string, evidence: ShotEvidence[]) {
+  return readRecognitionReport(raw, evidence).assets;
+}
+
+export function readRecognitionDecisions(
+  raw: string,
+  evidence: ShotEvidence[]
+) {
+  return readRecognitionReport(raw, evidence).decisions;
 }
 
 function readJimengAppearance(
@@ -240,6 +366,7 @@ export interface StoryboardAnalysisTask {
   source: string;
   error?: string;
   assets?: RecognizedAsset[];
+  decisions?: AssetDecision[];
   states?: StoryboardState[];
   saved?: { key: string; id: string; name: string; displayText?: string }[];
   confirmed?: boolean;

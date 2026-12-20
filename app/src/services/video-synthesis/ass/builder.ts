@@ -16,6 +16,7 @@ import { CARD_STYLE, type CardLine } from "@/lib/title-cards";
 // 逐句字幕切分共享的视觉宽度基准 + 动效时序常量（与预览端同源）。
 import {
   charWidth,
+  textVisualWidth,
   typewriterDelays,
   SUBTITLE_ANIM,
 } from "@/lib/subtitle-segments";
@@ -377,6 +378,21 @@ export function wrapSubtitleText(
       } else {
         line += ch;
         w += cw;
+      }
+    }
+    // 自动折行不能把一句话的句号单独扔到末行。优先按短语分开，保留用户指定的换行。
+    const previous = lines.at(-1);
+    if (previous && /^[。！？…」』”]+$/u.test(line)) {
+      const chars = Array.from(previous);
+      const comma = chars.lastIndexOf("，");
+      const split =
+        comma >= chars.length / 2 && comma < chars.length - 1
+          ? comma + 1
+          : chars.length - 1;
+      const tail = chars.slice(split).join("") + line;
+      if (split > 0 && textVisualWidth(tail) <= maxCharsPerLine) {
+        lines[lines.length - 1] = chars.slice(0, split).join("");
+        line = tail;
       }
     }
     if (line) lines.push(line);

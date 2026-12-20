@@ -9,7 +9,7 @@ import {
   ASSET_ANALYSIS_SKILLS,
   StoryboardAnalysisSelectionZ,
   StoryboardStateZ,
-  readRecognitionResult,
+  readRecognitionReport,
   readStateResult,
   storyboardEvidence,
   type StoryboardAnalysisTask,
@@ -70,7 +70,7 @@ const modelZ = z.object({
 export const StoryboardAnalysisRequestZ = z.discriminatedUnion("action", [
   modelZ.extend({
     action: z.literal("recognize"),
-    projectId: id,
+    projectId: id.optional(),
     source: sourceZ,
   }),
   modelZ.extend({ action: z.literal("states"), parentId: id }),
@@ -89,7 +89,7 @@ export const StoryboardAnalysisRequestZ = z.discriminatedUnion("action", [
 type Request = z.infer<typeof StoryboardAnalysisRequestZ>;
 type Input = {
   userId: string;
-  projectId: string;
+  projectId?: string;
   stage: "recognize" | "states";
   label: string;
   evidence: ShotEvidence[];
@@ -105,7 +105,7 @@ type Input = {
 };
 type Output = Pick<
   StoryboardAnalysisTask,
-  "assets" | "states" | "saved" | "confirmed"
+  "assets" | "decisions" | "states" | "saved" | "confirmed"
 > & {
   raw?: string;
   unknown?: boolean;
@@ -119,7 +119,8 @@ const ageExpired = (task: GenerationTask) =>
 
 function view(task: GenerationTask): StoryboardAnalysisTask {
   const input = inputOf(task);
-  const { assets, states, saved, confirmed, unknown } = outputOf(task);
+  const { assets, decisions, states, saved, confirmed, unknown } =
+    outputOf(task);
   const expired = ageExpired(task);
   const error = expired
     ? "结果待核对，原调用不会自动重发。"
@@ -133,6 +134,7 @@ function view(task: GenerationTask): StoryboardAnalysisTask {
       : task.status) as StoryboardAnalysisTask["status"],
     error,
     assets,
+    decisions,
     states,
     saved: saved ?? input.selected,
     parentId: input.parentId,
@@ -159,20 +161,21 @@ async function owned(
 
 export async function getStoryboardAnalysis(
   userId: string,
-  projectId: string,
+  projectId: string | undefined,
   taskId?: string,
   source?: InternalSource
 ) {
   if (taskId) {
     const task = await owned(userId, taskId);
-    if (task.projectId !== projectId)
+    if (task.projectId !== (projectId ?? null))
       throw new AssetStoreError("任务不属于当前项目", 404);
     return view(task);
   }
-  await ownProject(prisma, userId, projectId);
+  if (source && !projectId) throw new AssetStoreError("请选择分镜文件。", 400);
+  if (projectId) await ownProject(prisma, userId, projectId);
   const filters: Prisma.GenerationTaskWhereInput[] = [
     owner(userId),
-    { projectId },
+    { projectId: projectId ?? null },
   ];
   if (source) {
     filters.push(
@@ -202,14 +205,14 @@ export async function getStoryboardAnalysis(
 
 const contracts = {
   recognize:
-    '输出 JSON {"assets":[{"kind":"prop","name":"服务费用接班表","description":"仅已有视觉证据","priority":"P0","reason":"理由","appearances":[{"shot":"传入的镜头key","quote":"镜头逐字引文"}],"aliases":[],"displayText":"确认的可见原文，可省略"}]}。kind 仅 character/location/prop。priority 可为 P0/P1/P2/review。每项须引用至少一个真实镜头。' +
+    '输出 JSON {"assets":[{"kind":"prop","name":"服务费用接班表","description":"仅已有视觉证据","priority":"P0","reason":"理由","appearances":[{"shot":"传入的镜头key","quote":"镜头逐字引文"}],"aliases":[],"displayText":"确认的可见原文，可省略"}]}。kind 仅 character/location/prop。priority 可为 P0/P1/P2/review。每项须引用至少一个真实镜头；quote 必须含原文里的名称或 aliases 中已列明的称呼。' +
     '为即梦设定图提取人物换装、神兽和群像。人物实际穿过不同整套服装时，在同一 character 下另给 jimeng: {"identity":"各造型共用的可见脸型、发型、体态及辨识特征，不含服装","outfits":[{"name":"服装名","description":"本套服装的面料、剪裁、颜色、配饰及鞋履，仅基于证据","shot":"镜头key","quote":"能证明该人物此套服装的逐字引文"}]}。outfits 按出场顺序包含首套及后续每一套，重复造型合并，临时姿态及衣服破损不算换装。神兽、同族或异族群体明确入镜时，按独立 character 候选给 jimeng: {"subject":{"kind":"creature 或 same-clan 或 other-clan","shot":"镜头key","quote":"直接证明该神兽或该族群入镜的逐字引文"}}，description 记录其表面材质、体态、标志特征及可见的成员差异。仅提及或血统说明不作群像。普通候选省略 jimeng。',
   states:
     '输出 JSON {"states":[{"assetId":"已确认资产ID","shot":"镜头key","quote":"镜头逐字引文","start":"可见初态","end":"可见终态","variant":"首帧需补的状态图名称，可省略","displayText":"此状态的可见原文，可省略"}]}。只引用已确认资产。保持同一物件的身份，按镜头拆分。展示起止位置、开合、屏幕、页码、签认、持有与收纳。仅在可见细节必须固定时提出状态图。连续动作不要求额外出图。',
 };
 const builtin = {
   recognize:
-    "你是漫剧导演和资产设计师。合并同一人物、物件和连通空间，依据镜头决定资产用途。P0 是核心角色、核心空间和剧情或连戏必需道具。P1 是可复用但按需准备。P2 是普通背景和动作辅助道具，重复出现也可为P2。身份或细节待确认归review。电话声音没有角色图，遗像按载体判断。读得清的文件、屏显和付款页必须单列，手机接电话通常复用或随镜。" +
+    "你是漫剧导演和资产设计师。合并同一人物、物件和连通空间，只提取影响人物身份、空间或关键道具连戏的主体。无特写且不推动剧情的一次性物件、普通动作辅助品、一次性路人和背景摆件交由视频模型处理，不列资产。没有需固定的资产时返回空数组。P0 是核心角色、核心空间和剧情或连戏必需道具。P1 是可复用但按需准备。P2 是普通背景和动作辅助道具，重复出现也可为P2。身份或细节待确认归review。电话声音没有角色图，遗像按载体判断。读得清的文件、屏显和付款页必须单列，手机接电话通常复用或随镜。" +
     "人物描述记录原文可见的稳定特征与造型，同一人的不同服装沿用同一身份。特殊生物和群像仅在镜头明确出现且需要视觉参考时提取，记录有证据的共有外形和个体差异。场景描述记录门窗、通路、固定陈设、相对位置和主光方向。道具描述记录轮廓、材质、颜色、相对尺度、标记、可交互部位及已出现的状态。缺少证据的细节留空，剧情事实按原稿保留。",
   states:
     "你是漫剧场记。依次核对全镜头的动作、持有人、页面、屏幕与空间。记录镜头证据支持的破损、污渍或开合，延续未改变的材质、尺度和关键标记。接班表空白和签认后同一版式。行李箱位置变化使用同一箱体。正本与副本身份不清时写待确认。照护记录翻页和交接是镜头状态。付款成功页按已知来源，勿编造日期、金额、人名或逐字文案。",
@@ -280,11 +283,13 @@ async function enqueue(
   const stage = request.action;
   const model = await checkModel(userId, request.configId, request.modelId);
   let source: Awaited<ReturnType<typeof getSource>>;
-  let projectId: string;
+  let projectId: string | undefined;
   let selected: Input["selected"];
   if (stage === "recognize") {
     projectId = request.projectId;
-    await ownProject(prisma, userId, projectId);
+    if (projectId) await ownProject(prisma, userId, projectId);
+    if (!projectId && request.source.kind === "internal")
+      throw new AssetStoreError("请选择分镜文件。", 400);
     source = await getSource(userId, request.source);
   } else {
     const prior = await owned(userId, request.parentId);
@@ -293,7 +298,7 @@ async function enqueue(
       throw new AssetStoreError("请先保存已确认的资产。");
     const { label, evidence, source: reference } = inputOf(prior);
     projectId = inputOf(prior).projectId;
-    await ownProject(prisma, userId, projectId);
+    if (projectId) await ownProject(prisma, userId, projectId);
     source = {
       label,
       evidence,
@@ -362,7 +367,10 @@ async function enqueue(
       where: {
         AND: [
           owner(userId),
-          { projectId, status: { in: ["PENDING", "PROCESSING"] } },
+          {
+            projectId: projectId ?? null,
+            status: { in: ["PENDING", "PROCESSING"] },
+          },
         ],
       },
       orderBy: { createdAt: "desc" },
@@ -372,7 +380,7 @@ async function enqueue(
     );
     if (duplicate) return view(duplicate);
     if (prior.some((task) => !ageExpired(task)))
-      throw new AssetStoreError("本剧已有识别任务在处理，请等它完成。", 409);
+      throw new AssetStoreError("已有识别任务在处理，请等它完成。", 409);
     return view(
       await tx.generationTask.create({
         data: {
@@ -437,7 +445,7 @@ export async function runOneStoryboardAnalysis() {
     error = "模型结果未通过分镜证据校验，可更换模型或 Skill 后重试。";
     const result =
       input.stage === "recognize"
-        ? { assets: readRecognitionResult(raw, input.evidence) }
+        ? readRecognitionReport(raw, input.evidence)
         : {
             states: readStateResult(
               raw,
@@ -480,7 +488,7 @@ export async function handleStoryboardAnalysis(
       throw new AssetStoreError("请等待识别完成。");
     const input = inputOf(task);
     const output = outputOf(task);
-    await ownProject(tx, userId, input.projectId);
+    if (input.projectId) await ownProject(tx, userId, input.projectId);
     if (request.action === "confirm-states") {
       if (input.stage !== "states" || !output.states)
         throw new AssetStoreError("找不到待确认的状态。", 400);
@@ -523,7 +531,7 @@ export async function handleStoryboardAnalysis(
       output.assets.map((asset) => [asset.key, asset])
     );
     const existing = await tx.libraryAsset.findMany({
-      where: { projectId: input.projectId, userId, deletedAt: null },
+      where: { projectId: input.projectId ?? null, userId, deletedAt: null },
       select: { id: true, name: true, kind: true },
     });
     const saved: NonNullable<Output["saved"]> = [];

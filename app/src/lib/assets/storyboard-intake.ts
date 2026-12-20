@@ -67,7 +67,7 @@ export type StoryboardAssetCandidate = z.infer<
 const idZ = z.string().trim().min(1).max(160);
 export const SaveStoryboardAssetsZ = z
   .object({
-    projectId: idZ,
+    projectId: idZ.optional(),
     operationId: idZ,
     source: labelZ,
     candidates: z.array(StoryboardAssetCandidateZ).min(1).max(200),
@@ -78,6 +78,8 @@ type ShotEvidence = {
   details: string[];
   closeup?: boolean;
   sourceLine?: number;
+  props?: string[];
+  displayLayers?: Array<{ prop: string; text: string }>;
 };
 type SceneEvidence = {
   label: string;
@@ -114,7 +116,7 @@ const recognizableProp =
   /(?:钥匙(?:扣)?|杯子|水杯|纸杯|行李箱|钱包|照片|纸巾|书包|雨伞|充电线|信封|纸张|文件袋|文件夹|录音笔|遥控器|签字笔)$/u;
 const closeup = /特写|大近景|镜头(?:聚焦|对准|定格|推近)|局部放大/u;
 const propAction =
-  /交给|递给|递交|交接|递过|递出|接过|收起|取出|掏出|拿出|抽出|翻开|打开|亮出|摊开|展开|按住|签署|签字|签下|核对|对照|逐页|盖章|撕碎|捏紧|攥住|握住|紧握|护着|放下|放在|拨打|通话|贴耳|点亮|亮屏|截图|拍照|举起|掰断|打碎|撞上|开走|驶离|驶入|镜头顺|靠近.*查看/u;
+  /交接|签署|签下|核对|对照|逐页|盖章|撕碎|撕毁|掰断|打碎|关键证据|信物|物证|调包|刻着|编号|可读/u;
 const displayCue =
   /(?:显示(?:着|出)?|写(?:着|有|明)|印(?:着|有)|出现|弹(?:出|窗))(?:[：:]|\s|$|[「“『"\u3400-\u9fff])/u;
 const hiddenProp = /未入镜|未展示|不展示|不入镜|不出现|不可见|看不清/u;
@@ -198,10 +200,7 @@ function propScenes(scenes: SceneEvidence[], explicitProps: Set<string>) {
           details: new Set<string>(),
           display: new Set<string>(),
         };
-        object.important ||=
-          important ||
-          documentProp.test(name) ||
-          (!handheld.test(name) && largeProp.test(name));
+        object.important ||= important;
         objects.set(key, object);
         return object;
       };
@@ -231,6 +230,20 @@ function propScenes(scenes: SceneEvidence[], explicitProps: Set<string>) {
         phoneProp.test(name)
       );
       const collect = (shot: ShotEvidence, index: number) => {
+        const shotKey = shot.sourceLine
+          ? `line:${shot.sourceLine}`
+          : `shot:${index}`;
+        // 导演列出的道具仍须有连戏或特写价值，明确的文字层始终保留。
+        for (const name of shot.props ?? []) {
+          const object = addObject(name);
+          object?.shots.add(shotKey);
+          if (shot.details[0]) object?.details.add(shot.details[0]);
+        }
+        for (const { prop, text } of shot.displayLayers ?? []) {
+          const object = addObject(prop, true);
+          object?.shots.add(shotKey);
+          object?.display.add(text);
+        }
         for (const detail of new Set(shot.details)) {
           for (const clause of visualClauses(detail)) {
             if (hiddenProp.test(clause)) continue;
@@ -256,15 +269,15 @@ function propScenes(scenes: SceneEvidence[], explicitProps: Set<string>) {
             }
             for (const obj of objects.values()) {
               if (!clause.includes(obj.name)) continue;
-              obj.shots.add(
-                shot.sourceLine ? `line:${shot.sourceLine}` : `shot:${index}`
-              );
+              obj.shots.add(shotKey);
               obj.details.add(clause.trim());
               obj.important ||=
                 !!shot.closeup ||
                 closeup.test(clause) ||
                 propAction.test(clause) ||
-                displayCue.test(clause);
+                (documentProp.test(obj.name) &&
+                  /摊开|展开|签字|递交|翻开|亮出/u.test(clause)) ||
+                (displayCue.test(clause) && !!exactDisplayText(clause));
               if (
                 documentProp.test(obj.name) ||
                 (phoneProp.test(obj.name) && !otherScreen.test(clause))
@@ -302,10 +315,15 @@ function propScenes(scenes: SceneEvidence[], explicitProps: Set<string>) {
 function candidatesFromEvidence(scenes: SceneEvidence[]) {
   const candidates = new Map<string, StoryboardAssetCandidate>();
   const explicitProps = new Set(
-    scenes.flatMap(({ props, keyProps }) =>
-      [...props, ...(keyProps ?? [])].map((name) =>
-        normalizeStoryboardAssetName(propName(name))
-      )
+    scenes.flatMap(({ props, keyProps, shots }) =>
+      [
+        ...props,
+        ...(keyProps ?? []),
+        ...shots.flatMap(({ props, displayLayers }) => [
+          ...(props ?? []),
+          ...(displayLayers?.map(({ prop }) => prop) ?? []),
+        ]),
+      ].map((name) => normalizeStoryboardAssetName(propName(name)))
     )
   );
   const { props, evidence } = propScenes(scenes, explicitProps);
@@ -416,9 +434,11 @@ export function extractStoryboardAssets(boards: TimedEpisode[]) {
           shots: shots.map((shot) => ({
             closeup: closeup.test(shot.shotSize),
             sourceLine: shot.sourceLine,
+            props: shot.direction?.props,
+            displayLayers: shot.evidenceLayers,
             details: [
-              shot.action,
               shot.visual,
+              shot.action,
               ...(shot.actionRefs?.map(({ text }) => text) ?? []),
             ].filter((text): text is string => !!text),
           })),

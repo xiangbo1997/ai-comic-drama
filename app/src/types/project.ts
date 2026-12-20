@@ -142,6 +142,7 @@ export interface ProjectDetail extends Project {
 
 /** 项目列表项（列表页使用） */
 export interface ProjectListItem extends Project {
+  writingWorkspaceId?: string;
   scenesCount: number;
   /** 管线各步完成数（列表卡进度点用；缺省视为 0） */
   imageCount?: number;

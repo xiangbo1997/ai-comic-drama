@@ -33,6 +33,8 @@ export interface DramaScriptInput {
    * 注入 prompt 让本集剧情承接上一集结尾；客户端不传此字段。
    */
   previousEpisodeRecap?: string;
+  /** 剧本平台工作区读取的已保存正文摘要，供续写 Agent 保持跨集连续性。 */
+  platformContext?: string;
   /** 服务端核实的研究快照；HTTP不接收客户端自报正文。 */
   marketResearch?: DramaMarketResearch;
   /** 服务端注入研究日，纳入制片人重试指纹，避免隔日沿用旧研究。 */
@@ -64,6 +66,7 @@ export interface DramaSceneScript {
    * LLM 漏填时缺省——直转层回落场景文本子串匹配；显式声明能覆盖代词指代（"他/她"）。
    */
   characters?: string[];
+  props?: string[];
   /**
    * 镜头语言字段（全部可选）：对齐手动小说解析路径（scenes 路由已支持落库）。
    * 制片人直转分镜时透传，让一键制片走 LLM 出图/视频 prompt 增强电影感。
@@ -157,7 +160,12 @@ export interface DramaHookPlan {
     observableResult: string;
     fulfillsPromise: string;
   };
-  ending: { sceneIndex: number; nextQuestion: string; causedByResult: string };
+  ending: {
+    sceneIndex: number;
+    triggerSceneIndex?: number;
+    nextQuestion: string;
+    causedByResult: string;
+  };
 }
 
 export type DramaHookDimension =

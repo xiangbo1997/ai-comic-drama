@@ -1,5 +1,6 @@
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { videoWorkspaceModules } from "@/lib/video-workspaces";
 import { NextRequest, NextResponse } from "next/server";
 import {
   parseCursor,
@@ -35,6 +36,9 @@ export async function GET(request: NextRequest) {
 
     const where = {
       userId: session.user.id,
+      NOT: Object.values(videoWorkspaceModules).map(({ prefix }) => ({
+        id: { startsWith: prefix },
+      })),
       ...(q ? { title: { contains: q, mode: "insensitive" as const } } : {}),
     };
 
@@ -97,26 +101,38 @@ export async function GET(request: NextRequest) {
     const audMap = toMap(audCounts);
     const speakableMap = toMap(speakableCounts);
 
-    const result = projects.map((p) => ({
-      id: p.id,
-      title: p.title,
-      description: p.description,
-      status: p.status,
-      style: p.style,
-      aspectRatio: p.aspectRatio,
-      seriesId: p.seriesId,
-      episodeNumber: p.episodeNumber,
-      scenesCount: p._count.scenes,
-      // 管线各步完成数（列表卡进度点用）
-      imageCount: imgMap.get(p.id) ?? 0,
-      videoCount: vidMap.get(p.id) ?? 0,
-      audioCount: audMap.get(p.id) ?? 0,
-      speakableCount: speakableMap.get(p.id) ?? 0,
-      // 缩略图：已合成的平台封面优先，否则首张有图分镜（渐进增强，老项目零回归）
-      thumbnail: p.coverImageUrl || p.scenes[0]?.imageUrl || null,
-      createdAt: p.createdAt.toISOString(),
-      updatedAt: p.updatedAt.toISOString(),
-    }));
+    const result = projects.map((p) => {
+      const source = p.generationParams as {
+        writingSource?: { workspaceId?: string };
+        screenplayId?: string;
+      } | null;
+      const workspaceId =
+        source?.writingSource?.workspaceId ?? source?.screenplayId;
+      return {
+        id: p.id,
+        ...(typeof workspaceId === "string" &&
+          /^[a-zA-Z0-9_-]{1,128}$/u.test(workspaceId) && {
+            writingWorkspaceId: workspaceId,
+          }),
+        title: p.title,
+        description: p.description,
+        status: p.status,
+        style: p.style,
+        aspectRatio: p.aspectRatio,
+        seriesId: p.seriesId,
+        episodeNumber: p.episodeNumber,
+        scenesCount: p._count.scenes,
+        // 管线各步完成数（列表卡进度点用）
+        imageCount: imgMap.get(p.id) ?? 0,
+        videoCount: vidMap.get(p.id) ?? 0,
+        audioCount: audMap.get(p.id) ?? 0,
+        speakableCount: speakableMap.get(p.id) ?? 0,
+        // 缩略图：已合成的平台封面优先，否则首张有图分镜（渐进增强，老项目零回归）
+        thumbnail: p.coverImageUrl || p.scenes[0]?.imageUrl || null,
+        createdAt: p.createdAt.toISOString(),
+        updatedAt: p.updatedAt.toISOString(),
+      };
+    });
 
     // 分页形状复用同一游标（nextCursor 由未裁剪的 rows 探测得出）
     return NextResponse.json(

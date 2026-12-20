@@ -120,14 +120,23 @@ export function WritingArtifactEditor({
   const missingWritingModel = missingModel(kind);
   const generationBlocked = busy || hasUnsaved || dirty;
   const hasCurrent = isSavedWritingArtifact(artifact);
-  const firstScript =
-    kind === "script" &&
-    !hasCurrent &&
-    snapshot.units.some(
-      (unit) => unit.key === unitKey && unit.unitType === "episode"
-    );
-  const firstScriptWaitingFor =
+  const firstDraft =
+    !artifact?.revisionId &&
+    (kind !== "script" ||
+      snapshot.units.some(
+        (unit) => unit.key === unitKey && unit.unitType === "episode"
+      ));
+  const draftLabel = kind === "script" ? "正文" : label;
+  const hint = {
+    skeleton: "写下主角、目标、阻力和结局，列出主要人物与关系。",
+    plan: "按集列出事件、人物变化、伏笔和结局。解析后会同步分集。",
+    outline: "写出本集开场、行动、结果和结尾悬念。",
+    beats: "按顺序列出地点、人物、动作、对白意图和预计秒数。",
+    script: "粘贴含本集场次、△动作和对白的正文。",
+  }[kind];
+  const firstDraftWaitingFor =
     artifact?.content.manualFirstDraft === true ? blockedBy : undefined;
+  const [draftError, setDraftError] = useState("");
   const markDirty = () => {
     if (!dirtyRef.current) {
       baseVersion.current = snapshot.version;
@@ -142,17 +151,23 @@ export function WritingArtifactEditor({
     action: string,
     useBase = false
   ) => {
-    if (!artifact && !firstScript) return;
+    if (!artifact && !firstDraft) return;
     setSavingAction(action);
+    setDraftError("");
     try {
       const expectedVersion = useBase ? baseVersion.current : snapshot.version;
-      const savingFirstScript = firstScript && action === "save";
+      const savingFirstDraft = firstDraft && action === "save";
       const result = await writingRequest<WritingSnapshot>(
-        `${writingUrl(snapshot.id)}/${savingFirstScript ? "script-draft" : "artifacts"}`,
-        savingFirstScript
-          ? { unitKey, expectedVersion, text }
+        `${writingUrl(snapshot.id)}/${savingFirstDraft ? (kind === "script" ? "script-draft" : "artifact-draft") : "artifacts"}`,
+        savingFirstDraft
+          ? {
+              unitKey,
+              expectedVersion,
+              text,
+              ...(kind === "script" ? {} : { kind }),
+            }
           : { artifactId: artifact?.id, expectedVersion, ...data },
-        savingFirstScript ? "POST" : "PATCH"
+        savingFirstDraft ? "POST" : "PATCH"
       );
       dirtyRef.current = false;
       setDirty(false);
@@ -160,7 +175,9 @@ export function WritingArtifactEditor({
       onSnapshot(result);
       onError("");
     } catch (e) {
-      onError(e instanceof Error ? e.message : "保存未完成；本地输入已保留");
+      const message = e instanceof Error ? e.message : "保存未完成，输入已保留";
+      if (firstDraft) setDraftError(message);
+      else onError(message);
     } finally {
       setSavingAction(null);
     }
@@ -351,7 +368,7 @@ export function WritingArtifactEditor({
           aria-label={`${label}操作`}
           className="flex flex-wrap gap-2"
         >
-          {artifact && !firstScript && (
+          {artifact && !firstDraft && (
             <WritingActionButton
               className={WRITING_PRIMARY}
               pending={savingAction === "save"}
@@ -389,7 +406,7 @@ export function WritingArtifactEditor({
                   disabled={
                     generationBlocked ||
                     missingModel("parse") ||
-                    !!firstScriptWaitingFor
+                    !!firstDraftWaitingFor
                   }
                   onClick={() => void onJob("parse", kind, unitKey)}
                 >
@@ -414,6 +431,13 @@ export function WritingArtifactEditor({
           )}
         </div>
       </div>
+      {kind !== "skeleton" && needsParse && missingModel("parse") && (
+        <p className="text-muted-foreground text-xs">
+          {planning
+            ? "请先在上方保存规划模型，再解析原稿。"
+            : "请先保存文字 AI 模型，再解析原稿。"}
+        </p>
+      )}
       {kind === "skeleton" && needsParse && missingModel("parse") && (
         <p className="text-muted-foreground text-xs">
           解析原稿前，请在故事与需求中保存文字 AI 模型。
@@ -434,14 +458,15 @@ export function WritingArtifactEditor({
           {failedJob.error || "上次操作未完成，请重试生成。"}
         </p>
       )}
-      {firstScript && (
+      {firstDraft && (
         <div className="space-y-2">
           <label className="block text-sm">
-            本集正文首稿
+            {kind === "script" ? "本集正文首稿" : `${draftLabel}首稿`}
             <textarea
               className={`${WRITING_INPUT} mt-2 min-h-44 font-mono leading-7`}
               disabled={saving}
-              maxLength={20000}
+              placeholder={hint}
+              maxLength={kind === "script" ? 20000 : 100000}
               onChange={(event) => {
                 markDirty();
                 setText(event.target.value);
@@ -451,27 +476,37 @@ export function WritingArtifactEditor({
             />
           </label>
           <p className="text-muted-foreground text-xs">
-            粘贴含本集场次、△动作和对白的正文。保存后锁定原稿。
+            保存后锁定原稿，不调用模型。需要解析和审核时可单独发起。
           </p>
           {dirty && editBaseVersion !== snapshot.version && (
             <p className="text-sm text-amber-200">
-              服务器已有较新版本。请复制本地正文，再重新载入。
+              服务器已有较新版本。请复制本地输入，再重新载入。
             </p>
           )}
           <WritingActionButton
             className={WRITING_PRIMARY}
-            disabled={busy || !text.trim()}
+            disabled={
+              busy ||
+              !text.trim() ||
+              (dirty && editBaseVersion !== snapshot.version)
+            }
             onClick={() => void patch({}, "save", true)}
             pending={savingAction === "save"}
-            pendingLabel="保存正文首稿中…"
+            pendingLabel={`保存${draftLabel}首稿中…`}
           >
-            保存正文首稿
+            保存{draftLabel}首稿
           </WritingActionButton>
+          {draftError && (
+            <p role="alert" className="text-destructive text-sm">
+              <span>{draftError}</span>。已保留输入，可重试。
+            </p>
+          )}
         </div>
       )}
-      {firstScriptWaitingFor && !dirty && (
+      {firstDraftWaitingFor && !dirty && (
         <p className="text-sm text-amber-200">
-          正文首稿已保存。完成「{firstScriptWaitingFor}」当前版本审核后可解析。
+          {draftLabel}首稿已保存。完成「{firstDraftWaitingFor}
+          」当前版本审核后可解析。
         </p>
       )}
       {artifact ? (
@@ -486,7 +521,7 @@ export function WritingArtifactEditor({
               服务器已有较新版本；当前输入仍保留。保存冲突时可先复制文本，再重新载入。
             </p>
           )}
-          {!firstScript && (
+          {!firstDraft && (
             <label className="block text-sm">
               {label}编辑区
               <textarea
@@ -502,90 +537,104 @@ export function WritingArtifactEditor({
               />
             </label>
           )}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-muted-foreground text-xs">
-              {text.length.toLocaleString()} 字符 · 人工修改保存后会锁定当前稿
-            </p>
-            <div className="flex gap-2">
-              <button
-                className={WRITING_BUTTON}
-                disabled={saving}
-                onClick={() => {
-                  void navigator.clipboard
-                    .writeText(text)
-                    .catch(() => onError("复制失败，请在编辑区手动复制"));
-                }}
-              >
-                复制正文
-              </button>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {!(planning && hasCurrent && artifact.locked) && (
-              <WritingActionButton
-                pending={savingAction === "lock"}
-                pendingLabel={artifact.locked ? "解锁中…" : "锁定中…"}
-                className={`${WRITING_BUTTON} flex items-center gap-1`}
-                disabled={busy || dirty}
-                onClick={() => void patch({ locked: !artifact.locked }, "lock")}
-              >
-                {artifact.locked ? <Unlock size={14} /> : <Lock size={14} />}{" "}
-                {artifact.locked ? "解锁此对象" : "锁定此对象"}
-              </WritingActionButton>
-            )}
-            {(kind === "skeleton" || kind === "plan" || kind === "script") && (
-              <WritingActionButton
-                pending={savingAction === "confirm"}
-                pendingLabel={
-                  artifact.confirmed ? "撤回确认中…" : `确认${label}中…`
-                }
-                className={WRITING_BUTTON}
-                disabled={
-                  busy ||
-                  dirty ||
-                  (!artifact.confirmed && !currentReview(artifact))
-                }
-                onClick={() => {
-                  const confirmed = !artifact.confirmed;
-                  void patch(
-                    {
-                      confirmed,
-                      ...(confirmed && kind !== "script"
-                        ? { locked: true }
-                        : {}),
-                    },
-                    "confirm"
-                  );
-                }}
-              >
-                {artifact.confirmed
-                  ? "撤回人工确认"
-                  : kind === "script"
-                    ? "确认当前脚本"
-                    : `确认并锁定${label}`}
-              </WritingActionButton>
-            )}
-            <button
-              className={WRITING_BUTTON}
-              disabled={saving}
-              onClick={() => setAdvanced(!advanced)}
-            >
-              {advanced ? "收起结构化编辑" : "结构化内容"}
-            </button>
-          </div>
-          {advanced && (
-            <label className="block text-xs">
-              结构化内容（修改后需重新核对）
-              <textarea
-                aria-label={`${label}结构化内容`}
-                className={`${WRITING_INPUT} mt-2 min-h-64 font-mono text-xs`}
-                value={structured}
-                onChange={(e) => {
-                  markDirty();
-                  setStructured(e.target.value);
-                }}
-              />
-            </label>
+          {!firstDraft && (
+            <>
+              {" "}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-muted-foreground text-xs">
+                  {text.length.toLocaleString()} 字符 ·
+                  人工修改保存后会锁定当前稿
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    className={WRITING_BUTTON}
+                    disabled={saving}
+                    onClick={() => {
+                      void navigator.clipboard
+                        .writeText(text)
+                        .catch(() => onError("复制失败，请在编辑区手动复制"));
+                    }}
+                  >
+                    复制正文
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {!(planning && hasCurrent && artifact.locked) && (
+                  <WritingActionButton
+                    pending={savingAction === "lock"}
+                    pendingLabel={artifact.locked ? "解锁中…" : "锁定中…"}
+                    className={`${WRITING_BUTTON} flex items-center gap-1`}
+                    disabled={busy || dirty}
+                    onClick={() =>
+                      void patch({ locked: !artifact.locked }, "lock")
+                    }
+                  >
+                    {artifact.locked ? (
+                      <Unlock size={14} />
+                    ) : (
+                      <Lock size={14} />
+                    )}{" "}
+                    {artifact.locked ? "解锁此对象" : "锁定此对象"}
+                  </WritingActionButton>
+                )}
+                {(kind === "skeleton" ||
+                  kind === "plan" ||
+                  kind === "script") && (
+                  <WritingActionButton
+                    pending={savingAction === "confirm"}
+                    pendingLabel={
+                      artifact.confirmed ? "撤回确认中…" : `确认${label}中…`
+                    }
+                    className={WRITING_BUTTON}
+                    disabled={
+                      busy ||
+                      dirty ||
+                      (!artifact.confirmed && !currentReview(artifact))
+                    }
+                    onClick={() => {
+                      const confirmed = !artifact.confirmed;
+                      void patch(
+                        {
+                          confirmed,
+                          ...(confirmed && kind !== "script"
+                            ? { locked: true }
+                            : {}),
+                        },
+                        "confirm"
+                      );
+                    }}
+                  >
+                    {artifact.confirmed
+                      ? "撤回人工确认"
+                      : kind === "script"
+                        ? "确认当前脚本"
+                        : `确认并锁定${label}`}
+                  </WritingActionButton>
+                )}
+                <button
+                  className={WRITING_BUTTON}
+                  disabled={saving}
+                  onClick={() => setAdvanced(!advanced)}
+                >
+                  {advanced ? "收起结构化编辑" : "结构化内容"}
+                </button>
+              </div>
+              {advanced && (
+                <label className="block text-xs">
+                  结构化内容（修改后需重新核对）
+                  <textarea
+                    aria-label={`${label}结构化内容`}
+                    className={`${WRITING_INPUT} mt-2 min-h-64 font-mono text-xs`}
+                    value={structured}
+                    onChange={(e) => {
+                      markDirty();
+                      setStructured(e.target.value);
+                    }}
+                  />
+                </label>
+              )}
+            </>
           )}
           {!!artifact.skeletonCandidates?.length && (
             <section
@@ -1079,7 +1128,7 @@ export function WritingArtifactEditor({
             onError={onError}
           />
         </>
-      ) : (
+      ) : firstDraft ? null : (
         <div className="border-border text-muted-foreground rounded-xl border border-dashed p-8 text-center text-sm">
           尚未生成{label}。生成结果会保存为独立版本，可随时回来继续。
         </div>

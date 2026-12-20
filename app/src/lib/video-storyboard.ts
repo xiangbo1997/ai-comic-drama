@@ -45,6 +45,7 @@ export interface ProjectStoryboardShot {
   sourceEpisodeId?: string;
   sourceDocumentKey?: string;
   sourceSceneId?: string;
+  sceneDirection?: { anchor: string; axis?: string; opening?: string };
   characters: string[];
   props: string[];
   direction?: TimedDirection;

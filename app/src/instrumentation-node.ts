@@ -69,5 +69,13 @@ export async function registerNode(): Promise<void> {
     const { startAssistantExecutionWorker } =
       await import("./services/assistant-execution/worker");
     startAssistantExecutionWorker();
+    if (process.env.DATABASE_URL) {
+      const { startCreationAgentWorker } =
+        await import("./services/creation-agent");
+      startCreationAgentWorker();
+      const { startCreationConversationWorker } =
+        await import("./services/creation-conversation");
+      startCreationConversationWorker();
+    }
   }
 }

@@ -1,3 +1,4 @@
+import { inspectShotCut, inspectShotState } from "./shot-continuity";
 import { estimateSpeechSeconds } from "./shot-timing";
 import {
   assertBoardTiming,
@@ -6,6 +7,8 @@ import {
   parseTraditionalScript,
   timedDurationWarning,
   timedEpisodeSchema,
+  timedSpeechDelivery,
+  timedSpeechBudgetMs,
   type SourceScene,
   type TimedDocument,
   type TimedEpisode,
@@ -87,6 +90,53 @@ export function inspectStoryboardTiming(
       }
     return issues;
   });
+}
+
+export function inspectStoryboardCuts(board: TimedEpisode) {
+  const issues: {
+    shotId: string;
+    previousId?: string;
+    timeMs: number;
+    details: string[];
+  }[] = [];
+  let coveredUntil = 0;
+  for (const scene of board.scenes) {
+    let previous: TimedShot | undefined;
+    for (const current of scene.segments.flatMap(({ shots }) => shots)) {
+      const details: string[] = [];
+      if (current.startMs !== coveredUntil)
+        details.push(
+          current.startMs > coveredUntil
+            ? `画面缺口 ${(current.startMs - coveredUntil) / 1000}s`
+            : `画面重叠 ${(coveredUntil - current.startMs) / 1000}s`
+        );
+      const notes = inspectShotState(current.stateBefore, current.stateAfter);
+      if (previous)
+        notes.push(
+          ...inspectShotCut(
+            {
+              axis: previous.direction?.axisSide,
+              stateAfter: previous.stateAfter,
+            },
+            {
+              axis: current.direction?.axisSide,
+              stateBefore: current.stateBefore,
+            }
+          )
+        );
+      details.push(...notes.map(({ message }) => message));
+      if (details.length)
+        issues.push({
+          shotId: current.id,
+          previousId: previous?.id,
+          timeMs: current.startMs,
+          details,
+        });
+      coveredUntil = Math.max(coveredUntil, current.endMs);
+      previous = current;
+    }
+  }
+  return issues;
 }
 
 export function timedDirectorProductionIssue(board: TimedEpisode) {
@@ -207,7 +257,7 @@ export function applyShotEdits(
           (fields.dialogue !== undefined &&
             fields.dialogue !== shot.dialogue) ||
           (fields.speaker !== undefined && fields.speaker !== shot.speaker);
-        return {
+        const revised: TimedShot = {
           ...shot,
           ...fields,
           endMs: shot.startMs + (durationMs ?? duration(shot)),
@@ -217,6 +267,31 @@ export function applyShotEdits(
               ? undefined
               : (measuredSpeechMs ?? shot.measuredSpeechMs),
         };
+        const direction = revised.direction;
+        if (
+          direction?.audio &&
+          (changedText || measuredSpeechMs !== undefined)
+        ) {
+          const delivery = timedSpeechDelivery(
+            revised.speaker,
+            revised.dialogue,
+            direction.characters.map((actor) => actor.name)
+          );
+          const start = direction.audio.speechStartMs ?? 0;
+          revised.direction = {
+            ...direction,
+            audio: {
+              ...direction.audio,
+              delivery,
+              speechStartMs: delivery === "silent" ? undefined : start,
+              speechEndMs:
+                delivery === "silent"
+                  ? undefined
+                  : start + timedSpeechBudgetMs(revised, direction.speechRate),
+            },
+          };
+        }
+        return revised;
       }),
     })),
   }));

@@ -232,6 +232,7 @@ export async function executeImageGeneration(
   let imageFailures = 0;
 
   for (let i = 0; i < scenes.length; i += concurrency) {
+    if (await ctx.isStopped?.()) return;
     const batch = scenes.slice(i, i + concurrency);
     const batchResults = await Promise.allSettled(
       batch.map((scene) => imageAgent.run(buildInput(scene), ctx))

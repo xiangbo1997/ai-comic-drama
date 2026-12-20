@@ -7,11 +7,16 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   scene: vi.fn(),
   transaction: vi.fn(),
+  laterTask: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    generationTask: { findUnique: mocks.read, update: mocks.update },
+    generationTask: {
+      findUnique: mocks.read,
+      update: mocks.update,
+      updateMany: mocks.update,
+    },
     scene: { updateMany: mocks.scene },
     $transaction: mocks.transaction,
   },
@@ -28,11 +33,25 @@ const task = () => ({
   input: { userId: "u", executionRunId: "run" },
   sceneId: "s",
   updatedAt: new Date(Date.now() - 60 * 60 * 1000),
+  createdAt: new Date(Date.now() - 61 * 60 * 1000),
 });
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockResolvedValue({ user: { id: "u" } });
   mocks.read.mockResolvedValue(task());
+  mocks.update.mockResolvedValue({ count: 1 });
+  mocks.laterTask.mockResolvedValue(null);
+  mocks.transaction.mockImplementation((run) =>
+    typeof run === "function"
+      ? run({
+          generationTask: {
+            updateMany: mocks.update,
+            findFirst: mocks.laterTask,
+          },
+          scene: { updateMany: mocks.scene },
+        })
+      : Promise.all(run)
+  );
 });
 
 describe("内部自动制作任务轮询", () => {
@@ -45,6 +64,31 @@ describe("内部自动制作任务轮询", () => {
     mocks.read.mockResolvedValue({ ...task(), input: { userId: "u" } });
     expect(await (await poll()).json()).toMatchObject({ status: "FAILED" });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
+  });
+  it("returns a concurrent completion without changing its scene", async () => {
+    const old = { ...task(), input: { userId: "u" } };
+    mocks.read.mockResolvedValueOnce(old).mockResolvedValueOnce({
+      ...old,
+      status: "COMPLETED",
+      output: { imageUrl: "/finished.png" },
+    });
+    mocks.update.mockResolvedValueOnce({ count: 0 });
+    expect(await (await poll()).json()).toEqual({
+      status: "COMPLETED",
+      result: { imageUrl: "/finished.png" },
+    });
+    expect(mocks.update.mock.calls[0][0].where).toEqual({
+      id: old.id,
+      status: "PROCESSING",
+      updatedAt: old.updatedAt,
+    });
+    expect(mocks.scene).not.toHaveBeenCalled();
+  });
+  it("keeps the scene processing when a newer task owns that media kind", async () => {
+    mocks.read.mockResolvedValue({ ...task(), input: { userId: "u" } });
+    mocks.laterTask.mockResolvedValue({ id: "new" });
+    expect(await (await poll()).json()).toMatchObject({ status: "FAILED" });
+    expect(mocks.scene).not.toHaveBeenCalled();
   });
   it("内部标识不能绕过任务归属校验", async () => {
     mocks.read.mockResolvedValue({

@@ -1,3 +1,4 @@
+import type { SeriesVideoSource } from "@/lib/assistant-execution";
 export interface AssistantToolOptions {
   renderMode?: "motion";
   imageConfigId?: string;
@@ -9,6 +10,9 @@ export interface AssistantActionInput {
   projectId: string;
   runId: string;
   operationKey: string;
+  videoSource?: SeriesVideoSource;
+  referenceKey?: string;
+  seriesPlan?: { sceneId: string; source: SeriesVideoSource }[];
   kind:
     | "prepare"
     | "location"

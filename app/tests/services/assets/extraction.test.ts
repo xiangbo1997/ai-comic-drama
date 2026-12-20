@@ -123,9 +123,14 @@ it("只返回有证据三类候选，先存耐久单次意图再外发，成功�
     return candidates();
   });
   const result = await extractAssetCandidates("u", input);
-  expect(result.candidates).toHaveLength(3);
-  expect(result.candidates[1].sourceStart).toBe(5);
-  expect(result.candidates[1].creativeSupplement).toBe(false);
+  expect(result.candidates).toHaveLength(1);
+  expect(result.candidates[0].name).toBe("林秀兰");
+  expect(result.decisions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "行李箱", selected: false }),
+      expect.objectContaining({ name: "酒店", selected: false }),
+    ])
+  );
   expect(vi.mocked(chatCompletion).mock.calls[0][1]).toMatchObject({
     disableRetries: true,
     redactObservability: true,

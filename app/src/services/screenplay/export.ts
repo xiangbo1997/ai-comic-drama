@@ -1,5 +1,5 @@
 import { readWritingWorkspace } from "./store";
-import { WritingHttpError } from "./http";
+import { WritingHttpError } from "./errors";
 import {
   createWritingDocx,
   selectWritingExport,
@@ -45,13 +45,7 @@ export async function exportWritingDocument(
               ({ key }) => key === artifact.unitKey
             );
             return unit
-              ? [
-                  writingProductionManifest(
-                    artifact,
-                    unit,
-                    snapshot.settings.specification
-                  ),
-                ]
+              ? [writingProductionManifest(artifact, unit, snapshot)]
               : [];
           })
         : [];
@@ -73,6 +67,13 @@ export async function exportWritingDocument(
             .filter(Boolean)
             .join("\n\n")
         : "";
+    const scriptUnits =
+      kind === "script"
+        ? selected.artifacts.flatMap(({ unitKey, text }) => {
+            const unit = snapshot.units.find(({ key }) => key === unitKey);
+            return unit ? [{ order: unit.order, title: unit.title, text }] : [];
+          })
+        : [];
     return new Response(
       JSON.stringify(
         {
@@ -82,6 +83,9 @@ export async function exportWritingDocument(
           workspaceVersion: snapshot.version,
           manifest: selected.manifest,
           artifacts: selected.artifacts,
+          ...(scriptUnits.length
+            ? { specification: snapshot.settings.specification, scriptUnits }
+            : {}),
           ...(storyboardSource ? { storyboardSource } : {}),
           ...(production.length ? { production } : {}),
         },

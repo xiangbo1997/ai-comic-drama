@@ -1,26 +1,16 @@
 "use client";
 
-/**
- * SeriesSection — 项目列表页的系列分组区块
- *
- * 头部：系列名 + 类型/集数信息 + 解散系列；网格：各集卡片（按集数升序）
- * + 「新建一集」虚线卡（继承系列设定与上一集角色阵容）。
- */
-
-import { Plus, Loader2, Clapperboard, Trash2 } from "lucide-react";
+import { Loader2, Clapperboard, Trash2 } from "lucide-react";
+import Link from "next/link";
 import type { ProjectListItem, SeriesSummary } from "@/types";
-import { nextEpisodeNumber } from "@/lib/series";
 import { ProjectCard } from "./ProjectCard";
-import { ProjectAssistantButton } from "@/components/project-assistant/ProjectAssistantButton";
 
 export interface SeriesSectionProps {
   series: SeriesSummary;
   episodes: ProjectListItem[];
   deletingId: string | null;
-  creatingEpisode: boolean;
   dissolving: boolean;
   onDeleteProject: (e: React.MouseEvent, project: ProjectListItem) => void;
-  onCreateEpisode: (seriesId: string) => void;
   onDissolve: (series: SeriesSummary) => void;
 }
 
@@ -28,19 +18,17 @@ export function SeriesSection({
   series,
   episodes,
   deletingId,
-  creatingEpisode,
   dissolving,
   onDeleteProject,
-  onCreateEpisode,
   onDissolve,
 }: SeriesSectionProps) {
   // 集数升序展示（无编号的老数据排最后）
   const sorted = [...episodes].sort(
     (a, b) => (a.episodeNumber ?? Infinity) - (b.episodeNumber ?? Infinity)
   );
-  // 与服务端同一套规则算下一集编号，按钮文案所见即所得
-  const nextEp = nextEpisodeNumber(episodes.map((p) => p.episodeNumber));
-
+  const workspace = sorted.find(
+    (episode) => episode.writingWorkspaceId
+  )?.writingWorkspaceId;
   return (
     <section className="mb-10">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -52,11 +40,14 @@ export function SeriesSection({
           <span className="text-muted-foreground text-sm">
             {series.genre ? `${series.genre} · ` : ""}共 {episodes.length} 集
           </span>
-          <ProjectAssistantButton
-            seriesId={series.id}
-            title={series.title}
-            label="剧集助手"
-          />
+          {workspace && (
+            <Link
+              className="hover:bg-secondary inline-flex min-h-10 items-center rounded-lg border px-3 text-sm"
+              href={`/screenplays/${encodeURIComponent(workspace)}/series`}
+            >
+              全剧成片
+            </Link>
+          )}
         </div>
         <button
           onClick={() => onDissolve(series)}
@@ -82,28 +73,6 @@ export function SeriesSection({
             onDelete={onDeleteProject}
           />
         ))}
-
-        {/* 新建一集：继承系列风格/画幅 + 上一集角色阵容 */}
-        <button
-          onClick={() => onCreateEpisode(series.id)}
-          disabled={creatingEpisode}
-          className="border-border bg-card/50 hover:border-primary flex aspect-video flex-col items-center justify-center rounded-xl border-2 border-dashed transition disabled:opacity-50"
-        >
-          {creatingEpisode ? (
-            <Loader2
-              size={32}
-              className="text-muted-foreground mb-2 animate-spin"
-            />
-          ) : (
-            <Plus size={32} className="text-muted-foreground mb-2" />
-          )}
-          <span className="text-muted-foreground text-sm">
-            新建第 {nextEp} 集
-          </span>
-          <span className="text-muted-foreground/70 mt-1 px-4 text-center text-xs">
-            自动继承世界观与角色阵容
-          </span>
-        </button>
       </div>
     </section>
   );

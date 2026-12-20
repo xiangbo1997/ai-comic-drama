@@ -30,6 +30,10 @@ import {
 } from "@/lib/assets/authoring";
 import { AssetDefinitionFields } from "./AssetDefinitionFields";
 import { ASSET_IMAGE_RATIOS, pixelRatio } from "@/lib/assets/image-options";
+import {
+  CHARACTER_SHEET_INTENT,
+  CHARACTER_SHEET_LABEL,
+} from "@/lib/assets/character-sheet";
 import { storyboardAssetRatio } from "@/lib/assets/storyboard-intake";
 import { AssetVoiceSettings } from "./AssetVoicePicker";
 import { AssetGeneration } from "./AssetGeneration";
@@ -91,7 +95,9 @@ export function AssetDetail({
     JSON.stringify(makeDraft(asset))
   );
   const [editingVersion, setEditingVersion] = useState(asset.version);
-  const [quickAction, setQuickAction] = useState(initialAction);
+  const [quickAction, setQuickAction] = useState<AssetCardAction | undefined>(
+    initialAction
+  );
   const target = assetQuickVariant(quickAction);
   const [tab, setTab] = useState<Tab>(
     target?.kind === asset.kind
@@ -168,7 +174,7 @@ export function AssetDetail({
           name: draft.name.trim(),
           definition: {
             ...asset.revision.definition,
-            ...(asset.projectId &&
+            ...((asset.projectId || creationWorkspace) &&
             (draft.imageAspectRatio ||
               "imageAspectRatio" in asset.revision.definition)
               ? { imageAspectRatio: draft.imageAspectRatio }
@@ -358,7 +364,7 @@ export function AssetDetail({
                 disabled={saving}
               />
             </label>
-            {asset.projectId && (
+            {(asset.projectId || creationWorkspace) && (
               <label className="block text-sm">
                 建议画幅
                 <select
@@ -408,25 +414,26 @@ export function AssetDetail({
               </Button>
             </div>
             <p className="text-muted-foreground text-xs">
-              新设定建立独立版本，已绑定的旧图和旧镜头继续保留。
+              新设定建立独立版本，既有参考图保留在对应版本。
             </p>
           </form>
           <aside className={`${ASSET_PANEL} min-w-0 space-y-4`}>
-            {asset.projectId && asset.kind === "character" && (
-              <AssetVoiceSettings
-                key={asset.id}
-                asset={asset}
-                disabled={saving}
-                onSaved={async (next) => {
-                  if (
-                    next.currentRevisionId === asset.currentRevisionId &&
-                    editingVersion === asset.version
-                  )
-                    setEditingVersion(next.version);
-                  await onRefresh();
-                }}
-              />
-            )}
+            {(asset.projectId || creationWorkspace) &&
+              asset.kind === "character" && (
+                <AssetVoiceSettings
+                  key={asset.id}
+                  asset={asset}
+                  disabled={saving}
+                  onSaved={async (next) => {
+                    if (
+                      next.currentRevisionId === asset.currentRevisionId &&
+                      editingVersion === asset.version
+                    )
+                      setEditingVersion(next.version);
+                    await onRefresh();
+                  }}
+                />
+              )}
             <h3 className="font-medium">来源与身份</h3>
             <dl className="space-y-2 text-xs">
               <div>
@@ -506,6 +513,26 @@ export function AssetDetail({
                     {selected ? "当前选定参考图" : "候选图 · 待选主图"}
                   </p>
                 )}
+                {preview && (
+                  <Button asChild variant="outline" size="sm">
+                    <a
+                      href={preview.contentUrl}
+                      download={
+                        asset.name +
+                        (variant.axes.intent === CHARACTER_SHEET_INTENT
+                          ? " · " + CHARACTER_SHEET_LABEL
+                          : "") +
+                        (preview.mimeType === "image/jpeg"
+                          ? ".jpg"
+                          : "." + preview.mimeType.split("/")[1])
+                      }
+                    >
+                      {variant.axes.intent === CHARACTER_SHEET_INTENT
+                        ? "下载四栏视频角色参考图"
+                        : "下载参考图"}
+                    </a>
+                  </Button>
+                )}
                 <div hidden={!isMain || generationOpen}>
                   <AssetMainImageActions
                     asset={asset}
@@ -563,6 +590,15 @@ export function AssetDetail({
               >
                 补角色视角
               </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setQuickAction(CHARACTER_SHEET_INTENT);
+                  setTab("variants");
+                }}
+              >
+                准备四栏视频角色参考图
+              </Button>
             </>
           )}
           {variant && (
@@ -595,7 +631,8 @@ export function AssetDetail({
             <>
               {assetCandidateAnchor(asset, variant).staleAnchor &&
                 (asset.kind !== "character" ||
-                  variant.axes.intent === "character-view") && (
+                  variant.axes.intent === "character-view" ||
+                  variant.axes.intent === CHARACTER_SHEET_INTENT) && (
                   <p role="status" className="text-sm text-amber-600">
                     主参考已变化。请用当前主图重新准备这个版本。
                     <Button variant="link" size="sm" onClick={showBase}>
@@ -1130,7 +1167,10 @@ function AssetVariants({
 }) {
   const quick = assetQuickVariant(quickAction);
   const characterView = quickAction === "character-view";
+  const characterSheet = quickAction === CHARACTER_SHEET_INTENT;
   const [name, setName] = useState("");
+  const variantName =
+    name.trim() || (characterSheet ? CHARACTER_SHEET_LABEL : "");
   const [axis, setAxis] = useState(
     quick?.axis ??
       (asset.kind === "character"
@@ -1198,7 +1238,7 @@ function AssetVariants({
       disabled ||
       staleDraft ||
       !parents.length ||
-      !name.trim()
+      !variantName
     )
       return;
     if (
@@ -1216,7 +1256,7 @@ function AssetVariants({
       >(assetUrl(asset.id) + "/variants", {
         expectedVersion: draftBase.version,
         revisionId: draftBase.revisionId,
-        name: name.trim(),
+        name: variantName,
         axes: {
           axis: quick?.axis ?? axis,
           description: detail.trim(),
@@ -1261,6 +1301,11 @@ function AssetVariants({
           {quick?.label ??
             (asset.kind === "character" ? "新增定妆造型" : "新增受控变体")}
         </h3>
+        {characterSheet && (
+          <p className="text-muted-foreground text-xs">
+            使用已审核的基础定妆。生成后可下载单张横图，在视频画板上传为角色参考。
+          </p>
+        )}
         {characterView && (
           <div className="space-y-2">
             <p className="text-muted-foreground text-xs">
@@ -1446,20 +1491,24 @@ function AssetVariants({
             disabled ||
             busy ||
             staleDraft ||
-            !name.trim() ||
+            !variantName ||
             (quick
               ? quick.fields.some(([key]) => !fields[key]?.trim())
               : !detail.trim()) ||
             !parents.length
           }
         >
-          {busy
-            ? characterView
-              ? "保存角色视角中…"
-              : "保存变体设定中…"
-            : characterView
-              ? "保存角色视角并准备候选"
-              : "保存变体设定"}
+          {characterSheet
+            ? busy
+              ? "保存四栏设定中…"
+              : "保存四栏设定并准备候选"
+            : busy
+              ? characterView
+                ? "保存角色视角中…"
+                : "保存变体设定中…"
+              : characterView
+                ? "保存角色视角并准备候选"
+                : "保存变体设定"}
         </Button>
         <p className="text-muted-foreground text-xs">
           保存后进入此视觉版本的候选设置。

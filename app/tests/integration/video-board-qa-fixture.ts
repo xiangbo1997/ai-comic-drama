@@ -13,10 +13,14 @@ export async function seedVideoBoardQa() {
   const target = new URL(process.env.DATABASE_URL!);
   if (
     target.hostname !== "127.0.0.1" ||
-    target.port !== "55441" ||
+    (target.port !== "55441" &&
+      !(
+        process.env.VITEST &&
+        process.env.COMIC_POSTGRES_TEST_URL === process.env.DATABASE_URL
+      )) ||
     !target.pathname.startsWith("/ai_comic_verify")
   )
-    throw new Error("QA仅允许55441隔离数据库");
+    throw new Error("QA仅允许本机 55441 或显式指定的 Vitest 隔离数据库");
   const email = `board-qa-${randomUUID()}@test.invalid`,
     password = randomUUID();
   const user = await prisma.user.create({

@@ -46,6 +46,14 @@ const filterSchema = z.enum([
 export const videoEditClipSchema = z.object({
   clipId: z.string().min(1).max(200).optional(),
   cardId: z.string().min(1).max(160).optional(),
+  importedMedia: z
+    .object({
+      name: z.string().min(1).max(160),
+      objectKey: z.string(),
+      contentHash: z.string(),
+      mimeType: z.enum(["video/mp4", "video/webm"]),
+    })
+    .optional(),
   resultId: z.string().min(1).max(160).optional(),
   sourceSceneIds: z.array(sceneId).optional(),
   inputVersion: z.string().optional(),
@@ -74,6 +82,7 @@ export type VideoEditClip = z.infer<typeof videoEditClipSchema>;
 
 export const videoEditActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("adopt"), sceneId, videoUrl }),
+  z.object({ action: z.literal("adopt-segment"), taskId: sceneId }),
   z.object({
     action: z.literal("replace"),
     sceneId,
@@ -125,7 +134,7 @@ export interface VideoEditWorkspaceData {
   scenes: VideoEditCandidate[];
 }
 
-export type VideoEditExportScope = "full" | "preview";
+export type VideoEditExportScope = "full" | "preview" | "timeline";
 
 export function videoEditExportCoverage(
   scenes: { id: string; order: number }[],

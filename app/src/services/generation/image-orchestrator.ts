@@ -127,8 +127,7 @@ export async function orchestrateImageGeneration(
 
   // 多角色参考图归一：≥2 张参考图时，编辑型端点（OpenAI /images/edits 等）
   // 会把多张图当图层融合重画，导致多个角色互相污染、谁都不像。这里把每个角色
-  // 的定妆图横向拼成【一张】带名字标签的合成参考图，只喂一张底图，模型即可分清
-  // 谁是谁（多角色一致性根治）。
+  // 的定妆图横向拼成一张带名字标签的合成参考图，独立场景和道具图继续分开提交。
   //
   // 触发只看两件事：① 非迭代（迭代时参考图是上一版整图，拼接会破坏构图）；
   // ② 场景解析出 ≥2 个各自带参考图的角色。不看 request.referenceImages 的来源——
@@ -177,7 +176,24 @@ export async function orchestrateImageGeneration(
     try {
       const composed = await composeReferenceGrid(gridCells);
       effectiveRefUrl = composed;
-      effectiveRefUrls = [composed];
+      // 只替代角色图及已收入格内的场景锚。独立指定的图片按原顺序占用剩余图位。
+      const folded = new Set([
+        ...gridCells.map(({ url }) => url),
+        ...request.characters.flatMap((character) => [
+          character.canonicalImageUrl,
+          character.trueCanonicalImageUrl,
+          ...(character.referenceImageUrls ?? []),
+          ...(character.referenceImages ?? []),
+          ...(character.referenceAssets ?? []).map(({ url }) => url),
+        ]),
+      ]);
+      const extras = [...new Set(request.referenceImages)].filter(
+        (url) => url && !folded.has(url) && url !== composed
+      );
+      effectiveRefUrls = [composed, ...extras].slice(
+        0,
+        decision.capability.maxReferenceImages
+      );
       // 语义配套：告诉模型这张底图并排展示了多个角色（名字已标注），
       // 让它按各自形象把角色画进场景，而不是只画第一个或融合成一人。
       // 前置进 prompt，且必须进 cacheKey（下方复用 effectivePrompt）。
@@ -190,7 +206,7 @@ export async function orchestrateImageGeneration(
         : "";
       effectivePrompt =
         lookPrefix +
-        `The reference image shows ${referenceCells.length} characters side by side` +
+        `The first reference image shows ${referenceCells.length} characters side by side` +
         (names ? ` (labeled: ${names})` : "") +
         `. Render each of them in the scene keeping their exact appearance and identity from the reference. ` +
         scenePrefix +
@@ -264,7 +280,19 @@ export async function orchestrateImageGeneration(
   // 追加的锚图与子句一并进 effectivePrompt/effectiveRefUrls → cacheKeyInput，缓存正确。
   if (request.iterate && request.iterationAnchorUrl) {
     const cap = decision.capability;
-    const currentRefs = effectiveRefUrls ?? [];
+    const explicit = new Set(request.referenceImages);
+    // 全剧修复按模型容量预留了前镜锚图位。策略层自动补入的角色角度图不能挤占它。
+    const reserved =
+      request.disableAuxiliaryGeneration &&
+      cap.supportsMultipleReferences &&
+      explicit.size > 0 &&
+      explicit.size < cap.maxReferenceImages &&
+      !explicit.has(request.iterationAnchorUrl);
+    const currentRefs = reserved
+      ? (effectiveRefUrls ?? [])
+          .filter((url) => url !== request.iterationAnchorUrl)
+          .slice(0, cap.maxReferenceImages - 1)
+      : (effectiveRefUrls ?? []);
     if (
       cap.supportsMultipleReferences &&
       currentRefs.length > 0 &&

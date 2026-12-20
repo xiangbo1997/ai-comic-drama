@@ -73,6 +73,15 @@ export function WritingStageSettings({
     },
     scope
   );
+  const skeletonSettings = snapshot.settings.skeletonSettings;
+  const customSkills =
+    selection?.builtinIds !== undefined ||
+    !!selection?.personalSkills?.length ||
+    (planning && !!value.skillId) ||
+    (scope === "skeletonReview" &&
+      (skeletonSettings?.skills?.skillIds !== undefined ||
+        !!skeletonSettings?.skills?.personalSkills?.length ||
+        skeletonSettings?.storyDoctorEnabled === false));
   const conflict = !!draft && draft.version !== snapshot.version;
   const update = (
     patch: Partial<WritingPlanningSettings>,
@@ -141,12 +150,19 @@ export function WritingStageSettings({
     }
   };
   return (
-    <section
-      aria-label={title}
-      className="border-border space-y-4 rounded-xl border p-4"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-medium">{title}</h2>
+    <details className="border-border rounded-xl border p-4">
+      <summary className="cursor-pointer text-sm">
+        <span className="font-medium">{title}</span>
+        <span className="text-muted-foreground ml-2 break-words">
+          {hasModel &&
+            (model.configId && model.modelId
+              ? `${value.model ? modelTitle : "沿用作品模型"} · ${model.modelId} · `
+              : "作品模型待选择 · ")}
+          {customSkills ? "已选择 Skill" : "使用默认 Skill"}
+          {draft && " · 有未保存设置"}
+        </span>
+      </summary>
+      <section aria-label={title} className="mt-4 space-y-4">
         <WritingActionButton
           pending={saving}
           pendingLabel={`${saveLabel}中…`}
@@ -156,114 +172,115 @@ export function WritingStageSettings({
         >
           {saveLabel}
         </WritingActionButton>
-      </div>
-      <p role="status" className="text-muted-foreground text-xs">
-        {draft
-          ? `请先${saveLabel}。`
-          : {
-              planning: "生成、审核和修订全剧规划时使用此处配置。",
-              skeletonReview: "审核、按审核修复和修复后自动审核使用此处配置。",
-              screenplay: "分集大纲、节拍、正文和审核使用此处适用的 Skill。",
-              finalReview: "审核全剧时使用此处配置。",
-            }[scope]}
-      </p>
-      {error && (
-        <p role="alert" className="text-destructive text-sm">
-          {error}。当前选择已保留。
+        <p role="status" className="text-muted-foreground text-xs">
+          {draft
+            ? `请先${saveLabel}。`
+            : {
+                planning: "生成、审核和修订全剧规划时使用此处配置。",
+                skeletonReview:
+                  "审核、按审核修复和修复后自动审核使用此处配置。",
+                screenplay: "分集大纲、节拍、正文和审核使用此处适用的 Skill。",
+                finalReview: "审核全剧时使用此处配置。",
+              }[scope]}
         </p>
-      )}
-      {conflict && (
-        <div role="alert" className="space-y-2 text-sm">
-          <p>作品已有新版本。可继续使用当前选择，或恢复已保存的设置。</p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={WRITING_BUTTON}
-              disabled={disabled || saving}
-              onClick={() =>
-                setDraft({
-                  settings: value,
-                  selection,
-                  version: snapshot.version,
-                })
-              }
-            >
-              保留当前选择
-            </button>
-            <button
-              type="button"
-              className={WRITING_BUTTON}
-              disabled={saving}
-              onClick={clearDraft}
-            >
-              恢复已保存设置
-            </button>
-          </div>
-        </div>
-      )}
-      {hasModel && (
-        <div className="space-y-2">
-          <h3 className="text-sm font-medium">{modelTitle}</h3>
-          <div className="flex flex-wrap items-center gap-2">
-            <ModelSelector
-              category="LLM"
-              value={model.configId}
-              placeholder={`选择${modelTitle}`}
-              disabled={disabled || saving}
-              onChange={(configId, modelId) => {
-                if (modelId) update({ model: { configId, modelId } });
-              }}
-            />
-            {value.model && (
+        {error && (
+          <p role="alert" className="text-destructive text-sm">
+            {error}。当前选择已保留。
+          </p>
+        )}
+        {conflict && (
+          <div role="alert" className="space-y-2 text-sm">
+            <p>作品已有新版本。可继续使用当前选择，或恢复已保存的设置。</p>
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 className={WRITING_BUTTON}
                 disabled={disabled || saving}
-                onClick={() => update({ model: undefined })}
+                onClick={() =>
+                  setDraft({
+                    settings: value,
+                    selection,
+                    version: snapshot.version,
+                  })
+                }
               >
-                沿用作品模型
+                保留当前选择
               </button>
-            )}
+              <button
+                type="button"
+                className={WRITING_BUTTON}
+                disabled={saving}
+                onClick={clearDraft}
+              >
+                恢复已保存设置
+              </button>
+            </div>
           </div>
-          <p className="text-muted-foreground text-xs break-all">
-            {model.modelId
-              ? `${value.model ? modelTitle : "沿用作品模型"} · ${model.modelId}`
-              : `选择可用的${modelTitle}后保存。`}
-          </p>
-        </div>
-      )}
-      <div className="space-y-2">
-        <WritingSkillPicker
-          scope={scope}
-          selected={selected}
-          medium={snapshot.settings.specification.medium}
-          disabled={disabled || saving}
-          onChange={(id, checked) => {
-            if (planning) {
-              if (PLANNING_SKILL_IDS.some((option) => option === id))
-                update(
-                  { skillId: id as PlanningSkillId },
-                  { builtinIds: undefined }
-                );
-              else update({ skillId: undefined }, { builtinIds: [id] });
-              return;
-            }
-            update(
-              {},
-              {
-                builtinIds: checked
-                  ? [...selected, id]
-                  : selected.filter((option) => option !== id),
+        )}
+        {hasModel && (
+          <div className="space-y-2">
+            <h3 className="text-sm font-medium">{modelTitle}</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <ModelSelector
+                category="LLM"
+                value={model.configId}
+                placeholder={`选择${modelTitle}`}
+                disabled={disabled || saving}
+                onChange={(configId, modelId) => {
+                  if (modelId) update({ model: { configId, modelId } });
+                }}
+              />
+              {value.model && (
+                <button
+                  type="button"
+                  className={WRITING_BUTTON}
+                  disabled={disabled || saving}
+                  onClick={() => update({ model: undefined })}
+                >
+                  沿用作品模型
+                </button>
+              )}
+            </div>
+            <p className="text-muted-foreground text-xs break-all">
+              {model.modelId
+                ? `${value.model ? modelTitle : "沿用作品模型"} · ${model.modelId}`
+                : `选择可用的${modelTitle}后保存。`}
+            </p>
+          </div>
+        )}
+        <div className="space-y-2">
+          <WritingSkillPicker
+            scope={scope}
+            selected={selected}
+            medium={snapshot.settings.specification.medium}
+            disabled={disabled || saving}
+            onChange={(id, checked) => {
+              if (planning) {
+                if (PLANNING_SKILL_IDS.some((option) => option === id))
+                  update(
+                    { skillId: id as PlanningSkillId },
+                    { builtinIds: undefined }
+                  );
+                else update({ skillId: undefined }, { builtinIds: [id] });
+                return;
               }
-            );
-          }}
-        />
-        <PersonalWritingSkills
-          selected={selection?.personalSkills ?? []}
-          disabled={disabled || saving}
-          onChange={(personalSkills) => update({}, { personalSkills })}
-        />
-      </div>
-    </section>
+              update(
+                {},
+                {
+                  builtinIds: checked
+                    ? [...selected, id]
+                    : selected.filter((option) => option !== id),
+                }
+              );
+            }}
+          />
+          <PersonalWritingSkills
+            selected={selection?.personalSkills ?? []}
+            disabled={disabled || saving}
+            onChange={(personalSkills) => update({}, { personalSkills })}
+          />
+        </div>
+      </section>
+    </details>
   );
 }

@@ -111,11 +111,7 @@ export async function applyWritingToProject(
             revisionId: script.revisionId,
             contentHash: script.contentHash,
           },
-          writingProduction: writingProductionManifest(
-            script,
-            unit,
-            snapshot.settings.specification
-          ),
+          writingProduction: writingProductionManifest(script, unit, snapshot),
         }),
       },
     });

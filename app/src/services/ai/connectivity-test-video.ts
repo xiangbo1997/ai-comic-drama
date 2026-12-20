@@ -6,7 +6,8 @@ import type { TestResult } from "./connectivity-test-types";
 export async function testAsyncVideoModelListing(
   apiKey: string,
   baseUrl: string,
-  modelId?: string | null
+  modelId?: string | null,
+  acceptedModelIds?: readonly string[]
 ): Promise<TestResult> {
   const response = await safeFetch(`${asyncVideoApiBase(baseUrl)}/models`, {
     method: "GET",
@@ -49,11 +50,16 @@ export async function testAsyncVideoModelListing(
         ? [model.id]
         : []
   );
-  if (modelId && !ids.includes(modelId))
+  const expected = acceptedModelIds?.length
+    ? acceptedModelIds
+    : modelId
+      ? [modelId]
+      : [];
+  if (expected.length && !expected.some((id) => ids.includes(id)))
     return {
       success: false,
       errorType: "model",
-      message: `视频模型列表未登记「${modelId}」；未提交付费视频任务`,
+      message: `视频模型列表未登记「${modelId || expected.join(" / ")}」；未提交付费视频任务`,
       suggestion: "请刷新原 Key 可调用的模型并核对完整模型名",
     };
   return {

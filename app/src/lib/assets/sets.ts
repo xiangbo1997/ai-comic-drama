@@ -36,6 +36,9 @@ export interface AssetSetMember {
     variantName: string;
     mediaId: string;
     contentHash: string;
+    imageLayout?: "character-sheet";
+    /** 服务器确认是当前版本、用途已审的选定主图或同版四栏图。 */
+    autoBind?: boolean;
   }>;
 }
 

@@ -271,6 +271,22 @@ test("上传剧本的候选保存到本剧，并能回到剧内列表", async ({
     saved: [],
     result: {
       warnings: [],
+      decisions: [
+        {
+          kind: "prop",
+          name: "铜钥匙",
+          selected: true,
+          reason: "贯穿开门动作并在两镜出现。",
+          shots: ["第一集/1-1", "第一集/1-2"],
+        },
+        {
+          kind: "location",
+          name: "店里",
+          selected: false,
+          reason: "只作为一次性背景地点，未发现跨镜连续性。",
+          shots: ["第一集/1-1"],
+        },
+      ],
       candidates: [
         {
           id: "candidate-1",
@@ -359,13 +375,15 @@ test("上传剧本的候选保存到本剧，并能回到剧内列表", async ({
     return route.fulfill({ status: 404 });
   });
   await page.goto("/project-assets.html?mode=intake");
-  await page.getByRole("radio", { name: "上传剧本" }).check();
   await page.getByLabel("上传剧本文件").setInputFiles({
     name: "老字号.txt",
     mimeType: "text/plain",
     buffer: Buffer.from(script),
   });
   await page.getByRole("button", { name: "分析剧本", exact: true }).click();
+  await page.getByText("提取依据 · 保留 1 项 · 略过 1 项").click();
+  await expect(page.getByText("贯穿开门动作并在两镜出现。")).toBeVisible();
+  await expect(page.getByText("来源 · 第一集/1-1、第一集/1-2")).toBeVisible();
   await page.getByRole("button", { name: "勾选全部待保存候选" }).click();
   await page.getByRole("button", { name: "保存所选资产（2）" }).click();
   await expect(
@@ -373,7 +391,7 @@ test("上传剧本的候选保存到本剧，并能回到剧内列表", async ({
   ).toHaveAttribute("href", "/assets/project/play-1");
 });
 
-test("资产库可以按剧名查找套装、查看音色并带到视频项目", async ({ page }) => {
+test("资产库可以按剧名查找套装、查看音色并下载", async ({ page }) => {
   test.setTimeout(75_000);
   const withVoice: AssetSet = {
     ...set,
@@ -408,8 +426,7 @@ test("资产库可以按剧名查找套装、查看音色并带到视频项目",
   await page.getByRole("button", { name: "老字号第一季 老字号" }).click();
   await expect(page.getByText("道具 · 铜钥匙")).toBeVisible();
   await expect(page.getByText("音色 · 沉稳女声")).toBeVisible();
-  await page.getByLabel("选择视频项目").selectOption("play-2");
   await expect(
-    page.getByRole("link", { name: "用此套装创作视频" })
-  ).toHaveAttribute("href", "/editor/play-2?assetSet=set-1");
+    page.getByRole("link", { name: "下载资产套装" })
+  ).toHaveAttribute("href", "/api/assets/file?set=set-1");
 });

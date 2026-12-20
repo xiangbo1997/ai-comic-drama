@@ -55,7 +55,7 @@ class MemoryStore implements RateLimitStore {
   private store: Map<string, { count: number; reset: number }> = new Map();
   private cleanupInterval: NodeJS.Timeout | null = null;
 
-  constructor() {
+  constructor(private readonly maxKeys = Infinity) {
     // 定期清理过期数据
     this.cleanupInterval = setInterval(() => {
       const now = Date.now();
@@ -65,6 +65,7 @@ class MemoryStore implements RateLimitStore {
         }
       }
     }, 60000); // 每分钟清理一次
+    this.cleanupInterval.unref?.();
   }
 
   async increment(
@@ -81,6 +82,8 @@ class MemoryStore implements RateLimitStore {
     }
 
     // 新窗口
+    if (!existing && this.store.size >= this.maxKeys)
+      return { count: Infinity, reset: now + windowMs };
     const reset = now + windowMs;
     this.store.set(key, { count: 1, reset });
     return { count: 1, reset };
@@ -108,43 +111,59 @@ class MemoryStore implements RateLimitStore {
  * 策略：INCR + EXPIRE 原子组合。
  * - 第一次增加某个 key 时设置 TTL = windowMs；之后的增加不重置 TTL → 自然形成滑动窗口的"固定窗口"近似。
  * - 若要严格滑动窗口（避免边界冲量），可换成 ZSET + ZADD/ZREMRANGEBYSCORE；当前实现在精度与开销之间选择了较轻的方案。
- * - 任何 Redis 异常都降级放行（返回 count=1），避免限流层本身成为 SPOF。
+ * - Redis 断开或命令超时时使用有界的进程内计数。
  */
 class RedisStore implements RateLimitStore {
-  async increment(
-    key: string,
-    windowMs: number
-  ): Promise<{ count: number; reset: number }> {
-    const redis = await getRedis();
-    const now = Date.now();
-    if (!redis) {
-      // Redis 不可用 → 放行（调用方会使用 MemoryStore，这里是双保险）
-      return { count: 1, reset: now + windowMs };
-    }
+  private readonly fallback = new MemoryStore(10_000);
+  private nextWarningAt = 0;
+
+  async increment(key: string, windowMs: number) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const pipeline = redis.pipeline();
-      pipeline.incr(key);
-      pipeline.pttl(key);
-      const results = await pipeline.exec();
-      if (!results) throw new Error("pipeline exec returned null");
-
-      const count = Number(results[0]?.[1] ?? 1);
-      let ttl = Number(results[1]?.[1] ?? -1);
-
-      // 首次命中（或 key 过期）需要显式 set TTL
-      if (ttl < 0) {
-        await redis.pexpire(key, windowMs);
-        ttl = windowMs;
+      return await Promise.race([
+        this.incrementRedis(key, windowMs),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("Redis rate limit timeout")),
+            500
+          );
+        }),
+      ]);
+    } catch (error) {
+      const now = Date.now();
+      if (now >= this.nextWarningAt) {
+        this.nextWarningAt = now + 60_000;
+        log.warn("Redis 限流暂不可用，改用进程内限流", {
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
-
-      return { count, reset: now + ttl };
-    } catch (err) {
-      log.warn("RedisStore.increment failed, failing open", {
-        key,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return { count: 1, reset: now + windowMs };
+      return this.fallback.increment(key, windowMs);
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  private async incrementRedis(key: string, windowMs: number) {
+    const redis = await getRedis();
+    if (redis?.status !== "ready")
+      throw new Error("Redis connection not ready");
+    const pipeline = redis.pipeline();
+    pipeline.incr(key);
+    pipeline.pttl(key);
+    const results = await pipeline.exec();
+    if (!results || results.length !== 2 || results.some(([error]) => error))
+      throw new Error("Redis rate limit command failed");
+
+    const count = Number(results[0][1]);
+    let ttl = Number(results[1][1]);
+    if (!Number.isSafeInteger(count) || count < 1 || !Number.isFinite(ttl))
+      throw new Error("Redis rate limit reply invalid");
+
+    if (ttl < 0) {
+      await redis.pexpire(key, windowMs);
+      ttl = windowMs;
+    }
+    return { count, reset: Date.now() + ttl };
   }
 
   async get(key: string): Promise<{ count: number; reset: number } | null> {
@@ -164,7 +183,7 @@ class RedisStore implements RateLimitStore {
 }
 
 // 存储实例：生产按 env 判定；开发默认 memory
-// 注意：REDIS_URL 存在但 Redis 暂时不可达时，RedisStore.increment 会自动失效（放行）
+// REDIS_URL 存在但 Redis 暂时不可达时，RedisStore 使用进程内计数。
 const store: RateLimitStore = getRedisEnv().REDIS_URL
   ? new RedisStore()
   : new MemoryStore();

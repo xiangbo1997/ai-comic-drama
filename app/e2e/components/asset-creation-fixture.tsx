@@ -10,10 +10,6 @@ createRoot(document.getElementById("root")!).render(
   >
     <AssetCreationWorkspace
       userId="fixture-user"
-      initialProjectId={params.get("projectId") ?? undefined}
-      initialScope={params.get("scope") ?? undefined}
-      initialVersion={params.get("version") ?? undefined}
-      initialEpisodeId={params.get("episodeId") ?? undefined}
       initialKind={params.get("kind") ?? undefined}
       initialAssetId={params.get("assetId") ?? undefined}
     />

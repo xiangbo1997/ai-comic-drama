@@ -35,6 +35,9 @@ const server = await createServer({
     host: "127.0.0.1",
     port: 4317,
     strictPort: true,
+    // 测试期间文件变化不能触发页面重载，刷新由用例显式控制。
+    hmr: false,
+    watch: null,
     fs: { allow: [appRoot] },
   },
 });

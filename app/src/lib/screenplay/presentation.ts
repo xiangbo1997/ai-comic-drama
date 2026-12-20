@@ -1,4 +1,5 @@
 import {
+  currentReview,
   finalReviewMatchesScripts,
   hasCurrentFinalReview,
   writingUnitCount,
@@ -23,13 +24,7 @@ export function isSavedWritingArtifact(
 }
 
 export function hasCurrentReview(artifact: WritingArtifactSnapshot) {
-  return (
-    !artifact.stale &&
-    artifact.projectionStatus === "current" &&
-    artifact.review?.status === "pass" &&
-    artifact.review.contentHash === artifact.contentHash &&
-    artifact.review.dependenciesHash === artifact.dependenciesHash
-  );
+  return currentReview(artifact);
 }
 
 export function writingJobStage(job: WritingJobSnapshot): number {

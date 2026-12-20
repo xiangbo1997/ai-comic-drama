@@ -27,6 +27,7 @@ import { assetCardAction, type AssetCardAction } from "@/lib/assets/authoring";
 import { ProjectAssetSetActions } from "./ProjectAssetSetActions";
 import { projectAssetsHref } from "@/lib/assets/sets";
 import { AssetDetail } from "./AssetDetail";
+import { AssetFileActions } from "./AssetFileActions";
 import { ASSET_LIBRARIES, assetLibraryHref } from "@/lib/assets/library";
 import {
   LegacyCharacters,
@@ -103,8 +104,11 @@ export function AssetsWorkspace({
   );
   const [requestedVariantId, setRequestedVariantId] =
     useState(initialVariantId);
-  const [cardAction, setCardAction] = useState(assetCardAction(initialAction));
+  const [cardAction, setCardAction] = useState<AssetCardAction | undefined>(
+    assetCardAction(initialAction)
+  );
   const activeKind = kind === "all" ? "character" : kind;
+  const standalone = creationWorkspace && !projectWorkspace;
   const importHref = projectWorkspace
     ? `/assets/import-script?workspaceProjectId=${encodeURIComponent(projectWorkspace.id)}`
     : projectId
@@ -113,6 +117,7 @@ export function AssetsWorkspace({
   const projects = useQuery({
     queryKey: ["asset-projects"],
     queryFn: fetchAssetProjects,
+    enabled: !standalone,
     retry: false,
   });
   const list = useQuery({
@@ -140,11 +145,14 @@ export function AssetsWorkspace({
     retry: false,
   });
   const detail = useQuery({
-    queryKey: ["asset", selectedId, projectWorkspace?.id],
+    queryKey: ["asset", selectedId, projectWorkspace?.id, standalone],
     queryFn: async () => {
       const asset = await assetRequest<AssetSnapshot>(assetUrl(selectedId));
-      if (projectWorkspace && asset.projectId !== projectWorkspace.id)
-        throw new Error("该资产不属于当前剧。");
+      if (
+        (projectWorkspace && asset.projectId !== projectWorkspace.id) ||
+        (standalone && asset.projectId)
+      )
+        throw new Error("该资产不在当前资产库。");
       return asset;
     },
     enabled: !!selectedId,
@@ -167,7 +175,7 @@ export function AssetsWorkspace({
     action?: AssetCardAction,
     variantId?: string
   ) => {
-    if (projectWorkspace) {
+    if (projectWorkspace || standalone) {
       if (creationWorkspace) {
         const url = new URL(window.location.href);
         url.searchParams.set("kind", type);
@@ -177,6 +185,7 @@ export function AssetsWorkspace({
         onCreationLocationChange?.(type, id || undefined);
         return;
       }
+      if (!projectWorkspace) return;
       const params = new URLSearchParams({ kind: type });
       if (id) params.set("assetId", id);
       history.replaceState(
@@ -199,7 +208,7 @@ export function AssetsWorkspace({
       history.pushState(null, "", href);
   };
   useEffect(() => {
-    if (!initialKind || projectWorkspace) return;
+    if (!initialKind || projectWorkspace || standalone) return;
     const restore = () => {
       const url = new URL(location.href);
       const entry = ASSET_LIBRARIES.find(
@@ -221,7 +230,7 @@ export function AssetsWorkspace({
     };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, [initialKind, projectWorkspace]);
+  }, [initialKind, projectWorkspace, standalone]);
   const select = (id: string, action?: AssetCardAction, variantId?: string) => {
     if (blocked) {
       setNotice("请先保存或放弃当前修改，再切换资产。");
@@ -254,7 +263,10 @@ export function AssetsWorkspace({
     ]);
   };
   const created = (asset: AssetSnapshot) => {
-    client.setQueryData(["asset", asset.id, projectWorkspace?.id], asset);
+    client.setQueryData(
+      ["asset", asset.id, projectWorkspace?.id, standalone],
+      asset
+    );
     setDirty(false);
     setCreating(null);
     setCreateDirty(false);
@@ -276,7 +288,14 @@ export function AssetsWorkspace({
       : undefined;
   const displayedKind = currentAsset?.kind ?? activeKind;
   useEffect(() => {
-    if (!initialKind || projectWorkspace || !detail.data || !selectedId) return;
+    if (
+      !initialKind ||
+      projectWorkspace ||
+      standalone ||
+      !detail.data ||
+      !selectedId
+    )
+      return;
     const href = assetLibraryHref(detail.data.kind, {
       assetId: selectedId,
       projectId,
@@ -290,6 +309,7 @@ export function AssetsWorkspace({
   }, [
     initialKind,
     projectWorkspace,
+    standalone,
     detail.data,
     selectedId,
     projectId,
@@ -317,15 +337,17 @@ export function AssetsWorkspace({
         >
           <Link
             href={
-              projectWorkspace
-                ? creationWorkspace
-                  ? `?projectId=${encodeURIComponent(projectWorkspace.id)}&kind=${entry.kind}`
-                  : `${projectAssetsHref(projectWorkspace.id)}?kind=${entry.kind}`
-                : assetLibraryHref(entry.kind, { projectId })
+              standalone
+                ? `?kind=${entry.kind}`
+                : projectWorkspace
+                  ? creationWorkspace
+                    ? `?projectId=${encodeURIComponent(projectWorkspace.id)}&kind=${entry.kind}`
+                    : `${projectAssetsHref(projectWorkspace.id)}?kind=${entry.kind}`
+                  : assetLibraryHref(entry.kind, { projectId })
             }
             aria-current={displayedKind === entry.kind ? "page" : undefined}
             onClick={(event) => {
-              if (projectWorkspace || !initialKind || blocked) {
+              if (projectWorkspace || standalone || !initialKind || blocked) {
                 event.preventDefault();
                 if (blocked) {
                   setNotice("请先完成操作，或保存、放弃当前修改。");
@@ -334,7 +356,7 @@ export function AssetsWorkspace({
                 setNotice("");
                 setKind(entry.kind);
                 setSelectedId("");
-                if (projectWorkspace)
+                if (projectWorkspace || standalone)
                   writeLocation("", entry.kind, projectId, query);
                 setPage(1);
               }
@@ -410,7 +432,7 @@ export function AssetsWorkspace({
   );
   const creationList = (
     <aside
-      aria-label="剧内资产列表"
+      aria-label="资产列表"
       className={`${ASSET_PANEL} min-w-0 space-y-3 ${selectedId ? "hidden lg:block" : ""}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -496,15 +518,19 @@ export function AssetsWorkspace({
           : "container mx-auto max-w-7xl space-y-6 px-4 py-7 sm:px-6"
       }
     >
-      {creationWorkspace && projectWorkspace ? (
+      {creationWorkspace ? (
         <>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             {kindNavigation}
-            <ProjectAssetSetActions
-              projectId={projectWorkspace.id}
-              storyboard={storyboard}
-              secondary
-            />
+            {projectWorkspace ? (
+              <ProjectAssetSetActions
+                projectId={projectWorkspace.id}
+                storyboard={storyboard}
+                secondary
+              />
+            ) : (
+              <AssetFileActions asset={currentAsset} disabled={blocked} />
+            )}
           </div>
           {noticePanel}
           <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(15rem,18rem)_minmax(0,1fr)]">
@@ -722,7 +748,7 @@ export function AssetsWorkspace({
           )}
         </>
       )}
-      {creating === "character" && !projectWorkspace && (
+      {creating === "character" && !projectWorkspace && !standalone && (
         <LibraryCharacterCreation
           importHref={importHref}
           onSaved={created}
@@ -734,7 +760,10 @@ export function AssetsWorkspace({
         />
       )}
       <Dialog
-        open={!!creating && (creating !== "character" || !!projectWorkspace)}
+        open={
+          !!creating &&
+          (creating !== "character" || !!projectWorkspace || standalone)
+        }
         onOpenChange={(open) => {
           if (!open && !createPending) {
             if (createDirty) setCreateCloseNotice(true);
@@ -751,22 +780,23 @@ export function AssetsWorkspace({
               先保存文字身份与视觉设定，再单独准备参考图片。
             </DialogDescription>
           </DialogHeader>
-          {creating && (creating !== "character" || projectWorkspace) && (
-            <CreateAssetForm
-              key={creating}
-              kind={creating}
-              projectId={projectId}
-              scoped={Boolean(projectWorkspace)}
-              onPending={setCreatePending}
-              onSaved={created}
-              onDirty={setCreateDirty}
-              onCancel={() => {
-                setCreating(null);
-                setCreateDirty(false);
-                setCreateCloseNotice(false);
-              }}
-            />
-          )}
+          {creating &&
+            (creating !== "character" || projectWorkspace || standalone) && (
+              <CreateAssetForm
+                key={creating}
+                kind={creating}
+                projectId={projectId}
+                scoped={Boolean(projectWorkspace)}
+                onPending={setCreatePending}
+                onSaved={created}
+                onDirty={setCreateDirty}
+                onCancel={() => {
+                  setCreating(null);
+                  setCreateDirty(false);
+                  setCreateCloseNotice(false);
+                }}
+              />
+            )}
           {createCloseNotice && (
             <p role="alert" className="text-xs text-amber-500">
               新建内容尚未保存。请先保存，或点击「放弃新建」。

@@ -1,3 +1,4 @@
+import { museRequestDuration } from "@/lib/muse2api-settings";
 import type { Prisma } from "@prisma/client";
 import { getUserVideoConfig } from "@/lib/ai-config";
 import { assetHash } from "@/lib/assets/contracts";
@@ -15,6 +16,7 @@ import {
   type StoryboardSegmentVideoPlan,
 } from "@/lib/storyboard-segment-video";
 import { projectStoryboardShots } from "@/lib/video-storyboard";
+import { timedDocumentSchema } from "@/lib/timed-storyboard";
 import { getVideoModelCapability } from "@/services/ai/video-capabilities";
 import { savedProjectSource } from "@/services/assets/scene-generation";
 import {
@@ -76,6 +78,35 @@ export async function prepareStoryboardSegmentVideo(
     (a, b) => a.startMs - b.startMs
   );
   const first = segment[0];
+  const last = segment.at(-1)!;
+  let sceneDirection = first.sceneDirection;
+  if (!sceneDirection && first.source && first.sourceSceneId) {
+    const revision = await db.timedStoryboardRevision.findUnique({
+      where: {
+        userId_scope_version: {
+          userId,
+          scope: first.source.scope,
+          version: first.source.version,
+        },
+      },
+      select: { document: true },
+    });
+    const document = timedDocumentSchema.safeParse(revision?.document);
+    if (document.success) {
+      const scene = document.data.boards
+        .find(({ episodeId }) => episodeId === first.source?.episodeId)
+        ?.scenes.find(({ id }) => id === first.sourceSceneId);
+      if (scene)
+        sceneDirection = {
+          anchor: scene.anchor,
+          axis: scene.axis,
+          opening:
+            scene.segments[0]?.shots[0]?.id === first.shotId
+              ? scene.opening
+              : undefined,
+        };
+    }
+  }
   const sceneIds = segment.map((shot) => shot.sceneId);
   const aspect =
     source.project.aspectRatio === "16:9" ||
@@ -161,6 +192,13 @@ export async function prepareStoryboardSegmentVideo(
       issue = `当前通道单次可生成 ${minimum}–${capability.nativeClipSeconds} 秒，本段需要 ${duration} 秒。请换模型或在时间分镜拆段。`;
   }
 
+  if (!issue && config?.protocol === "muse2api") {
+    const tier = museRequestDuration(duration);
+    if (tier && tier !== duration)
+      warnings.push(
+        `本段目标 ${duration} 秒，Muse 将请求 ${tier} 秒档。请按成片实测时长剪辑。`
+      );
+  }
   let native: AIServiceConfig | undefined;
   let input: AssetVideoInput | undefined;
   const bindings: Awaited<ReturnType<typeof readShotVideoReferences>>[] = [];
@@ -205,7 +243,11 @@ export async function prepareStoryboardSegmentVideo(
       input = { ...resolved, references: refs };
       native = resolveAssetVideoModel(config, aspect, input);
       const start = input.still
-        ? { name: "本段第一镜首帧", version: input.still.outputHash }
+        ? {
+            name: "本段第一镜首帧",
+            version: input.still.outputHash,
+            previewUrl: `/api/asset-renders/${encodeURIComponent(input.still.renderId)}/content`,
+          }
         : input.lineage[0]
           ? { name: "上一镜实际尾帧", version: input.lineage[0].outputHash }
           : null;
@@ -215,6 +257,7 @@ export async function prepareStoryboardSegmentVideo(
         refs.map((ref) => ({
           ...ref,
           version: ref.outputHash,
+          previewUrl: `/api/asset-media/${encodeURIComponent(ref.id)}/content`,
         }))
       );
       if (config.protocol !== "muse2api")
@@ -232,6 +275,9 @@ export async function prepareStoryboardSegmentVideo(
     aspect,
     duration,
     location: first.location,
+    sceneDirection,
+    startState: first.stateBefore,
+    endState: last.stateAfter,
     style: source.project.style,
     characters: segment.flatMap((shot) => shot.characters),
     props: segment.flatMap((shot) => shot.props),

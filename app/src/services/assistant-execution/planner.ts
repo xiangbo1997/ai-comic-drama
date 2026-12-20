@@ -1,3 +1,4 @@
+import { planSeriesSource } from "./series-video-references";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -85,7 +86,8 @@ export async function hasLegacyAssistantLocations(
 export async function buildAssistantExecutionPlan(
   userId: string,
   projectId: string,
-  options: AssistantExecutionOptions
+  options: AssistantExecutionOptions,
+  series = false
 ): Promise<AssistantExecutionPlan> {
   const project = await loadProject(userId, projectId);
   const caps = await describeAssistantCapabilities({
@@ -97,7 +99,34 @@ export async function buildAssistantExecutionPlan(
   const referenceWarnings: string[] = [];
   const generateVideos =
     options.generateVideos && options.renderMode !== "motion";
-  const needsImages = project.scenes.filter((scene) => !scene.imageUrl);
+  const seriesMuse =
+    series &&
+    generateVideos &&
+    caps.videoProtocol === "muse2api" &&
+    !!(project.generationParams as { creationRunId?: string } | null)
+      ?.creationRunId;
+  const order = (scene: (typeof project.scenes)[number]) =>
+    project.scenes.indexOf(scene) + 1;
+  // 保留已有角色图。未安排定妆的普通出镜人物随首帧表现，不再强制生成角色卡。
+  const selected = new Set(options.seriesCastIds);
+  for (const { character } of project.characters ?? [])
+    if (character.canonicalImageUrl || character.referenceImages?.some(Boolean))
+      selected.add(character.id);
+  const sources = new Map(
+    project.scenes.map((scene) => {
+      const source =
+        seriesMuse && !scene.videoUrl ? planSeriesSource(scene) : undefined;
+      const needsStill =
+        source === "references" &&
+        options.seriesCastIds &&
+        !scene.sceneCharacters.some((cast) => selected.has(cast.characterId));
+      return [scene.id, needsStill ? "still" : source] as const;
+    })
+  );
+  const needsImages = project.scenes.filter(
+    (scene) =>
+      !scene.imageUrl && (!seriesMuse || sources.get(scene.id) === "still")
+  );
   if (needsImages.length && caps.supportsCharacterReferences === false) {
     referenceWarnings.push(
       "所选图像模型不支持参考图，现有角色/地点参考无法直接约束出图；建议选择支持参考图的模型，不会自动换模型或增加补图费用"
@@ -118,9 +147,10 @@ export async function buildAssistantExecutionPlan(
       )?.character;
       if (!character)
         referenceWarnings.push(
-          `第${scene.order + 1}镜的角色关联已失效，请重新选择角色后制作`
+          `第${order(scene)}镜的角色关联已失效，请重新选择角色后制作`
         );
       else if (
+        !series &&
         !character.canonicalImageUrl?.trim() &&
         !character.referenceImages.some((url) => url.trim())
       )
@@ -169,7 +199,7 @@ export async function buildAssistantExecutionPlan(
   ).length;
   if (
     !caps.imageReady &&
-    (project.scenes.some((scene) => !scene.imageUrl) ||
+    (needsImages.length > 0 ||
       options.maxRepairRounds > 0 ||
       unlabeledLocationSlots > 0 ||
       keys.some(
@@ -195,19 +225,18 @@ export async function buildAssistantExecutionPlan(
         maxCredits: caps.locationCost,
       });
   }
-  for (const scene of project.scenes)
-    if (!scene.imageUrl)
-      steps.push({
-        id: `image:${scene.id}`,
-        kind: "image",
-        label: `补齐第${scene.order + 1}镜图片`,
-        targetId: scene.id,
-        maxCredits: caps.imageMaxCost,
-      });
+  for (const scene of needsImages)
+    steps.push({
+      id: `image:${scene.id}`,
+      kind: "image",
+      label: `补齐第${order(scene)}镜图片`,
+      targetId: scene.id,
+      maxCredits: caps.imageMaxCost,
+    });
   steps.push({
     id: "inspect:0",
     kind: "inspect",
-    label: "检查画面与连续性",
+    label: seriesMuse ? "核对分镜参考素材与指定起画图" : "检查画面与连续性",
     maxCredits: 0,
   });
   if (caps.canLink && options.renderMode !== "motion")
@@ -219,14 +248,44 @@ export async function buildAssistantExecutionPlan(
     });
   for (const scene of project.scenes)
     if (generateVideos && !scene.videoUrl) {
+      const videoSource = sources.get(scene.id);
+      const previous = project.scenes[order(scene) - 2];
+      if (
+        videoSource === "previous" &&
+        (!previous ||
+          !scene.locationKey ||
+          scene.locationKey !== previous.locationKey)
+      )
+        blockers.push(
+          `第${order(scene)}镜同镜续拍缺少同地点的上一镜，请核对分镜。`
+        );
+      const issue = caps.videoInputIssues?.[scene.id];
+      if (issue) {
+        blockers.push(`第${order(scene)}镜（${scene.duration} 秒）${issue}`);
+        continue;
+      }
+      if (scene.videoLinkNext && caps.supportsLastFrame === false)
+        referenceWarnings.push(
+          `第${order(scene)}镜所选视频模型不支持指定尾帧，将${seriesMuse ? "按本镜画面来源生成" : "只提交本镜起画图"}，保留原有衔接设置。`
+        );
       const cost = caps.videoCosts[scene.id];
       if (!Number.isSafeInteger(cost) || cost < 0)
-        blockers.push(`第${scene.order + 1}镜缺少可用的视频模型报价`);
+        blockers.push(`第${order(scene)}镜缺少可用的视频模型报价`);
       else
         steps.push({
           id: `video:${scene.id}`,
           kind: "video",
-          label: `生成第${scene.order + 1}镜视频`,
+          label:
+            `生成第${order(scene)}镜视频` +
+            (videoSource
+              ? " · " +
+                {
+                  still: "指定首帧",
+                  references: "资产构图",
+                  previous: "接上一镜尾帧",
+                }[videoSource]
+              : ""),
+          ...(videoSource && { videoSource }),
           targetId: scene.id,
           maxCredits: cost,
         });
@@ -234,9 +293,12 @@ export async function buildAssistantExecutionPlan(
   const baseCredits =
     steps.reduce((sum, step) => sum + step.maxCredits, 0) +
     unlabeledLocationSlots * caps.locationCost;
+  const repairable = seriesMuse
+    ? project.scenes.filter((s) => s.imageUrl || sources.get(s.id) === "still")
+        .length
+    : project.scenes.length;
   const estimatedCredits =
-    baseCredits +
-    project.scenes.length * options.maxRepairRounds * caps.imageMaxCost;
+    baseCredits + repairable * options.maxRepairRounds * caps.imageMaxCost;
   if (estimatedCredits > options.maxCredits)
     blockers.push(
       `含最多${options.maxRepairRounds}轮修复的费用上限为${estimatedCredits}积分，超过设置的${options.maxCredits}积分，请调整上限或执行选项`
@@ -247,6 +309,7 @@ export async function buildAssistantExecutionPlan(
     .update(
       JSON.stringify({
         assetFingerprint,
+        ...(seriesMuse && { sources: [...sources] }),
         configFingerprint: caps.configFingerprint,
       })
     )

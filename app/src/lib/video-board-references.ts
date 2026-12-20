@@ -1,4 +1,14 @@
 import { z } from "zod";
+import {
+  compileVideoBoardDirection,
+  type VideoBoardDirection,
+} from "./video-board-direction";
+import { assetSetVoice, type AssetSetMember } from "./assets/sets";
+import { storyboardReferenceDuty } from "./storyboard-reference-duty";
+import {
+  CHARACTER_SHEET_INTENT,
+  CHARACTER_SHEET_VIDEO_DUTY,
+} from "./assets/character-sheet";
 
 const id = z.string().min(1).max(160);
 export const VideoBoardReferenceZ = z.object({
@@ -20,6 +30,7 @@ export const VideoBoardReferenceZ = z.object({
   provider: z.string().min(1).max(160).optional(),
   manual: z.boolean().optional(),
   purpose: z.string().min(1).max(160).optional(),
+  imageLayout: z.literal(CHARACTER_SHEET_INTENT).optional(),
 });
 export const videoBoardReferenceSchema = VideoBoardReferenceZ;
 export type VideoBoardReference = z.infer<typeof VideoBoardReferenceZ>;
@@ -27,6 +38,40 @@ export type VideoBoardReferenceCandidate = Omit<
   VideoBoardReference,
   "id" | "alias"
 >;
+
+/** 将项目资产目录转换为视频片段可选择的图片与音色候选。 */
+export function assetSetMemberCandidates(
+  assets: AssetSetMember[]
+): VideoBoardReferenceCandidate[] {
+  return assets.flatMap((member) => {
+    const images: VideoBoardReferenceCandidate[] = member.images.map(
+      (image) => ({
+        type: "image",
+        name: member.name,
+        assetId: member.assetId,
+        revisionId: member.revisionId,
+        kind: member.kind,
+        variantId: image.variantId,
+        mediaId: image.mediaId,
+        contentHash: image.contentHash,
+        purpose: image.variantName,
+        ...(image.imageLayout && { imageLayout: image.imageLayout }),
+      })
+    );
+    const voice = assetSetVoice(member);
+    if (voice)
+      images.push({
+        type: "voice",
+        name: member.name,
+        assetId: member.assetId,
+        revisionId: member.revisionId,
+        voiceId: voice.id,
+        provider: voice.provider,
+        kind: member.kind,
+      });
+    return images;
+  });
+}
 export interface VideoBoardMention {
   start: number;
   end: number;
@@ -63,7 +108,12 @@ function resourceKey(reference: VideoBoardReferenceCandidate) {
       ? [reference.provider, reference.voiceId, reference.assetId]
       : [reference.mediaId, reference.contentHash];
   if (identity.every((part) => !part)) return null;
-  return JSON.stringify([reference.type, ...identity, reference.purpose ?? ""]);
+  return JSON.stringify([
+    reference.type,
+    ...identity,
+    reference.purpose ?? "",
+    ...(reference.imageLayout ? [reference.imageLayout] : []),
+  ]);
 }
 
 function unknownAlias(tail: string) {
@@ -124,8 +174,14 @@ export function parseVideoBoardMentions(
 export function compileVideoBoardPrompt(
   prompt: string,
   references: VideoBoardReference[],
-  options: { startImageReferenceId?: string; slotOffset?: number } = {}
+  options: {
+    direction?: VideoBoardDirection;
+    startImageReferenceId?: string;
+    slotOffset?: number;
+    compilerVersion?: "video-board-mentions-v2" | "video-board-mentions-v3";
+  } = {}
 ) {
+  const compilerVersion = options.compilerVersion ?? "video-board-mentions-v3";
   const slotOffset = options.slotOffset ?? 0;
   if (!Number.isSafeInteger(slotOffset) || slotOffset < 0 || slotOffset > 100)
     throw new Error("附件起始槽偏移无效，请重新核对起画素材。");
@@ -136,6 +192,10 @@ export function compileVideoBoardPrompt(
       (reference) => reference.id === options.startImageReferenceId
     );
     if (index < 0) throw new Error("起画素材不存在或不是图片，请重新选择。");
+    if (images[index].imageLayout === CHARACTER_SHEET_INTENT)
+      throw new Error(
+        "四栏视频角色参考图用于角色外观。请选择实际开场画面作为起画图。"
+      );
     images.unshift(...images.splice(index, 1));
   }
   const attachments: VideoBoardReference[] = [];
@@ -180,6 +240,8 @@ export function compileVideoBoardPrompt(
       value +
       compiledPrompt.slice(occurrence.end);
   }
+  const direction = compileVideoBoardDirection(options.direction, slots);
+  if (direction) compiledPrompt += `\n\n${direction}`;
   const referenceManifest = attachments.map((reference, index) => ({
     slot: index + 1 + slotOffset,
     referenceId: reference.id,
@@ -190,6 +252,7 @@ export function compileVideoBoardPrompt(
     variantId: reference.variantId,
     name: reference.name,
     kind: reference.kind,
+    ...(reference.imageLayout && { imageLayout: reference.imageLayout }),
     purpose: reference.purpose ?? "外观参考",
     inputRole:
       reference.id === options.startImageReferenceId
@@ -201,7 +264,15 @@ export function compileVideoBoardPrompt(
     const role = reference.kind
       ? { character: "角色", location: "场景", prop: "道具" }[reference.kind]
       : "图片";
-    return `[图${reference.slot}] ${role}参考：${JSON.stringify(reference.name)}；用途：${JSON.stringify(reference.purpose)}${reference.inputRole === "first-frame" ? "；作为本卡起始画面" : "；仅参考指定外观或空间，不沿用设定表的分栏与多视图布局"}。`;
+    const firstFrame = reference.inputRole === "first-frame";
+    const use = firstFrame
+      ? "作为本卡起始画面"
+      : "仅参考指定外观或空间，不沿用设定表的分栏与多视图布局";
+    const duty =
+      reference.imageLayout === CHARACTER_SHEET_INTENT
+        ? CHARACTER_SHEET_VIDEO_DUTY
+        : storyboardReferenceDuty(reference.kind, firstFrame);
+    return `[图${reference.slot}] ${role}参考：${JSON.stringify(reference.name)}；用途：${JSON.stringify(reference.purpose)}；${use}${compilerVersion === "video-board-mentions-v3" ? `；${duty}` : ""}。`;
   });
   if (slotOffset)
     instructions.unshift(
@@ -213,7 +284,7 @@ export function compileVideoBoardPrompt(
   return {
     sourcePrompt: prompt,
     compiledPrompt,
-    compilerVersion: "video-board-mentions-v2",
+    compilerVersion,
     referenceManifest,
     submissionPrompt,
     attachments,

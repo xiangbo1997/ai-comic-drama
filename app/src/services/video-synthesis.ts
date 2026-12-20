@@ -1,3 +1,8 @@
+import {
+  transitionOverlap,
+  buildRenderPlan,
+  type RenderPlan,
+} from "@/lib/video-cue-sheet";
 /**
  * 视频合成服务
  * 使用 FFmpeg 将多个分镜合成为完整视频
@@ -41,7 +46,7 @@ import { type ColorGrade } from "@/lib/color-grade";
 // 片头/片尾卡（批6）：卡片文字行角色 → 卡片字幕样式映射。
 import { type CardLine } from "@/lib/title-cards";
 // 逐句字幕切分 + 时间窗分配（与预览端 preview-player 共用同一权威实现，
-// 保证「逐句显示 + 淡入淡出」在预览与成片两端时轴一致）。
+// 有内嵌原声证据时导出可额外校正第二句分界）。
 import {
   buildSubtitleSourceText,
   splitSubtitleSegments,
@@ -52,7 +57,14 @@ import type { SubtitleAnimation } from "@/types/export-style";
 
 // ── 已提取的纯函数构建器（结构拆分，行为不变）──────────────────────────
 // 运镜 / 冲击：video-synthesis/filters/motion.ts
-import { buildClipVideoFilter } from "@/services/video-synthesis/filters/motion";
+import {
+  probeSourceSize,
+  resolutionMetadata,
+} from "@/services/video-synthesis/resolution";
+import {
+  buildClipVideoFilter,
+  buildFitFilter,
+} from "@/services/video-synthesis/filters/motion";
 // 音频（atempo / BGM / SFX / 终混）：video-synthesis/filters/audio.ts
 import {
   buildAtempoChain,
@@ -96,6 +108,10 @@ import {
 import { getMediaDuration } from "@/services/video-synthesis/media-ops";
 import { mergeClipsWithTransitions } from "@/services/video-synthesis/merge-clips";
 import { hasEmbeddedAudio } from "@/services/video-synthesis/embedded-audio";
+import {
+  canAlignEmbeddedDialogue,
+  probeSecondSpeechOnset,
+} from "@/services/video-synthesis/embedded-subtitles";
 
 export type {
   SubtitleStyle,
@@ -528,7 +544,8 @@ async function generateSubtitleFile(
    */
   includeDialogueSubtitles: boolean = true,
   /** AI 生成提示标识（已解析）；未启用时不产出标识事件 */
-  disclosure?: ResolvedAiDisclosure
+  disclosure?: ResolvedAiDisclosure,
+  secondOnsets?: (number | undefined)[]
 ): Promise<string> {
   const events: string[] = [];
   let currentTime = 0;
@@ -602,7 +619,8 @@ async function generateSubtitleFile(
       const windows = allocateSubtitleWindows(
         segments,
         effDuration - startOffset,
-        voiceDuration
+        voiceDuration,
+        secondOnsets?.[i]
       );
       for (const win of windows) {
         const start = formatAssTime(currentTime + startOffset + win.start);
@@ -712,6 +730,7 @@ async function prepareStickers(
 
 /** 单分镜片段产物：本地路径 + 实测有效时长（供 xfade/音频累计对齐） */
 interface SceneClip {
+  sourceSize?: Awaited<ReturnType<typeof probeSourceSize>>;
   path: string;
   /**
    * 片段在成片时间轴上的实测有效时长（秒）。
@@ -821,6 +840,7 @@ async function sceneToVideoClip(
   // 这里用 declaredDuration 作近似（freeze 仅镜尾 0.5s，误差不影响观感）。
   const vf = buildClipVideoFilter(width, height, effect, speed, {
     isImage: false,
+    lanczos: options.quality === "1080p",
     motion: null,
     impact,
     durationSec: declaredDuration,
@@ -833,6 +853,11 @@ async function sceneToVideoClip(
       `video_${scene.order}.mp4`,
       outputDir
     );
+
+    const sourceSize =
+      options.quality === "1080p"
+        ? await probeSourceSize(videoPath)
+        : undefined;
 
     // 视频带音轨：用 filter_complex 同时处理画面与音频变速。
     // 不再用 -t scene.duration 截断——DB 声明时长常短于真实视频长度，硬截会
@@ -881,7 +906,7 @@ async function sceneToVideoClip(
       outputPath,
       declaredDuration
     );
-    return { path: outputPath, effectiveDuration };
+    return { path: outputPath, effectiveDuration, sourceSize };
   }
 
   // 如果只有图片，生成静态视频（图片无音轨，变速仅影响时长 → 直接用有效时长生成）
@@ -1031,7 +1056,7 @@ export async function synthesizeVideo(
 export async function synthesizeVideoToPath<T>(
   scenes: SceneMedia[],
   options: ExportOptions,
-  consume: (outputPath: string) => Promise<T>,
+  consume: (outputPath: string, plan: RenderPlan) => Promise<T>,
   onProgress?: ProgressCallback,
   mediaDownloader: typeof downloadFile = downloadFile
 ): Promise<T> {
@@ -1138,11 +1163,11 @@ export async function synthesizeVideoToPath<T>(
       // "none"（硬切）用极短淡化≈0.04s 近似，统一走 xfade 管线
       const isNone = resolvedRawType === "none";
       const rawDur = isNone ? 0.04 : (t?.duration ?? DEFAULT_FADE_DURATION);
-      const maxDur = Math.max(
-        0.1,
-        Math.min(effDurations[k], effDurations[k + 1]) / 2
+      const duration = transitionOverlap(
+        effDurations[k],
+        effDurations[k + 1],
+        rawDur
       );
-      const duration = Math.min(Math.max(rawDur, 0.04), maxDur);
       return { type: isNone ? "fade" : type, duration };
     };
 
@@ -1207,6 +1232,7 @@ export async function synthesizeVideoToPath<T>(
     const voiceDurations: (number | undefined)[] = new Array(
       scenes.length
     ).fill(undefined);
+    const secondOnsets: (number | undefined)[] = [];
 
     if (options.includeAudio) {
       // 配音 adelay 累计用「实测有效时长」（effDurations，按 scenes index 对齐），
@@ -1222,6 +1248,15 @@ export async function synthesizeVideoToPath<T>(
           !scene.audioUrl &&
           (await hasEmbeddedAudio(clips[i].path))
         ) {
+          if (
+            options.includeSubtitles &&
+            canAlignEmbeddedDialogue(scene, timelineDurations[i])
+          ) {
+            secondOnsets[i] = await probeSecondSpeechOnset(
+              clips[i].path,
+              timelineDurations[i]
+            );
+          }
           audioInputs.push("-i", clips[i].path);
           const delayMs = Math.round(currentTime * 1000);
           audioFilters.push(
@@ -1301,6 +1336,7 @@ export async function synthesizeVideoToPath<T>(
     // 元素为「段时间窗 + 本地文件」，输入索引在下方拼 ffmpegArgs 时才分配
     //（两条合成分支的输入排布不同，索引不能在这里写死）。
     let preparedBgmSegments: {
+      trackId: string;
       startSec: number;
       endSec: number;
       path: string;
@@ -1330,6 +1366,7 @@ export async function synthesizeVideoToPath<T>(
                 tmpDir
               );
               preparedBgmSegments.push({
+                trackId: track.id,
                 startSec: plan[i].startSec,
                 endSec: plan[i].endSec,
                 path: p,
@@ -1460,7 +1497,8 @@ export async function synthesizeVideoToPath<T>(
         voiceDurations,
         options.emphasisSceneIds,
         options.includeSubtitles,
-        resolvedDisclosure
+        resolvedDisclosure,
+        secondOnsets
       );
     }
 
@@ -1493,6 +1531,18 @@ export async function synthesizeVideoToPath<T>(
           )
         : [];
 
+    const fullHd = options.quality === "1080p";
+    const fit = buildFitFilter(quality.width, quality.height, fullHd);
+    const resolutionArgs = fullHd
+      ? resolutionMetadata(
+          clips.map((clip) => clip.sourceSize),
+          resolveOutputDimensions(
+            options.clipQuality ?? options.quality,
+            options.aspectRatio
+          ),
+          quality
+        )
+      : [];
     // 7. 最终合成（quality 已在第 5 步提前解析，供 ASS 与编码共用）
     const outputPath = path.join(tmpDir, `output.${options.format}`);
 
@@ -1536,7 +1586,7 @@ export async function synthesizeVideoToPath<T>(
       // ── 视频基链 ────────────────────────────────────────────────────
       // [0:v] → scale+pad → 可选 LUT 调色 → 可选字幕 → [base]
       // LUT 在字幕之前：只染画面，字幕/水印/贴图（后续 overlay）不受染色影响。
-      let videoChain = `[0:v]scale=${quality.width}:${quality.height}:force_original_aspect_ratio=decrease,pad=${quality.width}:${quality.height}:(ow-iw)/2:(oh-ih)/2:black`;
+      let videoChain = `[0:v]${fit}`;
       const lutFilterWm = buildColorGradeFilter(options.colorGrade);
       if (lutFilterWm) {
         videoChain += `,${lutFilterWm}`;
@@ -1652,6 +1702,7 @@ export async function synthesizeVideoToPath<T>(
 
       // ── 编码参数（按 format 选编码器，webm≠mp4） ─────────────────────
       ffmpegArgs.push(
+        ...resolutionArgs,
         ...buildOutputEncodingArgs(options.format, quality.bitrate, outputPath)
       );
 
@@ -1703,7 +1754,7 @@ export async function synthesizeVideoToPath<T>(
 
       // 构建视频滤镜（-vf 路径）：scale+pad → 可选 LUT 调色 → 可选字幕
       // LUT 在字幕之前：只染画面，字幕不受染色影响（与有水印路径同构）。
-      let videoFilter = `scale=${quality.width}:${quality.height}:force_original_aspect_ratio=decrease,pad=${quality.width}:${quality.height}:(ow-iw)/2:(oh-ih)/2:black`;
+      let videoFilter = fit;
 
       const lutFilterNoWm = buildColorGradeFilter(options.colorGrade);
       if (lutFilterNoWm) {
@@ -1752,6 +1803,7 @@ export async function synthesizeVideoToPath<T>(
 
       // 输出设置（按 format 选编码器，webm≠mp4）
       ffmpegArgs.push(
+        ...resolutionArgs,
         ...buildOutputEncodingArgs(options.format, quality.bitrate, outputPath)
       );
 
@@ -1761,7 +1813,35 @@ export async function synthesizeVideoToPath<T>(
     await onProgress?.(95);
 
     // 8. 把产物路径交给调用方消费（清理前）
-    const result = await consume(outputPath);
+    const result = await consume(
+      outputPath,
+      buildRenderPlan(scenes, {
+        durations: timelineDurations,
+        voiceDurations,
+        secondOnsets,
+        includeAudio: !!options.includeAudio,
+        includeSubtitles: !!options.includeSubtitles,
+        disclosure: resolvedDisclosure.enabled,
+        music: preparedBgmSegments.length
+          ? preparedBgmSegments.map(({ trackId, startSec, endSec }) => ({
+              trackId,
+              startSec,
+              endSec,
+              volume: bgm?.volume,
+            }))
+          : bgmPath
+            ? [
+                {
+                  trackId: bgm?.trackId,
+                  startSec: 0,
+                  endSec: timelineDuration,
+                  volume: bgm?.volume,
+                },
+              ]
+            : [],
+        effects: preparedSfx.map((row) => row.item),
+      })
+    );
 
     await onProgress?.(100);
 

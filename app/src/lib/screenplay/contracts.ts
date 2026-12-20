@@ -13,6 +13,7 @@ import {
   writingSkillAvailable,
 } from "./skills";
 import { DRAMA_TECHNIQUE_IDS } from "./techniques";
+import { WRITING_AGENT_PROFILES } from "./writing-agents";
 import {
   normalizeWritingTags,
   WRITING_LOCATION_REQUIREMENTS,
@@ -191,6 +192,7 @@ export const WritingSettingsZ = WritingSkillSelectionZ.extend({
     )
     .optional(),
   specification: WritingSpecificationZ,
+  writingAgentId: z.enum(WRITING_AGENT_PROFILES.map(({ id }) => id)).optional(),
   technique: z.enum(DRAMA_TECHNIQUE_IDS).optional(),
   skeletonSettings: z
     .object({
@@ -281,6 +283,12 @@ export const WritingSettingsZ = WritingSkillSelectionZ.extend({
   )
   .refine(
     (settings) =>
+      !settings.writingAgentId ||
+      settings.specification.medium === "short_drama",
+    { path: ["writingAgentId"], message: "请选择适用当前作品形态的编剧 Agent" }
+  )
+  .refine(
+    (settings) =>
       settings.specification.medium === "short_drama" ||
       settings.planSettings?.skillId !== SERIES_PLANNER_SKILL_ID,
     { path: ["planSettings", "skillId"], message: "全剧规划师适用于短剧" }
@@ -357,9 +365,16 @@ export function writingUnitLabel(
 }
 export function writingUnitKey(
   settings: WritingSettings | WritingSpecification,
-  order: number
+  order: number,
+  currentUnits: Pick<WritingSnapshot["units"][number], "key" | "order">[] = []
 ): string {
   const type = writingUnitType(settings);
+  // 文件导入和逐集写入已有公开的单元编号，补规划时沿用它们。
+  if (
+    currentUnits.length &&
+    currentUnits.every((unit) => unit.key === `${type}-${unit.order}`)
+  )
+    return `${type}-${order}`;
   return `${type === "episode" ? "e" : type}${order}`;
 }
 export const WRITING_ARTIFACT_KINDS = [

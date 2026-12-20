@@ -201,3 +201,155 @@ it("motion标记不允许客户端generateVideos=true引入视频步骤或报价
   ).toBe(false);
   expect(plan.blockers.join(" ")).not.toContain("视频");
 });
+
+it("超长镜在补图前阻断，已出片的旧长镜保留，Muse 起画图降级提前告知", async () => {
+  mocks.project.mockResolvedValue({
+    id: "p",
+    seriesId: null,
+    characters: [],
+    locations: [],
+    scenes: [
+      { id: "long", order: 0, duration: 15, imageUrl: null, videoUrl: null },
+      {
+        id: "done",
+        order: 1,
+        duration: 20,
+        imageUrl: "image",
+        videoUrl: "clip",
+      },
+      {
+        id: "ok",
+        order: 2,
+        duration: 7,
+        imageUrl: "first",
+        videoLinkNext: true,
+      },
+    ],
+  });
+  mocks.caps.mockResolvedValue({
+    ...(await mocks.caps()),
+    videoReady: true,
+    supportsLastFrame: false,
+    videoInputIssues: {
+      long: "Muse 单次最长 10 秒。",
+      done: "Muse 单次最长 10 秒。",
+    },
+    videoCosts: { long: 20, done: 20, ok: 20 },
+  });
+  const plan = await buildAssistantExecutionPlan("u", "p", {
+    maxCredits: 100,
+    maxRepairRounds: 0,
+    generateVideos: true,
+  });
+  expect(plan.blockers).toHaveLength(1);
+  expect(plan.blockers[0]).toContain("第1镜（15 秒）");
+  expect(plan.warnings.join(" ")).toContain("只提交本镜起画图");
+  expect(
+    plan.steps
+      .filter((step) => step.kind === "video")
+      .map((step) => step.targetId)
+  ).toEqual(["ok"]);
+});
+
+it("共用全剧制作按镜选择起画方式，不给普通反打出图或叠加补图费用", async () => {
+  const scene = {
+    imageUrl: null,
+    locationKey: "客厅",
+    sceneCharacters: [{ characterId: "c" }],
+    description: "周岚回头。",
+  };
+  mocks.project.mockResolvedValue({
+    id: "p",
+    generationParams: { creationRunId: "creation" },
+    locations: [{ locationKey: "客厅", imageUrl: "room" }],
+    characters: [
+      {
+        character: {
+          id: "c",
+          canonicalImageUrl: "person",
+          referenceImages: [],
+        },
+      },
+    ],
+    scenes: [
+      { ...scene, id: "a", order: 1 },
+      { ...scene, id: "b", order: 2, description: "回单可辨金额" },
+      { ...scene, id: "c", order: 3, description: "【同镜续拍】回单移向桌上" },
+    ],
+  });
+  mocks.caps.mockResolvedValue({
+    ...(await mocks.caps()),
+    videoProtocol: "muse2api",
+    videoReady: true,
+    videoCosts: { a: 1, b: 1, c: 1 },
+  });
+  const options = {
+    maxCredits: 80,
+    generateVideos: true,
+    maxRepairRounds: 0 as const,
+  };
+  const result = await buildAssistantExecutionPlan("u", "p", options, true);
+  expect(result.blockers).toEqual([]);
+  expect(
+    result.steps.filter((s) => s.kind === "image").map((s) => s.targetId)
+  ).toEqual(["b"]);
+  expect(
+    result.steps.filter((s) => s.kind === "video").map((s) => s.videoSource)
+  ).toEqual(["references", "still", "previous"]);
+  expect(result.estimatedCredits).toBe(6);
+  expect(result.steps.find((s) => s.targetId === "a")?.label).toContain(
+    "第1镜"
+  );
+  const plain = await buildAssistantExecutionPlan("u", "p", options);
+  expect(plain.steps.filter((s) => s.kind === "image")).toHaveLength(3);
+});
+
+it("没有独立定妆的路人镜头使用首帧，避免缺卡停拍并保留手工参考", async () => {
+  const scene = {
+    imageUrl: null,
+    locationKey: "车站",
+    description: "有人走入画面。",
+  };
+  const cast = ["extra", "manual", "lead"];
+  mocks.project.mockResolvedValue({
+    generationParams: { creationRunId: "run" },
+    locations: [{ locationKey: "车站", imageUrl: "station" }],
+    characters: cast.map((id) => ({
+      character: { id, referenceImages: id === "manual" ? ["actor.png"] : [] },
+    })),
+    scenes: cast.map((id, order) => ({
+      ...scene,
+      id,
+      order,
+      sceneCharacters: [{ characterId: id }],
+    })),
+  });
+  mocks.caps.mockResolvedValue({
+    ...(await mocks.caps()),
+    videoProtocol: "muse2api",
+    videoReady: true,
+    videoCosts: { extra: 1, manual: 1, lead: 1 },
+  });
+  const plan = await buildAssistantExecutionPlan(
+    "u",
+    "p",
+    {
+      maxCredits: 100,
+      generateVideos: true,
+      maxRepairRounds: 0,
+      seriesCastIds: ["lead"],
+    },
+    true
+  );
+  expect(plan.blockers).toEqual([]);
+  expect(
+    plan.steps
+      .filter((step) => step.kind === "video")
+      .map((step) => step.videoSource)
+  ).toEqual(["still", "references", "references"]);
+  expect(
+    plan.steps
+      .filter((step) => step.kind === "image")
+      .map((step) => step.targetId)
+  ).toEqual(["extra"]);
+});

@@ -34,6 +34,7 @@ vi.mock("@/lib/prisma", () => ({
       create: mocks.createRun,
       findUnique: mocks.findRun,
       update: mocks.updateRun,
+      updateMany: mocks.updateRun,
     },
     scene: { findMany: mocks.findScenes, update: mocks.updateScene },
     project: { findUnique: mocks.findProject },
@@ -98,7 +99,10 @@ vi.mock("@/services/storage", () => ({
 vi.mock("@/services/video-synthesis", () => ({
   probeMediaDurationFromUrl: vi.fn(),
 }));
-import { startWorkflow } from "@/services/agents/workflow-engine";
+import {
+  cancelWorkflow,
+  startWorkflow,
+} from "@/services/agents/workflow-engine";
 
 const scenes: SceneArtifact[] = [0, 1].map((order) => ({
   id: order,
@@ -127,8 +131,9 @@ beforeEach(() => {
     id: "run",
     projectId: "project",
     userId: "user",
+    status: "RUNNING",
   });
-  mocks.updateRun.mockResolvedValue({});
+  mocks.updateRun.mockResolvedValue({ count: 1 });
   mocks.script.mockResolvedValue({});
   mocks.bible.mockResolvedValue({ characters: [] });
   mocks.storyboard.mockResolvedValue({ scenes });
@@ -191,6 +196,38 @@ async function run(
 }
 
 describe("workflow motion generation boundaries", () => {
+  it("stops dispatching after cancellation during a stage and never completes the cancelled run", async () => {
+    let releaseScript!: (output: object) => void;
+    mocks.script.mockReturnValueOnce(
+      new Promise((resolve) => {
+        releaseScript = resolve;
+      })
+    );
+    await startWorkflow("project", "user", "a complete comic story", {
+      llm: service,
+      image: service,
+      mode: "auto",
+      style: "anime",
+      maxImageReflectionRounds: 0,
+    });
+    await vi.waitFor(() => expect(mocks.script).toHaveBeenCalledOnce());
+    await cancelWorkflow("run");
+    mocks.findRun.mockResolvedValue({
+      id: "run",
+      projectId: "project",
+      userId: "user",
+      status: "FAILED",
+    });
+    releaseScript({});
+    await vi.waitFor(() => expect(mocks.findRun).toHaveBeenCalledTimes(2));
+    expect(mocks.bible).not.toHaveBeenCalled();
+    expect(mocks.images).not.toHaveBeenCalled();
+    expect(mocks.updateRun).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "COMPLETED" }),
+      })
+    );
+  });
   it("keeps authored action and camera when the director proposes a different performance", async () => {
     const authored = {
       ...scenes[0],

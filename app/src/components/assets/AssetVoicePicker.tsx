@@ -201,7 +201,7 @@ export function AssetVoiceSettings({
         if (draft && !disabled && !save.isPending) save.mutate();
       }}
     >
-      <h3 className="font-medium">本剧角色声音</h3>
+      <h3 className="font-medium">角色声音</h3>
       <AssetVoicePicker
         voiceId={voiceId}
         disabled={disabled || save.isPending}

@@ -113,11 +113,15 @@ export async function getWorkflowStatus(
 }
 
 /** 取消 workflow */
-export async function cancelWorkflow(workflowRunId: string): Promise<void> {
-  await prisma.workflowRun.update({
-    where: { id: workflowRunId },
-    data: { status: "FAILED", error: "用户取消" },
+export async function cancelWorkflow(workflowRunId: string): Promise<boolean> {
+  const stopped = await prisma.workflowRun.updateMany({
+    where: {
+      id: workflowRunId,
+      status: { in: ["PENDING", "RUNNING", "PAUSED"] },
+    },
+    data: { status: "FAILED", error: "用户取消", completedAt: new Date() },
   });
+  return stopped.count === 1;
 }
 
 // ============ 内部执行逻辑 ============
@@ -136,6 +140,13 @@ async function executeWorkflow(
     config,
     artifacts,
     emit: emitEvent,
+    isStopped: async () => {
+      const run = await prisma.workflowRun.findUnique({
+        where: { id: workflowRunId },
+        select: { status: true },
+      });
+      return run?.status !== "RUNNING";
+    },
   };
 
   // try 上移：把「获取 run + 标记 RUNNING」也包进来。否则前置 throw 会被
@@ -150,10 +161,11 @@ async function executeWorkflow(
     ctx.userId = run.userId;
 
     // 标记开始
-    await prisma.workflowRun.update({
-      where: { id: workflowRunId },
+    const started = await prisma.workflowRun.updateMany({
+      where: { id: workflowRunId, status: "PENDING" },
       data: { status: "RUNNING", startedAt: new Date() },
     });
+    if (!started.count) return;
 
     emitEvent({
       type: "workflow:started",
@@ -164,16 +176,20 @@ async function executeWorkflow(
 
     // ===== Step 1: 剧本解析 =====
     const script = await runScriptStep(inputText, ctx);
+    if (await ctx.isStopped?.()) return;
 
     // ===== Step 2: 角色圣经（含闭环2 评审 + 角色回写 + 锚点回填） =====
     const characterBible = await runCharacterBibleStep(script, ctx);
+    if (await ctx.isStopped?.()) return;
 
     // ===== Step 3: 分镜补全（含闭环3 叙事连贯评审） =====
     const storyboard = await runStoryboardStep(script, characterBible, ctx);
+    if (await ctx.isStopped?.()) return;
 
     // ===== Step 4: 图像生成（Fan-out per scene） =====
     if (config.image) {
       await executeImageGeneration(storyboard.scenes, characterBible, ctx);
+      if (await ctx.isStopped?.()) return;
     }
 
     // ===== Step 5: 视频 + 音频（并行 Fan-out） =====
@@ -182,6 +198,7 @@ async function executeWorkflow(
     if (videoEnabled || config.tts) {
       // v2：把 characterBible 传给视频阶段，激活身份前缀 + 多参考图
       await executeMediaGeneration(storyboard.scenes, ctx, characterBible);
+      if (await ctx.isStopped?.()) return;
 
       // ===== 闭环4：视频连贯评审（P3.5，默认关闭，开启后评分并记录） =====
       if (videoEnabled) {
@@ -190,8 +207,8 @@ async function executeWorkflow(
     }
 
     // 标记完成
-    await prisma.workflowRun.update({
-      where: { id: workflowRunId },
+    const completed = await prisma.workflowRun.updateMany({
+      where: { id: workflowRunId, status: "RUNNING" },
       data: {
         status: "COMPLETED",
         completedAt: new Date(),
@@ -201,6 +218,7 @@ async function executeWorkflow(
       },
     });
 
+    if (!completed.count) return;
     emitEvent({
       type: "workflow:completed",
       workflowRunId,
@@ -211,10 +229,11 @@ async function executeWorkflow(
     const errorMsg = err instanceof Error ? err.message : "Unknown error";
     log.error(`Workflow ${workflowRunId} failed: ${errorMsg}`);
 
-    await prisma.workflowRun.update({
-      where: { id: workflowRunId },
+    const failed = await prisma.workflowRun.updateMany({
+      where: { id: workflowRunId, status: { in: ["PENDING", "RUNNING"] } },
       data: {
         status: "FAILED",
+        completedAt: new Date(),
         error: errorMsg,
         artifacts: JSON.parse(
           JSON.stringify(artifacts.toJSON())
@@ -222,6 +241,7 @@ async function executeWorkflow(
       },
     });
 
+    if (!failed.count) return;
     emitEvent({
       type: "workflow:failed",
       workflowRunId,

@@ -1,14 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
 import {
   useQuery,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Plus, Loader2, Clapperboard, Wand2, Search } from "lucide-react";
+import { Loader2, Search } from "lucide-react";
 import { Suspense, useState } from "react";
 import type { CursorPage, ProjectListItem, SeriesSummary } from "@/types";
 import { useDebounce } from "@/hooks/use-debounce";
@@ -16,8 +15,6 @@ import { CardGridSkeleton, ErrorState } from "@/components/ui/query-state";
 import { useToast } from "@/components/ui/toast";
 import { ProjectCard } from "./components/ProjectCard";
 import { SeriesSection } from "./components/SeriesSection";
-import { CreateSeriesDialog } from "./components/CreateSeriesDialog";
-import { ProducerWizardDialog } from "./components/ProducerWizardDialog";
 
 /** 列表页单页条数（服务端上限 100） */
 const PROJECTS_PAGE_SIZE = 24;
@@ -50,24 +47,6 @@ async function fetchSeries(): Promise<SeriesSummary[]> {
   return res.json();
 }
 
-async function createProject() {
-  const res = await fetch("/api/projects", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title: "未命名项目" }),
-  });
-  if (!res.ok) throw new Error("Failed to create project");
-  return res.json();
-}
-
-async function createEpisode(seriesId: string) {
-  const res = await fetch(`/api/series/${seriesId}/episodes`, {
-    method: "POST",
-  });
-  if (!res.ok) throw new Error("Failed to create episode");
-  return res.json();
-}
-
 async function deleteProject(id: string) {
   const res = await fetch(`/api/projects/${id}`, { method: "DELETE" });
   if (!res.ok) throw new Error("Failed to delete project");
@@ -89,22 +68,10 @@ export default function ProjectsPage() {
 }
 
 function ProjectsWorkspace() {
-  const router = useRouter();
-  const runId = useSearchParams().get("producerRun");
-  const linkedProducerRunId =
-    runId && /^[A-Za-z0-9_-]{1,128}$/.test(runId) ? runId : undefined;
-  const [initialProducerRunId, setInitialProducerRunId] =
-    useState(linkedProducerRunId);
   const queryClient = useQueryClient();
   const toast = useToast();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [showCreateSeries, setShowCreateSeries] = useState(false);
-  const [showProducerWizard, setShowProducerWizard] =
-    useState(!!initialProducerRunId);
-  const [creatingEpisodeSeriesId, setCreatingEpisodeSeriesId] = useState<
-    string | null
-  >(null);
   const [dissolvingSeriesId, setDissolvingSeriesId] = useState<string | null>(
     null
   );
@@ -140,31 +107,6 @@ function ProjectsWorkspace() {
   const { data: seriesList } = useQuery({
     queryKey: ["series"],
     queryFn: fetchSeries,
-  });
-
-  const createMutation = useMutation({
-    mutationFn: createProject,
-    onSuccess: (project) => {
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
-      router.push(`/editor/${project.id}`);
-    },
-    onError: () => {
-      toast.error("新建项目失败，请重试");
-    },
-  });
-
-  const createEpisodeMutation = useMutation({
-    mutationFn: createEpisode,
-    onSuccess: (project) => {
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
-      queryClient.invalidateQueries({ queryKey: ["series"] });
-      setCreatingEpisodeSeriesId(null);
-      router.push(`/editor/${project.id}`);
-    },
-    onError: () => {
-      setCreatingEpisodeSeriesId(null);
-      toast.error("新建一集失败，请重试");
-    },
   });
 
   const deleteMutation = useMutation({
@@ -212,11 +154,6 @@ function ProjectsWorkspace() {
     }
   };
 
-  const handleCreateEpisode = (seriesId: string) => {
-    setCreatingEpisodeSeriesId(seriesId);
-    createEpisodeMutation.mutate(seriesId);
-  };
-
   const handleDissolve = async (series: SeriesSummary) => {
     const ok = await toast.confirm(
       `确定解散系列「${series.title}」吗？\n各集会变为独立项目，分镜与已生成的内容不会删除。`
@@ -257,40 +194,17 @@ function ProjectsWorkspace() {
     <div className="container mx-auto px-4 py-6 sm:px-6 sm:py-8">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3 sm:mb-8">
         <div>
-          <h1 className="text-foreground text-2xl font-bold">视频创作</h1>
+          <h1 className="text-foreground text-2xl font-bold">历史项目</h1>
           <p className="text-muted-foreground mt-1 text-sm">
-            打开项目后可导入分镜并关联资产。
+            打开以前保存的项目，查看已有分镜和媒体。
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {/* 一键 AI 制片人（3.1）：一句话点子 → 完整草稿 → 审阅 → 出图 */}
-          <button
-            onClick={() => setShowProducerWizard(true)}
-            className="border-agent/50 text-agent hover:bg-agent/10 flex items-center gap-2 rounded-lg border px-4 py-2 font-medium transition"
-          >
-            <Wand2 size={18} />
-            一键 AI 制片人
-          </button>
-          <button
-            onClick={() => setShowCreateSeries(true)}
-            className="border-primary/50 text-primary hover:bg-primary/10 flex items-center gap-2 rounded-lg border px-4 py-2 font-medium transition"
-          >
-            <Clapperboard size={18} />
-            新建系列
-          </button>
-          <button
-            onClick={() => createMutation.mutate()}
-            disabled={createMutation.isPending}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-2 rounded-lg px-4 py-2 font-medium transition disabled:opacity-50"
-          >
-            {createMutation.isPending ? (
-              <Loader2 size={20} className="animate-spin" />
-            ) : (
-              <Plus size={20} />
-            )}
-            {createMutation.isPending ? "正在新建项目…" : "新建项目"}
-          </button>
-        </div>
+        <Link
+          href="/video-generation"
+          className="text-primary rounded-lg px-4 py-2 font-medium hover:underline"
+        >
+          打开视频生成
+        </Link>
       </div>
 
       {/* 标题搜索（服务端 ?q= 过滤，配合游标分页；防抖 300ms） */}
@@ -327,70 +241,12 @@ function ProjectsWorkspace() {
         />
       )}
 
-      {/* Empty State */}
       {isEmpty && (
-        <div className="py-20 text-center">
-          <div className="mb-4 text-6xl">🎬</div>
-          <h2 className="text-foreground mb-2 text-xl font-semibold">
-            还没有项目
-          </h2>
-          <p className="text-muted-foreground mb-6">
-            创建你的第一个漫剧项目吧；要拍多集连载，可以直接「新建系列」
-          </p>
-          <button
-            onClick={() => createMutation.mutate()}
-            disabled={createMutation.isPending}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex items-center gap-2 rounded-lg px-6 py-3 font-medium transition"
-          >
-            <Plus size={20} />
-            新建项目
-          </button>
-
-          {/* 首跑三步指引：空态是首跑教育的黄金位置。生成依赖用户自配
-              API Key，把这一前提在撞墙前讲清（ux-onboarding P1-6） */}
-          <div className="mx-auto mt-10 max-w-md text-left">
-            <p className="text-foreground mb-4 text-center text-sm font-medium">
-              三步开始创作
-            </p>
-            <ol className="space-y-3">
-              <li className="flex items-start gap-3">
-                <span className="bg-primary/20 text-primary flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold">
-                  1
-                </span>
-                <span className="text-muted-foreground text-sm">
-                  在{" "}
-                  <Link
-                    href="/settings/ai-models"
-                    className="text-primary hover:underline"
-                  >
-                    设置 › AI 模型配置
-                  </Link>{" "}
-                  中填入你的 API Key（如
-                  DeepSeek），生成能力依赖你自己的模型账号
-                </span>
-              </li>
-              <li className="flex items-start gap-3">
-                <span className="bg-primary/20 text-primary flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold">
-                  2
-                </span>
-                <span className="text-muted-foreground text-sm">
-                  新建项目，粘贴小说片段或故事大纲
-                </span>
-              </li>
-              <li className="flex items-start gap-3">
-                <span className="bg-primary/20 text-primary flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold">
-                  3
-                </span>
-                <span className="text-muted-foreground text-sm">
-                  一键拆解分镜，逐步生成图片、视频与配音，最后导出成片
-                </span>
-              </li>
-            </ol>
-          </div>
-        </div>
+        <p className="text-muted-foreground py-16 text-center">
+          暂无历史项目。
+        </p>
       )}
 
-      {/* 系列分组（每个系列一个区块，含"新建一集"入口） */}
       {!isLoading &&
         !error &&
         seriesList?.map((series) => (
@@ -399,10 +255,8 @@ function ProjectsWorkspace() {
             series={series}
             episodes={episodesBySeries.get(series.id) ?? []}
             deletingId={deletingId}
-            creatingEpisode={creatingEpisodeSeriesId === series.id}
             dissolving={dissolvingSeriesId === series.id}
             onDeleteProject={handleDelete}
-            onCreateEpisode={handleCreateEpisode}
             onDissolve={handleDissolve}
           />
         ))}
@@ -424,23 +278,6 @@ function ProjectsWorkspace() {
                 onDelete={handleDelete}
               />
             ))}
-
-            {/* New Project Card */}
-            <button
-              onClick={() => createMutation.mutate()}
-              disabled={createMutation.isPending}
-              className="border-border bg-card/50 hover:border-primary flex aspect-video flex-col items-center justify-center rounded-xl border-2 border-dashed transition disabled:opacity-50"
-            >
-              {createMutation.isPending ? (
-                <Loader2
-                  size={40}
-                  className="text-muted-foreground mb-2 animate-spin"
-                />
-              ) : (
-                <Plus size={40} className="text-muted-foreground mb-2" />
-              )}
-              <span className="text-muted-foreground">创建新项目</span>
-            </button>
           </div>
         </section>
       )}
@@ -459,23 +296,6 @@ function ProjectsWorkspace() {
             {isFetchingNextPage ? "加载中..." : "加载更多"}
           </button>
         </div>
-      )}
-
-      {showCreateSeries && (
-        <CreateSeriesDialog
-          onClose={() => setShowCreateSeries(false)}
-          onCreated={() => setShowCreateSeries(false)}
-        />
-      )}
-
-      {showProducerWizard && (
-        <ProducerWizardDialog
-          initialRunId={initialProducerRunId}
-          onClose={() => {
-            setShowProducerWizard(false);
-            setInitialProducerRunId(undefined);
-          }}
-        />
       )}
     </div>
   );

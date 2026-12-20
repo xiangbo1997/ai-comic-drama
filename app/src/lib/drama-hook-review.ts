@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { stableHash } from "@/lib/stable-hash";
-import { estimateSpeechSeconds } from "@/lib/shot-timing";
 import type {
   DramaScriptArtifact,
   DramaHookReview,
@@ -42,6 +41,7 @@ export const DramaHookPlanZ = z.object({
   }),
   ending: z.object({
     sceneIndex: index,
+    triggerSceneIndex: index.optional(),
     nextQuestion: line,
     causedByResult: line,
   }),
@@ -101,18 +101,6 @@ export function validateDramaHookPlan(script: DramaScriptArtifact): string[] {
     )
   )
     return ["分镜镜号或时长无效，请修正后重新审核。"];
-  // 能确定计算的口播下限先拦截，模型高分不能覆盖台词装不下的硬事实。
-  if (
-    scenes.some(
-      (scene) =>
-        scene.durationSec + 0.04 <
-        estimateSpeechSeconds(scene.dialogue ?? "") +
-          estimateSpeechSeconds(scene.narration ?? "")
-    )
-  )
-    return [
-      "分镜口播预算不足：对白与旁白须依次念完，请精简台词、合理延长或拆镜后再审核。",
-    ];
   const position = new Map(scenes.map((scene, at) => [scene.index, at]));
   if (position.size !== scenes.length)
     return ["分镜原镜号重复，无法绑定审核证据。"];
@@ -140,20 +128,27 @@ export function validateDramaHookPlan(script: DramaScriptArtifact): string[] {
     return ["开场承诺须落到第一镜的可见事件，不能只在中段声明钩子。"];
   if (Math.min(...payoffAt) <= Math.max(...openingAt))
     return ["本集兑现须发生在开场承诺之后。"];
-  if (
-    escalationAt.some(
-      (at, i) =>
-        at <= Math.min(...openingAt) ||
-        at > Math.max(...payoffAt) ||
-        (i > 0 && at <= escalationAt[i - 1])
-    )
-  )
-    return ["因果升级须按实际镜序推进，并服务于本集兑现。"];
+  const misplaced = escalation.filter(
+    (_, i) =>
+      escalationAt[i] <= Math.min(...openingAt) ||
+      escalationAt[i] > Math.max(...payoffAt) ||
+      (i > 0 && escalationAt[i] <= escalationAt[i - 1])
+  );
+  if (misplaced.length) {
+    return [
+      `因果升级须按实际镜序推进，并服务于本集兑现。计划把第 ${payoff.sceneIndices.join("、")} 镜标为兑现，但第 ${misplaced.map(({ sceneIndex }) => sceneIndex).join("、")} 镜的升级与开场、前一升级或兑现的顺序冲突。请根据正文区分阶段性进展、开场承诺的兑现和结尾触发，再对齐镜号。`,
+    ];
+  }
   if (
     ending.sceneIndex !== scenes.at(-1)!.index ||
     position.get(ending.sceneIndex)! < Math.max(...payoffAt)
   )
     return ["结尾新问题须落在实际末镜，并承接本集结果。"];
+  if (ending.triggerSceneIndex !== undefined) {
+    const triggerAt = position.get(ending.triggerSceneIndex);
+    if (triggerAt === undefined || triggerAt < Math.min(...payoffAt))
+      return ["结尾触发镜须存在，并落在本集结果出现后或结果所在镜。"];
+  }
   return [];
 }
 
@@ -233,6 +228,17 @@ function evidenceIssues(
     )
       issues.push("结尾承接须引用本集结果与末镜新问题的原文证据。");
     if (
+      dimension.dimension === "ending_bridge" &&
+      dimension.verdict === "PASS" &&
+      plan.ending.triggerSceneIndex !== undefined &&
+      !dimension.evidence.some(
+        (proof) =>
+          proof.sceneIndex === plan.ending.triggerSceneIndex &&
+          proof.field !== "narration"
+      )
+    )
+      issues.push("结尾承接通过前须引用触发镜实际发生的动作或对白。");
+    if (
       dimension.dimension === "shootability" &&
       !dimension.evidence.some((proof) =>
         ["description", "actionBeat"].includes(proof.field)
@@ -258,12 +264,23 @@ export function validateDramaHookReview(
       "NEEDS_REVISION"
     );
   const parsed = VerdictZ.safeParse(raw);
-  if (!parsed.success)
+  if (!parsed.success) {
+    const fields = [
+      ...new Set(parsed.error.issues.map(({ path }) => path.join("."))),
+    ]
+      .filter(Boolean)
+      .slice(0, 6);
     return unavailableDramaHookReview(
       script,
-      ["独立审核缺少完整五维结论或有效证据，当前结果不可用。"],
+      [
+        "独立审核缺少完整五维结论或有效证据，当前结果不可用。",
+        ...(fields.length
+          ? [`请重新核对审核输出字段 ${fields.join("、")}。`]
+          : []),
+      ],
       meta
     );
+  }
   const { dimensions, summary } = parsed.data;
   if (
     new Set(dimensions.map((dimension) => dimension.dimension)).size !==

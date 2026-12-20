@@ -2,6 +2,16 @@ import { describe, it, expect } from "vitest";
 import { getVideoModelCapability } from "@/services/ai/video-capabilities";
 
 describe("getVideoModelCapability — 已知协议", () => {
+  it("Muse Video 2：接受 4–30 秒时长，仍不支持首尾帧", () => {
+    const cap = getVideoModelCapability("muse2api", "muse-video-2.0");
+    expect(cap.nativeClipSeconds).toBe(30);
+    expect(cap.acceptsDurationParam).toBe(true);
+    expect(cap.requestableDurations[0]).toBe(4);
+    expect(cap.requestableDurations.at(-1)).toBe(30);
+    expect(cap.requestableDurations).toHaveLength(27);
+    expect(cap.supportsFirstLastFrame).toBe(false);
+  });
+
   it("flow2api（Veo）：8s 原生、忽略 duration、支持 FL", () => {
     const cap = getVideoModelCapability("flow2api");
     expect(cap.nativeClipSeconds).toBe(8);

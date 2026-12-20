@@ -22,6 +22,7 @@ export {
   STYLE_GROUP_LABELS,
   getStylePack,
   getStylePaletteBaseline,
+  resolveStyleId,
 } from "./style-packs";
 export type { StylePack, StylePackOption } from "./style-packs";
 export {

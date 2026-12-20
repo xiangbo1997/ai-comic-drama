@@ -32,8 +32,6 @@ function EditorFixture() {
         workspace={workspace}
         visible={visible}
         setVisible={setVisible}
-        sourceLink={{ scope: "standalone:test", version: 1, episodeId: "1" }}
-        suggestedAssetSet="set-1"
       />
       {shot && (
         <section className="p-4">
@@ -41,7 +39,6 @@ function EditorFixture() {
             shot={shot}
             assetSet={set}
             busy={workspace.mutation.isPending}
-            openIntake={() => setVisible(true)}
             onSave={(selectedIds) =>
               workspace.mutation.mutateAsync({
                 action: "references",

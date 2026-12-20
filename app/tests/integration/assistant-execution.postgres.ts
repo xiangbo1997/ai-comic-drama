@@ -48,6 +48,8 @@ const caps = () => ({
   warnings: [],
   imageReady: true,
   videoReady: true,
+  videoInputIssues: { [sceneId]: null },
+  supportsLastFrame: true,
   imageMaxCost: 3,
   locationCost: 1,
   videoCosts: { [sceneId]: 5 },
@@ -79,7 +81,12 @@ async function perform(
   const task = await prisma.generationTask.create({
     data: {
       projectId,
-      sceneId: input.targetId === sceneId ? sceneId : null,
+      sceneId:
+        input.kind === "video"
+          ? input.targetId
+          : input.targetId === sceneId
+            ? sceneId
+            : null,
       type: input.kind === "video" ? "VIDEO_GENERATE" : "IMAGE_GENERATE",
       status: "PENDING",
       cost: input.maxCost,
@@ -114,7 +121,7 @@ async function perform(
       });
     if (input.kind === "video")
       await tx.scene.update({
-        where: { id: sceneId },
+        where: { id: input.targetId },
         data: { videoUrl: `mock://video/${task.id}`, videoStatus: "COMPLETED" },
       });
     if (result.actualCost)
@@ -754,6 +761,269 @@ describe("自主执行真实PG状态、租约与预算", () => {
     expect(state.resumeBlocked).toBe(true);
     expect(state.error).toContain("剧情标题");
     expect(state.budget.spent).toBe(7);
+    expect(executeAssistantAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("整剧任务逐批并发视频", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  async function videos(series = true, concurrency: string | undefined = "2") {
+    vi.stubEnv("COMIC_SERIES_VIDEO_CONCURRENCY", concurrency);
+    await prisma.scene.update({
+      where: { id: sceneId },
+      data: { imageUrl: "mock://image/0", imageStatus: "COMPLETED" },
+    });
+    const ids = [sceneId];
+    for (const order of [1, 2]) {
+      const { id } = await prisma.scene.create({
+        data: {
+          projectId,
+          order,
+          description: "海面上的小船" + order,
+          locationKey: "大厅",
+          imageUrl: "mock://image/" + order,
+          imageStatus: "COMPLETED",
+        },
+      });
+      ids.push(id);
+    }
+    vi.mocked(describeAssistantCapabilities).mockImplementation(async () => ({
+      ...caps(),
+      videoCosts: Object.fromEntries(ids.map((id) => [id, 5])),
+    }));
+    const created = await createAssistantExecution(
+      userId,
+      (series ? "series:" : "") + randomUUID(),
+      projectId,
+      options
+    );
+    await confirm(created.id);
+    const snapshot = () => readAssistantExecution(userId, created.id);
+    return { ids, id: created.id, snapshot };
+  }
+  it("预留两镜，不超发，先完成的后镜单独入账，重复worker不能重新提交", async () => {
+    const { id, ids, snapshot } = await videos();
+    const gates = [deferred(), deferred()];
+    vi.mocked(executeAssistantAction).mockImplementation((input) =>
+      perform(
+        input,
+        {},
+        input.kind === "video"
+          ? gates[ids.indexOf(input.targetId!)]?.promise
+          : undefined
+      )
+    );
+    const running = runAssistantExecution(id);
+    try {
+      await vi.waitFor(
+        async () =>
+          expect(
+            (await snapshot()).steps.filter(
+              (s) => s.status === "running" && s.taskId
+            )
+          ).toHaveLength(2),
+        { timeout: 5000 }
+      );
+      await runAssistantExecution(id);
+      expect((await snapshot()).budget).toEqual({
+        limit: 100,
+        spent: 0,
+        reserved: 10,
+      });
+      gates[1].resolve();
+      await vi.waitFor(
+        async () =>
+          expect((await snapshot()).budget).toEqual({
+            limit: 100,
+            spent: 5,
+            reserved: 5,
+          }),
+        { timeout: 5000 }
+      );
+      const pending = await snapshot();
+      expect(pending.currentStepId).toBe("video:" + ids[0]);
+      expect(pending.steps.at(-1)?.status).toBe("pending");
+    } finally {
+      gates.forEach((gate) => gate.resolve());
+      await running;
+    }
+    const final = await snapshot();
+    expect(final.status).toBe("completed");
+    expect(final.budget).toEqual({ limit: 100, spent: 15, reserved: 0 });
+    expect(await prisma.creditTransaction.count({ where: { userId } })).toBe(3);
+    expect(
+      await prisma.scene.count({
+        where: { projectId, videoStatus: "COMPLETED" },
+      })
+    ).toBe(3);
+  });
+  it.each([true, false])(
+    "后镜失败等待前镜结算，不再启动第三镜，主动停止 %s",
+    async (stop) => {
+      const { id, ids, snapshot } = await videos();
+      const gate = deferred(),
+        failure = deferred();
+      vi.mocked(executeAssistantAction).mockImplementation(async (input) => {
+        if (input.kind !== "video") return perform(input);
+        if (input.targetId !== ids[1]) return perform(input, {}, gate.promise);
+        await failure.promise;
+        throw Error("未发单");
+      });
+      const running = runAssistantExecution(id);
+      try {
+        await vi.waitFor(
+          async () =>
+            expect(
+              (await snapshot()).steps.filter((s) => s.status === "running")
+            ).toHaveLength(2),
+          { timeout: 5000 }
+        );
+        await vi.waitFor(
+          async () =>
+            expect(
+              (await snapshot()).steps.find((s) => s.targetId === ids[0])
+                ?.taskId
+            ).toBeTruthy(),
+          { timeout: 5000 }
+        );
+        if (stop)
+          await controlAssistantExecution(userId, id, "stop", randomUUID());
+        failure.resolve();
+        await vi.waitFor(
+          async () => expect((await snapshot()).budget.reserved).toBe(5),
+          { timeout: 5000 }
+        );
+        expect((await snapshot()).status).toBe(stop ? "stopping" : "running");
+      } finally {
+        failure.resolve();
+        gate.resolve();
+        await running;
+      }
+      expect(await snapshot()).toMatchObject({
+        status: stop ? "stopped" : "paused",
+        currentStepId: null,
+        budget: { spent: 5, reserved: 0 },
+      });
+      expect((await snapshot()).steps.at(-1)?.status).toBe("pending");
+    }
+  );
+  it.each([
+    [false, "2"],
+    [true, ""],
+    [true, "3"],
+  ] as const)("其他项目或开关未准确启用仍逐镜 %s %s", async (series, env) => {
+    const { id } = await videos(series, env);
+    let active = 0,
+      maximum = 0;
+    vi.mocked(executeAssistantAction).mockImplementation(async (input) => {
+      if (input.kind !== "video") return perform(input);
+      maximum = Math.max(maximum, ++active);
+      try {
+        return await perform(input);
+      } finally {
+        active--;
+      }
+    });
+    await runAssistantExecution(id);
+    expect(maximum).toBe(1);
+  });
+  it("账户不足以覆盖同批上限时不发单，不预扣", async () => {
+    const { id, snapshot } = await videos();
+    await prisma.user.update({ where: { id: userId }, data: { credits: 8 } });
+    await runAssistantExecution(id);
+    expect(await snapshot()).toMatchObject({
+      status: "paused",
+      budget: { spent: 0, reserved: 0 },
+    });
+    expect(
+      await prisma.generationTask.count({
+        where: { projectId, type: "VIDEO_GENERATE" },
+      })
+    ).toBe(0);
+  });
+  it("重启核对两个已提交任务，第一镜未知不阻塞第二镜核账，关闭并发也能恢复", async () => {
+    const { id, ids, snapshot } = await videos();
+    const tasks: string[] = [];
+    for (const targetId of ids.slice(0, 2)) {
+      const task = await prisma.generationTask.create({
+        data: {
+          projectId,
+          type: "VIDEO_GENERATE",
+          status: "PROCESSING",
+          cost: 5,
+          input: {
+            userId,
+            executionRunId: id,
+            operationKey: "assistant:" + id + ":video:" + targetId,
+          },
+        },
+      });
+      tasks.push(task.id);
+    }
+    await mutateExecution(id, userId, (state) => {
+      for (const step of state.steps) {
+        if (step.kind !== "video") step.status = "completed";
+        else if (step.targetId !== ids[2]) step.status = "running";
+      }
+      state.budget.reserved = 10;
+      state.lease = { token: "lost", expiresAt: Date.now() - 1000 };
+    });
+    vi.stubEnv("COMIC_SERIES_VIDEO_CONCURRENCY", "1");
+    await runAssistantExecution(id);
+    const held = await snapshot();
+    expect(held.status).toBe("paused");
+    expect(held.steps.filter((s) => s.status === "unknown")).toHaveLength(2);
+    expect(held.budget.reserved).toBe(10);
+    for (const taskId of tasks.reverse()) {
+      await prisma.generationTask.update({
+        where: { id: taskId },
+        data: {
+          status: "COMPLETED",
+          output: { taskId, actualCost: 4, artifact: {} },
+        },
+      });
+      await runAssistantExecution(id, true);
+      await runAssistantExecution(id, true);
+      if (taskId === tasks[0])
+        expect((await snapshot()).budget).toEqual({
+          limit: 100,
+          spent: 4,
+          reserved: 5,
+        });
+    }
+    expect(await snapshot()).toMatchObject({
+      status: "paused",
+      budget: { spent: 8, reserved: 0 },
+    });
+    expect(executeAssistantAction).not.toHaveBeenCalled();
+  });
+  it("首镜回执异常不阻塞后镜核账，异常镜保持预留", async () => {
+    const { id, ids, snapshot } = await videos();
+    await mutateExecution(id, userId, (state) => {
+      for (const step of state.steps) {
+        if (step.kind !== "video") step.status = "completed";
+        else if (step.targetId !== ids[2]) step.status = "running";
+      }
+      state.budget.reserved = 10;
+    });
+    vi.mocked(reconcileAssistantAction).mockImplementation(async (input) => ({
+      status: "completed",
+      result: {
+        taskId: input.targetId!,
+        actualCost: input.targetId === ids[0] ? 6 : 4,
+        artifact: {},
+      },
+    }));
+    await runAssistantExecution(id);
+    await runAssistantExecution(id, true);
+    const final = await snapshot();
+    expect(final.status).toBe("paused");
+    expect(final.budget).toEqual({ limit: 100, spent: 4, reserved: 5 });
+    expect(
+      final.steps
+        .filter((step) => step.kind === "video")
+        .map((step) => step.status)
+    ).toEqual(["unknown", "completed", "pending"]);
     expect(executeAssistantAction).not.toHaveBeenCalled();
   });
 });

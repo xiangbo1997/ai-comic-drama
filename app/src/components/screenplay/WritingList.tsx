@@ -1,8 +1,10 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
-import { Plus, BookOpen, Loader2, ArrowRight } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus, BookOpen, Loader2, ArrowRight, Upload } from "lucide-react";
+import { readWritingScriptFile } from "@/lib/screenplay/script-file";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
 import {
   writingRequest,
@@ -14,7 +16,36 @@ import {
 } from "./writing-api";
 
 export function WritingList() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
+  const [chosen, setChosen] = useState<{
+    file: File;
+    operationId: string;
+  } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+
+  async function importScript(selection: NonNullable<typeof chosen>) {
+    setChosen(selection);
+    setImporting(true);
+    setImportError("");
+    try {
+      const script = await readWritingScriptFile(selection.file);
+      const result = await writingRequest<{ id: string }>(
+        "/api/screenplays/import",
+        {
+          operationId: selection.operationId,
+          script,
+        }
+      );
+      void queryClient.invalidateQueries({ queryKey: ["screenplays"] });
+      router.push(`/screenplays/${result.id}?stage=script`);
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "剧本导入失败");
+      setImporting(false);
+    }
+  }
   type ListItem = WritingSnapshot & {
     progress?: ReturnType<typeof snapshotProgress>;
     _count?: { artifacts: number; units: number };
@@ -45,14 +76,59 @@ export function WritingList() {
             从故事需求到分集剧本，边写、边审、逐步完善。
           </p>
         </div>
-        <Link
-          href="/screenplays/new"
-          className={`${WRITING_PRIMARY} inline-flex min-h-11 items-center gap-2`}
-        >
-          <Plus size={16} />
-          新建剧本
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <label
+            className={`${WRITING_BUTTON} focus-within:ring-primary inline-flex min-h-11 cursor-pointer items-center gap-2 focus-within:ring-2 ${importing ? "cursor-wait opacity-70" : ""}`}
+          >
+            {importing ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <Upload size={16} />
+            )}
+            {importing ? "正在导入剧本…" : "导入剧本文件"}
+            <input
+              type="file"
+              className="sr-only"
+              aria-label="导入剧本文件"
+              accept=".json,.txt,.md,.docx"
+              disabled={importing}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file)
+                  void importScript({ file, operationId: crypto.randomUUID() });
+              }}
+            />
+          </label>
+          <Link
+            href="/screenplays/new"
+            className={`${WRITING_PRIMARY} inline-flex min-h-11 items-center gap-2`}
+          >
+            <Plus size={16} />
+            新建剧本
+          </Link>
+        </div>
       </header>
+      {importing && (
+        <p role="status" className="text-sm break-words">
+          正在读取并保存「{chosen?.file.name}」…
+        </p>
+      )}
+      {importError && chosen && (
+        <div className="space-y-2">
+          <p role="alert" className="text-destructive text-sm break-words">
+            「{chosen.file.name}」导入失败。{importError}
+            。可以重试或选择另一份文件。
+          </p>
+          <button
+            type="button"
+            className={WRITING_BUTTON}
+            onClick={() => void importScript(chosen)}
+          >
+            重试导入剧本
+          </button>
+        </div>
+      )}
       {!!workspaces.data?.length && (
         <label className="block max-w-md text-sm">
           搜索作品
@@ -100,46 +176,57 @@ export function WritingList() {
               workspace.progress ??
               (workspace.artifacts ? snapshotProgress(workspace) : null);
             return (
-              <Link
-                href={`/screenplays/${workspace.id}`}
+              <article
                 key={workspace.id}
+                aria-labelledby={`title-${workspace.id}`}
                 className="border-border bg-card hover:border-primary/50 flex min-w-0 flex-col rounded-xl border p-5 transition"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <h2 className="font-semibold break-words">
-                    {workspace.title}
-                  </h2>
-                  <ArrowRight
-                    className="text-muted-foreground shrink-0"
-                    size={18}
-                  />
-                </div>
-                <p className="text-muted-foreground mt-2 text-xs">
-                  {specificationLabel(workspace.settings)}
-                </p>
-                <p className="mt-5 text-sm">
-                  {p
-                    ? `正文 ${p.scripts}/${p.total} · 已审 ${p.reviewed}/${p.total}`
-                    : `已保存 ${workspace._count?.artifacts ?? 0} 个写作产物`}
-                </p>
-                <p className="text-muted-foreground mt-2 text-xs">
-                  {workspace.status === "running"
-                    ? "后台写作中"
-                    : workspace.status === "needs_review"
-                      ? "有待审阅内容"
-                      : workspace.status === "completed"
-                        ? "本次流程已完成"
-                        : "草稿已保存"}{" "}
-                  · {new Date(workspace.updatedAt).toLocaleString("zh-CN")}
-                </p>
-              </Link>
+                <Link href={`/screenplays/${workspace.id}`} className="flex-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <h2
+                      id={`title-${workspace.id}`}
+                      className="font-semibold break-words"
+                    >
+                      {workspace.title}
+                    </h2>
+                    <ArrowRight
+                      className="text-muted-foreground shrink-0"
+                      size={18}
+                    />
+                  </div>
+                  <p className="text-muted-foreground mt-2 text-xs">
+                    {specificationLabel(workspace.settings)}
+                  </p>
+                  <p className="mt-5 text-sm">
+                    {p
+                      ? `正文 ${p.scripts}/${p.total} · 已审 ${p.reviewed}/${p.total}`
+                      : `已保存 ${workspace._count?.artifacts ?? 0} 个写作产物`}
+                  </p>
+                  <p className="text-muted-foreground mt-2 text-xs">
+                    {workspace.status === "running"
+                      ? "后台写作中"
+                      : workspace.status === "needs_review"
+                        ? "有待审阅内容"
+                        : workspace.status === "completed"
+                          ? "本次流程已完成"
+                          : "草稿已保存"}{" "}
+                    · {new Date(workspace.updatedAt).toLocaleString("zh-CN")}
+                  </p>
+                </Link>
+                {workspace.settings.specification.medium === "short_drama" && (
+                  <Link
+                    href={`/screenplays/${workspace.id}/series`}
+                    aria-describedby={`title-${workspace.id}`}
+                    className={`${WRITING_BUTTON} mt-4 inline-flex min-h-11 items-center justify-center`}
+                  >
+                    全剧成片
+                  </Link>
+                )}
+              </article>
             );
           })}
         </div>
       )}
-      <p className="text-muted-foreground text-xs">
-        写作、审稿和下载不会生成媒体。正式制作仍需在制片人中审阅角色、分镜和成片。
-      </p>
     </div>
   );
 }

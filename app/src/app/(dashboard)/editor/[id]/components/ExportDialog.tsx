@@ -12,6 +12,7 @@ import { ReviewReportSection } from "./export-dialog/ReviewReportSection";
 import { ExportForm } from "./export-dialog/ExportForm";
 import type { ExportDialogProps } from "./export-dialog/types";
 import { ExportVerificationSummary } from "@/components/export-verification-summary";
+import { ExportDeliveryPanel } from "./export-dialog/ExportDeliveryPanel";
 
 // 子组件与类型已拆分到 export-dialog/ 目录（纯结构拆分，行为不变）；
 // 此处原样再导出，既有 import 路径（"./ExportDialog"）不变。
@@ -100,6 +101,7 @@ export function ExportDialog({
               <ExportVerificationSummary
                 verification={exportStatus.verification}
               />
+              <ExportDeliveryPanel projectId={projectId} />
               <button
                 onClick={onRetry}
                 className="bg-secondary hover:bg-secondary/80 rounded-lg px-4 py-2"

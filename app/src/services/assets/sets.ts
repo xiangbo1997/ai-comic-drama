@@ -11,6 +11,7 @@ import {
   lockAsset,
   snapshotInclude,
 } from "./store";
+import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 
 function view(row: LibraryAssetSet): AssetSet {
   return {
@@ -99,6 +100,10 @@ export async function saveProjectAssetSet(
                   variantName: variant.name,
                   mediaId: image.id,
                   contentHash: image.contentHash,
+                  ...(kind === "character" &&
+                    variant.axes.intent === CHARACTER_SHEET_INTENT && {
+                      imageLayout: CHARACTER_SHEET_INTENT,
+                    }),
                 },
               ]
             : [];

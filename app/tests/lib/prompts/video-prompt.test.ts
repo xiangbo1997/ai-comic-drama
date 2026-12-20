@@ -237,6 +237,18 @@ describe("buildVideoScenePrompt — realistic vs anime 负面分支", () => {
     expect(out).not.toContain("photorealistic rendering");
   });
 
+  it("中文写实项目值与图片端使用同一真人写实风格", () => {
+    const localized = buildVideoScenePrompt({
+      description: "人物在客厅抬头",
+      style: "国产都市写实风格",
+      shotType: "中景",
+    });
+    expect(localized).toMatch(/photorealistic cinematic film look/i);
+    expect(localized).toContain("cartoon");
+    expect(localized).toContain("anime");
+    expect(localized).not.toContain("consistent 2D anime aesthetic");
+  });
+
   it("负面词合并后不超过 9 条", () => {
     const out = buildVideoScenePrompt({ description: "x", style: "realistic" });
     const idx = out.indexOf("Avoid:");

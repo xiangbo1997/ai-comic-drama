@@ -1,11 +1,15 @@
 import { z } from "zod";
+import {
+  VIDEO_BOARD_MAX_SHOTS,
+  videoBoardDirectionSchema,
+} from "@/lib/video-board-direction";
 import type { AssetSetMember } from "@/lib/assets/sets";
 import type { VideoBoardReference } from "@/lib/video-board-references";
 import { VideoBoardReferenceZ } from "@/lib/video-board-references";
 export type { VideoBoardReference } from "@/lib/video-board-references";
 
 const id = z.string().min(1).max(160);
-const aspect = z.enum(["9:16", "16:9", "1:1"]);
+const aspect = z.enum(["9:16", "16:9", "1:1", "21:9", "4:3", "3:4"]);
 const reference = VideoBoardReferenceZ.strict();
 const params = {
   duration: z.number().int().min(1).max(60),
@@ -13,14 +17,41 @@ const params = {
   videoConfigId: id.optional(),
   candidateCount: z.number().int().min(1).max(4).optional(),
 };
+// 文件中的原镜号仅用于溯源，不得作为数据库 Scene ID 或已审核的资产凭据。
+const sourceKey = z.string().trim().min(1).max(200);
+const shotSourceSchema = z
+  .object({
+    episodeId: sourceKey,
+    sceneId: sourceKey,
+    segmentId: sourceKey,
+    shotId: sourceKey,
+    startMs: z.number().int().nonnegative(),
+    endMs: z.number().int().positive(),
+    revisionId: sourceKey.optional(),
+    sourceBasis: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (item) => item.endMs > item.startMs,
+    "来源镜头的结束时间必须晚于起点"
+  );
+
 export const videoBoardCardSchema = z
   .object({
     id,
     title: z.string().max(160),
     prompt: z.string().max(48_000),
+    direction: videoBoardDirectionSchema.optional(),
     references: z.array(reference).max(80),
     ...params,
     sourceSceneIds: z.array(id).max(200),
+    shotSources: z
+      .array(shotSourceSchema)
+      .max(VIDEO_BOARD_MAX_SHOTS)
+      .optional(),
     sourceSnapshots: z
       .array(
         z
@@ -48,6 +79,20 @@ export const videoBoardDocumentSchema = z
     defaults: z.object(params).strict(),
     cards: z.array(videoBoardCardSchema).max(100),
     assetSetId: id.optional(),
+    // 导入差异只用于提示。不能作为素材来源、审核凭据或模型指令。
+    importWarnings: z
+      .array(
+        z
+          .object({
+            cardId: id,
+            kind: z.enum(["character", "location", "prop"]),
+            name: z.string().min(1).max(500),
+            message: z.string().min(1).max(500),
+          })
+          .strict()
+      )
+      .max(5000)
+      .optional(),
   })
   .strict()
   .superRefine((document, ctx) => {
@@ -114,7 +159,21 @@ export const videoBoardSaveSchema = z.union([
 export type VideoBoardDocument = z.infer<typeof videoBoardDocumentSchema>;
 export type VideoBoardCard = z.infer<typeof videoBoardCardSchema>;
 export type VideoBoardSave = z.infer<typeof videoBoardSaveSchema>;
+export interface EpisodeBoardSource {
+  scope: string;
+  episodeId: string;
+  version: number;
+  revisionId: string;
+  href: string;
+  warnings: Array<{
+    cardId: string;
+    name: string;
+    kind: "character" | "location" | "prop";
+    message: string;
+  }>;
+}
 export interface VideoBoardWorkspace {
+  episodeSource?: EpisodeBoardSource;
   id: string;
   version: number;
   document: VideoBoardDocument;

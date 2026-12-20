@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AssetKind } from "./types";
+import type { AssetDecision } from "./importance";
 
 export const SCRIPT_INTAKE_URL = "/api/assets/script-intake";
 export const SCRIPT_INTAKE_MAX_CHARS = 80_000;
@@ -107,6 +108,7 @@ export interface ScriptIntakeSaved extends ScriptIntakeAsset {
 export interface ScriptIntakeResult {
   candidates: ScriptIntakeCandidate[];
   warnings: string[];
+  decisions?: AssetDecision[];
   comparedWith?: string;
   removed?: Array<{ kind: AssetKind; name: string }>;
 }

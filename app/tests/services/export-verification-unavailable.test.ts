@@ -50,6 +50,11 @@ describe("媒体工具不可用或超时保持未知", () => {
       expect(result.verification).toMatchObject({
         technicalStatus: "unknown",
         deliveryStatus: "needs_review",
+        metrics: null,
+        findings: [],
+        checks: expect.arrayContaining([
+          expect.objectContaining({ key: "media_audit", status: "unknown" }),
+        ]),
       });
     }
   );

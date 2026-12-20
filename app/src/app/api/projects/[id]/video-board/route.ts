@@ -10,7 +10,12 @@ export function GET(request: NextRequest, { params }: Context) {
   return writingApi(
     request,
     async (userId) => ({
-      board: await readVideoBoardWorkspace(userId, (await params).id),
+      board: await readVideoBoardWorkspace(
+        userId,
+        (await params).id,
+        undefined,
+        true
+      ),
     }),
     "storyboard"
   );

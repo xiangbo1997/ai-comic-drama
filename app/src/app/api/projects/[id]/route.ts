@@ -103,6 +103,16 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    if (request.nextUrl.searchParams.get("view") === "video-edit-settings") {
+      const project = await prisma.project.findFirst({
+        where: { id, userId: session.user.id },
+        select: { generationParams: true, coverImageUrl: true, seriesId: true },
+      });
+      return project
+        ? NextResponse.json(project)
+        : NextResponse.json({ error: "作品不存在" }, { status: 404 });
+    }
+
     // 归属校验放在回收之前：先确认项目属于当前用户，避免对他人项目做写操作
     const owned = await prisma.project.findFirst({
       where: { id, userId: session.user.id },

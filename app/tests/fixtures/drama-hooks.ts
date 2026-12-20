@@ -154,3 +154,16 @@ export function hookVerdict() {
     summary: "本集可理解地兑现阻止封门，再由核账结果引出新问题。",
   };
 }
+
+export function hookReferenceVerdict() {
+  const verdict = hookVerdict();
+  return {
+    ...verdict,
+    dimensions: verdict.dimensions.map((dimension) => ({
+      ...dimension,
+      evidence: dimension.evidence.map(
+        ({ sceneIndex, field }) => `${sceneIndex}.${field}`
+      ),
+    })),
+  };
+}

@@ -35,6 +35,7 @@ vi.mock("@/services/screenplay/store", () => ({
   readWritingWorkspace: vi.fn(async () => ({ id: "w1" })),
   updateWritingWorkspace: vi.fn(),
   editWritingArtifact: vi.fn(),
+  saveWritingArtifactDraft: vi.fn(async () => ({ id: "w1" })),
   saveWritingScriptDraft: vi.fn(async () => ({ id: "w1" })),
   startWritingJob: vi.fn(),
   confirmWritingRequirements: vi.fn(async () => ({ id: "w1" })),
@@ -414,5 +415,33 @@ it("个人 Skill 库操作按当前登录账号执行", async () => {
     "owner",
     id,
     1
+  );
+});
+
+it("首稿请求只允许手动创作阶段并按会话归属写入", async () => {
+  const body = {
+    unitKey: "global",
+    kind: "skeleton",
+    expectedVersion: 3,
+    text: "  林秀兰保住老店。\n",
+  };
+  const send = (input: unknown) =>
+    command(req("/api/screenplays/w1/artifact-draft", "POST", input), {
+      params: Promise.resolve({ path: ["w1", "artifact-draft"] }),
+    });
+  for (const invalid of [
+    { kind: "idea" },
+    { kind: "script" },
+    { text: " " },
+    { expectedVersion: 0 },
+  ])
+    expect((await send({ ...body, ...invalid })).status).toBe(400);
+  expect(
+    (await send({ ...body, userId: "other", confirmed: true })).status
+  ).toBe(200);
+  expect(store.saveWritingArtifactDraft).toHaveBeenCalledExactlyOnceWith(
+    "owner",
+    "w1",
+    body
   );
 });

@@ -7,6 +7,13 @@ const client = new QueryClient({
 });
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
-    <VideoBoardWorkspace projectId="board-project" />
+    <VideoBoardWorkspace
+      projectId={
+        new URLSearchParams(location.search).get("workspace") ===
+        "video-generation"
+          ? "video-generation-board-project"
+          : "board-project"
+      }
+    />
   </QueryClientProvider>
 );

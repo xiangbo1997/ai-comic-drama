@@ -1,8 +1,10 @@
 import type { AssetSet } from "@/lib/assets/sets";
-import { estimateSpeechSeconds } from "@/lib/shot-timing";
 import { stableHash, stableStringify } from "@/lib/stable-hash";
 import {
   buildTimedEpisode,
+  assertTimedCues,
+  timedSpeechBudgetMs,
+  timedSpeechDelivery,
   isTimedDurationWarning,
   type SourceEpisode,
   type TimedDirectorOptions,
@@ -11,6 +13,7 @@ import {
 } from "@/lib/timed-storyboard";
 import {
   storyboardReplanSchema,
+  suggestTimedBeat,
   type StoryboardReplan,
   type TimedDirectionState,
 } from "@/lib/timed-storyboard-direction";
@@ -22,15 +25,7 @@ const evidencePattern =
 const offscreen = /电话|画外|旁白|OS|VO/iu;
 const person = (speaker: string) => speaker.replace(/[（(].*$/u, "").trim();
 
-export function directorSpeechMs(shot: TimedShot, speed?: number) {
-  if (!shot.dialogue) return 0;
-  const text = shot.dialogue;
-  const punctuation = (text.match(/[，、,：:；;。？！?!…]/gu) ?? []).length;
-  const pacing = speed
-    ? (estimateSpeechSeconds(text) * 2.5) / speed
-    : estimateSpeechSeconds(text);
-  return shot.measuredSpeechMs ?? Math.ceil(pacing * 1000 + punctuation * 130);
-}
+export const directorSpeechMs = timedSpeechBudgetMs;
 
 export function storyboardDirectorInput(
   board: TimedEpisode,
@@ -133,10 +128,27 @@ export function storyboardDirectorInput(
 
 type DirectorInput = ReturnType<typeof storyboardDirectorInput>;
 
-export function storyboardDirectorPrompt(input: DirectorInput) {
+export function storyboardDirectorPrompt(
+  input: DirectorInput,
+  compact = false
+) {
+  const cues = `先辨认冲突、爆发、揭示、关键道具、反转、悬念，再按信息量、实读、动作和反应预算时长，不平均分配。每镜 direction.beat 选 conflict/outburst/reveal/prop/reversal/suspense/reaction/setup。cut 写具体切点，cutReason 说明此刻为什么转移观众注意力；保留长镜时写明维持构图的理由。除纯景物外，为出镜主体写 acting，逐人按年龄、性格及当下所知写 name、emotion、emotion_intensity（0–1）、facial_expression、eye_direction（指向对象）、body_language、speaking_style、movement_speed、emotional_transition。performance 串起动作起势、接触、完成和镜末姿势，不能用运镜代替表演。
+direction.audio 写 delivery（onscreen、offscreen、narration 或无对白 silent）、ambient、sfx、music；没有的声音填“无”。电话、画外说话者、旁白和听者反应不让画中人物跟读。有台词的 speechStartMs 与 speechEndMs 成对给出，镜内相对毫秒，容纳原声实读与标点，留出 pauseMs，禁止截掉尾句。
+有明确依据时在 initial 和 changes 保留同一 instanceId 和人物 gazeTarget，道具记录 hand（left/right/both/none/unknown）、orientation、isOpen、inUse 和 handover。交接须展示双方接触再松手。画外或遮挡不代表物件消失。`;
+  if (compact)
+    return `你为竖屏漫剧做可直接拍摄的分镜。只返回一个 JSON 对象，文字字段用一短句。不要重抄对白、原文、推理或模板。
+${cues}
+结构如下。方括号数组按原顺序填，每个场和段至少一镜。没有道具、人物、文字或变化就用空数组或省略可选的 changes。毫秒为整数。
+{"scenes":[{"id":"","anchor":"空间基准","opening":"首镜画面","axis":"视线轴","rationale":"时长分配","initial":{"characters":[{"name":"","position":"","facing":"","gaze":"","pose":""}],"props":[{"name":"","holder":null,"position":"","state":""}],"light":"","background":""},"segments":[{"shots":[{"units":["原文单位ID"],"durationMs":4000,"size":"近景","camera":"固定","visual":"可见画面","sound":"可听声音","direction":{"intent":"要传达什么","focus":"看哪里","framingReason":"景别理由","cameraPosition":"可定位的机位","axisSide":"A","performance":"可演动作","cut":"接下一镜的切点","role":"action","characters":[{"name":"","framing":"画内位置"}],"props":["道具全名"],"performanceMs":1100,"pauseMs":0},"changes":{"props":[{"name":"","holder":null,"position":"","state":""}]},"layers":[]}]}]}]}
+scenes.id、units 只能用提供的 ID，全部原文单位按顺序恰好覆盖一次。每镜只绑定同一句的连续对白。可把相邻且同时发生的动作放在一镜。镜长须容纳对白或动作的较长者加停顿，没有语速标注时按每秒约 2.5 字，标注 speechRate 可用 2–7。performanceMs 至少为第一条动作 1000，加每条额外动作 650。每段不超过 budget.clipSec。所有镜长之和落在 budget.minMs 与 budget.maxMs 内，优先接近 targetMs。
+size 用大远景、远景、全景、中景、中近景、近景、特写、大特写之一。role 用 space、speaker、reaction、detail、pause、action、pov 之一。axisSide 用 A、B 或 neutral。跨轴先用中性镜。先用可见异常或动作牵引观看，切点跟随信息或眼神变化。用道具细节、人物反应和画面结果交代因果。旁白和画外对白不新增出镜人物。
+本场出镜角色及道具先在 initial 登记，direction、changes、layers 复用完全相同的名称。visual 写到的人物或道具须登记出镜。环境背景写在 background 或 visual。changes 仅写本镜实际发生的状态变化，同地连续场保持道具终态。人物固定脸型与服装按素材设定。
+有需要读到的原文字样，在关联动作镜的 layers 写 {"prop":"登记的道具全名","sourceLine":1,"text":"原文逐字片段","x":0.2,"y":0.4,"width":0.6,"height":0.15,"startMs":300,"endMs":3000}。坐标归一化，起止以镜内毫秒计。逐条覆盖 requiredEvidence，留出至少 900 毫秒且每字 130 毫秒。visual、开场和空间描述写留白位置，原字只出现在文字层。例子中的值按实际场景替换。`;
   return `在写镜头前先按本集目标、场次偏好时长和原文必需动作，分配场、生成段、镜预算。整体规划后才输出完整 JSON，逐场逐段给出镜头。每场 rationale 说明时长取舍。超限时重新组织镜头，例如让反应镜承接原对白、把可同时发生的动作放在同一镜，保留因果及所有原文单位，禁止只改 durationMs。输出结构 ${JSON.stringify(z.toJSONSchema(storyboardReplanSchema))}。
+${cues}
 每镜用 direction 分别写信息意图、注意焦点、景别理由、相对可定位的机位、轴线侧、主体动作和通向下一镜的切点。先用空间镜确立必要地理关系，中景表现互动，中近景呈现关系变化，近景看表情，特写看手、眼睛、道具或文字。对峙可用同轴正反过肩，发现可用主观镜头。按叙事功能切镜。重要对白尽量跨说话者与听者反应或手部细节，留出有价值的停顿，冲突通过距离、焦点、构图或动作强化。对白可以留在画外并落在反应镜上。
 units 必须按输入顺序覆盖全部原文单位且恰好一次。每镜至多一个连续对白块，同一句的相邻片段可合并。动作相容时可与同镜对白并行。空 units 仅供已知空间、无新增事件的反应、细节、主观和停顿镜。给 performanceMs 预留可真实完成的动作时间，pauseMs 是动作和对白之外的停顿。角色和物品名称沿用原文。initial 为演员与物品的场内初始位置、持有人、状态和光源，characters 写本镜实际出画的角色及屏幕位置，props 写本镜可见的道具。changes 只记录本镜发生的状态变化，未列出的角色、道具、光源、陈设及破坏延续上一镜终态。跨生成段同样继承；同地连续场也要承接。跨轴先安排中性建立镜。
+输出前逐镜检查资产名。direction.characters、direction.props、changes 和 layers 引用的名称必须逐字来自本场 initial，人物尚未入画或道具尚在画外时也需在 initial 登记其初始位置。同一资产只用一个名称。例如 initial 若写「白黑小票机」，direction.props 也写「白黑小票机」。玻璃、门框、窗帘等环境陈设只写 visual 或 background，除非原文明确登记为需要操作的道具。
 所有原文明确需要读到的证据逐字放进 layers。requiredEvidence 是已识别的强制项，也要检查其他原文行。layers 的坐标是归一化矩形，时间是镜内毫秒，给拍摄区域正视角度、无反光无遮挡和阅读时间。visual 只描述无字底板。没有原文字样时禁止编造，画面只展现物件。
 ${input.sd15 ? "即梦 15 秒预设：每段恰好 15000ms，3–5 镜，每镜 2500–5000ms。以戏剧转折、情绪落点和场景切换分段。台词逐字保留，每镜最多25字，按情绪采用每秒2–7字，标记 speechRate。每段给 hook、function、blocking（ASCII）和关键承接。每镜给 motion 和 reference，每场 cast 记录首次出现角色的固定 look 和 voice，使用已确认的资产标签或从原文稳定补全脸型、发型、服装、配饰、色系，音色描述含年龄感、质感、基准语速。visual 自包含，复用已有档案。为短于3秒的镜头标注生成3秒后按时间码裁切。只有实际能承接的同轴同构图镜头使用上镜尾帧，真正换机位时仍继承动作状态。按剧情写动态与分层音效，已知原声逐字保留，不添加解说、BGM 或字幕。画面风格以用户指定和剧本为准。" : ""}`;
 }
@@ -147,6 +159,12 @@ function check(condition: unknown, message: string): asserts condition {
 
 function uniqueNames(items: string[]) {
   return new Set(items).size === items.length;
+}
+
+function resolveShotAssetName(name: string, registered: string[]) {
+  if (registered.includes(name) || name.length < 2) return name;
+  const matches = registered.filter((entry) => entry.includes(name));
+  return matches.length === 1 ? matches[0] : name;
 }
 
 function assertMentions(
@@ -165,13 +183,28 @@ function assertMentions(
   check(!omitted, `${label} 提到「${omitted}」，但出镜清单未登记。`);
 }
 
+function validateProps(props: TimedDirectionState["props"], id: string) {
+  for (const prop of props) {
+    if (
+      !prop.holder &&
+      prop.hand &&
+      prop.hand !== "unknown" &&
+      prop.hand !== "none"
+    )
+      throw new Error(`${id} 的「${prop.name}」未指定持有人，不能标记为手持。`);
+  }
+}
+
 function applyChanges(
   state: TimedDirectionState,
   changes: StoryboardReplan["scenes"][number]["segments"][number]["shots"][number]["changes"],
   hasAction: boolean,
   id: string
 ): TimedDirectionState {
-  function merge<T extends { name: string }>(prior: T[], patches: T[] = []) {
+  function merge<T extends { name: string; instanceId?: string }>(
+    prior: T[],
+    patches: T[] = []
+  ) {
     const names = patches.map(({ name }) => name);
     check(
       uniqueNames(names) &&
@@ -179,9 +212,20 @@ function applyChanges(
       `${id} 状态变化引用了重复或未登记的资产。`
     );
     const byName = new Map(patches.map((item) => [item.name, item]));
-    return prior.map((item) => byName.get(item.name) ?? item);
+    return prior.map((item) => {
+      const patch = byName.get(item.name);
+      if (!patch) return item;
+      check(
+        !item.instanceId ||
+          !patch.instanceId ||
+          item.instanceId === patch.instanceId,
+        `${id} 的「${item.name}」实例不一致，请沿用场内登记的资产。`
+      );
+      return { ...item, ...patch };
+    });
   }
   const props = merge(state.props, changes?.props);
+  validateProps(props, id);
   const light = changes?.light ?? state.light;
   const background = changes?.background ?? state.background;
   check(
@@ -266,6 +310,12 @@ export function applyStoryboardDirection(
     const text = lines.map((line) => line.text).join("\n");
     const characters = candidate.initial.characters.map(({ name }) => name);
     const props = candidate.initial.props.map(({ name }) => name);
+    validateProps(candidate.initial.props, scene.id);
+    const instances = [
+      ...candidate.initial.characters,
+      ...candidate.initial.props,
+    ].flatMap((item) => (item.instanceId ? [item.instanceId] : []));
+    check(uniqueNames(instances), `${scene.id} 人物或道具实例重复。`);
     check(
       uniqueNames(characters) && uniqueNames(props),
       `${scene.id} 场内人物或道具重复。`
@@ -387,7 +437,16 @@ export function applyStoryboardDirection(
         );
         const dialogue = speech.map((unit) => unit.dialogue).join("");
         const action = next.filter((unit) => unit.action);
-        const direction = draft.direction;
+        const direction = {
+          ...draft.direction,
+          characters: draft.direction.characters.map((entry) => ({
+            ...entry,
+            name: resolveShotAssetName(entry.name, characters),
+          })),
+          props: draft.direction.props.map((name) =>
+            resolveShotAssetName(name, props)
+          ),
+        };
         if (input.sd15 && direction.reference === "previous_tail")
           check(
             lastShot?.direction?.axisSide === direction.axisSide &&
@@ -397,11 +456,16 @@ export function applyStoryboardDirection(
           );
         const visible = direction.characters.map(({ name }) => name);
         check(
-          uniqueNames(visible) &&
-            uniqueNames(direction.props) &&
-            visible.every((name) => characters.includes(name)) &&
-            direction.props.every((name) => props.includes(name)),
-          `${shotId} 出镜角色或道具未在开场状态登记。`
+          uniqueNames(visible) && uniqueNames(direction.props),
+          `${shotId} 出镜角色或道具重复登记。`
+        );
+        const unregistered = [
+          ...visible.filter((name) => !characters.includes(name)),
+          ...direction.props.filter((name) => !props.includes(name)),
+        ];
+        check(
+          unregistered.length === 0,
+          `${shotId} 出镜资产「${unregistered.join("、")}」未在开场状态登记。请使用本场已登记的全名。`
         );
         assertMentions(draft.visual, characters, visible, shotId);
         assertMentions(draft.visual, props, direction.props, shotId);
@@ -468,6 +532,39 @@ export function applyStoryboardDirection(
           `${shotId} 的对白、动作或停顿超过镜头预算，请重新编排声画。`
         );
         const speaker = firstSpeech?.speaker;
+        const delivery = timedSpeechDelivery(speaker, dialogue, visible);
+        direction.beat ??= suggestTimedBeat(
+          [
+            direction.intent,
+            ...action.map((unit) => unit.action),
+            dialogue,
+          ].join(" "),
+          direction.role === "reaction"
+        );
+        direction.cutReason ??= direction.intent;
+        direction.audio ??= {
+          delivery,
+          ambient: "沿用现场底声",
+          sfx: draft.sound.trim() ? "按原声音说明" : "无",
+          music: "无",
+        };
+        if (
+          speechMs &&
+          direction.audio.speechStartMs === undefined &&
+          direction.audio.speechEndMs === undefined
+        ) {
+          direction.audio = {
+            ...direction.audio,
+            speechStartMs: 0,
+            speechEndMs: speechMs,
+          };
+        }
+        assertTimedCues(
+          { id: shotId, dialogue, speaker, measuredSpeechMs: measured },
+          direction,
+          draft.durationMs,
+          speechMs
+        );
         if (direction.role === "reaction" && speaker) {
           check(
             visible.some((name) => name !== person(speaker)),
@@ -475,7 +572,10 @@ export function applyStoryboardDirection(
           );
         }
         const layers = evidenceLayers(
-          draft.layers,
+          draft.layers.map((layer) => ({
+            ...layer,
+            prop: resolveShotAssetName(layer.prop, props),
+          })),
           lines,
           direction.props,
           propAssets,

@@ -1,4 +1,10 @@
 import { assetQuickVariant } from "@/lib/assets/authoring";
+import {
+  CHARACTER_SHEET_INTENT,
+  CHARACTER_SHEET_LABEL,
+  CHARACTER_SHEET_LAYOUT,
+  CHARACTER_SHEET_RATIOS,
+} from "@/lib/assets/character-sheet";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getUserImageConfig } from "@/lib/ai-config";
@@ -116,8 +122,11 @@ export function buildAssetVisualPrompt(
     axes.axis === "造型";
   const characterView =
     kind === "character" && isDerived && intent === "character-view";
-  const instruction =
-    kind === "character"
+  const characterSheet =
+    kind === "character" && isDerived && intent === CHARACTER_SHEET_INTENT;
+  const instruction = characterSheet
+    ? CHARACTER_SHEET_LAYOUT
+    : kind === "character"
       ? characterView
         ? "生成参考中同一个人的指定独立视图。固定脸型、五官、发型、年龄感、体型、辨识点和画风，不更换服装及配饰；只改变指定视角或取景。单张图只出现一次该人物，不生成三视图拼图、九宫格或多个角度并排；背面视图不强行回头露脸。"
         : wardrobe
@@ -137,11 +146,13 @@ export function buildAssetVisualPrompt(
     projectStyle &&
       `${projectStyle === "realistic" ? "项目制作风格为真人实拍。人物、服装、场景、道具以实际摄影的材质和光线呈现。" : ""}沿用以下项目风格：${getStylePrefix(projectStyle)}`,
     instruction,
-    kind === "character"
-      ? "同图只出现一个人物的一套造型，不额外拼接多套服装、面部特写、配色板或比例尺。毛发、服装配色、材质及标志性配饰按已确认设定和本次造型覆盖规则呈现，未指定的细节不冒充已确认。取景服从主体构图，不自动扩展为全身或多视角研究板。"
-      : kind === "location"
-        ? "只生成本次机位的一张空间视图，不自动拼接四视图、俯视布局图或文字研究板；门窗、出入口、主要陈设在空间坐标中的前后左右关系与通路按已确认设定保持一致，不以镜像冒充不同机位。沿用空间尺度与陈设比例，按本次时段和光照设定呈现主光方向。"
-        : "本次只生成指定视角和状态的一件道具，不自动拼接三视图或不同状态；局部特写和持握尺度仍按本次构图及允许接触范围呈现。",
+    characterSheet
+      ? ""
+      : kind === "character"
+        ? "同图只出现一个人物的一套造型，不额外拼接多套服装、面部特写、配色板或比例尺。毛发、服装配色、材质及标志性配饰按已确认设定和本次造型覆盖规则呈现，未指定的细节不冒充已确认。取景服从主体构图，不自动扩展为全身或多视角研究板。"
+        : kind === "location"
+          ? "只生成本次机位的一张空间视图，不自动拼接四视图、俯视布局图或文字研究板；门窗、出入口、主要陈设在空间坐标中的前后左右关系与通路按已确认设定保持一致，不以镜像冒充不同机位。沿用空间尺度与陈设比例，按本次时段和光照设定呈现主光方向。"
+          : "本次只生成指定视角和状态的一件道具，不自动拼接三视图或不同状态；局部特写和持握尺度仍按本次构图及允许接触范围呈现。",
     kind === "character" && framing?.endsWith("全身")
       ? "全身取景从头顶到鞋底完整入画，保留上下留边。"
       : "",
@@ -198,15 +209,21 @@ export async function createAssetGenerationPlan(
   const viewIntent = variant.axes.intent;
   const characterView =
     asset.kind === "character" && viewIntent === "character-view";
+  const characterSheet =
+    asset.kind === "character" &&
+    derived &&
+    viewIntent === CHARACTER_SHEET_INTENT;
   const view = variant.axes.view;
   if (
     characterView &&
     (typeof view !== "string" || !view.trim() || view.length > 300)
   )
     throw new AssetStoreError("请先填写角色视图的视角或取景", 400);
-  const framing = characterView
-    ? characterViewFraming(view as string)
-    : input.framing;
+  const framing = characterSheet
+    ? CHARACTER_SHEET_LABEL
+    : characterView
+      ? characterViewFraming(view as string)
+      : input.framing;
   if (characterView && input.framing && input.framing !== framing)
     throw new AssetStoreError(
       `此角色视图请使用${framing}构图，或先修改视角或取景`,
@@ -221,10 +238,20 @@ export async function createAssetGenerationPlan(
   const imageOption = assetImageOptions(config).find(
     (option) => option.value === input.aspectRatio
   );
+  if (
+    characterSheet &&
+    (!CHARACTER_SHEET_RATIOS.some((ratio) => ratio === input.aspectRatio) ||
+      (input.framing && input.framing !== framing))
+  )
+    throw new AssetStoreError(
+      "四栏视频角色参考图须使用横向画幅及四栏构图",
+      400
+    );
   if (framing && !imageOption)
     throw new AssetStoreError("该模型无法请求此画幅，请重新选择出图规格");
   if (
     framing &&
+    !characterSheet &&
     !(ASSET_FRAMINGS[asset.kind] as readonly string[]).includes(framing)
   )
     throw new AssetStoreError("请选择当前资产类型支持的构图", 400);

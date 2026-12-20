@@ -17,6 +17,9 @@ import type {
 const POLL_INTERVAL_MS = 2000;
 const MAX_POLLS = 90; // 通用轻任务最多等待 3 分钟
 const DRAMA_SCRIPT_MAX_POLLS = 480; // 最多 3 轮长文本生成，每轮至多 5 分钟
+type DramaScriptRequest =
+  | DramaScriptInput
+  | { reviewDraftTaskId: string; draft: DramaScriptArtifact };
 
 /** 短剧脚本记录（含 DB 元字段 + scriptDoc 主体） */
 export interface ShortDramaScriptRecord {
@@ -41,7 +44,8 @@ export interface ShortDramaScriptRecord {
 export class DramaScriptGenerationError extends Error {
   constructor(
     message: string,
-    readonly rejectedDraft?: DramaScriptArtifact
+    readonly rejectedDraft?: DramaScriptArtifact,
+    readonly taskId?: string
   ) {
     super(message);
     this.name = "DramaScriptGenerationError";
@@ -54,12 +58,16 @@ export class DramaScriptGenerationError extends Error {
  */
 async function generateDramaScript(
   projectId: string,
-  input: DramaScriptInput
+  input: DramaScriptRequest
 ): Promise<{ scriptId: string } & DramaScriptArtifact> {
   const startRes = await fetch(`/api/projects/${projectId}/drama-script`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify(
+      "reviewDraftTaskId" in input
+        ? { reviewDraftTaskId: input.reviewDraftTaskId }
+        : input
+    ),
   });
   if (!startRes.ok) {
     const err = await startRes.json().catch(() => ({}));
@@ -86,7 +94,8 @@ async function generateDramaScript(
     if (data.status === "FAILED") {
       throw new DramaScriptGenerationError(
         data.error ?? "短剧脚本生成失败",
-        data.rejectedDraft
+        data.rejectedDraft,
+        taskId
       );
     }
   }
@@ -179,6 +188,7 @@ export function useDramaScript(
   const listQuery = useQuery<{
     scripts: ShortDramaScriptRecord[];
     task?: {
+      id: string;
       status: string;
       error?: string;
       rejectedDraft?: DramaScriptArtifact;
@@ -200,11 +210,9 @@ export function useDramaScript(
   });
 
   const generateMutation = useMutation({
-    mutationFn: (input: DramaScriptInput) =>
+    mutationFn: (input: DramaScriptRequest) =>
       generateDramaScript(projectId, input),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey });
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
     onError: (error) => {
       if (recoverTask) void queryClient.invalidateQueries({ queryKey });
       reportError(error, "短剧脚本生成失败");

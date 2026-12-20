@@ -460,8 +460,8 @@ export async function setSystemConfig(
 /**
  * 视频档位单价表（供 services/generation/video-segmenter 的 estimateVideoCost）。
  *
- * 单独给一个 helper 而不是让调用方各自拼 Record：档位键（5/10/15）与配置键的
- * 对应关系只此一处，加档位时不用去 grep 每个调用点。
+ * 单独给一个 helper 而不是让调用方各自拼 Record：基础档位与配置键的对应关系
+ * 只此一处。新供应商档位没有单独定价时，计费层会沿用最高已配置档。
  */
 export async function getVideoTierCosts(): Promise<Record<number, number>> {
   const config = await getSystemConfigs();

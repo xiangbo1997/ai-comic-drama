@@ -176,3 +176,90 @@ it("persists a dialogue offset and rejects one that exceeds the pinned audio win
     await rm(directory, { recursive: true, force: true });
   }
 }, 90_000);
+
+it("imports a local clip, persists its private media and hands it to video synthesis", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "video-edit-file-"));
+  const previous = process.env.ASSET_PRIVATE_DERIVED_DIR;
+  process.env.ASSET_PRIVATE_DERIVED_DIR = join(directory, "storage");
+  try {
+    const { createVideoEditDownloader, importVideoEditClip } =
+      await import("@/services/video-edit-import");
+    const source = join(directory, "clip.mp4");
+    await execute("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=black:s=64x96:r=12:d=2",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      source,
+    ]);
+    const user = await prisma.user.create({
+      data: { email: `video-edit-file-${crypto.randomUUID()}@example.test` },
+    });
+    const project = await prisma.project.create({
+      data: { title: "独立剪辑", userId: user.id },
+    });
+    const bytes = await readFile(source);
+    const upload = (body: Uint8Array) =>
+      new Request("http://localhost", {
+        method: "POST",
+        body: Uint8Array.from(body),
+      });
+    await expect(
+      importVideoEditClip(
+        user.id,
+        project.id,
+        crypto.randomUUID(),
+        "无效.mp4",
+        upload(Buffer.from("bad"))
+      )
+    ).rejects.toMatchObject({ status: 422 });
+    const operationId = crypto.randomUUID();
+    const saved = await importVideoEditClip(
+      user.id,
+      project.id,
+      operationId,
+      "独立片段.mp4",
+      upload(bytes)
+    );
+    const retry = await importVideoEditClip(
+      user.id,
+      project.id,
+      operationId,
+      "独立片段.mp4",
+      upload(bytes)
+    );
+    expect(retry).toEqual(saved);
+    const { timeline, scenes } = await readVideoEditWorkspace(
+      user.id,
+      project.id,
+      false
+    );
+    expect(scenes).toEqual([]);
+    expect(timeline).toEqual(saved.timeline);
+    const [clip] = timeline.clips;
+    expect(clip.importedMedia?.name).toBe("独立片段.mp4");
+    expect(clip.sourceDurationMs).toBe(2_000);
+    const download = createVideoEditDownloader(
+      user.id,
+      timeline.clips,
+      async () => {
+        throw new Error(
+          "Imported files must use their private storage reference"
+        );
+      }
+    );
+    expect(
+      await readFile(await download(clip.videoUrl, "copy.mp4", directory))
+    ).toEqual(bytes);
+  } finally {
+    if (previous === undefined) delete process.env.ASSET_PRIVATE_DERIVED_DIR;
+    else process.env.ASSET_PRIVATE_DERIVED_DIR = previous;
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -1,3 +1,10 @@
+import { seriesTailFrame } from "./series-tail";
+import { seriesImageReferences, seriesVideoInputs } from "./series-continuity";
+import {
+  MUSE_VIDEO_MODEL,
+  isMuseVideoModel,
+  museInputIssue,
+} from "@/lib/muse2api-settings";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import {
@@ -11,6 +18,7 @@ import { getVideoModelCapability } from "@/services/ai/video-capabilities";
 import { supportsVisionReview } from "@/services/agents/vision-reviewer";
 import { estimateVideoCost, clampSceneDuration } from "@/services/generation";
 import { buildVideoScenePrompt } from "@/lib/prompts";
+import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { submitImageJob } from "@/services/generation/jobs/image";
 import { submitVideoJob } from "@/services/generation/jobs/video";
 import {
@@ -89,7 +97,8 @@ export async function describeAssistantCapabilities(input: {
     : undefined;
   const models = {
     image: image?.model ?? "",
-    video: video?.model ?? "",
+    video:
+      video?.model || (video?.protocol === "muse2api" ? MUSE_VIDEO_MODEL : ""),
     llm: llm?.model ?? "",
   };
   const warnings: string[] = [];
@@ -103,6 +112,20 @@ export async function describeAssistantCapabilities(input: {
     warnings,
     imageReady: !!image,
     videoReady: !!video,
+    ...(video?.protocol ? { videoProtocol: video.protocol } : {}),
+    videoInputIssues: Object.fromEntries(
+      project.scenes.map((scene) => [
+        scene.id,
+        video?.protocol === "muse2api"
+          ? video.model?.trim() && !isMuseVideoModel(video.model)
+            ? `Muse 视频模型请选择 ${MUSE_VIDEO_MODEL}（兼容 muse-video / muse-video-2）。`
+            : museInputIssue(scene.duration, 1)
+          : video?.protocol === "jimeng-cli"
+            ? "即梦视频请在视频画板生成，此入口尚未接入原任务续查。"
+            : null,
+      ])
+    ),
+    supportsLastFrame: video?.protocol !== "muse2api",
     imageMaxCost: Math.max(
       prices.COST_IMAGE_NORMAL,
       prices.COST_IMAGE_WITH_REF
@@ -264,8 +287,13 @@ export async function executeAssistantAction(
         sceneCharacters: {
           where: { character: { userId: input.userId } },
           select: {
+            dialogue: true,
             character: {
-              select: { canonicalImageUrl: true, referenceImages: true },
+              select: {
+                name: true,
+                canonicalImageUrl: true,
+                referenceImages: true,
+              },
             },
           },
         },
@@ -278,32 +306,73 @@ export async function executeAssistantAction(
           actualCost: 0,
           artifact: { skipped: true, reason: "已有视频" },
         };
-      if (!scene.imageUrl) throw new Error("该分镜尚无图片，无法生成视频");
-      const next = scene.videoLinkNext
-        ? await prisma.scene.findFirst({
-            where: { projectId: input.projectId, order: { gt: scene.order } },
-            orderBy: { order: "asc" },
-            select: { imageUrl: true },
-          })
-        : null;
+      if (!scene.imageUrl && !input.videoSource)
+        throw new Error("该分镜尚无图片，无法生成视频");
+      const model = await getUserVideoConfig(
+        input.userId,
+        input.options.videoConfigId
+      );
+      if (!model) throw new Error("请先配置视频模型");
+      const muse = model.protocol === "muse2api";
+      const source = input.videoSource;
+      if (source && !muse)
+        throw Error("分镜参考模式需要使用核对过的 Muse 模型。");
+      const tail =
+        source === "previous"
+          ? await seriesTailFrame(input.userId, input.projectId, scene.id)
+          : undefined;
+      const video = source
+        ? await seriesVideoInputs(input, scene.id, source, tail?.image)
+        : undefined;
+      if (video && video.key !== input.referenceKey)
+        throw Error("分镜参考已更新，请重新检查。");
+      // 原声和后期独立配音只选择一种，不能叠出两条相同对白。
+      const lines = [scene.dialogue, scene.narration]
+        .map((value) => value?.trim())
+        .filter((value): value is string => !!value);
+      const useNativeVoice = muse && !scene.audioUrl && lines.length > 0;
+      const speaker = scene.sceneCharacters.find(
+        ({ dialogue }) =>
+          dialogue?.trim() && dialogue.trim() === scene.dialogue?.trim()
+      )?.character.name;
+      const next =
+        scene.videoLinkNext && !muse
+          ? await prisma.scene.findFirst({
+              where: { projectId: input.projectId, order: { gt: scene.order } },
+              orderBy: { order: "asc" },
+              select: { imageUrl: true },
+            })
+          : null;
       const submission = await submitVideoJob(
         input.userId,
         {
           projectId: input.projectId,
           sceneId: scene.id,
-          imageUrl: scene.imageUrl,
+          imageUrl: video ? video.first : scene.imageUrl!,
+          ...(video && {
+            referenceImages: video.images,
+            identityPrompt: video.labels,
+          }),
           prompt: buildVideoScenePrompt({
+            ...(source === "references" && { referenceOnly: true }),
             dialogue: scene.dialogue,
+            ...(useNativeVoice && {
+              nativeVoice: { speaker, narration: scene.narration },
+            }),
+            ...(muse &&
+              resolveStyleId(project.style) === "realistic" && {
+                limitedAnimation: false,
+              }),
             shotType: scene.shotType,
             cameraAngle: scene.cameraAngle,
             lighting: scene.lighting,
             emotion: scene.emotion,
             beatType: scene.beatType,
-            description: scene.description,
+            description: scene.description.replace(/^【同镜续拍】/u, ""),
             style: project.style,
             duration: scene.duration,
             actionBeat: scene.actionBeat,
-            cameraMovement: scene.cameraMovement,
+            cameraMovement: video?.cameraMovement ?? scene.cameraMovement,
             hasLastFrame: !!next?.imageUrl,
           }),
           duration: scene.duration,
@@ -311,7 +380,36 @@ export async function executeAssistantAction(
           videoConfigId: input.options.videoConfigId,
           lastFrameImage: next?.imageUrl ?? undefined,
         },
-        { ...internal, expectedVideoUrl: null }
+        {
+          ...internal,
+          // Muse 单槽排队可能超过普通后台任务等待上限。原任务结束再核算，避免误判未知。
+          ...(muse && { awaitCompletion: true }),
+          expectedVideoUrl: null,
+          ...(video &&
+            source && {
+              seriesVideo: {
+                source,
+                manifest: video.manifest,
+                referenceKey: video.key,
+                ...(tail && {
+                  previousId: tail.previousId,
+                  videoHash: tail.videoHash,
+                }),
+              },
+              beforeUpstream: async () => {
+                await tail?.verify();
+                const current = await seriesVideoInputs(
+                  input,
+                  scene.id,
+                  source,
+                  tail?.image
+                );
+                if (current.key !== video.key)
+                  throw Error("参考素材在提交前发生变化，请重新审核。");
+              },
+            }),
+          ...(useNativeVoice && { nativeVoiceLines: lines }),
+        }
       );
       return awaitOwnTask(input, submission.taskId);
     }
@@ -324,11 +422,11 @@ export async function executeAssistantAction(
       input.options.imageConfigId
     );
     if (!imageConfig) throw new Error("请先配置图像模型");
-    if (
-      input.kind === "repair" &&
-      !getImageProviderCapability(imageConfig.protocol, imageConfig.model)
-        .supportsReferenceImage
-    )
+    const capability = getImageProviderCapability(
+      imageConfig.protocol,
+      imageConfig.model
+    );
+    if (input.kind === "repair" && !capability.supportsReferenceImage)
       throw new Error("当前图像模型不支持参考图修复");
     const anchor = input.anchorSceneId
       ? await prisma.scene.findFirst({
@@ -344,17 +442,52 @@ export async function executeAssistantAction(
               ? [character.canonicalImageUrl]
               : character.referenceImages.slice(0, 1)
           );
+    const maxImages = capability.supportsMultipleReferences
+      ? capability.maxReferenceImages
+      : Number(capability.supportsReferenceImage);
+    const repair =
+      input.kind === "repair"
+        ? {
+            original: scene.imageUrl!,
+            anchor: anchor?.imageUrl ?? undefined,
+            maxImages,
+          }
+        : undefined;
+    const anchorSlot = Number(
+      !!repair?.anchor && repair.anchor !== repair.original
+    );
+    const continuity =
+      !repair || maxImages > 1 + anchorSlot
+        ? await seriesImageReferences(input, scene.id, repair)
+        : undefined;
+    const references = continuity?.references.length
+      ? [...new Set([...refs, ...continuity.references])].slice(
+          0,
+          maxImages - anchorSlot
+        )
+      : refs;
     const submission = await submitImageJob(
       input.userId,
       {
         projectId: input.projectId,
         sceneId: scene.id,
-        prompt: scene.description,
+        prompt: [
+          continuity?.prompt || scene.description,
+          input.kind === "repair" && input.note
+            ? "连续性修复硬约束：以当前画面为底稿，只修正下列指定问题。不得改变未提及的构图、站位、服装、道具形状、颜色、文字、金额、页码或背景。先逐项对照前镜锚图，再输出同一镜头的自然画面。修复目标：" +
+              input.note +
+              (/(?:售|标识|贴纸|贴)/u.test(input.note)
+                ? " 门框标识必须是边线水平垂直的红色矩形纸，四角直角，正面平贴，严禁菱形、六边形、圆形或斜贴。"
+                : "")
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
         style: project.style,
         aspectRatio,
         imageConfigId: input.options.imageConfigId,
         count: 1,
-        referenceImages: refs,
+        referenceImages: references,
         iterate: input.kind === "repair",
         note: input.note,
         iterationAnchorUrl: anchor?.imageUrl ?? undefined,
@@ -362,6 +495,24 @@ export async function executeAssistantAction(
       {
         ...internal,
         expectedSceneImageUrl: input.kind === "repair" ? scene.imageUrl : null,
+        ...(repair &&
+          continuity?.trusted &&
+          continuity.references.length > 0 && {
+            beforeUpstream: async () => {
+              const latest = await seriesImageReferences(
+                input,
+                scene.id,
+                repair
+              );
+              if (
+                !latest.trusted ||
+                latest.prompt !== continuity.prompt ||
+                JSON.stringify(latest.attachments) !==
+                  JSON.stringify(continuity.attachments)
+              )
+                throw Error("修复参考素材在提交前发生变化，请重新审核。");
+            },
+          }),
       }
     );
     return awaitOwnTask(input, submission.taskId);

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AssetDecisions } from "./AssetDecisions";
 import {
   SCRIPT_INTAKE_URL,
   type ScriptIntakeAsset,
@@ -153,10 +154,13 @@ export function ScriptIntakeReview({ task }: { task: ScriptIntakeTask }) {
         ))}
         {!result.candidates.length && (
           <p className="text-muted-foreground text-sm">
-            没有提取到带原文依据的资产。可以检查所选集段或换一份剧本。
+            {result.decisions?.length
+              ? "本次没有需要单独入库的资产。可展开提取依据，核对略过的内容。"
+              : "没有提取到带原文依据的资产。可以检查所选集段或换一份剧本。"}
           </p>
         )}
       </header>
+      <AssetDecisions decisions={result.decisions} />
       {!!unsaved.length && (
         <Button
           type="button"

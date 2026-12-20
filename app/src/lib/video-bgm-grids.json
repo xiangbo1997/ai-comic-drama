@@ -1,0 +1,149 @@
+{
+  "calm-singing-bells": {
+    "bpm": 118,
+    "periodMs": 510,
+    "firstMs": 170,
+    "confidence": 0.29,
+    "analyzedMs": 120000
+  },
+  "calm-delicate": {
+    "bpm": 122,
+    "periodMs": 490,
+    "firstMs": 0,
+    "confidence": 0.39,
+    "analyzedMs": 120000
+  },
+  "calm-piano": {
+    "bpm": 122,
+    "periodMs": 490,
+    "firstMs": 450,
+    "confidence": 0.42,
+    "analyzedMs": 63550
+  },
+  "tension-investigation": {
+    "bpm": 60,
+    "periodMs": 1000,
+    "firstMs": 510,
+    "confidence": 0.63,
+    "analyzedMs": 120000
+  },
+  "tension-anxiety": {
+    "bpm": 176,
+    "periodMs": 340,
+    "firstMs": 140,
+    "confidence": 0.36,
+    "analyzedMs": 57500
+  },
+  "tension-chase-pulse": {
+    "bpm": 87,
+    "periodMs": 690,
+    "firstMs": 70,
+    "confidence": 0.34,
+    "analyzedMs": 96620
+  },
+  "upbeat-80s-rocker": {
+    "bpm": 111,
+    "periodMs": 540,
+    "firstMs": 100,
+    "confidence": 0.44,
+    "analyzedMs": 15020
+  },
+  "upbeat-tibet-groove": {
+    "bpm": 140,
+    "periodMs": 430,
+    "firstMs": 170,
+    "confidence": 0.4,
+    "analyzedMs": 120000
+  },
+  "upbeat-cheerleader": {
+    "bpm": 64,
+    "periodMs": 940,
+    "firstMs": 680,
+    "confidence": 0.55,
+    "analyzedMs": 120000
+  },
+  "suspense-obscure-tech": {
+    "bpm": 87,
+    "periodMs": 690,
+    "firstMs": 550,
+    "confidence": 0.31,
+    "analyzedMs": 120000
+  },
+  "suspense-chill-dark": {
+    "bpm": 72,
+    "periodMs": 830,
+    "firstMs": 230,
+    "confidence": 0.32,
+    "analyzedMs": 120000
+  },
+  "suspense-creepy": {
+    "bpm": 162,
+    "periodMs": 370,
+    "firstMs": 170,
+    "confidence": 0.34,
+    "analyzedMs": 111510
+  },
+  "epic-monster": {
+    "bpm": 120,
+    "periodMs": 500,
+    "firstMs": 190,
+    "confidence": 0.51,
+    "analyzedMs": 40040
+  },
+  "epic-action-intro": {
+    "bpm": 146,
+    "periodMs": 410,
+    "firstMs": 110,
+    "confidence": 0.44,
+    "analyzedMs": 120000
+  },
+  "epic-ancient-power": {
+    "bpm": 100,
+    "periodMs": 600,
+    "firstMs": 430,
+    "confidence": 0.3,
+    "analyzedMs": 108850
+  },
+  "sad-blue-day": {
+    "bpm": 130,
+    "periodMs": 460,
+    "firstMs": 30,
+    "confidence": 0.39,
+    "analyzedMs": 120000
+  },
+  "sad-hollywood-tears": {
+    "bpm": 125,
+    "periodMs": 480,
+    "firstMs": 390,
+    "confidence": 0.34,
+    "analyzedMs": 120000
+  },
+  "sad-red-hair-blue-sky": {
+    "bpm": 150,
+    "periodMs": 400,
+    "firstMs": 110,
+    "confidence": 0.31,
+    "analyzedMs": 120000
+  },
+  "romance-alison": {
+    "bpm": 91,
+    "periodMs": 660,
+    "firstMs": 600,
+    "confidence": 0.61,
+    "analyzedMs": 120000
+  },
+  "romance-china-love": {
+    "bpm": 65,
+    "periodMs": 930,
+    "firstMs": 490,
+    "confidence": 0.28,
+    "analyzedMs": 120000
+  },
+  "romance-loved-respected": {
+    "bpm": 75,
+    "periodMs": 800,
+    "firstMs": 360,
+    "confidence": 0.38,
+    "analyzedMs": 120000
+  }
+}

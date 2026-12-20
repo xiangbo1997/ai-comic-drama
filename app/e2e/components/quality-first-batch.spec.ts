@@ -77,3 +77,64 @@ test("来源覆盖可见，旧概览不能覆盖新稿，成片恢复仍显示�
     )
   ).toBe(true);
 });
+
+for (const width of [375, 1280]) {
+  test(
+    "导出恢复显示音画时段、实测响度和检测未知 " + width,
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      let unavailable = false;
+      await page.route("**/api/**", async (route) => {
+        if (!new URL(route.request().url()).pathname.endsWith("/export"))
+          return route.fulfill({ json: [] });
+        return route.fulfill({
+          json: {
+            status: "completed",
+            videoUrl: "/saved.mp4",
+            verification: {
+              technicalStatus: unavailable ? "unknown" : "passed",
+              deliveryStatus: "needs_review",
+              checks: [],
+              metrics: unavailable
+                ? null
+                : {
+                    integratedLufs: -25.8,
+                    truePeakDbtp: -10,
+                    dialogueCheck: "unverified",
+                  },
+              findings: unavailable
+                ? []
+                : [
+                    {
+                      code: "DURATION_LONG",
+                      startMs: 6000,
+                      endMs: 10000,
+                      severity: "P2",
+                      description: "实测时长超出计划。",
+                      suggestion: "保留末句，调整剪辑点。",
+                    },
+                  ],
+            },
+          },
+        });
+      });
+      await page.goto("/quality-first-batch.html");
+      const recover = page.getByRole("button", { name: "恢复最近成片" });
+      await recover.click();
+      await expect(page.getByText(/-25.8 LUFS.*-10.0 dBTP/)).toBeVisible();
+      await expect(page.getByText(/6.000–10.000 秒/)).toBeVisible();
+      await expect(page.getByText("保留末句，调整剪辑点。")).toBeVisible();
+      await expect(page.getByText(/对白内容和口型尚未核对/)).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth
+        )
+      ).toBe(true);
+      unavailable = true;
+      await recover.click();
+      await expect(page.getByText("编码文件技术检查尚未确认")).toBeVisible();
+      await expect(page.getByText(/检测未完成/)).toBeVisible();
+      await expect(page.getByText(/-25.8 LUFS/)).toHaveCount(0);
+    }
+  );
+}

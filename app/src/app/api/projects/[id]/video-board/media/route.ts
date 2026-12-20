@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import { writingApi } from "@/services/screenplay/http";
 import { WritingHttpError } from "@/services/screenplay/errors";
 import { privateAssetImageResponse } from "@/services/assets/private-media";
@@ -53,9 +54,18 @@ export function POST(request: NextRequest, { params }: Context) {
         headers: { "content-type": request.headers.get("content-type") ?? "" },
         body: Buffer.concat(chunks),
       });
-      const file = (await parsed.formData()).get("file");
+      const form = await parsed.formData();
+      const file = form.get("file");
       if (!(file instanceof File)) throw new WritingHttpError("请选择图片");
-      return uploadVideoBoardImage(userId, (await params).id, file);
+      const layout = form.get("imageLayout");
+      if (layout !== null && layout !== CHARACTER_SHEET_INTENT)
+        throw new WritingHttpError("请选择有效的参考图用途", 400);
+      return uploadVideoBoardImage(
+        userId,
+        (await params).id,
+        file,
+        layout ?? undefined
+      );
     },
     "storyboard"
   );

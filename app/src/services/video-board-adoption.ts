@@ -1,3 +1,9 @@
+import { replaceQualityClip, type QualityReview } from "@/lib/video-quality";
+import { videoBoardDocumentSchema } from "@/lib/video-board";
+import {
+  readVideoBoardRow,
+  videoBoardCardInputHash,
+} from "./video-board-store";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -19,6 +25,8 @@ export const videoBoardAdoptSchema = z
     operationId: z.string().min(1).max(160),
     resultId: z.string().min(1).max(160),
     expectedTimelineVersion: z.number().int().nonnegative(),
+    reviewId: z.string().min(1).max(160).optional(),
+    replaceClipId: z.string().min(1).max(200).optional(),
     overlap: z.enum(["replace", "append"]).optional(),
   })
   .strict();
@@ -35,7 +43,7 @@ export async function adoptVideoBoardResult(
   if (prior[0]) {
     if (prior[0].requestHash !== requestHash)
       throw new WritingHttpError("采用操作内容不一致", 409);
-    return prior[0].receipt;
+    return videoEditTimelineData(prior[0].receipt);
   }
   const result = await readVideoBoardResult(userId, request.resultId);
   if (result.projectId !== projectId)
@@ -106,7 +114,7 @@ export async function adoptVideoBoardResult(
       if (replay[0]) {
         if (replay[0].requestHash !== requestHash)
           throw new WritingHttpError("采用操作内容不一致", 409);
-        return replay[0].receipt;
+        return videoEditTimelineData(replay[0].receipt);
       }
       await readVideoBoardResult(userId, result.id, db);
       const timeline = videoEditTimelineData(
@@ -117,13 +125,53 @@ export async function adoptVideoBoardResult(
           "剪辑已在其他页面更新，请重新读取后采用",
           409
         );
+      if (
+        (request.replaceClipId ||
+          result.snapshot.qualityPolicy ||
+          result.snapshot.repair) &&
+        !request.reviewId
+      )
+        throw new WritingHttpError("请先完成当前候选的审核与确认", 409);
+      if (request.reviewId) {
+        if (request.overlap)
+          throw new WritingHttpError(
+            "审核采用只允许指定片段，不支持批量覆盖",
+            409
+          );
+        const [review] = await db.$queryRaw<
+          QualityReview[]
+        >`SELECT * FROM "VideoQualityReview" WHERE "userId"=${userId} AND "projectId"=${projectId} AND kind='candidate' AND "targetId"=${result.id} ORDER BY "createdAt" DESC,id DESC LIMIT 1 FOR UPDATE`;
+        const row = await readVideoBoardRow(projectId, db);
+        const current =
+          row &&
+          videoBoardDocumentSchema
+            .parse(row.document)
+            .cards.find((c) => c.id === result.cardId);
+        const originalHash =
+          result.snapshot.repair?.baseCardHash ??
+          videoBoardCardInputHash(result.snapshot.card);
+        if (
+          !current ||
+          current.version !== result.snapshot.card.version ||
+          videoBoardCardInputHash(current) !== originalHash ||
+          review?.id !== request.reviewId ||
+          !review.decision?.approved ||
+          review.status !== "completed" ||
+          review.contentHash !== result.contentHash ||
+          review.inputHash !== result.snapshot.inputHash
+        )
+          throw new WritingHttpError(
+            "画板或审核已变化，请核对当前版本并完成复审",
+            409
+          );
+      }
       const existing = timeline.clips.find((c) => c.resultId === result.id);
       if (existing) return timeline;
       const sourceIds = new Set(result.snapshot.card.sourceSceneIds);
       const overlaps = timeline.clips.filter((c) =>
         (c.sourceSceneIds ?? [c.sceneId]).some((id) => sourceIds.has(id))
       );
-      if (overlaps.length && !request.overlap)
+      if (overlaps.length && !request.replaceClipId && !request.overlap)
         return {
           conflict: true as const,
           error:
@@ -131,7 +179,7 @@ export async function adoptVideoBoardResult(
           overlapClipIds: overlaps.map((c) => c.clipId ?? c.sceneId),
         };
       const remove = new Set(request.overlap === "replace" ? overlaps : []);
-      const clips = timeline.clips
+      const clips: VideoEditTimelineData["clips"] = timeline.clips
         .filter((c) => !remove.has(c))
         .map((c) => ({ ...c, clipId: c.clipId ?? `scene:${c.sceneId}` }));
       const clipId = `card:${result.id}`;
@@ -156,7 +204,22 @@ export async function adoptVideoBoardResult(
         hasEmbeddedAudio:
           probe.streams?.some((s) => s.codec_type === "audio") ?? false,
       });
-      clips.push({ ...clip, clipId });
+      if (request.replaceClipId) {
+        const index = clips.findIndex(
+          (c) => c.clipId === request.replaceClipId
+        );
+        if (index < 0)
+          throw new WritingHttpError("目标片段已变化，请刷新时间线", 409);
+        try {
+          clips[index] = replaceQualityClip(clips[index], clip);
+        } catch (error) {
+          throw new WritingHttpError((error as Error).message, 409);
+        }
+      } else {
+        if (request.reviewId && clips.some((c) => c.cardId === result.cardId))
+          throw new WritingHttpError("此卡已在时间线中，请选择原位替换", 409);
+        clips.push({ ...clip, clipId });
+      }
       if (clips.length > 500)
         throw new WritingHttpError("时间线最多容纳500个片段", 409);
       const receipt = { version: timeline.version + 1, clips };
@@ -165,9 +228,83 @@ export async function adoptVideoBoardResult(
         create: { projectId, ...receipt },
         update: receipt,
       });
-      await db.$executeRaw`INSERT INTO "VideoBoardAdoption" (id,"userId","projectId","operationId","requestHash",receipt) VALUES (${randomUUID()},${userId},${projectId},${request.operationId},${requestHash},${JSON.stringify(receipt)}::jsonb)`;
+      await db.$executeRaw`INSERT INTO "VideoBoardAdoption" (id,"userId","projectId","operationId","requestHash",receipt) VALUES (${randomUUID()},${userId},${projectId},${request.operationId},${requestHash},${JSON.stringify(request.reviewId ? { ...receipt, before: timeline, reviewId: request.reviewId } : receipt)}::jsonb)`;
       return receipt;
     },
     { timeout: 30_000 }
+  );
+}
+
+export const undoReviewedAdoptionSchema = z
+  .object({
+    action: z.literal("undo"),
+    operationId: z.string().uuid(),
+    adoptionId: z.string().min(1).max(160),
+    expectedTimelineVersion: z.number().int().positive(),
+  })
+  .strict();
+export async function undoReviewedAdoption(
+  userId: string,
+  projectId: string,
+  request: z.infer<typeof undoReviewedAdoptionSchema>
+) {
+  await requireVideoBoardProject(userId, projectId);
+  return prisma.$transaction(
+    async (db) => {
+      await lockVideoBoard(db, projectId);
+      const [owner] = await db.$queryRaw<
+        { id: string }[]
+      >`SELECT id FROM "Project" WHERE id=${projectId} AND "userId"=${userId} FOR UPDATE`;
+      if (!owner) throw new WritingHttpError("作品不存在", 404);
+      const [prior] = await db.$queryRaw<
+        { requestHash: string; receipt: VideoEditTimelineData }[]
+      >`SELECT "requestHash",receipt FROM "VideoBoardAdoption" WHERE "userId"=${userId} AND "projectId"=${projectId} AND "operationId"=${request.operationId}`;
+      if (prior) {
+        if (prior.requestHash !== assetHash(request))
+          throw new WritingHttpError("操作内容不一致", 409);
+        return videoEditTimelineData(prior.receipt);
+      }
+      const [last] = await db.$queryRaw<
+        {
+          receipt: VideoEditTimelineData & { before?: VideoEditTimelineData };
+        }[]
+      >`SELECT receipt FROM "VideoBoardAdoption" WHERE "userId"=${userId} AND "projectId"=${projectId} AND "operationId"=${request.adoptionId}`;
+      const current = videoEditTimelineData(
+        await db.videoEditTimeline.findUnique({ where: { projectId } })
+      );
+      if (
+        !last?.receipt.before ||
+        last.receipt.version !== current.version ||
+        current.version !== request.expectedTimelineVersion ||
+        assetHash(last.receipt.clips) !== assetHash(current.clips)
+      )
+        throw new WritingHttpError(
+          "时间线已另行编辑，不能直接撤回，请先核对当前版本",
+          409
+        );
+      const before = videoEditTimelineData(last.receipt.before);
+      for (const c of before.clips.filter(
+        (c) =>
+          c.resultId &&
+          !current.clips.some((other) => other.resultId === c.resultId)
+      )) {
+        const original = await readVideoBoardResult(userId, c.resultId!, db);
+        if (original.projectId !== projectId)
+          throw new WritingHttpError("原片已不可用，请核对项目", 409);
+        await privateDerivedFilePath(
+          userId,
+          original.outputKey!,
+          original.contentHash!
+        );
+      }
+      const receipt = { version: current.version + 1, clips: before.clips };
+      await db.videoEditTimeline.update({
+        where: { projectId },
+        data: receipt,
+      });
+      await db.$executeRaw`INSERT INTO "VideoBoardAdoption" (id,"userId","projectId","operationId","requestHash",receipt) VALUES (${randomUUID()},${userId},${projectId},${request.operationId},${assetHash(request)},${JSON.stringify(receipt)}::jsonb)`;
+      return receipt;
+    },
+    { timeout: 30000 }
   );
 }

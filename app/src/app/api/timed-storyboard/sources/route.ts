@@ -1,30 +1,9 @@
-import type { NextRequest } from "next/server";
-import { z } from "zod";
-import { writingApi } from "@/services/screenplay/http";
-import {
-  listTimedStoryboardSources,
-  readTimedStoryboardSource,
-  timedSourceScopeZ,
-} from "@/services/timed-storyboard-sources";
+import { NextRequest, NextResponse } from "next/server";
 
-export function GET(request: NextRequest) {
-  return writingApi(
-    request,
-    async (userId) => {
-      const scope = request.nextUrl.searchParams.get("scope");
-      if (scope === null)
-        return { items: await listTimedStoryboardSources(userId) };
-      const version = z.coerce
-        .number()
-        .int()
-        .positive()
-        .parse(request.nextUrl.searchParams.get("version"));
-      return readTimedStoryboardSource(
-        userId,
-        timedSourceScopeZ.parse(scope),
-        version
-      );
-    },
-    "storyboard"
+/** 保留旧地址以返回可操作的迁移提示，新模块不会读取内部来源。 */
+export function GET(_request: NextRequest) {
+  return NextResponse.json(
+    { error: "跨模块来源已停用，请上传时间分镜 JSON 或 ZIP 文件。" },
+    { status: 410, headers: { "Cache-Control": "private, no-store" } }
   );
 }

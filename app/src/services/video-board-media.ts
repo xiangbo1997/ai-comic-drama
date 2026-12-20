@@ -1,4 +1,10 @@
+import { assertBoardAssetScope, isGenerationBoard } from "./video-board-assets";
+import { assertEpisodeAsset } from "./episode-assets";
 import { assetVariantScope } from "@/lib/assets/authoring";
+import {
+  CHARACTER_SHEET_INTENT,
+  CHARACTER_SHEET_LABEL,
+} from "@/lib/assets/character-sheet";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -30,7 +36,8 @@ export async function readVideoBoardUpload(
 export async function uploadVideoBoardImage(
   userId: string,
   projectId: string,
-  file: File
+  file: File,
+  imageLayout?: VideoBoardReference["imageLayout"]
 ) {
   await requireVideoBoardProject(userId, projectId);
   if (file.size > 20 * 1024 * 1024 || !file.size)
@@ -41,9 +48,12 @@ export async function uploadVideoBoardImage(
     file.type
   );
   const id = randomUUID();
+  const stem = file.name.replace(/\.[^.]+$/, "");
   const name =
-    file.name
-      .replace(/\.[^.]+$/, "")
+    (imageLayout
+      ? stem.replace(new RegExp(` · ${CHARACTER_SHEET_LABEL}$`), "")
+      : stem
+    )
       .replace(/[@＠\r\n]/gu, " ")
       .trim()
       .slice(0, 120) || "上传图片";
@@ -56,7 +66,8 @@ export async function uploadVideoBoardImage(
     mediaId: `upload:${id}`,
     contentHash: media.contentHash,
     manual: true,
-    kind: "prop",
+    kind: imageLayout === CHARACTER_SHEET_INTENT ? "character" : "prop",
+    ...(imageLayout && { imageLayout, purpose: CHARACTER_SHEET_LABEL }),
   };
   return { reference };
 }
@@ -92,7 +103,7 @@ export async function resolveVideoBoardImage(
   }
   const media = await requireAssetMedia(userId, ref.mediaId, undefined, db);
   // 先取可信用途，再以该用途复核审核，禁止客户端自行声明已审。
-  await requireAssetMedia(
+  const verified = await requireAssetMedia(
     userId,
     ref.mediaId,
     assetVariantScope({
@@ -101,6 +112,53 @@ export async function resolveVideoBoardImage(
     }),
     db
   );
+  if (isGenerationBoard(projectId)) {
+    const { asset } = verified.variant.revision;
+    await assertBoardAssetScope(db, userId, projectId, asset);
+    assertEpisodeAsset({
+      userId,
+      ref,
+      media: verified,
+      start: false,
+      linkedProjectId: asset.projectId,
+    });
+    // 进入制作后仍可能更换定妆主图，派生四栏图须继续对应当前已审主图。
+    if (
+      ref.imageLayout === CHARACTER_SHEET_INTENT &&
+      verified.variant.role === "derived"
+    ) {
+      const base = await db.libraryAssetVariant.findFirst({
+        where: {
+          userId,
+          assetId: verified.variant.assetId,
+          revisionId: verified.variant.revisionId,
+          role: "base",
+        },
+        select: { id: true, selectedMediaId: true, name: true },
+      });
+      const parents = verified.variant.parentMediaIds;
+      if (
+        !base?.selectedMediaId ||
+        !Array.isArray(parents) ||
+        !parents.includes(base.selectedMediaId)
+      )
+        throw new WritingHttpError(
+          "角色定妆主图已变化，请重新选择对应的四栏图。",
+          409
+        );
+      const anchor = await requireAssetMedia(
+        userId,
+        base.selectedMediaId,
+        { purpose: base.name },
+        db
+      );
+      if (anchor.variantId !== base.id)
+        throw new WritingHttpError(
+          "角色定妆引用不一致，请重新选择参考图。",
+          409
+        );
+    }
+  }
   if (
     media.contentHash !== ref.contentHash ||
     media.variantId !== ref.variantId ||

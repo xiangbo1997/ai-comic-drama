@@ -603,6 +603,12 @@ export async function appendStoryboardScenes(
       ...(!source ? { sourceDocumentKey: boardKey } : {}),
       sourceEpisodeId: board.episodeId,
       sourceSceneId: scene.id,
+      sceneDirection: {
+        anchor: scene.anchor,
+        axis: scene.axis,
+        opening:
+          shot === scene.segments[0]?.shots[0] ? scene.opening : undefined,
+      },
       location: scene.location,
       startMs: shot.startMs,
       endMs: shot.endMs,

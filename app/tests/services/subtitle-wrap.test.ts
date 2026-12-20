@@ -13,6 +13,14 @@ describe("wrapSubtitleText（导出字幕折行，须与预览 90% 换行一致�
     expect(wrapSubtitleText("刚好五个字符", 6)).toBe("刚好五个字符");
   });
 
+  it("末尾句号独占一行时优先沿逗号换行，无逗号时带上末字", () => {
+    expect(wrapSubtitleText("周岚：他说您一个人住，他不放心。", 15)).toBe(
+      "周岚：他说您一个人住，\n他不放心。"
+    );
+    expect(wrapSubtitleText("今天去哪里？", 5)).toBe("今天去哪\n里？");
+    expect(wrapSubtitleText("今天去哪里\n？", 5)).toBe("今天去哪里\n？");
+  });
+
   it("ASCII 计半宽（一行能放更多）", () => {
     // maxCharsPerLine=5，全角计1、半角计0.5 → 10 个 ASCII 才占满一行
     const out = wrapSubtitleText("abcdefghijkl", 5);

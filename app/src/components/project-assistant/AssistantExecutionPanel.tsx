@@ -12,6 +12,7 @@ import type {
 } from "@/lib/assistant-execution";
 import type { AssistantTarget } from "./use-project-assistant";
 import { useAssistantExecution } from "./use-assistant-execution";
+import { videoGenerationHref } from "@/lib/video-workspaces";
 
 interface ModelConfig {
   id: string;
@@ -323,7 +324,7 @@ function ProjectExecution({
           )}
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="outline">
-              <Link href={`/editor/${projectId}`}>
+              <Link href={videoGenerationHref(projectId)}>
                 查看本集结果
                 <ArrowRight size={15} />
               </Link>

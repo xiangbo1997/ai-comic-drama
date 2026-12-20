@@ -10,6 +10,8 @@ import {
 import { runOneStoryboardAnalysis } from "../src/services/assets/storyboard-analysis";
 import { runOneVideoBoardGeneration } from "../src/services/video-board-generation";
 import { runOneVideoBoardVoice } from "../src/services/video-board-voice";
+import { runOneQualityReview } from "../src/services/video-quality";
+let pendingReview: Promise<boolean> | undefined;
 let stopping = false;
 let pendingBoardVoice: Promise<boolean> | undefined;
 let pendingBoardVideo: Promise<boolean> | undefined;
@@ -71,6 +73,18 @@ async function main() {
             pendingAnalysis = undefined;
           });
       }
+      if (!pendingReview) {
+        pendingReview = runOneQualityReview()
+          .catch(() => {
+            console.error(
+              JSON.stringify({ event: "video_review_worker_error" })
+            );
+            return false;
+          })
+          .finally(() => {
+            pendingReview = undefined;
+          });
+      }
       if (!pendingBoardVideo) {
         pendingBoardVideo = runOneVideoBoardGeneration()
           .catch(() => {
@@ -108,6 +122,7 @@ async function main() {
       await new Promise((resolve) => setTimeout(resolve, 5000));
     }
   }
+  await pendingReview;
   await pendingAnalysis;
   await pendingBoardVideo;
   await pendingBoardVoice;

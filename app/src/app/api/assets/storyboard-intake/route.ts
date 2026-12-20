@@ -24,11 +24,11 @@ export function POST(request: NextRequest) {
       throw new AssetStoreError("同类资产名称重复，请合并后保存。", 400);
 
     return assetTransaction(async (tx) => {
-      await ownProject(tx, userId, projectId);
+      if (projectId) await ownProject(tx, userId, projectId);
       const lock = `storyboard-assets:${userId}:${projectId}`;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock},0))`;
       const existing = await tx.libraryAsset.findMany({
-        where: { userId, projectId, deletedAt: null },
+        where: { userId, projectId: projectId ?? null, deletedAt: null },
         select: { id: true, name: true, kind: true, operationId: true },
         orderBy: { createdAt: "asc" },
       });

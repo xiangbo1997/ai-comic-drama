@@ -1,3 +1,49 @@
-export const MUSE_VIDEO_MODEL = "muse-video";
-export const MUSE_VIDEO_MAX_REFERENCES = 10;
+/** Muse Video 2 官方模型名。旧网关别名仍可继续使用。 */
+export const MUSE_VIDEO_MODEL = "muse-video-2.0";
+export const MUSE_VIDEO_MODEL_ALIASES = ["muse-video", "muse-video-2"] as const;
+export const MUSE_VIDEO_MODELS = [
+  MUSE_VIDEO_MODEL,
+  ...MUSE_VIDEO_MODEL_ALIASES,
+] as const;
+
+export function isMuseVideoModel(value: string | null | undefined): boolean {
+  const model = value?.trim();
+  return !!model && (MUSE_VIDEO_MODELS as readonly string[]).includes(model);
+}
+
+/** 空模型采用新官方名，已有旧别名配置原样保留以便平滑升级。 */
+export function museVideoModelForRequest(value?: string | null): string {
+  const model = value?.trim();
+  return model && isMuseVideoModel(model) ? model : MUSE_VIDEO_MODEL;
+}
+
+export const MUSE_VIDEO_MAX_REFERENCES = 9;
 export const MUSE_VIDEO_TIMEOUT_MS = 900_000;
+// 后台单镜可等待网关默认的一小时排队，另给生成及原任务续查各一个轮询窗口。
+export const MUSE_QUEUE_WAIT_MS = 3_600_000;
+export const MUSE_ASSISTANT_VIDEO_TIMEOUT_MS =
+  MUSE_QUEUE_WAIT_MS + 2 * MUSE_VIDEO_TIMEOUT_MS + 240_000;
+
+/** 仅网关明确返回原任务失败或取消时使用；本地超时、断线一律待核对。 */
+export class MuseTerminalFailure extends Error {}
+
+// 这些是界面常用快捷值。服务端实际接受 4–30 秒的任意整数。
+export const MUSE_DURATION_TIERS = [4, 5, 6, 8, 10, 15, 20, 30] as const;
+export const MUSE_MIN_SECONDS = 4;
+export const MUSE_MAX_SECONDS = 30;
+
+// 分镜保留原时长，仅在请求时选择能覆盖目标的最小档。不能以请求档位替代实际成片时长。
+export function museRequestDuration(seconds: number) {
+  if (!Number.isFinite(seconds)) return undefined;
+  const rounded = Math.round(seconds);
+  return rounded >= MUSE_MIN_SECONDS && rounded <= MUSE_MAX_SECONDS
+    ? rounded
+    : undefined;
+}
+export function museInputIssue(seconds: number, images: number) {
+  if (!museRequestDuration(seconds))
+    return `Muse 单次支持 ${MUSE_MIN_SECONDS}–${MUSE_MAX_SECONDS} 秒，请调整目标时长。`;
+  if (images > MUSE_VIDEO_MAX_REFERENCES)
+    return `Muse 最多接收 ${MUSE_VIDEO_MAX_REFERENCES} 张图片，起画图也计入。`;
+  return null;
+}

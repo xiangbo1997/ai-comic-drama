@@ -16,6 +16,7 @@ interface WorkflowPanelProps {
   status: WorkflowStatus | null;
   events: WorkflowEvent[];
   isRunning: boolean;
+  isCancelling: boolean;
   error: string | null;
   onCancel: () => void;
 }
@@ -82,6 +83,7 @@ export function WorkflowPanel({
   status,
   events,
   isRunning,
+  isCancelling,
   error,
   onCancel,
 }: WorkflowPanelProps) {
@@ -124,7 +126,9 @@ export function WorkflowPanel({
               : status?.status === "COMPLETED"
                 ? "Agent 管线已完成"
                 : status?.status === "FAILED"
-                  ? "Agent 管线失败"
+                  ? status.error === "用户取消"
+                    ? "自动制作已停止"
+                    : "Agent 管线失败"
                   : "Agent 管线"}
           </span>
           {latestMessage && isRunning && (
@@ -134,21 +138,33 @@ export function WorkflowPanel({
           )}
         </div>
         <div className="flex items-center gap-2">
-          {isRunning && (
+          {isRunning && (status || events.length > 0) && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onCancel();
               }}
-              className="p-1 text-red-400 hover:text-red-300"
-              title="取消"
+              disabled={isCancelling}
+              aria-busy={isCancelling}
+              className="flex min-h-11 items-center gap-1 rounded px-2 text-xs text-red-400 hover:text-red-300 disabled:opacity-70"
             >
-              <StopCircle size={16} />
+              {isCancelling ? (
+                <Loader2 size={16} className="animate-spin" aria-hidden />
+              ) : (
+                <StopCircle size={16} aria-hidden />
+              )}
+              {isCancelling ? "正在停止自动制作…" : "停止自动制作"}
             </button>
           )}
           {expanded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
         </div>
       </div>
+
+      {error && (
+        <p role="alert" className="px-4 pb-2 text-xs text-red-400">
+          {error}
+        </p>
+      )}
 
       {/* 展开详情 */}
       {expanded && (
@@ -263,9 +279,6 @@ export function WorkflowPanel({
               场记」核对分镜连续性，或用「审片报告」做整体质检（按需触发，不自动执行）。
             </p>
           )}
-
-          {/* 错误信息 */}
-          {error && <p className="text-xs text-red-400">{error}</p>}
         </div>
       )}
     </div>

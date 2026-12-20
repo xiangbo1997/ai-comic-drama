@@ -16,6 +16,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { recycleStaleGenerationTask } from "@/services/generation/jobs/recycle";
 
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api:generate:tasks");
@@ -25,16 +26,6 @@ const GENERATE_TASK_TYPES = [
   "VIDEO_GENERATE",
   "AUDIO_GENERATE",
 ] as const;
-
-/** 任务类型 → 关联分镜的状态字段（回收僵尸时同步置 FAILED） */
-const SCENE_STATUS_FIELD: Record<
-  string,
-  "imageStatus" | "videoStatus" | "audioStatus"
-> = {
-  IMAGE_GENERATE: "imageStatus",
-  VIDEO_GENERATE: "videoStatus",
-  AUDIO_GENERATE: "audioStatus",
-};
 
 // 15 分钟无任何更新视为已死（单次生成含重试最长约 5 分钟，留足余量）
 const ZOMBIE_THRESHOLD_MS = 15 * 60 * 1000;
@@ -51,20 +42,23 @@ export async function GET(
 
     const { taskId } = await params;
 
-    const task = await prisma.generationTask.findUnique({
-      where: { id: taskId },
-      select: {
-        id: true,
-        type: true,
-        status: true,
-        input: true,
-        output: true,
-        error: true,
-        sceneId: true,
-        updatedAt: true,
-      },
-    });
+    const readTask = () =>
+      prisma.generationTask.findUnique({
+        where: { id: taskId },
+        select: {
+          id: true,
+          type: true,
+          status: true,
+          input: true,
+          output: true,
+          error: true,
+          sceneId: true,
+          updatedAt: true,
+          createdAt: true,
+        },
+      });
 
+    let task = await readTask();
     if (!task) {
       return NextResponse.json({ error: "任务不存在" }, { status: 404 });
     }
@@ -98,30 +92,13 @@ export async function GET(
       Date.now() - task.updatedAt.getTime() > ZOMBIE_THRESHOLD_MS
     ) {
       const zombieError = "任务已中断（服务重启或长时间无响应），请重试";
-      const sceneField = SCENE_STATUS_FIELD[task.type];
-      // scene 用 updateMany（不用 update）：分镜可能已被删/重解析，update 命中
-      // 不存在行会 P2025 让整个回收事务回滚 → task 无法置 FAILED → 永卡
-      // PROCESSING（a1 审计 P1-1）。updateMany 不存在则 count=0 静默通过。
-      await prisma.$transaction([
-        prisma.generationTask.update({
-          where: { id: taskId },
-          data: {
-            status: "FAILED",
-            error: zombieError,
-            completedAt: new Date(),
-          },
-        }),
-        ...(task.sceneId
-          ? [
-              prisma.scene.updateMany({
-                where: { id: task.sceneId },
-                data: { [sceneField]: "FAILED" },
-              }),
-            ]
-          : []),
-      ]);
-      log.warn(`Recycled zombie generate task ${taskId} (${task.type})`);
-      return NextResponse.json({ status: "FAILED", error: zombieError });
+      if (await recycleStaleGenerationTask(task, zombieError)) {
+        log.warn(`Recycled zombie generate task ${taskId} (${task.type})`);
+        return NextResponse.json({ status: "FAILED", error: zombieError });
+      }
+      task = await readTask();
+      if (!task)
+        return NextResponse.json({ error: "任务不存在" }, { status: 404 });
     }
 
     if (task.status === "COMPLETED") {

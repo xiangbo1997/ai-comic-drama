@@ -2,8 +2,14 @@ import { writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { asyncVideoApiBase } from "@/lib/async-video-settings";
 import {
-  MUSE_VIDEO_MAX_REFERENCES,
+  museInputIssue,
+  museRequestDuration,
+  MUSE_ASSISTANT_VIDEO_TIMEOUT_MS,
+  MUSE_QUEUE_WAIT_MS,
+  MuseTerminalFailure,
   MUSE_VIDEO_MODEL,
+  museVideoModelForRequest,
+  isMuseVideoModel,
   MUSE_VIDEO_TIMEOUT_MS,
 } from "@/lib/muse2api-settings";
 import { isPrivateOrReservedIp, safeFetch } from "@/lib/url-guard";
@@ -59,17 +65,15 @@ function imageReference(value: string): string {
   return url.href;
 }
 
-function buildPayload(options: MuseOptions) {
+function buildPayload(options: MuseOptions, configuredModel?: string) {
   if (options.lastFrameImage)
     throw new Error("Muse 视频支持起始参考图，请关闭指定结束画面");
   const first = options.imageUrl?.trim();
   const references = [first, ...(options.referenceImages ?? [])]
     .filter((url): url is string => Boolean(url?.trim()))
     .map((url) => imageReference(url.trim()));
-  if (references.length > MUSE_VIDEO_MAX_REFERENCES)
-    throw new Error(
-      `Muse 视频最多接收 ${MUSE_VIDEO_MAX_REFERENCES} 张图（含起始参考图）`
-    );
+  const issue = museInputIssue(options.duration ?? 5, references.length);
+  if (issue) throw new Error(issue);
 
   // [图N] 让 Muse 按明确用途解释附件。只传资产图时，首张也属于资产参考。
   const referencePrompt = first
@@ -81,7 +85,12 @@ function buildPayload(options: MuseOptions) {
       : undefined;
 
   return {
-    model: MUSE_VIDEO_MODEL,
+    model: museVideoModelForRequest(configuredModel),
+    reference_mode: first
+      ? "first_frame"
+      : references.length
+        ? "reference"
+        : "auto",
     prompt: [
       referencePrompt,
       options.identityPrompt?.trim(),
@@ -92,7 +101,7 @@ function buildPayload(options: MuseOptions) {
     images: references.map((url) => ({ url })),
     ...(options.aspectRatio ? { aspect_ratio: options.aspectRatio } : {}),
     ...(options.duration && options.duration > 0
-      ? { duration: Math.ceil(options.duration) }
+      ? { duration: museRequestDuration(options.duration) }
       : {}),
     ...(options.resolution ? { resolution: options.resolution } : {}),
   };
@@ -131,8 +140,10 @@ async function requestMuseVideo(
   throwIfAborted(signal);
   const apiKey = config.apiKey.trim();
   if (!apiKey) throw new Error("Muse 视频配置缺少 API Key");
-  if (config.model.trim() && config.model.trim() !== MUSE_VIDEO_MODEL)
-    throw new Error(`Muse 视频模型请选择 ${MUSE_VIDEO_MODEL}`);
+  if (config.model.trim() && !isMuseVideoModel(config.model))
+    throw new Error(
+      `Muse 视频模型请选择 ${MUSE_VIDEO_MODEL}（兼容 muse-video / muse-video-2）`
+    );
   const base = asyncVideoApiBase(config.baseUrl);
   const headers = { Authorization: `Bearer ${apiKey}` };
   const videos = `${base}/videos`;
@@ -141,7 +152,7 @@ async function requestMuseVideo(
     throw new Error("Muse 视频原任务 ID 格式异常");
 
   if (!taskId) {
-    const payload = buildPayload(options);
+    const payload = buildPayload(options, config.model);
     // Muse 创建接口没有幂等键。提交后连接中断时，保留未知结果供核对。
     try {
       const response = await safeFetch(videos, {
@@ -160,6 +171,12 @@ async function requestMuseVideo(
       if (typeof taskId !== "string" || !TASK_ID.test(taskId))
         throw new Error("响应缺少任务 ID");
     } catch (error) {
+      // 输入校验失败时保留可执行的原因，只有上游 HTTP/网络异常才进入未知回执文案。
+      if (
+        error instanceof Error &&
+        /^(Muse 单次支持|Muse 最多接收|Muse 视频参考图)/u.test(error.message)
+      )
+        throw error;
       const detail =
         error instanceof Error && /^HTTP \d{3}$/.test(error.message)
           ? `（${error.message}）`
@@ -172,8 +189,16 @@ async function requestMuseVideo(
   const taskUrl = `${videos}/${taskId}`;
   try {
     await options.onTaskSubmitted?.(taskId);
+    const extended = options.timeoutMs === MUSE_ASSISTANT_VIDEO_TIMEOUT_MS;
+    const queueDeadline = Date.now() + MUSE_QUEUE_WAIT_MS;
+    let executionDeadline: number | undefined;
     return await pollUntilDone(
       async () => {
+        // 轮询续查始终复用原任务地址。排队转为运行后不再重置生成时限。
+        if (extended && Date.now() >= (executionDeadline ?? queueDeadline))
+          throw new Error(
+            executionDeadline ? "等待原任务生成超时。" : "等待原任务排队超时。"
+          );
         try {
           const statusResponse = await safeFetch(taskUrl, {
             headers,
@@ -189,10 +214,25 @@ async function requestMuseVideo(
             );
           }
           const task = await statusResponse.json();
+          if (
+            [task?.id, task?.task_id].some(
+              (id) => id !== undefined && id !== taskId
+            )
+          )
+            throw new Error("Muse 返回的任务编号与原任务不符");
           const status =
             typeof task?.status === "string" ? task.status.toLowerCase() : "";
-          if (FAILED.has(status))
-            throw new Error(`Muse 视频任务已结束（${status}）`);
+          if (FAILED.has(status)) {
+            const reason =
+              task.error === "等待生成超时，未出现新的生成结果"
+                ? "Muse 视频生成超时，未返回成片。"
+                : "";
+            throw new MuseTerminalFailure(
+              `Muse 视频任务已结束（${status}）。${reason}`
+            );
+          }
+          if (status !== "queued" && status !== "pending")
+            executionDeadline ??= Date.now() + 2 * MUSE_VIDEO_TIMEOUT_MS;
           if (PENDING.has(status)) return { pending: true };
           if (!COMPLETED.has(status)) throw new Error("Muse 视频任务状态未知");
           // 本地部署 v1.6.14 在 /media 提供成片。只取返回文件名，鉴权始终使用配置源站。
@@ -216,12 +256,13 @@ async function requestMuseVideo(
       },
       {
         intervalMs: 5_000,
-        timeoutMs: 840_000,
+        timeoutMs: extended ? MUSE_ASSISTANT_VIDEO_TIMEOUT_MS : 840_000,
         timeoutLabel: "Muse 视频",
         signal,
       }
     );
   } catch (error) {
+    if (error instanceof MuseTerminalFailure) throw error;
     const detail = error instanceof Error ? error.message : "未知错误";
     throw new Error(`Muse 原任务 ${taskId} 可继续核对。 ${detail}`);
   }

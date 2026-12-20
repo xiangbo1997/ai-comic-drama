@@ -57,6 +57,20 @@ describe("实际本地媒体检查及上传边界（无网络无模型）", () =
       hasAudio: true,
     });
     expect(result.contentHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(result.metrics).toMatchObject({
+      visualCheck: "not_run",
+      dialogueCheck: "unverified",
+      frameRate: 30,
+      integratedLufs: expect.any(Number),
+      truePeakDbtp: expect.any(Number),
+    });
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        code: "FREEZE",
+        startMs: 0,
+        endMs: 1000,
+      })
+    );
     expect((await verifyEncodedExport(video, expected)).contentHash).toBe(
       result.contentHash
     );
@@ -66,6 +80,60 @@ describe("实际本地媒体检查及上传边界（无网络无模型）", () =
       verification: { deliveryStatus: "needs_review" },
     });
     expect(upload).toHaveBeenCalledOnce();
+  });
+  it("编码成功但全黑、实测无声时阻断上传，保留可追溯的技术问题", async () => {
+    const failed = path.join(dir, "black-muted.mp4");
+    await execute("ffmpeg", [
+      "-v",
+      "error",
+      "-nostdin",
+      "-filter_threads",
+      "1",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=black:s=160x160:r=12:d=3",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=r=16000:cl=mono:d=3",
+      "-threads",
+      "1",
+      "-c:v",
+      "mpeg4",
+      "-c:a",
+      "aac",
+      failed,
+    ]);
+    const upload = vi.fn();
+    await expect(
+      consumeVerifiedExport(
+        failed,
+        {
+          width: 160,
+          height: 160,
+          requireAudio: true,
+          targetSeconds: 1,
+        },
+        upload
+      )
+    ).rejects.toMatchObject({
+      verification: {
+        technicalStatus: "failed",
+        deliveryStatus: "needs_review",
+        metrics: { dialogueCheck: "missing_or_silent" },
+        findings: expect.arrayContaining([
+          expect.objectContaining({ code: "BLACK", severity: "P1" }),
+          expect.objectContaining({ code: "SILENT_AUDIO", severity: "P1" }),
+          expect.objectContaining({
+            code: "DURATION_LONG",
+            startMs: 1000,
+            endMs: 3000,
+          }),
+        ]),
+      },
+    });
+    expect(upload).not.toHaveBeenCalled();
   });
   it("损坏/空/缺失文件以及尺寸不符均不得上传为成功", async () => {
     for (const [name, data] of [

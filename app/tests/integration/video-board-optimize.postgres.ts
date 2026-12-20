@@ -109,6 +109,6 @@ it("读取失败、未登录和他人作品无权限，回执不会向其他用�
   await post({ operationId: op });
   vi.mocked(auth).mockResolvedValue({ user: { id: "other" } } as never);
   expect((await get(op)).status).toBe(404);
-  vi.mocked(auth).mockResolvedValue(null);
+  vi.mocked(auth).mockResolvedValue(null as never);
   expect((await get(op)).status).toBe(401);
 });

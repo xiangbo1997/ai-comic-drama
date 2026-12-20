@@ -3,7 +3,7 @@ import { z } from "zod";
 export const DramaResearchInputZ = z.object({
   worldview: z.string().trim().min(1).max(8000),
   genre: z.string().trim().max(100).default(""),
-  style: z.string().trim().max(50).default("anime"),
+  style: z.string().trim().max(100).default("anime"),
 });
 export type DramaResearchInput = z.infer<typeof DramaResearchInputZ>;
 

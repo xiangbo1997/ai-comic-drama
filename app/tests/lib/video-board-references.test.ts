@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assetSetMemberCandidates,
   allocateVideoBoardReference,
   compileVideoBoardPrompt,
   parseVideoBoardMentions,
@@ -40,6 +41,70 @@ const refs: VideoBoardReference[] = [
   },
 ];
 describe("video board media references", () => {
+  it("将项目资产目录转换为可关联的图片和音色候选，并保留四栏图用途", () => {
+    const candidates = assetSetMemberCandidates([
+      {
+        assetId: "character-1",
+        revisionId: "revision-1",
+        kind: "character",
+        name: "周敏",
+        definition: {
+          voiceId: "voice-1",
+          voiceName: "周敏女声",
+          voiceProvider: "volcano",
+        },
+        images: [
+          {
+            variantId: "sheet-variant",
+            variantName: "四栏视频角色参考图",
+            mediaId: "sheet-media",
+            contentHash: "sheet-hash",
+            imageLayout: "character-sheet",
+          },
+        ],
+      },
+    ]);
+    expect(candidates).toEqual([
+      expect.objectContaining({
+        type: "image",
+        kind: "character",
+        mediaId: "sheet-media",
+        imageLayout: "character-sheet",
+      }),
+      expect.objectContaining({
+        type: "voice",
+        voiceId: "voice-1",
+        provider: "volcano",
+      }),
+    ]);
+  });
+  it("将角色四栏作为单张附件，写入其外观职责并拒绝作为起画图", () => {
+    const sheet: VideoBoardReference = {
+      ...image("周敏", 1, "upload:sheet"),
+      imageLayout: "character-sheet",
+      purpose: "四栏视频角色参考图",
+    };
+    const start = image("开场", 1);
+    const compiled = compileVideoBoardPrompt(
+      "@周敏-1转身离开",
+      [sheet, start],
+      {
+        startImageReferenceId: start.id,
+      }
+    );
+    expect(compiled.attachments).toEqual([start, sheet]);
+    expect(compiled.referenceManifest[1]).toMatchObject({
+      slot: 2,
+      inputRole: "reference",
+      imageLayout: "character-sheet",
+    });
+    expect(compiled.submissionPrompt).toContain("[图2]转身离开");
+    expect(compiled.submissionPrompt).toContain("四栏均为同一人物");
+    expect(compiled.submissionPrompt).toContain("禁止复刻白底、分栏或并排人物");
+    expect(() =>
+      compileVideoBoardPrompt("", [sheet], { startImageReferenceId: sheet.id })
+    ).toThrow("请选择实际开场画面");
+  });
   it("preserves the whole banquet source and resolves eight image and two voice occurrences", () => {
     const parsed = parseVideoBoardMentions(prompt, refs);
     expect(parsed.unresolved).toEqual([]);
@@ -122,6 +187,23 @@ describe("video board media references", () => {
     expect(result.attachments[0].id).toBe(refs[1].id);
     expect(result.compiledPrompt).toContain("林秀兰[图1]围裙");
     expect(result.compiledPrompt).toContain("股权转让协议[图4]");
+  });
+  it("describes the duty of the exact submitted slots and can replay stored v2 prompts", () => {
+    const location = { ...refs[0], kind: "location" as const };
+    const refsForShot = [location, refs[1]];
+    const startImageReferenceId = refs[1].id;
+    const current = compileVideoBoardPrompt(prompt, refsForShot, {
+      startImageReferenceId,
+    });
+    const previous = compileVideoBoardPrompt(prompt, refsForShot, {
+      startImageReferenceId,
+      compilerVersion: "video-board-mentions-v2",
+    });
+    expect(current.referenceManifest).toEqual(previous.referenceManifest);
+    expect(current.submissionPrompt).toMatch(/\[图1\].*锁定起始构图/);
+    expect(current.submissionPrompt).toMatch(/\[图2\].*空间关系与主光方向/);
+    expect(previous.submissionPrompt).not.toContain("锁定起始构图");
+    expect(previous.submissionPrompt).toMatch(/\[图1\].*作为本卡起始画面。/);
   });
   it("reserves external predecessor tail-frame slots without inventing an attachment", () => {
     const compiled = compileVideoBoardPrompt(prompt, refs, { slotOffset: 1 });

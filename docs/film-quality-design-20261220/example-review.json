@@ -1,0 +1,108 @@
+{
+  "schemaVersion": "0.1",
+  "projectId": "example-only",
+  "operationId": "trial-b-check",
+  "stage": "clipQA",
+  "input": {
+    "media": {
+      "id": "trial-B",
+      "revision": "local-audit-1",
+      "contentHash": "4e7498dfc790c010581aae90e9d98e969d927256abfb2f49bad5a75d243e4c48"
+    },
+    "expectations": {
+      "id": "unconfirmed-plan-06",
+      "revision": "local-audit-1"
+    },
+    "policy": {
+      "id": "trial-human",
+      "revision": "local-audit-1"
+    }
+  },
+  "output": {
+    "reviewId": "partial-example-b01",
+    "subject": {
+      "id": "trial-B",
+      "revision": "local-audit-1",
+      "contentHash": "4e7498dfc790c010581aae90e9d98e969d927256abfb2f49bad5a75d243e4c48"
+    },
+    "policyVersion": "trial-human",
+    "scope": "clip",
+    "status": "pending",
+    "checks": [
+      {
+        "checkId": "line-kept-if-trimmed",
+        "dimension": "story",
+        "outcome": "unknown",
+        "reason": "未确认是否裁为 6 秒。以下为条件风险。",
+        "evidenceIds": [
+          "evidence/B-F194.jpg",
+          "evidence/B-wave.png"
+        ]
+      }
+    ],
+    "issues": [
+      {
+        "issue_id": "B01",
+        "shotId": "trial-B-provisional",
+        "clipId": null,
+        "clock": "source",
+        "time": {
+          "startMs": 8080,
+          "endMs": 9170
+        },
+        "dimension": "story",
+        "code": "reveal_after_planned_out",
+        "description": "男声第二句在约 8.1 秒才开始，按 6 秒截尾会删掉尾款线索。",
+        "severity": "P1",
+        "certainty": "conditional",
+        "evidence": [
+          {
+            "artifactId": "evidence/B-F194.jpg",
+            "kind": "frame",
+            "pts": 194,
+            "timeBase": "1/24",
+            "mediaHash": "4e7498dfc790c010581aae90e9d98e969d927256abfb2f49bad5a75d243e4c48",
+            "window": {
+              "startMs": 8080,
+              "endMs": 9170
+            },
+            "detectorVersion": "manual-listen-and-decode-v1",
+            "observed": "桂芳低头，周岚在左缘。此帧定位画面，语句见音频。"
+          },
+          {
+            "artifactId": "evidence/B-wave.png",
+            "kind": "waveform",
+            "pts": 193920,
+            "timeBase": "1/24000",
+            "mediaHash": "4e7498dfc790c010581aae90e9d98e969d927256abfb2f49bad5a75d243e4c48",
+            "window": {
+              "startMs": 8080,
+              "endMs": 9170
+            },
+            "detectorVersion": "manual-listen-and-decode-v1",
+            "observed": "试听可辨「婚房尾款别提」，波形辅助定位。"
+          }
+        ],
+        "causeHypothesis": "按策划时长裁切可能忽略实际声轨",
+        "suggestion": "保留两句，试听分轨重排并复核听后反应。",
+        "needsRegeneration": false
+      }
+    ],
+    "coverage": {
+      "decodedFrames": 240,
+      "expectedFrames": 240,
+      "semanticWindows": [
+        {
+          "startMs": 0,
+          "endMs": 10000
+        }
+      ],
+      "unverified": [
+        "源计划绑定",
+        "最终剪辑窗口",
+        "邻接镜头"
+      ]
+    },
+    "score": null
+  }
+}

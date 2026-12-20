@@ -42,7 +42,7 @@ export interface VideoSegmentPlan {
 /**
  * 视频档位积分成本表——**兜底默认值**。
  *
- * 运行时单价由 `lib/system-config.ts` 的 `COST_VIDEO_TIER_5S/10S/15S` 决定，
+ * 运行时单价由 `lib/system-config.ts` 的视频档位配置决定，
  * 由 route / workflow 读配置后作为 `tierCosts` 参数传入。本表仅在未传参时
  * 使用（保持本模块为无 IO 纯函数、可独立单测），值与配置默认值一致。
  */
@@ -188,7 +188,7 @@ function tierCost(
   costs: VideoTierCosts = TIER_COST
 ): number {
   if (tier === undefined) return costs[TIERLESS_SEGMENT_TIER];
-  // 整数秒模型仍按现有 5/10/15 秒积分档估算，不能把所有非整档都算成 10 秒。
+  // 现有系统价格表仍以 5/10/15 秒为基础，未知更长档位沿用最高已配置档。
   const billingTier = tier <= 5 ? 5 : tier <= 10 ? 10 : 15;
   return costs[tier] ?? costs[billingTier] ?? costs[TIERLESS_SEGMENT_TIER];
 }

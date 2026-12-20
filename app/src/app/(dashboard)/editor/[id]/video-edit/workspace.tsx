@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
-import Link from "next/link";
+import { VideoQualityPanel } from "@/components/video-board/VideoQualityPanel";
 import { Button } from "@/components/ui/button";
 import {
   videoEditDuration,
@@ -13,7 +13,6 @@ import {
   type VideoEditWorkspaceData,
 } from "@/lib/video-edit";
 import type { ProjectDetail } from "@/types";
-import { videoEditExportCoverage } from "@/lib/video-edit";
 import { useExport } from "../hooks/use-export";
 import { ExportDialog } from "../components/ExportDialog";
 import { BgmDialog } from "../components/BgmDialog";
@@ -24,6 +23,10 @@ import { TransitionDialog } from "../components/TransitionDialog";
 
 const card = "min-w-0 space-y-4 rounded-xl border bg-card p-4";
 const input = "block w-full rounded-md border bg-background px-3 py-2";
+type VideoEditSettings = Pick<
+  ProjectDetail,
+  "generationParams" | "coverImageUrl" | "seriesId"
+>;
 type Settings = "bgm" | "subtitles" | "watermark" | "stickers" | "transitions";
 type GenerationParams = NonNullable<ProjectDetail["generationParams"]>;
 const filters = [
@@ -178,7 +181,6 @@ export function VideoEditWorkspace({
   const id = encodeURIComponent(projectId);
   const projectEndpoint = "/api/projects/" + id;
   const endpoint = projectEndpoint + "/video-edit";
-  const storyboardHref = "/storyboards?project=" + id;
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState(initialSceneId);
   const [settings, setSettings] = useState<Settings>();
@@ -186,6 +188,11 @@ export function VideoEditWorkspace({
   const [feedback, setFeedback] = useState("");
   const [previewRun, setPreviewRun] = useState(0);
   const sequence = useRef(false);
+  const importFlight = useRef(false);
+  const [importing, setImporting] = useState("");
+  const [importErrors, setImportErrors] = useState<
+    Array<{ file: File; operationId: string; message: string }>
+  >([]);
   const { exportStatus, handleExport, resetExport, recoverExport } = useExport(
     projectId,
     true
@@ -195,19 +202,15 @@ export function VideoEditWorkspace({
     queryKey: ["video-edit", projectId],
     queryFn: async () =>
       readResponse<VideoEditWorkspaceData>(
-        await fetch(endpoint),
+        await fetch(endpoint + "?source=files"),
         "读取视频编辑失败"
       ),
-    refetchInterval: ({ state }) =>
-      state.data?.scenes.some((scene) => scene.videoStatus === "PROCESSING")
-        ? 3000
-        : false,
   });
   const details = useQuery({
     queryKey: ["video-edit-settings", projectId],
     queryFn: async () =>
-      readResponse<ProjectDetail>(
-        await fetch(projectEndpoint),
+      readResponse<VideoEditSettings>(
+        await fetch(projectEndpoint + "?view=video-edit-settings"),
         "读取后期设置失败"
       ),
     enabled: (!!settings && settings !== "transitions") || exportOpen,
@@ -229,7 +232,7 @@ export function VideoEditWorkspace({
       );
     },
     onSuccess: (project) => {
-      queryClient.setQueryData<ProjectDetail>(
+      queryClient.setQueryData<VideoEditSettings>(
         ["video-edit-settings", projectId],
         (old) =>
           old ? { ...old, generationParams: project.generationParams } : old
@@ -264,6 +267,54 @@ export function VideoEditWorkspace({
     },
   });
 
+  async function importFiles(
+    files: Array<{ file: File; operationId: string }>
+  ) {
+    if (!files.length || importFlight.current || mutation.isPending) return;
+    importFlight.current = true;
+    setFeedback("");
+    setImportErrors([]);
+    setImporting(files[0].file.name);
+    const failures: typeof importErrors = [];
+    let count = 0;
+    try {
+      for (const { file, operationId } of files) {
+        setImporting(file.name);
+        try {
+          const params = new URLSearchParams({ name: file.name, operationId });
+          const response = await readResponse<{
+            timeline: VideoEditTimelineData;
+            clipId: string;
+          }>(
+            await fetch(endpoint + "/media?" + params.toString(), {
+              method: "POST",
+              body: file,
+            }),
+            "视频导入失败，请重试"
+          );
+          queryClient.setQueryData<VideoEditWorkspaceData>(
+            ["video-edit", projectId],
+            (old) => (old ? { ...old, timeline: response.timeline } : old)
+          );
+          setSelected(response.clipId);
+          count++;
+        } catch (cause) {
+          failures.push({
+            file,
+            operationId,
+            message: cause instanceof Error ? cause.message : "导入失败",
+          });
+        }
+      }
+      if (count) setFeedback(`已导入 ${count} 个视频片段`);
+      setImportErrors(failures);
+    } finally {
+      setImporting("");
+      importFlight.current = false;
+      void workspace.refetch();
+    }
+  }
+
   if (workspace.isPending)
     return (
       <p className="p-6" role="status">
@@ -284,20 +335,17 @@ export function VideoEditWorkspace({
     );
   const {
     project,
-    scenes,
     timeline: { clips, version },
   } = workspace.data;
   const clip = clips.find((item) => item.sceneId === selected) ?? clips[0];
   const clipIndex = clips.findIndex((item) => item.sceneId === clip?.sceneId);
-  const byId = new Map(clips.map((item) => [item.sceneId, item]));
-  const busy = mutation.isPending;
+  const busy = mutation.isPending || Boolean(importing);
   const active = mutation.variables;
   const values = details.data?.generationParams;
   const orderedScenes = clips.map((item, index) => ({
     id: item.sceneId,
     order: index + 1,
-    description:
-      scenes.find((scene) => scene.id === item.sceneId)?.description ?? "",
+    description: item.importedMedia?.name ?? "",
   }));
   const closeSettings = () => setSettings(undefined);
   function select(sceneId: string) {
@@ -310,8 +358,7 @@ export function VideoEditWorkspace({
     else sequence.current = false;
   }
 
-  const coverage = videoEditExportCoverage(scenes, clips);
-  const videoEditScope = coverage.missing.length ? "preview" : "full";
+  const videoEditScope = "timeline";
 
   return (
     <main className="mx-auto w-full max-w-screen-2xl space-y-4 p-4 lg:p-6">
@@ -321,29 +368,64 @@ export function VideoEditWorkspace({
           <h1 className="text-2xl font-semibold">视频编辑</h1>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Link
-            className="text-primary text-sm underline underline-offset-4"
-            href={storyboardHref}
+          <label
+            className="bg-secondary cursor-pointer rounded-md px-4 py-2 text-sm font-medium"
+            aria-busy={Boolean(importing)}
           >
-            返回分镜画布
-          </Link>
+            {importing ? `正在导入 ${importing}…` : "导入视频文件"}
+            <input
+              type="file"
+              aria-label="导入视频文件"
+              className="sr-only"
+              accept=".mp4,.webm"
+              multiple
+              disabled={busy}
+              onChange={(event) => {
+                const files = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = "";
+                void importFiles(
+                  files.map((file) => ({
+                    file,
+                    operationId: crypto.randomUUID(),
+                  }))
+                );
+              }}
+            />
+          </label>
           <Button
             disabled={!clips.length || busy || saveSettings.isPending}
             onClick={() => setExportOpen(true)}
           >
-            {exportStatus.isExporting
-              ? "查看导出进度"
-              : videoEditScope === "preview"
-                ? "导出部分预览"
-                : "导出时间线"}
+            {exportStatus.isExporting ? "查看导出进度" : "导出时间线"}
           </Button>
         </div>
       </header>
-      <p className="text-muted-foreground text-sm">
-        已加入 {coverage.adopted}/{coverage.planned} 镜
-        {coverage.missing.length > 0 &&
-          ` · 待加入 ${coverage.missing.join("、")}`}
-      </p>
+      <VideoQualityPanel
+        projectId={projectId}
+        clips={clips}
+        disabledReason={busy ? "时间线正在保存，请稍后再试。" : undefined}
+      />
+      {importErrors.length > 0 && (
+        <div
+          className="border-destructive/40 space-y-2 rounded-lg border p-3 text-sm"
+          role="alert"
+        >
+          <ul>
+            {importErrors.map(({ file, operationId, message }) => (
+              <li key={operationId}>
+                {file.name} · {message}
+              </li>
+            ))}
+          </ul>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => void importFiles(importErrors)}
+          >
+            重试导入失败的文件
+          </Button>
+        </div>
+      )}
       {feedback && (
         <p role="status" className="text-sm">
           {feedback}
@@ -370,7 +452,10 @@ export function VideoEditWorkspace({
           {clip ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-medium">预览 · 分镜 {clip.sourceOrder}</h2>
+                <h2 className="font-medium">
+                  预览 ·{" "}
+                  {clip.importedMedia?.name ?? `片段 ${clip.sourceOrder}`}
+                </h2>
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -393,7 +478,7 @@ export function VideoEditWorkspace({
                 ].join(":")}
                 className="max-h-[52dvh] min-h-40 w-full rounded-lg bg-black object-contain"
                 src={clip.videoUrl}
-                aria-label={"分镜 " + clip.sourceOrder + " 视频"}
+                aria-label="当前片段视频"
                 controls
                 playsInline
                 preload="metadata"
@@ -436,14 +521,8 @@ export function VideoEditWorkspace({
             <>
               <h2 className="font-medium">时间线还没有片段</h2>
               <p className="text-muted-foreground text-sm">
-                从下方选择已生成的分镜视频，加入后即可裁剪和排序。
+                导入 MP4 或 WebM 文件后可裁剪和排序。单个文件最大 200 MB。
               </p>
-              <Link
-                className="text-primary text-sm underline underline-offset-4"
-                href={storyboardHref}
-              >
-                前往分镜画布
-              </Link>
             </>
           )}
         </section>
@@ -551,8 +630,8 @@ export function VideoEditWorkspace({
                   aria-pressed={item.sceneId === clip.sceneId}
                   onClick={() => select(item.sceneId)}
                 >
-                  分镜 {item.sourceOrder} · {videoEditDuration(item).toFixed(2)}{" "}
-                  秒
+                  {item.importedMedia?.name ?? `片段 ${item.sourceOrder}`} ·{" "}
+                  {videoEditDuration(item).toFixed(2)} 秒
                 </Button>
               </li>
             ))}
@@ -608,73 +687,6 @@ export function VideoEditWorkspace({
           </div>
         </section>
       )}
-
-      <section className={card} aria-label="分镜视频素材">
-        <h2 className="font-medium">分镜视频素材</h2>
-        {!scenes.length && (
-          <p className="text-muted-foreground text-sm">项目暂无分镜。</p>
-        )}
-        <ul className="divide-y">
-          {scenes.map((scene) => {
-            const pinned = byId.get(scene.id);
-            const url =
-              scene.videoStatus === "COMPLETED" ? scene.videoUrl : null;
-            const waiting =
-              busy &&
-              (active?.action === "adopt" || active?.action === "replace") &&
-              active.sceneId === scene.id;
-            const label = pinned ? "替换为新视频" : "加入时间线";
-            const status = {
-              PENDING: "待生成",
-              PROCESSING: "正在生成视频…",
-              FAILED: "生成失败",
-              COMPLETED: "视频待核对",
-            }[scene.videoStatus];
-            return (
-              <li
-                key={scene.id}
-                className="flex flex-wrap items-center justify-between gap-2 py-3"
-              >
-                <div className="max-w-full min-w-0">
-                  <p className="font-medium">分镜 {scene.order}</p>
-                  <p className="text-muted-foreground truncate text-sm">
-                    {scene.description}
-                  </p>
-                </div>
-                {url && pinned?.videoUrl !== url ? (
-                  <Button
-                    variant="outline"
-                    disabled={busy}
-                    aria-busy={waiting}
-                    onClick={() =>
-                      mutation.mutate(
-                        pinned
-                          ? {
-                              action: "replace",
-                              sceneId: scene.id,
-                              videoUrl: url,
-                              expectedVersion: version,
-                            }
-                          : {
-                              action: "adopt",
-                              sceneId: scene.id,
-                              videoUrl: url,
-                            }
-                      )
-                    }
-                  >
-                    {waiting ? "正在" + label + "…" : label}
-                  </Button>
-                ) : (
-                  <p className="text-muted-foreground text-sm">
-                    {pinned ? "已加入时间线" : status}
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </section>
 
       {((settings && settings !== "transitions") || exportOpen) &&
         details.isPending && <p role="status">正在读取后期设置…</p>}
@@ -766,7 +778,7 @@ export function VideoEditWorkspace({
           onPersist={saveSettings.mutate}
           coverSourceCandidates={clips.flatMap((item) =>
             item.imageUrl
-              ? [{ url: item.imageUrl, label: "分镜 " + item.sourceOrder }]
+              ? [{ url: item.imageUrl, label: "片段 " + item.sourceOrder }]
               : []
           )}
           coverDefaultTitle={project.title}

@@ -1,0 +1,14 @@
+[Unit]
+Description=Keep the two latest verified comic release rollbacks
+After=ai-comic-drama.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/retain-comic-releases --apply
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/backup
+Nice=10
+TimeoutStartSec=180

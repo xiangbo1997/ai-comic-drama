@@ -1,3 +1,8 @@
+import {
+  chooseContinuityAssets,
+  continuityTextShots,
+} from "@/lib/assets/importance";
+import { buildAssetDecisions } from "@/services/agents/asset-extraction-agent";
 import { stableHash } from "@/lib/stable-hash";
 import type {
   ScriptIntakeCandidate,
@@ -34,7 +39,20 @@ export function buildScriptIntakeResult(
     const id = stableHash([kind, name, quote]);
     candidates.set(id, { id, kind, name, quote, evidence });
   }
-  return { candidates: [...candidates.values()], warnings: [...warnings] };
+  const selected = chooseContinuityAssets(
+    [...candidates.values()],
+    sections.flatMap(({ text }) => continuityTextShots(text))
+  );
+  const shots = sections.flatMap(({ text }) => continuityTextShots(text));
+  if (selected.length < candidates.size)
+    warnings.add(
+      `已略过 ${candidates.size - selected.length} 项无需固定外观的候选，保留原文供视频生成。`
+    );
+  return {
+    candidates: selected,
+    decisions: buildAssetDecisions([...candidates.values()], shots),
+    warnings: [...warnings],
+  };
 }
 
 export function compareScriptIntakeResults(

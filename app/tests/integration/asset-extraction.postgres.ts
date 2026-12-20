@@ -91,7 +91,10 @@ it("六次并发相同提取通过真实advisory锁只有一个外发，其余pr
   ).toBe(true);
   finish(response());
   const result = await first;
-  expect(result.candidates).toHaveLength(2);
+  // 行李箱只在一个动作中出现，且没有特写或需要延续的状态。
+  expect(result.candidates.map((candidate) => candidate.name)).toEqual([
+    "林秀兰",
+  ]);
   expect(
     await extractAssetCandidates(owner, { projectId, llmConfigId: configId })
   ).toEqual(result);

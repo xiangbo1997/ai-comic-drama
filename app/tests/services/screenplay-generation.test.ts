@@ -20,6 +20,7 @@ import type {
   WritingArtifactSnapshot,
 } from "@/lib/screenplay/types";
 import { writingPlanningImpact } from "@/lib/screenplay/planning-impact";
+import { WECHAT_FAMILY_WRITING_AGENT } from "@/lib/screenplay/writing-agents";
 import { computeWritingDependencies } from "@/services/screenplay/store";
 import {
   writingIdeaContent,
@@ -575,6 +576,27 @@ it("重写要求保存资料，不拦截已有稿件的审稿", () => {
   ctx.action = "review";
   ctx.target = artifact();
   expect(preflightWritingGeneration(ctx).isReview).toBe(true);
+});
+it("只为已选择视频号家庭伦理 Agent 的作品提供专用写作和审稿要求", () => {
+  const ctx = context();
+  expect(
+    JSON.parse(preflightWritingGeneration(ctx).built.serialized)
+  ).not.toHaveProperty("writingAgent");
+  ctx.settings.writingAgentId = WECHAT_FAMILY_WRITING_AGENT;
+  for (const action of ["skeleton", "review"] as const) {
+    ctx.action = action;
+    ctx.target = action === "review" ? artifact() : null;
+    const { writingAgent } = JSON.parse(
+      preflightWritingGeneration(ctx).built.serialized
+    );
+    expect(writingAgent).toMatchObject({
+      id: WECHAT_FAMILY_WRITING_AGENT,
+      audience: expect.stringContaining("45—65"),
+      instructions: expect.arrayContaining([
+        expect.stringContaining("区分借款、担保、联系人"),
+      ]),
+    });
+  }
 });
 it("生成一次只提交一个显式禁重试且隐藏正文观测的文字调用", async () => {
   vi.mocked(chatCompletion).mockResolvedValue(JSON.stringify(skeleton));
@@ -2520,6 +2542,29 @@ it("骨架审核保留核心报告并恢复独立可校验的附带因果链", (
   expect(result.review?.dimensions).toHaveLength(10);
   expect(result.review?.summary).toContain("有 1 条附带因果链的结构无法恢复");
   expect(result.review?.quality?.chains).toMatchObject([chain]);
+  const pending = "核对钥匙后续归属";
+  const withPending = {
+    ...report,
+    chains: [
+      {
+        ...chain,
+        steps: [
+          ...Array.from({ length: 6 }, () => step),
+          { openQuestion: pending },
+        ],
+      },
+    ],
+  };
+  const normalized = readWritingReviewResponse(
+    JSON.stringify(withPending),
+    ctx,
+    config.model
+  );
+  expect(normalized.review?.dimensions).toHaveLength(10);
+  expect(normalized.review?.quality?.chains).toMatchObject([
+    { subject: chain.subject, openQuestion: pending },
+  ]);
+  expect(normalized.review?.quality?.chains[0].steps).toHaveLength(6);
   expect(() =>
     readWritingReviewResponse(broken.slice(0, -2), ctx, config.model)
   ).toThrow("审核未返回有效 JSON");

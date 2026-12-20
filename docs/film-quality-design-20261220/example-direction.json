@@ -1,0 +1,370 @@
+{
+  "schemaVersion": "0.1",
+  "projectId": "example-only",
+  "operationId": "draft-direct-06",
+  "stage": "direct",
+  "input": {
+    "parsed": {
+      "id": "parsed",
+      "revision": "draft-1"
+    },
+    "rhythm": {
+      "id": "beats",
+      "revision": "draft-1"
+    },
+    "assets": {
+      "id": "selected-assets",
+      "revision": "draft-1"
+    },
+    "shotIds": [
+      "proposal-door-phone"
+    ],
+    "locks": [
+      "offscreen-voice",
+      "door-after-tear"
+    ]
+  },
+  "output": {
+    "planRevision": "draft-1",
+    "shots": [
+      {
+        "shotId": "proposal-door-phone",
+        "displayNo": "D06",
+        "beatIds": [
+          "secret"
+        ],
+        "unitIds": [
+          "line-phone-1",
+          "line-phone-2"
+        ],
+        "startMs": 29000,
+        "endMs": 35000,
+        "durationMs": 6000,
+        "purpose": "观众与桂芳第一次听到婚房尾款隐情",
+        "aspectRatio": "9:16",
+        "camera": {
+          "size": "双人中近景转近景",
+          "angle": "平视",
+          "position": "茶几侧朝门",
+          "axis": "A",
+          "composition": "左前保留红肩和持机手，右后桂芳",
+          "motion": "缓推，到关键词停",
+          "focus": "由听筒移到桂芳眼睛",
+          "terminalFrame": "头顶留白，左缘持机手仍在，桂芳盯手机"
+        },
+        "actors": [
+          {
+            "actorId": "zhou",
+            "appearance": "深色低马尾，锈红短袖黑裤",
+            "position": "左前，门内",
+            "facing": "侧向画右",
+            "gazeTarget": "phone-zhou",
+            "actionStart": "右手握机贴右耳",
+            "action": "听到尾款后收紧指腹",
+            "actionEnd": "仍贴耳，未挂断",
+            "lookRef": {
+              "id": "zhou-look-am",
+              "revision": "draft-1"
+            },
+            "performance": {
+              "emotion": "戒备",
+              "emotion_intensity": 0.55,
+              "facial_expression": "抿唇，不跟读",
+              "eye_direction": "向右下，避开桂芳",
+              "body_language": "肩微收",
+              "speaking_style": "无对白，轻呼吸",
+              "movement_speed": "慢",
+              "emotional_transition": "掩饰转紧张"
+            }
+          },
+          {
+            "actorId": "gui",
+            "appearance": "灰黑短卷发，浅衬衫，暗橄榄开衫敞襟",
+            "position": "右后半步",
+            "facing": "朝画左",
+            "gazeTarget": "zhou → phone-zhou",
+            "actionStart": "左臂抱证，右拳握纸",
+            "action": "先看周岚，尾款一词后转看手机",
+            "actionEnd": "眉心收紧，身体不动",
+            "lookRef": {
+              "id": "gui-look-am",
+              "revision": "draft-1"
+            },
+            "performance": {
+              "emotion": "疑心",
+              "emotion_intensity": 0.66,
+              "facial_expression": "眉心收紧，下唇微松",
+              "eye_direction": "先左上后左下",
+              "body_language": "偏头半寸",
+              "speaking_style": "无对白，不做口型",
+              "movement_speed": "克制",
+              "emotional_transition": "疑惑转警觉"
+            }
+          }
+        ],
+        "cues": [
+          {
+            "cueId": "line-phone-1",
+            "window": {
+              "startMs": 500,
+              "endMs": 2100
+            },
+            "track": "dialogue",
+            "mode": "phone",
+            "speakerId": "jian",
+            "text": "没拍也说老房照卖。",
+            "protected": true
+          },
+          {
+            "cueId": "line-phone-2",
+            "window": {
+              "startMs": 4100,
+              "endMs": 5200
+            },
+            "track": "dialogue",
+            "mode": "phone",
+            "speakerId": "jian",
+            "text": "婚房尾款别提。",
+            "protected": true
+          },
+          {
+            "cueId": "room",
+            "window": {
+              "startMs": 0,
+              "endMs": 6000
+            },
+            "track": "ambience",
+            "mode": "bed",
+            "speakerId": null,
+            "text": "低室内底声",
+            "protected": false
+          },
+          {
+            "cueId": "cloth",
+            "window": {
+              "startMs": 2900,
+              "endMs": 3200
+            },
+            "track": "sfx",
+            "mode": "bed",
+            "speakerId": null,
+            "text": "衣物轻响",
+            "protected": false
+          },
+          {
+            "cueId": "music",
+            "window": {
+              "startMs": 0,
+              "endMs": 6000
+            },
+            "track": "music",
+            "mode": "muted",
+            "speakerId": null,
+            "text": "不铺乐",
+            "protected": false
+          }
+        ],
+        "events": [
+          {
+            "eventId": "grip",
+            "instanceId": "phone-zhou",
+            "actorId": "zhou",
+            "action": "听到尾款后指腹收紧",
+            "window": {
+              "startMs": 4550,
+              "endMs": 5300
+            },
+            "fromState": "右手贴耳",
+            "toState": "仍在右耳，指腹压紧"
+          }
+        ],
+        "stateBefore": {
+          "storyBranchId": "main",
+          "storyTime": "0628-AM-during-call",
+          "location": {
+            "id": "room-after-tear",
+            "revision": "draft-1"
+          },
+          "environment": "桂芳家客厅，门开，门框只留胶痕",
+          "light": "上午，左窗柔光",
+          "layout": [
+            {
+              "anchorId": "door",
+              "position": "周岚身后半步，靠左墙"
+            },
+            {
+              "anchorId": "table",
+              "position": "机位前方靠沙发"
+            },
+            {
+              "anchorId": "window",
+              "position": "左墙"
+            }
+          ],
+          "cast": [
+            {
+              "actorId": "zhou",
+              "position": "左前，门内",
+              "facing": "侧向画右",
+              "gaze": "phone-zhou",
+              "pose": "右手握机贴右耳"
+            },
+            {
+              "actorId": "gui",
+              "position": "右后半步",
+              "facing": "朝画左",
+              "gaze": "zhou",
+              "pose": "左臂抱证，右拳握纸"
+            }
+          ],
+          "props": [
+            {
+              "instanceId": "phone-zhou",
+              "assetRef": {
+                "id": "phone-zhou-asset",
+                "revision": "draft-1"
+              },
+              "holder": "zhou",
+              "hand": "right",
+              "position": "右耳",
+              "orientation": "屏朝耳",
+              "open": null,
+              "inUse": true,
+              "transfer": "none",
+              "visibility": "visible",
+              "condition": "接听中"
+            },
+            {
+              "instanceId": "deed-1",
+              "assetRef": {
+                "id": "deed-1-asset",
+                "revision": "draft-1"
+              },
+              "holder": "gui",
+              "hand": "left",
+              "position": "左臂内",
+              "orientation": "封面向外",
+              "open": false,
+              "inUse": false,
+              "transfer": "none",
+              "visibility": "visible",
+              "condition": "合拢"
+            },
+            {
+              "instanceId": "label-1",
+              "assetRef": {
+                "id": "label-1-asset",
+                "revision": "draft-1"
+              },
+              "holder": "gui",
+              "hand": "right",
+              "position": "掌中",
+              "orientation": "向内",
+              "open": null,
+              "inUse": false,
+              "transfer": "none",
+              "visibility": "occluded",
+              "condition": "已撕皱"
+            }
+          ]
+        },
+        "stateAfter": {
+          "storyBranchId": "main",
+          "storyTime": "0628-AM-after-call-line",
+          "location": {
+            "id": "room-after-tear",
+            "revision": "draft-1"
+          },
+          "environment": "桂芳家客厅，门开，门框只留胶痕",
+          "light": "上午，左窗柔光",
+          "layout": [
+            {
+              "anchorId": "door",
+              "position": "周岚身后半步，靠左墙"
+            },
+            {
+              "anchorId": "table",
+              "position": "机位前方靠沙发"
+            },
+            {
+              "anchorId": "window",
+              "position": "左墙"
+            }
+          ],
+          "cast": [
+            {
+              "actorId": "zhou",
+              "position": "左前，门内",
+              "facing": "侧向画右",
+              "gaze": "phone-zhou",
+              "pose": "仍贴耳，未挂断"
+            },
+            {
+              "actorId": "gui",
+              "position": "右后半步",
+              "facing": "朝画左",
+              "gaze": "phone-zhou",
+              "pose": "眉心收紧，身体不动"
+            }
+          ],
+          "props": [
+            {
+              "instanceId": "phone-zhou",
+              "assetRef": {
+                "id": "phone-zhou-asset",
+                "revision": "draft-1"
+              },
+              "holder": "zhou",
+              "hand": "right",
+              "position": "右耳",
+              "orientation": "屏朝耳",
+              "open": null,
+              "inUse": true,
+              "transfer": "none",
+              "visibility": "visible",
+              "condition": "接听中"
+            },
+            {
+              "instanceId": "deed-1",
+              "assetRef": {
+                "id": "deed-1-asset",
+                "revision": "draft-1"
+              },
+              "holder": "gui",
+              "hand": "left",
+              "position": "左臂内",
+              "orientation": "封面向外",
+              "open": false,
+              "inUse": false,
+              "transfer": "none",
+              "visibility": "offscreen",
+              "condition": "合拢"
+            },
+            {
+              "instanceId": "label-1",
+              "assetRef": {
+                "id": "label-1-asset",
+                "revision": "draft-1"
+              },
+              "holder": "gui",
+              "hand": "right",
+              "position": "掌中",
+              "orientation": "向内",
+              "open": null,
+              "inUse": false,
+              "transfer": "none",
+              "visibility": "occluded",
+              "condition": "已撕皱"
+            }
+          ]
+        },
+        "previousLink": "承接中介离开和周岚贴耳",
+        "nextLink": "同轴接右手挂断",
+        "cutReason": "听后反应已落，下一拍转入追问"
+      }
+    ],
+    "warnings": [
+      "建议分镜，尚未确认造型或生成。"
+    ]
+  }
+}

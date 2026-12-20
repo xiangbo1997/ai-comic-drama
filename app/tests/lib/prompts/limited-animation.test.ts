@@ -156,6 +156,7 @@ describe("buildVideoScenePrompt — 半动纪律接入", () => {
   it("impact 节拍镜自动放宽微表情限制（打击镜本该大动）", () => {
     const out = buildVideoScenePrompt({
       description: "拳头砸向桌面",
+      style: "anime",
       shotType: "特写",
       beatType: "impact",
     });
