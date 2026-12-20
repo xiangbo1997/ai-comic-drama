@@ -60,6 +60,8 @@ export interface VideoScenePromptInput {
   duration?: number;
   /** FL 首尾帧模式（插值本身即运镜，不再叠加其他运镜） */
   hasLastFrame?: boolean;
+  /** 按多个资产重新构图时不应要求复刻第一张附图。 */
+  referenceOnly?: boolean;
   /**
    * 本镜是否有对白（批3 引入）：有对白且景别为特写/近景/中景时，音频指令改为
    * 「角色自然口型开合（lip flap）」而非一刀切禁口型——闭嘴人物 + 画外配音是
@@ -267,10 +269,16 @@ function buildCameraMove(input: VideoScenePromptInput): string {
 }
 
 /** 连续性段（固定）：FL 模式与普通 I2V 文案不同。 */
-function buildContinuity(hasLastFrame?: boolean, styleId?: string): string {
+function buildContinuity(
+  hasLastFrame?: boolean,
+  styleId?: string,
+  referenceOnly?: boolean
+): string {
   const continuity = hasLastFrame
     ? "Maintain character and setting continuity across the transition"
-    : "Maintain the exact character appearance, outfit, and setting from the first frame; consistent lighting throughout";
+    : referenceOnly
+      ? "Compose a new opening shot from the assigned references, keeping each person, wardrobe, location and lighting consistent"
+      : "Maintain the exact character appearance, outfit, and setting from the first frame; consistent lighting throughout";
   if (styleId !== "realistic") return continuity;
   return `${continuity}; preserve the live-action photo-grade appearance, natural skin texture, real fabric and physically accurate lighting`;
 }
@@ -410,7 +418,11 @@ export function buildVideoScenePrompt(input: VideoScenePromptInput): string {
       ? "Beginning steady, then gradually intensifying the movement toward the end"
       : undefined;
 
-  const continuity = buildContinuity(input.hasLastFrame, styleId);
+  const continuity = buildContinuity(
+    input.hasLastFrame,
+    styleId,
+    input.referenceOnly
+  );
   const audioDirective = buildAudioDirective(input, styleId);
   const negatives = buildNegatives(styleId);
 

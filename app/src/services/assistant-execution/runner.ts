@@ -86,10 +86,19 @@ export async function runAssistantExecution(
           typeof requestId === "string" &&
           requestId.startsWith("series:") &&
           step.kind === "video" &&
-          pending[1]?.kind === "video";
+          pending[1]?.kind === "video" &&
+          pending[1].videoSource !== "previous";
         return {
           // 重启、关开关后都要优先核对整个已启动批次。
           steps: running.length ? running : pending.slice(0, pair ? 2 : 1),
+          seriesPlan:
+            step.kind === "inspect"
+              ? state.steps.flatMap((item) =>
+                  item.videoSource && item.targetId
+                    ? [{ sceneId: item.targetId, source: item.videoSource }]
+                    : []
+                )
+              : undefined,
           options: state.options,
           configFingerprint: state.plan.configFingerprint,
           assetFingerprint: state.plan.assetFingerprint,
@@ -212,7 +221,9 @@ export async function runAssistantExecution(
         }
       );
       if (!started.result) return;
-      await finishBatch(ready.map((item) => submit(item, options)));
+      await finishBatch(
+        ready.map((item) => submit(item, options, selected.result!.seriesPlan))
+      );
     }
     if (!lostLease) await pause("执行步骤达到安全上限，请检查当前集后重新计划");
   } catch {
@@ -244,6 +255,10 @@ export async function runAssistantExecution(
       runId: id,
       operationKey: `assistant:${id}:${step.id}`,
       kind: step.kind,
+      ...(step.videoSource && {
+        videoSource: step.videoSource,
+        referenceKey: step.referenceKey,
+      }),
       targetId: step.targetId,
       note: step.note,
       anchorSceneId: step.anchorSceneId,
@@ -254,13 +269,15 @@ export async function runAssistantExecution(
 
   async function submit(
     step: AssistantExecutionStep,
-    options: AssistantExecutionOptions
+    options: AssistantExecutionOptions,
+    seriesPlan?: import("./tool-types").AssistantActionInput["seriesPlan"]
   ) {
     if (lostLease) return;
     let receiptId = step.taskId;
     try {
       const result = await executeAssistantAction({
         ...actionFor(step, options),
+        ...(seriesPlan?.length && { seriesPlan }),
         onTaskCreated: async (taskId) => {
           await mutateExecution(id, userId, (state) => {
             requireExecutionLease(state, token);
@@ -404,6 +421,12 @@ export async function runAssistantExecution(
           .reviewFingerprint;
         if (typeof fingerprint === "string" && fingerprint.length > 0)
           state.reviewFingerprint = fingerprint;
+        const keys = (
+          result.artifact as { referenceKeys?: Record<string, string> }
+        ).referenceKeys;
+        for (const item of state.steps)
+          if (item.videoSource && item.targetId)
+            item.referenceKey = keys?.[item.targetId];
       }
       if (
         step.kind === "prepare" &&

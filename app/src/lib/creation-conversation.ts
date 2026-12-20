@@ -1,4 +1,5 @@
 import type { CreationRun } from "./creation-agent";
+import type { SeriesVideoSource } from "./assistant-execution";
 
 export type CreationCommand =
   | "storyboard"
@@ -19,6 +20,17 @@ export type CreationIntent = {
   seriesAction?: "plan" | "confirm" | "stop" | "resume" | "status";
   seriesId?: string;
   edit?: { shot: number; field: "dialogue" | "visual"; value: string };
+};
+
+export type CreationShotReceipt = {
+  order: number;
+  source: SeriesVideoSource;
+  status: "planned" | "submitted" | "completed" | "failed";
+  references?: Array<{
+    slot: number;
+    kind: "character" | "location" | "prop";
+    name: string;
+  }>;
 };
 
 export type CreationReceipt = {
@@ -43,6 +55,7 @@ export type CreationReceipt = {
       detail?: string;
       href?: string;
       download?: string;
+      shots?: CreationShotReceipt[];
     }>;
   };
   suggestions?: Array<

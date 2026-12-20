@@ -250,3 +250,56 @@ it("超长镜在补图前阻断，已出片的旧长镜保留，Muse 起画图�
       .map((step) => step.targetId)
   ).toEqual(["ok"]);
 });
+
+it("仅主 Agent 的 Muse 自动制作按镜选择起画方式，不给普通反打出图或叠加补图费用", async () => {
+  const scene = {
+    imageUrl: null,
+    locationKey: "客厅",
+    sceneCharacters: [{ characterId: "c" }],
+    description: "周岚回头。",
+  };
+  mocks.project.mockResolvedValue({
+    id: "p",
+    generationParams: { creationRunId: "creation" },
+    locations: [{ locationKey: "客厅", imageUrl: "room" }],
+    characters: [
+      {
+        character: {
+          id: "c",
+          canonicalImageUrl: "person",
+          referenceImages: [],
+        },
+      },
+    ],
+    scenes: [
+      { ...scene, id: "a", order: 1 },
+      { ...scene, id: "b", order: 2, description: "回单可辨金额" },
+      { ...scene, id: "c", order: 3, description: "【同镜续拍】回单移向桌上" },
+    ],
+  });
+  mocks.caps.mockResolvedValue({
+    ...(await mocks.caps()),
+    videoProtocol: "muse2api",
+    videoReady: true,
+    videoCosts: { a: 1, b: 1, c: 1 },
+  });
+  const options = {
+    maxCredits: 80,
+    generateVideos: true,
+    maxRepairRounds: 0 as const,
+  };
+  const result = await buildAssistantExecutionPlan("u", "p", options, true);
+  expect(result.blockers).toEqual([]);
+  expect(
+    result.steps.filter((s) => s.kind === "image").map((s) => s.targetId)
+  ).toEqual(["b"]);
+  expect(
+    result.steps.filter((s) => s.kind === "video").map((s) => s.videoSource)
+  ).toEqual(["references", "still", "previous"]);
+  expect(result.estimatedCredits).toBe(6);
+  expect(result.steps.find((s) => s.targetId === "a")?.label).toContain(
+    "第1镜"
+  );
+  const plain = await buildAssistantExecutionPlan("u", "p", options);
+  expect(plain.steps.filter((s) => s.kind === "image")).toHaveLength(3);
+});

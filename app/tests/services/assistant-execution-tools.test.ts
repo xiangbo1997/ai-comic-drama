@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   project: vi.fn(),
   scene: vi.fn(),
+  room: vi.fn(),
   configRow: vi.fn(),
   find: vi.fn(),
   task: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     project: { findFirst: mocks.project },
     scene: { findFirst: mocks.scene },
+    projectLocation: { findFirst: mocks.room },
     userAIConfig: { findFirst: mocks.configRow },
     generationTask: { findFirst: mocks.find, findUnique: mocks.task },
   },
@@ -432,3 +434,54 @@ it("整剧补充的单人镜头参考排在已选角色定妆之后，且不改�
   });
   expect(mocks.submitImage.mock.calls[0][1].prompt).toContain("灰色风衣");
 });
+
+it.each(["still", "references"] as const)(
+  "全剧 Muse %s 路径传入实际角色卡和本集场景，并在换图时拦截",
+  async (videoSource) => {
+    const { seriesVideoInputs } =
+      await import("@/services/assistant-execution/series-continuity");
+    const details = { ...input, kind: "video" as const, videoSource };
+    mocks.video.mockResolvedValue({
+      protocol: "muse2api",
+      model: "muse-video",
+    });
+    mocks.scene.mockResolvedValue({
+      ...scene(),
+      project: { generationParams: { creationRunId: "cid" } },
+      imageUrl: videoSource === "still" ? "initial" : null,
+      locationKey: "客厅",
+      sceneCharacters: [
+        { character: { id: "actor", name: "桂芳", referenceImages: [] } },
+      ],
+    });
+    mocks.room.mockResolvedValue({ id: "room", imageUrl: "plate" });
+    mocks.find.mockImplementation(async ({ where }) => {
+      if (where.id === "run1") return { input: { requestId: "series:p:1" } };
+      if (where.id === "p")
+        return {
+          output: {
+            episodes: [{ projectId: "p1", executionId: "run1" }],
+            cast: [{ id: "actor", taskId: "card", ready: true }],
+          },
+        };
+      if (where.id === "card") return { output: { imageUrl: "four-view" } };
+      return null;
+    });
+    const { key } = await seriesVideoInputs(details, "s1", videoSource);
+    await executeAssistantAction({ ...details, referenceKey: key });
+    const [, body, internal] = mocks.submitVideo.mock.calls[0];
+    expect(body.imageUrl).toBe(videoSource === "still" ? "initial" : undefined);
+    expect(body.referenceImages).toEqual(["four-view", "plate"]);
+    expect(body.identityPrompt).toContain(
+      videoSource === "still" ? "[图3] 场景" : "[图2] 场景"
+    );
+    expect(internal.seriesVideo.source).toBe(videoSource);
+    await internal.beforeUpstream();
+    mocks.room.mockResolvedValue({ id: "room", imageUrl: "replacement" });
+    await expect(internal.beforeUpstream()).rejects.toThrow("变化");
+    await expect(
+      executeAssistantAction({ ...details, referenceKey: key })
+    ).rejects.toThrow("更新");
+    expect(mocks.submitVideo).toHaveBeenCalledOnce();
+  }
+);

@@ -1,7 +1,10 @@
 "use client";
 
 import { Film, Loader2 } from "lucide-react";
-import type { CreationReceipt } from "@/lib/creation-conversation";
+import type {
+  CreationReceipt,
+  CreationShotReceipt,
+} from "@/lib/creation-conversation";
 
 const states: Record<string, string> = {
   waiting_script: "等待剧本与分镜",
@@ -14,6 +17,82 @@ const states: Record<string, string> = {
   failed: "全剧制作失败",
   completed: "全剧成片已完成",
 };
+
+const shotSources = {
+  still: "分镜首帧",
+  references: "按资产构图",
+  previous: "上段尾帧",
+};
+const shotStates = {
+  planned: { label: "待提交", color: "text-zinc-300" },
+  submitted: { label: "已取得回执", color: "text-sky-200" },
+  completed: { label: "已完成", color: "text-emerald-300" },
+  failed: { label: "失败", color: "text-red-300" },
+};
+const referenceKinds = { character: "角色", location: "场景", prop: "道具" };
+
+// 导入资产可能以媒体地址命名，回执只展示名称、类型和实际提交图号。
+function referenceName(value: string) {
+  const name = value.trim();
+  return !name ||
+    /(?:\/\/|data:|blob:|file:|^\/|[?&](?:token|signature)=)/iu.test(name)
+    ? "名称已隐藏"
+    : name;
+}
+
+function EpisodeShots({
+  episode,
+  shots,
+}: {
+  episode: number;
+  shots: CreationShotReceipt[];
+}) {
+  const label = `第 ${episode} 集逐镜来源与参考图`;
+  return (
+    <details>
+      <summary
+        aria-label={label}
+        className="min-h-9 cursor-pointer py-2 text-sky-200 hover:underline"
+      >
+        逐镜来源与参考图（{shots.length} 镜）
+      </summary>
+      <ol
+        aria-label={label}
+        className="divide-y divide-zinc-700 rounded-md bg-black/20 px-2 leading-5"
+      >
+        {shots.map((shot) => {
+          const state = shotStates[shot.status];
+          const refs = shot.status === "planned" ? undefined : shot.references;
+          return (
+            <li key={shot.order} className="py-1.5">
+              <div className="flex flex-wrap items-center gap-x-2">
+                <span className="font-medium tabular-nums">
+                  第 {shot.order} 镜
+                </span>
+                <span>{shotSources[shot.source]}</span>
+                <span className={`ml-auto ${state.color}`}>{state.label}</span>
+              </div>
+              {refs?.length ? (
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-zinc-300">
+                  {refs.map((ref) => (
+                    <span key={ref.slot} className="min-w-0 wrap-anywhere">
+                      图 {ref.slot} {referenceKinds[ref.kind]}{" "}
+                      {referenceName(ref.name)}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                shot.status !== "planned" && (
+                  <p className="text-zinc-400">暂无参考图记录</p>
+                )
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
 
 type Props = {
   receipt: CreationReceipt;
@@ -139,7 +218,7 @@ export function CreationSeriesProgress({
       {episodes.length > 0 && (
         <ol
           aria-label="分集成片"
-          className="max-h-32 divide-y divide-zinc-700 overflow-y-auto overscroll-contain text-xs"
+          className="max-h-32 divide-y divide-zinc-700 overflow-y-auto overscroll-contain text-xs has-[details[open]]:max-h-none"
         >
           {episodes.map((item) => (
             <li key={item.episode} className="py-1.5">
@@ -169,6 +248,9 @@ export function CreationSeriesProgress({
               </div>
               {item.detail && (
                 <p className="mt-1 break-words text-zinc-300">{item.detail}</p>
+              )}
+              {!!item.shots?.length && (
+                <EpisodeShots episode={item.episode} shots={item.shots} />
               )}
             </li>
           ))}

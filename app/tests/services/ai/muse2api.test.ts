@@ -163,6 +163,7 @@ describe("Muse2API 视频适配", () => {
     expect(payload).toMatchObject({
       model: "muse-video",
       images: [{ url: firstFrame }, { url: reference }],
+      reference_mode: "first_frame",
       aspect_ratio: "9:16",
       duration: 8,
     });
@@ -228,6 +229,7 @@ describe("Muse2API 视频适配", () => {
     );
     const payload = JSON.parse(deps.fetch.mock.calls[0][1].body);
     expect(payload.images).toEqual([{ url: reference }]);
+    expect(payload.reference_mode).toBe("reference");
     expect(payload.prompt).toContain("[图1] 及其余附图只用于");
     expect(payload.prompt).toContain("重新构图");
   });

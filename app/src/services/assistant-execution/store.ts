@@ -153,7 +153,12 @@ export async function createAssistantExecution(
     } else {
       options = withoutMode;
     }
-    const plan = await buildAssistantExecutionPlan(userId, projectId, options);
+    const plan = await buildAssistantExecutionPlan(
+      userId,
+      projectId,
+      options,
+      requestId.startsWith("series:")
+    );
     const state: AssistantExecutionState = {
       status: "planned",
       version: 1,
@@ -243,7 +248,8 @@ export async function controlAssistantExecution(
     currentPlan = await buildAssistantExecutionPlan(
       userId,
       previous.projectId,
-      previous.options
+      previous.options,
+      previous.plan.steps.some((s) => s.videoSource)
     );
   const result = await mutateExecution(id, userId, async (state, task, tx) => {
     const replay = state.controlRequests.find(

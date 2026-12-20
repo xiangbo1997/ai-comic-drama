@@ -505,3 +505,15 @@ it("真人后期配音镜头只要求真人口型和动作，长指令也不能�
   expect(positive).not.toMatch(/anime|lip flap|multi-plane parallax/i);
   expect(negative).toContain("anime");
 });
+
+it("资产构图保持真人质感且不要求复刻第一张参考图", () => {
+  const prompt = buildVideoScenePrompt({
+    description: "桂芳抬眼",
+    style: "realistic",
+    referenceOnly: true,
+    limitedAnimation: false,
+  });
+  expect(prompt).toContain("assigned references");
+  expect(prompt).toContain("live-action");
+  expect(prompt).not.toContain("from the first frame");
+});

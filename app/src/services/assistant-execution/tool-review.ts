@@ -1,3 +1,4 @@
+import { seriesVideoInputs } from "./series-continuity";
 import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig, getUserVideoConfig } from "@/lib/ai-config";
@@ -202,7 +203,20 @@ export async function executeReviewTool(
     };
   }
   if (input.kind !== "inspect") throw new Error("检查工具参数无效");
-  if (scenes.some((scene) => !scene.imageUrl))
+  const modes = new Map(
+    input.seriesPlan?.map(({ sceneId, source }) => [sceneId, source])
+  );
+  const referenceKeys: Record<string, string> = {};
+  const positions = new Map(scenes.map((s, i) => [s.id, i + 1]));
+  if (
+    scenes.some(
+      (scene) =>
+        !scene.imageUrl &&
+        (!modes.size ||
+          (!scene.videoUrl &&
+            (!modes.has(scene.id) || modes.get(scene.id) === "still")))
+    )
+  )
     return {
       taskId,
       actualCost: 0,
@@ -224,6 +238,11 @@ export async function executeReviewTool(
           select: { storyBible: true },
         })
       )?.storyBible ?? null;
+  // 没有指定首帧的镜头只能审核输入清单，实际人物和道具必须在取片后另审。
+  for (const [sceneId, source] of modes) {
+    const inputSet = await seriesVideoInputs(input, sceneId, source);
+    referenceKeys[sceneId] = inputSet.key;
+  }
   const expectedPalette = resolveContinuityReviewPalette(project.style, bible);
   const reviewFingerprint = buildAssistantReviewFingerprint(
     project.style,
@@ -243,6 +262,7 @@ export async function executeReviewTool(
     });
     for (const scene of scenes) {
       if (await isStopped(input)) return pause("真人实图审核已停止");
+      if (!scene.imageUrl) continue;
       const style = await classifyFrameStyle(scene.imageUrl!, config);
       if (!style)
         return pause("无法确认真人画风，请核对图片和视觉模型后重新检查");
@@ -276,6 +296,8 @@ export async function executeReviewTool(
         (entry) => `${entry.name}：${entry.outfit}`
       ),
     }))
+  ).filter(
+    ({ prev, next }) => positions.get(next.id) === positions.get(prev.id)! + 1
   );
   if (!pairs.length)
     return {
@@ -283,8 +305,10 @@ export async function executeReviewTool(
       actualCost: 0,
       issues: [],
       artifact: {
-        title: "单镜头无需相邻镜检查",
-        skipped: true,
+        title: modes.size
+          ? "已核对参考清单与指定起画图，取片后审核实拍画面"
+          : "单镜头无需相邻镜检查",
+        ...(modes.size ? { referenceKeys } : { skipped: true }),
         reviewFingerprint,
       },
     };
@@ -302,8 +326,8 @@ export async function executeReviewTool(
     const issues = await compareImagePairWithVision({
       prevImageUrl: pair.prev.imageUrl!,
       nextImageUrl: pair.next.imageUrl!,
-      prevOrder: pair.prev.order + 1,
-      nextOrder: pair.next.order + 1,
+      prevOrder: positions.get(pair.prev.id)!,
+      nextOrder: positions.get(pair.next.id)!,
       prevLocationKey: pair.prev.locationKey,
       nextLocationKey: pair.next.locationKey,
       characterNames: common.length ? common : pair.next.characterNames,
@@ -322,7 +346,7 @@ export async function executeReviewTool(
     results.push({
       prevSceneId: pair.prev.id,
       nextSceneId: pair.next.id,
-      nextSceneOrder: pair.next.order + 1,
+      nextSceneOrder: positions.get(pair.next.id)!,
       skipped: issues === null,
       issues: issues ?? [],
     });
@@ -374,7 +398,11 @@ export async function executeReviewTool(
       stale,
       stopped,
       totalPairs: pairs.length,
-      ...(!requiresReview && !repair.size && { reviewFingerprint }),
+      ...(!requiresReview &&
+        !repair.size && {
+          reviewFingerprint,
+          ...(modes.size && { referenceKeys }),
+        }),
     },
   };
 }

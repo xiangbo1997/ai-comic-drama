@@ -6,6 +6,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   background: [] as Promise<unknown>[],
+  create: vi.fn(async (_job: unknown) => ({ id: "t1" })),
   image: vi.fn(),
   video: vi.fn(),
   task: vi.fn(),
@@ -80,7 +81,7 @@ vi.mock("@/services/generation/image-request/persist", () => ({
 }));
 vi.mock("@/services/generation/jobs/operation", () => ({
   assertGenerationOwnership: vi.fn(),
-  createGenerationJob: async () => ({ id: "t1" }),
+  createGenerationJob: mocks.create,
   claimGenerationJob: mocks.claim,
 }));
 vi.mock("@/lib/generation-concurrency", () => ({
@@ -428,4 +429,53 @@ describe("助手 Muse 原声视频", () => {
     expect(mocks.video).not.toHaveBeenCalled();
     expect(mocks.charge).not.toHaveBeenCalled();
   });
+});
+it("无首帧路径只接收内部已审清单，私有道具只传给模型，不写进任务", async () => {
+  mocks.videoConfig.mockResolvedValue({
+    protocol: "muse2api",
+    model: "muse-video",
+    apiKey: "test",
+  });
+  const body = {
+    projectId: "p1",
+    sceneId: "s1",
+    referenceImages: ["actor", "room", "data:image/png;base64,PRIVATE"],
+    identityPrompt: "[图1] 角色 [图2] 场景 [图3] 道具",
+    prompt: "转身",
+  };
+  const settings = {
+    ...internal,
+    beforeUpstream: vi.fn(),
+    awaitCompletion: true,
+    seriesVideo: {
+      source: "references" as const,
+      referenceKey: "key",
+      manifest: (["character", "location", "prop"] as const).map((kind, i) => ({
+        slot: i + 1,
+        kind,
+        id: kind,
+        name: kind,
+        sourceHash: kind,
+      })),
+    },
+  };
+  await expect(submitVideoJob("u1", body)).rejects.toMatchObject({
+    status: 400,
+  });
+  await expect(
+    submitVideoJob("u1", { ...body, identityPrompt: "[图1] 角色" }, settings)
+  ).rejects.toMatchObject({ status: 409 });
+  await submitVideoJob("u1", body, settings);
+  expect(mocks.video.mock.calls[0][0]).toMatchObject({
+    imageUrl: "",
+    referenceImages: body.referenceImages,
+    identityPrompt: body.identityPrompt,
+  });
+  expect(JSON.stringify(mocks.create.mock.calls[0][0])).not.toContain(
+    "PRIVATE"
+  );
+  expect(mocks.create.mock.calls[0][0]).toMatchObject({
+    data: { input: { seriesVideo: settings.seriesVideo } },
+  });
+  expect(settings.beforeUpstream).toHaveBeenCalled();
 });

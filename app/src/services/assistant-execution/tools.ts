@@ -1,4 +1,5 @@
-import { seriesImageReferences } from "./series-continuity";
+import { seriesTailFrame } from "./series-tail";
+import { seriesImageReferences, seriesVideoInputs } from "./series-continuity";
 import { MUSE_VIDEO_MODEL, museInputIssue } from "@/lib/muse2api-settings";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
@@ -107,6 +108,7 @@ export async function describeAssistantCapabilities(input: {
     warnings,
     imageReady: !!image,
     videoReady: !!video,
+    ...(video?.protocol ? { videoProtocol: video.protocol } : {}),
     videoInputIssues: Object.fromEntries(
       project.scenes.map((scene) => [
         scene.id,
@@ -300,13 +302,26 @@ export async function executeAssistantAction(
           actualCost: 0,
           artifact: { skipped: true, reason: "已有视频" },
         };
-      if (!scene.imageUrl) throw new Error("该分镜尚无图片，无法生成视频");
+      if (!scene.imageUrl && !input.videoSource)
+        throw new Error("该分镜尚无图片，无法生成视频");
       const model = await getUserVideoConfig(
         input.userId,
         input.options.videoConfigId
       );
       if (!model) throw new Error("请先配置视频模型");
       const muse = model.protocol === "muse2api";
+      const source = input.videoSource;
+      if (source && !muse)
+        throw Error("分镜参考模式需要使用核对过的 Muse 模型。");
+      const tail =
+        source === "previous"
+          ? await seriesTailFrame(input.userId, input.projectId, scene.id)
+          : undefined;
+      const video = source
+        ? await seriesVideoInputs(input, scene.id, source, tail?.image)
+        : undefined;
+      if (video && video.key !== input.referenceKey)
+        throw Error("分镜参考已更新，请重新检查。");
       // 原声和后期独立配音只选择一种，不能叠出两条相同对白。
       const lines = [scene.dialogue, scene.narration]
         .map((value) => value?.trim())
@@ -329,8 +344,13 @@ export async function executeAssistantAction(
         {
           projectId: input.projectId,
           sceneId: scene.id,
-          imageUrl: scene.imageUrl,
+          imageUrl: video ? video.first : scene.imageUrl!,
+          ...(video && {
+            referenceImages: video.images,
+            identityPrompt: video.labels,
+          }),
           prompt: buildVideoScenePrompt({
+            ...(source === "references" && { referenceOnly: true }),
             dialogue: scene.dialogue,
             ...(useNativeVoice && {
               nativeVoice: { speaker, narration: scene.narration },
@@ -344,7 +364,7 @@ export async function executeAssistantAction(
             lighting: scene.lighting,
             emotion: scene.emotion,
             beatType: scene.beatType,
-            description: scene.description,
+            description: scene.description.replace(/^【同镜续拍】/u, ""),
             style: project.style,
             duration: scene.duration,
             actionBeat: scene.actionBeat,
@@ -361,6 +381,29 @@ export async function executeAssistantAction(
           // Muse 单槽排队可能超过普通后台任务等待上限。原任务结束再核算，避免误判未知。
           ...(muse && { awaitCompletion: true }),
           expectedVideoUrl: null,
+          ...(video &&
+            source && {
+              seriesVideo: {
+                source,
+                manifest: video.manifest,
+                referenceKey: video.key,
+                ...(tail && {
+                  previousId: tail.previousId,
+                  videoHash: tail.videoHash,
+                }),
+              },
+              beforeUpstream: async () => {
+                await tail?.verify();
+                const current = await seriesVideoInputs(
+                  input,
+                  scene.id,
+                  source,
+                  tail?.image
+                );
+                if (current.key !== video.key)
+                  throw Error("参考素材在提交前发生变化，请重新审核。");
+              },
+            }),
           ...(useNativeVoice && { nativeVoiceLines: lines }),
         }
       );

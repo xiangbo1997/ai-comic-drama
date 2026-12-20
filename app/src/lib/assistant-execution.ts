@@ -46,7 +46,10 @@ export type AssistantExecutionKind =
   | "repair"
   | "links"
   | "video";
+export type SeriesVideoSource = "still" | "references" | "previous";
 export interface AssistantExecutionStep {
+  videoSource?: SeriesVideoSource;
+  referenceKey?: string;
   id: string;
   kind: AssistantExecutionKind;
   label: string;
@@ -72,7 +75,7 @@ export interface AssistantExecutionPlan {
   steps: Array<
     Pick<
       AssistantExecutionStep,
-      "id" | "kind" | "label" | "targetId" | "maxCredits"
+      "id" | "kind" | "label" | "targetId" | "maxCredits" | "videoSource"
     >
   >;
   blockers: string[];

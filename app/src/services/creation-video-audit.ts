@@ -7,6 +7,7 @@ import { storageIdentityFromUrl, copyStorageToPath } from "@/services/storage";
 
 const execute = promisify(execFile);
 type Expectations = {
+  reviewFrames?: (file: string) => Promise<string[]>;
   dialogue: boolean;
   aspectRatio: string;
   targetSeconds?: number;
@@ -267,7 +268,10 @@ export async function auditSeriesVideo(
     try {
       const file = join(dir, "video");
       await copyStorageToPath(identity, file);
-      return await inspect(file, expect);
+      const report = await inspect(file, expect);
+      if (!report.issues.length && expect.reviewFrames)
+        report.issues.push(...(await expect.reviewFrames(file)));
+      return report;
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

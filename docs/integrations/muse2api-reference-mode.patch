@@ -1,0 +1,69 @@
+diff --git a/app.py b/app.py
+index 4ed101a..dc63ee2 100644
+--- a/app.py
++++ b/app.py
+@@ -25,3 +25,3 @@ from __future__ import annotations
+
+-from typing import Any
++from typing import Any, Literal
+
+@@ -596,2 +596,4 @@ class VideoRequest(BaseModel):
+     prompt: str
++    # 仅控制本地附件说明。Muse 对附件用途采用文字引导，不承诺精确插值。
++    reference_mode: Literal["auto", "reference", "first_frame", "first_last_hint"] = "auto"
+     model: str = "muse-video"
+@@ -1090,3 +1092,19 @@ def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
+     kinds = kinds or ["image"] * len(refs)
+-    if any(k != "image" for k in kinds):
++    if r.reference_mode != "auto":
++        if not refs:
++            raise HTTPException(400, "指定参考方式时至少上传一个附件")
++        if r.reference_mode == "reference":
++            use = "所有附件只用于参考。按下文描述重新构图，任何参考图都不要直接用作起始画面，不展示拼版或参考图本身"
++        elif r.reference_mode == "first_frame":
++            if kinds[0] != "image":
++                raise HTTPException(400, "指定起始画面时第一个附件必须是图片")
++            use = "以[图1]为起始画面，延续画面中的动作；其余附件仅按文字说明参考"
++        else:
++            if kinds[:2] != ["image", "image"]:
++                raise HTTPException(400, "首尾画面引导需要前两个附件分别为起始图和目标结束图")
++            use = "以[图1]为起始画面，[图2]为目标结束画面，动作连贯地从前者发展至后者；其余附件仅按文字说明参考"
++        reference_instruction = (
++            f"只使用本次上传的参考素材（{_describe_kinds(kinds)}；{_reference_legend(kinds)}）。"
++            f"{use}。严禁使用历史附件")
++    elif any(k != "image" for k in kinds):
+         # 不再默认「第一张图作起始画面」：实测会把模型拉回图片场景、忽略参考视频
+diff --git a/tests/test_explicit_video_references.py b/tests/test_explicit_video_references.py
+new file mode 100644
+index 0000000..f4573c1
+--- /dev/null
++++ b/tests/test_explicit_video_references.py
+@@ -0,0 +1,28 @@
++"""Offline checks for attachment purposes. No network, accounts, or generation."""
++import os
++import sys
++import tempfile
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++with tempfile.TemporaryDirectory() as home:
++    os.environ.update(MUSE2API_HOME=home, MUSE2API_PROFILE_ROOT=home, MUSE2API_KEY="test-only")
++    import app
++
++    def build(mode, images):
++        return app.build_video_prompt(app.VideoRequest(prompt="演员转身", images=images, reference_mode=mode))
++
++    one = build("reference", ["a"])
++    assert "重新构图" in one and "必须严格" not in one and "[图1]" in one
++    assert "重新构图" in build("reference", ["a", "b"])
++    assert "起始画面" in build("first_frame", ["a", "b"])
++    assert "目标结束画面" in build("first_last_hint", ["a", "b"])
++    for mode, values in [("reference", []), ("first_frame", []), ("first_last_hint", ["a"])]:
++        try:
++            build(mode, values)
++            raise AssertionError(mode)
++        except app.HTTPException as exc:
++            assert exc.status_code == 400
++    assert "必须严格" in build("auto", ["a"])
++    assert "主要起始画面" in build("auto", ["a", "b"])
++    print("PASS explicit video reference modes, invalid inputs and legacy defaults")

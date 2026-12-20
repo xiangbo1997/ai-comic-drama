@@ -28,6 +28,7 @@ import {
   writingJson,
   writingWorkflowSnapshot,
 } from "./screenplay/store";
+import { planSeriesVisuals } from "./creation-series-visuals";
 
 type Tx = Prisma.TransactionClient;
 type BoundProject = { projectId: string; revisionId: string };
@@ -213,22 +214,20 @@ function draftScenes(scene: SourceScene, cast: Cast) {
     }
   }
   if (pending.length) group();
+  const visuals = planSeriesVisuals(cast, groups);
   return groups.map(({ lines, actions, seconds }, index) => {
     const action = actions.join(" ");
     const speakers = lines.filter((l) => !l.offscreen).map((l) => l.name);
-    const named = cast
-      .filter(
-        (c) =>
-          !lines.some((l) => l.offscreen && l.name === c.name) &&
-          c.aliases.some((alias) => alias.length >= 2 && action.includes(alias))
-      )
-      .map((c) => c.name);
-    const visible = [...new Set([...named, ...speakers])];
+    const { visible, constraints } = visuals[index];
     const focus = speakers.length
       ? speakers.join("、") +
         (speakers.length === 1 ? "开口，听者不跟读。" : "依次开口。")
       : lines.length
-        ? "保持发声者在画外，画面表现听者反应，人物不做口型。"
+        ? visible.length
+          ? "保持发声者在画外，画面表现" +
+            visible.join("、") +
+            "的听者反应，人物不做口型。"
+          : "保持发声者在画外，只拍已建立场景，不新增人物。"
         : "";
     const opening = actions[0] || focus;
     return {
@@ -237,7 +236,12 @@ function draftScenes(scene: SourceScene, cast: Cast) {
         MUSE_MAX_SECONDS,
         Math.max(3, Math.ceil(seconds + 0.2), Math.ceil(action.length / 18))
       ),
-      description: [scene.location, opening, actions.length && focus]
+      description: [
+        scene.location,
+        opening,
+        actions.length && focus,
+        constraints,
+      ]
         .filter(Boolean)
         .join("。"),
       locationKey,
@@ -249,6 +253,8 @@ function draftScenes(scene: SourceScene, cast: Cast) {
   });
 }
 
+const continuationPrefix = "【同镜续拍】";
+
 function boardScenes(board: TimedEpisode, cast: Cast) {
   return board.scenes.flatMap((scene) =>
     scene.segments.flatMap((segment) =>
@@ -256,7 +262,7 @@ function boardScenes(board: TimedEpisode, cast: Cast) {
         const description = timedShotDirectionVisual(shot);
         const visible = shot.direction?.characters.map(({ name }) => name);
         return clips(timedProductionSeconds(shot), shot.dialogue ?? null).map(
-          (part) => {
+          (part, partIndex) => {
             const lines = part.dialogue
               ? [speech(shot.speaker ?? "", part.dialogue, cast)]
               : [];
@@ -274,7 +280,9 @@ function boardScenes(board: TimedEpisode, cast: Cast) {
             return {
               ...soundAndCast(cast, lines, names),
               duration: part.duration,
-              description,
+              // 分段序号在每个原始 shot 重新起算，不能把相邻分镜当作同镜续拍。
+              description:
+                partIndex > 0 ? continuationPrefix + description : description,
               locationKey: scene.location,
               shotType: shot.shotSize,
               actionBeat: shot.direction?.performance ?? shot.action ?? null,
@@ -541,6 +549,12 @@ async function source(
     dependenciesHash: script.dependenciesHash,
   };
   const provenance = {
+    // 仅隔离自动拆镜旧副本，不变更已发布分镜和原项目的复用条件。
+    ...(!board && { draftVisuals: 1 }),
+    ...(board &&
+      rows.some((row) => row.description.startsWith(continuationPrefix)) && {
+        boardContinuation: 1,
+      }),
     // 真人画风旧版副本可能带有漫画首帧和旧审核，隔离旧产物并保留原有编辑历史。
     ...(resolveStyleId(original.style) === "realistic" && {
       liveActionReview: 1,

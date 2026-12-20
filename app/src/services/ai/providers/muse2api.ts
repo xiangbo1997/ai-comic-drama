@@ -84,6 +84,11 @@ function buildPayload(options: MuseOptions) {
 
   return {
     model: MUSE_VIDEO_MODEL,
+    reference_mode: first
+      ? "first_frame"
+      : references.length
+        ? "reference"
+        : "auto",
     prompt: [
       referencePrompt,
       options.identityPrompt?.trim(),

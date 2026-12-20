@@ -1,3 +1,12 @@
+import { getUserLLMConfig } from "@/lib/ai-config";
+import { resolveStyleId } from "@/lib/prompts/style-packs";
+import { reviewSeriesClip } from "./assistant-execution/series-clip-review";
+import { seriesImageReferences } from "./assistant-execution/series-continuity";
+import {
+  planShotReceipts,
+  readShotReceipts,
+} from "./assistant-execution/series-receipts";
+import type { CreationShotReceipt } from "@/lib/creation-conversation";
 import { archiveSeriesImage } from "./creation-series-assets";
 import { randomUUID } from "node:crypto";
 import {
@@ -70,6 +79,7 @@ type Episode = {
   parked?: boolean;
   timeline?: number;
   archivedLocations?: string[];
+  shots?: CreationShotReceipt[];
 };
 type Series = {
   status: Stage;
@@ -179,7 +189,8 @@ function receipt(row: GenerationTask): CreationReceipt {
       completed,
       credits,
       episodes: state.episodes.map(
-        ({ episode, status, detail, projectId, download }) => ({
+        ({ episode, status, detail, projectId, download, shots }) => ({
+          ...(shots?.length && { shots }),
           episode,
           status,
           detail,
@@ -408,17 +419,27 @@ async function planEpisode(
     maxRepairRounds: 1,
     ...(run.configId && { llmConfigId: run.configId }),
   };
-  let plan = await buildAssistantExecutionPlan(userId, projectId, options);
+  let plan = await buildAssistantExecutionPlan(
+    userId,
+    projectId,
+    options,
+    true
+  );
   if (plan.blockers.some((issue) => issue.includes("不支持参考图修复"))) {
     options = { ...options, maxRepairRounds: 0 };
-    plan = await buildAssistantExecutionPlan(userId, projectId, options);
+    plan = await buildAssistantExecutionPlan(userId, projectId, options, true);
   }
   if (plan.blockers.length) throw Error(plan.blockers.join("。"));
   if (!Number.isSafeInteger(plan.estimatedCredits) || plan.estimatedCredits < 0)
     throw Error("模型报价不完整，请检查模型配置。");
   // 用本集实际报价作为子任务上限，所有分集之和等于本次确认的全剧上限。
   options = { ...options, maxCredits: Math.max(1, plan.estimatedCredits) };
-  const quote = await buildAssistantExecutionPlan(userId, projectId, options);
+  const quote = await buildAssistantExecutionPlan(
+    userId,
+    projectId,
+    options,
+    true
+  );
   if (
     quote.blockers.length ||
     quote.estimatedCredits !== plan.estimatedCredits ||
@@ -438,6 +459,8 @@ async function planEpisode(
   e.credits = quote.estimatedCredits;
   e.options = options;
   e.fingerprint = quote.fingerprint;
+  const shots = planShotReceipts(quote);
+  if (shots.length) e.shots = shots;
   e.detail =
     e.sceneCount +
     " 镜 · " +
@@ -547,12 +570,15 @@ async function auditClips(userId: string, e: Episode) {
     where: { id: e.projectId, userId },
     select: {
       aspectRatio: true,
+      style: true,
       scenes: {
         orderBy: { order: "asc" },
         select: {
           id: true,
           order: true,
           videoUrl: true,
+          description: true,
+          actionBeat: true,
           dialogue: true,
           narration: true,
           duration: true,
@@ -562,7 +588,7 @@ async function auditClips(userId: string, e: Episode) {
     },
   });
   e.checked ??= {};
-  for (const scene of project.scenes) {
+  for (const [index, scene] of project.scenes.entries()) {
     if (!scene.videoUrl) throw Error("第 " + scene.order + " 镜没有视频。");
     const key = stableHash(scene);
     const prev = e.checked[scene.id];
@@ -573,7 +599,47 @@ async function auditClips(userId: string, e: Episode) {
         );
       continue;
     }
+    const receipt = e.shots?.find((item) => item.order === index + 1);
+    const reviewFrames =
+      receipt && e.executionId && e.projectId
+        ? async (file: string) => {
+            const config = await getUserLLMConfig(
+              userId,
+              e.options?.llmConfigId
+            );
+            if (!config) throw Error("片段视觉审核需要可用的模型配置。");
+            const context = await seriesImageReferences(
+              {
+                userId,
+                projectId: e.projectId!,
+                runId: e.executionId!,
+                operationKey: "clip-audit",
+                kind: "inspect",
+                options: {},
+                maxCost: 0,
+              },
+              scene.id
+            );
+            if (!context.trusted) throw Error("无法核验本集参考素材归属。");
+            return reviewSeriesClip(file, config, {
+              visual: [
+                resolveStyleId(project.style) === "realistic"
+                  ? "真人摄影"
+                  : project.style,
+                scene.description,
+                scene.actionBeat,
+              ]
+                .filter(Boolean)
+                .join("\n"),
+              cast: context.names,
+              references: context.attachments
+                .filter((a) => a.kind === "character")
+                .map(({ name, url }) => ({ name, url })),
+            });
+          }
+        : undefined;
     const report = await auditSeriesVideo(scene.videoUrl, {
+      ...(reviewFrames && { reviewFrames }),
       dialogue: !!(scene.dialogue || scene.narration) && !scene.audioUrl,
       aspectRatio: project.aspectRatio ?? "9:16",
       targetSeconds: scene.duration,
@@ -690,6 +756,11 @@ async function advanceEpisode(
     }
     const execution = await readAssistantExecution(userId, e.executionId);
     if (execution.projectId !== projectId) throw Error("任务与本集不匹配。");
+    if (
+      e.shots?.length &&
+      execution.steps.some((step) => step.videoSource && step.taskId)
+    )
+      e.shots = await readShotReceipts(userId, execution);
     // 以已落库的地点任务为准。只同步实际生成的场景图，不把剧情分镜充当空景或道具。
     for (const step of execution.steps) {
       if (

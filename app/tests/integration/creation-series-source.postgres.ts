@@ -25,7 +25,11 @@ const dialogue = "我亲手收回钥匙。";
 const latest =
   "1-1 内 日 桂芳家客厅\n△ 6 月 28 日上午。卷尺刚拉过桌边，林桂芳收起钥匙。\n林桂芳：今天谁也不许拿我的房本。";
 
-async function fixture(long = false, speaker = "林桂芳") {
+async function fixture(
+  long = false,
+  speaker = "林桂芳",
+  extras: string[] = []
+) {
   const { id: userId } = await prisma.user.create({
     data: { email: randomUUID() + "@example.test" },
   });
@@ -62,7 +66,14 @@ async function fixture(long = false, speaker = "林桂芳") {
           })),
         },
       ],
-      assets: [{ kind: "character", name: "林桂芳", description: "独居母亲" }],
+      assets: [
+        { kind: "character", name: "林桂芳", description: "独居母亲" },
+        ...extras.map((name) => ({
+          kind: "character" as const,
+          name,
+          description: "邻居",
+        })),
+      ],
     })
   );
   run.result = result;
@@ -126,7 +137,30 @@ it("同稿沿用原项目，跨用户拒绝，原稿超长镜拆为独立短镜�
   expect(scenes.reduce((sum, s) => sum + s.duration, 0)).toBe(30);
   expect(scenes.every((s) => s.duration <= 10)).toBe(true);
   expect(scenes.map((s) => s.dialogue).join("")).toBe(dialogue);
-  expect(await prisma.scene.count({ where: { projectId: original } })).toBe(1);
+  // 原始 30 秒场分成两个 15 秒 shot。每个 shot 分两次请求，接续仅限各自第二段。
+  expect(scenes.map((s) => s.description.startsWith("【同镜续拍】"))).toEqual([
+    false,
+    true,
+    false,
+    true,
+  ]);
+  expect(scenes[1].description).toBe("【同镜续拍】" + scenes[0].description);
+  const source = await prisma.project.findUniqueOrThrow({
+    where: { id: original },
+    include: { scenes: true },
+  });
+  expect(source.scenes).toHaveLength(1);
+  expect(source.scenes[0].description).toBe(
+    "1-1 内 日 调解室 · 调解室 · 林桂芳在调解室签字。"
+  );
+  expect(source.inputText).not.toContain("【同镜续拍】");
+  const copy = await prisma.project.findUniqueOrThrow({
+    where: { id: result.projectId },
+  });
+  expect(copy.generationParams).toMatchObject({
+    creationSeriesSource: { boardContinuation: 1 },
+  });
+  await assertSeriesSource(userId, run, 1, result.projectId, result.revisionId);
 });
 
 it("当前 Agent 草稿并发只建一个独立项目，沿用原角色并核对稿件和制作分镜", async () => {
@@ -466,4 +500,64 @@ it("对齐骨架别名，电话画外人不入画，初版稿同样保留旁白"
       })
     ).narration
   ).toBe(dialogue);
+});
+
+it("自动拆镜只绑定物理在场人员，画外音听者无口型，移除的实物文字不在后续首帧复现", async () => {
+  const { userId, run, revise } = await fixture(false, "林桂芳", [
+    "苏琴",
+    "何平",
+    "王舟",
+  ]);
+  const text = [
+    "1-1 内 日 客厅",
+    "△ 窗框贴金色「吉」字。何平转身，苏琴拉着林桂芳的手。",
+    "林桂芳：先把窗户上的那张纸撕下来吧。",
+    "△ 苏琴把「吉」字撕下，何平跨出门槛。苏琴对电话另一头的王舟说话，林桂芳听着。",
+    "苏琴：我现在把这件事讲清楚。",
+    "王舟（电话）：我在听。",
+    "△ 林桂芳翻看纸条，上面可辨「收款人 王舟」。王舟的名字响起，苏琴点头。",
+    "林桂芳：知道了。",
+  ].join("\n");
+  await revise(text);
+  const prepared = await prepareSeriesSource(userId, run, 1);
+  const project = await prisma.project.findUniqueOrThrow({
+    where: { id: prepared.projectId },
+    include: {
+      scenes: {
+        orderBy: { order: "asc" },
+        include: { sceneCharacters: { include: { character: true } } },
+      },
+    },
+  });
+  expect(project.inputText).toBe(text);
+  expect(project.generationParams).toMatchObject({
+    creationSeriesSource: { draftVisuals: 1 },
+  });
+  const rows = project.scenes;
+  expect(rows).toHaveLength(4);
+  expect(rows.every((s) => !s.description.startsWith("【同镜续拍】"))).toBe(
+    true
+  );
+  const names = (s: (typeof rows)[number]) =>
+    s.sceneCharacters.map((c) => c.character.name).sort();
+  expect(names(rows[1])).toEqual(["何平", "苏琴", "林桂芳"].sort());
+  expect(rows[2].dialogue).toBe("VO：王舟（电话）：我在听。");
+  expect(rows[2].sceneCharacters.every((c) => c.dialogue === null)).toBe(true);
+  for (const row of rows.slice(2)) {
+    expect(names(row)).toEqual(["苏琴", "林桂芳"].sort());
+    expect(row.selectedCharacterIds.slice().sort()).toEqual(
+      row.sceneCharacters.map((c) => c.characterId).sort()
+    );
+    expect(row.description).toContain("窗框");
+    expect(row.description).toContain("空白");
+    expect(row.description).not.toContain("「吉」");
+  }
+  expect(rows[3].description).toContain("收款人 王舟");
+  await assertSeriesSource(
+    userId,
+    run,
+    1,
+    prepared.projectId,
+    prepared.revisionId
+  );
 });

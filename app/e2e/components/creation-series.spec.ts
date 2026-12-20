@@ -32,6 +32,86 @@ function progress(status: string, completed = 0): CreationReceipt {
 }
 
 for (const width of [375, 1440]) {
+  test(`${width}px 逐镜展开画面来源和实际参考，刷新进度时保留展开状态`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const receipt = progress("running", 1);
+    const episode = receipt.series!.episodes[1];
+    episode.status = "视频生成中";
+    episode.shots = [
+      {
+        order: 1,
+        source: "still",
+        status: "completed",
+        references: [
+          { slot: 2, kind: "character", name: "小程" },
+          { slot: 3, kind: "location", name: "渡口候船室" },
+        ],
+      },
+      {
+        order: 2,
+        source: "references",
+        status: "submitted",
+        references: [
+          { slot: 1, kind: "character", name: "小程" },
+          { slot: 2, kind: "prop", name: "船票" },
+        ],
+      },
+      { order: 3, source: "previous", status: "planned" },
+      { order: 4, source: "still", status: "failed" },
+    ];
+    const data: CreationConversation = {
+      run: null,
+      nodes: [],
+      turns: [],
+      projects: [],
+      series: receipt,
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({ json: data })
+    );
+    await page.goto("/creation-conversation.html");
+    const panel = page.getByRole("region", { name: "全剧成片进度" });
+    const toggle = panel.getByText(/逐镜来源与参考图/);
+    await expect(toggle).toHaveCount(1);
+    const list = panel.getByRole("list", { name: "第 2 集逐镜来源与参考图" });
+    await expect(list).toHaveCount(0);
+    await toggle.click();
+    const shots = list.getByRole("listitem");
+    await expect(shots).toHaveCount(4);
+    await expect(shots.nth(0)).toContainText(/第 1 镜.*分镜首帧.*已完成/);
+    await expect(shots.nth(0)).toContainText(
+      /图 2 角色 小程.*图 3 场景 渡口候船室/
+    );
+    await expect(shots.nth(0)).not.toContainText("道具");
+    await expect(shots.nth(1)).toContainText(
+      /按资产构图.*已取得回执.*图 1 角色 小程.*图 2 道具 船票/
+    );
+    await expect(shots.nth(2)).toContainText(/上段尾帧.*待提交/);
+    await expect(shots.nth(3)).toContainText(/分镜首帧.*失败/);
+    episode.shots[2].status = "submitted";
+    episode.shots[2].references = [
+      { slot: 2, kind: "location", name: "渡口月台".repeat(18) },
+      {
+        slot: 3,
+        kind: "character",
+        name: "https://example.invalid/private?token=secret",
+      },
+    ];
+    await panel.getByRole("button", { name: "刷新成片进度" }).click();
+    await expect(shots.nth(2)).toContainText(/已取得回执.*图 2 场景 渡口月台/);
+    await expect(list).not.toContainText("secret");
+    expect(
+      await list.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+    ).toBe(true);
+    await toggle.click();
+    await expect(list).toHaveCount(0);
+    await expect(
+      panel.getByRole("link", { name: "打开第 2 集" })
+    ).toHaveAttribute("href", "/editor/episode-2");
+  });
+
   test(`${width}px 刷新恢复排队中的全剧确认，读取失败时阻止重复提交`, async ({
     page,
   }) => {

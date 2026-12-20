@@ -355,7 +355,28 @@ export async function submitVideoJob(
   if (!storyboardVideoInputs.includes(mode))
     throw new GenerationJobError(400, { error: "视频画面来源无效" });
   const withoutStill = mode !== "image-to-video";
-  if (!withoutStill && (typeof imageUrl !== "string" || !imageUrl)) {
+  const series = options.seriesVideo;
+  const referenceOnly = series?.source === "references";
+  if (
+    series &&
+    (!options.executionRunId ||
+      !options.operationKey ||
+      !sceneId ||
+      !projectId ||
+      !options.beforeUpstream ||
+      withoutStill ||
+      !!imageUrl === referenceOnly ||
+      series.manifest.length !== referenceImages?.length ||
+      (referenceOnly && series.manifest.length < 2))
+  )
+    throw new GenerationJobError(409, {
+      error: "本镜资产与审核清单不一致，请重新检查。",
+    });
+  if (
+    !withoutStill &&
+    !referenceOnly &&
+    (typeof imageUrl !== "string" || !imageUrl)
+  ) {
     throw new GenerationJobError(400, { error: "Image URL is required" });
   }
   if (referenceImages !== undefined && !Array.isArray(referenceImages))
@@ -455,11 +476,25 @@ export async function submitVideoJob(
     throw new GenerationJobError(409, {
       error: "即梦视频请在视频画板生成；此入口尚未接入原任务续查。",
     });
+  if (
+    series &&
+    (videoConfig?.protocol !== "muse2api" ||
+      !safeIdentityPrompt ||
+      safeIdentityPrompt !== identityPrompt ||
+      series.manifest.some(
+        (ref, index) =>
+          ref.slot !== index + (referenceOnly ? 1 : 2) ||
+          !safeIdentityPrompt?.includes("[图" + ref.slot + "]")
+      ))
+  )
+    throw new GenerationJobError(409, {
+      error: "本镜模型或图号用途已变化，请核对参考素材。",
+    });
   if (videoConfig?.protocol === "muse2api") {
     const images = assetInput
       ? assetInput.references.length +
         (assetInput.mode === "asset-references" ? 0 : 1)
-      : 1 + (referenceImages?.length ?? 0);
+      : Number(!!imageUrl) + (referenceImages?.length ?? 0);
     const issue = museInputIssue(
       assetInput?.duration ?? Number(rawDuration),
       images
@@ -526,11 +561,13 @@ export async function submitVideoJob(
       status: "PROCESSING",
       input: {
         userId,
-        imageUrl,
+        imageUrl:
+          series && imageUrl?.startsWith("data:") ? undefined : imageUrl,
         prompt,
         duration,
         aspectRatio,
-        referenceImages,
+        // 只保存来源与版本，私有道具和上镜尾帧的字节仅在本次调用的内存中流转。
+        ...(series ? { seriesVideo: series } : { referenceImages }),
         videoConfigId,
         ...(assetInput && assetVideoConfig
           ? {
@@ -684,16 +721,17 @@ export async function submitVideoJob(
       // LLM 导演增强（Deliverable 2 + 镜内首尾帧分解 · 包 B）：服务端导演一次
       // 「运动 + 镜内变化幅度」，拿到 direction（含 variationType/endFrameDesc）与
       // prompt 重建闭包。任一步失败/无导演返回 null，沿用客户端 safePrompt。
-      const directed = assetInput
-        ? null
-        : await buildDirectedVideoPrompt({
-            userId,
-            projectId,
-            sceneId,
-            duration,
-            llmConfigId: options.llmConfigId,
-            authoredPrompt: safePrompt,
-          });
+      const directed =
+        assetInput || series
+          ? null
+          : await buildDirectedVideoPrompt({
+              userId,
+              projectId,
+              sceneId,
+              duration,
+              llmConfigId: options.llmConfigId,
+              authoredPrompt: safePrompt,
+            });
 
       // 导演终态尚无独立语义核对，不自动生成/提交辅助尾帧。
       // 用户显式选择的尾帧仍按原先优先级使用，作者动作原文保持不变。
@@ -821,7 +859,7 @@ export async function submitVideoJob(
               : {}),
             beforeSegment: options.beforeUpstream,
             onTaskSubmitted,
-            imageUrl: imageUrl!,
+            imageUrl: imageUrl ?? "",
             requestedSeconds: duration,
             capability,
             prompts: [finalPrompt],
