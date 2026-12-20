@@ -51,6 +51,17 @@ const stages = [
 
 const endpoint = "/api/creation-agent/conversation";
 const active = new Set(["queued", "writing", "saving"]);
+const directorStageLabels = {
+  conversation: "项目对话",
+  requirements: "需求规格",
+  story: "故事与人物",
+  writing: "剧本撰写",
+  storyboard: "分镜导演",
+  assets: "资产准备",
+  production: "媒体制作",
+  review: "审核质检",
+  delivery: "交付导出",
+} as const;
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const timeout = AbortSignal.timeout(15_000);
@@ -642,6 +653,35 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
                       <p className="break-words whitespace-pre-wrap">
                         {turn.receipt.text}
                       </p>
+                      {turn.director && (
+                        <div
+                          role="status"
+                          className="mt-3 rounded-md border border-zinc-700 bg-zinc-900/60 px-2 py-1.5 text-xs text-zinc-300"
+                        >
+                          <span>
+                            总导演 ·{" "}
+                            {directorStageLabels[turn.director.plan.stage]} ·
+                            {turn.director.plan.status ===
+                            "awaiting_confirmation"
+                              ? "等待确认"
+                              : turn.director.plan.status === "failed"
+                                ? "处理失败"
+                                : turn.director.plan.status === "completed"
+                                  ? "已完成"
+                                  : "处理中"}
+                          </span>
+                          {turn.director.plan.requiresConfirmation && (
+                            <span className="ml-2 text-amber-300">
+                              需要确认后执行
+                            </span>
+                          )}
+                          {turn.director.plan.toolCalls.length > 0 && (
+                            <span className="ml-2 text-zinc-400">
+                              已调用 {turn.director.plan.toolCalls.join("、")}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <AssetDecisions decisions={turn.receipt.decisions} />
                       {turn.receipt.nodeId &&
                         visibleNodes.some(

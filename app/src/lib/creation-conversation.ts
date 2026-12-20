@@ -2,6 +2,7 @@ import type { CreationStage } from "./creation-production";
 import type { SeriesVideoSource } from "./assistant-execution";
 import type { CreationRun } from "./creation-agent";
 import type { AssetDecision } from "./assets/importance";
+import type { DirectorSession } from "./director";
 
 export type CreationCommand =
   | "storyboard"
@@ -97,6 +98,8 @@ export type CreationTurn = {
   message: string;
   status: "queued" | "processing" | "ready" | "failed";
   receipt?: CreationReceipt;
+  /** 与项目助手共用的主导演计划，便于创作 Agent 展示当前阶段和确认门禁。 */
+  director?: DirectorSession;
 };
 
 export type CreationNode = {
