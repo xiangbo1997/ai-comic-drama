@@ -16,6 +16,11 @@ for (const width of [375, 1440]) {
       projects: [],
       turns: [],
       nodes: [
+        ...Array.from({ length: 9 }, (_, i) => ({
+          id: "asset:" + i,
+          type: "asset" as const,
+          title: "场景 " + (i + 1),
+        })),
         {
           id: "video:1",
           type: "video",
@@ -41,6 +46,7 @@ for (const width of [375, 1440]) {
     await expect(stage.getByText("18 / 18 个片段可播放")).toBeInViewport();
     await expect(page.getByRole("region", { name: "Agent 对话" })).toBeHidden();
     const pick = stage.getByRole("combobox", { name: "选择第 1 集片段" });
+    await expect(stage.locator("video")).toBeInViewport({ ratio: 0.95 });
     await expect(pick.locator("option")).toHaveCount(18);
     await expect(stage.locator("video")).toHaveAttribute(
       "src",

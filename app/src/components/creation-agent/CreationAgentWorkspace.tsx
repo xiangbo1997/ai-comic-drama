@@ -340,9 +340,11 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
     setSelected(id);
     const node = document.getElementById("creation-node-" + id);
     if (!node) return;
-    if (window.innerWidth < 768 || id.startsWith("video:")) setOpen(false);
+    // 手机长画布上只滚到标题会将播放器留在视口外，预留导航栏和选镜空间。
+    const showPlayer = id.startsWith("video:");
+    if (window.innerWidth < 768 || showPlayer) setOpen(false);
     node.scrollIntoView({
-      block: "nearest",
+      block: showPlayer && window.innerWidth < 768 ? "start" : "nearest",
       inline: "nearest",
       behavior: "smooth",
     });
@@ -1132,7 +1134,7 @@ function CanvasCard({
         id={"creation-node-" + node.id}
         aria-pressed={active}
         onClick={onSelect}
-        className="block w-full rounded text-left text-sm font-medium break-words hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-300"
+        className="block w-full scroll-mt-24 rounded text-left text-sm font-medium break-words hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-300"
       >
         {node.title}
       </button>
