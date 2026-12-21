@@ -64,6 +64,29 @@ const CreationOutputZ = z.object({
 type Tx = Prisma.TransactionClient;
 type Result = NonNullable<CreationRun["result"]>;
 
+// 只拆行首的明确声源。普通台词里的冒号和换人后的标签保留在原稿中。
+function speechLabel(line: string, characters: string[]) {
+  const match = line.match(/^\s*([^：:\r\n]{1,60}?)\s*[：:]\s*(?=\S)/u);
+  if (!match) return;
+  const label = match[1];
+  const name = label.replace(/[（(][^（）()]*[)）]$/u, "").trim();
+  if (
+    characters.includes(name) ||
+    /^(?:陌生来电者|来电人|旁白|画外音|VO|OS)$/iu.test(name) ||
+    /[（(][^（）()]*(?:画外|免提|电话|旁白)[^（）()]*[)）]$/u.test(label)
+  )
+    return { label, prefix: match[0] };
+}
+
+export function creationSpeech(text: string, characters: string[]) {
+  const dialogue = text.trim();
+  const tag = speechLabel(dialogue.split("\n", 1)[0], characters);
+  return {
+    speaker: tag?.label ?? (dialogue ? characters[0] || "旁白" : ""),
+    dialogue: dialogue.slice(tag?.prefix.length ?? 0),
+  };
+}
+
 export function creationEpisodeText(
   episode: CreationOutput["episodes"][number]
 ) {
@@ -98,10 +121,14 @@ export function creationEpisodeDurationIssue(
   index: number
 ): string | null {
   const total = episode.shots.reduce((sum, shot) => sum + shot.duration, 0);
-  const speech = episode.shots.reduce(
-    (sum, shot) => sum + estimateSpeechSeconds(shot.dialogue),
-    0
-  );
+  // 同时兼容已保存的旧检查点。只在计时时去掉各行声源，不改动已保存的正文。
+  const speech = episode.shots.reduce((sum, shot) => {
+    const lines = shot.dialogue.split(/\r?\n/u).map((line) => {
+      const tag = speechLabel(line, shot.characters);
+      return line.slice(tag?.prefix.length ?? 0);
+    });
+    return sum + estimateSpeechSeconds(lines.join("\n"));
+  }, 0);
   const lower = Math.max(Math.ceil(speech), brief.seconds - 5);
   const upper = brief.seconds + 10;
   if (total < lower || total > upper)

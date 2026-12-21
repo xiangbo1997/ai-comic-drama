@@ -24,6 +24,7 @@ import {
 import {
   creationEpisodeText,
   creationEpisodeDurationIssue,
+  creationSpeech,
   creationWritingSettings,
   persistCreationArtifacts,
 } from "./creation-agent-artifacts";
@@ -491,8 +492,10 @@ function toOutput(
         description: [scene.description, scene.actionBeat]
           .filter(Boolean)
           .join("。"),
-        speaker: scene.narration ? "旁白" : (scene.characters?.[0] ?? ""),
-        dialogue: scene.dialogue ?? scene.narration ?? "",
+        ...creationSpeech(
+          scene.dialogue?.trim() || scene.narration || "",
+          scene.dialogue?.trim() ? characters : ["旁白"]
+        ),
         cameraMovement: scene.cameraMovement ?? "固定",
         duration: Math.max(1, Math.round(scene.durationSec)),
         characters,
