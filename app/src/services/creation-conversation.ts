@@ -1325,10 +1325,31 @@ async function creationNodes(
       ),
     })
     .safeParse(boards[0]?.document).data?.boards;
-  const latestExecutions = await Promise.all(
-    result.episodes.map(({ projectId }) =>
-      latestAssistantExecution(userId, projectId).catch(() => null)
-    )
+  // 导入剪辑等路径会直接保存分镜视频，未必存在助手执行单。只读本人的当前分镜。
+  const [latestExecutions, savedVideos] = await Promise.all([
+    Promise.all(
+      result.episodes.map(({ projectId }) =>
+        latestAssistantExecution(userId, projectId).catch(() => null)
+      )
+    ),
+    prisma.project.findMany({
+      where: {
+        userId,
+        id: { in: result.episodes.map(({ projectId }) => projectId) },
+      },
+      select: {
+        id: true,
+        _count: { select: { scenes: true } },
+        scenes: {
+          where: { videoStatus: "COMPLETED", videoUrl: { not: null } },
+          select: { order: true, videoUrl: true },
+          orderBy: { order: "asc" },
+        },
+      },
+    }),
+  ]);
+  const videosByProject = new Map(
+    savedVideos.map((project) => [project.id, project])
   );
   for (const [index, target] of result.episodes.entries()) {
     const episode = index + 1;
@@ -1381,6 +1402,13 @@ async function creationNodes(
       ],
     });
     const produced = summary?.series?.episodes[index];
+    const saved = videosByProject.get(target.projectId);
+    const clips = saved?.scenes.flatMap(({ order, videoUrl }) =>
+      videoUrl && /^(?:https?:\/\/|\/(?![\\/]))/u.test(videoUrl)
+        ? [{ order, url: videoUrl }]
+        : []
+    );
+    const playback = clips?.length ? { clips } : undefined;
     if (produced?.href) {
       nodes.push({
         type: "video",
@@ -1389,6 +1417,7 @@ async function creationNodes(
         title: "第 " + episode + " 集视频",
         detail: produced.status + " · " + (produced.detail ?? ""),
         href: produced.href,
+        ...(produced.projectId === target.projectId && playback),
         dependsOn: [id],
       });
       if (produced.download)
@@ -1421,6 +1450,18 @@ async function creationNodes(
         title: `第 ${episode} 集视频`,
         detail: `${labels[video.status]} · 已用 ${video.budget.spent} 积分${video.error ? " · " + video.error : ""}`,
         href: `/editor/${target.projectId}?legacy=1`,
+        ...playback,
+        dependsOn: [id],
+      });
+    } else if (saved && playback) {
+      nodes.push({
+        type: "video",
+        id: "video:" + episode,
+        episode,
+        title: `第 ${episode} 集视频`,
+        detail: `${playback.clips.length} / ${saved._count.scenes} 个片段可播放`,
+        href: `/editor/${encodeURIComponent(target.projectId)}/video-edit`,
+        ...playback,
         dependsOn: [id],
       });
     }

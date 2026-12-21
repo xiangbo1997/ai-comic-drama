@@ -109,6 +109,7 @@ export type CreationNode = {
   detail?: string;
   href?: string;
   image?: string;
+  clips?: Array<{ order: number; url: string }>;
   episode?: number;
   dependsOn?: string[];
 };

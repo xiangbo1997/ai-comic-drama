@@ -267,4 +267,40 @@ it("从第9集分镜承接10集，持久回读正文绑定、画布资产及作�
       where: { userId: owner.id, seriesId: result.seriesId },
     })
   ).toBe(10);
+
+  // 已剪好的视频可以直接关联分镜，没有助手执行单也应能按顺序播放。
+  const projectId = result.episodes[0].projectId;
+  await prisma.scene.updateMany({
+    where: { projectId },
+    data: { videoStatus: "COMPLETED", videoUrl: "/uploads/first.mp4" },
+  });
+  await prisma.scene.createMany({
+    data: (
+      [
+        { order: 3, videoStatus: "COMPLETED", videoUrl: "/uploads/third.mp4" },
+        { order: 2, videoStatus: "PROCESSING", videoUrl: "/uploads/old.mp4" },
+        { order: 4, videoStatus: "COMPLETED", videoUrl: null },
+      ] as const
+    ).map((scene) => ({ ...scene, projectId, description: "片段" })),
+  });
+  const videos = async () =>
+    (await readCreationConversation(owner.id, row.id)).nodes.filter(
+      (node) => node.type === "video"
+    );
+  expect(await videos()).toEqual([
+    expect.objectContaining({
+      id: "video:1",
+      dependsOn: ["storyboard:1"],
+      detail: "2 / 4 个片段可播放",
+      clips: [
+        { order: 1, url: "/uploads/first.mp4" },
+        { order: 3, url: "/uploads/third.mp4" },
+      ],
+    }),
+  ]);
+  await prisma.scene.updateMany({
+    where: { projectId },
+    data: { videoStatus: "FAILED" },
+  });
+  expect(await videos()).toEqual([]);
 });

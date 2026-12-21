@@ -102,6 +102,7 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
   const [docked, setDocked] = useState(false);
   const [expandedAssets, setExpandedAssets] = useState<string>();
   const [selected, setSelected] = useState("");
+  const openedClipLink = useRef(false);
   const [message, setMessage] = useState("");
   const [model, setModel] = useState<{ configId: string; modelId?: string }>();
   const [sendingMessage, setSendingMessage] = useState("");
@@ -203,6 +204,16 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
   }, [thread, refreshToken]);
 
   const last = snapshot?.turns.at(-1);
+  useEffect(() => {
+    if (!snapshot || openedClipLink.current) return;
+    openedClipLink.current = true;
+    const target = window.location.hash.slice(1);
+    if (
+      snapshot.nodes.some((node) => node.id === target && node.clips?.length)
+    ) {
+      focusNode(target);
+    }
+  }, [snapshot]);
   useEffect(() => {
     if (open && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [open, last?.id, last?.status, run?.status]);
@@ -329,7 +340,7 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
     setSelected(id);
     const node = document.getElementById("creation-node-" + id);
     if (!node) return;
-    if (window.innerWidth < 768) setOpen(false);
+    if (window.innerWidth < 768 || id.startsWith("video:")) setOpen(false);
     node.scrollIntoView({
       block: "nearest",
       inline: "nearest",
@@ -366,6 +377,7 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
   }
 
   const nodes = snapshot?.nodes ?? [];
+  const firstPlayable = nodes.find((node) => node.clips?.length);
   const decisions =
     series?.assetDecisions ??
     snapshot?.turns.findLast((turn) => turn.receipt?.decisions)?.receipt
@@ -607,6 +619,15 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
               <Bot size={19} className="shrink-0 text-sky-300" />
               <h2 className="truncate text-sm font-semibold">Agent 对话</h2>
             </div>
+            {firstPlayable && (
+              <button
+                type="button"
+                className="min-h-10 shrink-0 rounded-md px-2 text-sm text-sky-200 hover:bg-zinc-700"
+                onClick={() => focusNode(firstPlayable.id)}
+              >
+                查看片段
+              </button>
+            )}
             <button
               type="button"
               className="hidden rounded-md p-2 text-zinc-300 hover:bg-zinc-700 md:block"
@@ -1016,6 +1037,71 @@ function clampPosition(left: number, top: number, element: HTMLElement) {
   };
 }
 
+function ClipPlayer({
+  clips,
+  episode,
+}: {
+  clips: NonNullable<CreationNode["clips"]>;
+  episode?: number;
+}) {
+  const [order, setOrder] = useState<number>();
+  const [failed, setFailed] = useState("");
+  const [retry, setRetry] = useState(0);
+  const clip = clips.find((item) => item.order === order) ?? clips[0];
+  return (
+    <div className="mt-2 space-y-2">
+      <select
+        className="min-h-10 w-full rounded-md border border-zinc-600 bg-[#101318] px-2 text-sm"
+        aria-label={`选择第 ${episode} 集片段`}
+        value={clip.order}
+        onChange={(event) => {
+          setFailed("");
+          setOrder(Number(event.target.value));
+        }}
+      >
+        {clips.map((item) => (
+          <option key={item.order} value={item.order}>
+            第 {item.order} 镜
+          </option>
+        ))}
+      </select>
+      <video
+        key={clip.url + ":" + retry}
+        className="max-h-[45dvh] w-full rounded-md bg-black object-contain"
+        aria-label={`第 ${episode} 集第 ${clip.order} 镜`}
+        src={clip.url}
+        controls
+        preload="metadata"
+        playsInline
+        onError={() => setFailed(clip.url)}
+      />
+      {failed === clip.url && (
+        <p role="alert" className="text-xs text-amber-200">
+          片段加载失败。
+          <button
+            type="button"
+            className="min-h-9 underline"
+            onClick={() => {
+              setFailed("");
+              setRetry((n) => n + 1);
+            }}
+          >
+            重试加载
+          </button>
+        </p>
+      )}
+      <a
+        className="inline-flex min-h-9 items-center gap-1 text-xs text-sky-300 hover:underline"
+        href={clip.url}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        打开第 {clip.order} 镜 <ExternalLink size={11} />
+      </a>
+    </div>
+  );
+}
+
 function CanvasCard({
   node,
   active,
@@ -1055,6 +1141,9 @@ function CanvasCard({
           {node.detail}
         </p>
       )}
+      {!!node.clips?.length && (
+        <ClipPlayer clips={node.clips} episode={node.episode} />
+      )}
       {node.href && (
         <a
           href={node.href}
@@ -1062,11 +1151,13 @@ function CanvasCard({
         >
           {node.type === "export"
             ? "播放或下载"
-            : node.type === "asset"
-              ? node.image
-                ? "查看资产图片"
-                : "打开资产制作"
-              : "打开"}
+            : node.type === "video" && node.href.endsWith("/video-edit")
+              ? "打开剪辑"
+              : node.type === "asset"
+                ? node.image
+                  ? "查看资产图片"
+                  : "打开资产制作"
+                : "打开"}
           <ExternalLink size={11} />
         </a>
       )}

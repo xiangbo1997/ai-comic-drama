@@ -7,6 +7,63 @@ import {
 } from "../../src/lib/director";
 
 for (const width of [375, 1440]) {
+  test(`${width}px 从片段视频直达本集、切换镜头并在加载失败后重试`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 860 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      turns: [],
+      nodes: [
+        {
+          id: "video:1",
+          type: "video",
+          episode: 1,
+          title: "第 1 集视频",
+          detail: "18 / 18 个片段可播放",
+          href: "/editor/p/video-edit",
+          clips: Array.from({ length: 18 }, (_, i) => ({
+            order: i + 1,
+            url: `/uploads/clip-${i + 1}.mp4`,
+          })),
+        },
+      ],
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({ json: data })
+    );
+    await page.route("**/uploads/clip-*.mp4", (route) =>
+      route.fulfill({ status: 404 })
+    );
+    await page.goto("/creation-conversation.html?project=p#video:1");
+    const stage = page.getByRole("region", { name: "片段视频" });
+    await expect(stage.getByText("18 / 18 个片段可播放")).toBeInViewport();
+    await expect(page.getByRole("region", { name: "Agent 对话" })).toBeHidden();
+    const pick = stage.getByRole("combobox", { name: "选择第 1 集片段" });
+    await expect(pick.locator("option")).toHaveCount(18);
+    await expect(stage.locator("video")).toHaveAttribute(
+      "src",
+      "/uploads/clip-1.mp4"
+    );
+    await pick.selectOption({ label: "第 18 镜" });
+    await expect(stage.locator("video")).toHaveAttribute(
+      "src",
+      "/uploads/clip-18.mp4"
+    );
+    await expect(
+      stage.getByRole("link", { name: "打开第 18 镜" })
+    ).toHaveAttribute("href", "/uploads/clip-18.mp4");
+    await expect(stage.getByRole("alert")).toContainText("加载失败");
+    const retry = page.waitForRequest("**/uploads/clip-18.mp4");
+    await stage.getByRole("button", { name: "重试加载" }).click();
+    await retry;
+    await expect(stage.getByRole("link", { name: "打开剪辑" })).toHaveAttribute(
+      "href",
+      "/editor/p/video-edit"
+    );
+  });
+
   test(`${width}px 显示创作对话的总导演计划状态`, async ({ page }) => {
     await page.setViewportSize({ width, height: 860 });
     const director = finishDirectorSession(
