@@ -1,5 +1,20 @@
 # 验证记录（2026-11-13）
 
+## 2026-12-21 《婆婆不卖房》新版创作任务与续写修复
+
+- 只读核对原生十集工作区 v13，33 份当前稿，零过期、零人工锁、无活动写作任务。新版工作区规格与主 Agent 新任务内容相同，选中 wechat-older-women-family。创作对话回读作品名称、10 集范围及修订状态，作品列表能定位独立新版。
+- 修复前后均执行定向 Vitest（15 文件 242 项）、隔离 PostgreSQL（10 文件，修复前 101 项，修复后 102 项）及桌面、移动 Playwright（13 项），全部通过。新用例改动前复现 worldview 超过 8000 字，改动后验证第十集编剧提示可读前九集事实，调研中无这些正文。隔离库已停止清理。
+- 提交 `9eafe31` 通过 ESLint、Prettier、Next.js 构建及 TypeScript，99 个页面，保留既有 Turbopack 12 条警告。候选和正式服务均验证首页 200，创作与剧本页未登录 307，创作接口未登录 401。内外网健康均返回 9eafe31。比对公网五份静态文件与本地构建一致，Web、编剧及素材服务 active，自动重启数 0。
+- 新版全剧计划 waiting_script，10 集，0 个媒体执行单。原生工作区 v13 的十集正文、锁和版本未变。2026-12-21 01:53:14 UTC 新版 Web 自动接回同一创作任务，01:56:48 UTC 第 1 集第四稿通过五维钩子审核并写入新版 v2 工作区，正文版本 1，非过期，19 镜合计 80 秒。前三份草稿保留。五维依次为 92、89、91、82、88。当前写作进度 1/10，未完成成片。
+- 基于已保存的同一份第 1 集生成 /mnt/data/po-po-rewrite-episode-01.html，核对 19 镜、总时长和 390×844 排版。试拍前须处理 15—19 镜黑色行李袋与布袋混用、人物动线及第 3、18 镜读演时间。核对单不改动正文或审核结果。
+
+## 2026-12-20 《婆婆不卖房》全剧重创执行计划
+
+- 从本地运行 createDirectorRequest、createDirectorSession 和 resolveCreationIntent。原句会命中整剧改稿，限定本轮只列计划后为 plan，调用列表为空。全剧范围解析为 series / plan / 10。确认存在「视频号·中老年女频家庭伦理」编剧配置。
+- 计划文件逐项检查通过。集号 01—10 连续，执行阶段 1—6 连续，人物、后续费用核对、旧版保留、试拍、十集与连播版均有说明。逐集区分两笔八万元、旧条与期款、两户钥匙。
+- cmp 核对交付的 Markdown 与仓库文件一致。HTML 四个导航目标、二十处内容卡片闭合，离线可用。Chromium 分别以 390×844、1240×810 查看首页，正文及导航可见。两个上下文 JSON 解析和 git diff --check 通过。
+- 仅验证规划和文档。未回读线上作品当前状态、改写剧本、发起生成或扣费。执行时须再核对原生版本、锁及新报价。
+
 ## 2026-12-19 编剧与选题搜索、主 Agent 联合部署
 
 - 2026-12-19 12:54 UTC 已发布 creation-writing-search-agents-20261219。构建 NyucTuuUGLpVE2ZpaJRPs，99 个静态页面，TypeScript 通过。基线 205 条路由全部保留。定向 Vitest 198/198，独立 PostgreSQL 95/95。组件 Playwright 20/20，覆盖手机与桌面上的搜索恢复、失败重试、建议、分镜、修复、终审等流程。最终构建使用隔离库在 375px 和 1440px 登录回读 10 集，验证纯关键词、选中视频号、刷新、分镜入口和全剧下载。
@@ -3397,3 +3412,65 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - `https://comic.cloudsentryai.com/api/health` 返回 200，commit `053676b`。
 - 公网首页返回 200。
 - `GET /api/assistant/plans/{requestId}` 和 `GET /api/assistant/plans/{requestId}/events` 在未登录状态均返回 401，鉴权边界生效。
+
+## 2026-12-20 主导演 Agent P1.1 最终验证与部署
+
+- 独立 worktree 提交 `d7df098` 已合并为主分支 `a8068bd`。合并差异通过 `git diff --check`。
+- 定向 Vitest 主分支 4 个文件 37/37 通过，包含创作对话导演持久化、全剧报价确认门禁、导演请求、助手工具和助手存储。
+- `pnpm type-check` 通过。受影响文件 Prettier 和 ESLint 通过。
+- `pnpm build` 通过，静态页面 99/99 生成，包含创作对话路由和导演计划路由。构建只报告项目原有动态 filesystem tracing 警告。
+- 部署后本机 `/api/health` 返回 200，commit 响应保持 `053676b`。公网 `https://comic.cloudsentryai.com/api/health` 返回 200。未登录 `/api/assistant/plans/{requestId}`、`/events` 和 `/api/creation-agent/conversation` 均返回 401 `请先登录`。
+- systemd 服务 PID 625038，状态 active/running，`NRestarts=0`。本次没有执行数据库迁移，现有备份和回滚目录保留。
+- 已知边界。完整 G0-G12 专业 Agent 编排、证据化知识条目和系列级事件流仍未完成。本次新增的是 creation-conversation 与主导演协议的统一适配。
+
+### 浏览器回归补充
+
+- Playwright 组件回归 `e2e/components/creation-conversation.spec.ts` 8/8 通过。
+- 375px 与 1440px 均验证总导演状态条、媒体制作阶段、等待确认、确认门禁和 `plan_production` 工具名。
+- 同一套回归覆盖已有等待、失败恢复、刷新恢复、产物定位和输入保留流程。
+
+### 部署版本标记校正
+
+- 健康接口曾返回旧标记 `053676b`，原因是部署元数据 `app/.git-commit` 尚未更新，不影响已构建代码。
+- 已备份旧标记并更新为合并提交 `a8068bd`，重启后本机和公网健康接口均返回 `commit: a8068bd`。
+- 服务 active/running，`NRestarts=0`。最近 5 分钟服务错误日志为空。
+
+## 2026-12-21 G0–G12 编排与知识层验收
+
+- 独立 worktree /software/.director-pipeline-20261221 已合并回 feat/ai-abstract-short-video，业务提交 91a6b5c。其中包含并行修复提交 9eafe31。
+- 通过 pnpm type-check、受影响文件 ESLint、Prettier 检查和 git diff --check。
+- 定向 Vitest 213/213 通过。隔离 PostgreSQL 7 个文件、72 个测试通过。隔离数据库只执行测试 schema，未连接生产库。
+- 组件 Playwright 23/23 通过，覆盖 375px 与 1440px。新增导演面板 4/4 通过，覆盖分集切换、知识检索、计划确认、后台状态恢复、未知任务门禁和输入保留。
+- 独立生产构建成功，commit 91a6b5c，BUILD_ID VFACEl1j_-cvl7vDmn2tP。使用独立临时数据库启动 Next 生产服务，健康接口返回 commit 91a6b5c。真实登录后 GET /api/assistant/knowledge?thread=...&episode=2 返回 13 个阶段，创作对话只读执行计划返回 G5，未创建新创作任务。桌面和手机截图已留在 /tmp/dir21-smoke-1440.png 与 /tmp/dir21-smoke-375.png。
+- 未运行真实付费图片、视频、音频、导出任务。未执行生产数据库迁移。
+- 发布状态。生产当前仍运行 9eafe31，服务有一条用户创作任务处于 SCRIPT_PARSE/PROCESSING，租约有效且尚无新回执。为避免重启中断该任务，未切换生产 .next，候选构建和旧版本均保留，待任务完成或用户明确允许中断后再按带回滚脚本发布。
+
+- 最终修订提交 1fbcc06 修正创作 Agent 初稿的实际时间分镜镜头数，保留导演面板对话区域高度。修订后再次通过 type-check、定向单测 213/213、隔离 PostgreSQL 72/72、导演面板浏览器 4/4。
+
+## 2026-12-21 02:28 UTC 发布完成
+
+- 按用户明确要求切换候选构建。旧版本 9eafe31 / G-LonuLaT2G9mkS78ghG3 备份在 /backup/ai-comic-director-20261221.Uy8Oqm7A。
+- 生产已切换到 1fbcc06 / VFACEl1j_-cvl7vDmn2tP。 本机和公网 /api/health 均返回新 commit，首页 200，知识接口和创作对话接口未登录均返回 401。
+- systemd 服务 active，主进程 2252086，重启计数 0。资产 worker 和剧本 worker active。未执行数据库迁移。
+- 切换时原有 SCRIPT_PARSE 任务处于 PROCESSING，已保留其数据库检查点和租约。服务重启后任务仍存在，未删除、未伪造完成。它会按现有 worker 租约恢复机制继续处理。
+
+## 2026-12-21T03:07:14Z 主导演全剧继续入口修复
+
+- 根因证据：最新 `creation_agent` 任务仍为 `PROCESSING/writing`，旧 `creation_series_run` 回执为 `blocked`。界面只按全剧状态判断 `canResume`，剧本重创期间可能展示旧的“继续全剧制作”。
+- 修复提交：`62596cc`，向 `CreationSeriesProgress` 传入当前剧本任务状态。`queued/writing/saving/unknown` 期间隐藏恢复入口，显示“剧本创作处理中，完成后自动核对全剧制作计划”。
+- 类型检查：`pnpm type-check` 通过。
+- 定向服务测试：`creation-conversation.test.ts` 与 `director-pipeline.test.ts`，25/25 通过。
+- Playwright：`creation-series.spec.ts` 与 `creation-conversation.spec.ts`，桌面和手机视口共 20/20 通过。
+- 生产构建：`pnpm build` 通过，保留既有 Turbopack 动态文件访问警告。
+- 本机发布：未执行数据库迁移。Web 重启后健康返回 `commit=62596cc`。Web、资产 Worker、剧本 Worker 均 active/running。
+- 数据回执：重创任务仍为 `PROCESSING/writing`，全剧任务仍为 `waiting_script`，未删除、停止或伪造完成。
+- 回滚材料：`/backup/ai-comic-director-20261221.Uy8Oqm7A`，本次发布记录 `/backup/ai-comic-director-20261221-resume-62596cc`。
+
+## 2026-12-21T03:11:20Z 旧停止控制门禁补修
+
+- 复核后发现旧 `blocked` 回执映射到剧本处理中时不能继续复用 `working` 来计算停止按钮。
+- 提交 `aabf273`，真实全剧状态才显示停止入口。剧本重创期间旧回执不显示继续或停止。
+- 回归验证：定向服务测试 25/25，通过全剧组件 Playwright 10/10，类型检查和生产构建通过。
+- 本机和公网 `/api/health` 均返回 `commit=aabf273`。Web、资产 Worker、剧本 Worker 均 active。数据库任务保持 `PROCESSING/writing` 与 `waiting_script`。
+
+- 代码已推送到独立远端分支 `fix/stale-series-resume-20261221`。没有覆盖已有同名功能分支。
