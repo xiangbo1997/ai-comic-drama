@@ -35,6 +35,44 @@ function progress(status: string, completed = 0): CreationReceipt {
 }
 
 for (const width of [375, 1440]) {
+  test(`${width}px 剧本重创进行中时隐藏旧全剧继续入口`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const data: CreationConversation = {
+      run: {
+        id: "script-rewrite",
+        status: "writing",
+        modelId: "model",
+        configId: "config",
+        error: null,
+        brief: {
+          title: "婆婆不卖房",
+          requirements: "一位母亲拒绝出售自己的老房并追查儿子的债务",
+          audience: "现实向",
+          style: "都市写实",
+          episodeCount: 10,
+          aspectRatio: "9:16",
+          seconds: 60,
+        },
+      },
+      projects: [],
+      nodes: [],
+      turns: [],
+      series: progress("blocked"),
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({ json: data })
+    );
+    await page.goto("/creation-conversation.html");
+    const panel = page.getByRole("region", { name: "全剧成片进度" });
+    await expect(
+      panel.getByText("剧本创作处理中，完成后自动核对全剧制作计划")
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "继续全剧制作" })
+    ).toHaveCount(0);
+    await expect(panel).not.toContainText("第 2 集缺少人物主图");
+  });
+
   test(`${width}px 逐镜展开画面来源和实际参考，刷新进度时保留展开状态`, async ({
     page,
   }) => {

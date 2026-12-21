@@ -5,6 +5,7 @@ import { assetLibraryHref } from "@/lib/assets/library";
 import { AssetDecisions } from "@/components/assets/AssetDecisions";
 import { productionAdvice, specialists } from "@/lib/creation-production";
 import { Film, Loader2 } from "lucide-react";
+import type { CreationRun } from "@/lib/creation-agent";
 import type {
   CreationReceipt,
   CreationShotReceipt,
@@ -115,6 +116,7 @@ type Props = {
   refreshing: boolean;
   refresh: () => void;
   send?: (message: string) => void;
+  creationRunStatus?: CreationRun["status"];
 };
 
 export function CreationSeriesProgress({
@@ -126,10 +128,17 @@ export function CreationSeriesProgress({
   refreshing,
   refresh,
   send,
+  creationRunStatus,
 }: Props) {
   const { series, pending } = receipt;
   if (!series) return null;
   const { status, total, completed, episodes } = series;
+  const scriptProcessing = ["queued", "writing", "saving", "unknown"].includes(
+    creationRunStatus ?? ""
+  );
+  const resumeStatuses = ["stopped", "failed", "blocked"];
+  const supersededResume = scriptProcessing && resumeStatuses.includes(status);
+  const displayedStatus = supersededResume ? "waiting_script" : status;
   const canConfirm =
     status === "awaiting_confirmation" &&
     pending?.command === "series" &&
@@ -140,8 +149,8 @@ export function CreationSeriesProgress({
     "planning",
     "running",
     "stopping",
-  ].includes(status);
-  const canResume = ["stopped", "failed", "blocked"].includes(status);
+  ].includes(displayedStatus);
+  const canResume = resumeStatuses.includes(status) && !scriptProcessing;
   const canStop = working || status === "awaiting_confirmation";
   const advice = productionAdvice(receipt);
   const submitting = !!activeMessage || !!activeAction;
@@ -199,15 +208,22 @@ export function CreationSeriesProgress({
           />
         )}
         <span>
-          {stale ? "进度暂未更新" : (states[status] ?? "状态待核对，请刷新")}
+          {stale
+            ? "进度暂未更新"
+            : supersededResume
+              ? "剧本创作处理中，完成后自动核对全剧制作计划"
+              : (states[displayedStatus] ?? "状态待核对，请刷新")}
         </span>
         <span className="ml-auto shrink-0 text-xs tabular-nums">
           已成片 {completed}/{total} 集
         </span>
       </div>
-      {status !== "waiting_script" && status !== "planning" && (
-        <p className="text-xs text-zinc-300">全剧预计 {series.credits} 积分</p>
-      )}
+      {displayedStatus !== "waiting_script" &&
+        displayedStatus !== "planning" && (
+          <p className="text-xs text-zinc-300">
+            全剧预计 {series.credits} 积分
+          </p>
+        )}
       {series.assetPlanSummary && (
         <p className="text-xs leading-5 text-zinc-300">
           {series.assetPlanSummary}
@@ -251,14 +267,14 @@ export function CreationSeriesProgress({
           当前计划尚未核实，请刷新成片进度后再确认。
         </p>
       )}
-      {(canResume || working) && receipt.text && (
+      {(canResume || working) && receipt.text && !supersededResume && (
         <p
           className={`max-h-16 overflow-auto text-xs break-words whitespace-pre-wrap ${canResume ? "text-amber-200" : "text-zinc-300"}`}
         >
           {receipt.text}
         </p>
       )}
-      {!stale && advice && (
+      {!stale && !supersededResume && advice && (
         <p className="text-xs leading-5 text-sky-200">{advice}</p>
       )}
       {canConfirm && (

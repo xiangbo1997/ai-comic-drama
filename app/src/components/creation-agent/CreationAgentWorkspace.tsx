@@ -404,6 +404,7 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
       refreshing={reading}
       refresh={refresh}
       send={(content) => void send(content)}
+      creationRunStatus={run?.status}
     />
   );
   const runNotice = run && (
