@@ -1069,7 +1069,7 @@ function ClipPlayer({
       </select>
       <video
         key={clip.url + ":" + retry}
-        className="max-h-[45dvh] w-full rounded-md bg-black object-contain"
+        className="aspect-[9/16] max-h-[45dvh] w-full rounded-md bg-black object-contain"
         aria-label={`第 ${episode} 集第 ${clip.order} 镜`}
         src={clip.url}
         controls
