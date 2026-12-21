@@ -322,6 +322,14 @@ function inspectWriting({
       find("idea")?.contentHash === baseline.contentHash
     )
       set("G0", "ready", "当前需求已确认");
+    else if (
+      !baseline &&
+      f.run?.result &&
+      script?.revisionId &&
+      !find("plan") &&
+      !find("skeleton")
+    )
+      set("G0", "skipped", "沿用创作任务规格，未单独确认写作需求基线");
     else set("G0", "review", "请先分析并确认当前故事需求");
     for (const kind of Object.keys(writingGates) as WritingArtifactKind[]) {
       const gate = writingGates[kind],

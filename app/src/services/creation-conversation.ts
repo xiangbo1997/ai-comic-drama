@@ -1309,11 +1309,22 @@ async function creationNodes(
     orderBy: { version: "desc" },
     take: 1,
   });
-  const boardAssets = (
-    boards[0]?.document as
-      | { boards?: Array<{ scenes?: Array<{ assetIds?: string[] }> }> }
-      | undefined
-  )?.boards;
+  // 画布使用时间分镜里的实际镜头。原项目的场次可能已经拆成多段。
+  const boardAssets = z
+    .object({
+      boards: z.array(
+        z.object({
+          episodeId: z.string(),
+          scenes: z.array(
+            z.object({
+              assetIds: z.array(z.string()).optional(),
+              segments: z.array(z.object({ shots: z.array(z.unknown()) })),
+            })
+          ),
+        })
+      ),
+    })
+    .safeParse(boards[0]?.document).data?.boards;
   const latestExecutions = await Promise.all(
     result.episodes.map(({ projectId }) =>
       latestAssistantExecution(userId, projectId).catch(() => null)
@@ -1331,6 +1342,18 @@ async function creationNodes(
             intent?.command === "edit_storyboard")
       );
     const id = "storyboard:" + episode;
+    const draft = boardAssets?.find(
+      (b) => b.episodeId === "episode-" + episode
+    );
+    const shotCount = draft?.scenes.reduce(
+      (total, scene) =>
+        total +
+        scene.segments.reduce(
+          (count, segment) => count + segment.shots.length,
+          0
+        ),
+      0
+    );
     nodes.push({
       type: "storyboard",
       id,
@@ -1340,7 +1363,9 @@ async function creationNodes(
         ? "已保存当前分镜"
         : manualScript
           ? "按当前正文核对分镜"
-          : `${target.sceneCount} 镜 · 初稿`,
+          : shotCount
+            ? `${shotCount} 镜 · 初稿`
+            : "初稿镜数待核对",
       href:
         storyboard?.href ??
         (manualScript
@@ -1349,7 +1374,7 @@ async function creationNodes(
       dependsOn: [
         "script",
         ...new Set(
-          boardAssets?.[index]?.scenes?.flatMap(({ assetIds }) =>
+          draft?.scenes.flatMap(({ assetIds }) =>
             (assetIds ?? []).map((id) => "asset:" + id)
           )
         ),

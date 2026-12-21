@@ -203,7 +203,7 @@ export function DirectorPanel({
         </span>
       </button>
       {open && (
-        <div className="max-h-[min(42dvh,380px)] space-y-2 overflow-y-auto overscroll-contain px-4 pb-3 break-words">
+        <div className="max-h-[min(30dvh,248px)] space-y-2 overflow-y-auto overscroll-contain px-4 pb-3 break-words">
           <div className="flex flex-wrap items-center gap-2">
             {!!data?.episodes.length && data.episodes.length > 1 && (
               <select

@@ -127,6 +127,11 @@ it("从第9集分镜承接10集，持久回读正文绑定、画布资产及作�
     episode: 10,
     message: "分镜",
   });
+  expect(snapshot.nodes.find(({ id }) => id === "storyboard:1")?.detail).toBe(
+    "2 镜 · 初稿"
+  );
+  expect(data?.report.stages[0].state).toBe("skipped");
+  expect(data?.report.next).toBe("G5");
   expect(data?.report.stages[7].detail).toContain("当前正文分镜");
   expect(data?.report.stages[7].detail).toContain("2 镜");
   expect(

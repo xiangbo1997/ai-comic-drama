@@ -446,6 +446,10 @@ for (const width of [375, 1440]) {
       await draft.fill("我还在想这个结尾");
       await panel.getByRole("button", { name: /导演进度与依据/ }).click();
       await expect(panel.getByText(/禁止重复提交/)).toBeVisible();
+      const log = page
+        .getByRole("region", { name: "Agent 对话" })
+        .getByRole("log");
+      expect((await log.boundingBox())?.height).toBeGreaterThan(100);
       await expect(panel.getByRole("button", { name: /确认生成/ })).toHaveCount(
         0
       );
