@@ -29,12 +29,14 @@ export function AssistantExecutionPanel({
   target,
   title,
   llmConfigId,
+  initialEpisodeId = "",
 }: {
+  initialEpisodeId?: string;
   target: AssistantTarget;
   title: string;
   llmConfigId?: string;
 }) {
-  const [episodeId, setEpisodeId] = useState("");
+  const [episodeId, setEpisodeId] = useState(initialEpisodeId);
   const series = useQuery({
     queryKey: ["assistant-series-episodes", target.seriesId],
     enabled: !!target.seriesId,
@@ -47,8 +49,8 @@ export function AssistantExecutionPanel({
     },
     retry: false,
   });
-  const projectId = target.projectId ?? episodeId;
   const episode = series.data?.projects.find((item) => item.id === episodeId);
+  const projectId = target.projectId ?? episode?.id;
   return (
     <section
       className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4"

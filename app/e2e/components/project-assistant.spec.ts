@@ -445,3 +445,120 @@ test("没有测试成功的文字模型时给出配置入口并禁止发送", as
     page.getByRole("button", { name: "发送", exact: true })
   ).toBeDisabled();
 });
+
+for (const width of [375, 1440]) {
+  test(
+    width + "px 导演按分集核对知识与版本，确认单步并恢复后台进度",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 850 });
+      const { roles } = await import("../../src/lib/director-stages");
+      let submissions = 0;
+      let running = false;
+      let fail = true;
+      const token = "a".repeat(64);
+      const panel = page.getByRole("region", { name: "总导演工作台" });
+      let release!: () => void;
+      const waiting = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route("**/api/assistant/knowledge?**", async (route) => {
+        const r = route.request();
+        const selected = new URL(r.url()).searchParams.get("episode");
+        if (r.method() === "POST") {
+          expect(selected).toBe("2");
+          expect(r.postDataJSON()).toEqual({ confirmActionId: token });
+          submissions++;
+          await waiting;
+          running = true;
+          return route.fulfill({ status: 202, json: { jobId: "writer-1" } });
+        }
+        if (selected === "1" && fail) {
+          fail = false;
+          return route.fulfill({
+            status: 404,
+            json: { error: "分集不存在，请重新选择" },
+          });
+        }
+        return route.fulfill({
+          json: {
+            episodes: [1, 2],
+            next: "G3",
+            conflicts: [],
+            reason: running ? "后台正在审核" : "正文依据待核对",
+            stages: Object.entries(roles).map(([id, r]) => ({
+              ...r,
+              id,
+              affected: [],
+              state: id === "G3" && running ? "running" : "review",
+            })),
+            knowledge: [
+              {
+                id: "item",
+                subject: "关键道具",
+                gate: "G9",
+                value: "表链上的刻字",
+                source: "revision",
+                sourceId: "prop",
+                revisionId: "R13",
+                status: "active",
+                confidence: "confirmed",
+                evidence: [],
+              },
+            ],
+            ...(running
+              ? { job: "写作任务 writer-1 · 执行中" }
+              : selected === "2"
+                ? {
+                    action: {
+                      id: token,
+                      label: "审核第2集分集大纲",
+                      version: 3,
+                      model: "test",
+                      gate: "G3",
+                    },
+                  }
+                : {}),
+          },
+        });
+      });
+      const open = () =>
+        panel.getByRole("button", { name: /导演进度与依据/ }).click();
+      await open();
+      await expect(panel.locator("details")).toHaveCount(14);
+      await panel.getByText(/知识依据 ·/).click();
+      const filter = panel.getByRole("textbox", { name: "筛选知识依据" });
+      await filter.fill("无关");
+      await expect(panel.getByText("没有匹配的依据。")).toBeVisible();
+      await filter.fill("R13");
+      await expect(panel.getByText("表链上的刻字")).toBeVisible();
+      const episode = panel.getByRole("combobox", { name: "核对分集" });
+      await episode.selectOption("1");
+      await expect(panel.getByRole("alert")).toContainText("重新选择");
+      await episode.selectOption("2");
+      await panel
+        .getByRole("button", { name: "审核第2集分集大纲", exact: true })
+        .click();
+      expect(submissions).toBe(0);
+      await panel
+        .getByRole("button", { name: "确认审核第2集分集大纲" })
+        .click();
+      await expect(
+        panel.getByRole("button", { name: /正在提交审核/ })
+      ).toBeDisabled();
+      await expect(episode).toBeDisabled();
+      release();
+      await expect(panel.getByText(/writer-1/)).toBeVisible();
+      await page.reload();
+      await page.getByRole("button", { name: "AI 助手", exact: true }).click();
+      await open();
+      await expect(
+        panel.getByRole("button", { name: /大纲处理中/ })
+      ).toBeDisabled();
+      await expect(panel.getByText(/writer-1/)).toBeVisible();
+      expect(submissions).toBe(1);
+      expect(
+        await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)
+      ).toBe(true);
+    }
+  );
+}

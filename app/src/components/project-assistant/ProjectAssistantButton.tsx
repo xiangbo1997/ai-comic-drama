@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Play,
 } from "lucide-react";
+import { DirectorPanel, DirectorDecision } from "./DirectorPanel";
 import { AssistantExecutionPanel } from "./AssistantExecutionPanel";
 import { AssistantMarkdown } from "./AssistantMarkdown";
 import { Button } from "@/components/ui/button";
@@ -111,6 +112,7 @@ function AssistantPanel({
   initialTab: "chat" | "memory" | "execution";
 }) {
   const assistant = useProjectAssistant(target);
+  const [productionEpisode, setProductionEpisode] = useState("");
   const [tab, setTab] = useState<"chat" | "memory" | "execution">(initialTab);
   const [draft, setDraft] = useState("");
   const [config, setConfig] = useState<{ id: string; model: string }>();
@@ -229,6 +231,21 @@ function AssistantPanel({
           自动制作
         </Button>
       </div>
+      {tab !== "execution" && (
+        <DirectorPanel
+          query={
+            target.projectId
+              ? "projectId=" + encodeURIComponent(target.projectId)
+              : "seriesId=" + encodeURIComponent(target.seriesId ?? "")
+          }
+          revision={lastMessageId + "-" + assistant.snapshot?.memory.version}
+          disabled={disabled || !!assistant.snapshot?.busy}
+          onProduction={(id) => {
+            setProductionEpisode(id);
+            setTab("execution");
+          }}
+        />
+      )}
       {assistant.error && (
         <div
           role="alert"
@@ -263,6 +280,7 @@ function AssistantPanel({
       )}
       {tab === "execution" ? (
         <AssistantExecutionPanel
+          initialEpisodeId={productionEpisode}
           target={target}
           title={title}
           llmConfigId={chosenConfig?.id}
@@ -320,6 +338,7 @@ function AssistantPanel({
                     {message.content}
                   </p>
                 )}
+                <DirectorDecision decision={message.director?.dispatch} />
                 {message.director && (
                   <p className="text-muted-foreground mt-2 text-xs">
                     {DIRECTOR_STATUS[message.director.plan.status] ||

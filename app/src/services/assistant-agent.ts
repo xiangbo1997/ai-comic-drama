@@ -14,6 +14,7 @@ const log = createLogger("assistant-agent");
 
 export async function runAssistantAgent(input: {
   messages: LLMMessage[];
+  report?: import("@/lib/director-stages").DirectorReport;
   config: AIServiceConfig;
   userId: string;
   projectId?: string;
@@ -32,6 +33,7 @@ export async function runAssistantAgent(input: {
   const { tools, receipts, sources, toolCalls, shouldStop } =
     createAssistantTools({
       ...input,
+      userMessage: request.content,
       intent: resolveAssistantIntent(request.content, request.history),
     });
   const startedAt = Date.now();

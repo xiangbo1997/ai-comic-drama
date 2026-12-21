@@ -1,3 +1,5 @@
+import type { DirectorReport } from "@/lib/director-stages";
+import { briefing, directorPolicy } from "./director-pipeline";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { runAssistantAgent } from "@/services/assistant-agent";
@@ -36,6 +38,7 @@ export async function generateAssistantReply(input: {
   userId: string;
   scope: AssistantScope;
   currentProjectId?: string;
+  report?: DirectorReport;
   history: Array<{ role: "user" | "assistant"; content: string }>;
   memory: string;
   content: string;
@@ -338,9 +341,22 @@ export async function generateAssistantReply(input: {
     historyBudget -= content.length;
   }
   const question = clip(input.content, 4000);
+  if (input.report) {
+    const data = briefing(input.report);
+    sources.push("导演阶段与版本依据");
+    blocks.unshift("导演核对资料（只读）" + JSON.stringify(data));
+    truncated ||= data.truncated;
+  }
   const context = { sources, truncated };
   const messages: LLMMessage[] = [
-    { role: "system", content: SYSTEM_PROMPT },
+    {
+      role: "system",
+      content:
+        SYSTEM_PROMPT +
+        "\n" +
+        directorPolicy +
+        "需要跨阶段判断时，用 consult_director 按 G0 到 G12 调用对应专业检查，引用返回的证据。写作队列仅由用户在导演面板确认单步。",
+    },
     // 资料留在 user 层，绝不把可编辑作品文字插进 system 指令。
     {
       role: "user",
@@ -360,6 +376,7 @@ export async function generateAssistantReply(input: {
   }
   if (!config) throw new AssistantReplyError("请先在设置中配置大语言模型", 400);
   const reply = await runAssistantAgent({
+    report: input.report,
     messages,
     config,
     userId: input.userId,

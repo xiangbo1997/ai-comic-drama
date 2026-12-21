@@ -1,4 +1,8 @@
 "use client";
+import {
+  DirectorPanel,
+  DirectorDecision,
+} from "@/components/project-assistant/DirectorPanel";
 
 import { reextractSeriesMessage } from "@/lib/creation-conversation";
 import {
@@ -619,7 +623,24 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
               <Minus size={17} />
             </button>
           </header>
-
+          {run && (
+            <DirectorPanel
+              key={thread + run.id}
+              query={"thread=" + encodeURIComponent(thread)}
+              revision={
+                last?.id +
+                "-" +
+                last?.status +
+                "-" +
+                run.status +
+                "-" +
+                series?.status
+              }
+              disabled={sending || pending || !!readError}
+              activeMessage={activeMessage}
+              onCommand={(content) => void send(content)}
+            />
+          )}
           <div
             ref={log}
             role="log"
@@ -653,6 +674,7 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
                       <p className="break-words whitespace-pre-wrap">
                         {turn.receipt.text}
                       </p>
+                      <DirectorDecision decision={turn.director?.dispatch} />
                       {turn.director && (
                         <div
                           role="status"
@@ -667,7 +689,7 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
                               : turn.director.plan.status === "failed"
                                 ? "处理失败"
                                 : turn.director.plan.status === "completed"
-                                  ? "已完成"
+                                  ? "本轮已回复"
                                   : "处理中"}
                           </span>
                           {turn.director.plan.requiresConfirmation && (

@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { directorEpisode } from "@/lib/creation-conversation";
+import { directorContext } from "./director-context";
+import { dispatchOf } from "./director-pipeline";
 import { generateAssistantReply } from "@/services/assistant-reply";
 import {
   createDirectorRequest,
@@ -214,7 +217,20 @@ export async function sendAssistantMessage(
   if (claim.replay) return getAssistantState(userId, scope);
   try {
     const state = await getAssistantState(userId, scope);
+    const context = await directorContext(userId, {
+      projectId:
+        scope.projectId ?? (scope.type === "project" ? scope.id : undefined),
+      seriesId: scope.type === "series" ? scope.id : undefined,
+      episode:
+        scope.type === "series" && !scope.projectId
+          ? directorEpisode(input.content)
+          : undefined,
+      message: input.content,
+    });
+    if (!context)
+      throw new AssistantStoreError(404, "当前作品或分集已变化，请刷新选择");
     const reply = await generateAssistantReply({
+      report: context.report,
       userId,
       scope,
       history: state.messages.slice(-20).map(({ role, content }) => ({
@@ -242,6 +258,7 @@ export async function sendAssistantMessage(
       const lastMessage = state.messages.at(-1);
       const finishedDirector = finishDirectorSession(director, {
         toolCalls: reply.director?.toolCalls,
+        dispatch: dispatchOf(context.report),
       });
       const createdAt = new Date(
         Math.max(

@@ -7,14 +7,17 @@ import {
 } from "@/services/screenplay/store";
 import { stableHash } from "@/lib/stable-hash";
 import type { CreationRun } from "@/lib/creation-agent";
+import { MUSE_MAX_SECONDS } from "@/lib/muse2api-settings";
 import { screenplayStoryboardBlock } from "@/lib/screenplay/storyboard-source";
 import {
   buildTimedEpisode,
   parseTraditionalScript,
   timedDefaults,
+  timedDocumentSchema,
 } from "@/lib/timed-storyboard";
 import { persistCreationArtifacts } from "@/services/creation-agent-artifacts";
 import {
+  boardScenes,
   prepareSeriesSource,
   assertSeriesSource,
 } from "@/services/creation-series-source";
@@ -26,7 +29,7 @@ const latest =
   "1-1 内 日 桂芳家客厅\n△ 6 月 28 日上午。卷尺刚拉过桌边，林桂芳收起钥匙。\n林桂芳：今天谁也不许拿我的房本。";
 
 async function fixture(
-  long = false,
+  long: boolean | number = false,
   speaker = "林桂芳",
   extras: string[] = []
 ) {
@@ -45,7 +48,7 @@ async function fixture(
       audience: "都市短剧",
       style: "写实",
       aspectRatio: "9:16",
-      seconds: 30,
+      seconds: typeof long === "number" ? long : 30,
       episodeCount: 1,
     },
   };
@@ -60,7 +63,7 @@ async function fixture(
             description: "林桂芳在调解室签字。",
             speaker,
             dialogue,
-            duration: long ? 30 : 10,
+            duration: long ? run.brief.seconds : 10,
             cameraMovement: "固定",
             characters: ["林桂芳", ...extras],
           })),
@@ -126,7 +129,11 @@ it("同稿沿用原项目，跨用户拒绝，原稿超长镜拆为独立短镜�
   expect(
     (await prepareSeriesSource(short.userId, short.run, 1)).projectId
   ).toBe(short.original);
-  const { userId, run, original } = await fixture(true);
+  const boundary = await fixture(MUSE_MAX_SECONDS);
+  expect(
+    (await prepareSeriesSource(boundary.userId, boundary.run, 1)).projectId
+  ).toBe(boundary.original);
+  const { userId, run, original } = await fixture(45);
   await expect(prepareSeriesSource(short.userId, run, 1)).rejects.toThrow();
   const result = await prepareSeriesSource(userId, run, 1);
   expect(result.projectId).not.toBe(original);
@@ -134,17 +141,28 @@ it("同稿沿用原项目，跨用户拒绝，原稿超长镜拆为独立短镜�
     where: { projectId: result.projectId },
     orderBy: { order: "asc" },
   });
-  expect(scenes.reduce((sum, s) => sum + s.duration, 0)).toBe(30);
-  expect(scenes.every((s) => s.duration <= 10)).toBe(true);
+  expect(scenes.reduce((sum, s) => sum + s.duration, 0)).toBe(45);
+  expect(scenes.every((s) => s.duration <= MUSE_MAX_SECONDS)).toBe(true);
   expect(scenes.map((s) => s.dialogue).join("")).toBe(dialogue);
-  // 原始 30 秒场分成两个 15 秒 shot。每个 shot 分两次请求，接续仅限各自第二段。
-  expect(scenes.map((s) => s.description.startsWith("【同镜续拍】"))).toEqual([
+  // 现行模型上限为 30 秒，原始长场已切成三个独立 15 秒镜头，彼此不应标作续拍。
+  expect(scenes.map((s) => s.duration)).toEqual([15, 15, 15]);
+  expect(scenes.some((s) => s.description.startsWith("【同镜续拍】"))).toBe(
+    false
+  );
+  const published = await prisma.timedStoryboardRevision.findFirstOrThrow({
+    where: { userId, scope: run.result!.storyboardId },
+  });
+  const board = timedDocumentSchema.parse(published.document).boards[0];
+  // 单独验证一个超出模型上限的长镜。只有同镜的第二段才是续拍。
+  board.scenes[0].segments[0].shots[0].endMs = 45000;
+  const split = boardScenes(board, []);
+  expect(split.map((s) => s.description.startsWith("【同镜续拍】"))).toEqual([
     false,
     true,
     false,
-    true,
+    false,
   ]);
-  expect(scenes[1].description).toBe("【同镜续拍】" + scenes[0].description);
+  expect(split[1].description).toBe("【同镜续拍】" + split[0].description);
   const source = await prisma.project.findUniqueOrThrow({
     where: { id: original },
     include: { scenes: true },
@@ -158,7 +176,7 @@ it("同稿沿用原项目，跨用户拒绝，原稿超长镜拆为独立短镜�
     where: { id: result.projectId },
   });
   expect(copy.generationParams).toMatchObject({
-    creationSeriesSource: { boardContinuation: 1 },
+    creationSeriesSource: { originId: original, storyboard: { version: 1 } },
   });
   await assertSeriesSource(userId, run, 1, result.projectId, result.revisionId);
 });

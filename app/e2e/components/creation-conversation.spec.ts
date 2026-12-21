@@ -372,3 +372,87 @@ for (const width of [375, 1440]) {
     ).toHaveAttribute("href", "/asset-creation?assetId=b&kind=prop");
   });
 }
+
+for (const width of [375, 1440]) {
+  test(
+    width + "px 导演面板可读回未知状态，保留用户草稿并核对原任务",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 860 });
+      const { roles } = await import("../../src/lib/director-stages");
+      const messages: string[] = [];
+      const data: CreationConversation = {
+        run: {
+          id: "work",
+          status: "ready",
+          brief: {
+            title: "旧表",
+            requirements: "修表师把最后一封信交给女儿",
+            audience: "都市",
+            style: "写实",
+            aspectRatio: "9:16",
+            episodeCount: 1,
+            seconds: 60,
+          },
+          configId: "config",
+          modelId: "model",
+          error: null,
+        },
+        turns: [],
+        projects: [],
+        nodes: [],
+      };
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          if (route.request().method() === "POST") {
+            const { requestId, message } = route.request().postDataJSON();
+            messages.push(message);
+            data.turns.push({
+              id: requestId,
+              message,
+              status: "ready",
+              receipt: { text: "已读取原任务，尚有一个镜头待核对。" },
+            });
+            return route.fulfill({ status: 202, json: { id: requestId } });
+          }
+          return route.fulfill({ json: data });
+        }
+      );
+      await page.route("**/api/assistant/knowledge?**", async (route) => {
+        expect(new URL(route.request().url()).searchParams.has("thread")).toBe(
+          true
+        );
+        await route.fulfill({
+          json: {
+            episodes: [1],
+            episode: 1,
+            projectId: "one",
+            next: "G11",
+            conflicts: [],
+            knowledge: [],
+            reason: "请先核对原任务回执，禁止重复提交",
+            stages: Object.entries(roles).map(([id, role]) => ({
+              ...role,
+              id,
+              state: id === "G11" ? "unknown" : "ready",
+              affected: [],
+            })),
+          },
+        });
+      });
+      await page.goto("/creation-conversation.html");
+      const panel = page.getByRole("region", { name: "总导演工作台" });
+      const draft = page.getByRole("textbox", { name: "输入制作指令" });
+      await draft.fill("我还在想这个结尾");
+      await panel.getByRole("button", { name: /导演进度与依据/ }).click();
+      await expect(panel.getByText(/禁止重复提交/)).toBeVisible();
+      await expect(panel.getByRole("button", { name: /确认生成/ })).toHaveCount(
+        0
+      );
+      await panel.getByRole("button", { name: "查看第1集制作状态" }).click();
+      await expect(page.getByText(/已读取原任务/)).toBeVisible();
+      await expect(draft).toHaveValue("我还在想这个结尾");
+      expect(messages).toEqual(["查看第1集制作状态"]);
+    }
+  );
+}

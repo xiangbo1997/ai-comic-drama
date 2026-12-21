@@ -117,6 +117,23 @@ it("从第9集分镜承接10集，持久回读正文绑定、画布资产及作�
     .toBe("ready");
 
   const snapshot = await readCreationConversation(owner.id, row.id);
+  expect(snapshot.turns.at(-1)?.director?.dispatch).toMatchObject({
+    episode: 10,
+  });
+  const { directorContext } = await import("@/services/director-context");
+  const data = await directorContext(owner.id, {
+    thread: row.id,
+    run: snapshot.run!,
+    episode: 10,
+    message: "分镜",
+  });
+  expect(data?.report.stages[7].detail).toContain("当前正文分镜");
+  expect(data?.report.stages[7].detail).toContain("2 镜");
+  expect(
+    data?.report.knowledge.some(
+      (k) => k.gate === "G6" && k.source === "revision"
+    )
+  ).toBeTruthy();
   expect(snapshot.turns.map((turn) => turn.receipt?.nodeId)).toEqual([
     "storyboard:9",
     "storyboard:10",

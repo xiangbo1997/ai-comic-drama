@@ -36,7 +36,11 @@ const context = {
   seriesId: null,
   requestId: "request-1",
 };
-const invoke = async (name: string, input: unknown, ctx = context) => {
+const invoke = async (
+  name: string,
+  input: unknown,
+  ctx: Parameters<typeof createAssistantTools>[0] = context
+) => {
   const { tools } = createAssistantTools(ctx);
   const selected = tools[name as keyof typeof tools];
   return selected.execute!(input as never, {
@@ -269,4 +273,47 @@ describe("项目助手工具", () => {
     ).rejects.toThrow("上限");
     expect(mocks.scenes).toHaveBeenCalledTimes(12);
   });
+});
+
+it("导演工具按版本只读会诊，拒绝把问句、跨集指令或模型报价当成用户授权", async () => {
+  const { orchestrate } = await import("@/services/director-pipeline");
+  const report = orchestrate({
+    title: "旧表",
+    scope: "project",
+    scopeId: "p1",
+    message: "看看分镜",
+    episode: 1,
+  });
+  const analysis = await invoke(
+    "consult_director",
+    { gate: "G8" },
+    { ...context, report, userMessage: "看看分镜" }
+  );
+  expect(analysis).toMatchObject({
+    stage: { id: "G8" },
+    upstream: [{ id: "G7" }],
+    skill: { name: "comic-drama-shot-language" },
+  });
+  for (const userMessage of [
+    "改一下台词行吗？",
+    "只分析怎么改",
+    "修改第2集的台词",
+  ]) {
+    await expect(
+      invoke(
+        "update_scene",
+        { sceneId: "s1", changes: { dialogue: "回家吧" } },
+        { ...context, userMessage, report }
+      )
+    ).rejects.toThrow();
+  }
+  await expect(
+    invoke(
+      "plan_production",
+      { maxCredits: 300 },
+      { ...context, userMessage: "预算30积分补齐视频", report }
+    )
+  ).rejects.toThrow("上限");
+  expect(mocks.updateScene).not.toHaveBeenCalled();
+  expect(mocks.plan).not.toHaveBeenCalled();
 });

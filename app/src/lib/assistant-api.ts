@@ -18,7 +18,8 @@ export const assistantScopeSchema = z
 
 export async function assistantUser(request: NextRequest, generating = false) {
   const session = await auth();
-  if (!session?.user?.id) throw new AssistantStoreError(401, "请先登录");
+  if (!session?.user?.id || session.user.status === "BANNED")
+    throw new AssistantStoreError(401, "请先登录");
   const limit = await (
     generating ? rateLimiters.imageGeneration : rateLimiters.default
   )(request, session.user.id);

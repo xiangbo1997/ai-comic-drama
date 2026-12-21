@@ -1,3 +1,4 @@
+import { DirectorDispatchZ, type DirectorDispatch } from "./director-stages";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { resolveAssistantIntent } from "./assistant-intent";
@@ -36,11 +37,11 @@ export const DirectorRequestZ = z
       id: z.string().min(1).max(100),
       projectId: z.string().min(1).max(100).optional(),
     }),
-    objective: z.string().min(1).max(4000),
+    objective: z.string().min(1).max(6000),
     constraints: z.object({
       preserve: z.array(z.string().max(300)).max(12),
       change: z.array(z.string().max(300)).max(12),
-      budget: z.number().int().min(0).max(10000).optional(),
+      budget: z.number().int().min(0).max(99999).optional(),
       quality: z.array(z.string().max(300)).max(12),
     }),
     requestedOutput: z.enum([
@@ -79,7 +80,7 @@ export const DirectorPlanZ = z
   .object({
     id: z.string().min(1).max(100),
     stage: DirectorStageZ,
-    objective: z.string().min(1).max(4000),
+    objective: z.string().min(1).max(6000),
     status: z.enum([
       "draft",
       "running",
@@ -120,6 +121,7 @@ export type DirectorEvent = z.infer<typeof DirectorEventZ>;
 
 export const DirectorSessionZ = z
   .object({
+    dispatch: DirectorDispatchZ.optional(),
     request: DirectorRequestZ,
     plan: DirectorPlanZ,
     events: z.array(DirectorEventZ).max(40),
@@ -157,7 +159,15 @@ function outputFor(
   return "answer";
 }
 
+export function asksForPlanOnly(value: string) {
+  return /(?:先|只|仅)[^，。！？\n]{0,22}(?:方案|计划|建议|分析|诊断|评估|思路|步骤)|(?:先别|暂不|不要|禁止|不许|不实际)(?:直接|立即|动手|开始)?(?:改|写|生成|动|提交|执行|制作|扣费|重写|重新|创建)|只读|先讨论|只讨论/u.test(
+    value
+  );
+}
 function modeFor(value: string): DirectorMode {
+  if (asksForPlanOnly(value)) return "plan";
+  if (/是否|有没有|现在.*吗|生成了?吗|做好了?吗|进度|状态|做到哪/u.test(value))
+    return "inspect";
   const intent = resolveAssistantIntent(value);
   if (/导出|交付|发布|下载/u.test(value)) return "deliver";
   if (/重试|恢复|继续|暂停|停止|取消|卡住|没反应|失败|异常/u.test(value))
@@ -184,6 +194,8 @@ function confirmationFor(
   mode: DirectorMode,
   value: string
 ): DirectorRequest["confirmation"] {
+  if (mode === "plan" || mode === "inspect" || mode === "discuss")
+    return "none";
   if (mode === "produce" && resolveAssistantIntent(value).bgmOnly)
     return "none";
   if (/确认|同意|批准|开始执行|立即执行|就按这个/u.test(value))
@@ -241,7 +253,7 @@ export function createDirectorRequest(input: {
     requestId: input.requestId,
     mode,
     scope: input.scope,
-    objective: content,
+    objective: content.slice(0, 6000),
     constraints: constraintsFor(content),
     requestedOutput: outputFor(mode, content),
     confirmation: confirmationFor(mode, content),
@@ -301,7 +313,7 @@ export function createDirectorSession(
       {
         id: randomUUID(),
         type: "understood",
-        message: `已识别为${stageLabel(stageFor(request.objective))}请求，目标是${request.objective}`,
+        message: `已识别为${stageLabel(stageFor(request.objective))}请求，目标是${request.objective.slice(0, 900)}`,
         createdAt: now,
       },
       {
@@ -318,35 +330,52 @@ export function createDirectorSession(
 
 export function finishDirectorSession(
   session: DirectorSession,
-  input: { toolCalls?: string[]; error?: string }
+  input: {
+    toolCalls?: string[];
+    error?: string;
+    dispatch?: DirectorDispatch;
+    awaiting?: boolean;
+  }
 ): DirectorSession {
   const now = new Date().toISOString();
   const toolCalls = [...new Set(input.toolCalls ?? [])].slice(0, 20);
   const failed = Boolean(input.error);
   const awaiting =
-    !failed &&
-    session.plan.requiresConfirmation &&
-    toolCalls.includes("plan_production");
+    !failed && (input.awaiting ?? toolCalls.includes("plan_production"));
   const status = failed
     ? "failed"
     : awaiting
       ? "awaiting_confirmation"
       : "completed";
-  const steps = session.plan.steps.map((step) => ({
-    ...step,
-    status:
-      failed && step.status !== "completed"
-        ? ("failed" as const)
-        : step.id === "inspect" || step.id === "decide"
-          ? ("completed" as const)
-          : step.id === "confirm" && awaiting
-            ? ("pending" as const)
-            : step.status === "pending" || step.status === "running"
-              ? ("completed" as const)
-              : step.status,
-    ...(failed && step.id === "execute" && { error: input.error }),
-  }));
+  const steps = session.plan.steps.map((old) => {
+    const step =
+      old.id === "execute" && awaiting
+        ? { ...old, id: "confirm", label: "等待用户确认计划" }
+        : old;
+    return {
+      ...step,
+      status:
+        failed && step.status !== "completed"
+          ? ("failed" as const)
+          : step.id === "inspect" || step.id === "decide"
+            ? ("completed" as const)
+            : step.id === "confirm" && awaiting
+              ? ("pending" as const)
+              : step.status === "pending" || step.status === "running"
+                ? ("completed" as const)
+                : step.status,
+      ...(failed &&
+        step.id === "execute" && { error: input.error?.slice(0, 500) }),
+    };
+  });
   const events = [...session.events];
+  if (input.dispatch)
+    events.push({
+      id: randomUUID(),
+      type: "planned",
+      message: input.dispatch.reason,
+      createdAt: now,
+    });
   for (const tool of toolCalls)
     events.push({
       id: randomUUID(),
@@ -359,7 +388,7 @@ export function finishDirectorSession(
     events.push({
       id: randomUUID(),
       type: "failed",
-      message: input.error || "导演执行未完成，已保留当前状态",
+      message: input.error?.slice(0, 500) || "导演执行未完成，已保留当前状态",
       createdAt: now,
     });
   else
@@ -367,14 +396,16 @@ export function finishDirectorSession(
       id: randomUUID(),
       type: awaiting ? "planned" : "completed",
       message: awaiting
-        ? "制作计划已生成，等待用户在自动制作面板确认"
+        ? "已列出范围与计划，等待用户确认"
         : "本轮导演分析和工具调用已完成",
       createdAt: now,
     });
   return DirectorSessionZ.parse({
     ...session,
+    ...(input.dispatch && { dispatch: input.dispatch }),
     plan: {
       ...session.plan,
+      requiresConfirmation: awaiting,
       status,
       steps,
       toolCalls,

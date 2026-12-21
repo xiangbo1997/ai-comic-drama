@@ -20,6 +20,23 @@ const mocks = vi.hoisted(() => ({
   chat: vi.fn(),
   assetPlan: vi.fn(),
 }));
+vi.mock("@/services/director-context", async () => {
+  const { orchestrate } = await import("@/services/director-pipeline");
+  return {
+    directorContext: async (
+      _userId: string,
+      target: { message: string; episode?: number }
+    ) => ({
+      report: orchestrate({
+        scope: "thread",
+        scopeId: "run",
+        title: "修表师",
+        message: target.message,
+        episode: target.episode,
+      }),
+    }),
+  };
+});
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     generationTask: {
@@ -148,6 +165,34 @@ beforeEach(() => {
 });
 
 describe("主 Agent 对话衔接", () => {
+  it("重写前只要方案时只做导演分析，不创建任何任务", async () => {
+    const turn = await send("重新创作整部剧本，保留人物关系，先给我执行计划");
+    expect(turn.receipt.text).toContain("仅列方案");
+    expect(turn.director?.dispatch?.focus).toBe("G5");
+    expect(mocks.createRun).not.toHaveBeenCalled();
+    expect(mocks.single).not.toHaveBeenCalled();
+    expect(mocks.series).not.toHaveBeenCalled();
+  });
+  it("用户只要改法时先调用专业讨论，不会开写新稿", async () => {
+    mocks.scripts.mockResolvedValue([]);
+    mocks.chat.mockResolvedValue("把反转提前到第一场。");
+    const result = await send("第1集节奏太慢，先分析原因，给我三个改法");
+    expect(result.receipt.text).toContain("把反转提前");
+    expect(result.director?.dispatch?.focus).toBe("G4");
+    expect(mocks.createRun).not.toHaveBeenCalled();
+    expect(mocks.single).not.toHaveBeenCalled();
+  });
+  it("非固定句式也能进入只读专业讨论并引用证据", async () => {
+    mocks.scripts.mockResolvedValue([]);
+    mocks.chat.mockResolvedValue("请检查这一镜的视线。");
+    const turn = await send("第1集镜头轴线怪怪的，帮我看看");
+    expect(turn.director?.dispatch?.focus).toBe("G8");
+    expect(turn.receipt.text).toContain("仅讨论");
+    expect(mocks.chat.mock.calls.at(-1)?.[0][1].content).toContain(
+      "分镜导演与场记"
+    );
+    expect(mocks.single).not.toHaveBeenCalled();
+  });
   it("每轮创作对话持久化主导演阶段和计划状态", async () => {
     mocks.createRun.mockResolvedValue({ ...writing, status: "queued" });
     const output = await send("重新创作剧本");
@@ -307,7 +352,10 @@ describe("主 Agent 对话衔接", () => {
     expect(mocks.chat).toHaveBeenCalled();
     expect(mocks.createRun).toHaveBeenCalledWith(
       "owner",
-      ready.brief,
+      {
+        ...ready.brief,
+        requirements: expect.stringContaining("保留人物关系和核心冲突"),
+      },
       "config",
       "model",
       "op",

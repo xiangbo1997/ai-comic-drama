@@ -221,6 +221,12 @@ function episodeNumber(value: string) {
   }
 }
 
+export function directorEpisode(message: string) {
+  const matches = [...message.normalize("NFKC").matchAll(episodeReference)];
+  if (matches.length === 1 && matches[0][0].startsWith("第"))
+    return episodeNumber(matches[0][1]);
+}
+
 export function resolveCreationIntent(
   content: string,
   previous?: CreationIntent,
