@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { afterAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
+import { DramaResearchInputZ } from "@/lib/drama-market-research";
+import { buildDramaScriptUserPrompt } from "@/lib/prompts/agent-prompts";
 import {
   DramaScriptReviewError,
   generateDramaScript,
@@ -455,6 +457,63 @@ it("复用成功分集，重试保存跳过模型，旧重试令牌不能再次�
   }
 });
 
+it("十集续写时前情只交给编剧，市场调研不携带前作正文", async () => {
+  const userId = await createOwner();
+  const brief = {
+    title: "旧街",
+    requirements: "母女重开老店，十集内解决租约分歧",
+    episodeCount: 10,
+    seconds: 30,
+  };
+  const row = await prisma.generationTask.create({
+    data: {
+      type: "SCRIPT_PARSE",
+      status: "PROCESSING",
+      input: {
+        kind: "creation_agent",
+        configId: "config",
+        modelId: "model",
+        userId,
+        brief,
+      },
+    },
+  });
+  const write = vi.mocked(generateDramaScript).mockReset();
+  const save = vi.mocked(persistCreationArtifacts).mockReset();
+  save.mockResolvedValueOnce({
+    screenplayId: "script",
+    storyboardId: "board",
+    episodes: [],
+  });
+  for (let i = 1; i <= 10; i++) {
+    write.mockResolvedValueOnce({
+      ...thirtySecondScript(),
+      scenes: [
+        {
+          ...thirtySecondScript().scenes[0],
+          description: "老店开门。".repeat(310) + `第${i}本账交给女儿`,
+          durationSec: 30,
+        },
+      ],
+    });
+  }
+  try {
+    await runOneCreationTask(row.id);
+    expect(write).toHaveBeenCalledTimes(10);
+    const [last] = write.mock.calls[9];
+    const research = DramaResearchInputZ.parse(last);
+    expect(research.worldview).toContain("请生成第10集");
+    expect(research.worldview).not.toContain("老店开门");
+    expect(write.mock.calls[0][0].platformContext).toBeUndefined();
+    const prompt = buildDramaScriptUserPrompt(last);
+    expect(prompt).toContain(brief.requirements);
+    for (let i = 1; i <= 9; i++) expect(prompt).toContain(`第${i}本账交给女儿`);
+    expect(prompt).not.toContain("第10本账交给女儿");
+  } finally {
+    await prisma.generationTask.delete({ where: { id: row.id } });
+  }
+});
+
 it("自动修订多轮并在审核未知时等待，工作进程随后只重审新版", async () => {
   const userId = await createOwner();
   const row = await prisma.generationTask.create({
@@ -527,8 +586,8 @@ it("自动修订多轮并在审核未知时等待，工作进程随后只重审�
     .mockRejectedValueOnce(new DramaScriptReviewError(original))
     .mockRejectedValueOnce(new DramaScriptReviewError(stillRejected))
     .mockRejectedValueOnce(new DramaScriptReviewError(waitingForReview))
-    .mockImplementationOnce(async ({ worldview }, _config, options) => {
-      expect(worldview).toContain("请生成第2集");
+    .mockImplementationOnce(async (input, _config, options) => {
+      expect(input.worldview).toContain("请生成第2集");
       expect(options?.hookRevision).toBeUndefined();
       const running = await readCreationRun(userId, row.id);
       expect(running).toMatchObject({
@@ -552,7 +611,7 @@ it("自动修订多轮并在审核未知时等待，工作进程随后只重审�
           inputManifest: { hookReview: { status: "PASS" } },
         },
       });
-      expect(worldview).toContain("中介当场取消委托");
+      expect(input.platformContext).toContain("中介当场取消委托");
       return approved;
     });
   review.mockResolvedValueOnce(approved);

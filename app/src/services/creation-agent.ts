@@ -735,11 +735,11 @@ ${reason.slice(0, 500)}`);
                   `\n请生成第${episode}集（共${brief.episodeCount}集）。` +
                   (episode === brief.episodeCount
                     ? "收束全剧核心冲突，按用户的结尾要求保留余味。"
-                    : "本集结尾留下可继续的戏剧钩子。") +
-                  (previous?.length
-                    ? "\n以下是剧本撰写中前面各集的当前正文摘录，仅作为人物、关系和已发生事件的依据：\n" +
-                      previous.join("\n\n")
-                    : ""),
+                    : "本集结尾留下可继续的戏剧钩子。"),
+                // 前情只供编剧衔接，避免占用市场调研的世界观字数或进入检索。
+                ...(previous?.length && {
+                  platformContext: previous.join("\n\n"),
+                }),
                 filmTitle: brief.title,
                 genre: brief.audience,
                 durationSec: brief.seconds,
