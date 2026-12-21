@@ -70,6 +70,9 @@ for (const width of [375, 1440]) {
     await expect(
       panel.getByRole("button", { name: "继续全剧制作" })
     ).toHaveCount(0);
+    await expect(
+      panel.getByRole("button", { name: "停止全剧制作" })
+    ).toHaveCount(0);
     await expect(panel).not.toContainText("第 2 集缺少人物主图");
   });
 

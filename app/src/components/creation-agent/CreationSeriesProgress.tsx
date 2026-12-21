@@ -144,14 +144,15 @@ export function CreationSeriesProgress({
     pending?.command === "series" &&
     !!series.id &&
     pending.seriesId === series.id;
-  const working = [
+  const seriesWorking = [
     "waiting_script",
     "planning",
     "running",
     "stopping",
-  ].includes(displayedStatus);
+  ].includes(status);
+  const working = supersededResume || seriesWorking;
   const canResume = resumeStatuses.includes(status) && !scriptProcessing;
-  const canStop = working || status === "awaiting_confirmation";
+  const canStop = seriesWorking || status === "awaiting_confirmation";
   const advice = productionAdvice(receipt);
   const submitting = !!activeMessage || !!activeAction;
   const control = (key: SeriesAction, busyLabel: string, ongoing = false) => {
