@@ -134,6 +134,7 @@ type DirectorScope = Pick<DirectorRequest["scope"], "type" | "id"> & {
 };
 
 function stageFor(value: string): DirectorStage {
+  if (storyOutlineGate(value)) return "writing";
   if (/需求|规格|受众|平台|禁区/u.test(value)) return "requirements";
   if (/故事|世界观|人物|角色|冲突|结局|反转|剧情/u.test(value)) return "story";
   if (/剧本|脚本|大纲|节拍|台词|重写|改写/u.test(value)) return "writing";
@@ -159,9 +160,33 @@ function outputFor(
   return "answer";
 }
 
+// 明确指定本轮只要大纲时，后续的分镜、连续性要求和故事里的费用不改变讨论主题。
+export function storyOutlineGate(value: string) {
+  if (
+    !/(?:先|只|仅)(?:要|需|看|给我?|输出|提供|列出|讨论)[^，。！？,!?\n]{0,18}(?:大纲|剧情因果|逻辑问题清单)/u.test(
+      value
+    )
+  )
+    return;
+  if (
+    /执行计划|制作计划|核价|报价|积分|预算|(?:制作|生成|视频|成片|模型)(?:的)?费用/u.test(
+      value
+    )
+  )
+    return;
+  if (/跨集|全剧|结构重组|拆分/u.test(value)) return "G2";
+  const count = value.match(
+    /(第\s*)?(\d{1,3}|[一二两三四五六七八九十]{1,3})\s*集(?:的|总体|故事|剧情|分集)*大纲/u
+  );
+  return count && !count[1] && !/^(?:1|一)$/u.test(count[2]) ? "G2" : "G3";
+}
+
 export function asksForPlanOnly(value: string) {
-  return /(?:先|只|仅)[^，。！？\n]{0,22}(?:方案|计划|建议|分析|诊断|评估|思路|步骤)|(?:先别|暂不|不要|禁止|不许|不实际)(?:直接|立即|动手|开始)?(?:改|写|生成|动|提交|执行|制作|扣费|重写|重新|创建)|只读|先讨论|只讨论/u.test(
-    value
+  return (
+    !!storyOutlineGate(value) ||
+    /(?:先|只|仅)[^，。！？\n]{0,22}(?:方案|计划|建议|分析|诊断|评估|思路|步骤)|(?:先别|暂不|不要|禁止|不许|不实际)(?:直接|立即|动手|开始)?(?:改|写|生成|动|提交|执行|制作|扣费|重写|重新|创建)|只读|先讨论|只讨论/u.test(
+      value
+    )
   );
 }
 function modeFor(value: string): DirectorMode {

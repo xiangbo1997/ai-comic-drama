@@ -12,6 +12,16 @@ export function validWebSearchSetting(extra: unknown) {
   if (
     extra &&
     typeof extra === "object" &&
+    "webSearchModel" in extra &&
+    (typeof extra.webSearchModel !== "string" ||
+      extra.webSearchModel.length > 160 ||
+      (extra.webSearchModel !== "" &&
+        !/^[\w][\w.:/-]*$/u.test(extra.webSearchModel)))
+  )
+    return false;
+  if (
+    extra &&
+    typeof extra === "object" &&
     "webSearchReasoningEffort" in extra &&
     !["auto", "low", "medium", "high"].includes(
       String(extra.webSearchReasoningEffort)

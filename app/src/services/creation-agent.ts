@@ -1,3 +1,12 @@
+import { initialSerialState, runSerialTask } from "./creation-serial";
+import type { SerialState } from "./agents/serial-screenplay";
+import { stableHash } from "@/lib/stable-hash";
+import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
+import {
+  readSerialAudit,
+  readSerialRatings,
+  serialMeetsTarget,
+} from "@/lib/serial-screenplay";
 import { validateDramaHookPlan } from "@/lib/drama-hook-review";
 
 import { randomUUID } from "node:crypto";
@@ -6,7 +15,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { checkTextSafety } from "@/lib/content-safety";
-import { chatCompletion } from "@/services/ai";
+import { chatCompletion, LONG_FORM_LLM_TIMEOUT_MS } from "@/services/ai";
 import {
   DramaScriptReviewError,
   generateDramaScript,
@@ -16,6 +25,7 @@ import type { DramaScriptArtifact } from "@/types/drama";
 import { parseLooseJSON } from "@/lib/json-repair";
 import {
   CreationBriefZ,
+  SerialBriefZ,
   type CreationBrief,
   type CreationMessage,
   type CreationOutput,
@@ -31,6 +41,7 @@ import {
 import {
   readWritingWorkspace,
   saveCreationWritingEpisode,
+  createWritingWorkspace,
   type WritingTransaction,
 } from "./screenplay/store";
 
@@ -54,6 +65,8 @@ function inputOf(task: NonNullable<TaskRow>) {
     configId?: string;
     modelId?: string;
     operationId?: string;
+    serialSource?: string;
+    workflow?: "production" | "screenplay";
   };
 }
 
@@ -66,6 +79,8 @@ function outputOf(task: NonNullable<TaskRow>) {
     error?: string | null;
     result?: CreationRun["result"];
     claimToken?: string;
+    serial?: SerialState;
+    serialProgress?: string;
     leaseUntil?: number;
     checkpoint?: CreationOutput;
     hookDrafts?: Array<{ episode: number; artifact: Prisma.JsonObject }>;
@@ -74,6 +89,7 @@ function outputOf(task: NonNullable<TaskRow>) {
     episodeRecoveries?: number;
     retry?: CreationRun["retry"];
     writingWorkspaceId?: string;
+    workflow?: "production" | "screenplay";
   };
 }
 
@@ -155,9 +171,10 @@ function view(task: NonNullable<TaskRow>): CreationRun {
   const output = outputOf(task);
   let brief: CreationBrief;
   try {
-    const schema = output.result?.storyboardId?.startsWith("screenplay:")
-      ? ScreenplayRunBriefZ
-      : CreationBriefZ;
+    const schema =
+      output.serial || output.result?.storyboardId?.startsWith("screenplay:")
+        ? ScreenplayRunBriefZ
+        : CreationBriefZ;
     brief = schema.parse(output.brief ?? input.brief);
   } catch {
     brief = {
@@ -209,6 +226,11 @@ function view(task: NonNullable<TaskRow>): CreationRun {
             hookFeedbackFor(draft) ?? legacyCausalIssue
           )
         : error,
+    ...(output.workflow && { workflow: output.workflow }),
+    ...(output.serial && {
+      completedEpisodes: output.serial.drafts.length,
+      serialProgress: output.serialProgress ?? "连续写作待恢复",
+    }),
     ...(reviewedEpisode && { hookReviewedEpisode: reviewedEpisode }),
     ...(output.checkpoint && {
       completedEpisodes: output.checkpoint.episodes.length,
@@ -249,7 +271,58 @@ export async function readCreationRun(userId: string, id?: string) {
   const input = inputOf(task);
   if (input.userId !== userId) return null;
   const run = view(task);
-  if (run.status !== "ready" || run.writingWorkspaceId) return run;
+  const serial = outputOf(task).serial;
+  if (serial && run.status === "ready" && run.writingWorkspaceId) {
+    // 报告只对应这次候选稿。工作区编辑后保留历史，不能沿用旧评分。
+    const current = await prisma.writingWorkspace.findFirst({
+      where: {
+        id: run.writingWorkspaceId,
+        userId,
+        operationId: "creation:" + task.id,
+        deletedAt: null,
+      },
+      select: { version: true },
+    });
+    if (!current || current.version !== serial.workspaceVersion)
+      return {
+        ...run,
+        ...(!current && { writingWorkspaceId: undefined, result: undefined }),
+        serialProgress: current
+          ? "剧本版本已变化，请在剧本撰写中重新审核当前稿。"
+          : "该剧本工作区已移除。",
+      };
+    const last = serial.reports.at(-1);
+    if (
+      last?.digest === stableHash(serial.drafts) &&
+      last.ratings &&
+      serial.drafts.length === run.brief.episodeCount
+    ) {
+      try {
+        const raw = JSON.stringify(last);
+        const ratings = readSerialRatings(raw, serial.drafts);
+        const items = readSerialAudit(raw, serial.drafts);
+        if (serialMeetsTarget(ratings) && !items.some((i) => i.fix)) {
+          run.serialReview = {
+            total: ratings.reduce((sum, r) => sum + r.score, 0),
+            ratings: ratings.map((r) => ({
+              ...r,
+              label: STORY_DOCTOR_DIMENSIONS.find(([key]) => key === r.key)![1],
+            })),
+            items,
+            sources:
+              serial.research?.sources.filter((s) =>
+                /^https:\/\//iu.test(s.url)
+              ) ?? [],
+          };
+        }
+      } catch {
+        // 历史审读缺少证据时仍允许作者阅读原稿。
+      }
+    }
+    if (!run.serialReview)
+      run.serialProgress = "候选稿已保存，当前版本缺少完整的审读证据。";
+  }
+  if (run.status !== "ready" || run.writingWorkspaceId || serial) return run;
   // 早期完工回执保留了导入副本链接，逐集工作区仍可按原任务找回。
   const workspace = await prisma.writingWorkspace.findFirst({
     where: { userId, operationId: `creation:${run.id}`, deletedAt: null },
@@ -269,10 +342,13 @@ export async function chatCreation(
   const config = await getUserLLMConfig(userId, configId, modelId);
   if (!config) throw new Error("请先在「设置 > AI 模型配置」中配置大语言模型");
   const brief = CreationBriefZ.parse(currentBrief);
-  const trimmed = messages.slice(-12).map((message) => ({
-    role: message.role,
-    content: message.content.slice(0, 6000),
-  }));
+  // 后台创作会话已经按整轮限制上下文，同步旧接口仍沿用原长度限制。
+  const trimmed = askWhenNeeded
+    ? messages
+    : messages.slice(-12).map((message) => ({
+        role: message.role,
+        content: message.content.slice(0, 6000),
+      }));
   const response = await chatCompletion(
     [
       {
@@ -288,7 +364,16 @@ export async function chatCreation(
         content: JSON.stringify({ currentBrief: brief, messages: trimmed }),
       },
     ],
-    { config, model: modelId || config.model, maxTokens: 1800 }
+    {
+      config,
+      model: modelId || config.model,
+      maxTokens: 1800,
+      ...(askWhenNeeded && {
+        timeoutMs: LONG_FORM_LLM_TIMEOUT_MS,
+        stream: config.protocol === "openai",
+        redactObservability: true,
+      }),
+    }
   );
   const parsed = parseLooseJSON(response);
   const result = parsed as {
@@ -315,9 +400,13 @@ export async function createCreationRun(
   configId: string,
   modelId: string,
   operationId: string,
-  conversationThread?: string
+  conversationThread?: string,
+  workflow: "production" | "screenplay" = "production",
+  serialSource?: string,
+  originalWorkspaceId?: string
 ) {
-  const brief = CreationBriefZ.parse(briefInput);
+  const serial = workflow === "screenplay" && !!serialSource;
+  const brief = (serial ? SerialBriefZ : CreationBriefZ).parse(briefInput);
   if (!configId || !modelId) throw new Error("请选择已测试成功的大语言模型");
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(operationId))
     throw new Error("操作标识无效");
@@ -344,20 +433,67 @@ export async function createCreationRun(
           userId,
           operationId,
           ...(conversationThread && { conversationThread }),
+          ...(serial && { serialSource }),
+          ...(serial && originalWorkspaceId && { originalWorkspaceId }),
           brief: JSON.parse(JSON.stringify(brief)),
           configId,
           modelId,
+          workflow,
         },
         output: {
           status: "queued",
+          ...(serial && {
+            serial: JSON.parse(JSON.stringify(initialSerialState())),
+            serialProgress: "正在核对原稿与全剧规划",
+          }),
           brief: JSON.parse(JSON.stringify(brief)),
           configId,
           modelId,
+          workflow,
         },
         startedAt: new Date(),
       },
     });
   });
+  const storedWorkflow =
+    (task.input as { workflow?: "production" | "screenplay" } | null)
+      ?.workflow ?? "production";
+  // 同一操作号必须保持原工作流，避免把已在制作中的任务悄悄改成剧本入口。
+  if (
+    storedWorkflow !== workflow ||
+    !!inputOf(task).serialSource !== serial ||
+    task.status !== "PROCESSING"
+  )
+    return view(task);
+  if (workflow === "screenplay" && !serial) {
+    const settings = creationWritingSettings(brief, configId, modelId);
+    const workspace = await createWritingWorkspace(userId, {
+      operationId: `creation:${task.id}`,
+      title: brief.title,
+      settings,
+    });
+    const updated = await prisma.generationTask.update({
+      where: { id: task.id },
+      data: {
+        status: "COMPLETED",
+        completedAt: new Date(),
+        output: {
+          status: "ready",
+          brief: JSON.parse(JSON.stringify(brief)),
+          configId,
+          modelId,
+          workflow,
+          writingWorkspaceId: workspace.id,
+          result: {
+            screenplayId: workspace.id,
+            storyboardId: `screenplay:${workspace.id}`,
+            episodes: [],
+          },
+        },
+      },
+    });
+    return view(updated);
+  }
   if (!inFlight.has(task.id)) {
     inFlight.add(task.id);
     void runOneCreationTask(task.id).finally(() => inFlight.delete(task.id));
@@ -383,12 +519,14 @@ export async function stopCreationRun(userId: string, id: string) {
       where: { id },
       data: {
         status: "FAILED",
-        error: "用户已停止自动制作",
+        error: output.serial ? "用户已停止剧本创作" : "用户已停止自动制作",
         completedAt: new Date(),
         output: {
           ...output,
           status: "stopped",
-          error: "已停止自动制作，已保存的分集可以继续使用。",
+          error: output.serial
+            ? "已停止剧本创作，已保存的分集可以继续使用。"
+            : "已停止自动制作，已保存的分集可以继续使用。",
           retry: {
             phase: output.status === "saving" ? "saving" : "writing",
             token: randomUUID(),
@@ -512,6 +650,8 @@ export async function runOneCreationTask(id: string) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`creation-task:${id}`}, 0))`;
     const row = await tx.generationTask.findUnique({ where: { id } });
     if (!row || row.status !== "PROCESSING") return null;
+    const spec = inputOf(row);
+    if (spec.workflow === "screenplay" && !spec.serialSource) return null;
     const existing = outputOf(row);
     if (["stopped", "ready", "failed"].includes(existing.status ?? ""))
       return null;
@@ -537,6 +677,26 @@ export async function runOneCreationTask(id: string) {
   });
   if (!task) return;
   const input = inputOf(task);
+  if (input.workflow === "screenplay") {
+    // 只写剧本和普通建工作区都不能跌入成片工作流。
+    if (input.serialSource && input.userId) {
+      const output = outputOf(task);
+      await runSerialTask(
+        id,
+        claimToken,
+        {
+          userId: input.userId,
+          configId: input.configId ?? "",
+          modelId: input.modelId ?? "",
+        },
+        input.brief,
+        input.serialSource,
+        output.serial ?? initialSerialState(),
+        output.writingWorkspaceId
+      );
+    }
+    return;
+  }
   const brief = CreationBriefZ.parse(input.brief);
   const configId = input.configId ?? "";
   const modelId = input.modelId ?? "";
@@ -948,6 +1108,7 @@ export async function sweepCreationAgentTasks() {
       SELECT id FROM "GenerationTask"
       WHERE type = 'SCRIPT_PARSE' AND status = 'PROCESSING'
         AND input->>'kind' = 'creation_agent'
+        AND (input->>'workflow' IS DISTINCT FROM 'screenplay' OR COALESCE(input->>'serialSource','') <> '')
         AND CASE WHEN jsonb_typeof(output->'leaseUntil') = 'number'
              THEN (output->>'leaseUntil')::numeric <= ${Date.now()} ELSE true END
       ORDER BY "updatedAt" ASC LIMIT 10

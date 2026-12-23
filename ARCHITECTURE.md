@@ -13,8 +13,10 @@
 
 ## 项目一句话定位
 
-**AI 漫剧工作台（AI Comic Drama Workbench）** —— 以 Next.js 16 + React 19 为核心的全栈应用，通过 7 步 AI 流水线将小说/故事文本转换为漫剧视频：
-**文本输入 → 分镜解析 → 角色设置 → 图像生成 → 视频生成 → 语音合成 → 导出合成**。
+**AI 漫剧工作台（AI Comic Drama Workbench）** —— 以 Next.js 16 + React 19 为核心的全栈应用，通过 G0–G12 创作生产链将故事文本转换为可核验的漫剧交付物：
+**需求与来源 → 故事骨架 → 全剧规划 → 分集大纲 → 分集节拍 → 分集正文 → 生产清单 → 时间分镜 → 导演调度 → 资产绑定 → 生成计划 → 媒体生成 → 质检与交付**。
+
+作品级入口通过 `/projects/[id]` 项目总览聚合阶段、任务、版本和阻塞原因。总览只读取现有剧本、资产、视频板、生成任务和导出事实，不建立平行工作流。
 
 ## 模块结构图（可点击导航）
 
@@ -100,10 +102,13 @@ sequenceDiagram
 | `app/` | Next.js 16 主应用根（pnpm 工程入口） | [app/CLAUDE.md](./app/CLAUDE.md) |
 | `app/src/app/` | App Router：页面 + API 路由 | [app/src/app/CLAUDE.md](./app/src/app/CLAUDE.md) |
 | `app/src/app/api/` | 所有 REST 端点（projects / generate / auth / ai-configs / payment / workflow / export …） | [app/src/app/api/CLAUDE.md](./app/src/app/api/CLAUDE.md) |
-| `app/src/app/(dashboard)/editor/[id]/` | 7 步流水线的核心编辑器（拆分后 ≈431 行编排 + 子组件与 hooks） | [app/src/app/(dashboard)/editor/[id]/CLAUDE.md](./app/src/app/(dashboard)/editor/[id]/CLAUDE.md) |
+| `app/src/app/(dashboard)/editor/[id]/` | 时间分镜、视频画板和旧版镜头编辑入口 | [app/src/app/(dashboard)/editor/[id]/CLAUDE.md](./app/src/app/(dashboard)/editor/[id]/CLAUDE.md) |
 | `app/src/services/` | 业务服务层总索引 | [app/src/services/CLAUDE.md](./app/src/services/CLAUDE.md) |
 | `app/src/services/ai/` | 统一 AI 门面：LLM / Image / Video / TTS 多协议分发 | [app/src/services/ai/CLAUDE.md](./app/src/services/ai/CLAUDE.md) |
-| `app/src/services/agents/` | Hybrid Plan-and-Execute Workflow 引擎（7 步 Agent 管线） | [app/src/services/agents/CLAUDE.md](./app/src/services/agents/CLAUDE.md) |
+| `app/src/services/agents/` | G0–G12 Agent、导演上下文和媒体工作流执行引擎 | [app/src/services/agents/CLAUDE.md](./app/src/services/agents/CLAUDE.md) |
+| `app/src/services/project-overview.ts` | 项目阶段、任务、预检和阻塞的只读聚合层 | — |
+| `app/src/lib/task-status.ts` | 跨写作、生成、视频板和助手任务的用户状态投影 | — |
+| `app/src/lib/source-snapshot.ts` | 写作、资产和合成输入的来源快照适配 | — |
 | `app/src/services/generation/` | 图像生成编排器（策略选择 + 人脸一致性校验 + 重试） | [app/src/services/generation/CLAUDE.md](./app/src/services/generation/CLAUDE.md) |
 | `app/src/lib/` | 基础设施：Auth / Encryption / Prisma / Logger / RateLimit / ContentSafety / Prompt | [app/src/lib/CLAUDE.md](./app/src/lib/CLAUDE.md) |
 | `app/src/stores/` | Zustand 客户端状态（project / user） | [app/src/stores/CLAUDE.md](./app/src/stores/CLAUDE.md) |

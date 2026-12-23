@@ -23,8 +23,69 @@ export function isSavedWritingArtifact(
   return !!artifact?.revisionId && !!artifact.text.trim();
 }
 
+/**
+ * 仅用于解释创作 Agent 工作区的实际保存状态。
+ * 创作 Agent 的逐集正文和自有规划记录不等同于正式骨架、规划或审核结果。
+ */
+export function creationAgentProgress(snapshot: WritingSnapshot | undefined) {
+  if (!snapshot || snapshot.origin !== "creation_agent") return null;
+  const specification = snapshot.settings.specification;
+  const total =
+    specification.medium === "short_drama"
+      ? specification.episodeCount
+      : snapshot.units.filter((unit) => unit.unitType === "episode").length;
+  const savedScripts = snapshot.artifacts.filter(
+    (artifact) =>
+      artifact.kind === "script" &&
+      artifact.unitKey !== "global" &&
+      isSavedWritingArtifact(artifact)
+  ).length;
+  return {
+    savedScripts,
+    total,
+    hasRequirementsBaseline: !!snapshot.requirementsBaseline,
+    hasSkeleton: isSavedWritingArtifact(
+      snapshot.artifacts.find(
+        (artifact) =>
+          artifact.kind === "skeleton" && artifact.unitKey === "global"
+      )
+    ),
+    hasPlan: isSavedWritingArtifact(
+      snapshot.artifacts.find(
+        (artifact) => artifact.kind === "plan" && artifact.unitKey === "global"
+      )
+    ),
+  };
+}
+
 export function hasCurrentReview(artifact: WritingArtifactSnapshot) {
   return currentReview(artifact);
+}
+
+/**
+ * 返回上游门禁的具体原因。统一由展示层解释状态，避免同一缺口在不同阶段
+ * 被笼统显示成“请先审核”，也让创作 Agent 生成稿和普通写作稿使用同一套口径。
+ */
+export function writingUpstreamBlockReason(
+  artifact: WritingArtifactSnapshot | undefined,
+  label: string
+): string | null {
+  if (!artifact || !isSavedWritingArtifact(artifact))
+    return `当前还没有保存${label}，请先生成或保存${label}。`;
+  if (artifact.stale)
+    return `当前${label}依赖的上游版本已更新，请按当前版本重新审核${label}。`;
+  if (artifact.projectionStatus !== "current")
+    return `当前${label}尚未完成解析，请先重新解析当前稿。`;
+  if (!artifact.review) return `当前${label}尚未审核，请先审核当前版本。`;
+  if (artifact.review.status === "unknown")
+    return `当前${label}审核结果待核对，请重新审核当前版本。`;
+  if (artifact.review.status === "needs_review")
+    return `当前${label}审核发现问题，请先按意见修复并复审。`;
+  if (!writingReviewMatchesArtifact(artifact))
+    return `当前${label}的审核报告对应旧版本，请重新审核当前版本。`;
+  if (artifact.review.status !== "pass")
+    return `当前${label}尚未通过审核，请先处理审核结果。`;
+  return null;
 }
 
 export function writingJobStage(job: WritingJobSnapshot): number {

@@ -147,11 +147,19 @@ export function ProjectCard({ project, deleting, onDelete }: ProjectCardProps) {
         )}
       </button>
       <div className="border-border border-t px-4 py-2">
-        <ProjectAssistantButton
-          projectId={project.id}
-          title={project.title}
-          className="w-full"
-        />
+        <div className="flex gap-2">
+          <Link
+            href={`/projects/${encodeURIComponent(project.id)}`}
+            className="border-border text-foreground hover:bg-secondary flex-1 rounded-md border px-3 py-2 text-center text-sm"
+          >
+            项目总览
+          </Link>
+          <ProjectAssistantButton
+            projectId={project.id}
+            title={project.title}
+            className="flex-1"
+          />
+        </div>
       </div>
     </div>
   );

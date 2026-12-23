@@ -98,6 +98,30 @@ const artifact = (): WritingArtifactSnapshot => ({
 });
 beforeEach(() => vi.clearAllMocks());
 
+it("正式骨架生成只把创作 Agent 原始规划作为待核对资料", () => {
+  const ctx = context();
+  ctx.requirementsBaseline = {
+    revisionId: "baseline-1",
+    contentHash: "baseline-hash",
+  };
+  ctx.creationPlan = {
+    sourceTaskId: "task-1",
+    contentHash: "plan-hash",
+    text: "第1集：婆媳在饭桌上争执，主角作出选择。",
+  };
+  const prepared = preflightWritingGeneration(ctx);
+  const payload = JSON.parse(prepared.built.serialized) as {
+    creationAgentPlan?: {
+      sourceTaskId: string;
+      contentHash: string;
+      text: string;
+    };
+  };
+  expect(payload.creationAgentPlan).toEqual(ctx.creationPlan);
+  expect(prepared.system).toContain("只能作为待核对参考");
+  expect(prepared.system).toContain("不得把其中的推断");
+});
+
 function ideaContext(action: WritingGenerationContext["action"]) {
   const ctx = context(action);
   ctx.artifactKind = "idea";
@@ -594,6 +618,8 @@ it("只为已选择视频号家庭伦理 Agent 的作品提供专用写作和审
       audience: expect.stringContaining("45—65"),
       instructions: expect.arrayContaining([
         expect.stringContaining("区分借款、担保、联系人"),
+        expect.stringContaining("至少有一场家庭关系的当面冲突或生活选择"),
+        expect.stringContaining("不能连续用查账、催款、手续或条款解释填集"),
       ]),
     });
   }

@@ -1,0 +1,172 @@
+import { expect, test } from "@playwright/test";
+
+const overview = {
+  project: {
+    id: "overview-project",
+    title: "测试项目",
+    status: "DRAFT",
+    episodeNumber: 1,
+  },
+  stages: [
+    { id: "G0", state: "ready", detail: "需求已确认", locked: false },
+    { id: "G1", state: "blocked", detail: "缺少骨架审核", locked: false },
+  ],
+  stageSummary: {
+    ready: 1,
+    blocked: 1,
+    stale: 0,
+    running: 0,
+    unknown: 0,
+    nextGate: "G1",
+    nextAction: "处理故事骨架",
+  },
+  tasks: [
+    {
+      id: "unknown-task",
+      source: "generation",
+      status: "UNKNOWN",
+      errorCode: "unknown_result",
+      error: null,
+      retryable: false,
+      mayHaveCharged: null,
+      operationId: "operation-1",
+      nextAction: "核对原任务",
+      updatedAt: "2026-12-23T00:00:00.000Z",
+    },
+    {
+      id: "failed-task",
+      source: "writing",
+      status: "FAILED",
+      errorCode: "provider_failed",
+      error: "上游暂时失败",
+      retryable: true,
+      mayHaveCharged: false,
+      operationId: null,
+      nextAction: "重试当前任务",
+      updatedAt: "2026-12-23T00:01:00.000Z",
+    },
+  ],
+  taskSummary: {
+    total: 2,
+    active: 1,
+    failed: 1,
+    unknown: 1,
+  },
+  preflight: { status: "blocked", blockerCount: 1 },
+  providerHealth: {
+    total: 1,
+    healthy: 1,
+    failed: 0,
+    unverified: 0,
+    disabled: 0,
+    providers: [
+      {
+        id: "config-1",
+        name: "视频服务商",
+        category: "VIDEO",
+        selectedModel: "video-model",
+        state: "HEALTHY",
+        lastTestedAt: "2026-12-23T00:00:00.000Z",
+        nextAction: "连接测试通过，可继续预检",
+      },
+    ],
+  },
+  blockers: [
+    {
+      source: "stage",
+      code: "G1",
+      message: "缺少骨架审核",
+      action: "处理故事骨架",
+    },
+    {
+      source: "task",
+      code: "unknown_result",
+      message: "任务回执未知",
+      action: "核对原任务",
+    },
+  ],
+};
+
+const preflight = {
+  manifestRevision: 3,
+  manifestHash: "manifest-hash",
+  status: "blocked",
+  blockers: [
+    {
+      code: "MODEL_MISSING",
+      message: "第 1 镜：请先选择视频模型。",
+      action: "选择视频模型",
+      shotId: "shot-1",
+    },
+  ],
+  summary: {
+    shots: 2,
+    ready: 1,
+    completed: 0,
+    unknown: 1,
+    stale: 0,
+    estimatedCredits: 120,
+  },
+  estimatedCreditsByShot: { "shot-1": null, "shot-2": 120 },
+  sources: { storyboardVersion: 4, boardVersion: 3, timelineVersion: 2 },
+};
+
+for (const width of [375, 1440]) {
+  test(`${width}px 项目总览打开任务抽屉并显示未知任务风险`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await page.route("**/api/projects/overview-project/overview", (route) =>
+      route.fulfill({ json: overview })
+    );
+    await page.route(
+      "**/api/projects/overview-project/video-board/preflight",
+      (route) => route.fulfill({ json: { preflight } })
+    );
+    await page.goto("/project-overview.html");
+
+    await expect(page.getByRole("heading", { name: "测试项目" })).toBeVisible();
+    await page.getByRole("button", { name: /任务中心/ }).click();
+    const drawer = page.getByRole("dialog", { name: "项目任务中心" });
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText("结果待核对");
+    await expect(drawer).toContainText("可能已扣费，先核对原任务");
+    await expect(drawer).toContainText("上游暂时失败");
+    await drawer.getByRole("button", { name: "关闭任务中心" }).click();
+    await expect(drawer).toBeHidden();
+  });
+
+  test(`${width}px 项目总览显示生成预检详情和阻塞动作`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await page.route("**/api/projects/overview-project/overview", (route) =>
+      route.fulfill({ json: overview })
+    );
+    await page.route(
+      "**/api/projects/overview-project/video-board/preflight",
+      (route) => route.fulfill({ json: { preflight } })
+    );
+    await page.goto("/project-overview.html");
+
+    await page.getByRole("button", { name: "打开制作预检" }).click();
+    const panel = page.getByRole("region", { name: "项目生成预检" });
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText("清单 v3");
+    await expect(panel).toContainText("第 1 镜：请先选择视频模型");
+    await expect(panel).toContainText("120 积分");
+  });
+
+  test(`${width}px 项目总览读取失败后保留入口并可重试`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    let failed = true;
+    await page.route("**/api/projects/overview-project/overview", (route) => {
+      if (failed)
+        return route.fulfill({ status: 500, json: { error: "读取失败" } });
+      return route.fulfill({ json: overview });
+    });
+    await page.goto("/project-overview.html");
+    await expect(page.getByRole("alert")).toContainText("读取失败");
+    failed = false;
+    await page.getByRole("button", { name: "重试读取项目总览" }).click();
+    await expect(page.getByRole("heading", { name: "测试项目" })).toBeVisible();
+  });
+}

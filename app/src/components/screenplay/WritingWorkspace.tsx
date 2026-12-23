@@ -54,12 +54,14 @@ import {
 } from "@/lib/screenplay/contracts";
 import {
   estimateWritingCalls,
+  creationAgentProgress,
   hasCurrentReview,
   isSavedWritingArtifact,
   MAX_WRITING_CALLS,
   writingJobStage,
   writingPartProgress,
   writingQualityOverview,
+  writingUpstreamBlockReason,
 } from "@/lib/screenplay/presentation";
 import {
   WritingSettingsForm,
@@ -240,6 +242,7 @@ export function WritingWorkspace({
     retry: false,
   });
   const draftSnapshot = query.data;
+  const creationProgress = creationAgentProgress(draftSnapshot);
   const snapshot = useMemo(
     () =>
       draftSnapshot?.requirementsBaseline
@@ -260,16 +263,19 @@ export function WritingWorkspace({
     !!draftSnapshot?.requirementsBaseline || hasHistoryDownstream;
   const hasLoadedSnapshot = !!draftSnapshot;
   const defaultStage =
-    draftSnapshot?.artifacts.some(
-      (item) => item.kind === "script" && isSavedWritingArtifact(item)
-    ) &&
-    !draftSnapshot.artifacts.some(
-      (item) =>
-        (item.kind === "skeleton" || item.kind === "plan") &&
-        isSavedWritingArtifact(item)
-    )
-      ? 3
-      : 0;
+    draftSnapshot?.origin === "creation_agent" &&
+    !draftSnapshot.requirementsBaseline
+      ? 0
+      : draftSnapshot?.artifacts.some(
+            (item) => item.kind === "script" && isSavedWritingArtifact(item)
+          ) &&
+          !draftSnapshot.artifacts.some(
+            (item) =>
+              (item.kind === "skeleton" || item.kind === "plan") &&
+              isSavedWritingArtifact(item)
+          )
+        ? 3
+        : 0;
   // 首次按已有稿件决定入口，之后由用户选页。
   if (hasLoadedSnapshot && requestedStage === null) setStage(defaultStage);
   const stage = canVisitDownstream ? (requestedStage ?? defaultStage) : 0;
@@ -1004,6 +1010,45 @@ export function WritingWorkspace({
           </WritingActionButton>
         </div>
       </header>
+      {snapshot.origin === "creation_agent" && (
+        <div
+          role="status"
+          className="border-primary/30 bg-primary/5 space-y-2 rounded-lg border p-3 text-sm"
+        >
+          <p className="font-medium">
+            这是创作 Agent 生成的稿件。
+            {creationProgress
+              ? ` 已保存 ${creationProgress.savedScripts}/${creationProgress.total} 集正文。`
+              : ""}
+          </p>
+          <p className="text-muted-foreground">
+            创作 Agent
+            的自有审读记录会保留在创作记录中，不能替代本工作区的正式故事骨架、全剧规划和终审。
+            {creationProgress?.hasPlan
+              ? "确认故事需求基准后，原始全剧规划只会作为待核对资料提供给正式骨架生成。"
+              : "当前工作区没有可接入的创作 Agent 原始全剧规划。"}{" "}
+            当前版本仍按同一套质量门禁逐级核对。
+          </p>
+          {creationProgress && !creationProgress.hasSkeleton && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-amber-200">
+                {creationProgress.hasRequirementsBaseline
+                  ? "正式故事骨架尚未生成。生成时会参考创作 Agent 的原始规划。"
+                  : "正式故事骨架尚未生成。请先审核并确认故事需求基准。"}
+              </p>
+              {!creationProgress.hasRequirementsBaseline && (
+                <button
+                  type="button"
+                  className={WRITING_BUTTON}
+                  onClick={() => selectStage(0)}
+                >
+                  前往故事需求审核
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {query.isRefetchError && (
         <div
           role="status"
@@ -1339,10 +1384,31 @@ export function WritingWorkspace({
                 className="border-border space-y-3 rounded-xl border p-4 text-sm"
               >
                 <p role="status" className="text-muted-foreground">
-                  {requirementsBaseline
-                    ? `使用已确认的故事需求基准 · 修订 ${requirementsBaseline.revisionId.slice(0, 8)}`
-                    : "请先确认故事需求基准。"}
+                  {requirementsBaseline ? (
+                    `使用已确认的故事需求基准 · 修订 ${requirementsBaseline.revisionId.slice(0, 8)}`
+                  ) : (
+                    <>
+                      <span>正式故事骨架尚未生成。</span>{" "}
+                      <span>请先确认故事需求基准。</span>{" "}
+                      <span>确认后再生成正式骨架。</span>
+                    </>
+                  )}
                 </p>
+                {!requirementsBaseline && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-500/10 p-3 text-sm">
+                    <p>
+                      当前 20
+                      集正文仍已保存，确认需求基准后才会生成正式故事骨架。
+                    </p>
+                    <button
+                      type="button"
+                      className={WRITING_BUTTON}
+                      onClick={() => selectStage(0)}
+                    >
+                      前往故事需求审核
+                    </button>
+                  </div>
+                )}
                 {requirementsBaseline &&
                   idea &&
                   requirementsBaseline.revisionId !== idea.revisionId && (
@@ -1449,7 +1515,10 @@ export function WritingWorkspace({
             <div className="space-y-8">
               {!writingUpstreamReady(skeleton) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-500/10 p-3 text-sm">
-                  <p>请先审核当前版本的故事骨架，再生成全剧规划。</p>
+                  <p>
+                    {writingUpstreamBlockReason(skeleton, "故事骨架") ??
+                      "请先审核当前版本的故事骨架，再生成全剧规划。"}
+                  </p>
                   <button
                     className={WRITING_BUTTON}
                     onClick={() => selectStage(1)}
@@ -1787,7 +1856,8 @@ export function WritingWorkspace({
                     <p>
                       {planApproved
                         ? "全部单元的稿件通过审核后可进行全剧终审。"
-                        : "请先完成当前全剧规划的审核。"}
+                        : (writingUpstreamBlockReason(plan, "全剧规划") ??
+                          "请先完成当前全剧规划的审核。")}
                     </p>
                     <button
                       type="button"

@@ -190,19 +190,17 @@ export async function PUT(
         existingExtra
       );
       // 落库前统一加密敏感键（含本次未编辑、从库中还原出来的明文值）
-      updateData.extraConfig = encryptExtraConfig({
+      const mergedExtra = {
         ...existingExtra,
         ...(restoredExtra as Record<string, unknown>),
-      });
+      };
+      updateData.extraConfig = encryptExtraConfig(mergedExtra);
       if (
+        ((existingExtra as Record<string, unknown>).webSearchModel || "") !==
+          (mergedExtra.webSearchModel || "") ||
         (existingExtra as Record<string, unknown>).webSearchReasoningEffort !==
-          { ...existingExtra, ...(restoredExtra as Record<string, unknown>) }
-            .webSearchReasoningEffort ||
-        webSearchTransport(existingExtra) !==
-          webSearchTransport({
-            ...existingExtra,
-            ...(restoredExtra as Record<string, unknown>),
-          })
+          mergedExtra.webSearchReasoningEffort ||
+        webSearchTransport(existingExtra) !== webSearchTransport(mergedExtra)
       ) {
         updateData.testStatus = null;
         updateData.lastTestedAt = null;

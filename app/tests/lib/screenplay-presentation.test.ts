@@ -5,8 +5,10 @@ import type {
   WritingSnapshot,
 } from "@/lib/screenplay/types";
 import {
+  creationAgentProgress,
   estimateWritingCalls,
   isSavedWritingArtifact,
+  writingUpstreamBlockReason,
   writingPartProgress,
 } from "@/lib/screenplay/presentation";
 
@@ -91,6 +93,66 @@ describe("写作剩余基础调用估算", () => {
     a.stale = true;
     snapshot.artifacts = [a];
     expect(estimateWritingCalls(snapshot)).toBe(11);
+  });
+});
+
+describe("上游审核门禁说明", () => {
+  it("区分缺稿、待审、过时和已通过", () => {
+    expect(writingUpstreamBlockReason(undefined, "故事骨架")).toBe(
+      "当前还没有保存故事骨架，请先生成或保存故事骨架。"
+    );
+    const a = artifact("skeleton");
+    expect(writingUpstreamBlockReason(a, "故事骨架")).toBe(
+      "当前故事骨架尚未审核，请先审核当前版本。"
+    );
+    a.stale = true;
+    expect(writingUpstreamBlockReason(a, "故事骨架")).toBe(
+      "当前故事骨架依赖的上游版本已更新，请按当前版本重新审核故事骨架。"
+    );
+    a.stale = false;
+    a.review = {
+      status: "pass",
+      summary: "已审",
+      dimensions: [],
+      issues: [],
+      contentHash: a.contentHash,
+      dependenciesHash: a.dependenciesHash,
+      readManifest: [],
+      model: "test",
+      createdAt: "now",
+    };
+    expect(writingUpstreamBlockReason(a, "故事骨架")).toBeNull();
+  });
+});
+
+describe("创作 Agent 工作区进度说明", () => {
+  it("只统计已保存的分集正文，并区分正式工件是否存在", () => {
+    const snapshot = state();
+    snapshot.origin = "creation_agent";
+    snapshot.settings.specification = {
+      medium: "short_drama",
+      episodeCount: 2,
+      targetEpisodeSeconds: 75,
+    };
+    snapshot.artifacts = [
+      artifact("script", "episode-1"),
+      {
+        ...artifact("script", "episode-2"),
+        revisionId: "",
+        text: "",
+      },
+    ];
+    expect(creationAgentProgress(snapshot)).toMatchObject({
+      savedScripts: 1,
+      total: 2,
+      hasRequirementsBaseline: false,
+      hasSkeleton: false,
+      hasPlan: false,
+    });
+  });
+
+  it("普通写作工作区不显示创作 Agent 状态", () => {
+    expect(creationAgentProgress(state())).toBeNull();
   });
 });
 

@@ -3474,3 +3474,301 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 本机和公网 `/api/health` 均返回 `commit=aabf273`。Web、资产 Worker、剧本 Worker 均 active。数据库任务保持 `PROCESSING/writing` 与 `waiting_script`。
 
 - 代码已推送到独立远端分支 `fix/stale-series-resume-20261221`。没有覆盖已有同名功能分支。
+
+## 2026-12-21 《婆婆不卖房》第一集交付
+
+初始化通过。生产 Web aabf273，编剧、资产、Muse 服务运行。开始隔离回归。
+
+- 前后对照。隔离库下 pnpm exec vitest run screenplay writing-document drama-hook-review creation-agent --maxWorkers=1 通过 237 → 239 项，pnpm test:postgres tests/integration/screenplay tests/integration/creation-agent-retry.postgres.ts 两轮各 102 项通过。Playwright 剧本修订、锁稿和总导演用例两轮各 13 项通过，覆盖 375px 和 1280px。新单测初次缺 DATABASE_URL，切到隔离环境复现两项失败后修正，定向 2/2 通过。ESLint、Prettier、提交和工作树 diff --check 通过。Next.js 编译、TypeScript 和 100 个静态页通过，保留既有动态路径追踪警告。
+- 隔离冒烟首页 200，未登录创作页 307、会话接口 401。等待在途任务落库后切换。localhost:3100 与公网 /api/health 均为 68e2c0a，Web、剧本、资产和 Muse 正常。临时库 comic-e1-1221-verify、构建 swap 已清理，Muse 运行时文件与备份一致，实际 MemoryHigh 896 MiB、MemoryMax 1280 MiB，NRestarts 为 0。
+- 复审分数依次 82、88、94、84、76。读取验证当版正文及指纹、4 项主图、18 镜、63 秒。原十集流程审核缺失 dimensions.1.evidence、dimensions.3.evidence，独立拍摄版通过，原任务未更改。视频 11 笔各 20 积分，补录 2 积分，每任务一笔，合计 222。执行单 cmxwreekw000amm32mznnjcty 完成。
+- Context7 配额耗尽后用本机 FFmpeg 帮助及实际编码核对。自动转写有同音误识，改为全片逐段实听和每秒抽帧，另查交接和片尾。首剪发现房本交接闪镜，重导后复查。成片 MP4 为 21,944,599 字节，720×1280，H.264，24 fps，共 1,512 帧，AAC 48 kHz，63.000 秒，-19.1 LUFS。verifyEncodedExport 本地及存储读回均通过，无技术发现，内容验收字段按平台默认保留 needs_review。SHA-256 为 a0ad3ab6b96dc2ab11664824f1aafb92213bbbcc8d889672a904cddd73a73097。
+- 分镜拆分命令外层会话退出 143，已检查完整 18 行解码记录和结束写出的 edits.json，再独立核对 18 片帧数、声轨和哈希。成片、封面和 18 片均从存储读取比对，成片 HTTP Range 206。readCreationConversation 显示成片可播放下载，其他身份读取为空。制作包 47 个条目 CRC 通过。浏览器检查初次漏算封面，修正检查后 375/1280px 均无横向溢出，18 段视频和 6 张图片在页，包内首段播放、线上成片播放与跳转至 61.45 秒实测通过。个别 AI 镜头五官、房本外观、手位和口型有变化。交付文件在 /mnt/data/po-po-episode-01.mp4、.srt、.jpg 及 po-po-episode-01-production.zip。
+
+## 2026-12-21 创作画布片段补显
+
+本次复核限创作画布的片段读取与播放，不改变稿件、编剧流程和计费。独立 PostgreSQL 先复现期望有片但返回 []，浏览器先复现无播放入口。修复后 pnpm exec vitest run creation-conversation creation-agent-dialogue --maxWorkers=1 通过 60 项。pnpm test:postgres tests/integration/creation-conversation.postgres.ts tests/integration/creation-series.postgres.ts 通过 11 项，含部分完成、无视频和失效状态。pnpm exec playwright test --config playwright.components.config.ts creation-conversation.spec.ts 通过 12 项。补充长页场景，手机视口检查先失败，第二次修正后 375px 和 1440px 两项定向通过。ESLint、Prettier 和 git diff --check 通过。
+
+隔离登录测试使用当前项目回读的同一组实际视频。第二次构建发现加载后手机视频底部越界，修正预留高度后再通过长列表测试。5e32a33 完整构建、TypeScript、100 页生成通过。375px 浏览器首屏和刷新后播放器都位于 y=309.5 至 705.5，18 个视频逐镜验证 720×1280、有播放进度，轮询后保留选择。1440px 验证对话按钮跳转及第 1、9、18 镜播放。生产切换后内外健康均为 5e32a33，未登录页面 307 和会话 401。线上首集只读回查为 18 / 18 个片段可播放，18 个 URL 顺序逐个匹配，跨账号无节点，原成片链接保留，原 12 笔扣费仍共 222 积分。未使用线上用户登录凭据。
+
+## 2026-12-21 创作 Agent 剧本流程调度补全
+
+- `pnpm type-check` 通过。
+- 定向 ESLint 与 Prettier 通过。
+- `pnpm exec vitest run tests/lib/creation-conversation.test.ts tests/services/creation-conversation.test.ts tests/services/creation-agent-dialogue.test.ts` 通过，3 文件 65 项。
+- `pnpm exec playwright test e2e/components/creation-conversation.spec.ts --config playwright.components.config.ts` 通过，桌面与手机共 14 项。
+- 保留旧 production 工作流用于兼容历史项目。当前 screenplay 工作流不启动旧成片编排，阶段导航只指向正式剧本模块。
+- `pnpm build` 通过，100 个静态页面生成完成。构建仅报告项目原有的动态文件系统追踪警告，未出现本轮改动引入的错误。
+- 安全快速扫描未发现代码中的 `sk-`/`api_key=` 秘密或本轮变更文件中的 `console.log`。`git diff --check` 通过。
+- 本轮未运行 PostgreSQL 集成用例，环境没有提供 `COMIC_POSTGRES_TEST_URL` 隔离测试库。为避免误连真实库，未自行设置或使用其他数据库地址。
+
+## 2026-12-21 当前项目完整工作流文档验证
+
+- 证据范围：当前源码、部署文档、测试配置、CI、`.codex` 记录和三路并行审计回执。
+- 文档产物：`docs/ai-comic-drama-current-workflow-2026-12-21.md`。
+- 结构检查：覆盖 G0-G12、版本/审核/人工锁、Agent 边界、任务恢复、测试矩阵、部署回滚、运维和当前缺口。
+- 路径检查：`app/src/lib/screenplay/production-manifest.ts`、`app/src/services/episode-workbench.ts`、`app/src/lib/director-stages.ts`、`app/deploy/deploy.sh`、`.github/workflows/ci.yml` 均已核对。
+- 格式验证：新文档通过 Prettier 检查，`git diff --check` 通过。
+- 未执行项：本轮没有业务代码改动，因此未重复运行全量测试、PostgreSQL、Playwright、生产构建或部署。既有工作树状态和历史验证边界保持不变。
+- 质量边界：文档中的真实供应商、付费生成、人工审片和平台发布均保留为独立验证项，没有把 mock、健康接口或局部测试写成成片质量结论。
+
+### 协议初始化复核
+
+- `codex mcp list`：五个核心 MCP 均为 enabled。
+- `.codex/settings.local.json`：allow 与 ask 项符合初始化协议。
+- `.codex/context-scan.json`、`.codex/context-current.json`、`.codex/plan.md`、`.codex/operations-log.md` 和 `.codex/verification.md`：均存在。
+- 本轮 sequential-thinking 已触发，文档交付遵循 taskflow 的 scan、plan、execute、verify 记录要求。
+- `context-scan.json` 和 `context-current.json` 已追加 `workflowAudit1221`，记录三路 Agent 分工、证据范围和只读边界。
+
+## 2026-12-21 主 Agent 执行前核查
+
+- 主 Agent 入口核对完成。`/api/creation-agent/conversation` 对未登录请求返回 401，已登录请求先做限流、参数校验和内容安全检查。
+- Director 契约覆盖 `discuss`、`inspect`、`plan`、`mutate`、`produce`、`review`、`recover` 和 `deliver`，计划状态包含 `awaiting_confirmation`、`paused`、`failed` 和 `stale`。
+- 定向测试命令 `pnpm exec vitest run tests/lib/creation-conversation.test.ts tests/services/creation-conversation.test.ts tests/services/creation-agent-dialogue.test.ts --maxWorkers=1`。
+- 结果为 3 个文件、65 项测试通过，耗时约 2.67 秒。
+- `GET http://127.0.0.1:3100/api/health` 返回 `ok=true`、commit `5e32a33`。
+- 本轮没有运行真实主 Agent 登录请求，没有创建任务、调用付费模型、写生产数据或部署。原因是用户没有指定具体业务目标，避免擅自执行副作用动作。
+
+## 2026-12-21 主 Agent 原会话及对话阅读区验收
+
+- 原线程两条 1632 字指令完成但仅返回分镜提示。通过现有应用提交一次限定讨论，主 Agent 于 11:40:51 UTC 完成，候选回复 962 字。已核对同线程、同工作区 v2、同正文修订。无正式稿变更、无媒体生成。随后用原消息离线核对新版识别为 G2、来源第 1 集，不再重复提交。
+- 读取截图并用带仪表盘导航的隔离组件验证长对话、旧任务报错与当前回复共存。375×667 的消息区高 535 像素，900×720 高 414，1440×860 高 671。默认对话无导演、工具、资产或全剧进度卡片。模拟截图保存到 /mnt/data/agent-chat-desktop.png 和 /mnt/data/agent-chat-mobile.png。
+- Playwright 终版 creation-conversation 和 creation-series 共 27 项通过。覆盖草稿保留、长消息、模型切换、收起对话、拖动与停靠、片段直达、确认预算、断线、失败重试、排队刷新、停止、继续和下载。前期 project-assistant 13 项通过，共享组件的临时改动已撤销。
+- Vitest 定向 8 文件 106 项通过。独立 PostgreSQL 16 验证库执行 creation-conversation 和 director-knowledge 共 3 项通过，临时容器已移除。TypeScript、变更文件 ESLint、Prettier 及 git diff --check 通过。
+- 检查协议和记录已更新。未执行生产构建、迁移、重启或发布。服务健康检查仍为 5e32a33，正式站点暂不包含新版界面。
+
+## 2026-12-21 12:26 UTC 演示站下线
+
+- 通过。caddy validate、热加载、caddy adapt、在线配置与 autosave.json 比对一致，符合演示站上线前配置。无目标主机、证书或 3198 代理。systemctl 核实两项单元均 not-found，ss 无端口监听，getent 无专用用户或组，git worktree list 和路径复查均无两份演示部署及专用存储。
+- 通过。PostgreSQL 仅删除演示库与同名角色，复查两者计数均为 0。其他数据库的 OID、名称、属主和其他角色的 OID、名称摘要在操作前后一致。生产库可读。共享 PostgreSQL 容器启动时间和重启计数、主站及两个生产 worker 和 Caddy 的 PID、重启计数未变。
+- 通过。curl 复核主站公网和本机 HTTPS 首页均 200，健康接口均 ok=true，版本 5e32a33。演示站源站拒绝 TLS，公网 HTTPS 首页与健康接口均为 525。HTTP 由共享配置重定向到 HTTPS。
+- 待处理。dig 查询 Cloudflare 权威服务器仍有演示子域名记录。当前会话没有 DNS 管理权限，尚未删除该记录。未改主站 DNS。
+- 本次仅下线独立部署，无应用改动。使用 verification-loop 辅助核对配置差异、运行状态、凭据文件清理和工作区差异，未执行前端构建及剧本功能测试。
+
+## 2026-12-21 12:28 UTC 主 Agent 成片卡片与会话直达
+
+- 新增项目跳转用例先复现旧会话残留，修正后 creation-conversation 和 creation-series 组件测试共 28 项通过。覆盖 375、900、1440 像素下默认隐藏、制作管理内展开与收起、进度更新、手动确认与下载、断线和刷新。工作区 tsc、定向 ESLint、Prettier、工作流文档格式和 git diff --check 均通过。
+- 隔离候选 chat-fold-088229430b6e 构建成功，九个源文件与工作区校验一致。构建保留 12 条原有动态文件访问警告。临时 PostgreSQL 16 中用测试账号、原回复文本和旧失败记录验证真实登录流程。桌面和手机均直接读取指定会话，刷新后仍显示回复开头，滚动至旧欠条段落后后台轮询不改变阅读位置。画布进度由用户展开，返回对话保留草稿。1440×860 和 375×667 的消息区分别为 671 和 535 像素。临时服务和验收库已关闭。
+- 新版预览保存在 /mnt/data/main-agent-chat-desktop.png 和 /mnt/data/main-agent-chat-mobile.png。可直接阅读的主 Agent 原文在 /mnt/data/main-agent-reply.html。未再次提交创作、改动原稿或生成媒体。
+- 本机和公网健康版本均为 5e32a33，原构建编号、版本标记无改动。只读检查未见活动的创作、全剧、助手、写作和素材任务，另有一条 12 月 19 日的 IMAGE_GENERATE 仍标为 PROCESSING，早于本次 Web 进程启动，未改其状态。待确认是否发布，切换前需复查任务。
+
+## 2026-12-21 12:55 UTC 成片面板折叠上线验收
+
+- 用户确认发布。源站及公网健康接口均返回 ok=true 和 chat-fold-088229430b6e。创作路由清单引用的 2rggjxi6eokjr.js 在源站和公网均与已验收版本逐字节一致，SHA-256 为 20e7379b33c8967f255bb35409cb20e59bb0b75d7bd79838f2eaa7474eb3f0eb。保留 9 个旧静态文件。
+- 两端未登录项目入口返回 307，登录页 200，未授权对话接口 401。公网 Playwright 以 1440×860 和 375×667 打开原项目链接，核对登录页、项目回跳参数和无静态资源错误。登录后的交互使用此前隔离验收的构建及账号，未使用生产账号登录。
+- 复核 /backup/ai-comic-chat-fold-20261221T125501Z/original.next 对应旧构建，线上构建对应 umavE90JFOtabnERsSZBx。Web 进程正常，两个后台服务进程号不变。第一次等待旧连接关闭超时导致短暂中断，恢复后再切换成功。
+
+## 2026-12-21 13:28 UTC 主 Agent 对话与独立搜索模型
+
+- 定向 Vitest 共 21 个文件 198 项通过，隔离 PostgreSQL 3 项、设置 Playwright 组件 3 项通过。类型、定向 ESLint、Prettier 和差异检查通过。隔离构建成功，保留既有动态文件追踪警告。
+- 1440×860 和 375×667 隔离站点实测登录原项目、失效模型恢复、成片折叠、刷新和草稿保留。用测试服务确认普通消息只调用主模型，明确联网查询先调用搜索模型再由主模型作答，来源可打开。限流后保留输入，等待后重试成功。
+- GPT-5.4 mini 和 GPT-5.4 未通过通道测试。GPT-5.6 低强度实测完成一次联网工具调用并返回一条 HTTPS 引用。线上配置回读已验证，主模型为 GPT-6.3 Astra。主 Agent 在原会话生成 20 集校正版候选，原工作区版本 2 和正文修订未变。候选页面核对 20 集共 60 栏，手机和桌面均无横向溢出，未制作或计时成片。
+- 源站及公网健康接口均为 200，版本 chat-search-f8fb408d4c6e。未登录项目与设置入口返回 307，登录页 200，受保护接口 401。对话及设置静态文件摘要匹配。两个后台进程未更换，保留 13 个旧静态文件。回退版本 chat-fold-088229430b6e 和验收记录位于 /backup/ai-comic-chat-search-20261221T132656Z。
+
+## 2026-12-21 13:50 UTC 主 Agent 超时与新会话本地验收
+
+- 首次定向回归 3 项失败，扩充到会话场景共复现 5 项失败，修复后 14 个文件 166 项 Vitest 通过。包含跨页历史、原稿全文、超长省略提示、旧错误回显、当前模型、搜索隔离和新会话不继承旧确认。
+- 临时 PostgreSQL 16 运行 creation-conversation 和 director-knowledge。补齐隔离目录内置技能后 4 项通过，覆盖 54 条消息、旧会话、未归属账号、同编号跨会话拒绝。组件 Playwright 的 creation-conversation 和 creation-series 共 30 项通过，覆盖 375、900、1440 像素。
+- 隔离 Web 构建成功，包含类型检查，保留 12 条既有动态路径追踪警告。定向 ESLint、Prettier、文档格式、git diff --check 及源码摘要核验通过。
+
+## 2026-12-21 13:52 UTC 新会话与慢推理上线验收
+
+- 隔离登录测试使用模拟模型延迟 123 秒，真实桌面浏览器在 125.332 秒显示完整答复。等待时刷新可见状态、不可重复发送。手机和桌面均验证新建、切换、刷新、原项目、草稿和引用来源，查验模型请求包含旧会话完整问答，联网服务只收到公开词。隔离测试记录见 /backup/ai-comic-chat-session-20261221T135106Z/smoke.json。
+- 网站版本 chat-session-ef7c338df323，Web 5.65 秒恢复健康，后台两进程不变，旧静态文件保留 17 个。源站与公网健康、资源摘要、未登录会话地址回跳及未认证 API 拒绝通过，旧版 chat-search-f8fb408d4c6e 及构建标记核对一致。
+- 主模型 GPT-6.3 Astra 在新会话返回 1065 字，回读仅有一条消息 cmxxc2ddk0000fy32c9nix4ux，关联当前第二版创作记录。对话建议涉及 20 集结构和八万元来源，未写入正式稿。初稿与第二版均保持工作区版本 2 和原正文修订，未再次检索或提交生产任务。
+
+## 2026-12-21 20集创作初检
+
+核验现有第二版版本2，正文仍为初版修订，未锁定。剧本链路基线使用新建本机临时数据库和独立浏览器输出目录。
+
+### 2026-12-21 连续写作及审核回归
+
+- 变更前剧本及创作定向单测 281 项、隔离 PostgreSQL 95 项、Playwright 桌面和手机 82 项通过。旧超时发生在单次整剧对话请求。
+- 变更后在 app 执行 `pnpm test screenplay writing-document creation-agent creation-conversation serial-screenplay` 共 19 文件 312 项通过。覆盖明确祈使句、否定与询问、受众检索、候选状态、错序及重复集、引文、版本、十维、原话、混排、跨集返修和主 Agent 综合核查。
+- 本机临时 PostgreSQL 使用独立 ai_comic_verify_s20 库。执行 `pnpm test:postgres tests/integration/screenplay tests/integration/creation-conversation tests/integration/creation-serial tests/integration/creation-agent-retry` 共 12 文件 105 项通过。20 集中断恢复、历史版本、账户隔离和改稿后隐藏旧证据验证通过。
+- Playwright 组件用例 screenplay.spec.ts 和 creation-conversation.spec.ts 手机桌面共 84 项通过。审读摘要、证据和来源入口完善后再跑 creation-conversation.spec.ts 全部 22 项通过。两个统计有重叠。未切换在线构建。
+- TypeScript、变更代码 ESLint、Prettier 检查及定向 git diff --check 通过。新增检查期间的红测已修正，格式报错已复验。没有执行全仓构建或媒体生成。
+
+### 2026-12-21 15:32 UTC 连续写作及复核
+
+- 19 个定向单测文件 324 项、独立 PostgreSQL 12 文件 105 项全部通过。使用与本日上一节相同测试范围。补测连续创作同时指定受众、检索与复审，混合成片请求、暂停和咨询拦截，以及十维分组重复、漏项、错行、截断引文和旧格式兼容。
+- 最近一次在本地 375px 与 1440px 等宽度运行创作对话浏览器组件用例 22 项全部通过，含刷新恢复、错误后重试、工作区和审读入口。在此之前剧本撰写及对话组件联合运行 84 项全部通过，两次有重叠。未执行线上浏览器登录、发布或媒体制作。
+- pnpm exec tsc --noEmit、变更代码 ESLint、Prettier 以及 git diff --check 均通过。测试只覆盖上述范围，不代表外部模型评分或实拍时长。
+
+### 2026-12-21 15:40 UTC 关联上下文与剧本审读分工
+
+- 新增长剧十维评分两处关联行的实证核验，逐集审查与全剧十维使用项目内不同技能。中途类型检查发现旧报告缺少 related 的联合类型问题，已改为显式可选关联证据。未修改分值门槛。
+- 最终定向单测 19 文件 325 项通过，独立 PostgreSQL 12 文件 105 项通过。关联原文入口调整后另跑创作对话连续剧本 375px、1440px 用例各一项通过。以上次数不与之前记录累加。类型检查、ESLint、Prettier、git diff --check 全部通过。
+- 从任务开始前快照生成仅涉及本次开发的 14 个文件补丁，在隔离副本内 git apply --check、实际应用及逐字节比较通过。第二次校验发现上次副本内有已创建的文件，改用每次新建的临时目录后复验通过。未修改生产部署。
+
+### 2026-12-21 17:22 UTC 项目主 Agent 连写、返修及同版本审读
+
+- 从改动前的 281 项单元测试、95 项 PostgreSQL 用例和 82 项浏览器用例开始。最新一次运行 `pnpm test screenplay writing-document creation-agent creation-conversation serial-screenplay`，19 个文件 335 项通过。覆盖首次盲评退回主 Agent 定位、低分保留、缺组恢复、锁定对白和说话人、禁止整部回滚到已审版本、同稿证据冲突。新增回归先见失败后通过。类型检查曾发现测试样本重复指定 score，修正后通过。
+- 隔离数据库执行 `pnpm test:postgres tests/integration/screenplay tests/integration/creation-conversation tests/integration/creation-serial tests/integration/creation-agent-retry`，12 文件 105 项通过。20 集用例另测分组中断两次后保留其他成绩，重启只补缺组。额外用隔离库与项目存储服务回放初稿至 45 轮，20 个剧本单元共 283 个正文版本，回读一致。该项只验证持久化，不判断创作质量。
+- `pnpm exec playwright test --config playwright.components.config.ts screenplay.spec.ts creation-conversation.spec.ts` 手机和桌面合计 84 项通过。后续复跑同范围仍为 84 项，不累加。浏览器覆盖等待、恢复、失败、锁定、逐集修订、审读证据与导航。TypeScript、定向 ESLint、Prettier、git diff --check 通过。16 个文件的独立补丁已在任务前文件快照上通过 git apply --check、实际应用与逐字节比较。未部署。
+- 临时监督工具中，第 45 轮同一版本有重复启动及一次流式错误，日志重叠。独占写入保护了有效原始响应及对应稿件，分组结果按首份保留的内容解析。后续检查脚本增加按版本互斥。第 46 轮评分未通过分组校验，不能作为交付版本。全部十维与逐集证据须另以最后一次同稿核验为准。
+
+### 2026-12-21 17:43 UTC 返修中对白与动作的分行检查
+
+- 沿用同一轮改动前的 335 项定向单测、105 项隔离库、84 项浏览器通过记录。3 个新回归用例均先失败，修复后连续剧本校验单文件 40 项全部通过。覆盖双重转义的 LF 和 CRLF、口播估时、引号内道具文字与整场重写退回。
+- 重新执行 19 文件定向单测 338 项、12 文件 PostgreSQL 用例 105 项全部通过。独立短期数据库中用项目服务回放初稿至第 53 轮的 333 个分集版本，20 集最后正文相符，约 28 秒。核对本次创建的容器名称和 ID 后停止并自动删除。未在原库跑测试。
+- TypeScript、ESLint、格式与变更空白检查通过。重新导出 16 个项目文件补丁，134137 字节，在前置文件独立副本上检查、应用与逐字节核对一致。
+- 换行处理变更后重跑 Playwright 剧本及创作对话组件，手机、桌面合计 84 项通过，用时 6.4 分钟。浏览器使用组件模拟数据，真实全剧和持久化单独验收。
+
+### 2026-12-22 01:56 UTC 受监督的全剧复核
+
+- 前期送审记录已重放到第 72 号。用项目解析器逐集回读，按全文摘要匹配逐集与十维报告。历史拒收按原始结果核对失败原因，未将失败视为零必改。第 61 号实际四处必改，第 65 号漏计两万的意见已交叉核实。监督脚本按版本互斥独占写入，报告独立解析。
+- 第 74 号导出试读在 375 和 1440 像素浏览器逐行比对，导航及横向边界通过。PDF 21 页。此时仍有逐集必改，未归档。第 75 号预检的净对白估计为每集 38 至 61 秒，动作停顿需计入实际读演。
+
+### 2026-12-22 02:15 UTC 真实返修格式问题回归
+
+- 变更前使用此前同工作树的 338 项定向、105 项 PostgreSQL 和 84 项浏览器通过记录。新增 5 项测试先失败，校验修正后该文件 45 项全过。项目代码回放原始试改时指出第 10 集同一行的桂芳对白、第 19 集相邻重复长句。第 79 号未触发误报。
+- 19 文件 343 项定向单测、12 文件 105 项隔离 PostgreSQL 测试、类型检查、ESLint、Prettier 和 git diff --check 全过。隔离实例首次建表时沿用了上次临时容器的凭据，认证失败，确认容器名称及端口后换成本次容器创建时的凭据，在回环地址独立库初始化成功。没有在工作库执行测试。
+- 同一隔离实例中回放初稿至第 80 号送审稿，用实际持久化服务回读 20 集、439 个正文版本，当前稿一致，用时 39.8 秒。核对容器名、完整 ID 与自动删除设置后停止本次隔离实例并确认已删除。工程补丁预检、应用及逐字节核验通过。浏览器仍在执行。
+
+- 02:18 UTC 补记。Playwright 剧本与创作对话手机和桌面用例复跑结束，84 项全过，用时 6.4 分钟。含 20 集阅读、状态恢复、锁定保护、十维结论、历史版本与失败重试。未与之前同一范围结果累加。
+
+### 2026-12-22 02:25 UTC 角色标注校验回归
+
+- 改动前单测 343、隔离库 105、浏览器 84。角色漏标回归先见失败，修复后剧本校验单文件 46 项全部通过。回放第 82 号试改命中第 2 集第 4 个非空行，复查实际送审版全部 20 集无此问题。
+- 19 文件 344 项定向单测、12 文件 105 项隔离 PostgreSQL 用例、TypeScript、定向 ESLint、Prettier 和 git diff --check 全过。核对第 5 个独立验证容器的名称、ID、自动移除设置后停止并确认删除。最新 16 文件补丁在前置快照新副本通过 git apply --check、应用和逐字节校验，137342 字节。浏览器复跑尚在进行。
+
+- 02:27 UTC 补记。新增角色标注检查后，在同一套组件配置中重新运行手机及桌面 Playwright 全部 84 项，全部通过，用时 6.4 分钟。
+
+### 2026-12-22 03:05 UTC 返修前跨集查找
+
+- 以前一版同工作树回归结果（定向 344、隔离库 105、浏览器 84）为基线。新增两个检索用例先失败，完成后单文件 48 项通过。扩展主 Agent 研判和重排用例，均核对收到其他集原文，验证源稿保留。实际回放第 91 号旅行包意见命中第 18 集第 5 行，回放第 93 号首笔还款意见命中第 14 集第 14 行。匹配有误报和漏检可能，仍需阅读全文。
+- 定向单测 19 文件 346 项，隔离 PostgreSQL 测试 12 文件 105 项，TypeScript、ESLint、Prettier、git diff --check 全过。第 6 个临时数据库仅监听回环端口，核对名称、容器 ID 和自动移除设置后停止，立即检查时尚有残留，随后按 ID 复查已自动删除。独立快照 16 文件补丁 141893 字节，应用预检、应用及逐字节对比通过。全历史校验已核至第 94 号。Playwright 复跑中。
+
+- 03:08 UTC 补记。手机、桌面 Playwright 创作对话与剧本修订共 84 项全过，6.7 分钟。
+
+### 2026-12-22 04:25 UTC 《婆婆不卖房》全剧候选交付
+
+- final135 逐集审读 20 条，零必改。十维 90/100，最低 8/10。按同一正文核对集号、标题、行号、十组当前与关联引文、原版结尾三句、正文摘要及历史版本。项目正文摘要为 `2e04db00a47c600ffb9ccb82f9b65b60c7b458efe2f80495812f35a185fdcf84`。保留 133 份整稿及对应审读或拒收记录。
+- 归档预检后以事务创建独立候选。读取时核对正文、历史与工作区版本，回读 20 集摘要、逐集数和总分通过，原项目仍为版本 2，原稿标识和内容未变。候选均未锁定、未确认。操作与候选标识见本地 context-current。
+- HTML 在 375、1440 像素视口核对 20 集逐行正文、索引与返回跳转，PDF 21 页，TXT 与送审原文及审读证据一致。对白估时约 39 至 62 秒，未经真人读演或试映。
+- 继承 03:05、03:08 同一工程改动的验证，346 项定向、105 项隔离 PostgreSQL、84 项浏览器测试通过。后续仅修订剧本及导出、归档与验收记录。未部署，未发布。主 Agent 经持续监督调用项目服务，分开请求同一模型，评审曾反复和误读。不能据此推断单次自主运行达标或目标观众实际口碑。
+
+### 2026-12-22 05:45 UTC 《婆婆不卖房》上线和制作计划
+
+- 延用同一份写作改动的 346 项定向、105 项隔离 PostgreSQL、84 项手机和桌面 Playwright 验收。发布副本完成生产构建与类型检查，额外 3 文件 5 项隔离库用例通过。隔离站点 1440 与 375 像素验证登录、模型切换、搜索分开、刷新、会话与草稿，桌面覆盖 125 秒等待。
+- 生产服务发布锁内七项任务检查皆空，05:35 UTC 切换。回滚目录 /backup/ai-comic-serial20-20261222T053549Z。内外健康接口均返回 serial20-9082ee26e990，静态文件哈希相符。两个制作台未登录访问均 307 并携带正确回跳路径。
+- 由工作区版本 591 的整剧摘要和各集 revisionId 对照两篇，20 集 assertSeriesSource 全部通过。原上篇报价未确认并已停止。新上篇 101 镜 2172 积分，下篇 109 镜 2508 积分。回读 210 镜，选角、说话人、对白、画外音、时长均与分镜匹配。合计 1513 秒。未生成角色卡、视频或导出成片。房产证、红售字、结算单、银色小钥匙缺已审图，按描述拍摄，须留意一致性。
+- /mnt/data/po-po-20-production.html 由制作副本回读生成。首次跳转断言使用了不正确的文件路径匹配式，改为检查 URL 片段后 375、1440 像素均验过 20 集、210 镜、199 条对白、12 条画外音、目录往返及宽度。两篇均 awaiting_confirmation，执行数为 0。现场核价合计最高 4680 积分，低于初次核价 4698 积分。
+
+### 2026-12-22 15:33 UTC 《婆婆不卖房》原会话找回制作计划
+
+- 工作区 pnpm test --run screenplay writing-document creation-agent creation-conversation serial-screenplay creation-batches 通过 20 文件 348 项。隔离副本的测试文件较旧，单独通过 345 项，不累加。独立临时 PostgreSQL 五组 creation-batches、creation-series、creation-conversation、director-knowledge、creation-serial 通过 16 项。覆盖越权、过期预算、重复确认、第二批失败整体回滚及两套集号。新增和关联文件 ESLint、Prettier 通过，未采集覆盖率。
+- pnpm test:components 的 creation-series、creation-conversation、screenplay-series 三套通过 36 项。375 和 1440 像素覆盖待确认、余额不足、断网和刷新。生产构建及类型检查通过，保留既有 12 条文件追踪警告。独立站点模拟模型等待 125.6 秒，刷新后继续，旧会话找回两批，低余额 409。真实账户只读，未代用户登录确认。
+- 15:23 的备份位于 /backup/ai-comic-serial20-20261222T152325Z。上版原始构建已被覆盖，回滚包使用与旧源码清单匹配的重建版 kREvkWALrKFnWhywXeWv9。重建初次误带新版浏览器测试导致类型失败，恢复对应版本后构建、隔离库启动、健康、登录及旧 JS 哈希通过。旧资源初查 404，补回并在任务空闲时重启 Web，内外域新旧 JS、CSS、清单及健康检查通过。无登录的批量确认返回 401。
+- 生产会话和重组稿读出同一报价，末条超时提示匹配本次 20 集写作。逐集核对工作区版本 591、正文及分镜、角色、台词、时长和历史报价，拍摄清单内容一致。1–10 集 101 镜 2172 积分，11–20 集 109 镜 2508 积分，共 1513 秒，缺 4 项已审道具图。两批均 awaiting_confirmation、无确认时间、执行数 0。此前 90/100 为项目审读，未作观众验证。
+
+### 2026-12-22 15:53 UTC 原会话的完整剧本入口上线
+
+- 修复前隔离 PostgreSQL 断言实际返回「1 集正文」及首集 requirements 路径。修复后 3 文件 4 项通过。定向单测 20 文件 350 项、桌面和移动 Playwright 36 项通过。改动文件 ESLint、Prettier 通过，独立生产构建与类型检查通过，仍有既有 12 条文件追踪警告。
+- 隔离站点 375、1440 像素从原会话画布打开「阅读完整剧本」，检查 20 个集选项及第 1、20 集正文，重载后停留在第 20 集，未提交制作。生产只读回读原会话、重组稿、上下篇共四个会话，首张剧本卡均为 20 集且指向同一个 script 页面。首集独立 1 集，上下篇各保留 10 集，两批状态均为 awaiting_confirmation。
+- 首次停站后空闲检查失败并自动恢复。重试时旧进程停止超时，切换至本机健康共 94.04 秒。内外域均返回 full-script-27430c98adb2。14 项 HTTP 检查、6 次静态文件哈希、原会话和剧本登录回跳复查通过。旧资源保留 34 个，两个工作进程编号未变。回滚目录 /backup/ai-comic-full-script-20261222T155108Z 的 original.next/BUILD_ID 与 old-build 和发布前编号一致。未代用户登录生产站点。
+
+### 2026-12-23 剧本撰写门禁审计
+
+- 门禁判断：需求基线、当前骨架审核、当前规划审核、分集正文审核或人工确认、全剧十维终审均为质量和版本依赖，不能删除。`上游已更新` 及 `按当前版本重新核对正文` 是版本失效保护。当前生产数据显示旧成片工作流和 20 集 Agent 重组稿没有完整同步通用 skeleton/plan 工件，属于工作流整合缺口。
+- 代码修订：`WritingSnapshot.origin` 标明创作 Agent 来源，列表和工作区给出统一说明。新增 `writingUpstreamBlockReason`，在规划和终审处使用准确的缺稿、未审、过时、待核或版本不匹配原因。Agent 稿件缺少需求基线时默认从故事需求阶段开始。
+- 验证：剧本定向单元 118/118，隔离 PostgreSQL 4/4，剧本 Playwright 15/15，TypeScript、ESLint、Prettier 通过。全组件命令未作为本轮证据，因配置未按文件过滤且存在与本改动无关的资产出图失败，已停止后改用剧本文件的 grep 过滤测试。
+- 本轮仅修改源码和文档，未部署。创作 Agent 20 集重组稿的通用骨架/规划工件仍需后续接入或由统一写作流程重新生成，不能把自有 Agent 审读冒充成通用工作区审核。
+
+### 2026-12-23 剧本撰写门禁规范化线上验收
+
+- 发布版本 `gate-audit-20261223-27430c98adb2`，Next BUILD_ID `DZ4TdkZt4LaHjl8JxtqAq`。本机与公网健康检查通过，14 项 HTTP 路由与鉴权和 4 项静态资源哈希通过。回滚目录 `/backup/ai-comic-gates-20261223T033330Z`。
+- 剧本定向单元测试 118/118、隔离 PostgreSQL 4/4、剧本 Playwright 7/7 通过，TypeScript、ESLint、Prettier 和生产构建通过。发布前后七项任务均为空闲，制作进程未更换。
+- 执行 `cd /software/ai-comic-drama/app && node --env-file=.env.local --import tsx - < /tmp/po-full-script-1222/verify-production.cjs`，退出码 0。回读结果为原会话 20 集正文、20 集重组稿 20 集正文、上篇 10 集正文、下篇 10 集正文。未执行写入、扣费或媒体制作。
+- 结论：门禁来源标识和原因提示已上线，质量门禁仍保留。创作 Agent 自有规划与通用 skeleton/plan/review 工件尚未自动映射，这个工作流整合缺口仍被明确显示，不能把本次上线视为该缺口已完成。
+
+## 2026-12-23 aid-studio 对比设计验证
+
+- [x] 三路 agent 分析已回收，外部仓库和当前项目证据路径已核对。
+- [x] 外部仓库 HEAD 已记录为 `bef45393832415fb994b887d79a90800c315d7e9`，未把 README 能力当作质量验收。
+- [x] sequential-thinking 六步完成，结论收敛为复用现有系统并补齐状态、版本和工作台契约。
+- [x] 设计报告 `.codex/artifacts/aid-studio-comparison-design-2026-12-23.md` 已写入，包含学习内容、拒绝照搬项、目标信息架构、状态和 API 草案、分期与验收指标。
+- [x] 本轮未运行外部应用、未安装依赖、未调用真实模型、未扣费、未写生产数据、未修改业务源码。
+- [ ] 代码实现和浏览器、隔离 PostgreSQL、worker 验收属于后续阶段，当前不宣称已完成。
+
+### 2026-12-23 DirectorSKILL 分镜适配验收
+
+- `pnpm exec vitest run tests/lib/prompts tests/services/director-cues.test.ts tests/api/timed-storyboard-director-prompts.test.ts tests/lib/timed-storyboard.test.ts tests/lib/timed-storyboard-editing.test.ts tests/lib/video-board-direction.test.ts tests/services/director-pipeline.test.ts tests/services/drama-storyboard-gate.test.ts` 通过，30 个文件 335 项。
+- `pnpm exec playwright test --config playwright.components.config.ts screenplay-storyboard.spec.ts video-board-direction.spec.ts` 通过，11 项，覆盖 375 和 1440 像素、分镜生成、15 秒导演稿等待恢复、时长拦截、素材引用和刷新恢复。
+- `pnpm exec tsc --noEmit`、目标 ESLint、Prettier 检查和 `git diff --check` 通过。`pnpm build` 通过，保留既有 12 条动态文件追踪警告。
+- 规则适配结果：小说拆镜、分镜补全和时间分镜导演都加载同一导演制作契约。现有字段合同未改变，原文绑定、对白预算、轴线和状态连续性仍由原校验负责。
+- 未部署本轮源码，线上仍是此前 `gate-audit-20261223-27430c98adb2` 版本。此次验证没有调用外部模型、没有写生产数据库，也没有产生扣费任务。
+
+## 2026-12-23 全量能力筛选补充
+
+- [x] 已按实际价值将 aid-studio 能力分为立即吸收、改造吸收、保留现状、验证后吸收和拒绝复制。
+- [x] 已确认当前项目更强的剧本、资产、视频板、任务可靠性和导出能力不重复建设。
+- [x] 全量映射报告 `.codex/artifacts/aid-studio-feature-mapping-2026-12-23.md` 已写入。
+- [x] 第一批范围限制为跨域投影层和用户状态统一，未新增平行事实表。
+- [ ] `ProjectStageSummary` 等代码实现、单测、隔离 PostgreSQL 和桌面/移动端验收尚未开始。
+
+## 2026-12-23 DirectorSKILL 分镜适配线上验证
+
+- 发布版本 `director-craft-20261223-c8a292fed697`，Next BUILD_ID `EfJN5GzVFuBUCibULdn_p`。本机与公网 `/api/health` 均返回 HTTP 200、`ok: true` 和当前版本。
+- 发布前已通过分镜定向 Vitest 30 个文件 335 项、分镜和视频导演组件 Playwright 11 项（375 与 1440 像素）、TypeScript、目标 ESLint、Prettier 和生产构建。构建保留既有 12 条动态文件追踪警告，未新增告警。
+- 发布后确认 Web PID `3217208`，screenplay worker PID `547995`，asset worker PID `153581`。回滚目录 `/backup/ai-comic-director-craft-20261223T043334Z` 可用。未执行数据库迁移、扣费或新的媒体任务。
+- `git diff --check` 覆盖本次记录、`app/src`、测试、README 和适配说明，结果通过。
+- 另在隔离端口 `3190` 启动上一版构建，`/api/health` 返回 `ok: true`、`commit: gate-audit-20261223-27430c98adb2`，随后停止进程。回滚包 `/backup/ai-comic-director-craft-20261223T043334Z/gate-audit.next.tgz` 已做 SHA-256 自校验。当前根分区仅剩约 365 MB，未执行大规模清理或重新构建。
+
+## 2026-12-23 aid-studio 能力吸收 P0 验证
+
+- [x] 新增状态投影和错误分类单测，覆盖 CONFIRM、处理中、UNKNOWN、可重试/不可重试失败、余额和能力错误。
+- [x] 新增 SourceSnapshot adapter 单测，覆盖 WritingRevision、LibraryAssetRevision 和 composition input。
+- [x] 新增项目阶段聚合和总览聚合单测，覆盖阶段阻塞、过期、任务未知和预检阻塞。
+- [x] 新增项目总览服务 adapter 单测，覆盖 GenerationTask、AssistantExecution、producer checkpoint 过滤和 WritingJob。
+- [x] 新增项目总览 API 鉴权、成功、404 单测。
+- [x] 定向测试 5 个文件、17 项通过。
+- [x] TypeScript `pnpm exec tsc --noEmit` 通过。
+- [x] 定向 ESLint 和 Prettier 检查通过。
+- [ ] 尚未运行完整 `pnpm test`、隔离 PostgreSQL、Playwright 或生产构建，本轮未部署。
+
+## 2026-12-23 aid-studio P0 Provider 健康摘要补充验证
+
+- [x] `tests/lib/provider-health.test.ts`、`tests/lib/project-overview.test.ts`、`tests/services/project-overview.test.ts`、`tests/api/project-overview.test.ts` 共 4 个文件、9 项通过。
+- [x] `pnpm exec tsc --noEmit` 通过。
+- [x] 相关源码和测试的 ESLint、Prettier 通过，`git diff --check` 通过。
+- [ ] 尚未运行真实隔离 PostgreSQL、桌面/375px Playwright、完整 `pnpm test` 或生产构建。
+- [ ] 未运行真实 Provider 连通性探测，未提交、扣费、修改生产数据或部署。
+
+## 2026-12-23 aid-studio P0 开发测试上线验证
+
+### 开发与自动化
+
+- [x] 项目总览相关 Vitest 6 个文件、18 项通过。
+- [x] 隔离 PostgreSQL `ai_comic_verify_project_overview` 的视频板任务/存储回归 25 项通过。
+- [x] 项目总览组件 Playwright 375px 与 1440px 共 6 项通过，覆盖任务中心、UNKNOWN 费用风险、生成预检、阻塞动作、读取失败和重试。
+- [x] `pnpm exec tsc --noEmit`、相关 ESLint、Prettier 和 `git diff --check` 通过。
+
+### 构建与发布
+
+- [x] 生产 `pnpm build` 以 `NEXT_TELEMETRY_DISABLED=1 NODE_OPTIONS=--max-old-space-size=2400` 通过。
+- [x] 构建保留既有 12 条动态文件追踪警告，没有新增本轮告警。首次 1536MB 构建 OOM，失败产物已移入回滚目录。
+- [x] 本机和公网 `/api/health` 返回 `ok: true` 与 `aidstudio-p0-20261223`。
+- [x] 未登录 `GET /api/projects/overview-project/overview` 返回 401。未登录项目页面返回 307 到 `/login?callbackUrl=%2Fprojects%2Foverview-project`。
+- [x] systemd `ai-comic-drama.service` active，Web 已切换，screenplay/asset worker 未重启。回滚目录为 `/backup/aidstudio-p0-20261223-20261223T062226Z`。
+
+### 未完成与发布缺陷
+
+- [ ] 未运行完整 `pnpm test`、完整组件浏览器套件或已登录真实项目的线上总览回读。
+- [ ] 未运行真实 Provider 探测、真实生成、扣费或媒体任务。
+- [!] 发布基于当前工作区整体源码，发布前存在其他未提交改动。当前版本不应被描述为仅包含 aid-studio P0 的干净版本，后续应从干净生产基线构建独立 stage 并重新验收。
+
+### 全量 Vitest 回归
+
+- `pnpm test -- --reporter=dot` 完成 371 个测试文件、4067 项测试。
+- 通过 4060 项，失败 7 项，失败集中在既有 `tests/services/location-plate.test.ts`（style 回落断言）和 `tests/api/producer-script-idempotency.test.ts`（mock 缺少 `dramaAgentWorkspace` 访问）两个文件，与本轮项目总览、任务抽屉、预检和 Provider 健康改动无直接路径关联。
+- 由于全量存在失败，不能将全量测试称为通过。已通过的定向 18 项、隔离 PostgreSQL 25 项和项目总览浏览器 6 项仍保留为本轮有效证据。
+
+## 2026-12-23 清理后重建线上验证
+
+- 清理旧临时目录和 22 个旧发布目录后，根分区可用空间由约 339 MB 增至约 17 GB。数据库备份、上传备份、源码和项目证据保留。
+- `pnpm build` 在隔离硬链接副本通过，TypeScript 在构建阶段通过。构建输出保留既有 12 条动态文件追踪警告，没有新增警告。`tests/lib/prompts/director-craft.test.ts` 为 4/4 通过。
+- 线上版本 `director-craft-rebuild-20261223-EDWWrITAaZPIHvsPWzNjs`、BUILD_ID `EDWWrITAaZPIHvsPWzNjs`。本机和公网 `/api/health` 均 HTTP 200 并返回 `ok: true`。14 项路由/鉴权检查和 4 项静态资源哈希检查通过。
+- Web PID `3305720`，screenplay worker PID `547995`，asset worker PID `153581`。任务门禁结果为 `0|0|0|0|0|0|0`。当前线上 bundle 可检索到导演制作契约文本。
+- 回滚目录 `/backup/ai-comic-director-craft-rebuild-20261223T050358Z` 的 `original.next/BUILD_ID` 为 `EfJN5GzVFuBUCibULdn_p`，对应替换前线上版本。`git diff --check` 覆盖本次记录和剧本/分镜改动范围通过。

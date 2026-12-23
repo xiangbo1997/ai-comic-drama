@@ -500,6 +500,24 @@ export async function snapshotWritingWorkspace(
     ORDER BY "createdAt" DESC,id DESC LIMIT 1
   `;
   const { settings, requirementsBaseline } = splitWritingSettings(w.settings);
+  const sourceTaskId = w.operationId.startsWith("creation:")
+    ? w.operationId.slice("creation:".length)
+    : "";
+  const sourceTask = sourceTaskId
+    ? await db.generationTask.findFirst({
+        where: {
+          id: sourceTaskId,
+          input: { path: ["userId"], equals: userId },
+        },
+        select: { id: true, output: true },
+      })
+    : null;
+  const sourceOutput = jsonObject(sourceTask?.output ?? null);
+  const sourceSerial = jsonObject(sourceOutput.serial ?? null);
+  const sourcePlan =
+    typeof sourceSerial.plan === "string"
+      ? sourceSerial.plan.trim().slice(0, 120_000)
+      : "";
   const references = w.references.map(refSnapshot);
   const planRevision = w.artifacts.find(
     (a) => a.kind === "plan" && a.unitKey === "global"
@@ -706,12 +724,24 @@ export async function snapshotWritingWorkspace(
     id: w.id,
     title: w.title,
     version: w.version,
+    origin: w.operationId.startsWith("creation:")
+      ? "creation_agent"
+      : "writing_workspace",
     settings,
     storyRequirements: writingStoryRequirements(w.title, settings),
     requirementsAnalysis: readWritingRequirementsAnalysis(
       jsonObject(recentAnalysis?.snapshot ?? null)
     ),
     requirementsBaseline,
+    ...(sourceTask && sourcePlan
+      ? {
+          creationPlan: {
+            sourceTaskId: sourceTask.id,
+            text: sourcePlan,
+            contentHash: stableHash(sourcePlan),
+          },
+        }
+      : {}),
     status: w.status,
     runMode: w.runMode as "step" | "auto",
     runScope: readWritingRunScope(authorizations[0]?.snapshot),
@@ -3443,6 +3473,9 @@ export async function buildWritingGenerationContext(
             contentHash: baseline.contentHash,
           },
         }
+      : {}),
+    ...(action === "skeleton" && baseline && draft.creationPlan
+      ? { creationPlan: draft.creationPlan }
       : {}),
     ...(action === "skeleton"
       ? { workspaceTitle: baseline?.title ?? snapshot.title }

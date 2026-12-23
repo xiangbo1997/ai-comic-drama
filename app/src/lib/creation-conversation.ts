@@ -5,6 +5,7 @@ import type { AssetDecision } from "./assets/importance";
 import type { DirectorSession } from "./director";
 
 export type CreationCommand =
+  | "screenplay"
   | "storyboard"
   | "edit_storyboard"
   | "assets"
@@ -15,8 +16,15 @@ export type CreationCommand =
   | "retry"
   | "stop"
   | "series";
+export type ScreenplayStage =
+  | "requirements"
+  | "skeleton"
+  | "plan"
+  | "script"
+  | "review";
 export type CreationIntent = {
   command: CreationCommand;
+  screenplayStage?: ScreenplayStage;
   episode?: number;
   view?: "segments" | "remaining" | "rough-cut";
   budget?: number;
@@ -97,6 +105,7 @@ export type CreationTurn = {
   id: string;
   message: string;
   status: "queued" | "processing" | "ready" | "failed";
+  longRunning?: boolean;
   receipt?: CreationReceipt;
   /** 与项目助手共用的主导演计划，便于创作 Agent 展示当前阶段和确认门禁。 */
   director?: DirectorSession;
@@ -114,9 +123,30 @@ export type CreationNode = {
   dependsOn?: string[];
 };
 
+export type ProductionBatches = {
+  sourceId: string;
+  title: string;
+  total: number;
+  credits: number;
+  quote?: string;
+  missingProps: number;
+  batches: Array<{
+    workspaceId: string;
+    first: number;
+    last: number;
+    credits: number;
+    status: string;
+    completed: number;
+  }>;
+};
+
 export type CreationConversation = {
+  fullScript?: { workspaceId: string; title: string; total: number };
+  productionBatches?: ProductionBatches;
   run: CreationRun | null;
   turns: CreationTurn[];
+  sessions?: { id: string; label: string }[];
+  busyElsewhere?: boolean;
   nodes: CreationNode[];
   projects: {
     id: string;
@@ -153,6 +183,48 @@ const scriptRewrite =
   /(?:重新|重写|重做|再)(?:创作|生成|写|做)(?:一下|一版|一次)?(?:当前|这个|本)?(?:的)?(?:剧本|脚本)|(?:剧本|脚本)(?:重新|重写|重做|再)(?:创作|生成|写|做)/u;
 const question =
   /查看|看一下|看下|看看|请问|能否|能不能|是不是|可否|可不可以|是否|有没有|已经生成|已生成|生成了|生成的|完成了|有哪些|几个|几段|几条|多久|多少|怎么|为什么|如何|建议|推荐|下一步|[？?]|吗[。！!]?$/u;
+
+/**
+ * 剧本入口只负责把用户带入正式剧本工作区。
+ * 带有视频、成片或分镜制作目标的消息仍由原有制作解析处理。
+ */
+export function isScreenplayWorkspaceRequest(content: string) {
+  const message = content.normalize("NFKC").trim();
+  if (!message || question.test(message)) return false;
+  if (/视频|成片|MP4|分镜|故事板|资产|参考图|出图|导出|剪辑/u.test(message))
+    return false;
+  return /剧本撰写|完整剧本|剧本工作区|只(?:写|做|生成|创作)(?:一部|完整)?(?:第\s*[\d一二三四五六七八九十]+\s*集)?(?:剧本|脚本)|(?:先|仅仅?)写(?:一部|完整)?(?:第\s*[\d一二三四五六七八九十]+\s*集)?(?:剧本|脚本)|(?:帮我)?(?:写|创作)(?:一部|一个)?短剧剧本/u.test(
+    message
+  );
+}
+
+/** 现有剧本工作区的阶段导航也由主 Agent 统一识别，避免重新创建作品。 */
+export function screenplayStageRequest(
+  content: string
+): ScreenplayStage | undefined {
+  const message = content.normalize("NFKC").trim();
+  if (
+    !message ||
+    /视频|成片|MP4|分镜|故事板|资产|参考图|出图|导出|剪辑/u.test(message)
+  )
+    return;
+  const navigation =
+    /打开|进入|查看|跳到|前往|填写|编辑|继续|处理|审核|下载|定位/u.test(
+      message
+    );
+  if (
+    !navigation &&
+    !/^故事需求$|^骨架(?:与|和)?人物$|^全剧规划$|^分集写作$|^审阅与下载$/u.test(
+      message
+    )
+  )
+    return;
+  if (/故事需求/u.test(message)) return "requirements";
+  if (/骨架(?:与|和)?人物/u.test(message)) return "skeleton";
+  if (/全剧规划/u.test(message)) return "plan";
+  if (/分集(?:写作|习作)|正文/u.test(message)) return "script";
+  if (/审阅|下载/u.test(message)) return "review";
+}
 
 export function declinedCreationAction(message: string) {
   return /不要|先别|别(?:再|做|生成|制作|继续|停|把|给|开始|导出|合成|确认|提交)|暂不|不(?:做|生成|确认|制作|继续|同意|想|用|需要|允许|开始|必|导出|合成|提交)|禁止|无需/u.test(
@@ -222,10 +294,63 @@ function episodeNumber(value: string) {
   }
 }
 
+/** 只接明确要求写完多集正文的祈使句。单集、询问、规划和成片均留在原入口。 */
+export function serialEpisodeCount(content: string) {
+  const normalized = content.normalize("NFKC").replace(/\s+/gu, "");
+  const clauses = normalized
+    .replace(/^(?:可以|好的?),/u, "")
+    .split(/[,;。!]+/u)
+    .filter(Boolean);
+  if (
+    clauses.length > 1 &&
+    /^(?:请|你)?先(?:搜索|查一下|联网检索)(?:受众|观众|市场|实际|的|喜好|偏好|吧)*$/u.test(
+      clauses[0]
+    )
+  )
+    clauses.shift();
+  const [message, ...qualifiers] = clauses;
+  if (!message || !/写|创作|完成|生成/u.test(message)) return;
+  // 附带的审核及受众要求送给主 Agent，疑问、暂缓或混合制作指令留给对话处理。
+  if (qualifiers.length) {
+    const followup = qualifiers.join("，");
+    if (
+      /[?吗么]|是否|能否|可不可以|多久|大纲|如果|假如|讨论|暂停|停止|取消|别写|先别|暂不|先不|不(?:要|用|许)?写|等我|等确认|先等|只写|先审|第.{0,3}集|[0-9一二三四五六七八九十两]集|视频(?!号)|分镜|生图|报价|预算|拍摄|成片|制作|发布|导出/u.test(
+        followup
+      )
+    )
+      return;
+    const requirement =
+      /审读|审核|复审|自检|检查|修复|修订|完善|返修|修改|搜索|喜好|偏好|剧情|冲突|家长里短|[sS]级|中老年|视频号|女频|下沉|家庭伦理|法律|流程/u;
+    if (qualifiers.some((q) => !requirement.test(q))) return;
+  }
+  const command = message.replace(
+    /^(?:请)?(?:让|盯着|交给)(?:创作|主|编剧)(?:agent|智能体)/iu,
+    ""
+  );
+  const match = command.match(
+    /^(?:可以|好的?)?(?:请|帮我)?(?:现在|直接)?(?:开始|继续)?(?:把|将)?(?:写完|写|创作完|创作|完成|生成)?(\d{1,3}|[一二两三四五六七八九十]{1,3})集(?:全部|都)?(?:写完|创作完|创作|写|完成|生成)?(?:的)?(?:完整|全部)?(?:剧本|脚本|正文)(?:全部|都)?(?:写完|创作完|完成|创作)?(?:吧)?$/u
+  );
+  if (!match || !/写|创作|完成|生成/u.test(command)) return;
+  const count = episodeNumber(match[1]);
+  return count && count > 1 ? count : undefined;
+}
+
 export function directorEpisode(message: string) {
   const matches = [...message.normalize("NFKC").matchAll(episodeReference)];
   if (matches.length === 1 && matches[0][0].startsWith("第"))
     return episodeNumber(matches[0][1]);
+}
+
+/** 拆集指令中的原稿集号与目标集号分开，多个来源时保留全剧上下文。 */
+export function splitSourceEpisode(message: string) {
+  const sources = [
+    ...message
+      .normalize("NFKC")
+      .matchAll(
+        /(?:将|把)\s*(?:现有|当前|原稿|原来)?(?:的)?\s*第\s*(\d{1,3}|[一二两三四五六七八九十]{1,3})\s*集(?:的)?(?:素材|内容|原稿|剧本|正文)?\s*(?:拆分|拆成|拆为|拆开)/gu
+      ),
+  ];
+  if (sources.length === 1) return episodeNumber(sources[0][1]);
 }
 
 export function resolveCreationIntent(
@@ -251,6 +376,9 @@ export function resolveCreationIntent(
     };
   const episodes = [...message.matchAll(episodeReference)];
   const episode = episodes[0] ? episodeNumber(episodes[0][1]) : undefined;
+  const screenplayStage = screenplayStageRequest(message);
+  if (screenplayStage) return { command: "screenplay", screenplayStage };
+  if (isScreenplayWorkspaceRequest(message)) return { command: "screenplay" };
   if (scriptRewrite.test(message)) {
     // 询问只读取当前任务，不应因为包含“重新生成”而启动新的创作任务。
     if (question.test(message))

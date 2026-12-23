@@ -2,10 +2,32 @@ import { describe, expect, it } from "vitest";
 import {
   isAssetExtractionPlanRequest,
   isAssetImageGenerationRequest,
+  isScreenplayWorkspaceRequest,
+  screenplayStageRequest,
   resolveCreationIntent,
 } from "@/lib/creation-conversation";
 
 describe("创作对话指令", () => {
+  it("剧本入口交给正式剧本工作区，视频目标仍走制作解析", () => {
+    expect(isScreenplayWorkspaceRequest("只写第一集剧本")).toBe(true);
+    expect(resolveCreationIntent("只写第一集剧本")).toEqual({
+      command: "screenplay",
+    });
+    expect(isScreenplayWorkspaceRequest("完整剧本")).toBe(true);
+    expect(isScreenplayWorkspaceRequest("把第一集做成视频")).toBe(false);
+  });
+
+  it("剧本阶段导航只定位正式工作区，不重新创建作品", () => {
+    expect(screenplayStageRequest("打开骨架与人物")).toBe("skeleton");
+    expect(resolveCreationIntent("打开骨架与人物")).toEqual({
+      command: "screenplay",
+      screenplayStage: "skeleton",
+    });
+    expect(resolveCreationIntent("审阅与下载")).toEqual({
+      command: "screenplay",
+      screenplayStage: "review",
+    });
+  });
   it.each([
     "按照整个流程生成全部都10集视频",
     "10集都做成片",

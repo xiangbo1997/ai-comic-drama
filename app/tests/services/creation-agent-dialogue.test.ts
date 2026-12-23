@@ -3,6 +3,7 @@ import {
   creationEpisodeDurationIssue,
   creationEpisodeText,
   creationSpeech,
+  creationWritingSettings,
 } from "@/services/creation-agent-artifacts";
 import { CreationBriefZ } from "@/lib/creation-agent";
 
@@ -53,4 +54,28 @@ it("说话人以标签为准，未标注对白和正文内的冒号原样保留"
   });
   expect(creationSpeech("放款记录呢？", []).dialogue).toBe("放款记录呢？");
   expect(creationSpeech("", ["林桂芳"])).toEqual({ speaker: "", dialogue: "" });
+});
+
+it("创作 Agent 进入剧本工作区时预填需求、创意和阶段约束", () => {
+  const settings = creationWritingSettings(
+    CreationBriefZ.parse({
+      title: "婆婆不卖房",
+      requirements:
+        "林桂芳发现儿子擅自安排出售她的房子，决定取回房本并查清债务。",
+      audience: "中老年女性",
+      style: "真人写实",
+      episodeCount: 10,
+      seconds: 60,
+    }),
+    "config",
+    "model"
+  );
+  expect(settings.requirements).toContain("林桂芳");
+  expect(Object.values(settings.storyBrief ?? {}).every(Boolean)).toBe(true);
+  expect(settings.mustKeep).toContain("用户明确提供");
+  expect(settings.avoid).toContain("不得擅自增加");
+  expect(settings.expression).toContain("故事需求审核");
+  expect(settings.minimize).toBeTruthy();
+  expect(settings.configId).toBe("config");
+  expect(settings.modelId).toBe("model");
 });

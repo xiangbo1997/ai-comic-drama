@@ -330,10 +330,21 @@ export interface WritingSnapshot {
   id: string;
   title: string;
   version: number;
+  /**
+   * 来源工作流。创作 Agent 生成的稿件仍使用同一写作工作区，
+   * 但需要在界面中明确说明其上游审核状态，避免被误认为普通空白稿。
+   */
+  origin?: "writing_workspace" | "creation_agent";
   settings: WritingSettings;
   storyRequirements?: WritingStoryRequirements;
   requirementsAnalysis?: import("./requirements-suggestions").WritingRequirementsAnalysis;
   requirementsBaseline?: WritingConfirmedRequirements | null;
+  /** 创作 Agent 的原始全剧规划，只能作为正式骨架生成的待核对资料。 */
+  creationPlan?: {
+    sourceTaskId: string;
+    text: string;
+    contentHash: string;
+  };
   status: string;
   runMode: "step" | "auto";
   runScope?: WritingRunScope | null;
@@ -358,6 +369,11 @@ export interface WritingGenerationContext {
     WritingConfirmedRequirements,
     "revisionId" | "contentHash"
   >;
+  creationPlan?: {
+    sourceTaskId: string;
+    text: string;
+    contentHash: string;
+  };
   workspaceTitle?: string;
   legacyCharacterNotes?: string;
   builtinSkills?: WritingSkillVersion[];

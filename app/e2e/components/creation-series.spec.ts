@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type {
   CreationConversation,
   CreationReceipt,
@@ -34,6 +34,25 @@ function progress(status: string, completed = 0): CreationReceipt {
   };
 }
 
+async function openManagement(page: Page) {
+  if (page.viewportSize()!.width < 768)
+    await page.getByRole("button", { name: "收起对话" }).click();
+  await page.getByRole("button", { name: "制作管理" }).click();
+}
+
+async function openSeriesProgress(page: Page) {
+  await openManagement(page);
+  const toggle = page.getByText("全剧成片进度", { exact: true });
+  await expect(toggle).toBeVisible();
+  await expect(page.getByText("每集一个 MP4", { exact: true })).toBeHidden();
+  await toggle.click();
+}
+
+async function returnToChat(page: Page) {
+  if (page.viewportSize()!.width < 768)
+    await page.getByRole("button", { name: /与 Agent 对话/ }).click();
+}
+
 for (const width of [375, 1440]) {
   test(`${width}px 剧本重创进行中时隐藏旧全剧继续入口`, async ({ page }) => {
     await page.setViewportSize({ width, height: 812 });
@@ -63,6 +82,7 @@ for (const width of [375, 1440]) {
       route.fulfill({ json: data })
     );
     await page.goto("/creation-conversation.html");
+    await openSeriesProgress(page);
     const panel = page.getByRole("region", { name: "全剧成片进度" });
     await expect(
       panel.getByText("剧本创作处理中，完成后自动核对全剧制作计划")
@@ -116,6 +136,7 @@ for (const width of [375, 1440]) {
       route.fulfill({ json: data })
     );
     await page.goto("/creation-conversation.html");
+    await openSeriesProgress(page);
     const panel = page.getByRole("region", { name: "全剧成片进度" });
     const toggle = panel.getByText(/逐镜来源与参考图/);
     await expect(toggle).toHaveCount(1);
@@ -177,6 +198,7 @@ for (const width of [375, 1440]) {
       return route.fulfill({ json: data });
     });
     await page.goto("/creation-conversation.html");
+    await openSeriesProgress(page);
     const panel = page.getByRole("region", { name: "全剧成片进度" });
     const busy = panel.getByRole("button", { name: "正在确认全剧制作…" });
     await expect(busy).toBeDisabled();
@@ -186,6 +208,7 @@ for (const width of [375, 1440]) {
       "/assets/props?assetId=prop-a"
     );
     await page.reload();
+    await openSeriesProgress(page);
     await expect(busy).toBeDisabled();
     await expect(
       panel.getByRole("button", { name: "停止全剧制作" })
@@ -269,22 +292,29 @@ for (const width of [375, 1440]) {
     });
     await page.goto("/creation-conversation.html");
     const panel = page.getByRole("region", { name: "Agent 对话" });
-    const status = panel.getByRole("region", { name: "全剧成片进度" });
+    const status = page.getByRole("region", { name: "全剧成片进度" });
     const button = (name: string) =>
-      panel.getByRole("button", { name, exact: true });
+      page.getByRole("button", { name, exact: true });
     const input = panel.getByRole("textbox", { name: "输入制作指令" });
-    await expect(panel.getByText("第 10 集已通过钩子复审。")).toBeVisible();
+    await expect(panel.getByText(/钩子复审/)).toHaveCount(0);
     await input.fill("保留我的修改意见");
+    await openManagement(page);
+    await expect(page.getByText("第 10 集已通过钩子复审。")).toBeVisible();
     await button("规划全剧成片").click();
+    await expect(page.getByText("全剧成片进度", { exact: true })).toBeVisible();
+    await expect(status).toBeHidden();
+    await returnToChat(page);
+    await expect(panel.getByText(/预计最多 860 积分/)).toBeInViewport();
+    await expect(input).toHaveValue("保留我的修改意见");
+    await panel.getByRole("button", { name: "核对制作计划" }).click();
     await expect(status).toHaveCount(1);
     await expect(status).toContainText("已成片 0/10 集");
     await expect(status).toContainText("每集一个 MP4");
     await expect(status).toContainText("全剧预计 860 积分");
     await status.getByText("核对本次计划与制作范围").click();
     await expect(status.getByText("已核对全剧制作计划。")).toBeVisible();
-    await expect(input).toHaveValue("保留我的修改意见");
     await button("确认全剧制作").click();
-    await expect(panel.getByRole("alert")).toContainText("发送回执暂时未收到");
+    await expect(page.getByRole("alert")).toContainText("发送回执暂时未收到");
     await button("确认全剧制作").click();
     await expect(status).toContainText("已成片 1/10 集");
     expect(posts[1].seriesId).toBe("current-plan");
@@ -299,6 +329,8 @@ for (const width of [375, 1440]) {
     await button("停止全剧制作").click();
     await expect(button("正在停止全剧制作…")).toBeDisabled();
     await page.reload();
+    await expect(panel.getByText(/正在停止制作/)).toBeInViewport();
+    await openSeriesProgress(page);
     await expect(button("正在停止全剧制作…")).toBeDisabled();
     data.series = progress("stopped", 1);
     await button("刷新成片进度").click();
@@ -311,6 +343,8 @@ for (const width of [375, 1440]) {
     data.series = progress("completed", 10);
     data.turns = [];
     await page.reload();
+    await expect(panel.getByText(/已完成 10 集/)).toBeInViewport();
+    await openSeriesProgress(page);
     await expect(status).toContainText("全剧成片已完成");
     await expect(status.getByRole("link", { name: /下载第/ })).toHaveCount(10);
     await expect(
@@ -325,7 +359,7 @@ for (const width of [375, 1440]) {
       "继续全剧制作",
     ]);
     expect(
-      await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      await status.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
     ).toBe(true);
   });
 
@@ -348,16 +382,22 @@ for (const width of [375, 1440]) {
     const panel = page.getByRole("region", { name: "Agent 对话" });
     const input = panel.getByRole("textbox", { name: "输入制作指令" });
     await input.fill("一个修表师穿过夜市追查失踪的信。");
-    await panel.getByRole("button", { name: "规划全剧成片" }).click();
+    await openManagement(page);
+    await page.getByRole("button", { name: "规划全剧成片" }).click();
     await expect(input).toHaveValue(/修表师.*\n规划全剧成片/);
     const receipt = progress("awaiting_confirmation");
     receipt.pending!.seriesId = "older-plan";
     data.series = receipt;
     await page.reload();
     await expect(panel.getByText(/当前计划尚未核实/)).toBeVisible();
+    await panel.getByRole("button", { name: "核对制作计划" }).click();
     await expect(
-      panel.getByRole("button", { name: "确认全剧制作" })
+      page.getByRole("region", { name: "全剧成片进度" })
+    ).toContainText("当前计划尚未核实");
+    await expect(
+      page.getByRole("button", { name: "确认全剧制作" })
     ).toHaveCount(0);
+    await returnToChat(page);
     await input.fill("确认全剧制作");
     await panel.getByRole("button", { name: "发送", exact: true }).click();
     await expect(panel.getByRole("alert")).toContainText(
@@ -365,5 +405,182 @@ for (const width of [375, 1440]) {
     );
     await expect(input).toHaveValue("确认全剧制作");
     expect(posts).toBe(0);
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(`${width}px 首集旧会话找回两批计划，按整剧报价显式确认并在刷新后恢复`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const plan: NonNullable<CreationConversation["productionBatches"]> = {
+      sourceId: "draft",
+      title: "老房子（20集重组稿）",
+      total: 20,
+      credits: 4680,
+      missingProps: 4,
+      quote: "a".repeat(64),
+      batches: [
+        {
+          workspaceId: "first",
+          first: 1,
+          last: 10,
+          status: "awaiting_confirmation",
+          credits: 2172,
+          completed: 0,
+        },
+        {
+          workspaceId: "second",
+          first: 11,
+          last: 20,
+          status: "awaiting_confirmation",
+          credits: 2508,
+          completed: 0,
+        },
+      ],
+    };
+    const data: CreationConversation = {
+      run: {
+        id: "first-cut",
+        status: "ready",
+        modelId: "model",
+        configId: "config",
+        error: null,
+        writingWorkspaceId: "old",
+        brief: {
+          title: "老房子（首集拍摄版）",
+          episodeCount: 1,
+          seconds: 60,
+          aspectRatio: "9:16",
+          requirements: "旧房",
+          audience: "家庭",
+          style: "写实",
+        },
+      },
+      projects: [],
+      fullScript: { workspaceId: "whole", title: plan.title, total: 20 },
+      nodes: [
+        {
+          type: "script",
+          id: "full-script",
+          title: "完整剧本",
+          detail: "20 集正文",
+          href: "/screenplays/whole?stage=script",
+        },
+        {
+          type: "script",
+          id: "script",
+          title: "首集拍摄版",
+          detail: "1 集正文",
+          href: "/screenplays/old?stage=script",
+        },
+      ],
+      productionBatches: plan,
+      turns: [
+        {
+          id: "old",
+          message: "可以，开始把20集全部创作完剧本吧",
+          status: "failed",
+          receipt: {
+            text: "主模型回复超时，消息已保留。可点“编辑并重试”重新发送。",
+          },
+        },
+      ],
+    };
+    let chats = 0;
+    const orders: unknown[] = [];
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      if (route.request().method() === "POST") chats++;
+      return route.fulfill({ json: data });
+    });
+    await page.route(
+      "**/api/creation-agent/production-batches",
+      async (route) => {
+        orders.push(route.request().postDataJSON());
+        if (orders.length === 1)
+          return route.fulfill({
+            status: 409,
+            json: { error: "积分不足，本次未启动。" },
+          });
+        await wait;
+        delete plan.quote;
+        plan.batches.forEach((b) => {
+          b.status = "running";
+        });
+        if (width === 375) return route.abort("connectionreset");
+        await route.fulfill({ json: { started: 20 } });
+      }
+    );
+    await page.goto("/creation-conversation.html");
+    const panel = page.getByRole("region", { name: "分批制作计划" });
+    const start = panel.getByRole("button", {
+      name: "确认制作全部 20 集（最多 4680 积分）",
+    });
+    await expect(start).toBeVisible();
+    const whole = "/screenplays/whole?stage=script";
+    await expect(
+      page.getByRole("link", { name: "阅读全 20 集正文" })
+    ).toHaveAttribute("href", whole);
+    const script = page.getByRole("region", { name: "剧本", exact: true });
+    await expect(script.getByText("20 集正文", { exact: true })).toBeVisible();
+    await expect(
+      script.getByRole("link", { name: "阅读完整剧本" })
+    ).toHaveAttribute("href", whole);
+    await expect(
+      script.getByRole("link", { name: "打开首集拍摄版" })
+    ).toHaveAttribute("href", "/screenplays/old?stage=script");
+    await expect(
+      page.getByRole("link", { name: "打开完整剧本（20 集）" })
+    ).toHaveAttribute("href", whole);
+    await expect(page.getByRole("link", { name: "分集写作" })).toHaveAttribute(
+      "href",
+      whole
+    );
+    await expect(page.locator('a[href="/screenplays/old/series"]')).toHaveCount(
+      0
+    );
+    await expect(page.getByText(/无需重发写作请求/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "编辑并重试" })).toBeHidden();
+    await expect(panel.getByRole("link", { name: /11–20/ })).toHaveAttribute(
+      "href",
+      "/screenplays/second/series"
+    );
+    const input = page.getByRole("textbox", { name: "输入制作指令" });
+    await input.fill("确认全剧制作");
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(input).toHaveValue("确认全剧制作");
+    expect(orders).toEqual([]);
+    await input.fill("保留我正在写的修改意见");
+    await start.click();
+    await expect(panel.getByRole("alert")).toContainText("积分不足");
+    await panel.getByRole("button", { name: "重新核对分批制作计划" }).click();
+    await start.click();
+    await expect(
+      panel.getByRole("button", { name: "正在确认分批制作…" })
+    ).toBeDisabled();
+    expect(orders).toHaveLength(2);
+    expect(orders[1]).toEqual({
+      sourceId: "draft",
+      quote: "a".repeat(64),
+      total: 20,
+      budget: 4680,
+    });
+    release();
+    await expect(panel.getByText(/制作中/)).toHaveCount(2);
+    await expect(input).toHaveValue("保留我正在写的修改意见");
+    await page.reload();
+    await expect(panel.getByText(/制作中/)).toHaveCount(2);
+    await expect(start).toHaveCount(0);
+    await expect(
+      script.getByRole("link", { name: "阅读完整剧本" })
+    ).toHaveAttribute("href", whole);
+    expect(chats).toBe(0);
+    expect(
+      await panel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)
+    ).toBe(true);
   });
 }

@@ -235,6 +235,10 @@ export function creationWritingSettings(
   configId = "",
   modelId = ""
 ) {
+  const requirements = brief.requirements.slice(0, 20_000).trimEnd();
+  const premise = requirements.slice(0, 1_900);
+  const audience = brief.audience.slice(0, 1_900);
+  const style = brief.style.slice(0, 50);
   return {
     ...defaultWritingSettings("short_drama"),
     specification: {
@@ -242,12 +246,40 @@ export function creationWritingSettings(
       episodeCount: brief.episodeCount,
       targetEpisodeSeconds: brief.seconds,
     },
-    requirements: brief.requirements.slice(0, 20_000).trimEnd(),
-    storyBrief: { audience: brief.audience },
-    style: brief.style.slice(0, 50),
+    requirements,
+    // 创作 Agent 只整理用户资料，不替用户虚构人物事实。
+    // 这些字段让正式剧本工作区可继续编辑，具体设定仍由需求审核确认。
+    storyBrief: {
+      coreIdea: premise,
+      protagonistSituation: `主角处境（待按故事需求审核）：${premise}`.slice(
+        0,
+        2_000
+      ),
+      sellingPoints: `面向${audience}，采用${style}呈现。具体卖点以故事需求审核结果为准。`,
+      audience,
+      background: premise,
+      coreConflict: `核心矛盾（待按故事需求审核）：${premise}`.slice(0, 2_000),
+      protagonistGoal: "请在故事需求审核中确认主角当前目标和本集可见行动。",
+      mainCharacters: "请在骨架与人物阶段确认主要人物、关系、目标和代价。",
+      opposingForce: "请在骨架与人物阶段确认阻力来源及其可执行行动。",
+      developmentDirection: "沿已确认的骨架逐集推进选择、代价和后果。",
+      emotionalPromise: `为${audience}提供有依据的情绪回报，避免无依据的狗血反转。`,
+      storyType: "短剧",
+      endingDirection: "由全剧规划阶段确认结局动作和下一集承接。",
+      creativeConstraints:
+        "保留用户明确设定。缺少事实时先标记待确认，不把推测写成既定事实。",
+    },
+    mustKeep:
+      "保留用户明确提供的故事、人物关系、背景、结尾要求和必保剧情节点。",
+    avoid:
+      "不得擅自增加核心人物、改变人物关系、改变故事背景或把推测写成既定事实。",
+    expression:
+      "先完成故事需求审核，再生成骨架、全剧规划、分集大纲、节拍和正文。每阶段沿用当前版本和审核证据。",
+    minimize: "减少重复解释、无行动价值的镜头和无法核对的专业断言。",
     aspectRatio: brief.aspectRatio,
     configId,
     modelId,
+    wordsPerUnit: Math.max(100, Math.min(8_000, brief.seconds * 10)),
   };
 }
 

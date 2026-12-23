@@ -1,11 +1,13 @@
 "use client";
+import { DirectorPanel } from "@/components/project-assistant/DirectorPanel";
+import { AssistantMarkdown } from "@/components/project-assistant/AssistantMarkdown";
+import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
 import {
-  DirectorPanel,
-  DirectorDecision,
-} from "@/components/project-assistant/DirectorPanel";
-
-import { reextractSeriesMessage } from "@/lib/creation-conversation";
+  serialEpisodeCount,
+  reextractSeriesMessage,
+} from "@/lib/creation-conversation";
 import {
+  memo,
   useEffect,
   useRef,
   useState,
@@ -14,6 +16,7 @@ import {
 } from "react";
 import {
   Bot,
+  ChevronDown,
   Clapperboard,
   Clock3,
   ExternalLink,
@@ -30,6 +33,7 @@ import {
   Send,
 } from "lucide-react";
 import Image from "next/image";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { ModelSelector } from "@/components/ai-models/model-selector";
 import {
@@ -41,9 +45,12 @@ import {
   seriesConfirmation,
   type CreationConversation,
   type CreationNode,
+  type CreationReceipt,
 } from "@/lib/creation-conversation";
 import { CreationSeriesProgress } from "./CreationSeriesProgress";
 import { AssetDecisions } from "@/components/assets/AssetDecisions";
+
+const ReplyText = memo(AssistantMarkdown);
 
 const stages = [
   { type: "script", label: "剧本", icon: FileText },
@@ -53,19 +60,16 @@ const stages = [
   { type: "export", label: "成片", icon: Film },
 ] as const;
 
+const planReadError = "请先读取当前全剧计划，核对集数后再确认制作。";
 const endpoint = "/api/creation-agent/conversation";
 const active = new Set(["queued", "writing", "saving"]);
-const directorStageLabels = {
-  conversation: "项目对话",
-  requirements: "需求规格",
-  story: "故事与人物",
-  writing: "剧本撰写",
-  storyboard: "分镜导演",
-  assets: "资产准备",
-  production: "媒体制作",
-  review: "审核质检",
-  delivery: "交付导出",
-} as const;
+const screenplayStageLinks = [
+  ["requirements", "故事需求"],
+  ["skeleton", "骨架与人物"],
+  ["plan", "全剧规划"],
+  ["script", "分集写作"],
+  ["review", "审阅与下载"],
+] as const;
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const timeout = AbortSignal.timeout(15_000);
@@ -85,21 +89,46 @@ function newThread() {
 }
 
 export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
-  return <AccountWorkspace key={accountId} accountId={accountId} />;
+  // 登录回跳时浏览器地址可能还停在登录页，按路由中的项目打开会话。
+  const params = useSearchParams();
+  const project = params.get("project");
+  const session = params.get("session");
+  return (
+    <AccountWorkspace
+      key={accountId + ":" + (project ?? "")}
+      accountId={accountId}
+      project={project}
+      initialSession={
+        session && /^[a-f0-9-]{36}$/i.test(session) ? session : ""
+      }
+    />
+  );
 }
 
-function AccountWorkspace({ accountId }: { accountId: string }) {
+function AccountWorkspace({
+  accountId,
+  project,
+  initialSession,
+}: {
+  accountId: string;
+  project: string | null;
+  initialSession: string;
+}) {
   const key = "creation-agent-workspace:" + accountId;
   const [thread, setThread] = useState(() => {
     if (typeof window === "undefined") return "new";
-    const search = new URLSearchParams(window.location.search).get("project");
-    const prior = search ?? localStorage.getItem(key) ?? "new";
+    const prior = project ?? localStorage.getItem(key) ?? "new";
     return /^[A-Za-z0-9_-]{1,100}$/.test(prior) ? prior : "new";
   });
   const [snapshot, setSnapshot] = useState<CreationConversation>();
+  const [sessionId, setSessionId] = useState(initialSession);
+  const draftKey = key + ":draft:" + thread + ":";
   const [lastReadAt, setLastReadAt] = useState(0);
   const [open, setOpen] = useState(true);
-  const [docked, setDocked] = useState(false);
+  const [docked, setDocked] = useState(true);
+  const [managing, setManaging] = useState(false);
+  const management = useRef<HTMLElement>(null);
+  const seriesDetails = useRef<HTMLDetailsElement>(null);
   const [expandedAssets, setExpandedAssets] = useState<string>();
   const [selected, setSelected] = useState("");
   const openedClipLink = useRef(false);
@@ -116,6 +145,7 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
   const [position, setPosition] = useState<{ left: number; top: number }>();
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  const latestReply = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const retryRequest = useRef<{
@@ -131,10 +161,14 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
   const pendingTurn = snapshot?.turns.find(
     ({ status }) => status === "queued" || status === "processing"
   );
-  const pending = !!pendingTurn;
+  const pending = !!pendingTurn || !!snapshot?.busyElsewhere;
+  const batches = snapshot?.productionBatches;
+  const batchPanel = useRef<HTMLDivElement>(null);
   const seriesReceipt =
     snapshot?.series ??
-    snapshot?.turns.findLast((turn) => turn.receipt?.series)?.receipt;
+    (batches
+      ? undefined
+      : snapshot?.turns.findLast((turn) => turn.receipt?.series)?.receipt);
   const series = seriesReceipt?.series;
   const activeMessage = sendingMessage || pendingTurn?.message || "";
   const run = snapshot?.run;
@@ -158,7 +192,10 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
       const version = syncGeneration.current;
       try {
         const current = await request<CreationConversation>(
-          endpoint + "?thread=" + encodeURIComponent(thread),
+          endpoint +
+            "?thread=" +
+            encodeURIComponent(thread) +
+            (sessionId ? "&session=" + encodeURIComponent(sessionId) : ""),
           { signal: controller.signal }
         );
         if (controller.signal.aborted || version !== syncGeneration.current)
@@ -166,6 +203,12 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
         setSnapshot(current);
         setLastReadAt(Date.now());
         setReadError("");
+        if (
+          current.productionBatches ||
+          (current.series?.pending?.seriesId &&
+            current.series.pending.seriesId === current.series.series?.id)
+        )
+          setSendError((prior) => (prior === planReadError ? "" : prior));
         const submitted = retryRequest.current;
         // 发送回执丢失时，用同一请求号确认后台已接单，保留用户随后输入的文字。
         if (
@@ -201,7 +244,7 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [thread, refreshToken]);
+  }, [thread, sessionId, refreshToken]);
 
   const last = snapshot?.turns.at(-1);
   useEffect(() => {
@@ -215,8 +258,13 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
     }
   }, [snapshot]);
   useEffect(() => {
-    if (open && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [open, last?.id, last?.status, run?.status]);
+    const list = log.current;
+    const reply = latestReply.current;
+    if (!open || !list || !reply) return;
+    // 长回复从开头读，短回复随对话到底部。后台制作进度变化不打断阅读。
+    list.scrollTop +=
+      reply.getBoundingClientRect().top - list.getBoundingClientRect().top - 16;
+  }, [open, last?.id, last?.status]);
 
   useEffect(() => {
     if (open && focusRequest) input.current?.focus();
@@ -237,9 +285,15 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
 
   function chooseThread(id: string) {
     syncGeneration.current++;
+    const url = new URL(window.location.href);
+    url.searchParams.set("project", id);
+    url.searchParams.delete("session");
+    window.history.replaceState(null, "", url);
+    setSessionId("");
     setThread(id);
     setSnapshot(undefined);
     setSelected("");
+    setManaging(false);
     setMessage("");
     setSendError("");
     setReadError("");
@@ -248,6 +302,27 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
     setSendingMessage("");
     sendingRef.current = false;
     retryRequest.current = null;
+  }
+
+  function chooseSession(id: string) {
+    if (sendingRef.current || id === sessionId) return;
+    if (message) sessionStorage.setItem(draftKey + sessionId, message);
+    else sessionStorage.removeItem(draftKey + sessionId);
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("session", id);
+    else url.searchParams.delete("session");
+    window.history.replaceState(null, "", url);
+    syncGeneration.current++;
+    setSessionId(id);
+    setSnapshot(undefined);
+    setReadError("");
+    setSendError("");
+    setReading(false);
+    setRepairToken(undefined);
+    retryRequest.current = null;
+    setMessage(sessionStorage.getItem(draftKey + id) ?? "");
+    sessionStorage.removeItem(draftKey + id);
+    setFocusRequest((value) => value + 1);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -259,15 +334,22 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
     if (!content || sendingRef.current || pending) return;
     const confirming =
       !!seriesConfirmation(content) || content === reextractSeriesMessage;
+    if (confirming && batches && !snapshot?.series && !readError) {
+      batchPanel.current?.scrollIntoView({ block: "nearest" });
+      batchPanel.current?.focus({ preventScroll: true });
+      setSendError("");
+      return;
+    }
     if (
       confirming &&
       (readError ||
+        !snapshot?.series ||
         series?.status !== "awaiting_confirmation" ||
         !series.id ||
         seriesReceipt?.pending?.command !== "series" ||
         seriesReceipt.pending.seriesId !== series.id)
     ) {
-      setSendError("请先读取当前全剧计划，核对集数后再确认制作。");
+      setSendError(planReadError);
       return;
     }
     const seriesId = confirming ? series?.id : undefined;
@@ -295,7 +377,11 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
       await request(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ thread, ...submission }),
+        body: JSON.stringify({
+          thread,
+          sessionId: sessionId || undefined,
+          ...submission,
+        }),
       });
       if (version !== syncGeneration.current) return;
       if (!retryToken)
@@ -306,8 +392,10 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
         return {
           run: prior?.run ?? null,
           series: prior?.series,
+          productionBatches: prior?.productionBatches,
           nodes: prior?.nodes ?? [],
           projects: prior?.projects ?? [],
+          sessions: prior?.sessions,
           turns: [
             ...(prior?.turns ?? []),
             { id: requestId, message: content, status: "queued" },
@@ -334,6 +422,19 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
         setSendingMessage("");
       }
     }
+  }
+
+  function openManagement() {
+    if (window.innerWidth < 768) setOpen(false);
+    setDocked(true);
+    setManaging(true);
+    requestAnimationFrame(() => {
+      // 仅从本次制作的确认、停止或下载入口直达详情，轮询不会将其展开。
+      if (seriesDetails.current && !run?.error)
+        seriesDetails.current.open = true;
+      management.current?.scrollIntoView({ block: "start" });
+      management.current?.focus({ preventScroll: true });
+    });
   }
 
   function focusNode(id: string) {
@@ -405,11 +506,51 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
     run?.status === "stopped"
       ? "从检查点继续制作"
       : run && creationHookRecoveryLabel(run);
-  const workspaceId = run?.writingWorkspaceId ?? run?.result?.screenplayId;
+  const localWorkspace = run?.writingWorkspaceId ?? run?.result?.screenplayId;
+  const fullScript = snapshot?.fullScript;
+  const workspaceId = fullScript?.workspaceId ?? localWorkspace;
+  const scriptHref =
+    workspaceId &&
+    `/screenplays/${encodeURIComponent(workspaceId)}?stage=${fullScript || run?.serialProgress ? "script" : "requirements"}`;
   const planMessage = "规划全剧成片，每集一个 MP4";
   const assetPlanMessage = "资产提取 Agent 分析一下";
   const planning = activeMessage === planMessage;
   const planningAssets = activeMessage === assetPlanMessage;
+  const running = active.has(run?.status ?? "");
+  // 当前提问和旧制作任务相互独立。只有相关任务的结果和需要用户决定的事项进入对话。
+  const currentProduction =
+    (!last && !sessionId) ||
+    !!last?.receipt?.series ||
+    activeMessage === planMessage ||
+    !!seriesConfirmation(activeMessage);
+  const seriesAction =
+    currentProduction && !running && !run?.error && !readError
+      ? productionSummary(seriesReceipt)
+      : undefined;
+  const showRunError =
+    !!run?.error &&
+    !readError &&
+    (currentProduction ||
+      last?.director?.plan.toolCalls.includes("create_creation_run") ||
+      last?.receipt?.intent?.command === "retry");
+  const feedback = (error || reading) && (
+    <div className="flex max-h-20 flex-wrap items-center gap-x-2 overflow-auto text-sm wrap-anywhere">
+      {error && (
+        <p role="alert" className="text-red-300">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        className="text-sky-300 underline disabled:no-underline"
+        disabled={reading}
+        aria-busy={reading}
+        onClick={refresh}
+      >
+        {reading ? "正在读取制作状态…" : "重新读取制作状态"}
+      </button>
+    </div>
+  );
   const seriesNotice = seriesReceipt && series && (
     <CreationSeriesProgress
       receipt={seriesReceipt}
@@ -458,73 +599,211 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
   );
 
   return (
-    <main className="relative min-h-[calc(100dvh-5rem)] rounded-xl border border-zinc-800 bg-[#101318] text-zinc-100">
-      <header className="flex flex-wrap items-center gap-3 border-b border-zinc-800 px-4 py-4 sm:px-6">
-        <div className="mr-auto min-w-0">
-          <h1 className="truncate text-lg font-semibold">
-            {run?.brief.title ?? "Agent 创作"}
-          </h1>
-          {run && (
-            <p className="mt-1 text-xs text-zinc-400">
-              {run.brief.aspectRatio} · {run.brief.style}
-            </p>
+    <div
+      className={`relative min-h-full bg-[#101318] text-zinc-100 ${open && docked ? "md:grid md:h-full md:min-h-[420px] md:grid-cols-[minmax(0,1fr)_clamp(360px,35vw,560px)] md:grid-rows-[minmax(0,1fr)]" : ""}`}
+    >
+      <div className={`min-w-0 ${open && docked ? "md:overflow-auto" : ""}`}>
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-zinc-800 px-4 py-3 sm:px-6">
+          <div className="mr-auto min-w-0">
+            <h1 className="truncate text-lg font-semibold">
+              {(!series && fullScript?.title) ||
+                run?.brief.title ||
+                "Agent 创作"}
+            </h1>
+            {run && (
+              <p className="mt-1 text-xs text-zinc-400">
+                {run.brief.aspectRatio} · {run.brief.style}
+              </p>
+            )}
+          </div>
+          {workspaceId && (
+            <div className="order-last flex w-full flex-wrap items-center gap-x-3 gap-y-1">
+              <a
+                href={scriptHref}
+                className="inline-flex min-h-9 items-center gap-1 text-sm text-sky-200 hover:underline"
+              >
+                <FileText size={15} aria-hidden /> 打开完整剧本
+                {fullScript && `（${fullScript.total} 集）`}
+              </a>
+              <nav
+                aria-label="剧本撰写阶段"
+                className="flex min-w-0 flex-wrap gap-x-1"
+              >
+                {screenplayStageLinks.map(([stage, label]) => (
+                  <a
+                    key={stage}
+                    href={`/screenplays/${encodeURIComponent(workspaceId)}?stage=${stage}`}
+                    className="inline-flex min-h-9 items-center rounded-md px-2 text-sm text-zinc-300 hover:bg-zinc-800"
+                  >
+                    {label}
+                  </a>
+                ))}
+              </nav>
+              {batches
+                ? batches.batches.map((b) => (
+                    <a
+                      key={b.workspaceId}
+                      href={`/screenplays/${encodeURIComponent(b.workspaceId)}/series`}
+                      className="inline-flex min-h-9 items-center gap-1 text-sm text-sky-200 hover:underline"
+                    >
+                      <Film size={15} aria-hidden /> 第 {b.first}–{b.last}{" "}
+                      集制作台
+                    </a>
+                  ))
+                : localWorkspace && (
+                    <a
+                      href={`/screenplays/${encodeURIComponent(localWorkspace)}/series`}
+                      className="inline-flex min-h-9 items-center gap-1 text-sm text-sky-200 hover:underline"
+                    >
+                      <Film size={15} aria-hidden />{" "}
+                      {fullScript && workspaceId !== localWorkspace
+                        ? "打开本批制作台"
+                        : "打开全剧制作台"}
+                    </a>
+                  )}
+            </div>
           )}
-        </div>
-        {workspaceId && (
-          <a
-            href={`/screenplays/${encodeURIComponent(workspaceId)}/series`}
-            className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-zinc-700 px-3 text-sm text-sky-200 hover:bg-zinc-800"
+          <button
+            type="button"
+            className="inline-flex min-h-10 items-center gap-1 rounded-md px-2 text-sm text-zinc-300 hover:bg-zinc-800"
+            aria-expanded={managing}
+            onClick={() => setManaging(!managing)}
           >
-            <Film size={15} aria-hidden /> 打开全剧制作台
-          </a>
-        )}
-        {snapshot?.projects.length ? (
-          <select
-            className="max-w-48 rounded-lg border border-zinc-700 bg-[#181c23] px-3 py-2 text-sm"
-            aria-label="切换创作项目"
-            value={projectSelected}
-            onChange={(event) => {
-              if (event.target.value) chooseThread(event.target.value);
+            制作管理{" "}
+            <ChevronDown size={14} className={managing ? "rotate-180" : ""} />
+          </button>
+          {snapshot?.projects.length ? (
+            <select
+              className="max-w-48 rounded-lg border border-zinc-700 bg-[#181c23] px-3 py-2 text-sm"
+              aria-label="切换创作项目"
+              value={projectSelected}
+              onChange={(event) => {
+                if (event.target.value) chooseThread(event.target.value);
+              }}
+            >
+              <option value="" disabled>
+                {run ? "切换项目" : "打开已有项目"}
+              </option>
+              {snapshot.projects.map((project) => (
+                <option key={project.id} value={project.thread}>
+                  {project.title}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            className="border-zinc-700 bg-[#181c23] text-zinc-100 hover:bg-zinc-800 hover:text-white"
+            onClick={() => {
+              chooseThread(newThread());
+              setOpen(true);
+              setFocusRequest((value) => value + 1);
             }}
           >
-            <option value="" disabled>
-              {run ? "切换项目" : "打开已有项目"}
-            </option>
-            {snapshot.projects.map((project) => (
-              <option key={project.id} value={project.thread}>
-                {project.title}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        <Button
-          type="button"
-          variant="outline"
-          className="border-zinc-700 bg-[#181c23] text-zinc-100 hover:bg-zinc-800 hover:text-white"
-          onClick={() => {
-            chooseThread(newThread());
-            setOpen(true);
-            setFocusRequest((value) => value + 1);
-          }}
-        >
-          <Plus size={16} />
-          新项目
-        </Button>
-      </header>
+            <Plus size={16} />
+            新项目
+          </Button>
+        </header>
 
-      <div className={open && docked ? "md:pr-[430px]" : undefined}>
-        {!open && (run || series) && (
-          <div className="mx-4 mt-3 space-y-2 sm:mx-6">
-            {seriesNotice}
+        {managing && (
+          <section
+            ref={management}
+            aria-label="制作管理"
+            tabIndex={-1}
+            className="space-y-3 border-b border-zinc-700 px-4 py-3 outline-none sm:px-6"
+          >
+            <div className="flex flex-wrap items-center gap-3">
+              <ModelSelector
+                category="LLM"
+                size="sm"
+                value={model?.configId ?? ""}
+                placeholder="默认对话模型"
+                onChange={(configId, modelId) =>
+                  setModel({ configId, modelId })
+                }
+              />
+              {!series && !batches && (
+                <div className="flex flex-wrap items-center gap-x-4 text-xs">
+                  <button
+                    type="button"
+                    title={
+                      run
+                        ? "先看计划，再确认制作"
+                        : "补充故事和集数，每集一个 MP4"
+                    }
+                    className="inline-flex min-h-8 items-center gap-1 text-sky-200 hover:underline disabled:opacity-60"
+                    disabled={!snapshot || sending || pending || !!readError}
+                    aria-busy={planning || undefined}
+                    onClick={() => {
+                      if (run) {
+                        void send(planMessage);
+                        return;
+                      }
+                      setOpen(true);
+                      setMessage((value) =>
+                        value.includes(planMessage)
+                          ? value
+                          : (value ? value + "\n" : "") + planMessage + "。\n"
+                      );
+                      setFocusRequest((value) => value + 1);
+                    }}
+                  >
+                    <Film size={14} aria-hidden="true" />
+                    {planning ? "正在规划全剧成片…" : "规划全剧成片"}
+                  </button>
+                  {run?.result && (
+                    <button
+                      type="button"
+                      className="inline-flex min-h-8 items-center gap-1 text-sky-200 hover:underline disabled:opacity-60"
+                      disabled={sending || pending || !!readError}
+                      aria-busy={planningAssets || undefined}
+                      onClick={() => void send(assetPlanMessage)}
+                    >
+                      <ImageIcon size={14} aria-hidden />
+                      {planningAssets ? "正在分析资产…" : "分析关键资产"}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {!open && feedback}
             {runNotice}
-          </div>
+            {seriesNotice && (
+              <details ref={seriesDetails} className="text-sm">
+                <summary className="min-h-10 cursor-pointer py-2.5 text-sky-200">
+                  全剧成片进度
+                </summary>
+                {seriesNotice}
+              </details>
+            )}
+            {!series && <AssetDecisions decisions={decisions} />}
+            {run && (
+              <DirectorPanel
+                key={thread + run.id}
+                query={"thread=" + encodeURIComponent(thread)}
+                revision={
+                  last?.id +
+                  "-" +
+                  last?.status +
+                  "-" +
+                  run.status +
+                  "-" +
+                  series?.status
+                }
+                disabled={sending || pending || !!readError}
+                activeMessage={activeMessage}
+                onCommand={(content) => void send(content)}
+              />
+            )}
+          </section>
         )}
         <div
           aria-label="创作画布"
           className="min-h-[65vh] overflow-auto [background-image:radial-gradient(#303744_1px,transparent_1px)] [background-size:22px_22px] p-4 sm:p-6"
         >
           {visibleNodes.length ? (
-            <div className="grid gap-4 md:min-w-[1050px] md:grid-cols-5">
+            <div className="grid gap-3 md:min-w-[880px] md:grid-cols-5">
               {stages.map(({ type, label, icon: Icon }) => (
                 <section
                   key={type}
@@ -582,6 +861,7 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
         <Button
           className="fixed right-5 bottom-5 z-40 bg-sky-300 text-[#101820] hover:bg-sky-200"
           onClick={() => {
+            if (seriesDetails.current) seriesDetails.current.open = false;
             setOpen(true);
             setFocusRequest((value) => value + 1);
           }}
@@ -603,11 +883,11 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
                 } as React.CSSProperties)
               : undefined
           }
-          className={`fixed inset-0 z-40 flex flex-col border border-zinc-700 bg-[#181c23] text-zinc-100 shadow-2xl md:inset-auto md:w-[410px] ${docked ? "md:top-18 md:right-3 md:bottom-3" : position ? "md:top-[var(--agent-top)] md:left-[var(--agent-left)] md:h-[min(690px,calc(100dvh-7rem))] md:rounded-2xl" : "md:right-6 md:bottom-5 md:h-[min(690px,calc(100dvh-7rem))] md:rounded-2xl"}`}
+          className={`fixed inset-0 z-40 flex min-w-0 flex-col bg-[#181c23] text-zinc-100 md:inset-auto ${docked ? "md:static md:z-auto md:border-l md:border-zinc-700" : "md:h-[min(690px,calc(100dvh-7rem))] md:w-[410px] md:rounded-2xl md:border md:border-zinc-700 md:shadow-2xl " + (position ? "md:top-[var(--agent-top)] md:left-[var(--agent-left)]" : "md:right-6 md:bottom-5")}`}
         >
-          <header className="flex shrink-0 items-center gap-2 border-b border-zinc-700 px-3 py-2">
+          <header className="flex shrink-0 items-center gap-1 border-b border-zinc-700/70 px-2 py-1.5">
             <div
-              aria-label="拖动对话窗口"
+              aria-label={docked ? undefined : "拖动对话窗口"}
               onPointerDown={startDrag}
               onPointerMove={moveDrag}
               onPointerUp={() => {
@@ -616,15 +896,51 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
               onLostPointerCapture={() => {
                 drag.current = null;
               }}
-              className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-2 md:cursor-grab md:touch-none"
+              className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-2 ${docked ? "" : "md:cursor-grab md:touch-none"}`}
             >
-              <Bot size={19} className="shrink-0 text-sky-300" />
-              <h2 className="truncate text-sm font-semibold">Agent 对话</h2>
+              <Bot
+                size={19}
+                className="shrink-0 text-sky-300 max-[350px]:hidden"
+              />
+              {sessionId || snapshot?.sessions?.length ? (
+                <select
+                  aria-label="切换会话"
+                  value={sessionId}
+                  disabled={sending}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onChange={(event) => chooseSession(event.target.value)}
+                  className="max-w-full min-w-0 truncate rounded bg-[#181c23] py-1 text-sm"
+                >
+                  <option value="">原会话</option>
+                  {sessionId &&
+                    !snapshot?.sessions?.some(({ id }) => id === sessionId) && (
+                      <option value={sessionId}>新会话</option>
+                    )}
+                  {snapshot?.sessions?.map(({ id, label }) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <h2 className="truncate text-sm font-semibold">Agent 对话</h2>
+              )}
             </div>
+            <button
+              type="button"
+              disabled={
+                !snapshot || sending || !snapshot.turns.length || !!readError
+              }
+              className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-sky-200 hover:bg-zinc-700 disabled:opacity-50"
+              onClick={() => chooseSession(crypto.randomUUID())}
+            >
+              <Plus size={14} aria-hidden />
+              新建会话
+            </button>
             {firstPlayable && (
               <button
                 type="button"
-                className="min-h-10 shrink-0 rounded-md px-2 text-sm text-sky-200 hover:bg-zinc-700"
+                className="min-h-10 shrink-0 rounded-md px-1.5 text-xs text-sky-200 hover:bg-zinc-700"
                 onClick={() => focusNode(firstPlayable.id)}
               >
                 查看片段
@@ -634,6 +950,7 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
               type="button"
               className="hidden rounded-md p-2 text-zinc-300 hover:bg-zinc-700 md:block"
               aria-label={docked ? "取消停靠" : "停靠到右侧"}
+              title={docked ? "切换为可拖动窗口" : "停靠到右侧"}
               onClick={() => setDocked((value) => !value)}
             >
               {docked ? <Maximize2 size={16} /> : <PanelRight size={16} />}
@@ -647,29 +964,11 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
               <Minus size={17} />
             </button>
           </header>
-          {run && (
-            <DirectorPanel
-              key={thread + run.id}
-              query={"thread=" + encodeURIComponent(thread)}
-              revision={
-                last?.id +
-                "-" +
-                last?.status +
-                "-" +
-                run.status +
-                "-" +
-                series?.status
-              }
-              disabled={sending || pending || !!readError}
-              activeMessage={activeMessage}
-              onCommand={(content) => void send(content)}
-            />
-          )}
           <div
             ref={log}
             role="log"
             aria-label="创作对话记录"
-            className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+            className="min-h-0 flex-1 space-y-7 overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] md:px-5"
           >
             {!snapshot && !readError ? (
               <p role="status" className="text-sm text-zinc-400">
@@ -678,243 +977,335 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
             ) : (
               snapshot &&
               !snapshot.turns.length &&
-              !run?.error &&
-              !active.has(run?.status ?? "") && (
-                <p className="rounded-lg bg-zinc-800 p-3 text-sm leading-relaxed text-zinc-300">
-                  {run
-                    ? "告诉我下一步要做什么，比如“第 9 集分镜”或“查看制作进度”。"
-                    : "告诉我故事、集数和风格，例如“把末班渡轮上的失物招领故事做成两集漫剧”。我会安排编剧、分镜和美术，列出制作计划与积分上限，确认后逐集交付 MP4。"}
+              (!run?.error || sessionId) &&
+              !seriesAction &&
+              !batches &&
+              !running && (
+                <p className="text-sm leading-relaxed text-zinc-300">
+                  {sessionId
+                    ? "新会话会接着本项目的创作讨论。想从哪里继续？"
+                    : run
+                      ? "想让这部作品接下来怎么改？"
+                      : "告诉我你想做什么故事，或者直接发来原稿。"}
                 </p>
               )
             )}
-            {snapshot?.turns.map((turn) => (
-              <div key={turn.id} className="space-y-3">
-                <p className="ml-8 rounded-xl bg-[#26354a] px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap">
-                  {turn.message}
-                </p>
-                <div className="mr-3 rounded-xl bg-[#202530] px-3 py-2 text-sm leading-relaxed">
-                  {turn.receipt ? (
-                    <>
-                      <p className="break-words whitespace-pre-wrap">
-                        {turn.receipt.text}
-                      </p>
-                      <DirectorDecision decision={turn.director?.dispatch} />
-                      {turn.director && (
-                        <div
-                          role="status"
-                          className="mt-3 rounded-md border border-zinc-700 bg-zinc-900/60 px-2 py-1.5 text-xs text-zinc-300"
-                        >
-                          <span>
-                            总导演 ·{" "}
-                            {directorStageLabels[turn.director.plan.stage]} ·
-                            {turn.director.plan.status ===
-                            "awaiting_confirmation"
-                              ? "等待确认"
-                              : turn.director.plan.status === "failed"
-                                ? "处理失败"
-                                : turn.director.plan.status === "completed"
-                                  ? "本轮已回复"
-                                  : "处理中"}
-                          </span>
-                          {turn.director.plan.requiresConfirmation && (
-                            <span className="ml-2 text-amber-300">
-                              需要确认后执行
-                            </span>
+            {snapshot?.turns.map((turn) =>
+              batches &&
+              turn.id === last?.id &&
+              turn.status === "failed" &&
+              turn.receipt?.text.includes("主模型回复超时") &&
+              serialEpisodeCount(turn.message) === batches.total ? (
+                <div key={turn.id} ref={latestReply} className="text-sm">
+                  <p>
+                    已找到 {batches.total} 集剧本及制作计划，无需重发写作请求。
+                  </p>
+                  <details className="mt-1 text-zinc-400">
+                    <summary className="cursor-pointer py-1">
+                      查看此前超时的写作消息
+                    </summary>
+                    <SentMessage message={turn.message} />
+                    <p>{turn.receipt.text}</p>
+                    <button
+                      type="button"
+                      className="py-2 text-sky-200"
+                      onClick={() => {
+                        setMessage(turn.message);
+                        setFocusRequest((v) => v + 1);
+                      }}
+                    >
+                      编辑并重试
+                    </button>
+                  </details>
+                </div>
+              ) : (
+                <div key={turn.id} className="space-y-4">
+                  <SentMessage message={turn.message} />
+                  <div
+                    ref={last?.id === turn.id ? latestReply : undefined}
+                    className="text-sm leading-relaxed"
+                  >
+                    {turn.receipt ? (
+                      <>
+                        {turn.id === last?.id &&
+                        seriesAction &&
+                        turn.receipt.series &&
+                        series?.id === turn.receipt.series.id &&
+                        !turn.receipt.intent ? null : (
+                          <ReplyText content={chatReply(turn.receipt)} />
+                        )}
+                        {turn.receipt.nodeId &&
+                          visibleNodes.some(
+                            ({ id }) => id === turn.receipt?.nodeId
+                          ) && (
+                            <button
+                              type="button"
+                              className="mt-2 text-sm text-sky-300 underline underline-offset-4"
+                              onClick={() =>
+                                turn.receipt?.nodeId &&
+                                focusNode(turn.receipt.nodeId)
+                              }
+                            >
+                              在画布查看
+                            </button>
                           )}
-                          {turn.director.plan.toolCalls.length > 0 && (
-                            <span className="ml-2 text-zinc-400">
-                              已调用 {turn.director.plan.toolCalls.join("、")}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      <AssetDecisions decisions={turn.receipt.decisions} />
-                      {turn.receipt.nodeId &&
-                        visibleNodes.some(
-                          ({ id }) => id === turn.receipt?.nodeId
-                        ) && (
-                          <button
-                            type="button"
-                            className="mt-2 text-sm text-sky-300 underline underline-offset-4"
-                            onClick={() =>
-                              turn.receipt?.nodeId &&
-                              focusNode(turn.receipt.nodeId)
-                            }
+                        {turn.receipt.href && (
+                          <a
+                            href={turn.receipt.href}
+                            className="mt-2 ml-3 inline-flex text-sm text-sky-300 underline underline-offset-4"
                           >
-                            在画布查看
-                          </button>
+                            打开产物
+                          </a>
                         )}
-                      {turn.receipt.href && (
-                        <a
-                          href={turn.receipt.href}
-                          className="mt-2 ml-3 inline-flex text-sm text-sky-300 underline underline-offset-4"
-                        >
-                          打开产物
-                        </a>
-                      )}
-                      {last?.id === turn.id &&
-                        !turn.receipt.series &&
-                        Boolean(turn.receipt.suggestions?.length) && (
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {turn.receipt.suggestions?.map((suggestion) =>
-                              "href" in suggestion ? (
-                                <a
-                                  key={suggestion.label}
-                                  href={suggestion.href}
-                                  className="rounded-md border border-zinc-600 px-2 py-1 text-sky-200"
-                                >
-                                  {suggestion.label}
-                                </a>
-                              ) : (
-                                <button
-                                  key={suggestion.label}
-                                  type="button"
-                                  className="rounded-md border border-sky-800 px-2 py-1 text-sky-200 disabled:opacity-60"
-                                  disabled={sending || pending || !!readError}
-                                  aria-busy={
-                                    sendingMessage === suggestion.message ||
-                                    undefined
-                                  }
-                                  onClick={() => void send(suggestion.message)}
-                                >
-                                  {sendingMessage === suggestion.message
-                                    ? "正在" + suggestion.label + "…"
-                                    : suggestion.label}
-                                </button>
-                              )
-                            )}
-                          </div>
-                        )}
-                      {last?.id === turn.id &&
-                        turn.receipt.pending?.command !== "series" &&
-                        turn.receipt.pending?.budget !== undefined && (
+                        {last?.id === turn.id &&
+                          !turn.receipt.series &&
+                          Boolean(turn.receipt.suggestions?.length) && (
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              {turn.receipt.suggestions?.map((suggestion) =>
+                                "href" in suggestion ? (
+                                  <a
+                                    key={suggestion.label}
+                                    href={suggestion.href}
+                                    className="py-1 text-sky-200 underline underline-offset-4"
+                                  >
+                                    {suggestion.label}
+                                  </a>
+                                ) : (
+                                  <button
+                                    key={suggestion.label}
+                                    type="button"
+                                    className="py-1 text-sky-200 underline underline-offset-4 disabled:opacity-60"
+                                    disabled={sending || pending || !!readError}
+                                    aria-busy={
+                                      sendingMessage === suggestion.message ||
+                                      undefined
+                                    }
+                                    onClick={() =>
+                                      void send(suggestion.message)
+                                    }
+                                  >
+                                    {sendingMessage === suggestion.message
+                                      ? "正在" + suggestion.label + "…"
+                                      : suggestion.label}
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          )}
+                        {last?.id === turn.id &&
+                          turn.receipt.pending?.command !== "series" &&
+                          turn.receipt.pending?.budget !== undefined && (
+                            <button
+                              type="button"
+                              className="mt-2 block rounded-md border border-sky-800 px-2 py-1 text-sky-200"
+                              onClick={() => {
+                                setMessage("确认");
+                                setFocusRequest((value) => value + 1);
+                              }}
+                            >
+                              用对话确认预算
+                            </button>
+                          )}
+                        {turn.status === "failed" && (
                           <button
                             type="button"
-                            className="mt-2 block rounded-md border border-sky-800 px-2 py-1 text-sky-200"
+                            className="mt-2 block rounded-md border border-zinc-600 px-2 py-1"
                             onClick={() => {
-                              setMessage("确认");
+                              setMessage(turn.message);
                               setFocusRequest((value) => value + 1);
                             }}
                           >
-                            用对话确认预算
+                            编辑并重试
                           </button>
                         )}
-                      {turn.status === "failed" && (
-                        <button
-                          type="button"
-                          className="mt-2 block rounded-md border border-zinc-600 px-2 py-1"
-                          onClick={() => {
-                            setMessage(turn.message);
-                            setFocusRequest((value) => value + 1);
-                          }}
-                        >
-                          编辑并重试
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <p role="status" className="text-zinc-300">
-                      {turn.status === "queued"
-                        ? "指令已排队…"
-                        : "正在处理这条指令…"}
-                    </p>
-                  )}
+                      </>
+                    ) : (
+                      <p role="status" className="text-zinc-300">
+                        {turn.status === "queued"
+                          ? "指令已排队…"
+                          : turn.longRunning
+                            ? "主 Agent 仍在处理，稍后可回来查看，无需重复发送。"
+                            : "正在处理这条指令…"}
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="max-h-[min(46dvh,320px)] shrink-0 space-y-2 overflow-y-auto px-3 pb-2 empty:hidden">
-            {seriesNotice}
-            {runNotice}
-          </div>
-          <form
-            onSubmit={submit}
-            className="shrink-0 space-y-2 border-t border-zinc-700 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
-          >
-            {(error || reading) && (
-              <div className="flex flex-wrap items-center gap-x-2 text-sm">
-                {error && (
-                  <p role="alert" className="text-red-300">
-                    {error}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  className="text-sky-300 underline disabled:no-underline"
-                  disabled={reading}
-                  aria-busy={reading}
-                  onClick={refresh}
-                >
-                  {reading ? "正在读取制作状态…" : "重新读取制作状态"}
-                </button>
-              </div>
+              )
             )}
-            {!series && (
-              <div className="flex items-center gap-2 text-xs">
-                <button
-                  type="button"
-                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-sky-800 px-2 text-sky-200 disabled:opacity-60"
-                  disabled={!snapshot || sending || pending || !!readError}
-                  aria-busy={planning || undefined}
-                  onClick={() => {
-                    if (run) {
-                      void send(planMessage);
-                      return;
-                    }
-                    setMessage((value) =>
-                      value.includes(planMessage)
-                        ? value
-                        : (value ? value + "\n" : "") + planMessage + "。\n"
-                    );
-                    setFocusRequest((value) => value + 1);
-                  }}
-                >
-                  <Film size={14} aria-hidden="true" />
-                  {planning ? "正在规划全剧成片…" : "规划全剧成片"}
-                </button>
-                <span className="text-zinc-300">
-                  {run
-                    ? "先看计划，再确认制作。"
-                    : "补充故事和集数，每集一个 MP4。"}
-                </span>
-                {run?.result && (
+            {run?.serialProgress && !readError && (
+              <div role="status" className="text-sm text-zinc-300">
+                <p>{run.error ?? run.serialProgress}</p>
+                <p>
+                  已保存 {run.completedEpisodes ?? 0}/{run.brief.episodeCount}{" "}
+                  集正文
+                </p>
+                {run.writingWorkspaceId && (
+                  <a
+                    href={`/screenplays/${run.writingWorkspaceId}?stage=script`}
+                    className="inline-flex min-h-10 items-center text-sky-200 underline"
+                  >
+                    阅读分集剧本
+                  </a>
+                )}
+                {run.serialReview && (
+                  <details className="my-2 max-w-full rounded border border-zinc-700 px-3 break-words">
+                    <summary className="cursor-pointer py-3 text-zinc-100">
+                      查看候选稿审读 · {run.serialReview.total}/100
+                    </summary>
+                    <p>
+                      主 Agent
+                      按当前稿独立审读，仍待作者确认。正式审核请在剧本撰写中查看。
+                    </p>
+                    {run.serialReview.ratings.map((r) => (
+                      <details
+                        key={r.label}
+                        className="border-t border-zinc-800"
+                      >
+                        <summary className="cursor-pointer py-2">
+                          {r.label} · {r.score}/10
+                        </summary>
+                        {r.related && (
+                          <p>
+                            关联原文　 第 {r.related.episode} 集　
+                            {r.related.quote}
+                          </p>
+                        )}
+                        <p>
+                          第 {r.episode} 集　{r.quote}
+                        </p>
+                        <p className="py-2">{r.reason}</p>
+                      </details>
+                    ))}
+                    <details>
+                      <summary className="cursor-pointer py-2">
+                        逐集意见与原文
+                      </summary>
+                      {run.serialReview.items.map((i) => (
+                        <div key={i.episode} className="pb-3">
+                          <p>
+                            第 {i.episode} 集　{i.verdict}
+                          </p>
+                          <p className="text-zinc-400">{i.quote}</p>
+                        </div>
+                      ))}
+                    </details>
+                    {!!run.serialReview.sources.length && (
+                      <details>
+                        <summary className="cursor-pointer py-2">
+                          受众研究来源
+                        </summary>
+                        {run.serialReview.sources.map((s, i) => (
+                          <a
+                            key={i}
+                            href={s.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block py-2 text-sky-200 underline"
+                          >
+                            {s.title || s.url}
+                          </a>
+                        ))}
+                      </details>
+                    )}
+                  </details>
+                )}
+                {run.retry && (
                   <button
                     type="button"
-                    className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-emerald-800 px-2 text-emerald-200 disabled:opacity-60"
-                    disabled={sending || pending || !!readError}
-                    aria-busy={planningAssets || undefined}
-                    onClick={() => void send(assetPlanMessage)}
+                    className="ml-3 min-h-10 text-sky-200 underline"
+                    disabled={sending || pending}
+                    aria-busy={repairing}
+                    onClick={() => void send("重试制作", run.retry?.token)}
                   >
-                    {planningAssets ? "正在分析资产…" : "分析关键资产"}
+                    {repairing ? "正在恢复写作…" : "继续剧本创作"}
                   </button>
                 )}
               </div>
             )}
-            <textarea
-              ref={input}
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
-              aria-label="输入制作指令"
-              maxLength={6000}
-              placeholder="输入故事设定、分集制作或修改要求…"
-              rows={3}
-              className="w-full resize-none rounded-lg border border-zinc-700 bg-[#101318] px-3 py-2 text-sm text-white placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-sky-300"
-            />
-            <div className="flex items-center justify-between gap-2">
-              <ModelSelector
-                category="LLM"
-                value={model?.configId ?? ""}
-                placeholder="使用默认对话模型"
-                onChange={(configId, modelId) =>
-                  setModel({ configId, modelId })
-                }
+            {running && run && !run.serialProgress && !readError && (
+              <p role="status" className="text-sm text-zinc-300">
+                {run.status === "saving"
+                  ? "正在保存作品…"
+                  : run.status === "queued"
+                    ? "已排队，正在等候处理…"
+                    : `正在创作第 ${(run.completedEpisodes ?? 0) + 1} 集…`}
+              </p>
+            )}
+            {!run?.serialProgress && (seriesAction || showRunError) && (
+              <div className="text-sm leading-relaxed">
+                <span role="status">
+                  {seriesAction ??
+                    (run?.status === "stopped"
+                      ? "创作已停止。"
+                      : "本次创作未完成。")}
+                </span>
+                <button
+                  type="button"
+                  onClick={openManagement}
+                  className="ml-2 min-h-9 text-sky-200 hover:underline"
+                >
+                  {run?.error
+                    ? "查看恢复方式"
+                    : series?.status === "awaiting_confirmation"
+                      ? "核对制作计划"
+                      : series?.status === "completed"
+                        ? "下载成片"
+                        : "管理制作"}
+                </button>
+              </div>
+            )}
+            {fullScript && !run?.serialProgress && (
+              <a
+                className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-sky-200 underline underline-offset-4"
+                href={scriptHref}
+              >
+                <FileText size={15} aria-hidden /> 阅读全 {fullScript.total}{" "}
+                集正文
+              </a>
+            )}
+            {batches && (
+              <div
+                ref={batchPanel}
+                tabIndex={-1}
+                className="rounded-xl focus:ring-2 focus:ring-sky-300"
+              >
+                <ProductionBatchesPanel
+                  key={batches.quote ?? batches.sourceId}
+                  plan={batches}
+                  blocked={!!readError || pending || sending}
+                  reading={reading}
+                  refresh={refresh}
+                />
+              </div>
+            )}
+          </div>
+
+          <form
+            onSubmit={submit}
+            className="shrink-0 space-y-1 border-t border-zinc-700/70 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+          >
+            {feedback}
+            {snapshot?.busyElsewhere && (
+              <p role="status" className="text-sm text-zinc-300">
+                本项目的另一条消息还在处理，完成后即可发送。
+              </p>
+            )}
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={input}
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                aria-label="输入制作指令"
+                maxLength={6000}
+                placeholder="告诉我你想怎么创作…"
+                rows={2}
+                className="block min-w-0 flex-1 resize-none rounded-lg border border-zinc-700 bg-[#101318] px-3 py-2 text-base text-white placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-sky-300 md:text-sm"
               />
               <Button
                 type="submit"
                 disabled={!snapshot || !message.trim() || sending || pending}
                 aria-busy={sending || pending || undefined}
-                className="bg-sky-300 text-[#101820] hover:bg-sky-200"
+                className="h-auto self-stretch bg-sky-300 text-[#101820] hover:bg-sky-200"
               >
                 <Send size={15} />
                 {sending ? "正在发送…" : pending ? "正在处理…" : "发送"}
@@ -923,8 +1314,97 @@ function AccountWorkspace({ accountId }: { accountId: string }) {
           </form>
         </aside>
       )}
-    </main>
+    </div>
   );
+}
+
+function SentMessage({ message }: { message: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = message.length > 120 || message.split("\n").length > 4;
+  return (
+    <div className="ml-auto w-fit max-w-[90%] rounded-xl rounded-tr-sm bg-[#26354a] px-3 py-2 text-sm leading-relaxed">
+      <p
+        className={`whitespace-pre-wrap ${long && !expanded ? "line-clamp-3" : ""}`}
+      >
+        {message}
+      </p>
+      {long && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="mt-1 min-h-7 text-xs text-sky-200 hover:underline"
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "收起原文" : "展开原文"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function productionSummary(receipt?: CreationReceipt) {
+  const series = receipt?.series;
+  if (!receipt || !series) return;
+  switch (series.status) {
+    case "awaiting_confirmation":
+      if (
+        !series.id ||
+        receipt.pending?.command !== "series" ||
+        receipt.pending.seriesId !== series.id
+      )
+        return "当前计划尚未核实，请刷新后再确认。";
+      return `共 ${series.total} 集，预计最多 ${series.credits} 积分。确认后才开始制作。`;
+    case "blocked":
+    case "failed":
+      return chatReply(receipt);
+    case "stopped":
+      return "视频制作已停止。";
+    case "completed":
+      return `已完成 ${series.completed} 集，可以下载了。`;
+    case "stopping":
+      return "正在停止制作…";
+    case "planning":
+    case "waiting_script":
+      return "正在准备制作计划…";
+    case "running":
+      return `正在制作，已完成 ${series.completed}/${series.total} 集。`;
+    default:
+      return "制作状态暂时无法确认，请刷新后再试。";
+  }
+}
+
+// 只简化应用生成的技术回执。对话原文和完整制作记录仍由原任务保存。
+function chatReply(receipt: CreationReceipt) {
+  const { series, text } = receipt;
+  if (series && ["blocked", "failed"].includes(series.status)) {
+    if (text.includes("请调整目标时长"))
+      return "部分片段的时长不符合要求，视频制作已暂停。";
+    return series.status === "failed" ? "视频制作未完成。" : "视频制作已暂停。";
+  }
+  if (
+    text.startsWith("仅列方案，未改稿、提交制作或扣费。") &&
+    /scene-\d+.*对白需要/u.test(text)
+  ) {
+    return "部分镜头留给对白的时间不够。本轮没有改稿或开始制作。";
+  }
+  if (text.startsWith("本轮仅讨论，未改动作品或提交制作。")) {
+    return text
+      .replace(/^(\*\*|#{1,3} )?G(?:1[0-2]|\d)[｜|]/gmu, "$1")
+      .replace(/G5 v(\d+)(?=节选|待复核)/gu, "正文第 $1 版");
+  }
+  return text;
+}
+
+function runAction(run: CreationRun) {
+  if (run.serialProgress) return run.serialProgress;
+  const queued = run.status === "queued";
+  const episode = (run.completedEpisodes ?? 0) + 1;
+  const recovery = creationHookRecoveryLabel(run);
+  return run.status === "saving"
+    ? "正在保存剧本、资产和分镜"
+    : recovery
+      ? `${queued ? "等待" : "正在"}${recovery}`
+      : `${queued ? "等待制作" : "正在制作"}第 ${episode} 集`;
 }
 
 function CreationRunProgress({
@@ -939,14 +1419,7 @@ function CreationRunProgress({
   const running = active.has(run.status);
   if (!running && !run.hookReviewedEpisode) return null;
   const queued = run.status === "queued";
-  const episode = (run.completedEpisodes ?? 0) + 1;
-  const recovery = creationHookRecoveryLabel(run);
-  const action =
-    run.status === "saving"
-      ? "正在保存剧本、资产和分镜"
-      : recovery
-        ? `${queued ? "等待" : "正在"}${recovery}`
-        : `${queued ? "等待制作" : "正在制作"}第 ${episode} 集`;
+  const action = runAction(run);
   const retryAt = queued ? run.hookRetry?.retryAt : undefined;
   const reviewingEvidence = run.hookRecovery === "review";
   const feedback = run.hookRetry?.feedback
@@ -1151,15 +1624,19 @@ function CanvasCard({
           href={node.href}
           className="mt-2 inline-flex items-center gap-1 text-xs text-sky-300 underline-offset-2 hover:underline"
         >
-          {node.type === "export"
-            ? "播放或下载"
-            : node.type === "video" && node.href.endsWith("/video-edit")
-              ? "打开剪辑"
-              : node.type === "asset"
-                ? node.image
-                  ? "查看资产图片"
-                  : "打开资产制作"
-                : "打开"}
+          {node.type === "script" && node.title === "完整剧本"
+            ? "阅读完整剧本"
+            : node.type === "script" && node.id === "script"
+              ? "打开" + node.title
+              : node.type === "export"
+                ? "播放或下载"
+                : node.type === "video" && node.href.endsWith("/video-edit")
+                  ? "打开剪辑"
+                  : node.type === "asset"
+                    ? node.image
+                      ? "查看资产图片"
+                      : "打开资产制作"
+                    : "打开"}
           <ExternalLink size={11} />
         </a>
       )}

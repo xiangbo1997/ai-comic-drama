@@ -10,6 +10,57 @@ import {
 
 afterAll(() => prisma.$disconnect());
 
+it("同项目的会话分开读取，旧会话超过一页仍可访问，其他账号不可见", async () => {
+  const userId = randomUUID();
+  const thread = "new-" + randomUUID();
+  const sessionId = randomUUID();
+  const otherId = randomUUID();
+  const start = Date.now() - 60_000;
+  const base = { kind: "creation_conversation_turn", userId, thread };
+  const first = { requestId: randomUUID(), message: "第一句话", sessionId };
+  await prisma.generationTask.createMany({
+    data: [
+      { ...base, ...first },
+      { ...base, requestId: randomUUID(), message: "原会话最后一句" },
+      ...Array.from({ length: 52 }, (_, index) => ({
+        ...base,
+        sessionId: otherId,
+        message: "另一会话" + index,
+        requestId: randomUUID(),
+      })),
+    ].map((input, index) => ({
+      type: "SCRIPT_PARSE" as const,
+      status: "COMPLETED" as const,
+      input,
+      createdAt: new Date(start + index * 500),
+      output: { receipt: { text: "已收到" } },
+    })),
+  });
+  const read = (id?: string) => readCreationConversation(userId, thread, id);
+  const view = await read(sessionId);
+  expect(view.turns.map((t) => t.message)).toEqual(["第一句话"]);
+  expect(view.sessions).toEqual(
+    expect.arrayContaining([
+      { id: sessionId, label: "第一句话" },
+      { id: otherId, label: "另一会话0" },
+    ])
+  );
+  expect((await read()).turns.map((t) => t.message)).toEqual([
+    "原会话最后一句",
+  ]);
+  expect((await read(otherId)).turns).toHaveLength(50);
+  expect((await read(randomUUID())).turns).toEqual([]);
+  expect(
+    await readCreationConversation(randomUUID(), thread, sessionId)
+  ).toMatchObject({
+    sessions: [],
+    turns: [],
+  });
+  await expect(
+    submitCreationTurn(userId, { thread, ...first, sessionId: otherId })
+  ).rejects.toThrow("同一请求编号");
+});
+
 it("从第9集分镜承接10集，持久回读正文绑定、画布资产及作品归属", async () => {
   const owner = await prisma.user.create({
     data: { email: "agent-" + randomUUID() + "@example.test" },

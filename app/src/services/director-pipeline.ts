@@ -23,6 +23,7 @@ import type {
   WritingJobRequest,
 } from "@/lib/screenplay/types";
 import { estimateSpeechSeconds } from "@/lib/shot-timing";
+import { storyOutlineGate } from "@/lib/director";
 import { stableHash } from "@/lib/stable-hash";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 import type { CreationRun } from "@/lib/creation-agent";
@@ -167,7 +168,8 @@ export function requestedGate(message: string) {
     .match(/(?:^|[^A-Z0-9])G(1[0-2]|\d)(?![0-9])/u);
   return code
     ? GateZ.parse("G" + code[1])
-    : keywords.find(([, rx]) => rx.test(message))?.[0];
+    : (storyOutlineGate(message) ??
+        keywords.find(([, rx]) => rx.test(message))?.[0]);
 }
 function descendants(id: Gate) {
   const seen = new Set<Gate>([id]);

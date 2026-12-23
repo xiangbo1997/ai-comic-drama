@@ -32,5 +32,7 @@ export function useSearchParams() {
 }
 
 export function usePathname() {
+  if (location.pathname === "/creation-conversation.html")
+    return "/creation-agent";
   return location.pathname;
 }

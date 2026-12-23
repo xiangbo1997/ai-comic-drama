@@ -122,6 +122,7 @@ export function WritingArtifactEditor({
   const hasCurrent = isSavedWritingArtifact(artifact);
   const firstDraft =
     !artifact?.revisionId &&
+    (kind !== "skeleton" || !!snapshot.requirementsBaseline) &&
     (kind !== "script" ||
       snapshot.units.some(
         (unit) => unit.key === unitKey && unit.unitType === "episode"

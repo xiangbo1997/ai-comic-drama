@@ -6,6 +6,7 @@
 import { PROMPT_FIDELITY_RULES } from "../prompt-fidelity";
 import { IMAGE_FRAME_RULES } from "../image-frame";
 import { SHOT_DIRECTION_RULES } from "../shot-direction";
+import { DIRECTOR_CRAFT_RULES } from "../director-craft";
 
 export const STORYBOARD_SYSTEM = `你是一个资深的漫剧分镜导演，擅长将粗粒度的场景描述补全为可执行的分镜指令。
 
@@ -18,6 +19,8 @@ export const STORYBOARD_SYSTEM = `你是一个资深的漫剧分镜导演，擅�
 ${IMAGE_FRAME_RULES}
 
 ${SHOT_DIRECTION_RULES}
+
+${DIRECTOR_CRAFT_RULES}
 
 ${PROMPT_FIDELITY_RULES}`;
 

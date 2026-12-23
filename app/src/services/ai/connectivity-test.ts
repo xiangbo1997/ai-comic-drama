@@ -57,7 +57,7 @@ import {
   testTTSModelListing,
 } from "./connectivity-test-tts";
 import { usesChatGPTSpeechTest } from "@/lib/tts-connectivity";
-import { webSearchTransport } from "@/lib/ai-web-search";
+import { validWebSearchSetting, webSearchTransport } from "@/lib/ai-web-search";
 import { searchWebWithModel } from "./web-search";
 import { usesAsyncVideoApi } from "@/lib/async-video-settings";
 import { MUSE_VIDEO_MODEL, MUSE_VIDEO_MODELS } from "@/lib/muse2api-settings";
@@ -204,11 +204,23 @@ export async function testProviderConnectivity(
           message: "联网搜索需要OpenAI兼容协议和明确模型",
           errorType: "config",
         };
+      if (!validWebSearchSetting(config.extraConfig))
+        return {
+          success: false,
+          message: "请检查搜索模型 ID 和搜索推理强度",
+          errorType: "config",
+        };
+      // 搜索成功只能证明搜索模型可用，分开配置时还要验证对话通道。
+      const searchModel = config.extraConfig?.webSearchModel || modelId;
+      if (searchModel !== modelId) {
+        const chat = await testModelAvailability(config, modelId);
+        if (!chat.success) return chat;
+      }
       const result = await searchWebWithModel(
         {
           apiKey: config.apiKey,
           baseUrl: config.baseUrl || "",
-          model: modelId,
+          model: searchModel,
           protocol: "openai",
           extraConfig: config.extraConfig || {},
         },
@@ -216,7 +228,7 @@ export async function testProviderConnectivity(
       );
       return {
         success: true,
-        message: `联网搜索实测通过：${result.toolCalls}次搜索工具调用，${result.sources.length}个来源引用。供应方可能收费。`,
+        message: `联网搜索实测通过，${searchModel} 完成 ${result.toolCalls} 次搜索，返回 ${result.sources.length} 个来源引用。`,
       };
     }
     if (modelId) {

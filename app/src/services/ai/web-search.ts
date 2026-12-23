@@ -2,7 +2,11 @@ import { z } from "zod";
 import type { AIServiceConfig } from "@/types";
 import { safeFetch } from "@/lib/url-guard";
 import { observeLLM } from "@/lib/observability/langfuse";
-import { webSearchTransport, WebSearchResultZ } from "@/lib/ai-web-search";
+import {
+  validWebSearchSetting,
+  webSearchTransport,
+  WebSearchResultZ,
+} from "@/lib/ai-web-search";
 
 const NativeResponseZ = z.object({
   id: z.string().optional(),
@@ -48,13 +52,16 @@ export async function searchWebWithModel(
   z.string().trim().min(1).max(16000).parse(query);
   if (
     config.protocol !== "openai" ||
+    !validWebSearchSetting(config.extraConfig) ||
     webSearchTransport(config.extraConfig) !== "responses"
   )
     throw new Error("请在共用模型设置中为此文字配置启用并测试联网搜索能力");
+  // 搜索和主对话共用凭据。只有未单独设置搜索模型时才跟随主模型。
+  const model = config.extraConfig?.webSearchModel || config.model;
   return observeLLM(
     {
       name: "model_web_search",
-      model: config.model,
+      model,
       input: query,
       metadata: { transport: "responses", retries: 0 },
       tags: ["llm", "web-search"],
@@ -70,7 +77,7 @@ export async function searchWebWithModel(
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            model: config.model,
+            model,
             input: [{ role: "user", content: query }],
             tools: [{ type: "web_search" }],
             stream: false,
@@ -151,7 +158,7 @@ export async function searchWebWithModel(
       return WebSearchResultZ.parse({
         answer: content.map((c) => c.text || "").join("\n"),
         responseId: data.id ?? null,
-        model: data.model || config.model,
+        model: data.model || model,
         retrievedAt: new Date().toISOString(),
         toolCalls,
         sources,

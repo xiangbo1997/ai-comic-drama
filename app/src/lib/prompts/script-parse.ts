@@ -43,10 +43,13 @@ import {
 import { buildSfxTagListForPrompt } from "@/lib/sfx-library";
 
 import { SHOT_DIRECTION_RULES } from "./shot-direction";
+import { DIRECTOR_CRAFT_RULES } from "./director-craft";
 
 export const SCRIPT_PARSE_SYSTEM = `你是一个专业的漫剧分镜编剧，熟悉镜头语言与视觉叙事。你的任务是将小说文本拆解为结构化的分镜脚本。
 
 ${SHOT_DIRECTION_RULES}
+
+${DIRECTOR_CRAFT_RULES}
 
 输出要求：
 1. 每个分镜必须包含：镜号(id)、景别(shotType)、画面描述(description)、出场角色(characters)、对话(dialogue)、旁白(narration)、情感(emotion)、时长(duration)

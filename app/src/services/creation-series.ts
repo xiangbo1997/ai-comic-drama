@@ -318,6 +318,60 @@ export async function readSeriesReceipt(
   return result;
 }
 
+// 单批和分批确认共用同一份报价校验，批量确认持有所有相关作品锁。
+async function confirmSeriesQuote(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  existing: GenerationTask | null,
+  seriesId?: string,
+  budget?: number
+): Promise<CreationReceipt> {
+  const state = existing && stateOf(existing);
+  if (
+    !existing ||
+    !state ||
+    existing.id !== seriesId ||
+    state.status !== "awaiting_confirmation" ||
+    state.stop
+  )
+    return { text: "这份全剧计划已变化或已经处理，请查看当前制作进度。" };
+  if (budget !== undefined && budget < total(state))
+    return { text: "给出的上限低于当前计划，未启动制作。请核对计划。" };
+  const account = await tx.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { credits: true, status: true },
+  });
+  if (account.status === "BANNED" || account.credits < total(state))
+    return {
+      text: "账户当前无法覆盖全剧预估费用，尚未开始制作。核对账户后可再次确认。",
+    };
+  state.status = "running";
+  state.confirmedAt = new Date().toISOString();
+  return receipt(
+    await tx.generationTask.update({
+      where: { id: existing.id },
+      data: { output: executionJson(state) },
+    })
+  );
+}
+
+export async function confirmLockedSeriesQuote(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  runId: string,
+  seriesId: string,
+  budget: number
+) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"series:" + userId + ":" + runId},0))`;
+  return confirmSeriesQuote(
+    tx,
+    userId,
+    await latest(userId, runId, tx),
+    seriesId,
+    budget
+  );
+}
+
 export async function performSeriesCommand(
   userId: string,
   run: CreationRun,
@@ -385,34 +439,14 @@ export async function performSeriesCommand(
               count +
               " 集，尚未安排全剧成片。可发送“制作全剧视频”。",
           };
-    if (action === "confirm") {
-      if (
-        !existing ||
-        !state ||
-        existing.id !== intent.seriesId ||
-        state.status !== "awaiting_confirmation" ||
-        state.stop
-      )
-        return { text: "这份全剧计划已变化或已经处理，请查看当前制作进度。" };
-      if (intent.budget !== undefined && intent.budget < total(state))
-        return { text: "给出的上限低于当前计划，未启动制作。请核对计划。" };
-      const account = await tx.user.findUniqueOrThrow({
-        where: { id: userId },
-        select: { credits: true, status: true },
-      });
-      if (account.status === "BANNED" || account.credits < total(state))
-        return {
-          text: "账户当前无法覆盖全剧预估费用，尚未开始制作。核对账户后可再次确认。",
-        };
-      state.status = "running";
-      state.confirmedAt = new Date().toISOString();
-      return receipt(
-        await tx.generationTask.update({
-          where: { id: existing.id },
-          data: { output: executionJson(state) },
-        })
+    if (action === "confirm")
+      return confirmSeriesQuote(
+        tx,
+        userId,
+        existing,
+        intent.seriesId,
+        intent.budget
       );
-    }
     if (action === "stop") {
       if (!existing || !state) return { text: "当前没有全剧任务。" };
       if (![...active, "awaiting_confirmation"].includes(state.status))

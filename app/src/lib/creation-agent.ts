@@ -9,6 +9,9 @@ export const CreationBriefZ = z.object({
   episodeCount: z.number().int().min(1).max(10).default(1),
   seconds: z.number().int().min(30).max(120).default(60),
 });
+export const SerialBriefZ = CreationBriefZ.extend({
+  episodeCount: z.number().int().min(2).max(20),
+});
 export const CreationBriefDraftZ = z.object({
   title: z.string().trim().max(200).default(""),
   requirements: z.string().trim().max(30_000).default(""),
@@ -35,11 +38,27 @@ export type CreationRun = {
   configId: string;
   error: string | null;
   completedEpisodes?: number;
+  serialProgress?: string;
+  serialReview?: {
+    total: number;
+    ratings: Array<{
+      label: string;
+      score: number;
+      episode: number;
+      quote: string;
+      related?: { episode: number; line: number; quote: string };
+      reason: string;
+    }>;
+    items: Array<{ episode: number; verdict: string; quote: string }>;
+    sources: Array<{ title: string; url: string }>;
+  };
   hookReviewedEpisode?: number;
   hookRetry?: { round: number; feedback: string; retryAt?: number };
   hookRecovery?: "review" | "revise" | "rewrite";
   retry?: { phase: "writing" | "saving"; token: string };
   writingWorkspaceId?: string;
+  /** 剧本入口只调度正式剧本工作区，不启动旧的成片编排。 */
+  workflow?: "production" | "screenplay";
   result?: {
     screenplayId: string;
     storyboardId: string;

@@ -154,7 +154,8 @@ async function assembleServiceConfig(
 export async function getUserLLMConfig(
   userId: string,
   configId?: string,
-  model?: string
+  model?: string,
+  options?: { projectModel?: string }
 ): Promise<AIServiceConfig | null> {
   // 单次查询拿到"默认优先、否则最早创建"的 LLM 配置：orderBy isDefault desc
   // 让 isDefault=true 排最前，无默认时退到最早 enabled 配置。合并了原先
@@ -203,7 +204,9 @@ export async function getUserLLMConfig(
   }
 
   let selectedConfig = finalConfig;
-  if (model) {
+  // 项目记录可能早于用户最近一次更换模型。只有绑定原配置时才使用历史选择。
+  let candidate = model || (configId && options?.projectModel);
+  if (candidate) {
     // 已保存的当前模型也是可信配置；旧自定义通道可能没有额外登记列表。
     // 其他覆盖值仍必须已登记，不能把任意请求字符串转发给上游。
     const listedModels = [finalConfig.customModels, finalConfig.provider.models]
@@ -215,13 +218,20 @@ export async function getUserLLMConfig(
           "id" in value &&
           typeof value.id === "string"
       );
-    const selected = listedModels.find((item) => item.id === model);
-    if (!selected && model !== finalConfig.selectedModel) {
-      throw new Error("所选模型不在当前配置的可用模型列表中");
+    let selected = listedModels.find((item) => item.id === candidate);
+    if (!selected && candidate !== finalConfig.selectedModel) {
+      // 本轮显式指定的模型仍严格校验。旧项目仅能沿用同一通道已测试的当前模型。
+      if (model) throw new Error("所选模型不在当前配置的可用模型列表中");
+      if (!finalConfig.selectedModel || finalConfig.testStatus !== "SUCCESS")
+        throw new Error(
+          "项目原模型已不可用，请在制作管理中选择已测试的对话模型，再重新发送。"
+        );
+      candidate = finalConfig.selectedModel;
+      selected = listedModels.find((item) => item.id === candidate);
     }
     selectedConfig = {
       ...finalConfig,
-      selectedModel: model,
+      selectedModel: candidate,
       apiProtocol: selected?.protocol || finalConfig.apiProtocol,
     };
   }

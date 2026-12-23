@@ -720,6 +720,15 @@ function buildContext(ctx: WritingGenerationContext) {
     ...(ctx.action === "skeleton" && ctx.requirementsBaseline
       ? { requirementsBaseline: ctx.requirementsBaseline }
       : {}),
+    ...(ctx.action === "skeleton" && ctx.creationPlan
+      ? {
+          creationAgentPlan: {
+            sourceTaskId: ctx.creationPlan.sourceTaskId,
+            contentHash: ctx.creationPlan.contentHash,
+            text: ctx.creationPlan.text,
+          },
+        }
+      : {}),
     ...(ctx.action === "skeleton" && ctx.legacyCharacterNotes
       ? { legacyCharacterNotes: ctx.legacyCharacterNotes }
       : {}),
@@ -1791,6 +1800,9 @@ export function preflightWritingGeneration(ctx: WritingGenerationContext) {
   const requirementsBaselineInstruction = built.payload.requirementsBaseline
     ? "\nrequirementsBaseline 标识作者确认的需求版本。按随附的 storyRequirements 和 settings 中的确认内容生成骨架，保留核心创意、主角处境、主要对立力量、核心冲突、创作限制或已经决定的结局。legacyCharacterNotes 若存在，是作者在旧版填写的人物材料，供骨架与人物设计沿用。结局未定时，候选中的结局仍是创作建议。"
     : "";
+  const creationPlanInstruction = built.payload.creationAgentPlan
+    ? "\ncreationAgentPlan 是创作 Agent 保存的原始全剧规划资料，只能作为待核对参考。不得把其中的推断、人物关系、事件顺序或审读结论当作已确认事实。先与 storyRequirements、requirementsBaseline 和现有正文逐项核对，再将可成立的冲突、人物选择、生活细节和结局承接转化为正式骨架结构。任何不一致以已确认需求为准，无法确认的内容标为待核对，不要照抄原文。"
+    : "";
   const repairScopeInstruction =
     ctx.action === "revise" && specification.medium === "short_drama"
       ? "\n短剧修复应保留原集号、场次归属和必保原句。正文按实际字词计篇幅，节奏修复优先用短句替换或合并重复段落。估时须容纳所有台词和动作，且不应压低标注来掩盖口播超时。若旧稿已超规格，可逐步压缩，每次修复不得加重超标。"
@@ -1823,7 +1835,7 @@ export function preflightWritingGeneration(ctx: WritingGenerationContext) {
       : "";
   const systemBase =
     ctx.artifactKind === "idea" ? REQUIREMENTS_SYSTEM_BASE : SYSTEM_BASE;
-  const system = `${systemBase}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${repairScopeInstruction}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${factInstruction}${tagInstruction}${skillInstructions}${personalRules}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
+  const system = `${systemBase}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${repairScopeInstruction}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${skillInstructions}${personalRules}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
   return { built, schema, isReview, system, reviewSkill };
 }
 

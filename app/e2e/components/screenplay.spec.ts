@@ -998,6 +998,12 @@ for (const width of [375, 1280]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     const state = snapshot();
+    state.origin = "creation_agent";
+    state.creationPlan = {
+      sourceTaskId: "creation-task-1",
+      contentHash: "creation-plan-hash",
+      text: "第1集：婆媳在饭桌上争执，主角作出选择。",
+    };
     state.settings = {
       ...defaultWritingSettings("short_drama"),
       specification: {
@@ -1040,6 +1046,16 @@ for (const width of [375, 1280]) {
     });
 
     await page.goto("/screenplay.html");
+    await expect(
+      page.getByText("这是创作 Agent 生成的稿件。", { exact: false })
+    ).toBeVisible();
+    await expect(
+      page.getByText("已保存 1/2 集正文。", { exact: false })
+    ).toBeVisible();
+    await expect(
+      page.getByText("正式故事骨架尚未生成。", { exact: false })
+    ).toBeVisible();
+    await page.getByRole("button", { name: "3. 分集写作" }).click();
     await expect(page.getByLabel("传统剧本编辑区")).toHaveValue(script.text);
     await expect(page.getByRole("region", { name: "本单元大纲" })).toHaveCount(
       0

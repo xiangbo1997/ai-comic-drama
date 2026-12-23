@@ -53,6 +53,29 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 describe("shared model web search", () => {
+  it("联网只调用配置的搜索模型，不改写推理模型，失败不改用大模型", async () => {
+    const split = {
+      ...config,
+      extraConfig: {
+        ...config.extraConfig,
+        webSearchModel: "small",
+        webSearchReasoningEffort: "low",
+      },
+    };
+    mocks.fetch.mockResolvedValueOnce(
+      Response.json({ ...result(), model: undefined })
+    );
+    expect((await searchWebWithModel(split, "热点")).model).toBe("small");
+    expect(JSON.parse(mocks.fetch.mock.calls[0][1].body)).toMatchObject({
+      model: "small",
+      reasoning: { effort: "low" },
+    });
+    expect(split.model).toBe("configured-model");
+    mocks.fetch.mockResolvedValueOnce(new Response("busy", { status: 429 }));
+    await expect(searchWebWithModel(split, "热点")).rejects.toThrow("429");
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(mocks.fetch.mock.calls[1][1].body).model).toBe("small");
+  });
   it("uses the configured model and credential, returns final answer, real tool evidence and usage", async () => {
     mocks.fetch.mockResolvedValue(Response.json(result()));
     const report = await searchWebWithModel(config, "找近期梗");

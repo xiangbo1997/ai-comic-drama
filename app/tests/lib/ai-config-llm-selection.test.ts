@@ -63,6 +63,60 @@ describe("LLM configuration selection", () => {
     await expect(getUserLLMConfig("u1", "c1", "not-allowed")).rejects.toThrow();
     expect(mocks.decrypt).not.toHaveBeenCalled();
   });
+  it("历史模型已移除时只用原配置当前已测试的模型，保留模型协议", async () => {
+    mocks.find.mockResolvedValue({
+      ...config(),
+      testStatus: "SUCCESS",
+      selectedModel: "custom",
+    });
+    const history = { projectModel: "retired" };
+    expect(
+      await getUserLLMConfig("u1", "c1", undefined, history)
+    ).toMatchObject({
+      model: "custom",
+      protocol: "claude",
+    });
+    await expect(
+      getUserLLMConfig("u1", "c1", "retired", history)
+    ).rejects.toThrow("可用模型列表");
+  });
+  it("继续使用仍在列表中的项目模型，显式选择优先", async () => {
+    const history = { projectModel: "custom" };
+    expect(
+      await getUserLLMConfig("u1", "c1", undefined, history)
+    ).toMatchObject({
+      model: "custom",
+      protocol: "claude",
+    });
+    expect(
+      await getUserLLMConfig("u1", "c1", "gpt-listed", history)
+    ).toMatchObject({
+      model: "gpt-listed",
+      protocol: "openai",
+    });
+  });
+  it("旧配置没有额外模型列表时允许使用当前已测试的模型", async () => {
+    mocks.find.mockResolvedValue({
+      ...config(),
+      testStatus: "SUCCESS",
+      customModels: [],
+      provider: { ...config().provider, models: [] },
+    });
+    expect(
+      await getUserLLMConfig("u1", "c1", undefined, { projectModel: "retired" })
+    ).toMatchObject({ model: "original" });
+    expect(mocks.find).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    { testStatus: "FAILED" },
+    { testStatus: "SUCCESS", selectedModel: null },
+  ])("项目模型失效且没有可用替代时拒绝调用 %j", async (change) => {
+    mocks.find.mockResolvedValue({ ...config(), ...change });
+    await expect(
+      getUserLLMConfig("u1", "c1", undefined, { projectModel: "retired" })
+    ).rejects.toThrow();
+    expect(mocks.decrypt).not.toHaveBeenCalled();
+  });
   it("accepts the current saved model even when legacy model lists are empty", async () => {
     mocks.find.mockResolvedValue({
       ...config(),

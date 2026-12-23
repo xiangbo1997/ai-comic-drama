@@ -34,6 +34,7 @@ export default function DashboardShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const creationWorkspace = pathname === "/creation-agent";
   const isCurrent = (href: string) =>
     pathname === href ||
     pathname.startsWith(`${href}/`) ||
@@ -43,7 +44,9 @@ export default function DashboardShell({
     (href === "/video-generation" && /^\/editor\/[^/]+$/.test(pathname));
 
   return (
-    <div className="bg-background text-foreground min-h-screen">
+    <div
+      className={`bg-background text-foreground min-h-screen ${creationWorkspace ? "md:flex md:h-dvh md:min-h-0 md:flex-col" : ""}`}
+    >
       {/* Header */}
       <header className="border-border border-b px-4 py-3 sm:px-6">
         <div className="container mx-auto flex items-center justify-between">
@@ -114,7 +117,15 @@ export default function DashboardShell({
       </nav>
 
       {/* Main Content */}
-      <main>{children}</main>
+      <main
+        className={
+          creationWorkspace
+            ? "md:min-h-0 md:flex-1 md:overflow-auto"
+            : undefined
+        }
+      >
+        {children}
+      </main>
     </div>
   );
 }

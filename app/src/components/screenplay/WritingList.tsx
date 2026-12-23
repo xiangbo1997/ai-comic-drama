@@ -197,6 +197,11 @@ export function WritingList() {
                   <p className="text-muted-foreground mt-2 text-xs">
                     {specificationLabel(workspace.settings)}
                   </p>
+                  {workspace.origin === "creation_agent" && (
+                    <p className="text-primary mt-2 text-xs">
+                      创作 Agent 生成稿 · 仍需按阶段审核
+                    </p>
+                  )}
                   <p className="mt-5 text-sm">
                     {p
                       ? `正文 ${p.scripts}/${p.total} · 已审 ${p.reviewed}/${p.total}`

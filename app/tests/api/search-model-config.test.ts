@@ -63,6 +63,21 @@ describe("shared search model configuration", () => {
   });
   it("changing capability or model invalidates old connectivity evidence", async () => {
     expect(
+      (await put({ extraConfig: { webSearchModel: "bad\nmodel" } })).status
+    ).toBe(400);
+    await put({ extraConfig: { webSearchModel: "search-mini" } });
+    expect(m.update).toHaveBeenLastCalledWith({
+      where: { id: "search-config" },
+      data: expect.objectContaining({
+        testStatus: null,
+        lastTestedAt: null,
+        extraConfig: expect.objectContaining({
+          webSearchModel: "search-mini",
+          unrelated: "preserve",
+        }),
+      }),
+    });
+    expect(
       (await put({ extraConfig: { webSearchTransport: "off" } })).status
     ).toBe(200);
     expect(m.update).toHaveBeenLastCalledWith({

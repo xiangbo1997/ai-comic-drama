@@ -11,9 +11,11 @@ import {
 
 const log = createLogger("api:creation-conversation");
 const ThreadZ = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/u);
+const SessionZ = z.string().uuid().optional();
 const MessageZ = z
   .object({
     thread: ThreadZ,
+    sessionId: SessionZ,
     requestId: z.string().uuid(),
     retryToken: z.string().uuid().optional(),
     seriesId: ThreadZ.optional(),
@@ -32,9 +34,14 @@ export async function GET(request: NextRequest) {
   );
   if (!thread.success)
     return NextResponse.json({ error: "会话编号无效" }, { status: 400 });
+  const chat = SessionZ.safeParse(
+    request.nextUrl.searchParams.get("session") ?? undefined
+  );
+  if (!chat.success)
+    return NextResponse.json({ error: "会话编号无效" }, { status: 400 });
   try {
     return NextResponse.json(
-      await readCreationConversation(session.user.id, thread.data),
+      await readCreationConversation(session.user.id, thread.data, chat.data),
       { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (error) {
