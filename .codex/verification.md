@@ -3772,3 +3772,10 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 线上版本 `director-craft-rebuild-20261223-EDWWrITAaZPIHvsPWzNjs`、BUILD_ID `EDWWrITAaZPIHvsPWzNjs`。本机和公网 `/api/health` 均 HTTP 200 并返回 `ok: true`。14 项路由/鉴权检查和 4 项静态资源哈希检查通过。
 - Web PID `3305720`，screenplay worker PID `547995`，asset worker PID `153581`。任务门禁结果为 `0|0|0|0|0|0|0`。当前线上 bundle 可检索到导演制作契约文本。
 - 回滚目录 `/backup/ai-comic-director-craft-rebuild-20261223T050358Z` 的 `original.next/BUILD_ID` 为 `EfJN5GzVFuBUCibULdn_p`，对应替换前线上版本。`git diff --check` 覆盖本次记录和剧本/分镜改动范围通过。
+
+## 2026-12-23 生产批次确认路由补提交验证
+
+- [x] 补回 `app/src/app/api/creation-agent/production-batches/route.ts`，与 `ProductionBatchesPanel` 的 POST 地址一致，并复用现有 `confirmProductionBatches` 服务。
+- [x] `pnpm exec prettier --check src/app/api/creation-agent/production-batches/route.ts` 通过。
+- [x] `pnpm exec vitest run tests/services/creation-batches.test.ts` 通过，3 项。
+- [x] 提交钩子中的 Prettier 和 ESLint 通过，补充提交已推送到 `origin/release/shotcraft-p2-p4-20261220`。
