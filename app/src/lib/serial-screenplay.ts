@@ -65,7 +65,17 @@ const auditItem = z.object({
   fix: z.string().trim().max(600),
 });
 export type SerialAuditItem = z.infer<typeof auditItem>;
+// 仅含本地校验结果，允许随同一稿的重试请求反馈，不携带模型原文。
+export class SerialAuditError extends Error {}
 export function readSerialAudit(raw: string, drafts: SerialDraft[]) {
+  let report: unknown;
+  try {
+    report = parseLooseJSON(raw);
+  } catch {
+    throw new SerialAuditError(
+      "审读报告不是完整的 JSON 对象，请重新提交逐集报告。"
+    );
+  }
   const result = z
     .object({
       items: z.array(
@@ -75,25 +85,42 @@ export function readSerialAudit(raw: string, drafts: SerialDraft[]) {
         })
       ),
     })
-    .safeParse(parseLooseJSON(raw));
-  if (
-    !result.success ||
-    !drafts.length ||
-    result.data.items.length !== drafts.length
-  )
-    throw Error("审读缺集或引文未命中当前正文，请重试审读。");
+    .safeParse(report);
+  if (!result.success) {
+    const [, index, field] = result.error.issues[0].path;
+    const problem =
+      typeof index === "number" &&
+      drafts[index] &&
+      typeof field === "string" &&
+      ["line", "episode", "quote", "verdict", "fix"].includes(field)
+        ? `第 ${drafts[index].episode} 集的 ${field} 字段不符合格式`
+        : "items 必须为逐集报告数组";
+    throw new SerialAuditError(`审读报告无效，${problem}，请重试审读。`);
+  }
+  if (!drafts.length || result.data.items.length !== drafts.length)
+    throw new SerialAuditError(
+      `审读报告应有 ${drafts.length} 集，收到 ${result.data.items.length} 条，请按顺序逐集提交。`
+    );
   return result.data.items.map(({ line, quote, ...item }, i) => {
     const draft = drafts[i];
     // 新审读只传行号，原文由当前稿提取。旧报告仍按逐字引文校验。
-    const evidence = line ? serialLines(draft.text)[line - 1] : quote;
+    if (item.episode !== draft.episode)
+      throw new SerialAuditError(
+        `审读报告第 ${i + 1} 条应为第 ${draft.episode} 集，请按集序提交。`
+      );
+    const lines = serialLines(draft.text);
+    const evidence = line ? lines[line - 1] : quote;
+    if (!evidence || !auditItem.shape.quote.safeParse(evidence).success)
+      throw new SerialAuditError(
+        `审读第 ${draft.episode} 集的行号或证据无效，请选第 2 至 ${lines.length} 行中一条 4 至 160 字的动作或对白。`
+      );
     if (
-      item.episode !== draft.episode ||
-      !evidence ||
       (quote !== undefined && quote !== evidence) ||
       !draft.text.includes(evidence)
-    ) {
-      throw Error("审读缺集或引文未命中当前正文，请重试审读。");
-    }
+    )
+      throw new SerialAuditError(
+        `审读第 ${draft.episode} 集的引文不匹配，请只返回原文行号。`
+      );
     return auditItem.parse({ ...item, quote: evidence });
   });
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { timingLabel } from "@/lib/creation-duration";
 import { useState, type ReactNode } from "react";
 
 import {
@@ -241,7 +242,7 @@ export function WritingSettingsForm({
           spec.medium === "short_drama" && (
             <span className="text-muted-foreground ml-2 text-xs font-normal">
               {WRITING_TECHNIQUES[value.technique ?? "live_drama"].label} ·{" "}
-              {spec.episodeCount} 集 · 每集 {spec.targetEpisodeSeconds} 秒
+              {spec.episodeCount} 集 · 每集 {timingLabel(spec)}
             </span>
           )}
       </summary>
@@ -323,14 +324,22 @@ export function WritingSettingsForm({
                   }
                 />
                 <NumberField
-                  label="单集目标时长（秒）"
+                  label={
+                    spec.secondsRange
+                      ? "参考秒数（修改后改用固定目标）"
+                      : "单集目标时长（秒）"
+                  }
                   value={spec.targetEpisodeSeconds}
                   min={shortDramaSpec.shape.targetEpisodeSeconds.minValue!}
                   max={shortDramaSpec.shape.targetEpisodeSeconds.maxValue!}
                   disabled={disabled}
                   onChange={(n) =>
                     update({
-                      specification: { ...spec, targetEpisodeSeconds: n },
+                      specification: {
+                        ...spec,
+                        targetEpisodeSeconds: n,
+                        secondsRange: undefined,
+                      },
                     })
                   }
                 />

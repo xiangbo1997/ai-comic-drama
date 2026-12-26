@@ -1,5 +1,11 @@
+import { ownedMuseMedia, loadMuseMedia } from "./video-board-muse";
+import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
 import { qualityGuidance, type QualityReview } from "@/lib/video-quality";
 import { videoBoardCardInputHash } from "./video-board-store";
+import { silentBatch, type EpisodeRetake } from "./creation-episode-retake";
+import { nativeDialogue } from "./creation-episode-direction";
+import type { TimedDocument } from "@/lib/timed-storyboard";
+import { verifyDirectorSource } from "./screenplay/storyboard";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -30,6 +36,7 @@ import {
   lockVideoBoard,
   readVideoBoardRow,
   requireVideoBoardProject,
+  saveVideoBoardWorkspace,
   validateVideoBoardReferences,
 } from "./video-board-store";
 import { resolveVideoBoardImage } from "./video-board-media";
@@ -79,7 +86,7 @@ type Snapshot = {
   predecessorHash?: string;
   boardVersion: number;
   inputHash: string;
-  soundStrategy: "picture-only" | "post-production";
+  soundStrategy: "picture-only" | "post-production" | "native";
   voiceManifest?: { references: VideoBoardReference[] };
 };
 
@@ -92,7 +99,9 @@ function assertFrozenCompilation(snapshot: Snapshot) {
   if (snapshot.compilerVersion === "video-board-mentions-v1") return;
   if (
     (snapshot.compilerVersion !== "video-board-mentions-v2" &&
-      snapshot.compilerVersion !== "video-board-mentions-v3") ||
+      snapshot.compilerVersion !== "video-board-mentions-v3" &&
+      snapshot.compilerVersion !== "video-board-muse-v4" &&
+      snapshot.compilerVersion !== "video-board-muse-v5") ||
     !snapshot.submissionPrompt ||
     !Array.isArray(snapshot.referenceManifest)
   )
@@ -100,17 +109,23 @@ function assertFrozenCompilation(snapshot: Snapshot) {
       "生成输入的图片用途快照缺失，请重新核对后生成",
       409
     );
-  const expected = compileVideoBoardPrompt(
-    snapshot.card.prompt,
-    snapshot.card.references,
-    {
-      startImageReferenceId: snapshot.card.startImageReferenceId,
-      direction: snapshot.card.direction,
-      slotOffset: snapshot.card.predecessorCardId ? 1 : 0,
-      compilerVersion: snapshot.compilerVersion,
-    }
-  );
+  const expected =
+    snapshot.compilerVersion === "video-board-muse-v5"
+      ? compileVideoBoardCardPrompt(snapshot.card, snapshot.protocol)
+      : compileVideoBoardPrompt(
+          snapshot.card.prompt,
+          snapshot.card.references,
+          {
+            startImageReferenceId: snapshot.card.startImageReferenceId,
+            direction: snapshot.card.direction,
+            slotOffset: snapshot.card.predecessorCardId ? 1 : 0,
+            compilerVersion: snapshot.compilerVersion,
+          }
+        );
   if (
+    expected.compilerVersion !== snapshot.compilerVersion ||
+    Boolean(snapshot.card.muse) !==
+      (snapshot.compilerVersion === "video-board-muse-v5") ||
     expected.sourcePrompt !== snapshot.sourcePrompt ||
     expected.compiledPrompt !== snapshot.compiledPrompt ||
     expected.submissionPrompt !== snapshot.submissionPrompt ||
@@ -180,6 +195,8 @@ export async function readVideoBoardResult(
   )
     throw new WritingHttpError("视频结果不存在或尚未完成", 404);
   // 撤审或失去权限的旧媒体不因历史任务快照而绕过当前校验。
+  for (const ref of result.snapshot.card.muse?.media ?? [])
+    await ownedMuseMedia(db, userId, result.projectId, ref);
   for (const ref of result.snapshot.attachments)
     await resolveVideoBoardImage(userId, result.projectId, ref, db);
   if (result.snapshot.soundStrategy === "post-production") {
@@ -267,10 +284,11 @@ export async function listVideoBoardGenerations(
       cardId: group.cardId,
       operationId: group.operationId,
       repair:
-        group.snapshot.soundStrategy === "picture-only"
+        group.snapshot.soundStrategy !== "post-production"
           ? group.snapshot.repair
           : undefined,
       cardVersion: group.cardVersion,
+      targetSeconds: group.snapshot.card.duration,
       status,
       error: group.error,
       createdAt: group.createdAt.toISOString(),
@@ -301,7 +319,16 @@ export async function listVideoBoardGenerations(
 export async function submitVideoBoardGeneration(
   userId: string,
   projectId: string,
-  request: GenerateRequest
+  request: GenerateRequest,
+  agent?: {
+    budget: number;
+    model: string;
+    protocol: string;
+    sourceId: string;
+    scope: string;
+    document: TimedDocument;
+    revision?: EpisodeRetake;
+  }
 ) {
   await requireVideoBoardProject(userId, projectId);
   const requestHash = assetHash(request);
@@ -316,7 +343,11 @@ export async function submitVideoBoardGeneration(
   const row = await readVideoBoardRow(projectId);
   if (!row || row.version !== request.expectedVersion)
     throw new WritingHttpError("画板已更新，请先保存当前提示词并重新读取", 409);
-  const document = videoBoardDocumentSchema.parse(row.document);
+  const originalDocument = videoBoardDocumentSchema.parse(row.document);
+  const revision = agent?.revision;
+  const document = revision
+    ? videoBoardDocumentSchema.parse(revision.document)
+    : originalDocument;
   const cards = request.cardIds.map((id) =>
     document.cards.find((c) => c.id === id)
   );
@@ -441,6 +472,14 @@ export async function submitVideoBoardGeneration(
         resolveVideoBoardImage(userId, projectId, ref)
       )
     );
+    if (config.protocol === "muse2api" && (card.muse || resolved.length > 5))
+      await loadMuseMedia(
+        userId,
+        projectId,
+        card.muse ?? { media: [] },
+        resolved,
+        false
+      );
     const safety = await contentSafetyMiddleware(
       compiled.submissionPrompt,
       "video"
@@ -475,7 +514,7 @@ export async function submitVideoBoardGeneration(
         protocol: config.protocol,
         model: config.model,
       }),
-      boardVersion: row.version,
+      boardVersion: row.version + (revision ? 1 : 0),
       inputHash: assetHash({
         card,
         compiled,
@@ -484,12 +523,42 @@ export async function submitVideoBoardGeneration(
         protocol: config.protocol,
         parentResultId,
       }),
-      soundStrategy: "picture-only",
+      soundStrategy:
+        card.prompt.includes(nativeDialogue) ||
+        card.muse?.media.some((r) => r.kind === "audio")
+          ? "native"
+          : "picture-only",
     };
     prepared.push({ card, snapshot, cost });
   }
   await prisma.$transaction(
     async (db) => {
+      if (agent) {
+        // 与分镜交接按同一顺序加锁，确认期间改稿、涨价或换模型均不得扣费。
+        await verifyDirectorSource(userId, agent.document, db);
+        await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`timed-storyboard:${userId}:${agent.scope}`}, 0))`;
+        const source = await db.timedStoryboardRevision.findFirst({
+          where: { userId, scope: agent.scope },
+          orderBy: { version: "desc" },
+          select: { id: true },
+        });
+        if (
+          source?.id !== agent.sourceId ||
+          prepared.some(
+            ({ snapshot }) =>
+              snapshot.model !== agent.model ||
+              snapshot.protocol !== agent.protocol
+          ) ||
+          prepared.reduce(
+            (sum, { cost, card }) => sum + cost * (card.candidateCount ?? 1),
+            0
+          ) !== agent.budget
+        )
+          throw new WritingHttpError(
+            "分镜、模型或费用已变化，请重新核价。",
+            409
+          );
+      }
       await lockVideoBoard(db, projectId);
       await requireVideoBoardProject(userId, projectId, db);
       const duplicate = await db.$queryRaw<
@@ -502,6 +571,59 @@ export async function submitVideoBoardGeneration(
       }
       if ((await readVideoBoardRow(projectId, db))?.version !== row.version)
         throw new WritingHttpError("画板保存版本发生变化，请重新核对", 409);
+      if (agent) {
+        if (revision) {
+          // 旧版无声画板只允许按本次报价升级一次，画板保存与扣费同一事务，任何冲突整体回滚。
+          if (
+            request.repair ||
+            prepared.length !== originalDocument.cards.length ||
+            revision.batch !==
+              (await silentBatch(
+                db,
+                userId,
+                projectId,
+                originalDocument,
+                row.version
+              ))
+          )
+            throw new WritingHttpError(
+              "原片或审核已变化，请重新核对本集。",
+              409
+            );
+          const saved = await saveVideoBoardWorkspace(
+            userId,
+            projectId,
+            {
+              operationId: request.operationId,
+              expectedVersion: row.version,
+              document,
+            },
+            db,
+            "revision"
+          );
+          if (
+            saved.version !== row.version + 1 ||
+            assetHash(saved.document) !== assetHash(document)
+          )
+            throw new WritingHttpError(
+              "本集画板或参考图已变化，请重新核价。",
+              409
+            );
+        } else {
+          const prior = await db.$queryRaw<
+            { id: string }[]
+          >`SELECT id FROM "VideoBoardGeneration" WHERE "userId"=${userId} AND "projectId"=${projectId} LIMIT 1`;
+          if (prior.length)
+            throw new WritingHttpError("已有视频回执，请核对原任务。", 409);
+        }
+        await validateVideoBoardReferences(
+          userId,
+          projectId,
+          document,
+          db,
+          true
+        );
+      }
       if (repair) {
         const latest = await db.$queryRaw<
           QualityReview[]
@@ -726,6 +848,16 @@ export async function runOneVideoBoardGeneration(
     const video = await generatePrivateShotVideo({
       workflow: "video-board",
       userId: group.userId,
+      muse:
+        snapshot.card.muse && !submitted
+          ? await loadMuseMedia(
+              group.userId,
+              group.projectId,
+              snapshot.card.muse,
+              resolved,
+              true
+            )
+          : undefined,
       config,
       prompt: snapshot.submissionPrompt ?? snapshot.compiledPrompt,
       referencePromptCompiled: Boolean(snapshot.submissionPrompt),
@@ -756,6 +888,8 @@ export async function runOneVideoBoardGeneration(
     await prisma.$transaction(
       async (db) => {
         await requireVideoBoardProject(group.userId, group.projectId, db);
+        for (const ref of snapshot.card.muse?.media ?? [])
+          await ownedMuseMedia(db, group.userId, group.projectId, ref);
         for (const ref of snapshot.attachments)
           await resolveVideoBoardImage(group.userId, group.projectId, ref, db);
         const completed =

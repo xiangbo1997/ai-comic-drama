@@ -8,6 +8,7 @@ import {
   savePrivateAssetImage,
 } from "./assets/private-media";
 import {
+  type AssetTransaction,
   assetTransaction,
   lockAsset,
   registerAssetMedia,
@@ -22,57 +23,55 @@ type Source = {
   characterId?: string;
 };
 
-/**
- * 资产提取决策完成后，隐藏没有连戏价值的候选资产。
- *
- * 创建阶段会先保存完整候选清单，便于审核回溯。只有通过提取 Agent
- * 选择的资产继续留在资产库，未选择项采用软删除，历史回执仍可追溯。
- * 已被其他作品采用的资产保留，避免清理动作破坏已有作品。
- */
-export async function pruneCreationAssets(
+/** 只撤销旧版零集计划对同一批初始档案的误删。部分匹配时整批退出，保留人工改动。 */
+export async function restoreSkippedCreationAssets(
+  tx: AssetTransaction,
   userId: string,
   runId: string,
-  assetIds: readonly string[],
-  keptAssetIds: readonly string[]
+  ids: string[],
+  deletedAt: Date
 ) {
-  const all = [...new Set(assetIds)];
-  const kept = new Set(keptAssetIds);
-  const candidates = all.filter((id) => !kept.has(id));
-  if (!candidates.length) return { deleted: 0, preservedAdopted: 0 };
-  return assetTransaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`creation-assets:${userId}:${runId}`}, 0))`;
-    for (const id of candidates) {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"library-asset:" + id}, 0))`;
-    }
-    const rows = await tx.libraryAsset.findMany({
-      where: {
-        userId,
-        id: { in: candidates },
-        deletedAt: null,
-        operationId: { startsWith: `creation:${runId}:asset:` },
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`creation-assets:${userId}:${runId}`}, 0))`;
+  for (const id of [...ids].sort()) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"library-asset:" + id}, 0))`;
+  }
+  const where = {
+    userId,
+    id: { in: ids },
+    projectId: null,
+    version: 2,
+    deletedAt,
+    operationId: { startsWith: `creation:${runId}:asset:` },
+    instances: { none: {} },
+  };
+  const rows = await tx.libraryAsset.findMany({
+    where,
+    select: {
+      currentRevisionId: true,
+      revisions: {
+        select: { id: true },
+        where: {
+          number: 1,
+          AND: [
+            { source: { path: ["kind"], equals: "creation_agent" } },
+            { source: { path: ["runId"], equals: runId } },
+          ],
+        },
       },
-      select: { id: true },
-    });
-    const adopted = await tx.libraryAssetInstance.findMany({
-      where: { userId, assetId: { in: rows.map((row) => row.id) } },
-      select: { assetId: true },
-      distinct: ["assetId"],
-    });
-    const adoptedIds = new Set(adopted.map((row) => row.assetId));
-    const removable = rows
-      .map((row) => row.id)
-      .filter((id) => !adoptedIds.has(id));
-    const deleted = removable.length
-      ? await tx.libraryAsset.updateMany({
-          where: { userId, id: { in: removable }, deletedAt: null },
-          data: { deletedAt: new Date(), version: { increment: 1 } },
-        })
-      : { count: 0 };
-    return {
-      deleted: deleted.count,
-      preservedAdopted: adoptedIds.size,
-    };
+    },
   });
+  if (
+    !ids.length ||
+    rows.length !== ids.length ||
+    rows.some((row) => row.revisions[0]?.id !== row.currentRevisionId)
+  )
+    throw Error("原资产或删除批次已变化，未恢复任何档案。");
+  const changed = await tx.libraryAsset.updateMany({
+    where,
+    data: { deletedAt: null, version: { increment: 1 } },
+  });
+  if (changed.count !== ids.length) throw Error("资产有更新，已撤销恢复。");
+  return changed.count;
 }
 
 async function imageBytes(url: string) {

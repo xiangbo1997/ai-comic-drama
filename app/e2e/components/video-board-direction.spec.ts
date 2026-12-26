@@ -4,7 +4,7 @@ import type { VideoBoardDocument } from "../../src/lib/video-board";
 const original =
   "分镜1（3秒）：林昭到达渡口。\n分镜2（5秒）：摊开手心露出钥匙。";
 
-async function mockDirectorBoard(page: Page) {
+async function mockDirectorBoard(page: Page, agent = false) {
   const defaults = { duration: 8, aspectRatio: "9:16" } as const;
   let saved: VideoBoardDocument = {
     name: "导演设置验证",
@@ -13,7 +13,14 @@ async function mockDirectorBoard(page: Page) {
       {
         id: "first",
         title: "渡口",
-        prompt: original,
+        prompt: agent
+          ? "镜头 1：\n本镜资产：@钥匙-1 @渡口-1\n手持钥匙。"
+          : original,
+        ...(agent && {
+          direction: {
+            shots: [{ seconds: 8, referenceIds: ["prop", "location"] }],
+          },
+        }),
         sourceSceneIds: [],
         references: [
           {
@@ -76,7 +83,26 @@ async function mockDirectorBoard(page: Page) {
       return route.fulfill({ json: { prompt: original + "缓慢推近。" } });
     }
     if (path.endsWith("/configs"))
-      return route.fulfill({ json: { configs: [] } });
+      return route.fulfill({
+        json: {
+          configs: agent
+            ? [
+                {
+                  id: "muse",
+                  selectedModel: "muse-video",
+                  isDefault: true,
+                  testStatus: "SUCCESS",
+                  provider: {
+                    category: "VIDEO",
+                    name: "Muse",
+                    apiProtocol: "muse2api",
+                    models: [],
+                  },
+                },
+              ]
+            : [],
+        },
+      });
     if (path.includes("/media/"))
       return route.fulfill({
         contentType: "image/svg+xml",
@@ -88,6 +114,60 @@ async function mockDirectorBoard(page: Page) {
 }
 
 for (const width of [375, 1440]) {
+  test(`创作画板 ${width} 默认 Muse 逐镜 @ 编号、引用冲突拦截与刷新恢复`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const { state } = await mockDirectorBoard(page, true);
+    await page.goto("/video-board.html");
+    const card = page.getByRole("article", { name: "生成卡 1", exact: true });
+    const check = async () => {
+      await expect(card.getByLabel("卡片提示词")).toHaveValue(
+        /本镜资产：@钥匙-1 @渡口-1/
+      );
+      await card.getByText("核对提交图片和提示词", { exact: true }).click();
+      const list = card.getByRole("list", { name: "送出图片与用途" });
+      await expect(list).toContainText("图1 · 渡口 · @Image1");
+      await expect(list.locator("..").locator("pre")).toContainText(
+        "本镜资产：@Image2 @Image1"
+      );
+      await expect(
+        card.getByRole("button", { name: "生成本卡视频", exact: true })
+      ).toBeEnabled();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth
+        )
+      ).toBe(true);
+    };
+    await check();
+    await page.getByLabel("自动保存").uncheck();
+    await card
+      .getByText("导演设置 · 站位与镜头", { exact: false })
+      .first()
+      .click();
+    await card.getByRole("checkbox", { name: /渡口/ }).uncheck();
+    await expect(card).toContainText("引用和导演设置不一致");
+    await expect(
+      card.getByRole("button", { name: "生成本卡视频", exact: true })
+    ).toBeDisabled();
+    await card.getByRole("checkbox", { name: /渡口/ }).check();
+    await expect(
+      card.getByRole("button", { name: "生成本卡视频", exact: true })
+    ).toBeEnabled();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          localStorage.getItem("video-board-draft/board-project")
+        )
+      )
+      .toBeNull();
+    await page.reload();
+    await check();
+    expect(state().version).toBe(1);
+    expect(state().generated).toBe(0);
+  });
+
   test(`视频导演 ${width} 逐镜选图、时长拦截、提交预览及刷新恢复`, async ({
     page,
   }) => {
@@ -272,4 +352,74 @@ for (const width of [375, 1440]) {
     await expect(director.getByLabel("道具朝向")).toHaveValue("齿尖朝外");
     expect(mock.state().generated).toBe(0);
   });
+}
+
+for (const width of [375, 1440]) {
+  test(
+    width + "px Muse 混合附件授权、重试、首尾冲突与刷新",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 880 });
+      const { state } = await mockDirectorBoard(page, true);
+      let uploads = 0;
+      await page.route("**/video-board/media**", async (route) => {
+        if (route.request().method() !== "POST")
+          return route.fulfill({ status: 204 });
+        uploads++;
+        if (uploads === 1)
+          return route.fulfill({
+            status: 422,
+            json: { error: "音频不可用，请重试" },
+          });
+        return route.fulfill({
+          json: {
+            media: {
+              id: "c33a9ac4-8338-48ca-9ec4-8e52d18b2298",
+              kind: "audio",
+              name: "声线.wav",
+              contentHash: "a".repeat(64),
+            },
+          },
+        });
+      });
+      await page.goto("/video-board.html");
+      await page.getByLabel("自动保存").uncheck();
+      const card = page.getByRole("article", { name: "生成卡 1", exact: true });
+      await card.getByText(/Muse 声音、视频与首尾帧/).click();
+      await card.getByLabel("选择 Muse 参考附件").setInputFiles({
+        name: "声线.wav",
+        mimeType: "audio/wav",
+        buffer: Buffer.from("fixture"),
+      });
+      const upload = card.getByRole("button", { name: "上传并关联本卡" });
+      await expect(upload).toBeDisabled();
+      await card.getByLabel(/我已获授权/).check();
+      await upload.click();
+      await expect(card).toContainText("音频不可用，请重试");
+      await upload.click();
+      await card.getByPlaceholder("角色名（留空用于本段）").fill("林昭");
+      await card.getByLabel("结束画面引导").selectOption("location");
+      await expect(
+        card.getByRole("button", { name: "生成本卡视频", exact: true })
+      ).toBeDisabled();
+      await card.getByText("本卡设置、空间锚点与故事版").click();
+      await card.getByLabel("起画图").selectOption("prop");
+      await expect(
+        card.getByRole("button", { name: "生成本卡视频", exact: true })
+      ).toBeEnabled();
+      await page.getByRole("button", { name: "保存画板", exact: true }).click();
+      await expect.poll(() => state().version).toBe(2);
+      await page.reload();
+      await card.getByText("核对提交图片和提示词", { exact: true }).click();
+      await expect(card.locator("pre").last()).toContainText(
+        "@Audio1 仅参考角色「林昭」"
+      );
+      await expect(card.locator("pre").last()).toContainText("向 @Image2");
+      expect(state().generated).toBe(0);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth
+        )
+      ).toBe(true);
+    }
+  );
 }

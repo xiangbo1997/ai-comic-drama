@@ -113,7 +113,7 @@ it("逐剧保存解析结果，只排队一次，并持久化可复用的套装�
   const source = {
     kind: "upload" as const,
     filename: "老字号.txt",
-    text: "林秀兰拿着铜钥匙回到老店后厨。",
+    text: "林秀兰拿着铜钥匙回到老店后厨。特写铜钥匙。老店后厨再次入镜。",
   };
   const configs = await Promise.all(
     (["LLM", "IMAGE"] as const).map(async (category) => {

@@ -301,7 +301,8 @@ function stageLabel(stage: DirectorStage) {
 }
 
 export function createDirectorSession(
-  request: DirectorRequest
+  request: DirectorRequest,
+  stage: DirectorStage = stageFor(request.objective)
 ): DirectorSession {
   const now = new Date().toISOString();
   const requiresConfirmation = request.confirmation === "needed";
@@ -310,7 +311,7 @@ export function createDirectorSession(
     { id: "inspect", label: "核对项目事实与依赖", status: "running" },
     {
       id: "decide",
-      label: `作出${stageLabel(stageFor(request.objective))}决策`,
+      label: `作出${stageLabel(stage)}决策`,
       status: "pending",
     },
     {
@@ -323,7 +324,7 @@ export function createDirectorSession(
     request,
     plan: {
       id: randomUUID(),
-      stage: stageFor(request.objective),
+      stage,
       objective: request.objective,
       status: "running",
       requiresConfirmation,
@@ -338,7 +339,7 @@ export function createDirectorSession(
       {
         id: randomUUID(),
         type: "understood",
-        message: `已识别为${stageLabel(stageFor(request.objective))}请求，目标是${request.objective.slice(0, 900)}`,
+        message: `已识别为${stageLabel(stage)}请求，目标是${request.objective.slice(0, 900)}`,
         createdAt: now,
       },
       {

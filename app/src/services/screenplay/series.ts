@@ -263,6 +263,7 @@ async function prepareRun(
         audience: settings.tags.join("、").slice(0, 100) || "短剧观众",
         episodeCount: spec.episodeCount,
         seconds: spec.targetEpisodeSeconds,
+        ...(spec.secondsRange && { secondsRange: spec.secondsRange }),
       };
       const output = writingJson({
         status: "ready",

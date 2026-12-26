@@ -14,7 +14,7 @@ import type { CreationShotReceipt } from "@/lib/creation-conversation";
 import type { CreationStage } from "@/lib/creation-production";
 import {
   archiveSeriesImage,
-  pruneCreationAssets,
+  restoreSkippedCreationAssets,
 } from "./creation-series-assets";
 import { randomUUID } from "node:crypto";
 import {
@@ -72,6 +72,8 @@ import {
 
 const logger = createLogger("creation-series");
 const KIND = "creation_series_run";
+const NO_EPISODES =
+  "尚未交接制作分集。请先在创作 Agent 完成分镜交接，再核对全剧制作计划。";
 type Stage =
   | "waiting_script"
   | "planning"
@@ -191,7 +193,11 @@ function receipt(row: GenerationTask): CreationReceipt {
   const credits = total(state);
   const current = state.episodes.find((e) => !e.download && !e.parked);
   const drafts = state.episodes.filter((e) => e.unconfirmed).length;
-  const status: Stage = state.stop ? "stopping" : state.status;
+  const status: Stage = state.stop
+    ? "stopping"
+    : count === 0 && state.status !== "stopped"
+      ? "blocked"
+      : state.status;
   const summary = {
     waiting_script:
       "正在生成剧本、审核剧情和整理分镜。完成后自动核对全剧制作计划。",
@@ -235,7 +241,9 @@ function receipt(row: GenerationTask): CreationReceipt {
       "/" +
       count +
       " 集。可继续全剧制作。",
-    blocked: "全剧制作暂停。" + (state.error ?? "请核对当前集后继续。"),
+    blocked:
+      "全剧制作暂停。" +
+      (count === 0 ? NO_EPISODES : (state.error ?? "请核对当前集后继续。")),
     failed: "全剧制作未完成。" + (state.error ?? "请重试。"),
     completed:
       "全剧已完成，共 " + completed + " 集。每集均可单独打开或下载 MP4。",
@@ -335,6 +343,7 @@ async function confirmSeriesQuote(
     state.stop
   )
     return { text: "这份全剧计划已变化或已经处理，请查看当前制作进度。" };
+  if (!state.episodes.length) return { text: NO_EPISODES };
   if (budget !== undefined && budget < total(state))
     return { text: "给出的上限低于当前计划，未启动制作。请核对计划。" };
   const account = await tx.user.findUniqueOrThrow({
@@ -372,14 +381,111 @@ export async function confirmLockedSeriesQuote(
   );
 }
 
+// 仅供服务端核对历史事故。对话意图、模型工具和公开接口均不接受恢复指令。
+type RestoreAssets = {
+  command: "series";
+  seriesAction: "restore_assets";
+  seriesId: string;
+  deletedAt: Date;
+};
+
+async function restoreZeroEpisodePlan(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  original: Pick<GenerationTask, "id" | "output">,
+  previous: GenerationTask | null,
+  request: RestoreAssets
+): Promise<CreationReceipt> {
+  const source = original.output as unknown as CreationRun;
+  const result = source?.result;
+  const ids = result?.assetIds;
+  const state = previous && stateOf(previous);
+  const at = request.deletedAt;
+  if (
+    !previous ||
+    previous.id !== request.seriesId ||
+    previous.status !== "COMPLETED" ||
+    !(at instanceof Date) ||
+    !Number.isFinite(at.getTime()) ||
+    at < previous.createdAt ||
+    at > previous.updatedAt ||
+    !state ||
+    state.status !== "completed" ||
+    state.stop ||
+    state.lease ||
+    state.confirmedAt ||
+    state.episodes.length ||
+    state.selectedAssetIds?.length !== 0 ||
+    source.status !== "ready" ||
+    source.workflow !== "screenplay" ||
+    !result ||
+    result.episodes.length ||
+    !source.writingWorkspaceId ||
+    source.writingWorkspaceId !== result.screenplayId ||
+    result.storyboardId !== "screenplay:" + source.writingWorkspaceId ||
+    !ids?.length ||
+    new Set(ids).size !== ids.length ||
+    state.assetDecisions?.length !== ids.length ||
+    new Set(state.assetDecisions.map((d) => d.assetId)).size !== ids.length ||
+    state.assetDecisions.some(
+      (d) =>
+        !d.assetId ||
+        !ids.includes(d.assetId) ||
+        d.selected !== false ||
+        d.occurrences !== 0 ||
+        d.shots?.length !== 0
+    )
+  )
+    throw Error("原任务与零集误删记录不符，未恢复任何档案。");
+  await tx.writingWorkspace.findFirstOrThrow({
+    where: {
+      id: source.writingWorkspaceId,
+      userId,
+      deletedAt: null,
+      operationId: "creation:" + original.id,
+    },
+    select: { id: true },
+  });
+  const count = await restoreSkippedCreationAssets(
+    tx,
+    userId,
+    original.id,
+    ids,
+    at
+  );
+  const text = `创作 Agent 已恢复 ${count} 份原共享资产档案。`;
+  const saved = await tx.generationTask.updateMany({
+    where: { id: previous.id, updatedAt: previous.updatedAt },
+    data: {
+      output: executionJson({
+        status: "blocked",
+        episodes: [],
+        error: NO_EPISODES,
+        assetRecovery: {
+          deletedAt: at.toISOString(),
+          restoredAt: new Date().toISOString(),
+          count,
+          previous: previous.output,
+        },
+      }),
+    },
+  });
+  if (saved.count !== 1) throw Error("全剧制作计划已变化，已撤销恢复。");
+  return { text };
+}
+
 export async function performSeriesCommand(
   userId: string,
   run: CreationRun,
-  intent: CreationIntent,
+  intent: CreationIntent | RestoreAssets,
   managesScript = false
 ): Promise<CreationReceipt> {
   const count = run.result?.episodes.length ?? run.brief.episodeCount;
-  if (intent.seriesCount !== undefined && intent.seriesCount !== count)
+  if (
+    intent.seriesAction !== "restore_assets" &&
+    intent.seriesCount !== undefined &&
+    intent.seriesCount !== count
+  )
     return {
       text:
         "当前作品共 " +
@@ -388,7 +494,6 @@ export async function performSeriesCommand(
         intent.seriesCount +
         " 集不一致。尚未提交，请核对集数。",
     };
-  const action = intent.seriesAction ?? "plan";
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"series:" + userId + ":" + run.id},0))`;
     const original = await tx.generationTask.findFirst({
@@ -400,10 +505,20 @@ export async function performSeriesCommand(
           { input: { path: ["userId"], equals: userId } },
         ],
       },
-      select: { id: true },
+      select: { id: true, output: true },
     });
     if (!original) throw Error("创作项目不存在。");
     const existing = await latest(userId, run.id, tx);
+    if (intent.seriesAction === "restore_assets")
+      return restoreZeroEpisodePlan(tx, userId, original, existing, intent);
+    const action = intent.seriesAction ?? "plan";
+    const source = original.output as unknown as CreationRun | null;
+    if (
+      action !== "stop" &&
+      action !== "status" &&
+      (!count || source?.result?.episodes.length === 0)
+    )
+      return { text: NO_EPISODES };
     const state = existing && stateOf(existing);
     if (action === "reextract") {
       // 同一把作品锁内替换未启动的报价，避免两份报价同时可确认或停掉执行中的任务。
@@ -431,14 +546,16 @@ export async function performSeriesCommand(
     )
       return { text: "全剧计划已更新，请刷新制作进度后再操作。" };
     if (action === "status")
-      return existing
-        ? receipt(existing)
-        : {
-            text:
-              "当前作品共 " +
-              count +
-              " 集，尚未安排全剧成片。可发送“制作全剧视频”。",
-          };
+      return !count
+        ? { text: NO_EPISODES }
+        : existing
+          ? receipt(existing)
+          : {
+              text:
+                "当前作品共 " +
+                count +
+                " 集，尚未安排全剧成片。可发送“制作全剧视频”。",
+            };
     if (action === "confirm")
       return confirmSeriesQuote(
         tx,
@@ -471,7 +588,12 @@ export async function performSeriesCommand(
         state.status === "awaiting_confirmation")
     )
       return receipt(existing);
-    if (existing && state?.status === "completed" && action !== "resume")
+    if (
+      existing &&
+      state?.status === "completed" &&
+      state.episodes.length &&
+      action !== "resume"
+    )
       return receipt(existing);
     const episodes = Array.from({ length: count }, (_, index) => ({
       episode: index + 1,
@@ -1238,8 +1360,10 @@ export async function stepSeries(id: string) {
     if (state.stop || state.status === "stopping")
       await stopCurrent(userId, runId, state, id);
     else {
+      if (!state.episodes.length) throw Error(NO_EPISODES);
       const run = await readCreationRun(userId, runId);
       if (!run) throw Error("创作项目已失效。");
+      if (run.result?.episodes.length === 0) throw Error(NO_EPISODES);
       if (!run.result) {
         if (["failed", "unknown", "stopped"].includes(run.status))
           throw Error(run.error || "剧本生成已暂停，请先恢复剧本制作。");
@@ -1266,12 +1390,7 @@ export async function stepSeries(id: string) {
             run,
             state.episodes.map((ep) => ep.projectId!)
           );
-          await pruneCreationAssets(
-            userId,
-            run.id,
-            run.result?.assetIds ?? [],
-            plan.selectedAssetIds
-          );
+          // 出镜筛选只决定本次制作引用，未选中的共享档案和图片仍归作者所有。
           state.assetDecisions = plan.decisions;
           state.assetPlanSummary = plan.summary;
           state.selectedAssetIds = plan.selectedAssetIds;

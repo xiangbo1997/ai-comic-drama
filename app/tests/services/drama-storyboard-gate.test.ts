@@ -10,6 +10,7 @@ vi.mock("@/services/agents/storyboard-table-agent", () => ({
 vi.mock("@/services/ai", () => ({
   generateImage: vi.fn(),
   chatCompletion: vi.fn(),
+  LONG_FORM_LLM_TIMEOUT_MS: 300_000,
 }));
 vi.mock("@/services/storage", () => ({
   uploadFileFromUrl: vi.fn(),

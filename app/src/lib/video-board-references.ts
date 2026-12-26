@@ -153,6 +153,8 @@ export function parseVideoBoardMentions(
         /^-\d/u.test(suffix)
       );
     });
+    // Muse 的音视频槽位按附件类型分别编排，由整卡编译器核对，不能作为图片别名替换。
+    if (!reference && /^@(?:Video|Audio)\d+/u.test(tail)) continue;
     const match = reference
       ? { alias: tail.slice(0, reference.alias.length), type: reference.type }
       : unknownAlias(tail);
@@ -177,8 +179,13 @@ export function compileVideoBoardPrompt(
   options: {
     direction?: VideoBoardDirection;
     startImageReferenceId?: string;
+    endImageId?: string;
     slotOffset?: number;
-    compilerVersion?: "video-board-mentions-v2" | "video-board-mentions-v3";
+    compilerVersion?:
+      | "video-board-mentions-v2"
+      | "video-board-mentions-v3"
+      | "video-board-muse-v4"
+      | "video-board-muse-v5";
   } = {}
 ) {
   const compilerVersion = options.compilerVersion ?? "video-board-mentions-v3";
@@ -197,6 +204,17 @@ export function compileVideoBoardPrompt(
         "四栏视频角色参考图用于角色外观。请选择实际开场画面作为起画图。"
       );
     images.unshift(...images.splice(index, 1));
+  }
+  if (options.endImageId) {
+    const index = images.findIndex((ref) => ref.id === options.endImageId);
+    if (
+      !options.startImageReferenceId ||
+      index < 1 ||
+      images[index].imageLayout === CHARACTER_SHEET_INTENT ||
+      slotOffset
+    )
+      throw Error("请选择两张不同的普通图片作为起画图和结束图。");
+    images.splice(1, 0, ...images.splice(index, 1));
   }
   const attachments: VideoBoardReference[] = [];
   const slots = new Map<string, number>();
@@ -234,7 +252,14 @@ export function compileVideoBoardPrompt(
   let compiledPrompt = prompt;
   for (const occurrence of [...occurrences].reverse()) {
     if (!occurrence.referenceId) continue;
-    const value = occurrence.type === "image" ? `[图${occurrence.slot}]` : "";
+    // Muse 的原生编号沿用同一张附件槽位表，不按提及先后编号。
+    const value =
+      occurrence.type !== "image"
+        ? ""
+        : compilerVersion === "video-board-muse-v4" ||
+            compilerVersion === "video-board-muse-v5"
+          ? `@Image${occurrence.slot}${/[^\s]/u.test(prompt[occurrence.end] ?? "") ? " " : ""}`
+          : `[图${occurrence.slot}]`;
     compiledPrompt =
       compiledPrompt.slice(0, occurrence.start) +
       value +
@@ -265,6 +290,8 @@ export function compileVideoBoardPrompt(
       ? { character: "角色", location: "场景", prop: "道具" }[reference.kind]
       : "图片";
     const firstFrame = reference.inputRole === "first-frame";
+    if (reference.referenceId === options.endImageId)
+      return "@Image2 作为结束画面的构图引导。";
     const use = firstFrame
       ? "作为本卡起始画面"
       : "仅参考指定外观或空间，不沿用设定表的分栏与多视图布局";
@@ -272,7 +299,7 @@ export function compileVideoBoardPrompt(
       reference.imageLayout === CHARACTER_SHEET_INTENT
         ? CHARACTER_SHEET_VIDEO_DUTY
         : storyboardReferenceDuty(reference.kind, firstFrame);
-    return `[图${reference.slot}] ${role}参考：${JSON.stringify(reference.name)}；用途：${JSON.stringify(reference.purpose)}；${use}${compilerVersion === "video-board-mentions-v3" ? `；${duty}` : ""}。`;
+    return `[图${reference.slot}] ${role}参考：${JSON.stringify(reference.name)}；用途：${JSON.stringify(reference.purpose)}；${use}${compilerVersion !== "video-board-mentions-v2" ? `；${duty}` : ""}。`;
   });
   if (slotOffset)
     instructions.unshift(

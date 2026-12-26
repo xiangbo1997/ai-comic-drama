@@ -12,6 +12,8 @@ export interface AIServiceConfig {
   apiKey: string;
   baseUrl: string;
   model: string;
+  /** 当前文字模型明确声明的单次输出上限，不含输入上下文。 */
+  maxOutputTokens?: number;
   /**
    * 协议标识。值来自 DB（UserAIConfig.apiProtocol / AIProvider.apiProtocol）
    * 这一开放输入，由 lib/ai-config.ts 装配处的 isAIProviderProtocol 白名单校验
@@ -49,6 +51,13 @@ export interface LLMOptions {
   disableRetries?: boolean;
   /** 通过支持流式的兼容接口渐进接收，完成后仍返回整段正文。 */
   stream?: boolean;
+  /** 仅显式请求结构化回复的调用使用。进度和回执不包含正文。 */
+  jsonResponse?: {
+    schema?: Record<string, unknown>;
+    objectOnly?: boolean;
+    onRequestId?: (id: string) => void;
+    onProgress?: (chars: number) => Promise<void>;
+  };
   /** 私有写作素材仅记录脱敏观测元数据，原文不进入外部trace。 */
   redactObservability?: boolean;
   /**

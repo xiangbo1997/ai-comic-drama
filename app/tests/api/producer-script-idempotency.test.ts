@@ -25,6 +25,10 @@ vi.mock("@/services/drama-script-context", () => ({
   readStoredGenre: vi.fn(() => undefined),
 }));
 vi.mock("@/services/series/chronicler", () => ({ chronicleEpisode: vi.fn() }));
+vi.mock("@/services/screenplay/drama-agent-platform", () => ({
+  ensureDramaAgentWorkspace: vi.fn(async () => ({ artifacts: [] })),
+  saveDramaAgentEpisodeInTransaction: vi.fn(),
+}));
 
 const body = {
   worldview: "失踪的哥哥突然带着一份陌生合同回到家中",

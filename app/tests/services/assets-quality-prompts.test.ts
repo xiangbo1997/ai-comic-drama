@@ -88,3 +88,18 @@ it("独立复核：普通破损道具变体不会自动放开人物输入", () =
   expect(prompt).toContain("没有手、没有人物");
   expect(prompt).toContain("只改变指定的变体轴");
 });
+
+it("创作 Agent 导入的道具说明不作为印刷文字", () => {
+  const description = "深蓝磨砂壳，非剧情文字";
+  const prompt = buildAssetVisualPrompt(
+    "prop",
+    "手机",
+    { source: "creation_agent", description, displayText: description },
+    "主参考",
+    {},
+    false
+  );
+  expect(prompt).toContain(description);
+  expect(prompt).not.toContain("道具可见文字");
+  expect(prompt.split(description)).toHaveLength(2);
+});

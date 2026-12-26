@@ -179,6 +179,19 @@ it("传统脚本需要场次、动作和台词，梗概不能算写完", () => {
     )
   ).toEqual([]);
 });
+it.each([
+  "场1-1　日内·客厅",
+  "场1-2　次日早晨·卧室",
+  "场1-3　次月十五日（还款日）清晨内·厨房",
+  "场1-4　下午外·店门口",
+])("识别创作 Agent 的传统场号和时间顺序 %s", (heading) => {
+  const text = heading + "\n△她拿出钥匙。\n林秀兰：回家了。";
+  expect(validateEpisodeText(text, 1)).toEqual([]);
+  expect(validateEpisodeText(text, 2)).not.toEqual([]);
+  expect(
+    validateEpisodeText(text.replace(heading, "场1-1 讨论方案"), 1)
+  ).not.toEqual([]);
+});
 it("参考书严格UTF8解码和控制字符校验", async () => {
   await expect(
     readWritingReferenceFile({

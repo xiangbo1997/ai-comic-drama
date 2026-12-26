@@ -1,22 +1,63 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import { createLogger } from "@/lib/logger";
 import { SerialBriefZ, type CreationBrief } from "@/lib/creation-agent";
-import { serialMeetsTarget } from "@/lib/serial-screenplay";
+import { SerialAuditError, serialMeetsTarget } from "@/lib/serial-screenplay";
 import { stableHash } from "@/lib/stable-hash";
 import {
   nextSerialStep,
+  serialLeaseUntil,
   serialProgress,
   type SerialState,
   type SerialModel,
 } from "./agents/serial-screenplay";
 import { audienceProfile } from "./creation-audience";
+import { creationRetry, type CreationRetry } from "./creation-model-budget";
 import { creationWritingSettings } from "./creation-agent-artifacts";
+import { isTruncatedOutputError } from "./ai/errors";
 import {
   lockWritingWorkspace,
   saveCreationWritingEpisode,
   writingJson,
   type WritingTransaction,
 } from "./screenplay/store";
+
+const log = createLogger("creation-serial");
+
+function serialPhase(state: SerialState, total: number) {
+  if (!state.plan) return "planning";
+  if (state.pending.length) return "revision";
+  if (state.drafts.length < total) return "writing";
+  const digest = stableHash(state.drafts);
+  return state.reports.at(-1)?.digest === digest ? "rating" : "audit";
+}
+
+function serialErrorCategory(error: unknown) {
+  if (isTruncatedOutputError(error)) return "output_truncated";
+  const name = error instanceof Error ? error.name : "";
+  const message = error instanceof Error ? error.message : "";
+  if (/timeout|timed out|etimedout|aborterror/iu.test(name + " " + message))
+    return "timeout";
+  if (
+    /prisma|database|transaction|connection reset/iu.test(name + " " + message)
+  )
+    return "database";
+  if (/已编辑|已锁定|已另行修改|已有任务/u.test(message))
+    return "workspace_conflict";
+  if (
+    /^(剧本|分集|全剧|第 |审读|收到重复|复核|没有收到|请先|找不到剧本工作区)/u.test(
+      message
+    )
+  )
+    return "content_or_workspace_validation";
+  if (/\b429\b|rate.?limit|too many requests/iu.test(message))
+    return "rate_limited";
+  if (/\b(?:401|403)\b|unauthori[sz]ed|forbidden/iu.test(message))
+    return "provider_auth";
+  if (/\b5\d\d\b|provider.*unavailable/iu.test(message))
+    return "provider_unavailable";
+  return "upstream_or_runtime";
+}
 
 export function initialSerialState(): SerialState {
   return { plan: "", drafts: [], reports: [], pending: [] };
@@ -89,15 +130,18 @@ export async function runSerialTask(
   let state = saved;
   let failures = 0;
   let retryIssue: string | undefined;
+  let retry: CreationRetry | undefined;
   let incompleteRatings = 0;
   const firstReview = state.reports.length;
+  let phase = "planning";
   try {
     const brief = SerialBriefZ.parse(rawBrief);
     for (;;) {
+      phase = serialPhase(state, brief.episodeCount);
       let next: SerialState;
       try {
         next = await nextSerialStep(
-          model,
+          retry ? { ...model, retry } : model,
           brief,
           source,
           state,
@@ -107,12 +151,28 @@ export async function runSerialTask(
       } catch (error) {
         // 只重试当前模型调用。停止或已被其他进程接管的任务不再重试。
         if (failures++ >= 1) throw error;
+        // 沿用原任务的单次重试和租约检查，避免在模型层再套一轮重试。
+        retry = creationRetry(error);
         // 仅将本地校验信息送回编剧，避免转发供应商错误或其他集的意见。
         const prefix = `第 ${state.pending[0]?.episode} 集返修校验失败。`;
         retryIssue =
-          error instanceof Error && error.message.startsWith(prefix)
+          (error instanceof SerialAuditError && phase === "audit") ||
+          (error instanceof Error && error.message.startsWith(prefix))
             ? error.message.slice(0, 600)
             : undefined;
+        log.warn("连续写作步骤失败，将重试一次", {
+          taskId: id,
+          phase,
+          errorCategory: serialErrorCategory(error),
+          attempt: failures,
+          retryCount: failures,
+          ...(error instanceof SerialAuditError && {
+            auditValidation: error.message,
+          }),
+          retryScheduled: true,
+          savedEpisodes: state.drafts.length,
+          totalEpisodes: brief.episodeCount,
+        });
         const current = await prisma.generationTask.updateMany({
           where: {
             id,
@@ -129,7 +189,7 @@ export async function runSerialTask(
               serial: state,
               writingWorkspaceId: workspaceId,
               claimToken,
-              leaseUntil: Date.now() + 360000,
+              leaseUntil: serialLeaseUntil(state),
               serialProgress:
                 "正在重试本轮。" + serialProgress(state, brief.episodeCount),
             }),
@@ -139,6 +199,7 @@ export async function runSerialTask(
         continue;
       }
       failures = 0;
+      retry = undefined;
       retryIssue = undefined;
       const report = next.reports.at(-1);
       const reviewed = report !== state.reports.at(-1);
@@ -148,6 +209,7 @@ export async function runSerialTask(
         report?.digest === stableHash(next.drafts) &&
         !!report.ratings &&
         serialMeetsTarget(report.ratings);
+      phase = "saving";
       const applied = await prisma.$transaction(
         async (tx) => {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"creation-task:" + id},0))`;
@@ -194,7 +256,7 @@ export async function runSerialTask(
                       status: "writing",
                       serialProgress: serialProgress(next, brief.episodeCount),
                       claimToken,
-                      leaseUntil: Date.now() + 360000,
+                      leaseUntil: serialLeaseUntil(next),
                     }),
               }),
             },
@@ -226,6 +288,7 @@ export async function runSerialTask(
         );
     }
   } catch (error) {
+    const errorCategory = serialErrorCategory(error);
     const message =
       error instanceof Error &&
       /^(剧本|分集|全剧|第 |审读|收到重复|复核|没有收到|请先|找不到剧本工作区)/u.test(
@@ -235,7 +298,7 @@ export async function runSerialTask(
         : "本轮模型或保存请求未完成。";
     const conflict =
       /已另行修改|已编辑|已修改或锁定|已锁定|找不到剧本工作区/u.test(message);
-    await prisma.generationTask.updateMany({
+    const persisted = await prisma.generationTask.updateMany({
       where: {
         id,
         status: "PROCESSING",
@@ -263,6 +326,20 @@ export async function runSerialTask(
           }),
         }),
       },
+    });
+    log.error("连续写作任务失败", {
+      taskId: id,
+      phase,
+      errorCategory,
+      attempts: Math.max(1, failures),
+      retryCount: Math.max(0, failures - 1),
+      retryScheduled: false,
+      savedEpisodes: state.drafts.length,
+      totalEpisodes: (() => {
+        const parsed = SerialBriefZ.safeParse(rawBrief);
+        return parsed.success ? parsed.data.episodeCount : null;
+      })(),
+      failureReceiptPersisted: persisted.count > 0,
     });
   }
 }

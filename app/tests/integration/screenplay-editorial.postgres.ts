@@ -274,7 +274,17 @@ it("保留原稿并验证独立审读的证据、版本、上下游和全剧覆�
       saveWritingEditorialReview(owner, w.id, outline)
     ).rejects.toThrow("工作区版本");
     await audit(reviewInput("beats", unitKey, [order]));
-    await audit(reviewInput("script", unitKey, [order]));
+    const scriptReview = reviewInput("script", unitKey, [order]);
+    w = await saveWritingEditorialReview(owner, w.id, {
+      ...scriptReview,
+      reviewer: { type: "creation_agent", name: "测试编剧" },
+    });
+    expect(target("script", unitKey).review).toMatchObject({
+      model: "创作 Agent 审读 · 测试编剧",
+      editorialReviewer: { type: "creation_agent", name: "测试编剧" },
+      status: "pass",
+    });
+    expect(target("script", unitKey).confirmed).toBe(false);
   }
   const final = reviewInput("final_review");
   const oneEpisode = {

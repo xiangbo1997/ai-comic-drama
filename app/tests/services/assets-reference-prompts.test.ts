@@ -114,6 +114,7 @@ it("场景反打出站时保留空间锚点与通路，不自动拼研究板", a
   expect(prompt).toContain("前后左右关系与通路");
   expect(prompt).toContain("沿用空间尺度与陈设比例");
   expect(prompt).toContain("不自动拼接四视图");
+  expect(prompt).toContain("禁止分屏、拼接反打");
   expect(prompt).toContain("不以镜像冒充不同机位");
   expect(prompt).toContain("由门口朝桌子方向");
   expect(prompt).toContain("不要人物、手或剧情动作");

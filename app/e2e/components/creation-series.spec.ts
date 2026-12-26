@@ -465,7 +465,7 @@ for (const width of [375, 1440]) {
           id: "full-script",
           title: "完整剧本",
           detail: "20 集正文",
-          href: "/screenplays/whole?stage=script",
+          href: "/screenplays/whole?stage=script&view=full",
         },
         {
           type: "script",
@@ -521,7 +521,7 @@ for (const width of [375, 1440]) {
       name: "确认制作全部 20 集（最多 4680 积分）",
     });
     await expect(start).toBeVisible();
-    const whole = "/screenplays/whole?stage=script";
+    const whole = "/screenplays/whole?stage=script&view=full";
     await expect(
       page.getByRole("link", { name: "阅读全 20 集正文" })
     ).toHaveAttribute("href", whole);
@@ -538,7 +538,7 @@ for (const width of [375, 1440]) {
     ).toHaveAttribute("href", whole);
     await expect(page.getByRole("link", { name: "分集写作" })).toHaveAttribute(
       "href",
-      whole
+      "/screenplays/whole?stage=script"
     );
     await expect(page.locator('a[href="/screenplays/old/series"]')).toHaveCount(
       0

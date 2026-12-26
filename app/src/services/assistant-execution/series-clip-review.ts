@@ -1,5 +1,6 @@
 import { checkReadableProp } from "./series-text";
-import { MUSE_VIDEO_MAX_REFERENCES } from "@/lib/muse2api-settings";
+// 视觉复核沿用九图分组，避免将视频生成附件上限套用到审片模型。
+const REVIEW_IMAGE_LIMIT = 9;
 import { execFile } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
@@ -102,8 +103,7 @@ async function sampleFrames(file: string, referenceCount: number) {
       Number(info.streams[0].duration) || Number(info.format?.duration);
     if (!Number.isFinite(duration) || duration <= 0) throw Error();
     // 长片仅在同一批次还有余位时补看四分位帧，不增加视觉请求数。
-    const extended =
-      duration >= 5 && referenceCount + 5 <= MUSE_VIDEO_MAX_REFERENCES;
+    const extended = duration >= 5 && referenceCount + 5 <= REVIEW_IMAGE_LIMIT;
     const times = {
       opening: 0,
       quarter: duration / 4,
@@ -212,7 +212,7 @@ export async function reviewSeriesClip(
     throw Error("片段缺少出镜人物的角色卡，请补齐后重新审核。");
   const frames = await sampleFrames(file, references.length);
   // 群戏按角色分批核对，空镜也要审一次。
-  const perBatch = MUSE_VIDEO_MAX_REFERENCES - frames.length;
+  const perBatch = REVIEW_IMAGE_LIMIT - frames.length;
   const issues = new Set<string>();
   for (let i = 0; i < Math.max(1, references.length); i += perBatch) {
     const batch = references.slice(i, i + perBatch);

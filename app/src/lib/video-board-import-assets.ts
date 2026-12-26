@@ -14,6 +14,7 @@ import type {
   TimedSegment,
 } from "./timed-storyboard";
 import type { VideoBoardCard, EpisodeBoardSource } from "./video-board";
+import { MUSE_VIDEO_MAX_REFERENCES } from "./muse2api-settings";
 import { VIDEO_BOARD_MAX_IMAGES } from "./video-board-generation";
 import {
   allocateVideoBoardReference,
@@ -194,7 +195,8 @@ export function linkStoryboardFileAssets(
   const linked = cards.map((card, index) => {
     const references = [...card.references];
     const capacity =
-      Math.min(limit, VIDEO_BOARD_MAX_IMAGES) -
+      Math.min(limit, MUSE_VIDEO_MAX_REFERENCES) -
+      (card.muse?.media.length ?? 0) -
       Number(!!card.predecessorCardId);
     for (const asset of requests[index]) {
       const warn = (message: string) =>

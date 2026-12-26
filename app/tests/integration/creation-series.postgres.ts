@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { afterAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import type { CreationBrief } from "@/lib/creation-agent";
-import { persistCreationArtifacts } from "@/services/creation-agent-artifacts";
+import { controlScreenplaySeries } from "@/services/screenplay/series";
+import {
+  persistCreationArtifacts,
+  persistCreationAssets,
+} from "@/services/creation-agent-artifacts";
 import {
   readCreationConversation,
   submitCreationTurn,
@@ -189,6 +193,7 @@ it("全剧10集从对话确认到10份独立成片，重放、刷新、无越权
     thread: run.id,
     requestId: randomUUID(),
     message: "按照整个流程生成全部都10集视频",
+    control: "production" as const,
   };
   await submitCreationTurn(user, message);
   await expect
@@ -587,4 +592,165 @@ it("仅替换当前待确认清单，重复重提取、旧确认和开拍后的�
     seriesId: nextId,
   });
   await stepSeries(nextId);
+});
+
+async function emptyCanvas() {
+  const { user, run } = await fixture(1);
+  const result = {
+    ...run.result!,
+    episodes: [],
+    storyboardId: "screenplay:" + run.result!.screenplayId,
+  };
+  const assetIds = result.assetIds!;
+  expect(assetIds.length).toBeGreaterThan(0);
+  await prisma.generationTask.update({
+    where: { id: run.id },
+    data: {
+      output: {
+        workflow: "screenplay",
+        status: "ready",
+        brief: run.brief,
+        writingWorkspaceId: result.screenplayId,
+        result,
+      },
+    },
+  });
+  const current = (await readCreationRun(user, run.id))!;
+  const series = async (status: string) =>
+    prisma.generationTask.create({
+      data: {
+        type: "SCRIPT_PARSE",
+        status: "COMPLETED",
+        input: { kind: "creation_series_run", runId: run.id, userId: user },
+        output: { status, episodes: [] },
+      },
+    });
+  const live = () =>
+    prisma.libraryAsset.count({
+      where: { userId: user, id: { in: assetIds }, deletedAt: null },
+    });
+  return { user, current, assetIds, series, live };
+}
+
+it("空制作计划不建任务、不清理画布，旧零集任务也不能假完成", async () => {
+  const { user, current, assetIds, series, live } = await emptyCanvas();
+  const plan = await performSeriesCommand(user, current, {
+    command: "series",
+    seriesAction: "plan",
+  });
+  expect(plan.series).toBeUndefined();
+  expect(plan.text).toContain("尚未交接");
+  const workspace = await prisma.writingWorkspace.findUniqueOrThrow({
+    where: { id: current.writingWorkspaceId },
+    select: { id: true, version: true },
+  });
+  await expect(
+    controlScreenplaySeries(user, workspace.id, {
+      action: "plan",
+      expectedVersion: workspace.version,
+    })
+  ).rejects.toThrow("尚未交接");
+  expect(await readSeriesReceipt(user, current.id)).toBeUndefined();
+  const old = await series("planning");
+  await stepSeries(old.id);
+  const persisted = await prisma.generationTask.findUniqueOrThrow({
+    where: { id: old.id },
+  });
+  expect(persisted.output).toMatchObject({ status: "blocked", episodes: [] });
+  expect(persisted.output).not.toHaveProperty("assetDecisions");
+  expect(await live()).toBe(assetIds.length);
+  expect((await readSeriesReceipt(user, current.id))?.series?.status).toBe(
+    "blocked"
+  );
+  expect(
+    (
+      await performSeriesCommand(user, current, {
+        command: "series",
+        seriesAction: "resume",
+        seriesId: old.id,
+      })
+    ).series
+  ).toBeUndefined();
+});
+
+it("创作 Agent 只恢复同一空计划误清理的原档案，错误批次、错账号、重放不得改动", async () => {
+  const { user, current, assetIds, series, live } = await emptyCanvas();
+  const old = await series("planning");
+  const deletedAt = new Date();
+  await prisma.libraryAsset.updateMany({
+    where: { id: { in: assetIds }, userId: user },
+    data: { deletedAt, version: { increment: 1 } },
+  });
+  await prisma.generationTask.update({
+    where: { id: old.id },
+    data: {
+      output: {
+        status: "completed",
+        episodes: [],
+        selectedAssetIds: [],
+        assetDecisions: assetIds.map((assetId) => ({
+          assetId,
+          selected: false,
+          occurrences: 0,
+          shots: [],
+        })),
+      },
+    },
+  });
+  const restore = (account: string, at = deletedAt) =>
+    performSeriesCommand(account, current, {
+      command: "series",
+      seriesAction: "restore_assets",
+      seriesId: old.id,
+      deletedAt: at,
+    });
+  await expect(restore(randomUUID())).rejects.toThrow();
+  await expect(
+    restore(user, new Date(deletedAt.getTime() - 1))
+  ).rejects.toThrow();
+  expect(await live()).toBe(0);
+  const saved = await restore(user);
+  expect(saved.text).toContain("已恢复");
+  expect(await live()).toBe(assetIds.length);
+  expect((await readSeriesReceipt(user, current.id))?.series?.status).toBe(
+    "blocked"
+  );
+  await expect(restore(user)).rejects.toThrow();
+  expect(
+    await prisma.libraryAsset.count({
+      where: { id: { in: assetIds }, userId: user, version: 3 },
+    })
+  ).toBe(assetIds.length);
+});
+
+it("正常成片核价只筛选出镜引用，略过的档案保留原版本", async () => {
+  const { user, run } = await fixture(1);
+  const other = await prisma.$transaction((tx) =>
+    persistCreationAssets(tx, user, run.id, [
+      { kind: "prop", name: "台灯", description: "未出场的台灯" },
+    ])
+  );
+  const id = [...other.values()][0];
+  const result = { ...run.result!, assetIds: [...run.result!.assetIds!, id] };
+  await prisma.generationTask.update({
+    where: { id: run.id },
+    data: { output: { status: "ready", brief: run.brief, result } },
+  });
+  const plan = await performSeriesCommand(
+    user,
+    { ...run, result },
+    { command: "series", seriesAction: "plan" }
+  );
+  const quote = await until(
+    plan.series!.id,
+    user,
+    run.id,
+    "awaiting_confirmation"
+  );
+  expect(quote.series?.assetDecisions).toContainEqual(
+    expect.objectContaining({ assetId: id, selected: false })
+  );
+  expect(await prisma.libraryAsset.findUnique({ where: { id } })).toMatchObject(
+    { version: 1, deletedAt: null }
+  );
 });

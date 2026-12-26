@@ -31,7 +31,8 @@ const latest =
 async function fixture(
   long: boolean | number = false,
   speaker = "林桂芳",
-  extras: string[] = []
+  extras: string[] = [],
+  clipSec = timedDefaults.clipSec
 ) {
   const { id: userId } = await prisma.user.create({
     data: { email: randomUUID() + "@example.test" },
@@ -53,31 +54,38 @@ async function fixture(
     },
   };
   const result = await prisma.$transaction((tx) =>
-    persistCreationArtifacts(tx, userId, run.id, run.brief, {
-      episodes: [
-        {
-          title: "取回钥匙",
-          shots: Array.from({ length: long ? 1 : 3 }, (_, i) => ({
-            heading: `1-${i + 1} 内 日 调解室`,
-            location: "调解室",
-            description: "林桂芳在调解室签字。",
-            speaker,
-            dialogue,
-            duration: long ? run.brief.seconds : 10,
-            cameraMovement: "固定",
-            characters: ["林桂芳", ...extras],
+    persistCreationArtifacts(
+      tx,
+      userId,
+      run.id,
+      run.brief,
+      {
+        episodes: [
+          {
+            title: "取回钥匙",
+            shots: Array.from({ length: long ? 1 : 3 }, (_, i) => ({
+              heading: `1-${i + 1} 内 日 调解室`,
+              location: "调解室",
+              description: "林桂芳在调解室签字。",
+              speaker,
+              dialogue,
+              duration: long ? run.brief.seconds : 10,
+              cameraMovement: "固定",
+              characters: ["林桂芳", ...extras],
+            })),
+          },
+        ],
+        assets: [
+          { kind: "character", name: "林桂芳", description: "独居母亲" },
+          ...extras.map((name) => ({
+            kind: "character" as const,
+            name,
+            description: "邻居",
           })),
-        },
-      ],
-      assets: [
-        { kind: "character", name: "林桂芳", description: "独居母亲" },
-        ...extras.map((name) => ({
-          kind: "character" as const,
-          name,
-          description: "邻居",
-        })),
-      ],
-    })
+        ],
+      },
+      clipSec
+    )
   );
   run.result = result;
   const original = result.episodes[0].projectId;
@@ -129,7 +137,21 @@ it("同稿沿用原项目，跨用户拒绝，原稿超长镜拆为独立短镜�
   expect(
     (await prepareSeriesSource(short.userId, short.run, 1)).projectId
   ).toBe(short.original);
-  const boundary = await fixture(MUSE_MAX_SECONDS);
+  // 使用作品保存的段长。相同的 30 秒原镜在默认 15 秒配置下必须拆分。
+  const defaults = await fixture(MUSE_MAX_SECONDS);
+  const splitDefault = await prepareSeriesSource(
+    defaults.userId,
+    defaults.run,
+    1
+  );
+  expect(splitDefault.projectId).not.toBe(defaults.original);
+  expect(splitDefault.sceneCount).toBe(2);
+  const boundary = await fixture(
+    MUSE_MAX_SECONDS,
+    undefined,
+    [],
+    MUSE_MAX_SECONDS
+  );
   expect(
     (await prepareSeriesSource(boundary.userId, boundary.run, 1)).projectId
   ).toBe(boundary.original);
@@ -155,7 +177,14 @@ it("同稿沿用原项目，跨用户拒绝，原稿超长镜拆为独立短镜�
   const board = timedDocumentSchema.parse(published.document).boards[0];
   // 单独验证一个超出模型上限的长镜。只有同镜的第二段才是续拍。
   board.scenes[0].segments[0].shots[0].endMs = 45000;
-  const split = boardScenes(board, []);
+  const defaultParts = boardScenes(board, []);
+  expect(
+    defaultParts.map((s) => s.description.startsWith("【同镜续拍】"))
+  ).toEqual([false, true, true, false, false]);
+  const split = boardScenes(
+    { ...board, options: { ...board.options, clipSec: MUSE_MAX_SECONDS } },
+    []
+  );
   expect(split.map((s) => s.description.startsWith("【同镜续拍】"))).toEqual([
     false,
     true,

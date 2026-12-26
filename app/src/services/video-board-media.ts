@@ -86,7 +86,10 @@ export async function resolveVideoBoardImage(
       ref.mediaId.slice(7),
       db
     );
-    if (media.contentHash !== ref.contentHash)
+    if (
+      !media.mimeType.startsWith("image/") ||
+      media.contentHash !== ref.contentHash
+    )
       throw new WritingHttpError("上传图片哈希不一致", 409);
     return {
       id: ref.mediaId,

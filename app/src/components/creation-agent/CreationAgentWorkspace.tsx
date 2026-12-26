@@ -1,10 +1,18 @@
 "use client";
+import { ClipLimit } from "./ClipLimit";
+import { clipAnswer, type ClipSelection } from "@/lib/segment-planning";
+import { creationStepLink } from "@/lib/screenplay/creation-requirements";
 import { DirectorPanel } from "@/components/project-assistant/DirectorPanel";
 import { AssistantMarkdown } from "@/components/project-assistant/AssistantMarkdown";
 import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
 import {
+  prepareVideoMessage,
+  saveCanvasMessage,
+  fullScriptHref,
   serialEpisodeCount,
+  screenplayAuthorAction,
   reextractSeriesMessage,
+  sharedImagesMessage,
 } from "@/lib/creation-conversation";
 import {
   memo,
@@ -44,11 +52,17 @@ import {
 import {
   seriesConfirmation,
   type CreationConversation,
+  type AgentWritingRequest,
+  type AgentWritingNotice,
+  writingRequestMessages,
+  type CreationControl,
   type CreationNode,
   type CreationReceipt,
 } from "@/lib/creation-conversation";
 import { CreationSeriesProgress } from "./CreationSeriesProgress";
 import { AssetDecisions } from "@/components/assets/AssetDecisions";
+import { CreationChoices } from "./CreationChoices";
+import { askForChoicesMessage, type ChoiceReply } from "@/lib/creation-choices";
 
 const ReplyText = memo(AssistantMarkdown);
 
@@ -136,6 +150,7 @@ function AccountWorkspace({
   const [model, setModel] = useState<{ configId: string; modelId?: string }>();
   const [sendingMessage, setSendingMessage] = useState("");
   const sending = Boolean(sendingMessage);
+  const [choiceRequestId, setChoiceRequestId] = useState<string>();
   const [sendError, setSendError] = useState("");
   const [readError, setReadError] = useState("");
   const [reading, setReading] = useState(false);
@@ -150,9 +165,15 @@ function AccountWorkspace({
   const drag = useRef<{ x: number; y: number } | null>(null);
   const retryRequest = useRef<{
     message: string;
+    choiceReply?: ChoiceReply;
+    clipSelection?: ClipSelection;
     requestId: string;
     retryToken?: string;
     seriesId?: string;
+    control?: CreationControl;
+    writingRequest?: AgentWritingRequest;
+    quoteTurnId?: string;
+    draftKey?: string;
     configId?: string;
     modelId?: string;
   } | null>(null);
@@ -164,14 +185,18 @@ function AccountWorkspace({
   const pending = !!pendingTurn || !!snapshot?.busyElsewhere;
   const batches = snapshot?.productionBatches;
   const batchPanel = useRef<HTMLDivElement>(null);
+  const run = snapshot?.run;
+  const screenplayProgressVisible =
+    run?.workflow === "screenplay" || Boolean(run?.serialProgress);
   const seriesReceipt =
-    snapshot?.series ??
-    (batches
+    run?.workflow === "screenplay"
       ? undefined
-      : snapshot?.turns.findLast((turn) => turn.receipt?.series)?.receipt);
+      : (snapshot?.series ??
+        (batches
+          ? undefined
+          : snapshot?.turns.findLast((turn) => turn.receipt?.series)?.receipt));
   const series = seriesReceipt?.series;
   const activeMessage = sendingMessage || pendingTurn?.message || "";
-  const run = snapshot?.run;
   const repairing =
     !!repairToken && repairToken === run?.retry?.token && (sending || pending);
   const error = readError || sendError;
@@ -217,7 +242,11 @@ function AccountWorkspace({
         ) {
           retryRequest.current = null;
           setSendError("");
-          if (!submitted.retryToken)
+          if (
+            !submitted.retryToken &&
+            !submitted.choiceReply &&
+            !submitted.writingRequest
+          )
             setMessage((value) =>
               value.trim() === submitted.message ? "" : value
             );
@@ -247,6 +276,21 @@ function AccountWorkspace({
   }, [thread, sessionId, refreshToken]);
 
   const last = snapshot?.turns.at(-1);
+  const notice = snapshot?.writingNotice;
+  const latestChoice = pendingTurn?.choiceReply?.turnId;
+  const requirementsState = run?.requirementsState;
+  const submitting = screenplayAuthorAction(activeMessage);
+  const reviewing = requirementsState === "reviewing";
+  const generating = requirementsState === "generating";
+  const awaitingChoice = !!last?.receipt?.questions && !last.choicesExpired;
+  const canAct =
+    !last?.receipt?.clipQuestion && !awaitingChoice && !last?.receipt?.pending;
+  const canHandleWriting =
+    canAct || (!!notice?.call && !awaitingChoice && !last?.receipt?.pending);
+  const canConfirm =
+    canAct &&
+    (requirementsState === "confirm" || requirementsState === "retry");
+  const stepLink = creationStepLink(requirementsState);
   useEffect(() => {
     if (!snapshot || openedClipLink.current) return;
     openedClipLink.current = true;
@@ -330,7 +374,14 @@ function AccountWorkspace({
     void send(message.trim());
   }
 
-  async function send(content: string, retryToken?: string) {
+  async function send(
+    content: string,
+    retryToken?: string,
+    choiceReply?: ChoiceReply,
+    control?: CreationControl,
+    clipSelection?: ClipSelection,
+    writingRequest?: AgentWritingRequest
+  ) {
     if (!content || sendingRef.current || pending) return;
     const confirming =
       !!seriesConfirmation(content) || content === reextractSeriesMessage;
@@ -353,14 +404,38 @@ function AccountWorkspace({
       return;
     }
     const seriesId = confirming ? series?.id : undefined;
+    const quoteTurnId =
+      control === "prepare_video" ||
+      control === "confirm_quote" ||
+      control === "confirm_episode_assets"
+        ? last?.id
+        : undefined;
+    const draftKey =
+      control === "save_canvas" ? snapshot?.canvasDraft?.key : undefined;
     const prior = retryRequest.current;
     const submission =
       prior?.message === content &&
+      prior.choiceReply?.turnId === choiceReply?.turnId &&
+      JSON.stringify(prior.choiceReply?.answers) ===
+        JSON.stringify(choiceReply?.answers) &&
       prior.retryToken === retryToken &&
+      prior.control === control &&
+      JSON.stringify(prior.writingRequest) === JSON.stringify(writingRequest) &&
+      prior.draftKey === draftKey &&
+      prior.clipSelection?.turnId === clipSelection?.turnId &&
+      prior.clipSelection?.clipSec === clipSelection?.clipSec &&
+      prior.clipSelection?.usageChecked === clipSelection?.usageChecked &&
+      prior.quoteTurnId === quoteTurnId &&
       prior.seriesId === seriesId
         ? prior
         : {
             message: content,
+            writingRequest,
+            control,
+            draftKey,
+            quoteTurnId,
+            choiceReply,
+            clipSelection,
             requestId: crypto.randomUUID(),
             retryToken,
             seriesId,
@@ -371,6 +446,7 @@ function AccountWorkspace({
     const version = ++syncGeneration.current;
     sendingRef.current = true;
     setSendingMessage(content);
+    setChoiceRequestId(choiceReply?.turnId);
     setRepairToken(retryToken);
     setSendError("");
     try {
@@ -384,7 +460,7 @@ function AccountWorkspace({
         }),
       });
       if (version !== syncGeneration.current) return;
-      if (!retryToken)
+      if (!retryToken && !choiceReply && !writingRequest)
         setMessage((current) => (current.trim() === content ? "" : current));
       retryRequest.current = null;
       setSnapshot((prior) => {
@@ -392,13 +468,22 @@ function AccountWorkspace({
         return {
           run: prior?.run ?? null,
           series: prior?.series,
+          writingNotice: prior?.writingNotice,
           productionBatches: prior?.productionBatches,
+          fullScript: prior?.fullScript,
           nodes: prior?.nodes ?? [],
           projects: prior?.projects ?? [],
           sessions: prior?.sessions,
+          canvasDraft: prior?.canvasDraft,
           turns: [
             ...(prior?.turns ?? []),
-            { id: requestId, message: content, status: "queued" },
+            {
+              id: requestId,
+              message: content,
+              status: "queued",
+              choiceReply,
+              clipSelection,
+            },
           ],
         };
       });
@@ -480,25 +565,69 @@ function AccountWorkspace({
   }
 
   const nodes = snapshot?.nodes ?? [];
+  const savedAssets = nodes.filter((node) => node.type === "asset");
+  const drawing = savedAssets.filter((node) =>
+    ["QUEUED", "RUNNING"].includes(node.imageStatus ?? "")
+  ).length;
+  const uncertain = savedAssets.filter(
+    (node) => node.imageStatus === "UNKNOWN"
+  ).length;
+  // 刷新时确认请求可能仍在处理，保留其紧邻的报价，等待服务端返回提交结果。
+  const priorTurn = snapshot?.turns.at(-2);
+  const quoteTurn =
+    pendingTurn &&
+    last === pendingTurn &&
+    (activeMessage.startsWith("确认共享资产补图 ") ||
+      activeMessage.startsWith("确认重画"))
+      ? priorTurn
+      : last;
+  const imageQuote =
+    quoteTurn?.receipt?.pending?.command === "assets"
+      ? quoteTurn.receipt.pending.budget
+      : undefined;
+  const redrawNames = quoteTurn?.receipt?.pending?.regenerate
+    ? quoteTurn.receipt.pending.assetNames?.join("、")
+    : undefined;
+  const redrawMessage =
+    redrawNames && imageQuote !== undefined
+      ? `确认重画${redrawNames}，最多 ${imageQuote} 积分`
+      : undefined;
+  const pricingImages = activeMessage === sharedImagesMessage;
+  const confirmingImages =
+    activeMessage.startsWith("确认共享资产补图 ") ||
+    (!!redrawMessage && activeMessage === redrawMessage);
   const firstPlayable = nodes.find((node) => node.clips?.length);
   const decisions =
+    last?.receipt?.decisions ??
     series?.assetDecisions ??
     snapshot?.turns.findLast((turn) => turn.receipt?.decisions)?.receipt
       ?.decisions;
+  // 当前作品的只读筛选优先于历史回执。筛选暂不可用时显示全部，避免按旧稿隐藏资产。
+  const currentSkipped = snapshot?.canvasSkippedAssetIds;
   const skipped = new Set(
-    decisions?.flatMap((d) =>
-      !d.selected && d.assetId ? ["asset:" + d.assetId] : []
-    )
+    currentSkipped === undefined
+      ? decisions?.flatMap((d) =>
+          !d.selected && d.assetId ? ["asset:" + d.assetId] : []
+        )
+      : currentSkipped?.map((id) => "asset:" + id)
   );
-  const optional = nodes.filter(
-    (node) =>
-      skipped.has(node.id) && !node.image && node.detail === "资产设定已保存"
-  );
-  const assetScope = thread + ":" + (series?.id ?? "");
+  const optional = savedAssets.filter((node) => skipped.has(node.id));
+  const retained = savedAssets.filter((node) => !skipped.has(node.id));
+  const missingImages = retained.filter((node) => !node.image);
+  const assetScope = thread + ":" + (series?.id ?? run?.id ?? "");
   const showAll = expandedAssets === assetScope;
+  const shownAssets = showAll ? savedAssets : retained;
+  const pictured = shownAssets.filter((node) => node.image).length;
   const visibleNodes = showAll
     ? nodes
-    : nodes.filter((node) => !optional.includes(node));
+    : nodes.filter((node) => !skipped.has(node.id));
+  // 从对话回执定位略过的档案时先展开，再将焦点移到已挂载的卡片。
+  function revealNode(id: string) {
+    if (!showAll && skipped.has(id)) {
+      setExpandedAssets(assetScope);
+      requestAnimationFrame(() => focusNode(id));
+    } else focusNode(id);
+  }
   const projectSelected =
     snapshot?.projects.find((project) => project.thread === thread)?.thread ??
     "";
@@ -509,9 +638,14 @@ function AccountWorkspace({
   const localWorkspace = run?.writingWorkspaceId ?? run?.result?.screenplayId;
   const fullScript = snapshot?.fullScript;
   const workspaceId = fullScript?.workspaceId ?? localWorkspace;
-  const scriptHref =
-    workspaceId &&
-    `/screenplays/${encodeURIComponent(workspaceId)}?stage=${fullScript || run?.serialProgress ? "script" : "requirements"}`;
+  const scriptHref = fullScript
+    ? fullScriptHref(fullScript.workspaceId)
+    : localWorkspace &&
+      `/screenplays/${encodeURIComponent(localWorkspace)}?stage=${run?.serialProgress ? "script" : "requirements"}`;
+  const readingSuccessor =
+    fullScript?.finalVersion &&
+    workspaceId !== localWorkspace &&
+    !!run?.serialProgress;
   const planMessage = "规划全剧成片，每集一个 MP4";
   const assetPlanMessage = "资产提取 Agent 分析一下";
   const planning = activeMessage === planMessage;
@@ -520,7 +654,7 @@ function AccountWorkspace({
   // 当前提问和旧制作任务相互独立。只有相关任务的结果和需要用户决定的事项进入对话。
   const currentProduction =
     (!last && !sessionId) ||
-    !!last?.receipt?.series ||
+    !!seriesReceipt?.series ||
     activeMessage === planMessage ||
     !!seriesConfirmation(activeMessage);
   const seriesAction =
@@ -548,6 +682,29 @@ function AccountWorkspace({
         onClick={refresh}
       >
         {reading ? "正在读取制作状态…" : "重新读取制作状态"}
+      </button>
+    </div>
+  );
+  const draft = snapshot?.canvasDraft;
+  const savingDraft = activeMessage === saveCanvasMessage;
+  const draftAction = draft && !run && (
+    <div className="my-1.5 rounded-lg border border-sky-800 bg-sky-950/40 p-2.5 text-sm text-zinc-200">
+      <p className="break-words">
+        《{draft.title}》 · 1 集正文 · {draft.assets} 项文字档案
+      </p>
+      <p className="my-1 text-xs text-zinc-400">
+        沿用本次对话原稿，不生成图片或视频。
+      </p>
+      <button
+        type="button"
+        disabled={sending || pending || !!readError}
+        aria-busy={savingDraft || undefined}
+        className="min-h-11 w-full rounded-lg bg-sky-300 px-2 font-medium text-zinc-950 disabled:opacity-70"
+        onClick={() =>
+          void send(saveCanvasMessage, undefined, undefined, "save_canvas")
+        }
+      >
+        {savingDraft ? "正在保存剧本和文字档案…" : saveCanvasMessage}
       </button>
     </div>
   );
@@ -656,9 +813,11 @@ function AccountWorkspace({
                       className="inline-flex min-h-9 items-center gap-1 text-sm text-sky-200 hover:underline"
                     >
                       <Film size={15} aria-hidden />{" "}
-                      {fullScript && workspaceId !== localWorkspace
-                        ? "打开本批制作台"
-                        : "打开全剧制作台"}
+                      {readingSuccessor
+                        ? "打开原版制作台"
+                        : fullScript && workspaceId !== localWorkspace
+                          ? "打开本批制作台"
+                          : "打开全剧制作台"}
                     </a>
                   )}
             </div>
@@ -723,6 +882,30 @@ function AccountWorkspace({
                   setModel({ configId, modelId })
                 }
               />
+              {run && (
+                <ClipLimit
+                  key={run.id}
+                  initial={run.clipSec ?? 15}
+                  disabled={sending || pending || !!readError}
+                  onApply={async (clipSec) => {
+                    await request(endpoint, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        runId: run.id,
+                        previous: run.clipSec ?? 15,
+                        clipSec,
+                      }),
+                    });
+                    setSnapshot((s) =>
+                      s?.run?.id === run.id
+                        ? { ...s, run: { ...s.run, clipSec } }
+                        : s
+                    );
+                    setRefreshToken((t) => t + 1);
+                  }}
+                />
+              )}
               {!series && !batches && (
                 <div className="flex flex-wrap items-center gap-x-4 text-xs">
                   <button
@@ -737,7 +920,12 @@ function AccountWorkspace({
                     aria-busy={planning || undefined}
                     onClick={() => {
                       if (run) {
-                        void send(planMessage);
+                        void send(
+                          planMessage,
+                          undefined,
+                          undefined,
+                          "production"
+                        );
                         return;
                       }
                       setOpen(true);
@@ -758,7 +946,14 @@ function AccountWorkspace({
                       className="inline-flex min-h-8 items-center gap-1 text-sky-200 hover:underline disabled:opacity-60"
                       disabled={sending || pending || !!readError}
                       aria-busy={planningAssets || undefined}
-                      onClick={() => void send(assetPlanMessage)}
+                      onClick={() =>
+                        void send(
+                          assetPlanMessage,
+                          undefined,
+                          undefined,
+                          "asset_analysis"
+                        )
+                      }
                     >
                       <ImageIcon size={14} aria-hidden />
                       {planningAssets ? "正在分析资产…" : "分析关键资产"}
@@ -799,11 +994,14 @@ function AccountWorkspace({
           </section>
         )}
         <div
+          role="region"
           aria-label="创作画布"
           className="min-h-[65vh] overflow-auto [background-image:radial-gradient(#303744_1px,transparent_1px)] [background-size:22px_22px] p-4 sm:p-6"
         >
-          {visibleNodes.length ? (
-            <div className="grid gap-3 md:min-w-[880px] md:grid-cols-5">
+          {nodes.length ? (
+            <div
+              className={`grid gap-3 md:min-w-[880px] ${fullScript?.episodeTitles?.length ? "md:grid-cols-[minmax(19rem,1.6fr)_minmax(10.5rem,1fr)_repeat(3,minmax(0,1fr))]" : "md:grid-cols-5"}`}
+            >
               {stages.map(({ type, label, icon: Icon }) => (
                 <section
                   key={type}
@@ -813,11 +1011,121 @@ function AccountWorkspace({
                   <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-zinc-200">
                     <Icon size={16} className="text-sky-300" />
                     {label}
+                    {type === "asset" &&
+                      savedAssets.length > 0 &&
+                      `（${shownAssets.length}）`}
                   </h2>
+                  {type === "asset" && savedAssets.length > 0 && (
+                    <div className="mb-3 space-y-2 text-xs leading-5 text-zinc-300">
+                      <p role="status">
+                        {shownAssets.length
+                          ? `已有图片 ${pictured}/${shownAssets.length}`
+                          : "本次筛选没有保留项"}
+                      </p>
+                      {currentSkipped === null && (
+                        <p className="text-amber-200" role="status">
+                          筛选结果暂时无法读取，先显示全部档案。正在自动重试。
+                        </p>
+                      )}
+                      {optional.length > 0 && (
+                        <p>
+                          保留 {retained.length} 项 · 略过 {optional.length} 项
+                        </p>
+                      )}
+                      {!showAll &&
+                        optional.some((node) => node.imageStatus) && (
+                          <p className="text-amber-200">
+                            略过的资产有出图任务或待处理结果，请展开查看。
+                          </p>
+                        )}
+                      {uncertain > 0 && (
+                        <p className="text-amber-200">
+                          {uncertain} 项结果待核对，请打开对应资产查看回执。
+                        </p>
+                      )}
+                      {imageQuote !== undefined ? (
+                        <p className="break-words">
+                          {quoteTurn?.receipt?.text}
+                        </p>
+                      ) : (
+                        missingImages.length > 0 &&
+                        !drawing && (
+                          <p>
+                            仅为筛选保留项补图，人物用四栏图。普通道具随镜生成，可在对话中点名核价。
+                          </p>
+                        )
+                      )}
+                      {optional.length > 0 &&
+                        retained.length > 0 &&
+                        !missingImages.length &&
+                        !drawing &&
+                        imageQuote === undefined && (
+                          <p>
+                            筛选保留项无需补图。略过的档案仍可在对话中点名核价。
+                          </p>
+                        )}
+                      {(imageQuote !== undefined ||
+                        missingImages.some(
+                          (n) => n.imageStatus !== "UNKNOWN"
+                        ) ||
+                        drawing > 0) && (
+                        <button
+                          type="button"
+                          className="min-h-10 w-full rounded-md border border-sky-800 px-1 py-1 text-sky-200 disabled:opacity-70"
+                          disabled={
+                            !!readError || pending || sending || drawing > 0
+                          }
+                          aria-busy={
+                            drawing > 0 ||
+                            pricingImages ||
+                            confirmingImages ||
+                            undefined
+                          }
+                          onClick={() =>
+                            void send(
+                              imageQuote !== undefined
+                                ? (redrawMessage ??
+                                    `确认共享资产补图 ${imageQuote} 积分`)
+                                : sharedImagesMessage,
+                              undefined,
+                              undefined,
+                              imageQuote !== undefined
+                                ? "confirm_quote"
+                                : "asset_images"
+                            )
+                          }
+                        >
+                          {drawing
+                            ? `正在生成 ${drawing} 项…`
+                            : pricingImages
+                              ? "正在核算补图费用…"
+                              : confirmingImages
+                                ? redrawNames
+                                  ? "正在提交重画…"
+                                  : "正在提交补图…"
+                                : imageQuote !== undefined
+                                  ? redrawNames
+                                    ? `确认重画${redrawNames} · 最多 ${imageQuote} 积分`
+                                    : `确认补图 · 最多 ${imageQuote} 积分`
+                                  : "核算筛选后补图费用"}
+                        </button>
+                      )}
+                      {(readError || sendError) && (
+                        <p className="text-amber-200">
+                          {readError || sendError}
+                        </p>
+                      )}
+                      {!open &&
+                        (last?.message === sharedImagesMessage ||
+                          last?.message.startsWith("确认共享资产补图 ")) &&
+                        imageQuote === undefined &&
+                        last.receipt?.text && <p>{last.receipt.text}</p>}
+                    </div>
+                  )}
                   {type === "asset" && optional.length > 0 && (
                     <button
                       type="button"
-                      className="mb-2 min-h-10 text-xs text-sky-200 underline"
+                      className="mb-2 min-h-11 w-full rounded-md border border-zinc-700 px-2 text-xs text-sky-200 hover:bg-zinc-800"
                       aria-expanded={showAll}
                       onClick={() =>
                         setExpandedAssets(showAll ? undefined : assetScope)
@@ -835,6 +1143,12 @@ function AccountWorkspace({
                         <CanvasCard
                           key={node.id}
                           node={node}
+                          episodeTitles={
+                            node.type === "script" && node.href === scriptHref
+                              ? fullScript?.episodeTitles
+                              : undefined
+                          }
+                          skipped={skipped.has(node.id)}
                           active={selected === node.id}
                           related={visibleNodes
                             .find(({ id }) => id === selected)
@@ -850,8 +1164,19 @@ function AccountWorkspace({
             <div className="max-w-sm rounded-xl border border-zinc-800 bg-[#181c23] p-5">
               <h2 className="font-semibold">制作画布</h2>
               <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-                剧本、资产、故事板和成片保存后会出现在这里。
+                {draft
+                  ? open
+                    ? "对话里有完整稿件，可在输入框上方保存到画布。"
+                    : "对话里有完整稿件，可直接保存到画布。"
+                  : "剧本、资产、故事板和成片保存后会出现在这里。"}
               </p>
+              {!open && draftAction}
+              {!open && draft && feedback}
+              {!open && draft && last?.status === "failed" && (
+                <p role="alert" className="text-sm text-red-300">
+                  {last.receipt?.text}
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -866,7 +1191,8 @@ function AccountWorkspace({
             setFocusRequest((value) => value + 1);
           }}
         >
-          <MessageSquare size={17} />与 Agent 对话{pending ? " · 处理中" : ""}
+          <MessageSquare size={17} />与 Agent 对话
+          {pending ? " · 处理中" : notice?.request ? " · " + notice.title : ""}
         </Button>
       )}
 
@@ -990,7 +1316,7 @@ function AccountWorkspace({
                 </p>
               )
             )}
-            {snapshot?.turns.map((turn) =>
+            {snapshot?.turns.map((turn, index) =>
               batches &&
               turn.id === last?.id &&
               turn.status === "failed" &&
@@ -1022,20 +1348,160 @@ function AccountWorkspace({
                 <div key={turn.id} className="space-y-4">
                   <SentMessage message={turn.message} />
                   <div
-                    ref={last?.id === turn.id ? latestReply : undefined}
+                    ref={
+                      (latestChoice ?? last?.id) === turn.id
+                        ? latestReply
+                        : undefined
+                    }
                     className="text-sm leading-relaxed"
                   >
                     {turn.receipt ? (
                       <>
+                        {turn.receipt.questions &&
+                          ((turn.id === last?.id && !turn.choicesExpired) ||
+                          pendingTurn?.choiceReply?.turnId === turn.id ? (
+                            <CreationChoices
+                              key={turn.id}
+                              turnId={turn.id}
+                              questions={turn.receipt.questions}
+                              canvas={!!turn.receipt.canvasGoal}
+                              draftKey={
+                                draftKey + sessionId + ":choices:" + turn.id
+                              }
+                              initial={
+                                turn.status === "failed"
+                                  ? turn.choiceReply
+                                  : pendingTurn?.choiceReply
+                              }
+                              disabled={sending || pending || !!readError}
+                              busy={
+                                pendingTurn?.choiceReply?.turnId === turn.id
+                                  ? "processing"
+                                  : sending && choiceRequestId === turn.id
+                                    ? "submitting"
+                                    : undefined
+                              }
+                              error={
+                                readError ||
+                                (choiceRequestId === turn.id
+                                  ? sendError
+                                  : undefined) ||
+                                (turn.status === "failed"
+                                  ? turn.receipt.text
+                                  : undefined)
+                              }
+                              onSubmit={(content, reply) =>
+                                void send(content, undefined, reply)
+                              }
+                            />
+                          ) : (
+                            <details className="mb-3 rounded-lg border border-zinc-700 p-3 text-zinc-300">
+                              <summary className="cursor-pointer text-sky-200">
+                                创作选择 ·{" "}
+                                {snapshot.turns[index + 1]?.choiceReply
+                                  ?.turnId === turn.id
+                                  ? "已提交"
+                                  : "已过期"}
+                              </summary>
+                              {turn.receipt.questions.map((q) => (
+                                <p key={q.question} className="mt-2">
+                                  {q.question}
+                                </p>
+                              ))}
+                            </details>
+                          ))}
                         {turn.id === last?.id &&
-                        seriesAction &&
-                        turn.receipt.series &&
-                        series?.id === turn.receipt.series.id &&
-                        !turn.receipt.intent ? null : (
+                          !turn.receipt.questions &&
+                          turn.status === "ready" &&
+                          !turn.choiceReply &&
+                          turn.receipt.text.startsWith("本轮仅讨论") && (
+                            <button
+                              type="button"
+                              className="mb-2 min-h-10 rounded-lg border border-sky-800 px-3 text-sky-200 disabled:opacity-60"
+                              disabled={sending || pending || !!readError}
+                              onClick={() => void send(askForChoicesMessage)}
+                            >
+                              {sendingMessage === askForChoicesMessage
+                                ? "正在列出待选项…"
+                                : "让主 Agent 列出待选项"}
+                            </button>
+                          )}
+                        {(turn.status === "failed" &&
+                          turn.choiceReply &&
+                          turn.receipt.questions) ||
+                        (turn.id === last?.id &&
+                          seriesAction &&
+                          turn.receipt.series &&
+                          series?.id === turn.receipt.series.id &&
+                          !turn.receipt.intent) ? null : (
                           <ReplyText content={chatReply(turn.receipt)} />
                         )}
+                        {turn.receipt.scriptReview &&
+                          !(
+                            notice?.stop &&
+                            notice.stop.jobId ===
+                              turn.receipt.scriptReview.unknownJob?.id
+                          ) &&
+                          (turn.receipt.clipQuestion ||
+                            turn.receipt.scriptReview.upstream ===
+                              "skeleton") &&
+                          !turn.choicesExpired &&
+                          last?.id === turn.id && (
+                            <StoryboardReview
+                              key={
+                                turn.id +
+                                ":" +
+                                turn.receipt.scriptReview.version
+                              }
+                              step={turn.receipt.scriptReview}
+                              question={turn.receipt.clipQuestion}
+                              disabled={sending || pending || !!readError}
+                              onRefresh={refresh}
+                            />
+                          )}
+                        {turn.receipt.clipQuestion &&
+                          !turn.receipt.scriptReview &&
+                          ((!turn.choicesExpired && last?.id === turn.id) ||
+                            pendingTurn?.clipSelection?.turnId === turn.id) && (
+                            <ClipLimit
+                              key={turn.id}
+                              initial={
+                                pendingTurn?.clipSelection?.clipSec ??
+                                turn.receipt.clipQuestion.suggested
+                              }
+                              episode={turn.receipt.clipQuestion.episode}
+                              retained={turn.receipt.clipQuestion.retained}
+                              confirmUsage={
+                                turn.receipt.clipQuestion.confirmUsage
+                              }
+                              disabled={sending || pending || !!readError}
+                              busy={
+                                pendingTurn?.clipSelection?.turnId ===
+                                  turn.id ||
+                                (sending &&
+                                  retryRequest.current?.clipSelection
+                                    ?.turnId === turn.id)
+                              }
+                              onApply={(clipSec) =>
+                                send(
+                                  clipAnswer(clipSec),
+                                  undefined,
+                                  undefined,
+                                  undefined,
+                                  {
+                                    turnId: turn.id,
+                                    clipSec,
+                                    ...(turn.receipt?.clipQuestion
+                                      ?.confirmUsage && {
+                                      usageChecked: true as const,
+                                    }),
+                                  }
+                                )
+                              }
+                            />
+                          )}
                         {turn.receipt.nodeId &&
-                          visibleNodes.some(
+                          nodes.some(
                             ({ id }) => id === turn.receipt?.nodeId
                           ) && (
                             <button
@@ -1043,18 +1509,27 @@ function AccountWorkspace({
                               className="mt-2 text-sm text-sky-300 underline underline-offset-4"
                               onClick={() =>
                                 turn.receipt?.nodeId &&
-                                focusNode(turn.receipt.nodeId)
+                                revealNode(turn.receipt.nodeId)
                               }
                             >
                               在画布查看
                             </button>
                           )}
-                        {turn.receipt.href && (
+                        {turn.receipt.href && !turn.receipt.writingAction && (
                           <a
                             href={turn.receipt.href}
                             className="mt-2 ml-3 inline-flex text-sm text-sky-300 underline underline-offset-4"
                           >
-                            打开产物
+                            {turn.receipt.nodeId?.startsWith("storyboard:")
+                              ? "打开第 " +
+                                turn.receipt.nodeId.slice(
+                                  "storyboard:".length
+                                ) +
+                                " 集分镜"
+                              : turn.receipt.episodeBoard &&
+                                  !turn.receipt.exportTaskId
+                                ? "打开本集视频画板"
+                                : "打开产物"}
                           </a>
                         )}
                         {last?.id === turn.id &&
@@ -1092,70 +1567,293 @@ function AccountWorkspace({
                               )}
                             </div>
                           )}
+                        {turn.receipt.prepareVideo &&
+                          (last?.id === turn.id ||
+                            (activeMessage === prepareVideoMessage &&
+                              snapshot?.turns.at(-2)?.id === turn.id)) && (
+                            <div className="mt-2 space-y-1">
+                              <p className="text-xs leading-5 text-zinc-300">
+                                沿用已保存的分镜和实际时长。先核图，确认报价后才生成视频。
+                              </p>
+                              <button
+                                type="button"
+                                className="min-h-10 rounded-md border border-sky-800 px-2 py-1 text-sky-200 disabled:opacity-70"
+                                disabled={sending || pending || !!readError}
+                                aria-busy={
+                                  activeMessage === prepareVideoMessage ||
+                                  undefined
+                                }
+                                onClick={() =>
+                                  void send(
+                                    prepareVideoMessage,
+                                    undefined,
+                                    undefined,
+                                    "prepare_video"
+                                  )
+                                }
+                              >
+                                {activeMessage === prepareVideoMessage
+                                  ? "正在核对参考图和费用…"
+                                  : prepareVideoMessage}
+                              </button>
+                            </div>
+                          )}
+                        {(turn.receipt.pending?.episodeAssetHash ||
+                          turn.receipt.pending?.episodeVideoHash) && (
+                          <EpisodeConfirmation
+                            receipt={turn.receipt}
+                            activeMessage={activeMessage}
+                            current={
+                              last?.id === turn.id ||
+                              (!!pendingTurn &&
+                                snapshot?.turns.at(-2)?.id === turn.id)
+                            }
+                            disabled={sending || pending || !!readError}
+                            onConfirm={(label, control) =>
+                              void send(label, undefined, undefined, control)
+                            }
+                          />
+                        )}
                         {last?.id === turn.id &&
+                          !turn.receipt.pending?.episodeVideoHash &&
                           turn.receipt.pending?.command !== "series" &&
-                          turn.receipt.pending?.budget !== undefined && (
+                          turn.receipt.pending?.budget !== undefined &&
+                          (redrawMessage ? (
+                            <button
+                              type="button"
+                              disabled={
+                                sending || pending || !!readError || drawing > 0
+                              }
+                              aria-busy={confirmingImages || undefined}
+                              className="mt-2 block min-h-10 rounded-md border border-sky-800 px-2 py-1 text-sky-200 disabled:opacity-70"
+                              onClick={() =>
+                                void send(
+                                  redrawMessage,
+                                  undefined,
+                                  undefined,
+                                  "confirm_quote"
+                                )
+                              }
+                            >
+                              {confirmingImages
+                                ? "正在提交重画…"
+                                : `确认重画${redrawNames} · 最多 ${imageQuote} 积分`}
+                            </button>
+                          ) : (
                             <button
                               type="button"
                               className="mt-2 block rounded-md border border-sky-800 px-2 py-1 text-sky-200"
                               onClick={() => {
-                                setMessage("确认");
+                                setMessage(
+                                  "我确认按这份报价执行，最多 " +
+                                    turn.receipt!.pending!.budget +
+                                    " 积分"
+                                );
                                 setFocusRequest((value) => value + 1);
                               }}
                             >
-                              用对话确认预算
+                              填入本次预算，核对后发送
+                            </button>
+                          ))}
+                        {turn.status === "failed" &&
+                          !turn.choiceReply &&
+                          !turn.receipt.clipQuestion && (
+                            <button
+                              type="button"
+                              className="mt-2 block rounded-md border border-zinc-600 px-2 py-1"
+                              onClick={() => {
+                                setMessage(turn.retryMessage ?? turn.message);
+                                setFocusRequest((value) => value + 1);
+                              }}
+                            >
+                              编辑并重试
                             </button>
                           )}
-                        {turn.status === "failed" && (
-                          <button
-                            type="button"
-                            className="mt-2 block rounded-md border border-zinc-600 px-2 py-1"
-                            onClick={() => {
-                              setMessage(turn.message);
-                              setFocusRequest((value) => value + 1);
-                            }}
-                          >
-                            编辑并重试
-                          </button>
-                        )}
                       </>
                     ) : (
                       <p role="status" className="text-zinc-300">
                         {turn.status === "queued"
                           ? "指令已排队…"
-                          : turn.longRunning
-                            ? "主 Agent 仍在处理，稍后可回来查看，无需重复发送。"
-                            : "正在处理这条指令…"}
+                          : (turn.activity ??
+                              "正在结合前面的对话和当前项目理解你的要求…") +
+                            (turn.attemptSeconds !== undefined
+                              ? " 本次请求已用 " + turn.attemptSeconds + " 秒。"
+                              : "") +
+                            (turn.elapsedMinutes
+                              ? (turn.storyboardEpisode
+                                  ? " 本轮累计用时 "
+                                  : " 已用时 ") +
+                                turn.elapsedMinutes +
+                                " 分钟。"
+                              : "") +
+                            (turn.longRunning
+                              ? " 稍后可回来查看，无需重复发送。"
+                              : "")}
                       </p>
                     )}
                   </div>
                 </div>
               )
             )}
-            {run?.serialProgress && !readError && (
+            {run?.brief.secondsRange &&
+              !pendingTurn?.storyboardEpisode &&
+              !readError && (
+                <div className="text-sm text-zinc-300">
+                  <p>
+                    每集建议 {run.brief.secondsRange.min}–
+                    {run.brief.secondsRange.max} 秒，可按剧情调整。
+                  </p>
+                  {!!run.timingNotes?.length && (
+                    <details>
+                      <summary className="cursor-pointer py-3 text-sky-200">
+                        查看 {run.timingNotes.length} 集制作前的时长提醒
+                      </summary>
+                      {run.timingNotes.map((note) => (
+                        <p key={note} className="mb-2">
+                          {note}
+                        </p>
+                      ))}
+                    </details>
+                  )}
+                </div>
+              )}
+            {run && screenplayProgressVisible && !readError && (
               <div role="status" className="text-sm text-zinc-300">
-                <p>{run.error ?? run.serialProgress}</p>
-                <p>
-                  已保存 {run.completedEpisodes ?? 0}/{run.brief.episodeCount}{" "}
-                  集正文
-                </p>
-                {run.writingWorkspaceId && (
-                  <a
-                    href={`/screenplays/${run.writingWorkspaceId}?stage=script`}
-                    className="inline-flex min-h-10 items-center text-sky-200 underline"
-                  >
-                    阅读分集剧本
-                  </a>
+                {readingSuccessor && (
+                  <p className="mb-1 text-emerald-300">
+                    完整剧本第 {fullScript.finalVersion} 版已通过全剧终审，共{" "}
+                    {fullScript.total} 集。
+                  </p>
                 )}
+                {readingSuccessor && (run.error || run.serialProgress) && (
+                  <details className="my-1 text-zinc-400">
+                    <summary className="cursor-pointer py-2">
+                      查看原版写作记录
+                    </summary>
+                    <p>原版剧本 · {run.error ?? run.serialProgress}</p>
+                    <p>
+                      这条记录属于原版写作。共享资产和分集分镜按当前终审稿单独核对。
+                    </p>
+                  </details>
+                )}
+                {!notice &&
+                  !readingSuccessor &&
+                  (!run.serialProgress ||
+                    !last?.receipt?.text.includes(run.serialProgress)) && (
+                    <p>
+                      {run.error ??
+                        run.serialProgress ??
+                        "当前剧本任务状态已读取。"}
+                    </p>
+                  )}
+                <p>
+                  已保存{" "}
+                  {readingSuccessor
+                    ? fullScript.total
+                    : (run.completedEpisodes ?? 0)}
+                  /
+                  {readingSuccessor ? fullScript.total : run.brief.episodeCount}{" "}
+                  集正文
+                  {notice?.scriptStale && !readingSuccessor && " · 旧稿待重审"}
+                </p>
+                {canConfirm && (
+                  <p className="mt-1">
+                    {run.serialReview
+                      ? "审核通过后自动确认故事需求，保留现有正文。"
+                      : ""}
+                    也可以直接回复“确认”。
+                  </p>
+                )}
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                  {(canConfirm || reviewing) && (
+                    <button
+                      type="button"
+                      className="min-h-10 rounded-lg bg-sky-300 px-4 font-medium text-zinc-950 disabled:opacity-70"
+                      aria-busy={
+                        reviewing || submitting === "confirm" || undefined
+                      }
+                      disabled={sending || pending || reviewing}
+                      onClick={() =>
+                        void send(
+                          "确认并继续",
+                          undefined,
+                          undefined,
+                          "confirm_requirements"
+                        )
+                      }
+                    >
+                      {reviewing
+                        ? "正在审核故事需求…"
+                        : submitting === "confirm"
+                          ? "正在提交确认…"
+                          : requirementsState === "retry"
+                            ? "重新审核故事需求"
+                            : "确认并继续"}
+                    </button>
+                  )}
+                  {!notice &&
+                    ((requirementsState === "confirmed" && canAct) ||
+                      generating) && (
+                      <button
+                        type="button"
+                        className="min-h-10 rounded-lg bg-sky-300 px-4 font-medium text-zinc-950 disabled:opacity-70"
+                        aria-busy={
+                          generating || submitting === "skeleton" || undefined
+                        }
+                        disabled={sending || pending || generating}
+                        onClick={() =>
+                          void send(
+                            "生成故事骨架",
+                            undefined,
+                            undefined,
+                            "skeleton"
+                          )
+                        }
+                      >
+                        {generating || submitting === "skeleton"
+                          ? "正在生成故事骨架…"
+                          : "生成故事骨架"}
+                      </button>
+                    )}
+                  {run.writingWorkspaceId && stepLink && (
+                    <a
+                      href={`/screenplays/${encodeURIComponent(run.writingWorkspaceId)}?stage=${stepLink.stage}`}
+                      className="inline-flex min-h-10 items-center text-sky-200 underline"
+                    >
+                      {readingSuccessor && "原版 · "}
+                      {stepLink.label}
+                    </a>
+                  )}
+                  {run.writingWorkspaceId && stepLink?.stage !== "script" && (
+                    <a
+                      href={scriptHref}
+                      className="inline-flex min-h-10 items-center text-sky-200 underline"
+                    >
+                      {fullScript
+                        ? `阅读全 ${fullScript.total} 集正文`
+                        : "阅读分集剧本"}
+                    </a>
+                  )}
+                  {savedAssets.length > 0 && (
+                    <button
+                      type="button"
+                      className="min-h-10 text-sky-200 underline"
+                      onClick={() =>
+                        revealNode((shownAssets[0] ?? savedAssets[0]).id)
+                      }
+                    >
+                      {shownAssets.length
+                        ? `查看共享资产（${shownAssets.length}）`
+                        : `查看略过的资产（${optional.length}）`}
+                    </button>
+                  )}
+                </div>
                 {run.serialReview && (
                   <details className="my-2 max-w-full rounded border border-zinc-700 px-3 break-words">
                     <summary className="cursor-pointer py-3 text-zinc-100">
                       查看候选稿审读 · {run.serialReview.total}/100
                     </summary>
-                    <p>
-                      主 Agent
-                      按当前稿独立审读，仍待作者确认。正式审核请在剧本撰写中查看。
-                    </p>
+                    <p>这里记录逐集审读意见。全剧终审会单独核对最终稿。</p>
                     {run.serialReview.ratings.map((r) => (
                       <details
                         key={r.label}
@@ -1222,7 +1920,7 @@ function AccountWorkspace({
                 )}
               </div>
             )}
-            {running && run && !run.serialProgress && !readError && (
+            {running && run && !screenplayProgressVisible && !readError && (
               <p role="status" className="text-sm text-zinc-300">
                 {run.status === "saving"
                   ? "正在保存作品…"
@@ -1231,7 +1929,7 @@ function AccountWorkspace({
                     : `正在创作第 ${(run.completedEpisodes ?? 0) + 1} 集…`}
               </p>
             )}
-            {!run?.serialProgress && (seriesAction || showRunError) && (
+            {!screenplayProgressVisible && (seriesAction || showRunError) && (
               <div className="text-sm leading-relaxed">
                 <span role="status">
                   {seriesAction ??
@@ -1254,7 +1952,7 @@ function AccountWorkspace({
                 </button>
               </div>
             )}
-            {fullScript && !run?.serialProgress && (
+            {fullScript && !screenplayProgressVisible && (
               <a
                 className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-sky-200 underline underline-offset-4"
                 href={scriptHref}
@@ -1280,11 +1978,36 @@ function AccountWorkspace({
             )}
           </div>
 
+          {notice && !readError && (
+            <WritingNoticeCard
+              key={thread + ":" + notice.title + ":" + notice.request?.version}
+              notice={notice}
+              disabled={pending || sending || !canHandleWriting}
+              busy={activeMessage}
+              choose={
+                !canHandleWriting
+                  ? () =>
+                      latestReply.current?.scrollIntoView({ block: "start" })
+                  : undefined
+              }
+              submit={(request) =>
+                void send(
+                  writingRequestMessages[request.action],
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  request
+                )
+              }
+            />
+          )}
           <form
             onSubmit={submit}
             className="shrink-0 space-y-1 border-t border-zinc-700/70 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
           >
             {feedback}
+            {draftAction}
             {snapshot?.busyElsewhere && (
               <p role="status" className="text-sm text-zinc-300">
                 本项目的另一条消息还在处理，完成后即可发送。
@@ -1308,7 +2031,13 @@ function AccountWorkspace({
                 className="h-auto self-stretch bg-sky-300 text-[#101820] hover:bg-sky-200"
               >
                 <Send size={15} />
-                {sending ? "正在发送…" : pending ? "正在处理…" : "发送"}
+                {sending
+                  ? "正在发送…"
+                  : pendingTurn?.storyboardEpisode
+                    ? "正在制作分镜…"
+                    : pending
+                      ? "正在处理…"
+                      : "发送"}
               </Button>
             </div>
           </form>
@@ -1373,6 +2102,314 @@ function productionSummary(receipt?: CreationReceipt) {
   }
 }
 
+const requestLabels = {
+  recover_review: ["恢复已返回的审核报告", "正在核验并恢复审核报告…"],
+  final_review: ["开始全剧终审", "正在提交全剧终审…"],
+  reuse_script: ["保存已返回的正文并复审", "正在提交已返回的正文…"],
+  retry_script: ["按上限重修正文并继续", "正在提交正文修订…"],
+  allow_retry: ["允许重试", "正在记录重试选择…"],
+  stop_unknown: ["保留记录并停止", "正在停止写作…"],
+  ask: ["让创作 Agent 提问", "正在请创作 Agent 提问…"],
+  repair: ["生成修订候选并复审", "正在提交修订与复审…"],
+  adopt: ["采用候选并继续剧本", "正在采用候选并继续…"],
+  recheck: ["重新复审候选", "正在提交复审…"],
+  resume: ["继续完成单集剧本", "正在接续剧本…"],
+};
+
+function WritingNoticeCard({
+  notice,
+  disabled,
+  busy,
+  choose,
+  submit,
+}: {
+  notice: AgentWritingNotice;
+  disabled: boolean;
+  busy: string;
+  choose?: () => void;
+  submit: (request: AgentWritingRequest) => void;
+}) {
+  const { request: action, issues, selection, changes } = notice;
+  const waiting = !!action && busy === writingRequestMessages[action.action];
+  const reasking = busy === writingRequestMessages.ask;
+  const [expanded, setExpanded] = useState(false);
+  const details = !!(issues?.length || changes?.length || selection);
+  return (
+    <section
+      aria-label="剧本进度与选择"
+      className="max-h-[min(34dvh,16rem)] shrink-0 overflow-y-auto overscroll-contain border-t border-zinc-700 bg-[#20262f] px-3 py-2 text-[13px] leading-5 [overflow-wrap:anywhere]"
+    >
+      <div className="flex items-center justify-between gap-2">
+        {notice.running ? (
+          <button
+            type="button"
+            aria-busy="true"
+            disabled
+            className="font-semibold text-sky-200"
+          >
+            {notice.title}…
+          </button>
+        ) : (
+          <strong
+            role="status"
+            className={action || details ? "text-amber-200" : "text-sky-200"}
+          >
+            {notice.title}
+          </strong>
+        )}
+        {details && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            className="min-h-9 shrink-0 text-sky-200"
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? "收起详情" : changes ? "核对修订差异" : "查看审核详情"}
+          </button>
+        )}
+      </div>
+      <p className="text-zinc-200">{notice.text}</p>
+      {expanded && (
+        <div className="my-2 space-y-2 border-t border-white/10 pt-2">
+          {selection && (
+            <p className="whitespace-pre-wrap text-sky-100">{selection}</p>
+          )}
+          {changes?.map((c, i) => (
+            <div key={i} className="space-y-1">
+              <p className="text-zinc-400">原稿 · {c.before}</p>
+              <p className="text-emerald-200">候选 · {c.after}</p>
+              <p>{c.reason}</p>
+            </div>
+          ))}
+          {issues?.map((i, n) => (
+            <div key={n}>
+              <p>
+                <b className="text-sky-200">{i.label}</b> · {i.message}
+              </p>
+              {i.suggestion && <p className="text-zinc-300">{i.suggestion}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+      {notice.call && (
+        <div className="my-1 text-xs leading-5">
+          <p className="text-zinc-300">
+            {new Date(notice.call.submittedAt).toLocaleString("zh-CN")} ·{" "}
+            {notice.call.model} · 本次占用 {notice.call.budgetUnits} 次
+          </p>
+          <p className="text-amber-200">
+            通道是否扣费尚未确认，重试可能重复计费。允许重试只记录选择，继续剧本时才会重新调用。
+          </p>
+        </div>
+      )}
+      {notice.askAgain && !choose && (
+        <button
+          type="button"
+          className="min-h-10 text-sky-200 underline"
+          disabled={disabled || reasking}
+          aria-busy={reasking}
+          onClick={() => submit(notice.askAgain!)}
+        >
+          {reasking ? "正在重新提问…" : "让创作 Agent 重新提问，改选"}
+        </button>
+      )}
+      {action && (
+        <div className="mt-1 flex flex-wrap items-center gap-x-3">
+          {notice.stop && !choose && (
+            <button
+              type="button"
+              disabled={disabled}
+              aria-busy={busy === writingRequestMessages.stop_unknown}
+              className="min-h-11 rounded border border-zinc-600 px-3 disabled:opacity-70"
+              onClick={() => submit(notice.stop!)}
+            >
+              {
+                requestLabels.stop_unknown[
+                  busy === writingRequestMessages.stop_unknown ? 1 : 0
+                ]
+              }
+            </button>
+          )}
+          {choose ? (
+            <button
+              type="button"
+              onClick={choose}
+              className="min-h-10 text-sky-200 underline"
+            >
+              查看待选问题
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={disabled || waiting}
+              aria-busy={waiting}
+              className="my-1 min-h-10 rounded-md bg-sky-300 px-3 font-medium text-zinc-950 disabled:opacity-60"
+              onClick={() => submit(action)}
+            >
+              {requestLabels[action.action][waiting ? 1 : 0]}
+            </button>
+          )}
+          {!choose && !notice.call && (
+            <span className="text-xs text-zinc-400">
+              {action.action === "recover_review"
+                ? "不使用文字调用"
+                : action.action === "ask"
+                  ? "只提问，不改稿"
+                  : "文字模型可能计费"}
+            </span>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function StoryboardReview({
+  step,
+  question,
+  disabled,
+  onRefresh,
+}: {
+  step: NonNullable<CreationReceipt["scriptReview"]>;
+  question: CreationReceipt["clipQuestion"];
+  disabled: boolean;
+  onRefresh: () => void;
+}) {
+  type Action = "review" | "retry" | "stop";
+  const [submitting, setSubmitting] = useState<Action>();
+  const [error, setError] = useState("");
+  const waiting = !!submitting || step.state === "reviewing";
+  const { workspaceId, version, unknownJob } = step;
+  const skeleton = step.upstream === "skeleton";
+  const { episode, sourceId } = question ?? {};
+  const unitKey = "episode-" + episode;
+  const checking = step.state === "unknown" && unknownJob;
+  async function apply(action: Action) {
+    if (waiting || disabled) return;
+    if (
+      action === "review"
+        ? skeleton || !question || step.state !== "required"
+        : !checking
+    )
+      return;
+    setSubmitting(action);
+    setError("");
+    try {
+      // 核对仅记录选择。重新审核须另点一次，按新版本提交。
+      const path = action === "review" ? "/jobs" : "/resolve-unknown";
+      const body =
+        action === "review"
+          ? {
+              action,
+              artifactKind: "script",
+              unitKey,
+              auto: false,
+              expectedVersion: version,
+              idempotencyKey: `agent-script-review:${sourceId}:${version}`,
+            }
+          : {
+              jobId: unknownJob?.id,
+              expectedVersion: version,
+              decision: action,
+            };
+      await request(
+        "/api/screenplays/" + encodeURIComponent(workspaceId) + path,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      );
+    } catch (cause) {
+      setSubmitting(undefined);
+      setError(cause instanceof Error ? cause.message : "操作未提交，请重试。");
+    } finally {
+      // 版本变化后父组件重建按钮。请求响应丢失时同样从服务端恢复。
+      onRefresh();
+    }
+  }
+  const primary =
+    "min-h-11 rounded bg-sky-700 px-3 text-white hover:bg-sky-600 disabled:opacity-70";
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-xs leading-5 text-zinc-200">
+      {checking ? (
+        <div className="space-y-1">
+          <p className="text-amber-200">
+            {new Date(checking.createdAt).toLocaleString("zh-CN")}{" "}
+            提交的审核可能已计费。请先核对文字模型用量，重试可能重复计费。
+          </p>
+          <p>
+            {skeleton
+              ? "只记录本次决定。允许重试后，需另行委托创作 Agent 继续完成剧本。"
+              : "下方选择只记录你的决定。允许重试后，还需单独点击审核按钮。"}
+          </p>
+        </div>
+      ) : (
+        step.state !== "blocked" && (
+          <p>
+            审核只检查当前正文，使用作品的文字模型和调用预算。不会改稿或自动生成分镜。
+          </p>
+        )
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        {checking ? (
+          <>
+            <button
+              type="button"
+              className="min-h-11 rounded border border-zinc-600 px-3 disabled:opacity-70"
+              disabled={disabled || waiting}
+              aria-busy={submitting === "stop"}
+              onClick={() => void apply("stop")}
+            >
+              {submitting === "stop" ? "正在停止审核…" : "保留记录并停止"}
+            </button>
+            <button
+              type="button"
+              className={primary}
+              disabled={disabled || waiting}
+              aria-busy={submitting === "retry"}
+              onClick={() => void apply("retry")}
+            >
+              {submitting === "retry"
+                ? "正在记录重试选择…"
+                : "我已核对用量，允许重试"}
+            </button>
+          </>
+        ) : (
+          (step.state === "required" || step.state === "reviewing") && (
+            <button
+              type="button"
+              disabled={disabled || waiting}
+              aria-busy={waiting}
+              onClick={() => void apply("review")}
+              className={primary}
+            >
+              {waiting
+                ? `正在审核第 ${episode} 集正文…`
+                : `审核第 ${episode} 集正文`}
+            </button>
+          )
+        )}
+        <a
+          href={
+            skeleton
+              ? `/screenplays/${encodeURIComponent(workspaceId)}?stage=skeleton`
+              : `/screenplays/${encodeURIComponent(workspaceId)}?stage=script&unit=${unitKey}`
+          }
+          className="inline-flex min-h-11 items-center text-sky-300 underline"
+        >
+          {skeleton ? "查看骨架与人物" : `查看第 ${episode} 集正文`}
+        </a>
+      </div>
+      {error && (
+        <p role="alert" className="text-amber-200">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // 只简化应用生成的技术回执。对话原文和完整制作记录仍由原任务保存。
 function chatReply(receipt: CreationReceipt) {
   const { series, text } = receipt;
@@ -1390,8 +2427,10 @@ function chatReply(receipt: CreationReceipt) {
   if (text.startsWith("本轮仅讨论，未改动作品或提交制作。")) {
     return text
       .replace(/^(\*\*|#{1,3} )?G(?:1[0-2]|\d)[｜|]/gmu, "$1")
+      .replace(/\n+【待作者选择】[\s\S]*$/u, "")
       .replace(/G5 v(\d+)(?=节选|待复核)/gu, "正文第 $1 版");
   }
+  if (receipt.questions) return text.replace(/\n+【待作者选择】[\s\S]*$/u, "");
   return text;
 }
 
@@ -1579,11 +2618,15 @@ function ClipPlayer({
 
 function CanvasCard({
   node,
+  skipped,
+  episodeTitles,
   active,
   related,
   onSelect,
 }: {
   node: CreationNode;
+  skipped: boolean;
+  episodeTitles?: string[];
   active: boolean;
   related?: boolean;
   onSelect: () => void;
@@ -1592,6 +2635,9 @@ function CanvasCard({
     <article
       className={`rounded-lg border p-2.5 ${active || related ? "border-sky-400 bg-[#172c3b]" : "border-zinc-700 bg-[#202530]"}`}
     >
+      {skipped && (
+        <p className="mb-1 text-xs text-zinc-400">已略过 · 默认不补图</p>
+      )}
       {node.image && (
         <Image
           src={node.image}
@@ -1616,6 +2662,25 @@ function CanvasCard({
           {node.detail}
         </p>
       )}
+      {!!episodeTitles?.length && node.href && (
+        <nav
+          aria-label="分集剧本"
+          className="mt-2 divide-y divide-zinc-700 border-y border-zinc-700"
+        >
+          {episodeTitles.map((title, i) => (
+            <a
+              key={i}
+              href={node.href + "#script-" + (i + 1)}
+              className="flex min-h-11 items-center gap-2 py-2 text-xs leading-5 hover:text-sky-200 md:min-h-9"
+            >
+              <span className="w-12 shrink-0 text-sky-300 tabular-nums">
+                第 {i + 1} 集
+              </span>
+              <span className="min-w-0 break-words">{title || "阅读正文"}</span>
+            </a>
+          ))}
+        </nav>
+      )}
       {!!node.clips?.length && (
         <ClipPlayer clips={node.clips} episode={node.episode} />
       )}
@@ -1636,10 +2701,92 @@ function CanvasCard({
                     ? node.image
                       ? "查看资产图片"
                       : "打开资产制作"
-                    : "打开"}
+                    : node.type === "storyboard" && node.episode
+                      ? "打开第 " + node.episode + " 集分镜"
+                      : "打开"}
           <ExternalLink size={11} />
         </a>
       )}
     </article>
+  );
+}
+
+function EpisodeConfirmation({
+  receipt,
+  current,
+  disabled,
+  activeMessage,
+  onConfirm,
+}: {
+  receipt: CreationReceipt;
+  current: boolean;
+  disabled: boolean;
+  activeMessage: string;
+  onConfirm: (label: string, control: CreationControl) => void;
+}) {
+  const [loaded, setLoaded] = useState<Record<string, boolean>>({});
+  const refs = !!receipt.pending?.episodeAssetHash;
+  const images = receipt.episodeImages ?? [];
+  const ready =
+    !refs || (images.length > 0 && images.every((i) => loaded[i.image]));
+  const failed = images.some((i) => loaded[i.image] === false);
+  const label = refs
+    ? "已核对，确认主图及用途并关联本集"
+    : "确认生成本集视频 · 最多 " + receipt.pending?.budget + " 积分";
+  const working = activeMessage === label;
+  return (
+    <>
+      {refs && (
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {images.map((item) => (
+            <a
+              key={item.image}
+              href={item.image}
+              target="_blank"
+              rel="noreferrer"
+              className="min-w-0 rounded border border-zinc-700 p-1 text-xs text-sky-200"
+            >
+              <Image
+                src={item.image}
+                alt={item.name}
+                width={240}
+                height={136}
+                unoptimized
+                className="h-24 w-full object-contain"
+                onLoad={() => setLoaded((l) => ({ ...l, [item.image]: true }))}
+                onError={() =>
+                  setLoaded((l) => ({ ...l, [item.image]: false }))
+                }
+              />
+              {item.name} · {item.purpose}
+            </a>
+          ))}
+        </div>
+      )}
+      {current && failed && (
+        <p role="alert" className="text-sm text-amber-300">
+          有参考图未能加载，请刷新后重新核对。
+        </p>
+      )}
+      {current && (
+        <button
+          type="button"
+          className="mt-2 min-h-10 rounded-md border border-sky-800 px-2 py-1 text-sky-200 disabled:opacity-70"
+          disabled={disabled || !ready}
+          aria-busy={working || undefined}
+          onClick={() =>
+            onConfirm(label, refs ? "confirm_episode_assets" : "confirm_quote")
+          }
+        >
+          {working
+            ? refs
+              ? "正在关联本集参考图…"
+              : "正在提交本集视频…"
+            : !ready && !failed
+              ? "正在加载本集参考图…"
+              : label}
+        </button>
+      )}
+    </>
   );
 }

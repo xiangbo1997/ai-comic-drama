@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { compileVideoBoardPrompt } from "@/lib/video-board-references";
 import type { AIServiceConfig } from "@/types";
 
 const deps = vi.hoisted(() => ({ fetch: vi.fn(), upload: vi.fn() }));
@@ -127,6 +128,43 @@ describe("Muse2API 视频适配", () => {
     expect(
       deps.fetch.mock.calls.every(([, init]) => init.method !== "POST")
     ).toBe(true);
+  });
+
+  it("逐镜资产标签保留到实际 POST，与上传顺序逐一对应，无录音时不传音频", async () => {
+    completeWith({ filename: "scene.mp4" });
+    const compiled = compileVideoBoardPrompt(
+      "镜头 1：\n本镜资产：@阿禾-1 @花园-1",
+      [
+        {
+          id: "a",
+          type: "image",
+          name: "花园",
+          alias: "@花园-1",
+          kind: "location",
+        },
+        {
+          id: "b",
+          type: "image",
+          name: "阿禾",
+          alias: "@阿禾-1",
+          kind: "character",
+        },
+      ],
+      { compilerVersion: "video-board-muse-v4" }
+    );
+    await generateMuseVideoToFile(
+      {
+        referenceImages: [firstFrame, reference],
+        prompt: compiled.submissionPrompt,
+      },
+      config,
+      path
+    );
+    const body = JSON.parse(deps.fetch.mock.calls[0][1].body);
+    expect(body.images).toEqual([{ url: firstFrame }, { url: reference }]);
+    expect(body.prompt).toContain("本镜资产：@Image2 @Image1");
+    expect(body.prompt).toContain('[图2] 角色参考："阿禾"');
+    expect(body.audios).toBeUndefined();
   });
 
   it("起始画面与资产参考保持顺序，鉴权和下载均留在配置源站", async () => {
@@ -258,7 +296,10 @@ describe("Muse2API 视频适配", () => {
   it("从已有任务续查，不创建重复任务，完成后按用户存储", async () => {
     deps.fetch
       .mockResolvedValueOnce(
-        Response.json({ status: "completed", result: { filename: "same.mp4" } })
+        Response.json({
+          status: "completed",
+          result: { filename: "same.mp4" },
+        })
       )
       .mockResolvedValueOnce(new Response(Uint8Array.from(mp4)));
     deps.upload.mockResolvedValue("/media/saved.mp4");
@@ -310,6 +351,51 @@ describe("Muse2API 视频适配", () => {
     expect(deps.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["edit", "extend"] as const)(
+    "按类型交付混合参考与30秒视频模式 %s",
+    async (mode) => {
+      completeWith({ filename: "one.mp4" });
+      const audio = "data:audio/wav;base64,AAAA",
+        video = "data:video/mp4;base64,BBBB",
+        pdf = "data:application/pdf;base64,AAAA";
+      await generateMuseVideoToFile(
+        {
+          duration: 30,
+          prompt: "@Audio1 @Video1",
+          muse: { mode, audios: [audio], videos: [video], files: [pdf] },
+          referenceImages: [reference],
+        },
+        config,
+        path
+      );
+      expect(JSON.parse(deps.fetch.mock.calls[0][1].body)).toMatchObject({
+        duration: 30,
+        video_mode: mode,
+        images: [{ url: reference }],
+        audios: [{ url: audio }],
+        videos: [{ url: video }],
+        files: [{ url: pdf }],
+      });
+    }
+  );
+  it("首尾只做软引导，首图和结束图依序发送", async () => {
+    completeWith({ filename: "one.mp4" });
+    await generateMuseVideoToFile(
+      {
+        duration: 25,
+        imageUrl: firstFrame,
+        referenceImages: [reference],
+        muse: { endHint: true, audios: [], videos: [], files: [] },
+      },
+      config,
+      path
+    );
+    expect(JSON.parse(deps.fetch.mock.calls[0][1].body)).toMatchObject({
+      duration: 25,
+      reference_mode: "first_last_hint",
+      images: [{ url: firstFrame }, { url: reference }],
+    });
+  });
   it("校验尾帧和参考图数量，拒绝后无上游请求", async () => {
     await expect(
       generateMuseVideoToFile({ lastFrameImage: firstFrame }, config, path)
@@ -319,14 +405,14 @@ describe("Muse2API 视频适配", () => {
         {
           imageUrl: firstFrame,
           referenceImages: Array.from(
-            { length: 9 },
+            { length: 10 },
             (_, index) => `https://assets.example/${index}.png`
           ),
         },
         config,
         path
       )
-    ).rejects.toThrow("最多接收 9 张图");
+    ).rejects.toThrow("最多接收 10 张图");
     expect(deps.fetch).not.toHaveBeenCalled();
   });
 

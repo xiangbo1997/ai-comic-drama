@@ -1,21 +1,36 @@
+import {
+  applyEpisodeTiming,
+  episodeTiming,
+  type EpisodeTiming,
+} from "@/lib/creation-duration";
 import { initialSerialState, runSerialTask } from "./creation-serial";
-import type { SerialState } from "./agents/serial-screenplay";
+import { serialLeaseUntil, type SerialState } from "./agents/serial-screenplay";
 import { stableHash } from "@/lib/stable-hash";
+import { creationRequirementsStep } from "@/lib/screenplay/creation-requirements";
 import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
 import {
   readSerialAudit,
   readSerialRatings,
   serialMeetsTarget,
 } from "@/lib/serial-screenplay";
-import { validateDramaHookPlan } from "@/lib/drama-hook-review";
+import {
+  hasCurrentPassingDramaHookReview,
+  validateDramaHookPlan,
+} from "@/lib/drama-hook-review";
 
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { checkTextSafety } from "@/lib/content-safety";
-import { chatCompletion, LONG_FORM_LLM_TIMEOUT_MS } from "@/services/ai";
+import { chatCompletion, type LLMMessage } from "@/services/ai";
+import { completeCreationText } from "./creation-model-budget";
+import { parseModelBrief, ScreenplayRunBriefZ } from "./creation-brief";
+import {
+  authorChoicePolicy,
+  invalidQuestion,
+  readAuthorQuestions,
+} from "./creation-choices";
 import {
   DramaScriptReviewError,
   generateDramaScript,
@@ -25,6 +40,7 @@ import type { DramaScriptArtifact } from "@/types/drama";
 import { parseLooseJSON } from "@/lib/json-repair";
 import {
   CreationBriefZ,
+  MAX_CREATION_EPISODES,
   SerialBriefZ,
   type CreationBrief,
   type CreationMessage,
@@ -34,12 +50,14 @@ import {
 import {
   creationEpisodeText,
   creationEpisodeDurationIssue,
+  creationEpisodeTimingNote,
   creationSpeech,
   creationWritingSettings,
   persistCreationArtifacts,
 } from "./creation-agent-artifacts";
 import {
   readWritingWorkspace,
+  writingFullyReviewed,
   saveCreationWritingEpisode,
   createWritingWorkspace,
   type WritingTransaction,
@@ -66,6 +84,8 @@ function inputOf(task: NonNullable<TaskRow>) {
     modelId?: string;
     operationId?: string;
     serialSource?: string;
+    canvasSource?: string;
+    clipSec?: number;
     workflow?: "production" | "screenplay";
   };
 }
@@ -83,6 +103,7 @@ function outputOf(task: NonNullable<TaskRow>) {
     serialProgress?: string;
     leaseUntil?: number;
     checkpoint?: CreationOutput;
+    timingNotes?: string[];
     hookDrafts?: Array<{ episode: number; artifact: Prisma.JsonObject }>;
     hookFeedback?: string;
     hookRetry?: CreationRun["hookRetry"];
@@ -160,11 +181,11 @@ function hookFeedbackFor(draft: DramaScriptArtifact) {
   );
 }
 
-// 已写完的剧本沿用剧本工作区规格，不改变新建创作任务的集数和时长限制。
-const ScreenplayRunBriefZ = CreationBriefZ.extend({
-  episodeCount: z.number().int().min(1).max(100),
-  seconds: z.number().int().min(10).max(600),
-});
+function timingNotes(brief: CreationBrief, output: CreationOutput) {
+  return output.episodes.flatMap(
+    (episode, index) => creationEpisodeTimingNote(brief, episode, index) ?? []
+  );
+}
 
 function view(task: NonNullable<TaskRow>): CreationRun {
   const input = inputOf(task);
@@ -215,6 +236,7 @@ function view(task: NonNullable<TaskRow>): CreationRun {
           : undefined;
   return {
     id: task.id,
+    ...(input.clipSec && { clipSec: input.clipSec }),
     status,
     brief,
     modelId: output.modelId ?? input.modelId ?? "",
@@ -227,6 +249,11 @@ function view(task: NonNullable<TaskRow>): CreationRun {
           )
         : error,
     ...(output.workflow && { workflow: output.workflow }),
+    ...(brief.secondsRange && {
+      timingNotes: output.checkpoint
+        ? timingNotes(brief, output.checkpoint)
+        : output.timingNotes,
+    }),
     ...(output.serial && {
       completedEpisodes: output.serial.drafts.length,
       serialProgress: output.serialProgress ?? "连续写作待恢复",
@@ -271,6 +298,33 @@ export async function readCreationRun(userId: string, id?: string) {
   const input = inputOf(task);
   if (input.userId !== userId) return null;
   const run = view(task);
+  // 从对话入库的独立剧本没有成片项目，按工作区当前正文核对进度。
+  if (input.canvasSource && run.writingWorkspaceId) {
+    const workspace = await prisma.writingWorkspace.findFirst({
+      where: {
+        id: run.writingWorkspaceId,
+        userId,
+        operationId: "creation:" + task.id,
+        deletedAt: null,
+      },
+      select: {
+        version: true,
+        artifacts: {
+          where: { kind: "script", unitKey: "episode-1" },
+          select: { currentRevisionId: true },
+        },
+      },
+    });
+    if (!workspace)
+      return {
+        ...run,
+        writingWorkspaceId: undefined,
+        result: undefined,
+        error: "该剧本工作区已移除。",
+      };
+    run.completedEpisodes = workspace.artifacts[0]?.currentRevisionId ? 1 : 0;
+    run.writingVersion = workspace.version;
+  }
   const serial = outputOf(task).serial;
   if (serial && run.status === "ready" && run.writingWorkspaceId) {
     // 报告只对应这次候选稿。工作区编辑后保留历史，不能沿用旧评分。
@@ -283,14 +337,62 @@ export async function readCreationRun(userId: string, id?: string) {
       },
       select: { version: true },
     });
-    if (!current || current.version !== serial.workspaceVersion)
+    if (!current)
       return {
         ...run,
-        ...(!current && { writingWorkspaceId: undefined, result: undefined }),
-        serialProgress: current
-          ? "剧本版本已变化，请在剧本撰写中重新审核当前稿。"
-          : "该剧本工作区已移除。",
+        writingWorkspaceId: undefined,
+        result: undefined,
+        serialProgress: "该剧本工作区已移除。",
       };
+    if (current.version !== serial.workspaceVersion) {
+      // 审核排队和保存基准也会更新工作区版本。仅在原分集仍一致时衔接正式进度，不沿用旧评分。
+      const snapshot = await readWritingWorkspace(
+        userId,
+        run.writingWorkspaceId
+      );
+      if (snapshot.status === "completed" && writingFullyReviewed(snapshot)) {
+        return {
+          ...run,
+          requirementsState: "review" as const,
+          writingVersion: snapshot.version,
+          serialProgress: "全剧终审已通过，可以审阅与下载。",
+          completedEpisodes: snapshot.units.length,
+        };
+      }
+      const scripts = snapshot.artifacts.filter((a) => a.kind === "script");
+      const idea = snapshot.artifacts.find((a) => a.kind === "idea");
+      if (
+        (snapshot.requirementsBaseline ||
+          idea?.review ||
+          snapshot.jobs.some(
+            (job) =>
+              job.artifactKind === "idea" &&
+              job.action === "review" &&
+              job.targetRevisionId === idea?.revisionId
+          )) &&
+        scripts.length === serial.drafts.length &&
+        serial.drafts.every((draft) =>
+          scripts.some(
+            (a) =>
+              a.unitKey === "episode-" + draft.episode &&
+              a.content.creationAgent === true &&
+              a.text === draft.text
+          )
+        )
+      ) {
+        const step = creationRequirementsStep(snapshot);
+        return {
+          ...run,
+          requirementsState: step.state,
+          writingVersion: snapshot.version,
+          serialProgress: step.text,
+        };
+      }
+      return {
+        ...run,
+        serialProgress: "剧本版本已变化，请在剧本撰写中重新审核当前稿。",
+      };
+    }
     const last = serial.reports.at(-1);
     if (
       last?.digest === stableHash(serial.drafts) &&
@@ -302,6 +404,8 @@ export async function readCreationRun(userId: string, id?: string) {
         const ratings = readSerialRatings(raw, serial.drafts);
         const items = readSerialAudit(raw, serial.drafts);
         if (serialMeetsTarget(ratings) && !items.some((i) => i.fix)) {
+          run.requirementsState = "confirm";
+          run.writingVersion = current.version;
           run.serialReview = {
             total: ratings.reduce((sum, r) => sum + r.score, 0),
             ratings: ratings.map((r) => ({
@@ -337,11 +441,17 @@ export async function chatCreation(
   currentBrief: CreationBrief,
   configId?: string,
   modelId?: string,
-  askWhenNeeded = false
+  askWhenNeeded = false,
+  renewClaim?: () => Promise<void>
 ) {
   const config = await getUserLLMConfig(userId, configId, modelId);
   if (!config) throw new Error("请先在「设置 > AI 模型配置」中配置大语言模型");
-  const brief = CreationBriefZ.parse(currentBrief);
+  const latest = messages.findLast((m) => m.role === "user");
+  const preference = latest && episodeTiming(latest.content);
+  const brief = applyEpisodeTiming(
+    CreationBriefZ.parse(currentBrief),
+    preference
+  );
   // 后台创作会话已经按整轮限制上下文，同步旧接口仍沿用原长度限制。
   const trimmed = askWhenNeeded
     ? messages
@@ -349,48 +459,78 @@ export async function chatCreation(
         role: message.role,
         content: message.content.slice(0, 6000),
       }));
-  const response = await chatCompletion(
-    [
-      {
-        role: "system",
-        content:
-          "你是项目主 Agent，负责理解用户需求、分析取舍、发现设定矛盾并做创作决策。正式剧本由项目的专业剧本 Agent 负责生成、审核和修订，主 Agent 不直接冒充剧本作者。先把题材、受众、核心冲突、人物关系、集数和时长整理成结构化创作需求，再把决策交给剧本 Agent。只返回 JSON，格式为 {reply:string,brief:{title,requirements,audience,style,aspectRatio,episodeCount,seconds},question?:string}。保留用户明确的设定，缺少的字段使用当前 brief。episodeCount 范围 1-10，seconds 范围 30-120。reply 用中文简短说明已填写的内容。" +
-          (askWhenNeeded
-            ? " 用户发来可执行的故事构思就直接开始。若只打招呼、只想讨论、目标互相冲突，或确实无法确定作品内容，用 question 提一个聚焦问题，此时不会启动制作。已有上下文可确定时省略 question。"
-            : ""),
-      },
-      {
-        role: "user",
-        content: JSON.stringify({ currentBrief: brief, messages: trimmed }),
-      },
-    ],
+  const prompt: LLMMessage[] = [
     {
-      config,
-      model: modelId || config.model,
-      maxTokens: 1800,
-      ...(askWhenNeeded && {
-        timeoutMs: LONG_FORM_LLM_TIMEOUT_MS,
-        stream: config.protocol === "openai",
-        redactObservability: true,
-      }),
-    }
-  );
+      role: "system",
+      content:
+        `你是项目主 Agent，负责理解用户需求、分析取舍、发现设定矛盾并做创作决策。正式剧本由项目的专业剧本 Agent 负责生成、审核和修订，主 Agent 不直接冒充剧本作者。先把题材、受众、核心冲突、人物关系、集数和时长整理成结构化创作需求，再把决策交给剧本 Agent。只返回 JSON，格式为 {reply:string,brief:{title,requirements,audience,style,aspectRatio,episodeCount,seconds},question?:string}。保留用户明确的设定，缺少的字段使用当前 brief。episodeCount 范围 1-${MAX_CREATION_EPISODES}，seconds 范围 30-120。secondsRange 是作者给的单集建议区间，剧情需要可以超出。保留原区间，seconds 仅作估算。reply 用中文简短说明已填写的内容。` +
+        "style 只写简短风格名，最多 50 个字符。把光影、表演、镜头等具体风格说明放入 requirements。audience 最多 100 个字符。" +
+        (askWhenNeeded
+          ? authorChoicePolicy +
+            "有待选项时将 questions 放在最外层，与 reply 和 brief 并列。reply 只简短解释为什么要选。不要把待定值写成已确认的 brief。只打招呼或需要开放式补充时使用 question。没有明确的创作请求时也必须先提问。作者明确要求开始且方向清楚才省略这两个字段。"
+          : ""),
+    },
+    {
+      role: "user",
+      content: JSON.stringify({ currentBrief: brief, messages: trimmed }),
+    },
+  ];
+  const response = askWhenNeeded
+    ? await completeCreationText(
+        prompt,
+        config,
+        trimmed.some(
+          (message) => message.role === "user" && message.content.length >= 1000
+        )
+          ? "analysis"
+          : "normal",
+        renewClaim
+      )
+    : await chatCompletion(prompt, {
+        config,
+        model: modelId || config.model,
+        maxTokens: 1800,
+      });
   const parsed = parseLooseJSON(response);
   const result = parsed as {
     reply?: unknown;
     brief?: unknown;
     question?: unknown;
+    questions?: unknown;
   };
-  const nextBrief = CreationBriefZ.parse({ ...brief, ...(result.brief ?? {}) });
+  const questions = askWhenNeeded
+    ? readAuthorQuestions(result.questions)
+    : undefined;
+  const malformed =
+    askWhenNeeded &&
+    result.questions != null &&
+    !questions &&
+    !(Array.isArray(result.questions) && !result.questions.length);
+  const question =
+    askWhenNeeded && typeof result.question === "string"
+      ? result.question.trim().slice(0, 1500)
+      : "";
+  // 追问期间模型可能把未确定的字段填成空值，仍应保留原需求并让作者回答。
+  const draft = parseModelBrief({
+    ...brief,
+    ...(result.brief ?? {}),
+    secondsRange: brief.secondsRange,
+    ...((preference || brief.secondsRange) && { seconds: brief.seconds }),
+  });
+  if (!draft.success && !questions && !question && !malformed)
+    throw new Error(draft.message);
   return {
     reply:
       typeof result.reply === "string"
         ? result.reply.slice(0, 2000)
         : "我已根据你的描述更新创作需求。",
-    brief: nextBrief,
-    ...(askWhenNeeded &&
-      typeof result.question === "string" &&
-      result.question.trim() && { question: result.question.slice(0, 1500) }),
+    brief: draft.success ? draft.data : brief,
+    ...(questions
+      ? { questions }
+      : question && question.length <= 240 && !malformed
+        ? { questions: [{ question, options: [] }] }
+        : {}),
+    ...(question || malformed ? { question: question || invalidQuestion } : {}),
   };
 }
 
@@ -541,7 +681,8 @@ export async function stopCreationRun(userId: string, id: string) {
 export async function retryCreationRun(
   userId: string,
   id: string,
-  token: string
+  token: string,
+  timing?: EpisodeTiming
 ) {
   const updated = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`creation-task:${id}`}, 0))`;
@@ -567,6 +708,18 @@ export async function retryCreationRun(
       episodeRecoveries: _recoveries,
       ...saved
     } = output;
+    if (timing) {
+      saved.brief = applyEpisodeTiming(
+        CreationBriefZ.parse(saved.brief ?? inputOf(task).brief),
+        timing
+      );
+      if (
+        timing.secondsRange &&
+        saved.hookRetry?.feedback.startsWith("第 ") &&
+        saved.hookRetry.feedback.includes("集时长为")
+      )
+        delete saved.hookRetry;
+    }
     const episode = (saved.checkpoint?.episodes.length ?? 0) + 1;
     const hookFeedback = saved.hookDrafts?.some(
       (item) => item.episode === episode
@@ -669,8 +822,9 @@ export async function runOneCreationTask(id: string) {
           ...existing,
           status: nextStatus,
           claimToken,
-          leaseUntil:
-            Date.now() + (nextStatus === "saving" ? 10 * 60_000 : 6 * 60_000),
+          leaseUntil: spec.serialSource
+            ? serialLeaseUntil(existing.serial ?? initialSerialState())
+            : Date.now() + (nextStatus === "saving" ? 10 * 60_000 : 6 * 60_000),
         },
       },
     });
@@ -689,7 +843,7 @@ export async function runOneCreationTask(id: string) {
           configId: input.configId ?? "",
           modelId: input.modelId ?? "",
         },
-        input.brief,
+        output.brief ?? input.brief,
         input.serialSource,
         output.serial ?? initialSerialState(),
         output.writingWorkspaceId
@@ -697,7 +851,7 @@ export async function runOneCreationTask(id: string) {
     }
     return;
   }
-  const brief = CreationBriefZ.parse(input.brief);
+  const brief = CreationBriefZ.parse(outputOf(task).brief ?? input.brief);
   const configId = input.configId ?? "";
   const modelId = input.modelId ?? "";
   const saved = outputOf(task);
@@ -888,40 +1042,49 @@ ${reason.slice(0, 500)}`);
           }`,
         ];
       });
+      // 旧版可能只因估时拒收了已审通过的稿件。切到建议区间后复用原文。
       const candidate =
-        draft && review?.status === "UNKNOWN"
-          ? reviewDramaScript(draft, config ?? undefined, true)
-          : generateDramaScript(
-              {
-                worldview:
-                  brief.requirements +
-                  `\n请生成第${episode}集（共${brief.episodeCount}集）。` +
-                  (episode === brief.episodeCount
-                    ? "收束全剧核心冲突，按用户的结尾要求保留余味。"
-                    : "本集结尾留下可继续的戏剧钩子。"),
-                // 前情只供编剧衔接，避免占用市场调研的世界观字数或进入检索。
-                ...(previous?.length && {
-                  platformContext: previous.join("\n\n"),
-                }),
-                filmTitle: brief.title,
-                genre: brief.audience,
-                durationSec: brief.seconds,
-                aspectRatio: brief.aspectRatio,
-                style: brief.style,
-              },
-              config ?? undefined,
-              {
-                userId: input.userId ?? "",
-                repairInvalidReport: true,
-                ...(feedback && {
-                  hookRevision: {
-                    feedback,
-                    ...(draft && { draft }),
-                    history: hookRevisionHistoryFor(hookDrafts, episode),
-                  },
-                }),
-              }
-            );
+        brief.secondsRange &&
+        draft &&
+        !hookFeedback &&
+        hasCurrentPassingDramaHookReview(draft)
+          ? draft
+          : draft && review?.status === "UNKNOWN"
+            ? reviewDramaScript(draft, config ?? undefined, true)
+            : generateDramaScript(
+                {
+                  worldview:
+                    brief.requirements +
+                    `\n请生成第${episode}集（共${brief.episodeCount}集）。` +
+                    (episode === brief.episodeCount
+                      ? "收束全剧核心冲突，按用户的结尾要求保留余味。"
+                      : "本集结尾留下可继续的戏剧钩子。"),
+                  // 前情只供编剧衔接，避免占用市场调研的世界观字数或进入检索。
+                  ...(previous?.length && {
+                    platformContext: previous.join("\n\n"),
+                  }),
+                  filmTitle: brief.title,
+                  genre: brief.audience,
+                  durationSec: brief.seconds,
+                  ...(brief.secondsRange && {
+                    secondsRange: brief.secondsRange,
+                  }),
+                  aspectRatio: brief.aspectRatio,
+                  style: brief.style,
+                },
+                config ?? undefined,
+                {
+                  userId: input.userId ?? "",
+                  repairInvalidReport: true,
+                  ...(feedback && {
+                    hookRevision: {
+                      feedback,
+                      ...(draft && { draft }),
+                      history: hookRevisionHistoryFor(hookDrafts, episode),
+                    },
+                  }),
+                }
+              );
       let artifact: DramaScriptArtifact;
       try {
         artifact = await candidate;
@@ -967,7 +1130,8 @@ ${reason.slice(0, 500)}`);
         await saveCheckpoint(hookRetry.retryAt);
         return;
       }
-      if (draft || hookFeedback) rememberHookDraft(artifact);
+      if (artifact !== draft && (draft || hookFeedback))
+        rememberHookDraft(artifact);
       const previousCheckpoint = checkpoint;
       const previousWorkspaceId = writingWorkspaceId;
       checkpoint = {
@@ -1020,7 +1184,8 @@ ${reason.slice(0, 500)}`);
           input.userId ?? "",
           id,
           brief,
-          output
+          output,
+          inputOf(current).clipSec
         );
         await tx.generationTask.update({
           where: { id },
@@ -1032,6 +1197,9 @@ ${reason.slice(0, 500)}`);
               configId,
               modelId,
               result,
+              ...(brief.secondsRange && {
+                timingNotes: timingNotes(brief, checkpoint),
+              }),
               hookDrafts,
             },
             completedAt: new Date(),

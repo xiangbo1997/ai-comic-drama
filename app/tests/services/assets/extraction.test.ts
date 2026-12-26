@@ -18,7 +18,10 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 vi.mock("@/lib/ai-config", () => ({ getUserLLMConfig: vi.fn() }));
-vi.mock("@/services/ai", () => ({ chatCompletion: vi.fn() }));
+vi.mock("@/services/ai", () => ({
+  chatCompletion: vi.fn(),
+  LONG_FORM_LLM_TIMEOUT_MS: 300_000,
+}));
 type Task = {
   id: string;
   projectId: string;

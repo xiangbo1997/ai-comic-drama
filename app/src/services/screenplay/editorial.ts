@@ -75,7 +75,7 @@ export const WritingEditorialReviewZ = z.object({
   contentHash: key,
   dependenciesHash: key,
   reviewer: z.object({
-    type: z.enum(["human", "codex"]),
+    type: z.enum(["human", "codex", "creation_agent"]),
     name: z.string().trim().min(1).max(100),
   }),
   report: QualityReviewOutputZ,
@@ -424,7 +424,11 @@ export async function saveWritingEditorialReview(
         kind,
         unitKey
       );
-      const label = input.reviewer.type === "codex" ? "Codex 审读" : "人工审读";
+      const label = {
+        codex: "Codex 审读",
+        human: "人工审读",
+        creation_agent: "创作 Agent 审读",
+      }[input.reviewer.type];
       const result = readWritingReviewResponse(
         JSON.stringify(input.report),
         ctx,

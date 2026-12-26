@@ -1,4 +1,9 @@
-import { MUSE_DURATION_TIERS } from "./muse2api-settings";
+import {
+  clipLimits,
+  clipLimit,
+  segmentShots,
+  paceSchema,
+} from "./segment-planning";
 import {
   matchStoryboardAssets,
   storyboardAssetSetZ,
@@ -60,7 +65,7 @@ export const additionalTimedSkills = {
     direction: WRITING_TECHNIQUES.commerce_story.review,
   },
 };
-export const timedClipDurations = MUSE_DURATION_TIERS;
+export const timedClipDurations = clipLimits;
 const timedOptionsObject = z.object({
   skill: z.enum([
     "standard",
@@ -74,7 +79,7 @@ const timedOptionsObject = z.object({
   custom: z.string().max(5000),
   extra: z.string().max(5000),
   route: z.enum(["standard", "family_business", "cinematic"]),
-  clipSec: z.literal(timedClipDurations),
+  clipSec: clipLimit,
   minSec: z.number().int().min(1).max(600),
   maxSec: z.number().int().min(1).max(600),
   rhythm: z.enum(["standard", "quick", "hold"]),
@@ -136,6 +141,7 @@ export type SourceEpisode = {
 const words = (max = 200) => z.string().max(max);
 const stringList = z.array(words()).max(100);
 export const timedShotSchema = z.object({
+  pace: paceSchema.optional(),
   id: words(),
   startMs: z.number().int().nonnegative(),
   endMs: z.number().int().positive(),
@@ -308,6 +314,13 @@ function episodeNumber(value: string) {
   );
 }
 
+// 制作核验说明单独成行。对白和动作中提到同样的字眼仍是剧本内容。
+export function isProductionNote(line: string) {
+  return /^(?:【(?:制作注|拍摄注)】|(?:制作注|拍摄注)(?:\s*[（(][^）)]*[）)])?\s*[：:])/u.test(
+    line.trim()
+  );
+}
+
 export function parseTraditionalScript(source: string): {
   episodes: SourceEpisode[];
   issues: string[];
@@ -364,12 +377,14 @@ export function parseTraditionalScript(source: string): {
       // 分镜附录只供制作参考。逐行跳过可保留真实对白和动作的原文行号。
       if (/^【(?:AI真人视频生成)?分镜提示词】$/u.test(text))
         inStoryboardAppendix = true;
+      if (inStoryboardAppendix || isProductionNote(text)) return;
+      // 连续写作的集首清单属于全集，不把清单当成对白或套到每一场。
       if (
-        inStoryboardAppendix ||
-        /^(?:制作注|拍摄注)(?:\s*[（(][^）)]*[）)])?\s*[：:]/u.test(text)
+        (!scene && /^(?:预计时长|出场人物|主要道具)\s*[：:]/u.test(text)) ||
+        /^第\s*[\d零一二两三四五六七八九十]+\s*集完[。！!]?$/u.test(text)
       )
         return;
-      const sceneHeading = text.match(/^(\d+[-–—]\d+)(?:\s+(.+))?$/);
+      const sceneHeading = text.match(/^(?:场\s*)?(\d+[-–—]\d+)(?:\s+(.+))?$/u);
       if (sceneHeading) {
         if (!episode)
           openEpisode(
@@ -407,7 +422,7 @@ export function parseTraditionalScript(source: string): {
         text: text.replace(/^△\s*/, ""),
         kind: "action",
       });
-      if (!text.startsWith("△"))
+      if (!text.startsWith("△") && !/^【画面骤黑】$/u.test(text))
         issues.push(`第 ${index + 1} 行按动作或场面说明保留，请核对归属。`);
     });
   for (const item of episodes) {
@@ -754,7 +769,14 @@ export function buildTimedEpisode(
         scene.lines
           .find((line) => line.kind === "action")
           ?.text.slice(0, 1500) ?? "按原文核对在场人物及持物。",
-      segments,
+      segments:
+        options.skill === "seedance_15"
+          ? segments
+          : segmentShots(
+              scene.id,
+              segments.flatMap((s) => s.shots),
+              options.clipSec
+            ),
     };
   });
   if (!scenes.length) throw new Error(`${episode.title}没有可拍内容`);

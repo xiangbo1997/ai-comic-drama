@@ -6,6 +6,7 @@ import {
   emptyTimedDocument,
   parseTraditionalScript,
 } from "@/lib/timed-storyboard";
+import { personalStoryboardReferences } from "@/services/screenplay/storyboard-references";
 import { openEpisodeWorkbench } from "@/services/episode-workbench";
 import {
   readVideoBoardWorkspace,
@@ -160,4 +161,42 @@ it("整集入口复用个人已审图，排除同名项目和异主图，撤审�
   await expect(
     validateVideoBoardReferences(owner.id, projectId, document)
   ).rejects.toMatchObject({ status: 409 });
+});
+
+it("场头的内外与时段不影响同名场景绑定，不能自动改绑近似名称", async () => {
+  const { id } = await prisma.user.create({
+    data: { email: randomUUID() + "@episode.test" },
+  });
+  const one = await fixture(id);
+  await prisma.libraryAsset.update({
+    where: { id: one.assetId },
+    data: { name: "客厅", kind: "location" },
+  });
+  const match = async () =>
+    (
+      await personalStoryboardReferences(
+        id,
+        [
+          {
+            sceneId: "s",
+            requested: [
+              { kind: "location", name: "内 日 客厅" },
+              { kind: "location", name: "内 日 邻居家客厅" },
+            ],
+          },
+        ],
+        prisma,
+        "bind"
+      )
+    )[0].entries;
+  expect(await match()).toMatchObject([
+    { assetId: one.assetId, assetName: "客厅" },
+    { issue: "缺素材" },
+  ]);
+  const another = await fixture(id);
+  await prisma.libraryAsset.update({
+    where: { id: another.assetId },
+    data: { name: "客厅", kind: "location" },
+  });
+  expect((await match())[0]).toMatchObject({ issue: "有同名素材，请核对" });
 });

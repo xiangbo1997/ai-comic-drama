@@ -1,4 +1,8 @@
+import { SecondsRangeZ } from "./creation-duration";
 import { z } from "zod";
+
+/** 主 Agent 写作与逐集成片共用的全剧集数上限。每集制作仍由成片队列独立推进。 */
+export const MAX_CREATION_EPISODES = 20;
 
 export const CreationBriefZ = z.object({
   title: z.string().trim().min(1).max(200),
@@ -6,11 +10,12 @@ export const CreationBriefZ = z.object({
   audience: z.string().trim().min(1).max(100).default("大众现实向"),
   style: z.string().trim().min(1).max(100).default("anime"),
   aspectRatio: z.enum(["9:16", "16:9"]).default("9:16"),
-  episodeCount: z.number().int().min(1).max(10).default(1),
+  episodeCount: z.number().int().min(1).max(MAX_CREATION_EPISODES).default(1),
+  secondsRange: SecondsRangeZ.optional(),
   seconds: z.number().int().min(30).max(120).default(60),
 });
 export const SerialBriefZ = CreationBriefZ.extend({
-  episodeCount: z.number().int().min(2).max(20),
+  episodeCount: z.number().int().min(2).max(MAX_CREATION_EPISODES),
 });
 export const CreationBriefDraftZ = z.object({
   title: z.string().trim().max(200).default(""),
@@ -18,12 +23,14 @@ export const CreationBriefDraftZ = z.object({
   audience: z.string().trim().max(100).default("大众现实向"),
   style: z.string().trim().max(100).default("anime"),
   aspectRatio: z.enum(["9:16", "16:9"]).default("9:16"),
-  episodeCount: z.number().int().min(1).max(10).default(1),
+  episodeCount: z.number().int().min(1).max(MAX_CREATION_EPISODES).default(1),
+  secondsRange: SecondsRangeZ.optional(),
   seconds: z.number().int().min(30).max(120).default(60),
 });
 export type CreationBrief = z.infer<typeof CreationBriefZ>;
 export type CreationMessage = { role: "user" | "assistant"; content: string };
 export type CreationRun = {
+  clipSec?: number;
   id: string;
   status:
     | "queued"
@@ -38,7 +45,10 @@ export type CreationRun = {
   configId: string;
   error: string | null;
   completedEpisodes?: number;
+  timingNotes?: string[];
   serialProgress?: string;
+  writingVersion?: number;
+  requirementsState?: import("./screenplay/creation-requirements").CreationRequirementsState;
   serialReview?: {
     total: number;
     ratings: Array<{
@@ -65,6 +75,8 @@ export type CreationRun = {
     seriesId?: string;
     assetIds?: string[];
     episodes: Array<{
+      /** 连续写作按单集交接时记录真实集号，旧的整剧结果仍按数组顺序兼容。 */
+      episode?: number;
       projectId: string;
       title: string;
       sceneCount: number;

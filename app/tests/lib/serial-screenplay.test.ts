@@ -357,3 +357,24 @@ it("回读评分拒绝和当前句或关联句不符的缓存证据", () => {
   original[1].quote = "也不是这句";
   expect(read).toThrow();
 });
+
+it("审读报告格式出错时反馈当前集和字段，不泄露原始输出或误收报告", () => {
+  const drafts = readSerialBatch(a + "\n" + b, [1, 2]);
+  const first = { episode: 1, line: 2, verdict: "母亲挡在门口", fix: "" };
+  const second = { ...first, episode: 2 };
+  const audit = (...items: unknown[]) =>
+    readSerialAudit(JSON.stringify({ items }), drafts);
+  expect(() => audit(first)).toThrow("应有 2 集");
+  expect(() => audit(first, { ...second, line: 1 })).toThrow("第 2 集的 line");
+  expect(() => audit(first, { ...second, fix: null })).toThrow("第 2 集的 fix");
+  expect(() => audit(first, { ...second, line: 1000 })).toThrow(
+    "第 2 集的行号"
+  );
+  expect(() => audit(first, first)).toThrow("应为第 2 集");
+  expect(() => audit(first, { ...second, quote: "不可泄漏的内容" })).toThrow(
+    "第 2 集的引文"
+  );
+  expect(() =>
+    audit(first, { ...second, quote: "不可泄漏的内容" })
+  ).not.toThrow("不可泄漏的内容");
+});

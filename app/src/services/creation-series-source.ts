@@ -49,22 +49,22 @@ function object(value: unknown): Record<string, unknown> {
 }
 
 // 自动拆分仅影响制作副本。保留原句、标点和顺序，追加的动作镜不重复播音。
-function clips(duration: number, dialogue: string | null) {
+function clips(
+  duration: number,
+  dialogue: string | null,
+  cap = MUSE_MAX_SECONDS
+) {
   const parts: string[] = [];
   let text = "";
   for (const char of dialogue ?? "") {
-    if (text && estimateSpeechSeconds(text + char) > MUSE_MAX_SECONDS) {
+    if (text && estimateSpeechSeconds(text + char) > cap) {
       parts.push(text);
       text = "";
     }
     text += char;
   }
   if (text) parts.push(text);
-  const count = Math.max(
-    1,
-    Math.ceil(duration / MUSE_MAX_SECONDS),
-    parts.length
-  );
+  const count = Math.max(1, Math.ceil(duration / cap), parts.length);
   let remaining = duration;
   return Array.from({ length: count }, (_, i) => {
     const dialogue = parts[i] || null;
@@ -169,7 +169,12 @@ function soundAndCast(cast: Cast, lines: Speech[], visible: string[]) {
 
 // 正文没有导演分镜时，同一场里动作和说话可以同时发生。短问答同镜，
 // 不跨场、不混淆画内外声，避免每个标点或反应动作都产生一段计费视频。
-export function draftScenes(scene: SourceScene, cast: Cast, directed = true) {
+export function draftScenes(
+  scene: SourceScene,
+  cast: Cast,
+  directed = true,
+  cap = MUSE_MAX_SECONDS
+) {
   const groups: {
     actions: string[];
     lines: Speech[];
@@ -193,7 +198,7 @@ export function draftScenes(scene: SourceScene, cast: Cast, directed = true) {
       prev &&
       (!directed || prev.camera === camera) &&
       together !== undefined &&
-      together <= MUSE_MAX_SECONDS &&
+      together <= cap &&
       (!line ||
         (prev.lines.length < 2 &&
           prev.lines[0]?.offscreen === line.offscreen &&
@@ -225,7 +230,7 @@ export function draftScenes(scene: SourceScene, cast: Cast, directed = true) {
         group();
       pending.push(item.text);
     } else {
-      for (const part of clips(1, item.text))
+      for (const part of clips(1, item.text, cap))
         if (part.dialogue)
           group(speech(item.speaker ?? "", part.dialogue, cast));
     }
@@ -291,7 +296,7 @@ export function draftScenes(scene: SourceScene, cast: Cast, directed = true) {
         ...soundAndCast(cast, lines, visible),
         director,
         duration: Math.min(
-          MUSE_MAX_SECONDS,
+          cap,
           Math.max(
             directed ? MUSE_MIN_SECONDS : 3,
             Math.ceil(seconds + (directed ? pause : 0.2)),
@@ -347,9 +352,9 @@ export function boardScenes(board: TimedEpisode, cast: Cast) {
         );
         // 已核对的实读/语速窗口优先，避免再次按通用语速拆句、截掉镜末关键字。
         const parts =
-          end && duration <= MUSE_MAX_SECONDS
+          end && duration <= board.options.clipSec
             ? [{ duration, dialogue: shot.dialogue ?? null }]
-            : clips(duration, shot.dialogue ?? null);
+            : clips(duration, shot.dialogue ?? null, board.options.clipSec);
         return parts.map((part, partIndex) => {
           const lines = part.dialogue
             ? [speech(shot.speaker ?? "", part.dialogue, cast)]
@@ -645,7 +650,7 @@ async function source(
       !needsVoice &&
       original.scenes.every(
         (scene) =>
-          scene.duration <= MUSE_MAX_SECONDS &&
+          scene.duration <= selected.options.clipSec &&
           scene.duration >= estimateSpeechSeconds(scene.dialogue ?? "")
       )
     )
@@ -675,7 +680,7 @@ async function source(
         select: { id: true },
       }));
     planned = episodes[0].scenes.flatMap((scene) =>
-      draftScenes(scene, cast, directedDraft)
+      draftScenes(scene, cast, directedDraft, run.clipSec)
     );
   } else {
     assertBoardTiming(board);

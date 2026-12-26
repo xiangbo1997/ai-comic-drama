@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getVideoTierCosts } from "@/lib/system-config";
 import type { VideoBoardCard } from "@/lib/video-board";
 import { videoBoardInputCheck } from "@/lib/video-board-generation";
-import { compileVideoBoardPrompt } from "@/lib/video-board-references";
+import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
 import {
   videoBoardInputBlockers,
   type PreflightCardInput,
@@ -53,26 +53,6 @@ export function createVideoBoardCardPreflight(
       estimatedCredits: null,
       generation: null,
     };
-    let compiled: ReturnType<typeof compileVideoBoardPrompt> | undefined;
-    try {
-      compiled = compileVideoBoardPrompt(card.prompt, card.references, {
-        direction: card.direction,
-        startImageReferenceId: card.startImageReferenceId,
-        slotOffset: card.predecessorCardId ? 1 : 0,
-      });
-      input.references = compiled.attachments.length;
-      input.inputIssues.push(
-        ...compiled.unresolved.map(
-          (mention) => `${mention.alias} 尚未选择具体素材`
-        )
-      );
-    } catch (error) {
-      input.inputIssues.push(
-        error instanceof Error ? error.message : "请重新核对参考素材"
-      );
-    }
-    input.inputIssues = [...new Set(input.inputIssues)];
-
     const configId = card.videoConfigId ?? defaultConfigId;
     let config: Awaited<ReturnType<typeof getUserVideoConfig>>;
     try {
@@ -85,6 +65,24 @@ export function createVideoBoardCardPreflight(
       input.modelIssue = "请先配置可用的视频模型。";
       return { input, prepared: null };
     }
+    let compiled: ReturnType<typeof compileVideoBoardCardPrompt> | undefined;
+    try {
+      compiled = compileVideoBoardCardPrompt(card, config.protocol);
+      input.references =
+        compiled.attachments.length +
+        (card.muse?.media.filter((r) => r.kind === "video").length ?? 0);
+      input.inputIssues.push(
+        ...compiled.unresolved.map(
+          (mention) => `${mention.alias} 尚未选择具体素材`
+        )
+      );
+    } catch (error) {
+      input.inputIssues.push(
+        error instanceof Error ? error.message : "请重新核对参考素材"
+      );
+    }
+    input.inputIssues = [...new Set(input.inputIssues)];
+
     if (!compiled || (!input.references && !input.hasPredecessor))
       return { input, prepared: null };
 

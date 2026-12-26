@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
   creationEpisodeDurationIssue,
+  creationEpisodeTimingNote,
   creationEpisodeText,
   creationSpeech,
   creationWritingSettings,
@@ -78,4 +79,30 @@ it("创作 Agent 进入剧本工作区时预填需求、创意和阶段约束", 
   expect(settings.minimize).toBeTruthy();
   expect(settings.configId).toBe("config");
   expect(settings.modelId).toBe("model");
+});
+
+it("建议时长不阻断创作，口播估时与镜头总长单独提示", () => {
+  const flexible = CreationBriefZ.parse({
+    ...brief,
+    seconds: 90,
+    secondsRange: { min: 60, max: 90 },
+  });
+  const shot = episode("林桂芳：" + "问".repeat(277));
+  shot.shots[0].duration = 75;
+  expect(creationEpisodeDurationIssue(flexible, shot, 0)).toBeNull();
+  expect(creationEpisodeTimingNote(flexible, shot, 0)).toMatch(
+    /镜头合计 75 秒.*口播估计约 111 秒.*制作前/u
+  );
+  expect(creationWritingSettings(flexible).specification.secondsRange).toEqual({
+    min: 60,
+    max: 90,
+  });
+  const short = episode("林桂芳：回来了。");
+  for (const duration of [45, 60, 75, 90, 111, 140]) {
+    short.shots[0].duration = duration;
+    expect(creationEpisodeDurationIssue(flexible, short, 0)).toBeNull();
+    expect(!!creationEpisodeTimingNote(flexible, short, 0)).toBe(
+      duration < 60 || duration > 90
+    );
+  }
 });

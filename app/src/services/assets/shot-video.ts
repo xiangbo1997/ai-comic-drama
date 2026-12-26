@@ -638,6 +638,7 @@ async function imageDataUrl(userId: string, image: OutputImage) {
 }
 
 export async function generatePrivateShotVideo(input: {
+  muse?: import("@/lib/video-board-muse").MuseTransport;
   userId: string;
   image?: OutputImage;
   previousVideo?: VideoParent;
@@ -750,6 +751,7 @@ export async function generatePrivateShotVideo(input: {
           );
       await generateMuseVideoToFile(
         {
+          muse: input.muse,
           ...options,
           prompt: [input.prompt, ...labels].join("\n"),
           referenceImages: await Promise.all(

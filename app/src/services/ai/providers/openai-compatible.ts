@@ -111,7 +111,12 @@ export function isLikelyWrongCategoryModel(modelId: string): boolean {
   return isLLMModel(modelId);
 }
 
-async function readChatCompletionStream(response: Response, maxTokens: number) {
+async function readChatCompletionStream(
+  response: Response,
+  maxTokens: number,
+  onProgress?: (chars: number) => Promise<void>
+) {
+  let lastReport = Date.now();
   if (!response.body) throw new Error("文字模型流式响应为空");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -151,6 +156,10 @@ async function readChatCompletionStream(response: Response, maxTokens: number) {
         if (typeof choice?.delta?.content === "string")
           content += choice.delta.content;
         if (content.length > 1_000_000) throw new Error("文字模型响应过长");
+        if (onProgress && content.length && Date.now() - lastReport >= 15000) {
+          lastReport = Date.now();
+          await onProgress(content.length);
+        }
         const finishReason = choice?.finish_reason;
         if (finishReason === "length")
           throw new TruncatedOutputError({
@@ -201,6 +210,20 @@ export const openaiCompatibleLLM: LLMProvider = {
           messages,
           temperature: options.temperature,
           max_tokens: options.maxTokens,
+          ...(options.jsonResponse?.schema
+            ? {
+                response_format: {
+                  type: "json_schema",
+                  json_schema: {
+                    name: "episode_storyboard",
+                    strict: true,
+                    schema: options.jsonResponse.schema,
+                  },
+                },
+              }
+            : options.jsonResponse?.objectOnly
+              ? { response_format: { type: "json_object" } }
+              : {}),
           ...(options.stream && { stream: true }),
         }),
         signal: options.signal,
@@ -210,36 +233,41 @@ export const openaiCompatibleLLM: LLMProvider = {
       options.disableRetries ? "none" : "standard"
     );
 
+    const requestId = response.headers.get("x-request-id");
+    if (requestId && /^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId))
+      options.jsonResponse?.onRequestId?.(requestId);
     if (
       options.stream &&
       response.headers.get("content-type")?.includes("text/event-stream")
     )
-      return readChatCompletionStream(response, options.maxTokens);
+      return readChatCompletionStream(
+        response,
+        options.maxTokens,
+        options.jsonResponse?.onProgress
+      );
     const data = await response.json();
-    // 安全取值：中转站返回错误对象/非标准结构（无 choices）时裸下标必崩；
-    // 这是全项目 LLM 主路径，pluckPath 在缺失处给可读错误（含响应片段）
-    const content = pluckPath<string>(
+    // 有些模型耗尽预算时没有 message.content，先读明确的结束原因。
+    const choice = (
+      data as {
+        choices?: Array<{
+          finish_reason?: string;
+          message?: { content?: unknown };
+        }>;
+      }
+    )?.choices?.[0];
+    if (choice?.finish_reason === "length") {
+      const content = choice.message?.content;
+      throw new TruncatedOutputError({
+        finishReason: choice.finish_reason,
+        requestedMaxTokens: options.maxTokens,
+        partialContent: typeof content === "string" ? content : "",
+      });
+    }
+    return pluckPath<string>(
       data,
       ["choices", 0, "message", "content"],
       "LLM 对话响应"
     );
-
-    // 截断检测：finish_reason==="length" 表示输出撞到 max_tokens 上限被切断，
-    // 此时 content 是半截文本（常见为不闭合的 JSON）。若照常返回，调用方只会
-    // 看到「JSON 解析失败」并原样重试 → 必然再次截断，白烧 token。
-    // 显式抛类型化错误，让上层改用不同策略（提高 maxTokens / 缩短输出要求）。
-    const finishReason = (
-      data as { choices?: Array<{ finish_reason?: string | null }> }
-    )?.choices?.[0]?.finish_reason;
-    if (finishReason === "length") {
-      throw new TruncatedOutputError({
-        finishReason,
-        requestedMaxTokens: options.maxTokens,
-        partialContent: content,
-      });
-    }
-
-    return content;
   },
 };
 

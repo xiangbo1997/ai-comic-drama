@@ -1,7 +1,14 @@
 "use client";
 
+import {
+  creationRequirementsStep,
+  creationStepLink,
+} from "@/lib/screenplay/creation-requirements";
+import { timingLabel } from "@/lib/creation-duration";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { FullScriptReader } from "./FullScriptReader";
 import { WritingHistory } from "./WritingHistory";
 import { WritingFactLedger } from "./WritingFactLedger";
 import { WritingPlanDeviations } from "./WritingPlanDeviations";
@@ -182,6 +189,7 @@ export function WritingWorkspace({
   accountId?: string;
 }) {
   const queryClient = useQueryClient();
+  const reading = useSearchParams().get("view") === "full";
   const locationKey = `screenplay-location:${accountId}:${id}`;
   const [initialLocation] = useState(() => restoredLocation(locationKey));
   const [requestedStage, setStage] = useState(initialLocation.stage);
@@ -199,7 +207,7 @@ export function WritingWorkspace({
     | null
   >(null);
   const [pendingControl, setPendingControl] = useState<
-    "pause" | "resume" | null
+    "pause" | "resume" | "confirm" | null
   >(null);
   const [autoButton, setAutoButton] = useState<AutoButton | null>(null);
   const [localError, setLocalError] = useState<{
@@ -237,6 +245,7 @@ export function WritingWorkspace({
   });
   const authors = useQuery({
     queryKey: ["writing-authors"],
+    enabled: !reading,
     queryFn: () =>
       writingRequest<WritingAuthorSnapshot[]>("/api/writing-authors"),
     retry: false,
@@ -263,24 +272,21 @@ export function WritingWorkspace({
     !!draftSnapshot?.requirementsBaseline || hasHistoryDownstream;
   const hasLoadedSnapshot = !!draftSnapshot;
   const defaultStage =
-    draftSnapshot?.origin === "creation_agent" &&
-    !draftSnapshot.requirementsBaseline
-      ? 0
-      : draftSnapshot?.artifacts.some(
-            (item) => item.kind === "script" && isSavedWritingArtifact(item)
-          ) &&
-          !draftSnapshot.artifacts.some(
-            (item) =>
-              (item.kind === "skeleton" || item.kind === "plan") &&
-              isSavedWritingArtifact(item)
-          )
-        ? 3
-        : 0;
+    draftSnapshot?.artifacts.some(
+      (item) => item.kind === "script" && isSavedWritingArtifact(item)
+    ) &&
+    !draftSnapshot.artifacts.some(
+      (item) =>
+        (item.kind === "skeleton" || item.kind === "plan") &&
+        isSavedWritingArtifact(item)
+    )
+      ? 3
+      : 0;
   // 首次按已有稿件决定入口，之后由用户选页。
   if (hasLoadedSnapshot && requestedStage === null) setStage(defaultStage);
   const stage = canVisitDownstream ? (requestedStage ?? defaultStage) : 0;
   useEffect(() => {
-    if (!hasLoadedSnapshot) return;
+    if (!hasLoadedSnapshot || reading) return;
     const url = new URL(window.location.href);
     url.searchParams.set("stage", STAGE_KEYS[stage]);
     if (selected) url.searchParams.set("unit", selected);
@@ -296,7 +302,7 @@ export function WritingWorkspace({
     } catch {
       // 关闭会话存储后仍可以通过当前地址恢复位置。
     }
-  }, [hasLoadedSnapshot, locationKey, selected, selectedPart, stage]);
+  }, [hasLoadedSnapshot, reading, locationKey, selected, selectedPart, stage]);
   const budget =
     editedBudget?.id === id
       ? editedBudget.value
@@ -455,7 +461,7 @@ export function WritingWorkspace({
     return (
       <div className="text-muted-foreground flex items-center justify-center gap-2 py-20">
         <Loader2 className="animate-spin" size={20} />
-        正在恢复写作草稿…
+        {reading ? "正在读取完整剧本…" : "正在恢复写作草稿…"}
       </div>
     );
   if (!snapshot || !draftSnapshot)
@@ -474,6 +480,25 @@ export function WritingWorkspace({
           返回作品列表
         </Link>
       </div>
+    );
+  if (reading)
+    return (
+      <>
+        {query.isRefetchError && (
+          <div role="status" className="mx-auto max-w-3xl px-4 pt-4 text-sm">
+            暂时无法更新，正在显示上次读取的剧本。
+            <WritingActionButton
+              className={WRITING_BUTTON}
+              pending={query.isFetching}
+              pendingLabel="正在读取剧本…"
+              onClick={() => void query.refetch()}
+            >
+              重新读取剧本
+            </WritingActionButton>
+          </div>
+        )}
+        <FullScriptReader snapshot={snapshot} />
+      </>
     );
   const p = snapshotProgress(snapshot);
   const active = !!snapshot.activeJob;
@@ -644,12 +669,40 @@ export function WritingWorkspace({
   const draftIdea = draftSnapshot.artifacts.find(
     (artifact) => artifact.kind === "idea"
   );
+  const creationStep =
+    creationProgress && creationProgress.savedScripts > 0
+      ? creationRequirementsStep(draftSnapshot)
+      : null;
+  const nextStage = creationStepLink(creationStep?.state);
+  const confirmCreationRequirements = async () => {
+    if (!draftIdea || hasUnsaved || active || busy) return;
+    setPendingControl("confirm");
+    const version = draftSnapshot.version;
+    if (currentReview(draftIdea)) {
+      await perform(`${writingUrl(id)}/requirements-baseline`, {
+        expectedVersion: version,
+        revisionId: draftIdea.revisionId,
+      });
+    } else {
+      const next = await perform(`${writingUrl(id)}/jobs`, {
+        action: "review",
+        artifactKind: "idea",
+        unitKey: "global",
+        expectedVersion: version,
+        confirmRequirements: true,
+        idempotencyKey: `confirm-idea:${id}:${version}`,
+        budgetLimit: budget,
+      });
+      if (next) setEditedBudget(null);
+    }
+    setPendingControl(null);
+  };
   const overviewRows =
     stage === 0
       ? [
           ["项目规格", specificationLabel(draftSnapshot.settings)],
           ...(draftSpec.medium === "short_drama"
-            ? [["单集目标时长", `${draftSpec.targetEpisodeSeconds} 秒`]]
+            ? [["单集目标时长", timingLabel(draftSpec)]]
             : []),
           [
             "目标字数",
@@ -1021,32 +1074,97 @@ export function WritingWorkspace({
               ? ` 已保存 ${creationProgress.savedScripts}/${creationProgress.total} 集正文。`
               : ""}
           </p>
-          <p className="text-muted-foreground">
-            创作 Agent
-            的自有审读记录会保留在创作记录中，不能替代本工作区的正式故事骨架、全剧规划和终审。
-            {creationProgress?.hasPlan
-              ? "确认故事需求基准后，原始全剧规划只会作为待核对资料提供给正式骨架生成。"
-              : "当前工作区没有可接入的创作 Agent 原始全剧规划。"}{" "}
-            当前版本仍按同一套质量门禁逐级核对。
-          </p>
-          {creationProgress && !creationProgress.hasSkeleton && (
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-amber-200">
-                {creationProgress.hasRequirementsBaseline
-                  ? "正式故事骨架尚未生成。生成时会参考创作 Agent 的原始规划。"
-                  : "正式故事骨架尚未生成。请先审核并确认故事需求基准。"}
+          {creationStep && (
+            <>
+              <p className="text-muted-foreground">
+                {!creationProgress?.hasSkeleton &&
+                  creationStep.state !== "generating" &&
+                  "正式故事骨架尚未生成。"}
+                {creationStep.text}
               </p>
-              {!creationProgress.hasRequirementsBaseline && (
-                <button
-                  type="button"
-                  className={WRITING_BUTTON}
-                  onClick={() => selectStage(0)}
-                >
-                  前往故事需求审核
-                </button>
-              )}
-            </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {["confirm", "retry", "reviewing"].includes(
+                  creationStep.state
+                ) && (
+                  <WritingActionButton
+                    type="button"
+                    className={WRITING_PRIMARY}
+                    pending={
+                      pendingControl === "confirm" ||
+                      creationStep.state === "reviewing"
+                    }
+                    pendingLabel={
+                      creationStep.state === "reviewing"
+                        ? "正在审核故事需求…"
+                        : "正在提交确认…"
+                    }
+                    disabled={
+                      busy || active || hasUnsaved || query.isRefetchError
+                    }
+                    onClick={() => void confirmCreationRequirements()}
+                  >
+                    {draftIdea && currentReview(draftIdea)
+                      ? "确认当前故事需求"
+                      : creationStep.state === "retry"
+                        ? "重新审核故事需求"
+                        : "确认并审核故事需求"}
+                  </WritingActionButton>
+                )}
+                {stage !== 1 &&
+                  (creationStep.state === "confirmed" ||
+                    creationStep.state === "generating") && (
+                    <WritingActionButton
+                      type="button"
+                      className={WRITING_PRIMARY}
+                      pending={skeletonGenerating}
+                      pendingLabel="正在生成故事骨架…"
+                      disabled={
+                        busy || active || hasUnsaved || query.isRefetchError
+                      }
+                      onClick={() => void job("skeleton", "skeleton", "global")}
+                    >
+                      生成故事骨架
+                    </WritingActionButton>
+                  )}
+                {nextStage && nextStage.stage !== STAGE_KEYS[stage] ? (
+                  <button
+                    type="button"
+                    className={WRITING_BUTTON}
+                    onClick={() =>
+                      selectStage(STAGE_KEYS.indexOf(nextStage.stage))
+                    }
+                  >
+                    {nextStage.label}
+                  </button>
+                ) : (
+                  stage !== 0 &&
+                  !active &&
+                  !requirementsBaseline && (
+                    <button
+                      type="button"
+                      className={WRITING_BUTTON}
+                      onClick={() => selectStage(0)}
+                    >
+                      查看故事需求
+                    </button>
+                  )
+                )}
+                {hasUnsaved && <span>请先保存当前修改，再继续。</span>}
+              </div>
+            </>
           )}
+          <details className="text-muted-foreground">
+            <summary className="cursor-pointer">后续写作流程</summary>
+            <p>
+              确认故事需求 → 骨架与人物 → 全剧规划 → 核对分集大纲、节拍与正文 →
+              全剧终审。
+            </p>
+            <p>
+              原有逐集审读保留在创作记录中。
+              {snapshot.creationPlan &&
+                "生成骨架时会参考创作 Agent 的原始规划。"}
+            </p>
+          </details>
         </div>
       )}
       {query.isRefetchError && (
@@ -1394,20 +1512,14 @@ export function WritingWorkspace({
                     </>
                   )}
                 </p>
-                {!requirementsBaseline && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-500/10 p-3 text-sm">
-                    <p>
-                      当前 20
-                      集正文仍已保存，确认需求基准后才会生成正式故事骨架。
-                    </p>
-                    <button
-                      type="button"
-                      className={WRITING_BUTTON}
-                      onClick={() => selectStage(0)}
-                    >
-                      前往故事需求审核
-                    </button>
-                  </div>
+                {!requirementsBaseline && !creationStep && (
+                  <button
+                    type="button"
+                    className={WRITING_BUTTON}
+                    onClick={() => selectStage(0)}
+                  >
+                    前往故事需求审核
+                  </button>
                 )}
                 {requirementsBaseline &&
                   idea &&

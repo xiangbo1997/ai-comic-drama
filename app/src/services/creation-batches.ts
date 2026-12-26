@@ -2,8 +2,16 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
-import type { ProductionBatches } from "@/lib/creation-conversation";
-import { lockWritingWorkspace } from "./screenplay/store";
+import type {
+  FullScript,
+  ProductionBatches,
+} from "@/lib/creation-conversation";
+import {
+  lockWritingWorkspace,
+  readWritingWorkspace,
+  writingFullyReviewed,
+  WritingStoreError,
+} from "./screenplay/store";
 import { WritingHttpError } from "./screenplay/errors";
 import { readSeriesReceipt, confirmLockedSeriesQuote } from "./creation-series";
 
@@ -121,8 +129,11 @@ export async function readFullScript(
 ) {
   let source = projects && scriptSource(userId, workspaceId, projects);
   // 项目下拉框仅列最近 40 条，旧会话或只读讨论仍须能取回原稿的关联记录。
-  if (!source && (!projects || projects.length >= 40)) {
-    const rows = await prisma.generationTask.findMany({
+  if (
+    !projects ||
+    (projects.length >= 40 && source?.output.writingWorkspaceId !== workspaceId)
+  ) {
+    projects = await prisma.generationTask.findMany({
       where: {
         type: "SCRIPT_PARSE",
         AND: [
@@ -144,9 +155,49 @@ export async function readFullScript(
       select: { id: true, input: true, output: true },
       orderBy: { createdAt: "desc" },
     });
-    source = scriptSource(userId, workspaceId, rows);
+    source = scriptSource(userId, workspaceId, projects);
   }
   if (!source) return;
+  const current = await readScriptEdition(userId, source);
+  if (!current) return;
+  // 仅原会话可以跟随直接后续稿。拍摄副本始终读取创建该批时指定的全剧。
+  if (
+    current.script.workspaceId === workspaceId &&
+    !current.script.finalVersion
+  ) {
+    for (const row of projects) {
+      const parsed = sourceZ.safeParse(row);
+      if (!parsed.success) continue;
+      const next = parsed.data;
+      if (
+        next.id === source.id ||
+        next.input.userId !== userId ||
+        next.output.status !== "ready" ||
+        next.output.brief.episodeCount !== current.script.total ||
+        !matchesOriginal(next.input, workspaceId)
+      )
+        continue;
+      try {
+        const origin = JSON.parse(next.input.serialSource);
+        if (
+          origin?.runId !== source.id ||
+          origin.sourceVersion !== current.version
+        )
+          continue;
+      } catch {
+        continue;
+      }
+      const edition = await readScriptEdition(userId, next);
+      if (edition?.script.finalVersion) return edition.script;
+    }
+  }
+  return current.script;
+}
+
+async function readScriptEdition(
+  userId: string,
+  source: z.infer<typeof sourceZ>
+) {
   const total = source.output.brief.episodeCount;
   const current = await prisma.writingWorkspace.findFirst({
     where: {
@@ -158,7 +209,12 @@ export async function readFullScript(
     select: {
       id: true,
       title: true,
-      units: { select: { key: true, order: true }, orderBy: { order: "asc" } },
+      version: true,
+      status: true,
+      units: {
+        select: { key: true, order: true, title: true },
+        orderBy: { order: "asc" },
+      },
       artifacts: {
         where: { kind: "script" },
         select: { unitKey: true, currentRevision: { select: { text: true } } },
@@ -180,7 +236,27 @@ export async function readFullScript(
     )
   )
     return;
-  return { workspaceId: current.id, title: current.title, total };
+  const script: FullScript = {
+    workspaceId: current.id,
+    title: current.title,
+    total,
+    episodeTitles: current.units.map((unit) => unit.title),
+  };
+  if (current.status === "completed") {
+    // 工作区完成标记不能替代当前正文、上游依赖和终审引文的版本核对。
+    try {
+      const snapshot = await readWritingWorkspace(userId, current.id);
+      if (snapshot.version !== current.version) return;
+      if (writingFullyReviewed(snapshot)) {
+        script.finalVersion = snapshot.version;
+        script.finalRunId = source.id;
+      }
+    } catch (error) {
+      if (error instanceof WritingStoreError && error.status === 404) return;
+      throw error;
+    }
+  }
+  return { script, version: current.version };
 }
 export function completeBatches(
   userId: string,

@@ -19,6 +19,7 @@ const formats: Record<string, string> = {
   "video/mp4": "mp4",
   "video/webm": "webm",
   "application/zip": "zip",
+  "application/x-muse-reference": "ref",
 };
 function derivedRoot() {
   const dir = path.resolve(
@@ -33,7 +34,9 @@ function derivedRoot() {
   return dir;
 }
 function resolveDerived(userId: string, objectKey: string) {
-  if (!/^derived\/[a-f0-9]{64}\/[a-f0-9]{64}\.(mp4|webm|zip)$/.test(objectKey))
+  if (
+    !/^derived\/[a-f0-9]{64}\/[a-f0-9]{64}\.(mp4|webm|zip|ref)$/.test(objectKey)
+  )
     throw new Error("无效产物路径");
   if (objectKey.split("/")[1] !== ownerHash(userId))
     throw new Error("没有产物文件访问权限");
@@ -70,11 +73,13 @@ export async function savePrivateDerivedFile(
     await handle.close();
   }
   const valid =
-    ext === "mp4"
-      ? header.subarray(4, 8).toString() === "ftyp"
-      : ext === "webm"
-        ? header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
-        : header.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+    ext === "ref"
+      ? info.size <= 40 * 1024 * 1024
+      : ext === "mp4"
+        ? header.subarray(4, 8).toString() === "ftyp"
+        : ext === "webm"
+          ? header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+          : header.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
   if (!valid) throw new Error("派生产物格式与声明不一致");
   const contentHash = await hashFile(sourcePath);
   const objectKey = `derived/${ownerHash(userId)}/${contentHash}.${ext}`;
@@ -139,6 +144,8 @@ export async function privateDerivedAssetResponse(
     "Accept-Ranges": "bytes",
     "X-Content-Type-Options": "nosniff",
   });
+  if (mimeType.startsWith("application/") && objectKey.endsWith(".ref"))
+    headers.set("Content-Disposition", "attachment");
   let start = 0,
     end = size - 1,
     status = 200;

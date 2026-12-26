@@ -36,6 +36,7 @@ export interface LLMProvider {
       headersTimeout?: number;
       disableRetries?: boolean;
       stream?: boolean;
+      jsonResponse?: LLMOptions["jsonResponse"];
     }
   ): Promise<string>;
 }

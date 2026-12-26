@@ -21,7 +21,6 @@ const compile = (count: number) =>
 
 describe("画板编译后图片数校验", () => {
   it.each([
-    muse,
     { protocol: "minimax2api", model: "minimax-h3" },
     { protocol: "jimeng-cli", model: "seedance2.0_fast_vision" },
     { protocol: "jimeng-cli", model: "Seedance_2.5_flash" },
@@ -50,7 +49,7 @@ describe("画板编译后图片数校验", () => {
     const compiled = compileVideoBoardPrompt("灯塔亮起。", attached, card);
     expect(videoBoardInputCheck(card, compiled, muse)).toMatchObject({
       images: 9,
-      limit: 9,
+      limit: 10,
       issue: null,
     });
     expect(
@@ -61,8 +60,8 @@ describe("画板编译后图片数校验", () => {
       )
     ).toMatchObject({
       images: 10,
-      limit: 9,
-      issue: expect.stringContaining("最多提交 9 张"),
+      limit: 10,
+      issue: null,
     });
     expect(
       videoBoardInputCheck(

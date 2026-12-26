@@ -17,7 +17,7 @@ export function museVideoModelForRequest(value?: string | null): string {
   return model && isMuseVideoModel(model) ? model : MUSE_VIDEO_MODEL;
 }
 
-export const MUSE_VIDEO_MAX_REFERENCES = 9;
+export const MUSE_VIDEO_MAX_REFERENCES = 10;
 export const MUSE_VIDEO_TIMEOUT_MS = 900_000;
 // 后台单镜可等待网关默认的一小时排队，另给生成及原任务续查各一个轮询窗口。
 export const MUSE_QUEUE_WAIT_MS = 3_600_000;
@@ -28,7 +28,7 @@ export const MUSE_ASSISTANT_VIDEO_TIMEOUT_MS =
 export class MuseTerminalFailure extends Error {}
 
 // 这些是界面常用快捷值。服务端实际接受 4–30 秒的任意整数。
-export const MUSE_DURATION_TIERS = [4, 5, 6, 8, 10, 15, 20, 30] as const;
+export const MUSE_DURATION_TIERS = [4, 5, 6, 8, 10, 15, 20, 25, 30] as const;
 export const MUSE_MIN_SECONDS = 4;
 export const MUSE_MAX_SECONDS = 30;
 

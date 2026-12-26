@@ -69,6 +69,70 @@ function project(
 }
 
 describe("short drama review stage applicability", () => {
+  it.each([
+    ["warning", "readthrough", "pass", "VERIFY_REQUIRED"],
+    ["warning", undefined, "needs_review", "FIX_REQUIRED"],
+    ["critical", "readthrough", "needs_review", "FIX_REQUIRED"],
+  ] as const)(
+    "分集估时 %s，跟进 %s 仅对非阻塞核验保留通过",
+    (severity, followUp, status, expected) => {
+      const result = projectQualityReview({
+        output: output(),
+        target: { ...target, kind: "script" },
+        sources: [{ id: target.revisionId, text: [quote] }],
+        expectedEpisodes: [],
+        availableEpisodes: [],
+        finalReview: false,
+        validation: [
+          {
+            source: "validation",
+            location: "时长",
+            severity,
+            followUp,
+            message: "估时超过单集建议时长",
+            proposedChange: "核对实际用时",
+            evidence: "",
+          },
+        ],
+        rechecking: false,
+      });
+      expect(result.status).toBe(status);
+      expect(result.issues[0].status).toBe(expected);
+      expect(result.dimensions.find((d) => d.key === "rhythm")?.status).toBe(
+        expected
+      );
+      if (status === "pass") {
+        expect(result.quality.nextStage).toBe("ready_with_verification");
+        expect(result.quality.repairOrder).toEqual([]);
+        expect(result.issues[0].followUp).toBe("readthrough");
+      }
+    }
+  );
+  it("读演提醒不能补足节奏维度缺少的引文", () => {
+    const report = output();
+    report.dimensions.find((d) => d.key === "rhythm")!.evidence = [];
+    const result = projectQualityReview({
+      output: report,
+      target: { ...target, kind: "script" },
+      sources: [{ id: target.revisionId, text: [quote] }],
+      expectedEpisodes: [],
+      availableEpisodes: [],
+      finalReview: false,
+      validation: [
+        {
+          source: "validation",
+          location: "时长",
+          severity: "warning",
+          followUp: "readthrough",
+          message: "超出建议时长",
+          proposedChange: "读演计时",
+          evidence: "",
+        },
+      ],
+      rechecking: false,
+    });
+    expect(result.status).toBe("unknown");
+  });
   it("缺少故事需求字段可按结构定位，未定结局无需自动修复", () => {
     const issue = {
       dimensionKey: "completeness" as const,

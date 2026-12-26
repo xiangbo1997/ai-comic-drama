@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import {
   CreationBriefZ,
+  MAX_CREATION_EPISODES,
   type CreationBrief,
   type CreationOutput,
   type CreationRun,
@@ -18,6 +19,7 @@ import { stableHash } from "@/lib/stable-hash";
 import {
   timedDefaults,
   timedDocumentSchema,
+  type TimedDocument,
   type TimedEpisode,
   type TimedShot,
 } from "@/lib/timed-storyboard";
@@ -49,7 +51,7 @@ const CreationOutputZ = z.object({
       })
     )
     .min(1)
-    .max(10),
+    .max(MAX_CREATION_EPISODES),
   assets: z
     .array(
       z.object({
@@ -61,6 +63,7 @@ const CreationOutputZ = z.object({
     .max(600),
 });
 
+export const CreationAssetsZ = CreationOutputZ.shape.assets;
 type Tx = Prisma.TransactionClient;
 type Result = NonNullable<CreationRun["result"]>;
 
@@ -115,11 +118,7 @@ export function creationEpisodeText(
     .join("\n\n");
 }
 
-export function creationEpisodeDurationIssue(
-  brief: CreationBrief,
-  episode: CreationOutput["episodes"][number],
-  index: number
-): string | null {
+function episodeTimingEstimate(episode: CreationOutput["episodes"][number]) {
   const total = episode.shots.reduce((sum, shot) => sum + shot.duration, 0);
   // 同时兼容已保存的旧检查点。只在计时时去掉各行声源，不改动已保存的正文。
   const speech = episode.shots.reduce((sum, shot) => {
@@ -129,7 +128,29 @@ export function creationEpisodeDurationIssue(
     });
     return sum + estimateSpeechSeconds(lines.join("\n"));
   }, 0);
-  const lower = Math.max(Math.ceil(speech), brief.seconds - 5);
+  return { total, speech: Math.ceil(speech) };
+}
+
+export function creationEpisodeTimingNote(
+  brief: CreationBrief,
+  episode: CreationOutput["episodes"][number],
+  index: number
+) {
+  const range = brief.secondsRange;
+  if (!range) return;
+  const { total, speech } = episodeTimingEstimate(episode);
+  if (total >= range.min && total <= range.max && speech <= total) return;
+  return `第 ${index + 1} 集镜头合计 ${total} 秒，口播估计约 ${speech} 秒。${speech > total ? "制作前请试读并核对镜头长度，可按需要延长或拆镜。" : "片长可随剧情调整，制作前请核对节奏。"}`;
+}
+
+export function creationEpisodeDurationIssue(
+  brief: CreationBrief,
+  episode: CreationOutput["episodes"][number],
+  index: number
+): string | null {
+  if (brief.secondsRange) return null;
+  const { total, speech } = episodeTimingEstimate(episode);
+  const lower = Math.max(speech, brief.seconds - 5);
   const upper = brief.seconds + 10;
   if (total < lower || total > upper)
     return (
@@ -140,7 +161,7 @@ export function creationEpisodeDurationIssue(
       " 秒，目标 " +
       brief.seconds +
       " 秒，且口播至少需要 " +
-      Math.ceil(speech) +
+      speech +
       " 秒"
     );
   return null;
@@ -160,9 +181,10 @@ function buildStoryboardEpisode(
   episode: CreationOutput["episodes"][number],
   episodeIndex: number,
   aspectRatio: CreationBrief["aspectRatio"],
-  assetIds: Map<string, string>
+  assetIds: Map<string, string>,
+  clipSec: number
 ): TimedEpisode {
-  const options = { ...timedDefaults, aspect: aspectRatio };
+  const options = { ...timedDefaults, aspect: aspectRatio, clipSec };
   const scenes: TimedEpisode["scenes"] = [];
   let cursor = 0;
   for (const [shotIndex, shot] of episode.shots.entries()) {
@@ -241,10 +263,12 @@ export function creationWritingSettings(
   const style = brief.style.slice(0, 50);
   return {
     ...defaultWritingSettings("short_drama"),
+    style,
     specification: {
       medium: "short_drama" as const,
       episodeCount: brief.episodeCount,
       targetEpisodeSeconds: brief.seconds,
+      ...(brief.secondsRange && { secondsRange: brief.secondsRange }),
     },
     requirements,
     // 创作 Agent 只整理用户资料，不替用户虚构人物事实。
@@ -283,12 +307,59 @@ export function creationWritingSettings(
   };
 }
 
+/** 分步创作复用整剧建档逻辑，资产可早于分镜保存。 */
+export async function persistCreationAssets(
+  tx: Tx,
+  userId: string,
+  runId: string,
+  selected: CreationOutput["assets"],
+  origin?: { turnId: string; workspaceId: string; sourceBasis: string }
+) {
+  const assets = new Map<string, string>();
+  for (const asset of CreationOutputZ.shape.assets.parse(selected)) {
+    const key = asset.kind + ":" + asset.name.trim().toLocaleLowerCase();
+    if (assets.has(key)) continue;
+    const id = await createAssetRecord(tx, userId, {
+      kind: asset.kind,
+      name: asset.name,
+      projectId: undefined,
+      operationId: "creation:" + runId + ":asset:" + stableHash(key),
+      definition: {
+        displayText: asset.description,
+        description: asset.description,
+        source: "creation_agent",
+      },
+      source: { kind: "creation_agent", runId, ...origin },
+    });
+    assets.set(key, id);
+  }
+  return assets;
+}
+
+/** 连续写作的分镜草稿与正式交接分开保存。首次归档只允许创建版本 1。 */
+export async function persistCreationStoryboard(
+  tx: Tx,
+  userId: string,
+  runId: string,
+  document: TimedDocument
+) {
+  return tx.timedStoryboardRevision.create({
+    data: {
+      userId,
+      scope: "standalone:" + runId,
+      version: 1,
+      document: JSON.parse(JSON.stringify(timedDocumentSchema.parse(document))),
+    },
+  });
+}
+
 export async function persistCreationArtifacts(
   tx: Tx,
   userId: string,
   runId: string,
   rawBrief: CreationBrief,
-  rawOutput: CreationOutput
+  rawOutput: CreationOutput,
+  clipSec = timedDefaults.clipSec
 ): Promise<Result> {
   const brief = CreationBriefZ.parse(rawBrief);
   const output = CreationOutputZ.parse(rawOutput);
@@ -337,24 +408,7 @@ export async function persistCreationArtifacts(
       }))
     )
   );
-  const assets = new Map<string, string>();
-  for (const asset of output.assets) {
-    const key = asset.kind + ":" + asset.name.trim().toLocaleLowerCase();
-    if (assets.has(key)) continue;
-    const id = await createAssetRecord(tx, userId, {
-      kind: asset.kind,
-      name: asset.name,
-      projectId: undefined,
-      operationId: "creation:" + runId + ":asset:" + stableHash(key),
-      definition: {
-        displayText: asset.description,
-        description: asset.description,
-        source: "creation_agent",
-      },
-      source: { kind: "creation_agent", runId },
-    });
-    assets.set(key, id);
-  }
+  const assets = await persistCreationAssets(tx, userId, runId, output.assets);
 
   const series = await tx.series.create({
     data: {
@@ -477,23 +531,20 @@ export async function persistCreationArtifacts(
       ).size,
     });
     if (index === 0) {
-      const scope = "standalone:" + runId;
-      const document = timedDocumentSchema.parse({
+      await persistCreationStoryboard(tx, userId, runId, {
         filename: brief.title + ".json",
         mode: "script",
         source: output.episodes.map(creationEpisodeText).join("\n\n"),
-        options: { ...timedDefaults, aspect: brief.aspectRatio },
+        options: { ...timedDefaults, aspect: brief.aspectRatio, clipSec },
         boards: output.episodes.map((item, itemIndex) =>
-          buildStoryboardEpisode(item, itemIndex, brief.aspectRatio, assets)
+          buildStoryboardEpisode(
+            item,
+            itemIndex,
+            brief.aspectRatio,
+            assets,
+            clipSec
+          )
         ),
-      });
-      await tx.timedStoryboardRevision.create({
-        data: {
-          userId,
-          scope,
-          version: 1,
-          document: JSON.parse(JSON.stringify(document)),
-        },
       });
     }
   }

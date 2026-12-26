@@ -102,7 +102,10 @@ export function buildEpisodeTimeline(input: TimelineInput) {
         (r) =>
           r.type === "image" && r.mediaId && r.id === card.startImageReferenceId
       ) ?? card.references.find((r) => r.type === "image" && r.mediaId);
-    const missing = !image && !card.predecessorCardId;
+    const missing =
+      !image &&
+      !card.predecessorCardId &&
+      !card.muse?.media.some((r) => r.kind === "video");
     const unresolved =
       /[@＠]/u.test(card.prompt) &&
       parseVideoBoardMentions(card.prompt, card.references).unresolved.length >

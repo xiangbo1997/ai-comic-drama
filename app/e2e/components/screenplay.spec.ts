@@ -993,6 +993,96 @@ test("待审稿可以下载，剧本页由用户自行交接文件", async ({ pa
 });
 
 for (const width of [375, 1280]) {
+  test(`创作 Agent 成稿可在正文页确认并跟踪需求审核（${width}px）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const state = snapshot();
+    state.origin = "creation_agent";
+    const idea: WritingArtifactSnapshot = {
+      ...state.artifacts[0],
+      kind: "idea",
+      text: state.settings.requirements,
+      review: null,
+    };
+    state.artifacts = [
+      idea,
+      {
+        ...idea,
+        id: "script",
+        kind: "script",
+        unitKey: "episode-1",
+        revisionId: "script-rev",
+        text: "母亲：我自己开门。",
+        content: { creationAgent: true },
+      },
+    ];
+    state.units = [
+      {
+        id: "u",
+        key: "episode-1",
+        order: 1,
+        title: "钥匙",
+        unitType: "episode",
+        parentKey: null,
+        summary: "",
+      },
+    ];
+    const posts: unknown[] = [];
+    await page.route("**/api/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/jobs") && route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        posts.push(body);
+        state.version++;
+        state.activeJob = {
+          ...body,
+          id: "job",
+          status: "QUEUED",
+          createdAt: state.updatedAt,
+          updatedAt: state.updatedAt,
+        };
+        return route.fulfill({ json: state });
+      }
+      return route.fulfill({
+        json:
+          path === "/api/screenplays/writing-1"
+            ? state
+            : path.endsWith("/configs")
+              ? { configs: [] }
+              : [],
+      });
+    });
+    await page.goto("/screenplay.html?stage=script");
+    await page.getByRole("button", { name: "确认并审核故事需求" }).click();
+    const waiting = page.getByRole("button", {
+      name: "正在审核故事需求…",
+      exact: true,
+    });
+    await expect(waiting).toBeDisabled();
+    await page.reload();
+    await expect(waiting).toBeDisabled();
+    expect(posts).toEqual([
+      expect.objectContaining({
+        confirmRequirements: true,
+        action: "review",
+        artifactKind: "idea",
+        expectedVersion: 1,
+      }),
+    ]);
+    state.activeJob = null;
+    state.requirementsBaseline = requirementsBaseline(state, idea.revisionId);
+    state.version++;
+    await page.reload();
+    await expect(page.getByText(/故事需求基准已经确认/).first()).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "生成故事骨架", exact: true })
+    ).toBeEnabled();
+    await expect(page.getByLabel("传统剧本编辑区")).toHaveValue(
+      "母亲：我自己开门。"
+    );
+  });
+
   test(`已有 Agent 正文时先打开稿件并按实际保存工件提供下载（${width}px）`, async ({
     page,
   }) => {
@@ -1055,7 +1145,7 @@ for (const width of [375, 1280]) {
     await expect(
       page.getByText("正式故事骨架尚未生成。", { exact: false })
     ).toBeVisible();
-    await page.getByRole("button", { name: "3. 分集写作" }).click();
+    await page.getByRole("button", { name: "4. 分集写作" }).click();
     await expect(page.getByLabel("传统剧本编辑区")).toHaveValue(script.text);
     await expect(page.getByRole("region", { name: "本单元大纲" })).toHaveCount(
       0
@@ -3650,5 +3740,105 @@ for (const width of [375, 1440]) {
     await expect(
       page.getByRole("button", { name: "打开本集分镜" })
     ).toBeDisabled();
+  });
+}
+
+for (const width of [375, 1280]) {
+  test(`完整剧本连续阅读全部正文、目录跳集与返回分集写作（${width}px）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const state = snapshot();
+    state.settings.specification = {
+      medium: "short_drama",
+      episodeCount: 10,
+      targetEpisodeSeconds: 90,
+    };
+    state.units = Array.from({ length: 10 }, (_, i) => ({
+      id: "u" + i,
+      key: "episode-" + (i + 1),
+      order: i + 1,
+      title: "标题" + (i + 1),
+      unitType: "episode",
+      parentKey: null,
+      summary: "",
+    }));
+    state.artifacts = state.units
+      .map((unit) => ({
+        ...state.artifacts[0],
+        kind: "script" as const,
+        id: unit.id,
+        unitKey: unit.key,
+        text: "已保存正文第" + unit.order + "集\n最后一句",
+        review: null,
+      }))
+      .reverse();
+    const writes: string[] = [];
+    await page.route("**/api/**", (route) => {
+      if (route.request().method() !== "GET")
+        writes.push(route.request().url());
+      return route.fulfill({
+        json: route.request().url().endsWith("/writing-1") ? state : [],
+      });
+    });
+    await page.goto("/screenplay.html?stage=script&view=full#script-8");
+    const reader = page.getByRole("region", { name: "全剧正文" });
+    await expect(reader.getByRole("article")).toHaveCount(10);
+    await expect(
+      reader.getByRole("heading", { name: /第 8 集/ })
+    ).toBeInViewport();
+    await reader.getByRole("link", { name: "返回目录" }).nth(7).click();
+    const directory = page.getByRole("navigation", { name: "分集目录" });
+    const rows = directory.getByRole("link");
+    await expect(rows).toHaveCount(10);
+    await expect(rows.nth(9)).toContainText("标题10");
+    expect(
+      new Set(
+        await rows.evaluateAll((els) =>
+          els.map((e) => e.getBoundingClientRect().top)
+        )
+      ).size
+    ).toBe(10);
+    await expect(reader.getByRole("article").first()).toContainText(
+      "已保存正文第1集"
+    );
+    await expect(reader.getByRole("article").last()).toContainText(
+      "已保存正文第10集"
+    );
+    await expect(reader.getByText(/全剧终审通过/)).toHaveCount(0);
+    await page
+      .getByRole("navigation", { name: "分集目录" })
+      .getByRole("link", { name: "第 10 集", exact: true })
+      .click();
+    await expect(
+      reader.getByRole("heading", { name: /第 10 集/ })
+    ).toBeInViewport();
+    await expect(
+      reader.getByRole("article").last().getByRole("link", { name: "分集写作" })
+    ).toHaveAttribute(
+      "href",
+      "/screenplays/writing-1?stage=script&unit=episode-10"
+    );
+    await expect(
+      reader.getByRole("link", { name: "下载全剧 DOCX" })
+    ).toHaveAttribute("href", "/api/screenplays/writing-1/export?format=docx");
+    await expect(page.getByRole("textbox")).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth
+      )
+    ).toBe(true);
+    await page.reload();
+    await expect(reader.getByRole("article")).toHaveCount(10);
+    await expect(
+      reader.getByRole("heading", { name: /第 10 集/ })
+    ).toBeInViewport();
+    state.artifacts.pop();
+    await page.reload();
+    await expect(reader.getByText("本集正文尚未保存。")).toBeVisible();
+    await expect(
+      reader.getByRole("link", { name: "下载全剧 DOCX" })
+    ).toHaveCount(0);
+    expect(writes).toEqual([]);
   });
 }

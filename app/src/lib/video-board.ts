@@ -1,3 +1,4 @@
+import { museBoardSchema } from "./video-board-muse";
 import { z } from "zod";
 import {
   VIDEO_BOARD_MAX_SHOTS,
@@ -70,6 +71,7 @@ export const videoBoardCardSchema = z
       .optional(),
     predecessorCardId: id.optional(),
     startImageReferenceId: id.optional(),
+    muse: museBoardSchema.optional(),
     version: z.number().int().positive().optional(),
   })
   .strict();
@@ -160,6 +162,12 @@ export type VideoBoardDocument = z.infer<typeof videoBoardDocumentSchema>;
 export type VideoBoardCard = z.infer<typeof videoBoardCardSchema>;
 export type VideoBoardSave = z.infer<typeof videoBoardSaveSchema>;
 export interface EpisodeBoardSource {
+  segments?: {
+    cardId: string;
+    segmentId: string;
+    startMs: number;
+    endMs: number;
+  }[];
   scope: string;
   episodeId: string;
   version: number;

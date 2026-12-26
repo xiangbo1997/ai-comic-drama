@@ -12,6 +12,11 @@ import {
 } from "@/lib/video-quality";
 import { WritingHttpError } from "./screenplay/errors";
 import { privateDerivedFilePath } from "./assets/derived-media";
+import {
+  CREATION_PICTURE_ONLY,
+  confirmedCreation,
+} from "./creation-picture-only";
+import { addFinding } from "./creation-video-findings";
 import { inspectLocalVideo } from "./creation-video-audit";
 import { readVideoBoardResult } from "./video-board-generation";
 import { readVideoEditWorkspace } from "./video-edit";
@@ -46,12 +51,53 @@ type Job = QualityReview & {
   leaseToken: string;
 };
 const fail = (message: string) => new WritingHttpError(message, 409);
+async function confirmedPictureOnly(
+  userId: string,
+  projectId: string,
+  groupId: string
+) {
+  const [receipt] = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT g.id FROM "VideoBoardGeneration" g
+    WHERE g.id=${groupId} AND g."projectId"=${projectId} AND g."userId"=${userId}
+      AND ${confirmedCreation()}`;
+  return !!receipt;
+}
+
+// 只追加复查原片的任务。已有人工决定、重新审核、输入变化或非本集制作的旧结果一律保留原状。
+export async function queuePictureOnlyRechecks() {
+  const ending = "\n" + CREATION_PICTURE_ONLY;
+  return prisma.$executeRaw`
+  WITH outdated AS (
+    SELECT q.id,q."userId",q."projectId",q."targetId",q."inputHash",q."contentHash"
+    FROM "VideoQualityReview" q JOIN "VideoBoardCandidate" c ON c.id=q."targetId"
+    JOIN "VideoBoardGeneration" g ON g.id=c."groupId" AND g."userId"=q."userId" AND g."projectId"=q."projectId"
+    JOIN "Project" p ON p.id=q."projectId" AND p."userId"=q."userId"
+    WHERE q.kind='candidate' AND q.status='completed' AND q.decision IS NULL
+      AND q."operationId"='auto:'||c.id AND c.status='COMPLETED'
+      AND c."contentHash"=q."contentHash" AND g.snapshot->>'inputHash'=q."inputHash"
+      AND g.snapshot->>'soundStrategy'='picture-only' AND g.snapshot->>'qualityPolicy'='v1'
+      AND right(g.snapshot#>>'{card,prompt}',char_length(${ending}::text))=${ending}
+      AND q.report#>>'{metrics,dialogueCheck}' IN ('missing_or_silent','unverified')
+      AND NOT EXISTS (SELECT 1 FROM "VideoQualityReview" newer WHERE newer."projectId"=q."projectId"
+        AND newer.kind=q.kind AND newer."targetId"=q."targetId" AND newer.id<>q.id)
+      AND ${confirmedCreation()}
+    FOR UPDATE OF q SKIP LOCKED
+  )
+  INSERT INTO "VideoQualityReview" (id,"userId","projectId",kind,"targetId","operationId","inputHash","contentHash",status)
+  SELECT gen_random_uuid()::text,"userId","projectId",'candidate',"targetId",'auto:picture-v1:'||id,"inputHash","contentHash",'queued'
+  FROM outdated ON CONFLICT DO NOTHING`;
+}
+
 async function source(userId: string, projectId: string, target: Target) {
   if (target.kind === "candidate") {
     const result = await readVideoBoardResult(userId, target.targetId);
     if (result.projectId !== projectId)
       throw new WritingHttpError("片段不属于本项目", 404);
     const { card, inputHash } = result.snapshot;
+    const silentPicture =
+      result.snapshot.soundStrategy === "picture-only" &&
+      card.prompt.endsWith("\n" + CREATION_PICTURE_ONLY) &&
+      (await confirmedPictureOnly(userId, projectId, result.groupId));
     const shots = card.direction?.shots ?? [];
     const dialogueWindows: { startMs: number; endMs: number }[] = [];
     let offset: number | null = 0;
@@ -91,8 +137,11 @@ async function source(userId: string, projectId: string, target: Target) {
       inputHash,
       aspectRatio: card.aspectRatio,
       targetSeconds: card.duration,
-      dialogueWindows,
-      dialogue: speech || result.snapshot.soundStrategy === "post-production",
+      silentPicture,
+      dialogueWindows: silentPicture ? [] : dialogueWindows,
+      dialogue:
+        !silentPicture &&
+        (speech || result.snapshot.soundStrategy === "post-production"),
     };
   }
   const { project, timeline } = await readVideoEditWorkspace(
@@ -209,6 +258,21 @@ export async function runOneQualityReview(projectId?: string) {
   try {
     const { file, media } = await fileFor(job.userId, job.projectId, job);
     const report = await inspectLocalVideo(file, media);
+    if (
+      "silentPicture" in media &&
+      media.silentPicture &&
+      report.hasAudio &&
+      report.metrics.integratedLufs !== null
+    )
+      addFinding(
+        report,
+        "PICTURE_AUDIO_PRESENT",
+        "P2",
+        "本段要求无声画面，返回的视频含有可测音量的音轨。",
+        "合成前请核对原声，避免与后期声轨重叠。",
+        undefined,
+        false
+      );
     report.findings = report.findings.map((f, i) => ({
       ...f,
       issue_id: job.id + ":" + (i + 1),

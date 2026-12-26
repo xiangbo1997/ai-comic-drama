@@ -1,0 +1,82 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+const mocks = vi.hoisted(() => ({
+  auth: vi.fn(),
+  saveCreationClipLimit: vi.fn(),
+}));
+
+vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
+vi.mock("@/services/creation-conversation", () => ({
+  saveCreationClipLimit: mocks.saveCreationClipLimit,
+  readCreationConversation: vi.fn(),
+  submitCreationTurn: vi.fn(),
+}));
+
+import { PATCH } from "@/app/api/creation-agent/conversation/route";
+
+const request = (body: unknown) =>
+  new NextRequest("http://localhost/api/creation-agent/conversation", {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.auth.mockResolvedValue({ user: { id: "owner", status: "ACTIVE" } });
+  mocks.saveCreationClipLimit.mockResolvedValue(true);
+});
+
+describe("creation-agent conversation PATCH", () => {
+  it("未登录返回 401", async () => {
+    mocks.auth.mockResolvedValue(null);
+    const response = await PATCH(
+      request({ runId: "run", clipSec: 15, previous: 15 })
+    );
+    expect(response.status).toBe(401);
+    expect(mocks.saveCreationClipLimit).not.toHaveBeenCalled();
+  });
+
+  it("参数不合法返回 400", async () => {
+    const response = await PATCH(
+      request({ runId: "run", clipSec: 31, previous: 15 })
+    );
+    expect(response.status).toBe(400);
+    expect(mocks.saveCreationClipLimit).not.toHaveBeenCalled();
+  });
+
+  it("保存成功返回新的段长", async () => {
+    const response = await PATCH(
+      request({ runId: "run", clipSec: 20, previous: 15 })
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ clipSec: 20 });
+    expect(mocks.saveCreationClipLimit).toHaveBeenCalledWith(
+      "owner",
+      "run",
+      20,
+      15
+    );
+  });
+
+  it("版本冲突返回 409", async () => {
+    mocks.saveCreationClipLimit.mockResolvedValue(false);
+    const response = await PATCH(
+      request({ runId: "run", clipSec: 20, previous: 15 })
+    );
+    expect(response.status).toBe(409);
+  });
+
+  it("保存服务异常返回结构化 503，便于前端重试", async () => {
+    mocks.saveCreationClipLimit.mockRejectedValue(
+      new Error("database unavailable")
+    );
+    const response = await PATCH(
+      request({ runId: "run", clipSec: 20, previous: 15 })
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: "暂时无法保存段长设置，请刷新后重试。",
+    });
+  });
+});

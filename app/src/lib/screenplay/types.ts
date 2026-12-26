@@ -64,6 +64,7 @@ export type WritingSpecification =
       medium: "short_drama";
       episodeCount: number;
       targetEpisodeSeconds: number;
+      secondsRange?: import("@/lib/creation-duration").SecondsRange;
     }
   | { medium: "film"; targetRuntimeSeconds: number; sceneCount: number }
   | {
@@ -209,7 +210,10 @@ export interface WritingReview {
     historical?: true;
   }>;
   model: string;
-  editorialReviewer?: { type: "human" | "codex"; name: string };
+  editorialReviewer?: {
+    type: "human" | "codex" | "creation_agent";
+    name: string;
+  };
   referenceManifest?: WritingEngineResult["referenceManifest"];
   quality?: WritingQualityReport;
   reviewSkill?: {
@@ -292,6 +296,9 @@ export interface WritingUnitSnapshot {
   summary: string;
 }
 export interface WritingJobSnapshot {
+  reuseScriptRevisionId?: string;
+  targetRevisionId?: string | null;
+  confirmRequirements?: boolean;
   skills?: { id: string; label: string; version: string }[];
   repairSelection?: WritingRepairSelection;
   id: string;
@@ -403,6 +410,8 @@ export interface WritingGenerationContext {
   priorRepairReview?: WritingReview;
   storyDoctorEnabled?: boolean;
   skeletonOptionCount?: number;
+  /** 仅创作 Agent 从原问题和作者提交的回合恢复，用于本版修订和候选复审。 */
+  agentAnswer?: string;
   revisionIssueNumbers?: number[];
   repairSelection?: WritingRepairSelection;
   reviewingSkeletonCandidate?: SkeletonRevisionDetails;
@@ -441,6 +450,8 @@ export interface WritingEngineResult {
   }>;
 }
 export interface WritingJobRequest {
+  /** 仅由创作 Agent 绑定已核验的原调用回执。 */
+  reuseScriptRevisionId?: string;
   action: WritingAction;
   artifactKind: WritingArtifactKind;
   unitKey: string;
@@ -450,8 +461,12 @@ export interface WritingJobRequest {
   budgetLimit?: number;
   repairBaseReviewId?: string;
   reviewCandidateRevisionId?: string;
+  /** 仅创作 Agent 从原问题和作者提交的回合恢复，用于本版修订和候选复审。 */
+  agentAnswer?: string;
   revisionIssueNumbers?: number[];
   repairSelection?: WritingRepairSelection;
   scope?: WritingRunScope | null;
   skeletonOptionCount?: number;
+  /** 作者已明确授权，当前需求审核通过后自动确认基准。 */
+  confirmRequirements?: boolean;
 }

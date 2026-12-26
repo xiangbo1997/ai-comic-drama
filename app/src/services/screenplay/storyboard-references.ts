@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { sceneProductionFacts } from "@/lib/screenplay/production-manifest";
+import { locationIdentity } from "@/lib/assets/subject-evidence";
 import { prisma } from "@/lib/prisma";
 import { assetVariantScope } from "@/lib/assets/authoring";
 import {
@@ -51,10 +52,16 @@ export async function personalStoryboardReferences(
   userId: string,
   groups: { sceneId: string; requested: { kind: AssetKind; name: string }[] }[],
   db: Prisma.TransactionClient,
-  mode: "preview" | "bind"
+  mode: "preview" | "bind",
+  assetIds?: ReadonlySet<string>
 ) {
   const assets = await db.libraryAsset.findMany({
-    where: { userId, projectId: null, deletedAt: null },
+    where: {
+      userId,
+      projectId: null,
+      deletedAt: null,
+      ...(assetIds && { id: { in: [...assetIds] } }),
+    },
     select: { id: true, kind: true, name: true, currentRevisionId: true },
   });
   const normalize = (name: string) =>
@@ -68,9 +75,18 @@ export async function personalStoryboardReferences(
         const exact = sameKind.filter(
           (asset) => normalize(asset.name) === name
         );
-        const candidates =
-          mode === "bind" || exact.length || entry.kind !== "location"
+        // 场头的内外、时段是拍摄信息。优先精确同名，去掉场头后仍须唯一同名。
+        const place =
+          entry.kind === "location"
+            ? normalize(locationIdentity(entry.name).name)
+            : name;
+        const matched =
+          exact.length || place === name
             ? exact
+            : sameKind.filter((asset) => normalize(asset.name) === place);
+        const candidates =
+          mode === "bind" || matched.length || entry.kind !== "location"
+            ? matched
             : sameKind.filter(
                 (asset) =>
                   normalize(asset.name).length > 1 &&

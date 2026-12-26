@@ -10,7 +10,10 @@ import {
 import { runOneStoryboardAnalysis } from "../src/services/assets/storyboard-analysis";
 import { runOneVideoBoardGeneration } from "../src/services/video-board-generation";
 import { runOneVideoBoardVoice } from "../src/services/video-board-voice";
-import { runOneQualityReview } from "../src/services/video-quality";
+import {
+  queuePictureOnlyRechecks,
+  runOneQualityReview,
+} from "../src/services/video-quality";
 let pendingReview: Promise<boolean> | undefined;
 let stopping = false;
 let pendingBoardVoice: Promise<boolean> | undefined;
@@ -59,6 +62,10 @@ async function main() {
     );
     return;
   }
+  // 复核历史误报使用本地成片，不能影响正常生成和任务续查。
+  await queuePictureOnlyRechecks().catch(() => {
+    console.error(JSON.stringify({ event: "video_picture_recheck_error" }));
+  });
   while (!stopping) {
     try {
       if (assetsEnabled() && !pendingAnalysis) {

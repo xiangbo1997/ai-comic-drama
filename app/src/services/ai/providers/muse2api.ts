@@ -1,3 +1,8 @@
+import {
+  maxMuseBytes,
+  maxMuseTotal,
+  type MuseTransport,
+} from "@/lib/video-board-muse";
 import { writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { asyncVideoApiBase } from "@/lib/async-video-settings";
@@ -25,7 +30,7 @@ import {
 import { pollUntilDone } from "./poll";
 
 type MuseOptions = Omit<VideoGenerationOptions, "imageUrl"> &
-  Partial<Pick<VideoGenerationOptions, "imageUrl">>;
+  Partial<Pick<VideoGenerationOptions, "imageUrl">> & { muse?: MuseTransport };
 
 const PENDING = new Set([
   "queued",
@@ -75,22 +80,56 @@ function buildPayload(options: MuseOptions, configuredModel?: string) {
   const issue = museInputIssue(options.duration ?? 5, references.length);
   if (issue) throw new Error(issue);
 
+  const media = options.muse;
+  const { audios = [], videos = [], files = [] } = media ?? {};
+  if (media?.mode && (!videos.length || first || media.endHint))
+    throw Error("编辑或续拍需要参考视频，不能指定起画或尾帧。");
+  if (media?.endHint && (!first || references.length < 2))
+    throw Error("首尾引导需要两张图片。");
+  if (references.length + audios.length + videos.length + files.length > 10)
+    throw Error("Muse 最多接收 10 个参考附件。");
+  let bytes = 0;
+  for (const [type, values] of [
+    ["audio", audios],
+    ["video", videos],
+    ["application", files],
+    ["image", references],
+  ] as const) {
+    for (const data of values) {
+      if (type === "image" && !data.startsWith("data:")) continue;
+      if (!data.startsWith("data:" + type + "/") || !data.includes(";base64,"))
+        throw Error("Muse 参考附件格式不匹配。");
+      const n = Buffer.byteLength(data.slice(data.indexOf(",") + 1), "base64");
+      bytes += n;
+      if (n > maxMuseBytes || bytes > maxMuseTotal)
+        throw Error("Muse 参考素材单个最多 40 MiB，合计最多 100 MiB。");
+    }
+  }
+  const asUrl = (url: string) => ({ url });
   // [图N] 让 Muse 按明确用途解释附件。只传资产图时，首张也属于资产参考。
-  const referencePrompt = first
-    ? references.length > 1
-      ? "[图1] 是运动起点。其余附图只用于人物、场景或道具参考。"
-      : "[图1] 是运动起点。"
-    : references.length
-      ? "[图1] 及其余附图只用于人物、场景或道具参考。按镜头描述重新构图并开始动作。"
-      : undefined;
+  const referencePrompt = media?.endHint
+    ? "@Image1 为起始画面，@Image2 引导结束构图，其余图片作为外观参考。"
+    : first
+      ? references.length > 1
+        ? "[图1] 是运动起点。其余附图只用于人物、场景或道具参考。"
+        : "[图1] 是运动起点。"
+      : references.length
+        ? "[图1] 及其余附图只用于人物、场景或道具参考。按镜头描述重新构图并开始动作。"
+        : undefined;
 
   return {
     model: museVideoModelForRequest(configuredModel),
-    reference_mode: first
-      ? "first_frame"
-      : references.length
-        ? "reference"
-        : "auto",
+    ...(audios.length && { audios: audios.map(asUrl) }),
+    ...(videos.length && { videos: videos.map(asUrl) }),
+    ...(files.length && { files: files.map(asUrl) }),
+    ...(media?.mode && { video_mode: media.mode }),
+    reference_mode: media?.endHint
+      ? "first_last_hint"
+      : first
+        ? "first_frame"
+        : references.length
+          ? "reference"
+          : "auto",
     prompt: [
       referencePrompt,
       options.identityPrompt?.trim(),

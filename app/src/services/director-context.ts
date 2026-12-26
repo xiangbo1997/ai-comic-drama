@@ -157,6 +157,7 @@ async function readReferences(
 
 // thread、run、series 均由服务端按用户归属解析，模型和浏览器不能提交资源 ID 列表。
 export interface DirectorTarget {
+  focus?: DirectorFacts["focus"];
   projectId?: string;
   seriesId?: string;
   thread?: string;
@@ -340,6 +341,7 @@ export async function directorContext(userId: string, target: DirectorTarget) {
       : null;
   const currentBoard = board ?? original;
   const facts: DirectorFacts = {
+    focus: target.focus,
     scope,
     scopeId,
     projectId: p?.id,

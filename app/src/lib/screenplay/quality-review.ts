@@ -109,6 +109,7 @@ export const QualityReviewOutputZ = z.object({
           "secret",
           "promise",
           "debt",
+          "finance",
           "relationship",
           "foreshadowing",
         ]),

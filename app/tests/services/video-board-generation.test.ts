@@ -43,16 +43,7 @@ describe("画板通道准入和未知任务", () => {
       })
     ).toContain("单张");
   });
-  it("Muse 的起画图计入9图上限", () => {
-    expect(
-      videoBoardGenerationIssue({
-        protocol: "muse2api",
-        model: "muse-video",
-        duration: 8,
-        images: 9,
-        hasStart: true,
-      })
-    ).toBeNull();
+  it("Muse 的起画图计入10图上限", () => {
     expect(
       videoBoardGenerationIssue({
         protocol: "muse2api",
@@ -61,7 +52,16 @@ describe("画板通道准入和未知任务", () => {
         images: 10,
         hasStart: true,
       })
-    ).toContain("9");
+    ).toBeNull();
+    expect(
+      videoBoardGenerationIssue({
+        protocol: "muse2api",
+        model: "muse-video",
+        duration: 8,
+        images: 11,
+        hasStart: true,
+      })
+    ).toContain("10");
   });
   it("未取得任务ID和任务超时保留未知，不允许直接重新下单", () => {
     expect(videoBoardFailureStatus("Muse 视频创建结果需核对", false)).toBe(

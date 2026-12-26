@@ -188,6 +188,7 @@ export async function chatCompletion(
               headersTimeout: timeoutMs > 300_000 ? timeoutMs : undefined,
               disableRetries: options.disableRetries,
               stream: options.stream,
+              jsonResponse: options.jsonResponse,
             });
           }
 

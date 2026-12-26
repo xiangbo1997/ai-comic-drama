@@ -8,6 +8,8 @@ import {
   it,
   vi,
 } from "vitest";
+import { execFileSync } from "node:child_process";
+import { uploadMuseReference } from "@/services/video-board-muse";
 import { randomUUID } from "node:crypto";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -450,8 +452,98 @@ describe("视频画板真实PG生成契约，供应商模拟", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
-  it("九张图再接尾帧会阻断整批；原草稿和余额不变", async () => {
-    const references = Array.from({ length: 9 }, image);
+  it("授权音视频按实际轨道、项目与摘要核验，编辑可仅上传原片，后台按冻结槽位发送", async () => {
+    const root = await mkdtemp(join(tmpdir(), "test-muse-"));
+    vi.stubEnv("ASSET_PRIVATE_DERIVED_DIR", root);
+    try {
+      await setup([]);
+      const video = join(root, "v.mp4");
+      const audio = join(root, "a.wav");
+      const fixture = (source: string, path: string) =>
+        execFileSync("ffmpeg", [
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          source,
+          "-t",
+          "1",
+          "-threads",
+          "1",
+          path,
+        ]);
+      fixture("color=size=32x32:rate=1", video);
+      fixture("anullsrc=r=8000:cl=mono", audio);
+      const file = async (path: string, name: string) =>
+        new File([new Uint8Array(await readFile(path))], name);
+      await expect(
+        uploadMuseReference(userId, projectId, await file(audio, "伪装.mp4"))
+      ).rejects.toThrow();
+      const a = await uploadMuseReference(
+        userId,
+        projectId,
+        await file(audio, "声音.wav")
+      );
+      const v = await uploadMuseReference(
+        userId,
+        projectId,
+        await file(video, "视频.mp4")
+      );
+      const media = [{ ...a.media, role: "小雨" }, v.media];
+      const card: VideoBoardCard = {
+        id: "card",
+        title: "编辑",
+        duration: 30,
+        prompt: "@Video1 沿用动作，@Audio1 对应小雨",
+        aspectRatio: "9:16",
+        references: [],
+        muse: { mode: "edit", media },
+        sourceSceneIds: [],
+      };
+      const save = () =>
+        saveVideoBoardWorkspace(userId, projectId, {
+          operationId: randomUUID(),
+          expectedVersion: 1,
+          document: { ...emptyVideoBoardDocument(), cards: [card] },
+        });
+      const other = await prisma.project.create({
+        data: { userId, title: "其他项目" },
+      });
+      await expect(
+        validateVideoBoardReferences(userId, other.id, {
+          ...emptyVideoBoardDocument(),
+          cards: [card],
+        })
+      ).rejects.toThrow("无权");
+      const hash = media[0].contentHash;
+      media[0].contentHash = "a".repeat(64);
+      await expect(save()).rejects.toThrow("已变化");
+      media[0].contentHash = hash;
+      await save();
+      const submitted = await submitVideoBoardGeneration(userId, projectId, {
+        operationId: randomUUID(),
+        expectedVersion: 2,
+        cardIds: ["card"],
+      });
+      const result = submitted.groups[0].results[0];
+      await runOneVideoBoardGeneration();
+      expect(await candidate(result.id)).toMatchObject({ status: "COMPLETED" });
+      const input = vi.mocked(generatePrivateShotVideo).mock.calls[0][0];
+      expect(input.muse).toMatchObject({
+        mode: "edit",
+        audios: [expect.stringMatching(/^data:audio\/wav/)],
+        videos: [expect.stringMatching(/^data:video\/mp4/)],
+      });
+      expect(input.prompt).toContain("角色「小雨」");
+      expect(JSON.stringify(submitted)).not.toContain("base64,");
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it("十张图再接尾帧会阻断整批；原草稿和余额不变", async () => {
+    const references = Array.from({ length: 10 }, image);
     const parent: VideoBoardCard = {
       id: "first",
       title: "灯塔",

@@ -8,6 +8,7 @@ import {
   usesPlanningSettings,
   usesSkeletonReviewSettings,
 } from "@/lib/screenplay/settings";
+import { isTruncatedOutputError } from "@/services/ai/errors";
 import { isTimeoutAbortError } from "@/services/ai/abort";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
@@ -31,6 +32,7 @@ import {
 } from "./errors";
 import {
   buildWritingGenerationContext,
+  findRecheckedScript,
   readWritingRunScope,
   readWritingSkeletonOptionCount,
   readWritingRevisionJob,
@@ -48,6 +50,7 @@ import {
   writingJson,
   writingFullyReviewed,
   writingWorkflowSnapshot,
+  confirmWritingRequirementsInTransaction,
 } from "./store";
 import type {
   WritingArtifactKind,
@@ -249,7 +252,10 @@ export async function commitWritingResult(
         parentRevisionId,
         parentReviewId,
         directRepair,
+        reuseScriptRevisionId,
         plannedRepair,
+        agentAnswer,
+        confirmRequirements,
       } = readWritingRevisionJob(job.snapshot);
       const reviewCandidate = candidateId
         ? (skeletonCandidateArtifact(current) ??
@@ -375,6 +381,7 @@ export async function commitWritingResult(
                 ...(reviewId ? { baseReviewId: reviewId } : {}),
                 ...(requirementsBaseline ? { requirementsBaseline } : {}),
                 ...(repairedDraft ? { directRepair: true } : {}),
+                ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),
                 ...(plannedRepair ? { plannedRepair: true } : {}),
                 ...(parentRevisionId
                   ? { parentRevisionId, parentReviewId }
@@ -532,6 +539,39 @@ export async function commitWritingResult(
         },
       });
       const after = await snapshotWritingWorkspace(tx, w.userId, w.id);
+      // 只对授权的同一需求版本生效。暂停或换稿时仍走原来的冲突处理。
+      if (
+        confirmRequirements &&
+        !candidate &&
+        job.action === "review" &&
+        job.artifactKind === "idea"
+      ) {
+        let error =
+          result.review?.status === "unknown"
+            ? "这次审核未能判定故事需求是否通过。正文已保留，可以重新审核。"
+            : "故事需求审核未通过，请查看审核意见。正文已保留。";
+        if (result.review?.status === "pass" && job.targetRevisionId) {
+          try {
+            return await confirmWritingRequirementsInTransaction(
+              tx,
+              w.userId,
+              w.id,
+              {
+                expectedVersion: after.version,
+                revisionId: job.targetRevisionId,
+              }
+            );
+          } catch (cause) {
+            if (!(cause instanceof WritingStoreError)) throw cause;
+            error = cause.message;
+          }
+        }
+        await tx.writingWorkspace.update({
+          where: { id: w.id },
+          data: { status: "needs_review", error },
+        });
+        return snapshotWritingWorkspace(tx, w.userId, w.id);
+      }
       const candidateReviewId =
         scopedCandidate &&
         (plannedRepair ||
@@ -560,6 +600,7 @@ export async function commitWritingResult(
               artifactKind: "skeleton" as const,
               unitKey: "global",
               reviewCandidateRevisionId: candidateReviewId,
+              ...(agentAnswer && { agentAnswer }),
             }
           : repairedDraft
             ? {
@@ -754,7 +795,9 @@ export async function runOneWritingJob(userId?: string) {
     parentRevisionId,
     parentReviewId,
     revisionIssueNumbers,
+    reuseScriptRevisionId,
     repairSelection,
+    agentAnswer,
   } = readWritingRevisionJob(job.snapshot);
   const revisingSkeleton =
     job.action === "revise" && job.artifactKind === "skeleton";
@@ -792,6 +835,25 @@ export async function runOneWritingJob(userId?: string) {
     if (revisionIssueNumbers)
       context.revisionIssueNumbers = revisionIssueNumbers;
     if (repairSelection) context.repairSelection = repairSelection;
+    if (agentAnswer) context.agentAnswer = agentAnswer;
+    if (reuseScriptRevisionId) {
+      // 复用失败也不能退回模型重写。提交仍由原事务核对版本、审核、人工锁和停止状态。
+      const saved = await findRecheckedScript(
+        job.userId,
+        job.workspaceId,
+        job.dependenciesHash,
+        context,
+        reuseScriptRevisionId
+      );
+      if (!saved) throw new Error("SCRIPT_RECEIPT_CHANGED");
+      await commitWritingResult(
+        job.id,
+        job.leaseToken!,
+        job.fence,
+        saved.result
+      );
+      return true;
+    }
     if (job.action === "parse" && job.artifactKind === "plan") {
       const savedPlan = parseSavedWritingPlan(context);
       if (savedPlan) {
@@ -856,6 +918,9 @@ export async function runOneWritingJob(userId?: string) {
       typeof error.candidateText === "string"
         ? error.candidateText
         : null;
+    // 已收到明确的结束原因，即使没有可用正文也不能把截断归为结果未知。
+    const truncated = attemptId && isTruncatedOutputError(error) ? error : null;
+    const invalidResponse = !!truncated || !!rejected;
     const timedOut = isTimeoutAbortError(error);
     const reviewing = job.action === "review" || job.action === "final_review";
     await prisma.$transaction(async (tx) => {
@@ -868,7 +933,7 @@ export async function runOneWritingJob(userId?: string) {
       )
         return;
       const beforeSubmit = !attemptId;
-      const status = rejected
+      const status = invalidResponse
         ? "FAILED_CONTENT"
         : beforeSubmit
           ? "FAILED"
@@ -891,41 +956,61 @@ export async function runOneWritingJob(userId?: string) {
               )
             )
           : undefined;
-      const safeMessage = rejected
-        ? candidateId
-          ? "候选复审未返回有效报告，请重试复审"
-          : reviewing
-            ? "审核未返回有效报告，请重新审核。当前稿件已保留。"
-            : error instanceof WritingPlanDeviationError
-              ? error.message
-              : error instanceof WritingRepairRegressionError
-                ? `${error.message}。当前稿件已保留。`
-                : episodeMismatch
-                  ? `${episodeMismatch}。旧稿和本次候选已保留，请按当前需求重新生成。`
-                  : planValidation
-                    ? `${planValidation}。当前稿件和候选已保留，可勾选具体问题后重新修复。`
-                    : revisingSkeleton && error instanceof Error
-                      ? error.message
-                      : "已保存模型候选，但结构/来源校验仍有问题，请修订"
-        : beforeSubmit
-          ? error instanceof Error && error.message === "CONFIG_UNAVAILABLE"
-            ? usesSkeletonReviewSettings(
-                job.artifactKind as WritingArtifactKind,
-                job.action as WritingJobRequest["action"]
-              )
-              ? "骨架与人物的文字 AI 模型已不可用。请在骨架与人物重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
-              : usesPlanningSettings(
+      const stage = {
+        idea: "故事需求",
+        skeleton: "骨架与人物",
+        plan: "全剧规划",
+        outline: "分集大纲",
+        beats: "节拍",
+        script: "正文",
+      }[job.artifactKind as WritingArtifactKind];
+      const operation =
+        job.action === "final_review"
+          ? "全剧终审"
+          : stage + (reviewing ? "审核" : "");
+      const safeMessage = reuseScriptRevisionId
+        ? "已返回的修订稿未能通过当前核验，原稿已保留。请刷新核对当前版本，未重新调用模型。"
+        : truncated
+          ? operation +
+            "达到输出上限，" +
+            (reviewing ? "报告" : "返回内容") +
+            "不完整。原稿已保留，本次调用可能已计费。请核对用量，可换用输出上限更高的文字模型后" +
+            (reviewing ? "重新审核。" : "重试。")
+          : rejected
+            ? candidateId
+              ? "候选复审未返回有效报告，请重试复审"
+              : reviewing
+                ? "审核未返回有效报告，请重新审核。当前稿件已保留。"
+                : error instanceof WritingPlanDeviationError
+                  ? error.message
+                  : error instanceof WritingRepairRegressionError
+                    ? `${error.message}。当前稿件已保留。`
+                    : episodeMismatch
+                      ? `${episodeMismatch}。旧稿和本次候选已保留，请按当前需求重新生成。`
+                      : planValidation
+                        ? `${planValidation}。当前稿件和候选已保留，可勾选具体问题后重新修复。`
+                        : revisingSkeleton && error instanceof Error
+                          ? error.message
+                          : "已保存模型候选，但结构/来源校验仍有问题，请修订"
+            : beforeSubmit
+              ? error instanceof Error && error.message === "CONFIG_UNAVAILABLE"
+                ? usesSkeletonReviewSettings(
                     job.artifactKind as WritingArtifactKind,
                     job.action as WritingJobRequest["action"]
                   )
-                ? "全局规划的文字 AI 模型已不可用。请在全局规划重新选择模型并保存。此次未发起模型调用。"
-                : "作品保存的文字 AI 模型已不可用。请返回故事需求，重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
-            : error instanceof Error && error.message === "BUDGET_EXHAUSTED"
-              ? "文字调用预算已用完，请调整预算后继续"
-              : "任务前置条件已变化。请刷新工作区并核对当前需求与稿件后重试。"
-          : timedOut
-            ? "等待模型返回超时，已暂停。请先核对通道用量再决定是否重试。系统不会自动重发。"
-            : "模型调用结果未知，已暂停；不会自动重复计费，请核对后再处理";
+                  ? "骨架与人物的文字 AI 模型已不可用。请在骨架与人物重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
+                  : usesPlanningSettings(
+                        job.artifactKind as WritingArtifactKind,
+                        job.action as WritingJobRequest["action"]
+                      )
+                    ? "全局规划的文字 AI 模型已不可用。请在全局规划重新选择模型并保存。此次未发起模型调用。"
+                    : "作品保存的文字 AI 模型已不可用。请返回故事需求，重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
+                : error instanceof Error && error.message === "BUDGET_EXHAUSTED"
+                  ? "文字调用预算已用完，请调整预算后继续"
+                  : "任务前置条件已变化。请刷新工作区并核对当前需求与稿件后重试。"
+              : timedOut
+                ? "等待模型返回超时，已暂停。请先核对通道用量再决定是否重试。系统不会自动重发。"
+                : "模型调用结果未知，已暂停；不会自动重复计费，请核对后再处理";
       if (rejected && !reviewing && !parentRevisionId) {
         const artifact = await tx.writingArtifact.upsert({
           where: {
@@ -991,20 +1076,30 @@ export async function runOneWritingJob(userId?: string) {
         await tx.writingAttempt.update({
           where: { id: attemptId },
           data: {
-            status: rejected ? "RESPONSE_SAVED" : "UNKNOWN",
-            errorCode: rejected
-              ? "CONTENT_VALIDATION"
-              : timedOut
-                ? "UPSTREAM_TIMEOUT"
-                : "UPSTREAM_UNKNOWN",
-            ...(rejected
+            status: invalidResponse ? "RESPONSE_SAVED" : "UNKNOWN",
+            errorCode: truncated
+              ? "OUTPUT_TRUNCATED"
+              : rejected
+                ? "CONTENT_VALIDATION"
+                : timedOut
+                  ? "UPSTREAM_TIMEOUT"
+                  : "UPSTREAM_UNKNOWN",
+            ...(truncated
               ? {
                   responseSavedAt: new Date(),
                   response: writingJson({
-                    candidateText: rejected.slice(0, 100000),
+                    finishReason: truncated.finishReason,
+                    requestedMaxTokens: truncated.requestedMaxTokens,
                   }),
                 }
-              : {}),
+              : rejected
+                ? {
+                    responseSavedAt: new Date(),
+                    response: writingJson({
+                      candidateText: rejected.slice(0, 100000),
+                    }),
+                  }
+                : {}),
           },
         });
       await tx.writingJob.update({
@@ -1020,7 +1115,7 @@ export async function runOneWritingJob(userId?: string) {
         await tx.writingWorkspace.update({
           where: { id: w.id },
           data: {
-            status: rejected
+            status: invalidResponse
               ? "needs_review"
               : beforeSubmit
                 ? "failed"

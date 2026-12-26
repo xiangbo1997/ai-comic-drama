@@ -8,11 +8,18 @@ import {
 import { emptyVideoBoardDocument } from "@/lib/video-board";
 import { storyboardVideoCards } from "@/lib/video-board-file";
 import { EPISODE_BOARD_PREFIX } from "@/lib/video-workspaces";
+import { episodeVideoCards } from "./creation-episode-direction";
+import { withEpisodeMentions } from "./episode-shot-mentions";
 import { bindEpisodeAssets } from "./episode-assets";
 import { WritingHttpError } from "./screenplay/errors";
 import { verifyDirectorSource } from "./screenplay/storyboard";
 import { timedSourceScopeZ } from "./timed-storyboard-sources";
-import { saveVideoBoardWorkspace } from "./video-board-store";
+import { episodeForReferences } from "./episode-cast";
+import {
+  lockVideoBoard,
+  readVideoBoardWorkspace,
+  saveVideoBoardWorkspace,
+} from "./video-board-store";
 
 function sourceHref(scope: string, episodeId: string, version: number) {
   const [kind, id, unitKey] = scope.split(":");
@@ -25,10 +32,47 @@ function sourceHref(scope: string, episodeId: string, version: number) {
   return `/storyboards?${params}`;
 }
 
+export async function findEpisodeWorkbench(
+  userId: string,
+  revisionId: string,
+  episodeId: string,
+  tx: import("@prisma/client").Prisma.TransactionClient = prisma
+) {
+  const operationId = stableHash({ userId, revisionId, episodeId });
+  const [existing] = await tx.$queryRaw<Array<{ projectId: string }>>`
+      SELECT p."id" AS "projectId" FROM "VideoBoardOperation" o
+      JOIN "VideoBoard" b ON b."id" = o."boardId"
+      JOIN "Project" p ON p."id" = b."projectId"
+      WHERE o."userId"=${userId} AND b."userId"=${userId} AND p."userId"=${userId}
+        AND o."action"='timed-import' AND o."operationId"=${operationId}
+        AND p."id" LIKE ${EPISODE_BOARD_PREFIX + "%"}
+      LIMIT 1`;
+  if (existing)
+    return {
+      projectId: existing.projectId,
+      href: `/video-generation/${existing.projectId}`,
+      reused: true,
+    };
+}
+
 export async function openEpisodeWorkbench(
   userId: string,
   scope: string,
-  { expectedVersion, episodeId }: { expectedVersion: number; episodeId: string }
+  {
+    expectedVersion,
+    episodeId,
+  }: { expectedVersion: number; episodeId: string },
+  agent?: {
+    assetIds: Set<string>;
+    aliases?: ReadonlyMap<string, string>;
+    recover?: { projectId: string; fingerprint: string };
+
+    style: string;
+    voiceAges: ReadonlyMap<string, string>;
+    beforeBind?: (
+      tx: import("@prisma/client").Prisma.TransactionClient
+    ) => Promise<void>;
+  }
 ) {
   timedSourceScopeZ.parse(scope);
   return prisma.$transaction(
@@ -66,27 +110,46 @@ export async function openEpisodeWorkbench(
           404
         );
 
-      // 回执只定位已有画板。重入时绝不重算卡片、重新绑定素材或写入新版本。
+      // 普通重入只定位已有画板。仅允许 Agent 凭作者确认的原始导入快照补齐参考图。
       const operationId = stableHash({
         userId,
         revisionId: source.id,
         episodeId,
       });
-      const [existing] = await tx.$queryRaw<Array<{ projectId: string }>>`
-      SELECT p."id" AS "projectId" FROM "VideoBoardOperation" o
-      JOIN "VideoBoard" b ON b."id" = o."boardId"
-      JOIN "Project" p ON p."id" = b."projectId"
-      WHERE o."userId"=${userId} AND b."userId"=${userId} AND p."userId"=${userId}
-        AND o."action"='timed-import' AND o."operationId"=${operationId}
-        AND p."id" LIKE ${EPISODE_BOARD_PREFIX + "%"}
-      LIMIT 1`;
-      if (existing)
-        return {
-          projectId: existing.projectId,
-          href: `/video-generation/${existing.projectId}`,
-          reused: true,
-        };
-
+      const existing = await findEpisodeWorkbench(
+        userId,
+        source.id,
+        episodeId,
+        tx
+      );
+      const recovery = agent?.recover;
+      if (existing && !recovery) {
+        if (agent?.beforeBind) throw new WritingHttpError(changed, 409);
+        return existing;
+      }
+      if (recovery && existing?.projectId !== recovery.projectId)
+        throw new WritingHttpError(changed, 409);
+      if (existing) await lockVideoBoard(tx, existing.projectId);
+      const old = existing
+        ? await readVideoBoardWorkspace(userId, existing.projectId, tx, false)
+        : undefined;
+      if (existing && old) {
+        const jobs = await tx.$queryRaw<
+          { id: string }[]
+        >`SELECT id FROM "VideoBoardGeneration" WHERE "projectId"=${existing.projectId} LIMIT 1`;
+        if (
+          jobs.length ||
+          !agent?.beforeBind ||
+          old.version !== 1 ||
+          old.episodeSource?.revisionId !== source.id ||
+          recovery?.fingerprint !==
+            stableHash([old.version, old.document, old.episodeSource])
+        )
+          throw new WritingHttpError(
+            "画板已编辑或已提交制作，保留原画板。请刷新后重新核价。",
+            409
+          );
+      }
       if (
         episode.scenes.reduce(
           (total, scene) => total + scene.segments.length,
@@ -104,10 +167,15 @@ export async function openEpisodeWorkbench(
       let rawCards;
       try {
         validateStoryboardDocument(document);
-        rawCards = storyboardVideoCards(
-          { ...document, boards: [episode] },
-          defaults
-        );
+        const sourceDocument = { ...document, boards: [episode] };
+        rawCards = agent
+          ? episodeVideoCards(
+              sourceDocument,
+              defaults,
+              agent.style,
+              agent.voiceAges
+            )
+          : storyboardVideoCards(sourceDocument, defaults);
       } catch (error) {
         throw new WritingHttpError(
           error instanceof Error
@@ -116,12 +184,78 @@ export async function openEpisodeWorkbench(
           422
         );
       }
-      const { cards, warnings } = await bindEpisodeAssets(
+      if (old) {
+        if (old.document.cards.length !== rawCards.length)
+          throw new WritingHttpError(changed, 409);
+        rawCards = rawCards.map((card, i) => {
+          const previous = old.document.cards[i];
+          if (
+            previous.id !== old.episodeSource?.segments?.[i]?.cardId ||
+            stableHash(card.shotSources) !== stableHash(previous.shotSources)
+          )
+            throw new WritingHttpError(changed, 409);
+          return { ...card, id: previous.id, title: previous.title };
+        });
+      }
+      await agent?.beforeBind?.(tx);
+      const { cards: linked, warnings } = await bindEpisodeAssets(
         userId,
-        episode,
+        agent?.aliases ? episodeForReferences(episode, agent.aliases) : episode,
         rawCards,
-        tx
+        tx,
+        agent?.assetIds
       );
+      const segments = episode.scenes.flatMap((scene) => scene.segments);
+      const cards = agent
+        ? linked.map((card, i) => withEpisodeMentions(card, segments[i].shots))
+        : linked;
+      // Agent 不能用空白画板占用本集的唯一导入回执，也不能带入其他作品的同名图。
+      if (
+        agent &&
+        cards.some(
+          (card) =>
+            !card.references.length ||
+            card.references.some(
+              (ref) => !ref.assetId || !agent.assetIds.has(ref.assetId)
+            )
+        )
+      )
+        throw new WritingHttpError(
+          "本集有片段缺少当前作品已确认的参考图，请核对出镜人物和场景后继续。",
+          409
+        );
+      if (old && existing && recovery) {
+        if (
+          old.document.cards.some((c, i) =>
+            c.references.some(
+              (r) =>
+                !cards[i].references.some(
+                  (n) => n.mediaId === r.mediaId && n.assetId === r.assetId
+                )
+            )
+          )
+        )
+          throw new WritingHttpError(
+            "原画板已有不同的参考图，未更改人工选择。请先核对画板。",
+            409
+          );
+        // 关联回执与新画板在同一事务保存。原始导入的警告保留，避免把已匹配的角色继续显示为缺图。
+        const linkedSource = { ...old.episodeSource, warnings };
+        await tx.$executeRaw`INSERT INTO "VideoBoardOperation" ("boardId","userId",action,"operationId","requestHash",receipt)
+          VALUES (${existing.projectId},${userId},'episode-bind',${String(old.version + 1)},${recovery.fingerprint},${JSON.stringify(linkedSource)}::jsonb)`;
+        await saveVideoBoardWorkspace(
+          userId,
+          existing.projectId,
+          {
+            expectedVersion: old.version,
+            operationId: "link-" + recovery.fingerprint,
+            document: { ...old.document, cards },
+          },
+          tx,
+          "revision"
+        );
+        return existing;
+      }
       const projectId = EPISODE_BOARD_PREFIX + randomUUID();
       const fileTitle = document.filename
         .trim()
@@ -137,6 +271,7 @@ export async function openEpisodeWorkbench(
           id: projectId,
           title,
           userId,
+          ...(agent && { style: agent.style }),
           aspectRatio: defaults.aspectRatio,
         },
       });

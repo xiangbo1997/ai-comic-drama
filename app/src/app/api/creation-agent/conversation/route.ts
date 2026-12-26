@@ -3,8 +3,11 @@ import { z } from "zod";
 import { createLogger } from "@/lib/logger";
 import { auth } from "@/lib/auth";
 import { checkTextSafety } from "@/lib/content-safety";
+import { clipLimit, clipSelection } from "@/lib/segment-planning";
+import { ChoiceReplyZ } from "@/lib/creation-choices";
 import { rateLimitHeaders, rateLimiters } from "@/lib/rate-limit";
 import {
+  saveCreationClipLimit,
   readCreationConversation,
   submitCreationTurn,
 } from "@/services/creation-conversation";
@@ -20,6 +23,53 @@ const MessageZ = z
     retryToken: z.string().uuid().optional(),
     seriesId: ThreadZ.optional(),
     message: z.string().trim().min(1).max(6000),
+    choiceReply: ChoiceReplyZ.optional(),
+    writingRequest: z
+      .object({
+        action: z.enum([
+          "ask",
+          "repair",
+          "recheck",
+          "adopt",
+          "resume",
+          "retry_script",
+          "reuse_script",
+          "recover_review",
+          "final_review",
+          "allow_retry",
+          "stop_unknown",
+        ]),
+        jobId: ThreadZ.optional(),
+        runId: ThreadZ,
+        workspaceId: ThreadZ,
+        version: z.number().int().nonnegative(),
+        revisionId: ThreadZ.optional(),
+        reviewId: ThreadZ.optional(),
+        candidateId: ThreadZ.optional(),
+        candidateReviewId: ThreadZ.optional(),
+        choiceId: z.string().uuid().optional(),
+      })
+      .strict()
+      .optional(),
+    clipSelection: clipSelection.optional(),
+    control: z
+      .enum([
+        "save_canvas",
+        "confirm_requirements",
+        "skeleton",
+        "asset_analysis",
+        "asset_images",
+        "prepare_video",
+        "confirm_episode_assets",
+        "confirm_quote",
+        "production",
+      ])
+      .optional(),
+    draftKey: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .optional(),
+    quoteTurnId: z.string().uuid().optional(),
     configId: z.string().trim().min(1).max(160).optional(),
     modelId: z.string().trim().min(1).max(160).optional(),
   })
@@ -80,6 +130,42 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "消息未提交，请重试" },
       { status: 409 }
+    );
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  const session = await auth();
+  if (!session?.user?.id || session.user.status === "BANNED")
+    return NextResponse.json({ error: "请先登录" }, { status: 401 });
+  const data = z
+    .object({ runId: ThreadZ, clipSec: clipLimit, previous: clipLimit })
+    .strict()
+    .safeParse(await request.json().catch(() => null));
+  if (!data.success)
+    return NextResponse.json(
+      { error: "请选择 4–30 秒整数上限。" },
+      { status: 400 }
+    );
+  const { runId, clipSec, previous } = data.data;
+  try {
+    const saved = await saveCreationClipLimit(
+      session.user.id,
+      runId,
+      clipSec,
+      previous
+    );
+    return saved
+      ? NextResponse.json({ clipSec })
+      : NextResponse.json(
+          { error: "项目或设置已变化，请刷新后重试。" },
+          { status: 409 }
+        );
+  } catch (error) {
+    log.error("段长设置保存失败", error);
+    return NextResponse.json(
+      { error: "暂时无法保存段长设置，请刷新后重试。" },
+      { status: 503 }
     );
   }
 }

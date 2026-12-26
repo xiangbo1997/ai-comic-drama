@@ -5,6 +5,8 @@ import type { CreationRun } from "@/lib/creation-agent";
 import { planCreationAssets } from "@/services/agents/asset-extraction-agent";
 
 const db = vi.hoisted(() => ({
+  generationTask: { findFirst: vi.fn() },
+  writingArtifact: { findMany: vi.fn() },
   timedStoryboardRevision: { findFirst: vi.fn() },
   scene: { findMany: vi.fn() },
   projectCharacter: { findMany: vi.fn() },
@@ -22,6 +24,126 @@ const run = {
 } as CreationRun;
 
 describe("资产提取 Agent", () => {
+  it("未交接的连续剧按正文实际场次提取，排除仅在电话中出现的角色", async () => {
+    db.timedStoryboardRevision.findFirst.mockResolvedValue(null);
+    db.libraryAsset.findMany.mockResolvedValue([]);
+    db.writingArtifact.findMany.mockResolvedValue([
+      {
+        unitKey: "episode-2",
+        currentRevision: {
+          text: "出场人物：阿青、小林\n主要道具：钥匙\n场2-1　日内·厨房\n阿青：开门。\n△阿青拿起钥匙。\n场2-2　夜内·厨房\n小林（电话）：好。\n△阿青收起钥匙。",
+        },
+      },
+    ]);
+    const serial = {
+      ...run,
+      workflow: "screenplay",
+      writingWorkspaceId: "w",
+      result: { screenplayId: "w", episodes: [], storyboardId: "screenplay:w" },
+    } as CreationRun;
+    const plan = await planCreationAssets("owner", serial);
+    expect(db.writingArtifact.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          workspaceId: "w",
+          kind: "script",
+          workspace: expect.objectContaining({
+            userId: "owner",
+            deletedAt: null,
+          }),
+        }),
+      })
+    );
+    expect(plan.decisions.filter((d) => d.selected).map((d) => d.name)).toEqual(
+      expect.arrayContaining(["阿青", "厨房", "钥匙"])
+    );
+    expect(plan.decisions.some((d) => d.selected && d.name === "小林")).toBe(
+      false
+    );
+    expect(plan.summary).toContain("正文");
+    db.writingArtifact.findMany.mockClear();
+    await planCreationAssets("owner", serial, []);
+    expect(db.writingArtifact.findMany).not.toHaveBeenCalled();
+  });
+
+  it("对话剧本按场次和实际台词匹配档案，跳过说明、引文、画外音和日常道具", async () => {
+    db.libraryAsset.findMany.mockResolvedValue([
+      { kind: "character", name: "小北", id: "cast" },
+      { kind: "character", name: "播音员", id: "voice" },
+      { kind: "location", name: "城南车站大厅", id: "hall" },
+      { kind: "location", name: "街角书店", id: "shop" },
+      { kind: "prop", name: "车票", id: "ticket" },
+      { kind: "prop", name: "纸杯", id: "cup" },
+    ]);
+    db.writingArtifact.findMany.mockResolvedValue([
+      {
+        unitKey: "episode-1",
+        currentRevision: {
+          text: [
+            "## 第一场：错过",
+            "**场景：城南车站·大厅·日·内**",
+            "**人物：小北、播音员**",
+            "**预计时长：30秒**",
+            "桌角摆着纸杯。",
+            "【车票特写】",
+            "金额：**15 元**",
+            "**小北（叹息）：**",
+            "",
+            "“来不及了。”",
+            "> 旅客：请勿遗失车票。",
+            "### 回忆一：街角书店·夜",
+            "灯光亮起。",
+            "远处有人看书。",
+            "**播音员（画外音）：**",
+            "“列车即将出发。”",
+            "### 片尾字幕",
+            "> 小张：明天见。",
+          ].join("\n"),
+        },
+      },
+    ]);
+    const draft = {
+      ...run,
+      workflow: "screenplay",
+      writingWorkspaceId: "w",
+      result: { ...run.result!, screenplayId: "w", episodes: [] },
+    } as CreationRun;
+    const plan = await planCreationAssets("owner", draft);
+    expect(plan.decisions.map((d) => d.name).sort()).toEqual(
+      ["小北", "播音员", "城南车站大厅", "街角书店", "车票", "纸杯"].sort()
+    );
+    expect(plan.selectedAssetIds.sort()).toEqual([
+      "cast",
+      "hall",
+      "shop",
+      "ticket",
+    ]);
+  });
+
+  it("单集标准格式的无台词演员和重复出现的场景按正文匹配，不把电话声算作出镜", async () => {
+    db.libraryAsset.findMany.mockResolvedValue([
+      { kind: "character", name: "小北", id: "cast" },
+      { kind: "character", name: "小南", id: "voice" },
+      { kind: "location", name: "车站大厅", id: "hall" },
+    ]);
+    db.writingArtifact.findMany.mockResolvedValue([
+      {
+        unitKey: "episode-1",
+        currentRevision: {
+          text: "场1-1 日内·车站大厅\n△小北把手机凑近耳边。\n小南（电话）：来吗？\n△小北点点头。",
+        },
+      },
+    ]);
+    const draft = {
+      ...run,
+      workflow: "screenplay",
+      writingWorkspaceId: "w",
+      result: { ...run.result!, screenplayId: "w", episodes: [] },
+    } as CreationRun;
+    const plan = await planCreationAssets("owner", draft);
+    expect(plan.selectedAssetIds.sort()).toEqual(["cast", "hall"]);
+  });
+
   it("保留主角、反复空间和有特写的关键道具，略过一次性普通物件", () => {
     const decisions = buildAssetDecisions(
       [

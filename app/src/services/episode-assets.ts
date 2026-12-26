@@ -147,7 +147,8 @@ export async function bindEpisodeAssets(
   userId: string,
   episode: TimedEpisode,
   cards: VideoBoardCard[],
-  tx: Prisma.TransactionClient
+  tx: Prisma.TransactionClient,
+  assetIds?: ReadonlySet<string>
 ) {
   const segments = videoBoardAssetRequests([episode]);
   if (segments.length !== cards.length)
@@ -159,7 +160,8 @@ export async function bindEpisodeAssets(
       requested,
     })),
     tx,
-    "bind"
+    "bind",
+    assetIds
   );
   const warnings: EpisodeAssetWarning[] = [];
   const bound = cards.map((card, index) => {

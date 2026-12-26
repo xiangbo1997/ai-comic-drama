@@ -1,4 +1,5 @@
 "use client";
+import { MuseReferences } from "./MuseReferences";
 
 import { VideoBoardImage } from "./VideoBoardImage";
 
@@ -14,6 +15,7 @@ import {
 import { ModelSelector, useSelectedModel } from "@/components/ai-models";
 import { Button } from "@/components/ui/button";
 import { readTimedStoryboardFile } from "@/lib/timed-storyboard-file";
+import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
 import { storyboardVideoCards } from "@/lib/video-board-file";
 import { linkStoryboardFileAssets } from "@/lib/video-board-import-assets";
 import {
@@ -46,7 +48,6 @@ import type {
   VideoBoardWorkspace as Workspace,
 } from "@/lib/video-board";
 import {
-  compileVideoBoardPrompt,
   parseVideoBoardMentions,
   allocateVideoBoardReference,
 } from "@/lib/video-board-references";
@@ -67,6 +68,7 @@ type Result = {
   canResume?: boolean;
 };
 type Group = {
+  targetSeconds?: number;
   soundStrategy?: string;
   repair?: { reviewId: string; originalId: string; round: number };
   id: string;
@@ -142,9 +144,14 @@ function localWrite(key: string, value: unknown) {
 }
 
 export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
-  const { configs } = useSelectedModel("VIDEO");
+  const { configs, defaultConfig } = useSelectedModel("VIDEO");
   const endpoint = `/api/projects/${encodeURIComponent(projectId)}/video-board`;
   const storageKey = `video-board-draft/${projectId}`;
+  const lastDraft = useRef<{
+    key: string;
+    version: number;
+    document: VideoBoardDocument;
+  } | null>(null);
   const [mode, setMode] = useState<boolean | null>(null);
   const [focus, setFocus] = useState("");
   const [tools, setTools] = useState(false);
@@ -182,6 +189,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
       | undefined
     >
   >({});
+  const [mediaBusy, setMediaBusy] = useState<string[]>([]);
   const uploadingCards = useRef(new Set<string>());
   const [uploadErrors, setUploadErrors] = useState<Record<string, string>>({});
   const [resuming, setResuming] = useState<string | null>(null);
@@ -394,8 +402,23 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
     };
   }, [endpoint, refreshGroups, storageKey, unknownKey]);
   useEffect(() => {
-    if (document && board && dirty)
+    if (!document || !board) return;
+    if (dirty) {
+      lastDraft.current = { key: storageKey, version: board.version, document };
       localWrite(storageKey, { version: board.version, document });
+      return;
+    }
+    // 手动改回服务器原值后无需再保存。只清理本页刚写的草稿，保留其他标签页的编辑。
+    const previous = lastDraft.current;
+    if (previous?.key === storageKey) {
+      const stored = localRead(storageKey);
+      if (
+        stored?.version === previous.version &&
+        JSON.stringify(stored.document) === JSON.stringify(previous.document)
+      )
+        localWrite(storageKey, undefined);
+      lastDraft.current = null;
+    }
   }, [board, dirty, document, storageKey]);
   useEffect(() => {
     if (
@@ -659,16 +682,17 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
     }
   }
   function cardInput(card: VideoBoardCard, fallbackId?: string) {
-    const configId = card.videoConfigId ?? fallbackId;
+    const configId = card.videoConfigId ?? fallbackId ?? defaultConfig?.id;
     const config = configs.find(
       (item) => item.id === configId && item.isEnabled !== false
     );
+    const muse =
+      (config?.apiProtocol || config?.provider.apiProtocol) === "muse2api";
     try {
-      const compiled = compileVideoBoardPrompt(card.prompt, card.references, {
-        direction: card.direction,
-        startImageReferenceId: card.startImageReferenceId,
-        slotOffset: card.predecessorCardId ? 1 : 0,
-      });
+      const compiled = compileVideoBoardCardPrompt(
+        card,
+        config?.apiProtocol || config?.provider.apiProtocol
+      );
       const { images, limit, issue } = videoBoardInputCheck(
         card,
         compiled,
@@ -686,12 +710,19 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
           : "";
       return {
         limit,
+        muse,
+        images,
+        compiled,
         usage: `提交图片 ${images}/${limit} 张${start}`,
         issue,
       };
     } catch (cause) {
       return {
         usage: "",
+        muse,
+        images:
+          card.references.filter((r) => r.type === "image").length +
+          Number(!!card.predecessorCardId),
         issue: (cause as Error).message,
         limit: VIDEO_BOARD_MAX_IMAGES,
       };
@@ -720,6 +751,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
   async function generate(cardIds: string[]) {
     if (
       !cardIds.length ||
+      cardIds.some((id) => mediaBusy.includes(id)) ||
       submitting.length ||
       taskError ||
       cardIds.some((id) => generationUnknown.includes(id))
@@ -1455,6 +1487,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                   variant="outline"
                   disabled={
                     !selection.length ||
+                    selection.some((c) => mediaBusy.includes(c.id)) ||
                     !!submitting.length ||
                     busySelection ||
                     !!blockedSelection ||
@@ -1724,6 +1757,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                     aria-describedby={`video-input-${card.id}`}
                     disabled={
                       isRunning ||
+                      mediaBusy.includes(card.id) ||
                       !!submitting.length ||
                       saving ||
                       unknown ||
@@ -1956,6 +1990,68 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                     </p>
                   )}
                 </section>
+                {(input.muse || card.muse) && (
+                  <MuseReferences
+                    card={card}
+                    endpoint={endpoint}
+                    images={input.images}
+                    disabled={
+                      isRunning ||
+                      isSubmitting ||
+                      unknown ||
+                      mediaBusy.includes(card.id)
+                    }
+                    onBusy={(busy) =>
+                      setMediaBusy((list) =>
+                        busy
+                          ? [...list, card.id]
+                          : list.filter((id) => id !== card.id)
+                      )
+                    }
+                    onUpdate={(muse) => patchCard(card.id, { muse })}
+                    onShare={(ref) => {
+                      const current = documentRef.current;
+                      if (!current) return 0;
+                      let count = 0;
+                      const cards = current.cards.map((c) => {
+                        if (
+                          c.id === card.id ||
+                          !c.references.some(
+                            (r) => r.kind === "character" && r.name === ref.role
+                          ) ||
+                          c.muse?.media.some(
+                            (m) => m.id === ref.id || m.role === ref.role
+                          ) ||
+                          mediaBusy.includes(c.id) ||
+                          submitting.includes(c.id) ||
+                          groups.some(
+                            (g) => g.cardId === c.id && activeStatus(g.status)
+                          )
+                        )
+                          return c;
+                        const target = cardInput(
+                          c,
+                          current.defaults.videoConfigId
+                        );
+                        if (
+                          !target.muse ||
+                          target.images + (c.muse?.media.length ?? 0) >= 10
+                        )
+                          return c;
+                        count++;
+                        return {
+                          ...c,
+                          muse: {
+                            ...c.muse,
+                            media: [...(c.muse?.media ?? []), ref],
+                          },
+                        };
+                      });
+                      if (count) update({ ...current, cards });
+                      return count;
+                    }}
+                  />
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="outline"
@@ -2151,7 +2247,12 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                   <summary className="cursor-pointer text-sm">
                     核对提交图片和提示词
                   </summary>
-                  <RequestPreview card={card} projectId={projectId} />
+                  <RequestPreview
+                    card={card}
+                    projectId={projectId}
+                    result={input.compiled}
+                    error={input.issue}
+                  />
                 </details>
                 {history.map((group) => (
                   <section
@@ -2174,7 +2275,8 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                           查看本次提交提示词快照
                         </summary>
                         <p className="text-muted-foreground mt-2 text-xs">
-                          当前卡片编辑不会改变此历史输入。音色不随画面请求发送。
+                          当前卡片编辑不会改变此历史输入。Muse 声音参考以本次
+                          @Audio 标记为准。
                         </p>
                         <pre className="bg-background mt-2 max-h-80 overflow-auto rounded p-3 text-sm break-words whitespace-pre-wrap">
                           {group.compiledPrompt}
@@ -2197,7 +2299,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                           <div className="flex flex-wrap items-center gap-3 text-sm">
                             <span>
                               {result.duration
-                                ? `${result.duration} 秒 · `
+                                ? `实测 ${result.duration} 秒${group.targetSeconds ? " / 计划 " + group.targetSeconds + " 秒" : ""} · `
                                 : ""}
                               视频可下载
                             </span>
@@ -2410,7 +2512,7 @@ function Settings({
               : "Muse 单次支持 4–30 秒，请调整时长。"}
           </p>
           <p className="text-muted-foreground">
-            最多 {VIDEO_BOARD_MAX_IMAGES} 张图，起画图或前卡尾帧占 1 张。
+            最多 10 个附件，含图片、声音、视频、文档和前卡尾帧。
           </p>
         </div>
       )}
@@ -2466,21 +2568,14 @@ function Settings({
 function RequestPreview({
   card,
   projectId,
+  result,
+  error,
 }: {
   card: VideoBoardCard;
   projectId: string;
+  result?: ReturnType<typeof compileVideoBoardCardPrompt>;
+  error?: string | null;
 }) {
-  let result: ReturnType<typeof compileVideoBoardPrompt> | undefined;
-  let error = "";
-  try {
-    result = compileVideoBoardPrompt(card.prompt, card.references, {
-      direction: card.direction,
-      startImageReferenceId: card.startImageReferenceId,
-      slotOffset: card.predecessorCardId ? 1 : 0,
-    });
-  } catch (cause) {
-    error = (cause as Error).message;
-  }
   if (!result)
     return <p className="text-muted-foreground mt-3 text-sm">{error}</p>;
   return (
@@ -2508,6 +2603,8 @@ function RequestPreview({
             )}
             <span className="min-w-0 break-words">
               图{reference.slot} · {reference.name}
+              {result.compilerVersion === "video-board-muse-v4" &&
+                " · @Image" + reference.slot}
               <span className="text-muted-foreground block">
                 {reference.purpose} ·{" "}
                 {reference.imageLayout === CHARACTER_SHEET_INTENT

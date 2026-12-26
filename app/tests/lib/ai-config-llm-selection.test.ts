@@ -36,6 +36,27 @@ beforeEach(() => {
   mocks.find.mockResolvedValue(config());
 });
 describe("LLM configuration selection", () => {
+  it("输出上限只跟随最终选中的模型，不把上下文容量当成输出上限", async () => {
+    const saved = config();
+    mocks.find.mockResolvedValue({
+      ...saved,
+      customModels: [{ id: "custom", maxOutputTokens: 12000 }],
+      provider: {
+        ...saved.provider,
+        models: [
+          { id: "original", max_output_tokens: 24000 },
+          { id: "other", context_length: 64000 },
+        ],
+      },
+    });
+    expect((await getUserLLMConfig("u1"))?.maxOutputTokens).toBe(24000);
+    expect(
+      (await getUserLLMConfig("u1", "c1", "custom"))?.maxOutputTokens
+    ).toBe(12000);
+    expect(
+      (await getUserLLMConfig("u1", "c1", "other"))?.maxOutputTokens
+    ).toBeUndefined();
+  });
   it("keeps the existing default behavior", async () => {
     expect(await getUserLLMConfig("u1")).toMatchObject({
       model: "original",

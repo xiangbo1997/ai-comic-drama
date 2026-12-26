@@ -1,3 +1,4 @@
+import { clipLimit, paceGuide } from "@/lib/segment-planning";
 import { stableHash } from "@/lib/stable-hash";
 import { prisma } from "@/lib/prisma";
 import { getSystemConfigs } from "@/lib/system-config";
@@ -5,6 +6,7 @@ import { screenplayStoryboardBlock } from "@/lib/screenplay/storyboard-source";
 import {
   buildTimedEpisode,
   storyboardSource,
+  timedDefaults,
   timedDocumentSchema,
 } from "@/lib/timed-storyboard";
 import type { CreationRun } from "@/lib/creation-agent";
@@ -19,14 +21,127 @@ import {
   latestAssistantExecution,
 } from "./assistant-execution/store";
 import { wakeAssistantExecutionWorker } from "./assistant-execution/worker";
-import { queueAssetMainImage } from "./assets/generation";
-import { readAsset } from "./assets/store";
+import {
+  defaultAssetImageModel,
+  queueAssetMainImage,
+} from "./assets/generation";
+import { assetCandidateHash, readAsset } from "./assets/store";
 import { exportProjectVideo } from "./project-video-export";
-import { prepareScreenplayStoryboard } from "./screenplay/storyboard";
-import { lockWritingWorkspace } from "./screenplay/store";
+import {
+  directScreenplayEpisode,
+  type StoryboardRequest,
+} from "./creation-storyboard-director";
+import {
+  prepareScreenplayStoryboard,
+  verifyDirectorSource,
+} from "./screenplay/storyboard";
+import { handoffWritingUnit } from "./screenplay/handoff";
+import {
+  lockWritingWorkspace,
+  readWritingWorkspace,
+  writingWorkflowSnapshot,
+} from "./screenplay/store";
+import { writingProductionManifest } from "@/lib/screenplay/production-manifest";
 import { listVideoBoardGenerations } from "./video-board-generation";
 import { readVideoBoardWorkspace } from "./video-board-store";
 import { readVideoEditWorkspace } from "./video-edit";
+
+/**
+ * 连续写作的正文按集保存。完成一集审核后即可交接成制作项目，后续集数不必等待。
+ * 交接使用写作工作区的幂等键，重复发送不会创建第二份项目。
+ */
+export async function materializeSerialEpisode(
+  userId: string,
+  run: CreationRun,
+  episode: number
+): Promise<CreationRun> {
+  const workspaceId = run.writingWorkspaceId ?? run.result?.screenplayId;
+  if (!workspaceId)
+    throw new Error("剧本工作区尚未准备好，请等待第 1 集正文保存后重试。");
+  const workspace = await prisma.writingWorkspace.findFirst({
+    where: { id: workspaceId, userId, deletedAt: null },
+    select: { id: true, version: true },
+  });
+  const artifact = workspace
+    ? await prisma.writingArtifact.findFirst({
+        where: {
+          workspaceId,
+          kind: "script",
+          unitKey: "episode-" + episode,
+          workspace: { userId },
+        },
+        select: { currentRevisionId: true },
+      })
+    : null;
+  if (!workspace || !artifact?.currentRevisionId)
+    throw new Error(`第 ${episode} 集正文尚未保存，请先等待创作检查点。`);
+  const handoff = await handoffWritingUnit(userId, workspaceId, {
+    unitKey: "episode-" + episode,
+    revisionId: artifact.currentRevisionId,
+    expectedVersion: workspace.version,
+  });
+  if (!handoff.projectId)
+    throw new Error(`第 ${episode} 集制作项目交接失败，请刷新后重试。`);
+  const project = await prisma.project.findFirst({
+    where: { id: handoff.projectId, userId, episodeNumber: episode },
+    select: {
+      id: true,
+      title: true,
+      seriesId: true,
+    },
+  });
+  if (!project)
+    throw new Error(`第 ${episode} 集制作项目交接失败，请刷新后重试。`);
+  const [sceneCount, characterCount] = await Promise.all([
+    prisma.scene.count({ where: { projectId: project.id } }),
+    prisma.projectCharacter.count({ where: { projectId: project.id } }),
+  ]);
+  const existing = (run.result?.episodes ?? []).map((item, index) => ({
+    ...item,
+    episode: item.episode ?? index + 1,
+  }));
+  const episodes = [
+    ...existing.filter((item) => item.episode !== episode),
+    {
+      episode,
+      projectId: project.id,
+      title: project.title,
+      sceneCount,
+      assetCount: characterCount,
+    },
+  ].sort((a, b) => (a.episode ?? 0) - (b.episode ?? 0));
+  const result: NonNullable<CreationRun["result"]> = {
+    screenplayId: workspaceId,
+    storyboardId: "screenplay:" + workspaceId,
+    ...(project.seriesId && { seriesId: project.seriesId }),
+    episodes,
+  };
+  // 让刷新后的主 Agent 也能看到已交接的单集。最终整剧完成时，原有完成回执仍可覆盖这份临时结果。
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`creation-task:${run.id}`},0))`;
+    const current = await tx.generationTask.findFirst({
+      where: {
+        id: run.id,
+        type: "SCRIPT_PARSE",
+        status: "PROCESSING",
+        input: { path: ["userId"], equals: userId },
+      },
+      select: { output: true },
+    });
+    if (!current) return;
+    await tx.generationTask.update({
+      where: { id: run.id },
+      data: {
+        output: {
+          ...((current.output as Record<string, unknown> | null) ?? {}),
+          result: JSON.parse(JSON.stringify(result)),
+          writingWorkspaceId: workspaceId,
+        },
+      },
+    });
+  });
+  return { ...run, writingWorkspaceId: workspaceId, result };
+}
 
 async function creationAssets(userId: string, run: CreationRun) {
   const projectIds =
@@ -54,15 +169,202 @@ async function creationAssets(userId: string, run: CreationRun) {
 
 export { creationAssets };
 
+// 仅展示同一作品、当前骨架版本唯一未决的正式审核。候选、过期稿及其他任务另行核对。
+export function pendingSkeletonReview(
+  snapshot: import("@/lib/screenplay/types").WritingSnapshot
+): CreationReceipt["scriptReview"] {
+  const job = snapshot.jobs[0];
+  const current = snapshot.artifacts.find(
+    (a) => a.kind === "skeleton" && a.unitKey === "global"
+  );
+  if (
+    snapshot.activeJob ||
+    snapshot.status !== "unknown" ||
+    snapshot.jobs.filter((j) => j.status === "UNKNOWN").length !== 1 ||
+    job?.status !== "UNKNOWN" ||
+    job.action !== "review" ||
+    job.artifactKind !== "skeleton" ||
+    job.unitKey !== "global" ||
+    job.reviewCandidateRevisionId ||
+    !current?.revisionId ||
+    current.stale ||
+    current.projectionStatus !== "current" ||
+    job.targetRevisionId !== current.revisionId
+  )
+    return;
+  return {
+    workspaceId: snapshot.id,
+    version: snapshot.version,
+    state: "unknown",
+    upstream: "skeleton",
+    unknownJob: { id: job.id, createdAt: job.createdAt },
+  };
+}
+
+// 这里只读核对。正式准备和保存分镜时仍由剧本服务在锁内校验版本和审核依据。
+export async function storyboardReviewStep(
+  userId: string,
+  workspaceId: string,
+  question: NonNullable<CreationReceipt["clipQuestion"]>
+): Promise<CreationReceipt | undefined> {
+  const snapshot = writingWorkflowSnapshot(
+    await readWritingWorkspace(userId, workspaceId)
+  );
+  const { episode, sourceId, suggested } = question;
+  const key = "episode-" + episode;
+  const unit = snapshot.units.find((u) => u.key === key);
+  const script = snapshot.artifacts.find(
+    (a) => a.kind === "script" && a.unitKey === key
+  );
+  const step = (
+    state: NonNullable<CreationReceipt["scriptReview"]>["state"],
+    text: string
+  ): CreationReceipt => ({
+    clipQuestion: question,
+    scriptReview: { workspaceId, version: snapshot.version, state },
+    text: `第 ${episode} 集 · ${text} 分镜段长上限保留为 ${suggested} 秒。`,
+  });
+  if (!unit || !script || script.revisionId !== sourceId)
+    return step("blocked", "正文版本已变化，请核对新稿后重新指定本集分镜。");
+  const active = snapshot.activeJob;
+  if (active)
+    return active.action === "review" &&
+      active.artifactKind === "script" &&
+      active.unitKey === key &&
+      !active.reviewCandidateRevisionId
+      ? step("reviewing", "正在审核当前正文，通过后可继续生成分镜。")
+      : step("blocked", "已有写作任务在处理，请等任务结束后再核对本集。");
+  // 仅在本集当前正文的单次审核上提供核对操作，其他任务交还原工作区处理。
+  const reviewJob = snapshot.jobs.find(
+    (job) =>
+      job.artifactKind === "script" &&
+      job.unitKey === key &&
+      job.action === "review" &&
+      !job.reviewCandidateRevisionId &&
+      job.targetRevisionId === sourceId
+  );
+  const unresolved = snapshot.jobs.filter((job) => job.status === "UNKNOWN");
+  if (unresolved.length) {
+    const skeleton = pendingSkeletonReview(snapshot);
+    if (skeleton)
+      return {
+        ...step("unknown", "上游骨架与人物审核没有收到完整报告，分镜已暂停。"),
+        scriptReview: skeleton,
+      };
+    if (
+      unresolved.length !== 1 ||
+      reviewJob?.status !== "UNKNOWN" ||
+      script.stale ||
+      script.projectionStatus !== "current"
+    )
+      return step(
+        "blocked",
+        "其他写作任务结果待核对，请打开正文，在写作进度下方处理上次调用。"
+      );
+    return {
+      ...step("unknown", "上次正文审核没有收到完整的审核报告，分镜已暂停。"),
+      scriptReview: {
+        state: "unknown",
+        workspaceId,
+        version: snapshot.version,
+        unknownJob: { id: reviewJob.id, createdAt: reviewJob.createdAt },
+      },
+    };
+  }
+  const latest = snapshot.jobs[0];
+  if (
+    latest?.action === "review" &&
+    latest.artifactKind === "skeleton" &&
+    !latest.reviewCandidateRevisionId &&
+    latest.targetRevisionId &&
+    latest.targetRevisionId ===
+      snapshot.artifacts.find((a) => a.kind === "skeleton")?.revisionId &&
+    (latest.status === "RESOLVED_RETRY" || latest.status === "RESOLVED_STOP")
+  ) {
+    const retry = latest.status === "RESOLVED_RETRY";
+    return {
+      ...step(
+        "blocked",
+        retry
+          ? "已记录骨架审核重试选择。可委托创作 Agent 在现有文字预算内继续写作、审核和修订，尚未重新调用模型。"
+          : "骨架审核已停止，原记录已保留。"
+      ),
+      scriptReview: {
+        workspaceId,
+        version: snapshot.version,
+        state: "blocked",
+        upstream: "skeleton",
+      },
+      ...(retry && {
+        suggestions: [
+          {
+            label: "继续完成单集剧本",
+            message:
+              "按已确认的故事需求继续完成现有单集剧本，接续审核与修订，直到全剧终审。",
+          },
+        ],
+      }),
+    };
+  }
+  const manifest = writingProductionManifest(script, unit, snapshot);
+  if (!manifest.blockers.length) return;
+  if (
+    script.stale ||
+    script.projectionStatus !== "current" ||
+    manifest.review.text === "pass" ||
+    manifest.blockers.length > 1
+  )
+    return step(
+      "blocked",
+      manifest.blockers.find(
+        (b) => b !== "审核通过或人工确认当前正文后可打开本集分镜。"
+      ) ?? manifest.blockers[0]
+    );
+  if (manifest.review.text === "needs_review")
+    return step(
+      "blocked",
+      "当前正文审核后需修订，请打开正文查看意见，修订并通过审核后再生成分镜。"
+    );
+  if (manifest.review.text === "unknown")
+    return step("blocked", "审核结果待核对，请打开正文先查看原任务回执。");
+  if (snapshot.budgetUsed >= snapshot.budgetLimit)
+    return step("blocked", "文字调用预算已用完，请打开正文调整预算后再审核。");
+  if (reviewJob?.status === "FAILED_CONTENT" || reviewJob?.status === "FAILED")
+    return step(
+      "required",
+      reviewJob.error || "上次审核未完成，请核对后重试。"
+    );
+  if (reviewJob?.status === "RESOLVED_RETRY")
+    return step(
+      "required",
+      "已允许重试，尚未提交新审核。点击下方审核按钮后才会调用模型。"
+    );
+  if (reviewJob?.status === "RESOLVED_STOP")
+    return step(
+      "required",
+      "已停止上次审核并保留记录。分镜已暂停，需要继续时可重新审核。"
+    );
+  return step(
+    "required",
+    "当前正文尚未通过审核，先审核正文，通过后再生成分镜。"
+  );
+}
+
 export async function buildCreationStoryboard(
   userId: string,
   run: CreationRun,
   episode: number,
-  edit?: CreationIntent["edit"]
+  edit?: CreationIntent["edit"],
+  request?: StoryboardRequest
 ) {
   const result = run.result;
-  if (!result) throw new Error("该项目还没有可操作的产物。");
-  const workspaceId = run.writingWorkspaceId ?? result.screenplayId;
+  const workspaceId = run.writingWorkspaceId ?? result?.screenplayId;
+  if (!workspaceId)
+    throw new Error("剧本工作区尚未准备好，请等待正文保存后重试。");
+  const standalone =
+    run.workflow === "screenplay" &&
+    !result?.episodes.some((item, i) => (item.episode ?? i + 1) === episode);
+  const expectedVersion = standalone ? run.writingVersion : undefined;
   const unitKey = "episode-" + episode;
   const [artifact, original] = await Promise.all([
     prisma.writingArtifact.findFirst({
@@ -73,13 +375,17 @@ export async function buildCreationStoryboard(
         },
       },
     }),
-    prisma.timedStoryboardRevision.findFirst({
-      where: { userId, scope: result.storyboardId },
-      orderBy: { version: "desc" },
-    }),
+    !standalone && result
+      ? prisma.timedStoryboardRevision.findFirst({
+          where: { userId, scope: result.storyboardId },
+          orderBy: { version: "desc" },
+        })
+      : null,
   ]);
   const script = artifact?.currentRevision;
   if (!script) throw new Error(`第 ${episode} 集没有当前正文。`);
+  if (request?.sourceId && script.id !== request.sourceId)
+    throw Error("分集正文已变化，请重新指定本集分镜上限。");
   const originalDocument =
     original && timedDocumentSchema.parse(original.document);
   const originalBoard = originalDocument?.boards[episode - 1];
@@ -90,10 +396,66 @@ export async function buildCreationStoryboard(
   const href = `/storyboards?board=${encodeURIComponent(boardKey)}&episodeId=${episode}`;
 
   if (!isOriginal)
-    await prepareScreenplayStoryboard(userId, workspaceId, unitKey, script.id);
+    await prepareScreenplayStoryboard(
+      userId,
+      workspaceId,
+      unitKey,
+      script.id,
+      expectedVersion
+    );
   const assets = await creationAssets(userId, run);
+  // 长文本生成在事务外完成。已有镜头只回读，不重新调用模型或覆盖人工改动。
+  const base = standalone
+    ? await prisma.timedStoryboardRevision.findFirstOrThrow({
+        where: { userId, scope },
+        orderBy: { version: "desc" },
+      })
+    : undefined;
+  const initial = base && timedDocumentSchema.parse(base.document);
+  if (initial && !initial.boards.length && request?.clipSec) {
+    if (initial.options.skill === "seedance_15" && request.clipSec !== 15)
+      throw Error(
+        "当前为即梦 15 秒预设，请先在时间分镜切换为普通分镜，再选择其他上限。"
+      );
+    initial.options.clipSec = clipLimit.parse(request.clipSec);
+  }
+  // 旧版在模型失败后会留下按单值推算的空白首版。只纠正这一种默认值，后续手动设置不动。
+  const { seconds, secondsRange } = run.brief;
+  if (
+    secondsRange &&
+    base?.version === 1 &&
+    initial &&
+    !initial.boards.length &&
+    initial.options.minSec === Math.round(seconds * 0.9) &&
+    initial.options.maxSec === Math.round(seconds * 1.1)
+  ) {
+    initial.options.minSec = secondsRange.min;
+    initial.options.maxSec = secondsRange.max;
+  }
+  if (initial && edit && !initial.boards.length)
+    throw new Error(
+      "当前正文尚无已保存的分镜，请先生成本集分镜，再指定镜号修改。"
+    );
+  if (initial && edit?.field === "dialogue")
+    throw new Error("此镜的台词来自剧本正文，请先在分集写作中修订对白。");
+  const directed =
+    initial && !initial.boards.length
+      ? await directScreenplayEpisode(
+          userId,
+          run,
+          initial,
+          episode,
+          assets,
+          request
+        )
+      : undefined;
+  let reused = false;
+  if (directed)
+    await request?.progress?.(`正在核对第 ${episode} 集的正文版本并保存分镜…`);
   const board = await prisma.$transaction(async (tx) => {
-    await lockWritingWorkspace(tx, userId, workspaceId);
+    const workspace = await lockWritingWorkspace(tx, userId, workspaceId);
+    if (expectedVersion !== undefined && workspace.version !== expectedVersion)
+      throw new Error("剧本版本已变化，请刷新后重新核对本集分镜。");
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`timed-storyboard:${userId}:${scope}`}, 0))`;
     // 保持与剧本编辑同一行锁，提交前复核当前正文指针。
     const current = await tx.writingArtifact.findFirst({
@@ -112,11 +474,14 @@ export async function buildCreationStoryboard(
           filename: `${run.brief.title} · 第${episode}集.json`,
           source: screenplayStoryboardBlock(
             episode,
-            originalBoard!.title,
+            originalBoard?.title ?? `第${episode}集`,
             script.text
           ),
           mode: "script",
-          options: originalBoard!.options,
+          options: originalBoard?.options ?? {
+            ...timedDefaults,
+            aspect: run.brief.aspectRatio,
+          },
           screenplay: {
             workspaceId,
             unitKey,
@@ -128,7 +493,26 @@ export async function buildCreationStoryboard(
           },
           boards: [],
         });
-    if (document.boards[0] && !edit) return document.boards[0];
+    if (
+      standalone &&
+      (!latest ||
+        document.screenplay?.revisionId !== script.id ||
+        document.screenplay.workspaceId !== workspaceId ||
+        document.screenplay.unitKey !== unitKey ||
+        document.boards.length > 1 ||
+        (document.boards[0] &&
+          document.boards[0].episodeId !== String(episode)))
+    )
+      throw new Error("分镜来源已变化，请重新核对当前集。");
+    if (base && latest?.id !== base.id)
+      throw new Error(
+        "分镜在处理期间已有更新，请重新打开本集核对，已保留现有修改。"
+      );
+    if (standalone) await verifyDirectorSource(userId, document, tx);
+    if (document.boards[0] && !edit) {
+      reused = true;
+      return document.boards[0];
+    }
     const source = storyboardSource(document).episodes[0];
     if (
       !document.boards[0] &&
@@ -136,8 +520,11 @@ export async function buildCreationStoryboard(
       !source?.scenes.some((scene) => scene.lines.length)
     )
       throw new Error("当前正文没有可用于分镜的场次与动作或对白。");
+    if (!document.boards.length && !isOriginal && request?.clipSec)
+      document.options.clipSec = clipLimit.parse(request.clipSec);
     const next =
       document.boards[0] ??
+      directed ??
       (isOriginal
         ? { ...originalBoard, episodeId: String(episode) }
         : buildTimedEpisode(source, document.options));
@@ -149,7 +536,10 @@ export async function buildCreationStoryboard(
         throw new Error(`第 ${episode} 集分镜里没有第 ${edit.shot} 镜。`);
       if (shot.locked)
         throw new Error(`第 ${edit.shot} 镜已锁定。请先核对该镜的锁定状态。`);
-      if (shot[edit.field] === edit.value) return next;
+      if (shot[edit.field] === edit.value) {
+        reused = true;
+        return next;
+      }
       shot[edit.field] = edit.value;
     }
     for (const scene of next.scenes) {
@@ -168,12 +558,16 @@ export async function buildCreationStoryboard(
         userId,
         scope,
         version: (latest?.version ?? 0) + 1,
-        document: timedDocumentSchema.parse({ ...document, boards: [next] }),
+        document: timedDocumentSchema.parse({
+          ...document,
+          ...(directed && { options: directed.options }),
+          boards: [next],
+        }),
       },
     });
     return next;
   });
-  return { board, href };
+  return { board, href, reused };
 }
 
 function statusLabel(status: string) {
@@ -404,14 +798,150 @@ export async function performCreationCommand(
   userId: string,
   run: CreationRun,
   intent: CreationIntent,
-  requestId: string
+  requestId: string,
+  request?: StoryboardRequest
 ): Promise<CreationReceipt> {
-  const result = run.result;
-  if (!result) throw new Error("该项目还没有可操作的产物。");
+  let workingRun = run;
+  let result = workingRun.result;
   const episode =
-    intent.episode ?? (result.episodes.length === 1 ? 1 : undefined);
-  const target = episode && result.episodes[episode - 1];
+    intent.episode ??
+    (workingRun.workflow === "screenplay" &&
+    (intent.command === "storyboard" || intent.command === "edit_storyboard")
+      ? workingRun.brief.episodeCount === 1
+        ? 1
+        : undefined
+      : result?.episodes.length === 1
+        ? 1
+        : undefined);
+  if (
+    workingRun.workflow === "screenplay" &&
+    (intent.command === "video" || intent.command === "export") &&
+    episode !== undefined &&
+    !result?.episodes.some(
+      (item, index) => (item.episode ?? index + 1) === episode
+    )
+  )
+    workingRun = await materializeSerialEpisode(userId, workingRun, episode);
+  result = workingRun.result;
+  const target = result?.episodes.find(
+    (item, index) => (item.episode ?? index + 1) === episode
+  );
   const pending = { ...intent, episode };
+  // 时间分镜仅依赖通过核对的分集正文。交接成片和确认预算属于后续制作。
+  if (intent.command === "storyboard" || intent.command === "edit_storyboard") {
+    const total =
+      workingRun.workflow === "screenplay"
+        ? workingRun.brief.episodeCount
+        : (result?.episodes.length ?? 0);
+    if (episode === undefined)
+      return {
+        text: `这个项目共 ${total} 集。要处理第几集？`,
+        pending: { ...intent, episode: undefined },
+      };
+    if (
+      !Number.isInteger(episode) ||
+      episode < 1 ||
+      (workingRun.workflow === "screenplay" ? episode > total : !target)
+    )
+      return { text: `当前作品共 ${total} 集，请核对集号后再制作分镜。` };
+    // 只在需要创建新分镜时询问。选择绑定正文版本，不负责审核、确认报价或提交视频。
+    if (request?.askLimit && intent.command === "storyboard" && !intent.edit) {
+      const workspaceId = workingRun.writingWorkspaceId ?? result?.screenplayId;
+      if (!workspaceId) throw Error("请先准备本集正文。");
+      const script = (
+        await prisma.writingArtifact.findFirst({
+          where: {
+            workspaceId,
+            workspace: { userId },
+            unitKey: "episode-" + episode,
+            kind: "script",
+          },
+          select: {
+            currentRevision: {
+              select: { id: true, source: true, number: true },
+            },
+          },
+        })
+      )?.currentRevision;
+      if (!script) throw Error("请先完成第 " + episode + " 集正文。");
+      if (request.sourceId && request.sourceId !== script.id)
+        throw Error("分集正文已变化，请重新指定本集分镜上限。");
+      const original =
+        target &&
+        script.number === 1 &&
+        script.source === "ai_agent" &&
+        !!(await prisma.timedStoryboardRevision.findFirst({
+          where: { userId, scope: result!.storyboardId },
+          select: { id: true },
+        }));
+      const saved = await prisma.timedStoryboardRevision.findFirst({
+        where: { userId, scope: "standalone:script-" + script.id },
+        orderBy: { version: "desc" },
+      });
+      const existing = saved && timedDocumentSchema.parse(saved.document);
+      if (!original && !existing?.boards.length) {
+        const suggested =
+          request.clipSec ??
+          request.projectLimit ??
+          existing?.options.clipSec ??
+          timedDefaults.clipSec;
+        const clipQuestion = { episode, sourceId: script.id, suggested };
+        if (workingRun.workflow === "screenplay" && !target) {
+          const review = await storyboardReviewStep(
+            userId,
+            workspaceId,
+            clipQuestion
+          );
+          if (review) return review;
+        }
+        if (!(request.sourceId && request.clipSec))
+          return {
+            clipQuestion,
+            text:
+              "第 " +
+              episode +
+              " 集分镜，每个生成段最长安排多少秒？项目上限为 " +
+              (request.projectLimit ?? 15) +
+              " 秒，这次可单独选 4–30 秒。" +
+              paceGuide +
+              "超过所选上限的区间会缩短。确认后只生成分镜。",
+          };
+      }
+    }
+    const nodeId = "storyboard:" + episode;
+    const { board, href, reused } = await buildCreationStoryboard(
+      userId,
+      workingRun,
+      episode,
+      intent.edit,
+      request
+    );
+    if (intent.edit)
+      return {
+        text: reused
+          ? `第 ${episode} 集第 ${intent.edit.shot} 镜已是指定内容，保留当前版本。`
+          : `第 ${episode} 集第 ${intent.edit.shot} 镜的${intent.edit.field === "visual" ? "画面" : "台词"}已保存为新分镜版本。`,
+        nodeId,
+        href,
+        intent: pending,
+      };
+    const segments = board.scenes.flatMap((scene) => scene.segments);
+    const shots = segments.reduce(
+      (sum, segment) => sum + segment.shots.length,
+      0
+    );
+    const bound = new Set(
+      board.scenes.flatMap(({ assetIds }) => assetIds ?? [])
+    ).size;
+    return {
+      text: `第 ${episode} 集分镜${reused ? "已存在，保留当前版本" : "已保存"}。共 ${board.scenes.length} 个场次、${segments.length} 个片段、${shots} 镜，约 ${Math.round(board.durationMs / 1000)} 秒，每段上限 ${board.options.clipSec} 秒，${board.options.aspect}，已关联 ${bound} 项资产档案。${board.warnings.length ? "\n" + board.warnings.join(" ") : ""}`,
+      nodeId,
+      href,
+      intent: pending,
+    };
+  }
+
+  if (!result) throw new Error("该项目还没有可操作的产物。");
   if (intent.command === "status" && episode === undefined) {
     const snapshots = await Promise.allSettled(
       result.episodes.map(({ projectId }) =>
@@ -449,61 +979,166 @@ export async function performCreationCommand(
   }
 
   if (intent.command === "assets") {
-    const assets = await creationAssets(userId, run);
-    const selectedIds = intent.assetDecisionIds
-      ? new Set(intent.assetDecisionIds)
-      : undefined;
-    const records = await Promise.all(
-      assets.map(({ id }) => readAsset(userId, id))
+    const all = await creationAssets(userId, workingRun);
+    const byName = intent.assetNames;
+    const kinds = intent.assetKinds;
+    const redraw = intent.regenerate;
+    if (
+      redraw &&
+      (!intent.allSharedAssets ||
+        !byName?.length ||
+        kinds ||
+        intent.assetDecisionIds ||
+        intent.episode ||
+        intent.seriesCount)
+    )
+      return {
+        text: "重画需要指定具体档案，本轮没有提交。",
+        questions: [
+          { question: "要为哪些资产新增候选图？请填写档案全名。", options: [] },
+        ],
+      };
+    // 不模糊匹配名称，重名、缺失时让作者指定档案，不能扩大到同类或全库。
+    if (byName?.some((name) => all.filter((a) => a.name === name).length !== 1))
+      return {
+        text: "有资产名称未匹配到唯一档案，请在共享资产中核对名称。我还没有提交出图。",
+        questions: [{ question: "请填写要补图的共享资产全名。", options: [] }],
+      };
+    const assets = all.filter(
+      (a) =>
+        (!byName || byName.includes(a.name)) &&
+        (!kinds || kinds.some((k) => k === a.kind))
     );
+    const scopeLabel =
+      byName?.join("、") ??
+      kinds
+        ?.map((k) => ({ character: "人物", location: "场景", prop: "道具" })[k])
+        .join("、") ??
+      "共享资产";
+    const selectedIds = intent.allSharedAssets
+      ? undefined
+      : new Set(intent.assetDecisionIds ?? []);
+    // 先按方案缩小要读取的集合，空方案不回退到完整资产库。
+    const targetsInScope = selectedIds
+      ? assets.filter((a) => selectedIds.has(a.id))
+      : assets;
+    const records = await Promise.all(
+      targetsInScope.map(({ id }) => readAsset(userId, id))
+    );
+    const redrawHashes = new Map<string, string>();
+    if (
+      redraw &&
+      intent.layout === "sheet" &&
+      assets.some((a) => a.kind !== "character")
+    )
+      return {
+        text: "四栏图只适用于人物。场景按每张一个机位出图，本轮没有提交。",
+        questions: [{ question: "这次要重画哪些人物？", options: [] }],
+      };
+    let existing = 0,
+      active = 0,
+      unknown = 0;
     const available = records.filter((asset) => {
-      // 资产提取 Agent 只决定候选范围，用户已经绑定的主图仍保留，不绕过当前版本和权限校验。
-      const sourceKind =
-        asset.revision.source &&
-        typeof asset.revision.source === "object" &&
-        "kind" in asset.revision.source
-          ? String(asset.revision.source.kind)
-          : "";
-      const explicitlyBound =
-        asset.instances.some((instance) =>
-          run.result?.episodes.some(
-            (episode) => episode.projectId === instance.projectId
-          )
-        ) ||
-        (sourceKind && sourceKind !== "creation_agent");
-      if (selectedIds && !selectedIds.has(asset.id) && !explicitlyBound)
-        return false;
       const base = asset.revision.variants.find(({ role }) => role === "base");
-      const hasActivePlan = asset.plans.some(
-        ({ status, variantId }) =>
-          variantId === base?.id &&
-          ["QUEUED", "RUNNING", "UNKNOWN"].includes(status)
+      if (!base) return false;
+      if (
+        base.selectedMediaId ||
+        base.media.some((m) => m.technicalStatus === "valid")
+      ) {
+        existing++;
+        if (!redraw) return false;
+      }
+      const plans = asset.plans.filter(
+        (p) => p.variantId === base.id && p.request.target !== "scene"
       );
-      return base && !base.selectedMediaId && !hasActivePlan;
+      if (plans.some((p) => p.status === "UNKNOWN")) {
+        unknown++;
+        return false;
+      }
+      if (plans.some((p) => ["QUEUED", "RUNNING"].includes(p.status))) {
+        active++;
+        return false;
+      }
+      if (redraw)
+        redrawHashes.set(asset.id, assetCandidateHash(base, base.media));
+      return true;
     });
     const price = (await getSystemConfigs()).COST_IMAGE_NORMAL;
     const maxCredits = available.length * price;
+    const summary = [
+      `${selectedIds ? "筛选后" : scopeLabel}共 ${records.length} 项，已有图片 ${existing} 项。`,
+      active ? `${active} 项正在出图。` : "",
+      unknown ? `${unknown} 项结果待核对，请打开资产查看回执，暂不重提。` : "",
+      records.length > existing + active + unknown + available.length
+        ? "缺少基础版本的档案已跳过。"
+        : "",
+    ].join("");
+    if (redraw && available.length !== records.length)
+      return {
+        text:
+          summary +
+          "重画范围中有档案暂不可用。请先核对原任务或档案，本轮没有提交。",
+      };
     if (!available.length)
       return {
-        text: assets.length
-          ? selectedIds
-            ? "提取方案中没有仍需主图的保留资产。已绑定素材保持不变。"
-            : "当前资产已有主图或正在出图。可在画布查看各项状态。"
-          : "这个项目还没有可出图的资产档案。",
-        nodeId: assets[0] && "asset:" + assets[0].id,
+        text:
+          selectedIds && !records.length
+            ? "没有匹配到需出图的保留档案。请核对剧本和档案名称，或在对话中点名核价。"
+            : records.length
+              ? summary + "本轮无需提交出图。"
+              : "当前范围还没有可出图的资产档案。",
+        nodeId: targetsInScope[0] && "asset:" + targetsInScope[0].id,
       };
-    const assetDecisionHash = stableHash(
+    // 人物的默认版式在报价前确定，报价、确认、实际请求使用同一份版式和模型。
+    const hasCast = available.some((a) => a.kind === "character");
+    const layout = hasCast ? (intent.layout ?? "sheet") : undefined;
+    const model = await defaultAssetImageModel(userId);
+    const imageQuote = {
+      configId: model.configId,
+      model: model.config.model,
+      price,
+      style: workingRun.brief.style,
+      ...(layout && { layout }),
+    };
+    const targets = available
+      .map((a) => [a.id, a.version, a.revision.id])
+      .sort(([a], [b]) => String(a).localeCompare(String(b)));
+    const assetDecisionHash = stableHash({
+      targets,
+      scope: selectedIds ? "selected" : "explicit",
+      missingOnly: imageQuote,
+      ...(redraw && {
+        regenerate: true,
+        candidates: targets.map(([id]) => redrawHashes.get(String(id))),
+      }),
+      run: workingRun.id,
+      version: workingRun.writingVersion,
+    });
+    const names =
       available
-        .map((a) => [a.id, a.version, a.revision.id])
-        .sort(([a], [b]) => String(a).localeCompare(String(b)))
-    );
+        .slice(0, 24)
+        .map((a) => a.name)
+        .join("、") + (available.length > 24 ? "等" : "");
+    const quoteAction = redraw
+      ? `用 ${imageQuote.model} 重画${scopeLabel}，每项新增 1 张候选图，保留原图和主图选择`
+      : `用 ${imageQuote.model} 为 ${available.length} 项各补 1 张候选图（${names}）`;
     const changed =
       intent.assetDecisionHash &&
       intent.assetDecisionHash !== assetDecisionHash;
-    if (changed || intent.budget === undefined || intent.budget < maxCredits)
+    if (
+      changed ||
+      intent.budget === undefined ||
+      intent.budget < maxCredits ||
+      !intent.assetDecisionHash
+    )
       return {
-        text: `${changed ? "素材版本已变化，请重新确认。" : ""}剩余 ${available.length} 项资产需要主图，预计最多 ${maxCredits} 积分。请回复“${maxCredits} 积分”确认预算。`,
-        pending: { ...intent, budget: maxCredits, assetDecisionHash },
+        text: `${layout === "sheet" ? "人物采用面部特写和正、侧、背全身四栏图。" : layout === "single" ? "人物采用单视角。" : ""}${changed ? "出图范围、版本或报价已变化，请重新确认。" : ""}${summary}${quoteAction}，预计最多 ${maxCredits} 积分。请回复“${maxCredits} 积分”确认预算。`,
+        pending: {
+          ...intent,
+          ...(layout && { layout }),
+          budget: maxCredits,
+          assetDecisionHash,
+        },
       };
     const balance = await prisma.user.findUniqueOrThrow({
       where: { id: userId },
@@ -511,7 +1146,7 @@ export async function performCreationCommand(
     });
     if (balance.credits < maxCredits)
       return {
-        text: `预计 ${maxCredits} 积分，当前余额 ${balance.credits}，尚未提交出图。余额补足后可在这里回复“继续”。`,
+        text: `预计 ${maxCredits} 积分，当前余额 ${balance.credits}，尚未提交出图。余额补足后可重新确认这份报价。`,
         pending: intent,
       };
     const ids: string[] = [];
@@ -521,6 +1156,11 @@ export async function performCreationCommand(
         const plan = await queueAssetMainImage(userId, asset.id, {
           expectedVersion: asset.version,
           operationId: requestId,
+          quote: {
+            ...imageQuote,
+            ...(asset.kind !== "character" && { layout: undefined }),
+            redrawCandidateHash: redrawHashes.get(asset.id),
+          },
         });
         ids.push(plan.id);
       } catch (error) {
@@ -531,10 +1171,18 @@ export async function performCreationCommand(
     }
     return {
       text: [
-        ids.length ? `已提交 ${ids.length} 项资产出图。` : "资产出图暂未提交。",
+        summary,
+        ids.length
+          ? redraw
+            ? `已提交 ${ids.length} 项重画，保留原图和主图选择。`
+            : `已提交 ${ids.length} 项资产出图。`
+          : "资产出图暂未提交。",
         ...errors,
-      ].join("\n"),
+      ]
+        .filter(Boolean)
+        .join("\n"),
       assetPlanIds: ids,
+      ...(byName && { imageQuery: { names: byName } }),
       intent,
     };
   }
@@ -549,42 +1197,12 @@ export async function performCreationCommand(
       text: `这个项目共 ${result.episodes.length} 集。要处理第几集？`,
       pending: { ...intent, episode: undefined },
     };
-  const nodeId = "storyboard:" + episode;
   const editor = `/editor/${encodeURIComponent(target.projectId)}?legacy=1`;
-  if (intent.command === "storyboard" || intent.command === "edit_storyboard") {
-    const { board, href } = await buildCreationStoryboard(
-      userId,
-      run,
-      episode,
-      intent.edit
-    );
-    if (intent.edit)
-      return {
-        text: `第 ${episode} 集第 ${intent.edit.shot} 镜的${intent.edit.field === "visual" ? "画面" : "台词"}已保存为新分镜版本。`,
-        nodeId,
-        href,
-        intent: pending,
-      };
-    const segments = board.scenes.reduce(
-      (count, scene) => count + scene.segments.length,
-      0
-    );
-    const bound = new Set(
-      board.scenes.flatMap(({ assetIds }) => assetIds ?? [])
-    ).size;
-    return {
-      text: `第 ${episode} 集分镜已保存。共 ${board.scenes.length} 个场次、${segments} 个片段，${board.options.aspect}，已关联 ${bound} 项资产档案。`,
-      nodeId,
-      href,
-      intent: pending,
-    };
-  }
-
   if (intent.command === "status" && episode !== undefined)
     return episodeProductionStatus(
       userId,
       target.projectId,
-      run.writingWorkspaceId ?? result.screenplayId,
+      workingRun.writingWorkspaceId ?? result.screenplayId,
       episode,
       intent
     );
@@ -610,7 +1228,7 @@ export async function performCreationCommand(
 
   const sourceIssue = await productionSourceIssue(
     userId,
-    run.writingWorkspaceId ?? result.screenplayId,
+    workingRun.writingWorkspaceId ?? result.screenplayId,
     episode,
     target.projectId
   );
@@ -654,7 +1272,7 @@ export async function performCreationCommand(
           : 10000,
       maxRepairRounds: 0,
       generateVideos: true,
-      ...(run.configId && { llmConfigId: run.configId }),
+      ...(workingRun.configId && { llmConfigId: workingRun.configId }),
     }
   );
   if (plan.plan.blockers.length)
@@ -673,9 +1291,9 @@ export async function performCreationCommand(
       pending: { ...pending, budget: cost },
       href: editor,
     };
-  if (!intent.budget && cost > 0)
+  if (cost > (intent.budget ?? 0))
     return {
-      text: `第 ${episode} 集${exportAfterVideo ? "仍需补齐视频后才能合成整集，" : ""}预计最多 ${cost} 积分。回复“确认”即可开始。`,
+      text: `第 ${episode} 集${exportAfterVideo ? "仍需补齐视频后才能合成整集，" : ""}预计最多 ${cost} 积分。请在回复中确认金额后开始。`,
       pending: { ...pending, budget: cost },
       href: editor,
     };
@@ -702,12 +1320,18 @@ export async function exportCreationEpisode(
   userId: string,
   projectId: string,
   episode: number,
-  requestId: string
+  requestId: string,
+  expectedTimelineVersion?: number
 ): Promise<CreationReceipt> {
   const timeline = await prisma.videoEditTimeline.findUnique({
     where: { projectId },
     select: { version: true },
   });
+  if (
+    expectedTimelineVersion !== undefined &&
+    timeline?.version !== expectedTimelineVersion
+  )
+    return { text: "剪辑时间线已变化，请核对本集后重新合成。" };
   const response = await exportProjectVideo(
     userId,
     projectId,

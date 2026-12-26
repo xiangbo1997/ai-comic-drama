@@ -747,3 +747,82 @@ it("历史任务原稿缺失时把已有审核意见用于失败集重写", asyn
     await prisma.generationTask.delete({ where: { id: row.id } });
   }
 });
+
+it("只因旧固定时长退回的已审稿按新选择恢复，完整保存对白并显示制作提示", async () => {
+  const userId = await createOwner();
+  const token = randomUUID();
+  const draft = hookScript();
+  draft.durationSec = 75;
+  draft.scenes.forEach((s, i) => {
+    s.durationSec = [4, 32, 34, 5][i];
+  });
+  draft.scenes[1].dialogue = "问".repeat(264);
+  draft.hookReview = validateDramaHookReview(draft, hookVerdict(), {
+    reviewedAt: new Date().toISOString(),
+    model: "test",
+  });
+  expect(draft.hookReview.status).toBe("PASS");
+  const feedback = "第 1 集时长为 75 秒，目标 90 秒，且口播至少需要 111 秒";
+  const row = await prisma.generationTask.create({
+    data: {
+      type: "SCRIPT_PARSE",
+      status: "FAILED",
+      input: {
+        kind: "creation_agent",
+        userId,
+        brief: {
+          title: "收据",
+          requirements: "核对收据后的母亲亲自追查转账记录。",
+          episodeCount: 1,
+          seconds: 90,
+        },
+      },
+      output: {
+        status: "failed",
+        retry: { phase: "writing", token },
+        hookRetry: { round: 6, feedback },
+        hookFeedback: feedback,
+        hookDrafts: [
+          { episode: 1, artifact: JSON.parse(JSON.stringify(draft)) },
+        ],
+      },
+    },
+  });
+  const write = vi.mocked(generateDramaScript).mockReset();
+  const save = vi.mocked(persistCreationArtifacts).mockReset();
+  const actual = await vi.importActual<
+    typeof import("@/services/creation-agent-artifacts")
+  >("@/services/creation-agent-artifacts");
+  save.mockImplementationOnce(actual.persistCreationArtifacts);
+  try {
+    const timing = { seconds: 75, secondsRange: { min: 60, max: 90 } };
+    await retryCreationRun(userId, row.id, "stale", timing);
+    expect(
+      (await readCreationRun(userId, row.id))?.brief.secondsRange
+    ).toBeUndefined();
+    await retryCreationRun(userId, row.id, token, timing);
+    const read = () => readCreationRun(userId, row.id);
+    await expect
+      .poll(async () => (await read())?.status, { timeout: 8000 })
+      .not.toMatch(/queued|writing|saving/);
+    expect(await read()).toMatchObject({
+      status: "ready",
+      brief: timing,
+      timingNotes: [
+        expect.stringMatching(/镜头合计 75 秒.*口播估计约 111 秒.*制作前/u),
+      ],
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][4].episodes[0].shots[1].dialogue).toBe(
+      draft.scenes[1].dialogue
+    );
+    expect(
+      (await prisma.generationTask.findUniqueOrThrow({ where: { id: row.id } }))
+        .input
+    ).toMatchObject({ brief: { seconds: 90 } });
+  } finally {
+    write.mockReset();
+    save.mockReset();
+  }
+});

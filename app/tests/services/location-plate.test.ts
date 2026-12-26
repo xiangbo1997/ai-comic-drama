@@ -205,13 +205,13 @@ describe("buildPlatePrompt", () => {
     expect(p.toLowerCase()).toContain("no people");
   });
 
-  it("未知/空 style 回落日漫（不抛错）", () => {
+  it("未知/空 style 回落安全的写实默认值（不抛错）", () => {
     const p = buildPlatePrompt({
       locationKey: "x",
       sceneHints: [],
       style: null,
     });
-    expect(p.toLowerCase()).toContain("anime");
+    expect(p.toLowerCase()).toContain("photorealistic");
   });
 });
 

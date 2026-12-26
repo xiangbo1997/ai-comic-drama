@@ -6,6 +6,7 @@
  * 适合做成 1-2 分钟动漫风短剧 / 竖屏宣传片 / AI 动画分镜。
  */
 
+import { timingGuidance } from "@/lib/creation-duration";
 import type { DramaScriptInput } from "@/types/drama";
 import { buildDramaResearchBlock } from "@/lib/drama-market-research";
 import {
@@ -48,7 +49,7 @@ ${SHOT_DIRECTION_RULES}
 - characters：本镜画面中实际登场的角色名数组；名字必须与"已有角色"列表完全一致（有列表时），不要写代词或身份描述；纯空镜/环境镜给 []；只列画面里出现的人，不要把全剧角色都塞进去
 - emotion 必须为：neutral、happy、sad、angry、surprised、fear 之一
 - hookType 为本集结尾钩子类型，必须是：悬念、反转、情绪、信息、危机 之一
-- 单镜时长遵守下方「单镜节奏」统一规则，总时长与目标偏差 ±20% 可接受；禁止拉长镜头凑时长，宁可多切镜头
+- 单镜时长遵守下方「单镜节奏」统一规则，固定目标的总时长偏差 ±20% 可接受；建议区间按剧情浮动，不受该偏差限制；禁止拉长镜头凑时长，宁可多切镜头
 - description 要视觉化、含环境/光线/人物动作，适合 AI 图像/视频生成
 - 尽量给每个场景补齐镜头语言（可选字段，缺失不报错，但补齐能显著提升成片电影感）：
   - cameraAngle：镜头角度，必须是以下英文枚举之一：low-angle（仰拍，压迫感/仰视）、high-angle（俯拍，弱势/全局）、eye-level（平视，中性）、dutch-angle（斜角，失衡/不安）、over-the-shoulder（过肩，对话正反打）、pov（主观视角）、birds-eye（鸟瞰）、worms-eye（极低角度）
@@ -79,7 +80,7 @@ ${SHOT_DIRECTION_RULES}
 - 每 15-20 秒至少有一次改变局势的新信息、选择或行动后果，禁止信息空窗；不要为凑密度机械堆叠爆发与反转。
 - 【硬约束】全片必须至少包含 1 个「钩子」（atSec ≤ 3）、1 个「爆发」、1 个「断口」（收尾）。
 - scenes 必须严格落在 beatSheet 规划的节奏上——先定节拍，再写分镜。
-- atSec 必须按时间递增，全部位于 [0, 目标时长) 内，末段断口也须适配目标时长；中段为兑现本集承诺服务，不能只在结尾草草解决全部矛盾。
+- atSec 必须按时间递增，全部位于 [0, 本集 durationSec) 内，末段断口也须适配本集时长；中段为兑现本集承诺服务，不能只在结尾草草解决全部矛盾。
 
 ${EPISODE_HOOK_RULES}
 
@@ -291,14 +292,14 @@ ${genreSection}${recapBlock}${platformContextBlock}${input.protagonist ? `主角
 ${charactersLine}
 ${input.filmTitle ? `指定片名：${input.filmTitle}` : "片名：由你拟定，要有记忆点"}
 ${input.genre ? `类型：${input.genre}` : "类型：由你判断（如热血冒险、奇幻成长等）"}
-目标时长：约 ${durationSec} 秒
+${input.secondsRange ? timingGuidance(input.secondsRange) : `目标时长：约 ${durationSec} 秒`}
 画幅：${aspectRatio}
 风格：${style}
 
 要求：
 1. 整体基调统一、节奏紧凑，适合短视频平台
-2. 按情绪节拍切分场景，不按固定数量凑：开场 0-3 秒建立可理解的钩子，中段冲突递进，末段先兑现本集承诺再留新钩子；各段按 ${durationSec} 秒目标分配，每分钟约 15-25 镜仅作参考
-3. 每镜按动作、信息呈现和必要反应停顿分配时长；2-4 秒只作常见参考，超过 5 秒写清叙事理由，不为开场/高潮/结尾标签强制等长或快切。总时长与目标（约 ${durationSec} 秒）偏差 ±20% 可接受；禁止拉长镜头凑时长，宁可多切镜头
+2. 按情绪节拍切分场景，不按固定数量凑：开场 0-3 秒建立可理解的钩子，中段冲突递进，末段先兑现本集承诺再留新钩子；各段按${input.secondsRange ? "实际剧情需要" : ` ${durationSec} 秒目标`}分配，每分钟约 15-25 镜仅作参考
+3. 每镜按动作、信息呈现和必要反应停顿分配时长；2-4 秒只作常见参考，超过 5 秒写清叙事理由，不为开场/高潮/结尾标签强制等长或快切。${input.secondsRange ? "durationSec 按镜头实际合计填写，节拍时间随之调整" : `总时长与目标（约 ${durationSec} 秒）偏差 ±20% 可接受`}；禁止拉长镜头凑时长，宁可多切镜头
 4. 每个场景 description 要视觉化（环境 + 光线 + 人物动作/表情），适合 AI 生成
 5. 结尾必须留钩：从悬念/反转/情绪/信息/危机五类中选一，并把类型写入顶层 hookType；若系列上下文给出「近 N 集钩子类型」，本集必须选不同类型
 6. 保留必要对白与旁白，无则置 null${recapRequirement}

@@ -1,3 +1,4 @@
+import { timingLabel } from "@/lib/creation-duration";
 import {
   GateZ,
   roles,
@@ -46,6 +47,7 @@ type Shot = {
   id?: string;
 };
 export type DirectorFacts = {
+  focus?: Gate;
   scope: "project" | "series" | "thread" | "workspace";
   scopeId: string;
   title: string;
@@ -312,7 +314,7 @@ function inspectWriting({
       "G0",
       "时长规格",
       spec.medium === "short_drama"
-        ? spec.episodeCount + " 集，每集 " + spec.targetEpisodeSeconds + " 秒"
+        ? spec.episodeCount + " 集，每集 " + timingLabel(spec)
         : spec.medium === "film"
           ? spec.sceneCount + " 场，共 " + spec.targetRuntimeSeconds + " 秒"
           : spec.segmentCount + " 段，每段 " + spec.targetSeconds + " 秒",
@@ -986,7 +988,7 @@ export function orchestrate(f: DirectorFacts): DirectorReport {
     urgent ??
     needsRecovery ??
     ordered.find((s) => s.state !== "ready" && s.state !== "skipped");
-  const focus = requestedGate(f.message) ?? next?.id ?? "G12";
+  const focus = f.focus ?? requestedGate(f.message) ?? next?.id ?? "G12";
   const agents = [
     ...new Set([...roles[focus].dependsOn, focus, ...(next ? [next.id] : [])]),
   ];

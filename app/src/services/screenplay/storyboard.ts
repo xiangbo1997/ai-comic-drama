@@ -159,11 +159,15 @@ export async function prepareScreenplayStoryboard(
         options: {
           ...emptyTimedDocument.options,
           aspect: settings.aspectRatio,
-          minSec: Math.max(
-            1,
-            Math.min(600, Math.round(spec.targetEpisodeSeconds * 0.9))
-          ),
-          maxSec: Math.min(600, Math.round(spec.targetEpisodeSeconds * 1.1)),
+          minSec:
+            spec.secondsRange?.min ??
+            Math.max(
+              1,
+              Math.min(600, Math.round(spec.targetEpisodeSeconds * 0.9))
+            ),
+          maxSec:
+            spec.secondsRange?.max ??
+            Math.min(600, Math.round(spec.targetEpisodeSeconds * 1.1)),
           skill: settings.technique ?? "live_drama",
         },
       });

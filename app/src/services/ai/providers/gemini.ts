@@ -30,6 +30,7 @@ export const geminiLLM: LLMProvider = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents,
+          generationConfig: { maxOutputTokens: options.maxTokens },
           systemInstruction: systemMessage
             ? { parts: [{ text: systemMessage.content }] }
             : undefined,

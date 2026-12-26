@@ -780,76 +780,92 @@ export async function selectAssetMedia(
   id: string,
   raw: z.input<typeof SelectAssetMediaZ>
 ) {
-  const input = SelectAssetMediaZ.parse(raw);
-  await assetTransaction(async (tx) => {
-    const a = await lockAsset(tx, userId, id);
-    const m = await ownMedia(tx, userId, input.mediaId, id);
-    await readPrivateAssetImage(userId, m.objectKey, m.contentHash);
-    if (
-      m.variantId !== input.variantId ||
-      m.variant.revisionId !== a.currentRevisionId
-    )
-      throw new AssetStoreError("候选不属于当前资产版本");
-    expected(m.variant.selectionVersion, input.expectedSelectionVersion);
-    if (m.technicalStatus !== "valid")
-      throw new AssetStoreError("媒体文件尚未通过技术检查");
-    await requireCurrentVariantAnchor(tx, userId, m);
-    const changed = await tx.libraryAssetVariant.updateMany({
-      where: {
-        id: m.variantId,
-        selectionVersion: input.expectedSelectionVersion,
-      },
-      data: { selectedMediaId: m.id, selectionVersion: { increment: 1 } },
-    });
-    if (changed.count !== 1) throw new AssetStoreError("主图已变更");
-    await tx.libraryAssetSelection.create({
-      data: {
-        variantId: m.variantId,
-        mediaId: m.id,
-        contentHash: m.contentHash,
-        number: input.expectedSelectionVersion + 1,
-      },
-    });
-  });
+  await assetTransaction((tx) =>
+    selectAssetMediaInTransaction(tx, userId, id, raw)
+  );
   return readAsset(userId, id);
+}
+export async function selectAssetMediaInTransaction(
+  tx: AssetTransaction,
+  userId: string,
+  id: string,
+  raw: z.input<typeof SelectAssetMediaZ>
+) {
+  const input = SelectAssetMediaZ.parse(raw);
+  const a = await lockAsset(tx, userId, id);
+  const m = await ownMedia(tx, userId, input.mediaId, id);
+  await readPrivateAssetImage(userId, m.objectKey, m.contentHash);
+  if (
+    m.variantId !== input.variantId ||
+    m.variant.revisionId !== a.currentRevisionId
+  )
+    throw new AssetStoreError("候选不属于当前资产版本");
+  expected(m.variant.selectionVersion, input.expectedSelectionVersion);
+  if (m.technicalStatus !== "valid")
+    throw new AssetStoreError("媒体文件尚未通过技术检查");
+  await requireCurrentVariantAnchor(tx, userId, m);
+  const changed = await tx.libraryAssetVariant.updateMany({
+    where: {
+      id: m.variantId,
+      selectionVersion: input.expectedSelectionVersion,
+    },
+    data: { selectedMediaId: m.id, selectionVersion: { increment: 1 } },
+  });
+  if (changed.count !== 1) throw new AssetStoreError("主图已变更");
+  await tx.libraryAssetSelection.create({
+    data: {
+      variantId: m.variantId,
+      mediaId: m.id,
+      contentHash: m.contentHash,
+      number: input.expectedSelectionVersion + 1,
+    },
+  });
 }
 export async function reviewAssetMedia(
   userId: string,
   id: string,
   raw: z.input<typeof ReviewAssetMediaZ>
 ) {
-  const input = ReviewAssetMediaZ.parse(raw);
-  await assetTransaction(async (tx) => {
-    await lockAsset(tx, userId, id);
-    const m = await ownMedia(tx, userId, input.mediaId, id);
-    await readPrivateAssetImage(userId, m.objectKey, m.contentHash);
-    if (m.technicalStatus !== "valid")
-      throw new AssetStoreError("损坏文件不能通过人工审核");
-    if (input.status === "rejected") {
-      const prior = m.reviews.filter(
-        (r) =>
-          r.status === "approved" &&
-          !r.revokedAt &&
-          assetHash(r.scope) === assetHash(input.scope)
-      );
-      await tx.libraryAssetReview.updateMany({
-        where: { id: { in: prior.map((r) => r.id) } },
-        data: { revokedAt: new Date() },
-      });
-    }
-    await tx.libraryAssetReview.create({
-      data: {
-        userId,
-        mediaId: m.id,
-        contentHash: m.contentHash,
-        scope: assetJson(input.scope),
-        status: input.status,
-        aiStatus: "unknown",
-        note: input.note,
-      },
-    });
-  });
+  await assetTransaction((tx) =>
+    reviewAssetMediaInTransaction(tx, userId, id, raw)
+  );
   return readAsset(userId, id);
+}
+export async function reviewAssetMediaInTransaction(
+  tx: AssetTransaction,
+  userId: string,
+  id: string,
+  raw: z.input<typeof ReviewAssetMediaZ>
+) {
+  const input = ReviewAssetMediaZ.parse(raw);
+  await lockAsset(tx, userId, id);
+  const m = await ownMedia(tx, userId, input.mediaId, id);
+  await readPrivateAssetImage(userId, m.objectKey, m.contentHash);
+  if (m.technicalStatus !== "valid")
+    throw new AssetStoreError("损坏文件不能通过人工审核");
+  if (input.status === "rejected") {
+    const prior = m.reviews.filter(
+      (r) =>
+        r.status === "approved" &&
+        !r.revokedAt &&
+        assetHash(r.scope) === assetHash(input.scope)
+    );
+    await tx.libraryAssetReview.updateMany({
+      where: { id: { in: prior.map((r) => r.id) } },
+      data: { revokedAt: new Date() },
+    });
+  }
+  await tx.libraryAssetReview.create({
+    data: {
+      userId,
+      mediaId: m.id,
+      contentHash: m.contentHash,
+      scope: assetJson(input.scope),
+      status: input.status,
+      aiStatus: "unknown",
+      note: input.note,
+    },
+  });
 }
 export async function revokeAssetReview(
   userId: string,
@@ -1373,11 +1389,30 @@ export async function readAssetPlan(
   if (!p) throw notFound();
   return planSnapshot(p);
 }
+// 同一资产可以有多张候选而不改变设定版本。报价和入队要核对同一批图及主图选择。
+export function assetCandidateHash(
+  variant: {
+    id: string;
+    selectedMediaId: string | null;
+    selectionVersion: number;
+  },
+  media: { id: string; contentHash: string; technicalStatus: string }[]
+) {
+  return assetHash([
+    variant.id,
+    variant.selectedMediaId,
+    variant.selectionVersion,
+    media
+      .filter((m) => m.technicalStatus === "valid")
+      .map((m) => [m.id, m.contentHash])
+      .sort(([a], [b]) => a.localeCompare(b)),
+  ]);
+}
 export async function confirmAssetPlan(
   userId: string,
   id: string,
   raw: z.input<typeof ConfirmAssetPlanZ>,
-  quick = false
+  quick: boolean | "missing" | { candidateHash: string } = false
 ) {
   const input = ConfirmAssetPlanZ.parse(raw);
   const confirmedId = await assetTransaction(async (tx) => {
@@ -1424,7 +1459,27 @@ export async function confirmAssetPlan(
         },
         select: { id: true },
       });
+      if (typeof quick === "object") {
+        if (active)
+          throw new AssetStoreError("已有出图任务，请先查看回执，未重复提交");
+        const media = await tx.libraryAssetMedia.findMany({
+          where: { userId, variantId: v.id, technicalStatus: "valid" },
+          select: { id: true, contentHash: true, technicalStatus: true },
+        });
+        if (assetCandidateHash(v, media) !== quick.candidateHash)
+          throw new AssetStoreError("候选图或主图选择已变化，请重新核价");
+      }
       if (active) return active.id;
+      // 批量核价与提交之间可能刚好有另一轮图片入库，持锁复查后再排队。
+      if (
+        quick === "missing" &&
+        (v.selectedMediaId ||
+          (await tx.libraryAssetMedia.findFirst({
+            where: { userId, variantId: p.variantId, technicalStatus: "valid" },
+            select: { id: true },
+          })))
+      )
+        throw new AssetStoreError("已有图片，已跳过本次生成");
     }
     const request = p.request as unknown as AssetPlanRequest;
     const credits = Number(request.estimatedCredits ?? request.maxCredits ?? 0);

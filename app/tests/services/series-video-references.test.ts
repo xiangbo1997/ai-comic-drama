@@ -33,12 +33,12 @@ it("首帧占图一，角色、地点和道具按实际提交顺序编号，回�
   expect(result.manifest.map((r) => r.slot)).toEqual([2, 3, 4]);
   expect(JSON.stringify(result.manifest)).not.toContain("PRIVATE");
 });
-it("首帧或上一镜尾帧计入九张上限，关键人物和场景优先于自动道具", () => {
+it("首帧或上一镜尾帧计入十张上限，关键人物和场景优先于自动道具", () => {
   expect(
     compileSeriesVideoReferences("first", [role, room, room]).images
   ).toHaveLength(2);
   expect(() => compileSeriesVideoReferences(role.url, [role])).toThrow();
-  const batch = Array.from({ length: 9 }, (_, i) => ({
+  const batch = Array.from({ length: 10 }, (_, i) => ({
     ...prop,
     id: "p" + i,
     url: "url" + i,
@@ -48,23 +48,23 @@ it("首帧或上一镜尾帧计入九张上限，关键人物和场景优先于�
       ...batch,
       room,
       role,
-      { ...batch[8], manual: true },
+      { ...batch[9], manual: true },
     ]).manifest;
-    expect(manifest).toHaveLength(first ? 8 : 9);
-    expect(manifest.at(-1)?.slot).toBe(9);
+    expect(manifest).toHaveLength(first ? 9 : 10);
+    expect(manifest.at(-1)?.slot).toBe(10);
     expect(manifest.slice(0, 3).map((m) => m.id)).toEqual([
-      "p8",
+      "p9",
       "actor",
       "room",
     ]);
-    expect(manifest.some((m) => m.id === "p7")).toBe(false);
+    expect(manifest.some((m) => m.id === "p8")).toBe(false);
   }
   expect(() =>
     compileSeriesVideoReferences(
       "first",
       batch.map((entry) => ({ ...entry, manual: true }))
     )
-  ).toThrow("9 张");
+  ).toThrow("10 张");
 });
 
 import { planSeriesSource } from "@/services/assistant-execution/series-video-references";
@@ -87,7 +87,10 @@ it("独立反打和电话听者只用资产，从图1编号；单张卡不得冒
     planSeriesSource({ ...ordinary, description: "两人对视，镜头反打。" })
   ).toBe("references");
   expect(
-    planSeriesSource({ ...ordinary, description: "【同镜续拍】保持推门动作。" })
+    planSeriesSource({
+      ...ordinary,
+      description: "【同镜续拍】保持推门动作。",
+    })
   ).toBe("previous");
   for (const change of [
     { description: "回单可辨「80,000 元」" },

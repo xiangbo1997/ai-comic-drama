@@ -20,6 +20,7 @@ import type {
 } from "@/lib/assets/types";
 import {
   AssetStoreError,
+  assetCandidateHash,
   createAssetPlan,
   confirmAssetPlan,
   readAssetPlan,
@@ -77,7 +78,8 @@ export function buildAssetVisualPrompt(
   isDerived: boolean,
   framing?: string,
   additionalPrompt?: string,
-  projectStyle?: string
+  projectStyle?: string,
+  baseSheet = false
 ) {
   const structured =
     axes && typeof axes === "object" ? (axes as Record<string, unknown>) : {};
@@ -92,12 +94,19 @@ export function buildAssetVisualPrompt(
       ? structured.displayText
       : undefined
     : assetDefinition.displayText;
+  // 早期创作 Agent 把整段设计说明也存进了 displayText，不能把说明印到道具上。
+  const duplicateDescription =
+    !isDerived &&
+    assetDefinition.source === "creation_agent" &&
+    authoredDisplay === assetDefinition.description;
   const displayText =
-    kind === "prop" && typeof authoredDisplay === "string"
+    kind === "prop" &&
+    !duplicateDescription &&
+    typeof authoredDisplay === "string"
       ? authoredDisplay.trim().slice(0, 500)
       : "";
   const visibleDefinition =
-    isDerived && kind === "prop"
+    (isDerived || duplicateDescription) && kind === "prop"
       ? Object.fromEntries(
           Object.entries(assetDefinition).filter(
             ([key]) => key !== "displayText"
@@ -123,9 +132,13 @@ export function buildAssetVisualPrompt(
   const characterView =
     kind === "character" && isDerived && intent === "character-view";
   const characterSheet =
-    kind === "character" && isDerived && intent === CHARACTER_SHEET_INTENT;
+    kind === "character" &&
+    (isDerived ? intent === CHARACTER_SHEET_INTENT : baseSheet);
   const instruction = characterSheet
-    ? CHARACTER_SHEET_LAYOUT
+    ? baseSheet
+      ? CHARACTER_SHEET_LAYOUT.replace("纯白", "浅灰色") +
+        "四栏等宽，柔和真实肤质，全身栏完整露鞋。"
+      : CHARACTER_SHEET_LAYOUT
     : kind === "character"
       ? characterView
         ? "生成参考中同一个人的指定独立视图。固定脸型、五官、发型、年龄感、体型、辨识点和画风，不更换服装及配饰；只改变指定视角或取景。单张图只出现一次该人物，不生成三视图拼图、九宫格或多个角度并排；背面视图不强行回头露脸。"
@@ -151,7 +164,7 @@ export function buildAssetVisualPrompt(
       : kind === "character"
         ? "同图只出现一个人物的一套造型，不额外拼接多套服装、面部特写、配色板或比例尺。毛发、服装配色、材质及标志性配饰按已确认设定和本次造型覆盖规则呈现，未指定的细节不冒充已确认。取景服从主体构图，不自动扩展为全身或多视角研究板。"
         : kind === "location"
-          ? "只生成本次机位的一张空间视图，不自动拼接四视图、俯视布局图或文字研究板；门窗、出入口、主要陈设在空间坐标中的前后左右关系与通路按已确认设定保持一致，不以镜像冒充不同机位。沿用空间尺度与陈设比例，按本次时段和光照设定呈现主光方向。"
+          ? "只生成本次机位的一张连续空间视图，画面铺满画布。禁止分屏、拼接反打或上下留白，不自动拼接四视图、俯视布局图或文字研究板；门窗、出入口、主要陈设在空间坐标中的前后左右关系与通路按已确认设定保持一致，不以镜像冒充不同机位。沿用空间尺度与陈设比例，按本次时段和光照设定呈现主光方向。"
           : "本次只生成指定视角和状态的一件道具，不自动拼接三视图或不同状态；局部特写和持握尺度仍按本次构图及允许接触范围呈现。",
     kind === "character" && framing?.endsWith("全身")
       ? "全身取景从头顶到鞋底完整入画，保留上下留边。"
@@ -192,7 +205,8 @@ export function buildAssetVisualPrompt(
 export async function createAssetGenerationPlan(
   userId: string,
   assetId: string,
-  raw: z.input<typeof AssetGenerationInputZ>
+  raw: z.input<typeof AssetGenerationInputZ>,
+  baseSheet = false
 ) {
   const input = AssetGenerationInputZ.parse(raw);
   const asset = await readAsset(userId, assetId);
@@ -211,8 +225,7 @@ export async function createAssetGenerationPlan(
     asset.kind === "character" && viewIntent === "character-view";
   const characterSheet =
     asset.kind === "character" &&
-    derived &&
-    viewIntent === CHARACTER_SHEET_INTENT;
+    (derived ? viewIntent === CHARACTER_SHEET_INTENT : baseSheet);
   const view = variant.axes.view;
   if (
     characterView &&
@@ -343,7 +356,8 @@ export async function createAssetGenerationPlan(
     derived,
     framing,
     input.additionalPrompt,
-    project?.style
+    project?.style,
+    baseSheet
   );
   const compiled = compileAssetImageRequest({
     prompt,
@@ -389,35 +403,7 @@ export async function createAssetGenerationPlan(
   });
 }
 
-export async function queueAssetMainImage(
-  userId: string,
-  assetId: string,
-  {
-    expectedVersion,
-    operationId,
-  }: { expectedVersion: number; operationId: string }
-) {
-  const asset = await readAsset(userId, assetId);
-  const base = asset.revision.variants.find(
-    (variant) => variant.role === "base"
-  );
-  if (!base || asset.version !== expectedVersion)
-    throw new AssetStoreError("资产设定已更新，请重新读取后生成");
-  const idempotencyKey = `quick:${asset.id}:${operationId}`;
-  const prior = await prisma.libraryAssetPlan.findUnique({
-    where: {
-      userId_confirmationKey: { userId, confirmationKey: idempotencyKey },
-    },
-    select: { id: true },
-  });
-  if (prior) return readAssetPlan(userId, prior.id);
-  const active = asset.plans.find(
-    (plan) =>
-      plan.variantId === base.id &&
-      plan.request.target !== "scene" &&
-      ["QUEUED", "RUNNING", "UNKNOWN"].includes(plan.status)
-  );
-  if (active) return active;
+export async function defaultAssetImageModel(userId: string) {
   const owned = await prisma.userAIConfig.findFirst({
     where: {
       userId,
@@ -435,31 +421,103 @@ export async function queueAssetMainImage(
       400,
       "ASSET_CONFIG_UNAVAILABLE"
     );
-  const options = assetImageOptions(config);
-  const order = requestedAssetRatios(
-    asset.kind,
-    asset.name,
-    asset.revision.definition,
-    !!asset.projectId
+  return { configId: owned.id, config };
+}
+
+export async function queueAssetMainImage(
+  userId: string,
+  assetId: string,
+  {
+    expectedVersion,
+    operationId,
+    quote,
+  }: {
+    expectedVersion: number;
+    operationId: string;
+    quote?: {
+      configId: string;
+      model: string;
+      price: number;
+      style: string;
+      redrawCandidateHash?: string;
+      layout?: "sheet" | "single";
+    };
+  }
+) {
+  const asset = await readAsset(userId, assetId);
+  const base = asset.revision.variants.find(
+    (variant) => variant.role === "base"
   );
+  if (!base || asset.version !== expectedVersion)
+    throw new AssetStoreError("资产设定已更新，请重新读取后生成");
+  const idempotencyKey = `quick:${asset.id}:${operationId}`;
+  const prior = await prisma.libraryAssetPlan.findUnique({
+    where: {
+      userId_confirmationKey: { userId, confirmationKey: idempotencyKey },
+    },
+    select: { id: true },
+  });
+  if (prior) return readAssetPlan(userId, prior.id);
+  const redraw = quote?.redrawCandidateHash;
+  if (redraw && assetCandidateHash(base, base.media) !== redraw)
+    throw new AssetStoreError("候选图或主图选择已变化，请重新核价");
+  if (
+    quote &&
+    !redraw &&
+    (base.selectedMediaId ||
+      base.media.some((m) => m.technicalStatus === "valid"))
+  )
+    throw new AssetStoreError("已有图片，已跳过本次生成");
+  const active = asset.plans.find(
+    (plan) =>
+      plan.variantId === base.id &&
+      plan.request.target !== "scene" &&
+      ["QUEUED", "RUNNING", "UNKNOWN"].includes(plan.status)
+  );
+  if (active && redraw)
+    throw new AssetStoreError("已有出图任务，请先查看回执，未重复提交");
+  if (active) return active;
+  const { configId, config } = await defaultAssetImageModel(userId);
+  if (quote && (quote.configId !== configId || quote.model !== config.model))
+    throw new AssetStoreError("图像模型已变化，请重新核价");
+  const options = assetImageOptions(config);
+  const sheet = asset.kind === "character" && quote?.layout === "sheet";
+  const order = sheet
+    ? CHARACTER_SHEET_RATIOS
+    : requestedAssetRatios(
+        asset.kind,
+        asset.name,
+        asset.revision.definition,
+        !!asset.projectId
+      );
   const option =
     order
       .map((ratio) => options.find((entry) => entry.value === ratio))
-      .find(Boolean) ?? (!asset.projectId ? options[0] : undefined);
+      .find(Boolean) ?? (!sheet && !asset.projectId ? options[0] : undefined);
   if (!option)
     throw new AssetStoreError(
       "当前默认图像模型不支持建议画幅，请在生成设置中选择画幅或模型。",
       400
     );
-  const plan = await createAssetGenerationPlan(userId, asset.id, {
-    variantId: base.id,
-    expectedVersion,
-    configId: owned.id,
-    modelId: config.model,
-    count: 1,
-    aspectRatio: option.value,
-    framing: ASSET_FRAMINGS[asset.kind][0],
-  });
+  const plan = await createAssetGenerationPlan(
+    userId,
+    asset.id,
+    {
+      variantId: base.id,
+      expectedVersion,
+      configId,
+      modelId: config.model,
+      count: 1,
+      aspectRatio: option.value,
+      framing: sheet ? undefined : ASSET_FRAMINGS[asset.kind][0],
+      ...(quote?.style && {
+        additionalPrompt: "全剧风格：" + quote.style,
+      }),
+    },
+    sheet
+  );
+  if (quote && plan.request.maxCredits !== quote.price)
+    throw new AssetStoreError("图像单价已变化，请重新核价");
   return confirmAssetPlan(
     userId,
     plan.id,
@@ -468,6 +526,6 @@ export async function queueAssetMainImage(
       planHash: plan.planHash,
       idempotencyKey,
     },
-    true
+    redraw ? { candidateHash: redraw } : quote ? "missing" : true
   );
 }

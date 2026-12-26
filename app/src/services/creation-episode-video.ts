@@ -1,0 +1,726 @@
+import { episodeAliases, episodeForReferences } from "./episode-cast";
+import { museLabels } from "@/lib/video-board-muse";
+import type { Prisma } from "@prisma/client";
+import type { CreationRun } from "@/lib/creation-agent";
+import type {
+  CreationIntent,
+  CreationReceipt,
+} from "@/lib/creation-conversation";
+import { assetVariantScope } from "@/lib/assets/authoring";
+import { locationIdentity } from "@/lib/assets/subject-evidence";
+import { prisma } from "@/lib/prisma";
+import { stableHash } from "@/lib/stable-hash";
+import { timedDocumentSchema, type TimedEpisode } from "@/lib/timed-storyboard";
+import { videoBoardAssetRequests } from "@/lib/video-board-import-assets";
+import { getUserVideoConfig } from "@/lib/ai-config";
+import {
+  assetCandidateHash,
+  lockAsset,
+  reviewAssetMediaInTransaction,
+  selectAssetMediaInTransaction,
+} from "./assets/store";
+import {
+  creationAssets,
+  exportCreationEpisode,
+} from "./creation-conversation-production";
+import {
+  findEpisodeWorkbench,
+  openEpisodeWorkbench,
+} from "./episode-workbench";
+import { verifyDirectorSource } from "./screenplay/storyboard";
+import { personalStoryboardReferences } from "./screenplay/storyboard-references";
+import { readVideoBoardWorkspace } from "./video-board-store";
+import {
+  listVideoBoardGenerations,
+  submitVideoBoardGeneration,
+} from "./video-board-generation";
+import { readQuality } from "./video-quality";
+import { adoptVideoBoardResult } from "./video-board-adoption";
+import { readVideoBoardPreflight } from "./video-composition-preflight";
+import {
+  conflictsWithLiveAction,
+  episodeStyle,
+  screenStyle,
+} from "./creation-episode-direction";
+import { parseVideoBoardMentions } from "@/lib/video-board-references";
+import { quoteNativeRetake } from "./creation-episode-retake";
+import { CREATION_PICTURE_ONLY } from "./creation-picture-only";
+import { resolveStyleId } from "@/lib/prompts/style-packs";
+
+type Assets = Awaited<ReturnType<typeof creationAssets>>;
+
+// 仅取当版角色档案里明确写明的年龄，保持跨段声线提示一致，不从名字猜年龄或性别。
+async function characterDetails(
+  userId: string,
+  assets: Assets,
+  workspaceId: string
+) {
+  const ids = assets.flatMap((a) =>
+    a.kind === "character" && a.currentRevisionId ? [a.currentRevisionId] : []
+  );
+  const revisions = await prisma.libraryAssetRevision.findMany({
+    where: { id: { in: ids }, asset: { userId, deletedAt: null } },
+    select: { definition: true, asset: { select: { name: true } } },
+  });
+  const ages = new Map<string, string>();
+  const skeleton = await prisma.writingArtifact.findFirst({
+    where: {
+      workspaceId,
+      workspace: { userId, deletedAt: null },
+      kind: "skeleton",
+      unitKey: "global",
+      stale: false,
+    },
+    select: { currentRevision: { select: { content: true } } },
+  });
+  const characters = (
+    skeleton?.currentRevision?.content as { characters?: unknown } | null
+  )?.characters;
+  const aliases = episodeAliases(
+    characters,
+    revisions.map((r) => ({
+      name: r.asset.name,
+      description: String(
+        (r.definition as { description?: string } | null)?.description ?? ""
+      ),
+    }))
+  );
+
+  for (const r of revisions) {
+    const age = String(
+      (r.definition as { description?: string } | null)?.description ?? ""
+    ).match(/^\s*(\d{1,3}岁)/u)?.[1];
+    if (age) ages.set(r.asset.name, age);
+  }
+  for (const [label, name] of aliases) {
+    const age = ages.get(name);
+    if (age) ages.set(label, age);
+  }
+  return { ages, aliases };
+}
+
+// 对话只能提议画布上当前可见、当前作品的候选。绝不改选已有主图或恢复已撤审的图片。
+async function proposeImages(
+  userId: string,
+  episode: TimedEpisode,
+  assets: Assets,
+  db: Prisma.TransactionClient
+) {
+  const requests = videoBoardAssetRequests([episode]);
+  const unique = [
+    ...new Map(requests.flat().map((r) => [r.kind + ":" + r.name, r])).values(),
+  ];
+  const [{ entries }] = await personalStoryboardReferences(
+    userId,
+    [{ sceneId: episode.episodeId, requested: unique }],
+    db,
+    "bind",
+    new Set(assets.map((a) => a.id))
+  );
+  const pending = [];
+  const approved = [];
+  const missing = [];
+  const blocked: string[] = [];
+  for (const item of entries) {
+    if ("assetId" in item) {
+      if (!assets.some((a) => a.id === item.assetId)) blocked.push(item.name);
+      else
+        approved.push({
+          name: item.assetName,
+          mediaId: item.mediaId,
+          purpose: item.variant,
+          hash: item.contentHash,
+        });
+      continue;
+    }
+    const name =
+      item.kind === "location" ? locationIdentity(item.name).name : item.name;
+    const matches = assets.filter(
+      (a) => a.kind === item.kind && (a.name === name || a.name === item.name)
+    );
+    if (!matches.length && item.issue === "缺素材") {
+      missing.push(item.name);
+      continue;
+    }
+    if (matches.length !== 1 || item.issue !== "缺已审核的参考图") {
+      blocked.push(name);
+      continue;
+    }
+    const asset = matches[0];
+    const variants = await db.libraryAssetVariant.findMany({
+      where: {
+        userId,
+        assetId: asset.id,
+        role: "base",
+        revisionId: asset.currentRevisionId,
+        revision: {
+          asset: {
+            userId,
+            projectId: null,
+            deletedAt: null,
+            currentRevisionId: asset.currentRevisionId,
+          },
+        },
+      },
+      include: {
+        media: {
+          where: { userId, technicalStatus: "valid" },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          include: { reviews: true },
+        },
+      },
+    });
+    const base = variants[0];
+    const media = base?.selectedMediaId
+      ? base.media.find((m) => m.id === base.selectedMediaId)
+      : base?.media[0];
+    if (
+      variants.length !== 1 ||
+      !media ||
+      media.reviews.length ||
+      (!base.selectedMediaId && base.selectionVersion) ||
+      (await db.libraryAssetPlan.count({
+        where: {
+          userId,
+          variantId: base.id,
+          status: { in: ["RUNNING", "QUEUED", "UNKNOWN"] },
+        },
+      }))
+    ) {
+      blocked.push(name);
+      continue;
+    }
+    const scope = assetVariantScope({
+      name: base.name,
+      axes: base.axes as Record<string, unknown>,
+    });
+    pending.push({
+      name: asset.name,
+      assetId: asset.id,
+      revisionId: asset.currentRevisionId,
+      variantId: base.id,
+      mediaId: media.id,
+      scope,
+      select: !base.selectedMediaId,
+      version: base.selectionVersion,
+      hash: assetCandidateHash(base, base.media),
+    });
+  }
+  return { pending, blocked, approved, missing };
+}
+
+const changed =
+  "当前分镜、参考图或模型报价已有变化，请重新核对本集。本轮未提交视频。";
+export async function directEpisodeVideo(
+  userId: string,
+  run: CreationRun,
+  intent: CreationIntent,
+  requestId: string
+): Promise<CreationReceipt> {
+  const episode =
+    intent.episode ?? (run.brief.episodeCount === 1 ? 1 : undefined);
+  const workspaceId = run.writingWorkspaceId ?? run.result?.screenplayId;
+  if (!workspaceId || !episode || episode > run.brief.episodeCount)
+    return { text: "请指定要继续制作的集数，本轮没有提交视频。" };
+  const episodeId = String(episode),
+    unitKey = "episode-" + episode;
+  const script = await prisma.writingArtifact.findFirst({
+    where: {
+      workspaceId,
+      kind: "script",
+      unitKey,
+      stale: false,
+      workspace: { userId, deletedAt: null, version: run.writingVersion },
+    },
+    select: { currentRevisionId: true },
+  });
+  const revisionId = script?.currentRevisionId;
+  if (!revisionId) return { text: changed };
+  const scope = "standalone:script-" + revisionId;
+  const source = await prisma.timedStoryboardRevision.findFirst({
+    where: { userId, scope },
+    orderBy: { version: "desc" },
+  });
+  const doc = source && timedDocumentSchema.parse(source.document);
+  const board = doc?.boards[0];
+  if (
+    !source ||
+    !doc?.screenplay ||
+    doc.screenplay.workspaceId !== workspaceId ||
+    doc.screenplay.revisionId !== revisionId ||
+    doc.screenplay.unitKey !== unitKey ||
+    doc.boards.length !== 1 ||
+    board?.episodeId !== episodeId ||
+    !board.scenes.some((s) => s.segments.length)
+  )
+    return {
+      text: `第 ${episode} 集没有与当前正文绑定的分镜，请先生成并保存本集分镜。`,
+    };
+  const prior = await findEpisodeWorkbench(userId, source.id, episodeId);
+  const base = { command: intent.command, episode };
+  const status = intent.command === "status";
+  if (!prior && status)
+    return { text: `第 ${episode} 集已保存分镜，尚未开始生成视频。` };
+  if (!prior && intent.episodeVideoHash) return { text: changed };
+  await verifyDirectorSource(userId, doc);
+  const assets = await creationAssets(userId, run);
+  const assetIds = new Set(assets.map((a) => a.id));
+  const style = episodeStyle(run.brief.style, doc.screenplay.style);
+  const live = resolveStyleId(style) === "realistic";
+  const { ages: voiceAges, aliases } = await characterDetails(
+    userId,
+    assets,
+    workspaceId
+  );
+  const lookup = episodeForReferences(board, aliases);
+  const time =
+    "按第 " +
+    source.version +
+    " 版分镜的实际时长 " +
+    Number((board.durationMs / 1000).toFixed(3)) +
+    " 秒核对，保留 " +
+    board.scenes.flatMap((s) => s.segments).length +
+    " 个片段。";
+  // 只补齐仍是原始导入的片段卡。人工修改、已有订单、来源变更一律不替换。
+  const existing =
+    prior && !status && !intent.episodeVideoHash
+      ? await readVideoBoardWorkspace(userId, prior.projectId, prisma, false)
+      : undefined;
+  const missing = existing?.document.cards.some((c) => !c.references.length);
+  const recover =
+    existing && prior && missing
+      ? {
+          projectId: prior.projectId,
+          fingerprint: stableHash([
+            existing.version,
+            existing.document,
+            existing.episodeSource,
+          ]),
+        }
+      : undefined;
+  if (recover && existing) {
+    const linked = existing.episodeSource;
+    if (
+      existing.version !== 1 ||
+      linked?.revisionId !== source.id ||
+      linked.episodeId !== episodeId ||
+      linked.scope !== scope ||
+      linked.segments?.length !== existing.document.cards.length ||
+      existing.document.cards.some(
+        (c, i) =>
+          c.id !== linked.segments?.[i].cardId ||
+          c.references.some((r) => !r.assetId || !assetIds.has(r.assetId))
+      ) ||
+      (await listVideoBoardGenerations(userId, recover.projectId)).groups.length
+    )
+      return {
+        text: "画板已有修改、制作记录或其他来源的参考图。请在原画板核对缺图的片段，已保留现有内容，未扣费。",
+        href: prior?.href,
+      };
+  }
+  if (intent.episodeAssetHash && prior && !recover) return { text: changed };
+  let beforeBind: ((tx: Prisma.TransactionClient) => Promise<void>) | undefined;
+  if (!prior || recover) {
+    const plan = await proposeImages(userId, lookup, assets, prisma);
+    if (plan.blocked.length)
+      return {
+        text: `第 ${episode} 集的${plan.blocked.join("、")}需要核对参考图版本、审核或原任务回执。请在资产库处理后继续，未扣费。`,
+        href: "/asset-creation",
+      };
+    const fingerprint = (value: typeof plan) =>
+      stableHash([
+        run.id,
+        source.id,
+        episode,
+        base.command,
+        recover,
+        [...aliases].sort(),
+        value,
+      ]);
+    if (
+      intent.episodeAssetHash &&
+      intent.episodeAssetHash !== fingerprint(plan)
+    )
+      return { text: changed };
+    if (!plan.pending.length && !plan.approved.length)
+      return {
+        text: "本集没有可关联的参考图，请先在创作 Agent 核对本剧出镜人物和场景的候选图。未扣费。",
+      };
+    const needsConfirmation =
+      !!plan.pending.length ||
+      !!recover ||
+      !!intent.episodeAssetHash ||
+      intent.previewOnly;
+    if (needsConfirmation && !intent.episodeAssetHash) {
+      const requested = new Set(
+        videoBoardAssetRequests([board])
+          .flat()
+          .filter((x) => x.kind === "character")
+          .map((x) => x.name)
+      );
+      const links = [...aliases].filter(([label]) => requested.has(label));
+      const names = links.length
+        ? "本剧角色对应：" +
+          links.map(([label, name]) => label + " → " + name).join("、") +
+          "。"
+        : "";
+      const gaps = plan.missing.length
+        ? "未匹配参考图的项目：" +
+          plan.missing.join("、") +
+          "。如需补图，请先告诉我。"
+        : "";
+      const images = [
+        ...plan.pending.map((p) => ({
+          name: p.name,
+          mediaId: p.mediaId,
+          purpose: p.scope.purpose,
+        })),
+        ...plan.approved,
+      ];
+      return {
+        text: `第 ${episode} 集，${time}${names}${gaps}请核对以下 ${images.length} 张参考图。${recover ? "确认后在原画板补齐引用，保留原版和片段顺序。" : ""}${plan.pending.length ? "确认会将未选定的图片设为主图，按所列用途审核通过。" : ""}随后逐段关联并核价，本步不扣积分。视频费用需另行确认。`,
+        episodeImages: images.map((p) => ({
+          name: p.name,
+          purpose: p.purpose,
+          image:
+            "/api/asset-media/" + encodeURIComponent(p.mediaId) + "/content",
+        })),
+        pending: { ...base, episodeAssetHash: fingerprint(plan) },
+      };
+    }
+    if (needsConfirmation)
+      beforeBind = async (tx) => {
+        for (const id of plan.pending.map((p) => p.assetId).sort())
+          await lockAsset(tx, userId, id);
+        if (
+          fingerprint(await proposeImages(userId, lookup, assets, tx)) !==
+          intent.episodeAssetHash
+        )
+          throw new Error(changed);
+        for (const p of plan.pending) {
+          if (p.select)
+            await selectAssetMediaInTransaction(tx, userId, p.assetId, {
+              variantId: p.variantId,
+              mediaId: p.mediaId,
+              expectedSelectionVersion: p.version,
+            });
+          await reviewAssetMediaInTransaction(tx, userId, p.assetId, {
+            mediaId: p.mediaId,
+            scope: p.scope,
+            status: "approved",
+            viewed: true,
+            note: `作者在创作 Agent 确认第 ${episode} 集参考图，分镜 v${source.version}。`,
+          });
+        }
+      };
+  }
+  const { projectId, href } =
+    (recover ? undefined : prior) ??
+    (await openEpisodeWorkbench(
+      userId,
+      scope,
+      { episodeId, expectedVersion: source.version },
+      { assetIds, beforeBind, style, voiceAges, aliases, recover }
+    ));
+  const workspace = await readVideoBoardWorkspace(
+    userId,
+    projectId,
+    prisma,
+    false
+  );
+  const cards = workspace.document.cards;
+  const linked = workspace.episodeSource;
+  if (
+    status &&
+    linked?.revisionId === source.id &&
+    cards.some((c) => !c.references.length)
+  ) {
+    const absent = cards.filter((c) => !c.references.length).length;
+    return {
+      text:
+        "第 " +
+        episode +
+        " 集已有 " +
+        cards.length +
+        " 段，其中 " +
+        absent +
+        " 段尚未关联参考图。请让我核对本集参考图和报价。",
+      href,
+    };
+  }
+  if (
+    linked?.revisionId !== source.id ||
+    linked.episodeId !== episodeId ||
+    linked.scope !== scope ||
+    linked.segments?.length !== cards.length ||
+    cards.some(
+      (c, i) =>
+        c.id !== linked.segments?.[i].cardId ||
+        !c.references.length ||
+        c.references.some(
+          (r) => r.type !== "image" || !r.assetId || !assetIds.has(r.assetId)
+        )
+    )
+  )
+    return {
+      text: "画板与当前分镜或本集参考图不一致，请打开画板核对后再继续。",
+      href,
+    };
+  const receipt = {
+    href,
+    nodeId: "video:" + episode,
+    intent: base,
+    episodeBoard: { projectId, episode, revisionId: source.id },
+  };
+  const { groups } = await listVideoBoardGenerations(userId, projectId);
+  const legacy = cards.some((c) =>
+    c.prompt.endsWith("\n" + CREATION_PICTURE_ONLY)
+  );
+  const conflicts = live
+    ? cards.flatMap((c, i) =>
+        conflictsWithLiveAction(c.prompt.split(/\n镜头\s*1[（：]/u)[0])
+          ? [i + 1]
+          : []
+      )
+    : [];
+  const warning = conflicts.length
+    ? "第 " + conflicts.join("、") + " 段的画风指令与真人实拍冲突。"
+    : "";
+  const retake =
+    legacy && intent.command === "video" && groups.length
+      ? await quoteNativeRetake(
+          userId,
+          projectId,
+          workspace,
+          doc,
+          style,
+          voiceAges
+        )
+      : undefined;
+  if (
+    groups.length &&
+    legacy &&
+    !retake &&
+    intent.command !== "export" &&
+    !groups.some((g) => g.status === "PROCESSING" || g.status === "UNKNOWN")
+  ) {
+    return {
+      ...receipt,
+      text:
+        warning +
+        "原订单要求无声画面，无法保证对白。原片和审核均已保留，未提交新任务。" +
+        (intent.command === "video"
+          ? "请核对画板编辑、候选或已采用的片段。"
+          : "如需带原声的版本，请告诉我重新制作本集视频。"),
+    };
+  }
+  if (!groups.length && !status && (conflicts.length || legacy))
+    return {
+      ...receipt,
+      text: warning + "请先核对旧画板的画风和声音要求，本轮未提交。",
+    };
+  if (!retake && (groups.length || status)) {
+    const completed = cards.filter((c) =>
+      groups.some(
+        (g) =>
+          g.cardId === c.id &&
+          g.cardVersion === c.version &&
+          g.results.some((r) => r.status === "COMPLETED")
+      )
+    ).length;
+    const unknown = groups.some((g) =>
+      g.results.some((r) => r.status === "UNKNOWN")
+    );
+    const active = groups.some((g) => g.status === "PROCESSING");
+    if (
+      !unknown &&
+      !active &&
+      !status &&
+      intent.command === "export" &&
+      completed === cards.length
+    ) {
+      // 只接续已确认的候选。缺段、有多个选择、人工调整过顺序时，绝不替作者猜选或覆盖。
+      const quality = await readQuality(userId, projectId);
+      const selected = cards.map((card, i) => {
+        const adopted = quality.clips[i];
+        const available = groups
+          .filter((g) => g.cardId === card.id && g.cardVersion === card.version)
+          .flatMap((g) => g.results.filter((r) => r.status === "COMPLETED"))
+          .flatMap((r) => {
+            const review = quality.reviews.find(
+              (q) => q.kind === "candidate" && q.targetId === r.id
+            );
+            return review?.status === "completed" && review.decision?.approved
+              ? [{ reviewId: review.id, resultId: r.id }]
+              : [];
+          });
+        if (adopted)
+          return adopted.cardId === card.id
+            ? available.find((r) => r.resultId === adopted.resultId)
+            : undefined;
+        return available.length === 1 ? available[0] : undefined;
+      });
+      if (quality.clips.length > cards.length || selected.some((r) => !r))
+        return {
+          ...receipt,
+          text:
+            warning +
+            (legacy
+              ? "原订单要求无声画面，如需同期对白请告诉我重新制作本集视频。"
+              : "") +
+            "整集尚未合成。请逐段核对审核结果和候选选择，确保每段有一版已确认的候选、时间线与分镜顺序一致。原剪辑已保留。",
+        };
+      let version = quality.timelineVersion;
+      for (const choice of selected.slice(quality.clips.length)) {
+        if (!choice) throw new Error(changed);
+        const timeline = await adoptVideoBoardResult(userId, projectId, {
+          ...choice,
+          expectedTimelineVersion: version,
+          operationId: "agent-" + stableHash([requestId, choice]),
+        });
+        if ("conflict" in timeline)
+          return { ...receipt, text: "片段与已有剪辑重叠，请先核对时间线。" };
+        version = timeline.version;
+      }
+      const exported = await exportCreationEpisode(
+        userId,
+        projectId,
+        episode,
+        requestId,
+        version
+      );
+      if (exported.exportTaskId)
+        return {
+          ...exported,
+          episodeBoard: receipt.episodeBoard,
+          intent: base,
+        };
+      return {
+        ...receipt,
+        text: exported.text + " 请先核对并采用各段候选，确认时间线已覆盖本集。",
+      };
+    }
+    return {
+      ...receipt,
+      text:
+        `第 ${episode} 集已生成 ${completed}/${cards.length} 段。` +
+        (unknown
+          ? "原任务回执待核对，请先续查原任务。"
+          : active
+            ? "正在制作，请稍后查看原任务。"
+            : !groups.length
+              ? "尚未提交视频。"
+              : completed === cards.length
+                ? "请核对各段候选，确认后告诉我合成整集。"
+                : "请在画板查看各段回执，未重复提交。"),
+    };
+  }
+  const { preflight } = await readVideoBoardPreflight(userId, projectId);
+  const budget = retake?.budget ?? preflight.summary.estimatedCredits;
+  if (
+    (!retake && preflight.status !== "ready") ||
+    budget === null ||
+    (!retake && preflight.summary.ready !== cards.length) ||
+    preflight.sources.boardVersion !== workspace.version
+  )
+    return {
+      ...receipt,
+      text:
+        `第 ${episode} 集尚未提交。` +
+        (preflight.blockers[0]?.message ?? changed),
+    };
+  const config = await getUserVideoConfig(userId);
+  if (
+    !config ||
+    cards.some(
+      (c) => c.videoConfigId || (c.candidateCount && c.candidateCount !== 1)
+    ) ||
+    workspace.document.defaults.videoConfigId
+  )
+    return {
+      ...receipt,
+      text: "画板使用单独指定的模型或多候选设置，请在本集画板核对后提交。",
+    };
+  const hash = stableHash([
+    userId,
+    run.id,
+    source.id,
+    projectId,
+    base,
+    preflight.manifestHash,
+    workspace.version,
+    config.protocol,
+    config.model,
+    budget,
+    retake?.revision,
+  ]);
+  if (!intent.episodeVideoHash) {
+    const proposed = retake?.revision.document.cards ?? cards;
+    const aliases = [
+      ...new Set(
+        proposed.flatMap((c) =>
+          parseVideoBoardMentions(c.prompt, c.references)
+            .occurrences.filter((o) => o.type === "image" && o.referenceId)
+            .map((o) => o.alias)
+        )
+      ),
+    ];
+    const names = [
+      ...new Set(
+        proposed.flatMap((c) =>
+          c.references.filter((r) => r.type === "image").map((r) => r.name)
+        )
+      ),
+    ];
+    const mediaSummary = proposed.flatMap((c, i) => {
+      if (!c.muse) return [];
+      const refs = museLabels(c.muse.media).map(
+        ({ ref, label }) =>
+          label + " " + ref.name + (ref.role ? "（" + ref.role + "）" : "")
+      );
+      if (c.muse.mode)
+        refs.push(c.muse.mode === "edit" ? "编辑原片" : "从原片续拍");
+      if (c.muse.endImageId) refs.push("首尾帧引导");
+      return ["第 " + (i + 1) + " 段 " + refs.join("、")];
+    });
+    const links = aliases.length
+      ? "提示词按镜头引用" + aliases.join("、")
+      : "已逐段关联" + names.join("、");
+    return {
+      ...receipt,
+      text:
+        (retake
+          ? warning +
+            "原订单按无声画面制作。确认后会保存新版画板，保留原片及历史，重新生成全部片段。这是新增费用。"
+          : "") +
+        (mediaSummary.length ? mediaSummary.join("\n") + "\n" : "") +
+        time +
+        `第 ${episode} 集${links}，共 ${cards.length} 段。${screenStyle(style)}视频直接生成普通话对白与现场声，不另配音。使用 ${config.protocol === "muse2api" ? "Muse Video 2.0" : config.model}，每段生成 1 版，最多 ${budget} 积分。片段完成后请逐段核对声线、台词和画面，确认候选后我会按分镜顺序采用并合成整集。请确认本次视频费用。`,
+      pending: { ...base, budget, episodeVideoHash: hash },
+    };
+  }
+  if (hash !== intent.episodeVideoHash || budget !== intent.budget)
+    return { ...receipt, text: changed };
+  await submitVideoBoardGeneration(
+    userId,
+    projectId,
+    {
+      operationId: "creation:" + requestId,
+      expectedVersion: workspace.version,
+      cardIds: cards.map((c) => c.id),
+    },
+    {
+      budget,
+      model: config.model,
+      protocol: config.protocol ?? "",
+      scope,
+      sourceId: source.id,
+      document: doc,
+      revision: retake?.revision,
+    }
+  );
+  return {
+    ...receipt,
+    text: `第 ${episode} 集 ${cards.length} 段视频已提交，最多 ${budget} 积分。可打开本集画板查看每段回执，完成后核对候选并合成整集。`,
+  };
+}

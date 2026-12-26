@@ -24,6 +24,7 @@ export interface DramaScriptInput {
   genre?: string;
   /** 时长（秒），默认 90 */
   durationSec?: number;
+  secondsRange?: import("@/lib/creation-duration").SecondsRange;
   /** 画幅，默认 9:16 */
   aspectRatio?: string;
   /** 风格，默认 anime */

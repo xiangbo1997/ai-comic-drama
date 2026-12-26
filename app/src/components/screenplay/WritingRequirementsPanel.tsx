@@ -1,5 +1,6 @@
 "use client";
 
+import { timingLabel } from "@/lib/creation-duration";
 import { useState, type ReactNode } from "react";
 import { currentReview } from "@/lib/screenplay/contracts";
 import {
@@ -254,7 +255,7 @@ export function WritingRequirementsPanel({
             <p className="text-muted-foreground">
               {specificationLabel({ ...settings, specification })}
               {specification.medium === "short_drama" &&
-                ` · 单集 ${specification.targetEpisodeSeconds} 秒`}
+                ` · 单集 ${timingLabel(specification)}`}
               {` · ${previewSettings.wordsPerUnit} 字/单元`}
             </p>
           </div>

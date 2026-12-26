@@ -49,6 +49,19 @@ afterEach(() => {
 });
 
 describe.each(protocols)("%s LLM禁重试从门面透传到实际传输层", (protocol) => {
+  it("将本轮明确指定的输出上限发送给所选协议", async () => {
+    safeFetchMock.mockResolvedValueOnce(success(protocol));
+    await chatCompletion(messages, {
+      config: config(protocol),
+      maxTokens: 12345,
+    });
+    const body = JSON.parse(safeFetchMock.mock.calls[0][1].body);
+    expect(
+      protocol === "gemini"
+        ? body.generationConfig?.maxOutputTokens
+        : body.max_tokens
+    ).toBe(12345);
+  });
   it("disableRetries=true时503只提交一次", async () => {
     safeFetchMock.mockImplementation(
       async () =>
@@ -104,5 +117,90 @@ it("环境配置回退路径同样遵守disableRetries", async () => {
   );
   const options = { disableRetries: true };
   await expect(chatCompletion(messages, options)).rejects.toThrow("503");
+  expect(safeFetchMock).toHaveBeenCalledOnce();
+});
+
+it("全剧规划达到上限且没有正文时仍保留明确的截断原因", async () => {
+  safeFetchMock.mockResolvedValueOnce(
+    Response.json({ choices: [{ message: {}, finish_reason: "length" }] })
+  );
+  await expect(
+    chatCompletion(messages, {
+      config: config("openai"),
+      disableRetries: true,
+      maxTokens: 14000,
+    })
+  ).rejects.toMatchObject({
+    name: "TruncatedOutputError",
+    finishReason: "length",
+    requestedMaxTokens: 14000,
+    partialContent: "",
+  });
+  expect(safeFetchMock).toHaveBeenCalledOnce();
+});
+
+it("仅分镜请求严格结构化输出，回传请求编号，普通对话保持原协议", async () => {
+  const onRequestId = vi.fn();
+  const res = success("openai");
+  res.headers.set("x-request-id", "req_story-42");
+  safeFetchMock
+    .mockResolvedValueOnce(res)
+    .mockResolvedValueOnce(success("openai"));
+  const schema = {
+    type: "object",
+    properties: {},
+    required: [],
+    additionalProperties: false,
+  };
+  await chatCompletion(messages, {
+    config: config("openai"),
+    jsonResponse: { schema, onRequestId },
+  });
+  expect(
+    JSON.parse(safeFetchMock.mock.calls[0][1].body).response_format
+  ).toMatchObject({
+    type: "json_schema",
+    json_schema: { strict: true, schema },
+  });
+  expect(onRequestId).toHaveBeenCalledWith("req_story-42");
+  await chatCompletion(messages, { config: config("openai") });
+  expect(
+    JSON.parse(safeFetchMock.mock.calls[1][1].body).response_format
+  ).toBeUndefined();
+});
+
+it("分镜流式进度只发长度，响应没有结束标记时不自动重试", async () => {
+  const report = vi.fn(async (_chars: number) => {});
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  const frame =
+    "data: " +
+    JSON.stringify({ choices: [{ delta: { content: "原文私密" } }] }) +
+    "\n\n";
+  const stream = new ReadableStream(
+    {
+      pull(controller) {
+        clock.mockReturnValue(start + 16000);
+        controller.enqueue(new TextEncoder().encode(frame));
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 }
+  );
+  safeFetchMock.mockResolvedValueOnce(
+    new Response(stream, { headers: { "Content-Type": "text/event-stream" } })
+  );
+  await expect(
+    chatCompletion(messages, {
+      config: config("openai"),
+      stream: true,
+      disableRetries: true,
+      jsonResponse: { objectOnly: true, onProgress: report },
+    })
+  ).rejects.toThrow("完成标记");
+  expect(report).toHaveBeenCalledWith(4);
+  expect(
+    JSON.parse(safeFetchMock.mock.calls[0][1].body).response_format
+  ).toEqual({ type: "json_object" });
   expect(safeFetchMock).toHaveBeenCalledOnce();
 });

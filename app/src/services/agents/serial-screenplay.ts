@@ -1,3 +1,4 @@
+import { timingGuidance } from "@/lib/creation-duration";
 import { directorPolicy } from "../director-pipeline";
 import {
   audienceDirection,
@@ -9,6 +10,11 @@ import {
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { checkTextSafety } from "@/lib/content-safety";
 import { chatCompletion, LONG_FORM_LLM_TIMEOUT_MS } from "@/services/ai";
+import {
+  creationMaxTokens,
+  PLANNING_TIMEOUT_MS,
+  type CreationRetry,
+} from "../creation-model-budget";
 import { bundledWritingSkill } from "@/services/screenplay/builtin-skills";
 
 import type { CreationBrief } from "@/lib/creation-agent";
@@ -31,7 +37,12 @@ import {
 import { stableHash } from "@/lib/stable-hash";
 import { QUALITY_RULES } from "@/lib/screenplay/quality-review";
 
-export type SerialModel = { userId: string; configId: string; modelId: string };
+export type SerialModel = {
+  userId: string;
+  configId: string;
+  modelId: string;
+  retry?: CreationRetry;
+};
 export async function serialScreenplayCall(
   model: SerialModel,
   phase: "director" | "write" | "audit" | "revise" | "rate",
@@ -71,9 +82,15 @@ export async function serialScreenplayCall(
       config,
       model: config.model,
       stream: config.protocol === "openai",
-      timeoutMs: LONG_FORM_LLM_TIMEOUT_MS,
+      timeoutMs:
+        phase === "director" ? PLANNING_TIMEOUT_MS : LONG_FORM_LLM_TIMEOUT_MS,
       redactObservability: true,
-      maxTokens: 8192,
+      // 规划按全剧分配，分集编写和独立审读继续按批次处理。
+      maxTokens: creationMaxTokens(
+        config,
+        phase === "director" ? "planning" : "normal",
+        model.retry
+      ),
       temperature: phase === "audit" || phase === "rate" ? 0.2 : 0.78,
     }
   );
@@ -87,7 +104,8 @@ export function writeSerialBatch(
   brief: string,
   numbers: number[],
   previous: string,
-  seconds = 75
+  seconds = 75,
+  flexible = false
 ) {
   const scope = numbers.map((n) => "第" + n + "集").join("、");
   const beats = brief
@@ -99,10 +117,9 @@ export function writeSerialBatch(
       "照逐集规划写完整可拍正文。写前核上集尾的最后动作、本集出场人物分别知道什么、伏笔首次出现和兑现所在集、钱款与关键物件现在哪儿、谁在用。关键信息不可凭空推断，唤起回忆要先有具体触发。原话锁定处逐字保留。" +
       "只输出指定集号。每集第一行严格为第N集《短标题》（N用阿拉伯数字），次行写内外景、地点、时间，再按顺序写每个动作和台词，动作每行以△开头，对白每句单独一行用角色全名加全角冒号。用空行分镜组。禁止Markdown、秒数、旁白解释、评价、标注钩子。每集开头3秒一个立刻改变处境的可见动作或极短一句。安排4至6个有空间调度的镜组，给演员有变化的反应、潜台词、具体生活细节和打断，结尾卡在下一步行动或关系变化。不要只站着一问一答、不要重复提问、不要人物轮流讲道理、不要复述前情。人物说话要听得出谁是谁，保证动线、道具归属和知情顺序。前集悬念用新动作接，不重说上一句。不连续几集用同一种对质逼问。把角色舍不得放手的东西写在前面，让他为眼前的决定失去它，再看他是否真变了。按每秒约2.5个汉字落台词，给动作和表情留时间。写出能让观众揪心、想留言的场面。以规划为边界，候选情节须自然可信。",
     brief,
-    targetDialogueCharacters: [
-      Math.round(seconds * 1.6),
-      Math.round(seconds * 2.05),
-    ],
+    targetDialogueCharacters: flexible
+      ? undefined
+      : [Math.round(seconds * 1.6), Math.round(seconds * 2.05)],
     numbers,
     previous,
     currentEpisodes: beats,
@@ -122,13 +139,32 @@ function numberedScripts(drafts: SerialDraft[]) {
 export function auditSerialDrafts(
   model: SerialModel,
   brief: string,
-  drafts: SerialDraft[]
+  drafts: SerialDraft[],
+  retryIssue?: string
 ) {
+  const numbered = numberedScripts(drafts);
   return serialScreenplayCall(model, "audit", {
+    retryIssue,
+    outputContract: {
+      instructions: `只返回一个 JSON 对象，items 数组按下列集号顺序共 ${drafts.length} 条。每条必须有 episode、line、verdict、fix 四个字段。line 只能从本集 eligibleLines 中选择一个整数，必须是能支持结论的原文行号。verdict 必须为至少四字的字符串。无必改项时 fix 必须是空字符串，不可省略，禁止附加 quote 字段。`,
+      episodes: numbered.map(({ episode, lines }) => ({
+        episode,
+        eligibleLines: lines
+          .filter(
+            ([n, text]) =>
+              Number(n) >= 2 &&
+              typeof text === "string" &&
+              text.length >= 4 &&
+              text.length <= 160 &&
+              /^(?:△|[^【\s：:]{1,18}[：:])/u.test(text)
+          )
+          .map(([n]) => n),
+      })),
+    },
     assignment:
-      "你是独立终审。逐集读实际正文，尤其核对前一集尾六行与后一集头六行的地点、人物、手机及提及的消息究竟有没有出现，按播出前的严格编剧审读要求，不迎合作者。核首3秒、冲突和代价、集尾钩子兑现、人物动机及知情、对白口吻、时序、钱款、道具和分镜可拍性。尤其检查相邻集跳步和重复，前三集留人，终集回收。speechSeconds仅为对白估秒，实际时长、拍摄或法务需另核。规划是写作意图，不能当作已演出的证据。每条必改在下结论前必须用全文反查，排除其他集已建立或兑现的内容。人物撒谎不等同于剧本矛盾。不能靠追加凭证、操作、台词讲解来代替亲人之间的冲突。逐项区分剧情设下的疑问与漏洞、有意延迟兑现与忘记交代。把不同人物不同目的的行程分开核对。若发现因果断裂、听不懂、动机缺失、对白超时、钩子失约或缺少必要的选择和后果，必须指出具体位置及损害。纯偏好和制作待核对项写入verdict。只输出JSON对象，items数组按集序每集一条，字段episode数字，line为本集lines中最能支持结论的一行完整台词或关键动作的单个正整数行号，禁止输出引文，系统提取原文。verdict用30字左右短句写该集冲突、兑现或缺口，fix用80字以内只写影响理解、情绪、连贯或可拍性的具体必改意见及修法，没有则空字符串。问题只落在应修集，逐项可执行。不要改写整稿，不给评级。",
+      "你是独立终审。逐集读实际正文，尤其核对前一集尾六行与后一集头六行的地点、人物、手机及提及的消息究竟有没有出现，按播出前的严格编剧审读要求，不迎合作者。核首3秒、冲突和代价、集尾钩子兑现、人物动机及知情、对白口吻、时序、钱款、道具和分镜可拍性。尤其检查相邻集跳步和重复，前三集留人，终集回收。speechSeconds仅为对白估秒，实际时长、拍摄或法务需另核。规划是写作意图，不能当作已演出的证据。每条必改在下结论前必须用全文反查，排除其他集已建立或兑现的内容。人物撒谎不等同于剧本矛盾。不能靠追加凭证、操作、台词讲解来代替亲人之间的冲突。逐项区分剧情设下的疑问与漏洞、有意延迟兑现与忘记交代。把不同人物不同目的的行程分开核对。若发现因果断裂、听不懂、动机缺失、重复对白挤占关键动作、钩子失约或缺少必要的选择和后果，必须指出具体位置及损害。纯偏好和制作待核对项写入verdict。只输出JSON对象，items数组按集序每集一条，字段episode数字，line为本集lines中最能支持结论的一行完整台词或关键动作的单个正整数行号，禁止输出引文，系统提取原文。verdict用30字左右短句写该集冲突、兑现或缺口，fix用80字以内只写影响理解、情绪、连贯或可拍性的具体必改意见及修法，没有则空字符串。问题只落在应修集，逐项可执行。不要改写整稿，不给评级。",
     brief,
-    drafts: numberedScripts(drafts),
+    drafts: numbered,
   });
 }
 
@@ -142,6 +178,7 @@ export async function directSerialStory(
   const result = await serialScreenplayCall(model, "director", {
     assignment: `你是主 Agent。先以总导演身份分析受众、核验用户历次意图、原稿、上轮问题和创作取舍，负责本轮全部创作决策。${research ? audienceDirection : "不声称已联网。"}按最新要求写成${brief.episodeCount}集独立候选。先用简洁的话交代哪些选择有公开资料支持，哪些是创作判断。给编剧锁定人物口吻、情感主轴、关键物件、不可改动的事实、片长和结局。再依次每行以第N集开头（N用阿拉伯数字，行首不用列表符、空格、加粗）写出标题、开场、阻力、主动选择、情绪后果和下一集承接。每集只占一行。若作者要求保留原话，在全部分集规划后按出场顺序逐句另起行写【原话N】角色名：原台词（N为该集阿拉伯数字，逐字取自原稿，无此要求不要写）。交代关键物件及知情者，安排阻力方主动行动、动机和当场付出的代价。不得跳集或提前透支，末集兑现。不要空转、口号、重复问账或强行洗白。规划控制在5000字内，不写正文。资料按最新作者要求优先。`,
     brief,
+    timing: brief.secondsRange && timingGuidance(brief.secondsRange),
     profile,
     source,
     research,
@@ -181,6 +218,16 @@ function needsRepairGuidance(state: SerialState) {
     (state.reports.length > 1 || !!last?.ratings) &&
     last?.digest !== state.repairGuidance?.digest &&
     last?.digest === stableHash(state.drafts)
+  );
+}
+
+/** 为规划和返修分析留出完整调用时间及一分钟保存时间，其他批次保持原租期。 */
+export function serialLeaseUntil(state: SerialState) {
+  const planning = !state.plan || needsRepairGuidance(state);
+  return (
+    Date.now() +
+    (planning ? PLANNING_TIMEOUT_MS : LONG_FORM_LLM_TIMEOUT_MS) +
+    60_000
   );
 }
 
@@ -261,6 +308,7 @@ export async function nextSerialStep(
           ? "此次逐集审读已过，十维仍有短板。只输出 JSON 对象 {instructions:中文总修法,revisions:[{episode:整数,line:整数,fix:具体修法}]}。逐项说明低分问题如何处理，哪条建议与当前文本冲突。评分引文可能在后果处，须回溯真正需要调整的铺垫或转折。每集最多一条，至少一集，line 为该集需要修改的动作或对白行号。不得为迎合分数把专业说明塞入高潮。"
           : ""),
       brief,
+      timing: brief.secondsRange && timingGuidance(brief.secondsRange),
       plan,
       drafts: replan ? numberedScripts(drafts) : drafts,
       previousIssues: reports
@@ -294,7 +342,9 @@ export async function nextSerialStep(
     ...(audienceProfile(brief.audience + " " + brief.requirements)
       ?.instructions ?? []),
     "遵守主Agent的取舍。前稿及反馈只作素材，时间、人物、物件、承接均以全剧规划和已写集为准。",
-    "单集目标" + brief.seconds + "秒，以最新明确的时长约定为准。",
+    brief.secondsRange
+      ? timingGuidance(brief.secondsRange)
+      : "单集目标" + brief.seconds + "秒，以最新明确的时长约定为准。",
     "交稿前按动作先后再读一遍。查清每句话到底谁在向谁索取什么，谁只听说、谁已确认。道具交接和离场各发生一次，删去前后重复的伸手、递物和解释。新的承诺要留出履行的时间和代价，不得遗漏原稿必保动作。",
     plan,
     ...(pending.length &&
@@ -345,7 +395,7 @@ export async function nextSerialStep(
       // 局部修复后仍有缺口，或结局原话丢失时，交给编剧重排被退回的整场戏。
       const raw = await serialScreenplayCall(model, "revise", {
         assignment:
-          "主编剧。局部修后仍有问题，请通读上下集，只为numbers指定集重新组织完整表演。逐项解决feedback的真实问题，注意context里的前集最后动作与后集开场，逐项确认地点、是否已在手中、是否已说过、是否已离场。改法有冲突时按原话、锁定事实、观众听得懂的当场冲突优先，保住好台词。删手续讲解、重复问账、训话，落实选择和代价。必须逐字保留【原话N】标注的整句台词（去除标记）。每集净对白在单集秒数1.6—2.05倍的汉字数，留足动作。严格按指定顺序，每集首行第N集《原题》，次行场景，每行一个△动作或角色全名加全角冒号的对白。只输出完整正文，禁止Markdown和解释。",
+          "主编剧。局部修后仍有问题，请通读上下集，只为numbers指定集重新组织完整表演。逐项解决feedback的真实问题，注意context里的前集最后动作与后集开场，逐项确认地点、是否已在手中、是否已说过、是否已离场。改法有冲突时按原话、锁定事实、观众听得懂的当场冲突优先，保住好台词。删手续讲解、重复问账、训话，落实选择和代价。必须逐字保留【原话N】标注的整句台词（去除标记）。按作者的时长约定留足动作时间。严格按指定顺序，每集首行第N集《原题》，次行场景，每行一个△动作或角色全名加全角冒号的对白。只输出完整正文，禁止Markdown和解释。",
         brief: assignment,
         numbers,
         feedback: fixes,
@@ -367,7 +417,7 @@ export async function nextSerialStep(
     if (fixes.length) {
       const raw = await serialScreenplayCall(model, "revise", {
         assignment:
-          "你是主编剧。通读全剧，按feedback逐项修好指定集，核对context里的前集结尾和后集开头，其他集只作承接参照。优先让观众听懂人物为什么这样做，保证生活口语、空间、道具及知情顺序。保留已经成立的戏和好台词。意见里的示例仅供参考，先核对问题与涉及的集。不可把台词提早泄露到本集，不照搬违背已锁定事实、口吻或结局的改法。台词符合人物关系与身份，减少重复的操作说明。只输出JSON对象 {edits:[{episode:集号,line:原行号,text:替换后的完整一行}]}。只改必要的行，每行最多改一次。新增内容并入替换行，用换行分隔。删除填空字符串。动作以△开头，台词角色全名加全角冒号。动作和台词之间必须用 JSON 转义换行分隔。不得改标题、漏改、添加解释。每集台词控制在单集目标秒数的1.6到2.05倍汉字，留足动作时间。",
+          "你是主编剧。通读全剧，按feedback逐项修好指定集，核对context里的前集结尾和后集开头，其他集只作承接参照。优先让观众听懂人物为什么这样做，保证生活口语、空间、道具及知情顺序。保留已经成立的戏和好台词。意见里的示例仅供参考，先核对问题与涉及的集。不可把台词提早泄露到本集，不照搬违背已锁定事实、口吻或结局的改法。台词符合人物关系与身份，减少重复的操作说明。只输出JSON对象 {edits:[{episode:集号,line:原行号,text:替换后的完整一行}]}。只改必要的行，每行最多改一次。新增内容并入替换行，用换行分隔。删除填空字符串。动作以△开头，台词角色全名加全角冒号。动作和台词之间必须用 JSON 转义换行分隔。不得改标题、漏改、添加解释。按作者的时长约定留足动作时间。",
         brief: assignment,
         numbers,
         feedback: fixes,
@@ -388,7 +438,8 @@ export async function nextSerialStep(
       assignment,
       numbers,
       JSON.stringify(drafts),
-      brief.seconds
+      brief.seconds,
+      !!brief.secondsRange
     );
     const batch = readSerialBatch(raw, numbers);
     const next = drafts.slice();
@@ -435,14 +486,19 @@ export async function nextSerialStep(
     };
   }
   const items = readSerialAudit(
-    await auditSerialDrafts(model, assignment, drafts),
+    await auditSerialDrafts(model, assignment, drafts, retryIssue),
     drafts
   );
   for (const [i, item] of items.entries()) {
     const required = checkSerialDialogue(plan, drafts[i]);
     if (required) item.fix = [item.fix, required].filter(Boolean).join("\n");
     const seconds = serialSpeechSeconds(drafts[i].text);
-    if (seconds > brief.seconds)
+    if (brief.secondsRange) {
+      if (seconds > brief.secondsRange.max) {
+        const note = ` 口播估计约 ${seconds} 秒，超出建议范围，制作前请试读核对。`;
+        item.verdict = item.verdict.slice(0, 500 - note.length) + note;
+      }
+    } else if (seconds > brief.seconds)
       item.fix = [
         item.fix,
         `仅台词估计约${seconds}秒，已超过${brief.seconds}秒目标，请精简对白，保留动作和冲突。`,
@@ -497,6 +553,7 @@ async function scoreSerialGroups(
         drafts.length >= 12
       );
     const raw = await serialScreenplayCall(model, "rate", {
+      timing: brief.secondsRange && timingGuidance(brief.secondsRange),
       assignment:
         "独立审稿。以全部分集正文核对全剧骨架和实际演出的效果。根据作者要求和当前全部剧本，按rules中分配给你的每个维度各评分一次。不给总评，不推测预期，不能被之前意见影响。通读所有集，核对人物选择、冲突、动机、代价、情绪兑现、开头与结尾、前后集的物件状态及时间。判定缺失前要检索全剧动作与对白。角色的谎话与剧本矛盾分开判断。用作者的目标判断结局兑现与否，区分主冲突应闭合的后果和有意留下的余味。生活剧里借据、钱款、流程等按是否影响理解、收支是否矛盾和角色能否行动来审，别用要求观众查阅明细代替人物可信度，人物口述与可见结果也须相互印证。对分数有影响的问题必须有文本依据，不得用个人偏好、未来拍摄或读演待核代替文本缺陷。严格评判，即使主线成立也要看是否自然可信、能否演出来、是否重复灌输信息。speechSeconds只估对白，另看动作、反应及停顿。每项0到10整数，10为出色且有独特表达，9为强，8为成熟仍有明显改善空间，7及以下有实质短板。只输出JSON对象，ratings数组，key为原规则键名，score为整数，episode与line必须分别为一个正整数，对应指定集中最有代表性的一条正文证据，不能是标题或范围。reason用60至160字写判断及文本依据，improve低于9分必须用200字以内写该集具体改法，其他可空字符串。不要假装实测。",
       evidence:

@@ -1350,7 +1350,7 @@ function BoardEditor({
                     <p className="text-muted-foreground text-xs">
                       本章 {board.durationMs / 1000}s · 单集目标{" "}
                       {board.options.minSec}–{board.options.maxSec} 秒 ·
-                      计划段长 {board.options.clipSec}s ·{" "}
+                      生成段上限 {board.options.clipSec}s ·{" "}
                       {timedSkills[board.options.skill].label}
                     </p>
                   )}
@@ -2021,8 +2021,8 @@ function BoardOptions({
           </select>
         </label>
         <p className="text-muted-foreground text-xs">
-          Muse 单次最多 10 秒，可选 5、6、8、10 秒规划上限。即梦 15
-          秒预设需先切换为普通分镜。成片以实际时长为准。
+          Muse 支持 4–30 秒。按剧情灵活分段，每段不超过所选秒数。即梦 15
+          秒预设固定段长。成片以实际时长为准。
         </p>
         <label>
           节奏

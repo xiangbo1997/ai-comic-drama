@@ -1,3 +1,4 @@
+import { ownedMuseMedia } from "./video-board-muse";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { assertEpisodeAsset } from "./episode-assets";
@@ -140,7 +141,13 @@ async function readEpisodeSource(userId: string, projectId: string, db: Db) {
   if (!projectId.startsWith(EPISODE_BOARD_PREFIX)) return undefined;
   const rows = await db.$queryRaw<
     Array<{ receipt: EpisodeBoardSource }>
-  >`SELECT receipt FROM "VideoBoardOperation" WHERE "boardId"=${projectId} AND "userId"=${userId} AND action='timed-import' LIMIT 1`;
+  >`SELECT COALESCE(link.receipt,original.receipt) AS receipt
+     FROM "VideoBoardOperation" original
+     JOIN "VideoBoard" b ON b.id=original."boardId" AND b."userId"=original."userId"
+     LEFT JOIN "VideoBoardOperation" link ON link."boardId"=b.id AND link."userId"=b."userId"
+       AND link.action='episode-bind' AND link."operationId"=b.version::text
+       AND link.receipt->>'revisionId'=original.receipt->>'revisionId'
+     WHERE original."boardId"=${projectId} AND original."userId"=${userId} AND original.action='timed-import' LIMIT 1`;
   return rows[0]?.receipt;
 }
 export async function readVideoBoardWorkspace(
@@ -216,6 +223,8 @@ export async function validateVideoBoardReferences(
     );
   const issues: VideoBoardReferenceIssue[] = [];
   for (const card of document.cards) {
+    for (const ref of card.muse?.media ?? [])
+      await ownedMuseMedia(db, userId, projectId, ref);
     const mentions = parseVideoBoardMentions(card.prompt, card.references);
     issues.push(
       ...mentions.unresolved.map((mention) => ({
@@ -249,7 +258,7 @@ export async function validateVideoBoardReferences(
         if (ref.mediaId.startsWith("upload:")) {
           const uploads = await db.$queryRaw<
             Array<{ contentHash: string }>
-          >`SELECT "contentHash" FROM "VideoBoardUpload" WHERE "id"=${ref.mediaId.slice(7)} AND "userId"=${userId} AND "projectId"=${projectId}`;
+          >`SELECT "contentHash" FROM "VideoBoardUpload" WHERE "mimeType" LIKE 'image/%' AND "id"=${ref.mediaId.slice(7)} AND "userId"=${userId} AND "projectId"=${projectId}`;
           if (!uploads[0])
             throw new WritingHttpError("上传图片不存在或没有读取权限", 404);
           if (uploads[0].contentHash !== ref.contentHash)
@@ -376,8 +385,10 @@ export async function saveVideoBoardWorkspace(
   userId: string,
   projectId: string,
   input: VideoBoardSave,
-  initialImport?: Prisma.TransactionClient
+  transaction?: Prisma.TransactionClient,
+  mode: "initial" | "revision" = "initial"
 ): Promise<VideoBoardWorkspace> {
+  const initialImport = transaction && mode === "initial";
   const request = videoBoardSaveSchema.parse(input);
   const requestHash = hash(request);
   const write = async (db: Prisma.TransactionClient) => {
@@ -552,14 +563,14 @@ export async function saveVideoBoardWorkspace(
       await db.$executeRaw`INSERT INTO "VideoCard" ("id","boardId","currentVersion","archived") VALUES (${card.id},${projectId},${version},false) ON CONFLICT ("boardId","id") DO UPDATE SET "currentVersion"=EXCLUDED."currentVersion","archived"=false`;
       if (versions.get(card.id)?.version === version) continue;
       await db.$executeRaw`INSERT INTO "VideoCardRevision" ("boardId","cardId","version","document","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify(card)}::jsonb,${inputHash})`;
-      await db.$executeRaw`INSERT INTO "VideoCardInputRevision" ("boardId","cardId","cardVersion","snapshot","issues","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify({ references: card.references, sourceSceneIds: card.sourceSceneIds, sourceSnapshots: card.sourceSnapshots, occurrences: parseVideoBoardMentions(card.prompt, card.references).occurrences })}::jsonb,${JSON.stringify(issues.filter((issue) => issue.cardId === card.id))}::jsonb,${inputHash})`;
+      await db.$executeRaw`INSERT INTO "VideoCardInputRevision" ("boardId","cardId","cardVersion","snapshot","issues","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify({ references: card.references, muse: card.muse, sourceSceneIds: card.sourceSceneIds, sourceSnapshots: card.sourceSnapshots, occurrences: parseVideoBoardMentions(card.prompt, card.references).occurrences })}::jsonb,${JSON.stringify(issues.filter((issue) => issue.cardId === card.id))}::jsonb,${inputHash})`;
     }
     const receipt = await readVideoBoardWorkspace(userId, projectId, db);
     // 回执固化作品版本，候选目录始终按当前权限读取，避免每次保存复制整座个人素材库。
     await db.$executeRaw`INSERT INTO "VideoBoardOperation" ("boardId","userId","action","operationId","requestHash","receipt") VALUES (${projectId},${userId},${action},${request.operationId},${requestHash},${JSON.stringify({ ...receipt, assets: [] })}::jsonb)`;
     return receipt;
   };
-  return initialImport
-    ? write(initialImport)
+  return transaction
+    ? write(transaction)
     : prisma.$transaction(write, { timeout: 30000 });
 }

@@ -83,6 +83,7 @@ const JobZ = z.object({
   idempotencyKey: z.string().regex(/^[a-zA-Z0-9:_-]{1,200}$/),
   expectedVersion: VersionZ,
   auto: z.boolean().optional(),
+  confirmRequirements: z.boolean().optional(),
   budgetLimit: z.number().int().min(1).max(2000).optional(),
   scope: WritingRunScopeZ.nullable().optional(),
   repairBaseReviewId: z.string().min(1).max(128).optional(),

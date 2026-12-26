@@ -1,3 +1,4 @@
+import { SecondsRangeZ } from "@/lib/creation-duration";
 import { resolveReviewEvidence } from "./review-evidence";
 import { repairFields, uniqueRepairMatch } from "./repair-anchors";
 import { z } from "zod";
@@ -116,6 +117,7 @@ export const WritingSpecificationZ = z.discriminatedUnion("medium", [
     medium: z.literal("short_drama"),
     episodeCount: z.number().int().min(1).max(100),
     targetEpisodeSeconds: z.number().int().min(10).max(600),
+    secondsRange: SecondsRangeZ.optional(),
   }),
   z.object({
     medium: z.literal("film"),
@@ -739,9 +741,19 @@ export function validatePlanCoverage(
 }
 export function validateEpisodeText(value: string, number?: number): string[] {
   const issues: string[] = [];
+  // 连续创作稿也使用「场1-1 日内·客厅」「场1-2 次日早晨·卧室」。
+  const headings = Array.from(
+    value.matchAll(
+      /^[ \t　]*(?:场[ \t　]*)?(\d+)[-－—–]\d+[ \t　]+([^\r\n]+)/gm
+    )
+  );
+  const traditional =
+    /^(?:内\/外|内外|内|外)[\s·，,]*(?:日|夜|晨|昏|黄昏|清晨|傍晚)/;
+  const timed =
+    /^[^：:·，,]{0,30}?(?:日|夜|晨|昏|上午|下午|傍晚)(?:内外|内|外)?[·，,]\s*\S/;
   if (
-    !/^\s*\d+[-－—]\d+\s+(?:内|外|内\/外|内外)[\s·，,]*(?:日|夜|晨|昏|黄昏|清晨|傍晚)/m.test(
-      value
+    !headings.some(
+      ([, , heading]) => traditional.test(heading) || timed.test(heading)
     )
   )
     issues.push("缺少传统场次头（如1-1 内 日 客厅）");
@@ -750,7 +762,7 @@ export function validateEpisodeText(value: string, number?: number): string[] {
     issues.push("缺少角色或旁白台词");
   if (
     number !== undefined &&
-    !new RegExp(`^\\s*${number}[-－—]\\d+\\s`, "m").test(value)
+    !headings.some(([, episode]) => Number(episode) === number)
   )
     issues.push(`缺少本集/场${number}的场次编号`);
   if (/(?:未完待续|以下省略|其余同上|待补写|此处省略|\.\.\.续写)/.test(value))
@@ -976,6 +988,34 @@ export function skeletonRevisionIssues(
           (!missing.length || matched.some(isUniqueQuote))),
     };
   });
+}
+
+export function requiresAuthorDecision(issue: WritingReview["issues"][number]) {
+  return (
+    !issue.followUp &&
+    (issue.status === "INSUFFICIENT_EVIDENCE" || issue.repair === "author")
+  );
+}
+
+// 已提交的创作选择只能补充可定位的虚构情节。原审核、事实栏和制作待核项保持不变。
+export function answeredSkeletonIssues(
+  target: WritingArtifactSnapshot | null | undefined,
+  review: WritingReview | null | undefined
+) {
+  if (
+    target?.kind !== "skeleton" ||
+    !review?.quality ||
+    review.status !== "needs_review"
+  )
+    return [];
+  const issues = skeletonRevisionIssues(target, review);
+  const choices = issues.filter(requiresAuthorDecision);
+  if (!choices.length || choices.some((i) => !i.matched.length)) return [];
+  return issues.flatMap((i) =>
+    i.actionable || requiresAuthorDecision(i)
+      ? [{ ...i, id: i.id ?? "issue-" + i.number, actionable: true }]
+      : []
+  );
 }
 
 export function writingRevisionIssues(

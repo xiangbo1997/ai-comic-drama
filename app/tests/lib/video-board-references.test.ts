@@ -413,3 +413,32 @@ describe("video board media references", () => {
     expect(() => replaceVideoBoardMention(prompt, refs, 0, refs[0])).toThrow();
   });
 });
+
+it("Muse 逐镜 @ 使用真实附件槽位，去重、起画重排、前驱偏移与旧任务互不影响", () => {
+  const alt = image("林秀兰", 2, "林秀兰");
+  const images = [refs[0], refs[1], alt, refs[4]];
+  const source = "本镜资产：@林秀兰-2 @云川市酒店宴会厅-1\n@使用林秀兰的声音";
+  const compilerVersion = "video-board-muse-v4" as const;
+  const front = compileVideoBoardPrompt(source, images, {
+    compilerVersion,
+    startImageReferenceId: refs[1].id,
+  });
+  expect(front.attachments).toEqual([refs[1], refs[0]]);
+  expect(front.compiledPrompt.trim()).toBe("本镜资产：@Image1 @Image2");
+  const offset = compileVideoBoardPrompt(source, images, {
+    compilerVersion,
+    slotOffset: 1,
+  });
+  expect(offset.submissionPrompt).toContain("本镜资产：@Image3 @Image2");
+  expect(offset.submissionPrompt).not.toContain("@Audio");
+  for (const version of [
+    "video-board-mentions-v2",
+    "video-board-mentions-v3",
+  ] as const) {
+    expect(
+      compileVideoBoardPrompt(source, images, {
+        compilerVersion: version,
+      }).compiledPrompt.trim()
+    ).toBe("本镜资产：[图2] [图1]");
+  }
+});

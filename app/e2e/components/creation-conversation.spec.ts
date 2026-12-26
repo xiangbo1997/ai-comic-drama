@@ -48,6 +48,868 @@ test("站内跳转到指定项目时直接显示该项目回复", async ({ page 
 });
 
 for (const width of [375, 1440]) {
+  test(`${width}px 新项目隔离旧剧，风格报错后同项目编辑重试`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const message = "按照你的建议来吧";
+    let thread = "";
+    let posts = 0;
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [],
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      const request = route.request();
+      if (request.method() === "POST") {
+        const body = request.postDataJSON();
+        expect(body.thread).toBe(thread);
+        expect(body.sessionId).toBeUndefined();
+        expect(body.message).toBe(message);
+        expect(JSON.stringify(body)).not.toContain("旧剧");
+        posts++;
+        data.turns.push({
+          id: body.requestId,
+          message,
+          status: "processing",
+          activity: "正在核对写作要求、原稿和当前版本…",
+        });
+        return route.fulfill({ status: 202, json: { id: body.requestId } });
+      }
+      const params = new URL(request.url()).searchParams;
+      if (params.get("thread") === "old")
+        return route.fulfill({
+          json: {
+            ...data,
+            turns: [
+              {
+                id: "original",
+                message: "旧剧设定",
+                status: "ready",
+                receipt: { text: "旧剧答复" },
+              },
+            ],
+          },
+        });
+      expect(params.has("session")).toBe(false);
+      thread ||= params.get("thread")!;
+      expect(thread).toMatch(/^new-[a-f0-9-]{36}$/);
+      expect(params.get("thread")).toBe(thread);
+      return route.fulfill({ json: data });
+    });
+    await page.goto(
+      "/creation-conversation.html?project=old&session=12345678-1234-1234-1234-123456789012"
+    );
+    const panel = page.getByRole("region", { name: "Agent 对话" });
+    const log = panel.getByRole("log");
+    const draft = panel.getByRole("textbox");
+    await expect(log).toContainText("旧剧答复");
+    await draft.fill("旧剧草稿");
+    if (width < 768)
+      await panel.getByRole("button", { name: "收起对话" }).click();
+    await page.getByRole("button", { name: "新项目" }).click();
+    await expect(log).toContainText("告诉我你想做什么故事");
+    await expect(draft).toHaveValue("");
+    data.turns.push({
+      id: "failed",
+      message,
+      status: "failed",
+      receipt: {
+        text: "上次整理的风格说明过长，未能建稿。原消息和讨论已保留，可点“编辑并重试”重新发送。",
+      },
+    });
+    await page.reload();
+    await expect(log).toContainText("风格说明过长");
+    await expect(log).not.toContainText("旧剧");
+    await log.getByRole("button", { name: "编辑并重试" }).click();
+    await expect(draft).toHaveValue(message);
+    await panel.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(log).toContainText("正在核对写作要求");
+    await page.reload();
+    await expect(
+      panel.getByRole("button", { name: "正在处理…" })
+    ).toBeDisabled();
+    data.turns[1] = {
+      ...data.turns[1],
+      status: "ready",
+      receipt: { text: "已将《重逢》交给剧本撰写模块。" },
+    };
+    await page.reload();
+    await expect(log).toContainText("已将《重逢》交给剧本撰写模块");
+    expect(posts).toBe(1);
+  });
+
+  test(`${width}px 指定重画在已有图片时仍可确认报价和查看进度`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      turns: [
+        {
+          id: "quoted",
+          message: "她也要四栏",
+          status: "ready",
+          receipt: {
+            text: "刘秀兰四栏图，保留原图。",
+            pending: {
+              command: "assets",
+              budget: 1,
+              regenerate: true,
+              assetNames: ["刘秀兰"],
+              layout: "sheet",
+              allSharedAssets: true,
+            },
+          },
+        },
+      ],
+      nodes: [
+        {
+          type: "asset",
+          id: "asset:1",
+          title: "刘秀兰",
+          image: "/api/asset-media/old/content",
+          detail: "候选图待选择",
+        },
+      ],
+    };
+    let posts = 0;
+    await page.route("**/api/creation-agent/conversation**", async (route) => {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        expect(body).toMatchObject({
+          control: "confirm_quote",
+          quoteTurnId: "quoted",
+        });
+        posts++;
+        data.turns.push({
+          id: body.requestId,
+          status: "ready",
+          message: body.message,
+          receipt: { text: "已提交刘秀兰重画。" },
+        });
+        data.nodes[0].imageStatus = "RUNNING";
+        return route.fulfill({ json: { id: body.requestId } });
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html");
+    await page
+      .getByRole("log")
+      .getByRole("button", { name: "确认重画刘秀兰 · 最多 1 积分" })
+      .click();
+    await expect(page.getByRole("log")).toContainText("已提交刘秀兰重画");
+    await page.reload();
+    if (width < 768)
+      await page.getByRole("button", { name: "收起对话" }).click();
+    const panel = page.getByRole("region", { name: "共享资产", exact: true });
+    await expect(panel).toContainText("已有图片 1/1");
+    await expect(
+      panel.getByRole("button", { name: "正在生成 1 项…" })
+    ).toBeDisabled();
+    data.nodes[0].imageStatus = "UNKNOWN";
+    await expect(panel).toContainText("结果待核对");
+    data.nodes[0].imageStatus = undefined;
+    data.nodes[0].image = "/api/asset-media/new/content";
+    await expect(panel.locator("img")).toHaveAttribute(
+      "src",
+      "/api/asset-media/new/content"
+    );
+    await expect(
+      panel.getByRole("button", { name: /核算补图|确认重画/ })
+    ).toHaveCount(0);
+    expect(posts).toBe(1);
+  });
+  test(`${width}px 旧画布已出图时默认只显示保留项，展开不丢图且刷新可恢复`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      turns: [],
+      canvasSkippedAssetIds: ["cup", "voice"],
+      nodes: ["cup", "lead", "hall", "voice", "ticket"].map((id, i) => ({
+        type: "asset" as const,
+        id: "asset:" + id,
+        title: ["纸杯", "阿梅", "站台", "广播员", "车票"][i],
+        image: "/api/asset-media/" + id + "/content",
+        detail: i === 0 ? "已选主图" : "候选图待选择",
+      })),
+    };
+    let posts = 0;
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      if (route.request().method() !== "GET") posts++;
+      return route.fulfill({ json: data });
+    });
+    const open = async () => {
+      await page.goto("/creation-conversation.html");
+      if (width < 768)
+        await page.getByRole("button", { name: "收起对话" }).click();
+    };
+    await open();
+    const panel = page.getByRole("region", { name: "共享资产", exact: true });
+    const heading = panel.getByRole("heading");
+    await expect(heading).toHaveText("共享资产（3）");
+    await expect(panel).toContainText("已有图片 3/3");
+    await expect(panel.locator("article")).toHaveCount(3);
+    await expect(panel).not.toContainText("纸杯");
+    await expect(panel).not.toContainText("广播员");
+    await panel.getByRole("button", { name: "查看略过的 2 项资产" }).click();
+    await expect(heading).toHaveText("共享资产（5）");
+    await expect(panel).toContainText("已有图片 5/5");
+    await expect(panel.locator("article")).toHaveCount(5);
+    await expect(panel.getByRole("img", { name: "纸杯" })).toHaveAttribute(
+      "src",
+      "/api/asset-media/cup/content"
+    );
+    await expect(panel).toContainText("已选主图");
+    await panel.getByRole("button", { name: "收起略过的资产" }).click();
+    await expect(panel.locator("article")).toHaveCount(3);
+    await panel.getByRole("button", { name: "查看略过的 2 项资产" }).click();
+    await open();
+    await expect(heading).toHaveText("共享资产（3）");
+    data.canvasSkippedAssetIds = null;
+    await expect(panel).toContainText("筛选结果暂时无法读取");
+    await expect(panel.locator("article")).toHaveCount(5);
+    data.canvasSkippedAssetIds = ["cup", "voice"];
+    await expect(heading).toHaveText("共享资产（3）");
+    expect(posts).toBe(0);
+  });
+  test(`${width}px 共享资产补图先核价，刷新保留进度和结果待核对提示`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      turns: [],
+      nodes: [
+        {
+          type: "asset",
+          id: "asset:1",
+          title: "刘秀兰",
+          image: "/api/asset-media/example/content",
+          detail: "候选图待选择",
+        },
+        { type: "asset", id: "asset:2", title: "陈伟" },
+        {
+          type: "asset",
+          id: "asset:3",
+          title: "纸杯",
+          detail: "资产设定已保存",
+        },
+      ],
+    };
+    const posts: string[] = [];
+    await page.route("**/api/creation-agent/conversation**", async (route) => {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        expect(body.control).toBe(
+          posts.length === 0 ? "asset_images" : "confirm_quote"
+        );
+        if (posts.length) expect(body.quoteTurnId).toBe(data.turns.at(-1)?.id);
+        posts.push(body.message);
+        data.turns.push({
+          id: body.requestId,
+          status: "ready",
+          message: body.message,
+          receipt:
+            posts.length === 1
+              ? {
+                  text: "人物采用四栏图。保留陈伟，略过普通道具。为 1 项补图，最多 1 积分。",
+                  decisions: [
+                    {
+                      id: "cup",
+                      assetId: "3",
+                      kind: "prop",
+                      name: "纸杯",
+                      selected: false,
+                      reason: "普通道具随镜生成",
+                      occurrences: 1,
+                      score: 0,
+                      shots: ["1"],
+                    },
+                  ],
+                  pending: {
+                    command: "assets",
+                    budget: 1,
+                    assetDecisionIds: ["2"],
+                    layout: "sheet",
+                  },
+                }
+              : { text: "已提交 1 项资产出图。" },
+        });
+        if (posts.length === 2) data.nodes[1].imageStatus = "QUEUED";
+        return route.fulfill({ json: { id: body.requestId } });
+      }
+      return route.fulfill({ json: data });
+    });
+    const open = async () => {
+      await page.goto("/creation-conversation.html");
+      if (width < 768)
+        await page.getByRole("button", { name: "收起对话" }).click();
+    };
+    await open();
+    const panel = page.getByRole("region", { name: "共享资产", exact: true });
+    await expect(panel).toContainText("已有图片 1/3");
+    await panel.getByRole("button", { name: "核算筛选后补图费用" }).click();
+    await expect(
+      panel.getByRole("button", { name: "确认补图 · 最多 1 积分" })
+    ).toBeEnabled();
+    await expect(panel).toContainText("人物采用四栏图");
+    await open();
+    await expect(panel).toContainText("略过普通道具");
+    expect(posts).toEqual([
+      "只为提取方案保留的共享资产核算补图费用，人物使用四栏图",
+    ]);
+    await panel.getByRole("button", { name: "确认补图 · 最多 1 积分" }).click();
+    await expect(
+      panel.getByRole("button", { name: "正在生成 1 项…" })
+    ).toBeDisabled();
+    await open();
+    await expect(
+      panel.getByRole("button", { name: "正在生成 1 项…" })
+    ).toBeDisabled();
+    data.nodes[1].imageStatus = "UNKNOWN";
+    await expect(panel).toContainText("1 项结果待核对");
+    await expect(
+      panel.getByRole("button", { name: "核算筛选后补图费用" })
+    ).toHaveCount(0);
+    data.nodes[1].imageStatus = undefined;
+    data.nodes[1].image = "/api/asset-media/second/content";
+    await expect(panel).toContainText("已有图片 2/2");
+    await expect(panel).toContainText("筛选保留项无需补图");
+    await expect(
+      panel.getByRole("button", { name: "核算筛选后补图费用" })
+    ).toHaveCount(0);
+    await panel.getByRole("button", { name: "查看略过的 1 项资产" }).click();
+    await expect(panel).toContainText("纸杯");
+    expect(posts).toEqual([
+      "只为提取方案保留的共享资产核算补图费用，人物使用四栏图",
+      "确认共享资产补图 1 积分",
+    ]);
+  });
+
+  test(`${width}px 分镜前审核正文，失败重试与刷新保留段长，通过后单独提交`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const turnId = "11111111-1111-4111-9111-111111111111";
+    const gate = {
+      state: "required" as const,
+      workspaceId: "draft",
+      version: 2,
+    };
+    const receipt: NonNullable<
+      CreationConversation["turns"][number]["receipt"]
+    > = {
+      text: "第 1 集需要先审核当前正文。",
+      clipQuestion: { sourceId: "rev", episode: 1, suggested: 30 },
+      scriptReview: gate,
+    };
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: turnId,
+          message: "本集每段不超过30秒",
+          status: "failed",
+          receipt,
+        },
+      ],
+    };
+    let reviews = 0,
+      sent = 0;
+    await page.route("**/api/screenplays/draft/jobs", (route) => {
+      const body = route.request().postDataJSON();
+      expect(body).toMatchObject({
+        action: "review",
+        artifactKind: "script",
+        unitKey: "episode-1",
+        expectedVersion: 2,
+        auto: false,
+      });
+      if (++reviews === 1)
+        return route.fulfill({
+          status: 409,
+          json: { error: "提交失败，请重试" },
+        });
+      receipt.scriptReview = { ...gate, state: "reviewing", version: 3 };
+      return route.fulfill({ json: { version: 3 } });
+    });
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        expect(body.clipSelection).toEqual({ turnId, clipSec: 30 });
+        sent++;
+        data.turns.push({
+          id: body.requestId,
+          message: body.message,
+          status: "ready",
+          receipt: { text: "分镜已保存" },
+        });
+        return route.fulfill({ json: { id: body.requestId } });
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html");
+    const log = page.getByRole("log");
+    const review = log.getByRole("button", { name: "审核第 1 集正文" });
+    await expect(log.getByText("编辑并重试")).toHaveCount(0);
+    await expect(
+      log.getByRole("link", { name: "查看第 1 集正文" })
+    ).toHaveAttribute("href", "/screenplays/draft?stage=script&unit=episode-1");
+    await review.click();
+    await expect(log).toContainText("提交失败，请重试");
+    await review.click();
+    await expect(
+      log.getByRole("button", { name: "正在审核第 1 集正文…" })
+    ).toBeDisabled();
+    await page.reload();
+    await expect(
+      log.getByRole("button", { name: "正在审核第 1 集正文…" })
+    ).toBeDisabled();
+    expect(sent).toBe(0);
+    receipt.scriptReview = undefined;
+    receipt.text = "第 1 集正文已核对，可以生成分镜。";
+    await expect(log.getByLabel("第 1 集生成段上限")).toHaveValue("30");
+    expect(sent).toBe(0);
+    await log.getByRole("button", { name: "按此上限生成第 1 集分镜" }).click();
+    await expect(log).toContainText("分镜已保存");
+    expect(reviews).toBe(2);
+    expect(sent).toBe(1);
+  });
+
+  for (const choice of ["retry", "stop"] as const)
+    test(`${width}px 正文审核结果未知时在创作对话核对，选择 ${choice} 不重复提交`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 850 });
+      const receipt: NonNullable<
+        CreationConversation["turns"][number]["receipt"]
+      > = {
+        text: "第 1 集没有收到完整的审核报告。分镜段长上限保留为 30 秒。",
+        clipQuestion: { sourceId: "rev", episode: 1, suggested: 30 },
+        scriptReview: {
+          state: "unknown",
+          version: 4,
+          workspaceId: "draft",
+          unknownJob: { id: "job-1", createdAt: "2026-12-25T13:50:51.586Z" },
+        },
+      };
+      const data: CreationConversation = {
+        projects: [],
+        nodes: [],
+        run: null,
+        turns: [{ id: "old", status: "ready", message: "请拆镜头", receipt }],
+      };
+      let attempts = 0,
+        submissions = 0;
+      let finish!: () => void;
+      const delayed = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      await page.route("**/api/creation-agent/conversation**", (route) => {
+        if (route.request().method() !== "GET") submissions++;
+        return route.fulfill({ json: data });
+      });
+      await page.route("**/api/screenplays/draft/jobs", (route) => {
+        submissions++;
+        expect(route.request().postDataJSON()).toMatchObject({
+          expectedVersion: 5,
+          action: "review",
+          unitKey: "episode-1",
+          auto: false,
+        });
+        return route.fulfill({ json: { version: 6 } });
+      });
+      await page.route(
+        "**/api/screenplays/draft/resolve-unknown",
+        async (route) => {
+          expect(route.request().postDataJSON()).toEqual({
+            jobId: "job-1",
+            expectedVersion: 4,
+            decision: choice,
+          });
+          if (++attempts === 1)
+            return route.fulfill({
+              status: 409,
+              json: { error: "记录未更新，请重试" },
+            });
+          await delayed;
+          receipt.scriptReview = {
+            state: "required",
+            version: 5,
+            workspaceId: "draft",
+          };
+          receipt.text =
+            choice === "stop" ? "已停止上次审核。" : "已允许重试。";
+          return route.fulfill({ json: { version: 5 } });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const log = page.getByRole("log");
+      const review = log.getByRole("button", { name: "审核第 1 集正文" });
+      const retry = log.getByRole("button", { name: "我已核对用量，允许重试" });
+      const stop = log.getByRole("button", { name: "保留记录并停止" });
+      await expect(retry).toBeVisible();
+      await page.reload();
+      await expect(log).toContainText("可能重复计费");
+      await expect(log).toContainText("30 秒");
+      await expect(review).toHaveCount(0);
+      await expect(stop).toBeEnabled();
+      const clicked = choice === "retry" ? retry : stop;
+      await clicked.click();
+      await expect(log).toContainText("记录未更新，请重试");
+      await clicked.click();
+      await expect(
+        log.getByRole("button", {
+          name: choice === "retry" ? "正在记录重试选择…" : "正在停止审核…",
+        })
+      ).toBeDisabled();
+      await expect(choice === "retry" ? stop : retry).toBeDisabled();
+      finish();
+      await expect(review).toBeEnabled();
+      await page.reload();
+      await expect(review).toBeEnabled();
+      expect(attempts).toBe(2);
+      expect(submissions).toBe(0);
+      if (choice === "retry") {
+        await review.click();
+        await expect.poll(() => submissions).toBe(1);
+      }
+    });
+
+  test(`${width}px 骨架审核待核对时在原会话显示正确阶段，刷新不自动重试`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "turn",
+          status: "ready",
+          message: "继续写完",
+          receipt: {
+            text: "骨架与人物审核结果待核对。",
+            scriptReview: {
+              state: "unknown",
+              version: 14,
+              workspaceId: "draft",
+              upstream: "skeleton",
+              unknownJob: {
+                id: "skeleton-job",
+                createdAt: "2026-12-25T15:13:08.070Z",
+              },
+            },
+          },
+        },
+      ],
+    };
+    let writes = 0;
+    await page.route("**/api/**", (route) => {
+      if (route.request().method() !== "GET") {
+        writes++;
+        return route.abort();
+      }
+      if (route.request().url().includes("/api/creation-agent/conversation"))
+        return route.fulfill({ json: data });
+      return route.continue();
+    });
+    await page.goto("/creation-conversation.html");
+    const log = page.getByRole("log");
+    for (let i = 0; i < 2; i++) {
+      if (i) await page.reload();
+      await expect(
+        log.getByRole("link", { name: "查看骨架与人物" })
+      ).toHaveAttribute("href", "/screenplays/draft?stage=skeleton", {
+        timeout: 4000,
+      });
+      await expect(
+        log.getByRole("button", { name: "我已核对用量，允许重试" })
+      ).toBeEnabled();
+      await expect(
+        log.getByRole("button", { name: "审核第 1 集正文" })
+      ).toHaveCount(0);
+      await expect(log).toContainText("重试可能重复计费");
+    }
+    expect(writes).toBe(0);
+  });
+
+  test(`${width}px 单集分镜显示等待、受阻与已保存入口，刷新不重复提交`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const href = "/storyboards?board=script-r2&episodeId=1";
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "one",
+          message: "开场那集先帮我拆成镜头",
+          status: "processing",
+          activity: "正在设计第 1 集第 2/3 场的机位和切点，已核对 9 镜…",
+          storyboardEpisode: 1,
+          longRunning: true,
+          elapsedMinutes: 2,
+          attemptSeconds: 29,
+        },
+      ],
+    };
+    let posts = 0;
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      if (route.request().method() !== "GET") posts++;
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html");
+    const log = page.getByRole("log");
+    await expect(log).toContainText("第 2/3 场");
+    await expect(log).toContainText("本轮累计用时 2 分钟");
+    await expect(log).toContainText("本次请求已用 29 秒");
+    const button = page.getByRole("button", { name: "正在制作分镜…" });
+    await expect(button).toBeDisabled();
+    await page.reload();
+    await expect(log).toContainText("已核对 9 镜");
+    await expect(button).toHaveAttribute("aria-busy", "true");
+    data.turns[0].activity = "正在重新设计第 1 集第 3/3 场，已核对 18 镜…";
+    await expect(log).toContainText("已核对 18 镜");
+    const turn = data.turns[0];
+    data.turns = [
+      {
+        ...turn,
+        status: "failed",
+        activity: undefined,
+        receipt: {
+          text: "第 1 集第 3/3 场缺少原文，未保存镜头。请点“编辑并重试”。",
+        },
+      },
+    ];
+    await page.reload();
+    await expect(log).toContainText("第 3/3 场缺少原文");
+    await expect(log).not.toContainText("本轮累计用时");
+    await expect(log).not.toContainText("本次请求已用");
+    await log.getByRole("button", { name: "编辑并重试" }).click();
+    await expect(
+      page.getByRole("textbox", { name: "输入制作指令" })
+    ).toHaveValue(turn.message);
+    data.nodes = [
+      {
+        id: "storyboard:1",
+        type: "storyboard",
+        episode: 1,
+        title: "第 1 集分镜",
+        detail: "2 场 · 12 镜 · 68 秒",
+        href,
+      },
+    ];
+    data.turns = [
+      {
+        ...turn,
+        status: "ready",
+        activity: undefined,
+        receipt: {
+          text: "第 1 集分镜已保存。",
+          nodeId: "storyboard:1",
+          intent: { command: "storyboard", episode: 1 },
+          href,
+        },
+      },
+    ];
+    await page.reload();
+    await expect(
+      log.getByRole("link", { name: "打开第 1 集分镜" })
+    ).toHaveAttribute("href", href);
+    await log.getByRole("button", { name: "在画布查看" }).click();
+    const card = page.getByRole("region", { name: "分集故事板" });
+    await expect(card).toContainText("12 镜");
+    await expect(
+      card.getByRole("link", { name: "打开第 1 集分镜" })
+    ).toHaveAttribute("href", href);
+    expect(posts).toBe(0);
+  });
+  test(`${width}px 终审剧本逐行显示十集并指向同一终审稿`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const href = "/screenplays/final?stage=script&view=full";
+    const episodeTitles = Array.from(
+      { length: 10 },
+      (_, i) => "集名" + (i + 1)
+    );
+    episodeTitles[7] = "我还没死，你们就惦记我的房子了";
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      turns: [],
+      fullScript: {
+        workspaceId: "final",
+        title: "完整版",
+        total: 10,
+        finalVersion: 47,
+        episodeTitles,
+      },
+      nodes: [
+        { id: "full-script", type: "script", title: "完整剧本", href },
+        { id: "asset:one", type: "asset", title: "刘秀兰" },
+        {
+          id: "script",
+          type: "script",
+          title: "原版剧本",
+          href: "/screenplays/old?stage=script",
+        },
+      ],
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({ json: data })
+    );
+    await page.goto("/creation-conversation.html");
+    if (width < 768)
+      await page.getByRole("button", { name: "收起对话" }).click();
+    const script = page.getByRole("region", { name: "剧本", exact: true });
+    const links = script
+      .getByRole("navigation", { name: "分集剧本" })
+      .getByRole("link");
+    await expect(links).toHaveCount(10);
+    for (let i = 0; i < 10; i++) {
+      await expect(links.nth(i)).toContainText(episodeTitles[i]);
+      await expect(links.nth(i)).toHaveAttribute(
+        "href",
+        href + "#script-" + (i + 1)
+      );
+    }
+    const tops = await links.evaluateAll((els) =>
+      els.map((e) => e.getBoundingClientRect().top)
+    );
+    expect(new Set(tops).size).toBe(10);
+    expect(
+      await links
+        .nth(7)
+        .locator("span")
+        .last()
+        .evaluate((el) => el.clientHeight)
+    ).toBeLessThan(30);
+    await expect(
+      page.getByRole("region", { name: "共享资产" }).getByRole("heading")
+    ).toContainText("共享资产（1）");
+    await expect(
+      script.getByRole("link", { name: "打开原版剧本" })
+    ).toHaveAttribute("href", "/screenplays/old?stage=script");
+  });
+
+  test(`${width}px 当前剧本任务失败时不把旧成片任务显示为仍在停止`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 860 });
+    const data: CreationConversation = {
+      run: {
+        id: "screenplay-current",
+        status: "failed",
+        brief: {
+          title: "退休金停了，全家都急了",
+          requirements: "母亲停止供养后重新建立生活。",
+          audience: "中老年女性",
+          style: "现实家庭伦理",
+          aspectRatio: "9:16",
+          episodeCount: 10,
+          seconds: 75,
+        },
+        configId: "config",
+        modelId: "model",
+        error: "本轮模型或保存请求未完成。",
+        completedEpisodes: 0,
+        serialProgress: "连续写作待恢复",
+        workflow: "screenplay",
+        retry: { phase: "writing", token: "retry-token" },
+      },
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "old-production",
+          message: "停止全剧制作",
+          status: "ready",
+          receipt: {
+            text: "正在停止全剧制作，已提交的任务将先核对结果。",
+            series: {
+              id: "old-series",
+              status: "stopping",
+              total: 10,
+              completed: 0,
+              credits: 0,
+              episodes: [],
+            },
+          },
+        },
+      ],
+      series: {
+        text: "正在停止全剧制作，已提交的任务将先核对结果。",
+        series: {
+          id: "old-series",
+          status: "stopping",
+          total: 10,
+          completed: 0,
+          credits: 0,
+          episodes: [],
+        },
+      },
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({ json: data })
+    );
+    await page.goto("/creation-conversation.html?project=screenplay-current");
+
+    const panel = page.getByRole("region", { name: "Agent 对话" });
+    await expect(panel.getByRole("status")).toContainText("已保存 0/10 集正文");
+    await expect(
+      page.getByRole("heading", { name: "正在停止全剧制作" })
+    ).toHaveCount(0);
+    await expect(
+      panel.getByRole("button", { name: "确认全剧制作" })
+    ).toHaveCount(0);
+  });
+
+  test(`${width}px 继续回答仍被截断时，编辑重试取回整段原问题`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const original =
+      "讨论开场\n" + "△ 母亲拉着行李箱。\n".repeat(120) + "请分析这场戏";
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({
+        json: {
+          run: null,
+          projects: [],
+          nodes: [],
+          turns: [
+            {
+              id: "again",
+              status: "failed",
+              message: "继续",
+              retryMessage: original,
+              receipt: {
+                text: "主 Agent 回复过长，未能完整返回。原问题已保留。",
+              },
+            },
+          ],
+        } satisfies CreationConversation,
+      })
+    );
+    await page.goto("/creation-conversation.html?project=projectA");
+    const panel = page.getByRole("region", { name: "Agent 对话" });
+    await expect(panel.getByRole("log")).toContainText("回复过长");
+    await panel.getByRole("button", { name: "编辑并重试" }).click();
+    await expect(panel.getByRole("textbox")).toHaveValue(original);
+  });
+
   test(`${width}px 同项目新建会话、恢复等待、切回原会话并保留草稿`, async ({
     page,
   }) => {
@@ -89,6 +951,7 @@ for (const width of [375, 1440]) {
               : [
                   {
                     id: "slow",
+                    activity: "正在结合前面的讨论和作品资料分析…",
                     status: "processing",
                     message: "请接着说",
                     longRunning: true,
@@ -113,6 +976,7 @@ for (const width of [375, 1440]) {
     ).toBeDisabled();
     await page.reload();
     await expect(panel.getByRole("log")).toContainText("无需重复发送");
+    await expect(panel.getByRole("log")).toContainText("作品资料分析");
     const select = panel.getByRole("combobox", { name: "切换会话" });
     await select.selectOption("");
     await expect(panel.getByRole("log")).toContainText("主模型回复超时");
@@ -894,6 +1758,7 @@ for (const width of [375, 1440]) {
           title: "她的门",
           episodeCount: 20,
           seconds: 75,
+          secondsRange: { min: 60, max: 90 },
           requirements: "在餐桌边和家人把话说开",
           style: "现实",
           aspectRatio: "9:16",
@@ -912,12 +1777,33 @@ for (const width of [375, 1440]) {
       nodes: [],
       turns: [],
     };
-    await page.route("**/api/creation-agent/conversation**", (route) =>
-      route.fulfill({ json: data })
-    );
+    const sent: string[] = [];
+    await page.route("**/api/creation-agent/conversation**", async (route) => {
+      if (route.request().method() === "POST") {
+        const { message, requestId } = route.request().postDataJSON();
+        sent.push(message);
+        data.run = {
+          ...data.run!,
+          requirementsState: "reviewing",
+          serialReview: undefined,
+          serialProgress: "正在审核故事需求。",
+        };
+        data.turns = [
+          {
+            id: requestId,
+            message,
+            status: "ready",
+            receipt: { text: "正在审核故事需求。" },
+          },
+        ];
+        return route.fulfill({ json: { id: requestId } });
+      }
+      return route.fulfill({ json: data });
+    });
     await page.goto("/creation-conversation.html");
     const log = page.getByRole("log");
     await expect(log).toContainText("正在逐集复审修订稿");
+    await expect(log).toContainText("每集建议 60–90 秒，可按剧情调整");
     await expect(log).not.toContainText("第 21 集");
     data.run = {
       ...data.run!,
@@ -930,10 +1816,12 @@ for (const width of [375, 1440]) {
       log.getByRole("button", { name: "继续剧本创作" })
     ).toBeInViewport();
     await expect(log).toContainText("审读缺集");
+    await expect(log).toContainText("每集建议 60–90 秒");
     data.run = {
       ...data.run,
       status: "ready",
       serialProgress: "20 集重组稿已完成逐集审读，待作者确认。",
+      requirementsState: "confirm",
       serialReview: {
         total: 90,
         ratings: [
@@ -954,6 +1842,9 @@ for (const width of [375, 1440]) {
     };
     await page.reload();
     await expect(log).toContainText("已保存 20/20 集正文");
+    const confirm = log.getByRole("button", { name: "确认并继续" });
+    await expect(confirm).toBeInViewport();
+    await expect(log).toContainText("也可以直接回复“确认”");
     await log.getByText("查看候选稿审读 · 90/100").click();
     await log.getByText("故事完整性 · 9/10").click();
     await expect(log).toContainText("母亲：我来开门。");
@@ -971,5 +1862,1102 @@ for (const width of [375, 1440]) {
     expect(await log.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true
     );
+    await confirm.click();
+    const waiting = log.getByRole("button", { name: "正在审核故事需求…" });
+    await expect(waiting).toBeDisabled();
+    await page.reload();
+    await expect(waiting).toHaveAttribute("aria-busy", "true");
+    await expect(log).not.toContainText("待作者确认");
+    expect(sent).toEqual(["确认并继续"]);
+    data.run = {
+      ...data.run!,
+      requirementsState: "blocked",
+      serialProgress: "故事需求还需修改。集数冲突。",
+    };
+    data.turns = [];
+    await page.reload();
+    await expect(log).toContainText("集数冲突");
+    await expect(
+      log.getByRole("link", { name: "查看需求审核意见" })
+    ).toHaveAttribute("href", "/screenplays/writing-1?stage=requirements");
+    await expect(confirm).toHaveCount(0);
+    data.run = {
+      ...data.run,
+      requirementsState: "confirmed",
+      serialProgress: "故事需求基准已经确认。",
+    };
+    await page.reload();
+    await expect(
+      log.getByRole("button", { name: "生成故事骨架" })
+    ).toBeEnabled();
+    expect(sent).toHaveLength(1);
   });
 }
+
+for (const width of [375, 1440]) {
+  test(`${width}px 主 Agent 提问后由作者选择提交，支持自填、重试和刷新`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 810 });
+    const prompt = {
+      id: "55a4166b-9e1b-427b-a463-0586089633fe",
+      status: "ready" as const,
+      message: "不确定的选项要问我",
+      receipt: {
+        text: "先定方向。" + "无需重写原稿。".repeat(180),
+        questions: [
+          {
+            question: "主线选哪条？",
+            options: [
+              "守住房子",
+              {
+                label: "追回退休金",
+                description: "从家庭开支引出冲突",
+                recommended: true,
+              },
+            ],
+          },
+          { question: "用什么结局？", options: ["各自生活", "全家和解"] },
+        ],
+      },
+    };
+    const data: CreationConversation = {
+      projects: [],
+      nodes: [],
+      run: null,
+      turns: [prompt],
+    };
+    const posts: {
+      message: string;
+      requestId: string;
+      choiceReply: { turnId: string; answers: (number | string)[] };
+    }[] = [];
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      const request = route.request();
+      if (request.method() === "POST") {
+        const body = request.postDataJSON();
+        posts.push(body);
+        if (posts.length === 1)
+          return route.fulfill({
+            status: 409,
+            json: { error: "连接不稳定，请重新提交选择" },
+          });
+        data.turns.push({
+          id: body.requestId,
+          status: "processing",
+          message: body.message,
+          choiceReply: body.choiceReply,
+        });
+        return route.fulfill({ status: 202, json: { id: "ok" } });
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html?project=projectA");
+    const panel = page.getByRole("region", { name: "Agent 对话" });
+    const submit = panel.getByRole("button", { name: "提交选择", exact: true });
+    await expect(submit).toBeDisabled();
+    await expect(
+      panel.getByText("主线选哪条？", { exact: true })
+    ).toBeInViewport();
+    await expect(panel.getByText("推荐", { exact: true })).toBeVisible();
+    await expect(panel.getByText("从家庭开支引出冲突")).toBeVisible();
+    await expect(panel.getByRole("radio", { checked: true })).toHaveCount(0);
+    await panel.getByRole("radio", { name: "追回退休金" }).check();
+    await expect(submit).toBeDisabled();
+    await panel
+      .getByRole("group", { name: "用什么结局？" })
+      .getByRole("radio", { name: "自己填写" })
+      .check();
+    const custom = panel.getByRole("textbox", { name: "用什么结局？" });
+    await custom.fill("母亲开店，儿女分家");
+    await expect(submit).toBeEnabled();
+    expect(posts).toHaveLength(0);
+    await page.reload();
+    await expect(custom).toHaveValue("母亲开店，儿女分家");
+    await submit.click();
+    await expect(
+      panel.getByText("连接不稳定，请重新提交选择").first()
+    ).toBeVisible();
+    await expect(custom).toHaveValue("母亲开店，儿女分家");
+    await submit.click();
+    const busy = panel.getByRole("button", { name: "正在处理选择…" });
+    await expect(busy).toBeDisabled();
+    await page.reload();
+    await expect(busy).toBeDisabled();
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toEqual(posts[0]);
+    expect(posts[1].choiceReply).toEqual({
+      turnId: prompt.id,
+      answers: [1, "母亲开店，儿女分家"],
+    });
+    expect(posts[1].message).toContain("主线选哪条？ 追回退休金");
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true
+    );
+    data.turns[1] = {
+      ...data.turns[1],
+      status: "ready",
+      receipt: { text: "已按选择整理主线。" },
+    };
+    await page.reload();
+    await expect(panel.getByText("已按选择整理主线。")).toBeVisible();
+    await expect(panel.getByRole("radio")).toHaveCount(0);
+    await expect(panel.getByText(/母亲开店，儿女分家/)).toBeVisible();
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(`${width}px 弹性时长提醒在刷新后可展开，不提示强制返修`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const data: CreationConversation = {
+      run: {
+        id: "timing",
+        brief: {
+          title: "她的门",
+          episodeCount: 10,
+          seconds: 75,
+          secondsRange: { min: 60, max: 90 },
+          requirements: "她回家取回钥匙。",
+          style: "现实",
+          aspectRatio: "9:16",
+          audience: "家庭",
+        },
+        status: "writing",
+        completedEpisodes: 1,
+        configId: "config",
+        modelId: "model",
+        error: null,
+        timingNotes: [
+          "第 1 集镜头合计 75 秒，口播估计约 111 秒。制作前请试读并核对镜头长度，可按需要延长或拆镜。",
+        ],
+      },
+      projects: [],
+      nodes: [],
+      turns: [],
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({ json: data })
+    );
+    await page.goto("/creation-conversation.html");
+    const log = page.getByRole("log");
+    await expect(log).toContainText("每集建议 60–90 秒");
+    await page.reload();
+    await log.getByText("查看 1 集制作前的时长提醒").click();
+    await expect(
+      log.getByText(/镜头合计 75 秒.*口播估计约 111 秒/)
+    ).toBeVisible();
+    await expect(log).not.toContainText("必须返修");
+    expect(await log.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true
+    );
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(`${width}px 片段核价从旧画板中断接续，刷新不重发，确认前不写入`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "prior",
+          message: "继续做这集",
+          status: "ready",
+          receipt: { text: "片段尚未关联参考图。", prepareVideo: true },
+        },
+      ],
+    };
+    const calls: string[] = [];
+    await page.route("**/api/creation-agent/conversation**", async (route) => {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        expect(body.quoteTurnId).toBe("prior");
+        calls.push(body.control);
+        data.turns.push({
+          id: body.requestId,
+          status: "processing",
+          message: body.message,
+        });
+        return route.fulfill({ json: { id: body.requestId } });
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html");
+    const log = page.getByRole("log");
+    await log
+      .getByRole("button", { name: "核对第 1 集参考图并核价" })
+      .click({ timeout: 5000 });
+    const waiting = log.getByRole("button", { name: "正在核对参考图和费用…" });
+    await expect(waiting).toBeDisabled();
+    await page.reload();
+    await expect(waiting).toBeDisabled();
+    Object.assign(data.turns.at(-1)!, {
+      status: "ready",
+      receipt: {
+        text: "候选图已变化，请重新核对。未扣费。",
+        prepareVideo: true,
+      },
+    });
+    await expect(log).toContainText("未扣费");
+    await expect(
+      log.getByRole("button", { name: "核对第 1 集参考图并核价" })
+    ).toBeEnabled();
+    expect(calls).toEqual(["prepare_video"]);
+  });
+
+  test(`${width}px 本集参考图约束独立于视频报价，刷新保持关联和扣费状态`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "source",
+          message: "把这集拍出来",
+          status: "ready",
+          receipt: {
+            text: "请核对参考图，本轮没有扣费。",
+            pending: {
+              command: "export",
+              episode: 1,
+              episodeAssetHash: "assets",
+            },
+            episodeImages: [
+              {
+                name: "周敏",
+                image: "/api/asset-media/demo/content",
+                purpose: "主参考",
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const calls: string[] = [];
+    await page.route("**/api/asset-media/demo/content", (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12"/></svg>',
+      })
+    );
+    await page.route("**/api/creation-agent/conversation**", async (route) => {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        expect(body.quoteTurnId).toBe(data.turns.at(-1)!.id);
+        calls.push(body.control);
+        data.turns.push({
+          id: body.requestId,
+          status: "processing",
+          message: body.message,
+        });
+        return route.fulfill({ json: { id: body.requestId } });
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html");
+    const log = page.getByRole("log");
+    await expect(log.getByRole("img", { name: "周敏" })).toBeVisible();
+    await expect(log.getByText(/确认生成本集视频/)).toHaveCount(0);
+    await log.getByRole("button", { name: /确认主图及用途/ }).click();
+    await expect(
+      log.getByRole("button", { name: "正在关联本集参考图…" })
+    ).toBeDisabled();
+    await page.reload();
+    await expect(
+      log.getByRole("button", { name: "正在关联本集参考图…" })
+    ).toBeDisabled();
+    Object.assign(data.turns.at(-1)!, {
+      status: "ready",
+      receipt: {
+        text: "已关联周敏",
+        pending: {
+          command: "export",
+          episode: 1,
+          budget: 30,
+          episodeVideoHash: "quote",
+        },
+      },
+    });
+    await page.reload();
+    await log
+      .getByRole("button", { name: "确认生成本集视频 · 最多 30 积分" })
+      .click();
+    await expect(
+      log.getByRole("button", { name: "正在提交本集视频…" })
+    ).toBeDisabled();
+    Object.assign(data.turns.at(-1)!, {
+      status: "ready",
+      receipt: { text: "参考图已变更，请重新核对，未扣费。" },
+    });
+    await page.reload();
+    await expect(log).toContainText("参考图已变更");
+    await expect(
+      log.getByRole("button", { name: /确认生成本集视频/ })
+    ).toHaveCount(0);
+    expect(calls).toEqual(["confirm_episode_assets", "confirm_quote"]);
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(
+    width + "px 分镜上限按作品保存并单集确认，失败保留选择",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 870 });
+      const turnId = "c33a9ac4-8338-48ca-9ec4-8e52d18b2298";
+      const data: CreationConversation = {
+        run: {
+          id: "clip-run",
+          status: "ready",
+          workflow: "screenplay",
+          brief: {
+            title: "相逢",
+            requirements: "再见故友",
+            audience: "家庭",
+            style: "真人",
+            aspectRatio: "9:16",
+            episodeCount: 3,
+            seconds: 75,
+          },
+          configId: "config",
+          modelId: "model",
+          error: null,
+        },
+        nodes: [],
+        projects: [],
+        turns: [],
+      };
+      let posts = 0,
+        saves = 0;
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          const request = route.request();
+          if (request.method() === "PATCH") {
+            saves++;
+            expect(request.postDataJSON()).toEqual({
+              runId: "clip-run",
+              clipSec: 25,
+              previous: 15,
+            });
+            if (saves === 1)
+              return route.fulfill({
+                status: 409,
+                json: { error: "保存失败，请重试" },
+              });
+            data.run!.clipSec = 25;
+            return route.fulfill({ json: { clipSec: 25 } });
+          }
+          if (request.method() === "POST") {
+            posts++;
+            const body = request.postDataJSON();
+            expect(body.clipSelection).toEqual({ turnId, clipSec: 30 });
+            expect(body.quoteTurnId).toBeUndefined();
+            data.turns.push({
+              id: body.requestId,
+              status: "processing",
+              message: body.message,
+              activity: "正在设计第 2 集的机位和切点…",
+              storyboardEpisode: 2,
+            });
+            return route.fulfill({ status: 202, json: { id: "accepted" } });
+          }
+          return route.fulfill({ json: data });
+        }
+      );
+      await page.goto("/creation-conversation.html?project=clip-run");
+      await openManagement(page);
+      const limit = page.getByLabel("生成段规划上限");
+      await limit.selectOption("25");
+      const save = page.getByRole("button", { name: "保存项目上限" });
+      await save.click();
+      await expect(page.getByText("保存失败，请重试")).toBeVisible();
+      await expect(limit).toHaveValue("25");
+      await save.click();
+      await expect(page.getByText("已保存，每段最多 25 秒。")).toBeVisible();
+      data.turns = [
+        {
+          id: turnId,
+          message: "第二集拆个分镜吧",
+          status: "ready",
+          receipt: {
+            text: "每个生成段最长安排多少秒？",
+            clipQuestion: { episode: 2, suggested: 25, sourceId: "rev" },
+          },
+        },
+      ];
+      await page.reload();
+      const one = page.getByLabel("第 2 集生成段上限");
+      await expect(one).toHaveValue("25");
+      await one.selectOption("30");
+      await page
+        .getByRole("button", { name: "按此上限生成第 2 集分镜" })
+        .click();
+      await expect.poll(() => posts).toBe(1);
+      await page.reload();
+      await expect(page.getByRole("log")).toContainText("机位和切点");
+      await expect(
+        page.getByRole("button", { name: "正在制作分镜…" })
+      ).toBeDisabled();
+      expect(posts).toBe(1);
+      expect(data.run?.clipSec).toBe(25);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth
+        )
+      ).toBe(true);
+    }
+  );
+}
+
+for (const width of [375, 1440]) {
+  test(`${width}px 讨论稿直接存到画布，拒绝后可重试，刷新恢复保存状态`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const key = "1".repeat(64);
+    let posts = 0;
+    const data: CreationConversation = {
+      nodes: [],
+      projects: [],
+      run: null,
+      turns: [
+        {
+          id: "source",
+          message: "写好单集",
+          status: "ready",
+          receipt: { text: "剧本正文和人物表。" },
+        },
+      ],
+      canvasDraft: { key, turnId: "source", title: "雪夜", assets: 3 },
+    };
+    await page.route("**/api/creation-agent/conversation**", async (route) => {
+      const req = route.request();
+      if (req.method() === "POST") {
+        posts++;
+        const body = req.postDataJSON();
+        expect(body).toMatchObject({
+          control: "save_canvas",
+          draftKey: key,
+          thread: "new-snow",
+        });
+        if (posts === 1)
+          return route.fulfill({
+            status: 409,
+            json: { error: "请核对讨论稿件后重试。" },
+          });
+        data.turns.push({
+          id: body.requestId,
+          message: body.message,
+          status: "processing",
+          activity: "正在核对讨论稿并保存到画布…",
+        });
+        return route.fulfill({ status: 202, json: { id: body.requestId } });
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html?project=new-snow");
+    const button = page.getByRole("button", {
+      name: "保存剧本和文字档案到画布",
+    });
+    await expect(page.getByText(/雪夜.*3 项文字档案/)).toBeVisible();
+    const box = page.getByRole("textbox", { name: "输入制作指令" });
+    await box.fill("下一步先别出图");
+    await button.click();
+    await expect(page.getByRole("alert")).toContainText("请核对讨论稿件后重试");
+    await expect(box).toHaveValue("下一步先别出图");
+    await button.click();
+    const pending = page.getByRole("button", {
+      name: "正在保存剧本和文字档案…",
+    });
+    await expect(pending).toBeDisabled();
+    await page.reload();
+    await expect(pending).toHaveAttribute("aria-busy", "true");
+    expect(posts).toBe(2);
+    delete data.canvasDraft;
+    Object.assign(data.turns.at(-1)!, {
+      status: "ready",
+      receipt: { text: "已保存 1 集正文和 3 项文字档案。", nodeId: "script" },
+    });
+    data.nodes = [
+      {
+        type: "script",
+        title: "完整剧本",
+        id: "script",
+        detail: "1 集正文",
+        href: "/screenplays/one?stage=script",
+      },
+    ];
+    await expect(
+      page.getByText("已保存 1 集正文和 3 项文字档案。")
+    ).toBeVisible({ timeout: 12000 });
+    await expect(pending).toHaveCount(0);
+    await page.getByRole("button", { name: "在画布查看" }).click();
+    await expect(page.getByRole("region", { name: "创作画布" })).toContainText(
+      "完整剧本"
+    );
+  });
+}
+
+for (const width of [375, 1440])
+  test(
+    width + "px 原会话审核提示不被后续讨论遮住，提问、等待和修订都留在 Agent",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const request = {
+        action: "ask" as const,
+        runId: "project",
+        workspaceId: "draft",
+        version: 17,
+        revisionId: "rev",
+        reviewId: "review",
+      };
+      const data: CreationConversation = {
+        nodes: [],
+        projects: [],
+        run: null,
+        turns: [
+          {
+            status: "ready",
+            message: "我想了解节奏",
+            id: "turn",
+            receipt: { text: "交流意见".repeat(500) },
+          },
+        ],
+        writingNotice: {
+          title: "骨架与人物等你选择",
+          text: "缺少行动依据",
+          issues: [
+            {
+              label: "请你决定",
+              message: "缺少行动依据",
+              suggestion: "请确定动机",
+            },
+            { label: "制作时核对", message: "确认道具" },
+          ],
+          request,
+        },
+      };
+      let posts = 0;
+      let finish!: () => void;
+      const wait = new Promise<void>((r) => {
+        finish = r;
+      });
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          if (route.request().method() === "POST") {
+            posts++;
+            expect(route.request().postDataJSON().writingRequest).toEqual(
+              request
+            );
+            await wait;
+            return route.fulfill({
+              status: 409,
+              json: { error: "审核已更新，请重新核对" },
+            });
+          }
+          return route.fulfill({ json: data });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const card = page.getByRole("region", { name: "剧本进度与选择" });
+      const ask = card.getByRole("button", { name: "让创作 Agent 提问" });
+      await expect(card).toBeInViewport();
+      await expect(ask).toBeInViewport();
+      await expect(card).toContainText("缺少行动依据");
+      await card.getByText("查看审核详情").click();
+      await expect(card.getByText("请确定动机")).toBeVisible();
+      await expect(card).toContainText("制作时核对");
+      await page.getByRole("button", { name: "收起对话" }).click();
+      await page
+        .getByRole("button", { name: /与 Agent 对话.*等你选择/ })
+        .click();
+      const draft = page.getByLabel("输入制作指令");
+      await draft.fill("保留我的草稿");
+      await ask.click();
+      await expect(
+        card.getByRole("button", { name: "正在请创作 Agent 提问…" })
+      ).toBeDisabled();
+      finish();
+      await expect(page.getByRole("alert")).toContainText("审核已更新");
+      await expect(draft).toHaveValue("保留我的草稿");
+      data.writingNotice = {
+        title: "正在复审骨架与人物候选",
+        text: "候选已保存，原稿保留。",
+        running: true,
+      };
+      await page.reload();
+      await expect(
+        card.getByRole("button", { name: /正在复审/ })
+      ).toBeDisabled();
+      await expect(draft).toBeInViewport();
+      expect(posts).toBe(1);
+    }
+  );
+
+for (const width of [375, 1440])
+  test(
+    width + "px 全剧规划回执未知时由创作 Agent 核对，刷新及允许重试不发起写作",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      const base = {
+        runId: "project",
+        workspaceId: "draft",
+        version: 24,
+        jobId: "plan-job",
+      };
+      const data: CreationConversation = {
+        nodes: [],
+        projects: [],
+        run: null,
+        turns: [
+          {
+            status: "ready",
+            message: "接着写",
+            id: "turn",
+            receipt: { text: "保留原稿" },
+          },
+        ],
+        writingNotice: {
+          title: "生成全剧规划 · 结果待核对",
+          text: "没有收到完整规划。",
+          request: { ...base, action: "allow_retry" },
+          stop: { ...base, action: "stop_unknown" },
+          call: {
+            model: "writing-model",
+            submittedAt: "2026-12-26T02:11:44Z",
+            budgetUnits: 1,
+          },
+        },
+      };
+      const posts: string[] = [];
+      let finish!: () => void;
+      const wait = new Promise<void>((r) => {
+        finish = r;
+      });
+      await page.route("**/api/**", async (route) => {
+        const req = route.request();
+        if (req.method() === "POST") {
+          posts.push(new URL(req.url()).pathname);
+          const input = req.postDataJSON();
+          expect(input.writingRequest).toEqual(data.writingNotice!.request);
+          if (posts.length === 1)
+            return route.fulfill({
+              status: 409,
+              json: { error: "核对未完成，请重试" },
+            });
+          await wait;
+          data.turns.push({
+            id: input.requestId,
+            status: "ready",
+            message: input.message,
+            receipt: { text: "已记录重试选择。" },
+          });
+          data.writingNotice = {
+            title: "单集剧本待继续",
+            text: "尚未重新调用",
+            request: {
+              runId: "project",
+              workspaceId: "draft",
+              version: 25,
+              action: "resume",
+            },
+          };
+          return route.fulfill({ status: 202, json: { id: input.requestId } });
+        }
+        if (req.url().includes("/api/creation-agent/conversation"))
+          return route.fulfill({ json: data });
+        return route.continue();
+      });
+      await page.goto("/creation-conversation.html");
+      const panel = page.getByRole("region", { name: "剧本进度与选择" });
+      const allow = panel.getByRole("button", { name: "允许重试" });
+      const stop = panel.getByRole("button", { name: "保留记录并停止" });
+      await expect(panel).toContainText("writing-model", { timeout: 3000 });
+      await page.reload();
+      await expect(panel).toContainText("可能重复计费");
+      await expect(allow).toBeEnabled();
+      await expect(stop).toBeEnabled();
+      expect(posts).toEqual([]);
+      await allow.click();
+      await expect(page.getByText("核对未完成，请重试")).toBeVisible();
+      await allow.click();
+      await expect(
+        panel.getByRole("button", { name: "正在记录重试选择…" })
+      ).toBeDisabled();
+      await expect(stop).toBeDisabled();
+      finish();
+      await expect(
+        panel.getByRole("button", { name: "继续完成单集剧本" })
+      ).toBeEnabled();
+      await page.reload();
+      await expect(panel).toContainText("尚未重新调用");
+      expect(posts).toEqual(Array(2).fill("/api/creation-agent/conversation"));
+    }
+  );
+
+for (const reuse of [false, true])
+  for (const width of [375, 1440])
+    test(
+      width +
+        (reuse ? "px 复用已返回稿" : "px") +
+        " 正文修订被拒后在创作 Agent 重修并复审，刷新不重发",
+      async ({ page }) => {
+        await page.setViewportSize({ width, height: 812 });
+        const request = {
+          action: reuse ? ("reuse_script" as const) : ("retry_script" as const),
+          runId: "run",
+          workspaceId: "ws",
+          version: 49,
+          jobId: "failed",
+          candidateId: "bad",
+          reviewId: "review",
+          revisionId: "original",
+        };
+        const data: CreationConversation = {
+          nodes: [],
+          projects: [],
+          run: null,
+          turns: [
+            {
+              id: "prior",
+              status: "ready",
+              message: "继续剧本",
+              receipt: { text: "原稿已保留" },
+            },
+          ],
+          writingNotice: {
+            title: reuse ? "已有修订稿通过校验" : "正文修订未通过校验",
+            text: reuse
+              ? "第 8 稿已通过校验，保存不重写，复审使用 1 次文字调用。"
+              : "原稿已保留。按当前审核重修，校验通过后保存新版并复审，随后按已有预算继续。重修和复审各用 1 次文字调用。",
+            issues: [
+              { label: "未通过", message: "本次上限1980字词" },
+              { label: "未通过", message: "口播上限198秒" },
+            ],
+            request,
+          },
+        };
+        let posts = 0,
+          finish!: () => void;
+        const wait = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        await page.route("**/api/**", async (route) => {
+          const req = route.request();
+          if (req.method() === "POST") {
+            posts++;
+            const input = req.postDataJSON();
+            expect(input.writingRequest).toEqual(request);
+            await wait;
+            data.turns.push({
+              id: input.requestId,
+              status: "ready",
+              message: input.message,
+              receipt: { text: "正在修订正文" },
+            });
+            data.writingNotice = {
+              running: true,
+              title: reuse ? "正在核验已返回的正文" : "正在修订正文",
+              text: "原稿已保留",
+            };
+            return route.fulfill({
+              status: 202,
+              json: { id: input.requestId },
+            });
+          }
+          if (req.url().includes("/api/creation-agent/conversation"))
+            return route.fulfill({ json: data });
+          return route.continue();
+        });
+        await page.goto("/creation-conversation.html");
+        const panel = page.getByRole("region", { name: "剧本进度与选择" });
+        const action = panel.getByRole("button", {
+          name: reuse ? "保存已返回的正文并复审" : "按上限重修正文并继续",
+        });
+        await expect(action).toBeEnabled();
+        await expect(action).toBeInViewport({ ratio: 1 });
+        await panel.getByRole("button", { name: "查看审核详情" }).click();
+        await expect(panel).toContainText("1980字词");
+        await expect(panel).toContainText("198秒");
+        await page.reload();
+        await expect(action).toBeEnabled();
+        expect(posts).toBe(0);
+        await action.click();
+        await expect(
+          panel.getByRole("button", {
+            name: reuse ? "正在提交已返回的正文…" : "正在提交正文修订…",
+          })
+        ).toBeDisabled();
+        finish();
+        await expect(
+          panel.getByRole("button", {
+            name: reuse ? "正在核验已返回的正文…" : "正在修订正文…",
+          })
+        ).toBeDisabled();
+        await page.reload();
+        await expect(
+          panel.getByRole("button", {
+            name: reuse ? "正在核验已返回的正文…" : "正在修订正文…",
+          })
+        ).toBeDisabled();
+        data.writingNotice = {
+          running: true,
+          title: "正在审核正文",
+          text: "新版正文已保存，正在复审。原稿保留在历史中。",
+        };
+        await page.reload();
+        await expect(panel).toContainText("新版正文已保存");
+        await expect(action).toHaveCount(0);
+        expect(posts).toBe(1);
+      }
+    );
+
+for (const width of [375, 1440])
+  test(
+    width + "px 创作 Agent 恢复已返回审核报告，刷新不重发，终审单独委托",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      const request = {
+        action: "recover_review" as const,
+        runId: "run",
+        workspaceId: "ws",
+        version: 67,
+        jobId: "failed",
+        revisionId: "current",
+      };
+      const data: CreationConversation = {
+        nodes: [],
+        projects: [],
+        run: null,
+        turns: [
+          {
+            id: "prior",
+            status: "ready",
+            message: "继续剧本",
+            receipt: { text: "当前稿件已保留" },
+          },
+        ],
+        writingNotice: {
+          title: "正文审核报告可恢复",
+          text: "已核对当前稿和上次回执，结论为“通过”。恢复只保存报告，不改稿、不发起新调用。",
+          issues: [{ label: "读演时核对", message: "带动作核实口播时长" }],
+          request,
+        },
+      };
+      let posts = 0,
+        finish!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      await page.route("**/api/**", async (route) => {
+        const req = route.request();
+        if (req.method() === "POST") {
+          posts++;
+          const input = req.postDataJSON();
+          expect(input.writingRequest).toEqual(request);
+          await wait;
+          data.turns.push({
+            id: input.requestId,
+            status: "ready",
+            message: input.message,
+            receipt: { text: "已恢复审核报告，本次未调用模型。" },
+          });
+          data.writingNotice = {
+            title: "正文审核通过，待全剧终审",
+            text: "已保存正文和审核报告。全剧终审另用 1 次文字调用。",
+            request: {
+              action: "final_review",
+              runId: "run",
+              workspaceId: "ws",
+              version: 68,
+              revisionId: "current",
+              reviewId: "restored",
+            },
+          };
+          return route.fulfill({ status: 202, json: { id: input.requestId } });
+        }
+        if (req.url().includes("/api/creation-agent/conversation"))
+          return route.fulfill({ json: data });
+        return route.continue();
+      });
+      await page.goto("/creation-conversation.html");
+      const panel = page.getByRole("region", { name: "剧本进度与选择" });
+      const button = (name: string) => panel.getByRole("button", { name });
+      const restore = button("恢复已返回的审核报告");
+      await expect(restore).toBeInViewport({ ratio: 1 });
+      await expect(panel).toContainText("不使用文字调用");
+      await expect(panel).not.toContainText("文字模型可能计费");
+      await button("查看审核详情").click();
+      await expect(panel).toContainText("带动作核实口播时长");
+      await page.reload();
+      await expect(restore).toBeEnabled();
+      expect(posts).toBe(0);
+      await restore.click();
+      await expect(button("正在核验并恢复审核报告…")).toBeDisabled();
+      finish();
+      await expect(button("开始全剧终审")).toBeEnabled();
+      await expect(panel).toContainText("全剧终审另用 1 次文字调用");
+      await page.reload();
+      await expect(button("开始全剧终审")).toBeEnabled();
+      await expect(restore).toHaveCount(0);
+      expect(posts).toBe(1);
+    }
+  );
+
+for (const width of [375, 1440])
+  test(
+    width + "px 分镜中断保留上限和已核对分段，确认才续接，刷新不重发",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 850 });
+      const turnId = "db7a0732-607b-4d9d-b281-dbafbbffc000";
+      const data: CreationConversation = {
+        run: null,
+        projects: [],
+        nodes: [],
+        turns: [
+          {
+            id: turnId,
+            status: "failed",
+            message: "这集每个生成段最多 30 秒，按这个上限生成分镜。",
+            receipt: {
+              text: "第 1 集第 2/5 场分镜未完成。已保留 1 个通过核对的分段。沿用 30 秒上限将核验后接续，调整上限会重新设计整集。新生成的分镜会调用文字模型，可能计费。不提交视频。",
+              clipQuestion: { episode: 1, suggested: 30, sourceId: "current" },
+            },
+          },
+        ],
+      };
+      let posts = 0,
+        finish!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          const req = route.request();
+          if (req.method() === "POST") {
+            posts++;
+            const input = req.postDataJSON();
+            expect(input.clipSelection).toEqual({ turnId, clipSec: 30 });
+            expect(input.resumeParts).toBeUndefined();
+            await wait;
+            data.turns.push({
+              id: input.requestId,
+              message: input.message,
+              clipSelection: input.clipSelection,
+              status: "processing",
+              activity: "正在设计第 1 集第 2/5 场的机位和切点，已核对 9 镜…",
+              storyboardEpisode: 1,
+            });
+            return route.fulfill({
+              status: 202,
+              json: { id: input.requestId },
+            });
+          }
+          return route.fulfill({ json: data });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const log = page.getByRole("log");
+      await expect(log).toContainText("可能计费");
+      await expect(log.getByRole("button", { name: "编辑并重试" })).toHaveCount(
+        0
+      );
+      await page.reload();
+      await expect(page.getByLabel("第 1 集生成段上限")).toHaveValue("30");
+      const button = page.getByRole("button", {
+        name: "按此上限生成第 1 集分镜",
+      });
+      await expect(button).toBeEnabled();
+      expect(posts).toBe(0);
+      await button.click();
+      await expect(
+        page.getByRole("button", { name: "正在生成第 1 集分镜…" })
+      ).toBeDisabled();
+      finish();
+      await expect(log).toContainText("已核对 9 镜");
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: "正在制作分镜…" })
+      ).toBeDisabled();
+      expect(posts).toBe(1);
+    }
+  );
+
+for (const width of [375, 1440])
+  test(
+    width + "px 分镜中断用量待核对，确认后按原稿续接，刷新不重发",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 850 });
+      const turnId = "db7a0732-607b-4d9d-b281-dbafbbffc003";
+      const data = {
+        run: null,
+        projects: [],
+        nodes: [],
+        turns: [
+          {
+            id: turnId,
+            status: "failed",
+            message: "生成分镜",
+            receipt: {
+              text: "调用结果待核对。已保留 5 个通过核对的分段，共 44 镜。",
+              clipQuestion: {
+                episode: 1,
+                suggested: 30,
+                sourceId: "current",
+                confirmUsage: true,
+                retained: 44,
+              },
+            },
+          },
+        ],
+      };
+      let posts = 0;
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          if (route.request().method() === "POST") {
+            posts++;
+            expect(route.request().postDataJSON().clipSelection).toEqual({
+              turnId,
+              clipSec: 30,
+              usageChecked: true,
+            });
+            return route.fulfill({ status: 202, json: { id: "accepted" } });
+          }
+          return route.fulfill({ json: data });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const button = page.getByRole("button", { name: "接续第 1 集分镜" });
+      await expect(button).toBeDisabled();
+      const check = page.getByRole("checkbox", {
+        name: /已核对上次调用和用量/,
+      });
+      await check.check();
+      await expect(button).toBeEnabled();
+      await page.getByLabel("第 1 集生成段上限").selectOption("15");
+      await expect(
+        page.getByRole("button", { name: "重新生成第 1 集分镜" })
+      ).toBeVisible();
+      await expect(page.getByRole("log")).toContainText(
+        "不会复用已核对的 44 镜"
+      );
+      await page.reload();
+      await expect(button).toBeDisabled();
+      expect(posts).toBe(0);
+      await check.check();
+      await button.click();
+      await expect.poll(() => posts).toBe(1);
+    }
+  );

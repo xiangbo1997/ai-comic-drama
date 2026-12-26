@@ -204,20 +204,28 @@ export async function getUserLLMConfig(
   }
 
   let selectedConfig = finalConfig;
+  const listedModels = [finalConfig.customModels, finalConfig.provider.models]
+    .flatMap((value) => (Array.isArray(value) ? value : []))
+    .filter(
+      (
+        value
+      ): value is {
+        id: string;
+        protocol?: string;
+        maxOutputTokens?: number;
+        max_output_tokens?: number;
+        max_completion_tokens?: number;
+      } =>
+        typeof value === "object" &&
+        value !== null &&
+        "id" in value &&
+        typeof value.id === "string"
+    );
   // 项目记录可能早于用户最近一次更换模型。只有绑定原配置时才使用历史选择。
   let candidate = model || (configId && options?.projectModel);
   if (candidate) {
     // 已保存的当前模型也是可信配置；旧自定义通道可能没有额外登记列表。
     // 其他覆盖值仍必须已登记，不能把任意请求字符串转发给上游。
-    const listedModels = [finalConfig.customModels, finalConfig.provider.models]
-      .flatMap((value) => (Array.isArray(value) ? value : []))
-      .filter(
-        (value): value is { id: string; protocol?: string } =>
-          typeof value === "object" &&
-          value !== null &&
-          "id" in value &&
-          typeof value.id === "string"
-      );
     let selected = listedModels.find((item) => item.id === candidate);
     if (!selected && candidate !== finalConfig.selectedModel) {
       // 本轮显式指定的模型仍严格校验。旧项目仅能沿用同一通道已测试的当前模型。
@@ -235,11 +243,25 @@ export async function getUserLLMConfig(
       apiProtocol: selected?.protocol || finalConfig.apiProtocol,
     };
   }
-  return await assembleServiceConfig(
+  const resolved = await assembleServiceConfig(
     selectedConfig,
     getDefaultModelForProvider(finalConfig.provider.slug),
     "openai"
   );
+  // 自定义配置和提供商目录均可能标注上限，只取当前模型的有效值。
+  const limits = listedModels
+    .filter((item) => item.id === resolved.model)
+    .flatMap((item) => [
+      item.maxOutputTokens,
+      item.max_output_tokens,
+      item.max_completion_tokens,
+    ])
+    .filter(
+      (n): n is number =>
+        typeof n === "number" && Number.isSafeInteger(n) && n > 0
+    );
+  if (limits.length) resolved.maxOutputTokens = Math.min(...limits);
+  return resolved;
 }
 
 /**

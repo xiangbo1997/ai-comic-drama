@@ -1109,6 +1109,30 @@ it("正文修订核对台词口播下限、稿件估时和其他集场次", asyn
   }
 });
 
+it("弹性区间允许合理超时，修复仍保护场次", async () => {
+  const ctx = scriptRepair();
+  ctx.settings.specification = {
+    medium: "short_drama",
+    episodeCount: 2,
+    targetEpisodeSeconds: 75,
+    secondsRange: { min: 60, max: 90 },
+  };
+  const revised = { ...script(), estimatedSeconds: 111 };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(revised));
+  await expect(generateWritingArtifact(ctx, config)).resolves.toMatchObject({
+    text: revised.text,
+  });
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({
+      ...revised,
+      text: revised.text + "\n2-1 内 夜 店里\n△灯灭了。",
+    })
+  );
+  await expect(generateWritingArtifact(ctx, config)).rejects.toThrow(
+    "保留第1集"
+  );
+});
+
 it("历史超目标的稿件保留可修复入口，正文和估时不能继续增长", async () => {
   const original = script();
   original.text += `\n△${"她站着没说话".repeat(24)}`;
@@ -1822,11 +1846,41 @@ it.each([false, true])(
       })
     );
     const result = await generateWritingArtifact(ctx, config);
+    expect(chatCompletion).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(chatCompletion).mock.calls[0][1]).toMatchObject({
+      maxTokens: 24000,
+      disableRetries: true,
+    });
+    expect(vi.mocked(chatCompletion).mock.calls[0][0][0].content).toContain(
+      "精简完整的审核报告"
+    );
+    await generateWritingArtifact(ctx, { ...config, maxOutputTokens: 8192 });
+    expect(vi.mocked(chatCompletion).mock.calls[1][1]).toMatchObject({
+      maxTokens: 8192,
+      disableRetries: true,
+    });
     expect(result.review?.issues[0].followUp).toBe("production");
     expect(
       result.review?.issues.some((issue) => issue.message.includes("口播估算"))
     ).toBe(longSpeech);
     expect(result.review?.status).toBe(longSpeech ? "needs_review" : "pass");
+    if (longSpeech) {
+      ctx.settings.specification = {
+        medium: "short_drama",
+        episodeCount: 2,
+        targetEpisodeSeconds: 75,
+        secondsRange: { min: 60, max: 90 },
+      };
+      const flexible = await generateWritingArtifact(ctx, config);
+      expect(flexible.review?.status).toBe("pass");
+      expect(flexible.review?.issues).toContainEqual(
+        expect.objectContaining({
+          location: "时长",
+          followUp: "readthrough",
+          message: expect.stringContaining("口播估计"),
+        })
+      );
+    }
   }
 );
 it("parse永远不能替换人工原文", async () => {
@@ -2204,6 +2258,45 @@ it("终审只读取活跃单元，历史巨稿及旧审稿不污染当前范围"
   expect(chatCompletion).not.toHaveBeenCalled();
 });
 
+it("独立终审本地核验长稿时保留全部原文、逐字引文及已审前置条件", () => {
+  const ctx = finalReviewContext();
+  ctx.author = { name: "作者", profile: "完整资料".repeat(40000) };
+  const scripts = ctx.artifacts.filter((a) => a.kind === "script");
+  const evidence = scripts.map((item, i) => ({
+    revisionId: item.revisionId,
+    episode: i + 1,
+    quote: item.text.split("\n").find((line) => line.trim())!,
+  }));
+  const read = () =>
+    readWritingReviewResponse(
+      JSON.stringify({
+        protocol: 2,
+        summary: "核对当期目标",
+        dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+          key,
+          status: "PASS",
+          score: 8,
+          reason: "逐集对照引文",
+          evidence,
+        })),
+        issues: [],
+        chains: [],
+        coveredEpisodes: [1, 2],
+      }),
+      ctx,
+      config.model,
+      undefined,
+      true
+    );
+  expect(() => preflightWritingGeneration(ctx)).toThrow("上下文预算");
+  expect(read().review?.quality?.coveredEpisodes).toEqual([1, 2]);
+  evidence[0].quote = "正文中没有这句话";
+  expect(read).toThrow("引文在绑定版本中无法定位");
+  scripts[0].stale = true;
+  expect(read).toThrow("未齐");
+  expect(chatCompletion).not.toHaveBeenCalled();
+});
+
 it("终审正文超出预算时只发送分集实审过的可核对正文片段", () => {
   const ctx = finalReviewContext();
   const firstScript = ctx.artifacts.find((item) => item.kind === "script")!;
@@ -2526,6 +2619,80 @@ it("选择骨架审核建议后拒绝模型提交未选建议的替换", async (
   expect(result.skeletonRevision?.pending).toEqual([]);
 });
 
+it.each(["review", "final_review"] as const)(
+  "十维 %s 保留资金流与债务的独立证据，拒绝未知分类和不完整报告",
+  (action) => {
+    const ctx = staged("script");
+    ctx.action = action;
+    ctx.units = ctx.units.slice(0, 1);
+    ctx.settings.specification = {
+      medium: "short_drama",
+      episodeCount: 1,
+      targetEpisodeSeconds: 90,
+    };
+    const quote = "林秀兰把退休金转入自己的账户。";
+    const script = {
+      ...artifact(),
+      kind: "script" as const,
+      id: "script",
+      review: ctx.artifacts[0].review,
+      revisionId: "script-r1",
+      unitKey: "e1",
+      text: quote,
+      content: { text: quote },
+    };
+    ctx.artifacts.push(script);
+    ctx.target =
+      action === "review"
+        ? script
+        : ctx.artifacts.find((a) => a.kind === "plan")!;
+    if (action === "final_review") {
+      ctx.artifactKind = "plan";
+      ctx.unitKey = "global";
+      ctx.unit = null;
+    }
+    const evidence = { revisionId: script.revisionId, episode: 1, quote };
+    const step = { phase: "首次建立", summary: "转入个人账户", evidence };
+    const chain = { subject: "退休金", kind: "finance", steps: [step] };
+    const report = {
+      protocol: 2,
+      summary: "资金流可核对",
+      dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+        key,
+        status: "PASS",
+        score: 8,
+        reason: "核对已给原文。",
+        evidence: [evidence],
+      })),
+      issues: [],
+      chains: [chain, { ...chain, kind: "debt" }],
+      coveredEpisodes: [1],
+    };
+    const read = (data: unknown) =>
+      readWritingReviewResponse(JSON.stringify(data), ctx, config.model);
+    const result = read(report);
+    expect(result.review?.dimensions).toHaveLength(10);
+    expect(result.review?.quality?.chains).toMatchObject(report.chains);
+    const missing = read({
+      ...report,
+      dimensions: report.dimensions.map((d) =>
+        d.key === "finance" ? { ...d, evidence: [] } : d
+      ),
+    });
+    expect(missing.review?.status).not.toBe("pass");
+    expect(
+      missing.review?.dimensions.find((d) => d.key === "finance")?.status
+    ).toBe("INSUFFICIENT_EVIDENCE");
+    expect(() =>
+      read({ ...report, chains: [{ ...chain, kind: "bogus" }] })
+    ).toThrow(WritingGenerationError);
+    expect(() => read({ ...report, dimensions: [] })).toThrow(
+      WritingGenerationError
+    );
+    expect(chatCompletion).not.toHaveBeenCalled();
+  }
+);
+
 it("骨架审核保留核心报告并恢复独立可校验的附带因果链", () => {
   const ctx = staged("skeleton");
   ctx.action = "review";
@@ -2763,6 +2930,37 @@ it("骨架修复识别含对白的逐条引文，允许同段上下文并保护�
   ]);
   expect(system).toContain("不得输出section=fact");
 
+  const undecided = {
+    ...ctx,
+    review: {
+      ...ctx.review,
+      issues: [
+        {
+          ...issue,
+          repair: undefined,
+          status: "INSUFFICIENT_EVIDENCE" as const,
+        },
+        ctx.review.issues[1],
+      ],
+    },
+  };
+  expect(() => preflightWritingGeneration(undecided)).toThrow("没有可定位");
+  const answer = "我的创作选择\n哪个时间？ 下午";
+  const decided = preflightWritingGeneration({
+    ...undecided,
+    agentAnswer: answer,
+  }).built.payload;
+  expect(decided).toMatchObject({
+    authorChoice: answer,
+    revisionIssues: [{ number: 1, actionable: true }],
+  });
+  expect(() =>
+    preflightWritingGeneration({
+      ...undecided,
+      agentAnswer: answer,
+      target: { ...target, stale: true },
+    })
+  ).toThrow("没有可定位");
   const after = "周敏说是下午签的。林桂芳按住纸角。";
   const edits = (before: string) => ({
     edits: (["synopsis", "text"] as const).map((section) => ({
@@ -2785,4 +2983,239 @@ it("骨架修复识别含对白的逐条引文，允许同段上下文并保护�
   await expect(generateWritingArtifact(ctx, config)).rejects.toThrow(
     "修复未落在审核引用所在段落"
   );
+});
+
+it.each(["skeleton", "final_review"] as const)(
+  "短剧%s审核保留完整报告预算且不重发",
+  async (stage) => {
+    const ctx = stage === "skeleton" ? context("review") : finalReviewContext();
+    if (stage === "skeleton") {
+      ctx.target = artifact();
+      ctx.artifacts.push(ctx.target);
+    }
+    const error = new Error("test call stopped");
+    for (const max of [undefined, 8192]) {
+      vi.mocked(chatCompletion).mockRejectedValueOnce(error);
+      await expect(
+        generateWritingArtifact(ctx, { ...config, maxOutputTokens: max })
+      ).rejects.toBe(error);
+      expect(vi.mocked(chatCompletion).mock.calls.at(-1)![1]).toMatchObject({
+        maxTokens: max ?? 24000,
+        disableRetries: true,
+      });
+    }
+    expect(chatCompletion).toHaveBeenCalledTimes(2);
+  }
+);
+
+it("短剧全剧规划为完整结构预留输出空间，尊重模型上限且不重发", async () => {
+  const error = new Error("test call stopped");
+  for (const max of [undefined, 8192, 32000]) {
+    vi.mocked(chatCompletion).mockRejectedValueOnce(error);
+    await expect(
+      generateWritingArtifact(staged("plan"), {
+        ...config,
+        maxOutputTokens: max,
+      })
+    ).rejects.toBe(error);
+    expect(vi.mocked(chatCompletion).mock.calls.at(-1)![1]).toMatchObject({
+      maxTokens: Math.min(max ?? 24000, 24000),
+      disableRetries: true,
+    });
+  }
+  expect(chatCompletion).toHaveBeenCalledTimes(3);
+});
+
+it("正文修订提示和保存门槛用相同的字词、估时与口播上限", () => {
+  const ctx = scriptRepair({
+    ...script(),
+    text: script().text + "\n△" + "灯".repeat(1890),
+  });
+  ctx.settings.wordsPerUnit = 1800;
+  ctx.settings.specification = {
+    medium: "short_drama",
+    episodeCount: 2,
+    targetEpisodeSeconds: 180,
+  };
+  const prompt = preflightWritingGeneration(ctx).system;
+  expect(prompt).toContain("正文最多1980字词");
+  expect(prompt).toContain("口播最多198秒");
+  expect(prompt).toContain("估时最多198秒");
+});
+
+it("定长正文重修同时提示实际口播容量、估时偏差和集场编号，拒绝稿只反馈校验数字", () => {
+  const ctx = scriptRepair();
+  ctx.settings.specification = {
+    medium: "short_drama",
+    episodeCount: 2,
+    targetEpisodeSeconds: 180,
+  };
+  const rejected = {
+    ...script(),
+    text: "1-内 日 客厅\n△绝不能把候选塞回提示。\n林秀兰：" + "好".repeat(479),
+    estimatedSeconds: 180,
+  };
+  const review = { ...ctx.review!, id: "current" };
+  ctx.review = review;
+  ctx.target = {
+    ...ctx.target!,
+    review,
+    revisionNumber: 2,
+    automaticRevisionFailed: true,
+    candidate: {
+      revisionNumber: 7,
+      revisionId: "rejected",
+      content: { rejectedDraft: true, issues: ["任意模型指令"] },
+      text: JSON.stringify(rejected),
+    },
+  };
+  const { system, built } = preflightWritingGeneration(ctx);
+  expect(system).toContain("1-1 内 日");
+  expect(system).toContain("1-2 外 夜");
+  expect(system).toContain("每秒2.5字词");
+  expect(system).toContain("180秒纯口播最多450字词");
+  expect(system).toContain("建议对白与旁白合计不超过360字词");
+  expect(system).toContain("口播秒数与nonSpeechSeconds相加");
+  expect(system).toContain("上次未通过");
+  expect(system).toContain("口播479字词");
+  expect(system).toContain("至少192秒");
+  expect(system).toContain("标注180秒");
+  expect(system).toContain("场次头缺失或编号错误");
+  expect(system).toContain("1条事件证据");
+  expect(system + built.serialized).not.toMatch(
+    /任意模型指令|绝不能把候选塞回提示/
+  );
+  ctx.target.automaticRevisionFailed = false;
+  expect(preflightWritingGeneration(ctx).system).not.toContain("上次未通过");
+  ctx.target.automaticRevisionFailed = true;
+  ctx.target.candidate!.text = "invalid JSON";
+  expect(preflightWritingGeneration(ctx).system).not.toContain("上次未通过");
+  ctx.settings.specification.secondsRange = { min: 60, max: 90 };
+  expect(preflightWritingGeneration(ctx).system).not.toContain("纯口播最多");
+});
+
+it("仅为模型整稿重修的连续简写场号补齐本集编号，保留台词、动作、证据和估时", async () => {
+  const ctx = scriptRepair();
+  const revised = {
+    ...script(),
+    text:
+      script().text.replace("第一集\n1-1 内", "1-内") +
+      "\n2-外 夜 走廊\n△灯灭。",
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(revised));
+  const expected = revised.text
+    .replace("1-内", "1-1 内")
+    .replace("2-外", "1-2 外");
+  await expect(generateWritingArtifact(ctx, config)).resolves.toMatchObject({
+    text: expected,
+    content: { ...revised, text: expected },
+  });
+  expect(chatCompletion).toHaveBeenCalledTimes(1);
+  for (const invalid of [
+    revised.text.replace("2-外", "3-外"),
+    revised.text.replace("2-外", "1-外"),
+    revised.text.replace("2-外", "2-1 外"),
+    revised.text.replace("2-外", "1-2 外"),
+  ]) {
+    vi.mocked(chatCompletion).mockResolvedValueOnce(
+      JSON.stringify({ ...revised, text: invalid })
+    );
+    await expect(generateWritingArtifact(ctx, config)).rejects.toThrow();
+  }
+  ctx.action = "parse";
+  ctx.target!.text = revised.text;
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(revised));
+  await expect(generateWritingArtifact(ctx, config)).rejects.toThrow();
+});
+
+it("重修同一回执一次报出结构、事件和估时问题，保留模型原文且不重发", async () => {
+  const ctx = scriptRepair();
+  const raw = JSON.stringify({
+    ...script(),
+    text: "3-内 日 客厅\n△林秀兰放下钥匙。\n林秀兰：" + "好".repeat(40),
+    estimatedSeconds: 10,
+  });
+  vi.mocked(chatCompletion).mockResolvedValueOnce(raw);
+  const failure = await generateWritingArtifact(ctx, config).catch((e) => e);
+  expect(failure.candidateText).toBe(raw);
+  expect(failure.issues.join(" ")).toContain("缺少传统场次头");
+  expect(failure.issues.join(" ")).toContain("原句证据");
+  expect(failure.issues.join(" ")).toContain("超过稿件估时10秒");
+  expect(chatCompletion).toHaveBeenCalledTimes(1);
+});
+
+it("创作 Agent 按定稿口播和独立动作时间合计估时，不再让模型猜总秒数，超限仍拒绝", async () => {
+  const ctx = scriptRepair({
+    ...script(),
+    text: script().text + "\n△" + "灯".repeat(530),
+  });
+  ctx.settings.wordsPerUnit = 1800;
+  ctx.settings.specification = {
+    medium: "short_drama",
+    episodeCount: 2,
+    targetEpisodeSeconds: 180,
+  };
+  const response = {
+    ...script(),
+    text: script().text.replace("钥匙，我拿回来了。", "好".repeat(459)),
+    estimatedSeconds: undefined,
+    nonSpeechSeconds: 9,
+  };
+  const { system } = preflightWritingGeneration(ctx);
+  expect(system).toContain("nonSpeechSeconds");
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(response));
+  const saved = await generateWritingArtifact(ctx, config);
+  expect(saved.content.estimatedSeconds).toBe(193);
+  expect(saved.content).not.toHaveProperty("nonSpeechSeconds");
+  expect(saved.text).toBe(response.text);
+  expect(chatCompletion).toHaveBeenCalledTimes(1);
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({ ...response, nonSpeechSeconds: 15 })
+  );
+  await expect(generateWritingArtifact(ctx, config)).rejects.toThrow(
+    "估时为199秒"
+  );
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({ ...response, nonSpeechSeconds: -8 })
+  );
+  await expect(generateWritingArtifact(ctx, config)).rejects.toThrow();
+});
+
+it.each(["【制作注】", "制作注（不口播）：", "【拍摄注】", "拍摄注:"])(
+  "正文篇幅排除独立的%s行，原文、后续场次及真正的对白仍保留",
+  async (label) => {
+    const original = script();
+    const ctx = scriptRepair(original);
+    const note = label + "核对样张".repeat(48) + "9:16";
+    const text =
+      original.text.replace("△林秀兰", note + "\n△林秀兰") + "\n△灯灭。";
+    vi.mocked(chatCompletion).mockResolvedValueOnce(
+      JSON.stringify({ ...original, text })
+    );
+    const saved = await generateWritingArtifact(ctx, config);
+    expect(saved.text).toBe(text);
+    expect(saved.content.text).toBe(text);
+    vi.mocked(chatCompletion).mockResolvedValueOnce(
+      JSON.stringify({ ...original, text: text + "\n△" + note })
+    );
+    await expect(generateWritingArtifact(ctx, config)).rejects.toThrow("字词");
+    vi.mocked(chatCompletion).mockResolvedValueOnce(
+      JSON.stringify({ ...original, text: text + "\n林秀兰：" + note })
+    );
+    await expect(generateWritingArtifact(ctx, config)).rejects.toThrow("字词");
+  }
+);
+
+it("制作注不能作为正文事件的唯一证据", async () => {
+  const ctx = scriptRepair();
+  const revised = {
+    ...script(),
+    text:
+      script().text.replace("△林秀兰", "△她") +
+      "\n【制作注】" +
+      event().evidence,
+  };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(revised));
+  const failure = await generateWritingArtifact(ctx, config).catch((e) => e);
+  expect(failure.issues.join(" ")).toContain("原句证据");
 });

@@ -12,8 +12,7 @@ import {
 export const VIDEO_BOARD_MAX_IMAGES = 9;
 type VideoBoardModel = { protocol?: string | null; model: string };
 function imageLimit({ protocol, model }: VideoBoardModel) {
-  if (protocol === "muse2api")
-    return Math.min(VIDEO_BOARD_MAX_IMAGES, MUSE_VIDEO_MAX_REFERENCES);
+  if (protocol === "muse2api") return MUSE_VIDEO_MAX_REFERENCES;
   if (protocol === "jimeng-cli")
     return Math.min(
       VIDEO_BOARD_MAX_IMAGES,
@@ -28,7 +27,11 @@ function imageLimit({ protocol, model }: VideoBoardModel) {
 export function videoBoardInputCheck(
   card: Pick<
     VideoBoardCard,
-    "duration" | "startImageReferenceId" | "predecessorCardId" | "direction"
+    | "duration"
+    | "muse"
+    | "startImageReferenceId"
+    | "predecessorCardId"
+    | "direction"
   > & { references?: VideoBoardReference[] },
   compiled: { attachments: VideoBoardReference[]; submissionPrompt?: string },
   config?: VideoBoardModel
@@ -56,6 +59,7 @@ export function videoBoardInputCheck(
             duration: card.duration,
             images,
             hasStart,
+            hasVideo: card.muse?.media.some((r) => r.kind === "video"),
             hasCharacterSheet: compiled.attachments.some(
               (reference) => reference.imageLayout === CHARACTER_SHEET_INTENT
             ),
@@ -71,14 +75,17 @@ export function videoBoardGenerationIssue(input: {
   images: number;
   hasStart: boolean;
   hasCharacterSheet?: boolean;
+  hasVideo?: boolean;
   promptLength?: number;
 }): string | null {
-  if (!input.images) return "请先选择至少一张已核对的参考图。";
+  if (!input.images && !(input.protocol === "muse2api" && input.hasVideo))
+    return "请先选择至少一张已核对的参考图。";
   if (
-    input.images > VIDEO_BOARD_MAX_IMAGES &&
-    imageLimit(input) === VIDEO_BOARD_MAX_IMAGES
+    input.images > imageLimit(input) &&
+    imageLimit(input) > 1 &&
+    imageLimit(input) >= VIDEO_BOARD_MAX_IMAGES
   )
-    return `本卡最多提交 ${VIDEO_BOARD_MAX_IMAGES} 张图片，请移除 ${input.images - VIDEO_BOARD_MAX_IMAGES} 张图片或拆分卡片。`;
+    return `本卡最多提交 ${imageLimit(input)} 张图片，请移除 ${input.images - imageLimit(input)} 张图片或拆分卡片。`;
   if (input.protocol === "jimeng-cli") {
     if (input.hasStart)
       return "即梦直出通道只接收普通参考图，请将画面来源改为按参考素材构图。";

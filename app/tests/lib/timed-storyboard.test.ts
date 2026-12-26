@@ -27,6 +27,27 @@ const script = `第一集
 △她放下行李箱。`;
 
 describe("多集时间分镜", () => {
+  it("保留创作 Agent 场号和行号，集首资料与集尾标识不参与表演", () => {
+    const source = [
+      "第2集 回家",
+      "预计时长：80—90秒",
+      "出场人物：甲、乙",
+      "主要道具：钥匙",
+      "场2-1　日内·厨房",
+      "△甲拿起钥匙。",
+      "场2-2　次日早晨·门厅",
+      "乙（电话）：听得见吗？",
+      "【画面骤黑】",
+      "第二集完",
+    ].join("\n");
+    const { episodes, issues } = parseTraditionalScript(source);
+    expect(episodes[0].scenes.map((s) => s.id)).toEqual(["2-1", "2-2"]);
+    expect(
+      episodes[0].scenes.flatMap((s) => s.lines.map((l) => l.line))
+    ).toEqual([6, 8, 9]);
+    expect(issues).toEqual([]);
+  });
+
   it("制作注及分镜提示词留在原稿，按原行号生成可拍正文", () => {
     const source = [
       "第1集 开门",

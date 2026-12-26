@@ -326,3 +326,92 @@ it("旧限制迁移、生产配置、创意分析和确认后的角色材料各�
     else process.env.SCREENPLAY_WRITING_ENABLED = previousFlag;
   }
 });
+
+it.each([
+  ["needs_review", true, false],
+  ["unknown", true, false],
+  ["pass", false, false],
+  ["pass", true, true],
+] as const)(
+  "需求审核 %s，授权 %s，换稿 %s 时不应确认基准",
+  async (status, authorized, edit) => {
+    const userId = randomUUID();
+    const previousFlag = process.env.SCREENPLAY_WRITING_ENABLED;
+    process.env.SCREENPLAY_WRITING_ENABLED = "true";
+    try {
+      await prisma.user.create({
+        data: { id: userId, email: userId + "@example.test" },
+      });
+      const created = await createWritingWorkspace(userId, {
+        operationId: randomUUID(),
+        title: "钥匙",
+        settings: {
+          ...defaultWritingSettings(),
+          requirements: "母亲取回自家钥匙。",
+          configId: "local-test",
+          modelId: "fixture",
+        },
+      });
+      const idea = created.artifacts.find((a) => a.kind === "idea")!;
+      const queued = await startWritingJob(userId, created.id, {
+        expectedVersion: created.version,
+        idempotencyKey: randomUUID(),
+        action: "review",
+        artifactKind: "idea",
+        unitKey: "global",
+        confirmRequirements: authorized,
+      });
+      const job = (await claimWritingJob(userId))!;
+      if (edit)
+        await updateWritingWorkspace(userId, created.id, {
+          expectedVersion: queued.version,
+          settings: {
+            ...queued.settings,
+            requirements: "女儿把钥匙还给母亲。",
+          },
+        });
+      const after = await commitWritingResult(
+        job.id,
+        job.leaseToken!,
+        job.fence,
+        {
+          text: idea.text,
+          content: idea.content,
+          review: {
+            status,
+            createdAt: new Date().toISOString(),
+            summary: "核对归属",
+            dimensions: [],
+            issues: [],
+            model: "fixture",
+            contentHash: idea.contentHash,
+            dependenciesHash: idea.dependenciesHash,
+            readManifest: [
+              { id: idea.revisionId, hash: idea.contentHash, scope: "full" },
+            ],
+          },
+        }
+      );
+      expect(after?.requirementsBaseline).toBeNull();
+      expect(after?.artifacts.find((a) => a.kind === "idea")?.confirmed).toBe(
+        false
+      );
+      expect(after?.activeJob).toBeNull();
+      if (edit) {
+        expect(after?.jobs[0].status).toBe("CONFLICT");
+        expect(
+          after?.artifacts.find((a) => a.kind === "idea")?.revisionId
+        ).not.toBe(idea.revisionId);
+      } else {
+        expect(
+          after?.artifacts.find((a) => a.kind === "idea")?.review?.status
+        ).toBe(status);
+        if (authorized) expect(after?.status).toBe("needs_review");
+      }
+    } finally {
+      if (previousFlag === undefined)
+        delete process.env.SCREENPLAY_WRITING_ENABLED;
+      else process.env.SCREENPLAY_WRITING_ENABLED = previousFlag;
+    }
+  }
+);
