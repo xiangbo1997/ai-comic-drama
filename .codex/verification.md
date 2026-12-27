@@ -4252,3 +4252,161 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 切换前生产只读在途审计为 0。发现的 3 个《妈，你的退休金呢？·第1集》视频候选先自然完成，确认 `GenerationTask`、创作、系列、助手、写作、资产、视频、审核、语音和退款异常计数均为 0 后才重启 worker。未执行数据库迁移，未发起新的付费生成。
 - Web 已发布版本 `creation-agent-20261226T092557Z-9bf308c47eb78c39`，回退依据为 `/backup/ai-comic-agent-link-20261226T081522Z/original.next`，本轮收据目录为 `/backup/creation-agent-20261226T092557Z-9bf308c47eb78c39`。Web、剧本 worker、资产 worker 均 active/running，`NRestarts=0`。
 - 发布后本机和公网 `/api/health` 均返回 `200 ok=true` 并报告新版本，登录页 `200`，未登录项目 API 和创作对话 API 均 `401`。发布后在途审计仍为 0。
+
+## 2026-12-26 导演分镜与 Muse 架构升级实施方案评审稿
+
+- 基于第 1 集第 10 稿、分镜与冻结画板第 2 版及上轮审计，交付 /mnt/data/director-muse-implementation-plan.html 和同名 Markdown。仅为方案，尚待批准。
+- 核对上轮定向测试清单与缓存，23 个文件共 262 项，本轮未重跑。完整双 Agent 端到端和真实 Muse 生成均为 0 项。HTML 再次核对 23 个展开区及 262 条用例名。
+- 本地浏览器 375px 与 1440px 核验文档导航、展开及无横向溢出。方案覆盖 14 项职责、19 个交接字段、10 项质检、每阶段 7 类实施信息。P0 至 P2 验收均为计划，未执行实际升级或产品验收。
+- 未修改业务代码、数据库、模板或部署，未发起付费生成。
+
+## 2026-12-26 GPT-code-video-skills 专项评估
+- 只读研究。读取上游 HEAD `7a6898e4`、MIT LICENSE、NOTICE、`scripts/reverse_video_probe.py`、指定 references 和 `resources/skills_catalog.json`。核对主仓库元数据、候选仓库许可证与近期维护信息。
+- 未安装上游项目，未改业务代码，未改数据库，未发起 Muse 或其他付费任务。报告写入 `/mnt/data/gpt-code-video-skills专项评估-2026-12-26.md`。
+- 用原始探针临时运行 `/mnt/data/retirement-E01-S02.mp4`。实测 720x1280、24fps、15秒、3镜、切点 7.375/10.708 秒、AAC 音轨、BPM 105，并确认探针把带有 AI 生成 comment 的素材以 0.42 置信度判为 live_action，证明其不能替代人物、道具或口型语义审核。
+- 结论是选择性吸收媒体取证、四层证据报告和重写后的多人连续性契约。整包技能、完整编辑器、Popost 运行时和默认云端 lipsync 不引入。GitHub API 后半段触发限流，报告未把未独立打开的目录条目标为已审计。
+
+## 2026-12-26 GPT-code-video-skills 与导演/Muse 统一路线图合并
+- 在 `/mnt/data/director-muse-implementation-plan.md` 原方案上合并专项评估，未另起架构项目。补入导演设计 → Muse 生成 → 公共媒体取证 → 质量审核 → 局部返工 → 后期剪辑闭环。
+- 计划明确 P0-A 公共媒体取证、P0-B 导演连续性、P1 Muse 交接编排、P2 三方对账与修复。每个模块均列出所属、已有功能、新增功能、复用文件、成本、测试和验收标准。
+- 计划复用 `creation-video-audit.ts`、`creation-video-findings.ts`、`video-quality.ts`、`continuity-check.ts`、`video-synthesis/ffmpeg-run.ts`、私有派生文件和单路 FFmpeg 队列。未新增 HTTP 接口、第二套时间线、业务代码或数据库结构。
+- 文档检查确认机械检测、模型推断和人工确认分栏，无法确认的项使用 `unverified`，没有把 FFmpeg 或 `reverse_video_probe.py` 宣称为串脸、道具瞬移或口型同步检测器。第一集 9 段约 101 秒的验收剧本已加入三方对账和逐切口检查。
+- 同步更新 `/mnt/data/director-muse-implementation-plan.html`，由合并后的 Markdown 生成静态阅读版。未更新或执行任何业务代码。
+
+## 2026-12-26 导演与 Muse P0 开发及 77 镜复核
+- 先完成 docs/director-muse-contract-p0.md，19 个键逐项定义。独立核对文档与下载版一致。导演预期和候选实测隔离，完整运行时交接和实片审核分别留至 P1、P2。P0 只写版本化 JSON 扩展，无数据库迁移。
+- 初始 7 条新用例失败。隔离库首次发现旧式场记未识别，另修复类型、React 依赖与格式检查问题。修复后原 23 文件 262/262 单独通过，最终 34 文件 356/356 含上述原有项及启用私有样本的回放。仅对 director-continuity、episode-identity、video-board-continuity 三模块统计行 92.83%、分支 83.73%。记录在 /tmp/continuity-p0/tests-final.log。
+- 独立临时 PostgreSQL 7 套 50/50，模拟通道覆盖导演到画板、正式预检、提交回执和重试。组件浏览器 screenplay-storyboard 与 video-board-direction 375、1440 共 17/17。全项目类型、改动文件 ESLint 与 Prettier、git diff --check -- app 通过。未跑全仓回归和生产构建。未部署、未改生产数据，无真实 Muse 新任务、无付费。
+- 第 10 稿冻结画板第 2 版 5 场 12 卡 77 镜，原版 0 PASS / 77 PENDING / 0 FAIL。映射隔离副本 0 / 76 / 1。1-1/S4 嫂子对应孙丽，画内出镜与旧画外声冲突。32 句、4 处称谓、54 处人工意见已核。所有卡被拦，四组冲突的人工结构化正反例单列。交互表桌面、手机和筛选已验。/mnt/data/director-p0-77-final.csv、director-p0-review.html、director-p0-77.md 与协议下载版已核对。第一集仍需补证，未进入 P1。
+- 补充验证。以基线 871465936ba2cb666a968814975585e91a74eab9 隔离应用 35 个应用文件和协议文档的补丁。首次归档仅包含 app，因缺少 docs 下永和春测试素材有 1 项 ENOENT，补入原有样本后 34 文件 356/356 通过。已按原 262 与扩展 94 生成清单，打包 /mnt/data/director-p0-review-kit.zip 并校验。
+- 共享工作区在原检查后另出现 director-muse-p0-contract.test.ts 和配套变更，未还原或覆盖。首次缺依赖，随后 1 通过 3 失败。配套实现接入后在共享工作区重跑该文件及另外 4 个关联文件，包括真实冻结样本，40/40 通过。其中 36 项与原组重合，另 4 项单列。日志 late3.log。
+- 本轮 P0 版本的全项目类型检查通过。共享目录新增变更后，额外的两次复查均与另一份全项目 tsc 同时运行。内存和交换区趋于耗尽，主动终止本轮重复进程，未终止其他进程。最新合并工作区全量类型复查未独立确认，不计入通过。
+
+## 2026-12-26 导演与 Muse P0 多人对白与任务解耦实现
+
+- 先新增失败用例再实现。`app/tests/lib/director-muse-p0-contract.test.ts` 覆盖多人对白逐句 speaker、原署名、时间窗、重复 ID、身份/服装参考分离、shot/task/candidate 解耦及 Muse 多人对白拆任务。定向 7 个套件最终 68 项通过、1 项跳过。
+- 新增 `app/src/lib/dialogue-contract.ts`。`dialogueLines` 逐句保存 `id`、`sourceLine`、`originalLabel`、`text`、`speakerId`、`delivery`、`lipSync`、`listenerIds`、`startMs/endMs`。缺 speaker_id 返回 PENDING，重复 ID、人物映射、时间窗和听者冲突返回 FAIL。Muse 多人轮流对白在服务端预检阻断并要求拆成多个任务，不把多人对白降级成静默。
+- `timed-storyboard.ts`、`timed-storyboard-direction.ts`、`video-board-direction.ts` 和 `video-board-file.ts` 已接入逐句对白。旧 `dialogue/speaker` 字段继续读取，结构化对白投影到画板和提示词，原始台词不改。
+- 身份与同场造型分开记录。人物状态增加 `identityReferenceIds`、`costumeReferenceIds`、`lookRevisionId`、`appearanceState`。画板计划增加 `characterReferences`。缺任一侧、服装版本或外观状态只报 PENDING。跨镜比较同时核对身份参考、服装参考和 costumeId。
+- 新增 `app/src/lib/video-generation-contract.ts`。`generationBindingSchema` 明确 `shotIds`、`taskId`、`candidateId` 三个独立字段，允许一任务多镜头及一镜多任务，拒绝用 candidate_id 代替 task_id。视频生成列表显式返回 `taskId`、`shotIds`、`candidateId`，复用既有 `VideoBoardGeneration`、`VideoBoardCandidate` 关系，没有新增数据库表或列。
+- 服务端仍在 `createVideoBoardCardPreflight`、`submitVideoBoardGeneration`、执行器和重试路径复核连戏与生成输入。没有调用 Muse、TTS 或其他付费供应商，没有修改历史分镜、历史视频、旧回执、权限、费用或版本记录。
+- 完整 `pnpm test` 通过 383 个套件、4309 项测试，1 项跳过。`pnpm type-check`、定向 ESLint 和 Prettier 检查通过。
+- 当前 shell 没有设置 `DIRECTOR_P0_FROZEN` 和 `DIRECTOR_P0_AUDIT`，因此本次没有重新执行真实 77 镜冻结回放。仓库中既有的上一轮 `/mnt/data/director-p0-77-final.csv` 和 `director-p0-77.md` 只能作为先前版本的证据，不能冒充本轮代码的 77 镜复验。真实 Muse E2E、串脸、道具瞬移和口型同步仍需视觉模型或人工审核。
+
+## 2026-12-26 P0 最终回归修正
+
+- 导演应用层发现旧离线稿没有人物档案时会把新逐句草稿当成硬错误，已改为保留旧对白字段，只有具备人物档案时才生成可校验的逐句契约。该修正先复现 7 个失败，再通过受影响回归。
+- 最终完整 `pnpm test` 为 383 个套件、4310 项通过、1 项跳过。`pnpm type-check`、改动文件 ESLint、Prettier 和 `git diff --check` 均通过。
+- 本轮仍未执行真实 Muse 生成。77 镜冻结文件未挂载到当前测试环境，上一轮 `/mnt/data/director-p0-77-final.csv` 不作为本轮复验数字。
+
+## 2026-12-26 P0.5.1 发布
+- 初次隔离 tsc 因并行检查停止，待源码稳定后验证。d6c9376 快照覆盖共同工作区已有更新。Web 构建含类型检查完成，101 静态页、12 条警告，剧本与资产 worker 构建通过。最终合并 TypeScript 独立检查通过。356/356 定向、6/6 协议增补、独立临时 PG 50/50、375/1440 组件浏览器 17/17。初次 worker 自检未加载数据库环境，按实际运行环境重新执行 --check 通过。额外临时 swap 已停用移除。
+- 用户明确授权上线后执行独立预览、切换、回滚保护和公开核验。发布分支 review/director-p05-20261226，74724e5b19ec7b52ad1c38a48378c43efb4936b6，线上版本 director-p05-74724e5b19ec。备份 /backup/director-p05-20261226T104319Z，切换后启动轮询最初两次未就绪，此后本机及公网 200。16 项访问控制和 6 项资源校验通过。启动与完成时 11 类队列均空，无付费。临时工作树在切换后已不可用，分支与提交完好，已移除失效工作树登记。用 git show 与当前 42 个源码、测试、文档逐一比对，核实发布摘要，差异检查通过。原分支未重置。
+- 仅新增原账户独立分镜 standalone:director-p05-e01-v1 第 1 版，先回滚试写再提交。无历史覆盖或结构迁移，原第 1、2 版摘要保持。线上回读 77 镜 154 状态，32 句 4 处嫂子同 ID，画内 32 静默 45，S4 仅副本纠正。项目机检 9/21/47，完整证据复核 6/63/8，保守合并拦截 6/20/51，12 卡阻断。未测候选视频。交付资料重跑与生产回读逐字段相同。离线 HTML 双端 77/8/4/1 及宽度通过。记录 .codex/artifacts/director-p05-20261226。三镜样式仅记录设计，未进入 P1。
+
+## 2026-12-26 资源安全清理
+
+- 盘点并清理可重建缓存和已完成隔离构建临时目录。保留历史媒体、`.codex/artifacts` 证据、源码、数据库和业务服务。
+- 清理后 `ai-comic-drama.service`、`ai-comic-screenplay-worker.service`、`ai-comic-asset-worker.service`、`muse2api.service` 均为 active，Web 根路径 HTTP 200。
+- 根分区可用约 3.2GiB，内存可用约 1.5GiB。没有强制 swapoff，避免把 6.5GiB 历史 swap 使用量一次性换回内存。
+
+## 2026-12-26 创作对话候选基线
+- 只读核对创作会话、主图和来源。1-1 有 9 镜。初始化检查通过，发布前复测。
+
+## 2026-12-26 创作 Agent 所答非所问修复与分镜候选最终验收
+
+- 创作意图新增 `storyboard_revision`，覆盖分集故事版、分镜描述、分镜转制、基于旧分镜另存候选等口语表达。单集范围解析不再把“第 1 集”误判为系列范围。选择卡保存 `optionId`、结构化 `revision` 与 `adopt/discard` 动作，提交时按 `turnId + optionId` 恢复服务端动作。意图模型 JSON 失败时保留原问题，不拼接无关剧本和资产进度。
+- 分镜候选独立保存并绑定工作区、正文 revision、分镜 revision、正文 hash、依赖 hash 和资产 hash。采用前锁内复核当前正文、上游依赖、原分镜与资产，采用后才写正式分镜新版本。放弃候选不改旧稿，不提交视频任务，不产生视频扣费。
+- Muse 执行稿按场景、人物与参考图、摄影、动作与对白、声音与镜末状态五层输出，并按复杂度建议 `single-shot` 或 `multi-shot-continuous`。缺少主图、焦距或状态时显示待核。真实 1-1 九镜回放通过，S4 “嫂子”绑定真实角色“孙丽”，声音为画内，原对白保留。
+- 创作对话回归 `e2e/components/creation-conversation.spec.ts` 共 72/72 通过，覆盖 375px 和 1440px，耗时 5.9 分钟。创作意图、选择卡、失败兜底、Muse 转换定向单测 185/185 通过。独立 TypeScript、定向 ESLint、Prettier、`git diff --check` 和隔离构建均通过。
+- 线上版本为 `creation-agent-revision-76a9e26489448cf7`。公网与本机 `http://127.0.0.1:3100/api/health` 均返回 `200` 和 `ok=true`。`ai-comic-drama.service` 为 `active`，`NRestarts=0`，切换后错误日志为空。回滚目录为 `/backup/creation-agent-revision-20261226T123519Z`。
+- 本轮没有执行视频生成、Muse 付费调用、视频报价确认、扣费或数据库迁移。工作树仍包含其他并行任务的未提交改动，本轮没有清理、提交或推送这些改动。
+
+
+## 2026-12-26 导演/Muse P2 正式发布
+
+- 候选发布树：`/software/.comic-director-p2-1226`，提交 `4036fd2`。只包含导演交接封套、Muse复杂度编排与v6提示词编译、逐镜质量反馈、局部返工限制及相关P0兼容修复。主工作区仍保留其他功能的未提交变更，未将其混入发布。
+- 验证结果：全量 Vitest 386 文件，4332 通过、1 跳过。全量 TypeScript 通过。相关文件 ESLint、Prettier 和 `git diff --check` 通过。生产 Next 构建通过，101 个静态页面生成完成。
+- 隔离 PostgreSQL：导演/Muse相关 7 个集成文件、56 项通过。全库 PostgreSQL 扫描另有 7 项旧助手配乐、串行写作、资源套装和环境夹具失败，未作为本次模块验收依据。
+- 浏览器：Playwright 桌面/移动 17/17 通过，覆盖逐镜引用、时长拦截、持物手修正、交接阻断和刷新恢复。
+- 线上切换：版本 `4036fd2`，build `hnNdkxmUFCIMI9aMZhMOc`。本地和公网 `/api/health` 均为 `ok=true`，Web 与两个 worker 均 active，`NRestarts=0`，近期错误日志为空。部署前后生产队列均为零。
+- 回滚备份：`/backup/director-muse-p2-20261226T125646Z`，包含旧版本、旧 build、候选 build、PID、队列和部署回执。
+- 未发起真实或付费 Muse 生成任务，未修改数据库结构，未覆盖原始分镜、人物资产、参考图和历史生成记录。
+- 第一集《妈，你的退休金呢？》P0.5 冻结资料仍为 8 PASS、22 PENDING、47 FAIL。该资料反映导演状态证据缺口与连戏冲突，发布没有把缺证强行改成通过。
+- 仍需人工验收的边界：没有真实 Muse 媒体可用于自动确认人物脸型、动作自然度和口型质量。声音问题可转后期配音，局部重生成要求先选定失败镜号。
+
+- 发布候选的全项目 ESLint 在上线后复核通过，退出码 0。
+
+## 2026-12-26 创作选择卡试点范围恢复修复
+
+- 生产只读回放确认失败回合 `cmy4fkt5f00036732wcptmzr9`。上一张选择卡的首项是“先做1-1九镜试点”，但只保存了文字选项，点击后 `screenplayIntent=unavailable`。当前正文 V10、分镜 v2、1-1 九镜与正文版本绑定一致，未发现数据损坏。
+- 在 `creation-choices` 增加旧选择卡的明确试点恢复。仅接受唯一场号、试点语义和同一集，拒绝否定语义及无场号泛化选项。自动识别 Muse、五层、执行稿、提示词和转制为候选交付类型。
+- 新生成的选择卡在保存前补齐可核对的 revision 字段，随后仍由 `bindRevisionOptions` 按当前正文、分镜、资产和版本绑定。消费旧卡时直接进入 `storyboard_revision`，不再次调用意图模型。候选仍需后续采用，未自动选图、报价、扣费或提交视频。
+- 验证通过。`tests/lib/creation-revision.test.ts` 与 `tests/services/creation-conversation.test.ts` 共 146 项通过。独立 PostgreSQL `tests/integration/creation-conversation.postgres.ts` 15 项通过。Playwright 创作选择卡桌面与移动 2 项通过。TypeScript、定向 ESLint 和 `git diff --check` 通过。
+- 2026-12-26 13:29 UTC 复跑 `tests/lib/creation-revision.test.ts` 与 `tests/services/creation-conversation.test.ts`，2 个文件、146 项全部通过，随后 `git diff --check` 通过。
+
+
+## 2026-12-26 全工作区发布回执
+
+- 用户授权发布全部当前工作区业务改动。完整 Vitest `388` 个套件、`4339` 项通过、`1` 项跳过。曾发现 3 项工作区导演/Muse 测试夹具与执行策略不一致，已恢复严格手部证据夹具并修正低风险 Muse 连续模式后重跑通过。
+- `pnpm type-check`、`pnpm lint`、`pnpm format:check`、`git diff --check` 和生产 `pnpm build` 通过。构建生成 `KDmtcZ6YJwuNylmbYVJD-`，仅有既有 Turbopack 动态文件访问警告，没有构建错误。
+- Web 服务已切换到版本 `8714659-dirty-20261226T134535Z`，本机与公网 `/api/health` 均返回 `ok=true`。Web PID `344414`、剧本 worker PID `4045285`、资产 worker PID `4045360`，均 active，`NRestarts=0`。
+- 入口冒烟检查通过。未登录创作页面按预期返回 307 到登录页，创作 API 按预期返回 401。切换期间没有执行数据库迁移、生成任务、模型付费调用或扣费。
+- 回滚备份：`/backup/creation-agent-all-20261226T133210Z`，包含切换前 `.next`、worker 构建、版本标记、健康回执和服务信息。
+- 2026-12-26 13:47 UTC 上线后复跑创作选择提交 Playwright，375px 与 1440px 共 2 项通过。用例覆盖提交失败后保留选择、重试、刷新恢复和完成回执，使用本地模拟接口，未写生产数据。
+- 2026-12-26 13:54 UTC 重新构建并检查剧本与资产 worker。两项构建成功，按生产 `.env.local` 自检分别返回 `noSubmissions=true`，资产队列 `queued=0`。重启后两个 worker active、`NRestarts=0`，近期错误日志为空，本机与公网 Web 健康仍为 `ok=true`。
+
+## 2026-12-26 创作 Agent 九镜试点范围修复发布
+
+- 变更验证：全量 `pnpm test` 通过 388 个套件、4341 项，1 项跳过。`pnpm type-check`、`pnpm lint`、`pnpm format:check`、`git diff --check` 通过。`pnpm build`、`pnpm build:screenplay-worker`、`pnpm build:asset-worker` 通过。按生产 `.env.local` 执行两个 worker `--check`，分别返回 `noSubmissions=true`，资产队列 `queued=0`。Next 构建只有既有 12 条动态文件追踪警告，没有构建错误。
+- 发布：版本 `8714659-dirty-20261226T143922Z`，回滚依据 `/backup/creation-agent-nine-shot-20261226T143922Z`，旧版构建回退指向 `/backup/creation-agent-all-20261226T133210Z`。未改 schema、未执行迁移、未调用模型或供应商。
+- 运行状态：本机和公网 `/api/health` 均 200 且 `ok=true`。`ai-comic-drama.service`、`ai-comic-screenplay-worker.service`、`ai-comic-asset-worker.service` 均 active，`NRestarts=0`。最近 error 级日志为空。入口冒烟通过 `/` 200、`/login` 200、未登录 `/creation-agent` 307、未登录创作 API 401。生产任务队列只读回执全零。
+- 生产只读回放：项目 `video-generation-episode-76b35519-92d6-482d-a458-03bf6d25a42f`、用户 `cmtstl7w10000ud32khgjgyug`。画板版本 2、77 卡，候选已采用的场号为 `1-1`。回放筛出 9 卡、9 镜，返回 `sceneIds=["1-1"]`，预检仍阻断于真实导演字段缺口，首项为 S1 王秀兰需补视线。视频生成待确认哈希不存在，生成记录数量前后均为 0。回放强制 PostgreSQL 只读并禁用外部请求，因此没有写入、选图、报价确认、扣费或视频提交。
+- 已知边界：本轮修复只解决试点范围被整集 77 镜错误阻断的问题。9 镜仍需在画布补齐视线、朝向、姿态、站位、构图和焦距等导演/摄影字段，预检通过且作者另行确认视频费用后才会提交生成。
+
+## 2026-12-26 创作 Agent 阻断回执可执行化
+
+- 定向测试 `tests/lib/video-preflight-guidance.test.ts`、`tests/services/creation-episode-direction.test.ts`、`tests/services/creation-conversation.test.ts` 通过，共 150 项。
+- 全量 `pnpm test` 通过 389 个套件、4343 项，1 项跳过。
+- `pnpm type-check` 通过。
+- `pnpm exec eslint src/lib/video-preflight-guidance.ts src/services/creation-episode-video.ts tests/lib/video-preflight-guidance.test.ts` 通过。
+- `pnpm exec prettier --write` 后定向格式检查通过，`git diff --check` 通过。
+- `pnpm build` 通过。Next.js 保留既有 12 条动态文件追踪警告，没有构建错误。
+- 发布后 `/api/health` 返回 `ok=true`，版本为 `8714659-dirty-20261226T150145Z`。`/` 与 `/login` 返回 200，匿名 `/creation-agent` 返回 307，匿名创作 API 返回 401，Web 服务 active 且 `NRestarts=0`。
+- 生产只读回读显示 `active_tasks=0`、`video_generations=0`，分镜版本仍为 3。没有写生产数据、视频任务、报价确认、扣费或付费模型调用。
+- 回滚备份为 `/backup/creation-agent-guidance-20261226T150145Z/next-before`。
+- 全项目 `pnpm lint` 通过。
+
+## 2026-12-26 创作 Agent 导演修复候选
+
+- 新增结构化 `director_continuity` 修复类型。候选只允许补视线、朝向、姿态、空间锚点、画面方位、持物手、焦段、景别、构图和机位等导演字段，拒绝未知镜头和未知人物，并保留原稿内容与时码。
+- 视频预检阻断现在提供“让创作 Agent 生成导演修复候选”选择。候选生成依据当前正文、场景锚点、轴线和已有导演状态，逐镜对照后由作者采用或放弃。采用前不写正式分镜，整个修复流程不提交视频、不确认报价、不扣费。
+- 验证通过。全量 Vitest `390` 个文件、`4349` 项通过、`1` 项跳过。`pnpm type-check`、涉及文件 ESLint、Prettier、`git diff --check` 和 `pnpm build` 通过。生产构建保留既有 12 条动态文件追踪警告，没有构建错误。
+- Web 已切换到 `8714659-dirty`。本机 `/api/health` 返回 `ok=true`，根路径和登录页为 200，匿名创作页为 307，匿名创作 API 为 401。Web、剧本 worker、资产 worker 均 active，`NRestarts=0`，近期 Web error 日志为空。
+- 回滚备份为 `/backup/creation-agent-director-repair-20261226T153157Z`。未重启 worker，未改数据库，未提交视频、报价或扣费。当前环境缺少可用 Playwright Chrome，本轮未追加浏览器验收。
+
+## 2026-12-26 整集创作 Agent 16:44 UTC
+- 旧静音卡在绑定角色后的原生交接信息与旧声场存在差异。独立 PostgreSQL 初测 50/51，保留逐镜原输入比对并重放身份绑定后，creation-serial 单套 3/3 通过。共持镜单测已先红后绿。11 个定向文件 204 通过，1 跳过。涉及 17 个文件 Prettier 成功。
+- Playwright creation-conversation 和 video-board-direction 桌面及手机共 83 项通过，包含选项恢复、制作中状态、阻断、重试与刷新。两次构建切换均核对生产源码、无活跃任务、上传路由以及内外数据库健康。
+- 17:12 UTC 从原订单只读投影出原始卡片和画板版本，配合 /mnt/data/muse-ep01-audit.csv 运行真实旧版分镜冻结回放。共 11 个定向文件 211 项全部通过，无跳过。隔离 PG 复验四套 51/51。新增导演委托 375/1440 Playwright 两项通过，选择不确认视频、刷新不重发、按钮等待与终态可见。单独复验过 1-5/S13、S14 明确手别冲突规则。
+- 17:24 UTC speech-window 11 文件 212 项通过、隔离 PostgreSQL 4 套 51 项通过，浏览器 375/1440 委托用例两项通过。单句保长平移、Muse 片内时间、场次审核回执及停顿校验均复现失败后修复。自动化对照旧卡，仅按 77 个现有镜号投影新版导演稿并运行视频输入检查，未提交供应商。
+- 17:29–17:35 UTC 最终构建通过 TypeScript 和 102 页预渲染，Web、资产和剧本服务 active，内外接口 ok，NRestarts=0。定向 11 文件 215/215，隔离 PostgreSQL 4 套 51/51，375 与 1440 两个 Playwright 复验通过，涉及源文件 ESLint、Prettier、git diff --check 通过。
+- 读取真实 v5 画板逐卡重编译，按每卡内镜号和局部偏移核对发言、时长、镜序。76 张卡片共 77 镜，32 处原生对白及时间窗均吻合，未发现缺镜、输入校验或连续性错误。服务端复读预检 ready=76、unknown=0、stale=0、blockers=0、estimatedCredits=810。新版订单数 0。尚无新回片、声画验收、整集导出或成片文件，等待作者授权。
+- 17:36 UTC 扩展跑分镜、创作 Agent、画板、Muse、质检等 55 文件共 551 项，全部通过。清除本次构建隔离目录中的硬链接依赖副本，保留在用依赖和回滚。
+
+## 2026-12-27 Muse V2 第一阶段九镜最终收尾
+
+- 在既有 V2 设计和实现基础上补齐固定服装素材逐人物阻断。人物身份参考与固定服装参考分别检查，缺少真实媒体或仅有 assetId 时标记 blocking，普通文字描述道具继续只产生 recommended 风险。
+- 收紧执行提示词状态输出。动作层保留初始状态和状态差异，声音层保留原生音轨、环境声、动作音效、背景音乐和完整镜头结束状态，避免重复展开整份状态。人物动作执行人未列入本镜出镜人物时新增 FAIL 检查。S7、S9 Golden 夹具补齐刘桂芬出镜引用。
+- 1-1 九镜 Golden 结果为 9 个 Muse 任务，S1 模式 D，S3 模式 D，S4 模式 A。S4 导演 / Muse 生成 / 后期时长为 4777 / 5800 / 4777 ms。9 个任务当前全部 PASS，`submissionAuthorized=false`，没有提交真实 Muse 任务或产生费用。普通水杯为推荐风险，不阻断正式资格。
+- 产出只读预览 `docs/muse-v2-episode1-1-preview.md`，每镜包含原始导演分镜、Muse 最终提示词、人物/场景/道具素材、模式和三类时长、初始/结束状态、质量检查和缺失素材说明。导演验收基线仍保留在 `docs/muse-v2-episode1-1-acceptance.md`。
+- 最新验证通过：V2 定向 22 项，全量 Vitest 394 个文件、4391 项通过、1 项跳过，TypeScript 检查通过，V2 相关 ESLint 和 Prettier 检查通过，`git diff --check` 通过。没有运行真实视频生成、报价确认、扣费或数据库迁移。
+- 最新 `pnpm build` 通过，生成 102 个页面。构建保留项目既有 12 条 Turbopack 动态文件访问警告，未出现构建错误。
+
+## 2026-12-27 Muse V2 生产部署
+
+- 用户明确授权部署当前 Muse V2 工作区。部署前保存了 `/backup/muse-v2-deploy-20261227T021036Z`，其中包含当前构建、旧服务状态、健康回执和可回滚的上一版生产构建 `3NopUj0ZVPXE622WM5azc`。
+- 本次没有执行数据库迁移、没有修改 schema、没有提交真实 Muse 任务、没有扣费。当前构建标记为 `8714659-dirty-20261227T021134Z-muse-v2`，表示部署来自包含未提交工作区修改的源码。
+- `ai-comic-drama.service` 已重启并保持 active/running，`NRestarts=0`。本机和公网 `/api/health` 均返回 `ok=true` 且版本标记一致。
+- 入口冒烟通过。首页 200、登录页 200、受保护项目页 307 到登录、匿名创作 API 401。重启后的 error 级日志为空。
+- 已核对生产构建包含 `Muse V2 执行预览`、V2 质量检查和预览阻断文案。浏览器登录后的九镜交互未在本次部署冒烟中重跑，之前的本地自动化验证仍为 394 个测试文件、4391 项通过、1 项跳过。
