@@ -99,6 +99,8 @@ type Snapshot = {
   inputHash: string;
   soundStrategy: "picture-only" | "post-production" | "native";
   voiceManifest?: { references: VideoBoardReference[] };
+  /** 自动重试标记，防止递归重试 */
+  autoRetried?: boolean;
 };
 
 function snapshotNativeAudio(card: VideoBoardCard, protocol?: string | null) {
@@ -1072,6 +1074,43 @@ export async function runOneVideoBoardGeneration(
           ? message.slice(0, 240)
           : "视频生成失败，请检查模型通道后重试；本次积分将自动退回。";
     await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status=${status},error=${safeError},"leaseUntil"=NULL,"leaseToken"=NULL,"updatedAt"=now() WHERE id=${candidate.id} AND "leaseToken"=${token}`;
+    // 自动简化重试：首次（attemptNumber=1）且非不可重试错误时，
+    // 把参考图减到最多 2 张（首帧 + 主角）重新入队一次。
+    // 不可重试错误：积分不足、权限、配置变化、UNKNOWN 通道、连戏校验。
+    if (
+      status === "FAILED" &&
+      candidate.attemptNumber === 1 &&
+      !snapshot.autoRetried &&
+      !/积分不足|图片.*不存在|配置已变化|权限|用途|审核|连戏|请选择|视频通道原任务/u.test(
+        safeError
+      )
+    ) {
+      try {
+        const trimmedAttachments = snapshot.attachments.slice(0, 2);
+        const { submissionPrompt: _sp, ...snapshotBase } = snapshot;
+        const retrySnapshot: Snapshot = {
+          ...snapshotBase,
+          autoRetried: true,
+          attachments: trimmedAttachments,
+          resolved: snapshot.resolved.slice(0, 2),
+          // 不传 submissionPrompt，强制 worker 用 compiledPrompt 重新编译
+        };
+        await prisma.$transaction(async (db) => {
+          await chargeCredits(db, {
+            userId: group.userId,
+            amount: candidate.cost,
+            type: "GENERATE_VIDEO",
+            source: "video-board",
+            sourceId: `${candidate.id}:attempt:2`,
+          });
+          await db.$executeRaw`UPDATE "VideoBoardCandidate" SET status=QUEUED,"attemptNumber"=2,charged=true,"upstreamTaskId"=NULL,error=NULL,"updatedAt"=now() WHERE id=${candidate.id} AND status=FAILED`;
+          await db.$executeRaw`UPDATE "VideoBoardGeneration" SET snapshot=${JSON.stringify(retrySnapshot)}::jsonb WHERE id=${group.id}`;
+          await db.$executeRaw`INSERT INTO "VideoBoardRetry" ("candidateId","operationId","attemptNumber") VALUES (${candidate.id},${group.operationId},2) ON CONFLICT DO NOTHING`;
+        });
+      } catch {
+        // 自动重试本身失败不影响原失败状态记录
+      }
+    }
   } finally {
     clearInterval(timer);
   }
