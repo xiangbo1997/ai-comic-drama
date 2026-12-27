@@ -3550,3 +3550,9 @@ P0 接入分镜与画板、提交和重试预检，保存版本化连戏证据�
 - Backup: `/backup/muse-v2-deploy-20261227T021036Z`. Previous live build recovery copy is `next-previous-live` with build `3NopUj0ZVPXE622WM5azc`.
 - No schema change, migration, Muse submission, paid generation, or credit charge. Local and public health, login, protected-route, and anonymous API smoke checks passed. The Muse V2 compiler is gated to `muse2api` pilot cards. Other video models continue to use their existing planner.
 - After the application checkpoint commit `4ca637b`, `.git-commit` was updated and the service restarted once more. Local and public health now report `4ca637b`, with `NRestarts=0`.
+
+## 2026-12-27 创作 Agent 自动核对
+- 核对既有 5 个 MCP 和本机权限配置，使用项目初始化、任务、治理及 TDD 与验证流程。旧手动入口浏览器测试 74 项通过，后续按自动核对要求调整。
+- 原会话停在 S1 的两个原因是旧的仅预览限制与四栏定妆图缺少独立服装用途。查到导入分镜版本、原文、已选媒体、四栏图生成回执和同一模型配置。先补失败单测，再实现逐镜核对和同图两种用途。未选择、未审核或有服装冲突时继续阻断。
+- 按原镜号限制 1-1 九镜，保留导演时间码，S5 和 S6 复用同一连续段。创作 Agent 直接复核并给出授权上限，刷新只恢复回执，原会话可以继续核价。
+- 应用提交 921f905、831175f。隔离构建后核对源文件，确认队列空闲，保留旧静态资源和回滚目录，仅切换 Web 服务。私有构建副本和临时交换文件已清理，原有交换配置未改。
