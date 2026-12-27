@@ -4460,3 +4460,64 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 六个辅助文件通过语法检查，含两个 Node 脚本、一个 Python 脚本和三个 TypeScript 测试文件。未执行连接数据库的脚本。此次只补录历史文件及文档，未重跑业务测试或构建。
 - 本机排除清单未匹配跟踪文件。移除忽略过滤再查 app/src、app/tests、app/e2e、app/scripts、app/prisma、scripts、docs、poc、openspec、.github、.agents、.claude，未跟踪路径为零。独立参考仓库均无待提交改动。
 - git diff --check 和首三笔提交的合并差异检查通过。归档前只剩已跟踪的计划和历史工作记录待提交，git ls-files --others --exclude-standard 输出为空。无 stash、跳过工作树或假定未改动的索引项。
+
+## 2026-12-27 总导演与 Muse 实施设计
+- 在 app 运行 pnpm exec vitest run --maxWorkers=1 tests/lib/director-muse-p0-contract.test.ts tests/lib/director-repair.test.ts tests/lib/video-board-continuity.test.ts tests/lib/muse-performance.test.ts tests/lib/muse-v2*.test.ts tests/lib/video-quality*.test.ts tests/services/video-board-generation*.test.ts tests/{services,lib}/creation-conversation.test.ts，14 个文件 264 项基线测试通过。
+- pnpm exec tsx scripts/verify-creative-director.mjs 及带本地归档参数的回放完成。首场五段共 35 秒，未授权提交。归档 77 镜中 61 镜短于 4 秒。--strict 退出 1，已复现现有预检对缺视线且缺前镜组合错误放行，业务代码未修复。ESLint 与 Prettier 对新脚本检查通过。
+- Playwright Chromium 在 1440×900 和 375×812 回放离线样稿，验证核价、提交等待、刷新、原单续查、改版、退款、单段补拍与复核，未检测到页面异常、外部请求或横向溢出。正式会话、真实支付、视觉模型、生产部署和数据库迁移均未执行。
+- Git diff --check、文档相对链接与交付包校验通过。原有 app/prisma/schema.prisma Git blob 仍为 514c7e372cbf9fa373a95de5c23597c1674b53e2。只交付设计与离线工具，未做应用构建和数据库集成验证。
+
+## 2026-12-27 总导演最终验证
+- 50 文件 518 项单元与接口通过。
+- 14 套件 101 项隔离 PostgreSQL 通过。
+- 104 项桌面与手机组件浏览器回归覆盖，完整扫过出现 1 项加载时序抖动，修正断言后导演交付专项 6 项全部通过。
+- 新增单据后期文字与拍摄单元回归套件共 10 个、113 项通过。
+- 增量类型检查、ESLint、Prettier 和 `git diff --check` 通过。
+- `verify-creative-director.mjs --strict` 退出 0。真实 19 条校准、约 20 条付费试拍和作者盲评未执行，线上开关保持关闭。
+
+## 2026-12-27 总导演全量上线复核
+
+- 用户授权将当前工作区全部开发成果部署上线。当前主机 `racknerd-7c28d47` 即生产服务器，默认 SSH 别名 `team-register-server` 在本会话不可解析，因此使用同一部署脚本的远端步骤在本机生产目录执行，未绕过生产目录或另建临时服务。
+- 上线前备份：`/backup/creative-director-all-20261227T132705Z`。包含数据库 custom-format dump、旧 Web `.next`、旧 worker 构建、服务状态、健康回执和源码摘要。
+- `pnpm install --frozen-lockfile`、`pnpm db:generate`、`pnpm type-check`、`pnpm build:asset-worker`、`pnpm build:screenplay-worker` 和 `pnpm build` 全部通过。Next 生成 103 个页面，保留项目已有 12 条 Turbopack 动态文件追踪警告。
+- `prisma/sql/director-runs.sql` 已在生产库以幂等方式执行。`DirectorRun`、`DirectorEvent` 及四个导演枚举已存在，未执行 `prisma db push`，未改动用户已有 Prisma 草稿涉及的其他结构。导演运行和事件记录上线前均为 0。
+- Web、资产 worker、剧本 worker 于 13:32 UTC 重启，三个服务均 `active`，`NRestarts=0`。本机与公网 `/api/health` 均返回 `ok=true`，版本 `32c0530-dirty`。入口冒烟 `/`、`/login` 为 200，匿名 `/creation-agent` 为 307，匿名会话 API 为 401。
+- 资产 worker 与剧本 worker 自检均返回 `noSubmissions=true`，队列为零。近期三个服务没有 error 级日志。数据库内没有进行中的生成、写作或资产任务。
+- 首次部署时生产开关 `DIRECTOR_RUNS`、`DIRECTOR_SHOOTING_UNITS`、`DIRECTOR_AUDIT`、`DIRECTOR_AUTOMATION` 关闭，后续已按用户授权全部开启。
+- `pnpm exec tsx scripts/verify-creative-director.mjs --strict` 通过。直接用 `node` 调同一 `.mjs` 会因项目 TypeScript 扩展名解析失败，未将该工具调用错误计为业务失败。
+- 未发起视频、图片、语音或其他付费模型请求，未扣费，未改写原始分镜、人物资产、历史订单或用户上传文件。
+
+## 2026-12-27 创作 Agent 历史读取修复
+
+- 用户反馈制作状态读取失败。只读核对确认生产库 `GenerationTask` 中仍有 229 条创作 Agent 回合，当前账号 `cmtstl7w10000ud32khgjgyug` 的会话 `new-da268f09-cf59-432a-8aeb-c9506aec5099` 可读出最近 50 条回合，历史没有被删除。
+- 根因是生产库漏应用已有 `20261209060000_video_board` 迁移，`VideoBoardOperation` 不存在，导演回执读取在 `readCreationConversation` 末尾触发 `42P01`。该迁移已成功应用并创建 VideoBoard、VideoCard、Revision、Operation 相关表。
+- `20261220160000_add_director_metadata` 的 `AssistantRequest.director` 列此前已存在，`migrate deploy` 因重复列中止。核对列已存在后使用 `prisma migrate resolve --applied` 标记完成，没有覆盖或删除数据。随后 `prisma migrate status` 报 schema up to date。
+- Web 服务已重启，健康接口 `ok=true`，重启后无 error 级日志。未删除或改写创作历史、项目、订单和资产。
+
+## 2026-12-27 导演生产开关全部开启
+
+- 用户明确要求开启全部导演生产开关。开启前只读预检没有 `DirectorRun` 记录，没有进行中的生成任务、写作任务或资产任务。
+- 生产 `.env.local` 已备份到 `/backup/director-flags-enabled-20261227T134643Z/.env.local.before`，配置权限保持 600。
+- 已启用 `DIRECTOR_RUNS=1`、`DIRECTOR_SHOOTING_UNITS=1`、`DIRECTOR_AUDIT=1`、`DIRECTOR_AUTOMATION=1`。Web、资产 worker、剧本 worker 进程环境均已回读确认四项为 1。
+- 三个服务重启后均 active，`NRestarts=0`。本机和公网健康均为 `ok=true`，资产和剧本 worker 自检 `noSubmissions=true`，队列没有新增任务，近期无 error 级日志。
+- 自动化开关已开启，后续作者明确授权的导演任务可以按预算和审片证据执行自动采用或定向重拍。真实片校准和盲评仍未完成，质量结论保持未验收状态。
+
+
+## 2026-12-27 创作 Agent 核价卡住修复
+
+- 生产只读检查 `new-da268f09-cf59-432a-8aeb-c9506aec5099` 的失败回合，确认当前最新讨论回合仍在 `GenerationTask`，历史、v7 分镜和旧订单未删除。失败回合没有 `pending`、`executionId` 或新扣费记录。
+- 直接只读回放 `prepareEpisode` 首次复现 `42P01 relation "VideoBoardGeneration" does not exist`。这解释了页面显示的泛化错误，和是否新开会话无关。
+- 新增并应用 `app/prisma/migrations/20261227150000_video_board_generation/migration.sql`。迁移使用 `IF NOT EXISTS`，创建生成、候选、上传、采用、产物、尝试、重试和优化表，未删除或改写已有数据。
+- `pnpm prisma migrate deploy` 成功，随后 `pnpm prisma migrate status` 显示 `Database schema is up to date`。
+- 生产 Web 重启后本机和公网 `/api/health` 均返回 `ok=true`。
+- 同一用户、同一作品、同一会话的只读回放成功返回第 1 集 1-1 的 8 段报价，预算上限 90 积分，包含 `episodeBoard` 和 `pending`，正文明确“未提交、未扣费”。回放没有写入 `GenerationTask`，没有视频、图片或语音请求。
+- `pnpm type-check` 通过，`git diff --check` 通过。PostgreSQL 集成套件本轮未运行，因为未配置独立的 `COMIC_POSTGRES_TEST_URL`，没有使用生产库执行测试写入。
+
+
+## 2026-12-27 提交后线上复核
+
+- 本地提交为 `eec5a02 fix creative director production persistence`，工作树清洁。
+- `pnpm build` 通过，完成 103 个页面，保留项目原有 12 条动态文件追踪警告。
+- 资产 worker 与剧本 worker 重新构建并重启，Web、资产 worker、剧本 worker 均 `active`，`NRestarts=0`。
+- `/api/health` 本机和公网均返回 `ok=true`、`commit=eec5a02`。
+- 生产只读队列核对为 `GenerationTask=0`、`WritingJob=0`、`LibraryAssetJob=0`。未发起视频、图片或语音任务。

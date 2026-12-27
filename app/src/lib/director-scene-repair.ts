@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fallbackDirectorRepairEdits } from "./director-repair";
 import type { TimedScene, TimedShot } from "./timed-storyboard";
 import { newContinuityMemory, remember } from "./director-continuity";
 import { checkTextSafety } from "./content-safety";
@@ -155,6 +156,34 @@ export function sceneMemory() {
   return { history: newContinuityMemory(), group: "", location: "" };
 }
 const items = (s: TimedScene) => s.segments.flatMap((g) => g.shots);
+// 模型给不出可用计划时，只对无道具变化的镜头尝试保守机位。不能简化掉明确交接。
+export function conservativeScenePlan(scene: TimedScene) {
+  const originals = items(scene);
+  const shot = originals[0];
+  if (
+    originals.length !== 1 ||
+    !shot ||
+    shot.locked ||
+    !shot.direction ||
+    !shot.stateBefore ||
+    !shot.stateAfter ||
+    JSON.stringify(shot.stateBefore.props) !==
+      JSON.stringify(shot.stateAfter.props)
+  )
+    return;
+  const [patch] = fallbackDirectorRepairEdits(originals, scene);
+  const lens = Number.parseInt(shot.direction.lens || patch.lens || "", 10);
+  const gazes = shot.stateAfter.characters.map(
+    (a, i) => patch.stateAfter?.characters?.[i]?.gaze ?? a.gaze
+  );
+  const result = scenePlan.safeParse({
+    aliases: [],
+    initial: [],
+    shots: [[shot.id, Number.isFinite(lens) ? lens : 50, gazes, []]],
+  });
+  if (result.success) return JSON.stringify(result.data);
+}
+
 const summary = (p: Prop) => [
   p.instanceId,
   p.name,
@@ -167,13 +196,14 @@ const summary = (p: Prop) => [
 // 按原段边界分批。小批次只作模型输入，正式稿一直保留原镜、时码和原分段。
 export function sceneRepairBatches(
   scene: TimedScene,
-  saved?: string
+  saved?: string,
+  size: 1 | 5 = 5
 ): TimedScene[] {
   if (saved && correctablePlan(saved, scene)) return [scene];
   return scene.segments.flatMap((segment) => {
     const batches: TimedScene[] = [];
-    for (let i = 0; i < segment.shots.length; i += 5) {
-      const shots = segment.shots.slice(i, i + 5);
+    for (let i = 0; i < segment.shots.length; i += size) {
+      const shots = segment.shots.slice(i, i + size);
       batches.push({
         ...scene,
         segments: [

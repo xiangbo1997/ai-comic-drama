@@ -22,6 +22,7 @@ export const museGenerationPlanSchema = z
     version: z.literal(1),
     // 旧任务没有此标记，继续复算原提示词及订单快照。
     speechTiming: z.literal(true).optional(),
+    shootingUnit: z.literal(true).optional(),
     mode: z.enum(["multi-shot-continuous", "single-shot"]),
     tasks: z.array(taskSchema).min(1).max(150),
     warnings: z.array(z.string().min(1).max(500)).max(450),
@@ -172,7 +173,8 @@ export function museShotAssessment(shot: VideoBoardShot) {
 }
 
 export function planMuseGeneration(
-  card: VideoBoardCard
+  card: VideoBoardCard,
+  shootingUnit = !!card.generationPlan?.shootingUnit
 ): MuseGenerationPlan | undefined {
   const shots = card.direction?.shots;
   if (!shots?.length || !shots.every((s) => s.continuityPlan)) return;
@@ -206,6 +208,16 @@ export function planMuseGeneration(
     const join =
       last &&
       match &&
+      (!shootingUnit ||
+        (total <= 10000 &&
+          trial.length <= 2 &&
+          prev.position === s.position &&
+          prev.size === s.size &&
+          prev.movement === s.movement &&
+          prev.lens === s.lens &&
+          !!prev.continuityPlan?.action?.trim() &&
+          prev.continuityPlan.action === s.continuityPlan?.action &&
+          !s.stateBefore?.axisChangeReason)) &&
       last.risk !== "high" &&
       score.risk !== "high" &&
       lines.length <= 1 &&
@@ -214,7 +226,10 @@ export function planMuseGeneration(
       total <= MUSE_MAX_SECONDS * 1000 &&
       refs.size +
         (card.muse?.media.length ?? 0) +
-        Number(!!card.predecessorCardId) <=
+        Number(
+          !!card.predecessorCardId ||
+            (shootingUnit && !card.startImageReferenceId)
+        ) <=
         MUSE_VIDEO_MAX_REFERENCES;
     const seconds = Math.max(
       MUSE_MIN_SECONDS,
@@ -241,6 +256,7 @@ export function planMuseGeneration(
   return {
     version: 1,
     speechTiming: true,
+    ...(shootingUnit && { shootingUnit: true as const }),
     // 模式表达执行策略。单镜头的低风险任务也沿用连续模式，便于后续追加同场镜头。
     mode:
       tasks.length === 1 && tasks[0].risk !== "high"
@@ -278,6 +294,7 @@ export function postTextForShot(shot: VideoBoardShot) {
   return [
     ...new Set([
       ...(p?.postText ?? []),
+      ...(p?.evidenceLayers?.map((l) => l.text) ?? []),
       ...[p?.visual, p?.action, shot.performance].flatMap(
         (v) =>
           v?.match(
@@ -297,6 +314,7 @@ export function compileMuseTaskPrompt(
   card: VideoBoardCard,
   task: MuseGenerationTask
 ) {
+  if (card.generationPlan?.shootingUnit) return shootingPrompt(card, task);
   let cursor = 0;
   const parts = task.shotIndexes.map((i, k) => {
     const s = card.direction!.shots[i],
@@ -418,12 +436,145 @@ export function compileMuseTaskPrompt(
     .join("\n");
 }
 
+// 长对白只按能容纳原句的自然停顿切开。最后一段沿用原镜号，保证后镜的明确前驱仍可核对。
+function splitPerformance(card: VideoBoardCard) {
+  const source = card.shotSources?.[0],
+    shot = card.direction?.shots[0];
+  const plan = shot?.continuityPlan;
+  const fail = () => {
+    throw Error("单个表演超过 10 秒，请先按动作或换气点拆分。");
+  };
+  if (
+    !source ||
+    !shot ||
+    !plan ||
+    source.locked ||
+    !shot.stateBefore ||
+    !shot.stateAfter ||
+    source.endMs - source.startMs !== lengthMs(shot) ||
+    card.muse?.media.length ||
+    card.muse?.mode ||
+    card.muse?.endImageId ||
+    source.shotId.length > 180 ||
+    museShotAssessment(shot).motion === "high"
+  )
+    return fail();
+  const lines = museShotLines(shot, source.shotId);
+  if (
+    !lines.length ||
+    lines.some((l) => l.speakerId !== lines[0].speakerId) ||
+    lines.map((l) => l.text).join("") !== plan.dialogue ||
+    plan.measuredSpeechMs
+  )
+    return fail();
+  const parts: DialogueLine[] = [];
+  for (const line of lines) {
+    const clauses = line.text
+      .split(/(?<=[，。！？；、,.!?;])/u)
+      .filter(Boolean);
+    if (line.endMs - line.startMs <= 10000) {
+      parts.push(line);
+      continue;
+    }
+    let offset = 0;
+    for (const [index, text] of clauses.entries()) {
+      const startMs =
+        line.startMs +
+        Math.round((offset * (line.endMs - line.startMs)) / line.text.length);
+      offset += text.length;
+      const endMs =
+        line.startMs +
+        Math.round((offset * (line.endMs - line.startMs)) / line.text.length);
+      parts.push({
+        ...line,
+        id: line.id + "-" + (index + 1),
+        text,
+        startMs,
+        endMs,
+      });
+    }
+  }
+  const batches: { start: number; end: number; lines: DialogueLine[] }[] = [];
+  for (const part of parts) {
+    const current = batches.at(-1);
+    if (!current || part.endMs - current.start > 10000) {
+      const start = current?.end ?? 0;
+      if (part.endMs - start > 10000) return fail();
+      batches.push({ start, end: part.endMs, lines: [part] });
+    } else {
+      current.lines.push(part);
+      current.end = part.endMs;
+    }
+  }
+  const last = batches.at(-1);
+  if (
+    !last ||
+    batches.length < 2 ||
+    lengthMs(shot) - last.start > 10000 ||
+    last.end > lengthMs(shot)
+  )
+    return fail();
+  last.end = lengthMs(shot);
+  const result: VideoBoardCard[] = [];
+  for (const [i, batch] of batches.entries()) {
+    const next = structuredClone(card);
+    const segment = next.direction!.shots[0],
+      p = segment.continuityPlan!;
+    const s = next.shotSources![0];
+    const ending = i === batches.length - 1;
+    next.id = crypto.randomUUID();
+    next.version = undefined;
+    next.title =
+      (card.title || source.shotId).slice(0, 120) + " · 对白 " + (i + 1);
+    next.generationPlan = undefined;
+    next.duration = Math.max(4, Math.ceil((batch.end - batch.start) / 1000));
+    s.originalShotId = source.shotId;
+    s.shotId = ending ? source.shotId : source.shotId + "-part-" + (i + 1);
+    s.startMs = source.startMs + batch.start;
+    s.endMs = source.startMs + batch.end;
+    segment.seconds = (batch.end - batch.start) / 1000;
+    if (!ending) {
+      segment.stateAfter = structuredClone(shot.stateBefore);
+      p.pauseMs = 0;
+    }
+    if (i) {
+      p.previousShotId = result[i - 1].shotSources![0].shotId;
+      next.predecessorCardId = result[i - 1].id;
+      next.startImageReferenceId = undefined;
+    }
+    if (p.evidenceLayers) {
+      p.evidenceLayers = p.evidenceLayers.flatMap((layer) => {
+        const startMs = Math.max(layer.startMs, batch.start) - batch.start;
+        const endMs = Math.min(layer.endMs, batch.end) - batch.start;
+        return endMs > startMs ? [{ ...layer, startMs, endMs }] : [];
+      });
+    }
+    p.dialogueLines = batch.lines.map((l) => ({
+      ...l,
+      startMs: l.startMs - batch.start,
+      endMs: l.endMs - batch.start,
+    }));
+    p.dialogue = p.dialogueLines.map((l) => l.text).join("");
+    if (segment.cues?.audio) {
+      segment.cues.audio.speechStartMs = p.dialogueLines[0].startMs;
+      segment.cues.audio.speechEndMs = p.dialogueLines.at(-1)!.endMs;
+    }
+    if (museShotAssessment(segment).requiredMs > lengthMs(segment))
+      return fail();
+    next.generationPlan = planMuseGeneration(next, true);
+    next.prompt = compileMuseTaskPrompt(next, next.generationPlan!.tasks[0]);
+    result.push(next);
+  }
+  return result;
+}
+
 // 独立生成卡由原镜按顺序投影，未关联的素材仍留在项目库和历史版。
 export function museTaskCards(
   card: VideoBoardCard,
-  independent = false
+  independent = false,
+  shootingUnit = !!card.generationPlan?.shootingUnit
 ): VideoBoardCard[] {
-  const plan = planMuseGeneration(card);
+  const plan = planMuseGeneration(card, shootingUnit);
   if (!plan) return [card];
   const shots = card.direction!.shots;
   if (card.shotSources?.length !== shots.length)
@@ -436,7 +587,7 @@ export function museTaskCards(
     (card.muse?.media.length || card.muse?.endImageId || card.muse?.mode)
   )
     throw Error("请先核对并移除整段专用附件及尾图，再逐镜绑定。");
-  return groups.map((indexes, k) => {
+  return groups.flatMap((indexes, k) => {
     const direction = { shots: indexes.map((i) => shots[i]) };
     const sources = indexes.map((i) => card.shotSources![i]);
     const id = groups.length === 1 ? card.id : crypto.randomUUID();
@@ -457,7 +608,8 @@ export function museTaskCards(
       predecessorCardId: k ? undefined : card.predecessorCardId,
       startImageReferenceId: k ? undefined : card.startImageReferenceId,
     };
-    next.generationPlan = planMuseGeneration(next);
+    if (shootingUnit && next.duration > 10) return splitPerformance(next);
+    next.generationPlan = planMuseGeneration(next, shootingUnit);
     next.prompt = compileMuseTaskPrompt(next, next.generationPlan!.tasks[0]);
     return next;
   });
@@ -567,4 +719,92 @@ export function museExecutionIssue(
       return "请只为当前发言角色绑定原生声音参考，后配时移除声音样本。";
   }
   return null;
+}
+
+// 编排版本随卡冻结。旧卡继续按原编译器复算，不能用上线后的默认值替换已确认正文。
+function shootingPrompt(card: VideoBoardCard, task: MuseGenerationTask) {
+  const shots = task.shotIndexes.map((i) => card.direction!.shots[i]);
+  const first = shots[0];
+  const lines = shots.flatMap((s, i) => museShotLines(s, task.shotIds[i]));
+  const clean = (input?: string) => {
+    let text = input ?? "";
+    for (const omit of [
+      ...shots.flatMap(postTextForShot),
+      ...lines.map((l) => l.text),
+    ])
+      if (omit) text = text.replaceAll(omit, "");
+    return text
+      .replace(
+        /[^，。；\n]*(?:承接\s*S\d+|\d+\s*(?:毫秒|ms)|切镜|拼接|镜号|后期字幕)[^，。；\n]*/giu,
+        ""
+      )
+      .replace(/^[，。；\s]+|[，；\s]+$/gu, "")
+      .trim();
+  };
+  const actors = [...new Set(shots.flatMap((s) => s.continuityPlan!.visible))];
+  const actions = [
+    ...new Set(
+      shots
+        .map(
+          (s) =>
+            clean(s.continuityPlan?.action) || clean(s.continuityPlan?.visual)
+        )
+        .filter(Boolean)
+    ),
+  ];
+  if (!actions.length) throw Error("缺少可拍的动作，请重新规划本段。");
+  const voice = shots.flatMap((s, i) =>
+    museShotLines(s, task.shotIds[i]).map((l) => {
+      const who = museSpeaker(s, l);
+      if (s.continuityPlan!.audioMode === "post_dub")
+        return l.lipSync ? who + "按原句做口型，不发声" : "所有人闭口";
+      const silent = actors.filter(
+        (n) =>
+          l.delivery !== "onscreen" ||
+          resolveIdentity(n, s.continuityPlan!.cast)?.id !== l.speakerId
+      );
+      return (
+        who +
+        (l.delivery === "onscreen"
+          ? "画内口型同步"
+          : l.delivery === "narration"
+            ? "旁白"
+            : "画外声") +
+        "，普通话说一次：“" +
+        l.text +
+        "”" +
+        (silent.length ? "，" + silent.join("、") + "闭口" : "")
+      );
+    })
+  );
+  const names = card.references
+    .filter(
+      (r) =>
+        r.type === "image" && shots.some((s) => s.referenceIds?.includes(r.id))
+    )
+    .map((r) => r.alias + " " + r.name);
+  const prompt = [
+    "真人实拍，同一机位连续拍摄。" +
+      (actors.length ? "画面中只有" + actors.join("、") + "。" : "保持空镜。"),
+    names.join("，"),
+    [
+      first.size,
+      first.lens,
+      first.position,
+      first.light ?? first.stateBefore?.light,
+    ]
+      .map(clean)
+      .filter(Boolean)
+      .join("，"),
+    actions.join("，"),
+    shots.some((s) => s.continuityPlan?.evidenceLayers?.length)
+      ? "单据正面朝向镜头，保持无字底板平稳、无遮挡。"
+      : "",
+    voice.join("。") || "无对白，所有人闭口。",
+    "保持人物发型、服装、房间布局与道具归属一致。只保留现场声，不加配乐和字幕，不复刻分栏。动作结束后自然停留，不重复台词或动作。",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  if (prompt.length > 400) throw Error("本段动作或对白较长，需要拆分后再拍。");
+  return prompt;
 }

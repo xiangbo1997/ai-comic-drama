@@ -1,3 +1,16 @@
+import { readApprovedPilot, type Reuse } from "./director-reuse";
+import {
+  reserveRepair,
+  repairKey,
+  type Automation,
+} from "./director-automation";
+import { machineAction } from "@/lib/director-automation";
+import {
+  generateStartFrame,
+  type StartFrame,
+  type FramePlan,
+} from "./director-first-frame";
+import { createDirectorRun } from "./director-run-store";
 import { requeuePilot } from "./muse-pilot-recovery";
 import {
   compilePilotExecution,
@@ -66,10 +79,19 @@ export const videoBoardGenerateSchema = z
 type GenerateRequest = z.infer<typeof videoBoardGenerateSchema>;
 type ResolvedImage = Awaited<ReturnType<typeof resolveVideoBoardImage>>;
 type Snapshot = {
+  promptReceipt?: { submitted: string; gateway?: string; gatewayHash?: string };
+  framePlan?: FramePlan;
+  startFrame?: StartFrame;
+  directorAudit?: string;
+  previousCard?: { id: string; operationId: string };
   pilotEvidence?: MusePilotEvidence;
   museRequestSeconds?: number;
   card: VideoBoardCard;
   qualityPolicy?: "v1";
+  preparation?: {
+    baseCardHash: string;
+    changes: import("@/lib/director-preparation").DirectionChange[];
+  };
   directorPacket?: ReturnType<typeof directorShotPackets>;
   repair?: {
     reviewId: string;
@@ -99,8 +121,6 @@ type Snapshot = {
   inputHash: string;
   soundStrategy: "picture-only" | "post-production" | "native";
   voiceManifest?: { references: VideoBoardReference[] };
-  /** 自动重试标记，防止递归重试 */
-  autoRetried?: boolean;
 };
 
 function snapshotNativeAudio(card: VideoBoardCard, protocol?: string | null) {
@@ -149,6 +169,7 @@ async function frozenContinuityIssues(
         !original ||
         videoBoardCardInputHash(original) !==
           (snapshot.repair?.baseCardHash ??
+            snapshot.preparation?.baseCardHash ??
             videoBoardCardInputHash(snapshot.card))
       )
         continue;
@@ -398,6 +419,9 @@ export async function listVideoBoardGenerations(
       error: group.error,
       createdAt: group.createdAt.toISOString(),
       sourcePrompt: group.snapshot.sourcePrompt,
+      preparation: group.snapshot.preparation?.changes,
+      startCheck: group.snapshot.startFrame?.check,
+      promptReceipt: group.snapshot.promptReceipt,
       voiceSource: directorVoiceSource(
         group.snapshot.card,
         group.snapshot.sourcePrompt
@@ -440,6 +464,11 @@ export async function submitVideoBoardGeneration(
     document: TimedDocument;
     revision?: EpisodeRetake;
     pilotRetry?: string;
+    automation?: Automation;
+    reuse?: Reuse[];
+    auditHash?: string;
+    frames?: (FramePlan & { id: string })[];
+    delivery?: { episode: number; fullEpisode: boolean; quoteHash: string };
   }
 ) {
   await requireVideoBoardProject(userId, projectId);
@@ -496,7 +525,23 @@ export async function submitVideoBoardGeneration(
         "多镜片段请在审片中选择实际失败镜号，单独生成修复卡。",
         409
       );
-    const guidance = qualityGuidance(row);
+    const auto = agent?.automation;
+    const action = auto ? machineAction(row) : undefined;
+    const guidance = auto
+      ? action?.kind === "repair"
+        ? action.guidance
+        : ""
+      : qualityGuidance(row);
+    if (
+      auto &&
+      (auto.reviewId !== row.id ||
+        auto.cardId !== current.id ||
+        request.operationId !== repairKey(auto.runId, row.id) ||
+        row.decision ||
+        auto.round !== (base.repair?.round ?? 0) + 1 ||
+        agent?.auditHash !== base.directorAudit)
+    )
+      throw new WritingHttpError("自动重拍依据已变更，请核对原片。", 409);
     if (
       result.projectId !== projectId ||
       !guidance ||
@@ -505,8 +550,9 @@ export async function submitVideoBoardGeneration(
       result.cardId !== current.id ||
       base.card.version !== current.version ||
       base.soundStrategy === "post-production" ||
-      (base.repair?.baseCardHash ?? videoBoardCardInputHash(base.card)) !==
-        videoBoardCardInputHash(current)
+      (base.repair?.baseCardHash ??
+        base.preparation?.baseCardHash ??
+        videoBoardCardInputHash(base.card)) !== videoBoardCardInputHash(current)
     )
       throw new WritingHttpError(
         "原片、画板版本或修复依据不一致，请核对当前候选。配音成片请回原镜修复。",
@@ -543,7 +589,7 @@ export async function submitVideoBoardGeneration(
     ? directorShotPackets(document.cards)
     : undefined;
   for (const original of cards as VideoBoardCard[]) {
-    const card =
+    let card =
       repair && !original.generationPlan
         ? { ...original, prompt: original.prompt + "\n\n" + repair.guidance }
         : original;
@@ -558,10 +604,53 @@ export async function submitVideoBoardGeneration(
       prisma,
       true
     );
-    const { compiled, config, configId, cost, pilotEvidence, seconds } =
-      requireVideoBoardCardPreflight(await inspect(card));
+    const {
+      compiled,
+      config,
+      configId,
+      cost: quotedCost,
+      pilotEvidence,
+      seconds,
+      card: effective,
+      changes,
+      framePlan,
+    } = requireVideoBoardCardPreflight(await inspect(card));
+    card = effective;
+    // 作者手动重拍只复用同一输入下已核准的起画图。核价或素材变化时仍需重新确认。
+    const reuseFrame =
+      !agent &&
+      repair &&
+      framePlan &&
+      originalResult?.snapshot.framePlan?.hash === framePlan.hash &&
+      originalResult.snapshot.startFrame?.check === "passed"
+        ? originalResult.snapshot.startFrame
+        : undefined;
+    const cost = quotedCost - (reuseFrame && framePlan ? framePlan.cost : 0);
+    if (
+      framePlan &&
+      !reuseFrame &&
+      (!agent?.frames ||
+        !agent.frames.some(
+          (f) =>
+            f.id === card.id &&
+            f.hash === framePlan.hash &&
+            f.cost === framePlan.cost
+        ))
+    )
+      throw new WritingHttpError(
+        "起画图需通过导演对话确认当前报价，未扣费。",
+        409
+      );
     if (repair && compiled.compilerVersion === "video-board-muse-v6")
       compiled.submissionPrompt += "\n" + repair.guidance;
+    if (
+      card.generationPlan?.shootingUnit &&
+      compiled.submissionPrompt.length > 400
+    )
+      throw new WritingHttpError(
+        "本次重拍说明超过单段上限，请先精简动作或拆分。",
+        409
+      );
     let parentResultId: string | undefined;
     let waitingForCardId: string | undefined;
     let predecessorHash: string | undefined;
@@ -580,6 +669,7 @@ export async function submitVideoBoardGeneration(
         predecessors[0] &&
         predecessorHash ===
           (predecessors[0].snapshot.repair?.baseCardHash ??
+            predecessors[0].snapshot.preparation?.baseCardHash ??
             videoBoardCardInputHash(predecessors[0].snapshot.card))
       )
         parentResultId = predecessors[0].id;
@@ -602,6 +692,11 @@ export async function submitVideoBoardGeneration(
         resolveVideoBoardImage(userId, projectId, ref)
       )
     );
+    if (
+      reuseFrame &&
+      assetHash(resolved) !== assetHash(originalResult?.snapshot.resolved)
+    )
+      throw new WritingHttpError("起画所用参考已变化，请重新核价。", 409);
     if (config.protocol === "muse2api" && (card.muse || resolved.length > 5))
       await loadMuseMedia(
         userId,
@@ -624,8 +719,32 @@ export async function submitVideoBoardGeneration(
         "当前报价超过上次单镜费用，请核对模型和预算",
         409
       );
+    const previous = prepared.at(-1)?.card;
+    const previousSource = previous?.shotSources?.at(-1);
+    const currentSource = card.shotSources?.[0];
     const snapshot: Snapshot = {
       qualityPolicy: "v1",
+      ...(framePlan && { framePlan }),
+      ...(reuseFrame && { startFrame: reuseFrame }),
+      ...(agent?.auditHash && { directorAudit: agent.auditHash }),
+      ...(agent?.automation &&
+        originalResult?.snapshot.previousCard && {
+          previousCard: originalResult.snapshot.previousCard,
+        }),
+      ...(agent?.auditHash &&
+        previous &&
+        previousSource &&
+        currentSource &&
+        previousSource.episodeId === currentSource.episodeId &&
+        previousSource.sceneId === currentSource.sceneId && {
+          previousCard: { id: previous.id, operationId: request.operationId },
+        }),
+      ...(changes.length && {
+        preparation: {
+          baseCardHash: videoBoardCardInputHash(original),
+          changes,
+        },
+      }),
       ...(pilotEvidence && { pilotEvidence, museRequestSeconds: seconds }),
       ...(packets &&
         compiled.compilerVersion === "video-board-muse-v6" && {
@@ -658,6 +777,8 @@ export async function submitVideoBoardGeneration(
       }),
       boardVersion: row.version + (revision ? 1 : 0),
       inputHash: assetHash({
+        ...(framePlan && { framePlan }),
+        ...(reuseFrame && { startHash: reuseFrame.outputHash }),
         ...(pilotEvidence && { pilotEvidence, museRequestSeconds: seconds }),
         card,
         compiled,
@@ -673,6 +794,15 @@ export async function submitVideoBoardGeneration(
           ? "native"
           : "picture-only",
     };
+    if (
+      agent?.automation &&
+      originalResult &&
+      (snapshot.configIdentity !== originalResult.snapshot.configIdentity ||
+        cost !== originalResult.cost ||
+        assetHash(resolved) !== assetHash(originalResult.snapshot.resolved) ||
+        snapshot.boardVersion !== originalResult.snapshot.boardVersion)
+    )
+      throw new WritingHttpError("重拍输入或模型已变更，请重新核价。", 409);
     prepared.push({ card, snapshot, cost });
   }
   await prisma.$transaction(
@@ -753,7 +883,31 @@ export async function submitVideoBoardGeneration(
               "本集画板或参考图已变化，请重新核价。",
               409
             );
-        } else if (!agent.pilotRetry) {
+        } else if (agent.reuse) {
+          const reused = await readApprovedPilot(
+            db,
+            userId,
+            projectId,
+            row.version,
+            document.cards
+          );
+          if (
+            !reused ||
+            !agent.delivery?.fullEpisode ||
+            agent.automation ||
+            assetHash(reused) !== assetHash(agent.reuse) ||
+            assetHash(request.cardIds) !==
+              assetHash(
+                document.cards
+                  .filter((c) => !reused.some((r) => r.id === c.id))
+                  .map((c) => c.id)
+              )
+          )
+            throw new WritingHttpError(
+              "试拍候选或整集范围已变化，请重新核价。",
+              409
+            );
+        } else if (!agent.pilotRetry && !agent.automation) {
           const prior = await db.$queryRaw<
             { id: string }[]
           >`SELECT id FROM "VideoBoardGeneration" WHERE "userId"=${userId} AND "projectId"=${projectId} LIMIT 1`;
@@ -775,7 +929,9 @@ export async function submitVideoBoardGeneration(
         if (
           latest[0]?.id !== repair.reviewId ||
           latest[0].decision?.approved ||
-          qualityGuidance(latest[0]) !== repair.guidance
+          (agent?.automation
+            ? machineAction(latest[0])?.guidance
+            : qualityGuidance(latest[0])) !== repair.guidance
         )
           throw new WritingHttpError("审核已变化，请按最新意见修复", 409);
         const submitted = await db.$queryRaw<
@@ -806,6 +962,29 @@ export async function submitVideoBoardGeneration(
             ? `${title} 的原任务回执未知，请先查询原任务，避免重复扣费。`
             : `${title} 已有执行中的任务，请先查看原任务。`,
           409
+        );
+      }
+      if (agent?.automation) {
+        if (
+          !repair ||
+          !originalResult ||
+          revision ||
+          agent.pilotRetry ||
+          prepared.length !== 1 ||
+          agent.delivery
+        )
+          throw Error("重拍计划无效");
+        const [group] = await db.$queryRaw<
+          { operationId: string }[]
+        >`SELECT "operationId" FROM "VideoBoardGeneration" WHERE id=${originalResult.groupId} AND "userId"=${userId} AND "projectId"=${projectId}`;
+        await reserveRepair(
+          db,
+          userId,
+          projectId,
+          agent.automation,
+          prepared[0].cost,
+          group.operationId,
+          originalResult.id
         );
       }
       if (agent?.pilotRetry) {
@@ -839,6 +1018,34 @@ export async function submitVideoBoardGeneration(
           });
           await db.$executeRaw`INSERT INTO "VideoBoardCandidate" (id,"groupId",ordinal,cost,charged,status) VALUES (${candidateId},${id},${ordinal},${cost},true,${snapshot.waitingForCardId ? "WAITING" : "QUEUED"})`;
         }
+      }
+      if (agent?.delivery) {
+        const ordered = document.cards.flatMap((c) => {
+          const old = agent.reuse?.find((r) => r.id === c.id);
+          if (old) return [old];
+          return prepared.some((p) => p.card.id === c.id)
+            ? [{ id: c.id, version: c.version ?? row.version }]
+            : [];
+        });
+        const fullEpisode =
+          agent.delivery.fullEpisode &&
+          document.cards.length === ordered.length;
+        await createDirectorRun(
+          db,
+          userId,
+          projectId,
+          {
+            ...agent.delivery,
+            auditHash: agent.auditHash,
+            fullEpisode,
+            operationId: request.operationId,
+            scope: agent.scope,
+            revisionId: agent.sourceId,
+            boardVersion: prepared[0].snapshot.boardVersion,
+            cards: ordered,
+          },
+          agent.budget
+        );
       }
     },
     { timeout: 30_000 }
@@ -907,6 +1114,7 @@ export async function runOneVideoBoardGeneration(
       parentResult &&
       child.snapshot.predecessorHash ===
         (parentGroups[0].snapshot.repair?.baseCardHash ??
+          parentGroups[0].snapshot.preparation?.baseCardHash ??
           videoBoardCardInputHash(parentGroups[0].snapshot.card))
     ) {
       await prisma.$transaction(async (db) => {
@@ -1005,11 +1213,47 @@ export async function runOneVideoBoardGeneration(
         409
       );
     const start = snapshot.card.startImageReferenceId ? resolved[0] : undefined;
+    if (
+      snapshot.card.generationPlan?.shootingUnit &&
+      !start &&
+      !snapshot.parentResultId &&
+      !snapshot.framePlan
+    )
+      throw Error("缺少起画图依据，请先重新核价");
+    if (submitted && snapshot.framePlan && !snapshot.startFrame)
+      throw Error("起画图结果需核对");
+    const generated =
+      snapshot.startFrame ??
+      (snapshot.framePlan
+        ? await generateStartFrame({
+            userId: group.userId,
+            token,
+            candidateId: candidate.id,
+            card: snapshot.card,
+            refs: snapshot.attachments,
+            resolved,
+            plan: snapshot.framePlan,
+            auditHash: snapshot.directorAudit,
+          })
+        : undefined);
+    if (!submitted && generated?.check && generated.check !== "passed")
+      throw Error("起画图片未通过核对，请检查定妆和场景参考后重新核价。");
     const parent = snapshot.parentResultId
       ? await readVideoBoardResult(group.userId, snapshot.parentResultId)
       : undefined;
     const references = start ? resolved.slice(1) : resolved;
+    let promptReceipt: Snapshot["promptReceipt"];
     const video = await generatePrivateShotVideo({
+      shootingUnit: snapshot.card.generationPlan?.shootingUnit,
+      onMusePrompt: (submitted, gateway) => {
+        promptReceipt = {
+          submitted,
+          ...(gateway && {
+            gatewayHash: assetHash(gateway),
+            ...(gateway.length <= 48000 && { gateway }),
+          }),
+        };
+      },
       workflow: "video-board",
       userId: group.userId,
       muse:
@@ -1028,7 +1272,7 @@ export async function runOneVideoBoardGeneration(
       duration: snapshot.museRequestSeconds ?? snapshot.card.duration,
       aspectRatio: snapshot.card.aspectRatio,
       trim: false,
-      image: start,
+      image: start ?? generated,
       references: references as Parameters<
         typeof generatePrivateShotVideo
       >[0]["references"],
@@ -1046,7 +1290,11 @@ export async function runOneVideoBoardGeneration(
       resumeTaskId: candidate.upstreamTaskId ?? undefined,
       onTaskSubmitted: async (taskId) => {
         submitted = true;
-        await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET "upstreamTaskId"=${taskId},"updatedAt"=now() WHERE id=${candidate.id} AND "leaseToken"=${token}`;
+        const changed =
+          await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET "upstreamTaskId"=${taskId},"updatedAt"=now() WHERE id=${candidate.id} AND "leaseToken"=${token}`;
+        if (!changed) throw Error("原任务结果需核对");
+        if (promptReceipt && snapshot.card.generationPlan?.shootingUnit)
+          await prisma.$executeRaw`UPDATE "VideoBoardGeneration" SET snapshot=jsonb_set(snapshot,'{promptReceipt}',${JSON.stringify(promptReceipt)}::jsonb) WHERE id=${group.id} AND "userId"=${group.userId} AND NOT snapshot ? 'promptReceipt'`;
       },
     });
     await prisma.$transaction(
@@ -1074,43 +1322,7 @@ export async function runOneVideoBoardGeneration(
           ? message.slice(0, 240)
           : "视频生成失败，请检查模型通道后重试；本次积分将自动退回。";
     await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status=${status},error=${safeError},"leaseUntil"=NULL,"leaseToken"=NULL,"updatedAt"=now() WHERE id=${candidate.id} AND "leaseToken"=${token}`;
-    // 自动简化重试：首次（attemptNumber=1）且非不可重试错误时，
-    // 把参考图减到最多 2 张（首帧 + 主角）重新入队一次。
-    // 不可重试错误：积分不足、权限、配置变化、UNKNOWN 通道、连戏校验。
-    if (
-      status === "FAILED" &&
-      candidate.attemptNumber === 1 &&
-      !snapshot.autoRetried &&
-      !/积分不足|图片.*不存在|配置已变化|权限|用途|审核|连戏|请选择|视频通道原任务/u.test(
-        safeError
-      )
-    ) {
-      try {
-        const trimmedAttachments = snapshot.attachments.slice(0, 2);
-        const { submissionPrompt: _sp, ...snapshotBase } = snapshot;
-        const retrySnapshot: Snapshot = {
-          ...snapshotBase,
-          autoRetried: true,
-          attachments: trimmedAttachments,
-          resolved: snapshot.resolved.slice(0, 2),
-          // 不传 submissionPrompt，强制 worker 用 compiledPrompt 重新编译
-        };
-        await prisma.$transaction(async (db) => {
-          await chargeCredits(db, {
-            userId: group.userId,
-            amount: candidate.cost,
-            type: "GENERATE_VIDEO",
-            source: "video-board",
-            sourceId: `${candidate.id}:attempt:2`,
-          });
-          await db.$executeRaw`UPDATE "VideoBoardCandidate" SET status=QUEUED,"attemptNumber"=2,charged=true,"upstreamTaskId"=NULL,error=NULL,"updatedAt"=now() WHERE id=${candidate.id} AND status=FAILED`;
-          await db.$executeRaw`UPDATE "VideoBoardGeneration" SET snapshot=${JSON.stringify(retrySnapshot)}::jsonb WHERE id=${group.id}`;
-          await db.$executeRaw`INSERT INTO "VideoBoardRetry" ("candidateId","operationId","attemptNumber") VALUES (${candidate.id},${group.operationId},2) ON CONFLICT DO NOTHING`;
-        });
-      } catch {
-        // 自动重试本身失败不影响原失败状态记录
-      }
-    }
+    // 失败先按原尝试号退款；只有新的授权操作可创建下一次尝试。
   } finally {
     clearInterval(timer);
   }
@@ -1178,6 +1390,14 @@ export async function retryVideoBoardResult(
     const group = await db.$queryRaw<
       BoardGenerationRow[]
     >`SELECT * FROM "VideoBoardGeneration" WHERE id=${current[0].groupId}`;
+    if (
+      group[0].snapshot.startFrame?.check &&
+      group[0].snapshot.startFrame.check !== "passed"
+    )
+      throw new WritingHttpError(
+        "原起画图未通过核对，请先调整参考图后重新核价。",
+        409
+      );
     const issue =
       (await frozenContinuityIssues(db, userId, projectId, group)).get(
         group[0].id

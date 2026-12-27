@@ -1,3 +1,4 @@
+import { prepareDirectorCard } from "@/lib/director-preparation";
 import { museTaskCards } from "@/lib/muse-task-planner";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
@@ -240,9 +241,19 @@ export async function openEpisodeWorkbench(
         ? linked.map((card, i) => withEpisodeMentions(card, segments[i].shots))
         : linked;
       // 在逐镜参考图绑定之后分组。已存在的回执保持原卡数量与标识，调整由作者在画板发起。
+      const preparation: import("@/lib/director-preparation").DirectionChange[] =
+        [];
       const cards =
         agent?.planMuse && !old
-          ? originals.flatMap((c) => museTaskCards(c))
+          ? originals.flatMap((c) => {
+              const prepared = prepareDirectorCard(c);
+              preparation.push(...prepared.changes);
+              return museTaskCards(
+                prepared.card,
+                false,
+                process.env.DIRECTOR_SHOOTING_UNITS === "1"
+              );
+            })
           : originals;
       if (cards.length > 100)
         throw new WritingHttpError(
@@ -332,6 +343,7 @@ export async function openEpisodeWorkbench(
         episodeId,
         revisionId: source.id,
         warnings,
+        ...(preparation.length && { preparation }),
         href: sourceHref(scope, episodeId, source.version),
         scriptRevisionId: document.screenplay?.revisionId,
         dependenciesHash: document.screenplay?.production?.dependenciesHash,

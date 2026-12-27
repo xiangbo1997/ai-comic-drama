@@ -1,3 +1,9 @@
+import { quoteStartFrame } from "./director-first-frame";
+import { prepareDirectorCard } from "@/lib/director-preparation";
+import {
+  compileMuseTaskPrompt,
+  planMuseGeneration,
+} from "@/lib/muse-task-planner";
 import {
   compilePilotExecution,
   type MusePilotEvidence,
@@ -50,9 +56,10 @@ export function createVideoBoardCardPreflight(
   }
 
   return async function inspect(
-    card: VideoBoardCard,
+    original: VideoBoardCard,
     referenceIssues: string[] = []
   ) {
+    const { card, changes } = prepareDirectorCard(original);
     const input: PreflightCardInput = {
       id: card.id,
       title: card.title,
@@ -83,6 +90,18 @@ export function createVideoBoardCardPreflight(
     let pilotEvidence: MusePilotEvidence | undefined;
     let seconds = card.duration;
     try {
+      if (
+        changes.length &&
+        original.generationPlan &&
+        config.protocol === "muse2api"
+      ) {
+        // 先确认旧正文确实由原编排产生，禁止替换人工改过的提示词。
+        compileVideoBoardCardPrompt(original, config.protocol);
+        card.generationPlan = planMuseGeneration(card);
+        if (card.generationPlan?.tasks.length !== 1)
+          throw Error("需要重新核对分段。");
+        card.prompt = compileMuseTaskPrompt(card, card.generationPlan.tasks[0]);
+      }
       compiled = compileVideoBoardCardPrompt(card, config.protocol);
       input.references =
         compiled.attachments.length +
@@ -181,19 +200,56 @@ export function createVideoBoardCardPreflight(
       return { input, prepared: null };
     }
 
+    if (card.generationPlan?.shootingUnit) {
+      if (
+        config.protocol !== "muse2api" ||
+        seconds > 10 ||
+        seconds < 4 ||
+        compiled.submissionPrompt.length > 400
+      ) {
+        input.capabilityIssue =
+          "拍摄单元需要 Muse 通道、4–10 秒和不超过 400 字的执行稿。";
+        return { input, prepared: null };
+      }
+      if (!card.startImageReferenceId && !card.predecessorCardId) {
+        try {
+          input.framePlan = await quoteStartFrame(
+            userId,
+            card,
+            compiled.attachments
+          );
+        } catch {
+          input.capabilityIssue =
+            "无法核定起画图，请检查图像模型、参考图容量和单候选设置，或选择已确认的起画图。";
+          return { input, prepared: null };
+        }
+      }
+    }
     try {
       prices ??= getVideoTierCosts();
-      const cost = estimateVideoCost(
-        seconds,
-        getVideoModelCapability(config.protocol ?? "", config.model),
-        await prices
-      );
+      const cost =
+        (input.framePlan?.cost ?? 0) +
+        estimateVideoCost(
+          seconds,
+          getVideoModelCapability(config.protocol ?? "", config.model),
+          await prices
+        );
       if (!Number.isSafeInteger(cost) || cost < 0)
         throw new Error("积分档位无效");
       input.estimatedCredits = cost * (card.candidateCount ?? 1);
       return {
         input,
-        prepared: { config, configId, compiled, cost, pilotEvidence, seconds },
+        prepared: {
+          card,
+          framePlan: input.framePlan,
+          changes,
+          config,
+          configId,
+          compiled,
+          cost,
+          pilotEvidence,
+          seconds,
+        },
       };
     } catch {
       // 未知报价保留为空，禁止将无法读取的积分档位按零元提交。

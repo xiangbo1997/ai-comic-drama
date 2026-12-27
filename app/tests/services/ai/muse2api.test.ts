@@ -130,6 +130,42 @@ describe("Muse2API 视频适配", () => {
     ).toBe(true);
   });
 
+  it.each([undefined, "实际通道提示"])(
+    "应用发出的提示和通道明确返回的文本分别记录 %s",
+    async (effective_prompt) => {
+      const receipt = vi.fn();
+      deps.fetch
+        .mockResolvedValueOnce(
+          Response.json({
+            id: "task",
+            status: "queued",
+            prompt: "回显",
+            effective_prompt,
+          })
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            status: "completed",
+            result: { filename: "scene.mp4" },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(Uint8Array.from(mp4), {
+            headers: { "Content-Type": "video/mp4" },
+          })
+        );
+      await generateMuseVideoToFile(
+        { prompt: "窗边，固定机位", onMusePrompt: receipt },
+        config,
+        path
+      );
+      expect(receipt).toHaveBeenCalledWith(
+        JSON.parse(deps.fetch.mock.calls[0][1].body).prompt,
+        effective_prompt
+      );
+    }
+  );
+
   it("逐镜资产标签保留到实际 POST，与上传顺序逐一对应，无录音时不传音频", async () => {
     completeWith({ filename: "scene.mp4" });
     const compiled = compileVideoBoardPrompt(

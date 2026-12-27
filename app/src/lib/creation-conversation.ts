@@ -9,12 +9,14 @@ export const saveCanvasMessage = "保存剧本和文字档案到画布";
 
 export const confirmMusePropsMessage = "确认道具主图及用途，关联 1-1 预览";
 export const performancePreviewMessage = "重新编排 1-1 九镜 · 仅预览";
+export const wholeQuoteMessage = "核对第 1 集整集报价，不提交视频";
 export const prepareVideoMessage = "核对第 1 集参考图并核价";
 
 export type CreationControl =
   | "confirm_muse_props"
   | "preview_muse_performance"
   | "prepare_video"
+  | "quote_full_episode"
   | "save_canvas"
   | "confirm_requirements"
   | "skeleton"
@@ -52,6 +54,8 @@ export type CreationIntent = {
   performancePreview?: true;
   episodeAssetHash?: string;
   episodeVideoHash?: string;
+  wholeEpisode?: true;
+  prepareStoryboard?: true;
   resumeVideoReceipt?: true;
   seriesCount?: number;
   seriesAction?:
@@ -119,6 +123,8 @@ export type CreationReceipt = {
   executionId?: string;
   exportTaskId?: string;
   exportAfterVideo?: boolean;
+  deliveryId?: string;
+  delivery?: import("./director-delivery").DeliveryReceipt;
   assetPlanIds?: string[];
   imageQuery?: { names?: string[]; kinds?: string[] };
   /** 资产提取 Agent 的只读方案。存在时仅展示方案，不代表已建档或扣费。 */

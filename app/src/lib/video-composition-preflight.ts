@@ -39,6 +39,7 @@ export type PreflightCardInput = {
   capabilityIssue: string | null;
   estimatedCredits: number | null;
   generation: PreflightGeneration | null;
+  framePlan?: import("@/services/director-first-frame").FramePlan;
   museRequestSeconds?: number;
   museV2?: import("@/lib/muse-v2-compiler").MuseV2CompileResult | null;
 };

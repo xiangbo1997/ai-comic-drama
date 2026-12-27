@@ -1,3 +1,6 @@
+import { directorEdit } from "@/lib/director-edit";
+import type { Prisma } from "@prisma/client";
+import { authorizedMachineReview } from "./director-automation";
 import { replaceQualityClip, type QualityReview } from "@/lib/video-quality";
 import { videoBoardDocumentSchema } from "@/lib/video-board";
 import {
@@ -33,7 +36,13 @@ export const videoBoardAdoptSchema = z
 export async function adoptVideoBoardResult(
   userId: string,
   projectId: string,
-  request: z.infer<typeof videoBoardAdoptSchema>
+  request: z.infer<typeof videoBoardAdoptSchema>,
+  director?: {
+    id: string;
+    token: string;
+    boardVersion: number;
+    checkSource: (tx: Prisma.TransactionClient) => Promise<void>;
+  }
 ) {
   await requireVideoBoardProject(userId, projectId);
   const requestHash = assetHash(request);
@@ -103,7 +112,14 @@ export async function adoptVideoBoardResult(
   );
   return prisma.$transaction(
     async (db) => {
+      await director?.checkSource(db);
       await lockVideoBoard(db, projectId);
+      if (director) {
+        const [active] = await db.$queryRaw<
+          { id: string }[]
+        >`SELECT id FROM "DirectorRun" WHERE id=${director.id} AND "userId"=${userId} AND "projectId"=${projectId} AND status='RUNNING' AND checkpoint->>'token'=${director.token} AND (checkpoint->>'leaseUntil')::bigint>${Date.now()} FOR UPDATE`;
+        if (!active) throw new WritingHttpError("本次导演跟进已暂停", 409);
+      }
       const owners = await db.$queryRaw<
         Array<{ id: string }>
       >`SELECT id FROM "Project" WHERE id=${projectId} AND "userId"=${userId} FOR UPDATE`;
@@ -149,13 +165,23 @@ export async function adoptVideoBoardResult(
             .cards.find((c) => c.id === result.cardId);
         const originalHash =
           result.snapshot.repair?.baseCardHash ??
+          result.snapshot.preparation?.baseCardHash ??
           videoBoardCardInputHash(result.snapshot.card);
         if (
           !current ||
           current.version !== result.snapshot.card.version ||
           videoBoardCardInputHash(current) !== originalHash ||
           review?.id !== request.reviewId ||
-          !review.decision?.approved ||
+          (director && row?.version !== director.boardVersion) ||
+          (!review.decision?.approved &&
+            (!director ||
+              !(await authorizedMachineReview(
+                db,
+                userId,
+                projectId,
+                review,
+                director.id
+              )))) ||
           review.status !== "completed" ||
           review.contentHash !== result.contentHash ||
           review.inputHash !== result.snapshot.inputHash
@@ -197,10 +223,10 @@ export async function adoptVideoBoardResult(
         audioUrl: null,
         sourceDurationMs: duration,
         startMs: 0,
-        endMs: duration,
         speed: 1,
-        dialogue: null,
-        narration: null,
+        ...(director
+          ? directorEdit(result.snapshot.card, duration)
+          : { endMs: duration, dialogue: null, narration: null }),
         hasEmbeddedAudio:
           probe.streams?.some((s) => s.codec_type === "audio") ?? false,
       });
@@ -228,7 +254,7 @@ export async function adoptVideoBoardResult(
         create: { projectId, ...receipt },
         update: receipt,
       });
-      await db.$executeRaw`INSERT INTO "VideoBoardAdoption" (id,"userId","projectId","operationId","requestHash",receipt) VALUES (${randomUUID()},${userId},${projectId},${request.operationId},${requestHash},${JSON.stringify(request.reviewId ? { ...receipt, before: timeline, reviewId: request.reviewId } : receipt)}::jsonb)`;
+      await db.$executeRaw`INSERT INTO "VideoBoardAdoption" (id,"userId","projectId","operationId","requestHash",receipt) VALUES (${randomUUID()},${userId},${projectId},${request.operationId},${requestHash},${JSON.stringify(request.reviewId ? { ...receipt, before: timeline, reviewId: request.reviewId, ...(director && { directorRunId: director.id }) } : receipt)}::jsonb)`;
       return receipt;
     },
     { timeout: 30_000 }

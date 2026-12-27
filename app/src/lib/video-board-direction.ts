@@ -2,6 +2,7 @@ import { identitySchema } from "./episode-identity";
 import { z } from "zod";
 import {
   directionStateSchema,
+  timedEvidenceLayersSchema,
   timedDirectionCuesSchema,
   formatTimedDirectionCues,
 } from "./timed-storyboard-direction";
@@ -34,6 +35,7 @@ export const continuityPlanSchema = z
     visual: z.string().max(3000).optional(),
     sound: z.string().max(600).optional(),
     audioMode: z.enum(["native", "post_dub"]).optional(),
+    evidenceLayers: timedEvidenceLayersSchema.optional(),
     postText: z.array(z.string().max(500)).max(8).optional(),
     performanceMs: z.number().int().nonnegative().optional(),
     measuredSpeechMs: z.number().int().positive().optional(),

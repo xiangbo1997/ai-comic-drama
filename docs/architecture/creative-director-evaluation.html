@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; media-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+  />
+  <title>总导演 · 样片盲评与看片校准</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #101716;
+      color: #edf4f0;
+      font:
+        16px/1.65 system-ui,
+        sans-serif;
+    }
+    main {
+      width: min(960px, 100%);
+      padding: 24px 16px 80px;
+      margin: auto;
+    }
+    section {
+      padding: 20px;
+      background: #1a2524;
+      border: 1px solid #324340;
+      border-radius: 12px;
+      margin: 18px 0;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0 0 12px;
+    }
+    h1 {
+      font-size: clamp(22px, 4vw, 36px);
+    }
+    h2 {
+      font-size: 20px;
+    }
+    small,
+    p,
+    summary {
+      color: #c5d5d0;
+    }
+    small {
+      letter-spacing: 2px;
+    }
+    strong,
+    output {
+      color: #99ead1;
+    }
+    input,
+    select,
+    button {
+      max-width: 100%;
+      background: #101716;
+      border: 1px solid #506760;
+      border-radius: 8px;
+      color: inherit;
+      padding: 10px;
+      font: inherit;
+      margin: 4px 0;
+    }
+    button,
+    summary,
+    select {
+      cursor: pointer;
+    }
+    button {
+      background: #abefd8;
+      color: #172221;
+      font-weight: 650;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    input[type="number"] {
+      width: 100%;
+    }
+    video {
+      background: black;
+      width: 100%;
+      max-height: 43vh;
+      display: block;
+      border-radius: 8px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+      gap: 18px;
+    }
+    article {
+      min-width: 0;
+      border-top: 1px solid #3d5650;
+      padding: 12px 0;
+    }
+    label,
+    output {
+      display: block;
+      margin: 8px 0;
+    }
+    code,
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    pre {
+      background: #101716;
+      padding: 12px;
+      border-radius: 6px;
+    }
+    .hide,
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+  <main>
+    <small>创作 AGENT　／　样片复核</small>
+    <h1>先看表演，再揭晓拍法</h1>
+    <p>
+      只在本机读取文件。关闭页面会清除未导出的记录。此工具不提交生成任务，也不上传视频。
+    </p>
+    <section>
+      <h2>一　匿名对照试拍</h2>
+      <p>
+        准备四组剧情、角色和画幅相同的素材。按 A01.mp4 至 D05.mp4
+        命名，数字代表同一剧情段，字母代表方案。每段的四条片会分别打乱。可先试评一组完整剧情段。
+      </p>
+      <details>
+        <summary>查看试验设计与可选费用清单</summary>
+        <p>
+          A 为原 v6，B 增加起始画面，C 再精简提示词，D
+          再重组拍摄单元。请先将各组剪到可比较的剧情范围。可同时选择
+          costs.json，逐条记录净积分和等待秒数。未提供的费用记为未知。
+        </p>
+        <pre>{"A01":{"credits":12,"waitSeconds":300}}</pre>
+      </details>
+      <label id="pick"
+        >选择全部试拍文件
+        <input
+          id="films"
+          type="file"
+          multiple
+          accept="video/mp4,video/webm,.json"
+      /></label>
+      <output id="notice" role="status"></output>
+      <form id="blind" hidden>
+        <div id="player"></div>
+        <button id="submit" type="submit">保存评分并查看下一段</button>
+      </form>
+      <div id="summary" hidden>
+        <h3>盲评结果</h3>
+        <pre id="scores"></pre>
+        <button id="save">导出完整评分记录</button>
+      </div>
+    </section>
+    <section>
+      <h2>二　历史成片校准</h2>
+      <p>
+        导入同一批片段的人工标注和模型检查结果。每条使用唯一编号。人工判断和模型判断均以
+        true 表示通过、false 表示有问题、null
+        表示不确定。模型未运行或缺项计入无法判断，不会算作通过。
+      </p>
+      <details>
+        <summary>查看校准文件格式</summary>
+        <pre id="example"></pre>
+        <p>
+          请使用同一候选、同一原片版本的记录。可直接将看片报告中的
+          directorReview.checks 放入 checks。
+        </p>
+      </details>
+      <label
+        >导入校准记录 <input id="labels" type="file" accept=".json"
+      /></label>
+      <output id="status" role="status"></output>
+      <pre id="report" hidden></pre>
+    </section>
+  </main>
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const dims = {
+      identity: "人物身份",
+      people: "人数",
+      room: "房间",
+      costume: "服装发型",
+      props: "关键道具",
+      action: "动作",
+      continuity: "衔接",
+      lipSync: "口型",
+      speech: "对白",
+    };
+    const sample = Object.fromEntries(Object.keys(dims).map((k) => [k, true]));
+    $("example").textContent = JSON.stringify(
+      [{ id: "片段01", human: sample, checks: { ...sample, props: null } }],
+      null,
+      2,
+    );
+    function calibrate(rows) {
+      if (
+        !Array.isArray(rows) ||
+        !rows.length ||
+        new Set(rows.map((r) => r.id)).size !== rows.length
+      )
+        throw Error();
+      const stats = Object.fromEntries(
+        Object.keys(dims).map((k) => [
+          k,
+          { 误报: 0, 漏报: 0, 一致: 0, 无法判断: 0, 待人工标注: 0 },
+        ]),
+      );
+      for (const row of rows) {
+        if (
+          typeof row.id !== "string" ||
+          !row.id.trim() ||
+          !row.human ||
+          typeof row.human !== "object" ||
+          Array.isArray(row.human) ||
+          !Object.keys(dims).some((k) => k in row.human)
+        )
+          throw Error();
+        for (const [key, s] of Object.entries(stats)) {
+          const actual = row.human[key],
+            predicted = row.checks?.[key];
+          if (
+            ![actual, predicted].every(
+              (v) => v == null || typeof v === "boolean",
+            )
+          )
+            throw Error();
+          if (actual == null) s.待人工标注++;
+          else if (predicted == null) s.无法判断++;
+          else if (actual === predicted) s.一致++;
+          else if (actual) s.误报++;
+          else s.漏报++;
+        }
+      }
+      return stats;
+    }
+    $("labels").onchange = async (e) => {
+      $("report").hidden = true;
+      try {
+        const rows = JSON.parse(await e.target.files[0].text());
+        const stats = calibrate(rows);
+        $("status").textContent =
+          "已核对 " +
+          rows.length +
+          " 条。" +
+          (rows.length === 19
+            ? "数量符合本轮目标，仍需核实原片来源。"
+            : "本轮目标为 19 条历史原片。");
+        $("report").textContent = Object.entries(stats)
+          .map(
+            ([key, s]) =>
+              dims[key] +
+              "　" +
+              Object.entries(s)
+                .map(([k, n]) => k + " " + n)
+                .join(" · "),
+          )
+          .join("\n");
+        $("report").hidden = false;
+      } catch {
+        $("status").textContent =
+          "请核对 JSON、编号唯一性与每项人工判断格式，再重新导入。";
+      }
+    };
+    let rounds = [],
+      scores = [],
+      cursor = 0,
+      urls = [];
+    const clean = () => {
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls = [];
+    };
+    const optionNames = ["甲", "乙", "丙", "丁"];
+    const flags = ["身份漂移", "漏台词", "动作错误", "关键交接错误"];
+    function show() {
+      clean();
+      const group = rounds[cursor];
+      $("notice").textContent =
+        "第 " +
+        (cursor + 1) +
+        " / " +
+        rounds.length +
+        " 段，已保存 " +
+        scores.length +
+        " 段评分。";
+      $("player").innerHTML = '<div class="grid"></div>';
+      for (const [i, entry] of group.entries()) {
+        const article = document.createElement("article");
+        article.innerHTML =
+          "<h3>样片 " +
+          optionNames[i] +
+          '</h3><video controls preload="metadata" playsinline></video>' +
+          '<label>可用秒数<input required type="number" min="0" step="0.1" name="seconds' +
+          i +
+          '"></label>' +
+          flags
+            .map(
+              (f, j) =>
+                '<label><input type="checkbox" name="flag' +
+                i +
+                "-" +
+                j +
+                '"> ' +
+                f +
+                "</label>",
+            )
+            .join("");
+        const video = article.querySelector("video"),
+          seconds = article.querySelector("input");
+        const url = URL.createObjectURL(entry.file);
+        urls.push(url);
+        video.onloadedmetadata = () => {
+          if (Number.isFinite(video.duration))
+            seconds.max = String(Math.ceil(video.duration * 10) / 10);
+        };
+        video.onerror = () => {
+          $("notice").textContent =
+            "有样片无法播放，请核对格式并重新选择文件。";
+          $("submit").disabled = true;
+          $("pick").hidden = false;
+        };
+        video.src = url;
+        $("player").firstChild.append(article);
+      }
+      $("player").insertAdjacentHTML(
+        "beforeend",
+        '<label>本段首选 <select name="winner" required><option value="">请选择</option>' +
+          optionNames
+            .map((v, i) => '<option value="' + i + '">' + v + "</option>")
+            .join("") +
+          '<option value="none">均不采用</option></select></label>',
+      );
+      $("submit").textContent =
+        cursor === rounds.length - 1
+          ? "提交评分并揭晓组别"
+          : "保存评分并查看下一段";
+    }
+    $("films").onchange = async (e) => {
+      try {
+        const map = new Map(),
+          files = [...e.target.files];
+        const manifest = files.find((f) => f.name === "costs.json");
+        const costs = manifest ? JSON.parse(await manifest.text()) : {};
+        for (const file of files) {
+          if (file === manifest) continue;
+          const m = /^([A-D])(0[1-5])\.(mp4|webm)$/i.exec(file.name);
+          if (!m || !file.size) throw Error();
+          const group = m[1].toUpperCase(),
+            pair = m[2],
+            name = group + pair;
+          const row = map.get(pair) || [];
+          if (row.some((r) => r.group === group)) throw Error();
+          const cost = costs[name];
+          if (
+            cost &&
+            ![cost.credits, cost.waitSeconds].every(
+              (n) => Number.isFinite(n) && n >= 0,
+            )
+          )
+            throw Error();
+          row.push({
+            file,
+            group,
+            pair,
+            credits: cost?.credits ?? null,
+            waitSeconds: cost?.waitSeconds ?? null,
+          });
+          map.set(pair, row);
+        }
+        if (!map.size || [...map.values()].some((group) => group.length !== 4))
+          throw Error();
+        rounds = [...map.keys()].sort().map((key) => {
+          const choices = map.get(key);
+          for (let i = 3; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [choices[i], choices[j]] = [choices[j], choices[i]];
+          }
+          return choices;
+        });
+        cursor = 0;
+        scores = [];
+        $("pick").hidden = true;
+        $("blind").hidden = false;
+        $("submit").disabled = false;
+        show();
+      } catch {
+        $("notice").textContent =
+          "文件不完整。请为每段各选 A、B、C、D 一条视频，并核对费用清单。";
+      }
+    };
+    $("blind").onsubmit = (e) => {
+      e.preventDefault();
+      if ($("submit").disabled || cursor >= rounds.length) return;
+      const data = new FormData(e.target),
+        group = rounds[cursor];
+      if (
+        [...$("player").querySelectorAll("video")].some((v) => v.readyState < 1)
+      ) {
+        $("notice").textContent =
+          "正在读取样片，请等四条视频均可播放后再提交。";
+        return;
+      }
+      const winner = group[Number(data.get("winner"))]?.group ?? null;
+      scores.push({
+        pair: group[0].pair,
+        winner,
+        clips: group.map(({ group, credits, waitSeconds }, i) => ({
+          group,
+          anonymous: optionNames[i],
+          credits,
+          waitSeconds,
+          seconds: Number(data.get("seconds" + i)),
+          issues: flags.filter((_, j) => data.has("flag" + i + "-" + j)),
+        })),
+      });
+      cursor++;
+      if (cursor < rounds.length) {
+        show();
+        $("notice").scrollIntoView();
+        return;
+      }
+      clean();
+      $("blind").hidden = true;
+      $("summary").hidden = false;
+      const wins = scores.filter((s) => s.winner === "D").length;
+      const critical = scores.some((s) =>
+        s.clips.find((c) => c.group === "D").issues.some((x) => x !== flags[2]),
+      );
+      $("notice").textContent =
+        "已保存 " +
+        scores.length +
+        " 段。D 组获选 " +
+        wins +
+        " 段。" +
+        (scores.length === 5 && wins >= 4 && !critical
+          ? "达到本轮扩大试点建议标准。"
+          : "暂不建议扩大试点。");
+      $("scores").textContent = scores
+        .map(
+          (s) =>
+            s.pair +
+            "　首选 " +
+            (s.winner ?? "无") +
+            "　" +
+            s.clips.map((c) => c.anonymous + " = " + c.group).join("，"),
+        )
+        .join("\n");
+    };
+    $("save").onclick = () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(
+        new Blob([JSON.stringify(scores, null, 2)], {
+          type: "application/json",
+        }),
+      );
+      a.download = "director-scores.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+  </script>
+</html>

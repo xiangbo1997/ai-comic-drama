@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
+<title>总导演 · 病房对峙 | 离线交互样稿</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--paper:#101318;--line:#303742;--dim:#a4adbd;--blue:#83d6ff;--gold:#f8cd8d;--ink:#edf2fa;--surface:#191f28}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+main,header{width:min(1120px,92%);margin:auto}
+header,.bar,.line,.tool{display:flex;align-items:center;gap:14px}
+header,.bar,.line{justify-content:space-between}
+header{padding:19px 0;border-bottom:1px solid var(--line)}
+header b{display:flex;align-items:center;gap:10px;font-size:17px}
+header svg{width:26px;color:var(--blue)}
+small,.muted,footer{color:var(--dim);font-size:13px}
+.bar{flex-wrap:wrap;padding:30px 0 22px}
+h1,h2,p,blockquote{margin:0}
+h1{font-size:clamp(23px,3vw,32px);line-height:1.45;letter-spacing:.02em}
+h2{font-size:20px;line-height:1.5;margin:10px 0}
+button,select{font:inherit;color:inherit;background:#232b36;border:1px solid #424d5b;min-height:44px;border-radius:10px;padding:9px 15px;cursor:pointer}
+button:enabled:hover,select:hover{border-color:var(--blue)}
+button:focus-visible,select:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+select{font-size:14px}
+button.primary{background:var(--blue);color:#0c2431;border-color:transparent;font-weight:650}
+button:disabled{cursor:wait}
+.credit{color:var(--gold)}
+.blue{color:var(--blue)}
+.columns{display:grid;grid-template-columns:1.05fr 1fr;gap:24px;align-items:start}
+section{background:var(--surface);border:1px solid var(--line);padding:22px;border-radius:16px;min-width:0}
+.author{width:fit-content;max-width:94%;margin:0 0 24px auto;border-radius:15px 15px 3px 15px;padding:12px 18px;background:#254056;color:#e2f4ff}
+.label{display:inline-block;letter-spacing:.12em;font-weight:600;color:var(--blue);font-size:13px}
+#reply{min-height:180px}
+#reason{color:#c8d0db}
+#receipt{margin:20px 0 14px;padding:12px 15px;border:1px solid #384454;border-radius:10px;background:#121821;font-size:14px}
+#actions{display:flex;flex-wrap:wrap;gap:10px}
+#actions button{flex:auto}
+#actions [aria-busy=true]:before{content:"◷";margin-right:8px}
+details{margin-top:24px;border-top:1px solid var(--line);padding-top:12px;color:var(--dim);font-size:14px}
+summary{cursor:pointer;line-height:44px;color:#d8e2ee}
+details p+p{margin-top:12px}
+.barline{display:flex;gap:5px;margin:16px 0}
+.barline span{background:#445569;height:5px;border-radius:4px}
+.barline span.on{background:var(--blue)}
+#list{display:grid;gap:5px}
+.take{display:grid;text-align:left;grid-template-columns:28px 1fr auto;gap:8px;align-items:center;background:transparent;border-color:transparent;padding:10px}
+.take[aria-pressed=true]{background:#213546;border-color:#396581}
+.num{color:var(--blue);font:14px ui-monospace,monospace}
+.take small{display:block}
+.take[aria-pressed=true] small{color:#bad3e6}
+#notes{margin-top:14px;border-top:1px solid var(--line);padding-top:16px}
+blockquote{margin-top:9px;color:#d6f1ff}
+footer{padding:22px 0 36px}
+@media(max-width:800px){
+.columns{grid-template-columns:1fr;gap:16px}
+section{padding:17px}
+header{gap:6px;padding:14px 0}
+header b{font-size:15px}
+header small{font-size:12px}
+.bar{padding:20px 0 16px;gap:10px}
+.tool{width:100%;justify-content:space-between}
+.tool select{max-width:75%}
+.author{margin-bottom:18px}
+.take{padding:8px}
+#actions button{width:100%}
+}
+</style>
+</head>
+<body>
+<header><b><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12h22v12H3zM3 12 2 7l21-4 1 5zM9 6l4 4m3-5 4 4"/></svg>创作 Agent</b><small class="credit">离线样稿 · 不发单、不扣费</small></header>
+<main>
+<div class="bar">
+<div><small>妈，你的退休金呢？　/　第 1 集　/　首场</small><h1>病房对峙</h1></div>
+<label class="tool"><small>模拟情形</small><select id="mode" aria-label="模拟情形">
+<option value="preview">分段预览</option><option value="quote">等待确认费用</option>
+<option value="working">正在生成</option><option value="unknown">一笔回执未知</option>
+<option value="changed">分镜已更新</option><option value="refund">一段失败待退款</option>
+<option value="quality">看片发现问题</option><option value="done">样片复核完成</option>
+</select></label>
+</div>
+<div class="columns">
+<section aria-label="导演对话">
+<p class="author">先做病房这一场。别动原稿，费用让我先看。</p>
+<div id="reply" aria-live="polite" aria-atomic="true">
+<span class="label">总导演</span>
+<h2 id="title"></h2><p id="reason"></p>
+<p id="receipt"></p>
+</div>
+<div id="actions"></div>
+<details><summary>查看导演安排与保留项</summary>
+<p>开头保留四个人的关系，让观众先看清谁在回避缴费单。孙丽推回单子再开口，镜头留在她身上，避免王建国误接口型。</p>
+<p>保持原台词和动作。缴费单仍在王秀兰右手，母亲拉住她的左手。人物和病房沿用已选参考。样稿假设关键道具已经核准。</p></details>
+</section>
+<section aria-label="分段计划">
+<div class="line"><b>首场拍摄计划</b><small>9 镜 · 5 段 · 素材 35 秒</small></div>
+<div class="barline" aria-hidden="true" id="strip"></div>
+<div id="list"></div>
+<div id="notes" aria-live="polite"></div>
+</section>
+</div>
+<footer>原分镜 25.909 秒　·　建议剪辑 29.082 秒　·　分段时长取自仓库测试样本。费用、订单和看片结果均为模拟数据，刷新保留当前演示步骤。</footer>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const takes = [
+ ["递出缴费单","王秀兰 → 王建国",7,"看清四个人的位置。哥哥低头看金额，手没有去接。","王秀兰　“哥，妈手术费三万，你去交吧。”"],
+ ["推回单子","孙丽 → 王秀兰",8,"孙丽只按住纸角，先推回单子，再开口。王建国闭口听。","孙丽　“我们攒的钱得提前还房贷。妈跟你住，你先垫。”"],
+ ["避开视线","王建国 → 王秀兰",6,"保留手机入兜的动作，眼神避开妹妹后才回答。","王建国　“听你嫂子的。”"],
+ ["拉住女儿","刘桂芬 → 王秀兰",9,"母亲先拉衣角，再握住女儿的左手。右手里的缴费单仍然可见。","刘桂芬　“秀兰，你先给妈垫上吧。”"],
+ ["抬眼追问","王秀兰 → 刘桂芬",5,"从手上的单子抬眼看向母亲。问题出口后留一拍。","王秀兰　“妈，你的退休金呢？”"]
+];
+// 演示只使用固定状态。页面地址中的步骤可以刷新恢复，没有生产接口。
+const states = {
+ preview:["我建议先拍这 5 段","最难的是推回缴费单和母亲拉手。先看清手上的动作，再给说话人留足时间。点选每段可看台词和调度。","目前只排了拍法，原稿未改。接下来可以核对参考图和费用。",[["核对首场素材并核价","checking"]]],
+ checking:["正在核对首场素材","逐段核对定妆图、病房、缴费单、手机和对白。","只核价，未提交视频。",[["正在核对首场素材…"]],"quote"],
+ quote:["只拍首场，确认后再开始","沿用已核准的角色、场景和道具。每段 1 版，保留普通话原声。不包含重拍和其余场次。","模拟报价　5 段 · 最多 90 积分 · 未扣费",[["确认拍首场 · 上限 90 积分","sending"],["返回预览","preview"]]],
+ sending:["正在确认首场报价","复查分镜版本和积分上限，登记这一次提交。","等待原提交回执，请勿重复操作。",[["正在提交首场 5 段…"]],"working"],
+ working:["已完成 3 段，另 2 段制作中","前三段正在核对画面，最后两段仍在制作。关掉页面后可以回来查看进度。","本次只拍首场，模拟已扣 90 积分。",[["正在制作首场 3/5…"],["查看最新进度","polling"]]],
+ polling:["正在读取原批次","只查询已登记的 5 段。","不会发起新订单。",[["正在查询首场进度…"]],"quality"],
+ unknown:["第 3 段还没拿到结果","其他 4 段已保留。第 3 段提交时连接中断，已有原订单编号，我会用它找回结果。","原费用仍计入上限。核对前不能再次提交。",[["续查第 3 段原订单","resuming"]]],
+ resuming:["正在续查第 3 段原订单","只核实原订单的最终状态。","没有重拍，没有新增费用。",[["正在续查第 3 段…"]],"quality"],
+ changed:["分镜更新了，旧报价已失效","表演时长有变化。需要按新分镜核对参考图和费用，仍只处理首场。","原报价已停用，本次未扣费。",[["按新分镜重新核价","checking"]]],
+ refund:["第 3 段失败，退款待到账","其他 4 段已保留。我会先核实第 3 段的 16 积分退款，到账后可单独核价。","模拟已扣 90 积分，其中 16 积分待退。",[["核对第 3 段退款","refunding"]]],
+ refunding:["正在核对退款","正在逐笔核对第 3 段的扣款和退款。","保留其他 4 段，不会重新提交。",[["正在核对退款…"]],"retry"],
+ retry:["16 积分已退回","我建议保留其他 4 段，只补拍第 3 段。这次确认只对这一段生效。","模拟净扣 74 积分 · 补拍 1 段最多 16 积分",[["确认补拍第 3 段 · 上限 16 积分","retake"]]],
+ retake:["正在补拍第 3 段","已保留其余 4 段，完成后核对手机入兜的动作。","模拟净扣 90 积分。",[["正在补拍第 3 段…"]],"quality"],
+ quality:["5 段已返回，1 段需要复核","第 3 段中王建国的手机在末帧看不清。我建议先看动作前后的画面，确认是否真的漏拍。","已保留全部候选。尚未采用、合成或发起重拍。",[["查看第 3 段复核记录","review"]]],
+ review:["第 3 段 · 手机入兜","模拟复核记录显示，手机先在手上，随后滑入衣兜。末帧衣兜被手臂挡住。保留这条能接上下一段，不需要重拍。","仅演示复核决定。实际验收须展示对应画面与时间点。",[["演示确认保留这一段","done"],["返回质检结果","quality"]]],
+ done:["首场复核完成","5 段已核对。整集其余场次仍待规划。建议先确认这个节奏，再决定整集拍法。","本次范围到首场为止，没有提交整集。",[["重新体验首场流程","preview"]]]
+};
+let selected=0, timer;
+function pick(i){
+ selected=i;
+ [...get("list").children].forEach((b,j)=>{
+  b.setAttribute("aria-pressed",String(i===j));
+  get("strip").children[j].classList.toggle("on",i===j);
+ });
+ get("notes").innerHTML='<span class="label">第 '+(i+1)+' 段 · 导演安排</span><p>'+takes[i][3]+'</p><blockquote>'+takes[i][4]+'</blockquote>';
+}
+takes.forEach(([name,people,seconds],i)=>{
+ const mark=document.createElement("span");
+ mark.style.flex=seconds;
+ get("strip").append(mark);
+ const b=document.createElement("button");
+ b.className="take";
+ b.innerHTML='<span class="num">0'+(i+1)+'</span><span>'+name+'<small>'+people+'</small></span><span>'+seconds+' 秒</span>';
+ b.onclick=()=>pick(i);
+ get("list").append(b);
+});
+function show(key){
+ clearTimeout(timer);
+ if(!Object.hasOwn(states,key))key="preview";
+ if(location.hash!=="#"+key)location.replace("#"+key);
+ const [title,reason,receipt,actions,next]=states[key];
+ const mode=get("mode");
+ mode.value=key;
+ if(!mode.value){
+  const current=new Option(title,key);
+  current.hidden=true;
+  mode.add(current);
+  mode.value=key;
+ }
+ get("title").textContent=title;
+ get("reason").textContent=reason;
+ get("receipt").textContent=receipt;
+ get("actions").replaceChildren();
+ for(const [text,target] of actions){
+  const b=document.createElement("button");
+  b.textContent=text;
+  if(!get("actions").children.length)b.className="primary";
+  if(target)b.onclick=()=>show(target);
+  else {b.disabled=true;b.setAttribute("aria-busy","true")}
+  get("actions").append(b);
+ }
+ pick(["quality","unknown","review","retry","refund","retake","resuming","refunding"].includes(key)?2:key==="preview"?0:selected);
+ if(next)timer=setTimeout(()=>show(next),1800);
+}
+get("mode").onchange=e=>show(e.target.value);
+show(location.hash.slice(1));
+</script>
+</body>
+</html>

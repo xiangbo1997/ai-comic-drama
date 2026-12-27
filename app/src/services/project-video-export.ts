@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { stableHash } from "@/lib/stable-hash";
 import { compositionBinding } from "./video-composition-manifest";
 import type { RenderPlan } from "@/lib/video-cue-sheet";
@@ -114,7 +115,8 @@ export async function exportProjectVideo(
   userId: string,
   id: string,
   body: () => Promise<ProjectVideoExportRequest>,
-  operationId?: string
+  operationId?: string,
+  guard?: (tx: Prisma.TransactionClient) => Promise<void>
 ) {
   try {
     const {
@@ -444,6 +446,14 @@ export async function exportProjectVideo(
       narration: scene.narration,
       subtitleText: scene.subtitleText,
       ...(scene.videoEdit && {
+        ...(scene.videoEdit.evidenceLayers?.length && {
+          evidence: {
+            layers: scene.videoEdit.evidenceLayers,
+            startMs: scene.videoEdit.startMs,
+            endMs: scene.videoEdit.endMs,
+            speed: scene.videoEdit.speed,
+          },
+        }),
         ...(scene.videoEdit.speechStartMs && {
           speechStartSec: scene.videoEdit.speechStartMs / 1_000,
         }),
@@ -635,7 +645,9 @@ export async function exportProjectVideo(
               input: { path: ["operationId"], equals: operationId },
             },
           });
-          return prior ? null : tx.generationTask.create(taskInput);
+          if (prior) return null;
+          await guard?.(tx);
+          return tx.generationTask.create(taskInput);
         })
       : await prisma.generationTask.create(taskInput);
     if (!task) {

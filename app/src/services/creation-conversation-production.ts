@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { characterDetails } from "./episode-cast";
 import { clipLimit, paceGuide } from "@/lib/segment-planning";
 import { stableHash } from "@/lib/stable-hash";
@@ -1326,7 +1327,8 @@ export async function exportCreationEpisode(
   projectId: string,
   episode: number,
   requestId: string,
-  expectedTimelineVersion?: number
+  expectedTimelineVersion?: number,
+  guard?: (tx: Prisma.TransactionClient) => Promise<void>
 ): Promise<CreationReceipt> {
   const timeline = await prisma.videoEditTimeline.findUnique({
     where: { projectId },
@@ -1348,7 +1350,8 @@ export async function exportCreationEpisode(
         videoEditScope: "full",
       }),
     }),
-    requestId
+    requestId,
+    guard
   );
   const payload = (await response.json()) as {
     taskId?: string;

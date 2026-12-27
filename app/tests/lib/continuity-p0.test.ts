@@ -449,3 +449,35 @@ it("同场多部手机、手机壳不能替代唯一的手机实物", () => {
     expect(messages).toContain("入镜 · 手机 缺少实物状态");
   }
 });
+
+it("可推导的视线不能掩盖指定前镜缺失，单独补齐不动原稿", async () => {
+  const s = shot();
+  s.stateBefore!.characters[0].gaze = "待确认";
+  s.continuityPlan!.previousShotId = "missing";
+  const original = card(1, s);
+  expect(continuityBlockers([original]).get("card1")?.join("")).toContain(
+    "前镜"
+  );
+  delete s.continuityPlan!.previousShotId;
+  const { prepareDirectorCard } = await import("@/lib/director-preparation");
+  const { card: filled, changes } = prepareDirectorCard(original);
+  expect(changes.length).toBeGreaterThan(0);
+  expect(filled.direction!.shots[0]).toMatchObject({
+    stateBefore: { characters: [{ gaze: "右" }] },
+    lens: "50mm",
+    position: "平视固定机位",
+    continuityPlan: { dialogue: "妈跟你住。" },
+  });
+  expect(s.stateBefore!.characters[0].gaze).toBe("待确认");
+  expect(prepareDirectorCard(filled).changes).toEqual([]);
+  expect(continuityBlockers([filled]).size).toBe(0);
+});
+
+it("持物手待核可进入看片，缺少实物编号必须暂停", () => {
+  const s = shot();
+  for (const state of [s.stateBefore!, s.stateAfter!])
+    state.props[0].hand = "unknown";
+  expect(continuityBlockers([card(1, s)]).size).toBe(0);
+  delete s.stateAfter!.props[0].instanceId;
+  expect(continuityBlockers([card(1, s)]).size).toBe(1);
+});

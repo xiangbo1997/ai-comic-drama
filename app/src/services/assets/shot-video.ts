@@ -651,6 +651,8 @@ export async function generatePrivateShotVideo(input: {
   referencePromptCompiled?: boolean;
   resumeTaskId?: string;
   onTaskSubmitted?: (taskId: string) => Promise<void>;
+  shootingUnit?: boolean;
+  onMusePrompt?: (submitted: string, gateway?: string) => void;
   workflow?: "video-board";
 }) {
   if (
@@ -752,6 +754,8 @@ export async function generatePrivateShotVideo(input: {
       await generateMuseVideoToFile(
         {
           muse: input.muse,
+          shootingUnit: input.shootingUnit,
+          onMusePrompt: input.onMusePrompt,
           ...options,
           prompt: [input.prompt, ...labels].join("\n"),
           referenceImages: await Promise.all(

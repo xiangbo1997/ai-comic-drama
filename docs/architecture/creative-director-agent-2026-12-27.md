@@ -1,9 +1,12 @@
 # 导演智能体与 Muse 视频质量：架构设计 v2
 
+> **开发更新**　请先看[逐项验收表](creative-director-acceptance-2026-12-27.md)、[实施设计](creative-director-delivery-2026-12-27.md)、[首场演示](creative-director-walkthrough.html)和[本地看片校准与盲评](creative-director-evaluation.html)。以下保留调研当时的现象和原定目标，当前实现与限制以验收表为准。
+
 - 日期：2026-12-27
 - 执行者：Claude Code
-- 状态：**待确认**。确认前不改业务代码、不发起付费生成。
-- 代码基线：173 服务器 `/software/ai-comic-drama` @ `3bc8f78`，线上运行 `b4606cb`。路径均相对 `app/`。
+- 当前状态：代码已部署到生产，创作 Agent 历史读取迁移已补齐，四个导演生产开关已按作者授权开启。真实样本校准、付费对照试拍、作者盲评和部分复杂后期能力仍未完成。
+- 当前线上：生产主机 `/software/ai-comic-drama`，健康版本 `32c0530-dirty`。路径均相对 `app/`。
+- 历史基线：以下调研记录保留原始基线和问题现象，当前实现与限制以逐项验收表及部署附录为准。
 - v1 依据的是本地旧代码（`c722e47`，落后线上 43 个提交），已作废。
 
 ## 1. 结论

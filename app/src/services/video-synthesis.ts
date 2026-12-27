@@ -145,7 +145,15 @@ export {
   probeMediaDurationFromUrl,
 } from "@/services/video-synthesis/media-ops";
 
+import { evidenceEvents } from "./video-synthesis/ass/evidence";
+import type { TimedEvidenceLayer } from "@/lib/timed-storyboard-direction";
 export interface SceneMedia {
+  evidence?: {
+    layers: TimedEvidenceLayer[];
+    startMs: number;
+    endMs: number;
+    speed: number;
+  };
   subtitleText?: string;
   id: string;
   order: number;
@@ -553,11 +561,24 @@ async function generateSubtitleFile(
   const emphasisSet = new Set(emphasisSceneIds ?? []);
 
   for (let i = 0; i < scenes.length; i += 1) {
-    // 字幕关闭时跳过全部对白/卡片事件，仅保留下方 AI 标识事件
-    if (!includeDialogueSubtitles) break;
     const scene = scenes[i];
     // 字幕时轴用「实测有效时长」（变速+真实视频长度后），与画面/配音对齐
     const effDuration = effDurations[i];
+    if (scene.evidence)
+      events.push(
+        ...evidenceEvents(
+          scene.evidence.layers,
+          scene.evidence,
+          currentTime,
+          effDuration,
+          width,
+          height
+        )
+      );
+    if (!includeDialogueSubtitles) {
+      currentTime += effDuration;
+      continue;
+    }
 
     // 卡片分镜：不走对白字幕，改发片头/片尾卡文字事件（整卡时长内显示）
     if (scene.card) {
@@ -1479,11 +1500,11 @@ export async function synthesizeVideoToPath<T>(
     // （resolveAiDisclosure 的缺省契约），故存量项目导出也会带标识。
     const resolvedDisclosure = resolveAiDisclosure(options.aiDisclosure);
 
-    // ASS 文件的产出条件：对白字幕开启 **或** AI 标识启用。
-    // 标识是法定要求，不能因用户关字幕而消失——故二者任一为真都要生成 ASS，
-    // 由 generateSubtitleFile 内部按 includeDialogueSubtitles 决定是否发对白事件。
+    // 关掉对白字幕也需保留原稿里的单据文字和启用的 AI 标识。
     const needSubtitleFile =
-      options.includeSubtitles || resolvedDisclosure.enabled;
+      options.includeSubtitles ||
+      resolvedDisclosure.enabled ||
+      scenes.some((scene) => scene.evidence?.layers.length);
     let subtitlePath: string | null = null;
     if (needSubtitleFile) {
       subtitlePath = await generateSubtitleFile(

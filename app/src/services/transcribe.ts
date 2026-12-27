@@ -102,6 +102,16 @@ async function transcribeOne(
           ? "audio/ogg"
           : "audio/mpeg";
 
+  return transcribeBytes(audioBuffer, config, model, language, mime, ext);
+}
+export async function transcribeBytes(
+  audioBuffer: Uint8Array<ArrayBuffer>,
+  config: AIServiceConfig,
+  model: string,
+  language?: string,
+  mime = "audio/wav",
+  ext = "wav"
+): Promise<WhisperResponse> {
   const form = new FormData();
   form.append("file", new Blob([audioBuffer], { type: mime }), `audio.${ext}`);
   form.append("model", model);
@@ -111,6 +121,8 @@ async function transcribeOne(
   const baseUrl = config.baseUrl.replace(/\/+$/, "");
   const apiResp = await fetch(`${baseUrl}/audio/transcriptions`, {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(60000),
     headers: { Authorization: `Bearer ${config.apiKey}` },
     body: form,
   });

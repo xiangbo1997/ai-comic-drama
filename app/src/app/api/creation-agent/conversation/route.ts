@@ -60,6 +60,7 @@ const MessageZ = z
         "asset_analysis",
         "asset_images",
         "prepare_video",
+        "quote_full_episode",
         "preview_muse_performance",
         "confirm_muse_props",
         "confirm_episode_assets",

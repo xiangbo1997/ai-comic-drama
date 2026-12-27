@@ -27,6 +27,8 @@ const shotSourceSchema = z
     sceneId: sourceKey,
     segmentId: sourceKey,
     shotId: sourceKey,
+    originalShotId: sourceKey.optional(),
+    locked: z.literal(true).optional(),
     startMs: z.number().int().nonnegative(),
     endMs: z.number().int().positive(),
     revisionId: sourceKey.optional(),
@@ -173,6 +175,7 @@ export type VideoBoardDocument = z.infer<typeof videoBoardDocumentSchema>;
 export type VideoBoardCard = z.infer<typeof videoBoardCardSchema>;
 export type VideoBoardSave = z.infer<typeof videoBoardSaveSchema>;
 export interface EpisodeBoardSource {
+  preparation?: import("./director-preparation").DirectionChange[];
   segments?: {
     cardId: string;
     segmentId: string;

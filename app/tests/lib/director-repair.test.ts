@@ -4,6 +4,7 @@ import {
 } from "@/lib/director-candidate-review";
 import {
   compactScenePlan,
+  conservativeScenePlan,
   amendSceneBatches,
   structuredScenePlan,
   mergeSceneCorrection,
@@ -145,6 +146,18 @@ function sceneWith(shotValue: TimedShot): TimedScene {
 }
 
 describe("director repair", () => {
+  it("模型多次无效时按原始景别补视线，跳过锁和道具变化", () => {
+    const t = shot(),
+      s = sceneWith(t);
+    const plan = JSON.parse(conservativeScenePlan(s)!);
+    expect(plan.shots[0][0]).toBe(t.id);
+    expect(plan.shots[0][2]).not.toContain("待确认");
+    t.locked = true;
+    expect(conservativeScenePlan(s)).toBeUndefined();
+    t.locked = false;
+    t.stateAfter!.props[0].position = "口袋";
+    expect(conservativeScenePlan(s)).toBeUndefined();
+  });
   it("reports only missing director fields", () => {
     expect(directorRepairIssues(shot())).toEqual([
       "缺少焦段",
@@ -420,6 +433,11 @@ it("分批修复只取本段原镜，完整同源回执可整场校验，原镜�
     endMs: (i + 1) * 4000,
   }));
   const before = structuredClone(scene);
+  expect(
+    sceneRepairBatches(scene, undefined, 1).map(
+      (b) => b.segments[0].shots.length
+    )
+  ).toEqual([1, 1, 1, 1, 1, 1, 1]);
   const batches = sceneRepairBatches(scene);
   expect(batches.map((s) => s.segments[0].shots.length)).toEqual([5, 2]);
   expect(batches[1].segments[0].startMs).toBe(20000);

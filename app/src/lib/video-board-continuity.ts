@@ -1,3 +1,4 @@
+import { prepareDirectorCard } from "./director-preparation";
 import type { TimedEpisode } from "./timed-storyboard";
 import { directedShot } from "./video-board-file";
 import {
@@ -151,9 +152,21 @@ export function reviewVideoBoardContinuity(
       const plan = shot.continuityPlan;
       const id = shotId(card, i);
       const issues: PlanIssue[] = [];
-      const issue: ReportIssue = (status, field, message, previousShotId) => {
+      const issue: ReportIssue = (
+        status,
+        field,
+        message,
+        previousShotId,
+        reviewOnly
+      ) => {
         if (!issues.some((n) => n.message === message && n.field === field))
-          issues.push({ status, field, message, previousShotId });
+          issues.push({
+            status,
+            field,
+            message,
+            previousShotId,
+            ...(reviewOnly && { reviewOnly }),
+          });
       };
       const prior = previous;
       const edge = (status: PlanIssue["status"], message: string) =>
@@ -285,7 +298,13 @@ export function reviewVideoBoardContinuity(
           prior.shot.axis &&
           !start?.axisChangeReason
         )
-          edge("FAIL", "机位越轴，需注明换轴原因及新站位。");
+          issue(
+            "FAIL",
+            "edge",
+            "机位越轴，需注明换轴原因及新站位。",
+            prior.shotId,
+            "axis"
+          );
         if (start) {
           if (last?.locationId && start.locationId && !sameLocation)
             edge("FAIL", "连续拍摄的地点编号改变。");
@@ -383,14 +402,17 @@ export function reviewVideoBoardContinuity(
   return reviews;
 }
 
-// 可由 fallbackDirectorRepairEdits 自动填充的 PENDING 字段：
-// anchorId/screenSide/position/facing/gaze（从说话人和场景锚点推导），
-// hand（从动作文本提取），lens/composition（从景别和构图字段推导）。
-// 这类字段留给生成前的自动补齐，不在预检阶段阻断提交。
-const INFERRABLE_PENDING =
-  /需补.*(?:空间锚点|站位|画面方位|姿态|朝向|视线)|请指明持物手或明确未手持|缺少焦距|缺少构图/u;
-
-export function continuityBlockers(cards: readonly VideoBoardCard[]) {
+export function blockingContinuityIssue(review: ContinuityReview) {
+  // 对每个原因独立分类，未知原因保持阻断。保留原报告供逐镜复查。
+  return (
+    review.issues.find((n) => !n.reviewOnly && n.status === "FAIL") ??
+    review.issues.find((n) => !n.reviewOnly)
+  );
+}
+export function continuityBlockers(
+  cards: readonly VideoBoardCard[],
+  prepare = true
+) {
   const blocked = new Map<string, string[]>();
   const managed = new Set(
     cards
@@ -401,17 +423,17 @@ export function continuityBlockers(cards: readonly VideoBoardCard[]) {
       )
       .map((c) => c.id)
   );
-  for (const r of reviewVideoBoardContinuity(cards)) {
+  for (const r of reviewVideoBoardContinuity(
+    prepare ? cards.map((c) => prepareDirectorCard(c).card) : cards
+  )) {
     if (!managed.has(r.cardId) || r.status === "PASS") continue;
-    // 可推导字段的 PENDING 不阻断提交，由生成时自动填充。
-    const reason = r.issues.find((n) => n.status === r.status)!;
-    if (r.status === "PENDING" && INFERRABLE_PENDING.test(reason.message))
-      continue;
+    const reason = blockingContinuityIssue(r);
+    if (!reason) continue;
     const messages = blocked.get(r.cardId) ?? [];
     messages.push(
       r.shotId +
         " · " +
-        (r.status === "FAIL" ? "连戏冲突" : "连戏待确认") +
+        (reason.status === "FAIL" ? "连戏冲突" : "连戏待确认") +
         " · " +
         reason.message
     );

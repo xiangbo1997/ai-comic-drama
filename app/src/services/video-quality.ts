@@ -1,3 +1,6 @@
+import { authorizedMachineReview } from "./director-automation";
+import { reviewCandidate } from "./director-audit";
+import { frameTimes } from "@/lib/director-audit";
 import type { VideoEditClip } from "@/lib/video-edit";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -173,6 +176,7 @@ async function source(userId: string, projectId: string, target: Target) {
       ) &&
         /对白|台词|画外音|电话[）)]|[「“]|(?:说|喊|问)[：:]/u.test(prompt));
     return {
+      result,
       key: result.outputKey!,
       contentHash: result.contentHash!,
       inputHash,
@@ -323,11 +327,49 @@ export async function runOneQualityReview(projectId?: string) {
     // 仅对已成功解码的原片取样，音频问题不影响画面证据。实测镜头边界由人工另行填写。
     if (report.metrics.decodeStatus === "passed" && report.duration > 0) {
       const middle = Math.floor(report.duration * 500);
-      const samples = [...new Set([0, middle])];
-      for (const at of samples) await extractFrame(file, at);
-      report.sampledAtMs = samples;
-      report.metrics.visualCheck = "sampled";
-    }
+      const candidate = "result" in media ? media.result : undefined;
+      const detailed = !!candidate?.snapshot.directorAudit;
+      const samples = detailed
+        ? frameTimes(report.duration, media.dialogueWindows ?? [])
+        : [...new Set([0, middle])];
+      const frames = new Map<number, Buffer>();
+      for (const at of samples) {
+        try {
+          frames.set(at, await extractFrame(file, at));
+        } catch {
+          if (!detailed) throw fail("采样失败");
+        }
+      }
+      report.sampledAtMs = [...frames.keys()];
+      if (frames.size) report.metrics.visualCheck = "sampled";
+      if (candidate) {
+        try {
+          report.directorReview =
+            frames.size === samples.length
+              ? await reviewCandidate(
+                  candidate,
+                  file,
+                  frames,
+                  extractFrame,
+                  report.hasAudio,
+                  media.dialogue
+                )
+              : {
+                  status: "uncertain",
+                  note: "部分采样点无法解码，请查看原片。",
+                };
+        } catch {
+          report.directorReview = {
+            status: "not_run",
+            note: "未能读取完整参考或取得模型回执，请核对原片与配置后重新审核。",
+          };
+        }
+      }
+    } else
+      report.directorReview = {
+        status: "not_run",
+        note: "原片未通过解码检查，请核对文件。",
+      };
     if (
       "silentPicture" in media &&
       media.silentPicture &&
@@ -443,10 +485,11 @@ export async function assertTimelineQuality(
       throw fail("时间线与候选来源不一致，请重新采用");
     const [r] = await prisma.$queryRaw<
       QualityReview[]
-    >`SELECT id,status,decision,"contentHash","inputHash" FROM "VideoQualityReview" WHERE "userId"=${userId} AND "projectId"=${projectId} AND kind='candidate' AND "targetId"=${resultId} ORDER BY "createdAt" DESC,id DESC LIMIT 1`;
+    >`SELECT id,status,decision,report,"targetId","contentHash","inputHash" FROM "VideoQualityReview" WHERE "userId"=${userId} AND "projectId"=${projectId} AND kind='candidate' AND "targetId"=${resultId} ORDER BY "createdAt" DESC,id DESC LIMIT 1`;
     if (
       r?.status !== "completed" ||
-      !r.decision?.approved ||
+      (!r.decision?.approved &&
+        !(await authorizedMachineReview(prisma, userId, projectId, r))) ||
       r.contentHash !== result.contentHash ||
       r.inputHash !== result.snapshot.inputHash
     )

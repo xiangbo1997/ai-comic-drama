@@ -1,4 +1,6 @@
 "use client";
+import { DirectorScreening } from "./DirectorScreening";
+import { DirectorDelivery } from "./DirectorDelivery";
 import { MusePerformance } from "./MusePerformance";
 import { ClipLimit } from "./ClipLimit";
 import { clipAnswer, type ClipSelection } from "@/lib/segment-planning";
@@ -8,6 +10,7 @@ import { AssistantMarkdown } from "@/components/project-assistant/AssistantMarkd
 import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
 import {
   prepareVideoMessage,
+  wholeQuoteMessage,
   performancePreviewMessage,
   confirmMusePropsMessage,
   saveCanvasMessage,
@@ -410,6 +413,7 @@ function AccountWorkspace({
     }
     const seriesId = confirming ? series?.id : undefined;
     const quoteTurnId =
+      control === "quote_full_episode" ||
       control === "prepare_video" ||
       control === "preview_muse_performance" ||
       control === "confirm_muse_props" ||
@@ -1369,6 +1373,49 @@ function AccountWorkspace({
                   >
                     {turn.receipt ? (
                       <>
+                        {turn.receipt.delivery && (
+                          <DirectorDelivery
+                            run={turn.receipt.delivery}
+                            key={turn.receipt.delivery.id}
+                            offline={!!readError}
+                            refresh={() => setRefreshToken((v) => v + 1)}
+                          />
+                        )}
+                        {turn.receipt.episodeBoard?.projectId && (
+                          <DirectorScreening
+                            key={turn.receipt.episodeBoard.projectId}
+                            board={turn.receipt.episodeBoard}
+                            refresh={() => setRefreshToken((v) => v + 1)}
+                          />
+                        )}
+                        {turn.receipt.episodeBoard?.episode === 1 &&
+                          turn.receipt.episodeBoard.sceneIds?.join() ===
+                            "1-1" &&
+                          !turn.receipt.museRetry &&
+                          (!!turn.receipt.musePilot?.length ||
+                            turn.receipt.delivery?.status === "done") &&
+                          (last?.id === turn.id ||
+                            (activeMessage === wholeQuoteMessage &&
+                              snapshot?.turns.at(-2)?.id === turn.id)) && (
+                            <button
+                              type="button"
+                              className="my-2 min-h-10 rounded-md border border-sky-800 px-3 text-sky-200 disabled:opacity-60"
+                              disabled={sending || pending || !!readError}
+                              aria-busy={activeMessage === wholeQuoteMessage}
+                              onClick={() =>
+                                void send(
+                                  wholeQuoteMessage,
+                                  undefined,
+                                  undefined,
+                                  "quote_full_episode"
+                                )
+                              }
+                            >
+                              {activeMessage === wholeQuoteMessage
+                                ? "正在核对整集报价…"
+                                : "查看第 1 集整集报价"}
+                            </button>
+                          )}
                         {turn.receipt.candidate && (
                           <StoryboardComparison
                             key={turn.receipt.candidate.id}
@@ -1619,23 +1666,30 @@ function AccountWorkspace({
                               在画布查看
                             </button>
                           )}
-                        {turn.receipt.href && !turn.receipt.writingAction && (
-                          <a
-                            href={turn.receipt.href}
-                            className="mt-2 ml-3 inline-flex text-sm text-sky-300 underline underline-offset-4"
-                          >
-                            {turn.receipt.nodeId?.startsWith("storyboard:")
-                              ? "打开第 " +
-                                turn.receipt.nodeId.slice(
-                                  "storyboard:".length
-                                ) +
-                                " 集分镜"
-                              : turn.receipt.episodeBoard &&
-                                  !turn.receipt.exportTaskId
-                                ? "打开本集视频画板"
-                                : "打开产物"}
-                          </a>
-                        )}
+                        {turn.receipt.href &&
+                          !turn.receipt.writingAction &&
+                          !(
+                            turn.receipt.episodeBoard?.projectId &&
+                            turn.receipt.href ===
+                              "/video-generation/" +
+                                turn.receipt.episodeBoard.projectId
+                          ) && (
+                            <a
+                              href={turn.receipt.href}
+                              className="mt-2 ml-3 inline-flex text-sm text-sky-300 underline underline-offset-4"
+                            >
+                              {turn.receipt.nodeId?.startsWith("storyboard:")
+                                ? "打开第 " +
+                                  turn.receipt.nodeId.slice(
+                                    "storyboard:".length
+                                  ) +
+                                  " 集分镜"
+                                : turn.receipt.episodeBoard &&
+                                    !turn.receipt.exportTaskId
+                                  ? "打开本集视频画板"
+                                  : "打开产物"}
+                            </a>
+                          )}
                         {last?.id === turn.id &&
                           !turn.receipt.series &&
                           Boolean(turn.receipt.suggestions?.length) && (

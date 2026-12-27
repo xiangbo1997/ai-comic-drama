@@ -3586,3 +3586,55 @@ P0 接入分镜与画板、提交和重试预检，保存版本化连戏证据�
 - 起点 2f67b5b。应用、测试和脚本目录没有待提交项目代码。补录六个验收工具与测试文件 e48102e、设计与审计记录 389cc0a、创作工作流和导演发布记录 3a9ebd9。修正两份历史报告的空白字符，保留 Markdown 换行。
 - 核对剩余 29054 个未跟踪路径后，按本机已有的确切目录和文件名在 .git/info/exclude 记录本地清单，起止标记为 Local archive inventory 2026-12-27 和 End local archive inventory 2026-12-27。范围包括隔离验收回执、一次性运维脚本和历史快照、独立参考仓库、构建回滚包、本机配置及私人文稿与截图。已有项目工具的目录只列出同级本地产物。未改共享忽略规则，未移动或删除文件。
 - 仅在当前分支提交，不推送、不发布、不执行生产脚本或视频任务。
+
+## 2026-12-27 总导演最终实现与验收
+- 完成后台导演循环、断点、租约、预算、未知回执、审片采用、重拍及导出接入。
+- 完成对话内审片和剪辑入口，桌面与手机回归覆盖失败重读、返回对话、额度保留和横向溢出。
+- 完成单据证据文字层，按原文和时间窗进入后期 ASS，不交给视频模型猜写。
+- 保留用户已有 `app/prisma/schema.prisma` 工作区修改，新增 SQL 独立于该草稿。未生产迁移、未部署、未推送、未付费发单。
+
+## 2026-12-27 总导演与 Muse 设计复核
+- 已触发 sequential-thinking。项目三个协议位于 /software/codex-bootstrap/codex/skills。两次 codex mcp list 显示五个核心服务均已启用，用户及项目权限基线齐备。使用 ECC verification-loop 补充验收。
+- 起始 HEAD 与本地 origin/develop 均为 32c0530。v2 的 3bc8f78 之后已合入 c819805。保留 app/prisma/schema.prisma 既有工作区内容（Git blob 514c7e372cbf9fa373a95de5c23597c1674b53e2）。已登记上下文，核对文档中要求另行确认的业务范围。
+- 增补实施设计、原文入口、离线样稿与纯函数回放脚本。未收到修改业务代码的确认。既有回执未带 executionId、自动重试冻结输入冲突属静态发现，前镜来源漏检已离线复现。交互样稿仅使用模拟状态和示例价格，使用 e2e-testing 补充浏览器验证。
+- 作者已要求全部开发，重新触发 sequential-thinking，采用 tdd-workflow。临时容器仅绑定回环端口，不连接现有业务数据库。原 schema 保持不动。
+
+## 2026-12-27 总导演全量上线
+
+- 用户明确要求“全部都开发完，部署上线”。当前会话所在主机即生产服务器，`team-register-server` SSH 别名不可解析，改在 `/software/ai-comic-drama` 生产目录执行同一远端安装、构建和重启步骤。
+- 备份 `/backup/creative-director-all-20261227T132705Z`，含数据库、旧 `.next`、worker 构建和服务状态。生产队列预检无进行中任务。
+- `pnpm install --frozen-lockfile`、Prisma generate、类型检查、Web 和两个 worker 构建通过。Next 103 页面成功，保留既有 12 条动态追踪警告。
+- 幂等应用 `app/prisma/sql/director-runs.sql`，导演表和枚举已存在，未执行 `prisma db push`。Web、资产 worker、剧本 worker 13:32 UTC 重启，均 active，NRestarts=0。
+- 本机和公网健康接口均为 `ok=true`，版本 `32c0530-dirty`。入口和匿名权限冒烟通过，worker 自检 noSubmissions=true，近期错误日志为空。
+- 首次部署时 `DIRECTOR_RUNS`、`DIRECTOR_SHOOTING_UNITS`、`DIRECTOR_AUDIT`、`DIRECTOR_AUTOMATION` 保持关闭，后续已按用户授权全部开启。未执行生成、扣费、改稿或上传覆盖。
+
+## 2026-12-27 创作 Agent 历史读取修复
+
+- 用户反馈“暂时无法读取制作状态”。生产只读核对显示创作历史仍在 `GenerationTask`，共 229 条，当前会话可读 50 条。
+- 日志定位为缺少 `VideoBoardOperation` 表。补应用已有视频画板迁移 `20261209060000_video_board`，无破坏性变更。
+- 导演元数据迁移因 `AssistantRequest.director` 已存在而报重复列，核验后用 `prisma migrate resolve --applied 20261220160000_add_director_metadata` 完成迁移记录。数据库状态已 up to date。
+- Web 重启后健康通过，近期无错误日志。未删除历史、未扣费、未提交生成任务。
+
+## 2026-12-27 导演生产开关全部开启
+
+- 用户要求“全部开启”。开启前 `DirectorRun` 为空，`GenerationTask`、`WritingJob`、`LibraryAssetJob` 均无进行中任务。
+- 配置备份 `/backup/director-flags-enabled-20261227T134643Z/.env.local.before`。生产已设置 `DIRECTOR_RUNS=1`、`DIRECTOR_SHOOTING_UNITS=1`、`DIRECTOR_AUDIT=1`、`DIRECTOR_AUTOMATION=1`。
+- Web、资产 worker、剧本 worker 均重启并从进程环境确认开关为 1。内外健康通过，`NRestarts=0`，worker 自检 `noSubmissions=true`，未发起新任务。
+- 自动化现在允许在作者授权、预算和审片证据满足时自动采用或定向重拍。未执行付费生成，真实样片质量仍待制作验收。
+
+
+## 2026-12-27 创作 Agent 核价卡住修复
+
+- 用户反馈旧会话点击“核对第 1 集参考图并核价”返回“暂时无法核对”。读取生产回合后确认会话仍可读，失败回合没有提交视频或扣费。
+- 在生产只读回放中复现真实原因：`directEpisodeVideo -> listVideoBoardGenerations` 查询 `VideoBoardGeneration` 时返回 PostgreSQL `42P01`。此前只补了 `VideoBoardOperation` 相关迁移，画板生成服务依赖的持久化表仍缺失。
+- 新增幂等迁移 `20261227150000_video_board_generation`，补齐 `VideoBoardGeneration`、`VideoBoardCandidate`、`VideoBoardUpload`、`VideoBoardAdoption`、`VideoBoardArtifact`、`VideoBoardAttempt`、`VideoBoardRetry` 和 `VideoBoardOptimization`。
+- 14:00 UTC 运行 `pnpm prisma migrate deploy` 成功，随后重启 `ai-comic-drama.service`。本机和公网健康均为 `ok=true`。
+- 生产只读回放同一用户、同一作品和同一会话，返回第 1 集 1-1 的 8 段核价、最多 90 积分，明确未提交、未扣费。没有重放真实付费任务，没有改写历史、分镜或资产。
+
+
+## 2026-12-27 提交后线上复核
+
+- 迁移修复后提交本地 commit `eec5a02`，没有推送远端。
+- 使用提交后干净源码完成 `pnpm build`，并重新构建资产与剧本 worker。
+- Web、资产 worker、剧本 worker 重启成功，健康接口本机和公网均返回 `ok=true`、`commit=eec5a02`，三个服务无重启计数。
+- 生产只读队列为零，未发起新视频、图片、语音请求，原会话历史和失败回合保持不变。

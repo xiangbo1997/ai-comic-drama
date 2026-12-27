@@ -41,6 +41,10 @@ export function compilePilotExecution(
     )
   )
     return { result, seconds };
+  if (card.generationPlan?.shootingUnit) {
+    if (seconds > 10) throw Error("表演需要拆分后才能拍摄");
+    return { result, seconds, submissionPrompt: compiled.submissionPrompt };
+  }
   const slots = compiled.referenceManifest
     .map((ref) => "@Image" + ref.slot + " " + ref.name)
     .join("，");

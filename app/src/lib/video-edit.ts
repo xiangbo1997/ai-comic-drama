@@ -1,3 +1,4 @@
+import { timedEvidenceLayersSchema } from "./timed-storyboard-direction";
 import { z } from "zod";
 
 const sceneId = z.string().min(1).max(128);
@@ -67,6 +68,7 @@ export const videoEditClipSchema = z.object({
   startMs: milliseconds,
   endMs: milliseconds,
   speed,
+  evidenceLayers: timedEvidenceLayersSchema.max(16).optional(),
   speechStartMs: milliseconds.optional(),
   dialogue: z.string().nullable(),
   narration: z.string().nullable(),

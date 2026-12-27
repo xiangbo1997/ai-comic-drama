@@ -40,11 +40,17 @@ export function videoBoardInputCheck(
   compiled: { attachments: VideoBoardReference[]; submissionPrompt?: string },
   config?: VideoBoardModel
 ) {
+  const generatedFrame =
+    !!card.generationPlan?.shootingUnit &&
+    !card.startImageReferenceId &&
+    !card.predecessorCardId;
   const hasStart = Boolean(
-    card.startImageReferenceId || card.predecessorCardId
+    generatedFrame || card.startImageReferenceId || card.predecessorCardId
   );
   // 起画图已在编译后的附件中，只有从前卡提取的尾帧会另外占一张。
-  const images = compiled.attachments.length + (card.predecessorCardId ? 1 : 0);
+  const images =
+    compiled.attachments.length +
+    (card.predecessorCardId || generatedFrame ? 1 : 0);
   const limit = config ? imageLimit(config) : VIDEO_BOARD_MAX_IMAGES;
   const directionIssue = videoBoardDirectionIssue(
     card.direction,

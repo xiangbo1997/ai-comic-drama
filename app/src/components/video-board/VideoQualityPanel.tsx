@@ -44,6 +44,8 @@ type Props = {
   onChange?: () => Promise<unknown>;
   onLocate?: (id: string) => void;
   onRepairShots?: (cardId: string, shotIds: string[], reviewId: string) => void;
+  onEdit?: () => void;
+  editing?: boolean;
   onDubCandidate?: (resultId: string) => void;
   clips?: VideoEditClip[];
 };
@@ -93,10 +95,12 @@ export function VideoQualityPanel({
   onChange,
   onLocate,
   onRepairShots,
+  onEdit,
+  editing,
   onDubCandidate,
   clips,
 }: Props) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!onEdit);
   const [id, select] = useState("");
   const [data, setData] = useState<QualityData>();
   const [busy, setBusy] = useState("");
@@ -196,10 +200,10 @@ export function VideoQualityPanel({
   );
   const signature = versions.map((v) => v.id + v.status).join(",");
   useEffect(() => {
-    if (!open || busy) return;
+    if (!open || busy || editing) return;
     const timer = setTimeout(() => void refresh(), 0);
     return () => clearTimeout(timer);
-  }, [open, busy, signature, refresh]);
+  }, [open, busy, signature, refresh, editing]);
   const waiting = data?.reviews.some(pending) || building;
   useEffect(() => {
     if (!open || busy || !waiting) return;
@@ -355,7 +359,17 @@ export function VideoQualityPanel({
               {busy === "refresh" ? "正在刷新记录…" : "刷新记录"}
             </Button>
             {data && <span>剪辑 v{data.timelineVersion}</span>}
-            {!clips && (
+            {!clips && onEdit && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={submitting || !!disabledReason}
+                onClick={onEdit}
+              >
+                剪辑与导出
+              </Button>
+            )}
+            {!clips && !onEdit && (
               <a
                 className="text-primary underline"
                 href={
@@ -537,6 +551,48 @@ export function VideoQualityPanel({
                       playsInline
                       preload="metadata"
                     />
+                    {report.directorReview && (
+                      <div className="space-y-1 rounded border p-3 text-sm">
+                        <strong>
+                          导演看片 ·{" "}
+                          {
+                            {
+                              passed: "画面通过",
+                              failed: "画面有问题",
+                              uncertain: "待复核",
+                              not_run: "未执行",
+                            }[report.directorReview.status]
+                          }
+                        </strong>
+                        <p>{report.directorReview.note}</p>
+                        {report.directorReview.atMs != null && (
+                          <button
+                            type="button"
+                            className="min-h-10 underline"
+                            onClick={() => show(report.directorReview!.atMs!)}
+                          >
+                            查看 {time(report.directorReview.atMs)} 证据帧
+                          </button>
+                        )}
+                        {report.directorReview.speech && (
+                          <p>
+                            {
+                              {
+                                matched:
+                                  "识别对白与原文一致，请复核说话人和口型。",
+                                different:
+                                  "对白与原文不同，建议保留画面并核对配音。",
+                                not_required: "本段无需核对对白。",
+                                not_run: "未能核对对白，请听审原声。",
+                              }[report.directorReview.speech]
+                            }
+                          </p>
+                        )}
+                        <p className="text-muted-foreground">
+                          自动意见供参考，确认候选仍以你的审片决定为准。
+                        </p>
+                      </div>
+                    )}
                     {report.sampledAtMs?.length ? (
                       <div className="flex flex-wrap gap-2">
                         {report.sampledAtMs.map((ms) => (

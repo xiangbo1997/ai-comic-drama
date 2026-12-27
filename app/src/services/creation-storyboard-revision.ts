@@ -46,6 +46,7 @@ import {
   fallbackDirectorRepairEdits,
 } from "@/lib/director-repair";
 import {
+  conservativeScenePlan,
   applyScenePlan,
   amendSceneBatches,
   correctablePlan,
@@ -59,7 +60,10 @@ import {
   sceneRepairInput,
   sceneRepairPolicy,
 } from "@/lib/director-scene-repair";
-import { reviewTimedContinuity } from "@/lib/video-board-continuity";
+import {
+  blockingContinuityIssue,
+  reviewTimedContinuity,
+} from "@/lib/video-board-continuity";
 import { workspaceDirectorContext } from "./episode-cast";
 import { lockWritingWorkspace } from "./screenplay/store";
 import { verifyDirectorSource } from "./screenplay/storyboard";
@@ -360,6 +364,7 @@ async function repairScene(scene: TimedScene, repair: DirectorRepair) {
   if (!issues.size) return false;
   const targets = items.filter((shot) => issues.has(shot.id));
   const answer = await repair(targets, scene, issues);
+  if (!checkTextSafety(answer).safe) throw Error("导演回复未通过内容检查。");
   let result: z.infer<typeof directorRepairEditsSchema>;
   try {
     result = directorRepairEditsSchema.parse(
@@ -372,8 +377,7 @@ async function repairScene(scene: TimedScene, repair: DirectorRepair) {
   }
   if (
     result.length !== targets.length ||
-    result.some((edit, index) => edit.id !== targets[index].id) ||
-    !checkTextSafety(answer).safe
+    result.some((edit, index) => edit.id !== targets[index].id)
   ) {
     result = fallbackDirectorRepairEdits(targets, scene);
   }
@@ -472,10 +476,11 @@ export async function reviewAndResolveCandidate(
     c.scenes.some((s, i) => s.id !== source.board.scenes[i].id)
   )
     throw Error("候选缺镜、含锁定镜头或原文已变，请重新核对。");
-  const issue = reviewTimedContinuity(doc.boards[0]).find(
-    (r) => r.issues.length
+  const issue = reviewTimedContinuity(doc.boards[0]).find((r) =>
+    blockingContinuityIssue(r)
   );
-  if (issue) throw Error(issue.shotId + " " + issue.issues[0].message);
+  if (issue)
+    throw Error(issue.shotId + " " + blockingContinuityIssue(issue)!.message);
   const decisions: { scene: string; issues: string[]; reason: string }[] = [];
   // 已签发的同一候选复核回执只作修订参考，不能作为通过依据。另存新候选后重新逐镜复核。
   const feedback = previousReview?.startsWith(
@@ -625,7 +630,7 @@ export async function reviewAndResolveCandidate(
             const problem = reviewTimedContinuity({
               ...source.board,
               scenes: draft,
-            }).find((r) => r.issues.length);
+            }).find((r) => blockingContinuityIssue(r));
             if (problem)
               throw Error(problem.shotId + " " + problem.issues[0].message);
             revised = draft;
@@ -654,10 +659,13 @@ export async function reviewAndResolveCandidate(
         stableHash(c.scenes) === stableHash(revised)
       )
         throw Error("原稿有变或没有有效修订。");
-      const issue = reviewTimedContinuity(checked.boards[0]).find(
-        (r) => r.issues.length
+      const issue = reviewTimedContinuity(checked.boards[0]).find((r) =>
+        blockingContinuityIssue(r)
       );
-      if (issue) throw Error(issue.shotId + " " + issue.issues[0].message);
+      if (issue)
+        throw Error(
+          issue.shotId + " " + blockingContinuityIssue(issue)!.message
+        );
       const remaining = revised.flatMap(directorReviewIssues);
       if (remaining.length) throw Error(remaining[0]);
       const next = await saveCandidate(input, run, updated, {
@@ -769,6 +777,15 @@ export type DirectorProgress = {
   key: string;
   answers: string[];
   checked?: number;
+  pendingShots?: string[];
+  shots?: Record<
+    string,
+    {
+      dependency: string;
+      attempts: number;
+      state: "running" | "passed" | "simplified" | "blocked";
+    }
+  >;
 };
 
 export async function generateRevision(
@@ -802,7 +819,10 @@ export async function generateRevision(
     (spec.sceneIds && scenes.length !== spec.sceneIds.length)
   )
     throw Error("指定场号不在当前分镜中，请核对场号再试。");
-  if (scenes.flatMap(shots).some((s) => s.locked))
+  const singleRepair =
+    spec.repair === "director_continuity" &&
+    process.env.DIRECTOR_SHOT_REPAIR !== "0";
+  if (!singleRepair && scenes.flatMap(shots).some((s) => s.locked))
     throw Error("本次范围含锁定镜头，请缩小范围或先解锁。");
   const context = await revisionReferences(
     prisma,
@@ -816,6 +836,10 @@ export async function generateRevision(
     if (!repairDirector) throw Error("缺少导演修复模型回调，请重试。");
     if (
       supplement ||
+      (singleRepair &&
+        scenes.some((s) =>
+          shots(s).some((t) => t.stateBefore && t.stateAfter)
+        )) ||
       scenes.every((s) => shots(s).every((t) => t.stateBefore && t.stateAfter))
     ) {
       const memory = sceneMemory();
@@ -829,7 +853,13 @@ export async function generateRevision(
         supplement?.id,
         spec,
       ];
-      const key = stableHash([...keyParts, structuredScenePolicy]);
+      const individual = process.env.DIRECTOR_SHOT_REPAIR !== "0";
+      const key = stableHash([
+        ...keyParts,
+        structuredScenePolicy,
+        ...(individual ? ["single-v1"] : []),
+      ]);
+      const failedShots: string[] = [];
       const legacy =
         progress?.prior?.key === stableHash([...keyParts, sceneRepairPolicy]);
       const prior =
@@ -841,22 +871,37 @@ export async function generateRevision(
       );
       const answers: string[] = [];
       let checkedShots = 0;
+      const states: NonNullable<DirectorProgress["shots"]> = {
+        ...(progress?.prior?.key === key ? progress.prior.shots : {}),
+      };
+      const persist = () =>
+        progress?.save({
+          key,
+          answers: [...answers],
+          checked: checkedShots,
+          pendingShots: [...failedShots],
+          shots: structuredClone(states),
+        });
       for (const original of scenes) {
-        compileScene(
-          original,
-          context,
-          supplement?.board.scenes.find((s) => s.id === original.id)
+        const extra = supplement?.board.scenes.find(
+          (s) => s.id === original.id
         );
+        if (!individual) compileScene(original, context, extra);
         const cached = prior[answers.length];
         // 旧协议只复用已核完整场次。未完成场次须连同前段重新核对持物手和后续动作。
         const reuse = !legacy || (cached && correctablePlan(cached, original));
-        const batches = sceneRepairBatches(original, cached);
+        const batches = sceneRepairBatches(
+          original,
+          cached,
+          individual && !legacy ? 1 : 5
+        );
         const previous = prior.slice(
           answers.length,
           answers.length + batches.length
         );
         const issue = progress?.issue;
         if (
+          !individual &&
           reuse &&
           issue &&
           previous.length &&
@@ -886,17 +931,70 @@ export async function generateRevision(
         }
         for (const scene of batches) {
           const originals = shots(scene);
-
+          const shotId = originals[0].id;
+          if (individual) {
+            // 每次只在当前镜的副本上补入同源资料。坏镜与人工锁不阻止后续独立镜的检查。
+            try {
+              const copy = structuredClone(scene);
+              const supplementPart =
+                extra &&
+                sceneRepairBatches(extra, undefined, 1).find(
+                  (s) => shots(s)[0]?.id === shotId
+                );
+              compileScene(copy, context, supplementPart);
+              shots(copy).forEach((s, i) => Object.assign(originals[i], s));
+            } catch {
+              failedShots.push(...originals.map((s) => s.id));
+              answers.push("");
+              states[shotId] = {
+                dependency: stableHash(scene),
+                attempts: 0,
+                state: "blocked",
+              };
+              Object.assign(memory, sceneMemory());
+              await persist();
+              continue;
+            }
+          }
+          const dependency = stableHash(
+            sceneRepairInput(scene, memory.history)
+          );
+          const state = (states[shotId] = {
+            dependency,
+            attempts:
+              states[shotId]?.dependency === dependency
+                ? states[shotId].attempts
+                : 0,
+            state: "running",
+          } as NonNullable<DirectorProgress["shots"]>[string]);
           let problem: string | undefined;
           let draft: string | undefined;
           const saved = reuse ? prior[answers.length] : undefined;
-          for (let attempt = saved ? -1 : 0; attempt < 4; attempt++) {
+          let accepted = false;
+          for (
+            let attempt = saved ? -1 : individual ? state.attempts : 0;
+            attempt < 4;
+            attempt++
+          ) {
+            if (individual && attempt >= 0 && attempt < state.attempts)
+              continue;
+            const simplified = individual && attempt === 3;
+            const fallback = simplified
+              ? conservativeScenePlan(scene)
+              : undefined;
+            if (simplified && !fallback) break;
+            if (individual && attempt >= 0 && !simplified) {
+              // 在调用之前写入次数，租约中断后也不能重置同一输入的请求上限。
+              state.attempts = attempt + 1;
+              await persist();
+            }
             const pending = structuredClone(scene);
             const next = structuredClone(memory);
             const rawAnswer =
               attempt < 0 && saved
                 ? saved
-                : await repairDirector(shots(scene), scene, new Map(), {
+                : (fallback ??
+                  (await repairDirector(shots(scene), scene, new Map(), {
                     schema,
                     policy:
                       structuredScenePolicy + (draft ? correctionPolicy : ""),
@@ -908,27 +1006,32 @@ export async function generateRevision(
                       prior: draft ? JSON.parse(draft) : undefined,
                       problem,
                     }),
-                  });
+                  })));
+            if (!checkTextSafety(rawAnswer).safe)
+              throw Error("导演回复未通过内容检查。");
             try {
-              if (!checkTextSafety(rawAnswer).safe)
-                throw Error("导演回复未通过内容检查。");
               const normalized = compactScenePlan(
                 readStoryboardJSON(rawAnswer)
               );
-              const answer = draft
-                ? mergeSceneCorrection(draft, normalized)
-                : normalized;
+              const answer =
+                draft && !simplified
+                  ? mergeSceneCorrection(draft, normalized)
+                  : normalized;
               draft = correctablePlan(answer, scene);
               applyScenePlan(pending, context.cast, next, answer);
               compileScene(pending, context);
               const issue = reviewTimedContinuity({
                 ...source.board,
                 scenes: [pending],
-              }).find((r) => r.issues.length);
+              }).find((r) => blockingContinuityIssue(r));
               if (issue)
-                throw Error(issue.shotId + " " + issue.issues[0].message);
+                throw Error(
+                  issue.shotId + " " + blockingContinuityIssue(issue)!.message
+                );
               shots(pending).forEach((t, i) => Object.assign(originals[i], t));
               Object.assign(memory, next);
+              accepted = true;
+              state.state = simplified ? "simplified" : "passed";
               answers.push(answer);
               break;
             } catch (error) {
@@ -940,18 +1043,33 @@ export async function generateRevision(
                     : error instanceof Error
                       ? error.message.slice(0, 150)
                       : "连戏校验失败";
+              // 单镜格式或连戏错误不能丢弃同场已核项。保留空位，以便下次精确重放。
+              if (individual) {
+                if (simplified) break;
+                continue;
+              }
               if (attempt === 3 || (!draft && attempt >= 1))
                 throw Error(scene.id + " 导演复核未通过，" + problem);
             }
           }
-          checkedShots += originals.length;
-          await progress?.save({
-            key,
-            answers: [...answers],
-            checked: checkedShots,
-          });
+          if (accepted) checkedShots += originals.length;
+          else {
+            state.state = "blocked";
+            answers.push("");
+            failedShots.push(...originals.map((s) => s.id));
+            Object.assign(memory, sceneMemory());
+          }
+          await persist();
         }
       }
+      if (failedShots.length)
+        throw Error(
+          "已保留 " +
+            checkedShots +
+            " 镜的核对结果。还有 " +
+            failedShots.length +
+            " 镜未能完成，请核对人工锁、原稿和道具交接，调整后再修复本次范围。原稿未变。"
+        );
       const selected = new Set(scenes.flatMap(shots).map((s) => s.id));
       const checked = reviewTimedContinuity({
         ...source.board,
@@ -960,9 +1078,12 @@ export async function generateRevision(
         ),
       });
       const issue = checked.find(
-        (r) => r.issues.length && selected.has(r.shotId)
+        (r) => blockingContinuityIssue(r) && selected.has(r.shotId)
       );
-      if (issue) throw Error(issue.shotId + " " + issue.issues[0].message);
+      if (issue)
+        throw Error(
+          issue.shotId + " " + blockingContinuityIssue(issue)!.message
+        );
     } else {
       let changed = false;
       for (const scene of scenes)

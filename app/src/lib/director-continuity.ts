@@ -11,12 +11,14 @@ export type PlanIssue = {
   field: string;
   message: string;
   previousShotId?: string;
+  reviewOnly?: "hand" | "axis";
 };
 export type ReportIssue = (
   status: PlanIssue["status"],
   field: string,
   message: string,
-  previousShotId?: string
+  previousShotId?: string,
+  reviewOnly?: PlanIssue["reviewOnly"]
 ) => void;
 type Actor = TimedDirectionState["characters"][number];
 type Prop = TimedDirectionState["props"][number];
@@ -260,7 +262,7 @@ function isEmptyHand(value: unknown) {
 function checkHands(
   state: TimedDirectionState,
   props: Prop[],
-  missing: (message: string) => void,
+  missing: (message: string, note?: "hand") => void,
   fail: (message: string) => void
 ) {
   const strict = state.continuityVersion === 2;
@@ -276,7 +278,7 @@ function checkHands(
   }
   for (const actor of state.characters) {
     if (strict && (!known(actor.leftHand) || !known(actor.rightHand)))
-      missing(actor.name + " 缺少左手或右手状态");
+      missing(actor.name + " 缺少左手或右手状态", "hand");
     for (const [side, value] of [
       ["left", actor.leftHand],
       ["right", actor.rightHand],
@@ -314,8 +316,8 @@ export function readBoundary(
   const state = boundaryState(shot, key),
     plan = shot.continuityPlan;
   const side = key === "stateBefore" ? "入镜" : "镜末";
-  const missing = (message: string) =>
-    issue("PENDING", key, side + " · " + message);
+  const missing = (message: string, note?: "hand") =>
+    issue("PENDING", key, side + " · " + message, undefined, note);
   const fail = (message: string) => issue("FAIL", key, side + " · " + message);
   if (!state) {
     missing("缺少导演预期状态，请补充人物、位置和持物情况。");
@@ -395,7 +397,7 @@ export function readBoundary(
       fail(p.name + " 同时使用单人和多人持有记录。");
     if (!p.holders) {
       if (!p.hand || p.hand === "unknown")
-        missing(p.name + " 请指明持物手或明确未手持");
+        missing(p.name + " 请指明持物手或明确未手持", "hand");
       else if (p.hand !== "none" && !p.holder) missing(p.name + " 缺少持有人");
     }
     const owners = new Set<string>();
@@ -415,7 +417,8 @@ export function readBoundary(
               hands.get(slot) +
               "和" +
               p.name +
-              "，请核实能否同握"
+              "，请核实能否同握",
+            "hand"
           );
         hands.set(slot, p.name);
       }

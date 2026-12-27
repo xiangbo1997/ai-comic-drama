@@ -77,6 +77,9 @@ export function directedShot(
         offscreenAfter: offscreen(shot.stateAfter),
         visual: shot.visual,
         sound: shot.sound,
+        ...(shot.evidenceLayers?.length && {
+          evidenceLayers: shot.evidenceLayers,
+        }),
         postText: shot.evidenceLayers?.map((x) => x.text),
         measuredSpeechMs: shot.measuredSpeechMs,
         performanceMs: d.performanceMs,
@@ -223,6 +226,7 @@ export function storyboardVideoCards(
             sceneId: scene.id,
             segmentId: segment.id,
             shotId: shot.id,
+            ...(shot.locked && { locked: true as const }),
             startMs: shot.startMs,
             endMs: shot.endMs,
             ...(document.screenplay && {

@@ -97,14 +97,19 @@ export function compileVideoBoardCardPrompt(
     const refs = card.references.filter(
       (r) => r.type === "image" && used.has(r.id)
     );
+    const generatedFrame =
+      card.generationPlan.shootingUnit &&
+      !card.startImageReferenceId &&
+      !card.predecessorCardId;
     const compiled = compileVideoBoardPrompt(prompt, refs, {
       compilerVersion: "video-board-muse-v6",
       startImageReferenceId: card.startImageReferenceId,
       endImageId: card.muse?.endImageId,
-      slotOffset: card.predecessorCardId ? 1 : 0,
+      slotOffset: card.predecessorCardId || generatedFrame ? 1 : 0,
     });
     const notes = museDirections(card, compiled.attachments, protocol);
     compiled.submissionPrompt = [
+      generatedFrame && "从 @Image1 的画面开始。",
       compiled.compiledPrompt,
       card.predecessorCardId && "@Image1 为已核对前卡尾帧，按此起画。",
       card.startImageReferenceId &&

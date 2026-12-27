@@ -88,6 +88,9 @@ type Group = {
   error?: string;
   results: Result[];
   compiledPrompt?: string;
+  promptReceipt?: { submitted: string; gateway?: string; gatewayHash?: string };
+  preparation?: import("@/lib/director-preparation").DirectionChange[];
+  startCheck?: "passed" | "failed" | "uncertain";
   sourcePrompt?: string;
   references?: VideoBoardReference[];
   retryIssue?: string | null;
@@ -152,7 +155,16 @@ function localWrite(key: string, value: unknown) {
   }
 }
 
-export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
+export function VideoBoardWorkspace({
+  projectId,
+  onEdit,
+  editing,
+}: {
+  projectId: string;
+  onEdit?: () => void;
+  editing?: boolean;
+}) {
+  const [readAttempt, setReadAttempt] = useState(0);
   const { configs, defaultConfig } = useSelectedModel("VIDEO");
   const endpoint = `/api/projects/${encodeURIComponent(projectId)}/video-board`;
   const storageKey = `video-board-draft/${projectId}`;
@@ -413,7 +425,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
     return () => {
       current = false;
     };
-  }, [endpoint, refreshGroups, storageKey, unknownKey]);
+  }, [endpoint, refreshGroups, storageKey, unknownKey, readAttempt]);
   useEffect(() => {
     if (!document || !board) return;
     if (dirty) {
@@ -967,7 +979,15 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
     return (
       <section className="space-y-3 p-6">
         <p role="alert">{error || "画板未能读取，请重试。"}</p>
-        <Button onClick={() => location.reload()}>重新读取画板</Button>
+        <Button
+          onClick={() => {
+            setLoading(true);
+            setError("");
+            setReadAttempt((n) => n + 1);
+          }}
+        >
+          重新读取画板
+        </Button>
       </section>
     );
   const selection = document.cards.filter((card) => selected.includes(card.id));
@@ -1156,6 +1176,21 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
       className="bg-background text-foreground flex min-h-screen min-w-0 flex-col"
     >
       <header className="border-border space-y-2 border-b p-3 sm:px-5">
+        {!!board.episodeSource?.preparation?.length && (
+          <details className="text-sm">
+            <summary className="cursor-pointer py-2">
+              查看导入时的导演补齐依据（{board.episodeSource.preparation.length}{" "}
+              项）
+            </summary>
+            <div className="max-h-56 overflow-auto">
+              {board.episodeSource.preparation.map((c, i) => (
+                <p key={i}>
+                  {c.shotId} · {c.value} · {c.reason}
+                </p>
+              ))}
+            </div>
+          </details>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <Clapperboard size={20} className="text-primary shrink-0" />
@@ -1361,6 +1396,29 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
         groups={groups}
         version={board.version}
         panelRef={reviewPanel}
+        onEdit={onEdit}
+        editing={editing}
+        onDubCandidate={(resultId) => {
+          const group = groups.find((g) =>
+            g.results.some((r) => r.id === resultId)
+          );
+          if (!group?.sourcePrompt || !group.references) {
+            setError("该候选缺少原始对白或音色资料，请先核对候选来源。");
+            return;
+          }
+          setFocus(group.cardId);
+          setPane("编辑");
+          requestAnimationFrame(() => {
+            const form = globalThis.document.getElementById(
+              "voice-" + resultId
+            );
+            if (form instanceof HTMLDetailsElement) {
+              form.open = true;
+              form.scrollIntoView({ block: "center" });
+              form.querySelector("summary")?.focus();
+            } else setError("配音入口暂不可用，请刷新候选记录后再试。");
+          });
+        }}
         onChange={refreshGroups}
         onLocate={(id) => {
           setFocus(id);
@@ -2316,6 +2374,30 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                             ? "后台处理中"
                             : group.status}
                     </h3>
+                    {group.startCheck && (
+                      <p>
+                        起始画面 ·{" "}
+                        {
+                          {
+                            passed: "已核对",
+                            failed: "未通过，请调整参考图",
+                            uncertain: "证据不足，请核对参考图和模型配置",
+                          }[group.startCheck]
+                        }
+                      </p>
+                    )}
+                    {!!group.preparation?.length && (
+                      <details className="border-border rounded border p-3 text-sm">
+                        <summary>
+                          查看导演补齐依据（{group.preparation.length} 项）
+                        </summary>
+                        {group.preparation.map((change, i) => (
+                          <p key={i}>
+                            {change.shotId} · {change.value} · {change.reason}
+                          </p>
+                        ))}
+                      </details>
+                    )}
                     {group.compiledPrompt && (
                       <details className="border-border rounded border p-3">
                         <summary className="cursor-pointer text-sm">
@@ -2326,8 +2408,19 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                           @Audio 标记为准。
                         </p>
                         <pre className="bg-background mt-2 max-h-80 overflow-auto rounded p-3 text-sm break-words whitespace-pre-wrap">
-                          {group.compiledPrompt}
+                          {group.promptReceipt?.submitted ??
+                            group.compiledPrompt}
                         </pre>
+                        {group.promptReceipt && (
+                          <p className="text-xs break-words whitespace-pre-wrap">
+                            {group.promptReceipt.gateway
+                              ? "网关最终提示词 · " +
+                                group.promptReceipt.gateway
+                              : group.promptReceipt.gatewayHash
+                                ? "网关返回的长文本已保存摘要。"
+                                : "网关没有回传最终提示词，以上为应用发送的正文。"}
+                          </p>
+                        )}
                       </details>
                     )}
                     {group.results.map((result) => (

@@ -30,7 +30,11 @@ import {
 import { pollUntilDone } from "./poll";
 
 type MuseOptions = Omit<VideoGenerationOptions, "imageUrl"> &
-  Partial<Pick<VideoGenerationOptions, "imageUrl">> & { muse?: MuseTransport };
+  Partial<Pick<VideoGenerationOptions, "imageUrl">> & {
+    muse?: MuseTransport;
+    shootingUnit?: boolean;
+    onMusePrompt?: (submitted: string, gateway?: string) => void;
+  };
 
 const PENDING = new Set([
   "queued",
@@ -131,7 +135,7 @@ function buildPayload(options: MuseOptions, configuredModel?: string) {
           ? "reference"
           : "auto",
     prompt: [
-      referencePrompt,
+      options.shootingUnit ? undefined : referencePrompt,
       options.identityPrompt?.trim(),
       options.prompt?.trim() || "保持构图，镜头缓慢移动。",
     ]
@@ -207,6 +211,13 @@ async function requestMuseVideo(
       }
       const task = await response.json();
       taskId = task?.id || task?.task_id;
+      // 仅记录通道明确回传的最终提示词，不能把请求回显冒充网关加工结果。
+      options.onMusePrompt?.(
+        payload.prompt,
+        typeof task?.effective_prompt === "string"
+          ? task.effective_prompt
+          : undefined
+      );
       if (typeof taskId !== "string" || !TASK_ID.test(taskId))
         throw new Error("响应缺少任务 ID");
     } catch (error) {
