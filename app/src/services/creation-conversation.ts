@@ -3249,6 +3249,12 @@ export async function runCreationTurn(id: string) {
     }
   } catch (cause) {
     status = "FAILED";
+    log.error("创作 Agent 回合失败", {
+      requestId: input.requestId,
+      control: input.control,
+      error:
+        cause instanceof Error ? (cause.stack ?? cause.message) : String(cause),
+    });
     const message =
       cause instanceof Error ? cause.message : "本轮处理失败，可重新发送。";
     receipt = {

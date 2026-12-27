@@ -4521,3 +4521,13 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 资产 worker 与剧本 worker 重新构建并重启，Web、资产 worker、剧本 worker 均 `active`，`NRestarts=0`。
 - `/api/health` 本机和公网均返回 `ok=true`、`commit=eec5a02`。
 - 生产只读队列核对为 `GenerationTask=0`、`WritingJob=0`、`LibraryAssetJob=0`。未发起视频、图片或语音任务。
+
+
+## 2026-12-27 确认生成卡住修复
+
+- 生产回合 `cmy5xdm2c0001h032isy0t0of` 的报价确认失败，前一回合报价有效，失败回合没有 `executionId`。
+- 只读数据库核对显示本次项目的 `VideoBoardGeneration=0`、`DirectorRun=0`，失败时间段新增积分流水为 0，确认事务未留下扣费或生成记录。
+- 事务回滚演练复现 `DirectorRun.updatedAt` 缺少默认值导致的 `23502 NOT NULL`。已让 `createDirectorRun` 显式写 `updatedAt=now()`，并应用 `20261227160000_director_run_updated_at` 设置数据库默认值。
+- `pnpm type-check` 通过。定向 `director-loop`、`director-episode-tools`、`creation-conversation` 共 148 项通过。
+- `pnpm build` 通过，保留项目原有 12 条动态文件追踪警告。Web 重启后本机和公网健康均为 `ok=true`、`commit=5804ac7`，Web、资产 worker、剧本 worker 均 active，错误日志为空。
+- 未重放真实确认、未扣费、未提交视频。独立 PostgreSQL 集成套件仍因未配置 `COMIC_POSTGRES_TEST_URL` 未执行。

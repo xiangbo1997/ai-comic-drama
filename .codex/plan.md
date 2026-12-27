@@ -3351,3 +3351,11 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 - [x] 以 `eec5a02` 提交迁移与总导演实现，未推送远端。
 - [x] 使用提交后干净源码重建 Web、资产 worker 和剧本 worker，健康标记与提交号一致。
 - [x] 复核生产服务、队列和原会话，未发起新付费任务。
+
+
+## 2026-12-27 确认生成卡住修复
+
+- [x] 只读核对确认报价回合，确认失败发生在提交前的导演交付记录写入，原事务未扣费、未建视频任务。
+- [x] 修复 `DirectorRun.updatedAt` 的生产默认值漂移，并在 `createDirectorRun` 显式写入更新时间。
+- [x] 应用迁移 `20261227160000_director_run_updated_at`，重建 Web，定向单测 148 项通过，线上健康恢复。
+- [ ] 真实视频提交仍需作者明确确认，未用付费任务重放验证。

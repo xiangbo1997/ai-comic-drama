@@ -67,8 +67,8 @@ export async function createDirectorRun(
     limit,
     spent: limit,
   };
-  await db.$executeRaw`INSERT INTO "DirectorRun" (id,"userId","projectId",title,mode,stage,status,budget,plan,context,checkpoint,results)
- VALUES (${id},${userId},${projectId},${"第 " + plan.episode + " 集"} ,'PRODUCE','PRODUCTION','PENDING',${JSON.stringify({ limit })}::jsonb,${JSON.stringify(plan)}::jsonb,'{"kind":"episode-delivery-v1"}','{"sequence":1,"steps":0}',${JSON.stringify(progress)}::jsonb)`;
+  await db.$executeRaw`INSERT INTO "DirectorRun" (id,"userId","projectId",title,mode,stage,status,budget,plan,context,checkpoint,results,"updatedAt")
+ VALUES (${id},${userId},${projectId},${"第 " + plan.episode + " 集"} ,'PRODUCE','PRODUCTION','PENDING',${JSON.stringify({ limit })}::jsonb,${JSON.stringify(plan)}::jsonb,'{"kind":"episode-delivery-v1"}','{"sequence":1,"steps":0}',${JSON.stringify(progress)}::jsonb,now())`;
   await event(db, id, 1, "INITIATED", message, "submit");
   return id;
 }

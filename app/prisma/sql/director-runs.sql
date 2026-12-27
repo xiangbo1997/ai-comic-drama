@@ -29,4 +29,5 @@ CREATE TABLE IF NOT EXISTS "DirectorEvent" (
 );
 CREATE INDEX IF NOT EXISTS "DirectorRun_queue" ON "DirectorRun"(status,"updatedAt");
 CREATE INDEX IF NOT EXISTS "DirectorEvent_directorRunId_timestamp_idx" ON "DirectorEvent"("directorRunId","timestamp");
+ALTER TABLE IF EXISTS "DirectorRun" ALTER COLUMN "updatedAt" SET DEFAULT CURRENT_TIMESTAMP;
 COMMIT;
