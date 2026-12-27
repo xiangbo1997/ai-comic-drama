@@ -1,3 +1,6 @@
+import { compileMusePerformance } from "@/lib/muse-performance";
+import { continuityBlockers } from "@/lib/video-board-continuity";
+import { readMusePilotEvidence } from "./muse-v2-pilot-evidence";
 import { readPilotFailure } from "./muse-pilot-recovery";
 import {
   isMuseV2PilotCard,
@@ -43,7 +46,10 @@ import {
 } from "./episode-workbench";
 import { verifyDirectorSource } from "./screenplay/storyboard";
 import { personalStoryboardReferences } from "./screenplay/storyboard-references";
-import { readVideoBoardWorkspace } from "./video-board-store";
+import {
+  readVideoBoardWorkspace,
+  validateVideoBoardReferences,
+} from "./video-board-store";
 import {
   listVideoBoardGenerations,
   resumeVideoBoardResult,
@@ -68,6 +74,59 @@ import {
 } from "@/lib/video-preflight-guidance";
 
 type Assets = Awaited<ReturnType<typeof creationAssets>>;
+
+// 仅展示当前作品唯一、未撤审的道具候选。预览不能替作者选主图或改变审核用途。
+async function propCandidates(
+  userId: string,
+  assets: Assets,
+  plan: ReturnType<typeof compileMusePerformance>
+) {
+  const proposals: NonNullable<CreationReceipt["episodeImages"]> = [];
+  for (const prop of plan.missingProps.filter((p) => p.required)) {
+    const state = plan.segments
+      .flatMap((s) => s.shots)
+      .flatMap((s) => s.director.stateBefore?.props ?? [])
+      .find((p) => p.instanceId === prop.instanceId);
+    const matches = assets.filter(
+      (a) =>
+        a.kind === "prop" &&
+        (a.name === prop.name ||
+          (state?.holder && state.holder + "的" + a.name === prop.name))
+    );
+    if (matches.length !== 1 || !matches[0].currentRevisionId) continue;
+    const variants = await prisma.libraryAssetVariant.findMany({
+      where: {
+        userId,
+        assetId: matches[0].id,
+        revisionId: matches[0].currentRevisionId,
+        role: "base",
+      },
+      include: {
+        media: {
+          where: { userId, technicalStatus: "valid" },
+          include: { reviews: true },
+          take: 2,
+        },
+      },
+    });
+    const v = variants[0],
+      image = v?.media[0];
+    if (
+      variants.length !== 1 ||
+      v.selectedMediaId ||
+      v.selectionVersion ||
+      v.media.length !== 1 ||
+      image.reviews.length
+    )
+      continue;
+    proposals.push({
+      name: prop.name,
+      image: "/api/asset-media/" + encodeURIComponent(image.id) + "/content",
+      purpose: "待核对，未绑定",
+    });
+  }
+  return proposals;
+}
 
 // 对话只能提议画布上当前可见、当前作品的候选。绝不改选已有主图或恢复已撤审的图片。
 async function proposeImages(
@@ -223,6 +282,17 @@ export async function directEpisodeVideo(
 ): Promise<CreationReceipt> {
   const episode =
     intent.episode ?? (run.brief.episodeCount === 1 ? 1 : undefined);
+  if (
+    intent.performancePreview &&
+    (intent.command !== "video" ||
+      !intent.previewOnly ||
+      episode !== 1 ||
+      intent.budget !== undefined ||
+      intent.episodeAssetHash ||
+      intent.episodeVideoHash ||
+      intent.resumeVideoReceipt)
+  )
+    return { text: "表演编排仅支持第 1 集首场独立预览，请重新选择预览。" };
   const workspaceId = run.writingWorkspaceId ?? run.result?.screenplayId;
   if (!workspaceId || !episode || episode > run.brief.episodeCount)
     return { text: "请指定要继续制作的集数，本轮没有提交视频。" };
@@ -362,6 +432,13 @@ export async function directEpisodeVideo(
         c.shotSources?.some((s) => adoptedScenes.includes(s.sceneId))) &&
       !c.references.length
   );
+  if (
+    intent.performancePreview &&
+    (!firstScene || !prior || !existing || missing)
+  )
+    return {
+      text: "第 1 集 1-1 的现有分镜或参考图不齐，请先核对本场九镜。未新建画板或提交视频。",
+    };
   const recover =
     existing && prior && missing
       ? {
@@ -603,6 +680,70 @@ export async function directEpisodeVideo(
       ...(pilotSceneIds && { sceneIds: pilotSceneIds }),
     },
   };
+  // 预览只读取现有画板和停止回执。在核价、重试和发单之前返回。
+  if (intent.performancePreview) {
+    const response = { ...receipt, intent, offerMusePerformance: true };
+    if (!pilot || !live || cards.some((c) => modelId(c) !== selectedId))
+      return {
+        text: "当前场次未统一使用真人实拍 Muse 配置。保留原模型，未提交视频。",
+      };
+    const continuity = [...continuityBlockers(cards).values()].flat()[0];
+    if (continuity)
+      return {
+        ...response,
+        text: continuity + " 请先核对连戏再预览。未提交视频。",
+      };
+    try {
+      const issues = await validateVideoBoardReferences(
+        userId,
+        projectId,
+        { ...workspace.document, cards },
+        prisma,
+        true
+      );
+      if (issues.length)
+        return {
+          ...response,
+          text: issues[0].message + " 请核对素材后重新预览。",
+        };
+      const evidence = await readMusePilotEvidence(userId, projectId, cards);
+      if (!evidence)
+        return {
+          ...response,
+          text: "未能核实本场原稿，请核对剧本版本再预览。",
+        };
+      const plan = compileMusePerformance(
+        cards,
+        evidence.scriptDialogueByShot,
+        evidence.verifiedSheetMediaIds
+      );
+      const previous = await readPilotFailure(prisma, userId, projectId);
+      const missing = plan.missingProps.filter((p) => p.required);
+      const risk = missing.length
+        ? " " +
+          missing.map((p) => p.name).join("、") +
+          "尚未绑定已核准的连续性参考图，正式生成前需要核对。"
+        : "";
+      return {
+        ...response,
+        musePerformance: plan,
+        episodeImages: await propCandidates(userId, assets, plan),
+        text:
+          (previous?.stopped ? previous.text + "\n\n" : "") +
+          `已按表演节拍将第 1 集 1-1 九镜编排为 ${plan.segments.length} 段。导演原时长 ${plan.directorMs / 1000} 秒，Muse 计划素材 ${plan.generationMs / 1000} 秒，建议剪辑 ${plan.editMs / 1000} 秒。仅预览，未提交视频、未扣费。原画板和历史订单均保留。` +
+          risk,
+      };
+    } catch (error) {
+      const message =
+        error instanceof Error && /^1-1\/S[1-9] /u.test(error.message)
+          ? error.message
+          : "请核对本场原稿、参考图和模型设置";
+      return {
+        ...response,
+        text: message + "。修正后可重新预览，未提交视频。",
+      };
+    }
+  }
   const history = await listVideoBoardGenerations(userId, projectId);
   const groups = pilotSceneIds
     ? history.groups.filter((g) => cards.some((c) => c.id === g.cardId))
@@ -668,6 +809,7 @@ export async function directEpisodeVideo(
     return {
       ...receipt,
       text: failure.text,
+      ...(failure.stopped && { offerMusePerformance: true }),
       ...(pilotRetry && { prepareVideo: true, museRetry: true }),
     };
   if (!retake && !pilotRetry && (groups.length || status)) {

@@ -3123,3 +3123,126 @@ for (const width of [375, 1440])
       expect(posts).toHaveLength(2);
     }
   );
+
+for (const width of [375, 1440])
+  test(
+    width + "px Muse 停止后重排只预览，恢复等待和缺图反馈",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 840 });
+      const data: CreationConversation = {
+        run: null,
+        nodes: [],
+        projects: [],
+        turns: [
+          {
+            id: "stopped",
+            message: "上次那批呢",
+            status: "ready",
+            receipt: {
+              text: "已停止，已退回 90 积分。",
+              offerMusePerformance: true,
+            },
+          },
+        ],
+      };
+      const posts: string[] = [];
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          const req = route.request();
+          if (req.method() === "POST") {
+            const body = req.postDataJSON();
+            posts.push(body.control + "/" + body.quoteTurnId);
+            data.turns.push({
+              id: body.requestId,
+              message: body.message,
+              status: "processing",
+            });
+            return route.fulfill({ status: 202, json: { id: body.requestId } });
+          }
+          return route.fulfill({ json: data });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const log = page.getByRole("log");
+      await log
+        .getByRole("button", { name: "重新编排 1-1 九镜 · 仅预览" })
+        .click();
+      const loading = log.getByRole("button", { name: "正在重排 1-1 九镜…" });
+      await expect(loading).toBeDisabled();
+      await expect
+        .poll(() => posts)
+        .toEqual(["preview_muse_performance/stopped"]);
+      await page.reload();
+      await expect(loading).toBeDisabled();
+      Object.assign(data.turns[1], {
+        status: "ready",
+        receipt: {
+          text: "仅预览，未提交视频。",
+          offerMusePerformance: true,
+          musePerformance: {
+            missingProps: [
+              {
+                instanceId: "bill",
+                name: "缴费单",
+                shots: ["1-1/S3"],
+                required: true,
+              },
+            ],
+            segments: [
+              {
+                taskId: "task",
+                seconds: 8,
+                reason: "先完成动作，再接对白",
+                prompt: "孙丽画内对白，王建国闭口",
+                references: [],
+                shots: [
+                  {
+                    shotId: "1-1/S4",
+                    director: { intent: "原始导演意图" },
+                    mode: "A",
+                    directorStartMs: 7200,
+                    directorMs: 4777,
+                    generationStartMs: 9000,
+                    durationMs: 5800,
+                    editStartMs: 7200,
+                    editMs: 5800,
+                    referenceSlots: [],
+                    riskTags: [],
+                    speech: [
+                      {
+                        id: "one",
+                        speakerName: "孙丽",
+                        startMs: 2250,
+                        endMs: 7450,
+                      },
+                    ],
+                    checks: [
+                      {
+                        field: "prop_reference",
+                        status: "PENDING",
+                        reason: "缴费单参考图未绑定",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+      await page.reload();
+      await expect(log).toContainText("待补已核准的参考图");
+      await log.getByText("第 1 段 · S4 · 8 秒").click();
+      await log.getByText("查看本段 Muse 提示词与对白时间").click();
+      await expect(log.getByText("孙丽画内对白，王建国闭口")).toBeVisible();
+      await log.getByText("1-1/S4 · 模式 A · 待核对").click();
+      await expect(log.getByText("段内发声 2.25–7.45 秒 · 孙丽")).toBeVisible();
+      await log.getByText("对照原导演分镜").click();
+      await expect(log.getByText("原始导演意图")).toBeVisible();
+      await expect(
+        log.getByRole("button", { name: /确认生成|确认重试|重新核价/ })
+      ).toHaveCount(0);
+      expect(posts).toHaveLength(1);
+    }
+  );

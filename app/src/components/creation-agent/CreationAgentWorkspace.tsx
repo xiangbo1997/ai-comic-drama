@@ -1,4 +1,5 @@
 "use client";
+import { MusePerformance } from "./MusePerformance";
 import { ClipLimit } from "./ClipLimit";
 import { clipAnswer, type ClipSelection } from "@/lib/segment-planning";
 import { creationStepLink } from "@/lib/screenplay/creation-requirements";
@@ -7,6 +8,7 @@ import { AssistantMarkdown } from "@/components/project-assistant/AssistantMarkd
 import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
 import {
   prepareVideoMessage,
+  performancePreviewMessage,
   saveCanvasMessage,
   fullScriptHref,
   serialEpisodeCount,
@@ -407,6 +409,7 @@ function AccountWorkspace({
     const seriesId = confirming ? series?.id : undefined;
     const quoteTurnId =
       control === "prepare_video" ||
+      control === "preview_muse_performance" ||
       control === "confirm_quote" ||
       control === "confirm_episode_assets"
         ? last?.id
@@ -1444,6 +1447,39 @@ function AccountWorkspace({
                           !turn.receipt.intent) ? null : (
                           <ReplyText content={chatReply(turn.receipt)} />
                         )}
+                        {turn.receipt.musePerformance && (
+                          <MusePerformance
+                            plan={turn.receipt.musePerformance}
+                            candidates={turn.receipt.episodeImages}
+                          />
+                        )}
+                        {turn.receipt.offerMusePerformance &&
+                          !turn.receipt.pending &&
+                          (last?.id === turn.id ||
+                            (activeMessage === performancePreviewMessage &&
+                              priorTurn?.id === turn.id)) && (
+                            <button
+                              type="button"
+                              className="mt-2 min-h-11 rounded-lg border border-sky-800 px-3 py-1 text-sky-200 disabled:opacity-60"
+                              disabled={sending || pending || !!readError}
+                              aria-busy={
+                                activeMessage === performancePreviewMessage ||
+                                undefined
+                              }
+                              onClick={() =>
+                                void send(
+                                  performancePreviewMessage,
+                                  undefined,
+                                  undefined,
+                                  "preview_muse_performance"
+                                )
+                              }
+                            >
+                              {activeMessage === performancePreviewMessage
+                                ? "正在重排 1-1 九镜…"
+                                : performancePreviewMessage}
+                            </button>
+                          )}
                         {turn.receipt.musePilot?.length ? (
                           <details className="mt-2 min-w-0 text-sm">
                             <summary className="cursor-pointer py-2 text-sky-200">

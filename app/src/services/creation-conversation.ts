@@ -1,4 +1,4 @@
-import { readPilotFailure } from "./muse-pilot-recovery";
+import { pilotCancelled, readPilotFailure } from "./muse-pilot-recovery";
 import {
   clipLimit,
   clipSelection,
@@ -90,6 +90,7 @@ import {
 } from "@/lib/creation-agent";
 import {
   prepareVideoMessage,
+  performancePreviewMessage,
   saveCanvasMessage,
   fullScriptHref,
   type FullScript,
@@ -419,6 +420,7 @@ function directorTools(
   created: boolean,
   intent?: CreationIntent
 ): string[] {
+  if (intent?.performancePreview) return ["preview_muse_performance"];
   if (intent?.command === "status" || intent?.seriesAction === "status")
     return ["production_status"];
   if (receipt.candidate)
@@ -964,17 +966,24 @@ export async function submitCreationTurn(
       (input.control &&
         (input.choiceReply || input.retryToken || input.seriesId)) ||
       (input.control === "prepare_video" ||
+        input.control === "preview_muse_performance" ||
         input.control === "confirm_quote" ||
         input.control === "confirm_episode_assets") !== !!input.quoteTurnId
     )
       throw new Error("操作和当前会话不匹配，请刷新后重试。");
-    if (input.control === "prepare_video") {
+    if (
+      input.control === "prepare_video" ||
+      input.control === "preview_muse_performance"
+    ) {
       const previous = await tx.generationTask.findFirst({
         where: owned(userId, input.thread),
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       });
       if (
-        input.message !== prepareVideoMessage ||
+        input.message !==
+          (input.control === "preview_muse_performance"
+            ? performancePreviewMessage
+            : prepareVideoMessage) ||
         previous?.status !== "COMPLETED" ||
         inputOf(previous).sessionId !== input.sessionId ||
         inputOf(previous).requestId !== input.quoteTurnId ||
@@ -1186,16 +1195,24 @@ export async function runCreationTurn(id: string) {
       inputOf(history[0]).writingRequest?.action === "ask"
         ? inputOf(history[0]).writingRequest
         : undefined;
+    const previewing = input.control === "preview_muse_performance";
     const preparing = input.control === "prepare_video";
     if (
-      preparing &&
+      (preparing || previewing) &&
       (!run ||
         !isStandaloneScreenplay(run) ||
         run.brief.episodeCount !== 1 ||
         last?.runId !== run.id ||
         pending ||
+        (previewing &&
+          (series ||
+            last?.receipt?.episodeBoard?.episode !== 1 ||
+            last.receipt.episodeBoard.sceneIds?.join() !== "1-1")) ||
         inputOf(history[0]).requestId !== input.quoteTurnId ||
-        input.message !== prepareVideoMessage)
+        input.message !==
+          (input.control === "preview_muse_performance"
+            ? performancePreviewMessage
+            : prepareVideoMessage))
     )
       throw Error("作品或会话已更新，请刷新后重新核对分镜。");
     const shortcut =
@@ -1256,6 +1273,7 @@ export async function runCreationTurn(id: string) {
             ? {
                 intent: shortcut,
                 confidence: 1,
+                ...(previewing && { episode: 1 }),
                 ...(shortcut === "save_canvas" && {
                   canvas: "script_assets" as const,
                 }),
@@ -2305,6 +2323,15 @@ export async function runCreationTurn(id: string) {
           .join("\n"),
       };
     } else if (
+      intent?.performancePreview &&
+      (!run ||
+        !workspaceId ||
+        !isStandaloneScreenplay(run) ||
+        series ||
+        input.seriesId)
+    ) {
+      receipt = { text: "当前仅支持单集剧本的 1-1 九镜编排预览。未提交视频。" };
+    } else if (
       run &&
       workspaceId &&
       isStandaloneScreenplay(run) &&
@@ -2343,11 +2370,13 @@ export async function runCreationTurn(id: string) {
       } else {
         dispatched = intent;
         await renewClaim(
-          intent.command === "status"
-            ? "正在核对视频回执…"
-            : intent.episodeVideoHash
-              ? "正在核对报价并提交本集视频…"
-              : "正在核对人物、服装、场景和原稿，计算视频费用…"
+          intent.performancePreview
+            ? "正在核对九镜原稿、素材和表演节拍…"
+            : intent.command === "status"
+              ? "正在核对视频回执…"
+              : intent.episodeVideoHash
+                ? "正在核对报价并提交本集视频…"
+                : "正在核对人物、服装、场景和原稿，计算视频费用…"
         );
         receipt = await directEpisodeVideo(
           input.userId,
@@ -4801,7 +4830,8 @@ export async function readCreationConversation(
   // 给已保存分镜和旧版受阻的对话一个无需重新描述意图的入口。刷新时恢复正在执行的原按钮。
   const preparing =
     latest &&
-    inputOf(latest).control === "prepare_video" &&
+    (inputOf(latest).control === "prepare_video" ||
+      inputOf(latest).control === "preview_muse_performance") &&
     ["PROCESSING", "PENDING"].includes(latest.status);
   const offerRow = preparing ? rows[1] : latest;
   const offerTurn = preparing ? turns.at(-2) : latestTurn;
@@ -4816,6 +4846,7 @@ export async function readCreationConversation(
     boardReceipt.sceneIds[0] === "1-1" &&
     offerTurn?.receipt &&
     !offerTurn.receipt.pending &&
+    !offerTurn.receipt.intent?.performancePreview &&
     (offerTurn.receipt.intent?.command === "status" ||
       (offerTurn.receipt.intent?.command === "video" &&
         !offerTurn.receipt.questions &&
@@ -4833,6 +4864,7 @@ export async function readCreationConversation(
         text: failure.text,
         prepareVideo: !!failure.key,
         museRetry: !!failure.key,
+        offerMusePerformance: failure.stopped,
       };
   }
   if (
@@ -4844,6 +4876,7 @@ export async function readCreationConversation(
     offerTurn.id === inputOf(offerRow).requestId &&
     outputOf(offerRow).runId === run.id &&
     !offerTurn.receipt.pending &&
+    !offerTurn.receipt.intent?.performancePreview &&
     !offerTurn.receipt.clipQuestion &&
     !offerTurn.receipt.scriptReview &&
     nodes.some((n) => n.id === "storyboard:1") &&
@@ -5438,11 +5471,16 @@ async function standaloneStoryboardNodes(
       ? "原任务待核对"
       : groups.some((g) => g.status === "PROCESSING")
         ? "制作中"
-        : groups.some((g) => g.status === "FAILED")
-          ? "有片段失败"
-          : groups.length
-            ? "请核对候选"
-            : "待确认费用";
+        : groups.every((g) => g.status === "FAILED") &&
+            groups.some((g) =>
+              g.results.some((r) => r.error === pilotCancelled)
+            )
+          ? "已按要求停止"
+          : groups.some((g) => g.status === "FAILED")
+            ? "有片段失败"
+            : groups.length
+              ? "请核对候选"
+              : "待确认费用";
     nodes.push({
       type: "video",
       id: "video:" + episode,
