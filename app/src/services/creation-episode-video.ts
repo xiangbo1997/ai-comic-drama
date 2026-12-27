@@ -1137,10 +1137,14 @@ export async function directEpisodeVideo(
       pilotRetry,
     }
   );
+  // 整集（非试点）提交后自动设 exportAfterVideo=true，
+  // reconcileCreationExports 后台轮询将在所有段完成后自动合成整集。
+  const autoExport = !pilot;
   return {
     ...receipt,
+    ...(autoExport && { exportAfterVideo: true }),
     text: pilot
       ? `第 1 集 1-1 的 ${cards.length} 段视频已进入后台队列，最多 ${budget} 积分。可在这里查询制作进度。`
-      : `第 ${episode} 集 ${cards.length} 段视频已提交，最多 ${budget} 积分。可打开本集画板查看每段回执，完成后核对候选并合成整集。`,
+      : `第 ${episode} 集 ${cards.length} 段视频已提交，最多 ${budget} 积分。可以关掉页面，完成后自动合成整集并通知你。`,
   };
 }

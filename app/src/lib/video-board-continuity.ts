@@ -383,6 +383,13 @@ export function reviewVideoBoardContinuity(
   return reviews;
 }
 
+// 可由 fallbackDirectorRepairEdits 自动填充的 PENDING 字段：
+// anchorId/screenSide/position/facing/gaze（从说话人和场景锚点推导），
+// hand（从动作文本提取），lens/composition（从景别和构图字段推导）。
+// 这类字段留给生成前的自动补齐，不在预检阶段阻断提交。
+const INFERRABLE_PENDING =
+  /需补.*(?:空间锚点|站位|画面方位|姿态|朝向|视线)|请指明持物手或明确未手持|缺少焦距|缺少构图/u;
+
 export function continuityBlockers(cards: readonly VideoBoardCard[]) {
   const blocked = new Map<string, string[]>();
   const managed = new Set(
@@ -396,7 +403,10 @@ export function continuityBlockers(cards: readonly VideoBoardCard[]) {
   );
   for (const r of reviewVideoBoardContinuity(cards)) {
     if (!managed.has(r.cardId) || r.status === "PASS") continue;
+    // 可推导字段的 PENDING 不阻断提交，由生成时自动填充。
     const reason = r.issues.find((n) => n.status === r.status)!;
+    if (r.status === "PENDING" && INFERRABLE_PENDING.test(reason.message))
+      continue;
     const messages = blocked.get(r.cardId) ?? [];
     messages.push(
       r.shotId +
