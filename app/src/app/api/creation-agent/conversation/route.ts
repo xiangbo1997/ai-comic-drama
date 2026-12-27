@@ -61,6 +61,7 @@ const MessageZ = z
         "asset_images",
         "prepare_video",
         "preview_muse_performance",
+        "confirm_muse_props",
         "confirm_episode_assets",
         "confirm_quote",
         "production",
@@ -71,6 +72,10 @@ const MessageZ = z
       .regex(/^[a-f0-9]{64}$/u)
       .optional(),
     quoteTurnId: z.string().uuid().optional(),
+    musePropKey: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .optional(),
     configId: z.string().trim().min(1).max(160).optional(),
     modelId: z.string().trim().min(1).max(160).optional(),
   })

@@ -37,15 +37,21 @@ export type RevisionSpec = z.infer<typeof RevisionSpecZ>;
 const label = z.string().trim().min(1).max(160);
 const option = z.union([
   label,
-  z.object({
-    label,
-    revision: RevisionSpecZ.optional(),
-    optionId: z.string().uuid().optional(),
-    sourceId: z.string().trim().min(1).max(160).optional(),
-    resolution: z.enum(["adopt", "discard", "director_review"]).optional(),
-    description: z.string().trim().max(220).optional(),
-    recommended: z.boolean().optional(),
-  }),
+  z
+    .object({
+      label,
+      revision: RevisionSpecZ.optional(),
+      query: z.literal("muse_performance_status").optional(),
+      optionId: z.string().uuid().optional(),
+      sourceId: z.string().trim().min(1).max(160).optional(),
+      resolution: z.enum(["adopt", "discard", "director_review"]).optional(),
+      description: z.string().trim().max(220).optional(),
+      recommended: z.boolean().optional(),
+    })
+    .refine(
+      (o) =>
+        !o.query || !(o.optionId || o.sourceId || o.resolution || o.revision)
+    ),
 ]);
 export function choiceLabel(value: z.infer<typeof option>) {
   return typeof value === "string" ? value : value.label;
@@ -102,6 +108,29 @@ export const ChoiceReplyZ = z
   .strict();
 export type ChoiceReply = z.infer<typeof ChoiceReplyZ>;
 
+// 已保存的查询选项只读。标签、文本答案和用户输入都不签发制作动作。
+export function museStatusChoice(
+  questions: CreationQuestion[],
+  reply: ChoiceReply
+) {
+  const index = reply.answers[0];
+  if (
+    questions.length !== 1 ||
+    reply.answers.length !== 1 ||
+    typeof index !== "number" ||
+    reply.optionId
+  )
+    return false;
+  const item = questions[0].options[index];
+  return (
+    !!item &&
+    typeof item !== "string" &&
+    item.query === "muse_performance_status" &&
+    !item.optionId &&
+    !item.revision &&
+    !item.resolution
+  );
+}
 export function revisionOption(
   questions: CreationQuestion[],
   reply: ChoiceReply
@@ -118,6 +147,7 @@ export function revisionOption(
   if (
     selected &&
     typeof selected !== "string" &&
+    !selected.query &&
     selected.optionId === reply.optionId &&
     (selected.resolution || selected.revision)
   )
@@ -145,11 +175,22 @@ export function revisionSelection(
   )
     return;
   const selected = questions[0].options[reply.answers[0]];
-  if (selected === undefined) return;
+  if (
+    selected === undefined ||
+    (typeof selected !== "string" && selected.query)
+  )
+    return;
 
   const label = choiceLabel(selected);
   const description =
     typeof selected === "string" ? "" : (selected.description ?? "");
+  // 旧卡只从作者选中的执行选项恢复委托。提问里提到试点，不代表查看进度也要生成。
+  if (
+    !/^(?:请|先|开始|直接|仅|只|现在|按原计划|同意|确认|就|帮我|让导演|\s)*(?:做|试做|试编|生成|转换|编译|转制|另存|修订|重做|执行|进行)/u.test(
+      label
+    )
+  )
+    return;
   const source = [questions[0].question, label, description].join("\n");
   if (
     !/(?:试点|试做|试编|小范围)/u.test(source) ||

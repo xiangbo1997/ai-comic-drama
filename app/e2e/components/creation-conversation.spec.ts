@@ -3246,3 +3246,119 @@ for (const width of [375, 1440])
       expect(posts).toHaveLength(1);
     }
   );
+
+for (const width of [375, 1440])
+  test(
+    width + "px Muse 从历史查询核对道具，图片失败拦截，刷新等候且不提交视频",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 840 });
+      const key = "d".repeat(64);
+      const data: CreationConversation = {
+        run: null,
+        projects: [],
+        nodes: [],
+        turns: [
+          {
+            id: "old",
+            message: "分段和关联都好了么",
+            status: "ready",
+            receipt: {
+              text: "沿用 v6，分段预览已完成，共 5 段。视频已停止。",
+              musePropKey: key,
+              offerMusePerformance: true,
+              musePerformance: {
+                version: "muse-v2.1",
+                submissionAuthorized: false,
+                directorMs: 25909,
+                generationMs: 35000,
+                editMs: 29082,
+                missingProps: [
+                  {
+                    instanceId: "bill",
+                    name: "缴费单",
+                    required: true,
+                    shots: ["1-1/S1", "1-1/S3"],
+                  },
+                ],
+                segments: [],
+              },
+              episodeImages: [
+                {
+                  name: "缴费单",
+                  image: "/api/asset-media/bill/content",
+                  purpose: "道具主参考",
+                },
+              ],
+            },
+          },
+        ],
+      };
+      const posts: string[] = [];
+      let broken = true;
+      await page.route("**/api/asset-media/bill/content", (route) =>
+        broken
+          ? route.fulfill({ status: 404 })
+          : route.fulfill({
+              contentType: "image/svg+xml",
+              body: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="16"/></svg>',
+            })
+      );
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          const req = route.request();
+          if (req.method() === "POST") {
+            const body = req.postDataJSON();
+            expect(body).toMatchObject({
+              control: "confirm_muse_props",
+              quoteTurnId: "old",
+              musePropKey: key,
+            });
+            expect(body).not.toHaveProperty("retryToken");
+            posts.push(body.control);
+            data.turns.push({
+              id: body.requestId,
+              message: body.message,
+              status: "processing",
+            });
+            return route.fulfill({ status: 202, json: { id: body.requestId } });
+          }
+          return route.fulfill({ json: data });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const log = page.getByRole("log");
+      const button = log.getByRole("button", { name: /确认道具主图及用途/ });
+      await expect(log).toContainText("候选图加载失败");
+      await expect(button).toBeDisabled();
+      broken = false;
+      await page.reload();
+      await expect(
+        log.getByRole("img", { name: "缴费单候选图" })
+      ).toBeVisible();
+      await expect(button).toBeEnabled();
+      expect(posts).toEqual([]);
+      await button.click();
+      const loading = log.getByRole("button", {
+        name: "正在核对并关联道具图…",
+      });
+      await expect(loading).toBeDisabled();
+      await page.reload();
+      await expect(loading).toBeDisabled();
+      await expect(
+        log.getByRole("button", { name: /重新编排/ })
+      ).toBeDisabled();
+      Object.assign(data.turns[1], {
+        status: "ready",
+        receipt: {
+          text: "已确认道具主图和用途，并关联至本场预览。未提交视频。",
+        },
+      });
+      await page.reload();
+      await expect(log).toContainText("并关联至本场预览");
+      await expect(
+        log.getByRole("button", { name: /确认生成|确认重试|重新核价|确认道具/ })
+      ).toHaveCount(0);
+      expect(posts).toEqual(["confirm_muse_props"]);
+    }
+  );

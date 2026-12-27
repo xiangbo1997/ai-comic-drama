@@ -1,3 +1,6 @@
+import { useState } from "react";
+import Image from "next/image";
+import { confirmMusePropsMessage } from "@/lib/creation-conversation";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 import type { MusePerformancePreview } from "@/lib/muse-performance";
 import type { VideoBoardShot } from "@/lib/video-board-direction";
@@ -35,16 +38,22 @@ const toggle = "cursor-pointer py-2 text-sky-200";
 export function MusePerformance({
   plan,
   candidates,
+  confirmation,
 }: {
+  confirmation?: { busy: boolean; disabled: boolean; submit: () => void };
   plan: MusePerformancePreview;
   candidates?: CreationReceipt["episodeImages"];
 }) {
+  const [loaded, setLoaded] = useState<Record<string, boolean>>({});
+  const ready =
+    !!candidates?.length && candidates.every((c) => loaded[c.image]);
+  const failed = candidates?.some((c) => loaded[c.image] === false);
   return (
     <section
       aria-label="Muse 表演编排预览"
       className="mt-3 min-w-0 space-y-2 text-sm leading-6 break-words"
     >
-      <p className="text-zinc-300">Muse V2.1 · 仅预览 · 尚无实拍结果</p>
+      <p className="text-zinc-300">Muse V2.1 · 分段预览 · 不提交视频</p>
       {plan.missingProps.length > 0 && (
         <div className="space-y-1 rounded-lg border border-amber-800/60 p-2 text-amber-200">
           {plan.missingProps.map((p) => (
@@ -53,17 +62,64 @@ export function MusePerformance({
               {p.shots.map((id) => id.split("/").at(-1)).join("、")}
             </p>
           ))}
-          {candidates?.map((c) => (
-            <a
-              key={c.image}
-              href={c.image}
-              className={link}
-              target="_blank"
-              rel="noreferrer"
-            >
-              查看{c.name}候选图（未绑定）
-            </a>
-          ))}
+          <div className="grid min-w-0 grid-cols-2 gap-2">
+            {candidates?.map((c) => (
+              <a
+                key={c.image}
+                href={c.image}
+                className="min-w-0 rounded border border-amber-800/50 p-1 text-sm text-sky-200"
+                target="_blank"
+                rel="noreferrer"
+              >
+                {confirmation && (
+                  <Image
+                    unoptimized
+                    width={220}
+                    height={134}
+                    src={c.image}
+                    alt={c.name + "候选图"}
+                    className="h-28 w-full object-contain"
+                    onLoad={() => setLoaded((l) => ({ ...l, [c.image]: true }))}
+                    onError={() =>
+                      setLoaded((l) => ({ ...l, [c.image]: false }))
+                    }
+                  />
+                )}
+                查看{c.name}候选图（未绑定）
+              </a>
+            ))}
+          </div>
+          {!confirmation &&
+            !candidates?.length &&
+            plan.missingProps.some((p) => p.required) && (
+              <p>
+                还缺少可唯一匹配的已审核道具图。可在对话里告诉我需要核对或补图的道具名称。
+              </p>
+            )}
+          {confirmation && (
+            <>
+              <p>
+                请核对上面的道具图片和用途。确认后会将未选定的图片设为素材库主图，按所列用途通过审核并关联本场预览。原画板保持不变，不扣费。
+              </p>
+              {candidates?.map((c) => (
+                <p className="text-xs" key={c.image}>
+                  {c.name} · {c.purpose}
+                </p>
+              ))}
+              {failed && <p role="alert">候选图加载失败，请刷新后重新核对。</p>}
+              <button
+                className="min-h-11 rounded-lg border border-amber-700 px-3 py-1 disabled:opacity-60"
+                type="button"
+                disabled={!ready || confirmation.disabled || confirmation.busy}
+                aria-busy={confirmation.busy || undefined}
+                onClick={confirmation.submit}
+              >
+                {confirmation.busy
+                  ? "正在核对并关联道具图…"
+                  : confirmMusePropsMessage}
+              </button>
+            </>
+          )}
         </div>
       )}
       {plan.segments.map((s, i) => (

@@ -1,3 +1,4 @@
+import { matchingPreview } from "./creation-muse-status";
 import { pilotCancelled, readPilotFailure } from "./muse-pilot-recovery";
 import {
   clipLimit,
@@ -67,6 +68,7 @@ import { completeCreationText, discussionDepth } from "./creation-model-budget";
 import { legacyStyleFailure } from "./creation-brief";
 import {
   choiceLabel,
+  museStatusChoice,
   choiceFallbackText,
   enrichRevisionQuestions,
   formatChoiceReply,
@@ -90,6 +92,7 @@ import {
 } from "@/lib/creation-agent";
 import {
   prepareVideoMessage,
+  confirmMusePropsMessage,
   performancePreviewMessage,
   saveCanvasMessage,
   fullScriptHref,
@@ -141,7 +144,11 @@ import {
 
 import { directorContext } from "./director-context";
 import { briefing, dispatchOf, directorPolicy } from "./director-pipeline";
-import { gateStates, type DirectorReport } from "@/lib/director-stages";
+import {
+  DirectorDispatchZ,
+  gateStates,
+  type DirectorReport,
+} from "@/lib/director-stages";
 import { readAssistantSkill } from "./assistant-skills";
 import { getUserDramaSearchConfig } from "./drama-market-research";
 import { searchWebWithModel } from "./ai/web-search";
@@ -208,6 +215,7 @@ type TurnInput = {
   control?: CreationControl;
   writingRequest?: AgentWritingRequest;
   quoteTurnId?: string;
+  musePropKey?: string;
   draftKey?: string;
   retryToken?: string;
   seriesId?: string;
@@ -420,6 +428,7 @@ function directorTools(
   created: boolean,
   intent?: CreationIntent
 ): string[] {
+  if (receipt.museStatus) return ["muse_performance_status"];
   if (intent?.performancePreview) return ["preview_muse_performance"];
   if (intent?.command === "status" || intent?.seriesAction === "status")
     return ["production_status"];
@@ -605,6 +614,146 @@ function owned(
   };
 }
 
+// 不能从聊天文字或整集统计推断预览完成。只取同账号、作品、会话最近一次成功的真实编排回执。
+async function savedPerformance(
+  input: Pick<TurnInput, "userId" | "thread" | "sessionId">,
+  runId: string
+) {
+  const row = await prisma.generationTask.findFirst({
+    where: {
+      type: "SCRIPT_PARSE",
+      status: "COMPLETED",
+      AND: [
+        owned(input.userId, input.thread),
+        {
+          input: {
+            path: ["sessionId"],
+            equals: input.sessionId ?? Prisma.DbNull,
+          },
+        },
+        { output: { path: ["runId"], equals: runId } },
+        {
+          output: {
+            path: ["screenplayIntent"],
+            equals: "preview_muse_performance",
+          },
+        },
+        {
+          output: {
+            path: ["receipt", "musePerformance", "version"],
+            equals: "muse-v2.1",
+          },
+        },
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+  return row ? outputOf(row).receipt : undefined;
+}
+const noPerformance =
+  "本会话没有找到已保存的 1-1 九镜预览。可让我按表演节拍重新编排本场，只看预览。";
+async function readPerformanceStatus(
+  input: Pick<TurnInput, "userId" | "thread" | "sessionId" | "requestId">,
+  run: CreationRun,
+  target: CreationRun
+): Promise<CreationReceipt | undefined> {
+  if (!isStandaloneScreenplay(run) || run.brief.episodeCount !== 1) return;
+  try {
+    const saved = await savedPerformance(input, run.id);
+    if (!saved?.musePerformance) return;
+    // 固定只读参数，不继承任何会话报价、重试或素材确认权限。
+    const current = await directEpisodeVideo(
+      input.userId,
+      target,
+      {
+        command: "video",
+        episode: 1,
+        performancePreview: true,
+        previewOnly: true,
+      },
+      input.requestId
+    );
+    if (!matchingPreview(saved, current)) {
+      return {
+        museStatus: true,
+        text: current.musePerformance
+          ? "找到首场历史预览，但当前分镜、素材或分组已变化。请重新编排 1-1 九镜后核对。"
+          : "原预览暂不能作为当前结果。" + current.text,
+        episodeBoard: current.episodeBoard,
+        offerMusePerformance: !!current.episodeBoard,
+      };
+    }
+    return {
+      text: current.text,
+      musePerformance: saved.musePerformance,
+      museStatus: true,
+      episodeBoard: current.episodeBoard,
+      episodeImages: current.episodeImages,
+      musePropKey: current.musePropKey,
+      museSourceVersion: current.museSourceVersion,
+      offerMusePerformance: current.offerMusePerformance,
+      href: current.href,
+      nodeId: current.nodeId,
+    };
+  } catch {
+    return {
+      museStatus: true,
+      text: "已保留历史预览，暂时无法核实当前分镜或素材。请刷新后再查，未提交视频。",
+    };
+  }
+}
+// 模型只看到上次预览的摘要。实际回复仍由服务端按当前版本重新核对。
+async function previewContext(input: TurnInput, run: CreationRun) {
+  if (!isStandaloneScreenplay(run) || run.brief.episodeCount !== 1) return;
+  const saved = (await savedPerformance(input, run.id))?.musePerformance;
+  if (!saved) return;
+  return {
+    episode: 1,
+    scene: "1-1",
+    savedPreview: true,
+    isVideo: false,
+    segments: saved.segments.map((s) => ({
+      shots: s.shots.map((b) => b.shotId),
+      seconds: s.seconds,
+    })),
+    missingProps: saved.missingProps
+      .filter((p) => p.required)
+      .map((p) => p.name),
+  };
+}
+function isPerformanceQuery(row: GenerationTask) {
+  const out = outputOf(row);
+  const r = out.receipt;
+  if (
+    !r ||
+    r.questions ||
+    r.pending ||
+    r.candidate ||
+    r.clipQuestion ||
+    r.scriptReview
+  )
+    return false;
+  return !!(
+    r.museStatus ||
+    (out.screenplayIntent === "storyboard_status" &&
+      r.nodeId === "storyboard:1") ||
+    (out.screenplayIntent === "asset_status" &&
+      !r.imageQuery?.names?.length &&
+      !r.imageQuery?.kinds?.length) ||
+    (out.screenplayIntent === "production_status" &&
+      r.episodeBoard?.episode === 1 &&
+      r.episodeBoard.sceneIds?.join() === "1-1" &&
+      !r.museRetry)
+  );
+}
+function controlMessage(control: CreationControl | undefined) {
+  return control === "confirm_muse_props"
+    ? confirmMusePropsMessage
+    : control === "preview_muse_performance"
+      ? performancePreviewMessage
+      : prepareVideoMessage;
+}
+
 function latestCanvasDraft(rows: GenerationTask[], sessionId?: string) {
   for (const row of rows) {
     const output = outputOf(row);
@@ -780,6 +929,7 @@ async function inferDirectorDecision(
                   workflow: run.workflow,
                   status: run.status,
                   storyboard: facts.storyboard,
+                  musePerformance: await previewContext(input, run),
                   savedEpisodes:
                     facts.full?.total ?? run.completedEpisodes ?? 0,
                   canResume: !!run.retry,
@@ -911,6 +1061,7 @@ export async function submitCreationTurn(
           stableHash(input.writingRequest) ||
         accepted.draftKey !== input.draftKey ||
         accepted.quoteTurnId !== input.quoteTurnId ||
+        accepted.musePropKey !== input.musePropKey ||
         accepted.choiceReply?.optionId !== input.choiceReply?.optionId ||
         accepted.choiceReply?.turnId !== input.choiceReply?.turnId ||
         JSON.stringify(accepted.choiceReply?.answers) !==
@@ -963,9 +1114,11 @@ export async function submitCreationTurn(
           input.message !==
             writingRequestMessages[input.writingRequest.action])) ||
       (input.control === "save_canvas") !== !!input.draftKey ||
+      (input.control === "confirm_muse_props") !== !!input.musePropKey ||
       (input.control &&
         (input.choiceReply || input.retryToken || input.seriesId)) ||
       (input.control === "prepare_video" ||
+        input.control === "confirm_muse_props" ||
         input.control === "preview_muse_performance" ||
         input.control === "confirm_quote" ||
         input.control === "confirm_episode_assets") !== !!input.quoteTurnId
@@ -973,6 +1126,7 @@ export async function submitCreationTurn(
       throw new Error("操作和当前会话不匹配，请刷新后重试。");
     if (
       input.control === "prepare_video" ||
+      input.control === "confirm_muse_props" ||
       input.control === "preview_muse_performance"
     ) {
       const previous = await tx.generationTask.findFirst({
@@ -980,14 +1134,14 @@ export async function submitCreationTurn(
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       });
       if (
-        input.message !==
-          (input.control === "preview_muse_performance"
-            ? performancePreviewMessage
-            : prepareVideoMessage) ||
+        input.message !== controlMessage(input.control) ||
         previous?.status !== "COMPLETED" ||
         inputOf(previous).sessionId !== input.sessionId ||
         inputOf(previous).requestId !== input.quoteTurnId ||
-        outputOf(previous).receipt?.pending
+        outputOf(previous).receipt?.pending ||
+        (input.control === "confirm_muse_props" &&
+          !isPerformanceQuery(previous) &&
+          !outputOf(previous).receipt?.musePerformance)
       )
         throw Error("会话已更新，请刷新后重新核对分镜。");
     }
@@ -1195,7 +1349,16 @@ export async function runCreationTurn(id: string) {
       inputOf(history[0]).writingRequest?.action === "ask"
         ? inputOf(history[0]).writingRequest
         : undefined;
-    const previewing = input.control === "preview_muse_performance";
+    const bindingProps = input.control === "confirm_muse_props";
+    const previewing =
+      input.control === "preview_muse_performance" || bindingProps;
+    const readingPerformance = !!(
+      input.choiceReply &&
+      pendingQuestions &&
+      last?.runId === run?.id &&
+      inputOf(history[0]).requestId === input.choiceReply.turnId &&
+      museStatusChoice(pendingQuestions, input.choiceReply)
+    );
     const preparing = input.control === "prepare_video";
     if (
       (preparing || previewing) &&
@@ -1206,25 +1369,26 @@ export async function runCreationTurn(id: string) {
         pending ||
         (previewing &&
           (series ||
-            last?.receipt?.episodeBoard?.episode !== 1 ||
-            last.receipt.episodeBoard.sceneIds?.join() !== "1-1")) ||
+            (!isPerformanceQuery(history[0]) &&
+              (last?.receipt?.episodeBoard?.episode !== 1 ||
+                last.receipt.episodeBoard.sceneIds?.join() !== "1-1")))) ||
+        (bindingProps && !input.musePropKey) ||
         inputOf(history[0]).requestId !== input.quoteTurnId ||
-        input.message !==
-          (input.control === "preview_muse_performance"
-            ? performancePreviewMessage
-            : prepareVideoMessage))
+        input.message !== controlMessage(input.control))
     )
       throw Error("作品或会话已更新，请刷新后重新核对分镜。");
     const shortcut =
-      input.control === "prepare_video"
-        ? "video"
-        : input.writingRequest || answered
-          ? "continue_screenplay"
-          : input.retryToken
-            ? "retry"
-            : input.seriesId || input.control === "confirm_episode_assets"
-              ? "confirm_quote"
-              : input.control;
+      input.control === "confirm_muse_props"
+        ? "preview_muse_performance"
+        : input.control === "prepare_video"
+          ? "video"
+          : input.writingRequest || answered
+            ? "continue_screenplay"
+            : input.retryToken
+              ? "retry"
+              : input.seriesId || input.control === "confirm_episode_assets"
+                ? "confirm_quote"
+                : input.control;
     const recovery =
       input.clipSelection &&
       run &&
@@ -1243,52 +1407,54 @@ export async function runCreationTurn(id: string) {
         inputOf(history[0]).requestId !== input.clipSelection.turnId)
     )
       throw Error("分镜选择已失效，请重新指定集数。");
-    let decision: DecisionResult = option
-      ? {
-          intent: "storyboard_revision",
-          confidence: 1,
-          focus: "G7",
-          ...option.revision,
-          episode:
-            option.revision?.episode ?? previous.receipt?.candidate?.episode,
-        }
-      : input.clipSelection && clipQuestion
+    let decision: DecisionResult = readingPerformance
+      ? { intent: "muse_performance_status", episode: 1, confidence: 1 }
+      : option
         ? {
-            intent: "storyboard",
-            episode: clipQuestion.episode,
-            clipSec: input.clipSelection.clipSec,
+            intent: "storyboard_revision",
             confidence: 1,
+            focus: "G7",
+            ...option.revision,
+            episode:
+              option.revision?.episode ?? previous.receipt?.candidate?.episode,
           }
-        : choiceOnly &&
-            !answered &&
-            !pendingCanvas &&
-            last?.screenplayIntent !== "clarify" &&
-            !(
-              facts.storyboard &&
-              last?.screenplayIntent === "discussion" &&
-              pendingQuestions
-            )
-          ? { intent: "discussion", confidence: 1 }
-          : shortcut
-            ? {
-                intent: shortcut,
-                confidence: 1,
-                ...(previewing && { episode: 1 }),
-                ...(shortcut === "save_canvas" && {
-                  canvas: "script_assets" as const,
-                }),
-                ...(shortcut === "asset_images" && {
-                  scope: "selected" as const,
-                }),
-              }
-            : await inferDirectorDecision(
-                input,
-                run,
-                history,
-                goal,
-                facts,
-                pending
-              );
+        : input.clipSelection && clipQuestion
+          ? {
+              intent: "storyboard",
+              episode: clipQuestion.episode,
+              clipSec: input.clipSelection.clipSec,
+              confidence: 1,
+            }
+          : choiceOnly &&
+              !answered &&
+              !pendingCanvas &&
+              last?.screenplayIntent !== "clarify" &&
+              !(
+                facts.storyboard &&
+                last?.screenplayIntent === "discussion" &&
+                pendingQuestions
+              )
+            ? { intent: "discussion", confidence: 1 }
+            : shortcut
+              ? {
+                  intent: shortcut,
+                  confidence: 1,
+                  ...(previewing && { episode: 1 }),
+                  ...(shortcut === "save_canvas" && {
+                    canvas: "script_assets" as const,
+                  }),
+                  ...(shortcut === "asset_images" && {
+                    scope: "selected" as const,
+                  }),
+                }
+              : await inferDirectorDecision(
+                  input,
+                  run,
+                  history,
+                  goal,
+                  facts,
+                  pending
+                );
     if (decision.intent === "unavailable" || decision.intent === "unconfigured")
       decisionFailure = decision;
     // 对话中的初稿尚未绑定正式正文，只能在本项目内讨论文字分镜。
@@ -1341,30 +1507,40 @@ export async function runCreationTurn(id: string) {
       semantic &&
       semantic.confidence >= 0.9 &&
       (semantic.intent === "video" || semantic.intent === "export");
-    const screenplayDecision: DecisionResult = option
-      ? decision
-      : previewChoice
+    // 选择卡只查已保存结果。即使主模型将“看看预览”判成重排，也不能创建新版本。
+    const screenplayDecision: DecisionResult =
+      choiceOnly &&
+      (semantic?.intent === "muse_performance_status" ||
+        semantic?.intent === "preview_muse_performance")
         ? {
-            intent: "video",
-            episode: semantic.episode,
+            intent: "muse_performance_status",
             confidence: semantic.confidence,
+            episode: 1,
           }
-        : input.choiceReply &&
-            semantic &&
-            !continueCanvas &&
-            (last?.screenplayIntent === "discussion" ||
-              ![
-                "asset_analysis",
-                "asset_images",
-                "asset_status",
-                "storyboard_status",
-                "status",
-                "open_screenplay",
-                "production_status",
-                "clarify",
-              ].includes(semantic.intent))
-          ? { intent: "discussion", confidence: 1 }
-          : decision;
+        : option
+          ? decision
+          : previewChoice
+            ? {
+                intent: "video",
+                episode: semantic.episode,
+                confidence: semantic.confidence,
+              }
+            : input.choiceReply &&
+                semantic &&
+                !continueCanvas &&
+                (last?.screenplayIntent === "discussion" ||
+                  ![
+                    "asset_analysis",
+                    "asset_images",
+                    "asset_status",
+                    "storyboard_status",
+                    "status",
+                    "open_screenplay",
+                    "production_status",
+                    "clarify",
+                  ].includes(semantic.intent))
+              ? { intent: "discussion", confidence: 1 }
+              : decision;
     screenplayIntent = screenplayDecision.intent;
     const resolved =
       "confidence" in screenplayDecision ? screenplayDecision : undefined;
@@ -1617,6 +1793,7 @@ export async function runCreationTurn(id: string) {
         "unconfigured",
         "storyboard_revision",
         "storyboard_status",
+        "muse_performance_status",
       ].includes(screenplayDecision?.intent ?? "")
     ) {
       try {
@@ -2207,6 +2384,46 @@ export async function runCreationTurn(id: string) {
       } else {
         receipt = await progress();
       }
+    } else if (screenplayIntent === "muse_performance_status") {
+      const target =
+        run && !series
+          ? await reviewedScreenplaySource(input.userId, run, facts.full)
+          : undefined;
+      const source = target ?? run;
+      if (
+        !run ||
+        series ||
+        !source ||
+        !isStandaloneScreenplay(run) ||
+        run.brief.episodeCount !== 1
+      ) {
+        receipt = {
+          text: "目前仅支持单集剧本的第 1 集 1-1 九镜预览，未提交视频。",
+        };
+      } else if (
+        facts.full &&
+        (facts.full.workspaceId !==
+          (source.writingWorkspaceId ?? source.result?.screenplayId) ||
+          (facts.full.finalVersion &&
+            facts.full.finalVersion !== source.writingVersion))
+      ) {
+        receipt = {
+          text: "当前正文版本已变化，请先核对分镜来源。未提交视频。",
+        };
+      } else {
+        const checked = await readPerformanceStatus(input, run, source);
+        receipt = checked
+          ? {
+              text: checked.text,
+              museStatus: true,
+              episodeBoard: checked.episodeBoard,
+            }
+          : {
+              text: noPerformance,
+              museStatus: true,
+              offerMusePerformance: !!facts.storyboard,
+            };
+      }
     } else if (screenplayIntent === "storyboard_status") {
       const selected = resolved?.episode;
       const source =
@@ -2378,12 +2595,33 @@ export async function runCreationTurn(id: string) {
                 ? "正在核对报价并提交本集视频…"
                 : "正在核对人物、服装、场景和原稿，计算视频费用…"
         );
-        receipt = await directEpisodeVideo(
-          input.userId,
-          target,
-          intent,
-          input.requestId
-        );
+        if (bindingProps) {
+          await renewClaim("正在复核道具图和关联范围…");
+          const checked = await readPerformanceStatus(input, run, target);
+          if (
+            !checked?.musePropKey ||
+            checked.musePropKey !== input.musePropKey
+          ) {
+            receipt = {
+              text: "道具图、分镜或审核状态已变化，请重新核对后再确认。未提交视频。",
+              museStatus: true,
+            };
+          } else {
+            receipt = await directEpisodeVideo(
+              input.userId,
+              target,
+              intent,
+              input.requestId,
+              checked.musePropKey
+            );
+          }
+        } else
+          receipt = await directEpisodeVideo(
+            input.userId,
+            target,
+            intent,
+            input.requestId
+          );
         if (full?.finalVersion)
           receipt.text = `完整剧本第 ${full.finalVersion} 版 · ${receipt.text}`;
       }
@@ -2946,12 +3184,17 @@ export async function runCreationTurn(id: string) {
       "\n\n" + choiceFallbackText(receipt.questions, !!receipt.canvasGoal);
   if (receipt.questions && screenplayIntent === "asset_images")
     screenplayIntent = "clarify";
+  // 制作回执已经产生。可选的导演调度摘要异常不能让会话滞留在处理中，也不能重放已完成的操作。
+  const summary = report && DirectorDispatchZ.safeParse(dispatchOf(report));
+  if (summary && !summary.success)
+    log.warn("导演调度摘要格式异常，保留本轮业务回执");
   const finishedDirector = finishDirectorSession(director, {
     toolCalls: directorTools(receipt, created, dispatched),
-    dispatch: report ? dispatchOf(report) : undefined,
+    dispatch: summary?.success ? summary.data : undefined,
     awaiting:
       !!receipt.questions ||
       !!receipt.clipQuestion ||
+      !!receipt.musePropKey ||
       !!receipt.pending ||
       receipt.series?.status === "awaiting_confirmation",
     ...(status === "FAILED" && { error: receipt.text }),
@@ -4762,6 +5005,7 @@ export async function readCreationConversation(
           : row.status === "PROCESSING"
             ? ("processing" as const)
             : ("queued" as const),
+    // 旧回合只展示历史结果，确认入口只由下方当前版本的复核结果提供。
     receipt: visibleReceipt(row, row.id === rows[0]?.id, run, fullScript),
     ...(row.status === "PROCESSING" && {
       activity: outputOf(row).activity,
@@ -4778,6 +5022,10 @@ export async function readCreationConversation(
       }),
     ...(directorOf(row) && { director: directorOf(row) }),
   }));
+  for (const turn of turns) {
+    if (turn.receipt?.musePropKey)
+      turn.receipt = { ...turn.receipt, musePropKey: undefined };
+  }
   // 原版与终审稿共用阅读、共享资产和独立分镜入口，首集或分批制作仍绑定原任务。
   const assetSource =
     run && !series && !productionBatches
@@ -4831,7 +5079,8 @@ export async function readCreationConversation(
   const preparing =
     latest &&
     (inputOf(latest).control === "prepare_video" ||
-      inputOf(latest).control === "preview_muse_performance") &&
+      inputOf(latest).control === "preview_muse_performance" ||
+      inputOf(latest).control === "confirm_muse_props") &&
     ["PROCESSING", "PENDING"].includes(latest.status);
   const offerRow = preparing ? rows[1] : latest;
   const offerTurn = preparing ? turns.at(-2) : latestTurn;
@@ -5012,6 +5261,59 @@ export async function readCreationConversation(
           "当时原版写作任务的回执待核对。此后已按终审稿单独提交补图。\n" +
           progress,
       };
+  }
+  // 已保存的旧查询同样走当前回执。仅更新展示，不改写历史消息或复制大段预览 JSON。
+  if (
+    run &&
+    !series &&
+    !productionBatches &&
+    offerRow?.status === "COMPLETED" &&
+    offerTurn?.receipt &&
+    !offerTurn.receipt.museRetry &&
+    !offerTurn.receipt.pending &&
+    offerTurn.id === inputOf(offerRow).requestId &&
+    inputOf(offerRow).sessionId === sessionId &&
+    outputOf(offerRow).runId === run.id &&
+    (isPerformanceQuery(offerRow) || !!offerTurn.receipt.musePerformance) &&
+    (!fullScript || fullScript.workspaceId === workspaceId || assetSource) &&
+    (!fullScript?.finalVersion ||
+      (assetSource ?? run).writingVersion === fullScript.finalVersion)
+  ) {
+    const current = await readPerformanceStatus(
+      inputOf(offerRow),
+      run,
+      assetSource ?? run
+    );
+    if (current) {
+      const previous = offerTurn.receipt;
+      const intent = outputOf(offerRow).screenplayIntent;
+      const extra =
+        intent === "storyboard_status" || intent === "asset_status"
+          ? previous.text
+          : "";
+      const order =
+        intent === "production_status" && !current.text.includes(previous.text)
+          ? previous.text
+          : "";
+      const confirmation =
+        inputOf(offerRow).control === "confirm_muse_props"
+          ? !previous.musePerformance
+            ? previous.text
+            : current.musePerformance
+              ? "已确认道具主图和用途，并关联至本场预览。"
+              : ""
+          : "";
+      offerTurn.receipt = {
+        ...current,
+        text: [confirmation, order, current.text, extra]
+          .filter(Boolean)
+          .join("\n\n"),
+        ...(intent === "storyboard_status" && {
+          href: previous.href,
+          nodeId: previous.nodeId,
+        }),
+      };
+    }
   }
   let writingNotice: AgentWritingNotice | undefined;
   let writingSnapshot: WritingSnapshot | undefined;

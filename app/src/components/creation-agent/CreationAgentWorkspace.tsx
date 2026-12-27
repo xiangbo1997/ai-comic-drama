@@ -9,6 +9,7 @@ import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
 import {
   prepareVideoMessage,
   performancePreviewMessage,
+  confirmMusePropsMessage,
   saveCanvasMessage,
   fullScriptHref,
   serialEpisodeCount,
@@ -176,6 +177,7 @@ function AccountWorkspace({
     control?: CreationControl;
     writingRequest?: AgentWritingRequest;
     quoteTurnId?: string;
+    musePropKey?: string;
     draftKey?: string;
     configId?: string;
     modelId?: string;
@@ -410,10 +412,13 @@ function AccountWorkspace({
     const quoteTurnId =
       control === "prepare_video" ||
       control === "preview_muse_performance" ||
+      control === "confirm_muse_props" ||
       control === "confirm_quote" ||
       control === "confirm_episode_assets"
         ? last?.id
         : undefined;
+    const musePropKey =
+      control === "confirm_muse_props" ? last?.receipt?.musePropKey : undefined;
     const draftKey =
       control === "save_canvas" ? snapshot?.canvasDraft?.key : undefined;
     const prior = retryRequest.current;
@@ -431,6 +436,7 @@ function AccountWorkspace({
       prior.clipSelection?.clipSec === clipSelection?.clipSec &&
       prior.clipSelection?.usageChecked === clipSelection?.usageChecked &&
       prior.quoteTurnId === quoteTurnId &&
+      prior.musePropKey === musePropKey &&
       prior.seriesId === seriesId
         ? prior
         : {
@@ -439,6 +445,7 @@ function AccountWorkspace({
             control,
             draftKey,
             quoteTurnId,
+            musePropKey,
             choiceReply,
             clipSelection,
             requestId: crypto.randomUUID(),
@@ -1451,12 +1458,33 @@ function AccountWorkspace({
                           <MusePerformance
                             plan={turn.receipt.musePerformance}
                             candidates={turn.receipt.episodeImages}
+                            confirmation={
+                              turn.receipt.musePropKey &&
+                              !turn.receipt.pending &&
+                              (last?.id === turn.id ||
+                                (activeMessage === confirmMusePropsMessage &&
+                                  priorTurn?.id === turn.id))
+                                ? {
+                                    busy:
+                                      activeMessage === confirmMusePropsMessage,
+                                    disabled: sending || pending || !!readError,
+                                    submit: () =>
+                                      void send(
+                                        confirmMusePropsMessage,
+                                        undefined,
+                                        undefined,
+                                        "confirm_muse_props"
+                                      ),
+                                  }
+                                : undefined
+                            }
                           />
                         )}
                         {turn.receipt.offerMusePerformance &&
                           !turn.receipt.pending &&
                           (last?.id === turn.id ||
-                            (activeMessage === performancePreviewMessage &&
+                            ((activeMessage === performancePreviewMessage ||
+                              activeMessage === confirmMusePropsMessage) &&
                               priorTurn?.id === turn.id)) && (
                             <button
                               type="button"

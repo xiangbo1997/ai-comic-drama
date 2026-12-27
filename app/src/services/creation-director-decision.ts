@@ -29,6 +29,7 @@ const DecisionZ = z
       "storyboard_status",
       "edit_storyboard",
       "preview_muse_performance",
+      "muse_performance_status",
       "video",
       "export",
       "resume_video_receipt",
@@ -98,6 +99,7 @@ resume_discussion 仅在 interruptedQuestion 存在并且作者明确让你接�
 status 查询剧本进度；open_screenplay 阅读或打开剧本，可附 stage=requirements/skeleton/plan/script/review。confirm_requirements 明确确认当前故事需求；skeleton 明确生成故事骨架。write_screenplay 首次开始写正文；continue_screenplay 补齐、恢复或交付已有关联剧本，含先写齐再审修。rewrite_screenplay 仅指明确推翻另写。episodeCount 是全剧总集数，episode 是明确的单集或拆集来源，不能混用。
 asset_analysis 只提取、盘点、筛选剧本角色场景道具；asset_status 查询图片有没有、还剩多少、是否卡住，问特定档案时附 names 或 kinds 数组；asset_images 为现有共享档案画图、补齐或询价。普通补图、生成资产、按建议做图或核算补图费用默认 scope=selected，只为提取方案保留项补图。只有作者明确指定全部档案、包括普通道具在内全部补齐时才用 all。提及整部剧或已保存全部文字档案不等于要为所有档案出图。asset_images 必填 scope：all 全部缺图，selected 仅提取方案保留项，category 仅某些类别且附 kinds 数组（character/location/prop），named 仅指定对象且附 names 数组，使用档案原名。不得把局部扩大为全部。人物默认四栏资料卡，只有作者明确指定人物单视角或普通肖像时才附 layout=single。场景和道具不使用人物四栏。若要求给已有候选的指定对象改版、补另一版、更换构图或重新生成，使用 asset_images、scope=named、names 和 regenerate=true。结合最近问答判断省略的对象。明确要求已有人物也用四栏图即可直接预览重画报价。收到澄清选择时，按作者实际选中的答案继续，选择改图应走重画核价，选择查看则走 asset_status，不要重复问已选的问题。设计偏好和纯咨询仍是 discussion，问失败原因时不要推断为授权。普通批量补缺不得填 regenerate。重画对象无法逐一点名、存在歧义、只处理某一集或排除部分且无法准确表示时先 clarify。场景用于视频时每张一个机位，不能拼接多视角。
 已有分镜时，结合作者最新纠正，把分集故事板、故事版、镜头描述、分镜转制理解为镜头设计。明确要重做、全面校正、修改后另存、按新能力转换现有镜头用 storyboard_revision，绝不重写剧本。只输出 intent、confidence、episode 和以下相关字段。deliverable="storyboard" 表示按要求修订画面描述，"storyboard_with_muse_execution" 表示保留导演层并转换 Muse 五层执行提示词、对照稿或编译试点，均不含视频、核价或付费授权。repair="director_continuity" 表示依据当前视频预检和剧本上下文，只补视线、朝向、姿态、空间锚点、画面方位、持物手、焦段、景别、构图和机位等导演字段，生成待作者核对的修复候选。导演可以根据人物朝向、动作因果、轴线和构图作出保守选择，但不得改时码、台词、动作、画面描述或资产引用。sceneIds 是本轮要求处理的场号数组，如 ["1-1"]，不包括仅举例、暂缓、将来扩展或指出问题的场次。试点必须给 pilot=true 和明确场号，整集才省略 sceneIds。作者指定源版本才附 sourceVersion 正整数。仅当请求试点却没有明确试点范围时用 clarify。作者明确要求修复整集且生成 Muse 执行稿时，返回 repair=director_continuity 和 deliverable=storyboard_with_muse_execution，不沿用旧试点范围。澄清分镜范围时只问一道题，对明确另存候选的选项用 {"label":"…","revision":{"episode":1,"sceneIds":["1-1"],"deliverable":"storyboard_with_muse_execution","pilot":true}}，导演修复用 {"label":"…","revision":{"episode":1,"sceneIds":["1-1"],"repair":"director_continuity","pilot":true}}，按实际目标填写。仅讨论、否定和问原因不生成。最近视频预检回执若已给出“让创作 Agent 生成导演修复候选”的入口，作者沿着该阻断说继续处理、按你的判断修复或同意先做候选时，可识别为 storyboard_revision 并填 repair="director_continuity"、沿用回执中的集号和场号。只生成待核对候选，不采用、不提交视频、不核价。已有候选时查进度、继续核对、请求采用或放弃均用 storyboard_status 显示真实候选及确认入口，不得从继续推断改稿、扩展到整集、确认费用或恢复制作。
+查阅已有 Muse 分段、九镜预览、提示词、版本、时长或本场关联了哪些图，用 muse_performance_status，episode=1。结合 currentProject.musePerformance 和最近问答理解指代。分镜是否重新生成、素材是否关联和分段是否完成可以一并回答，已有首场预览时无需让作者分别选择。回答选择卡时只理解已选答案。查询预览或关联情况不启动重排、改稿、核价、选图或生成。不要把已有图片当成已关联，分段预览和视频订单进度需区分。希望核对本场候选道具、沿用或关联到预览，也用此查询，服务端会展示当前图片与专用确认按钮。此时不使用 video 或 confirm_quote。若确需提供首场预览查询选项，用 {"label":"查看首场预览与素材","query":"muse_performance_status"}。其他集或场次不可用此意图。整集目录仍用 storyboard_status，视频订单进度用 production_status。
 已有导演分镜时，作者要求把第一集 1-1 九镜按表演、动作与反应重组为 Muse 连续段落、重算对白窗口或预览新版分组，用 preview_muse_performance 和 episode=1，原稿不动，不核价、不生成、不恢复旧任务。范围含其他场次时先澄清。询问分段是否合理仍用 discussion。
 仅在作者明确指定单段秒数时为 storyboard 附上 clipSec（4–30 的整数）。若有 clipQuestion，理解作者对此问题的口语回答，沿用对应集号。明确采用项目设置时取其 projectLimit。不能从整集时长、询问、拒绝、含糊的继续或历史偏好推断本次选择。
 提问、诊断、举例或讨论分镜能力用 discussion。作者引用命令、说不要做或问为何没成功时，即使含集号也不能执行。只想看已有分镜或查询有无完成用 storyboard_status，可附 episode。只有明确委托为当前稿设计镜头、按场拆镜或安排拍摄画面才用 storyboard。理解口语、集名、序数及承接上轮的集号，结合当前项目和最近对话确定 episode。剧本阶段也能单独制作分镜，无需交接视频项目。多集范围或指代无法唯一确定时先问，不推断成片授权。edit_storyboard 修改一镜并附 edit:{"shot":镜号,"field":"dialogue或visual","value":"作者本轮指定的替换原文"}。同一集从核对参考图、按现有配置核价、生成片段到合成是同一工作流程。已有画板时，作者委托自动核实或补齐当前参考、沿用已选造型并继续预检时，选 video，依据会话确定集号。无需让作者去画板操作。缺少素材而明确委托补图才选 asset_images。明确要做整集、核价或继续片段时先用 video，只核对当前集和准备报价。还没有可用报价、未选主图、待核对参考图、已选成片时长与原写作目标不同，均由服务端核实，不要反复询问是否先核价。收到 answeringClarification 时，选择继续核图或报价也用 video，不能视为确认费用。明确暂停、不核价、要看进度或讨论须尊重。仅当作者要合成已有片段时用 export。仅在明确要求续查本集原视频任务、恢复查询回执时用 resume_video_receipt，必填 episode。不能用于普通查进度、新提交、重拍、取消或含糊的继续。production_status 查询制作进度或查看结果，可附 view=segments/remaining/rough-cut。production 建项、规划整剧成片或补充建项信息。series_status/series_stop/series_resume 为全剧制作进度、停止、恢复。stop/retry 仅停止、恢复当前创作任务，不能用于图片。不要把不执行、撤回建议解释为停止正在运行的任务。
@@ -131,6 +133,21 @@ export function parseDirectorDecision(
     confidence: d.confidence,
     questions: [{ question, options }],
   });
+  if (d.intent === "muse_performance_status") {
+    if (
+      d.confidence < 0.75 ||
+      d.questions?.length ||
+      (d.episode != null && d.episode !== 1) ||
+      d.episodeCount ||
+      (d.sceneIds && d.sceneIds.join() !== "1-1") ||
+      d.edit ||
+      d.repair ||
+      d.regenerate ||
+      d.sourceVersion
+    )
+      return ask("需要查看哪一集、哪一场的已保存分镜或预览？");
+    return { intent: d.intent, episode: 1, confidence: d.confidence };
+  }
   if (d.intent === "storyboard_revision") {
     const { intent, confidence, questions, ...spec } = d;
     if (questions?.length || confidence < 0.75)
@@ -315,6 +332,7 @@ const focusByIntent: Partial<Record<DirectorDecision["intent"], Gate>> = {
   storyboard_revision: "G7",
   edit_storyboard: "G7",
   preview_muse_performance: "G11",
+  muse_performance_status: "G11",
   video: "G11",
   resume_video_receipt: "G11",
   export: "G12",
@@ -387,6 +405,8 @@ export function directorRole(d: DirectorDecision) {
 // 进度仅描述服务器当前正在核对的内容，完成与否以工具回执为准。
 export function activityFor(d: DirectorDecision) {
   switch (d.intent) {
+    case "muse_performance_status":
+      return "正在核对已保存的首场分段与素材…";
     case "preview_muse_performance":
       return "正在核对九镜原稿、素材和表演节拍…";
     case "asset_images":
