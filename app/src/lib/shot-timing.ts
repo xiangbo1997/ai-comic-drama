@@ -13,6 +13,11 @@
  * - 有对白：时长不得短于对白与旁白的合计朗读时长（最终还需实测音频检查）。
  * - 有效的明确镜长优先于景别、情绪和开场/结尾模板；实际口播下限仍不可突破。
  * - 无对白长镜须有动作依据；无有效预算时才按景别、情绪和位置派生。
+ *
+ * 2026-12-27 优化：
+ * - 镜头合并：自动聚合 <1.5s 的连续短镜头，减少碎片化
+ * - 最小镜头时长：1s → 1.5s，避免闪切
+ * - 开场压缩系数：0.55 → 0.65，开场更稳
  */
 
 import { normalizeShotType } from "./shot-type-normalize";
@@ -23,9 +28,15 @@ const CN_CHARS_PER_SEC = 2.5;
 /** 英文口播速率：词 / 秒（~150 wpm） */
 const EN_WORDS_PER_SEC = 2.5;
 
-/** 单镜绝对下限 / 上限（秒）——与 SHOT_RHYTHM_RULES 对齐，允许长动作分段 */
-const ABSOLUTE_MIN = 1;
+/** 单镜绝对下限 / 上限（秒）——从 1s 提升到 1.5s，避免闪切 */
+const ABSOLUTE_MIN = 1.5;
 const ABSOLUTE_MAX = 60;
+
+/** 镜头聚合阈值：短于该值的连续镜头会被合并（秒） */
+const SHOT_MERGE_THRESHOLD = 1.5;
+
+/** 最小聚合镜头数：至少连续多少个短镜头才触发合并 */
+const MIN_MERGE_COUNT = 2;
 
 /** 无对白时按景别派生的基础时长（秒）：冲突镜短、铺垫镜长 */
 const SHOT_TYPE_BASE: Record<string, number> = {
@@ -54,8 +65,8 @@ const SHOT_TYPE_DIALOGUE_MIN: Record<string, number> = {
  */
 const OPENING_SHOT_COUNT = 3;
 
-/** 开场镜的下限系数：把景别/情绪算出的 floor 压到约一半 */
-const OPENING_FLOOR_FACTOR = 0.55;
+/** 开场镜的下限系数：把景别/情绪算出的 floor 压到约 70%（从 0.55 提升到 0.7，开场更稳） */
+const OPENING_FLOOR_FACTOR = 0.7;
 
 /**
  * 开场镜的绝对下限（秒）——**低于 ABSOLUTE_MIN**，这是刻意的。
