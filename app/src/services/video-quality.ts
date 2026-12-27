@@ -177,7 +177,7 @@ async function source(userId: string, projectId: string, target: Target) {
       contentHash: result.contentHash!,
       inputHash,
       aspectRatio: card.aspectRatio,
-      targetSeconds: card.duration,
+      targetSeconds: result.snapshot.museRequestSeconds ?? card.duration,
       silentPicture,
       dialogueWindows: silentPicture ? [] : dialogueWindows,
       dialogue:

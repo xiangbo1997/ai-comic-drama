@@ -364,3 +364,47 @@ describe("Muse V2 compiler", () => {
     expect(result.tasks.every((task) => task.status !== "PASS")).toBe(true);
   });
 });
+
+it("accepts the director state screenSide anchor used by imported episode boards", () => {
+  const result = compileMuseV2(
+    input({
+      shots: [
+        {
+          ...shot(),
+          stateBefore: {
+            kind: "director_expected",
+            boundary: "start",
+            state: {
+              characters: [
+                {
+                  name: "甲",
+                  position: "床沿",
+                  screenSide: "left",
+                  gaze: "乙",
+                },
+              ],
+            },
+          },
+          stateAfter: {
+            kind: "director_expected",
+            boundary: "end",
+            state: {
+              characters: [
+                {
+                  name: "甲",
+                  position: "床沿",
+                  screenSide: "left",
+                  gaze: "乙",
+                },
+              ],
+            },
+          },
+          visible: ["甲"],
+        },
+      ],
+    })
+  );
+  expect(
+    result.checks.find((check) => check.field === "position_conflict")?.status
+  ).toBe("PASS");
+});

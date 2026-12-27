@@ -477,8 +477,17 @@ export function museExecutionIssue(
     const prefix = origin.shotId + " · ";
     if (!p || origin.endMs - origin.startMs !== lengthMs(s))
       return prefix + "导演时码与原镜不一致，请回分镜核对。";
-    if (!s.lens || !s.composition || !s.position || !s.size)
-      return prefix + "请补充焦距、景别、构图及机位。";
+    const optionalLens =
+      origin.episodeId === "1" &&
+      origin.sceneId === "1-1" &&
+      /^1-1\/S[1-9]$/u.test(origin.shotId);
+    if ((!s.lens && !optionalLens) || !s.composition || !s.position || !s.size)
+      return (
+        prefix +
+        (optionalLens
+          ? "请补充景别、构图及机位。"
+          : "请补充焦距、景别、构图及机位。")
+      );
     const score = museShotAssessment(s);
     if (score.requiredMs > lengthMs(s)) return prefix + score.reasons.at(-1);
     const lines = museShotLines(s, origin.shotId);

@@ -1,3 +1,5 @@
+import { compilePilotExecution } from "@/lib/muse-v2-execution";
+import { compileVideoBoardPrompt } from "@/lib/video-board-references";
 import { describe, expect, it } from "vitest";
 import { compileMuseV2Card } from "@/lib/muse-v2-card-adapter";
 import type { VideoBoardCard } from "@/lib/video-board";
@@ -140,4 +142,130 @@ describe("Muse V2 VideoBoard adapter", () => {
     ).toBe(true);
     expect(result?.formalEligible).toBe(false);
   });
+});
+
+it("只自动复用已核对的同人四栏图，保留素材和原稿", () => {
+  const value = card();
+  value.shotSources![0].sceneId = "1-1";
+  value.shotSources![0].episodeId = "1";
+  Object.assign(value.references[1], {
+    purpose: "主参考",
+    revisionId: "rev",
+    variantId: "var",
+  });
+  const shot = value.direction!.shots[0];
+  shot.referenceIds = ["person-ref", "room-ref"];
+  const options = { verifiedSheetMediaIds: new Set(["media-wxl"]) };
+  const original = structuredClone(value);
+  const result = compileMuseV2Card(value, options)!;
+  expect(
+    result.tasks[0].references
+      .filter((r) => r.mediaId === "media-wxl")
+      .map((r) => r.purpose)
+  ).toEqual(["identity", "costume"]);
+  expect(value).toEqual(original);
+  expect(result.submissionAuthorized).toBe(false);
+  expect(compileMuseV2Card(value, options)).toEqual(result);
+  shot.continuityPlan!.characterReferences = [
+    { characterId: "wxl", costumeReferenceIds: ["special"] },
+  ];
+  expect(compileMuseV2Card(value, options)?.formalEligible).toBe(false);
+});
+it("画板对白不能自行证明与原稿一致，核对时阻断改字、漏句和声源变化", () => {
+  const value = card();
+  const shot = value.direction!.shots[0];
+  Object.assign(shot.continuityPlan!, {
+    dialogue: "原句。",
+    speakerId: "wxl",
+    speaker: "王秀兰",
+    sourceLine: 6,
+  });
+  const line = {
+    id: "a",
+    speakerId: "wxl",
+    speakerName: "王秀兰",
+    text: "原句。",
+    sourceLine: 6,
+    delivery: "onscreen" as const,
+    lipSync: true,
+  };
+  const check = (options: Parameters<typeof compileMuseV2Card>[1]) =>
+    compileMuseV2Card(value, options)?.checks.find(
+      (c) => c.field === "dialogue_exact"
+    )?.status;
+  expect(check({})).toBe("PENDING");
+  const options = { scriptDialogueByShot: { "1-1/S1": [line] } };
+  expect(check(options)).toBe("PASS");
+  for (const delta of [
+    { text: "改词。" },
+    { speakerId: "different" },
+    { delivery: "offscreen" as const },
+    { sourceLine: 9 },
+  ]) {
+    expect(
+      check({ scriptDialogueByShot: { "1-1/S1": [{ ...line, ...delta }] } })
+    ).toBe("FAIL");
+  }
+  shot.continuityPlan!.dialogue = undefined;
+  expect(check(options)).toBe("FAIL");
+});
+it("用角色 ID 对齐亲属称谓，不让说话人同时闭口", () => {
+  const value = card();
+  const shot = value.direction!.shots[0];
+  Object.assign(shot.continuityPlan!, {
+    speakerId: "sun",
+    speaker: "嫂子",
+    dialogue: "你先垫。",
+    sourceLine: 9,
+    cast: [{ id: "sun", name: "孙丽", aliases: ["嫂子"] }],
+    visible: ["孙丽", "王建国", "王秀兰"],
+  });
+  const prompt = compileMuseV2Card(value)?.tasks[0].prompt;
+  expect(prompt).toContain("孙丽画内对白，口型同步");
+  expect(prompt).toContain("王建国、王秀兰闭口");
+  expect(prompt).not.toMatch(
+    /孙丽、王建国、王秀兰闭口|画面left|画面right|right手/u
+  );
+});
+
+it("S4 核价与执行沿用同一附件和时长，证据缺失不输出执行稿", () => {
+  const value = card();
+  Object.assign(value.shotSources![0], {
+    episodeId: "1",
+    sceneId: "1-1",
+    shotId: "1-1/S4",
+  });
+  Object.assign(value.references[1], { revisionId: "rev", variantId: "var" });
+  value.direction!.shots[0].referenceIds = ["person-ref", "room-ref"];
+  const compiled = compileVideoBoardPrompt("@病房 @王秀兰", value.references, {
+    compilerVersion: "video-board-muse-v6",
+  });
+  compiled.submissionPrompt = compiled.compiledPrompt + "\n保持自然光。";
+  const before = structuredClone(value);
+  const evidence = {
+    scriptDialogueByShot: { "1-1/S4": [] },
+    sheetMediaIds: ["media-wxl"],
+  };
+  const execution = compilePilotExecution(value, compiled, evidence);
+  expect(execution.result?.formalEligible).toBe(true);
+  expect(execution.result?.tasks[0]).toMatchObject({
+    directorDuration: 5000,
+    generationDuration: 5800,
+    editDuration: 5000,
+    actualState: null,
+  });
+  expect(execution.seconds).toBe(6);
+  expect(execution.submissionPrompt?.match(/@Image\d+/gu)).toEqual([
+    "@Image1",
+    "@Image2",
+  ]);
+  expect(execution.submissionPrompt).toContain("保持自然光。");
+  expect(value).toEqual(before);
+  expect(compilePilotExecution(value, compiled, evidence)).toEqual(execution);
+  const missing = compilePilotExecution(value, compiled, {
+    ...evidence,
+    sheetMediaIds: [],
+  });
+  expect(missing.result?.formalEligible).toBe(false);
+  expect(missing.submissionPrompt).toBeUndefined();
 });

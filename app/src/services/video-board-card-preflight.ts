@@ -1,3 +1,8 @@
+import {
+  compilePilotExecution,
+  type MusePilotEvidence,
+} from "@/lib/muse-v2-execution";
+import { readMusePilotEvidence } from "./muse-v2-pilot-evidence";
 import { getUserVideoConfig } from "@/lib/ai-config";
 import { prisma } from "@/lib/prisma";
 import { getVideoTierCosts } from "@/lib/system-config";
@@ -13,18 +18,18 @@ import { getVideoModelCapability } from "@/services/ai/video-capabilities";
 import { resolveAssetVideoModel } from "@/services/assets/shot-video";
 import { estimateVideoCost } from "@/services/generation/video-segmenter";
 import { WritingHttpError } from "@/services/screenplay/errors";
-import {
-  compileMuseV2Card,
-  isMuseV2PilotCard,
-} from "@/lib/muse-v2-card-adapter";
+import { isMuseV2PilotCard } from "@/lib/muse-v2-card-adapter";
 
 /** 同次预检或提交只读取一次相同模型和积分档位。密钥只在本次请求内供生成使用。 */
 export function createVideoBoardCardPreflight(
   userId: string,
   cards: readonly VideoBoardCard[],
-  defaultConfigId?: string
+  defaultConfigId?: string,
+  projectId?: string,
+  selectedCards: readonly VideoBoardCard[] = cards
 ) {
   // 按原顺序保留未选中的前镜作为证据，阻断理由只归属实际受影响的卡。
+  let evidence: ReturnType<typeof readMusePilotEvidence> | undefined;
   const continuity = continuityBlockers(cards);
   const models = new Map<
     string | undefined,
@@ -75,7 +80,8 @@ export function createVideoBoardCardPreflight(
       return { input, prepared: null };
     }
     let compiled: ReturnType<typeof compileVideoBoardCardPrompt> | undefined;
-    let museV2: ReturnType<typeof compileMuseV2Card> = null;
+    let pilotEvidence: MusePilotEvidence | undefined;
+    let seconds = card.duration;
     try {
       compiled = compileVideoBoardCardPrompt(card, config.protocol);
       input.references =
@@ -92,20 +98,56 @@ export function createVideoBoardCardPreflight(
       );
     }
     if (config.protocol === "muse2api" && isMuseV2PilotCard(card)) {
-      museV2 = compileMuseV2Card(card, { preview: true });
-      input.museV2 = museV2;
-      if (museV2) {
-        const failed = museV2.checks.find((check) => check.status === "FAIL");
-        const pending = museV2.checks.find(
-          (check) => check.status === "PENDING"
-        );
-        input.capabilityIssue = failed
-          ? `Muse V2 质量检查失败，${failed.field}。`
-          : pending
-            ? `Muse V2 仍有待核对项，${pending.field}。`
-            : "本阶段仅展示 Muse V2 预览，确认九镜结果后才允许提交生成。";
+      try {
+        const verified = projectId
+          ? await (evidence ??= readMusePilotEvidence(
+              userId,
+              projectId,
+              selectedCards
+            ))
+          : undefined;
+        if (
+          !verified ||
+          card.shotSources?.some(
+            (s) => !verified.scriptDialogueByShot[s.shotId]
+          )
+        ) {
+          input.inputIssues.push("未能核实本镜对应的剧本版本和原始对白。");
+        } else if (compiled) {
+          const attached = new Set(compiled.attachments.map((r) => r.mediaId));
+          pilotEvidence = {
+            scriptDialogueByShot: Object.fromEntries(
+              card.shotSources!.map((s) => [
+                s.shotId,
+                verified.scriptDialogueByShot[s.shotId],
+              ])
+            ),
+            sheetMediaIds: [...verified.verifiedSheetMediaIds]
+              .filter((id) => attached.has(id))
+              .sort(),
+          };
+          const execution = compilePilotExecution(
+            card,
+            compiled,
+            pilotEvidence
+          );
+          const museV2 = execution.result;
+          input.museV2 = museV2;
+          seconds = execution.seconds ?? card.duration;
+          if (execution.submissionPrompt)
+            compiled.submissionPrompt = execution.submissionPrompt;
+          if (!museV2?.formalEligible) {
+            const issue =
+              museV2?.checks.find((c) => c.status === "FAIL") ??
+              museV2?.checks.find((c) => c.status === "PENDING");
+            input.inputIssues.push(
+              issue?.reason ?? "导演分镜或关键素材不完整，无法完成 Muse 复核。"
+            );
+          }
+        }
+      } catch {
         input.inputIssues.push(
-          "当前阶段仅允许查看 Muse V2 预览，不会提交真实生成任务。"
+          "剧本或定妆图版本未能核实，请在对话中重新核价。"
         );
       }
     }
@@ -115,6 +157,7 @@ export function createVideoBoardCardPreflight(
       return { input, prepared: null };
 
     // 普通参考图、起画图和前卡尾帧的可用性由实际通道决定。
+    if (pilotEvidence) input.museRequestSeconds = seconds;
     const { hasStart, issue } = videoBoardInputCheck(card, compiled, config);
     if (issue) {
       input.capabilityIssue = issue;
@@ -141,14 +184,17 @@ export function createVideoBoardCardPreflight(
     try {
       prices ??= getVideoTierCosts();
       const cost = estimateVideoCost(
-        card.duration,
+        seconds,
         getVideoModelCapability(config.protocol ?? "", config.model),
         await prices
       );
       if (!Number.isSafeInteger(cost) || cost < 0)
         throw new Error("积分档位无效");
       input.estimatedCredits = cost * (card.candidateCount ?? 1);
-      return { input, prepared: { config, configId, compiled, cost } };
+      return {
+        input,
+        prepared: { config, configId, compiled, cost, pilotEvidence, seconds },
+      };
     } catch {
       // 未知报价保留为空，禁止将无法读取的积分档位按零元提交。
       return { input, prepared: null };

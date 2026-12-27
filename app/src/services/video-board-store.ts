@@ -149,7 +149,11 @@ async function assets(
   });
 }
 // 来源只读事务内生成的交接回执，不信任客户端草稿或作品标题。
-async function readEpisodeSource(userId: string, projectId: string, db: Db) {
+export async function readEpisodeSource(
+  userId: string,
+  projectId: string,
+  db: Db
+) {
   if (!projectId.startsWith(EPISODE_BOARD_PREFIX)) return undefined;
   const rows = await db.$queryRaw<
     Array<{ receipt: EpisodeBoardSource }>

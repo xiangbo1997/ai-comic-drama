@@ -94,7 +94,8 @@ export async function readVideoBoardPreflight(
   const inspect = createVideoBoardCardPreflight(
     userId,
     selectedCards,
-    board.document.defaults.videoConfigId
+    board.document.defaults.videoConfigId,
+    projectId
   );
   const cards = await Promise.all(
     selectedCards.map(async (card) => {

@@ -110,7 +110,12 @@ export async function quoteNativeRetake(
     if (!card || card.videoConfigId || (card.candidateCount ?? 1) !== 1) return;
     cards.push(withEpisodeMentions(card, segments[i].shots));
   }
-  const inspect = createVideoBoardCardPreflight(userId, cards);
+  const inspect = createVideoBoardCardPreflight(
+    userId,
+    cards,
+    undefined,
+    projectId
+  );
   for (const card of cards) {
     const { cost } = requireVideoBoardCardPreflight(await inspect(card));
     budget += cost;

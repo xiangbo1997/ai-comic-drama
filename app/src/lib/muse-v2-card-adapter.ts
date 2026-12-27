@@ -1,7 +1,8 @@
 import type { VideoBoardCard } from "./video-board";
 import type { VideoBoardShot } from "./video-board-direction";
+import { verifiedCostumes } from "./muse-v2-reference-repair";
 import { resolveIdentity } from "./episode-identity";
-import { museShotLines } from "./muse-task-planner";
+import { museShotLines, museSpeaker } from "./muse-task-planner";
 import { MUSE_MAX_SECONDS, MUSE_MIN_SECONDS } from "./muse2api-settings";
 import { compileMuseV2, type MuseV2CompileResult } from "./muse-v2-compiler";
 import type {
@@ -15,6 +16,7 @@ import type {
 
 export type MuseV2CardOptions = {
   preview?: boolean;
+  verifiedSheetMediaIds?: ReadonlySet<string>;
   generationDurationMs?: Record<string, number>;
   editDurationMs?: Record<string, number>;
   scriptDialogueByShot?: Record<string, MuseV2DialogueLine[]>;
@@ -182,7 +184,22 @@ function mapAction(shot: VideoBoardShot): MuseV2Action[] {
   if (!text?.trim()) return [];
   const visible = shot.continuityPlan?.visible ?? [];
   const actor = visible.find((name) => text.includes(name)) ?? visible[0];
-  const prop = stateProps(shot).find((item) => text.includes(item.name));
+  const prop = stateProps(shot).find(
+    (item) =>
+      text.includes(item.name) &&
+      shot.stateBefore?.props.some(
+        (before) =>
+          before.instanceId === item.instanceId &&
+          shot.stateAfter?.props.some(
+            (after) =>
+              after.instanceId === before.instanceId &&
+              (after.holder !== before.holder ||
+                after.position !== before.position ||
+                after.hand !== before.hand ||
+                after.handover)
+          )
+      )
+  );
   return [
     {
       id: `${shot.continuityPlan?.sourceLine ?? "shot"}/action`,
@@ -210,7 +227,10 @@ export function museV2InputFromCard(
   const sourceHash = first.sourceBasis ?? "0".repeat(64);
   const shots = direction.shots.map((shot, index) => {
     const source = sources[index]!;
-    const lines = museShotLines(shot, source.shotId).map(mapLine);
+    const lines = museShotLines(shot, source.shotId).map((line) => ({
+      ...mapLine(line),
+      speakerName: museSpeaker(shot, line),
+    }));
     const visible =
       shot.continuityPlan?.visible ??
       shot.stateBefore?.characters.map((person) => person.name) ??
@@ -254,6 +274,11 @@ export function museV2InputFromCard(
       performanceMs: shot.continuityPlan?.performanceMs,
     };
   });
+  const assets = buildAssets(card, direction.shots);
+  if (options.verifiedSheetMediaIds && isMuseV2PilotCard(card))
+    assets.push(
+      ...verifiedCostumes(card, assets, options.verifiedSheetMediaIds)
+    );
   return {
     source: {
       cardId: card.id,
@@ -266,9 +291,15 @@ export function museV2InputFromCard(
       location: direction.shots[0]?.stateBefore?.background,
       keyLight: direction.shots[0]?.stateBefore?.light,
     },
-    assets: buildAssets(card, direction.shots),
+    assets,
     shots,
-    channel: { minSeconds: MUSE_MIN_SECONDS, maxSeconds: MUSE_MAX_SECONDS },
+    channel: {
+      minSeconds:
+        shots.length > 1 && card.generationPlan?.tasks.length === 1
+          ? 0.001
+          : MUSE_MIN_SECONDS,
+      maxSeconds: MUSE_MAX_SECONDS,
+    },
   };
 }
 
@@ -280,10 +311,25 @@ export function compileMuseV2Card(
   return input ? compileMuseV2(input, { preview: options.preview }) : null;
 }
 
-export function isMuseV2PilotCard(card: VideoBoardCard) {
-  const shotIds = card.shotSources?.map((source) => source.shotId) ?? [];
+function pilotShot(source: NonNullable<VideoBoardCard["shotSources"]>[number]) {
   return (
-    shotIds.length > 0 &&
-    shotIds.every((shotId) => /^1-1\/S[1-9]\d*$/u.test(shotId))
+    source.episodeId === "1" &&
+    source.sceneId === "1-1" &&
+    /^1-1\/S[1-9]$/u.test(source.shotId)
   );
+}
+export function isMuseV2PilotCard(card: VideoBoardCard) {
+  return !!card.shotSources?.length && card.shotSources.every(pilotShot);
+}
+
+// 一段可能包含多个原镜。混入其他场次、漏镜或重复时不得回退为整集报价。
+export function museV2PilotScope(cards: readonly VideoBoardCard[]) {
+  const selected = cards.filter((c) => c.shotSources?.some(pilotShot));
+  if (!selected.length) return "none";
+  const ids = selected.flatMap((c) => c.shotSources!.map((s) => s.shotId));
+  return selected.every(isMuseV2PilotCard) &&
+    ids.length === 9 &&
+    ids.every((id, i) => id === "1-1/S" + (i + 1))
+    ? "complete"
+    : "incomplete";
 }

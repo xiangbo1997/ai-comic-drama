@@ -117,12 +117,19 @@ function stateText(state: MuseV2State) {
     const item = person as Record<string, unknown>;
     const name = typeof item.name === "string" ? item.name : "人物";
     const position = typeof item.position === "string" ? item.position : "";
+    const side = item.screen ?? item.screenSide;
     const screen =
-      typeof item.screen === "string"
-        ? `画面${item.screen}`
-        : typeof item.screenSide === "string"
-          ? `画面${item.screenSide}`
-          : "";
+      side === "left"
+        ? "画左"
+        : side === "right"
+          ? "画右"
+          : side === "center"
+            ? "画中"
+            : side === "out"
+              ? "画外"
+              : typeof side === "string"
+                ? side
+                : "";
     const gaze =
       typeof item.gazeTarget === "string"
         ? `视线看向${item.gazeTarget}`
@@ -145,7 +152,13 @@ function stateText(state: MuseV2State) {
             : "";
     const hand =
       typeof item.hand === "string" && item.hand !== "unknown"
-        ? `${item.hand}手`
+        ? item.hand === "left"
+          ? "左手"
+          : item.hand === "right"
+            ? "右手"
+            : item.hand === "both"
+              ? "双手"
+              : item.hand
         : "";
     const position = typeof item.position === "string" ? item.position : "";
     const status = typeof item.state === "string" ? item.state : "";
@@ -155,10 +168,7 @@ function stateText(state: MuseV2State) {
         .join("，"),
     ];
   });
-  const background =
-    typeof value.background === "string" ? value.background : "";
-  const light = typeof value.light === "string" ? value.light : "";
-  return [...people, ...objects, background, light]
+  return [...people, ...objects]
     .filter(Boolean)
     .map(cleanText)
     .filter(Boolean)
@@ -249,6 +259,7 @@ function uniqueActions(actions: MuseV2Action[]) {
 function lineKey(line: MuseV2DialogueLine) {
   return [
     line.speakerId,
+    line.sourceLine,
     dialogueText(line),
     line.delivery,
     line.lipSync ? "1" : "0",
@@ -262,7 +273,7 @@ function compareDialogue(
 ): MuseV2QualityCheck {
   if (!muse.length && !script?.length && !director?.length)
     return { field: "dialogue_exact", status: "PASS", reason: "本镜无对白" };
-  if (!script?.length || !director?.length)
+  if (!script || !director)
     return {
       field: "dialogue_exact",
       status: "PENDING",
@@ -555,7 +566,7 @@ function continuityChecks(shot: MuseV2Shot) {
     Array.isArray(state.props) ? state.props : []
   ) as Record<string, unknown>[];
   const missingPosition = characters.some(
-    (person) => !person.position || !person.screen
+    (person) => !person.position || !(person.screen || person.screenSide)
   );
   const duplicatePosition = states.some((state) => {
     const people = (
@@ -569,7 +580,8 @@ function continuityChecks(shot: MuseV2Shot) {
             person.position &&
             other.position &&
             person.position === other.position &&
-            person.screen === other.screen
+            (person.screen ?? person.screenSide) ===
+              (other.screen ?? other.screenSide)
         )
     );
   });
@@ -649,7 +661,9 @@ function chooseMode(
   const propAction = actions.some(
     (action) =>
       !!action.propInstanceId ||
-      /递|推|接|拿|放|握|交|持|单据|手机|道具/u.test(actionText(action))
+      /递出|递向|递给|推回|接过|交接|转交|松手|拿起|放下|揣进|收回|抽回|翻页/u.test(
+        actionText(action).replace(/[^，。；]*后(?:的|保持)[^，。；]*/gu, "")
+      )
   );
   const tags = [...(shot.riskTags ?? [])];
   if (people > 2 && !tags.includes("multi_person")) tags.push("多人同框");
@@ -691,16 +705,32 @@ function buildLayers(
     env.weather,
     env.atmosphere,
     env.keyLight,
-    env.ambientSound,
   ]
     .map((value) => cleanText(value))
     .filter(Boolean)
     .join("，");
   const references = refs
-    .map(
-      (ref) =>
-        `${ref.name}的${ref.purpose === "identity" ? "人物身份" : ref.purpose === "costume" ? "当前服装" : ref.purpose === "space" ? "空间" : "关键道具"}参考图`
-    )
+    .flatMap((ref) => {
+      const paired = refs.some(
+        (other) =>
+          other.assetId === ref.assetId &&
+          other.mediaId === ref.mediaId &&
+          other.purpose ===
+            (ref.purpose === "identity" ? "costume" : "identity")
+      );
+      if (ref.purpose === "costume" && paired) return [];
+      const role =
+        ref.purpose === "identity"
+          ? paired
+            ? "身份与服装"
+            : "人物身份"
+          : ref.purpose === "costume"
+            ? "当前服装"
+            : ref.purpose === "space"
+              ? "空间"
+              : "关键道具";
+      return [ref.name + "的" + role + "参考图"];
+    })
     .join("，");
   const camera = shot.camera
     ? [
@@ -725,15 +755,21 @@ function buildLayers(
   const performance = [
     initialState && `初始状态：${initialState}`,
     actionDescription && `动作：${actionDescription}`,
-    stateDelta && `动作结果：${stateDelta}`,
   ]
     .filter(Boolean)
     .join("。 ");
   const visibleNames = shot.visible.map((person) =>
     displayCharacterName(person, shot)
   );
-  const speakers = new Set(lines.map((line) => line.speakerName));
-  const silent = visibleNames.filter((name) => !speakers.has(name));
+  const silent = visibleNames.filter(
+    (name, i) =>
+      !lines.some(
+        (line) =>
+          line.delivery === "onscreen" &&
+          (name === line.speakerName ||
+            visiblePersonKeys(shot, shot.visible[i]).has(line.speakerId))
+      )
+  );
   const dialogue = lines.length
     ? lines
         .map(
@@ -747,14 +783,14 @@ function buildLayers(
     shot.sound?.speakerVoice,
     shot.sound?.ambient ?? env.ambientSound,
     shot.sound?.sfx,
-    shot.sound?.music,
+    shot.sound?.music === "无" ? "无配乐" : shot.sound?.music,
   ]
     .map((value) => cleanText(value))
     .filter(Boolean)
     .join("，");
   const soundEnding = [
     sound,
-    stateText(after) && `镜头结束状态：${stateText(after)}`,
+    `镜头结束状态：${stateDelta ? stateDelta + "，其余沿用入镜状态" : stateText(after) || "保持入镜状态"}`,
   ]
     .filter(Boolean)
     .join("。 ");

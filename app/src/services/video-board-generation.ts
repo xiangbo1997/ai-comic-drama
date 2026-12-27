@@ -1,3 +1,7 @@
+import {
+  compilePilotExecution,
+  type MusePilotEvidence,
+} from "@/lib/muse-v2-execution";
 import { directorVoiceSource } from "@/lib/video-board-voice";
 import { directorShotPackets } from "@/lib/director-shot-packet";
 import { ownedMuseMedia, loadMuseMedia } from "./video-board-muse";
@@ -61,6 +65,8 @@ export const videoBoardGenerateSchema = z
 type GenerateRequest = z.infer<typeof videoBoardGenerateSchema>;
 type ResolvedImage = Awaited<ReturnType<typeof resolveVideoBoardImage>>;
 type Snapshot = {
+  pilotEvidence?: MusePilotEvidence;
+  museRequestSeconds?: number;
   card: VideoBoardCard;
   qualityPolicy?: "v1";
   directorPacket?: ReturnType<typeof directorShotPackets>;
@@ -181,6 +187,24 @@ function assertFrozenCompilation(snapshot: Snapshot) {
             compilerVersion: snapshot.compilerVersion,
           }
         );
+  if (snapshot.pilotEvidence) {
+    const execution = compilePilotExecution(
+      snapshot.card,
+      expected,
+      snapshot.pilotEvidence
+    );
+    if (
+      snapshot.protocol !== "muse2api" ||
+      !execution.result?.formalEligible ||
+      execution.seconds !== snapshot.museRequestSeconds
+    )
+      throw new WritingHttpError(
+        "Muse 任务依据或时长已变化，请重新核价。",
+        409
+      );
+    if (execution.submissionPrompt)
+      expected.submissionPrompt = execution.submissionPrompt;
+  }
   if (snapshot.repair && expected.compilerVersion === "video-board-muse-v6")
     expected.submissionPrompt += "\n" + snapshot.repair.guidance;
   if (
@@ -365,7 +389,8 @@ export async function listVideoBoardGenerations(
           ? group.snapshot.repair
           : undefined,
       cardVersion: group.cardVersion,
-      targetSeconds: group.snapshot.card.duration,
+      targetSeconds:
+        group.snapshot.museRequestSeconds ?? group.snapshot.card.duration,
       status,
       error: group.error,
       createdAt: group.createdAt.toISOString(),
@@ -506,7 +531,9 @@ export async function submitVideoBoardGeneration(
   const inspect = createVideoBoardCardPreflight(
     userId,
     document.cards,
-    document.defaults.videoConfigId
+    document.defaults.videoConfigId,
+    projectId,
+    cards as VideoBoardCard[]
   );
   const packets = document.cards.some((c) => c.generationPlan)
     ? directorShotPackets(document.cards)
@@ -527,9 +554,8 @@ export async function submitVideoBoardGeneration(
       prisma,
       true
     );
-    const { compiled, config, configId, cost } = requireVideoBoardCardPreflight(
-      await inspect(card)
-    );
+    const { compiled, config, configId, cost, pilotEvidence, seconds } =
+      requireVideoBoardCardPreflight(await inspect(card));
     if (repair && compiled.compilerVersion === "video-board-muse-v6")
       compiled.submissionPrompt += "\n" + repair.guidance;
     let parentResultId: string | undefined;
@@ -596,6 +622,7 @@ export async function submitVideoBoardGeneration(
       );
     const snapshot: Snapshot = {
       qualityPolicy: "v1",
+      ...(pilotEvidence && { pilotEvidence, museRequestSeconds: seconds }),
       ...(packets &&
         compiled.compilerVersion === "video-board-muse-v6" && {
           directorPacket: {
@@ -627,6 +654,7 @@ export async function submitVideoBoardGeneration(
       }),
       boardVersion: row.version + (revision ? 1 : 0),
       inputHash: assetHash({
+        ...(pilotEvidence && { pilotEvidence, museRequestSeconds: seconds }),
         card,
         compiled,
         resolved,
@@ -731,7 +759,7 @@ export async function submitVideoBoardGeneration(
         await validateVideoBoardReferences(
           userId,
           projectId,
-          document,
+          { ...document, cards: prepared.map(({ card }) => card) },
           db,
           true
         );
@@ -980,7 +1008,7 @@ export async function runOneVideoBoardGeneration(
       config,
       prompt: snapshot.submissionPrompt ?? snapshot.compiledPrompt,
       referencePromptCompiled: Boolean(snapshot.submissionPrompt),
-      duration: snapshot.card.duration,
+      duration: snapshot.museRequestSeconds ?? snapshot.card.duration,
       aspectRatio: snapshot.card.aspectRatio,
       trim: false,
       image: start,

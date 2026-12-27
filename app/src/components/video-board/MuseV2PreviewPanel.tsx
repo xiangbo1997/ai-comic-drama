@@ -108,7 +108,9 @@ export function MuseV2PreviewPanel({
                     ["identity", "costume"].includes(reference.purpose)
                   )
                   .map((reference) => (
-                    <li key={`${task.taskId}-${reference.assetId}`}>
+                    <li
+                      key={`${task.taskId}-${reference.assetId}-${reference.purpose}-${reference.mediaId}`}
+                    >
                       {reference.name} · {reference.purpose} ·{" "}
                       {reference.mediaId}
                     </li>
@@ -121,7 +123,9 @@ export function MuseV2PreviewPanel({
                 {task.references
                   .filter((reference) => reference.purpose === "space")
                   .map((reference) => (
-                    <li key={`${task.taskId}-${reference.assetId}`}>
+                    <li
+                      key={`${task.taskId}-${reference.assetId}-${reference.purpose}-${reference.mediaId}`}
+                    >
                       {reference.name} · {reference.mediaId}
                     </li>
                   ))}
@@ -133,7 +137,9 @@ export function MuseV2PreviewPanel({
                 {task.references
                   .filter((reference) => reference.purpose === "prop")
                   .map((reference) => (
-                    <li key={`${task.taskId}-${reference.assetId}`}>
+                    <li
+                      key={`${task.taskId}-${reference.assetId}-${reference.purpose}-${reference.mediaId}`}
+                    >
                       {reference.name} · {reference.mediaId}
                     </li>
                   ))}
