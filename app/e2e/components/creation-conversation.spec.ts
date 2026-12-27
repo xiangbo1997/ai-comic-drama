@@ -3048,3 +3048,78 @@ for (const width of [375, 1440])
       expect(posts).toEqual(["prepare_video"]);
     }
   );
+
+for (const width of [375, 1440])
+  test(
+    width + "px Muse 失败的九镜退款后可在原会话重新核价，刷新不重试",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 840 });
+      const data: CreationConversation = {
+        run: null,
+        nodes: [],
+        projects: [],
+        turns: [
+          {
+            id: "failed",
+            message: "出片了吗",
+            status: "ready",
+            receipt: {
+              text: "8 段均在提交 Muse 前失败。已退回 90 积分。",
+              prepareVideo: true,
+              museRetry: true,
+            },
+          },
+        ],
+      };
+      const posts: string[] = [];
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          const req = route.request();
+          if (req.method() === "POST") {
+            const body = req.postDataJSON();
+            posts.push(body.control);
+            data.turns.push({
+              id: body.requestId,
+              message: body.message,
+              status: "processing",
+            });
+            return route.fulfill({ status: 202, json: { id: body.requestId } });
+          }
+          return route.fulfill({ json: data });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const log = page.getByRole("log");
+      await expect(log).toContainText("已退回 90 积分");
+      await log.getByRole("button", { name: "重新核价 1-1 九镜" }).click();
+      await expect(
+        log.getByRole("button", { name: "正在核对参考图和费用…" })
+      ).toBeDisabled();
+      await expect.poll(() => posts.length).toBe(1);
+      Object.assign(data.turns[1], {
+        status: "ready",
+        receipt: {
+          text: "已重新核价。",
+          museRetry: true,
+          pending: {
+            command: "video",
+            episodeVideoHash: "reverified",
+            budget: 90,
+          },
+        },
+      });
+      await page.reload();
+      const button = log.getByRole("button", {
+        name: "确认重试 1-1 九镜 · 最多 90 积分",
+      });
+      await expect(button).toBeEnabled();
+      expect(posts).toEqual(["prepare_video"]);
+      await button.click();
+      await expect
+        .poll(() => posts)
+        .toEqual(["prepare_video", "confirm_quote"]);
+      await page.reload();
+      expect(posts).toHaveLength(2);
+    }
+  );

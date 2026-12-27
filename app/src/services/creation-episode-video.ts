@@ -1,3 +1,4 @@
+import { readPilotFailure } from "./muse-pilot-recovery";
 import {
   isMuseV2PilotCard,
   museV2PilotScope,
@@ -658,7 +659,18 @@ export async function directEpisodeVideo(
       ...receipt,
       text: warning + "请先核对旧画板的画风和声音要求，本轮未提交。",
     };
-  if (!retake && (groups.length || status)) {
+  const failure =
+    pilot && groups.length && groups.every((g) => g.status === "FAILED")
+      ? await readPilotFailure(prisma, userId, projectId)
+      : undefined;
+  const pilotRetry = failure?.key;
+  if (failure && (status || !pilotRetry))
+    return {
+      ...receipt,
+      text: failure.text,
+      ...(pilotRetry && { prepareVideo: true, museRetry: true }),
+    };
+  if (!retake && !pilotRetry && (groups.length || status)) {
     const completed = cards.filter((c) =>
       groups.some(
         (g) =>
@@ -671,6 +683,14 @@ export async function directEpisodeVideo(
       g.results.some((r) => r.status === "UNKNOWN")
     );
     const active = groups.some((g) => g.status === "PROCESSING");
+    const failed = cards.filter(
+      (c) =>
+        groups.some((g) => g.cardId === c.id && g.status === "FAILED") &&
+        !groups.some(
+          (g) =>
+            g.cardId === c.id && g.results.some((r) => r.status === "COMPLETED")
+        )
+    ).length;
     if (
       !unknown &&
       !active &&
@@ -744,6 +764,7 @@ export async function directEpisodeVideo(
       text:
         (pilot ? "第 1 集 1-1 " : `第 ${episode} 集`) +
         `已生成 ${completed}/${cards.length} 段。` +
+        (failed ? `有 ${failed} 段失败。` : "") +
         (unknown
           ? "原任务回执待核对，请先续查原任务。"
           : active
@@ -755,7 +776,7 @@ export async function directEpisodeVideo(
                   ? "本场九镜已完成，可以继续核对候选。"
                   : "请核对各段候选，确认后告诉我合成整集。"
                 : pilot
-                  ? "可在这里继续查询本场进度，未重复提交。"
+                  ? "本批已停止，未重复提交。请告诉我要核对的镜号。"
                   : "请在画板查看各段回执，未重复提交。"),
     };
   }
@@ -765,13 +786,42 @@ export async function directEpisodeVideo(
     pilotSceneIds ? { cardIds: cards.map((card) => card.id) } : undefined
   );
   const budget = retake?.budget ?? preflight.summary.estimatedCredits;
+  // 只允许本批已退款的失败记录通过历史检查，其他阻断与首次提交一致。
+  const retryReady =
+    !!pilotRetry &&
+    !!failure &&
+    failure.rows.length === cards.length &&
+    preflight.cards.length === cards.length &&
+    preflight.blockers.length === cards.length &&
+    preflight.blockers.every((b) => b.code === "GENERATION_FAILED") &&
+    preflight.cards.every(
+      (c) =>
+        c.generation?.status === "FAILED" &&
+        failure.rows.some(
+          (r) =>
+            r.cardId === c.id &&
+            r.snapshot.boardVersion === workspace.version &&
+            r.cost === c.estimatedCredits &&
+            r.snapshot.museRequestSeconds === c.museRequestSeconds
+        )
+    );
   if (
-    (!retake && preflight.status !== "ready") ||
+    pilotRetry &&
+    !retryReady &&
+    preflight.blockers.every((b) => b.code === "GENERATION_FAILED")
+  )
+    return { ...receipt, text: changed };
+  if (
+    (!retake && !retryReady && preflight.status !== "ready") ||
     budget === null ||
-    (!retake && preflight.summary.ready !== cards.length) ||
+    (!retake && !retryReady && preflight.summary.ready !== cards.length) ||
     preflight.sources.boardVersion !== workspace.version
   ) {
     if (preflight.blockers.length) {
+      if (pilotRetry)
+        preflight.blockers = preflight.blockers.filter(
+          (b) => b.code !== "GENERATION_FAILED"
+        );
       const question = directorRepairQuestion(episode, preflight);
       const missingCostumes = [
         ...new Set(
@@ -845,6 +895,7 @@ export async function directEpisodeVideo(
     retake?.revision,
     ...(pilot
       ? [
+          ...(pilotRetry ? [pilotRetry] : []),
           selectedId,
           videoConfig.configId,
           cards.map((c) => c.id),
@@ -864,7 +915,12 @@ export async function directEpisodeVideo(
     const pending = { ...base, budget, episodeVideoHash: hash };
     return {
       ...receipt,
-      text: `第 1 集 1-1 的 9 镜已通过复核，按当前编排生成 ${cards.length} 段。已核对${names.join("、")}的身份与固定服装，沿用现有素材。\nMuse 每段 1 版，最多 ${budget} 积分。仅包含本场，未提交、未扣费。`,
+      ...(pilotRetry && { museRetry: true }),
+      text:
+        (pilotRetry
+          ? "上次在提交 Muse 前失败，原费用已退回。本次是重新核价，确认后才会再次扣费。\n"
+          : "") +
+        `第 1 集 1-1 的 9 镜已通过复核，按当前编排生成 ${cards.length} 段。已核对${names.join("、")}的身份与固定服装，沿用现有素材。\nMuse 每段 1 版，最多 ${budget} 积分。仅包含本场，未提交、未扣费。`,
       musePilot: preflight.cards.map((c) => ({
         seconds: c.museRequestSeconds!,
         shots: c.museV2!.tasks.map((t) => ({
@@ -946,12 +1002,13 @@ export async function directEpisodeVideo(
       sourceId: source.id,
       document: doc,
       revision: retake?.revision,
+      pilotRetry,
     }
   );
   return {
     ...receipt,
     text: pilot
-      ? `第 1 集 1-1 的 ${cards.length} 段视频已提交，最多 ${budget} 积分。可在这里查询制作进度。`
+      ? `第 1 集 1-1 的 ${cards.length} 段视频已进入后台队列，最多 ${budget} 积分。可在这里查询制作进度。`
       : `第 ${episode} 集 ${cards.length} 段视频已提交，最多 ${budget} 积分。可打开本集画板查看每段回执，完成后核对候选并合成整集。`,
   };
 }

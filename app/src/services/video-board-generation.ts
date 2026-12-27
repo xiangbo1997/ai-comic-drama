@@ -1,3 +1,4 @@
+import { requeuePilot } from "./muse-pilot-recovery";
 import {
   compilePilotExecution,
   type MusePilotEvidence,
@@ -436,6 +437,7 @@ export async function submitVideoBoardGeneration(
     scope: string;
     document: TimedDocument;
     revision?: EpisodeRetake;
+    pilotRetry?: string;
   }
 ) {
   await requireVideoBoardProject(userId, projectId);
@@ -749,7 +751,7 @@ export async function submitVideoBoardGeneration(
               "本集画板或参考图已变化，请重新核价。",
               409
             );
-        } else {
+        } else if (!agent.pilotRetry) {
           const prior = await db.$queryRaw<
             { id: string }[]
           >`SELECT id FROM "VideoBoardGeneration" WHERE "userId"=${userId} AND "projectId"=${projectId} LIMIT 1`;
@@ -802,6 +804,19 @@ export async function submitVideoBoardGeneration(
             ? `${title} 的原任务回执未知，请先查询原任务，避免重复扣费。`
             : `${title} 已有执行中的任务，请先查看原任务。`,
           409
+        );
+      }
+      if (agent?.pilotRetry) {
+        if (revision || repair || agent.protocol !== "muse2api")
+          throw new WritingHttpError("重试范围已变化，请重新核价。", 409);
+        for (const { snapshot } of prepared) assertFrozenCompilation(snapshot);
+        return requeuePilot(
+          db,
+          userId,
+          projectId,
+          request.operationId,
+          agent.pilotRetry,
+          prepared
         );
       }
       for (const { card, snapshot, cost } of prepared) {

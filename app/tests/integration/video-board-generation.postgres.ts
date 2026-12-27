@@ -1240,3 +1240,92 @@ describe("视频画板真实PG生成契约，供应商模拟", () => {
     expect(generatePrivateShotVideo).not.toHaveBeenCalled();
   });
 });
+
+it("仅允许已全额退款且未送达通道的同批九镜按新报价整体重试", async () => {
+  const { readPilotFailure, requeuePilot } =
+    await import("@/services/muse-pilot-recovery");
+  await setup();
+  const shots = Array.from({ length: 9 }, (_, i) => ({
+    episodeId: "1",
+    sceneId: "1-1",
+    shotId: "1-1/S" + (i + 1),
+  }));
+  const cards = [shots.slice(0, 4), shots.slice(4)].map((shotSources, i) => ({
+    id: "card-" + i,
+    version: 1,
+    shotSources,
+  }));
+  const prepared: Array<Parameters<typeof requeuePilot>[5][number]> = [];
+  for (const card of cards) {
+    const group = randomUUID(),
+      candidateId = randomUUID();
+    const snapshot = {
+      card,
+      boardVersion: 1,
+      protocol: "muse2api",
+      pilotEvidence: {},
+      inputHash: randomUUID(),
+      configIdentity: "config",
+      submissionPrompt: "原文",
+      museRequestSeconds: 6,
+    };
+    prepared.push({ card, snapshot, cost: 10 });
+    await prisma.$executeRaw`INSERT INTO "VideoBoardGeneration" (id,"userId","projectId","operationId","requestHash","cardId","cardVersion",snapshot) VALUES (${group},${userId},${projectId},'creation:order','test',${card.id},1,${JSON.stringify(snapshot)}::jsonb)`;
+    await prisma.$executeRaw`INSERT INTO "VideoBoardCandidate" (id,"groupId",ordinal,cost,charged,status,error) VALUES (${candidateId},${group},0,10,false,'FAILED','导演状态或参考图已变化，请重新应用 Muse 编排后核对。')`;
+    const base = {
+      userId,
+      source: "video-board",
+      sourceId: candidateId + ":attempt:1",
+      balanceAfter: 1000,
+    };
+    await prisma.creditTransaction.createMany({
+      data: [
+        { ...base, type: "GENERATE_VIDEO", delta: -10 },
+        { ...base, type: "REFUND", delta: 10 },
+      ],
+    });
+  }
+  const read = () => readPilotFailure(prisma, userId, projectId);
+  expect(
+    await readPilotFailure(prisma, "another-user", projectId)
+  ).toBeUndefined();
+  const failure = await read();
+  expect(failure?.text).toContain("已退回 20 积分");
+  const token = failure!.key!;
+  expect(token).toBeTruthy();
+  const id = failure!.rows[0].id;
+  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET "upstreamTaskId"='upstream' WHERE id=${id}`;
+  expect((await read())?.key).toBeUndefined();
+  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET "upstreamTaskId"=null,charged=true WHERE id=${id}`;
+  expect((await read())?.key).toBeUndefined();
+  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET charged=false WHERE id=${id}`;
+  const attempt = (data: typeof prepared) =>
+    prisma.$transaction((db) =>
+      requeuePilot(db, userId, projectId, "creation:retry", token, data)
+    );
+  await expect(attempt(prepared.slice(1))).rejects.toThrow();
+  await expect(
+    attempt(prepared.map((p) => ({ ...p, cost: 30 })))
+  ).rejects.toThrow();
+  await expect(
+    attempt(
+      prepared.map((p) => ({
+        ...p,
+        snapshot: { ...p.snapshot, submissionPrompt: "已改" },
+      }))
+    )
+  ).rejects.toThrow();
+  expect(await balance()).toBe(1000);
+  await prisma.user.update({ where: { id: userId }, data: { credits: 15 } });
+  await expect(attempt(prepared)).rejects.toThrow();
+  expect(await balance()).toBe(15);
+  expect((await candidate(id)).attemptNumber).toBe(1);
+  await prisma.user.update({ where: { id: userId }, data: { credits: 1000 } });
+  await attempt(prepared);
+  expect(await balance()).toBe(980);
+  expect((await candidate(id)).attemptNumber).toBe(2);
+  expect((await read())?.key).toBeUndefined();
+  await expect(attempt(prepared)).rejects.toThrow();
+  expect(await balance()).toBe(980);
+  expect(generatePrivateShotVideo).not.toHaveBeenCalled();
+});

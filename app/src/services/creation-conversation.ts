@@ -1,3 +1,4 @@
+import { readPilotFailure } from "./muse-pilot-recovery";
 import {
   clipLimit,
   clipSelection,
@@ -4804,6 +4805,36 @@ export async function readCreationConversation(
     ["PROCESSING", "PENDING"].includes(latest.status);
   const offerRow = preparing ? rows[1] : latest;
   const offerTurn = preparing ? turns.at(-2) : latestTurn;
+  // 从实际回执恢复旧查询的失败和退款信息，读取会话时不调度生成。
+  const boardReceipt = offerTurn?.receipt?.episodeBoard;
+  if (
+    run &&
+    offerRow?.status === "COMPLETED" &&
+    outputOf(offerRow).runId === run.id &&
+    boardReceipt?.episode === 1 &&
+    boardReceipt.sceneIds?.length === 1 &&
+    boardReceipt.sceneIds[0] === "1-1" &&
+    offerTurn?.receipt &&
+    !offerTurn.receipt.pending &&
+    (offerTurn.receipt.intent?.command === "status" ||
+      (offerTurn.receipt.intent?.command === "video" &&
+        !offerTurn.receipt.questions &&
+        /已进入后台队列|已提交|已生成/u.test(offerTurn.receipt.text))) &&
+    nodes.some((n) => n.id === "video:1")
+  ) {
+    const failure = await readPilotFailure(
+      prisma,
+      userId,
+      boardReceipt.projectId
+    );
+    if (failure)
+      offerTurn.receipt = {
+        ...offerTurn.receipt,
+        text: failure.text,
+        prepareVideo: !!failure.key,
+        museRetry: !!failure.key,
+      };
+  }
   if (
     run &&
     isStandaloneScreenplay(run) &&
@@ -5378,8 +5409,24 @@ async function standaloneStoryboardNodes(
     if (!receipt) continue;
     const work = await findEpisodeWorkbench(userId, row.id, String(episode));
     if (!work || work.projectId !== receipt.projectId) continue;
-    const total = draft.scenes.flatMap((s) => s.segments).length;
-    const { groups } = await listVideoBoardGenerations(userId, work.projectId);
+    const { groups: allGroups } = await listVideoBoardGenerations(
+      userId,
+      work.projectId
+    );
+    const groups = receipt.sceneIds?.length
+      ? allGroups.filter((g) =>
+          g.shotIds.some((id) => receipt.sceneIds!.includes(id.split("/")[0]))
+        )
+      : allGroups;
+    const total =
+      receipt.sceneIds?.length && groups.length
+        ? new Set(groups.map((g) => g.cardId)).size
+        : draft.scenes
+            .filter(
+              (s) =>
+                !receipt.sceneIds?.length || receipt.sceneIds.includes(s.id)
+            )
+            .flatMap((s) => s.segments).length;
     const complete = new Set(
       groups
         .filter((g) => g.results.some((r) => r.status === "COMPLETED"))

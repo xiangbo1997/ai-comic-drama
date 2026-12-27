@@ -1634,7 +1634,9 @@ function AccountWorkspace({
                               >
                                 {activeMessage === prepareVideoMessage
                                   ? "正在核对参考图和费用…"
-                                  : prepareVideoMessage}
+                                  : turn.receipt.museRetry
+                                    ? "重新核价 1-1 九镜"
+                                    : prepareVideoMessage}
                               </button>
                             </div>
                           )}
@@ -2773,9 +2775,11 @@ function EpisodeConfirmation({
   const failed = images.some((i) => loaded[i.image] === false);
   const label = refs
     ? "已核对，确认主图及用途并关联本集"
-    : receipt.musePilot
-      ? "确认生成 1-1 九镜 · 最多 " + receipt.pending?.budget + " 积分"
-      : "确认生成本集视频 · 最多 " + receipt.pending?.budget + " 积分";
+    : receipt.museRetry
+      ? "确认重试 1-1 九镜 · 最多 " + receipt.pending?.budget + " 积分"
+      : receipt.musePilot
+        ? "确认生成 1-1 九镜 · 最多 " + receipt.pending?.budget + " 积分"
+        : "确认生成本集视频 · 最多 " + receipt.pending?.budget + " 积分";
   const working = activeMessage === label;
   return (
     <>

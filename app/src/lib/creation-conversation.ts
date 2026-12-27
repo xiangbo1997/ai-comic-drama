@@ -122,6 +122,7 @@ export type CreationReceipt = {
   intent?: CreationIntent;
   pending?: CreationIntent;
   prepareVideo?: boolean;
+  museRetry?: boolean;
   musePilot?: Array<{
     seconds: number;
     shots: Array<{
