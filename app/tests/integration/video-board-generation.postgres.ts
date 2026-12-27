@@ -1296,6 +1296,15 @@ it("仅允许已全额退款且未送达通道的同批九镜按新报价整体�
   const id = failure!.rows[0].id;
   await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET "upstreamTaskId"='upstream' WHERE id=${id}`;
   expect((await read())?.key).toBeUndefined();
+  const otherId = failure!.rows[1].id;
+  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET error='作者已在创作会话要求停止，本段在提交 Muse 前取消。' WHERE id=${otherId}`;
+  const stopped = await read();
+  expect(stopped?.text).toContain("已停止");
+  expect(stopped?.text).toContain("已退回 20 积分");
+  expect(stopped?.key).toBeUndefined();
+  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET charged=true WHERE id=${otherId}`;
+  expect((await read())?.text).toContain("退款尚未核实");
+  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET charged=false,error='导演状态或参考图已变化，请重新应用 Muse 编排后核对。' WHERE id=${otherId}`;
   await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET "upstreamTaskId"=null,charged=true WHERE id=${id}`;
   expect((await read())?.key).toBeUndefined();
   await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET charged=false WHERE id=${id}`;

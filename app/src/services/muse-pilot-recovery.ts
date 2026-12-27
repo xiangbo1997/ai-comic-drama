@@ -35,6 +35,8 @@ type Attempt = {
 };
 
 // 只接受能确定发生在发单前的失败。没有上游编号本身不足以证明没有下单。
+export const pilotCancelled =
+  "作者已在创作会话要求停止，本段在提交 Muse 前取消。";
 const localErrors = new Set([
   "导演状态或参考图已变化，请重新应用 Muse 编排后核对。",
   "生成输入与已保存的图片用途或顺序不一致，请核对后重新生成",
@@ -66,9 +68,7 @@ export async function readPilotFailure(
         !r.snapshot.pilotEvidence ||
         r.snapshot.parentResultId ||
         r.snapshot.waitingForCardId ||
-        r.status !== "FAILED" ||
-        r.sent ||
-        !localErrors.has(r.error ?? "")
+        r.status !== "FAILED"
     )
   )
     return;
@@ -87,8 +87,28 @@ export async function readPilotFailure(
     return;
   const refunded = rows.every((r) => !r.charged && r.settled);
   const total = rows.reduce((sum, r) => sum + r.cost, 0);
+  const cancelled = rows.filter(
+    (r) => !r.sent && r.error === pilotCancelled
+  ).length;
+  if (cancelled)
+    return {
+      rows,
+      key: undefined,
+      stopped: true,
+      text:
+        `第 1 集 1-1 视频生成已停止。${cancelled} 段在提交 Muse 前取消，` +
+        (cancelled < rows.length
+          ? `其余 ${rows.length - cancelled} 段失败，`
+          : "") +
+        "没有生成视频。" +
+        (refunded
+          ? `已退回 ${total} 积分，本次消耗 0 积分。`
+          : "退款尚未核实，请稍后查询原任务。"),
+    };
+  if (rows.some((r) => r.sent || !localErrors.has(r.error ?? ""))) return;
   return {
     rows,
+    stopped: false,
     key: refunded ? stableHash(rows) : undefined,
     text:
       `第 1 集 1-1 的 ${rows.length} 段均在提交 Muse 前失败。后台复核的提示词或参考图与保存的版本不一致，没有生成视频。` +
