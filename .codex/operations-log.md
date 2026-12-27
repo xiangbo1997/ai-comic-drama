@@ -3549,3 +3549,4 @@ P0 接入分镜与画板、提交和重试预检，保存版本化连戏证据�
 - Rebuilt artifact `app/.next/BUILD_ID=HWnSd5xM79CO1n09FO0VH` was loaded by `ai-comic-drama.service` after backup. The service restarted at 02:11:35 UTC with marker `8714659-dirty-20261227T021134Z-muse-v2`.
 - Backup: `/backup/muse-v2-deploy-20261227T021036Z`. Previous live build recovery copy is `next-previous-live` with build `3NopUj0ZVPXE622WM5azc`.
 - No schema change, migration, Muse submission, paid generation, or credit charge. Local and public health, login, protected-route, and anonymous API smoke checks passed. The Muse V2 compiler is gated to `muse2api` pilot cards. Other video models continue to use their existing planner.
+- After the application checkpoint commit `4ca637b`, `.git-commit` was updated and the service restarted once more. Local and public health now report `4ca637b`, with `NRestarts=0`.
