@@ -33,6 +33,7 @@ EXCLUDES=(
   --exclude ".git"
   --exclude "node_modules"
   --exclude ".next"
+  --exclude "/app/build/"
   --exclude "public/uploads"
   --exclude "/app/public/bgm/**/*.mp3"
   --exclude ".env"
@@ -112,6 +113,18 @@ node scripts/fetch-bgm.mjs
 
 echo "--- next build"
 pnpm build
+
+# 视频任务由资产服务执行，必须与网页使用相同的提示词编译器。
+worker=ai-comic-asset-worker.service
+if systemctl is-active --quiet "$worker"; then
+  pnpm build:asset-worker
+  node --env-file=.env.local build/asset-worker.cjs --check
+  systemctl restart "$worker"
+  systemctl is-active --quiet "$worker"
+elif systemctl cat "$worker" >/dev/null 2>&1; then
+  echo "资产服务未运行，不能确认视频任务执行版本，请先检查服务状态。" >&2
+  exit 1
+fi
 
 echo "--- restart ${SERVICE}"
 systemctl restart "${SERVICE}"

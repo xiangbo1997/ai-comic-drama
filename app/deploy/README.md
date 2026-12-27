@@ -43,7 +43,7 @@ DRY_RUN=1 bash app/deploy/deploy.sh
 2. 远端 `pnpm install --frozen-lockfile`
 3. `SCHEMA_CHANGED=1` 时 `npx prisma db push`（本服务器无 migrate 历史，用 db push 部署）
 4. `pnpm db:generate` → `pnpm build`
-5. `systemctl restart ai-comic-drama.service`
+5. 已部署的资产服务负责执行视频画板任务。发布时用同一份源码执行 `pnpm build:asset-worker`、自检并重启资产服务，再重启 `ai-comic-drama.service`。若已安装的资产服务异常停止，应先排障。手动发布或回滚也需同步核对这两个程序。
 6. 轮询 `http://127.0.0.1:3100/api/health`，60s 内不健康即退出码非 0
 
 > `.env.local` 只在服务器上维护（含生产密钥），rsync 明确排除，不会被开发机覆盖。
