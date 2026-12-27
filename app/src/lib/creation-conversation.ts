@@ -7,9 +7,11 @@ import type { ChoiceReply, CreationQuestion } from "./creation-choices";
 
 export const saveCanvasMessage = "保存剧本和文字档案到画布";
 
+export const performancePreviewMessage = "重新编排 1-1 九镜 · 仅预览";
 export const prepareVideoMessage = "核对第 1 集参考图并核价";
 
 export type CreationControl =
+  | "preview_muse_performance"
   | "prepare_video"
   | "save_canvas"
   | "confirm_requirements"
@@ -45,6 +47,7 @@ export type CreationIntent = {
   view?: "segments" | "remaining" | "rough-cut";
   budget?: number;
   previewOnly?: true;
+  performancePreview?: true;
   episodeAssetHash?: string;
   episodeVideoHash?: string;
   resumeVideoReceipt?: true;
@@ -123,6 +126,8 @@ export type CreationReceipt = {
   pending?: CreationIntent;
   prepareVideo?: boolean;
   museRetry?: boolean;
+  offerMusePerformance?: boolean;
+  musePerformance?: import("./muse-performance").MusePerformancePreview;
   musePilot?: Array<{
     seconds: number;
     shots: Array<{
