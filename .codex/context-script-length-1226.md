@@ -1,0 +1,1 @@
+截至 2026-12-26 05:11 UTC，生产版本 agent-timing-1226-50f8d0ef07f2，原工作区版本 61，第 2 稿仍为当前版本，预算已用或预占 27/300。两份最新输入摘要验证及回放证据见 artifacts/agent-length-1226/context.log、exact.log。发布仅使用前版快照和本次变化，保留原生产 Web 与 worker 备份。不修改作品、不发起模型请求。
