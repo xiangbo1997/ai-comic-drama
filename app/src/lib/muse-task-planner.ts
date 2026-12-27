@@ -39,6 +39,8 @@ import {
   MUSE_MIN_SECONDS,
   MUSE_MAX_SECONDS,
   MUSE_VIDEO_MAX_REFERENCES,
+  MUSE_GROUPING_MAX_MS,
+  MUSE_GROUPING_MAX_SHOTS,
 } from "./muse2api-settings";
 import { reviewVideoBoardContinuity } from "./video-board-continuity";
 
@@ -209,8 +211,8 @@ export function planMuseGeneration(
       last &&
       match &&
       (!shootingUnit ||
-        (total <= 28000 &&
-          trial.length <= 5 &&
+        (total <= MUSE_GROUPING_MAX_MS &&
+          trial.length <= MUSE_GROUPING_MAX_SHOTS &&
           prev.position === s.position &&
           prev.size === s.size &&
           prev.movement === s.movement &&

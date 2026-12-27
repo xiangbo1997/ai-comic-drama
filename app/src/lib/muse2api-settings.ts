@@ -32,6 +32,20 @@ export const MUSE_DURATION_TIERS = [4, 5, 6, 8, 10, 15, 20, 25, 30] as const;
 export const MUSE_MIN_SECONDS = 4;
 export const MUSE_MAX_SECONDS = 30;
 
+/**
+ * Muse 任务合并策略：同一场景的相邻镜头合并时长上限
+ *
+ * 用户可配置。默认 20s（给 Muse 足够空间完成镜头衔接，避免过度复杂）：
+ * - 低于 15s：保守策略，每 2-3 镜头一个任务（质量高，请求多）
+ * - 15-20s：平衡策略（推荐），约 3-5 个镜头一个任务
+ * - 高于 20s：激进策略，尽量减少请求数（可能牺牲质量）
+ *
+ * 实际合并还受其他条件约束（同场景、同轴线、连贯性检查等），
+ * 此值仅作上限参考。
+ */
+export const MUSE_GROUPING_MAX_MS = 20000; // 20 秒
+export const MUSE_GROUPING_MAX_SHOTS = 5; // 单任务最多 5 个镜头
+
 // 分镜保留原时长，仅在请求时选择能覆盖目标的最小档。不能以请求档位替代实际成片时长。
 export function museRequestDuration(seconds: number) {
   if (!Number.isFinite(seconds)) return undefined;
