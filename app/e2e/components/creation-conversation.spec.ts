@@ -2961,3 +2961,90 @@ for (const width of [375, 1440])
       await expect.poll(() => posts).toBe(1);
     }
   );
+
+for (const width of [375, 1440])
+  test(
+    width + "px Muse 九镜自动复核后只确认报价，刷新不重发",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 840 });
+      const data: CreationConversation = {
+        run: null,
+        nodes: [],
+        projects: [],
+        turns: [
+          {
+            id: "previous",
+            message: "接着做视频",
+            status: "ready",
+            receipt: { text: "首场核对中断。", prepareVideo: true },
+          },
+        ],
+      };
+      const posts: string[] = [];
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          const request = route.request();
+          if (request.method() === "POST") {
+            const body = request.postDataJSON();
+            posts.push(body.control);
+            data.turns.push({
+              id: body.requestId,
+              message: body.message,
+              status: "processing",
+            });
+            return route.fulfill({ status: 202, json: { id: body.requestId } });
+          }
+          return route.fulfill({ json: data });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const log = page.getByRole("log");
+      await log
+        .getByRole("button", { name: "核对第 1 集参考图并核价" })
+        .click();
+      await expect(
+        log.getByRole("button", { name: "正在核对参考图和费用…" })
+      ).toBeDisabled();
+      await page.reload();
+      await expect(
+        log.getByRole("button", { name: "正在核对参考图和费用…" })
+      ).toBeDisabled();
+      Object.assign(data.turns[1], {
+        status: "ready",
+        receipt: {
+          text: "1-1 的 9 镜已通过复核，沿用现有素材。",
+          musePilot: [
+            {
+              seconds: 6,
+              shots: [
+                {
+                  id: "1-1/S4",
+                  mode: "A",
+                  prompt: "孙丽画内对白，王建国、王秀兰闭口",
+                  directorMs: 4777,
+                  generationMs: 5800,
+                  editMs: 4777,
+                },
+              ],
+            },
+          ],
+          pending: {
+            command: "video",
+            episodeVideoHash: "verified",
+            budget: 90,
+          },
+        },
+      });
+      await page.reload();
+      await expect(
+        log.getByRole("button", { name: "确认生成 1-1 九镜 · 最多 90 积分" })
+      ).toBeEnabled();
+      await log.getByText("查看 1-1 九镜提示词与时长").click();
+      await log.getByText(/1-1\/S4 · 模式 A/).click();
+      await expect(log).toContainText("孙丽画内对白，王建国、王秀兰闭口");
+      await expect(log).toContainText("本段请求 6 秒");
+      await expect(log).not.toContainText(/自动补齐固定服装|costume_reference/);
+      expect(posts).toEqual(["prepare_video"]);
+    }
+  );

@@ -2346,7 +2346,7 @@ export async function runCreationTurn(id: string) {
             ? "正在核对视频回执…"
             : intent.episodeVideoHash
               ? "正在核对报价并提交本集视频…"
-              : "正在逐段核对出镜人物、场景和参考图…"
+              : "正在核对人物、服装、场景和原稿，计算视频费用…"
         );
         receipt = await directEpisodeVideo(
           input.userId,
@@ -4816,10 +4816,28 @@ export async function readCreationConversation(
     !offerTurn.receipt.clipQuestion &&
     !offerTurn.receipt.scriptReview &&
     nodes.some((n) => n.id === "storyboard:1") &&
-    !nodes.some((n) => n.type === "video") &&
+    (!nodes.some((n) => n.type === "video") ||
+      (offerTurn.receipt.episodeBoard?.episode === 1 &&
+        offerTurn.receipt.intent?.command === "video" &&
+        !offerTurn.receipt.questions &&
+        /尚未提交|仅允许查看 Muse V2|未能核实|未提交视频/u.test(
+          offerTurn.receipt.text
+        ))) &&
     (!preparing || inputOf(latest).quoteTurnId === offerTurn.id)
   ) {
-    offerTurn.receipt = { ...offerTurn.receipt, prepareVideo: true };
+    // 只更新展示，保留老会话的历史回执。读取页面不得重发指令。
+    const legacy =
+      offerTurn.receipt.episodeBoard &&
+      /costume_reference|仅允许查看 Muse V2/u.test(offerTurn.receipt.text);
+    offerTurn.receipt = {
+      ...offerTurn.receipt,
+      prepareVideo: true,
+      ...(legacy
+        ? {
+            text: "上次首场素材核对中断，视频尚未提交。我可以直接复核已选定妆图和原稿，给出本场报价。",
+          }
+        : {}),
+    };
   }
   if (
     latest &&

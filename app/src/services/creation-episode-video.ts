@@ -1,4 +1,8 @@
 import {
+  isMuseV2PilotCard,
+  museV2PilotScope,
+} from "@/lib/muse-v2-card-adapter";
+import {
   bindMissingIdentities,
   characterDetails,
   directorContext,
@@ -291,7 +295,7 @@ export async function directEpisodeVideo(
       href: work.href,
     };
   }
-  const pilotSceneIds = await adoptedPilotSceneIds(userId, doc, episode);
+  const adoptedScenes = await adoptedPilotSceneIds(userId, doc, episode);
   const prior = await findEpisodeWorkbench(userId, source.id, episodeId);
   const base = { command: intent.command, episode };
   const status = intent.command === "status";
@@ -323,7 +327,40 @@ export async function directEpisodeVideo(
     prior && !status && !intent.episodeVideoHash
       ? await readVideoBoardWorkspace(userId, prior.projectId, prisma, false)
       : undefined;
-  const missing = existing?.document.cards.some((c) => !c.references.length);
+  const firstScene =
+    episode === 1 &&
+    (intent.command === "video" || status) &&
+    (!adoptedScenes || adoptedScenes.includes("1-1")) &&
+    board.scenes.some(
+      (s) => s.id === "1-1" && s.segments.flatMap((g) => g.shots).length === 9
+    );
+  // 首场资料齐全时，不能因为其他场次缺图而重建工作区。
+  const firstCard = firstScene
+    ? existing?.document.cards.find(isMuseV2PilotCard)
+    : undefined;
+  const firstId =
+    firstCard?.videoConfigId ?? existing?.document.defaults.videoConfigId;
+  const missingElsewhere =
+    firstCard &&
+    existing?.document.cards.some(
+      (c) => !isMuseV2PilotCard(c) && !c.references.length
+    );
+  const checkFirstOnly =
+    missingElsewhere &&
+    (
+      await getUserVideoConfig(
+        userId,
+        firstId,
+        firstId ? { db: prisma, exact: true } : undefined
+      )
+    )?.protocol === "muse2api";
+  const missing = existing?.document.cards.some(
+    (c) =>
+      (!checkFirstOnly || isMuseV2PilotCard(c)) &&
+      (!adoptedScenes ||
+        c.shotSources?.some((s) => adoptedScenes.includes(s.sceneId))) &&
+      !c.references.length
+  );
   const recover =
     existing && prior && missing
       ? {
@@ -476,18 +513,46 @@ export async function directEpisodeVideo(
     false
   );
   const allCards = workspace.document.cards;
-  const cards = pilotSceneIds
-    ? allCards.filter((card) =>
-        card.shotSources?.some((shot) => pilotSceneIds.includes(shot.sceneId))
+  // 后续整集导演修订可能不再带早期试点标记。Muse 首场按原镜号限范围，禁止隐式扩大报价。
+  const modelId = (card: (typeof allCards)[number]) =>
+    card.videoConfigId ?? workspace.document.defaults.videoConfigId;
+  const candidate = firstScene
+    ? allCards.find((c) =>
+        c.shotSources?.some((s) => s.episodeId === "1" && s.sceneId === "1-1")
       )
-    : allCards;
+    : undefined;
+  const selectedId = candidate && modelId(candidate);
+  const config = firstScene
+    ? await getUserVideoConfig(
+        userId,
+        selectedId,
+        selectedId ? { db: prisma, exact: true } : undefined
+      )
+    : undefined;
+  if (firstScene && !config && !status)
+    return {
+      text: "当前场次选定的视频模型不可用，未切换到其他模型。请告诉我要用哪个视频模型重新核价。",
+    };
+  const pilot = firstScene && config?.protocol === "muse2api";
+  if (pilot && museV2PilotScope(allCards) !== "complete")
+    return {
+      text: "第 1 集 1-1 的九镜有缺失、重复或跨场合并。我已暂停核价，未扩大到整集。请告诉我是否重新整理首场分镜。",
+    };
+  const pilotSceneIds = pilot ? ["1-1"] : adoptedScenes;
+  const cards = pilot
+    ? allCards.filter(isMuseV2PilotCard)
+    : pilotSceneIds
+      ? allCards.filter((card) =>
+          card.shotSources?.some((shot) => pilotSceneIds.includes(shot.sceneId))
+        )
+      : allCards;
   if (pilotSceneIds && !cards.length)
     return {
       text: "当前画板没有找到已采用试点场次的镜头，请重新打开本集分镜。",
       href,
     };
   const scopeTime = pilotSceneIds
-    ? `按第 ${source.version} 版分镜的试点场次 ${pilotSceneIds.join("、")} 核对，共 ${cards.length} 镜。`
+    ? `按第 ${source.version} 版分镜的试点场次 ${pilotSceneIds.join("、")} 核对，共 ${cards.reduce((n, c) => n + (c.shotSources?.length ?? 1), 0)} 镜。`
     : time;
   const linked = workspace.episodeSource;
   if (
@@ -513,9 +578,9 @@ export async function directEpisodeVideo(
     linked.episodeId !== episodeId ||
     linked.scope !== scope ||
     linked.segments?.length !== allCards.length ||
-    allCards.some(
-      (c, i) =>
-        c.id !== linked.segments?.[i].cardId ||
+    allCards.some((c, i) => c.id !== linked.segments?.[i].cardId) ||
+    cards.some(
+      (c) =>
         !c.references.length ||
         c.references.some(
           (r) => r.type !== "image" || !r.assetId || !assetIds.has(r.assetId)
@@ -537,7 +602,10 @@ export async function directEpisodeVideo(
       ...(pilotSceneIds && { sceneIds: pilotSceneIds }),
     },
   };
-  const { groups } = await listVideoBoardGenerations(userId, projectId);
+  const history = await listVideoBoardGenerations(userId, projectId);
+  const groups = pilotSceneIds
+    ? history.groups.filter((g) => cards.some((c) => c.id === g.cardId))
+    : history.groups;
   const legacy = cards.some((c) =>
     c.prompt.endsWith("\n" + CREATION_PICTURE_ONLY)
   );
@@ -552,7 +620,7 @@ export async function directEpisodeVideo(
     ? "第 " + conflicts.join("、") + " 段的画风指令与真人实拍冲突。"
     : "";
   const retake =
-    legacy && intent.command === "video" && groups.length
+    !pilotSceneIds && legacy && intent.command === "video" && groups.length
       ? await quoteNativeRetake(
           userId,
           projectId,
@@ -674,7 +742,8 @@ export async function directEpisodeVideo(
     return {
       ...receipt,
       text:
-        `第 ${episode} 集已生成 ${completed}/${cards.length} 段。` +
+        (pilot ? "第 1 集 1-1 " : `第 ${episode} 集`) +
+        `已生成 ${completed}/${cards.length} 段。` +
         (unknown
           ? "原任务回执待核对，请先续查原任务。"
           : active
@@ -682,8 +751,12 @@ export async function directEpisodeVideo(
             : !groups.length
               ? "尚未提交视频。"
               : completed === cards.length
-                ? "请核对各段候选，确认后告诉我合成整集。"
-                : "请在画板查看各段回执，未重复提交。"),
+                ? pilot
+                  ? "本场九镜已完成，可以继续核对候选。"
+                  : "请核对各段候选，确认后告诉我合成整集。"
+                : pilot
+                  ? "可在这里继续查询本场进度，未重复提交。"
+                  : "请在画板查看各段回执，未重复提交。"),
     };
   }
   const { preflight } = await readVideoBoardPreflight(
@@ -700,26 +773,63 @@ export async function directEpisodeVideo(
   ) {
     if (preflight.blockers.length) {
       const question = directorRepairQuestion(episode, preflight);
+      const missingCostumes = [
+        ...new Set(
+          preflight.cards.flatMap(
+            (c) =>
+              c.museV2?.missingAssets
+                .filter(
+                  (m) =>
+                    m.severity === "blocking" && m.name.endsWith("固定服装参考")
+                )
+                .map((m) => m.name.slice(0, -6)) ?? []
+          )
+        ),
+      ].filter(Boolean);
       return {
         ...receipt,
         text: videoPreflightGuidance(episode, preflight),
         ...(question ? { questions: [question] } : {}),
+        ...(missingCostumes.length
+          ? {
+              suggestions: [
+                {
+                  label: "核算定妆图费用",
+                  message:
+                    "只核价，给" +
+                    missingCostumes.join("、") +
+                    "补四栏定妆图，保留现有主图。",
+                },
+              ],
+            }
+          : {}),
       };
     }
     return { ...receipt, text: changed };
   }
-  const config = await getUserVideoConfig(userId);
+  const videoConfig = pilot ? config : await getUserVideoConfig(userId);
   if (
-    !config ||
+    !videoConfig ||
     cards.some(
-      (c) => c.videoConfigId || (c.candidateCount && c.candidateCount !== 1)
+      (c) =>
+        (pilot ? modelId(c) !== selectedId : c.videoConfigId) ||
+        (c.candidateCount && c.candidateCount !== 1)
     ) ||
-    workspace.document.defaults.videoConfigId
+    (!pilot && workspace.document.defaults.videoConfigId)
   )
     return {
       ...receipt,
-      text: "画板使用单独指定的模型或多候选设置，请在本集画板核对后提交。",
+      text: "当前片段的模型或候选数量设置不统一。请在这里说明要保留的模型与每段候选数量，我会重新核对费用。",
     };
+  const pilotTasks = pilot
+    ? preflight.cards.flatMap((c) => c.museV2?.tasks ?? [])
+    : [];
+  if (
+    pilot &&
+    (pilotTasks.length !== 9 ||
+      preflight.cards.some((c) => !c.museV2?.formalEligible))
+  )
+    return { ...receipt, text: changed };
   const hash = stableHash([
     userId,
     run.id,
@@ -728,12 +838,47 @@ export async function directEpisodeVideo(
     base,
     preflight.manifestHash,
     workspace.version,
-    config.protocol,
-    config.model,
+    videoConfig.protocol,
+    videoConfig.model,
     budget,
     pilotSceneIds,
     retake?.revision,
+    ...(pilot
+      ? [
+          selectedId,
+          videoConfig.configId,
+          cards.map((c) => c.id),
+          pilotTasks,
+          preflight.cards.map((c) => c.museRequestSeconds),
+        ]
+      : []),
   ]);
+  if (!intent.episodeVideoHash && pilot) {
+    const names = [
+      ...new Set(
+        pilotTasks.flatMap((t) =>
+          t.references.filter((r) => r.purpose === "costume").map((r) => r.name)
+        )
+      ),
+    ];
+    const pending = { ...base, budget, episodeVideoHash: hash };
+    return {
+      ...receipt,
+      text: `第 1 集 1-1 的 9 镜已通过复核，按当前编排生成 ${cards.length} 段。已核对${names.join("、")}的身份与固定服装，沿用现有素材。\nMuse 每段 1 版，最多 ${budget} 积分。仅包含本场，未提交、未扣费。`,
+      musePilot: preflight.cards.map((c) => ({
+        seconds: c.museRequestSeconds!,
+        shots: c.museV2!.tasks.map((t) => ({
+          id: t.shotIds[0],
+          mode: t.mode,
+          prompt: t.prompt,
+          directorMs: t.directorDuration,
+          generationMs: t.generationDuration,
+          editMs: t.editDuration,
+        })),
+      })),
+      pending,
+    };
+  }
   if (!intent.episodeVideoHash) {
     const proposed = retake?.revision.document.cards ?? cards;
     const aliases = [
@@ -775,11 +920,15 @@ export async function directEpisodeVideo(
           : "") +
         (mediaSummary.length ? mediaSummary.join("\n") + "\n" : "") +
         scopeTime +
-        `第 ${episode} 集${links}，共 ${cards.length} 段。${pilotSceneIds ? "本轮只提交已采用的试点场次，其他镜头保留不提交。" : ""}${screenStyle(style)}视频直接生成普通话对白与现场声，不另配音。使用 ${config.protocol === "muse2api" ? "Muse Video 2.0" : config.model}，每段生成 1 版，最多 ${budget} 积分。片段完成后请逐段核对声线、台词和画面，确认候选后我会按分镜顺序采用并合成整集。请确认本次视频费用。`,
+        `第 ${episode} 集${links}，共 ${cards.length} 段。${pilotSceneIds ? "本轮只提交已采用的试点场次，其他镜头保留不提交。" : ""}${screenStyle(style)}视频直接生成普通话对白与现场声，不另配音。使用 ${videoConfig.protocol === "muse2api" ? "Muse Video 2.0" : videoConfig.model}，每段生成 1 版，最多 ${budget} 积分。片段完成后请逐段核对声线、台词和画面，确认候选后我会按分镜顺序采用并合成整集。请确认本次视频费用。`,
       pending: { ...base, budget, episodeVideoHash: hash },
     };
   }
-  if (hash !== intent.episodeVideoHash || budget !== intent.budget)
+  if (
+    intent.previewOnly ||
+    hash !== intent.episodeVideoHash ||
+    budget !== intent.budget
+  )
     return { ...receipt, text: changed };
   await submitVideoBoardGeneration(
     userId,
@@ -791,8 +940,8 @@ export async function directEpisodeVideo(
     },
     {
       budget,
-      model: config.model,
-      protocol: config.protocol ?? "",
+      model: videoConfig.model,
+      protocol: videoConfig.protocol ?? "",
       scope,
       sourceId: source.id,
       document: doc,
@@ -801,6 +950,8 @@ export async function directEpisodeVideo(
   );
   return {
     ...receipt,
-    text: `第 ${episode} 集 ${cards.length} 段视频已提交，最多 ${budget} 积分。可打开本集画板查看每段回执，完成后核对候选并合成整集。`,
+    text: pilot
+      ? `第 1 集 1-1 的 ${cards.length} 段视频已提交，最多 ${budget} 积分。可在这里查询制作进度。`
+      : `第 ${episode} 集 ${cards.length} 段视频已提交，最多 ${budget} 积分。可打开本集画板查看每段回执，完成后核对候选并合成整集。`,
   };
 }

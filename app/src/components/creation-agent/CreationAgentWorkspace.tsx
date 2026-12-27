@@ -1444,6 +1444,38 @@ function AccountWorkspace({
                           !turn.receipt.intent) ? null : (
                           <ReplyText content={chatReply(turn.receipt)} />
                         )}
+                        {turn.receipt.musePilot?.length ? (
+                          <details className="mt-2 min-w-0 text-sm">
+                            <summary className="cursor-pointer py-2 text-sky-200">
+                              查看 1-1 九镜提示词与时长
+                            </summary>
+                            {turn.receipt.musePilot.map((segment) => (
+                              <div
+                                key={segment.shots[0].id}
+                                className="mb-2 rounded border border-zinc-700 p-2"
+                              >
+                                <p className="text-zinc-300">
+                                  本段请求 {segment.seconds} 秒
+                                </p>
+                                {segment.shots.map((shot) => (
+                                  <details key={shot.id}>
+                                    <summary className="cursor-pointer py-2">
+                                      {shot.id} · 模式 {shot.mode} · 复核通过
+                                    </summary>
+                                    <p>
+                                      导演 {shot.directorMs / 1000} 秒 · Muse
+                                      建议 {shot.generationMs / 1000} 秒 · 剪辑{" "}
+                                      {shot.editMs / 1000} 秒
+                                    </p>
+                                    <p className="mt-2 break-words whitespace-pre-wrap">
+                                      {shot.prompt}
+                                    </p>
+                                  </details>
+                                ))}
+                              </div>
+                            ))}
+                          </details>
+                        ) : null}
                         {turn.receipt.scriptReview &&
                           !(
                             notice?.stop &&
@@ -2741,7 +2773,9 @@ function EpisodeConfirmation({
   const failed = images.some((i) => loaded[i.image] === false);
   const label = refs
     ? "已核对，确认主图及用途并关联本集"
-    : "确认生成本集视频 · 最多 " + receipt.pending?.budget + " 积分";
+    : receipt.musePilot
+      ? "确认生成 1-1 九镜 · 最多 " + receipt.pending?.budget + " 积分"
+      : "确认生成本集视频 · 最多 " + receipt.pending?.budget + " 积分";
   const working = activeMessage === label;
   return (
     <>
@@ -2790,7 +2824,9 @@ function EpisodeConfirmation({
           {working
             ? refs
               ? "正在关联本集参考图…"
-              : "正在提交本集视频…"
+              : receipt.musePilot
+                ? "正在提交 1-1 九镜…"
+                : "正在提交本集视频…"
             : !ready && !failed
               ? "正在加载本集参考图…"
               : label}

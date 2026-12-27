@@ -40,19 +40,32 @@ export function videoPreflightGuidance(
     ),
   ].slice(0, 6);
   const label = shotLabel(first.message) ?? "首个阻断镜头";
+  const outfits = [
+    ...new Set(
+      preflight.blockers
+        .filter((b) => /固定服装|服装参考/u.test(b.message))
+        .map((b) => blockerDetail(b.message).split("：").at(-1))
+    ),
+  ];
+  if (
+    outfits.length &&
+    firstShotBlockers.some((b) => /固定服装|服装参考/u.test(b.message))
+  )
+    return `第 ${episode} 集尚未提交。我已核对当前范围的定妆图，以下服装仍无法确定。
+${outfits.join("。")}。请在对话里告诉我沿用哪套造型，或让我先核算补图费用。本轮不会提交视频或扣费。`;
   const remainingShots = Math.max(
     0,
     uniqueShotIds(preflight.blockers).size - 1
   );
   const remaining = remainingShots
-    ? `其余 ${remainingShots} 个镜头会在当前镜头保存后依次显示。`
+    ? `其余 ${remainingShots} 个镜头将一起复查。`
     : "";
   return [
     `第 ${episode} 集尚未提交。先处理 ${label}。`,
     details.length ? details.join("、") + "。" : "请先核对这个镜头。",
     directorRepairQuestion(episode, preflight)
-      ? "可以打开本集视频画板手动补齐并保存，也可以选择下方入口，让创作 Agent 先生成导演修复候选。候选采用前会逐镜对照，保存后我会重新核对当前镜头范围。"
-      : "请打开本集视频画板核对该项后继续。",
+      ? "我可以先生成导演修复候选，在对话中展示差异，采用后一起复查。"
+      : "可以在对话里告诉我需要调整的内容，或让我重新核对。",
     remaining,
     "本轮不会提交视频或扣费。",
   ]
@@ -98,7 +111,7 @@ export function directorRepairQuestion(
           repair: "director_continuity",
         },
       },
-      "我先打开画板手动核对",
+      "我先在这里说明修改要求",
     ],
   };
 }

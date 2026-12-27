@@ -44,7 +44,8 @@ describe("videoPreflightGuidance", () => {
     expect(text).toContain("先处理 1-1/S1");
     expect(text).toContain("王秀兰 需补视线、请补充焦距、景别、构图及机位");
     expect(text).toContain("其余 1 个镜头");
-    expect(text).toContain("打开本集视频画板");
+    expect(text).toContain("导演修复候选");
+    expect(text).not.toContain("打开本集视频画板");
     expect(text).toContain("不会提交视频或扣费");
     expect(text).not.toContain("王建国 需补视线");
   });
@@ -113,4 +114,26 @@ it("画板卡编号和原镜号分离时按原镜定位道具移动阻断", () =
     ],
   });
   expect(q?.options[0]).toMatchObject({ revision: { sceneIds: ["1-2"] } });
+});
+it("固定服装无法唯一核实时直接提示具体人物，不要求逐镜跳转", () => {
+  const text = videoPreflightGuidance(1, {
+    blockers: [
+      {
+        code: "REFERENCE_INVALID",
+        shotId: "card",
+        message: "1-1/S1：孙丽 未绑定固定服装参考图",
+      },
+    ],
+    summary: {
+      shots: 8,
+      ready: 7,
+      completed: 0,
+      unknown: 0,
+      stale: 0,
+      estimatedCredits: null,
+    },
+  });
+  expect(text).toContain("孙丽");
+  expect(text).toContain("对话");
+  expect(text).not.toMatch(/打开.*画板|依次显示/);
 });

@@ -122,6 +122,17 @@ export type CreationReceipt = {
   intent?: CreationIntent;
   pending?: CreationIntent;
   prepareVideo?: boolean;
+  musePilot?: Array<{
+    seconds: number;
+    shots: Array<{
+      id: string;
+      mode: string;
+      prompt: string;
+      directorMs: number;
+      generationMs: number;
+      editMs: number;
+    }>;
+  }>;
   episodeImages?: { name: string; image: string; purpose: string }[];
   episodeBoard?: {
     projectId: string;
