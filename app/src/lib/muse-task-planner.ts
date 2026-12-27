@@ -209,8 +209,8 @@ export function planMuseGeneration(
       last &&
       match &&
       (!shootingUnit ||
-        (total <= 10000 &&
-          trial.length <= 2 &&
+        (total <= 28000 &&
+          trial.length <= 5 &&
           prev.position === s.position &&
           prev.size === s.size &&
           prev.movement === s.movement &&
