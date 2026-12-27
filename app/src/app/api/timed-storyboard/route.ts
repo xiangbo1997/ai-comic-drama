@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ZipArchive } from "archiver";
 import { PassThrough, Readable } from "node:stream";
 import { prisma } from "@/lib/prisma";
+import { workspaceDirectorContext } from "@/services/episode-cast";
 import { openEpisodeWorkbench } from "@/services/episode-workbench";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { rateLimiters } from "@/lib/rate-limit";
@@ -485,6 +486,14 @@ async function direct(
   const references = document.screenplay
     ? await screenplayStoryboardReferences(userId, document.source)
     : [];
+  const context =
+    planning && document.screenplay
+      ? await workspaceDirectorContext(
+          prisma,
+          userId,
+          document.screenplay.workspaceId
+        )
+      : undefined;
   const knownReferences = references.map(({ sceneId, entries }) => ({
     sceneId,
     entries: entries.flatMap((entry) =>
@@ -508,6 +517,7 @@ async function direct(
     source: stableHash(document.source),
     sent,
     assetContext: JSON.stringify(references),
+    ...(context && { directorContext: context }),
     ...(screenplayStyle && { screenplayStyle }),
     style,
     system,
@@ -648,6 +658,7 @@ async function direct(
                         : {}),
                     }
                   : { storyboard: board }),
+                ...(context?.cast.length && { castIdentities: context.cast }),
                 directorPreferences: {
                   note: settings.custom,
                   additionalNote: settings.extra,
@@ -686,7 +697,9 @@ async function direct(
             board,
             planning,
             storyboardReplanSchema.parse(parseLooseJSON(candidate)),
-            settings
+            settings,
+            undefined,
+            context ?? { assets: [], cast: [] }
           );
           const parsed = timedEpisodeSchema.parse(result);
           checkDocument({ ...document, boards: [parsed] });

@@ -34,10 +34,12 @@ export type PreflightCardInput = {
   references: number;
   hasPredecessor: boolean;
   inputIssues: string[];
+  continuityIssues?: string[];
   modelIssue: string | null;
   capabilityIssue: string | null;
   estimatedCredits: number | null;
   generation: PreflightGeneration | null;
+  museV2?: import("@/lib/muse-v2-compiler").MuseV2CompileResult | null;
 };
 
 export type VideoCompositionPreflightInput = {
@@ -62,6 +64,7 @@ export type VideoCompositionPreflight = {
     boardVersion: number;
     timelineVersion: number;
   };
+  cards: PreflightCardInput[];
 };
 
 function blocker(
@@ -85,6 +88,16 @@ export function videoBoardInputBlockers(
         `${card.title}：请先填写镜头提示词。`,
         shotId,
         "编辑镜头提示词"
+      )
+    );
+  }
+  for (const message of card.continuityIssues ?? []) {
+    blockers.push(
+      blocker(
+        "CONTINUITY_INVALID",
+        `${card.title}：${message}`,
+        shotId,
+        "核对本镜与前镜的连戏依据并保存"
       )
     );
   }
@@ -258,5 +271,6 @@ export function buildVideoCompositionPreflight(
       boardVersion: input.boardVersion,
       timelineVersion: input.timelineVersion,
     },
+    cards: input.cards,
   };
 }

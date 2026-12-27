@@ -1,3 +1,5 @@
+import type { VideoBoardCard } from "./video-board";
+import { museShotLines, museSpeaker } from "./muse-task-planner";
 import { z } from "zod";
 import type { VideoBoardReference } from "@/lib/video-board-references";
 import { parseVideoBoardMentions } from "@/lib/video-board-references";
@@ -110,4 +112,33 @@ export function voiceJobFailureStatus(
 ): "FAILED" | "UNKNOWN" {
   if (submitting) return "UNKNOWN";
   return "FAILED";
+}
+
+// 旧正文仅在没有结构化台词时使用。画板和服务端都从同一个候选快照还原台词范围。
+export function directorVoiceSource(
+  card: VideoBoardCard,
+  fallback = card.prompt
+) {
+  let cursor = 0;
+  const rows =
+    card.direction?.shots.flatMap((shot, i) => {
+      const lines = museShotLines(
+        shot,
+        card.shotSources?.[i]?.shotId ?? String(i)
+      );
+      const result = lines.map((line) => ({
+        speakerId: line.speakerId,
+        text: line.text,
+        name: museSpeaker(shot, line),
+        startMs: cursor + line.startMs,
+        voiceRefId: line.voiceRefId,
+      }));
+      cursor += Math.round((shot.seconds ?? 0) * 1000);
+      return result;
+    }) ?? [];
+  if (!rows.length) return { prompt: fallback, rows: [] };
+  const prompt = rows
+    .map((l) => "对白（" + l.name + "）：" + l.text)
+    .join("\n");
+  return { prompt, rows };
 }

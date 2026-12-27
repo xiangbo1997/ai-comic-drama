@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import {
   canvasChoiceNotice,
   choiceLabel,
+  choiceNotice,
   formatChoiceReply,
   type ChoiceReply,
   type CreationQuestion,
@@ -69,6 +70,14 @@ export function CreationChoices({
   const values = answers.map((a) =>
     typeof a === "string" ? a.trim() : (a ?? "")
   );
+  const selected =
+    questions.length === 1 && typeof answers[0] === "number"
+      ? questions[0].options[answers[0]]
+      : undefined;
+  const action =
+    selected && typeof selected !== "string" && selected.optionId
+      ? selected
+      : undefined;
   const message = formatChoiceReply(questions, values);
   const select = (index: number, value: string | number) => {
     const next = answers.map((a, i) => (i === index ? value : a));
@@ -105,7 +114,11 @@ export function CreationChoices({
         onSubmit={(event) => {
           event.preventDefault();
           if (!blocked && message)
-            onSubmit(message, { turnId, answers: values });
+            onSubmit(message, {
+              turnId,
+              answers: values,
+              ...(action && { optionId: action.optionId }),
+            });
         }}
       >
         {questions.map(({ question, options }, i) => (
@@ -187,9 +200,10 @@ export function CreationChoices({
           <p className="text-xs leading-5 text-zinc-300">
             {canvas
               ? canvasChoiceNotice
-              : message
-                ? "只提交创作偏好，制作和费用另行确认。"
-                : "请逐题选择或填写，答完再一起提交。"}
+              : (choiceNotice(questions) ??
+                (message
+                  ? "只提交创作偏好，制作和费用另行确认。"
+                  : "请逐题选择或填写，答完再一起提交。"))}
           </p>
           {error && <p className="text-sm text-amber-200">{error}</p>}
           <Button
@@ -203,13 +217,17 @@ export function CreationChoices({
             ) : (
               <Check size={16} />
             )}
-            {busy === "processing"
-              ? "正在处理选择…"
-              : busy
-                ? "正在提交选择…"
-                : canvas
-                  ? "提交本次写作范围"
-                  : "提交选择"}
+            {action
+              ? busy
+                ? "正在" + action.label + "…"
+                : action.label
+              : busy === "processing"
+                ? "正在处理选择…"
+                : busy
+                  ? "正在提交选择…"
+                  : canvas
+                    ? "提交本次写作范围"
+                    : "提交选择"}
           </Button>
         </div>
       </form>

@@ -1,3 +1,4 @@
+import { reviewVideoBoardContinuity } from "@/lib/video-board-continuity";
 import { ownedMuseMedia } from "./video-board-muse";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -40,6 +41,17 @@ export const videoBoardCardInputHash = (card: VideoBoardCard) => {
   const { version: _version, ...document } = card;
   return hash(document);
 };
+
+// 作者可修订入镜、镜末状态。导演交接依据与原镜号仅能从新分镜导入，不能随草稿降级。
+function directorSourceHash(card: VideoBoardCard) {
+  const plans = card.direction?.shots.map((shot) => shot.continuityPlan);
+  const hasPlan = plans?.some(Boolean);
+  if (!hasPlan && !card.shotSources?.length) return;
+  return hash({
+    sources: card.shotSources,
+    plans: hasPlan ? plans : undefined,
+  });
+}
 export async function requireVideoBoardProject(
   userId: string,
   projectId: string,
@@ -533,9 +545,32 @@ export async function saveVideoBoardWorkspace(
       !!initialImport
     );
     const oldCards = await db.$queryRaw<
-      Array<{ cardId: string; version: number; inputHash: string }>
-    >`SELECT c."id" AS "cardId", c."currentVersion" AS "version", r."inputHash" FROM "VideoCard" c JOIN "VideoCardRevision" r ON r."boardId"=c."boardId" AND r."cardId"=c."id" AND r."version"=c."currentVersion" WHERE c."boardId"=${projectId}`;
+      Array<{
+        cardId: string;
+        version: number;
+        inputHash: string;
+        archivedCard: VideoBoardCard | null;
+      }>
+    >`SELECT c."id" AS "cardId", c."currentVersion" AS "version", r."inputHash",
+        CASE WHEN c.archived AND c.id = ANY(${document.cards.map((c) => c.id)}::text[]) THEN r.document END AS "archivedCard"
+      FROM "VideoCard" c JOIN "VideoCardRevision" r ON r."boardId"=c."boardId" AND r."cardId"=c."id" AND r."version"=c."currentVersion" WHERE c."boardId"=${projectId}`;
     const versions = new Map(oldCards.map((card) => [card.cardId, card]));
+    if (!transaction && request.action !== "restore") {
+      const current = new Map(
+        previousDocument?.cards.map((card) => [card.id, card])
+      );
+      for (const card of document.cards) {
+        // 删除后再放回同一张卡，也要核对其最后一个版本。
+        const previous =
+          current.get(card.id) ?? versions.get(card.id)?.archivedCard;
+        const original = previous && directorSourceHash(previous);
+        if (original && original !== directorSourceHash(card))
+          throw new WritingHttpError(
+            `${card.title}：导演交接依据或原镜号已变更，请重新读取画板。如需更换来源，请从分镜重新导入。`,
+            409
+          );
+      }
+    }
     const nextDocument: VideoBoardDocument = {
       ...document,
       cards: document.cards.map((card) => {
@@ -566,8 +601,28 @@ export async function saveVideoBoardWorkspace(
       await db.$executeRaw`INSERT INTO "VideoCardInputRevision" ("boardId","cardId","cardVersion","snapshot","issues","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify({ references: card.references, muse: card.muse, sourceSceneIds: card.sourceSceneIds, sourceSnapshots: card.sourceSnapshots, occurrences: parseVideoBoardMentions(card.prompt, card.references).occurrences })}::jsonb,${JSON.stringify(issues.filter((issue) => issue.cardId === card.id))}::jsonb,${inputHash})`;
     }
     const receipt = await readVideoBoardWorkspace(userId, projectId, db);
+    // 前镜修改会改变后镜的判定。随每版画板回执留证，不把旧判定当作本次生成的授权。
+    const scoped = new Set(
+      nextDocument.cards
+        .filter(
+          (c) =>
+            c.shotSources?.length ||
+            c.direction?.shots.some((s) => s.continuityPlan)
+        )
+        .map((c) => c.id)
+    );
+    const continuityReview = scoped.size
+      ? {
+          version: 1,
+          previousVersion: row?.version ?? null,
+          boardVersion: nextVersion,
+          shots: reviewVideoBoardContinuity(nextDocument.cards).filter((r) =>
+            scoped.has(r.cardId)
+          ),
+        }
+      : undefined;
     // 回执固化作品版本，候选目录始终按当前权限读取，避免每次保存复制整座个人素材库。
-    await db.$executeRaw`INSERT INTO "VideoBoardOperation" ("boardId","userId","action","operationId","requestHash","receipt") VALUES (${projectId},${userId},${action},${request.operationId},${requestHash},${JSON.stringify({ ...receipt, assets: [] })}::jsonb)`;
+    await db.$executeRaw`INSERT INTO "VideoBoardOperation" ("boardId","userId","action","operationId","requestHash","receipt") VALUES (${projectId},${userId},${action},${request.operationId},${requestHash},${JSON.stringify({ ...receipt, assets: [], continuityReview })}::jsonb)`;
     return receipt;
   };
   return transaction

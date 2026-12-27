@@ -1,6 +1,7 @@
 import { museDirections } from "./video-board-muse";
 import type { VideoBoardCard } from "./video-board";
 import { compileVideoBoardPrompt } from "./video-board-references";
+import { compileMuseTaskPrompt, planMuseGeneration } from "./muse-task-planner";
 
 const shotLabel = "本镜资产：";
 const segmentLabel = "本段资产：";
@@ -71,8 +72,54 @@ export function compileVideoBoardCardPrompt(
   card: VideoBoardCard,
   protocol?: string | null
 ) {
+  if (card.generationPlan && protocol === "muse2api") {
+    // 不信任客户端的分组或时长。已保存计划只有完整对应同一份原镜，才能作为一次供应商请求。
+    const actual = planMuseGeneration(card);
+    const task = actual?.tasks[0];
+    if (!actual || !task || actual.tasks.length !== 1)
+      throw Error("复杂镜头需先按方案拆为独立生成卡，不能合并提交。");
+    const prompt = compileMuseTaskPrompt(card, task);
+    // 早期 Muse 编排曾把第一张图片别名误写在总提示词开头，例如
+    // “@王秀兰-1真人实拍…”。别名必须属于本卡已绑定的图片，且去掉后其余
+    // 文本必须逐字等于当前编译结果，才允许兼容读取。任何其他改动仍阻断。
+    const legacyPrefix = card.references
+      .filter((reference) => reference.type === "image")
+      .map((reference) => reference.alias)
+      .sort((a, b) => b.length - a.length)
+      .find((alias) => card.prompt === alias + prompt);
+    if (card.prompt !== prompt && !legacyPrefix)
+      throw Error("导演状态或参考图已变化，请重新应用 Muse 编排后核对。");
+    const used = new Set([
+      card.startImageReferenceId,
+      card.muse?.endImageId,
+      ...card.direction!.shots.flatMap((s) => s.referenceIds ?? []),
+    ]);
+    const refs = card.references.filter(
+      (r) => r.type === "image" && used.has(r.id)
+    );
+    const compiled = compileVideoBoardPrompt(prompt, refs, {
+      compilerVersion: "video-board-muse-v6",
+      startImageReferenceId: card.startImageReferenceId,
+      endImageId: card.muse?.endImageId,
+      slotOffset: card.predecessorCardId ? 1 : 0,
+    });
+    const notes = museDirections(card, compiled.attachments, protocol);
+    compiled.submissionPrompt = [
+      compiled.compiledPrompt,
+      card.predecessorCardId && "@Image1 为已核对前卡尾帧，按此起画。",
+      card.startImageReferenceId &&
+        !card.muse?.endImageId &&
+        "按 @Image1 起画。",
+      compiled.attachments.some((x) => x.imageLayout) &&
+        "人物设定图的多视图是同一人，不复刻分栏或拼图。",
+      notes,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return compiled;
+  }
   const conflict = episodeMentionIssue(card);
-  if (conflict) throw new Error(conflict);
+  if (conflict) throw Error(conflict);
   const compiled = compileVideoBoardPrompt(card.prompt, card.references, {
     endImageId: card.muse?.endImageId,
     compilerVersion: card.muse

@@ -14,6 +14,7 @@ import {
   readScreenplayStoryboardSource,
   TIMED_SOURCE_LIMIT,
 } from "@/lib/screenplay/storyboard-source";
+import { reviewTimedContinuity } from "@/lib/video-board-continuity";
 import { StoryboardShotForm } from "./StoryboardShotForm";
 import { TimedSegmentPrompt } from "./StoryboardPromptPreview";
 import {
@@ -301,6 +302,8 @@ function BoardEditor({
     ? inspectStoryboardTiming(board, { forProduction: true })
     : [];
   const cutIssues = board ? inspectStoryboardCuts(board) : [];
+  const planChecks = board ? reviewTimedContinuity(board) : [];
+  const unverified = planChecks.filter((r) => r.status !== "PASS");
   const sourceChanged =
     mode !== current.mode ||
     raw !== current.source ||
@@ -1778,7 +1781,14 @@ function BoardEditor({
                   className="rounded-lg border p-3 text-sm"
                 >
                   <h3 className="font-medium">制作预检</h3>
-                  {issues.length || cutIssues.length ? (
+                  <p className="mt-2 text-xs">
+                    导演预期连戏 · 通过 {planChecks.length - unverified.length}{" "}
+                    镜 · 待确认{" "}
+                    {unverified.filter((r) => r.status === "PENDING").length} 镜
+                    · 冲突{" "}
+                    {unverified.filter((r) => r.status === "FAIL").length} 镜
+                  </p>
+                  {issues.length || cutIssues.length || unverified.length ? (
                     <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto">
                       {issues.map((issue) => {
                         const target =
@@ -1803,6 +1813,27 @@ function BoardEditor({
                           </li>
                         );
                       })}
+                      {unverified.map((check) => (
+                        <li key={"plan-" + check.shotId}>
+                          <button
+                            type="button"
+                            className="text-primary text-left underline"
+                            onClick={() =>
+                              document
+                                .getElementById("timed-" + check.shotId)
+                                ?.scrollIntoView({ block: "center" })
+                            }
+                          >
+                            {check.shotId} ·{" "}
+                            {check.status === "FAIL" ? "冲突" : "待确认"} ·{" "}
+                            {
+                              check.issues.find(
+                                (n) => n.status === check.status
+                              )?.message
+                            }
+                          </button>
+                        </li>
+                      ))}
                       {cutIssues.map(
                         ({ shotId, previousId, timeMs, details }) => (
                           <li key={`cut-${shotId}`}>

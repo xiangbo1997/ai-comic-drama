@@ -1,10 +1,48 @@
 import { z } from "zod";
 
+export const revisionFields = {
+  sceneIds: z
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(/^\d{1,3}-\d{1,3}$/u)
+    )
+    .min(1)
+    .max(100)
+    .nullish(),
+  deliverable: z
+    .enum(["storyboard", "storyboard_with_muse_execution"])
+    .nullish(),
+  repair: z.enum(["director_continuity"]).nullish(),
+  pilot: z.boolean().nullish(),
+  sourceVersion: z.number().int().positive().nullish(),
+  preserveDirectorLayer: z.literal(true).nullish(),
+  mediaExecution: z.literal(false).nullish(),
+};
+export const RevisionSpecZ = z
+  .object({
+    ...revisionFields,
+    episode: z.number().int().min(1).max(100),
+  })
+  .strict()
+  .refine(
+    (v) =>
+      (!v.pilot || !!v.sceneIds?.length) &&
+      (!v.sceneIds ||
+        (new Set(v.sceneIds).size === v.sceneIds.length &&
+          v.sceneIds.every((id) => id.startsWith(v.episode + "-"))))
+  );
+export type RevisionSpec = z.infer<typeof RevisionSpecZ>;
 const label = z.string().trim().min(1).max(160);
 const option = z.union([
   label,
   z.object({
     label,
+    revision: RevisionSpecZ.optional(),
+    optionId: z.string().uuid().optional(),
+    sourceId: z.string().trim().min(1).max(160).optional(),
+    resolution: z.enum(["adopt", "discard", "director_review"]).optional(),
     description: z.string().trim().max(220).optional(),
     recommended: z.boolean().optional(),
   }),
@@ -34,12 +72,23 @@ export const CreationQuestionsZ = z
   .refine(
     (items) => new Set(items.map((q) => q.question)).size === items.length
   );
-export type CreationQuestion = z.infer<typeof CreationQuestionsZ>[number];
+// 模型只能提出文字候选范围。选项标识、来源和采用动作由服务器在核实版本后签发。
+type Question = z.infer<typeof CreationQuestionsZ>[number];
+export type RevisionOption = Exclude<Question["options"][number], string> & {
+  optionId?: string;
+  sourceId?: string;
+  resolution?: "adopt" | "discard" | "director_review";
+};
+export type CreationQuestion = {
+  question: string;
+  options: (string | RevisionOption)[];
+};
 
 // 数字只引用原问题里的选项下标，字符串只表示作者亲自填写的答案。
 export const ChoiceReplyZ = z
   .object({
     turnId: z.string().uuid(),
+    optionId: z.string().uuid().optional(),
     answers: z
       .array(
         z.union([
@@ -53,6 +102,120 @@ export const ChoiceReplyZ = z
   .strict();
 export type ChoiceReply = z.infer<typeof ChoiceReplyZ>;
 
+export function revisionOption(
+  questions: CreationQuestion[],
+  reply: ChoiceReply
+) {
+  const index = reply.answers[0];
+  if (
+    questions.length !== 1 ||
+    reply.answers.length !== 1 ||
+    typeof index !== "number" ||
+    !reply.optionId
+  )
+    return;
+  const selected = questions[0].options[index];
+  if (
+    selected &&
+    typeof selected !== "string" &&
+    selected.optionId === reply.optionId &&
+    (selected.resolution || selected.revision)
+  )
+    return selected;
+}
+
+/**
+ * 恢复旧选择卡里的明确分镜试点。
+ *
+ * 早期选择卡只保存了作者可见的文字选项，没有附带 revision 字段。只要
+ * 选项同时写明场号和试点动作，就可以从这张由服务端保存的问题卡恢复范围，
+ * 再交给分镜服务重新核对正文与版本。没有场号、包含否定语义或只是泛泛的
+ * “试试”不会进入执行分支。
+ */
+export function revisionSelection(
+  questions: CreationQuestion[],
+  reply: ChoiceReply
+): RevisionOption | undefined {
+  const signed = revisionOption(questions, reply);
+  if (signed) return signed;
+  if (
+    questions.length !== 1 ||
+    reply.answers.length !== 1 ||
+    typeof reply.answers[0] !== "number"
+  )
+    return;
+  const selected = questions[0].options[reply.answers[0]];
+  if (selected === undefined) return;
+
+  const label = choiceLabel(selected);
+  const description =
+    typeof selected === "string" ? "" : (selected.description ?? "");
+  const source = [questions[0].question, label, description].join("\n");
+  if (
+    !/(?:试点|试做|试编|小范围)/u.test(source) ||
+    /(?:不|不要|暂不|先不|无需|不想).{0,12}(?:试点|试做|试编|转制|生成)/u.test(
+      source
+    )
+  )
+    return;
+  const sceneIds = [
+    ...source.matchAll(/(?<!\d)(\d{1,3})\s*[-－—]\s*(\d{1,3})(?!\d)/gu),
+  ].map((match) => `${Number(match[1])}-${Number(match[2])}`);
+  if (!sceneIds.length || new Set(sceneIds).size !== sceneIds.length) return;
+  const episode = Number(sceneIds[0].split("-")[0]);
+  if (sceneIds.some((id) => Number(id.split("-")[0]) !== episode)) return;
+  const deliverable = /Muse|五层|执行稿|提示词|转制/u.test(source)
+    ? "storyboard_with_muse_execution"
+    : "storyboard";
+  const revision = RevisionSpecZ.safeParse({
+    episode,
+    sceneIds,
+    pilot: true,
+    deliverable,
+  });
+  if (!revision.success) return;
+  return {
+    ...(typeof selected === "string" ? { label: selected } : selected),
+    revision: revision.data,
+  };
+}
+
+/** 给新生成的选择卡补齐可安全核对的分镜范围，旧卡仍可由 revisionSelection 读取。 */
+export function enrichRevisionQuestions(
+  questions: CreationQuestion[],
+  turnId: string
+): CreationQuestion[] {
+  return questions.map((question) => ({
+    ...question,
+    options: question.options.map((option, index) => {
+      if (typeof option !== "string" && option.revision) return option;
+      const inferred = revisionSelection([question], {
+        turnId,
+        answers: [index],
+      });
+      if (!inferred?.revision) return option;
+      return typeof option === "string"
+        ? { label: option, revision: inferred.revision }
+        : { ...option, revision: inferred.revision };
+    }),
+  }));
+}
+
+export function choiceNotice(questions: CreationQuestion[]) {
+  const actions = questions
+    .flatMap((q) => q.options)
+    .filter((o) => typeof o !== "string" && o.optionId);
+  if (
+    actions.some(
+      (o) => typeof o !== "string" && o.resolution === "director_review"
+    )
+  )
+    return "委托复核会调用文字模型，可能计费。通过后保存为新版，有冲突时保留原版。不会提交视频或确认视频费用。";
+  if (actions.some((o) => typeof o !== "string" && o.resolution))
+    return "采用会保存为新版，放弃会保留原版。两项都不会提交视频或扣视频费用。";
+  if (actions.length)
+    return "选择生成将另存文字候选，文字模型可能计费。不会自动采用或提交视频。";
+}
 export function formatChoiceReply(
   questions: CreationQuestion[],
   answers: ChoiceReply["answers"]
@@ -102,7 +265,8 @@ export function choiceFallbackText(
     }),
     canvas
       ? canvasChoiceNotice
-      : "请在页面选择或填写后，点击“提交选择”。这只提交创作偏好，不会自动开始制作或扣费。",
+      : (choiceNotice(questions) ??
+        "请在页面选择或填写后，点击“提交选择”。这只提交创作偏好，不会自动开始制作或扣费。"),
   ].join("\n");
 }
 

@@ -1,8 +1,22 @@
 import { z } from "zod";
+import { dialogueLineSchema } from "./dialogue-contract";
 
 const detail = (max = 200) => z.string().trim().min(1).max(max);
 const name = detail(100);
 const characterState = z.object({
+  movementReason: detail().optional(),
+  // 新版状态可分别记录演员自身左右手，缺失表示待核，空数组表示有明确空手证据。
+  leftHand: z.union([detail(300), z.array(detail(160)).max(50)]).optional(),
+  rightHand: z.union([detail(300), z.array(detail(160)).max(50)]).optional(),
+  characterId: detail(160).optional(),
+  anchorId: detail(160).optional(),
+  screenSide: z.enum(["left", "center", "right", "out"]).optional(),
+  costumeId: detail(160).optional(),
+  // 人物身份参考和同场服装参考分开登记，均为素材版本 ID。
+  identityReferenceIds: z.array(detail(160)).max(20).optional(),
+  costumeReferenceIds: z.array(detail(160)).max(20).optional(),
+  lookRevisionId: detail(160).optional(),
+  appearanceState: detail(500).optional(),
   name,
   instanceId: detail(160).optional(),
   position: detail(),
@@ -12,6 +26,12 @@ const characterState = z.object({
   pose: detail(),
 });
 const propState = z.object({
+  movementReason: detail().optional(),
+  // 旧单人字段保留。共持时同一实例只出现一次，分别登记每人的持物手。
+  holders: z
+    .array(z.object({ name, hand: z.enum(["left", "right", "both"]) }))
+    .max(8)
+    .optional(),
   name,
   instanceId: detail(160).optional(),
   holder: name.nullable(),
@@ -40,6 +60,12 @@ const layers = z
   .max(8);
 
 export const directionStateSchema = z.object({
+  // 仅新版本状态启用更严格的摄影与手部核对，旧稿继续兼容。
+  continuityVersion: z.literal(2).optional(),
+  locationId: detail(160).optional(),
+  continuityGroupId: detail(160).optional(),
+  resetReason: detail().optional(),
+  axisChangeReason: detail().optional(),
   characters: z.array(characterState).max(50),
   props: z.array(propState).max(50),
   light: detail(),
@@ -156,6 +182,9 @@ export const timedDirectionSchema = z.object({
   ...timedDirectionCuesSchema.shape,
   intent: detail(),
   focus: detail(),
+  audioMode: z.enum(["native", "post_dub"]).optional(),
+  lens: detail(120).optional(),
+  composition: detail(400).optional(),
   framingReason: detail(),
   cameraPosition: detail(),
   axisSide: z.enum(["A", "B", "neutral"]),
@@ -235,6 +264,11 @@ export const storyboardReplanSchema = z.object({
                     camera: detail(),
                     visual: detail(900),
                     sound: z.string().max(600),
+                    // 导演输出保留逐句对白，apply 阶段再绑定角色和时间窗。
+                    dialogueLines: z
+                      .array(dialogueLineSchema)
+                      .max(30)
+                      .optional(),
                     direction: timedDirectionSchema,
                     changes: directionStateSchema.partial().optional(),
                     layers,

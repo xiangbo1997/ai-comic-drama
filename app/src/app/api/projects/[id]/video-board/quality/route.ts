@@ -31,7 +31,9 @@ export function POST(request: NextRequest, { params }: Context) {
   return writingApi(
     request,
     async (userId) => {
-      const command = qualityCommand.parse(await writingBody(request, 16384));
+      const command = qualityCommand.parse(
+        await writingBody(request, 4 * 1024 * 1024)
+      );
       const data = await updateQuality(userId, (await params).id, command);
       return NextResponse.json(data, {
         status: command.action === "inspect" ? 202 : 200,

@@ -1,7 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { inspectVideoBoardContinuity } from "@/lib/video-board-continuity";
+import {
+  inspectVideoBoardContinuity,
+  type ContinuityReview,
+} from "@/lib/video-board-continuity";
 import { VideoBoardContinuity } from "./VideoBoardContinuity";
 import { ChevronLeft, ChevronRight, Users, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -63,10 +66,12 @@ const inputClass =
 export function VideoBoardDirector({
   card,
   previousCard,
+  checks,
   onChange,
 }: {
   card: VideoBoardCard;
   previousCard?: VideoBoardCard;
+  checks: ContinuityReview[];
   onChange: (direction?: VideoBoardDirection) => void;
 }) {
   const [selected, setSelected] = useState(0);
@@ -82,6 +87,7 @@ export function VideoBoardDirector({
   const index = Math.min(selected, count - 1);
   const shot: VideoBoardShot = shots[index] ?? {};
   const origin = card.shotSources?.[index];
+  const review = checks[index];
   const continuity = inspectVideoBoardContinuity(
     previousCard ? [previousCard, card] : [card]
   ).filter((note) => note.cardId === card.id && note.shotIndex === index);
@@ -116,7 +122,12 @@ export function VideoBoardDirector({
   function remove() {
     const next = [...shots];
     // 清除中间镜头时保留对应正文的序号，防止后续镜头错配。
-    if ((source.length || card.shotSources?.length) && index < next.length - 1)
+    if (shot.continuityPlan)
+      next[index] = { continuityPlan: shot.continuityPlan };
+    else if (
+      (source.length || card.shotSources?.length) &&
+      index < next.length - 1
+    )
       next[index] = {};
     else next.splice(index, 1);
     onChange(next.length ? { shots: next } : undefined);
@@ -274,6 +285,35 @@ export function VideoBoardDirector({
               原分镜 · 第 {origin.episodeId} 集 · {origin.shotId} ·{" "}
               {origin.startMs / 1000}–{origin.endMs / 1000} 秒
             </p>
+          )}
+          {review && (origin || shot.continuityPlan) && (
+            <section
+              aria-label="导演预期连戏检查"
+              className="space-y-1 rounded-md border p-2 text-xs leading-5 break-words"
+            >
+              <p className="font-medium">
+                {review.status} ·{" "}
+                {review.status === "FAIL"
+                  ? "连戏冲突"
+                  : review.status === "PENDING"
+                    ? "待确认"
+                    : "计划连戏通过"}{" "}
+                · 尚未核验成片
+              </p>
+              {review.issues.map((item, n) => (
+                <p key={n}>
+                  {item.previousShotId && item.previousShotId !== review.shotId
+                    ? item.previousShotId + " → "
+                    : ""}
+                  {review.shotId} · {item.message}
+                </p>
+              ))}
+              {review.status !== "PASS" && (
+                <p>
+                  请补齐入镜和镜末状态。原稿身份、声源或来源有误时，请核对分镜后导入新版本。
+                </p>
+              )}
+            </section>
           )}
           {continuity.length > 0 && (
             <div

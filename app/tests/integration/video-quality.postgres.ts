@@ -5,7 +5,16 @@ import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { prisma } from "@/lib/prisma";
-import { reviewFields, type QualityReview } from "@/lib/video-quality";
+import {
+  repairShotIds,
+  routeQuality,
+  shotChecks,
+} from "@/lib/video-quality-shots";
+import {
+  qualityGuidance,
+  reviewFields,
+  type QualityReview,
+} from "@/lib/video-quality";
 import { savePrivateDerivedFile } from "@/services/assets/derived-media";
 import {
   adoptVideoBoardResult,
@@ -18,6 +27,7 @@ import {
   assertTimelineQuality,
   evidenceFrame,
   readQuality,
+  qualityCommand,
   runOneQualityReview,
   updateQuality,
 } from "@/services/video-quality";
@@ -403,4 +413,96 @@ it("同一候选并发提交只排一项，过期租约可重领，连续超时�
     )
   ).toBe(true);
   expect(await runOneQualityReview(projectId)).toBe(true);
+});
+
+it("按原片实测和导演计划分别审片，七项全过仍不能跳过问题镜头或重拍全卡", async () => {
+  const { userId, projectId, results, candidate, inspect, decide, state } =
+    await fixture();
+  const sourceShots = ["病床01", "病床02"].map((shotId, i) => ({
+    shotId,
+    sceneId: "医院",
+    episodeId: "一",
+    segmentId: "seg",
+    startMs: 9000 + i * 500,
+    endMs: 9500 + i * 500,
+  }));
+  const card = {
+    direction: { shots: [{ seconds: 0.5 }, { seconds: 0.5 }] },
+    shotSources: sourceShots,
+  };
+  await prisma.$executeRaw`UPDATE "VideoBoardGeneration" SET snapshot=jsonb_set(snapshot, '{card}',(snapshot->'card')||${JSON.stringify(card)}::jsonb) WHERE id=${results[0].groupId}`;
+  const { resultId } = await candidate(1);
+  const first = await inspect(resultId);
+  expect(first.report).toMatchObject({
+    duration: 1,
+    sampledAtMs: [0, 500],
+    metrics: { visualCheck: "sampled" },
+    plan: {
+      shots: [
+        { shotId: "病床01", startMs: 0, endMs: 500, sourceStartMs: 9000 },
+        { shotId: "病床02", startMs: 500, endMs: 1000 },
+      ],
+    },
+  });
+  await expect(decide(first)).rejects.toMatchObject({ status: 409 });
+  function submit(review: QualityReview, fault?: string) {
+    return {
+      action: "decide" as const,
+      reviewId: review.id,
+      atMs: 660,
+      note: "实际切点位于 0.56 秒",
+      checks: reviewFields.map(({ key }) => ({ key, pass: true })),
+      shots: sourceShots.map(({ shotId }, i) => ({
+        shotId,
+        startMs: i ? 560 : 0,
+        endMs: i ? 1000 : 560,
+        stateBefore: "王秀兰站在病床右边",
+        stateAfter: "王秀兰右手持单据",
+        checks: shotChecks.map(({ key }) => ({
+          key,
+          pass: i === 0 || key !== fault,
+        })),
+      })),
+    };
+  }
+  const invalid = submit(first);
+  invalid.shots[1].checks[0] = invalid.shots[1].checks[1];
+  expect(qualityCommand.safeParse(invalid).success).toBe(false);
+  const stale = submit(first);
+  stale.shots[1].startMs = 550;
+  await expect(updateQuality(userId, projectId, stale)).rejects.toMatchObject({
+    status: 409,
+  });
+  expect(
+    (await state()).reviews.find((r) => r.id === first.id)?.decision
+  ).toBeNull();
+  for (const [fault, route] of [
+    ["hands", "split"],
+    ["speaker", "dub"],
+    [undefined, "pass"],
+  ] as const) {
+    const review = fault === "hands" ? first : await inspect(resultId);
+    const next = await updateQuality(
+      userId,
+      projectId,
+      qualityCommand.parse(submit(review, fault))
+    );
+    const confirmed = next.reviews.find((row) => row.id === review.id)!;
+    expect(confirmed.decision).toMatchObject({
+      reviewerId: userId,
+      approved: !fault,
+      shots: [{ endMs: 560 }, { startMs: 560 }],
+    });
+    expect(confirmed.report?.plan?.shots[1].startMs).toBe(500);
+    expect(routeQuality(confirmed)).toBe(route);
+    expect(repairShotIds(confirmed)).toEqual(
+      fault === "hands" ? ["病床02"] : []
+    );
+    expect(qualityGuidance(confirmed)).toBe("");
+  }
+  expect(
+    (await state()).reviews.filter(
+      (row) => row.targetId === resultId && row.decision
+    )
+  ).toHaveLength(3);
 });

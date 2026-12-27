@@ -266,7 +266,11 @@ export function createDirectorRequest(input: {
   const content = input.content.normalize("NFKC").trim();
   const mode = modeFor(content);
   const ambiguity: string[] = [];
-  if (/第\s*\d+\s*集/u.test(content) && !input.scope.projectId)
+  if (
+    input.scope.type === "series" &&
+    !input.scope.projectId &&
+    /第\s*\d+\s*集/u.test(content)
+  )
     ambiguity.push("当前是系列范围，请明确需要操作哪一集");
   if (
     (mode === "produce" || mode === "deliver") &&

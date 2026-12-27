@@ -168,7 +168,15 @@ export function upgradeSilentCard(
     return;
   const strip = (value: VideoBoardCard) =>
     value.direction?.shots.map(({ referenceIds: _ids, ...shot }) => shot) ?? [];
-  if (stableHash(strip(card)) !== stableHash(strip(original))) return;
+  // 部分静音卡由已绑定人物的画板另存，交接依据仍为该次导入的原生声音版本。
+  // 仅允许整套依据逐镜完全匹配，手改的声音、动作、来源或镜头均不覆盖。
+  const saved = stableHash(strip(card));
+  const bound = strip(original).map((shot, i) => ({
+    ...shot,
+    continuityPlan: updated.direction?.shots[i]?.continuityPlan,
+  }));
+  if (saved !== stableHash(strip(original)) && saved !== stableHash(bound))
+    return;
   return {
     ...card,
     version: card.version + 1,

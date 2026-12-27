@@ -11,6 +11,7 @@ export const authorChoicePolicy =
 
 export const discussionChoicePolicy =
   authorChoicePolicy +
+  '当作者需要在已有故事板修订方案中选定另存范围时，单题选项可附 revision，例如 {"label":"首场试编","revision":{"episode":1,"sceneIds":["1-1"],"pilot":true,"deliverable":"storyboard_with_muse_execution"}}，依实际场号填写。只改画面描述用 storyboard，整集才省略 sceneIds。纯讨论选项不附此字段。' +
   "正文用自然中文回答。需要作者选择时，在正文后另起一行，以 <questions> 开头，直接写上述 JSON 数组并以 </questions> 结尾，标签内不加代码围栏。不要把整篇正文包进 JSON。";
 
 export function readAuthorQuestions(value: unknown) {

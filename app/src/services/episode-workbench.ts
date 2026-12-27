@@ -1,3 +1,4 @@
+import { museTaskCards } from "@/lib/muse-task-planner";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
@@ -14,7 +15,12 @@ import { bindEpisodeAssets } from "./episode-assets";
 import { WritingHttpError } from "./screenplay/errors";
 import { verifyDirectorSource } from "./screenplay/storyboard";
 import { timedSourceScopeZ } from "./timed-storyboard-sources";
-import { episodeForReferences } from "./episode-cast";
+import {
+  episodeForReferences,
+  bindMissingIdentities,
+  workspaceDirectorContext,
+  type DirectorContext,
+} from "./episode-cast";
 import {
   lockVideoBoard,
   readVideoBoardWorkspace,
@@ -64,6 +70,8 @@ export async function openEpisodeWorkbench(
   }: { expectedVersion: number; episodeId: string },
   agent?: {
     assetIds: Set<string>;
+    planMuse?: boolean;
+    directorContext?: DirectorContext;
     aliases?: ReadonlyMap<string, string>;
     recover?: { projectId: string; fingerprint: string };
 
@@ -167,7 +175,29 @@ export async function openEpisodeWorkbench(
       let rawCards;
       try {
         validateStoryboardDocument(document);
-        const sourceDocument = { ...document, boards: [episode] };
+        const needsCast = episode.scenes.some((scene) =>
+          scene.segments.some((segment) =>
+            segment.shots.some(
+              (s) =>
+                s.direction &&
+                !s.castIdentities?.length &&
+                (s.direction.characters.length || s.speaker)
+            )
+          )
+        );
+        const context = needsCast
+          ? (agent?.directorContext ??
+            (document.screenplay &&
+              (await workspaceDirectorContext(
+                tx,
+                userId,
+                document.screenplay.workspaceId
+              ))))
+          : undefined;
+        const sourceDocument = {
+          ...document,
+          boards: [context ? bindMissingIdentities(episode, context) : episode],
+        };
         rawCards = agent
           ? episodeVideoCards(
               sourceDocument,
@@ -206,9 +236,19 @@ export async function openEpisodeWorkbench(
         agent?.assetIds
       );
       const segments = episode.scenes.flatMap((scene) => scene.segments);
-      const cards = agent
+      const originals = agent
         ? linked.map((card, i) => withEpisodeMentions(card, segments[i].shots))
         : linked;
+      // 在逐镜参考图绑定之后分组。已存在的回执保持原卡数量与标识，调整由作者在画板发起。
+      const cards =
+        agent?.planMuse && !old
+          ? originals.flatMap((c) => museTaskCards(c))
+          : originals;
+      if (cards.length > 100)
+        throw new WritingHttpError(
+          "Muse 编排超过 100 张卡，请按场次分批导入。",
+          422
+        );
       // Agent 不能用空白画板占用本集的唯一导入回执，也不能带入其他作品的同名图。
       if (
         agent &&
@@ -295,16 +335,16 @@ export async function openEpisodeWorkbench(
         href: sourceHref(scope, episodeId, source.version),
         scriptRevisionId: document.screenplay?.revisionId,
         dependenciesHash: document.screenplay?.production?.dependenciesHash,
-        segments: episode.scenes
-          .flatMap((scene) =>
-            scene.segments.map((segment) => ({
-              sceneId: scene.id,
-              segmentId: segment.id,
-              startMs: segment.startMs,
-              endMs: segment.endMs,
-            }))
-          )
-          .map((segment, index) => ({ ...segment, cardId: cards[index].id })),
+        segments: cards.map((c) => {
+          const first = c.shotSources![0];
+          return {
+            sceneId: first.sceneId,
+            segmentId: first.segmentId,
+            startMs: first.startMs,
+            endMs: c.shotSources!.at(-1)!.endMs,
+            cardId: c.id,
+          };
+        }),
       };
       await tx.$executeRaw`
       INSERT INTO "VideoBoardOperation" ("boardId","userId","action","operationId","requestHash","receipt")

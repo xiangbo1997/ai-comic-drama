@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   validate: vi.fn(),
   list: vi.fn(),
   resolveModel: vi.fn(),
+  continuity: vi.fn(),
+}));
+vi.mock("@/lib/video-board-continuity", () => ({
+  continuityBlockers: mocks.continuity,
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/ai-config", () => ({ getUserVideoConfig: mocks.config }));
@@ -52,6 +56,7 @@ const read = async () =>
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.continuity.mockReturnValue(new Map());
   mocks.config.mockResolvedValue({
     protocol: "muse2api",
     model: "muse-video",
@@ -64,6 +69,45 @@ beforeEach(() => {
 });
 
 describe("视频画板制作预检", () => {
+  it("整板检查跨卡连戏，只定位到受影响卡并保留原镜号", async () => {
+    const cards = [shot, { ...shot, id: "s2", predecessorCardId: shot.id }];
+    workspace(cards);
+    mocks.continuity.mockReturnValue(
+      new Map([["s2", ["1-4/S9 缴费单持有人冲突"]]])
+    );
+    const result = await read();
+    expect(mocks.continuity).toHaveBeenCalledExactlyOnceWith(cards);
+    expect(result).toMatchObject({
+      status: "blocked",
+      summary: { ready: 1 },
+      blockers: [
+        {
+          code: "CONTINUITY_INVALID",
+          shotId: "s2",
+          message: expect.stringContaining("1-4/S9"),
+          action: expect.stringContaining("连戏"),
+        },
+      ],
+    });
+  });
+  it("按试点卡片预检时不把未选镜头的阻断带入本轮", async () => {
+    const cards = [shot, { ...shot, id: "s2" }];
+    workspace(cards);
+    mocks.continuity.mockReturnValue(new Map([["s2", ["1-1/S2 连戏待确认"]]]));
+    const result = (
+      await readVideoBoardPreflight("owner", "p1", { cardIds: ["s1"] })
+    ).preflight;
+    expect(mocks.continuity).toHaveBeenCalledExactlyOnceWith([shot]);
+    expect(mocks.validate).toHaveBeenCalledWith(
+      "owner",
+      "p1",
+      expect.objectContaining({ cards: [shot] }),
+      {},
+      false
+    );
+    expect(result.summary.shots).toBe(1);
+    expect(result.status).toBe("ready");
+  });
   it("以同一清单为准，普通参考图无需强制设置起画图，按单镜时长与候选数量估算", async () => {
     workspace([shot, { ...shot, id: "s2", duration: 5, candidateCount: 3 }]);
     const result = await read();

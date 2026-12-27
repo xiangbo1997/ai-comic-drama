@@ -7,7 +7,7 @@ import { EpisodePreview, EpisodeTimeline } from "./EpisodeTimeline";
 import { EpisodeAssets, episodeAssets } from "./EpisodeAssets";
 import { videoWorkspaceModules } from "@/lib/video-workspaces";
 import { Clapperboard, List, Layers, Plus } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import {
   MUSE_DURATION_TIERS,
   museRequestDuration,
@@ -16,6 +16,10 @@ import { ModelSelector, useSelectedModel } from "@/components/ai-models";
 import { Button } from "@/components/ui/button";
 import { readTimedStoryboardFile } from "@/lib/timed-storyboard-file";
 import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
+import {
+  compileMuseV2Card,
+  isMuseV2PilotCard,
+} from "@/lib/muse-v2-card-adapter";
 import { storyboardVideoCards } from "@/lib/video-board-file";
 import { linkStoryboardFileAssets } from "@/lib/video-board-import-assets";
 import {
@@ -29,9 +33,14 @@ import {
 } from "@/lib/assets/character-sheet";
 import { VideoBoardVoice } from "./VideoBoardVoice";
 import { VideoQualityPanel } from "./VideoQualityPanel";
-import { inspectVideoBoardContinuity } from "@/lib/video-board-continuity";
+import {
+  continuityBlockers,
+  reviewVideoBoardContinuity,
+  inspectVideoBoardContinuity,
+} from "@/lib/video-board-continuity";
 import { VideoBoardDirector } from "./VideoBoardDirector";
 import { VideoBoardReviewTools } from "./VideoBoardReviewTools";
+import { MuseV2PreviewPanel } from "./MuseV2PreviewPanel";
 import {
   videoBoardDirectionSchema,
   videoBoardShotSections,
@@ -160,6 +169,10 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
   const [taskError, setTaskError] = useState("");
   const [board, setBoard] = useState<Workspace | null>(null);
   const [document, setDocument] = useState<VideoBoardDocument | null>(null);
+  const reviews = useMemo(
+    () => reviewVideoBoardContinuity(document?.cards ?? []),
+    [document?.cards]
+  );
   const documentRef = useRef(document);
   const boardRef = useRef(board);
   const [error, setError] = useState("");
@@ -713,6 +726,9 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
         muse,
         images,
         compiled,
+        museV2: isMuseV2PilotCard(card)
+          ? compileMuseV2Card(card, { preview: true })
+          : null,
         usage: `提交图片 ${images}/${limit} 张${start}`,
         issue,
       };
@@ -725,6 +741,9 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
           Number(!!card.predecessorCardId),
         issue: (cause as Error).message,
         limit: VIDEO_BOARD_MAX_IMAGES,
+        museV2: isMuseV2PilotCard(card)
+          ? compileMuseV2Card(card, { preview: true })
+          : null,
       };
     }
   }
@@ -787,6 +806,12 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
           current.document.defaults.videoConfigId
         );
         if (issue) throw new Error(`“${card.title}”${issue}`);
+      }
+      const blockers = continuityBlockers(current.document.cards);
+      for (const id of cardIds) {
+        const reason = blockers.get(id)?.[0];
+        if (reason)
+          throw new Error(reason + " 请在导演设置中补充或核对连戏状态。");
       }
       const notes = inspectVideoBoardContinuity(current.document.cards).filter(
         (note) => cardIds.includes(note.cardId)
@@ -1611,6 +1636,12 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
           {document.cards.map((card, index) => {
             if (studio && card.id !== activeCard?.id) return null;
             const input = cardInput(card, document.defaults.videoConfigId);
+            const checks = reviews.filter((r) => r.cardId === card.id);
+            const blocked =
+              card.shotSources?.length ||
+              card.direction?.shots.some((s) => s.continuityPlan)
+                ? checks.find((r) => r.status !== "PASS")
+                : undefined;
             const staleDirection =
               structure?.cardId === card.id &&
               !!structure.direction &&
@@ -1701,6 +1732,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                   </div>
                 </div>
                 <VideoBoardDirector
+                  checks={checks}
                   previousCard={
                     card.predecessorCardId
                       ? document.cards.find(
@@ -1761,6 +1793,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                       !!submitting.length ||
                       saving ||
                       unknown ||
+                      !!blocked ||
                       !!input.issue ||
                       !!taskError
                     }
@@ -1782,6 +1815,19 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                     {input.usage && (
                       <span className="text-muted-foreground block">
                         {input.usage}
+                      </span>
+                    )}
+                    {blocked && (
+                      <span className="text-destructive block">
+                        {blocked.shotId} ·{" "}
+                        {blocked.status === "FAIL" ? "连戏冲突" : "连戏待确认"}
+                        。
+                        {
+                          blocked.issues.find(
+                            (n) => n.status === blocked.status
+                          )?.message
+                        }{" "}
+                        请打开导演设置核对，草稿可以保存。
                       </span>
                     )}
                     {input.issue && (
@@ -2251,6 +2297,7 @@ export function VideoBoardWorkspace({ projectId }: { projectId: string }) {
                     card={card}
                     projectId={projectId}
                     result={input.compiled}
+                    museV2={input.museV2}
                     error={input.issue}
                   />
                 </details>
@@ -2569,15 +2616,22 @@ function RequestPreview({
   card,
   projectId,
   result,
+  museV2,
   error,
 }: {
   card: VideoBoardCard;
   projectId: string;
   result?: ReturnType<typeof compileVideoBoardCardPrompt>;
+  museV2?: ReturnType<typeof compileMuseV2Card>;
   error?: string | null;
 }) {
   if (!result)
-    return <p className="text-muted-foreground mt-3 text-sm">{error}</p>;
+    return (
+      <>
+        <p className="text-muted-foreground mt-3 text-sm">{error}</p>
+        <MuseV2PreviewPanel card={card} result={museV2} />
+      </>
+    );
   return (
     <div className="mt-3 space-y-2 text-sm">
       <p className="text-muted-foreground">
@@ -2626,6 +2680,7 @@ function RequestPreview({
       <pre className="bg-background max-h-96 overflow-auto rounded p-3 font-sans leading-6 break-words whitespace-pre-wrap">
         {result.submissionPrompt}
       </pre>
+      <MuseV2PreviewPanel card={card} result={museV2} />
     </div>
   );
 }

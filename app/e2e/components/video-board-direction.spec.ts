@@ -423,3 +423,85 @@ for (const width of [375, 1440]) {
     }
   );
 }
+
+for (const width of [375, 1440]) {
+  test(
+    "导演交接 " + width + " 缺证禁发、补齐后放行、冲突阻断且刷新保留",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const { state } = await mockDirectorBoard(page, true);
+      const card = state().saved.cards[0];
+      card.shotSources = [
+        {
+          episodeId: "1",
+          sceneId: "渡口",
+          segmentId: "G1",
+          shotId: "S1",
+          startMs: 0,
+          endMs: 8000,
+        },
+      ];
+      const shot = card.direction!.shots[0];
+      shot.axis = "A";
+      shot.continuityPlan = {
+        version: 1,
+        cast: [],
+        visible: [],
+        props: ["钥匙"],
+      };
+      shot.stateBefore = {
+        locationId: "dock",
+        continuityGroupId: "day",
+        light: "自然光",
+        background: "渡口",
+        characters: [],
+        props: [
+          {
+            name: "钥匙",
+            instanceId: "key",
+            holder: null,
+            hand: "none",
+            position: "窗台",
+            state: "平放",
+          },
+        ],
+      };
+      await page.goto("/video-board.html");
+      await page.getByLabel("自动保存").uncheck();
+      const button = page.getByRole("button", {
+        name: "生成本卡视频",
+        exact: true,
+      });
+      await expect(button).toBeDisabled();
+      const panel = page.locator("details").filter({
+        has: page
+          .locator("summary")
+          .filter({ hasText: "导演设置 · 站位与镜头" }),
+      });
+      await panel.locator("summary").click();
+      await expect(panel.getByText(/PENDING/)).toBeVisible();
+      await panel.getByRole("button", { name: "编辑入镜和镜末状态" }).click();
+      await panel
+        .getByRole("button", { name: "镜末状态", exact: true })
+        .click();
+      await panel.getByRole("button", { name: "用入镜状态填写镜末" }).click();
+      await expect(panel.getByText(/PASS/)).toBeVisible();
+      await expect(button).toBeEnabled();
+      await panel.getByLabel("道具位置").fill("船边");
+      await expect(panel.getByText(/FAIL/)).toBeVisible();
+      await expect(button).toBeDisabled();
+      await page.getByRole("button", { name: "保存画板", exact: true }).click();
+      await expect.poll(() => state().version).toBe(2);
+      await page.reload();
+      await expect(button).toBeDisabled();
+      await panel.locator("summary").click();
+      await expect(panel.getByText(/FAIL/)).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth
+        )
+      ).toBe(true);
+      expect(state().generated).toBe(0);
+    }
+  );
+}

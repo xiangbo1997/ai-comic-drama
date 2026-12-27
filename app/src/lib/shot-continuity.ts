@@ -42,10 +42,13 @@ function grip(prop: Prop) {
 
 export function propPlacement(prop: Prop) {
   return [
-    prop.holder &&
-      (prop.hand === "none"
-        ? `归${prop.holder}，未手持`
-        : `${prop.holder}${grip(prop)}持有`),
+    prop.holders?.length && prop.holders.length > 0
+      ? prop.holders.map((h) => h.name + handLabels[h.hand]).join("与") +
+        (prop.holders.length > 1 ? "共持" : "持有")
+      : prop.holder &&
+        (prop.hand === "none"
+          ? `归${prop.holder}，未手持`
+          : `${prop.holder}${grip(prop)}持有`),
     prop.position,
     prop.state,
     prop.orientation,

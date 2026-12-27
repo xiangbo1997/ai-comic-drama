@@ -7,6 +7,7 @@ import {
 import type { AssetSetMember } from "@/lib/assets/sets";
 import type { VideoBoardReference } from "@/lib/video-board-references";
 import { VideoBoardReferenceZ } from "@/lib/video-board-references";
+import { museGenerationPlanSchema } from "@/lib/muse-task-planner";
 export type { VideoBoardReference } from "@/lib/video-board-references";
 
 const id = z.string().min(1).max(160);
@@ -72,6 +73,16 @@ export const videoBoardCardSchema = z
     predecessorCardId: id.optional(),
     startImageReferenceId: id.optional(),
     muse: museBoardSchema.optional(),
+    // 由导演卡和复杂度评估派生。它是可重算的编排信息，不覆盖原始分镜。
+    generationPlan: museGenerationPlanSchema.optional(),
+    taskOrigin: z
+      .object({
+        cardId: id,
+        version: z.number().int().positive(),
+        reviewId: id.optional(),
+      })
+      .strict()
+      .optional(),
     version: z.number().int().positive().optional(),
   })
   .strict();

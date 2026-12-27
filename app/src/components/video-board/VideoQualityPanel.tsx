@@ -19,6 +19,12 @@ import {
   type QualityData,
   type QualityReview,
 } from "@/lib/video-quality";
+import {
+  shotChecks,
+  shotEvidenceError,
+  routeQuality,
+  repairShotIds,
+} from "@/lib/video-quality-shots";
 
 type Result = { id: string; videoUrl?: string; status: string; cost?: number };
 type Group = {
@@ -37,6 +43,8 @@ type Props = {
   panelRef?: Ref<(id: string) => void>;
   onChange?: () => Promise<unknown>;
   onLocate?: (id: string) => void;
+  onRepairShots?: (cardId: string, shotIds: string[], reviewId: string) => void;
+  onDubCandidate?: (resultId: string) => void;
   clips?: VideoEditClip[];
 };
 type Option = Result & { cardId: string; group?: Group };
@@ -84,6 +92,8 @@ export function VideoQualityPanel({
   panelRef,
   onChange,
   onLocate,
+  onRepairShots,
+  onDubCandidate,
   clips,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -97,7 +107,24 @@ export function VideoQualityPanel({
   const player = useRef<HTMLVideoElement>(null);
   const [frame, setFrame] = useState<{ id: string; at: number }>();
   const [notes, setNotes] = useState<
-    Record<string, { at: string; note: string; checks: Record<string, string> }>
+    Record<
+      string,
+      {
+        at: string;
+        note: string;
+        checks: Record<string, string>;
+        shots: Record<
+          string,
+          {
+            start: string;
+            end: string;
+            stateBefore: string;
+            stateAfter: string;
+            checks: Record<string, string>;
+          }
+        >;
+      }
+    >
   >({});
   const endpoint =
     "/api/projects/" + encodeURIComponent(projectId) + "/video-board";
@@ -132,7 +159,12 @@ export function VideoQualityPanel({
     report = review?.report,
     decision = review?.decision;
   const findings = report?.findings ?? [];
-  const draft = notes[review?.id] ?? { at: "0", note: "", checks: {} };
+  const draft = notes[review?.id ?? ""] ?? {
+    at: "",
+    note: "",
+    checks: {},
+    shots: {},
+  };
   const guidance = review && qualityGuidance(review);
   const continuity = inspectVideoBoardContinuity(cards);
   const building = versions.some((v) =>
@@ -186,6 +218,8 @@ export function VideoQualityPanel({
   const repair = groups.find(
     (g) => g.repair?.reviewId === review?.id && g.repair
   );
+  const outcome = review ? routeQuality(review) : "pending";
+  const affected = review ? repairShotIds(review) : [];
   const blocked =
     disabledReason ||
     (current && active?.group && current.version !== active.group.cardVersion
@@ -237,13 +271,47 @@ export function VideoQualityPanel({
   }
   const title = items.find((c) => c.id === active?.cardId)?.title;
   const atMs = Math.round(Number(draft.at) * 1000);
+  const plan = report?.plan;
+  const shotPayload = plan?.shots.flatMap(({ shotId }) => {
+    const value = Object.hasOwn(draft.shots, shotId)
+      ? draft.shots[shotId]
+      : undefined;
+    if (
+      !value ||
+      !value.start.trim() ||
+      !value.end.trim() ||
+      !shotChecks.every((check) => value.checks[check.key])
+    )
+      return [];
+    return [
+      {
+        shotId,
+        startMs: Math.round(Number(value.start) * 1000),
+        endMs: Math.round(Number(value.end) * 1000),
+        stateBefore: value.stateBefore,
+        stateAfter: value.stateAfter,
+        checks: shotChecks.map(({ key }) => ({
+          key,
+          pass: value.checks[key] === "pass",
+        })),
+      },
+    ];
+  });
+  const evidenceError = plan?.shots.length
+    ? shotEvidenceError(
+        plan,
+        shotPayload,
+        Math.round((report?.duration ?? 0) * 1000)
+      )
+    : null;
   const ready =
     draft.note.trim() &&
     draft.at !== "" &&
     Number.isSafeInteger(atMs) &&
     atMs >= 0 &&
     atMs < (report?.duration ?? 0) * 1000 &&
-    reviewFields.every((f) => draft.checks[f.key]);
+    reviewFields.every((f) => draft.checks[f.key]) &&
+    !evidenceError;
   const metrics = report?.metrics;
   return (
     <section
@@ -345,7 +413,10 @@ export function VideoQualityPanel({
                 const r = data.reviews.find((x) => x.targetId === v?.id);
                 const count = r?.report
                   ? r.report.findings.length +
-                    (r.decision?.checks.filter((c) => !c.pass).length ?? 0)
+                    (r.decision?.checks.filter((c) => !c.pass).length ?? 0) +
+                    (r.decision?.shots?.flatMap((s) =>
+                      s.checks.filter((c) => !c.pass)
+                    ).length ?? 0)
                   : null;
                 return (
                   <button
@@ -466,6 +537,20 @@ export function VideoQualityPanel({
                       playsInline
                       preload="metadata"
                     />
+                    {report.sampledAtMs?.length ? (
+                      <div className="flex flex-wrap gap-2">
+                        {report.sampledAtMs.map((ms) => (
+                          <button
+                            type="button"
+                            className="text-primary underline"
+                            key={ms}
+                            onClick={() => show(ms)}
+                          >
+                            查看 {time(ms)} 采样帧
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                     {frame?.id === review.id && (
                       <a
                         className="block underline"
@@ -547,6 +632,118 @@ export function VideoQualityPanel({
                       [...report.issues, ...report.warnings].map((s, i) => (
                         <p key={i}>{s}</p>
                       ))}
+                    {!decision && report.plan?.shots.length ? (
+                      <fieldset
+                        disabled={submitting || !!error}
+                        className="min-w-0 space-y-3 rounded-md border p-3"
+                      >
+                        <legend className="font-medium">
+                          逐镜实测与连戏核对
+                        </legend>
+                        <p>
+                          计划 {(report.plan.durationMs / 1000).toFixed(3)}{" "}
+                          秒，实测 {Math.round(report.duration * 1000) / 1000}{" "}
+                          秒。按原片从 0
+                          秒起逐镜填写，相邻镜头共用切点。请记录站位、视线、持物手、道具和光线，核对末帧能否接下一镜。无对白时核对是否意外出声或跟读。
+                        </p>
+                        {report.plan.shots.map((shot, index) => {
+                          const id = shot.shotId;
+                          const value = Object.hasOwn(draft.shots, id)
+                            ? draft.shots[id]
+                            : {
+                                start: "",
+                                end: "",
+                                stateBefore: "",
+                                stateAfter: "",
+                                checks: {} as Record<string, string>,
+                              };
+                          const update = (changes: Partial<typeof value>) =>
+                            patch({
+                              shots: {
+                                ...draft.shots,
+                                [id]: { ...value, ...changes },
+                              },
+                            });
+                          return (
+                            <details
+                              key={id}
+                              open={index === 0}
+                              className="space-y-2 rounded border p-2"
+                            >
+                              <summary className="cursor-pointer break-words">
+                                镜头 {id} · 计划 {time(shot.startMs)} –{" "}
+                                {time(shot.endMs)} · 已核{" "}
+                                {
+                                  shotChecks.filter((c) => value.checks[c.key])
+                                    .length
+                                }
+                                /{shotChecks.length}
+                              </summary>
+                              <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                                {(["start", "end"] as const).map((k) => (
+                                  <label key={k}>
+                                    实测{k === "start" ? "起始" : "结束"}秒数
+                                    <input
+                                      className={input + " mt-1 w-full"}
+                                      type="number"
+                                      min="0"
+                                      step=".001"
+                                      value={value[k]}
+                                      onChange={(event) =>
+                                        update({ [k]: event.target.value })
+                                      }
+                                    />
+                                  </label>
+                                ))}
+                                {(["stateBefore", "stateAfter"] as const).map(
+                                  (k) => (
+                                    <label key={k}>
+                                      实测
+                                      {k === "stateBefore" ? "起始" : "结束"}
+                                      状态
+                                      <textarea
+                                        maxLength={4000}
+                                        className={input + " mt-1 w-full"}
+                                        value={value[k]}
+                                        onChange={(event) =>
+                                          update({ [k]: event.target.value })
+                                        }
+                                      />
+                                    </label>
+                                  )
+                                )}
+                                {shotChecks.map((check) => (
+                                  <label
+                                    key={check.key}
+                                    className="flex flex-wrap items-center justify-between gap-2"
+                                  >
+                                    {check.title}
+                                    <select
+                                      className={input}
+                                      aria-label={`镜头 ${id} ${check.title}`}
+                                      value={value.checks[check.key] ?? ""}
+                                      onChange={(event) =>
+                                        update({
+                                          checks: {
+                                            ...value.checks,
+                                            [check.key]: event.target.value,
+                                          },
+                                        })
+                                      }
+                                    >
+                                      <option value="">待核对</option>
+                                      <option value="pass">通过</option>
+                                      <option value="fail">需改</option>
+                                    </select>
+                                  </label>
+                                ))}
+                              </div>
+                            </details>
+                          );
+                        })}
+                        {evidenceError && <p role="status">{evidenceError}</p>}
+                      </fieldset>
+                    ) : null}
                     {decision ? (
                       <div className="space-y-1">
                         <button
@@ -556,6 +753,36 @@ export function VideoQualityPanel({
                           人工记录 · {time(decision.atMs)}
                         </button>
                         <p className="break-words">{decision.note}</p>
+                        {decision.shots?.map((shot) => {
+                          const failed = shotChecks.filter(
+                            (c) =>
+                              !shot.checks.find((item) => item.key === c.key)
+                                ?.pass
+                          );
+                          return (
+                            <div
+                              key={shot.shotId}
+                              className="space-y-1 rounded border p-2 break-words"
+                            >
+                              <button
+                                className="text-primary underline"
+                                onClick={() => show(shot.startMs)}
+                              >
+                                镜头 {shot.shotId} · 实测 {time(shot.startMs)} –{" "}
+                                {time(shot.endMs)}
+                              </button>
+                              <p>
+                                {shot.stateBefore} → {shot.stateAfter}
+                              </p>
+                              <p>
+                                {failed.length
+                                  ? "需改 · " +
+                                    failed.map((c) => c.title).join("、")
+                                  : "逐项通过"}
+                              </p>
+                            </div>
+                          );
+                        })}
                         <p>
                           {reviewFields
                             .map(
@@ -647,6 +874,9 @@ export function VideoQualityPanel({
                                     key: f.key,
                                     pass: draft.checks[f.key] === "pass",
                                   })),
+                                  ...(shotPayload?.length
+                                    ? { shots: shotPayload }
+                                    : {}),
                                 },
                                 "核对记录已保存。"
                               )
@@ -654,10 +884,14 @@ export function VideoQualityPanel({
                           >
                             {busy === "decide"
                               ? "正在保存审核…"
-                              : "保存七项审核"}
+                              : plan?.shots.length
+                                ? "保存逐镜审核"
+                                : "保存七项审核"}
                           </Button>
                           {!ready && (
-                            <small>需七项判断、片内秒数和依据。</small>
+                            <small>
+                              {evidenceError || "需七项判断、片内秒数和依据。"}
+                            </small>
                           )}
                         </fieldset>
                       )
@@ -668,7 +902,7 @@ export function VideoQualityPanel({
 
               {!clips && review && active.group && (
                 <>
-                  {decision?.approved ? (
+                  {decision?.approved && outcome === "pass" ? (
                     adopted ? (
                       <p>当前候选已在时间线中。</p>
                     ) : (
@@ -699,6 +933,49 @@ export function VideoQualityPanel({
                         </Button>
                       ))
                     )
+                  ) : outcome === "dub" ? (
+                    <div className="space-y-2">
+                      <p>
+                        保留当前画面，原声不合格。请逐句核对说话人、音色和起点，配音后重新审片。
+                      </p>
+                      {onDubCandidate ? (
+                        <Button
+                          disabled={submitting || !!error || !!blocked}
+                          onClick={() => onDubCandidate(active.id)}
+                        >
+                          保留画面，转后期配音
+                        </Button>
+                      ) : (
+                        <p>请打开当前候选的多角色配音。</p>
+                      )}
+                    </div>
+                  ) : outcome === "repair" &&
+                    Math.max(
+                      current?.shotSources?.length ?? 0,
+                      current?.direction?.shots.length ?? 0
+                    ) > 1 ? (
+                    <p>旧审核无法定位具体镜头，请新建复审后仅返工问题镜头。</p>
+                  ) : outcome === "split" ? (
+                    <div className="space-y-2">
+                      <p>
+                        仅返工有画面问题的镜头 {affected.join("、")}
+                        。保留其余镜头和原片，新候选须复核首尾衔接。
+                      </p>
+                      {onRepairShots && affected.length ? (
+                        <Button
+                          disabled={submitting || !!error || !!blocked}
+                          onClick={() =>
+                            onRepairShots(active.cardId, affected, review.id)
+                          }
+                        >
+                          准备返工 {affected.length} 个问题镜头
+                        </Button>
+                      ) : (
+                        <p>请在分镜中单独处理上述镜头。</p>
+                      )}
+                    </div>
+                  ) : outcome === "pending" && decision ? (
+                    <p>检测或逐镜证据不足，请核对原片后新建复审。</p>
                   ) : (
                     guidance && (
                       <div className="space-y-2">
@@ -723,9 +1000,7 @@ export function VideoQualityPanel({
                           <p>已连续修复两次，请调整分镜后重新生成。</p>
                         ) : (
                           <>
-                            <p>
-                              本次只生成这一张卡的一个候选，卡内多个镜头将一起生成。原片保留，新片复审后再采用。
-                            </p>
+                            <p>仅修复当前片段，原片保留，新片复审后再采用。</p>
                             <Button
                               disabled={
                                 submitting ||

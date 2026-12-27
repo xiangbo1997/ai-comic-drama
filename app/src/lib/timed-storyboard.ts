@@ -10,11 +10,21 @@ import {
   type AssetSet,
 } from "@/lib/assets/sets";
 import { z } from "zod";
+import {
+  identitySchema,
+  resolveIdentity,
+  type EpisodeIdentity,
+} from "./episode-identity";
 import { estimateSpeechSeconds } from "./shot-timing";
 import { resolveDialogueDelivery } from "./dialogue-delivery";
 import { actorPlacement, propPlacement } from "./shot-continuity";
 import { WRITING_TECHNIQUES } from "./screenplay/techniques";
 import { TIMED_SOURCE_LIMIT } from "./screenplay/storyboard-source";
+import {
+  dialogueLineSchema,
+  inspectDialogueLines,
+  type DialogueLine,
+} from "./dialogue-contract";
 
 import {
   directionStateSchema,
@@ -158,7 +168,11 @@ export const timedShotSchema = z.object({
   camera: words(),
   lighting: words(),
   speaker: words().optional(),
+  speakerId: identitySchema.shape.id.optional(),
+  castIdentities: z.array(identitySchema).max(100).optional(),
   dialogue: words(4000).optional(),
+  // P0 逐句对白。旧稿仍可使用 dialogue，导入新稿时不得把多人对白压成静默。
+  dialogueLines: z.array(dialogueLineSchema).max(30).optional(),
   sound: words(600).optional(),
   continuity: words(1200).optional(),
   direction: timedDirectionSchema.optional(),
@@ -186,32 +200,47 @@ export const timedShotSchema = z.object({
     .optional(),
 });
 export type TimedShot = z.infer<typeof timedShotSchema>;
+export type TimedDialogueLine = DialogueLine;
 
 export function timedSpeechDelivery(
   speaker: string | undefined,
   dialogue: string | undefined,
-  visible: string[]
+  visible: string[],
+  cast: readonly EpisodeIdentity[] = []
 ) {
   if (!dialogue?.trim()) return "silent";
   if (/^(?:【|\[)?(?:旁白|解说)(?:】|\])?$/u.test(speaker ?? ""))
     return "narration";
   const actor = speaker?.replace(/[（(【\[].*$/u, "").trim();
+  const identity = actor && resolveIdentity(actor, cast);
   if (
     /电话|画外|旁白|听筒|免提|心声|来电人|隔门|客服|独白/iu.test(
       speaker ?? ""
     ) ||
     resolveDialogueDelivery(speaker ? speaker + "：" + dialogue : dialogue) !==
       "onscreen" ||
-    (actor && !visible.includes(actor))
+    (actor &&
+      !(identity
+        ? visible.some(
+            (name) => resolveIdentity(name, cast)?.id === identity.id
+          )
+        : visible.includes(actor)))
   )
     return "offscreen";
   return "onscreen";
 }
 
 export function timedSpeechBudgetMs(
-  shot: Pick<TimedShot, "dialogue" | "measuredSpeechMs">,
+  shot: Pick<TimedShot, "dialogue" | "measuredSpeechMs"> & {
+    dialogueLines?: TimedShot["dialogueLines"];
+  },
   speed?: number
 ) {
+  if (shot.dialogueLines?.length) {
+    const end = Math.max(...shot.dialogueLines.map((line) => line.endMs));
+    const start = Math.min(...shot.dialogueLines.map((line) => line.startMs));
+    if (end > start) return end - start;
+  }
   if (!shot.dialogue) return 0;
   const punctuation = (shot.dialogue.match(/[，、,：:；;。？！?!…]/gu) ?? [])
     .length;
@@ -225,13 +254,45 @@ export function timedSpeechBudgetMs(
 }
 
 export function assertTimedCues(
-  shot: Pick<TimedShot, "id" | "speaker" | "dialogue" | "measuredSpeechMs">,
+  shot: Pick<
+    TimedShot,
+    | "id"
+    | "speaker"
+    | "speakerId"
+    | "castIdentities"
+    | "dialogue"
+    | "dialogueLines"
+    | "measuredSpeechMs"
+  >,
   direction: TimedDirection,
   durationMs: number,
   minimumSpeechMs = timedSpeechBudgetMs(shot, direction.speechRate)
 ) {
-  const visible = direction.characters.map(({ name }) => name);
-  const actors = direction.acting?.map(({ name }) => name) ?? [];
+  const cast = shot.castIdentities ?? [];
+  const canonical = (name: string) => resolveIdentity(name, cast)?.name ?? name;
+  if (shot.dialogueLines?.length) {
+    const lineIssues = inspectDialogueLines(shot.dialogueLines, {
+      durationMs,
+      cast,
+      visible: direction.characters.map(({ name }) => name),
+    });
+    if (lineIssues.length)
+      throw new Error(
+        `${shot.id} 逐句对白核对失败：${lineIssues
+          .map((item) => item.message)
+          .join("；")}`
+      );
+  }
+  if (
+    shot.speakerId &&
+    (!shot.dialogue ||
+      resolveIdentity(shot.speaker ?? "", cast)?.id !== shot.speakerId)
+  )
+    throw new Error(
+      `${shot.id} 的说话人编号与原署名不一致，请重新核对人物档案。`
+    );
+  const visible = direction.characters.map(({ name }) => canonical(name));
+  const actors = direction.acting?.map(({ name }) => canonical(name)) ?? [];
   if (
     new Set(actors).size !== actors.length ||
     actors.some((name) => !visible.includes(name))
@@ -240,7 +301,8 @@ export function assertTimedCues(
   const audio = direction.audio;
   if (!audio) return;
   if (
-    audio.delivery !== timedSpeechDelivery(shot.speaker, shot.dialogue, visible)
+    audio.delivery !==
+    timedSpeechDelivery(shot.speaker, shot.dialogue, visible, cast)
   )
     throw new Error(
       `${shot.id} 声源与原稿或说话者出镜情况不一致。请核对电话、旁白和反应镜。`
@@ -1212,6 +1274,9 @@ export const timedDocumentSchema = z.object({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
+  // 候选采用后才写入的 Muse 执行层，保留在同一分镜版本中供并排核对和制作读取。
+  museExecution: z.array(z.any()).max(150).optional(),
+  revisionCandidateId: z.string().max(160).optional(),
   assetSet: storyboardAssetSetZ.optional(),
   options: timedOptionsSchema,
   boards: z.array(timedEpisodeSchema).max(100),

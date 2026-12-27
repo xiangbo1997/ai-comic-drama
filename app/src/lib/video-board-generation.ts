@@ -7,6 +7,8 @@ import {
   jimengVideoInputIssue,
   JIMENG_VIDEO_MODELS,
 } from "./jimeng-cli-settings";
+import { museExecutionIssue } from "./muse-task-planner";
+import { multiSpeakerTaskIssue } from "./dialogue-contract";
 
 // 同一画板可切换模型。保留用户全部素材，按实际编译结果校验送出的图片。
 export const VIDEO_BOARD_MAX_IMAGES = 9;
@@ -32,6 +34,8 @@ export function videoBoardInputCheck(
     | "startImageReferenceId"
     | "predecessorCardId"
     | "direction"
+    | "generationPlan"
+    | "shotSources"
   > & { references?: VideoBoardReference[] },
   compiled: { attachments: VideoBoardReference[]; submissionPrompt?: string },
   config?: VideoBoardModel
@@ -48,6 +52,19 @@ export function videoBoardInputCheck(
     card.references ?? compiled.attachments
   );
   if (directionIssue) return { images, limit, hasStart, issue: directionIssue };
+  const dialogueIssue = card.direction?.shots
+    .map((shot) =>
+      multiSpeakerTaskIssue(
+        shot.continuityPlan?.dialogueLines ?? [],
+        config?.protocol ?? ""
+      )
+    )
+    .find((value) => Boolean(value));
+  if (dialogueIssue) return { images, limit, hasStart, issue: dialogueIssue };
+  if (config?.protocol === "muse2api" && card.generationPlan) {
+    const issue = museExecutionIssue(card, compiled.attachments);
+    if (issue) return { images, limit, hasStart, issue };
+  }
   const issue =
     card.startImageReferenceId && card.predecessorCardId
       ? "起画图和前卡尾帧只能选一个，请在本卡设置中取消一项。"

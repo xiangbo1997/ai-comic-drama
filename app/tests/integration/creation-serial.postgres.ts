@@ -450,6 +450,69 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
       quoteTurnId: turnId,
     })
   ).rejects.toThrow("失效");
+  // 先登记本作品的角色和地点，参考图仍在作者选图步骤才创建。
+  const id = randomUUID(),
+    revisionId = randomUUID();
+  await prisma.libraryAsset.create({
+    data: {
+      id,
+      userId: owner.id,
+      kind: "character",
+      name: "母亲",
+      currentRevisionId: revisionId,
+      operationId: randomUUID(),
+      revisions: {
+        create: {
+          id: revisionId,
+          number: 1,
+          definition: {},
+          source: { runId: run.id },
+          contentHash: "test",
+        },
+      },
+    },
+  });
+
+  const placeId = randomUUID(),
+    placeRevision = randomUUID();
+  await prisma.libraryAsset.create({
+    data: {
+      id: placeId,
+      userId: owner.id,
+      kind: "location",
+      name: "家中",
+      currentRevisionId: placeRevision,
+      operationId: randomUUID(),
+      revisions: {
+        create: {
+          id: placeRevision,
+          number: 1,
+          definition: {},
+          source: { runId: run.id },
+          contentHash: "place",
+        },
+      },
+    },
+  });
+  const plannedState = {
+    continuityGroupId: "室内",
+    background: "家中",
+    light: "日光",
+    props: [],
+    characters: [
+      {
+        name: "母亲",
+        anchorId: "木门",
+        leftHand: [],
+        rightHand: "指尖收紧",
+        position: "门右",
+        screenSide: "right",
+        pose: "站立",
+        facing: "向左",
+        gaze: "门口",
+      },
+    ],
+  };
   directing.mockImplementationOnce(async (messages) => {
     const request = JSON.parse(String(messages[1].content));
     expect(request).toMatchObject({ minSec: 60, maxSec: 90, clipSec: 30 });
@@ -472,11 +535,15 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
             lighting: "室内日光",
             sound: "敲门声",
             continuity: "照片在右手",
+            stateBefore: plannedState,
+            stateAfter: plannedState,
             direction: {
               intent: "确认来人",
               focus: "指尖",
               framingReason: "观察紧张",
               cameraPosition: "门边",
+              lens: "50mm",
+              composition: "右前景",
               axisSide: "A",
               performance: "手指收紧",
               cut: "抬眼时切",
@@ -612,27 +679,6 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
         .png()
         .toBuffer()
     );
-    const id = randomUUID(),
-      revisionId = randomUUID();
-    await prisma.libraryAsset.create({
-      data: {
-        id,
-        userId,
-        kind: "character",
-        name: "母亲",
-        currentRevisionId: revisionId,
-        operationId: randomUUID(),
-        revisions: {
-          create: {
-            id: revisionId,
-            number: 1,
-            definition: {},
-            source: { runId: run.id },
-            contentHash: "test",
-          },
-        },
-      },
-    });
     const variant = await prisma.libraryAssetVariant.create({
       data: {
         userId,
@@ -799,6 +845,7 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
           direction: {
             shots: originalCards[i].direction!.shots.map((shot, j) => ({
               ...shot,
+              continuityPlan: c.direction!.shots[j].continuityPlan,
               referenceIds: c.direction!.shots[j].referenceIds,
             })),
           },

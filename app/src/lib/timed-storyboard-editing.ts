@@ -1,3 +1,4 @@
+import { resolveIdentity } from "./episode-identity";
 import { inspectShotCut, inspectShotState } from "./shot-continuity";
 import { estimateSpeechSeconds } from "./shot-timing";
 import {
@@ -267,6 +268,12 @@ export function applyShotEdits(
               ? undefined
               : (measuredSpeechMs ?? shot.measuredSpeechMs),
         };
+        if (changedText && (shot.speakerId || shot.castIdentities)) {
+          revised.speakerId = revised.dialogue
+            ? resolveIdentity(revised.speaker ?? "", shot.castIdentities ?? [])
+                ?.id
+            : undefined;
+        }
         const direction = revised.direction;
         if (
           direction?.audio &&
@@ -275,7 +282,8 @@ export function applyShotEdits(
           const delivery = timedSpeechDelivery(
             revised.speaker,
             revised.dialogue,
-            direction.characters.map((actor) => actor.name)
+            direction.characters.map((actor) => actor.name),
+            revised.castIdentities
           );
           const start = direction.audio.speechStartMs ?? 0;
           revised.direction = {

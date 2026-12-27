@@ -1,3 +1,4 @@
+import { identitySchema } from "./episode-identity";
 import { z } from "zod";
 import {
   directionStateSchema,
@@ -5,16 +6,54 @@ import {
   formatTimedDirectionCues,
 } from "./timed-storyboard-direction";
 import { actorPlacement, propPlacement } from "./shot-continuity";
+import {
+  characterReferenceSchema,
+  dialogueLineSchema,
+} from "./dialogue-contract";
 
 export const VIDEO_BOARD_MAX_SHOTS = 150;
 const short = z.string().max(200).optional();
 const detail = z.string().max(1200).optional();
 
+const label = z.string().trim().min(1).max(200);
+// 导演预期单独保存。此处绝不接受候选的实测边界、审片结论或“已通过”标记。
+export const continuityPlanSchema = z
+  .object({
+    version: z.literal(1),
+    cast: z.array(identitySchema).max(150),
+    visible: z.array(label).max(50),
+    props: z.array(label).max(50),
+    speaker: label.optional(),
+    speakerId: label.optional(),
+    dialogue: z.string().min(1).max(4000).optional(),
+    // 逐句保留原署名、说话人、对白类型和镜内时间窗。
+    dialogueLines: z.array(dialogueLineSchema).max(30).optional(),
+    // 身份参考与同场服装参考分开锁定，不能用一张身份图代替造型依据。
+    characterReferences: z.array(characterReferenceSchema).max(50).optional(),
+    action: z.string().max(4000).optional(),
+    visual: z.string().max(3000).optional(),
+    sound: z.string().max(600).optional(),
+    audioMode: z.enum(["native", "post_dub"]).optional(),
+    postText: z.array(z.string().max(500)).max(8).optional(),
+    performanceMs: z.number().int().nonnegative().optional(),
+    measuredSpeechMs: z.number().int().positive().optional(),
+    pauseMs: z.number().int().nonnegative().optional(),
+    speechRate: z.number().min(2).max(7).optional(),
+    offscreenBefore: directionStateSchema.optional(),
+    offscreenAfter: directionStateSchema.optional(),
+    locationId: label.optional(),
+    continuityGroupId: label.optional(),
+    previousShotId: label.optional(),
+    sourceLine: z.number().int().positive().optional(),
+  })
+  .strict();
+export type ContinuityPlan = z.infer<typeof continuityPlanSchema>;
 const shotSchema = z
   .object({
     // 允许保存尚未分配好的时长，提交前再与片段总时长一起校验。
     seconds: z.number().optional(),
     referenceIds: z.array(z.string().min(1).max(160)).max(80).optional(),
+    continuityPlan: continuityPlanSchema.optional(),
     stateBefore: directionStateSchema.optional(),
     stateAfter: directionStateSchema.optional(),
     cues: timedDirectionCuesSchema.optional(),
@@ -26,7 +65,7 @@ const shotSchema = z
     axis: z.enum(["A", "B", "neutral"]).optional(),
     movement: short,
     lens: short,
-    composition: short,
+    composition: z.string().max(400).optional(),
     focus: short,
     light: short,
     performance: detail,
@@ -149,6 +188,22 @@ export function videoBoardDirectionIssue(
             end > Math.round((shot.seconds ?? duration) * 1000)))
       )
         return `镜头 ${i + 1} 的对白时间窗超出镜长或不完整，请调整对白起止时间或镜头时长。`;
+    }
+    const dialogueLines = shot.continuityPlan?.dialogueLines;
+    if (dialogueLines?.length) {
+      const ids = new Set<string>();
+      const durationMs = Math.round((shot.seconds ?? duration) * 1000);
+      for (const line of dialogueLines) {
+        if (ids.has(line.id))
+          return `镜头 ${i + 1} 的对白行 ID 重复，请逐句保留唯一标识。`;
+        ids.add(line.id);
+        if (
+          line.endMs <= line.startMs ||
+          line.endMs > durationMs ||
+          line.startMs < 0
+        )
+          return `镜头 ${i + 1} 的逐句对白时间窗超出镜长，请重新拆分对白任务。`;
+      }
     }
     if (
       [

@@ -1,3 +1,4 @@
+import { characterDetails } from "./episode-cast";
 import { clipLimit, paceGuide } from "@/lib/segment-planning";
 import { stableHash } from "@/lib/stable-hash";
 import { prisma } from "@/lib/prisma";
@@ -446,7 +447,11 @@ export async function buildCreationStoryboard(
           initial,
           episode,
           assets,
-          request
+          request,
+          assets.length
+            ? (await characterDetails(prisma, userId, assets, workspaceId))
+                .aliases
+            : undefined
         )
       : undefined;
   let reused = false;

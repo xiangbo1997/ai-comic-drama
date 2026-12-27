@@ -185,7 +185,8 @@ export function compileVideoBoardPrompt(
       | "video-board-mentions-v2"
       | "video-board-mentions-v3"
       | "video-board-muse-v4"
-      | "video-board-muse-v5";
+      | "video-board-muse-v5"
+      | "video-board-muse-v6";
   } = {}
 ) {
   const compilerVersion = options.compilerVersion ?? "video-board-mentions-v3";
@@ -257,7 +258,8 @@ export function compileVideoBoardPrompt(
       occurrence.type !== "image"
         ? ""
         : compilerVersion === "video-board-muse-v4" ||
-            compilerVersion === "video-board-muse-v5"
+            compilerVersion === "video-board-muse-v5" ||
+            compilerVersion === "video-board-muse-v6"
           ? `@Image${occurrence.slot}${/[^\s]/u.test(prompt[occurrence.end] ?? "") ? " " : ""}`
           : `[图${occurrence.slot}]`;
     compiledPrompt =

@@ -25,6 +25,7 @@ import {
 import {
   resolveVideoBoardVoiceLines,
   videoBoardVoiceRequestSchema,
+  directorVoiceSource,
   voiceJobFailureStatus,
   type VideoBoardVoiceRequest,
   type VideoBoardResolvedVoiceLine,
@@ -157,12 +158,35 @@ export async function submitVideoBoardVoice(
     throw new WritingHttpError("原视频时长待核对", 422);
   let lines: VideoBoardResolvedVoiceLine[];
   try {
+    const source = directorVoiceSource(
+      result.snapshot.card,
+      result.snapshot.sourcePrompt
+    );
     lines = resolveVideoBoardVoiceLines(
-      result.snapshot.sourcePrompt,
+      source.prompt,
       result.snapshot.card.references,
       request.lines,
       duration
     );
+    if (source.rows.length) {
+      const positions = [
+        ...source.prompt.matchAll(/(?:^|\n)对白（[^）]+）：([^\n]+)/gu),
+      ].map((m) => m.index! + m[0].length - m[1].length);
+      for (const line of lines) {
+        const row = source.rows[positions.indexOf(line.start)];
+        const voice = result.snapshot.card.references.find(
+          (r) => r.id === line.referenceId
+        );
+        if (
+          !row?.speakerId ||
+          row.text !== line.text ||
+          row.speakerId !== voice?.assetId ||
+          (row.voiceRefId &&
+            ![voice.id, voice.voiceId].includes(row.voiceRefId))
+        )
+          throw Error("配音角色或指定音色与原镜不一致，请核对本人音色。");
+      }
+    }
   } catch (error) {
     throw new WritingHttpError((error as Error).message, 409);
   }

@@ -1,3 +1,9 @@
+import { directorLocation, resolveIdentity } from "@/lib/episode-identity";
+import {
+  bindDirectionState,
+  shotIdentities,
+  type DirectorContext,
+} from "./episode-cast";
 import type { AssetSet } from "@/lib/assets/sets";
 import { stableHash, stableStringify } from "@/lib/stable-hash";
 import {
@@ -134,8 +140,10 @@ export function storyboardDirectorPrompt(
   compact = false
 ) {
   const cues = `${DIRECTOR_CRAFT_RULES}
+在 direction.lens 写镜头焦距，composition 写具体构图，audioMode 选 native 或 post_dub。initial.continuityVersion 填 2，人物左右手分别用 leftHand、rightHand 记录演员手势及持有的实物，明确空手写空数组，无法确定留待核。换轴写 axisChangeReason。同一镜避免安排连续复杂任务，关键手部交接、对白与反应优先分镜。
 先辨认冲突、爆发、揭示、关键道具、反转、悬念，再按信息量、实读、动作和反应预算时长，不平均分配。每镜 direction.beat 选 conflict/outburst/reveal/prop/reversal/suspense/reaction/setup。cut 写具体切点，cutReason 说明此刻为什么转移观众注意力；保留长镜时写明维持构图的理由。除纯景物外，为出镜主体写 acting，逐人按年龄、性格及当下所知写 name、emotion、emotion_intensity（0–1）、facial_expression、eye_direction（指向对象）、body_language、speaking_style、movement_speed、emotional_transition。performance 串起动作起势、接触、完成和镜末姿势，不能用运镜代替表演。
 direction.audio 写 delivery（onscreen、offscreen、narration 或无对白 silent）、ambient、sfx、music；没有的声音填“无”。电话、画外说话者、旁白和听者反应不让画中人物跟读。有台词的 speechStartMs 与 speechEndMs 成对给出，镜内相对毫秒，容纳原声实读与标点，留出 pauseMs，禁止截掉尾句。
+人物别名与正式名指同一人，出镜清单用档案姓名。记录固定锚点 anchorId、实地位置 position、画面侧 screenSide、连续空间 continuityGroupId，换轴或重置须给出原因。共持用 holders 逐人登记持物手，短暂接触不转移归属。身份与地点编号由服务端绑定。
 有明确依据时在 initial 和 changes 保留同一 instanceId 和人物 gazeTarget，道具记录 hand（left/right/both/none/unknown）、orientation、isOpen、inUse 和 handover。交接须展示双方接触再松手。画外或遮挡不代表物件消失。`;
   if (compact)
     return `你为竖屏漫剧做可直接拍摄的分镜。只返回一个 JSON 对象，文字字段用一短句。不要重抄对白、原文、推理或模板。
@@ -226,7 +234,11 @@ function applyChanges(
       return { ...item, ...patch };
     });
   }
-  const props = merge(state.props, changes?.props);
+  // 交接完成转为单持或放下时，不能沿用上一镜的共持人。
+  const props = merge(
+    state.props,
+    changes?.props?.map((prop) => ({ ...prop, holders: prop.holders }))
+  );
   validateProps(props, id);
   const light = changes?.light ?? state.light;
   const background = changes?.background ?? state.background;
@@ -239,12 +251,22 @@ function applyChanges(
   );
   check(
     props.every(
-      ({ holder }) =>
-        !holder || state.characters.some(({ name }) => name === holder)
+      ({ holder, holders }) =>
+        (!holder || state.characters.some(({ name }) => name === holder)) &&
+        (!holders ||
+          holders.every((h) =>
+            state.characters.some(({ name }) => name === h.name)
+          ))
     ),
     `${id} 道具持有人未登记。`
   );
   return {
+    ...state,
+    ...(changes?.continuityGroupId && {
+      continuityGroupId: changes.continuityGroupId,
+    }),
+    resetReason: changes?.resetReason,
+    axisChangeReason: changes?.axisChangeReason,
     characters: merge(state.characters, changes?.characters),
     props,
     light,
@@ -289,7 +311,8 @@ export function applyStoryboardDirection(
   input: DirectorInput,
   result: StoryboardReplan,
   settings: TimedDirectorOptions,
-  set?: AssetSet
+  set?: AssetSet,
+  context?: DirectorContext
 ): TimedEpisode {
   check(
     result.scenes.length === input.scenes.length,
@@ -303,8 +326,22 @@ export function applyStoryboardDirection(
     string,
     NonNullable<TimedShot["castReferences"]>[number]
   >();
-  const scenes = result.scenes.map((candidate, index) => {
+  const actors = context?.cast ?? [];
+  const canonical = (name: string) =>
+    resolveIdentity(name, actors)?.name ?? name;
+  const scenes = result.scenes.map((draftScene, index) => {
     const { scene, units, lines, requiredEvidence } = input.scenes[index];
+    const location = directorLocation({ ...scene, lines });
+    const candidate = context
+      ? {
+          ...draftScene,
+          initial: bindDirectionState(draftScene.initial, location, context),
+          cast: draftScene.cast?.map((item) => ({
+            ...item,
+            name: canonical(item.name),
+          })),
+        }
+      : draftScene;
     check(
       candidate.id === scene.id,
       `预期场次 ${scene.id}，请保留原文场次及顺序。`
@@ -324,14 +361,18 @@ export function applyStoryboardDirection(
     );
     check(
       characters.every(
-        (name) => scene.characters.includes(name) || text.includes(name)
+        (name) =>
+          scene.characters.some((entry) => canonical(entry) === name) ||
+          text.includes(name)
       ) &&
         props.every(
           (name) => scene.props.includes(name) || text.includes(name)
         ),
       `${scene.id} 人物与道具必须有原文依据。`
     );
-    const potential = [...new Set([...scene.characters, ...scene.props])];
+    const potential = [
+      ...new Set([...scene.characters.map(canonical), ...scene.props]),
+    ];
     const qualified = [...characters, ...props];
     assertMentions(
       candidate.opening +
@@ -345,12 +386,14 @@ export function applyStoryboardDirection(
     );
     check(
       candidate.initial.props.every(
-        ({ holder }) => !holder || characters.includes(holder)
+        ({ holder, holders }) =>
+          (!holder || characters.includes(holder)) &&
+          (!holders || holders.every((h) => characters.includes(h.name)))
       ),
       `${scene.id} 初始道具持有人未登记。`
     );
     if (
-      previous?.location === scene.location &&
+      previous?.location === location &&
       !/\b(?:次日|转日)\b|次日|翌日|数[天日]后|翌晨/u.test(text)
     ) {
       for (const prop of candidate.initial.props) {
@@ -429,12 +472,13 @@ export function applyStoryboardDirection(
         unitIndex += next.length;
         const speech = next.filter((unit) => unit.dialogue);
         const firstSpeech = speech[0];
+        const speechIndexes = next.flatMap((unit, index) =>
+          unit.dialogue ? [index] : []
+        );
         check(
-          speech.every(
-            (unit, i) =>
-              unit.sourceLine === firstSpeech.sourceLine &&
-              next.indexOf(unit) === next.indexOf(firstSpeech) + i
-          ),
+          speechIndexes.length === 0 ||
+            speechIndexes.at(-1)! - speechIndexes[0]! + 1 ===
+              speechIndexes.length,
           `${shotId} 包含不连续的对白，请拆镜或分配独立反应镜。`
         );
         const dialogue = speech.map((unit) => unit.dialogue).join("");
@@ -443,8 +487,16 @@ export function applyStoryboardDirection(
           ...draft.direction,
           characters: draft.direction.characters.map((entry) => ({
             ...entry,
-            name: resolveShotAssetName(entry.name, characters),
+            name: actors.length
+              ? canonical(entry.name)
+              : resolveShotAssetName(entry.name, characters),
           })),
+          ...(draft.direction.acting && {
+            acting: draft.direction.acting.map((item) => ({
+              ...item,
+              name: canonical(item.name),
+            })),
+          }),
           props: draft.direction.props.map((name) =>
             resolveShotAssetName(name, props)
           ),
@@ -477,7 +529,7 @@ export function applyStoryboardDirection(
           direction.role === "speaker"
         )
           check(
-            visible.includes(person(firstSpeech.speaker)),
+            visible.includes(canonical(person(firstSpeech.speaker))),
             `${shotId} 说话者未登记出镜。`
           );
         check(
@@ -534,7 +586,76 @@ export function applyStoryboardDirection(
           `${shotId} 的对白、动作或停顿超过镜头预算，请重新编排声画。`
         );
         const speaker = firstSpeech?.speaker;
-        const delivery = timedSpeechDelivery(speaker, dialogue, visible);
+        const delivery = timedSpeechDelivery(
+          speaker,
+          dialogue,
+          visible,
+          actors
+        );
+        let dialogueLines: TimedShot["dialogueLines"] = undefined;
+        // 没有人物档案的旧离线稿保留兼容字段，待导入角色档案后再生成逐句契约。
+        if (speech.length && actors.length) {
+          check(
+            !draft.dialogueLines ||
+              draft.dialogueLines.length === speech.length,
+            `${shotId} 逐句对白数量与原文不一致，不能合并成单一说话人。`
+          );
+          let lineCursor = 0;
+          dialogueLines = speech.map((unit, lineIndex) => {
+            const provided = draft.dialogueLines?.[lineIndex];
+            if (provided) {
+              check(
+                provided.text === unit.dialogue &&
+                  provided.sourceLine === unit.sourceLine,
+                `${shotId} 第 ${lineIndex + 1} 句对白与原文不一致。`
+              );
+            }
+            const label = provided?.originalLabel ?? unit.speaker ?? "未署名";
+            const identity = resolveIdentity(label, actors);
+            const lineDelivery =
+              provided?.delivery ??
+              timedSpeechDelivery(label, unit.dialogue, visible, actors);
+            const startMs = provided?.startMs ?? lineCursor;
+            const endMs =
+              provided?.endMs ??
+              startMs + directorSpeechMs(unit, direction.speechRate);
+            lineCursor = endMs;
+            return {
+              id: provided?.id ?? `${shotId}:L${lineIndex + 1}`,
+              sourceLine: unit.sourceLine!,
+              originalLabel: label,
+              text: unit.dialogue!,
+              speakerId: identity?.id ?? provided?.speakerId,
+              delivery: lineDelivery === "silent" ? "offscreen" : lineDelivery,
+              lipSync: provided?.lipSync ?? lineDelivery === "onscreen",
+              listenerIds:
+                provided?.listenerIds ??
+                actors
+                  .filter(
+                    (actor) =>
+                      visible.includes(actor.name) && actor.id !== identity?.id
+                  )
+                  .map((actor) => actor.id),
+              ...(provided?.voiceRefId !== undefined && {
+                voiceRefId: provided.voiceRefId,
+              }),
+              startMs,
+              endMs,
+            };
+          });
+        }
+        const identities = shotIdentities(actors, visible, speaker);
+        if (dialogueLines?.length) {
+          const lineIds = new Set(
+            dialogueLines.flatMap((line) =>
+              line.speakerId
+                ? [line.speakerId, ...line.listenerIds]
+                : line.listenerIds
+            )
+          );
+          const dialogueCast = actors.filter((actor) => lineIds.has(actor.id));
+          if (dialogueCast.length) identities.castIdentities = dialogueCast;
+        }
         direction.beat ??= suggestTimedBeat(
           [
             direction.intent,
@@ -562,14 +683,29 @@ export function applyStoryboardDirection(
           };
         }
         assertTimedCues(
-          { id: shotId, dialogue, speaker, measuredSpeechMs: measured },
+          {
+            id: shotId,
+            dialogue,
+            // 旧稿没有人物档案时先保留逐句草稿，让后续连戏审核返回
+            // PENDING。不能在导演保存阶段把整镜变成不可读的 409。
+            dialogueLines: dialogueLines?.every(
+              (line) =>
+                Boolean(line.speakerId) &&
+                Boolean(resolveIdentity(line.originalLabel, actors))
+            )
+              ? dialogueLines
+              : undefined,
+            speaker,
+            measuredSpeechMs: measured,
+            ...identities,
+          },
           direction,
           draft.durationMs,
           speechMs
         );
         if (direction.role === "reaction" && speaker) {
           check(
-            visible.some((name) => name !== person(speaker)),
+            visible.some((name) => name !== canonical(person(speaker))),
             `${shotId} 未登记出镜的听者，无法执行反应镜头。`
           );
         }
@@ -595,13 +731,35 @@ export function applyStoryboardDirection(
         const start = cursor;
         cursor += draft.durationMs;
         const prior = state;
-        state = applyChanges(state, draft.changes, action.length > 0, shotId);
+        const changes = draft.changes;
+        if (changes && context) {
+          // 只合并本镜明确改变的项。旧稿未登记的空间和持物状态不自动补全。
+          const patch = bindDirectionState(
+            {
+              ...state,
+              ...changes,
+              characters: changes.characters ?? [],
+              props: changes.props ?? [],
+            },
+            location,
+            context
+          );
+          state = applyChanges(
+            state,
+            { ...changes, characters: patch.characters, props: patch.props },
+            action.length > 0,
+            shotId
+          );
+        } else {
+          state = applyChanges(state, changes, action.length > 0, shotId);
+        }
         if (!settings.lighting)
           check(state.light === prior.light, `${shotId} 已关闭变光。`);
         const sourceLine = firstSpeech?.sourceLine ?? action[0]?.sourceLine;
         const actionTexts = action.map((unit) => unit.action).join("\n");
         lastShot = {
           id: shotId,
+          ...shotIdentities(actors, visible, speaker, prior, state),
           startMs: start,
           endMs: cursor,
           sourceLine,
@@ -617,6 +775,7 @@ export function applyStoryboardDirection(
                 dialogue,
                 speaker: firstSpeech.speaker,
                 measuredSpeechMs: measured,
+                dialogueLines,
               }
             : {}),
           visual: draft.visual,
@@ -683,7 +842,7 @@ export function applyStoryboardDirection(
       ),
       `${scene.id} 证据原字应保存在文字图层。`
     );
-    previous = { scene: scene.id, location: scene.location, state };
+    previous = { scene: scene.id, location, state };
     return {
       ...scene,
       characters,

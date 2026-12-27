@@ -45,19 +45,31 @@ function generationForCard(
 
 export async function readVideoBoardPreflight(
   userId: string,
-  projectId: string
+  projectId: string,
+  options: { cardIds?: readonly string[] } = {}
 ): Promise<{ preflight: VideoCompositionPreflight }> {
   const [{ board, timeline, manifest }, generations] = await Promise.all([
     readVideoCompositionWorkspace(userId, projectId),
     listVideoBoardGenerations(userId, projectId),
   ]);
+  const requested = options.cardIds ? new Set(options.cardIds) : undefined;
+  const selectedCards = requested
+    ? board.document.cards.filter((card) => requested.has(card.id))
+    : board.document.cards;
   const validationIssues = new Map<string, string[]>();
   const globalIssues: PreflightBlocker[] = [];
+  if (requested && selectedCards.length !== requested.size) {
+    globalIssues.push({
+      code: "SCOPE_INVALID",
+      message: "视频试点范围中的镜头已变化，请重新读取当前画板。",
+      action: "重新打开本集视频画板",
+    });
+  }
   try {
     const issues = await validateVideoBoardReferences(
       userId,
       projectId,
-      board.document,
+      { ...board.document, cards: selectedCards },
       prisma,
       false
     );
@@ -81,10 +93,11 @@ export async function readVideoBoardPreflight(
 
   const inspect = createVideoBoardCardPreflight(
     userId,
+    selectedCards,
     board.document.defaults.videoConfigId
   );
   const cards = await Promise.all(
-    board.document.cards.map(async (card) => {
+    selectedCards.map(async (card) => {
       const { input } = await inspect(card, validationIssues.get(card.id));
       input.generation = generationForCard(generations.groups, card);
       return input;

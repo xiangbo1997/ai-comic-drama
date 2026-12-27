@@ -200,6 +200,225 @@ afterEach(async () => {
 });
 afterAll(() => prisma.$disconnect());
 describe("视频画板真实PG生成契约，供应商模拟", () => {
+  const shotSources = [
+    {
+      episodeId: "1",
+      sceneId: "1-4",
+      segmentId: "G2",
+      shotId: "1-4/S9",
+      startMs: 0,
+      endMs: 8000,
+    },
+  ];
+  function plannedCard(number: number, position: string): VideoBoardCard {
+    const ref = image();
+    const space = { locationId: "ward", continuityGroupId: "ward-day" };
+    const state = {
+      ...space,
+      light: "日光",
+      background: "病房",
+      characters: [],
+      props: [
+        {
+          name: "缴费单",
+          instanceId: "bill",
+          holder: null,
+          hand: "none" as const,
+          position,
+          state: "平放",
+        },
+      ],
+    };
+    return {
+      id: "card-" + number,
+      title: "票据" + number,
+      prompt: ref.alias,
+      references: [ref],
+      duration: 8,
+      aspectRatio: "9:16",
+      sourceSceneIds: [],
+      shotSources: [
+        {
+          ...shotSources[0],
+          shotId: "1-4/S" + number,
+          segmentId: "G" + number,
+          startMs: (number - 1) * 8000,
+          endMs: number * 8000,
+        },
+      ],
+      direction: {
+        shots: [
+          {
+            axis: "A",
+            seconds: 8,
+            stateBefore: state,
+            stateAfter: state,
+            continuityPlan: {
+              version: 1,
+              cast: [],
+              visible: [],
+              props: ["缴费单"],
+              ...space,
+              ...(number > 1 && { previousShotId: "1-4/S" + (number - 1) }),
+            },
+          },
+        ],
+      },
+    };
+  }
+  it("单独提交与重试按冻结的跨卡前镜检查，未选中的冲突不误伤本卡", async () => {
+    await setup([
+      plannedCard(1, "床头"),
+      plannedCard(2, "床头"),
+      plannedCard(3, "门边"),
+    ]);
+    await expect(submit(["card-3"])).rejects.toThrow("缴费单");
+    expect(await balance()).toBe(1000);
+    const group = (await submit(["card-2"])).groups[0];
+    vi.mocked(generatePrivateShotVideo).mockRejectedValueOnce(
+      new Error("HTTP 402")
+    );
+    await runOneVideoBoardGeneration();
+    await runOneVideoBoardGeneration();
+    expect(
+      (await listVideoBoardGenerations(userId, projectId)).groups[0].retryIssue
+    ).toBeNull();
+    await retryVideoBoardResult(
+      userId,
+      projectId,
+      group.results[0].id,
+      randomUUID()
+    );
+    await runOneVideoBoardGeneration();
+    expect((await candidate(group.results[0].id)).status).toBe("COMPLETED");
+    expect(await balance()).toBe(990);
+  });
+  it("浏览器不能删改导演执行依据或原镜号，状态修改和旧版读取仍可用", async () => {
+    const ref = image();
+    const first = await setup([
+      {
+        id: "card",
+        title: "病房",
+        prompt: ref.alias,
+        references: [ref],
+        duration: 8,
+        aspectRatio: "9:16",
+        sourceSceneIds: [],
+        shotSources,
+        direction: {
+          shots: [
+            {
+              continuityPlan: { version: 1, cast: [], visible: [], props: [] },
+            },
+          ],
+        },
+      },
+    ]);
+    const card = first.document.cards[0];
+    const save = (changed: VideoBoardCard) =>
+      saveVideoBoardWorkspace(userId, projectId, {
+        expectedVersion: first.version,
+        operationId: randomUUID(),
+        document: { ...first.document, cards: [changed] },
+      });
+    for (const patch of [
+      { shotSources: undefined },
+      { shotSources: [{ ...shotSources[0], shotId: "S-other" }] },
+      { direction: undefined },
+      { direction: { shots: [{}] } },
+    ])
+      await expect(save({ ...card, ...patch })).rejects.toMatchObject({
+        status: 409,
+      });
+    const state = {
+      light: "日光",
+      background: "病房",
+      characters: [],
+      props: [],
+    };
+    const saved = await save({
+      ...card,
+      direction: {
+        shots: [
+          {
+            ...card.direction!.shots[0],
+            stateBefore: state,
+            stateAfter: state,
+          },
+        ],
+      },
+    });
+    expect(saved.version).toBe(2);
+    const reports = await prisma.$queryRaw<
+      { report: unknown }[]
+    >`SELECT receipt->'continuityReview' AS report FROM "VideoBoardOperation" WHERE "boardId"=${projectId} AND receipt->>'version'='2'`;
+    expect(reports[0].report).toMatchObject({
+      previousVersion: 1,
+      boardVersion: 2,
+      shots: [
+        { shotId: "1-4/S9", status: "PENDING", issues: expect.any(Array) },
+      ],
+    });
+    expect(saved.document.cards[0].direction?.shots[0].stateAfter).toEqual(
+      state
+    );
+    expect(
+      first.document.cards[0].direction?.shots[0].stateAfter
+    ).toBeUndefined();
+    const archived = await saveVideoBoardWorkspace(userId, projectId, {
+      expectedVersion: saved.version,
+      operationId: randomUUID(),
+      document: { ...saved.document, cards: [] },
+    });
+    await expect(
+      saveVideoBoardWorkspace(userId, projectId, {
+        expectedVersion: archived.version,
+        operationId: randomUUID(),
+        document: {
+          ...saved.document,
+          cards: [{ ...card, shotSources: undefined, direction: undefined }],
+        },
+      })
+    ).rejects.toMatchObject({ status: 409 });
+    const restored = await saveVideoBoardWorkspace(userId, projectId, {
+      action: "restore",
+      expectedVersion: archived.version,
+      operationId: randomUUID(),
+      version: saved.version,
+    });
+    expect(restored.document.cards[0].direction).toEqual(
+      saved.document.cards[0].direction
+    );
+  });
+  it("旧失败回执按当时的分镜重新核对，缺依据不重扣，历史仍可查看", async () => {
+    const board = await setup();
+    const { groups } = await submit();
+    const group = groups[0],
+      id = group.results[0].id;
+    vi.mocked(generatePrivateShotVideo).mockRejectedValueOnce(
+      new Error("HTTP 402")
+    );
+    await runOneVideoBoardGeneration();
+    await runOneVideoBoardGeneration();
+    expect((await candidate(id)).status).toBe("FAILED");
+    // 模拟升级前冻结的有来源旧稿。当前草稿无来源，不能用当前草稿替换当时的校验依据。
+    const prior = {
+      ...board.document,
+      cards: [{ ...board.document.cards[0], shotSources }],
+    };
+    await prisma.$executeRaw`UPDATE "VideoBoardRevision" SET document=${JSON.stringify(prior)}::jsonb WHERE "boardId"=${projectId} AND version=1`;
+    await prisma.$executeRaw`UPDATE "VideoBoardGeneration" SET snapshot=jsonb_set(snapshot,'{card,shotSources}',${JSON.stringify(shotSources)}::jsonb) WHERE id=${group.id}`;
+    expect(
+      (await listVideoBoardGenerations(userId, projectId)).groups[0].retryIssue
+    ).toBeTruthy();
+    const before = await balance();
+    await expect(
+      retryVideoBoardResult(userId, projectId, id, randomUUID())
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await balance()).toBe(before);
+    expect((await candidate(id)).attemptNumber).toBe(1);
+    expect(generatePrivateShotVideo).toHaveBeenCalledTimes(1);
+  });
   it("按当前审核只补一条，限制积分，重复提交不再扣费，不改画板原稿", async () => {
     await setup();
     const initial = (await submit()).groups[0];
@@ -743,6 +962,24 @@ describe("视频画板真实PG生成契约，供应商模拟", () => {
     ).toBe("known-upstream");
     expect(await balance()).toBe(990);
     expect((await candidate(result.id)).status).toBe("COMPLETED");
+  });
+  it("旧有来源任务回执未知时只续查原编号，不因升级缺少状态而重投", async () => {
+    await setup();
+    const group = (await submit()).groups[0];
+    const resultId = group.results[0].id;
+    // 模拟升级前已经发单、尚待续查的未知回执。
+    await prisma.$executeRaw`UPDATE "VideoBoardGeneration" SET snapshot=jsonb_set(snapshot,'{card,shotSources}',${JSON.stringify(shotSources)}::jsonb) WHERE id=${group.id}`;
+    await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status='UNKNOWN',"upstreamTaskId"='legacy-task' WHERE id=${resultId}`;
+    await expect(
+      retryVideoBoardResult(userId, projectId, resultId, randomUUID())
+    ).rejects.toMatchObject({ status: 409 });
+    await resumeVideoBoardResult(userId, projectId, resultId);
+    await runOneVideoBoardGeneration();
+    expect(generatePrivateShotVideo).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ resumeTaskId: "legacy-task" })
+    );
+    expect(await balance()).toBe(990);
+    expect((await candidate(resultId)).status).toBe("COMPLETED");
   });
   it("明确失败定向重试保留attempt且不重跑成功候选", async () => {
     const ref = image();

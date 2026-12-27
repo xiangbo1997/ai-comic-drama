@@ -105,13 +105,14 @@ export async function quoteNativeRetake(
   );
   const cards = [];
   let budget = 0;
-  const inspect = createVideoBoardCardPreflight(userId);
   for (const [i, old] of board.cards.entries()) {
     const card = upgradeSilentCard(old, originals[i], native[i]);
     if (!card || card.videoConfigId || (card.candidateCount ?? 1) !== 1) return;
-    const linked = withEpisodeMentions(card, segments[i].shots);
-    const { cost } = requireVideoBoardCardPreflight(await inspect(linked));
-    cards.push(linked);
+    cards.push(withEpisodeMentions(card, segments[i].shots));
+  }
+  const inspect = createVideoBoardCardPreflight(userId, cards);
+  for (const card of cards) {
+    const { cost } = requireVideoBoardCardPreflight(await inspect(card));
     budget += cost;
   }
   const document = { ...board, cards };

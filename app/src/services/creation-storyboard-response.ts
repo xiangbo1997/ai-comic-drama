@@ -20,6 +20,8 @@ export function strictStoryboardSchema(
   ]) {
     if (schema[name] !== undefined) result[name] = schema[name];
   }
+  if (Array.isArray(schema.anyOf))
+    result.anyOf = schema.anyOf.map(strictStoryboardSchema);
   if (schema.type === "object") {
     const props = schema.properties as Record<string, Record<string, unknown>>;
     const required = new Set((schema.required ?? []) as string[]);

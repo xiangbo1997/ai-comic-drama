@@ -47,6 +47,7 @@ export type CreationIntent = {
   previewOnly?: true;
   episodeAssetHash?: string;
   episodeVideoHash?: string;
+  resumeVideoReceipt?: true;
   seriesCount?: number;
   seriesAction?:
     | "plan"
@@ -79,6 +80,17 @@ export type CreationShotReceipt = {
 };
 
 export type CreationReceipt = {
+  retryDecision?: boolean;
+  candidate?: {
+    id: string;
+    episode: number;
+    sourceVersion: number;
+    sceneIds: string[];
+    count: number;
+    status: "pending" | "adopted" | "discarded";
+    muse: boolean;
+    repair?: "director_continuity";
+  };
   clipQuestion?: {
     episode: number;
     sourceId: string;
@@ -111,7 +123,13 @@ export type CreationReceipt = {
   pending?: CreationIntent;
   prepareVideo?: boolean;
   episodeImages?: { name: string; image: string; purpose: string }[];
-  episodeBoard?: { projectId: string; revisionId: string; episode: number };
+  episodeBoard?: {
+    projectId: string;
+    revisionId: string;
+    episode: number;
+    /** 当前视频委托实际覆盖的场次。缺省表示整集。 */
+    sceneIds?: string[];
+  };
   series?: {
     id: string;
     status: string;

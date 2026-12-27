@@ -61,6 +61,7 @@ import {
 } from "@/lib/creation-conversation";
 import { CreationSeriesProgress } from "./CreationSeriesProgress";
 import { AssetDecisions } from "@/components/assets/AssetDecisions";
+import { StoryboardComparison } from "./StoryboardComparison";
 import { CreationChoices } from "./CreationChoices";
 import { askForChoicesMessage, type ChoiceReply } from "@/lib/creation-choices";
 
@@ -415,6 +416,7 @@ function AccountWorkspace({
     const prior = retryRequest.current;
     const submission =
       prior?.message === content &&
+      prior.choiceReply?.optionId === choiceReply?.optionId &&
       prior.choiceReply?.turnId === choiceReply?.turnId &&
       JSON.stringify(prior.choiceReply?.answers) ===
         JSON.stringify(choiceReply?.answers) &&
@@ -1357,6 +1359,12 @@ function AccountWorkspace({
                   >
                     {turn.receipt ? (
                       <>
+                        {turn.receipt.candidate && (
+                          <StoryboardComparison
+                            key={turn.receipt.candidate.id}
+                            candidate={turn.receipt.candidate}
+                          />
+                        )}
                         {turn.receipt.questions &&
                           ((turn.id === last?.id && !turn.choicesExpired) ||
                           pendingTurn?.choiceReply?.turnId === turn.id ? (
@@ -1655,7 +1663,8 @@ function AccountWorkspace({
                               填入本次预算，核对后发送
                             </button>
                           ))}
-                        {turn.status === "failed" &&
+                        {(turn.status === "failed" ||
+                          turn.receipt.retryDecision) &&
                           !turn.choiceReply &&
                           !turn.receipt.clipQuestion && (
                             <button

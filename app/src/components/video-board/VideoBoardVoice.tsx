@@ -18,20 +18,43 @@ export function VideoBoardVoice({
   projectId,
   resultId,
   sourcePrompt,
+  voiceRows,
   references,
 }: {
   projectId: string;
   resultId: string;
   sourcePrompt: string;
+  voiceRows?: {
+    speakerId?: string;
+    startMs: number;
+    voiceRefId?: string | null;
+  }[];
   references: VideoBoardReference[];
 }) {
   const endpoint = `/api/projects/${encodeURIComponent(projectId)}/video-board/voice`;
   const storageKey = `video-board-voice/${projectId}/${resultId}`;
   const [lines, setLines] = useState<VoiceLineDraft[]>(() =>
-    boardDialogueLines(sourcePrompt, references)
+    boardDialogueLines(sourcePrompt, references).map((line, i) => {
+      const row = voiceRows?.[i];
+      if (!row) return line;
+      const candidates = references.filter(
+        (ref) =>
+          ref.type === "voice" &&
+          !!row.speakerId &&
+          ref.assetId === row.speakerId &&
+          (!row.voiceRefId ||
+            ref.id === row.voiceRefId ||
+            ref.voiceId === row.voiceRefId)
+      );
+      return {
+        ...line,
+        startMs: row.startMs,
+        referenceId: candidates.length === 1 ? candidates[0].id : "",
+      };
+    })
   );
   const [config, setConfig] = useState<string>();
-  const [mix, setMix] = useState(true);
+  const [mix, setMix] = useState(!voiceRows?.length);
   const [jobs, setJobs] = useState<VoiceJob[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -176,7 +199,10 @@ export function VideoBoardVoice({
     );
   }
   return (
-    <details className="border-border rounded border p-3">
+    <details
+      id={"voice-" + resultId}
+      className="border-border rounded border p-3"
+    >
       <summary className="cursor-pointer text-sm font-medium">
         多角色配音并合成
       </summary>

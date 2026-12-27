@@ -1,5 +1,6 @@
 import type { VideoCompositionPreflight } from "@/lib/video-composition-preflight";
 import type { VideoBoardCard } from "@/lib/video-board";
+import { MuseV2PreviewPanel } from "./MuseV2PreviewPanel";
 
 const statusLabels: Record<string, string> = {
   READY: "可继续",
@@ -111,6 +112,18 @@ export function VideoCompositionPreflightPanel({
           已保存的画板通过基础输入预检。
         </p>
       )}
+      {preflight.cards
+        .filter((card) => card.museV2)
+        .map((card) => {
+          const boardCard = cards.find((item) => item.id === card.id);
+          return boardCard ? (
+            <MuseV2PreviewPanel
+              key={`muse-v2-${card.id}`}
+              card={boardCard}
+              result={card.museV2}
+            />
+          ) : null;
+        })}
       <p className="text-muted-foreground text-xs break-all">
         清单指纹 {preflight.manifestHash}
       </p>

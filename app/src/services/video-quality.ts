@@ -9,7 +9,14 @@ import {
   reviewBlocked,
   type QualityData,
   type QualityReview,
+  type VideoQualityReport,
 } from "@/lib/video-quality";
+import {
+  qualityPlan,
+  shotEvidenceError,
+  shotChecks,
+  type ShotCheckKey,
+} from "@/lib/video-quality-shots";
 import { WritingHttpError } from "./screenplay/errors";
 import { privateDerivedFilePath } from "./assets/derived-media";
 import {
@@ -23,6 +30,27 @@ import { readVideoEditWorkspace } from "./video-edit";
 import { lockVideoBoard } from "./video-board-store";
 import { runWithGenerationSlot } from "@/lib/generation-concurrency";
 const id = z.string().min(1).max(200);
+const checkKeys = shotChecks.map((c) => c.key) as [
+  ShotCheckKey,
+  ...ShotCheckKey[],
+];
+const observedShotCommand = z
+  .object({
+    shotId: id,
+    startMs: z.number().int().nonnegative(),
+    endMs: z.number().int().positive(),
+    stateBefore: z.string().trim().min(1).max(4000),
+    stateAfter: z.string().trim().min(1).max(4000),
+    checks: z
+      .array(z.object({ key: z.enum(checkKeys), pass: z.boolean() }).strict())
+      .length(shotChecks.length)
+      .refine(
+        (checks) =>
+          new Set(checks.map((c) => c.key)).size === shotChecks.length,
+        "逐镜核对项不能重复"
+      ),
+  })
+  .strict();
 export const qualityCommand = z.discriminatedUnion("action", [
   z
     .object({
@@ -41,6 +69,7 @@ export const qualityCommand = z.discriminatedUnion("action", [
         .length(7),
       note: z.string().trim().min(1).max(500),
       atMs: z.number().int().nonnegative(),
+      shots: z.array(observedShotCommand).min(1).max(150).optional(),
     })
     .strict(),
 ]);
@@ -103,7 +132,14 @@ async function source(userId: string, projectId: string, target: Target) {
     let offset: number | null = 0;
     for (const shot of shots) {
       const audio = shot.cues?.audio;
-      if (
+      const lines = shot.continuityPlan?.dialogueLines;
+      if (offset !== null && lines?.length) {
+        for (const line of lines)
+          dialogueWindows.push({
+            startMs: offset + line.startMs,
+            endMs: offset + line.endMs,
+          });
+      } else if (
         offset !== null &&
         audio &&
         audio.delivery !== "silent" &&
@@ -125,6 +161,11 @@ async function source(userId: string, projectId: string, target: Target) {
     );
     const speech =
       shots.some(
+        (shot) =>
+          !!shot.continuityPlan?.dialogueLines?.length ||
+          !!shot.continuityPlan?.dialogue?.trim()
+      ) ||
+      shots.some(
         (s) => s.cues?.audio?.delivery && s.cues.audio.delivery !== "silent"
       ) ||
       (!(
@@ -142,6 +183,7 @@ async function source(userId: string, projectId: string, target: Target) {
       dialogue:
         !silentPicture &&
         (speech || result.snapshot.soundStrategy === "post-production"),
+      plan: qualityPlan(result.snapshot.card),
     };
   }
   const { project, timeline } = await readVideoEditWorkspace(
@@ -220,10 +262,16 @@ export async function updateQuality(
       command.atMs >= row.report.duration * 1000
     )
       throw fail("审核未完成或时间超出片段，请核对");
-    await fileFor(userId, projectId, row);
+    const { media } = await fileFor(userId, projectId, row);
+    const expected = "plan" in media ? media.plan : undefined;
+    if (expected?.shots.length && !row.report.plan?.shots.length)
+      throw fail("旧审核未记录逐镜计划，请先新建复审。");
+    if (command.shots && !row.report.plan?.shots.length)
+      throw fail("当前原片无逐镜计划，请核对审核版本。");
     const score = qualityScore(command.checks);
     if (score === null) throw fail("请逐项核对全部七项");
-    const decision = {
+    const decision: NonNullable<QualityReview["decision"]> = {
+      reviewerId: userId,
       checks: command.checks,
       note: command.note,
       atMs: command.atMs,
@@ -231,6 +279,19 @@ export async function updateQuality(
       approved: score === 100 && !reviewBlocked(row.report),
       decidedAt: new Date().toISOString(),
     };
+    if (row.report.plan?.shots.length) {
+      if (!command.shots) throw fail("请逐镜填写实测起止状态和核对项后再确认");
+      const evidenceError = shotEvidenceError(
+        row.report.plan,
+        command.shots,
+        Math.round(row.report.duration * 1000)
+      );
+      if (evidenceError) throw fail(evidenceError);
+      decision.shots = command.shots;
+      decision.approved =
+        decision.approved &&
+        command.shots.every((shot) => shot.checks.every((c) => c.pass));
+    }
     await prisma.$transaction(async (db) => {
       await lockVideoBoard(db, projectId);
       const updated =
@@ -257,7 +318,16 @@ export async function runOneQualityReview(projectId?: string) {
   if (!job) return false;
   try {
     const { file, media } = await fileFor(job.userId, job.projectId, job);
-    const report = await inspectLocalVideo(file, media);
+    const report = (await inspectLocalVideo(file, media)) as VideoQualityReport;
+    if ("plan" in media && media.plan) report.plan = media.plan;
+    // 仅对已成功解码的原片取样，音频问题不影响画面证据。实测镜头边界由人工另行填写。
+    if (report.metrics.decodeStatus === "passed" && report.duration > 0) {
+      const middle = Math.floor(report.duration * 500);
+      const samples = [...new Set([0, middle])];
+      for (const at of samples) await extractFrame(file, at);
+      report.sampledAtMs = samples;
+      report.metrics.visualCheck = "sampled";
+    }
     if (
       "silentPicture" in media &&
       media.silentPicture &&
@@ -283,6 +353,42 @@ export async function runOneQualityReview(projectId?: string) {
   }
   return true;
 }
+async function extractFrame(file: string, atMs: number) {
+  const { stdout } = await promisify(execFile)(
+    "ffmpeg",
+    [
+      "-nostdin",
+      "-v",
+      "error",
+      "-protocol_whitelist",
+      "file",
+      "-format_whitelist",
+      "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm",
+      "-threads",
+      "1",
+      "-ss",
+      (atMs / 1000).toFixed(3),
+      "-i",
+      file,
+      "-map",
+      "0:V:0",
+      "-frames:v",
+      "1",
+      "-vf",
+      "scale=w='min(iw,960)':h='min(ih,960)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+      "-c:v",
+      "mjpeg",
+      "-threads",
+      "1",
+      "-f",
+      "image2pipe",
+      "pipe:1",
+    ],
+    { encoding: "buffer", maxBuffer: 2 * 1024 * 1024, timeout: 15000 }
+  );
+  if (!stdout.length) throw fail("该时刻无可用画面，请向前选帧");
+  return stdout;
+}
 export async function evidenceFrame(
   userId: string,
   projectId: string,
@@ -299,39 +405,7 @@ export async function evidenceFrame(
     throw fail("证据时码不在已检片段内");
   return runWithGenerationSlot("quality:" + reviewId, async () => {
     const { file } = await fileFor(userId, projectId, row);
-    const { stdout } = await promisify(execFile)(
-      "ffmpeg",
-      [
-        "-nostdin",
-        "-v",
-        "error",
-        "-protocol_whitelist",
-        "file",
-        "-format_whitelist",
-        "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm",
-        "-threads",
-        "1",
-        "-ss",
-        (atMs / 1000).toFixed(3),
-        "-i",
-        file,
-        "-map",
-        "0:V:0",
-        "-frames:v",
-        "1",
-        "-vf",
-        "scale=w='min(iw,960)':h='min(ih,960)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-        "-c:v",
-        "mjpeg",
-        "-threads",
-        "1",
-        "-f",
-        "image2pipe",
-        "pipe:1",
-      ],
-      { encoding: "buffer", maxBuffer: 2 * 1024 * 1024, timeout: 15000 }
-    );
-    if (!stdout.length) throw fail("该时刻无可用画面，请向前选帧");
+    const stdout = await extractFrame(file, atMs);
     return new Response(new Uint8Array(stdout), {
       headers: {
         "Content-Type": "image/jpeg",

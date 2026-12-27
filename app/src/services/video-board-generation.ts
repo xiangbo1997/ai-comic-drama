@@ -1,5 +1,8 @@
+import { directorVoiceSource } from "@/lib/video-board-voice";
+import { directorShotPackets } from "@/lib/director-shot-packet";
 import { ownedMuseMedia, loadMuseMedia } from "./video-board-muse";
 import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
+import { continuityBlockers } from "@/lib/video-board-continuity";
 import { qualityGuidance, type QualityReview } from "@/lib/video-quality";
 import { videoBoardCardInputHash } from "./video-board-store";
 import { silentBatch, type EpisodeRetake } from "./creation-episode-retake";
@@ -60,6 +63,7 @@ type ResolvedImage = Awaited<ReturnType<typeof resolveVideoBoardImage>>;
 type Snapshot = {
   card: VideoBoardCard;
   qualityPolicy?: "v1";
+  directorPacket?: ReturnType<typeof directorShotPackets>;
   repair?: {
     reviewId: string;
     originalId: string;
@@ -90,8 +94,61 @@ type Snapshot = {
   voiceManifest?: { references: VideoBoardReference[] };
 };
 
+function snapshotNativeAudio(card: VideoBoardCard, protocol?: string | null) {
+  return (
+    !!card.generationPlan &&
+    protocol === "muse2api" &&
+    card.direction?.shots[0]?.continuityPlan?.audioMode !== "post_dub"
+  );
+}
 function snapshotInputIssue(snapshot: Snapshot) {
   return videoBoardInputCheck(snapshot.card, snapshot, snapshot).issue;
+}
+
+// 单卡快照没有前镜。按下单时的完整画板复查，既不拿当前草稿替代，也不误报缺前驱。
+async function frozenContinuityIssues(
+  db: Prisma.TransactionClient,
+  userId: string,
+  projectId: string,
+  groups: BoardGenerationRow[]
+) {
+  const blocked = new Map<string, string>();
+  const relevant = groups.filter(({ snapshot: { card } }) =>
+    Boolean(
+      card.shotSources?.length ||
+      card.direction?.shots.some((shot) => shot.continuityPlan)
+    )
+  );
+  if (!relevant.length) return blocked;
+  const versions = [...new Set(relevant.map((g) => g.snapshot.boardVersion))];
+  const history = await db.$queryRaw<{ version: number; document: unknown }[]>`
+    SELECT r.version,r.document FROM "VideoBoardRevision" r JOIN "VideoBoard" b ON b.id=r."boardId"
+    WHERE b."projectId"=${projectId} AND b."userId"=${userId} AND r.version = ANY(${versions}::int[])`;
+  for (const group of relevant) {
+    blocked.set(group.id, "无法核对原版连戏依据，请从当前分镜重新导入后生成。");
+  }
+  for (const row of history) {
+    const document = videoBoardDocumentSchema.safeParse(row.document);
+    if (!document.success) continue;
+    const cards = document.data.cards;
+    const issues = continuityBlockers(cards);
+    for (const group of relevant) {
+      const { snapshot } = group;
+      if (row.version !== snapshot.boardVersion) continue;
+      const original = cards.find((card) => card.id === group.cardId);
+      if (
+        !original ||
+        videoBoardCardInputHash(original) !==
+          (snapshot.repair?.baseCardHash ??
+            videoBoardCardInputHash(snapshot.card))
+      )
+        continue;
+      const reason = issues.get(original.id)?.[0];
+      if (reason) blocked.set(group.id, "连戏检查未通过，" + reason);
+      else blocked.delete(group.id);
+    }
+  }
+  return blocked;
 }
 
 function assertFrozenCompilation(snapshot: Snapshot) {
@@ -101,7 +158,8 @@ function assertFrozenCompilation(snapshot: Snapshot) {
     (snapshot.compilerVersion !== "video-board-mentions-v2" &&
       snapshot.compilerVersion !== "video-board-mentions-v3" &&
       snapshot.compilerVersion !== "video-board-muse-v4" &&
-      snapshot.compilerVersion !== "video-board-muse-v5") ||
+      snapshot.compilerVersion !== "video-board-muse-v5" &&
+      snapshot.compilerVersion !== "video-board-muse-v6") ||
     !snapshot.submissionPrompt ||
     !Array.isArray(snapshot.referenceManifest)
   )
@@ -110,7 +168,8 @@ function assertFrozenCompilation(snapshot: Snapshot) {
       409
     );
   const expected =
-    snapshot.compilerVersion === "video-board-muse-v5"
+    snapshot.compilerVersion === "video-board-muse-v5" ||
+    snapshot.compilerVersion === "video-board-muse-v6"
       ? compileVideoBoardCardPrompt(snapshot.card, snapshot.protocol)
       : compileVideoBoardPrompt(
           snapshot.card.prompt,
@@ -122,10 +181,15 @@ function assertFrozenCompilation(snapshot: Snapshot) {
             compilerVersion: snapshot.compilerVersion,
           }
         );
+  if (snapshot.repair && expected.compilerVersion === "video-board-muse-v6")
+    expected.submissionPrompt += "\n" + snapshot.repair.guidance;
   if (
     expected.compilerVersion !== snapshot.compilerVersion ||
-    Boolean(snapshot.card.muse) !==
-      (snapshot.compilerVersion === "video-board-muse-v5") ||
+    (snapshot.compilerVersion !== "video-board-muse-v6" &&
+      Boolean(snapshot.card.muse) !==
+        (snapshot.compilerVersion === "video-board-muse-v5")) ||
+    (snapshot.compilerVersion === "video-board-muse-v6" &&
+      (!snapshot.card.generationPlan || snapshot.protocol !== "muse2api")) ||
     expected.sourcePrompt !== snapshot.sourcePrompt ||
     expected.compiledPrompt !== snapshot.compiledPrompt ||
     expected.submissionPrompt !== snapshot.submissionPrompt ||
@@ -267,6 +331,14 @@ export async function listVideoBoardGenerations(
     list.push(candidate);
     grouped.set(candidate.groupId, list);
   }
+  const blocked = await frozenContinuityIssues(
+    prisma,
+    userId,
+    projectId,
+    rows.filter((row) =>
+      grouped.get(row.id)?.some((r) => r.status === "FAILED")
+    )
+  );
   const groups = [];
   for (const group of rows) {
     const results = grouped.get(group.id) ?? [];
@@ -281,7 +353,12 @@ export async function listVideoBoardGenerations(
           : "FAILED";
     groups.push({
       id: group.id,
+      // task_id 是一次生成任务的内部组标识，和导演 shot_id、候选 candidate_id
+      // 分开返回。一个任务可以覆盖多个来源镜头，候选也可以独立重试。
+      taskId: group.id,
       cardId: group.cardId,
+      shotIds:
+        group.snapshot.card.shotSources?.map((source) => source.shotId) ?? [],
       operationId: group.operationId,
       repair:
         group.snapshot.soundStrategy !== "post-production"
@@ -293,16 +370,22 @@ export async function listVideoBoardGenerations(
       error: group.error,
       createdAt: group.createdAt.toISOString(),
       sourcePrompt: group.snapshot.sourcePrompt,
+      voiceSource: directorVoiceSource(
+        group.snapshot.card,
+        group.snapshot.sourcePrompt
+      ),
       references: group.snapshot.card.references,
       compiledPrompt:
         group.snapshot.submissionPrompt ?? group.snapshot.compiledPrompt,
       attachments: group.snapshot.attachments,
       soundStrategy: group.snapshot.soundStrategy,
       retryIssue: results.some((r) => r.status === "FAILED")
-        ? snapshotInputIssue(group.snapshot)
+        ? (blocked.get(group.id) ?? snapshotInputIssue(group.snapshot))
         : null,
       results: results.map((r) => ({
         id: r.id,
+        candidateId: r.id,
+        taskId: group.id,
         status: r.status,
         duration: r.duration,
         cost: r.cost,
@@ -374,6 +457,16 @@ export async function submitVideoBoardGeneration(
     const current = cards[0]!;
     originalResult = result;
     const base = result.snapshot;
+    if (
+      Math.max(
+        current.direction?.shots.length ?? 0,
+        current.shotSources?.length ?? 0
+      ) > 1
+    )
+      throw new WritingHttpError(
+        "多镜片段请在审片中选择实际失败镜号，单独生成修复卡。",
+        409
+      );
     const guidance = qualityGuidance(row);
     if (
       result.projectId !== projectId ||
@@ -412,12 +505,17 @@ export async function submitVideoBoardGeneration(
   // 仅检查本次提交的镜头，修复按加入审核建议后的实际提示词检查。
   const inspect = createVideoBoardCardPreflight(
     userId,
+    document.cards,
     document.defaults.videoConfigId
   );
+  const packets = document.cards.some((c) => c.generationPlan)
+    ? directorShotPackets(document.cards)
+    : undefined;
   for (const original of cards as VideoBoardCard[]) {
-    const card = repair
-      ? { ...original, prompt: original.prompt + "\n\n" + repair.guidance }
-      : original;
+    const card =
+      repair && !original.generationPlan
+        ? { ...original, prompt: original.prompt + "\n\n" + repair.guidance }
+        : original;
     if (card.prompt.length > 48000)
       throw new WritingHttpError("修复建议超出提示词长度，请先精简正文", 409);
     if (!card.prompt.trim())
@@ -432,6 +530,8 @@ export async function submitVideoBoardGeneration(
     const { compiled, config, configId, cost } = requireVideoBoardCardPreflight(
       await inspect(card)
     );
+    if (repair && compiled.compilerVersion === "video-board-muse-v6")
+      compiled.submissionPrompt += "\n" + repair.guidance;
     let parentResultId: string | undefined;
     let waitingForCardId: string | undefined;
     let predecessorHash: string | undefined;
@@ -496,6 +596,17 @@ export async function submitVideoBoardGeneration(
       );
     const snapshot: Snapshot = {
       qualityPolicy: "v1",
+      ...(packets &&
+        compiled.compilerVersion === "video-board-muse-v6" && {
+          directorPacket: {
+            schema_version: 1 as const,
+            shots: packets.shots.filter((s) =>
+              card.shotSources?.some(
+                (x) => x.shotId === s.shot_id && x.episodeId === s.episode_id
+              )
+            ),
+          },
+        }),
       ...(repair && { repair }),
       ...compiled,
       card,
@@ -524,6 +635,7 @@ export async function submitVideoBoardGeneration(
         parentResultId,
       }),
       soundStrategy:
+        snapshotNativeAudio(card, config.protocol) ||
         card.prompt.includes(nativeDialogue) ||
         card.muse?.media.some((r) => r.kind === "audio")
           ? "native"
@@ -805,7 +917,14 @@ export async function runOneVideoBoardGeneration(
   try {
     assertFrozenCompilation(snapshot);
     // 新提交和失败重试遵守当前上限，旧请求续查不重新发单。
-    const issue = !submitted && snapshotInputIssue(snapshot);
+    const issue =
+      !submitted &&
+      (snapshotInputIssue(snapshot) ??
+        (
+          await frozenContinuityIssues(prisma, group.userId, group.projectId, [
+            group,
+          ])
+        ).get(group.id));
     if (issue) throw new WritingHttpError(issue, 409);
     await requireVideoBoardProject(group.userId, group.projectId);
     const config = await getUserVideoConfig(
@@ -906,7 +1025,7 @@ export async function runOneVideoBoardGeneration(
     const safeError =
       status === "UNKNOWN"
         ? "视频通道原任务待核对。请继续查询原任务，不能直接重复下单。"
-        : /积分不足|图片|参考|配置|权限|用途|审核|请选择/u.test(message)
+        : /积分不足|图片|参考|配置|权限|用途|审核|请选择|连戏/u.test(message)
           ? message.slice(0, 240)
           : "视频生成失败，请检查模型通道后重试；本次积分将自动退回。";
     await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status=${status},error=${safeError},"leaseUntil"=NULL,"leaseToken"=NULL,"updatedAt"=now() WHERE id=${candidate.id} AND "leaseToken"=${token}`;
@@ -974,12 +1093,15 @@ export async function retryVideoBoardResult(
       current[0].attemptNumber !== rows[0].attemptNumber
     )
       throw new WritingHttpError("候选任务状态已更新，请刷新", 409);
-    await db.$executeRaw`INSERT INTO "VideoBoardAttempt" ("candidateId","attemptNumber",snapshot) VALUES (${resultId},${current[0].attemptNumber},${JSON.stringify(current[0])}::jsonb) ON CONFLICT DO NOTHING`;
     const group = await db.$queryRaw<
       BoardGenerationRow[]
     >`SELECT * FROM "VideoBoardGeneration" WHERE id=${current[0].groupId}`;
-    const issue = snapshotInputIssue(group[0].snapshot);
+    const issue =
+      (await frozenContinuityIssues(db, userId, projectId, group)).get(
+        group[0].id
+      ) ?? snapshotInputIssue(group[0].snapshot);
     if (issue) throw new WritingHttpError(`原候选无法重试。${issue}`, 409);
+    await db.$executeRaw`INSERT INTO "VideoBoardAttempt" ("candidateId","attemptNumber",snapshot) VALUES (${resultId},${current[0].attemptNumber},${JSON.stringify(current[0])}::jsonb) ON CONFLICT DO NOTHING`;
     const nextStatus = group[0].snapshot.waitingForCardId
       ? "WAITING"
       : "QUEUED";

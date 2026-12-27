@@ -66,7 +66,8 @@ export async function completeCreationText(
   messages: LLMMessage[],
   config: AIServiceConfig,
   depth: Depth,
-  beforeAttempt?: () => Promise<void>
+  beforeAttempt?: () => Promise<void>,
+  schema?: Record<string, unknown>
 ) {
   const options = {
     config,
@@ -75,6 +76,14 @@ export async function completeCreationText(
     timeoutMs: budgets[depth].timeoutMs,
     stream: config.protocol === "openai",
     redactObservability: true,
+    ...(schema &&
+      config.protocol === "openai" && {
+        jsonResponse:
+          /^gpt-|^o[1-9]/i.test(config.model) ||
+          config.extraConfig?.structuredOutputs === "json_schema"
+            ? { schema }
+            : { objectOnly: true },
+      }),
   };
   await beforeAttempt?.();
   try {

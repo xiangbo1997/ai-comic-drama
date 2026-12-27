@@ -1,5 +1,6 @@
 "use client";
 
+import { resolveIdentity } from "@/lib/episode-identity";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { VideoBoardShot } from "@/lib/video-board-direction";
@@ -72,6 +73,8 @@ export function VideoBoardContinuity({
     patch({
       [boundary]: {
         background: "未指定",
+        locationId: shot.continuityPlan?.locationId,
+        continuityGroupId: shot.continuityPlan?.continuityGroupId,
         light: shot.light?.trim() || "未指定",
         characters: actors,
         props,
@@ -110,6 +113,8 @@ export function VideoBoardContinuity({
           ...actors,
           {
             name,
+            characterId: resolveIdentity(name, shot.continuityPlan?.cast ?? [])
+              ?.id,
             position: "未指定",
             facing: "未指定",
             gaze: "未指定",
@@ -207,6 +212,57 @@ export function VideoBoardContinuity({
             )}
           </div>
           <div key={boundary} className="min-w-0 space-y-3">
+            <p>
+              这里只编辑导演预期。未手持请选择“未手持”，不知道谁持有时保留待核对。
+            </p>
+            {!state && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => update({})}
+              >
+                填写{opening ? "入镜" : "镜末"}状态
+              </Button>
+            )}
+            {state && (
+              <div className="grid grid-cols-2 gap-2">
+                <TextField
+                  name="地点编号"
+                  max={160}
+                  optional
+                  value={state.locationId}
+                  onChange={(v) => update({ locationId: v || undefined })}
+                />
+                <TextField
+                  name="连续组"
+                  max={160}
+                  optional
+                  value={state.continuityGroupId}
+                  onChange={(v) =>
+                    update({ continuityGroupId: v || undefined })
+                  }
+                />
+                {opening && (
+                  <>
+                    <TextField
+                      name="转场或时间跳跃依据"
+                      optional
+                      value={state.resetReason}
+                      onChange={(v) => update({ resetReason: v || undefined })}
+                    />
+                    <TextField
+                      name="换轴原因"
+                      optional
+                      value={state.axisChangeReason}
+                      onChange={(v) =>
+                        update({ axisChangeReason: v || undefined })
+                      }
+                    />
+                  </>
+                )}
+              </div>
+            )}
             {state && (
               <div className="grid grid-cols-2 gap-2">
                 <TextField
@@ -231,6 +287,51 @@ export function VideoBoardContinuity({
                   {actor.name}
                 </legend>
                 <div className="grid grid-cols-2 gap-2">
+                  <label className="min-w-0">
+                    人物档案
+                    <select
+                      className={box}
+                      value={actor.characterId ?? ""}
+                      onChange={(event) =>
+                        actorAt(i, {
+                          characterId: event.target.value || undefined,
+                        })
+                      }
+                    >
+                      <option value="">待绑定</option>
+                      {shot.continuityPlan?.cast.map((person) => (
+                        <option key={person.id} value={person.id}>
+                          {person.name} · {person.id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <TextField
+                    name="空间锚点"
+                    max={160}
+                    optional
+                    value={actor.anchorId}
+                    onChange={(v) => actorAt(i, { anchorId: v || undefined })}
+                  />
+                  <label className="min-w-0">
+                    画面方位
+                    <select
+                      className={box}
+                      value={actor.screenSide ?? ""}
+                      onChange={(event) =>
+                        actorAt(i, {
+                          screenSide: (event.target.value ||
+                            undefined) as Character["screenSide"],
+                        })
+                      }
+                    >
+                      <option value="">待确认</option>
+                      <option value="left">画左</option>
+                      <option value="center">画中</option>
+                      <option value="right">画右</option>
+                      <option value="out">画外</option>
+                    </select>
+                  </label>
                   <TextField
                     name="角色实例编号"
                     optional
@@ -238,6 +339,16 @@ export function VideoBoardContinuity({
                     value={actor.instanceId}
                     onChange={(v) => actorAt(i, { instanceId: v || undefined })}
                   />
+                  {!opening && (
+                    <TextField
+                      name="走位依据"
+                      optional
+                      value={actor.movementReason}
+                      onChange={(v) =>
+                        actorAt(i, { movementReason: v || undefined })
+                      }
+                    />
+                  )}
                   <TextField
                     name="站位"
                     value={actor.position}
@@ -248,6 +359,21 @@ export function VideoBoardContinuity({
                     value={actor.facing}
                     onChange={(facing) => actorAt(i, { facing })}
                   />
+                  {(["leftHand", "rightHand"] as const).map((hand) => {
+                    const v = actor[hand];
+                    return (
+                      <TextField
+                        key={hand}
+                        name={hand === "leftHand" ? "演员左手" : "演员右手"}
+                        optional
+                        max={300}
+                        value={Array.isArray(v) ? v.join("、") || "空手" : v}
+                        onChange={(text) =>
+                          actorAt(i, { [hand]: text || undefined })
+                        }
+                      />
+                    );
+                  })}
                   <TextField
                     name="姿态"
                     value={actor.pose}
@@ -294,29 +420,159 @@ export function VideoBoardContinuity({
                     value={prop.instanceId}
                     onChange={(v) => propAt(i, { instanceId: v || undefined })}
                   />
-                  <TextField
-                    name="持有人（可留空）"
-                    optional
-                    max={100}
-                    value={prop.holder}
-                    onChange={(v) => propAt(i, { holder: v || null })}
-                  />
-                  <label className="min-w-0">
-                    持物手
-                    <select
-                      className={box}
-                      value={prop.hand ?? "unknown"}
-                      onChange={(e) =>
-                        propAt(i, { hand: e.target.value as Prop["hand"] })
-                      }
+                  {!prop.holders && (
+                    <>
+                      <TextField
+                        name="持有人（可留空）"
+                        optional
+                        max={100}
+                        value={prop.holder}
+                        onChange={(v) => propAt(i, { holder: v || null })}
+                      />
+                      <label className="min-w-0">
+                        持物手
+                        <select
+                          className={box}
+                          value={prop.hand ?? "unknown"}
+                          onChange={(e) =>
+                            propAt(i, { hand: e.target.value as Prop["hand"] })
+                          }
+                        >
+                          {Object.entries(handLabels).map(([key, text]) => (
+                            <option value={key} key={key}>
+                              {text}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </>
+                  )}
+                  {prop.holders?.map((h, n) => (
+                    <div
+                      key={n}
+                      className="col-span-2 flex flex-wrap items-end gap-2"
                     >
-                      {Object.entries(handLabels).map(([key, text]) => (
-                        <option value={key} key={key}>
-                          {text}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      <TextField
+                        name={"持有人 " + (n + 1)}
+                        max={100}
+                        value={h.name}
+                        onChange={(name) =>
+                          propAt(i, {
+                            holders: prop.holders?.map((item, j) =>
+                              j === n ? { ...item, name } : item
+                            ),
+                          })
+                        }
+                      />
+                      <label className="min-w-0">
+                        持物手 {n + 1}
+                        <select
+                          className={box}
+                          value={h.hand}
+                          onChange={(event) =>
+                            propAt(i, {
+                              holders: prop.holders?.map((item, j) =>
+                                j === n
+                                  ? {
+                                      ...item,
+                                      hand: event.target.value as typeof h.hand,
+                                    }
+                                  : item
+                              ),
+                            })
+                          }
+                        >
+                          <option value="left">左手</option>
+                          <option value="right">右手</option>
+                          <option value="both">双手</option>
+                        </select>
+                      </label>
+                      <Button
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                        onClick={() =>
+                          propAt(i, {
+                            holders:
+                              prop.holders!.length === 1
+                                ? undefined
+                                : prop.holders!.filter((_, j) => j !== n),
+                          })
+                        }
+                      >
+                        移除持有人
+                      </Button>
+                    </div>
+                  ))}
+                  <div className="col-span-2 flex flex-wrap gap-2">
+                    {prop.holders && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          propAt(i, {
+                            holders: undefined,
+                            holder: null,
+                            hand: "none",
+                          })
+                        }
+                      >
+                        改为未手持
+                      </Button>
+                    )}
+                    {shot.continuityPlan?.cast.map((person) => {
+                      const hand = prop.hand;
+                      const first =
+                        prop.holder &&
+                        hand &&
+                        hand !== "none" &&
+                        hand !== "unknown"
+                          ? [{ name: prop.holder, hand }]
+                          : [];
+                      const holders = prop.holders ?? first;
+                      if (
+                        !holders.length ||
+                        holders.length >= 8 ||
+                        holders.some(
+                          (h) =>
+                            resolveIdentity(
+                              h.name,
+                              shot.continuityPlan?.cast ?? []
+                            )?.id === person.id
+                        )
+                      )
+                        return null;
+                      return (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          key={person.id}
+                          onClick={() =>
+                            propAt(i, {
+                              holder: null,
+                              hand: undefined,
+                              holders: [
+                                ...holders,
+                                { name: person.name, hand: "right" },
+                              ],
+                            })
+                          }
+                        >
+                          添加{person.name}右手共持
+                        </Button>
+                      );
+                    })}
+                  </div>
+                  <TextField
+                    name={opening ? "换件依据" : "移动或交接依据"}
+                    optional
+                    value={prop.movementReason}
+                    onChange={(v) =>
+                      propAt(i, { movementReason: v || undefined })
+                    }
+                  />
                   <TextField
                     name="道具位置"
                     value={prop.position}

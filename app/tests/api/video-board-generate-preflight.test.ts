@@ -93,6 +93,34 @@ beforeEach(() => {
 });
 
 describe("生成提交预检", () => {
+  it("旧分镜缺少执行依据仍可读取，选中时在写任务和扣费前拦截", async () => {
+    const legacy = {
+      ...card,
+      id: "legacy",
+      title: "缴费单",
+      shotSources: [
+        {
+          episodeId: "1",
+          sceneId: "1-4",
+          segmentId: "G2",
+          shotId: "1-4/S9",
+          startMs: 0,
+          endMs: 8000,
+        },
+      ],
+    };
+    mocks.board.mockResolvedValue({
+      version: 4,
+      document: { ...emptyVideoBoardDocument(), cards: [card, legacy] },
+    });
+    const blocked = await post({ ...request, cardIds: ["s1", "legacy"] });
+    expect(blocked.status).toBe(409);
+    expect((await blocked.json()).error).toContain("缴费单");
+    expect(mocks.charge).not.toHaveBeenCalled();
+    expect(mocks.execute).not.toHaveBeenCalled();
+    expect((await post()).status).toBe(202);
+    expect(mocks.charge).toHaveBeenCalledTimes(1);
+  });
   it("只核对选中镜头，其他镜头缺图时仍允许当前普通参考图生成", async () => {
     const response = await post();
     expect(response.status).toBe(202);

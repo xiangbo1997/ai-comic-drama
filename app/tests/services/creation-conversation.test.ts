@@ -80,6 +80,7 @@ vi.mock("@/lib/prisma", () => ({
     userAIConfig: {
       findFirst: async () => ({ id: "config", selectedModel: "model" }),
     },
+    timedStoryboardRevision: { findFirst: async () => null },
     writingArtifact: { findMany: mocks.scripts },
     writingWorkspace: { findFirst: mocks.workspace },
     libraryAssetVariant: { findMany: mocks.variants },
@@ -622,6 +623,8 @@ describe("主 Agent 对话衔接", () => {
     const { receipt } = await send("把眼前的事处理妥当");
 
     expect(receipt.text).toContain("没有开始写作");
+    expect(receipt.text).not.toMatch(/终审|共享资产|已保存/);
+    expect(receipt.retryDecision).toBe(true);
     expect(mocks.createRun).not.toHaveBeenCalled();
     expect(mocks.retry).not.toHaveBeenCalled();
   });

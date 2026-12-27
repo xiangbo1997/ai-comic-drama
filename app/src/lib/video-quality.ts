@@ -1,5 +1,11 @@
 import type { VideoEditClip } from "./video-edit";
 import type { VideoAuditReport } from "@/services/creation-video-audit";
+import {
+  routeQuality,
+  audioIssue,
+  type ObservedShot,
+  type QualityPlan,
+} from "./video-quality-shots";
 export const reviewFields = [
   {
     key: "picture",
@@ -52,6 +58,9 @@ export type QualityDecision = {
   score: number;
   approved: boolean;
   decidedAt: string;
+  /** P2 逐镜实测副本。旧审核记录没有此字段，仍可读取。 */
+  reviewerId?: string;
+  shots?: ObservedShot[];
 };
 export function qualityScore(checks: HumanCheck[]) {
   if (checks.length !== reviewFields.length) return null;
@@ -63,6 +72,10 @@ export function qualityScore(checks: HumanCheck[]) {
   }
   return sum;
 }
+export type VideoQualityReport = VideoAuditReport & {
+  plan?: QualityPlan;
+  sampledAtMs?: number[];
+};
 export type QualityReview = {
   id: string;
   targetId: string;
@@ -71,7 +84,7 @@ export type QualityReview = {
   contentHash: string;
   inputHash: string;
   createdAt: string;
-  report: VideoAuditReport | null;
+  report: VideoQualityReport | null;
   decision: QualityDecision | null;
   error: string | null;
 };
@@ -139,22 +152,57 @@ export function repairGuidance(
 }
 export function qualityGuidance(review: QualityReview) {
   const d = review.decision;
+  // 提交与事务内复核共用此入口。多镜问题只能走指定镜号的返工流程。
+  if (routeQuality(review) !== "repair") return "";
   return repairGuidance([
+    ...(d?.shots ?? []).flatMap((shot) =>
+      shot.checks
+        .filter((check) => !check.pass && !audioIssue(check.key))
+        .map((check) => ({
+          code: check.key,
+          startMs: shot.startMs,
+          endMs: shot.endMs,
+          suggestion: shotCheckSuggestion(check.key),
+        }))
+    ),
     ...(d?.checks
-      .filter((c) => !c.pass)
+      .filter((c) => !c.pass && !audioIssue(c.key))
       .map((c) => ({
         code: c.key,
         startMs: d.atMs,
         endMs: d.atMs,
         suggestion:
-          reviewFields.find((f) => f.key === c.key)!.tip + "。" + d.note,
+          (reviewFields.find((f) => f.key === c.key)?.tip ??
+            shotCheckSuggestion(c.key)) +
+          "。" +
+          d.note,
       })) ?? []),
-    ...(review.report?.findings ?? []),
+    ...(review.report?.findings.filter((f) => !audioIssue(f.code)) ?? []),
   ]);
+}
+
+function shotCheckSuggestion(key: string) {
+  const tips: Record<string, string> = {
+    identity: "保持人物身份、脸型与参考图一致",
+    face: "保持人物脸型与身份参考一致",
+    position: "保持人物在场景中的方位、视线及轴线",
+    costume: "保持服装、发型和妆造连续",
+    location: "保持场景锚点、人物站位和轴线连续",
+    acting: "拆出当前镜的动作并保留自然起止状态",
+    hands: "修复手部姿态和道具持有手，保留交接前后状态",
+    prop: "保持道具的初始持有人、位置与最终状态",
+    continuity: "继承上一镜结束状态并核对下一镜起始状态",
+  };
+  return tips[key] ?? "按导演镜头任务重新核对当前片段";
 }
 export function reviewBlocked(report: VideoAuditReport) {
   return (
+    !Number.isFinite(report.duration) ||
+    report.duration <= 0 ||
     report.issues.length > 0 ||
-    report.findings.some((f) => f.severity === "P0" || f.severity === "P1")
+    report.metrics?.dialogueCheck === "missing_or_silent" ||
+    report.findings.some((f) => f.severity === "P0" || f.severity === "P1") ||
+    report.metrics?.decodeStatus !== "passed" ||
+    report.metrics.visualCheck !== "sampled"
   );
 }
