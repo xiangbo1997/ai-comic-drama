@@ -7,10 +7,12 @@ import type { ChoiceReply, CreationQuestion } from "./creation-choices";
 
 export const saveCanvasMessage = "保存剧本和文字档案到画布";
 
+export const confirmMusePropsMessage = "确认道具主图及用途，关联 1-1 预览";
 export const performancePreviewMessage = "重新编排 1-1 九镜 · 仅预览";
 export const prepareVideoMessage = "核对第 1 集参考图并核价";
 
 export type CreationControl =
+  | "confirm_muse_props"
   | "preview_muse_performance"
   | "prepare_video"
   | "save_canvas"
@@ -127,6 +129,9 @@ export type CreationReceipt = {
   prepareVideo?: boolean;
   museRetry?: boolean;
   offerMusePerformance?: boolean;
+  musePropKey?: string;
+  museSourceVersion?: number;
+  museStatus?: boolean;
   musePerformance?: import("./muse-performance").MusePerformancePreview;
   musePilot?: Array<{
     seconds: number;

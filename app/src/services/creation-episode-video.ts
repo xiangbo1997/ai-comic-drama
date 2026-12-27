@@ -1,3 +1,8 @@
+import {
+  preparePerformanceProps,
+  propsChanged,
+} from "./muse-performance-props";
+import { describePerformance } from "./creation-muse-status";
 import { compileMusePerformance } from "@/lib/muse-performance";
 import { continuityBlockers } from "@/lib/video-board-continuity";
 import { readMusePilotEvidence } from "./muse-v2-pilot-evidence";
@@ -74,59 +79,6 @@ import {
 } from "@/lib/video-preflight-guidance";
 
 type Assets = Awaited<ReturnType<typeof creationAssets>>;
-
-// 仅展示当前作品唯一、未撤审的道具候选。预览不能替作者选主图或改变审核用途。
-async function propCandidates(
-  userId: string,
-  assets: Assets,
-  plan: ReturnType<typeof compileMusePerformance>
-) {
-  const proposals: NonNullable<CreationReceipt["episodeImages"]> = [];
-  for (const prop of plan.missingProps.filter((p) => p.required)) {
-    const state = plan.segments
-      .flatMap((s) => s.shots)
-      .flatMap((s) => s.director.stateBefore?.props ?? [])
-      .find((p) => p.instanceId === prop.instanceId);
-    const matches = assets.filter(
-      (a) =>
-        a.kind === "prop" &&
-        (a.name === prop.name ||
-          (state?.holder && state.holder + "的" + a.name === prop.name))
-    );
-    if (matches.length !== 1 || !matches[0].currentRevisionId) continue;
-    const variants = await prisma.libraryAssetVariant.findMany({
-      where: {
-        userId,
-        assetId: matches[0].id,
-        revisionId: matches[0].currentRevisionId,
-        role: "base",
-      },
-      include: {
-        media: {
-          where: { userId, technicalStatus: "valid" },
-          include: { reviews: true },
-          take: 2,
-        },
-      },
-    });
-    const v = variants[0],
-      image = v?.media[0];
-    if (
-      variants.length !== 1 ||
-      v.selectedMediaId ||
-      v.selectionVersion ||
-      v.media.length !== 1 ||
-      image.reviews.length
-    )
-      continue;
-    proposals.push({
-      name: prop.name,
-      image: "/api/asset-media/" + encodeURIComponent(image.id) + "/content",
-      purpose: "待核对，未绑定",
-    });
-  }
-  return proposals;
-}
 
 // 对话只能提议画布上当前可见、当前作品的候选。绝不改选已有主图或恢复已撤审的图片。
 async function proposeImages(
@@ -278,8 +230,11 @@ export async function directEpisodeVideo(
   userId: string,
   run: CreationRun,
   intent: CreationIntent,
-  requestId: string
+  requestId: string,
+  confirmedProps?: string
 ): Promise<CreationReceipt> {
+  if (confirmedProps && !intent.performancePreview)
+    return { text: propsChanged };
   const episode =
     intent.episode ?? (run.brief.episodeCount === 1 ? 1 : undefined);
   if (
@@ -306,7 +261,10 @@ export async function directEpisodeVideo(
       stale: false,
       workspace: { userId, deletedAt: null, version: run.writingVersion },
     },
-    select: { currentRevisionId: true },
+    select: {
+      currentRevisionId: true,
+      workspace: { select: { version: true } },
+    },
   });
   const revisionId = script?.currentRevisionId;
   if (!revisionId) return { text: changed };
@@ -712,28 +670,60 @@ export async function directEpisodeVideo(
           ...response,
           text: "未能核实本场原稿，请核对剧本版本再预览。",
         };
-      const plan = compileMusePerformance(
-        cards,
-        evidence.scriptDialogueByShot,
-        evidence.verifiedSheetMediaIds
-      );
       const previous = await readPilotFailure(prisma, userId, projectId);
-      const missing = plan.missingProps.filter((p) => p.required);
-      const risk = missing.length
-        ? " " +
-          missing.map((p) => p.name).join("、") +
-          "尚未绑定已核准的连续性参考图，正式生成前需要核对。"
-        : "";
+      const { plan, key, images } = await preparePerformanceProps(
+        {
+          userId,
+          assets,
+          cards,
+          projectId,
+          boardVersion: workspace.version,
+          scope,
+          workspaceId,
+          workspaceVersion: script.workspace.version,
+          scriptId: revisionId,
+          revisionId: source.id,
+          recheckReferences: async (tx) => {
+            const issues = await validateVideoBoardReferences(
+              userId,
+              projectId,
+              { ...workspace.document, cards },
+              tx,
+              true
+            );
+            if (issues.length) throw Error(propsChanged);
+          },
+          compile: (input) =>
+            compileMusePerformance(
+              input,
+              evidence.scriptDialogueByShot,
+              evidence.verifiedSheetMediaIds
+            ),
+        },
+        confirmedProps
+      );
       return {
         ...response,
         musePerformance: plan,
-        episodeImages: await propCandidates(userId, assets, plan),
-        text:
-          (previous?.stopped ? previous.text + "\n\n" : "") +
-          `已按表演节拍将第 1 集 1-1 九镜编排为 ${plan.segments.length} 段。导演原时长 ${plan.directorMs / 1000} 秒，Muse 计划素材 ${plan.generationMs / 1000} 秒，建议剪辑 ${plan.editMs / 1000} 秒。仅预览，未提交视频、未扣费。原画板和历史订单均保留。` +
-          risk,
+        museSourceVersion: source.version,
+        musePropKey: key,
+        episodeImages: images,
+        text: [
+          confirmedProps ? "已确认道具主图和用途，并关联至本场预览。" : "",
+          describePerformance(plan, source.version),
+          "仅预览，未提交视频、未扣费。原画板和历史订单均保留。",
+          previous?.stopped ? previous.text : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
       };
     } catch (error) {
+      if (confirmedProps)
+        return {
+          ...response,
+          museStatus: true,
+          text: propsChanged + " 未关联新图片，未提交视频。",
+        };
       const message =
         error instanceof Error && /^1-1\/S[1-9] /u.test(error.message)
           ? error.message
