@@ -91,3 +91,16 @@ it("keeps an in-flight search visible beyond five minutes and identifies a model
     error: "文字模型响应超时，请稍后重新搜索。已填写的故事需求会保留。",
   });
 });
+
+it("同一操作号不能读取另一组搜索条件的结果", async () => {
+  const op = randomUUID();
+  const input = {
+    keywords: "家庭",
+    requirements: "",
+    platforms: ["douyin" as const],
+  };
+  await startScreenplayResearch(owner, op, input);
+  await expect(
+    startScreenplayResearch(owner, op, { ...input, keywords: "都市" })
+  ).rejects.toThrow("选题条件已变化");
+});

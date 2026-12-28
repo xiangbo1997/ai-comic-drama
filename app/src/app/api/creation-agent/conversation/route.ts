@@ -1,3 +1,4 @@
+import { TopicActionZ } from "@/lib/creation-research";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createLogger } from "@/lib/logger";
@@ -24,6 +25,7 @@ const MessageZ = z
     seriesId: ThreadZ.optional(),
     message: z.string().trim().min(1).max(6000),
     choiceReply: ChoiceReplyZ.optional(),
+    topicAction: TopicActionZ.optional(),
     writingRequest: z
       .object({
         action: z.enum([

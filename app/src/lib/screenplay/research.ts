@@ -8,7 +8,7 @@ export const SCREENPLAY_RESEARCH_PLATFORMS = {
   kuaishou: { label: "快手", domain: "kuaishou.com" },
 } as const;
 
-const PlatformZ = z.enum([
+export const PlatformZ = z.enum([
   "wechat_channels",
   "xiaohongshu",
   "douyin",
@@ -80,12 +80,20 @@ export const ScreenplayDirectionsZ = z.object({
   directions: z.array(DirectionZ).min(1).max(3),
 });
 export type ScreenplayDirection = z.infer<typeof DirectionZ>;
-export const ScreenplayResearchReportZ = ScreenplayDirectionsZ.extend({
+export const ScreenplayEvidenceZ = z.object({
+  retrievedAt: z.iso.datetime().optional(),
+  nativeSearch: z
+    .enum(["unconfigured", "failed", "completed", "unavailable"])
+    .optional(),
+  searchCalls: z.number().int().nonnegative().optional(),
+  searchUsage: z.number().int().nonnegative().nullable().optional(),
   keywords: field(120),
   platforms: z
     .array(
       z.object({
         platform: PlatformZ,
+        pageSearch: z.enum(["completed", "failed"]).optional(),
+        newsSearch: z.enum(["completed", "failed"]).optional(),
         status: z.enum(["found", "empty", "unavailable"]),
         sources: z
           .array(
@@ -102,13 +110,17 @@ export const ScreenplayResearchReportZ = ScreenplayDirectionsZ.extend({
     )
     .max(4),
 });
+export type ScreenplayEvidence = z.infer<typeof ScreenplayEvidenceZ>;
+export const ScreenplayResearchReportZ = ScreenplayEvidenceZ.extend(
+  ScreenplayDirectionsZ.shape
+);
 export type ScreenplayResearchReport = z.infer<
   typeof ScreenplayResearchReportZ
 >;
 
 export type ScreenplayResearchTask =
   | { status: "processing" }
-  | { status: "failed"; error: string }
+  | { status: "failed"; error: string; evidence?: ScreenplayEvidence }
   | { status: "completed"; report: ScreenplayResearchReport };
 
 export function screenplayDirectionBrief(direction: ScreenplayDirection) {

@@ -1,4 +1,4 @@
-import { SecondsRangeZ } from "./creation-duration";
+import { SecondsRangeZ, episodeSeconds } from "./creation-duration";
 import { z } from "zod";
 
 /** 主 Agent 写作与逐集成片共用的全剧集数上限。每集制作仍由成片队列独立推进。 */
@@ -12,7 +12,7 @@ export const CreationBriefZ = z.object({
   aspectRatio: z.enum(["9:16", "16:9"]).default("9:16"),
   episodeCount: z.number().int().min(1).max(MAX_CREATION_EPISODES).default(1),
   secondsRange: SecondsRangeZ.optional(),
-  seconds: z.number().int().min(30).max(120).default(60),
+  seconds: episodeSeconds.default(60),
 });
 export const SerialBriefZ = CreationBriefZ.extend({
   episodeCount: z.number().int().min(2).max(MAX_CREATION_EPISODES),
@@ -25,7 +25,7 @@ export const CreationBriefDraftZ = z.object({
   aspectRatio: z.enum(["9:16", "16:9"]).default("9:16"),
   episodeCount: z.number().int().min(1).max(MAX_CREATION_EPISODES).default(1),
   secondsRange: SecondsRangeZ.optional(),
-  seconds: z.number().int().min(30).max(120).default(60),
+  seconds: episodeSeconds.default(60),
 });
 export type CreationBrief = z.infer<typeof CreationBriefZ>;
 export type CreationMessage = { role: "user" | "assistant"; content: string };

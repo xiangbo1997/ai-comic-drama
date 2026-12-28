@@ -49,3 +49,25 @@ it.each([
   "每集60-90或80-100秒",
   "每集60-90秒还是每集50-80秒？",
 ])("避免误读 %s", (message) => expect(episodeTiming(message)).toBeUndefined());
+
+it.each([
+  ["微信视频号的短剧 大概3分钟左右吧，受众中老年", 180],
+  ["视频号上拍个三分钟家庭剧，开头三秒吸引人", 180],
+  ["单集两分半，别在开场拖沓", 150],
+  ["每集3分20秒", 200],
+  ["每集 180 秒", 180],
+  ["单集2.5分钟", 150],
+])("保留作者给出的片长 %s", (message, seconds) =>
+  expect(episodeTiming(message)).toEqual({ seconds })
+);
+it.each([
+  "开头3分钟要抓人",
+  "单个镜头30秒",
+  "如果做三分钟呢",
+  "不要3分钟",
+  "每集12分钟",
+  "全剧共3分钟，分成六集",
+  "台词：三分钟后我回来。",
+])("不把其他时间当成单集时长 %s", (message) =>
+  expect(episodeTiming(message)).toBeUndefined()
+);

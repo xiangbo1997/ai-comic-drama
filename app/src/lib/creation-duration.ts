@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-const seconds = z.number().int().min(30).max(120);
+export const episodeSeconds = z.number().int().min(10).max(600);
 export const SecondsRangeZ = z
-  .object({ min: seconds, max: seconds })
+  .object({ min: episodeSeconds, max: episodeSeconds })
   .refine(({ min, max }) => min < max);
 export type SecondsRange = z.infer<typeof SecondsRangeZ>;
 export type EpisodeTiming = { seconds: number; secondsRange?: SecondsRange };
@@ -57,6 +57,35 @@ function parseTiming(
     )
   )
     return;
+  // 只认故事的目标时长，不从开场、单镜、对白或全剧总时长推算单集。
+  const targets: number[] = [];
+  for (const part of text.split(/[,。;!、]/u)) {
+    const length = part.match(
+      /(?:^|每集|单集|一集|短剧|故事|片长|时长|拍个|做个|拍一条|控制在|改为|改成)(?:大概|大约|约|为|在|固定|控制在|是)?(?:(\d{1,2}(?:\.\d+)?|[一二两三四五六七八九十])分(?:钟)?(?:(半)|(\d{1,2})秒)?|(\d{2,3})秒)(?=左右|上下|以内|的|家庭|短剧|完结|讲|吧|即可|就行|$)/u
+    );
+    if (
+      !length ||
+      /镜头|单镜|开场|开头|片头|片尾|全剧|总时长|台词|对白|前\d|不做|改掉|别用|第\d+集/u.test(
+        part
+      )
+    )
+      continue;
+    const [, minutes, half, remainder, plain] = length;
+    if (
+      Number(remainder) >= 60 ||
+      (!plain && !part.includes("分钟") && !half && !remainder)
+    )
+      continue;
+    const minuteCount =
+      Number(minutes) ||
+      "零一二三四五六七八九十".indexOf(minutes?.replace("两", "二"));
+    const amount = plain
+      ? Number(plain)
+      : minuteCount * 60 + (half ? 30 : Number(remainder || 0));
+    if (episodeSeconds.safeParse(amount).success) targets.push(amount);
+  }
+  if (targets.length === 1) return { seconds: targets[0] };
+  if (targets.length > 1) return;
   const matches = [
     ...text.matchAll(
       /(?:^|[,。;!])(?:改为|改成|按|建议|控制在)?((?:每集|单集|一集|片长|时长)(?:的|时长|区间|范围|建议|控制在|约|为|固定|在|:|(?:我)?(?:之前|原先|此前)(?:给的|说的)(?:信息)?)*|固定)?(\d{2,3})(?:(?:秒|s)?[-–—~至到](\d{2,3}))?(秒|s)?(?=$|[,.。;!(]|弹性|左右|即可|为宜|就行)/giu
@@ -67,7 +96,7 @@ function parseTiming(
   if (!answer && (!unit || (!scope && matches[0].index !== 0))) return;
   const min = Number(start);
   if (!end)
-    return (scope || answer) && seconds.safeParse(min).success
+    return (scope || answer) && episodeSeconds.safeParse(min).success
       ? { seconds: min }
       : undefined;
   const max = Number(end);

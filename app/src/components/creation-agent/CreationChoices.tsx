@@ -19,6 +19,7 @@ type Props = {
   questions: CreationQuestion[];
   initial?: ChoiceReply;
   canvas?: boolean;
+  acceptsRequest?: boolean;
   busy?: "submitting" | "processing";
   disabled: boolean;
   error?: string;
@@ -51,6 +52,7 @@ export function CreationChoices({
   questions,
   initial,
   canvas,
+  acceptsRequest,
   busy,
   disabled,
   error,
@@ -78,6 +80,8 @@ export function CreationChoices({
     selected && typeof selected !== "string" && selected.optionId
       ? selected
       : undefined;
+  const asMessage =
+    !!acceptsRequest && answers.length === 1 && typeof answers[0] === "string";
   const message = formatChoiceReply(questions, values);
   const select = (index: number, value: string | number) => {
     const next = answers.map((a, i) => (i === index ? value : a));
@@ -117,6 +121,7 @@ export function CreationChoices({
             onSubmit(message, {
               turnId,
               answers: values,
+              ...(asMessage && { asMessage: true as const }),
               ...(action && { optionId: action.optionId }),
             });
         }}
@@ -176,7 +181,7 @@ export function CreationChoices({
                   checked={typeof answers[i] === "string"}
                   onChange={() => select(i, edits[i])}
                 />
-                自己填写
+                {acceptsRequest ? "自己填写或另提要求" : "自己填写"}
               </label>
             )}
             {typeof answers[i] === "string" && (
@@ -198,12 +203,14 @@ export function CreationChoices({
         ))}
         <div className="space-y-2">
           <p className="text-xs leading-5 text-zinc-300">
-            {canvas
-              ? canvasChoiceNotice
-              : (choiceNotice(questions) ??
-                (message
-                  ? "只提交创作偏好，制作和费用另行确认。"
-                  : "请逐题选择或填写，答完再一起提交。"))}
+            {asMessage
+              ? "明确要求搜索时会查询公开资料，可能产生模型费用。不会改稿、提交制作或确认报价。"
+              : canvas
+                ? canvasChoiceNotice
+                : (choiceNotice(questions) ??
+                  (message
+                    ? "只提交创作偏好，制作和费用另行确认。"
+                    : "请逐题选择或填写，答完再一起提交。"))}
           </p>
           {error && <p className="text-sm text-amber-200">{error}</p>}
           <Button
@@ -221,13 +228,17 @@ export function CreationChoices({
               ? busy
                 ? "正在" + action.label + "…"
                 : action.label
-              : busy === "processing"
-                ? "正在处理选择…"
-                : busy
-                  ? "正在提交选择…"
-                  : canvas
-                    ? "提交本次写作范围"
-                    : "提交选择"}
+              : asMessage
+                ? busy
+                  ? "导演正在处理要求…"
+                  : "发送给导演"
+                : busy === "processing"
+                  ? "正在处理选择…"
+                  : busy
+                    ? "正在提交选择…"
+                    : canvas
+                      ? "提交本次写作范围"
+                      : "提交选择"}
           </Button>
         </div>
       </form>

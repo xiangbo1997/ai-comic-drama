@@ -89,6 +89,8 @@ export type CreationShotReceipt = {
 };
 
 export type CreationReceipt = {
+  topic?: import("./creation-research").TopicCard;
+  acceptsRequest?: boolean;
   retryDecision?: boolean;
   candidate?: {
     id: string;
@@ -197,6 +199,7 @@ export type CreationTurn = {
   id: string;
   message: string;
   choiceReply?: ChoiceReply;
+  topicAction?: import("./creation-research").TopicAction;
   clipSelection?: import("./segment-planning").ClipSelection;
   choicesExpired?: boolean;
   /** 续答失败时保留实际发送的短指令，编辑时还原完整问题。 */

@@ -21,3 +21,12 @@ export type WritingAgentId = (typeof WRITING_AGENT_PROFILES)[number]["id"];
 export function getWritingAgentProfile(id?: string) {
   return WRITING_AGENT_PROFILES.find((profile) => profile.id === id);
 }
+
+export function audienceProfile(context: string) {
+  if (
+    /视频号/u.test(context) &&
+    /银发|中老年|老年女性/u.test(context) &&
+    /女频|女性|婆媳|家庭伦理/u.test(context)
+  )
+    return getWritingAgentProfile(WECHAT_FAMILY_WRITING_AGENT);
+}

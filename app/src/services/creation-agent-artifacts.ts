@@ -1,3 +1,4 @@
+import { audienceProfile } from "@/lib/screenplay/writing-agents";
 import { chooseContinuityAssets } from "@/lib/assets/importance";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
@@ -261,8 +262,10 @@ export function creationWritingSettings(
   const premise = requirements.slice(0, 1_900);
   const audience = brief.audience.slice(0, 1_900);
   const style = brief.style.slice(0, 50);
+  const profile = audienceProfile(audience + " " + requirements);
   return {
     ...defaultWritingSettings("short_drama"),
+    ...(profile && { writingAgentId: profile.id }),
     style,
     specification: {
       medium: "short_drama" as const,

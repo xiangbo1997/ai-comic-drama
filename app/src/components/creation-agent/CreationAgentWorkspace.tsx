@@ -1,4 +1,6 @@
 "use client";
+import { TopicResearchCard } from "./TopicResearchCard";
+import type { TopicAction } from "@/lib/creation-research";
 import { DirectorScreening } from "./DirectorScreening";
 import { DirectorDelivery } from "./DirectorDelivery";
 import { MusePerformance } from "./MusePerformance";
@@ -173,6 +175,7 @@ function AccountWorkspace({
   const retryRequest = useRef<{
     message: string;
     choiceReply?: ChoiceReply;
+    topicAction?: TopicAction;
     clipSelection?: ClipSelection;
     requestId: string;
     retryToken?: string;
@@ -388,7 +391,8 @@ function AccountWorkspace({
     choiceReply?: ChoiceReply,
     control?: CreationControl,
     clipSelection?: ClipSelection,
-    writingRequest?: AgentWritingRequest
+    writingRequest?: AgentWritingRequest,
+    topicAction?: TopicAction
   ) {
     if (!content || sendingRef.current || pending) return;
     const confirming =
@@ -428,6 +432,8 @@ function AccountWorkspace({
     const prior = retryRequest.current;
     const submission =
       prior?.message === content &&
+      JSON.stringify(prior.topicAction) === JSON.stringify(topicAction) &&
+      prior.choiceReply?.asMessage === choiceReply?.asMessage &&
       prior.choiceReply?.optionId === choiceReply?.optionId &&
       prior.choiceReply?.turnId === choiceReply?.turnId &&
       JSON.stringify(prior.choiceReply?.answers) ===
@@ -445,6 +451,7 @@ function AccountWorkspace({
         ? prior
         : {
             message: content,
+            topicAction,
             writingRequest,
             control,
             draftKey,
@@ -497,6 +504,7 @@ function AccountWorkspace({
               id: requestId,
               message: content,
               status: "queued",
+              topicAction,
               choiceReply,
               clipSelection,
             },
@@ -1430,6 +1438,7 @@ function AccountWorkspace({
                               turnId={turn.id}
                               questions={turn.receipt.questions}
                               canvas={!!turn.receipt.canvasGoal}
+                              acceptsRequest={turn.receipt.acceptsRequest}
                               draftKey={
                                 draftKey + sessionId + ":choices:" + turn.id
                               }
@@ -1477,6 +1486,7 @@ function AccountWorkspace({
                           ))}
                         {turn.id === last?.id &&
                           !turn.receipt.questions &&
+                          !turn.receipt.topic?.report &&
                           turn.status === "ready" &&
                           !turn.choiceReply &&
                           turn.receipt.text.startsWith("本轮仅讨论") && (
@@ -1500,6 +1510,41 @@ function AccountWorkspace({
                           series?.id === turn.receipt.series.id &&
                           !turn.receipt.intent) ? null : (
                           <ReplyText content={chatReply(turn.receipt)} />
+                        )}
+                        {turn.receipt.topic && (
+                          <TopicResearchCard
+                            card={turn.receipt.topic}
+                            turnId={turn.id}
+                            current={
+                              (!turn.choicesExpired && turn.id === last?.id) ||
+                              pendingTurn?.topicAction?.turnId === turn.id
+                            }
+                            busy={
+                              pendingTurn?.topicAction ??
+                              (sending
+                                ? retryRequest.current?.topicAction
+                                : undefined)
+                            }
+                            disabled={sending || pending || !!readError}
+                            error={
+                              readError ||
+                              (retryRequest.current?.topicAction?.turnId ===
+                              turn.id
+                                ? sendError
+                                : "")
+                            }
+                            onSubmit={(content, action) =>
+                              void send(
+                                content,
+                                undefined,
+                                undefined,
+                                undefined,
+                                undefined,
+                                undefined,
+                                action
+                              )
+                            }
+                          />
                         )}
                         {turn.receipt.musePerformance && (
                           <MusePerformance

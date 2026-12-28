@@ -1,7 +1,4 @@
-import {
-  getWritingAgentProfile,
-  WECHAT_FAMILY_WRITING_AGENT,
-} from "@/lib/screenplay/writing-agents";
+export { audienceProfile } from "@/lib/screenplay/writing-agents";
 import { getUserDramaSearchConfig } from "./drama-market-research";
 import { searchWebWithModel } from "./ai/web-search";
 
@@ -24,15 +21,6 @@ export function audienceSearchMode(text: string) {
   return mode;
 }
 
-export function audienceProfile(context: string) {
-  if (
-    /视频号/u.test(context) &&
-    /银发|中老年|老年女性/u.test(context) &&
-    /女频|女性|婆媳|家庭伦理/u.test(context)
-  )
-    return getWritingAgentProfile(WECHAT_FAMILY_WRITING_AGENT);
-}
-
 export function audienceSearchQuery(context: string) {
   const terms = [
     ...new Set(
@@ -42,6 +30,30 @@ export function audienceSearchQuery(context: string) {
     ),
   ];
   return `检索${terms.join(" ")}微短剧受众真实观看偏好。优先平台公开行为数据、协会调研及观众采访，列出处、时间、平台、样本和局限。不要将全网问卷当作单个平台的分群实测，不编造榜单。`;
+}
+
+export type SavedAudienceResearch = {
+  query: string;
+  research: AudienceResearch;
+};
+
+// 只在同一会话和版本内按实际公开查询复用。选题链接不能代替受众调查。
+export function reusableAudienceResearch(
+  saved: SavedAudienceResearch | undefined,
+  context: string,
+  request: string,
+  now = Date.now()
+) {
+  if (
+    !saved?.research.retrievedAt ||
+    !saved.research.sources.length ||
+    audienceSearchMode(request) !== "auto" ||
+    audienceSearchMode(context) === "off" ||
+    saved.query !== audienceSearchQuery(context)
+  )
+    return;
+  const elapsed = now - Date.parse(saved.research.retrievedAt);
+  if (elapsed >= 0 && elapsed < 6 * 60 * 60_000) return saved.research;
 }
 
 export async function researchAudience(

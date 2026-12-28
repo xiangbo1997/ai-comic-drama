@@ -94,6 +94,7 @@ export type CreationQuestion = {
 export const ChoiceReplyZ = z
   .object({
     turnId: z.string().uuid(),
+    asMessage: z.literal(true).optional(),
     optionId: z.string().uuid().optional(),
     answers: z
       .array(

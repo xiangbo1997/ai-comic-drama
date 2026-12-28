@@ -1,3 +1,4 @@
+import type { AIServiceConfig } from "@/types";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
 import { getUserLLMConfig } from "@/lib/ai-config";
@@ -6,6 +7,8 @@ import { isTimeoutAbortError } from "@/services/ai/abort";
 import { createLogger } from "@/lib/logger";
 import {
   ScreenplayResearchReportZ,
+  ScreenplayEvidenceZ,
+  type ScreenplayEvidence,
   type ScreenplayResearchInput,
   type ScreenplayResearchTask,
 } from "@/lib/screenplay/research";
@@ -38,8 +41,10 @@ export async function readScreenplayResearch(
     Date.now() - task.startedAt.getTime() < taskTimeoutMs
   )
     return { status: "processing" };
+  const checkpoint = ScreenplayEvidenceZ.safeParse(task.output);
   return {
     status: "failed",
+    ...(checkpoint.success && { evidence: checkpoint.data }),
     error:
       task.error ||
       (task.status === "PROCESSING"
@@ -51,17 +56,46 @@ export async function readScreenplayResearch(
 export async function startScreenplayResearch(
   userId: string,
   operationId: string,
-  input: ScreenplayResearchInput
+  input: ScreenplayResearchInput,
+  options?: {
+    binding: {
+      thread: string;
+      sessionId?: string;
+      turnId: string;
+      runId?: string;
+      version?: number;
+    };
+    config: AIServiceConfig;
+    reuse?: ScreenplayEvidence;
+    onEvidence?: (evidence: ScreenplayEvidence) => Promise<void>;
+  }
 ) {
   const id = taskId(userId, operationId);
-  if (
-    await prisma.generationTask.findUnique({
+  const binding = options?.binding;
+  const basis = stableHash(
+    JSON.parse(
+      JSON.stringify({
+        input,
+        binding,
+        reuse: options?.reuse,
+        configId: options?.config.configId,
+        model: options?.config.model,
+      })
+    )
+  );
+  const existing = async () => {
+    const saved = await prisma.generationTask.findUnique({
       where: { id },
-      select: { id: true },
-    })
-  )
-    return null;
-  const config = await getUserLLMConfig(userId);
+      select: { input: true },
+    });
+    if (!saved) return false;
+    const prior = saved.input as { basis?: string };
+    if (prior.basis !== basis)
+      throw new WritingHttpError("选题条件已变化，请使用新的操作重新搜索", 409);
+    return true;
+  };
+  if (await existing()) return null;
+  const config = options?.config ?? (await getUserLLMConfig(userId));
   if (!config)
     throw new WritingHttpError("请先在共用模型设置中配置文字模型，再重新搜索");
   const { count } = await prisma.generationTask.createMany({
@@ -69,18 +103,45 @@ export async function startScreenplayResearch(
       id,
       type: "SCRIPT_PARSE",
       status: "PROCESSING",
-      input: { kind: KIND, userId },
+      input: {
+        kind: KIND,
+        userId,
+        basis,
+        ...(binding && {
+          binding: JSON.parse(JSON.stringify(binding)),
+          keywords: input.keywords,
+          platforms: input.platforms,
+        }),
+      },
       startedAt: new Date(),
     },
     skipDuplicates: true,
   });
-  if (!count) return null;
+  if (!count) {
+    await existing();
+    return null;
+  }
   return async () => {
     try {
-      const searchConfig = await getUserDramaSearchConfig(userId).catch(
-        () => undefined
-      );
-      const report = await researchScreenplay(input, config, searchConfig);
+      let configurationFailed = false;
+      const searchConfig = options?.reuse
+        ? undefined
+        : await getUserDramaSearchConfig(userId).catch(() => {
+            configurationFailed = true;
+            return undefined;
+          });
+      const report = await researchScreenplay(input, config, searchConfig, {
+        configurationFailed,
+        reuse: options?.reuse,
+        onEvidence: async (evidence) => {
+          // 先持久化公开证据，后续创意模型失败时允许只重做建议。
+          await prisma.generationTask.update({
+            where: { id },
+            data: { output: JSON.parse(JSON.stringify(evidence)) },
+          });
+          await options?.onEvidence?.(evidence);
+        },
+      });
       await prisma.generationTask.update({
         where: { id },
         data: { status: "COMPLETED", output: report, completedAt: new Date() },
