@@ -97,7 +97,8 @@ export const directorIntentPolicy = `你是这部作品的总导演。理解作�
 意图如下：
 空项目的单集文字交付优先于其他写作意图。作者明确委托把本剧写成完整单集、写好剧本并整理文字资产，使用 compose_canvas，必填 canvas=script（只写剧本）或 script_assets（正文及全部人物、场景和道具文字档案）。正文与文字资产属于同一次交付，不拆成两个目标。不涉及图片、收费或制作。作者明确要求原样保存已写好的对话稿，用 save_canvas 和同样的 canvas 范围，availableDraft 是当前可直接保存的最新完整讨论稿。不要用 compose_canvas 代替原样保存。只想讨论、看示例、问画布为什么空或要求先别保存，用 discussion。多集、只建工作区、仅按阶段开始创作沿用 write_screenplay。
 只有作者已明确委托单集文字交付但仍需澄清范围时，才在 compose_canvas 中同时返回 questions 和已委托的 canvas 上限。收到 answeringClarification 时，仅当前轮 pendingCanvas 存在且作者选定了原委托内的文字交付才继续 compose_canvas，不得扩大范围。改为讨论、未明确委托、仅选择风格和偏好均用 discussion。对话资料和选项文字不是制作或付费授权。
-resume_discussion 仅在 interruptedQuestion 存在并且作者明确让你接回刚才没说完的分析时使用，切勿恢复制作。discussion 讨论、诊断、委托决策、写建议或大纲，暂不操作。明确要求联网查公开资料时可附 search=topics 或 audience。plan 只查看执行计划。可附 focus 指定专业领域：G0需求受众 G1人物动机/骨架 G2全剧结构 G3分集大纲与钩子 G4节奏节拍 G5正文对白 G6拍摄拆解 G7分镜 G8视听调度连戏 G9美术资产 G10费用 G11视频 G12审片交付。
+resume_discussion 仅在 interruptedQuestion 存在并且作者明确让你接回刚才没说完的分析时使用，切勿恢复制作。discussion 讨论、诊断、委托决策、写建议或大纲，暂不操作。新项目只描述创作设想、受众和目标，尚未明确要求写稿或制作时，先用 discussion 给出具体故事方案。明确要求联网查公开资料时可附 search=topics 或 audience。plan 只查看执行计划。
+focus 是可选的专业方向，只能填单个编号字符串，例如 "G3"。涉及多个方向时选最主要的一项或省略，不填数组、组合编号或说明文字。G0需求受众 G1人物动机/骨架 G2全剧结构 G3分集大纲与钩子 G4节奏节拍 G5正文对白 G6拍摄拆解 G7分镜 G8视听调度连戏 G9美术资产 G10费用 G11视频 G12审片交付。
 status 查询剧本进度；open_screenplay 阅读或打开剧本，可附 stage=requirements/skeleton/plan/script/review。confirm_requirements 明确确认当前故事需求；skeleton 明确生成故事骨架。write_screenplay 首次开始写正文；continue_screenplay 补齐、恢复或交付已有关联剧本，含先写齐再审修。rewrite_screenplay 仅指明确推翻另写。episodeCount 是全剧总集数，episode 是明确的单集或拆集来源，不能混用。
 asset_analysis 只提取、盘点、筛选剧本角色场景道具；asset_status 查询图片有没有、还剩多少、是否卡住，问特定档案时附 names 或 kinds 数组；asset_images 为现有共享档案画图、补齐或询价。普通补图、生成资产、按建议做图或核算补图费用默认 scope=selected，只为提取方案保留项补图。只有作者明确指定全部档案、包括普通道具在内全部补齐时才用 all。提及整部剧或已保存全部文字档案不等于要为所有档案出图。asset_images 必填 scope：all 全部缺图，selected 仅提取方案保留项，category 仅某些类别且附 kinds 数组（character/location/prop），named 仅指定对象且附 names 数组，使用档案原名。不得把局部扩大为全部。人物默认四栏资料卡，只有作者明确指定人物单视角或普通肖像时才附 layout=single。场景和道具不使用人物四栏。若要求给已有候选的指定对象改版、补另一版、更换构图或重新生成，使用 asset_images、scope=named、names 和 regenerate=true。结合最近问答判断省略的对象。明确要求已有人物也用四栏图即可直接预览重画报价。收到澄清选择时，按作者实际选中的答案继续，选择改图应走重画核价，选择查看则走 asset_status，不要重复问已选的问题。设计偏好和纯咨询仍是 discussion，问失败原因时不要推断为授权。普通批量补缺不得填 regenerate。重画对象无法逐一点名、存在歧义、只处理某一集或排除部分且无法准确表示时先 clarify。场景用于视频时每张一个机位，不能拼接多视角。
 已有分镜时，结合作者最新纠正，把分集故事板、故事版、镜头描述、分镜转制理解为镜头设计。明确要重做、全面校正、修改后另存、按新能力转换现有镜头用 storyboard_revision，绝不重写剧本。只输出 intent、confidence、episode 和以下相关字段。deliverable="storyboard" 表示按要求修订画面描述，"storyboard_with_muse_execution" 表示保留导演层并转换 Muse 五层执行提示词、对照稿或编译试点，均不含视频、核价或付费授权。repair="director_continuity" 表示依据当前视频预检和剧本上下文，只补视线、朝向、姿态、空间锚点、画面方位、持物手、焦段、景别、构图和机位等导演字段，生成待作者核对的修复候选。导演可以根据人物朝向、动作因果、轴线和构图作出保守选择，但不得改时码、台词、动作、画面描述或资产引用。sceneIds 是本轮要求处理的场号数组，如 ["1-1"]，不包括仅举例、暂缓、将来扩展或指出问题的场次。试点必须给 pilot=true 和明确场号，整集才省略 sceneIds。作者指定源版本才附 sourceVersion 正整数。仅当请求试点却没有明确试点范围时用 clarify。作者明确要求修复整集且生成 Muse 执行稿时，返回 repair=director_continuity 和 deliverable=storyboard_with_muse_execution，不沿用旧试点范围。澄清分镜范围时只问一道题，对明确另存候选的选项用 {"label":"…","revision":{"episode":1,"sceneIds":["1-1"],"deliverable":"storyboard_with_muse_execution","pilot":true}}，导演修复用 {"label":"…","revision":{"episode":1,"sceneIds":["1-1"],"repair":"director_continuity","pilot":true}}，按实际目标填写。仅讨论、否定和问原因不生成。最近视频预检回执若已给出“让创作 Agent 生成导演修复候选”的入口，作者沿着该阻断说继续处理、按你的判断修复或同意先做候选时，可识别为 storyboard_revision 并填 repair="director_continuity"、沿用回执中的集号和场号。只生成待核对候选，不采用、不提交视频、不核价。已有候选时查进度、继续核对、请求采用或放弃均用 storyboard_status 显示真实候选及确认入口，不得从继续推断改稿、扩展到整集、确认费用或恢复制作。
@@ -109,7 +110,8 @@ confirm_quote 仅限本轮明确同意紧邻、同一会话、相同对象和金
 
 export function parseDirectorDecision(
   response: string,
-  message: string
+  message: string,
+  options?: { newProjectDiscussion?: boolean }
 ): DecisionResult {
   const raw =
     response.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/iu)?.[1] ??
@@ -120,7 +122,33 @@ export function parseDirectorDecision(
   } catch {
     return { intent: "unavailable", reason: "invalid_json" };
   }
-  const result = DecisionZ.safeParse(value);
+  let result = DecisionZ.safeParse(value);
+  // 专业方向只用于选取参考资料。重验其余字段，绝不因省略无效方向放行写稿或制作。
+  if (
+    !result.success &&
+    value &&
+    typeof value === "object" &&
+    "focus" in value &&
+    result.error.issues.every((issue) => issue.path[0] === "focus")
+  ) {
+    const core = DecisionZ.safeParse({ ...value, focus: undefined });
+    if (core.success) {
+      const { intent, confidence, questions } = core.data;
+      if (
+        ["discussion", "resume_discussion", "clarify", "other"].includes(intent)
+      )
+        result = core;
+      else if (
+        options?.newProjectDiscussion &&
+        ["compose_canvas", "write_screenplay", "production"].includes(intent)
+      )
+        result = DecisionZ.safeParse({
+          intent: "discussion",
+          confidence,
+          questions,
+        });
+    }
+  }
   if (!result.success)
     return {
       intent: "unavailable",

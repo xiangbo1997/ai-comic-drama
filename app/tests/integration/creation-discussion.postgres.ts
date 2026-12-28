@@ -18,13 +18,17 @@ vi.mock("@/lib/ai-config", () => ({
 }));
 afterAll(() => prisma.$disconnect());
 
-function discussionIntent() {
+function discussionIntent(focus?: string[]) {
   return Response.json({
     choices: [
       {
         message: {
           role: "assistant",
-          content: JSON.stringify({ intent: "discussion", confidence: 0.99 }),
+          content: JSON.stringify({
+            intent: "discussion",
+            confidence: 0.99,
+            focus,
+          }),
         },
         finish_reason: "stop",
       },
@@ -66,6 +70,53 @@ it("主 Agent 流式回答截断后仅保存完整答复，重复提交不增加
   expect(
     mocks.fetch.mock.calls.map(([, init]) => JSON.parse(init.body).max_tokens)
   ).toEqual([700, 16384, 32768]);
+});
+
+it("旧版专业方向报错可原话重试，刷新保留创意方案且不创建写作任务", async () => {
+  const userId = randomUUID();
+  const thread = "new-" + randomUUID();
+  const message =
+    "视频号上拍个三分钟家庭剧，给妈妈辈看，开头得抓人，最后还要有个反转。";
+  const read = () => readCreationConversation(userId, thread);
+  await prisma.generationTask.create({
+    data: {
+      type: "SCRIPT_PARSE",
+      status: "COMPLETED",
+      input: {
+        kind: "creation_conversation_turn",
+        userId,
+        thread,
+        requestId: randomUUID(),
+        message,
+      },
+      output: {
+        screenplayIntent: "unavailable",
+        decisionFailure: {
+          intent: "unavailable",
+          reason: "invalid_schema",
+          fields: ["focus"],
+        },
+        receipt: { retryDecision: true, text: "暂时无法判断" },
+      },
+    },
+  });
+  expect((await read()).turns[0].receipt?.text).toContain("无需改写");
+  const answer = "开场就让母亲把房本推回去。";
+  mocks.fetch
+    .mockResolvedValueOnce(discussionIntent(["G0", "G3"]))
+    .mockResolvedValueOnce(streamed(answer, "stop"));
+  const input = { thread, message, requestId: randomUUID() };
+  const sent = await submitCreationTurn(userId, input);
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt?.text)
+    .toContain(answer);
+  expect(await submitCreationTurn(userId, input)).toEqual(sent);
+  const view = await read();
+  expect(view.run).toBeNull();
+  expect(view.turns).toHaveLength(2);
+  expect(view.turns[1].message).toBe(message);
+  expect(view.turns[1].receipt?.text).toContain(answer);
+  expect(view.turns[1].receipt?.retryDecision).toBeUndefined();
 });
 
 it("选择随原问题持久化，拒绝跨会话、伪造、过期和重复选择，不误触发制作", async () => {

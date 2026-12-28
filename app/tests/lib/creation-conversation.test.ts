@@ -49,6 +49,37 @@ describe("创作对话的语义与执行边界", () => {
     const d = read(fields);
     return "confidence" in d ? productionIntent(d) : undefined;
   };
+  it("讨论和澄清可以省略无效的专业方向，保留原问题与置信度", () => {
+    const questions = [
+      { question: "从谁的视角讲？", options: ["母亲", "女儿"] },
+    ];
+    for (const focus of [["G0", "G3"], "受众与节奏", "G13", { gate: "G4" }]) {
+      expect(read({ intent: "discussion", focus })).toEqual(
+        read({ intent: "discussion" })
+      );
+      expect(read({ intent: "clarify", focus, questions })).toMatchObject({
+        intent: "clarify",
+        questions,
+      });
+      expect(
+        read({ intent: "discussion", focus, confidence: 0.3 }).intent
+      ).toBe("clarify");
+    }
+    expect(read({ intent: "discussion", focus: "G11" })).toMatchObject({
+      focus: "G11",
+    });
+  });
+  it.each([
+    { intent: "discussion", episode: 0 },
+    { intent: "discussion", budget: 30 },
+    { intent: "discussion", confidence: 2 },
+    { intent: "confirm_quote" },
+    { intent: "compose_canvas", canvas: "script" },
+    { intent: "video", episode: 1 },
+    { intent: "stop" },
+  ])("无效专业方向不能掩盖其他错误或放行执行 %j", (fields) =>
+    expect(read({ ...fields, focus: ["G0", "G3"] }).intent).toBe("unavailable")
+  );
   it.each([
     [
       { intent: "open_screenplay", stage: "review" },

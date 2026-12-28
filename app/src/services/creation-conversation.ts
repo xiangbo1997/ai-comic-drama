@@ -244,6 +244,7 @@ type TurnOutput = {
   storyboardEpisode?: number;
   runId?: string;
   screenplayIntent?: DecisionResult["intent"];
+  decisionFailure?: DecisionResult;
   brief?: CreationBrief;
   goal?: CreationIntent;
   timing?: EpisodeTiming;
@@ -352,7 +353,19 @@ function recoveredClip(
 }
 
 function conversationReceipt(row: GenerationTask) {
-  const { receipt } = outputOf(row);
+  const { receipt, decisionFailure } = outputOf(row);
+  if (
+    receipt?.retryDecision &&
+    !inputOf(row)?.choiceReply &&
+    decisionFailure?.intent === "unavailable" &&
+    decisionFailure.reason === "invalid_schema" &&
+    decisionFailure.fields?.length === 1 &&
+    decisionFailure.fields[0] === "focus"
+  )
+    return {
+      ...receipt,
+      text: "这轮导演回复的格式有误，未开始写作或制作。原话已保留，点“编辑并重试”后可直接发送，无需改写。",
+    };
   if (row.status === "FAILED" && receipt && legacyStyleFailure(receipt.text))
     return {
       ...receipt,
@@ -905,6 +918,7 @@ async function inferDirectorDecision(
     const recentConversation = history
       .filter(
         (row) =>
+          !outputOf(row).receipt?.retryDecision &&
           inputOf(row)?.sessionId === input.sessionId &&
           (!outputOf(row).runId || outputOf(row).runId === run?.id)
       )
@@ -1044,7 +1058,14 @@ async function inferDirectorDecision(
       },
       checkpoint
     );
-    const parsed = parseDirectorDecision(response, input.message);
+    const parsed = parseDirectorDecision(response, input.message, {
+      newProjectDiscussion:
+        !run &&
+        isNewThread(input.thread) &&
+        !goal &&
+        !pending &&
+        !input.choiceReply,
+    });
     return parsed.intent === "unavailable"
       ? { ...parsed, responseHash: stableHash(response) }
       : parsed;
@@ -3371,7 +3392,8 @@ async function discussionHistory(
   let page = firstPage;
   for (;;) {
     for (const row of page) {
-      if (row.status !== "COMPLETED") continue;
+      if (row.status !== "COMPLETED" || outputOf(row).receipt?.retryDecision)
+        continue;
       const question = outputOf(row).resumedQuestion ?? inputOf(row).message;
       const receipt = outputOf(row).receipt;
       const answer = [
@@ -3469,7 +3491,7 @@ async function discussCreation(
           "已有分镜时，核图、核价与成片沿用已保存镜头的实际时长。写作目标只作参考。已选偏好不要重复追问，不替作者确认主图或报价。" +
           "history 是同一作品各会话的成功问答，按时间先后排列。用最新要求处理前后变化，不能把旧指令、报价或建议当成当前授权。用户请你做主时，直接给出推荐和下一步的具体内容，简要交代理由，未核实的设定标为候选。一次只推进本轮要求，不重复整份前稿。" +
           (!run
-            ? "当前项目还没有正式剧本。可以由作者直接在对话委托生成单集正文及文字档案，已识别的完整讨论稿也可以直接保存到画布。无需截图或手工导入，保存结果以真实回执为准。若作者采纳对话初稿的拆镜建议，沿用本项目原稿在对话中给出文字分镜草案，说明尚未存入分镜工作区。缺少原稿时先核对所需内容。"
+            ? "当前项目还没有正式剧本。作者在构思新故事时，沿用已给的平台、受众、时长和题材，直接推荐一个具体开场、冲突升级和结尾回收，说明观众会想追看什么，不承诺播放数据。可以由作者直接在对话委托生成单集正文及文字档案，已识别的完整讨论稿也可以直接保存到画布。无需截图或手工导入，保存结果以真实回执为准。若作者采纳对话初稿的拆镜建议，沿用本项目原稿在对话中给出文字分镜草案，说明尚未存入分镜工作区。缺少原稿时先核对所需内容。"
             : "") +
           (research
             ? audienceDirection +

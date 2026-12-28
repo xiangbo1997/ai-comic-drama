@@ -610,6 +610,44 @@ describe("主 Agent 对话衔接", () => {
     expect(mocks.createRun).not.toHaveBeenCalled();
     expect(mocks.retry).not.toHaveBeenCalled();
   });
+  it.each(["discussion", "write_screenplay", "compose_canvas"])(
+    "新项目重试只在对话中给出方案，专业方向异常不能触发写入 %s",
+    async (intent) => {
+      const message =
+        "给视频号的阿姨们看，三分钟讲一场家庭风波，开头和结尾你拿主意。";
+      mocks.history.mockResolvedValue([
+        {
+          status: "COMPLETED",
+          input: { message },
+          output: {
+            screenplayIntent: "unavailable",
+            receipt: { text: "暂时无法判断", retryDecision: true },
+          },
+        },
+      ]);
+      classify(intent, {
+        focus: ["G0", "G3", "G4"],
+        ...(intent === "compose_canvas" && { canvas: "script" }),
+      });
+      mocks.chat.mockResolvedValue("建议从母亲退回彩礼的那一刻开场。");
+      const { receipt } = await send(message, { thread: "new-story" });
+      expect(receipt.text).toContain("退回彩礼");
+      expect(receipt.retryDecision).toBeUndefined();
+      expect(mocks.decision).toHaveBeenCalledTimes(1);
+      expect(
+        JSON.parse(mocks.decision.mock.calls[0][0][1].content)
+          .recentConversation
+      ).toEqual([]);
+      expect(JSON.parse(mocks.chat.mock.calls[0][0][1].content)).toMatchObject({
+        question: message,
+        history: [],
+      });
+      expect(mocks.createRun).not.toHaveBeenCalled();
+      expect(mocks.startWritingJob).not.toHaveBeenCalled();
+      expect(mocks.single).not.toHaveBeenCalled();
+      expect(mocks.series).not.toHaveBeenCalled();
+    }
+  );
   it("意图解析格式无效时不根据关键词猜测执行写作", async () => {
     mocks.readRun.mockResolvedValue({
       ...ready,
