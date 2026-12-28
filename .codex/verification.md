@@ -4531,3 +4531,40 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - `pnpm type-check` 通过。定向 `director-loop`、`director-episode-tools`、`creation-conversation` 共 148 项通过。
 - `pnpm build` 通过，保留项目原有 12 条动态文件追踪警告。Web 重启后本机和公网健康均为 `ok=true`、`commit=5804ac7`，Web、资产 worker、剧本 worker 均 active，错误日志为空。
 - 未重放真实确认、未扣费、未提交视频。独立 PostgreSQL 集成套件仍因未配置 `COMIC_POSTGRES_TEST_URL` 未执行。
+
+## 2026-12-28 生产发布 develop 2e20512
+
+- 发布前 2411c28，发布后 2e20512，与 origin/develop 及本地 HEAD 一致。运行构建 ID 为 `-oZDzslWeAKD7iWL7VHNm`。本机和公网 https://comic.cloudsentryai.com/api/health 均返回 ok=true、commit=2e20512，公网静态资源清单与构建结果逐字节一致。旧构建留在 `/backup/ai-comic-2411c28-before-2e20512-20261228T090238Z`。
+- `pnpm build` 完成 103 页，有 12 条动态文件追踪警告。`pnpm type-check`、两个 worker 构建与 --check、git diff --check、内置音频只读检查均通过。变更文件 ESLint 为 0 错误、2 个未使用常量警告。生产 `prisma migrate status` 显示 22 份迁移已同步，本次未修改生产库表结构或环境配置。
+- 定向 Vitest 共 15 个文件 181 项，179 项通过。shot-timing.test.ts:371 原断言开场特写 ≤1 秒，新版为 2 秒。episode-structure.test.ts:120 原断言两个解析入口均为每分钟 15–25 镜，普通解析改为 8–12 镜，Agent 仍为 15–25 镜。按远端原版发布，保留测试结果。未执行全量套件或真实付费生成。
+- 独立 PostgreSQL 16 复核自动工作流，样例开场时长 2、1.5、1.5、6 秒通过 saveScenesToProject 保存后为 2、1、1、6 秒。1.5 秒的最小时长在整数字段中未完全生效。旧版同类短镜为 1 秒。Muse 组合上限常量为 20 秒、5 镜。
+- 切换前隔离预览与切换后公网均用 Chromium 桌面 1440×960 和手机 390×844 检查首页、分镜入口、登录回跳、模拟注册等待、受阻和恢复，未向线上提交表单。三个 systemd 服务 active、NRestarts=0，均保留 4 个导演开关。发布前后活动生成、写作、素材、候选、导演与工作流计数为零。
+- 已有异常仍在。资产服务的 --check 未覆盖配音及审片，发布前三分钟内两类错误各出现 88 次。对照 PostgreSQL 日志与系统表确认缺少 VideoBoardVoiceJob、VideoBoardVoiceLine 和 VideoQualityReview。项目提供的 prisma/sql/video-board-voice.sql 和 video-quality.sql 不在上述 22 份迁移中。在临时空库补建后运行 video-board-voice 与 creation-picture-quality 两组 PostgreSQL 集成测试，10/10 通过。补表会触发已有 6 个候选的自动审片，其中 5 个可能调用模型，未在生产库执行。
+
+## 2026-12-28 创作 Agent 专业方向异常修复 46090f4
+
+- 只读定位 09:06 UTC 失败回合，判定字段为 focus，未保存原始模型返回值。修复前新用例 4 项失败，修复后 Vitest 8 个文件 227 项通过，覆盖低置信度、选择、报价、制作与写稿权限边界，未用文案硬编码意图。
+- 隔离 PostgreSQL 16 跑 creation-discussion 与 creation-conversation 共 19 项通过，模拟模型响应，覆盖旧消息可读、原话重发、重复请求和刷新后保留建议。Playwright 在独立目录以原问题模拟旧回合及新回执，375px、1440px 两项通过，覆盖编辑、原会话发送、等待、刷新和防重复。
+- 变更文件 ESLint 与 git diff --check 通过。pnpm build 通过 TypeScript 检查并生成 103/103 页，保留 12 条既有动态文件追踪警告。应用文件哈希和提交一致。未跑全量套件。
+- Web 于 09:16 UTC 更新，回退目录 /backup/ai-comic-2e20512-before-46090f4-20261228T091650Z。公网和本机健康均为 46090f4，构建清单与本机一致；未登录的会话接口返回 401，原项目链接保留登录回跳。新 Web 日志无错误，三服务 active，NRestarts=0。前次配音与审片缺表与本问题独立，未改生产表。
+- 通过默认只读连接调用 readCreationConversation 复核实际原回合，原消息完整、retryDecision=true、已显示无需改写的提示，未创建作品，原回合工具调用为零。未以作者身份重新发问或调用付费模型。短剧试稿《一天两百》按单集约 3 分钟独立交付，时长为估算。
+
+## 2026-12-28 创作 Agent 选题调研与写作交接分析（设计阶段）
+
+- 生产 PostgreSQL 只读事务核对同一会话三个回合。09:06 UTC 为 focus 校验失败，09:22 讨论未保存 brief 或 timing，09:24 作者自填字符串与上一回合问题绑定，约 21 秒后讨论结束，未出现选题或市场研究任务。账号存在一项当时已经验证的 Responses 联网配置，协议符合 OpenAI 条件。
+- 交叉核对 creation-conversation.ts 的选择分支、调用参数、检索入口以及创作选择 UI、剧本研究服务和单测。工具清单本身不足以证明是否联网，结合代码分支可确认该回合跳过研究。核查常规建项与工作区时长、编剧方向和草稿采用的差异。
+- 独立文档 creation-agent-research-design.html 和 PDF 已导出。Playwright 本地渲染检查 794px、390px，首次 PDF 第三节多出一页，调整排版后复核共 7 节、7 页。无会话标识或外部加载项。上下文 JSON 校验和 git diff --check 通过。
+- 此次仅做分析与设计。没有触发真实搜索、模型调用、应用改动、构建、业务测试、生产写入或部署。通道实时可达性及实际来源质量未实测。文档中的产品用例留待实施时验收。
+
+## 2026-12-28 创作 Agent 选题与写作交接上线
+
+- 源码 99b7c75，父版本 46090f4。项目流程及最小技能集已执行。新增 docs/architecture/creation-topic-research-2026-12-28.md。Git 提交钩子 Prettier 和 ESLint 通过，git diff --check、pnpm type-check 通过。
+- 隔离 PostgreSQL 16 及模拟服务。最终代码 35 个套件 597 项单元及接口测试、5 个套件 27 项持久化测试通过。Playwright 375、1280/1440 两档共 8 项通过，覆盖自填、失败保留、等待、刷新、采用、建稿及独立入口。未调用真实付费模型，实际平台来源覆盖率、创作质量及完播率未验证。
+- 独立目录构建成功，103/103 页面。Turbopack 原有的动态文件路径追踪警告 12 条。资产和剧本 worker 的只读 --check 均成功。切换前后检查任务，无正在运行的生成、写作、素材、视频、导演或工作流任务。无生产迁移、历史指令重放或主动提交制作。
+- 上线时间 10:10 UTC，构建 WDfHZ7gmDT9jBoRaFh5AI。Web 与两个 worker 均 active、NRestarts=0。停止旧进程记录为 143，新进程正常启动。本机和公网 /api/health 均 ok=true、commit=99b7c75，页面未登录 307、会话 API 401，新旧静态清单 HTTP 200，公网与本地新选题 chunk 一致。
+- 生产只读核验原 3 轮会话，最后一轮为 ready、未过期，选题入口保留微信视频号、180 秒和专属编剧。启动前后仍有独立视频配音和审片错误。VideoBoardVoiceJob、VideoBoardVoiceLine、VideoQualityReview 缺失，未开展可能触发付费复查的迁移。
+- 回退点 /backup/ai-comic-46090f4-before-99b7c75-20261228T101029Z-uWqX。可在任务空闲时恢复旧 Web、worker 和版本标记并核验内外网版本。该目录 checks 下留存本轮结果。未推送远端。
+
+## 2026-12-28 创作 Agent 代码与验收记录归档
+
+- 提交前已刷新 origin/develop，远端基线 2e20512，本地应用提交 46090f4 和 99b7c75。检查全部改动与未跟踪文件，仅剩三份已纳入版本管理的项目记录。git diff --check 通过。应用代码与已验证的生产版本一致。
