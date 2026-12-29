@@ -2677,7 +2677,9 @@ export async function runCreationTurn(id: string) {
           ? "start_writing"
           : input.writingRequest.action === "resume"
             ? "continue_writing"
-            : undefined;
+            : input.writingRequest.action === "retry_script"
+              ? "revise_script"
+              : undefined;
       if (writingTool && run && writingCanvas(run)) {
         const current = await readWritingWorkspace(
           input.userId,
@@ -2752,6 +2754,25 @@ export async function runCreationTurn(id: string) {
       (!facts.full || facts.full.workspaceId === run.writingWorkspaceId)
     ) {
       await renewClaim("正在核对已确认的故事需求版本和文字预算…");
+      const approval = previousTurn.receipt.writingApproval;
+      const current = await readWritingWorkspace(
+        input.userId,
+        approval.workspaceId
+      );
+      const notice = await currentWritingNotice(
+        input.userId,
+        input.thread,
+        run,
+        current,
+        history
+      );
+      if (
+        approval.runId !== run.id ||
+        approval.workspaceId !== run.writingWorkspaceId ||
+        !notice ||
+        !matchesWritingRequest(notice, approval)
+      )
+        throw Error(changedWriting);
       const result = (await callDirectorTool(input.userId, {
         runId: run.id,
         baseVersion: await observationVersion(input.userId, run),
