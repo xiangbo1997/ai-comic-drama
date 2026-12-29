@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import type { BoardCandidateRow } from "../../video-board-generation";
+import type { BoardCandidateRow } from "./video-board-generation";
 
 // 每次仅在领取时加短事务锁，模型等待期间释放连接。避免两个槽位同时抢到同一账号。
 // 同批同场依序推进，已有原单编号的续查优先于新提交。定向验收仍限定作品。

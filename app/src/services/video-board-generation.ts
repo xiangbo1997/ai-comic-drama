@@ -1,4 +1,4 @@
-import { claimBoardVideo } from "./director/tools/queue";
+import { claimBoardVideo } from "./video-board-queue";
 import { requireReviewStorage } from "./director/reviewers/storage";
 import {
   readShotIntents,

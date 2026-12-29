@@ -15,14 +15,16 @@ import {
   queuePictureOnlyRechecks,
   runOneQualityReview,
 } from "../src/services/video-quality";
+import { readVideoBoardConcurrency } from "../src/lib/video-board-concurrency";
 let pendingReview: Promise<boolean> | undefined;
 let stopping = false;
 let pendingBoardVoice: Promise<boolean> | undefined;
 const pendingBoardVideos = new Set<Promise<boolean>>();
-const videoSlots =
-  process.env.DIRECTOR_RUNTIME !== "0" && process.env.DIRECTOR_RUNS === "1"
-    ? 2
-    : 1;
+const videoSlots = readVideoBoardConcurrency(
+  process.env.VIDEO_BOARD_CONCURRENCY,
+  (message) =>
+    console.warn(JSON.stringify({ event: "asset_worker_config", message }))
+);
 let pendingAnalysis: Promise<boolean> | undefined;
 process.on("SIGTERM", () => {
   stopping = true;
