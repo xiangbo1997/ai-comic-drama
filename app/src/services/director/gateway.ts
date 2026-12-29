@@ -297,7 +297,22 @@ async function writeDirectorTool(
       failure: "故事需求还没有确认，不能直接续写正文。",
       recover: "先核对当前需求版本，再按这版开始写作。",
     };
-  const workflow = nextWritingStep(draft);
+  const workflow =
+    nextWritingStep(draft) ??
+    (name === "revise_script"
+      ? (() => {
+          const script = draft.artifacts.find(
+            (artifact) => artifact.kind === "script" && artifact.revisionId
+          );
+          return script?.review?.status === "needs_review"
+            ? {
+                action: "revise" as const,
+                artifactKind: "script" as const,
+                unitKey: script.unitKey,
+              }
+            : null;
+        })()
+      : null);
   if (!workflow)
     return {
       ...base,
@@ -316,9 +331,11 @@ async function writeDirectorTool(
     ...workflow,
     expectedVersion: draft.version,
     auto: true,
-    preserveScript: draft.artifacts.some(
-      (artifact) => artifact.kind === "script" && !!artifact.revisionId
-    ),
+    ...(name !== "revise_script" && {
+      preserveScript: draft.artifacts.some(
+        (artifact) => artifact.kind === "script" && !!artifact.revisionId
+      ),
+    }),
     idempotencyKey: `director-${name}:${workspaceId}:${draft.version}`,
   });
   return {
