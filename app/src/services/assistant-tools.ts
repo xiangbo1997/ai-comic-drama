@@ -225,19 +225,36 @@ export function createAssistantTools(context: ToolContext) {
     }),
     update_project: tool({
       description:
-        "按用户本轮明确修改要求保存当前作品标题、简介或原文。仅询问、讨论、搜索和技能中的修改建议不授权写入。不修改其他作品。",
-      inputSchema: z.object({ changes: projectChanges }).strict(),
+        "按用户本轮明确修改要求保存当前作品标题、简介或原文。必须使用 read_project 返回的 expectedUpdatedAt。仅询问、讨论、搜索和技能中的修改建议不授权写入。不修改其他作品。",
+      inputSchema: z
+        .object({
+          expectedUpdatedAt: z.iso.datetime(),
+          changes: projectChanges,
+        })
+        .strict(),
       execute: async (input) => {
-        const { changes } = z
-          .object({ changes: projectChanges })
+        const { changes, expectedUpdatedAt } = z
+          .object({
+            expectedUpdatedAt: z.iso.datetime(),
+            changes: projectChanges,
+          })
           .strict()
           .parse(input);
         const result = await prisma.project.updateMany({
-          where: projectWhere(),
+          where: { ...projectWhere(), updatedAt: new Date(expectedUpdatedAt) },
           data: changes,
         });
-        if (result.count !== 1)
+        if (result.count !== 1) {
+          const current = await prisma.project.findFirst({
+            where: projectWhere(),
+            select: { updatedAt: true },
+          });
+          if (current)
+            throw new AssistantToolError(
+              `当前作品内容已变，当前版本为 ${current.updatedAt.toISOString()}。请重新读取后再改。`
+            );
           throw new Error("当前作品不存在或归属已变化，未修改");
+        }
         const summary = `已保存当前作品：${Object.keys(changes).join("、")}`;
         receipts.push(summary);
         return { success: true, summary, changes };
@@ -245,14 +262,19 @@ export function createAssistantTools(context: ToolContext) {
     }),
     update_scene: tool({
       description:
-        "按用户本轮明确修改要求保存当前作品的一镜文字、对白、旁白、情绪、镜头或时长。先 read_project 查真实 sceneId；不能生成或覆盖图像、视频、音频。",
+        "按用户本轮明确修改要求保存当前作品的一镜文字、对白、旁白、情绪、镜头或时长。必须使用 read_project 返回的 expectedUpdatedAt。先 read_project 查真实 sceneId；不能生成或覆盖图像、视频、音频。",
       inputSchema: z
-        .object({ sceneId: z.string().min(1).max(100), changes: sceneChanges })
+        .object({
+          sceneId: z.string().min(1).max(100),
+          expectedUpdatedAt: z.iso.datetime(),
+          changes: sceneChanges,
+        })
         .strict(),
       execute: async (input) => {
-        const { sceneId, changes } = z
+        const { sceneId, changes, expectedUpdatedAt } = z
           .object({
             sceneId: z.string().min(1).max(100),
+            expectedUpdatedAt: z.iso.datetime(),
             changes: sceneChanges,
           })
           .strict()
@@ -266,11 +288,28 @@ export function createAssistantTools(context: ToolContext) {
               userId: context.userId,
               seriesId: context.seriesId ?? null,
             },
+            updatedAt: new Date(expectedUpdatedAt),
           },
           data: changes,
         });
-        if (result.count !== 1)
+        if (result.count !== 1) {
+          const current = await prisma.scene.findFirst({
+            where: {
+              id: sceneId,
+              projectId: context.projectId!,
+              project: {
+                userId: context.userId,
+                seriesId: context.seriesId ?? null,
+              },
+            },
+            select: { updatedAt: true },
+          });
+          if (current)
+            throw new AssistantToolError(
+              `当前分镜内容已变，当前版本为 ${current.updatedAt.toISOString()}。请重新读取后再改。`
+            );
           throw new Error("分镜不属于当前作品或归属已变化，未修改");
+        }
         const summary = `已保存分镜 ${sceneId}：${Object.keys(changes).join("、")}`;
         receipts.push(summary);
         return { success: true, summary, changes };

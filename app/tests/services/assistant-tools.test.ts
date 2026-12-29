@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   project: vi.fn(),
   scenes: vi.fn(),
+  sceneFindFirst: vi.fn(),
   updateScene: vi.fn(),
   updateProject: vi.fn(),
   search: vi.fn(),
@@ -17,7 +18,11 @@ vi.mock("@/services/assistant-bgm", async (original) => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     project: { findFirst: mocks.project, updateMany: mocks.updateProject },
-    scene: { findMany: mocks.scenes, updateMany: mocks.updateScene },
+    scene: {
+      findFirst: mocks.sceneFindFirst,
+      findMany: mocks.scenes,
+      updateMany: mocks.updateScene,
+    },
   },
 }));
 vi.mock("@/services/assistant-web-search", () => ({
@@ -36,6 +41,7 @@ const context = {
   seriesId: null,
   requestId: "request-1",
 };
+const expectedUpdatedAt = "2026-12-29T00:00:00.123Z";
 const invoke = async (
   name: string,
   input: unknown,
@@ -50,10 +56,24 @@ const invoke = async (
 };
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.project.mockResolvedValue({ id: "p1", title: "当前剧" });
+  mocks.project.mockResolvedValue({
+    id: "p1",
+    title: "当前剧",
+    updatedAt: new Date(expectedUpdatedAt),
+  });
+  mocks.sceneFindFirst.mockResolvedValue({
+    id: "scene-1",
+    updatedAt: new Date(expectedUpdatedAt),
+  });
   mocks.updateScene.mockResolvedValue({ count: 1 });
   mocks.updateProject.mockResolvedValue({ count: 1 });
-  mocks.scenes.mockResolvedValue([{ id: "scene-1", description: "开门" }]);
+  mocks.scenes.mockResolvedValue([
+    {
+      id: "scene-1",
+      description: "开门",
+      updatedAt: new Date(expectedUpdatedAt),
+    },
+  ]);
 });
 describe("项目助手工具", () => {
   it.each([true, false])(
@@ -87,6 +107,7 @@ describe("项目助手工具", () => {
   it("分镜修改严格绑定当前用户与作品，并返回真实回执", async () => {
     const result = await invoke("update_scene", {
       sceneId: "scene-1",
+      expectedUpdatedAt,
       changes: { dialogue: "谁在门外？" },
     });
     expect(mocks.updateScene).toHaveBeenCalledWith({
@@ -94,6 +115,7 @@ describe("项目助手工具", () => {
         id: "scene-1",
         projectId: "p1",
         project: { userId: "u1", seriesId: null },
+        updatedAt: new Date(expectedUpdatedAt),
       },
       data: { dialogue: "谁在门外？" },
     });
@@ -101,9 +123,18 @@ describe("项目助手工具", () => {
   });
   it("拒绝模型夹带项目ID、素材URL与无字段更新", async () => {
     for (const input of [
-      { sceneId: "x", projectId: "other", changes: { dialogue: "越权" } },
-      { sceneId: "x", changes: { imageUrl: "https://evil.test" } },
-      { sceneId: "x", changes: {} },
+      {
+        sceneId: "x",
+        expectedUpdatedAt,
+        projectId: "other",
+        changes: { dialogue: "越权" },
+      },
+      {
+        sceneId: "x",
+        expectedUpdatedAt,
+        changes: { imageUrl: "https://evil.test" },
+      },
+      { sceneId: "x", expectedUpdatedAt, changes: {} },
     ])
       await expect(invoke("update_scene", input)).rejects.toThrow();
     expect(mocks.updateScene).not.toHaveBeenCalled();
@@ -111,10 +142,32 @@ describe("项目助手工具", () => {
   it("跨作品分镜或已移出系列的作品不返回修改成功", async () => {
     mocks.updateScene.mockResolvedValue({ count: 0 });
     await expect(
-      invoke("update_scene", { sceneId: "other", changes: { dialogue: "x" } })
+      invoke("update_scene", {
+        sceneId: "other",
+        expectedUpdatedAt,
+        changes: { dialogue: "x" },
+      })
     ).rejects.toThrow();
     mocks.project.mockResolvedValue(null);
     await expect(invoke("read_project", { offset: 0 })).rejects.toThrow();
+  });
+  it("版本变化时拒绝覆盖并返回当前版本", async () => {
+    mocks.updateScene.mockResolvedValue({ count: 0 });
+    mocks.sceneFindFirst.mockResolvedValue({
+      id: "scene-1",
+      updatedAt: new Date("2026-12-29T00:01:00.456Z"),
+    });
+    mocks.scenes.mockResolvedValue([
+      { id: "scene-1", updatedAt: new Date("2026-12-29T00:01:00.456Z") },
+    ]);
+    await expect(
+      invoke("update_scene", {
+        sceneId: "scene-1",
+        expectedUpdatedAt,
+        changes: { dialogue: "旧稿" },
+      })
+    ).rejects.toThrow("2026-12-29T00:01:00.456Z");
+    expect(mocks.updateScene).toHaveBeenCalledOnce();
   });
   it("系列总览没有当前集时不能写入任意作品", async () => {
     await expect(
@@ -178,15 +231,26 @@ describe("项目助手工具", () => {
   });
   it("保存当前作品并阻止归属变化后的写入", async () => {
     expect(
-      await invoke("update_project", { changes: { title: "回声" } })
+      await invoke("update_project", {
+        expectedUpdatedAt,
+        changes: { title: "回声" },
+      })
     ).toMatchObject({ success: true });
     expect(mocks.updateProject).toHaveBeenCalledWith({
-      where: { id: "p1", userId: "u1", seriesId: null },
+      where: {
+        id: "p1",
+        userId: "u1",
+        seriesId: null,
+        updatedAt: new Date(expectedUpdatedAt),
+      },
       data: { title: "回声" },
     });
     mocks.updateProject.mockResolvedValueOnce({ count: 0 });
     await expect(
-      invoke("update_project", { changes: { title: "回声" } })
+      invoke("update_project", {
+        expectedUpdatedAt,
+        changes: { title: "回声" },
+      })
     ).rejects.toThrow();
   });
   it("按页读取真实分镜ID并限制超长资料", async () => {
@@ -236,11 +300,11 @@ describe("项目助手工具", () => {
     );
     const options = { toolCallId: "call", messages: [] };
     const first = tools.update_project.execute!(
-      { changes: { title: "一" } },
+      { expectedUpdatedAt, changes: { title: "一" } },
       options
     );
     const second = tools.update_project.execute!(
-      { changes: { title: "二" } },
+      { expectedUpdatedAt, changes: { title: "二" } },
       options
     );
     await vi.waitFor(() =>
@@ -251,7 +315,7 @@ describe("项目助手工具", () => {
     expect(mocks.updateProject).toHaveBeenCalledTimes(2);
     await expect(
       tools.update_project.execute!(
-        { changes: { title: "三" } },
+        { expectedUpdatedAt, changes: { title: "三" } },
         { ...options, abortSignal: AbortSignal.abort() }
       )
     ).rejects.toThrow();
@@ -260,7 +324,10 @@ describe("项目助手工具", () => {
       new Error("api-key-should-never-leak")
     );
     await expect(
-      tools.update_project.execute!({ changes: { title: "四" } }, options)
+      tools.update_project.execute!(
+        { expectedUpdatedAt, changes: { title: "四" } },
+        options
+      )
     ).rejects.toThrow(/^工具 update_project 未完成/);
   });
   it("限制一轮模型的工具总调用量", async () => {

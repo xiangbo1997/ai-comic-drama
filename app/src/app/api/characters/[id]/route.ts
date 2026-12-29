@@ -239,7 +239,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     await prisma.$transaction([
       prisma.$executeRaw`
         UPDATE "Scene"
-        SET "selectedCharacterIds" = array_remove("selectedCharacterIds", ${id})
+        SET "selectedCharacterIds" = array_remove("selectedCharacterIds", ${id}), "updatedAt" = now()
         WHERE ${id} = ANY("selectedCharacterIds")
       `,
       prisma.character.delete({ where: { id } }),
