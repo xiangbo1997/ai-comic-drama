@@ -76,6 +76,9 @@ export async function registerNode(): Promise<void> {
       const { startCreationConversationWorker } =
         await import("./services/creation-conversation");
       startCreationConversationWorker();
+      const { startProductionScheduler } =
+        await import("./services/production-scheduler");
+      startProductionScheduler();
     }
   }
 }
