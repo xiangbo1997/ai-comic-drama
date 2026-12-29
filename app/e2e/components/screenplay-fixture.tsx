@@ -14,7 +14,11 @@ createRoot(document.getElementById("root")!).render(
     ) : mode === "new" ? (
       <NewWritingWorkspace accountId="component" />
     ) : (
-      <WritingWorkspace id="writing-1" />
+      <WritingWorkspace
+        id={
+          new URLSearchParams(location.search).get("workspace") ?? "writing-1"
+        }
+      />
     )}
   </QueryClientProvider>
 );

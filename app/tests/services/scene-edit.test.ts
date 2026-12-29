@@ -2,6 +2,7 @@ import { it, expect } from "vitest";
 import { stableHash } from "@/lib/stable-hash";
 import { screenplayScenes, mergeOtherScenes } from "@/lib/screenplay/scenes";
 import {
+  touchesProtectedScene,
   composeScene,
   resolveScene,
   selectedEdits,
@@ -11,6 +12,10 @@ const text =
   "《雾》\r\n场1-1 日内·厅\r\n△点灯。\r\n场1-3 夜外·桥\r\n△停。\r\n林：等等。\r\n场1-4 日内·店\r\n△关门。";
 const draft = {
   id: "w",
+  units: [
+    { key: "episode-1", order: 1 },
+    { key: "episode-2", order: 2 },
+  ],
   artifacts: [{ kind: "script", revisionId: "v", text, unitKey: "episode-1" }],
 } as WritingSnapshot;
 const selection = resolveScene(draft, { scene: 3 })!;
@@ -79,4 +84,16 @@ it("同一场号出现在多集时须指定集或固定选区", () => {
     "second"
   );
   expect(resolveScene(multi, { selection })).toEqual(selection);
+});
+
+it("保护点名场次及其审核意见，其他场自动修订不受阻", () => {
+  const a = { ...draft.artifacts[0], protectedScenes: [3] };
+  expect(touchesProtectedScene(a, text.replace("点灯", "吹灯"))).toBe(false);
+  expect(touchesProtectedScene(a, text.replace("等等", "等等我"))).toBe(true);
+  expect(
+    touchesProtectedScene(
+      { ...a, review: { issues: [{ location: "第3场" }] } as typeof a.review },
+      text
+    )
+  ).toBe(true);
 });

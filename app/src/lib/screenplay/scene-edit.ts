@@ -24,6 +24,7 @@ export const ScriptEditorZ = z
   })
   .strict();
 export const EditChoiceZ = z.discriminatedUnion("action", [
+  z.object({ jobId: key, action: z.literal("review") }).strict(),
   z
     .object({
       jobId: key,
@@ -35,7 +36,9 @@ export const EditChoiceZ = z.discriminatedUnion("action", [
     .object({ jobId: key, action: z.literal("undo"), preview: key.optional() })
     .strict(),
 ]);
-export type SceneSelection = z.infer<typeof SceneSelectionZ>;
+export type SceneSelection = z.infer<typeof SceneSelectionZ> & {
+  wholeEpisode?: true;
+};
 export type ScriptEditor = z.infer<typeof ScriptEditorZ>;
 export type EditChoice = z.infer<typeof EditChoiceZ>;
 export type SceneEdit = {
@@ -44,6 +47,8 @@ export type SceneEdit = {
   impacts: string[];
   status: "candidate" | "applied" | "rejected" | "restored";
   appliedId?: string;
+  unitKey?: string;
+  reviewJobId?: string;
   accepted?: number[];
 };
 export type SceneEditCard = SceneEdit & { jobId: string };

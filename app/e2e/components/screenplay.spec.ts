@@ -3912,7 +3912,7 @@ for (const width of [1440, 375]) {
             return route.fulfill({ json: { disabled: true } });
           const receipt =
             action === "waiting"
-              ? { editingScene: true, text: "正在修改选区…" }
+              ? { editingScene: true, text: "正在处理改稿…" }
               : {
                   text:
                     action === "candidate"
@@ -3980,7 +3980,7 @@ for (const width of [1440, 375]) {
       await panel.getByLabel("导演消息").fill("改短一点，保留妹妹的台词。");
       await panel.getByRole("button", { name: "发给导演" }).click();
       await expect(
-        panel.getByRole("button", { name: "正在修改选区…" })
+        panel.getByRole("button", { name: "正在处理改稿…" })
       ).toBeDisabled();
       expect(posts).toHaveLength(1);
       expect(posts[0].editor).toMatchObject({
@@ -3999,7 +3999,7 @@ for (const width of [1440, 375]) {
           .getByRole("button", { name: "剧本导演", exact: true })
           .click();
       await expect(
-        panel.getByRole("button", { name: "正在修改选区…" })
+        panel.getByRole("button", { name: "正在处理改稿…" })
       ).toBeDisabled();
       action = "candidate";
       await panel.getByRole("checkbox", { name: "接受第 2 处" }).uncheck();

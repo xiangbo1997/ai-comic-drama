@@ -329,12 +329,6 @@ export async function readCreationRun(userId: string, id?: string) {
         artifacts: {
           where: {
             kind: "script",
-            unitKey: {
-              in: Array.from(
-                { length: run.brief.episodeCount },
-                (_, index) => "episode-" + (index + 1)
-              ),
-            },
           },
           select: { currentRevisionId: true },
         },

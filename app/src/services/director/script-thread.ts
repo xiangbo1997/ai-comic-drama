@@ -122,9 +122,11 @@ export async function scriptThread(
 export function editorRange(
   draft: Parameters<typeof resolveScene>[0],
   editor: ScriptEditor | undefined,
-  goal: { episode?: number; scene?: number }
+  goal: Pick<import("./turn-goal").TurnGoal, "episode" | "scene" | "range">
 ) {
-  const fixed = editor?.selection;
+  const wholeEpisode = goal.range === "episode";
+  const fixed = wholeEpisode ? undefined : editor?.selection;
+  if (goal.range === "lines" && !fixed) return;
   if (editor && editor.workspaceId !== draft.id) throw Error(reselect);
   if (
     fixed &&
@@ -134,8 +136,9 @@ export function editorRange(
     return;
   const selection = resolveScene(draft, {
     selection: fixed,
-    scene: goal.scene,
-    episode: goal.episode,
+    scene: wholeEpisode ? undefined : goal.scene,
+    wholeEpisode,
+    episode: goal.episode ?? editor?.episode,
   });
   if (
     fixed &&
@@ -145,6 +148,8 @@ export function editorRange(
     throw Error(reselect);
   if (selection && editor?.episode === selection.episode) {
     if (editor.revisionId !== selection.revisionId) throw Error(reselect);
+    if (wholeEpisode && editor.dirty)
+      throw Error("本集有未保存的修改，请先保存正文。");
     if (editor.dirtyEpisode || editor.dirtyScenes.includes(selection.scene))
       throw Error("这一场有未保存的修改，请先保存正文，再重新选择。");
   }

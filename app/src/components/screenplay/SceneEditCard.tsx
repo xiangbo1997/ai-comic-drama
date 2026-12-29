@@ -48,9 +48,10 @@ export function SceneEditCard({
     changes: Line[];
   }>();
   const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState<EditChoice["action"]>();
+  const saving = !!pending;
   const submit = async (input: EditChoice) => {
-    setSaving(true);
+    setPending(input.action);
     setError("");
     try {
       const result = await writingRequest<
@@ -64,13 +65,14 @@ export function SceneEditCard({
     } catch (e) {
       setError(e instanceof Error ? e.message : "请刷新后重试。");
     } finally {
-      setSaving(false);
+      setPending(undefined);
     }
   };
   const candidate = status === "candidate";
   const label = (
     <>
-      <MapPin size={14} />第 {s.episode} 集 · 第 {s.scene} 场
+      <MapPin size={14} />第 {s.episode} 集 ·{" "}
+      {s.wholeEpisode ? "整集" : "第 " + s.scene + " 场"}
     </>
   );
   return (
@@ -93,8 +95,8 @@ export function SceneEditCard({
             href={
               "/screenplays/" +
               encodeURIComponent(s.workspaceId) +
-              "?stage=script&unit=episode-" +
-              s.episode +
+              "?stage=script&unit=" +
+              encodeURIComponent(edit.unitKey ?? "episode-" + s.episode) +
               "&scene=" +
               s.scene
             }
@@ -187,9 +189,23 @@ export function SceneEditCard({
           ) : (
             <>
               <Undo2 size={15} />
-              {saving ? "正在退回…" : preview ? "确认退回整集" : "退回这次修改"}
+              {pending === "undo"
+                ? "正在退回…"
+                : preview
+                  ? "确认退回整集"
+                  : "退回这次修改"}
             </>
           )}
+        </button>
+      )}
+      {status === "applied" && !edit.reviewJobId && !preview && (
+        <button
+          type="button"
+          disabled={saving || dirty}
+          className="ml-1 min-h-10 rounded-lg border border-current/25 px-3 disabled:opacity-50"
+          onClick={() => void submit({ action: "review", jobId })}
+        >
+          {pending === "review" ? "正在提交本集审核…" : "重新审核这一集"}
         </button>
       )}
       {dirty && <p>请先保存本集的本地修改。</p>}

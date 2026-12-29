@@ -256,6 +256,7 @@ export interface WritingCandidateSnapshot {
 }
 export interface WritingArtifactSnapshot {
   authorProtected?: boolean;
+  protectedScenes?: number[];
   id: string;
   kind: WritingArtifactKind;
   unitKey: string;
@@ -460,6 +461,8 @@ export interface WritingJobRequest {
   /** 仅供服务端持久化作者确认过的完稿委托。 */
   completeAfterConfirmation?: boolean;
   preserveScript?: boolean;
+  directorContinuation?: boolean;
+  reviewAfterParse?: boolean;
   /** 仅由创作 Agent 绑定已核验的原调用回执。 */
   reuseScriptRevisionId?: string;
   action: WritingAction;

@@ -1406,7 +1406,10 @@ export function WritingWorkspace({
             window.history.replaceState(null, "", url);
             if (stage !== 3) selectStage(3);
             if (episode !== currentUnit?.order)
-              selectUnit("episode-" + episode);
+              selectUnit(
+                snapshot.units.find((u) => u.order === episode)?.key ??
+                  "episode-" + episode
+              );
             window.dispatchEvent(new Event("jump-script-scene"));
           }}
         />

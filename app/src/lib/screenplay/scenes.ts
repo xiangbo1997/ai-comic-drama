@@ -50,3 +50,13 @@ export function mergeOtherScenes(base: string, local: string, latest: string) {
   }
   return merged;
 }
+
+export async function selectionDigest(text: string) {
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(text))
+  );
+  return Array.from(new Uint8Array(hash), (x) =>
+    x.toString(16).padStart(2, "0")
+  ).join("");
+}

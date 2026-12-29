@@ -2363,7 +2363,7 @@ export async function runCreationTurn(id: string) {
     const scoped =
       writingGoal &&
       turnGoal.scope === "revision" &&
-      !!(input.editor || turnGoal.scene);
+      !!(input.editor || turnGoal.scene || turnGoal.range);
     if (scoped && !writingResult && !requiredQuestions) {
       const workspace = run?.writingWorkspaceId ?? run?.result?.screenplayId;
       if (
@@ -2421,7 +2421,8 @@ export async function runCreationTurn(id: string) {
               confidence: 1,
               questions: [
                 {
-                  question: "要改哪一场？请指定集数和场次，或在正文选中几行。",
+                  question:
+                    "要改哪一场？可以说“整集”、指定场次，或在正文选中几行。",
                   options: [],
                 },
               ],
@@ -7340,7 +7341,9 @@ export async function readCreationConversation(
         receipt.sceneEdit = { ...edit, jobId: job.id };
         receipt.text = {
           candidate: "原稿已锁定或定稿，请选择要采用的改动。",
-          applied: "已保存为新版本，只修改了选区。",
+          applied: edit.reviewJobId
+            ? "已提交本集重新审核，请在剧本页查看进度。"
+            : "已保存为新版本，本集需要重新审核。",
           rejected: "已拒绝这份候选，正文未变。",
           restored: "已退回修改前的正文，历史版本都在。",
         }[edit.status];

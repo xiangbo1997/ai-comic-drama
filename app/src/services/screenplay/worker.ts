@@ -1,3 +1,4 @@
+import { touchesProtectedScene } from "./scene-range";
 import { sceneData, generateScene, commitScene } from "./scene-edit";
 import { writingPlanningImpact } from "@/lib/screenplay/planning-impact";
 import {
@@ -345,9 +346,11 @@ export async function commitWritingResult(
         (scopedRevision || plannedRepair) && !repairedDraft;
       // 导入稿和作者定向修订仅生成候选，不能由自动审核替作者采用。
       const scriptCandidate =
-        preserveScript &&
         job.artifactKind === "script" &&
-        job.action === "revise";
+        ((job.action === "revise" && preserveScript) ||
+          (!preserveText &&
+            w.runMode === "auto" &&
+            touchesProtectedScene(current, text)));
       const planningRevision =
         job.action === "revise" &&
         job.artifactKind === "plan" &&
@@ -400,14 +403,21 @@ export async function commitWritingResult(
                 jobId,
                 action: job.action,
                 targetRevisionId: job.targetRevisionId,
-                ...((rebaseReview || job.action === "parse") &&
+                ...(current?.protectedScenes?.length
+                  ? { protectedScenes: current.protectedScenes }
+                  : {}),
+                ...((rebaseReview ||
+                  job.action === "parse" ||
+                  scriptCandidate) &&
                 current?.authorProtected
                   ? { authorProtected: true }
                   : {}),
                 ...(automaticRevisionDepth ? { automaticRevisionDepth } : {}),
                 ...(reviewId ? { baseReviewId: reviewId } : {}),
                 ...(requirementsBaseline ? { requirementsBaseline } : {}),
-                ...(repairedDraft ? { directRepair: true } : {}),
+                ...(repairedDraft && !scriptCandidate
+                  ? { directRepair: true }
+                  : {}),
                 ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),
                 ...(plannedRepair ? { plannedRepair: true } : {}),
                 ...(parentRevisionId
@@ -642,6 +652,8 @@ export async function commitWritingResult(
             STORY_DOCTOR_SKILL.id)
           ? revisionId
           : undefined;
+      const reviewEdit =
+        job.action === "parse" && sceneData(job).reviewAfterParse;
       const reviewPlan =
         job.action === "plan" &&
         workflow.settings.specification.medium === "short_drama" &&
@@ -652,7 +664,8 @@ export async function commitWritingResult(
         !candidateId &&
         !requirementsCandidate &&
         !scriptCandidate &&
-        (repairedDraft ||
+        (reviewEdit ||
+          repairedDraft ||
           candidateReviewId ||
           reviewPlan ||
           (!scopedCandidate && w.runMode === "auto"))
@@ -665,7 +678,7 @@ export async function commitWritingResult(
               reviewCandidateRevisionId: candidateReviewId,
               ...(agentAnswer && { agentAnswer }),
             }
-          : repairedDraft
+          : repairedDraft || reviewEdit
             ? {
                 action: "review" as const,
                 artifactKind: job.artifactKind as WritingArtifactKind,
@@ -692,11 +705,14 @@ export async function commitWritingResult(
                 idempotencyKey: `auto:${w.id}:${w.runEpoch}:${after.version}:${step.action}:${step.unitKey}`,
                 auto:
                   !candidateReviewId &&
+                  !reviewEdit &&
                   !reviewPlan &&
                   (!repairedDraft || w.runMode === "auto"),
                 budgetLimit: w.budgetLimit,
+                directorContinuation: sceneData(job).directorContinuation,
                 preserveScript:
-                  after.origin === "creation_agent"
+                  after.origin === "creation_agent" ||
+                  sceneData(job).directorContinuation
                     ? preserveWritingUnit(after, step.unitKey)
                     : preserveScript,
                 scope: candidateReviewId || reviewPlan ? null : scope,
@@ -1199,6 +1215,9 @@ export async function runOneWritingJob(userId?: string) {
                 : "unknown",
             activeJobId: null,
             error: safeMessage,
+            ...(invalidResponse || beforeSubmit
+              ? sceneData(job).previousState
+              : {}),
             version: { increment: 1 },
           },
         });

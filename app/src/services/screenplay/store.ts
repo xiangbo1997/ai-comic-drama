@@ -637,6 +637,9 @@ export async function snapshotWritingWorkspace(
         // 画布与连载共用 ai_agent，只有导入的画布和作者编辑的正文需要自动保护。
         ...(a.kind === "script" &&
           rev && {
+            protectedScenes: jsonObject(rev.inputManifest).protectedScenes as
+              | number[]
+              | undefined,
             authorProtected:
               rev.source === "human" ||
               jsonObject(rev.inputManifest).authorProtected === true,
@@ -1886,7 +1889,6 @@ export async function confirmAndStartWriting(
     input
   );
   if (
-    confirmed.origin !== "creation_agent" ||
     confirmed.runScope ||
     confirmed.settings.specification.medium !== "short_drama" ||
     // 与创作 Agent 的 MAX_CREATION_EPISODES 保持一致，避免 store↔creation-agent 循环导入。
@@ -1902,6 +1904,7 @@ export async function confirmAndStartWriting(
   return enqueueWritingJob(tx, userId, id, {
     ...step,
     expectedVersion: confirmed.version,
+    directorContinuation: true,
     idempotencyKey: "confirmed-auto:" + id + ":" + confirmed.version,
     auto: true,
     preserveScript: preserveWritingUnit(confirmed, step.unitKey),
@@ -2244,6 +2247,7 @@ export async function editWritingArtifact(
     jobId: string;
     skills: WritingJobSnapshot["skills"];
     authorProtected: boolean;
+    protectedScenes: number[];
   }
 ) {
   const edit = async (tx: WritingTransaction) => {
@@ -2661,7 +2665,7 @@ export async function enqueueWritingJob(
   if (
     request.completeAfterConfirmation &&
     (!request.confirmRequirements ||
-      snapshot.origin !== "creation_agent" ||
+      (snapshot.origin !== "creation_agent" && !request.directorContinuation) ||
       snapshot.runScope ||
       snapshot.settings.specification.medium !== "short_drama" ||
       snapshot.settings.specification.episodeCount > 20)
@@ -2808,7 +2812,9 @@ export async function enqueueWritingJob(
       request.action !== "revise" ||
       request.auto ||
       !revisionInstruction?.trim() ||
-      request.unitKey !== "episode-" + request.selection.episode ||
+      request.unitKey !==
+        snapshot.units.find((u) => u.order === request.selection?.episode)
+          ?.key ||
       !resolveScene(snapshot, { selection: request.selection })
     )
       throw new WritingStoreError("请重新选择正文。");
@@ -2974,7 +2980,18 @@ export async function enqueueWritingJob(
           ? { baseReviewId: target.review.id }
           : {}),
         ...(agentAnswer ? { agentAnswer } : {}),
-        ...(request.selection ? { selection: request.selection } : {}),
+        ...(request.selection
+          ? {
+              selection: request.selection,
+              previousState: {
+                status: w.status,
+                error: w.error,
+                runMode: w.runMode,
+              },
+            }
+          : {}),
+        ...(request.directorContinuation ? { directorContinuation: true } : {}),
+        ...(request.reviewAfterParse ? { reviewAfterParse: true } : {}),
         ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),
         ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
         ...(repairSelection ? { repairSelection } : {}),

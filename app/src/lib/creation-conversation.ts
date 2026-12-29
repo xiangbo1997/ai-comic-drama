@@ -513,3 +513,18 @@ export function splitSourceEpisode(message: string) {
   ];
   if (sources.length === 1) return episodeNumber(sources[0][1]);
 }
+
+export const requestLabels = {
+  confirm_brief: ["按这版写到终审", "正在确认需求并启动写作…"],
+  recover_review: ["恢复已返回的审核报告", "正在核验并恢复审核报告…"],
+  final_review: ["开始全剧终审", "正在提交全剧终审…"],
+  reuse_script: ["保存已返回的正文并复审", "正在提交已返回的正文…"],
+  retry_script: ["按上限重修正文并继续", "正在提交正文修订…"],
+  allow_retry: ["允许重试", "正在记录重试选择…"],
+  stop_unknown: ["保留记录并停止", "正在停止写作…"],
+  ask: ["让创作 Agent 提问", "正在请创作 Agent 提问…"],
+  repair: ["生成修订候选并复审", "正在提交修订与复审…"],
+  adopt: ["采用候选并继续剧本", "正在采用候选并继续…"],
+  recheck: ["重新复审候选", "正在提交复审…"],
+  resume: ["继续完成单集剧本", "正在接续剧本…"],
+};

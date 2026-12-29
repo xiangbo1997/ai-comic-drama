@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clapperboard, ArrowUp, X, Loader2 } from "lucide-react";
 import {
   writingRequestMessages,
+  requestLabels,
   type CreationConversation,
   type AgentWritingRequest,
 } from "@/lib/creation-conversation";
@@ -11,7 +12,12 @@ import { CreationChoices } from "../creation-agent/CreationChoices";
 import type { ChoiceReply } from "@/lib/creation-choices";
 import type { SceneSelection, ScriptEditor } from "@/lib/screenplay/scene-edit";
 import type { WritingArtifactSnapshot } from "@/lib/screenplay/types";
-import { screenplayScenes, bodyOffsets } from "@/lib/screenplay/scenes";
+import {
+  selectionDigest,
+  screenplayScenes,
+  bodyOffsets,
+} from "@/lib/screenplay/scenes";
+import { RetryReport } from "./RetryReport";
 import { SceneEditCard } from "./SceneEditCard";
 import { writingRequest } from "./writing-api";
 
@@ -23,15 +29,6 @@ type View = {
   conversation?: CreationConversation;
 };
 const api = "/api/creation-agent/conversation";
-async function digest(text: string) {
-  const hash = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(JSON.stringify(text))
-  );
-  return Array.from(new Uint8Array(hash), (x) =>
-    x.toString(16).padStart(2, "0")
-  ).join("");
-}
 export function ScreenplayDirectorPanel({
   workspaceId,
   script,
@@ -158,7 +155,7 @@ export function ScreenplayDirectorPanel({
         editor.selection = {
           ...selection,
           workspaceId,
-          digest: await digest(
+          digest: await selectionDigest(
             script.text.slice(selection.start, selection.end)
           ),
         };
@@ -265,6 +262,9 @@ export function ScreenplayDirectorPanel({
                   <p className="whitespace-pre-wrap">
                     {t.receipt?.text ?? t.activity ?? "正在核对作品…"}
                   </p>
+                  {t.receipt?.retryReport && (
+                    <RetryReport ticket={t.receipt.retryReport} />
+                  )}
                   {t.receipt?.sceneEdit && (
                     <SceneEditCard
                       edit={t.receipt.sceneEdit}
@@ -313,12 +313,18 @@ export function ScreenplayDirectorPanel({
                     )
                   }
                 >
-                  按这版写到终审
+                  {requestLabels[approval.action][busy ? 1 : 0]}
                 </button>
               )}
             </div>
             <div className="border-border space-y-2 border-t p-3">
               <div className="flex max-h-28 flex-wrap items-center gap-1.5 overflow-y-auto">
+                {script?.text.trim() && !scenes.length && (
+                  <p className="text-xs">
+                    未识别到场次头。请另起一行写“场1-3
+                    日内·客厅”（集号-场号，空格后写场景），也可以直接要求改整集。
+                  </p>
+                )}
                 {scenes.map((h) => (
                   <button
                     type="button"
@@ -391,7 +397,7 @@ export function ScreenplayDirectorPanel({
                 {busy
                   ? "正在发送…"
                   : working
-                    ? "正在修改选区…"
+                    ? "正在处理改稿…"
                     : waiting
                       ? "导演正在处理…"
                       : "发给导演"}

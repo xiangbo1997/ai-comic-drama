@@ -24,13 +24,13 @@ export type WritingHandoff = {
 export function acceptsWritingScope(draft: WritingSnapshot, expected?: number) {
   const count = writingUnitCount(draft.settings);
   return (
-    draft.origin === "creation_agent" &&
     draft.settings.specification.medium === "short_drama" &&
     (!expected || expected === count) &&
     count >= 1 &&
     count <= MAX_CREATION_EPISODES &&
     draft.units.every(
-      (u) => u.order >= 1 && u.order <= count && u.key === "episode-" + u.order
+      (u) =>
+        u.order >= 1 && u.order <= count && u.unitType === "episode" && !!u.key
     )
   );
 }

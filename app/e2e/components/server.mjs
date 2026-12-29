@@ -33,7 +33,10 @@ const server = await createServer({
   css: { postcss: appRoot },
   server: {
     host: "127.0.0.1",
-    port: 4317,
+    port: process.send ? 4318 : 4317,
+    ...(process.send && /^\d+$/.test(process.env.TEST_HTTP_PORT ?? "")
+      ? { proxy: { "/api": "http://127.0.0.1:" + process.env.TEST_HTTP_PORT } }
+      : {}),
     strictPort: true,
     // 测试期间文件变化不能触发页面重载，刷新由用例显式控制。
     hmr: false,
@@ -42,3 +45,5 @@ const server = await createServer({
   },
 });
 await server.listen();
+
+process.send?.("ready");

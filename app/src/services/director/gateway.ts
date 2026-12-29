@@ -359,6 +359,7 @@ async function writeDirectorTool(
             unitKey: "global",
             confirmRequirements: true,
             completeAfterConfirmation: true,
+            directorContinuation: true,
             expectedVersion,
             idempotencyKey,
             preserveScript: draft.artifacts.some((a) => a.authorProtected),
@@ -371,7 +372,11 @@ async function writeDirectorTool(
       (a) => a.kind === "script" && !!a.revisionId
     );
     const script = options.episode
-      ? scripts.find((a) => a.unitKey === "episode-" + options.episode)
+      ? scripts.find(
+          (a) =>
+            a.unitKey ===
+            draft.units.find((u) => u.order === options.episode)?.key
+        )
       : scripts.length === 1
         ? scripts[0]
         : undefined;
@@ -437,6 +442,7 @@ async function writeDirectorTool(
       expectedVersion,
       idempotencyKey,
       auto: true,
+      directorContinuation: true,
       preserveScript: preserveWritingUnit(draft, step.unitKey),
     })
   );

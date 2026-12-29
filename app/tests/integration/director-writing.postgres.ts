@@ -29,6 +29,8 @@ import {
   commitWritingResult,
 } from "@/services/screenplay/worker";
 
+const testSession = vi.hoisted(() => ({ user: { id: "" } }));
+vi.mock("@/lib/auth", () => ({ auth: async () => testSession }));
 const classify = vi.hoisted(() => vi.fn());
 const judge = vi.hoisted(() =>
   vi.fn(async () =>
@@ -1084,7 +1086,13 @@ async function sceneSetup(lock?: "locked" | "confirmed") {
   const history = async () =>
     readWritingHistory(userId, id, { artifactId: (await script()).id });
   const submit = async (
-    mode: "select" | "ambiguous" | "scene" | "dirty" | "both" = "select"
+    mode:
+      | "select"
+      | "ambiguous"
+      | "scene"
+      | "dirty"
+      | "both"
+      | "episode" = "select"
   ) => {
     const selection = resolveScene(await state(), { scene: 3 })!;
     judge.mockResolvedValueOnce(
@@ -1093,6 +1101,7 @@ async function sceneSetup(lock?: "locked" | "confirmed") {
         scope: "revision",
         doneWhen: "只改这场",
         ...(mode === "scene" && { scene: 3 }),
+        ...(mode === "episode" && { range: "episode" }),
       })
     );
     const editor = {
@@ -1102,13 +1111,20 @@ async function sceneSetup(lock?: "locked" | "confirmed") {
       dirty: mode === "dirty",
       dirtyScenes: mode === "dirty" ? [3] : [],
       selection:
-        mode === "ambiguous" || mode === "scene" ? undefined : selection,
+        mode === "episode" || mode === "ambiguous" || mode === "scene"
+          ? undefined
+          : selection,
     };
     const input = {
       requestId: randomUUID(),
       thread,
       editor,
-      message: mode === "scene" ? "缩短第 3 场" : "改短一点",
+      message:
+        mode === "episode"
+          ? "整集台词口语一点"
+          : mode === "scene"
+            ? "缩短第 3 场"
+            : "改短一点",
     };
     const [task, second] = await Promise.all([
       submitCreationTurn(userId, input),
@@ -1127,7 +1143,18 @@ async function sceneSetup(lock?: "locked" | "confirmed") {
   };
   const finish = async (text = replacement) => {
     classify.mockResolvedValueOnce(
-      JSON.stringify({ text, impacts: ["下一场检查旧表的去向"] })
+      JSON.stringify({
+        text,
+        impacts: [
+          {
+            episode: 1,
+            scene: 4,
+            quote: "△车开走了。",
+            reason: "检查旧表的去向",
+          },
+          { episode: 1, scene: 4, quote: "并无此句", reason: "不实" },
+        ],
+      })
     );
     expect(await runOneWritingJob(userId)).toBe(true);
     return (await read()).turns.at(-1)!.receipt!;
@@ -1455,4 +1482,158 @@ it("新会话先给单集方案，只有同会话按钮能把原话和方案送�
   ).rejects.toThrow();
   expect((await drain(userId, state)).at(-1)).toContain("final_review");
   expect((await state()).status).toEqual("completed");
+});
+
+it("侧栏整集修订无需先审，锁定稿生成候选与拒绝都保留完成状态", async () => {
+  const c = await sceneSetup("locked");
+  await prisma.writingWorkspace.update({
+    where: { id: c.id },
+    data: { status: "completed" },
+  });
+  const jobId = (await c.submit("episode")).writingJobId!;
+  expect(jobId).toBeTruthy();
+  expect(
+    (await c.finish(multi.replace("你怎么来了", "你咋来了"))).sceneEdit?.status
+  ).toBe("candidate");
+  expect((await c.state()).status).toBe("completed");
+  await decideScene(c.userId, { action: "choose", jobId, accept: [] });
+  expect((await c.state()).status).toBe("completed");
+  expect((await c.script()).text).toBe(multi);
+});
+it("场次改稿保留点名场次、通读全稿核实影响并等作者启动本集复审", async () => {
+  const c = await sceneSetup();
+  const jobId = (await c.submit()).writingJobId!;
+  const result = await c.finish();
+  const prompt = JSON.parse(classify.mock.calls.at(-1)![0][1].content);
+  expect(prompt.readOnly.episodeText).toBe(multi);
+  expect(result.sceneEdit?.impacts).toEqual([
+    expect.stringContaining("△车开走了。"),
+  ]);
+  expect((await c.script()).protectedScenes).toEqual([3]);
+  expect(result.text).toContain("重新审核");
+  expect((await c.state()).activeJob).toBeFalsy();
+  await decideScene(c.userId, { action: "review", jobId });
+  expect((await c.state()).activeJob?.action).toBe("parse");
+  expect(await drain(c.userId, c.state)).toEqual([
+    "parse:script",
+    "review:script",
+  ]);
+  expect((await c.script()).protectedScenes).toEqual([3]);
+});
+it("选区改稿越界失败，原有完成状态不变", async () => {
+  const c = await sceneSetup();
+  await prisma.writingWorkspace.update({
+    where: { id: c.id },
+    data: { status: "completed" },
+  });
+  await c.submit();
+  expect((await c.finish(multi)).text).toContain("超出选区");
+  expect((await c.state()).status).toBe("completed");
+});
+
+it("真实接口和数据库：浏览器选第三场、核对中文 CRLF 和表情、看差异退回再到创作页", async () => {
+  const { browserSession } = await import("./screenplay-browser");
+  const text = multi
+    .replace("△姐姐把旧表", "△姐姐把旧表⌚️🥹")
+    .replaceAll("\n", "\r\n");
+  const { id, userId, state } = await setup(true, 1, text);
+  testSession.user.id = userId;
+  const { thread } = (await scriptThread(userId, id))!;
+  const before = (await state()).artifacts.find((a) => a.kind === "script")!;
+  expect(before.text).toContain("\r\n");
+  const { stableHash } = await import("@/lib/stable-hash");
+  const { origin, browser, close } = await browserSession();
+  try {
+    for (const width of [1440, 375]) {
+      const page = await browser.newPage({ viewport: { width, height: 910 } });
+      page.setDefaultTimeout(17000);
+      judge.mockResolvedValueOnce(
+        JSON.stringify({
+          mode: "execute",
+          scope: "revision",
+          range: "scene",
+          doneWhen: "只改这场",
+        })
+      );
+      const message = "改短一点，保留妹妹的台词。";
+      await page.goto(origin + "/screenplay.html?stage=script&workspace=" + id);
+      if (width === 375)
+        await page
+          .getByRole("button", { name: "剧本导演", exact: true })
+          .click();
+      const panel = page.getByRole("complementary", { name: "剧本导演" });
+      await panel.getByRole("button", { name: "第 3 场", exact: true }).click();
+      await panel.getByLabel("导演消息").fill(message);
+      const posted = page.waitForRequest(
+        (req) =>
+          req.method() === "POST" &&
+          req.url().endsWith("/api/creation-agent/conversation")
+      );
+      await panel.getByRole("button", { name: "发给导演" }).click();
+      const s = (await posted).postDataJSON().editor.selection;
+      expect(s.digest).toBe(stableHash(before.text.slice(s.start, s.end)));
+      expect(before.text.slice(s.start, s.end)).toContain("🥹");
+      await expect
+        .poll(async () => !!(await state()).activeJob, { timeout: 12000 })
+        .toBe(true);
+      classify.mockResolvedValueOnce(
+        JSON.stringify({ text: replacement, impacts: [] })
+      );
+      expect(await runOneWritingJob(userId)).toBe(true);
+      const undo = panel.getByRole("button", { name: "退回这次修改" });
+      await undo.waitFor();
+      await page
+        .getByLabel("传统剧本编辑区")
+        .evaluate((e) => e.scrollIntoView({ block: "center" }));
+      await undo.scrollIntoViewIfNeeded();
+      if (process.env.SCREENSHOT_DIR)
+        await page.screenshot({
+          path: process.env.SCREENSHOT_DIR + "/sidebar-" + width + ".png",
+        });
+      await undo.click();
+      await expect
+        .poll(
+          async () =>
+            (await state()).artifacts.find((a) => a.kind === "script")!.text,
+          { timeout: 8000 }
+        )
+        .toBe(before.text);
+      await page.goto(origin + "/creation-conversation.html?project=" + thread);
+      await page.getByText(message, { exact: true }).last().waitFor();
+      await page
+        .getByText("已退回修改前的正文", { exact: false })
+        .last()
+        .waitFor();
+      await page.close();
+    }
+  } finally {
+    await close();
+  }
+}, 120000);
+
+it("导演接续手动作业从骨架开始也逐集保护已有正文", async () => {
+  const { id, userId, state, thread, read, send } = await setup(true);
+  await prisma.writingWorkspace.update({
+    where: { id },
+    data: { operationId: randomUUID() },
+  });
+  expect((await state()).origin).toBe("writing_workspace");
+  const project = await prisma.generationTask.findUniqueOrThrow({
+    where: { id: thread },
+  });
+  await prisma.generationTask.update({
+    where: { id: thread },
+    data: { input: { ...(project.input as object), linkedWorkspace: id } },
+  });
+  const button = (await read()).writingNotice!.request!;
+  await send({
+    message: writingRequestMessages.confirm_brief,
+    writingRequest: button,
+  });
+  const steps = await drain(userId, state, undefined, true);
+  expect(steps).toContain("skeleton:skeleton");
+  expect(steps.at(-1)).toBe("revise:script");
+  const a = (await state()).artifacts.find((a) => a.kind === "script");
+  expect(a?.candidate?.text).toBeTruthy();
+  expect(a?.text).toBe(original);
 });
