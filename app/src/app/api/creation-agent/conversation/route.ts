@@ -9,6 +9,7 @@ import { ChoiceReplyZ } from "@/lib/creation-choices";
 import { rateLimitHeaders, rateLimiters } from "@/lib/rate-limit";
 import {
   saveCreationClipLimit,
+  recordBriefDisplay,
   readCreationConversation,
   submitCreationTurn,
 } from "@/services/creation-conversation";
@@ -147,7 +148,15 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "消息未提交，请重试" },
+      {
+        error:
+          error instanceof Error &&
+          error.name === "Error" &&
+          /^[\p{Script=Han}]/u.test(error.message) &&
+          !/[\r\n]/.test(error.message)
+            ? error.message
+            : "消息未提交，请刷新会话后重试。",
+      },
       { status: 409 }
     );
   }
@@ -157,10 +166,26 @@ export async function PATCH(request: NextRequest) {
   const session = await auth();
   if (!session?.user?.id || session.user.status === "BANNED")
     return NextResponse.json({ error: "请先登录" }, { status: 401 });
+  const body = await request.json().catch(() => null);
+  const display = z
+    .object({ thread: ThreadZ, sessionId: SessionZ, revisionId: ThreadZ })
+    .strict()
+    .safeParse(body);
+  if (display.success) {
+    if (!creationAgentEnabled())
+      return NextResponse.json(
+        { error: CREATION_AGENT_DISABLED_MESSAGE },
+        { status: 503 }
+      );
+    const saved = await recordBriefDisplay(session.user.id, display.data).catch(
+      () => false
+    );
+    return NextResponse.json({ saved }, { status: saved ? 200 : 409 });
+  }
   const data = z
     .object({ runId: ThreadZ, clipSec: clipLimit, previous: clipLimit })
     .strict()
-    .safeParse(await request.json().catch(() => null));
+    .safeParse(body);
   if (!data.success)
     return NextResponse.json(
       { error: "请选择 4–30 秒整数上限。" },

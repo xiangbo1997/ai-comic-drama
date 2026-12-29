@@ -1040,6 +1040,40 @@ type DirectorDecisionWithWritingReceipt = DecisionResult & {
   writingToolReceipt?: DirectorToolReceipt;
 };
 
+// 对话下方的实时需求卡不一定来自某条消息。只有页面实际显示后才登记，后台轮询本身不算看过。
+const briefDisplayKind = "creation_brief_display";
+export async function recordBriefDisplay(
+  userId: string,
+  input: { thread: string; sessionId?: string; revisionId: string }
+) {
+  const run = await projectForThread(userId, input.thread, []);
+  if (!run?.writingWorkspaceId || !writingCanvas(run)) return false;
+  const draft = await readWritingWorkspace(userId, run.writingWorkspaceId);
+  const revisionId = briefDecision(run.id, draft).request?.revisionId;
+  if (!revisionId || revisionId !== input.revisionId) return false;
+  const id =
+    "brief-view:" +
+    stableHash([userId, input.thread, input.sessionId, run.id, revisionId]);
+  await prisma.generationTask.createMany({
+    skipDuplicates: true,
+    data: [
+      {
+        id,
+        type: "SCRIPT_PARSE",
+        status: "COMPLETED",
+        completedAt: new Date(),
+        input: json({
+          kind: briefDisplayKind,
+          userId,
+          thread: input.thread,
+          sessionId: input.sessionId,
+        }),
+        output: { runId: run.id, displayedRevisionId: revisionId },
+      },
+    ],
+  });
+  return true;
+}
 // 需求展示凭证属于具体会话和作品，独立查询，不受模型最近消息窗口限制。
 async function displayedRequirementsRevision(
   input: TurnInput,
@@ -1053,7 +1087,13 @@ async function displayedRequirementsRevision(
       input: { path: ["sessionId"], equals: input.sessionId ?? Prisma.DbNull },
       output: { path: ["runId"], equals: run.id },
       AND: [
-        owned(input.userId, input.thread),
+        { input: { path: ["userId"], equals: input.userId } },
+        { input: { path: ["thread"], equals: input.thread } },
+        {
+          OR: [KIND, briefDisplayKind].map((kind) => ({
+            input: { path: ["kind"], equals: kind },
+          })),
+        },
         { output: { path: ["displayedRevisionId"], string_starts_with: "" } },
       ],
     },
@@ -1070,6 +1110,7 @@ function publicWritingError(error: unknown) {
 }
 type TurnControl = {
   goal: TurnGoal;
+  turnClaim: { id: string; claim: string };
   segment: LoopSegment;
   shown?: string;
   version?: string;
@@ -1293,6 +1334,7 @@ async function inferDirectorDecision(
             {
               thread: input.thread,
               sessionId: input.sessionId,
+              turnClaim: control.turnClaim,
               requirementsRevisionId: control.shown,
               executionGoal: authorized,
               ...(revision &&
@@ -1614,6 +1656,7 @@ export async function runCreationTurn(id: string) {
   if (!claimed.count) return;
   const row = await prisma.generationTask.findUniqueOrThrow({ where: { id } });
   const input = inputOf(row);
+  const turnClaim = { id, claim };
   let turnGoal = outputOf(row).turnGoal;
   const segment = outputOf(row).segment ?? { observations: [], stalled: 0 };
   let writingResult = outputOf(row).writingResult;
@@ -1910,6 +1953,7 @@ export async function runCreationTurn(id: string) {
       (!facts.full || facts.full.workspaceId === run.writingWorkspaceId);
     const control: TurnControl = {
       goal: turnGoal,
+      turnClaim,
       segment,
       shown,
       canWrite,
@@ -2938,6 +2982,8 @@ export async function runCreationTurn(id: string) {
               ? "revise_script"
               : undefined;
       if (writingTool && run && writingCanvas(run)) {
+        // 先固定网关版本，防止核对按钮后再读到作者刚保存的新稿并套用旧操作。
+        const baseVersion = await observationVersion(input.userId, run);
         const current = await readWritingWorkspace(
           input.userId,
           input.writingRequest.workspaceId
@@ -2960,13 +3006,14 @@ export async function runCreationTurn(id: string) {
           input.userId,
           {
             runId: run.id,
-            baseVersion: await observationVersion(input.userId, run),
+            baseVersion,
             operation: { name: writingTool },
           },
           {
             thread: input.thread,
             sessionId: input.sessionId,
             executionGoal: true,
+            turnClaim,
             requirementsRevisionId: input.writingRequest.revisionId,
             retryCandidateId:
               input.writingRequest.action === "retry_script"
@@ -3283,6 +3330,7 @@ export async function runCreationTurn(id: string) {
             sessionId: input.sessionId,
             executionGoal:
               turnGoal.mode === "execute" && turnGoal.scope === "writing",
+            turnClaim,
             requirementsRevisionId: shown,
           };
           const dispatch = async (
@@ -4247,6 +4295,13 @@ export async function runCreationTurn(id: string) {
     }
   } catch (cause) {
     if (cause instanceof LoopPaused) return await saveSegment(cause.segment);
+    if (
+      cause instanceof DirectorConflict &&
+      !segment.retry &&
+      !input.writingRequest &&
+      turnGoal?.scope === "writing"
+    )
+      return await saveSegment({ observations: [], retry: true, stalled: 0 });
     status = "FAILED";
     log.error("创作 Agent 回合失败", {
       requestId: input.requestId,
@@ -4428,14 +4483,8 @@ export async function runCreationTurn(id: string) {
       ...directorTools(receipt, created, dispatched),
     ],
     dispatch: summary?.success ? summary.data : undefined,
-    awaiting:
-      !!receipt.writingApproval ||
-      !!receipt.questions ||
-      !!receipt.clipQuestion ||
-      !!receipt.musePropKey ||
-      !!receipt.pending ||
-      receipt.series?.status === "awaiting_confirmation",
-    ...(status === "FAILED" && { error: receipt.text }),
+    awaiting,
+    ...(outcome === "blocked" && { error: receipt.text }),
   });
   const saved = await prisma.generationTask.updateMany({
     where: {
@@ -4487,9 +4536,8 @@ export async function runCreationTurn(id: string) {
       input.userId,
       run,
       input.requestId,
-      receipt,
-      status === "FAILED",
-      created,
+      outcome,
+      taskId,
       screenplayIntent
     ).catch(() => log.warn("导演计划暂未同步，已保留实际任务和回执"));
   }

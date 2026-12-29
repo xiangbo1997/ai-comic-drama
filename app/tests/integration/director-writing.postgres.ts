@@ -16,6 +16,7 @@ import { readCreationRun, createCreationRun } from "@/services/creation-agent";
 import { persistCanvasDraft } from "@/services/creation-canvas";
 import {
   readCreationConversation,
+  recordBriefDisplay,
   submitCreationTurn,
 } from "@/services/creation-conversation";
 import {
@@ -827,4 +828,25 @@ it("终审读稿失败先报进度并自动补发，已通过稿按作者原话�
     vi.unstubAllEnvs();
     vi.stubEnv("SCREENPLAY_WRITING_ENABLED", "true");
   }
+});
+
+it("实时卡展示凭证只认同账号同会话的当前版本，重放不添作者消息", async () => {
+  const { userId, thread, read, state, send } = await setup();
+  const request = (await read()).writingNotice!.request!;
+  const display = { thread, revisionId: request.revisionId! };
+  expect(
+    await recordBriefDisplay(userId, { ...display, revisionId: "wrong" })
+  ).toBe(false);
+  expect(await recordBriefDisplay(userId, display)).toBe(true);
+  expect(await recordBriefDisplay(userId, display)).toBe(true);
+  expect((await read()).turns).toHaveLength(0);
+  classify
+    .mockResolvedValueOnce(tool)
+    .mockResolvedValueOnce('{"tool":"continue_writing"}')
+    .mockResolvedValueOnce(finish);
+  await send({ message: "把这集写完" });
+  const receipt = (await read()).turns.at(-1)!.receipt!;
+  expect(receipt.text).toContain("已提交");
+  expect(receipt.writingJobId).toBe((await state()).activeJob?.id);
+  expect(await prisma.writingJob.count({ where: { userId } })).toBe(1);
 });

@@ -3406,3 +3406,43 @@ for (const width of [375, 1440]) {
     ).toBeEnabled();
   });
 }
+
+for (const width of [375, 1440]) {
+  test(`${width}px 实时需求卡进入视口才登记版本，默认会话不传空编号`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const seen: unknown[] = [];
+    const data: CreationConversation = {
+      projects: [],
+      nodes: [],
+      run: null,
+      turns: [],
+      writingNotice: {
+        title: "核对本版需求",
+        text: "姐妹在旧表店重逢。",
+        request: {
+          action: "confirm_brief",
+          runId: "projectA",
+          workspaceId: "workspaceA",
+          version: 3,
+          revisionId: "revisionA",
+        },
+      },
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      if (route.request().method() === "PATCH") {
+        seen.push(route.request().postDataJSON());
+        return route.fulfill({ json: { saved: true } });
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html?project=projectA");
+    await expect(
+      page.getByRole("button", { name: "按这版写到终审" })
+    ).toBeInViewport();
+    await expect
+      .poll(() => seen)
+      .toEqual([{ thread: "projectA", revisionId: "revisionA" }]);
+  });
+}

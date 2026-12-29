@@ -57,6 +57,7 @@ const conflict = (
   throw new DirectorConflict(message);
 };
 type WritingAuthority = {
+  turnClaim?: { id: string; claim: string };
   executionGoal?: boolean;
   requirementsRevisionId?: string;
   revisionInstruction?: string;
@@ -105,6 +106,14 @@ export async function callDirectorTool(
           op.name,
           options
         );
+        // 任务与原对话的回执一起提交。失去本轮租约时连同入队一起回滚。
+        if (options.turnClaim && result.status === "queued") {
+          const saved =
+            await db.$executeRaw`UPDATE "GenerationTask" SET output=output||${JSON.stringify({ writingResult: result })}::jsonb,"updatedAt"=now()
+          WHERE id=${options.turnClaim.id} AND status='PROCESSING' AND input->>'kind'='creation_conversation_turn'
+            AND input->>'userId'=${userId} AND output->>'claim'=${options.turnClaim.claim}`;
+          if (saved !== 1) return conflict();
+        }
         // 与任务一起提交委托，避免快速完成或服务重启导致漏报。查进度不接管手动任务。
         if (
           id &&

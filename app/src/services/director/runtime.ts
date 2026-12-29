@@ -5,7 +5,6 @@ import { prisma } from "@/lib/prisma";
 import { checkTextSafety } from "@/lib/content-safety";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import type { CreationRun } from "@/lib/creation-agent";
-import type { CreationReceipt } from "@/lib/creation-conversation";
 import {
   bibleSchema,
   intentSchema,
@@ -31,78 +30,29 @@ import { loadSkills } from "./skills";
 import { lockWritingWorkspace } from "../screenplay/store";
 import { creationAgentEnabled } from "@/lib/creation-agent-toggle";
 
-export function finishTurn(
-  receipt: CreationReceipt,
-  state: ProductionState,
-  failed: boolean,
-  created: boolean,
-  execution: boolean
-) {
-  const jobId =
-    receipt.writingJobId ??
-    receipt.deliveryId ??
-    receipt.exportTaskId ??
-    receipt.assetPlanIds?.[0] ??
-    receipt.executionId;
-  const pending = !!(
-    receipt.writingApproval ||
-    receipt.questions?.length ||
-    receipt.clipQuestion ||
-    receipt.pending ||
-    receipt.musePropKey ||
-    receipt.candidate?.status === "pending" ||
-    receipt.series?.status === "awaiting_confirmation"
-  );
-  const delivered =
-    receipt.intent?.command === "export" &&
-    state.stages.film.status === "ready";
-  const status = failed
-    ? "blocked"
-    : pending
-      ? "needs_author"
-      : delivered
-        ? "done"
-        : state.inFlight.some((x) => x.unknown)
-          ? "unknown"
-          : jobId || created || receipt.candidate?.status === "adopted"
-            ? "queued"
-            : execution
-              ? state.inFlight.length
-                ? "queued"
-                : "blocked"
-              : "discussion";
-  return { status, jobId, version: state.stateVersion };
-}
-
+// 只记录对话已经核实的结果。不能根据意图或别的任务推断本轮成功。
 export async function recordTurn(
   userId: string,
   run: CreationRun,
   requestId: string,
-  receipt: CreationReceipt,
-  failed: boolean,
-  created: boolean,
+  outcome: "discussion" | "needs_author" | "blocked" | "queued" | "done",
+  jobId?: string,
   intent?: string
 ) {
   if (!(await available())) return;
-  const snapshot = await productionSnapshot(userId, run);
-  const { state, edges } = snapshot;
-  const execution = [
-    "write_screenplay",
-    "continue_screenplay",
-    "confirm_brief",
-    "confirm_quote",
-    "production",
-  ].includes(intent ?? "");
-  const result =
-    intent === "stop" && !failed
-      ? { status: "stopped", version: state.stateVersion }
-      : finishTurn(receipt, state, failed, created, execution);
+  const { state, edges } = await productionSnapshot(userId, run);
+  const stopped = intent === "stop" && outcome !== "blocked";
+  const result = {
+    status: stopped ? "stopped" : outcome,
+    jobId,
+    version: state.stateVersion,
+  };
   return prisma.$transaction(async (db) => {
     const id = await beginRun(db, userId, run);
     const cp = await readRecord(db, userId, id, true);
     if (cp.sequence !== state.sequence) return;
     await savePlan(db, id, state, edges);
-    if (intent === "stop" && !failed) {
+    if (stopped) {
       delete cp.watch;
       delete cp.conversation;
       delete cp.job;

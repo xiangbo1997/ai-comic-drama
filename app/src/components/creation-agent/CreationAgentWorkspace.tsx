@@ -290,6 +290,50 @@ function AccountWorkspace({
 
   const last = snapshot?.turns.findLast((turn) => turn.role !== "director");
   const notice = snapshot?.writingNotice;
+  const noticePanel = useRef<HTMLElement>(null);
+  const revisionId =
+    notice?.request?.action === "confirm_brief"
+      ? notice.request.revisionId
+      : undefined;
+  useEffect(() => {
+    const section = noticePanel.current;
+    if (!revisionId || !section || pending || readError) return;
+    let visible = false,
+      sent = false;
+    const acknowledge = () => {
+      if (!visible || sent || document.visibilityState !== "visible") return;
+      sent = true;
+      void request(endpoint, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          thread,
+          sessionId: sessionId || undefined,
+          revisionId,
+        }),
+      }).catch(() => {
+        sent = false;
+      });
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      acknowledge();
+    });
+    observer.observe(section);
+    document.addEventListener("visibilitychange", acknowledge);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", acknowledge);
+    };
+  }, [
+    revisionId,
+    thread,
+    sessionId,
+    pending,
+    readError,
+    open,
+    notice?.request?.version,
+  ]);
   const latestChoice = pendingTurn?.choiceReply?.turnId;
   const requirementsState = run?.requirementsState;
   const submitting = screenplayAuthorAction(activeMessage);
@@ -2232,6 +2276,7 @@ function AccountWorkspace({
 
           {notice && !readError && (
             <WritingNoticeCard
+              panelRef={noticePanel}
               key={thread + ":" + notice.title + ":" + notice.request?.version}
               notice={notice}
               disabled={pending || sending || !canHandleWriting}
@@ -2370,12 +2415,14 @@ const requestLabels = {
 };
 
 function WritingNoticeCard({
+  panelRef,
   notice,
   disabled,
   busy,
   choose,
   submit,
 }: {
+  panelRef: React.RefObject<HTMLElement | null>;
   notice: AgentWritingNotice;
   disabled: boolean;
   busy: string;
@@ -2389,6 +2436,7 @@ function WritingNoticeCard({
   const details = !!(issues?.length || changes?.length || selection);
   return (
     <section
+      ref={panelRef}
       aria-label="剧本进度与选择"
       className="max-h-[min(34dvh,16rem)] shrink-0 overflow-y-auto overscroll-contain border-t border-zinc-700 bg-[#20262f] px-3 py-2 text-[13px] leading-5 [overflow-wrap:anywhere]"
     >

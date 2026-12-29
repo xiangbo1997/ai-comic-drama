@@ -23,6 +23,7 @@ const request = (body: unknown, method = "PATCH") =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
   mocks.auth.mockResolvedValue({ user: { id: "owner", status: "ACTIVE" } });
   mocks.saveCreationClipLimit.mockResolvedValue(true);
 });
@@ -95,4 +96,20 @@ describe("creation-agent conversation PATCH", () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "创作 Agent 已关闭" });
   });
+});
+
+it("消息保存失败对作者隐藏数据库异常", async () => {
+  const { submitCreationTurn } =
+    await import("@/services/creation-conversation");
+  vi.mocked(submitCreationTurn).mockRejectedValueOnce(
+    Error("Prisma: database error secret")
+  );
+  const response = await POST(
+    request(
+      { thread: "new", message: "写吧", requestId: crypto.randomUUID() },
+      "POST"
+    )
+  );
+  expect(response.status).toBe(409);
+  expect(await response.text()).not.toContain("secret");
 });
