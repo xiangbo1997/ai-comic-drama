@@ -34,6 +34,18 @@ export type DirectorToolReceipt = {
   failure?: string;
   recover?: string;
 };
+type WritingToolName =
+  | "start_writing"
+  | "continue_writing"
+  | "import_script"
+  | "revise_script";
+const isWritingToolName = (name: string): name is WritingToolName =>
+  [
+    "start_writing",
+    "continue_writing",
+    "import_script",
+    "revise_script",
+  ].includes(name as WritingToolName);
 const conflict = (
   message = "作品或导演记录已有更新。请刷新后核对本版，输入已保留。"
 ): never => {
@@ -44,14 +56,19 @@ export async function callDirectorTool(
   { runId, baseVersion, operation: op }: z.infer<typeof directorRequest>
 ) {
   const run = await readCreationRun(userId, runId);
-  if (!run || !(await available()))
+  const writingOperation = isWritingToolName(op.name);
+  // 剧本队列是独立后台。即使导演运行时开关在重启或升级期间关闭，
+  // 已打开的创作会话仍可通过同一网关排入正式写作工作区。
+  if (!run || (!(await available()) && !writingOperation))
     return conflict("作品或导演记录暂不可用，请刷新或联系管理员检查升级。");
   if (!checkTextSafety(JSON.stringify(op)).safe)
     return conflict("请调整输入内容再保存。");
   return prisma.$transaction(
     async (db) => {
       await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"director:" + userId},0))`;
-      const id = await beginRun(db, userId, run);
+      const storage = await available(db);
+      if (!storage && !writingOperation) return conflict();
+      const id = storage ? await beginRun(db, userId, run) : "";
       if (run.writingWorkspaceId)
         await lockWritingWorkspace(db, userId, run.writingWorkspaceId);
       const { state, w, cp, edges, source } = await productionSnapshot(
@@ -61,12 +78,7 @@ export async function callDirectorTool(
         db
       );
       if (baseVersion !== state.stateVersion) return conflict();
-      if (
-        op.name === "start_writing" ||
-        op.name === "continue_writing" ||
-        op.name === "import_script" ||
-        op.name === "revise_script"
-      ) {
+      if (isWritingToolName(op.name)) {
         return writeDirectorTool(db, userId, run, state.stateVersion, op.name);
       }
       const episode =
@@ -278,6 +290,13 @@ async function writeDirectorTool(
       };
     }
   }
+  if (name === "continue_writing" && !draft.requirementsBaseline?.revisionId)
+    return {
+      ...base,
+      status: "blocked",
+      failure: "故事需求还没有确认，不能直接续写正文。",
+      recover: "先核对当前需求版本，再按这版开始写作。",
+    };
   const workflow = nextWritingStep(draft);
   if (!workflow)
     return {

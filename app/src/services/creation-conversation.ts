@@ -177,7 +177,7 @@ import {
 } from "@/lib/director";
 
 import { directorContext } from "./director-context";
-import { callDirectorTool } from "./director/gateway";
+import { callDirectorTool, type DirectorToolReceipt } from "./director/gateway";
 import { briefing, dispatchOf, directorPolicy } from "./director-pipeline";
 import {
   DirectorDispatchZ,
@@ -1016,6 +1016,10 @@ async function searchCreationTopics(
 }
 
 /** 只给主模型提供当前作品的事实。模型不持有执行令牌或供应商凭据。 */
+type DirectorDecisionWithWritingReceipt = DecisionResult & {
+  writingToolReceipt?: DirectorToolReceipt;
+};
+
 async function inferDirectorDecision(
   input: TurnInput,
   run: CreationRun | null,
@@ -1024,8 +1028,9 @@ async function inferDirectorDecision(
   facts: DirectorEvidence,
   checkpoint: (activity: string, tool: string) => Promise<void>,
   pending?: CreationIntent
-): Promise<DecisionResult> {
+): Promise<DirectorDecisionWithWritingReceipt> {
   try {
+    let writingToolReceipt: DirectorToolReceipt | undefined;
     const config = await conversationConfig(input, run).catch((error) => {
       if (
         error instanceof Error &&
@@ -1208,13 +1213,27 @@ async function inferDirectorDecision(
       () => observationVersion(input.userId, run),
       async (tool) => {
         if (!run || !enabled)
-          return { status: "blocked", failure: "导演写作工具未启用" };
+          return (writingToolReceipt = {
+            status: "blocked",
+            failure: "导演写作工具未启用",
+          });
         const baseVersion = await observationVersion(input.userId, run);
-        return callDirectorTool(input.userId, {
-          runId: run.id,
-          baseVersion,
-          operation: { name: tool },
-        });
+        try {
+          return (writingToolReceipt = (await callDirectorTool(input.userId, {
+            runId: run.id,
+            baseVersion,
+            operation: { name: tool },
+          })) as DirectorToolReceipt);
+        } catch (error) {
+          return (writingToolReceipt = {
+            status: "blocked",
+            failure:
+              error instanceof Error
+                ? error.message
+                : "写作网关暂时无法核对当前版本",
+            recover: "重新读取当前正文和任务状态后再继续。",
+          });
+        }
       }
     );
     const parsed = parseDirectorDecision(response, input.message, {
@@ -1225,9 +1244,13 @@ async function inferDirectorDecision(
         !pending &&
         !input.choiceReply,
     });
-    return parsed.intent === "unavailable"
-      ? { ...parsed, responseHash: stableHash(response) }
-      : parsed;
+    return {
+      ...parsed,
+      ...(writingToolReceipt && { writingToolReceipt }),
+      ...(parsed.intent === "unavailable" && {
+        responseHash: stableHash(response),
+      }),
+    };
   } catch (error) {
     log.warn("总导演暂时无法识别本轮意图，保留原消息，未执行制作");
     return {
@@ -1724,7 +1747,7 @@ export async function runCreationTurn(id: string) {
         inputOf(history[0]).requestId !== input.clipSelection.turnId)
     )
       throw Error("分镜选择已失效，请重新指定集数。");
-    let decision: DecisionResult = topicAction
+    let decision: DirectorDecisionWithWritingReceipt = topicAction
       ? { intent: "discussion", confidence: 1 }
       : readingPerformance
         ? { intent: "muse_performance_status", episode: 1, confidence: 1 }
@@ -1882,6 +1905,8 @@ export async function runCreationTurn(id: string) {
     screenplayIntent = screenplayDecision.intent;
     const resolved =
       "confidence" in screenplayDecision ? screenplayDecision : undefined;
+    const writingToolReceipt = (decision as DirectorDecisionWithWritingReceipt)
+      .writingToolReceipt;
     // 讨论稿已经有完整正文时，明确要求继续写作应先原样导入正式工作区。
     // 这一步不调用文字模型，也不覆盖作者刚写好的正文。后续续写仍由同一工作区队列负责。
     if (
@@ -2647,19 +2672,58 @@ export async function runCreationTurn(id: string) {
           ? "正在请创作 Agent 根据当前稿和审核意见提问…"
           : "正在核对稿件、审核和作者选择…"
       );
-      receipt = await performWritingRequest(
-        input,
-        run,
-        history,
-        input.writingRequest,
-        renewClaim
-      );
+      const writingTool =
+        input.writingRequest.action === "confirm_brief"
+          ? "start_writing"
+          : input.writingRequest.action === "resume"
+            ? "continue_writing"
+            : undefined;
+      if (writingTool && run && writingCanvas(run)) {
+        const current = await readWritingWorkspace(
+          input.userId,
+          input.writingRequest.workspaceId
+        );
+        const notice = await currentWritingNotice(
+          input.userId,
+          input.thread,
+          run,
+          current,
+          history
+        );
+        if (
+          run.id !== input.writingRequest.runId ||
+          run.writingWorkspaceId !== input.writingRequest.workspaceId ||
+          !notice ||
+          !matchesWritingRequest(notice, input.writingRequest)
+        )
+          throw Error(changedWriting);
+        const result = (await callDirectorTool(input.userId, {
+          runId: run.id,
+          baseVersion: await observationVersion(input.userId, run),
+          operation: { name: writingTool },
+        })) as DirectorToolReceipt;
+        receipt = directorWritingReceipt(result);
+      } else {
+        receipt = await performWritingRequest(
+          input,
+          run,
+          history,
+          input.writingRequest,
+          renewClaim
+        );
+      }
       // 分镜前核对正文回执时保留原集和段长，刷新仍按当前正文取审核进度。
       if (resolving && clipQuestion && last?.receipt?.scriptReview) {
         receipt.clipQuestion = clipQuestion;
         receipt.scriptReview = last.receipt.scriptReview;
       }
       if (!asking) dispatched = { command: "screenplay" };
+    } else if (writingToolReceipt && run && writingCanvas(run)) {
+      // 模型循环已经把唯一一个写作动作交给网关。这里仅投影统一回执，
+      // 禁止旧的 continueCanvasWriting 再次创建任务。
+      screenplayIntent = "continue_screenplay";
+      receipt = directorWritingReceipt(writingToolReceipt);
+      dispatched = { command: "screenplay" };
     } else if (
       pendingQuestions &&
       !choiceOnly &&
@@ -2688,13 +2752,12 @@ export async function runCreationTurn(id: string) {
       (!facts.full || facts.full.workspaceId === run.writingWorkspaceId)
     ) {
       await renewClaim("正在核对已确认的故事需求版本和文字预算…");
-      receipt = await performWritingRequest(
-        input,
-        run,
-        history,
-        previousTurn.receipt.writingApproval,
-        renewClaim
-      );
+      const result = (await callDirectorTool(input.userId, {
+        runId: run.id,
+        baseVersion: await observationVersion(input.userId, run),
+        operation: { name: "start_writing" },
+      })) as DirectorToolReceipt;
+      receipt = directorWritingReceipt(result);
       dispatched = { command: "screenplay" };
     } else if (run && authorAction) {
       receipt = await handleScreenplayAction(input.userId, run, authorAction);
@@ -2957,11 +3020,51 @@ export async function runCreationTurn(id: string) {
         resolved.confidence >= 0.9
       ) {
         dispatched = { command: "screenplay" };
-        receipt = await continueCanvasWriting(
+        const draft = await readWritingWorkspace(
           input.userId,
-          run,
-          importedCanvasRun
+          run.writingWorkspaceId!
         );
+        if (
+          draft.version !== run.writingVersion ||
+          !acceptsWritingScope(draft, run.brief.episodeCount)
+        ) {
+          receipt = requirementsReceipt(
+            draft.id,
+            "剧本已变化，请刷新后核对当前稿。"
+          );
+        } else if (
+          !draft.requirementsBaseline?.revisionId &&
+          !importedCanvasRun
+        ) {
+          // 需求版本尚未展示确认时只能展示一次确认卡，不能把“继续”当授权。
+          receipt = writingFeedback(draft, briefDecision(run.id, draft));
+          if (resolved.briefAdvice)
+            receipt.text += "\n导演建议 · " + resolved.briefAdvice;
+        } else {
+          let result: DirectorToolReceipt;
+          if (importedCanvasRun) {
+            const imported = (await callDirectorTool(input.userId, {
+              runId: run.id,
+              baseVersion: await observationVersion(input.userId, run),
+              operation: { name: "import_script" },
+            })) as DirectorToolReceipt;
+            result =
+              imported.status === "done"
+                ? ((await callDirectorTool(input.userId, {
+                    runId: run.id,
+                    baseVersion: await observationVersion(input.userId, run),
+                    operation: { name: "start_writing" },
+                  })) as DirectorToolReceipt)
+                : imported;
+          } else {
+            result = (await callDirectorTool(input.userId, {
+              runId: run.id,
+              baseVersion: await observationVersion(input.userId, run),
+              operation: { name: "continue_writing" },
+            })) as DirectorToolReceipt;
+          }
+          receipt = directorWritingReceipt(result);
+        }
         if (receipt.writingApproval && resolved.briefAdvice)
           receipt.text += "\n导演建议 · " + resolved.briefAdvice;
       } else {
@@ -5139,6 +5242,22 @@ function writingFeedback(
     text,
     ...(active && { writingJobId: active.id }),
     href: "/screenplays/" + encodeURIComponent(snapshot.id) + "?stage=" + stage,
+    intent: { command: "screenplay" },
+  };
+}
+
+function directorWritingReceipt(result: DirectorToolReceipt): CreationReceipt {
+  const text =
+    result.status === "queued"
+      ? "已提交剧本写作任务，后台会按当前版本继续到终审。"
+      : result.status === "in_progress"
+        ? "剧本写作任务已在进行中，无需重复提交。"
+        : result.status === "done"
+          ? (result.recover ?? "剧本写作已完成。")
+          : (result.failure ?? "剧本写作暂未开始。");
+  return {
+    text,
+    ...(result.taskId && { writingJobId: result.taskId }),
     intent: { command: "screenplay" },
   };
 }

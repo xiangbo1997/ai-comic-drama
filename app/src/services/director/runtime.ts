@@ -4,7 +4,6 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { checkTextSafety } from "@/lib/content-safety";
-import { stableHash } from "@/lib/stable-hash";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import type { CreationRun } from "@/lib/creation-agent";
 import type { CreationReceipt } from "@/lib/creation-conversation";
@@ -472,7 +471,9 @@ export async function observationVersion(
   userId: string,
   run: CreationRun | null
 ) {
-  if (!run || !runtimeEnabled()) return "";
+  if (!run) return "";
   const { state } = await productionSnapshot(userId, run);
-  return stableHash(state.stateVersion);
+  // productionSnapshot 已经生成不可逆的版本指纹。这里必须原样传给网关，
+  // 不能再次哈希，否则写作工具会把同一份快照误判为过期。
+  return state.stateVersion;
 }
