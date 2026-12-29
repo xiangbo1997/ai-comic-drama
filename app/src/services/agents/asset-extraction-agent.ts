@@ -1,3 +1,4 @@
+import { episodePlan, type PlanAction } from "../assets/episode-plan";
 import {
   type AssetDecision,
   type ContinuityShot,
@@ -28,6 +29,8 @@ export type AssetExtractionPlan = {
   decisions: AssetDecision[];
   selectedAssetIds: string[];
   summary: string;
+  ready?: boolean;
+  sources?: import("@/lib/assets/episode-list").Basis[];
 };
 
 export { buildAssetDecisions } from "@/lib/assets/asset-extraction-decisions";
@@ -507,7 +510,8 @@ async function screenplayShots(
 export async function planCreationAssets(
   userId: string,
   run: CreationRun,
-  productionProjectIds?: string[]
+  productionProjectIds?: string[],
+  request?: PlanAction
 ): Promise<AssetExtractionPlan> {
   if (!run.result)
     return {
@@ -515,6 +519,15 @@ export async function planCreationAssets(
       selectedAssetIds: [],
       summary: "剧本尚未保存，暂时没有可分析的镜头。",
     };
+  const sharedScreenplaySource =
+    !productionProjectIds &&
+    run.workflow === "screenplay" &&
+    run.result.storyboardId.startsWith("screenplay:") &&
+    run.writingVersion != null &&
+    !run.result.episodes.length;
+  if (sharedScreenplaySource && request) {
+    return episodePlan(userId, run, request);
+  }
   // 已绑定制作副本时只看这些副本，不能把原稿或旧版镜头算成复现证据。
   const revision =
     productionProjectIds === undefined

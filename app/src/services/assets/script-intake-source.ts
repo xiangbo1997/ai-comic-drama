@@ -1,3 +1,4 @@
+import { readEpisodeSource } from "./episode-source";
 import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -10,6 +11,9 @@ import {
 import { AssetStoreError } from "./store";
 
 export interface ScriptSection {
+  workspaceId?: string;
+  episode?: number;
+  digest?: string;
   label: string;
   revisionId: string;
   text: string;
@@ -42,7 +46,11 @@ function snapshot(
     sections,
     projectId,
     hash: stableHash(
-      sections.map(({ revisionId, text }) => ({ revisionId, text }))
+      sections.map(({ revisionId, text, digest }) => ({
+        revisionId,
+        text,
+        digest,
+      }))
     ),
   };
 }
@@ -173,13 +181,13 @@ export async function resolveScriptIntakeSource(
         id: true,
         number: true,
         text: true,
-        artifact: { select: { unitKey: true } },
+        artifact: { select: { unitKey: true, currentRevisionId: true } },
       },
     }),
     prisma.writingUnit.findMany({
       where: { workspaceId: workspace.id },
       orderBy: { order: "asc" },
-      select: { key: true, title: true },
+      select: { key: true, title: true, order: true },
     }),
   ]);
   const byKey = new Map(
@@ -195,14 +203,25 @@ export async function resolveScriptIntakeSource(
       409
     );
 
-  const sections = selected.map((unit) => {
-    const revision = byKey.get(unit.key)!;
-    return {
-      label: `${unit.title} · 第 ${revision.number} 版`,
-      revisionId: revision.id,
-      text: revision.text,
-    };
-  });
+  const sections = await Promise.all(
+    selected.map(async (unit) => {
+      const revision = byKey.get(unit.key)!;
+      const shared =
+        revision.id === revision.artifact.currentRevisionId
+          ? await readEpisodeSource(userId, workspace.id, unit.order)
+          : undefined;
+      return {
+        ...(shared && {
+          workspaceId: workspace.id,
+          episode: unit.order,
+          digest: shared.source.digest,
+        }),
+        label: `${unit.title} · 第 ${revision.number} 版`,
+        revisionId: revision.id,
+        text: revision.text,
+      };
+    })
+  );
   const family = `writing:${workspace.id}:${stableHash(selected.map((unit) => unit.key))}`;
   return snapshot(
     `${workspace.title} · ${sections.length === 1 ? sections[0].label : `${sections.length} 个集段`}`,

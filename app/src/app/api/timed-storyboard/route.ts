@@ -1,3 +1,4 @@
+import { boardSaved } from "@/services/assets/episode-events";
 import { after, NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -332,10 +333,11 @@ async function save(
     ) as Prisma.InputJsonValue;
     if (current && stableHash(current.document) === stableHash(stored))
       return { version: current.version };
-    return tx.timedStoryboardRevision.create({
+    const storedBoard = await tx.timedStoryboardRevision.create({
       data: { userId, scope, version: expectedVersion + 1, document: stored },
-      select: { version: true },
     });
+    await boardSaved(tx, userId, storedBoard);
+    return { version: storedBoard.version };
   });
 }
 

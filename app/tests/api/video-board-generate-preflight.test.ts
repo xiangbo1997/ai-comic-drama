@@ -50,6 +50,7 @@ vi.mock("@/services/video-board-store", () => ({
   lockVideoBoard: vi.fn(),
   readVideoBoardRow: mocks.board,
   validateVideoBoardReferences: mocks.validate,
+  readEpisodeSource: vi.fn(),
 }));
 vi.mock("@/services/video-board-media", () => ({
   resolveVideoBoardImage: vi.fn(),

@@ -1176,6 +1176,30 @@ export function VideoBoardWorkspace({
       className="bg-background text-foreground flex min-h-screen min-w-0 flex-col"
     >
       <header className="border-border space-y-2 border-b p-3 sm:px-5">
+        {board.episodeSource?.sourceIssue && (
+          <p role="alert" className="text-destructive">
+            {board.episodeSource.sourceIssue}
+          </p>
+        )}
+        {board.episodeSource?.evidence && (
+          <details className="text-sm">
+            <summary className="cursor-pointer py-2">
+              本集依据 · 正文 v{board.episodeSource.evidence.revisionNumber} ·
+              分镜 v{board.episodeSource.evidence.version} ·{" "}
+              {board.episodeSource.evidence.shots.length} 镜
+            </summary>
+            <div className="max-h-56 overflow-auto">
+              {board.episodeSource.assetNotes?.map((note, i) => (
+                <p key={i}>{note}</p>
+              ))}
+              {board.episodeSource.evidence.shots.map((s, i) => (
+                <p key={i}>
+                  {s.key} · {s.focus} {s.handover}
+                </p>
+              ))}
+            </div>
+          </details>
+        )}
         {!!board.episodeSource?.preparation?.length && (
           <details className="text-sm">
             <summary className="cursor-pointer py-2">

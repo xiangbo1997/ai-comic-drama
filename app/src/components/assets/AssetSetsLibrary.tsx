@@ -1,5 +1,6 @@
 "use client";
 
+import { ChooseEpisode } from "./EpisodeListPanel";
 import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -45,6 +46,7 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
           <Link href="/asset-creation">资产制作</Link>
         </Button>
       </header>
+      <ChooseEpisode />
       <nav aria-label="单项资产子库" className="flex flex-wrap gap-2">
         {ASSET_LIBRARIES.map(({ kind, label }) => (
           <Button key={kind} asChild variant="outline">

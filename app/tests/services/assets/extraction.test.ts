@@ -103,15 +103,31 @@ beforeEach(() => {
 const input = { projectId: "p", llmConfigId: "cfg" };
 const candidates = () =>
   JSON.stringify({
-    candidates: [
+    items: [
       {
         kind: "character",
         name: "林秀兰",
         description: "人物",
-        evidence: "林秀兰",
+        method: "image",
+        reason: "按剧情核对",
+        appearances: [{ shot: "1/1", quote: "林秀兰" }],
       },
-      { kind: "prop", name: "行李箱", description: "箱子", evidence: "行李箱" },
-      { kind: "location", name: "酒店", description: "地点", evidence: "酒店" },
+      {
+        kind: "prop",
+        name: "行李箱",
+        description: "箱子",
+        method: "describe",
+        reason: "按剧情核对",
+        appearances: [{ shot: "1/1", quote: "行李箱" }],
+      },
+      {
+        kind: "location",
+        name: "酒店",
+        description: "地点",
+        method: "describe",
+        reason: "按剧情核对",
+        appearances: [{ shot: "1/1", quote: "酒店" }],
+      },
     ],
   });
 it("只返回有证据三类候选，先存耐久单次意图再外发，成功响应可复用", async () => {
@@ -145,12 +161,14 @@ it("只返回有证据三类候选，先存耐久单次意图再外发，成功�
 it("幻觉证据剔除且警告，创作补充不冒充原文", async () => {
   vi.mocked(chatCompletion).mockResolvedValue(
     JSON.stringify({
-      candidates: [
+      items: [
         {
           kind: "prop",
           name: "蛋糕",
           description: "生日蛋糕",
-          evidence: "她提着蛋糕",
+          method: "image",
+          reason: "按剧情核对",
+          appearances: [{ shot: "1/1", quote: "她提着蛋糕" }],
         },
       ],
     })

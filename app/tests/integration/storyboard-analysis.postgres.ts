@@ -153,6 +153,7 @@ it.each(["internal", "boards"] as const)(
             name: paper,
             description: "照护接班表格",
             priority: "P0",
+            method: "image",
             reason: "需保持版式",
             appearances: [s15, s18].map((ref) => ({
               shot: ref.key,
@@ -164,6 +165,7 @@ it.each(["internal", "boards"] as const)(
             name: "吴敏",
             description: "两套服装",
             priority: "P1",
+            method: "image",
             reason: "换装出场",
             appearances: [{ shot: s15.key, quote: "吴敏" }],
             jimeng: {

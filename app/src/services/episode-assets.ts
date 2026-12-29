@@ -1,3 +1,4 @@
+import { imageMethod, type EpisodeItem } from "@/lib/assets/episode-list";
 import type { Prisma } from "@prisma/client";
 import { assetVariantScope } from "@/lib/assets/authoring";
 import {
@@ -148,9 +149,48 @@ export async function bindEpisodeAssets(
   episode: TimedEpisode,
   cards: VideoBoardCard[],
   tx: Prisma.TransactionClient,
-  assetIds?: ReadonlySet<string>
+  assetIds?: ReadonlySet<string>,
+  items?: EpisodeItem[]
 ) {
-  const segments = videoBoardAssetRequests([episode]);
+  const segments = items
+    ? episode.scenes.flatMap((scene) =>
+        scene.segments.map((segment) => {
+          const keys = segment.shots.map((s) =>
+            [episode.episodeId, scene.id, s.id]
+              .map(encodeURIComponent)
+              .join("/")
+          );
+          const requests = items
+            .filter(
+              (i) =>
+                imageMethod(i.method) &&
+                (i.shots.some((key) => keys.includes(key)) ||
+                  (i.manual &&
+                    segment.shots.some(
+                      (s) =>
+                        s.visual.includes(i.name) ||
+                        s.direction?.props.includes(i.name) ||
+                        s.direction?.characters.some((c) => c.name === i.name)
+                    )))
+            )
+            .map(({ name, kind }) => ({ kind, name }));
+          // 作者手工绑定只追加，不受自动推荐的删除影响。
+          for (const binding of scene.propAssets ?? [])
+            if (
+              segment.shots.some(
+                (s) =>
+                  s.direction?.props.includes(binding.name) ||
+                  s.evidenceLayers?.some((l) => l.assetId === binding.assetId)
+              ) &&
+              !requests.some(
+                (r) => r.kind === "prop" && r.name === binding.name
+              )
+            )
+              requests.push({ kind: "prop", name: binding.name });
+          return requests;
+        })
+      )
+    : videoBoardAssetRequests([episode]);
   if (segments.length !== cards.length)
     throw new WritingHttpError("制作段与片段数量不一致，请重新核对分镜。", 409);
   const matches = await personalStoryboardReferences(

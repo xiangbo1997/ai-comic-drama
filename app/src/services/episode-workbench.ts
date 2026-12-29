@@ -1,3 +1,9 @@
+import {
+  readEpisodeSource as currentSource,
+  boardSummary,
+} from "./assets/episode-source";
+import { episodeList } from "./assets/episode-list";
+import { pendingSource } from "@/lib/assets/episode-list";
 import { prepareDirectorCard } from "@/lib/director-preparation";
 import { museTaskCards } from "@/lib/muse-task-planner";
 import { randomUUID } from "node:crypto";
@@ -99,7 +105,8 @@ export async function openEpisodeWorkbench(
       const changed = "分镜已有新版本，请重新打开当前版再进入本集制作。";
       if (source.version !== expectedVersion)
         throw new WritingHttpError(changed, 409);
-      const document = timedDocumentSchema.parse(source.document);
+      const document = timedDocumentSchema.safeParse(source.document).data;
+      if (!document) throw new WritingHttpError(pendingSource, 409);
 
       // 与从正文创建分镜的事务保持相同锁顺序。先锁定绑定的剧本，再锁分镜并复核最新版本。
       await verifyDirectorSource(userId, document, tx);
@@ -229,12 +236,25 @@ export async function openEpisodeWorkbench(
         });
       }
       await agent?.beforeBind?.(tx);
+      const shared = document.screenplay
+        ? await currentSource(
+            userId,
+            document.screenplay.workspaceId,
+            Number(episodeId),
+            tx
+          )
+        : undefined;
+      if (shared && shared.source.boardId !== source.id)
+        throw new WritingHttpError(pendingSource, 409);
+      const list = shared ? await episodeList(userId, shared, tx) : undefined;
+      const evidence = shared ? boardSummary(shared) : undefined;
       const { cards: linked, warnings } = await bindEpisodeAssets(
         userId,
         agent?.aliases ? episodeForReferences(episode, agent.aliases) : episode,
         rawCards,
         tx,
-        agent?.assetIds
+        agent?.assetIds,
+        list?.status === "ready" ? list.items : undefined
       );
       const segments = episode.scenes.flatMap((scene) => scene.segments);
       const originals = agent
@@ -291,7 +311,12 @@ export async function openEpisodeWorkbench(
             409
           );
         // 关联回执与新画板在同一事务保存。原始导入的警告保留，避免把已匹配的角色继续显示为缺图。
-        const linkedSource = { ...old.episodeSource, warnings };
+        const linkedSource = {
+          ...old.episodeSource,
+          warnings,
+          evidence,
+          assetNotes: list?.notes,
+        };
         await tx.$executeRaw`INSERT INTO "VideoBoardOperation" ("boardId","userId",action,"operationId","requestHash",receipt)
           VALUES (${existing.projectId},${userId},'episode-bind',${String(old.version + 1)},${recovery.fingerprint},${JSON.stringify(linkedSource)}::jsonb)`;
         await saveVideoBoardWorkspace(
@@ -345,6 +370,8 @@ export async function openEpisodeWorkbench(
         warnings,
         ...(preparation.length && { preparation }),
         href: sourceHref(scope, episodeId, source.version),
+        evidence,
+        assetNotes: list?.notes,
         scriptRevisionId: document.screenplay?.revisionId,
         dependenciesHash: document.screenplay?.production?.dependenciesHash,
         segments: cards.map((c) => {

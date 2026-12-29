@@ -1,3 +1,4 @@
+import { judgmentPolicy } from "./assets/episode-evidence";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { WritingScriptTextZ } from "@/lib/screenplay/contracts";
@@ -74,7 +75,8 @@ export async function composeCanvasDraft(
           "seconds 按作者的单集时长取10至600的整数秒，画幅可为9:16或16:9。不要把说明或资产表写进正文。每场用“场1-1 日内·地点”形式标明场号、时间和地点。对白用“姓名：台词”，动作用△起行，标出画外音、特写与关键道具的实际交接。正文中出镜的人名、地点和道具与档案原名一致。" +
           (scope === "script"
             ? "只交付剧本，assets 必须为空数组。"
-            : '按正文逐项提取所有人物、场景和道具的文字档案。assets 每项为 {"kind":"character 或 location 或 prop","name":"原名","description":"已定细节和连续性要求"}。同类同名合并，不能遗漏或将不同物件合并。不要生成图片或报价。'),
+            : judgmentPolicy +
+              '画布中只附确实需要固定外观的文字档案。assets 每项为 {"kind":"character 或 location 或 prop","name":"原名","description":"已定细节和连续性要求"}。同类同名合并，不要将不同物件合并。不要生成图片或报价。'),
       },
       {
         role: "user",

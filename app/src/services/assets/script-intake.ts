@@ -1,3 +1,7 @@
+import { readEpisodeSource, SourceConflict } from "./episode-source";
+import { judgeEpisode } from "./episode-list";
+import { decideAssets, scriptShots } from "./episode-evidence";
+import type { EpisodeItem } from "@/lib/assets/episode-list";
 import { type GenerationTask, Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -217,19 +221,30 @@ export async function runScriptIntake(userId: string, id: string) {
     if (configHash !== input.configHash)
       throw new Error("Model configuration changed");
     error = "分析结果待核对。请在模型供应商处查看回执，原请求不会自动重发。";
-    rawResponse = await requestAssetExtraction(
-      config,
-      input.sections
-        .map(({ text }, index) => `第 ${index + 1} 段剧本原文：\n${text}`)
-        .join("\n\n")
-    );
-    await prisma.generationTask.update({
-      where: { id },
-      data: { output: assetJson({ rawResponse }) },
-    });
-    error =
-      "模型已返回结果，但本次候选无法读取。可在上方改用另一文字模型重新分析。";
-    let result = buildScriptIntakeResult(rawResponse, input.sections);
+    const decisions: EpisodeItem[] = [];
+    for (const section of input.sections) {
+      if (section.workspaceId && section.episode) {
+        const d = await readEpisodeSource(
+          userId,
+          section.workspaceId,
+          section.episode
+        );
+        if (
+          d.source.revisionId !== section.revisionId ||
+          d.source.digest !== section.digest
+        )
+          throw new SourceConflict();
+        const list = await judgeEpisode(userId, d, config);
+        if (list.status !== "ready") throw new SourceConflict();
+        decisions.push(...list.items);
+      } else {
+        rawResponse = await requestAssetExtraction(config, section.text);
+        decisions.push(
+          ...decideAssets(rawResponse, scriptShots(1, section.text))
+        );
+      }
+    }
+    let result = buildScriptIntakeResult(decisions, input.sections);
     const previous = await prisma.generationTask.findFirst({
       where: {
         id: { not: id },

@@ -156,18 +156,22 @@ it("逐剧保存解析结果，只排队一次，并持久化可复用的套装�
   });
   vi.mocked(chatCompletion).mockResolvedValue(
     JSON.stringify({
-      candidates: [
+      items: [
         {
           kind: "prop",
           name: "铜钥匙",
           description: "有氧化斑点",
-          evidence: "铜钥匙",
+          method: "image",
+          reason: "按剧情核对",
+          appearances: [{ shot: "1/1", quote: "铜钥匙" }],
         },
         {
           kind: "location",
           name: "老店后厨",
           description: "旧式厨房",
-          evidence: "老店后厨",
+          method: "image",
+          reason: "按剧情核对",
+          appearances: [{ shot: "1/1", quote: "老店后厨" }],
         },
       ],
     })

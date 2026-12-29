@@ -1,5 +1,6 @@
 import type { AssetDecision, ContinuityShot } from "./importance";
-import { buildAssetDecisions } from "./asset-extraction-decisions";
+import { decideAssets } from "./judgment";
+import { imageMethod } from "./episode-list";
 import { z } from "zod";
 import type { TimedEpisode, TimedShot } from "@/lib/timed-storyboard";
 import { ASSET_IMAGE_RATIOS } from "./image-options";
@@ -26,6 +27,9 @@ const asset = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(2000),
   priority,
+  method: z
+    .enum(["image", "reuse", "track", "overlay", "voice", "describe", "check"])
+    .optional(),
   reason: z.string().trim().min(1).max(500),
   appearances: z.array(reference).min(1).max(300),
   aliases: z.array(z.string().trim().min(1).max(120)).max(15).optional(),
@@ -211,6 +215,10 @@ export function readRecognitionReport(raw: string, evidence: ShotEvidence[]) {
     if (!appearances.length) continue;
     const key = `${item.kind}:${normalizeStoryboardAssetName(item.name)}`;
     const prior = groups.get(key);
+    if (prior && prior.method !== item.method) {
+      prior.method = "check";
+      item.method = "check";
+    }
     if (!prior || (prior.priority === "P2" && item.priority !== "P2")) {
       groups.set(key, { ...item, appearances });
     } else if (item.priority !== "P2" || prior.priority === "P2") {
@@ -238,19 +246,20 @@ export function readRecognitionReport(raw: string, evidence: ShotEvidence[]) {
       .filter(({ shot }) => shot.text);
     if (!unique.length) return [];
     const shots = unique.map(({ shot }) => shot);
-    const [decision] = buildAssetDecisions([candidate], shots);
-    const fixed = shots.some((shot) => shot.important);
-    if (candidate.priority === "P2") {
-      decision.selected = false;
-      decision.score = 0;
-      decision.reason = "普通背景或动作辅助素材，保留在画面描述中。";
-    } else if (fixed && decision.selected) {
-      decision.reason = "镜头明确展示了文字，需要固定内容与版式。";
-    } else if (!decision.selected && decision.occurrences > 1) {
-      decision.reason = "虽在多镜出现，但没有需要固定的身份、细节或状态。";
-    }
+    const [decision] = decideAssets(
+      JSON.stringify({
+        items: [{ ...candidate, appearances: unique.map((u) => u.ref) }],
+      }),
+      unique.map(({ ref }) => ({
+        key: ref.shot,
+        visible: sources.get(ref.shot)!,
+        originals: [],
+      }))
+    );
+    if (!decision) return [];
     decisions.push(decision);
-    if (!decision.selected) return [];
+    if (!imageMethod(decision.method)) return [];
+    const fixed = shots.some((shot) => shot.important);
     const appearance =
       candidate.kind === "character" && jimeng
         ? readJimengAppearance(
@@ -262,6 +271,7 @@ export function readRecognitionReport(raw: string, evidence: ShotEvidence[]) {
     return [
       {
         ...candidate,
+        priority: candidate.priority,
         key,
         appearances: unique.map(({ ref }) => ref),
         ...(appearance ? { jimeng: appearance } : {}),

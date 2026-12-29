@@ -1,3 +1,4 @@
+import * as episodeAssets from "@/app/api/assets/episode-list/route";
 import { fork } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -20,16 +21,18 @@ export async function browserSession() {
         body: data.length ? Buffer.concat(data).toString() : undefined,
       });
       const response =
-        url.pathname === "/api/creation-agent/conversation" &&
-        ["GET", "POST", "PATCH"].includes(method)
-          ? await conversation[method as "GET" | "POST" | "PATCH"](request)
-          : url.pathname.startsWith("/api/screenplays/") && method === "GET"
-            ? await screenplay.GET(request, {
-                params: Promise.resolve({
-                  path: url.pathname.split("/").slice(3),
-                }),
-              })
-            : new Response(null, { status: 404 });
+        url.pathname === "/api/assets/episode-list"
+          ? await episodeAssets[method as "GET" | "POST"](request)
+          : url.pathname === "/api/creation-agent/conversation" &&
+              ["GET", "POST", "PATCH"].includes(method)
+            ? await conversation[method as "GET" | "POST" | "PATCH"](request)
+            : url.pathname.startsWith("/api/screenplays/") && method === "GET"
+              ? await screenplay.GET(request, {
+                  params: Promise.resolve({
+                    path: url.pathname.split("/").slice(3),
+                  }),
+                })
+              : new Response(null, { status: 404 });
       res.writeHead(
         response.status,
         Object.fromEntries(response.headers.entries())

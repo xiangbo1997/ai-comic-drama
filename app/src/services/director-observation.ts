@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import type { CreationRun } from "@/lib/creation-agent";
 import type { Observation } from "./director-loop";
-import { timedDocumentSchema } from "@/lib/timed-storyboard";
+import { readEpisodeSource, boardSummary } from "./assets/episode-source";
+import { episodeList } from "./assets/episode-list";
+import { pendingSource } from "@/lib/assets/episode-list";
 import { findEpisodeWorkbench } from "./episode-workbench";
 import { readQuality } from "./video-quality";
 import { listVideoBoardGenerations } from "./video-board-generation";
@@ -18,6 +20,31 @@ export async function directorObservation(
   const workspaceId = run?.writingWorkspaceId ?? run?.result?.screenplayId;
   if (!run || call.episode > run.brief.episodeCount)
     return { available: false };
+  if (
+    workspaceId &&
+    (call.tool === "read_assets" || call.tool === "read_storyboard")
+  ) {
+    try {
+      const current = await readEpisodeSource(
+        userId,
+        workspaceId,
+        call.episode
+      );
+      const list = await episodeList(userId, current);
+      const summary = boardSummary(current);
+      if (call.tool === "read_assets")
+        return {
+          source: current.source,
+          summary: assets,
+          status: list.status,
+          items: list.items,
+        };
+      if (call.tool === "read_storyboard")
+        return { ...summary, available: !!current.source.boardId };
+    } catch {
+      return { available: false, reason: pendingSource };
+    }
+  }
   if (call.tool === "read_assets") return { summary: assets };
   if (call.tool === "read_delivery")
     return (await readDirectorRuns(userId, deliveryIds)).map(
@@ -75,31 +102,14 @@ export async function directorObservation(
           : "unverified",
     };
   }
-  const source = await prisma.timedStoryboardRevision.findFirst({
-    where: { userId, scope: "standalone:script-" + script.currentRevisionId },
-    orderBy: { version: "desc" },
-  });
-  const doc = source && timedDocumentSchema.safeParse(source.document).data;
-  const board = doc?.boards.find((b) => b.episodeId === String(call.episode));
-  if (
-    !board ||
-    !source ||
-    doc?.screenplay?.workspaceId !== workspaceId ||
-    doc.screenplay.revisionId !== script.currentRevisionId
-  )
-    return { available: false };
-  if (call.tool === "read_storyboard")
-    return {
-      version: source.version,
-      scenes: board.scenes.slice(0, 50).map((s) => ({
-        scene: s.id,
-        shots: s.segments.flatMap((segment) => segment.shots).length,
-        durationMs: s.segments.reduce(
-          (sum, part) => sum + part.endMs - part.startMs,
-          0
-        ),
-      })),
-    };
+  const shared = await readEpisodeSource(
+    userId,
+    workspaceId,
+    call.episode
+  ).catch(() => undefined);
+  if (!shared?.source.boardId)
+    return { available: false, reason: pendingSource };
+  const source = { id: shared.source.boardId };
   const work = await findEpisodeWorkbench(
     userId,
     source.id,

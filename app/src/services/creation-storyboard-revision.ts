@@ -1,3 +1,4 @@
+import { boardSaved } from "@/services/assets/episode-events";
 import {
   strictStoryboardSchema,
   readStoryboardJSON,
@@ -1226,7 +1227,7 @@ export async function resolveCandidate(
       );
       c.adoptedVersion = source.sourceVersion + 1;
       // 现有工作台按正式作用域最新版本读取。仅显式采用时追加，绝不向旧版回填执行稿。
-      await tx.timedStoryboardRevision.create({
+      const storedBoard = await tx.timedStoryboardRevision.create({
         data: {
           userId,
           scope: source.scope,
@@ -1238,6 +1239,7 @@ export async function resolveCandidate(
           }),
         },
       });
+      await boardSaved(tx, userId, storedBoard);
     }
     c.status = resolution === "adopt" ? "adopted" : "discarded";
     await tx.timedStoryboardRevision.update({

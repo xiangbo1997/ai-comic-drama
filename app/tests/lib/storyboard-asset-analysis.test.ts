@@ -40,6 +40,7 @@ describe("分镜资产识别合同", () => {
       kind: "prop",
       name: "服务费用接班表",
       priority: "P0",
+      method: "image",
       reason: "需要辨认同一表格",
       description: "接班表",
       appearances: [{ shot: "1/1-1/S15", quote: "吴敏摊开服务费用接班表" }],
@@ -84,19 +85,21 @@ describe("分镜资产识别合同", () => {
       name,
       kind: "prop",
       priority: "P0",
+      method: "image",
       reason: "模型认为重要",
       description: "",
       appearances: [{ shot: id, quote }],
     });
     const raw = JSON.stringify({
       assets: [
-        prop("手帕"),
-        prop("手帕", "放下手帕"),
+        { ...prop("手帕"), method: "describe" },
+        { ...prop("手帕", "放下手帕"), method: "describe" },
         prop("铜锁"),
         prop("皮箱"),
         prop("皮箱", "皮箱落地", next),
         {
           ...prop("台灯"),
+          method: "describe",
           priority: "P2",
           appearances: [
             { shot, quote: "台灯" },
@@ -138,6 +141,7 @@ describe("分镜资产识别合同", () => {
         name,
         kind: "prop",
         priority: "P1",
+        method: ["手机", "车钥匙"].includes(name) ? "image" : "describe",
         reason: "文字",
         description: "",
         displayText: "通过",
@@ -166,6 +170,7 @@ describe("分镜资产识别合同", () => {
         name,
         kind: "prop",
         priority: "P0",
+        method: "image",
         reason: "显示",
         description: "",
         displayText,
@@ -201,6 +206,7 @@ describe("分镜资产识别合同", () => {
         name,
         kind: "prop",
         priority: "P0",
+        method: name === "木盒" ? "image" : "describe",
         reason: "模型判断",
         description: "",
         appearances: [{ shot: refs[0].key, quote: name }],
@@ -237,6 +243,7 @@ describe("分镜资产识别合同", () => {
       name: "吴敏",
       description: "灰呢外套和红丝绸礼服",
       priority: "P0",
+      method: "image",
       reason: "入镜",
       appearances: [{ shot, quote: "吴敏先穿灰呢外套" }],
     };

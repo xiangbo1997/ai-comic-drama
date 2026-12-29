@@ -1,3 +1,9 @@
+import {
+  boardSummary,
+  readEpisodeSource as sharedSource,
+} from "./assets/episode-source";
+import { episodeList } from "./assets/episode-list";
+import { pendingSource } from "@/lib/assets/episode-list";
 import { reviewVideoBoardContinuity } from "@/lib/video-board-continuity";
 import { ownedMuseMedia } from "./video-board-muse";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -164,7 +170,33 @@ export async function readEpisodeSource(
        AND link.action='episode-bind' AND link."operationId"=b.version::text
        AND link.receipt->>'revisionId'=original.receipt->>'revisionId'
      WHERE original."boardId"=${projectId} AND original."userId"=${userId} AND original.action='timed-import' LIMIT 1`;
-  return rows[0]?.receipt;
+  const receipt = rows[0]?.receipt;
+  if (!receipt?.evidence) return receipt;
+  try {
+    const d = await sharedSource(
+      userId,
+      receipt.evidence.workspaceId,
+      receipt.evidence.episode,
+      db
+    );
+    const list = await episodeList(userId, d, db);
+    return {
+      ...receipt,
+      evidence: boardSummary(d),
+      assetNotes: list.notes,
+      sourceIssue:
+        d.source.boardId !== receipt.revisionId
+          ? "分镜版本待核对，请从新版分镜重新进入画板。原制作副本已保留。"
+          : undefined,
+    };
+  } catch {
+    return {
+      ...receipt,
+      evidence: undefined,
+      assetNotes: [],
+      sourceIssue: pendingSource,
+    };
+  }
 }
 export async function readVideoBoardWorkspace(
   userId: string,

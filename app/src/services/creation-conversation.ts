@@ -4303,6 +4303,7 @@ export async function runCreationTurn(id: string) {
         } else {
           // 默认只补有当前档案的保留项。即使为空也传空集合，严禁回落为全量出图。
           const plan = await currentAssetPlan(input.userId, target, series);
+          if (plan.ready === false) throw new LoopBlocked(plan.summary);
           const proposed = requestAssets
             ? priorDecisions?.flatMap((d) =>
                 d.selected && d.assetId ? [d.assetId] : []
@@ -4355,28 +4356,60 @@ export async function runCreationTurn(id: string) {
       const source = await reviewedScreenplaySource(input.userId, run, full);
       if (full?.finalVersion && full.workspaceId !== workspaceId && !source)
         throw new Error("终审稿已变化，请刷新完整剧本后重新提取资产。");
-      const { decisions, summary } = await currentAssetPlan(
+      const assetRequest =
+        resolved?.intent === "asset_analysis" ? resolved : undefined;
+      const assetAction =
+        turnGoal.mode === "execute"
+          ? (assetRequest?.assetAction ?? "judge")
+          : "explain";
+      const hasAssetScope =
+        !!assetRequest &&
+        (assetRequest.assetAction !== undefined ||
+          !!assetRequest.episode ||
+          !!input.editor?.episode ||
+          !!assetRequest.names?.length ||
+          !!assetRequest.kinds?.length);
+      const assetPlanRequest = hasAssetScope
+        ? {
+            action: assetAction,
+            episode: assetRequest?.episode ?? input.editor?.episode,
+            name:
+              assetRequest?.names?.length === 1
+                ? assetRequest.names[0]
+                : undefined,
+            kind:
+              assetRequest?.kinds?.length === 1
+                ? assetRequest.kinds[0]
+                : undefined,
+          }
+        : undefined;
+      const { decisions, summary, ready } = await currentAssetPlan(
         input.userId,
         source ?? run,
-        series
+        series,
+        assetPlanRequest
       );
       const saved = new Set(
         decisions.flatMap((item) => (item.assetId ? [item.assetId] : []))
       ).size;
       receipt = {
         text: [
-          full?.finalVersion
-            ? `已按完整剧本第 ${full.finalVersion} 版的 ${full.total} 集提取资产。本次未建档、未生图、未扣费。`
-            : "资产提取 Agent 已完成只读分析，未建档、未生图、未扣费。",
+          ready !== undefined
+            ? "本轮仅核对文字清单，未创建图片任务。"
+            : full?.finalVersion
+              ? `已按完整剧本第 ${full.finalVersion} 版的 ${full.total} 集提取资产。本次未建档、未生图、未扣费。`
+              : "资产提取 Agent 已完成只读分析，未建档、未生图、未扣费。",
           summary,
           saved
             ? `已匹配 ${saved} 份共享档案，原资产库和手工绑定保持不变。`
             : "",
-          !decisions.length
-            ? "没有找到可提取的角色、场景或道具。请核对已保存正文中的场次、出场人物和主要道具。"
-            : decisions.some((item) => item.selected && !item.assetId)
-              ? "未建档的保留项仅显示在本次方案中。可在资产创作中导入剧本，核对后保存档案。"
-              : "",
+          ready !== undefined
+            ? ""
+            : !decisions.length
+              ? "没有找到可提取的角色、场景或道具。请核对已保存正文中的场次、出场人物和主要道具。"
+              : decisions.some((item) => item.selected && !item.assetId)
+                ? "未建档的保留项仅显示在本次方案中。可在资产创作中导入剧本，核对后保存档案。"
+                : "",
         ]
           .filter(Boolean)
           .join("\n"),
@@ -6133,7 +6166,8 @@ async function reviewedScreenplaySource(
 function currentAssetPlan(
   userId: string,
   run: CreationRun,
-  receipt?: CreationReceipt
+  receipt?: CreationReceipt,
+  request?: import("./assets/episode-plan").PlanAction
 ) {
   const series = receipt?.series;
   const ids = series?.episodes.flatMap((ep) =>
@@ -6147,8 +6181,12 @@ function currentAssetPlan(
     ids.length === run.result?.episodes.length &&
     series.status !== "stopped"
   )
-    return planCreationAssets(userId, run, ids);
-  return planCreationAssets(userId, run);
+    return request === undefined
+      ? planCreationAssets(userId, run, ids)
+      : planCreationAssets(userId, run, ids, request);
+  return request === undefined
+    ? planCreationAssets(userId, run)
+    : planCreationAssets(userId, run, undefined, request);
 }
 
 /** 全剧可能使用按正文版本建立的制作副本，不能拿原项目的进度代替。 */

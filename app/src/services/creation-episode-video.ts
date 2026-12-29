@@ -1,3 +1,5 @@
+import { currentStoryboard, scopeFor } from "./assets/episode-source";
+import { pendingSource } from "@/lib/assets/episode-list";
 import { readApprovedPilot } from "./director-reuse";
 import { selectSample } from "@/lib/director-sample";
 import { runtimeEnabled } from "./director/plan";
@@ -35,11 +37,7 @@ import { assetVariantScope } from "@/lib/assets/authoring";
 import { locationIdentity } from "@/lib/assets/subject-evidence";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
-import {
-  timedDocumentSchema,
-  type TimedDocument,
-  type TimedEpisode,
-} from "@/lib/timed-storyboard";
+import { type TimedDocument, type TimedEpisode } from "@/lib/timed-storyboard";
 import { videoBoardAssetRequests } from "@/lib/video-board-import-assets";
 import { getUserVideoConfig } from "@/lib/ai-config";
 import {
@@ -275,13 +273,17 @@ export async function directEpisodeVideo(
   });
   const revisionId = script?.currentRevisionId;
   if (!revisionId) return { text: changed };
-  const scope = "standalone:script-" + revisionId;
-  const source = await prisma.timedStoryboardRevision.findFirst({
-    where: { userId, scope },
-    orderBy: { version: "desc" },
-  });
-  const doc = source && timedDocumentSchema.parse(source.document);
-  const board = doc?.boards[0];
+  const scope = scopeFor(revisionId);
+  const current = await currentStoryboard(
+    prisma,
+    userId,
+    revisionId,
+    workspaceId,
+    episode,
+    unitKey
+  ).catch(() => null);
+  if (current === null) return { text: pendingSource };
+  const { row: source, doc, board } = current ?? {};
   if (
     !source ||
     !doc?.screenplay ||

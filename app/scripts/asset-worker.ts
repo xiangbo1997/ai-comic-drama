@@ -1,3 +1,4 @@
+import { runOneEpisodeList } from "../src/services/assets/episode-worker";
 import { config } from "dotenv";
 config({ path: ".env.local", quiet: true });
 import { prisma } from "../src/lib/prisma";
@@ -78,7 +79,8 @@ async function main() {
   while (!stopping) {
     try {
       if (assetsEnabled() && !pendingAnalysis) {
-        pendingAnalysis = runOneStoryboardAnalysis()
+        pendingAnalysis = runOneEpisodeList()
+          .then((worked) => worked || runOneStoryboardAnalysis())
           .catch(() => {
             console.error(
               JSON.stringify({ event: "asset_storyboard_analysis_error" })

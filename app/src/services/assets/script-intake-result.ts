@@ -1,14 +1,10 @@
-import {
-  chooseContinuityAssets,
-  continuityTextShots,
-} from "@/lib/assets/importance";
-import { buildAssetDecisions } from "@/services/agents/asset-extraction-agent";
+import { imageMethod, type EpisodeItem } from "@/lib/assets/episode-list";
 import { stableHash } from "@/lib/stable-hash";
 import type {
   ScriptIntakeCandidate,
   ScriptIntakeResult,
 } from "@/lib/assets/script-intake";
-import { parseAssetExtraction } from "./extraction";
+
 import type { ScriptSection } from "./script-intake-source";
 
 const identity = ({
@@ -18,43 +14,35 @@ const identity = ({
   stableHash([kind, name.normalize("NFKC").toLowerCase()]);
 
 export function buildScriptIntakeResult(
-  response: string,
+  decisions: EpisodeItem[],
   sections: ScriptSection[]
 ): ScriptIntakeResult {
   const candidates = new Map<string, ScriptIntakeCandidate>();
   const warnings = new Set<string>();
-  for (const { kind, name, evidence: quote } of parseAssetExtraction(
-    response
-  )) {
+  for (const item of decisions) {
+    if (!imageMethod(item.method)) continue;
+    const { kind, name } = item;
+    const quote = item.appearances[0]?.quote;
+    if (!quote) continue;
     const evidence = sections.flatMap(({ label, revisionId, text }) => {
       const start = text.indexOf(quote);
       return start < 0
         ? []
         : [{ section: label, revisionId, start, end: start + quote.length }];
     });
-    if (!evidence.length || !quote.includes(name)) {
-      warnings.add(`「${name}」缺少可定位的原文，已从候选中排除。`);
+    if (!evidence.length) {
+      warnings.add("「" + name + "」仅在分镜有依据，请从分镜清单核对。");
       continue;
     }
     const id = stableHash([kind, name, quote]);
-    candidates.set(id, { id, kind, name, quote, evidence });
+    candidates.set(item.id, { id, kind, name, quote, evidence });
   }
-  const selected = chooseContinuityAssets(
-    [...candidates.values()],
-    sections.flatMap(({ text }) => continuityTextShots(text))
-  );
-  const shots = sections.flatMap(({ text }) => continuityTextShots(text));
-  if (selected.length < candidates.size)
-    warnings.add(
-      `已略过 ${candidates.size - selected.length} 项无需固定外观的候选，保留原文供视频生成。`
-    );
   return {
-    candidates: selected,
-    decisions: buildAssetDecisions([...candidates.values()], shots),
+    candidates: [...candidates.values()],
+    decisions,
     warnings: [...warnings],
   };
 }
-
 export function compareScriptIntakeResults(
   result: ScriptIntakeResult,
   prior: { label: string; result: ScriptIntakeResult }

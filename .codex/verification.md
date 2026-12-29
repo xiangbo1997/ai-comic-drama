@@ -4770,3 +4770,11 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 普通全量 415 套 4528 项通过。补充的组件浏览器宽范围回归提前结束，改按当前修订路径定向运行，18 项全部通过。完整 PostgreSQL 内的导演写作 40 项通过，含真实 HTTP 用例。
  Test Files  63 passed (63)
       Tests  449 passed (449)
+
+## 2026-12-29 step2-shared-storyboard-assets 第二段最终核验
+
+- 定向普通测试：资产证据与旧入口 11/11，通过。定向 PostgreSQL： episode-list、storyboard-analysis、asset-extraction、project-asset-sets、creation-conversation 23/23，通过。
+- 完整普通测试：416 套件、4530 项通过。
+- 完整 PostgreSQL 测试：64 套件、453 项通过。
+- 类型检查、差异空白检查和变更文件 ESLint 通过。所有新判断使用模拟文字模型，没有图片或视频生成任务。
+- 浏览器截图：`/mnt/data/assets-1440.png`、`/mnt/data/assets-375.png`。样例提示词：`/mnt/data/STEP2_ASSET_PROMPT.txt`。

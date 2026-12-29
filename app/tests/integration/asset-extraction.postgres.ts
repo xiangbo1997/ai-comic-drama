@@ -12,14 +12,23 @@ vi.mock("@/services/ai", async (original) => ({
 let owner: string, projectId: string, configId: string;
 const response = () =>
   JSON.stringify({
-    candidates: [
+    items: [
       {
         kind: "character",
         name: "林秀兰",
         description: "人物",
-        evidence: "林秀兰",
+        method: "image",
+        reason: "按剧情核对",
+        appearances: [{ shot: "1/1", quote: "林秀兰" }],
       },
-      { kind: "prop", name: "行李箱", description: "道具", evidence: "行李箱" },
+      {
+        kind: "prop",
+        name: "行李箱",
+        description: "道具",
+        method: "describe",
+        reason: "按剧情核对",
+        appearances: [{ shot: "1/1", quote: "行李箱" }],
+      },
     ],
   });
 beforeEach(async () => {

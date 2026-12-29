@@ -1,3 +1,4 @@
+import { queueEpisodeEvent } from "../assets/episode-events";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -25,6 +26,7 @@ export type RecordState = {
   job?: Job;
   notice?: string;
   watch?: string;
+  assetWorkspace?: string;
   conversation?: { thread: string; sessionId?: string };
 };
 export type Edge = {
@@ -131,6 +133,21 @@ export async function recordWritingEvent(
     delete cp.watch;
     delete cp.conversation;
     if (!conversation) continue;
+    if (draft.status === "completed") {
+      cp.assetWorkspace = draft.id;
+      for (const unit of draft.units) {
+        const revisionId = draft.artifacts.find(
+          (a) => a.kind === "script" && a.unitKey === unit.key
+        )?.revisionId;
+        if (revisionId)
+          await queueEpisodeEvent(db, {
+            userId,
+            workspaceId: draft.id,
+            episode: unit.order,
+            revisionId,
+          });
+      }
+    }
     const budget =
       draft.budgetUsed >= draft.budgetLimit || draft.error?.includes("预算");
     const candidate = draft.artifacts.some((a) => a.candidate);

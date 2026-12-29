@@ -1,5 +1,6 @@
 "use client";
 
+import { EpisodeListPanel } from "../assets/EpisodeListPanel";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -859,6 +860,19 @@ function BoardEditor({
           >
             返回分集正文
           </Link>
+          {board && selected && (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm font-medium">
+                本集资产清单 · 查看判断与逐镜依据
+              </summary>
+              <EpisodeListPanel
+                workspaceId={current.screenplay.workspaceId}
+                episode={Number(selected)}
+                version={version}
+                blocked={dirty || hasOpenEdit || sourceChanged}
+              />
+            </details>
+          )}
           {!!initial.references?.length && (
             <details className="mt-2 text-sm">
               <summary className="cursor-pointer">核对本集素材</summary>

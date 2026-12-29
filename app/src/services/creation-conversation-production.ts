@@ -1,3 +1,4 @@
+import { boardSaved } from "@/services/assets/episode-events";
 import { creationAssetScope } from "./director/asset-scope";
 import type { Prisma } from "@prisma/client";
 import { characterDetails } from "./episode-cast";
@@ -544,7 +545,7 @@ export async function buildCreationStoryboard(
         .map(({ id }) => id);
       scene.assetIds = [...new Set([...(scene.assetIds ?? []), ...matches])];
     }
-    await tx.timedStoryboardRevision.create({
+    const storedBoard = await tx.timedStoryboardRevision.create({
       data: {
         userId,
         scope,
@@ -556,6 +557,7 @@ export async function buildCreationStoryboard(
         }),
       },
     });
+    await boardSaved(tx, userId, storedBoard);
     return next;
   });
   return { board, href, reused };

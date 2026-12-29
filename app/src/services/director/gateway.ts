@@ -130,6 +130,7 @@ export async function callDirectorTool(
           result.workspaceId &&
           options.thread
         ) {
+          cp.assetWorkspace = result.workspaceId;
           if (!options.selection) cp.watch = result.workspaceId;
           cp.conversation = {
             thread: options.thread,

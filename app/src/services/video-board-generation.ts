@@ -1,3 +1,4 @@
+import * as videoBoardStore from "./video-board-store";
 import { claimBoardVideo } from "./video-board-queue";
 import { requireReviewStorage } from "./director/reviewers/storage";
 import {
@@ -494,6 +495,11 @@ export async function submitVideoBoardGeneration(
     if (prior.some((g) => g.requestHash !== requestHash))
       throw new WritingHttpError("提交标识已用于另一组生成，请重新核对", 409);
     return listVideoBoardGenerations(userId, projectId);
+  }
+  const generationBasis = videoBoardStore.readEpisodeSource;
+  if (generationBasis) {
+    const basis = await generationBasis(userId, projectId, prisma);
+    if (basis?.sourceIssue) throw new WritingHttpError(basis.sourceIssue, 409);
   }
   if (agent) await requireReviewStorage("quality");
   const row = await readVideoBoardRow(projectId);
