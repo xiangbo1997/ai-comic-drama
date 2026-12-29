@@ -1,7 +1,7 @@
 import { afterAll, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
-import { claimBoardVideo } from "@/services/director/tools/queue";
+import { claimBoardVideo } from "@/services/video-board-queue";
 import { readReviewStorage } from "@/services/director/reviewers/storage";
 
 afterAll(() => prisma.$disconnect());

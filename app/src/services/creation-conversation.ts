@@ -1,9 +1,4 @@
-import {
-  guardTurn,
-  observationVersion,
-  recordTurn,
-  wakeDirector,
-} from "./director/runtime";
+import { guardTurn, observationVersion, recordTurn } from "./director/runtime";
 import { runtimeEnabled } from "./director/plan";
 import { getProductionState } from "./director/state";
 import { directorContext as productionContext } from "@/services/director/context";
@@ -37,7 +32,6 @@ import {
   readDirectorRuns,
   recoverInterruptedDeliveries,
 } from "./director-run-store";
-import { runOneDirectorStep } from "./director-run";
 import { matchingPreview } from "./creation-muse-status";
 import { pilotCancelled, readPilotFailure } from "./muse-pilot-recovery";
 import {
@@ -78,11 +72,7 @@ import {
   type SavedAudienceResearch,
   researchAudience,
 } from "./creation-audience";
-import {
-  performSeriesCommand,
-  readSeriesReceipt,
-  sweepSeries,
-} from "./creation-series";
+import { performSeriesCommand, readSeriesReceipt } from "./creation-series";
 import { randomUUID } from "node:crypto";
 import { readFullScript, readProductionBatches } from "./creation-batches";
 import { Prisma, type GenerationTask } from "@prisma/client";
@@ -168,15 +158,15 @@ import {
 } from "./creation-agent";
 import {
   creationAssets,
-  exportCreationEpisode,
   performCreationCommand,
   storyboardReviewStep,
   pendingSkeletonReview,
 } from "./creation-conversation-production";
+import { latestAssistantExecution } from "./assistant-execution/store";
 import {
-  latestAssistantExecution,
-  readAssistantExecution,
-} from "./assistant-execution/store";
+  CREATION_AGENT_DISABLED_MESSAGE,
+  creationAgentEnabled,
+} from "@/lib/creation-agent-toggle";
 import {
   storyOutlineGate,
   createDirectorSession,
@@ -293,7 +283,17 @@ type TurnOutput = {
 };
 
 const inputOf = (row: GenerationTask) => row.input as unknown as TurnInput;
-const outputOf = (row: GenerationTask) => (row.output ?? {}) as TurnOutput;
+const outputOf = (row: Pick<GenerationTask, "output">) =>
+  (row.output ?? {}) as TurnOutput;
+
+export function creationConversationTaskHasStartedProduction(
+  output: Pick<TurnOutput, "receipt">
+) {
+  const receipt = output.receipt;
+  return Boolean(
+    receipt?.executionId || receipt?.exportTaskId || receipt?.deliveryId
+  );
+}
 
 // 旧讨论没有选题卡。用同一会话的作者原话恢复可见入口，不改历史，也不把旧偏好当新指令。
 function withLegacyTopic(rows: GenerationTask[]): GenerationTask[] {
@@ -1250,6 +1250,7 @@ export async function submitCreationTurn(
   userId: string,
   input: Omit<TurnInput, "userId" | "kind">
 ) {
+  if (!creationAgentEnabled()) throw new Error(CREATION_AGENT_DISABLED_MESSAGE);
   if (
     !isNewThread(input.thread) &&
     !(await readCreationRun(userId, input.thread))
@@ -5479,23 +5480,63 @@ function interruptedOutput(value: GenerationTask["output"], text: string) {
   });
 }
 
-function wakeCreationConversation() {
-  if (runtimeEnabled())
-    void wakeDirector().catch(() => log.error("读取导演计划队列失败"));
-  if (process.env.DIRECTOR_RUNS === "1")
-    void runOneDirectorStep().catch((error) =>
-      log.error("读取导演交付队列失败", error)
+export function wakeCreationConversation() {
+  if (!creationAgentEnabled()) {
+    void stopDisabledCreationConversationTasks().catch((error) =>
+      log.error(
+        "停止已关闭的创作对话任务失败",
+        error instanceof Error ? error.name : "unknown"
+      )
     );
+    // 关闭只停止领取新消息，过期处理中任务仍需按原规则核对并回收。
+    void sweepCreationConversation({ claimPending: false }).catch((error) =>
+      log.error("Agent 会话过期任务回收失败", error)
+    );
+    return;
+  }
   void sweepCreationConversation().catch((error) =>
     log.error("Agent 会话队列读取失败", error)
   );
-  void sweepSeries().catch((error) => log.error("全剧制作队列读取失败", error));
-  void reconcileCreationExports().catch((error) =>
-    log.error("Agent 整集导出队列读取失败", error)
-  );
 }
 
-async function sweepCreationConversation() {
+export async function stopDisabledCreationConversationTasks() {
+  const rows = await prisma.generationTask.findMany({
+    where: {
+      type: "SCRIPT_PARSE",
+      status: "PENDING",
+      input: { path: ["kind"], equals: KIND },
+    },
+    select: { id: true, updatedAt: true, output: true },
+    take: 32,
+  });
+  for (const row of rows) {
+    const output = outputOf(row);
+    if (creationConversationTaskHasStartedProduction(output)) continue;
+    await prisma.generationTask.updateMany({
+      where: {
+        id: row.id,
+        status: "PENDING",
+        updatedAt: row.updatedAt,
+      },
+      data: {
+        status: "FAILED",
+        completedAt: new Date(),
+        output: json({
+          ...output,
+          receipt: {
+            ...output.receipt,
+            text: `${CREATION_AGENT_DISABLED_MESSAGE}。本条消息未继续处理，历史对话仍可读取。`,
+          },
+        }),
+      },
+    });
+  }
+}
+
+export async function sweepCreationConversation(
+  options: { claimPending?: boolean } = {}
+) {
+  const { claimPending = true } = options;
   const expired = await prisma.generationTask.findMany({
     where: {
       type: "SCRIPT_PARSE",
@@ -5561,6 +5602,7 @@ async function sweepCreationConversation() {
       },
     });
   }
+  if (!claimPending) return;
   const rows = await prisma.generationTask.findMany({
     where: {
       type: "SCRIPT_PARSE",
@@ -5577,75 +5619,6 @@ async function sweepCreationConversation() {
     void runCreationTurn(id)
       .catch((error) => log.error("Agent 会话处理失败", error))
       .finally(() => inFlight.delete(id));
-  }
-}
-
-async function reconcileCreationExports() {
-  const rows = await prisma.generationTask.findMany({
-    where: {
-      type: "SCRIPT_PARSE",
-      status: "COMPLETED",
-      AND: [
-        { input: { path: ["kind"], equals: KIND } },
-        { output: { path: ["receipt", "exportAfterVideo"], equals: true } },
-      ],
-    },
-    take: 30,
-    orderBy: { updatedAt: "asc" },
-  });
-  for (const row of rows) {
-    if (inFlight.has(row.id)) continue;
-    inFlight.add(row.id);
-    try {
-      const output = outputOf(row);
-      const { userId, requestId } = inputOf(row);
-      const receipt = output.receipt;
-      if (!receipt?.executionId || !receipt.intent?.episode) {
-        // 旧画板回执缺少批准清单，不能从历史候选推断合成范围。
-        await prisma.generationTask.updateMany({
-          where: { id: row.id, status: "COMPLETED", updatedAt: row.updatedAt },
-          data: {
-            output: json({
-              ...output,
-              receipt: {
-                ...receipt,
-                exportAfterVideo: false,
-                text: "原视频订单保留在画板。请核对本集候选和合成范围。",
-              },
-            }),
-          },
-        });
-        continue;
-      }
-      const video = await readAssistantExecution(userId, receipt.executionId);
-      if (!["completed", "failed", "stopped"].includes(video.status)) continue;
-      let next: CreationReceipt;
-      if (video.status === "completed") {
-        next = await exportCreationEpisode(
-          userId,
-          video.projectId,
-          receipt.intent.episode,
-          requestId
-        );
-      } else {
-        next = {
-          text: `第 ${receipt.intent.episode} 集视频制作已结束，当前未合成整集。 ${video.error ?? ""}`,
-        };
-      }
-      await prisma.generationTask.updateMany({
-        where: { id: row.id, status: "COMPLETED", updatedAt: row.updatedAt },
-        data: {
-          output: json({
-            ...output,
-            receipt: { ...receipt, ...next, exportAfterVideo: false },
-          }),
-        },
-      });
-    } catch (error) {
-      log.error("核对 Agent 整集导出任务失败", error);
-    } finally {
-      inFlight.delete(row.id);
-    }
   }
 }
 

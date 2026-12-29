@@ -29,6 +29,7 @@ import {
 import { productionSnapshot, scenesFor } from "./state";
 import { loadSkills } from "./skills";
 import { lockWritingWorkspace } from "../screenplay/store";
+import { creationAgentEnabled } from "@/lib/creation-agent-toggle";
 
 export function finishTurn(
   receipt: CreationReceipt,
@@ -254,7 +255,8 @@ async function prepare(
 }
 
 export async function wakeDirector() {
-  if (!runtimeEnabled() || !(await available())) return;
+  if (!creationAgentEnabled() || !runtimeEnabled() || !(await available()))
+    return;
   const item = await claim();
   if (!item) return;
   const { userId, id, creationId } = item,

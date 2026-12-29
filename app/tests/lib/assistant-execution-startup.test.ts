@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerNode } from "@/instrumentation-node";
 import { startAssistantExecutionWorker } from "@/services/assistant-execution/worker";
+import { startProductionScheduler } from "@/services/production-scheduler";
 
 vi.mock("@/lib/logger", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -23,6 +24,9 @@ vi.mock("@/services/creation-agent", () => ({
 vi.mock("@/services/creation-conversation", () => ({
   startCreationConversationWorker: vi.fn(),
 }));
+vi.mock("@/services/production-scheduler", () => ({
+  startProductionScheduler: vi.fn(),
+}));
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
@@ -35,7 +39,12 @@ describe("启动恢复仅运行在服务进程", () => {
   });
   it("服务启动注册持久任务扫描", async () => {
     vi.stubEnv("NEXT_PHASE", "phase-production-server");
+    vi.stubEnv(
+      "DATABASE_URL",
+      "postgresql://localhost/ai_comic_verify_startup"
+    );
     await registerNode();
     expect(startAssistantExecutionWorker).toHaveBeenCalledOnce();
+    expect(startProductionScheduler).toHaveBeenCalledOnce();
   });
 });

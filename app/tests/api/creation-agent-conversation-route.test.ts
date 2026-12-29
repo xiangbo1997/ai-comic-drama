@@ -13,11 +13,11 @@ vi.mock("@/services/creation-conversation", () => ({
   submitCreationTurn: vi.fn(),
 }));
 
-import { PATCH } from "@/app/api/creation-agent/conversation/route";
+import { PATCH, POST } from "@/app/api/creation-agent/conversation/route";
 
-const request = (body: unknown) =>
+const request = (body: unknown, method = "PATCH") =>
   new NextRequest("http://localhost/api/creation-agent/conversation", {
-    method: "PATCH",
+    method,
     body: JSON.stringify(body),
   });
 
@@ -78,5 +78,21 @@ describe("creation-agent conversation PATCH", () => {
     expect(await response.json()).toEqual({
       error: "暂时无法保存段长设置，请刷新后重试。",
     });
+  });
+
+  it("创作 Agent 关闭时拒绝新消息但不影响历史读取", async () => {
+    vi.stubEnv("CREATION_AGENT_ENABLED", "0");
+    const response = await POST(
+      request(
+        {
+          thread: "new",
+          requestId: "00000000-0000-4000-8000-000000000001",
+          message: "继续",
+        },
+        "POST"
+      )
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "创作 Agent 已关闭" });
   });
 });

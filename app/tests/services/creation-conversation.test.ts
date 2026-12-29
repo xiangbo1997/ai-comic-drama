@@ -122,8 +122,11 @@ vi.mock("@/services/screenplay/store", () => ({
   confirmWritingRequirements: mocks.confirmWritingRequirements,
 }));
 import {
+  creationConversationTaskHasStartedProduction,
   readCreationConversation,
   runCreationTurn,
+  stopDisabledCreationConversationTasks,
+  sweepCreationConversation,
 } from "@/services/creation-conversation";
 
 const brief = {
@@ -231,6 +234,20 @@ beforeEach(() => {
 });
 
 describe("主 Agent 对话衔接", () => {
+  it("总开关关闭时只结束尚未启动生产的对话", () => {
+    expect(
+      creationConversationTaskHasStartedProduction({
+        receipt: { text: "尚未提交" },
+      })
+    ).toBe(false);
+    for (const field of ["executionId", "exportTaskId", "deliveryId"] as const)
+      expect(
+        creationConversationTaskHasStartedProduction({
+          receipt: { text: "已提交", [field]: "task-1" },
+        })
+      ).toBe(true);
+  });
+
   const reference =
     "我想创作一个微信视频号中老年女频家庭伦理下沉剧，你可以搜索最火的，\n" +
     "### 场1-1\n出场人物：林桂芳、赵强\n林桂芳：这是我的房子，你也要赶我走？\n" +
@@ -3408,4 +3425,114 @@ it("语义分流只读取当前会话和任务，讨论决策不能触发旧的�
   ).toEqual([]);
   expect(receipt.text).toContain("本轮仅讨论");
   expect(mocks.createRun).not.toHaveBeenCalled();
+});
+
+it("关闭创作 Agent 只结束待处理对话，过期处理中任务仍按原规则回收", async () => {
+  const pending = {
+    id: "pending-turn",
+    status: "PENDING",
+    updatedAt: new Date("2026-12-29T03:00:00.000Z"),
+    output: {},
+    input: { kind: "creation_conversation_turn", userId: "owner" },
+  };
+  const processing = {
+    id: "processing-turn",
+    status: "PROCESSING",
+    updatedAt: new Date(),
+    output: { activity: "正在处理" },
+    input: { kind: "creation_conversation_turn", userId: "owner" },
+  };
+  const expired = {
+    id: "expired-turn",
+    status: "PROCESSING",
+    updatedAt: new Date(Date.now() - 20 * 60_000),
+    output: {},
+    input: { kind: "creation_conversation_turn", userId: "owner" },
+  };
+  mocks.history.mockImplementation(
+    async (query: { where: { status: unknown; updatedAt?: unknown } }) =>
+      query.where.status === "PENDING"
+        ? [pending]
+        : query.where.updatedAt
+          ? [expired]
+          : [processing]
+  );
+  mocks.write.mockResolvedValue({ count: 1 });
+
+  await stopDisabledCreationConversationTasks();
+  await sweepCreationConversation({ claimPending: false });
+
+  const updates = mocks.write.mock.calls.map(([call]) => call);
+  expect(updates).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "pending-turn",
+          status: "PENDING",
+        }),
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "expired-turn",
+          status: "PROCESSING",
+        }),
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
+    ])
+  );
+  expect(
+    updates.some(
+      (call: { where?: { id?: string } }) =>
+        call.where?.id === "processing-turn"
+    )
+  ).toBe(false);
+});
+
+it("第一条对话未完成时，扫描不会阻塞第二条对话启动", async () => {
+  const first = {
+    id: "first-turn",
+    status: "PENDING",
+    updatedAt: new Date(),
+    output: {},
+    input: { kind: "creation_conversation_turn", userId: "owner" },
+  };
+  const second = {
+    id: "second-turn",
+    status: "PENDING",
+    updatedAt: new Date(),
+    output: {},
+    input: { kind: "creation_conversation_turn", userId: "owner" },
+  };
+  let releaseFirst!: () => void;
+  mocks.history.mockImplementation(
+    async (query: { where: { status: unknown } }) =>
+      query.where.status === "PENDING" ? [first, second] : []
+  );
+  mocks.turn.mockImplementation(
+    async ({ where }: { where: { id: string } }) => ({
+      input: {
+        userId: "owner",
+        requestId: where.id,
+        thread: where.id,
+        message: where.id === "first-turn" ? "第一条" : "第二条",
+      },
+    })
+  );
+  mocks.chat.mockImplementation(async (messages: unknown) => {
+    if (JSON.stringify(messages).includes("第一条"))
+      await new Promise<void>((resolve) => (releaseFirst = resolve));
+    return "已处理";
+  });
+
+  await sweepCreationConversation();
+  await vi.waitFor(() =>
+    expect(
+      mocks.chat.mock.calls.some(([messages]) =>
+        JSON.stringify(messages).includes("第二条")
+      )
+    ).toBe(true)
+  );
+  await vi.waitFor(() => expect(releaseFirst).toEqual(expect.any(Function)));
+  releaseFirst();
 });
