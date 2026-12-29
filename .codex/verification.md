@@ -4612,3 +4612,12 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 隔离 PostgreSQL 使用 `COMIC_POSTGRES_TEST_URL` 与 `DATABASE_URL` 显式指向 `postgresql://postgres:test-only@127.0.0.1:55489/ai_comic_verify?schema=public`。导演五个此前未加载套件 5 文件 15 项通过，`director-writing` 与 `director-runtime` 2 文件 11 项通过，`creation-series` 14 项通过。关闭 `CREATION_AGENT_ENABLED=0` 的手动全剧模拟从排期、核价、确认、模拟执行器到完成通过 1 项。
 - 尚未调用付费模型。真实页面一句话验证留给 chus。
 - 事故披露：准备隔离库时曾误以未显式覆盖 `DATABASE_URL` 运行 `pnpm prisma migrate deploy`，Prisma 读取了现有 `.env.local`，给既有 `comic` 库应用了仓库已有的 `20261228161000_director_quality_voice` 和 `20261228162000_director_runtime` 两份迁移。迁移只新增导演/语音审片表、DirectorRun projectId 兼容和画板策略字段，没有删除或改写业务数据。之后所有测试均显式使用上面的隔离 URL，未再触碰该库。
+
+## 2026-12-29 step1-director-writing 收尾复核
+
+- 在 `step1-director-writing` 基线上补齐所有写作入口。确认需求按钮、继续按钮、口语确认和模型循环都经统一 `director/gateway.ts` 进入正式剧本队列。增加旧版本口语确认的服务端回读校验，作者改稿后旧确认会失效。
+- 修正导演版本指纹重复哈希问题。`observationVersion` 现在直接传递 `productionSnapshot` 的版本指纹，避免同一快照被网关误判为过期。导演运行时关闭时，已授权的剧本队列仍可排队和完成，导演唤醒仍受 `CREATION_AGENT_ENABLED` 控制。
+- 定向 Vitest 4 文件 171/171 通过。隔离 PostgreSQL `ai_comic_verify`（`127.0.0.1:55489`）写作与运行时 2 文件 11/11 通过，导演 7 套件 26/26 通过，全剧制作 14/14 通过。测试模型为替身，没有付费模型调用。
+- `pnpm exec tsc --noEmit --pretty false`、改动文件 Prettier、ESLint 和 `git diff --check` 通过。`pnpm build` 生成 105 个页面并通过 TypeScript，保留 12 条既有动态文件访问追踪警告。剧本和资产 worker 构建通过。
+- Web、剧本 worker、资产 worker 已重启并保持 active。健康检查和公网健康检查均返回 `ok:true`，版本 `3f59053`。未使用真实写稿模型，页面一句话验证仍留给 chus。
+- 与目标的实现差异。画布讨论稿沿用既有 `persistCanvasDraft/saveCreationWritingEpisode` 导入服务，因为它同时保存创作作品元数据、文字资产和正式工作区归属，随后由 `import_script` 回执和 `start_writing` 继续，避免通用文件导入丢失创作上下文。未改资产、分镜和剧本审核标准。
