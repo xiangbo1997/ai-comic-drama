@@ -25,7 +25,7 @@ export type RecordState = {
   job?: Job;
   notice?: string;
   watch?: string;
-  noProgress?: number;
+  conversation?: { thread: string; sessionId?: string };
 };
 export type Edge = {
   source: string;
@@ -109,29 +109,74 @@ export async function event(
   return receiptId;
 }
 
-/** 写作 worker 与导演共用同一事务时记录回执。没有 watch 的工作区不会被导演接管。 */
+/** 已持有工作区锁。只消费本次委托，作者之后在剧本页的操作不会再次触发汇报。 */
 export async function recordWritingEvent(
   db: Db,
   userId: string,
-  workspaceId: string,
-  action: string,
-  message: string,
-  result: unknown
+  draft: import("@/lib/screenplay/types").WritingSnapshot,
+  job: { id: string; artifactKind: string; action: string }
 ) {
+  if (
+    draft.activeJob ||
+    !["completed", "needs_review", "unknown", "failed"].includes(draft.status)
+  )
+    return;
   const rows = await db.$queryRaw<
     { id: string; checkpoint: RecordState }[]
   >`SELECT id,checkpoint FROM "DirectorRun"
       WHERE "userId"=${userId} AND context->>'kind'='creation-v2'
-        AND checkpoint->>'watch'=${workspaceId} FOR UPDATE`;
-  const receipts: string[] = [];
-  for (const row of rows) {
-    const cp = row.checkpoint;
-    cp.notice = message.slice(0, 500);
-    receipts.push(
-      await event(db, row.id, cp, action, cp.notice, result, "RESULT_RECEIVED")
+        AND checkpoint->>'watch'=${draft.id} ORDER BY id FOR UPDATE`;
+  for (const { id, checkpoint: cp } of rows) {
+    const conversation = cp.conversation;
+    delete cp.watch;
+    delete cp.conversation;
+    if (!conversation) continue;
+    const budget =
+      draft.budgetUsed >= draft.budgetLimit || draft.error?.includes("预算");
+    const candidate = draft.artifacts.some((a) => a.candidate);
+    const stage =
+      job.action === "final_review"
+        ? "全剧终审"
+        : ((
+            {
+              idea: "故事需求",
+              skeleton: "故事骨架",
+              plan: "全剧规划",
+              outline: "分集大纲",
+              beats: "节拍",
+              script: "正文",
+            } as Record<string, string>
+          )[job.artifactKind] ?? "写作");
+    cp.notice =
+      draft.status === "completed"
+        ? "剧本已通过全剧终审。"
+        : stage +
+          (draft.status === "unknown"
+            ? "的调用结果未知，未自动重试。请在剧本页核对原任务和用量。"
+            : candidate
+              ? "已保留修订候选，原稿未变。请在剧本页核对并决定是否采用。"
+              : budget
+                ? "已停下，文字调用额度不足。请核对累计上限后再继续。"
+                : draft.status === "failed"
+                  ? "任务失败。请在剧本页核对模型配置与任务记录后重试。"
+                  : "审核未通过或仍待修订。请在剧本页查看本版审核意见并处理。");
+    const eventId = await event(
+      db,
+      id,
+      cp,
+      "writing_result",
+      cp.notice,
+      {
+        ...conversation,
+        jobId: job.id,
+        workspaceId: draft.id,
+        version: draft.version,
+        status: draft.status,
+      },
+      "RESULT_RECEIVED"
     );
+    await db.$executeRaw`UPDATE "DirectorEvent" SET "nextSteps"='{"due":0}'::jsonb WHERE id=${eventId}`;
   }
-  return receipts;
 }
 export async function readSceneIntents(
   userId: string,

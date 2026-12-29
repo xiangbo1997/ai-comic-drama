@@ -1,3 +1,11 @@
+vi.mock("@/services/director/turn-goal", async (original) => ({
+  ...(await original<typeof import("@/services/director/turn-goal")>()),
+  judgeTurnGoal: async () => ({
+    mode: "discuss",
+    scope: "other",
+    doneWhen: "回答作者问题",
+  }),
+}));
 import { randomUUID } from "node:crypto";
 import { afterAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";

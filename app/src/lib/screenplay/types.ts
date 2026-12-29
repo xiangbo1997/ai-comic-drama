@@ -337,6 +337,8 @@ export interface WritingSnapshot {
   id: string;
   title: string;
   version: number;
+  /** 工作区运行代数。暂停、失败或作者改稿后递增，用于服务端幂等键隔离。 */
+  runEpoch?: number;
   /**
    * 来源工作流。创作 Agent 生成的稿件仍使用同一写作工作区，
    * 但需要在界面中明确说明其上游审核状态，避免被误认为普通空白稿。
@@ -412,6 +414,8 @@ export interface WritingGenerationContext {
   skeletonOptionCount?: number;
   /** 仅创作 Agent 从原问题和作者提交的回合恢复，用于本版修订和候选复审。 */
   agentAnswer?: string;
+  /** 作者针对当前正文提出的具体修改要求，只作为本次候选的约束。 */
+  revisionInstruction?: string;
   revisionIssueNumbers?: number[];
   repairSelection?: WritingRepairSelection;
   reviewingSkeletonCandidate?: SkeletonRevisionDetails;
@@ -466,6 +470,7 @@ export interface WritingJobRequest {
   reviewCandidateRevisionId?: string;
   /** 仅创作 Agent 从原问题和作者提交的回合恢复，用于本版修订和候选复审。 */
   agentAnswer?: string;
+  revisionInstruction?: string;
   revisionIssueNumbers?: number[];
   repairSelection?: WritingRepairSelection;
   scope?: WritingRunScope | null;

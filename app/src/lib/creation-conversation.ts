@@ -199,6 +199,7 @@ export type CreationReceipt = {
 };
 
 export type CreationTurn = {
+  role?: "director";
   id: string;
   message: string;
   choiceReply?: ChoiceReply;

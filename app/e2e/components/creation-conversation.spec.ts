@@ -3362,3 +3362,47 @@ for (const width of [375, 1440])
       expect(posts).toEqual(["confirm_muse_props"]);
     }
   );
+
+for (const width of [375, 1440]) {
+  test(`${width}px 导演汇报独立显示，之前未回答的选择仍能提交`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const data: CreationConversation = {
+      projects: [],
+      nodes: [],
+      run: null,
+      turns: [
+        {
+          id: "55a4166b-9e1b-427b-a463-0586089633fe",
+          message: "讨论人物",
+          status: "ready",
+          receipt: {
+            text: "先定人物。",
+            questions: [
+              { question: "先读谁的戏？", options: ["姐姐", "妹妹"] },
+            ],
+          },
+        },
+        {
+          id: "director-wake:test",
+          role: "director",
+          message: "",
+          status: "ready",
+          receipt: { text: "全剧已通过终审。最该读第1场。" },
+        },
+      ],
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({ json: data })
+    );
+    await page.goto("/creation-conversation.html?project=projectA");
+    const panel = page.getByRole("region", { name: "Agent 对话" });
+    await expect(panel.getByText("导演 · 写作汇报")).toBeVisible();
+    await expect(panel).toContainText("全剧已通过终审");
+    await panel.getByRole("radio", { name: "姐姐" }).check();
+    await expect(
+      panel.getByRole("button", { name: "提交选择", exact: true })
+    ).toBeEnabled();
+  });
+}

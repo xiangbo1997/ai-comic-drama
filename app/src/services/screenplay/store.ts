@@ -196,6 +196,10 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
     plannedRepair: fields.plannedRepair === true,
     agentAnswer:
       typeof fields.agentAnswer === "string" ? fields.agentAnswer : undefined,
+    revisionInstruction:
+      typeof fields.revisionInstruction === "string"
+        ? fields.revisionInstruction
+        : undefined,
     directRepair:
       fields.directRepair === true || fields.skeletonRepair === true,
     candidateId:
@@ -748,6 +752,7 @@ export async function snapshotWritingWorkspace(
     id: w.id,
     title: w.title,
     version: w.version,
+    runEpoch: w.runEpoch,
     origin: w.operationId.startsWith("creation:")
       ? "creation_agent"
       : "writing_workspace",
@@ -2615,6 +2620,7 @@ export async function enqueueWritingJob(
     repairSelection,
     agentAnswer,
     reuseScriptRevisionId,
+    revisionInstruction,
   } = request;
   if (
     reuseScriptRevisionId &&
@@ -2640,7 +2646,7 @@ export async function enqueueWritingJob(
   if (
     request.preserveScript &&
     request.artifactKind === "script" &&
-    !["review", "parse"].includes(request.action) &&
+    !["review", "parse", "revise"].includes(request.action) &&
     snapshot.artifacts.some(
       (a) =>
         a.kind === "script" && a.unitKey === request.unitKey && !!a.revisionId
@@ -2665,6 +2671,7 @@ export async function enqueueWritingJob(
     scope: request.scope ?? null,
     ...(skeletonOptionCount > 1 ? { skeletonOptionCount } : {}),
     ...(agentAnswer ? { agentAnswer } : {}),
+    ...(revisionInstruction ? { revisionInstruction } : {}),
     ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
     ...(repairSelection ? { repairSelection } : {}),
     ...(request.repairBaseReviewId
@@ -2861,6 +2868,11 @@ export async function enqueueWritingJob(
     revising &&
     !revisionIssueNumbers &&
     !repairSelection &&
+    !(
+      revisionInstruction?.trim() &&
+      request.artifactKind === "script" &&
+      request.preserveScript
+    ) &&
     !issues.some((issue) => issue.actionable)
   )
     throw new WritingStoreError(
@@ -2920,11 +2932,15 @@ export async function enqueueWritingJob(
           ? { baseReviewId: target.review.id }
           : {}),
         ...(agentAnswer ? { agentAnswer } : {}),
+        ...(revisionInstruction ? { revisionInstruction } : {}),
         ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
         ...(repairSelection ? { repairSelection } : {}),
         ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),
         ...(plannedRepair ? { plannedRepair: true } : {}),
-        ...((revising && !plannedRepair) || reviewingDirectRepair
+        ...((revising &&
+          !plannedRepair &&
+          !(request.preserveScript && request.artifactKind === "script")) ||
+        reviewingDirectRepair
           ? { directRepair: true }
           : {}),
         auto: !!request.auto,

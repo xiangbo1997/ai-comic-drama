@@ -1,6 +1,5 @@
 import { delegate } from "./tools/delegate";
-import { randomUUID } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import { deliverWritingReport } from "./writing-report";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { checkTextSafety } from "@/lib/content-safety";
@@ -86,7 +85,7 @@ export async function recordTurn(
 ) {
   if (!(await available())) return;
   const snapshot = await productionSnapshot(userId, run);
-  const { state, edges, w } = snapshot;
+  const { state, edges } = snapshot;
   const execution = [
     "write_screenplay",
     "continue_screenplay",
@@ -103,12 +102,9 @@ export async function recordTurn(
     const cp = await readRecord(db, userId, id, true);
     if (cp.sequence !== state.sequence) return;
     await savePlan(db, id, state, edges);
-    if (receipt.writingJobId && w && !failed) {
-      cp.watch = w.id;
-      cp.noProgress = 0;
-    }
     if (intent === "stop" && !failed) {
       delete cp.watch;
+      delete cp.conversation;
       delete cp.job;
       cp.notice = "已停止后续操作，已有任务仍按原单核对。";
     }
@@ -141,8 +137,7 @@ async function claim() {
     >`SELECT r.id,r."userId",r.context->>'creationId' AS "creationId",r.checkpoint FROM "DirectorRun" r
  JOIN "User" u ON u.id=r."userId" AND u.status='ACTIVE'
  WHERE r.context->>'kind'='creation-v2' AND r.status IN ('RUNNING','PENDING')
- AND ((r.checkpoint ? 'job' AND COALESCE((r.checkpoint->'job'->>'until')::bigint,0)<${now})
- OR (r.checkpoint ? 'watch' AND NOT r.checkpoint ? 'job' AND r."updatedAt"<now()-interval '8 seconds'))
+ AND r.checkpoint ? 'job' AND COALESCE((r.checkpoint->'job'->>'until')::bigint,0)<${now}
  ORDER BY (r.checkpoint ? 'job') DESC,r."updatedAt" LIMIT 1 FOR UPDATE OF r SKIP LOCKED`;
     if (!row) return;
     const { id, checkpoint: cp } = row;
@@ -156,55 +151,6 @@ async function claim() {
     if (cp.job) cp.job.until = now + 120000;
     await db.$executeRaw`UPDATE "DirectorRun" SET status='RUNNING',checkpoint=${JSON.stringify(cp)}::jsonb,"updatedAt"=now() WHERE id=${id}`;
     return row;
-  });
-}
-
-async function notifyWritingResult(
-  db: Prisma.TransactionClient,
-  userId: string,
-  creationId: string,
-  message: string
-) {
-  const source = await db.generationTask.findFirst({
-    where: {
-      type: "SCRIPT_PARSE",
-      input: { path: ["kind"], equals: "creation_conversation_turn" },
-      output: { path: ["runId"], equals: creationId },
-    },
-    orderBy: { createdAt: "desc" },
-    select: { input: true },
-  });
-  const input = (source?.input ?? {}) as {
-    userId?: string;
-    thread?: string;
-    sessionId?: string;
-  };
-  if (input.userId !== userId) return;
-  const thread = input.thread ?? creationId;
-  const requestId = `director-wake:${creationId}:${randomUUID()}`;
-  await db.generationTask.create({
-    data: {
-      type: "SCRIPT_PARSE",
-      status: "COMPLETED",
-      startedAt: new Date(),
-      completedAt: new Date(),
-      input: {
-        kind: "creation_conversation_turn",
-        userId,
-        thread,
-        requestId,
-        message: "导演写作回报",
-        ...(input.sessionId && { sessionId: input.sessionId }),
-      },
-      output: {
-        runId: creationId,
-        screenplayIntent: "status",
-        receipt: {
-          text: message,
-          intent: { command: "screenplay" },
-        },
-      },
-    },
   });
 }
 
@@ -304,10 +250,12 @@ async function prepare(
 export async function wakeDirector() {
   if (!creationAgentEnabled() || !runtimeEnabled() || !(await available()))
     return;
+  if (await deliverWritingReport()) return;
   const item = await claim();
   if (!item) return;
   const { userId, id, creationId } = item,
     job = item.checkpoint.job;
+  if (!job) return;
   const run = await readCreationRun(userId, creationId);
   const snapshot = run
     ? await productionSnapshot(userId, run).catch(() => undefined)
@@ -317,28 +265,27 @@ export async function wakeDirector() {
       ? await prepare(userId, run, job, snapshot).catch(() => null)
       : undefined;
   await prisma.$transaction(async (db) => {
+    const current = snapshot?.w
+      ? await lockWritingWorkspace(db, userId, snapshot.w.id)
+      : undefined;
     const cp = await readRecord(db, userId, id, true);
-    if (
-      (!job && cp.sequence !== item.checkpoint.sequence) ||
-      cp.job?.token !== job?.token ||
-      cp.job?.until !== job?.until
-    )
-      return;
+    if (cp.job?.token !== job?.token || cp.job?.until !== job?.until) return;
     if (!run || !snapshot?.w) {
       delete cp.job;
       delete cp.watch;
+      delete cp.conversation;
       cp.notice = "暂时无法核对原稿，未写入。请重新打开原剧本核对。";
       await event(db, id, cp, "blocked", cp.notice, {}, "PAUSED_BY_SYSTEM");
       return;
     }
-    const { w, state, edges } = snapshot;
+    const { w, state } = snapshot;
     if (job) {
       if (!cp.job?.until || cp.job.until < Date.now()) return;
       delete cp.job;
-      const current = await lockWritingWorkspace(db, userId, w.id);
+
       if (
         !draft ||
-        current.version !== w.version ||
+        current?.version !== w.version ||
         snapshot.source !== job.source
       ) {
         cp.notice =
@@ -381,53 +328,6 @@ export async function wakeDirector() {
       );
       return;
     }
-    if (w.activeJob) {
-      await db.$executeRaw`UPDATE "DirectorRun" SET status='PENDING',"updatedAt"=now() WHERE id=${id}`;
-      return;
-    }
-    const done =
-      state.episodes.length > 0 && state.episodes.every((e) => e.ready);
-    cp.noProgress = (cp.noProgress ?? 0) + 1;
-    if (!done && cp.noProgress < 2) {
-      await event(
-        db,
-        id,
-        cp,
-        "inspect",
-        "正在核对写作检查点。",
-        {},
-        "CHECKPOINT_SAVED"
-      );
-      return;
-    }
-    delete cp.watch;
-    const scripts = w.artifacts
-      .filter((artifact) => artifact.kind === "script" && artifact.text.trim())
-      .sort((a, b) => a.unitKey.localeCompare(b.unitKey));
-    const firstScene = scripts[0]?.text.match(/场\s*([0-9]+-[0-9]+)/u)?.[1];
-    const weak = w.finalReview?.issues?.[0];
-    cp.notice = done
-      ? [
-          `写作已到终审，完成 ${state.episodes.length}/${state.episodes.length} 集。`,
-          `最该读${firstScene ? `场${firstScene}` : "开场和结尾"}。`,
-          weak
-            ? `目前最弱的是${weak.location}的${weak.message}，建议${weak.proposedChange}。`
-            : "当前终审没有留下待修问题，建议先通读关键场。",
-        ].join(" ")
-      : "写作暂未完成。" +
-        (w.error || state.stages.script.reason) +
-        " 原稿和任务均已保留，请在剧本页核对后再继续。";
-    await notifyWritingResult(db, userId, creationId, cp.notice);
-    await savePlan(db, id, state, edges);
-    await event(
-      db,
-      id,
-      cp,
-      "writing_handoff",
-      cp.notice,
-      { version: w.version, review: w.finalReview?.id },
-      done ? "USER_NOTIFIED" : "PAUSED_BY_SYSTEM"
-    );
   });
 }
 export async function guardTurn(

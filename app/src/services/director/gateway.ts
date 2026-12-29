@@ -2,23 +2,26 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import type { WritingSnapshot } from "@/lib/screenplay/types";
 import { checkTextSafety } from "@/lib/content-safety";
 import type { directorRequest } from "@/lib/director-production";
+import type { ProductionState } from "@/lib/director-production";
+import type { AgentWritingRequest } from "@/lib/creation-conversation";
 import { readCreationRun } from "../creation-agent";
 import {
   editWritingArtifact,
   enqueueWritingJob,
   lockWritingWorkspace,
-  snapshotWritingWorkspace,
   confirmAndStartWriting,
-  writingFullyReviewed,
+  writingWorkflowSnapshot,
 } from "../screenplay/store";
 import { currentReview, nextWritingStep } from "@/lib/screenplay/contracts";
-import { writingHandoff } from "./tools/writing";
+import { briefDecision, writingHandoff } from "./tools/writing";
 import {
   available,
   beginRun,
   event,
+  readRecord,
   savePlan,
   saveBible,
   saveIntents,
@@ -33,6 +36,8 @@ export type DirectorToolReceipt = {
   workspaceId?: string;
   failure?: string;
   recover?: string;
+  /** 当前版本尚未获得作者确认时，服务端生成一次确认卡。 */
+  confirmation?: AgentWritingRequest;
 };
 type WritingToolName =
   | "start_writing"
@@ -51,9 +56,19 @@ const conflict = (
 ): never => {
   throw new DirectorConflict(message);
 };
+type WritingAuthority = {
+  executionGoal?: boolean;
+  requirementsRevisionId?: string;
+  revisionInstruction?: string;
+  retryCandidateId?: string;
+  episode?: number;
+  thread?: string;
+  sessionId?: string;
+};
 export async function callDirectorTool(
   userId: string,
-  { runId, baseVersion, operation: op }: z.infer<typeof directorRequest>
+  { runId, baseVersion, operation: op }: z.infer<typeof directorRequest>,
+  options: WritingAuthority = {}
 ) {
   const run = await readCreationRun(userId, runId);
   const writingOperation = isWritingToolName(op.name);
@@ -68,9 +83,11 @@ export async function callDirectorTool(
       await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"director:" + userId},0))`;
       const storage = await available(db);
       if (!storage && !writingOperation) return conflict();
+      // 所有同时操作两张表的事务统一先锁工作区，再锁导演记录。
+      const workspace = run.writingWorkspaceId ?? run.result?.screenplayId;
+      if (workspace) await lockWritingWorkspace(db, userId, workspace);
       const id = storage ? await beginRun(db, userId, run) : "";
-      if (run.writingWorkspaceId)
-        await lockWritingWorkspace(db, userId, run.writingWorkspaceId);
+      if (id) await readRecord(db, userId, id, true);
       const { state, w, cp, edges, source } = await productionSnapshot(
         userId,
         run,
@@ -79,7 +96,31 @@ export async function callDirectorTool(
       );
       if (baseVersion !== state.stateVersion) return conflict();
       if (isWritingToolName(op.name)) {
-        return writeDirectorTool(db, userId, run, state.stateVersion, op.name);
+        const result = await writeDirectorTool(
+          db,
+          userId,
+          run.id,
+          w,
+          state,
+          op.name,
+          options
+        );
+        // 与任务一起提交委托，避免快速完成或服务重启导致漏报。查进度不接管手动任务。
+        if (
+          id &&
+          result.status === "queued" &&
+          result.taskId &&
+          result.workspaceId &&
+          options.thread
+        ) {
+          cp.watch = result.workspaceId;
+          cp.conversation = {
+            thread: options.thread,
+            sessionId: options.sessionId,
+          };
+          await event(db, id, cp, op.name, "已提交剧本写作任务。", result);
+        }
+        return result;
       }
       const episode =
         "episode" in op
@@ -197,7 +238,7 @@ export async function callDirectorTool(
       );
       return { status, summary, receiptId, jobId: cp.job?.token };
     },
-    { isolationLevel: "RepeatableRead", timeout: 15000 }
+    { isolationLevel: "ReadCommitted", timeout: 15000 }
   );
 }
 
@@ -205,23 +246,22 @@ export async function callDirectorTool(
 async function writeDirectorTool(
   db: Prisma.TransactionClient,
   userId: string,
-  run: Awaited<ReturnType<typeof readCreationRun>>,
-  _stateVersion: string,
-  name: "start_writing" | "continue_writing" | "import_script" | "revise_script"
+  runId: string,
+  draft: WritingSnapshot | undefined,
+  state: ProductionState,
+  name: WritingToolName,
+  options: WritingAuthority
 ): Promise<DirectorToolReceipt> {
-  const workspaceId = run?.writingWorkspaceId ?? run?.result?.screenplayId;
-  if (!run || !workspaceId)
+  if (!draft)
     return {
       status: "blocked",
-      failure: "当前作品没有正式剧本工作区",
-      recover: "先打开或导入剧本，再继续写作。",
+      failure: "当前作品没有正式剧本工作区。",
+      recover: "请先导入剧本。",
     };
-  const draft = await snapshotWritingWorkspace(db, userId, workspaceId);
-  const base = {
-    version: draft.version,
-    workspaceId,
-  };
-  if (draft.activeJob)
+  const workspaceId = draft.id;
+  const base = { version: draft.version, workspaceId };
+  const allowed = state.allowedActions.some((a) => a.tool === name);
+  if (draft.activeJob?.id)
     return { ...base, status: "in_progress", taskId: draft.activeJob.id };
   if (
     draft.status === "unknown" ||
@@ -233,115 +273,135 @@ async function writeDirectorTool(
       failure: "上次文字调用结果未知，已停在原任务，未自动重试。",
       recover: "请先在剧本页核对原任务和用量。",
     };
+  if (!allowed) {
+    const reason = state.blockedActions.find((a) => a.tool === name);
+    return {
+      ...base,
+      status: "blocked",
+      failure: reason?.reason ?? "当前阶段不允许这项写作操作。",
+      recover: reason?.recover,
+    };
+  }
+  const idea = draft.artifacts.find((a) => a.kind === "idea");
+  if (
+    name === "start_writing" &&
+    (!options.executionGoal ||
+      !idea?.revisionId ||
+      options.requirementsRevisionId !== idea.revisionId)
+  ) {
+    const notice = briefDecision(runId, draft);
+    return {
+      ...base,
+      status: "blocked",
+      failure: "需要作者确认当前故事需求。",
+      recover: notice.title + "\n" + notice.text,
+      confirmation: notice.request,
+    };
+  }
+  if (!options.executionGoal)
+    return {
+      ...base,
+      status: "blocked",
+      failure: "请先明确是否要执行这项写作操作。",
+    };
   if (name === "import_script")
     return {
       ...base,
       status: "done",
-      failure: undefined,
       recover: "画布正文已在正式工作区，后续沿用原文继续。",
     };
-  if (writingFullyReviewed(draft))
-    return { ...base, status: "done", recover: "当前正文已通过全剧终审。" };
-  if (name === "start_writing") {
-    const idea = draft.artifacts.find((artifact) => artifact.kind === "idea");
-    if (!idea?.revisionId || idea.stale)
+  const submitted = (snapshot: WritingSnapshot): DirectorToolReceipt => {
+    const taskId = snapshot.activeJob?.id;
+    return taskId
+      ? { ...base, version: snapshot.version, status: "queued", taskId }
+      : {
+          ...base,
+          version: snapshot.version,
+          status: "blocked",
+          failure: "没有取得写作任务编号。",
+          recover: "请刷新剧本页核对任务状态后再继续。",
+        };
+  };
+  const expectedVersion = draft.version;
+  const idempotencyKey = `director-${name}:${workspaceId}:${draft.version}:${draft.runEpoch}`;
+  const preserveScript = draft.artifacts.some(
+    (a) => a.kind === "script" && !!a.revisionId
+  );
+  if (
+    name === "start_writing" &&
+    idea &&
+    draft.requirementsBaseline?.revisionId !== idea.revisionId
+  ) {
+    return submitted(
+      currentReview(idea)
+        ? await confirmAndStartWriting(db, userId, workspaceId, {
+            expectedVersion,
+            revisionId: idea.revisionId,
+          })
+        : await enqueueWritingJob(db, userId, workspaceId, {
+            action: "review",
+            artifactKind: "idea",
+            unitKey: "global",
+            confirmRequirements: true,
+            completeAfterConfirmation: true,
+            expectedVersion,
+            idempotencyKey,
+            preserveScript,
+          })
+    );
+  }
+  const step = nextWritingStep(writingWorkflowSnapshot(draft));
+  if (name === "revise_script") {
+    const scripts = draft.artifacts.filter(
+      (a) => a.kind === "script" && !!a.revisionId
+    );
+    const script = options.episode
+      ? scripts.find((a) => a.unitKey === "episode-" + options.episode)
+      : scripts.length === 1
+        ? scripts[0]
+        : undefined;
+    const approvedRetry =
+      !!options.retryCandidateId &&
+      script?.candidate?.revisionId === options.retryCandidateId &&
+      script.candidate.content.rejectedDraft === true;
+    if (
+      !script ||
+      script.locked ||
+      script.confirmed ||
+      (script.candidate && !approvedRetry)
+    )
       return {
         ...base,
         status: "blocked",
-        failure: "当前故事需求版本不可用。",
-        recover: "重新读取需求后再开始。",
+        failure: "请核对要修订的集数、待选候选和人工锁定状态。",
       };
-    if (draft.requirementsBaseline?.revisionId !== idea.revisionId) {
-      if (currentReview(idea)) {
-        const confirmed = await confirmAndStartWriting(
-          db,
-          userId,
-          workspaceId,
-          {
-            expectedVersion: draft.version,
-            revisionId: idea.revisionId,
-          }
-        );
-        return {
-          ...base,
-          status: "queued",
-          taskId: confirmed.activeJob?.id,
-          version: confirmed.version,
-        };
-      }
-      const request = {
-        action: "review" as const,
-        artifactKind: "idea" as const,
-        unitKey: "global",
-        confirmRequirements: true,
-        completeAfterConfirmation: true,
-      };
-      const queued = await enqueueWritingJob(db, userId, workspaceId, {
-        ...request,
-        expectedVersion: draft.version,
-        auto: false,
-        idempotencyKey: `director-start:${workspaceId}:${idea.revisionId}`,
-      });
-      return {
-        ...base,
-        status: "queued",
-        taskId: queued.activeJob?.id,
-        version: queued.version,
-      };
-    }
+    return submitted(
+      await enqueueWritingJob(db, userId, workspaceId, {
+        action: "revise",
+        artifactKind: "script",
+        unitKey: script.unitKey,
+        expectedVersion,
+        idempotencyKey,
+        revisionInstruction: options.revisionInstruction,
+        auto: true,
+        preserveScript: !approvedRetry,
+      })
+    );
   }
-  if (name === "continue_writing" && !draft.requirementsBaseline?.revisionId)
+  if (!step)
     return {
       ...base,
       status: "blocked",
-      failure: "故事需求还没有确认，不能直接续写正文。",
-      recover: "先核对当前需求版本，再按这版开始写作。",
-    };
-  const workflow =
-    nextWritingStep(draft) ??
-    (name === "revise_script"
-      ? (() => {
-          const script = draft.artifacts.find(
-            (artifact) => artifact.kind === "script" && artifact.revisionId
-          );
-          return script?.review?.status === "needs_review"
-            ? {
-                action: "revise" as const,
-                artifactKind: "script" as const,
-                unitKey: script.unitKey,
-              }
-            : null;
-        })()
-      : null);
-  if (!workflow)
-    return {
-      ...base,
-      status: "blocked",
-      failure: draft.error || writingHandoff(draft).reason,
+      failure: writingHandoff(draft).reason,
       recover: "请查看当前审核意见、候选或人工锁定状态。",
     };
-  if (name === "revise_script" && workflow.artifactKind !== "script")
-    return {
-      ...base,
-      status: "blocked",
-      failure: "当前下一步不是正文修订。",
-      recover: "先完成上游阶段，再修订正文。",
-    };
-  const queued = await enqueueWritingJob(db, userId, workspaceId, {
-    ...workflow,
-    expectedVersion: draft.version,
-    auto: true,
-    ...(name !== "revise_script" && {
-      preserveScript: draft.artifacts.some(
-        (artifact) => artifact.kind === "script" && !!artifact.revisionId
-      ),
-    }),
-    idempotencyKey: `director-${name}:${workspaceId}:${draft.version}`,
-  });
-  return {
-    ...base,
-    status: "queued",
-    taskId: queued.activeJob?.id,
-    version: queued.version,
-  };
+  return submitted(
+    await enqueueWritingJob(db, userId, workspaceId, {
+      ...step,
+      expectedVersion,
+      idempotencyKey,
+      auto: true,
+      preserveScript,
+    })
+  );
 }

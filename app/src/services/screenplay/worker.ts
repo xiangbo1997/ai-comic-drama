@@ -154,6 +154,12 @@ export async function recoverWritingLeases(userId?: string) {
             version: { increment: 1 },
           },
         });
+        await recordWritingEvent(
+          tx,
+          job.userId,
+          await snapshotWritingWorkspace(tx, job.userId, job.workspaceId),
+          job
+        );
       }
       return null;
     });
@@ -331,6 +337,11 @@ export async function commitWritingResult(
       const savedDependencies = job.dependenciesHash;
       const scopedCandidate =
         (scopedRevision || plannedRepair) && !repairedDraft;
+      // 导入稿和作者定向修订仅生成候选，不能由自动审核替作者采用。
+      const scriptCandidate =
+        preserveScript &&
+        job.artifactKind === "script" &&
+        job.action === "revise";
       const planningRevision =
         job.action === "revise" &&
         job.artifactKind === "plan" &&
@@ -409,6 +420,7 @@ export async function commitWritingResult(
                 candidate ||
                 !!alternatives ||
                 !!scopedCandidate ||
+                scriptCandidate ||
                 planningRevision ||
                 requirementsCandidate,
             },
@@ -490,6 +502,7 @@ export async function commitWritingResult(
         !candidate &&
         !alternatives &&
         !scopedCandidate &&
+        !scriptCandidate &&
         !planningRevision &&
         !requirementsCandidate &&
         !candidateId
@@ -544,24 +557,12 @@ export async function commitWritingResult(
         },
       });
       const after = await snapshotWritingWorkspace(tx, w.userId, w.id);
-      await recordWritingEvent(
-        tx,
-        w.userId,
-        w.id,
-        "writing_result",
-        after.status === "completed"
-          ? "剧本已完成全剧终审。"
-          : after.status === "needs_review"
-            ? after.error || "剧本已停在待修，请核对审核意见。"
-            : after.error || "剧本写作结果已保存。",
-        {
-          jobId: job.id,
-          taskId: job.id,
-          status: after.status,
-          revisionId,
-          activeJobId: after.activeJob?.id,
-        }
-      );
+      // 后续入队和状态变更全部结束后才判断是否真正停下。
+      const finish = async () => {
+        const saved = await snapshotWritingWorkspace(tx, w.userId, w.id);
+        await recordWritingEvent(tx, w.userId, saved, job);
+        return saved;
+      };
       // 只对授权的同一需求版本生效。暂停或换稿时仍走原来的冲突处理。
       if (
         confirmRequirements &&
@@ -620,7 +621,7 @@ export async function commitWritingResult(
           where: { id: w.id },
           data: { status: "needs_review", error },
         });
-        return snapshotWritingWorkspace(tx, w.userId, w.id);
+        return finish();
       }
       const candidateReviewId =
         scopedCandidate &&
@@ -639,6 +640,7 @@ export async function commitWritingResult(
         !alternatives &&
         !candidateId &&
         !requirementsCandidate &&
+        !scriptCandidate &&
         (repairedDraft ||
           candidateReviewId ||
           reviewPlan ||
@@ -734,7 +736,9 @@ export async function commitWritingResult(
             status:
               job.action === "final_review" && autoFinished(after)
                 ? "completed"
-                : alternatives ||
+                : scriptCandidate ||
+                    requirementsCandidate ||
+                    alternatives ||
                     scopedRevision ||
                     planningRevision ||
                     candidateId ||
@@ -744,7 +748,7 @@ export async function commitWritingResult(
                   : "idle",
           },
         });
-      return snapshotWritingWorkspace(tx, w.userId, w.id);
+      return finish();
     },
     { timeout: 20000 }
   );
@@ -849,6 +853,7 @@ export async function runOneWritingJob(userId?: string) {
     reuseScriptRevisionId,
     repairSelection,
     agentAnswer,
+    revisionInstruction,
   } = readWritingRevisionJob(job.snapshot);
   const revisingSkeleton =
     job.action === "revise" && job.artifactKind === "skeleton";
@@ -887,6 +892,7 @@ export async function runOneWritingJob(userId?: string) {
       context.revisionIssueNumbers = revisionIssueNumbers;
     if (repairSelection) context.repairSelection = repairSelection;
     if (agentAnswer) context.agentAnswer = agentAnswer;
+    if (revisionInstruction) context.revisionInstruction = revisionInstruction;
     if (reuseScriptRevisionId) {
       // 复用失败也不能退回模型重写。提交仍由原事务核对版本、审核、人工锁和停止状态。
       const saved = await findRecheckedScript(
@@ -1177,19 +1183,7 @@ export async function runOneWritingJob(userId?: string) {
           },
         });
       const after = await snapshotWritingWorkspace(tx, w.userId, w.id);
-      await recordWritingEvent(
-        tx,
-        w.userId,
-        w.id,
-        "writing_result",
-        safeMessage,
-        {
-          jobId: job.id,
-          taskId: job.id,
-          status: after.status,
-          error: safeMessage,
-        }
-      );
+      await recordWritingEvent(tx, w.userId, after, job);
     });
   } finally {
     clearInterval(timer);

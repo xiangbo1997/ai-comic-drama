@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   single: vi.fn(),
   chat: vi.fn(),
   decision: vi.fn(),
+  goal: vi.fn(),
   resolveConfig: vi.fn(),
   searchConfig: vi.fn(),
   search: vi.fn(),
@@ -92,9 +93,11 @@ vi.mock("@/lib/ai-config", () => ({
 }));
 vi.mock("@/services/ai", () => ({
   chatCompletion: (messages: unknown, options: { maxTokens?: number }) =>
-    options.maxTokens === 700
-      ? mocks.decision(messages, options)
-      : mocks.chat(messages, options),
+    options.maxTokens === 150
+      ? mocks.goal()
+      : options.maxTokens === 700
+        ? mocks.decision(messages, options)
+        : mocks.chat(messages, options),
   LONG_FORM_LLM_TIMEOUT_MS: 300_000,
 }));
 vi.mock("@/services/creation-agent", () => ({
@@ -161,6 +164,15 @@ const current = {
   },
 };
 
+function writingGoal() {
+  mocks.goal.mockResolvedValue(
+    JSON.stringify({
+      mode: "execute",
+      scope: "writing",
+      doneWhen: "获得写作任务或决定卡",
+    })
+  );
+}
 function classify(intent: string, fields = {}) {
   mocks.decision.mockResolvedValueOnce(
     JSON.stringify({ intent, confidence: 0.99, ...fields })
@@ -188,6 +200,13 @@ async function send(message: string, extra = {}) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.goal.mockResolvedValue(
+    JSON.stringify({
+      mode: "discuss",
+      scope: "other",
+      doneWhen: "回答作者问题",
+    })
+  );
   mocks.decision.mockResolvedValue('{"intent":"discussion","confidence":0.99}');
   mocks.scripts.mockResolvedValue([]);
   mocks.assets.mockResolvedValue([]);
@@ -537,6 +556,7 @@ describe("主 Agent 对话衔接", () => {
       completedEpisodes: 0,
       retry: { phase: "planning", token: "retry-token" },
     });
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"continue_screenplay","episodeCount":10,"episode":null,"confidence":0.99}'
     );
@@ -566,6 +586,7 @@ describe("主 Agent 对话衔接", () => {
       completedEpisodes: 0,
       retry: { phase: "writing", token: "retry-token" },
     });
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"continue_screenplay","episodeCount":10,"episode":null,"confidence":0.99}'
     );
@@ -750,7 +771,8 @@ describe("主 Agent 对话衔接", () => {
     const renewals = mocks.write.mock.calls.filter(
       ([call]) => call.data.updatedAt
     );
-    expect(renewals).toHaveLength(3);
+    expect(renewals).toHaveLength(4);
+    expect(renewals.shift()![0].data.output.turnGoal.mode).toBe("discuss");
     expect(renewals[0][0].data.output.activity).toContain("分析");
     expect(renewals[2][0].where).toMatchObject({
       id: "turn",
@@ -1308,6 +1330,7 @@ describe("主 Agent 对话衔接", () => {
     expect(mocks.createRun).not.toHaveBeenCalled();
   });
   it("剧本撰写入口只创建正式工作区，不启动旧的成片制作", async () => {
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"write_screenplay","confidence":0.98}'
     );
@@ -1354,6 +1377,7 @@ describe("主 Agent 对话衔接", () => {
       workflow: "screenplay",
       writingWorkspaceId: "workspace",
     });
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"rewrite_screenplay","episodeCount":null,"episode":null,"confidence":0.98}'
     );
@@ -1463,6 +1487,7 @@ describe("主 Agent 对话衔接", () => {
     expect(mocks.single).not.toHaveBeenCalled();
   });
   it("每轮创作对话持久化主导演阶段和计划状态", async () => {
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"rewrite_screenplay","confidence":0.98}'
     );
@@ -1588,6 +1613,7 @@ describe("主 Agent 对话衔接", () => {
   });
 
   it("明确的重写剧本指令启动新创作任务并保留原稿", async () => {
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"rewrite_screenplay","confidence":0.98}'
     );
@@ -1618,6 +1644,7 @@ describe("主 Agent 对话衔接", () => {
   });
 
   it("重写请求会把保留项、改变项和预算上限传入新稿需求", async () => {
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"rewrite_screenplay","confidence":0.98}'
     );
@@ -1657,6 +1684,7 @@ describe("主 Agent 对话衔接", () => {
       modelId: "model",
       writingWorkspaceId: "workspace",
     });
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"rewrite_screenplay","episodeCount":null,"episode":null,"confidence":0.98}'
     );
@@ -1672,6 +1700,7 @@ describe("主 Agent 对话衔接", () => {
   });
 
   it("重写指定单集时给出可执行范围提示，不静默改写全剧", async () => {
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"rewrite_screenplay","confidence":0.98,"episode":3}'
     );
@@ -2338,6 +2367,7 @@ it("从当前制作副本重新提取。只有绑定计划编号的核价操作�
 });
 
 it("原项目明确写完20集时进入独立的连续写作，不走整剧制作或单次对话", async () => {
+  writingGoal();
   mocks.decision.mockResolvedValue(
     '{"intent":"write_screenplay","confidence":0.98,"episodeCount":20}'
   );
@@ -2377,6 +2407,7 @@ it("识别先写完整剧本再全剧审核修复的自然语言，不启动成�
     configId: "config",
     modelId: "old",
   });
+  writingGoal();
   mocks.decision.mockResolvedValue(
     '{"intent":"write_screenplay","episodeCount":10,"episode":null,"confidence":0.99}'
   );
@@ -2435,6 +2466,7 @@ it("主 Agent 受众检索只发送公开口径并附来源，按受众完善现
   expect(result.receipt.text).toContain("https://example.com/study");
   expect(mocks.createRun).not.toHaveBeenCalled();
   mocks.createRun.mockResolvedValue(writing);
+  writingGoal();
   mocks.decision.mockResolvedValue(
     '{"intent":"write_screenplay","episodeCount":20,"confidence":0.99}'
   );
@@ -2707,6 +2739,7 @@ it("长剧分组独立审读同一份全剧，拒绝漏维及重复维度", asyn
 });
 
 it("连写指令同时包含检索、受众和复审时保留整条委托，只启动独立剧本", async () => {
+  writingGoal();
   mocks.decision.mockResolvedValue(
     '{"intent":"write_screenplay","confidence":0.98,"episodeCount":20}'
   );
@@ -3060,6 +3093,7 @@ describe("由作者提交待定问题", () => {
     expect(mocks.createRun).not.toHaveBeenCalled();
   });
   it("创建项目时有待定问题，先提问不调度", async () => {
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"write_screenplay","confidence":0.98}'
     );
@@ -3122,6 +3156,7 @@ it.each(["继续", "确认", "可以"])(
 );
 
 it("新项目先询问未决选择，保留十集连续写作目标，明确启动后才写作", async () => {
+  writingGoal();
   mocks.decision.mockResolvedValue(
     '{"intent":"write_screenplay","confidence":0.98,"episodeCount":10}'
   );
@@ -3183,6 +3218,7 @@ it.each(["先把剧本写完就行", "继续，先完成全部剧本"])(
       serialProgress: "连续写作中",
       completedEpisodes: 3,
     });
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"continue_screenplay","episodeCount":10,"episode":null,"confidence":0.98}'
     );
@@ -3249,6 +3285,7 @@ describe("主 Agent 按任务和语义决定续写范围", () => {
     { status: "unknown" },
   ])("否定重写时不重开任务 $status", async (state) => {
     mocks.readRun.mockResolvedValue({ ...currentSerial, ...state });
+    writingGoal();
     mocks.decision.mockResolvedValue(
       '{"intent":"continue_screenplay","confidence":0.96}'
     );
@@ -3273,6 +3310,7 @@ describe("主 Agent 按任务和语义决定续写范围", () => {
       status: "failed",
       retry: { token: "live" },
     });
+    writingGoal();
     mocks.decision.mockResolvedValue(
       JSON.stringify({
         intent: "continue_screenplay",
@@ -3339,6 +3377,7 @@ it("剧本工作区尚未建立时，重写也不能启动制作任务", async (
     workflow: "screenplay",
     serialProgress: "还没有工作区",
   });
+  writingGoal();
   mocks.decision.mockResolvedValue(
     '{"intent":"rewrite_screenplay","confidence":0.99}'
   );

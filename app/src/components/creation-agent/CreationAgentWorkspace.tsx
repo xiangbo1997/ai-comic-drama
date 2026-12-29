@@ -288,7 +288,7 @@ function AccountWorkspace({
     };
   }, [thread, sessionId, refreshToken]);
 
-  const last = snapshot?.turns.at(-1);
+  const last = snapshot?.turns.findLast((turn) => turn.role !== "director");
   const notice = snapshot?.writingNotice;
   const latestChoice = pendingTurn?.choiceReply?.turnId;
   const requirementsState = run?.requirementsState;
@@ -1404,7 +1404,11 @@ function AccountWorkspace({
                 </div>
               ) : (
                 <div key={turn.id} className="space-y-4">
-                  <SentMessage message={turn.message} />
+                  {turn.role === "director" ? (
+                    <p className="text-xs text-sky-200">导演 · 写作汇报</p>
+                  ) : (
+                    <SentMessage message={turn.message} />
+                  )}
                   <div
                     ref={
                       (latestChoice ?? last?.id) === turn.id

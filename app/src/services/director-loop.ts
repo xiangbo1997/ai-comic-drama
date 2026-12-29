@@ -44,6 +44,17 @@ const label: Record<Tool["tool"], string> = {
   read_delivery: "正在核对交付进度",
 };
 export type Observation = Tool & { result: unknown };
+export type LoopSegment = {
+  observations: LoopObservation[];
+  stalled: number;
+  retry?: boolean;
+};
+export class LoopPaused extends Error {
+  constructor(readonly segment: LoopSegment) {
+    super("segment_paused");
+  }
+}
+export class LoopBlocked extends Error {}
 export async function directorLoop(
   decide: (
     observations: LoopObservation[],
@@ -53,15 +64,28 @@ export async function directorLoop(
   checkpoint: (activity: string, tool: string) => Promise<void>,
   now = Date.now,
   version?: () => Promise<string>,
-  act?: (tool: WriteTool["tool"]) => Promise<unknown>
+  act?: (tool: WriteTool["tool"]) => Promise<unknown>,
+  resume?: LoopSegment
 ) {
   const limit = now() + 90000;
-  const observations: LoopObservation[] = [];
+  const observations: LoopObservation[] = [...(resume?.observations ?? [])];
   const seen = new Map<string, string>();
   for (let step = 0; step < 6; step++) {
     const remaining = limit - now();
     if (remaining < 1000) break;
-    const text = await decide(observations, remaining);
+    let text: string;
+    try {
+      text = await decide(observations, remaining);
+    } catch (error) {
+      if (
+        resume &&
+        (now() >= limit - 1000 ||
+          (error instanceof Error && /timeout/i.test(error.message)))
+      )
+        break;
+      throw error;
+    }
+    if (now() >= limit) break;
     let value: unknown;
     try {
       value = JSON.parse(
@@ -73,7 +97,7 @@ export async function directorLoop(
     if (!value || typeof value !== "object") return text;
     const write = writeTool.safeParse(value);
     if (write.success) {
-      if (!act || step === 5 || now() >= limit) break;
+      if (!act || now() >= limit) break;
       const key = write.data.tool;
       const state = (await version?.()) ?? "";
       if (seen.get(key) === state) break;
@@ -82,10 +106,11 @@ export async function directorLoop(
       observations.push({ tool: key, result: await act(key) });
       continue;
     }
-    const finish = finishTool.safeParse(value);
+    const finish =
+      "tool" in value ? { success: false } : finishTool.safeParse(value);
     if (finish.success) return text;
     const parsed = readTool.safeParse(value);
-    if (!parsed.success || step === 5 || now() >= limit) break;
+    if (!parsed.success || now() >= limit) break;
     const call = parsed.data;
     const key = call.tool + ":" + call.episode;
     const state = (await version?.()) ?? "";
@@ -94,6 +119,25 @@ export async function directorLoop(
     await checkpoint(label[call.tool], call.tool);
     const result = await observe(call);
     observations.push({ ...call, result });
+  }
+  if (resume) {
+    // 重复读取同一份资料不算进展。保存最近结果，重启后继续同一目标。
+    const known = new Set(
+      resume.observations.map((item) => JSON.stringify(item))
+    );
+    const fresh = observations
+      .slice(resume.observations.length)
+      .filter((item) => !known.has(JSON.stringify(item)));
+    const stalled = fresh.length ? 0 : resume.stalled + 1;
+    if (stalled >= 2)
+      throw new LoopBlocked(
+        "连续两段未取得新资料或写作回执，请核对剧本版本与任务状态后再试。"
+      );
+    throw new LoopPaused({
+      ...resume,
+      observations: [...resume.observations, ...fresh].slice(-12),
+      stalled,
+    });
   }
   return JSON.stringify({
     intent: "clarify",

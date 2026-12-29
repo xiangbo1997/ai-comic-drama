@@ -10,6 +10,17 @@ import {
 import { generatePrivateShotVideo } from "@/services/assets/shot-video";
 import { savePrivateAssetImage } from "@/services/assets/private-media";
 import { performCreationCommand } from "@/services/creation-conversation-production";
+const registeredGoal = vi.hoisted(() =>
+  vi.fn(async () => ({
+    mode: "discuss",
+    scope: "other",
+    doneWhen: "回答作者问题",
+  }))
+);
+vi.mock("@/services/director/turn-goal", async (original) => ({
+  ...(await original<typeof import("@/services/director/turn-goal")>()),
+  judgeTurnGoal: registeredGoal,
+}));
 import { randomUUID } from "node:crypto";
 import { afterAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -1014,6 +1025,11 @@ it("旧选择卡的弹性范围随全十集委托进入工作区，写齐后仅�
   const events: string[] = [];
   const guidance: boolean[] = [];
   let reviews = 0;
+  registeredGoal.mockResolvedValueOnce({
+    mode: "execute",
+    scope: "writing",
+    doneWhen: "提交写作任务或展示决定卡",
+  });
   vi.mocked(chatCompletion).mockImplementation(async (messages) => {
     const data = JSON.parse(String(messages[1].content));
     if (data.currentProject && data.authorMessage)

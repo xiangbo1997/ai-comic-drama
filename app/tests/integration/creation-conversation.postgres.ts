@@ -2,6 +2,17 @@ import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
 import { stableHash } from "@/lib/stable-hash";
 import { writingRequestMessages } from "@/lib/creation-conversation";
 import { approveWritingDraft } from "../fixtures/screenplay-requirements";
+const registeredGoal = vi.hoisted(() =>
+  vi.fn(async () => ({
+    mode: "discuss",
+    scope: "other",
+    doneWhen: "回答作者问题",
+  }))
+);
+vi.mock("@/services/director/turn-goal", async (original) => ({
+  ...(await original<typeof import("@/services/director/turn-goal")>()),
+  judgeTurnGoal: registeredGoal,
+}));
 import { randomUUID } from "node:crypto";
 import { afterAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -86,6 +97,11 @@ it("同账号新项目采纳建议时只提交本剧上下文，完整风格说�
               brief: { title: "旧剧标题", style: "旧剧风格" },
             },
     })),
+  });
+  registeredGoal.mockResolvedValueOnce({
+    mode: "execute",
+    scope: "writing",
+    doneWhen: "提交写作任务或展示决定卡",
   });
   classify.mockClear();
   classify
@@ -1473,7 +1489,18 @@ it("单集画布续写按已确认需求接续，骨架审核截断可定位，�
   await expect.poll(async () => (await read()).run?.status).toBe("ready");
   const ws = (await read()).run!.writingWorkspaceId!;
   const state = () => readWritingWorkspace(userId, ws);
-  const send = async (message: string, intent = "continue_screenplay") => {
+  const send = async (
+    message: string,
+    intent = "continue_screenplay",
+    status = "ready"
+  ) => {
+    if (intent === "continue_screenplay")
+      registeredGoal.mockResolvedValueOnce({
+        mode: "execute",
+        scope: "writing",
+        doneWhen: "提交写作任务或展示决定卡",
+      });
+
     classify.mockResolvedValueOnce(
       JSON.stringify({ intent, confidence: 0.99 })
     );
@@ -1483,7 +1510,7 @@ it("单集画布续写按已确认需求接续，骨架审核截断可定位，�
       .poll(
         async () => (await read()).turns.find((t) => t.id === requestId)?.status
       )
-      .toBe("ready");
+      .toBe(status);
     return (await read()).turns.at(-1)!.receipt!.text;
   };
   vi.stubEnv("SCREENPLAY_WRITING_ENABLED", "true");
@@ -1540,7 +1567,9 @@ it("单集画布续写按已确认需求接续，骨架审核截断可定位，�
       upstream: "skeleton",
       unknownJob: { id: retryJob.id },
     });
-    await send("把剩下的补齐");
+    expect(
+      await send("把剩下的补齐", "continue_screenplay", "failed")
+    ).toContain("未知");
     expect((await state()).activeJob).toBeNull();
     await acknowledgeWritingUnknown(userId, ws, {
       expectedVersion: unknown!.scriptReview!.version,

@@ -107,3 +107,38 @@ it("新对话每轮只保留一个决定和模型给出的推荐，旧卡仍可�
   ).toEqual([questions[0]]);
   expect(formatChoiceReply(questions, [0, 1])).toContain("是否留白？ 交代清楚");
 });
+
+it("90 秒分段保留已读资料，连续两段无进展时受阻", async () => {
+  let now = 0;
+  const decide = vi.fn(async () => order);
+  const first = await directorLoop(
+    decide,
+    async () => {
+      now = 90001;
+      return "正文";
+    },
+    vi.fn(),
+    () => now,
+    undefined,
+    undefined,
+    { observations: [], stalled: 0 }
+  ).catch((e) => e);
+  expect(first.segment.observations[0].result).toBe("正文");
+  const advance = async (segment: typeof first.segment) =>
+    directorLoop(
+      async (history) => {
+        expect(history[0].result).toBe("正文");
+        now += 91000;
+        return done;
+      },
+      vi.fn(),
+      vi.fn(),
+      () => now,
+      undefined,
+      undefined,
+      segment
+    );
+  const second = await advance(first.segment).catch((e) => e);
+  expect(second.segment.stalled).toBe(1);
+  await expect(advance(second.segment)).rejects.toThrow("连续两段");
+});

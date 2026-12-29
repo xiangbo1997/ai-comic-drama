@@ -73,7 +73,17 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
         "需求修订候选已保留，请打开故事需求，核对改动后选择是否采用。"
       );
     const step = creationRequirementsStep(draft);
-    if (!idea || !["confirm", "retry"].includes(step.state))
+    // 未通过的版本可以重新送审，仍须通过审核才能建立基准。
+    if (
+      !idea ||
+      (!["confirm", "retry"].includes(step.state) &&
+        !(
+          idea.revisionId &&
+          !idea.stale &&
+          idea.review?.status === "needs_review" &&
+          !draft.requirementsBaseline
+        ))
+    )
       return blocked(step.text);
     if (idea.locked) return blocked("故事需求已锁定，请检查锁定状态再确认。");
   }
@@ -101,6 +111,8 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
         : "确认后先审核这版需求，通过后自动写到全剧终审。",
     };
   }
+  if (draft.artifacts.some((a) => a.kind === "script" && a.candidate))
+    return blocked("已保留正文修订候选，请在剧本页选择是否采用。");
   if (!nextWritingStep(draft))
     return blocked(draft.error || "请核对当前审核意见或待选候选后继续。");
   return {
@@ -146,7 +158,7 @@ export function briefDecision(
           spec.targetEpisodeSeconds +
           " 秒"
         : "",
-      premise.slice(0, 220) + (premise.length > 220 ? "…" : ""),
+      premise,
       handoff.reason,
       script
         ? "沿用现有正文，先补齐骨架和规划。需要改动原文会停下来请你核对。"

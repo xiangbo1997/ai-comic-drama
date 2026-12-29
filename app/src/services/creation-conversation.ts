@@ -26,7 +26,19 @@ import {
   prepareEpisode,
   followConversationDelivery,
 } from "./director-episode-tools";
-import { directorLoop, observationPolicy } from "./director-loop";
+import {
+  judgeTurnGoal,
+  uncertainGoal,
+  type TurnGoal,
+} from "./director/turn-goal";
+import { REPORT_KIND } from "./director/writing-report";
+import {
+  directorLoop,
+  observationPolicy,
+  LoopPaused,
+  LoopBlocked,
+  type LoopSegment,
+} from "./director-loop";
 import { directorObservation } from "./director-observation";
 import {
   readDirectorRuns,
@@ -178,7 +190,11 @@ import {
 } from "@/lib/director";
 
 import { directorContext } from "./director-context";
-import { callDirectorTool, type DirectorToolReceipt } from "./director/gateway";
+import {
+  callDirectorTool,
+  DirectorConflict,
+  type DirectorToolReceipt,
+} from "./director/gateway";
 import { briefing, dispatchOf, directorPolicy } from "./director-pipeline";
 import {
   DirectorDispatchZ,
@@ -213,7 +229,6 @@ import {
   computeWritingDependencies,
   editWritingArtifact,
   confirmWritingRequirements,
-  confirmAndStartWriting,
   pauseWritingWorkspace,
   writingWorkflowSnapshot,
   writingFullyReviewed,
@@ -260,6 +275,11 @@ type TurnInput = {
   modelId?: string;
 };
 type TurnOutput = {
+  turnGoal?: TurnGoal;
+  segment?: LoopSegment;
+  writingResult?: DirectorToolReceipt;
+  outcome?: "discussion" | "needs_author" | "blocked" | "queued" | "done";
+  displayedRevisionId?: string;
   audienceEvidence?: SavedAudienceResearch & { version?: number };
   topicScope?: TopicScope;
   researching?: TopicCard;
@@ -1020,6 +1040,42 @@ type DirectorDecisionWithWritingReceipt = DecisionResult & {
   writingToolReceipt?: DirectorToolReceipt;
 };
 
+// 需求展示凭证属于具体会话和作品，独立查询，不受模型最近消息窗口限制。
+async function displayedRequirementsRevision(
+  input: TurnInput,
+  run: CreationRun | null
+) {
+  if (!run?.writingWorkspaceId) return;
+  const row = await prisma.generationTask.findFirst({
+    where: {
+      type: "SCRIPT_PARSE",
+      status: "COMPLETED",
+      input: { path: ["sessionId"], equals: input.sessionId ?? Prisma.DbNull },
+      output: { path: ["runId"], equals: run.id },
+      AND: [
+        owned(input.userId, input.thread),
+        { output: { path: ["displayedRevisionId"], string_starts_with: "" } },
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+  return row ? outputOf(row).displayedRevisionId : undefined;
+}
+function publicWritingError(error: unknown) {
+  return error instanceof DirectorConflict
+    ? changedWriting
+    : error instanceof Error && error.name === "WritingStoreError"
+      ? error.message
+      : "暂时无法核对写作任务。请刷新剧本页查看进度后再试。";
+}
+type TurnControl = {
+  goal: TurnGoal;
+  segment: LoopSegment;
+  shown?: string;
+  version?: string;
+  canWrite: boolean;
+  record: (result: DirectorToolReceipt) => Promise<void>;
+};
 async function inferDirectorDecision(
   input: TurnInput,
   run: CreationRun | null,
@@ -1027,10 +1083,11 @@ async function inferDirectorDecision(
   goal: CreationIntent | undefined,
   facts: DirectorEvidence,
   checkpoint: (activity: string, tool: string) => Promise<void>,
+  control: TurnControl,
   pending?: CreationIntent
 ): Promise<DirectorDecisionWithWritingReceipt> {
+  let writingToolReceipt: DirectorToolReceipt | undefined;
   try {
-    let writingToolReceipt: DirectorToolReceipt | undefined;
     const config = await conversationConfig(input, run).catch((error) => {
       if (
         error instanceof Error &&
@@ -1074,16 +1131,9 @@ async function inferDirectorDecision(
               content: JSON.stringify({
                 production,
                 ...(observations.length && { observations }),
-                canConfirmBrief: !!(
-                  run &&
-                  history[0]?.status === "COMPLETED" &&
-                  inputOf(history[0]).sessionId === input.sessionId &&
-                  outputOf(history[0]).runId === run.id &&
-                  outputOf(history[0]).receipt?.writingApproval?.action ===
-                    "confirm_brief" &&
-                  outputOf(history[0]).receipt?.writingApproval?.version ===
-                    run.writingVersion
-                ),
+                turnGoal: control.goal,
+                needsExecutionReceipt: control.segment.retry,
+                canConfirmBrief: !!control.shown,
                 requestedGoal: goal && {
                   command: goal.command,
                   episodeCount: goal.seriesCount,
@@ -1212,29 +1262,66 @@ async function inferDirectorDecision(
       Date.now,
       () => observationVersion(input.userId, run),
       async (tool) => {
-        if (!run || !enabled)
+        if (writingToolReceipt?.taskId || writingToolReceipt?.confirmation)
+          return writingToolReceipt;
+        if (
+          !run &&
+          control.goal.mode === "execute" &&
+          control.goal.scope === "writing" &&
+          latestCanvasDraft(history, input.sessionId)
+        )
+          return { status: "needs_import" };
+        if (!run || !enabled || !control.canWrite)
           return (writingToolReceipt = {
             status: "blocked",
-            failure: "导演写作工具未启用",
+            failure: "请先核对当前作品、写作范围和待回答的选择。",
           });
-        const baseVersion = await observationVersion(input.userId, run);
+        const revision = tool === "revise_script";
+        const authorized =
+          control.goal.mode === "execute" &&
+          control.goal.scope === (revision ? "revision" : "writing");
         try {
-          return (writingToolReceipt = (await callDirectorTool(input.userId, {
-            runId: run.id,
-            baseVersion,
-            operation: { name: tool },
-          })) as DirectorToolReceipt);
+          const result = (await callDirectorTool(
+            input.userId,
+            {
+              runId: run.id,
+              baseVersion:
+                control.version ??
+                (await observationVersion(input.userId, run)),
+              operation: { name: tool },
+            },
+            {
+              thread: input.thread,
+              sessionId: input.sessionId,
+              requirementsRevisionId: control.shown,
+              executionGoal: authorized,
+              ...(revision &&
+                authorized && {
+                  revisionInstruction: input.message,
+                  episode: control.goal.episode,
+                }),
+            }
+          )) as DirectorToolReceipt;
+          writingToolReceipt = result;
+          await control.record(result);
+          return result;
         } catch (error) {
+          if (writingToolReceipt?.taskId) return writingToolReceipt;
+          if (error instanceof DirectorConflict && !control.segment.retry)
+            throw new LoopPaused({
+              ...control.segment,
+              retry: true,
+              observations: [],
+              stalled: 0,
+            });
           return (writingToolReceipt = {
             status: "blocked",
-            failure:
-              error instanceof Error
-                ? error.message
-                : "写作网关暂时无法核对当前版本",
-            recover: "重新读取当前正文和任务状态后再继续。",
+            failure: publicWritingError(error),
+            recover: "请重新核对正文和任务状态。",
           });
         }
-      }
+      },
+      control.segment
     );
     const parsed = parseDirectorDecision(response, input.message, {
       newProjectDiscussion:
@@ -1252,7 +1339,12 @@ async function inferDirectorDecision(
       }),
     };
   } catch (error) {
-    log.warn("总导演暂时无法识别本轮意图，保留原消息，未执行制作");
+    if (
+      !writingToolReceipt &&
+      (error instanceof LoopPaused || error instanceof LoopBlocked)
+    )
+      throw error;
+    if (!writingToolReceipt) log.warn("总导演暂时无法识别本轮意图，保留原消息");
     return {
       intent: "unavailable",
       reason: isTruncatedOutputError(error)
@@ -1260,6 +1352,7 @@ async function inferDirectorDecision(
         : error instanceof Error && modelTimeout.test(error.message)
           ? "timeout"
           : "provider",
+      ...(writingToolReceipt && { writingToolReceipt }),
     };
   }
 }
@@ -1516,11 +1609,14 @@ export async function runCreationTurn(id: string) {
       type: "SCRIPT_PARSE",
       input: { path: ["kind"], equals: KIND },
     },
-    data: { status: "PROCESSING", startedAt: new Date(), output: { claim } },
+    data: { status: "PROCESSING", startedAt: new Date() },
   });
   if (!claimed.count) return;
   const row = await prisma.generationTask.findUniqueOrThrow({ where: { id } });
   const input = inputOf(row);
+  let turnGoal = outputOf(row).turnGoal;
+  const segment = outputOf(row).segment ?? { observations: [], stalled: 0 };
+  let writingResult = outputOf(row).writingResult;
   const storedDirector = DirectorSessionZ.safeParse(outputOf(row).director);
   let director = storedDirector.success
     ? storedDirector.data
@@ -1530,7 +1626,7 @@ export async function runCreationTurn(id: string) {
     where: {
       id,
       status: "PROCESSING",
-      output: { path: ["claim"], equals: claim },
+      startedAt: row.startedAt,
     },
     data: { output: json({ ...outputOf(row), claim, director }) },
   });
@@ -1553,6 +1649,9 @@ export async function runCreationTurn(id: string) {
         ...(activity && {
           output: json({
             claim,
+            turnGoal,
+            segment,
+            writingResult,
             director,
             activity,
             storyboardEpisode,
@@ -1629,6 +1728,27 @@ export async function runCreationTurn(id: string) {
   let writingChoice: AgentWritingRequest | undefined;
   let storyboardRetry: StoryboardRetry | undefined;
   let receipt: CreationReceipt;
+  const saveSegment = async (next: LoopSegment) => {
+    await prisma.generationTask.updateMany({
+      where: {
+        id,
+        status: "PROCESSING",
+        output: { path: ["claim"], equals: claim },
+      },
+      data: {
+        status: "PENDING",
+        output: json({
+          director,
+          turnGoal,
+          segment: next,
+          writingResult,
+          runId: run?.id,
+          activity: "正在接续上一段，核对实际任务和稿件版本…",
+        }),
+      },
+    });
+  };
+  let blocked = false;
   let status: "COMPLETED" | "FAILED" = "COMPLETED";
   try {
     run = await projectForThread(input.userId, input.thread, history);
@@ -1747,66 +1867,193 @@ export async function runCreationTurn(id: string) {
         inputOf(history[0]).requestId !== input.clipSelection.turnId)
     )
       throw Error("分镜选择已失效，请重新指定集数。");
-    let decision: DirectorDecisionWithWritingReceipt = topicAction
-      ? { intent: "discussion", confidence: 1 }
-      : readingPerformance
-        ? { intent: "muse_performance_status", episode: 1, confidence: 1 }
-        : option
-          ? {
-              intent: "storyboard_revision",
-              confidence: 1,
-              focus: "G7",
-              ...option.revision,
-              episode:
-                option.revision?.episode ??
-                previous.receipt?.candidate?.episode,
-            }
-          : input.clipSelection && clipQuestion
-            ? {
-                intent: "storyboard",
-                episode: clipQuestion.episode,
-                clipSec: input.clipSelection.clipSec,
-                confidence: 1,
-              }
-            : choiceOnly &&
-                !freeRequest &&
-                !answered &&
-                !pendingCanvas &&
-                last?.screenplayIntent !== "clarify" &&
-                !(
-                  facts.storyboard &&
-                  last?.screenplayIntent === "discussion" &&
-                  pendingQuestions
-                )
-              ? { intent: "discussion", confidence: 1 }
-              : shortcut
+    const shown = await displayedRequirementsRevision(input, run);
+    if (!turnGoal) {
+      // 按钮已有精确协议和版本，不能让模型重新解释或扩权。
+      if (shortcut || choiceOnly || topicAction || input.clipSelection) {
+        turnGoal = {
+          mode:
+            input.writingRequest && input.writingRequest.action !== "ask"
+              ? "execute"
+              : "discuss",
+          scope: input.writingRequest ? "writing" : "other",
+          doneWhen: "按已核验的卡片范围返回实际回执。",
+        };
+      } else {
+        const config = await conversationConfig(input, run).catch(() => null);
+        turnGoal = config
+          ? await judgeTurnGoal(config, {
+              message: input.message,
+              title: run?.brief.title,
+              shown: !!shown,
+              recent: history
+                .filter((r) => inputOf(r)?.sessionId === input.sessionId)
+                .slice(0, 6)
+                .reverse()
+                .map((r) => ({
+                  author: inputOf(r)?.message?.slice(0, 600),
+                  director: recentReply(outputOf(r).receipt?.text),
+                })),
+            }).catch(() => uncertainGoal)
+          : uncertainGoal;
+      }
+      await renewClaim("正在核对本轮目标和完成条件…");
+    }
+    const canWrite =
+      !!run &&
+      writingCanvas(run) &&
+      !choiceOnly &&
+      !pendingQuestions &&
+      !pending &&
+      !clipQuestion &&
+      !input.seriesId &&
+      (!facts.full || facts.full.workspaceId === run.writingWorkspaceId);
+    const control: TurnControl = {
+      goal: turnGoal,
+      segment,
+      shown,
+      canWrite,
+      version: base?.stateVersion,
+      record: async (result) => {
+        writingResult = result;
+        await renewClaim("正在核对写作回执…");
+      },
+    };
+    if (
+      canWrite &&
+      !control.version &&
+      !shortcut &&
+      turnGoal.mode === "execute" &&
+      turnGoal.scope !== "other"
+    )
+      control.version = await observationVersion(input.userId, run);
+    let decision: DirectorDecisionWithWritingReceipt = writingResult
+      ? {
+          intent: "continue_screenplay",
+          confidence: 1,
+          writingToolReceipt: writingResult,
+        }
+      : turnGoal.mode === "uncertain"
+        ? {
+            intent: "clarify",
+            confidence: 1,
+            questions: [
+              {
+                question: "这次是想先讨论，还是让我按当前版本动手？",
+                options: [],
+              },
+            ],
+          }
+        : topicAction
+          ? { intent: "discussion", confidence: 1 }
+          : readingPerformance
+            ? { intent: "muse_performance_status", episode: 1, confidence: 1 }
+            : option
+              ? {
+                  intent: "storyboard_revision",
+                  confidence: 1,
+                  focus: "G7",
+                  ...option.revision,
+                  episode:
+                    option.revision?.episode ??
+                    previous.receipt?.candidate?.episode,
+                }
+              : input.clipSelection && clipQuestion
                 ? {
-                    intent: shortcut,
+                    intent: "storyboard",
+                    episode: clipQuestion.episode,
+                    clipSec: input.clipSelection.clipSec,
                     confidence: 1,
-                    ...(previewing && { episode: 1 }),
-                    ...(wholeQuote && {
-                      episode: 1,
-                      wholeEpisode: true as const,
-                    }),
-                    ...(shortcut === "save_canvas" && {
-                      canvas: "script_assets" as const,
-                    }),
-                    ...(shortcut === "asset_images" && {
-                      scope: "selected" as const,
-                    }),
                   }
-                : await inferDirectorDecision(
-                    input,
-                    run,
-                    history,
-                    goal,
-                    facts,
-                    async (activity, tool) => {
-                      observations.push(tool);
-                      await renewClaim(activity);
-                    },
-                    pending
-                  );
+                : choiceOnly &&
+                    !freeRequest &&
+                    !answered &&
+                    !pendingCanvas &&
+                    last?.screenplayIntent !== "clarify" &&
+                    !(
+                      facts.storyboard &&
+                      last?.screenplayIntent === "discussion" &&
+                      pendingQuestions
+                    )
+                  ? { intent: "discussion", confidence: 1 }
+                  : shortcut
+                    ? {
+                        intent: shortcut,
+                        confidence: 1,
+                        ...(previewing && { episode: 1 }),
+                        ...(wholeQuote && {
+                          episode: 1,
+                          wholeEpisode: true as const,
+                        }),
+                        ...(shortcut === "save_canvas" && {
+                          canvas: "script_assets" as const,
+                        }),
+                        ...(shortcut === "asset_images" && {
+                          scope: "selected" as const,
+                        }),
+                      }
+                    : await inferDirectorDecision(
+                        input,
+                        run,
+                        history,
+                        goal,
+                        facts,
+                        async (activity, tool) => {
+                          observations.push(tool);
+                          await renewClaim(activity);
+                        },
+                        control,
+                        pending
+                      );
+    if (
+      !run &&
+      turnGoal.mode === "execute" &&
+      turnGoal.scope === "writing" &&
+      observations.some(
+        (t) => t === "import_script" || t === "start_writing"
+      ) &&
+      latestCanvasDraft(history, input.sessionId)
+    )
+      decision = { intent: "continue_screenplay", confidence: 1 };
+    if (decision.writingToolReceipt) {
+      writingResult = decision.writingToolReceipt;
+      decision = {
+        intent: "continue_screenplay",
+        confidence: 1,
+        writingToolReceipt: writingResult,
+      };
+    } else if (
+      !shortcut &&
+      !choiceOnly &&
+      !topicAction &&
+      !input.clipSelection
+    ) {
+      if (
+        turnGoal.mode === "discuss" &&
+        [
+          "write_screenplay",
+          "continue_screenplay",
+          "rewrite_screenplay",
+        ].includes(decision.intent)
+      )
+        decision = { intent: "discussion", confidence: 1 };
+      if (
+        turnGoal.mode === "execute" &&
+        turnGoal.scope !== "other" &&
+        (["discussion", "unavailable", "unconfigured", "status"].includes(
+          decision.intent
+        ) ||
+          (turnGoal.scope === "revision" &&
+            decision.intent !== "clarify" &&
+            canWrite))
+      ) {
+        if (!segment.retry)
+          return await saveSegment({ ...segment, retry: true });
+        throw new LoopBlocked(
+          "未取得写作任务、稿件新版本或确认卡。请核对当前剧本和文字模型后重试。"
+        );
+      }
+    }
     // 新版卡的自填内容交给主模型理解，但最多只授予独立讨论和查证，不能扩展到写入或报价。
     if (
       freeRequest &&
@@ -1959,7 +2206,14 @@ export async function runCreationTurn(id: string) {
     const settlingWriting =
       input.writingRequest?.action === "allow_retry" ||
       input.writingRequest?.action === "stop_unknown";
-    if (run && resolved && runtimeEnabled() && !settlingWriting)
+    if (
+      run &&
+      resolved &&
+      runtimeEnabled() &&
+      !settlingWriting &&
+      !writingToolReceipt &&
+      !importedCanvasRun
+    )
       await guardTurn(input.userId, run, resolved.intent, base);
     const focus = resolved && directorRole(resolved).focus;
     const action =
@@ -2379,7 +2633,10 @@ export async function runCreationTurn(id: string) {
             screenplayIntent === "stop"
           )
         : undefined;
-    if (writingStop && run) {
+    if (writingToolReceipt) {
+      receipt = directorWritingReceipt(writingToolReceipt);
+      dispatched = { command: "screenplay" };
+    } else if (writingStop && run) {
       if (writingStop.activeJob && writingStop.version === run.writingVersion) {
         await pauseWritingWorkspace(
           input.userId,
@@ -2699,11 +2956,25 @@ export async function runCreationTurn(id: string) {
           !matchesWritingRequest(notice, input.writingRequest)
         )
           throw Error(changedWriting);
-        const result = (await callDirectorTool(input.userId, {
-          runId: run.id,
-          baseVersion: await observationVersion(input.userId, run),
-          operation: { name: writingTool },
-        })) as DirectorToolReceipt;
+        const result = (await callDirectorTool(
+          input.userId,
+          {
+            runId: run.id,
+            baseVersion: await observationVersion(input.userId, run),
+            operation: { name: writingTool },
+          },
+          {
+            thread: input.thread,
+            sessionId: input.sessionId,
+            executionGoal: true,
+            requirementsRevisionId: input.writingRequest.revisionId,
+            retryCandidateId:
+              input.writingRequest.action === "retry_script"
+                ? input.writingRequest.candidateId
+                : undefined,
+          }
+        )) as DirectorToolReceipt;
+        writingResult = result;
         receipt = directorWritingReceipt(result);
       } else {
         receipt = await performWritingRequest(
@@ -2720,12 +2991,6 @@ export async function runCreationTurn(id: string) {
         receipt.scriptReview = last.receipt.scriptReview;
       }
       if (!asking) dispatched = { command: "screenplay" };
-    } else if (writingToolReceipt && run && writingCanvas(run)) {
-      // 模型循环已经把唯一一个写作动作交给网关。这里仅投影统一回执，
-      // 禁止旧的 continueCanvasWriting 再次创建任务。
-      screenplayIntent = "continue_screenplay";
-      receipt = directorWritingReceipt(writingToolReceipt);
-      dispatched = { command: "screenplay" };
     } else if (
       pendingQuestions &&
       !choiceOnly &&
@@ -2737,49 +3002,6 @@ export async function runCreationTurn(id: string) {
         text: "还有一项创作选择需要你决定。可以直接说你的想法，或提交下方选择。",
         questions: pendingQuestions,
       };
-    } else if (
-      run &&
-      writingCanvas(run) &&
-      resolved?.intent === "continue_screenplay" &&
-      resolved.confidence >= 0.9 &&
-      !input.choiceReply &&
-      !scopeQuestion &&
-      !pending &&
-      !pendingQuestions &&
-      !clipQuestion &&
-      !input.seriesId &&
-      history[0]?.status === "COMPLETED" &&
-      previousTurn?.runId === run.id &&
-      previousTurn.receipt?.writingApproval?.action === "confirm_brief" &&
-      (!facts.full || facts.full.workspaceId === run.writingWorkspaceId)
-    ) {
-      await renewClaim("正在核对已确认的故事需求版本和文字预算…");
-      const approval = previousTurn.receipt.writingApproval;
-      const current = await readWritingWorkspace(
-        input.userId,
-        approval.workspaceId
-      );
-      const notice = await currentWritingNotice(
-        input.userId,
-        input.thread,
-        run,
-        current,
-        history
-      );
-      if (
-        approval.runId !== run.id ||
-        approval.workspaceId !== run.writingWorkspaceId ||
-        !notice ||
-        !matchesWritingRequest(notice, approval)
-      )
-        throw Error(changedWriting);
-      const result = (await callDirectorTool(input.userId, {
-        runId: run.id,
-        baseVersion: await observationVersion(input.userId, run),
-        operation: { name: "start_writing" },
-      })) as DirectorToolReceipt;
-      receipt = directorWritingReceipt(result);
-      dispatched = { command: "screenplay" };
     } else if (run && authorAction) {
       receipt = await handleScreenplayAction(input.userId, run, authorAction);
       dispatched = { command: "screenplay" };
@@ -2992,6 +3214,8 @@ export async function runCreationTurn(id: string) {
                 completedAt: new Date(),
                 output: json({
                   runId: saved.id,
+                  turnGoal,
+                  outcome: "done",
                   screenplayIntent,
                   brief: draft.brief,
                   receipt: done,
@@ -3053,38 +3277,40 @@ export async function runCreationTurn(id: string) {
             draft.id,
             "剧本已变化，请刷新后核对当前稿。"
           );
-        } else if (
-          !draft.requirementsBaseline?.revisionId &&
-          !importedCanvasRun
-        ) {
-          // 需求版本尚未展示确认时只能展示一次确认卡，不能把“继续”当授权。
-          receipt = writingFeedback(draft, briefDecision(run.id, draft));
-          if (resolved.briefAdvice)
-            receipt.text += "\n导演建议 · " + resolved.briefAdvice;
         } else {
-          let result: DirectorToolReceipt;
-          if (importedCanvasRun) {
-            const imported = (await callDirectorTool(input.userId, {
-              runId: run.id,
-              baseVersion: await observationVersion(input.userId, run),
-              operation: { name: "import_script" },
-            })) as DirectorToolReceipt;
-            result =
-              imported.status === "done"
-                ? ((await callDirectorTool(input.userId, {
-                    runId: run.id,
-                    baseVersion: await observationVersion(input.userId, run),
-                    operation: { name: "start_writing" },
-                  })) as DirectorToolReceipt)
-                : imported;
-          } else {
-            result = (await callDirectorTool(input.userId, {
-              runId: run.id,
-              baseVersion: await observationVersion(input.userId, run),
-              operation: { name: "continue_writing" },
-            })) as DirectorToolReceipt;
-          }
-          receipt = directorWritingReceipt(result);
+          const authority = {
+            thread: input.thread,
+            sessionId: input.sessionId,
+            executionGoal:
+              turnGoal.mode === "execute" && turnGoal.scope === "writing",
+            requirementsRevisionId: shown,
+          };
+          const dispatch = async (
+            name: "import_script" | "start_writing" | "continue_writing"
+          ) =>
+            (await callDirectorTool(
+              input.userId,
+              {
+                runId: run!.id,
+                baseVersion:
+                  control.version ??
+                  (await observationVersion(input.userId, run)),
+                operation: { name },
+              },
+              authority
+            )) as DirectorToolReceipt;
+          const imported = importedCanvasRun
+            ? await dispatch("import_script")
+            : undefined;
+          writingResult =
+            imported && imported.status !== "done"
+              ? imported
+              : await dispatch(
+                  draft.requirementsBaseline
+                    ? "continue_writing"
+                    : "start_writing"
+                );
+          receipt = directorWritingReceipt(writingResult);
         }
         if (receipt.writingApproval && resolved.briefAdvice)
           receipt.text += "\n导演建议 · " + resolved.briefAdvice;
@@ -3792,6 +4018,7 @@ export async function runCreationTurn(id: string) {
     } else if (run && intent?.command === "rewrite_script") {
       const workspaceId = run.writingWorkspaceId ?? run.result?.screenplayId;
       if (intent.episode !== undefined) {
+        blocked = true;
         receipt = {
           text: [
             "暂时只支持整部剧重新创作，指定集数不会被静默改写。",
@@ -3814,6 +4041,7 @@ export async function runCreationTurn(id: string) {
           ],
         };
       } else if (workspaceId && run.workflow === "screenplay") {
+        blocked = true;
         receipt = {
           text: [
             "当前作品由剧本撰写模块管理，创作 Agent 不另起一套剧本。",
@@ -4018,6 +4246,7 @@ export async function runCreationTurn(id: string) {
       }
     }
   } catch (cause) {
+    if (cause instanceof LoopPaused) return await saveSegment(cause.segment);
     status = "FAILED";
     log.error("创作 Agent 回合失败", {
       requestId: input.requestId,
@@ -4028,19 +4257,125 @@ export async function runCreationTurn(id: string) {
     const message =
       cause instanceof Error ? cause.message : "本轮处理失败，可重新发送。";
     receipt = {
-      text: modelTimeout.test(message)
-        ? timeoutMessage
-        : isTruncatedOutputError(cause)
-          ? "本轮模型输出过长，原消息已保留。请点“编辑并重试”，先处理其中一部分。"
-          : cause instanceof z.ZodError ||
-              cause instanceof SyntaxError ||
-              /(?:Prisma|ZodError|_tokens|finish_reason|https?:\/\/|Bearer |API error|\bat .*\.tsx?:|\bJSON\b|^\s*[[{]|^[\x20-\x7e]+$)/iu.test(
-                message
-              )
-            ? "这一步暂时无法核对，已保留原消息和进度。请查看原任务，确认状态后再试。"
-            : message.slice(0, 800),
+      text:
+        cause instanceof LoopBlocked
+          ? cause.message
+          : cause instanceof DirectorConflict
+            ? changedWriting
+            : modelTimeout.test(message)
+              ? timeoutMessage
+              : isTruncatedOutputError(cause)
+                ? "本轮模型输出过长，原消息已保留。请点“编辑并重试”，先处理其中一部分。"
+                : cause instanceof z.ZodError ||
+                    cause instanceof SyntaxError ||
+                    /(?:Prisma|ZodError|_tokens|finish_reason|https?:\/\/|Bearer |API error|\bat .*\.tsx?:|\bJSON\b|^\s*[[{]|^[\x20-\x7e]+$)/iu.test(
+                      message
+                    )
+                  ? "这一步暂时无法核对，已保留原消息和进度。请查看原任务，确认状态后再试。"
+                  : message.slice(0, 800),
     };
   }
+  if (writingResult) {
+    if (status === "FAILED" || !receipt.writingApproval)
+      receipt = directorWritingReceipt(writingResult);
+    status =
+      writingResult.failure && !writingResult.confirmation
+        ? "FAILED"
+        : "COMPLETED";
+  }
+  if (
+    created &&
+    run &&
+    writingCanvas(run) &&
+    !receipt.writingApproval &&
+    !receipt.writingJobId &&
+    !receipt.questions &&
+    status === "COMPLETED"
+  ) {
+    const current = await readWritingWorkspace(
+      input.userId,
+      run.writingWorkspaceId!
+    ).catch(() => null);
+    if (current) {
+      const card = briefDecision(run.id, current);
+      if (card.request) {
+        receipt.writingApproval = card.request;
+        receipt.text += "\n" + card.title + "\n" + card.text;
+      }
+    }
+  }
+  const awaiting = !!(
+    receipt.writingApproval ||
+    receipt.questions?.length ||
+    receipt.pending ||
+    receipt.clipQuestion ||
+    receipt.musePropKey ||
+    receipt.series?.status === "awaiting_confirmation" ||
+    receipt.candidate?.status === "pending"
+  );
+  const taskId =
+    receipt.writingJobId ??
+    receipt.executionId ??
+    receipt.deliveryId ??
+    receipt.exportTaskId ??
+    receipt.assetPlanIds?.[0];
+  const execution = turnGoal?.mode === "execute";
+  const legacyRun =
+    run &&
+    !writingCanvas(run) &&
+    run.workflow === "screenplay" &&
+    (screenplayIntent === "continue_screenplay" ||
+      screenplayIntent === "write_screenplay" ||
+      screenplayIntent === "rewrite_screenplay");
+  const latestVersion =
+    execution &&
+    run?.writingWorkspaceId &&
+    !taskId &&
+    !awaiting &&
+    status === "COMPLETED"
+      ? (
+          await readWritingWorkspace(
+            input.userId,
+            run.writingWorkspaceId
+          ).catch(() => null)
+        )?.version
+      : undefined;
+  const versionChanged =
+    created ||
+    receipt.candidate?.status === "adopted" ||
+    (latestVersion !== undefined && latestVersion !== run?.writingVersion);
+  if (
+    execution &&
+    !blocked &&
+    !legacyRun &&
+    !input.writingRequest &&
+    !awaiting &&
+    !taskId &&
+    !versionChanged &&
+    status === "COMPLETED" &&
+    !receipt.writingAction &&
+    screenplayIntent !== "stop"
+  ) {
+    if (!segment.retry) return await saveSegment({ ...segment, retry: true });
+    status = "FAILED";
+    receipt = {
+      text: "本次执行受阻，没有取得新任务、稿件新版本或决定卡。请核对当前工作区后重试。",
+    };
+  }
+  const outcome =
+    blocked || status === "FAILED"
+      ? "blocked"
+      : awaiting
+        ? "needs_author"
+        : taskId ||
+            receipt.writingAction ||
+            (legacyRun && ["queued", "writing", "saving"].includes(run!.status))
+          ? "queued"
+          : versionChanged || input.writingRequest
+            ? "done"
+            : execution
+              ? "blocked"
+              : "discussion";
   if (
     status === "FAILED" &&
     (input.topicAction || researching) &&
@@ -4112,6 +4447,9 @@ export async function runCreationTurn(id: string) {
       status,
       output: json({
         runId: run?.id,
+        turnGoal,
+        outcome,
+        displayedRevisionId: receipt.writingApproval?.revisionId,
         resumedQuestion,
         discussionTruncated,
         decisionFailure,
@@ -5041,28 +5379,8 @@ async function performWritingRequest(
   );
   if (!notice || !matchesWritingRequest(notice, request))
     throw Error(changedWriting);
-  if (request.action === "confirm_brief") {
-    const idea = draft.artifacts.find((a) => a.kind === "idea");
-    if (!idea || !request.revisionId || idea.revisionId !== request.revisionId)
-      throw Error(changedWriting);
-    const queued = currentReview(idea)
-      ? await prisma.$transaction((tx) =>
-          confirmAndStartWriting(tx, input.userId, draft.id, {
-            expectedVersion: draft.version,
-            revisionId: idea.revisionId,
-          })
-        )
-      : await startWritingJob(input.userId, draft.id, {
-          action: "review",
-          artifactKind: "idea",
-          unitKey: "global",
-          confirmRequirements: true,
-          completeAfterConfirmation: true,
-          expectedVersion: draft.version,
-          idempotencyKey: "agent-brief:" + draft.id + ":" + draft.version,
-        });
-    return writingFeedback(queued);
-  }
+  if (["confirm_brief", "retry_script", "resume"].includes(request.action))
+    throw Error(changedWriting);
   if (request.action === "allow_retry" || request.action === "stop_unknown") {
     if (!request.jobId || !notice.call) throw Error(changedWriting);
     const retry = request.action === "allow_retry";
@@ -5138,10 +5456,6 @@ async function performWritingRequest(
     });
     return writingFeedback(updated);
   }
-  if (request.action === "retry_script")
-    return retryScriptRevision(input.userId, draft);
-  if (request.action === "resume")
-    return continueCanvasWriting(input.userId, run);
   if (request.action === "adopt") {
     const adopted = await editWritingArtifact(input.userId, draft.id, {
       artifactId: draft.artifacts.find((a) => a.kind === "skeleton")!.id,
@@ -5149,10 +5463,21 @@ async function performWritingRequest(
       applyCandidateRevisionId: request.candidateId,
     });
     try {
-      return await continueCanvasWriting(input.userId, {
-        ...run,
-        writingVersion: adopted.version,
-      });
+      const current = { ...run, writingVersion: adopted.version };
+      const result = (await callDirectorTool(
+        input.userId,
+        {
+          runId: run.id,
+          baseVersion: await observationVersion(input.userId, current),
+          operation: { name: "continue_writing" },
+        },
+        {
+          executionGoal: true,
+          thread: input.thread,
+          sessionId: input.sessionId,
+        }
+      )) as DirectorToolReceipt;
+      return directorWritingReceipt(result);
     } catch {
       return { text: "候选已采用，后续写作未启动。请按当前提示继续剧本。" };
     }
@@ -5269,141 +5594,21 @@ function writingFeedback(
 
 function directorWritingReceipt(result: DirectorToolReceipt): CreationReceipt {
   const text =
-    result.status === "queued"
+    result.status === "queued" && result.taskId
       ? "已提交剧本写作任务，后台会按当前版本继续到终审。"
       : result.status === "in_progress"
         ? "剧本写作任务已在进行中，无需重复提交。"
         : result.status === "done"
           ? (result.recover ?? "剧本写作已完成。")
-          : (result.failure ?? "剧本写作暂未开始。");
+          : [result.failure ?? "剧本写作暂未开始。", result.recover]
+              .filter(Boolean)
+              .join("\n");
   return {
     text,
     ...(result.taskId && { writingJobId: result.taskId }),
+    ...(result.confirmation && { writingApproval: result.confirmation }),
     intent: { command: "screenplay" },
   };
-}
-
-async function retryScriptRevision(userId: string, draft: WritingSnapshot) {
-  const updated = await startWritingJob(userId, draft.id, {
-    action: "revise",
-    artifactKind: "script",
-    unitKey: "episode-1",
-    auto: true,
-    expectedVersion: draft.version,
-    idempotencyKey: "agent-script-retry:" + draft.id + ":" + draft.version,
-  });
-  return writingFeedback(updated);
-}
-
-// 仅由明确的工作区续写委托进入。沿用工作区的任务队列、依赖校验和累计预算，刷新只读。
-async function continueCanvasWriting(
-  userId: string,
-  run: CreationRun,
-  autoStartRequirements = false
-): Promise<CreationReceipt> {
-  const id = run.writingWorkspaceId!;
-  const draft = await readWritingWorkspace(userId, id);
-  if (
-    draft.version !== run.writingVersion ||
-    !acceptsWritingScope(draft, run.brief.episodeCount)
-  )
-    return requirementsReceipt(id, "剧本已变化，请刷新后核对当前稿。");
-  if (draft.activeJob) return writingFeedback(draft);
-  if (
-    draft.status === "unknown" ||
-    draft.jobs.some((j) => j.status === "UNKNOWN")
-  )
-    return writingFeedback(draft, await pendingWritingCall(userId, run, draft));
-  if (writingFullyReviewed(draft)) return writingFeedback(draft);
-  const idea = draft.artifacts.find((a) => a.kind === "idea");
-  if (
-    !idea?.revisionId ||
-    idea.stale ||
-    draft.requirementsBaseline?.revisionId !== idea.revisionId
-  )
-    return autoStartRequirements
-      ? writingFeedback(
-          await startWritingJob(userId, draft.id, {
-            action: "review",
-            artifactKind: "idea",
-            unitKey: "global",
-            confirmRequirements: true,
-            completeAfterConfirmation: true,
-            expectedVersion: draft.version,
-            auto: false,
-            idempotencyKey:
-              "agent-import-start:" + run.id + ":" + draft.version,
-          })
-        )
-      : writingFeedback(draft, briefDecision(run.id, draft));
-  if (
-    draft.artifacts.some(
-      (a) =>
-        a.kind === "script" &&
-        pendingCandidate(a)?.content.rejectedDraft === true
-    )
-  ) {
-    const notice = await canvasWritingNotice(userId, run, draft, []);
-    if (notice?.request?.action === "retry_script")
-      return retryScriptRevision(userId, draft);
-    return writingFeedback(draft, notice);
-  }
-  if (
-    draft.runScope ||
-    draft.artifacts.some(
-      (a) =>
-        a.kind !== "idea" &&
-        (a.locked ||
-          a.confirmed ||
-          pendingCandidate(a) ||
-          a.skeletonCandidates?.some((c) => !c.stale))
-    )
-  )
-    return requirementsReceipt(
-      id,
-      "当前有局部写作范围、已确认或锁定的稿件，或尚未选定的候选。请先在剧本页核对，未自动改稿。",
-      "script"
-    );
-  // 口头委托继续时也先提示恢复，不能绕过回执核对重复计费。
-  if (
-    draft.jobs[0]?.status === "FAILED_CONTENT" &&
-    (draft.jobs[0].action === "review" ||
-      draft.jobs[0].action === "final_review")
-  ) {
-    const notice = await canvasWritingNotice(userId, run, draft, []);
-    if (notice?.request?.action === "recover_review")
-      return writingFeedback(draft, notice);
-  }
-  if (process.env.SCREENPLAY_WRITING_ENABLED !== "true")
-    return requirementsReceipt(
-      id,
-      "剧本撰写暂时不可用，正文已保留。请稍后再试。"
-    );
-  const snapshot = writingWorkflowSnapshot(draft);
-  const step = nextWritingStep(snapshot);
-  if (
-    !step ||
-    (step.action === "revise" &&
-      step.artifactKind === "script" &&
-      draft.artifacts.some(
-        (a) => a.kind === "script" && a.content.creationAgent === true
-      ))
-  )
-    return writingFeedback(
-      draft,
-      await canvasWritingNotice(userId, run, draft, [])
-    );
-  return writingFeedback(
-    await startWritingJob(userId, id, {
-      ...step,
-      auto: true,
-      expectedVersion: draft.version,
-      idempotencyKey: "agent-continue:" + run.id + ":" + draft.version,
-      preserveScript: draft.artifacts.some(
-        (a) => a.kind === "script" && a.content.creationAgent === true
-      ),
-    })
-  );
 }
 
 function isStandaloneScreenplay(run: CreationRun) {
@@ -5609,12 +5814,15 @@ async function controlCreationRun(
     )
       return { text: "制作状态已更新，请查看当前任务后再重试。" };
     if (resumed.serialProgress)
-      return { text: "已从上次保存的剧本创作步骤继续。" };
+      return {
+        text: "已从上次保存的剧本创作步骤继续。",
+        writingJobId: resumed.id,
+      };
     const recovery = creationHookRecoveryLabel(resumed);
     const text = recovery
       ? `已安排${recovery}。`
       : "已从上次的制作检查点继续。";
-    if (!resumeSeries) return { text };
+    if (!resumeSeries) return { text, writingJobId: resumed.id };
     const next = await performSeriesCommand(
       input.userId,
       resumed,
@@ -5765,6 +5973,19 @@ export async function sweepCreationConversation(
   });
   for (const task of expired) {
     const prior = (task.output ?? {}) as TurnOutput;
+    if (
+      prior.segment &&
+      prior.turnGoal &&
+      !prior.researching &&
+      !prior.storyboardTrace &&
+      (prior.writingResult || prior.turnGoal.scope !== "other")
+    ) {
+      await prisma.generationTask.updateMany({
+        where: { id: task.id, status: "PROCESSING", updatedAt: task.updatedAt },
+        data: { status: "PENDING" },
+      });
+      continue;
+    }
     const card = prior.researching;
     if (card?.operationId) {
       // 进程中断时只读取原研究，不重复搜索或重复调用计费模型。
@@ -5834,7 +6055,18 @@ export async function sweepCreationConversation(
     inFlight.add(id);
     void runCreationTurn(id)
       .catch((error) => log.error("Agent 会话处理失败", error))
-      .finally(() => inFlight.delete(id));
+      .finally(async () => {
+        inFlight.delete(id);
+        if (
+          await prisma.generationTask
+            .findFirst({
+              where: { id, status: "PENDING" },
+              select: { id: true },
+            })
+            .catch(() => null)
+        )
+          wakeCreationConversation();
+      });
   }
 }
 
@@ -6500,7 +6732,13 @@ export async function readCreationConversation(
         outputOf(latest).screenplayIntent === "continue_screenplay") ||
         outputOf(latest).screenplayIntent === "status")
     ) {
+      const saved = latestTurn.receipt;
       latestTurn.receipt = writingFeedback(writingSnapshot, writingNotice);
+      if (
+        saved.writingJobId &&
+        writingSnapshot.activeJob?.id === saved.writingJobId
+      )
+        latestTurn.receipt.text = saved.text + "\n" + latestTurn.receipt.text;
     }
     const restored = recoveredClip(rows, sessionId);
     const question = restored?.question ?? latestTurn.receipt.clipQuestion;
@@ -6582,9 +6820,49 @@ export async function readCreationConversation(
       canvasSkippedAssetIds = null;
     }
   }
+  // 导演主动消息单独读取，作者轮次、卡片有效性、历史提示和会话标题均不受影响。
+  const reports = run
+    ? await prisma.generationTask.findMany({
+        where: {
+          type: "SCRIPT_PARSE",
+          status: "COMPLETED",
+          AND: [
+            { input: { path: ["kind"], equals: REPORT_KIND } },
+            { input: { path: ["userId"], equals: userId } },
+            { input: { path: ["thread"], equals: thread } },
+            { output: { path: ["runId"], equals: run.id } },
+          ],
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 50,
+      })
+    : [];
+  const timeline = turns.map((turn, i) => ({
+    turn,
+    time: visible[i].createdAt,
+  }));
+  const replies = reports
+    .filter(
+      (r) =>
+        inputOf(r).kind === REPORT_KIND && inputOf(r).sessionId === sessionId
+    )
+    .map((row) => ({
+      time: row.createdAt,
+      turn: {
+        id: inputOf(row).requestId,
+        role: "director" as const,
+        message: "",
+        status: "ready" as const,
+        receipt: outputOf(row).receipt,
+      },
+    }));
   return {
     run,
-    turns,
+    turns: replies.length
+      ? [...timeline, ...replies]
+          .sort((a, b) => a.time.getTime() - b.time.getTime())
+          .map((t) => t.turn)
+      : turns,
     production:
       run && runtimeEnabled()
         ? await getProductionState(userId, run, writingSnapshot).catch(() => {
