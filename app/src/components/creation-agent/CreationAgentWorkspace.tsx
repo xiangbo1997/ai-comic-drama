@@ -176,6 +176,7 @@ function AccountWorkspace({
   const panel = useRef<HTMLElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const retryRequest = useRef<{
+    proposalTurnId?: string;
     message: string;
     choiceReply?: ChoiceReply;
     topicAction?: TopicAction;
@@ -289,6 +290,9 @@ function AccountWorkspace({
     };
   }, [thread, sessionId, refreshToken]);
 
+  const actionable = snapshot?.turns.findLast(
+    (turn) => turn.role !== "director" && !!turn.receipt
+  );
   const last = snapshot?.turns.findLast((turn) => turn.role !== "director");
   const notice = snapshot?.writingNotice;
   const noticePanel = useRef<HTMLElement>(null);
@@ -439,7 +443,8 @@ function AccountWorkspace({
     control?: CreationControl,
     clipSelection?: ClipSelection,
     writingRequest?: AgentWritingRequest,
-    topicAction?: TopicAction
+    topicAction?: TopicAction,
+    proposalTurnId?: string
   ) {
     if (!content || sendingRef.current || pending) return;
     const confirming =
@@ -479,6 +484,7 @@ function AccountWorkspace({
     const prior = retryRequest.current;
     const submission =
       prior?.message === content &&
+      prior.proposalTurnId === proposalTurnId &&
       JSON.stringify(prior.topicAction) === JSON.stringify(topicAction) &&
       prior.choiceReply?.asMessage === choiceReply?.asMessage &&
       prior.choiceReply?.optionId === choiceReply?.optionId &&
@@ -498,6 +504,7 @@ function AccountWorkspace({
         ? prior
         : {
             message: content,
+            proposalTurnId,
             topicAction,
             writingRequest,
             control,
@@ -1960,8 +1967,49 @@ function AccountWorkspace({
                               填入本次预算，核对后发送
                             </button>
                           ))}
-                        {(turn.status === "failed" ||
-                          turn.receipt.retryDecision) &&
+                        {turn.receipt.storyProposal &&
+                          actionable?.id === turn.id &&
+                          !run && (
+                            <button
+                              type="button"
+                              className="bg-primary text-primary-foreground mt-3 min-h-11 rounded-lg px-4 py-2 font-medium disabled:opacity-60"
+                              disabled={pending || sending || !!readError}
+                              onClick={() =>
+                                void send(
+                                  "按这个写成剧本",
+                                  undefined,
+                                  undefined,
+                                  undefined,
+                                  undefined,
+                                  undefined,
+                                  undefined,
+                                  turn.id
+                                )
+                              }
+                            >
+                              {activeMessage === "按这个写成剧本"
+                                ? "正在提交剧本写作…"
+                                : "按这个写成剧本"}
+                            </button>
+                          )}
+                        {turn.receipt.retryDecision &&
+                          actionable?.id === turn.id && (
+                            <button
+                              type="button"
+                              className="mt-2 block min-h-10 rounded-md border border-zinc-600 px-3"
+                              disabled={pending || sending || !!readError}
+                              onClick={() =>
+                                void send(turn.retryMessage ?? turn.message)
+                              }
+                            >
+                              {activeMessage ===
+                              (turn.retryMessage ?? turn.message)
+                                ? "正在重试…"
+                                : "重试"}
+                            </button>
+                          )}
+                        {turn.status === "failed" &&
+                          !turn.receipt.retryDecision &&
                           !turn.choiceReply &&
                           !turn.receipt.clipQuestion && (
                             <button

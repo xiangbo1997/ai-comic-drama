@@ -3,7 +3,10 @@ import { judgeTurnGoal } from "@/services/director/turn-goal";
 import { TruncatedOutputError } from "@/services/ai/errors";
 import { directorLoop, LoopBlocked } from "@/services/director-loop";
 const chat = vi.hoisted(() => vi.fn());
-vi.mock("@/services/ai", () => ({ chatCompletion: chat }));
+vi.mock("@/services/ai", () => ({
+  chatCompletion: chat,
+  LONG_FORM_LLM_TIMEOUT_MS: 300000,
+}));
 const call = () =>
   judgeTurnGoal({ model: "mock" } as never, { message: "讨论剧情" });
 it("登记允许 episode:null，格式不对仅重试一次", async () => {
@@ -23,8 +26,9 @@ it.each([
   new Error("timeout"),
   new TruncatedOutputError({ finishReason: "length", partialContent: "{" }),
 ])("登记超时或截断时无写权限，区别于主动反问 %s", async (error) => {
-  chat.mockRejectedValueOnce(error);
+  chat.mockClear().mockRejectedValueOnce(error).mockRejectedValueOnce(error);
   expect(await call()).toMatchObject({ mode: "unavailable" });
+  expect(chat).toHaveBeenCalledTimes(2);
 });
 it("循环达到总段数后停止，即使观察一直变化", async () => {
   await expect(

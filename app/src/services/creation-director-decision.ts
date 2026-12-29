@@ -10,92 +10,83 @@ import type { DirectorMode, DirectorStage } from "@/lib/director";
 import { GateZ, type Gate } from "@/lib/director-stages";
 
 const episode = z.number().int().min(1).max(100).nullish();
-const DecisionZ = z
-  .object({
-    intent: z.enum([
-      "compose_canvas",
-      "save_canvas",
-      "write_screenplay",
-      "continue_screenplay",
-      "rewrite_screenplay",
-      "open_screenplay",
-      "status",
-      "confirm_requirements",
-      "skeleton",
-      "asset_analysis",
-      "asset_images",
-      "asset_status",
-      "storyboard",
-      "storyboard_revision",
-      "storyboard_status",
-      "edit_storyboard",
-      "preview_muse_performance",
-      "muse_performance_status",
-      "video",
-      "export",
-      "resume_video_receipt",
-      "production_status",
-      "production",
-      "series_status",
-      "series_stop",
-      "series_resume",
-      "stop",
-      "retry",
-      "confirm_quote",
-      "plan",
-      "discussion",
-      "resume_discussion",
-      "clarify",
-      "other",
-    ]),
-    confirmBrief: z.literal(true).optional(),
-    briefAdvice: z.string().trim().min(1).max(220).optional(),
-    wholeEpisode: z.literal(true).optional(),
-    prepareStoryboard: z.literal(true).optional(),
-    canvas: z.enum(["script", "script_assets"]).nullish(),
-    clipSec: z.number().int().min(4).max(30).nullish(),
-    ...revisionFields,
-    episodeCount: episode,
-    episode,
-    confidence: z.number().min(0).max(1),
-    focus: GateZ.nullish(),
-    stage: z
-      .enum(["requirements", "skeleton", "plan", "script", "review"])
-      .nullish(),
-    view: z.enum(["segments", "remaining", "rough-cut"]).nullish(),
-    scope: z.enum(["all", "selected", "category", "named"]).nullish(),
-    kinds: z
-      .array(z.enum(["character", "location", "prop"]))
-      .min(1)
-      .max(3)
-      .nullish(),
-    names: z.array(z.string().trim().min(1).max(120)).min(1).max(40).nullish(),
-    regenerate: z.boolean().nullish(),
-    layout: z.enum(["sheet", "single"]).nullish(),
-    edit: z
-      .object({
-        shot: z.number().int().positive().max(999),
-        field: z.enum(["dialogue", "visual"]),
-        value: z.string().trim().min(1).max(1800),
-      })
-      .strict()
-      .nullish(),
-    search: z
-      .enum([
-        "audience",
-        "topics",
-        "screenplay",
-        "capability",
-        "market",
-        "reuse",
-      ])
-      .nullish(),
-    requestOnly: z.boolean().nullish(),
-    platforms: z.array(PlatformZ).min(1).max(4).nullish(),
-    directionIndex: z.number().int().min(1).max(3).nullish(),
-    questions: z.union([CreationQuestionsZ, z.tuple([])]).nullish(),
-  })
-  .strict();
+const DecisionZ = z.object({
+  intent: z.enum([
+    "compose_canvas",
+    "save_canvas",
+    "write_screenplay",
+    "continue_screenplay",
+    "rewrite_screenplay",
+    "open_screenplay",
+    "status",
+    "confirm_requirements",
+    "skeleton",
+    "asset_analysis",
+    "asset_images",
+    "asset_status",
+    "storyboard",
+    "storyboard_revision",
+    "storyboard_status",
+    "edit_storyboard",
+    "preview_muse_performance",
+    "muse_performance_status",
+    "video",
+    "export",
+    "resume_video_receipt",
+    "production_status",
+    "production",
+    "series_status",
+    "series_stop",
+    "series_resume",
+    "stop",
+    "retry",
+    "confirm_quote",
+    "plan",
+    "discussion",
+    "resume_discussion",
+    "clarify",
+    "other",
+  ]),
+  confirmBrief: z.literal(true).optional(),
+  briefAdvice: z.string().trim().min(1).max(220).optional(),
+  wholeEpisode: z.literal(true).optional(),
+  prepareStoryboard: z.literal(true).optional(),
+  canvas: z.enum(["script", "script_assets"]).nullish(),
+  clipSec: z.number().int().min(4).max(30).nullish(),
+  ...revisionFields,
+  episodeCount: episode,
+  episode,
+  confidence: z.number().min(0).max(1),
+  focus: GateZ.nullish(),
+  stage: z
+    .enum(["requirements", "skeleton", "plan", "script", "review"])
+    .nullish(),
+  view: z.enum(["segments", "remaining", "rough-cut"]).nullish(),
+  scope: z.enum(["all", "selected", "category", "named"]).nullish(),
+  kinds: z
+    .array(z.enum(["character", "location", "prop"]))
+    .min(1)
+    .max(3)
+    .nullish(),
+  names: z.array(z.string().trim().min(1).max(120)).min(1).max(40).nullish(),
+  regenerate: z.boolean().nullish(),
+  layout: z.enum(["sheet", "single"]).nullish(),
+  edit: z
+    .object({
+      shot: z.number().int().positive().max(999),
+      field: z.enum(["dialogue", "visual"]),
+      value: z.string().trim().min(1).max(1800),
+    })
+    .strict()
+    .nullish(),
+  search: z
+    .enum(["audience", "topics", "screenplay", "capability", "market", "reuse"])
+    .nullish(),
+  requestOnly: z.boolean().nullish(),
+  platforms: z.array(PlatformZ).min(1).max(4).nullish(),
+  directionIndex: z.number().int().min(1).max(3).nullish(),
+  questions: z.union([CreationQuestionsZ, z.tuple([])]).nullish(),
+});
 
 export type DirectorDecision = z.infer<typeof DecisionZ>;
 export type DecisionResult =
@@ -191,7 +182,75 @@ export function parseDirectorDecision(
       }
     );
   }
+  // 这些值只能来自服务端或作者明确给出的预算，不能作为无关扩展字段丢弃后继续执行。
+  if (value && typeof value === "object") {
+    const forbidden = [
+      "budget",
+      "userId",
+      "accountId",
+      "operationId",
+      "authorized",
+      "configId",
+      "requestId",
+      "runId",
+      "workspaceId",
+      "seriesId",
+      "seriesAction",
+      "assetDecisionIds",
+      "assetDecisionHash",
+      "episodeAssetHash",
+      "episodeVideoHash",
+      "quoteTurnId",
+      "retryToken",
+      "revisionId",
+      "modelId",
+    ].filter(
+      (k) =>
+        k in (value as object) && (value as Record<string, unknown>)[k] != null
+    );
+    if (forbidden.length)
+      return {
+        intent: "unavailable",
+        reason: "invalid_schema",
+        fields: forbidden,
+      };
+  }
+  // 非授权字段缺省和 null 等价。动作范围、金额和执行授权不能在校验失败后猜测补全。
+  if (value && typeof value === "object" && !Array.isArray(value))
+    value = Object.fromEntries(
+      Object.entries(value).filter(([, v]) => v !== null)
+    );
   let result = DecisionZ.safeParse(value);
+  if (
+    !result.success &&
+    value &&
+    typeof value === "object" &&
+    "intent" in value
+  ) {
+    const bad = result.error.issues.map((i) => String(i.path[0]));
+    const optional = bad.filter(
+      (k) =>
+        ["briefAdvice", "confirmBrief", "prepareStoryboard"].includes(k) ||
+        (["discussion", "other", "clarify", "resume_discussion"].includes(
+          String((value as { intent: unknown }).intent)
+        ) &&
+          ![
+            "intent",
+            "confidence",
+            "episode",
+            "episodeCount",
+            "search",
+            "directionIndex",
+            "platforms",
+          ].includes(k))
+    );
+    if (optional.length)
+      result = DecisionZ.safeParse(
+        Object.fromEntries(
+          Object.entries(value).filter(([k]) => !optional.includes(k))
+        )
+      );
+  }
   // 专业方向只用于选取参考资料。重验其余字段，绝不因省略无效方向放行写稿或制作。
   if (
     !result.success &&
@@ -225,7 +284,11 @@ export function parseDirectorDecision(
         reason: "invalid_schema",
         fields: result.error.issues
           .slice(0, 4)
-          .map((i) => i.path.join(".").slice(0, 60)),
+          .flatMap((i) =>
+            i.code === "unrecognized_keys" ? i.keys : i.path.join(".") || "root"
+          )
+          .filter((k) => /^[a-zA-Z0-9_.]{1,60}$/.test(k))
+          .slice(0, 6),
       }
     );
   const d = result.data;

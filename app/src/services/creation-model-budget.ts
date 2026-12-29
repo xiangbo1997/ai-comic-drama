@@ -4,7 +4,7 @@ import { isTruncatedOutputError } from "./ai/errors";
 
 // 这里是任务预算。模型目录或网关报告的更低上限优先。
 export const PLANNING_TIMEOUT_MS = 10 * 60_000;
-const budgets = {
+export const budgets = {
   normal: { tokens: 8192, timeoutMs: LONG_FORM_LLM_TIMEOUT_MS },
   analysis: { tokens: 16384, timeoutMs: 8 * 60_000 },
   planning: { tokens: 32768, timeoutMs: PLANNING_TIMEOUT_MS },

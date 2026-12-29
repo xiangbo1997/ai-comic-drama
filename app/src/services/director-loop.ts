@@ -29,6 +29,9 @@ const finishTool = z
     confidence: z.number().min(0).max(1).optional(),
   })
   .passthrough();
+export function validDirectorTool(data: unknown) {
+  return readTool.safeParse(data).success || writeTool.safeParse(data).success;
+}
 export type Tool = z.infer<typeof readTool>;
 export type WriteTool = z.infer<typeof writeTool>;
 export type LoopObservation =
@@ -82,12 +85,7 @@ export async function directorLoop(
     try {
       text = await decide(observations, remaining);
     } catch (error) {
-      if (
-        resume &&
-        (now() >= limit - 1000 ||
-          (error instanceof Error && /timeout/i.test(error.message)))
-      )
-        break;
+      if (resume && now() >= limit - 1000) break;
       throw error;
     }
     if (now() >= limit) break;

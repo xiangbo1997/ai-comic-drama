@@ -98,7 +98,9 @@ vi.mock("@/services/ai", () => ({
       "只登记本条作者消息"
     )
       ? mocks.goal()
-      : options.maxTokens === 700
+      : (messages as { content: string }[])[0].content.includes(
+            "你是这部作品的总导演。理解作者本轮"
+          )
         ? mocks.decision(messages, options)
         : mocks.chat(messages, options),
   LONG_FORM_LLM_TIMEOUT_MS: 300_000,
@@ -689,24 +691,111 @@ describe("主 Agent 对话衔接", () => {
       expect(mocks.series).not.toHaveBeenCalled();
     }
   );
-  it("意图解析格式无效时不根据关键词猜测执行写作", async () => {
-    mocks.readRun.mockResolvedValue({
-      ...ready,
-      workflow: "screenplay",
-      configId: "config",
-      modelId: "model",
-      brief: { ...brief, episodeCount: 10 },
-    });
-    mocks.decision.mockResolvedValue("not a structured decision");
-
-    const { receipt } = await send("把眼前的事处理妥当");
-
-    expect(receipt.text).toContain("没有开始写作");
-    expect(receipt.text).not.toMatch(/终审|共享资产|已保存/);
-    expect(receipt.retryDecision).toBe(true);
-    expect(mocks.createRun).not.toHaveBeenCalled();
-    expect(mocks.retry).not.toHaveBeenCalled();
+  it.each([
+    ["超时", new Error("timeout"), ""],
+    ["限流", new Error("LLM API error: 429 too many requests"), ""],
+    ["格式错误", "not JSON", "完整 JSON"],
+    ["字段错误", '{"intent":"production","confidence":"high"}', "confidence"],
+  ] as const)(
+    "意图判断%s后仍可对话，不能写入、联网或制作",
+    async (_, failure, hint) => {
+      writingGoal();
+      if (typeof failure === "string")
+        mocks.decision.mockResolvedValue(failure);
+      else mocks.decision.mockRejectedValue(failure);
+      mocks.chat.mockResolvedValue("让姐姐把手里的钟表递给妹妹。");
+      const { receipt } = await send("先查一查，再把这集写完。");
+      expect(receipt.text).toContain("递给妹妹");
+      expect(receipt.retryDecision).toBeUndefined();
+      expect(mocks.decision).toHaveBeenCalledTimes(2);
+      if (hint)
+        expect(mocks.decision.mock.calls[1][0][0].content).toContain(hint);
+      expect(mocks.chat).toHaveBeenCalledTimes(1);
+      for (const fn of [
+        mocks.createRun,
+        mocks.startWritingJob,
+        mocks.retry,
+        mocks.single,
+        mocks.series,
+        mocks.search,
+        mocks.assetPlan,
+        mocks.confirmWritingRequirements,
+      ])
+        expect(fn).not.toHaveBeenCalled();
+    }
+  );
+  it("意图中无关字段、可选字段错误和 null 不影响回答", async () => {
+    mocks.decision.mockResolvedValue(
+      JSON.stringify({
+        intent: "discussion",
+        confidence: 1,
+        briefAdvice: null,
+        extra: 1,
+        prepareStoryboard: false,
+        episode: null,
+        stage: true,
+      })
+    );
+    mocks.chat.mockResolvedValue("镜头停在旧表。");
+    expect((await send("结尾的道具呢")).receipt.text).toContain("旧表");
+    expect(mocks.decision).toHaveBeenCalledTimes(1);
   });
+  it("重试时告知字段名，纠正后用原来的讨论流程", async () => {
+    mocks.decision.mockResolvedValueOnce('{"intent":"bad","confidence":1}');
+    mocks.chat.mockResolvedValue("镜头停在旧表。");
+    expect((await send("结尾呢")).receipt.text).toContain("旧表");
+    expect(mocks.decision.mock.calls[1][0][0].content).toContain("intent");
+    expect(mocks.decision).toHaveBeenCalledTimes(2);
+  });
+  it("主文字模型连续限流切换同账号已验证备用，搜索只发生一次", async () => {
+    mocks.resolveConfig.mockImplementation(async (_user, id) =>
+      id === "config"
+        ? { configId: "config", model: "backup" }
+        : { configId: "primary", model: "main" }
+    );
+    mocks.decision.mockResolvedValue(
+      '{"intent":"discussion","confidence":1,"search":"topics"}'
+    );
+    mocks.search.mockResolvedValue({ answer: "报道", sources: [] });
+    mocks.searchConfig.mockResolvedValue({ model: "search" });
+    mocks.chat
+      .mockRejectedValueOnce(Error("429"))
+      .mockRejectedValueOnce(Error("429"))
+      .mockResolvedValueOnce("女儿收到一副旧表带。");
+    const { receipt } = await send("查查热点，对这个故事提个建议", {
+      thread: "new",
+    });
+    expect(receipt.text).toContain("旧表带");
+    expect(mocks.chat.mock.calls.map(([, o]) => o.model)).toEqual([
+      "main",
+      "main",
+      "backup",
+    ]);
+    expect(mocks.search).toHaveBeenCalledTimes(1);
+    expect(mocks.single).not.toHaveBeenCalled();
+  });
+  it.each(["timeout", "429", "config"])(
+    "目标或意图和只读回答均不可用时保留原话，标明原因并可重试 %s",
+    async (reason) => {
+      const message = "妈妈最后把表给了谁？";
+      mocks.turn.mockResolvedValue({
+        input: { userId: "owner", thread: "new", requestId: "op", message },
+      });
+      if (reason === "config") mocks.resolveConfig.mockResolvedValue(null);
+      mocks.goal.mockRejectedValue(Error(reason));
+      mocks.chat.mockRejectedValue(Error(reason));
+      await runCreationTurn("turn");
+      const { data } = mocks.write.mock.calls.at(-1)![0];
+      expect(data.status).toBe("FAILED");
+      expect(data.output.receipt.retryDecision).toBe(true);
+      expect(data.output.receipt.text).toContain(
+        reason === "timeout" ? "超时" : reason === "429" ? "限流" : "配置"
+      );
+      expect(data.output.outcome).toBe("blocked");
+      expect(mocks.single).not.toHaveBeenCalled();
+      expect(mocks.createRun).not.toHaveBeenCalled();
+    }
+  );
   it("新项目带原稿搜热点，截断时主 Agent 只重新回答一次，沿用搜索和原问题", async () => {
     mocks.decision.mockResolvedValue(
       '{"intent":"discussion","search":"topics","confidence":0.98}'
@@ -828,7 +917,7 @@ describe("主 Agent 对话衔接", () => {
     });
     mocks.chat.mockRejectedValue(new Error(reason));
     await runCreationTurn("turn");
-    expect(mocks.chat).toHaveBeenCalledTimes(1);
+    expect(mocks.chat).toHaveBeenCalledTimes(reason.includes("429") ? 2 : 1);
     expect(mocks.write.mock.calls.at(-1)![0].data.status).toBe("FAILED");
   });
 
@@ -902,9 +991,10 @@ describe("主 Agent 对话衔接", () => {
     const { data } = mocks.write.mock.calls.at(-1)![0];
     mocks.history.mockResolvedValue([{ input, ...data }]);
     const { turns } = await readCreationConversation("owner", "new");
-    expect(turns[0].receipt?.text).toMatch(/超时.*编辑并重试/u);
+    expect(turns[0].receipt?.text).toMatch(/超时.*重试/u);
+    expect(turns[0].receipt?.retryDecision).toBe(true);
     expect(turns[0].retryMessage).toBe(original);
-    expect(mocks.chat).toHaveBeenCalledTimes(1);
+    expect(mocks.chat).toHaveBeenCalledTimes(2);
   });
 
   it("旧页面读取历史选择问题时也能看到题目和选项正文", async () => {
@@ -1198,7 +1288,7 @@ describe("主 Agent 对话衔接", () => {
     expect(mocks.series).not.toHaveBeenCalled();
   });
 
-  it("超时后保留原问题，提示编辑重试，不重发请求", async () => {
+  it("超时后自动重试一次，仍失败则保留原问题并提示直接重试", async () => {
     mocks.scripts.mockResolvedValue([]);
     mocks.chat.mockRejectedValue(
       new Error("LLM chatCompletion timeout (300000ms)")
@@ -1214,8 +1304,9 @@ describe("主 Agent 对话衔接", () => {
     await runCreationTurn("turn");
     const { data } = mocks.write.mock.calls.at(-1)![0];
     expect(data.status).toBe("FAILED");
-    expect(data.output.receipt.text).toMatch(/超时.*编辑并重试/u);
-    expect(mocks.chat).toHaveBeenCalledTimes(1);
+    expect(data.output.receipt.text).toMatch(/超时.*重试/u);
+    expect(data.output.receipt.retryDecision).toBe(true);
+    expect(mocks.chat).toHaveBeenCalledTimes(2);
     expect(mocks.createRun).not.toHaveBeenCalled();
   });
 
@@ -2033,6 +2124,7 @@ describe("主 Agent 对话衔接", () => {
   });
 
   it("不把未分类的模型输出交给本地语句匹配，也不接受模型生成的预算", async () => {
+    mocks.chat.mockResolvedValue("本轮只讨论。");
     for (const decision of [
       { intent: "other" },
       { intent: "asset_images", scope: "all", budget: 40 },

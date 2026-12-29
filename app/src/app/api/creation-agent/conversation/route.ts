@@ -28,6 +28,7 @@ const SessionZ = z.string().uuid().optional();
 const MessageZ = z
   .object({
     editor: ScriptEditorZ.optional(),
+    proposalTurnId: z.string().uuid().optional(),
     thread: ThreadZ,
     sessionId: SessionZ,
     requestId: z.string().uuid(),

@@ -3446,3 +3446,92 @@ for (const width of [375, 1440]) {
       .toEqual([{ thread: "projectA", revisionId: "revisionA" }]);
   });
 }
+
+for (const width of [375, 1440]) {
+  test(
+    width + "px 文字服务故障后原话重试，方案确认后只发一次写作请求",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 850 });
+      const message = "给爸妈看一场两分钟的家庭风波，靠动作讲。";
+      const data: CreationConversation = {
+        run: null,
+        projects: [],
+        nodes: [],
+        turns: [
+          {
+            id: "error",
+            message,
+            status: "failed",
+            receipt: {
+              text: "文字模型请求被限流。原消息已保留，请点“重试”。",
+              retryDecision: true,
+            },
+          },
+        ],
+      };
+      const sent: {
+        message: string;
+        proposalTurnId?: string;
+        requestId: string;
+      }[] = [];
+      await page.route("**/api/creation-agent/conversation**", (route) => {
+        const req = route.request();
+        if (req.method() === "POST") {
+          const body = req.postDataJSON();
+          sent.push(body);
+          data.turns.push({
+            id: body.requestId,
+            message: body.message,
+            status: "processing",
+          });
+          return route.fulfill({ status: 202, json: { id: body.requestId } });
+        }
+        return route.fulfill({ json: data });
+      });
+      await page.goto("/creation-conversation.html?project=new-test");
+      const log = page.getByRole("log");
+      await log.getByRole("button", { name: "重试", exact: true }).click();
+      await expect(
+        log.getByRole("button", { name: "正在重试…" })
+      ).toBeDisabled();
+      expect(sent[0].message).toBe(message);
+      data.turns[1] = {
+        ...data.turns[1],
+        status: "ready",
+        receipt: {
+          text: "《旧表》母亲把旧表从垃圾桶里捡了回来。",
+          storyProposal: true,
+        },
+      };
+      await page.reload();
+      await expect(
+        log.getByRole("button", { name: "重试", exact: true })
+      ).toHaveCount(0);
+      await log
+        .getByRole("button", { name: "按这个写成剧本", exact: true })
+        .click();
+      await expect(
+        log.getByRole("button", { name: "正在提交剧本写作…" })
+      ).toBeDisabled();
+      await page.reload();
+      await expect(
+        log.getByRole("button", { name: "正在提交剧本写作…" })
+      ).toBeDisabled();
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toMatchObject({
+        message: "按这个写成剧本",
+        proposalTurnId: sent[0].requestId,
+      });
+      data.turns[2] = {
+        ...data.turns[2],
+        status: "ready",
+        receipt: { text: "已提交剧本写作。", writingJobId: "job" },
+      };
+      await page.reload();
+      await expect(log).toContainText("已提交剧本写作");
+      await expect(
+        log.getByRole("button", { name: "按这个写成剧本" })
+      ).toHaveCount(0);
+    }
+  );
+}

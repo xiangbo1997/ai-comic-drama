@@ -97,6 +97,7 @@ export type CreationReceipt = {
   topic?: import("./creation-research").TopicCard;
   acceptsRequest?: boolean;
   retryDecision?: boolean;
+  storyProposal?: boolean;
   candidate?: {
     id: string;
     episode: number;

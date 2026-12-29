@@ -41,7 +41,7 @@ const judge = vi.hoisted(() =>
 );
 vi.mock("@/lib/ai-config", async (original) => ({
   ...(await original<typeof import("@/lib/ai-config")>()),
-  getUserLLMConfig: async () => ({ model: "test" }),
+  getUserLLMConfig: async () => ({ model: "test", configId: "test" }),
 }));
 vi.mock("@/services/ai", async (original) => ({
   ...(await original<typeof import("@/services/ai")>()),
@@ -644,8 +644,12 @@ it("仅声称已开始，重试一次仍无产物，记录受阻", async () => {
   const { state, read, send } = await setup();
   classify
     .mockClear()
-    .mockResolvedValueOnce("已开始")
-    .mockResolvedValueOnce("已提交");
+    .mockResolvedValueOnce(
+      '{"intent":"discussion","confidence":1,"text":"已开始"}'
+    )
+    .mockResolvedValueOnce(
+      '{"intent":"discussion","confidence":1,"text":"已提交"}'
+    );
   judge.mockClear();
   await send({ message: "把这集写完" }, "failed");
   expect(judge).toHaveBeenCalledTimes(1);
@@ -926,18 +930,18 @@ it("执行其他操作保留打开剧本的回执且只做一次", async () => {
 });
 it("登记超时照常讨论；已有展示凭证也不能未经确认开写", async () => {
   const { send, read, state } = await showBrief();
-  judge.mockRejectedValueOnce(Error("timeout"));
-  classify
-    .mockResolvedValueOnce('{"intent":"discussion","confidence":1}')
-    .mockResolvedValueOnce("姐姐还在等她。");
-  await send({ message: "姐姐为什么不走？" });
-  expect((await read()).turns.at(-1)?.receipt?.text).toContain("姐姐还在等她");
-  judge.mockRejectedValueOnce(Error("timeout"));
-  classify.mockResolvedValueOnce(tool).mockResolvedValueOnce(finish);
-  await send({ message: "动手写" });
-  expect((await read()).turns.at(-1)?.receipt?.writingApproval?.action).toBe(
-    "confirm_brief"
-  );
+  for (const [message, answer] of [
+    ["姐姐为什么不走？", "姐姐还在等她。"],
+    ["动手写", "可以从旧表落地这一刻开始。"],
+  ]) {
+    judge
+      .mockRejectedValueOnce(Error("timeout"))
+      .mockRejectedValueOnce(Error("timeout"));
+    classify.mockClear().mockResolvedValueOnce(answer);
+    await send({ message });
+    expect((await read()).turns.at(-1)?.receipt?.text).toContain(answer);
+    expect(classify).toHaveBeenCalledTimes(1);
+  }
   expect((await state()).activeJob).toBeNull();
 });
 it("待答问题会改变本次稿件就重新显示原问题", async () => {
@@ -1389,4 +1393,66 @@ it("场次改稿候选待选时正文另存或换账号均不能采用", async (
   await expect(decideScene(c.userId, choice)).rejects.toThrow("重新选择并比较");
   expect((await c.script()).text).toBe(multi + "作者增补。");
   expect((await c.history()).revisions).toHaveLength(2);
+});
+
+it("新会话先给单集方案，只有同会话按钮能把原话和方案送入一次写作至终审", async () => {
+  const { userId } = await setup();
+  const thread = "new-" + randomUUID(),
+    sessionId = randomUUID();
+  const read = () => readCreationConversation(userId, thread, sessionId);
+  const message =
+    "我想写一个，家庭伦理的小故事，大概2分钟左右，不是靠说，是演出来";
+  const proposal =
+    "《旧表》\\n0—10秒 妹妹把钟表店的钥匙塞到姐姐手中，转身就走。10—120秒 姐姐解下腕表，手指摁住裂缝，妹妹停下，重新拉起了卷帘门。";
+  const requestId = randomUUID();
+  judge.mockResolvedValueOnce(
+    JSON.stringify({
+      mode: "discuss",
+      scope: "writing",
+      storyIdea: true,
+      doneWhen: "获得方案",
+    })
+  );
+  classify.mockClear().mockResolvedValueOnce(proposal);
+  await submitCreationTurn(userId, { thread, sessionId, message, requestId });
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt?.storyProposal, {
+      timeout: 4000,
+    })
+    .toBe(true);
+  expect((await read()).run).toBeNull();
+  expect(classify).toHaveBeenCalledTimes(1);
+  const write = {
+    message: "按这个写成剧本",
+    proposalTurnId: requestId,
+    thread,
+    sessionId,
+    requestId: randomUUID(),
+  };
+  await expect(
+    submitCreationTurn(userId, { ...write, sessionId: randomUUID() })
+  ).rejects.toThrow();
+  await expect(
+    submitCreationTurn(userId, { ...write, proposalTurnId: randomUUID() })
+  ).rejects.toThrow();
+  const sent = await submitCreationTurn(userId, write);
+  expect(await submitCreationTurn(userId, write)).toEqual(sent);
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt?.text, {
+      timeout: 5000,
+    })
+    .toContain("已提交");
+  const view = await read();
+  const state = () =>
+    readWritingWorkspace(userId, view.run!.writingWorkspaceId!);
+  const draft = await state();
+  expect(draft.activeJob?.id).toEqual(view.turns.at(-1)?.receipt?.writingJobId);
+  expect(draft.settings.requirements).toContain(message);
+  expect(draft.settings.requirements).toContain(proposal);
+  expect(view.run?.brief.seconds).toEqual(120);
+  await expect(
+    submitCreationTurn(userId, { ...write, requestId: randomUUID() })
+  ).rejects.toThrow();
+  expect((await drain(userId, state)).at(-1)).toContain("final_review");
+  expect((await state()).status).toEqual("completed");
 });

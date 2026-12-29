@@ -77,7 +77,7 @@ it("主 Agent 流式回答截断后仅保存完整答复，重复提交不增加
   expect(JSON.stringify(task.output)).not.toContain("未完成的建议");
   expect(
     mocks.fetch.mock.calls.map(([, init]) => JSON.parse(init.body).max_tokens)
-  ).toEqual([700, 16384, 32768]);
+  ).toEqual([3072, 16384, 32768]);
 });
 
 it("旧版专业方向报错可原话重试，刷新保留创意方案且不创建写作任务", async () => {
