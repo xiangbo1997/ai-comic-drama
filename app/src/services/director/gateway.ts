@@ -16,7 +16,11 @@ import {
   writingWorkflowSnapshot,
   preserveWritingUnit,
 } from "../screenplay/store";
-import { currentReview, nextWritingStep } from "@/lib/screenplay/contracts";
+import {
+  writingReviewMatchesArtifact,
+  currentReview,
+  nextWritingStep,
+} from "@/lib/screenplay/contracts";
 import { briefDecision, writingHandoff } from "./tools/writing";
 import {
   available,
@@ -31,6 +35,7 @@ import { productionSnapshot } from "./state";
 import { remember } from "./memory";
 export class DirectorConflict extends Error {}
 export type DirectorToolReceipt = {
+  editingScene?: boolean;
   status: "queued" | "in_progress" | "done" | "blocked" | "unknown";
   version?: number;
   taskId?: string;
@@ -58,6 +63,7 @@ const conflict = (
   throw new DirectorConflict(message);
 };
 type WritingAuthority = {
+  selection?: import("@/lib/screenplay/scene-edit").SceneSelection;
   turnClaim?: { id: string; claim: string };
   executionGoal?: boolean;
   requirementsRevisionId?: string;
@@ -124,7 +130,7 @@ export async function callDirectorTool(
           result.workspaceId &&
           options.thread
         ) {
-          cp.watch = result.workspaceId;
+          if (!options.selection) cp.watch = result.workspaceId;
           cp.conversation = {
             thread: options.thread,
             sessionId: options.sessionId,
@@ -369,12 +375,32 @@ async function writeDirectorTool(
       : scripts.length === 1
         ? scripts[0]
         : undefined;
+    if (options.selection && script && options.revisionInstruction) {
+      return {
+        editingScene: true,
+        ...submitted(
+          await enqueueWritingJob(db, userId, workspaceId, {
+            action: "revise",
+            artifactKind: "script",
+            unitKey: script.unitKey,
+            expectedVersion,
+            idempotencyKey,
+            selection: options.selection,
+            revisionInstruction: options.revisionInstruction,
+            revisionAdvice: options.revisionAdvice,
+          })
+        ),
+      };
+    }
     const approvedRetry =
       !!options.retryCandidateId &&
       script?.candidate?.revisionId === options.retryCandidateId &&
       script.candidate.content.rejectedDraft === true;
     if (
       !script ||
+      !draft.requirementsBaseline ||
+      draft.runScope ||
+      !writingReviewMatchesArtifact(script) ||
       script.locked ||
       script.confirmed ||
       (script.candidate && !approvedRetry)

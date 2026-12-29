@@ -36,6 +36,8 @@ export interface DramaScriptInput {
   previousEpisodeRecap?: string;
   /** 剧本平台工作区读取的已保存正文摘要，供续写 Agent 保持跨集连续性。 */
   platformContext?: string;
+  /** 服务端选择的写作指导，不进入题材检索。 */
+  writingGuidance?: string;
   /** 服务端核实的研究快照；HTTP不接收客户端自报正文。 */
   marketResearch?: DramaMarketResearch;
   /** 服务端注入研究日，纳入制片人重试指纹，避免隔日沿用旧研究。 */

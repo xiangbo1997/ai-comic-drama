@@ -1,3 +1,9 @@
+import {
+  selectWritingSkills,
+  skillVersions,
+  type SkillUse,
+} from "./skill-selection";
+import { resolveScene } from "./scene-range";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   isScopedPlanningEventEdit,
@@ -19,8 +25,6 @@ import { resolvePersonalWritingSkills } from "./personal-skills";
 import {
   usesSkeletonReviewSettings,
   usesPlanningSettings,
-  writingSkillIdsForJob,
-  writingSkillModuleForJob,
   writingStorySettings,
   writingSettingsForJob,
 } from "@/lib/screenplay/settings";
@@ -401,22 +405,11 @@ const jobSnapshot = ({
   createdAt: job.createdAt.toISOString(),
   updatedAt: job.updatedAt.toISOString(),
 });
-function writingJobSkills(snapshot?: Prisma.JsonValue) {
+export function writingJobSkills(snapshot?: Prisma.JsonValue) {
   const execution = readWritingExecution(snapshot ?? null);
   if (!execution) return {};
   return {
-    skills: [
-      ...execution.builtinSkills.map(({ id, label, version }) => ({
-        id,
-        label,
-        version,
-      })),
-      ...(execution.personalSkills ?? []).map(({ id, name, version }) => ({
-        id,
-        label: name,
-        version: String(version),
-      })),
-    ],
+    skills: skillVersions(execution),
   };
 }
 const refSnapshot = (ref: {
@@ -1389,6 +1382,7 @@ export async function saveCreationWritingEpisode(
     episodeNumber: number;
     episodeTitle: string;
     text: string;
+    skills?: SkillUse[];
     authorProtected?: boolean;
     replacesText?: string;
     newDraft?: boolean;
@@ -1494,6 +1488,7 @@ export async function saveCreationWritingEpisode(
       inputManifest: writingJson({
         source: "creation_agent",
         authorProtected: input.authorProtected,
+        skills: input.skills ?? [],
         episodeNumber,
         ...(current && { parentRevisionId: current.revisionId }),
         ...(input.hookReview && { hookReview: input.hookReview }),
@@ -2244,7 +2239,12 @@ export async function editWritingArtifact(
     planningEventId?: string;
     approvedDeviationRevisionId?: string;
   },
-  transaction?: WritingTransaction
+  transaction?: WritingTransaction,
+  directorEdit?: {
+    jobId: string;
+    skills: WritingJobSnapshot["skills"];
+    authorProtected: boolean;
+  }
 ) {
   const edit = async (tx: WritingTransaction) => {
     const w = await lockWritingWorkspace(tx, userId, id);
@@ -2405,7 +2405,7 @@ export async function editWritingArtifact(
             a.unitKey
           ),
           inputManifest: writingJson({
-            manual: true,
+            ...(directorEdit ?? { manual: true }),
             parentRevisionId: revision.id,
             ...(input.approvedDeviationRevisionId
               ? {
@@ -2415,7 +2415,8 @@ export async function editWritingArtifact(
               : {}),
             ...(planningImpact ? { planningImpact } : {}),
           }),
-          source: "human",
+          source: directorEdit ? "ai" : "human",
+          jobId: directorEdit?.jobId,
         },
       });
       revision = { ...created, reviews: [] } as typeof revision;
@@ -2437,7 +2438,7 @@ export async function editWritingArtifact(
         version: { increment: 1 },
         ...(changed
           ? {
-              locked: input.applyCandidateRevisionId ? false : true,
+              locked: directorEdit ? a.locked : !input.applyCandidateRevisionId,
               confirmed: false,
               stale: false,
               projectionStatus:
@@ -2534,7 +2535,10 @@ export async function editWritingArtifact(
 }
 function requireAction(
   snapshot: WritingSnapshot,
-  request: Pick<WritingJobRequest, "action" | "artifactKind" | "unitKey">
+  request: Pick<
+    WritingJobRequest,
+    "action" | "artifactKind" | "unitKey" | "selection"
+  >
 ) {
   if (
     request.unitKey !== "global" &&
@@ -2551,6 +2555,7 @@ function requireAction(
     throw new WritingStoreError("请先生成或保存当前稿件");
   if (
     target?.locked &&
+    !request.selection &&
     !["review", "final_review", "parse"].includes(request.action)
   )
     throw new WritingStoreError("人工锁定的稿件不会被自动覆盖");
@@ -2574,6 +2579,7 @@ function requireAction(
           : "请在故事需求选择并保存可用的文字 AI 模型",
       400
     );
+  if (request.selection) return;
   const intent = snapshot.settings.referenceIntent;
   if (
     (intent === "rewrite" || intent === "continue") &&
@@ -2689,6 +2695,7 @@ export async function enqueueWritingJob(
     scope: request.scope ?? null,
     ...(skeletonOptionCount > 1 ? { skeletonOptionCount } : {}),
     ...(agentAnswer ? { agentAnswer } : {}),
+    ...(request.selection ? { selection: request.selection } : {}),
     ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),
     ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
     ...(repairSelection ? { repairSelection } : {}),
@@ -2795,6 +2802,17 @@ export async function enqueueWritingJob(
     }
     snapshot = writingWorkflowSnapshot(snapshot);
   }
+  if (request.selection) {
+    if (
+      request.artifactKind !== "script" ||
+      request.action !== "revise" ||
+      request.auto ||
+      !revisionInstruction?.trim() ||
+      request.unitKey !== "episode-" + request.selection.episode ||
+      !resolveScene(snapshot, { selection: request.selection })
+    )
+      throw new WritingStoreError("请重新选择正文。");
+  }
   requireAction(snapshot, request);
   const budgetLimit = request.budgetLimit ?? w.budgetLimit;
   if (!Number.isInteger(budgetLimit) || budgetLimit < 1 || budgetLimit > 2000)
@@ -2833,7 +2851,12 @@ export async function enqueueWritingJob(
     throw new WritingStoreError("请先查看当前骨架的修复方案，再生成候选");
   if (plannedRepair && target?.review?.id !== request.repairBaseReviewId)
     throw new WritingStoreError("审核已更新，请重新查看修复方案");
-  if (revising && !reuseScriptRevisionId && budgetLimit - w.budgetUsed < 2)
+  if (
+    revising &&
+    !request.selection &&
+    !reuseScriptRevisionId &&
+    budgetLimit - w.budgetUsed < 2
+  )
     throw new WritingStoreError(
       "修复和自动审核需要两次文字调用，请先增加剩余预算"
     );
@@ -2884,6 +2907,7 @@ export async function enqueueWritingJob(
   }
   if (
     revising &&
+    !request.selection &&
     !revisionIssueNumbers &&
     !repairSelection &&
     !(
@@ -2950,12 +2974,14 @@ export async function enqueueWritingJob(
           ? { baseReviewId: target.review.id }
           : {}),
         ...(agentAnswer ? { agentAnswer } : {}),
+        ...(request.selection ? { selection: request.selection } : {}),
         ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),
         ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
         ...(repairSelection ? { repairSelection } : {}),
         ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),
         ...(plannedRepair ? { plannedRepair: true } : {}),
         ...((revising &&
+          !request.selection &&
           !plannedRepair &&
           !(request.preserveScript && request.artifactKind === "script")) ||
         reviewingDirectRepair
@@ -3393,28 +3419,10 @@ async function resolveWritingExecution(
   action: WritingJobRequest["action"]
 ): Promise<WritingExecution> {
   const { configId, modelId } = writingSettingsForJob(settings, kind, action);
-  const skillModule = writingSkillModuleForJob(kind, action);
   return {
     configId,
     modelId,
-    builtinSkills: (
-      await resolveBuiltinWritingSkills(
-        db,
-        writingSkillIdsForJob(settings, kind, action)
-      )
-    ).filter(
-      (skill) =>
-        !skillModule ||
-        isBundledWritingSkillId(skill.id) ||
-        writingSkillOptionAvailable(
-          skill,
-          skillModule,
-          settings.specification.medium
-        )
-    ),
-    personalSkills: skillModule
-      ? settings.moduleSkills?.[skillModule]?.personalSkills
-      : undefined,
+    ...(await selectWritingSkills({ settings, kind, action }, db)),
   };
 }
 

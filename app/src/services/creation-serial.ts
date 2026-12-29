@@ -102,6 +102,7 @@ export async function saveSerialDrafts(
       {
         title: brief.title,
         settings,
+        skills: model.skills,
         episodeNumber: draft.episode,
         episodeTitle: draft.title,
         text: draft.text,
@@ -140,8 +141,9 @@ export async function runSerialTask(
       phase = serialPhase(state, brief.episodeCount);
       let next: SerialState;
       try {
+        model = { ...model, retry, workspaceId, skills: undefined };
         next = await nextSerialStep(
-          retry ? { ...model, retry } : model,
+          model,
           brief,
           source,
           state,

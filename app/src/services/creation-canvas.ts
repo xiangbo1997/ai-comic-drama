@@ -7,7 +7,7 @@ import type { CreationOutput } from "@/lib/creation-agent";
 import type { AIServiceConfig } from "@/types";
 import { parseModelBrief } from "./creation-brief";
 import { completeCreationText } from "./creation-model-budget";
-import { bundledWritingSkill } from "./screenplay/builtin-skills";
+import { projectSkills, type SkillUse } from "./screenplay/skill-selection";
 import { saveCreationWritingEpisode } from "./screenplay/store";
 import {
   CreationAssetsZ,
@@ -53,10 +53,15 @@ export async function composeCanvasDraft(
     history: { question: string; answer: string }[];
     request: string;
     brief?: unknown;
+    userId?: string;
+    workspaceId?: string;
   },
   renew: () => Promise<void>
 ) {
-  const instructions = bundledWritingSkill("episode-screenplay-writer").content;
+  const { instructions, versions } = await projectSkills({
+    userId: context.userId,
+    workspaceId: context.workspaceId,
+  });
   const raw = await completeCreationText(
     [
       {
@@ -71,7 +76,14 @@ export async function composeCanvasDraft(
             ? "只交付剧本，assets 必须为空数组。"
             : '按正文逐项提取所有人物、场景和道具的文字档案。assets 每项为 {"kind":"character 或 location 或 prop","name":"原名","description":"已定细节和连续性要求"}。同类同名合并，不能遗漏或将不同物件合并。不要生成图片或报价。'),
       },
-      { role: "user", content: JSON.stringify(context) },
+      {
+        role: "user",
+        content: JSON.stringify({
+          history: context.history,
+          request: context.request,
+          brief: context.brief,
+        }),
+      },
     ],
     config,
     "analysis",
@@ -89,7 +101,7 @@ export async function composeCanvasDraft(
   } catch {
     throw Error(invalid);
   }
-  return parseCanvasDraft(value, scope);
+  return { ...parseCanvasDraft(value, scope), skills: versions };
 }
 
 // 兼容已有的 Markdown 档案。只读文档结构，不从对话措辞、拟议方案或报价推导执行权限。
@@ -209,7 +221,7 @@ export function readCanvasDocument(answer: string) {
 export async function persistCanvasDraft(
   tx: Prisma.TransactionClient,
   input: { userId: string; thread: string; requestId: string },
-  draft: ReturnType<typeof parseCanvasDraft>,
+  draft: ReturnType<typeof parseCanvasDraft> & { skills?: SkillUse[] },
   sourceTurnId: string,
   configId: string,
   modelId: string
@@ -246,6 +258,7 @@ export async function persistCanvasDraft(
       title: brief.title,
       settings: creationWritingSettings(brief, configId, modelId),
       episodeNumber: 1,
+      skills: draft.skills,
       authorProtected: sourceTurnId !== requestId,
       episodeTitle: brief.title,
       text,

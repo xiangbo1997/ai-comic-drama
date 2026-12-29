@@ -26,15 +26,12 @@ import {
 } from "@/lib/screenplay/story-dependencies";
 import { writingTechnique } from "@/lib/screenplay/techniques";
 import { getWritingAgentProfile } from "@/lib/screenplay/writing-agents";
-import {
-  isBundledWritingSkillId,
-  STORY_DOCTOR_SKILL,
-} from "@/lib/screenplay/skills";
+import { STORY_DOCTOR_SKILL } from "@/lib/screenplay/skills";
 import {
   usesPlanningSettings,
   writingSkillIdsForJob,
 } from "@/lib/screenplay/settings";
-import { bundledWritingSkill } from "./builtin-skills";
+import { selectWritingSkills, priority } from "./skill-selection";
 import { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 import {
   screenplayBody as scriptBody,
@@ -1776,9 +1773,10 @@ function prepareWritingContext(
   const built = buildContext(ctx, localEvidence);
   const skills =
     ctx.builtinSkills ??
-    writingSkillIdsForJob(settings, ctx.artifactKind, ctx.action)
-      .filter(isBundledWritingSkillId)
-      .map(bundledWritingSkill);
+    selectWritingSkills(
+      { settings, kind: ctx.artifactKind, action: ctx.action },
+      null
+    ).builtinSkills;
   const skillId = skills[0]?.id;
   const currentSkill = skills.find(
     (skill) => skill.id === STORY_DOCTOR_SKILL.id
@@ -1912,7 +1910,7 @@ function prepareWritingContext(
       : "";
   const systemBase =
     ctx.artifactKind === "idea" ? REQUIREMENTS_SYSTEM_BASE : SYSTEM_BASE;
-  const system = `${systemBase}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${skillInstructions}${personalRules}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
+  const system = `${systemBase}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
   return { built, schema, isReview, system, reviewSkill };
 }
 

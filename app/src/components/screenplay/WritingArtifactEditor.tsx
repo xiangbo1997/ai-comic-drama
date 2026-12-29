@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import {
+  bodyOffsets,
+  mergeOtherScenes,
+  screenplayScenes,
+} from "@/lib/screenplay/scenes";
 import { Lock, Unlock } from "lucide-react";
 import type {
   WritingAction,
@@ -53,6 +58,8 @@ export function WritingArtifactEditor({
   onJob,
   onError,
   onDirtyChange,
+  onSelectScene,
+  onDraft,
   hasUnsaved = false,
 }: {
   snapshot: WritingSnapshot;
@@ -76,6 +83,10 @@ export function WritingArtifactEditor({
   ) => Promise<void>;
   onError: (message: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onSelectScene?: (
+    selection?: import("./ScreenplayDirectorPanel").ScriptRange
+  ) => void;
+  onDraft?: (draft?: string) => void;
   hasUnsaved?: boolean;
 }) {
   const artifact = snapshot.artifacts.find(
@@ -99,6 +110,45 @@ export function WritingArtifactEditor({
   const dirtyRef = useRef(false);
   const textArea = useRef<HTMLTextAreaElement>(null);
   const revision = artifact?.revisionId;
+  const lastSource = useRef(artifact?.text);
+  useEffect(() => {
+    if (!dirtyRef.current) {
+      lastSource.current = artifact?.text;
+      return;
+    }
+    if (kind !== "script" || !artifact || !lastSource.current || !onDraft)
+      return;
+    if (artifact.text === lastSource.current) return;
+    const merged = mergeOtherScenes(lastSource.current, text, artifact.text);
+    if (merged === undefined) return;
+    setText(merged);
+    onDraft(merged);
+    lastSource.current = artifact.text;
+    baseVersion.current = snapshot.version;
+    setEditBaseVersion(snapshot.version);
+  }, [artifact, kind, snapshot.version, text, onDraft]);
+  useEffect(() => {
+    if (kind !== "script" || !artifact) return;
+    const jump = () => {
+      const field = textArea.current;
+      const scene = Number(
+        new URLSearchParams(window.location.search).get("scene")
+      );
+      const hit = screenplayScenes(text).find((h) => h.scene === scene);
+      if (!field || !hit) return;
+      field.scrollIntoView({ block: "center" });
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(hit.start, hit.start + hit.heading.length);
+      field.scrollTop = text.slice(0, hit.start).split("\n").length * 28 - 64;
+      const url = new URL(window.location.href);
+      url.searchParams.delete("scene");
+      window.history.replaceState(null, "", url);
+    };
+    if (new URLSearchParams(window.location.search).has("scene")) jump();
+    window.addEventListener("jump-script-scene", jump);
+    return () => window.removeEventListener("jump-script-scene", jump);
+  }, [kind, artifact, text]);
+
   useEffect(() => {
     if (!dirtyRef.current) {
       setText(artifact?.text ?? "");
@@ -138,6 +188,41 @@ export function WritingArtifactEditor({
   const firstDraftWaitingFor =
     artifact?.content.manualFirstDraft === true ? blockedBy : undefined;
   const [draftError, setDraftError] = useState("");
+  const announceSelection = () => {
+    const field = textArea.current;
+    if (!field || kind !== "script" || !artifact?.revisionId || !onSelectScene)
+      return;
+    const value = field.value;
+    const hit = screenplayScenes(value).find(
+      (h) => field.selectionStart >= h.start && field.selectionEnd <= h.end
+    );
+    if (field.selectionStart === field.selectionEnd) return;
+    if (!hit) {
+      onSelectScene();
+      setDraftError("请一次只选一场，或在同一场内选中几行。");
+      return;
+    }
+    setDraftError("");
+    const saved = screenplayScenes(artifact.text).find(
+      (h) => h.scene === hit.scene && h.episode === hit.episode
+    );
+    if (!saved) return;
+    const position = (offset: number) =>
+      saved.start +
+      value
+        .slice(hit.start, offset)
+        .replace(/\n/g, saved.text.includes("\r\n") ? "\r\n" : "\n").length;
+    const body = bodyOffsets(saved);
+    const start = Math.max(body.start, position(field.selectionStart)),
+      end = Math.min(body.end, position(field.selectionEnd));
+    onSelectScene({
+      start: start < end ? start : body.start,
+      end: start < end ? end : body.end,
+      scene: hit.scene,
+      episode: hit.episode,
+      revisionId: artifact.revisionId,
+    });
+  };
   const markDirty = () => {
     if (!dirtyRef.current) {
       baseVersion.current = snapshot.version;
@@ -171,6 +256,8 @@ export function WritingArtifactEditor({
         savingFirstDraft ? "POST" : "PATCH"
       );
       dirtyRef.current = false;
+      onDraft?.(undefined);
+      onSelectScene?.();
       setDirty(false);
       onDirtyChange?.(false);
       onSnapshot(result);
@@ -530,8 +617,13 @@ export function WritingArtifactEditor({
                 aria-label={`${label}编辑区`}
                 className={`${WRITING_INPUT} mt-2 min-h-72 font-mono leading-7`}
                 value={text}
+                onSelect={announceSelection}
+                onMouseUp={announceSelection}
+                onKeyUp={announceSelection}
                 onChange={(e) => {
                   markDirty();
+                  onDraft?.(e.target.value);
+                  onSelectScene?.();
                   setText(e.target.value);
                 }}
                 spellCheck={false}

@@ -73,6 +73,7 @@ import { CreationSeriesProgress } from "./CreationSeriesProgress";
 import { AssetDecisions } from "@/components/assets/AssetDecisions";
 import { StoryboardComparison } from "./StoryboardComparison";
 import { CreationChoices } from "./CreationChoices";
+import { SceneEditCard } from "../screenplay/SceneEditCard";
 import { askForChoicesMessage, type ChoiceReply } from "@/lib/creation-choices";
 
 const ReplyText = memo(AssistantMarkdown);
@@ -1463,6 +1464,12 @@ function AccountWorkspace({
                   >
                     {turn.receipt ? (
                       <>
+                        {turn.receipt.sceneEdit && (
+                          <SceneEditCard
+                            edit={turn.receipt.sceneEdit}
+                            onDone={refresh}
+                          />
+                        )}
                         {turn.receipt.retryReport && (
                           <RetryReport ticket={turn.receipt.retryReport} />
                         )}

@@ -26,7 +26,7 @@ import {
   type RecordState,
 } from "./plan";
 import { productionSnapshot, scenesFor } from "./state";
-import { loadSkills } from "./skills";
+import { projectSkills } from "../screenplay/skill-selection";
 import { lockWritingWorkspace } from "../screenplay/store";
 import { creationAgentEnabled } from "@/lib/creation-agent-toggle";
 
@@ -145,9 +145,12 @@ async function prepare(
   const scenes = scenesFor(w, job.episode);
   const context = {
     assistants: await delegate(scenes, job.points),
-    skills: loadSkills(
-      retention ? ["retention", "edit"] : ["structure", "dialogue", "shots"]
-    ),
+    skills: await projectSkills({
+      settings: w.settings,
+      director: retention
+        ? ["retention", "edit"]
+        : ["structure", "dialogue", "shots"],
+    }),
     bible: state.bible,
     brief: run.brief.requirements.slice(0, 4000),
     preferences: state.memories.slice(0, 12),

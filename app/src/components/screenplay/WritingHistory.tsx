@@ -1,5 +1,6 @@
 "use client";
 
+import { DiffLines } from "./SceneEditCard";
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { writingHistoryDiff } from "@/lib/screenplay/history-diff";
@@ -18,6 +19,7 @@ import {
 import { WritingReviewPanel } from "./WritingReviewPanel";
 
 interface HistoryRevision {
+  skills?: { id: string; label: string; version: string }[];
   id: string;
   version: number;
   text: string;
@@ -284,6 +286,14 @@ export function WritingHistory({
                   ))}
                 </select>
               </label>
+              {!!selected?.skills?.length && (
+                <p className="text-muted-foreground text-xs">
+                  写作技能 ·{" "}
+                  {selected.skills
+                    .map((s) => s.label + " v" + s.version)
+                    .join(" / ")}
+                </p>
+              )}
               {selected && (
                 <label className="block text-sm">
                   与此版本比较
@@ -352,19 +362,7 @@ export function WritingHistory({
                         <p className="text-muted-foreground mb-2">
                           从所选修订到对比版本，− 删除，+ 新增
                         </p>
-                        {changes.map(({ kind, text }, index) => (
-                          <div
-                            key={index}
-                            className={
-                              kind === "removed"
-                                ? "text-red-300"
-                                : "text-emerald-300"
-                            }
-                          >
-                            {kind === "removed" ? "− " : "+ "}
-                            {text}
-                          </div>
-                        ))}
+                        <DiffLines lines={changes} />
                       </div>
                     ) : (
                       <p className="text-muted-foreground text-sm">

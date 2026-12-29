@@ -1,3 +1,4 @@
+import { projectSkills, type SkillUse } from "./screenplay/skill-selection";
 import {
   applyEpisodeTiming,
   episodeTiming,
@@ -84,6 +85,7 @@ function inputOf(task: NonNullable<TaskRow>) {
     modelId?: string;
     operationId?: string;
     serialSource?: string;
+    linkedWorkspace?: string;
     canvasSource?: string;
     clipSec?: number;
     workflow?: "production" | "screenplay";
@@ -104,7 +106,11 @@ function outputOf(task: NonNullable<TaskRow>) {
     leaseUntil?: number;
     checkpoint?: CreationOutput;
     timingNotes?: string[];
-    hookDrafts?: Array<{ episode: number; artifact: Prisma.JsonObject }>;
+    hookDrafts?: Array<{
+      episode: number;
+      artifact: Prisma.JsonObject;
+      skills?: SkillUse[];
+    }>;
     hookFeedback?: string;
     hookRetry?: CreationRun["hookRetry"];
     episodeRecoveries?: number;
@@ -301,7 +307,8 @@ export async function readCreationRun(userId: string, id?: string) {
   // 选题建立的需求稿与对话入库的正文共用正式工作区。版本、完成数只能从当前工作区恢复。
   if (
     run.writingWorkspaceId &&
-    (input.canvasSource ||
+    (input.linkedWorkspace === run.writingWorkspaceId ||
+      input.canvasSource ||
       (run.workflow === "screenplay" &&
         run.status === "ready" &&
         !outputOf(task).serial &&
@@ -312,7 +319,9 @@ export async function readCreationRun(userId: string, id?: string) {
       where: {
         id: run.writingWorkspaceId,
         userId,
-        operationId: "creation:" + task.id,
+        ...(input.linkedWorkspace === run.writingWorkspaceId
+          ? {}
+          : { operationId: "creation:" + task.id }),
         deletedAt: null,
       },
       select: {
@@ -918,9 +927,13 @@ ${reason.slice(0, 500)}`);
       feedback: hookFeedback,
     };
   }
-  function rememberHookDraft(artifact: DramaScriptArtifact) {
+  function rememberHookDraft(
+    artifact: DramaScriptArtifact,
+    skills?: SkillUse[]
+  ) {
     hookDrafts.push({
       episode,
+      ...(skills && { skills }),
       artifact: JSON.parse(JSON.stringify(artifact)) as Prisma.JsonObject,
     });
     const episodeDrafts = hookDrafts.filter((item) => item.episode === episode);
@@ -947,7 +960,8 @@ ${reason.slice(0, 500)}`);
     tx: WritingTransaction,
     item: CreationOutput["episodes"][number],
     index: number,
-    artifact?: DramaScriptArtifact
+    artifact?: DramaScriptArtifact,
+    skills?: SkillUse[]
   ) {
     const replaced = artifact ? saved.checkpoint?.episodes[index] : undefined;
     const writing = await saveCreationWritingEpisode(tx, userId, operationId, {
@@ -956,6 +970,7 @@ ${reason.slice(0, 500)}`);
       episodeNumber: index + 1,
       episodeTitle: item.title,
       text: creationEpisodeText(item),
+      skills,
       ...(replaced && { replacesText: creationEpisodeText(replaced) }),
       ...(artifact && { newDraft: true, hookReview: artifact.hookReview }),
     });
@@ -1064,11 +1079,21 @@ ${reason.slice(0, 500)}`);
         ];
       });
       // 旧版可能只因估时拒收了已审通过的稿件。切到建议区间后复用原文。
-      const candidate =
+      const selected = await projectSkills({
+        settings: workspace?.settings ?? settings,
+      });
+      // 技能版本独立记录，复审保持原候选与指纹不变。
+      const reuse =
         brief.secondsRange &&
         draft &&
         !hookFeedback &&
-        hasCurrentPassingDramaHookReview(draft)
+        hasCurrentPassingDramaHookReview(draft);
+      const usedSkills =
+        reuse || (draft && review?.status === "UNKNOWN")
+          ? hookDrafts.findLast((item) => item.episode === episode)?.skills
+          : selected.versions;
+      const candidate =
+        reuse && draft
           ? draft
           : draft && review?.status === "UNKNOWN"
             ? reviewDramaScript(draft, config ?? undefined, true)
@@ -1084,6 +1109,7 @@ ${reason.slice(0, 500)}`);
                   ...(previous?.length && {
                     platformContext: previous.join("\n\n"),
                   }),
+                  writingGuidance: selected.instructions,
                   filmTitle: brief.title,
                   genre: brief.audience,
                   durationSec: brief.seconds,
@@ -1112,7 +1138,7 @@ ${reason.slice(0, 500)}`);
       } catch (error) {
         if (!(error instanceof DramaScriptReviewError)) throw error;
         const failedDraft = error.artifact;
-        rememberHookDraft(failedDraft);
+        rememberHookDraft(failedDraft, usedSkills);
         const round = (hookRetry?.round ?? 0) + 1;
         const needsRevision =
           failedDraft.hookReview?.status === "NEEDS_REVISION";
@@ -1140,7 +1166,7 @@ ${reason.slice(0, 500)}`);
         episode - 1
       );
       if (durationIssue) {
-        rememberHookDraft(artifact);
+        rememberHookDraft(artifact, usedSkills);
         hookFeedback = durationIssue;
         hookRetry = {
           round: (hookRetry?.round ?? 0) + 1,
@@ -1152,7 +1178,7 @@ ${reason.slice(0, 500)}`);
         return;
       }
       if (artifact !== draft && (draft || hookFeedback))
-        rememberHookDraft(artifact);
+        rememberHookDraft(artifact, usedSkills);
       const previousCheckpoint = checkpoint;
       const previousWorkspaceId = writingWorkspaceId;
       checkpoint = {
@@ -1172,7 +1198,13 @@ ${reason.slice(0, 500)}`);
       try {
         if (
           !(await withCurrentClaim((tx) =>
-            persistEpisode(tx, next.episodes[0], episode - 1, artifact)
+            persistEpisode(
+              tx,
+              next.episodes[0],
+              episode - 1,
+              artifact,
+              usedSkills
+            )
           ))
         )
           return;

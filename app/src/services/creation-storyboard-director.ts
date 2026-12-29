@@ -1,3 +1,4 @@
+import { projectSkills } from "./screenplay/skill-selection";
 import {
   directorContext,
   bindDirectionState,
@@ -27,7 +28,6 @@ import {
   timedSpeechDelivery,
   storyboardSource,
   timedDurationWarning,
-  timedSkills,
   timedSpeechBudgetMs,
   validateStoryboardDocument,
   timedEpisodeSchema,
@@ -51,6 +51,7 @@ import {
 
 // 只在服务端将核对过的分段随失败回合保存，不能从浏览器传入镜头。
 export type StoryboardPart = {
+  skills?: import("./screenplay/skill-selection").SkillUse[];
   version?: 2 | 3 | 4;
   binding: string;
   response: string;
@@ -710,11 +711,16 @@ export async function directScreenplayEpisode(
       ? await readSceneIntents(userId, document.screenplay.revisionId)
       : [];
   const context = directorContext(assets, aliases);
+  const selected = await projectSkills({
+    userId,
+    workspaceId: run.writingWorkspaceId,
+    storyboard: skill,
+  });
   const system =
     `你是分镜导演，只为 scenes 提供的当前场次片段设计机位和切点。只输出符合结构的 JSON 对象。描述字段用简短具体的中文，枚举值必须照抄结构里的英文或指定字符。
 ${JSON.stringify(protocol.json)}
 ${DIRECTOR_CRAFT_RULES}
-${timedSkills[skill].direction}
+${selected.direction}
 ${screenStyle(style)} anchor 只记空间、光线和连戏状态，不另定画风。sound 只写环境与动作音效，不抄对白，不写配乐。对白及说话人由服务端按原稿提供。
 保留本场 id。shots 的 units 只能填本段提供的 id，按输入顺序每个恰好一次。相邻且同时发生的动作可合并或和一句对白同镜，每镜至多一个对白单位。不得改写对白、增删动作或引入新剧情。对白落在反应镜时明确声源，画外人物不对口型。只在 characters 登记出镜人物。performance 描述可见动作，acting 可省略。
 ${roleGuide}
@@ -934,6 +940,9 @@ speechRate 每秒 2–7 字，performanceMs 是动作时长，pauseMs 是额外�
         partsChecked.push({
           ...(!legacy && { version: protocol.version }),
           ...(slice && { slice }),
+          ...(protocol.version === 4 && {
+            skills: selected.versions.filter((s) => s.id === skill),
+          }),
           binding: binding(checked.response),
           response: checked.response,
         });

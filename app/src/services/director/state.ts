@@ -6,7 +6,6 @@ import type { WritingSnapshot } from "@/lib/screenplay/types";
 import {
   currentReview,
   hasCurrentFinalReview,
-  writingReviewMatchesArtifact,
   writingProgress,
 } from "@/lib/screenplay/contracts";
 import { parseTraditionalScript } from "@/lib/timed-storyboard";
@@ -598,18 +597,10 @@ export async function productionSnapshot(
     !!w &&
       !w.activeJob &&
       !unknown &&
-      !w.runScope &&
       w.budgetUsed < w.budgetLimit &&
-      !!w.requirementsBaseline &&
-      scripts.some(
-        (a) =>
-          !a.locked &&
-          !a.confirmed &&
-          (!a.candidate || a.candidate.content.rejectedDraft === true) &&
-          writingReviewMatchesArtifact(a)
-      ),
-    "当前没有可自动修订的正文审核",
-    "先读取当前正文和审核意见。"
+      scripts.length > 0,
+    "当前没有可修改的正文，或仍有任务、预算需要核对。",
+    "请先核对当前正文、任务和剩余额度。"
   );
   gate(
     "adopt_script",

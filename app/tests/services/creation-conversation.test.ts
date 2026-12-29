@@ -67,6 +67,7 @@ vi.mock("@/services/director-context", async () => {
 });
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    systemConfig: { findMany: async () => [] },
     generationTask: {
       updateMany: mocks.write,
       findUniqueOrThrow: mocks.turn,

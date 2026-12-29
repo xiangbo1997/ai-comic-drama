@@ -1,4 +1,8 @@
 "use client";
+import {
+  ScreenplayDirectorPanel,
+  type ScriptRange,
+} from "./ScreenplayDirectorPanel";
 
 import {
   creationRequirementsStep,
@@ -215,6 +219,9 @@ export function WritingWorkspace({
     version: number;
   } | null>(null);
   const [showAuthors, setShowAuthors] = useState(false);
+  const [selectedScene, setSelectedScene] = useState<ScriptRange>();
+  const [directorOpen, setDirectorOpen] = useState(false);
+  const [localScript, setLocalScript] = useState<string>();
   const [showHistory, setShowHistory] = useState(false);
   const [historyArtifactId, setHistoryArtifactId] = useState("");
   const [editedBudget, setEditedBudget] = useState<{
@@ -448,6 +455,7 @@ export function WritingWorkspace({
       error("请先保存当前修改，再切换写作单元。");
       return;
     }
+    setSelectedScene(undefined);
     setSelected(key);
   };
   const selectedKey = snapshot?.units.some((unit) => unit.key === selected)
@@ -850,6 +858,8 @@ export function WritingWorkspace({
         }
         onJob={jobHandler}
         onError={error}
+        onSelectScene={kind === "script" ? setSelectedScene : undefined}
+        onDraft={kind === "script" ? setLocalScript : undefined}
         onDirtyChange={(dirty) =>
           setDirtyIds((prev) => ({ ...prev, [`${kind}:${key}`]: dirty }))
         }
@@ -1372,57 +1382,71 @@ export function WritingWorkspace({
           )}
         </div>
       )}
-      <div className="grid items-start gap-4 lg:grid-cols-[160px_minmax(0,1fr)] xl:grid-cols-[184px_minmax(0,1fr)_226px]">
-        <nav
-          aria-label="写作阶段"
-          className="border-border flex min-w-0 flex-wrap gap-1 rounded-xl border p-2 lg:sticky lg:top-4 lg:flex-col"
-        >
-          {STAGES.map((label, i) => (
-            <button
-              key={label}
-              className={`min-h-11 shrink-0 rounded-lg px-3 py-2 text-left text-sm ${stage === i ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-secondary"}`}
-              aria-current={stage === i ? "step" : undefined}
-              onClick={() => selectStage(i)}
-            >
-              {i + 1}. {label}
-            </button>
-          ))}
-        </nav>
-        <aside className="border-border bg-card min-w-0 rounded-xl border p-4 lg:col-start-2 xl:sticky xl:top-4 xl:col-start-3 xl:row-start-1">
-          <details className="group xl:hidden">
-            <summary className="cursor-pointer text-sm font-semibold">
-              项目概要
-            </summary>
-            <dl className="mt-3 space-y-2 text-xs">
-              {overviewRows.map(([label, value]) => (
-                <div
-                  key={label}
-                  className="grid grid-cols-[auto_minmax(0,1fr)] gap-4"
-                >
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="text-right">{value}</dd>
-                </div>
-              ))}
-            </dl>
-            {stage !== 0 && qualityOverview}
-          </details>
-          <div className="hidden xl:block">
-            <h2 className="mb-3 text-sm font-semibold">项目概要</h2>
-            <dl className="space-y-3 text-xs">
-              {overviewRows.map(([label, value]) => (
-                <div
-                  key={label}
-                  className="grid grid-cols-[auto_minmax(0,1fr)] gap-2"
-                >
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="text-right">{value}</dd>
-                </div>
-              ))}
-            </dl>
-            {stage !== 0 && qualityOverview}
-          </div>
-        </aside>
-        <div className="border-border bg-card min-w-0 rounded-2xl border p-4 sm:p-6 lg:col-start-2 xl:row-start-1">
+      <div className="grid items-start gap-4 lg:grid-cols-[138px_minmax(0,1fr)_minmax(310px,29%)] xl:grid-cols-[164px_minmax(0,1fr)_minmax(340px,29%)]">
+        <ScreenplayDirectorPanel
+          key={id}
+          workspaceId={id}
+          script={currentScript}
+          episode={currentUnit?.order}
+          dirty={hasUnsaved}
+          dirtyScript={!!dirtyIds["script:" + selectedKey]}
+          draft={localScript}
+          selection={selectedScene}
+          select={setSelectedScene}
+          open={directorOpen}
+          show={setDirectorOpen}
+          jump={(episode, scene) => {
+            if (hasUnsaved && (stage !== 3 || episode !== currentUnit?.order)) {
+              error("请先保存当前修改，再切换稿件。");
+              return;
+            }
+            setDirectorOpen(false);
+            const url = new URL(window.location.href);
+            url.searchParams.set("scene", String(scene));
+            window.history.replaceState(null, "", url);
+            if (stage !== 3) selectStage(3);
+            if (episode !== currentUnit?.order)
+              selectUnit("episode-" + episode);
+            window.dispatchEvent(new Event("jump-script-scene"));
+          }}
+        />
+        <div className="grid min-w-0 gap-4 lg:sticky lg:top-4 lg:col-start-1 lg:row-start-1">
+          <nav
+            aria-label="写作阶段"
+            className="border-border flex min-w-0 flex-wrap gap-1 rounded-xl border p-2 lg:flex-col"
+          >
+            {STAGES.map((label, i) => (
+              <button
+                key={label}
+                className={`min-h-11 shrink-0 rounded-lg px-3 py-2 text-left text-sm ${stage === i ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-secondary"}`}
+                aria-current={stage === i ? "step" : undefined}
+                onClick={() => selectStage(i)}
+              >
+                {i + 1}. {label}
+              </button>
+            ))}
+          </nav>
+          <aside className="border-border bg-card min-w-0 rounded-xl border p-4">
+            <details className="group">
+              <summary className="cursor-pointer text-sm font-semibold">
+                项目概要
+              </summary>
+              <dl className="mt-3 space-y-2 text-xs">
+                {overviewRows.map(([label, value]) => (
+                  <div
+                    key={label}
+                    className="grid grid-cols-[auto_minmax(0,1fr)] gap-4"
+                  >
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="text-right">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {stage !== 0 && qualityOverview}
+            </details>
+          </aside>
+        </div>
+        <div className="border-border bg-card min-w-0 rounded-2xl border p-4 sm:p-6 lg:col-start-2 lg:row-start-1">
           {(stage === 2 || stage === 3) && !!snapshot.factLedger?.length && (
             <div className="mb-4">
               <WritingFactLedger

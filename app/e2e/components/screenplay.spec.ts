@@ -3842,3 +3842,213 @@ for (const width of [375, 1280]) {
     expect(writes).toEqual([]);
   });
 }
+
+for (const width of [1440, 375]) {
+  test(
+    "剧本导演选择第三场、等待、逐处接受、查看退回差异和关闭 " + width,
+    async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 940 });
+      const state = snapshot();
+      state.title = "钟表店的最后一晚";
+      state.units = [
+        {
+          id: "e1",
+          key: "episode-1",
+          unitType: "episode",
+          order: 1,
+          title: "停摆的旧表",
+          summary: "",
+          parentKey: null,
+        },
+      ];
+      const text =
+        "场1-1 日内·钟表店\n△妹妹拉下卷帘门。\n妹妹：今天就到这儿吧。\n\n场1-2 夜外·街口\n△姐姐抱着纸盒，站在路灯下。\n\n场1-3 夜内·钟楼\n△姐姐把手里那只旧表递了过去。\n妹妹：你怎么来了？\n△姐姐回过头看了看门口。\n\n场1-4 夜外·长街\n△末班车驶离站台。";
+      const script = (state.artifacts[0] = {
+        ...state.artifacts[0],
+        kind: "script",
+        unitKey: "episode-1",
+        text,
+        locked: true,
+        review: null,
+      });
+      let action = "new";
+      const posts: Record<string, unknown>[] = [];
+      const patches: Record<string, unknown>[] = [];
+      await page.route("**/api/**", async (route) => {
+        const req = route.request(),
+          path = new URL(req.url()).pathname;
+        if (path === "/api/creation-agent/conversation") {
+          if (req.method() === "POST") {
+            posts.push(req.postDataJSON());
+            action = "waiting";
+            return route.fulfill({ json: { id: "one" } });
+          }
+          if (req.method() === "PATCH") {
+            const patch = req.postDataJSON();
+            patches.push(patch);
+            if (patch.action === "choose") {
+              action = "applied";
+              script.text = script.text.replace(
+                "△姐姐把手里那只旧表递了过去。",
+                "△姐姐递表。"
+              );
+              script.revisionId = "rev-2";
+              state.version++;
+            } else if (!patch.preview)
+              return route.fulfill({
+                json: {
+                  preview: "next",
+                  changes: [{ kind: "removed", text: "妹妹：别走。" }],
+                },
+              });
+            else {
+              action = "restored";
+              script.text = text;
+              state.version++;
+            }
+            return route.fulfill({ json: { saved: true } });
+          }
+          if (action === "off")
+            return route.fulfill({ json: { disabled: true } });
+          const receipt =
+            action === "waiting"
+              ? { editingScene: true, text: "正在修改选区…" }
+              : {
+                  text:
+                    action === "candidate"
+                      ? "原稿已锁定。可以保留台词，只收紧前后两个动作。"
+                      : action === "applied"
+                        ? "已保存为新版本，只修改了选区。"
+                        : "已退回修改前的正文，历史版本都在。",
+                  sceneEdit: {
+                    status: action,
+                    jobId: "job",
+                    selection: { workspaceId: state.id, scene: 3, episode: 1 },
+                    changes: [
+                      {
+                        before: ["△姐姐把手里那只旧表递了过去。"],
+                        after: ["△姐姐递表。"],
+                      },
+                      {
+                        before: ["△姐姐回过头看了看门口。"],
+                        after: ["△回头望门。"],
+                      },
+                    ],
+                    impacts: ["第 4 场要核对旧表在谁手里。"],
+                    accepted: action === "applied" ? [0] : undefined,
+                  },
+                };
+          return route.fulfill({
+            json: {
+              thread: "t",
+              conversation: {
+                turns:
+                  action === "new"
+                    ? []
+                    : [
+                        {
+                          message: "改短一点，保留妹妹的台词。",
+                          id: "one",
+                          status: "ready",
+                          receipt,
+                        },
+                      ],
+              },
+            },
+          });
+        }
+        return route.fulfill({
+          json:
+            path === "/api/screenplays/writing-1"
+              ? state
+              : path.endsWith("/configs")
+                ? { configs: [] }
+                : [],
+        });
+      });
+      await page.goto("/screenplay.html?stage=script");
+      const field = page.getByLabel("传统剧本编辑区");
+      await expect(field).toHaveValue(text);
+      await field.evaluate((e) => e.scrollIntoView({ block: "center" }));
+      const mobile = width === 375;
+      const panel = page.getByRole("complementary", { name: "剧本导演" });
+      if (mobile)
+        await page
+          .getByRole("button", { name: "剧本导演", exact: true })
+          .click();
+      await panel.getByRole("button", { name: "第 3 场", exact: true }).click();
+      await panel.getByLabel("导演消息").fill("改短一点，保留妹妹的台词。");
+      await panel.getByRole("button", { name: "发给导演" }).click();
+      await expect(
+        panel.getByRole("button", { name: "正在修改选区…" })
+      ).toBeDisabled();
+      expect(posts).toHaveLength(1);
+      expect(posts[0].editor).toMatchObject({
+        workspaceId: "writing-1",
+        selection: {
+          scene: 3,
+          episode: 1,
+          start: text.indexOf("△姐姐把手里"),
+          end: text.indexOf("\n\n场1-4"),
+          digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+        },
+      });
+      await page.reload();
+      if (mobile)
+        await page
+          .getByRole("button", { name: "剧本导演", exact: true })
+          .click();
+      await expect(
+        panel.getByRole("button", { name: "正在修改选区…" })
+      ).toBeDisabled();
+      action = "candidate";
+      await panel.getByRole("checkbox", { name: "接受第 2 处" }).uncheck();
+      await field.evaluate((e) => e.scrollIntoView({ block: "center" }));
+      await page.screenshot({
+        path: process.env.SCREENSHOT_DIR
+          ? process.env.SCREENSHOT_DIR +
+            "/screenplay-director-" +
+            (mobile ? "mobile" : "desktop") +
+            ".png"
+          : info.outputPath("scene.png"),
+      });
+      await panel
+        .getByRole("button", { name: "采用选中 1 处，拒绝其余" })
+        .click();
+      await expect(field).toHaveValue(
+        text.replace("△姐姐把手里那只旧表递了过去。", "△姐姐递表。")
+      );
+      expect(patches[0]).toMatchObject({ action: "choose", accept: [0] });
+      await panel.getByRole("button", { name: "退回这次修改" }).click();
+      await expect(
+        panel.getByText("妹妹：别走。", { exact: false })
+      ).toBeVisible();
+      await panel.getByRole("button", { name: "确认退回整集" }).click();
+      await expect(field).toHaveValue(text);
+      expect(patches.at(-1)).toMatchObject({ preview: "next" });
+      if (mobile) await panel.getByRole("button", { name: "收起导演" }).click();
+      await field.fill(text.replace("旧表", "怀表"));
+      if (mobile)
+        await page
+          .getByRole("button", { name: "剧本导演", exact: true })
+          .click();
+      await panel.getByRole("button", { name: "第 3 场", exact: true }).click();
+      await expect(panel.getByText(/本场有修改，请先保存/)).toBeVisible();
+      await panel.getByLabel("导演消息").fill("改短一点");
+      await expect(
+        panel.getByRole("button", { name: "发给导演" })
+      ).toBeDisabled();
+      await panel.getByRole("button", { name: "第 4 场", exact: true }).click();
+      await expect(
+        panel.getByRole("button", { name: "发给导演" })
+      ).toBeEnabled();
+      action = "off";
+      await page.reload();
+      if (mobile)
+        await page.getByRole("button", { name: "导演已关闭" }).click();
+      await expect(panel.getByText(/创作 Agent 已关闭/)).toBeVisible();
+      await expect(field).toBeEditable();
+      expect(posts.length).toBe(1);
+    }
+  );
+}

@@ -1,3 +1,6 @@
+import { EditChoiceZ, ScriptEditorZ } from "@/lib/screenplay/scene-edit";
+import { scriptThread } from "@/services/director/script-thread";
+import { decideScene } from "@/services/screenplay/scene-edit";
 import { retryWritingReport } from "@/services/director/writing-report";
 import { TopicActionZ } from "@/lib/creation-research";
 import { NextRequest, NextResponse } from "next/server";
@@ -24,6 +27,7 @@ const ThreadZ = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/u);
 const SessionZ = z.string().uuid().optional();
 const MessageZ = z
   .object({
+    editor: ScriptEditorZ.optional(),
     thread: ThreadZ,
     sessionId: SessionZ,
     requestId: z.string().uuid(),
@@ -106,6 +110,27 @@ export async function GET(request: NextRequest) {
   if (!chat.success)
     return NextResponse.json({ error: "会话编号无效" }, { status: 400 });
   try {
+    const workspace = request.nextUrl.searchParams.get("workspace");
+    if (workspace) {
+      if (!creationAgentEnabled()) return NextResponse.json({ disabled: true });
+      const bound = await scriptThread(
+        session.user.id,
+        ThreadZ.parse(workspace)
+      );
+      return NextResponse.json(
+        bound
+          ? {
+              ...bound,
+              conversation: await readCreationConversation(
+                session.user.id,
+                bound.thread,
+                bound.sessionId
+              ),
+            }
+          : { thread: "new" },
+        { headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
     return NextResponse.json(
       await readCreationConversation(session.user.id, thread.data, chat.data),
       { headers: { "Cache-Control": "private, no-store" } }
@@ -168,6 +193,23 @@ export async function PATCH(request: NextRequest) {
   if (!session?.user?.id || session.user.status === "BANNED")
     return NextResponse.json({ error: "请先登录" }, { status: 401 });
   const body = await request.json().catch(() => null);
+  const edit = EditChoiceZ.safeParse(body);
+  if (edit.success) {
+    try {
+      return NextResponse.json(await decideScene(session.user.id, edit.data));
+    } catch (e) {
+      return NextResponse.json(
+        {
+          error:
+            e instanceof Error &&
+            /^(正文|这次修改|请等待|创作 Agent)/u.test(e.message)
+              ? e.message
+              : "正文已变化，请刷新后重新比较。",
+        },
+        { status: 409 }
+      );
+    }
+  }
   const retry = z
     .object({ retryReport: z.string().uuid() })
     .strict()

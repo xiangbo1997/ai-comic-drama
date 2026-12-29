@@ -1,3 +1,4 @@
+import { sceneData, generateScene, commitScene } from "./scene-edit";
 import { writingPlanningImpact } from "@/lib/screenplay/planning-impact";
 import {
   planningCandidateArtifact,
@@ -32,6 +33,7 @@ import {
   WritingRepairRegressionError,
 } from "./errors";
 import {
+  writingJobSkills,
   buildWritingGenerationContext,
   findRecheckedScript,
   readWritingRunScope,
@@ -155,12 +157,13 @@ export async function recoverWritingLeases(userId?: string) {
             version: { increment: 1 },
           },
         });
-        await recordWritingEvent(
-          tx,
-          job.userId,
-          await snapshotWritingWorkspace(tx, job.userId, job.workspaceId),
-          job
-        );
+        if (!sceneData(job).selection)
+          await recordWritingEvent(
+            tx,
+            job.userId,
+            await snapshotWritingWorkspace(tx, job.userId, job.workspaceId),
+            job
+          );
       }
       return null;
     });
@@ -289,6 +292,8 @@ export async function commitWritingResult(
         w.status !== "running" ||
         dependency !== job.dependenciesHash ||
         (current?.revisionId ?? null) !== job.targetRevisionId;
+      if (sceneData(job).selection)
+        return commitScene(tx, job, snapshot, changed, result.text);
       const reviewing =
         job.action === "review" || job.action === "final_review";
       const preserveText = reviewing || job.action === "parse";
@@ -391,6 +396,7 @@ export async function commitWritingResult(
               contentHash: stableHash(draft),
               dependenciesHash: savedDependencies,
               inputManifest: writingJson({
+                ...writingJobSkills(job.snapshot),
                 jobId,
                 action: job.action,
                 targetRevisionId: job.targetRevisionId,
@@ -941,7 +947,8 @@ export async function runOneWritingJob(userId?: string) {
       context.settings.modelId
     ).catch(() => null);
     if (!config) throw new Error("CONFIG_UNAVAILABLE");
-    preflightWritingGeneration(context);
+    const { selection } = sceneData(job);
+    if (!selection) preflightWritingGeneration(context);
     const attempt = await prepareAttempt(
       job.id,
       job.leaseToken!,
@@ -949,7 +956,9 @@ export async function runOneWritingJob(userId?: string) {
       context
     );
     attemptId = attempt.id;
-    const result = await generateWritingArtifact(context, config);
+    const result = selection
+      ? await generateScene(context, selection, config)
+      : await generateWritingArtifact(context, config);
     await prisma.writingAttempt.update({
       where: { id: attempt.id },
       data: {
@@ -1120,6 +1129,7 @@ export async function runOneWritingJob(userId?: string) {
             contentHash: stableHash(rejected),
             dependenciesHash: job.dependenciesHash,
             inputManifest: writingJson({
+              ...writingJobSkills(job.snapshot),
               jobId: job.id,
               ...(job.action === "revise" && w.runMode === "auto"
                 ? {
@@ -1193,7 +1203,8 @@ export async function runOneWritingJob(userId?: string) {
           },
         });
       const after = await snapshotWritingWorkspace(tx, w.userId, w.id);
-      await recordWritingEvent(tx, w.userId, after, job);
+      if (!sceneData(job).selection)
+        await recordWritingEvent(tx, w.userId, after, job);
     });
   } finally {
     clearInterval(timer);

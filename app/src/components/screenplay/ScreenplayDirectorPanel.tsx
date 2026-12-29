@@ -1,0 +1,406 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Clapperboard, ArrowUp, X, Loader2 } from "lucide-react";
+import {
+  writingRequestMessages,
+  type CreationConversation,
+  type AgentWritingRequest,
+} from "@/lib/creation-conversation";
+import { CreationChoices } from "../creation-agent/CreationChoices";
+import type { ChoiceReply } from "@/lib/creation-choices";
+import type { SceneSelection, ScriptEditor } from "@/lib/screenplay/scene-edit";
+import type { WritingArtifactSnapshot } from "@/lib/screenplay/types";
+import { screenplayScenes, bodyOffsets } from "@/lib/screenplay/scenes";
+import { SceneEditCard } from "./SceneEditCard";
+import { writingRequest } from "./writing-api";
+
+export type ScriptRange = Omit<SceneSelection, "workspaceId" | "digest">;
+type View = {
+  thread: string;
+  sessionId?: string;
+  disabled?: boolean;
+  conversation?: CreationConversation;
+};
+const api = "/api/creation-agent/conversation";
+async function digest(text: string) {
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(text))
+  );
+  return Array.from(new Uint8Array(hash), (x) =>
+    x.toString(16).padStart(2, "0")
+  ).join("");
+}
+export function ScreenplayDirectorPanel({
+  workspaceId,
+  script,
+  episode,
+  selection,
+  select,
+  draft,
+  dirty,
+  dirtyScript,
+  jump,
+  open,
+  show,
+}: {
+  workspaceId: string;
+  script?: WritingArtifactSnapshot;
+  episode?: number;
+  selection?: ScriptRange;
+  select: (s?: ScriptRange) => void;
+  draft?: string;
+  dirty: boolean;
+  dirtyScript: boolean;
+  jump: (episode: number, scene: number) => void;
+  open: boolean;
+  show: (v: boolean) => void;
+}) {
+  const cache = useQueryClient();
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const log = useRef<HTMLDivElement>(null);
+  const retry = useRef<{ key: string; requestId: string } | null>(null);
+  const query = useQuery<View>({
+    queryKey: ["script-director", workspaceId],
+    queryFn: ({ signal }) =>
+      writingRequest(
+        api + "?workspace=" + encodeURIComponent(workspaceId),
+        undefined,
+        "GET",
+        signal
+      ),
+    refetchInterval: (q) =>
+      q.state.data?.disabled
+        ? false
+        : q.state.data?.conversation?.turns.some(
+              (t) =>
+                t.receipt?.editingScene ||
+                t.status === "processing" ||
+                t.status === "queued"
+            )
+          ? 1500
+          : 6000,
+    retry: false,
+  });
+  const view = query.data,
+    chat = view?.conversation,
+    turns = chat?.turns ?? [];
+  const last = turns.findLast((t) => t.role !== "director");
+  const waiting = turns.some(
+    (t) => t.status === "processing" || t.status === "queued"
+  );
+  const working = turns.some((t) => t.receipt?.editingScene);
+  const disabled =
+    busy ||
+    working ||
+    waiting ||
+    !view?.thread ||
+    !!query.error ||
+    !!chat?.busyElsewhere;
+  const refresh = () => {
+    void cache.invalidateQueries({ queryKey: ["screenplay", workspaceId] });
+    void cache.invalidateQueries({
+      queryKey: ["writing-history", workspaceId],
+    });
+  };
+  const checkpoint = turns
+    .map(
+      (t) => t.receipt?.sceneEdit?.jobId + ":" + t.receipt?.sceneEdit?.status
+    )
+    .join(",");
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [turns.length, working, waiting, open, checkpoint]);
+  useEffect(() => {
+    if (checkpoint.includes("applied") || checkpoint.includes("restored"))
+      void cache.invalidateQueries({ queryKey: ["screenplay", workspaceId] });
+  }, [cache, checkpoint, workspaceId]);
+  const scenes = screenplayScenes(script?.text ?? "");
+  const local = dirtyScript
+    ? screenplayScenes(draft ?? script?.text ?? "")
+    : scenes;
+  const dirtyScenes = scenes
+    .filter(
+      (s, i) =>
+        s.text.replace(/\r\n/g, "\n") !== local[i]?.text.replace(/\r\n/g, "\n")
+    )
+    .map((s) => s.scene);
+  const dirtyEpisode =
+    dirtyScript &&
+    (draft === undefined ||
+      local.length !== scenes.length ||
+      local.some((s, i) => s.scene !== scenes[i]?.scene));
+  const stale = selection && selection.revisionId !== script?.revisionId;
+  const conflict =
+    selection && (dirtyEpisode || dirtyScenes.includes(selection.scene));
+  const send = async (
+    content: string,
+    choiceReply?: ChoiceReply,
+    writingRequest?: AgentWritingRequest
+  ) => {
+    if (disabled || !view || !content.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (stale) throw Error("正文已更新，请重新选择要修改的内容。");
+      const editor: ScriptEditor = {
+        workspaceId,
+        episode,
+        revisionId: script?.revisionId,
+        dirty,
+        dirtyEpisode,
+        dirtyScenes,
+      };
+      if (selection && script && !writingRequest) {
+        editor.selection = {
+          ...selection,
+          workspaceId,
+          digest: await digest(
+            script.text.slice(selection.start, selection.end)
+          ),
+        };
+      }
+      const body = {
+        thread: view.thread,
+        sessionId: view.sessionId,
+        message: content.trim(),
+        editor,
+        choiceReply,
+        writingRequest,
+      };
+      const key = JSON.stringify(body);
+      if (retry.current?.key !== key)
+        retry.current = { key, requestId: crypto.randomUUID() };
+      await writingRequestApi({ ...body, requestId: retry.current.requestId });
+      retry.current = null;
+      if (!choiceReply && !writingRequest) setMessage("");
+      select();
+      await query.refetch();
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "未能发送，输入已保留，请重试。"
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const approval = last?.receipt?.writingApproval;
+  const label = selection
+    ? "第 " + selection.episode + " 集 · 第 " + selection.scene + " 场"
+    : "选择一场或在正文划选几行";
+  return (
+    <>
+      <button
+        type="button"
+        className="bg-primary text-primary-foreground fixed right-4 bottom-5 z-30 flex items-center gap-2 rounded-full px-4 py-3 text-sm font-medium shadow-lg lg:hidden"
+        onClick={() => show(true)}
+      >
+        <Clapperboard size={17} />
+        {view?.disabled
+          ? "导演已关闭"
+          : selection
+            ? "修改第 " + selection.scene + " 场"
+            : "剧本导演"}
+      </button>
+      <aside
+        aria-label="剧本导演"
+        className={
+          (open ? "fixed inset-x-2 bottom-2 z-40 shadow-2xl " : "hidden ") +
+          " bg-card border-border " +
+          (open ? "flex " : "") +
+          "h-[min(80dvh,760px)] min-w-0 flex-col overflow-hidden rounded-2xl border lg:sticky lg:top-4 lg:col-start-3 lg:row-start-1 lg:flex lg:h-[calc(100dvh-3rem)] lg:max-h-[850px] lg:shadow-sm"
+        }
+      >
+        <header className="border-border flex items-center gap-2 border-b p-4">
+          <Clapperboard className="text-primary" size={19} />
+          <strong>剧本导演</strong>
+          <span className="text-muted-foreground ml-auto text-xs">
+            {view?.disabled
+              ? "已关闭"
+              : working
+                ? "正在改稿"
+                : waiting
+                  ? "处理中"
+                  : view?.thread === "new"
+                    ? "首次发送后建会话"
+                    : "与创作页同步"}
+          </span>
+          <button
+            className="p-1 lg:hidden"
+            aria-label="收起导演"
+            onClick={() => show(false)}
+          >
+            <X size={18} />
+          </button>
+        </header>
+        {view?.disabled ? (
+          <p className="p-4 text-sm">
+            创作 Agent 已关闭。仍可手动编辑、查看历史和恢复版本。
+          </p>
+        ) : (
+          <>
+            <div
+              ref={log}
+              role="log"
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-sm leading-6 [overflow-wrap:anywhere]"
+            >
+              {query.isPending
+                ? "正在读取对话…"
+                : !turns.length && (
+                    <p className="text-muted-foreground">
+                      可以讨论剧情，也可以选中一场，告诉我想怎么改。
+                    </p>
+                  )}
+              {turns.map((t) => (
+                <div key={t.id} className="space-y-2">
+                  {t.role !== "director" && (
+                    <p className="bg-primary/10 ml-auto w-fit max-w-[92%] rounded-xl rounded-tr-sm px-3 py-2 whitespace-pre-wrap">
+                      {t.message}
+                    </p>
+                  )}
+                  <p className="text-muted-foreground text-xs">导演</p>
+                  <p className="whitespace-pre-wrap">
+                    {t.receipt?.text ?? t.activity ?? "正在核对作品…"}
+                  </p>
+                  {t.receipt?.sceneEdit && (
+                    <SceneEditCard
+                      edit={t.receipt.sceneEdit}
+                      dirty={
+                        dirtyScript &&
+                        t.receipt.sceneEdit.selection.episode === episode
+                      }
+                      onDone={() => {
+                        refresh();
+                        void query.refetch();
+                      }}
+                      jump={jump}
+                    />
+                  )}
+                  {t.receipt?.questions &&
+                    t.id === last?.id &&
+                    !t.choicesExpired && (
+                      <CreationChoices
+                        turnId={t.id}
+                        draftKey={"director:" + t.id}
+                        questions={t.receipt.questions}
+                        disabled={disabled}
+                        acceptsRequest={t.receipt.acceptsRequest}
+                        onSubmit={(m, r) => void send(m, r)}
+                      />
+                    )}
+                  {t.status === "failed" && (
+                    <button
+                      className="underline"
+                      onClick={() => setMessage(t.message)}
+                    >
+                      编辑并重试
+                    </button>
+                  )}
+                </div>
+              ))}
+              {approval && (
+                <button
+                  className="bg-primary text-primary-foreground rounded-lg p-3"
+                  disabled={disabled || dirty}
+                  onClick={() =>
+                    void send(
+                      writingRequestMessages[approval.action],
+                      undefined,
+                      approval
+                    )
+                  }
+                >
+                  按这版写到终审
+                </button>
+              )}
+            </div>
+            <div className="border-border space-y-2 border-t p-3">
+              <div className="flex max-h-28 flex-wrap items-center gap-1.5 overflow-y-auto">
+                {scenes.map((h) => (
+                  <button
+                    type="button"
+                    aria-pressed={selection?.scene === h.scene}
+                    title={h.heading}
+                    key={h.start}
+                    className="aria-pressed:border-primary aria-pressed:bg-primary/10 min-h-9 rounded-lg border px-2 text-xs aria-pressed:font-bold"
+                    onClick={() =>
+                      select(
+                        selection?.scene === h.scene
+                          ? undefined
+                          : {
+                              ...bodyOffsets(h),
+                              episode: h.episode,
+                              scene: h.scene,
+                              revisionId: script!.revisionId,
+                            }
+                      )
+                    }
+                  >
+                    第 {h.scene} 场
+                  </button>
+                ))}
+              </div>
+              <p className="text-muted-foreground text-xs">
+                {label}
+                {selection && (
+                  <button className="ml-2 underline" onClick={() => select()}>
+                    清除选区
+                  </button>
+                )}
+              </p>
+              {conflict && (
+                <p className="text-sm" role="alert">
+                  本场有修改，请先保存正文再改稿。
+                </p>
+              )}
+              {(error || query.error || stale) && (
+                <p role="alert" className="text-destructive text-sm">
+                  {error || query.error?.message || "正文已更新，请重新选择。"}{" "}
+                  <button
+                    className="underline"
+                    onClick={() => void query.refetch()}
+                  >
+                    刷新对话
+                  </button>
+                </p>
+              )}
+              <textarea
+                className="border-border bg-background w-full resize-none rounded-xl border px-3 py-2 text-sm"
+                aria-label="导演消息"
+                rows={2}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                disabled={busy}
+                placeholder="告诉导演想怎么改…"
+                maxLength={6000}
+              />
+              <button
+                type="button"
+                className="bg-primary text-primary-foreground flex min-h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-medium disabled:opacity-60"
+                disabled={disabled || !message.trim() || !!stale || !!conflict}
+                onClick={() => void send(message)}
+              >
+                {busy || working || waiting ? (
+                  <Loader2 className="animate-spin" size={16} />
+                ) : (
+                  <ArrowUp size={16} />
+                )}
+                {busy
+                  ? "正在发送…"
+                  : working
+                    ? "正在修改选区…"
+                    : waiting
+                      ? "导演正在处理…"
+                      : "发给导演"}
+              </button>
+            </div>
+          </>
+        )}
+      </aside>
+    </>
+  );
+}
+const writingRequestApi = (body: unknown) => writingRequest(api, body);

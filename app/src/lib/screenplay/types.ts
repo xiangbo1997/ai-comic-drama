@@ -456,6 +456,7 @@ export interface WritingEngineResult {
   }>;
 }
 export interface WritingJobRequest {
+  selection?: import("./scene-edit").SceneSelection;
   /** 仅供服务端持久化作者确认过的完稿委托。 */
   completeAfterConfirmation?: boolean;
   preserveScript?: boolean;
