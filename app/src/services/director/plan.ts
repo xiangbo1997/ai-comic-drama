@@ -108,6 +108,31 @@ export async function event(
  VALUES(${receiptId},${id},${cp.sequence},${type}::"DirectorEventType",'创作导演',${message.slice(0, 500)},${action},${JSON.stringify(result)}::jsonb)`;
   return receiptId;
 }
+
+/** 写作 worker 与导演共用同一事务时记录回执。没有 watch 的工作区不会被导演接管。 */
+export async function recordWritingEvent(
+  db: Db,
+  userId: string,
+  workspaceId: string,
+  action: string,
+  message: string,
+  result: unknown
+) {
+  const rows = await db.$queryRaw<
+    { id: string; checkpoint: RecordState }[]
+  >`SELECT id,checkpoint FROM "DirectorRun"
+      WHERE "userId"=${userId} AND context->>'kind'='creation-v2'
+        AND checkpoint->>'watch'=${workspaceId} FOR UPDATE`;
+  const receipts: string[] = [];
+  for (const row of rows) {
+    const cp = row.checkpoint;
+    cp.notice = message.slice(0, 500);
+    receipts.push(
+      await event(db, row.id, cp, action, cp.notice, result, "RESULT_RECEIVED")
+    );
+  }
+  return receipts;
+}
 export async function readSceneIntents(
   userId: string,
   revisionId: string,

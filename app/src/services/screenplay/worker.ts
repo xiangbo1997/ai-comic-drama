@@ -54,6 +54,7 @@ import {
   confirmWritingRequirementsInTransaction,
   confirmAndStartWriting,
 } from "./store";
+import { recordWritingEvent } from "../director/plan";
 import type {
   WritingArtifactKind,
   WritingEngineResult,
@@ -543,6 +544,24 @@ export async function commitWritingResult(
         },
       });
       const after = await snapshotWritingWorkspace(tx, w.userId, w.id);
+      await recordWritingEvent(
+        tx,
+        w.userId,
+        w.id,
+        "writing_result",
+        after.status === "completed"
+          ? "剧本已完成全剧终审。"
+          : after.status === "needs_review"
+            ? after.error || "剧本已停在待修，请核对审核意见。"
+            : after.error || "剧本写作结果已保存。",
+        {
+          jobId: job.id,
+          taskId: job.id,
+          status: after.status,
+          revisionId,
+          activeJobId: after.activeJob?.id,
+        }
+      );
       // 只对授权的同一需求版本生效。暂停或换稿时仍走原来的冲突处理。
       if (
         confirmRequirements &&
@@ -1157,6 +1176,20 @@ export async function runOneWritingJob(userId?: string) {
             version: { increment: 1 },
           },
         });
+      const after = await snapshotWritingWorkspace(tx, w.userId, w.id);
+      await recordWritingEvent(
+        tx,
+        w.userId,
+        w.id,
+        "writing_result",
+        safeMessage,
+        {
+          jobId: job.id,
+          taskId: job.id,
+          status: after.status,
+          error: safeMessage,
+        }
+      );
     });
   } finally {
     clearInterval(timer);

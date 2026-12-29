@@ -1,10 +1,20 @@
 import { randomUUID } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { checkTextSafety } from "@/lib/content-safety";
 import type { directorRequest } from "@/lib/director-production";
 import { readCreationRun } from "../creation-agent";
-import { editWritingArtifact, lockWritingWorkspace } from "../screenplay/store";
+import {
+  editWritingArtifact,
+  enqueueWritingJob,
+  lockWritingWorkspace,
+  snapshotWritingWorkspace,
+  confirmAndStartWriting,
+  writingFullyReviewed,
+} from "../screenplay/store";
+import { currentReview, nextWritingStep } from "@/lib/screenplay/contracts";
+import { writingHandoff } from "./tools/writing";
 import {
   available,
   beginRun,
@@ -16,6 +26,14 @@ import {
 import { productionSnapshot } from "./state";
 import { remember } from "./memory";
 export class DirectorConflict extends Error {}
+export type DirectorToolReceipt = {
+  status: "queued" | "in_progress" | "done" | "blocked" | "unknown";
+  version?: number;
+  taskId?: string;
+  workspaceId?: string;
+  failure?: string;
+  recover?: string;
+};
 const conflict = (
   message = "作品或导演记录已有更新。请刷新后核对本版，输入已保留。"
 ): never => {
@@ -43,6 +61,14 @@ export async function callDirectorTool(
         db
       );
       if (baseVersion !== state.stateVersion) return conflict();
+      if (
+        op.name === "start_writing" ||
+        op.name === "continue_writing" ||
+        op.name === "import_script" ||
+        op.name === "revise_script"
+      ) {
+        return writeDirectorTool(db, userId, run, state.stateVersion, op.name);
+      }
       const episode =
         "episode" in op
           ? state.episodes.find((e) => e.episode === op.episode)
@@ -161,4 +187,125 @@ export async function callDirectorTool(
     },
     { isolationLevel: "RepeatableRead", timeout: 15000 }
   );
+}
+
+/** 统一写作网关。只把当前工作区快照交给剧本服务，模型不能提交账号、版本或任务号。 */
+async function writeDirectorTool(
+  db: Prisma.TransactionClient,
+  userId: string,
+  run: Awaited<ReturnType<typeof readCreationRun>>,
+  _stateVersion: string,
+  name: "start_writing" | "continue_writing" | "import_script" | "revise_script"
+): Promise<DirectorToolReceipt> {
+  const workspaceId = run?.writingWorkspaceId ?? run?.result?.screenplayId;
+  if (!run || !workspaceId)
+    return {
+      status: "blocked",
+      failure: "当前作品没有正式剧本工作区",
+      recover: "先打开或导入剧本，再继续写作。",
+    };
+  const draft = await snapshotWritingWorkspace(db, userId, workspaceId);
+  const base = {
+    version: draft.version,
+    workspaceId,
+  };
+  if (draft.activeJob)
+    return { ...base, status: "in_progress", taskId: draft.activeJob.id };
+  if (
+    draft.status === "unknown" ||
+    draft.jobs.some((job) => job.status === "UNKNOWN")
+  )
+    return {
+      ...base,
+      status: "unknown",
+      failure: "上次文字调用结果未知，已停在原任务，未自动重试。",
+      recover: "请先在剧本页核对原任务和用量。",
+    };
+  if (name === "import_script")
+    return {
+      ...base,
+      status: "done",
+      failure: undefined,
+      recover: "画布正文已在正式工作区，后续沿用原文继续。",
+    };
+  if (writingFullyReviewed(draft))
+    return { ...base, status: "done", recover: "当前正文已通过全剧终审。" };
+  if (name === "start_writing") {
+    const idea = draft.artifacts.find((artifact) => artifact.kind === "idea");
+    if (!idea?.revisionId || idea.stale)
+      return {
+        ...base,
+        status: "blocked",
+        failure: "当前故事需求版本不可用。",
+        recover: "重新读取需求后再开始。",
+      };
+    if (draft.requirementsBaseline?.revisionId !== idea.revisionId) {
+      if (currentReview(idea)) {
+        const confirmed = await confirmAndStartWriting(
+          db,
+          userId,
+          workspaceId,
+          {
+            expectedVersion: draft.version,
+            revisionId: idea.revisionId,
+          }
+        );
+        return {
+          ...base,
+          status: "queued",
+          taskId: confirmed.activeJob?.id,
+          version: confirmed.version,
+        };
+      }
+      const request = {
+        action: "review" as const,
+        artifactKind: "idea" as const,
+        unitKey: "global",
+        confirmRequirements: true,
+        completeAfterConfirmation: true,
+      };
+      const queued = await enqueueWritingJob(db, userId, workspaceId, {
+        ...request,
+        expectedVersion: draft.version,
+        auto: false,
+        idempotencyKey: `director-start:${workspaceId}:${idea.revisionId}`,
+      });
+      return {
+        ...base,
+        status: "queued",
+        taskId: queued.activeJob?.id,
+        version: queued.version,
+      };
+    }
+  }
+  const workflow = nextWritingStep(draft);
+  if (!workflow)
+    return {
+      ...base,
+      status: "blocked",
+      failure: draft.error || writingHandoff(draft).reason,
+      recover: "请查看当前审核意见、候选或人工锁定状态。",
+    };
+  if (name === "revise_script" && workflow.artifactKind !== "script")
+    return {
+      ...base,
+      status: "blocked",
+      failure: "当前下一步不是正文修订。",
+      recover: "先完成上游阶段，再修订正文。",
+    };
+  const queued = await enqueueWritingJob(db, userId, workspaceId, {
+    ...workflow,
+    expectedVersion: draft.version,
+    auto: true,
+    preserveScript: draft.artifacts.some(
+      (artifact) => artifact.kind === "script" && !!artifact.revisionId
+    ),
+    idempotencyKey: `director-${name}:${workspaceId}:${draft.version}`,
+  });
+  return {
+    ...base,
+    status: "queued",
+    taskId: queued.activeJob?.id,
+    version: queued.version,
+  };
 }

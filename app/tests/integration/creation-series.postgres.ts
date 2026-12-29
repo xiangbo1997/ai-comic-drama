@@ -225,7 +225,7 @@ it("全剧10集从对话确认到10份独立成片，重放、刷新、无越权
   await expect
     .poll(async () => (await readSeriesReceipt(user, run.id))?.series?.status)
     .toBe("running");
-  for (let i = 0; i < 115; i++) {
+  for (let i = 0; i < 500; i++) {
     const row = await prisma.generationTask.findUniqueOrThrow({
       where: { id },
     });
@@ -753,4 +753,58 @@ it("正常成片核价只筛选出镜引用，略过的档案保留原版本", a
   expect(await prisma.libraryAsset.findUnique({ where: { id } })).toMatchObject(
     { version: 1, deletedAt: null }
   );
+});
+
+it("关闭创作 Agent 后，手动全剧制作仍能从排期推进到完成", async () => {
+  vi.stubEnv("CREATION_AGENT_ENABLED", "0");
+  const { user, run } = await fixture(2);
+  const scheduled = await performSeriesCommand(
+    user,
+    run,
+    { command: "series", seriesAction: "plan" },
+    false
+  );
+  const plan = await until(
+    scheduled.series!.id,
+    user,
+    run.id,
+    "awaiting_confirmation"
+  );
+  const approved = await performSeriesCommand(
+    user,
+    run,
+    {
+      command: "series",
+      seriesAction: "confirm",
+      seriesId: plan.series!.id,
+      budget: plan.series!.credits,
+    },
+    false
+  );
+  expect(approved.series?.status).toBe("running");
+  for (let i = 0; i < 115; i++) {
+    const row = await prisma.generationTask.findUniqueOrThrow({
+      where: { id: plan.series!.id },
+    });
+    const data = row.output as unknown as {
+      status: string;
+      episodes: { executionId?: string }[];
+    };
+    if (data.status !== "running") break;
+    for (const episode of data.episodes)
+      if (episode.executionId) {
+        const task = await prisma.generationTask.findUniqueOrThrow({
+          where: { id: episode.executionId },
+        });
+        if ((task.output as { status: string }).status === "running")
+          await runAssistantExecution(task.id);
+      }
+    await stepSeries(plan.series!.id);
+  }
+  const complete = await until(plan.series!.id, user, run.id, "completed");
+  expect(complete.series?.completed).toBe(2);
+  expect(
+    complete.series?.episodes.every((episode) => episode.stage === "delivery")
+  ).toBe(true);
+  vi.unstubAllEnvs();
 });

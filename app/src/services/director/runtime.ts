@@ -1,4 +1,6 @@
 import { delegate } from "./tools/delegate";
+import { randomUUID } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { checkTextSafety } from "@/lib/content-safety";
@@ -64,10 +66,7 @@ export function finishTurn(
         ? "done"
         : state.inFlight.some((x) => x.unknown)
           ? "unknown"
-          : jobId ||
-              created ||
-              receipt.writingAction ||
-              receipt.candidate?.status === "adopted"
+          : jobId || created || receipt.candidate?.status === "adopted"
             ? "queued"
             : execution
               ? state.inFlight.length
@@ -158,6 +157,55 @@ async function claim() {
     if (cp.job) cp.job.until = now + 120000;
     await db.$executeRaw`UPDATE "DirectorRun" SET status='RUNNING',checkpoint=${JSON.stringify(cp)}::jsonb,"updatedAt"=now() WHERE id=${id}`;
     return row;
+  });
+}
+
+async function notifyWritingResult(
+  db: Prisma.TransactionClient,
+  userId: string,
+  creationId: string,
+  message: string
+) {
+  const source = await db.generationTask.findFirst({
+    where: {
+      type: "SCRIPT_PARSE",
+      input: { path: ["kind"], equals: "creation_conversation_turn" },
+      output: { path: ["runId"], equals: creationId },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { input: true },
+  });
+  const input = (source?.input ?? {}) as {
+    userId?: string;
+    thread?: string;
+    sessionId?: string;
+  };
+  if (input.userId !== userId) return;
+  const thread = input.thread ?? creationId;
+  const requestId = `director-wake:${creationId}:${randomUUID()}`;
+  await db.generationTask.create({
+    data: {
+      type: "SCRIPT_PARSE",
+      status: "COMPLETED",
+      startedAt: new Date(),
+      completedAt: new Date(),
+      input: {
+        kind: "creation_conversation_turn",
+        userId,
+        thread,
+        requestId,
+        message: "导演写作回报",
+        ...(input.sessionId && { sessionId: input.sessionId }),
+      },
+      output: {
+        runId: creationId,
+        screenplayIntent: "status",
+        receipt: {
+          text: message,
+          intent: { command: "screenplay" },
+        },
+      },
+    },
   });
 }
 
@@ -354,9 +402,23 @@ export async function wakeDirector() {
       return;
     }
     delete cp.watch;
+    const scripts = w.artifacts
+      .filter((artifact) => artifact.kind === "script" && artifact.text.trim())
+      .sort((a, b) => a.unitKey.localeCompare(b.unitKey));
+    const firstScene = scripts[0]?.text.match(/场\s*([0-9]+-[0-9]+)/u)?.[1];
+    const weak = w.finalReview?.issues?.[0];
     cp.notice = done
-      ? "当前正文已通过终审。请阅读关键场，确认是否采用。"
-      : state.stages.script.reason + " 原稿和任务均已保留，请核对剧本页。";
+      ? [
+          `写作已到终审，完成 ${state.episodes.length}/${state.episodes.length} 集。`,
+          `最该读${firstScene ? `场${firstScene}` : "开场和结尾"}。`,
+          weak
+            ? `目前最弱的是${weak.location}的${weak.message}，建议${weak.proposedChange}。`
+            : "当前终审没有留下待修问题，建议先通读关键场。",
+        ].join(" ")
+      : "写作暂未完成。" +
+        (w.error || state.stages.script.reason) +
+        " 原稿和任务均已保留，请在剧本页核对后再继续。";
+    await notifyWritingResult(db, userId, creationId, cp.notice);
     await savePlan(db, id, state, edges);
     await event(
       db,

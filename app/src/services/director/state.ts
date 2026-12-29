@@ -6,6 +6,7 @@ import type { WritingSnapshot } from "@/lib/screenplay/types";
 import {
   currentReview,
   hasCurrentFinalReview,
+  nextWritingStep,
   writingProgress,
 } from "@/lib/screenplay/contracts";
 import { parseTraditionalScript } from "@/lib/timed-storyboard";
@@ -18,7 +19,10 @@ import {
   type SceneIntent,
   type Stage,
 } from "@/lib/director-production";
-import { snapshotWritingWorkspace } from "../screenplay/store";
+import {
+  snapshotWritingWorkspace,
+  writingWorkflowSnapshot,
+} from "../screenplay/store";
 import { findEpisodeWorkbench } from "../episode-workbench";
 import { writingHandoff } from "./tools/writing";
 import { getShootingCapabilities } from "./tools/shooting";
@@ -576,6 +580,29 @@ export async function productionSnapshot(
     handoff?.stage === "start_writing",
     handoff?.reason ?? "尚未确认写作范围",
     "核对需求与文字预算。"
+  );
+  gate(
+    "continue_writing",
+    "draft",
+    !!w && !!handoff && handoff.stage === "start_writing" && !w.activeJob,
+    handoff?.reason ?? "尚未确认写作范围",
+    "核对工作区当前版本和任务状态。"
+  );
+  gate(
+    "import_script",
+    "draft",
+    !!w && !!w.artifacts.some((a) => a.kind === "script" && !!a.revisionId),
+    "当前没有可导入的正文",
+    "先在画布或剧本页保存正文。"
+  );
+  gate(
+    "revise_script",
+    "draft",
+    !!w &&
+      !w.activeJob &&
+      nextWritingStep(writingWorkflowSnapshot(w))?.artifactKind === "script",
+    "当前没有可自动修订的正文审核",
+    "先读取当前正文和审核意见。"
   );
   gate(
     "adopt_script",

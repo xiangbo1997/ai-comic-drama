@@ -201,6 +201,96 @@ it.each([false, true])(
     expect(await prisma.writingWorkspace.count({ where: { userId } })).toBe(1);
   }
 );
+it("讨论稿已有正文时先原样导入正式工作区，再开始续写", async () => {
+  const userId = (
+    await prisma.user.create({
+      data: { email: randomUUID() + "@example.test" },
+    })
+  ).id;
+  const provider = await prisma.aIProvider.create({
+    data: {
+      name: "director-import",
+      slug: randomUUID(),
+      category: "LLM",
+      models: [],
+    },
+  });
+  await prisma.userAIConfig.create({
+    data: {
+      userId,
+      providerId: provider.id,
+      apiKey: "mock",
+      apiKeyIv: "mock",
+      isEnabled: true,
+      testStatus: "SUCCESS",
+      selectedModel: "test",
+    },
+  });
+  const thread = "new-" + randomUUID();
+  const sourceTurnId = randomUUID();
+  await prisma.generationTask.create({
+    data: {
+      type: "SCRIPT_PARSE",
+      status: "COMPLETED",
+      input: {
+        kind: "creation_conversation_turn",
+        userId,
+        thread,
+        requestId: sourceTurnId,
+        sessionId: "session-1",
+        message: "先讨论稿件",
+      },
+      output: {
+        screenplayIntent: "discussion",
+        receipt: {
+          text: [
+            "这是讨论稿。",
+            "# 《旧表》",
+            "| 剧集数量 | 单集完结 |",
+            "| 预计时长 | 90秒 |",
+            "# 一、完整单集剧本",
+            original,
+            "---",
+            "# 二、人物资产档案",
+            "## R01｜姐姐",
+            "旧表店老板",
+            "# 三、场景资产档案",
+            "## S01｜钟表店",
+            "墙上挂满旧钟",
+            "# 四、道具资产档案",
+            "## P01｜旧表",
+            "表面有划痕",
+            "# 五、资产汇总",
+            "| 合计 | 3项 |",
+          ].join("\n"),
+        },
+      },
+    },
+  });
+  classify.mockResolvedValueOnce(
+    JSON.stringify({ intent: "continue_screenplay", confidence: 0.99 })
+  );
+  const requestId = randomUUID();
+  await submitCreationTurn(userId, {
+    thread,
+    sessionId: "session-1",
+    requestId,
+    message: "把这份正文接着写到终审",
+  });
+  const read = () => readCreationConversation(userId, thread, "session-1");
+  await expect
+    .poll(async () => read().then((view) => view.turns.at(-1)?.status))
+    .toBe("ready");
+  const view = await read();
+  expect(view.run?.writingWorkspaceId).toBeTruthy();
+  expect(view.turns.at(-1)?.receipt?.writingJobId).toBeTruthy();
+  const script = await prisma.writingArtifact.findFirstOrThrow({
+    where: { workspaceId: view.run!.writingWorkspaceId!, kind: "script" },
+    include: { currentRevision: true },
+  });
+  expect(script.currentRevision?.text).toBe(original);
+  expect(await prisma.writingWorkspace.count({ where: { userId } })).toBe(1);
+});
 it("修改需求后旧确认失效，不给新版静默授权", async () => {
   const { userId, id, read, state, send } = await setup();
   const button = (await read()).writingNotice?.request;

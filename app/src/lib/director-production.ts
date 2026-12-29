@@ -114,6 +114,11 @@ export type ProductionState = {
 };
 const episode = z.number().int().min(1).max(300);
 export const operationSchema = z.discriminatedUnion("name", [
+  // 写作动作只描述作者允许的动作。账号、工作区、版本和幂等号由网关从当前作品补齐。
+  z.object({ name: z.literal("start_writing") }).strict(),
+  z.object({ name: z.literal("continue_writing") }).strict(),
+  z.object({ name: z.literal("import_script") }).strict(),
+  z.object({ name: z.literal("revise_script") }).strict(),
   z
     .object({
       name: z.literal("remember"),

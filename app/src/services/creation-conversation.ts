@@ -177,6 +177,7 @@ import {
 } from "@/lib/director";
 
 import { directorContext } from "./director-context";
+import { callDirectorTool } from "./director/gateway";
 import { briefing, dispatchOf, directorPolicy } from "./director-pipeline";
 import {
   DirectorDispatchZ,
@@ -1204,7 +1205,17 @@ async function inferDirectorDecision(
       },
       checkpoint,
       Date.now,
-      () => observationVersion(input.userId, run)
+      () => observationVersion(input.userId, run),
+      async (tool) => {
+        if (!run || !enabled)
+          return { status: "blocked", failure: "导演写作工具未启用" };
+        const baseVersion = await observationVersion(input.userId, run);
+        return callDirectorTool(input.userId, {
+          runId: run.id,
+          baseVersion,
+          operation: { name: tool },
+        });
+      }
     );
     const parsed = parseDirectorDecision(response, input.message, {
       newProjectDiscussion:
@@ -1582,6 +1593,7 @@ export async function runCreationTurn(id: string) {
     timing = episodeTiming(input.choiceReply.answers[0]) ?? timing;
   let report: DirectorReport | undefined;
   let created = false;
+  let importedCanvasRun = false;
   let dispatched: CreationIntent | undefined;
   let screenplayIntent: TurnOutput["screenplayIntent"];
   const pendingCanvas =
@@ -1870,6 +1882,52 @@ export async function runCreationTurn(id: string) {
     screenplayIntent = screenplayDecision.intent;
     const resolved =
       "confidence" in screenplayDecision ? screenplayDecision : undefined;
+    // 讨论稿已经有完整正文时，明确要求继续写作应先原样导入正式工作区。
+    // 这一步不调用文字模型，也不覆盖作者刚写好的正文。后续续写仍由同一工作区队列负责。
+    if (
+      !run &&
+      resolved &&
+      (resolved.intent === "write_screenplay" ||
+        resolved.intent === "continue_screenplay") &&
+      resolved.confidence >= 0.9
+    ) {
+      const canvas = latestCanvasDraft(history, input.sessionId);
+      if (canvas) {
+        const modelSelection = await prisma.userAIConfig.findFirst({
+          where: {
+            userId: input.userId,
+            ...(input.configId && { id: input.configId }),
+            isEnabled: true,
+            testStatus: "SUCCESS",
+            provider: { category: "LLM", isActive: true },
+          },
+          orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+          select: { id: true, selectedModel: true },
+        });
+        const configId = input.configId ?? modelSelection?.id;
+        const modelId = input.modelId ?? modelSelection?.selectedModel;
+        if (!configId || !modelId)
+          throw Error("请在设置中启用并测试一个文字模型，再继续导入剧本。");
+        const imported = await prisma.$transaction(
+          async (tx) =>
+            persistCanvasDraft(
+              tx,
+              input,
+              canvas.draft,
+              canvas.preview.turnId,
+              configId,
+              modelId
+            ),
+          { timeout: 30_000 }
+        );
+        run = await readCreationRun(input.userId, imported.id);
+        if (!run)
+          throw Error("画布正文导入后无法读取正式剧本工作区，请刷新后重试。");
+        brief = run.brief;
+        created = true;
+        importedCanvasRun = true;
+      }
+    }
     director = creationDirector(input, resolved);
     if (resolved) await renewClaim(activityFor(resolved));
     // 仅允许核对未知调用的原凭据继续进入恢复入口，后面仍会逐项校验任务、版本及作者选择。
@@ -2617,7 +2675,6 @@ export async function runCreationTurn(id: string) {
       run &&
       writingCanvas(run) &&
       resolved?.intent === "continue_screenplay" &&
-      resolved.confirmBrief &&
       resolved.confidence >= 0.9 &&
       !input.choiceReply &&
       !scopeQuestion &&
@@ -2900,7 +2957,11 @@ export async function runCreationTurn(id: string) {
         resolved.confidence >= 0.9
       ) {
         dispatched = { command: "screenplay" };
-        receipt = await continueCanvasWriting(input.userId, run);
+        receipt = await continueCanvasWriting(
+          input.userId,
+          run,
+          importedCanvasRun
+        );
         if (receipt.writingApproval && resolved.briefAdvice)
           receipt.text += "\n导演建议 · " + resolved.briefAdvice;
       } else {
@@ -5097,7 +5158,8 @@ async function retryScriptRevision(userId: string, draft: WritingSnapshot) {
 // 仅由明确的工作区续写委托进入。沿用工作区的任务队列、依赖校验和累计预算，刷新只读。
 async function continueCanvasWriting(
   userId: string,
-  run: CreationRun
+  run: CreationRun,
+  autoStartRequirements = false
 ): Promise<CreationReceipt> {
   const id = run.writingWorkspaceId!;
   const draft = await readWritingWorkspace(userId, id);
@@ -5119,7 +5181,21 @@ async function continueCanvasWriting(
     idea.stale ||
     draft.requirementsBaseline?.revisionId !== idea.revisionId
   )
-    return writingFeedback(draft, briefDecision(run.id, draft));
+    return autoStartRequirements
+      ? writingFeedback(
+          await startWritingJob(userId, draft.id, {
+            action: "review",
+            artifactKind: "idea",
+            unitKey: "global",
+            confirmRequirements: true,
+            completeAfterConfirmation: true,
+            expectedVersion: draft.version,
+            auto: false,
+            idempotencyKey:
+              "agent-import-start:" + run.id + ":" + draft.version,
+          })
+        )
+      : writingFeedback(draft, briefDecision(run.id, draft));
   if (
     draft.artifacts.some(
       (a) =>

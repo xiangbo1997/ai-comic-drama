@@ -46,6 +46,35 @@ it("超时后不执行新工具", async () => {
   );
   expect(observe).not.toHaveBeenCalled();
 });
+it("写作动作把统一回执交回循环后再收尾", async () => {
+  const act = vi.fn(async () => ({
+      status: "queued",
+      taskId: "writing-job-1",
+      version: 8,
+    })),
+    checkpoint = vi.fn();
+  const text = await directorLoop(
+    async (history) => {
+      if (!history.length) return JSON.stringify({ tool: "start_writing" });
+      expect(history[0]).toEqual({
+        tool: "start_writing",
+        result: { status: "queued", taskId: "writing-job-1", version: 8 },
+      });
+      return done;
+    },
+    vi.fn(),
+    checkpoint,
+    Date.now,
+    async () => "v8",
+    act
+  );
+  expect(text).toBe(done);
+  expect(act).toHaveBeenCalledWith("start_writing");
+  expect(checkpoint).toHaveBeenCalledWith(
+    "正在执行start_writing",
+    "start_writing"
+  );
+});
 
 it("新对话每轮只保留一个决定和模型给出的推荐，旧卡仍可按原问题校验", async () => {
   const { parseDirectorDecision } =
