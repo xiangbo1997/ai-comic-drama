@@ -286,6 +286,15 @@ const inputOf = (row: GenerationTask) => row.input as unknown as TurnInput;
 const outputOf = (row: Pick<GenerationTask, "output">) =>
   (row.output ?? {}) as TurnOutput;
 
+export function creationConversationTaskHasStartedProduction(
+  output: Pick<TurnOutput, "receipt">
+) {
+  const receipt = output.receipt;
+  return Boolean(
+    receipt?.executionId || receipt?.exportTaskId || receipt?.deliveryId
+  );
+}
+
 // 旧讨论没有选题卡。用同一会话的作者原话恢复可见入口，不改历史，也不把旧偏好当新指令。
 function withLegacyTopic(rows: GenerationTask[]): GenerationTask[] {
   const latest = rows[0];
@@ -5471,13 +5480,17 @@ function interruptedOutput(value: GenerationTask["output"], text: string) {
   });
 }
 
-function wakeCreationConversation() {
+export function wakeCreationConversation() {
   if (!creationAgentEnabled()) {
     void stopDisabledCreationConversationTasks().catch((error) =>
       log.error(
         "停止已关闭的创作对话任务失败",
         error instanceof Error ? error.name : "unknown"
       )
+    );
+    // 关闭只停止领取新消息，过期处理中任务仍需按原规则核对并回收。
+    void sweepCreationConversation({ claimPending: false }).catch((error) =>
+      log.error("Agent 会话过期任务回收失败", error)
     );
     return;
   }
@@ -5486,30 +5499,32 @@ function wakeCreationConversation() {
   );
 }
 
-async function stopDisabledCreationConversationTasks() {
+export async function stopDisabledCreationConversationTasks() {
   const rows = await prisma.generationTask.findMany({
     where: {
       type: "SCRIPT_PARSE",
-      status: { in: ["PENDING", "PROCESSING"] },
+      status: "PENDING",
       input: { path: ["kind"], equals: KIND },
     },
     select: { id: true, updatedAt: true, output: true },
     take: 32,
   });
   for (const row of rows) {
+    const output = outputOf(row);
+    if (creationConversationTaskHasStartedProduction(output)) continue;
     await prisma.generationTask.updateMany({
       where: {
         id: row.id,
-        status: { in: ["PENDING", "PROCESSING"] },
+        status: "PENDING",
         updatedAt: row.updatedAt,
       },
       data: {
         status: "FAILED",
         completedAt: new Date(),
         output: json({
-          ...outputOf(row),
+          ...output,
           receipt: {
-            ...outputOf(row).receipt,
+            ...output.receipt,
             text: `${CREATION_AGENT_DISABLED_MESSAGE}。本条消息未继续处理，历史对话仍可读取。`,
           },
         }),
@@ -5518,19 +5533,10 @@ async function stopDisabledCreationConversationTasks() {
   }
 }
 
-let creationConversationSweepRunning = false;
-
-async function sweepCreationConversation() {
-  if (creationConversationSweepRunning) return;
-  creationConversationSweepRunning = true;
-  try {
-    await sweepCreationConversationOnce();
-  } finally {
-    creationConversationSweepRunning = false;
-  }
-}
-
-async function sweepCreationConversationOnce() {
+export async function sweepCreationConversation(
+  options: { claimPending?: boolean } = {}
+) {
+  const { claimPending = true } = options;
   const expired = await prisma.generationTask.findMany({
     where: {
       type: "SCRIPT_PARSE",
@@ -5596,6 +5602,7 @@ async function sweepCreationConversationOnce() {
       },
     });
   }
+  if (!claimPending) return;
   const rows = await prisma.generationTask.findMany({
     where: {
       type: "SCRIPT_PARSE",

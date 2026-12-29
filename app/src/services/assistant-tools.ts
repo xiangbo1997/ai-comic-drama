@@ -247,12 +247,10 @@ export function createAssistantTools(context: ToolContext) {
         if (result.count !== 1) {
           const current = await prisma.project.findFirst({
             where: projectWhere(),
-            select: { updatedAt: true },
+            select: { id: true },
           });
           if (current)
-            throw new AssistantToolError(
-              `当前作品内容已变，当前版本为 ${current.updatedAt.toISOString()}。请重新读取后再改。`
-            );
+            throw new AssistantToolError("当前作品内容已变，请重新读取后再改");
           throw new Error("当前作品不存在或归属已变化，未修改");
         }
         const summary = `已保存当前作品：${Object.keys(changes).join("、")}`;
@@ -302,12 +300,10 @@ export function createAssistantTools(context: ToolContext) {
                 seriesId: context.seriesId ?? null,
               },
             },
-            select: { updatedAt: true },
+            select: { id: true },
           });
           if (current)
-            throw new AssistantToolError(
-              `当前分镜内容已变，当前版本为 ${current.updatedAt.toISOString()}。请重新读取后再改。`
-            );
+            throw new AssistantToolError("当前分镜内容已变，请重新读取后再改");
           throw new Error("分镜不属于当前作品或归属已变化，未修改");
         }
         const summary = `已保存分镜 ${sceneId}：${Object.keys(changes).join("、")}`;

@@ -81,7 +81,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     );
     await prisma.$executeRaw`
       UPDATE "Scene" AS s
-      SET "order" = v.ord, "updatedAt" = now()
+      SET "order" = v.ord, "updatedAt" = timezone('UTC', now())
       FROM (VALUES ${values}) AS v(id, ord)
       WHERE s.id = v.id AND s."projectId" = ${id}
     `;

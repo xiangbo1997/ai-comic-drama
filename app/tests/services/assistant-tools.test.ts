@@ -151,7 +151,7 @@ describe("项目助手工具", () => {
     mocks.project.mockResolvedValue(null);
     await expect(invoke("read_project", { offset: 0 })).rejects.toThrow();
   });
-  it("版本变化时拒绝覆盖并返回当前版本", async () => {
+  it("版本变化时拒绝覆盖并要求重新读取", async () => {
     mocks.updateScene.mockResolvedValue({ count: 0 });
     mocks.sceneFindFirst.mockResolvedValue({
       id: "scene-1",
@@ -160,13 +160,19 @@ describe("项目助手工具", () => {
     mocks.scenes.mockResolvedValue([
       { id: "scene-1", updatedAt: new Date("2026-12-29T00:01:00.456Z") },
     ]);
-    await expect(
-      invoke("update_scene", {
+    let thrown: unknown;
+    try {
+      await invoke("update_scene", {
         sceneId: "scene-1",
         expectedUpdatedAt,
         changes: { dialogue: "旧稿" },
-      })
-    ).rejects.toThrow("2026-12-29T00:01:00.456Z");
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+    expect(message).toContain("当前分镜内容已变，请重新读取后再改");
+    expect(message).not.toContain("2026-12-29T00:01:00.456Z");
     expect(mocks.updateScene).toHaveBeenCalledOnce();
   });
   it("系列总览没有当前集时不能写入任意作品", async () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { GenerationTask, Prisma } from "@prisma/client";
+import type { GenerationTask, Prisma, PrismaClient } from "@prisma/client";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 import { creationAgentEnabled } from "@/lib/creation-agent-toggle";
 import { prisma } from "@/lib/prisma";
@@ -15,7 +15,7 @@ const TICK_MS = 5000;
 const CREATION_CONVERSATION_KIND = "creation_conversation_turn";
 const RECONCILIATION_LEASE_MS = 120_000;
 
-type SchedulerJob = "series" | "exports" | "directorRuns" | "directorRuntime";
+type SchedulerJob = "series" | "exports";
 
 type SchedulerState = {
   timer?: ReturnType<typeof setInterval>;
@@ -34,8 +34,6 @@ function createSchedulerState(): SchedulerState {
     running: {
       series: false,
       exports: false,
-      directorRuns: false,
-      directorRuntime: false,
     },
   };
 }
@@ -71,10 +69,11 @@ function outputOf(row: GenerationTask): CreationConversationOutput {
   return (row.output ?? {}) as CreationConversationOutput;
 }
 
-async function claimCreationExportReconciliation(
-  id: string
+export async function claimCreationExportReconciliation(
+  id: string,
+  db: PrismaClient = prisma
 ): Promise<ReconciliationClaim | undefined> {
-  return prisma.$transaction(async (tx) => {
+  return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"creation-export-reconcile:" + id},0))`;
     const row = await tx.generationTask.findUnique({ where: { id } });
     if (!row || row.status !== "COMPLETED") return;
@@ -116,11 +115,12 @@ async function claimCreationExportReconciliation(
   });
 }
 
-async function finishCreationExportReconciliation(
+export async function finishCreationExportReconciliation(
   claim: ReconciliationClaim,
-  next: CreationReceipt
+  next: CreationReceipt,
+  db: PrismaClient = prisma
 ) {
-  const current = await prisma.generationTask.findUnique({
+  const current = await db.generationTask.findUnique({
     where: { id: claim.id },
   });
   if (!current || current.status !== "COMPLETED") return;
@@ -129,11 +129,10 @@ async function finishCreationExportReconciliation(
   if (
     current.updatedAt.getTime() !== claim.updatedAt.getTime() ||
     !lease ||
-    lease.token !== claim.token ||
-    lease.expires <= Date.now()
+    lease.token !== claim.token
   )
     return;
-  await prisma.generationTask.updateMany({
+  await db.generationTask.updateMany({
     where: {
       id: claim.id,
       status: "COMPLETED",
@@ -147,6 +146,33 @@ async function finishCreationExportReconciliation(
         reconcileLease: undefined,
       }),
     },
+  });
+}
+
+export async function releaseCreationExportReconciliation(
+  claim: ReconciliationClaim,
+  db: PrismaClient = prisma
+) {
+  const current = await db.generationTask.findUnique({
+    where: { id: claim.id },
+  });
+  if (!current || current.status !== "COMPLETED") return;
+  const output = outputOf(current);
+  const lease = output.reconcileLease;
+  if (
+    current.updatedAt.getTime() !== claim.updatedAt.getTime() ||
+    !lease ||
+    lease.token !== claim.token
+  )
+    return;
+  await db.generationTask.updateMany({
+    where: {
+      id: claim.id,
+      status: "COMPLETED",
+      updatedAt: claim.updatedAt,
+      output: { path: ["reconcileLease", "token"], equals: claim.token },
+    },
+    data: { output: json({ ...output, reconcileLease: undefined }) },
   });
 }
 
@@ -169,6 +195,26 @@ export async function reconcileCreationExports() {
       orderBy: { updatedAt: "asc" },
     });
     for (const row of rows) {
+      const rowOutput = outputOf(row);
+      const rowReceipt = rowOutput.receipt;
+      let video: Awaited<ReturnType<typeof readAssistantExecution>> | undefined;
+      if (rowReceipt?.executionId && rowReceipt.intent?.episode) {
+        if (!inputOf(row).userId) continue;
+        try {
+          video = await readAssistantExecution(
+            inputOf(row).userId!,
+            rowReceipt.executionId
+          );
+        } catch (error) {
+          log.error(
+            `读取导出视频状态失败（id=${row.id}）`,
+            error instanceof Error ? error.name : "unknown"
+          );
+          continue;
+        }
+        if (!["completed", "failed", "stopped"].includes(video.status))
+          continue;
+      }
       const claim = await claimCreationExportReconciliation(row.id);
       if (!claim) continue;
       try {
@@ -190,12 +236,14 @@ export async function reconcileCreationExports() {
           });
           continue;
         }
-        const video = await readAssistantExecution(
+        video ??= await readAssistantExecution(
           claim.userId,
           receipt.executionId
         );
-        if (!["completed", "failed", "stopped"].includes(video.status))
+        if (!["completed", "failed", "stopped"].includes(video.status)) {
+          await releaseCreationExportReconciliation(claim);
           continue;
+        }
         const next: CreationReceipt =
           video.status === "completed"
             ? await exportCreationEpisode(
@@ -209,6 +257,12 @@ export async function reconcileCreationExports() {
               };
         await finishCreationExportReconciliation(claim, next);
       } catch (error) {
+        await releaseCreationExportReconciliation(claim).catch((releaseError) =>
+          log.error(
+            `释放导出对账租约失败（id=${claim.id}）`,
+            releaseError instanceof Error ? releaseError.name : "unknown"
+          )
+        );
         log.error(
           `导出对账任务失败（id=${claim.id}）`,
           error instanceof Error ? error.name : "unknown"
@@ -237,14 +291,24 @@ function runJob(name: SchedulerJob, task: () => Promise<unknown>) {
   })();
 }
 
+function runUntrackedJob(name: string, task: () => Promise<unknown>) {
+  if (state.stopped) return;
+  void Promise.resolve(task()).catch((error) =>
+    log.error(
+      `生产调度任务失败（job=${name}）`,
+      error instanceof Error ? error.name : "unknown"
+    )
+  );
+}
+
 export function productionSchedulerTick() {
   if (state.stopped) return;
   runJob("series", sweepSeries);
   runJob("exports", reconcileCreationExports);
   if (process.env.DIRECTOR_RUNS === "1")
-    runJob("directorRuns", () => runOneDirectorStep());
+    runUntrackedJob("directorRuns", () => runOneDirectorStep());
   if (creationAgentEnabled() && process.env.DIRECTOR_RUNTIME === "1")
-    runJob("directorRuntime", wakeDirector);
+    runUntrackedJob("directorRuntime", wakeDirector);
 }
 
 export function startProductionScheduler() {
