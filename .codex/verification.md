@@ -4619,5 +4619,5 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 修正导演版本指纹重复哈希问题。`observationVersion` 现在直接传递 `productionSnapshot` 的版本指纹，避免同一快照被网关误判为过期。导演运行时关闭时，已授权的剧本队列仍可排队和完成，导演唤醒仍受 `CREATION_AGENT_ENABLED` 控制。
 - 定向 Vitest 4 文件 171/171 通过。隔离 PostgreSQL `ai_comic_verify`（`127.0.0.1:55489`）写作与运行时 2 文件 11/11 通过，导演 7 套件 26/26 通过，全剧制作 14/14 通过。测试模型为替身，没有付费模型调用。
 - `pnpm exec tsc --noEmit --pretty false`、改动文件 Prettier、ESLint 和 `git diff --check` 通过。`pnpm build` 生成 105 个页面并通过 TypeScript，保留 12 条既有动态文件访问追踪警告。剧本和资产 worker 构建通过。
-- Web、剧本 worker、资产 worker 已重启并保持 active。健康检查和公网健康检查均返回 `ok:true`，版本 `3f59053`。未使用真实写稿模型，页面一句话验证仍留给 chus。
+- Web、剧本 worker、资产 worker 已重启并保持 active。健康检查和公网健康检查均返回 `ok:true`，版本 `19a720f`（代码提交为 `3f59053`）。未使用真实写稿模型，页面一句话验证仍留给 chus。
 - 与目标的实现差异。画布讨论稿沿用既有 `persistCanvasDraft/saveCreationWritingEpisode` 导入服务，因为它同时保存创作作品元数据、文字资产和正式工作区归属，随后由 `import_script` 回执和 `start_writing` 继续，避免通用文件导入丢失创作上下文。未改资产、分镜和剧本审核标准。
