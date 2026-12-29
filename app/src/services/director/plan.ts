@@ -35,9 +35,7 @@ export type Edge = {
 };
 export const directorId = (userId: string, runId: string) =>
   stableHash(["creation-v2", userId, runId]);
-export const runtimeEnabled = () =>
-  process.env.DIRECTOR_RUNTIME !== "0" &&
-  (process.env.DIRECTOR_RUNS === "1" || process.env.DIRECTOR_RUNTIME === "1");
+export const runtimeEnabled = () => process.env.DIRECTOR_RUNTIME === "1";
 export async function available(db: Db = prisma) {
   if (!runtimeEnabled()) return false;
   const [row] = await db.$queryRaw<

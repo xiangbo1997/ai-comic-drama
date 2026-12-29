@@ -12,6 +12,10 @@ import {
   readCreationConversation,
   submitCreationTurn,
 } from "@/services/creation-conversation";
+import {
+  CREATION_AGENT_DISABLED_MESSAGE,
+  creationAgentEnabled,
+} from "@/lib/creation-agent-toggle";
 
 const log = createLogger("api:creation-conversation");
 const ThreadZ = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/u);
@@ -117,6 +121,11 @@ export async function POST(request: NextRequest) {
   const session = await auth();
   if (!session?.user?.id || session.user.status === "BANNED")
     return NextResponse.json({ error: "请先登录" }, { status: 401 });
+  if (!creationAgentEnabled())
+    return NextResponse.json(
+      { error: CREATION_AGENT_DISABLED_MESSAGE },
+      { status: 503 }
+    );
   const limited = await rateLimiters.strictPerUser(request, session.user.id);
   if (!limited.success)
     return NextResponse.json(
