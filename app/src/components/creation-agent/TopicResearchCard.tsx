@@ -103,7 +103,7 @@ export function TopicResearchCard({
                   unconfigured: "未配置或未通过验证",
                   unavailable: "配置暂不可读",
                   completed: "已完成",
-                  failed: "未取得可核验结果",
+                  failed: "搜索请求失败，已使用公开网页搜索",
                 }[evidence.nativeSearch]
               }
             </p>
@@ -123,7 +123,15 @@ export function TopicResearchCard({
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  {s.kind === "news" ? "媒体报道" : "平台链接"} · {s.title}
+                  {s.kind === "news" ? "媒体报道" : "平台链接"} · {s.title} ·
+                  日期{" "}
+                  {s.publishedAt
+                    ? new Date(s.publishedAt).toLocaleDateString("zh-CN")
+                    : evidence.retrievedAt
+                      ? new Date(evidence.retrievedAt).toLocaleDateString(
+                          "zh-CN"
+                        )
+                      : "未提供"}
                 </a>
               ))}
             </div>

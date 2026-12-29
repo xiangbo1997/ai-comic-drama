@@ -57,6 +57,27 @@ it("新研究动作不授权生产，低置信度需澄清", () => {
     )
   ).toMatchObject({ intent: "clarify" });
 });
+it("模型回复不可用时，明确的联网选题请求仍进入搜索入口", () => {
+  expect(
+    parseDirectorDecision(
+      "gateway unavailable",
+      "请联网搜索选题，查公开网页上的行业报道、榜单和同类短剧"
+    )
+  ).toMatchObject({
+    intent: "discussion",
+    search: "screenplay",
+    confidence: 0.82,
+  });
+  expect(
+    parseDirectorDecision(
+      '{"intent":"discussion","confidence":0.4}',
+      "帮我搜一下视频号和中老年女频家庭伦理短剧的公开来源"
+    )
+  ).toMatchObject({ intent: "discussion", search: "screenplay" });
+  expect(
+    parseDirectorDecision("not JSON", "先不要联网，讨论一下人物关系")
+  ).toMatchObject({ intent: "unavailable", reason: "invalid_json" });
+});
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 

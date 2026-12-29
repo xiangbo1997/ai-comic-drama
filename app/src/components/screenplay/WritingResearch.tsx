@@ -292,7 +292,16 @@ export function WritingResearch({
                                 .label
                             }
                             {source.kind === "news" ? "（媒体报道）" : ""} ·{" "}
-                            {source.title}
+                            {source.title} · 日期{" "}
+                            {source.publishedAt
+                              ? new Date(source.publishedAt).toLocaleDateString(
+                                  "zh-CN"
+                                )
+                              : report.retrievedAt
+                                ? new Date(
+                                    report.retrievedAt
+                                  ).toLocaleDateString("zh-CN")
+                                : "未提供"}
                           </a>
                         </li>
                       ))
@@ -340,7 +349,14 @@ export function WritingResearch({
                     rel="noopener noreferrer"
                   >
                     {source.title}
-                    {source.kind === "news" ? "（媒体报道）" : ""}
+                    {source.kind === "news" ? "（媒体报道）" : ""} · 日期{" "}
+                    {source.publishedAt
+                      ? new Date(source.publishedAt).toLocaleDateString("zh-CN")
+                      : report.retrievedAt
+                        ? new Date(report.retrievedAt).toLocaleDateString(
+                            "zh-CN"
+                          )
+                        : "未提供"}
                   </a>
                 ))}
               </div>

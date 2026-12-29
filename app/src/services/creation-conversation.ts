@@ -69,6 +69,7 @@ import {
   audienceSearchMode,
   audienceSearchQuery,
   reusableAudienceResearch,
+  searchWebWithModelFallback,
   type SavedAudienceResearch,
   researchAudience,
 } from "./creation-audience";
@@ -186,7 +187,6 @@ import {
 } from "@/lib/director-stages";
 import { readAssistantSkill } from "./assistant-skills";
 import { getUserDramaSearchConfig } from "./drama-market-research";
-import { searchWebWithModel } from "./ai/web-search";
 import {
   currentReview,
   nextWritingStep,
@@ -1005,7 +1005,7 @@ async function searchCreationTopics(
   const searchConfig = await getUserDramaSearchConfig(input.userId);
   if (!searchConfig)
     throw new Error("请在模型配置中启用并测试联网搜索，再重新发送。");
-  const result = await searchWebWithModel(
+  const result = await searchWebWithModelFallback(
     searchConfig,
     `检索近期${terms.join(" ")}短剧热门话题，列出公开出处、日期和依据。不要编造排名或播放量。`
   );

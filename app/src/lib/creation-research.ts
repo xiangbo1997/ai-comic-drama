@@ -114,7 +114,7 @@ export function topicStatus(evidence: ScreenplayEvidence) {
           ? "仅找到 " + news + " 篇媒体报道"
           : p.status === "empty"
             ? "未找到匹配的公开来源"
-            : "检索通道未返回可用结果";
+            : "网页和新闻搜索均失败，未取得来源";
       return label + " · " + result;
     })
     .join("；");

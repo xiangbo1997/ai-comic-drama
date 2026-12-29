@@ -15,6 +15,80 @@ import {
 import { getWritingAgentProfile } from "@/lib/screenplay/writing-agents";
 import type { AIServiceConfig } from "@/types";
 
+type PublicSearchResult = {
+  title: string;
+  url: string;
+  snippet: string;
+  publishedAt?: string;
+};
+type NativeSearchResult = Awaited<ReturnType<typeof searchWebWithModel>>;
+
+function normalizedSearchTerms(keywords: string, label: string) {
+  return [...new Set([label, ...keywords.split(/\s+/u), "短剧", "微短剧"])]
+    .map((term) => term.trim())
+    .filter((term) => term.length >= 2);
+}
+
+function relevantSearchResult(
+  item: Pick<PublicSearchResult, "title" | "snippet">,
+  terms: string[]
+) {
+  const text = `${item.title} ${item.snippet}`.toLocaleLowerCase();
+  const matches = new Set(
+    terms
+      .filter((term) => term.length >= 2)
+      .filter((term) => text.includes(term.toLocaleLowerCase()))
+  );
+  // 新闻源偶尔会把单个泛词（例如“AI”）的结果混入 RSS，至少命中两组
+  // 选题词才保留，避免把无关页面当成行业资料。
+  return matches.size >= 2;
+}
+
+function safeHttpSource(item: { url: string; title: string }) {
+  try {
+    const url = new URL(item.url);
+    return (
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      url.pathname !== "/" &&
+      !!item.title.trim()
+    );
+  } catch {
+    return false;
+  }
+}
+
+function primarySearchConfig(config: AIServiceConfig): AIServiceConfig | null {
+  if (!config.extraConfig?.webSearchModel) return null;
+  return {
+    ...config,
+    extraConfig: {
+      ...config.extraConfig,
+      // 中转可能只支持主模型的 Responses 搜索能力，清空独立模型后再试同一凭据。
+      webSearchModel: "",
+    },
+  };
+}
+
+async function searchWithNativeFallback(
+  config: AIServiceConfig,
+  query: string
+): Promise<NativeSearchResult | null> {
+  const configs = [config, primarySearchConfig(config)].filter(
+    (item): item is AIServiceConfig => !!item
+  );
+  for (const candidate of configs) {
+    try {
+      return await searchWebWithModel(candidate, query);
+    } catch {
+      // 当前模型或中转不支持搜索时，尝试同通道的主模型。
+    }
+  }
+  return null;
+}
+
 async function researchKeywords(
   input: ScreenplayResearchInput,
   config: AIServiceConfig
@@ -80,106 +154,167 @@ async function collectScreenplayEvidence(
   configurationFailed?: boolean
 ): Promise<ScreenplayEvidence> {
   const keywords = await researchKeywords(input, config);
-  const queries = input.platforms.map((platform) => {
-    const { label, domain } = SCREENPLAY_RESEARCH_PLATFORMS[platform];
-    return `site:${domain} ${keywords} ${label}`;
-  });
-  const newsTerms = input.platforms.map((platform) =>
-    platform === "wechat_channels"
-      ? "视频号"
-      : SCREENPLAY_RESEARCH_PLATFORMS[platform].label
-  );
-  const [publicSearches, newsSearches, nativeSearch] = await Promise.all([
-    Promise.allSettled(queries.map((query) => searchAssistantWeb(query))),
-    Promise.allSettled(
-      newsTerms.map((term) => searchDramaNews(`"${term}" ${keywords}`))
-    ),
-    searchConfig
-      ? searchWebWithModel(
-          searchConfig,
-          [
-            "逐个检索以下站点查询，寻找与公开关键词相关的作品页面。提供原始链接，不编造热度或剧情。",
-            ...queries,
-          ].join("\n")
-        ).catch(() => null)
-      : null,
-  ]);
-  const platforms: ScreenplayResearchReport["platforms"] = input.platforms.map(
-    (platform, index) => {
-      const { domain } = SCREENPLAY_RESEARCH_PLATFORMS[platform];
-      const search = publicSearches[index];
-      const news = newsSearches[index];
-      const candidates = [
-        ...(search.status === "fulfilled" ? search.value.results : []).map(
-          (item) => ({ ...item, kind: "platform" as const })
-        ),
-        ...(nativeSearch?.sources ?? []).map((item) => ({
+  const independent = await Promise.all(
+    input.platforms.map(async (platform) => {
+      const { label, domain } = SCREENPLAY_RESEARCH_PLATFORMS[platform];
+      const newsTerm = platform === "wechat_channels" ? "视频号" : label;
+      const terms = normalizedSearchTerms(keywords, newsTerm);
+      const exactQuery = `site:${domain} ${keywords} ${label}`;
+      const pageSearch = await Promise.allSettled([
+        searchAssistantWeb(exactQuery),
+      ]);
+      const pageResults =
+        pageSearch[0].status === "fulfilled" ? pageSearch[0].value.results : [];
+      const platformResults = pageResults.filter((item) => {
+        try {
+          const url = new URL(item.url);
+          return (
+            (url.hostname === domain || url.hostname.endsWith(`.${domain}`)) &&
+            safeHttpSource(item)
+          );
+        } catch {
+          return false;
+        }
+      });
+
+      const firstNewsQuery = `"${newsTerm}" ${keywords}`;
+      const firstNews = await Promise.allSettled([
+        searchDramaNews(firstNewsQuery),
+      ]);
+      const newsResults: Array<PublicSearchResult & { kind: "news" }> = [];
+      const appendNews = (result: { results: PublicSearchResult[] }) => {
+        newsResults.push(
+          ...result.results
+            .filter(
+              (item) =>
+                safeHttpSource(item) && relevantSearchResult(item, terms)
+            )
+            .map((item) => ({ ...item, kind: "news" as const }))
+        );
+      };
+      if (firstNews[0].status === "fulfilled") appendNews(firstNews[0].value);
+
+      // 站内索引和新闻索引都为空时自动放宽一次，查询失败则保留失败状态。
+      const broadResults: PublicSearchResult[] = [];
+      if (
+        pageSearch[0].status === "fulfilled" &&
+        !platformResults.length &&
+        !newsResults.length
+      ) {
+        for (const query of [
+          `${label} ${keywords}`,
+          `微短剧 ${keywords} 行业 报道 同类短剧`,
+        ]) {
+          const broad = await Promise.allSettled([searchAssistantWeb(query)]);
+          if (broad[0].status === "fulfilled") {
+            broadResults.push(
+              ...broad[0].value.results.filter(
+                (item) =>
+                  safeHttpSource(item) && relevantSearchResult(item, terms)
+              )
+            );
+            if (broadResults.length >= 5) break;
+          }
+        }
+      }
+      if (!newsResults.length) {
+        for (const query of [
+          `微短剧 ${keywords} 行业 报道 榜单`,
+          `${keywords} 同类短剧`,
+        ]) {
+          const broadNews = await Promise.allSettled([searchDramaNews(query)]);
+          if (broadNews[0].status === "fulfilled")
+            appendNews(broadNews[0].value);
+          if (newsResults.length >= 8) break;
+        }
+      }
+
+      const native = searchConfig
+        ? await searchWithNativeFallback(
+            searchConfig,
+            `检索${label}及公开网页上的${keywords}行业报道、榜单和同类短剧。视频号站内不可见时使用公开网页。每条返回原始标题、可打开链接和日期，不编造热度或完播率。`
+          )
+        : null;
+      const nativeResults = (native?.sources ?? [])
+        .filter((item) => safeHttpSource(item))
+        .map((item) => ({
           ...item,
           snippet: "",
+          kind: "news" as const,
+          publishedAt: undefined,
+        }));
+      const candidates = [
+        ...platformResults.map((item) => ({
+          ...item,
           kind: "platform" as const,
         })),
-        ...(news.status === "fulfilled" ? news.value.results : []).map(
-          (item) => ({
-            ...item,
-            kind: "news" as const,
-          })
-        ),
+        ...broadResults.map((item) => ({ ...item, kind: "news" as const })),
+        ...nativeResults,
+        ...newsResults,
       ];
       const sources = candidates
-        .filter((item, at) => {
-          try {
-            const url = new URL(item.url);
-            return (
-              url.protocol === "https:" &&
-              !url.username &&
-              !url.password &&
-              !url.port &&
-              url.pathname !== "/" &&
-              !!item.title.trim() &&
-              (item.kind === "news"
-                ? `${item.title} ${item.snippet}`.includes(newsTerms[index])
-                : url.hostname === domain ||
-                  url.hostname.endsWith(`.${domain}`)) &&
-              candidates.findIndex((other) => other.url === item.url) === at
-            );
-          } catch {
-            return false;
-          }
-        })
-        .slice(0, 3)
+        .filter(
+          (item, at) =>
+            safeHttpSource(item) &&
+            candidates.findIndex((other) => other.url === item.url) === at
+        )
+        .slice(0, 12)
         .map((item, at) => ({
           id: `${platform}-${at + 1}`,
           title: item.title.slice(0, 300),
           snippet: item.snippet.slice(0, 1000),
           url: item.url,
           kind: item.kind,
+          ...(item.publishedAt ? { publishedAt: item.publishedAt } : {}),
         }));
+      const pageStatus =
+        pageSearch[0].status === "fulfilled"
+          ? ("completed" as const)
+          : ("failed" as const);
+      const newsStatus =
+        firstNews[0].status === "fulfilled"
+          ? ("completed" as const)
+          : ("failed" as const);
+      const status = sources.length
+        ? ("found" as const)
+        : pageSearch[0].status === "fulfilled" ||
+            firstNews[0].status === "fulfilled"
+          ? ("empty" as const)
+          : ("unavailable" as const);
       return {
         platform,
-        pageSearch: search.status === "fulfilled" ? "completed" : "failed",
-        newsSearch: news.status === "fulfilled" ? "completed" : "failed",
+        pageSearch: pageStatus,
+        newsSearch: newsStatus,
         sources,
-        status: sources.length
-          ? "found"
-          : search.status === "fulfilled" || news.status === "fulfilled"
-            ? "empty"
-            : "unavailable",
+        status,
+        native,
       };
-    }
+    })
+  );
+  const platforms: ScreenplayResearchReport["platforms"] = independent.map(
+    ({ native, ...entry }) => entry
+  );
+  const nativeResults = independent.flatMap(({ native }) =>
+    native ? [native] : []
   );
   return {
     keywords,
     platforms,
     retrievedAt: new Date().toISOString(),
-    nativeSearch: nativeSearch
+    nativeSearch: nativeResults.length
       ? "completed"
       : searchConfig
         ? "failed"
         : configurationFailed
           ? "unavailable"
           : "unconfigured",
-    searchCalls: nativeSearch?.toolCalls,
-    searchUsage: nativeSearch?.usage?.totalTokens,
+    searchCalls:
+      nativeResults.reduce((sum, item) => sum + item.toolCalls, 0) || undefined,
+    searchUsage:
+      nativeResults.reduce(
+        (sum, item) => sum + (item.usage.totalTokens ?? 0),
+        0
+      ) || undefined,
   };
 }
 

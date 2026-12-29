@@ -103,9 +103,10 @@ export const ScreenplayEvidenceZ = z.object({
               title: z.string(),
               snippet: z.string(),
               kind: z.enum(["platform", "news"]).default("platform"),
+              publishedAt: z.iso.datetime().optional(),
             })
           )
-          .max(3),
+          .max(12),
       })
     )
     .max(4),

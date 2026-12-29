@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { searchAssistantWeb } from "@/services/assistant-web-search";
 import { chatCompletion } from "@/services/ai";
 import { searchDramaNews } from "@/services/drama-market-research/news";
@@ -9,14 +9,135 @@ vi.mock("@/services/assistant-web-search", () => ({
   searchAssistantWeb: vi.fn(),
 }));
 vi.mock("@/services/ai", () => ({ chatCompletion: vi.fn() }));
-vi.mock("@/services/ai/web-search", () => ({ searchWebWithModel: vi.fn() }));
+const nativeSearch = vi.hoisted(() => ({ search: vi.fn() }));
+vi.mock("@/services/ai/web-search", () => ({
+  searchWebWithModel: nativeSearch.search,
+}));
 vi.mock("@/services/drama-market-research/news", () => ({
   searchDramaNews: vi.fn(async () => {
     throw new Error("unavailable");
   }),
 }));
 
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(searchDramaNews).mockImplementation(async () => {
+    throw new Error("unavailable");
+  });
+});
+
 describe("screenplay research", () => {
+  it("splits native searches and falls back to the primary model when the configured search model fails", async () => {
+    vi.clearAllMocks();
+    vi.mocked(searchAssistantWeb).mockResolvedValue({
+      query: "",
+      retrievedAt: "",
+      results: [],
+    });
+    vi.mocked(searchDramaNews).mockResolvedValue({
+      query: "",
+      retrievedAt: "",
+      results: [],
+    });
+    vi.mocked(nativeSearch.search)
+      .mockRejectedValueOnce(new Error("联网搜索请求失败（HTTP 429）"))
+      .mockResolvedValue({
+        answer: "公开报道",
+        responseId: "response-1",
+        model: "primary-model",
+        retrievedAt: new Date().toISOString(),
+        toolCalls: 1,
+        sources: [
+          {
+            title: "中老年微短剧报道",
+            url: "https://news.example/older-drama",
+          },
+        ],
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      });
+    vi.mocked(chatCompletion).mockResolvedValue(
+      '{"directions":[{"title":"老店","premise":"重开老店","opening":"挂牌","progression":"试营业","rationale":"家庭冲突","sourceIds":[]}]}'
+    );
+
+    const result = await researchScreenplay(
+      {
+        keywords: "家庭伦理 养老",
+        requirements: "写一部家庭短剧",
+        platforms: ["wechat_channels"],
+      },
+      {} as never,
+      {
+        model: "search-model",
+        protocol: "openai",
+        baseUrl: "https://provider.example/v1",
+        apiKey: "test-only",
+        extraConfig: {
+          webSearchTransport: "responses",
+          webSearchModel: "gpt-5.6",
+        },
+      } as never
+    );
+
+    const calls = vi.mocked(nativeSearch.search).mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(calls[0][0].extraConfig?.webSearchModel).toBe("gpt-5.6");
+    expect(
+      calls.some(([config]) => config.extraConfig?.webSearchModel === "")
+    ).toBe(true);
+    expect(result.nativeSearch).toBe("completed");
+    expect(result.platforms[0].sources).toEqual([
+      expect.objectContaining({
+        kind: "news",
+        url: "https://news.example/older-drama",
+      }),
+    ]);
+  });
+
+  it("broadens independent searches when a platform query has no result", async () => {
+    vi.clearAllMocks();
+    vi.mocked(nativeSearch.search).mockRejectedValue(
+      new Error("联网搜索请求失败")
+    );
+    vi.mocked(searchAssistantWeb)
+      .mockResolvedValueOnce({ query: "", retrievedAt: "", results: [] })
+      .mockResolvedValue({
+        query: "",
+        retrievedAt: "",
+        results: [
+          {
+            title: "中老年微短剧行业报道",
+            url: "https://industry.example/report",
+            snippet: "家庭伦理微短剧行业报道",
+          },
+        ],
+      });
+    vi.mocked(searchDramaNews).mockResolvedValue({
+      query: "",
+      retrievedAt: "",
+      results: [],
+    });
+    vi.mocked(chatCompletion).mockResolvedValue(
+      '{"directions":[{"title":"老店","premise":"重开老店","opening":"挂牌","progression":"试营业","rationale":"家庭冲突","sourceIds":[]}]}'
+    );
+
+    const result = await researchScreenplay(
+      {
+        keywords: "家庭伦理 养老",
+        requirements: "写一部家庭短剧",
+        platforms: ["wechat_channels"],
+      },
+      {} as never
+    );
+
+    expect(vi.mocked(searchAssistantWeb).mock.calls.length).toBeGreaterThan(1);
+    expect(result.platforms[0].sources).toEqual([
+      expect.objectContaining({
+        kind: "news",
+        url: "https://industry.example/report",
+      }),
+    ]);
+  });
+
   it("accepts keyword and recommendation responses delayed by the upstream gateway", async () => {
     vi.useFakeTimers();
     try {
@@ -98,7 +219,7 @@ describe("screenplay research", () => {
       {} as never
     );
     expect(result.keywords).toBe("家庭短剧 老店");
-    expect(searchAssistantWeb).toHaveBeenLastCalledWith(
+    expect(searchAssistantWeb).toHaveBeenCalledWith(
       "site:channels.weixin.qq.com 家庭短剧 老店 微信视频号"
     );
     expect(result.platforms[0].sources).toEqual([
@@ -201,10 +322,10 @@ describe("screenplay research", () => {
       },
       {} as never
     );
-    expect(searchAssistantWeb).toHaveBeenLastCalledWith(
+    expect(searchAssistantWeb).toHaveBeenCalledWith(
       "site:channels.weixin.qq.com 家庭伦理 养老 微信视频号"
     );
-    expect(searchDramaNews).toHaveBeenLastCalledWith('"视频号" 家庭伦理 养老');
+    expect(searchDramaNews).toHaveBeenCalledWith('"视频号" 家庭伦理 养老');
     expect(chatCompletion).toHaveBeenCalledTimes(1);
     const [prompt, input] = vi.mocked(chatCompletion).mock.calls[0][0];
     expect(prompt.content).toContain("视频号·中老年女频家庭伦理");

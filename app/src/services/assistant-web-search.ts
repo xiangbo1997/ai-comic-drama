@@ -47,6 +47,10 @@ export async function searchAssistantWeb(query: string, signal?: AbortSignal) {
           snippet: String(item.description ?? "")
             .replace(/<[^>]*>/g, "")
             .slice(0, 1000),
+          ...(typeof item.pubDate === "string" &&
+          Number.isFinite(Date.parse(item.pubDate))
+            ? { publishedAt: new Date(item.pubDate).toISOString() }
+            : {}),
         },
       ];
     })

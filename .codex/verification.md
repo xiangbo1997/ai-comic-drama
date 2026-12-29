@@ -4621,3 +4621,19 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - `pnpm exec tsc --noEmit --pretty false`、改动文件 Prettier、ESLint 和 `git diff --check` 通过。`pnpm build` 生成 105 个页面并通过 TypeScript，保留 12 条既有动态文件访问追踪警告。剧本和资产 worker 构建通过。
 - Web、剧本 worker、资产 worker 已重启并保持 active。健康检查和公网健康检查均返回 `ok:true`，版本 `19a720f`（代码提交为 `3f59053`）。未使用真实写稿模型，页面一句话验证仍留给 chus。
 - 与目标的实现差异。画布讨论稿沿用既有 `persistCanvasDraft/saveCreationWritingEpisode` 导入服务，因为它同时保存创作作品元数据、文字资产和正式工作区归属，随后由 `import_script` 回执和 `start_writing` 继续，避免通用文件导入丢失创作上下文。未改资产、分镜和剧本审核标准。
+
+## 2026-12-29 step1-director-writing 构建重启 321afe6
+
+- 在 `develop`/`step1-director-writing` 的 `321afe6cb3e625e1250004aa35d59ea00d05f2af` 上生成 Prisma Client，Next.js 生产构建通过 TypeScript 检查并生成 105 个静态页面。保留既有 12 条 Turbopack 动态文件访问追踪警告。
+- 资产 worker 与剧本 worker 构建通过，`--check` 均通过。
+- `ai-comic-drama.service`、`ai-comic-screenplay-worker.service`、`ai-comic-asset-worker.service` 已重启并均为 `active`。`/api/health` 返回 `ok:true`，commit 为 `321afe6cb3e625e1250004aa35d59ea00d05f2af`。
+- 首次构建曾因并发研究流程短暂缺失被 TypeScript include 的 `app/tmp/live-research.ts` 终止，未部署该次不完整产物。停止并发检查后重跑成功。
+- 工作区保留另一项研究任务的未提交改动，部署构建前曾临时收起。恢复时检测到并发改动已重新出现，未强行覆盖，原 stash 保留为 `stash@{0}`。
+
+## 2026-12-29 选题联网搜索修复验收
+
+- 排查确认独立联网模型为 `gpt-5.6`，走 OpenAI Responses 搜索通道，请求包含 `tools: [{ type: "web_search" }]`。本凭据实调先返回 HTTP 400，随后 HTTP 429 `All available accounts are currently rate-limited`，响应没有 `web_search_call` 或 `url_citation`。同凭据切换主模型 `gpt-6.3-astra` 实调返回 2 个 `web_search_call` 和 12 条 `url_citation`。
+- 修复分组检索、空结果放宽、主模型回退、外部引用解析、来源日期和来源上限。独立网页与新闻搜索失败时保留明确的失败状态。模型不可用时，明确的搜索请求使用安全意图回退，不猜测写作或制作。受众调研和热点检索也复用同一套搜索回退。
+- 定向 Vitest 3 个文件、158 项通过。`pnpm type-check` 通过。变更文件 Prettier 和 `git diff --check` 通过。
+- Playwright 实际验收创作 Agent 输入 `请联网搜索选题：视频号、中老年女频、家庭伦理、3 分钟仿真人 AI 漫剧。请查公开网页上的行业报道、榜单和同类短剧，并列出来源。`，页面返回选题卡和 7 条来源。剧本新建页以同一组关键词搜索微信视频号，返回选题卡和 5 条来源。5 条链接均以 HTTP 200 打开。
+- 页面验收来源包含 `https://channels.weixin.qq.com/login.html`、`https://channels.weixin.qq.com/shop`、`https://m.36kr.com/p/3929121321073792`、`https://m.bjnews.com.cn/detail/1776130460169060.html`、`https://timeline.sohu.com/news/PSVLXzRtyH`。来源均显示标题、链接和日期。没有来源的方向显示独立构思。
