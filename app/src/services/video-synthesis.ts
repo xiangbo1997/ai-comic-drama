@@ -1,3 +1,5 @@
+import { directorOpeningEvents } from "./video-synthesis/ass/director-opening";
+import type { FilmOpening } from "@/lib/director-film";
 import {
   transitionOverlap,
   buildRenderPlan,
@@ -276,6 +278,7 @@ export interface ExportOptions {
    * 具体文案/位置/字号/时长为可配置默认值，法规原文未规定量化参数。
    */
   aiDisclosure?: AiDisclosure;
+  directorOpening?: FilmOpening;
 }
 
 /**
@@ -368,12 +371,15 @@ export function resolveOutputDimensions(
 function buildOutputEncodingArgs(
   format: "mp4" | "webm",
   bitrate: string,
-  outputPath: string
+  outputPath: string,
+  directorOpening: boolean
 ): string[] {
+  const metadata = directorOpening ? ["-metadata", "AIGC=AI generated"] : [];
   if (format === "webm") {
     return [
       "-c:v",
       "libvpx-vp9",
+      ...metadata,
       "-b:v",
       bitrate,
       // VP9 需要 row-mt 提速；deadline good 平衡质量/速度
@@ -420,8 +426,9 @@ function buildOutputEncodingArgs(
     "aac",
     "-b:a",
     "128k",
+    ...metadata,
     "-movflags",
-    "+faststart",
+    directorOpening ? "+faststart+use_metadata_tags" : "+faststart",
     "-y",
     outputPath,
   ];
@@ -553,7 +560,8 @@ async function generateSubtitleFile(
   includeDialogueSubtitles: boolean = true,
   /** AI 生成提示标识（已解析）；未启用时不产出标识事件 */
   disclosure?: ResolvedAiDisclosure,
-  secondOnsets?: (number | undefined)[]
+  secondOnsets?: (number | undefined)[],
+  directorOpening?: FilmOpening
 ): Promise<string> {
   const events: string[] = [];
   let currentTime = 0;
@@ -665,7 +673,11 @@ async function generateSubtitleFile(
 
   // AI 生成提示标识（合规，第三十四条）：时间窗覆盖全片/片头，故用全片总时长
   // （实测有效时长之和，与画面同轴）。Layer 1 保证不被正文字幕遮挡。
-  if (disclosure?.enabled) {
+  if (directorOpening) {
+    events.push(
+      ...directorOpeningEvents(directorOpening, width, height, currentTime)
+    );
+  } else if (disclosure?.enabled) {
     const totalSec = effDurations.reduce((sum, d) => sum + (d || 0), 0);
     events.push(...buildDisclosureEvents(disclosure, totalSec, width, height));
   }
@@ -1498,7 +1510,11 @@ export async function synthesizeVideoToPath<T>(
     );
     // AI 生成提示标识（合规，广电总局令第 16 号第三十四条）：缺省即启用
     // （resolveAiDisclosure 的缺省契约），故存量项目导出也会带标识。
-    const resolvedDisclosure = resolveAiDisclosure(options.aiDisclosure);
+    const resolvedDisclosure = resolveAiDisclosure(
+      options.directorOpening
+        ? { enabled: true, opacity: 1 }
+        : options.aiDisclosure
+    );
 
     // 关掉对白字幕也需保留原稿里的单据文字和启用的 AI 标识。
     const needSubtitleFile =
@@ -1519,7 +1535,8 @@ export async function synthesizeVideoToPath<T>(
         options.emphasisSceneIds,
         options.includeSubtitles,
         resolvedDisclosure,
-        secondOnsets
+        secondOnsets,
+        options.directorOpening
       );
     }
 
@@ -1724,7 +1741,12 @@ export async function synthesizeVideoToPath<T>(
       // ── 编码参数（按 format 选编码器，webm≠mp4） ─────────────────────
       ffmpegArgs.push(
         ...resolutionArgs,
-        ...buildOutputEncodingArgs(options.format, quality.bitrate, outputPath)
+        ...buildOutputEncodingArgs(
+          options.format,
+          quality.bitrate,
+          outputPath,
+          !!options.directorOpening
+        )
       );
 
       await runFFmpeg(ffmpegArgs);
@@ -1825,7 +1847,12 @@ export async function synthesizeVideoToPath<T>(
       // 输出设置（按 format 选编码器，webm≠mp4）
       ffmpegArgs.push(
         ...resolutionArgs,
-        ...buildOutputEncodingArgs(options.format, quality.bitrate, outputPath)
+        ...buildOutputEncodingArgs(
+          options.format,
+          quality.bitrate,
+          outputPath,
+          !!options.directorOpening
+        )
       );
 
       await runFFmpeg(ffmpegArgs);

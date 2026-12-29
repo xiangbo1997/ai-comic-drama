@@ -1,3 +1,11 @@
+import {
+  filmOpening,
+  missingOpening,
+  openingValues,
+  type FilmOpening,
+  type FilmReview,
+} from "@/lib/director-film";
+import { reviewEncodedFilm } from "./director/reviewers/film";
 import type { Prisma } from "@prisma/client";
 import { stableHash } from "@/lib/stable-hash";
 import { compositionBinding } from "./video-composition-manifest";
@@ -94,6 +102,26 @@ function audioExpectation(scenes: SceneMedia[], includeAudio: boolean) {
   };
 }
 
+async function assertOpening(
+  userId: string,
+  projectId: string,
+  opening: FilmOpening
+) {
+  const project = await prisma.project.findFirst({
+    where: { id: projectId, userId, user: { status: "ACTIVE" } },
+    select: { title: true, generationParams: true },
+  });
+  if (
+    !project ||
+    stableHash(openingValues(project.title, project.generationParams)) !==
+      stableHash(opening)
+  )
+    throw new WritingHttpError(
+      "合成期间片头信息已变化，请重新确认后导出。",
+      409
+    );
+}
+
 // 导出项目视频
 type ProjectVideoExportRequest = {
   format?: ExportOptions["format"];
@@ -116,7 +144,8 @@ export async function exportProjectVideo(
   id: string,
   body: () => Promise<ProjectVideoExportRequest>,
   operationId?: string,
-  guard?: (tx: Prisma.TransactionClient) => Promise<void>
+  guard?: (tx: Prisma.TransactionClient) => Promise<void>,
+  auditHash?: string
 ) {
   try {
     const {
@@ -208,10 +237,19 @@ export async function exportProjectVideo(
         { status: 409 }
       );
 
+    // 只有服务端提供的导演操作编号或完整集导出触发交付检查，普通剪辑预览保持原样。
+    const requireOpening = !!operationId || videoEditScope === "full";
+    const opening = filmOpening.safeParse(
+      openingValues(project.title, project.generationParams)
+    ).data;
+    const directorOpening = requireOpening ? opening : undefined;
     const binding = editTimeline
       ? await timelineAuditBinding(userId, id, editTimeline)
       : null;
     const checkReplay = (input: unknown) => {
+      const hash = (input as { openingHash?: string } | null)?.openingHash;
+      if (hash && (!directorOpening || hash !== stableHash(directorOpening)))
+        throw new WritingHttpError("片头已更新，请用本次片头重新合成。", 409);
       const saved = (input as { timelineAuditKey?: string } | null)
         ?.timelineAuditKey;
       if (saved !== binding?.key && (saved || binding?.reviewIds.length))
@@ -240,6 +278,29 @@ export async function exportProjectVideo(
           {
             error: "本集还有片段视频未就绪，请先生成缺失视频。",
             agentMissingClips: true,
+          },
+          { status: 409 }
+        );
+    }
+
+    if (requireOpening && !directorOpening)
+      return NextResponse.json(
+        { error: missingOpening, needsOpening: true },
+        { status: 409 }
+      );
+    if (directorOpening && editTimeline) {
+      const noVoice = editTimeline.clips.findIndex(
+        (c) =>
+          (c.dialogue?.trim() || c.narration?.trim()) &&
+          (!includeAudio || (!c.audioUrl && !c.hasEmbeddedAudio))
+      );
+      if (noVoice >= 0)
+        return NextResponse.json(
+          {
+            error:
+              "第 " +
+              (noVoice + 1) +
+              " 段有对白或旁白但未启用可用音轨。请保留原声或在审片处补配音后再合成。",
           },
           { status: 409 }
         );
@@ -395,8 +456,9 @@ export async function exportProjectVideo(
     // credentials（片头信息位编号，合规第二十七条）无 body 覆盖，直接透传已存配置——
     // 此处是逐字段重建，漏带字段即静默丢失（编号不会出现在片头）。
     const titleCardsConfig: TitleCardsConfig = {
-      title:
-        typeof bodyTitleCard === "boolean"
+      title: directorOpening
+        ? false
+        : typeof bodyTitleCard === "boolean"
           ? bodyTitleCard
           : rawTitleCards?.title,
       end: typeof bodyEndCard === "boolean" ? bodyEndCard : rawTitleCards?.end,
@@ -583,6 +645,7 @@ export async function exportProjectVideo(
       colorGrade: resolvedColorGrade,
       // AI 生成提示标识（合规，第三十四条）：undefined 时合成端按「缺省即启用」解析
       aiDisclosure: resolvedAiDisclosure,
+      ...(directorOpening && { directorOpening }),
     };
 
     const assetSnapshot = await snapshotAssetDownstream(
@@ -615,6 +678,7 @@ export async function exportProjectVideo(
         input: {
           projectId: id,
           ...(operationId && { operationId }),
+          ...(directorOpening && { openingHash: stableHash(directorOpening) }),
           format,
           quality,
           includeSubtitles,
@@ -682,6 +746,7 @@ export async function exportProjectVideo(
         // 不再因缺 R2 而丢弃合成产物导致导出"无产物"。
         // 流式上传（uploadFileFromPath）避免把整部成片读进内存。
         let renderPlan: RenderPlan | undefined;
+        let filmReview: FilmReview | undefined;
         const {
           url: videoUrl,
           size,
@@ -699,12 +764,24 @@ export async function exportProjectVideo(
                     exportOptions.quality,
                     exportOptions.aspectRatio
                   ),
+                  ...(directorOpening && { directorOpening: true }),
                   ...audioExpectation(
                     sceneMediaList,
                     !!exportOptions.includeAudio
                   ),
                 },
-                async () => {
+                async (file, verified) => {
+                  if (directorOpening) {
+                    filmReview = await reviewEncodedFilm(
+                      userId,
+                      id,
+                      task.id,
+                      file,
+                      verified,
+                      auditHash
+                    );
+                    await assertOpening(userId, id, directorOpening);
+                  }
                   await assertExportBinding(userId, id, binding);
                   return assetSnapshot.parents.length
                     ? saveAssetDerivedResult(userId, assetSnapshot, {
@@ -742,6 +819,9 @@ export async function exportProjectVideo(
               videoUrl,
               size,
               ...renderReceipt(renderPlan),
+              ...(filmReview && {
+                filmReview: JSON.parse(JSON.stringify(filmReview)),
+              }),
               verification: JSON.parse(JSON.stringify(verification ?? null)),
             },
             completedAt: new Date(),
@@ -801,6 +881,7 @@ export async function exportProjectVideo(
       format,
       assetSnapshot,
       editClips: editTimeline?.clips ?? [],
+      auditHash,
       binding,
     }).catch((err) => log.error("后台导出任务失败:", err));
 
@@ -874,6 +955,7 @@ async function processExportAsync(
     format: string;
     assetSnapshot: AssetDownstreamSnapshot;
     editClips: VideoEditClip[];
+    auditHash?: string;
     binding: TimelineAuditBinding | null;
   }
 ) {
@@ -882,6 +964,7 @@ async function processExportAsync(
     // 与 image/video/tts 路由共用同一把闸。
     // 流式上传（uploadFileFromPath）避免把整部成片读进内存。
     let renderPlan: RenderPlan | undefined;
+    let filmReview: FilmReview | undefined;
     const {
       url: videoUrl,
       size,
@@ -896,9 +979,25 @@ async function processExportAsync(
             outputPath,
             {
               ...resolveOutputDimensions(options.quality, options.aspectRatio),
+              ...(options.directorOpening && { directorOpening: true }),
               ...audioExpectation(scenes, !!options.includeAudio),
             },
-            async () => {
+            async (file, verified) => {
+              if (options.directorOpening) {
+                filmReview = await reviewEncodedFilm(
+                  meta.userId,
+                  meta.projectId,
+                  taskId,
+                  file,
+                  verified,
+                  meta.auditHash
+                );
+                await assertOpening(
+                  meta.userId,
+                  meta.projectId,
+                  options.directorOpening
+                );
+              }
               await assertExportBinding(
                 meta.userId,
                 meta.projectId,
@@ -939,7 +1038,7 @@ async function processExportAsync(
     // onProgress，且进度写本身带 status=PROCESSING 条件，双重保证不会有在途
     // 进度写覆盖掉这条 output（否则 videoUrl 会被 { progress } 整体替换丢失）。
     await prisma.generationTask.update({
-      where: { id: taskId },
+      where: { id: taskId, status: "PROCESSING" },
       data: {
         status: "COMPLETED",
         output: {
@@ -947,6 +1046,9 @@ async function processExportAsync(
           size,
           progress: 100,
           ...renderReceipt(renderPlan),
+          ...(filmReview && {
+            filmReview: JSON.parse(JSON.stringify(filmReview)),
+          }),
           verification: JSON.parse(JSON.stringify(verification ?? null)),
         },
         completedAt: new Date(),
@@ -963,7 +1065,7 @@ async function processExportAsync(
 
     // 更新任务状态为失败
     await prisma.generationTask.update({
-      where: { id: taskId },
+      where: { id: taskId, status: "PROCESSING" },
       data: {
         status: "FAILED",
         error: error instanceof Error ? error.message : "Unknown error",

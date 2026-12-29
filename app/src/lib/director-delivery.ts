@@ -24,7 +24,19 @@ export type DeliveryStatus =
   | "adopt"
   | "export"
   | "done";
+export type ScreeningMedia = {
+  id: string;
+  hash: string;
+  durationMs: number;
+  index?: number;
+};
 export type DeliveryProgress = {
+  samples?: ScreeningMedia[];
+  film?: ScreeningMedia & {
+    review: import("./director-film").FilmReview;
+    decision?: "approved" | "changes";
+  };
+  openingProjectId?: string;
   status: DeliveryStatus;
   completed: number;
   total: number;
@@ -81,6 +93,7 @@ export type DeliveryPlan = {
   fullEpisode: boolean;
   quoteHash: string;
   auditHash?: string;
+  videoIdentity?: string;
 };
 export type DeliveryReceipt = DeliveryProgress & {
   id: string;

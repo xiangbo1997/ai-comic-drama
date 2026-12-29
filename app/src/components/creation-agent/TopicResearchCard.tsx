@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import {
   canUseTopicAction,
   topicActionLabel,
@@ -24,12 +25,28 @@ export function TopicResearchCard({
   error?: string;
   onSubmit: (message: string, action: TopicAction) => void;
 }) {
+  const [count, setCount] = useState(
+    card.episodeCount?.toString() ?? (card.seconds ? "1" : "")
+  );
+  const [seconds, setSeconds] = useState(card.seconds?.toString() ?? "");
+  const spec = {
+    ...(!card.episodeCount && { episodeCount: Number(count) }),
+    ...(!card.seconds && { seconds: Number(seconds) }),
+  };
+  const valid =
+    Number.isInteger(Number(count)) &&
+    Number(count) >= 1 &&
+    Number(count) <= 20 &&
+    Number.isInteger(Number(seconds)) &&
+    Number(seconds) >= 10 &&
+    Number(seconds) <= 600;
   const evidence = card.report ?? card.evidence;
   if (!current && !evidence) return null;
   function button(action: TopicAction["action"], index?: number) {
-    const data = { turnId, action, index };
+    const data = { turnId, action, index, ...(action === "create" && spec) };
+    if (action === "create" && !valid) return null;
     if (!current || !canUseTopicAction(card, data)) return null;
-    const label = topicActionLabel(card, action, index);
+    const label = topicActionLabel(card, action, index, data);
     const loading =
       busy?.turnId === turnId && busy.action === action && busy.index === index;
     return (
@@ -152,6 +169,48 @@ export function TopicResearchCard({
           ) : (
             <p className="text-xs text-zinc-400">独立构思，无直接引用</p>
           )}
+          {current &&
+            card.canCreate &&
+            card.selected === index &&
+            (!card.seconds || !card.episodeCount) && (
+              <fieldset
+                className="mt-2 space-y-1 border-t border-zinc-700 pt-2"
+                disabled={disabled}
+              >
+                <legend className="text-sm text-sky-200">核对写作规格</legend>
+                {!card.episodeCount && (
+                  <label className="flex items-center justify-between gap-2">
+                    集数（1–20）
+                    <input
+                      type="number"
+                      min="1"
+                      max="20"
+                      value={count}
+                      onChange={(event) => setCount(event.target.value)}
+                      className="min-h-11 w-20 rounded border border-zinc-600 bg-zinc-950 px-2"
+                    />
+                  </label>
+                )}
+                {!card.seconds && (
+                  <label className="flex items-center justify-between gap-2">
+                    每集秒数（10–600）
+                    <input
+                      type="number"
+                      min="10"
+                      max="600"
+                      value={seconds}
+                      onChange={(event) => setSeconds(event.target.value)}
+                      className="min-h-11 w-20 rounded border border-zinc-600 bg-zinc-950 px-2"
+                    />
+                  </label>
+                )}
+                {!valid && (
+                  <p role="status" className="text-xs text-amber-200">
+                    请按范围填写集数和单集时长，再创建写作草稿。
+                  </p>
+                )}
+              </fieldset>
+            )}
           {button(
             card.selected === index ? "create" : "adopt",
             card.selected === index ? undefined : index

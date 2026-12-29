@@ -325,7 +325,7 @@ it("创作分镜的真实资产、双端状态及署名随分片续做保存", a
     },
   });
   validateStoryboardDocument({ ...doc, boards: [board] });
-  expect(parts[0].version).toBe(3);
+  expect(parts[0].version).toBe(4);
   expect(await generate(parts)).toEqual(board);
   await expect(
     generate([

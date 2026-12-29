@@ -8,6 +8,7 @@ import {
   runOneAssetJob,
 } from "../src/services/assets/worker";
 import { runOneStoryboardAnalysis } from "../src/services/assets/storyboard-analysis";
+import { readReviewStorage } from "../src/services/director/reviewers/storage";
 import { runOneVideoBoardGeneration } from "../src/services/video-board-generation";
 import { runOneVideoBoardVoice } from "../src/services/video-board-voice";
 import {
@@ -17,7 +18,11 @@ import {
 let pendingReview: Promise<boolean> | undefined;
 let stopping = false;
 let pendingBoardVoice: Promise<boolean> | undefined;
-let pendingBoardVideo: Promise<boolean> | undefined;
+const pendingBoardVideos = new Set<Promise<boolean>>();
+const videoSlots =
+  process.env.DIRECTOR_RUNTIME !== "0" && process.env.DIRECTOR_RUNS === "1"
+    ? 2
+    : 1;
 let pendingAnalysis: Promise<boolean> | undefined;
 process.on("SIGTERM", () => {
   stopping = true;
@@ -57,6 +62,8 @@ async function main() {
       JSON.stringify({
         ok: true,
         ...(await assetWorkerHeartbeat()),
+        videoSlots,
+        reviewStorage: await readReviewStorage(),
         noSubmissions: true,
       })
     );
@@ -92,8 +99,8 @@ async function main() {
             pendingReview = undefined;
           });
       }
-      if (!pendingBoardVideo) {
-        pendingBoardVideo = runOneVideoBoardGeneration()
+      if (pendingBoardVideos.size < videoSlots) {
+        const task = runOneVideoBoardGeneration()
           .catch(() => {
             console.error(
               JSON.stringify({ event: "video_board_worker_error" })
@@ -101,8 +108,9 @@ async function main() {
             return false;
           })
           .finally(() => {
-            pendingBoardVideo = undefined;
+            pendingBoardVideos.delete(task);
           });
+        pendingBoardVideos.add(task);
       }
       if (!pendingBoardVoice) {
         pendingBoardVoice = runOneVideoBoardVoice()
@@ -131,7 +139,7 @@ async function main() {
   }
   await pendingReview;
   await pendingAnalysis;
-  await pendingBoardVideo;
+  await Promise.all(pendingBoardVideos);
   await pendingBoardVoice;
 }
 main()

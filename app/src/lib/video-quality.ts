@@ -75,6 +75,8 @@ export function qualityScore(checks: HumanCheck[]) {
 export type VideoQualityReport = VideoAuditReport & {
   plan?: QualityPlan;
   sampledAtMs?: number[];
+  wouldApprove?: boolean;
+  reusedReview?: string;
   directorReview?: import("./director-audit").FrameReview;
 };
 export type QualityReview = {

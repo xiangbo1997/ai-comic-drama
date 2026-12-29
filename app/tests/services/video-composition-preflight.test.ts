@@ -97,7 +97,8 @@ describe("视频画板制作预检", () => {
     const result = (
       await readVideoBoardPreflight("owner", "p1", { cardIds: ["s1"] })
     ).preflight;
-    expect(mocks.continuity).toHaveBeenCalledExactlyOnceWith([shot]);
+    // 连戏按整板顺序核对，只有选中镜头的阻断计入本轮。
+    expect(mocks.continuity).toHaveBeenCalledExactlyOnceWith(cards);
     expect(mocks.validate).toHaveBeenCalledWith(
       "owner",
       "p1",

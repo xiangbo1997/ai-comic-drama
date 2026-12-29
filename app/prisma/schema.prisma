@@ -1245,7 +1245,7 @@ model VideoEditTimeline {
 model DirectorRun {
   id          String            @id @default(cuid())
   userId      String
-  projectId   String
+  projectId   String?
   title       String
   mode        DirectorMode
   stage       DirectorStage
@@ -1262,7 +1262,7 @@ model DirectorRun {
   completedAt DateTime?
   updatedAt   DateTime          @updatedAt
   events      DirectorEvent[]
-  project     Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project     Project?          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 

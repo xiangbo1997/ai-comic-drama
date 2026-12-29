@@ -6,6 +6,7 @@ import {
   type DirectorContext,
 } from "./episode-cast";
 import { directorLocation, resolveIdentity } from "@/lib/episode-identity";
+import { readSceneIntents } from "./director/plan";
 import { stableHash } from "@/lib/stable-hash";
 import { segmentShots, paceGuide, paceSchema } from "@/lib/segment-planning";
 import { z } from "zod";
@@ -50,7 +51,7 @@ import {
 
 // 只在服务端将核对过的分段随失败回合保存，不能从浏览器传入镜头。
 export type StoryboardPart = {
-  version?: 2 | 3;
+  version?: 2 | 3 | 4;
   binding: string;
   response: string;
   slice?: 1 | 2;
@@ -193,10 +194,20 @@ const v2Plan = scenePlan(
 const planSchema = scenePlan(
   z.object({ ...framingFields, direction, ...boundaryFields })
 );
+const coverageSchema = z.array(z.number().int().min(1).max(8)).max(8);
+const intentPlan = scenePlan(
+  z.object({
+    ...framingFields,
+    direction,
+    ...boundaryFields,
+    covers: coverageSchema,
+  })
+);
 const receivedPlan = scenePlan(
   z.object({
     ...framingFields,
     direction: receivedDirection,
+    covers: coverageSchema.optional(),
     ...boundaryFields,
   })
 );
@@ -279,7 +290,7 @@ function checkPart(
           const state = shot?.[key];
           if (!state || typeof state !== "object") continue;
           // 状态版本由服务端按发起回合确定，不让模型切换连戏核对规则。
-          if (version === 3) state.continuityVersion = 2;
+          if (version === 3 || version === 4) state.continuityVersion = 2;
           else delete state.continuityVersion;
           for (const obj of [
             state,
@@ -324,7 +335,10 @@ function checkPart(
   let index = 0;
   let cursor = startMs;
   const shots: TimedShot[] = draft.shots.map(
-    ({ units: ids, stateBefore, stateAfter, ...framing }, n) => {
+    (
+      { units: ids, stateBefore, stateAfter, covers: _covers, ...framing },
+      n
+    ) => {
       const number = shotOffset + n + 1;
       const parts = ids.map((id) => {
         const part = units[index++];
@@ -425,6 +439,10 @@ function checkPart(
     anchor: draft.anchor,
     axis: draft.axis,
     shots,
+    coverage: shots.map((shot, index) => ({
+      id: shot.id,
+      visible: draft.shots[index].covers ?? [],
+    })),
     response: JSON.stringify(parsed.data),
   };
 }
@@ -451,14 +469,23 @@ function storyboardProtocol(request?: StoryboardRequest) {
   const saved = request?.resumeParts;
   const version: StoryboardPart["version"] = saved?.length
     ? saved[0].version
-    : 3;
+    : 4;
   if (
-    (version !== undefined && version !== 2 && version !== 3) ||
+    (version !== undefined &&
+      version !== 2 &&
+      version !== 3 &&
+      version !== 4) ||
     saved?.some((part) => part.version !== version)
   )
     throw Error("分镜回执版本不一致或不受支持，请核对原任务。未发起新调用。");
   const schema =
-    version === undefined ? legacyPlan : version === 2 ? v2Plan : planSchema;
+    version === undefined
+      ? legacyPlan
+      : version === 2
+        ? v2Plan
+        : version === 4
+          ? intentPlan
+          : planSchema;
   const json = z.toJSONSchema(schema);
   return { version, json, strict: strictStoryboardSchema(json) };
 }
@@ -678,6 +705,10 @@ export async function directScreenplayEpisode(
   // 旧回执摘要绑定旧提示、资产和输入结构。接续时保持该组任务原协议。
   const protocol = storyboardProtocol(request);
   const legacy = protocol.version === undefined;
+  const intents =
+    protocol.version === 4 && document.screenplay?.revisionId
+      ? await readSceneIntents(userId, document.screenplay.revisionId)
+      : [];
   const context = directorContext(assets, aliases);
   const system =
     `你是分镜导演，只为 scenes 提供的当前场次片段设计机位和切点。只输出符合结构的 JSON 对象。描述字段用简短具体的中文，枚举值必须照抄结构里的英文或指定字符。
@@ -692,7 +723,10 @@ speechRate 每秒 2–7 字，performanceMs 是动作时长，pauseMs 是额外�
     (legacy
       ? ""
       : "\n逐镜填写有依据的 stateBefore、stateAfter，包括地点固定锚点 anchorId、人物实地位置 position、画面侧 screenSide、姿态视线、手别和道具。共持同一件道具用 holders，接触不等于交接。相同空间的连续拍摄沿用 continuityGroupId，换轴或重置说明原因。别名与正式姓名指同一人，出镜表用档案姓名。无依据的状态可缺省，禁止编造身份、资产编号或外观。") +
-    (protocol.version === 3
+    (protocol.version === 4
+      ? "\n默认每分钟 15–25 镜，明确要求舒缓才按每分钟 8–12 镜。一镜一个动作和机位，以约 10 秒 2–4 镜为参考，连续表演最长 20 秒。优先换机位，起始状态重述持物人。按 sceneIntent 的情绪和验收方式选择切点。covers 写本镜能让观众看清的 visible 序号数组，从 1 开始，无对应项写 []。全场必须覆盖每一项。意图仅供判断，不要把意图或说明写入可拍动作。"
+      : "") +
+    (protocol.version === 3 || protocol.version === 4
       ? "\n每镜在 direction.lens 写有依据的焦距（含 mm），direction.composition 写前后景与构图，direction.audioMode 写 native（原生）或 post_dub（后配）。stateBefore 和 stateAfter 的 continuityVersion 固定为 2。逐人写 leftHand、rightHand，按演员自身左右描述手势和持物，明确空手可写空数组，未知留空待核。画外物件记录归属与位置。切换构图不改变实际站位，换轴写 axisChangeReason 和新投影。缺少摄影或手部依据时禁止猜测。"
       : "");
 
@@ -726,6 +760,8 @@ speechRate 每秒 2–7 字，performanceMs 是动作时长，pauseMs 是额外�
   let count = 0;
   let cursor = 0;
   for (const [i, scene] of seed.scenes.entries()) {
+    const sceneIntent = intents.find((x) => x.scene === String(i + 1));
+    const coverage: NonNullable<TimedScene["intentCoverage"]>["shots"] = [];
     const original = source[0].scenes.find((s) => s.id === scene.id)!;
     const units = scene.segments.flatMap((s) => s.shots);
     const parts = Math.ceil(units.length / maxUnits);
@@ -770,6 +806,10 @@ speechRate 每秒 2–7 字，performanceMs 是动作时长，pauseMs 是额外�
           maxSec,
           clipSec,
           preferences: request?.message,
+          ...(sceneIntent && {
+            sceneIntent,
+            previouslyCovered: [...new Set(coverage.flatMap((x) => x.visible))],
+          }),
           assets: assets.map(({ kind, name }) => ({ kind, name })),
           ...(!legacy &&
             context.cast.length && { castIdentities: context.cast }),
@@ -818,6 +858,23 @@ speechRate 每秒 2–7 字，performanceMs 是动作时长，pauseMs 是额外�
             context,
             protocol.version
           );
+          if (sceneIntent) {
+            const covered = new Set(
+              [...coverage, ...plan.coverage].flatMap((x) => x.visible)
+            );
+            if ([...covered].some((n) => n > sceneIntent.visible.length))
+              throw new PlanProblem(
+                "意图卡画面编号超出范围，请按 visible 顺序核对。"
+              );
+            if (
+              p === parts - 1 &&
+              section === chunks.length - 1 &&
+              covered.size !== sceneIntent.visible.length
+            )
+              throw new PlanProblem(
+                "分镜尚未覆盖全部必看画面，请按 visible 每项对应到至少一个镜头的 covers。"
+              );
+          }
           if (
             resolveStyleId(style) === "realistic" &&
             [
@@ -881,6 +938,7 @@ speechRate 每秒 2–7 字，performanceMs 是动作时长，pauseMs 是额外�
           response: checked.response,
         });
         continuity ??= { anchor: checked.anchor, axis: checked.axis };
+        coverage.push(...checked.coverage);
         shots.push(...checked.shots);
         count += checked.shots.length;
         previousShot = shots.at(-1)!;
@@ -893,6 +951,12 @@ speechRate 每秒 2–7 字，performanceMs 是动作时长，pauseMs 是额外�
       ...scene,
       ...continuity,
       opening: shots[0].visual,
+      ...(sceneIntent && {
+        intentCoverage: {
+          intentHash: stableHash(sceneIntent),
+          shots: coverage,
+        },
+      }),
       ...(shots[0].stateBefore && { initialState: shots[0].stateBefore }),
       segments: segmentShots(scene.id, shots, clipSec),
     });

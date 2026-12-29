@@ -9,12 +9,14 @@ import { ToggleRow } from "./CollapsibleSection";
  */
 export function FinishingPackagePanel({
   titleCard,
+  fixedOpening = false,
   endCard,
   colorGrade,
   onTitleCardsChange,
   onColorGradeChange,
 }: {
   titleCard: boolean;
+  fixedOpening?: boolean;
   endCard: boolean;
   colorGrade: ColorGrade;
   onTitleCardsChange: (title: boolean, end: boolean) => void;
@@ -24,11 +26,13 @@ export function FinishingPackagePanel({
     <div className="space-y-4">
       {/* 片头 / 片尾卡开关 */}
       <div className="space-y-2">
-        <ToggleRow
-          label="片头标题卡（剧名 + 集数）"
-          checked={titleCard}
-          onChange={(v) => onTitleCardsChange(v, endCard)}
-        />
+        {!fixedOpening && (
+          <ToggleRow
+            label="片头标题卡（剧名 + 集数）"
+            checked={titleCard}
+            onChange={(v) => onTitleCardsChange(v, endCard)}
+          />
+        )}
         <ToggleRow
           label="片尾钩子卡（下集悬念 + 追更）"
           checked={endCard}

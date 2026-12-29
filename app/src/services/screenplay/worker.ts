@@ -16,6 +16,7 @@ import { getUserLLMConfig } from "@/lib/ai-config";
 import { stableHash } from "@/lib/stable-hash";
 import {
   nextWritingStep,
+  writingRevisionIssues,
   batchCandidateArtifact,
   writingScopeFullyReviewed,
   writingScopeMatchesPlan,
@@ -51,6 +52,7 @@ import {
   writingFullyReviewed,
   writingWorkflowSnapshot,
   confirmWritingRequirementsInTransaction,
+  confirmAndStartWriting,
 } from "./store";
 import type {
   WritingArtifactKind,
@@ -256,6 +258,8 @@ export async function commitWritingResult(
         plannedRepair,
         agentAnswer,
         confirmRequirements,
+        completeAfterConfirmation,
+        preserveScript,
       } = readWritingRevisionJob(job.snapshot);
       const reviewCandidate = candidateId
         ? (skeletonCandidateArtifact(current) ??
@@ -552,18 +556,45 @@ export async function commitWritingResult(
             : "故事需求审核未通过，请查看审核意见。正文已保留。";
         if (result.review?.status === "pass" && job.targetRevisionId) {
           try {
-            return await confirmWritingRequirementsInTransaction(
-              tx,
-              w.userId,
-              w.id,
-              {
-                expectedVersion: after.version,
-                revisionId: job.targetRevisionId,
-              }
-            );
+            const confirm = completeAfterConfirmation
+              ? confirmAndStartWriting
+              : confirmWritingRequirementsInTransaction;
+            return await confirm(tx, w.userId, w.id, {
+              expectedVersion: after.version,
+              revisionId: job.targetRevisionId,
+            });
           } catch (cause) {
             if (!(cause instanceof WritingStoreError)) throw cause;
             error = cause.message;
+          }
+        }
+        // 仅为明确可自动修复且能定位的需求问题准备一份候选。新方向仍由作者核对采用。
+        if (
+          completeAfterConfirmation &&
+          result.review?.status === "needs_review"
+        ) {
+          const idea = after.artifacts.find((a) => a.kind === "idea");
+          const issues = writingRevisionIssues(idea);
+          if (
+            idea &&
+            !idea.locked &&
+            !idea.candidate &&
+            issues.some((i) => i.actionable && i.repair === "automatic") &&
+            issues.every((i) => i.repair !== "author")
+          ) {
+            try {
+              return await enqueueWritingJob(tx, w.userId, w.id, {
+                action: "revise",
+                artifactKind: "idea",
+                unitKey: "global",
+                expectedVersion: after.version,
+                idempotencyKey:
+                  "agent-brief-repair:" + w.id + ":" + after.version,
+              });
+            } catch (cause) {
+              if (!(cause instanceof WritingStoreError)) throw cause;
+              error = cause.message;
+            }
           }
         }
         await tx.writingWorkspace.update({
@@ -632,6 +663,7 @@ export async function commitWritingResult(
                   !reviewPlan &&
                   (!repairedDraft || w.runMode === "auto"),
                 budgetLimit: w.budgetLimit,
+                preserveScript,
                 scope: candidateReviewId || reviewPlan ? null : scope,
               },
               step.action === "review" &&

@@ -89,6 +89,8 @@ export type CreationShotReceipt = {
 };
 
 export type CreationReceipt = {
+  writingApproval?: AgentWritingRequest;
+  writingJobId?: string;
   topic?: import("./creation-research").TopicCard;
   acceptsRequest?: boolean;
   retryDecision?: boolean;
@@ -124,6 +126,7 @@ export type CreationReceipt = {
   href?: string;
   executionId?: string;
   exportTaskId?: string;
+  openingProjectId?: string;
   exportAfterVideo?: boolean;
   deliveryId?: string;
   delivery?: import("./director-delivery").DeliveryReceipt;
@@ -261,6 +264,8 @@ export function fullScriptHref(workspaceId: string) {
 }
 
 export const writingRequestMessages = {
+  confirm_brief:
+    "确认当前故事需求，在已有文字预算内审核并自动写到终审，保留已有正文。",
   recover_review:
     "请创作 Agent 核验并恢复当前稿已返回的审核报告，不发起新调用。",
   final_review: "请创作 Agent 在已有预算内对当前正文进行全剧终审。",
@@ -307,6 +312,7 @@ export type AgentWritingNotice = {
 };
 
 export type CreationConversation = {
+  production?: import("./director-production").ProductionState;
   writingNotice?: AgentWritingNotice;
   /** 当前画布按入库稿复核的略过档案。null 表示暂时无法筛选，空数组表示均保留。 */
   canvasSkippedAssetIds?: string[] | null;

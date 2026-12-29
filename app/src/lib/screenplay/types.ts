@@ -450,6 +450,9 @@ export interface WritingEngineResult {
   }>;
 }
 export interface WritingJobRequest {
+  /** 仅供服务端持久化作者确认过的完稿委托。 */
+  completeAfterConfirmation?: boolean;
+  preserveScript?: boolean;
   /** 仅由创作 Agent 绑定已核验的原调用回执。 */
   reuseScriptRevisionId?: string;
   action: WritingAction;

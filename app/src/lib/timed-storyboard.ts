@@ -351,6 +351,20 @@ export const timedEpisodeSchema = z.object({
         opening: words(1500),
         axis: words().optional(),
         initialState: directionStateSchema.optional(),
+        intentCoverage: z
+          .object({
+            intentHash: z.string().regex(/^[a-f0-9]{64}$/),
+            shots: z
+              .array(
+                z.object({
+                  id: words(),
+                  visible: z.array(z.number().int().min(1).max(8)).max(8),
+                })
+              )
+              .min(1)
+              .max(150),
+          })
+          .optional(),
         propAssets: z
           .array(z.object({ name: words(), assetId: words(160) }))
           .optional(),

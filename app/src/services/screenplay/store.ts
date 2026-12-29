@@ -191,6 +191,8 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
         ? fields.reuseScriptRevisionId
         : undefined,
     confirmRequirements: fields.confirmRequirements === true,
+    completeAfterConfirmation: fields.completeAfterConfirmation === true,
+    preserveScript: fields.preserveScript === true,
     plannedRepair: fields.plannedRepair === true,
     agentAnswer:
       typeof fields.agentAnswer === "string" ? fields.agentAnswer : undefined,
@@ -1851,6 +1853,44 @@ export async function confirmWritingRequirementsInTransaction(
   return snapshotWritingWorkspace(tx, userId, id);
 }
 
+// 需求审核回写、同版确认和第一步入队共用工作区锁，进程重启不会丢掉接力。
+export async function confirmAndStartWriting(
+  tx: WritingTransaction,
+  userId: string,
+  id: string,
+  input: { expectedVersion: number; revisionId: string }
+) {
+  const confirmed = await confirmWritingRequirementsInTransaction(
+    tx,
+    userId,
+    id,
+    input
+  );
+  if (
+    confirmed.origin !== "creation_agent" ||
+    confirmed.runScope ||
+    confirmed.settings.specification.medium !== "short_drama" ||
+    // 与创作 Agent 的 MAX_CREATION_EPISODES 保持一致，避免 store↔creation-agent 循环导入。
+    confirmed.settings.specification.episodeCount > 20 ||
+    confirmed.artifacts.some(
+      (a) => a.kind !== "idea" && (a.locked || a.confirmed)
+    )
+  )
+    throw new WritingStoreError("当前委托或人工选择已变更，请核对后再继续。");
+  const step = nextWritingStep(writingWorkflowSnapshot(confirmed));
+  if (!step)
+    throw new WritingStoreError("当前稿件需人工核对，请查看剧本页的审核意见。");
+  return enqueueWritingJob(tx, userId, id, {
+    ...step,
+    expectedVersion: confirmed.version,
+    idempotencyKey: "confirmed-auto:" + id + ":" + confirmed.version,
+    auto: true,
+    preserveScript: confirmed.artifacts.some(
+      (a) => a.kind === "script" && !!a.revisionId
+    ),
+  });
+}
+
 export async function confirmWritingRequirements(
   userId: string,
   id: string,
@@ -2181,9 +2221,10 @@ export async function editWritingArtifact(
     applyCandidateRevisionId?: string;
     planningEventId?: string;
     approvedDeviationRevisionId?: string;
-  }
+  },
+  transaction?: WritingTransaction
 ) {
-  return prisma.$transaction(async (tx) => {
+  const edit = async (tx: WritingTransaction) => {
     const w = await lockWritingWorkspace(tx, userId, id);
     const a = await tx.writingArtifact.findFirst({
       where: { id: input.artifactId, workspaceId: id },
@@ -2466,7 +2507,8 @@ export async function editWritingArtifact(
       }
     }
     return snapshotWritingWorkspace(tx, userId, id);
-  });
+  };
+  return transaction ? edit(transaction) : prisma.$transaction(edit);
 }
 function requireAction(
   snapshot: WritingSnapshot,
@@ -2586,6 +2628,27 @@ export async function enqueueWritingJob(
       snapshot.runScope)
   )
     throw new WritingStoreError("当前任务不能复用修订回执");
+  if (
+    request.completeAfterConfirmation &&
+    (!request.confirmRequirements ||
+      snapshot.origin !== "creation_agent" ||
+      snapshot.runScope ||
+      snapshot.settings.specification.medium !== "short_drama" ||
+      snapshot.settings.specification.episodeCount > 20)
+  )
+    throw new WritingStoreError("该需求没有绑定可自动完稿的剧本工作区");
+  if (
+    request.preserveScript &&
+    request.artifactKind === "script" &&
+    !["review", "parse"].includes(request.action) &&
+    snapshot.artifacts.some(
+      (a) =>
+        a.kind === "script" && a.unitKey === request.unitKey && !!a.revisionId
+    )
+  )
+    throw new WritingStoreError(
+      "已有正文需本人确认后再修改。请在剧本页核对正文审核意见。"
+    );
   const inputHash = stableHash({
     action: request.action,
     kind: request.artifactKind,
@@ -2594,6 +2657,10 @@ export async function enqueueWritingJob(
     ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),
     auto: !!request.auto,
     ...(request.confirmRequirements ? { confirmRequirements: true } : {}),
+    ...(request.completeAfterConfirmation
+      ? { completeAfterConfirmation: true }
+      : {}),
+    ...(request.preserveScript ? { preserveScript: true } : {}),
     budgetLimit: request.budgetLimit ?? null,
     scope: request.scope ?? null,
     ...(skeletonOptionCount > 1 ? { skeletonOptionCount } : {}),
@@ -2862,6 +2929,10 @@ export async function enqueueWritingJob(
           : {}),
         auto: !!request.auto,
         ...(request.confirmRequirements ? { confirmRequirements: true } : {}),
+        ...(request.completeAfterConfirmation
+          ? { completeAfterConfirmation: true }
+          : {}),
+        ...(request.preserveScript ? { preserveScript: true } : {}),
         scope,
         ...(skeletonOptionCount > 1 ? { skeletonOptionCount } : {}),
       }),
@@ -2886,9 +2957,15 @@ export const startWritingJob = (
   id: string,
   request: WritingJobRequest
 ) => prisma.$transaction((tx) => enqueueWritingJob(tx, userId, id, request));
-export async function pauseWritingWorkspace(userId: string, id: string) {
+export async function pauseWritingWorkspace(
+  userId: string,
+  id: string,
+  expectedVersion?: number
+) {
   return prisma.$transaction(async (tx) => {
-    await lockWritingWorkspace(tx, userId, id);
+    const workspace = await lockWritingWorkspace(tx, userId, id);
+    if (expectedVersion !== undefined)
+      checkVersion(workspace.version, expectedVersion);
     await tx.writingWorkspace.update({
       where: { id },
       data: {

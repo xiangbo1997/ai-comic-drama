@@ -2,6 +2,8 @@
 import { TopicResearchCard } from "./TopicResearchCard";
 import type { TopicAction } from "@/lib/creation-research";
 import { DirectorScreening } from "./DirectorScreening";
+import { DirectorOpening } from "./DirectorOpening";
+import { ProductionPanel } from "./ProductionPanel";
 import { DirectorDelivery } from "./DirectorDelivery";
 import { MusePerformance } from "./MusePerformance";
 import { ClipLimit } from "./ClipLimit";
@@ -888,6 +890,15 @@ function AccountWorkspace({
             新项目
           </Button>
         </header>
+        {run && snapshot?.production && (
+          <ProductionPanel
+            key={run.id}
+            state={snapshot.production}
+            runId={run.id}
+            disabled={sending || pending || !!readError}
+            refresh={() => setRefreshToken((v) => v + 1)}
+          />
+        )}
 
         {managing && (
           <section
@@ -1314,6 +1325,29 @@ function AccountWorkspace({
               <Minus size={17} />
             </button>
           </header>
+          {run && snapshot?.production && (
+            <button
+              type="button"
+              className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-zinc-700 px-3 text-xs text-sky-200 md:hidden"
+              onClick={() => {
+                const plan = document.getElementById(
+                  "director-production-plan"
+                );
+                if (plan instanceof HTMLDetailsElement) {
+                  plan.open = true;
+                  setOpen(false);
+                  requestAnimationFrame(() =>
+                    plan.scrollIntoView({ block: "start" })
+                  );
+                }
+              }}
+            >
+              <span className="truncate">
+                {snapshot.production.current} · {snapshot.production.activity}
+              </span>
+              <span className="shrink-0">查看导演计划</span>
+            </button>
+          )}
           <div
             ref={log}
             role="log"
@@ -1381,6 +1415,14 @@ function AccountWorkspace({
                   >
                     {turn.receipt ? (
                       <>
+                        {turn.receipt.openingProjectId &&
+                          !turn.receipt.delivery && (
+                            <DirectorOpening
+                              projectId={turn.receipt.openingProjectId}
+                              offline={!!readError}
+                              refresh={() => setRefreshToken((v) => v + 1)}
+                            />
+                          )}
                         {turn.receipt.delivery && (
                           <DirectorDelivery
                             run={turn.receipt.delivery}
@@ -2309,6 +2351,7 @@ function productionSummary(receipt?: CreationReceipt) {
 }
 
 const requestLabels = {
+  confirm_brief: ["按这版写到终审", "正在确认需求并启动写作…"],
   recover_review: ["恢复已返回的审核报告", "正在核验并恢复审核报告…"],
   final_review: ["开始全剧终审", "正在提交全剧终审…"],
   reuse_script: ["保存已返回的正文并复审", "正在提交已返回的正文…"],

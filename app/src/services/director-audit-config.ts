@@ -9,6 +9,7 @@ export async function auditConfig(userId: string) {
     config,
     speechModel,
     hash: stableHash([
+      "director-audit-v2",
       config.configId,
       config.model,
       config.baseUrl,

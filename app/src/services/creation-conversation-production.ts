@@ -1,3 +1,4 @@
+import { creationAssetScope } from "./director/asset-scope";
 import type { Prisma } from "@prisma/client";
 import { characterDetails } from "./episode-cast";
 import { clipLimit, paceGuide } from "@/lib/segment-planning";
@@ -146,24 +147,8 @@ export async function materializeSerialEpisode(
 }
 
 async function creationAssets(userId: string, run: CreationRun) {
-  const projectIds =
-    run.result?.episodes.map((episode) => episode.projectId) ?? [];
   return prisma.libraryAsset.findMany({
-    where: {
-      userId,
-      deletedAt: null,
-      OR: [
-        ...(run.result?.assetIds ? [{ id: { in: run.result.assetIds } }] : []),
-        ...(projectIds.length
-          ? [{ instances: { some: { projectId: { in: projectIds }, userId } } }]
-          : []),
-        {
-          revisions: {
-            some: { source: { path: ["runId"], equals: run.id } },
-          },
-        },
-      ],
-    },
+    where: creationAssetScope(userId, run),
     select: { id: true, name: true, kind: true, currentRevisionId: true },
     orderBy: [{ kind: "asc" }, { name: "asc" }],
   });
@@ -1328,7 +1313,8 @@ export async function exportCreationEpisode(
   episode: number,
   requestId: string,
   expectedTimelineVersion?: number,
-  guard?: (tx: Prisma.TransactionClient) => Promise<void>
+  guard?: (tx: Prisma.TransactionClient) => Promise<void>,
+  auditHash?: string
 ): Promise<CreationReceipt> {
   const timeline = await prisma.videoEditTimeline.findUnique({
     where: { projectId },
@@ -1351,16 +1337,19 @@ export async function exportCreationEpisode(
       }),
     }),
     requestId,
-    guard
+    guard,
+    auditHash
   );
   const payload = (await response.json()) as {
     taskId?: string;
     error?: string;
     agentMissingClips?: boolean;
+    needsOpening?: boolean;
   };
   if (!response.ok || !payload.taskId)
     return {
       text: payload.error ?? "整集导出未提交。",
+      ...(payload.needsOpening && { openingProjectId: projectId }),
       exportAfterVideo: !timeline && payload.agentMissingClips,
     };
   return {

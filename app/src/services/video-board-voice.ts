@@ -1,3 +1,7 @@
+import {
+  readReviewStorage,
+  requireReviewStorage,
+} from "./director/reviewers/storage";
 import { randomUUID, createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
@@ -118,6 +122,7 @@ export async function listVideoBoardVoiceJobs(
   projectId: string
 ) {
   await requireVideoBoardProject(userId, projectId);
+  await requireReviewStorage("voice");
   const jobs = await prisma.$queryRaw<
     VoiceJob[]
   >`SELECT * FROM "VideoBoardVoiceJob" WHERE "userId"=${userId} AND "projectId"=${projectId} ORDER BY "createdAt" DESC LIMIT 100`;
@@ -132,6 +137,7 @@ export async function submitVideoBoardVoice(
   const request = videoBoardVoiceRequestSchema.parse(input),
     requestHash = assetHash(request);
   await requireVideoBoardProject(userId, projectId);
+  await requireReviewStorage("voice");
   const previous = await prisma.$queryRaw<
     Array<VoiceJob & { requestHash: string }>
   >`SELECT * FROM "VideoBoardVoiceJob" WHERE "userId"=${userId} AND "projectId"=${projectId} AND "operationId"=${request.operationId}`;
@@ -349,6 +355,7 @@ export async function mixVideoBoardVoice(input: {
 }
 
 export async function runOneVideoBoardVoice() {
+  if (!(await readReviewStorage()).voice) return false;
   // 仅未提交任何外部调用的过期任务可重排；已可能提交的任务保留UNKNOWN。
   await prisma.$executeRaw`UPDATE "VideoBoardVoiceJob" j SET status=CASE WHEN EXISTS (SELECT 1 FROM "VideoBoardVoiceLine" l WHERE l."jobId"=j.id AND l.status='SUBMITTING') THEN 'UNKNOWN' ELSE 'QUEUED' END,"leaseToken"=NULL,"leaseUntil"=NULL,error='配音执行中断，已保存输入；外部提交未知时请核对原通道。' WHERE j.status='PROCESSING' AND j."leaseUntil"<now()`;
   const refunds = await prisma.$queryRaw<

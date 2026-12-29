@@ -2,7 +2,7 @@ import type { VideoAuditReport } from "@/services/creation-video-findings";
 
 export type TechnicalCheckStatus = "passed" | "failed" | "unknown";
 export interface EncodedMediaProbe {
-  format?: { duration?: string | number };
+  format?: { duration?: string | number; tags?: Record<string, string> };
   streams: Array<{
     codec_type?: string;
     width?: number;
@@ -25,6 +25,7 @@ export interface EncodedMediaExpectation {
   requireAudio: boolean;
   dialogue?: boolean;
   targetSeconds?: number;
+  directorOpening?: boolean;
 }
 export interface ExportVerification {
   version: 1;
@@ -131,6 +132,17 @@ export function assessEncodedMedia(
             : "全片解码未完成",
     },
   ];
+  if (expected.directorOpening) {
+    const marked =
+      probe?.format?.tags?.AIGC === "AI generated" && (durationSec ?? 0) >= 2;
+    checks.push({
+      key: "director_opening",
+      status: measured(marked),
+      message: marked
+        ? "已回读 AIGC 元数据且时长满足片头要求。"
+        : "未能验证 AIGC 元数据或时长不足 2 秒。",
+    });
+  }
   const { audit } = observation;
   if (audit !== undefined) {
     const status = audit?.issues.length

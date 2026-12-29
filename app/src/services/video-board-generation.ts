@@ -1,3 +1,11 @@
+import { claimBoardVideo } from "./director/tools/queue";
+import { requireReviewStorage } from "./director/reviewers/storage";
+import {
+  readShotIntents,
+  cardIntent,
+  type ShotIntent,
+} from "./director/tools/shot-intent";
+import { videoConfigIdentity } from "./director/tools/shooting";
 import { readApprovedPilot, type Reuse } from "./director-reuse";
 import {
   reserveRepair,
@@ -83,11 +91,16 @@ type Snapshot = {
   framePlan?: FramePlan;
   startFrame?: StartFrame;
   directorAudit?: string;
+  intent?: ShotIntent;
   previousCard?: { id: string; operationId: string };
   pilotEvidence?: MusePilotEvidence;
   museRequestSeconds?: number;
   card: VideoBoardCard;
-  qualityPolicy?: "v1";
+  qualityPolicy?: "v1" | "manual-v1";
+  queueVersion?: 2;
+  sceneQueue?: string;
+  queueIndex?: number;
+  sampleScene?: string;
   preparation?: {
     baseCardHash: string;
     changes: import("@/lib/director-preparation").DirectionChange[];
@@ -468,6 +481,7 @@ export async function submitVideoBoardGeneration(
     reuse?: Reuse[];
     auditHash?: string;
     frames?: (FramePlan & { id: string })[];
+    sampleScene?: string;
     delivery?: { episode: number; fullEpisode: boolean; quoteHash: string };
   }
 ) {
@@ -481,6 +495,7 @@ export async function submitVideoBoardGeneration(
       throw new WritingHttpError("提交标识已用于另一组生成，请重新核对", 409);
     return listVideoBoardGenerations(userId, projectId);
   }
+  if (agent) await requireReviewStorage("quality");
   const row = await readVideoBoardRow(projectId);
   if (!row || row.version !== request.expectedVersion)
     throw new WritingHttpError("画板已更新，请先保存当前提示词并重新读取", 409);
@@ -526,7 +541,7 @@ export async function submitVideoBoardGeneration(
         409
       );
     const auto = agent?.automation;
-    const action = auto ? machineAction(row) : undefined;
+    const action = auto ? machineAction(row, auto.round) : undefined;
     const guidance = auto
       ? action?.kind === "repair"
         ? action.guidance
@@ -588,7 +603,13 @@ export async function submitVideoBoardGeneration(
   const packets = document.cards.some((c) => c.generationPlan)
     ? directorShotPackets(document.cards)
     : undefined;
+  const intentMap = agent
+    ? await readShotIntents(userId, agent.document)
+    : undefined;
   for (const original of cards as VideoBoardCard[]) {
+    const intent = intentMap
+      ? cardIntent(original, intentMap)
+      : originalResult?.snapshot.intent;
     let card =
       repair && !original.generationPlan
         ? { ...original, prompt: original.prompt + "\n\n" + repair.guidance }
@@ -724,6 +745,14 @@ export async function submitVideoBoardGeneration(
     const currentSource = card.shotSources?.[0];
     const snapshot: Snapshot = {
       qualityPolicy: "v1",
+      queueVersion: 2,
+      ...(agent &&
+        currentSource && {
+          sceneQueue: currentSource.sceneId,
+          queueIndex: prepared.length,
+        }),
+      ...(agent?.sampleScene && { sampleScene: agent.sampleScene }),
+      ...(intent && { intent }),
       ...(framePlan && { framePlan }),
       ...(reuseFrame && { startFrame: reuseFrame }),
       ...(agent?.auditHash && { directorAudit: agent.auditHash }),
@@ -767,16 +796,10 @@ export async function submitVideoBoardGeneration(
       parentResultId,
       waitingForCardId,
       predecessorHash,
-      configIdentity: assetHash({
-        baseUrl: config.baseUrl ?? "",
-        apiKey: config.apiKey,
-        authType: config.authType,
-        extraConfig: config.extraConfig,
-        protocol: config.protocol,
-        model: config.model,
-      }),
+      configIdentity: videoConfigIdentity(config),
       boardVersion: row.version + (revision ? 1 : 0),
       inputHash: assetHash({
+        ...(intent && { intent }),
         ...(framePlan && { framePlan }),
         ...(reuseFrame && { startHash: reuseFrame.outputHash }),
         ...(pilotEvidence && { pilotEvidence, museRequestSeconds: seconds }),
@@ -930,7 +953,7 @@ export async function submitVideoBoardGeneration(
           latest[0]?.id !== repair.reviewId ||
           latest[0].decision?.approved ||
           (agent?.automation
-            ? machineAction(latest[0])?.guidance
+            ? machineAction(latest[0], agent.automation.round)?.guidance
             : qualityGuidance(latest[0])) !== repair.guidance
         )
           throw new WritingHttpError("审核已变化，请按最新意见修复", 409);
@@ -1037,6 +1060,7 @@ export async function submitVideoBoardGeneration(
           {
             ...agent.delivery,
             auditHash: agent.auditHash,
+            videoIdentity: prepared[0].snapshot.configIdentity,
             fullEpisode,
             operationId: request.operationId,
             scope: agent.scope,
@@ -1144,16 +1168,7 @@ export async function runOneVideoBoardGeneration(
     }
   }
   const token = randomUUID();
-  // 定向执行只领取该项目候选；仅锁候选行，避免 JOIN 后锁住同组其他卡片。
-  const claimed =
-    options.projectId === undefined
-      ? await prisma.$queryRaw<
-          BoardCandidateRow[]
-        >`UPDATE "VideoBoardCandidate" SET status='PROCESSING',"leaseToken"=${token},"leaseUntil"=now()+interval '90 seconds',"updatedAt"=now() WHERE id=(SELECT id FROM "VideoBoardCandidate" WHERE status='QUEUED' ORDER BY "createdAt" FOR UPDATE SKIP LOCKED LIMIT 1) AND status='QUEUED' RETURNING *`
-      : await prisma.$queryRaw<
-          BoardCandidateRow[]
-        >`UPDATE "VideoBoardCandidate" SET status='PROCESSING',"leaseToken"=${token},"leaseUntil"=now()+interval '90 seconds',"updatedAt"=now() WHERE id=(SELECT c.id FROM "VideoBoardCandidate" c JOIN "VideoBoardGeneration" g ON g.id=c."groupId" WHERE c.status='QUEUED' AND g."projectId"=${options.projectId} ORDER BY c."createdAt" FOR UPDATE OF c SKIP LOCKED LIMIT 1) AND status='QUEUED' RETURNING *`;
-  const candidate = claimed[0];
+  const candidate = await claimBoardVideo(token, options.projectId);
   if (!candidate) return expired.length > 0;
   const groups = await prisma.$queryRaw<
     BoardGenerationRow[]
@@ -1189,14 +1204,7 @@ export async function runOneVideoBoardGeneration(
       !config ||
       config.model !== snapshot.model ||
       config.protocol !== snapshot.protocol ||
-      assetHash({
-        baseUrl: config.baseUrl ?? "",
-        apiKey: config.apiKey,
-        authType: config.authType,
-        extraConfig: config.extraConfig,
-        protocol: config.protocol,
-        model: config.model,
-      }) !== snapshot.configIdentity
+      videoConfigIdentity(config) !== snapshot.configIdentity
     )
       throw new WritingHttpError("模型配置已变化，请重新核对后生成", 409);
     const resolved = await Promise.all(
@@ -1234,6 +1242,7 @@ export async function runOneVideoBoardGeneration(
             resolved,
             plan: snapshot.framePlan,
             auditHash: snapshot.directorAudit,
+            intent: snapshot.intent,
           })
         : undefined);
     if (!submitted && generated?.check && generated.check !== "passed")

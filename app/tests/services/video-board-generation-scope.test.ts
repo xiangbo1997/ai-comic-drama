@@ -6,9 +6,15 @@ const mocks = vi.hoisted(() => ({
   >(),
   execute: vi.fn(),
   generate: vi.fn(),
+  lock: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { $queryRaw: mocks.raw, $executeRaw: mocks.execute },
+  prisma: {
+    $queryRaw: mocks.raw,
+    $executeRaw: mocks.execute,
+    $transaction: (work: (db: unknown) => unknown) =>
+      work({ $queryRaw: mocks.raw, $executeRaw: mocks.lock }),
+  },
 }));
 vi.mock("@/lib/ai-config", () => ({ getUserVideoConfig: vi.fn() }));
 vi.mock("@/lib/credits", () => ({
@@ -53,13 +59,14 @@ describe("视频画板按项目领取候选", () => {
     expect(await runOneVideoBoardGeneration(options)).toBe(false);
     const { sql, values } = claimQuery();
     expect(sql).toContain(
-      `SELECT id FROM "VideoBoardCandidate" WHERE status='QUEUED'`
+      "WHERE c.status='QUEUED' AND COALESCE(a.running,0)<2"
     );
-    expect(sql).not.toContain('JOIN "VideoBoardGeneration"');
     expect(sql).toContain(
-      'ORDER BY "createdAt" FOR UPDATE SKIP LOCKED LIMIT 1'
+      "ORDER BY COALESCE(a.running,0),a.recent NULLS FIRST"
     );
-    expect(values).toHaveLength(1);
+    expect(sql).toContain("FOR UPDATE OF c SKIP LOCKED LIMIT 1");
+    expect(mocks.lock).toHaveBeenCalledTimes(1);
+    expect(values).toEqual([expect.any(String), null, null]);
     expect(mocks.generate).not.toHaveBeenCalled();
   });
 
@@ -71,11 +78,10 @@ describe("视频画板按项目领取候选", () => {
       expect(sql).toContain(
         'JOIN "VideoBoardGeneration" g ON g.id=c."groupId"'
       );
-      expect(sql).toContain(`c.status='QUEUED' AND g."projectId"=?`);
-      expect(values).toEqual([expect.any(String), projectId]);
-      expect(sql).toContain(
-        'ORDER BY c."createdAt" FOR UPDATE OF c SKIP LOCKED LIMIT 1'
-      );
+      expect(sql).toContain('(?::text IS NULL OR g."projectId"=?)');
+      expect(values).toEqual([expect.any(String), projectId, projectId]);
+      expect(sql).toContain("FOR UPDATE OF c SKIP LOCKED LIMIT 1");
+      expect(mocks.lock).toHaveBeenCalledTimes(1);
       expect(sql).toContain(`"leaseUntil"=now()+interval '90 seconds'`);
       expect(sql).toContain(`AND status='QUEUED' RETURNING *`);
       expect(mocks.generate).not.toHaveBeenCalled();

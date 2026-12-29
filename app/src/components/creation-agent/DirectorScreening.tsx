@@ -105,7 +105,7 @@ export function DirectorScreening({
                   </p>
                 }
               >
-                <Timeline projectId={board.projectId} />
+                <Timeline projectId={board.projectId} director />
               </Suspense>
             </div>
           )}

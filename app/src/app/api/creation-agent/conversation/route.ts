@@ -29,6 +29,7 @@ const MessageZ = z
     writingRequest: z
       .object({
         action: z.enum([
+          "confirm_brief",
           "ask",
           "repair",
           "recheck",

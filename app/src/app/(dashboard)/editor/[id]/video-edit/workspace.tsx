@@ -174,9 +174,11 @@ function ClipForm({
 export function VideoEditWorkspace({
   projectId,
   initialSceneId,
+  director = false,
 }: {
   projectId: string;
   initialSceneId?: string;
+  director?: boolean;
 }) {
   const id = encodeURIComponent(projectId);
   const projectEndpoint = "/api/projects/" + id;
@@ -358,7 +360,7 @@ export function VideoEditWorkspace({
     else sequence.current = false;
   }
 
-  const videoEditScope = "timeline";
+  const videoEditScope = director ? "full" : "timeline";
 
   return (
     <main className="mx-auto w-full max-w-screen-2xl space-y-4 p-4 lg:p-6">

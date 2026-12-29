@@ -50,7 +50,7 @@ async function inspect(
         "error",
         ...input,
         "-show_entries",
-        "stream=index,codec_type,width,height,duration,display_aspect_ratio,avg_frame_rate,r_frame_rate,sample_rate,channels:stream_side_data=rotation:stream_disposition=attached_pic:format=duration",
+        "stream=index,codec_type,width,height,duration,display_aspect_ratio,avg_frame_rate,r_frame_rate,sample_rate,channels:stream_side_data=rotation:stream_disposition=attached_pic:format=duration:format_tags=AIGC",
         "-of",
         "json",
         file,

@@ -102,6 +102,7 @@ export function VideoQualityPanel({
 }: Props) {
   const [open, setOpen] = useState(!!onEdit);
   const [id, select] = useState("");
+  const [compareId, setCompareId] = useState("");
   const [data, setData] = useState<QualityData>();
   const [busy, setBusy] = useState("");
   const [notice, message] = useState("");
@@ -504,6 +505,35 @@ export function VideoQualityPanel({
                       </option>
                     ))}
                 </select>
+                {!clips &&
+                  versions.filter(
+                    (v) =>
+                      v.cardId === active.cardId &&
+                      v.videoUrl &&
+                      v.id !== active.id
+                  ).length > 0 && (
+                    <select
+                      aria-label="对比候选视频"
+                      className={input}
+                      disabled={submitting}
+                      value={compareId}
+                      onChange={(e) => setCompareId(e.target.value)}
+                    >
+                      <option value="">选择另一候选对比</option>
+                      {versions
+                        .filter(
+                          (v) =>
+                            v.cardId === active.cardId &&
+                            v.videoUrl &&
+                            v.id !== active.id
+                        )
+                        .map((v, i) => (
+                          <option key={v.id} value={v.id}>
+                            候选 {i + 1}
+                          </option>
+                        ))}
+                    </select>
+                  )}
                 <Button
                   size="sm"
                   variant="outline"
@@ -541,16 +571,45 @@ export function VideoQualityPanel({
               {report && metrics && (
                 <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(220px,0.7fr)_minmax(0,2fr)]">
                   <div className="min-w-0 space-y-2">
-                    <video
-                      key={active.id}
-                      ref={player}
-                      src={active.videoUrl}
-                      aria-label="审片播放器"
-                      className="max-h-96 w-full rounded bg-black"
-                      controls
-                      playsInline
-                      preload="metadata"
-                    />
+                    <div
+                      className={compareId ? "grid gap-3 sm:grid-cols-2" : ""}
+                    >
+                      <div>
+                        <p className="text-muted-foreground mb-1 text-xs">
+                          {compareId ? "候选 A" : "当前候选"}
+                        </p>
+                        <video
+                          key={active.id}
+                          ref={player}
+                          src={active.videoUrl}
+                          aria-label={compareId ? "对比候选 A" : "审片播放器"}
+                          className="max-h-96 w-full rounded bg-black"
+                          controls
+                          playsInline
+                          preload="metadata"
+                        />
+                      </div>
+                      {compareId &&
+                        versions.find((v) => v.id === compareId)?.videoUrl && (
+                          <div>
+                            <p className="text-muted-foreground mb-1 text-xs">
+                              候选 B · 仅供对比
+                            </p>
+                            <video
+                              key={compareId}
+                              src={
+                                versions.find((v) => v.id === compareId)!
+                                  .videoUrl
+                              }
+                              aria-label="对比候选 B"
+                              className="max-h-96 w-full rounded bg-black"
+                              controls
+                              playsInline
+                              preload="metadata"
+                            />
+                          </div>
+                        )}
+                    </div>
                     {report.directorReview && (
                       <div className="space-y-1 rounded border p-3 text-sm">
                         <strong>
@@ -565,6 +624,44 @@ export function VideoQualityPanel({
                           }
                         </strong>
                         <p>{report.directorReview.note}</p>
+                        {report.reusedReview && (
+                          <p>
+                            原片和拍摄输入未变，已沿用上次看片意见，没有再次调用模型。
+                          </p>
+                        )}
+                        {report.directorReview.intent && (
+                          <p>
+                            本镜意图 ·{" "}
+                            {
+                              {
+                                passed: "画面有对应证据",
+                                failed: "画面未体现意图",
+                                uncertain: "请对照意图卡复核",
+                              }[report.directorReview.intent]
+                            }
+                          </p>
+                        )}
+                        {report.directorReview.speaker === "uncertain" && (
+                          <p>嘴部活动证据不足，请听审原声。</p>
+                        )}
+                        {report.directorReview.mouthEvidence?.map((e, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            className="block min-h-11 text-left underline"
+                            onClick={() => show(e.atMs)}
+                          >
+                            {time(e.atMs)} 应为{e.expected ?? "画外声"}，
+                            {e.status === "uncertain"
+                              ? "嘴部活动待核对"
+                              : "观测到" +
+                                (e.observed
+                                  .filter((x) => x.moving)
+                                  .map((x) => x.name)
+                                  .join("、") || "无人") +
+                                "动嘴"}
+                          </button>
+                        ))}
                         {report.directorReview.atMs != null && (
                           <button
                             type="button"

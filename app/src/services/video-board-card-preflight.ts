@@ -200,6 +200,15 @@ export function createVideoBoardCardPreflight(
       return { input, prepared: null };
     }
 
+    if (
+      config.protocol === "muse2api" &&
+      card.predecessorCardId &&
+      cards.find((c) => c.id === card.predecessorCardId)?.predecessorCardId
+    ) {
+      input.capabilityIssue =
+        "连续接戏最多使用一次尾帧。请换机位，用定妆和场景图重新起画。";
+      return { input, prepared: null };
+    }
     if (card.generationPlan?.shootingUnit) {
       if (
         config.protocol !== "muse2api" ||

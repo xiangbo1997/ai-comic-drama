@@ -74,10 +74,13 @@ export async function verifyEncodedExport(
 export async function consumeVerifiedExport<T>(
   outputPath: string,
   expected: EncodedMediaExpectation,
-  upload: (outputPath: string) => Promise<T>
+  upload: (outputPath: string, verification: ExportVerification) => Promise<T>
 ): Promise<T & { verification: ExportVerification }> {
   const verification = await verifyEncodedExport(outputPath, expected);
-  if (verification.technicalStatus === "failed")
+  if (
+    verification.technicalStatus === "failed" ||
+    (expected.directorOpening && verification.technicalStatus !== "passed")
+  )
     throw new ExportVerificationError(verification);
-  return { ...(await upload(outputPath)), verification };
+  return { ...(await upload(outputPath, verification)), verification };
 }

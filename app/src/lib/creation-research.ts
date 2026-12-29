@@ -11,8 +11,15 @@ export const TopicActionZ = z
     turnId: z.string().uuid(),
     action: z.enum(["search", "recommend", "adopt", "create"]),
     index: z.number().int().min(0).max(2).optional(),
+    episodeCount: z.number().int().min(1).max(20).optional(),
+    seconds: z.number().int().min(10).max(600).optional(),
   })
   .strict()
+  .refine(
+    (v) =>
+      v.action === "create" ||
+      (v.seconds === undefined && v.episodeCount === undefined)
+  )
   .refine((v) => (v.action === "adopt") === (v.index !== undefined));
 export type TopicAction = z.infer<typeof TopicActionZ>;
 
@@ -37,7 +44,8 @@ export function topicLabels(platforms: ScreenplayResearchPlatform[]) {
 export function topicActionLabel(
   card: TopicCard,
   action: TopicAction["action"],
-  index?: number
+  index?: number,
+  input?: Pick<TopicAction, "seconds" | "episodeCount">
 ) {
   switch (action) {
     case "search":
@@ -51,11 +59,12 @@ export function topicActionLabel(
     case "adopt":
       return "采用方向 " + ((index ?? 0) + 1) + " 到故事需求";
     case "create":
+      if (!card.seconds && !input?.seconds) return "请先填写写作规格";
       return (
         "按 " +
-        (card.episodeCount ?? 1) +
+        (card.episodeCount ?? input?.episodeCount ?? 1) +
         " 集 · 每集约 " +
-        (card.seconds ?? 60) +
+        (card.seconds ?? input?.seconds) +
         " 秒创建写作草稿"
       );
   }
@@ -80,6 +89,13 @@ export function canUseTopicAction(
     case "create":
       return (
         !!card.canCreate &&
+        // 创建按钮明示已有时长的单集建议。没有提供时长时，先让作者填写缺失规格。
+        !!(card.seconds || action.seconds) &&
+        !!(card.episodeCount || card.seconds || action.episodeCount) &&
+        (!card.episodeCount ||
+          !action.episodeCount ||
+          card.episodeCount === action.episodeCount) &&
+        (!card.seconds || !action.seconds || card.seconds === action.seconds) &&
         card.selected !== undefined &&
         !!card.report?.directions[card.selected]
       );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { DirectorOpening } from "@/components/creation-agent/DirectorOpening";
 import {
   DEFAULT_SUBTITLE_STYLE,
   DEFAULT_WATERMARK,
@@ -48,6 +49,8 @@ export function ExportForm({
 }: ExportFormProps) {
   /* ---- 基础导出选项（保持原有字段不破坏） ---- */
   const [format, setFormat] = useState("mp4");
+  const fullEpisode = videoEditScope === "full";
+  const [verified, setVerified] = useState(false);
   const [quality, setQuality] = useState("720p");
   const [includeSubtitles, setIncludeSubtitles] = useState(true);
   const [includeAudio, setIncludeAudio] = useState(true);
@@ -98,7 +101,7 @@ export function ExportForm({
   const handleTitleCardToggle = (title: boolean, end: boolean) => {
     setTitleCard(title);
     setEndCard(end);
-    onPersist({ titleCards: { title, end, credentials } });
+    if (!fullEpisode) onPersist({ titleCards: { title, end, credentials } });
   };
 
   // AI 提示标识变更（合规，第三十四条）：更新本地态 + 持久化，
@@ -252,17 +255,27 @@ export function ExportForm({
       {/* ---- 合规标识（广电总局令第 16 号：AI 提示标识 + 片头信息位）----
            默认展开：这是法定要求而非可选增强，用户应当看见它处于开启状态。 */}
       <CollapsibleSection title="合规标识" defaultOpen>
-        <AiDisclosurePanel
-          disclosure={disclosure}
-          credentials={credentials}
-          onDisclosureChange={handleDisclosureChange}
-          onCredentialsChange={handleCredentialsChange}
-        />
+        {fullEpisode ? (
+          <DirectorOpening
+            projectId={projectId}
+            offline={false}
+            refresh={() => {}}
+            onVerified={setVerified}
+          />
+        ) : (
+          <AiDisclosurePanel
+            disclosure={disclosure}
+            credentials={credentials}
+            onDisclosureChange={handleDisclosureChange}
+            onCredentialsChange={handleCredentialsChange}
+          />
+        )}
       </CollapsibleSection>
 
       {/* ---- 成片包装（批6：片头尾卡 + 全片调色，可折叠分节） ---- */}
       <CollapsibleSection title="成片包装">
         <FinishingPackagePanel
+          fixedOpening={fullEpisode}
           titleCard={titleCard}
           endCard={endCard}
           colorGrade={colorGrade}
@@ -276,6 +289,11 @@ export function ExportForm({
         <WatermarkPanel value={watermark} onChange={setWatermark} />
       </CollapsibleSection>
 
+      {fullEpisode && !verified && (
+        <p role="status" className="text-sm text-amber-500">
+          请先在合规标识中核对并保存本集片头。
+        </p>
+      )}
       {/* 底部操作按钮 */}
       <div className="flex gap-2 pt-2">
         <button
@@ -286,6 +304,7 @@ export function ExportForm({
         </button>
         <button
           onClick={handleExport}
+          disabled={fullEpisode && !verified}
           className="bg-primary hover:bg-primary/90 flex-1 rounded-lg px-4 py-2"
         >
           开始导出

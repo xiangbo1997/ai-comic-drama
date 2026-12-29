@@ -1,4 +1,8 @@
 import { readApprovedPilot } from "./director-reuse";
+import { selectSample } from "@/lib/director-sample";
+import { runtimeEnabled } from "./director/plan";
+import { readShotIntents } from "./director/tools/shot-intent";
+import { readReviewStorage } from "./director/reviewers/storage";
 import { auditConfig } from "./director-audit";
 import { directorRunId } from "./director-run-store";
 import {
@@ -582,7 +586,21 @@ export async function directEpisodeVideo(
     return {
       text: "第 1 集 1-1 的九镜有缺失、重复或跨场合并。我已暂停核价，未扩大到整集。请告诉我是否重新整理首场分镜。",
     };
-  const pilotSceneIds = pilot ? ["1-1"] : adoptedScenes;
+  const history = await listVideoBoardGenerations(userId, projectId);
+  const sample =
+    !pilot &&
+    !adoptedScenes &&
+    !history.groups.length &&
+    intent.command === "video" &&
+    runtimeEnabled() &&
+    process.env.DIRECTOR_RUNS === "1"
+      ? selectSample(allCards)
+      : undefined;
+  const pilotSceneIds = pilot
+    ? ["1-1"]
+    : sample
+      ? [sample.scene]
+      : adoptedScenes;
   let cards = pilot
     ? allCards.filter(isMuseV2PilotCard)
     : pilotSceneIds
@@ -596,7 +614,10 @@ export async function directEpisodeVideo(
       href,
     };
   const scopeTime = pilotSceneIds
-    ? `按第 ${source.version} 版分镜的试点场次 ${pilotSceneIds.join("、")} 核对，共 ${cards.reduce((n, c) => n + (c.shotSources?.length ?? 1), 0)} 镜。`
+    ? (sample
+        ? `建议先试拍 ${sample.scene}，${sample.reason}。确认样片后再单独核算整集剩余费用。`
+        : "") +
+      `按第 ${source.version} 版分镜的试点场次 ${pilotSceneIds.join("、")} 核对，共 ${cards.reduce((n, c) => n + (c.shotSources?.length ?? 1), 0)} 镜。`
     : time;
   const linked = workspace.episodeSource;
   if (
@@ -742,7 +763,6 @@ export async function directEpisodeVideo(
       };
     }
   }
-  const history = await listVideoBoardGenerations(userId, projectId);
   const reuse =
     intent.wholeEpisode &&
     !pilotSceneIds &&
@@ -905,7 +925,7 @@ export async function directEpisodeVideo(
         requestId,
         version
       );
-      if (exported.exportTaskId)
+      if (exported.exportTaskId || exported.openingProjectId)
         return {
           ...exported,
           episodeBoard: receipt.episodeBoard,
@@ -1039,12 +1059,18 @@ export async function directEpisodeVideo(
       preflight.cards.some((c) => !c.museV2?.formalEligible))
   )
     return { ...receipt, text: changed };
+  if (!(await readReviewStorage()).quality)
+    return {
+      ...receipt,
+      text: "审片服务尚未完成数据库升级，已保留画板。请联系管理员完成迁移后重新核价，未提交或扣费。",
+    };
+  const shotIntents = await readShotIntents(userId, doc);
   const audit =
     process.env.DIRECTOR_AUDIT === "1" && !pilotRetry
       ? await auditConfig(userId)
       : undefined;
   const auditSummary = audit
-    ? `使用已配置的 ${audit.config.model} 和 ${audit.speechModel} 辅助核对起始画面、成片及对白，模型服务用量另计，仍由你确认候选。`
+    ? `使用已配置的 ${audit.config.model} 和 ${audit.speechModel} 辅助核对画面及对白，每段至多 1 次起画核对、2 次画面分析和 1 次转写，模型服务用量另计，仍由你确认候选。`
     : "";
   const frames = preflight.cards.flatMap((c) =>
     c.framePlan ? [{ id: c.id, ...c.framePlan }] : []
@@ -1059,6 +1085,7 @@ export async function directEpisodeVideo(
     projectId,
     base,
     preflight.manifestHash,
+    ...(shotIntents.size ? [[...shotIntents]] : []),
     ...(reuse ? [reuse] : []),
     ...(frames.length ? [frames] : []),
     ...(audit ? [audit.hash] : []),
@@ -1157,12 +1184,12 @@ export async function directEpisodeVideo(
           : "") +
         (mediaSummary.length ? mediaSummary.join("\n") + "\n" : "") +
         (reuse
-          ? `沿用已确认的首场 ${reuse.length} 段，不再扣费。以下只核算剩余片段。`
+          ? `沿用已确认的样片 ${reuse.length} 段，不再扣费。以下只核算剩余片段。`
           : "") +
         scopeTime +
         auditSummary +
         frameSummary +
-        `第 ${episode} 集${links}，共 ${cards.length} 段。${pilotSceneIds ? "本轮只提交已采用的试点场次，其他镜头保留不提交。" : ""}${screenStyle(style)}视频直接生成普通话对白与现场声，不另配音。使用 ${videoConfig.protocol === "muse2api" ? "Muse Video 2.0" : videoConfig.model}，每段生成 1 版，最多 ${budget} 积分。片段完成后请逐段核对声线、台词和画面，${follow && fullEpisode ? "全部确认后我会按分镜顺序采用并合成整集。" : fullEpisode ? "全部确认后可请我合成整集。" : "本次不合成整集。"}请确认本次视频费用。`,
+        `第 ${episode} 集${links}，共 ${cards.length} 段。${pilotSceneIds ? "本轮只提交所列场次，其他镜头保留不提交。" : ""}${screenStyle(style)}视频直接生成普通话对白与现场声，不另配音。使用 ${videoConfig.protocol === "muse2api" ? "Muse Video 2.0" : videoConfig.model}，每段生成 1 版，最多 ${budget} 积分。片段完成后请逐段核对声线、台词和画面，${follow && fullEpisode ? "全部确认后我会按分镜顺序采用并合成整集。" : fullEpisode ? "全部确认后可请我合成整集。" : "本次不合成整集。"}请确认本次视频费用。`,
       pending: { ...base, budget, episodeVideoHash: hash },
     };
   }
@@ -1191,6 +1218,7 @@ export async function directEpisodeVideo(
       pilotRetry,
       ...(reuse && { reuse }),
       ...(frames.length && { frames }),
+      ...(sample && { sampleScene: sample.scene }),
       ...(audit && { auditHash: audit.hash }),
       ...(follow && { delivery: { episode, fullEpisode, quoteHash: hash } }),
     }
@@ -1204,7 +1232,7 @@ export async function directEpisodeVideo(
       ? `第 1 集 1-1 的 ${cards.length} 段视频已进入后台队列，最多 ${budget} 积分。可在这里查询制作进度。`
       : `第 ${episode} 集 ${cards.length} 段视频已提交，最多 ${budget} 积分。` +
         (fullEpisode && follow
-          ? "可以关掉页面，全部审片确认后自动合成整集。"
+          ? "可以关掉页面。片段全部确认、片头编号齐全后自动合成整集，请在这里确认成片。"
           : fullEpisode
             ? "完成后请核对候选。"
             : "本次仅跟进试拍场次，不合成整集。"),

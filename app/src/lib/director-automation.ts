@@ -3,7 +3,8 @@ import { reviewBlocked } from "./video-quality";
 
 // 只接受可定位、完成技术检测且无相反人工决定的证据。模型原文永不拼入重拍指令。
 export function machineAction(
-  review: Pick<QualityReview, "report" | "decision" | "status">
+  review: Pick<QualityReview, "report" | "decision" | "status">,
+  round = 1
 ) {
   const { report, decision } = review;
   if (review.status !== "completed" || !report || decision) return;
@@ -17,6 +18,13 @@ export function machineAction(
     return;
   if (
     visual.status === "passed" &&
+    (!visual.intent || visual.intent === "passed") &&
+    (visual.speech === "not_required" ||
+      (visual.speaker === "matched" &&
+        !!visual.mouthEvidence?.length &&
+        visual.mouthEvidence.every(
+          (e) => e.status === "matched" && report.sampledAtMs?.includes(e.atMs)
+        ))) &&
     !reviewBlocked(report) &&
     ["matched", "not_required"].includes(visual.speech ?? "") &&
     visual.atMs === visual.checks.atMs &&
@@ -40,6 +48,7 @@ export function machineAction(
     props: "关键物按入镜位置和持有人摆放",
     action: "固定机位，按原顺序清晰完成主要动作",
     continuity: "保持前段末帧的站位与视线方向",
+    intent: "让关键动作完整留在画面中，落点自然停留",
   };
   const fixes = Object.entries(visual.checks).flatMap(([key, value]) =>
     value === false && tips[key] ? [tips[key]] : []
@@ -53,6 +62,11 @@ export function machineAction(
   if (!fixes.length || report.plan?.shots.length !== 1) return;
   return {
     kind: "repair" as const,
-    guidance: "定向重拍：" + fixes.join("，") + "。保持原台词和剧情。",
+    guidance:
+      "定向重拍：" +
+      (round === 2 && visual.checks.action === false && fixes.length === 1
+        ? "用单人近景展示关键动作的起点和落点，保持机位稳定"
+        : fixes[0]) +
+      "。保持原台词和剧情。",
   };
 }

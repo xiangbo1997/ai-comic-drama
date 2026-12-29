@@ -49,6 +49,7 @@ async function setup(fullEpisode = false) {
     scope,
     quoteHash: randomUUID(),
     auditHash: "test-audit",
+    videoIdentity: "test-video",
     boardVersion: 1,
     fullEpisode,
     cards: [{ id: "A", version: 1 }],
@@ -165,6 +166,24 @@ it("自动采用需单独授权，预算不足和重复保留均回滚", async (
     const { id, userId, projectId, plan, candidateId } = await setup(true);
     expect(await authorizeDirector("other", id, 1, 10)).toBe(false);
     expect(await authorizeDirector(userId, id, 1, 31)).toBe(false);
+    // 19 条试片和同一条重复复核不足以解锁。仅独立原片及当前通道的人机一致判断有效。
+    expect(await authorizeDirector(userId, id, 1, 15)).toBe(false);
+    expect((await readDirectorRuns(userId, [id]))[0].canAuthorize).toBe(false);
+    const group = randomUUID();
+    await prisma.$executeRaw`INSERT INTO "VideoBoardGeneration" (id,"userId","projectId","operationId","requestHash","cardId","cardVersion",snapshot)
+      VALUES (${group},${userId},${projectId},'calibration','r','calibration',1,'{"configIdentity":"test-video","inputHash":"source","directorAudit":"test-audit"}')`;
+    const calibrate = async (start: number, end: number) => {
+      await prisma.$executeRaw`WITH samples AS (
+       INSERT INTO "VideoBoardCandidate"(id,"groupId",ordinal,status,cost,"contentHash")
+       SELECT gen_random_uuid()::text,${group},n,'COMPLETED',0,'film-'||n FROM generate_series(${start}::int,${end}::int) n RETURNING id,"contentHash")
+       INSERT INTO "VideoQualityReview"(id,"userId","projectId",kind,"targetId","operationId","inputHash","contentHash",status,report,decision)
+       SELECT gen_random_uuid()::text,${userId},${projectId},'candidate',id,'checked-'||id,'source',"contentHash",'completed','{"wouldApprove":true}',
+       jsonb_build_object('approved',true,'reviewerId',${userId}::text,'decidedAt',now()) FROM samples`;
+    };
+    await calibrate(1, 19);
+    expect(await authorizeDirector(userId, id, 1, 15)).toBe(false);
+    await calibrate(20, 60);
+    expect((await readDirectorRuns(userId, [id]))[0].canAuthorize).toBe(true);
     const results = await Promise.all([
       authorizeDirector(userId, id, 1, 15),
       authorizeDirector(userId, id, 1, 15),

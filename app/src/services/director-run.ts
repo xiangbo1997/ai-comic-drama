@@ -1,4 +1,8 @@
+import type { FilmReview } from "@/lib/director-film";
+import type { ExportVerification } from "@/lib/export-verification";
 import type { Prisma } from "@prisma/client";
+import { readCalibration } from "./director/reviewers/calibration";
+import { readReviewStorage } from "./director/reviewers/storage";
 import { automationEnabled, repairKey } from "./director-automation";
 import { machineAction } from "@/lib/director-automation";
 import { timedDocumentSchema } from "@/lib/timed-storyboard";
@@ -37,9 +41,12 @@ type Result = {
   reviewId?: string;
   approved?: boolean;
   reviewStatus?: string;
+  closeUp?: boolean;
   attemptNumber: number;
   upstreamTaskId?: string;
   protocol: string;
+  duration?: number;
+  contentHash?: string;
   previousCard?: { id: string; operationId: string };
   parentResultId?: string;
 };
@@ -77,21 +84,98 @@ async function advance(run: Run) {
     if (!task) return save("pause", "找不到原合成任务，请核对导出记录。");
     if (task.status === "FAILED")
       return save("failed", "整集合成失败，恢复后仅重试合成，已拍片段保留。");
-    if (task.status !== "COMPLETED")
-      return save("export", "正在合成整集，完成后将在这里显示成片。");
-    const url = (task.output as { videoUrl?: unknown } | null)?.videoUrl;
-    return typeof url === "string" &&
-      /^(?:https?:\/\/[^/\s]+\/|\/(?![\\/]))[^\s]+$/u.test(url)
-      ? save("done", "整集合成完成，可以查看成片。", {}, url)
-      : save("pause", "合成任务未返回有效成片，请核对原导出记录。");
+    if (task.status !== "COMPLETED") {
+      if (
+        task.status === "PROCESSING" &&
+        Date.now() - task.updatedAt.getTime() > 10 * 60 * 1000
+      ) {
+        // 与手动导出共用十分钟无进展判据，按更新时间核对，不能覆盖刚写入的新进度。
+        const ended = await prisma.generationTask.updateMany({
+          where: {
+            id: task.id,
+            projectId,
+            status: "PROCESSING",
+            updatedAt: task.updatedAt,
+            type: "EXPORT",
+          },
+          data: {
+            status: "FAILED",
+            completedAt: new Date(),
+            error: "导出进度中断，请核对原片后恢复合成。",
+          },
+        });
+        if (ended.count)
+          return save(
+            "failed",
+            "合成已超过十分钟没有进展。原片保留，恢复后只重试合成。"
+          );
+      }
+      const percent =
+        (task.output as { progress?: number } | null)?.progress ?? 0;
+      return save(
+        "export",
+        percent >= 95
+          ? "已编码，正在核对成片音画、文件标识与审查回执。"
+          : percent >= 60
+            ? "已拼接画面，正在合成声音、字幕和片头。"
+            : "正在合成整集，完成后将在这里显示成片。"
+      );
+    }
+    const output = task.output as {
+      videoUrl?: unknown;
+      verification?: ExportVerification;
+      filmReview?: FilmReview;
+    } | null;
+    const url = output?.videoUrl;
+    if (
+      typeof url !== "string" ||
+      !/^(?:https?:\/\/[^/\s]+\/|\/(?![\\/]))[^\s]+$/u.test(url)
+    )
+      return save("pause", "合成任务未返回有效成片，请核对原导出记录。");
+    const check = output?.verification;
+    if (!(task.input as { openingHash?: string }).openingHash)
+      return save(
+        "done",
+        "历史导出可查看。请核对编号、标识与内容后再决定是否使用。",
+        {},
+        url
+      );
+    if (
+      check?.technicalStatus !== "passed" ||
+      !check.contentHash ||
+      !check.observed.durationSec ||
+      !output?.filmReview
+    )
+      return save("pause", "未能核对成片的技术和审查回执，请检查导出记录。");
+    progress = {
+      ...progress,
+      film: {
+        id: task.id,
+        hash: check.contentHash,
+        durationMs: Math.round(check.observed.durationSec * 1000),
+        review: output.filmReview,
+      },
+    };
+    return save(
+      "pause",
+      "整集已合成，请观看成片和独立审查意见后决定是否定稿。",
+      {},
+      url
+    );
   }
   // 查询本次批准的操作，不以项目历史中的任意成功候选替代。
+  if (!(await readReviewStorage()).quality)
+    return save(
+      "pause",
+      "审片服务尚未完成数据库升级。请在升级后恢复跟进，原订单保留。"
+    );
   const orders = [
     ...new Set(plan.cards.map((c) => c.operationId ?? plan.operationId)),
   ];
   const ordered = await prisma.$queryRaw<
     Result[]
-  >`SELECT g."operationId",g.snapshot->'previousCard' AS "previousCard",g.snapshot->>'parentResultId' AS "parentResultId",to_jsonb(q) review,g.snapshot->>'protocol' protocol,c."upstreamTaskId",c.id,c.status,c.cost,c.charged,c."attemptNumber",g."cardId",g."cardVersion" version,
+  >`SELECT g."operationId",g.snapshot->'previousCard' AS "previousCard",g.snapshot->>'parentResultId' AS "parentResultId",to_jsonb(q) review,g.snapshot->>'protocol' protocol,c."upstreamTaskId",c.duration,c."contentHash",c.id,c.status,c.cost,c.charged,c."attemptNumber",g."cardId",g."cardVersion" version,
+ g.snapshot#>>'{card,direction,shots,0,size}' IN ('近景','特写','大特写') AS "closeUp",
  q.status AS "reviewStatus",q.id AS "reviewId",CASE WHEN q.status='completed' THEN (q.decision->>'approved')::boolean END approved
  FROM "VideoBoardGeneration" g JOIN "VideoBoardCandidate" c ON c."groupId"=g.id
  LEFT JOIN LATERAL (SELECT * FROM "VideoQualityReview" v WHERE v."userId"=g."userId" AND v."projectId"=g."projectId" AND v.kind='candidate' AND v."targetId"=c.id ORDER BY v."createdAt" DESC,v.id DESC LIMIT 1) q ON q."inputHash"=g.snapshot->>'inputHash' AND q."contentHash"=c."contentHash"
@@ -103,6 +187,27 @@ async function advance(run: Run) {
         (c.operationId ?? plan.operationId) === row.operationId
     )
   );
+  if (!plan.fullEpisode) {
+    const samples = plan.cards.flatMap((card, i) =>
+      rows.flatMap((r) =>
+        r.cardId === card.id &&
+        r.version === card.version &&
+        r.status === "COMPLETED" &&
+        r.duration &&
+        r.contentHash
+          ? [
+              {
+                id: r.id,
+                hash: r.contentHash,
+                durationMs: r.duration * 1000,
+                index: i + 1,
+              },
+            ]
+          : []
+      )
+    );
+    progress = { ...progress, samples };
+  }
   const paid = rows.filter(
     (r) => !plan.cards.find((c) => c.id === r.cardId)?.reused
   );
@@ -116,7 +221,11 @@ async function advance(run: Run) {
     )
   )
     return save("pause", "已采用的试拍审核或候选发生变化，请核对首场。");
-  const automatic = run.budget.auto && automationEnabled();
+  const automatic =
+    run.budget.auto &&
+    automationEnabled() &&
+    (await readCalibration(prisma, userId, plan.auditHash, plan.videoIdentity))
+      .ready;
   if (automatic)
     for (const r of rows) {
       // 前段已重拍时，旧末帧不能授权相邻段自动通过。保留人工复审入口。
@@ -131,7 +240,10 @@ async function advance(run: Run) {
         if (r.review) delete r.review;
         continue;
       }
-      if (r.review && machineAction(r.review)?.kind === "approve")
+      if (
+        r.review?.report?.wouldApprove &&
+        machineAction(r.review)?.kind === "approve"
+      )
         r.approved = true;
     }
   const completed = rows.filter((r) => r.status === "COMPLETED").length;
@@ -200,9 +312,21 @@ async function advance(run: Run) {
     plan.auditHash &&
     !timeline.clips.length
   ) {
-    const failed = rows.find(
-      (r) => r.review && machineAction(r.review)?.kind === "repair"
-    );
+    // 同一轮只处理最值得修复的一条。优先开头、结尾和人物近景，保留其它原片供作者核对。
+    const prioritized = [...plan.cards].sort((a, b) => {
+      const rank = (id: string) =>
+        id === plan.cards[0].id
+          ? 0
+          : id === plan.cards.at(-1)?.id
+            ? 1
+            : rows.some((r) => r.cardId === id && r.closeUp)
+              ? 2
+              : 3;
+      return rank(a.id) - rank(b.id);
+    });
+    const failed = prioritized
+      .map((c) => rows.find((r) => r.cardId === c.id))
+      .find((r) => r?.review && machineAction(r.review)?.kind === "repair");
     if (failed?.reviewId) {
       const card = plan.cards.find((c) => c.id === failed.cardId)!;
       const round = (card.round ?? 0) + 1;
@@ -264,11 +388,30 @@ async function advance(run: Run) {
       );
     }
   }
-  if (step.action === "review")
+  if (step.action === "review") {
+    const flagged = plan.cards.flatMap((c, i) => {
+      const r = rows.find((row) => row.cardId === c.id);
+      if (!r?.review || r.approved) return [];
+      const review = r.review.report?.directorReview;
+      if (!review || review.status === "passed") return [];
+      return [
+        `第 ${i + 1} 段` +
+          (review.atMs != null ? ` ${(review.atMs / 1000).toFixed(2)} 秒` : ""),
+      ];
+    });
+    const pending = rows.filter(
+      (r) => r.reviewStatus === "running" || r.reviewStatus === "queued"
+    ).length;
     return save(
       "review",
-      `视频已生成，已确认 ${approved}/${total} 段。请在画板逐段审片并确认。`
+      `已生成 ${total} 段，已确认 ${approved} 段。` +
+        (pending ? `正在审核 ${pending} 段。` : "") +
+        (flagged.length
+          ? "请先看" + flagged.slice(0, 5).join("、") + "，这些片段仍需核对。"
+          : "") +
+        "请在画板中确认要采用的片段。"
     );
+  }
   if (!plan.fullEpisode)
     return save("done", "试拍片段已全部确认，本次未合成整集。");
   const workspace = await readVideoBoardWorkspace(
@@ -375,10 +518,15 @@ async function advance(run: Run) {
         (await readVideoBoardRow(projectId, tx))?.version !== plan.boardVersion
       )
         throw Error("交付状态已更新");
-    }
+    },
+    plan.auditHash
   );
+  progress = { ...progress, openingProjectId: receipt.openingProjectId };
   if (!receipt.exportTaskId)
-    return save("pause", "合成未提交，请检查剪辑和最新审片结果后恢复。");
+    return save(
+      "pause",
+      receipt.text || "合成未提交，请检查剪辑和最新审片结果后恢复。"
+    );
   return save("export", "正在合成整集，完成后将在这里显示成片。", {
     exportTaskId: receipt.exportTaskId,
   });

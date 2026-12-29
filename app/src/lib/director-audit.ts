@@ -24,11 +24,26 @@ const schema = z
     action: flag,
     continuity: flag,
     lipSync: flag,
+    intent: flag.optional(),
     atMs: z.number().int(),
     note: z.string().trim().min(1).max(240),
   })
   .strict();
+export type MouthEvidence = {
+  atMs: number;
+  expected: string | null;
+  status: "matched" | "mismatch" | "uncertain";
+  observed: {
+    name: string;
+    center: number;
+    border: number;
+    moving: boolean | null;
+  }[];
+};
 export type FrameReview = {
+  speaker?: "matched" | "mismatch" | "uncertain" | "not_required";
+  mouthEvidence?: MouthEvidence[];
+  intent?: "passed" | "failed" | "uncertain";
   referenceHashes?: string[];
   status: "passed" | "failed" | "uncertain" | "not_run";
   note: string;

@@ -17,6 +17,12 @@ vi.mock("@/lib/env", () => ({
 vi.mock("@/services/assistant-execution/worker", () => ({
   startAssistantExecutionWorker: vi.fn(),
 }));
+vi.mock("@/services/creation-agent", () => ({
+  startCreationAgentWorker: vi.fn(),
+}));
+vi.mock("@/services/creation-conversation", () => ({
+  startCreationConversationWorker: vi.fn(),
+}));
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();

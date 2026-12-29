@@ -28,10 +28,12 @@ export async function directorLoop(
   decide: (observations: Observation[], remainingMs: number) => Promise<string>,
   observe: (tool: Tool) => Promise<unknown>,
   checkpoint: (activity: string, tool: string) => Promise<void>,
-  now = Date.now
+  now = Date.now,
+  version?: () => Promise<string>
 ) {
   const limit = now() + 90000;
   const observations: Observation[] = [];
+  const seen = new Map<string, string>();
   for (let step = 0; step < 6; step++) {
     const remaining = limit - now();
     if (remaining < 1000) break;
@@ -48,12 +50,10 @@ export async function directorLoop(
     const parsed = readTool.safeParse(value);
     if (!parsed.success || step === 5 || now() >= limit) break;
     const call = parsed.data;
-    if (
-      observations.some(
-        (o) => o.episode === call.episode && o.tool === call.tool
-      )
-    )
-      break;
+    const key = call.tool + ":" + call.episode;
+    const state = (await version?.()) ?? "";
+    if (seen.get(key) === state || now() >= limit) break;
+    seen.set(key, state);
     await checkpoint(label[call.tool], call.tool);
     const result = await observe(call);
     observations.push({ ...call, result });

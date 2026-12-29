@@ -1,3 +1,8 @@
+import {
+  readReviewStorage,
+  requireReviewStorage,
+} from "./director/reviewers/storage";
+import { machineAction } from "@/lib/director-automation";
 import { authorizedMachineReview } from "./director-automation";
 import { reviewCandidate } from "./director-audit";
 import { frameTimes } from "@/lib/director-audit";
@@ -81,6 +86,7 @@ type Job = QualityReview & {
   userId: string;
   projectId: string;
   leaseToken: string;
+  attempts: number;
 };
 const fail = (message: string) => new WritingHttpError(message, 409);
 async function confirmedPictureOnly(
@@ -97,6 +103,7 @@ async function confirmedPictureOnly(
 
 // 只追加复查原片的任务。已有人工决定、重新审核、输入变化或非本集制作的旧结果一律保留原状。
 export async function queuePictureOnlyRechecks() {
+  if (!(await readReviewStorage()).quality) return 0;
   const ending = "\n" + CREATION_PICTURE_ONLY;
   return prisma.$executeRaw`
   WITH outdated AS (
@@ -225,6 +232,7 @@ export async function readQuality(
   userId: string,
   projectId: string
 ): Promise<QualityData> {
+  await requireReviewStorage("quality");
   const { timeline } = await readVideoEditWorkspace(userId, projectId, false);
   const reviews = await prisma.$queryRaw<
     QualityReview[]
@@ -255,6 +263,7 @@ export async function updateQuality(
   projectId: string,
   command: z.infer<typeof qualityCommand>
 ) {
+  await requireReviewStorage("quality");
   if (command.action === "inspect") {
     const media = await source(userId, projectId, command);
     await prisma.$executeRaw`INSERT INTO "VideoQualityReview" (id,"userId","projectId",kind,"targetId","operationId","inputHash","contentHash",status) VALUES (${randomUUID()},${userId},${projectId},${command.kind},${command.targetId},${command.operationId},${media.inputHash},${media.contentHash},'queued') ON CONFLICT DO NOTHING`;
@@ -307,12 +316,13 @@ export async function updateQuality(
 }
 // 每次领取一个实际文件，媒体错误仅影响审核任务，不能使已付费生成重新下单。
 export async function runOneQualityReview(projectId?: string) {
+  if (!(await readReviewStorage()).quality) return false;
   // 生成和配音完结后按真实内容摘要排队，旧版本只在用户点选时审核。
   if (!projectId)
     await prisma.$executeRaw`INSERT INTO "VideoQualityReview"(id,"userId","projectId",kind,"targetId","operationId","inputHash","contentHash",status)
  SELECT gen_random_uuid()::text,g."userId",g."projectId",'candidate',c.id,'auto:'||c.id,g.snapshot->>'inputHash',c."contentHash",'queued'
  FROM "VideoBoardCandidate" c JOIN "VideoBoardGeneration" g ON c."groupId"=g.id JOIN "Project" p ON p.id=g."projectId" AND p."userId"=g."userId"
- WHERE c.status='COMPLETED' AND c."contentHash" IS NOT NULL AND g.snapshot->>'qualityPolicy'='v1' AND NOT EXISTS (SELECT 1 FROM "VideoQualityReview" q WHERE q."projectId"=g."projectId" AND q.kind='candidate' AND q."targetId"=c.id)
+ WHERE c.status='COMPLETED' AND c."contentHash" IS NOT NULL AND g.snapshot->>'qualityPolicy'='v1' AND g.snapshot->>'queueVersion'='2' AND NOT EXISTS (SELECT 1 FROM "VideoQualityReview" q WHERE q."projectId"=g."projectId" AND q.kind='candidate' AND q."targetId"=c.id)
  ORDER BY c."createdAt" LIMIT 10 ON CONFLICT DO NOTHING`;
   await prisma.$executeRaw`UPDATE "VideoQualityReview" SET status='failed',error='审核超时，请检查素材后重试',"leaseToken"=NULL,"leaseUntil"=NULL WHERE status='running' AND "leaseUntil"<now() AND attempts>=3 AND (${projectId ?? null}::text IS NULL OR "projectId"=${projectId ?? null})`;
   const token = randomUUID();
@@ -344,24 +354,43 @@ export async function runOneQualityReview(projectId?: string) {
       if (frames.size) report.metrics.visualCheck = "sampled";
       if (candidate) {
         try {
-          report.directorReview =
-            frames.size === samples.length
-              ? await reviewCandidate(
-                  candidate,
-                  file,
-                  frames,
-                  extractFrame,
-                  report.hasAudio,
-                  media.dialogue
-                )
-              : {
-                  status: "uncertain",
-                  note: "部分采样点无法解码，请查看原片。",
-                };
+          const [prior] = detailed
+            ? await prisma.$queryRaw<
+                { id: string; review: VideoQualityReport["directorReview"] }[]
+              >`
+            SELECT id,report->'directorReview' AS review FROM "VideoQualityReview"
+            WHERE "userId"=${job.userId} AND "projectId"=${job.projectId} AND "targetId"=${job.targetId}
+              AND kind='candidate' AND "contentHash"=${job.contentHash} AND "inputHash"=${job.inputHash}
+              AND status='completed' AND report ? 'directorReview' AND report ? 'wouldApprove'
+            ORDER BY "createdAt" DESC,id DESC LIMIT 1`
+            : [];
+          if (prior?.review && frames.size === samples.length) {
+            report.directorReview = prior.review;
+            report.reusedReview = prior.id;
+          } else if (job.attempts > 1) {
+            report.directorReview = {
+              status: "uncertain",
+              note: "上一次审片曾中断，未重复调用模型。请人工核对原片。",
+            };
+          } else
+            report.directorReview =
+              frames.size === samples.length
+                ? await reviewCandidate(
+                    candidate,
+                    file,
+                    frames,
+                    extractFrame,
+                    report.hasAudio,
+                    media.dialogue
+                  )
+                : {
+                    status: "uncertain",
+                    note: "部分采样点无法解码，请查看原片。",
+                  };
         } catch {
           report.directorReview = {
             status: "not_run",
-            note: "未能读取完整参考或取得模型回执，请核对原片与配置后重新审核。",
+            note: "未能读取完整参考或取得模型回执，请人工核对原片。",
           };
         }
       }
@@ -385,6 +414,9 @@ export async function runOneQualityReview(projectId?: string) {
         undefined,
         false
       );
+    report.wouldApprove =
+      machineAction({ report, status: "completed", decision: null })?.kind ===
+      "approve";
     report.findings = report.findings.map((f, i) => ({
       ...f,
       issue_id: job.id + ":" + (i + 1),
@@ -395,7 +427,7 @@ export async function runOneQualityReview(projectId?: string) {
   }
   return true;
 }
-async function extractFrame(file: string, atMs: number) {
+export async function extractFrame(file: string, atMs: number) {
   const { stdout } = await promisify(execFile)(
     "ffmpeg",
     [
@@ -470,8 +502,7 @@ export async function assertTimelineQuality(
   )) {
     const result = await readVideoBoardResult(userId, resultId);
     if (result.projectId !== projectId) throw fail("候选不属于当前作品");
-    if (result.snapshot.qualityPolicy !== "v1" && !result.snapshot.repair)
-      continue;
+    if (!result.snapshot.qualityPolicy && !result.snapshot.repair) continue;
     if (
       clips.some(
         (c) =>

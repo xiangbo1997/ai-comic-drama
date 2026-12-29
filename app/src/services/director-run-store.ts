@@ -1,3 +1,4 @@
+import { readCalibration } from "./director/reviewers/calibration";
 import { automationEnabled } from "./director-automation";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
@@ -150,13 +151,35 @@ export async function readDirectorRuns(userId: string, ids: string[]) {
   >`SELECT r.id,r.results,r.status,r.checkpoint,r.budget,r.plan,
  (SELECT jsonb_agg(x ORDER BY x.sequence) FROM (SELECT sequence,message FROM "DirectorEvent" WHERE "directorRunId"=r.id ORDER BY sequence DESC LIMIT 6) x) events
  FROM "DirectorRun" r JOIN "Project" p ON p.id=r."projectId" AND p."userId"=r."userId" WHERE r.id=ANY(${ids}::text[]) AND r."userId"=${userId} AND r.context->>'kind'='episode-delivery-v1'`;
+  const eligible = new Set<string>();
+  if (automationEnabled()) {
+    const calibrated = new Map<string, boolean>();
+    for (const r of rows) {
+      if (!r.plan.fullEpisode || !r.plan.auditHash || !r.plan.videoIdentity)
+        continue;
+      const key = r.plan.auditHash + ":" + r.plan.videoIdentity;
+      if (!calibrated.has(key))
+        calibrated.set(
+          key,
+          (
+            await readCalibration(
+              prisma,
+              userId,
+              r.plan.auditHash,
+              r.plan.videoIdentity
+            )
+          ).ready
+        );
+      if (calibrated.get(key)) eligible.add(r.id);
+    }
+  }
   return rows.map(
     (r): DeliveryReceipt => ({
       ...r.results,
       id: r.id,
-      automated: !!r.budget.auto,
+      automated: !!r.budget.auto && eligible.has(r.id),
       canAuthorize:
-        automationEnabled() &&
+        eligible.has(r.id) &&
         !!r.plan.auditHash &&
         r.plan.fullEpisode &&
         !r.budget.auto &&
@@ -180,6 +203,7 @@ export async function controlDirectorRun(
     if (
       !run ||
       run.checkpoint.sequence !== sequence ||
+      !!run.results.film ||
       !(
         action === "pause" ? ["PENDING", "RUNNING"] : ["PAUSED", "FAILED"]
       ).includes(run.status)

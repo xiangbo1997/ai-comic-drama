@@ -1,3 +1,4 @@
+import { readCalibration } from "./director/reviewers/calibration";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { machineAction } from "@/lib/director-automation";
@@ -39,7 +40,15 @@ export async function authorizeDirector(
       !["wait", "review"].includes(run.results.status) ||
       !Number.isSafeInteger(run.budget.limit) ||
       !Number.isSafeInteger(run.budget.limit + extra) ||
-      extra > run.budget.limit * 2
+      extra > run.budget.limit * 2 ||
+      !(
+        await readCalibration(
+          db,
+          userId,
+          run.plan.auditHash,
+          run.plan.videoIdentity
+        )
+      ).ready
     )
       return false;
     const limit = run.budget.limit + extra;
@@ -88,7 +97,15 @@ export async function reserveRepair(
     ![run.budget.used, run.budget.limit, run.budget.base].every(
       (n) => Number.isSafeInteger(n) && n >= 0
     ) ||
-    run.budget.base + run.budget.used + cost > run.budget.limit
+    run.budget.base + run.budget.used + cost > run.budget.limit ||
+    !(
+      await readCalibration(
+        db,
+        userId,
+        run.plan.auditHash,
+        run.plan.videoIdentity
+      )
+    ).ready
   )
     throw Error("请核对自动重拍授权和预算");
   const conflict = await db.$queryRaw<
@@ -115,14 +132,21 @@ export async function authorizedMachineReview(
   review: QualityReview,
   runId?: string
 ) {
-  if (review.decision || machineAction(review)?.kind !== "approve")
+  if (
+    !automationEnabled() ||
+    !review.report?.wouldApprove ||
+    review.decision ||
+    machineAction(review)?.kind !== "approve"
+  )
     return false;
   const [row] = await db.$queryRaw<
-    { id: string }[]
-  >`SELECT r.id FROM "DirectorRun" r JOIN "VideoBoardGeneration" g ON g."projectId"=r."projectId" AND g."userId"=r."userId" JOIN "VideoBoardCandidate" c ON c."groupId"=g.id
+    { audit: string; video: string }[]
+  >`SELECT r.plan->>'auditHash' AS audit,r.plan->>'videoIdentity' AS video FROM "DirectorRun" r JOIN "VideoBoardGeneration" g ON g."projectId"=r."projectId" AND g."userId"=r."userId" JOIN "VideoBoardCandidate" c ON c."groupId"=g.id
  WHERE r."userId"=${userId} AND r."projectId"=${projectId} AND r.context->>'kind'='episode-delivery-v1' AND r.budget->>'auto'='true' AND r.plan->>'fullEpisode'='true'
- AND r.plan->>'auditHash'=g.snapshot->>'directorAudit' AND c.id=${review.targetId} AND c."contentHash"=${review.contentHash} AND g.snapshot->>'inputHash'=${review.inputHash}
+ AND r.plan->>'videoIdentity'=g.snapshot->>'configIdentity' AND r.plan->>'auditHash'=g.snapshot->>'directorAudit' AND c.id=${review.targetId} AND c."contentHash"=${review.contentHash} AND g.snapshot->>'inputHash'=${review.inputHash}
  AND EXISTS(SELECT 1 FROM jsonb_array_elements(r.plan->'cards') item WHERE item->>'id'=g."cardId" AND COALESCE(item->>'operationId',r.plan->>'operationId')=g."operationId" AND item->>'version'=g."cardVersion"::text)
  AND ((${runId ?? null}::text IS NOT NULL AND r.id=${runId ?? null} AND r.status='RUNNING') OR (${runId ?? null}::text IS NULL AND EXISTS(SELECT 1 FROM "VideoBoardAdoption" a WHERE a."projectId"=r."projectId" AND a."userId"=r."userId" AND a.receipt->>'directorRunId'=r.id AND a.receipt->>'reviewId'=${review.id}))) LIMIT 1`;
-  return !!row;
+  return (
+    !!row && (await readCalibration(db, userId, row.audit, row.video)).ready
+  );
 }

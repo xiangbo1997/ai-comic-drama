@@ -298,8 +298,16 @@ export async function readCreationRun(userId: string, id?: string) {
   const input = inputOf(task);
   if (input.userId !== userId) return null;
   const run = view(task);
-  // 从对话入库的独立剧本没有成片项目，按工作区当前正文核对进度。
-  if (input.canvasSource && run.writingWorkspaceId) {
+  // 选题建立的需求稿与对话入库的正文共用正式工作区。版本、完成数只能从当前工作区恢复。
+  if (
+    run.writingWorkspaceId &&
+    (input.canvasSource ||
+      (run.workflow === "screenplay" &&
+        run.status === "ready" &&
+        !outputOf(task).serial &&
+        run.brief.episodeCount <= MAX_CREATION_EPISODES &&
+        run.result?.storyboardId === "screenplay:" + run.writingWorkspaceId))
+  ) {
     const workspace = await prisma.writingWorkspace.findFirst({
       where: {
         id: run.writingWorkspaceId,
@@ -310,7 +318,15 @@ export async function readCreationRun(userId: string, id?: string) {
       select: {
         version: true,
         artifacts: {
-          where: { kind: "script", unitKey: "episode-1" },
+          where: {
+            kind: "script",
+            unitKey: {
+              in: Array.from(
+                { length: run.brief.episodeCount },
+                (_, index) => "episode-" + (index + 1)
+              ),
+            },
+          },
           select: { currentRevisionId: true },
         },
       },
@@ -322,7 +338,9 @@ export async function readCreationRun(userId: string, id?: string) {
         result: undefined,
         error: "该剧本工作区已移除。",
       };
-    run.completedEpisodes = workspace.artifacts[0]?.currentRevisionId ? 1 : 0;
+    run.completedEpisodes = workspace.artifacts.filter(
+      (a) => a.currentRevisionId
+    ).length;
     run.writingVersion = workspace.version;
   }
   const serial = outputOf(task).serial;

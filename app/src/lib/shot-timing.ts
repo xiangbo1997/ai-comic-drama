@@ -32,12 +32,6 @@ const EN_WORDS_PER_SEC = 2.5;
 const ABSOLUTE_MIN = 1.5;
 const ABSOLUTE_MAX = 60;
 
-/** 镜头聚合阈值：短于该值的连续镜头会被合并（秒） */
-const SHOT_MERGE_THRESHOLD = 1.5;
-
-/** 最小聚合镜头数：至少连续多少个短镜头才触发合并 */
-const MIN_MERGE_COUNT = 2;
-
 /** 无对白时按景别派生的基础时长（秒）：冲突镜短、铺垫镜长 */
 const SHOT_TYPE_BASE: Record<string, number> = {
   特写: 2.5,
@@ -245,12 +239,17 @@ export function computeShotDuration(input: ShotTimingInput): number {
   // 让 1.375 → 1s（DB 的 Int 列能表达的最快快切）。
   const roundsDown =
     phase === "opening" && speechFloor <= OPENING_SPEECH_TOLERANCE;
+  // 开场无实质台词的特写可用一秒，其他镜头继续遵守默认节奏和口播下限。
+  if (roundsDown && shotType === "特写") return Math.max(1, Math.floor(floor));
   return clamp(roundsDown ? Math.round(floor) : Math.ceil(floor));
 }
 
 /** 夹到 [ABSOLUTE_MIN, ABSOLUTE_MAX] 的整数 */
 function clamp(n: number): number {
-  return Math.min(ABSOLUTE_MAX, Math.max(ABSOLUTE_MIN, Math.round(n)));
+  return Math.min(
+    ABSOLUTE_MAX,
+    Math.max(Math.ceil(ABSOLUTE_MIN), Math.round(n))
+  );
 }
 
 /**

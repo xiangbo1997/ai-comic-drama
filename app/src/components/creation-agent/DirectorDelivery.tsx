@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import { DirectorOpening } from "./DirectorOpening";
+import { DirectorFilm } from "./DirectorFilm";
 import type { DeliveryReceipt } from "@/lib/director-delivery";
 export function DirectorDelivery({
   run,
@@ -111,6 +113,33 @@ export function DirectorDelivery({
           </button>
         </details>
       )}
+      {run.openingProjectId && !run.active && (
+        <DirectorOpening
+          key={run.openingProjectId}
+          projectId={run.openingProjectId}
+          resume={{ id: run.id, sequence: run.sequence }}
+          refresh={refresh}
+          offline={offline}
+        />
+      )}
+      {run.samples?.map((media) => (
+        <DirectorFilm
+          key={media.id}
+          media={media}
+          run={run}
+          offline={offline}
+          refresh={refresh}
+        />
+      ))}
+      {run.film && run.download && (
+        <DirectorFilm
+          key={run.film.id}
+          media={run.film}
+          run={run}
+          offline={offline}
+          refresh={refresh}
+        />
+      )}
       {run.download && (
         <a
           className="inline-block py-3 text-sky-200"
@@ -121,7 +150,20 @@ export function DirectorDelivery({
           查看整集成片
         </a>
       )}
-      {run.status !== "done" && (
+      {run.download && run.film?.decision === "approved" && (
+        <a
+          href={
+            run.download.startsWith("/")
+              ? run.download
+              : "/api/download?url=" + encodeURIComponent(run.download)
+          }
+          download
+          className="ml-4 inline-block py-3 text-sky-200"
+        >
+          下载已确认的成片
+        </a>
+      )}
+      {run.status !== "done" && !run.film && !run.openingProjectId && (
         <button
           type="button"
           aria-busy={busy && !authorizing}

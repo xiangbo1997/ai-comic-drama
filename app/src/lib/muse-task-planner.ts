@@ -541,7 +541,10 @@ function splitPerformance(card: VideoBoardCard) {
     }
     if (i) {
       p.previousShotId = result[i - 1].shotSources![0].shotId;
-      next.predecessorCardId = result[i - 1].id;
+      // 只接一次尾帧。更长的独白从已确认的定妆、场景图重新起画。
+      next.predecessorCardId = result[i - 1].predecessorCardId
+        ? undefined
+        : result[i - 1].id;
       next.startImageReferenceId = undefined;
     }
     if (p.evidenceLayers) {

@@ -59,7 +59,7 @@ type Track = {
 };
 export type VideoAuditMetadata = {
   streams?: Track[];
-  format?: { duration?: string };
+  format?: { duration?: string; tags?: Record<string, string> };
 };
 
 export const analysisFps = 12;
