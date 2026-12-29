@@ -90,6 +90,7 @@ export type CreationShotReceipt = {
 
 export type CreationReceipt = {
   writingApproval?: AgentWritingRequest;
+  retryReport?: string;
   writingJobId?: string;
   topic?: import("./creation-research").TopicCard;
   acceptsRequest?: boolean;

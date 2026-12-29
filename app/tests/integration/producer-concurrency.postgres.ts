@@ -117,7 +117,25 @@ afterEach(async () => {
       ],
     },
   });
-  await prisma.user.delete({ where: { id: session.userId } });
+  const workspace = { userId: session.userId };
+  await prisma.$transaction(async (db) => {
+    await db.writingAttempt.deleteMany({ where: { job: { workspace } } });
+    await db.writingJob.deleteMany({ where: { workspace } });
+    await db.writingReview.deleteMany({
+      where: { revision: { artifact: { workspace } } },
+    });
+    await db.writingArtifact.updateMany({
+      where: { workspace },
+      data: { currentRevisionId: null },
+    });
+    await db.writingRevision.deleteMany({ where: { artifact: { workspace } } });
+    await db.writingArtifact.deleteMany({ where: { workspace } });
+    await db.writingReference.deleteMany({ where: { workspace } });
+    await db.writingHandoff.deleteMany({ where: { workspace } });
+    await db.writingUnit.deleteMany({ where: { workspace } });
+    await db.writingWorkspace.deleteMany({ where: workspace });
+    await db.user.delete({ where: { id: session.userId } });
+  });
 });
 afterAll(async () => {
   await prisma.$disconnect();

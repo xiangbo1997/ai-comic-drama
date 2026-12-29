@@ -255,6 +255,7 @@ export interface WritingCandidateSnapshot {
   planningRevision?: { stale: boolean; review: WritingReview | null };
 }
 export interface WritingArtifactSnapshot {
+  authorProtected?: boolean;
   id: string;
   kind: WritingArtifactKind;
   unitKey: string;
@@ -416,6 +417,7 @@ export interface WritingGenerationContext {
   agentAnswer?: string;
   /** 作者针对当前正文提出的具体修改要求，只作为本次候选的约束。 */
   revisionInstruction?: string;
+  revisionAdvice?: string;
   revisionIssueNumbers?: number[];
   repairSelection?: WritingRepairSelection;
   reviewingSkeletonCandidate?: SkeletonRevisionDetails;
@@ -471,6 +473,7 @@ export interface WritingJobRequest {
   /** 仅创作 Agent 从原问题和作者提交的回合恢复，用于本版修订和候选复审。 */
   agentAnswer?: string;
   revisionInstruction?: string;
+  revisionAdvice?: string;
   revisionIssueNumbers?: number[];
   repairSelection?: WritingRepairSelection;
   scope?: WritingRunScope | null;

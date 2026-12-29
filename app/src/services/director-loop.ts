@@ -1,3 +1,4 @@
+import { stableHash } from "@/lib/stable-hash";
 import { z } from "zod";
 const readTool = z
   .object({
@@ -47,6 +48,8 @@ export type Observation = Tool & { result: unknown };
 export type LoopSegment = {
   observations: LoopObservation[];
   stalled: number;
+  segments?: number;
+  seen?: string[];
   retry?: boolean;
 };
 export class LoopPaused extends Error {
@@ -67,6 +70,8 @@ export async function directorLoop(
   act?: (tool: WriteTool["tool"]) => Promise<unknown>,
   resume?: LoopSegment
 ) {
+  if ((resume?.segments ?? 0) >= 8)
+    throw new LoopBlocked("已达到八段处理上限，尚未完成。请缩小范围后再试。");
   const limit = now() + 90000;
   const observations: LoopObservation[] = [...(resume?.observations ?? [])];
   const seen = new Map<string, string>();
@@ -123,11 +128,16 @@ export async function directorLoop(
   if (resume) {
     // 重复读取同一份资料不算进展。保存最近结果，重启后继续同一目标。
     const known = new Set(
-      resume.observations.map((item) => JSON.stringify(item))
+      resume.seen ?? resume.observations.map((item) => stableHash(item))
     );
     const fresh = observations
       .slice(resume.observations.length)
-      .filter((item) => !known.has(JSON.stringify(item)));
+      .filter((item) => {
+        const hash = stableHash(item);
+        if (known.has(hash)) return false;
+        known.add(hash);
+        return true;
+      });
     const stalled = fresh.length ? 0 : resume.stalled + 1;
     if (stalled >= 2)
       throw new LoopBlocked(
@@ -135,6 +145,8 @@ export async function directorLoop(
       );
     throw new LoopPaused({
       ...resume,
+      segments: (resume.segments ?? 0) + 1,
+      seen: [...known],
       observations: [...resume.observations, ...fresh].slice(-12),
       stalled,
     });

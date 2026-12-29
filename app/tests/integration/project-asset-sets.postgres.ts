@@ -29,7 +29,10 @@ vi.mock("@/lib/ai-config", () => ({
   getUserImageConfig: vi.fn(),
   getUserLLMConfig: vi.fn(),
 }));
-vi.mock("@/services/ai", () => ({ chatCompletion: vi.fn() }));
+vi.mock("@/services/ai", async (original) => ({
+  ...(await original<typeof import("@/services/ai")>()),
+  chatCompletion: vi.fn(),
+}));
 vi.mock("@/lib/system-config", () => ({
   getSystemConfigs: async () => ({
     COST_IMAGE_NORMAL: 1,

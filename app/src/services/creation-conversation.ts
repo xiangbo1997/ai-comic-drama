@@ -28,7 +28,7 @@ import {
 } from "./director-episode-tools";
 import {
   judgeTurnGoal,
-  uncertainGoal,
+  unavailableGoal,
   type TurnGoal,
 } from "./director/turn-goal";
 import { REPORT_KIND } from "./director/writing-report";
@@ -1117,6 +1117,36 @@ type TurnControl = {
   canWrite: boolean;
   record: (result: DirectorToolReceipt) => Promise<void>;
 };
+async function unverifiedWriting(
+  input: TurnInput,
+  run: CreationRun,
+  history: GenerationTask[]
+): Promise<DirectorToolReceipt> {
+  const draft = await readWritingWorkspace(
+    input.userId,
+    run.writingWorkspaceId!
+  );
+  const notice = await currentWritingNotice(
+    input.userId,
+    input.thread,
+    run,
+    draft,
+    history
+  );
+  const confirmation =
+    notice?.request &&
+    ["confirm_brief", "resume"].includes(notice.request.action)
+      ? notice.request
+      : undefined;
+  return {
+    status: "blocked",
+    failure: "未能核对本轮写作授权，本轮未写入。",
+    confirmation,
+    recover: confirmation
+      ? notice!.title + "\n" + notice!.text
+      : "请核对当前稿后重新发送写作指令。",
+  };
+}
 async function inferDirectorDecision(
   input: TurnInput,
   run: CreationRun | null,
@@ -1317,6 +1347,13 @@ async function inferDirectorDecision(
             status: "blocked",
             failure: "请先核对当前作品、写作范围和待回答的选择。",
           });
+        if (control.goal.mode === "unavailable") {
+          return (writingToolReceipt = await unverifiedWriting(
+            input,
+            run,
+            history
+          ));
+        }
         const revision = tool === "revise_script";
         const authorized =
           control.goal.mode === "execute" &&
@@ -1340,6 +1377,7 @@ async function inferDirectorDecision(
               ...(revision &&
                 authorized && {
                   revisionInstruction: input.message,
+                  revisionAdvice: control.goal.revisionAdvice ?? undefined,
                   episode: control.goal.episode,
                 }),
             }
@@ -1733,7 +1771,7 @@ export async function runCreationTurn(id: string) {
   );
   const successful = history.filter((item) => item.status === "COMPLETED");
   const prior = successful.map(outputOf);
-  const pendingQuestions =
+  let pendingQuestions =
     history[0] && inputOf(history[0])?.sessionId === input.sessionId
       ? outputOf(history[0]).receipt?.questions
       : undefined;
@@ -1911,9 +1949,22 @@ export async function runCreationTurn(id: string) {
     )
       throw Error("分镜选择已失效，请重新指定集数。");
     const shown = await displayedRequirementsRevision(input, run);
+    const choiceText = input.choiceReply?.answers
+      .map((answer, i) =>
+        typeof answer === "string"
+          ? answer
+          : choiceLabel(pendingQuestions![i].options[answer])
+      )
+      .join("；");
     if (!turnGoal) {
       // 按钮已有精确协议和版本，不能让模型重新解释或扩权。
-      if (shortcut || choiceOnly || topicAction || input.clipSelection) {
+      if (
+        shortcut ||
+        option ||
+        readingPerformance ||
+        topicAction ||
+        input.clipSelection
+      ) {
         turnGoal = {
           mode:
             input.writingRequest && input.writingRequest.action !== "ask"
@@ -1924,9 +1975,36 @@ export async function runCreationTurn(id: string) {
         };
       } else {
         const config = await conversationConfig(input, run).catch(() => null);
+        const report =
+          run && runtimeEnabled()
+            ? await prisma.generationTask.findFirst({
+                where: {
+                  type: "SCRIPT_PARSE",
+                  status: "COMPLETED",
+                  AND: [
+                    { input: { path: ["kind"], equals: REPORT_KIND } },
+                    { input: { path: ["userId"], equals: input.userId } },
+                    { input: { path: ["thread"], equals: input.thread } },
+                    {
+                      input: {
+                        path: ["sessionId"],
+                        equals: input.sessionId ?? Prisma.DbNull,
+                      },
+                    },
+                    { output: { path: ["runId"], equals: run.id } },
+                  ],
+                },
+                orderBy: { createdAt: "desc" },
+              })
+            : null;
+        if (!config) log.warn("目标登记未配置模型");
         turnGoal = config
           ? await judgeTurnGoal(config, {
-              message: input.message,
+              message: choiceText ?? input.message,
+              pendingQuestions,
+              latestDirectorReport: report
+                ? outputOf(report).receipt?.text
+                : undefined,
               title: run?.brief.title,
               shown: !!shown,
               recent: history
@@ -1937,15 +2015,27 @@ export async function runCreationTurn(id: string) {
                   author: inputOf(r)?.message?.slice(0, 600),
                   director: recentReply(outputOf(r).receipt?.text),
                 })),
-            }).catch(() => uncertainGoal)
-          : uncertainGoal;
+            }).catch(() => unavailableGoal)
+          : unavailableGoal;
       }
       await renewClaim("正在核对本轮目标和完成条件…");
     }
+    const writingGoal =
+      turnGoal.mode === "execute" && turnGoal.scope !== "other";
+    const writingChoiceAllowed =
+      writingGoal && !!choiceText && !answered && !option && !freeRequest;
+    const requiredQuestions =
+      writingGoal &&
+      !choiceOnly &&
+      (turnGoal.needsAnswer ||
+        (history[0] && inputOf(history[0]).writingRequest?.action === "ask"))
+        ? pendingQuestions
+        : undefined;
+    if (writingGoal && !requiredQuestions) pendingQuestions = undefined;
     const canWrite =
       !!run &&
       writingCanvas(run) &&
-      !choiceOnly &&
+      (!choiceOnly || writingChoiceAllowed) &&
       !pendingQuestions &&
       !pending &&
       !clipQuestion &&
@@ -1977,78 +2067,96 @@ export async function runCreationTurn(id: string) {
           confidence: 1,
           writingToolReceipt: writingResult,
         }
-      : turnGoal.mode === "uncertain"
-        ? {
-            intent: "clarify",
-            confidence: 1,
-            questions: [
-              {
-                question: "这次是想先讨论，还是让我按当前版本动手？",
-                options: [],
-              },
-            ],
-          }
-        : topicAction
-          ? { intent: "discussion", confidence: 1 }
-          : readingPerformance
-            ? { intent: "muse_performance_status", episode: 1, confidence: 1 }
-            : option
-              ? {
-                  intent: "storyboard_revision",
-                  confidence: 1,
-                  focus: "G7",
-                  ...option.revision,
-                  episode:
-                    option.revision?.episode ??
-                    previous.receipt?.candidate?.episode,
-                }
-              : input.clipSelection && clipQuestion
+      : requiredQuestions
+        ? { intent: "clarify", confidence: 1, questions: requiredQuestions }
+        : turnGoal.unresolved
+          ? {
+              intent: "clarify",
+              confidence: 1,
+              questions: [
+                {
+                  question: "你指的是哪一条改稿建议？请指出原句或具体改法。",
+                  options: [],
+                },
+              ],
+            }
+          : turnGoal.mode === "uncertain"
+            ? {
+                intent: "clarify",
+                confidence: 1,
+                questions: [
+                  {
+                    question: "这次是想先讨论，还是让我按当前版本动手？",
+                    options: ["先讨论", "动手写"],
+                  },
+                ],
+              }
+            : topicAction
+              ? { intent: "discussion", confidence: 1 }
+              : readingPerformance
                 ? {
-                    intent: "storyboard",
-                    episode: clipQuestion.episode,
-                    clipSec: input.clipSelection.clipSec,
+                    intent: "muse_performance_status",
+                    episode: 1,
                     confidence: 1,
                   }
-                : choiceOnly &&
-                    !freeRequest &&
-                    !answered &&
-                    !pendingCanvas &&
-                    last?.screenplayIntent !== "clarify" &&
-                    !(
-                      facts.storyboard &&
-                      last?.screenplayIntent === "discussion" &&
-                      pendingQuestions
-                    )
-                  ? { intent: "discussion", confidence: 1 }
-                  : shortcut
+                : option
+                  ? {
+                      intent: "storyboard_revision",
+                      confidence: 1,
+                      focus: "G7",
+                      ...option.revision,
+                      episode:
+                        option.revision?.episode ??
+                        previous.receipt?.candidate?.episode,
+                    }
+                  : input.clipSelection && clipQuestion
                     ? {
-                        intent: shortcut,
+                        intent: "storyboard",
+                        episode: clipQuestion.episode,
+                        clipSec: input.clipSelection.clipSec,
                         confidence: 1,
-                        ...(previewing && { episode: 1 }),
-                        ...(wholeQuote && {
-                          episode: 1,
-                          wholeEpisode: true as const,
-                        }),
-                        ...(shortcut === "save_canvas" && {
-                          canvas: "script_assets" as const,
-                        }),
-                        ...(shortcut === "asset_images" && {
-                          scope: "selected" as const,
-                        }),
                       }
-                    : await inferDirectorDecision(
-                        input,
-                        run,
-                        history,
-                        goal,
-                        facts,
-                        async (activity, tool) => {
-                          observations.push(tool);
-                          await renewClaim(activity);
-                        },
-                        control,
-                        pending
-                      );
+                    : choiceOnly &&
+                        !writingChoiceAllowed &&
+                        !freeRequest &&
+                        !answered &&
+                        !pendingCanvas &&
+                        last?.screenplayIntent !== "clarify" &&
+                        !(
+                          facts.storyboard &&
+                          last?.screenplayIntent === "discussion" &&
+                          pendingQuestions
+                        )
+                      ? { intent: "discussion", confidence: 1 }
+                      : shortcut
+                        ? {
+                            intent: shortcut,
+                            confidence: 1,
+                            ...(previewing && { episode: 1 }),
+                            ...(wholeQuote && {
+                              episode: 1,
+                              wholeEpisode: true as const,
+                            }),
+                            ...(shortcut === "save_canvas" && {
+                              canvas: "script_assets" as const,
+                            }),
+                            ...(shortcut === "asset_images" && {
+                              scope: "selected" as const,
+                            }),
+                          }
+                        : await inferDirectorDecision(
+                            input,
+                            run,
+                            history,
+                            goal,
+                            facts,
+                            async (activity, tool) => {
+                              observations.push(tool);
+                              await renewClaim(activity);
+                            },
+                            control,
+                            pending
+                          );
     if (
       !run &&
       turnGoal.mode === "execute" &&
@@ -2059,6 +2167,38 @@ export async function runCreationTurn(id: string) {
       latestCanvasDraft(history, input.sessionId)
     )
       decision = { intent: "continue_screenplay", confidence: 1 };
+    if (
+      turnGoal.mode === "unavailable" &&
+      !decision.writingToolReceipt &&
+      !shortcut &&
+      [
+        "write_screenplay",
+        "continue_screenplay",
+        "rewrite_screenplay",
+        "confirm_requirements",
+        "skeleton",
+        "compose_canvas",
+        "save_canvas",
+      ].includes(decision.intent)
+    ) {
+      if (run && writingCanvas(run))
+        decision.writingToolReceipt = await unverifiedWriting(
+          input,
+          run,
+          history
+        );
+      else
+        decision = {
+          intent: "clarify",
+          confidence: 1,
+          questions: [
+            {
+              question: "未能核对本次写作授权，要按当前要求开始写吗？",
+              options: ["动手写", "先讨论"],
+            },
+          ],
+        };
+    }
     if (decision.writingToolReceipt) {
       writingResult = decision.writingToolReceipt;
       decision = {
@@ -2159,40 +2299,41 @@ export async function runCreationTurn(id: string) {
       semantic.confidence >= 0.9 &&
       (semantic.intent === "video" || semantic.intent === "export");
     // 选择卡只查已保存结果。即使主模型将“看看预览”判成重排，也不能创建新版本。
-    const screenplayDecision: DecisionResult = freeRequest
-      ? decision
-      : choiceOnly &&
-          (semantic?.intent === "muse_performance_status" ||
-            semantic?.intent === "preview_muse_performance")
-        ? {
-            intent: "muse_performance_status",
-            confidence: semantic.confidence,
-            episode: 1,
-          }
-        : option
-          ? decision
-          : previewChoice
-            ? {
-                intent: "video",
-                episode: semantic.episode,
-                confidence: semantic.confidence,
-              }
-            : input.choiceReply &&
-                semantic &&
-                !continueCanvas &&
-                (last?.screenplayIntent === "discussion" ||
-                  ![
-                    "asset_analysis",
-                    "asset_images",
-                    "asset_status",
-                    "storyboard_status",
-                    "status",
-                    "open_screenplay",
-                    "production_status",
-                    "clarify",
-                  ].includes(semantic.intent))
-              ? { intent: "discussion", confidence: 1 }
-              : decision;
+    const screenplayDecision: DecisionResult =
+      freeRequest || writingChoiceAllowed || !!decision.writingToolReceipt
+        ? decision
+        : choiceOnly &&
+            (semantic?.intent === "muse_performance_status" ||
+              semantic?.intent === "preview_muse_performance")
+          ? {
+              intent: "muse_performance_status",
+              confidence: semantic.confidence,
+              episode: 1,
+            }
+          : option
+            ? decision
+            : previewChoice
+              ? {
+                  intent: "video",
+                  episode: semantic.episode,
+                  confidence: semantic.confidence,
+                }
+              : input.choiceReply &&
+                  semantic &&
+                  !continueCanvas &&
+                  (last?.screenplayIntent === "discussion" ||
+                    ![
+                      "asset_analysis",
+                      "asset_images",
+                      "asset_status",
+                      "storyboard_status",
+                      "status",
+                      "open_screenplay",
+                      "production_status",
+                      "clarify",
+                    ].includes(semantic.intent))
+                ? { intent: "discussion", confidence: 1 }
+                : decision;
     screenplayIntent = screenplayDecision.intent;
     const resolved =
       "confidence" in screenplayDecision ? screenplayDecision : undefined;
@@ -2677,7 +2818,12 @@ export async function runCreationTurn(id: string) {
             screenplayIntent === "stop"
           )
         : undefined;
-    if (writingToolReceipt) {
+    if (requiredQuestions) {
+      receipt = {
+        text: "开始前需要确认这项会影响本次写作的选择。",
+        questions: requiredQuestions,
+      };
+    } else if (writingToolReceipt) {
       receipt = directorWritingReceipt(writingToolReceipt);
       dispatched = { command: "screenplay" };
     } else if (writingStop && run) {
@@ -3305,7 +3451,7 @@ export async function runCreationTurn(id: string) {
         !pendingQuestions &&
         !pending &&
         !input.seriesId &&
-        !input.choiceReply &&
+        (!input.choiceReply || writingChoiceAllowed) &&
         (!facts.full || facts.full.workspaceId === run.writingWorkspaceId) &&
         !facts.full?.finalVersion &&
         resolved &&
@@ -4374,7 +4520,7 @@ export async function runCreationTurn(id: string) {
     receipt.deliveryId ??
     receipt.exportTaskId ??
     receipt.assetPlanIds?.[0];
-  const execution = turnGoal?.mode === "execute";
+  const execution = turnGoal?.mode === "execute" && turnGoal.scope !== "other";
   const legacyRun =
     run &&
     !writingCanvas(run) &&
@@ -4426,7 +4572,9 @@ export async function runCreationTurn(id: string) {
             receipt.writingAction ||
             (legacyRun && ["queued", "writing", "saving"].includes(run!.status))
           ? "queued"
-          : versionChanged || input.writingRequest
+          : versionChanged ||
+              input.writingRequest ||
+              (turnGoal?.mode === "execute" && turnGoal.scope === "other")
             ? "done"
             : execution
               ? "blocked"

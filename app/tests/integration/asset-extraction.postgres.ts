@@ -5,7 +5,10 @@ import { getUserLLMConfig } from "@/lib/ai-config";
 import { chatCompletion } from "@/services/ai";
 import { extractAssetCandidates } from "@/services/assets/extraction";
 vi.mock("@/lib/ai-config", () => ({ getUserLLMConfig: vi.fn() }));
-vi.mock("@/services/ai", () => ({ chatCompletion: vi.fn() }));
+vi.mock("@/services/ai", async (original) => ({
+  ...(await original<typeof import("@/services/ai")>()),
+  chatCompletion: vi.fn(),
+}));
 let owner: string, projectId: string, configId: string;
 const response = () =>
   JSON.stringify({

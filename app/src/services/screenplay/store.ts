@@ -162,6 +162,12 @@ function splitWritingSettings(raw: Prisma.JsonValue) {
   };
 }
 
+export function preserveWritingUnit(draft: WritingSnapshot, unitKey: string) {
+  return draft.artifacts.some(
+    (a) =>
+      a.kind === "script" && a.unitKey === unitKey && a.authorProtected === true
+  );
+}
 export function writingWorkflowSnapshot(
   snapshot: WritingSnapshot
 ): WritingSnapshot {
@@ -196,6 +202,10 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
     plannedRepair: fields.plannedRepair === true,
     agentAnswer:
       typeof fields.agentAnswer === "string" ? fields.agentAnswer : undefined,
+    revisionAdvice:
+      typeof fields.revisionAdvice === "string"
+        ? fields.revisionAdvice
+        : undefined,
     revisionInstruction:
       typeof fields.revisionInstruction === "string"
         ? fields.revisionInstruction
@@ -631,6 +641,13 @@ export async function snapshotWritingWorkspace(
         unitKey: a.unitKey,
         revisionId: rev?.id ?? "",
         revisionNumber: rev?.number,
+        // 画布与连载共用 ai_agent，只有导入的画布和作者编辑的正文需要自动保护。
+        ...(a.kind === "script" &&
+          rev && {
+            authorProtected:
+              rev.source === "human" ||
+              jsonObject(rev.inputManifest).authorProtected === true,
+          }),
         version: a.version,
         content: (rev?.content ?? {}) as Record<string, unknown>,
         text: rev?.text ?? "",
@@ -1372,6 +1389,7 @@ export async function saveCreationWritingEpisode(
     episodeNumber: number;
     episodeTitle: string;
     text: string;
+    authorProtected?: boolean;
     replacesText?: string;
     newDraft?: boolean;
     hookReview?: import("@/types/drama").DramaHookReview;
@@ -1475,6 +1493,7 @@ export async function saveCreationWritingEpisode(
       dependenciesHash: computeWritingDependencies(snapshot, "script", unitKey),
       inputManifest: writingJson({
         source: "creation_agent",
+        authorProtected: input.authorProtected,
         episodeNumber,
         ...(current && { parentRevisionId: current.revisionId }),
         ...(input.hookReview && { hookReview: input.hookReview }),
@@ -1890,9 +1909,7 @@ export async function confirmAndStartWriting(
     expectedVersion: confirmed.version,
     idempotencyKey: "confirmed-auto:" + id + ":" + confirmed.version,
     auto: true,
-    preserveScript: confirmed.artifacts.some(
-      (a) => a.kind === "script" && !!a.revisionId
-    ),
+    preserveScript: preserveWritingUnit(confirmed, step.unitKey),
   });
 }
 
@@ -2621,6 +2638,7 @@ export async function enqueueWritingJob(
     agentAnswer,
     reuseScriptRevisionId,
     revisionInstruction,
+    revisionAdvice,
   } = request;
   if (
     reuseScriptRevisionId &&
@@ -2671,7 +2689,7 @@ export async function enqueueWritingJob(
     scope: request.scope ?? null,
     ...(skeletonOptionCount > 1 ? { skeletonOptionCount } : {}),
     ...(agentAnswer ? { agentAnswer } : {}),
-    ...(revisionInstruction ? { revisionInstruction } : {}),
+    ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),
     ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
     ...(repairSelection ? { repairSelection } : {}),
     ...(request.repairBaseReviewId
@@ -2932,7 +2950,7 @@ export async function enqueueWritingJob(
           ? { baseReviewId: target.review.id }
           : {}),
         ...(agentAnswer ? { agentAnswer } : {}),
-        ...(revisionInstruction ? { revisionInstruction } : {}),
+        ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),
         ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
         ...(repairSelection ? { repairSelection } : {}),
         ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),

@@ -1,3 +1,4 @@
+import { screenplayScenes } from "@/lib/screenplay/scenes";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getUserLLMConfig } from "@/lib/ai-config";
@@ -38,16 +39,12 @@ export async function readFinishedScript(
   );
   const scenes = scripts
     .flatMap((a) =>
-      a.text
-        .split(/(?=^\s*(?:场\s*)?\d+\s*[-－]\s*\d+)/mu)
-        .filter((t) => t.trim())
-        .map((text, index) => ({
-          label:
-            "第" + a.unitKey.split("-").at(-1) + "集第" + (index + 1) + "场",
-          text,
-        }))
+      screenplayScenes(a.text).map((h) => ({
+        label: "第" + h.episode + "集第" + h.scene + "场",
+        text: h.text,
+      }))
     )
-    .map((s, i) => ({ ...s, scene: i + 1 }));
+    .map((item, i) => ({ ...item, scene: i + 1 }));
   if (!scenes.length) throw Error("missing_script");
   const reviews = [...scripts.map((a) => a.review), draft.finalReview].map(
     (r) => ({
@@ -141,9 +138,18 @@ type PendingReport = {
     version: number;
     status: string;
   };
-  nextSteps: { attempt?: number };
+  nextSteps: { attempt?: number; cycle?: string };
 };
 
+export async function retryWritingReport(userId: string, ticket: string) {
+  if (!creationAgentEnabled()) return false;
+  return (
+    (await prisma.$executeRaw`UPDATE "DirectorEvent" e SET "nextSteps"=${JSON.stringify({ due: 0, cycle: randomUUID() })}::jsonb FROM "DirectorRun" r
+ WHERE e."directorRunId"=r.id AND r."userId"=${userId} AND e."actionTaken"='writing_result' AND e."nextSteps"->>'retryTicket'=${ticket}
+ AND EXISTS(SELECT 1 FROM "WritingWorkspace" w WHERE w."userId"=r."userId" AND w.id=e.result->>'workspaceId' AND w."deletedAt" IS NULL)`) ===
+    1
+  );
+}
 export const REPORT_KIND = "creation_director_report";
 
 // 事件本身是待投递记录。模型调用在事务外，租约失效后可重领，发送和确认在同一事务。
@@ -167,8 +173,25 @@ export async function deliverWritingReport() {
   const attempt = item.nextSteps.attempt ?? 0;
   let message = item.message;
   let retry = false;
+  let retryReport: string | undefined;
+  const exists = () =>
+    prisma.writingWorkspace.findFirst({
+      where: { id: result.workspaceId, userId, deletedAt: null },
+      select: { id: true },
+    });
+  const closeDeleted = async () => {
+    await prisma.$executeRaw`UPDATE "DirectorEvent" SET "nextSteps"='{"deleted":true}'::jsonb WHERE id=${id} AND "nextSteps"->>'token'=${token}`;
+    return true;
+  };
+  if (!(await exists())) return closeDeleted();
   if (result.status === "completed") {
-    const draft = await readWritingWorkspace(userId, result.workspaceId);
+    const draft = await readWritingWorkspace(userId, result.workspaceId).catch(
+      async (e) => {
+        if (!(await exists())) return null;
+        throw e;
+      }
+    );
+    if (!draft) return closeDeleted();
     if (draft.version !== result.version)
       message =
         "委托的剧本已通过终审。之后稿件有更新，请以剧本页当前版本为准。";
@@ -177,18 +200,27 @@ export async function deliverWritingReport() {
         message = await readFinishedScript(userId, draft);
       } catch {
         message = "已写完，读稿意见稍后补。";
-        retry = true;
+        retry = attempt + 1 < 3;
+        if (!retry) {
+          retryReport = randomUUID();
+          message =
+            "剧本已通过终审。三次读稿均未能生成可核对的意见，已停止自动重试。可手动重新读稿。";
+        }
       }
     }
   }
   if (!creationAgentEnabled()) return false;
+  if (!(await exists())) return closeDeleted();
   await prisma.$transaction(async (db) => {
     const next = retry
       ? {
           attempt: attempt + 1,
+          cycle: item.nextSteps.cycle,
           due: Date.now() + Math.min(3600000, 30000 * 2 ** attempt),
         }
-      : { delivered: true };
+      : retryReport
+        ? { retryTicket: retryReport }
+        : { delivered: true };
     const won =
       await db.$executeRaw`UPDATE "DirectorEvent" SET "nextSteps"=${JSON.stringify(next)}::jsonb WHERE id=${id} AND "nextSteps"->>'token'=${token}`;
     if (!won || (retry && attempt)) return;
@@ -202,10 +234,17 @@ export async function deliverWritingReport() {
           kind: REPORT_KIND,
           userId,
           thread: result.thread,
-          requestId: "director-wake:" + id + (retry ? ":pending" : ""),
+          requestId:
+            "director-wake:" +
+            id +
+            (item.nextSteps.cycle ?? "") +
+            (retry ? ":pending" : ""),
           ...(result.sessionId && { sessionId: result.sessionId }),
         },
-        output: { runId: creationId, receipt: { text: message } },
+        output: {
+          runId: creationId,
+          receipt: { text: message, ...(retryReport && { retryReport }) },
+        },
       },
     });
   });

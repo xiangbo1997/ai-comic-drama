@@ -14,6 +14,7 @@ import {
   lockWritingWorkspace,
   confirmAndStartWriting,
   writingWorkflowSnapshot,
+  preserveWritingUnit,
 } from "../screenplay/store";
 import { currentReview, nextWritingStep } from "@/lib/screenplay/contracts";
 import { briefDecision, writingHandoff } from "./tools/writing";
@@ -61,6 +62,7 @@ type WritingAuthority = {
   executionGoal?: boolean;
   requirementsRevisionId?: string;
   revisionInstruction?: string;
+  revisionAdvice?: string;
   retryCandidateId?: string;
   episode?: number;
   thread?: string;
@@ -333,9 +335,7 @@ async function writeDirectorTool(
   };
   const expectedVersion = draft.version;
   const idempotencyKey = `director-${name}:${workspaceId}:${draft.version}:${draft.runEpoch}`;
-  const preserveScript = draft.artifacts.some(
-    (a) => a.kind === "script" && !!a.revisionId
-  );
+
   if (
     name === "start_writing" &&
     idea &&
@@ -355,7 +355,7 @@ async function writeDirectorTool(
             completeAfterConfirmation: true,
             expectedVersion,
             idempotencyKey,
-            preserveScript,
+            preserveScript: draft.artifacts.some((a) => a.authorProtected),
           })
     );
   }
@@ -392,6 +392,7 @@ async function writeDirectorTool(
         expectedVersion,
         idempotencyKey,
         revisionInstruction: options.revisionInstruction,
+        revisionAdvice: options.revisionAdvice,
         auto: true,
         preserveScript: !approvedRetry,
       })
@@ -410,7 +411,7 @@ async function writeDirectorTool(
       expectedVersion,
       idempotencyKey,
       auto: true,
-      preserveScript,
+      preserveScript: preserveWritingUnit(draft, step.unitKey),
     })
   );
 }

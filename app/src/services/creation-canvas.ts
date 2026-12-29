@@ -246,6 +246,7 @@ export async function persistCanvasDraft(
       title: brief.title,
       settings: creationWritingSettings(brief, configId, modelId),
       episodeNumber: 1,
+      authorProtected: sourceTurnId !== requestId,
       episodeTitle: brief.title,
       text,
     }

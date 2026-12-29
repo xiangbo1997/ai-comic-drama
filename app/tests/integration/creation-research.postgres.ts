@@ -1,7 +1,7 @@
 vi.mock("@/services/director/turn-goal", async (original) => ({
   ...(await original<typeof import("@/services/director/turn-goal")>()),
   judgeTurnGoal: async () => ({
-    mode: "discuss",
+    mode: "execute",
     scope: "other",
     doneWhen: "回答作者问题",
   }),
@@ -171,7 +171,10 @@ it("同一会话自填委托恢复选题范围，证据断点、采用和正式�
     "wechat_channels-1",
   ]);
   expect(m.web).toHaveBeenCalledTimes(1);
-  expect(m.news).toHaveBeenCalledTimes(1);
+  expect(m.news).toHaveBeenCalledTimes(3);
+  expect(
+    m.web.mock.calls.length + m.news.mock.calls.length
+  ).toBeLessThanOrEqual(6);
   const adopt = action(done, "adopt", 0);
   await expect(
     submitCreationTurn(randomUUID(), {
@@ -269,7 +272,10 @@ it("旧会话只恢复搜索入口，点击才查询，保留原选择内容且�
       async () => (await read()).receipt?.topic?.report?.platforms[0].status
     )
     .toBe("empty");
-  expect(m.web).toHaveBeenCalledTimes(1);
+  expect(m.web).toHaveBeenCalledTimes(3);
+  expect(
+    m.web.mock.calls.length + m.news.mock.calls.length
+  ).toBeLessThanOrEqual(6);
   expect((await read()).receipt?.text).toContain("独立构思");
   expect(
     (await read()).receipt?.topic?.report?.directions[0].sourceIds

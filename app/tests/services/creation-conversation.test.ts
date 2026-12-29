@@ -93,7 +93,9 @@ vi.mock("@/lib/ai-config", () => ({
 }));
 vi.mock("@/services/ai", () => ({
   chatCompletion: (messages: unknown, options: { maxTokens?: number }) =>
-    options.maxTokens === 150
+    (messages as { content: string }[])[0].content.includes(
+      "只登记本条作者消息"
+    )
       ? mocks.goal()
       : options.maxTokens === 700
         ? mocks.decision(messages, options)
@@ -3184,6 +3186,13 @@ it("新项目先询问未决选择，保留十集连续写作目标，明确启�
     choiceReply: { turnId: "q", answers: [0] },
     message: "我的创作选择\n单集时长按什么标准控制？ 60—90秒弹性控制（推荐）",
   };
+  mocks.goal.mockResolvedValueOnce(
+    JSON.stringify({
+      mode: "discuss",
+      scope: "other",
+      doneWhen: "仅确认时长偏好",
+    })
+  );
   const second = await send(reply.message, reply);
   expect(mocks.createRun).not.toHaveBeenCalled();
   mocks.history.mockResolvedValue([

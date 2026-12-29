@@ -45,6 +45,7 @@ import {
   computeWritingDependencies,
   enqueueWritingJob,
   lockWritingWorkspace,
+  preserveWritingUnit,
   snapshotWritingWorkspace,
   WRITING_LEASE_MS,
   WritingStoreError,
@@ -393,6 +394,10 @@ export async function commitWritingResult(
                 jobId,
                 action: job.action,
                 targetRevisionId: job.targetRevisionId,
+                ...((rebaseReview || job.action === "parse") &&
+                current?.authorProtected
+                  ? { authorProtected: true }
+                  : {}),
                 ...(automaticRevisionDepth ? { automaticRevisionDepth } : {}),
                 ...(reviewId ? { baseReviewId: reviewId } : {}),
                 ...(requirementsBaseline ? { requirementsBaseline } : {}),
@@ -684,7 +689,10 @@ export async function commitWritingResult(
                   !reviewPlan &&
                   (!repairedDraft || w.runMode === "auto"),
                 budgetLimit: w.budgetLimit,
-                preserveScript,
+                preserveScript:
+                  after.origin === "creation_agent"
+                    ? preserveWritingUnit(after, step.unitKey)
+                    : preserveScript,
                 scope: candidateReviewId || reviewPlan ? null : scope,
               },
               step.action === "review" &&
@@ -854,6 +862,7 @@ export async function runOneWritingJob(userId?: string) {
     repairSelection,
     agentAnswer,
     revisionInstruction,
+    revisionAdvice,
   } = readWritingRevisionJob(job.snapshot);
   const revisingSkeleton =
     job.action === "revise" && job.artifactKind === "skeleton";
@@ -893,6 +902,7 @@ export async function runOneWritingJob(userId?: string) {
     if (repairSelection) context.repairSelection = repairSelection;
     if (agentAnswer) context.agentAnswer = agentAnswer;
     if (revisionInstruction) context.revisionInstruction = revisionInstruction;
+    if (revisionAdvice) context.revisionAdvice = revisionAdvice;
     if (reuseScriptRevisionId) {
       // 复用失败也不能退回模型重写。提交仍由原事务核对版本、审核、人工锁和停止状态。
       const saved = await findRecheckedScript(

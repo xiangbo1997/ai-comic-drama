@@ -1,3 +1,4 @@
+import { retryWritingReport } from "@/services/director/writing-report";
 import { TopicActionZ } from "@/lib/creation-research";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -167,6 +168,20 @@ export async function PATCH(request: NextRequest) {
   if (!session?.user?.id || session.user.status === "BANNED")
     return NextResponse.json({ error: "请先登录" }, { status: 401 });
   const body = await request.json().catch(() => null);
+  const retry = z
+    .object({ retryReport: z.string().uuid() })
+    .strict()
+    .safeParse(body);
+  if (retry.success) {
+    const accepted = await retryWritingReport(
+      session.user.id,
+      retry.data.retryReport
+    ).catch(() => false);
+    return NextResponse.json(
+      accepted ? { accepted } : { error: "读稿委托已更新，请刷新后核对。" },
+      { status: accepted ? 202 : 409 }
+    );
+  }
   const display = z
     .object({ thread: ThreadZ, sessionId: SessionZ, revisionId: ThreadZ })
     .strict()
