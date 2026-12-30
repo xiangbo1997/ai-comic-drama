@@ -1,3 +1,4 @@
+import { dramaticBeat } from "../fixtures/screenplay-craft";
 import { exportWritingDocument } from "@/services/screenplay/export";
 import { directorSkeletonStep } from "@/services/director/tools/writing";
 import { parseWritingScriptDownload } from "@/lib/screenplay/script-file";
@@ -2854,6 +2855,9 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
     unitType: "episode" as const,
     parentKey: "part",
     summary: "她开门迎客。",
+    ...(order === 1 && {
+      dramaticBeat: { ...dramaticBeat, eventId: "e1.event" },
+    }),
   }));
   const content = {
     title: "老号",
@@ -2932,6 +2936,10 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
     status: "confirmed",
     source: { kind: "confirmed_stage", revisionId: plan.revisionId },
   });
+  expect(
+    context.artifacts.find((a) => a.kind === "plan")?.content.units
+  ).toEqual(units);
+  expect(plan.text).toContain(dramaticBeat.detail);
   const actual = await vi.importActual<
     typeof import("@/services/screenplay/generation")
   >("@/services/screenplay/generation");
@@ -2957,6 +2965,11 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
       unitKey
     );
     const { built } = actual.preflightWritingGeneration(reviewContext);
+    if (unitKey === "e1")
+      expect(built.payload).toMatchObject({
+        dramaticBeat: { ...dramaticBeat, eventId: "e1.event" },
+      });
+    else expect(built.payload).not.toHaveProperty("dramaticBeat");
     expect(
       built.readManifest.find(({ id }) => id === plan.revisionId)
     ).toMatchObject({
@@ -2985,6 +2998,7 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
   const nextContent = structuredClone(content);
   nextContent.events[0].actorId = "c2";
   nextContent.events[0].action = "带来收购合同";
+  nextContent.units[0].dramaticBeat!.detail = "母亲捏住合同一角";
   const save = (next: typeof content) =>
     editWritingArtifact(owner, w.id, {
       artifactId: plan.id,
@@ -2994,6 +3008,12 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
       text: JSON.stringify(next, null, 2),
     });
   const invalid = structuredClone(nextContent);
+  const misbound = structuredClone(nextContent);
+  misbound.units[0].dramaticBeat!.eventId = "e2.event";
+  await expect(save(misbound)).rejects.toThrow("仅允许更新当前集所选事件");
+  const extra = structuredClone(nextContent);
+  extra.units[0].summary = "夹带改动摘要";
+  await expect(save(extra)).rejects.toThrow("仅允许更新当前集所选事件");
   invalid.events[1].action = "夹带改动下一集";
   await expect(save(invalid)).rejects.toThrow("仅允许更新当前集所选事件");
   const saved = await save(nextContent);
@@ -3010,6 +3030,7 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
       storylines: ["main"],
     },
   });
+  expect(current.content.units).toEqual(nextContent.units);
   expect(current.content.events).toEqual([
     nextContent.events[0],
     content.events[1],

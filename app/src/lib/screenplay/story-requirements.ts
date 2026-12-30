@@ -30,6 +30,7 @@ export const STORY_CREATIVE_FIELDS = [
   "coreConflict",
   "opposingForce",
   "sellingPoints",
+  "emotionalPromise",
   "developmentDirection",
   "endingDirection",
 ] as const;

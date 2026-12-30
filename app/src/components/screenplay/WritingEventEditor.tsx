@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { WritingEventZ, WritingPlanZ } from "@/lib/screenplay/contracts";
+import {
+  beatLabels,
+  currentDramaticBeat,
+} from "@/lib/screenplay/dramatic-beat";
+import {
+  DramaticBeatZ,
+  type DramaticBeat,
+  WritingEventZ,
+  WritingPlanZ,
+} from "@/lib/screenplay/contracts";
 import type {
   WritingArtifactSnapshot,
   WritingSnapshot,
@@ -44,6 +53,10 @@ export function WritingEventEditor({
   onSaved: (snapshot: WritingSnapshot) => void;
   onError: (message: string) => void;
 }) {
+  const scene = currentDramaticBeat(plan, event.unitKey);
+  const originalBeat = scene?.eventId === event.id ? scene : undefined;
+  const [beat, setBeat] = useState(originalBeat);
+  const serializedBeat = JSON.stringify(originalBeat ?? null);
   const [draft, setDraft] = useState(event);
   const [propsText, setPropsText] = useState(event.props.join("、"));
   const [dirty, setDirty] = useState(false);
@@ -57,9 +70,16 @@ export function WritingEventEditor({
     if (dirtyRef.current) return;
     const current = JSON.parse(serializedEvent) as EventDraft;
     setDraft(current);
+    setBeat((JSON.parse(serializedBeat) as DramaticBeat | null) ?? undefined);
     setPropsText(current.props.join("、"));
     base.current = { version: snapshot.version, content: plan.content };
-  }, [serializedEvent, snapshot.version, plan.revisionId, plan.content]);
+  }, [
+    serializedBeat,
+    serializedEvent,
+    snapshot.version,
+    plan.revisionId,
+    plan.content,
+  ]);
   const markDirty = () => {
     if (!dirtyRef.current) {
       base.current = { version: snapshot.version, content: plan.content };
@@ -76,6 +96,7 @@ export function WritingEventEditor({
   };
   const reset = () => {
     setDraft(event);
+    setBeat(originalBeat);
     setPropsText(event.props.join("、"));
     setDirty(false);
     dirtyRef.current = false;
@@ -116,8 +137,22 @@ export function WritingEventEditor({
       setLocalError("事件ID缺失或重复，请先核对当前规划；修改已保留。");
       return;
     }
+    const updated = DramaticBeatZ.safeParse(beat);
+    if (beat && !updated.success) {
+      setLocalError("请补齐关键场面。没有相关物件时可以留空，修改仍然保留。");
+      return;
+    }
     const content = {
       ...source,
+      ...(updated.success && Array.isArray(source.units)
+        ? {
+            units: source.units.map((unit) =>
+              unit.key === event.unitKey
+                ? { ...unit, dramaticBeat: updated.data }
+                : unit
+            ),
+          }
+        : {}),
       events: currentEvents.map((value) =>
         value.id === event.id ? parsed.data : value
       ),
@@ -285,6 +320,38 @@ export function WritingEventEditor({
           ))}
         </div>
       </details>
+      {beat && (
+        <details className="space-y-2 text-sm">
+          <summary className="min-h-9 cursor-pointer">
+            修改这集的关键场面
+          </summary>
+          {(Object.keys(beatLabels) as (keyof typeof beatLabels)[]).map(
+            (key) => {
+              const label =
+                key === "hook" && snapshot.units.at(-1)?.key === event.unitKey
+                  ? "结尾回应"
+                  : beatLabels[key];
+              return (
+                <label key={key} className="block">
+                  {label}
+                  <textarea
+                    aria-label={label}
+                    rows={2}
+                    maxLength={400}
+                    className={WRITING_INPUT + " mt-1"}
+                    disabled={!editable}
+                    value={beat[key]}
+                    onChange={(e) => {
+                      markDirty();
+                      setBeat({ ...beat, [key]: e.target.value });
+                    }}
+                  />
+                </label>
+              );
+            }
+          )}
+        </details>
+      )}
       {localError && (
         <p role="alert" className="text-sm text-amber-200">
           {localError}

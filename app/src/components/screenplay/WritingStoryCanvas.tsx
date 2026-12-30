@@ -1,5 +1,10 @@
 "use client";
 import { useState } from "react";
+import { screenplayScenes } from "@/lib/screenplay/scenes";
+import {
+  currentDramaticBeat,
+  formatDramaticBeat,
+} from "@/lib/screenplay/dramatic-beat";
 import { WritingEventZ } from "@/lib/screenplay/contracts";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
 import { isSavedWritingArtifact } from "@/lib/screenplay/presentation";
@@ -396,6 +401,30 @@ export function WritingStoryCanvas({
                   )
               )
               .map((u) => {
+                const spec = snapshot.settings.specification;
+                const multi =
+                  spec.medium === "short_drama" && spec.episodeCount > 1;
+                const beat = multi
+                  ? currentDramaticBeat(plan, u.key)
+                  : undefined;
+                const unitEvents =
+                  multi && !plan?.stale && plan?.projectionStatus === "current"
+                    ? events.filter((event) => event.unitKey === u.key)
+                    : [];
+                const featured = unitEvents.find(
+                  (event) => event.id === beat?.eventId
+                );
+                const cast = [
+                  ...new Set(
+                    unitEvents
+                      .flatMap((event) => [
+                        label(event.actorId),
+                        ...strings(event.characterIds),
+                      ])
+                      .map((id) => names.get(id))
+                      .filter(Boolean)
+                  ),
+                ];
                 const script = snapshot.artifacts.find(
                   (a) => a.kind === "script" && a.unitKey === u.key
                 );
@@ -414,6 +443,21 @@ export function WritingStoryCanvas({
                     <p className="text-muted-foreground mt-2 line-clamp-3 text-xs leading-relaxed">
                       {u.summary}
                     </p>
+                    {cast.length > 0 && (
+                      <p className="mt-2 text-xs break-words">
+                        出场人物 · {cast.join("、")}
+                      </p>
+                    )}
+                    {beat && featured && (
+                      <span className="mt-2 block text-xs leading-relaxed [overflow-wrap:anywhere] break-words whitespace-pre-line">
+                        {formatDramaticBeat(
+                          beat,
+                          spec.medium === "short_drama" &&
+                            u.order === spec.episodeCount,
+                          [label(featured.action), label(featured.outcome)]
+                        )}
+                      </span>
+                    )}
                     <p className="mt-3 text-xs">
                       {isSavedWritingArtifact(outline)
                         ? "大纲已保存"
@@ -424,6 +468,14 @@ export function WritingStoryCanvas({
                         : script?.candidate
                           ? "仅候选，正文待写"
                           : "正文待写"}
+                      {multi &&
+                        script &&
+                        isSavedWritingArtifact(script) &&
+                        (script.stale || script.projectionStatus !== "current"
+                          ? " · 待核对"
+                          : " · " +
+                            screenplayScenes(script.text).length +
+                            " 场")}
                       {script?.locked ? " · 人工锁定" : ""}
                     </p>
                   </button>

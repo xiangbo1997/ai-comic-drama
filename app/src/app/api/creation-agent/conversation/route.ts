@@ -1,3 +1,4 @@
+import { StoryAngleZ } from "@/lib/story-proposal";
 import { EditChoiceZ, ScriptEditorZ } from "@/lib/screenplay/scene-edit";
 import { scriptThread } from "@/services/director/script-thread";
 import { decideScene } from "@/services/screenplay/scene-edit";
@@ -29,6 +30,8 @@ const MessageZ = z
   .object({
     editor: ScriptEditorZ.optional(),
     proposalTurnId: z.string().uuid().optional(),
+    proposalAngle: StoryAngleZ.optional(),
+    proposalNumber: z.number().int().min(1).max(3).optional(),
     thread: ThreadZ,
     sessionId: SessionZ,
     requestId: z.string().uuid(),

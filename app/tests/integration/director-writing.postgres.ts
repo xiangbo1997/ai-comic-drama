@@ -3013,3 +3013,153 @@ it("多集故事按钮保留最近一份方案的集数和原话，更新后拒�
     .poll(async () => (await read()).turns.at(-1)?.receipt?.writingJobId)
     .toBeTruthy();
 });
+
+import { craftStory } from "../fixtures/screenplay-craft";
+it("方案方向单独更新，保留原话和作者最后决定，重试与开写分别绑定当前卡", async () => {
+  const { userId } = await setup();
+  const common = { thread: "new-" + randomUUID(), sessionId: randomUUID() };
+  const read = () =>
+    readCreationConversation(userId, common.thread, common.sessionId);
+  const message = "两分钟的家庭小故事，讲一回母亲和女儿的失约。";
+  const original = randomUUID();
+  judge.mockResolvedValueOnce(
+    JSON.stringify({
+      mode: "discuss",
+      scope: "writing",
+      storyIdea: true,
+      doneWhen: "获得故事方案",
+    })
+  );
+  classify.mockClear().mockResolvedValueOnce(JSON.stringify(craftStory));
+  await submitCreationTurn(userId, { ...common, message, requestId: original });
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt?.story?.angle)
+    .toEqual(craftStory.angle);
+  const angle = {
+    ...craftStory.angle,
+    source: "author" as const,
+    payoff: ["一起上车"],
+    avoid: ["说教"],
+  };
+  const edit = {
+    ...common,
+    proposalTurnId: original,
+    proposalAngle: angle,
+    message: "按新方向更新故事方案",
+    requestId: randomUUID(),
+  };
+  await expect(
+    submitCreationTurn(userId, { ...edit, proposalTurnId: undefined })
+  ).rejects.toThrow();
+  await expect(
+    submitCreationTurn(userId, { ...edit, message: "按这个写成剧本" })
+  ).rejects.toThrow();
+  classify.mockResolvedValueOnce(
+    JSON.stringify({ ...craftStory, ending: "两人一起上车" })
+  );
+  const sent = await submitCreationTurn(userId, edit);
+  expect(await submitCreationTurn(userId, edit)).toEqual(sent);
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt?.story?.angle)
+    .toEqual(angle);
+  expect((await read()).run).toBeNull();
+  expect(classify).toHaveBeenCalledTimes(2);
+  expect(classify.mock.calls.at(-1)![0][1].content).toContain("一起上车");
+  await expect(
+    submitCreationTurn(userId, { ...edit, requestId: randomUUID() })
+  ).rejects.toThrow("方案已更新");
+  const write = {
+    ...common,
+    proposalTurnId: edit.requestId,
+    requestId: randomUUID(),
+    message: "按这个写成剧本",
+  };
+  await submitCreationTurn(userId, write);
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt?.writingJobId, {
+      timeout: 5000,
+    })
+    .toBeTruthy();
+  const run = (await read()).run!;
+  expect(run.brief.storySources).toContainEqual({
+    source: "author",
+    messageId: original,
+    text: message,
+  });
+  expect(run.brief.storySources).toContainEqual(
+    expect.objectContaining({
+      source: "choice",
+      messageId: edit.requestId,
+      text: expect.stringContaining("一起上车"),
+    })
+  );
+  expect(run.brief.requirements).toContain(message);
+  expect(run.brief.story?.angle).toEqual(angle);
+  const workspace = await readWritingWorkspace(userId, run.writingWorkspaceId!);
+  expect(workspace.settings.avoid).toContain("说教");
+  expect(workspace.settings.storyBrief).toMatchObject({
+    emotionalPromise: craftStory.emotionalPromise,
+    sellingPoints: craftStory.sellingPoint,
+  });
+});
+it("同次构思给两份不同方案，选第二份只存决定，不调用模型或开写", async () => {
+  const { userId } = await setup();
+  const common = { thread: "new-" + randomUUID(), sessionId: randomUUID() };
+  const read = () =>
+    readCreationConversation(userId, common.thread, common.sessionId);
+  const original = randomUUID();
+  judge.mockResolvedValueOnce(
+    JSON.stringify({
+      mode: "discuss",
+      scope: "writing",
+      storyIdea: true,
+      storyOptions: 2,
+      doneWhen: "比较不同剧情",
+    })
+  );
+  const next = {
+    ...craftStory,
+    title: "最后一班",
+    conflict: "母亲要带女儿去见父亲，女儿不肯",
+    ending: "女儿替母亲按下车铃",
+  };
+  classify
+    .mockClear()
+    .mockResolvedValueOnce(JSON.stringify({ options: [craftStory, next] }));
+  await submitCreationTurn(userId, {
+    ...common,
+    message: "给我两种不同的母女短剧方向",
+    requestId: original,
+  });
+  await expect
+    .poll(
+      async () => (await read()).turns.at(-1)?.receipt?.storyOptions?.length
+    )
+    .toBe(2);
+  const select = {
+    ...common,
+    proposalTurnId: original,
+    proposalNumber: 2,
+    message: "采用第 2 个故事方向",
+    requestId: randomUUID(),
+  };
+  await expect(
+    submitCreationTurn(userId, { ...select, proposalNumber: 3 })
+  ).rejects.toThrow();
+  await expect(
+    submitCreationTurn(userId, {
+      ...select,
+      message: "按这个写成剧本",
+      proposalNumber: undefined,
+    })
+  ).rejects.toThrow();
+  await submitCreationTurn(userId, select);
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt?.story?.title)
+    .toBe(next.title);
+  expect(classify).toHaveBeenCalledTimes(1);
+  expect((await read()).run).toBeNull();
+  await expect(
+    submitCreationTurn(userId, { ...select, requestId: randomUUID() })
+  ).rejects.toThrow();
+});

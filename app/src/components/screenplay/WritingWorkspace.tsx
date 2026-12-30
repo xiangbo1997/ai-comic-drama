@@ -89,6 +89,10 @@ import { WritingArtifactEditor } from "./WritingArtifactEditor";
 import { SingleEpisodeProgress } from "./SingleEpisodeProgress";
 import { WritingActionButton } from "./WritingActionButton";
 import { WritingReviewPanel } from "./WritingReviewPanel";
+import {
+  currentDramaticBeat,
+  formatDramaticBeat,
+} from "@/lib/screenplay/dramatic-beat";
 import { WritingStoryCanvas } from "./WritingStoryCanvas";
 import {
   writingRequest,
@@ -203,6 +207,11 @@ export function WritingWorkspace({
   const params = useSearchParams();
   const reading = params.get("view") === "full";
   const locationKey = `screenplay-location:${accountId}:${id}`;
+  const [initialOverviewOpen] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1280px)").matches
+  );
   const [initialLocation] = useState(() => restoredLocation(locationKey));
   const [requestedStage, setStage] = useState<number | null>(null);
   const [advanced, setAdvanced] = useState(
@@ -588,6 +597,9 @@ export function WritingWorkspace({
   const plan = snapshot.artifacts.find(
     (a) => a.kind === "plan" && a.unitKey === "global"
   );
+  const singleBeat = singleEpisode
+    ? currentDramaticBeat(plan, selectedKey)
+    : undefined;
   const currentOutline = snapshot.artifacts.find(
     (a) => a.kind === "outline" && a.unitKey === selectedKey
   );
@@ -1643,7 +1655,7 @@ export function WritingWorkspace({
           )}
           {!compact && (
             <aside className="border-border bg-card min-w-0 rounded-xl border p-4">
-              <details className="group">
+              <details className="group" open={initialOverviewOpen}>
                 <summary className="cursor-pointer text-sm font-semibold">
                   项目概要
                 </summary>
@@ -1932,6 +1944,16 @@ export function WritingWorkspace({
           )}
           {stage === 3 && (
             <div className="space-y-7">
+              {singleBeat && (
+                <details className="rounded-lg border p-3 text-sm">
+                  <summary className="cursor-pointer font-medium">
+                    本集关键场面
+                  </summary>
+                  <p className="mt-2 leading-relaxed break-words whitespace-pre-line">
+                    {formatDramaticBeat(singleBeat, true)}
+                  </p>
+                </details>
+              )}
               {compact && !savedScript ? (
                 <div className="space-y-3 text-sm">
                   <p>第一稿保存后会显示在这里。已有剧本也可以自己填写。</p>

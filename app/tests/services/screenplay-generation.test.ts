@@ -946,7 +946,7 @@ function staged(
   return ctx;
 }
 it.each([
-  ["plan", plan],
+  ["plan", craftPlan],
   ["outline", outline],
   ["beats", beats],
   ["script", script],
@@ -3513,4 +3513,171 @@ it("制作注不能作为正文事件的唯一证据", async () => {
   vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(revised));
   const failure = await generateWritingArtifact(ctx, config).catch((e) => e);
   expect(failure.issues.join(" ")).toContain("原句证据");
+});
+
+import { dramaticBeat } from "../fixtures/screenplay-craft";
+function craftPlan() {
+  const data = plan();
+  return {
+    ...data,
+    units: data.units.map((u, i) => ({
+      ...u,
+      dramaticBeat: i
+        ? {
+            ...dramaticBeat,
+            eventId: "e2.open",
+            detail: "母亲把门推开",
+            hook: "母女并肩迎客",
+          }
+        : dramaticBeat,
+    })),
+  };
+}
+function withCraft(kind: "outline" | "beats" | "script") {
+  const ctx = staged(kind);
+  const source = ctx.artifacts.find((a) => a.kind === "plan")!;
+  source.content = craftPlan();
+  source.text = formatWritingArtifact("plan", source.content);
+  source.confirmed = true;
+  return ctx;
+}
+it("逐集保留关键动作与关系变化，禁止跨集误绑", async () => {
+  const data = craftPlan();
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(data));
+  const result = await generateWritingArtifact(staged("plan"), config);
+  expect(result.text).toContain(dramaticBeat.detail);
+  expect(result.content.units).toEqual(data.units);
+  data.units[0].dramaticBeat = { ...dramaticBeat, eventId: "e2.open" };
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(data));
+  const error = await generateWritingArtifact(staged("plan"), config).catch(
+    (e) => e
+  );
+  expect(error.issues.join(" ")).toContain("关键场面");
+});
+it.each(["outline", "beats", "script"] as const)(
+  "只把当前集的关键场面交给%s，旧规划、过期规划不冒充当前依据",
+  (kind) => {
+    const ctx = withCraft(kind);
+    const prepared = preflightWritingGeneration(ctx);
+    expect(prepared.built.payload).toMatchObject({ dramaticBeat });
+    expect(prepared.system).toContain("关键场面");
+    ctx.artifacts.find((a) => a.kind === "plan")!.stale = true;
+    expect(preflightWritingGeneration(ctx).built.payload).not.toHaveProperty(
+      "dramaticBeat"
+    );
+    expect(
+      preflightWritingGeneration(staged(kind)).built.payload
+    ).not.toHaveProperty("dramaticBeat");
+  }
+);
+function craftReview() {
+  const ctx = withCraft("script");
+  const data = script();
+  ctx.action = "review";
+  ctx.target = {
+    ...artifact(),
+    id: "script",
+    revisionId: "script-1",
+    kind: "script",
+    unitKey: "e1",
+    text: data.text,
+    content: data,
+  };
+  ctx.artifacts.push(ctx.target);
+  const quote = data.events[0].evidence;
+  const report = {
+    protocol: 2,
+    summary: "核对完成",
+    coveredEpisodes: [1],
+    chains: [],
+    issues: [],
+    dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+      key,
+      status: "PASS",
+      score: 9,
+      reason: "动作可见",
+      evidence: [{ revisionId: "script-1", episode: 1, quote }],
+    })),
+    beatReview: {
+      eventId: dramaticBeat.eventId,
+      verdict: "equivalent",
+      quote,
+      reason: "换了动作，仍由母亲交还钥匙。",
+      repair: "",
+    },
+  };
+  return { ctx, report };
+}
+it("正文独立核对替代表演，必须引用本集正文，不能借用制作注或他集", () => {
+  const { ctx, report } = craftReview();
+  const read = () =>
+    readWritingReviewResponse(JSON.stringify(report), ctx, config.model);
+  expect(read().review?.quality).toMatchObject({
+    beatReview: report.beatReview,
+  });
+  expect(read().review?.status).toBe("pass");
+  report.beatReview.eventId = "e2.open";
+  expect(read).toThrow();
+  report.beatReview.eventId = dramaticBeat.eventId;
+  report.beatReview.quote = "母亲的手仍压住钥匙圈";
+  ctx.target!.text += "\n制作注：" + report.beatReview.quote;
+  expect(read).toThrow();
+});
+it.each([
+  ["weakened", "P2", "pass"],
+  ["broken", "P1", "needs_review"],
+])("场面退化按实际后果分级 %s", (verdict, priority, status) => {
+  const { ctx, report } = craftReview();
+  Object.assign(report.beatReview, {
+    verdict,
+    reason: "母亲没有做决定，转让缺少前提",
+    repair: "让母亲先按住钥匙，拒绝签字",
+  });
+  const result = readWritingReviewResponse(
+    JSON.stringify(report),
+    ctx,
+    config.model
+  );
+  expect(result.review?.status).toBe(status);
+  expect(result.review?.issues).toContainEqual(
+    expect.objectContaining({
+      priority,
+      dimensionKey: "emotion",
+      evidence: report.beatReview.quote,
+      proposedChange: report.beatReview.repair,
+    })
+  );
+});
+
+it("新生成短剧规划必须逐集交付关键场面，解析旧版本仍可原样恢复", async () => {
+  vi.mocked(chatCompletion).mockResolvedValueOnce(JSON.stringify(plan()));
+  const result = await generateWritingArtifact(staged("plan"), config).catch(
+    (e) => e
+  );
+  expect(result.issues.join(" ")).toContain("关键场面");
+});
+it("缺失核对、引用非表演行和虚构依据都不能登记为保留", () => {
+  const { ctx, report } = craftReview();
+  const read = () =>
+    readWritingReviewResponse(JSON.stringify(report), ctx, config.model);
+  const original = ctx.target!.text;
+  for (const line of [
+    "人物：不存在的表演",
+    "道具：不存在的表演",
+    "制作注：不存在的表演",
+    "【分镜提示词】\n△不存在的表演",
+    "分镜：不存在的表演",
+    "2-1 内 日 卧室\n△不存在的表演",
+  ]) {
+    ctx.target!.text = original + "\n" + line;
+    report.beatReview.quote = "不存在的表演";
+    expect(read).toThrow();
+  }
+  expect(() =>
+    readWritingReviewResponse(
+      JSON.stringify({ ...report, beatReview: undefined }),
+      ctx,
+      config.model
+    )
+  ).toThrow();
 });

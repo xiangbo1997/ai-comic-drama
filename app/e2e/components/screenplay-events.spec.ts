@@ -1,3 +1,4 @@
+import { dramaticBeat } from "../../tests/fixtures/screenplay-craft";
 import { expect, test, type Page } from "@playwright/test";
 import { defaultWritingSettings } from "../../src/lib/screenplay/contracts";
 import type {
@@ -29,7 +30,12 @@ function fixture(): WritingSnapshot {
   const plan = {
     title: "老号",
     parts: [{ id: "p1", title: "重开", start: 1, end: 2, goal: "重开老号" }],
-    units: units.map(({ id: _, ...unit }) => unit),
+    units: units.map(({ id: _, ...unit }) => ({
+      ...unit,
+      ...(unit.order === 1 && {
+        dramaticBeat: { ...dramaticBeat, eventId: "e1.event" },
+      }),
+    })),
     storylines: [
       {
         id: "main",
@@ -229,6 +235,8 @@ test("事件侧栏保存同一规划完整原文与结构，稳定ID不变并明
   await page.getByLabel("动作主体", { exact: true }).selectOption("c2");
   await page.getByLabel("事件动作", { exact: true }).fill("把钥匙交回林秀兰");
   await page.getByLabel("事件结果", { exact: true }).fill("林秀兰明确经营边界");
+  await page.getByText("修改这集的关键场面", { exact: true }).click();
+  await page.getByLabel("关键动作", { exact: true }).fill("母亲捏住钥匙圈");
   await page.getByRole("button", { name: "保存事件并锁定规划" }).click();
   await expect.poll(() => calls.patches.length).toBe(1);
   const patch = calls.patches[0];
@@ -241,6 +249,9 @@ test("事件侧栏保存同一规划完整原文与结构，稳定ID不变并明
     typeof fixture
   >["artifacts"][number]["content"];
   expect(JSON.parse(String(patch.text))).toEqual(content);
+  expect(
+    (content.units as { dramaticBeat?: unknown }[])[0].dramaticBeat
+  ).toEqual({ ...dramaticBeat, eventId: "e1.event", detail: "母亲捏住钥匙圈" });
   const events = content.events as Array<Record<string, unknown>>;
   expect(events[0]).toMatchObject({
     id: "e1.event",
@@ -362,3 +373,114 @@ test("未编辑侧栏随远端事件同步，再编辑不会用旧字段覆盖�
     outcome: "远端已确认差额",
   });
 });
+
+for (const width of [375, 1280])
+  test("关键场面随分集显示，保留关系与牵挂 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    await setup(page);
+    await page.getByRole("button", { name: "按单元", exact: true }).click();
+    const card = page
+      .getByRole("button", { name: /拿回钥匙/ })
+      .filter({ hasText: dramaticBeat.detail });
+    await expect(card).toHaveCount(1);
+    for (const part of [
+      dramaticBeat.emotion,
+      dramaticBeat.relationship,
+      dramaticBeat.hook,
+      dramaticBeat.choice,
+      dramaticBeat.propState,
+    ])
+      await expect(card).toContainText(part);
+    await expect(
+      page.getByText(dramaticBeat.detail, { exact: false })
+    ).toHaveCount(1);
+    expect(
+      await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+    ).toBe(true);
+  });
+for (const width of [375, 1280])
+  test("单集正文可核对关键场面与审核原句 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const state = fixture();
+    state.settings.specification = {
+      medium: "short_drama",
+      episodeCount: 1,
+      targetEpisodeSeconds: 90,
+    };
+    state.units = state.units.slice(0, 1);
+    const plan = state.artifacts[1];
+    const quote = "△母亲把手压在钥匙上。";
+    state.artifacts.push({
+      ...plan,
+      kind: "script",
+      id: "script",
+      unitKey: "e1",
+      revisionId: "s1",
+      text: "第一集\n1-1 内 日 后厨\n" + quote + "\n林秀兰：等等。",
+      content: {},
+      review: {
+        id: "r1",
+        action: "review",
+        status: "pass",
+        summary: "动作明确",
+        contentHash: "h",
+        dependenciesHash: "d",
+        model: "review",
+        createdAt: "2026-12-30",
+        readManifest: [],
+        issues: [],
+        dimensions: [
+          {
+            key: "emotion",
+            label: "情绪与爽点",
+            score: 9,
+            status: "PASS",
+            reason: "选择清晰",
+            evidence: [quote],
+          },
+        ],
+        quality: {
+          protocol: 2,
+          revisionId: "s1",
+          version: 1,
+          coveredEpisodes: [1],
+          chains: [],
+          counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+          keyIssueIds: [],
+          repairOrder: [],
+          nextStage: "ready",
+          beatReview: {
+            eventId: "e1.event",
+            quote,
+            reason: "母亲用手拦下了签字",
+            repair: "",
+            verdict: "equivalent",
+          },
+        },
+      },
+    });
+    await page.route("**/api/**", (route) =>
+      route.fulfill({
+        json: route.request().url().endsWith("/writing-1") ? state : [],
+      })
+    );
+    await page.goto("/screenplay.html?stage=script");
+    await expect(page.getByRole("link", { name: "全剧总览" })).toHaveCount(0);
+    await page.getByText("本集关键场面", { exact: true }).click();
+    await expect(
+      page.getByText(dramaticBeat.detail, { exact: false })
+    ).toBeVisible();
+    await page.getByRole("button", { name: "写作过程", exact: true }).click();
+    await page.locator("summary").filter({ hasText: "情绪与爽点" }).click();
+    await expect(page.getByText("母亲用手拦下了签字")).toBeVisible();
+    await page.getByRole("button", { name: "定位关键场面原句" }).click();
+    expect(
+      await page.evaluate(() => {
+        const el = document.activeElement as HTMLTextAreaElement;
+        return el.value.slice(el.selectionStart, el.selectionEnd);
+      })
+    ).toBe(quote);
+    state.artifacts.at(-1)!.review!.quality!.revisionId = "old";
+    await page.reload();
+    await expect(page.getByText("母亲用手拦下了签字")).toHaveCount(0);
+  });

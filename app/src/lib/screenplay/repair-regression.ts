@@ -236,7 +236,8 @@ export function writingRepairRegressions(
   text: string
 ): string[] {
   const { target, artifactKind, settings } = ctx;
-  if (ctx.action !== "revise" || !target) return [];
+  if ((ctx.action !== "revise" && ctx.action !== "polish") || !target)
+    return [];
   const { specification } = settings;
   const shortDrama = specification.medium === "short_drama";
   if (!shortDrama && artifactKind !== "skeleton") return [];
@@ -253,7 +254,22 @@ export function writingRepairRegressions(
   )
     issues.push("修复改动了必须保留的原句，请在原句之外修复");
 
-  if (!shortDrama) return issues;
+  if (!shortDrama || ctx.action === "polish") return issues;
+  if (
+    artifactKind === "plan" &&
+    Array.isArray(target.content.units) &&
+    Array.isArray(content.units)
+  ) {
+    const after = content.units;
+    for (const before of target.content.units)
+      if (
+        before?.dramaticBeat &&
+        !after.some((unit) => unit?.key === before.key && unit.dramaticBeat)
+      )
+        issues.push(
+          "修订丢失第" + before.order + "集的关键场面，请保留本集选择与反应"
+        );
+  }
   if (artifactKind === "skeleton") {
     const count = specification.episodeCount;
     for (const [before, after] of [

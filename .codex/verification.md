@@ -4919,3 +4919,21 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 正式库仅在只读连接下核对工作区及对话。按本版原文定位三处结构证据，预览下一步为第一集大纲。只在内存里模拟补核后的输入，读出规划的 finance、rhythm、production 和骨架的两项待核边界。未对正式工作区保存补核或创建写作任务。
 - eb91fb17f2d60e252de168ed9d919d0eac12aeaf 生产构建完成，108 个静态页面、剧本及资产后台均构建通过。保留 12 条既有的 Turbopack 文件跟踪警告，涉及即梦命令和媒体文件。发布前四类在途任务均为零，备份路径 /backup/ai-comic-eb91fb1-before-20261230T150725Z 已核对为 6e59207。
 - 旧 Web 停止期间健康检查出现 502。新版本启动后 Web、剧本、资产服务均 active，自动重启次数为零，内外网健康返回新版本，公网首页、登录和健康均为 200。只读核实原会话显示“全剧规划已核对，可继续写分集大纲”，三条待核提示各归对应环节。原工作区无活动任务，更新时间保持 14:48:49 UTC，版本 72，预算 33/300。已清理临时构建和缓存，再次请求公网健康正常。
+
+## 2026-12-30 《邓婶给我留了饭》与剧本撰写能力对照
+
+- 基线 5a501df。用户材料仅含全剧梗概、人物和第 1—5 集完整大纲。以现有写作技能、代码及两份存档作品为依据，不推断正文质量或真实留存。
+- 在 app 下运行 ./node_modules/.bin/vitest run tests/lib/story-proposal.test.ts tests/lib/screenplay-contracts.test.ts tests/lib/screenplay-dependencies.test.ts tests/services/screenplay-quality-review.test.ts tests/services/screenplay-generation.test.ts，5 个文件共 173 项通过。
+- 在 app 下用本地 tsx 内存调用 storyFields 与 writingPlanDeviations。五个自拟变化中前三项进入卖点，末项进入情绪承诺。相同主体、对象和结果时替换留汤动作与证据得到零条偏差，改结果得到一条 outcome 偏差。仅验证两函数，不代表独立模型评分。
+- git diff --check 通过。只更新分析与工作记录，未改写作、审核或用户作品，未发起模型生成、持久化及浏览器修订流程。
+
+## 2026-12-30 部分证据审核分流修复
+
+- 文档先行：主文档新增第 4.6 节和 A-106，明确 `unknown` 只阻塞缺少可执行依据的条目，局部有依据的改稿仍可进入导演续修。
+- 定向测试：`pnpm exec vitest run tests/lib/screenplay-contracts.test.ts tests/services/screenplay-quality-review.test.ts tests/services/screenplay-generation.test.ts`，3 个文件、177 项通过。
+- 类型检查：`pnpm type-check` 通过。变更文件 ESLint 和 `git diff --check` 通过。
+- 只读真实状态：第 76 版工作区投影的 `directorDraftRepair` 现在列出节奏和反派动机两条修订，未写入作品、未发起真实文字调用。
+- 尚未完成：本次尚未构建、发布或运行 PostgreSQL/Playwright。作者要求自行验证真实创作对话，不能把定向测试当成真实模型交付。
+- 全量普通单测：`pnpm test`，422 个文件、4604 项通过，1 项跳过。
+- 全量 ESLint：0 个错误，保留既有 `src/services/screenplay/research.ts:266` 未使用参数 warning。
+- PostgreSQL 定向套件未启动，因为当前环境未设置独立临时库 `COMIC_POSTGRES_TEST_URL`，没有使用正式库替代。

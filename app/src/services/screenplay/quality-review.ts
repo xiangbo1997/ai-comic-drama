@@ -327,6 +327,7 @@ type EvidenceSource = {
 
 export function projectQualityReview({
   output,
+  beatReview,
   target,
   sources,
   expectedEpisodes,
@@ -337,6 +338,7 @@ export function projectQualityReview({
   requireExactEvidence = false,
 }: {
   output: QualityReviewOutput;
+  beatReview?: NonNullable<WritingReview["quality"]>["beatReview"];
   target: WritingArtifactSnapshot;
   sources: EvidenceSource[];
   expectedEpisodes: number[];
@@ -520,6 +522,30 @@ export function projectQualityReview({
       episodes,
       crossEpisode,
       acceptance: raw.acceptance,
+    });
+  }
+  // 感染力减弱只供作者勾选，不将其记为阻断写作的缺陷。
+  if (
+    beatReview &&
+    (beatReview.verdict === "broken" || beatReview.verdict === "weakened")
+  ) {
+    const broken = beatReview.verdict === "broken";
+    const episode = expectedEpisodes[0];
+    add({
+      ...(broken ? { status: "FIX_REQUIRED" as const } : {}),
+      dimensionKey: "emotion",
+      priority: broken ? "P1" : "P2",
+      severity: broken ? "warning" : "suggestion",
+      repair: "automatic",
+      location: "第" + episode + "集 · 关键场面",
+      message: beatReview.reason,
+      evidence: beatReview.quote,
+      citations: [
+        { revisionId: target.revisionId, episode, quote: beatReview.quote },
+      ],
+      proposedChange: beatReview.repair,
+      episodes: [episode],
+      acceptance: "关键选择有可见的触发和反应，允许等效表演。",
     });
   }
   for (const issue of validation) {
@@ -737,11 +763,12 @@ export function projectQualityReview({
               (dimension) => dimension.status === "VERIFY_REQUIRED"
             )
           ? "ready_with_verification"
-          : stage === "idea" &&
-              (defects.length ||
-                dimensions.some(
-                  ({ status }) => status === "INSUFFICIENT_EVIDENCE"
-                ))
+          : beatReview?.verdict === "weakened" ||
+              (stage === "idea" &&
+                (defects.length ||
+                  dimensions.some(
+                    ({ status }) => status === "INSUFFICIENT_EVIDENCE"
+                  )))
             ? "ready_with_suggestions"
             : "ready";
   const quality: NonNullable<WritingReview["quality"]> = {
@@ -749,6 +776,7 @@ export function projectQualityReview({
     revisionId: target.revisionId,
     version: target.revisionNumber ?? target.version,
     coveredEpisodes: covered,
+    ...(beatReview ? { beatReview } : {}),
     chains,
     counts: Object.fromEntries(
       QUALITY_PRIORITIES.map((priority) => [

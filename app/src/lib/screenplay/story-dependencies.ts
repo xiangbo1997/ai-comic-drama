@@ -1,3 +1,4 @@
+import { formatDramaticBeat } from "./dramatic-beat";
 import { stableHash } from "@/lib/stable-hash";
 import { WritingEventZ, WritingPlanZ } from "./contracts";
 import { writingPlanningImpact } from "./planning-impact";
@@ -30,7 +31,10 @@ export function formatWritingPlan(data: ReturnType<typeof WritingPlanZ.parse>) {
         `${t.promise}：${t.plantedUnitKey} → ${t.payoffUnitKey ?? "保留"}；${t.reason}`
     ),
     "【分单元规划】",
-    ...data.units.map((u) => `${u.order}. ${u.title} [${u.key}]\n${u.summary}`),
+    ...data.units.map(
+      (u) =>
+        `${u.order}. ${u.title} [${u.key}]\n${u.summary}${u.dramaticBeat ? "\n" + formatDramaticBeat(u.dramaticBeat, u.order === data.units.length) : ""}`
+    ),
     `【终局】${data.ending}`,
   ].join("\n\n");
 }
@@ -117,6 +121,12 @@ export function writingPlanEpisodeInput(
     for (const related of neighbors.get(id) ?? []) relevant.add(related);
   const content = {
     ...plan,
+    // 保留全剧分集摘要，只让因果链上相关事件的场面参与本集版本依赖。
+    units: plan.units.map(({ dramaticBeat, ...u }) =>
+      dramaticBeat && relevant.has(dramaticBeat.eventId)
+        ? { ...u, dramaticBeat }
+        : u
+    ),
     events: plan.events.filter((event) => relevant.has(event.id)),
   };
   const scoped = { content, hash: stableHash({ unitKey, content }) };
@@ -218,6 +228,14 @@ export function writingDependencyImpact(
   } else if (previousPlan) {
     const planImpact = writingPlanningImpact(previous, content);
     planImpact?.changedUnits.forEach((key) => affectedUnits.add(key));
+    for (const row of [
+      ...storyRecords(previous.units),
+      ...storyRecords(content.units),
+    ]) {
+      if (typeof row.key !== "string" || !affectedUnits.has(row.key)) continue;
+      const beat = storyRecords([row.dramaticBeat])[0];
+      if (typeof beat?.eventId === "string") eventIds.add(beat.eventId);
+    }
     changedRecords(previous.threads, content.threads).forEach((row) => {
       stringIds([row.plantedUnitKey, row.payoffUnitKey]).forEach((key) =>
         affectedUnits.add(key)

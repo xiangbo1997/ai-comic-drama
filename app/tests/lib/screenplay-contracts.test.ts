@@ -657,6 +657,93 @@ it("导演补写仅限本版、完整审读、有可定位原句的虚构情节�
   ).toEqual([]);
 });
 
+it("总体unknown时保留完整性待核，但不丢掉有依据的节奏与人物修订", () => {
+  const target = currentOneUnit().artifacts.find((a) => a.kind === "plan")!;
+  const revisionId = target.revisionId;
+  const quote = "儿子：我先拿着。";
+  target.text =
+    "【28—92秒】儿子夺袋、索要戒指。\n" +
+    "【92—120秒】婆婆道歉并托付。\n" +
+    quote;
+  const review = target.review!;
+  review.status = "unknown";
+  review.readManifest = [
+    { id: revisionId, hash: target.contentHash, scope: "full" },
+  ];
+  review.quality = {
+    protocol: 2,
+    version: 1,
+    revisionId,
+    nextStage: "evidence_required",
+    chains: [],
+    coveredEpisodes: [1],
+    repairOrder: [],
+    counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+    keyIssueIds: [],
+  };
+  review.dimensions = [
+    {
+      key: "completeness",
+      label: "故事完整性",
+      status: "INSUFFICIENT_EVIDENCE",
+      score: null,
+      reason: "缺少完整性引文",
+      evidence: [],
+      unlocatedPass: true,
+    },
+  ];
+  review.issues = [
+    {
+      status: "INSUFFICIENT_EVIDENCE",
+      priority: "P0",
+      dimensionKey: "rhythm",
+      location: "28—120秒",
+      severity: "suggestion",
+      message: "当前大纲在120秒内安排过多连续表演节点。",
+      proposedChange:
+        "合并一次重复抢袋，压缩空药瓶动作和部分解释，保留婚戒交接、道歉和托付，删去重复抓袋。",
+      acceptance: "关键选择和结尾仍清晰",
+      evidence: "",
+      citations: [],
+      episodes: [1],
+    },
+    {
+      status: "INSUFFICIENT_EVIDENCE",
+      priority: "P1",
+      dimensionKey: "antagonist",
+      location: "儿子夺袋",
+      severity: "suggestion",
+      message: "儿子的当场目标需要一句可演对白固定。",
+      proposedChange: "让他说明这钱先归自己，再推动索要戒指。",
+      acceptance: "前后动机一致",
+      evidence: quote,
+      citations: [{ revisionId, quote }],
+      episodes: [1],
+    },
+    {
+      status: "VERIFY_REQUIRED",
+      priority: "P2",
+      dimensionKey: "finance",
+      location: "现金",
+      severity: "suggestion",
+      message: "金额和来源留待核对。",
+      proposedChange: "保留整沓现金的虚构设定，不补现实金额。",
+      acceptance: "不编造现实资料",
+      evidence: "现金",
+      citations: [{ revisionId, quote: "现金" }],
+      episodes: [1],
+    },
+  ];
+  const issues = directorDraftIssues(target, review);
+  expect(issues).toHaveLength(2);
+  expect(issues.every((issue) => issue.actionable)).toBe(true);
+  expect(issues.map((issue) => issue.dimensionKey)).toEqual([
+    "rhythm",
+    "antagonist",
+  ]);
+  expect(writingRevisionIssues(target, review)[0].actionable).toBe(false);
+});
+
 it("以能唯一定位的原句恢复部分引号不匹配的审核意见", () => {
   const target = {
     text: "②字幕“第六日晚，启动前交接”。\n返回第七日。建军手机响。",

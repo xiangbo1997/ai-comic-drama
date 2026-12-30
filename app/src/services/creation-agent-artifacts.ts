@@ -307,9 +307,13 @@ export function creationWritingSettings(
     },
     mustKeep:
       "保留用户明确提供的故事、人物关系、背景、结尾要求和必保剧情节点。",
-    avoid:
+    avoid: [
       "不得擅自增加核心人物、改变人物关系或推翻作者明确设定。未说明的细节可合理补充，并标为导演补充。",
-    expression: `${dialogueInstruction} 故事需求审核以当前版本和作者决定为依据。对白引爆矛盾，动作证明真心，反应收住情绪。每句话都应改变局面，避免旁白和重复解释。`,
+      ...(brief.story?.angle?.avoid ?? []),
+    ].join("\n"),
+    expression: brief.story
+      ? `${dialogueInstruction} 对白引爆矛盾，动作证明真心，反应收住情绪。每句话都应改变局面，避免旁白和重复解释。`
+      : `${dialogueInstruction} 故事需求审核以当前版本和作者决定为依据。对白引爆矛盾，动作证明真心，反应收住情绪。每句话都应改变局面，避免旁白和重复解释。`,
     minimize: "减少重复解释、无行动价值的镜头和无法核对的专业断言。",
     aspectRatio: brief.aspectRatio,
     configId,

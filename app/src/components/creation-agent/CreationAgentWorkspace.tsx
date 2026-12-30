@@ -1,4 +1,10 @@
 "use client";
+import { StoryDirectionCard } from "./StoryDirectionCard";
+import {
+  updateAngleMessage,
+  storyChoiceMessage,
+  type StoryAngle,
+} from "@/lib/story-proposal";
 import { TopicResearchCard } from "./TopicResearchCard";
 import type { TopicAction } from "@/lib/creation-research";
 import { DirectorScreening } from "./DirectorScreening";
@@ -229,6 +235,8 @@ function AccountWorkspace({
   const drag = useRef<{ x: number; y: number } | null>(null);
   const retryRequest = useRef<{
     proposalTurnId?: string;
+    proposalNumber?: number;
+    proposalAngle?: StoryAngle;
     message: string;
     choiceReply?: ChoiceReply;
     topicAction?: TopicAction;
@@ -547,7 +555,9 @@ function AccountWorkspace({
     clipSelection?: ClipSelection,
     writingRequest?: AgentWritingRequest,
     topicAction?: TopicAction,
-    proposalTurnId?: string
+    proposalTurnId?: string,
+    proposalAngle?: StoryAngle,
+    proposalNumber?: number
   ) {
     if (!content || sendingRef.current || pending) return;
     const confirming =
@@ -588,6 +598,8 @@ function AccountWorkspace({
     const submission =
       prior?.message === content &&
       prior.proposalTurnId === proposalTurnId &&
+      prior.proposalNumber === proposalNumber &&
+      JSON.stringify(prior.proposalAngle) === JSON.stringify(proposalAngle) &&
       JSON.stringify(prior.topicAction) === JSON.stringify(topicAction) &&
       prior.choiceReply?.asMessage === choiceReply?.asMessage &&
       prior.choiceReply?.optionId === choiceReply?.optionId &&
@@ -608,6 +620,8 @@ function AccountWorkspace({
         : {
             message: content,
             proposalTurnId,
+            proposalAngle,
+            proposalNumber,
             topicAction,
             writingRequest,
             control,
@@ -661,6 +675,9 @@ function AccountWorkspace({
               id: requestId,
               message: content,
               status: "queued",
+              proposalTurnId,
+              proposalAngle,
+              proposalNumber,
               topicAction,
               choiceReply,
               clipSelection,
@@ -2106,31 +2123,75 @@ function AccountWorkspace({
                           ))}
                         {turn.receipt.storyProposal &&
                           snapshot.turns.findLast(
-                            (t) => t.receipt?.storyProposal
+                            (t) =>
+                              t.receipt?.storyProposal ||
+                              !!t.receipt?.writingJobId
                           )?.id === turn.id &&
-                          !run && (
-                            <button
-                              type="button"
-                              className="bg-primary text-primary-foreground mt-3 min-h-11 rounded-lg px-4 py-2 font-medium disabled:opacity-60"
+                          !run &&
+                          (turn.receipt.storyOptions ? (
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              {turn.receipt.storyOptions.map(
+                                (option, index) => (
+                                  <button
+                                    type="button"
+                                    className="min-h-11 rounded-lg border px-3 py-2 disabled:opacity-60"
+                                    key={index}
+                                    disabled={pending || sending || !!readError}
+                                    onClick={() =>
+                                      void send(
+                                        storyChoiceMessage(index + 1),
+                                        undefined,
+                                        undefined,
+                                        undefined,
+                                        undefined,
+                                        undefined,
+                                        undefined,
+                                        turn.id,
+                                        undefined,
+                                        index + 1
+                                      )
+                                    }
+                                  >
+                                    {activeMessage ===
+                                    storyChoiceMessage(index + 1)
+                                      ? "正在保存选择…"
+                                      : "选择方向 " +
+                                        (index + 1) +
+                                        "《" +
+                                        option.title +
+                                        "》"}
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          ) : (
+                            <StoryDirectionCard
+                              key={turn.id}
+                              structured={!!turn.receipt.story}
+                              angle={turn.receipt.story?.angle}
                               disabled={pending || sending || !!readError}
-                              onClick={() =>
+                              activeMessage={activeMessage}
+                              pendingAngle={
+                                snapshot.turns.at(-1)?.proposalTurnId ===
+                                turn.id
+                                  ? snapshot.turns.at(-1)?.proposalAngle
+                                  : undefined
+                              }
+                              submit={(angle) =>
                                 void send(
-                                  "按这个写成剧本",
+                                  angle ? updateAngleMessage : "按这个写成剧本",
                                   undefined,
                                   undefined,
                                   undefined,
                                   undefined,
                                   undefined,
                                   undefined,
-                                  turn.id
+                                  turn.id,
+                                  angle
                                 )
                               }
-                            >
-                              {activeMessage === "按这个写成剧本"
-                                ? "正在提交剧本写作…"
-                                : "按这个写成剧本"}
-                            </button>
-                          )}
+                            />
+                          ))}
                         {turn.receipt.retryDecision &&
                           actionable?.id === turn.id && (
                             <button
@@ -2146,7 +2207,9 @@ function AccountWorkspace({
                                   undefined,
                                   undefined,
                                   undefined,
-                                  turn.proposalTurnId
+                                  turn.proposalTurnId,
+                                  turn.proposalAngle,
+                                  turn.proposalNumber
                                 )
                               }
                             >

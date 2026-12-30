@@ -3650,3 +3650,142 @@ for (const width of [375, 1440]) {
     }
   );
 }
+
+import { craftStory } from "../../tests/fixtures/screenplay-craft";
+for (const width of [375, 1440])
+  test("方案方向修改与开写分开 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "old",
+          message: "讲个故事",
+          status: "ready",
+          receipt: {
+            storyProposal: true,
+            text: "《夜班车》母女重逢",
+            story: craftStory,
+          },
+        },
+      ],
+    };
+    const sent: Record<string, unknown>[] = [];
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        sent.push(body);
+        data.turns.push({
+          id: body.requestId,
+          message: body.message,
+          proposalAngle: body.proposalAngle,
+          proposalTurnId: body.proposalTurnId,
+          status: "processing",
+        });
+        return route.fulfill({ status: 202, json: { id: body.requestId } });
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html?project=new-test");
+    const log = page.getByRole("log");
+    await log.getByRole("button", { name: "调整故事方向" }).click();
+    await log.getByLabel("看点", { exact: true }).fill("一起上车");
+    await log.getByLabel("避开", { exact: true }).fill("说教、旁白");
+    await expect(
+      log.getByRole("button", { name: "按这个写成剧本" })
+    ).toBeDisabled();
+    await log
+      .getByRole("button", { name: "更新故事方案", exact: true })
+      .click();
+    await expect(
+      log.getByRole("button", { name: "正在更新故事方案…" })
+    ).toBeDisabled();
+    await page.reload();
+    await expect(
+      log.getByRole("button", { name: "正在更新故事方案…" })
+    ).toBeDisabled();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      proposalTurnId: "old",
+      proposalAngle: {
+        payoff: ["一起上车"],
+        avoid: ["说教", "旁白"],
+        source: "author",
+      },
+    });
+    data.turns[1] = {
+      ...data.turns[1],
+      status: "ready",
+      receipt: {
+        storyProposal: true,
+        text: "两个人上了夜班车",
+        story: { ...craftStory, angle: data.turns[1].proposalAngle },
+      },
+    };
+    await page.reload();
+    await expect(log.getByText("一起上车", { exact: true })).toBeVisible();
+    await log.getByRole("button", { name: "按这个写成剧本" }).click();
+    await expect.poll(() => sent.length).toBe(2);
+    expect(sent[1].proposalTurnId).toBe(sent[0].requestId);
+    expect(sent[1]).not.toHaveProperty("proposalAngle");
+  });
+
+for (const width of [375, 1440])
+  test("选方向不自动开写 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const other = { ...craftStory, title: "回家", ending: "两个人都下了车" };
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "ideas",
+          message: "来两个方向",
+          status: "ready",
+          receipt: {
+            storyProposal: true,
+            text: "两种方向",
+            storyOptions: [craftStory, other],
+          },
+        },
+      ],
+    };
+    const sent: Record<string, unknown>[] = [];
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        sent.push(body);
+        data.turns.push({
+          id: body.requestId,
+          message: body.message,
+          proposalNumber: body.proposalNumber,
+          proposalTurnId: body.proposalTurnId,
+          status: "ready",
+          receipt: {
+            storyProposal: true,
+            text: "《回家》重新相约",
+            story: other,
+          },
+        });
+        return route.fulfill({ status: 202, json: { id: body.requestId } });
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html?project=new-test");
+    const log = page.getByRole("log");
+    await expect(
+      log.getByRole("button", { name: "按这个写成剧本" })
+    ).toHaveCount(0);
+    await log.getByRole("button", { name: "选择方向 2《回家》" }).click();
+    await expect(
+      log.getByRole("button", { name: "按这个写成剧本" })
+    ).toBeEnabled();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      proposalNumber: 2,
+      proposalTurnId: "ideas",
+    });
+  });

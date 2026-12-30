@@ -1,6 +1,18 @@
 import { dialogueModeInstruction } from "@/lib/creation-agent";
+import { screenplayScenes } from "@/lib/screenplay/scenes";
 import { timingGuidance } from "@/lib/creation-duration";
-import { QualityReviewOutputZ } from "@/lib/screenplay/quality-review";
+import {
+  storyCraft,
+  planningCraft,
+  sceneCraft,
+  reviewCraft,
+  beatReviewInstruction,
+} from "@/lib/screenplay/authoring";
+import { currentDramaticBeat } from "@/lib/screenplay/dramatic-beat";
+import {
+  BeatReviewZ,
+  QualityReviewOutputZ,
+} from "@/lib/screenplay/quality-review";
 import {
   STORY_CONSTRAINT_FIELDS,
   STORY_CREATIVE_FIELDS,
@@ -69,6 +81,7 @@ import {
   writingRevisionIssues,
   WritingSkeletonZ,
   WritingPlanZ,
+  WritingUnitZ,
   WritingOutlineZ,
   WritingBeatsZ,
   WritingScriptZ,
@@ -145,7 +158,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2026-12-30-v24";
+export const WRITING_PROMPT_VERSION = "screenplay-2026-12-30-v25";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -322,6 +335,12 @@ export function validateWritingContent(
     const events = new Set(data.events.map((e) => e.id));
     const eventById = new Map(data.events.map((event) => [event.id, event]));
     for (const unit of data.units)
+      if (
+        unit.dramaticBeat &&
+        eventById.get(unit.dramaticBeat.eventId)?.unitKey !== unit.key
+      )
+        problems.push("第" + unit.order + "集关键场面必须对应本集事件");
+    for (const unit of data.units)
       if (!data.events.some((event) => event.unitKey === unit.key))
         problems.push(`单元${unit.key}缺少关键事件`);
     for (const line of data.storylines) {
@@ -469,7 +488,6 @@ export function validateWritingContent(
       if (!data.events.some((e) => e.id === event.id))
         problems.push(`正文遗漏大纲事件${event.id}`);
     const evidenceBody =
-      ctx.action === "revise" &&
       ctx.settings.specification.medium === "short_drama"
         ? scriptPerformanceText(data.text)
         : data.text;
@@ -776,7 +794,15 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
     ctx.settings.specification.medium === "short_drama"
       ? getWritingAgentProfile(ctx.settings.writingAgentId)
       : undefined;
+  const dramaticBeat =
+    ctx.action !== "parse" &&
+    ctx.action !== "final_review" &&
+    ctx.settings.specification.medium === "short_drama" &&
+    ["outline", "beats", "script"].includes(ctx.artifactKind)
+      ? currentDramaticBeat(getArtifact(ctx, "plan"), ctx.unitKey)
+      : undefined;
   const payload = {
+    ...(dramaticBeat ? { dramaticBeat } : {}),
     ...(writingAgent ? { writingAgent } : {}),
     ...(ctx.action === "skeleton" &&
     workspaceTitle &&
@@ -1314,6 +1340,7 @@ function qualityResult(
           text: [
             string(unit.title),
             string(unit.summary),
+            ...(unit.dramaticBeat ? [JSON.stringify(unit.dramaticBeat)] : []),
             ...events.flatMap((event) => [
               string(event.evidence),
               string(event.action),
@@ -1340,8 +1367,44 @@ function qualityResult(
         (ctx.action === "final_review" || source.id === target.revisionId)
     );
   const availableEpisodes = expectedEpisodes.filter(hasTargetEpisode);
+  const beatReview =
+    ctx.artifactKind === "script" && built.payload.dramaticBeat
+      ? BeatReviewZ.parse(report.beatReview)
+      : undefined;
+  if (beatReview) {
+    const body = scriptPerformanceText(target.text);
+    const found = screenplayScenes(body).some((scene) => {
+      if (scene.episode !== ctx.unit?.order) return false;
+      const lines = scene.text.split("\n");
+      return parseTraditionalScript(scene.text).episodes.some((ep) =>
+        ep.scenes.some((entry) =>
+          entry.lines.some((line) => {
+            const raw = lines[line.line - 1]?.trim();
+            return (
+              raw?.includes(beatReview.quote) &&
+              (line.kind === "action"
+                ? raw.startsWith("△")
+                : isScriptSpeech(line) &&
+                  !/^(出场人物|主要道具|预计时长|分镜|镜头|字幕|人物表|道具表|说明|地点)/u.test(
+                    line.speaker ?? ""
+                  ))
+            );
+          })
+        )
+      );
+    });
+    if (
+      !found ||
+      target.unitKey !== ctx.unitKey ||
+      beatReview.eventId !== built.payload.dramaticBeat?.eventId ||
+      !!beatReview.repair !==
+        ["weakened", "broken"].includes(beatReview.verdict)
+    )
+      throw new Error("关键场面未能核对本集事件、表演原句或改法，请重新审核。");
+  }
   const result = projectQualityReview({
     output,
+    beatReview,
     target,
     sources,
     expectedEpisodes,
@@ -1918,7 +1981,9 @@ function prepareWritingContext(
           })
         : isReview
           ? usesQualityReview(ctx)
-            ? QualityReviewOutputZ
+            ? built.payload.dramaticBeat && ctx.artifactKind === "script"
+              ? QualityReviewOutputZ.extend({ beatReview: BeatReviewZ })
+              : QualityReviewOutputZ
             : doctorApplies
               ? StoryDoctorReviewOutputZ
               : WritingReviewOutputZ
@@ -2033,10 +2098,41 @@ function prepareWritingContext(
       : "";
   const systemBase =
     ctx.artifactKind === "idea" ? REQUIREMENTS_SYSTEM_BASE : SYSTEM_BASE;
+  const craft = isReview
+    ? reviewCraft +
+      (built.payload.dramaticBeat && ctx.artifactKind === "script"
+        ? beatReviewInstruction
+        : "")
+    : [
+        storyCraft,
+        ctx.artifactKind === "plan" && !ctx.repairSelection
+          ? planningCraft
+          : "",
+        ["script", "beats", "outline"].includes(ctx.artifactKind)
+          ? sceneCraft
+          : "",
+        built.payload.dramaticBeat
+          ? "依照本集 dramaticBeat 安排关键场面。修订或润色时保留关键反应，允许等效表演，作者指定原句照留。"
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+  // 新规划生成时明确每集的必填结构，解析历史版本和局部改稿仍沿用原稿结构。
+  const requestedSchema =
+    shortDrama && ctx.action === "plan"
+      ? WritingPlanZ.required({ continuityRecords: true }).extend({
+          units: z
+            .array(WritingUnitZ.required({ dramaticBeat: true }))
+            .min(1)
+            .max(300),
+        })
+      : schema;
   const performance =
     ctx.settings.specification.medium === "short_drama" &&
     ctx.action !== "parse"
       ? "\n" +
+        craft +
+        "\n" +
         dialogueModeInstruction(ctx.settings.storyBrief?.dialogueMode) +
         (ctx.artifactKind === "script" &&
         !isReview &&
@@ -2045,7 +2141,7 @@ function prepareWritingContext(
           : "") +
         "先确定人物要什么、怕失去什么、谁出于什么压力阻止。用选择改变局面，转折写出人物得知了什么。单集结尾兑现开场，不另起悬念。需求、故事结构阶段不以精确台词、秒数或镜头作为返修依据；正文检查冗长对白、动作和反应；终审核对道具换手、因果与时长。"
       : "";
-  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${carryInstruction}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
+  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${carryInstruction}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(requestedSchema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
   return { built, schema, isReview, system, reviewSkill };
 }
 
@@ -2641,6 +2737,12 @@ export function readWritingDraftResponse(
     }
   }
   const problems = validateWritingContent(ctx.artifactKind, content, ctx);
+  if (ctx.action === "plan" && shortDrama)
+    for (const unit of array(content.units).map(object))
+      if (!unit.dramaticBeat)
+        problems.push(
+          "第" + unit.order + "集缺少关键场面，请补足本集选择、动作和结果。"
+        );
   if (
     ctx.action === "revise" &&
     ctx.artifactKind === "plan" &&

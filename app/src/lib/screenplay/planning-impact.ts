@@ -27,6 +27,9 @@ export function writingPlanningImpact(
   };
   const unitKeys = changed(left.units, right.units, (row) => row.key);
   const eventIds = changed(left.events, right.events, (row) => row.id);
+  for (const unit of [...left.units, ...right.units])
+    if (unitKeys.has(unit.key) && unit.dramaticBeat)
+      eventIds.add(unit.dramaticBeat.eventId);
   const changes = [...left.events, ...right.events].filter((event) =>
     eventIds.has(event.id)
   );
@@ -115,6 +118,27 @@ export function isScopedPlanningEventEdit(
   const original = before.data.events[index];
   const edited = after.data.events[index];
   const known = new Set(characters.map((character) => character?.id));
+  const originalUnit = before.data.units.find(
+    (u) => u.key === original?.unitKey
+  );
+  const replacement = after.data.units.find((u) => u.key === original?.unitKey);
+  const changedBeat =
+    stableHash(originalUnit?.dramaticBeat) !==
+    stableHash(replacement?.dramaticBeat);
+  // 只允许随所选事件修改已绑定的场面。还原该场面和事件后，其他字段须和父版本一致。
+  if (
+    changedBeat &&
+    (originalUnit?.dramaticBeat?.eventId !== eventId ||
+      replacement?.dramaticBeat?.eventId !== eventId)
+  )
+    return false;
+  const units = current.units as Record<string, unknown>[];
+  if (
+    changedBeat &&
+    stableHash(replacement?.dramaticBeat) !==
+      stableHash(units.find((u) => u.key === original.unitKey)?.dramaticBeat)
+  )
+    return false;
   return (
     !!original &&
     edited?.id === eventId &&
@@ -122,9 +146,16 @@ export function isScopedPlanningEventEdit(
     before.data.events.filter((event) => event.id === eventId).length === 1 &&
     [edited.actorId, ...edited.characterIds].every((id) => known.has(id)) &&
     stableHash(edited) === stableHash(events[index]) &&
-    stableHash(original) !== stableHash(edited) &&
+    (changedBeat || stableHash(original) !== stableHash(edited)) &&
     stableHash({
       ...current,
+      units: changedBeat
+        ? units.map((u) =>
+            u.key === original.unitKey
+              ? { ...u, dramaticBeat: originalUnit?.dramaticBeat }
+              : u
+          )
+        : units,
       events: events.map((event, at) =>
         at === index ? oldEvents[index] : event
       ),

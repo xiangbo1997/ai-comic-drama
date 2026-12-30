@@ -99,6 +99,8 @@ export type CreationReceipt = {
   acceptsRequest?: boolean;
   retryDecision?: boolean;
   storyProposal?: boolean;
+  storyOptions?: import("./story-proposal").StoryProposal[];
+  storySources?: import("./creation-agent").CreationBrief["storySources"];
   story?: import("./story-proposal").StoryProposal;
   candidate?: {
     id: string;
@@ -216,6 +218,8 @@ export type CreationTurn = {
   /** 续答失败时保留实际发送的短指令，编辑时还原完整问题。 */
   retryMessage?: string;
   proposalTurnId?: string;
+  proposalNumber?: number;
+  proposalAngle?: import("./story-proposal").StoryAngle;
   status: "queued" | "processing" | "ready" | "failed";
   longRunning?: boolean;
   elapsedSeconds?: number;

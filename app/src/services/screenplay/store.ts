@@ -144,7 +144,9 @@ export async function syncWritingPlanUnits(
       data: { order: -100000 - index },
     });
   }
-  for (const unit of units) {
+  // 关键场面归属于规划版本，单元索引表只同步原有导航字段。
+  for (const { key, order, title, unitType, parentKey, summary } of units) {
+    const unit = { key, order, title, unitType, parentKey, summary };
     await tx.writingUnit.upsert({
       where: { workspaceId_key: { workspaceId, key: unit.key } },
       create: { workspaceId, ...unit },

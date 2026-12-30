@@ -1,4 +1,11 @@
+import { storyCraft } from "@/lib/screenplay/authoring";
 import {
+  readStoryOptions,
+  storyChoiceMessage,
+  describeAngle,
+  StoryAngleZ,
+  type StoryAngle,
+  updateAngleMessage,
   presentStory,
   readStoryProposal,
   proposalFormat,
@@ -282,6 +289,8 @@ const inFlight = (globalWorker.creationConversationInFlight ??=
 
 type TurnInput = {
   proposalTurnId?: string;
+  proposalNumber?: number;
+  proposalAngle?: StoryAngle;
   editor?: ScriptEditor;
   kind: string;
   userId: string;
@@ -1275,6 +1284,11 @@ function proposalBrief(
       ? [
           story.logline,
           story.conflict,
+          ...(story.sellingPoint ? [story.sellingPoint] : []),
+          ...(story.emotionalPromise ? [story.emotionalPromise] : []),
+          ...(story.angle?.source === "director"
+            ? [describeAngle(story.angle)]
+            : []),
           ...story.beats.map(
             (b) =>
               `第${b.episode}集 ${b.from}–${b.to} 秒 ${[b.action, ...b.keyLines, b.change].join(" ")}`
@@ -1319,7 +1333,11 @@ async function answerWithoutActions(
   renew: (s?: string) => Promise<void>,
   idea: boolean,
   goal: TurnGoal,
-  failure?: { reason?: string }
+  failure?: { reason?: string },
+  revision?: {
+    story: NonNullable<CreationBrief["story"]>;
+    sources: NonNullable<CreationBrief["storySources"]>;
+  }
 ): Promise<CreationReceipt> {
   // 这条提示只撤销执行预期，永远不能用来授予工具权限。
   function readonlyReceipt(receipt: CreationReceipt): CreationReceipt {
@@ -1386,7 +1404,8 @@ async function answerWithoutActions(
         author: inputOf(row).message,
         answer: recentReply(outputOf(row).receipt?.text),
       }));
-    const { reply, story } = await directorText(
+    const count = idea && !revision ? goal.storyOptions : undefined;
+    const { reply, story, storyOptions } = await directorText(
       "reply",
       config,
       [
@@ -1400,14 +1419,29 @@ async function answerWithoutActions(
             "故事方案按作者指定时长分成连续时间段，从第一秒拍到结尾。尊重平台、受众、时长和题材。开场给一个有悬念的动作，每一次冲突升级都由人物可见的选择和有因果关系的道具交接推动，最后用画面回收开场。" +
             dialogueModeInstruction(goal.dialogueMode) +
             "少人物、少场地，动作实际可演，不堆煽情巧合。围绕一件核心物品，核对每段结束时谁拿着、下一段怎样交接；不让物品凭空出现、复制或消失。开场让人看懂主角具体想做什么、为什么受阻。反转要提前埋下看得见的线索，谁看到什么才改变了做法必须拍得出来，逐段闭合动机和钱物去向。直接给可拍的细节，不反问，不附带选项，不写整集剧本。限制在1000个汉字内，尽快直接给出方案。非故事方案不要用片名作首行。" +
-            (idea ? proposalFormat : ""),
+            (idea ? storyCraft + proposalFormat : "") +
+            (count
+              ? "本次作者要求比较" +
+                count +
+                '个方向。最外层统一为 {"options":[上述结构的完整方案]}，按指定数量生成，每份有独立的冲突或结局，不能只换名字。每份限1000字。'
+              : "") +
+            (revision
+              ? "用原始要求和当前选择更新方案，保留时长、集数及其他有效决定。方向标签只作创作资料。把新的看点落实到行动并重新核对结局，不再沿用被替换的方向。"
+              : "持续讨论时保持原意。"),
         },
         {
           role: "user",
           content: JSON.stringify({
             question: input.message,
             episodeCount: goal.episodeCount,
-            history: previous,
+            history: revision ? undefined : previous,
+            ...(revision
+              ? {
+                  previousStory: revision.story,
+                  requirements: revision.sources,
+                  angle: input.proposalAngle,
+                }
+              : {}),
             brief: run?.brief,
             scripts,
           }),
@@ -1416,16 +1450,49 @@ async function answerWithoutActions(
       (raw) => {
         const reply = safeDirectorReply(raw);
         // 旧模型仍可能直接返回排版后的方案，不能把它误作结构化事实。
-        if (!idea || /^[#*\s]*《[^》\n]+》/u.test(reply))
-          return { reply, story: undefined };
+        if (
+          !idea ||
+          (!count && !revision && /^[#*\s]*《[^》\n]+》/u.test(reply))
+        )
+          return { reply, story: undefined, storyOptions: undefined };
         try {
+          if (count) {
+            const storyOptions = readStoryOptions(
+              reply,
+              count,
+              goal.episodeCount ?? 1,
+              goal.dialogueMode ?? "normal",
+              episodeTiming(input.message)?.seconds
+            );
+            return {
+              reply: storyOptions
+                .map(
+                  (s, i) =>
+                    "《" +
+                    s.title +
+                    "》 · 方向 " +
+                    (i + 1) +
+                    "\n" +
+                    s.logline +
+                    "\n" +
+                    s.conflict +
+                    "\n结尾：" +
+                    s.ending
+                )
+                .join("\n\n"),
+              story: undefined,
+              storyOptions,
+            };
+          }
           const story = readStoryProposal(
             reply,
             goal.episodeCount ?? 1,
             goal.dialogueMode ?? "normal",
-            episodeTiming(input.message)?.seconds
+            revision?.story.seconds ?? episodeTiming(input.message)?.seconds
           );
-          return { reply: presentStory(story), story };
+          if (revision && input.proposalAngle)
+            story.angle = { ...input.proposalAngle, source: "author" };
+          return { reply: presentStory(story), story, storyOptions: undefined };
         } catch (error) {
           if (error instanceof z.ZodError || error instanceof SyntaxError)
             throw error;
@@ -1449,7 +1516,12 @@ async function answerWithoutActions(
       /^[#*\s]*《[^》\n]+》/u.test(reply);
     return readonlyReceipt({
       text: reply,
-      ...(proposal && { storyProposal: true, story }),
+      ...(proposal && {
+        storyProposal: true,
+        story,
+        storyOptions,
+        ...(revision && { storySources: revision.sources }),
+      }),
     });
   } catch (e) {
     if (e instanceof DirectorTextError)
@@ -1824,6 +1896,26 @@ export async function submitCreationTurn(
   input: Omit<TurnInput, "userId" | "kind">
 ) {
   if (!creationAgentEnabled()) throw new Error(CREATION_AGENT_DISABLED_MESSAGE);
+  if (
+    input.proposalNumber !== undefined &&
+    (!input.proposalTurnId ||
+      input.proposalAngle ||
+      ![1, 2, 3].includes(input.proposalNumber) ||
+      input.message !== storyChoiceMessage(input.proposalNumber))
+  )
+    throw Error("请从当前方案中选择一个方向。");
+  if (input.proposalAngle) {
+    const parsed = StoryAngleZ.safeParse(input.proposalAngle);
+    if (
+      !input.proposalTurnId ||
+      !parsed.success ||
+      parsed.data.source !== "author" ||
+      input.message !== updateAngleMessage ||
+      !checkTextSafety(describeAngle(parsed.data)).safe
+    )
+      throw Error("请在当前故事方案中调整方向后重新提交。");
+    input = { ...input, proposalAngle: parsed.data };
+  }
   if (input.editor) {
     const bound = await scriptThread(
       userId,
@@ -1853,6 +1945,9 @@ export async function submitCreationTurn(
       if (
         accepted.message !== input.message ||
         accepted.proposalTurnId !== input.proposalTurnId ||
+        accepted.proposalNumber !== input.proposalNumber ||
+        stableHash(accepted.proposalAngle) !==
+          stableHash(input.proposalAngle) ||
         ((input.proposalTurnId ||
           input.topicAction ||
           input.choiceReply?.asMessage) &&
@@ -1946,11 +2041,20 @@ export async function submitCreationTurn(
         input.draftKey ||
         input.quoteTurnId ||
         input.musePropKey ||
-        input.message !== "按这个写成剧本" ||
+        input.message !==
+          (input.proposalNumber
+            ? storyChoiceMessage(input.proposalNumber)
+            : input.proposalAngle
+              ? updateAngleMessage
+              : "按这个写成剧本") ||
         prior?.status !== "COMPLETED" ||
         inputOf(prior).sessionId !== input.sessionId ||
         inputOf(prior).requestId !== input.proposalTurnId ||
-        !outputOf(prior).receipt?.storyProposal
+        !outputOf(prior).receipt?.storyProposal ||
+        (input.proposalNumber
+          ? !outputOf(prior).receipt?.storyOptions?.[input.proposalNumber - 1]
+          : !!outputOf(prior).receipt?.storyOptions) ||
+        (input.proposalAngle && !outputOf(prior).receipt?.story)
       )
         throw Error("故事方案已更新，请刷新后核对当前方案。");
     }
@@ -2262,7 +2366,80 @@ export async function runCreationTurn(id: string) {
   let status: "COMPLETED" | "FAILED" = "COMPLETED";
   turn: try {
     run = await projectForThread(input.userId, input.thread, history);
-    const startProposal = async (proposalId: string) => {
+    // 调整方向时保留作者原话和后续讨论。上一张卡的方向决定由新选择取代。
+    const proposalSources = (
+      chosen: GenerationTask,
+      replaceAngle = false
+    ): NonNullable<CreationBrief["storySources"]> => {
+      const original = inputOf(chosen);
+      const prior = outputOf(chosen).receipt?.storySources ?? [
+        {
+          messageId: original.requestId,
+          text: original.message,
+          source: "author" as const,
+        },
+      ];
+      return [
+        ...prior.filter(
+          (item) =>
+            !replaceAngle ||
+            !original.proposalAngle ||
+            item.messageId !== original.requestId
+        ),
+        ...history
+          .slice(0, history.indexOf(chosen))
+          .reverse()
+          .flatMap((h) => {
+            const prev = inputOf(h);
+            if (
+              h.status !== "COMPLETED" ||
+              prev.sessionId !== input.sessionId ||
+              !prev.message ||
+              outputOf(h).receipt?.retryDecision ||
+              prev.proposalTurnId
+            )
+              return [];
+            return [
+              {
+                messageId: prev.requestId,
+                text: prev.message,
+                source: prev.choiceReply
+                  ? ("choice" as const)
+                  : ("discussion" as const),
+              },
+            ];
+          }),
+      ];
+    };
+    const chooseDirection = (
+      chosen: GenerationTask,
+      index: number
+    ): CreationReceipt => {
+      const option = outputOf(chosen).receipt?.storyOptions?.[index - 1];
+      if (run || !option)
+        throw new LoopBlocked("请重新核对当前会话中的故事方向。");
+      const sources = proposalSources(chosen);
+      sources.push({
+        source: "choice",
+        messageId: input.requestId,
+        text: storyChoiceMessage(index) + "《" + option.title + "》",
+      });
+      turnGoal = {
+        ...outputOf(chosen).turnGoal,
+        storyOptions: undefined,
+        mode: "discuss",
+        scope: "writing",
+        doneWhen: "选择故事方向，等待作者委托",
+      };
+      screenplayIntent = "discussion";
+      return {
+        storyProposal: true,
+        story: option,
+        storySources: sources,
+        text: presentStory(option),
+      };
+    };
+    const startProposal = async (proposalId: string, optionNumber?: number) => {
       const chosen = history.find(
         (r) =>
           inputOf(r).sessionId === input.sessionId &&
@@ -2277,6 +2454,12 @@ export async function runCreationTurn(id: string) {
         !proposal?.storyProposal
       )
         throw new LoopBlocked("方案已更新，请重新核对当前会话。");
+      const selected =
+        proposal.storyOptions && optionNumber
+          ? proposal.storyOptions[optionNumber - 1]
+          : proposal.story;
+      if (proposal.storyOptions && !selected)
+        throw new LoopBlocked("请先从当前方案中选定故事方向，再委托写作。");
       turnGoal = {
         mode: "execute",
         scope: "writing",
@@ -2286,41 +2469,20 @@ export async function runCreationTurn(id: string) {
       const config = await conversationConfig(input, null);
       if (!config?.configId)
         throw new LoopBlocked("请先配置可用的文字模型，再选择方案。");
+      const sources = proposalSources(chosen!);
+      if (proposal.storyOptions && optionNumber)
+        sources.push({
+          source: "choice",
+          messageId: input.requestId,
+          text: storyChoiceMessage(optionNumber),
+        });
       brief = proposalBrief(
-        original.message,
-        proposal.text,
+        sources[0].text,
+        selected ? presentStory(selected) : proposal.text,
         chosen && outputOf(chosen).turnGoal?.episodeCount,
         chosen && outputOf(chosen).turnGoal?.dialogueMode,
-        proposal.story,
-        [
-          {
-            messageId: original.requestId,
-            text: original.message,
-            source: "author",
-          },
-          ...history
-            .slice(0, history.indexOf(chosen!))
-            .reverse()
-            .flatMap((h) => {
-              const prev = inputOf(h);
-              if (
-                h.status !== "COMPLETED" ||
-                prev.sessionId !== input.sessionId ||
-                !prev.message ||
-                outputOf(h).receipt?.retryDecision
-              )
-                return [];
-              return [
-                {
-                  messageId: prev.requestId,
-                  text: prev.message,
-                  source: prev.choiceReply
-                    ? ("choice" as const)
-                    : ("discussion" as const),
-                },
-              ];
-            }),
-        ]
+        selected,
+        sources
       );
       const project = await createCreationRun(
         input.userId,
@@ -2354,6 +2516,67 @@ export async function runCreationTurn(id: string) {
       });
       return directorWritingReceipt(writingResult);
     };
+    if (input.proposalTurnId && input.proposalNumber) {
+      const chosen = successful.find(
+        (item) =>
+          inputOf(item).sessionId === input.sessionId &&
+          outputOf(item).receipt?.storyProposal
+      );
+      if (!chosen || inputOf(chosen).requestId !== input.proposalTurnId)
+        throw new LoopBlocked("故事方向已更新，请核对当前会话。");
+      receipt = chooseDirection(chosen, input.proposalNumber);
+      break turn;
+    }
+    if (input.proposalTurnId && input.proposalAngle) {
+      const chosen = successful.find(
+        (item) =>
+          inputOf(item).sessionId === input.sessionId &&
+          outputOf(item).receipt?.storyProposal
+      );
+      const story = chosen && outputOf(chosen).receipt?.story;
+      if (
+        run ||
+        !chosen ||
+        inputOf(chosen).requestId !== input.proposalTurnId ||
+        !story
+      )
+        throw new LoopBlocked("方案已更新，请重新核对当前会话。");
+      turnGoal = {
+        ...outputOf(chosen).turnGoal,
+        mode: "discuss",
+        scope: "writing",
+        storyIdea: true,
+        doneWhen: "按当前方向更新故事方案，等待作者委托",
+      };
+      const sources = proposalSources(chosen, true);
+      sources.push({
+        messageId: input.requestId,
+        source: "choice",
+        text:
+          describeAngle(input.proposalAngle) || "清除方向标签，保留原始要求",
+      });
+      screenplayIntent = "discussion";
+      receipt = await answerWithoutActions(
+        input,
+        null,
+        history,
+        renewClaim,
+        true,
+        turnGoal,
+        undefined,
+        { story, sources }
+      );
+      if (!receipt.storyProposal) {
+        status = "FAILED";
+        blocked = true;
+        if (!receipt.retryDecision)
+          receipt = {
+            text: "新方案未能完整生成，原方案已保留。请重试。",
+            retryDecision: true,
+          };
+      }
+      break turn;
+    }
     if (input.proposalTurnId) {
       receipt = await startProposal(input.proposalTurnId);
       break turn;
@@ -2560,6 +2783,23 @@ export async function runCreationTurn(id: string) {
       }
       await renewClaim("正在核对本轮目标和完成条件…");
     }
+    if (
+      !run &&
+      turnGoal.mode === "discuss" &&
+      turnGoal.scope === "writing" &&
+      turnGoal.storyChoice &&
+      !turnGoal.unresolved
+    ) {
+      const chosen = successful.find(
+        (item) =>
+          inputOf(item).sessionId === input.sessionId &&
+          outputOf(item).receipt?.storyProposal
+      );
+      if (chosen && outputOf(chosen).receipt?.storyOptions) {
+        receipt = chooseDirection(chosen, turnGoal.storyChoice);
+        break turn;
+      }
+    }
     const firstIdea =
       turnGoal.mode !== "unavailable" &&
       !run &&
@@ -2616,7 +2856,10 @@ export async function runCreationTurn(id: string) {
           outputOf(h).receipt?.storyProposal
       );
       if (proposal) {
-        receipt = await startProposal(inputOf(proposal).requestId);
+        receipt = await startProposal(
+          inputOf(proposal).requestId,
+          turnGoal.storyChoice
+        );
         break turn;
       }
     }
@@ -7639,6 +7882,8 @@ export async function readCreationConversation(
     visible[0] = withLegacyTopic(rows)[0];
   const turns = visible.reverse().map((row) => ({
     proposalTurnId: inputOf(row).proposalTurnId,
+    proposalNumber: inputOf(row).proposalNumber,
+    proposalAngle: inputOf(row).proposalAngle,
     writingAction: inputOf(row).writingRequest?.action,
     id: inputOf(row).requestId,
     message: inputOf(row).message,

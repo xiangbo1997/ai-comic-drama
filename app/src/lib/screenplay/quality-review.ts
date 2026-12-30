@@ -143,7 +143,16 @@ export const QualityReviewOutputZ = z.object({
 export type QualityReviewOutput = z.infer<typeof QualityReviewOutputZ>;
 export type QualityCitation = z.infer<typeof citation>;
 export type QualityChain = QualityReviewOutput["chains"][number];
+export const BeatReviewZ = z.object({
+  eventId: z.string().trim().min(1).max(200),
+  verdict: z.enum(["kept", "equivalent", "weakened", "broken"]),
+  quote: z.string().trim().min(2).max(600),
+  reason: z.string().trim().min(1).max(600),
+  repair: z.string().trim().max(600),
+});
+export type BeatReview = z.infer<typeof BeatReviewZ>;
 export interface WritingQualityReport {
+  beatReview?: BeatReview;
   protocol: 2;
   revisionId: string;
   version: number;

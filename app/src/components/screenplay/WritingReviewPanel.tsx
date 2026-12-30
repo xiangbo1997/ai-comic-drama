@@ -102,6 +102,15 @@ export function WritingReviewPanel({
           return matching.length === 1 ? matching[0].key : dimensions[0]?.key;
         })
       : undefined;
+  const stale =
+    artifact.stale ||
+    review?.status === "stale" ||
+    review?.contentHash !== artifact.contentHash ||
+    review?.dependenciesHash !== artifact.dependenciesHash;
+  const beat =
+    !stale && quality?.revisionId === artifact.revisionId
+      ? quality?.beatReview
+      : undefined;
   const dimensionCards = (
     <div className="grid items-start gap-2 sm:grid-cols-2">
       {dimensions.map((dimension) => {
@@ -135,6 +144,34 @@ export function WritingReviewPanel({
             </summary>
             <div className="space-y-2 px-3 pb-3">
               <p className="leading-relaxed">{dimension.reason}</p>
+              {dimension.key === "emotion" && beat && (
+                <div className="bg-secondary/40 space-y-2 rounded-md p-2">
+                  <p className="font-medium">
+                    关键场面 ·{" "}
+                    {
+                      {
+                        kept: "保留了关键反应",
+                        equivalent: "换了演法，意思仍在",
+                        weakened: "可以加强",
+                        broken: "需要补足人物选择的依据",
+                      }[beat.verdict]
+                    }
+                  </p>
+                  <p>{beat.reason}</p>
+                  <blockquote className="border-primary/30 border-l-2 pl-2">
+                    {beat.quote}
+                  </blockquote>
+                  {onLocate && artifact.text.includes(beat.quote) && (
+                    <button
+                      type="button"
+                      className="min-h-9 underline"
+                      onClick={() => onLocate(beat.quote)}
+                    >
+                      定位关键场面原句
+                    </button>
+                  )}
+                </div>
+              )}
               {dimension.weight === 2 && (
                 <p className="text-muted-foreground text-xs">
                   本阶段重点，评分权重 ×2
@@ -191,11 +228,7 @@ export function WritingReviewPanel({
         {dimensionCards}
       </section>
     );
-  const stale =
-    artifact.stale ||
-    review.status === "stale" ||
-    review.contentHash !== artifact.contentHash ||
-    review.dependenciesHash !== artifact.dependenciesHash;
+
   const assessed = dimensions.filter(
     (d) =>
       ["assessed", "PASS", "FIX_REQUIRED"].includes(d.status) &&

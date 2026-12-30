@@ -449,7 +449,20 @@ export const WritingSkeletonZ = z.object({
     .optional(),
   promise: text.min(1).max(2000),
 });
+const beatField = text.min(1).max(400);
+export const DramaticBeatZ = z.object({
+  eventId: id,
+  cause: beatField,
+  choice: beatField,
+  emotion: beatField,
+  relationship: beatField,
+  detail: beatField,
+  propState: text.max(400),
+  hook: beatField,
+});
+export type DramaticBeat = z.infer<typeof DramaticBeatZ>;
 export const WritingUnitZ = z.object({
+  dramaticBeat: DramaticBeatZ.optional(),
   key: id,
   order: z.number().int().positive(),
   title: text.min(1).max(200),
@@ -1167,6 +1180,58 @@ export function writingRevisionIssues(
   });
 }
 
+const directorCreativeDimensions = new Set([
+  "character",
+  "antagonist",
+  "causality",
+  "emotion",
+  "completeness",
+]);
+
+/**
+ * 结构阶段的节奏意见有时没有一个可逐字引用的句子，但审核已经给出
+ * 当前集的节点范围和合并/压缩方案。这类意见可以交给导演重新读取当前稿，
+ * 不能把它和金额、读演或制作等待核事项混在一起阻塞整条写作链。
+ */
+function isStructuredRhythmRepair(
+  artifact: WritingArtifactSnapshot,
+  issue: ReturnType<typeof writingRevisionIssues>[number]
+) {
+  if (
+    !["plan", "outline", "beats"].includes(artifact.kind) ||
+    issue.dimensionKey !== "rhythm" ||
+    issue.status !== "INSUFFICIENT_EVIDENCE" ||
+    issue.severity !== "suggestion" ||
+    issue.followUp ||
+    issue.crossEpisode ||
+    !issue.proposedChange.trim()
+  )
+    return false;
+  const text = [issue.message, issue.location, issue.proposedChange].join(" ");
+  // 只接受明确的结构动作，避免把泛泛的“加强节奏”当成自动改稿依据。
+  return (
+    /(?:合并|压缩|删去|删除|保留)/u.test(text) &&
+    /(?:节点|动作|场|段|重复|秒)/u.test(text)
+  );
+}
+
+function isEvidenceBackedCreativeSuggestion(
+  artifact: WritingArtifactSnapshot,
+  issue: ReturnType<typeof writingRevisionIssues>[number]
+) {
+  return (
+    issue.status === "INSUFFICIENT_EVIDENCE" &&
+    issue.severity === "suggestion" &&
+    (issue.priority === "P0" || issue.priority === "P1") &&
+    directorCreativeDimensions.has(issue.dimensionKey ?? "") &&
+    !!issue.proposedChange.trim() &&
+    issue.matched.length > 0 &&
+    !!issue.citations?.some(
+      (citation) => citation.revisionId === artifact.revisionId
+    )
+  );
+}
+
 // 复审可能把多条引文中的一条判为失配。已核对的本版引文仍可用于补写虚构情节，
 // 不能据此认定原情节已经成立，也不替作者决定事实、金额、权属或创作方向。
 export function directorDraftIssues(
@@ -1202,21 +1267,23 @@ export function directorDraftIssues(
     )
   )
     return [];
-  const issues = writingRevisionIssues(target, review).filter(
-    (i) => !i.followUp && i.status !== "VERIFY_REQUIRED"
-  );
-  const creative = new Set([
-    "character",
-    "antagonist",
-    "causality",
-    "emotion",
-    "completeness",
-  ]);
+  const issues = writingRevisionIssues(target, review)
+    .filter((i) => !i.followUp && i.status !== "VERIFY_REQUIRED")
+    .map((issue) => ({
+      ...issue,
+      // 导演续修可消费两类“总体 unknown 但局部有依据”的意见。
+      // 普通作者修订仍保留原来的建议勾选行为。
+      actionable:
+        issue.actionable ||
+        isEvidenceBackedCreativeSuggestion(target, issue) ||
+        isStructuredRhythmRepair(target, issue),
+    }));
   if (
     !issues.length ||
     review.dimensions.some(
       (d) =>
         d.status === "INSUFFICIENT_EVIDENCE" &&
+        !d.unlocatedPass &&
         !issues.some((i) => i.dimensionKey === d.key)
     ) ||
     issues.some(
@@ -1227,7 +1294,7 @@ export function directorDraftIssues(
         !(
           i.actionable ||
           (i.status === "INSUFFICIENT_EVIDENCE" &&
-            creative.has(i.dimensionKey ?? "") &&
+            directorCreativeDimensions.has(i.dimensionKey ?? "") &&
             (i.priority === "P0" || i.priority === "P1") &&
             !!i.citations?.length &&
             i.matched.some((q) => q.trim().length >= 4) &&
@@ -1238,7 +1305,7 @@ export function directorDraftIssues(
       (i) =>
         i.status === "INSUFFICIENT_EVIDENCE" ||
         ((target.automaticRevisionDepth ?? 0) === 2 &&
-          creative.has(i.dimensionKey ?? "") &&
+          directorCreativeDimensions.has(i.dimensionKey ?? "") &&
           i.matched.length)
     )
   )
