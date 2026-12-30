@@ -144,6 +144,31 @@ for (const width of [375, 1440])
       }
       data.writingNotice = {
         stage: "plan",
+        title: "全剧规划需要补写情节",
+        text: "接受旧表的原因不清楚。",
+        draftRepair: "修订全剧规划",
+        request: {
+          action: "resume",
+          runId: "project",
+          workspaceId: "draft",
+          version: 6,
+          revisionId: "plan-2",
+          reviewId: "report",
+          jobId: "review-plan",
+        },
+      };
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: "修订全剧规划并继续写作" })
+      ).toBeEnabled();
+      await expect(
+        page.getByRole("button", { name: "修订骨架并继续写作" })
+      ).toHaveCount(0);
+      await expect(
+        log.getByRole("link", { name: "查看全剧规划" })
+      ).toHaveAttribute("href", "/screenplays/draft?stage=plan");
+      data.writingNotice = {
+        stage: "plan",
         title: "全剧规划审核报告未通过校验",
         text: "报告为空，重新审核会使用 1 次文字调用。",
         retryReview: "全剧规划",

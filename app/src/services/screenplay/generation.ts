@@ -64,6 +64,7 @@ import {
   skeletonRevisionIssues,
   answeredSkeletonIssues,
   guidedSkeletonIssues,
+  directorDraftIssues,
   selectedWritingRepairIssues,
   writingRevisionIssues,
   WritingSkeletonZ,
@@ -131,6 +132,11 @@ const exactRepairIssues = (ctx: WritingGenerationContext) =>
             ctx.repairSelection
           )
         : undefined;
+function revisionIssuesForDraft(ctx: WritingGenerationContext) {
+  return ctx.directorDraftRepair
+    ? directorDraftIssues(ctx.target, ctx.review)
+    : writingRevisionIssues(ctx.target, ctx.review, ctx.revisionIssueNumbers);
+}
 const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   const parsed = WritingSkeletonZ.safeParse(target.content);
   return (
@@ -878,6 +884,15 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
             "作者已委托导演落实创作方向。把 revisionIssues 中缺失的虚构情节写成具体选择、动作和结果。每项只改 matched 中可定位的原句，按原句实际所在字段返回替换。人物弧光用 section=arc，id 填弧光本身的 id，field 取 start、turn 或 end。关系与事实只作对照。不能代替作者做未授权的选择或编造外部事实。",
         }
       : {}),
+    ...(ctx.directorDraftRepair
+      ? {
+          repairScope:
+            (ctx.directorDraftRepair === "rewrite"
+              ? "连续两轮修订仍有同类问题。这次从已确认的上游内容重新组织本阶段稿件，换用不同的动作与因果安排。"
+              : "本次按复审意见补足虚构情节的铺垫与后果。") +
+            "只解决 revisionIssues 中可定位的创作缺口。matched 是本版逐字原句，未能定位的引文不能当作事实。先写人物可见的动机或选择，再写行动及后果，联动同集前后事件。保留已解决的情节、所有标识、结局、作者选择、事实和其他集。读演、制作、金额、权属等待核事项保留到相应环节，不编造结论。",
+        }
+      : {}),
     ...(ctx.agentAnswer
       ? {
           authorChoice: ctx.agentAnswer,
@@ -909,11 +924,9 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
       ? {
           revisionIssues:
             exactIssues ??
-            writingRevisionIssues(
-              ctx.target,
-              ctx.review,
-              ctx.revisionIssueNumbers
-            ).filter((issue) => !isSkeletonRevision(ctx) || issue.actionable),
+            revisionIssuesForDraft(ctx).filter(
+              (issue) => !isSkeletonRevision(ctx) || issue.actionable
+            ),
         }
       : {}),
     ...(exactIssues &&
@@ -1806,6 +1819,17 @@ function prepareWritingContext(
       ["repair_selection"]
     );
   if (
+    ctx.directorDraftRepair &&
+    (ctx.action !== "revise" ||
+      ctx.repairSelection ||
+      !directorDraftIssues(ctx.target, ctx.review).length)
+  )
+    throw new WritingGenerationError(
+      "补写依据已变化，请核对当前稿和审核。",
+      "",
+      ["revision_evidence"]
+    );
+  if (
     ctx.skeletonContinuation &&
     (!isSkeletonRevision(ctx) ||
       !ctx.directorGuidance ||
@@ -2584,10 +2608,9 @@ export function readWritingDraftResponse(
     ctx.review?.quality &&
     ctx.target
   ) {
-    const issues = (
-      exactIssues ??
-      writingRevisionIssues(ctx.target, ctx.review, ctx.revisionIssueNumbers)
-    ).filter((issue) => issue.actionable);
+    const issues = (exactIssues ?? revisionIssuesForDraft(ctx)).filter(
+      (issue) => issue.actionable
+    );
     if (issues.length && issues.every((issue) => issue.episodes?.length)) {
       const scope = new Set(issues.flatMap((issue) => issue.episodes ?? []));
       const outside = new Set(

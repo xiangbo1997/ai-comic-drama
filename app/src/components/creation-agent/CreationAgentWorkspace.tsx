@@ -2766,23 +2766,29 @@ function WritingNoticeCard({
               className="my-1 min-h-10 rounded-md bg-sky-300 px-3 font-medium text-zinc-950 disabled:opacity-60"
               onClick={() => submit(action)}
             >
-              {action.action === "resume" && notice.retryReview
+              {action.action === "resume" && notice.draftRepair
                 ? waiting
-                  ? "正在提交重新审核…"
-                  : notice.retryReview === "全剧终审"
-                    ? "重新提交全剧终审"
-                    : "重新审核" + notice.retryReview + "并继续写作"
-                : action.action === "resume" && action.jobId && !action.reviewId
+                  ? "正在提交" + notice.draftRepair + "…"
+                  : notice.draftRepair + "并继续写作"
+                : action.action === "resume" && notice.retryReview
                   ? waiting
-                    ? "正在恢复报告并继续写作…"
-                    : "恢复报告并继续写作"
-                  : action.action === "resume" && action.reviewId
+                    ? "正在提交重新审核…"
+                    : notice.retryReview === "全剧终审"
+                      ? "重新提交全剧终审"
+                      : "重新审核" + notice.retryReview + "并继续写作"
+                  : action.action === "resume" &&
+                      action.jobId &&
+                      !action.reviewId
                     ? waiting
-                      ? "正在提交骨架修订…"
-                      : action.candidateId
-                        ? "按复审意见修订并继续写作"
-                        : "修订骨架并继续写作"
-                    : requestLabels[action.action][waiting ? 1 : 0]}
+                      ? "正在恢复报告并继续写作…"
+                      : "恢复报告并继续写作"
+                    : action.action === "resume" && action.reviewId
+                      ? waiting
+                        ? "正在提交骨架修订…"
+                        : action.candidateId
+                          ? "按复审意见修订并继续写作"
+                          : "修订骨架并继续写作"
+                      : requestLabels[action.action][waiting ? 1 : 0]}
             </button>
           )}
           {!choose && !notice.call && (

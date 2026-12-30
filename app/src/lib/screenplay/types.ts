@@ -338,6 +338,13 @@ export interface WritingRunScope {
   unitKeys: string[];
 }
 export interface WritingSnapshot {
+  /** 仅本轮导演自动写作的当前稿审核可以补写未展开的情节。 */
+  directorDraftRepair?: {
+    jobId: string;
+    reviewId: string;
+    revisionId: string;
+    mode: "revise" | "rewrite";
+  };
   /** 同版导演审核已有可定位的创作缺口，继续时修订，不重复审原稿。 */
   directorRepair?: {
     jobId: string;
@@ -386,6 +393,9 @@ export interface WritingSnapshot {
 export type DirectorWritingGuidance = { instruction: string; advice: string };
 
 export interface WritingGenerationContext {
+  directorDraftRepair?: NonNullable<
+    WritingSnapshot["directorDraftRepair"]
+  >["mode"];
   /** 服务端核对上一版候选及其复审后，允许联动修订一次、重写一次。 */
   skeletonContinuation?: "sync" | "rewrite";
   directorGuidance?: DirectorWritingGuidance;

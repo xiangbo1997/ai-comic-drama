@@ -1167,6 +1167,85 @@ export function writingRevisionIssues(
   });
 }
 
+// 复审可能把多条引文中的一条判为失配。已核对的本版引文仍可用于补写虚构情节，
+// 不能据此认定原情节已经成立，也不替作者决定事实、金额、权属或创作方向。
+export function directorDraftIssues(
+  target: WritingArtifactSnapshot | null | undefined,
+  review = target?.review
+) {
+  if (
+    !target ||
+    !["plan", "outline", "beats", "script"].includes(target.kind) ||
+    target.locked ||
+    target.confirmed ||
+    target.authorProtected ||
+    target.protectedScenes?.length ||
+    target.content.creationAgent === true ||
+    target.candidate ||
+    target.automaticRevisionFailed ||
+    (target.automaticRevisionDepth ?? 0) >= 3 ||
+    !review?.quality ||
+    !writingReviewMatchesArtifact(target, review) ||
+    review.action === "final_review" ||
+    !(
+      (review.status === "needs_review" &&
+        review.quality.nextStage === "repair_required") ||
+      (review.status === "unknown" &&
+        review.quality.nextStage === "evidence_required")
+    ) ||
+    !review.readManifest.some(
+      (r) =>
+        r.id === target.revisionId &&
+        r.hash === target.contentHash &&
+        r.scope === "full" &&
+        !r.historical
+    )
+  )
+    return [];
+  const issues = writingRevisionIssues(target, review).filter(
+    (i) => !i.followUp && i.status !== "VERIFY_REQUIRED"
+  );
+  const creative = new Set([
+    "character",
+    "antagonist",
+    "causality",
+    "emotion",
+    "completeness",
+  ]);
+  if (
+    !issues.length ||
+    review.dimensions.some(
+      (d) =>
+        d.status === "INSUFFICIENT_EVIDENCE" &&
+        !issues.some((i) => i.dimensionKey === d.key)
+    ) ||
+    issues.some(
+      (i) =>
+        i.repair === "author" ||
+        i.crossEpisode ||
+        !i.proposedChange.trim() ||
+        !(
+          i.actionable ||
+          (i.status === "INSUFFICIENT_EVIDENCE" &&
+            creative.has(i.dimensionKey ?? "") &&
+            (i.priority === "P0" || i.priority === "P1") &&
+            !!i.citations?.length &&
+            i.matched.some((q) => q.trim().length >= 4) &&
+            !!i.acceptance?.trim())
+        )
+    ) ||
+    !issues.some(
+      (i) =>
+        i.status === "INSUFFICIENT_EVIDENCE" ||
+        ((target.automaticRevisionDepth ?? 0) === 2 &&
+          creative.has(i.dimensionKey ?? "") &&
+          i.matched.length)
+    )
+  )
+    return [];
+  return issues.map((i) => ({ ...i, actionable: true }));
+}
+
 export function selectableWritingRepairIssues(
   artifact: WritingArtifactSnapshot | null | undefined,
   review = artifact?.review
@@ -1371,6 +1450,15 @@ export function nextWritingStep(
       a.review.dependenciesHash !== a.dependenciesHash
     )
       return { action: "review", artifactKind: kind, unitKey: key };
+    const repair = snapshot.directorDraftRepair;
+    if (
+      !scope &&
+      repair &&
+      repair.revisionId === a.revisionId &&
+      repair.reviewId === a.review.id &&
+      directorDraftIssues(a).length
+    )
+      return { action: "revise", artifactKind: kind, unitKey: key };
     if (
       a.review.status === "unknown" ||
       a.locked ||

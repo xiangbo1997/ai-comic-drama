@@ -67,6 +67,7 @@ import {
   writingRevisionIssues,
   answeredSkeletonIssues,
   guidedSkeletonIssues,
+  directorDraftIssues,
   skeletonCandidateArtifact,
   planningCandidateArtifact,
   batchCandidateArtifact,
@@ -200,6 +201,13 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
   const fields = jsonObject(snapshot);
   const guidance = jsonObject(fields.directorGuidance ?? null);
   return {
+    directorDraftRepair:
+      fields.directorContinuation === true &&
+      fields.auto === true &&
+      (fields.directorDraftRepair === "revise" ||
+        fields.directorDraftRepair === "rewrite")
+        ? (fields.directorDraftRepair as "revise" | "rewrite")
+        : undefined,
     directorGuidance:
       fields.directorContinuation === true &&
       typeof guidance.instruction === "string" &&
@@ -1039,6 +1047,70 @@ export async function snapshotWritingWorkspace(
     const manifest = jsonObject(revision.inputManifest);
     const parentId = manifest.targetRevisionId ?? manifest.parentRevisionId;
     if (typeof parentId === "string") parents.set(revision.id, parentId);
+  }
+  // 取当前版本最近一次完整复审。入队和提交各增加一个版本，作者改过稿或暂停后不能继承委托。
+  const latest = w.jobs[0];
+  if (
+    projection.origin === "creation_agent" &&
+    !projection.activeJob &&
+    !projection.runScope &&
+    projection.runMode === "auto" &&
+    ["running", "needs_review"].includes(projection.status) &&
+    activeIdea &&
+    !activeIdea.stale &&
+    requirementsBaseline?.revisionId === activeIdea.revisionId &&
+    latest?.action === "review" &&
+    latest.status === "SUCCEEDED" &&
+    !latest.stopRequestedAt &&
+    latest.baseVersion + 2 === projection.version &&
+    latest.runEpoch === projection.runEpoch &&
+    latest.resultRevisionId &&
+    latest.targetRevisionId === latest.resultRevisionId &&
+    revisionSources.get(latest.resultRevisionId) === "ai" &&
+    jsonObject(latest.snapshot).auto === true &&
+    jsonObject(latest.snapshot).directorContinuation === true &&
+    !readWritingRevisionJob(latest.snapshot).candidateId &&
+    !projection.artifacts.some(
+      (a) => a.kind !== "idea" && (a.locked || a.confirmed)
+    )
+  ) {
+    const target = projection.artifacts.find(
+      (a) =>
+        a.revisionId === latest.resultRevisionId &&
+        a.kind === latest.artifactKind &&
+        a.unitKey === latest.unitKey
+    );
+    const report = target?.review;
+    if (
+      target &&
+      report?.id &&
+      report.quality &&
+      latest.dependenciesHash === target.dependenciesHash &&
+      latest.createdAt.getTime() <= Date.parse(report.createdAt) &&
+      latest.updatedAt.getTime() >= Date.parse(report.createdAt)
+    ) {
+      const episodes = projection.units
+        .filter((u) => target.unitKey === "global" || u.key === target.unitKey)
+        .map((u) => u.order);
+      const issues = directorDraftIssues(target);
+      if (
+        episodes.length &&
+        issues.length &&
+        episodes.every((n) => report.quality!.coveredEpisodes.includes(n)) &&
+        issues.every((i) =>
+          !i.episodes?.length
+            ? episodes.length === 1
+            : i.episodes.every((n) => episodes.includes(n))
+        )
+      )
+        projection.directorDraftRepair = {
+          jobId: latest.id,
+          revisionId: target.revisionId,
+          reviewId: report.id,
+          mode:
+            (target.automaticRevisionDepth ?? 0) === 2 ? "rewrite" : "revise",
+        };
+    }
   }
   const previous = parents.size
     ? await db.writingRevision.findMany({
@@ -3271,14 +3343,41 @@ export async function enqueueWritingJob(
   const parent = guided?.candidateId
     ? skeletonCandidateArtifact(target)
     : undefined;
+  const draftRepair =
+    revising &&
+    request.auto &&
+    request.directorContinuation &&
+    snapshot.directorDraftRepair &&
+    target?.revisionId === snapshot.directorDraftRepair.revisionId &&
+    target.review?.id === snapshot.directorDraftRepair.reviewId &&
+    !request.scope &&
+    !request.preserveScript &&
+    !request.selection &&
+    !revisionInstruction
+      ? snapshot.directorDraftRepair
+      : undefined;
+  if (draftRepair && !directorGuidance) {
+    const source = await tx.writingJob.findFirstOrThrow({
+      where: {
+        id: draftRepair.jobId,
+        workspaceId: id,
+        userId,
+        status: "SUCCEEDED",
+      },
+      select: { snapshot: true },
+    });
+    directorGuidance = readWritingRevisionJob(source.snapshot).directorGuidance;
+  }
   const issues = revising
-    ? agentAnswer
-      ? answeredSkeletonIssues(target, target?.review)
-      : guided && directorGuidance
-        ? parent
-          ? guidedSkeletonIssues(parent, parent.review, true)
-          : guidedSkeletonIssues(target)
-        : writingRevisionIssues(target)
+    ? draftRepair
+      ? directorDraftIssues(target)
+      : agentAnswer
+        ? answeredSkeletonIssues(target, target?.review)
+        : guided && directorGuidance
+          ? parent
+            ? guidedSkeletonIssues(parent, parent.review, true)
+            : guidedSkeletonIssues(target)
+          : writingRevisionIssues(target)
     : [];
   if (
     repairSelection &&
@@ -3389,6 +3488,7 @@ export async function enqueueWritingJob(
           : {}),
         ...(request.directorContinuation ? { directorContinuation: true } : {}),
         ...(directorGuidance && { directorGuidance }),
+        ...(draftRepair && { directorDraftRepair: draftRepair.mode }),
         ...(request.reviewAfterParse ? { reviewAfterParse: true } : {}),
         ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),
         ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),

@@ -230,6 +230,7 @@ import {
   scriptStatus,
   writingReviewMatchesArtifact,
   writingRevisionIssues,
+  directorDraftIssues,
   requiresAuthorDecision,
   answeredSkeletonIssues,
   finalReviewMatchesScripts,
@@ -6121,7 +6122,9 @@ async function canvasWritingNotice(
     process.env.SCREENPLAY_WRITING_ENABLED !== "true"
       ? "剧本撰写暂不可用，原稿已保留。"
       : remaining < count
-        ? "剩余文字调用次数不足，请先核对预算。"
+        ? count === 2
+          ? "修订和复审共需 2 次文字调用，剩余次数不足，请先核对预算。"
+          : "剩余文字调用次数不足，请先核对预算。"
         : undefined;
   if (draft.directorRepair && skeleton?.review) {
     const problem = available(2);
@@ -6343,6 +6346,70 @@ async function canvasWritingNotice(
       text: "已保留原稿。请在分集写作中核对当前审核意见，再决定如何修订。",
       issues: noticeIssues(target.review?.issues ?? []),
     };
+  const repair = draft.directorDraftRepair;
+  if (
+    repair &&
+    target?.revisionId === repair.revisionId &&
+    next?.action === "revise" &&
+    target.review?.id === repair.reviewId
+  ) {
+    const name = writingNames[target.kind];
+    const rewrite = repair.mode === "rewrite";
+    const issues = directorDraftIssues(target);
+    const problem = available(2);
+    return {
+      stage: writingStage(target.kind),
+      draftRepair: (rewrite ? "重写" : "修订") + name,
+      title: name + "需要补写情节",
+      text: [
+        issues[0]?.message,
+        problem ||
+          (rewrite ? "将从上一步重写这版稿件" : "将按已确认的方向补写情节") +
+            "并复审，旧稿保留。两步各用 1 次文字调用，通过后继续写作。",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      issues: noticeIssues(issues).map((i) => ({
+        ...i,
+        label: "按已定方向修订",
+      })),
+      request: problem
+        ? undefined
+        : {
+            ...base,
+            action: "resume",
+            revisionId: repair.revisionId,
+            reviewId: repair.reviewId,
+            jobId: repair.jobId,
+          },
+    };
+  }
+  if (
+    !next &&
+    target &&
+    target.kind !== "skeleton" &&
+    target.review?.quality &&
+    (target.automaticRevisionDepth ?? 0) >= 3 &&
+    writingReviewMatchesArtifact(target) &&
+    target.review.status !== "pass" &&
+    !final
+  ) {
+    const pending = target.review.issues.filter(
+      (i) => !i.followUp && i.status !== "VERIFY_REQUIRED"
+    );
+    return {
+      stage: writingStage(target.kind),
+      title: writingNames[target.kind] + "重写后仍有待处理的问题",
+      text: [
+        pending[0]?.message,
+        pending[0]?.proposedChange,
+        "已保留各版稿件。请在剧本页核对并调整情节后继续，不会重复审核同一稿。",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      issues: noticeIssues(pending),
+    };
+  }
   const problem = available(next?.action === "revise" ? 2 : 1);
   const kind = next?.artifactKind ?? target?.kind ?? status?.artifactKind;
   const name =
@@ -7967,12 +8034,17 @@ export async function readCreationConversation(
                 "已保存，请核对下方的审核进度。",
               intent: { command: "screenplay" },
             }
-          : writingSnapshot.directorRepair
+          : writingSnapshot.directorDraftRepair && writingNotice.draftRepair
             ? {
-                text: "故事需求已通过审核，原稿已保留。",
+                text: "已保存本版稿件和复审意见，旧稿保留在历史中。",
                 intent: { command: "screenplay" },
               }
-            : writingFeedback(writingSnapshot, writingNotice);
+            : writingSnapshot.directorRepair
+              ? {
+                  text: "故事需求已通过审核，原稿已保留。",
+                  intent: { command: "screenplay" },
+                }
+              : writingFeedback(writingSnapshot, writingNotice);
       if (
         saved.writingJobId &&
         writingSnapshot.activeJob?.id === saved.writingJobId
@@ -8167,6 +8239,23 @@ export async function readCreationConversation(
         report.receipt?.text?.includes(job.error)
       );
     })
+    // 旧版本的通用提示不适用于已能沿本版引文继续修订的任务。
+    .filter(
+      (r) =>
+        !(
+          writingNotice?.draftRepair &&
+          run &&
+          outputOf(r).runId === run.id &&
+          writingSnapshot?.directorDraftRepair?.jobId ===
+            writingSnapshot?.jobs[0]?.id &&
+          writingSnapshot?.jobs[0] &&
+          r.createdAt.getTime() >=
+            Date.parse(writingSnapshot.jobs[0].createdAt) &&
+          outputOf(r).receipt?.text?.includes(
+            "当前审核未提供可定位的问题。导演会保留原稿"
+          )
+        )
+    )
     // 旧版导演曾把过时的修订候选当作当前结果。当前任务由已核实的修订卡统一说明。
     .filter(
       (r) =>

@@ -706,7 +706,9 @@ export async function commitWritingResult(
         !alternatives &&
         // 审核拿到了报告但证据不足时，旧依赖仍会令 nextWritingStep 指回同一稿。
         // 只能转入有依据的修订，不能在后台对未改稿反复扣用文字额度。
-        (result.review?.status !== "unknown" || repair) &&
+        (result.review?.status !== "unknown" ||
+          repair ||
+          (director && after.directorDraftRepair?.jobId === job.id)) &&
         (!candidateId || adopting || supplementKey || repair) &&
         !requirementsCandidate &&
         !scriptCandidate &&
@@ -805,7 +807,10 @@ export async function commitWritingResult(
               (item.locked || item.review?.status !== "pass")
           );
           const issue = blocked?.review?.issues.find(
-            (item) => !item.followUp && item.severity !== "suggestion"
+            (item) =>
+              !item.followUp &&
+              (item.severity !== "suggestion" ||
+                item.status === "INSUFFICIENT_EVIDENCE")
           );
           await tx.writingWorkspace.update({
             where: { id: w.id },
@@ -964,6 +969,7 @@ export async function runOneWritingJob(userId?: string) {
     revisionInstruction,
     revisionAdvice,
     directorGuidance,
+    directorDraftRepair,
   } = readWritingRevisionJob(job.snapshot);
   const revisingSkeleton =
     job.action === "revise" && job.artifactKind === "skeleton";
@@ -1003,6 +1009,7 @@ export async function runOneWritingJob(userId?: string) {
     if (repairSelection) context.repairSelection = repairSelection;
     if (agentAnswer) context.agentAnswer = agentAnswer;
     if (directorGuidance) context.directorGuidance = directorGuidance;
+    if (directorDraftRepair) context.directorDraftRepair = directorDraftRepair;
     if (revisionInstruction) context.revisionInstruction = revisionInstruction;
     if (revisionAdvice) context.revisionAdvice = revisionAdvice;
     if (reuseScriptRevisionId) {

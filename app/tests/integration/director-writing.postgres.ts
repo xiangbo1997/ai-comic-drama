@@ -15,6 +15,7 @@ import {
 import { formatChoiceReply } from "@/lib/creation-choices";
 import { readCreationRun, createCreationRun } from "@/services/creation-agent";
 import { persistCanvasDraft } from "@/services/creation-canvas";
+import { preflightWritingGeneration } from "@/services/screenplay/generation";
 import {
   readCreationConversation,
   recordBriefDisplay,
@@ -773,6 +774,208 @@ it.each(["plan", "outline", "beats"] as const)(
       sourceJobId: jobId,
       quality: { chains: [{ subject: "旧表" }] },
     });
+    const steps = await drain(userId, state);
+    expect(steps.slice(0, 2)).toEqual(["revise:" + kind, "review:" + kind]);
+    expect(steps.at(-1)).toBe("final_review:plan");
+  }
+);
+
+it.each(["plan", "outline", "beats", "script"] as const)(
+  "导演补写 %s 的虚构因果缺口，原稿审核有部分引文失配仍按本版可定位引文续修",
+  async (kind) => {
+    const advice = "交还旧表时要能看出姐妹各自的动机";
+    judge.mockResolvedValueOnce(
+      JSON.stringify({
+        mode: "execute",
+        scope: "writing",
+        doneWhen: "写完这集",
+        revisionAdvice: advice,
+      })
+    );
+    const { userId, id, read, send, state, card } = await showBrief();
+    await send({
+      message: writingRequestMessages.confirm_brief,
+      writingRequest: card,
+    });
+    const stop = kind === "script" ? true : kind;
+    await drain(userId, state, undefined, false, stop);
+    const before = await state();
+    const draft = before.artifacts.find((a) => a.kind === kind)!;
+    const job = (await claimWritingJob(userId))!;
+    const quote = kind === "plan" ? "姐妹和好" : "妹妹转动发条";
+    const issue = {
+      dimensionKey: "causality",
+      status: "INSUFFICIENT_EVIDENCE" as const,
+      severity: "suggestion" as const,
+      priority: "P1" as const,
+      location: "第1集交接",
+      message: "接受旧表缺少动机",
+      proposedChange: "补一个前置动作",
+      episodes: [1],
+      acceptance: "可以看出原因",
+      why: "缺少铺垫",
+      evidence: quote,
+      citations: [{ revisionId: draft.revisionId, episode: 1, quote }],
+    };
+    const review = {
+      status: "needs_review" as const,
+      summary: "仍有待修的因果转折",
+      dimensions: [],
+      issues: [
+        issue,
+        {
+          ...issue,
+          status: "VERIFY_REQUIRED" as const,
+          dimensionKey: "finance",
+          priority: "P2" as const,
+          message: "表的实际价值待核实",
+        },
+      ],
+      contentHash: draft.contentHash,
+      dependenciesHash: job.dependenciesHash,
+      model: "local-test",
+      createdAt: new Date().toISOString(),
+      readManifest: [
+        {
+          id: draft.revisionId,
+          hash: draft.contentHash,
+          scope: "full" as const,
+        },
+      ],
+      quality: {
+        protocol: 2 as const,
+        revisionId: draft.revisionId,
+        version: 1,
+        coveredEpisodes: [1],
+        chains: [],
+        counts: { P0: 0, P1: 1, P2: 1, P3: 0 },
+        keyIssueIds: [],
+        repairOrder: [],
+        nextStage: "repair_required" as const,
+      },
+    };
+    // 模拟升级前复审已完成却没有入队的会话。只调整隔离库的预算以重现暂停。
+    if (kind === "plan")
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { budgetLimit: 2, budgetUsed: 1 },
+      });
+    const result = { text: draft.text, content: draft.content, review };
+    await commitWritingResult(job.id, job.leaseToken!, job.fence, result);
+    await commitWritingResult(job.id, job.leaseToken!, job.fence, result);
+    if (kind === "plan") {
+      expect((await state()).activeJob).toBeNull();
+      const limited = (await read()).writingNotice;
+      expect(limited?.request).toBeUndefined();
+      expect(limited?.text).toContain("共需 2 次文字调用");
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { budgetLimit: before.budgetLimit, budgetUsed: 0 },
+      });
+      const notice = (await read()).writingNotice!;
+      expect(notice.request).toMatchObject({
+        action: "resume",
+        revisionId: draft.revisionId,
+        jobId: job.id,
+        reviewId: (await state()).artifacts.find((a) => a.kind === kind)!
+          .review!.id,
+      });
+      expect(notice.issues?.[0].label).toBe("按已定方向修订");
+      const message = writingRequestMessages.resume;
+      await send(
+        { message, writingRequest: { ...notice.request!, reviewId: "old" } },
+        "failed"
+      );
+      expect((await state()).activeJob).toBeNull();
+      await send({ message, writingRequest: notice.request });
+    }
+    const revised = await state();
+    expect(revised.activeJob).toMatchObject({
+      action: "revise",
+      artifactKind: kind,
+      targetRevisionId: draft.revisionId,
+    });
+    const next = await prisma.writingJob.findUniqueOrThrow({
+      where: { id: revised.activeJob!.id },
+    });
+    expect(readWritingRevisionJob(next.snapshot).directorGuidance?.advice).toBe(
+      advice
+    );
+    expect(
+      await prisma.writingJob.count({
+        where: { userId, action: "revise", artifactKind: kind },
+      })
+    ).toBe(1);
+    expect(readWritingRevisionJob(next.snapshot).directorDraftRepair).toBe(
+      "revise"
+    );
+    const info = readWritingRevisionJob(next.snapshot);
+    const context = await buildWritingGenerationContext(
+      prisma,
+      userId,
+      id,
+      "revise",
+      kind,
+      next.unitKey
+    );
+    context.directorGuidance = info.directorGuidance;
+    context.directorDraftRepair = info.directorDraftRepair;
+    const prepared = preflightWritingGeneration(context);
+    expect(prepared.built.payload.revisionIssues).toMatchObject([
+      { dimensionKey: "causality", matched: [quote], actionable: true },
+    ]);
+    if (kind === "outline") {
+      // 连续两轮后只允许从上一层重写一次。每次必须使用本次的新版引文和报告。
+      for (let round = 1; round <= 3; round++) {
+        const step = (await claimWritingJob(userId))!;
+        expect(readWritingRevisionJob(step.snapshot).directorDraftRepair).toBe(
+          round === 3 ? "rewrite" : "revise"
+        );
+        const text = quote + "，第" + round + "次抬头。";
+        await commitWritingResult(step.id, step.leaseToken!, step.fence, {
+          text,
+          content: { title: text },
+        });
+        const check = (await claimWritingJob(userId))!;
+        const changed = (await state()).artifacts.find((a) => a.kind === kind)!;
+        expect(check.targetRevisionId).toBe(changed.revisionId);
+        expect(changed.automaticRevisionDepth).toBe(round);
+        const current = {
+          ...review,
+          createdAt: new Date().toISOString(),
+          contentHash: changed.contentHash,
+          readManifest: [
+            {
+              id: changed.revisionId,
+              hash: changed.contentHash,
+              scope: "full" as const,
+            },
+          ],
+          issues: [
+            {
+              ...issue,
+              citations: [
+                { revisionId: changed.revisionId, episode: 1, quote },
+              ],
+            },
+          ],
+          quality: {
+            ...review.quality,
+            revisionId: changed.revisionId,
+            version: round + 1,
+          },
+        };
+        await commitWritingResult(check.id, check.leaseToken!, check.fence, {
+          text,
+          content: { title: text },
+          review: current,
+        });
+      }
+      expect((await state()).activeJob).toBeNull();
+      expect((await read()).writingNotice?.title).toContain("重写后");
+      expect((await read()).writingNotice?.request).toBeUndefined();
+      return;
+    }
     const steps = await drain(userId, state);
     expect(steps.slice(0, 2)).toEqual(["revise:" + kind, "review:" + kind]);
     expect(steps.at(-1)).toBe("final_review:plan");

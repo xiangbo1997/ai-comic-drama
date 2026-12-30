@@ -15,6 +15,7 @@ import {
   reviewScoreSummary,
   skeletonRevisionIssues,
   writingRevisionIssues,
+  directorDraftIssues,
 } from "@/lib/screenplay/contracts";
 import type {
   WritingSnapshot,
@@ -580,6 +581,81 @@ it.each(["plan", "outline", "beats", "script"] as const)(
     expect(writingRevisionIssues(target)[0].actionable).toBe(false);
   }
 );
+
+it("导演补写仅限本版、完整审读、有可定位原句的虚构情节，不扩展到外部事实和人工稿", () => {
+  const target = currentOneUnit().artifacts.find((a) => a.kind === "plan")!;
+  const quote = "妹妹把表交还给姐姐。";
+  target.text = quote;
+  const revisionId = target.revisionId;
+  const review = target.review!;
+  review.status = "needs_review";
+  review.readManifest = [
+    { id: revisionId, hash: target.contentHash, scope: "full" },
+  ];
+  review.quality = {
+    protocol: 2,
+    version: 1,
+    revisionId,
+    nextStage: "repair_required",
+    chains: [],
+    coveredEpisodes: [1],
+    repairOrder: [],
+    counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+    keyIssueIds: [],
+  };
+  review.issues = [
+    {
+      status: "INSUFFICIENT_EVIDENCE",
+      priority: "P1",
+      dimensionKey: "causality",
+      location: "交接",
+      severity: "suggestion",
+      message: "缺少动机",
+      proposedChange: "补前置动作",
+      acceptance: "能看出原因",
+      citations: [{ revisionId, quote }],
+      evidence: quote,
+    },
+  ];
+  expect(writingRevisionIssues(target)[0].actionable).toBe(false);
+  expect(directorDraftIssues(target)[0]).toMatchObject({
+    matched: [quote],
+    actionable: true,
+  });
+  for (const props of [
+    { locked: true },
+    { confirmed: true },
+    { authorProtected: true },
+    { stale: true },
+    { protectedScenes: [1] },
+    { automaticRevisionDepth: 3 },
+    { automaticRevisionFailed: true },
+  ]) {
+    expect(directorDraftIssues({ ...target, ...props })).toEqual([]);
+  }
+  for (const props of [
+    { repair: "author" as const },
+    { crossEpisode: true },
+    { citations: [{ revisionId: "other", quote }] },
+    { dimensionKey: "finance" },
+    { dimensionKey: "facts" },
+    { priority: "P3" as const },
+    { followUp: "readthrough" as const },
+  ]) {
+    expect(
+      directorDraftIssues(target, {
+        ...review,
+        issues: [{ ...review.issues[0], ...props }],
+      })
+    ).toEqual([]);
+  }
+  expect(directorDraftIssues(target, { ...review, readManifest: [] })).toEqual(
+    []
+  );
+  expect(
+    directorDraftIssues(target, { ...review, action: "final_review" })
+  ).toEqual([]);
+});
 
 it("以能唯一定位的原句恢复部分引号不匹配的审核意见", () => {
   const target = {
