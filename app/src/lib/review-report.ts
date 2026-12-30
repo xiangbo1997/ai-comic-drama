@@ -30,6 +30,7 @@ import type { HookType } from "@/types/series-bible";
 // 合规（广电总局令第 16 号）：AI 提示标识缺省契约解析 + 片头信息位编号类型
 import { resolveAiDisclosure, type AiDisclosure } from "@/lib/ai-disclosure";
 import type { TitleCardCredentials } from "@/lib/title-cards";
+import type { PublishPreflightResult } from "@/lib/publish-preflight";
 // 镜头语言节：景别序列体检（级差 / 连坐 / 建立镜），纯函数
 import {
   analyzeShotSequence,
@@ -173,7 +174,8 @@ export interface ReviewSection {
     | "redline"
     | "compliance"
     | "narrative"
-    | "shotLanguage";
+    | "shotLanguage"
+    | "publish";
   title: string;
   status: ReviewSectionStatus;
   /** 逐条陈述（每条一行） */
@@ -244,6 +246,8 @@ export interface AssembleReviewReportInput {
    * 从未跑过自动 workflow / 评审失败 / 手动搭建的项目 → 空，对应节报「未评审」。
    */
   narrativeReview?: NarrativeReviewInput | null;
+  /** E6 发布前文字与标识预检。缺省时保持兼容，不改变旧报告。 */
+  publishPreflight?: PublishPreflightResult | null;
 }
 
 /**
@@ -297,6 +301,16 @@ export function assembleReviewReport(
   );
 
   const shotLanguage = buildShotLanguageSection(scenes, suggestions);
+  const publish = input.publishPreflight
+    ? {
+        key: "publish" as const,
+        title: "发布前内容检查",
+        status: input.publishPreflight.status,
+        lines: input.publishPreflight.lines,
+      }
+    : null;
+  if (input.publishPreflight)
+    suggestions.push(...input.publishPreflight.suggestions);
 
   const sections = [
     pacing,
@@ -307,6 +321,7 @@ export function assembleReviewReport(
     compliance,
     narrative,
     shotLanguage,
+    ...(publish ? [publish] : []),
   ];
   const grade = computeGrade(sections);
 

@@ -26,6 +26,7 @@ import {
   type TitleCardsConfig,
 } from "@/lib/title-cards";
 import type { AiDisclosure } from "@/lib/ai-disclosure";
+import { buildPublishPreflight } from "@/lib/publish-preflight";
 import {
   buildNarrativeReviewFingerprint,
   buildContinuityReviewFingerprint,
@@ -56,6 +57,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
       where: { id, userId },
       select: {
         id: true,
+        title: true,
         seriesId: true,
         generationParams: true,
         style: true,
@@ -190,6 +192,20 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
 
     const report = assembleReviewReport({
       scenes: reviewScenes,
+      publishPreflight: buildPublishPreflight({
+        title: project.title,
+        scenes: scenes.map((scene) => ({
+          id: scene.id,
+          order: scene.order,
+          description: scene.description,
+          dialogue: scene.dialogue,
+          narration: scene.narration,
+        })),
+        aiDisclosure:
+          genParams.aiDisclosure && typeof genParams.aiDisclosure === "object"
+            ? (genParams.aiDisclosure as AiDisclosure)
+            : null,
+      }),
       renderStrategy: genParams.renderStrategy,
       hookType,
       continuitySummary,
