@@ -70,6 +70,26 @@ for (const width of [375, 1440])
       await expect(
         page.getByRole("button", { name: "按这版写到终审" })
       ).toBeEnabled();
+      data.writingNotice = {
+        title: "骨架与人物待修订",
+        text: "沿用上次有效意见。",
+        request: {
+          action: "resume",
+          runId: "project",
+          workspaceId: "draft",
+          version: 4,
+          revisionId: "skeleton-1",
+          jobId: "job",
+          reviewId: "review",
+        },
+      };
+      await page.reload();
+      await expect(
+        log.getByRole("link", { name: "查看骨架与人物" })
+      ).toHaveAttribute("href", "/screenplays/draft?stage=skeleton");
+      await expect(
+        page.getByRole("button", { name: "修订骨架并继续写作" })
+      ).toBeEnabled();
     }
   );
 

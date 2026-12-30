@@ -180,7 +180,12 @@ async function drain(
       : undefined;
     const save = commitWritingResult(job.id, job.leaseToken!, job.fence, {
       text: "场1-1 日内·钟表店\n△姐姐拿起旧表。\n姐姐：我还记得。\n△妹妹转动发条。",
-      content: job.action === "plan" ? { units } : { title: "旧表" },
+      content:
+        job.action === "plan"
+          ? { units }
+          : job.artifactKind === "skeleton"
+            ? { title: "旧表", synopsis: "姐姐拿起旧表" }
+            : { title: "旧表" },
       ...(job.action === "plan" && { units }),
       ...(reviewing && {
         review: {
@@ -609,111 +614,315 @@ it("模型直接要求开写但需求未展示，只给一张卡，点击立即�
   expect((await state()).activeJob?.confirmRequirements).toBe(true);
 });
 
-it.each(["同版已展示", "确认新版卡片"])(
-  "旧基准留有骨架修复候选，%s 后带上导演建议继续到终审",
-  async (mode) => {
-    const { userId, id, thread, read, send, state } = await setup();
-    const old = (await read()).writingNotice!.request!;
+it.each([
+  "同版已展示",
+  "确认新版卡片",
+  "已定情节缺失",
+  "无原文依据",
+  "旧版末次报告格式错误",
+  "旧版报告失败后口语续写",
+])("旧基准留有骨架修复候选，%s 后按当前依据继续或暂停", async (mode) => {
+  const { userId, id, thread, read, send, state } = await setup();
+  const old = (await read()).writingNotice!.request!;
+  await send({
+    message: writingRequestMessages.confirm_brief,
+    writingRequest: old,
+  });
+  await drain(userId, state, undefined, false, "skeleton");
+  await pauseWritingWorkspace(userId, id);
+  const before = await state();
+  const original = before.artifacts.find((a) => a.kind === "skeleton")!;
+  const obsolete = await prisma.writingRevision.create({
+    data: {
+      artifactId: original.id,
+      number: 2,
+      source: "ai",
+      candidate: true,
+      text: "旧候选保留",
+      content: {},
+      contentHash: "old",
+      dependenciesHash: original.dependenciesHash,
+      inputManifest: {
+        targetRevisionId: original.revisionId,
+        plannedRepair: true,
+        skeletonRevision: { changes: [], pending: [] },
+      },
+    },
+  });
+  await updateWritingWorkspace(userId, id, {
+    expectedVersion: before.version,
+    title: before.title,
+    settings: {
+      ...before.settings,
+      requirements: "妹妹在关店前把钥匙递给姐姐。",
+    },
+  });
+  const card = (await read()).writingNotice!.request!;
+  expect(card.action).toBe("confirm_brief");
+  expect(card.revisionId).not.toBe(old.revisionId);
+  if (mode !== "确认新版卡片")
+    expect(
+      await recordBriefDisplay(userId, {
+        thread,
+        revisionId: card.revisionId!,
+      })
+    ).toBe(true);
+  const instruction = "照刚才的建议把这一集写完";
+  const advice = "交钥匙时让妹妹先把手收回来";
+  judge.mockResolvedValueOnce(
+    JSON.stringify({
+      mode: "execute",
+      scope: "writing",
+      doneWhen: "写完整集",
+      revisionAdvice: advice,
+    })
+  );
+  classify
+    .mockResolvedValueOnce(JSON.stringify({ tool: "continue_writing" }))
+    .mockResolvedValueOnce(finish);
+  await send({ message: instruction });
+  if (mode === "确认新版卡片") {
+    expect((await state()).activeJob).toBeNull();
+    expect((await read()).turns.at(-1)?.receipt?.writingApproval).toEqual(card);
     await send({
       message: writingRequestMessages.confirm_brief,
-      writingRequest: old,
+      writingRequest: card,
     });
-    await drain(userId, state, undefined, false, "skeleton");
-    await pauseWritingWorkspace(userId, id);
-    const before = await state();
-    const original = before.artifacts.find((a) => a.kind === "skeleton")!;
-    const obsolete = await prisma.writingRevision.create({
-      data: {
-        artifactId: original.id,
-        number: 2,
-        source: "ai",
-        candidate: true,
-        text: "旧候选保留",
-        content: {},
-        contentHash: "old",
-        dependenciesHash: original.dependenciesHash,
-        inputManifest: {
-          targetRevisionId: original.revisionId,
-          plannedRepair: true,
-          skeletonRevision: { changes: [], pending: [] },
-        },
-      },
-    });
-    await updateWritingWorkspace(userId, id, {
-      expectedVersion: before.version,
-      title: before.title,
-      settings: {
-        ...before.settings,
-        requirements: "妹妹在关店前把钥匙递给姐姐。",
-      },
-    });
-    const card = (await read()).writingNotice!.request!;
-    expect(card.action).toBe("confirm_brief");
-    expect(card.revisionId).not.toBe(old.revisionId);
-    if (mode === "同版已展示")
-      expect(
-        await recordBriefDisplay(userId, {
-          thread,
-          revisionId: card.revisionId!,
-        })
-      ).toBe(true);
-    const instruction = "照刚才的建议把这一集写完";
-    const advice = "交钥匙时让妹妹先把手收回来";
-    judge.mockResolvedValueOnce(
-      JSON.stringify({
-        mode: "execute",
-        scope: "writing",
-        doneWhen: "写完整集",
-        revisionAdvice: advice,
-      })
-    );
-    classify
-      .mockResolvedValueOnce(JSON.stringify({ tool: "continue_writing" }))
-      .mockResolvedValueOnce(finish);
-    await send({ message: instruction });
-    if (mode === "确认新版卡片") {
-      expect((await state()).activeJob).toBeNull();
-      expect((await read()).turns.at(-1)?.receipt?.writingApproval).toEqual(
-        card
-      );
-      await send({
-        message: writingRequestMessages.confirm_brief,
-        writingRequest: card,
+  }
+  const started = await state();
+  expect(started.activeJob).toMatchObject({
+    action: "review",
+    artifactKind: "idea",
+    confirmRequirements: true,
+    targetRevisionId: card.revisionId,
+  });
+  expect(started.requirementsBaseline?.revisionId).toBe(old.revisionId);
+  const gap = !["同版已展示", "确认新版卡片"].includes(mode);
+  const steps = await drain(
+    userId,
+    state,
+    undefined,
+    false,
+    gap ? "skeleton" : false
+  );
+  const change = "姐姐拿起旧表，妹妹递出钥匙又收回手";
+  if (gap) {
+    expect(steps).toEqual(["review:idea"]);
+    const job = (await claimWritingJob(userId))!;
+    expect(job.targetRevisionId).toBe(original.revisionId);
+    const legacy = mode.startsWith("旧版");
+    const snapshot = job.snapshot as Record<string, string>;
+    if (legacy) {
+      // 模拟旧版保存了有效报告，但没有自动转修订。
+      await prisma.writingJob.update({
+        where: { id: job.id },
+        data: { snapshot: { ...snapshot, directorContinuation: false } },
       });
     }
-    const started = await state();
-    expect(started.activeJob).toMatchObject({
-      action: "review",
-      artifactKind: "idea",
-      confirmRequirements: true,
-      targetRevisionId: card.revisionId,
-    });
-    expect(started.requirementsBaseline?.revisionId).toBe(old.revisionId);
-    const steps = await drain(userId, state);
-    expect(steps.slice(0, 2)).toEqual(["review:idea", "review:skeleton"]);
-    expect(steps.at(-1)).toBe("final_review:plan");
-    const saved = await state();
-    expect(saved.requirementsBaseline?.revisionId).toBe(card.revisionId);
-    expect(saved.artifacts.find((a) => a.kind === "skeleton")?.text).toBe(
-      original.text
-    );
-    expect(
-      await prisma.writingRevision.count({
-        where: { id: { in: [original.revisionId, obsolete.id] } },
-      })
-    ).toBe(2);
-    const jobs = await prisma.writingJob.findMany({
-      where: { workspaceId: id, status: "SUCCEEDED" },
-      orderBy: { createdAt: "desc" },
-      take: steps.length,
-    });
-    for (const job of jobs)
-      expect(readWritingRevisionJob(job.snapshot).directorGuidance).toEqual({
-        instruction,
-        advice,
+    const quote = mode === "无原文依据" ? "原稿没有此句" : "姐姐拿起旧表";
+    const reviewed = (await commitWritingResult(
+      job.id,
+      job.leaseToken!,
+      job.fence,
+      {
+        text: "",
+        content: {},
+        review: {
+          status: "unknown",
+          summary: "缺少犹豫的动作",
+          dimensions: [],
+          issues: [
+            {
+              status: "INSUFFICIENT_EVIDENCE",
+              severity: "suggestion",
+              dimensionKey: "character",
+              location: "人物",
+              message: "交钥匙时缺少犹豫",
+              evidence: quote,
+              citations: [{ revisionId: original.revisionId, quote }],
+              proposedChange: advice,
+            },
+          ],
+          quality: {
+            protocol: 2,
+            revisionId: original.revisionId,
+            version: 1,
+            coveredEpisodes: [1],
+            chains: [],
+            counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+            keyIssueIds: [],
+            repairOrder: [],
+            nextStage: "evidence_required",
+          },
+          contentHash: original.contentHash,
+          dependenciesHash: job.dependenciesHash,
+          readManifest: [
+            {
+              id: original.revisionId,
+              hash: original.contentHash,
+              scope: "full",
+            },
+          ],
+          model: "mock",
+          createdAt: new Date().toISOString(),
+        },
+      }
+    ))!;
+    steps.push("review:skeleton");
+    if (mode === "无原文依据") {
+      expect(reviewed.activeJob).toBeNull();
+      expect(reviewed.directorRepair).toBeUndefined();
+      const notice = (await read()).writingNotice;
+      expect(notice?.request).toBeUndefined();
+      expect(notice?.text).toContain("不会自动重复送审");
+      return;
+    }
+    if (legacy) {
+      expect(reviewed.activeJob).toBeNull();
+      await prisma.writingJob.update({
+        where: { id: job.id },
+        data: { snapshot },
       });
+      await prisma.writingJob.create({
+        data: {
+          workspaceId: id,
+          userId,
+          idempotencyKey: randomUUID(),
+          inputHash: job.inputHash,
+          action: "review",
+          artifactKind: "skeleton",
+          status: "FAILED_CONTENT",
+          baseVersion: reviewed.version,
+          targetRevisionId: original.revisionId,
+          dependenciesHash: job.dependenciesHash,
+          snapshot,
+          runEpoch: job.runEpoch,
+        },
+      });
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { version: { increment: 2 } },
+      });
+      const notice = (await read()).writingNotice!;
+      expect(notice.request).toMatchObject({
+        action: "resume",
+        jobId: job.id,
+        revisionId: original.revisionId,
+      });
+      expect(notice.text).toContain("上次有效");
+      expect(notice.issues?.[0].label).toBe("按已定方向修订");
+      if (mode === "旧版报告失败后口语续写") {
+        classify
+          .mockResolvedValueOnce(JSON.stringify({ tool: "continue_writing" }))
+          .mockResolvedValueOnce(finish);
+        await send({ message: "那就按前面商量的把这集接着写下去" });
+      } else {
+        await send({
+          message: writingRequestMessages.resume,
+          writingRequest: notice.request,
+        });
+      }
+    }
+    const repairing = await state();
+    expect(repairing.activeJob, repairing.error ?? "").toMatchObject({
+      action: "revise",
+      artifactKind: "skeleton",
+      plannedRepair: true,
+    });
+    const base = repairing.artifacts.find((a) => a.kind === "skeleton")!;
+    expect(base.text).toBe(original.text);
+    expect(base.review?.status).toBe("unknown");
+    expect(base.review?.issues[0].citations?.[0].revisionId).toBe(
+      base.revisionId
+    );
+    const revision = (await claimWritingJob(userId))!;
+    const rechecking = (await commitWritingResult(
+      revision.id,
+      revision.leaseToken!,
+      revision.fence,
+      {
+        text: original.text.replace(quote, change),
+        content: { title: "旧表", synopsis: change },
+        skeletonRevision: {
+          changes: [
+            {
+              issue: 1,
+              section: "synopsis",
+              before: quote,
+              after: change,
+              reason: advice,
+            },
+          ],
+          pending: [],
+        },
+      }
+    ))!;
+    const candidate = rechecking.artifacts.find(
+      (a) => a.kind === "skeleton"
+    )!.candidate!;
+    expect(rechecking.activeJob).toMatchObject({
+      action: "review",
+      reviewCandidateRevisionId: candidate.revisionId,
+    });
+    const recheck = (await claimWritingJob(userId))!;
+    const continued = (await commitWritingResult(
+      recheck.id,
+      recheck.leaseToken!,
+      recheck.fence,
+      {
+        text: "",
+        content: {},
+        review: {
+          status: "pass",
+          summary: "已补写",
+          dimensions: [],
+          issues: [],
+          contentHash: candidate.contentHash!,
+          dependenciesHash: recheck.dependenciesHash,
+          readManifest: [
+            {
+              id: candidate.revisionId,
+              hash: candidate.contentHash!,
+              scope: "full",
+            },
+          ],
+          model: "mock",
+          createdAt: new Date().toISOString(),
+        },
+      }
+    ))!;
+    expect(continued.activeJob, continued.error ?? "").toMatchObject({
+      action: "plan",
+    });
+    steps.push(
+      "revise:skeleton",
+      "review:skeleton",
+      ...(await drain(userId, state))
+    );
   }
-);
+  expect(steps.slice(0, 2)).toEqual(["review:idea", "review:skeleton"]);
+  expect(steps.at(-1)).toBe("final_review:plan");
+  const saved = await state();
+  expect(saved.requirementsBaseline?.revisionId).toBe(card.revisionId);
+  expect(saved.artifacts.find((a) => a.kind === "skeleton")?.text).toBe(
+    gap ? original.text.replace("姐姐拿起旧表", change) : original.text
+  );
+  expect(
+    await prisma.writingRevision.count({
+      where: { id: { in: [original.revisionId, obsolete.id] } },
+    })
+  ).toBe(2);
+  const jobs = await prisma.writingJob.findMany({
+    where: { workspaceId: id, status: "SUCCEEDED" },
+    orderBy: { createdAt: "desc" },
+    take: steps.length,
+  });
+  for (const job of jobs)
+    expect(readWritingRevisionJob(job.snapshot).directorGuidance).toEqual({
+      instruction,
+      advice,
+    });
+});
 
 it("隔两轮讨论仍认同版，讨论不写，提交后模型报错保留原任务号", async () => {
   const { send, state, read } = await showBrief();

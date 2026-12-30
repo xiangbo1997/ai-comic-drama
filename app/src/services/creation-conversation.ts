@@ -6067,6 +6067,32 @@ async function canvasWritingNotice(
       : remaining < count
         ? "剩余文字调用次数不足，请先核对预算。"
         : undefined;
+  if (draft.directorRepair && skeleton?.review) {
+    const problem = available(2);
+    return {
+      title: "骨架与人物待修订",
+      text: [
+        status?.status === "FAILED_CONTENT"
+          ? "最近一次审核报告格式有误，已保留同一稿件上次有效的审核意见。"
+          : "",
+        problem ||
+          "继续后按已确认的方向修订骨架并复审新版，保留原稿。这两步各用 1 次文字调用，通过后按剩余额度继续写作。",
+      ]
+        .filter(Boolean)
+        .join(""),
+      issues: noticeIssues(
+        skeleton.review.issues.filter((i) => !i.followUp)
+      ).map((i) => ({ ...i, label: "按已定方向修订" })),
+      request: problem
+        ? undefined
+        : {
+            ...base,
+            action: "resume",
+            revisionId: skeleton.revisionId,
+            ...draft.directorRepair,
+          },
+    };
+  }
   const rejected = artifacts.find(
     (a) =>
       a.kind === "script" && pendingCandidate(a)?.content.rejectedDraft === true
@@ -6199,6 +6225,15 @@ async function canvasWritingNotice(
     };
   }
   const next = nextWritingStep(writingWorkflowSnapshot(draft));
+  if (!next && skeleton?.evidencePending && skeleton.review)
+    return {
+      title: "骨架审核缺少依据，已暂停",
+      text:
+        (skeleton.review.issues.find((i) => !i.followUp)?.message ||
+          "审核报告未能定位到完整的原文依据。") +
+        " 请补充相关情节或修改骨架，原稿不会自动重复送审。",
+      issues: noticeIssues(skeleton.review.issues),
+    };
   const final = finalReviewMatchesScripts(draft)
     ? draft.finalReview
     : undefined;
@@ -7784,7 +7819,12 @@ export async function readCreationConversation(
         outputOf(latest).screenplayIntent === "status")
     ) {
       const saved = latestTurn.receipt;
-      latestTurn.receipt = writingFeedback(writingSnapshot, writingNotice);
+      latestTurn.receipt = writingSnapshot.directorRepair
+        ? {
+            text: "故事需求已通过审核，原稿已保留。",
+            intent: { command: "screenplay" },
+          }
+        : writingFeedback(writingSnapshot, writingNotice);
       if (
         saved.writingJobId &&
         writingSnapshot.activeJob?.id === saved.writingJobId
@@ -7961,6 +8001,19 @@ export async function readCreationConversation(
     .filter(
       (r) =>
         inputOf(r).kind === REPORT_KIND && inputOf(r).sessionId === sessionId
+    )
+    // 旧版导演曾把过时的修订候选当作当前结果。当前任务由已核实的修订卡统一说明。
+    .filter(
+      (r) =>
+        !(
+          writingSnapshot?.directorRepair &&
+          run &&
+          outputOf(r).runId === run.id &&
+          r.createdAt.getTime() >=
+            Date.parse(writingSnapshot.jobs[0].createdAt) &&
+          outputOf(r).receipt?.text ===
+            "故事骨架已保留修订候选，原稿未变。请在剧本页核对并决定是否采用。"
+        )
     )
     .map((row) => ({
       time: row.createdAt,

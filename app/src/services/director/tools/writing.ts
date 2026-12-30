@@ -49,11 +49,17 @@ export function directorSkeletonStep(draft: WritingSnapshot) {
     !original?.review?.id ||
     original.locked ||
     original.confirmed ||
-    original.authorProtected ||
-    !writingReviewMatchesArtifact(original)
+    original.authorProtected
   )
     return;
   const target = { artifactKind: "skeleton", unitKey: "global" } as const;
+  if (draft.directorRepair?.reviewId === original.review.id)
+    return {
+      ...target,
+      action: "revise" as const,
+      repairBaseReviewId: original.review.id,
+    };
+  if (!writingReviewMatchesArtifact(original)) return;
   const candidate = skeletonCandidateArtifact(original);
   if (candidate && original.candidate?.skeletonRevision?.plannedRepair) {
     if (!candidate.review)
@@ -190,6 +196,8 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
   }
   if (draft.artifacts.some((a) => a.kind === "script" && a.candidate))
     return blocked("已保留正文修订候选，请在剧本页选择是否采用。");
+  if (draft.directorRepair && draft.budgetLimit - draft.budgetUsed < 2)
+    return blocked("修订与复审需要两次文字调用，请先核对剩余额度。");
   if (!directorSkeletonStep(draft) && !nextWritingStep(draft))
     return blocked(draft.error || "请核对当前审核意见或待选候选后继续。");
   return {

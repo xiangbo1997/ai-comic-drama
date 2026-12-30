@@ -4,7 +4,7 @@ import {
   type SkillUse,
 } from "./skill-selection";
 import { resolveScene } from "./scene-range";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient, type WritingJob } from "@prisma/client";
 import {
   isScopedPlanningEventEdit,
   writingPlanningImpact,
@@ -66,6 +66,7 @@ import {
   canAdoptSkeletonRepair,
   writingRevisionIssues,
   answeredSkeletonIssues,
+  guidedSkeletonIssues,
   skeletonCandidateArtifact,
   planningCandidateArtifact,
   batchCandidateArtifact,
@@ -84,6 +85,7 @@ import {
   validateEpisodeText,
   WritingScriptTextZ,
   writingUnitKey,
+  writingUnitCount,
   WRITING_ARTIFACT_KINDS,
 } from "@/lib/screenplay/contracts";
 import { type SkeletonRevisionDetails } from "@/lib/screenplay/skeleton-revision";
@@ -461,6 +463,44 @@ export function reviewSnapshot(report: {
     createdAt: report.createdAt.toISOString(),
   };
 }
+
+// 同一文本在新需求下重新绑定时，所有指向原版的引文也必须一并换版。
+export function rebindWritingReview(
+  review: Omit<WritingReview, "id">,
+  prior: string | null,
+  revisionId: string,
+  number?: number
+): WritingReview {
+  const bind = <T extends { revisionId: string }>(item: T) =>
+    item.revisionId === prior ? { ...item, revisionId } : item;
+  return {
+    ...review,
+    ...(review.quality && {
+      quality: {
+        ...review.quality,
+        revisionId,
+        version: number ?? review.quality.version,
+        chains: review.quality.chains.map((chain) => ({
+          ...chain,
+          steps: chain.steps.map((step) => ({
+            ...step,
+            evidence: bind(step.evidence),
+          })),
+        })),
+      },
+      issues: review.issues.map((issue) => ({
+        ...issue,
+        citations: issue.citations?.map(bind),
+      })),
+    }),
+    ...(review.reviewSkill && {
+      reviewSkill: { ...review.reviewSkill, sourceRevisionId: revisionId },
+    }),
+    readManifest: review.readManifest.map((entry) =>
+      entry.id === prior ? { ...entry, id: revisionId } : entry
+    ),
+  };
+}
 function isFinalPlanReview(report: WritingReview): boolean {
   // 旧终审使用正文摘要；后续十维终审还包含规划审核没有的完整性维度。
   return report.action
@@ -500,6 +540,77 @@ export function assertWritingRunScope(
       throw new WritingStoreError("分段续写需要先完成当前骨架与规划审核");
   }
 }
+// 一次格式失败不应抹掉同轮委托刚得到的意见。仅接受原稿最近一次有效审核，
+// 任务入队和提交各递增一个工作区版本，期间有过人工操作就不能沿用这份委托。
+function directorRepairSource(
+  draft: WritingSnapshot,
+  skeleton: WritingArtifactSnapshot,
+  report: WritingReview,
+  jobs: WritingJob[]
+) {
+  if (
+    draft.activeJob ||
+    draft.runScope ||
+    skeleton.automaticRevisionFailed ||
+    (skeleton.automaticRevisionDepth ?? 0) >= 2 ||
+    (skeleton.candidate && !skeleton.candidate.skeletonRevision?.stale) ||
+    skeleton.skeletonCandidates?.some((c) => !c.stale) ||
+    report.quality?.coveredEpisodes.length !==
+      writingUnitCount(writingWorkflowSnapshot(draft).settings)
+  )
+    return;
+  const [latest, previous] = jobs;
+  const reviewed = latest?.status === "FAILED_CONTENT" ? previous : latest;
+  if (
+    reviewed?.status !== "SUCCEEDED" ||
+    reviewed.resultRevisionId !== skeleton.revisionId ||
+    latest.baseVersion + 2 !== draft.version ||
+    reviewed.createdAt.getTime() > Date.parse(report.createdAt) ||
+    reviewed.updatedAt.getTime() < Date.parse(report.createdAt)
+  )
+    return;
+  const matches = (job: WritingJob) => {
+    const info = readWritingRevisionJob(job.snapshot);
+    return (
+      job.action === "review" &&
+      job.artifactKind === "skeleton" &&
+      job.runEpoch === draft.runEpoch &&
+      !job.stopRequestedAt &&
+      job.targetRevisionId === skeleton.revisionId &&
+      job.dependenciesHash === report.dependenciesHash &&
+      !info.candidateId &&
+      !!info.directorGuidance?.advice.trim()
+    );
+  };
+  const execution = readWritingExecution(reviewed.snapshot);
+  const skill = report.reviewSkill;
+  if (
+    !matches(reviewed) ||
+    (skill &&
+      !execution?.builtinSkills.some(
+        (s) => s.id === skill.id && s.digest === skill.digest
+      ))
+  )
+    return;
+  if (
+    latest !== reviewed &&
+    (!matches(latest) ||
+      reviewed.baseVersion + 2 !== latest.baseVersion ||
+      stableHash(readWritingExecution(latest.snapshot)) !==
+        stableHash(execution) ||
+      stableHash(readWritingRevisionJob(latest.snapshot).directorGuidance) !==
+        stableHash(readWritingRevisionJob(reviewed.snapshot).directorGuidance))
+  )
+    return;
+  const target = {
+    ...skeleton,
+    stale: false,
+    dependenciesHash: report.dependenciesHash,
+    review: report,
+  };
+  return guidedSkeletonIssues(target).length ? reviewed : undefined;
+}
+
 export async function snapshotWritingWorkspace(
   db: WritingTransaction | PrismaClient,
   userId: string,
@@ -825,7 +936,29 @@ export async function snapshotWritingWorkspace(
     jobs: w.jobs.map(jobSnapshot),
     updatedAt: w.updatedAt.toISOString(),
   };
+  const skeleton = artifacts.find((a) => a.kind === "skeleton");
+  const priorReview = skeleton?.review;
   const projection = currentWritingProjection(result);
+  // 投影已将旧基准的稿件标为过时。只读核对新版委托下的原始报告，不改动稿件。
+  if (
+    skeleton?.evidencePending &&
+    priorReview?.id &&
+    activeIdea &&
+    !activeIdea.stale &&
+    requirementsBaseline?.revisionId === activeIdea.revisionId
+  ) {
+    const source = directorRepairSource(
+      projection,
+      skeleton,
+      priorReview,
+      w.jobs
+    );
+    if (source)
+      projection.directorRepair = {
+        jobId: source.id,
+        reviewId: priorReview.id,
+      };
+  }
   const revisionSources = new Map<string, string>();
   const parents = new Map<string, string>();
   for (const artifact of w.artifacts) {
@@ -1009,6 +1142,21 @@ function currentWritingProjection(result: WritingSnapshot): WritingSnapshot {
       )
     )
       a.stale = true;
+    if (
+      a.kind === "skeleton" &&
+      a.review?.status === "unknown" &&
+      a.review.contentHash === a.contentHash &&
+      a.review.dependenciesHash === dependencies &&
+      a.review.quality?.revisionId === a.revisionId &&
+      a.review.readManifest.every(
+        (r) =>
+          r.historical ||
+          result.artifacts.some(
+            (other) => other.revisionId === r.id && other.contentHash === r.hash
+          )
+      )
+    )
+      a.evidencePending = true;
     if (a.stale && a.review) a.review = { ...a.review, status: "stale" };
     if (a.stale && a.candidate?.planningRevision)
       a.candidate.planningRevision.stale = true;
@@ -2682,6 +2830,82 @@ function requireAction(
     }
   }
 }
+// 在作者授权的入队事务内沿用已审过的文本。只更新依赖绑定，原稿和报告均保留，
+// 报告仍为证据不足；必须等修订候选通过独立复审后才允许采用。
+async function bindDirectorRepair(
+  tx: WritingTransaction,
+  draft: WritingSnapshot,
+  userId: string,
+  source: NonNullable<WritingSnapshot["directorRepair"]>
+) {
+  const original = draft.artifacts.find((a) => a.kind === "skeleton")!;
+  if (!original.stale) return original.review!.id!;
+  const stored = await tx.writingReview.findFirstOrThrow({
+    where: {
+      id: source.reviewId,
+      revisionId: original.revisionId,
+      status: "unknown",
+      contentHash: original.contentHash,
+      dependenciesHash: computeWritingDependencies(draft, "skeleton", "global"),
+      revision: { artifact: { workspaceId: draft.id, workspace: { userId } } },
+    },
+  });
+  const last = await tx.writingRevision.aggregate({
+    where: { artifactId: original.id },
+    _max: { number: true },
+  });
+  const revision = await tx.writingRevision.create({
+    data: {
+      artifactId: original.id,
+      number: (last._max.number ?? 0) + 1,
+      text: original.text,
+      content: writingJson(original.content),
+      contentHash: original.contentHash,
+      dependenciesHash: stored.dependenciesHash,
+      source: "ai",
+      inputManifest: writingJson({
+        action: "review",
+        targetRevisionId: original.revisionId,
+        sourceReviewId: source.reviewId,
+        sourceJobId: source.jobId,
+        automaticRevisionDepth: original.automaticRevisionDepth,
+        requirementsBaseline: {
+          revisionId: draft.requirementsBaseline!.revisionId,
+          contentHash: draft.requirementsBaseline!.contentHash,
+        },
+      }),
+    },
+  });
+  const report = rebindWritingReview(
+    reviewSnapshot(stored),
+    original.revisionId,
+    revision.id,
+    revision.number
+  );
+  const rebound = await tx.writingReview.create({
+    data: {
+      revisionId: revision.id,
+      contentHash: stored.contentHash,
+      dependenciesHash: stored.dependenciesHash,
+      status: stored.status,
+      report: writingJson({
+        ...report,
+        id: undefined,
+        sourceReviewId: source.reviewId,
+      }),
+    },
+  });
+  await tx.writingArtifact.update({
+    where: { id: original.id },
+    data: {
+      currentRevisionId: revision.id,
+      version: { increment: 1 },
+      stale: false,
+    },
+  });
+  return rebound.id;
+}
+
 export async function enqueueWritingJob(
   tx: WritingTransaction,
   userId: string,
@@ -2715,9 +2939,18 @@ export async function enqueueWritingJob(
     revisionInstruction,
     revisionAdvice,
   } = request;
-  const directorGuidance = request.directorContinuation
+  let directorGuidance = request.directorContinuation
     ? request.directorGuidance
     : undefined;
+  let repairBaseReviewId = request.repairBaseReviewId;
+  const guided =
+    request.directorContinuation &&
+    request.action === "revise" &&
+    request.artifactKind === "skeleton" &&
+    snapshot.directorRepair &&
+    snapshot.directorRepair.reviewId === repairBaseReviewId
+      ? snapshot.directorRepair
+      : undefined;
   if (
     reuseScriptRevisionId &&
     (snapshot.origin !== "creation_agent" ||
@@ -2799,6 +3032,17 @@ export async function enqueueWritingJob(
     where: { workspaceId: id, status: { in: liveJobs } },
   });
   if (active) throw new WritingStoreError("本工作区已有写作任务，请等待或暂停");
+  if (guided) {
+    const source = await tx.writingJob.findFirstOrThrow({
+      where: { id: guided.jobId, workspaceId: id, userId, status: "SUCCEEDED" },
+      select: { snapshot: true },
+    });
+    directorGuidance ??= readWritingRevisionJob(
+      source.snapshot
+    ).directorGuidance;
+    repairBaseReviewId = await bindDirectorRepair(tx, snapshot, userId, guided);
+    snapshot = await snapshotWritingWorkspace(tx, userId, id);
+  }
   const scope =
     request.scope == null ? null : WritingRunScopeZ.parse(request.scope);
   if (scope && !request.auto)
@@ -2909,7 +3153,7 @@ export async function enqueueWritingJob(
     requireWritingReviewCandidate(target, request.reviewCandidateRevisionId);
   }
   const revising = request.action === "revise";
-  const plannedRepair = request.repairBaseReviewId !== undefined;
+  const plannedRepair = repairBaseReviewId !== undefined;
   if (
     plannedRepair &&
     (!revising ||
@@ -2925,7 +3169,7 @@ export async function enqueueWritingJob(
     !plannedRepair
   )
     throw new WritingStoreError("请先查看当前骨架的修复方案，再生成候选");
-  if (plannedRepair && target?.review?.id !== request.repairBaseReviewId)
+  if (plannedRepair && target?.review?.id !== repairBaseReviewId)
     throw new WritingStoreError("审核已更新，请重新查看修复方案");
   if (
     revising &&
@@ -2951,7 +3195,9 @@ export async function enqueueWritingJob(
   const issues = revising
     ? agentAnswer
       ? answeredSkeletonIssues(target, target?.review)
-      : writingRevisionIssues(target)
+      : guided && directorGuidance
+        ? guidedSkeletonIssues(target)
+        : writingRevisionIssues(target)
     : [];
   if (
     repairSelection &&
@@ -4055,6 +4301,8 @@ export async function findRecheckedReview(
     readWritingExecution(job.snapshot)
   );
   const target = ctx.target;
+  const guidance = readWritingRevisionJob(job.snapshot).directorGuidance;
+  if (guidance) ctx.directorGuidance = guidance;
   if (
     !target ||
     target.revisionId !== targetRevisionId ||

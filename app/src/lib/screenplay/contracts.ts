@@ -1014,6 +1014,76 @@ export function requiresAuthorDecision(issue: WritingReview["issues"][number]) {
   );
 }
 
+// 作者已委托导演落实创作建议时，可引用同版报告补写虚构情节。
+// “证据不足”仍不是通过，候选必须另行复审。外部事实和明确需作者决定的内容不能代答。
+export function guidedSkeletonIssues(
+  target: WritingArtifactSnapshot | null | undefined,
+  review = target?.review
+) {
+  if (
+    target?.kind !== "skeleton" ||
+    target.authorProtected ||
+    target.locked ||
+    target.confirmed ||
+    review?.status !== "unknown" ||
+    review.quality?.nextStage !== "evidence_required" ||
+    !review.readManifest.some(
+      (r) =>
+        r.id === target.revisionId &&
+        r.hash === target.contentHash &&
+        r.scope === "full" &&
+        !r.historical
+    )
+  )
+    return [];
+  const issues = skeletonRevisionIssues(target, review).filter(
+    (i) => !i.followUp
+  );
+  if (
+    !issues.length ||
+    (review.reviewSkill?.recheck?.protectedSettings &&
+      review.reviewSkill.recheck.protectedSettings !== "clear") ||
+    review.dimensions.some(
+      (d) =>
+        d.status === "INSUFFICIENT_EVIDENCE" &&
+        !issues.some((i) => i.dimensionKey === d.key)
+    ) ||
+    issues.some(
+      (i) =>
+        i.status !== "INSUFFICIENT_EVIDENCE" ||
+        i.repair === "author" ||
+        i.crossEpisode ||
+        ![
+          "character",
+          "antagonist",
+          "causality",
+          "emotion",
+          "completeness",
+        ].includes(i.dimensionKey ?? "") ||
+        !i.citations?.length ||
+        !i.proposedChange.trim()
+    )
+  )
+    return [];
+  // 审核还会引用关系、事实等只读字段，不能将它们作为替换位置交给模型。
+  const editable = repairFields(target).filter(
+    ({ path }) =>
+      path[0] === "synopsis" ||
+      path[0] === "arcs" ||
+      (path[0] === "characters" &&
+        ["description", "flaw", "arc"].includes(path.at(-1)!))
+  );
+  const located = issues.map((i) => ({
+    ...i,
+    id: i.id ?? "issue-" + i.number,
+    matched: i.matched.filter((quote) =>
+      editable.some(({ text }) => uniqueRepairMatch(text, quote))
+    ),
+    actionable: true,
+  }));
+  return located.every((i) => i.matched.length) ? located : [];
+}
+
 // 已提交的创作选择只能补充可定位的虚构情节。原审核、事实栏和制作待核项保持不变。
 export function answeredSkeletonIssues(
   target: WritingArtifactSnapshot | null | undefined,
@@ -1270,6 +1340,7 @@ export function nextWritingStep(
     if (a.projectionStatus === "stale")
       return { action: "parse", artifactKind: kind, unitKey: key };
     if (currentReview(a)) return undefined;
+    if (a.evidencePending) return null;
     if (
       a.stale ||
       !a.review ||

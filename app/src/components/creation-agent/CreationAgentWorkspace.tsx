@@ -815,13 +815,15 @@ function AccountWorkspace({
     run?.completedEpisodes ||
     snapshot?.currentScript
   );
+  const atSkeleton =
+    notice?.request?.action === "resume" && !!notice.request.reviewId;
   const workspaceId = fullScript?.workspaceId ?? localWorkspace;
   const singleEpisode =
     !batches && (fullScript?.total ?? run?.brief.episodeCount) === 1;
   const scriptHref = fullScript
     ? fullScriptHref(fullScript.workspaceId)
     : localWorkspace &&
-      `/screenplays/${encodeURIComponent(localWorkspace)}?stage=${hasScript ? "script" : "requirements"}`;
+      `/screenplays/${encodeURIComponent(localWorkspace)}?stage=${hasScript ? "script" : atSkeleton ? "skeleton" : "requirements"}`;
   const readingSuccessor =
     fullScript?.finalVersion &&
     workspaceId !== localWorkspace &&
@@ -2349,7 +2351,9 @@ function AccountWorkspace({
                           ? `阅读全 ${fullScript.total} 集正文`
                           : hasScript
                             ? "阅读分集剧本"
-                            : "核对故事需求"}
+                            : atSkeleton
+                              ? "查看骨架与人物"
+                              : "核对故事需求"}
                       </a>
                     )}
                   {savedAssets.length > 0 && (
@@ -2758,7 +2762,11 @@ function WritingNoticeCard({
               className="my-1 min-h-10 rounded-md bg-sky-300 px-3 font-medium text-zinc-950 disabled:opacity-60"
               onClick={() => submit(action)}
             >
-              {requestLabels[action.action][waiting ? 1 : 0]}
+              {action.action === "resume" && action.reviewId
+                ? waiting
+                  ? "正在提交骨架修订…"
+                  : "修订骨架并继续写作"
+                : requestLabels[action.action][waiting ? 1 : 0]}
             </button>
           )}
           {!choose && !notice.call && (

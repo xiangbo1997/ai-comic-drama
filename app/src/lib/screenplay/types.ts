@@ -255,6 +255,8 @@ export interface WritingCandidateSnapshot {
   planningRevision?: { stale: boolean; review: WritingReview | null };
 }
 export interface WritingArtifactSnapshot {
+  /** 同一原稿已按新依赖审过，等待补充证据；禁止自动重审未修改的原稿。 */
+  evidencePending?: boolean;
   authorProtected?: boolean;
   protectedScenes?: number[];
   id: string;
@@ -336,6 +338,8 @@ export interface WritingRunScope {
   unitKeys: string[];
 }
 export interface WritingSnapshot {
+  /** 同版导演审核已有可定位的创作缺口，继续时修订，不重复审原稿。 */
+  directorRepair?: { jobId: string; reviewId: string };
   id: string;
   title: string;
   version: number;

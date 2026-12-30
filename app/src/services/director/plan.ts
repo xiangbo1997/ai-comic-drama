@@ -154,7 +154,16 @@ export async function recordWritingEvent(
     }
     const budget =
       draft.budgetUsed >= draft.budgetLimit || draft.error?.includes("预算");
-    const candidate = draft.artifacts.some((a) => a.candidate);
+    const currentJob = draft.jobs.find((j) => j.id === job.id);
+    const candidate = draft.artifacts.some(
+      (a) =>
+        a.kind === job.artifactKind &&
+        a.candidate &&
+        !a.candidate.skeletonRevision?.stale &&
+        !a.candidate.planningRevision?.stale &&
+        !a.candidate.batchRepair?.stale &&
+        !a.candidate.content.rejectedDraft
+    );
     const stage =
       job.action === "final_review"
         ? "全剧终审"
@@ -189,17 +198,22 @@ export async function recordWritingEvent(
         : stage +
           (draft.status === "unknown"
             ? "的调用结果未知，未自动重试。请在剧本页核对原任务和用量。"
-            : candidate
-              ? "已保留修订候选，原稿未变。请在剧本页核对并决定是否采用。"
-              : budget
-                ? "已停下，文字调用额度不足。请核对累计上限后再继续。"
-                : draft.status === "failed"
-                  ? "任务失败。请在剧本页核对模型配置与任务记录后重试。"
-                  : "审核发现待处理问题。" +
-                    (reviewIssue
-                      ? `${reviewIssue.location}：${reviewIssue.message}。`
-                      : "当前审核未提供可定位的问题。") +
-                    "导演会保留原稿，请点“继续写”或打开审核卡处理。");
+            : currentJob?.status === "FAILED_CONTENT"
+              ? "任务已暂停。" +
+                (currentJob.error || "返回内容未通过校验，当前稿已保留。")
+              : draft.directorRepair
+                ? "已定位到需要补写的情节，原稿已保留。继续后会修订并复审新版。"
+                : candidate
+                  ? "已保留修订候选，原稿未变。请在剧本页核对并决定是否采用。"
+                  : budget
+                    ? "已停下，文字调用额度不足。请核对累计上限后再继续。"
+                    : draft.status === "failed"
+                      ? "任务失败。请在剧本页核对模型配置与任务记录后重试。"
+                      : "审核发现待处理问题。" +
+                        (reviewIssue
+                          ? `${reviewIssue.location}：${reviewIssue.message}。`
+                          : "当前审核未提供可定位的问题。") +
+                        "导演会保留原稿，请点“继续写”或打开审核卡处理。");
     const eventId = await event(
       db,
       id,

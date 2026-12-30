@@ -42,6 +42,7 @@ import {
 } from "./errors";
 import {
   writingJobSkills,
+  rebindWritingReview,
   buildWritingGenerationContext,
   findRecheckedScript,
   readWritingRunScope,
@@ -474,43 +475,15 @@ export async function commitWritingResult(
           : reviewing && current
             ? current.contentHash
             : contentHash;
-        const rebaseCitation = <T extends { revisionId: string }>(
-          citation: T
-        ) =>
-          rebaseReview && citation.revisionId === job.targetRevisionId
-            ? { ...citation, revisionId: revisionId! }
-            : citation;
-        const quality = result.review.quality;
         const report: WritingReview = {
-          ...result.review,
-          ...(rebaseReview && quality
-            ? {
-                quality: {
-                  ...quality,
-                  revisionId,
-                  version: revisionNumber ?? quality.version,
-                  chains: quality.chains.map((chain) => ({
-                    ...chain,
-                    steps: chain.steps.map((step) => ({
-                      ...step,
-                      evidence: rebaseCitation(step.evidence),
-                    })),
-                  })),
-                },
-                issues: result.review.issues.map((issue) => ({
-                  ...issue,
-                  citations: issue.citations?.map(rebaseCitation),
-                })),
-              }
-            : {}),
-          ...(rebaseReview && result.review.reviewSkill
-            ? {
-                reviewSkill: {
-                  ...result.review.reviewSkill,
-                  sourceRevisionId: revisionId,
-                },
-              }
-            : {}),
+          ...(rebaseReview
+            ? rebindWritingReview(
+                result.review,
+                job.targetRevisionId,
+                revisionId,
+                revisionNumber
+              )
+            : result.review),
           action: job.action === "final_review" ? "final_review" : "review",
           contentHash: targetHash,
           dependenciesHash: job.dependenciesHash,
@@ -518,11 +491,6 @@ export async function commitWritingResult(
           ...(result.referenceManifest?.length
             ? { referenceManifest: result.referenceManifest }
             : {}),
-          readManifest: result.review.readManifest.map((entry) =>
-            rebaseReview && entry.id === job.targetRevisionId
-              ? { ...entry, id: revisionId! }
-              : entry
-          ),
           createdAt: new Date().toISOString(),
         };
         if (
@@ -729,6 +697,9 @@ export async function commitWritingResult(
       if (
         !candidate &&
         !alternatives &&
+        // 审核拿到了报告但证据不足时，旧依赖仍会令 nextWritingStep 指回同一稿。
+        // 只能转入有依据的修订，不能在后台对未改稿反复扣用文字额度。
+        (result.review?.status !== "unknown" || repair) &&
         (!candidateId || adopting || supplementKey) &&
         !requirementsCandidate &&
         !scriptCandidate &&
@@ -1243,7 +1214,10 @@ export async function runOneWritingJob(userId?: string) {
             ? candidateId
               ? "候选复审未返回有效报告，请重试复审"
               : reviewing
-                ? "审核未返回有效报告，请重新审核。当前稿件已保留。"
+                ? error instanceof WritingGenerationError &&
+                  error.issues.includes("invalid_json")
+                  ? "审核报告格式不完整，未采纳本次结果。当前稿件和上次审核意见已保留。"
+                  : "审核未返回有效报告，请重新审核。当前稿件已保留。"
                 : error instanceof WritingPlanDeviationError
                   ? error.message
                   : error instanceof WritingRepairRegressionError

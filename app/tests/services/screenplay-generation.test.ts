@@ -2464,6 +2464,87 @@ it("候选数不符或重复的骨架批次保留原始返回，禁止隐式采�
   expect(chatCompletion).toHaveBeenCalledTimes(2);
 });
 
+it("导演按已定情节补写人物弧光，只用可改字段的原文，保留事实和结局", async () => {
+  const ctx = context("revise");
+  const target = artifact();
+  target.text = formatWritingArtifact("skeleton", target.content);
+  ctx.target = target;
+  ctx.directorGuidance = {
+    instruction: "按刚才的建议写完",
+    advice: "用退回定金表现她的选择",
+  };
+  const before = "拒绝卖店";
+  const after = "她把定金退还买主，拒绝卖店";
+  ctx.review = {
+    status: "unknown",
+    summary: "人物选择缺动作",
+    dimensions: [],
+    issues: [
+      {
+        status: "INSUFFICIENT_EVIDENCE",
+        dimensionKey: "character",
+        severity: "suggestion",
+        location: "转折",
+        message: "没有看见退还定金",
+        evidence: before,
+        proposedChange: ctx.directorGuidance.advice,
+        citations: [
+          { revisionId: "r1", quote: before },
+          { revisionId: "r1", quote: "林秀兰保管钥匙" },
+        ],
+      },
+    ],
+    contentHash: "h",
+    dependenciesHash: "d",
+    readManifest: [{ id: "r1", hash: "h", scope: "full" }],
+    quality: {
+      protocol: 2,
+      revisionId: "r1",
+      version: 1,
+      coveredEpisodes: [1],
+      chains: [],
+      counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+      keyIssueIds: [],
+      repairOrder: [],
+      nextStage: "evidence_required",
+    },
+    model: "mock",
+    createdAt: "",
+  };
+  const sent = JSON.parse(preflightWritingGeneration(ctx).built.serialized);
+  expect(sent.revisionIssues[0].matched).toEqual([before]);
+  vi.mocked(chatCompletion).mockResolvedValueOnce(
+    JSON.stringify({
+      edits: [
+        {
+          section: "arc",
+          id: "arc1",
+          field: "turn",
+          before,
+          after,
+          issue: 1,
+          reason: "落实动作",
+        },
+      ],
+    })
+  );
+  const result = await generateWritingArtifact(ctx, config);
+  expect(result.content).toMatchObject({
+    arcs: [{ turn: after }],
+    facts: skeleton.facts,
+    ending: skeleton.ending,
+  });
+  ctx.review.issues[0].repair = "author";
+  expect(() => preflightWritingGeneration(ctx)).toThrow("没有可定位");
+  delete ctx.review.issues[0].repair;
+  ctx.review.issues[0].dimensionKey = "finance";
+  expect(() => preflightWritingGeneration(ctx)).toThrow("没有可定位");
+  ctx.review.issues[0].dimensionKey = "character";
+  delete ctx.directorGuidance;
+  expect(() => preflightWritingGeneration(ctx)).toThrow("没有可定位");
+  expect(chatCompletion).toHaveBeenCalledTimes(1);
+});
+
 it("按审核同时修订人物和梗概，保留未命中的人工正文与结局", async () => {
   const ctx = context("revise");
   const target = artifact();
