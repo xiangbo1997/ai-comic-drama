@@ -147,7 +147,7 @@ export type TextOptions = {
   beforeAttempt?: () => Promise<void>;
 };
 export async function directorText<T>(
-  stage: "goal" | "intent" | "reply" | "assets",
+  stage: "goal" | "intent" | "reply" | "assets" | "shots",
   primary: AIServiceConfig | null,
   messages: LLMMessage[],
   parse: (raw: string) => T,
@@ -200,12 +200,15 @@ export async function directorText<T>(
       : Math.min(
           config.maxOutputTokens ?? Infinity,
           typeof limit === "number" ? limit : Infinity,
-          (stage === "assets" ? 16000 : stage === "reply" ? 8192 : 3072) *
-            (limit === "truncated" ? 2 : 1)
+          (stage === "assets" || stage === "shots"
+            ? 16000
+            : stage === "reply"
+              ? 8192
+              : 3072) * (limit === "truncated" ? 2 : 1)
         );
     const timeout = options.depth
       ? budgets[options.depth].timeoutMs
-      : stage === "assets"
+      : stage === "assets" || stage === "shots"
         ? 150000
         : stage === "reply"
           ? 180000

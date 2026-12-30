@@ -9,6 +9,7 @@ import {
   timedDurationWarning,
   timedEpisodeSchema,
   timedSpeechDelivery,
+  beatDurationMs,
   timedSpeechBudgetMs,
   type SourceScene,
   type TimedDocument,
@@ -275,6 +276,20 @@ export function applyShotEdits(
             : undefined;
         }
         const direction = revised.direction;
+        if (
+          measuredSpeechMs !== undefined &&
+          !changedText &&
+          revised.dialogue &&
+          durationMs === undefined
+        ) {
+          const oldSpeech = timedSpeechBudgetMs(shot, direction?.speechRate);
+          const speech = timedSpeechBudgetMs(revised, direction?.speechRate);
+          const nonSpeech =
+            direction?.performanceMs ?? Math.max(0, duration(shot) - oldSpeech);
+          revised.endMs =
+            shot.startMs +
+            beatDurationMs(speech, nonSpeech, direction?.pauseMs ?? 0);
+        }
         if (
           direction?.audio &&
           (changedText || measuredSpeechMs !== undefined)

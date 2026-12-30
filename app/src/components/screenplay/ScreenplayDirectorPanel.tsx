@@ -18,6 +18,8 @@ import {
   bodyOffsets,
 } from "@/lib/screenplay/scenes";
 import { RetryReport } from "./RetryReport";
+import { ShotEditCard } from "../storyboard/ShotEditCard";
+import type { BoardSelection, ShotCard } from "@/lib/storyboard-edit";
 import { SceneEditCard } from "./SceneEditCard";
 import { writingRequest } from "./writing-api";
 
@@ -31,6 +33,7 @@ type View = {
 const api = "/api/creation-agent/conversation";
 export function ScreenplayDirectorPanel({
   workspaceId,
+  storyboard,
   script,
   episode,
   selection,
@@ -43,6 +46,13 @@ export function ScreenplayDirectorPanel({
   show,
 }: {
   workspaceId: string;
+  storyboard?: {
+    selection: BoardSelection;
+    label: string;
+    revisionId: string;
+    updated: (card: ShotCard) => void;
+    jump: (id: string) => void;
+  };
   script?: WritingArtifactSnapshot;
   episode?: number;
   selection?: ScriptRange;
@@ -146,7 +156,8 @@ export function ScreenplayDirectorPanel({
       const editor: ScriptEditor = {
         workspaceId,
         episode,
-        revisionId: script?.revisionId,
+        revisionId: storyboard?.revisionId ?? script?.revisionId,
+        board: storyboard?.selection,
         dirty,
         dirtyEpisode,
         dirtyScenes,
@@ -185,9 +196,11 @@ export function ScreenplayDirectorPanel({
     }
   };
   const approval = last?.receipt?.writingApproval;
-  const label = selection
-    ? "第 " + selection.episode + " 集 · 第 " + selection.scene + " 场"
-    : "选择一场或在正文划选几行";
+  const label =
+    storyboard?.label ??
+    (selection
+      ? "第 " + selection.episode + " 集 · 第 " + selection.scene + " 场"
+      : "选择一场或在正文划选几行");
   return (
     <>
       <button
@@ -200,10 +213,12 @@ export function ScreenplayDirectorPanel({
           ? "导演已关闭"
           : selection
             ? "修改第 " + selection.scene + " 场"
-            : "剧本导演"}
+            : storyboard
+              ? "分镜导演"
+              : "剧本导演"}
       </button>
       <aside
-        aria-label="剧本导演"
+        aria-label={storyboard ? "分镜导演" : "剧本导演"}
         className={
           (open ? "fixed inset-x-2 bottom-2 z-40 shadow-2xl " : "hidden ") +
           " bg-card border-border " +
@@ -213,7 +228,7 @@ export function ScreenplayDirectorPanel({
       >
         <header className="border-border flex items-center gap-2 border-b p-4">
           <Clapperboard className="text-primary" size={19} />
-          <strong>剧本导演</strong>
+          <strong>{storyboard ? "分镜导演" : "剧本导演"}</strong>
           <span className="text-muted-foreground ml-auto text-xs">
             {view?.disabled
               ? "已关闭"
@@ -248,7 +263,9 @@ export function ScreenplayDirectorPanel({
                 ? "正在读取对话…"
                 : !turns.length && (
                     <p className="text-muted-foreground">
-                      可以讨论剧情，也可以选中一场，告诉我想怎么改。
+                      {storyboard
+                        ? "选择一镜、连续几镜或整场，告诉我想怎么改。也可以直接说场号和镜号。"
+                        : "可以讨论剧情，也可以选中一场，告诉我想怎么改。"}
                     </p>
                   )}
               {turns.map((t) => (
@@ -265,6 +282,31 @@ export function ScreenplayDirectorPanel({
                   {t.receipt?.retryReport && (
                     <RetryReport ticket={t.receipt.retryReport} />
                   )}
+                  {t.receipt?.shotEdit && (
+                    <ShotEditCard
+                      card={t.receipt.shotEdit}
+                      dirty={!!storyboard && dirty}
+                      jump={
+                        storyboard && t.receipt.shotEdit.episode === episode
+                          ? storyboard.jump
+                          : undefined
+                      }
+                      onDone={async (card) => {
+                        await query.refetch();
+                        if (card.current && card.episode === episode)
+                          storyboard?.updated(card);
+                      }}
+                    />
+                  )}
+                  {storyboard &&
+                    t.receipt?.suggestions?.map(
+                      (s) =>
+                        "href" in s && (
+                          <a className="underline" key={s.label} href={s.href}>
+                            {s.label}
+                          </a>
+                        )
+                    )}
                   {t.receipt?.sceneEdit && (
                     <SceneEditCard
                       edit={t.receipt.sceneEdit}
@@ -351,12 +393,15 @@ export function ScreenplayDirectorPanel({
               </div>
               <p className="text-muted-foreground text-xs">
                 {label}
-                {selection && (
+                {(selection || !!storyboard?.selection.ids.length) && (
                   <button className="ml-2 underline" onClick={() => select()}>
                     清除选区
                   </button>
                 )}
               </p>
+              {storyboard && dirty && (
+                <p role="alert">分镜尚未保存，请先保存后再改镜头。</p>
+              )}
               {conflict && (
                 <p className="text-sm" role="alert">
                   本场有修改，请先保存正文再改稿。

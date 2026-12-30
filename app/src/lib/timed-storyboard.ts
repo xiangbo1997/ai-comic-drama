@@ -236,6 +236,8 @@ export function timedSpeechBudgetMs(
   },
   speed?: number
 ) {
+  if (shot.measuredSpeechMs && (shot.dialogue || shot.dialogueLines?.length))
+    return shot.measuredSpeechMs;
   if (shot.dialogueLines?.length) {
     const end = Math.max(...shot.dialogueLines.map((line) => line.endMs));
     const start = Math.min(...shot.dialogueLines.map((line) => line.startMs));
@@ -251,6 +253,78 @@ export function timedSpeechBudgetMs(
       (speed ? (seconds * 2.5) / speed : seconds) * 1000 + punctuation * 130
     )
   );
+}
+
+// performanceMs 只预算必须独立看完的表演，能与对白同时发生的动作不重复计时。
+export function beatDurationMs(
+  speechMs: number,
+  performanceMs: number,
+  pauseMs: number
+) {
+  return Math.max(1000, speechMs + performanceMs) + pauseMs;
+}
+export function beatSummary(board: TimedEpisode) {
+  const scenes = board.scenes.map((scene, n) => {
+    const shots = scene.segments.flatMap((g) => g.shots);
+    const ms = shots.reduce((sum, s) => sum + s.endMs - s.startMs, 0);
+    const measured = shots.filter((s) => s.measuredSpeechMs).length;
+    const pair = shots.findIndex(
+      (s, i) =>
+        i > 0 &&
+        !s.locked &&
+        !shots[i - 1].locked &&
+        (!s.dialogue || !shots[i - 1].dialogue) &&
+        s.endMs - shots[i - 1].startMs <= board.options.clipSec * 1000
+    );
+    const longest = shots
+      .filter((s) => s.dialogue)
+      .sort((a, b) => b.dialogue!.length - a.dialogue!.length)[0];
+    return {
+      n: n + 1,
+      ms,
+      measured,
+      pair,
+      longest,
+      purpose: scene.scenePurpose,
+    };
+  });
+  const over = board.durationMs - board.options.maxSec * 1000;
+  const under = board.options.minSec * 1000 - board.durationMs;
+  const byLength = scenes.slice().sort((a, b) => b.ms - a.ms);
+  const merge = byLength.find((s) => s.pair > 0);
+  const talk = byLength.find((s) => s.longest);
+  const solutions =
+    over > 0
+      ? [
+          merge &&
+            "可合并第" +
+              merge.n +
+              "场第" +
+              merge.pair +
+              "、" +
+              (merge.pair + 1) +
+              "镜，减少重复起落，保留动作节拍。",
+          talk &&
+            "可回剧本核对第" +
+              talk.n +
+              "场「" +
+              talk.longest!.dialogue!.slice(0, 40) +
+              "」，考虑用人物动作传达。当前台词未改。",
+          !merge &&
+            !talk &&
+            "可缩短第" + byLength[0].n + "场的空镜停留，或延长目标时长。",
+        ].filter((s): s is string => !!s)
+      : [];
+  return {
+    scenes,
+    solutions,
+    delta:
+      over > 0
+        ? "超出目标 " + over / 1000 + " 秒"
+        : under > 0
+          ? "距目标还差 " + under / 1000 + " 秒"
+          : "在目标范围内",
+  };
 }
 
 export function assertTimedCues(
@@ -338,6 +412,9 @@ export const timedEpisodeSchema = z.object({
   durationMs: z.number().int().positive().max(14_400_000),
   options: timedOptionsSchema,
   directorOptions: timedDirectorOptionsSchema.optional(),
+  directionSkills: z
+    .array(z.object({ id: z.string(), version: z.string(), label: z.string() }))
+    .optional(),
   warnings: z.array(words(400)).max(150),
   scenes: z
     .array(
@@ -369,6 +446,13 @@ export const timedEpisodeSchema = z.object({
           .array(z.object({ name: words(), assetId: words(160) }))
           .optional(),
         timingRationale: words().optional(),
+        scenePurpose: z
+          .object({
+            understand: words(400),
+            visibleAction: words(400),
+            change: words(400),
+          })
+          .optional(),
         reviewAfterEdit: z.boolean().optional(),
         segments: z.array(segmentSchema).min(1).max(150),
       })
@@ -1258,6 +1342,9 @@ export function searchTimedStoryboard(
 export const storyboardMode = z.enum(["script", "interactive", "table"]);
 export type StoryboardMode = z.infer<typeof storyboardMode>;
 export const timedDocumentSchema = z.object({
+  directionSkills: z
+    .array(z.object({ id: z.string(), version: z.string(), label: z.string() }))
+    .optional(),
   mode: storyboardMode,
   source: z
     .string()

@@ -132,6 +132,8 @@ type Evidence = {
   characters?: string[];
   speaker?: string;
   hash?: string;
+  ownHash?: string;
+  segmentId?: string;
   shotId?: string;
   references?: { name: string; assetId: string }[];
   assetIds?: string[];
@@ -155,19 +157,26 @@ export function boardShots(
       }))
     )
   );
-  const hashes = frames.map(({ scene, shot, key }) =>
-    stableHash({
-      shot,
-      key,
-      location: scene.location,
-      characters: scene.characters,
-      props: scene.propAssets,
-      ids: scene.assetIds,
-      initial: scene.initialState,
-      original: shot.sourceLine
-        ? source.split(/\r?\n/)[shot.sourceLine - 1]
-        : null,
-    })
+  const groups = new Map(
+    board.scenes.flatMap((s) =>
+      s.segments.flatMap((g) => g.shots.map((x) => [x.id, g.id] as const))
+    )
+  );
+  const hashes = frames.map(
+    ({ scene, shot: { startMs, endMs, ...shot }, key }) =>
+      stableHash({
+        shot,
+        durationMs: endMs - startMs,
+        key,
+        location: scene.location,
+        characters: scene.characters,
+        props: scene.propAssets,
+        ids: scene.assetIds,
+        initial: scene.initialState,
+        original: shot.sourceLine
+          ? source.split(/\r?\n/)[shot.sourceLine - 1]
+          : null,
+      })
   );
   const cached = new Map(prior.map((s) => [s.key, s]));
   const recomputed: string[] = [];
@@ -179,9 +188,10 @@ export function boardShots(
     ordinals.set(f.scene.id, ordinal);
     const label =
       "第" + (board.scenes.indexOf(f.scene) + 1) + "场第" + ordinal + "镜";
-    if (saved?.hash === hash) return { ...saved, label };
+    const identity = { ownHash: hashes[i], segmentId: groups.get(f.shot.id) };
+    if (saved?.hash === hash) return { ...saved, label, ...identity };
     recomputed.push(f.key);
-    return { ...extract(f, frames[i - 1], source), hash, label };
+    return { ...extract(f, frames[i - 1], source), hash, label, ...identity };
   });
   if (new Set(shots.map((s) => s.key)).size !== shots.length)
     throw Error("分镜版本待核对，镜头编号重复。");

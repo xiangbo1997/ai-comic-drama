@@ -75,6 +75,7 @@ import { AssetDecisions } from "@/components/assets/AssetDecisions";
 import { StoryboardComparison } from "./StoryboardComparison";
 import { CreationChoices } from "./CreationChoices";
 import { RetryReport } from "../screenplay/RetryReport";
+import { ShotEditCard } from "../storyboard/ShotEditCard";
 import { SceneEditCard } from "../screenplay/SceneEditCard";
 import { askForChoicesMessage, type ChoiceReply } from "@/lib/creation-choices";
 
@@ -1473,6 +1474,12 @@ function AccountWorkspace({
                   >
                     {turn.receipt ? (
                       <>
+                        {turn.receipt.shotEdit && (
+                          <ShotEditCard
+                            card={turn.receipt.shotEdit}
+                            onDone={() => refresh()}
+                          />
+                        )}
                         {turn.receipt.sceneEdit && (
                           <SceneEditCard
                             edit={turn.receipt.sceneEdit}

@@ -17,7 +17,10 @@ const stub = vi.hoisted(() => ({ owner: "", complete: vi.fn() }));
 vi.mock("@/lib/auth", () => ({
   auth: async () => ({ user: { id: stub.owner } }),
 }));
-vi.mock("@/services/ai", () => ({ chatCompletion: stub.complete }));
+vi.mock("@/services/ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/ai")>()),
+  chatCompletion: stub.complete,
+}));
 afterAll(() => prisma.$disconnect());
 
 async function createOwner() {

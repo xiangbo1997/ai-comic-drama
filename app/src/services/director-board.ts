@@ -34,7 +34,13 @@ export function inspectDirectorBoard(
     stale: true,
     coverage: false,
   };
-  if (!doc || !script || !unit || doc.mode !== "script") return result;
+  if (
+    !doc ||
+    !script ||
+    !unit ||
+    (doc.mode !== "script" && !(doc.mode === "table" && doc.screenplay))
+  )
+    return result;
   const binding = doc.screenplay;
   const production = binding?.production;
   const source = screenplayStoryboardBlock(unit.order, unit.title, script.text);
@@ -69,7 +75,7 @@ export function inspectDirectorBoard(
       "时间轴或声画提示无效，请在分镜编辑器核对镜头与对白时间窗"
     );
   }
-  if (!initial) {
+  if (!initial && doc.mode === "script") {
     try {
       validateStoryboardDocument(doc);
       result.coverage = true;

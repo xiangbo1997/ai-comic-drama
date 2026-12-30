@@ -61,7 +61,7 @@ function state(name: string, hand: "left" | "right"): TimedShot["stateBefore"] {
     ],
   };
 }
-async function setup() {
+async function setup(scriptText = text) {
   const { id: userId } = await prisma.user.create({
     data: { email: randomUUID() + "@test.invalid" },
   });
@@ -74,7 +74,7 @@ async function setup() {
       episodeCount: 1,
       targetEpisodeSeconds: 60,
     },
-    units: [{ order: 1, title: "旧围裙", text }],
+    units: [{ order: 1, title: "旧围裙", text: scriptText }],
   });
   const a = await prisma.writingArtifact.findFirstOrThrow({
     where: { workspaceId: id, kind: "script" },
@@ -482,4 +482,187 @@ it("跳过未完成的集并保留已有清单，人物表以外的屏幕和字�
     "字幕：三年后",
     "",
   ]);
+});
+
+async function editFixture() {
+  const c = await setup(
+    text +
+      "\n1-2 内 夜\n场景：门厅\n人物：母亲\n△母亲回头。\n△她拉开抽屉。\n△她盯着钥匙。\n△她合上抽屉。"
+  );
+  for (const g of c.doc.boards[0].scenes[1].segments)
+    for (const shot of g.shots) shot.locked = true;
+  await c.save(2);
+  const { proposeShots, resolveShots } =
+    await import("@/services/storyboard/shot-edit");
+  const frames = c.doc.boards[0].scenes[1].segments.flatMap((g) => g.shots);
+  const select = frames.slice(2, 4).map((s) => s.id);
+  const proposal = (ids = select) =>
+    proposeShots({
+      userId: c.userId,
+      workspaceId: c.id,
+      episode: 1,
+      message: "她先看钥匙再抬头",
+      requestId: randomUUID(),
+      selection: { version: 2, ids },
+    });
+  const suggest = (ids: string[]) =>
+    model.mockResolvedValue(
+      JSON.stringify({
+        shots: ids.map((id) => ({
+          id,
+          visual: "她先看钥匙再抬头",
+          shotSize: "特写",
+        })),
+        neighbors: [],
+      })
+    );
+  return { ...c, select, suggest, proposal, resolveShots };
+}
+it("第2场第3镜修改只返回该镜候选，锁定镜逐镜取舍后可追加退回，不产生媒体任务", async () => {
+  const c = await editFixture();
+  c.suggest(c.select);
+  const card = (await c.proposal()).shotEdit!;
+  expect(card.status).toBe("candidate");
+  expect((await c.read()).source.version).toBe(2);
+  const video = await openEpisodeWorkbench(c.userId, c.scope, {
+    expectedVersion: 2,
+    episodeId: "1",
+  });
+  const accepted = await c.resolveShots(c.userId, {
+    action: "choose",
+    jobId: card.jobId,
+    accept: [0],
+  });
+  const after = await c.read();
+  expect(after.source.version).toBe(3);
+  const old = await videoSource(c.userId, video.projectId, prisma);
+  expect(old?.unchangedCardIds?.length).toBeGreaterThan(0);
+  expect(old?.unchangedCardIds?.length).toBeLessThan(old!.segments!.length);
+  expect(after.recomputed.length).toBeLessThanOrEqual(3);
+  const all = (d: typeof c.doc) =>
+    d.boards[0].scenes.flatMap((s) => s.segments.flatMap((g) => g.shots));
+  const original = all(c.doc);
+  expect(all(after.document!)).toEqual(
+    original.map((s) =>
+      s.id === c.select[0]
+        ? { ...s, visual: "她先看钥匙再抬头", shotSize: "特写" }
+        : s
+    )
+  );
+  expect(accepted.impacts.length).toBeGreaterThan(0);
+  await c.resolveShots(c.userId, { action: "undo", jobId: card.jobId });
+  expect(all((await c.read()).document!)).toEqual(original);
+  expect(
+    await prisma.timedStoryboardRevision.count({ where: { scope: c.scope } })
+  ).toBe(4);
+  expect(
+    await prisma.libraryAssetJob.count({ where: { userId: c.userId } })
+  ).toBe(0);
+});
+it("旧分镜选区和模型越界写入均被拒绝，旧候选不覆盖作者另存", async () => {
+  const c = await editFixture();
+  c.suggest(c.select);
+  await expect(c.proposal([c.select[0]])).rejects.toThrow();
+  const card = (await c.proposal()).shotEdit!;
+  c.frames[0].visual = "作者另存";
+  await c.save(3);
+  await expect(c.proposal()).rejects.toThrow("重新选择");
+  await expect(
+    c.resolveShots(c.userId, {
+      jobId: card.jobId,
+      action: "choose",
+      accept: [1],
+    })
+  ).rejects.toThrow("重新选择");
+});
+
+it("分镜侧栏选镜和创作页口述镜号进入同一会话和同一逐镜候选服务", async () => {
+  const c = await editFixture();
+  const { submitCreationTurn, readCreationConversation, runCreationTurn } =
+    await import("@/services/creation-conversation");
+  const { scriptThread } = await import("@/services/director/script-thread");
+  const message = "第2场第3镜改成特写，她先看钥匙再抬头";
+  const editor = {
+    workspaceId: c.id,
+    episode: 1,
+    dirty: false,
+    dirtyScenes: [],
+    revisionId: c.revisionId,
+    board: { ids: c.select.slice(0, 1), version: 2 },
+  };
+  model.mockImplementation(async (messages) => {
+    const system = messages[0].content;
+    if (system.includes("登记本条"))
+      return JSON.stringify({
+        mode: "execute",
+        scope: "other",
+        doneWhen: "逐镜候选",
+        boardEdit: { scene: 2, shot: 3 },
+      });
+    const data = JSON.parse(messages[1].content);
+    if (data.selected)
+      return JSON.stringify({
+        shots: [
+          { id: c.select[0], visual: "她先看钥匙再抬头", shotSize: "特写" },
+        ],
+      });
+    throw Error("意外调用");
+  });
+  const firstRequest = randomUUID(),
+    secondRequest = randomUUID();
+  const first = await submitCreationTurn(c.userId, {
+    thread: "new",
+    message,
+    requestId: firstRequest,
+    editor,
+  });
+  await runCreationTurn(first.id);
+  const bound = await scriptThread(c.userId, c.id);
+  const read = () =>
+    readCreationConversation(c.userId, bound!.thread, bound!.sessionId);
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt)
+    .toBeDefined();
+  const proposal = (await read()).turns.at(-1)?.receipt;
+  expect(proposal?.shotEdit?.changes.length, proposal?.text).toBe(1);
+  const second = await submitCreationTurn(c.userId, {
+    ...bound!,
+    message,
+    requestId: secondRequest,
+  });
+  await runCreationTurn(second.id);
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt)
+    .toBeDefined();
+  const result = (await read()).turns;
+  expect(result.map((t) => t.id)).toEqual([firstRequest, secondRequest]);
+  expect(result.at(-1)?.receipt?.shotEdit?.changes).toEqual(
+    proposal!.shotEdit!.changes
+  );
+  expect((await c.read()).source.version).toBe(2);
+});
+
+it("已采用的镜头再次另存，退回先展示将丢的改动，确认后保留未选镜", async () => {
+  const c = await editFixture();
+  c.suggest(c.select);
+  const jobId = (await c.proposal()).shotEdit!.jobId;
+  await c.resolveShots(c.userId, { action: "choose", accept: [0], jobId });
+  c.frames[0].visual = "第一场保留";
+  const target = c.doc.boards[0].scenes[1].segments.flatMap((s) => s.shots)[2];
+  const original = target.visual;
+  target.visual = "作者另外改动";
+  await c.save(4);
+  const check = await c.resolveShots(c.userId, { action: "undo", jobId });
+  expect(check.preview?.changes[0].before.visual).toBe("作者另外改动");
+  expect((await c.read()).source.version).toBe(4);
+  await c.resolveShots(c.userId, {
+    action: "undo",
+    jobId,
+    preview: check.preview!.token,
+  });
+  const current = (await c.read()).document!.boards[0];
+  expect(current.scenes[1].segments.flatMap((s) => s.shots)[2].visual).toBe(
+    original
+  );
+  expect(current.scenes[0].segments[0].shots[0].visual).toBe("第一场保留");
 });

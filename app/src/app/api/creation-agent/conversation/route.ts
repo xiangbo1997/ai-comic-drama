@@ -197,13 +197,20 @@ export async function PATCH(request: NextRequest) {
   const edit = EditChoiceZ.safeParse(body);
   if (edit.success) {
     try {
+      if (edit.data.jobId.startsWith("shot-edit-")) {
+        const { resolveShots } =
+          await import("@/services/storyboard/shot-edit");
+        return NextResponse.json(
+          await resolveShots(session.user.id, edit.data)
+        );
+      }
       return NextResponse.json(await decideScene(session.user.id, edit.data));
     } catch (e) {
       return NextResponse.json(
         {
           error:
             e instanceof Error &&
-            /^(正文|这次修改|请等待|创作 Agent)/u.test(e.message)
+            /^(分镜|这次分镜|正文|这次修改|请等待|创作 Agent)/u.test(e.message)
               ? e.message
               : "正文已变化，请刷新后重新比较。",
         },

@@ -404,17 +404,12 @@ it("从第9集分镜承接10集，持久回读正文绑定、画布资产及作�
     where: { scope: linked.scope },
     orderBy: { version: "desc" },
   });
-  expect(history).toHaveLength(2);
-  expect(history[0].document).toMatchObject({
-    boards: [
-      {
-        scenes: [
-          { segments: [{ shots: [{ dialogue: "七天后，我收房。" }] }, {}] },
-        ],
-      },
-    ],
-  });
-  expect(history[1].document).toEqual(linked.document);
+  expect(history).toHaveLength(1);
+  expect(history[0].document).toEqual(linked.document);
+  expect(
+    (await readCreationConversation(owner.id, row.id)).turns.at(-1)?.receipt
+      ?.text
+  ).toContain("剧本正文");
 
   const production = result.episodes[9];
   const roughCut = {

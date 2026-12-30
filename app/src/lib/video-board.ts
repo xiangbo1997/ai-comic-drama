@@ -180,12 +180,15 @@ export interface EpisodeBoardSource {
       key: string;
       label?: string;
       hash?: string;
+      ownHash?: string;
+      segmentId?: string;
       focus?: string;
       handover?: string;
     }[];
   };
   sourceIssue?: string;
   changedShots?: string[];
+  unchangedCardIds?: string[];
   assetNotes?: string[];
   preparation?: import("./director-preparation").DirectionChange[];
   segments?: {

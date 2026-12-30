@@ -1,3 +1,4 @@
+import { boardSelectionZ } from "../storyboard-edit";
 import { z } from "zod";
 const key = z.string().min(1).max(128);
 const ordinal = z.number().int().positive();
@@ -17,6 +18,7 @@ export const ScriptEditorZ = z
     workspaceId: key,
     episode: ordinal.optional(),
     revisionId: key.optional(),
+    board: boardSelectionZ.optional(),
     selection: SceneSelectionZ.optional(),
     dirty: z.boolean(),
     dirtyScenes: z.array(ordinal).max(500),

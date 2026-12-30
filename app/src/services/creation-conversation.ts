@@ -1,3 +1,4 @@
+import { proposeShots, scriptInstead } from "./storyboard/shot-edit";
 import { editorRange, scriptThread } from "./director/script-thread";
 import { sceneData } from "./screenplay/scene-edit";
 import type { SceneSelection, ScriptEditor } from "@/lib/screenplay/scene-edit";
@@ -2358,6 +2359,7 @@ export async function runCreationTurn(id: string) {
                 message: choiceText ?? input.message,
                 editor: input.editor && {
                   episode: input.editor.episode,
+                  board: input.editor.board,
                   scene: input.editor.selection?.scene,
                   dirty: input.editor.dirty,
                 },
@@ -2423,6 +2425,61 @@ export async function runCreationTurn(id: string) {
       );
       blocked = !!receipt.retryDecision;
       if (blocked) status = "FAILED";
+      break turn;
+    }
+    const boardEditor = input.editor?.board;
+    const editBoard = async (
+      range: import("@/lib/storyboard-edit").BoardRange,
+      ep?: number | null
+    ) => {
+      let workspaceId = run?.writingWorkspaceId ?? run?.result?.screenplayId;
+      if (run && workspaceId && isStandaloneScreenplay(run) && !input.editor) {
+        const full = await readFullScript(input.userId, workspaceId);
+        const source = await reviewedScreenplaySource(input.userId, run, full);
+        if (full && full.workspaceId !== workspaceId && !source)
+          throw new LoopBlocked("完整剧本已变化，请刷新并重新选择分镜。");
+        workspaceId = source?.writingWorkspaceId ?? workspaceId;
+      }
+      if (
+        !workspaceId ||
+        (input.editor && workspaceId !== input.editor.workspaceId)
+      )
+        throw new LoopBlocked("请先打开对应作品的分镜。");
+      const episode =
+        ep ??
+        input.editor?.episode ??
+        (run?.brief.episodeCount === 1 ? 1 : undefined);
+      if (!episode) return { text: "请指定要修改第几集的分镜。" };
+      if (range.dialogue) return scriptInstead(workspaceId);
+      if (boardEditor && input.editor?.episode !== episode)
+        throw new LoopBlocked("选区和集数不一致，请重新选择镜头。");
+      await renewClaim("正在核对分镜版本、前后站位与持物，生成逐镜差异…");
+      return proposeShots({
+        userId: input.userId,
+        workspaceId,
+        episode,
+        requestId: input.requestId,
+        message: input.message,
+        configId: input.configId,
+        modelId: input.modelId,
+        selection: boardEditor,
+        revisionId: input.editor?.revisionId,
+        dirty: !!boardEditor && input.editor?.dirty,
+        range,
+      });
+    };
+    if (
+      turnGoal.mode === "execute" &&
+      (turnGoal.boardEdit || (boardEditor && turnGoal.scope === "revision"))
+    ) {
+      turnGoal = { ...turnGoal, scope: "other" };
+      receipt = await editBoard(
+        turnGoal.boardEdit ?? {
+          scene: turnGoal.scene,
+          whole: turnGoal.range === "episode",
+        },
+        turnGoal.episode
+      );
       break turn;
     }
     const writingGoal =
@@ -2670,6 +2727,36 @@ export async function runCreationTurn(id: string) {
           "未取得写作任务、稿件新版本或确认卡。请核对当前剧本和文字模型后重试。"
         );
       }
+    }
+    if (
+      decision.intent === "edit_storyboard" &&
+      decision.edit?.field === "dialogue" &&
+      run
+    ) {
+      receipt = scriptInstead(
+        run.writingWorkspaceId ?? run.result?.screenplayId ?? ""
+      );
+      break turn;
+    }
+    if (
+      decision.intent === "edit_storyboard" &&
+      (turnGoal.mode !== "execute" || freeRequest)
+    ) {
+      receipt = { text: "当前分镜未更改。需要动手时，请指定要修改的镜头。" };
+      break turn;
+    }
+    if (
+      decision.intent === "storyboard_revision" &&
+      !freeRequest &&
+      !option &&
+      !decision.questions?.length &&
+      turnGoal.mode === "execute"
+    ) {
+      receipt = await editBoard(
+        { scene: turnGoal.scene, whole: turnGoal.range === "episode" },
+        decision.episode
+      );
+      break turn;
     }
     // 新版卡的自填内容交给主模型理解，但最多只授予独立讨论和查证，不能扩展到写入或报价。
     if (
@@ -7470,6 +7557,22 @@ export async function readCreationConversation(
         take: 50,
       })
     : [];
+  const shotCards = turns.flatMap((t) =>
+    t.receipt?.shotEdit ? [t.receipt.shotEdit] : []
+  );
+  if (shotCards.length) {
+    const changes = await prisma.generationTask.findMany({
+      where: {
+        id: { in: shotCards.map((c) => c.jobId) },
+        input: { path: ["userId"], equals: userId },
+      },
+      select: { id: true, output: true },
+    });
+    for (const card of shotCards) {
+      const current = changes.find((c) => c.id === card.jobId);
+      if (current) Object.assign(card, current.output);
+    }
+  }
   const sceneTurns = turns.filter((t) => t.receipt?.editingScene);
   if (sceneTurns.length && workspaceId) {
     const jobs = await prisma.writingJob.findMany({

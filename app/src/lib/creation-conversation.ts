@@ -94,6 +94,7 @@ export type CreationReceipt = {
   writingJobId?: string;
   sceneEdit?: import("./screenplay/scene-edit").SceneEditCard;
   editingScene?: boolean;
+  shotEdit?: import("./storyboard-edit").ShotCard;
   topic?: import("./creation-research").TopicCard;
   acceptsRequest?: boolean;
   retryDecision?: boolean;

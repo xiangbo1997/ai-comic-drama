@@ -21,7 +21,10 @@ vi.mock("@/lib/ai-config", () => ({
     protocol: "openai",
   }),
 }));
-vi.mock("@/services/ai", () => ({ chatCompletion: stub.complete }));
+vi.mock("@/services/ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/ai")>()),
+  chatCompletion: stub.complete,
+}));
 afterAll(() => prisma.$disconnect());
 
 const path = "http://localhost/api/timed-storyboard?board=workspace-acceptance";
@@ -328,4 +331,104 @@ it("持久化 15 秒导演候选与独立文字图层并通过分镜文件保留
     evidenceLayers: [{ text: "余款三万", startMs: 1600, endMs: 3600 }],
   });
   expect(shots[1]).toMatchObject({ speaker: "林昭" });
+});
+
+it("关闭创作 Agent 后分镜页和对话共用按场协议，中断只补第二场，再手工修改且不产生媒体任务", async () => {
+  vi.stubEnv("CREATION_AGENT_ENABLED", "0");
+  try {
+    stub.owner = (
+      await prisma.user.create({
+        data: { email: randomUUID() + "@example.invalid" },
+      })
+    ).id;
+    const ep =
+      "http://localhost/api/timed-storyboard?board=shared-" + randomUUID();
+    const source = "第1集 回信\n1-1 站台\n△她抬头。\n1-2 老店\n△她取出信封。";
+    const document = { ...emptyTimedDocument, source };
+    expect(
+      (await post({ action: "save", document, expectedVersion: 0 }, ep)).status
+    ).toBe(200);
+    const input = {
+      action: "direct",
+      episodeId: "1",
+      expectedVersion: 1,
+      settings: document.options,
+      configId: "default",
+      modelId: "",
+    };
+    const calls: string[] = [];
+    let fail = true;
+    stub.complete.mockImplementation(async (messages) => {
+      const { scenes, part } = JSON.parse(messages[1].content);
+      calls.push(part);
+      if (fail && calls.length > 1) throw new Error("模拟中断");
+      return JSON.stringify({
+        scenes: scenes.map((s: { id: string; units: { id: string }[] }) => ({
+          id: s.id,
+          anchor: "柜台",
+          axis: "沿门框",
+          purpose: {
+            understand: "等信",
+            visibleAction: "拆信封",
+            change: "她不再犹豫",
+          },
+          shots: s.units.map(({ id }) => ({
+            units: [id],
+            visual: "她看向信封",
+            shotSize: "中景",
+            camera: "固定",
+            lighting: "日光",
+            sound: "风声",
+            continuity: "手持信封",
+            direction: {
+              intent: "发现线索",
+              focus: "信封",
+              framingReason: "保留反应",
+              cameraPosition: "左侧",
+              axisSide: "A",
+              performance: "抬头",
+              cut: "回头时",
+              role: "reaction",
+              characters: [],
+              props: [],
+              performanceMs: 1500,
+              pauseMs: 100,
+            },
+          })),
+        })),
+      });
+    });
+    expect((await post(input, ep)).status).toBe(409);
+    expect(
+      (await (await GET(new NextRequest(ep))).json()).document.boards
+    ).toHaveLength(0);
+    fail = false;
+    const res = await post(input, ep);
+    const data = await res.json();
+    expect(res.status, JSON.stringify(data)).toBe(200);
+    expect(calls.filter((s) => s.includes("第 1/2 场"))).toHaveLength(1);
+    expect(calls.at(-1)).toContain("第 2/2 场");
+    expect(data.board.scenes).toHaveLength(2);
+    expect(data.board.directionSkills.length).toBeGreaterThan(0);
+    data.board.scenes[1].segments[0].shots[0].visual = "手部特写，手指压住信封";
+    const accepted = await post(
+      {
+        action: "save",
+        expectedVersion: 1,
+        document: { ...document, boards: [data.board] },
+      },
+      ep
+    );
+    expect(accepted.status, await accepted.text()).toBe(200);
+    expect(
+      await prisma.generationTask.count({
+        where: {
+          input: { path: ["userId"], equals: stub.owner },
+          type: { not: "SCRIPT_PARSE" },
+        },
+      })
+    ).toBe(0);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

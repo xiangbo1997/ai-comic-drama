@@ -1,4 +1,5 @@
-import { boardSaved } from "@/services/assets/episode-events";
+import { saveBoardVersion } from "./storyboard/versions";
+import { proposeShots } from "./storyboard/shot-edit";
 import { creationAssetScope } from "./director/asset-scope";
 import type { Prisma } from "@prisma/client";
 import { characterDetails } from "./episode-cast";
@@ -342,7 +343,6 @@ export async function buildCreationStoryboard(
   userId: string,
   run: CreationRun,
   episode: number,
-  edit?: CreationIntent["edit"],
   request?: StoryboardRequest
 ) {
   const result = run.result;
@@ -420,12 +420,6 @@ export async function buildCreationStoryboard(
     initial.options.minSec = secondsRange.min;
     initial.options.maxSec = secondsRange.max;
   }
-  if (initial && edit && !initial.boards.length)
-    throw new Error(
-      "当前正文尚无已保存的分镜，请先生成本集分镜，再指定镜号修改。"
-    );
-  if (initial && edit?.field === "dialogue")
-    throw new Error("此镜的台词来自剧本正文，请先在分集写作中修订对白。");
   const directed =
     initial && !initial.boards.length
       ? await directScreenplayEpisode(
@@ -469,7 +463,8 @@ export async function buildCreationStoryboard(
             originalBoard?.title ?? `第${episode}集`,
             script.text
           ),
-          mode: "script",
+          // 旧制作副本逐镜建场，没有可核对的正文行号。作为带正文绑定的已排镜表导入。
+          mode: isOriginal ? "table" : "script",
           options: originalBoard?.options ?? {
             ...timedDefaults,
             aspect: run.brief.aspectRatio,
@@ -501,7 +496,7 @@ export async function buildCreationStoryboard(
         "分镜在处理期间已有更新，请重新打开本集核对，已保留现有修改。"
       );
     if (standalone) await verifyDirectorSource(userId, document, tx);
-    if (document.boards[0] && !edit) {
+    if (document.boards[0]) {
       reused = true;
       return document.boards[0];
     }
@@ -515,25 +510,10 @@ export async function buildCreationStoryboard(
     if (!document.boards.length && !isOriginal && request?.clipSec)
       document.options.clipSec = clipLimit.parse(request.clipSec);
     const next =
-      document.boards[0] ??
       directed ??
       (isOriginal
         ? { ...originalBoard, episodeId: String(episode) }
         : buildTimedEpisode(source, document.options));
-    if (edit) {
-      const shot = next.scenes.flatMap(({ segments }) =>
-        segments.flatMap(({ shots }) => shots)
-      )[edit.shot - 1];
-      if (!shot)
-        throw new Error(`第 ${episode} 集分镜里没有第 ${edit.shot} 镜。`);
-      if (shot.locked)
-        throw new Error(`第 ${edit.shot} 镜已锁定。请先核对该镜的锁定状态。`);
-      if (shot[edit.field] === edit.value) {
-        reused = true;
-        return next;
-      }
-      shot[edit.field] = edit.value;
-    }
     for (const scene of next.scenes) {
       const names = new Set([
         scene.location,
@@ -545,19 +525,14 @@ export async function buildCreationStoryboard(
         .map(({ id }) => id);
       scene.assetIds = [...new Set([...(scene.assetIds ?? []), ...matches])];
     }
-    const storedBoard = await tx.timedStoryboardRevision.create({
-      data: {
-        userId,
-        scope,
-        version: (latest?.version ?? 0) + 1,
-        document: timedDocumentSchema.parse({
-          ...document,
-          ...(directed && { options: directed.options }),
-          boards: [next],
-        }),
-      },
+    await saveBoardVersion(tx, userId, scope, latest?.version ?? 0, {
+      ...document,
+      ...(directed && {
+        options: directed.options,
+        directionSkills: directed.directionSkills,
+      }),
+      boards: [next],
     });
-    await boardSaved(tx, userId, storedBoard);
     return next;
   });
   return { board, href, reused };
@@ -902,22 +877,25 @@ export async function performCreationCommand(
       }
     }
     const nodeId = "storyboard:" + episode;
+    if (intent.command === "edit_storyboard" || intent.edit) {
+      const workspaceId = workingRun.writingWorkspaceId ?? result?.screenplayId;
+      if (!workspaceId || !intent.edit) return { text: "请指定要修改哪一镜。" };
+      const { shot, field, value } = intent.edit;
+      return proposeShots({
+        userId,
+        workspaceId,
+        episode,
+        requestId,
+        range: { shot, dialogue: field === "dialogue" },
+        message: request?.message ?? value,
+      });
+    }
     const { board, href, reused } = await buildCreationStoryboard(
       userId,
       workingRun,
       episode,
-      intent.edit,
       request
     );
-    if (intent.edit)
-      return {
-        text: reused
-          ? `第 ${episode} 集第 ${intent.edit.shot} 镜已是指定内容，保留当前版本。`
-          : `第 ${episode} 集第 ${intent.edit.shot} 镜的${intent.edit.field === "visual" ? "画面" : "台词"}已保存为新分镜版本。`,
-        nodeId,
-        href,
-        intent: pending,
-      };
     const segments = board.scenes.flatMap((scene) => scene.segments);
     const shots = segments.reduce(
       (sum, segment) => sum + segment.shots.length,

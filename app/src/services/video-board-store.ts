@@ -191,6 +191,23 @@ export async function readEpisodeSource(
       return {
         ...receipt,
         changedShots: [...new Set(changed.map((s) => s.label ?? "原镜头"))],
+        unchangedCardIds:
+          d.source.revisionId === receipt.evidence.revisionId
+            ? receipt.segments?.flatMap(({ segmentId, cardId }) => {
+                const before = old.filter((s) => s.segmentId === segmentId);
+                const after = current.filter((s) => s.segmentId === segmentId);
+                return before.length > 0 &&
+                  before.length === after.length &&
+                  before.every(
+                    (a, i) =>
+                      a.ownHash &&
+                      a.key === after[i].key &&
+                      a.ownHash === after[i].ownHash
+                  )
+                  ? [cardId]
+                  : [];
+              })
+            : [],
         sourceIssue: "分镜版本待核对，已有片段按原分镜拍摄。生成前请核对新版。",
       };
     }

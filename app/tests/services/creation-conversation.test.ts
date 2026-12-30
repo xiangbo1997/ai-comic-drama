@@ -1998,6 +1998,14 @@ describe("主 Agent 对话衔接", () => {
           edit: { shot: 3, field: "visual", value: "留在她手上" },
         }),
       };
+      if (command === "edit_storyboard")
+        mocks.goal.mockResolvedValueOnce(
+          JSON.stringify({
+            mode: "execute",
+            scope: "other",
+            doneWhen: "取得逐镜候选",
+          })
+        );
       classify(command, fields);
       const { receipt } = await send(
         command === "storyboard"
@@ -2193,12 +2201,10 @@ describe("主 Agent 对话衔接", () => {
         confidence: 0.99,
       })
     );
-    await send("第一集第二个镜头里她就说「回家吧。」");
-    expect(mocks.single.mock.calls[1][2]).toMatchObject({
-      command: "edit_storyboard",
-      episode: 1,
-      edit: { shot: 2, value: "回家吧。" },
-    });
+    const { receipt } = await send("第一集第二个镜头里她就说「回家吧。」");
+    expect(receipt.text).toContain("剧本正文");
+    expect(receipt.href).toContain("/screenplays/");
+    expect(mocks.single).toHaveBeenCalledTimes(1);
   });
   it("查询特定共享资产从后台读取候选、在途、失败和未知，不触发出图", async () => {
     reviewedSuccessor();

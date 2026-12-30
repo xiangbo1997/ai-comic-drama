@@ -1,4 +1,4 @@
-import { boardSaved } from "@/services/assets/episode-events";
+import { saveBoardVersion } from "./storyboard/versions";
 import {
   strictStoryboardSchema,
   readStoryboardJSON,
@@ -1227,19 +1227,11 @@ export async function resolveCandidate(
       );
       c.adoptedVersion = source.sourceVersion + 1;
       // 现有工作台按正式作用域最新版本读取。仅显式采用时追加，绝不向旧版回填执行稿。
-      const storedBoard = await tx.timedStoryboardRevision.create({
-        data: {
-          userId,
-          scope: source.scope,
-          version: c.adoptedVersion,
-          document: json({
-            ...doc,
-            revisionCandidateId: id,
-            ...(c.execution.length && { museExecution: c.execution }),
-          }),
-        },
+      await saveBoardVersion(tx, userId, source.scope, source.sourceVersion, {
+        ...doc,
+        revisionCandidateId: id,
+        ...(c.execution.length && { museExecution: c.execution }),
       });
-      await boardSaved(tx, userId, storedBoard);
     }
     c.status = resolution === "adopt" ? "adopted" : "discarded";
     await tx.timedStoryboardRevision.update({

@@ -641,6 +641,12 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
   expect(videoResponse?.receipt?.pending?.budget).toBeUndefined();
   expect(await prisma.project.count({ where: { userId: owner.id } })).toBe(0);
   directing.mockClear();
+  directing.mockImplementationOnce(async (messages) => {
+    const { selected } = JSON.parse(messages[1].content);
+    return JSON.stringify({
+      shots: [{ id: selected[0].shot.id, visual: "特写门锁。" }],
+    });
+  });
   const edited = await performCreationCommand(
     owner.id,
     done!,
@@ -652,19 +658,27 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
     randomUUID()
   );
   expect(edited.href).toBe(saved.href);
-  expect(directing).not.toHaveBeenCalled();
-  await expect(
-    performCreationCommand(
-      owner.id,
-      done!,
-      {
-        command: "edit_storyboard",
-        episode: 4,
-        edit: { shot: 1, field: "dialogue", value: "另写对白。" },
-      },
-      randomUUID()
-    )
-  ).rejects.toThrow("正文");
+  expect(directing).toHaveBeenCalledTimes(1);
+  expect(edited.shotEdit?.status).toBe("candidate");
+  expect(await revisions()).toEqual(existing);
+  const { resolveShots } = await import("@/services/storyboard/shot-edit");
+  await resolveShots(owner.id, {
+    jobId: edited.shotEdit!.jobId,
+    action: "choose",
+    accept: [0],
+  });
+  const dialogue = await performCreationCommand(
+    owner.id,
+    done!,
+    {
+      command: "edit_storyboard",
+      episode: 4,
+      edit: { shot: 1, field: "dialogue", value: "另写对白。" },
+    },
+    randomUUID()
+  );
+  expect(dialogue.text).toContain("正文");
+  expect(dialogue.href).toContain("/screenplays/");
   expect((await revisions())[0].version).toBe(existing[0].version + 1);
   expect(
     await prisma.writingHandoff.count({ where: { workspaceId: workspace.id } })

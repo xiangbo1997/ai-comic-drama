@@ -1,5 +1,7 @@
 "use client";
 
+import { framesOf } from "@/lib/storyboard-edit";
+import { ScreenplayDirectorPanel } from "../screenplay/ScreenplayDirectorPanel";
 import { EpisodeListPanel } from "../assets/EpisodeListPanel";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -48,6 +50,7 @@ import {
   timedDocumentSchema,
   timedDirectorOptionsSchema,
   timedDurationWarning,
+  beatSummary,
   timedEpisodeSchema,
   timedEpisodeText,
   timedShotDirectionVisual,
@@ -72,6 +75,7 @@ type Workspace = {
 type SavedWorkspace = { href: string; title: string; version: number };
 const savedWorkspacesEndpoint = "/api/timed-storyboard?list=1";
 type DirectorReceipt = {
+  checkpoint?: string;
   id: string;
   version: number;
   model: string;
@@ -193,6 +197,8 @@ function BoardEditor({
   });
   const [current, setCurrent] = useState(initial.document);
   const [version, setVersion] = useState(initial.version);
+  const [picked, pick] = useState<string[]>([]);
+  const [directorOpen, openDirector] = useState(false);
   const [restoreVersion, setRestoreVersion] = useState("");
   const [dirty, setDirty] = useState(false);
   const [mode, setMode] = useState<StoryboardMode>(initial.document.mode);
@@ -260,6 +266,23 @@ function BoardEditor({
   const selected = ids.includes(active) ? active : ids[0];
   const board = current.boards.find((item) => item.episodeId === selected);
   const hasOpenEdit = rawBoard !== null || editingShot !== null;
+  const linked = !!board && !!current.screenplay && !readOnly;
+  const frameList = board ? framesOf(board) : [];
+  const chooseFrames = (ids: string[]) => {
+    if (ids.length === 1 && picked.length) {
+      const a = frameList.findIndex((f) => f.shot.id === picked[0]),
+        b = frameList.findIndex((f) => f.shot.id === ids[0]);
+      if (a === b) {
+        pick([]);
+        return;
+      }
+      if (a >= 0)
+        ids = frameList
+          .slice(Math.min(a, b), Math.max(a, b) + 1)
+          .map((f) => f.shot.id);
+    }
+    pick(ids);
+  };
   const directorEndpoint = selected
     ? endpoint +
       (endpoint.includes("?") ? "&" : "?") +
@@ -271,7 +294,7 @@ function BoardEditor({
       (await request(directorEndpoint)).json() as Promise<{
         receipt: DirectorReceipt | null;
       }>,
-    enabled: !!board && version > 0 && !readOnly,
+    enabled: !!selected && version > 0 && !readOnly,
     refetchInterval: (query) =>
       pending === "direct" || query.state.data?.receipt?.status === "running"
         ? 2000
@@ -572,6 +595,7 @@ function BoardEditor({
         document: savedDocument,
       })
     ).json()) as { version: number };
+    pick([]);
     setVersion(result.version);
     setCurrent(savedDocument);
     setDirty(false);
@@ -632,12 +656,10 @@ function BoardEditor({
   const generateFromSource = async () => {
     if (!episode || !canGenerateSelected || !model.configId || directorBlock)
       return;
-    const options = timedOptionsSchema.parse(current.options);
-    const draft = buildTimedEpisode(episode, options);
-    const targetVersion = await save(withBoards([draft]));
+    const targetVersion = dirty || !version ? await save() : version;
     setHits(null);
-    setFeedback("时序已保存，正在生成镜头画面、表演和接镜。");
-    await submitDirector(draft.episodeId, targetVersion);
+    setFeedback("正在按场拆镜，整集通过核对后可查看候选。");
+    await submitDirector(episode.id, targetVersion);
   };
   const commitEdit = () => {
     const edited = timedEpisodeSchema.parse(JSON.parse(rawBoard || ""));
@@ -654,7 +676,7 @@ function BoardEditor({
     const revised = applyShotEdits(
       board,
       { [shot.id]: edit },
-      current.mode === "table"
+      current.mode === "table" && !current.screenplay
     );
     validateStoryboardDocument({ ...current, boards: [revised] });
     replace([revised]);
@@ -1308,7 +1330,14 @@ function BoardEditor({
           )}
         </ul>
       )}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
+      <section
+        className={
+          "grid grid-cols-1 gap-4 " +
+          (linked
+            ? "lg:grid-cols-[11rem_minmax(0,1fr)_21rem]"
+            : "lg:grid-cols-[13rem_minmax(0,1fr)]")
+        }
+      >
         {selected && (
           <button
             className={`${button} lg:hidden`}
@@ -1373,6 +1402,7 @@ function BoardEditor({
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {board && <TimingBreakdown board={board} />}
                   {episode && board && !readOnly && !seedance && (
                     <button
                       className={button}
@@ -1530,6 +1560,8 @@ function BoardEditor({
                         aria-busy
                       >
                         正在生成本集分镜…
+                        {currentReceipt?.checkpoint &&
+                          "已核对" + currentReceipt.checkpoint}
                       </button>
                     ) : episodeDirector &&
                       currentReceipt?.board &&
@@ -1555,7 +1587,10 @@ function BoardEditor({
                           void handle(generateFromSource, "direct")
                         }
                       >
-                        生成本集分镜
+                        {currentReceipt?.status === "invalid" ||
+                        currentReceipt?.status === "unknown"
+                          ? "继续生成未完成的场"
+                          : "生成本集分镜"}
                       </button>
                     ) : episodeDirector &&
                       board &&
@@ -1722,7 +1757,7 @@ function BoardEditor({
                   本次生成结果待核对，已保存时序草稿。请查看文字模型通道的任务记录。
                 </p>
               )}
-              {board && !readOnly && currentReceipt?.status === "invalid" && (
+              {!readOnly && currentReceipt?.status === "invalid" && (
                 <p role="status" className="text-sm">
                   {currentReceipt.issue}
                 </p>
@@ -1740,6 +1775,7 @@ function BoardEditor({
                       <summary className="cursor-pointer text-sm">
                         {entry.title} · {storyboardTime(entry.durationMs)}
                       </summary>
+                      <TimingBreakdown board={entry} />
                       <pre className="text-xs break-words whitespace-pre-wrap">
                         {timedEpisodeText(entry)}
                       </pre>
@@ -1762,7 +1798,7 @@ function BoardEditor({
                     aria-busy={pending === "apply-candidate" || undefined}
                     onClick={() =>
                       void handle(async () => {
-                        if (motionComic) {
+                        if (episodeDirector) {
                           await save(withBoards(candidate.boards));
                         } else {
                           replace(candidate.boards);
@@ -1774,7 +1810,7 @@ function BoardEditor({
                       }, "apply-candidate")
                     }
                   >
-                    {motionComic
+                    {episodeDirector
                       ? pending === "apply-candidate"
                         ? "正在应用并保存分镜…"
                         : "应用并保存分镜"
@@ -1910,6 +1946,7 @@ function BoardEditor({
               )}
               {board ? (
                 <BoardDetail
+                  picker={linked ? { picked, choose: chooseFrames } : undefined}
                   references={initial.references}
                   board={board}
                   promptVersion={version}
@@ -1925,7 +1962,9 @@ function BoardEditor({
                   episode={episode}
                   issues={issues}
                   editingShot={editingShot}
-                  editableDialogue={current.mode === "table"}
+                  editableDialogue={
+                    current.mode === "table" && !current.screenplay
+                  }
                   busy={busy || readOnly || rawBoard !== null}
                   onEdit={(id) => {
                     if (id === null || editingShot === null || guardEdit())
@@ -1946,6 +1985,53 @@ function BoardEditor({
             </p>
           )}
         </article>
+        {linked && board && current.screenplay && (
+          <ScreenplayDirectorPanel
+            workspaceId={current.screenplay.workspaceId}
+            episode={Number(selected)}
+            dirty={dirty || hasOpenEdit || sourceChanged || !!candidate}
+            dirtyScript={false}
+            select={() => pick([])}
+            jump={(_ep, n) =>
+              document
+                .getElementById("timed-" + board.scenes[n - 1]?.id)
+                ?.scrollIntoView()
+            }
+            open={directorOpen}
+            show={openDirector}
+            storyboard={{
+              revisionId: current.screenplay.revisionId,
+              selection: { version, ids: picked },
+              label: picked.length
+                ? frameList
+                    .filter((f) => picked.includes(f.shot.id))
+                    .map((f) => f.label)
+                    .join("、")
+                : "点一镜，再点另一镜可连续选择",
+              jump: (id) => {
+                openDirector(false);
+                document
+                  .getElementById("timed-" + id)
+                  ?.scrollIntoView({ block: "center" });
+              },
+              updated: () => {
+                pick([]);
+                void handle(async () => {
+                  const updated = (await (
+                    await request(endpoint)
+                  ).json()) as Workspace;
+                  setCurrent(updated.document);
+                  setVersion(updated.version);
+                  queryClient.setQueryData(
+                    ["timed-storyboard", endpoint],
+                    updated
+                  );
+                  setFeedback("已同步分镜 v" + updated.version + "，未重拍。");
+                });
+              },
+            }}
+          />
+        )}
       </section>
     </main>
   );
@@ -2188,7 +2274,9 @@ function BoardDetail({
   onReview,
   promptVersion,
   promptBlocked,
+  picker,
 }: {
+  picker?: { picked: string[]; choose: (ids: string[]) => void };
   references?: ScreenplayStoryboardReferences;
   promptVersion: number;
   promptBlocked?: string;
@@ -2236,7 +2324,7 @@ function BoardDetail({
           ))}
         </ul>
       )}
-      {board.scenes.map((scene) => (
+      {board.scenes.map((scene, sceneIndex) => (
         <section
           className="border-border space-y-3 rounded-lg border p-3"
           key={scene.id}
@@ -2245,6 +2333,18 @@ function BoardDetail({
           <div className="space-y-1 text-xs break-words">
             <h3 className="mb-1 text-base font-semibold">
               {scene.id} · {scene.location}
+              {picker && (
+                <button
+                  className={button + " ml-2"}
+                  onClick={() =>
+                    picker.choose(
+                      scene.segments.flatMap((g) => g.shots.map((s) => s.id))
+                    )
+                  }
+                >
+                  选第 {sceneIndex + 1} 场
+                </button>
+              )}
             </h3>
             <p>人物 {scene.characters.join("、") || "待核对"}</p>
             <p>道具 {scene.props.join("、") || "无已列道具"}</p>
@@ -2340,6 +2440,22 @@ function BoardDetail({
                     id={`timed-${shot.id}`}
                     tabIndex={-1}
                   >
+                    {picker && (
+                      <button
+                        className={
+                          button +
+                          " aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                        }
+                        aria-pressed={picker.picked.includes(shot.id)}
+                        onClick={() => picker.choose([shot.id])}
+                      >
+                        {picker.picked.includes(shot.id) ? "已选" : "选择"}
+                        {
+                          framesOf(board).find((f) => f.shot.id === shot.id)
+                            ?.label
+                        }
+                      </button>
+                    )}
                     <p className="text-muted-foreground font-mono text-xs">
                       集内 {storyboardTime(shot.startMs)}–
                       {storyboardTime(shot.endMs)} · {shot.id}
@@ -2429,6 +2545,47 @@ function BoardDetail({
           })}
         </section>
       ))}
+    </div>
+  );
+}
+
+function TimingBreakdown({ board }: { board: TimedEpisode }) {
+  const summary = beatSummary(board);
+  return (
+    <div className="basis-full space-y-1 text-sm">
+      <p>
+        全集预计 {board.durationMs / 1000} 秒 · {summary.delta}
+      </p>
+      <p className="text-muted-foreground text-xs">
+        {summary.scenes
+          .map(
+            (s) =>
+              "第" +
+              s.n +
+              "场 " +
+              s.ms / 1000 +
+              " 秒" +
+              (s.measured ? "（" + s.measured + " 镜实测）" : "")
+          )
+          .join(" · ")}
+      </p>
+      {summary.solutions.map((text) => (
+        <p key={text}>{text}</p>
+      ))}
+      {summary.scenes.some((s) => s.purpose) && (
+        <details>
+          <summary className="cursor-pointer">场次意图和关键动作</summary>
+          {summary.scenes.map(
+            ({ purpose, n }) =>
+              purpose && (
+                <p key={n}>
+                  第{n}场 · {purpose.understand} · {purpose.visibleAction} ·{" "}
+                  {purpose.change}
+                </p>
+              )
+          )}
+        </details>
+      )}
     </div>
   );
 }

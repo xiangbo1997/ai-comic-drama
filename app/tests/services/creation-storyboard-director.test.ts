@@ -529,3 +529,28 @@ it("严谨处理控制字符与容器边界，不能误合并数值、补写半�
   expect(() => readStoryboardJSON('{"a":"敏感半句')).toThrow("格式");
   expect(() => readStoryboardJSON('{"a":1}{"b":2}')).toThrow("格式");
 });
+
+it("先留动作再加对白和停顿，超时给出逐场建议，实测只替换本镜口播且保留锁定原句", async () => {
+  const { beatSummary, timedSpeechBudgetMs } =
+    await import("@/lib/timed-storyboard");
+  const { applyShotEdits } = await import("@/lib/timed-storyboard-editing");
+  const board = await generate(short);
+  board.options.minSec = 1;
+  board.options.maxSec = 2;
+  const [a, b] = board.scenes[0].segments.flatMap((g) => g.shots);
+  b.locked = true;
+  expect(b.endMs - b.startMs).toBe(timedSpeechBudgetMs(b) + 1600);
+  expect(beatSummary(board).delta).toContain("超出目标");
+  expect(beatSummary(board).solutions.join("")).toContain("找到了吗");
+  const measured = applyShotEdits(
+    board,
+    { [b.id]: { measuredSpeechMs: 3000 } },
+    false
+  );
+  const [x, y] = measured.scenes[0].segments.flatMap((g) => g.shots);
+  expect(x).toEqual(a);
+  expect(y.endMs - y.startMs).toBe(4600);
+  expect(y.dialogue).toBe(b.dialogue);
+  expect(y.locked).toBe(true);
+  expect(beatSummary(measured).scenes[0].measured).toBe(1);
+});

@@ -4796,3 +4796,18 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
  Test Files  64 passed (64)
       Tests  460 passed (460)
    Duration  466.94s (transform 16.82s, setup 0ms, import 90.88s, tests 360.46s, environment 10ms)
+- 第一段 5eb2f39 已合入 develop 并重启。health 对应 5eb2f395693931a2074ceace27a64a1450c17138，三个服务 active。
+
+## 2026-12-30 第二段 step2-storyboard-edit
+- PostgreSQL 先复现逐镜候选及另存版本保护失败，再修复。定向核对锁镜、部分采用、原文、历史、另存退回预览、跨页同线程、未变片段可用、关闭 Agent 的页面中断续拆、手动修改和零媒体任务。
+- 定向分镜单测 45 项通过。首次全量普通 4525 通过、4 失败，涉及原会话路由、台词保护和两个旧结构回执，修正后相应 5 个定向用例通过。两个新空库重新执行完整回归，最终结果附后。
+- 第二次全量普通测试 417 套 4529 项通过。PostgreSQL 发现 episode-workbench 模拟模块未保留 LONG_FORM_LLM_TIMEOUT_MS，导致 1 套无法加载。两个分镜接口测试改为导入实际模块并只模拟 chatCompletion，定向 2 套 9 项通过。再次用新库执行两套完整测试。
+- 最终类型检查通过。改动文件通过 ESLint 和空白校验。初次 PostgreSQL 回归在新一轮开始后停止，以下为干净数据库上重新运行的完整结果。
+
+本阶段全量结果 board2c，两个测试命令均先显式设置 DATABASE_URL。
+ Test Files  417 passed (417)
+      Tests  4529 passed (4529)
+   Duration  176.48s (transform 27.63s, setup 4.87s, import 128.69s, tests 104.85s, environment 78ms)
+ Test Files  64 passed (64)
+      Tests  465 passed (465)
+   Duration  449.26s (transform 18.49s, setup 0ms, import 86.98s, tests 347.11s, environment 10ms)

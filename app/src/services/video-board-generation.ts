@@ -499,7 +499,11 @@ export async function submitVideoBoardGeneration(
   const generationBasis = videoBoardStore.readEpisodeSource;
   if (generationBasis) {
     const basis = await generationBasis(userId, projectId, prisma);
-    if (basis?.sourceIssue) throw new WritingHttpError(basis.sourceIssue, 409);
+    if (
+      basis?.sourceIssue &&
+      !request.cardIds.every((id) => basis.unchangedCardIds?.includes(id))
+    )
+      throw new WritingHttpError(basis.sourceIssue, 409);
   }
   if (agent) await requireReviewStorage("quality");
   const row = await readVideoBoardRow(projectId);
