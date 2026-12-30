@@ -7,6 +7,7 @@ import type { AiDisclosure } from "@/lib/ai-disclosure";
 import { classifyPollFailure } from "@/lib/generation-task-client";
 import { hasExportPollTimedOut } from "@/lib/export-progress";
 import type { ExportVerification } from "@/lib/export-verification";
+import type { PublishPreflightResult } from "@/lib/publish-preflight";
 
 interface ExportStatus {
   isExporting: boolean;
@@ -15,6 +16,7 @@ interface ExportStatus {
   error: string | null;
   videoUrl: string | null;
   verification?: ExportVerification | null;
+  publishPreflight?: PublishPreflightResult | null;
 }
 
 interface ExportOptions {
@@ -96,7 +98,8 @@ export function useExport(projectId: string, videoEdit = false) {
         return;
       }
 
-      const { taskId, status, videoUrl, verification } = await res.json();
+      const { taskId, status, videoUrl, verification, publishPreflight } =
+        await res.json();
 
       if (status === "completed" && videoUrl) {
         // 不再自动 window.open：调用点在 await 之后已脱离用户手势调用栈，
@@ -109,9 +112,14 @@ export function useExport(projectId: string, videoEdit = false) {
           error: null,
           videoUrl,
           verification: verification ?? null,
+          publishPreflight: publishPreflight ?? null,
         });
       } else {
-        setExportStatus((prev) => ({ ...prev, taskId }));
+        setExportStatus((prev) => ({
+          ...prev,
+          taskId,
+          publishPreflight: publishPreflight ?? null,
+        }));
         pollExportProgress(taskId);
       }
     } catch (err) {
@@ -181,6 +189,7 @@ export function useExport(projectId: string, videoEdit = false) {
             error: null,
             videoUrl: data.videoUrl || null,
             verification: data.verification ?? null,
+            publishPreflight: data.publishPreflight ?? null,
           });
         } else if (data.status === "failed") {
           stopExportPoll();
@@ -191,11 +200,13 @@ export function useExport(projectId: string, videoEdit = false) {
             error: data.error || "导出失败",
             videoUrl: null,
             verification: data.verification ?? null,
+            publishPreflight: data.publishPreflight ?? null,
           });
         } else {
           setExportStatus((prev) => ({
             ...prev,
             progress: data.progress || 0,
+            publishPreflight: data.publishPreflight ?? prev.publishPreflight,
           }));
           scheduleNext();
         }
@@ -244,12 +255,14 @@ export function useExport(projectId: string, videoEdit = false) {
           progress: 100,
           videoUrl: data.videoUrl || null,
           verification: data.verification ?? null,
+          publishPreflight: data.publishPreflight ?? null,
         });
       } else if (data.status === "failed") {
         setExportStatus({
           ...INITIAL_STATUS,
           error: data.error || "导出失败",
           verification: data.verification ?? null,
+          publishPreflight: data.publishPreflight ?? null,
         });
       } else {
         setExportStatus({
@@ -257,6 +270,7 @@ export function useExport(projectId: string, videoEdit = false) {
           isExporting: true,
           taskId: data.taskId,
           progress: data.progress || 0,
+          publishPreflight: data.publishPreflight ?? null,
         });
         void pollExportProgress(data.taskId);
       }

@@ -305,6 +305,62 @@ export function WritingStoryCanvas({
       )}
       {view === "units" && (
         <>
+          {snapshot.units.length > 1 && (
+            <details className="border-border rounded-lg border p-3" open>
+              <summary className="cursor-pointer text-sm font-medium">
+                全剧起因、经过、结果总览
+              </summary>
+              <div className="mt-3 grid gap-3 lg:grid-cols-2">
+                {snapshot.units.map((unit) => {
+                  const unitEvents = events.filter(
+                    (event) => event.unitKey === unit.key
+                  );
+                  const first = unitEvents[0];
+                  const last = unitEvents.at(-1);
+                  const cause = first
+                    ? `${names.get(label(first.actorId)) || label(first.actorId)}${label(first.action)}${label(first.object) ? ` · ${label(first.object)}` : ""}`
+                    : unit.summary;
+                  const process =
+                    unitEvents.length > 1
+                      ? unitEvents
+                          .slice(0, -1)
+                          .map((event) => label(event.action))
+                          .filter(Boolean)
+                          .join("、")
+                      : "暂无可拆分的中段事件";
+                  const result = label(last?.outcome) || unit.summary;
+                  return (
+                    <article
+                      className="border-border min-w-0 rounded-md border p-3 text-xs"
+                      key={unit.key}
+                    >
+                      <h4 className="text-sm font-medium">
+                        第 {unit.order} {unitLabel(snapshot.settings)} ·{" "}
+                        {unit.title}
+                      </h4>
+                      <dl className="mt-2 space-y-2">
+                        <div>
+                          <dt className="text-muted-foreground">起因</dt>
+                          <dd className="mt-0.5 break-words">{cause}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted-foreground">经过</dt>
+                          <dd className="mt-0.5 break-words">{process}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted-foreground">结果</dt>
+                          <dd className="mt-0.5 break-words">{result}</dd>
+                        </div>
+                      </dl>
+                    </article>
+                  );
+                })}
+              </div>
+              <p className="text-muted-foreground mt-3 text-xs">
+                总览只引用已保存的单元摘要和事件。缺少事件时保留原摘要，不替作者补写剧情。
+              </p>
+            </details>
+          )}
           {objects(plan?.content.parts).map((part) => (
             <p key={label(part.id)} className="text-muted-foreground text-xs">
               {label(part.title)} · {String(part.start)}–{String(part.end)} ·{" "}

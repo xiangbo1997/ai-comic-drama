@@ -4822,3 +4822,18 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 公网首次匿名访问，390 和 1366 宽度首页可用，原作跳登录，未获原作登录态。构建时使用独立目录和测试库，切换按回退预案操作。
 - 08:34 UTC 第二次全量隔离 PostgreSQL 64 文件 476/476 通过。另用独立空库验证导演正文审读额度 1、2、3 三种场景，3/3 通过。把这三例加入持续回归。
 - 00b4540 隔离构建和两个后台自检通过。生产模式登录后在两个宽度复现 React 418，Node 中 navigator 存在而 onLine 为 undefined，首屏误显示离线。未切换此构建。使用网络状态订阅，首次浏览器接管时沿用服务端离线提示初始值，随后按真实网络状态更新。
+## 上线核验
+
+- 2026-12-30 08:41:53 UTC 切换到 2305a54581423cf899c41cbc0792d72bff72c203，构建 ID rZvNuUCLykrdM0J1ioLyy。旧 .next、build、.git-commit 保存在 /backup/ai-comic-6d514ec-before-2305a54-20261230T084141Z。
+- 本机和公网 /api/health 均返回 ok=true 与 2305a54。首页、登录页 200，匿名 /creation-agent 307，匿名会话接口 401，新静态清单 200。Web、剧本 worker、资产 worker 均 active，NRestarts=0，启动时间约 08:41:44–08:41:46 UTC。切换后错误级日志为 0。
+- 切换前生产盘点的 WritingJob、LibraryAssetJob、VideoBoardCandidate、GenerationTask、WorkflowRun、DirectorRun、VideoBoardVoiceJob、VideoQualityReview 均无在途租约或新任务，历史 UNKNOWN/QUEUED 未自动重投。
+- 隔离生产构建登录冒烟已通过。390 与 1366 宽度均完成注册、剧本页、创作 Agent 读取和无水平溢出，页面错误为 0。剪辑页导入两段样片、预览并导出已完成，输出 16.002 秒、720×1280、H.264/AAC，AI 标识字幕“本片由 AI 生成”已烧录。产品内导出文件复制到 /mnt/data/creation-agent-v5/app-export.mp4。
+- 生产切换以后未使用真实作者账号发消息、修改作品、批准或提交新的图片/视频任务。原作仍需登录态才能完成走查。
+
+## 2026-12-30 后续开发批次检查
+
+- `pnpm type-check` 通过。
+- `pnpm lint` 通过，保留既有 `src/services/screenplay/research.ts:295` 未使用变量 warning。
+- `git diff --check` 通过。
+- `pnpm build` 在当前开发容器的 Next.js 优化构建阶段被系统以 exit 137 终止，未形成可用本地构建产物。远端发布时需在独立构建目录按生产机内存重新构建，不能把本地这次失败写成通过。
+- 本批次未重新运行完整普通和 PostgreSQL 套件，用户已明确由其自行验证。已有阶段回归结果仍保留在上文，新增功能的真实通道和页面走查尚未完成。

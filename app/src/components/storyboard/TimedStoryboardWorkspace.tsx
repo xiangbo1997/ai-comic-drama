@@ -1970,6 +1970,8 @@ function BoardEditor({
                     if (id === null || editingShot === null || guardEdit())
                       setEditingShot(id);
                   }}
+                  modelId={model.modelId}
+                  modelConfigId={model.configId}
                   onSave={(shot, edit) =>
                     void handle(() => editShot(shot, edit))
                   }
@@ -2274,12 +2276,16 @@ function BoardDetail({
   onReview,
   promptVersion,
   promptBlocked,
+  modelId,
+  modelConfigId,
   picker,
 }: {
   picker?: { picked: string[]; choose: (ids: string[]) => void };
   references?: ScreenplayStoryboardReferences;
   promptVersion: number;
   promptBlocked?: string;
+  modelId: string;
+  modelConfigId: string;
   board: TimedEpisode;
   episode?: SourceEpisode;
   issues: StoryboardIssue[];
@@ -2424,6 +2430,8 @@ function BoardDetail({
                 <TimedSegmentPrompt
                   key={promptVersion}
                   version={promptVersion}
+                  model={modelId || undefined}
+                  modelConfigId={modelConfigId || undefined}
                   blocked={promptBlocked}
                   aspect={board.options.aspect}
                   originMs={segment.startMs}

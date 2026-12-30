@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { ExportVerification } from "@/lib/export-verification";
 import { exportProjectVideo } from "@/services/project-video-export";
 import { createLogger } from "@/lib/logger";
+import type { PublishPreflightResult } from "@/lib/publish-preflight";
 
 const log = createLogger("api:projects:[id]:export");
 export const maxDuration = 300;
@@ -99,6 +100,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const output = task.output as any;
+    const taskInput = task.input as {
+      publishPreflight?: PublishPreflightResult;
+    } | null;
+    const publishPreflight =
+      (output?.publishPreflight as PublishPreflightResult | undefined) ??
+      taskInput?.publishPreflight;
 
     return NextResponse.json({
       taskId: task.id,
@@ -107,6 +114,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       videoUrl: output?.videoUrl,
       size: output?.size,
       verification: output?.verification as ExportVerification | undefined,
+      publishPreflight,
       error: effectiveError,
       createdAt: task.createdAt,
       completedAt: task.completedAt,

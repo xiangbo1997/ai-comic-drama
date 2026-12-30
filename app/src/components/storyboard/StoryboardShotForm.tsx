@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { TimedShot } from "@/lib/timed-storyboard";
 import type { ShotEdit } from "@/lib/timed-storyboard-editing";
 import {
@@ -16,6 +17,13 @@ const directionFields = [
   ["continuity", "连戏", 1200],
 ] as const;
 
+const shootingChecks = [
+  ["visual", "画面", "要说明这一镜看见什么"],
+  ["shotSize", "景别", "要让机位距离明确"],
+  ["camera", "运镜", "要说明镜头是否固定或移动"],
+  ["continuity", "连戏", "要说明与前后镜头怎样接上"],
+] as const;
+
 export function StoryboardShotForm({
   shot,
   editableDialogue,
@@ -29,9 +37,27 @@ export function StoryboardShotForm({
   onSave: (edit: ShotEdit) => void;
   onCancel: () => void;
 }) {
+  const [checklist, setChecklist] = useState(
+    () =>
+      Object.fromEntries(
+        shootingChecks.map(([name]) => [name, Boolean(shot[name])])
+      ) as Record<string, boolean>
+  );
+  const updateChecklist = (form: HTMLFormElement) => {
+    const fields = new FormData(form);
+    setChecklist(
+      Object.fromEntries(
+        shootingChecks.map(([name]) => [
+          name,
+          Boolean(String(fields.get(name) ?? "").trim()),
+        ])
+      )
+    );
+  };
   return (
     <form
       className="bg-background space-y-3 rounded-lg border p-3 text-xs"
+      onInput={(event) => updateChecklist(event.currentTarget)}
       onSubmit={(event) => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
@@ -130,6 +156,37 @@ export function StoryboardShotForm({
           </>
         )}
       </div>
+      <section
+        className="bg-muted/40 space-y-2 rounded-md border p-2"
+        aria-label="拍摄前检查"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <strong>拍摄前检查</strong>
+          <span className="text-muted-foreground">
+            {Object.values(checklist).filter(Boolean).length}/
+            {shootingChecks.length} 项已填写
+          </span>
+        </div>
+        <ul className="grid gap-1 sm:grid-cols-2">
+          {shootingChecks.map(([name, label, hint]) => (
+            <li
+              key={name}
+              className={
+                checklist[name] ? "text-emerald-700" : "text-amber-700"
+              }
+            >
+              <span aria-hidden="true">{checklist[name] ? "✓" : "○"}</span>{" "}
+              <span>{label}</span>
+              {!checklist[name] && (
+                <span className="text-muted-foreground">
+                  {" "}
+                  · 待补充（{hint}）
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
       {original.length > 0 && (
         <div className="bg-muted space-y-1 rounded-md p-2">
           <strong>对应原文</strong>

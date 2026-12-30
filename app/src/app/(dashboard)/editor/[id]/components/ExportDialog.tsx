@@ -13,6 +13,7 @@ import { ExportForm } from "./export-dialog/ExportForm";
 import type { ExportDialogProps } from "./export-dialog/types";
 import { ExportVerificationSummary } from "@/components/export-verification-summary";
 import { ExportDeliveryPanel } from "./export-dialog/ExportDeliveryPanel";
+import type { PublishPreflightResult } from "@/lib/publish-preflight";
 
 // 子组件与类型已拆分到 export-dialog/ 目录（纯结构拆分，行为不变）；
 // 此处原样再导出，既有 import 路径（"./ExportDialog"）不变。
@@ -20,6 +21,39 @@ export type {
   CoverSourceCandidate,
   ExportDialogOptions,
 } from "./export-dialog/types";
+
+function PublishPreflightSummary({
+  result,
+}: {
+  result?: PublishPreflightResult | null;
+}) {
+  if (!result) return null;
+  const label =
+    result.status === "bad"
+      ? "发布前检查发现必须修改项"
+      : result.status === "warn"
+        ? "发布前检查有待人工核对项"
+        : "发布前检查未发现文字风险";
+  const color =
+    result.status === "bad"
+      ? "text-red-400"
+      : result.status === "warn"
+        ? "text-amber-300"
+        : "text-emerald-400";
+  return (
+    <div className="border-border mx-auto mt-4 max-w-xl rounded-lg border p-3 text-left text-xs">
+      <p className={`font-medium ${color}`}>{label}</p>
+      <p className="text-muted-foreground mt-1">
+        这是本地文字预检，不代表平台审核结果。请按提示复看完整成片。
+      </p>
+      <ul className="text-muted-foreground mt-2 list-disc space-y-1 pl-4">
+        {result.lines.slice(0, 4).map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 export function ExportDialog({
   videoEditVersion,
@@ -101,6 +135,7 @@ export function ExportDialog({
               <ExportVerificationSummary
                 verification={exportStatus.verification}
               />
+              <PublishPreflightSummary result={exportStatus.publishPreflight} />
               <ExportDeliveryPanel projectId={projectId} />
               <button
                 onClick={onRetry}
@@ -122,6 +157,7 @@ export function ExportDialog({
               <ExportVerificationSummary
                 verification={exportStatus.verification}
               />
+              <PublishPreflightSummary result={exportStatus.publishPreflight} />
               <button
                 onClick={() => handleDownload(exportStatus.videoUrl!)}
                 className="bg-primary hover:bg-primary/90 mx-auto flex w-fit items-center gap-2 rounded-lg px-4 py-2 text-sm"
@@ -129,6 +165,7 @@ export function ExportDialog({
                 <Download size={16} />
                 下载视频
               </button>
+              <ExportDeliveryPanel projectId={projectId} />
               <button
                 onClick={onClose}
                 className="text-muted-foreground hover:text-foreground mt-3 text-sm"
@@ -168,6 +205,7 @@ export function ExportDialog({
                 coverDefaultSubtitle={coverDefaultSubtitle}
                 coverImageUrl={coverImageUrl}
               />
+              <ExportDeliveryPanel projectId={projectId} />
             </div>
           )}
         </div>

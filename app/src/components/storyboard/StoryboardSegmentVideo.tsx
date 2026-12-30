@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +20,7 @@ type SegmentVideoStatus = {
 };
 
 type PromptDraft = { text: string; fingerprint: string };
+type PromptCandidate = { text: string; fingerprint: string };
 
 function readPromptDraft(key: string): PromptDraft | undefined {
   try {
@@ -67,8 +68,13 @@ export function StoryboardSegmentVideo({
 }) {
   const queryClient = useQueryClient();
   const draftKey = `storyboard-segment-prompt/${projectId}/${sceneId}`;
+  const promptTextarea = useRef<HTMLTextAreaElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draft, setDraft] = useState(() => readPromptDraft(draftKey));
+  const [promptCandidate, setPromptCandidate] = useState<PromptCandidate>();
+  const [optimizationInstruction, setOptimizationInstruction] = useState("");
+  const [optimizationError, setOptimizationError] = useState("");
+  const [optimizing, setOptimizing] = useState(false);
   function saveDraft(next?: PromptDraft) {
     setDraft(next);
     try {
@@ -79,6 +85,7 @@ export function StoryboardSegmentVideo({
     }
   }
   const endpoint = `/api/projects/${encodeURIComponent(projectId)}/storyboard-segment-video`;
+  const optimizeEndpoint = `${endpoint}/optimize`;
   const queryKey = [
     "storyboard-segment-video",
     projectId,
@@ -168,6 +175,54 @@ export function StoryboardSegmentVideo({
       : hasResult
         ? "重新生成本段视频"
         : "生成本段视频";
+  const insertReference = (name: string) => {
+    if (!plan) return;
+    const marker = `@${name}`;
+    const element = promptTextarea.current;
+    const start = element?.selectionStart ?? prompt.length;
+    const end = element?.selectionEnd ?? prompt.length;
+    const next = `${prompt.slice(0, start)}${marker}${prompt.slice(end)}`;
+    saveDraft({ text: next, fingerprint: plan.sourceFingerprint });
+    requestAnimationFrame(() => {
+      element?.focus();
+      const cursor = start + marker.length;
+      element?.setSelectionRange(cursor, cursor);
+    });
+  };
+  async function optimizePrompt() {
+    if (!plan || !prompt.trim() || optimizing) return;
+    setOptimizing(true);
+    setOptimizationError("");
+    setPromptCandidate(undefined);
+    try {
+      const response = await fetch(optimizeEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sceneId,
+          videoConfigId: configId,
+          sourceFingerprint: plan.sourceFingerprint,
+          prompt: prompt.trim(),
+          instruction: optimizationInstruction.trim() || undefined,
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || typeof body?.prompt !== "string")
+        throw new Error(body?.error || "提示词优化失败，原提示词已保留。");
+      setPromptCandidate({
+        text: body.prompt,
+        fingerprint: plan.sourceFingerprint,
+      });
+    } catch (error) {
+      setOptimizationError(
+        error instanceof Error
+          ? error.message
+          : "提示词优化失败，原提示词已保留。"
+      );
+    } finally {
+      setOptimizing(false);
+    }
+  }
 
   return (
     <section
@@ -212,6 +267,7 @@ export function StoryboardSegmentVideo({
                     </span>
                   </span>
                   <textarea
+                    ref={promptTextarea}
                     rows={7}
                     maxLength={24_000}
                     className="border-border bg-background focus-visible:ring-ring block w-full resize-y rounded-xl border px-3 py-2.5 text-sm leading-relaxed focus-visible:ring-2 focus-visible:outline-none"
@@ -226,6 +282,89 @@ export function StoryboardSegmentVideo({
                     }
                   />
                 </label>
+                <section
+                  aria-label="提示词优化"
+                  className="border-border bg-muted/20 space-y-2 rounded-md border p-3"
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h3 className="font-medium">提示词优化候选</h3>
+                    <span className="text-muted-foreground text-xs">
+                      原提示词会保留，采用前可比较
+                    </span>
+                  </div>
+                  <input
+                    className="border-border bg-background min-h-9 w-full rounded-md border px-3 py-2 text-sm"
+                    value={optimizationInstruction}
+                    maxLength={2_000}
+                    disabled={active || optimizing}
+                    onChange={(event) =>
+                      setOptimizationInstruction(event.target.value)
+                    }
+                    placeholder="可选，例如：加强雨夜光影，但保留全部动作和台词"
+                    aria-label="提示词优化要求"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      active ||
+                      busy ||
+                      optimizing ||
+                      query.isFetching ||
+                      query.isError ||
+                      !prompt.trim() ||
+                      staleDraft
+                    }
+                    onClick={() => void optimizePrompt()}
+                  >
+                    {optimizing ? "正在生成优化候选…" : "生成优化候选"}
+                  </Button>
+                  {optimizationError && (
+                    <p role="alert" className="text-destructive text-sm">
+                      {optimizationError}
+                    </p>
+                  )}
+                  {promptCandidate &&
+                    promptCandidate.fingerprint === plan.sourceFingerprint && (
+                      <div className="space-y-2">
+                        <p className="text-muted-foreground text-xs">
+                          以下候选来自当前分镜版本，请检查镜头数量、动作和台词后再采用。
+                        </p>
+                        <textarea
+                          readOnly
+                          rows={7}
+                          className="border-border bg-background w-full rounded-md border px-3 py-2 text-sm leading-relaxed"
+                          value={promptCandidate.text}
+                          aria-label="优化提示词候选"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={active}
+                            onClick={() => {
+                              saveDraft({
+                                text: promptCandidate.text,
+                                fingerprint: promptCandidate.fingerprint,
+                              });
+                              setPromptCandidate(undefined);
+                            }}
+                          >
+                            采用这份候选
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setPromptCandidate(undefined)}
+                          >
+                            保留原提示词
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                </section>
                 <section aria-label="本段参考素材" className="space-y-2">
                   <h3 className="flex items-baseline gap-2 font-medium">
                     本段参考素材
@@ -260,6 +399,16 @@ export function StoryboardSegmentVideo({
                               <p className="mt-1">
                                 {storyboardVideoSlotDuty(reference)}
                               </p>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="mt-1 h-8 px-1 text-xs"
+                                disabled={active || staleDraft}
+                                onClick={() => insertReference(name)}
+                              >
+                                插入 @{name}
+                              </Button>
                             </div>
                           </li>
                         );

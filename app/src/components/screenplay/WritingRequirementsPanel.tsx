@@ -216,6 +216,21 @@ export function WritingRequirementsPanel({
         settings.referenceIds.includes(id)
       );
   const tags = resolveWritingTagLabels(requirements.tags);
+  const creativeChecks = [
+    ["开场处境", requirements.brief.protagonistSituation],
+    ["主角目标", requirements.brief.protagonistGoal],
+    ["核心矛盾", requirements.brief.coreConflict],
+    ["对立力量", requirements.brief.opposingForce],
+    [
+      "结尾动作",
+      requirements.ending.status === "decided"
+        ? requirements.ending.direction
+        : "",
+    ],
+  ] as const;
+  const missingCreativeChecks = creativeChecks.filter(
+    ([, value]) => !value?.trim()
+  );
   let confirmationHint = "审核当前版本，通过后可确认基线。";
   if (dirty) confirmationHint = "请先保存故事需求，再审核当前版本。";
   else if (confirmed)
@@ -283,6 +298,35 @@ export function WritingRequirementsPanel({
                 .join("、")}
             </p>
           )}
+          <section
+            aria-label="创作目标自检"
+            className="border-border space-y-2 rounded-lg border p-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-medium">创作目标自检</h4>
+              <span className="text-muted-foreground text-xs">
+                {missingCreativeChecks.length
+                  ? `还缺 ${missingCreativeChecks.length} 项关键信息`
+                  : "核心冲突、目标和结尾已具备"}
+              </span>
+            </div>
+            <p className="text-muted-foreground text-xs">
+              写作前先核对人物要什么、谁在阻止，以及开场问题怎样在结尾兑现。缺项会在审核前提示，不会替作者猜定剧情。
+            </p>
+            <ul className="grid gap-2 sm:grid-cols-2">
+              {creativeChecks.map(([name, value]) => (
+                <li
+                  key={name}
+                  className={`rounded-md border px-2 py-1.5 text-xs ${value?.trim() ? "border-emerald-500/40" : "border-amber-500/50"}`}
+                >
+                  <span className="font-medium">{name}</span>
+                  <span className="text-muted-foreground ml-2">
+                    {value?.trim() || "待补充"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
           {references.length > 0 && (
             <div>
               <h4 className="font-medium">参考资料</h4>

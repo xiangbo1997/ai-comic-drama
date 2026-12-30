@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ProjectPreflightPanel } from "./ProjectPreflightPanel";
 import { ProjectTaskDrawer } from "./ProjectTaskDrawer";
+import { PerformanceReviewPanel } from "./PerformanceReviewPanel";
 
 type Stage = {
   id: string;
@@ -257,6 +258,8 @@ export function ProjectOverviewPanel({ projectId }: { projectId: string }) {
           onClose={() => setPreflightOpen(false)}
         />
       )}
+
+      <PerformanceReviewPanel projectId={projectId} />
 
       {overview.blockers.length > 0 && (
         <section className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">

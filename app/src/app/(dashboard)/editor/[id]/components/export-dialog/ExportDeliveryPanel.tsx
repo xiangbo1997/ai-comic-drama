@@ -34,6 +34,11 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [proof, setProof] = useState<{ url: string; duration: number } | null>(
+    null
+  );
+  const [proofDuration, setProofDuration] = useState(60);
+  const [proofBusy, setProofBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadManifest = useCallback(async () => {
@@ -104,6 +109,37 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
     }
   };
 
+  const createProof = async () => {
+    setProofBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/production-proof`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ durationSec: proofDuration }),
+        }
+      );
+      const data = (await response.json().catch(() => null)) as {
+        url?: string;
+        duration?: number;
+        includedClips?: number;
+        error?: string;
+      } | null;
+      if (!response.ok || !data?.url)
+        throw new Error(data?.error || "制作证明生成失败");
+      setProof({
+        url: data.url,
+        duration: data.duration ?? proofDuration,
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "制作证明生成失败");
+    } finally {
+      setProofBusy(false);
+    }
+  };
+
   return (
     <section className="border-border bg-secondary/30 mt-5 rounded-xl border p-4 text-left">
       <div className="mb-3 flex items-start justify-between gap-3">
@@ -145,7 +181,48 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
         </div>
       ) : manifest ? (
         <>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-4">
+          <div className="border-border mb-3 rounded-md border p-3 text-xs">
+            <p className="font-medium">AI 制作证明视频</p>
+            <p className="text-muted-foreground mt-1">
+              使用当前作品已保存的资产、分镜和提示词记录生成。缺少的内容会明确标记，不会补写。
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <label className="text-muted-foreground inline-flex items-center gap-1">
+                时长
+                <select
+                  value={proofDuration}
+                  onChange={(event) =>
+                    setProofDuration(Number(event.target.value))
+                  }
+                  disabled={proofBusy}
+                  className="bg-secondary text-foreground rounded-md px-2 py-1 disabled:opacity-50"
+                >
+                  <option value={60}>1 分钟</option>
+                  <option value={90}>1 分 30 秒</option>
+                  <option value={120}>2 分钟</option>
+                  <option value={180}>3 分钟</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => void createProof()}
+                disabled={proofBusy}
+                className="bg-primary rounded-md px-3 py-1.5 text-xs disabled:opacity-50"
+              >
+                {proofBusy ? "正在生成制作证明…" : "生成制作证明视频"}
+              </button>
+              {proof && (
+                <a
+                  href={proof.url}
+                  download
+                  className="border-border rounded-md border px-3 py-1.5"
+                >
+                  下载证明视频（{proof.duration} 秒）
+                </a>
+              )}
+            </div>
+          </div>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-5">
             <div>
               <dt className="text-muted-foreground">交付状态</dt>
               <dd className="mt-1 font-medium">
@@ -168,6 +245,13 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
               <dt className="text-muted-foreground">技术检查</dt>
               <dd className="mt-1 font-medium">
                 {technicalLabel(manifest.verification?.technicalStatus)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">计划 / 实际时长</dt>
+              <dd className="mt-1 font-medium">
+                {manifest.output.plannedDurationSec ?? "未记录"} /{" "}
+                {manifest.verification?.observed.durationSec ?? "待检查"} 秒
               </dd>
             </div>
           </dl>

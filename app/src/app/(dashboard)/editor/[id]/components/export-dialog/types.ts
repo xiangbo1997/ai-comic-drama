@@ -10,6 +10,7 @@ import type { ColorGrade } from "@/lib/color-grade";
 import type { TitleCardsConfig } from "@/lib/title-cards";
 import type { AiDisclosure } from "@/lib/ai-disclosure";
 import type { ExportVerification } from "@/lib/export-verification";
+import type { PublishPreflightResult } from "@/lib/publish-preflight";
 
 export interface ExportStatus {
   isExporting: boolean;
@@ -18,6 +19,7 @@ export interface ExportStatus {
   error: string | null;
   videoUrl?: string | null;
   verification?: ExportVerification | null;
+  publishPreflight?: PublishPreflightResult | null;
 }
 
 /** 封面底图候选项（导出弹窗封面区块的底图下拉，白名单来源单一真源） */

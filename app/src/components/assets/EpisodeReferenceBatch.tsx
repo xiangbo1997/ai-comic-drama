@@ -59,6 +59,22 @@ function referenceStatus(asset: AssetSnapshot) {
   return "待生成";
 }
 
+function characterLookSummary(asset: AssetSnapshot) {
+  if (asset.kind !== "character") return "";
+  const base = asset.revision.variants.find(({ role }) => role === "base");
+  const looks = asset.revision.variants
+    .filter(({ role, axes }) => {
+      const value = (axes as Record<string, unknown>).axis;
+      return role === "derived" && value === "造型";
+    })
+    .map(({ name }) => name)
+    .filter(Boolean);
+  if (!base) return "身份基准待建立";
+  return looks.length
+    ? `身份基准 · 已有 ${looks.length} 套造型：${looks.join("、")}`
+    : "身份基准 · 尚未建立造型版本，可在资产页添加不同衣服";
+}
+
 export function EpisodeReferenceBatch({
   projectId,
   assets,
@@ -186,6 +202,7 @@ export function EpisodeReferenceBatch({
       )}
       <ul className="grid gap-1 text-sm sm:grid-cols-2">
         {assets.map(({ id, name, kind }) => {
+          const item = items.find((entry) => entry.asset.id === id);
           const params = new URLSearchParams({
             assetId: id,
             kind,
@@ -215,6 +232,11 @@ export function EpisodeReferenceBatch({
                   : refs.isError
                     ? "参考图状态待核对"
                     : "资产不可用")}
+              {item?.asset.kind === "character" && (
+                <p className="text-muted-foreground mt-1 text-xs">
+                  {characterLookSummary(item.asset)}
+                </p>
+              )}
             </li>
           );
         })}

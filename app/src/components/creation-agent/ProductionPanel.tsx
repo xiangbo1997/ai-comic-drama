@@ -99,14 +99,23 @@ export function ProductionPanel({
     setError("");
     setMessage("");
     try {
+      const deleting = op.name === "forget";
       const res = await fetch("/api/creation-agent/director", {
-        method: "POST",
+        method: deleting ? "DELETE" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          runId,
-          baseVersion: state.stateVersion,
-          operation: op,
-        }),
+        body: JSON.stringify(
+          deleting
+            ? {
+                runId,
+                baseVersion: state.stateVersion,
+                memoryId: op.id,
+              }
+            : {
+                runId,
+                baseVersion: state.stateVersion,
+                operation: op,
+              }
+        ),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -561,6 +570,64 @@ export function ProductionPanel({
                   )}
                 </div>
               </div>
+              <details className="space-y-2 border-t border-zinc-800 pt-3">
+                <summary className="cursor-pointer py-2 text-sky-200">
+                  多集承接与线索
+                </summary>
+                <p className="text-xs text-zinc-400">
+                  以下内容来自当前作品的正式设定和各集场次意图。导演在后续集数中沿用这些记录，修改前会保留原版本。
+                </p>
+                {state.bible && (
+                  <div className="space-y-1 text-xs text-zinc-300">
+                    <p>
+                      <strong className="text-zinc-100">人物</strong> ·{" "}
+                      {state.bible.characters}
+                    </p>
+                    <p>
+                      <strong className="text-zinc-100">关系</strong> ·{" "}
+                      {state.bible.relationships}
+                    </p>
+                    <p>
+                      <strong className="text-zinc-100">视觉规则</strong> ·{" "}
+                      {state.bible.visual}
+                    </p>
+                  </div>
+                )}
+                {state.episodes.length > 0 && (
+                  <ul className="space-y-1 text-xs text-zinc-300">
+                    {state.episodes.map((item) => (
+                      <li key={item.episode}>
+                        第 {item.episode} 集 · {item.scenes} 场 ·{" "}
+                        {item.confirmed
+                          ? "已定稿"
+                          : item.ready
+                            ? "待定稿"
+                            : "审核中"}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {state.intents.some((item) => item.continuity.trim()) && (
+                  <ul className="space-y-1 text-xs text-zinc-300">
+                    {state.intents
+                      .filter((item) => item.continuity.trim())
+                      .slice(0, 60)
+                      .map((item) => (
+                        <li key={`${item.episode}:${item.scene}`}>
+                          第 {item.episode} 集 · 第 {item.scene} 场 ·{" "}
+                          {item.continuity}
+                        </li>
+                      ))}
+                  </ul>
+                )}
+                {!state.bible &&
+                  !state.episodes.length &&
+                  !state.intents.length && (
+                    <p className="text-xs text-zinc-400">
+                      暂无可承接的作品设定或场次线索。
+                    </p>
+                  )}
+              </details>
             </>
           )}
           {error ? (

@@ -40,6 +40,7 @@ import {
 } from "@/lib/video-board-continuity";
 import { VideoBoardDirector } from "./VideoBoardDirector";
 import { VideoBoardReviewTools } from "./VideoBoardReviewTools";
+import { BlockingPreviewPanel } from "./BlockingPreviewPanel";
 import { MuseV2PreviewPanel } from "./MuseV2PreviewPanel";
 import {
   videoBoardDirectionSchema,
@@ -1486,6 +1487,12 @@ export function VideoBoardWorkspace({
               ?.scrollIntoView({ block: "center" })
           );
         }}
+      />
+      <BlockingPreviewPanel
+        cards={document.cards}
+        onChangeShot={(cardId, _shotIndex, direction) =>
+          patchCard(cardId, { direction })
+        }
       />
       {studio && tools && boardTools}
       {studio && activeCard && (

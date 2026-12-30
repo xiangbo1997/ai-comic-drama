@@ -55,6 +55,10 @@ import { parseStoryBible } from "@/types/series-bible";
 import { applySubtitleOverrides } from "@/lib/subtitle-overrides";
 import { selectSceneVisuals, missingMotionImages } from "@/lib/scene-visuals";
 import {
+  buildPublishPreflight,
+  type PublishPreflightResult,
+} from "@/lib/publish-preflight";
+import {
   videoEditExportCoverage,
   applyVideoEditTimeline,
   videoEditTransitions,
@@ -399,6 +403,21 @@ export async function exportProjectVideo(
           ? (genParams.aiDisclosure as AiDisclosure)
           : undefined;
 
+    // E6 发布前检查在创建导出任务前运行一次。它只读当前标题和分镜文字，
+    // 不调用模型，也不把本地检查结果当作平台过审承诺。结果随任务保存，
+    // 让导出页在等待和完成状态都能展示需要人工核对的事项。
+    const publishPreflight: PublishPreflightResult = buildPublishPreflight({
+      title: project.title,
+      scenes: scenes.map((scene) => ({
+        id: scene.id,
+        order: scene.order,
+        description: scene.description,
+        dialogue: scene.dialogue,
+        narration: scene.narration,
+      })),
+      aiDisclosure: resolvedAiDisclosure ?? null,
+    });
+
     // 检查是否有足够的内容可以导出。
     // keepMask 与全量分镜等长，记录每个镜是否进入导出——转场按全量索引对齐，
     // 滤镜后必须按这份掩码重建（见下方 remapTransitionsByKeepMask）。
@@ -695,7 +714,9 @@ export async function exportProjectVideo(
             ...(coverage && { coverage }),
             ...(videoEditScope && { videoEditScope }),
           }),
+          publishPreflight,
         },
+        output: { progress: 0, publishPreflight },
         projectId: id,
       },
     };
@@ -818,6 +839,7 @@ export async function exportProjectVideo(
             output: {
               videoUrl,
               size,
+              publishPreflight,
               ...renderReceipt(renderPlan),
               ...(filmReview && {
                 filmReview: JSON.parse(JSON.stringify(filmReview)),
@@ -840,6 +862,7 @@ export async function exportProjectVideo(
           videoUrl,
           size,
           verification,
+          publishPreflight,
         });
       } catch (error) {
         // 更新任务状态为失败
@@ -883,6 +906,7 @@ export async function exportProjectVideo(
       editClips: editTimeline?.clips ?? [],
       auditHash,
       binding,
+      publishPreflight,
     }).catch((err) => log.error("后台导出任务失败:", err));
 
     return NextResponse.json({
@@ -891,6 +915,7 @@ export async function exportProjectVideo(
       message: "Export task created. Video synthesis in progress.",
       // 估算时间（秒）：正片分镜 + 片头/片尾卡各计一片段
       estimatedTime: Math.ceil((scenesWithContent.length + cardCount) * 5),
+      publishPreflight,
     });
   } catch (error) {
     if (error instanceof ExportVerificationError)
@@ -957,6 +982,7 @@ async function processExportAsync(
     editClips: VideoEditClip[];
     auditHash?: string;
     binding: TimelineAuditBinding | null;
+    publishPreflight: PublishPreflightResult;
   }
 ) {
   try {
@@ -1045,6 +1071,7 @@ async function processExportAsync(
           videoUrl,
           size,
           progress: 100,
+          publishPreflight: meta.publishPreflight,
           ...renderReceipt(renderPlan),
           ...(filmReview && {
             filmReview: JSON.parse(JSON.stringify(filmReview)),

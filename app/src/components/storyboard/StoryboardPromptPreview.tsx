@@ -63,12 +63,16 @@ export function TimedSegmentPrompt({
   originMs,
   version,
   aspect,
+  model,
+  modelConfigId,
   blocked,
 }: {
   shots: StoryboardPromptShot[];
   originMs: number;
   version: number;
   aspect: string;
+  model?: string;
+  modelConfigId?: string;
   blocked?: string;
 }) {
   const [soundMode, setSoundMode] = useState<"post" | "native">("post");
@@ -85,6 +89,24 @@ export function TimedSegmentPrompt({
             来源分镜 v{version} · 使用段内时间 ·
             确认外部通道的多镜与画面来源能力后使用。
           </p>
+          <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+            <div>
+              <dt className="text-muted-foreground">模型档案</dt>
+              <dd>{model || "尚未选择模型"}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">模型配置</dt>
+              <dd>{modelConfigId || "跟随项目默认配置"}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">画幅</dt>
+              <dd>{aspect || "沿用分镜设置"}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">提示词版本</dt>
+              <dd>分镜 v{version} · 段内时间模板</dd>
+            </div>
+          </dl>
           <label className="flex flex-wrap items-center gap-2">
             声音方案
             <select
