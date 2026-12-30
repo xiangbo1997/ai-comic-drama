@@ -4811,3 +4811,12 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
  Test Files  64 passed (64)
       Tests  465 passed (465)
    Duration  449.26s (transform 18.49s, setup 0ms, import 86.98s, tests 347.11s, environment 10ms)
+
+## 2026-12-30 创作 Agent 第五版阶段验证
+
+- 基线 6d514ec，已有提交 904c29c、c5f90d3、ed1d40c、69fbb47。未改生产表。真实通道记录见 generation-ledger.md，任务清单见 creation-agent-progress.md。
+- pnpm test --maxWorkers=1 共 421 文件，4546 项通过、1 项跳过。补充审读、补图入队校验和空答重试后，7 个定向文件 302 项通过，4 个答复与目标判定文件 166 项通过。不同轮次统计有重叠。
+- 首轮隔离 PostgreSQL 为 474 通过、2 失败。修复后 creation-conversation.postgres.ts 15 项通过。补齐现有手写表后启动第二次全量复核。
+- 首轮组件测试中止。重跑单集、修订、断网、资产下载等 18 项通过，资产版本 3 项通过，增加单集交稿及阶段状态后复测 11 项通过。合并去重为 25 项。没有跑完全部浏览器用例。
+- 最新 pnpm type-check 通过。全量 pnpm lint 通过，src/services/screenplay/research.ts:295 有 1 条已有未使用变量告警。变更文件由提交钩子再执行格式与 ESLint。
+- 公网首次匿名访问，390 和 1366 宽度首页可用，原作跳登录，未获原作登录态。构建时使用独立目录和测试库，切换按回退预案操作。
