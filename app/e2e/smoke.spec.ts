@@ -58,6 +58,30 @@ test("注册后自动登录到剧本撰写", async ({ page }) => {
   await expect(page.getByLabel("导入剧本文件")).toBeAttached();
 });
 
+test("登录后直达创作页，首屏与浏览器网络状态一致", async ({ page }) => {
+  await page.goto("/login");
+  await registerFreshUser(page);
+  await expect(page).toHaveURL(/\/screenplays/, { timeout: 30_000 });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  for (const width of [390, 1366]) {
+    await page.setViewportSize({ width, height: 844 });
+    const loaded = page.waitForResponse(
+      (r) =>
+        r.url().includes("/api/creation-agent/conversation") &&
+        r.request().method() === "GET"
+    );
+    await page.goto("/creation-agent");
+    expect((await loaded).status()).toBe(200);
+    await expect(page.getByLabel("输入制作指令")).toBeVisible();
+    await expect(page.getByText("网络已断开", { exact: false })).toBeHidden();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(width);
+    expect(errors).toEqual([]);
+  }
+});
+
 test("登录尊重 callbackUrl：深链登录后回到原页面", async ({ page }) => {
   // 未登录访问 /credits → 被踢到 /login?callbackUrl=/credits →
   // 注册（同样走 redirectTarget）→ 应落回 /credits 而非默认工作区

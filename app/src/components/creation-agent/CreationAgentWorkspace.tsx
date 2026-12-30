@@ -30,6 +30,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type PointerEvent,
 } from "react";
@@ -140,6 +141,15 @@ export function CreationAgentWorkspace({ accountId }: { accountId: string }) {
   );
 }
 
+function watchConnectivity(update: () => void) {
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
+  };
+}
+
 function AccountWorkspace({
   accountId,
   project,
@@ -170,8 +180,11 @@ function AccountWorkspace({
   const [message, setMessage] = useState("");
   const [model, setModel] = useState<{ configId: string; modelId?: string }>();
   const [sendingMessage, setSendingMessage] = useState("");
-  const [offline, setOffline] = useState(
-    () => typeof navigator !== "undefined" && !navigator.onLine
+  // 服务端 navigator 没有 onLine。首屏与水合都不猜测离线，接管后再读取浏览器状态。
+  const offline = useSyncExternalStore(
+    watchConnectivity,
+    () => navigator.onLine === false,
+    () => false
   );
   const sending = Boolean(sendingMessage);
   const [choiceRequestId, setChoiceRequestId] = useState<string>();
@@ -299,21 +312,18 @@ function AccountWorkspace({
     // 浏览器切到后台后会节流定时器。恢复可见或网络恢复时立即读一次，
     // 并让仍在途的旧请求失效，避免旧回执覆盖刚恢复的制作状态。
     const resumeSync = () => {
-      const online = navigator.onLine;
-      setOffline(!online);
-      if (!online || document.visibilityState !== "visible") return;
+      if (navigator.onLine === false || document.visibilityState !== "visible")
+        return;
       window.clearTimeout(timer);
       setRefreshToken((value) => value + 1);
     };
     document.addEventListener("visibilitychange", resumeSync);
     window.addEventListener("online", resumeSync);
-    window.addEventListener("offline", resumeSync);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", resumeSync);
       window.removeEventListener("online", resumeSync);
-      window.removeEventListener("offline", resumeSync);
     };
   }, [thread, sessionId, refreshToken]);
 

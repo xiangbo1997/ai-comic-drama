@@ -3677,3 +3677,56 @@ it("按已确认规格建立空白集，重复操作不会覆盖首稿", async (
     initializeWritingEpisodes(owner, w.id, saved.version)
   ).rejects.toThrow("已有分集");
 });
+it.each([1, 2, 3])("A13 回执按实耗保留，额度 %i 不越界", async (limit) => {
+  const w = await fullyReviewedUnits(true);
+  const submitted = await startWritingJob(owner, w.id, {
+    action: "review",
+    artifactKind: "script",
+    unitKey: "e2",
+    expectedVersion: w.version,
+    idempotencyKey: randomUUID(),
+    directorContinuation: true,
+    budgetLimit: limit,
+  });
+  vi.mocked(generateWritingArtifact).mockImplementationOnce(async (ctx) => ({
+    content: ctx.target!.content,
+    text: ctx.target!.text,
+    review: pass(ctx.target!.contentHash, ctx.target!.dependenciesHash),
+  }));
+  const chat = vi.mocked(chatCompletion).mockReset();
+  chat.mockImplementation(async (messages) => {
+    const material = messages[1].content;
+    const screen = String(material).includes("推开门");
+    return JSON.stringify({
+      conflict: "开门营业",
+      answer: "她决定开门",
+      quote: screen ? "她推开门。" : "开始。",
+      fix: "",
+    });
+  });
+  await runOneWritingJob(owner);
+  const finished = await readWritingWorkspace(owner, w.id);
+  const report = finished.artifacts.find(
+    (a) => a.kind === "script" && a.unitKey === "e2"
+  )?.review;
+  expect(finished.budgetUsed).toBe(limit);
+  expect(chat).toHaveBeenCalledTimes(limit - 1);
+  const receipts = await prisma.writingAttempt.findMany({
+    where: { jobId: submitted.activeJob!.id },
+    orderBy: { number: "asc" },
+  });
+  expect(receipts).toHaveLength(limit);
+  expect(receipts.every((r) => r.responseSavedAt)).toBe(true);
+  if (limit >= 2) {
+    expect(chat.mock.calls[0][0][1].content).not.toContain("开始。");
+    expect(report?.summary).toContain("只看画面");
+  }
+  if (limit === 3) {
+    expect(chat.mock.calls[1][0][1].content).not.toContain("推开门");
+    expect(report?.summary).toContain("只听声音");
+    expect(report?.status).toBe("pass");
+  } else {
+    expect(report?.status).not.toBe("pass");
+    expect(report?.summary).toContain("预算已用完");
+  }
+});
