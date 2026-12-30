@@ -4846,3 +4846,12 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 切换后发现独立目录生成的 `.next/node_modules` 外部依赖链接仍指向临时目录，已将四个生成链接修正为当前生产 `node_modules`，未修改业务代码或数据库。
 - `ai-comic-drama.service`、`ai-comic-screenplay-worker.service`、`ai-comic-asset-worker.service` 均为 active。`GET http://127.0.0.1:3100/api/health` 返回 `ok=true` 和提交 `7b9e61d1dacbf19fea4aceb72cb8ee1b3a99f43f`。
 - 本批次未替作者执行真实账号登录、真实图片/视频/配音通道、平台提审、多集成片或完整浏览器验收。D12 交付的是浏览器内简易空间视图，不是外部完整 3D 引擎。用户已明确自行验证这些内容。
+
+## 2026-12-30 模型配置与 sub2api 修复上线
+
+- 发现生产库存在大量历史测试夹具形式的空系统提供商，名称为 `canvas`、`test` 等，模型列表为空。这些记录没有删除，`GET /api/ai-models/providers` 现在只返回有可用模型的系统提供商和当前用户的自定义提供商，因此不会再污染模型配置页。
+- sub2api 当前普通聊天模型实测 HTTP 200。其 Responses 联网搜索端点实测 HTTP 429，响应包含 `Retry-After: 300` 和账号池限流信息。已将当前 sub2api 配置的联网搜索开关关闭，保留搜索模型与推理强度字段，普通文字对话可继续使用。
+- 联网搜索错误现在保留上游状态、限流提示和 Retry-After，不再只显示模糊的“连接失败”。连接测试返回 `errorCode=HTTP_429`、`errorType=network`，并提示关闭联网搜索后继续使用普通对话。
+- 针对性测试 12 项通过，类型检查、变更文件 ESLint 和 `git diff --check` 通过。业务修复提交为 `48afbb6d50aa18df0242cb53204d5a25c6eca632`。
+- 独立生产构建成功并切换。旧产物回退目录为 `/backup/ai-comic-48afbb6-before-20261230T113243Z`。三个服务 active，健康接口返回提交 `48afbb6d50aa18df0242cb53204d5a25c6eca632`。
+- 联网搜索上游账号池本身仍处于限流状态，未伪造搜索成功。恢复搜索前需要上游解除限流，再在模型配置页重新打开并测试联网搜索。
