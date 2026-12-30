@@ -26,6 +26,20 @@ function clampDuration(value: unknown) {
   );
 }
 
+/** 制作证明不携带账号、密钥、邮箱、网关地址或内部编号。 */
+function proofText(value: string) {
+  return value
+    .replace(/sk-[A-Za-z0-9_-]{8,}/gu, "[已隐藏密钥]")
+    .replace(/[A-Fa-f0-9]{32,}/gu, "[已隐藏编号]")
+    .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/gu, "[已隐藏邮箱]")
+    .replace(/(?<!\d)1[3-9]\d{9}(?!\d)/gu, "[已隐藏联系方式]")
+    .replace(/https?:\/\/\S+/giu, "[已隐藏地址]")
+    .replace(
+      /(账号|账户|邮箱|密钥|积分|网关地址|内部编号)\s*[：:=]\s*[^，。；;\s]+/gu,
+      "$1：[已隐藏]"
+    );
+}
+
 function publicPathForUrl(url: string) {
   if (!url.startsWith("/")) return null;
   const root = path.resolve(process.cwd(), "public");
@@ -197,25 +211,27 @@ export async function createProductionProof(
     .slice(0, PROOF_MAX_CLIPS);
   const lines = [
     "AI 制作证明",
-    `剧名：${project.title}`,
+    `剧名：${proofText(project.title)}`,
     project.episodeNumber
       ? `集数：第 ${project.episodeNumber} 集`
       : "集数：未填写",
     "",
     "资产记录",
     projectCharacters.length
-      ? `人物：${projectCharacters.map((x) => x.character.name).join("、")}`
+      ? `人物：${projectCharacters
+          .map((x) => proofText(x.character.name))
+          .join("、")}`
       : "人物：未保存",
     projectLocations.length
       ? `场景：${projectLocations
-          .map((x) => x.locationKey || x.description || "未命名场景")
+          .map((x) => proofText(x.locationKey || x.description || "未命名场景"))
           .join("、")}`
       : "场景：未保存",
     "",
     "剧集表",
     ...episodeProjects.map(
       (episode) =>
-        `第 ${episode.episodeNumber ?? "未填写"} 集：${episode.title}${
+        `第 ${episode.episodeNumber ?? "未填写"} 集：${proofText(episode.title)}${
           episode.id === project.id ? "（当前作品）" : ""
         }`
     ),
@@ -225,9 +241,9 @@ export async function createProductionProof(
   for (const scene of proofScenes) {
     const episodeNumber = episodeNumberById.get(scene.projectId);
     lines.push(
-      `第 ${episodeNumber ?? "未填写"} 集第 ${scene.order} 镜：${scene.description || "未填写画面描述"}`
+      `第 ${episodeNumber ?? "未填写"} 集第 ${scene.order} 镜：${proofText(scene.description || "未填写画面描述")}`
     );
-    if (scene.dialogue) lines.push(`对白：${scene.dialogue}`);
+    if (scene.dialogue) lines.push(`对白：${proofText(scene.dialogue)}`);
     lines.push(
       `片段：${scene.videoUrl ? "已保存片段，可在交付清单查看" : "未保存片段"}`
     );
