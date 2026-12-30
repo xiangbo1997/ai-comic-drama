@@ -4837,3 +4837,12 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - `git diff --check` 通过。
 - `pnpm build` 在当前开发容器的 Next.js 优化构建阶段被系统以 exit 137 终止，未形成可用本地构建产物。远端发布时需在独立构建目录按生产机内存重新构建，不能把本地这次失败写成通过。
 - 本批次未重新运行完整普通和 PostgreSQL 套件，用户已明确由其自行验证。已有阶段回归结果仍保留在上文，新增功能的真实通道和页面走查尚未完成。
+
+## 2026-12-30 创作 Agent 完整开发批次最终上线记录
+
+- 最终提交 `7b9e61d1dacbf19fea4aceb72cb8ee1b3a99f43f` 已推送到 `origin/develop`。该提交包含制作证明文本中的密钥、编号、邮箱、联系方式和地址脱敏修复。
+- 独立生产构建目录 `/software/ai-comic-build-app-7b9e61d1dacbf19fea4aceb72cb8ee1b3a99f43f-FMl2pZ` 构建成功。Next.js 编译、TypeScript、静态页面生成和两个 worker bundle 均完成。构建过程有既有 Turbopack 动态文件访问提示，没有阻断构建。
+- 原线上 `.next`、`build`、`.git-commit` 已保存到 `/backup/ai-comic-7b9e61d-before-20261230T104428Z`，随后完成原子切换。生产 `public/uploads` 与 `.env.local` 未替换。
+- 切换后发现独立目录生成的 `.next/node_modules` 外部依赖链接仍指向临时目录，已将四个生成链接修正为当前生产 `node_modules`，未修改业务代码或数据库。
+- `ai-comic-drama.service`、`ai-comic-screenplay-worker.service`、`ai-comic-asset-worker.service` 均为 active。`GET http://127.0.0.1:3100/api/health` 返回 `ok=true` 和提交 `7b9e61d1dacbf19fea4aceb72cb8ee1b3a99f43f`。
+- 本批次未替作者执行真实账号登录、真实图片/视频/配音通道、平台提审、多集成片或完整浏览器验收。D12 交付的是浏览器内简易空间视图，不是外部完整 3D 引擎。用户已明确自行验证这些内容。
