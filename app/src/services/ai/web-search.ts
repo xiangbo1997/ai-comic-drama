@@ -95,8 +95,32 @@ export async function searchWebWithModel(
           signal: AbortSignal.timeout(180000),
         }
       );
-      if (!response.ok || !response.body)
-        throw new Error(`联网搜索请求失败（HTTP ${response.status}）`);
+      if (!response.ok) {
+        const raw = await response.text().catch(() => "");
+        let detail = "";
+        try {
+          const parsed = JSON.parse(raw) as {
+            error?: { message?: unknown };
+            message?: unknown;
+          };
+          const candidate = parsed.error?.message ?? parsed.message;
+          if (typeof candidate === "string") detail = candidate.slice(0, 300);
+        } catch {
+          // 上游可能返回 HTML 或纯文本，只保留短片段，避免把整页错误带到用户界面。
+          detail = raw.replace(/\s+/gu, " ").trim().slice(0, 300);
+        }
+        const retryAfter = response.headers.get("retry-after");
+        const retryHint = retryAfter ? `，Retry-After ${retryAfter} 秒` : "";
+        if (response.status === 429) {
+          throw new Error(
+            `联网搜索被上游限流（HTTP 429）${retryHint}${detail ? `：${detail}` : ""}`
+          );
+        }
+        throw new Error(
+          `联网搜索请求失败（HTTP ${response.status}）${detail ? `：${detail}` : ""}`
+        );
+      }
+      if (!response.body) throw new Error("联网搜索响应为空");
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];
       let size = 0;

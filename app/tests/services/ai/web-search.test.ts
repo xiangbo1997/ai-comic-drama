@@ -71,8 +71,19 @@ describe("shared model web search", () => {
       reasoning: { effort: "low" },
     });
     expect(split.model).toBe("configured-model");
-    mocks.fetch.mockResolvedValueOnce(new Response("busy", { status: 429 }));
-    await expect(searchWebWithModel(split, "热点")).rejects.toThrow("429");
+    mocks.fetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            message: "All available accounts are currently rate-limited.",
+          },
+        }),
+        { status: 429, headers: { "retry-after": "300" } }
+      )
+    );
+    await expect(searchWebWithModel(split, "热点")).rejects.toThrow(
+      "联网搜索被上游限流（HTTP 429），Retry-After 300 秒"
+    );
     expect(mocks.fetch).toHaveBeenCalledTimes(2);
     expect(JSON.parse(mocks.fetch.mock.calls[1][1].body).model).toBe("small");
   });

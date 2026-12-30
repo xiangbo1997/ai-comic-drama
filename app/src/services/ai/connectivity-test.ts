@@ -237,9 +237,20 @@ export async function testProviderConnectivity(
     return await testProviderConnection(config);
   } catch (error) {
     log.error("Connectivity test error:", error);
+    const message = error instanceof Error ? error.message : "测试失败";
+    if (/\bHTTP 429\b/iu.test(message)) {
+      return {
+        success: false,
+        message,
+        errorCode: "HTTP_429",
+        errorType: "network",
+        suggestion:
+          "上游账号池正在限流。关闭此配置的联网搜索能力后可继续使用普通文字对话，搜索恢复后再重新测试。",
+      };
+    }
     return {
       success: false,
-      message: error instanceof Error ? error.message : "测试失败",
+      message,
       errorType: "unknown",
       suggestion: "请检查网络连接或稍后重试",
     };
