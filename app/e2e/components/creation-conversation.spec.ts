@@ -47,6 +47,32 @@ test("站内跳转到指定项目时直接显示该项目回复", async ({ page 
   await expect(log).not.toContainText("大纲来自 first");
 });
 
+test("网络中断时保留输入并在恢复后立即读取制作状态", async ({ page }) => {
+  let reads = 0;
+  await page.route("**/api/creation-agent/conversation**", (route) => {
+    if (route.request().method() === "GET") reads++;
+    return route.fulfill({
+      json: {
+        run: null,
+        projects: [],
+        nodes: [],
+        turns: [],
+      } satisfies CreationConversation,
+    });
+  });
+  await page.goto("/creation-conversation.html");
+  const draft = page.getByLabel("输入制作指令");
+  await draft.fill("先保留这句，网络恢复后继续");
+  const initialReads = reads;
+  await page.context().setOffline(true);
+  await expect(page.getByRole("alert")).toContainText("网络已断开");
+  await expect(draft).toHaveValue("先保留这句，网络恢复后继续");
+  await page.context().setOffline(false);
+  await expect.poll(() => reads).toBeGreaterThan(initialReads);
+  await expect(page.getByText("网络已断开", { exact: false })).toBeHidden();
+  await expect(draft).toHaveValue("先保留这句，网络恢复后继续");
+});
+
 for (const width of [375, 1440]) {
   test(`${width}px 新项目隔离旧剧，风格报错后同项目编辑重试`, async ({
     page,

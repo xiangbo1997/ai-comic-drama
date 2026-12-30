@@ -164,6 +164,9 @@ function AccountWorkspace({
   const [message, setMessage] = useState("");
   const [model, setModel] = useState<{ configId: string; modelId?: string }>();
   const [sendingMessage, setSendingMessage] = useState("");
+  const [offline, setOffline] = useState(
+    () => typeof navigator !== "undefined" && !navigator.onLine
+  );
   const sending = Boolean(sendingMessage);
   const [choiceRequestId, setChoiceRequestId] = useState<string>();
   const [sendError, setSendError] = useState("");
@@ -280,16 +283,31 @@ function AccountWorkspace({
                 : "暂时无法读取制作状态。"
           );
       } finally {
-        if (!controller.signal.aborted) {
-          if (version === syncGeneration.current) setReading(false);
+        if (!controller.signal.aborted && version === syncGeneration.current) {
+          setReading(false);
           timer = window.setTimeout(sync, 2500);
         }
       }
     };
     void sync();
+    // 浏览器切到后台后会节流定时器。恢复可见或网络恢复时立即读一次，
+    // 并让仍在途的旧请求失效，避免旧回执覆盖刚恢复的制作状态。
+    const resumeSync = () => {
+      const online = navigator.onLine;
+      setOffline(!online);
+      if (!online || document.visibilityState !== "visible") return;
+      syncGeneration.current++;
+      void sync();
+    };
+    document.addEventListener("visibilitychange", resumeSync);
+    window.addEventListener("online", resumeSync);
+    window.addEventListener("offline", resumeSync);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resumeSync);
+      window.removeEventListener("online", resumeSync);
+      window.removeEventListener("offline", resumeSync);
     };
   }, [thread, sessionId, refreshToken]);
 
@@ -748,8 +766,13 @@ function AccountWorkspace({
     (currentProduction ||
       last?.director?.plan.toolCalls.includes("create_creation_run") ||
       last?.receipt?.intent?.command === "retry");
-  const feedback = (error || reading) && (
+  const feedback = (error || reading || offline) && (
     <div className="flex max-h-20 flex-wrap items-center gap-x-2 overflow-auto text-sm wrap-anywhere">
+      {offline && (
+        <p role="alert" className="text-amber-200">
+          网络已断开，输入内容已保留。恢复网络后会自动读取制作状态。
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-red-300">
           {error}
@@ -758,7 +781,7 @@ function AccountWorkspace({
       <button
         type="button"
         className="text-sky-300 underline disabled:no-underline"
-        disabled={reading}
+        disabled={reading || offline}
         aria-busy={reading}
         onClick={refresh}
       >
