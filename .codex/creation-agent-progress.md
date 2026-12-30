@@ -76,3 +76,8 @@
 - 过滤历史空系统提供商，隐藏无模型的 `canvas`、`test` 测试夹具，不删除数据库记录。
 - sub2api 普通对话 HTTP 200，Responses 搜索 HTTP 429。已关闭当前配置的联网搜索开关，保留普通文字模型，并将 429 错误显示为明确的上游限流状态。
 - 修复提交 `48afbb6d50aa18df0242cb53204d5a25c6eca632` 已上线，回退目录 `/backup/ai-comic-48afbb6-before-20261230T113243Z`。
+
+## 2026-12-30 sub2api 搜索模型核对补充
+
+- sub2api 实际模型目录没有 `research` / `deep-research` ID。应用已有独立搜索模型配置，不占用主对话模型。
+- `gpt-5.6` 与 `gpt-5.6-sol` 的 Responses 搜索均被上游账号池限流，当前保持搜索关闭，不影响普通文字对话。

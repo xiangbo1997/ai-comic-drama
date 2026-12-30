@@ -4855,3 +4855,9 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 针对性测试 12 项通过，类型检查、变更文件 ESLint 和 `git diff --check` 通过。业务修复提交为 `48afbb6d50aa18df0242cb53204d5a25c6eca632`。
 - 独立生产构建成功并切换。旧产物回退目录为 `/backup/ai-comic-48afbb6-before-20261230T113243Z`。三个服务 active，健康接口返回提交 `48afbb6d50aa18df0242cb53204d5a25c6eca632`。
 - 联网搜索上游账号池本身仍处于限流状态，未伪造搜索成功。恢复搜索前需要上游解除限流，再在模型配置页重新打开并测试联网搜索。
+
+## 2026-12-30 sub2api 搜索模型核对
+
+- sub2api `/v1/models` 实际目录未返回 `research`、`deep-research` 或同名搜索模型。应用的独立搜索模型字段已存在，当前原配置使用 `gpt-5.6`。
+- 额外实测 `gpt-5.6-sol` 的 Responses `web_search` 请求，仍返回 HTTP 429、`Retry-After: 300` 和 `All available accounts are currently rate-limited`。这说明当前问题是上游搜索账号池限流，不是主对话模型 `gpt-6.3-astra` 失效。
+- 当前 sub2api 联网搜索继续保持关闭，普通对话配置保持可用。上游目录出现真实 `research` 模型 ID 后，可在模型配置的“搜索模型”字段单独选择并重新测试。
