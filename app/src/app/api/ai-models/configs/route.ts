@@ -9,11 +9,7 @@ import {
   encryptExtraConfig,
 } from "@/lib/encryption";
 import { assertSafeUrlLiteral } from "@/lib/url-guard";
-import {
-  validWebSearchSetting,
-  webSearchTransport,
-  searchConfigurationVerified,
-} from "@/lib/ai-web-search";
+import { canUseProvider, withoutSearchSettings } from "./provider-config";
 
 import { createLogger } from "@/lib/logger";
 const log = createLogger("api:ai-models:configs");
@@ -54,36 +50,34 @@ export async function GET() {
     });
 
     // 返回配置（不包含真实 API Key，只返回掩码）
-    const safeConfigs = configs.map((config) => ({
-      id: config.id,
-      providerId: config.providerId,
-      provider: config.provider,
-      selectedModel: config.selectedModel,
-      customBaseUrl: config.customBaseUrl,
-      apiProtocol: config.apiProtocol,
-      customModels: config.customModels,
-      webSearchTransport: webSearchTransport(config.extraConfig),
-      isEnabled: config.isEnabled,
-      isDefault: config.isDefault,
-      authType: config.authType,
-      tokenExpiresAt: config.tokenExpiresAt,
-      testStatus:
-        webSearchTransport(config.extraConfig) === "responses" &&
-        !searchConfigurationVerified(config)
-          ? null
-          : config.testStatus,
-      lastTestedAt: config.lastTestedAt,
-      hasApiKey:
-        (config.apiProtocol || config.provider.apiProtocol) !== "jimeng-cli" &&
-        !!config.apiKey,
-      // 先解密再掩码：展示真实 Key 的首尾若干位（旧实现误对密文掩码，无意义）
-      apiKeyMasked:
-        (config.apiProtocol || config.provider.apiProtocol) === "jimeng-cli"
-          ? null
-          : maskDecryptedKey(config.apiKey, config.apiKeyIv),
-      createdAt: config.createdAt,
-      updatedAt: config.updatedAt,
-    }));
+    const userId = session.user.id;
+    const safeConfigs = configs
+      .filter(({ provider }) => canUseProvider(provider, userId))
+      .map((config) => ({
+        id: config.id,
+        providerId: config.providerId,
+        provider: config.provider,
+        selectedModel: config.selectedModel,
+        customBaseUrl: config.customBaseUrl,
+        apiProtocol: config.apiProtocol,
+        customModels: config.customModels,
+        isEnabled: config.isEnabled,
+        isDefault: config.isDefault,
+        authType: config.authType,
+        tokenExpiresAt: config.tokenExpiresAt,
+        testStatus: config.testStatus,
+        lastTestedAt: config.lastTestedAt,
+        hasApiKey:
+          (config.apiProtocol || config.provider.apiProtocol) !==
+            "jimeng-cli" && !!config.apiKey,
+        // 先解密再掩码：展示真实 Key 的首尾若干位（旧实现误对密文掩码，无意义）
+        apiKeyMasked:
+          (config.apiProtocol || config.provider.apiProtocol) === "jimeng-cli"
+            ? null
+            : maskDecryptedKey(config.apiKey, config.apiKeyIv),
+        createdAt: config.createdAt,
+        updatedAt: config.updatedAt,
+      }));
 
     return NextResponse.json({ configs: safeConfigs });
   } catch (error) {
@@ -126,7 +120,7 @@ export async function POST(request: Request) {
       where: { id: providerId },
     });
 
-    if (!provider) {
+    if (!provider || !canUseProvider(provider, session.user.id)) {
       return NextResponse.json({ error: "提供商不存在" }, { status: 400 });
     }
 
@@ -152,18 +146,6 @@ export async function POST(request: Request) {
         { status: 400 }
       );
 
-    if (
-      !validWebSearchSetting(extraConfig) ||
-      (webSearchTransport(extraConfig) !== "off" &&
-        (provider.category !== "LLM" ||
-          (apiProtocol || provider.apiProtocol || "openai") !== "openai"))
-    ) {
-      return NextResponse.json(
-        { error: "联网搜索能力仅支持文字模型的OpenAI Responses接口" },
-        { status: 400 }
-      );
-    }
-
     // SSRF 第一道闸：customBaseUrl 落库前拦非法协议 / 内网字面量。
     // 运行时 provider fetch 前仍会经 assertSafeUrl 做 DNS 解析级校验。
     if (!isJimengCli && customBaseUrl) {
@@ -182,7 +164,9 @@ export async function POST(request: Request) {
 
     // 加密 extraConfig 中的凭据（accessToken / secretKey 等），与 apiKey 同等级别。
     // upsert 的 update/create 两个分支共用同一份密文，避免加密两次产生不同 IV。
-    const encryptedExtraConfig = encryptExtraConfig(extraConfig);
+    const encryptedExtraConfig = encryptExtraConfig(
+      withoutSearchSettings(extraConfig)
+    );
 
     // 如果设置为默认，先取消该分类下其他配置的默认状态
     if (isDefault) {

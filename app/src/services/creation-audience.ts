@@ -1,7 +1,6 @@
 export { audienceProfile } from "@/lib/screenplay/writing-agents";
 import { getUserDramaSearchConfig } from "./drama-market-research";
 import { searchWebWithModel } from "./ai/web-search";
-import type { AIServiceConfig } from "@/types";
 
 export type AudienceResearch = {
   answer: string;
@@ -38,31 +37,6 @@ export type SavedAudienceResearch = {
   research: AudienceResearch;
 };
 
-/** 选题、受众和创作 Agent 共用 Responses 搜索，并在独立搜索模型不可用时回退主模型。 */
-export async function searchWebWithModelFallback(
-  config: AIServiceConfig,
-  query: string
-) {
-  const candidates = [
-    config,
-    config.extraConfig?.webSearchModel
-      ? {
-          ...config,
-          extraConfig: { ...config.extraConfig, webSearchModel: "" },
-        }
-      : null,
-  ].filter((item): item is AIServiceConfig => !!item);
-  let failure: unknown;
-  for (const candidate of candidates) {
-    try {
-      return await searchWebWithModel(candidate, query);
-    } catch (error) {
-      failure = error;
-    }
-  }
-  throw failure instanceof Error ? failure : Error("联网搜索失败");
-}
-
 // 只在同一会话和版本内按实际公开查询复用。选题链接不能代替受众调查。
 export function reusableAudienceResearch(
   saved: SavedAudienceResearch | undefined,
@@ -89,11 +63,11 @@ export async function researchAudience(
 ) {
   const config = await getUserDramaSearchConfig(userId);
   if (!config && optional) return;
-  if (!config) throw Error("请先启用并测试联网搜索后再重试受众分析。");
-  const result = await searchWebWithModelFallback(
-    config,
-    audienceSearchQuery(context)
-  );
+  if (!config)
+    throw Error(
+      "请在「AI 模型配置 → 搜索模型」中启用并测试搜索模型，再重试受众分析。"
+    );
+  const result = await searchWebWithModel(config, audienceSearchQuery(context));
   return {
     answer: result.answer.slice(0, 6000),
     sources: result.sources.slice(0, 8),

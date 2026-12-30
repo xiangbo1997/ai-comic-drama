@@ -11,34 +11,15 @@ import {
 } from "./sources";
 import { analyzeDramaResearch } from "./analysis";
 import type { AIServiceConfig } from "@/types";
-import { getUserLLMConfig } from "@/lib/ai-config";
-import {
-  searchConfigurationVerified,
-  webSearchTransport,
-} from "@/lib/ai-web-search";
+import { searchServiceConfig, searchVerified } from "@/lib/search-config";
 
-/** 复用共用设置里已验证的联网能力，不按模型名称猜测，也不新增密钥配置。 */
+/** 选题、创作和受众研究共用账号独立验证过的搜索网关。 */
 export async function getUserDramaSearchConfig(
   userId: string
 ): Promise<AIServiceConfig | undefined> {
-  const rows = await prisma.userAIConfig.findMany({
-    where: {
-      userId,
-      isEnabled: true,
-      testStatus: "SUCCESS",
-      provider: { category: "LLM", isActive: true },
-    },
-    include: { provider: true },
-    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
-  });
-  const row = rows.find(
-    (item) =>
-      webSearchTransport(item.extraConfig) === "responses" &&
-      searchConfigurationVerified(item)
-  );
-  if (!row) return undefined;
-  const config = await getUserLLMConfig(userId, row.id);
-  return config?.protocol === "openai" ? config : undefined;
+  const row = await prisma.userSearchConfig.findUnique({ where: { userId } });
+  if (!row || !searchVerified(row)) return undefined;
+  return searchServiceConfig(row);
 }
 
 export function dramaResearchDate(): string {

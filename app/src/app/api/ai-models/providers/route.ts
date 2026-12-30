@@ -33,7 +33,7 @@ export async function GET() {
           isActive: true,
           OR: [
             { isCustom: false }, // 系统预置
-            { isCustom: true, userId: userId || undefined }, // 用户自定义
+            ...(userId ? [{ isCustom: true, userId }] : []),
           ],
         },
         orderBy: [

@@ -43,6 +43,7 @@ model User {
   tags                     Tag[]
   timedStoryboardRevisions TimedStoryboardRevision[]
   aiConfigs                UserAIConfig[]
+  searchConfig             UserSearchConfig?
   generationPreference     UserGenerationPreference?
   workflowRuns             WorkflowRun[]
   writingAuthors           WritingAuthor[]
@@ -623,6 +624,22 @@ model UserAIConfig {
 
   @@unique([userId, providerId])
   @@index([userId])
+}
+
+/// 单独的联网能力。搜索凭据、启用和验证状态都不参与对话模型选择。
+model UserSearchConfig {
+  userId          String      @id
+  baseUrl         String
+  apiKey          String
+  apiKeyIv        String
+  model           String
+  reasoningEffort String      @default("auto")
+  isEnabled       Boolean     @default(true)
+  testStatus      TestStatus?
+  lastTestedAt    DateTime?
+  testMessage     String?
+  updatedAt       DateTime    @updatedAt
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model UserGenerationPreference {

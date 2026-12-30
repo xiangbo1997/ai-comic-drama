@@ -8,6 +8,13 @@ import {
   WebSearchResultZ,
 } from "@/lib/ai-web-search";
 
+import {
+  checkGatewayLinks,
+  readSearchResponse,
+  searchHttpFailure,
+  SearchResponseError,
+} from "./search-response";
+
 const NativeResponseZ = z.object({
   id: z.string().optional(),
   status: z.string(),
@@ -55,9 +62,12 @@ export async function searchWebWithModel(
     !validWebSearchSetting(config.extraConfig) ||
     webSearchTransport(config.extraConfig) !== "responses"
   )
-    throw new Error("请在共用模型设置中为此文字配置启用并测试联网搜索能力");
-  // 搜索和主对话共用凭据。只有未单独设置搜索模型时才跟随主模型。
-  const model = config.extraConfig?.webSearchModel || config.model;
+    throw new SearchResponseError(
+      "请在「AI 模型配置 → 搜索模型」启用并测试联网搜索。"
+    );
+  const model = config.model;
+  const inlineSources =
+    new URL(config.baseUrl).origin === "https://chatgpt2api.cloudsentryai.com";
   return observeLLM(
     {
       name: "model_web_search",
@@ -78,7 +88,15 @@ export async function searchWebWithModel(
           },
           body: JSON.stringify({
             model,
-            input: [{ role: "user", content: query }],
+            input: [
+              {
+                role: "user",
+                content: inlineSources
+                  ? query +
+                    "\n请在正文附上本次实际检索到的完整 HTTPS 原文链接，链接单独成行。"
+                  : query,
+              },
+            ],
             tools: [{ type: "web_search" }],
             stream: false,
             ...(["low", "medium", "high"].includes(
@@ -95,66 +113,33 @@ export async function searchWebWithModel(
           signal: AbortSignal.timeout(180000),
         }
       );
-      if (!response.ok) {
-        const raw = await response.text().catch(() => "");
-        let detail = "";
-        try {
-          const parsed = JSON.parse(raw) as {
-            error?: { message?: unknown };
-            message?: unknown;
-          };
-          const candidate = parsed.error?.message ?? parsed.message;
-          if (typeof candidate === "string") detail = candidate.slice(0, 300);
-        } catch {
-          // 上游可能返回 HTML 或纯文本，只保留短片段，避免把整页错误带到用户界面。
-          detail = raw.replace(/\s+/gu, " ").trim().slice(0, 300);
-        }
-        const retryAfter = response.headers.get("retry-after");
-        const retryHint = retryAfter ? `，Retry-After ${retryAfter} 秒` : "";
-        if (response.status === 429) {
-          throw new Error(
-            `联网搜索被上游限流（HTTP 429）${retryHint}${detail ? `：${detail}` : ""}`
-          );
-        }
-        throw new Error(
-          `联网搜索请求失败（HTTP ${response.status}）${detail ? `：${detail}` : ""}`
-        );
-      }
-      if (!response.body) throw new Error("联网搜索响应为空");
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          if (size > 2097152) {
-            await reader.cancel();
-            throw new Error("联网搜索响应过大");
-          }
-          chunks.push(value);
-        }
-      } finally {
-        reader.releaseLock();
-      }
+      if (!response.ok) return searchHttpFailure(response);
       const data = NativeResponseZ.parse(
-        JSON.parse(Buffer.concat(chunks).toString("utf8"))
+        JSON.parse(await readSearchResponse(response))
       );
+      // 网关异常回显鉴权内容时，拒绝把它写入结果或通过来源链接继续发送。
+      if (
+        config.apiKey.length >= 8 &&
+        JSON.stringify(data).includes(config.apiKey)
+      )
+        throw new SearchResponseError(
+          "搜索网关返回了敏感内容，请检查网关配置。"
+        );
       if (data.status !== "completed")
-        throw new Error("联网搜索未完整结束，不自动重试原请求");
+        throw new SearchResponseError("联网搜索未完整结束，不自动重试原请求");
       const toolCalls = data.output.filter(
         (o) => o.type === "web_search_call" && o.status === "completed"
       ).length;
       if (!toolCalls)
-        throw new Error(
-          "模型未返回已完成的搜索工具记录，不能标记为联网搜索成功"
+        throw new SearchResponseError(
+          "模型未返回已完成的搜索工具记录，请检查网关是否支持 web_search。"
         );
       const message = data.output
         .filter((o) => o.type === "message" && o.role === "assistant")
         .at(-1);
       const content =
         message?.content?.filter((c) => c.type === "output_text") ?? [];
+      const answer = content.map((c) => c.text || "").join("\n");
       const sources = content
         .flatMap((c) => c.annotations ?? [])
         .flatMap((a) => {
@@ -173,14 +158,16 @@ export async function searchWebWithModel(
           return [{ title: (a.title || a.url).slice(0, 500), url: a.url }];
         })
         .filter((s, i, all) => all.findIndex((x) => x.url === s.url) === i);
+      if (!sources.length && inlineSources)
+        sources.push(...(await checkGatewayLinks(answer)));
       if (!sources.length)
-        throw new Error(
-          "模型未返回可核对的来源引用，不把无出处回答当成搜索结果"
+        throw new SearchResponseError(
+          "未收到可核对的来源引用，请更换支持来源引用的搜索模型后重试。"
         );
       const tokens = (n: number | undefined) =>
         Number.isSafeInteger(n) && n! >= 0 ? n! : null;
       return WebSearchResultZ.parse({
-        answer: content.map((c) => c.text || "").join("\n"),
+        answer,
         responseId: data.id ?? null,
         model: data.model || model,
         retrievedAt: new Date().toISOString(),

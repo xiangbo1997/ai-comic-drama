@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
-vi.mock("@/lib/url-guard", () => ({ safeFetch: mocks.fetch }));
+vi.mock("@/lib/url-guard", () => ({
+  safeFetch: mocks.fetch,
+  isAllowlistedInternalUrl: () => false,
+}));
 import { searchWebWithModel } from "@/services/ai/web-search";
-import {
-  validWebSearchSetting,
-  webSearchTransport,
-  searchConfigurationVerified,
-} from "@/lib/ai-web-search";
+import { validWebSearchSetting, webSearchTransport } from "@/lib/ai-web-search";
 const config = {
   apiKey: "test-only-key",
   baseUrl: "https://provider.example/v1/",
@@ -56,9 +55,10 @@ describe("shared model web search", () => {
   it("联网只调用配置的搜索模型，不改写推理模型，失败不改用大模型", async () => {
     const split = {
       ...config,
+      model: "small",
       extraConfig: {
         ...config.extraConfig,
-        webSearchModel: "small",
+        webSearchModel: "ignored-legacy",
         webSearchReasoningEffort: "low",
       },
     };
@@ -70,7 +70,7 @@ describe("shared model web search", () => {
       model: "small",
       reasoning: { effort: "low" },
     });
-    expect(split.model).toBe("configured-model");
+    expect(split.model).toBe("small");
     mocks.fetch.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -143,7 +143,7 @@ describe("shared model web search", () => {
       new Response("private upstream details", { status: 502 })
     );
     await expect(searchWebWithModel(config, "搜索")).rejects.toThrow(
-      "联网搜索请求失败（HTTP 502）"
+      /^联网搜索请求失败（HTTP 502），请检查网关地址和模型 ID 后重试。$/u
     );
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
   });
@@ -208,27 +208,42 @@ it("does not retry an aborted request or accept malformed provider JSON", async 
   expect(mocks.fetch).toHaveBeenCalledTimes(2);
 });
 
-it("does not trust a search test older than its provider revision", () => {
-  const provider = { updatedAt: new Date("2026-11-19T10:00:00Z") };
-  expect(
-    searchConfigurationVerified({
-      testStatus: "SUCCESS",
-      lastTestedAt: new Date("2026-11-19T11:00:00Z"),
-      provider,
+it("chatgpt2api 省略引用字段时必须有完成回执和可打开的 HTTPS 来源", async () => {
+  const gateway = {
+    ...config,
+    model: "research",
+    baseUrl: "https://chatgpt2api.cloudsentryai.com/v1",
+  };
+  const data = result();
+  const last = data.output[2].content![0];
+  last.text =
+    "参考 https://public.example/article 和 https://127.0.0.1/internal";
+  if ("annotations" in last) last.annotations = [];
+  mocks.fetch.mockResolvedValueOnce(Response.json(data)).mockResolvedValueOnce(
+    new Response("<title>来源原文</title>", {
+      headers: { "content-type": "text/html" },
     })
-  ).toBe(true);
-  expect(
-    searchConfigurationVerified({
-      testStatus: "SUCCESS",
-      lastTestedAt: new Date("2026-11-19T09:00:00Z"),
-      provider,
-    })
-  ).toBe(false);
-  expect(
-    searchConfigurationVerified({
-      testStatus: "SUCCESS",
-      lastTestedAt: null,
-      provider,
-    })
-  ).toBe(false);
+  );
+  const report = await searchWebWithModel(gateway, "检索公开资料");
+  expect(report.sources).toEqual([
+    { url: "https://public.example/article", title: "来源原文" },
+  ]);
+  expect(mocks.fetch).toHaveBeenCalledTimes(2);
+  expect(mocks.fetch.mock.calls[1][1].headers).toEqual({ Accept: "text/html" });
+  mocks.fetch
+    .mockResolvedValueOnce(Response.json(data))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await expect(searchWebWithModel(gateway, "查询")).rejects.toThrow(/引用/);
+  data.output.splice(1, 1);
+  mocks.fetch.mockResolvedValueOnce(Response.json(data));
+  await expect(searchWebWithModel(gateway, "查询")).rejects.toThrow(/搜索工具/);
+  expect(mocks.fetch).toHaveBeenCalledTimes(5);
+});
+
+it("搜索网关回显凭据时不向用户或来源网站传递凭据", async () => {
+  const data = result();
+  data.output[2].content![0].text = "https://public.example/" + config.apiKey;
+  mocks.fetch.mockResolvedValueOnce(Response.json(data));
+  await expect(searchWebWithModel(config, "检索")).rejects.toThrow(/敏感内容/);
+  expect(mocks.fetch).toHaveBeenCalledTimes(1);
 });

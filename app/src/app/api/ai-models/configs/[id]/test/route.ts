@@ -7,7 +7,7 @@ import { decrypt, decryptExtraConfig } from "@/lib/encryption";
 import { AI_PROVIDER_PROTOCOLS } from "@/types/ai";
 import { preserveMaskedExtraConfig } from "../../extra-config-mask";
 import { assertSafeUrl } from "@/lib/url-guard";
-import { webSearchTransport } from "@/lib/ai-web-search";
+import { canUseProvider, withoutSearchSettings } from "../../provider-config";
 import {
   testProviderConnectivity,
   type ProviderCategory,
@@ -77,7 +77,8 @@ export async function POST(
       bodyCustomBaseUrl = parsed.data.customBaseUrl;
       bodyApiProtocol = parsed.data.apiProtocol;
       bodyApiKey = parsed.data.apiKey;
-      bodyExtraConfig = parsed.data.extraConfig;
+      bodyExtraConfig =
+        withoutSearchSettings(parsed.data.extraConfig) ?? undefined;
     } catch {
       // 请求体为空或非 JSON，使用保存的配置（合法场景，不报错）
     }
@@ -93,7 +94,7 @@ export async function POST(
       },
     });
 
-    if (!config) {
+    if (!config || !canUseProvider(config.provider, session.user.id)) {
       return NextResponse.json({ error: "配置不存在" }, { status: 404 });
     }
 
@@ -118,10 +119,9 @@ export async function POST(
     const apiKey = isJimengCli ? "" : bodyApiKey || savedApiKey;
     // extraConfig 里的 accessToken / secretKey 等在库中是 enc:v1: 密文，
     // 必须解密后再交给连通性测试，否则火山 / 百度 / Kling 一律测出鉴权失败。
-    const savedExtraConfig = decryptExtraConfig(config.extraConfig) as Record<
-      string,
-      string
-    > | null;
+    const savedExtraConfig = withoutSearchSettings(
+      decryptExtraConfig(config.extraConfig)
+    ) as Record<string, string> | null;
     const extraConfig = bodyExtraConfig
       ? {
           ...savedExtraConfig,
@@ -153,8 +153,6 @@ export async function POST(
       }
     }
 
-    // 获取 API 协议（优先使用配置级别的，否则使用提供商默认的）
-
     const startTime = Date.now();
     const testResult = await testProviderConnectivity({
       category: config.provider.category as ProviderCategory,
@@ -182,7 +180,7 @@ export async function POST(
     let verificationStored = false;
     if (
       testsSavedConfig &&
-      (isJimengCli || webSearchTransport(extraConfig) === "responses")
+      (isJimengCli || config.provider.category === "LLM")
     ) {
       // 联网请求可能耗时数分钟；只认证发起时那份配置，不能覆盖期间的新设置。
       const saved = await prisma.userAIConfig.updateMany({

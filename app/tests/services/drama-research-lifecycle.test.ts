@@ -11,7 +11,7 @@ import type { DramaMarketResearch } from "@/lib/drama-market-research";
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     generationTask: { findFirst: vi.fn() },
-    userAIConfig: { findMany: vi.fn() },
+    userSearchConfig: { findUnique: vi.fn() },
   },
 }));
 vi.mock("@/lib/ai-config", () => ({ getUserLLMConfig: vi.fn() }));
@@ -55,54 +55,8 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("短剧研究服务端快照生命周期独立回归", () => {
-  it("只使用本人启用且验证未过期的原生搜索配置，不按模型名猜搜索能力", async () => {
-    const provider = { updatedAt: new Date("2026-12-02T10:00:00Z") };
-    vi.mocked(prisma.userAIConfig.findMany).mockResolvedValue([
-      {
-        id: "name-only",
-        selectedModel: "search-famous-model",
-        extraConfig: {},
-        testStatus: "SUCCESS",
-        lastTestedAt: new Date("2026-12-03T10:00:00Z"),
-        provider,
-      },
-      {
-        id: "stale",
-        extraConfig: { webSearchTransport: "responses" },
-        testStatus: "SUCCESS",
-        lastTestedAt: new Date("2026-12-01T10:00:00Z"),
-        provider,
-      },
-      {
-        id: "valid",
-        extraConfig: { webSearchTransport: "responses" },
-        testStatus: "SUCCESS",
-        lastTestedAt: new Date("2026-12-03T10:00:00Z"),
-        provider,
-      },
-    ] as never);
-    vi.mocked(getUserLLMConfig).mockResolvedValue({
-      protocol: "openai",
-      model: "configured",
-    } as never);
-    expect(await getUserDramaSearchConfig("owner")).toMatchObject({
-      model: "configured",
-    });
-    expect(prisma.userAIConfig.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          userId: "owner",
-          isEnabled: true,
-          testStatus: "SUCCESS",
-          provider: { category: "LLM", isActive: true },
-        },
-      })
-    );
-    expect(getUserLLMConfig).toHaveBeenCalledWith("owner", "valid");
-  });
-
   it("没有已验证搜索配置时不读取他人或平台兜底密钥", async () => {
-    vi.mocked(prisma.userAIConfig.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.userSearchConfig.findUnique).mockResolvedValue(null);
     expect(await getUserDramaSearchConfig("owner")).toBeUndefined();
     expect(getUserLLMConfig).not.toHaveBeenCalled();
   });

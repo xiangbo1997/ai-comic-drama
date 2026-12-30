@@ -30,7 +30,11 @@ import {
 } from "./creation-research";
 import { acceptsWritingScope, briefDecision } from "./director/tools/writing";
 import { readScreenplayResearch } from "./screenplay/research-task";
-import { researchDramaMarket } from "./drama-market-research";
+import { searchWebWithModel } from "./ai/web-search";
+import {
+  getUserDramaSearchConfig,
+  researchDramaMarket,
+} from "./drama-market-research";
 import {
   prepareEpisode,
   followConversationDelivery,
@@ -92,7 +96,6 @@ import {
   audienceSearchMode,
   audienceSearchQuery,
   reusableAudienceResearch,
-  searchWebWithModelFallback,
   type SavedAudienceResearch,
   researchAudience,
 } from "./creation-audience";
@@ -219,7 +222,6 @@ import {
   type DirectorReport,
 } from "@/lib/director-stages";
 import { readAssistantSkill } from "./assistant-skills";
-import { getUserDramaSearchConfig } from "./drama-market-research";
 import {
   currentReview,
   nextWritingStep,
@@ -1045,8 +1047,10 @@ async function searchCreationTopics(
   ];
   const searchConfig = await getUserDramaSearchConfig(input.userId);
   if (!searchConfig)
-    throw new Error("请在模型配置中启用并测试联网搜索，再重新发送。");
-  const result = await searchWebWithModelFallback(
+    throw new Error(
+      "请在「AI 模型配置 → 搜索模型」中启用并测试搜索模型，再重新发送。"
+    );
+  const result = await searchWebWithModel(
     searchConfig,
     `检索近期${terms.join(" ")}短剧热门话题，列出公开出处、日期和依据。不要编造排名或播放量。`
   );
@@ -4360,10 +4364,10 @@ export async function runCreationTurn(id: string) {
           text:
             "可以调用剧本撰写的选题搜索 Agent，按公开关键词查微信视频号、抖音、快手和小红书的公开链接与媒体报道。" +
             (available === null
-              ? "当前暂时无法核对联网模型。"
+              ? "暂时无法读取搜索模型配置。"
               : available
-                ? "账号已配置并验证联网模型。"
-                : "当前未找到已验证的联网模型，仍可尝试公开网页与新闻检索。") +
+                ? "账号已启用搜索模型，且测试通过。"
+                : "当前仍可检索公开网页与新闻。如需使用搜索模型，请在「AI 模型配置 → 搜索模型」中启用并测试。") +
             "本轮尚未搜索。没有平台后台的真实完播率、播放量或评论数据。",
         };
       } else if (mode === "reuse") {
@@ -5520,9 +5524,7 @@ async function discussCreation(
       : undefined;
   if (lookup) observations?.push("research_" + lookup);
   if (lookup)
-    await textBudgets
-      .get(input)
-      ?.report?.("正在等待联网搜索模型 · 第 1 次尝试 · 未换备用");
+    await textBudgets.get(input)?.report?.("正在检索公开资料和来源链接");
   const research = await searchCreationTopics(input, lookup, topicScope);
   if (research && lookup === "audience" && topicScope) {
     saveAudience?.({

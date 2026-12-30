@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canUseProvider } from "../configs/provider-config";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { assertSafeUrl, safeFetch } from "@/lib/url-guard";
@@ -34,7 +35,7 @@ export async function POST(request: Request) {
       where: { id: providerId },
     });
 
-    if (!provider) {
+    if (!provider || !canUseProvider(provider, session.user.id)) {
       return NextResponse.json({ error: "提供商不存在" }, { status: 404 });
     }
 

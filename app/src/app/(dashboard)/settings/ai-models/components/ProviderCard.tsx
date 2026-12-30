@@ -227,9 +227,6 @@ export function ProviderCard({
                     ?.name || config.selectedModel}
                 </span>
               )}
-              {config.webSearchTransport === "responses" && (
-                <Badge className="ml-2">联网搜索</Badge>
-              )}
               {testSpeech && (
                 <p className="text-muted-foreground mt-1 text-xs" role="status">
                   {testing

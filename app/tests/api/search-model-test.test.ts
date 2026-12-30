@@ -31,10 +31,10 @@ const config = {
   id: "search-config",
   apiKey: "encrypted",
   apiKeyIv: "iv",
-  selectedModel: "search-model",
+  selectedModel: "chat-model",
   customBaseUrl: null,
   apiProtocol: "openai",
-  extraConfig: { webSearchTransport: "responses" },
+  extraConfig: { webSearchTransport: "responses", note: "keep" },
   updatedAt: new Date("2026-11-19T00:00:00Z"),
   provider: {
     category: "LLM",
@@ -44,11 +44,11 @@ const config = {
     updatedAt: new Date("2026-11-18T00:00:00Z"),
   },
 };
-const call = () =>
+const call = (body: unknown = {}) =>
   POST(
     new Request(
       "https://app.example/api/ai-models/configs/search-config/test",
-      { method: "POST", body: "{}" }
+      { method: "POST", body: JSON.stringify(body) }
     ),
     { params: Promise.resolve({ id: "search-config" }) }
   );
@@ -56,9 +56,36 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.auth.mockResolvedValue({ user: { id: "owner" } });
   m.find.mockResolvedValue(config);
-  m.test.mockResolvedValue({ success: true, message: "真实搜索通过" });
+  m.test.mockResolvedValue({ success: true, message: "文字对话通过" });
 });
-describe("fenced search capability verification", () => {
+describe("文字对话测试与搜索配置隔离", () => {
+  it("旧客户端和历史配置均不能给对话探测附加搜索设置", async () => {
+    m.updateMany.mockResolvedValue({ count: 1 });
+    const response = await call({
+      extraConfig: {
+        webSearchModel: "research",
+        webSearchReasoningEffort: "low",
+      },
+    });
+    expect(await response.json()).toMatchObject({
+      success: true,
+      verificationStored: true,
+    });
+    expect(m.test).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: "chat-model",
+        extraConfig: { note: "keep" },
+      })
+    );
+  });
+  it("不向其他账号的自建网关发送已保存的凭据", async () => {
+    m.find.mockResolvedValue({
+      ...config,
+      provider: { ...config.provider, isCustom: true, userId: "other" },
+    });
+    expect((await call()).status).toBe(404);
+    expect(m.test).not.toHaveBeenCalled();
+  });
   it("stores proof only for the owned configuration and provider revision actually tested", async () => {
     m.updateMany.mockResolvedValue({ count: 1 });
     expect(await (await call()).json()).toMatchObject({

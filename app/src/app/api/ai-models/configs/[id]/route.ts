@@ -10,11 +10,7 @@ import {
   decryptExtraConfig,
 } from "@/lib/encryption";
 import { assertSafeUrlLiteral } from "@/lib/url-guard";
-import {
-  validWebSearchSetting,
-  webSearchTransport,
-  searchConfigurationVerified,
-} from "@/lib/ai-web-search";
+import { canUseProvider, withoutSearchSettings } from "../provider-config";
 import {
   maskExtraConfig,
   preserveMaskedExtraConfig,
@@ -46,7 +42,7 @@ export async function GET(
       },
     });
 
-    if (!config) {
+    if (!config || !canUseProvider(config.provider, session.user.id)) {
       return NextResponse.json({ error: "配置不存在" }, { status: 404 });
     }
 
@@ -58,16 +54,11 @@ export async function GET(
       customBaseUrl: config.customBaseUrl,
       apiProtocol: config.apiProtocol,
       customModels: config.customModels,
-      webSearchTransport: webSearchTransport(config.extraConfig),
       isEnabled: config.isEnabled,
       isDefault: config.isDefault,
       authType: config.authType,
       tokenExpiresAt: config.tokenExpiresAt,
-      testStatus:
-        webSearchTransport(config.extraConfig) === "responses" &&
-        !searchConfigurationVerified(config)
-          ? null
-          : config.testStatus,
+      testStatus: config.testStatus,
       lastTestedAt: config.lastTestedAt,
       hasApiKey:
         (config.apiProtocol || config.provider.apiProtocol) !== "jimeng-cli" &&
@@ -79,7 +70,9 @@ export async function GET(
           : null,
       // 先解密再掩码：库中敏感值是 enc:v1: 密文，直接掩码等于把密文前后缀
       // 回吐给前端（既无意义，也会让 PUT 的「掩码即未编辑」判据失效）。
-      extraConfig: maskExtraConfig(decryptExtraConfig(config.extraConfig)),
+      extraConfig: maskExtraConfig(
+        withoutSearchSettings(decryptExtraConfig(config.extraConfig))
+      ),
     });
   } catch (error) {
     log.error("Get config error:", error);
@@ -124,7 +117,10 @@ export async function PUT(
       },
     });
 
-    if (!existingConfig) {
+    if (
+      !existingConfig ||
+      !canUseProvider(existingConfig.provider, session.user.id)
+    ) {
       return NextResponse.json({ error: "配置不存在" }, { status: 404 });
     }
 
@@ -140,28 +136,6 @@ export async function PUT(
         );
       const issue = jimengCliAccessIssue(session.user.id);
       if (issue) return NextResponse.json({ error: issue }, { status: 403 });
-    }
-
-    const effectiveExtra = {
-      ...(existingConfig.extraConfig &&
-      typeof existingConfig.extraConfig === "object"
-        ? existingConfig.extraConfig
-        : {}),
-      ...(extraConfig && typeof extraConfig === "object" ? extraConfig : {}),
-    };
-    if (
-      !validWebSearchSetting(effectiveExtra) ||
-      (webSearchTransport(effectiveExtra) !== "off" &&
-        (existingConfig.provider.category !== "LLM" ||
-          (apiProtocol ||
-            existingConfig.apiProtocol ||
-            existingConfig.provider.apiProtocol ||
-            "openai") !== "openai"))
-    ) {
-      return NextResponse.json(
-        { error: "联网搜索能力仅支持文字模型的OpenAI Responses接口" },
-        { status: 400 }
-      );
     }
 
     // 准备更新数据
@@ -194,17 +168,9 @@ export async function PUT(
         ...existingExtra,
         ...(restoredExtra as Record<string, unknown>),
       };
-      updateData.extraConfig = encryptExtraConfig(mergedExtra);
-      if (
-        ((existingExtra as Record<string, unknown>).webSearchModel || "") !==
-          (mergedExtra.webSearchModel || "") ||
-        (existingExtra as Record<string, unknown>).webSearchReasoningEffort !==
-          mergedExtra.webSearchReasoningEffort ||
-        webSearchTransport(existingExtra) !== webSearchTransport(mergedExtra)
-      ) {
-        updateData.testStatus = null;
-        updateData.lastTestedAt = null;
-      }
+      updateData.extraConfig = encryptExtraConfig(
+        withoutSearchSettings(mergedExtra)
+      );
     }
 
     if (selectedModel !== undefined) {

@@ -28,7 +28,6 @@ interface UserConfig {
   isDefault: boolean;
   testStatus: "SUCCESS" | "FAILED" | "PENDING" | null;
   isEnabled?: boolean;
-  webSearchTransport?: "off" | "responses";
 }
 
 interface ModelSelectorProps {
@@ -39,7 +38,6 @@ interface ModelSelectorProps {
   disabled?: boolean;
   showMultiSelectButton?: boolean;
   size?: "sm" | "md";
-  capability?: "web-search";
   autoSelect?: boolean;
   placeholder?: string;
 }
@@ -59,7 +57,6 @@ export function ModelSelector({
   disabled = false,
   showMultiSelectButton = false,
   size = "md",
-  capability,
   autoSelect = false,
   placeholder,
 }: ModelSelectorProps) {
@@ -74,10 +71,7 @@ export function ModelSelector({
 
   // 当前分类的全部配置（含未测试/测试失败的，用于空态诊断）
   const categoryConfigs: UserConfig[] = (data?.configs || []).filter(
-    (c: UserConfig) =>
-      c.provider.category === category &&
-      c.isEnabled !== false &&
-      (!capability || c.webSearchTransport === "responses")
+    (c: UserConfig) => c.provider.category === category && c.isEnabled !== false
   );
 
   // 可选配置：仅测试成功的才允许被选中生成，避免拿一个连通性未知的配置去烧积分

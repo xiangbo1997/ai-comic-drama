@@ -13,7 +13,6 @@ import { useToast } from "@/components/ui/toast";
 
 interface ModelSelectorProps {
   label?: string;
-  followMain?: boolean;
   provider: AIProvider;
   selectedModel: string;
   onModelChange: (model: string) => void;
@@ -24,7 +23,6 @@ interface ModelSelectorProps {
 
 export function ModelSelector({
   label = "选择模型",
-  followMain = false,
   provider,
   selectedModel,
   onModelChange,
@@ -195,7 +193,6 @@ export function ModelSelector({
             aria-label={label + " ID"}
             onChange={(e) => {
               setManualModel(e.target.value);
-              if (followMain) onModelChange(e.target.value.trim());
             }}
             placeholder="输入模型 ID，如 gpt-4o"
             className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary flex-1 rounded-lg px-4 py-2 focus:ring-2 focus:outline-none"
@@ -213,11 +210,6 @@ export function ModelSelector({
           <button
             type="button"
             onClick={() => setDropdownOpen(!dropdownOpen)}
-            aria-label={
-              followMain
-                ? label + "，" + (currentModelName || "跟随主模型")
-                : undefined
-            }
             aria-expanded={dropdownOpen}
             className="bg-secondary text-foreground focus:ring-primary flex w-full items-center gap-2 rounded-lg px-4 py-2 text-left focus:ring-2 focus:outline-none"
           >
@@ -231,7 +223,7 @@ export function ModelSelector({
               <span className="bg-muted-foreground h-2 w-2 flex-shrink-0 rounded-full" />
             )}
             <span className="flex-1 truncate">
-              {currentModelName || (followMain ? "跟随主模型" : "选择模型")}
+              {currentModelName || "选择模型"}
             </span>
             {selectedModel && <ModelCapabilityIcons modelId={selectedModel} />}
             {currentModelAvailability === "unavailable" && (
@@ -245,18 +237,6 @@ export function ModelSelector({
 
           {dropdownOpen && (
             <div className="bg-secondary absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-lg shadow-lg">
-              {followMain && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectModel("")}
-                  className="flex w-full items-center gap-2 px-4 py-2 text-left"
-                >
-                  跟随主模型
-                  {!selectedModel && (
-                    <Check size={14} className="text-primary" />
-                  )}
-                </button>
-              )}
               {models.map((model) => (
                 <button
                   key={model.id}
@@ -300,9 +280,7 @@ export function ModelSelector({
               ))}
               {models.length === 0 && (
                 <div className="text-muted-foreground px-4 py-2 text-sm">
-                  {followMain
-                    ? "点刷新获取可选模型，或手动输入模型 ID"
-                    : "暂无模型"}
+                  暂无模型
                 </div>
               )}
             </div>
@@ -310,12 +288,9 @@ export function ModelSelector({
         </div>
       )}
 
-      {!followMain && (
-        <p className="text-muted-foreground mt-1 text-xs">
-          点击「刷新」从 API
-          获取最新模型列表，或切换到「手动输入」添加自定义模型
-        </p>
-      )}
+      <p className="text-muted-foreground mt-1 text-xs">
+        点击「刷新」从 API 获取最新模型列表，或切换到「手动输入」添加自定义模型
+      </p>
     </div>
   );
 }

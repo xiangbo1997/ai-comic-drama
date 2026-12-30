@@ -21,7 +21,6 @@ type PublicSearchResult = {
   snippet: string;
   publishedAt?: string;
 };
-type NativeSearchResult = Awaited<ReturnType<typeof searchWebWithModel>>;
 
 function normalizedSearchTerms(keywords: string, label: string) {
   return [...new Set([label, ...keywords.split(/\s+/u), "短剧", "微短剧"])]
@@ -58,35 +57,6 @@ function safeHttpSource(item: { url: string; title: string }) {
   } catch {
     return false;
   }
-}
-
-function primarySearchConfig(config: AIServiceConfig): AIServiceConfig | null {
-  if (!config.extraConfig?.webSearchModel) return null;
-  return {
-    ...config,
-    extraConfig: {
-      ...config.extraConfig,
-      // 中转可能只支持主模型的 Responses 搜索能力，清空独立模型后再试同一凭据。
-      webSearchModel: "",
-    },
-  };
-}
-
-async function searchWithNativeFallback(
-  config: AIServiceConfig,
-  query: string
-): Promise<NativeSearchResult | null> {
-  const configs = [config, primarySearchConfig(config)].filter(
-    (item): item is AIServiceConfig => !!item
-  );
-  for (const candidate of configs) {
-    try {
-      return await searchWebWithModel(candidate, query);
-    } catch {
-      // 当前模型或中转不支持搜索时，尝试同通道的主模型。
-    }
-  }
-  return null;
 }
 
 async function researchKeywords(
@@ -229,11 +199,12 @@ async function collectScreenplayEvidence(
         }
       }
 
+      // 独立搜索模型失败时仍保留已取得的公开资料，不借用文字模型重试。
       const native = searchConfig
-        ? await searchWithNativeFallback(
+        ? await searchWebWithModel(
             searchConfig,
             `检索${label}及公开网页上的${keywords}行业报道、榜单和同类短剧。视频号站内不可见时使用公开网页。每条返回原始标题、可打开链接和日期，不编造热度或完播率。`
-          )
+          ).catch(() => null)
         : null;
       const nativeResults = (native?.sources ?? [])
         .filter((item) => safeHttpSource(item))

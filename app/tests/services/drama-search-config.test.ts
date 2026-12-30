@@ -1,45 +1,55 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { getUserLLMConfig } from "@/lib/ai-config";
 import { getUserDramaSearchConfig } from "@/services/drama-market-research";
+import { decrypt } from "@/lib/encryption";
+
 vi.mock("@/lib/prisma", () => ({
-  prisma: { userAIConfig: { findMany: vi.fn() } },
+  prisma: { userSearchConfig: { findUnique: vi.fn() } },
 }));
-vi.mock("@/lib/ai-config", () => ({ getUserLLMConfig: vi.fn() }));
+vi.mock("@/lib/encryption", () => ({ decrypt: vi.fn(() => "search-only") }));
 const row = {
-  id: "cfg",
-  extraConfig: { webSearchTransport: "responses" },
+  userId: "owner",
+  baseUrl: "https://gateway.example/v1",
+  apiKey: "encrypted",
+  apiKeyIv: "iv",
+  model: "research",
+  reasoningEffort: "low",
+  isEnabled: true,
   testStatus: "SUCCESS",
-  lastTestedAt: new Date("2026-12-03"),
-  provider: { updatedAt: new Date("2026-12-02") },
+  lastTestedAt: new Date("2026-12-30T11:00:00Z"),
+  updatedAt: new Date("2026-12-30T11:00:00Z"),
 };
-beforeEach(() => {
-  vi.clearAllMocks();
-  vi.mocked(getUserLLMConfig).mockResolvedValue({
+beforeEach(() => vi.clearAllMocks());
+it("只读取本人的独立搜索密钥、模型和推理强度", async () => {
+  vi.mocked(prisma.userSearchConfig.findUnique).mockResolvedValue(row as never);
+  const config = await getUserDramaSearchConfig("owner");
+  expect(config).toEqual({
+    configOwnerId: "owner",
+    model: "research",
+    apiKey: "search-only",
+    baseUrl: row.baseUrl,
+    authType: "API_KEY",
     protocol: "openai",
-    model: "configured",
-  } as never);
-});
-it("只复用本用户已验证联网配置，不按模型名猜能力", async () => {
-  vi.mocked(prisma.userAIConfig.findMany).mockResolvedValue([row] as never);
-  expect((await getUserDramaSearchConfig("owner"))?.model).toBe("configured");
-  expect(getUserLLMConfig).toHaveBeenCalledWith("owner", "cfg");
-  expect(prisma.userAIConfig.findMany).toHaveBeenCalledWith(
-    expect.objectContaining({
-      where: expect.objectContaining({
-        userId: "owner",
-        isEnabled: true,
-        testStatus: "SUCCESS",
-      }),
-    })
-  );
+    extraConfig: {
+      webSearchTransport: "responses",
+      webSearchReasoningEffort: "low",
+    },
+  });
+  expect(prisma.userSearchConfig.findUnique).toHaveBeenCalledWith({
+    where: { userId: "owner" },
+  });
 });
 it.each([
-  { ...row, extraConfig: {} },
+  null,
+  { ...row, isEnabled: false },
+  { ...row, testStatus: "FAILED" },
+  { ...row, testStatus: "PENDING" },
   { ...row, lastTestedAt: null },
-  { ...row, provider: { updatedAt: new Date("2026-12-04") } },
-])("配置能力关闭或证明过期不得发联网请求", async (stale) => {
-  vi.mocked(prisma.userAIConfig.findMany).mockResolvedValue([stale] as never);
+  { ...row, updatedAt: new Date("2026-12-30T11:00:01Z") },
+])("未配置、已停用、未通过或改过的搜索模型不解密也不回退", async (record) => {
+  vi.mocked(prisma.userSearchConfig.findUnique).mockResolvedValue(
+    record as never
+  );
   expect(await getUserDramaSearchConfig("owner")).toBeUndefined();
-  expect(getUserLLMConfig).not.toHaveBeenCalled();
+  expect(decrypt).not.toHaveBeenCalled();
 });

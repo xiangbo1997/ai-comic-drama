@@ -2724,7 +2724,30 @@ it("作者最后一次明确的联网选择优先，未启用搜索时不虚构�
       "资料",
       state
     )
-  ).rejects.toThrow("启用并测试");
+  ).rejects.toThrow("请在「AI 模型配置 → 搜索模型」中启用并测试");
+});
+it("受众检索遇到限流时不清空搜索模型并重发请求", async () => {
+  const { researchAudience } = await import("@/services/creation-audience");
+  const config = {
+    model: "research",
+    extraConfig: {
+      webSearchTransport: "responses",
+      webSearchModel: "research",
+    },
+  };
+  mocks.searchConfig.mockResolvedValue(config);
+  mocks.search.mockRejectedValueOnce(
+    new Error("联网搜索被上游限流（HTTP 429）")
+  );
+  await expect(researchAudience("owner", "微信视频号")).rejects.toThrow(
+    "HTTP 429"
+  );
+  expect(mocks.search).toHaveBeenCalledTimes(1);
+  expect(mocks.search).toHaveBeenCalledWith(
+    config,
+    expect.stringContaining("微信视频号")
+  );
+  expect(mocks.chat).not.toHaveBeenCalled();
 });
 it("已完成的独立候选查进度不进入视频制作", async () => {
   mocks.readSeries.mockResolvedValue(undefined);

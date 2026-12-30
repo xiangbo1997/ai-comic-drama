@@ -57,8 +57,6 @@ import {
   testTTSModelListing,
 } from "./connectivity-test-tts";
 import { usesChatGPTSpeechTest } from "@/lib/tts-connectivity";
-import { validWebSearchSetting, webSearchTransport } from "@/lib/ai-web-search";
-import { searchWebWithModel } from "./web-search";
 import { usesAsyncVideoApi } from "@/lib/async-video-settings";
 import { MUSE_VIDEO_MODEL, MUSE_VIDEO_MODELS } from "@/lib/muse2api-settings";
 import { testAsyncVideoModelListing } from "./connectivity-test-video";
@@ -194,43 +192,6 @@ export async function testProviderConnectivity(
         enableCustomProviderFallback: false,
       });
     }
-    if (
-      config.category === "LLM" &&
-      webSearchTransport(config.extraConfig) === "responses"
-    ) {
-      if ((config.apiProtocol || "openai") !== "openai" || !modelId)
-        return {
-          success: false,
-          message: "联网搜索需要OpenAI兼容协议和明确模型",
-          errorType: "config",
-        };
-      if (!validWebSearchSetting(config.extraConfig))
-        return {
-          success: false,
-          message: "请检查搜索模型 ID 和搜索推理强度",
-          errorType: "config",
-        };
-      // 搜索成功只能证明搜索模型可用，分开配置时还要验证对话通道。
-      const searchModel = config.extraConfig?.webSearchModel || modelId;
-      if (searchModel !== modelId) {
-        const chat = await testModelAvailability(config, modelId);
-        if (!chat.success) return chat;
-      }
-      const result = await searchWebWithModel(
-        {
-          apiKey: config.apiKey,
-          baseUrl: config.baseUrl || "",
-          model: searchModel,
-          protocol: "openai",
-          extraConfig: config.extraConfig || {},
-        },
-        "请实际联网查找OpenAI官方网站，回答一句简介并附真实来源链接。不要只凭已有知识回答。"
-      );
-      return {
-        success: true,
-        message: `联网搜索实测通过，${searchModel} 完成 ${result.toolCalls} 次搜索，返回 ${result.sources.length} 个来源引用。`,
-      };
-    }
     if (modelId) {
       return await testModelAvailability(config, modelId);
     }
@@ -244,8 +205,7 @@ export async function testProviderConnectivity(
         message,
         errorCode: "HTTP_429",
         errorType: "network",
-        suggestion:
-          "上游账号池正在限流。关闭此配置的联网搜索能力后可继续使用普通文字对话，搜索恢复后再重新测试。",
+        suggestion: "上游服务正在限流，请稍后重试或检查服务商配额。",
       };
     }
     return {

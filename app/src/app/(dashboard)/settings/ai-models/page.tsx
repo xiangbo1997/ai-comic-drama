@@ -1,21 +1,45 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Plus, Settings } from "lucide-react";
-import type { AICategory, AIProvider, UserConfig } from "./components/types";
+import { Globe, Plus, Settings } from "lucide-react";
+import type { AIProvider, UserConfig } from "./components/types";
 import { categoryIcons, categoryLabels } from "./components/types";
 import { ProviderCard } from "./components/ProviderCard";
 import { ConfigDialog } from "./components/ConfigDialog";
 import { PreferenceSettings } from "./components/PreferenceSettings";
 import { CustomProviderDialog } from "./components/CustomProviderDialog";
-import { ErrorState } from "@/components/ui/query-state";
+import { ErrorState, LoadingState } from "@/components/ui/query-state";
 import { useToast } from "@/components/ui/toast";
+import {
+  SearchModelSettings,
+  useSearchSettings,
+} from "./components/SearchModelSettings";
+
+const categories = ["LLM", "SEARCH", "IMAGE", "VIDEO", "TTS"] as const;
+
+function subscribeCategory(update: () => void) {
+  window.addEventListener("hashchange", update);
+  return () => window.removeEventListener("hashchange", update);
+}
+
+function selectedCategory() {
+  return (
+    categories.find((c) => window.location.hash === "#" + c.toLowerCase()) ??
+    "LLM"
+  );
+}
 
 export default function AIModelsPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [activeCategory, setActiveCategory] = useState<AICategory>("LLM");
+  const activeCategory = useSyncExternalStore(
+    subscribeCategory,
+    selectedCategory,
+    () => "LLM" as const
+  );
+  const search = useSearchSettings();
+  const searchConfig = search.data?.config;
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
   const [selectedProvider, setSelectedProvider] = useState<AIProvider | null>(
     null
@@ -102,31 +126,8 @@ export default function AIModelsPage() {
     }
   };
 
-  if (providersLoading || configsLoading) {
-    return (
-      <div className="flex min-h-[400px] items-center justify-center">
-        <Loader2 className="text-muted-foreground h-8 w-8 animate-spin" />
-      </div>
-    );
-  }
-
-  // 补 error 分支：配置页是使用前提，加载失败时白屏会让用户以为"没有可配的
-  // 提供商"（ux-crosscut P1-5）
-  if (providersError || configsError) {
-    return (
-      <ErrorState
-        message="模型配置加载失败，请重试"
-        onRetry={() => {
-          queryClient.invalidateQueries({ queryKey: ["ai-providers"] });
-          queryClient.invalidateQueries({ queryKey: ["ai-configs"] });
-        }}
-        className="flex min-h-[400px] flex-col items-center justify-center"
-      />
-    );
-  }
-
   return (
-    <div className="container mx-auto max-w-5xl px-6 py-8">
+    <div className="container mx-auto max-w-5xl px-3 py-6 sm:px-6 sm:py-8">
       <div className="mb-8">
         <h1 className="text-foreground mb-2 text-2xl font-bold">AI 模型配置</h1>
         <p className="text-muted-foreground">
@@ -134,37 +135,47 @@ export default function AIModelsPage() {
         </p>
       </div>
 
-      <div className="bg-card mb-6 flex w-fit gap-2 rounded-lg p-1">
-        {(["LLM", "IMAGE", "VIDEO", "TTS"] as const).map((category) => {
-          const Icon = categoryIcons[category];
+      <div className="bg-card mb-6 flex flex-wrap gap-1 rounded-lg p-1 lg:w-fit lg:gap-2">
+        {categories.map((category) => {
+          const Icon = category === "SEARCH" ? Globe : categoryIcons[category];
+          const label =
+            category === "SEARCH" ? "搜索模型" : categoryLabels[category];
           const isActive = activeCategory === category;
           // 分类级配置状态点：一眼看出哪个分类还没配默认模型，
           // 避免用户配好 LLM 就去创作、走到视频/TTS 步骤才发现没配
-          const hasDefault = configs.some(
-            (c: UserConfig) =>
-              c.provider.category === category && c.isDefault && c.isEnabled
-          );
+          const hasDefault =
+            category === "SEARCH"
+              ? searchConfig?.isEnabled && searchConfig.testStatus === "SUCCESS"
+              : configs.some(
+                  (c: UserConfig) =>
+                    c.provider.category === category &&
+                    c.isDefault &&
+                    c.isEnabled
+                );
           return (
             <button
               key={category}
-              onClick={() => setActiveCategory(category)}
+              onClick={() => {
+                window.location.hash = category.toLowerCase();
+              }}
+              aria-pressed={isActive}
               title={
-                hasDefault
-                  ? `${categoryLabels[category]}已配置默认模型`
-                  : `${categoryLabels[category]}尚未配置默认模型`
+                category === "SEARCH"
+                  ? "配置联网搜索模型"
+                  : hasDefault
+                    ? `${label}已配置默认模型`
+                    : `${label}尚未配置默认模型`
               }
-              className={`flex items-center gap-2 rounded-md px-4 py-2 transition ${
+              className={`flex min-h-10 flex-auto flex-col items-center justify-center gap-1 rounded-md px-1 py-2 text-xs transition sm:flex-row sm:px-2 sm:text-sm lg:gap-2 lg:px-4 lg:text-base ${
                 isActive
-                  ? "bg-primary text-foreground"
+                  ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:bg-secondary hover:text-foreground"
               }`}
             >
               <Icon size={18} />
-              <span className="hidden sm:inline">
-                {categoryLabels[category]}
-              </span>
+              <span>{label}</span>
               <span
-                className={`inline-block h-1.5 w-1.5 rounded-full ${
+                className={`hidden h-1.5 w-1.5 rounded-full sm:inline-block ${
                   hasDefault ? "bg-green-400" : "bg-muted-foreground/40"
                 }`}
                 aria-hidden
@@ -174,42 +185,58 @@ export default function AIModelsPage() {
         })}
       </div>
 
-      <div className="space-y-4">
-        {providers.map((provider: AIProvider) => {
-          const config = getConfigForProvider(provider.id);
-          return (
-            <ProviderCard
-              key={provider.id}
-              provider={provider}
-              config={config}
-              onConfigure={() => openConfigDialog(provider, config)}
-              onRefresh={() =>
-                queryClient.invalidateQueries({ queryKey: ["ai-configs"] })
-              }
-              onEditProvider={
-                provider.isCustom
-                  ? () => openCustomProviderDialog(provider)
-                  : undefined
-              }
-              onDeleteProvider={
-                provider.isCustom
-                  ? () => deleteCustomProvider(provider)
-                  : undefined
-              }
-            />
-          );
-        })}
-
-        <button
-          onClick={() => openCustomProviderDialog()}
-          className="border-border bg-card/50 text-muted-foreground hover:border-primary hover:bg-card hover:text-primary flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed p-5 transition"
-        >
-          <Plus size={20} />
-          <span>添加自定义提供商</span>
-        </button>
+      <div hidden={activeCategory !== "SEARCH"}>
+        <SearchModelSettings query={search} />
       </div>
+      {activeCategory !== "SEARCH" &&
+        (providersLoading || configsLoading ? (
+          <LoadingState />
+        ) : providersError || configsError ? (
+          <ErrorState
+            message="模型配置加载失败，请重试"
+            onRetry={() => {
+              queryClient.invalidateQueries({ queryKey: ["ai-providers"] });
+              queryClient.invalidateQueries({ queryKey: ["ai-configs"] });
+            }}
+          />
+        ) : (
+          <div className="space-y-4">
+            {providers.map((provider: AIProvider) => {
+              const config = getConfigForProvider(provider.id);
+              return (
+                <ProviderCard
+                  key={provider.id}
+                  provider={provider}
+                  config={config}
+                  onConfigure={() => openConfigDialog(provider, config)}
+                  onRefresh={() =>
+                    queryClient.invalidateQueries({ queryKey: ["ai-configs"] })
+                  }
+                  onEditProvider={
+                    provider.isCustom
+                      ? () => openCustomProviderDialog(provider)
+                      : undefined
+                  }
+                  onDeleteProvider={
+                    provider.isCustom
+                      ? () => deleteCustomProvider(provider)
+                      : undefined
+                  }
+                />
+              );
+            })}
 
-      {preference && (
+            <button
+              onClick={() => openCustomProviderDialog()}
+              className="border-border bg-card/50 text-muted-foreground hover:border-primary hover:bg-card hover:text-primary flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed p-5 transition"
+            >
+              <Plus size={20} />
+              <span>添加自定义提供商</span>
+            </button>
+          </div>
+        ))}
+
+      {activeCategory !== "SEARCH" && preference && (
         <div className="bg-card mt-8 rounded-xl p-6">
           <h2 className="text-foreground mb-4 flex items-center gap-2 text-lg font-semibold">
             <Settings size={20} />
@@ -237,7 +264,7 @@ export default function AIModelsPage() {
         />
       )}
 
-      {customProviderDialogOpen && (
+      {activeCategory !== "SEARCH" && customProviderDialogOpen && (
         <CustomProviderDialog
           category={activeCategory}
           existingProvider={editingProvider}

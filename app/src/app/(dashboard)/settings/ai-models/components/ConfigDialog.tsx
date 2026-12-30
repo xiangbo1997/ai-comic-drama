@@ -562,71 +562,6 @@ export function ConfigDialog({
             />
           )}
 
-          {provider.category === "LLM" && selectedProtocol === "openai" && (
-            <fieldset
-              disabled={testing || saving}
-              className="min-w-0 space-y-3"
-            >
-              <label className="block space-y-1">
-                <span className="text-sm">联网搜索能力</span>
-                <select
-                  value={extraConfig.webSearchTransport || "off"}
-                  onChange={(e) => {
-                    setTestResult(null);
-                    setExtraConfig((current) => ({
-                      ...current,
-                      webSearchTransport: e.target.value,
-                    }));
-                  }}
-                  className="bg-secondary w-full rounded-lg px-4 py-2"
-                >
-                  <option value="off">普通文字模型</option>
-                  <option value="responses">联网搜索（Responses）</option>
-                </select>
-              </label>
-              {extraConfig.webSearchTransport === "responses" && (
-                <>
-                  <ModelSelector
-                    label="搜索模型"
-                    followMain
-                    provider={provider}
-                    selectedModel={extraConfig.webSearchModel || ""}
-                    onModelChange={(model) => {
-                      setTestResult(null);
-                      setExtraConfig((current) => ({
-                        ...current,
-                        webSearchModel: model,
-                      }));
-                    }}
-                    apiKey={apiKey}
-                    customBaseUrl={customBaseUrl}
-                    existingConfig={existingConfig}
-                  />
-                  <select
-                    aria-label="搜索推理强度"
-                    value={extraConfig.webSearchReasoningEffort || "auto"}
-                    onChange={(e) => {
-                      setTestResult(null);
-                      setExtraConfig((current) => ({
-                        ...current,
-                        webSearchReasoningEffort: e.target.value,
-                      }));
-                    }}
-                    className="bg-secondary w-full rounded-lg px-4 py-2"
-                  >
-                    <option value="auto">搜索强度按模型默认值</option>
-                    <option value="low">低强度搜索</option>
-                    <option value="medium">中等强度搜索</option>
-                    <option value="high">高强度搜索</option>
-                  </select>
-                  <p className="text-muted-foreground text-xs">
-                    搜索和推理共用这套凭据。搜索失败时不会切换模型。保存后请测试联网和来源引用，供应方可能收费。
-                  </p>
-                </>
-              )}
-            </fieldset>
-          )}
-
           <div>
             <label className="text-muted-foreground mb-1 block text-sm">
               API 协议
@@ -778,12 +713,6 @@ export function ConfigDialog({
                           currentProtocol!,
                           provider.category,
                           "main"
-                        ).replace(
-                          /\/chat\/completions$/,
-                          provider.category === "LLM" &&
-                            extraConfig.webSearchTransport === "responses"
-                            ? "/responses"
-                            : "/chat/completions"
                         )}
                       </code>
                     </div>

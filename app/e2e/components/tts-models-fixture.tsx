@@ -1,5 +1,7 @@
 import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@/components/ui/toast";
+import AIModelsPage from "@/app/(dashboard)/settings/ai-models/page";
 import { ConfigDialog } from "@/app/(dashboard)/settings/ai-models/components/ConfigDialog";
 import type {
   AIProvider,
@@ -64,11 +66,17 @@ const config: UserConfig = {
 };
 createRoot(document.getElementById("root")!).render(
   <ToastProvider>
-    <ConfigDialog
-      provider={provider}
-      existingConfig={config}
-      onClose={() => {}}
-      onSuccess={() => {}}
-    />
+    {testProvider === "settings" ? (
+      <QueryClientProvider client={new QueryClient()}>
+        <AIModelsPage />
+      </QueryClientProvider>
+    ) : (
+      <ConfigDialog
+        provider={provider}
+        existingConfig={config}
+        onClose={() => {}}
+        onSuccess={() => {}}
+      />
+    )}
   </ToastProvider>
 );

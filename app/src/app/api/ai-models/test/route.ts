@@ -4,6 +4,10 @@ import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
 import { prisma } from "@/lib/prisma";
 import { assertSafeUrl } from "@/lib/url-guard";
 import {
+  canUseProvider,
+  withoutSearchSettings,
+} from "../configs/provider-config";
+import {
   testProviderConnectivity,
   type ProviderCategory,
 } from "@/services/ai/connectivity-test";
@@ -43,7 +47,7 @@ export async function POST(request: Request) {
       where: { id: providerId },
     });
 
-    if (!provider) {
+    if (!provider || !canUseProvider(provider, session.user.id)) {
       return NextResponse.json({ error: "提供商不存在" }, { status: 404 });
     }
 
@@ -85,7 +89,7 @@ export async function POST(request: Request) {
       configOwnerId: session.user.id,
       baseUrl: effectiveBaseUrl,
       modelId,
-      extraConfig,
+      extraConfig: withoutSearchSettings<string>(extraConfig),
       apiProtocol: effectiveProtocol,
     });
     const latency = Date.now() - startTime;

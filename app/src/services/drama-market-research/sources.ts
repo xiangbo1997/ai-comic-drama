@@ -242,7 +242,7 @@ export async function collectDramaResearchSources(
                   snippet: "已执行联网搜索，正文仍需单独读取核实",
                 })),
               },
-              reason: `共用设置联网模型实际完成${result.toolCalls}次搜索；引用链接仍须核对正文`,
+              reason: `搜索模型完成了 ${result.toolCalls} 次搜索，引用链接仍须核对正文。`,
               native: {
                 model: result.model,
                 toolCalls: result.toolCalls,
@@ -261,7 +261,14 @@ export async function collectDramaResearchSources(
             reason: "",
           };
         } catch {
-          return { query, result: null, reason: "公开网页搜索不可用" };
+          return {
+            query,
+            result: null,
+            reason:
+              index === 0 && searchConfig
+                ? "搜索模型请求失败，请在「AI 模型配置 → 搜索模型」中重新测试。"
+                : "公开网页搜索不可用",
+          };
         }
       })
     ),

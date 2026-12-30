@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 
 describe("screenplay research", () => {
-  it("splits native searches and falls back to the primary model when the configured search model fails", async () => {
+  it("uses the dedicated search model once and retains its evidence", async () => {
     vi.clearAllMocks();
     vi.mocked(searchAssistantWeb).mockResolvedValue({
       query: "",
@@ -39,22 +39,20 @@ describe("screenplay research", () => {
       retrievedAt: "",
       results: [],
     });
-    vi.mocked(nativeSearch.search)
-      .mockRejectedValueOnce(new Error("联网搜索请求失败（HTTP 429）"))
-      .mockResolvedValue({
-        answer: "公开报道",
-        responseId: "response-1",
-        model: "primary-model",
-        retrievedAt: new Date().toISOString(),
-        toolCalls: 1,
-        sources: [
-          {
-            title: "中老年微短剧报道",
-            url: "https://news.example/older-drama",
-          },
-        ],
-        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-      });
+    vi.mocked(nativeSearch.search).mockResolvedValue({
+      answer: "公开报道",
+      responseId: "response-1",
+      model: "research",
+      retrievedAt: new Date().toISOString(),
+      toolCalls: 1,
+      sources: [
+        {
+          title: "中老年微短剧报道",
+          url: "https://news.example/older-drama",
+        },
+      ],
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    });
     vi.mocked(chatCompletion).mockResolvedValue(
       '{"directions":[{"title":"老店","premise":"重开老店","opening":"挂牌","progression":"试营业","rationale":"家庭冲突","sourceIds":[]}]}'
     );
@@ -65,25 +63,30 @@ describe("screenplay research", () => {
         requirements: "写一部家庭短剧",
         platforms: ["wechat_channels"],
       },
-      {} as never,
       {
-        model: "search-model",
+        model: "main",
+        protocol: "openai",
+        baseUrl: "https://chat.example/v1",
+        apiKey: "chat-only",
+      },
+      {
+        model: "research",
         protocol: "openai",
         baseUrl: "https://provider.example/v1",
-        apiKey: "test-only",
-        extraConfig: {
-          webSearchTransport: "responses",
-          webSearchModel: "gpt-5.6",
-        },
-      } as never
+        apiKey: "search-only",
+        extraConfig: { webSearchTransport: "responses" },
+      }
     );
 
-    const calls = vi.mocked(nativeSearch.search).mock.calls;
-    expect(calls.length).toBeGreaterThanOrEqual(2);
-    expect(calls[0][0].extraConfig?.webSearchModel).toBe("gpt-5.6");
-    expect(
-      calls.some(([config]) => config.extraConfig?.webSearchModel === "")
-    ).toBe(true);
+    expect(nativeSearch.search).toHaveBeenCalledTimes(1);
+    expect(nativeSearch.search).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "research", apiKey: "search-only" }),
+      expect.stringContaining("家庭伦理")
+    );
+    expect(vi.mocked(chatCompletion).mock.calls[0][1]?.config).toMatchObject({
+      model: "main",
+      apiKey: "chat-only",
+    });
     expect(result.nativeSearch).toBe("completed");
     expect(result.platforms[0].sources).toEqual([
       expect.objectContaining({
@@ -93,10 +96,10 @@ describe("screenplay research", () => {
     ]);
   });
 
-  it("broadens independent searches when a platform query has no result", async () => {
+  it("keeps independent web results without retrying on the chat model after a 429", async () => {
     vi.clearAllMocks();
     vi.mocked(nativeSearch.search).mockRejectedValue(
-      new Error("联网搜索请求失败")
+      new Error("联网搜索被上游限流（HTTP 429）")
     );
     vi.mocked(searchAssistantWeb)
       .mockResolvedValueOnce({ query: "", retrievedAt: "", results: [] })
@@ -126,9 +129,27 @@ describe("screenplay research", () => {
         requirements: "写一部家庭短剧",
         platforms: ["wechat_channels"],
       },
-      {} as never
+      {
+        model: "main",
+        protocol: "openai",
+        baseUrl: "https://chat.example/v1",
+        apiKey: "chat-only",
+      },
+      {
+        model: "research",
+        protocol: "openai",
+        baseUrl: "https://provider.example/v1",
+        apiKey: "search-only",
+        extraConfig: {
+          webSearchTransport: "responses",
+          webSearchModel: "research",
+        },
+      }
     );
 
+    expect(nativeSearch.search).toHaveBeenCalledTimes(1);
+    expect(result.nativeSearch).toBe("failed");
+    expect(result.searchCalls).toBeUndefined();
     expect(vi.mocked(searchAssistantWeb).mock.calls.length).toBeGreaterThan(1);
     expect(result.platforms[0].sources).toEqual([
       expect.objectContaining({
