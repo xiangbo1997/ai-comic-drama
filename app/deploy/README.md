@@ -44,7 +44,7 @@ DRY_RUN=1 bash app/deploy/deploy.sh
 3. `SCHEMA_CHANGED=1` 时 `npx prisma db push`（本服务器无 migrate 历史，用 db push 部署）
 4. `pnpm db:generate` → `pnpm build`
 5. 已部署的资产服务负责执行视频画板任务。发布时用同一份源码执行 `pnpm build:asset-worker`、自检并重启资产服务，再重启 `ai-comic-drama.service`。若已安装的资产服务异常停止，应先排障。手动发布或回滚也需同步核对这两个程序。
-6. 轮询 `http://127.0.0.1:3100/api/health`，60s 内不健康即退出码非 0
+6. 轮询 `http://127.0.0.1:3100/api/health`，60s 内不健康即退出码非 0。若本机是 git 工作区，脚本还会把健康回执中的 `commit` 与本次同步的版本逐字核对，旧构建即使健康也会让发布失败。
 
 > `.env.local` 只在服务器上维护（含生产密钥），rsync 明确排除，不会被开发机覆盖。
 > `public/uploads` 同样排除，避免 `--delete` 删掉用户产物。

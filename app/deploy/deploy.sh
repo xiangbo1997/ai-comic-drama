@@ -21,6 +21,7 @@ HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3100/api/health}"
 HEALTH_TIMEOUT_SEC="${HEALTH_TIMEOUT_SEC:-60}"
 SCHEMA_CHANGED="${SCHEMA_CHANGED:-0}"
 DRY_RUN="${DRY_RUN:-0}"
+EXPECTED_COMMIT=""
 
 # 仓库根目录（本脚本位于 <repo>/app/deploy/）
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -68,6 +69,7 @@ if commit=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null); then
     commit="${commit}-dirty"
   fi
   printf '%s\n' "$commit" > "$GIT_COMMIT_FILE"
+  EXPECTED_COMMIT="$commit"
   log "本次部署版本：${commit}（已写入 app/.git-commit）"
 else
   # 非 git 环境（如从 tar 包部署）：删掉旧文件，避免推送过期版本号误导排查
@@ -135,10 +137,18 @@ log "健康检查（最多 ${HEALTH_TIMEOUT_SEC}s）：${HEALTH_URL}"
 if ssh "$REMOTE" \
   HEALTH_URL="$HEALTH_URL" \
   HEALTH_TIMEOUT_SEC="$HEALTH_TIMEOUT_SEC" \
+  EXPECTED_COMMIT="$EXPECTED_COMMIT" \
   'bash -seuo pipefail' <<'HEALTH_SCRIPT'
 deadline=$(( $(date +%s) + HEALTH_TIMEOUT_SEC ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
   if body=$(curl -fsS --max-time 5 "$HEALTH_URL" 2>/dev/null); then
+    if [ -n "$EXPECTED_COMMIT" ]; then
+      deployed_commit="$(printf '%s' "$body" | sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+      if [ "$deployed_commit" != "$EXPECTED_COMMIT" ]; then
+        printf 'health commit mismatch: expected %s, got %s\n' "$EXPECTED_COMMIT" "${deployed_commit:-<missing>}" >&2
+        exit 1
+      fi
+    fi
     echo "$body"
     exit 0
   fi
