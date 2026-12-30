@@ -2894,6 +2894,100 @@ it.each(["review", "final_review"] as const)(
   }
 );
 
+it.each([
+  "idea",
+  "skeleton",
+  "plan",
+  "outline",
+  "beats",
+  "script",
+  "final_review",
+] as const)(
+  "%s 审核按结构恢复三条因果链，保留原引文、结论和待核事项，拒绝残缺报告",
+  (stage) => {
+    const kind = stage === "final_review" ? "script" : stage;
+    const ctx = kind === "idea" ? ideaContext("review") : staged(kind);
+    ctx.action = stage === "final_review" ? "final_review" : "review";
+    ctx.units = ctx.units.slice(0, 1);
+    ctx.settings.specification = {
+      medium: "short_drama",
+      episodeCount: 1,
+      targetEpisodeSeconds: 90,
+    };
+    const quote = "她收回“旧表”，说「留着 }],」。";
+    const target = {
+      ...artifact(),
+      review: stage === "final_review" ? ctx.artifacts[0].review : null,
+      kind,
+      id: kind,
+      revisionId: kind + "-1",
+      text: quote,
+      unitKey: ctx.unit?.key ?? "global",
+      content:
+        kind === "plan"
+          ? { units: [{ ...units[0], summary: quote }] }
+          : kind === "skeleton"
+            ? { ...skeleton, synopsis: "第1集｜旧表\n" + quote }
+            : { text: quote },
+    };
+    ctx.artifacts = [...ctx.artifacts.filter((a) => a.kind !== kind), target];
+    ctx.target = target;
+    if (stage === "final_review") {
+      ctx.artifactKind = "plan";
+      ctx.target = ctx.artifacts.find((a) => a.kind === "plan")!;
+      ctx.unitKey = "global";
+      ctx.unit = null;
+    }
+    const evidence = {
+      revisionId: target.revisionId,
+      ...(kind !== "idea" && { episode: 1 }),
+      quote,
+    };
+    const step = { phase: "首次建立", summary: "收回旧表", evidence };
+    const report = {
+      protocol: 2,
+      summary: "“原文” }], 不能改写",
+      dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+        key,
+        status: "PASS",
+        score: 8,
+        reason: "核对原文",
+        evidence: [evidence],
+      })),
+      issues: [],
+      coveredEpisodes: kind === "idea" ? [] : [1],
+      chains: ["旧表", "表带", "发条"].map((subject) => ({
+        kind: "prop",
+        subject,
+        steps: [step, { ...step, phase: "产生后果" }],
+        openQuestion: "收在哪里？",
+      })),
+    };
+    const read = (raw: string) =>
+      readWritingReviewResponse(raw, ctx, config.model).review!;
+    const raw = JSON.stringify(report);
+    const broken = raw
+      .replaceAll('}}],"openQuestion"', '}],"openQuestion"')
+      .replace('}},{"phase"', '},{"phase"');
+    expect(broken).not.toBe(raw);
+    const original = read(raw);
+    const recovered = read(broken);
+    expect(recovered.status).toBe(original.status);
+    expect(recovered.summary).toBe(original.summary);
+    expect(recovered.dimensions).toEqual(original.dimensions);
+    expect(recovered.quality?.chains).toEqual(report.chains);
+    for (const invalid of [
+      broken.slice(0, -1),
+      broken.replace('"prop"', '"bogus"'),
+      broken.replace('"prop"', "getKind()"),
+      broken.replace('"dimensions"', '"missing"'),
+      broken.replace('"steps":[{', '"steps":[null,{'),
+    ])
+      expect(() => read(invalid)).toThrow(WritingGenerationError);
+    expect(chatCompletion).not.toHaveBeenCalled();
+  }
+);
+
 it("骨架审核保留核心报告并恢复独立可校验的附带因果链", () => {
   const ctx = staged("skeleton");
   ctx.action = "review";

@@ -107,6 +107,73 @@ for (const width of [375, 1440])
       await expect(
         log.getByRole("link", { name: "查看骨架与人物" })
       ).toHaveAttribute("href", "/screenplays/draft?stage=skeleton");
+      for (const [stage, label] of [
+        ["plan", "查看全剧规划"],
+        ["script", "核对分集稿件"],
+        ["review", "查看全剧终审"],
+      ] as const) {
+        data.writingNotice = {
+          stage,
+          title: "审核报告已核对，需修订",
+          text: "恢复报告不占用文字额度。",
+          request: {
+            action: stage === "review" ? "recover_review" : "resume",
+            runId: "project",
+            workspaceId: "draft",
+            version: 5,
+            revisionId: "current",
+            jobId: "failed",
+          },
+        };
+        await page.reload();
+        const link = log.getByRole("link", { name: label });
+        await expect(link).toHaveCount(1);
+        await expect(link).toHaveAttribute(
+          "href",
+          "/screenplays/draft?stage=" + stage
+        );
+        await expect(
+          log.getByRole("link", { name: "核对故事需求" })
+        ).toHaveCount(0);
+        const resume = page.getByRole("button", { name: "恢复报告并继续写作" });
+        if (stage === "review") await expect(resume).toHaveCount(0);
+        else await expect(resume).toBeEnabled();
+        await expect(
+          page.getByRole("button", { name: "重新审核" })
+        ).toHaveCount(0);
+      }
+      data.writingNotice = {
+        stage: "plan",
+        title: "全剧规划审核报告未通过校验",
+        text: "报告为空，重新审核会使用 1 次文字调用。",
+        retryReview: "全剧规划",
+        request: {
+          action: "resume",
+          runId: "project",
+          workspaceId: "draft",
+          version: 6,
+        },
+      };
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: "重新审核全剧规划并继续写作" })
+      ).toBeEnabled();
+      await expect(
+        page.getByRole("button", { name: "恢复报告并继续写作" })
+      ).toHaveCount(0);
+      data.writingNotice = {
+        stage: "plan",
+        title: "正在修订全剧规划",
+        text: "正在按这版意见修订",
+        running: true,
+      };
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: "正在修订全剧规划…" })
+      ).toBeDisabled();
+      await expect(
+        page.getByRole("button", { name: "恢复报告并继续写作" })
+      ).toHaveCount(0);
     }
   );
 

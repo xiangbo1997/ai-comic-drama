@@ -2006,33 +2006,72 @@ export function parseSavedWritingPlan(
   return { content, text, units: plan.data.units, projectionStatus: "current" };
 }
 
-function parseIdeaReviewWithExtraBrace(response: string): unknown {
-  const source = response.trim();
-  const stack: string[] = [];
-  let extraBrace = -1;
-  // 跳过字符串中的引号和括号，仅允许删除数组对象之间一个多余的右括号。
-  for (const token of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]/g)) {
+// 只修复十维报告中两种有明确边界的括号错误。跳过字符串，不改写原文、证据和结论。
+// 必须能重新严格解析整个对象，不能补全被截断的报告或依赖字段顺序。
+function parseReviewWithBraceErrors(source: string): unknown {
+  const stack: { opener: string; field: string }[] = [];
+  const changes: { at: number; remove: boolean }[] = [];
+  let removed = false;
+  let field = "";
+  let evidenceEnd = -1;
+  for (const token of source.matchAll(
+    /"(?:[^"\\]|\\[\s\S])*"\s*:?|[{}\[\]]/g
+  )) {
     const char = token[0];
-    if (char === "{" || char === "[") stack.push(char);
-    else if (char === "}" || char === "]") {
-      const matching = char === "}" ? "{" : "[";
-      if (stack.at(-1) === matching) stack.pop();
-      else if (
-        extraBrace === -1 &&
-        char === "}" &&
-        stack.at(-1) === "[" &&
-        /}\s*$/.test(source.slice(0, token.index)) &&
-        /^\s*,\s*{/.test(source.slice(token.index + 1))
-      )
-        extraBrace = token.index;
-      else return undefined;
+    const i = token.index;
+    if (char.startsWith('"')) {
+      field = char.endsWith(":") ? char.slice(1, char.lastIndexOf('"')) : "";
+      continue;
     }
+    // chains[].steps[] 最后一项的 evidence 后面可能直接是 ] 或下一项。
+    if (
+      evidenceEnd >= 0 &&
+      ((char === "]" && !source.slice(evidenceEnd, i).trim()) ||
+        (char === "{" && /^\s*,\s*$/.test(source.slice(evidenceEnd, i))))
+    ) {
+      changes.push({ at: evidenceEnd, remove: false });
+      stack.pop();
+    }
+    evidenceEnd = -1;
+    if (char === "{" || char === "[") {
+      stack.push({ opener: char, field });
+      field = "";
+      continue;
+    }
+    if (stack.at(-1)?.opener === (char === "}" ? "{" : "[")) {
+      const closed = stack.pop()!;
+      if (
+        closed.field === "evidence" &&
+        char === "}" &&
+        stack.length === 5 &&
+        stack[1].field === "chains" &&
+        stack[1].opener === "[" &&
+        stack[3].field === "steps" &&
+        stack[3].opener === "[" &&
+        stack[4].opener === "{"
+      )
+        evidenceEnd = i + 1;
+    } else if (
+      !removed &&
+      char === "}" &&
+      stack.at(-1)?.opener === "[" &&
+      /}\s*$/.test(source.slice(0, i)) &&
+      /^\s*,\s*{/.test(source.slice(i + 1))
+    ) {
+      // 数组对象之间只允许删除一个多余的结束符。
+      removed = true;
+      changes.push({ at: i, remove: true });
+    } else return undefined;
   }
-  if (extraBrace === -1 || stack.length) return undefined;
+  if (!changes.length || stack.length) return undefined;
+  let repaired = "",
+    start = 0;
+  for (const { at, remove } of changes) {
+    repaired += source.slice(start, at) + (remove ? "" : "}");
+    start = at + Number(remove);
+  }
   try {
-    const parsed: unknown = JSON.parse(
-      source.slice(0, extraBrace) + source.slice(extraBrace + 1)
-    );
+    const parsed: unknown = JSON.parse(repaired + source.slice(start));
     return object(parsed).protocol === 2 ? parsed : undefined;
   } catch {
     return undefined;
@@ -2142,13 +2181,22 @@ export function readWritingReviewResponse(
       requireExactEvidence && ctx.action === "final_review"
     );
   if (!isReview || !ctx.target) throw new Error("缺少当前审核目标");
+  if (!response.trim())
+    throw new WritingGenerationError("审核报告为空，原稿未改动。", response, [
+      "empty_review",
+    ]);
   let decoded: unknown;
   try {
     decoded = reviewSkill ? JSON.parse(response) : parseLooseJSON(response);
   } catch {
-    if (ctx.artifactKind === "idea")
-      decoded = parseIdeaReviewWithExtraBrace(response);
-    if (ctx.artifactKind === "skeleton")
+    if (usesQualityReview(ctx)) {
+      // 普通审核沿用原解析器对完整 Markdown 代码块的兼容，独立技能仍要求裸 JSON。
+      const fenced =
+        !reviewSkill &&
+        /^\s*`{3}(?:json)?\s*([\s\S]*?)\s*`{3}\s*$/i.exec(response);
+      decoded = parseReviewWithBraceErrors(fenced ? fenced[1] : response);
+    }
+    if (decoded === undefined && ctx.artifactKind === "skeleton")
       decoded = parseSkeletonReviewWithBrokenChains(response);
     if (decoded === undefined)
       throw new WritingGenerationError(

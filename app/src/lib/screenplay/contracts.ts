@@ -1127,7 +1127,18 @@ export function writingRevisionIssues(
     return [];
   const source = [artifact.text, JSON.stringify(artifact.content)];
   return review.issues.map((issue, index) => {
-    const { matched, missing } = resolveReviewEvidence(issue.evidence, source);
+    // 十维报告里的引文可能包含对白引号。只用本版的逐条引文，旧报告才拆分展示文字。
+    const quotes = issue.citations
+      ?.filter((c) => c.revisionId === artifact.revisionId)
+      .map((c) => c.quote);
+    const contains = (quote: string) =>
+      source.some((part) => part.includes(quote));
+    const { matched, missing } = quotes
+      ? {
+          matched: quotes.filter(contains),
+          missing: quotes.filter((q) => !contains(q)),
+        }
+      : resolveReviewEvidence(issue.evidence, source);
     const number = index + 1;
     const hasRequirementField =
       artifact.kind === "idea" && !!issue.requirementField;

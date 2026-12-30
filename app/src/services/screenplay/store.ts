@@ -4356,14 +4356,27 @@ export async function findRecheckedReview(
   )
     return;
   const { action, artifactKind, unitKey, targetRevisionId } = latest;
-  const next = nextWritingStep(writingWorkflowSnapshot(draft));
-  if (
-    !targetRevisionId ||
-    next?.action !== action ||
-    next.artifactKind !== artifactKind ||
-    next.unitKey !== unitKey
-  )
-    return;
+  const idea = draft.artifacts.find((a) => a.kind === "idea");
+  if (!targetRevisionId || !idea || idea.stale || idea.candidate) return;
+  if (artifactKind === "idea") {
+    // 需求报告只可单独恢复，恢复不等于确认新版需求。
+    if (
+      action !== "review" ||
+      idea.locked ||
+      idea.revisionId !== targetRevisionId ||
+      draft.requirementsBaseline?.revisionId === targetRevisionId
+    )
+      return;
+  } else {
+    const next = nextWritingStep(writingWorkflowSnapshot(draft));
+    if (
+      draft.requirementsBaseline?.revisionId !== idea.revisionId ||
+      next?.action !== action ||
+      next.artifactKind !== artifactKind ||
+      next.unitKey !== unitKey
+    )
+      return;
+  }
   const job = await db.writingJob.findFirst({
     where: {
       id: latest.id,
@@ -4383,6 +4396,8 @@ export async function findRecheckedReview(
     },
     select: {
       snapshot: true,
+      runEpoch: true,
+      baseVersion: true,
       dependenciesHash: true,
       attempts: {
         orderBy: { number: "desc" },
@@ -4443,20 +4458,100 @@ export async function findRecheckedReview(
       (review.status !== "pass" && review.status !== "needs_review")
     )
       return;
+    const director = jsonObject(job.snapshot).directorContinuation === true;
+    // 导演审正文还需分别审读画面和声音。第一份原始回执不能代替独立审读。
+    if (
+      director &&
+      action === "review" &&
+      artifactKind === "script" &&
+      review.status === "pass" &&
+      ctx.settings.specification.medium === "short_drama"
+    )
+      return;
+    const report = {
+      ...review,
+      action,
+      sourceJobId: latest.id,
+      sourceAttemptId: attempt.id,
+      ...(referenceManifest?.length ? { referenceManifest } : {}),
+    } as const;
+    // 只有同一轮导演自动完稿的规划、大纲和节拍审核，才允许一次委托完成恢复和后续入队。
+    // 只读展示用同一个调度函数预览后续动作，报告仍须在锁内按输入摘要重验。
+    const projected =
+      ["plan", "outline", "beats"].includes(artifactKind) &&
+      action === "review" &&
+      !target.authorProtected &&
+      !target.candidate &&
+      job.runEpoch === draft.runEpoch &&
+      job.baseVersion + 2 === draft.version &&
+      jsonObject(job.snapshot).auto === true &&
+      director
+        ? nextWritingStep(
+            writingWorkflowSnapshot({
+              ...draft,
+              artifacts: draft.artifacts.map((a) =>
+                a.revisionId === targetRevisionId ? { ...a, review: report } : a
+              ),
+            })
+          )
+        : null;
+    const continuation =
+      projected &&
+      !(
+        projected.artifactKind === artifactKind &&
+        projected.unitKey === unitKey &&
+        projected.action === "review"
+      )
+        ? projected
+        : undefined;
     return {
       jobId: latest.id,
       revisionId: targetRevisionId,
-      report: {
-        ...review,
-        action,
-        sourceJobId: latest.id,
-        sourceAttemptId: attempt.id,
-        ...(referenceManifest?.length ? { referenceManifest } : {}),
-      },
+      report,
+      continuation,
+      guidance,
     };
   } catch (error) {
     if (!(error instanceof WritingGenerationError)) throw error;
   }
+}
+
+// 调用方已锁定工作区，并在同一事务中核对本次回执。
+export async function saveRecheckedReview(
+  tx: WritingTransaction,
+  id: string,
+  saved: NonNullable<Awaited<ReturnType<typeof findRecheckedReview>>>
+) {
+  const { report, revisionId, jobId } = saved;
+  await tx.writingReview.create({
+    data: {
+      revisionId,
+      contentHash: report.contentHash,
+      dependenciesHash: report.dependenciesHash,
+      status: report.status,
+      report: writingJson(report),
+    },
+  });
+  await tx.writingJob.update({
+    where: { id: jobId },
+    data: {
+      status: "SUCCEEDED",
+      resultRevisionId: revisionId,
+      error: null,
+    },
+  });
+  await tx.writingWorkspace.update({
+    where: { id },
+    data: {
+      version: { increment: 1 },
+      status:
+        report.action === "final_review" && report.status === "pass"
+          ? "completed"
+          : "needs_review",
+      error: null,
+    },
+  });
+  return report;
 }
 
 // 由原会话明确委托，锁内再校验。保留原调用、回执和预算，恢复失败绝不转为付费重试。
@@ -4480,36 +4575,7 @@ export async function recoverWritingReview(
         throw new WritingStoreError(
           "审核回执或当前稿件已变化，未重新调用模型。请刷新核对。"
         );
-      const { report, revisionId, jobId } = saved;
-      await tx.writingReview.create({
-        data: {
-          revisionId,
-          contentHash: report.contentHash,
-          dependenciesHash: report.dependenciesHash,
-          status: report.status,
-          report: writingJson(report),
-        },
-      });
-      await tx.writingJob.update({
-        where: { id: jobId },
-        data: {
-          status: "SUCCEEDED",
-          resultRevisionId: revisionId,
-          error: null,
-        },
-      });
-      await tx.writingWorkspace.update({
-        where: { id },
-        data: {
-          version: { increment: 1 },
-          status:
-            report.action === "final_review" && report.status === "pass"
-              ? "completed"
-              : "needs_review",
-          error: null,
-        },
-      });
-      return report;
+      return saveRecheckedReview(tx, id, saved);
     },
     { timeout: 20000 }
   );

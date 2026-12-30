@@ -14,6 +14,7 @@ import {
   formatWritingText,
   reviewScoreSummary,
   skeletonRevisionIssues,
+  writingRevisionIssues,
 } from "@/lib/screenplay/contracts";
 import type {
   WritingSnapshot,
@@ -544,6 +545,39 @@ it.each(["unknown", "needs_review"] as const)(
     plan.locked = true;
     expect(writingProgress(s).reviewComplete).toBe(true);
     expect(nextWritingStep(s)).toBeNull();
+  }
+);
+
+it.each(["plan", "outline", "beats", "script"] as const)(
+  "%s 的多处引文含中文对白时只按本版逐条定位",
+  (kind) => {
+    const target = currentOneUnit().artifacts.find((a) => a.kind === kind)!;
+    const quotes = ["她说“把表给我”。", "她说“我不走”。"];
+    target.text = quotes.join("\n");
+    const review = target.review!;
+    review.status = "needs_review";
+    const citations = quotes.map((quote) => ({
+      revisionId: target.revisionId,
+      quote,
+    }));
+    review.issues = [
+      {
+        status: "FIX_REQUIRED",
+        repair: "automatic",
+        severity: "warning",
+        location: "结尾",
+        message: "缺少交接",
+        proposedChange: "补交接",
+        evidence: quotes.map((q) => "“" + q + "”").join("\n"),
+        citations,
+      },
+    ];
+    expect(writingRevisionIssues(target)[0]).toMatchObject({
+      matched: quotes,
+      actionable: true,
+    });
+    for (const item of citations) item.revisionId = "old";
+    expect(writingRevisionIssues(target)[0].actionable).toBe(false);
   }
 );
 

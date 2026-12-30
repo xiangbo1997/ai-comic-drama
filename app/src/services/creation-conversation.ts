@@ -1209,6 +1209,7 @@ async function dispatchWriting(
     Partial<Pick<TurnControl, "goal" | "turnClaim">>,
   verified?: {
     retryCandidateId?: string;
+    recoveryJobId?: string;
     directorGuidance?: DirectorWritingGuidance;
   }
 ): Promise<DirectorToolReceipt> {
@@ -1236,6 +1237,7 @@ async function dispatchWriting(
         ? verified.directorGuidance
         : writingGuidance(input, goal),
       retryCandidateId: verified?.retryCandidateId,
+      recoveryJobId: verified?.recoveryJobId,
       ...(revision &&
         authorized &&
         !verified && {
@@ -3995,6 +3997,11 @@ export async function runCreationTurn(id: string) {
               history[0],
               current
             ),
+            recoveryJobId:
+              input.writingRequest.action === "resume" &&
+              !input.writingRequest.reviewId
+                ? input.writingRequest.jobId
+                : undefined,
             retryCandidateId:
               input.writingRequest.action === "retry_script"
                 ? input.writingRequest.candidateId
@@ -5734,27 +5741,50 @@ const writingNames = {
 };
 const changedWriting = "当前剧本、审核或作者选择已变化，请按最新提示重新操作。";
 
-function noticeIssues(
-  issues: WritingReview["issues"],
-  automatic: number[] = []
-) {
+function writingStage(
+  kind: WritingSnapshot["jobs"][number]["artifactKind"],
+  final = false
+): NonNullable<AgentWritingNotice["stage"]> {
+  return final
+    ? "review"
+    : kind === "idea"
+      ? "requirements"
+      : kind === "skeleton" || kind === "plan"
+        ? kind
+        : "script";
+}
+
+function noticeIssues(issues: WritingReview["issues"], automatic?: number[]) {
   return issues.map((issue, i) => ({
     label:
       issue.followUp === "production"
         ? "制作时核对"
         : issue.followUp === "readthrough"
           ? "读演时核对"
-          : requiresAuthorDecision(issue)
-            ? "请你决定"
-            : automatic.includes(i + 1)
-              ? "可自动修订"
-              : "审核意见",
+          : !automatic && issue.status === "INSUFFICIENT_EVIDENCE"
+            ? "待核实原文"
+            : requiresAuthorDecision(issue)
+              ? "请你决定"
+              : automatic?.includes(i + 1) ||
+                  (!automatic &&
+                    issue.status === "FIX_REQUIRED" &&
+                    issue.repair === "automatic")
+                ? "可自动修订"
+                : "审核意见",
     message: issue.message,
     suggestion: issue.proposedChange,
   }));
 }
 
-function writingOperation(job: WritingSnapshot["jobs"][number]) {
+function writingOperation(
+  job: Pick<
+    WritingSnapshot["jobs"][number],
+    | "reuseScriptRevisionId"
+    | "reviewCandidateRevisionId"
+    | "artifactKind"
+    | "action"
+  >
+) {
   if (job.reuseScriptRevisionId) return "核验已返回的正文";
   if (job.action === "final_review") return "进行全剧终审";
   if (job.reviewCandidateRevisionId)
@@ -5995,6 +6025,10 @@ async function canvasWritingNotice(
     return { title: "正在同步剧本版本", text: "稿件刚刚更新，正在重新读取。" };
   if (active) {
     return {
+      stage: writingStage(
+        active.artifactKind,
+        active.action === "final_review"
+      ),
       title: "正在" + writingOperation(active),
       text: active.reuseScriptRevisionId
         ? "正在核验已返回的正文，通过后保存新版并复审，不重新生成。"
@@ -6021,8 +6055,30 @@ async function canvasWritingNotice(
     !idea?.revisionId ||
     idea.stale ||
     draft.requirementsBaseline?.revisionId !== idea.revisionId
-  )
+  ) {
+    if (
+      jobs[0]?.artifactKind === "idea" &&
+      jobs[0].status === "FAILED_CONTENT"
+    ) {
+      const saved = await findRecheckedReview(prisma, userId, draft);
+      if (saved)
+        return {
+          stage: "requirements",
+          title: "故事需求审核报告可恢复",
+          text: "只保存本版报告，不调用模型。恢复后请核对审核意见，再确认需求。",
+          issues: noticeIssues(saved.report.issues),
+          request: {
+            runId: run.id,
+            workspaceId: draft.id,
+            version,
+            action: "recover_review",
+            jobId: saved.jobId,
+            revisionId: saved.revisionId,
+          },
+        };
+    }
     return briefDecision(run.id, draft);
+  }
   if (writingFullyReviewed(draft))
     return {
       title:
@@ -6120,6 +6176,7 @@ async function canvasWritingNotice(
   );
   if (other)
     return {
+      stage: writingStage(other.kind),
       title: writingNames[other.kind] + "有待核对候选",
       text: failure || "已保留原稿，请核对候选后继续。",
     };
@@ -6186,6 +6243,7 @@ async function canvasWritingNotice(
     !skeleton.candidate.content.rejectedSkeletonRevision
   )
     return {
+      stage: "skeleton",
       title: "骨架与人物有待核对候选",
       text: failure || "原稿已保留，请核对候选。",
     };
@@ -6220,6 +6278,7 @@ async function canvasWritingNotice(
     const problem = need ? undefined : available(2);
     const actionable = canRepair && !problem;
     return {
+      stage: "skeleton",
       title: need
         ? "骨架与人物等你选择"
         : answer
@@ -6279,12 +6338,13 @@ async function canvasWritingNotice(
     target?.content.creationAgent === true
   )
     return {
+      stage: "script",
       title: "原正文待作者核对",
       text: "已保留原稿。请在分集写作中核对当前审核意见，再决定如何修订。",
       issues: noticeIssues(target.review?.issues ?? []),
     };
   const problem = available(next?.action === "revise" ? 2 : 1);
-  const kind = target?.kind ?? status?.artifactKind;
+  const kind = next?.artifactKind ?? target?.kind ?? status?.artifactKind;
   const name =
     final || status?.action === "final_review"
       ? "全剧终审"
@@ -6302,7 +6362,33 @@ async function canvasWritingNotice(
     const stage = status.action === "final_review" ? "全剧终审" : name + "审核";
     if (saved) {
       const conclusion = saved.report.status === "pass" ? "通过" : "需修订";
+      const canResume =
+        saved.continuation &&
+        !available(saved.continuation.action === "revise" ? 2 : 1);
+      if (canResume)
+        return {
+          stage: writingStage(status.artifactKind),
+          title: stage + "报告已核对，" + conclusion,
+          text:
+            "已从上次回执核对出完整报告。恢复报告不占用文字额度，不重复审核原稿。" +
+            (saved.continuation?.action === "revise"
+              ? "继续后按意见修订" +
+                name +
+                "并复审新版，各用 1 次文字调用，通过后按剩余额度继续写作。"
+              : "继续后按已有预算推进写作。"),
+          issues: noticeIssues(saved.report.issues),
+          request: {
+            ...base,
+            action: "resume",
+            jobId: saved.jobId,
+            revisionId: saved.revisionId,
+          },
+        };
       return {
+        stage: writingStage(
+          status.artifactKind,
+          status.action === "final_review"
+        ),
         title: stage + "报告可恢复",
         text:
           "已核对当前稿和上次回执，结论为“" +
@@ -6318,10 +6404,18 @@ async function canvasWritingNotice(
       };
     }
     return {
+      stage: writingStage(
+        status.artifactKind,
+        status.action === "final_review"
+      ),
+      retryReview: status.action === "final_review" ? "全剧终审" : name,
       title: stage + "报告未通过校验",
       text: [
         failure,
-        problem || "重新审核会使用 1 次文字调用，随后按已有预算继续。",
+        problem ||
+          (status.artifactKind === "script"
+            ? "重新审核会使用 1 次文字调用。通过后另按预算审读画面和声音，无对白时只审读画面。"
+            : "重新审核会使用 1 次文字调用，随后按已有预算继续。"),
       ]
         .filter(Boolean)
         .join(" "),
@@ -6340,6 +6434,7 @@ async function canvasWritingNotice(
     );
     if (script && currentReview(script))
       return {
+        stage: "review",
         title: "正文审核通过，待全剧终审",
         text: problem || "已保存正文和审核报告。全剧终审另用 1 次文字调用。",
         issues: noticeIssues(script.review!.issues),
@@ -6362,6 +6457,12 @@ async function canvasWritingNotice(
         ? "已停止写作，上次调用和预算记录已保留。"
         : undefined;
   return {
+    stage: kind
+      ? writingStage(
+          kind,
+          !!final || (next?.action ?? status?.action) === "final_review"
+        )
+      : undefined,
     title: failure
       ? name + "未完成"
       : next
@@ -6376,7 +6477,9 @@ async function canvasWritingNotice(
       review?.issues.find((i) => !i.followUp)?.message ||
       review?.summary ||
       (next
-        ? "正文已保留，尚未通过全剧终审。"
+        ? artifacts.some((a) => a.kind === "script" && a.revisionId)
+          ? "正文已保留，尚未通过全剧终审。"
+          : "下一步是" + writingOperation(next) + "。"
         : draft.error || "请核对当前稿。"),
     issues: review ? noticeIssues(review.issues) : undefined,
     request: next && !problem ? { ...base, action: "resume" } : undefined,
@@ -6604,14 +6707,12 @@ function writingFeedback(
       intent: { command: "screenplay" },
     };
   const kind = current?.artifactKind;
-  const stage =
-    current?.action === "final_review" || writingFullyReviewed(snapshot)
-      ? "review"
-      : kind === "idea"
-        ? "requirements"
-        : kind === "skeleton" || kind === "plan"
-          ? kind
-          : "script";
+  const stage = kind
+    ? writingStage(
+        kind,
+        current?.action === "final_review" || writingFullyReviewed(snapshot)
+      )
+    : "requirements";
   const names = {
     idea: "故事需求",
     skeleton: "骨架与人物",
@@ -7846,12 +7947,32 @@ export async function readCreationConversation(
         outputOf(latest).screenplayIntent === "status")
     ) {
       const saved = latestTurn.receipt;
-      latestTurn.receipt = writingSnapshot.directorRepair
-        ? {
-            text: "故事需求已通过审核，原稿已保留。",
-            intent: { command: "screenplay" },
-          }
-        : writingFeedback(writingSnapshot, writingNotice);
+      const failed = writingSnapshot.jobs[0];
+      latestTurn.receipt =
+        failed?.status === "FAILED_CONTENT" &&
+        failed.action === "review" &&
+        ["plan", "outline", "beats"].includes(failed.artifactKind) &&
+        writingNotice.stage === writingStage(failed.artifactKind) &&
+        !writingNotice.running &&
+        writingSnapshot.artifacts.some(
+          (a) =>
+            a.kind === failed.artifactKind &&
+            !!a.revisionId &&
+            a.revisionId === failed.targetRevisionId &&
+            !a.stale
+        )
+          ? {
+              text:
+                writingNames[failed.artifactKind] +
+                "已保存，请核对下方的审核进度。",
+              intent: { command: "screenplay" },
+            }
+          : writingSnapshot.directorRepair
+            ? {
+                text: "故事需求已通过审核，原稿已保留。",
+                intent: { command: "screenplay" },
+              }
+            : writingFeedback(writingSnapshot, writingNotice);
       if (
         saved.writingJobId &&
         writingSnapshot.activeJob?.id === saved.writingJobId
@@ -8029,6 +8150,23 @@ export async function readCreationConversation(
       (r) =>
         inputOf(r).kind === REPORT_KIND && inputOf(r).sessionId === sessionId
     )
+    // 仅折叠同一作品本次审核的重复失败汇报，历史回合仍可查阅。
+    .filter((r) => {
+      const job = writingSnapshot?.jobs[0];
+      const report = outputOf(r);
+      return !(
+        writingNotice?.stage &&
+        run &&
+        report.runId === run.id &&
+        job?.status === "FAILED_CONTENT" &&
+        job.error &&
+        (job.action === "review" || job.action === "final_review") &&
+        writingNotice.stage ===
+          writingStage(job.artifactKind, job.action === "final_review") &&
+        r.createdAt.getTime() >= Date.parse(job.createdAt) &&
+        report.receipt?.text?.includes(job.error)
+      );
+    })
     // 旧版导演曾把过时的修订候选当作当前结果。当前任务由已核实的修订卡统一说明。
     .filter(
       (r) =>

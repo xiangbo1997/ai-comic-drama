@@ -1161,7 +1161,11 @@ export async function runOneWritingJob(userId?: string) {
         : null;
     // 已收到明确的结束原因，即使没有可用正文也不能把截断归为结果未知。
     const truncated = attemptId && isTruncatedOutputError(error) ? error : null;
-    const invalidResponse = !!truncated || !!rejected;
+    const emptyReview =
+      !!attemptId &&
+      error instanceof WritingGenerationError &&
+      error.issues.includes("empty_review");
+    const invalidResponse = !!truncated || !!rejected || emptyReview;
     const timedOut = isTimeoutAbortError(error);
     const reviewing = job.action === "review" || job.action === "final_review";
     await prisma.$transaction(async (tx) => {
@@ -1217,44 +1221,49 @@ export async function runOneWritingJob(userId?: string) {
             (reviewing ? "报告" : "返回内容") +
             "不完整。原稿已保留，本次调用可能已计费。请核对用量，可换用输出上限更高的文字模型后" +
             (reviewing ? "重新审核。" : "重试。")
-          : rejected
-            ? candidateId
-              ? "候选复审未返回有效报告，请重试复审"
-              : reviewing
-                ? error instanceof WritingGenerationError &&
-                  error.issues.includes("invalid_json")
-                  ? "审核报告格式不完整，未采纳本次结果。当前稿件和上次审核意见已保留。"
-                  : "审核未返回有效报告，请重新审核。当前稿件已保留。"
-                : error instanceof WritingPlanDeviationError
-                  ? error.message
-                  : error instanceof WritingRepairRegressionError
-                    ? `${error.message}。当前稿件已保留。`
-                    : episodeMismatch
-                      ? `${episodeMismatch}。旧稿和本次候选已保留，请按当前需求重新生成。`
-                      : planValidation
-                        ? `${planValidation}。当前稿件和候选已保留，可勾选具体问题后重新修复。`
-                        : revisingSkeleton && error instanceof Error
-                          ? error.message
-                          : "已保存模型候选，但结构/来源校验仍有问题，请修订"
-            : beforeSubmit
-              ? error instanceof Error && error.message === "CONFIG_UNAVAILABLE"
-                ? usesSkeletonReviewSettings(
-                    job.artifactKind as WritingArtifactKind,
-                    job.action as WritingJobRequest["action"]
-                  )
-                  ? "骨架与人物的文字 AI 模型已不可用。请在骨架与人物重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
-                  : usesPlanningSettings(
-                        job.artifactKind as WritingArtifactKind,
-                        job.action as WritingJobRequest["action"]
-                      )
-                    ? "全局规划的文字 AI 模型已不可用。请在全局规划重新选择模型并保存。此次未发起模型调用。"
-                    : "作品保存的文字 AI 模型已不可用。请返回故事需求，重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
-                : error instanceof Error && error.message === "BUDGET_EXHAUSTED"
-                  ? "文字调用预算已用完，请调整预算后继续"
-                  : "任务前置条件已变化。请刷新工作区并核对当前需求与稿件后重试。"
-              : timedOut
-                ? "等待模型返回超时，已暂停。请先核对通道用量再决定是否重试。系统不会自动重发。"
-                : "模型调用结果未知，已暂停；不会自动重复计费，请核对后再处理";
+          : emptyReview
+            ? operation +
+              "返回了空报告，原稿和上次意见已保留。请核对用量后决定是否重新审核。"
+            : rejected
+              ? candidateId
+                ? "候选复审未返回有效报告，请重试复审"
+                : reviewing
+                  ? error instanceof WritingGenerationError &&
+                    error.issues.includes("invalid_json")
+                    ? "审核报告格式不完整，未采纳本次结果。当前稿件和上次审核意见已保留。"
+                    : "审核未返回有效报告，请重新审核。当前稿件已保留。"
+                  : error instanceof WritingPlanDeviationError
+                    ? error.message
+                    : error instanceof WritingRepairRegressionError
+                      ? `${error.message}。当前稿件已保留。`
+                      : episodeMismatch
+                        ? `${episodeMismatch}。旧稿和本次候选已保留，请按当前需求重新生成。`
+                        : planValidation
+                          ? `${planValidation}。当前稿件和候选已保留，可勾选具体问题后重新修复。`
+                          : revisingSkeleton && error instanceof Error
+                            ? error.message
+                            : "已保存模型候选，但结构/来源校验仍有问题，请修订"
+              : beforeSubmit
+                ? error instanceof Error &&
+                  error.message === "CONFIG_UNAVAILABLE"
+                  ? usesSkeletonReviewSettings(
+                      job.artifactKind as WritingArtifactKind,
+                      job.action as WritingJobRequest["action"]
+                    )
+                    ? "骨架与人物的文字 AI 模型已不可用。请在骨架与人物重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
+                    : usesPlanningSettings(
+                          job.artifactKind as WritingArtifactKind,
+                          job.action as WritingJobRequest["action"]
+                        )
+                      ? "全局规划的文字 AI 模型已不可用。请在全局规划重新选择模型并保存。此次未发起模型调用。"
+                      : "作品保存的文字 AI 模型已不可用。请返回故事需求，重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
+                  : error instanceof Error &&
+                      error.message === "BUDGET_EXHAUSTED"
+                    ? "文字调用预算已用完，请调整预算后继续"
+                    : "任务前置条件已变化。请刷新工作区并核对当前需求与稿件后重试。"
+                : timedOut
+                  ? "等待模型返回超时，已暂停。请先核对通道用量再决定是否重试。系统不会自动重发。"
+                  : "模型调用结果未知，已暂停；不会自动重复计费，请核对后再处理";
       if (rejected && !reviewing && !parentRevisionId) {
         const artifact = await tx.writingArtifact.upsert({
           where: {
@@ -1324,11 +1333,13 @@ export async function runOneWritingJob(userId?: string) {
             status: invalidResponse ? "RESPONSE_SAVED" : "UNKNOWN",
             errorCode: truncated
               ? "OUTPUT_TRUNCATED"
-              : rejected
-                ? "CONTENT_VALIDATION"
-                : timedOut
-                  ? "UPSTREAM_TIMEOUT"
-                  : "UPSTREAM_UNKNOWN",
+              : emptyReview
+                ? "EMPTY_REVIEW"
+                : rejected
+                  ? "CONTENT_VALIDATION"
+                  : timedOut
+                    ? "UPSTREAM_TIMEOUT"
+                    : "UPSTREAM_UNKNOWN",
             ...(truncated
               ? {
                   responseSavedAt: new Date(),
@@ -1337,14 +1348,19 @@ export async function runOneWritingJob(userId?: string) {
                     requestedMaxTokens: truncated.requestedMaxTokens,
                   }),
                 }
-              : rejected
+              : emptyReview
                 ? {
                     responseSavedAt: new Date(),
-                    response: writingJson({
-                      candidateText: rejected.slice(0, 100000),
-                    }),
+                    response: writingJson({ candidateText: "" }),
                   }
-                : {}),
+                : rejected
+                  ? {
+                      responseSavedAt: new Date(),
+                      response: writingJson({
+                        candidateText: rejected.slice(0, 100000),
+                      }),
+                    }
+                  : {}),
           },
         });
       await tx.writingJob.update({

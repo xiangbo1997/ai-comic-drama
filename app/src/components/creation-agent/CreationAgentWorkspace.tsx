@@ -447,7 +447,15 @@ function AccountWorkspace({
     canAct &&
     !notice &&
     (requirementsState === "confirm" || requirementsState === "retry");
-  const stepLink = creationStepLink(requirementsState);
+  const noticeStage =
+    notice?.stage ??
+    (notice?.request?.action === "resume" && notice.request.reviewId
+      ? "skeleton"
+      : undefined);
+  const stepLink =
+    noticeStage === "requirements"
+      ? { stage: "requirements", label: "核对故事需求" }
+      : creationStepLink(noticeStage ?? requirementsState);
   useEffect(() => {
     if (!snapshot || openedClipLink.current) return;
     openedClipLink.current = true;
@@ -815,16 +823,13 @@ function AccountWorkspace({
     run?.completedEpisodes ||
     snapshot?.currentScript
   );
-  const atSkeleton =
-    notice?.stage === "skeleton" ||
-    (notice?.request?.action === "resume" && !!notice.request.reviewId);
   const workspaceId = fullScript?.workspaceId ?? localWorkspace;
   const singleEpisode =
     !batches && (fullScript?.total ?? run?.brief.episodeCount) === 1;
   const scriptHref = fullScript
     ? fullScriptHref(fullScript.workspaceId)
     : localWorkspace &&
-      `/screenplays/${encodeURIComponent(localWorkspace)}?stage=${hasScript ? "script" : atSkeleton ? "skeleton" : "requirements"}`;
+      `/screenplays/${encodeURIComponent(localWorkspace)}?stage=${hasScript ? "script" : (stepLink?.stage ?? "requirements")}`;
   const readingSuccessor =
     fullScript?.finalVersion &&
     workspaceId !== localWorkspace &&
@@ -2342,7 +2347,7 @@ function AccountWorkspace({
                     )}
                   {run.writingWorkspaceId &&
                     stepLink?.stage !== "script" &&
-                    (hasScript || stepLink?.stage !== "requirements") &&
+                    (hasScript || !stepLink) &&
                     (!currentScript || readingSuccessor) && (
                       <a
                         href={scriptHref}
@@ -2352,9 +2357,7 @@ function AccountWorkspace({
                           ? `阅读全 ${fullScript.total} 集正文`
                           : hasScript
                             ? "阅读分集剧本"
-                            : atSkeleton
-                              ? "查看骨架与人物"
-                              : "核对故事需求"}
+                            : "核对故事需求"}
                       </a>
                     )}
                   {savedAssets.length > 0 && (
@@ -2763,13 +2766,23 @@ function WritingNoticeCard({
               className="my-1 min-h-10 rounded-md bg-sky-300 px-3 font-medium text-zinc-950 disabled:opacity-60"
               onClick={() => submit(action)}
             >
-              {action.action === "resume" && action.reviewId
+              {action.action === "resume" && notice.retryReview
                 ? waiting
-                  ? "正在提交骨架修订…"
-                  : action.candidateId
-                    ? "按复审意见修订并继续写作"
-                    : "修订骨架并继续写作"
-                : requestLabels[action.action][waiting ? 1 : 0]}
+                  ? "正在提交重新审核…"
+                  : notice.retryReview === "全剧终审"
+                    ? "重新提交全剧终审"
+                    : "重新审核" + notice.retryReview + "并继续写作"
+                : action.action === "resume" && action.jobId && !action.reviewId
+                  ? waiting
+                    ? "正在恢复报告并继续写作…"
+                    : "恢复报告并继续写作"
+                  : action.action === "resume" && action.reviewId
+                    ? waiting
+                      ? "正在提交骨架修订…"
+                      : action.candidateId
+                        ? "按复审意见修订并继续写作"
+                        : "修订骨架并继续写作"
+                    : requestLabels[action.action][waiting ? 1 : 0]}
             </button>
           )}
           {!choose && !notice.call && (

@@ -1,3 +1,4 @@
+import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -27,6 +28,7 @@ import {
   updateWritingWorkspace,
 } from "@/services/screenplay/store";
 import {
+  runOneWritingJob,
   claimWritingJob,
   recoverWritingLeases,
   commitWritingResult,
@@ -135,7 +137,7 @@ async function drain(
   state: () => ReturnType<typeof readWritingWorkspace>,
   race?: string,
   repair = false,
-  stopAtReview: boolean | "skeleton" = false
+  stopAtReview: boolean | "skeleton" | "plan" | "outline" | "beats" = false
 ) {
   const steps: string[] = [];
   for (let i = 0; i < 20; i++) {
@@ -606,6 +608,280 @@ async function showBrief() {
   return { ...project, card: card! };
 }
 
+it.each(["plan", "outline", "beats"] as const)(
+  "旧版 %s 回执恢复与修订原子提交，按本轮委托继续，不重审原稿",
+  async (kind) => {
+    const advice = "姐姐交表时先收回手";
+    judge.mockResolvedValueOnce(
+      JSON.stringify({
+        mode: "execute",
+        scope: "writing",
+        doneWhen: "写完这集",
+        revisionAdvice: advice,
+      })
+    );
+    const { userId, id, thread, read, send, state, card } = await showBrief();
+    await send({
+      message: writingRequestMessages.confirm_brief,
+      writingRequest: card,
+    });
+    await drain(userId, state, undefined, false, kind);
+    const draft = await state();
+    const jobId = draft.activeJob!.id;
+    const target = draft.artifacts.find((a) => a.kind === kind)!;
+    const revisionId = target.revisionId!;
+    const quote = kind === "plan" ? "姐妹和好" : "妹妹转动发条";
+    const evidence = { revisionId, episode: 1, quote };
+    const response = JSON.stringify({
+      protocol: 2,
+      summary: "核对“旧表”交接",
+      dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+        key,
+        status: "PASS",
+        score: 8,
+        reason: "按当前原文核对",
+        evidence: [evidence],
+      })),
+      issues: [
+        {
+          dimensionKey: "continuity",
+          status: "FIX_REQUIRED",
+          priority: "P1",
+          message: "补交接",
+          location: "第1集",
+          episodes: [1],
+          evidence: [evidence],
+          why: "缺少交接",
+          impact: "道具连续性",
+          proposedChange: "补交接",
+          crossEpisode: false,
+          acceptance: "能看清旧表交接",
+          comparison: { before: quote, after: "妹妹把表交给姐姐。" },
+        },
+      ],
+      chains: [
+        {
+          subject: "旧表",
+          kind: "prop",
+          steps: [{ phase: "首次建立", summary: "修表", evidence }],
+          openQuestion: "最后谁拿着？",
+        },
+      ],
+      coveredEpisodes: [1],
+    }).replace('}}],"openQuestion"', '}],"openQuestion"');
+    classify.mockResolvedValueOnce('{"invalid":true}');
+    expect(await runOneWritingJob(userId)).toBe(true);
+    expect((await state()).jobs[0]).toMatchObject({
+      id: jobId,
+      status: "FAILED_CONTENT",
+    });
+    const before = await state();
+    await prisma.writingAttempt.updateMany({
+      where: { jobId },
+      data: { response: { candidateText: response } },
+    });
+    const notice = (await read()).writingNotice!;
+    expect(notice).toMatchObject({
+      stage: kind === "plan" ? "plan" : "script",
+      request: { action: "resume", jobId, revisionId },
+    });
+    expect((await read()).writingNotice).toEqual(notice);
+    expect(notice.text).toContain("不占用文字额度");
+    expect(notice.text).not.toContain("重新审核会");
+    const command = notice.request!;
+    const message = writingRequestMessages.resume;
+    const baseVersion = await observationVersion(
+      userId,
+      await readCreationRun(userId, thread)
+    );
+    const op = {
+      runId: thread,
+      baseVersion,
+      operation: { name: "continue_writing" as const },
+    };
+    expect(
+      await callDirectorTool(userId, op, { recoveryJobId: jobId })
+    ).toMatchObject({ status: "blocked" });
+    await expect(
+      callDirectorTool(userId, op, {
+        executionGoal: true,
+        recoveryJobId: "old",
+      })
+    ).rejects.toThrow(DirectorConflict);
+    if (kind === "plan") {
+      await send(
+        {
+          message,
+          writingRequest: { ...command, version: command.version - 1 },
+        },
+        "failed"
+      );
+      await send(
+        { message, writingRequest: { ...command, jobId: "old" } },
+        "failed"
+      );
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { budgetLimit: before.budgetUsed + 1 },
+      });
+      expect((await read()).writingNotice?.request?.action).toBe(
+        "recover_review"
+      );
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { budgetLimit: before.budgetLimit },
+      });
+      await prisma.writingArtifact.update({
+        where: { id: target.id },
+        data: { locked: true },
+      });
+      expect((await read()).writingNotice?.request).toBeUndefined();
+      await prisma.writingArtifact.update({
+        where: { id: target.id },
+        data: { locked: false },
+      });
+    }
+    expect((await state()).activeJob).toBeNull();
+    expect(await prisma.writingReview.count({ where: { revisionId } })).toBe(0);
+    if (kind === "beats") {
+      expect(
+        await callDirectorTool(userId, op, { executionGoal: true })
+      ).toMatchObject({ status: "queued" });
+    } else {
+      const turn = await send({ message, writingRequest: command });
+      await submitCreationTurn(userId, turn);
+    }
+    const restored = await state();
+    expect(restored.budgetUsed).toBe(before.budgetUsed);
+    expect(restored.activeJob).toMatchObject({
+      action: "revise",
+      artifactKind: kind,
+      targetRevisionId: revisionId,
+    });
+    const next = await prisma.writingJob.findUniqueOrThrow({
+      where: { id: restored.activeJob!.id },
+    });
+    expect(readWritingRevisionJob(next.snapshot).directorGuidance?.advice).toBe(
+      advice
+    );
+    expect(await prisma.writingReview.count({ where: { revisionId } })).toBe(1);
+    expect(await prisma.writingAttempt.count({ where: { jobId } })).toBe(1);
+    expect(
+      restored.artifacts.find((a) => a.kind === kind)?.review
+    ).toMatchObject({
+      status: "needs_review",
+      sourceJobId: jobId,
+      quality: { chains: [{ subject: "旧表" }] },
+    });
+    const steps = await drain(userId, state);
+    expect(steps.slice(0, 2)).toEqual(["revise:" + kind, "review:" + kind]);
+    expect(steps.at(-1)).toBe("final_review:plan");
+  }
+);
+
+it("恢复旧需求审核只保存本版报告，确认后才开写", async () => {
+  const { userId, read, state, send, card } = await showBrief();
+  await send({
+    message: writingRequestMessages.confirm_brief,
+    writingRequest: card,
+  });
+  const draft = await state();
+  const idea = draft.artifacts.find((a) => a.kind === "idea")!;
+  const jobId = draft.activeJob!.id;
+  classify.mockResolvedValueOnce('{"invalid":true}');
+  expect(await runOneWritingJob(userId)).toBe(true);
+  const candidateText = JSON.stringify({
+    protocol: 2,
+    summary: "当前需求明确",
+    dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+      key,
+      status: "PASS",
+      score: 8,
+      reason: "已核对",
+      evidence: [{ revisionId: idea.revisionId, quote: idea.text }],
+    })),
+    issues: [],
+    chains: [],
+    coveredEpisodes: [],
+  }).replace('},{"key":', '}},{"key":');
+  await prisma.writingAttempt.updateMany({
+    where: { jobId },
+    data: { response: { candidateText } },
+  });
+  const notice = (await read()).writingNotice!;
+  expect(notice.request).toMatchObject({
+    action: "recover_review",
+    revisionId: idea.revisionId,
+    jobId,
+  });
+  await send({
+    message: writingRequestMessages.recover_review,
+    writingRequest: notice.request,
+  });
+  const restored = await state();
+  expect(restored.activeJob).toBeNull();
+  expect(restored.requirementsBaseline).toBeFalsy();
+  expect(restored.budgetUsed).toBe(draft.budgetUsed + 1);
+  expect(
+    restored.artifacts.find((a) => a.kind === "idea")?.review?.status
+  ).toBe("pass");
+  const confirm = (await read()).writingNotice!.request!;
+  expect(confirm.action).toBe("confirm_brief");
+  await send({
+    message: writingRequestMessages.confirm_brief,
+    writingRequest: confirm,
+  });
+  expect((await state()).activeJob?.action).toBe("skeleton");
+});
+
+it("审核收到空报告保持原稿和原委托，作者重新审核前不重复发起调用", async () => {
+  const advice = "先让姐姐看一眼旧表";
+  judge.mockResolvedValueOnce(
+    JSON.stringify({
+      mode: "execute",
+      scope: "writing",
+      doneWhen: "写完这集",
+      revisionAdvice: advice,
+    })
+  );
+  const { userId, read, send, state, card } = await showBrief();
+  await send({
+    message: writingRequestMessages.confirm_brief,
+    writingRequest: card,
+  });
+  await drain(userId, state, undefined, false, "plan");
+  const before = await state();
+  const jobId = before.activeJob!.id;
+  classify.mockResolvedValueOnce("");
+  expect(await runOneWritingJob(userId)).toBe(true);
+  const paused = await state();
+  expect(paused.jobs[0].status).toBe("FAILED_CONTENT");
+  expect(paused.error).toContain("空报告");
+  expect(paused.activeJob).toBeNull();
+  expect(await runOneWritingJob(userId)).toBe(false);
+  expect(
+    await prisma.writingAttempt.findFirst({ where: { jobId } })
+  ).toMatchObject({ errorCode: "EMPTY_REVIEW", status: "RESPONSE_SAVED" });
+  const notice = (await read()).writingNotice!;
+  expect(notice.retryReview).toBe("全剧规划");
+  expect(notice.request?.action).toBe("resume");
+  await send({
+    message: writingRequestMessages.resume,
+    writingRequest: notice.request,
+  });
+  const retry = await state();
+  expect(retry.activeJob).toMatchObject({
+    action: "review",
+    artifactKind: "plan",
+    targetRevisionId: before.activeJob!.targetRevisionId,
+  });
+  const job = await prisma.writingJob.findUniqueOrThrow({
+    where: { id: retry.activeJob!.id },
+  });
+  expect(readWritingRevisionJob(job.snapshot).directorGuidance?.advice).toBe(
+    advice
+  );
+});
 it("模型直接要求开写但需求未展示，只给一张卡，点击立即提交", async () => {
   const { send, state, card } = await showBrief();
   await send({
@@ -1568,7 +1844,6 @@ it("读稿三次失败停下，只允许原作者重新读稿；删除工作区�
 import { resolveScene } from "@/services/screenplay/scene-range";
 import { decideScene } from "@/services/screenplay/scene-edit";
 import { scriptThread } from "@/services/director/script-thread";
-import { runOneWritingJob } from "@/services/screenplay/worker";
 import { editWritingArtifact } from "@/services/screenplay/store";
 import {
   readWritingHistory,

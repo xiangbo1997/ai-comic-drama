@@ -13,6 +13,11 @@ import type { AgentWritingRequest } from "@/lib/creation-conversation";
 import { readCreationRun } from "../creation-agent";
 import {
   editWritingArtifact,
+  findRecheckedReview,
+  readWritingRevisionJob,
+  computeWritingDependencies,
+  saveRecheckedReview,
+  snapshotWritingWorkspace,
   enqueueWritingJob,
   lockWritingWorkspace,
   confirmAndStartWriting,
@@ -78,6 +83,7 @@ type WritingAuthority = {
   revisionInstruction?: string;
   revisionAdvice?: string;
   retryCandidateId?: string;
+  recoveryJobId?: string;
   episode?: number;
   thread?: string;
   sessionId?: string;
@@ -355,9 +361,89 @@ async function writeDirectorTool(
         };
   };
   const expectedVersion = draft.version;
-  const { directorGuidance } = options;
+  let { directorGuidance } = options;
+  const failed = draft.jobs[0];
+  const retryReview =
+    failed?.status === "FAILED_CONTENT" &&
+    (failed.action === "review" || failed.action === "final_review") &&
+    !failed.reviewCandidateRevisionId;
+  // 只从当前稿紧邻的同轮失败任务取回建议。新委托中的明确建议优先。
+  if (
+    retryReview &&
+    !directorGuidance &&
+    name !== "revise_script" &&
+    draft.artifacts.some(
+      (a) =>
+        a.kind === failed.artifactKind &&
+        a.unitKey === failed.unitKey &&
+        a.revisionId === failed.targetRevisionId &&
+        !a.stale
+    )
+  ) {
+    const previous = await db.writingJob.findFirst({
+      where: {
+        id: failed.id,
+        userId,
+        workspaceId,
+        status: "FAILED_CONTENT",
+        stopRequestedAt: null,
+        runEpoch: draft.runEpoch,
+        baseVersion: draft.version - 2,
+        dependenciesHash: computeWritingDependencies(
+          draft,
+          failed.artifactKind,
+          failed.unitKey
+        ),
+      },
+      select: { snapshot: true },
+    });
+    if (previous)
+      directorGuidance = readWritingRevisionJob(
+        previous.snapshot
+      ).directorGuidance;
+  }
   const idempotencyKey = `director-${name}:${workspaceId}:${draft.version}:${draft.runEpoch}`;
 
+  // 恢复和写作入队共用版本锁与会话回执，任一步冲突都回滚，不能退回付费重审。
+  if (options.recoveryJobId || (retryReview && name !== "revise_script")) {
+    const saved = await findRecheckedReview(db, userId, draft);
+    if (options.recoveryJobId && saved?.jobId !== options.recoveryJobId)
+      return conflict("审核回执已变化，未重新提交审核。请刷新后核对。");
+    if (saved) {
+      const next = saved.continuation;
+      if (
+        !next ||
+        draft.budgetLimit - draft.budgetUsed <
+          (next.action === "revise" ? 2 : 1)
+      )
+        return {
+          ...base,
+          status: "blocked",
+          failure: "已有可恢复的报告，请先保存报告并核对意见与剩余额度。",
+        };
+      await saveRecheckedReview(db, workspaceId, saved);
+      const restored = await snapshotWritingWorkspace(db, userId, workspaceId);
+      const step = nextWritingStep(writingWorkflowSnapshot(restored));
+      if (
+        !step ||
+        step.action !== next.action ||
+        step.artifactKind !== next.artifactKind ||
+        step.unitKey !== next.unitKey
+      )
+        return conflict("写作下一步已有变化，未重新提交审核。请刷新后核对。");
+      return submitted(
+        await enqueueWritingJob(db, userId, workspaceId, {
+          ...step,
+          expectedVersion: restored.version,
+          idempotencyKey,
+          auto: true,
+          directorContinuation: true,
+          directorGuidance: directorGuidance ?? saved.guidance,
+          preserveScript: preserveWritingUnit(restored, step.unitKey),
+        })
+      );
+    }
+  }
   if (
     name === "start_writing" &&
     idea &&
