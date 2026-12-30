@@ -1,3 +1,8 @@
+import { seedJudgment } from "./episode-judgment";
+vi.mock("@/services/ai", async (original) => ({
+  ...(await original<typeof import("@/services/ai")>()),
+  chatCompletion: vi.fn(),
+}));
 import { randomUUID } from "node:crypto";
 import { afterAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -397,7 +402,13 @@ it("画布默认只核算保留项，补图使用四栏人物、普通场景和�
     )
   );
   const read = () => readCreationConversation(user.id, thread);
-  // 旧作品已有候选图却没有提取回执，打开画布即可得到与核价相同的筛选范围。
+  await seedJudgment(user.id, (await read()).run!.writingWorkspaceId!, 1, [
+    ["character", "阿梅", "image"],
+    ["character", "广播员", "describe"],
+    ["location", "站台", "image"],
+    ["prop", "车票", "image"],
+    ["prop", "纸杯", "describe"],
+  ]);
   const cup = await prisma.libraryAssetVariant.findFirstOrThrow({
     where: {
       userId: user.id,

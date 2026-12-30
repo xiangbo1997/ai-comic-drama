@@ -24,7 +24,8 @@ export type PlanAction = {
 export async function episodePlan(
   userId: string,
   run: CreationRun,
-  request?: PlanAction
+  request?: PlanAction,
+  projects?: string[]
 ) {
   const workspaceId = run.writingWorkspaceId ?? run.result?.screenplayId;
   if (!workspaceId) throw new SourceConflict();
@@ -51,8 +52,34 @@ export async function episodePlan(
       summary: "请指定要调整的集数和资产名称。",
       ready: false,
     };
+  if (projects && projects.length !== run.result?.episodes.length)
+    throw new SourceConflict();
+  const artifacts = await prisma.writingArtifact.findMany({
+    where: { workspaceId, kind: "script" },
+    select: { unitKey: true, currentRevision: { select: { text: true } } },
+  });
   for (const unit of units) {
+    if (
+      !artifacts.some(
+        (a) => a.unitKey === unit.key && a.currentRevision?.text.trim()
+      )
+    ) {
+      lines.push("已跳过第" + unit.order + "集，正文尚未写完。");
+      continue;
+    }
     const d = await readEpisodeSource(userId, workspaceId, unit.order);
+    if (projects) {
+      const project = projects[unit.order - 1];
+      if (!project) throw new SourceConflict();
+      const { assertSeriesSource } = await import("../creation-series-source");
+      await assertSeriesSource(
+        userId,
+        run,
+        unit.order,
+        project,
+        d.source.revisionId
+      );
+    }
     sources.push(d.source);
     let list =
       request?.action === "judge"
@@ -91,6 +118,8 @@ export async function episodePlan(
       d.source.revisionNumber +
       (d.source.boardId ? " · 分镜 v" + d.source.version : " · 仅正文");
     lines.push(label);
+    if (list.rejected)
+      lines.push("已去掉 " + list.rejected + " 项无法核对的引文或判断。");
     if (list.status !== "ready") {
       ready = false;
       lines.push(
@@ -112,7 +141,9 @@ export async function episodePlan(
           " " +
           item.appearances
             .slice(0, 3)
-            .map((a) => a.shot + "「" + a.quote + "」")
+            .map(
+              (a) => (list.labels?.[a.shot] ?? "原文") + "「" + a.quote + "」"
+            )
             .join(" ")
       );
     }
@@ -123,12 +154,13 @@ export async function episodePlan(
           ? "「" +
               request.name +
               "」在 " +
-              evidence.key +
+              evidence.label +
               " 有画面依据，当前清单没有该项的判断。可指定加入。"
           : "没有找到「" + request.name + "」的对应画面原句，不能据此建议出图。"
       );
     }
   }
+  ready &&= sources.length > 0;
   return {
     decisions,
     selectedAssetIds: ready

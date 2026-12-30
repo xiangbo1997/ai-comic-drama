@@ -38,7 +38,10 @@ import { locationIdentity } from "@/lib/assets/subject-evidence";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
 import { type TimedDocument, type TimedEpisode } from "@/lib/timed-storyboard";
-import { videoBoardAssetRequests } from "@/lib/video-board-import-assets";
+import { episodeAssetRequests } from "./episode-assets";
+import { episodeList } from "./assets/episode-list";
+import { readEpisodeSource } from "./assets/episode-source";
+import type { EpisodeItem } from "@/lib/assets/episode-list";
 import { getUserVideoConfig } from "@/lib/ai-config";
 import {
   assetCandidateHash,
@@ -90,9 +93,11 @@ async function proposeImages(
   userId: string,
   episode: TimedEpisode,
   assets: Assets,
-  db: Prisma.TransactionClient
+  db: Prisma.TransactionClient,
+  items: EpisodeItem[],
+  aliases: ReadonlyMap<string, string>
 ) {
-  const requests = videoBoardAssetRequests([episode]);
+  const requests = episodeAssetRequests(episode, items, aliases);
   const unique = [
     ...new Map(requests.flat().map((r) => [r.kind + ":" + r.name, r])).values(),
   ];
@@ -345,6 +350,16 @@ export async function directEpisodeVideo(
     return { text: `第 ${episode} 集已保存分镜，尚未开始生成视频。` };
   if (!prior && intent.episodeVideoHash) return { text: changed };
   await verifyDirectorSource(userId, doc);
+  const basis = await readEpisodeSource(userId, workspaceId, episode);
+  if (basis.source.boardId !== source.id) return { text: pendingSource };
+  const list = await episodeList(userId, basis);
+  if (!status && list.status !== "ready")
+    return {
+      text:
+        list.error ??
+        "本集资产清单待更新，请先在资产页更新本集清单，再核对参考图。未扣费。",
+      href: "/asset-creation",
+    };
   const assets = await creationAssets(userId, run);
   const assetIds = new Set(assets.map((a) => a.id));
   const style = episodeStyle(run.brief.style, doc.screenplay.style);
@@ -445,7 +460,14 @@ export async function directEpisodeVideo(
   if (intent.episodeAssetHash && prior && !recover) return { text: changed };
   let beforeBind: ((tx: Prisma.TransactionClient) => Promise<void>) | undefined;
   if (!prior || recover) {
-    const plan = await proposeImages(userId, lookup, assets, prisma);
+    const plan = await proposeImages(
+      userId,
+      lookup,
+      assets,
+      prisma,
+      list.items,
+      aliases
+    );
     if (plan.blocked.length)
       return {
         text: `第 ${episode} 集的${plan.blocked.join("、")}需要核对参考图版本、审核或原任务回执。请在资产库处理后继续，未扣费。`,
@@ -457,6 +479,7 @@ export async function directEpisodeVideo(
         source.id,
         episode,
         base.command,
+        list.version,
         recover,
         [...aliases].sort(),
         value,
@@ -477,7 +500,7 @@ export async function directEpisodeVideo(
       intent.previewOnly;
     if (needsConfirmation && !intent.episodeAssetHash) {
       const requested = new Set(
-        videoBoardAssetRequests([board])
+        episodeAssetRequests(board, list.items)
           .flat()
           .filter((x) => x.kind === "character")
           .map((x) => x.name)
@@ -517,8 +540,10 @@ export async function directEpisodeVideo(
         for (const id of plan.pending.map((p) => p.assetId).sort())
           await lockAsset(tx, userId, id);
         if (
-          fingerprint(await proposeImages(userId, lookup, assets, tx)) !==
-          intent.episodeAssetHash
+          (await episodeList(userId, basis, tx)).version !== list.version ||
+          fingerprint(
+            await proposeImages(userId, lookup, assets, tx, list.items, aliases)
+          ) !== intent.episodeAssetHash
         )
           throw new Error(changed);
         for (const p of plan.pending) {

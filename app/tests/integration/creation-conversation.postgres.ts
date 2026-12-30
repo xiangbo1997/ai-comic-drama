@@ -299,8 +299,6 @@ it("从第9集分镜承接10集，持久回读正文绑定、画布资产及作�
       edit: { shot: 1, field: "dialogue", value: "七天后，我收房。" },
     },
     { intent: "production_status", episode: 10, view: "rough-cut" },
-    { intent: "asset_images", scope: "selected" },
-    { intent: "confirm_quote" },
   ])
     classify.mockResolvedValueOnce(
       JSON.stringify({ ...decision, confidence: 0.99 })
@@ -459,6 +457,23 @@ it("从第9集分镜承接10集，持久回读正文绑定、画布资产及作�
       selectedModel: "gpt-image-2",
     },
   });
+  const { seedJudgment } = await import("./episode-judgment");
+  for (let ep = 1; ep <= 10; ep++)
+    await seedJudgment(owner.id, result.screenplayId!, ep, [
+      ["character", "林桂芳", "image"],
+      ["location", "调解室", "image"],
+    ]);
+  classify
+    .mockResolvedValueOnce(
+      JSON.stringify({
+        intent: "asset_images",
+        scope: "selected",
+        confidence: 0.99,
+      })
+    )
+    .mockResolvedValueOnce(
+      JSON.stringify({ intent: "confirm_quote", confidence: 0.99 })
+    );
   const assets = {
     thread: row.id,
     requestId: randomUUID(),
@@ -734,6 +749,32 @@ it("画布写入：原讨论稿可无模型原文保存，拒绝跨项目、跨�
     include: { currentRevision: true },
   });
   expect(saved.currentRevision?.text).toBe(canvasText);
+  const { readEpisodeSource } =
+    await import("@/services/assets/episode-source");
+  const source = await readEpisodeSource(
+    userId,
+    view.run!.writingWorkspaceId!,
+    1
+  );
+  classify.mockResolvedValueOnce(
+    JSON.stringify({
+      items: [
+        {
+          name: "车票",
+          kind: "prop",
+          method: "track",
+          reason: "推动剧情",
+          appearances: [
+            {
+              shot: source.shots.find((s) => s.visible.includes("车票"))!.key,
+              quote: "皱巴巴的车票",
+            },
+          ],
+        },
+      ],
+    })
+  );
+  await planCreationAssets(userId, view.run!, undefined, { action: "judge" });
   const ticket = async () =>
     (await planCreationAssets(userId, view.run!)).decisions.find(
       (d) => d.name === "车票"
@@ -743,7 +784,8 @@ it("画布写入：原讨论稿可无模型原文保存，拒绝跨项目、跨�
     where: { id: saved.currentRevision!.id },
     data: { text: "## 第一场 雪夜\n小雪：我不走了。" },
   });
-  expect(await ticket()).toMatchObject({ selected: false, occurrences: 0 });
+  expect(await ticket()).toBeUndefined();
+  expect((await planCreationAssets(userId, view.run!)).ready).toBe(false);
   expect(await prisma.libraryAssetPlan.count({ where: { userId } })).toBe(0);
 });
 

@@ -92,6 +92,8 @@ export type QualityReview = {
   error: string | null;
 };
 export type QualityData = {
+  sourceIssue?: string;
+  changedShots?: string[];
   evidence?: import("./video-board").EpisodeBoardSource["evidence"];
   reviews: QualityReview[];
   timelineVersion: number;

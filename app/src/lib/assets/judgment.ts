@@ -23,7 +23,11 @@ const Item = z.object({
     .min(1)
     .max(500),
 });
-export function decideAssets(raw: string, shots: Evidence[]) {
+export function decideAssets(
+  raw: string,
+  shots: Evidence[],
+  rejected: string[] = []
+) {
   const items = z
     .object({ items: z.array(z.unknown()).max(400) })
     .parse(
@@ -35,7 +39,10 @@ export function decideAssets(raw: string, shots: Evidence[]) {
   const decisions = new Map<string, EpisodeItem>();
   for (const row of items) {
     const item = Item.safeParse(row).data;
-    if (!item) continue;
+    if (!item) {
+      rejected.push("items." + items.indexOf(row));
+      continue;
+    }
     const { name, kind, method, reason } = item;
     const valid = item.appearances.filter(({ shot, quote }) => {
       const s = sources.get(shot);
@@ -74,7 +81,10 @@ export function decideAssets(raw: string, shots: Evidence[]) {
         s.originals.some((o) => o.includes(quote) && s.visible.includes(label))
       );
     });
-    if (!valid.length) continue;
+    if (!valid.length) {
+      rejected.push(name);
+      continue;
+    }
     const id = assetIdentity(kind, name);
     const old = decisions.get(id);
     const appearances = [
@@ -89,6 +99,7 @@ export function decideAssets(raw: string, shots: Evidence[]) {
     const chosen = old && old.method !== method ? "check" : method;
     decisions.set(id, {
       id,
+      aliases: item.aliases,
       name,
       kind,
       method: chosen,

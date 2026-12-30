@@ -753,6 +753,29 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
       },
     });
     const first = (await revisions())[0];
+    const { readEpisodeSource } =
+      await import("@/services/assets/episode-source");
+    const { judgeEpisode } = await import("@/services/assets/episode-list");
+    const basis = await readEpisodeSource(userId, workspace.id, 4);
+    vi.mocked(chatCompletion).mockResolvedValueOnce(
+      JSON.stringify({
+        items: [
+          {
+            name: "母亲",
+            kind: "character",
+            method: "image",
+            reason: "前后保持身份",
+            appearances: [
+              {
+                shot: basis.shots.find((s) => s.visible.includes("母亲"))?.key,
+                quote: "母亲",
+              },
+            ],
+          },
+        ],
+      })
+    );
+    expect((await judgeEpisode(userId, basis)).status).toBe("ready");
     const imported = await openEpisodeWorkbench(
       userId,
       "standalone:script-" + script.currentRevisionId,

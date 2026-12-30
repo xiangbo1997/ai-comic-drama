@@ -32,6 +32,14 @@ import {
 const testSession = vi.hoisted(() => ({ user: { id: "" } }));
 vi.mock("@/lib/auth", () => ({ auth: async () => testSession }));
 const classify = vi.hoisted(() => vi.fn());
+const modelConfig = vi.hoisted(() =>
+  vi.fn(
+    async (): Promise<{ model: string; configId: string } | null> => ({
+      model: "test",
+      configId: "test",
+    })
+  )
+);
 const judge = vi.hoisted(() =>
   vi.fn(async () =>
     JSON.stringify({
@@ -43,7 +51,7 @@ const judge = vi.hoisted(() =>
 );
 vi.mock("@/lib/ai-config", async (original) => ({
   ...(await original<typeof import("@/lib/ai-config")>()),
-  getUserLLMConfig: async () => ({ model: "test", configId: "test" }),
+  getUserLLMConfig: modelConfig,
 }));
 vi.mock("@/services/ai", async (original) => ({
   ...(await original<typeof import("@/services/ai")>()),
@@ -940,8 +948,13 @@ it("登记超时照常讨论；已有展示凭证也不能未经确认开写", a
       .mockRejectedValueOnce(Error("timeout"))
       .mockRejectedValueOnce(Error("timeout"));
     classify.mockClear().mockResolvedValueOnce(answer);
-    await send({ message });
-    expect((await read()).turns.at(-1)?.receipt?.text).toContain(answer);
+    await send({ message }, message === "动手写" ? "failed" : "ready");
+    const reply = (await read()).turns.at(-1)?.receipt;
+    expect(reply?.text).toContain(answer);
+    if (message === "动手写") {
+      expect(reply?.text).toMatch(/^这次还没有开始写.*超时/);
+      expect(reply?.retryDecision).toBe(true);
+    } else expect(reply?.retryDecision).toBeFalsy();
     expect(classify).toHaveBeenCalledTimes(1);
   }
   expect((await state()).activeJob).toBeNull();
@@ -1449,6 +1462,23 @@ it("新会话先给单集方案，只有同会话按钮能把原话和方案送�
     .toBe(true);
   expect((await read()).run).toBeNull();
   expect(classify).toHaveBeenCalledTimes(1);
+  judge.mockResolvedValueOnce(
+    JSON.stringify({ mode: "discuss", scope: "writing", doneWhen: "解释道具" })
+  );
+  classify
+    .mockResolvedValueOnce(
+      JSON.stringify({ intent: "discussion", confidence: 1 })
+    )
+    .mockResolvedValueOnce("旧表是姐妹共有的。");
+  await submitCreationTurn(userId, {
+    thread,
+    sessionId,
+    message: "为什么要用旧表？",
+    requestId: randomUUID(),
+  });
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt?.text)
+    .toContain("旧表是姐妹");
   const write = {
     message: "按这个写成剧本",
     proposalTurnId: requestId,
@@ -1636,4 +1666,70 @@ it("导演接续手动作业从骨架开始也逐集保护已有正文", async (
   const a = (await state()).artifacts.find((a) => a.kind === "script");
   expect(a?.candidate?.text).toBeTruthy();
   expect(a?.text).toBe(original);
+});
+
+it("多集故事按钮保留最近一份方案的集数和原话，更新后拒绝旧方案", async () => {
+  const { userId } = await setup();
+  const thread = "new-" + randomUUID(),
+    sessionId = randomUUID();
+  const read = () => readCreationConversation(userId, thread, sessionId);
+  const proposal = async (title: string) => {
+    const requestId = randomUUID();
+    judge.mockResolvedValueOnce(
+      JSON.stringify({
+        mode: "discuss",
+        scope: "writing",
+        doneWhen: "三集故事",
+        episodeCount: 3,
+        storyIdea: true,
+      })
+    );
+    classify.mockResolvedValueOnce(
+      "《" +
+        title +
+        "》\n第一集她卖掉钟表，第二集姐姐从当铺买回来，第三集姐妹在修表铺见面，把钟表摆进橱窗，门外的父亲停下脚步。"
+    );
+    await submitCreationTurn(userId, {
+      thread,
+      sessionId,
+      message: "请想一个三集故事，每集两分钟。",
+      requestId,
+    });
+    await expect
+      .poll(
+        async () =>
+          (await read()).turns.find((t) => t.id === requestId)?.receipt
+            ?.storyProposal,
+        { timeout: 5000 }
+      )
+      .toBe(true);
+    return requestId;
+  };
+  const old = await proposal("旧表"),
+    next = await proposal("当铺");
+  const write = (proposalTurnId: string) =>
+    submitCreationTurn(userId, {
+      thread,
+      sessionId,
+      message: "按这个写成剧本",
+      requestId: randomUUID(),
+      proposalTurnId,
+    });
+  await expect(write(old)).rejects.toThrow("方案已更新");
+  modelConfig.mockResolvedValueOnce(null);
+  await write(next);
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.status, { timeout: 5000 })
+    .toBe("failed");
+  const retry = (await read()).turns.at(-1)!;
+  expect(retry.receipt?.retryDecision).toBe(true);
+  expect(retry.proposalTurnId).toBe(next);
+  await write(retry.proposalTurnId!);
+  await expect
+    .poll(async () => (await read()).run?.brief.episodeCount, { timeout: 5000 })
+    .toBe(3);
+  expect((await read()).run?.brief.requirements).toContain("《当铺》");
+  await expect
+    .poll(async () => (await read()).turns.at(-1)?.receipt?.writingJobId)
+    .toBeTruthy();
 });

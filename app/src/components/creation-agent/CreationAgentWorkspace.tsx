@@ -1970,7 +1970,9 @@ function AccountWorkspace({
                             </button>
                           ))}
                         {turn.receipt.storyProposal &&
-                          actionable?.id === turn.id &&
+                          snapshot.turns.findLast(
+                            (t) => t.receipt?.storyProposal
+                          )?.id === turn.id &&
                           !run && (
                             <button
                               type="button"
@@ -2001,7 +2003,16 @@ function AccountWorkspace({
                               className="mt-2 block min-h-10 rounded-md border border-zinc-600 px-3"
                               disabled={pending || sending || !!readError}
                               onClick={() =>
-                                void send(turn.retryMessage ?? turn.message)
+                                void send(
+                                  turn.retryMessage ?? turn.message,
+                                  undefined,
+                                  undefined,
+                                  undefined,
+                                  undefined,
+                                  undefined,
+                                  undefined,
+                                  turn.proposalTurnId
+                                )
                               }
                             >
                               {activeMessage ===

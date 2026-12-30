@@ -239,7 +239,7 @@ export async function readQuality(
   const basis = reviewSource
     ? await reviewSource(userId, projectId, prisma)
     : undefined;
-  if (basis?.sourceIssue) throw new WritingHttpError(basis.sourceIssue, 409);
+
   const reviews = await prisma.$queryRaw<
     QualityReview[]
   >`SELECT id,kind,"targetId",status,"inputHash","contentHash",report,decision,error,"createdAt" FROM "VideoQualityReview" WHERE "userId"=${userId} AND "projectId"=${projectId} ORDER BY "createdAt" DESC,id DESC LIMIT 500`;
@@ -247,7 +247,13 @@ export async function readQuality(
     { operationId: string }[]
   >`SELECT "operationId" FROM "VideoBoardAdoption" WHERE "projectId"=${projectId} AND "userId"=${userId} AND receipt->>'version'=${String(timeline.version)} AND receipt ? 'before' LIMIT 1`;
   return {
-    ...(basis?.evidence ? { evidence: basis.evidence } : {}),
+    ...(basis?.evidence
+      ? {
+          evidence: basis.evidence,
+          sourceIssue: basis.sourceIssue,
+          changedShots: basis.changedShots,
+        }
+      : {}),
     reviews,
     timelineVersion: timeline.version,
     clips: timeline.clips.map((c) => ({

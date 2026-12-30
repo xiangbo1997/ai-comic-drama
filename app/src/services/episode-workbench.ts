@@ -254,7 +254,8 @@ export async function openEpisodeWorkbench(
         rawCards,
         tx,
         agent?.assetIds,
-        list?.status === "ready" ? list.items : undefined
+        list?.status === "ready" ? list.items : list ? [] : undefined,
+        agent?.aliases
       );
       const segments = episode.scenes.flatMap((scene) => scene.segments);
       const originals = agent

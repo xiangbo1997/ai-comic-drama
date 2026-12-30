@@ -1,8 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
 import { getUserLLMConfig } from "@/lib/ai-config";
-import { chatCompletion } from "../ai";
-
+import { randomUUID } from "node:crypto";
 import {
   assetIdentity,
   imageMethod,
@@ -26,6 +25,7 @@ type Result = {
   items: EpisodeItem[];
   changes: string[];
   hashes: Record<string, string>;
+  rejected?: number;
 };
 type Choices = { items: EpisodeItem[]; confirmed?: string };
 const keys = (userId: string, d: Source) => {
@@ -166,7 +166,6 @@ export async function episodeList(
       method: "reuse",
       selected: true,
       reason: "分镜已绑定参考，保留现有档案。",
-      manual: true,
       shots: [],
       appearances: [],
       score: 0,
@@ -185,13 +184,52 @@ export async function episodeList(
       ? d.shots
           .filter(
             (s) =>
+              s.assetIds?.includes(found.assetId) ||
               s.references?.some((r) => r.assetId === found.assetId) ||
               s.screen?.some((r) => r.assetId === found.assetId)
           )
           .map((s) => s.key)
       : [];
+    // 引文证明判断依据，出现范围还要覆盖未被引用的交接、场景与手工参考。
+    const names = [i.name, ...(i.aliases ?? [])];
+    const shots = d.shots
+      .filter((s) => {
+        if (
+          i.appearances.some((a) => a.shot === s.key) ||
+          referenced.includes(s.key)
+        )
+          return true;
+        const states = [s.before, s.after];
+        const facts =
+          i.kind === "character"
+            ? [
+                ...(s.characters ?? []),
+                ...(s.previous ?? []).flatMap((p) =>
+                  p.holders.map((h) => h.name)
+                ),
+                ...states.flatMap((v) => [
+                  ...(v?.people ?? []).map((p) => p.name),
+                  ...(v?.props ?? []).flatMap((p) =>
+                    p.holders.map((h) => h.name)
+                  ),
+                ]),
+              ]
+            : i.kind === "location"
+              ? [s.location]
+              : [
+                  ...(s.objects ?? []),
+                  ...(s.previous ?? []).map((p) => p.name),
+                  ...(s.screen ?? []).map((x) => x.prop),
+                  ...(s.references ?? []).map((x) => x.name),
+                  ...states.flatMap((v) => (v?.props ?? []).map((p) => p.name)),
+                ];
+        return names.some((n) => facts.includes(n) || s.visible.includes(n));
+      })
+      .map((s) => s.key);
     return {
       ...i,
+      shots,
+      occurrences: shots.length,
       assetId: found?.assetId,
       mediaId: found?.mediaId,
       approved: found?.approved,
@@ -204,6 +242,8 @@ export async function episodeList(
     Date.now() - (task.startedAt ?? task.updatedAt).getTime() > 360000;
   return {
     source: d.source,
+    rejected: result?.rejected,
+    labels: Object.fromEntries(d.shots.map((s) => [s.key, s.label ?? "原文"])),
     status: !task
       ? "pending"
       : task.status === "COMPLETED"
@@ -218,12 +258,14 @@ export async function episodeList(
     ),
     confirmed: choices?.confirmed === version,
     error: timeout
-      ? "文字判断结果不明，请核对原调用，系统不会自动重发。"
+      ? "文字判断超时，可重新判断本集。"
       : (task?.error ?? undefined),
     notes: d.shots.flatMap((s) =>
       forShot(items, s.key)
         .filter((i) => !i.image)
-        .map((i) => s.key + " · " + i.name + " · " + i.method + "，" + i.reason)
+        .map(
+          (i) => s.label + " · " + i.name + " · " + i.method + "，" + i.reason
+        )
     ),
   };
 }
@@ -233,18 +275,35 @@ export function reconcile(
   affected?: string[]
 ) {
   const prior = new Map(before.map((i) => [i.id, i]));
-  const after = new Map<string, EpisodeItem>();
-  if (affected)
-    for (const i of before)
-      if (!i.shots.some((k) => affected.includes(k))) after.set(i.id, i);
+  const after = new Map(prior);
   for (const i of current) {
+    const p = prior.get(i.id);
+    // 复判不确定时不能撤销已采用的处理方式。
     if (
-      affected &&
-      !i.shots.some((k) => affected.includes(k)) &&
-      !prior.get(i.id)?.shots.some((k) => affected.includes(k))
+      p?.selected &&
+      !i.selected &&
+      (i.method !== "describe" || !i.reason.trim())
     )
       continue;
-    after.set(i.id, i);
+    if (
+      affected &&
+      ![...i.shots, ...(p?.shots ?? [])].some((k) => affected.includes(k))
+    )
+      continue;
+    if (!p || !affected) {
+      after.set(i.id, i);
+      continue;
+    }
+    const appearances = [
+      ...new Map(
+        [
+          ...p.appearances.filter((a) => !affected.includes(a.shot)),
+          ...i.appearances,
+        ].map((a) => [a.shot + "\n" + a.quote, a])
+      ).values(),
+    ];
+    const shots = [...new Set(appearances.map((a) => a.shot))];
+    after.set(i.id, { ...i, appearances, shots, occurrences: shots.length });
   }
   const changes: string[] = [];
   for (const [id, i] of after) {
@@ -261,8 +320,6 @@ export function reconcile(
           i.name
       );
   }
-  for (const [id, i] of prior)
-    if (!after.has(id)) changes.push("去掉 · " + i.name);
   return { items: [...after.values()], changes };
 }
 export async function judgeEpisode(
@@ -271,13 +328,39 @@ export async function judgeEpisode(
   config?: NonNullable<Awaited<ReturnType<typeof getUserLLMConfig>>>,
   retry = false
 ) {
+  // 画板和审片只读已保存的清单，不应加载模型预算或调用适配器。
+  const { directorText, DirectorTextError, textFailureReceipt } =
+    await import("../director/text-call");
   const { family, id } = keys(userId, d);
+  const ticket = randomUUID();
+  const input = json({
+    kind: "episode_asset_judgment",
+    family,
+    userId,
+    source: d.source,
+    ticket,
+  });
+  const owned = {
+    id,
+    status: "PROCESSING" as const,
+    input: { path: ["ticket"], equals: ticket },
+  };
   const claim = retry
     ? await prisma.generationTask.updateMany({
-        where: { id, status: "FAILED" },
+        where: {
+          id,
+          OR: [
+            { status: "FAILED" },
+            {
+              status: "PROCESSING",
+              startedAt: { lt: new Date(Date.now() - 360000) },
+            },
+          ],
+        },
         data: {
           status: "PROCESSING",
           startedAt: new Date(),
+          input,
           error: null,
           completedAt: null,
         },
@@ -290,12 +373,7 @@ export async function judgeEpisode(
             type: "SCRIPT_PARSE",
             status: "PROCESSING",
             startedAt: new Date(),
-            input: json({
-              kind: "episode_asset_judgment",
-              family,
-              userId,
-              source: d.source,
-            }),
+            input,
           },
         ],
       });
@@ -319,7 +397,8 @@ export async function judgeEpisode(
           ...new Set([...Object.keys(hashes), ...Object.keys(previous.hashes)]),
         ].filter((k) => previous.hashes[k] !== hashes[k])
       : undefined;
-    let current: EpisodeItem[] = [];
+    let current: EpisodeItem[] = [],
+      rejected: string[] = [];
     if (!affected || affected.length) {
       const model =
         config ?? (await getUserLLMConfig(userId, d.configId, d.modelId));
@@ -338,39 +417,65 @@ export async function judgeEpisode(
         })),
       });
       submitted = true;
-      const raw = await chatCompletion(messages, {
-        config: model,
-        temperature: 0.1,
-        maxTokens: 16000,
-        disableRetries: true,
-        redactObservability: true,
-        timeoutMs: 300000,
-      });
-      current = decideAssets(raw, d.shots);
+      current = await directorText(
+        "assets",
+        model,
+        messages,
+        (raw) => {
+          rejected = [];
+          const rows = decideAssets(raw, d.shots, rejected);
+          if (!rows.length && rejected.length)
+            throw new DirectorTextError("invalid_schema", [
+              "引文",
+              ...rejected.slice(0, 10),
+            ]);
+          return rows;
+        },
+        { userId, requestId: id, remaining: 330000 }
+      );
     }
     const result = {
       ...reconcile(previous?.items ?? [], current, affected),
       hashes,
+      rejected: rejected.length,
     };
-    await prisma.generationTask.update({
-      where: { id },
+    // 旧建议可以保留，失效的镜头编号与原句不能冒充当前证据。
+    for (const item of result.items) {
+      item.appearances = item.appearances.filter((a) =>
+        d.shots.some(
+          (s) =>
+            s.key === a.shot &&
+            (s.visible.includes(a.quote) ||
+              s.originals.some((o) => o.includes(a.quote)) ||
+              JSON.stringify(s.dialogue ?? []).includes(a.quote))
+        )
+      );
+      item.shots = [...new Set(item.appearances.map((a) => a.shot))];
+      item.occurrences = item.shots.length;
+    }
+    await prisma.generationTask.updateMany({
+      where: owned,
       data: {
         status: "COMPLETED",
         output: json(result),
         completedAt: new Date(),
       },
     });
-  } catch {
+  } catch (error) {
     if (!submitted)
       await prisma.generationTask.deleteMany({
-        where: { id, status: "PROCESSING" },
+        where: owned,
       });
     else
-      await prisma.generationTask.update({
-        where: { id },
+      await prisma.generationTask.updateMany({
+        where: owned,
         data: {
           status: "FAILED",
-          error: "文字判断未取得可核对的结果，请核对原调用后重试。",
+          error:
+            error instanceof DirectorTextError && error.fields.includes("引文")
+              ? "模型引文与镜头原句不符，纠正后仍无有效依据。请重新判断本集。"
+              : textFailureReceipt(error).text.split("。")[0] +
+                "。请重新判断本集。",
           completedAt: new Date(),
         },
       });

@@ -183,7 +183,7 @@ function classify(intent: string, fields = {}) {
     JSON.stringify({ intent, confidence: 0.99, ...fields })
   );
 }
-async function send(message: string, extra = {}) {
+async function send(message: string, extra = {}, expected = "COMPLETED") {
   mocks.turn.mockResolvedValue({
     input: {
       userId: "owner",
@@ -195,7 +195,7 @@ async function send(message: string, extra = {}) {
   });
   await runCreationTurn("turn");
   const { data } = mocks.write.mock.calls.at(-1)![0];
-  expect(data.status).toBe("COMPLETED");
+  expect(data.status).toBe(expected);
   return data.output as {
     receipt: CreationReceipt;
     goal?: CreationIntent;
@@ -230,6 +230,7 @@ beforeEach(() => {
     decisions: [
       {
         id: "decision-character",
+        method: "image",
         assetId: "asset-character",
         kind: "character",
         name: "林桂芳",
@@ -241,10 +242,11 @@ beforeEach(() => {
       },
       {
         id: "decision-prop",
+        method: "track",
         assetId: "asset-prop",
         kind: "prop",
         name: "纸杯",
-        selected: false,
+        selected: true,
         score: 0,
         occurrences: 1,
         shots: ["1-2"],
@@ -704,9 +706,10 @@ describe("主 Agent 对话衔接", () => {
         mocks.decision.mockResolvedValue(failure);
       else mocks.decision.mockRejectedValue(failure);
       mocks.chat.mockResolvedValue("让姐姐把手里的钟表递给妹妹。");
-      const { receipt } = await send("先查一查，再把这集写完。");
+      const { receipt } = await send("先查一查，再把这集写完。", {}, "FAILED");
       expect(receipt.text).toContain("递给妹妹");
-      expect(receipt.retryDecision).toBeUndefined();
+      expect(receipt.retryDecision).toBe(true);
+      expect(receipt.text).toMatch(/^这次还没有开始写/u);
       expect(mocks.decision).toHaveBeenCalledTimes(2);
       if (hint)
         expect(mocks.decision.mock.calls[1][0][0].content).toContain(hint);
@@ -747,6 +750,23 @@ describe("主 Agent 对话衔接", () => {
     expect(mocks.decision.mock.calls[1][0][0].content).toContain("intent");
     expect(mocks.decision).toHaveBeenCalledTimes(2);
   });
+  it("首轮讨论创意但需要查资料，经过意图判断只搜索一次", async () => {
+    mocks.goal.mockResolvedValue(
+      JSON.stringify({
+        mode: "discuss",
+        scope: "writing",
+        doneWhen: "查资料后提出方案",
+      })
+    );
+    mocks.decision.mockResolvedValue(
+      '{"intent":"discussion","confidence":1,"search":"topics"}'
+    );
+    mocks.search.mockResolvedValue({ answer: "报道", sources: [] });
+    mocks.searchConfig.mockResolvedValue({ model: "search" });
+    mocks.chat.mockResolvedValue("女儿收到一副旧表带。");
+    await send("先查热点再写家庭故事方案", { thread: "new" });
+    expect(mocks.search).toHaveBeenCalledTimes(1);
+  });
   it("主文字模型连续限流切换同账号已验证备用，搜索只发生一次", async () => {
     mocks.resolveConfig.mockImplementation(async (_user, id) =>
       id === "config"
@@ -761,6 +781,7 @@ describe("主 Agent 对话衔接", () => {
     mocks.chat
       .mockRejectedValueOnce(Error("429"))
       .mockRejectedValueOnce(Error("429"))
+      .mockResolvedValueOnce("OK")
       .mockResolvedValueOnce("女儿收到一副旧表带。");
     const { receipt } = await send("查查热点，对这个故事提个建议", {
       thread: "new",
@@ -769,6 +790,7 @@ describe("主 Agent 对话衔接", () => {
     expect(mocks.chat.mock.calls.map(([, o]) => o.model)).toEqual([
       "main",
       "main",
+      "backup",
       "backup",
     ]);
     expect(mocks.search).toHaveBeenCalledTimes(1);
@@ -817,14 +839,15 @@ describe("主 Agent 对话衔接", () => {
     expect(mocks.search.mock.calls[0][1]).not.toMatch(/林桂芳|雨水/u);
     expect(mocks.chat).toHaveBeenCalledTimes(2);
     const [[first, options], [second, retry]] = mocks.chat.mock.calls;
-    expect(options).toMatchObject({ maxTokens: 16384, timeoutMs: 480_000 });
+    expect(options.maxTokens).toBe(16384);
+    expect(options.timeoutMs).toBeLessThan(300000);
     expect(retry).toMatchObject({
       maxTokens: 32768,
       model: "main",
       stream: true,
       redactObservability: true,
     });
-    expect(retry.timeoutMs).toBe(480_000);
+    expect(retry.timeoutMs).toBeLessThanOrEqual(options.timeoutMs);
     expect(second[0].content).not.toBe(first[0].content);
     expect(second[1]).toEqual(first[1]);
     expect(JSON.parse(second[1].content)).toMatchObject({
@@ -847,26 +870,35 @@ describe("主 Agent 对话衔接", () => {
   ])("按本轮要求决定讨论预算 %s", async (message, maxTokens, timeoutMs) => {
     mocks.chat.mockResolvedValue("完整回答");
     await send(message, { thread: "new" });
-    expect(mocks.chat.mock.calls[0][1]).toMatchObject({ maxTokens, timeoutMs });
+    const options = mocks.chat.mock.calls[0][1];
+    expect(options.maxTokens).toBe(maxTokens);
+    expect(options.timeoutMs).toBeGreaterThan(0);
+    expect(options.timeoutMs).toBeLessThan(Math.min(timeoutMs, 300000));
   });
 
-  it("全剧讨论的第二次请求有独立时间和输出预算，先核实任务仍归当前进程", async () => {
+  it("全剧讨论的第二次请求共用总时间，独立输出预算，先核实任务仍归当前进程", async () => {
     mocks.chat
       .mockRejectedValueOnce(truncated(32768))
       .mockResolvedValueOnce("完整规划");
     await send("讨论全剧逐集规划", { thread: "new" });
     expect(mocks.chat.mock.calls[1][1]).toMatchObject({
       maxTokens: 65536,
-      timeoutMs: 600000,
       disableRetries: true,
     });
     const renewals = mocks.write.mock.calls.filter(
       ([call]) => call.data.updatedAt
     );
-    expect(renewals).toHaveLength(4);
-    expect(renewals.shift()![0].data.output.turnGoal.mode).toBe("discuss");
-    expect(renewals[0][0].data.output.activity).toContain("分析");
-    expect(renewals[2][0].where).toMatchObject({
+    expect(mocks.chat.mock.calls[1][1].timeoutMs).toBeLessThanOrEqual(
+      mocks.chat.mock.calls[0][1].timeoutMs
+    );
+    expect(
+      renewals.some(([c]) => c.data.output?.turnGoal?.mode === "discuss")
+    ).toBe(true);
+    expect(
+      renewals.some(([c]) => c.data.output?.activity?.includes("分析"))
+    ).toBe(true);
+    expect(renewals.at(-1)![0].data.output.activity).toContain("第 2 次尝试");
+    expect(renewals.at(-1)![0].where).toMatchObject({
       id: "turn",
       status: "PROCESSING",
       output: { path: ["claim"], equals: expect.any(String) },
@@ -1276,7 +1308,6 @@ describe("主 Agent 对话衔接", () => {
     const [messages, options] = mocks.chat.mock.calls[0];
     expect(options).toMatchObject({
       model: "current",
-      timeoutMs: 300_000,
       stream: true,
       redactObservability: true,
     });
@@ -2394,7 +2425,12 @@ describe("主 Agent 对话衔接", () => {
     const successor = reviewedSuccessor();
     classify("asset_analysis");
     const { receipt } = await send("我要提取资产");
-    expect(mocks.assetPlan).toHaveBeenCalledWith("owner", successor);
+    expect(mocks.assetPlan).toHaveBeenCalledWith(
+      "owner",
+      successor,
+      undefined,
+      expect.objectContaining({ action: "explain" })
+    );
     expect(receipt.text).toContain("第 47 版");
     expect(mocks.decision).toHaveBeenCalledTimes(1);
     expect(mocks.single).not.toHaveBeenCalled();
@@ -2408,7 +2444,12 @@ describe("主 Agent 对话衔接", () => {
     const planned = await send("资产提取 Agent 分析一下");
     expect(planned.receipt.text).toContain("未建档");
     expect(planned.receipt.decisions).toHaveLength(2);
-    expect(mocks.assetPlan).toHaveBeenCalledWith("owner", ready);
+    expect(mocks.assetPlan).toHaveBeenCalledWith(
+      "owner",
+      ready,
+      undefined,
+      expect.objectContaining({ action: "explain" })
+    );
     expect(mocks.single).not.toHaveBeenCalled();
 
     mocks.history.mockResolvedValue([
@@ -2450,7 +2491,12 @@ it("从当前制作副本重新提取。只有绑定计划编号的核价操作�
   });
   classify("asset_analysis");
   await send("确认，但是是不是资产太多了，能重新提取一下资产吗");
-  expect(mocks.assetPlan).toHaveBeenCalledWith("owner", ready, ["copy"]);
+  expect(mocks.assetPlan).toHaveBeenCalledWith(
+    "owner",
+    ready,
+    ["copy"],
+    expect.objectContaining({ action: "explain" })
+  );
   expect(mocks.series).not.toHaveBeenCalled();
   await send("重新提取资产并核价", { seriesId: "series" });
   expect(mocks.series).toHaveBeenCalledExactlyOnceWith("owner", ready, {

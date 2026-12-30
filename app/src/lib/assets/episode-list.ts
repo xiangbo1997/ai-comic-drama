@@ -14,6 +14,7 @@ export type EpisodeItem = AssetDecision & {
   method: Treatment;
   appearances: EvidenceRef[];
   manual?: boolean;
+  aliases?: string[];
   mediaId?: string;
   approved?: boolean;
   referenced?: string[];
@@ -37,6 +38,8 @@ export type EpisodeList = {
   version: string;
   error?: string;
   notes?: string[];
+  labels?: Record<string, string>;
+  rejected?: number;
 };
 export const imageMethod = (method: Treatment) =>
   method === "image" || method === "reuse";

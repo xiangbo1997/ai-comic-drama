@@ -17,6 +17,7 @@ export type ContinuityShot = {
  * 进入当前作品资产库时存在，缺少它的略过项仍然保留，方便用户核对原稿。
  */
 export type AssetDecision = {
+  method?: import("./episode-list").Treatment;
   id: string;
   assetId?: string;
   kind: "character" | "location" | "prop";

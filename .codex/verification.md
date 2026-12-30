@@ -4778,3 +4778,21 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 完整 PostgreSQL 测试：64 套件、453 项通过。
 - 类型检查、差异空白检查和变更文件 ESLint 通过。所有新判断使用模拟文字模型，没有图片或视频生成任务。
 - 浏览器截图：`/mnt/data/assets-1440.png`、`/mnt/data/assets-375.png`。样例提示词：`/mnt/data/STEP2_ASSET_PROMPT.txt`。
+
+## 2026-12-30 step2-storyboard-edit
+
+基线 5aa8971 已与远端及服务核对。先复现并修复资产与对话链路，独立空库测试和发布后再做分镜修订、统一拆镜与节拍估时。发布保留上版构建用于回退。
+第一段先行回归。隔离库 55555，改产品前定向 6 例全部复现，见 /tmp/board/red。覆盖漏镜、复判丢项、补图走旧判断、引文全错空成功、重领失败、授权失败缺提示。
+
+- 定向测试。授权失败状态应为 failed 并保留只读答复。旧测试对时间、上一轮方案和分数决策的预期改为核对共享总时限、当前方案、模拟判断落库与图片准入。导演对话 157 项通过，连载与制作 37 项通过。追加了多集和不可用备用模型探测，完整回归见下。
+- 初次类型检查与 PostgreSQL 同时运行造成主机内存压力，终止本次类型检查，改为串行。再检查发现失败类型需先收窄为 unavailable，已修复。首轮格式与 ESLint 检查通过。隔离测试库的真实文字调用用模拟替代。
+- board1 首轮全量发现 timed-storyboard-director-prompts 与 video-board-voice 的模拟导出不全。普通已加载的 4522 个断言通过，未把该轮算作通过。停止该轮 PostgreSQL，改为只有判断清单时才加载模型适配器，并保留提示词测试模块的原始导出。独立重试方案和语音套件加载后开始全量 board1b，55558 与 55559 均为新建空库。
+- 通过类型检查。第 1 段在部署前验证远端仍为 5aa8971，部署后在线检查 health 的版本和三个服务，失败则切回备份产物。
+
+本阶段全量结果 board1b，两个测试命令均先显式设置 DATABASE_URL。
+ Test Files  417 passed (417)
+      Tests  4528 passed (4528)
+   Duration  174.21s (transform 27.27s, setup 4.88s, import 129.64s, tests 96.45s, environment 70ms)
+ Test Files  64 passed (64)
+      Tests  460 passed (460)
+   Duration  466.94s (transform 16.82s, setup 0ms, import 90.88s, tests 360.46s, environment 10ms)

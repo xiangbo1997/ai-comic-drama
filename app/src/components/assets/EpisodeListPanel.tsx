@@ -187,6 +187,9 @@ export function EpisodeListPanel({
         </p>
       )}
       {message && <p role="status">{message}</p>}
+      {!!list.rejected && (
+        <p>已去掉 {list.rejected} 项无法核对的引文或判断。</p>
+      )}
       {!!list.changes.length && (
         <details>
           <summary className="cursor-pointer text-xs">
@@ -220,7 +223,11 @@ export function EpisodeListPanel({
               )}
               {i.approved && <span>已审核</span>}
               {!!i.referenced?.length && (
-                <span title={i.referenced.join("、")}>本镜已引用</span>
+                <span
+                  title={i.referenced.map((k) => list.labels?.[k]).join("、")}
+                >
+                  本镜已引用
+                </span>
               )}
               <select
                 className={ASSET_INPUT + " ml-auto w-auto max-w-full"}
@@ -246,7 +253,10 @@ export function EpisodeListPanel({
             <div className="space-y-1 border-l-2 pl-3 text-xs leading-5 break-words">
               {i.appearances.slice(0, 2).map((a) => (
                 <p key={a.shot + a.quote}>
-                  <span className="text-muted-foreground">{a.shot}</span>　「
+                  <span className="text-muted-foreground">
+                    {list.labels?.[a.shot] ?? "原文"}
+                  </span>
+                  　「
                   {a.quote}」
                 </p>
               ))}
@@ -258,7 +268,7 @@ export function EpisodeListPanel({
                 </summary>
                 {i.appearances.slice(2).map((a) => (
                   <p key={a.shot + a.quote}>
-                    {a.shot}「{a.quote}」
+                    {list.labels?.[a.shot] ?? "原文"}「{a.quote}」
                   </p>
                 ))}
               </details>

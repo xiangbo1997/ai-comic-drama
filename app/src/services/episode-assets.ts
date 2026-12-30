@@ -144,15 +144,12 @@ export function assertEpisodeAsset({
     );
 }
 
-export async function bindEpisodeAssets(
-  userId: string,
+export function episodeAssetRequests(
   episode: TimedEpisode,
-  cards: VideoBoardCard[],
-  tx: Prisma.TransactionClient,
-  assetIds?: ReadonlySet<string>,
-  items?: EpisodeItem[]
+  items?: EpisodeItem[],
+  aliases?: ReadonlyMap<string, string>
 ) {
-  const segments = items
+  return items
     ? episode.scenes.flatMap((scene) =>
         scene.segments.map((segment) => {
           const keys = segment.shots.map((s) =>
@@ -173,7 +170,10 @@ export async function bindEpisodeAssets(
                         s.direction?.characters.some((c) => c.name === i.name)
                     )))
             )
-            .map(({ name, kind }) => ({ kind, name }));
+            .map(({ name, kind }) => ({
+              kind,
+              name: kind === "character" ? (aliases?.get(name) ?? name) : name,
+            }));
           // 作者手工绑定只追加，不受自动推荐的删除影响。
           for (const binding of scene.propAssets ?? [])
             if (
@@ -191,6 +191,17 @@ export async function bindEpisodeAssets(
         })
       )
     : videoBoardAssetRequests([episode]);
+}
+export async function bindEpisodeAssets(
+  userId: string,
+  episode: TimedEpisode,
+  cards: VideoBoardCard[],
+  tx: Prisma.TransactionClient,
+  assetIds?: ReadonlySet<string>,
+  items?: EpisodeItem[],
+  aliases?: ReadonlyMap<string, string>
+) {
+  const segments = episodeAssetRequests(episode, items, aliases);
   if (segments.length !== cards.length)
     throw new WritingHttpError("制作段与片段数量不一致，请重新核对分镜。", 409);
   const matches = await personalStoryboardReferences(

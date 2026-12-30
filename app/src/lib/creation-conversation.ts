@@ -212,6 +212,7 @@ export type CreationTurn = {
   choicesExpired?: boolean;
   /** 续答失败时保留实际发送的短指令，编辑时还原完整问题。 */
   retryMessage?: string;
+  proposalTurnId?: string;
   status: "queued" | "processing" | "ready" | "failed";
   longRunning?: boolean;
   elapsedMinutes?: number;

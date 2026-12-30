@@ -88,7 +88,8 @@ export function textFailureReceipt(error: unknown) {
 }
 async function alternate(
   userId: string | undefined,
-  primary: AIServiceConfig | null
+  primary: AIServiceConfig | null,
+  until: number
 ) {
   if (!userId || !primary?.configId) return null;
   const entry = await prisma.userAIConfig.findFirst({
@@ -102,12 +103,43 @@ async function alternate(
     orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
     select: { id: true },
   });
-  return entry && entry.id !== primary.configId
-    ? getUserLLMConfig(userId, entry.id)
-    : null;
+  if (!entry || entry.id === primary.configId || until - Date.now() < 2000)
+    return null;
+  const backup = await getUserLLMConfig(userId, entry.id);
+  if (!backup || backup.configId === primary.configId) return null;
+  try {
+    const probe = await chatCompletion(
+      [{ role: "user", content: "仅回复 OK" }],
+      {
+        config: backup,
+        model: backup.model,
+        stream: backup.protocol === "openai",
+        maxTokens: 256,
+        timeoutMs: Math.min(10000, until - Date.now() - 500),
+        disableRetries: true,
+        redactObservability: true,
+      }
+    );
+    if (!probe?.trim()) throw Error("empty");
+    return backup;
+  } catch (error) {
+    log.warn("跳过不可用的备用文字模型", {
+      configId: entry.id,
+      model: backup.model,
+      reason: textFailure(error).reason,
+      status:
+        (error as { status?: number })?.status ??
+        (error instanceof Error
+          ? error.message.match(/\b[45]\d\d\b/u)?.[0]
+          : undefined),
+    });
+    return null;
+  }
 }
 // 只重试纯文字调用。回执落库、工具动作、联网查询不进入重试体。
-type TextOptions = {
+export type TextOptions = {
+  deadline?: number;
+  report?: (activity: string) => Promise<void>;
   userId?: string;
   requestId?: string;
   remaining?: number;
@@ -115,7 +147,7 @@ type TextOptions = {
   beforeAttempt?: () => Promise<void>;
 };
 export async function directorText<T>(
-  stage: "goal" | "intent" | "reply",
+  stage: "goal" | "intent" | "reply" | "assets",
   primary: AIServiceConfig | null,
   messages: LLMMessage[],
   parse: (raw: string) => T,
@@ -134,14 +166,18 @@ export async function directorText<T>(
     failure = new DirectorTextError("provider"),
     correction = "";
   let limit: CreationRetry | undefined;
-  const until =
-    Date.now() + (options.remaining ?? (stage === "reply" ? Infinity : 95000));
+  const until = Math.min(
+    options.deadline ?? Infinity,
+    Date.now() + (options.remaining ?? (stage === "reply" ? 300000 : 95000))
+  );
   // 结构错误只纠正一次，第二次仍不合格就返回只读对话。连接错误才切换服务。
   let skipRetry = false;
   for (const attempt of [1, 2, 3]) {
     if (attempt === 2 && skipRetry) continue;
     if (attempt === 3) {
-      const backup = await alternate(options.userId, primary).catch(() => null);
+      const backup = await alternate(options.userId, primary, until).catch(
+        () => null
+      );
       if (!backup) break;
       primaryReason = failure.reason;
       config = backup;
@@ -149,21 +185,33 @@ export async function directorText<T>(
     }
     await options.beforeAttempt?.();
     const started = Date.now();
-    if (until - started < 1200) break;
+    if (until - started < 1200) {
+      failure = new DirectorTextError("timeout");
+      break;
+    }
+    await options.report?.(
+      "正在等待文字模型 · 第 " +
+        attempt +
+        " 次尝试 · " +
+        (attempt === 3 ? "已换备用模型" : "主模型，未换备用")
+    );
     const maxTokens = options.depth
       ? creationMaxTokens(config, options.depth, limit)
       : Math.min(
           config.maxOutputTokens ?? Infinity,
           typeof limit === "number" ? limit : Infinity,
-          (stage === "reply" ? 8192 : 3072) * (limit === "truncated" ? 2 : 1)
+          (stage === "assets" ? 16000 : stage === "reply" ? 8192 : 3072) *
+            (limit === "truncated" ? 2 : 1)
         );
     const timeout = options.depth
       ? budgets[options.depth].timeoutMs
-      : stage === "reply"
-        ? 180000
-        : stage === "goal"
-          ? 30000
-          : 29000;
+      : stage === "assets"
+        ? 150000
+        : stage === "reply"
+          ? 180000
+          : stage === "goal"
+            ? 30000
+            : 29000;
     const trace = {
       stage,
       requestId: options.requestId,
@@ -186,7 +234,8 @@ export async function directorText<T>(
           config,
           model: config.model,
           maxTokens,
-          timeoutMs: Math.min(timeout, until - started - 200),
+          ...(stage === "assets" && { temperature: 0.1 }),
+          timeoutMs: Math.max(1, Math.min(timeout, until - Date.now() - 200)),
           stream: config.protocol === "openai",
           disableRetries: true,
           redactObservability: true,
@@ -231,6 +280,9 @@ export async function directorText<T>(
             ? "上次不是完整 JSON，只返回一个完整 JSON 对象。"
             : "上次字段类型、取值或权限不符合约束：" +
               failure.fields.join("、") +
+              (stage === "assets"
+                ? "。仅引用已提供镜头对应的逐字原句和正确 key，校对主体名称。"
+                : "") +
               "。按上方字段约束纠正，不确定的可选字段请省略。";
       } else skipRetry = true;
     }

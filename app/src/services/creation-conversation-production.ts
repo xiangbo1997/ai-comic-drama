@@ -1008,9 +1008,20 @@ export async function performCreationCommand(
         ?.map((k) => ({ character: "人物", location: "场景", prop: "道具" })[k])
         .join("、") ??
       "共享资产";
-    const selectedIds = intent.allSharedAssets
+    let selectedIds = intent.allSharedAssets
       ? undefined
       : new Set(intent.assetDecisionIds ?? []);
+    if (intent.allSharedAssets && workingRun.writingWorkspaceId) {
+      const { planCreationAssets } =
+        await import("./agents/asset-extraction-agent");
+      const list = await planCreationAssets(userId, workingRun);
+      if (!list.ready) return { text: list.summary + " 未提交出图。" };
+      selectedIds = new Set(list.selectedAssetIds);
+      if (byName?.length && assets.some((a) => !selectedIds!.has(a.id)))
+        return {
+          text: "选中的档案未列为出设定图或沿用已有图，请先核对本集清单。未提交出图。",
+        };
+    }
     // 先按方案缩小要读取的集合，空方案不回退到完整资产库。
     const targetsInScope = selectedIds
       ? assets.filter((a) => selectedIds.has(a.id))

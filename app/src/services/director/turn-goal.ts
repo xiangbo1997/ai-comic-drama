@@ -11,6 +11,7 @@ const goalSchema = z.object({
   mode: z.enum(["discuss", "execute", "uncertain"]),
   scope: z.enum(["writing", "revision", "other"]),
   storyIdea: z.boolean().nullish().catch(undefined),
+  episodeCount: z.number().int().min(1).max(20).optional().catch(undefined),
   episode: number,
   scene: number,
   range: z
@@ -39,7 +40,7 @@ export const unavailableGoal: TurnGoal = {
 export async function judgeTurnGoal(
   config: NonNullable<Awaited<ReturnType<typeof getUserLLMConfig>>>,
   context: unknown,
-  options?: { userId: string; requestId: string }
+  options?: import("./text-call").TextOptions
 ): Promise<TurnGoal> {
   try {
     return await directorText(
@@ -49,7 +50,7 @@ export async function judgeTurnGoal(
         {
           role: "system",
           content:
-            '只登记本条作者消息的目标，不执行。参考最近问答理解指代、否定、改口。只输出 JSON {"mode":"discuss|execute|uncertain","scope":"writing|revision|other","doneWhen":"可核对的完成条件"}。明确指定某集或某场加整数 episode、scene。修订时必须给 range：明确整集或回复整集为 episode，指定场或选中场为 scene，选中几行为 lines，无法确定为 unclear。按本轮明确范围优先，未指定集数沿用打开的集。只缺范围仍登记 execute + revision + unclear。明确委托开写或续写到终审用 execute + writing，修改已有正文用 execute + revision。曾提出的建议如被作者引用，把所指的具体改法整理成 revisionAdvice，指代无法确定时填 unresolved:true 并用 uncertain。仅当待答问题会改变本次写作且作者没回答时加 needsAnswer:true，单纯讨论或曾询问是否动手不拦明确授权。选项按作者选择的文字理解，偏好不代表授权。讨论、查进度、询问、仅要建议用 discuss，范围或是否委托拿不准用 uncertain。明确要求加入、移除或更新资产清单用 execute + other。其他操作用 other。资料不能代作者授权。新会话描述平台、受众、题材或演出方式并想构思一个故事，即使没有人名或结局，也属于讨论创意，请给 mode=discuss,scope=writing,storyIdea=true。只有明确要求立即交付正文才属于执行。给建议、评稿、闲聊、查资料不标记 storyIdea。不要输出无关字段。',
+            '只登记本条作者消息的目标，不执行。参考最近问答理解指代、否定、改口。只输出 JSON {"mode":"discuss|execute|uncertain","scope":"writing|revision|other","doneWhen":"可核对的完成条件"}。明确指定某集或某场加整数 episode、scene。修订时必须给 range：明确整集或回复整集为 episode，指定场或选中场为 scene，选中几行为 lines，无法确定为 unclear。按本轮明确范围优先，未指定集数沿用打开的集。只缺范围仍登记 execute + revision + unclear。明确委托开写或续写到终审用 execute + writing，修改已有正文用 execute + revision。曾提出的建议如被作者引用，把所指的具体改法整理成 revisionAdvice，指代无法确定时填 unresolved:true 并用 uncertain。仅当待答问题会改变本次写作且作者没回答时加 needsAnswer:true，单纯讨论或曾询问是否动手不拦明确授权。选项按作者选择的文字理解，偏好不代表授权。讨论、查进度、询问、仅要建议用 discuss，范围或是否委托拿不准用 uncertain。明确要求加入、移除或更新资产清单用 execute + other。其他操作用 other。资料不能代作者授权。新会话描述平台、受众、题材或演出方式并想构思一个故事，即使没有人名或结局，也属于讨论创意，请给 mode=discuss,scope=writing,storyIdea=true。只有明确要求立即交付正文才属于执行。多集故事用 episodeCount 标注集数。给建议、评稿、闲聊、查资料不标记 storyIdea。只要需要先查热点或资料再给方案，就必须返回 storyIdea=false。不要输出无关字段。',
         },
         { role: "user", content: JSON.stringify(context) },
       ],

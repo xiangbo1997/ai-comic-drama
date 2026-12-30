@@ -179,6 +179,21 @@ export async function readEpisodeSource(
       receipt.evidence.episode,
       db
     );
+    if (d.source.boardId !== receipt.revisionId) {
+      const old = receipt.evidence.shots;
+      const current = d.shots;
+      const changed = [
+        ...old.filter(
+          (a) => !current.some((b) => a.key === b.key && a.hash === b.hash)
+        ),
+        ...current.filter((a) => !old.some((b) => a.key === b.key)),
+      ];
+      return {
+        ...receipt,
+        changedShots: [...new Set(changed.map((s) => s.label ?? "原镜头"))],
+        sourceIssue: "分镜版本待核对，已有片段按原分镜拍摄。生成前请核对新版。",
+      };
+    }
     const list = await episodeList(userId, d, db);
     return {
       ...receipt,
@@ -192,8 +207,7 @@ export async function readEpisodeSource(
   } catch {
     return {
       ...receipt,
-      evidence: undefined,
-      assetNotes: [],
+
       sourceIssue: pendingSource,
     };
   }

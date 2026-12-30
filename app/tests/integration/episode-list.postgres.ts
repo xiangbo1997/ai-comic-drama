@@ -38,7 +38,7 @@ vi.mock("@/services/ai", async (importOriginal) => ({
 }));
 vi.mock("@/lib/ai-config", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ai-config")>()),
-  getUserLLMConfig: async () => ({ model: "mock" }),
+  getUserLLMConfig: async () => ({ model: "mock", protocol: "openai" }),
 }));
 beforeEach(() => {
   vi.stubEnv("UNIFIED_ASSETS_ENABLED", "true");
@@ -195,8 +195,12 @@ it("独立分镜、导演、清单与画板共享正文和摘要，围裙交接�
   );
   expect(updated.source.digest).not.toBe(d.source.digest);
   expect(await director()).toMatchObject(updated.source);
-  expect((await basis())?.evidence).toMatchObject(updated.source);
-  expect((await basis())?.evidence?.shots[2].handover).toContain("儿子左手");
+  expect((await basis())?.evidence).toMatchObject(d.source);
+  expect((await basis())?.changedShots).toContain("第1场第3镜");
+  const { readQuality } = await import("@/services/video-quality");
+  const quality = await readQuality(c.userId, video.projectId);
+  expect(quality.evidence?.version).toBe(2);
+  expect(quality.changedShots).toContain("第1场第3镜");
   expect((await basis())?.sourceIssue).toContain("待核对");
   expect((await episodeList(c.userId, updated)).source).toEqual(updated.source);
 });
@@ -281,6 +285,7 @@ it("同版并发、对话和资产清单共用一次判断，复判保留作者�
   const result = await episodeList(userId, d);
   expect(plan.decisions).toEqual(result.items);
   expect(plan.selectedAssetIds).toEqual([assetId]);
+  expect(result.items.find((i) => i.assetId === assetId)?.manual).toBeFalsy();
   expect(model).toHaveBeenCalledTimes(1);
   const author = await changeList(userId, c.id, 1, result.version, {
     name: "老照片",
@@ -346,3 +351,135 @@ it("关闭导演的手动作业，浏览器清单待更新、文字判断、确�
   }
   expect(model).toHaveBeenCalledTimes(1);
 }, 90000);
+
+it("漏引镜头仍按持有人配图和说明，不靠代词猜人物", async () => {
+  const c = await setup();
+  await c.save(2);
+  const d = await c.read();
+  mockList(d);
+  const shot = d.shots[2];
+  shot.visible = "她接过钥匙。";
+  shot.characters = [];
+  const result = await judgeEpisode(c.userId, d);
+  expect(result.items.find((i) => i.name === "母亲")?.shots).toContain(
+    shot.key
+  );
+  expect(result.items.find((i) => i.name === "儿子")?.shots).toContain(
+    shot.key
+  );
+});
+it("复判未返回保留旧项，局部引用不覆盖其他镜头", async () => {
+  const c = await setup();
+  await c.save(2);
+  const d = await c.read();
+  mockList(d);
+  const before = (await judgeEpisode(c.userId, d)).items;
+  const { reconcile } = await import("@/services/assets/episode-list");
+  const a = before[0];
+  expect(reconcile(before, [], a.shots).items.map((i) => i.id)).toContain(a.id);
+  expect(
+    reconcile(before, [{ ...a, method: "check", selected: false }], a.shots)
+      .items[0].selected
+  ).toBe(true);
+  expect(
+    reconcile(
+      before,
+      [{ ...a, method: "describe", selected: false, reason: "交接已删" }],
+      a.shots
+    ).changes
+  ).toContain("去掉 · 围裙");
+  const more = { shot: "other", quote: "远处的围裙" };
+  expect(
+    reconcile([{ ...a, appearances: [...a.appearances, more] }], [a], a.shots)
+      .items[0].appearances
+  ).toContainEqual(more);
+});
+it("无参数补图和制作副本同样读取本集清单，跟踪叠字声音不可报价", async () => {
+  const c = await setup();
+  await c.save(2);
+  const d = await c.read();
+  mockList(d);
+  const list = await judgeEpisode(c.userId, d);
+  expect((await planCreationAssets(c.userId, c.run)).decisions).toEqual(
+    list.items
+  );
+  expect((await planCreationAssets(c.userId, c.run, ["foreign"])).ready).toBe(
+    false
+  );
+});
+it("引文全错流式纠正一次，仍无依据时显示失败", async () => {
+  const c = await setup();
+  await c.save(2);
+  const d = await c.read();
+  model.mockResolvedValue(
+    JSON.stringify({
+      items: [
+        {
+          kind: "prop",
+          name: "围裙",
+          method: "image",
+          reason: "重要",
+          appearances: [{ shot: d.shots[0].key, quote: "围裙飞走了" }],
+        },
+      ],
+    })
+  );
+  const list = await judgeEpisode(c.userId, d);
+  expect(list.status).toBe("failed");
+  expect(list.error).toContain("引文");
+  expect(model.mock.calls[0][1].stream).toBe(true);
+  expect(model).toHaveBeenCalledTimes(2);
+  expect(model.mock.calls[1][0][0].content).toContain("围裙");
+});
+it("失联判断可重领，迟到结果不能覆盖重试", async () => {
+  const c = await setup();
+  const d = await c.read();
+  let finish!: (text: string) => void;
+  model.mockImplementationOnce(
+    () =>
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      })
+  );
+  const late = judgeEpisode(c.userId, d);
+  await expect.poll(() => model.mock.calls.length).toBe(1);
+  await prisma.generationTask.updateMany({
+    where: {
+      id: { startsWith: "judgment-" },
+      input: { path: ["userId"], equals: c.userId },
+    },
+    data: { startedAt: new Date(Date.now() - 400000) },
+  });
+  mockList(d);
+  const latest = await judgeEpisode(c.userId, d, undefined, true);
+  finish('{"items":[]}');
+  await late;
+  expect(latest.status).toBe("ready");
+  expect((await episodeList(c.userId, d)).items).toHaveLength(4);
+});
+
+it("跳过未完成的集并保留已有清单，人物表以外的屏幕和字幕是画面证据", async () => {
+  const c = await setup();
+  const d = await c.read();
+  mockList(d);
+  await judgeEpisode(c.userId, d);
+  const unit = await prisma.writingUnit.findFirstOrThrow({
+    where: { workspaceId: c.id },
+  });
+  await prisma.writingUnit.create({
+    data: { ...unit, id: randomUUID(), order: 2, key: "episode-2" },
+  });
+  const plan = await planCreationAssets(c.userId, c.run);
+  expect(plan.summary).toContain("已跳过第2集");
+  expect(plan.decisions.length).toBe(4);
+  const { scriptShots } = await import("@/services/assets/episode-evidence");
+  const frames = scriptShots(
+    1,
+    "人物：母亲、女儿\n手机屏幕：转账失败\n字幕：三年后\n女儿：回家。"
+  );
+  expect(frames.slice(1).map((s) => s.visible)).toEqual([
+    "手机屏幕：转账失败",
+    "字幕：三年后",
+    "",
+  ]);
+});

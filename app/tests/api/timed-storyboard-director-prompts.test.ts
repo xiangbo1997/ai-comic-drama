@@ -52,7 +52,10 @@ vi.mock("@/lib/rate-limit", () => ({
   },
   rateLimitHeaders: () => ({}),
 }));
-vi.mock("@/services/ai", () => ({ chatCompletion: stub.complete }));
+vi.mock("@/services/ai", async (original) => ({
+  ...(await original<typeof import("@/services/ai")>()),
+  chatCompletion: stub.complete,
+}));
 
 const source = "第1集\n1-1 修理铺\n△林昭拿起裂开的木盒。\n林昭：别动它。";
 const base = buildTimedEpisode(

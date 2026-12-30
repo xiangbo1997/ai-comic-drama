@@ -359,6 +359,16 @@ export function VideoQualityPanel({
             >
               {busy === "refresh" ? "正在刷新记录…" : "刷新记录"}
             </Button>
+            {data?.evidence?.version && (
+              <span>拍摄依据 · 分镜 v{data.evidence.version}</span>
+            )}
+            {data?.sourceIssue && (
+              <p role="status">
+                {data.sourceIssue}
+                {!!data.changedShots?.length &&
+                  " 有变化或相接的镜头：" + data.changedShots.join("、")}
+              </p>
+            )}
             {data && <span>剪辑 v{data.timelineVersion}</span>}
             {!clips && onEdit && (
               <Button

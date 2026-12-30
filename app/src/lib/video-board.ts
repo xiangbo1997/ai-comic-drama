@@ -176,9 +176,16 @@ export type VideoBoardCard = z.infer<typeof videoBoardCardSchema>;
 export type VideoBoardSave = z.infer<typeof videoBoardSaveSchema>;
 export interface EpisodeBoardSource {
   evidence?: import("./assets/episode-list").Basis & {
-    shots: { key: string; focus?: string; handover?: string }[];
+    shots: {
+      key: string;
+      label?: string;
+      hash?: string;
+      focus?: string;
+      handover?: string;
+    }[];
   };
   sourceIssue?: string;
+  changedShots?: string[];
   assetNotes?: string[];
   preparation?: import("./director-preparation").DirectionChange[];
   segments?: {

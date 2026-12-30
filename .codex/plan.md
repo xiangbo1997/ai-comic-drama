@@ -3455,3 +3455,8 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 - [x] 资产页、导演和画板读取同一来源，模型按剧情判断保留、复用、跟踪、叠字、声音、描述或待核对。
 - [x] 加入手工增删和主图保留、同版幂等、受影响镜头复判、关闭 Agent 后手动作业和浏览器回归。
 - [x] 导出旧稿样例与完整提示词，完成类型、lint、普通全量和 PostgreSQL 全量测试。
+
+## 2026-12-30 step2-storyboard-edit
+
+基线 5aa8971 已与远端及服务核对。先复现并修复资产与对话链路，独立空库测试和发布后再做分镜修订、统一拆镜与节拍估时。发布保留上版构建用于回退。
+- 第一段已完成代码复核，执行 pnpm test 与 pnpm test:postgres 全量回归，全部通过后才合入。撤销时恢复发布前构建并用 git revert 撤销对应阶段。

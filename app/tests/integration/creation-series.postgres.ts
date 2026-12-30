@@ -1,3 +1,8 @@
+import { seedJudgment } from "./episode-judgment";
+vi.mock("@/services/ai", async (original) => ({
+  ...(await original<typeof import("@/services/ai")>()),
+  chatCompletion: vi.fn(),
+}));
 import { randomUUID } from "node:crypto";
 import { afterAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -172,6 +177,10 @@ async function fixture(count: number) {
     data: { output: { status: "ready", brief, result } },
   });
   const run = (await readCreationRun(owner.id, row.id))!;
+  for (let i = 1; i <= count; i++)
+    await seedJudgment(owner.id, result.screenplayId!, i, [
+      ["character", "阿青", "image"],
+    ]);
   return { user: owner.id, run };
 }
 async function until(id: string, user: string, runId: string, status: string) {
@@ -748,7 +757,10 @@ it("正常成片核价只筛选出镜引用，略过的档案保留原版本", a
     "awaiting_confirmation"
   );
   expect(quote.series?.assetDecisions).toContainEqual(
-    expect.objectContaining({ assetId: id, selected: false })
+    expect.objectContaining({ name: "阿青", selected: true })
+  );
+  expect(quote.series?.assetDecisions?.some((d) => d.assetId === id)).toBe(
+    false
   );
   expect(await prisma.libraryAsset.findUnique({ where: { id } })).toMatchObject(
     { version: 1, deletedAt: null }

@@ -1391,6 +1391,7 @@ export async function stepSeries(id: string) {
             state.episodes.map((ep) => ep.projectId!)
           );
           // 出镜筛选只决定本次制作引用，未选中的共享档案和图片仍归作者所有。
+          if (plan.ready === false) throw Error(plan.summary);
           state.assetDecisions = plan.decisions;
           state.assetPlanSummary = plan.summary;
           state.selectedAssetIds = plan.selectedAssetIds;
