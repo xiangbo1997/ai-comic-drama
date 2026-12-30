@@ -62,6 +62,7 @@ const exportOutputSchema = z.object({
   videoUrl: videoUrl.optional().catch(undefined),
   size: count.optional().catch(undefined),
   progress: z.number().optional().catch(undefined),
+  plannedDurationSec: z.number().nonnegative().optional().catch(undefined),
   renderPlanHash: hash.optional().catch(undefined),
   verification: verificationSchema.optional().catch(undefined),
 });
@@ -192,6 +193,17 @@ export function compileVideoExportManifest({
 }: VideoExportManifestInput): VideoExportManifest {
   const input = exportInputSchema.safeParse(exportTask?.input).data;
   const output = exportOutputSchema.safeParse(exportTask?.output).data;
+  const rawRenderPlan =
+    exportTask?.output && typeof exportTask.output === "object"
+      ? (exportTask.output as { renderPlan?: { durationMs?: unknown } })
+          .renderPlan
+      : undefined;
+  const plannedDurationSec =
+    typeof rawRenderPlan?.durationMs === "number" &&
+    Number.isFinite(rawRenderPlan.durationMs) &&
+    rawRenderPlan.durationMs >= 0
+      ? rawRenderPlan.durationMs / 1000
+      : undefined;
   const verification = output?.verification;
   const state =
     taskStatus.safeParse(exportTask?.status.toLowerCase()).data ?? "unknown";
@@ -325,6 +337,7 @@ export function compileVideoExportManifest({
     output: {
       ...(output?.videoUrl && { videoUrl: output.videoUrl }),
       ...(output?.size !== undefined && { size: output.size }),
+      ...(plannedDurationSec !== undefined && { plannedDurationSec }),
       contentHash: verification?.contentHash ?? null,
     },
     ...(verification && { verification }),
