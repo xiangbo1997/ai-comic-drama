@@ -81,6 +81,8 @@ async function renderClip(sourcePath: string, outputPath: string) {
     "ffmpeg",
     [
       "-y",
+      "-stream_loop",
+      "-1",
       "-i",
       sourcePath,
       "-t",
@@ -116,6 +118,7 @@ export async function createProductionProof(
       id: true,
       title: true,
       episodeNumber: true,
+      seriesId: true,
       generationParams: true,
     },
   });
@@ -124,27 +127,41 @@ export async function createProductionProof(
   // Prisma 7 的 adapter 类型在同一个 select 中展开一对多关系时会丢失
   // 关系字段的推断。分开读取既保留租户条件，也避免把过时客户端的关系
   // 类型传播到后面的证明内容。
-  const [projectCharacters, projectLocations, scenes] = await Promise.all([
-    prisma.projectCharacter.findMany({
-      where: { projectId },
-      select: { character: { select: { name: true } } },
-    }),
-    prisma.projectLocation.findMany({
-      where: { projectId },
-      select: { locationKey: true, description: true },
-      orderBy: { createdAt: "asc" },
-    }),
-    prisma.scene.findMany({
-      where: { projectId },
-      orderBy: { order: "asc" },
-      select: {
-        order: true,
-        description: true,
-        dialogue: true,
-        videoUrl: true,
-      },
-    }),
-  ]);
+  const [projectCharacters, projectLocations, scenes, episodeProjects] =
+    await Promise.all([
+      prisma.projectCharacter.findMany({
+        where: { projectId },
+        select: { character: { select: { name: true } } },
+      }),
+      prisma.projectLocation.findMany({
+        where: { projectId },
+        select: { locationKey: true, description: true },
+        orderBy: { createdAt: "asc" },
+      }),
+      prisma.scene.findMany({
+        where: { projectId },
+        orderBy: { order: "asc" },
+        select: {
+          order: true,
+          description: true,
+          dialogue: true,
+          videoUrl: true,
+        },
+      }),
+      project.seriesId
+        ? prisma.project.findMany({
+            where: { seriesId: project.seriesId, userId },
+            orderBy: [{ episodeNumber: "asc" }, { createdAt: "asc" }],
+            select: { title: true, episodeNumber: true, id: true },
+          })
+        : Promise.resolve([
+            {
+              id: project.id,
+              title: project.title,
+              episodeNumber: project.episodeNumber,
+            },
+          ]),
+    ]);
 
   const params =
     project.generationParams && typeof project.generationParams === "object"
@@ -172,6 +189,14 @@ export async function createProductionProof(
           .map((x) => x.locationKey || x.description || "未命名场景")
           .join("、")}`
       : "场景：未保存",
+    "",
+    "剧集表",
+    ...episodeProjects.map(
+      (episode) =>
+        `第 ${episode.episodeNumber ?? "未填写"} 集：${episode.title}${
+          episode.id === project.id ? "（当前作品）" : ""
+        }`
+    ),
     "",
     "分镜与提示词记录",
   ];
@@ -248,7 +273,7 @@ export async function createProductionProof(
 
     // 页数少时补足最短可提审时长，仍只使用真实记录和明确的静音说明。
     let currentDuration =
-      pages.length * pageDuration + segmentPaths.length * PROOF_CLIP_SECONDS;
+      pages.length * pageDuration + includedClipCount * PROOF_CLIP_SECONDS;
     let filler = 0;
     while (currentDuration < durationSec && filler < 40) {
       const fillerTextPath = path.join(dir, `${token}-filler-${filler}.txt`);

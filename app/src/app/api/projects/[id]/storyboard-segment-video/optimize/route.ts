@@ -75,7 +75,7 @@ export function POST(request: NextRequest, { params }: Context) {
               instruction:
                 body.instruction ||
                 "在不改变剧情的前提下，让镜头更容易交给视频模型执行。",
-              prompt: body.prompt,
+              prompt: safety.sanitizedText || body.prompt,
               shots: prepared.plan.shots.map(({ shot }) => ({
                 id: shot.id,
                 startMs: shot.startMs,

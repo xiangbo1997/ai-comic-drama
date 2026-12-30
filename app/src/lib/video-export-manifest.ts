@@ -105,6 +105,7 @@ export const videoExportManifestSchema = z
     output: z.object({
       videoUrl: videoUrl.optional(),
       size: count.optional(),
+      plannedDurationSec: z.number().nonnegative().optional(),
       contentHash: hash.nullable(),
     }),
     verification: verificationSchema.optional(),
