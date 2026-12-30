@@ -169,6 +169,31 @@ for (const width of [375, 1440])
       ).toHaveAttribute("href", "/screenplays/draft?stage=plan");
       data.writingNotice = {
         stage: "plan",
+        title: "全剧规划已核对，可继续写分集大纲",
+        text: "待核事项将带入后续写作，无需重审。",
+        continueStage: "分集大纲",
+        issues: [{ label: "后续核对", message: "旧表价值未确认" }],
+        request: {
+          action: "resume",
+          runId: "project",
+          workspaceId: "draft",
+          version: 7,
+          revisionId: "plan-3",
+          reviewId: "report-3",
+          jobId: "check-plan",
+        },
+      };
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: "继续写分集大纲" })
+      ).toBeEnabled();
+      await expect(
+        page.getByRole("button", {
+          name: /重新审核全剧规划|修订骨架并继续写作|恢复报告并继续写作/,
+        })
+      ).toHaveCount(0);
+      data.writingNotice = {
+        stage: "plan",
         title: "全剧规划审核报告未通过校验",
         text: "报告为空，重新审核会使用 1 次文字调用。",
         retryReview: "全剧规划",

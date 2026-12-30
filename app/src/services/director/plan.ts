@@ -158,6 +158,16 @@ export async function recordWritingEvent(
     const budget =
       draft.budgetUsed >= draft.budgetLimit || draft.error?.includes("预算");
     const currentJob = draft.jobs.find((j) => j.id === job.id);
+    const missing =
+      job.action !== "final_review" &&
+      draft.artifacts
+        .find(
+          (a) =>
+            a.kind === job.artifactKind &&
+            a.unitKey === currentJob?.unitKey &&
+            writingReviewMatchesArtifact(a)
+        )
+        ?.review?.dimensions.find((d) => d.status === "INSUFFICIENT_EVIDENCE");
     const candidate = draft.artifacts.some(
       (a) =>
         a.kind === job.artifactKind &&
@@ -216,25 +226,35 @@ export async function recordWritingEvent(
             : currentJob?.status === "FAILED_CONTENT"
               ? "任务已暂停。" +
                 (currentJob.error || "返回内容未通过校验，当前稿已保留。")
-              : repair
-                ? draft.budgetLimit - draft.budgetUsed < 2
-                  ? "需要补写情节，稿件已保留。修订和复审共需 2 次文字调用，请先核对预算。"
-                  : "已定位到需要补写的情节，原稿已保留。继续后会修订并复审新版。"
-                : skeletonReport && !canAdoptSkeletonRepair(skeletonReport)
-                  ? "复审仍有待解决的问题，原稿和候选均已保留。请按复审意见继续修订。"
-                  : candidate
-                    ? "已保留修订候选，原稿未变。请在剧本页核对并决定是否采用。"
-                    : budget
-                      ? "已停下，文字调用额度不足。请核对累计上限后再继续。"
-                      : draft.status === "failed"
-                        ? "任务失败。请在剧本页核对模型配置与任务记录后重试。"
-                        : reviewIssue
-                          ? "审核仍需处理。" +
-                            reviewIssue.message +
-                            " 建议" +
-                            reviewIssue.proposedChange +
-                            " 请核对当前稿件。"
-                          : "审核还缺少可核对的依据。已保留稿件，请打开本次审核查看详情。");
+              : draft.directorStructureCheck
+                ? budget
+                  ? "已核对本版结构，剩余文字额度不足。稿件和待核事项已保留。"
+                  : "已核对本版起因、行动和结果。后续核对事项已保留，可以继续写作。"
+                : repair
+                  ? draft.budgetLimit - draft.budgetUsed < 2
+                    ? "需要补写情节，稿件已保留。修订和复审共需 2 次文字调用，请先核对预算。"
+                    : "已定位到需要补写的情节，原稿已保留。继续后会修订并复审新版。"
+                  : skeletonReport && !canAdoptSkeletonRepair(skeletonReport)
+                    ? "复审仍有待解决的问题，原稿和候选均已保留。请按复审意见继续修订。"
+                    : candidate
+                      ? "已保留修订候选，原稿未变。请在剧本页核对并决定是否采用。"
+                      : budget
+                        ? "已停下，文字调用额度不足。请核对累计上限后再继续。"
+                        : draft.status === "failed"
+                          ? "任务失败。请在剧本页核对模型配置与任务记录后重试。"
+                          : reviewIssue
+                            ? "审核仍需处理。" +
+                              reviewIssue.message +
+                              " 建议" +
+                              reviewIssue.proposedChange +
+                              " 请核对当前稿件。"
+                            : missing
+                              ? "的“" +
+                                missing.label +
+                                "”缺少依据。" +
+                                missing.reason +
+                                " 请打开本版审核查看详情。"
+                              : "审核还缺少可核对的依据。已保留稿件，请打开本次审核查看详情。");
     const eventId = await event(
       db,
       id,

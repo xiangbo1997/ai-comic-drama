@@ -1,4 +1,10 @@
-import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
+import {
+  STORY_DOCTOR_DIMENSIONS,
+  WritingOutlineZ,
+  WritingBeatsZ,
+  writingReviewMatchesArtifact,
+} from "@/lib/screenplay/contracts";
+import { writingPlanEpisodeInput } from "@/lib/screenplay/story-dependencies";
 import {
   QUALITY_PRIORITIES,
   QUALITY_RULES,
@@ -100,6 +106,144 @@ export function recordReadthrough(
       },
     ],
   };
+}
+
+const missingDimensionReason =
+  "缺少该维度可定位的当前原文或结构化审核结论，请复审核对。";
+
+// 只用本稿可复核的结构补足“完整性”引文。作者决定、事实、正文读演和终审不能用结构代判。
+export function directorStructureEvidence(
+  target: WritingArtifactSnapshot,
+  episodes: number[]
+): string[] | undefined {
+  const review = target.review;
+  const quality = review?.quality;
+  const missing = review?.dimensions.find((d) => d.key === "completeness");
+  if (
+    !review?.id ||
+    !quality ||
+    review.status !== "unknown" ||
+    review.action !== "review" ||
+    review.editorialReviewer ||
+    !writingReviewMatchesArtifact(target, review) ||
+    target.locked ||
+    target.confirmed ||
+    target.candidate ||
+    target.authorProtected ||
+    target.protectedScenes?.length ||
+    target.content.creationAgent === true ||
+    quality.version !== target.revisionNumber ||
+    quality.nextStage !== "evidence_required" ||
+    quality.repairOrder.length ||
+    quality.keyIssueIds.length ||
+    Object.values(quality.counts).some(Boolean) ||
+    !episodes.length ||
+    episodes.length !== quality.coveredEpisodes.length ||
+    !episodes.every((n) => quality.coveredEpisodes.includes(n)) ||
+    !review.readManifest.some(
+      (r) =>
+        r.id === target.revisionId &&
+        r.hash === target.contentHash &&
+        r.scope === "full" &&
+        !r.historical
+    ) ||
+    missing?.status !== "INSUFFICIENT_EVIDENCE" ||
+    missing.evidence.length ||
+    // 旧报告只存校验结果。仅识别旧校验器的固定缺引文标记，不能把模型提出的缺口当成漏评。
+    !(missing.unlocatedPass ?? missing.reason === missingDimensionReason) ||
+    review.summary.includes("修复后仍缺必要复审依据。") ||
+    Object.values(review.reviewSkill?.recheck ?? {}).some(
+      (s) => s === "unknown" || s === "issues"
+    ) ||
+    review.issues.some(
+      (i) =>
+        i.status !== "VERIFY_REQUIRED" ||
+        i.repair === "author" ||
+        i.severity !== "suggestion" ||
+        (i.priority !== "P2" && i.priority !== "P3") ||
+        i.dimensionKey === "completeness"
+    ) ||
+    review.dimensions.length !== STORY_DOCTOR_DIMENSIONS.length
+  )
+    return;
+  const source = [target.text, JSON.stringify(target.content)];
+  for (const [key] of STORY_DOCTOR_DIMENSIONS) {
+    if (key === "completeness") continue;
+    const d = review.dimensions.find((item) => item.key === key);
+    if (!d) return;
+    if (key === "finance" && d.status === "NOT_APPLICABLE") continue;
+    if (
+      (d.status !== "PASS" &&
+        !(
+          d.status === "VERIFY_REQUIRED" &&
+          ["finance", "rhythm", "production", "facts"].includes(key)
+        )) ||
+      !d.evidence.some(
+        (q) => q.trim().length >= 4 && source.some((text) => text.includes(q))
+      )
+    )
+      return;
+  }
+  let evidence: string[];
+  if (target.kind === "plan") {
+    const first = Array.isArray(target.content.units)
+      ? target.content.units[0]
+      : null;
+    if (!first || typeof first.key !== "string") return;
+    // 复用分集规划校验，确保可见稿与结构一致、事件编号唯一、每条前因指向更早的事件。
+    const plan = writingPlanEpisodeInput(target, first.key)?.content;
+    const main = plan?.storylines.find((s) => s.kind === "main");
+    if (
+      !plan ||
+      !main ||
+      !main.turns.length ||
+      main.eventIds.length < 3 ||
+      plan.units.length !== episodes.length ||
+      !plan.units.every(
+        (u) => episodes.includes(u.order) && main.unitKeys.includes(u.key)
+      ) ||
+      plan.threads.some((t) => t.status === "planned")
+    )
+      return;
+    const events = new Map(plan.events.map((e) => [e.id, e]));
+    const linked = new Set<string>();
+    for (const id of main.eventIds) {
+      const event = events.get(id);
+      if (
+        !event ||
+        linked.has(id) ||
+        (linked.size &&
+          !event.causedByEventIds?.some((parent) => linked.has(parent)))
+      )
+        return;
+      linked.add(id);
+    }
+    evidence = [main.start, main.turns[0], main.ending];
+  } else if (target.kind === "outline") {
+    const draft = WritingOutlineZ.safeParse(target.content).data;
+    if (
+      !draft ||
+      draft.unitKey !== target.unitKey ||
+      !draft.events.every((e) => e.unitKey === target.unitKey)
+    )
+      return;
+    evidence = [draft.cause, draft.action, draft.result];
+  } else if (target.kind === "beats") {
+    const draft = WritingBeatsZ.safeParse(target.content).data;
+    if (!draft || draft.unitKey !== target.unitKey || draft.beats.length < 3)
+      return;
+    evidence = [
+      draft.beats[0].action,
+      draft.beats[1].change,
+      draft.beats.at(-1)!.change,
+    ];
+  } else return;
+  if (
+    new Set(evidence).size !== 3 ||
+    !evidence.every((q) => q.trim().length >= 4 && target.text.includes(q))
+  )
+    return;
+  return evidence;
 }
 
 const reviewPriorities: Record<
@@ -480,6 +624,14 @@ export function projectQualityReview({
         key,
         label,
         status,
+        ...(key === "completeness" &&
+          status === "INSUFFICIENT_EVIDENCE" && {
+            unlocatedPass:
+              model?.status === "PASS" &&
+              !related.length &&
+              model.evidence.length > 0 &&
+              model.evidence.every(isTarget),
+          }),
         score:
           (status === "PASS" || status === "FIX_REQUIRED") &&
           verifiedDimension &&
@@ -499,7 +651,7 @@ export function projectQualityReview({
               : model.reason
             : model?.status === "NOT_APPLICABLE"
               ? "该维度属于本阶段审核范围，需要当前稿件证据支持结论。"
-              : "缺少该维度可定位的当前原文或结构化审核结论，请复审核对。"),
+              : missingDimensionReason),
         evidence: matched.filter(isTarget).map((item) => item.quote),
       };
     }

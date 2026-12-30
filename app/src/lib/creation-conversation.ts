@@ -308,6 +308,7 @@ export type AgentWritingRequest = {
 };
 
 export type AgentWritingNotice = {
+  continueStage?: string;
   retryReview?: string;
   draftRepair?: string;
   stage?: "requirements" | "skeleton" | "plan" | "script" | "review";

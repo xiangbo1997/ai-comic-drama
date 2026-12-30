@@ -708,6 +708,7 @@ export async function commitWritingResult(
         // 只能转入有依据的修订，不能在后台对未改稿反复扣用文字额度。
         (result.review?.status !== "unknown" ||
           repair ||
+          (director && after.directorStructureCheck?.jobId === job.id) ||
           (director && after.directorDraftRepair?.jobId === job.id)) &&
         (!candidateId || adopting || supplementKey || repair) &&
         !requirementsCandidate &&

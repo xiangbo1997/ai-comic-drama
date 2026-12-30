@@ -6,6 +6,7 @@ import {
 } from "@/lib/screenplay/quality-review";
 import type { WritingArtifactSnapshot } from "@/lib/screenplay/types";
 import {
+  directorStructureEvidence,
   projectQualityReview,
   recordReadthrough,
 } from "@/services/screenplay/quality-review";
@@ -72,6 +73,115 @@ function project(
 }
 
 describe("short drama review stage applicability", () => {
+  it.each(["outline", "beats"] as const)(
+    "仅按当前 %s 的可见起因、行动和结果补核完整性",
+    (kind) => {
+      const unitKey = "episode-1";
+      const [cause, action, result] = [
+        quote,
+        "她把钥匙递给女儿。",
+        "女儿打开新家的大门。",
+      ];
+      const base = { unitKey, title: "新家" };
+      const content =
+        kind === "outline"
+          ? {
+              ...base,
+              cause,
+              action,
+              result,
+              opening: cause,
+              hook: "",
+              characterIds: [],
+              props: [],
+              eventIds: ["door"],
+              facts: [],
+              events: [
+                {
+                  unitKey,
+                  id: "door",
+                  actorId: "daughter",
+                  action,
+                  object: "大门",
+                  outcome: result,
+                  characterIds: [],
+                  props: [],
+                  evidence: result,
+                },
+              ],
+            }
+          : {
+              ...base,
+              estimatedSeconds: 30,
+              beats: [cause, action, result].map((change, i) => ({
+                id: "b" + i,
+                location: "门前",
+                action: change,
+                change,
+                eventIds: [],
+                characterIds: [],
+                props: [],
+                dialogueIntent: "",
+                durationSec: 10,
+              })),
+            };
+      const subject = {
+        ...target,
+        kind,
+        unitKey,
+        text: [cause, action, result].join("\n"),
+        content,
+        revisionNumber: 1,
+      };
+      const model = output();
+      model.coveredEpisodes = [1];
+      model.dimensions.find(
+        (d) => d.key === "completeness"
+      )!.evidence[0].quote = "未定位的概括性引文";
+      const report = projectQualityReview({
+        output: model,
+        target: subject,
+        sources: [{ id: subject.revisionId, text: [subject.text], episode: 1 }],
+        expectedEpisodes: [1],
+        availableEpisodes: [1],
+        finalReview: false,
+        validation: [],
+        rechecking: false,
+      });
+      const review = {
+        ...report,
+        action: "review" as const,
+        id: "report",
+        contentHash: subject.contentHash,
+        dependenciesHash: subject.dependenciesHash,
+        readManifest: [
+          {
+            id: subject.revisionId,
+            hash: subject.contentHash,
+            scope: "full" as const,
+          },
+        ],
+        model: "mock",
+        createdAt: "",
+      };
+      const item = { ...subject, review };
+      expect(review.status).toBe("unknown");
+      expect(directorStructureEvidence(item, [1])).toEqual([
+        cause,
+        action,
+        result,
+      ]);
+      expect(
+        directorStructureEvidence({ ...item, text: cause + action }, [1])
+      ).toBeUndefined();
+      expect(
+        directorStructureEvidence({ ...item, kind: "script" }, [1])
+      ).toBeUndefined();
+      review.dimensions.find((d) => d.key === "completeness")!.unlocatedPass =
+        false;
+      expect(directorStructureEvidence(item, [1])).toBeUndefined();
+    }
+  );
   it("两遍检查分别核对本版原句，未解决的画面问题不能被声音通过覆盖", () => {
     const script = {
       ...target,

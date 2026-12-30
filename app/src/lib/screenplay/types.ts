@@ -163,6 +163,8 @@ export type WritingAction =
   | "parse"
   | "final_review";
 export interface WritingDimension {
+  /** 新版报告明确区分通过引文失配与模型主动报告的信息缺口。 */
+  unlocatedPass?: boolean;
   key: string;
   label: string;
   status: "assessed" | "unknown" | "not_applicable" | QualityState;
@@ -338,6 +340,12 @@ export interface WritingRunScope {
   unitKeys: string[];
 }
 export interface WritingSnapshot {
+  directorStructureCheck?: {
+    jobId: string;
+    reviewId: string;
+    revisionId: string;
+    evidence: string[];
+  };
   /** 仅本轮导演自动写作的当前稿审核可以补写未展开的情节。 */
   directorDraftRepair?: {
     jobId: string;

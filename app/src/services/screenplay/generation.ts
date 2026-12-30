@@ -145,7 +145,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2026-12-30-v23";
+export const WRITING_PROMPT_VERSION = "screenplay-2026-12-30-v24";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -743,6 +743,34 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
       ? selectWritingContinuity(ctx, ctx.unitKey)
       : [];
   const workspaceTitle = ctx.workspaceTitle?.trim();
+  // 后续写作只收到当前集有效的待核边界。独立审核仍只判断本版材料。
+  const carryForward =
+    ctx.unit && !["parse", "review", "final_review"].includes(ctx.action)
+      ? selected.flatMap(({ artifact }) => {
+          if (
+            !writingUpstreamKinds(ctx.artifactKind).includes(artifact.kind) ||
+            (artifact.unitKey !== "global" &&
+              artifact.unitKey !== ctx.unitKey) ||
+            !activeReview(artifact) ||
+            artifact.review?.quality?.revisionId !== artifact.revisionId
+          )
+            return [];
+          return artifact.review.issues
+            .filter(
+              (i) =>
+                i.status === "VERIFY_REQUIRED" &&
+                (!i.episodes?.length || i.episodes.includes(ctx.unit!.order))
+            )
+            .map((i) => ({
+              revisionId: artifact.revisionId,
+              dimensionKey: i.dimensionKey,
+              followUp: i.followUp,
+              message: i.message,
+              proposedChange: i.proposedChange,
+              acceptance: i.acceptance,
+            }));
+        })
+      : [];
   const writingAgent =
     ctx.action !== "parse" &&
     ctx.settings.specification.medium === "short_drama"
@@ -818,6 +846,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
       )
     ),
     ...(continuityEvidence.length ? { continuityEvidence } : {}),
+    ...(carryForward.length ? { carryForward } : {}),
     references: ctx.referenceExcerpts,
     ...(ctx.referenceExcerpts.length
       ? {
@@ -1230,10 +1259,17 @@ function qualityResult(
       ];
     const requirements =
       item.kind === "idea" ? ctx.storyRequirements : undefined;
+    // 单集规划里主线、终局等全局字段也属于本集。多集规划仍只按该集的单元和事件查证。
+    const singlePlan =
+      item.kind === "plan" &&
+      expectedEpisodes.length === 1 &&
+      episodeCount === 1 &&
+      array(artifact.content.units).length === 1 &&
+      object(array(artifact.content.units)[0]).order === 1;
     const sections = [
       {
         id,
-        episode,
+        episode: singlePlan ? 1 : episode,
         text: [
           item.text ?? "",
           JSON.stringify(item.content),
@@ -1959,6 +1995,9 @@ function prepareWritingContext(
   const creationPlanInstruction = built.payload.creationAgentPlan
     ? "\ncreationAgentPlan 是创作 Agent 保存的原始全剧规划资料，只能作为待核对参考。不得把其中的推断、人物关系、事件顺序或审读结论当作已确认事实。先与 storyRequirements、requirementsBaseline 和现有正文逐项核对，再将可成立的冲突、人物选择、生活细节和结局承接转化为正式骨架结构。任何不一致以已确认需求为准，无法确认的内容标为待核对，不要照抄原文。"
     : "";
+  const carryInstruction = built.payload.carryForward?.length
+    ? "\ncarryForward 为上游待核事项，保留边界并继续本集创作。没有依据的金额、来源、账户、权属等不作断言，不编造现实手续。读演与制作验证留到对应环节，不将未测信息写成实测，不在正文插入核对说明。"
+    : "";
   const repairScopeInstruction =
     ctx.action === "revise" && specification.medium === "short_drama"
       ? "\n短剧修复应保留原集号、场次归属和必保原句。正文按实际字词计篇幅，节奏修复优先用短句替换或合并重复段落。估时须容纳所有台词和动作，且不应压低标注来掩盖口播超时。" +
@@ -2006,7 +2045,7 @@ function prepareWritingContext(
           : "") +
         "先确定人物要什么、怕失去什么、谁出于什么压力阻止。用选择改变局面，转折写出人物得知了什么。单集结尾兑现开场，不另起悬念。需求、故事结构阶段不以精确台词、秒数或镜头作为返修依据；正文检查冗长对白、动作和反应；终审核对道具换手、因果与时长。"
       : "";
-  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
+  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${carryInstruction}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
   return { built, schema, isReview, system, reviewSkill };
 }
 

@@ -15,7 +15,11 @@ import {
 import { formatChoiceReply } from "@/lib/creation-choices";
 import { readCreationRun, createCreationRun } from "@/services/creation-agent";
 import { persistCanvasDraft } from "@/services/creation-canvas";
-import { preflightWritingGeneration } from "@/services/screenplay/generation";
+import {
+  preflightWritingGeneration,
+  readWritingReviewResponse,
+} from "@/services/screenplay/generation";
+import { directorStructureEvidence } from "@/services/screenplay/quality-review";
 import {
   readCreationConversation,
   recordBriefDisplay,
@@ -138,12 +142,20 @@ async function drain(
   state: () => ReturnType<typeof readWritingWorkspace>,
   race?: string,
   repair = false,
-  stopAtReview: boolean | "skeleton" | "plan" | "outline" | "beats" = false
+  stopAtReview:
+    | boolean
+    | "skeleton"
+    | "plan"
+    | "outline"
+    | "beats"
+    | "beforePlan" = false
 ) {
   const steps: string[] = [];
   for (let i = 0; i < 20; i++) {
     const draft = await state();
     if (!draft.activeJob) break;
+    if (stopAtReview === "beforePlan" && draft.activeJob.action === "plan")
+      break;
     if (
       stopAtReview &&
       draft.activeJob.action === "review" &&
@@ -188,7 +200,13 @@ async function drain(
         job.action === "plan"
           ? { units }
           : job.artifactKind === "skeleton"
-            ? { title: "旧表", synopsis: "姐姐拿起旧表" }
+            ? {
+                title: "旧表",
+                synopsis: "姐姐拿起旧表",
+                ...(stopAtReview === "beforePlan" && {
+                  characters: [{ id: "sister", name: "姐姐" }],
+                }),
+              }
             : { title: "旧表" },
       ...(job.action === "plan" && { units }),
       ...(reviewing && {
@@ -979,6 +997,296 @@ it.each(["plan", "outline", "beats", "script"] as const)(
     const steps = await drain(userId, state);
     expect(steps.slice(0, 2)).toEqual(["revise:" + kind, "review:" + kind]);
     expect(steps.at(-1)).toBe("final_review:plan");
+  }
+);
+
+it.each([false, true])(
+  "待核事项随规划进入大纲，无需再审原稿，旧会话恢复 %s",
+  async (paused) => {
+    const { userId, id, read, send, state, card } = await showBrief();
+    await send({
+      message: writingRequestMessages.confirm_brief,
+      writingRequest: card,
+    });
+    await drain(userId, state, undefined, false, "beforePlan");
+    const writing = (await claimWritingJob(userId))!;
+    const key = "episode-1";
+    const units = [
+      {
+        key,
+        unitType: "episode" as const,
+        order: 1,
+        title: "旧表",
+        parentKey: "p",
+        summary: "姐妹修好旧表后归还。",
+      },
+    ];
+    const quotes = ["姐姐取出旧表。", "妹妹转动发条。", "姐妹把表交还父亲。"];
+    const content = {
+      title: "旧表",
+      units,
+      ending: quotes[2],
+      parts: [
+        {
+          id: "p",
+          title: "交还旧表",
+          start: 1,
+          end: 1,
+          goal: "按承诺把修好的旧表送回父亲手中",
+        },
+      ],
+      storylines: [
+        {
+          id: "s",
+          kind: "main",
+          title: "旧表",
+          start: quotes[0],
+          turns: [quotes[1]],
+          ending: quotes[2],
+          unitKeys: [key],
+          eventIds: ["a", "b", "c"],
+        },
+      ],
+      relationships: [],
+      threads: [],
+      events: quotes.map((action, i) => ({
+        id: "abc"[i],
+        unitKey: key,
+        causedByEventIds: i ? ["abc"[i - 1]] : [],
+        action,
+        actorId: "sister",
+        object: "旧表",
+        outcome: action,
+        characterIds: ["sister"],
+        props: ["表"],
+        evidence: action,
+      })),
+    };
+    const text = JSON.stringify(content);
+    await commitWritingResult(writing.id, writing.leaseToken!, writing.fence, {
+      text,
+      content,
+      units,
+    });
+    const draft = await state();
+    const plan = draft.artifacts.find((a) => a.kind === "plan")!;
+    const job = (await claimWritingJob(userId))!;
+    const revisionId = plan.revisionId;
+    const followUps = ["finance", "rhythm", "production"];
+    const review = {
+      status: "unknown" as const,
+      summary: "主线已闭合，现实资料待核实。",
+      issues: followUps.map((dimensionKey, i) => ({
+        severity: "suggestion" as const,
+        status: "VERIFY_REQUIRED" as const,
+        priority: "P2" as const,
+        dimensionKey,
+        location: "旧表交接",
+        message: ["旧表价值未确认", "时长待核", "画面待核"][i],
+        proposedChange: ["不虚构旧表价格", "读演确认时长", "制作时确认画面"][i],
+        evidence: quotes[i],
+        citations: [{ revisionId, quote: quotes[i] }],
+        episodes: [1],
+        followUp: ([undefined, "readthrough", "production"] as const)[i],
+      })),
+      dimensions: STORY_DOCTOR_DIMENSIONS.map(([key, label]) => ({
+        key,
+        label,
+        status:
+          key === "completeness"
+            ? ("INSUFFICIENT_EVIDENCE" as const)
+            : followUps.includes(key)
+              ? ("VERIFY_REQUIRED" as const)
+              : ("PASS" as const),
+        evidence: key === "completeness" ? [] : quotes,
+        score: null,
+        reason:
+          key === "completeness"
+            ? "缺少该维度可定位的当前原文或结构化审核结论，请复审核对。"
+            : "原文可定位",
+      })),
+      contentHash: plan.contentHash,
+      dependenciesHash: job.dependenciesHash,
+      model: "local-test",
+      createdAt: new Date().toISOString(),
+      readManifest: [
+        { id: revisionId, hash: plan.contentHash, scope: "full" as const },
+      ],
+      quality: {
+        protocol: 2 as const,
+        revisionId,
+        version: 1,
+        coveredEpisodes: [1],
+        chains: [],
+        counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+        keyIssueIds: [],
+        repairOrder: [],
+        nextStage: "evidence_required" as const,
+      },
+    };
+    const current = {
+      ...plan,
+      review: { ...review, id: "latest", action: "review" as const },
+    };
+    expect(directorStructureEvidence(current, [1])).toEqual(quotes);
+    const broken = {
+      ...content,
+      events: content.events.map((e, i) =>
+        i === 2 ? { ...e, causedByEventIds: [] } : e
+      ),
+    };
+    expect(
+      directorStructureEvidence(
+        { ...current, content: broken, text: JSON.stringify(broken) },
+        [1]
+      )
+    ).toBeUndefined();
+    expect(
+      directorStructureEvidence({ ...current, locked: true }, [1])
+    ).toBeUndefined();
+    expect(directorStructureEvidence(current, [1, 2])).toBeUndefined();
+    for (const patch of [
+      { readManifest: [] },
+      { summary: "修复后仍缺必要复审依据。" },
+      { issues: [{ ...review.issues[0], repair: "author" as const }] },
+      { issues: [{ ...review.issues[0], status: "FIX_REQUIRED" as const }] },
+      { issues: [{ ...review.issues[0], priority: "P1" as const }] },
+      {
+        dimensions: review.dimensions.map((d) => ({
+          ...d,
+          unlocatedPass: false,
+        })),
+      },
+      { dimensions: review.dimensions.filter((d) => d.key !== "causality") },
+      { dependenciesHash: "old" },
+    ]) {
+      expect(
+        directorStructureEvidence(
+          { ...current, review: { ...current.review, ...patch } },
+          [1]
+        )
+      ).toBeUndefined();
+    }
+    const reviewCtx = await buildWritingGenerationContext(
+      prisma,
+      userId,
+      id,
+      "review",
+      "plan",
+      "global"
+    );
+    const raw = {
+      protocol: 2,
+      summary: "主线已闭合",
+      coveredEpisodes: [1],
+      chains: [],
+      issues: [],
+      dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+        key,
+        status: "PASS",
+        reason: "主线转折完整",
+        score: 8,
+        evidence: [
+          {
+            revisionId,
+            episode: 1,
+            quote:
+              key === "completeness" ? "独立的规划阶段目标" : "姐姐取出旧表。",
+          },
+        ],
+      })),
+    };
+    const unlocated = readWritingReviewResponse(
+      JSON.stringify(raw),
+      reviewCtx,
+      "mock"
+    ).review!;
+    expect(unlocated.status, JSON.stringify(unlocated.issues)).toBe("unknown");
+    expect(
+      directorStructureEvidence(
+        { ...plan, review: { ...unlocated, id: "new", action: "review" } },
+        [1]
+      )
+    ).toEqual(quotes);
+    const globalQuote = content.parts[0].goal;
+    raw.dimensions[0].evidence[0].quote = globalQuote;
+    expect(
+      readWritingReviewResponse(JSON.stringify(raw), reviewCtx, "mock").review
+        ?.status
+    ).toBe("pass");
+    if (paused)
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { budgetUsed: draft.budgetLimit },
+      });
+    const result = { text, content, review };
+    await commitWritingResult(job.id, job.leaseToken!, job.fence, result);
+    await commitWritingResult(job.id, job.leaseToken!, job.fence, result);
+    if (paused) {
+      expect((await state()).activeJob).toBeNull();
+      expect((await read()).writingNotice?.request).toBeUndefined();
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { budgetUsed: draft.budgetUsed },
+      });
+      const notice = (await read()).writingNotice!;
+      expect(notice.title).toContain("可继续");
+      expect(notice.request).toMatchObject({
+        action: "resume",
+        revisionId,
+        jobId: job.id,
+        reviewId: expect.any(String),
+      });
+      expect(await prisma.writingReview.count({ where: { revisionId } })).toBe(
+        1
+      );
+      await send(
+        {
+          message: writingRequestMessages.resume,
+          writingRequest: { ...notice.request!, reviewId: "old" },
+        },
+        "failed"
+      );
+      expect((await state()).activeJob).toBeNull();
+      await send({
+        message: writingRequestMessages.resume,
+        writingRequest: notice.request,
+      });
+    }
+    const next = await state();
+    expect(next.activeJob).toMatchObject({ action: "outline", unitKey: key });
+    expect(next.budgetUsed).toBe(draft.budgetUsed);
+    const history = await prisma.writingReview.findMany({
+      where: { revisionId },
+      orderBy: { createdAt: "asc" },
+    });
+    expect(history.map((r) => r.status)).toEqual(["unknown", "pass"]);
+    const supplemented = next.artifacts.find((a) => a.kind === "plan")!.review!;
+    expect(supplemented.quality?.nextStage).toBe("ready_with_verification");
+    expect(supplemented.issues).toHaveLength(3);
+    expect(
+      supplemented.dimensions.find((d) => d.key === "completeness")
+    ).toMatchObject({ score: null, evidence: quotes });
+    const ctx = await buildWritingGenerationContext(
+      prisma,
+      userId,
+      id,
+      "outline",
+      "outline",
+      key
+    );
+    const payload = JSON.parse(
+      preflightWritingGeneration(ctx).built.serialized
+    );
+    expect(
+      payload.carryForward.map((v: { dimensionKey: string }) => v.dimensionKey)
+    ).toEqual(followUps);
+    expect(
+      await prisma.writingJob.count({
+        where: { userId, artifactKind: "plan", action: "review" },
+      })
+    ).toBe(1);
+    expect((await drain(userId, state)).at(-1)).toBe("final_review:plan");
   }
 );
 

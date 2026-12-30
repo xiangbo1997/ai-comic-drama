@@ -5762,16 +5762,18 @@ function noticeIssues(issues: WritingReview["issues"], automatic?: number[]) {
         ? "制作时核对"
         : issue.followUp === "readthrough"
           ? "读演时核对"
-          : !automatic && issue.status === "INSUFFICIENT_EVIDENCE"
-            ? "待核实原文"
-            : requiresAuthorDecision(issue)
-              ? "请你决定"
-              : automatic?.includes(i + 1) ||
-                  (!automatic &&
-                    issue.status === "FIX_REQUIRED" &&
-                    issue.repair === "automatic")
-                ? "可自动修订"
-                : "审核意见",
+          : issue.status === "VERIFY_REQUIRED" && issue.repair !== "author"
+            ? "后续核对"
+            : !automatic && issue.status === "INSUFFICIENT_EVIDENCE"
+              ? "待核实原文"
+              : requiresAuthorDecision(issue)
+                ? "请你决定"
+                : automatic?.includes(i + 1) ||
+                    (!automatic &&
+                      issue.status === "FIX_REQUIRED" &&
+                      issue.repair === "automatic")
+                  ? "可自动修订"
+                  : "审核意见",
     message: issue.message,
     suggestion: issue.proposedChange,
   }));
@@ -6312,6 +6314,47 @@ async function canvasWritingNotice(
     };
   }
   const next = nextWritingStep(writingWorkflowSnapshot(draft));
+  const check = draft.directorStructureCheck;
+  const checked =
+    check &&
+    artifacts.find(
+      (a) =>
+        a.revisionId === check.revisionId && a.review?.id === check.reviewId
+    );
+  if (
+    checked?.review &&
+    check &&
+    next &&
+    ["outline", "beats", "script"].includes(next.action)
+  ) {
+    const problem = available(1);
+    const name = writingNames[checked.kind];
+    const nextName = writingNames[next.artifactKind];
+    return {
+      stage: writingStage(checked.kind),
+      title: name + "已核对，可继续写" + nextName,
+      continueStage: nextName,
+      text:
+        problem ||
+        "已从本版原文核对起因、行动和结果。" +
+          (checked.review.issues.length ? "待核事项将带入后续写作。" : "") +
+          "无需重审或重写" +
+          name +
+          "，下一步按已有文字预算生成" +
+          nextName +
+          "。",
+      issues: noticeIssues(checked.review.issues),
+      request: problem
+        ? undefined
+        : {
+            ...base,
+            action: "resume",
+            jobId: check.jobId,
+            reviewId: check.reviewId,
+            revisionId: check.revisionId,
+          },
+    };
+  }
   if (!next && skeleton?.evidencePending && skeleton.review)
     return {
       stage: "skeleton",
@@ -6523,6 +6566,9 @@ async function canvasWritingNotice(
       : status?.status === "RESOLVED_STOP"
         ? "已停止写作，上次调用和预算记录已保留。"
         : undefined;
+  const gap = review?.dimensions.find(
+    (d) => d.status === "INSUFFICIENT_EVIDENCE"
+  );
   return {
     stage: kind
       ? writingStage(
@@ -6541,7 +6587,9 @@ async function canvasWritingNotice(
       failure ||
       problem ||
       resolved ||
-      review?.issues.find((i) => !i.followUp)?.message ||
+      review?.issues.find((i) => !i.followUp && i.status !== "VERIFY_REQUIRED")
+        ?.message ||
+      (gap && "“" + gap.label + "”缺少依据。" + gap.reason) ||
       review?.summary ||
       (next
         ? artifacts.some((a) => a.kind === "script" && a.revisionId)
@@ -8034,17 +8082,23 @@ export async function readCreationConversation(
                 "已保存，请核对下方的审核进度。",
               intent: { command: "screenplay" },
             }
-          : writingSnapshot.directorDraftRepair && writingNotice.draftRepair
+          : writingSnapshot.directorStructureCheck &&
+              writingNotice.continueStage
             ? {
-                text: "已保存本版稿件和复审意见，旧稿保留在历史中。",
+                text: "已保存当前稿和审核，待核事项可留到后续处理。",
                 intent: { command: "screenplay" },
               }
-            : writingSnapshot.directorRepair
+            : writingSnapshot.directorDraftRepair && writingNotice.draftRepair
               ? {
-                  text: "故事需求已通过审核，原稿已保留。",
+                  text: "已保存本版稿件和复审意见，旧稿保留在历史中。",
                   intent: { command: "screenplay" },
                 }
-              : writingFeedback(writingSnapshot, writingNotice);
+              : writingSnapshot.directorRepair
+                ? {
+                    text: "故事需求已通过审核，原稿已保留。",
+                    intent: { command: "screenplay" },
+                  }
+                : writingFeedback(writingSnapshot, writingNotice);
       if (
         saved.writingJobId &&
         writingSnapshot.activeJob?.id === saved.writingJobId
@@ -8240,22 +8294,41 @@ export async function readCreationConversation(
       );
     })
     // 旧版本的通用提示不适用于已能沿本版引文继续修订的任务。
-    .filter(
-      (r) =>
-        !(
-          writingNotice?.draftRepair &&
-          run &&
-          outputOf(r).runId === run.id &&
-          writingSnapshot?.directorDraftRepair?.jobId ===
-            writingSnapshot?.jobs[0]?.id &&
-          writingSnapshot?.jobs[0] &&
-          r.createdAt.getTime() >=
-            Date.parse(writingSnapshot.jobs[0].createdAt) &&
-          outputOf(r).receipt?.text?.includes(
-            "当前审核未提供可定位的问题。导演会保留原稿"
-          )
+    .filter((r) => {
+      const report = outputOf(r);
+      const job = writingSnapshot?.jobs[0];
+      const text = report.receipt?.text;
+      if (
+        !run ||
+        report.runId !== run.id ||
+        !job ||
+        !text ||
+        !(writingNotice?.draftRepair || writingNotice?.continueStage) ||
+        (writingSnapshot?.directorDraftRepair?.jobId ??
+          writingSnapshot?.directorStructureCheck?.jobId) !== job.id
+      )
+        return true;
+      if (
+        r.createdAt.getTime() >= Date.parse(job.createdAt) &&
+        text.includes("审核还缺少可核对的依据。已保留稿件")
+      )
+        return false;
+      // 同次写作中已按该意见改过稿，不能再把上一稿“无法定位”的提示当作当前阻塞。
+      return !(
+        text.startsWith(
+          writingNames[job.artifactKind] +
+            "审核发现待处理问题。当前审核未提供可定位的问题。"
+        ) &&
+        writingSnapshot?.jobs.some(
+          (j) =>
+            j.action === "review" &&
+            j.status === "SUCCEEDED" &&
+            j.artifactKind === job.artifactKind &&
+            j.unitKey === job.unitKey &&
+            Date.parse(j.createdAt) <= r.createdAt.getTime()
         )
-    )
+      );
+    })
     // 旧版导演曾把过时的修订候选当作当前结果。当前任务由已核实的修订卡统一说明。
     .filter(
       (r) =>

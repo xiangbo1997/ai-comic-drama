@@ -114,6 +114,7 @@ import {
   formatWritingArtifact,
   validateWritingContent,
 } from "./generation";
+import { directorStructureEvidence } from "./quality-review";
 
 export class WritingStoreError extends Error {
   constructor(
@@ -1092,6 +1093,14 @@ export async function snapshotWritingWorkspace(
       const episodes = projection.units
         .filter((u) => target.unitKey === "global" || u.key === target.unitKey)
         .map((u) => u.order);
+      const evidence = directorStructureEvidence(target, episodes);
+      if (evidence && !projection.jobs.some((j) => j.status === "UNKNOWN"))
+        projection.directorStructureCheck = {
+          jobId: latest.id,
+          revisionId: target.revisionId,
+          reviewId: report.id,
+          evidence,
+        };
       const issues = directorDraftIssues(target);
       if (
         episodes.length &&
@@ -3173,6 +3182,80 @@ export async function enqueueWritingJob(
     where: { workspaceId: id, status: { in: liveJobs } },
   });
   if (active) throw new WritingStoreError("本工作区已有写作任务，请等待或暂停");
+  // 只读时不改报告。沿用工作区锁，补核与下一步入队同时成功或一起回滚。
+  const check = snapshot.directorStructureCheck;
+  if (check && request.auto && request.directorContinuation && !request.scope) {
+    const next = nextWritingStep(writingWorkflowSnapshot(snapshot));
+    const target = snapshot.artifacts.find(
+      (a) => a.revisionId === check.revisionId
+    );
+    const prior = target?.review;
+    if (
+      !next ||
+      next.action !== request.action ||
+      next.artifactKind !== request.artifactKind ||
+      next.unitKey !== request.unitKey ||
+      prior?.id !== check.reviewId ||
+      !prior.quality
+    )
+      throw new WritingStoreError(
+        "补核的稿件或下一步已变化，请刷新后继续。",
+        409
+      );
+    const source = await tx.writingJob.findFirstOrThrow({
+      where: { id: check.jobId, workspaceId: id, userId, status: "SUCCEEDED" },
+      select: { snapshot: true },
+    });
+    directorGuidance ??= readWritingRevisionJob(
+      source.snapshot
+    ).directorGuidance;
+    const createdAt = new Date(
+      Math.max(Date.now(), Date.parse(prior.createdAt) + 1)
+    );
+    const { id: sourceReviewId, ...report } = prior;
+    const pending =
+      prior.issues.length > 0 ||
+      prior.dimensions.some((d) => d.status === "VERIFY_REQUIRED");
+    await tx.writingReview.create({
+      data: {
+        revisionId: check.revisionId,
+        contentHash: prior.contentHash,
+        dependenciesHash: prior.dependenciesHash,
+        createdAt,
+        status: "pass",
+        report: writingJson({
+          ...report,
+          sourceReviewId,
+          sourceJobId: check.jobId,
+          createdAt: createdAt.toISOString(),
+          status: "pass",
+          editorialReviewer: {
+            type: "creation_agent",
+            name: "导演 · 本版结构核对",
+          },
+          quality: {
+            ...prior.quality,
+            nextStage: pending ? "ready_with_verification" : "ready",
+          },
+          dimensions: prior.dimensions.map((d) =>
+            d.key !== "completeness"
+              ? d
+              : {
+                  key: d.key,
+                  label: d.label,
+                  weight: d.weight,
+                  status: "PASS",
+                  score: null,
+                  reason:
+                    "已从本版原稿核对起因、行动和结果。沿用其他维度的审核意见，不另行评分。",
+                  evidence: check.evidence,
+                }
+          ),
+        }),
+      },
+    });
+    snapshot = await snapshotWritingWorkspace(tx, userId, id);
+  }
   if (guided) {
     const source = await tx.writingJob.findFirstOrThrow({
       where: { id: guided.jobId, workspaceId: id, userId, status: "SUCCEEDED" },

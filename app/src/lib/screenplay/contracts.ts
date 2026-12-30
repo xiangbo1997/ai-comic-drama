@@ -1441,6 +1441,16 @@ export function nextWritingStep(
     if (a.projectionStatus === "stale")
       return { action: "parse", artifactKind: kind, unitKey: key };
     if (currentReview(a)) return undefined;
+    // 只有导演同版审读的只读预检能提供此标记。真正入队前仍须在事务内保存补核结果。
+    const checked = snapshot.directorStructureCheck;
+    if (
+      !scope &&
+      checked &&
+      checked.revisionId === a.revisionId &&
+      checked.reviewId === a.review?.id &&
+      writingReviewMatchesArtifact(a)
+    )
+      return undefined;
     if (a.evidencePending) return null;
     if (
       a.stale ||
