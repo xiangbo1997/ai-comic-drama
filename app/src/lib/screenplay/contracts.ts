@@ -1018,15 +1018,22 @@ export function requiresAuthorDecision(issue: WritingReview["issues"][number]) {
 // “证据不足”仍不是通过，候选必须另行复审。外部事实和明确需作者决定的内容不能代答。
 export function guidedSkeletonIssues(
   target: WritingArtifactSnapshot | null | undefined,
-  review = target?.review
+  review = target?.review,
+  continuation = false
 ) {
   if (
     target?.kind !== "skeleton" ||
     target.authorProtected ||
     target.locked ||
     target.confirmed ||
-    review?.status !== "unknown" ||
-    review.quality?.nextStage !== "evidence_required" ||
+    !review?.quality ||
+    !(
+      (review.status === "unknown" &&
+        review.quality.nextStage === "evidence_required") ||
+      (continuation &&
+        review.status === "needs_review" &&
+        review.quality.nextStage === "repair_required")
+    ) ||
     !review.readManifest.some(
       (r) =>
         r.id === target.revisionId &&
@@ -1050,7 +1057,8 @@ export function guidedSkeletonIssues(
     ) ||
     issues.some(
       (i) =>
-        i.status !== "INSUFFICIENT_EVIDENCE" ||
+        (i.status !== "INSUFFICIENT_EVIDENCE" &&
+          !(continuation && i.status === "FIX_REQUIRED")) ||
         i.repair === "author" ||
         i.crossEpisode ||
         ![
@@ -1065,11 +1073,14 @@ export function guidedSkeletonIssues(
     )
   )
     return [];
-  // 审核还会引用关系、事实等只读字段，不能将它们作为替换位置交给模型。
+  // 普通局部修订只改可定位字段。导演续修可以同步人物关系发展，不能更改关系主体。
   const editable = repairFields(target).filter(
     ({ path }) =>
       path[0] === "synopsis" ||
       path[0] === "arcs" ||
+      (continuation &&
+        path[0] === "relationships" &&
+        path.at(-1) === "development") ||
       (path[0] === "characters" &&
         ["description", "flaw", "arc"].includes(path.at(-1)!))
   );

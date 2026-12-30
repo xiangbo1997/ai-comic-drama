@@ -166,7 +166,7 @@ export function qualityReviewInstruction(ctx: WritingGenerationContext) {
         ? "规划已有每场动作或分段时间安排时，检查因果和表达资源是否具体。只有预计停顿、口播、实拍辨认时间不确定时，将相关意见写为 VERIFY_REQUIRED 并设置 followUp=readthrough，以便进入分集验证。不得把估计写成实测。"
         : "";
   return `独立审核当前版本，只输出有效 JSON 报告，每个 quote 直接抄录连续原文，禁止在字符串后追加函数调用、拼接或替换表达式。阶段要求：${focus}
-${stage === "skeleton" && ctx.directorGuidance ? "导演已收到作者对创作方向的明确委托。对照 directorGuidance 检查现稿。已决定的虚构动机、冲突或转折没有写进稿件，属于当前需要补写的问题，标 FIX_REQUIRED。引用梗概与人物弧光中需要改动的原句，提供可唯一定位的 comparison，说明改法及验收条件。不要把待补写的情节当作待作者重新确认的事实。未决定的重大方向、外部事实和人工锁定仍须保留边界。" : ""}
+${stage === "skeleton" && ctx.directorGuidance ? "导演已收到作者对创作方向的明确委托。对照 directorGuidance 检查当前 targetRevisionId，原稿仅供比较。已确认的虚构情节以作者最新决定为准，旧版资料中的未定细节不推翻已确认的方向。复审时检查原问题与改动影响，不要求所有资料栏逐字重复同一事件。不改变原有事实的补充不算矛盾。已决定的虚构动机、冲突或转折没有写进稿件，属于当前需要补写的问题，标 FIX_REQUIRED。引用梗概与人物弧光中需要改动的原句，提供可唯一定位的 comparison，说明改法及验收条件。不要把待补写的情节当作待作者重新确认的事实。未决定的重大方向、外部事实和人工锁定仍须保留边界。" : ""}
 十维独立规则：${JSON.stringify(QUALITY_RULES)}
 本阶段重点维度 ${reviewPriorities[stage].join("、")} 按双倍权重计入已评总分，并逐项给出依据。${scope}
 每个维度给五种状态之一。PASS 引用支持结论的当前稿逐字原文。FIX_REQUIRED 指出已证实且需要改稿的问题。VERIFY_REQUIRED 说明具体待外部核实的问题及所需资料；如属读演或制作事项，给对应 followUp。INSUFFICIENT_EVIDENCE 说明缺少哪项本阶段必要信息或哪些提供的片段不足以判断。NOT_APPLICABLE 说明此阶段不承担的审核职责；finance 仅在当前材料没有影响剧情的收支、资金来源或经营约束时可标不适用。通过和修复状态可给证据支持的分数，其他状态 score=null。

@@ -7,6 +7,7 @@ import {
   generateWritingArtifact,
   preflightWritingGeneration,
   readWritingReviewResponse,
+  readWritingDraftResponse,
   WritingGenerationError,
   WritingRepairRegressionError,
 } from "@/services/screenplay/generation";
@@ -2543,6 +2544,104 @@ it("导演按已定情节补写人物弧光，只用可改字段的原文，保�
   delete ctx.directorGuidance;
   expect(() => preflightWritingGeneration(ctx)).toThrow("没有可定位");
   expect(chatCompletion).toHaveBeenCalledTimes(1);
+});
+
+it("复审指出人物与梗概不一致时联动修订，同步关系发展并保护人物、事实和结局", () => {
+  const ctx = context("revise");
+  const content = {
+    ...skeleton,
+    characters: [
+      ...skeleton.characters,
+      { ...skeleton.characters[0], id: "c2", name: "林妹妹" },
+    ],
+    relationships: [
+      { id: "r", characterIds: ["c1", "c2"], development: "姐妹一起守店" },
+    ],
+  };
+  const target = {
+    ...artifact(),
+    content,
+    text: formatWritingArtifact("skeleton", content),
+  };
+  ctx.target = target;
+  ctx.skeletonContinuation = "sync";
+  ctx.directorGuidance = {
+    instruction: "按前面商量的接着写",
+    advice: "还定金",
+  };
+  ctx.review = {
+    status: "needs_review",
+    summary: "梗概和人物弧光需要同步",
+    dimensions: [],
+    issues: [
+      {
+        status: "FIX_REQUIRED",
+        severity: "warning",
+        dimensionKey: "character",
+        location: "转折",
+        message: "拒绝卖店没有动作",
+        proposedChange: "退定金",
+        evidence: "拒绝卖店",
+        citations: [{ revisionId: "r1", quote: "拒绝卖店" }],
+      },
+    ],
+    contentHash: "h",
+    dependenciesHash: "d",
+    readManifest: [{ id: "r1", hash: "h", scope: "full" }],
+    model: "mock",
+    createdAt: "",
+    quality: {
+      protocol: 2,
+      revisionId: "r1",
+      version: 1,
+      coveredEpisodes: [1],
+      chains: [],
+      counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+      keyIssueIds: [],
+      repairOrder: [],
+      nextStage: "repair_required",
+    },
+  };
+  const payload = {
+    synopsis: "林秀兰和妹妹当面退还定金，姐妹凭手艺重开老字号。",
+    characters: [{ id: "c1", arc: "从退让到退还定金守店" }],
+    arcs: [{ id: "arc1", turn: "当着妹妹的面退还定金" }],
+    relationships: [{ id: "r", development: "姐妹一起退还定金、共同守店" }],
+    resolutions: [{ issue: 1, reason: "把选择落实为动作" }],
+  };
+  const run = (data: unknown) =>
+    readWritingDraftResponse(JSON.stringify(data), ctx);
+  const saved = run(payload);
+  expect(saved.skeletonRevision?.changes).toHaveLength(4);
+  expect(saved.content).toMatchObject({
+    synopsis: payload.synopsis,
+    relationships: [
+      {
+        characterIds: ["c1", "c2"],
+        development: payload.relationships[0].development,
+      },
+    ],
+    facts: skeleton.facts,
+    ending: skeleton.ending,
+  });
+  expect(content.arcs[0].turn).toBe("拒绝卖店");
+  expect(() => run({ ...payload, facts: [] })).toThrow();
+  expect(() =>
+    run({
+      ...payload,
+      relationships: [{ id: "invented", development: "结识新人物" }],
+    })
+  ).toThrow();
+  expect(() =>
+    run({ ...payload, resolutions: [{ issue: 2, reason: "错误编号" }] })
+  ).toThrow();
+  ctx.skeletonContinuation = "rewrite";
+  expect(() => run({ ...payload, synopsis: content.synopsis })).toThrow(
+    "没有更新梗概"
+  );
+  expect(preflightWritingGeneration(ctx).system).toContain(
+    "从已确认的 storyRequirements"
+  );
 });
 
 it("按审核同时修订人物和梗概，保留未命中的人工正文与结局", async () => {

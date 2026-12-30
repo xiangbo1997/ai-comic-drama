@@ -41,7 +41,15 @@ export type SkeletonRevisionChange = z.infer<
   typeof SkeletonEditsZ
 >["edits"][number];
 export interface SkeletonRevisionDetails {
-  changes: SkeletonRevisionChange[];
+  changes: Array<
+    | SkeletonRevisionChange
+    | (Pick<SkeletonRevisionChange, "issue" | "before" | "after" | "reason"> & {
+        section: "relationship";
+        id: string;
+        field: "development";
+      })
+  >;
+  directorRound?: number;
   pending: string[];
   textChanges?: SkeletonRevisionChange[];
   issueLocations?: Record<number, string>;
@@ -177,6 +185,152 @@ export function applySkeletonEdits(
           .map((issue) => [issue.number, issue.location])
       ),
       ...(originalEdits.length ? { textChanges: originalEdits } : {}),
+    } satisfies SkeletonRevisionDetails,
+  };
+}
+
+// 已有定位意见但只改一个引文无法同步主线和人物时，按现有 ID 更新可写字段。
+// 原稿、已确认的事实和人物身份都从服务器复制，不接受模型另建或替换。
+const linkedId = z.string().trim().min(1).max(128);
+const linkedText = z.string().trim().min(1).max(3000);
+export const LinkedSkeletonZ = z
+  .object({
+    synopsis: z.string().trim().min(20).max(14000),
+    characters: z
+      .array(
+        z
+          .object({
+            id: linkedId,
+            description: linkedText.optional(),
+            flaw: linkedText.optional(),
+            arc: linkedText.optional(),
+          })
+          .strict()
+      )
+      .max(60),
+    arcs: z
+      .array(
+        z
+          .object({
+            id: linkedId,
+            start: linkedText.optional(),
+            turn: linkedText.optional(),
+            end: linkedText.optional(),
+          })
+          .strict()
+      )
+      .max(60),
+    relationships: z
+      .array(z.object({ id: linkedId, development: linkedText }).strict())
+      .max(30),
+    resolutions: z
+      .array(z.object({ issue: edit.issue, reason: edit.reason }))
+      .min(1)
+      .max(50),
+  })
+  .strict();
+
+export function applyLinkedSkeleton(
+  target: WritingArtifactSnapshot,
+  output: z.infer<typeof LinkedSkeletonZ>,
+  issues: ReturnType<typeof skeletonRevisionIssues>,
+  rewrite: boolean
+) {
+  const data = WritingSkeletonZ.parse(target.content);
+  const numbers = new Set(issues.map((i) => i.number));
+  if (
+    !numbers.size ||
+    output.resolutions.length !== numbers.size ||
+    output.resolutions.some((r) => !numbers.delete(r.issue))
+  )
+    throw new Error("请逐项说明本次修订如何解决当前复审意见");
+  const changes: SkeletonRevisionDetails["changes"] = [];
+  const reason = output.resolutions
+    .map((r) => r.reason)
+    .join("。")
+    .slice(0, 500);
+  const source = (before: string) => ({
+    issue: (
+      issues.find((i) => i.matched.some((q) => before.includes(q))) ?? issues[0]
+    ).number,
+    before,
+    reason,
+  });
+  if (data.synopsis !== output.synopsis) {
+    changes.push({
+      ...source(data.synopsis),
+      section: "synopsis",
+      after: output.synopsis,
+    });
+    data.synopsis = output.synopsis;
+  } else if (rewrite) throw new Error("重写没有更新梗概，已保留上一版");
+  const seen = new Set<string>();
+  function find<T extends { id: string }>(
+    rows: T[],
+    section: string,
+    id: string
+  ) {
+    const row = rows.find((r) => r.id === id);
+    if (!row || seen.has(section + ":" + id))
+      throw new Error("续修引用了不存在或重复的人物、弧光或关系");
+    seen.add(section + ":" + id);
+    return row;
+  }
+  for (const patch of output.characters) {
+    const row = find(data.characters, "character", patch.id);
+    for (const field of ["description", "flaw", "arc"] as const) {
+      const after = patch[field];
+      if (after && after !== row[field]) {
+        changes.push({
+          ...source(row[field]),
+          section: "character",
+          id: row.id,
+          field,
+          after,
+        });
+        row[field] = after;
+      }
+    }
+  }
+  for (const patch of output.arcs) {
+    const row = find(data.arcs, "arc", patch.id);
+    for (const field of ["start", "turn", "end"] as const) {
+      const after = patch[field];
+      if (after && after !== row[field]) {
+        changes.push({
+          ...source(row[field]),
+          section: "arc",
+          id: row.id,
+          field,
+          after,
+        });
+        row[field] = after;
+      }
+    }
+  }
+  for (const patch of output.relationships) {
+    const row = find(data.relationships ?? [], "relationship", patch.id);
+    if (patch.development !== row.development) {
+      changes.push({
+        ...source(row.development),
+        section: "relationship",
+        id: row.id,
+        field: "development",
+        after: patch.development,
+      });
+      row.development = patch.development;
+    }
+  }
+  if (!changes.length) throw new Error("续修没有形成有效改动，已保留上一版");
+  return {
+    data: WritingSkeletonZ.parse(data),
+    text: undefined,
+    details: {
+      changes,
+      pending: [],
+      issueLocations: Object.fromEntries(
+        issues.map((i) => [i.number, i.location])
+      ),
     } satisfies SkeletonRevisionDetails,
   };
 }

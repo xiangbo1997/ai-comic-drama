@@ -611,6 +611,74 @@ function directorRepairSource(
   return guidedSkeletonIssues(target).length ? reviewed : undefined;
 }
 
+// 手动点击过“复审”的旧任务没有导演委托。授权和建议只从生成这份候选的原任务恢复。
+// 连续两次修订后只允许从已确认需求另写一次，失败或有作者决定时不再排同稿审核。
+function candidateRepairSource(
+  draft: WritingSnapshot,
+  base: WritingArtifactSnapshot,
+  jobs: WritingJob[]
+): WritingSnapshot["directorRepair"] {
+  const details = base.candidate?.skeletonRevision;
+  const candidate = skeletonCandidateArtifact(base);
+  const report = candidate?.review;
+  if (
+    draft.activeJob ||
+    draft.runScope ||
+    !details?.plannedRepair ||
+    (details.directorRound ?? 1) >= 3 ||
+    !base.review?.id ||
+    !writingReviewMatchesArtifact(base) ||
+    !candidate ||
+    !report?.id ||
+    !report.quality ||
+    report.quality.coveredEpisodes.length !==
+      writingUnitCount(writingWorkflowSnapshot(draft).settings) ||
+    !guidedSkeletonIssues(candidate, report, true).length
+  )
+    return;
+  const source = jobs.find(
+    (j) => j.action === "revise" && j.resultRevisionId === candidate.revisionId
+  );
+  if (
+    !source ||
+    source.status !== "SUCCEEDED" ||
+    source.stopRequestedAt ||
+    source.artifactKind !== "skeleton" ||
+    source.runEpoch !== draft.runEpoch ||
+    source.dependenciesHash !== base.dependenciesHash ||
+    source.targetRevisionId !== base.revisionId
+  )
+    return;
+  const info = readWritingRevisionJob(source.snapshot);
+  if (
+    !info.plannedRepair ||
+    info.reviewId !== base.review.id ||
+    !info.directorGuidance?.advice.trim() ||
+    info.agentAnswer
+  )
+    return;
+  const latest = jobs[0];
+  if (
+    latest.baseVersion + 2 !== draft.version ||
+    latest.status !== "SUCCEEDED" ||
+    latest.action !== "review" ||
+    latest.artifactKind !== "skeleton" ||
+    latest.runEpoch !== draft.runEpoch ||
+    latest.stopRequestedAt ||
+    latest.resultRevisionId !== candidate.revisionId ||
+    latest.targetRevisionId !== base.revisionId ||
+    latest.dependenciesHash !== candidate.dependenciesHash ||
+    readWritingRevisionJob(latest.snapshot).candidateId !== candidate.revisionId
+  )
+    return;
+  return {
+    jobId: source.id,
+    reviewId: base.review.id,
+    candidateId: candidate.revisionId,
+    candidateReviewId: report.id,
+  };
+}
+
 export async function snapshotWritingWorkspace(
   db: WritingTransaction | PrismaClient,
   userId: string,
@@ -941,23 +1009,24 @@ export async function snapshotWritingWorkspace(
   const projection = currentWritingProjection(result);
   // 投影已将旧基准的稿件标为过时。只读核对新版委托下的原始报告，不改动稿件。
   if (
-    skeleton?.evidencePending &&
+    skeleton &&
     priorReview?.id &&
     activeIdea &&
     !activeIdea.stale &&
     requirementsBaseline?.revisionId === activeIdea.revisionId
   ) {
-    const source = directorRepairSource(
-      projection,
-      skeleton,
-      priorReview,
-      w.jobs
-    );
+    const source =
+      skeleton.evidencePending &&
+      directorRepairSource(projection, skeleton, priorReview, w.jobs);
     if (source)
       projection.directorRepair = {
         jobId: source.id,
         reviewId: priorReview.id,
       };
+    else if (skeleton.candidate?.skeletonRevision?.plannedRepair) {
+      const next = candidateRepairSource(projection, skeleton, w.jobs);
+      if (next) projection.directorRepair = next;
+    }
   }
   const revisionSources = new Map<string, string>();
   const parents = new Map<string, string>();
@@ -3040,8 +3109,15 @@ export async function enqueueWritingJob(
     directorGuidance ??= readWritingRevisionJob(
       source.snapshot
     ).directorGuidance;
-    repairBaseReviewId = await bindDirectorRepair(tx, snapshot, userId, guided);
-    snapshot = await snapshotWritingWorkspace(tx, userId, id);
+    if (!guided.candidateId) {
+      repairBaseReviewId = await bindDirectorRepair(
+        tx,
+        snapshot,
+        userId,
+        guided
+      );
+      snapshot = await snapshotWritingWorkspace(tx, userId, id);
+    }
   }
   const scope =
     request.scope == null ? null : WritingRunScopeZ.parse(request.scope);
@@ -3192,11 +3268,16 @@ export async function enqueueWritingJob(
           !answeredSkeletonIssues(target, target?.review).length)))
   )
     throw new WritingStoreError("当前审核与作者选择不再匹配，请重新核对");
+  const parent = guided?.candidateId
+    ? skeletonCandidateArtifact(target)
+    : undefined;
   const issues = revising
     ? agentAnswer
       ? answeredSkeletonIssues(target, target?.review)
       : guided && directorGuidance
-        ? guidedSkeletonIssues(target)
+        ? parent
+          ? guidedSkeletonIssues(parent, parent.review, true)
+          : guidedSkeletonIssues(target)
         : writingRevisionIssues(target)
     : [];
   if (
@@ -3314,6 +3395,10 @@ export async function enqueueWritingJob(
         ...(repairSelection ? { repairSelection } : {}),
         ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),
         ...(plannedRepair ? { plannedRepair: true } : {}),
+        ...(parent && {
+          parentRevisionId: parent.revisionId,
+          parentReviewId: parent.review!.id,
+        }),
         ...((revising &&
           !request.selection &&
           !plannedRepair &&
@@ -3819,29 +3904,58 @@ export async function buildWritingGenerationContext(
           where: {
             id: candidate.skeletonRevision.parentReviewId ?? "",
             revisionId: candidate.skeletonRevision.parentRevisionId,
+            dependenciesHash: target.dependenciesHash,
             revision: { artifactId: target.id },
           },
-          select: { id: true, report: true },
+          include: {
+            revision: {
+              select: {
+                id: true,
+                number: true,
+                text: true,
+                content: true,
+                contentHash: true,
+                dependenciesHash: true,
+              },
+            },
+          },
         })
       : null;
-  if (candidate?.skeletonRevision?.parentRevisionId && !parentReport)
+  if (
+    candidate?.skeletonRevision?.parentRevisionId &&
+    (!parentReport ||
+      parentReport.contentHash !== parentReport.revision.contentHash ||
+      parentReport.dependenciesHash !== parentReport.revision.dependenciesHash)
+  )
     throw new WritingStoreError("找不到上一份候选的复审，请核对历史版本");
   const review =
     action === "final_review"
       ? snapshot.finalReview
       : parentReport
-        ? {
-            ...(parentReport.report as unknown as WritingReview),
-            id: parentReport.id,
-          }
+        ? reviewSnapshot(parentReport)
         : parent
           ? candidateTarget?.review
           : target?.review;
   let priorRepairReview = candidate?.skeletonRevision?.plannedRepair
-    ? (target?.review ?? undefined)
+    ? (review ?? undefined)
     : undefined;
   let skeletonRepairChanges: SkeletonRevisionDetails | undefined;
   let originalSkeleton = candidate?.skeletonRevision ? target : undefined;
+  // 候选续修后，复审必须看到上一轮实际修改的版本，避免拿最初原稿对照最新意见。
+  if (parentReport && target) {
+    const previous = parentReport.revision;
+    originalSkeleton = {
+      ...target,
+      revisionId: previous.id,
+      revisionNumber: previous.number,
+      text: previous.text,
+      content: jsonObject(previous.content),
+      contentHash: previous.contentHash,
+      dependenciesHash: previous.dependenciesHash,
+      review: reviewSnapshot(parentReport),
+      candidate: undefined,
+    };
+  }
   if (action === "review" && !candidate && generationTarget) {
     const revision = await db.writingRevision.findUnique({
       where: { id: generationTarget.revisionId },
@@ -4034,6 +4148,12 @@ export async function buildWritingGenerationContext(
     author: w?.authorSnapshot as WritingGenerationContext["author"],
     referenceExcerpts: excerpts,
     target: generationTarget,
+    ...(parent && {
+      skeletonContinuation: target?.candidate?.skeletonRevision
+        ?.parentRevisionId
+        ? ("rewrite" as const)
+        : ("sync" as const),
+    }),
     review: review ?? null,
     ...(usesSkeletonReviewSettings(artifactKind, action) &&
     snapshot.settings.skeletonSettings?.storyDoctorEnabled === false

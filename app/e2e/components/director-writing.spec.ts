@@ -90,6 +90,23 @@ for (const width of [375, 1440])
       await expect(
         page.getByRole("button", { name: "修订骨架并继续写作" })
       ).toBeEnabled();
+      data.writingNotice.request!.candidateId = "candidate-1";
+      data.writingNotice.request!.candidateReviewId = "report-2";
+      data.writingNotice.stage = "skeleton";
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: "按复审意见修订并继续写作" })
+      ).toBeEnabled();
+      await expect(page.getByRole("button", { name: "重新审核" })).toHaveCount(
+        0
+      );
+      delete data.writingNotice.request;
+      data.writingNotice.title = "骨架重写后仍有待解决的问题";
+      await page.reload();
+      await expect(page.getByText(data.writingNotice.title)).toBeVisible();
+      await expect(
+        log.getByRole("link", { name: "查看骨架与人物" })
+      ).toHaveAttribute("href", "/screenplays/draft?stage=skeleton");
     }
   );
 

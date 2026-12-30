@@ -95,6 +95,8 @@ import {
 } from "@/lib/screenplay/tags";
 import {
   applySkeletonEdits,
+  applyLinkedSkeleton,
+  LinkedSkeletonZ,
   SkeletonEditsZ,
 } from "@/lib/screenplay/skeleton-revision";
 import type { AIServiceConfig } from "@/types";
@@ -120,8 +122,8 @@ const exactRepairIssues = (ctx: WritingGenerationContext) =>
     ? answeredSkeletonIssues(ctx.target, ctx.review)
     : ctx.directorGuidance &&
         isSkeletonRevision(ctx) &&
-        ctx.review?.status === "unknown"
-      ? guidedSkeletonIssues(ctx.target, ctx.review)
+        (ctx.skeletonContinuation || ctx.review?.status === "unknown")
+      ? guidedSkeletonIssues(ctx.target, ctx.review, !!ctx.skeletonContinuation)
       : ctx.repairSelection
         ? selectedWritingRepairIssues(
             ctx.target,
@@ -137,7 +139,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2026-12-30-v22";
+export const WRITING_PROMPT_VERSION = "screenplay-2026-12-30-v23";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -836,7 +838,12 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
             artifactLocked: ctx.target?.locked ?? false,
             logline: ctx.target?.content.logline,
             ending: ctx.target?.content.ending,
-            relationships: ctx.target?.content.relationships ?? [],
+            relationships: ctx.skeletonContinuation
+              ? array(ctx.target?.content.relationships).map((r) => ({
+                  id: object(r).id,
+                  characterIds: object(r).characterIds,
+                }))
+              : (ctx.target?.content.relationships ?? []),
             facts: ctx.target?.content.facts,
           },
         }
@@ -864,6 +871,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
       : {}),
     ...(ctx.directorGuidance &&
     isSkeletonRevision(ctx) &&
+    !ctx.skeletonContinuation &&
     ctx.review?.status === "unknown"
       ? {
           repairScope:
@@ -1658,6 +1666,8 @@ function taskInstruction(ctx: WritingGenerationContext): string {
     return "只分析已保存的创意。说明主角处境、目标、冲突与对立力量是否清楚，概述卖点、发展方向、尚未决定之处以及约束矛盾。输出 analysis 和按 genre（题材）、storyType（故事类型）、style（叙事风格）、experience（观众体验）分类的推荐标签 tags。不写替换稿，不设计人物小传、性格、成长弧光或详细关系。";
   if (isRequirementsSuggestion(ctx))
     return `你负责故事需求策划。${ctx.action === "revise" ? "只针对 revisionIssues 中 actionable=true 的当前审核问题给出最小修复建议。requirementField 是该问题允许建议的字段，未给出字段时只能给 requirements 原创意措辞建议。先同时核对梗概与当前结构化字段，已经明确的内容无需重写。保留该字段内已有且无关的内容。每个字段只给一条合并后的完整候选，覆盖本次选中的全部同字段问题。" : "结合当前创意、作品规格和本次实际可见的参考摘录，为梗概、主角处境、目标、核心冲突、主要对立力量、卖点或发展方向提供可采用的候选文字。人物小传、身份细节、性格、弧光和关系设计留到骨架与人物。"}返回 analysis 和按字段排列的 suggestions。value 是用户可独立采用的字段候选，reason 说明为什么建议。已有的设定须保留，重大方向由用户决定。可以给未定结局的探索选项，明确写为待确认，无法给出方向时留空。已经确认的结局不要另提替代。evidence 只填当前需求原文、明确填写的字段原文，或 references 实际给出的连续逐字摘录。未提供依据的创作推断不填 evidence。使用参考仅汲取创作启发，不复制表达或补造参考所无的细节。`;
+  if (isSkeletonRevision(ctx) && ctx.skeletonContinuation)
+    return `${memory}${ctx.skeletonContinuation === "rewrite" ? "两轮局部修订后问题仍在。请从已确认的 storyRequirements 和 directorGuidance 重新组织完整梗概，换用不同的动作及因果安排，保留之前解决的情节。" : "沿用当前候选已成立的内容，补齐复审指出的情节，联动修改梗概、人物弧光及关系发展。"}根据 revisionIssues 中每一项的原文、改法和验收条件写 resolutions，issue 使用 number。synopsis 是更新后的整篇梗概。characters、arcs、relationships 只返回有变更的行，id 分别取原人物、弧光、关系的 id，返回改动字段的完整文字。没有修改的数组填 []。落实作者已确定的虚构动机和道具身份，不能把旧稿未展开的细节当成对已确认创作方向的否定。保留人物、关系双方、终局、事实栏、必保项和无关原文。不得添加未确认的外部事实。只返回符合 Schema 的 JSON。`;
   if (isSkeletonRevision(ctx))
     return `${memory}优先修复 P0 和 P1，逐项满足 acceptance，保留已成立的设定及伏笔。只提交受已定位审核项影响的精确替换。issue引用revisionIssues中actionable为true的number。before须逐字匹配对应字段中的唯一连续原文，after是替换文字。新版审核在matched列出已核验的引文。before应取其中原句或其连续片段；确需保留前后语境时，可包含同一行内的完整引文，不能跨行扩展。${medium === "short_drama" ? "短剧的facts整栏均为保护资料，只可用于对照，不得输出section=fact。" : ""}针对同一根因一并调整前置铺垫、角色知情时间、行动代价、后续兑现和人物弧光，reason写具体联动原因。保留其他段落、所有ID、用户必保项、人物目标、关系与终局。已通过内容只在承接当前问题时做必要调整。优先用可表演的选择、动作和代价建立动机，避免补独白或增加人物、支线和重大反转。短剧每集聚焦一个主要戏剧任务，超时优先合并重复场面与解释，保留关键结果和悬念。逐一核对关联集的发生时间、人物知情、道具交接、款项及专业职责；外部事实待核实，勿新增确定性结论。必须调整核心方向或缺证据时说明原因，放在pending中，可返回空edits。${canonicalSkeleton(ctx.target!) ? "当前为结构生成稿，只返回结构字段替换。" : "当前为保留人工排版的稿件，同时给出section=text的逐字替换，使可见原稿和结构化数据对齐；保留未改原文和排版。"}`;
   if (ctx.repairSelection)
@@ -1796,6 +1806,17 @@ function prepareWritingContext(
       ["repair_selection"]
     );
   if (
+    ctx.skeletonContinuation &&
+    (!isSkeletonRevision(ctx) ||
+      !ctx.directorGuidance ||
+      !ctx.target ||
+      !canonicalSkeleton(ctx.target) ||
+      !exactRepairIssues(ctx)?.length)
+  )
+    throw new WritingGenerationError("续修依据已变化，已保留候选。", "", [
+      "revision_evidence",
+    ]);
+  if (
     isSkeletonRevision(ctx) &&
     !(
       exactRepairIssues(ctx) ??
@@ -1842,7 +1863,9 @@ function prepareWritingContext(
               ? StoryDoctorReviewOutputZ
               : WritingReviewOutputZ
           : isSkeletonRevision(ctx)
-            ? SkeletonEditsZ
+            ? ctx.skeletonContinuation
+              ? LinkedSkeletonZ
+              : SkeletonEditsZ
             : ctx.repairSelection
               ? SelectedRepairEditsZ
               : shortDrama &&
@@ -2235,7 +2258,9 @@ export async function generateWritingArtifact(
         shortDramaReview || shortDramaPlan
           ? Math.min(24_000, config.maxOutputTokens ?? 24_000)
           : isSkeletonRevision(ctx)
-            ? 6000
+            ? ctx.skeletonContinuation
+              ? Math.min(16000, config.maxOutputTokens ?? 16000)
+              : 6000
             : ctx.artifactKind === "plan"
               ? 14000
               : 12000,
@@ -2401,14 +2426,21 @@ export function readWritingDraftResponse(
   }
   if (isSkeletonRevision(ctx)) {
     try {
-      const revision = applySkeletonEdits(
-        ctx.target!,
-        ctx.review,
-        SkeletonEditsZ.parse(content),
-        canonicalSkeleton(ctx.target!),
-        ctx.revisionIssueNumbers,
-        exactRepairIssues(ctx)
-      );
+      const revision = ctx.skeletonContinuation
+        ? applyLinkedSkeleton(
+            ctx.target!,
+            LinkedSkeletonZ.parse(content),
+            exactRepairIssues(ctx) ?? [],
+            ctx.skeletonContinuation === "rewrite"
+          )
+        : applySkeletonEdits(
+            ctx.target!,
+            ctx.review,
+            SkeletonEditsZ.parse(content),
+            canonicalSkeleton(ctx.target!),
+            ctx.revisionIssueNumbers,
+            exactRepairIssues(ctx)
+          );
       const problems = validateWritingContent("skeleton", revision.data, ctx);
       if (problems.length) throw new Error(problems.join("、"));
       const text =

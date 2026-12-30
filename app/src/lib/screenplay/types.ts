@@ -339,7 +339,12 @@ export interface WritingRunScope {
 }
 export interface WritingSnapshot {
   /** 同版导演审核已有可定位的创作缺口，继续时修订，不重复审原稿。 */
-  directorRepair?: { jobId: string; reviewId: string };
+  directorRepair?: {
+    jobId: string;
+    reviewId: string;
+    candidateId?: string;
+    candidateReviewId?: string;
+  };
   id: string;
   title: string;
   version: number;
@@ -381,6 +386,8 @@ export interface WritingSnapshot {
 export type DirectorWritingGuidance = { instruction: string; advice: string };
 
 export interface WritingGenerationContext {
+  /** 服务端核对上一版候选及其复审后，允许联动修订一次、重写一次。 */
+  skeletonContinuation?: "sync" | "rewrite";
   directorGuidance?: DirectorWritingGuidance;
   settings: WritingSettings;
   storyRequirements?: WritingStoryRequirements;

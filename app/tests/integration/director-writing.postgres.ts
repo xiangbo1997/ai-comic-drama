@@ -22,6 +22,7 @@ import {
 import {
   pauseWritingWorkspace,
   readWritingWorkspace,
+  buildWritingGenerationContext,
   readWritingRevisionJob,
   updateWritingWorkspace,
 } from "@/services/screenplay/store";
@@ -621,6 +622,9 @@ it.each([
   "无原文依据",
   "旧版末次报告格式错误",
   "旧版报告失败后口语续写",
+  "候选复审仍需修改",
+  "手动复审丢失委托",
+  "重写后仍未通过",
 ])("旧基准留有骨架修复候选，%s 后按当前依据继续或暂停", async (mode) => {
   const { userId, id, thread, read, send, state } = await setup();
   const old = (await read()).writingNotice!.request!;
@@ -705,7 +709,7 @@ it.each([
     false,
     gap ? "skeleton" : false
   );
-  const change = "姐姐拿起旧表，妹妹递出钥匙又收回手";
+  let change = "姐姐拿起旧表，妹妹递出钥匙又收回手";
   if (gap) {
     expect(steps).toEqual(["review:idea"]);
     const job = (await claimWritingJob(userId))!;
@@ -857,13 +861,180 @@ it.each([
         },
       }
     ))!;
-    const candidate = rechecking.artifacts.find(
+    let candidate = rechecking.artifacts.find(
       (a) => a.kind === "skeleton"
     )!.candidate!;
     expect(rechecking.activeJob).toMatchObject({
       action: "review",
       reviewCandidateRevisionId: candidate.revisionId,
     });
+    const manual = mode === "手动复审丢失委托";
+    const stuck = mode === "重写后仍未通过";
+    const rounds = stuck ? 3 : manual || mode === "候选复审仍需修改" ? 1 : 0;
+    for (let round = 1; round <= rounds; round++) {
+      const reviewJob = (await claimWritingJob(userId))!;
+      if (manual) {
+        await prisma.writingJob.update({
+          where: { id: reviewJob.id },
+          data: {
+            snapshot: {
+              ...(reviewJob.snapshot as Record<string, string>),
+              directorContinuation: false,
+            },
+          },
+        });
+      }
+      const missing = manual || round > 1;
+      const saved = (await commitWritingResult(
+        reviewJob.id,
+        reviewJob.leaseToken!,
+        reviewJob.fence,
+        {
+          text: "",
+          content: {},
+          review: {
+            status: missing ? "unknown" : "needs_review",
+            summary: "人物与梗概未同步",
+            dimensions: [],
+            issues: [
+              {
+                status: missing ? "INSUFFICIENT_EVIDENCE" : "FIX_REQUIRED",
+                severity: "warning",
+                dimensionKey: "character",
+                location: "人物",
+                message: "人物与梗概未同步",
+                evidence: change,
+                citations: [
+                  { revisionId: candidate.revisionId, quote: change },
+                ],
+                proposedChange: "同步人物与梗概",
+              },
+            ],
+            quality: {
+              protocol: 2,
+              revisionId: candidate.revisionId,
+              version: round + 1,
+              coveredEpisodes: [1],
+              chains: [],
+              counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+              keyIssueIds: [],
+              repairOrder: [],
+              nextStage: missing ? "evidence_required" : "repair_required",
+            },
+            contentHash: candidate.contentHash!,
+            dependenciesHash: reviewJob.dependenciesHash,
+            readManifest: [
+              {
+                id: candidate.revisionId,
+                hash: candidate.contentHash!,
+                scope: "full",
+              },
+            ],
+            model: "mock",
+            createdAt: new Date().toISOString(),
+          },
+        }
+      ))!;
+      const report = saved.artifacts.find((a) => a.kind === "skeleton")!
+        .candidate!.skeletonRevision!.review!;
+      if (round === 3) {
+        expect(saved.activeJob).toBeNull();
+        const notice = (await read()).writingNotice!;
+        expect(notice.request).toBeUndefined();
+        expect(notice.title).toContain("重写后");
+        expect(saved.artifacts.find((a) => a.kind === "skeleton")!.text).toBe(
+          original.text
+        );
+        return;
+      }
+      if (manual) {
+        expect(saved.activeJob).toBeNull();
+        const notice = (await read()).writingNotice!;
+        expect(notice.request).toMatchObject({
+          action: "resume",
+          candidateId: candidate.revisionId,
+          candidateReviewId: report.id,
+        });
+        await send({
+          message: writingRequestMessages.resume,
+          writingRequest: notice.request,
+        });
+      }
+      const next = await state();
+      expect(next.activeJob, next.error ?? "").toMatchObject({
+        action: "revise",
+        plannedRepair: true,
+      });
+      const job2 = (await claimWritingJob(userId))!;
+      const info = readWritingRevisionJob(job2.snapshot);
+      expect(info).toMatchObject({
+        parentRevisionId: candidate.revisionId,
+        parentReviewId: report.id,
+        directorGuidance: { instruction, advice },
+      });
+      const ctx = await buildWritingGenerationContext(
+        prisma,
+        userId,
+        id,
+        "revise",
+        "skeleton",
+        "global",
+        undefined,
+        { revisionId: info.parentRevisionId!, reviewId: info.parentReviewId }
+      );
+      expect(ctx.review?.id).toBe(report.id);
+      expect(ctx.target?.revisionId).toBe(candidate.revisionId);
+      expect(ctx.skeletonContinuation).toBe(round === 1 ? "sync" : "rewrite");
+      const beforeChange = change;
+      change += round === 1 ? "，姐姐接住她的手" : "，把钥匙放回妹妹手里";
+      const result = (await commitWritingResult(
+        job2.id,
+        job2.leaseToken!,
+        job2.fence,
+        {
+          text: original.text.replace(quote, change),
+          content: { title: "旧表", synopsis: change },
+          skeletonRevision: {
+            changes: [
+              {
+                issue: 1,
+                section: "synopsis",
+                before: beforeChange,
+                after: change,
+                reason: advice,
+              },
+            ],
+            pending: [],
+          },
+        }
+      ))!;
+      const prior = candidate.revisionId;
+      candidate = result.artifacts.find(
+        (a) => a.kind === "skeleton"
+      )!.candidate!;
+      expect(candidate.revisionId).not.toBe(prior);
+      expect(candidate.skeletonRevision).toMatchObject({
+        parentRevisionId: prior,
+        parentReviewId: report.id,
+        directorRound: round + 1,
+      });
+      expect(result.activeJob).toMatchObject({
+        action: "review",
+        reviewCandidateRevisionId: candidate.revisionId,
+      });
+      const reviewCtx = await buildWritingGenerationContext(
+        prisma,
+        userId,
+        id,
+        "review",
+        "skeleton",
+        "global",
+        candidate.revisionId
+      );
+      expect(reviewCtx.priorRepairReview?.id).toBe(report.id);
+      expect(reviewCtx.originalSkeleton?.revisionId).toBe(prior);
+      steps.push("review:skeleton", "revise:skeleton");
+    }
     const recheck = (await claimWritingJob(userId))!;
     const continued = (await commitWritingResult(
       recheck.id,
@@ -918,10 +1089,15 @@ it.each([
     take: steps.length,
   });
   for (const job of jobs)
-    expect(readWritingRevisionJob(job.snapshot).directorGuidance).toEqual({
-      instruction,
-      advice,
-    });
+    if (
+      mode !== "手动复审丢失委托" ||
+      job.action !== "review" ||
+      !readWritingRevisionJob(job.snapshot).candidateId
+    )
+      expect(readWritingRevisionJob(job.snapshot).directorGuidance).toEqual({
+        instruction,
+        advice,
+      });
 });
 
 it("隔两轮讨论仍认同版，讨论不写，提交后模型报错保留原任务号", async () => {

@@ -308,6 +308,7 @@ export type AgentWritingRequest = {
 };
 
 export type AgentWritingNotice = {
+  stage?: "skeleton";
   title: string;
   text: string;
   running?: boolean;

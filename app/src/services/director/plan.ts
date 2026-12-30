@@ -1,5 +1,7 @@
 import {
   scriptStatus,
+  skeletonCandidateArtifact,
+  canAdoptSkeletonRepair,
   writingReviewMatchesArtifact,
 } from "@/lib/screenplay/contracts";
 import { queueEpisodeEvent } from "../assets/episode-events";
@@ -189,6 +191,12 @@ export async function recordWritingEvent(
     ).find(
       (issue) => issue.severity === "critical" || issue.severity === "warning"
     );
+    const skeletonReport =
+      job.artifactKind === "skeleton"
+        ? skeletonCandidateArtifact(
+            draft.artifacts.find((a) => a.kind === "skeleton")
+          )?.review
+        : undefined;
     const progress = scriptStatus(draft);
     cp.notice =
       draft.status === "completed"
@@ -203,17 +211,19 @@ export async function recordWritingEvent(
                 (currentJob.error || "返回内容未通过校验，当前稿已保留。")
               : draft.directorRepair
                 ? "已定位到需要补写的情节，原稿已保留。继续后会修订并复审新版。"
-                : candidate
-                  ? "已保留修订候选，原稿未变。请在剧本页核对并决定是否采用。"
-                  : budget
-                    ? "已停下，文字调用额度不足。请核对累计上限后再继续。"
-                    : draft.status === "failed"
-                      ? "任务失败。请在剧本页核对模型配置与任务记录后重试。"
-                      : "审核发现待处理问题。" +
-                        (reviewIssue
-                          ? `${reviewIssue.location}：${reviewIssue.message}。`
-                          : "当前审核未提供可定位的问题。") +
-                        "导演会保留原稿，请点“继续写”或打开审核卡处理。");
+                : skeletonReport && !canAdoptSkeletonRepair(skeletonReport)
+                  ? "复审仍有待解决的问题，原稿和候选均已保留。请按复审意见继续修订。"
+                  : candidate
+                    ? "已保留修订候选，原稿未变。请在剧本页核对并决定是否采用。"
+                    : budget
+                      ? "已停下，文字调用额度不足。请核对累计上限后再继续。"
+                      : draft.status === "failed"
+                        ? "任务失败。请在剧本页核对模型配置与任务记录后重试。"
+                        : "审核发现待处理问题。" +
+                          (reviewIssue
+                            ? `${reviewIssue.location}：${reviewIssue.message}。`
+                            : "当前审核未提供可定位的问题。") +
+                          "导演会保留原稿，请点“继续写”或打开审核卡处理。");
     const eventId = await event(
       db,
       id,

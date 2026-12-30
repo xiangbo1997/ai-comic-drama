@@ -6069,20 +6069,25 @@ async function canvasWritingNotice(
         : undefined;
   if (draft.directorRepair && skeleton?.review) {
     const problem = available(2);
+    const continuing = !!draft.directorRepair.candidateId;
+    const report = continuing ? candidate!.review! : skeleton.review;
     return {
-      title: "骨架与人物待修订",
+      stage: "skeleton",
+      title: continuing ? "骨架复审有修改意见" : "骨架与人物待修订",
       text: [
         status?.status === "FAILED_CONTENT"
           ? "最近一次审核报告格式有误，已保留同一稿件上次有效的审核意见。"
           : "",
         problem ||
-          "继续后按已确认的方向修订骨架并复审新版，保留原稿。这两步各用 1 次文字调用，通过后按剩余额度继续写作。",
+          (continuing
+            ? "将按这版的复审意见和已确认方向继续改稿，原稿和候选都保留。修订和复审各用 1 次文字调用。通过后继续写作，仍需修改时最多再重写并复审一次，计入现有额度。"
+            : "继续后按已确认的方向修订骨架并复审新版，保留原稿。这两步各用 1 次文字调用，通过后按剩余额度继续写作。"),
       ]
         .filter(Boolean)
         .join(""),
-      issues: noticeIssues(
-        skeleton.review.issues.filter((i) => !i.followUp)
-      ).map((i) => ({ ...i, label: "按已定方向修订" })),
+      issues: noticeIssues(report.issues.filter((i) => !i.followUp)).map(
+        (i) => ({ ...i, label: "按已定方向修订" })
+      ),
       request: problem
         ? undefined
         : {
@@ -6129,6 +6134,25 @@ async function canvasWritingNotice(
       ({ before, after, reason }) => ({ before, after, reason })
     );
     const allowed = canAdoptSkeletonRepair(report);
+    if (report && !allowed) {
+      const exhausted =
+        (skeleton.candidate.skeletonRevision.directorRound ?? 1) >= 3;
+      return {
+        stage: "skeleton",
+        title: exhausted
+          ? "骨架重写后仍有待解决的问题"
+          : "骨架复审未通过，已暂停",
+        text: [
+          failure,
+          report.issues.find((i) => !i.followUp)?.message || report.summary,
+          "原稿与候选均已保留。请查看骨架与人物，按意见补充或调整情节后再继续。",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        changes,
+        issues: noticeIssues(report.issues),
+      };
+    }
     const reason = available(1);
     const binding = {
       ...base,
@@ -6138,6 +6162,7 @@ async function canvasWritingNotice(
       candidateReviewId: report?.id,
     };
     return {
+      stage: "skeleton",
       title: allowed ? "骨架候选复审通过，等你采用" : "骨架候选待核对",
       text:
         failure ||
@@ -6227,6 +6252,7 @@ async function canvasWritingNotice(
   const next = nextWritingStep(writingWorkflowSnapshot(draft));
   if (!next && skeleton?.evidencePending && skeleton.review)
     return {
+      stage: "skeleton",
       title: "骨架审核缺少依据，已暂停",
       text:
         (skeleton.review.issues.find((i) => !i.followUp)?.message ||
@@ -6556,7 +6582,8 @@ function writingFeedback(
             : "/screenplays/" +
               encodeURIComponent(snapshot.id) +
               "?stage=" +
-              (snapshot.requirementsBaseline ? "script" : "requirements"),
+              (notice.stage ??
+                (snapshot.requirementsBaseline ? "script" : "requirements")),
         }),
       text: [
         notice.title,
@@ -8010,7 +8037,11 @@ export async function readCreationConversation(
           run &&
           outputOf(r).runId === run.id &&
           r.createdAt.getTime() >=
-            Date.parse(writingSnapshot.jobs[0].createdAt) &&
+            Date.parse(
+              writingSnapshot.jobs.find(
+                (j) => j.id === writingSnapshot!.directorRepair?.jobId
+              )?.createdAt ?? writingSnapshot.jobs[0].createdAt
+            ) &&
           outputOf(r).receipt?.text ===
             "故事骨架已保留修订候选，原稿未变。请在剧本页核对并决定是否采用。"
         )

@@ -816,7 +816,8 @@ function AccountWorkspace({
     snapshot?.currentScript
   );
   const atSkeleton =
-    notice?.request?.action === "resume" && !!notice.request.reviewId;
+    notice?.stage === "skeleton" ||
+    (notice?.request?.action === "resume" && !!notice.request.reviewId);
   const workspaceId = fullScript?.workspaceId ?? localWorkspace;
   const singleEpisode =
     !batches && (fullScript?.total ?? run?.brief.episodeCount) === 1;
@@ -2765,7 +2766,9 @@ function WritingNoticeCard({
               {action.action === "resume" && action.reviewId
                 ? waiting
                   ? "正在提交骨架修订…"
-                  : "修订骨架并继续写作"
+                  : action.candidateId
+                    ? "按复审意见修订并继续写作"
+                    : "修订骨架并继续写作"
                 : requestLabels[action.action][waiting ? 1 : 0]}
             </button>
           )}

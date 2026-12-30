@@ -341,7 +341,14 @@ export async function commitWritingResult(
       const candidate =
         changed || (!reviewing && job.action !== "parse" && artifact.locked);
       const alternatives = result.skeletonAlternatives;
-      const scopedRevision = result.skeletonRevision;
+      const scopedRevision =
+        result.skeletonRevision && parentRevisionId
+          ? {
+              ...result.skeletonRevision,
+              directorRound:
+                (current?.candidate?.skeletonRevision?.directorRound ?? 1) + 1,
+            }
+          : result.skeletonRevision;
       const inspectingRequirements = job.action === "inspect_requirements";
       const requirementsCandidate =
         job.artifactKind === "idea" &&
@@ -700,7 +707,7 @@ export async function commitWritingResult(
         // 审核拿到了报告但证据不足时，旧依赖仍会令 nextWritingStep 指回同一稿。
         // 只能转入有依据的修订，不能在后台对未改稿反复扣用文字额度。
         (result.review?.status !== "unknown" || repair) &&
-        (!candidateId || adopting || supplementKey) &&
+        (!candidateId || adopting || supplementKey || repair) &&
         !requirementsCandidate &&
         !scriptCandidate &&
         (reviewEdit ||
@@ -748,7 +755,7 @@ export async function commitWritingResult(
                 idempotencyKey:
                   supplementKey ??
                   (repair
-                    ? `director-repair:${job.targetRevisionId}:${repair.repairBaseReviewId}`
+                    ? `director-repair:${candidateId ?? job.targetRevisionId}:${after.directorRepair?.candidateReviewId ?? repair.repairBaseReviewId}`
                     : `auto:${w.id}:${after.runEpoch}:${after.version}:${step.action}:${step.unitKey}`),
                 auto:
                   !candidateReviewId &&
