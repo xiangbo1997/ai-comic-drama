@@ -280,6 +280,7 @@ export async function commitWritingResult(
         agentAnswer,
         confirmRequirements,
         completeAfterConfirmation,
+        directorGuidance,
         preserveScript,
       } = readWritingRevisionJob(job.snapshot);
       const reviewCandidate = candidateId
@@ -641,6 +642,7 @@ export async function commitWritingResult(
             return await confirm(tx, w.userId, w.id, {
               expectedVersion: after.version,
               revisionId: job.targetRevisionId,
+              directorGuidance,
             });
           } catch (cause) {
             if (!(cause instanceof WritingStoreError)) throw cause;
@@ -786,6 +788,7 @@ export async function commitWritingResult(
                   (!repairedDraft || w.runMode === "auto"),
                 budgetLimit: w.budgetLimit,
                 directorContinuation: director,
+                directorGuidance,
                 preserveScript:
                   after.origin === "creation_agent" || director
                     ? preserveWritingUnit(after, step.unitKey)
@@ -982,6 +985,7 @@ export async function runOneWritingJob(userId?: string) {
     agentAnswer,
     revisionInstruction,
     revisionAdvice,
+    directorGuidance,
   } = readWritingRevisionJob(job.snapshot);
   const revisingSkeleton =
     job.action === "revise" && job.artifactKind === "skeleton";
@@ -1020,6 +1024,7 @@ export async function runOneWritingJob(userId?: string) {
       context.revisionIssueNumbers = revisionIssueNumbers;
     if (repairSelection) context.repairSelection = repairSelection;
     if (agentAnswer) context.agentAnswer = agentAnswer;
+    if (directorGuidance) context.directorGuidance = directorGuidance;
     if (revisionInstruction) context.revisionInstruction = revisionInstruction;
     if (revisionAdvice) context.revisionAdvice = revisionAdvice;
     if (reuseScriptRevisionId) {

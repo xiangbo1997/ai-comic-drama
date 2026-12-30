@@ -41,7 +41,10 @@ export function creationStepLink(state?: CreationRequirementsState) {
 }
 
 /** 对话和剧本页都按当前需求版本显示下一步，逐集审读不能替代需求审核。 */
-export function creationRequirementsStep(snapshot: WritingSnapshot): {
+export function creationRequirementsStep(
+  snapshot: WritingSnapshot,
+  options?: { versionedConfirmation: boolean }
+): {
   state: CreationRequirementsState;
   text: string;
 } {
@@ -116,7 +119,8 @@ export function creationRequirementsStep(snapshot: WritingSnapshot): {
         (snapshot.error || "下一步可以生成故事骨架，保留现有正文。"),
     };
   }
-  if (requirementsBaseline)
+  // 旧连载入口只收“确认”，没有当前版本凭证。导演卡片则会单独核验新版。
+  if (requirementsBaseline && !options?.versionedConfirmation)
     return {
       state: "blocked",
       text: "当前故事需求与已确认版本不同，请核对修改后再确认。",

@@ -218,6 +218,7 @@ export type CreationTurn = {
   proposalTurnId?: string;
   status: "queued" | "processing" | "ready" | "failed";
   longRunning?: boolean;
+  elapsedSeconds?: number;
   elapsedMinutes?: number;
   attemptSeconds?: number;
   storyboardEpisode?: number;

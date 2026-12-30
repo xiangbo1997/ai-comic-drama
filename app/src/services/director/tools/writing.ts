@@ -104,7 +104,16 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
     draft.jobs.some((job) => job.status === "UNKNOWN")
   )
     return blocked("上次调用结果未知，请先核对原任务。原稿和预算记录已保留。");
-  if (writingProgress(draft).reviewComplete && hasCurrentFinalReview(draft))
+  const idea = draft.artifacts.find((a) => a.kind === "idea");
+  const baseline =
+    !!idea?.revisionId &&
+    !idea.stale &&
+    draft.requirementsBaseline?.revisionId === idea.revisionId;
+  if (
+    baseline &&
+    writingProgress(draft).reviewComplete &&
+    hasCurrentFinalReview(draft)
+  )
     return {
       stage: "reviewed",
       reason: "当前正文和全剧终审一致，请核对关键场并定稿。",
@@ -116,17 +125,14 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
     draft.artifacts.some((a) => a.kind !== "idea" && (a.locked || a.confirmed))
   )
     return blocked("当前有局部委托或人工锁定，请在剧本页核对范围和锁定状态。");
-  const idea = draft.artifacts.find((a) => a.kind === "idea");
-  const baseline =
-    !!idea?.revisionId &&
-    !idea.stale &&
-    draft.requirementsBaseline?.revisionId === idea.revisionId;
   if (!baseline) {
     if (idea?.candidate)
       return blocked(
         "需求修订候选已保留，请打开故事需求，核对改动后选择是否采用。"
       );
-    const step = creationRequirementsStep(draft);
+    const step = creationRequirementsStep(draft, {
+      versionedConfirmation: true,
+    });
     // 未通过的版本可以重新送审，仍须通过审核才能建立基准。
     if (
       !idea ||
@@ -150,19 +156,36 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
   if (draft.budgetUsed >= draft.budgetLimit)
     return blocked("文字调用已达到上限，请先核对剧本页的累计调用预算再继续。");
   if (!baseline && idea) {
+    // 换基准会使原骨架的依赖失效。只允许原稿仍在的自动修复候选留在历史中。
+    const oldRepair =
+      draft.requirementsBaseline &&
+      draft.artifacts.find(
+        (a) =>
+          a.kind === "skeleton" &&
+          a.revisionId &&
+          !a.authorProtected &&
+          a.candidate?.skeletonRevision?.plannedRepair
+      );
     if (
       draft.artifacts.some(
         (a) =>
           a.kind !== "idea" &&
-          (a.candidate || a.skeletonCandidates?.some((c) => !c.stale))
+          ((a.candidate && a !== oldRepair) ||
+            a.skeletonCandidates?.some((c) => !c.stale))
       )
     )
       return blocked("已有待核对候选，请先在剧本页核对，原稿已保留。");
     return {
       stage: "confirm_brief",
-      reason: currentReview(idea)
-        ? "本版需求已通过审核，确认后直接开始自动完稿。"
-        : "确认后先审核这版需求，通过后自动写到全剧终审。",
+      reason: [
+        draft.requirementsBaseline && "故事需求已更新，原稿保留。",
+        oldRepair && "旧版骨架修复候选保留在历史中，不会自动采用。",
+        currentReview(idea)
+          ? "本版需求已通过审核，确认后直接开始自动完稿。"
+          : "确认后先审核这版需求，通过后自动写到全剧终审。",
+      ]
+        .filter(Boolean)
+        .join(""),
     };
   }
   if (draft.artifacts.some((a) => a.kind === "script" && a.candidate))

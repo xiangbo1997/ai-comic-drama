@@ -64,6 +64,7 @@ import {
 import {
   seriesConfirmation,
   type CreationConversation,
+  type CreationTurn,
   type AgentWritingRequest,
   type AgentWritingNotice,
   writingRequestMessages,
@@ -82,6 +83,32 @@ import { SceneEditCard } from "../screenplay/SceneEditCard";
 import { askForChoicesMessage, type ChoiceReply } from "@/lib/creation-choices";
 
 const ReplyText = memo(AssistantMarkdown);
+
+function turnProgress(turn: CreationTurn, readError: string) {
+  if (turn.status === "failed")
+    return "这次处理失败，请刷新对话查看原因后重试。";
+  if (turn.status === "ready") return "处理已结束，请刷新对话查看结果。";
+  if (readError) return "暂时无法读取任务结果，正在重新连接。无需重复发送。";
+  if (turn.status === "queued") return "指令已排队…";
+  const timing =
+    turn.attemptSeconds !== undefined
+      ? " 本次请求已用 " + turn.attemptSeconds + " 秒。"
+      : turn.elapsedSeconds !== undefined
+        ? " 已用时 " + turn.elapsedSeconds + " 秒。"
+        : "";
+  const minutes =
+    turn.elapsedMinutes && turn.elapsedSeconds === undefined
+      ? (turn.storyboardEpisode ? " 本轮累计用时 " : " 已用时 ") +
+        turn.elapsedMinutes +
+        " 分钟。"
+      : "";
+  return (
+    (turn.activity ?? "正在结合前面的对话和当前项目理解你的要求…") +
+    timing +
+    minutes +
+    (turn.longRunning ? " 稍后可回来查看，无需重复发送。" : "")
+  );
+}
 
 const stages = [
   { type: "script", label: "剧本", icon: FileText },
@@ -418,6 +445,7 @@ function AccountWorkspace({
     canAct || (!!notice?.call && !awaitingChoice && !last?.receipt?.pending);
   const canConfirm =
     canAct &&
+    !notice &&
     (requirementsState === "confirm" || requirementsState === "retry");
   const stepLink = creationStepLink(requirementsState);
   useEffect(() => {
@@ -782,13 +810,18 @@ function AccountWorkspace({
       : run && creationHookRecoveryLabel(run);
   const localWorkspace = run?.writingWorkspaceId ?? run?.result?.screenplayId;
   const fullScript = snapshot?.fullScript;
+  const hasScript = !!(
+    fullScript ||
+    run?.completedEpisodes ||
+    snapshot?.currentScript
+  );
   const workspaceId = fullScript?.workspaceId ?? localWorkspace;
   const singleEpisode =
     !batches && (fullScript?.total ?? run?.brief.episodeCount) === 1;
   const scriptHref = fullScript
     ? fullScriptHref(fullScript.workspaceId)
     : localWorkspace &&
-      `/screenplays/${encodeURIComponent(localWorkspace)}?stage=${snapshot?.currentScript || run?.serialProgress || run?.completedEpisodes ? "script" : "requirements"}`;
+      `/screenplays/${encodeURIComponent(localWorkspace)}?stage=${hasScript ? "script" : "requirements"}`;
   const readingSuccessor =
     fullScript?.finalVersion &&
     workspaceId !== localWorkspace &&
@@ -2133,23 +2166,7 @@ function AccountWorkspace({
                       </>
                     ) : (
                       <p role="status" className="text-zinc-300">
-                        {turn.status === "queued"
-                          ? "指令已排队…"
-                          : (turn.activity ??
-                              "正在结合前面的对话和当前项目理解你的要求…") +
-                            (turn.attemptSeconds !== undefined
-                              ? " 本次请求已用 " + turn.attemptSeconds + " 秒。"
-                              : "") +
-                            (turn.elapsedMinutes
-                              ? (turn.storyboardEpisode
-                                  ? " 本轮累计用时 "
-                                  : " 已用时 ") +
-                                turn.elapsedMinutes +
-                                " 分钟。"
-                              : "") +
-                            (turn.longRunning
-                              ? " 稍后可回来查看，无需重复发送。"
-                              : "")}
+                        {turnProgress(turn, readError)}
                       </p>
                     )}
                   </div>
@@ -2230,21 +2247,25 @@ function AccountWorkspace({
                         "当前剧本任务状态已读取。"}
                     </p>
                   )}
-                {(!currentScript || readingSuccessor) && (
-                  <p>
-                    已保存{" "}
-                    {readingSuccessor
-                      ? fullScript.total
-                      : (run.completedEpisodes ?? 0)}
-                    /
-                    {readingSuccessor
-                      ? fullScript.total
-                      : run.brief.episodeCount}{" "}
-                    集正文
-                    {notice?.scriptStale &&
-                      !readingSuccessor &&
-                      " · 旧稿待重审"}
-                  </p>
+                {!hasScript && notice ? (
+                  <p>尚未生成正文</p>
+                ) : (
+                  (!currentScript || readingSuccessor) && (
+                    <p>
+                      已保存{" "}
+                      {readingSuccessor
+                        ? fullScript.total
+                        : (run.completedEpisodes ?? 0)}
+                      /
+                      {readingSuccessor
+                        ? fullScript.total
+                        : run.brief.episodeCount}{" "}
+                      集正文
+                      {notice?.scriptStale &&
+                        !readingSuccessor &&
+                        " · 旧稿待重审"}
+                    </p>
+                  )
                 )}
                 {canConfirm && (
                   <p className="mt-1">
@@ -2318,6 +2339,7 @@ function AccountWorkspace({
                     )}
                   {run.writingWorkspaceId &&
                     stepLink?.stage !== "script" &&
+                    (hasScript || stepLink?.stage !== "requirements") &&
                     (!currentScript || readingSuccessor) && (
                       <a
                         href={scriptHref}
@@ -2325,7 +2347,9 @@ function AccountWorkspace({
                       >
                         {fullScript
                           ? `阅读全 ${fullScript.total} 集正文`
-                          : "阅读分集剧本"}
+                          : hasScript
+                            ? "阅读分集剧本"
+                            : "核对故事需求"}
                       </a>
                     )}
                   {savedAssets.length > 0 && (
@@ -2656,7 +2680,7 @@ function WritingNoticeCard({
           </button>
         )}
       </div>
-      <p className="text-zinc-200">{notice.text}</p>
+      <p className="whitespace-pre-wrap text-zinc-200">{notice.text}</p>
       {expanded && (
         <div className="my-2 space-y-2 border-t border-white/10 pt-2">
           {selection && (
@@ -2702,7 +2726,7 @@ function WritingNoticeCard({
         </button>
       )}
       {action && (
-        <div className="mt-1 flex flex-wrap items-center gap-x-3">
+        <div className="sticky bottom-0 mt-1 flex flex-wrap items-center gap-x-3 bg-[#20262f]">
           {notice.stop && !choose && (
             <button
               type="button"

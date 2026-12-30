@@ -234,7 +234,11 @@ import {
   answeredSkeletonIssues,
   finalReviewMatchesScripts,
 } from "@/lib/screenplay/contracts";
-import type { WritingSnapshot, WritingReview } from "@/lib/screenplay/types";
+import type {
+  DirectorWritingGuidance,
+  WritingSnapshot,
+  WritingReview,
+} from "@/lib/screenplay/types";
 import {
   creationRequirementsStep,
   creationStepLink,
@@ -252,6 +256,7 @@ import {
   pauseWritingWorkspace,
   writingWorkflowSnapshot,
   writingFullyReviewed,
+  readWritingRevisionJob,
   readWritingWorkspace,
   startWritingJob,
 } from "./screenplay/store";
@@ -1143,6 +1148,58 @@ type TurnControl = {
   canWrite: boolean;
   record: (result: DirectorToolReceipt) => Promise<void>;
 };
+function writingGuidance(
+  input: TurnInput,
+  goal?: TurnGoal
+): DirectorWritingGuidance | undefined {
+  if (
+    goal?.mode !== "execute" ||
+    goal.scope !== "writing" ||
+    goal.needsAnswer ||
+    goal.unresolved ||
+    !goal.revisionAdvice?.trim()
+  )
+    return;
+  return {
+    instruction: input.message.slice(0, 4000),
+    advice: goal.revisionAdvice.trim().slice(0, 1200),
+  };
+}
+
+// 按钮本身只确认当前版本。只取紧邻、同会话的完稿建议，不把旧回合当成授权。
+function previousWritingGuidance(
+  input: TurnInput,
+  previous: GenerationTask | undefined,
+  current: WritingSnapshot
+) {
+  const request = input.writingRequest;
+  if (request?.action !== "confirm_brief" || !previous) return;
+  const prior = inputOf(previous);
+  const result = outputOf(previous);
+  if (
+    prior.sessionId !== input.sessionId ||
+    result.runId !== request.runId ||
+    prior.thread !== input.thread ||
+    prior.userId !== input.userId ||
+    result.receipt?.writingJobId
+  )
+    return;
+  const approval = result.receipt?.writingApproval;
+  // 旧版在需求换版时可能直接失败，没有发出卡片。仅当工作区从那次委托前起一直未变时保留建议。
+  const interrupted =
+    previous.status === "FAILED" &&
+    result.outcome === "blocked" &&
+    result.screenplayIntent === "continue_screenplay" &&
+    !approval &&
+    current.requirementsBaseline &&
+    Date.parse(current.updatedAt) <= previous.createdAt.getTime();
+  if (
+    !interrupted &&
+    (!approval || stableHash(approval) !== stableHash(request))
+  )
+    return;
+  return writingGuidance(prior, result.turnGoal);
+}
 // 工具、确认按钮及导入后的续写共用这一处。版本和授权均来自当前回合或已验证的卡片。
 async function dispatchWriting(
   input: TurnInput,
@@ -1150,7 +1207,10 @@ async function dispatchWriting(
   name: WriteTool["tool"],
   control: Pick<TurnControl, "version" | "shown" | "selection"> &
     Partial<Pick<TurnControl, "goal" | "turnClaim">>,
-  verified?: { retryCandidateId?: string }
+  verified?: {
+    retryCandidateId?: string;
+    directorGuidance?: DirectorWritingGuidance;
+  }
 ): Promise<DirectorToolReceipt> {
   const revision = name === "revise_script";
   const goal = control.goal;
@@ -1172,6 +1232,9 @@ async function dispatchWriting(
       turnClaim: control.turnClaim,
       requirementsRevisionId: control.shown,
       executionGoal: authorized,
+      directorGuidance: verified
+        ? verified.directorGuidance
+        : writingGuidance(input, goal),
       retryCandidateId: verified?.retryCandidateId,
       ...(revision &&
         authorized &&
@@ -1621,9 +1684,12 @@ async function inferDirectorDecision(
               throw new LoopBlocked(changedWriting);
             finishAfterTool = raw;
             return JSON.stringify({
-              tool: draft.requirementsBaseline
-                ? "continue_writing"
-                : "start_writing",
+              tool:
+                draft.requirementsBaseline &&
+                draft.requirementsBaseline.revisionId ===
+                  draft.artifacts.find((a) => a.kind === "idea")?.revisionId
+                  ? "continue_writing"
+                  : "start_writing",
             });
           }
         }
@@ -2470,6 +2536,7 @@ export async function runCreationTurn(id: string) {
                   ? outputOf(report).receipt?.text
                   : undefined,
                 title: run?.brief.title,
+                savedEpisodes: run?.completedEpisodes,
                 shown: !!shown,
                 recent: history
                   .filter((r) => inputOf(r)?.sessionId === input.sessionId)
@@ -3840,6 +3907,8 @@ export async function runCreationTurn(id: string) {
             repairBaseReviewId: answered.reviewId,
             agentAnswer: input.message,
             directorContinuation: true,
+            directorGuidance: readWritingRevisionJob(latestJob.snapshot)
+              .directorGuidance,
             idempotencyKey: `director-repair:${target.revisionId}:${answered.reviewId}`,
           });
           receipt = writingFeedback(updated);
@@ -3921,6 +3990,11 @@ export async function runCreationTurn(id: string) {
             turnClaim,
           },
           {
+            directorGuidance: previousWritingGuidance(
+              input,
+              history[0],
+              current
+            ),
             retryCandidateId:
               input.writingRequest.action === "retry_script"
                 ? input.writingRequest.candidateId
@@ -5942,6 +6016,13 @@ async function canvasWritingNotice(
   }
   if (draft.status === "unknown" || jobs.some((j) => j.status === "UNKNOWN"))
     return pendingWritingCall(userId, run, draft);
+  const idea = artifacts.find((a) => a.kind === "idea");
+  if (
+    !idea?.revisionId ||
+    idea.stale ||
+    draft.requirementsBaseline?.revisionId !== idea.revisionId
+  )
+    return briefDecision(run.id, draft);
   if (writingFullyReviewed(draft))
     return {
       title:
@@ -5957,13 +6038,6 @@ async function canvasWritingNotice(
         .filter(Boolean)
         .join(" "),
     };
-  const idea = artifacts.find((a) => a.kind === "idea");
-  if (
-    !idea?.revisionId ||
-    idea.stale ||
-    draft.requirementsBaseline?.revisionId !== idea.revisionId
-  )
-    return briefDecision(run.id, draft);
   const locked = artifacts.find(
     (a) => a.kind !== "idea" && (a.locked || a.confirmed)
   );
@@ -7316,6 +7390,13 @@ export async function readCreationConversation(
     ...(row.status === "PROCESSING" && {
       activity: outputOf(row).activity,
       storyboardEpisode: outputOf(row).storyboardEpisode,
+      ...(row.startedAt &&
+        !outputOf(row).storyboardEpisode && {
+          elapsedSeconds: Math.max(
+            0,
+            Math.floor((Date.now() - row.startedAt.getTime()) / 1000)
+          ),
+        }),
       ...storyboardTiming(row),
     }),
     ...(row.status === "PROCESSING" &&
@@ -7379,7 +7460,9 @@ export async function readCreationConversation(
             type: "script",
             id: "writing-workspace",
             title: "剧本撰写",
-            detail: `${run.completedEpisodes ?? 0} 集已保存，可继续读取`,
+            detail: run.completedEpisodes
+              ? `${run.completedEpisodes} 集已保存，可继续读取`
+              : "尚未生成正文，可核对故事需求。",
             href: `/screenplays/${run.writingWorkspaceId}?stage=requirements`,
           },
         ]

@@ -196,7 +196,14 @@ export function readWritingJobTitle(snapshot: Prisma.JsonValue) {
 }
 export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
   const fields = jsonObject(snapshot);
+  const guidance = jsonObject(fields.directorGuidance ?? null);
   return {
+    directorGuidance:
+      fields.directorContinuation === true &&
+      typeof guidance.instruction === "string" &&
+      typeof guidance.advice === "string"
+        ? { instruction: guidance.instruction, advice: guidance.advice }
+        : undefined,
     reuseScriptRevisionId:
       typeof fields.reuseScriptRevisionId === "string"
         ? fields.reuseScriptRevisionId
@@ -1925,7 +1932,11 @@ export async function confirmAndStartWriting(
   tx: WritingTransaction,
   userId: string,
   id: string,
-  input: { expectedVersion: number; revisionId: string }
+  input: {
+    expectedVersion: number;
+    revisionId: string;
+    directorGuidance?: WritingJobRequest["directorGuidance"];
+  }
 ) {
   const confirmed = await confirmWritingRequirementsInTransaction(
     tx,
@@ -1950,6 +1961,7 @@ export async function confirmAndStartWriting(
     ...step,
     expectedVersion: confirmed.version,
     directorContinuation: true,
+    directorGuidance: input.directorGuidance,
     idempotencyKey: "confirmed-auto:" + id + ":" + confirmed.version,
     auto: true,
     preserveScript: preserveWritingUnit(confirmed, step.unitKey),
@@ -2703,6 +2715,9 @@ export async function enqueueWritingJob(
     revisionInstruction,
     revisionAdvice,
   } = request;
+  const directorGuidance = request.directorContinuation
+    ? request.directorGuidance
+    : undefined;
   if (
     reuseScriptRevisionId &&
     (snapshot.origin !== "creation_agent" ||
@@ -2744,6 +2759,7 @@ export async function enqueueWritingJob(
     ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),
     auto: !!request.auto,
     ...(request.directorContinuation ? { directorContinuation: true } : {}),
+    ...(directorGuidance && { directorGuidance }),
     ...(request.confirmRequirements ? { confirmRequirements: true } : {}),
     ...(request.completeAfterConfirmation
       ? { completeAfterConfirmation: true }
@@ -3045,6 +3061,7 @@ export async function enqueueWritingJob(
             }
           : {}),
         ...(request.directorContinuation ? { directorContinuation: true } : {}),
+        ...(directorGuidance && { directorGuidance }),
         ...(request.reviewAfterParse ? { reviewAfterParse: true } : {}),
         ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),
         ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),

@@ -3,6 +3,78 @@ import type { CreationConversation } from "../../src/lib/creation-conversation";
 
 for (const width of [375, 1440])
   test(
+    width + "px 完稿失败后结束等待，未生成正文时可直接核对新版需求",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      const data: CreationConversation = {
+        run: {
+          id: "project",
+          workflow: "screenplay",
+          status: "ready",
+          configId: "cfg",
+          modelId: "model",
+          writingWorkspaceId: "draft",
+          completedEpisodes: 0,
+          error: null,
+          brief: {
+            title: "旧表",
+            episodeCount: 1,
+            seconds: 120,
+            requirements: "妹妹交还钥匙。",
+            style: "写实",
+            aspectRatio: "9:16",
+            audience: "家庭",
+          },
+        },
+        nodes: [],
+        projects: [],
+        turns: [
+          {
+            id: "turn",
+            message: "按讨论的方向写完整集",
+            status: "processing",
+            activity: "正在等待文字模型",
+            elapsedSeconds: 12,
+          },
+        ],
+        writingNotice: {
+          title: "故事需求第 2 版",
+          text: "确认新版，原稿保留。",
+          request: {
+            action: "confirm_brief",
+            runId: "project",
+            workspaceId: "draft",
+            version: 3,
+            revisionId: "idea-2",
+          },
+        },
+      };
+      await page.route("**/api/creation-agent/conversation**", (route) =>
+        route.fulfill({ json: data })
+      );
+      await page.goto("/creation-conversation.html");
+      const log = page.getByRole("log");
+      await expect(log).toContainText("正在等待文字模型 已用时 12 秒");
+      await expect(log).toContainText("尚未生成正文");
+      await expect(log.getByRole("link", { name: "阅读分集剧本" })).toHaveCount(
+        0
+      );
+      await expect(
+        log.getByRole("link", { name: "核对故事需求" })
+      ).toHaveAttribute("href", "/screenplays/draft?stage=requirements");
+      data.turns[0].status = "failed";
+      data.turns[0].receipt = { text: "故事需求已变更，请核对新版。" };
+      await page.reload();
+      await expect(log).toContainText("故事需求已变更");
+      await expect(log).not.toContainText("正在等待文字模型");
+      await expect(
+        page.getByRole("button", { name: "按这版写到终审" })
+      ).toBeEnabled();
+    }
+  );
+
+for (const width of [375, 1440])
+  test(
     width + "px 需求确认绑定原稿，等待、刷新、受阻、终审始终按后台状态显示",
     async ({ page }) => {
       await page.setViewportSize({ width, height: 812 });

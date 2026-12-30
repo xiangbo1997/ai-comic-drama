@@ -373,7 +373,11 @@ export interface WritingSnapshot {
   jobs: WritingJobSnapshot[];
   updatedAt: string;
 }
+/** 本次完稿委托的创作要求，不代表作者对单条审核问题的选择。 */
+export type DirectorWritingGuidance = { instruction: string; advice: string };
+
 export interface WritingGenerationContext {
+  directorGuidance?: DirectorWritingGuidance;
   settings: WritingSettings;
   storyRequirements?: WritingStoryRequirements;
   requirementsBaseline?: Pick<
@@ -462,6 +466,7 @@ export interface WritingJobRequest {
   completeAfterConfirmation?: boolean;
   preserveScript?: boolean;
   directorContinuation?: boolean;
+  directorGuidance?: DirectorWritingGuidance;
   reviewAfterParse?: boolean;
   /** 仅由创作 Agent 绑定已核验的原调用回执。 */
   reuseScriptRevisionId?: string;

@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import type { WritingSnapshot } from "@/lib/screenplay/types";
+import type {
+  DirectorWritingGuidance,
+  WritingSnapshot,
+} from "@/lib/screenplay/types";
 import { checkTextSafety } from "@/lib/content-safety";
 import type { directorRequest } from "@/lib/director-production";
 import type { ProductionState } from "@/lib/director-production";
@@ -71,6 +74,7 @@ type WritingAuthority = {
   turnClaim?: { id: string; claim: string };
   executionGoal?: boolean;
   requirementsRevisionId?: string;
+  directorGuidance?: DirectorWritingGuidance;
   revisionInstruction?: string;
   revisionAdvice?: string;
   retryCandidateId?: string;
@@ -282,6 +286,12 @@ async function writeDirectorTool(
     };
   const workspaceId = draft.id;
   const base = { version: draft.version, workspaceId };
+  // “续写”可能来自旧基准。新版仍须经过同版展示、作者授权和需求审核。
+  if (
+    name === "continue_writing" &&
+    writingHandoff(draft).stage === "confirm_brief"
+  )
+    name = "start_writing";
   const allowed = state.allowedActions.some((a) => a.tool === name);
   if (draft.activeJob?.id)
     return { ...base, status: "in_progress", taskId: draft.activeJob.id };
@@ -345,6 +355,7 @@ async function writeDirectorTool(
         };
   };
   const expectedVersion = draft.version;
+  const { directorGuidance } = options;
   const idempotencyKey = `director-${name}:${workspaceId}:${draft.version}:${draft.runEpoch}`;
 
   if (
@@ -357,6 +368,7 @@ async function writeDirectorTool(
         ? await confirmAndStartWriting(db, userId, workspaceId, {
             expectedVersion,
             revisionId: idea.revisionId,
+            directorGuidance,
           })
         : await enqueueWritingJob(db, userId, workspaceId, {
             action: "review",
@@ -365,6 +377,7 @@ async function writeDirectorTool(
             confirmRequirements: true,
             completeAfterConfirmation: true,
             directorContinuation: true,
+            directorGuidance,
             expectedVersion,
             idempotencyKey,
             preserveScript: draft.artifacts.some((a) => a.authorProtected),
@@ -441,6 +454,7 @@ async function writeDirectorTool(
         expectedVersion,
         idempotencyKey,
         directorContinuation: true,
+        directorGuidance,
       })
     );
   // 继续写也能接手上次停在复审后的稿件。采用和下一步入队共用同一把工作区锁。
@@ -471,6 +485,7 @@ async function writeDirectorTool(
       idempotencyKey,
       auto: true,
       directorContinuation: true,
+      directorGuidance,
       preserveScript: preserveWritingUnit(current, step.unitKey),
     })
   );
