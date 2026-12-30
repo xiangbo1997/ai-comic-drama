@@ -8,11 +8,13 @@ import {
   type TimedShot,
 } from "@/lib/timed-storyboard";
 import { storyboardVideoCards } from "@/lib/video-board-file";
+import { boardShots } from "@/services/assets/episode-evidence";
 import { compileVideoBoardPrompt } from "@/lib/video-board-references";
 import type { VideoBoardCard } from "@/lib/video-board";
 import {
   bindEpisodeAssets,
   assertEpisodeAsset,
+  episodeAssetRequests,
 } from "@/services/episode-assets";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -377,4 +379,106 @@ describe("整集制作素材", () => {
     ])
       expect(() => assertEpisodeAsset(bad)).toThrow();
   });
+});
+
+it("B-01 仅在交接证据里出现的人物按清单带到本镜，不覆盖作者手动选图", async () => {
+  const source = episode({
+    visual: "她接过钥匙。",
+    direction: { ...direction, characters: [], props: ["钥匙"] },
+  });
+  const cards = storyboardVideoCards(
+    { ...emptyTimedDocument, boards: [source] },
+    { duration: 8, aspectRatio: "9:16" }
+  );
+  const item = {
+    id: "character:杨宁",
+    name: "杨宁",
+    assetId: asset.id,
+    kind: "character" as const,
+    method: "image" as const,
+    selected: true,
+    score: 0,
+    occurrences: 1,
+    shots: ["1/1-1/01"],
+    appearances: [],
+    reason: "转身交接时需要认出她",
+  };
+  const bind = () =>
+    bindEpisodeAssets("u", source, cards, db(), undefined, [item]);
+  const linked = (await bind()).cards[0];
+  expect(linked.references).toHaveLength(1);
+  expect(linked.direction?.shots[0].referenceIds).toEqual([
+    linked.references[0].id,
+  ]);
+  cards[0].direction!.shots[0].referenceIds = [];
+  expect((await bind()).cards[0].direction?.shots[0].referenceIds).toEqual([]);
+});
+
+it("B-01 同段不同镜按清单逐镜绑定，已明确只跟踪的道具不因场级绑定进入核价", async () => {
+  const source = episode({
+    visual: "她接过钥匙。",
+    direction: { ...direction, characters: [], props: ["钥匙"] },
+  });
+  const scene = source.scenes[0];
+  scene.propAssets = [{ name: "钥匙", assetId: "key" }];
+  const shots = scene.segments[0].shots;
+  shots[0].endMs = 4000;
+  shots.push({
+    ...shots[0],
+    id: "02",
+    startMs: 4000,
+    endMs: 8000,
+    visual: "钥匙落在地上。",
+  });
+  const items = [
+    {
+      id: "character:杨宁",
+      name: "杨宁",
+      assetId: asset.id,
+      kind: "character" as const,
+      method: "image" as const,
+      selected: true,
+      score: 0,
+      occurrences: 1,
+      shots: ["1/1-1/01"],
+      appearances: [],
+      reason: "交接",
+    },
+    {
+      id: "prop:钥匙",
+      name: "钥匙",
+      assetId: "key",
+      kind: "prop" as const,
+      method: "track" as const,
+      selected: true,
+      score: 0,
+      occurrences: 2,
+      shots: ["1/1-1/01", "1/1-1/02"],
+      appearances: [],
+      reason: "仅记录持有人",
+    },
+  ];
+  expect(episodeAssetRequests(source, items)).toEqual([
+    [{ kind: "character", name: "杨宁" }],
+  ]);
+  const cards = storyboardVideoCards(
+    { ...emptyTimedDocument, boards: [source] },
+    { duration: 8, aspectRatio: "9:16" }
+  );
+  const [linked] = (
+    await bindEpisodeAssets("u", source, cards, db(), undefined, items)
+  ).cards;
+  expect(linked.direction?.shots.map((s) => s.referenceIds ?? [])).toEqual([
+    [linked.references[0].id],
+    [],
+  ]);
+});
+
+it("B-01 空镜不会把全场人物表认成本镜出镜名单", () => {
+  const source = episode({
+    visual: "空镜，走廊灯亮起。",
+    direction: { ...direction, characters: [], props: [] },
+  });
+  const [shot] = boardShots(source, "").shots;
+  expect(shot.characters).toEqual([]);
 });

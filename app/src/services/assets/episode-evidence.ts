@@ -100,11 +100,11 @@ function extract(
     visible,
     originals: [...new Set(originals)],
     focus: shot.direction?.focus ?? shot.visual,
-    characters: shot.direction?.characters.length
-      ? shot.direction.characters.map((c) => c.name)
-      : shot.castIdentities?.length
-        ? shot.castIdentities.map((c) => c.name)
-        : scene.characters,
+    // 场级人物表和身份库只能核对名字，不能证明某人出现在本镜。
+    characters:
+      shot.direction?.characters.map((c) => c.name) ??
+      shot.castReferences?.map((c) => c.name) ??
+      [],
     objects: shot.direction?.props,
     screen: shot.evidenceLayers?.map(({ prop, text, assetId }) => ({
       prop,
@@ -118,8 +118,17 @@ function extract(
       prior?.scene.id === scene.id ? props(prior.shot.stateAfter) : undefined,
     before: { props: props(before), people: people(before) },
     after: { props: props(after), people: people(after) },
-    references: scene.propAssets ?? [],
-    assetIds: scene.assetIds,
+    references: (scene.propAssets ?? []).filter(
+      ({ name, assetId }) =>
+        visible.includes(name) ||
+        shot.evidenceLayers?.some((layer) => layer.assetId === assetId)
+    ),
+    sceneAssetIds: [
+      ...new Set([
+        ...(scene.assetIds ?? []),
+        ...(scene.propAssets ?? []).map((binding) => binding.assetId),
+      ]),
+    ],
     cast: shot.castReferences,
     continuity: shot.continuity,
   };
@@ -136,6 +145,7 @@ type Evidence = {
   segmentId?: string;
   shotId?: string;
   references?: { name: string; assetId: string }[];
+  sceneAssetIds?: string[];
   assetIds?: string[];
   dialogue?: unknown;
 };
@@ -202,24 +212,39 @@ export function scriptShots(episode: number, text: string): ShotFacts[] {
   let lastSpeaker: string | undefined;
   return text.split(/\r?\n/).flatMap((line, i) => {
     if (!line.trim()) return [];
-    if (/^\s*(?:第\d+场|\d+[-－.]\d+)/u.test(line)) cast = [];
     const plain = line.replace(/\*\*/g, "");
-    const names = /^\s*(?:出场人物|人物|角色)[：:]\s*(.+)/u.exec(plain);
-    if (names)
-      cast = names[1]
-        .split(/[，,、；;\s]+/u)
-        .map((n) => n.replace(/[（(].*/u, ""))
-        .filter(Boolean);
+    const heading =
+      /^\s*(?:#{1,6}\s*)?(?:第\s*[\d零〇一二三四五六七八九十百两]+\s*场|\d+[-－.]\d+)/u.test(
+        plain
+      );
+    if (heading) {
+      cast = [];
+      lastSpeaker = undefined;
+    }
+    const names = /^\s*(?:出场人物|人物|角色)\s*[：:]\s*(.+)/u.exec(plain);
+    if (names) {
+      // 只把明确标作别名的括号内容加入人物表，年龄、状态等场记不作为说话人。
+      const people = names[1].replace(
+        /[（(]([^）)]*)[）)]/gu,
+        (_match, note: string) => {
+          const aliases = /^\s*(?:别名|又名|昵称)\s*[：:]\s*(.+)/u.exec(note);
+          return aliases ? "、" + aliases[1] : "";
+        }
+      );
+      cast = people.split(/[，,、；;\s]+/u).filter(Boolean);
+    }
     const speaker =
-      /^\s*([^：:△▲\s]{1,24})[：:]/u
-        .exec(plain)?.[1]
-        ?.replace(/[（(].*/u, "") ??
-      (lastSpeaker && !/^\s*[△▲]/u.test(plain) ? lastSpeaker : undefined);
+      !heading && !names
+        ? (/^\s*([^：:△▲\s]{1,24})\s*[：:]/u
+            .exec(plain)?.[1]
+            ?.replace(/[（(].*/u, "") ??
+          (lastSpeaker && !/^\s*[△▲#]/u.test(plain) ? lastSpeaker : undefined))
+        : undefined;
     const dialogue =
-      speaker &&
+      !!speaker &&
       (cast.length
         ? cast.includes(speaker)
-        : !/^(场景|地点|道具|人物|角色|出场人物|画面|动作|屏显|.*屏幕|字幕|特写)$/u.test(
+        : !/^(?:场景|地点|时间|(?:预计|目标)?时长|(?:主要|关键)?道具|人物|角色|出场人物|画面|动作|屏显|.*屏幕|字幕|特写|镜头|音效|转场)$/u.test(
             speaker
           ));
     lastSpeaker = dialogue && /[：:]\s*$/u.test(plain) ? speaker : undefined;

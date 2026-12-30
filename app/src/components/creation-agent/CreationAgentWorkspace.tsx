@@ -12,6 +12,7 @@ import { creationStepLink } from "@/lib/screenplay/creation-requirements";
 import { DirectorPanel } from "@/components/project-assistant/DirectorPanel";
 import { AssistantMarkdown } from "@/components/project-assistant/AssistantMarkdown";
 import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
+import { readthrough } from "@/lib/screenplay/readthrough";
 import {
   prepareVideoMessage,
   wholeQuoteMessage,
@@ -296,8 +297,8 @@ function AccountWorkspace({
       const online = navigator.onLine;
       setOffline(!online);
       if (!online || document.visibilityState !== "visible") return;
-      syncGeneration.current++;
-      void sync();
+      window.clearTimeout(timer);
+      setRefreshToken((value) => value + 1);
     };
     document.addEventListener("visibilitychange", resumeSync);
     window.addEventListener("online", resumeSync);
@@ -740,7 +741,7 @@ function AccountWorkspace({
   const scriptHref = fullScript
     ? fullScriptHref(fullScript.workspaceId)
     : localWorkspace &&
-      `/screenplays/${encodeURIComponent(localWorkspace)}?stage=${run?.serialProgress ? "script" : "requirements"}`;
+      `/screenplays/${encodeURIComponent(localWorkspace)}?stage=${snapshot?.currentScript || run?.serialProgress || run?.completedEpisodes ? "script" : "requirements"}`;
   const readingSuccessor =
     fullScript?.finalVersion &&
     workspaceId !== localWorkspace &&
@@ -1466,7 +1467,13 @@ function AccountWorkspace({
                     <summary className="cursor-pointer py-1">
                       查看此前超时的写作消息
                     </summary>
-                    <SentMessage message={turn.message} />
+                    <SentMessage
+                      message={
+                        turn.writingAction
+                          ? writingActionLabel[turn.writingAction]
+                          : turn.message
+                      }
+                    />
                     <p>{turn.receipt.text}</p>
                     <button
                       type="button"
@@ -1485,7 +1492,13 @@ function AccountWorkspace({
                   {turn.role === "director" ? (
                     <p className="text-xs text-sky-200">导演 · 写作汇报</p>
                   ) : (
-                    <SentMessage message={turn.message} />
+                    <SentMessage
+                      message={
+                        turn.writingAction
+                          ? writingActionLabel[turn.writingAction]
+                          : turn.message
+                      }
+                    />
                   )}
                   <div
                     ref={
@@ -2114,6 +2127,19 @@ function AccountWorkspace({
                   )}
                 </div>
               )}
+            {snapshot?.currentScript && run && !readError && (
+              <ScriptReading
+                key={run.id + ":" + snapshot.currentScript.version}
+                script={snapshot.currentScript}
+                title={run.brief.title}
+                assumptions={run.brief.story?.assumptions}
+                disabled={pending || sending || !!message.trim()}
+                onDraft={(draft) => {
+                  setMessage(draft);
+                  setFocusRequest((v) => v + 1);
+                }}
+              />
+            )}
             {run && screenplayProgressVisible && !readError && (
               <div role="status" className="text-sm text-zinc-300">
                 {readingSuccessor && (
@@ -2145,9 +2171,11 @@ function AccountWorkspace({
                   )}
                 <p>
                   已保存{" "}
-                  {readingSuccessor
-                    ? fullScript.total
-                    : (run.completedEpisodes ?? 0)}
+                  {snapshot?.currentScript
+                    ? 1
+                    : readingSuccessor
+                      ? fullScript.total
+                      : (run.completedEpisodes ?? 0)}
                   /
                   {readingSuccessor ? fullScript.total : run.brief.episodeCount}{" "}
                   集正文
@@ -3181,5 +3209,102 @@ function EpisodeConfirmation({
         </button>
       )}
     </>
+  );
+}
+
+const writingActionLabel: Record<keyof typeof writingRequestMessages, string> =
+  {
+    confirm_brief: "确认故事并开始写作",
+    recover_review: "恢复检查结果",
+    final_review: "检查全剧",
+    reuse_script: "保存并检查新版",
+    retry_script: "重新修订正文",
+    allow_retry: "允许重试",
+    stop_unknown: "停止写作",
+    ask: "只提问，不改稿",
+    repair: "修订并检查",
+    recheck: "重新检查",
+    adopt: "采用新版并继续写",
+    resume: "继续写",
+  };
+
+function ScriptReading({
+  script,
+  title,
+  assumptions,
+  disabled,
+  onDraft,
+}: {
+  script: NonNullable<CreationConversation["currentScript"]>;
+  title: string;
+  assumptions?: { text: string; reason: string }[];
+  disabled: boolean;
+  onDraft: (text: string) => void;
+}) {
+  const review = readthrough(script.text, script.seconds, script.silent);
+  return (
+    <details className="my-3 rounded-xl border border-zinc-700 px-4 py-2 text-sm text-zinc-100">
+      <summary className="cursor-pointer py-2 font-medium">
+        展开《{title}》全文 · 第 {script.version} 版 · 约 {script.seconds} 秒
+      </summary>
+      <p className="text-sky-200">{script.state.label}</p>
+      <p className="my-3 leading-7 break-words whitespace-pre-wrap">
+        {script.text}
+      </p>
+      {!!assumptions?.length && (
+        <details>
+          <summary className="cursor-pointer py-2">我替你定的几处</summary>
+          {assumptions.map((a, i) => (
+            <p key={i}>
+              {a.text}（{a.reason}）
+            </p>
+          ))}
+        </details>
+      )}
+      <details>
+        <summary className="cursor-pointer py-2">只看动作和画面</summary>
+        <p className="break-words whitespace-pre-wrap">{review.pictures}</p>
+      </details>
+      {!script.silent && (
+        <details>
+          <summary className="cursor-pointer py-2">
+            只看台词和声音 · 台词约 {review.count} 字
+          </summary>
+          <p className="break-words whitespace-pre-wrap">{review.sound}</p>
+        </details>
+      )}
+      {!!review.notes.length && (
+        <details>
+          <summary className="cursor-pointer py-2">
+            试读提醒（{review.notes.length}）
+          </summary>
+          {review.notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </details>
+      )}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {Object.entries({
+          改一处: "我想改这一处：",
+          拆成分镜: "请按当前正文拆成分镜。",
+          换个方向: "我们先讨论另一个方向：",
+        }).map(([label, draft]) => (
+          <button
+            key={label}
+            type="button"
+            className="min-h-11 rounded-lg border border-zinc-600 px-3 disabled:opacity-50"
+            disabled={disabled}
+            onClick={() => onDraft(draft)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="pt-2 text-xs text-zinc-400">
+        {disabled
+          ? "有未发送的输入或正在处理，请先完成当前消息。"
+          : "点选后可编辑，发送才会提交。"}
+      </p>
+    </details>
   );
 }

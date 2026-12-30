@@ -21,6 +21,8 @@ type Reason =
   | "truncated"
   | "invalid_json"
   | "invalid_schema"
+  | "empty"
+  | "content"
   | "provider";
 export class DirectorTextError extends Error {
   constructor(
@@ -72,6 +74,8 @@ export function textFailureReceipt(error: unknown) {
     rate_limit: "文字模型请求被限流",
     config: "文字模型配置不可用，请检查模型设置",
     bad_request: "文字模型拒绝了请求，请核对模型配置",
+    empty: "文字模型返回了空答复",
+    content: "文字模型的答复未通过内容检查",
     provider: "暂时无法连接文字模型",
     truncated: "文字模型未返回完整答复",
     invalid_schema: "文字模型没有返回可用答复",
@@ -246,7 +250,7 @@ export async function directorText<T>(
       );
       if (!raw?.trim())
         throw new DirectorTextError(
-          stage === "reply" ? "provider" : "invalid_json"
+          stage === "reply" ? "empty" : "invalid_json"
         );
       const result = parse(raw);
       log.info("文字判断与回答", {
@@ -273,6 +277,12 @@ export async function directorText<T>(
       ) {
         limit = retry;
         correction = "上次输出到达长度上限，请精简并完整返回，省略推理。";
+      } else if (failure.reason === "empty" || failure.reason === "content") {
+        if (attempt === 2) break;
+        correction =
+          failure.reason === "empty"
+            ? "上次没有返回正文，请直接给出简洁完整的回答。"
+            : "上次答复未通过内容检查，请用合适的表达重新回答，不复述敏感细节。";
       } else if (
         failure.reason === "invalid_schema" ||
         failure.reason === "invalid_json"

@@ -63,7 +63,9 @@ fail() { printf '\n\033[1;31m!! %s\033[0m\n' "$*" >&2; exit 1; }
 # 故在开发机侧算好写文件、随 rsync 一起推过去（lib/env.ts 读它兜底）。
 # 注意：该文件不在 EXCLUDES 里，且 .gitignore 忽略它（部署产物不进版本库）。
 GIT_COMMIT_FILE="${REPO_ROOT}/app/.git-commit"
-if commit=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null); then
+if [ "$DRY_RUN" = "1" ]; then
+  log "预演不修改版本文件"
+elif commit=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null); then
   # 工作区有未提交改动时标记 -dirty，避免 health 报的版本与实际代码不符
   if ! git -C "$REPO_ROOT" diff --quiet HEAD 2>/dev/null; then
     commit="${commit}-dirty"

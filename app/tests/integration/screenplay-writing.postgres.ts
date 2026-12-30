@@ -1,4 +1,5 @@
 import { exportWritingDocument } from "@/services/screenplay/export";
+import { directorSkeletonStep } from "@/services/director/tools/writing";
 import { parseWritingScriptDownload } from "@/lib/screenplay/script-file";
 import { readScreenplayStoryboardSource } from "@/lib/screenplay/storyboard-source";
 import { writingBaselineSettings } from "@/lib/screenplay/story-requirements";
@@ -3210,7 +3211,18 @@ it("真实DB：需求修复先保存建议，作者采用后版本和来源原�
   await pauseWritingWorkspace(owner, state.id);
 });
 
-it("真实DB：定向修复保留原骨架，完整性退步阻止采用，复审通过后才切换版本", async () => {
+it.each([
+  "手动",
+  "导演修复",
+  "导演续写",
+  "补评",
+  "阶段不适用",
+  "复审未解决",
+  "复审依赖不符",
+  "复审中暂停",
+])("真实DB：定向修复 %s 只根据复审问题决定采纳，保留原稿", async (mode) => {
+  const directorContinuation = mode !== "手动";
+  const auto = mode === "导演续写";
   let state = await workspace();
   const commit = async (result: WritingEngineResult) => {
     const job = (await claimWritingJob(owner))!;
@@ -3255,7 +3267,7 @@ it("真实DB：定向修复保留原骨架，完整性退步阻止采用，复�
       evidence: [evidence],
     },
   ];
-  await start("review");
+  await start("review", { directorContinuation: auto, auto });
   state = await commit({
     ...draft,
     review: {
@@ -3284,14 +3296,25 @@ it("真实DB：定向修复保留原骨架，完整性退步阻止采用，复�
       },
     },
   });
-  await expect(start("revise")).rejects.toThrow("请先查看当前骨架的修复方案");
-  await expect(
-    start("revise", { repairBaseReviewId: "expired" })
-  ).rejects.toThrow("审核已更新");
-  await start("revise", {
-    repairBaseReviewId: state.artifacts.find(({ kind }) => kind === "skeleton")!
-      .review!.id,
-  });
+  if (auto) {
+    expect(state.activeJob).toMatchObject({
+      action: "revise",
+      plannedRepair: true,
+    });
+  } else {
+    await expect(start("revise")).rejects.toThrow("请先查看当前骨架的修复方案");
+    await expect(
+      start("revise", { repairBaseReviewId: "expired" })
+    ).rejects.toThrow("审核已更新");
+    const repairBaseReviewId = state.artifacts.find(
+      ({ kind }) => kind === "skeleton"
+    )!.review!.id;
+    expect(directorSkeletonStep(state)).toMatchObject({
+      action: "revise",
+      repairBaseReviewId,
+    });
+    await start("revise", { directorContinuation, repairBaseReviewId });
+  }
   const after = "林秀兰取出钥匙，重新开门";
   const candidateDraft = {
     ...draft,
@@ -3318,30 +3341,110 @@ it("真实DB：定向修复保留原骨架，完整性退步阻止采用，复�
   ).toBe(original.revisionId);
   expect(candidate.skeletonRevision?.plannedRepair).toBe(true);
   expect(state.activeJob?.reviewCandidateRevisionId).toBe(candidate.revisionId);
-  const recheck = (score: number) =>
-    commit({
-      ...candidateDraft,
-      review: {
-        ...pass(candidate.contentHash!, original.dependenciesHash),
-        dimensions: dimensions(score, 9),
-      },
-    });
-  state = await recheck(7);
-  const adopt = () =>
-    editWritingArtifact(owner, state.id, {
+  const recheck = (unresolved = false): WritingEngineResult => ({
+    ...candidateDraft,
+    review: {
+      ...pass(
+        candidate.contentHash!,
+        mode === "复审依赖不符" ? "old" : original.dependenciesHash
+      ),
+      dimensions: [
+        ...dimensions(7, 9).map((dimension) =>
+          mode === "补评" && dimension.key === "character"
+            ? { ...dimension, score: null }
+            : dimension
+        ),
+        ...(mode === "阶段不适用"
+          ? ["rhythm", "continuity"].map((key) => ({
+              key,
+              label: key,
+              status: "NOT_APPLICABLE" as const,
+              score: null,
+              reason: "本阶段暂无依据",
+              evidence: [],
+            }))
+          : []),
+      ],
+      issues: unresolved
+        ? [
+            {
+              severity: "critical",
+              status: "FIX_REQUIRED",
+              message: "拿错了钥匙",
+              location: "第1集",
+              evidence: after,
+              proposedChange: "换回老店钥匙",
+            },
+          ]
+        : [],
+    },
+  });
+  if (!directorContinuation) {
+    state = await commit(recheck(true));
+    const adopt = () =>
+      editWritingArtifact(owner, state.id, {
+        artifactId: original.id,
+        expectedVersion: state.version,
+        applyCandidateRevisionId: candidate.revisionId,
+      });
+    await expect(adopt()).rejects.toThrow("复审仍有待解决的问题");
+    expect(
+      (await readWritingWorkspace(owner, state.id)).artifacts.find(
+        ({ kind }) => kind === "skeleton"
+      )!.text
+    ).toBe(draft.text);
+    await start("review", { reviewCandidateRevisionId: candidate.revisionId });
+    state = await commit(recheck());
+    expect(state.activeJob).toBeNull();
+    expect(directorSkeletonStep(state)).toMatchObject({
+      action: "adopt",
       artifactId: original.id,
-      expectedVersion: state.version,
       applyCandidateRevisionId: candidate.revisionId,
     });
-  await expect(adopt()).rejects.toThrow("有审核维度退步");
-  expect(
-    (await readWritingWorkspace(owner, state.id)).artifacts.find(
-      ({ kind }) => kind === "skeleton"
-    )!.text
-  ).toBe(draft.text);
-  await start("review", { reviewCandidateRevisionId: candidate.revisionId });
-  state = await recheck(9);
-  state = await adopt();
+    state = await adopt();
+  } else {
+    if (mode === "补评") {
+      state = await commit(recheck());
+      expect(state.activeJob?.reviewCandidateRevisionId).toBe(
+        candidate.revisionId
+      );
+    }
+    const job = (await claimWritingJob(owner))!;
+    expect(job.snapshot).toMatchObject({
+      directorContinuation: true,
+      reviewCandidateRevisionId: candidate.revisionId,
+    });
+    if (mode === "复审中暂停") await pauseWritingWorkspace(owner, state.id);
+    const result = recheck(mode === "复审未解决");
+    const submit = () =>
+      commitWritingResult(job.id, job.leaseToken!, job.fence, result);
+    state = (await submit())!;
+    expect(await submit()).toBeNull();
+    if (mode === "复审中暂停")
+      state = await readWritingWorkspace(owner, job.workspaceId);
+    const plans = await prisma.writingJob.count({
+      where: { workspaceId: state.id, action: "plan" },
+    });
+    const saved = state.artifacts.find(({ kind }) => kind === "skeleton")!;
+    if (["复审未解决", "复审依赖不符", "复审中暂停"].includes(mode)) {
+      expect(plans).toBe(0);
+      expect(state.activeJob).toBeNull();
+      expect(saved.revisionId).toBe(original.revisionId);
+      expect(saved.text).toBe(draft.text);
+      expect(saved.candidate?.revisionId).toBe(candidate.revisionId);
+      return;
+    }
+    if (mode === "补评")
+      expect(
+        saved.review?.dimensions.find((d) => d.key === "character")?.reason
+      ).toContain("这次没评");
+    expect(state.activeJob).toMatchObject({
+      action: "plan",
+      artifactKind: "plan",
+    });
+    expect(plans).toBe(1);
+    await pauseWritingWorkspace(owner, state.id);
+  }
   expect(
     state.artifacts.find(({ kind }) => kind === "skeleton")!.revisionId
   ).toBe(candidate.revisionId);

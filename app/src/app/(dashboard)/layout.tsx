@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getRuntimeEnv } from "@/lib/env";
 import { auth } from "@/lib/auth";
 import DashboardShell from "./dashboard-shell";
 
@@ -28,5 +29,7 @@ export default async function DashboardLayout({
     redirect("/login?banned=1");
   }
 
-  return <DashboardShell>{children}</DashboardShell>;
+  return (
+    <DashboardShell commit={getRuntimeEnv().commit}>{children}</DashboardShell>
+  );
 }

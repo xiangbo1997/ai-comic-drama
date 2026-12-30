@@ -48,6 +48,7 @@ export function WritingList() {
   }
   type ListItem = WritingSnapshot & {
     progress?: ReturnType<typeof snapshotProgress>;
+    scriptStatus?: { label: string; saved: number };
     _count?: { artifacts: number; units: number };
   };
   const workspaces = useQuery({
@@ -181,7 +182,10 @@ export function WritingList() {
                 aria-labelledby={`title-${workspace.id}`}
                 className="border-border bg-card hover:border-primary/50 flex min-w-0 flex-col rounded-xl border p-5 transition"
               >
-                <Link href={`/screenplays/${workspace.id}`} className="flex-1">
+                <Link
+                  href={`/screenplays/${workspace.id}${workspace.scriptStatus?.saved ? "?stage=script" : ""}`}
+                  className="flex-1"
+                >
                   <div className="flex items-start justify-between gap-3">
                     <h2
                       id={`title-${workspace.id}`}
@@ -199,7 +203,7 @@ export function WritingList() {
                   </p>
                   {workspace.origin === "creation_agent" && (
                     <p className="text-primary mt-2 text-xs">
-                      创作 Agent 生成稿 · 仍需按阶段审核
+                      创作 Agent 生成稿
                     </p>
                   )}
                   <p className="mt-5 text-sm">
@@ -208,13 +212,14 @@ export function WritingList() {
                       : `已保存 ${workspace._count?.artifacts ?? 0} 个写作产物`}
                   </p>
                   <p className="text-muted-foreground mt-2 text-xs">
-                    {workspace.status === "running"
-                      ? "后台写作中"
-                      : workspace.status === "needs_review"
-                        ? "有待审阅内容"
-                        : workspace.status === "completed"
-                          ? "本次流程已完成"
-                          : "草稿已保存"}{" "}
+                    {workspace.scriptStatus?.label ??
+                      (workspace.status === "running"
+                        ? "后台写作中"
+                        : workspace.status === "needs_review"
+                          ? "有待审阅内容"
+                          : workspace.status === "completed"
+                            ? "本次流程已完成"
+                            : "草稿已保存")}{" "}
                     · {new Date(workspace.updatedAt).toLocaleString("zh-CN")}
                   </p>
                 </Link>

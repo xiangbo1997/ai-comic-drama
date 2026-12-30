@@ -1,4 +1,8 @@
-import { imageMethod, type EpisodeItem } from "@/lib/assets/episode-list";
+import {
+  assetIdentity,
+  imageMethod,
+  type EpisodeItem,
+} from "@/lib/assets/episode-list";
 import type { Prisma } from "@prisma/client";
 import { assetVariantScope } from "@/lib/assets/authoring";
 import {
@@ -144,53 +148,79 @@ export function assertEpisodeAsset({
     );
 }
 
+function referencePlan(
+  episode: TimedEpisode,
+  items?: EpisodeItem[],
+  aliases?: ReadonlyMap<string, string>
+) {
+  if (!items) return { segments: videoBoardAssetRequests([episode]) };
+  // 核价按段去重，画板保留每一镜的引用范围，两处共用同一次筛选。
+  const byShot = episode.scenes.flatMap((scene) =>
+    scene.segments.map((segment) =>
+      segment.shots.map((shot) => {
+        const key = [episode.episodeId, scene.id, shot.id]
+          .map(encodeURIComponent)
+          .join("/");
+        const requests = new Map<string, NamedAsset>();
+        for (const item of items) {
+          if (!imageMethod(item.method)) continue;
+          if (
+            !item.shots.includes(key) &&
+            !item.referenced?.includes(key) &&
+            !(
+              item.manual &&
+              (shot.visual.includes(item.name) ||
+                shot.direction?.props.includes(item.name) ||
+                shot.direction?.characters.some((c) => c.name === item.name))
+            )
+          )
+            continue;
+          const { kind } = item;
+          const name =
+            kind === "character"
+              ? (aliases?.get(item.name) ?? item.name)
+              : item.name;
+          requests.set(assetIdentity(kind, name), { kind, name });
+        }
+        // 旧版手工道具绑定没有清单项时仍可用，已指定其他处理方式则尊重当前清单。
+        for (const binding of scene.propAssets ?? []) {
+          if (
+            items.some(
+              (item) =>
+                item.kind === "prop" &&
+                (item.name === binding.name || item.assetId === binding.assetId)
+            )
+          )
+            continue;
+          if (
+            shot.direction?.props.includes(binding.name) ||
+            shot.evidenceLayers?.some(
+              (layer) => layer.assetId === binding.assetId
+            )
+          )
+            requests.set(assetIdentity("prop", binding.name), {
+              kind: "prop",
+              name: binding.name,
+            });
+        }
+        return [...requests.values()];
+      })
+    )
+  );
+  const segments = byShot.map((shots) => [
+    ...new Map(
+      shots.flat().map((r) => [assetIdentity(r.kind, r.name), r])
+    ).values(),
+  ]);
+  return { segments, byShot };
+}
+
 export function episodeAssetRequests(
   episode: TimedEpisode,
   items?: EpisodeItem[],
   aliases?: ReadonlyMap<string, string>
 ) {
-  return items
-    ? episode.scenes.flatMap((scene) =>
-        scene.segments.map((segment) => {
-          const keys = segment.shots.map((s) =>
-            [episode.episodeId, scene.id, s.id]
-              .map(encodeURIComponent)
-              .join("/")
-          );
-          const requests = items
-            .filter(
-              (i) =>
-                imageMethod(i.method) &&
-                (i.shots.some((key) => keys.includes(key)) ||
-                  (i.manual &&
-                    segment.shots.some(
-                      (s) =>
-                        s.visual.includes(i.name) ||
-                        s.direction?.props.includes(i.name) ||
-                        s.direction?.characters.some((c) => c.name === i.name)
-                    )))
-            )
-            .map(({ name, kind }) => ({
-              kind,
-              name: kind === "character" ? (aliases?.get(name) ?? name) : name,
-            }));
-          // 作者手工绑定只追加，不受自动推荐的删除影响。
-          for (const binding of scene.propAssets ?? [])
-            if (
-              segment.shots.some(
-                (s) =>
-                  s.direction?.props.includes(binding.name) ||
-                  s.evidenceLayers?.some((l) => l.assetId === binding.assetId)
-              ) &&
-              !requests.some(
-                (r) => r.kind === "prop" && r.name === binding.name
-              )
-            )
-              requests.push({ kind: "prop", name: binding.name });
-          return requests;
-        })
-      )
-    : videoBoardAssetRequests([episode]);
+  return referencePlan(episode, items, aliases).segments;
 }
 export async function bindEpisodeAssets(
   userId: string,
@@ -201,7 +231,7 @@ export async function bindEpisodeAssets(
   items?: EpisodeItem[],
   aliases?: ReadonlyMap<string, string>
 ) {
-  const segments = episodeAssetRequests(episode, items, aliases);
+  const { segments, byShot } = referencePlan(episode, items, aliases);
   if (segments.length !== cards.length)
     throw new WritingHttpError("制作段与片段数量不一致，请重新核对分镜。", 409);
   const matches = await personalStoryboardReferences(
@@ -262,5 +292,5 @@ export async function bindEpisodeAssets(
     }
     return { ...card, references };
   });
-  return { cards: linkDirectedShots([episode], bound), warnings };
+  return { cards: linkDirectedShots([episode], bound, byShot), warnings };
 }

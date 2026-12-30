@@ -767,7 +767,8 @@ export async function performCreationCommand(
   run: CreationRun,
   intent: CreationIntent,
   requestId: string,
-  request?: StoryboardRequest
+  request?: StoryboardRequest,
+  currentPlan?: import("./agents/asset-extraction-agent").AssetExtractionPlan
 ): Promise<CreationReceipt> {
   let workingRun = run;
   let result = workingRun.result;
@@ -989,12 +990,27 @@ export async function performCreationCommand(
     let selectedIds = intent.allSharedAssets
       ? undefined
       : new Set(intent.assetDecisionIds ?? []);
-    if (intent.allSharedAssets && workingRun.writingWorkspaceId) {
+    let listSources: import("@/lib/assets/episode-list").Basis[] | undefined;
+    if (
+      workingRun.writingWorkspaceId &&
+      (intent.allSharedAssets || selectedIds?.size)
+    ) {
       const { planCreationAssets } =
         await import("./agents/asset-extraction-agent");
-      const list = await planCreationAssets(userId, workingRun);
+      // 仅复用本次服务端会话刚核对的清单，确认预算时仍须重新读取最新版本。
+      const list =
+        (workingRun === run && currentPlan) ||
+        (await planCreationAssets(userId, workingRun, undefined, {
+          action: "judge",
+          episode: intent.episode,
+        }));
       if (!list.ready) return { text: list.summary + " 未提交出图。" };
-      selectedIds = new Set(list.selectedAssetIds);
+      listSources = list.sources;
+      // 历史报价里的档案可能已改为跟踪、叠字或声音。只能缩小原先选择，不扩大范围。
+      const requested = selectedIds;
+      selectedIds = new Set(
+        list.selectedAssetIds.filter((id) => !requested || requested.has(id))
+      );
       if (byName?.length && assets.some((a) => !selectedIds!.has(a.id)))
         return {
           text: "选中的档案未列为出设定图或沿用已有图，请先核对本集清单。未提交出图。",
@@ -1087,6 +1103,7 @@ export async function performCreationCommand(
       .sort(([a], [b]) => String(a).localeCompare(String(b)));
     const assetDecisionHash = stableHash({
       targets,
+      ...(listSources && { listSources }),
       scope: selectedIds ? "selected" : "explicit",
       missingOnly: imageQuote,
       ...(redraw && {

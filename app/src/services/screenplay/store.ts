@@ -63,7 +63,7 @@ import {
   selectedWritingRepairIssues,
   WritingPlanZ,
   currentReview,
-  compareSkeletonRepairReviews,
+  canAdoptSkeletonRepair,
   writingRevisionIssues,
   answeredSkeletonIssues,
   skeletonCandidateArtifact,
@@ -79,6 +79,7 @@ import {
   writingUpstreamReady,
   nextWritingStep,
   writingProgress,
+  scriptStatus,
   writingReferenceSearchTerms,
   validateEpisodeText,
   WritingScriptTextZ,
@@ -634,6 +635,13 @@ export async function snapshotWritingWorkspace(
         unitKey: a.unitKey,
         revisionId: rev?.id ?? "",
         revisionNumber: rev?.number,
+        // 人工原稿及其解析结果不能由导演委托自动换稿。
+        ...(a.kind === "skeleton" &&
+          rev &&
+          (rev.source === "human" ||
+            jsonObject(rev.inputManifest).authorProtected === true) && {
+            authorProtected: true,
+          }),
         // 画布与连载共用 ai_agent，只有导入的画布和作者编辑的正文需要自动保护。
         ...(a.kind === "script" &&
           rev && {
@@ -1023,6 +1031,24 @@ export async function listWritingWorkspaces(userId: string) {
       budgetUsed: true,
       error: true,
       updatedAt: true,
+      activeJobId: true,
+      jobs: {
+        where: {
+          status: {
+            in: ["QUEUED", "CLAIMED", "SUBMITTING", "PROCESSING", "COMMITTING"],
+          },
+        },
+        select: {
+          id: true,
+          action: true,
+          artifactKind: true,
+          unitKey: true,
+          status: true,
+          error: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
       units: { orderBy: { order: "asc" } },
       references: {
         where: { deletedAt: null },
@@ -1066,19 +1092,34 @@ export async function listWritingWorkspaces(userId: string) {
         kind: "plan",
         unitKey: "global",
       },
-      select: { id: true, currentRevision: { select: { content: true } } },
+      select: {
+        id: true,
+        workspaceId: true,
+        currentRevision: {
+          select: {
+            content: true,
+            reviews: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
+          },
+        },
+      },
     }),
   ]);
   const planContent = new Map(
     plans.map((a) => [a.id, a.currentRevision?.content])
   );
-  return rows.map(({ units, references, ...row }) => {
+  return rows.map(({ units, references, activeJobId, jobs, ...row }) => {
+    const reports =
+      plans
+        .find((p) => p.workspaceId === row.id)
+        ?.currentRevision?.reviews.map(reviewSnapshot) ?? [];
+    const job = jobs.find((j) => j.id === activeJobId);
     const snapshot = currentWritingProjection({
       ...row,
       ...splitWritingSettings(row.settings),
       runMode: row.runMode as WritingSnapshot["runMode"],
       updatedAt: row.updatedAt.toISOString(),
-      activeJob: null,
+      activeJob: job ? jobSnapshot(job) : null,
+      finalReview: reports.find(isFinalPlanReview),
       jobs: [],
       units: units.map((u) => ({
         id: u.id,
@@ -1117,16 +1158,19 @@ export async function listWritingWorkspaces(userId: string) {
             confirmed: a.confirmed,
             projectionStatus:
               a.projectionStatus as WritingArtifactSnapshot["projectionStatus"],
-            review: report
-              ? {
-                  ...(report.report as unknown as WritingReview),
-                  id: report.id,
-                  status: report.status as WritingReview["status"],
-                  contentHash: report.contentHash,
-                  dependenciesHash: report.dependenciesHash,
-                  createdAt: report.createdAt.toISOString(),
-                }
-              : null,
+            review:
+              a.kind === "plan"
+                ? (reports.find((r) => !isFinalPlanReview(r)) ?? null)
+                : report
+                  ? {
+                      ...(report.report as unknown as WritingReview),
+                      id: report.id,
+                      status: report.status as WritingReview["status"],
+                      contentHash: report.contentHash,
+                      dependenciesHash: report.dependenciesHash,
+                      createdAt: report.createdAt.toISOString(),
+                    }
+                  : null,
           };
         }),
     });
@@ -1143,6 +1187,7 @@ export async function listWritingWorkspaces(userId: string) {
     return {
       ...row,
       updatedAt: row.updatedAt.toISOString(),
+      scriptStatus: scriptStatus(snapshot),
       scriptUnits: snapshot.units
         .filter(({ key }) => savedScriptKeys.has(key))
         .map(({ key, order, title, unitType }) => ({
@@ -2176,7 +2221,11 @@ export async function saveWritingArtifactDraft(
         throw new WritingStoreError("分集不在当前规划中", 404);
       if (!WritingScriptTextZ.safeParse(text).success)
         throw new WritingStoreError("正文须为 20 到 20000 字符的剧本文本", 400);
-      const issues = validateEpisodeText(text, unit.order);
+      const issues = validateEpisodeText(
+        text,
+        unit.order,
+        snapshot.settings.storyBrief?.dialogueMode
+      );
       if (issues.length) throw new WritingStoreError(issues.join("。"), 400);
     }
     const artifact = await tx.writingArtifact.upsert({
@@ -2320,20 +2369,24 @@ export async function editWritingArtifact(
             "原稿或审核已更新，请按当前审核重新生成候选"
           );
         const report = candidate.reviews[0];
-        if (manifest.plannedRepair === true && report?.status === "pass") {
+        if (manifest.plannedRepair === true) {
           const base = snap.artifacts.find((item) => item.id === a.id);
           const reviewedCandidate = skeletonCandidateArtifact(base);
           const candidateReport = reviewedCandidate?.review;
           if (
             reviewedCandidate?.revisionId !== candidate.id ||
-            !candidateReport ||
-            !base?.review ||
-            compareSkeletonRepairReviews(base.review, candidateReport).some(
-              (score) => score.decreased || score.missing
-            )
+            !base?.review?.id ||
+            manifest.baseReviewId !== base.review.id ||
+            !writingReviewMatchesArtifact(base)
           )
             throw new WritingStoreError(
-              "有审核维度退步或无法对比，请核对复审后再采用"
+              "原稿或审核已更新，请按当前审核重新生成候选"
+            );
+          if (!candidateReport || candidateReport.id !== report?.id)
+            throw new WritingStoreError("请先完成候选复审并通过，再采用修订");
+          if (!canAdoptSkeletonRepair(candidateReport))
+            throw new WritingStoreError(
+              "复审仍有待解决的问题，请按当前意见修订后再采用"
             );
         }
         if (
@@ -2690,6 +2743,7 @@ export async function enqueueWritingJob(
     expectedVersion: request.expectedVersion,
     ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),
     auto: !!request.auto,
+    ...(request.directorContinuation ? { directorContinuation: true } : {}),
     ...(request.confirmRequirements ? { confirmRequirements: true } : {}),
     ...(request.completeAfterConfirmation
       ? { completeAfterConfirmation: true }

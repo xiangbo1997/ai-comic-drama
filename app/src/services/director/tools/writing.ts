@@ -1,8 +1,13 @@
 import {
+  canAdoptSkeletonRepair,
   currentReview,
   hasCurrentFinalReview,
   nextWritingStep,
+  requiresAuthorDecision,
+  skeletonCandidateArtifact,
+  skeletonRevisionIssues,
   writingProgress,
+  writingReviewMatchesArtifact,
   writingUnitCount,
 } from "@/lib/screenplay/contracts";
 import { creationRequirementsStep } from "@/lib/screenplay/creation-requirements";
@@ -33,6 +38,55 @@ export function acceptsWritingScope(draft: WritingSnapshot, expected?: number) {
         u.order >= 1 && u.order <= count && u.unitType === "episode" && !!u.key
     )
   );
+}
+
+// 只在有完稿委托时使用。画布的单步修复和复审仍由作者选择是否采用。
+export function directorSkeletonStep(draft: WritingSnapshot) {
+  const original = draft.artifacts.find((a) => a.kind === "skeleton");
+  if (
+    draft.activeJob ||
+    draft.runScope ||
+    !original?.review?.id ||
+    original.locked ||
+    original.confirmed ||
+    original.authorProtected ||
+    !writingReviewMatchesArtifact(original)
+  )
+    return;
+  const target = { artifactKind: "skeleton", unitKey: "global" } as const;
+  const candidate = skeletonCandidateArtifact(original);
+  if (candidate && original.candidate?.skeletonRevision?.plannedRepair) {
+    if (!candidate.review)
+      return {
+        ...target,
+        action: "review" as const,
+        reviewCandidateRevisionId: candidate.revisionId,
+      };
+    if (canAdoptSkeletonRepair(candidate.review))
+      return {
+        action: "adopt" as const,
+        artifactId: original.id,
+        applyCandidateRevisionId: candidate.revisionId,
+      };
+    return;
+  }
+  if (
+    original.review.status !== "needs_review" ||
+    !original.review.quality ||
+    original.automaticRevisionFailed ||
+    (original.automaticRevisionDepth ?? 0) >= 2 ||
+    candidate ||
+    original.skeletonCandidates?.some((item) => !item.stale)
+  )
+    return;
+  const issues = skeletonRevisionIssues(original);
+  if (!issues.some((i) => i.actionable) || issues.some(requiresAuthorDecision))
+    return;
+  return {
+    ...target,
+    action: "revise" as const,
+    repairBaseReviewId: original.review.id,
+  };
 }
 
 export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
@@ -113,7 +167,7 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
   }
   if (draft.artifacts.some((a) => a.kind === "script" && a.candidate))
     return blocked("已保留正文修订候选，请在剧本页选择是否采用。");
-  if (!nextWritingStep(draft))
+  if (!directorSkeletonStep(draft) && !nextWritingStep(draft))
     return blocked(draft.error || "请核对当前审核意见或待选候选后继续。");
   return {
     stage: "start_writing",

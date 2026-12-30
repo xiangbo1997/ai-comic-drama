@@ -28,6 +28,7 @@ type Result = {
   rejected?: number;
 };
 type Choices = { items: EpisodeItem[]; confirmed?: string };
+const judgmentTimeoutMs = 360000;
 const keys = (userId: string, d: Source) => {
   const family = episodeFamily(userId, d.source.workspaceId, d.source.episode);
   return {
@@ -38,8 +39,10 @@ const keys = (userId: string, d: Source) => {
 };
 async function library(db: Db, userId: string, d: Source, names: string[]) {
   const bound = d.shots.flatMap((s) => [
+    ...(s.sceneAssetIds ?? []),
     ...(s.assetIds ?? []),
     ...(s.references ?? []).map((r) => r.assetId),
+    ...(s.screen ?? []).flatMap((layer) => layer.assetId ?? []),
   ]);
   const assets = await db.libraryAsset.findMany({
     where: {
@@ -180,7 +183,7 @@ export async function episodeList(
       matches.find((a) => a.assetId === i.assetId) ??
       matches.find((a) => a.bound) ??
       (matches.length === 1 ? matches[0] : undefined);
-    const referenced = found
+    const explicit = found
       ? d.shots
           .filter(
             (s) =>
@@ -196,7 +199,7 @@ export async function episodeList(
       .filter((s) => {
         if (
           i.appearances.some((a) => a.shot === s.key) ||
-          referenced.includes(s.key)
+          explicit.includes(s.key)
         )
           return true;
         const states = [s.before, s.after];
@@ -226,6 +229,16 @@ export async function episodeList(
         return names.some((n) => facts.includes(n) || s.visible.includes(n));
       })
       .map((s) => s.key);
+    const referenced = found
+      ? d.shots
+          .filter(
+            (s) =>
+              explicit.includes(s.key) ||
+              (shots.includes(s.key) &&
+                s.sceneAssetIds?.includes(found.assetId))
+          )
+          .map((s) => s.key)
+      : [];
     return {
       ...i,
       shots,
@@ -239,7 +252,8 @@ export async function episodeList(
   const version = stableHash([id, items]);
   const timeout =
     task?.status === "PROCESSING" &&
-    Date.now() - (task.startedAt ?? task.updatedAt).getTime() > 360000;
+    Date.now() - (task.startedAt ?? task.updatedAt).getTime() >
+      judgmentTimeoutMs;
   return {
     source: d.source,
     rejected: result?.rejected,
@@ -345,6 +359,7 @@ export async function judgeEpisode(
     status: "PROCESSING" as const,
     input: { path: ["ticket"], equals: ticket },
   };
+  const expiredBefore = new Date(Date.now() - judgmentTimeoutMs);
   const claim = retry
     ? await prisma.generationTask.updateMany({
         where: {
@@ -353,7 +368,10 @@ export async function judgeEpisode(
             { status: "FAILED" },
             {
               status: "PROCESSING",
-              startedAt: { lt: new Date(Date.now() - 360000) },
+              OR: [
+                { startedAt: { lt: expiredBefore } },
+                { startedAt: null, updatedAt: { lt: expiredBefore } },
+              ],
             },
           ],
         },
@@ -417,6 +435,7 @@ export async function judgeEpisode(
         })),
       });
       submitted = true;
+      let invalidQuotes: string[] = [];
       current = await directorText(
         "assets",
         model,
@@ -424,11 +443,15 @@ export async function judgeEpisode(
         (raw) => {
           rejected = [];
           const rows = decideAssets(raw, d.shots, rejected);
-          if (!rows.length && rejected.length)
-            throw new DirectorTextError("invalid_schema", [
-              "引文",
-              ...rejected.slice(0, 10),
-            ]);
+          // 首次可以判断为无需固定。要求纠正引文后，空数组不能代替原句核验。
+          if (!rows.length) {
+            if (rejected.length) invalidQuotes = rejected.slice(0, 10);
+            if (invalidQuotes.length)
+              throw new DirectorTextError("invalid_schema", [
+                "引文",
+                ...invalidQuotes,
+              ]);
+          }
           return rows;
         },
         { userId, requestId: id, remaining: 330000 }

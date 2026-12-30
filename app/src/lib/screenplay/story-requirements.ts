@@ -19,7 +19,10 @@ export const STORY_BRIEF_FIELDS = {
 
 export type WritingStoryBrief = Partial<
   Record<keyof typeof STORY_BRIEF_FIELDS, string>
->;
+> & {
+  /** 默认正常对白，只有作者明确要求默剧时才设为 silent。 */
+  dialogueMode?: "normal" | "sparse" | "silent";
+};
 
 export const STORY_CREATIVE_FIELDS = [
   "protagonistSituation",

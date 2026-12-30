@@ -5,6 +5,7 @@ import {
   writingUnitCount,
   nextWritingStep,
   writingProgress,
+  scriptStatus,
   validatePlanCoverage,
   validateEpisodeText,
   readWritingReferenceFile,
@@ -84,6 +85,43 @@ it("旧需求保留原形，新增特别要求和资料用途通过保存契约"
         .success
     ).toBe(false);
   }
+});
+it("剧本状态只按已保存正文和当前任务计算", () => {
+  const s = state();
+  expect(scriptStatus(s)).toMatchObject({ state: "not_started", saved: 0 });
+  s.units = [
+    {
+      id: "u1",
+      key: "e1",
+      order: 1,
+      title: "第一集",
+      unitType: "episode",
+      parentKey: null,
+      summary: "",
+    },
+  ];
+  s.settings = {
+    ...s.settings,
+    specification: {
+      medium: "short_drama",
+      episodeCount: 1,
+      targetEpisodeSeconds: 120,
+    },
+  };
+  s.activeJob = { id: "job" } as WritingSnapshot["activeJob"];
+  expect(scriptStatus(s)).toMatchObject({
+    state: "writing",
+    saved: 0,
+    total: 1,
+  });
+  s.activeJob = null;
+  s.artifacts = [
+    {
+      ...artifact("script", "e1"),
+      text: "第一集\n1-1 内 日 客厅\n△她开门。\n她：进来。",
+    },
+  ];
+  expect(scriptStatus(s)).toMatchObject({ state: "ready", saved: 1, total: 1 });
 });
 const artifact = (
   kind: WritingArtifactSnapshot["kind"],
@@ -572,4 +610,19 @@ it("已通过的骨架审核只修订作者明确选中的可定位建议", () =
   expect(
     skeletonRevisionIssues({ ...target, stale: true }, review, [1])
   ).toEqual([]);
+});
+
+it("动作和元数据不算台词，明确要求默剧时允许无对白", () => {
+  const scene = "1-1 内 日 客厅\n人物：小林\n道具：表\n△她打开盒子：表不见了。";
+  expect(validateEpisodeText(scene, 1)).toContain("缺少角色台词");
+  expect(validateEpisodeText(scene, 1, "silent")).toEqual([]);
+  expect(validateEpisodeText(scene + "\n小林：表呢？", 1, "silent")).toContain(
+    "默剧中出现了角色台词"
+  );
+});
+it("没有错误详情的未知任务也不能显示未开始", () => {
+  const s = state();
+  s.status = "unknown";
+  s.error = null;
+  expect(scriptStatus(s).state).toBe("blocked");
 });

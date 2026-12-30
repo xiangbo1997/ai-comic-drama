@@ -99,6 +99,7 @@ export type CreationReceipt = {
   acceptsRequest?: boolean;
   retryDecision?: boolean;
   storyProposal?: boolean;
+  story?: import("./story-proposal").StoryProposal;
   candidate?: {
     id: string;
     episode: number;
@@ -204,6 +205,7 @@ export type CreationReceipt = {
 };
 
 export type CreationTurn = {
+  writingAction?: keyof typeof writingRequestMessages;
   role?: "director";
   id: string;
   message: string;
@@ -319,6 +321,13 @@ export type AgentWritingNotice = {
 };
 
 export type CreationConversation = {
+  currentScript?: {
+    text: string;
+    version: number;
+    state: ReturnType<typeof import("./screenplay/contracts").scriptStatus>;
+    seconds: number;
+    silent: boolean;
+  };
   production?: import("./director-production").ProductionState;
   writingNotice?: AgentWritingNotice;
   /** 当前画布按入库稿复核的略过档案。null 表示暂时无法筛选，空数组表示均保留。 */

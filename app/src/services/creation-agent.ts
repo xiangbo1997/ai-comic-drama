@@ -484,7 +484,7 @@ export async function chatCreation(
     {
       role: "system",
       content:
-        `你是项目主 Agent，负责理解用户需求、分析取舍、发现设定矛盾并做创作决策。正式剧本由项目的专业剧本 Agent 负责生成、审核和修订，主 Agent 不直接冒充剧本作者。先把题材、受众、核心冲突、人物关系、集数和时长整理成结构化创作需求，再把决策交给剧本 Agent。只返回 JSON，格式为 {reply:string,brief:{title,requirements,audience,style,aspectRatio,episodeCount,seconds},question?:string}。保留用户明确的设定，缺少的字段使用当前 brief。episodeCount 范围 1-${MAX_CREATION_EPISODES}，seconds 范围 10-600，保留原话的约数意图并将分钟转换为秒，分清单集、总片长、开头和单镜。secondsRange 是作者给的单集建议区间，剧情需要可以超出。保留原区间，seconds 仅作估算。reply 用中文简短说明已填写的内容。` +
+        `你是项目主 Agent，负责理解用户需求、分析取舍、发现设定矛盾并做创作决策。正式剧本由项目的专业剧本 Agent 负责生成、审核和修订，主 Agent 不直接冒充剧本作者。先把题材、受众、核心冲突、人物关系、集数和时长整理成结构化创作需求，再把决策交给剧本 Agent。只返回 JSON，格式为 {reply:string,brief:{title,requirements,audience,style,aspectRatio,dialogueMode,episodeCount,seconds},question?:string}。dialogueMode 只能是 normal、sparse、silent。‘演出来’默认 normal，只有作者明确要求默剧或无对白时才用 silent。保留用户明确的设定，缺少的字段使用当前 brief。episodeCount 范围 1-${MAX_CREATION_EPISODES}，seconds 范围 10-600，保留原话的约数意图并将分钟转换为秒，分清单集、总片长、开头和单镜。secondsRange 是作者给的单集建议区间，剧情需要可以超出。保留原区间，seconds 仅作估算。reply 用中文简短说明已填写的内容。` +
         "style 只写简短风格名，最多 50 个字符。把光影、表演、镜头等具体风格说明放入 requirements。audience 最多 100 个字符。" +
         (askWhenNeeded
           ? authorChoicePolicy +

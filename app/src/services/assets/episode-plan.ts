@@ -81,10 +81,12 @@ export async function episodePlan(
       );
     }
     sources.push(d.source);
-    let list =
-      request?.action === "judge"
-        ? await judgeEpisode(userId, d)
-        : await episodeList(userId, d);
+    let list = await episodeList(userId, d);
+    if (
+      request?.action === "judge" &&
+      (list.status === "pending" || list.status === "failed")
+    )
+      list = await judgeEpisode(userId, d, undefined, list.status === "failed");
     const current = await readEpisodeSource(userId, workspaceId, unit.order);
     if (
       current.source.boardId !== d.source.boardId ||

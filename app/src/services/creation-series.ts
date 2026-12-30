@@ -1388,7 +1388,8 @@ export async function stepSeries(id: string) {
           const plan = await planCreationAssets(
             userId,
             run,
-            state.episodes.map((ep) => ep.projectId!)
+            state.episodes.map((ep) => ep.projectId!),
+            { action: "judge" }
           );
           // 出镜筛选只决定本次制作引用，未选中的共享档案和图片仍归作者所有。
           if (plan.ready === false) throw Error(plan.summary);

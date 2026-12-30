@@ -69,6 +69,8 @@ export const episodeFamily = (
 export const episodeKey = (family: string, basis: Basis) =>
   stableHash([family, basis.revisionId, basis.boardId, basis.digest]);
 type Cache = Pick<Source, "shots" | "recomputed">;
+// 旧证据未区分场级绑定和逐镜出镜人。换缓存前缀保留历史判断与人工选择。
+const evidencePrefix = "evidence-v2-";
 export async function readEpisodeSource(
   userId: string,
   workspaceId: string,
@@ -129,7 +131,7 @@ export async function readEpisodeSource(
   };
   const family = episodeFamily(userId, workspaceId, episode);
   const key = episodeKey(family, source);
-  const id = "evidence-" + key;
+  const id = evidencePrefix + key;
   const cached = await db.generationTask.findUnique({
     where: { id },
     select: { output: true },
@@ -139,7 +141,7 @@ export async function readEpisodeSource(
     const previous = board
       ? await db.generationTask.findFirst({
           where: {
-            id: { startsWith: "evidence-" },
+            id: { startsWith: evidencePrefix },
             input: { path: ["family"], equals: family },
           },
           orderBy: { createdAt: "desc" },

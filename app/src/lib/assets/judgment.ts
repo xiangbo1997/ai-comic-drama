@@ -53,13 +53,14 @@ export function decideAssets(
       if (
         method === "voice" &&
         kind === "character" &&
-        (s.speaker === name ||
+        (s.speaker === label ||
+          s.speaker === name ||
           (Array.isArray(s.dialogue) &&
-            s.dialogue.some((d) => d.speaker === name)))
+            s.dialogue.some((d) => d.speaker === name || d.speaker === label)))
       )
         return (
           s.originals.some((o) => o.includes(quote)) ||
-          JSON.stringify(s.dialogue).includes(quote)
+          !!JSON.stringify(s.dialogue)?.includes(quote)
         );
       if (!s.visible) return false;
       if (
@@ -81,10 +82,10 @@ export function decideAssets(
         s.originals.some((o) => o.includes(quote) && s.visible.includes(label))
       );
     });
-    if (!valid.length) {
-      rejected.push(name);
-      continue;
-    }
+    for (const appearance of item.appearances)
+      if (!valid.includes(appearance))
+        rejected.push(name + " · " + appearance.shot.slice(0, 120));
+    if (!valid.length) continue;
     const id = assetIdentity(kind, name);
     const old = decisions.get(id);
     const appearances = [

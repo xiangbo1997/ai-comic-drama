@@ -1,7 +1,9 @@
 import { touchesProtectedScene } from "./scene-range";
+import { isMissingSkeletonScore } from "./quality-review";
 import { sceneData, generateScene, commitScene } from "./scene-edit";
 import { writingPlanningImpact } from "@/lib/screenplay/planning-impact";
 import {
+  canAdoptSkeletonRepair,
   planningCandidateArtifact,
   skeletonCandidateArtifact,
 } from "@/lib/screenplay/contracts";
@@ -46,6 +48,7 @@ import {
   syncWritingPlanUnits,
   assertWritingRunScope,
   computeWritingDependencies,
+  editWritingArtifact,
   enqueueWritingJob,
   lockWritingWorkspace,
   preserveWritingUnit,
@@ -59,6 +62,7 @@ import {
   confirmAndStartWriting,
 } from "./store";
 import { recordWritingEvent } from "../director/plan";
+import { directorSkeletonStep } from "../director/tools/writing";
 import type {
   WritingArtifactKind,
   WritingEngineResult,
@@ -286,7 +290,11 @@ export async function commitWritingResult(
           (revisionParent?.revisionId !== parentRevisionId ||
             revisionParent.review?.id !== parentReviewId)) ||
         (!!reviewId && reviewId !== current?.review?.id) ||
-        (!!candidateId && reviewCandidate?.revisionId !== candidateId) ||
+        (!!candidateId &&
+          (reviewCandidate?.revisionId !== candidateId ||
+            (job.artifactKind === "skeleton" &&
+              (result.review?.contentHash !== reviewCandidate.contentHash ||
+                result.review?.dependenciesHash !== dependency)))) ||
         (!!scope && !writingScopeMatchesPlan(snapshot, scope)) ||
         job.runEpoch !== w.runEpoch ||
         !!job.stopRequestedAt ||
@@ -452,6 +460,8 @@ export async function commitWritingResult(
           }
         }
       }
+      const director = sceneData(job).directorContinuation === true;
+      let supplementKey: string | undefined;
       if (result.review && revisionId && !(candidateId && changed)) {
         const targetHash = candidateId
           ? result.review.contentHash
@@ -509,6 +519,29 @@ export async function commitWritingResult(
           ),
           createdAt: new Date().toISOString(),
         };
+        if (
+          !candidate &&
+          job.action === "review" &&
+          job.artifactKind === "skeleton" &&
+          canAdoptSkeletonRepair(report) &&
+          report.dimensions.some(isMissingSkeletonScore)
+        ) {
+          // 同一版本与依赖只补评一次，失败重放和进程重启也沿用这条任务凭证。
+          const key = `score-supplement:${revisionId}:${dependency}`;
+          const prior = await tx.writingJob.findUnique({
+            where: {
+              userId_idempotencyKey: { userId: w.userId, idempotencyKey: key },
+            },
+            select: { id: true },
+          });
+          if (!prior && w.budgetUsed < w.budgetLimit) supplementKey = key;
+          else
+            report.dimensions = report.dimensions.map((d) =>
+              isMissingSkeletonScore(d)
+                ? { ...d, reason: "这次没评。" + d.reason }
+                : d
+            );
+        }
         await tx.writingReview.create({
           data: {
             revisionId,
@@ -577,7 +610,7 @@ export async function commitWritingResult(
             : { error: null }),
         },
       });
-      const after = await snapshotWritingWorkspace(tx, w.userId, w.id);
+      let after = await snapshotWritingWorkspace(tx, w.userId, w.id);
       // 后续入队和状态变更全部结束后才判断是否真正停下。
       const finish = async () => {
         const saved = await snapshotWritingWorkspace(tx, w.userId, w.id);
@@ -644,12 +677,14 @@ export async function commitWritingResult(
         });
         return finish();
       }
-      const candidateReviewId =
-        scopedCandidate &&
-        (plannedRepair ||
-          workflow.settings.specification.medium === "short_drama" ||
-          (revisionParent?.review ?? current?.review)?.reviewSkill?.id ===
-            STORY_DOCTOR_SKILL.id)
+      const candidateReviewId = supplementKey
+        ? candidateId
+        : !candidateId &&
+            scopedCandidate &&
+            (plannedRepair ||
+              workflow.settings.specification.medium === "short_drama" ||
+              (revisionParent?.review ?? current?.review)?.reviewSkill?.id ===
+                STORY_DOCTOR_SKILL.id)
           ? revisionId
           : undefined;
       const reviewEdit =
@@ -658,13 +693,42 @@ export async function commitWritingResult(
         job.action === "plan" &&
         workflow.settings.specification.medium === "short_drama" &&
         w.runMode !== "auto";
+      const directorStep =
+        director &&
+        !candidate &&
+        !supplementKey &&
+        job.action === "review" &&
+        job.artifactKind === "skeleton"
+          ? directorSkeletonStep(after)
+          : undefined;
+      const adopting =
+        directorStep?.action === "adopt" &&
+        directorStep.applyCandidateRevisionId === candidateId;
+      if (adopting) {
+        // 原稿、候选、两份审核与人工锁都由手动采用路径在同一事务内重新核对。
+        after = await editWritingArtifact(
+          w.userId,
+          w.id,
+          {
+            artifactId: directorStep.artifactId,
+            expectedVersion: after.version,
+            applyCandidateRevisionId: directorStep.applyCandidateRevisionId,
+          },
+          tx
+        );
+      }
+      const repair =
+        directorStep?.action === "revise" ? directorStep : undefined;
       if (
         !candidate &&
         !alternatives &&
-        !candidateId &&
+        (!candidateId || adopting || supplementKey) &&
         !requirementsCandidate &&
         !scriptCandidate &&
         (reviewEdit ||
+          supplementKey ||
+          adopting ||
+          repair ||
           repairedDraft ||
           candidateReviewId ||
           reviewPlan ||
@@ -678,7 +742,7 @@ export async function commitWritingResult(
               reviewCandidateRevisionId: candidateReviewId,
               ...(agentAnswer && { agentAnswer }),
             }
-          : repairedDraft || reviewEdit
+          : supplementKey || repairedDraft || reviewEdit
             ? {
                 action: "review" as const,
                 artifactKind: job.artifactKind as WritingArtifactKind,
@@ -690,7 +754,8 @@ export async function commitWritingResult(
                   artifactKind: "plan" as const,
                   unitKey: "global",
                 }
-              : nextWritingStep(writingWorkflowSnapshot(after), scope);
+              : (repair ??
+                nextWritingStep(writingWorkflowSnapshot(after), scope));
         if (step && after.budgetUsed < after.budgetLimit) {
           // 后续步骤的业务校验失败时，保留本次已经保存的稿件和审核。
           await tx.$executeRaw`SAVEPOINT writing_continuation`;
@@ -702,24 +767,29 @@ export async function commitWritingResult(
               {
                 ...step,
                 expectedVersion: after.version,
-                idempotencyKey: `auto:${w.id}:${w.runEpoch}:${after.version}:${step.action}:${step.unitKey}`,
+                idempotencyKey:
+                  supplementKey ??
+                  (repair
+                    ? `director-repair:${job.targetRevisionId}:${repair.repairBaseReviewId}`
+                    : `auto:${w.id}:${after.runEpoch}:${after.version}:${step.action}:${step.unitKey}`),
                 auto:
                   !candidateReviewId &&
+                  !repair &&
+                  (!supplementKey || w.runMode === "auto") &&
                   !reviewEdit &&
                   !reviewPlan &&
                   (!repairedDraft || w.runMode === "auto"),
                 budgetLimit: w.budgetLimit,
-                directorContinuation: sceneData(job).directorContinuation,
+                directorContinuation: director,
                 preserveScript:
-                  after.origin === "creation_agent" ||
-                  sceneData(job).directorContinuation
+                  after.origin === "creation_agent" || director
                     ? preserveWritingUnit(after, step.unitKey)
                     : preserveScript,
                 scope: candidateReviewId || reviewPlan ? null : scope,
               },
               step.action === "review" &&
                 step.artifactKind === job.artifactKind &&
-                (scopedCandidate || job.action === "plan")
+                (supplementKey || scopedCandidate || job.action === "plan")
                 ? readWritingExecution(job.snapshot)
                 : undefined,
               repairedDraft
@@ -742,6 +812,15 @@ export async function commitWritingResult(
           const scopeComplete =
             !!scope && writingScopeFullyReviewed(after, scope);
           const complete = !scope && autoFinished(after);
+          const blocked = after.artifacts.find(
+            (item) =>
+              item.kind !== "idea" &&
+              (!scope || scope.unitKeys.includes(item.unitKey)) &&
+              (item.locked || item.review?.status !== "pass")
+          );
+          const issue = blocked?.review?.issues.find(
+            (item) => !item.followUp && item.severity !== "suggestion"
+          );
           await tx.writingWorkspace.update({
             where: { id: w.id },
             data: {
@@ -755,7 +834,11 @@ export async function commitWritingResult(
                   ? null
                   : step && after.budgetUsed >= after.budgetLimit
                     ? "文字调用预算已用完，已保存稿件；调整累计总上限后可继续"
-                    : "已保留稿件，仍有审稿/锁定/过时问题需确认",
+                    : blocked?.locked
+                      ? "当前稿件已锁定。如需改动，请先在剧本页解锁。"
+                      : issue
+                        ? issue.message + "。建议" + issue.proposedChange
+                        : "已保存当前稿。请查看写作过程中的检查结果，再继续写。",
             },
           });
         }

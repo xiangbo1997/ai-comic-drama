@@ -1,3 +1,4 @@
+import { storyFields } from "@/lib/story-proposal";
 import { audienceProfile } from "@/lib/screenplay/writing-agents";
 import { chooseContinuityAssets } from "@/lib/assets/importance";
 import { z } from "zod";
@@ -5,6 +6,7 @@ import type { Prisma } from "@prisma/client";
 import {
   CreationBriefZ,
   MAX_CREATION_EPISODES,
+  dialogueModeInstruction,
   type CreationBrief,
   type CreationOutput,
   type CreationRun,
@@ -258,6 +260,9 @@ export function creationWritingSettings(
   configId = "",
   modelId = ""
 ) {
+  const dialogueInstruction = dialogueModeInstruction(
+    brief.dialogueMode ?? "normal"
+  );
   const requirements = brief.requirements.slice(0, 20_000).trimEnd();
   const premise = requirements.slice(0, 1_900);
   const audience = brief.audience.slice(0, 1_900);
@@ -277,31 +282,34 @@ export function creationWritingSettings(
     // 创作 Agent 只整理用户资料，不替用户虚构人物事实。
     // 这些字段让正式剧本工作区可继续编辑，具体设定仍由需求审核确认。
     storyBrief: {
+      dialogueMode: brief.dialogueMode ?? "normal",
       coreIdea: premise,
-      protagonistSituation: `主角处境（待按故事需求审核）：${premise}`.slice(
-        0,
-        2_000
-      ),
-      sellingPoints: `面向${audience}，采用${style}呈现。具体卖点以故事需求审核结果为准。`,
+      protagonistSituation: `主角处境：${premise}`.slice(0, 2_000),
+      sellingPoints: `面向${audience}，用${style}呈现眼前冲突、人物选择和结尾回收。`,
       audience,
       background: premise,
-      coreConflict: `核心矛盾（待按故事需求审核）：${premise}`.slice(0, 2_000),
-      protagonistGoal: "请在故事需求审核中确认主角当前目标和本集可见行动。",
-      mainCharacters: "请在骨架与人物阶段确认主要人物、关系、目标和代价。",
-      opposingForce: "请在骨架与人物阶段确认阻力来源及其可执行行动。",
-      developmentDirection: "沿已确认的骨架逐集推进选择、代价和后果。",
+      coreConflict: `核心矛盾：${premise}`.slice(0, 2_000),
+      protagonistGoal:
+        "主角要在眼前压力下做出一个可见选择，目标沿用作者需求并在骨架中具体化。",
+      mainCharacters:
+        "人物关系沿用作者需求，由骨架阶段补充每人的目标、恐惧和代价。",
+      opposingForce:
+        "阻力来自与主角目标冲突的人或现实压力，骨架阶段补充其眼前理由和行动。",
+      developmentDirection:
+        "沿当前需求推进选择、代价和后果，每一段都让局面发生变化。",
       emotionalPromise: `为${audience}提供有依据的情绪回报，避免无依据的狗血反转。`,
       storyType: "短剧",
-      endingDirection: "由全剧规划阶段确认结局动作和下一集承接。",
+      endingDirection:
+        "结尾用一个可见动作回应开场问题，兑现当前需求中的情绪回报。",
+      ...(brief.story && storyFields(brief.story)),
       creativeConstraints:
-        "保留用户明确设定。缺少事实时先标记待确认，不把推测写成既定事实。",
+        "保留作者明确设定。作者没有说明的细节可以合理补充，并在交稿时列入‘我替你定的’；不能推翻作者说过或选过的内容。",
     },
     mustKeep:
       "保留用户明确提供的故事、人物关系、背景、结尾要求和必保剧情节点。",
     avoid:
-      "不得擅自增加核心人物、改变人物关系、改变故事背景或把推测写成既定事实。",
-    expression:
-      "先完成故事需求审核，再生成骨架、全剧规划、分集大纲、节拍和正文。每阶段沿用当前版本和审核证据。",
+      "不得擅自增加核心人物、改变人物关系或推翻作者明确设定。未说明的细节可合理补充，并标为导演补充。",
+    expression: `${dialogueInstruction} 故事需求审核以当前版本和作者决定为依据。对白引爆矛盾，动作证明真心，反应收住情绪。每句话都应改变局面，避免旁白和重复解释。`,
     minimize: "减少重复解释、无行动价值的镜头和无法核对的专业断言。",
     aspectRatio: brief.aspectRatio,
     configId,

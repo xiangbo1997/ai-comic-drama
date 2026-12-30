@@ -74,7 +74,7 @@ const REVIEW_RULES: readonly Rule[] = [
 export function buildPublishPreflight(
   input: PublishPreflightInput
 ): PublishPreflightResult {
-  const lines: string[] = [];
+  const lines: string[] = ["本地检查规则核对日期 2026-12-30。"];
   const suggestions: PublishPreflightSuggestion[] = [];
   let warn = false;
   let bad = false;
@@ -102,12 +102,17 @@ export function buildPublishPreflight(
     const scene = index === 0 ? undefined : input.scenes[index - 1];
     for (const rule of REVIEW_RULES) {
       if (!rule.pattern.test(source)) continue;
-      warn = true;
+      const required =
+        !scene &&
+        /真实事件|真人真事|监控实拍|纪实拍摄|恶婆婆|毒儿媳/u.test(source) &&
+        !/(?:并非|不是|非)真实事件/u.test(source);
+      if (required) bad = true;
+      else warn = true;
       const where = scene ? `第 ${scene.order + 1} 镜` : "标题";
       lines.push(`${where}：${rule.message}`);
       suggestions.push({
         ...(scene && { sceneId: scene.id, sceneOrder: scene.order + 1 }),
-        text: `${where}需要人工核对。${rule.action}`,
+        text: `${where}${required ? "必须修改" : "需要人工核对"}。${rule.action}`,
       });
     }
   }

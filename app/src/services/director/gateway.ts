@@ -21,7 +21,11 @@ import {
   currentReview,
   nextWritingStep,
 } from "@/lib/screenplay/contracts";
-import { briefDecision, writingHandoff } from "./tools/writing";
+import {
+  briefDecision,
+  directorSkeletonStep,
+  writingHandoff,
+} from "./tools/writing";
 import {
   available,
   beginRun,
@@ -367,7 +371,6 @@ async function writeDirectorTool(
           })
     );
   }
-  const step = nextWritingStep(writingWorkflowSnapshot(draft));
   if (name === "revise_script") {
     const scripts = draft.artifacts.filter(
       (a) => a.kind === "script" && !!a.revisionId
@@ -430,21 +433,45 @@ async function writeDirectorTool(
       })
     );
   }
+  const skeleton = directorSkeletonStep(draft);
+  if (skeleton && skeleton.action !== "adopt")
+    return submitted(
+      await enqueueWritingJob(db, userId, workspaceId, {
+        ...skeleton,
+        expectedVersion,
+        idempotencyKey,
+        directorContinuation: true,
+      })
+    );
+  // 继续写也能接手上次停在复审后的稿件。采用和下一步入队共用同一把工作区锁。
+  const current = skeleton
+    ? await editWritingArtifact(
+        userId,
+        workspaceId,
+        {
+          artifactId: skeleton.artifactId,
+          expectedVersion,
+          applyCandidateRevisionId: skeleton.applyCandidateRevisionId,
+        },
+        db
+      )
+    : draft;
+  const step = nextWritingStep(writingWorkflowSnapshot(current));
   if (!step)
     return {
       ...base,
       status: "blocked",
-      failure: writingHandoff(draft).reason,
+      failure: writingHandoff(current).reason,
       recover: "请查看当前审核意见、候选或人工锁定状态。",
     };
   return submitted(
     await enqueueWritingJob(db, userId, workspaceId, {
       ...step,
-      expectedVersion,
+      expectedVersion: current.version,
       idempotencyKey,
       auto: true,
       directorContinuation: true,
-      preserveScript: preserveWritingUnit(draft, step.unitKey),
+      preserveScript: preserveWritingUnit(current, step.unitKey),
     })
   );
 }

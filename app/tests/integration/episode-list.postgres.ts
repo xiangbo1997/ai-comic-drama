@@ -666,3 +666,151 @@ it("已采用的镜头再次另存，退回先展示将丢的改动，确认后�
   );
   expect(current.scenes[0].segments[0].shots[0].visual).toBe("第一场保留");
 });
+
+function invalidJudgment(shot: string) {
+  return JSON.stringify({
+    items: [
+      {
+        kind: "prop",
+        name: "围裙",
+        method: "image",
+        reason: "参与交接",
+        appearances: [{ shot, quote: "围裙飞走了" }],
+      },
+    ],
+  });
+}
+
+it("B-06 首次引文全错，按镜头原句纠正后才接受新清单", async () => {
+  const c = await setup();
+  await c.save(2);
+  const d = await c.read();
+  model.mockResolvedValueOnce(invalidJudgment(d.shots[0].key));
+  mockList(d);
+  const list = await judgeEpisode(c.userId, d);
+  expect(model).toHaveBeenCalledTimes(2);
+  expect(list.status).toBe("ready");
+  expect(list.items).toHaveLength(4);
+  expect(list.rejected).toBe(0);
+});
+
+it("B-07 引文全错再返回空数组不能当作已纠正，保留旧版，导演可重试", async () => {
+  const c = await setup();
+  await c.save(2);
+  const before = await c.read();
+  mockList(before);
+  const original = await judgeEpisode(c.userId, before);
+  c.frames[0].visual = "母亲推窗看了一眼门外。";
+  await c.save(3);
+  const next = await c.read();
+  model
+    .mockResolvedValueOnce(invalidJudgment(next.shots[0].key))
+    .mockResolvedValueOnce('{"items":[]}');
+  const failed = await judgeEpisode(c.userId, next);
+  expect(failed.status).toBe("failed");
+  expect(failed.error).toContain("引文");
+  expect((await episodeList(c.userId, before)).items).toEqual(original.items);
+  expect((await planCreationAssets(c.userId, c.run)).ready).toBe(false);
+  expect(model).toHaveBeenCalledTimes(3);
+  mockList(next);
+  const retried = await planCreationAssets(c.userId, c.run, undefined, {
+    action: "judge",
+  });
+  expect(retried.ready).toBe(true);
+  expect(model).toHaveBeenCalledTimes(4);
+});
+
+it("B-08 早期判断缺少开始时间，按更新时间超时重领，只有新回执可以写入", async () => {
+  const c = await setup();
+  const d = await c.read();
+  const { episodeFamily, episodeKey } =
+    await import("@/services/assets/episode-source");
+  const family = episodeFamily(c.userId, c.id, 1);
+  const id = "judgment-" + episodeKey(family, d.source);
+  await prisma.generationTask.create({
+    data: {
+      id,
+      type: "SCRIPT_PARSE",
+      status: "PROCESSING",
+      input: { ticket: "old", userId: c.userId, family },
+      startedAt: null,
+      updatedAt: new Date(Date.now() - 400000),
+    },
+  });
+  expect((await episodeList(c.userId, d)).status).toBe("failed");
+  mockList(d);
+  await Promise.all([
+    judgeEpisode(c.userId, d, undefined, true),
+    judgeEpisode(c.userId, d, undefined, true),
+  ]);
+  expect(model).toHaveBeenCalledTimes(1);
+  expect((await episodeList(c.userId, d)).status).toBe("ready");
+});
+
+it("B-04、B-05 全部补图先判当前稿，跟踪、叠字、声音均不交给图片生成", async () => {
+  const c = await setup();
+  const d = await c.read();
+  const { createAsset } = await import("@/services/assets/store");
+  const { performCreationCommand } =
+    await import("@/services/creation-conversation-production");
+  const rows = [
+    ["围裙", "track", "prop"],
+    ["手机", "overlay", "prop"],
+    ["母亲", "voice", "character"],
+  ] as const;
+  for (const [name, , kind] of rows) {
+    await createAsset(c.userId, {
+      kind,
+      name,
+      definition: { description: name + "的设定" },
+      source: { kind: "creation_agent", runId: c.run.id },
+      operationId: randomUUID(),
+    });
+  }
+  model.mockResolvedValue(
+    JSON.stringify({
+      items: rows.map(([name, method, kind]) => ({
+        kind,
+        name,
+        method,
+        reason: "仅记录连续性",
+        appearances: [
+          {
+            shot: d.shots.find((s) => s.visible.includes(name))!.key,
+            quote: name,
+          },
+        ],
+      })),
+    })
+  );
+  expect((await planCreationAssets(c.userId, c.run)).ready).toBe(false);
+  expect(model).not.toHaveBeenCalled();
+  const receipt = await performCreationCommand(
+    c.userId,
+    c.run,
+    { command: "assets", allSharedAssets: true },
+    randomUUID()
+  );
+  expect(model).toHaveBeenCalledTimes(1);
+  const list = await planCreationAssets(c.userId, c.run);
+  expect(list.ready).toBe(true);
+  expect(list.decisions.filter((i) => i.selected && i.assetId)).toHaveLength(3);
+  expect(list.selectedAssetIds).toEqual([]);
+  expect(receipt.pending).toBeUndefined();
+  expect(receipt.text).toContain("没有匹配");
+  const replay = await performCreationCommand(
+    c.userId,
+    c.run,
+    {
+      command: "assets",
+      assetDecisionIds: list.decisions.map((item) => item.assetId!),
+    },
+    randomUUID()
+  );
+  expect(replay.pending).toBeUndefined();
+  expect(replay.text).toContain("没有匹配");
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(
+    await prisma.libraryAssetJob.count({ where: { userId: c.userId } })
+  ).toBe(0);
+});

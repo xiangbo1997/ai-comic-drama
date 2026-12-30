@@ -51,7 +51,8 @@ describe("buildPublishPreflight", () => {
       title: "真实事件：恶婆婆的监控实拍",
       scenes,
     });
-    expect(result.status).toBe("warn");
+    expect(result.status).toBe("bad");
+    expect(result.suggestions[0].text).toContain("必须修改");
     expect(result.suggestions.every((item) => !item.sceneId)).toBe(true);
     expect(result.lines.join("\n")).toContain("真实事件");
   });

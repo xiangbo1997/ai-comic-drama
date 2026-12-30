@@ -1,3 +1,7 @@
+import {
+  scriptStatus,
+  writingReviewMatchesArtifact,
+} from "@/lib/screenplay/contracts";
 import { queueEpisodeEvent } from "../assets/episode-events";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
@@ -164,9 +168,24 @@ export async function recordWritingEvent(
               script: "正文",
             } as Record<string, string>
           )[job.artifactKind] ?? "写作");
+    const reviewIssue = (
+      job.action === "final_review"
+        ? (draft.finalReview?.issues ?? [])
+        : draft.artifacts
+            .filter(
+              (a) =>
+                a.kind === job.artifactKind && writingReviewMatchesArtifact(a)
+            )
+            .flatMap((artifact) => artifact.review?.issues ?? [])
+    ).find(
+      (issue) => issue.severity === "critical" || issue.severity === "warning"
+    );
+    const progress = scriptStatus(draft);
     cp.notice =
       draft.status === "completed"
-        ? "剧本已通过全剧终审。"
+        ? progress.state === "completed"
+          ? "剧本已通过全剧终审。"
+          : progress.label
         : stage +
           (draft.status === "unknown"
             ? "的调用结果未知，未自动重试。请在剧本页核对原任务和用量。"
@@ -176,7 +195,11 @@ export async function recordWritingEvent(
                 ? "已停下，文字调用额度不足。请核对累计上限后再继续。"
                 : draft.status === "failed"
                   ? "任务失败。请在剧本页核对模型配置与任务记录后重试。"
-                  : "审核未通过或仍待修订。请在剧本页查看本版审核意见并处理。");
+                  : "审核发现待处理问题。" +
+                    (reviewIssue
+                      ? `${reviewIssue.location}：${reviewIssue.message}。`
+                      : "当前审核未提供可定位的问题。") +
+                    "导演会保留原稿，请点“继续写”或打开审核卡处理。");
     const eventId = await event(
       db,
       id,

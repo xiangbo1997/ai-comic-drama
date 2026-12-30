@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -30,10 +31,45 @@ const navItems = [
 
 export default function DashboardShell({
   children,
+  commit,
 }: {
+  commit?: string | null;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const [updated, setUpdated] = useState(false);
+  useEffect(() => {
+    if (!commit) return;
+    const controller = new AbortController();
+    let reading = false;
+    const check = async () => {
+      if (document.visibilityState !== "visible" || reading) return;
+      reading = true;
+      try {
+        const response = await fetch("/api/health", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const current = await response.json();
+        if (current.ok && typeof current.commit === "string" && current.commit)
+          setUpdated(commit !== current.commit);
+      } catch {
+        // 暂时断网不影响当前编辑，恢复可见时重新检查。
+      } finally {
+        reading = false;
+      }
+    };
+    const timer = window.setInterval(check, 120000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("online", check);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("online", check);
+    };
+  }, [commit]);
   const creationWorkspace = pathname === "/creation-agent";
   const isCurrent = (href: string) =>
     pathname === href ||
@@ -116,6 +152,21 @@ export default function DashboardShell({
         })}
       </nav>
 
+      {updated && (
+        <div
+          role="status"
+          className="bg-secondary flex flex-wrap items-center justify-center gap-3 px-4 py-2 text-sm"
+        >
+          工作台已更新。请先保存当前编辑，再刷新页面。
+          <button
+            className="underline"
+            type="button"
+            onClick={() => window.location.reload()}
+          >
+            刷新页面
+          </button>
+        </div>
+      )}
       {/* Main Content */}
       <main
         className={
@@ -126,6 +177,11 @@ export default function DashboardShell({
       >
         {children}
       </main>
+      {commit && pathname.startsWith("/settings/") && (
+        <footer className="text-muted-foreground mx-auto max-w-6xl px-4 py-6 text-xs break-all">
+          当前版本 <code>{commit}</code>
+        </footer>
+      )}
     </div>
   );
 }

@@ -41,6 +41,20 @@ const ideaInapplicable: Partial<Record<QualityDimensionKey, string>> = {
   continuity: "故事需求阶段尚无分集事件、场次和道具状态可供连续性审核。",
 };
 
+const skeletonInapplicable: Partial<Record<QualityDimensionKey, string>> = {
+  rhythm: "本版骨架没有可核对的场次和秒数，时长交给正文审查。",
+  continuity: "本版骨架没有可核对的时间线，连续性留到分集规划和终审。",
+};
+
+export function isMissingSkeletonScore(dimension: WritingDimension) {
+  return (
+    dimension.score === null &&
+    !Object.hasOwn(skeletonInapplicable, dimension.key) &&
+    dimension.key !== "dialogue" &&
+    ["assessed", "PASS", "INSUFFICIENT_EVIDENCE"].includes(dimension.status)
+  );
+}
+
 export function qualityReviewInstruction(ctx: WritingGenerationContext) {
   const stage =
     ctx.action === "final_review" ? "final_review" : ctx.artifactKind;
@@ -49,8 +63,7 @@ export function qualityReviewInstruction(ctx: WritingGenerationContext) {
       ? "全剧终审，核对各集正文或实际提供的摘录与上游。摘录只能支持被引事实，不能证明整集通过。"
       : {
           idea: "故事需求，判断已经保存的创意、创作要求和规格能否交给骨架与人物。只核对可辨认的主角处境、目标、主要阻力、基本行动因果和作品承诺。结局未定可以保留。",
-          skeleton:
-            "故事骨架，审核主线及各集结果、伏笔与兑现、人物转折和可视化冲突。依现有情节点估算容量，不要求成稿对白或实际读演。",
+          skeleton: `故事骨架，审核主线及各集结果、伏笔与兑现、人物转折和可视化冲突。没有对应材料时填 NOT_APPLICABLE：${JSON.stringify(skeletonInapplicable)}。不要求成稿对白、镜头、秒数或实际读演。忽略真人演员安全和现场排练。道具交接、竖屏构图或读演估时的提醒用 VERIFY_REQUIRED 和 followUp 留给后续制作。只有能引用原句证明的剧情矛盾才要求立即修改。`,
           plan: "全剧规划，审核分集大纲、事件容量、跨集因果与关系和伏笔的改变，保留已经确定的骨架事实。先从目标规划的 units.summary、events.action 或 events.outcome 逐字挑选短引文，再判断该集可证明的问题。只引用既有叙事节点，审阅原文用目标规划的修订号。没有正文或实测的口播、停顿和镜头时长属于待核验事项。若现有节拍矛盾或具体动作容量已证明需改稿，引用当前分集依据后标需修复。",
           outline:
             "分集大纲，审核本集与前后集及全剧规划的衔接、人物行动、可视化冲突与情节容量。",
@@ -153,6 +166,14 @@ export function projectQualityReview({
   );
   for (const raw of sorted) {
     if (inapplicable[raw.dimensionKey]) continue;
+    if (
+      stage === "skeleton" &&
+      raw.dimensionKey === "production" &&
+      /(?:真人|演员|替身)(?:的|现场|拍摄|表演)?(?:安全|防护|受伤)/u.test(
+        raw.message
+      )
+    )
+      continue;
     const verified = raw.evidence.filter(hasQuote);
     const targetQuotes = verified.filter(isTarget);
     const citedEpisodes = new Set(
@@ -208,11 +229,16 @@ export function projectQualityReview({
         (!crossEpisode ||
           (episodes.length > 1 &&
             episodes.every((episode) => citedEpisodes.has(episode)))));
-    const status =
-      raw.status === "FIX_REQUIRED" && !verifiedFix
+    const followUp =
+      stage === "skeleton" &&
+      raw.followUp &&
+      (raw.priority === "P2" || raw.priority === "P3");
+    const status = followUp
+      ? "VERIFY_REQUIRED"
+      : raw.status === "FIX_REQUIRED" && !verifiedFix
         ? "INSUFFICIENT_EVIDENCE"
         : raw.status;
-    const missingAnchor = status !== raw.status;
+    const missingAnchor = !followUp && status !== raw.status;
     const evidence =
       targetQuotes.length === 1
         ? targetQuotes[0].quote
@@ -318,6 +344,13 @@ export function projectQualityReview({
       const related = issues.filter((issue) => issue.dimensionKey === key);
       const inapplicableReason =
         inapplicable[key] ??
+        (stage === "skeleton" &&
+        !related.length &&
+        (model?.status === "NOT_APPLICABLE" ||
+          model?.status === "INSUFFICIENT_EVIDENCE" ||
+          (model?.status === "PASS" && model.score === null))
+          ? skeletonInapplicable[key]
+          : undefined) ??
         (key === "finance" &&
         model?.status === "NOT_APPLICABLE" &&
         !related.length
@@ -435,6 +468,16 @@ export function projectQualityReview({
     dimensions.some(
       (dimension) =>
         dimension.status === "INSUFFICIENT_EVIDENCE" &&
+        // 漏评本身由工作任务补一次。未能核对的引文、问题和必保设定仍需证据。
+        !(
+          stage === "skeleton" &&
+          output.dimensions.some(
+            (d) =>
+              d.key === dimension.key &&
+              d.status === "INSUFFICIENT_EVIDENCE" &&
+              !d.evidence.length
+          )
+        ) &&
         (stage !== "idea" ||
           dimension.key === "completeness" ||
           dimension.key === "causality")

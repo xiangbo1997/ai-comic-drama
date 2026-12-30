@@ -83,6 +83,7 @@ export const WritingStoryBriefZ = z
     storyType: storyBriefField,
     endingDirection: storyBriefField,
     creativeConstraints: storyBriefField,
+    dialogueMode: z.enum(["normal", "sparse", "silent"]).optional(),
   })
   .transform((fields) =>
     Object.fromEntries(Object.entries(fields).filter(([, value]) => !!value))
@@ -739,7 +740,11 @@ export function validatePlanCoverage(
   if (expected !== total + 1) issues.push(`规划没有覆盖到最后一个单元${total}`);
   return issues;
 }
-export function validateEpisodeText(value: string, number?: number): string[] {
+export function validateEpisodeText(
+  value: string,
+  number?: number,
+  dialogueMode: "normal" | "sparse" | "silent" = "normal"
+): string[] {
   const issues: string[] = [];
   // 连续创作稿也使用「场1-1 日内·客厅」「场1-2 次日早晨·卧室」。
   const headings = Array.from(
@@ -758,8 +763,20 @@ export function validateEpisodeText(value: string, number?: number): string[] {
   )
     issues.push("缺少传统场次头（如1-1 内 日 客厅）");
   if (!/^\s*△\s*\S/m.test(value)) issues.push("缺少以△开头的可见动作");
-  if (!/^\s*[^：:\n]{1,80}[：:]\s*\S/m.test(value))
-    issues.push("缺少角色或旁白台词");
+  const speech = value.split(/\r?\n/u).some((line) => {
+    const speaker = line
+      .trim()
+      .match(/^([^：:]{1,80})[：:]\s*\S/u)?.[1]
+      ?.trim();
+    return (
+      !!speaker &&
+      !/^(?:△|▲|场?\d+[-－—–]\d+|制作注|拍摄注|镜头|人物|出场人物|角色表|道具|时间|地点|场景|字幕|音效|旁白|画面|动作|说明|环境音|音乐|特写)/u.test(
+        speaker
+      )
+    );
+  });
+  if (dialogueMode !== "silent" && !speech) issues.push("缺少角色台词");
+  if (dialogueMode === "silent" && speech) issues.push("默剧中出现了角色台词");
   if (
     number !== undefined &&
     !headings.some(([, episode]) => Number(episode) === number)
@@ -1141,9 +1158,24 @@ export function compareSkeletonRepairReviews(
       before,
       after,
       decreased: before !== null && after !== null && after < before,
+      // “—”表示本轮未评或不适用，不构成候选退步。只有两轮都有数值时
+      // 才比较分数，避免漏评一项把整份候选卡死。
       missing: before !== null && after === null,
     };
   });
+}
+
+// 复审必须和当前候选绑定。评分仅供对照，旧版审核的严重问题也不能被总评掩盖。
+export function canAdoptSkeletonRepair(report?: WritingReview | null): boolean {
+  return (
+    report?.status === "pass" &&
+    !Object.values(report.reviewSkill?.recheck ?? {}).includes("issues") &&
+    !report.issues.some(
+      (issue) =>
+        issue.status === "FIX_REQUIRED" ||
+        (!issue.followUp && !issue.status && issue.severity !== "suggestion")
+    )
+  );
 }
 
 export function skeletonCandidateArtifact(
@@ -1328,11 +1360,141 @@ export function writingProgress(
           a.projectionStatus === "current" &&
           validateEpisodeText(
             a.text,
-            snapshot.units.find((u) => u.key === a.unitKey)?.order
+            snapshot.units.find((u) => u.key === a.unitKey)?.order,
+            snapshot.settings.storyBrief?.dialogueMode
           ).length === 0
       ),
     reviewComplete: reviewed === expected && snapshot.units.length === expected,
   };
+}
+
+/**
+ * 以当前保存的正文和任务回执计算剧本状态。
+ * 页面和导演都应读取这一结果，不能根据模型回复或阶段名称猜测“终稿”。
+ */
+export function scriptStatus(snapshot: WritingSnapshot): {
+  state:
+    | "not_started"
+    | "writing"
+    | "partial"
+    | "reviewing"
+    | "ready"
+    | "completed"
+    | "blocked";
+  saved: number;
+  total: number;
+  label: string;
+} {
+  const total = writingUnitCount(snapshot.settings);
+  const keys = new Set(snapshot.units.map((unit) => unit.key));
+  const saved = new Set(
+    snapshot.artifacts
+      .filter(
+        (a) =>
+          a.kind === "script" &&
+          keys.has(a.unitKey) &&
+          a.revisionId &&
+          !a.stale &&
+          a.projectionStatus === "current" &&
+          a.text.trim()
+      )
+      .map((a) => a.unitKey)
+  ).size;
+  const task =
+    snapshot.activeJob ??
+    snapshot.jobs.find((job) =>
+      ["QUEUED", "CLAIMED", "SUBMITTING", "PROCESSING", "COMMITTING"].includes(
+        job.status
+      )
+    );
+  if (
+    ["unknown", "failed"].includes(snapshot.status) ||
+    task?.status === "UNKNOWN"
+  )
+    return {
+      state: "blocked",
+      saved,
+      total,
+      label: snapshot.error || "写作受阻，请核对任务后重试",
+    };
+  if (task) {
+    if (
+      saved === total &&
+      ["review", "revise", "final_review", "polish"].includes(task.action)
+    )
+      return {
+        state: "reviewing",
+        saved,
+        total,
+        label: "初稿写好了，正在检查",
+      };
+    const steps = ["idea", "skeleton", "plan", "outline", "beats", "script"];
+    const step = steps.indexOf(task.artifactKind);
+    const stage = [
+      "故事需求",
+      "故事结构",
+      "故事规划",
+      "分集大纲",
+      "节拍",
+      "正文",
+    ][step];
+    const verb =
+      task.action === "review"
+        ? "审核"
+        : task.action === "revise"
+          ? "修订"
+          : "写";
+    return {
+      state: "writing",
+      saved,
+      total,
+      label: stage
+        ? `正在${verb}${stage}，第 ${step + 1} 步，共 ${steps.length} 步`
+        : "正在处理写作任务",
+    };
+  }
+  if (!saved)
+    return { state: "not_started", saved, total, label: "还没开始写" };
+  if (saved < total)
+    return {
+      state: "partial",
+      saved,
+      total,
+      label: `已写 ${saved}/${total} 集`,
+    };
+  const report = snapshot.finalReview;
+  if (report && !finalReviewMatchesScripts(snapshot))
+    return {
+      state: "reviewing",
+      saved,
+      total,
+      label: "正文已保存，终审记录待更新",
+    };
+  if (
+    report &&
+    (report.status === "unknown" ||
+      report.issues.some(
+        (i) =>
+          i.severity !== "suggestion" && !i.followUp && i.repair !== "follow_up"
+      ))
+  )
+    return {
+      state: "blocked",
+      saved,
+      total,
+      label: report.summary || "正文已保存，请查看待处理的问题",
+    };
+  const suggestions = report?.issues.length;
+  if (suggestions)
+    return {
+      state: "ready",
+      saved,
+      total,
+      label: `写好了，还有 ${suggestions} 条建议`,
+    };
+  if (hasCurrentFinalReview(snapshot))
+    return { state: "completed", saved, total, label: "剧本完成" };
+  return { state: "ready", saved, total, label: "正文已保存，可查看剧本" };
 }
 export interface WritingReferenceBlock {
   block: number;

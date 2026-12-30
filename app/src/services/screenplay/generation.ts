@@ -1,3 +1,4 @@
+import { dialogueModeInstruction } from "@/lib/creation-agent";
 import { timingGuidance } from "@/lib/creation-duration";
 import { QualityReviewOutputZ } from "@/lib/screenplay/quality-review";
 import {
@@ -430,7 +431,11 @@ export function validateWritingContent(
     )
       problems.push("场次编号不完整，请按本集集号和场号逐场核对");
     problems.push(
-      ...validateEpisodeText(data.text, ctx.unit?.order),
+      ...validateEpisodeText(
+        data.text,
+        ctx.unit?.order,
+        ctx.settings.storyBrief?.dialogueMode
+      ),
       ...validateCharacters(data.characterIds, known, "正文"),
       ...validateEvents(
         data.events,
@@ -1916,7 +1921,14 @@ function prepareWritingContext(
       : "";
   const systemBase =
     ctx.artifactKind === "idea" ? REQUIREMENTS_SYSTEM_BASE : SYSTEM_BASE;
-  const system = `${systemBase}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
+  const performance =
+    ctx.settings.specification.medium === "short_drama" &&
+    ctx.action !== "parse"
+      ? "\n" +
+        dialogueModeInstruction(ctx.settings.storyBrief?.dialogueMode) +
+        "先确定人物要什么、怕失去什么、谁出于什么压力阻止。用选择改变局面，转折写出人物得知了什么。单集结尾兑现开场，不另起悬念。需求、故事结构阶段不以精确台词、秒数或镜头作为返修依据；正文检查冗长对白、动作和反应；终审核对道具换手、因果与时长。"
+      : "";
+  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
   return { built, schema, isReview, system, reviewSkill };
 }
 

@@ -34,7 +34,12 @@ export function PersonalWritingSkills({
   const cache = useQueryClient();
   const library = useQuery({
     queryKey,
-    queryFn: () => writingRequest<WritingSkillSnapshot[]>(url),
+    queryFn: async () => {
+      const items = await writingRequest<WritingSkillSnapshot[]>(url);
+      if (!Array.isArray(items))
+        throw new Error("暂时无法读取个人技能，请稍后重试。");
+      return items;
+    },
     retry: false,
   });
   const entries = library.data ?? [];

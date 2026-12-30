@@ -17,6 +17,10 @@ import {
 import { directorV2Fixture } from "../fixtures/timed-director-v2";
 import { chatCompletion } from "@/services/ai";
 
+// 按内置技能运行，无管理员覆盖。单测不依赖数据库中已安装的技能。
+vi.mock("@/lib/prisma", () => ({
+  prisma: { systemConfig: { findMany: async () => [] } },
+}));
 vi.mock("@/lib/ai-config", () => ({
   getUserLLMConfig: async () => ({
     model: "gpt-test",

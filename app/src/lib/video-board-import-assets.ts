@@ -147,7 +147,8 @@ export function videoBoardAssetRequests(episodes: TimedEpisode[]) {
 // 逐镜只选本段已绑定、类型和名称唯一的图片，不从分镜文件接受外部素材 ID。
 export function linkDirectedShots(
   episodes: TimedEpisode[],
-  cards: VideoBoardCard[]
+  cards: VideoBoardCard[],
+  byShot?: NamedAsset[][][]
 ) {
   const segments = episodes.flatMap((episode) =>
     episode.scenes.flatMap((scene) =>
@@ -166,7 +167,11 @@ export function linkDirectedShots(
     const shots = card.direction.shots.map((shot, i) => {
       const source = segment.shots[i];
       if (shot.referenceIds || !source) return shot;
-      const ids = requestedAssets(scene, { ...segment, shots: [source] })
+      // 正文工作区已有逐镜清单时，即使本镜清单为空也不再从镜头文字猜测。
+      const requests = byShot
+        ? (byShot[index]?.[i] ?? [])
+        : requestedAssets(scene, { ...segment, shots: [source] });
+      const ids = requests
         .map((item) => unique.get(keyOf(item)))
         .filter((id): id is string => Boolean(id));
       return ids.length ? { ...shot, referenceIds: ids } : shot;

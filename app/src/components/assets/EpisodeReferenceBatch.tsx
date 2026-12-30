@@ -182,38 +182,43 @@ export function EpisodeReferenceBatch({
               ))}
             </ul>
           )}
-          <ul className="grid gap-1 text-sm sm:grid-cols-2">
-            {assets.map(({ id, name, kind }) => {
-              const params = new URLSearchParams({
-                assetId: id,
-                kind,
-              });
-              if (projectId) params.set("projectId", projectId);
-              if (source) {
-                params.set("scope", source.scope);
-                params.set("version", String(source.version));
-                if (source.episodeId) params.set("episodeId", source.episodeId);
-              }
-              return (
-                <li key={id} className="min-w-0 break-words">
-                  <Link
-                    href={
-                      projectId
-                        ? `/assets/project/${encodeURIComponent(projectId)}?${params}`
-                        : `/asset-creation?${params}`
-                    }
-                    className="underline"
-                  >
-                    {name}
-                  </Link>
-                  {" · "}
-                  {byId.get(id) ?? "资产不可用"}
-                </li>
-              );
-            })}
-          </ul>
         </>
       )}
+      <ul className="grid gap-1 text-sm sm:grid-cols-2">
+        {assets.map(({ id, name, kind }) => {
+          const params = new URLSearchParams({
+            assetId: id,
+            kind,
+          });
+          if (projectId) params.set("projectId", projectId);
+          if (source) {
+            params.set("scope", source.scope);
+            params.set("version", String(source.version));
+            if (source.episodeId) params.set("episodeId", source.episodeId);
+          }
+          return (
+            <li key={id} className="min-w-0 break-words">
+              <Link
+                href={
+                  projectId
+                    ? `/assets/project/${encodeURIComponent(projectId)}?${params}`
+                    : `/asset-creation?${params}`
+                }
+                className="underline"
+              >
+                {name}
+              </Link>
+              {" · "}
+              {byId.get(id) ??
+                (refs.isPending
+                  ? "读取中"
+                  : refs.isError
+                    ? "参考图状态待核对"
+                    : "资产不可用")}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

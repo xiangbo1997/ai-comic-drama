@@ -1,3 +1,4 @@
+import { StoryProposalZ } from "./story-proposal";
 import { SecondsRangeZ, episodeSeconds } from "./creation-duration";
 import { z } from "zod";
 
@@ -5,11 +6,24 @@ import { z } from "zod";
 export const MAX_CREATION_EPISODES = 20;
 
 export const CreationBriefZ = z.object({
+  story: StoryProposalZ.optional(),
+  storySources: z
+    .array(
+      z.object({
+        messageId: z.string().min(1).max(128),
+        text: z.string().trim().min(1).max(20000),
+        source: z.enum(["author", "choice", "discussion"]),
+      })
+    )
+    .max(100)
+    .optional(),
   title: z.string().trim().min(1).max(200),
   requirements: z.string().trim().min(10).max(30_000),
   audience: z.string().trim().min(1).max(100).default("大众现实向"),
   style: z.string().trim().min(1).max(100).default("anime"),
   aspectRatio: z.enum(["9:16", "16:9"]).default("9:16"),
+  /** 默认保留生活化对白，只有作者明确要求默剧时才关闭。 */
+  dialogueMode: z.enum(["normal", "sparse", "silent"]).default("normal"),
   episodeCount: z.number().int().min(1).max(MAX_CREATION_EPISODES).default(1),
   secondsRange: SecondsRangeZ.optional(),
   seconds: episodeSeconds.default(60),
@@ -23,11 +37,31 @@ export const CreationBriefDraftZ = z.object({
   audience: z.string().trim().max(100).default("大众现实向"),
   style: z.string().trim().max(100).default("anime"),
   aspectRatio: z.enum(["9:16", "16:9"]).default("9:16"),
+  dialogueMode: z.enum(["normal", "sparse", "silent"]).default("normal"),
   episodeCount: z.number().int().min(1).max(MAX_CREATION_EPISODES).default(1),
   secondsRange: SecondsRangeZ.optional(),
   seconds: episodeSeconds.default(60),
 });
-export type CreationBrief = z.infer<typeof CreationBriefZ>;
+
+/** 将对白模式转成写作服务可复用的单一约束，避免“演出来”被误解成默剧。 */
+export function dialogueModeInstruction(
+  mode: "normal" | "sparse" | "silent" = "normal"
+) {
+  if (mode === "silent")
+    return "对白模式：默剧。只用可见动作、表情和道具推进，不添加台词。";
+  if (mode === "sparse")
+    return "对白模式：少量对白。关键冲突保留短对白，其余用可见动作和反应推进。";
+  return "对白模式：正常生活化对白。‘演出来’不等于默剧，人物用短句争执、阻拦、袒护或试探推动局面。除非作者明确要求无对白，否则必须保留对白。";
+}
+
+// 对外输入兼容旧项目记录和测试夹具，缺省时由 CreationBriefZ.parse 补成 normal。
+// 服务层读取时使用 `brief.dialogueMode ?? "normal"`，避免一次协议扩展阻断旧数据恢复。
+export type CreationBrief = Omit<
+  z.infer<typeof CreationBriefZ>,
+  "dialogueMode"
+> & {
+  dialogueMode?: "normal" | "sparse" | "silent";
+};
 export type CreationMessage = { role: "user" | "assistant"; content: string };
 export type CreationRun = {
   clipSec?: number;

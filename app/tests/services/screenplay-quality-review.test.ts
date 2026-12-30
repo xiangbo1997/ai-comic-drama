@@ -69,6 +69,87 @@ function project(
 }
 
 describe("short drama review stage applicability", () => {
+  it("骨架没有时长和时间线依据时，两项不评分，仍核对原问题和必保设定", () => {
+    const report: QualityReviewOutput = {
+      ...output({
+        rhythm: "NOT_APPLICABLE",
+        continuity: "INSUFFICIENT_EVIDENCE",
+      }),
+      recheck: {
+        timeline: "unknown",
+        relationships: "clear",
+        finance: "clear",
+        causality: "clear",
+        previousIssues: "clear",
+        protectedSettings: "clear",
+      },
+    };
+    for (const rechecking of [false, true]) {
+      const projected = project(report, "skeleton", rechecking);
+      expect(projected.status).toBe("pass");
+      expect(
+        projected.dimensions
+          .filter(({ status }) => status === "NOT_APPLICABLE")
+          .map(({ key, score }) => [key, score])
+      ).toEqual([
+        ["rhythm", null],
+        ["continuity", null],
+      ]);
+    }
+    report.recheck!.previousIssues = "issues";
+    expect(project(report, "skeleton", true).status).toBe("needs_review");
+    report.recheck!.previousIssues = "clear";
+    report.recheck!.protectedSettings = "unknown";
+    expect(project(report, "skeleton", true).status).toBe("unknown");
+  });
+
+  it("骨架中读演和制作提醒留到后面，已经有依据的时间线矛盾仍须修复", () => {
+    const note = {
+      dimensionKey: "production" as const,
+      priority: "P2" as const,
+      status: "FIX_REQUIRED" as const,
+      location: "拿钥匙",
+      episodes: [],
+      evidence,
+      message: "带道具读演计时",
+      why: "需要读演",
+      impact: "估时待核对",
+      proposedChange: "分镜时核对",
+      crossEpisode: false,
+      acceptance: "核对时长",
+      followUp: "readthrough" as const,
+    };
+    const review = project(
+      output({}, [
+        { ...note, message: "核对演员安全", followUp: "production" },
+        note,
+      ]),
+      "skeleton"
+    );
+    expect(review.status).toBe("pass");
+    expect(review.issues).toHaveLength(1);
+    expect(review.issues[0]).toMatchObject({
+      status: "VERIFY_REQUIRED",
+      followUp: "readthrough",
+    });
+    const conflict = project(
+      output({ continuity: "NOT_APPLICABLE" }, [
+        {
+          ...note,
+          followUp: undefined,
+          priority: "P1",
+          dimensionKey: "continuity",
+          message: "钥匙已交还给他人却再次出现",
+        },
+      ]),
+      "skeleton"
+    );
+    expect(conflict.status).toBe("needs_review");
+    expect(
+      conflict.dimensions.find((d) => d.key === "continuity")?.status
+    ).toBe("FIX_REQUIRED");
+  });
+
   it.each([
     ["warning", "readthrough", "pass", "VERIFY_REQUIRED"],
     ["warning", undefined, "needs_review", "FIX_REQUIRED"],

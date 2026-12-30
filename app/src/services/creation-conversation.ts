@@ -1,3 +1,8 @@
+import {
+  presentStory,
+  readStoryProposal,
+  proposalFormat,
+} from "@/lib/story-proposal";
 import { proposeShots, scriptInstead } from "./storyboard/shot-edit";
 import { editorRange, scriptThread } from "./director/script-thread";
 import { sceneData } from "./screenplay/scene-edit";
@@ -142,6 +147,7 @@ import { planCreationAssets } from "./agents/asset-extraction-agent";
 import {
   CreationBriefDraftZ,
   MAX_CREATION_EPISODES,
+  dialogueModeInstruction,
   creationHookRecoveryLabel,
   creationRunError,
   type CreationBrief,
@@ -218,7 +224,8 @@ import {
   currentReview,
   nextWritingStep,
   skeletonCandidateArtifact,
-  compareSkeletonRepairReviews,
+  canAdoptSkeletonRepair,
+  scriptStatus,
   writingReviewMatchesArtifact,
   writingRevisionIssues,
   requiresAuthorDecision,
@@ -1180,7 +1187,10 @@ const textBudgets = new WeakMap<
 function proposalBrief(
   message: string,
   proposal: string,
-  episodeCount = 1
+  episodeCount = 1,
+  dialogueMode: CreationBrief["dialogueMode"] = "normal",
+  story?: CreationBrief["story"],
+  storySources?: CreationBrief["storySources"]
 ): CreationBrief {
   const duration =
     episodeTiming(message) ??
@@ -1188,17 +1198,50 @@ function proposalBrief(
       .split(/[,，。；]/u)
       .map((part) => episodeTiming(part))
       .find(Boolean);
+  const additions = (storySources ?? []).slice(1).map((s) => s.text);
+  const requirements = [
+    message,
+    ...(story
+      ? [
+          story.logline,
+          story.conflict,
+          ...story.beats.map(
+            (b) =>
+              `第${b.episode}集 ${b.from}–${b.to} 秒 ${[b.action, ...b.keyLines, b.change].join(" ")}`
+          ),
+          story.ending,
+          ...story.assumptions.map(
+            (a) => "导演补充：" + a.text + "（" + a.reason + "）"
+          ),
+        ]
+      : [proposal]),
+    ...additions,
+  ].join("\n\n");
+  if (requirements.length > 20000)
+    throw new LoopBlocked(
+      "故事资料超出当前篇幅，原方案已保留。请分集委托写作。"
+    );
   return {
-    title: proposal.match(/《([^》\n]{1,80})》/u)?.[1] ?? "故事方案",
-    requirements: message + "\n\n" + proposal,
-    style: "按作者要求和故事方案呈现",
-    audience: "沿用原话和方案中的目标观众",
+    title:
+      story?.title ?? proposal.match(/《([^》\n]{1,80})》/u)?.[1] ?? "故事方案",
+    requirements,
+    story,
+    storySources,
+    style: story?.style ?? "生活化短剧",
+    audience: story?.audience ?? "大众观众",
     aspectRatio: "9:16",
     episodeCount,
-    seconds: duration?.seconds ?? 120,
+    dialogueMode,
+    seconds: duration?.seconds ?? story?.seconds ?? 120,
     ...duration,
   };
 }
+function safeDirectorReply(raw: string) {
+  if (!raw.trim()) throw new DirectorTextError("empty");
+  if (!checkTextSafety(raw).safe) throw new DirectorTextError("content");
+  return raw.trim();
+}
+
 async function answerWithoutActions(
   input: TurnInput,
   run: CreationRun | null,
@@ -1273,7 +1316,7 @@ async function answerWithoutActions(
         author: inputOf(row).message,
         answer: recentReply(outputOf(row).receipt?.text),
       }));
-    const reply = await directorText(
+    const { reply, story } = await directorText(
       "reply",
       config,
       [
@@ -1284,7 +1327,10 @@ async function answerWithoutActions(
             (idea
               ? "本轮直接给出具体故事方案，按指定集数逐集列出。"
               : "正常回答当前问题。若作者在委托动手写作或改稿，开头加【请求执行】，不得声称已经开始。若是构思，直接给出指定集数的具体故事方案。") +
-            "故事方案必须首行写《片名》，随后按作者指定时长分成连续时间段，从第一秒拍到结尾。尊重平台、受众、时长和题材。开场给一个有悬念的动作，每一次冲突升级都由人物可见的选择和有因果关系的道具交接推动，最后用画面回收开场。作者要求演出来时，按静音也看得懂来写，不用对白、旁白、字幕或读信解释来龙去脉。少人物、少场地，动作实际可演，不堆煽情巧合。围绕一件核心物品，核对每段结束时谁拿着、下一段怎样交接；不让物品凭空出现、复制或消失。开场让人看懂主角具体想做什么、为什么受阻。反转要提前埋下看得见的线索，谁看到什么才改变了做法必须拍得出来，逐段闭合动机和钱物去向。直接给可拍的细节，不反问，不附带选项，不写整集剧本。限制在500个汉字内，尽快直接给出方案。非故事方案不要用片名作首行。",
+            "故事方案按作者指定时长分成连续时间段，从第一秒拍到结尾。尊重平台、受众、时长和题材。开场给一个有悬念的动作，每一次冲突升级都由人物可见的选择和有因果关系的道具交接推动，最后用画面回收开场。" +
+            dialogueModeInstruction(goal.dialogueMode) +
+            "少人物、少场地，动作实际可演，不堆煽情巧合。围绕一件核心物品，核对每段结束时谁拿着、下一段怎样交接；不让物品凭空出现、复制或消失。开场让人看懂主角具体想做什么、为什么受阻。反转要提前埋下看得见的线索，谁看到什么才改变了做法必须拍得出来，逐段闭合动机和钱物去向。直接给可拍的细节，不反问，不附带选项，不写整集剧本。限制在1000个汉字内，尽快直接给出方案。非故事方案不要用片名作首行。" +
+            (idea ? proposalFormat : ""),
         },
         {
           role: "user",
@@ -1297,7 +1343,27 @@ async function answerWithoutActions(
           }),
         },
       ],
-      (raw) => raw.trim(),
+      (raw) => {
+        const reply = safeDirectorReply(raw);
+        // 旧模型仍可能直接返回排版后的方案，不能把它误作结构化事实。
+        if (!idea || /^[#*\s]*《[^》\n]+》/u.test(reply))
+          return { reply, story: undefined };
+        try {
+          const story = readStoryProposal(
+            reply,
+            goal.episodeCount ?? 1,
+            goal.dialogueMode ?? "normal",
+            episodeTiming(input.message)?.seconds
+          );
+          return { reply: presentStory(story), story };
+        } catch (error) {
+          if (error instanceof z.ZodError || error instanceof SyntaxError)
+            throw error;
+          throw new DirectorTextError("invalid_schema", [
+            error instanceof Error ? error.message : "story",
+          ]);
+        }
+      },
       {
         ...textBudgets.get(input),
         userId: input.userId,
@@ -1305,8 +1371,6 @@ async function answerWithoutActions(
         beforeAttempt: renew,
       }
     );
-    if (!checkTextSafety(reply).safe)
-      return { text: "这份答复未通过内容检查，请调整要求。" };
     const proposal =
       !run &&
       isNewThread(input.thread) &&
@@ -1315,7 +1379,7 @@ async function answerWithoutActions(
       /^[#*\s]*《[^》\n]+》/u.test(reply);
     return readonlyReceipt({
       text: reply,
-      ...(proposal && { storyProposal: true }),
+      ...(proposal && { storyProposal: true, story }),
     });
   } catch (e) {
     if (e instanceof DirectorTextError)
@@ -2125,7 +2189,7 @@ export async function runCreationTurn(id: string) {
   let status: "COMPLETED" | "FAILED" = "COMPLETED";
   turn: try {
     run = await projectForThread(input.userId, input.thread, history);
-    if (input.proposalTurnId) {
+    const startProposal = async (proposalId: string) => {
       const chosen = history.find(
         (r) =>
           inputOf(r).sessionId === input.sessionId &&
@@ -2136,7 +2200,7 @@ export async function runCreationTurn(id: string) {
       if (
         run ||
         !original ||
-        original.requestId !== input.proposalTurnId ||
+        original.requestId !== proposalId ||
         !proposal?.storyProposal
       )
         throw new LoopBlocked("方案已更新，请重新核对当前会话。");
@@ -2152,7 +2216,38 @@ export async function runCreationTurn(id: string) {
       brief = proposalBrief(
         original.message,
         proposal.text,
-        chosen && outputOf(chosen).turnGoal?.episodeCount
+        chosen && outputOf(chosen).turnGoal?.episodeCount,
+        chosen && outputOf(chosen).turnGoal?.dialogueMode,
+        proposal.story,
+        [
+          {
+            messageId: original.requestId,
+            text: original.message,
+            source: "author",
+          },
+          ...history
+            .slice(0, history.indexOf(chosen!))
+            .reverse()
+            .flatMap((h) => {
+              const prev = inputOf(h);
+              if (
+                h.status !== "COMPLETED" ||
+                prev.sessionId !== input.sessionId ||
+                !prev.message ||
+                outputOf(h).receipt?.retryDecision
+              )
+                return [];
+              return [
+                {
+                  messageId: prev.requestId,
+                  text: prev.message,
+                  source: prev.choiceReply
+                    ? ("choice" as const)
+                    : ("discussion" as const),
+                },
+              ];
+            }),
+        ]
       );
       const project = await createCreationRun(
         input.userId,
@@ -2184,7 +2279,10 @@ export async function runCreationTurn(id: string) {
         goal: turnGoal,
         shown: idea.revisionId,
       });
-      receipt = directorWritingReceipt(writingResult);
+      return directorWritingReceipt(writingResult);
+    };
+    if (input.proposalTurnId) {
+      receipt = await startProposal(input.proposalTurnId);
       break turn;
     }
     const series =
@@ -2426,6 +2524,27 @@ export async function runCreationTurn(id: string) {
       blocked = !!receipt.retryDecision;
       if (blocked) status = "FAILED";
       break turn;
+    }
+    if (
+      !run &&
+      !choiceOnly &&
+      !shortcut &&
+      !topicAction &&
+      !input.editor &&
+      !turnGoal.unresolved &&
+      turnGoal.mode === "execute" &&
+      turnGoal.scope === "writing" &&
+      !turnGoal.needsAnswer
+    ) {
+      const proposal = successful.find(
+        (h) =>
+          inputOf(h).sessionId === input.sessionId &&
+          outputOf(h).receipt?.storyProposal
+      );
+      if (proposal) {
+        receipt = await startProposal(inputOf(proposal).requestId);
+        break turn;
+      }
     }
     const boardEditor = input.editor?.board;
     const editBoard = async (
@@ -3656,9 +3775,86 @@ export async function runCreationTurn(id: string) {
         throw Error(changedWriting);
       screenplayIntent = "discussion";
       writingChoice = { ...answered, choiceId: undefined };
-      receipt = {
-        text: "已记录本版创作选择，尚未修改原稿。核对后可让创作 Agent 修订并复审。",
-      };
+      // 只有当前审核任务本身已获完稿委托时，才延续委托。手动提问或仅讨论不赋予写作权限。
+      const latestJob = await prisma.writingJob.findFirst({
+        where: { userId: input.userId, workspaceId: answered.workspaceId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: {
+          snapshot: true,
+          status: true,
+          action: true,
+          artifactKind: true,
+          targetRevisionId: true,
+        },
+      });
+      if (
+        latestJob?.status === "SUCCEEDED" &&
+        latestJob.action === "review" &&
+        latestJob.artifactKind === "skeleton" &&
+        latestJob.targetRevisionId === answered.revisionId &&
+        sceneData(latestJob).directorContinuation === true &&
+        !answered.choiceId
+      ) {
+        const draft = await readWritingWorkspace(
+          input.userId,
+          answered.workspaceId
+        );
+        const target = draft.artifacts.find((a) => a.kind === "skeleton");
+        if (
+          draft.version !== answered.version ||
+          !target ||
+          target.locked ||
+          target.confirmed ||
+          target.authorProtected ||
+          target.revisionId !== answered.revisionId ||
+          target.review?.id !== answered.reviewId ||
+          !writingReviewMatchesArtifact(target)
+        )
+          throw Error(changedWriting);
+        const repairable =
+          answeredSkeletonIssues(target, target.review).length > 0;
+        const manualCanvas = draft.artifacts.some(
+          (a) =>
+            a.kind === "script" &&
+            (a.authorProtected || a.content.creationAgent === true)
+        );
+        if (manualCanvas) {
+          receipt = {
+            text: "已记录本版创作选择。已有手动稿件，请先核对改动范围。",
+          };
+        } else if (
+          repairable &&
+          draft.budgetLimit - draft.budgetUsed >= 2 &&
+          input.message.length <= 4000
+        ) {
+          const updated = await startWritingJob(input.userId, draft.id, {
+            action: "revise",
+            artifactKind: "skeleton",
+            unitKey: "global",
+            auto: false,
+            expectedVersion: draft.version,
+            repairBaseReviewId: answered.reviewId,
+            agentAnswer: input.message,
+            directorContinuation: true,
+            idempotencyKey: `director-repair:${target.revisionId}:${answered.reviewId}`,
+          });
+          receipt = writingFeedback(updated);
+          receipt.text = "记下了。" + receipt.text;
+          screenplayIntent = "continue_screenplay";
+        } else {
+          receipt = {
+            text:
+              "已记录你的选择。" +
+              (repairable
+                ? "剩余文字额度或回答长度不满足修订要求，请核对后继续。"
+                : "请核对本次修改的位置，原稿已保留。"),
+          };
+        }
+      } else {
+        receipt = {
+          text: "已记录本版创作选择，尚未修改原稿。核对后可让创作 Agent 修订并复审。",
+        };
+      }
     } else if (input.writingRequest) {
       const resolving =
         input.writingRequest.action === "allow_retry" ||
@@ -4486,7 +4682,10 @@ export async function runCreationTurn(id: string) {
           receipt = await directProduction(input, target, series, intent);
         } else {
           // 默认只补有当前档案的保留项。即使为空也传空集合，严禁回落为全量出图。
-          const plan = await currentAssetPlan(input.userId, target, series);
+          const plan = await currentAssetPlan(input.userId, target, series, {
+            action: "judge",
+            episode: intent.episode,
+          });
           if (plan.ready === false) throw new LoopBlocked(plan.summary);
           const proposed = requestAssets
             ? priorDecisions?.flatMap((d) =>
@@ -4499,11 +4698,22 @@ export async function runCreationTurn(id: string) {
             !proposed ||
             JSON.stringify([...proposed].sort()) !==
               JSON.stringify([...plan.selectedAssetIds].sort());
-          const quote = await directProduction(input, target, series, {
-            ...intent,
-            assetDecisionIds: plan.selectedAssetIds,
-            ...(changed && { budget: undefined, assetDecisionHash: undefined }),
-          });
+          const quote = await directProduction(
+            input,
+            target,
+            series,
+            {
+              ...intent,
+              assetDecisionIds: plan.selectedAssetIds,
+              ...(changed && {
+                budget: undefined,
+                assetDecisionHash: undefined,
+              }),
+            },
+            undefined,
+            undefined,
+            plan
+          );
           receipt =
             (requestAssets || changed) && !quote.series
               ? {
@@ -5378,7 +5588,7 @@ async function discussCreation(
         }),
       },
     ],
-    (raw) => raw,
+    safeDirectorReply,
     {
       userId: input.userId,
       requestId: input.requestId,
@@ -5387,8 +5597,6 @@ async function discussCreation(
       beforeAttempt: renewClaim,
     }
   );
-  if (!response.trim() || !checkTextSafety(response).safe)
-    throw new Error("没有收到可用的建议，请换一种问法重试。");
   const result = splitDiscussionChoices(
     response,
     input.writingRequest?.action === "ask" ? "all" : "single"
@@ -5810,9 +6018,7 @@ async function canvasWritingNotice(
     const changes = skeleton.candidate.skeletonRevision.changes.map(
       ({ before, after, reason }) => ({ before, after, reason })
     );
-    const comparison = compareSkeletonRepairReviews(skeleton.review, report);
-    const declined = comparison.filter((s) => s.decreased || s.missing);
-    const allowed = report?.status === "pass" && !declined.length;
+    const allowed = canAdoptSkeletonRepair(report);
     const reason = available(1);
     const binding = {
       ...base,
@@ -5828,10 +6034,7 @@ async function canvasWritingNotice(
         reason ||
         (allowed
           ? "原稿已保留。采用后将按已有文字预算接着写。"
-          : report && declined.length
-            ? "复审评分下降或缺失，暂不能采用。" +
-              declined.map((s) => s.label).join("、")
-            : report?.summary || "候选已保留，请复审。"),
+          : report?.summary || "候选已保留，请复审。"),
       changes,
       issues: noticeIssues(report?.issues ?? []),
       request: reason
@@ -6279,6 +6482,7 @@ function writingFeedback(
         : active?.action === "parse"
           ? "解析"
           : "生成";
+  const progress = scriptStatus(snapshot);
   const text = active?.reuseScriptRevisionId
     ? "正在核验已返回的正文。校验通过后保存新版并复审，不重新生成。"
     : active
@@ -6289,11 +6493,17 @@ function writingFeedback(
       : snapshot.error ||
         (writingFullyReviewed(snapshot)
           ? "单集剧本已通过全剧终审，可以继续核对资产和生成分镜。"
-          : creationRequirementsStep(snapshot).text);
+          : progress.saved
+            ? progress.label
+            : creationRequirementsStep(snapshot).text);
   return {
     text,
     ...(active && { writingJobId: active.id }),
-    href: "/screenplays/" + encodeURIComponent(snapshot.id) + "?stage=" + stage,
+    href:
+      "/screenplays/" +
+      encodeURIComponent(snapshot.id) +
+      "?stage=" +
+      (progress.saved ? "script" : stage),
     intent: { command: "screenplay" },
   };
 }
@@ -6386,7 +6596,8 @@ async function directProduction(
   current: CreationReceipt | undefined,
   intent: CreationIntent,
   timing?: EpisodeTiming,
-  storyboardRequest?: StoryboardRequest
+  storyboardRequest?: StoryboardRequest,
+  assetPlan?: import("./agents/asset-extraction-agent").AssetExtractionPlan
 ): Promise<CreationReceipt> {
   const series = current?.series;
   // 连续写作完成时已有分集正文，但还没有可供旧制作队列使用的项目。
@@ -6504,6 +6715,15 @@ async function directProduction(
       intent,
       input.requestId,
       storyboardRequest
+    );
+  if (assetPlan && intent.command === "assets")
+    return performCreationCommand(
+      input.userId,
+      source,
+      intent,
+      input.requestId,
+      undefined,
+      assetPlan
     );
   return performCreationCommand(input.userId, source, intent, input.requestId);
 }
@@ -6838,7 +7058,14 @@ function visibleReceipt(
       screenplayIntent === "status") &&
     stored.text.startsWith("正在")
   )
-    return { text: "当时已提交剧本任务。最新进度见输入框上方。" };
+    return {
+      text: stored.writingJobId
+        ? "这一轮启动了写作任务，" +
+          (fullScript?.finalVersion
+            ? "正文已保存并通过终审。"
+            : "进度以已保存稿件为准。")
+        : "这一轮查看了写作进度。",
+    };
   // 旧版把作者确认保存为普通进度问答。只修正本稿的状态回执，不改写历史讨论。
   if (
     run?.requirementsState &&
@@ -7036,6 +7263,7 @@ export async function readCreationConversation(
     visible[0] = withLegacyTopic(rows)[0];
   const turns = visible.reverse().map((row) => ({
     proposalTurnId: inputOf(row).proposalTurnId,
+    writingAction: inputOf(row).writingRequest?.action,
     id: inputOf(row).requestId,
     message: inputOf(row).message,
     ...(inputOf(row).choiceReply && { choiceReply: inputOf(row).choiceReply }),
@@ -7637,6 +7865,18 @@ export async function readCreationConversation(
         receipt: outputOf(row).receipt,
       },
     }));
+  const currentScript =
+    writingSnapshot?.units.length === 1 && run?.brief.episodeCount === 1
+      ? writingSnapshot.artifacts.find(
+          (a) =>
+            a.kind === "script" &&
+            a.unitKey === writingSnapshot!.units[0].key &&
+            a.revisionId &&
+            !a.stale &&
+            a.projectionStatus === "current" &&
+            a.text.trim()
+        )
+      : undefined;
   return {
     run,
     turns: replies.length
@@ -7651,6 +7891,21 @@ export async function readCreationConversation(
             return undefined;
           })
         : undefined,
+    ...(currentScript &&
+      writingSnapshot &&
+      run && {
+        currentScript: {
+          text: currentScript.text,
+          version: currentScript.version,
+          state: scriptStatus(writingSnapshot),
+          seconds:
+            writingSnapshot.settings.specification.medium === "short_drama"
+              ? writingSnapshot.settings.specification.targetEpisodeSeconds
+              : run.brief.seconds,
+          silent:
+            writingSnapshot.settings.storyBrief?.dialogueMode === "silent",
+        },
+      }),
     ...(writingNotice && { writingNotice }),
     ...(canvasSkippedAssetIds !== undefined && { canvasSkippedAssetIds }),
     ...(canvasDraft && { canvasDraft }),
