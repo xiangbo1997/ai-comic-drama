@@ -162,12 +162,18 @@ chus 做了一套完整的漫剧创作系统：剧本、资产提取、分镜、
 | 剧本页选中就改、看差异、退回，统一的技能选择 | `fb7c305` |
 | 目标判断失败时仍给故事方案；文字调用重试和换备用 | `99353f5` |
 | 唯一分镜来源、逐镜证据、智能资产清单 | `5aa8971` |
+| 独立搜索模型设置、空提供商清理、限流提示 | `48afbb6`、`d461b3e` |
+| 绑定当前需求与整集写作委托，保留已定建议 | `571c70b` |
+| 用本版引文修订故事骨架，复审后接着改或采用 | `479851d`、`581d3f5` |
+| 校验并恢复已返回的审核报告，按阶段显示恢复或重审入口 | `5340b2f` |
+| 在规划、大纲、节拍和正文中，按可核对的原句补写虚构情节并复审 | `6e59207` |
 
 ### 3.2 主要文件（相对 `app/src/`）
 
 | 环节 | 位置 |
 |---|---|
 | 对话 | `app/api/creation-agent/conversation/route.ts`、`services/creation-conversation.ts`、`components/creation-agent/CreationAgentWorkspace.tsx` |
+| 搜索配置 | `app/(dashboard)/settings/ai-models/components/SearchModelSettings.tsx`、`app/api/ai-models/search/` |
 | 导演 | `services/director/runtime.ts`、`plan.ts`、`gateway.ts`、`state.ts`、`context.ts`、`turn-goal.ts`、`text-call.ts`、`writing-report.ts`、`script-thread.ts`、`tools/writing.ts`，`services/director-loop.ts` |
 | 写作 | `services/screenplay/store.ts`、`worker.ts`、`generation.ts`、`quality-review.ts`、`skill-selection.ts`、`scene-edit.ts`、`history.ts`，`lib/screenplay/contracts.ts`、`writing-agents.ts` |
 | 资产 | `services/agents/asset-extraction-agent.ts`、`services/assets/episode-*.ts`、`services/episode-assets.ts`、`lib/assets/episode-list.ts`、`judgment.ts` |
@@ -591,7 +597,7 @@ type CreationDecision = {
 - 作者要求动手而没开始时，第一句写“这次还没有开始写”，再说原因，给“重试”。只聊创意时不用加。
 - 第一句话里要求查资料，例如“先查查最近爱看什么再给方案”，必须真的查。不能因为走了快速回答就跳过。
 
-**搜索配置（2026-12-30）** 在“模型设置”的“联网搜索”单独配置网关、密钥和模型，可选目录中的模型或手填名称，也可修改推理强度、测试、停用和删除。入口为 `/settings/ai-models#search`。模型目录列出 `research` 仅表示可选。实际搜索能力要通过联网测试并取得来源。未配置、未通过、已停用或遇到 HTTP 429 时说明原因，保留普通对话配置，不用对话模型冒充已联网。
+**搜索配置（2026-12-30）** 在“AI 模型配置”中打开“搜索模型”，单独配置网关、密钥和模型。可选目录中的模型或手填名称，也可修改推理强度、测试、停用和删除。入口为 `/settings/ai-models#search`。模型目录列出 `research` 仅表示可选。实际搜索能力要通过“测试联网搜索”并取得来源。未配置、未通过、已停用或遇到 HTTP 429 时说明原因，保留普通对话配置，不用对话模型冒充已联网。
 
 ### A9 等多久
 
