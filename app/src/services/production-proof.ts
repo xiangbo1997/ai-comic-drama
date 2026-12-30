@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { access, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +15,7 @@ const PROOF_MAX_DURATION = 180;
 const PROOF_DEFAULT_DURATION = 60;
 const PROOF_CLIP_SECONDS = 4;
 const PROOF_MAX_CLIPS = 6;
+const CJK_FONT = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc";
 
 function clampDuration(value: unknown) {
   const numeric = Number(value);
@@ -64,7 +66,9 @@ async function renderTextSlide(
       "-t",
       String(duration),
       "-vf",
-      `drawtext=textfile=${textPath}:fontcolor=white:fontsize=30:line_spacing=12:x=40:y=40`,
+      `drawtext=textfile=${textPath}${
+        existsSync(CJK_FONT) ? `:fontfile=${CJK_FONT}` : ""
+      }:fontcolor=white:fontsize=30:line_spacing=12:x=40:y=40`,
       "-an",
       "-c:v",
       "libx264",
@@ -167,6 +171,24 @@ export async function createProductionProof(
     project.generationParams && typeof project.generationParams === "object"
       ? (project.generationParams as Record<string, unknown>)
       : {};
+  const proofScenes = project.seriesId
+    ? await prisma.scene.findMany({
+        where: {
+          projectId: { in: episodeProjects.map((episode) => episode.id) },
+        },
+        orderBy: [{ projectId: "asc" }, { order: "asc" }],
+        select: {
+          projectId: true,
+          order: true,
+          description: true,
+          dialogue: true,
+          videoUrl: true,
+        },
+      })
+    : scenes.map((scene) => ({ projectId, ...scene }));
+  const episodeNumberById = new Map(
+    episodeProjects.map((episode) => [episode.id, episode.episodeNumber])
+  );
   const durationSec = clampDuration(
     options?.durationSec ?? params.productionProofDurationSec
   );
@@ -200,16 +222,17 @@ export async function createProductionProof(
     "",
     "分镜与提示词记录",
   ];
-  for (const scene of scenes) {
+  for (const scene of proofScenes) {
+    const episodeNumber = episodeNumberById.get(scene.projectId);
     lines.push(
-      `第 ${scene.order} 镜：${scene.description || "未填写画面描述"}`
+      `第 ${episodeNumber ?? "未填写"} 集第 ${scene.order} 镜：${scene.description || "未填写画面描述"}`
     );
     if (scene.dialogue) lines.push(`对白：${scene.dialogue}`);
     lines.push(
       `片段：${scene.videoUrl ? "已保存片段，可在交付清单查看" : "未保存片段"}`
     );
   }
-  if (!scenes.length) lines.push("分镜：未保存");
+  if (!proofScenes.length) lines.push("分镜：未保存");
   lines.push(
     "",
     `AI 标识配置：${params.aiDisclosure ? "已保存" : "使用系统默认标识"}`,

@@ -47,8 +47,8 @@ function PublishPreflightSummary({
         这是本地文字预检，不代表平台审核结果。请按提示复看完整成片。
       </p>
       <ul className="text-muted-foreground mt-2 list-disc space-y-1 pl-4">
-        {result.lines.slice(0, 4).map((line) => (
-          <li key={line}>{line}</li>
+        {result.lines.slice(0, 4).map((line, index) => (
+          <li key={`${index}-${line}`}>{line}</li>
         ))}
       </ul>
     </div>
