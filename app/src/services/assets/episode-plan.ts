@@ -7,7 +7,13 @@ import {
   type EpisodeItem,
   type Basis,
 } from "@/lib/assets/episode-list";
-import { readEpisodeSource, SourceConflict } from "./episode-source";
+import {
+  episodeFamily,
+  readEpisodeSource,
+  SourceConflict,
+  type Db,
+} from "./episode-source";
+import { creationAssetScope } from "../director/asset-scope";
 import {
   changeList,
   episodeList,
@@ -21,6 +27,73 @@ export type PlanAction = {
   name?: string;
   kind?: Choice["kind"];
 };
+export type EpisodeQuoteSource = Basis & {
+  listVersion: string;
+  imageAssetIds: string[];
+  productionProjectId?: string;
+};
+
+function sameSource(a: Basis, b: Basis) {
+  return (
+    a.revisionId === b.revisionId &&
+    a.boardId === b.boardId &&
+    a.digest === b.digest
+  );
+}
+
+// 在确认任务的事务内只复核本张图涉及的集，不重新跑全剧判断或调用模型。
+export async function assertAssetQuote(
+  tx: Db,
+  userId: string,
+  run: CreationRun,
+  assetId: string,
+  sources: EpisodeQuoteSource[]
+) {
+  const workspaceId = run.writingWorkspaceId ?? run.result?.screenplayId;
+  const relevant = sources.filter((s) => s.imageAssetIds.includes(assetId));
+  const changed = "正文、分镜、资产选择或作品归属已变化，请重新核价。";
+  if (
+    !workspaceId ||
+    !relevant.length ||
+    relevant.some((s) => s.workspaceId !== workspaceId)
+  )
+    throw Error(changed);
+  const { lockWritingWorkspace } = await import("../screenplay/store");
+  const workspace = await lockWritingWorkspace(tx, userId, workspaceId);
+  const projects = relevant.flatMap((s) => s.productionProjectId ?? []);
+  if (
+    (run.writingVersion !== undefined &&
+      workspace.version !== run.writingVersion) ||
+    (projects.length &&
+      (await tx.project.count({
+        where: { userId, id: { in: projects } },
+      })) !== projects.length) ||
+    !(await tx.libraryAsset.findFirst({
+      where: { ...creationAssetScope(userId, run), id: assetId },
+      select: { id: true },
+    }))
+  )
+    throw Error(changed);
+  for (const expected of relevant) {
+    const family = episodeFamily(userId, workspaceId, expected.episode);
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${family},0))`;
+    const source = await readEpisodeSource(
+      userId,
+      workspaceId,
+      expected.episode,
+      tx
+    );
+    if (!sameSource(expected, source.source)) throw Error(changed);
+    const list = await episodeList(userId, source, tx);
+    if (
+      list.status !== "ready" ||
+      list.version !== expected.listVersion ||
+      !list.items.some((i) => i.assetId === assetId && imageMethod(i.method))
+    )
+      throw Error(changed);
+  }
+}
+
 export async function episodePlan(
   userId: string,
   run: CreationRun,
@@ -38,7 +111,7 @@ export async function episodePlan(
     orderBy: { order: "asc" },
   });
   if (!units.length) throw new SourceConflict();
-  const sources: Basis[] = [],
+  const sources: EpisodeQuoteSource[] = [],
     decisions: EpisodeItem[] = [],
     lines: string[] = [];
   let ready = true;
@@ -80,7 +153,6 @@ export async function episodePlan(
         d.source.revisionId
       );
     }
-    sources.push(d.source);
     let list = await episodeList(userId, d);
     if (
       request?.action === "judge" &&
@@ -88,11 +160,7 @@ export async function episodePlan(
     )
       list = await judgeEpisode(userId, d, undefined, list.status === "failed");
     const current = await readEpisodeSource(userId, workspaceId, unit.order);
-    if (
-      current.source.boardId !== d.source.boardId ||
-      current.source.digest !== d.source.digest
-    )
-      throw new SourceConflict();
+    if (!sameSource(d.source, current.source)) throw new SourceConflict();
     if (editing && request?.name) {
       const matches = list.items.filter(
         (i) =>
@@ -113,6 +181,14 @@ export async function episodePlan(
         method: request.action === "include" ? "image" : "describe",
       });
     }
+    sources.push({
+      ...d.source,
+      listVersion: list.version,
+      imageAssetIds: list.items.flatMap((i) =>
+        i.assetId && imageMethod(i.method) ? [i.assetId] : []
+      ),
+      productionProjectId: projects?.[unit.order - 1],
+    });
     const label =
       "第" +
       unit.order +

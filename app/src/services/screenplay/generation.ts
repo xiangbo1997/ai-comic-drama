@@ -15,7 +15,9 @@ import { WritingPlanDeviationError } from "./errors";
 import {
   projectQualityReview,
   qualityReviewInstruction,
+  readthroughInstruction,
 } from "./quality-review";
+import type { ReadthroughCheck } from "@/lib/screenplay/readthrough";
 import { resolveReviewEvidence } from "@/lib/screenplay/review-evidence";
 import { z } from "zod";
 import { chatCompletion } from "@/services/ai";
@@ -1926,6 +1928,11 @@ function prepareWritingContext(
     ctx.action !== "parse"
       ? "\n" +
         dialogueModeInstruction(ctx.settings.storyBrief?.dialogueMode) +
+        (ctx.artifactKind === "script" &&
+        !isReview &&
+        ctx.settings.storyBrief?.dialogueMode !== "silent"
+          ? "对白引爆矛盾，动作证明真心，反应收住情绪。"
+          : "") +
         "先确定人物要什么、怕失去什么、谁出于什么压力阻止。用选择改变局面，转折写出人物得知了什么。单集结尾兑现开场，不另起悬念。需求、故事结构阶段不以精确台词、秒数或镜头作为返修依据；正文检查冗长对白、动作和反应；终审核对道具换手、因果与时长。"
       : "";
   const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(schema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
@@ -2143,6 +2150,27 @@ function completeSceneNumbers(text: string, episode: number) {
     lines[index] = line.replace(/^\s*\d+-/, `${match[1]}${episode}-${count} `);
   }
   return count ? lines.join("\n") + text.slice(body.length) : text;
+}
+
+// 该入口没有上下文参数，禁止把整稿、剧情、另一路材料或先前的判断带给审查员。
+export function generateReadthrough(
+  check: ReadthroughCheck,
+  config: AIServiceConfig
+) {
+  return chatCompletion(
+    [
+      { role: "system", content: readthroughInstruction(check.channel) },
+      { role: "user", content: check.material },
+    ],
+    {
+      config,
+      temperature: 0.1,
+      maxTokens: Math.min(1200, config.maxOutputTokens ?? 1200),
+      timeoutMs: 120_000,
+      disableRetries: true,
+      redactObservability: true,
+    }
+  );
 }
 
 /** 一次调用对应一个可持久化attempt；业务调度与重试由耐久worker决定。 */

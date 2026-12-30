@@ -74,6 +74,95 @@ test("网络中断时保留输入并在恢复后立即读取制作状态", async
 });
 
 for (const width of [375, 1440]) {
+  test(`${width}px 单集交稿直达正文，合并重复汇报且操作只起草消息`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const label = "初稿写好了，正在检查";
+    const data: CreationConversation = {
+      run: {
+        id: "one",
+        brief: {
+          title: "拿回钥匙",
+          episodeCount: 1,
+          seconds: 120,
+          requirements: "她拿回了老店钥匙。",
+          style: "现实",
+          aspectRatio: "9:16",
+          audience: "家庭",
+        },
+        workflow: "screenplay",
+        status: "writing",
+        configId: "cfg",
+        modelId: "model",
+        writingWorkspaceId: "writing-1",
+        error: null,
+      },
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "a",
+          status: "ready",
+          message: "写到哪了",
+          receipt: { text: "正在写第一稿" },
+        },
+        {
+          id: "b",
+          status: "ready",
+          message: "接下来呢",
+          receipt: { text: "正在写第一稿" },
+        },
+        {
+          id: "c",
+          role: "director",
+          status: "ready",
+          message: "",
+          receipt: { text: label },
+        },
+      ],
+      currentScript: {
+        seconds: 120,
+        silent: false,
+        text: "场1-1 日内·老店\n△林秀兰接过钥匙。\n林秀兰：我等这天可太久了。",
+        version: 3,
+        state: { state: "reviewing", label, saved: 1, total: 1 },
+      },
+    };
+    const writes: string[] = [];
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      if (route.request().method() !== "GET")
+        writes.push(route.request().method());
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html");
+    const log = page.getByRole("log");
+    const card = log.getByRole("region", { name: "单集剧本" });
+    await expect(card).toContainText("第 3 版 · 约 120 秒");
+    await expect(card.getByRole("status")).toHaveText(label);
+    await expect(log.getByText(label, { exact: true })).toHaveCount(1);
+    await expect(log.getByText("正在写第一稿", { exact: true })).toHaveCount(1);
+    await expect(log).toContainText("写到哪了");
+    await expect(log).toContainText("接下来呢");
+    await expect(log).not.toContainText("已保存 0/1");
+    await expect(
+      card.getByRole("link", { name: "打开剧本正文" })
+    ).toHaveAttribute("href", "/screenplays/writing-1?stage=script");
+    const field = page.getByLabel("输入制作指令");
+    for (const name of ["改一处", "拆成分镜", "换个方向"]) {
+      const draft = card.getByRole("button", { name, exact: true });
+      await draft.click();
+      await expect(field).not.toHaveValue("");
+      await expect(draft).toBeDisabled();
+      await field.fill("");
+    }
+    await card.getByText("展开《拿回钥匙》全文").click();
+    await expect(card.getByText(/我等这天可太久了/).first()).toBeVisible();
+    await page.reload();
+    await expect(card.getByRole("status")).toHaveText(label);
+    expect(writes).toEqual([]);
+  });
+
   test(`${width}px 新项目隔离旧剧，风格报错后同项目编辑重试`, async ({
     page,
   }) => {

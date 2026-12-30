@@ -100,6 +100,11 @@ const screenplayStageLinks = [
   ["script", "分集写作"],
   ["review", "审阅与下载"],
 ] as const;
+const singleStageLinks = [
+  ["requirements", "故事"],
+  ["script", "剧本"],
+  ["review", "下载"],
+] as const;
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const timeout = AbortSignal.timeout(15_000);
@@ -317,6 +322,36 @@ function AccountWorkspace({
   );
   const last = snapshot?.turns.findLast((turn) => turn.role !== "director");
   const notice = snapshot?.writingNotice;
+  const currentScript = run && !readError ? snapshot?.currentScript : undefined;
+  // 仅合并相邻的纯文字回执。用户原话、不同任务、选择卡和授权操作各自保留。
+  const repeated = new Set<string>();
+  const turns = snapshot?.turns ?? [];
+  for (let i = 0; i < turns.length; i++) {
+    const turn = turns[i];
+    const receipt = turn.receipt;
+    if (
+      turn.status !== "ready" ||
+      !receipt ||
+      !Object.keys(receipt).every(
+        (key) => key === "text" || key === "writingJobId"
+      )
+    )
+      continue;
+    const next = turns[i + 1];
+    const reply = receipt.text.trim();
+    if (
+      (next?.status === "ready" &&
+        next.receipt?.text.trim() === reply &&
+        next.receipt?.writingJobId === receipt.writingJobId) ||
+      (!next &&
+        !readError &&
+        !receipt.writingJobId &&
+        [notice?.title, notice?.text, currentScript?.state.label].includes(
+          reply
+        ))
+    )
+      repeated.add(turn.id);
+  }
   const noticePanel = useRef<HTMLElement>(null);
   const revisionId =
     notice?.request?.action === "confirm_brief"
@@ -738,6 +773,8 @@ function AccountWorkspace({
   const localWorkspace = run?.writingWorkspaceId ?? run?.result?.screenplayId;
   const fullScript = snapshot?.fullScript;
   const workspaceId = fullScript?.workspaceId ?? localWorkspace;
+  const singleEpisode =
+    !batches && (fullScript?.total ?? run?.brief.episodeCount) === 1;
   const scriptHref = fullScript
     ? fullScriptHref(fullScript.workspaceId)
     : localWorkspace &&
@@ -891,15 +928,17 @@ function AccountWorkspace({
                 aria-label="剧本撰写阶段"
                 className="flex min-w-0 flex-wrap gap-x-1"
               >
-                {screenplayStageLinks.map(([stage, label]) => (
-                  <a
-                    key={stage}
-                    href={`/screenplays/${encodeURIComponent(workspaceId)}?stage=${stage}`}
-                    className="inline-flex min-h-9 items-center rounded-md px-2 text-sm text-zinc-300 hover:bg-zinc-800"
-                  >
-                    {label}
-                  </a>
-                ))}
+                {(singleEpisode ? singleStageLinks : screenplayStageLinks).map(
+                  ([stage, label]) => (
+                    <a
+                      key={stage}
+                      href={`/screenplays/${encodeURIComponent(workspaceId)}?stage=${stage}`}
+                      className="inline-flex min-h-9 items-center rounded-md px-2 text-sm text-zinc-300 hover:bg-zinc-800"
+                    >
+                      {label}
+                    </a>
+                  )
+                )}
               </nav>
               {batches
                 ? batches.batches.map((b) => (
@@ -1454,11 +1493,12 @@ function AccountWorkspace({
               )
             )}
             {snapshot?.turns.map((turn, index) =>
-              batches &&
-              turn.id === last?.id &&
-              turn.status === "failed" &&
-              turn.receipt?.text.includes("主模型回复超时") &&
-              serialEpisodeCount(turn.message) === batches.total ? (
+              repeated.has(turn.id) &&
+              turn.role === "director" ? null : batches &&
+                turn.id === last?.id &&
+                turn.status === "failed" &&
+                turn.receipt?.text.includes("主模型回复超时") &&
+                serialEpisodeCount(turn.message) === batches.total ? (
                 <div key={turn.id} ref={latestReply} className="text-sm">
                   <p>
                     已找到 {batches.total} 集剧本及制作计划，无需重发写作请求。
@@ -1653,7 +1693,8 @@ function AccountWorkspace({
                                 : "让主 Agent 列出待选项"}
                             </button>
                           )}
-                        {(turn.status === "failed" &&
+                        {repeated.has(turn.id) ||
+                        (turn.status === "failed" &&
                           turn.choiceReply &&
                           turn.receipt.questions) ||
                         (turn.id === last?.id &&
@@ -2127,10 +2168,15 @@ function AccountWorkspace({
                   )}
                 </div>
               )}
-            {snapshot?.currentScript && run && !readError && (
+            {currentScript && run && (
               <ScriptReading
-                key={run.id + ":" + snapshot.currentScript.version}
-                script={snapshot.currentScript}
+                key={run.id + ":" + currentScript.version}
+                script={currentScript}
+                workspaceId={localWorkspace}
+                showStatus={
+                  notice?.title !== currentScript.state.label &&
+                  notice?.text !== currentScript.state.label
+                }
                 title={run.brief.title}
                 assumptions={run.brief.story?.assumptions}
                 disabled={pending || sending || !!message.trim()}
@@ -2141,7 +2187,10 @@ function AccountWorkspace({
               />
             )}
             {run && screenplayProgressVisible && !readError && (
-              <div role="status" className="text-sm text-zinc-300">
+              <div
+                role={currentScript ? undefined : "status"}
+                className="text-sm text-zinc-300"
+              >
                 {readingSuccessor && (
                   <p className="mb-1 text-emerald-300">
                     完整剧本第 {fullScript.finalVersion} 版已通过全剧终审，共{" "}
@@ -2161,6 +2210,8 @@ function AccountWorkspace({
                 )}
                 {!notice &&
                   !readingSuccessor &&
+                  (!currentScript ||
+                    (run.error && run.error !== currentScript.state.label)) &&
                   (!run.serialProgress ||
                     !last?.receipt?.text.includes(run.serialProgress)) && (
                     <p>
@@ -2169,18 +2220,22 @@ function AccountWorkspace({
                         "当前剧本任务状态已读取。"}
                     </p>
                   )}
-                <p>
-                  已保存{" "}
-                  {snapshot?.currentScript
-                    ? 1
-                    : readingSuccessor
+                {(!currentScript || readingSuccessor) && (
+                  <p>
+                    已保存{" "}
+                    {readingSuccessor
                       ? fullScript.total
                       : (run.completedEpisodes ?? 0)}
-                  /
-                  {readingSuccessor ? fullScript.total : run.brief.episodeCount}{" "}
-                  集正文
-                  {notice?.scriptStale && !readingSuccessor && " · 旧稿待重审"}
-                </p>
+                    /
+                    {readingSuccessor
+                      ? fullScript.total
+                      : run.brief.episodeCount}{" "}
+                    集正文
+                    {notice?.scriptStale &&
+                      !readingSuccessor &&
+                      " · 旧稿待重审"}
+                  </p>
+                )}
                 {canConfirm && (
                   <p className="mt-1">
                     {run.serialReview
@@ -2240,25 +2295,29 @@ function AccountWorkspace({
                           : "生成故事骨架"}
                       </button>
                     )}
-                  {run.writingWorkspaceId && stepLink && (
-                    <a
-                      href={`/screenplays/${encodeURIComponent(run.writingWorkspaceId)}?stage=${stepLink.stage}`}
-                      className="inline-flex min-h-10 items-center text-sky-200 underline"
-                    >
-                      {readingSuccessor && "原版 · "}
-                      {stepLink.label}
-                    </a>
-                  )}
-                  {run.writingWorkspaceId && stepLink?.stage !== "script" && (
-                    <a
-                      href={scriptHref}
-                      className="inline-flex min-h-10 items-center text-sky-200 underline"
-                    >
-                      {fullScript
-                        ? `阅读全 ${fullScript.total} 集正文`
-                        : "阅读分集剧本"}
-                    </a>
-                  )}
+                  {run.writingWorkspaceId &&
+                    stepLink &&
+                    (!currentScript || stepLink.stage !== "script") && (
+                      <a
+                        href={`/screenplays/${encodeURIComponent(run.writingWorkspaceId)}?stage=${stepLink.stage}`}
+                        className="inline-flex min-h-10 items-center text-sky-200 underline"
+                      >
+                        {readingSuccessor && "原版 · "}
+                        {stepLink.label}
+                      </a>
+                    )}
+                  {run.writingWorkspaceId &&
+                    stepLink?.stage !== "script" &&
+                    (!currentScript || readingSuccessor) && (
+                      <a
+                        href={scriptHref}
+                        className="inline-flex min-h-10 items-center text-sky-200 underline"
+                      >
+                        {fullScript
+                          ? `阅读全 ${fullScript.total} 集正文`
+                          : "阅读分集剧本"}
+                      </a>
+                    )}
                   {savedAssets.length > 0 && (
                     <button
                       type="button"
@@ -2345,15 +2404,19 @@ function AccountWorkspace({
                 )}
               </div>
             )}
-            {running && run && !screenplayProgressVisible && !readError && (
-              <p role="status" className="text-sm text-zinc-300">
-                {run.status === "saving"
-                  ? "正在保存作品…"
-                  : run.status === "queued"
-                    ? "已排队，正在等候处理…"
-                    : `正在创作第 ${(run.completedEpisodes ?? 0) + 1} 集…`}
-              </p>
-            )}
+            {running &&
+              run &&
+              !currentScript &&
+              !screenplayProgressVisible &&
+              !readError && (
+                <p role="status" className="text-sm text-zinc-300">
+                  {run.status === "saving"
+                    ? "正在保存作品…"
+                    : run.status === "queued"
+                      ? "已排队，正在等候处理…"
+                      : `正在创作第 ${(run.completedEpisodes ?? 0) + 1} 集…`}
+                </p>
+              )}
             {!screenplayProgressVisible && (seriesAction || showRunError) && (
               <div className="text-sm leading-relaxed">
                 <span role="status">
@@ -3231,26 +3294,50 @@ const writingActionLabel: Record<keyof typeof writingRequestMessages, string> =
 function ScriptReading({
   script,
   title,
+  workspaceId,
+  showStatus,
   assumptions,
   disabled,
   onDraft,
 }: {
   script: NonNullable<CreationConversation["currentScript"]>;
   title: string;
+  workspaceId?: string;
+  showStatus: boolean;
   assumptions?: { text: string; reason: string }[];
   disabled: boolean;
   onDraft: (text: string) => void;
 }) {
   const review = readthrough(script.text, script.seconds, script.silent);
   return (
-    <details className="my-3 rounded-xl border border-zinc-700 px-4 py-2 text-sm text-zinc-100">
-      <summary className="cursor-pointer py-2 font-medium">
-        展开《{title}》全文 · 第 {script.version} 版 · 约 {script.seconds} 秒
-      </summary>
-      <p className="text-sky-200">{script.state.label}</p>
-      <p className="my-3 leading-7 break-words whitespace-pre-wrap">
-        {script.text}
-      </p>
+    <section
+      aria-label="单集剧本"
+      className="my-3 rounded-xl border border-zinc-700 px-4 py-3 text-sm text-zinc-100"
+    >
+      <h3 className="font-medium break-words">
+        《{title}》 · 第 {script.version} 版 · 约 {script.seconds} 秒
+      </h3>
+      {showStatus && (
+        <p role="status" className="text-sky-200">
+          {script.state.label}
+        </p>
+      )}
+      <details>
+        <summary className="cursor-pointer py-2 text-sky-200">
+          展开《{title}》全文
+        </summary>
+        <p className="my-3 leading-7 break-words whitespace-pre-wrap">
+          {script.text}
+        </p>
+      </details>
+      {workspaceId && (
+        <a
+          className="inline-flex min-h-10 items-center text-sky-200 underline"
+          href={`/screenplays/${encodeURIComponent(workspaceId)}?stage=script`}
+        >
+          打开剧本正文
+        </a>
+      )}
       {!!assumptions?.length && (
         <details>
           <summary className="cursor-pointer py-2">我替你定的几处</summary>
@@ -3305,6 +3392,6 @@ function ScriptReading({
           ? "有未发送的输入或正在处理，请先完成当前消息。"
           : "点选后可编辑，发送才会提交。"}
       </p>
-    </details>
+    </section>
   );
 }

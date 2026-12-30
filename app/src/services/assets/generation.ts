@@ -431,9 +431,14 @@ export async function queueAssetMainImage(
     expectedVersion,
     operationId,
     quote,
+    beforeQueue,
   }: {
     expectedVersion: number;
     operationId: string;
+    beforeQueue?: (
+      tx: import("./store").AssetTransaction,
+      assetId: string
+    ) => Promise<void>;
     quote?: {
       configId: string;
       model: string;
@@ -526,6 +531,7 @@ export async function queueAssetMainImage(
       planHash: plan.planHash,
       idempotencyKey,
     },
-    redraw ? { candidateHash: redraw } : quote ? "missing" : true
+    redraw ? { candidateHash: redraw } : quote ? "missing" : true,
+    beforeQueue
   );
 }

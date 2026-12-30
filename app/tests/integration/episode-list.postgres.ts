@@ -275,6 +275,7 @@ it("同版并发、对话和资产清单共用一次判断，复判保留作者�
     },
   });
   c.doc.boards[0].scenes[0].assetIds = [assetId];
+  c.run.result!.assetIds = [assetId];
   await c.save(2);
   const d = await c.read();
   mockList(d);
@@ -287,11 +288,20 @@ it("同版并发、对话和资产清单共用一次判断，复判保留作者�
   expect(plan.selectedAssetIds).toEqual([assetId]);
   expect(result.items.find((i) => i.assetId === assetId)?.manual).toBeFalsy();
   expect(model).toHaveBeenCalledTimes(1);
+  const { assertAssetQuote } = await import("@/services/assets/episode-plan");
+  await prisma.$transaction((tx) =>
+    assertAssetQuote(tx, userId, c.run, assetId, plan.sources!)
+  );
   const author = await changeList(userId, c.id, 1, result.version, {
     name: "老照片",
     kind: "prop",
     method: "image",
   });
+  await expect(
+    prisma.$transaction((tx) =>
+      assertAssetQuote(tx, userId, c.run, assetId, plan.sources!)
+    )
+  ).rejects.toThrow("重新核价");
   await changeList(userId, c.id, 1, author.version, {
     name: "围裙",
     kind: "prop",

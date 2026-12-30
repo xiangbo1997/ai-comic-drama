@@ -78,8 +78,8 @@ export function textFailureReceipt(error: unknown) {
     content: "文字模型的答复未通过内容检查",
     provider: "暂时无法连接文字模型",
     truncated: "文字模型未返回完整答复",
-    invalid_schema: "文字模型没有返回可用答复",
-    invalid_json: "文字模型没有返回可用答复",
+    invalid_schema: "文字模型的答复格式不符，所需信息不完整",
+    invalid_json: "文字模型的答复格式无法读取",
   };
   const message =
     primaryReason && primaryReason !== reason
@@ -174,7 +174,7 @@ export async function directorText<T>(
     options.deadline ?? Infinity,
     Date.now() + (options.remaining ?? (stage === "reply" ? 300000 : 95000))
   );
-  // 结构错误只纠正一次，第二次仍不合格就返回只读对话。连接错误才切换服务。
+  // 回答的空内容及格式错误先纠正一次，再探测备用。意图判断不能靠多次抽取扩大执行权限。
   let skipRetry = false;
   for (const attempt of [1, 2, 3]) {
     if (attempt === 2 && skipRetry) continue;
@@ -229,13 +229,15 @@ export async function directorText<T>(
     try {
       const raw = await chatCompletion(
         correction
-          ? [
-              {
-                role: "system",
-                content: messages[0].content + "\n" + correction,
-              },
-              ...messages.slice(1),
-            ]
+          ? messages[0]?.role === "system"
+            ? [
+                {
+                  role: "system",
+                  content: messages[0].content + "\n" + correction,
+                },
+                ...messages.slice(1),
+              ]
+            : [{ role: "system", content: correction }, ...messages]
           : messages,
         {
           config,
@@ -278,7 +280,11 @@ export async function directorText<T>(
         limit = retry;
         correction = "上次输出到达长度上限，请精简并完整返回，省略推理。";
       } else if (failure.reason === "empty" || failure.reason === "content") {
-        if (attempt === 2) break;
+        if (
+          attempt === 2 &&
+          (stage !== "reply" || failure.reason === "content")
+        )
+          break;
         correction =
           failure.reason === "empty"
             ? "上次没有返回正文，请直接给出简洁完整的回答。"
@@ -287,7 +293,7 @@ export async function directorText<T>(
         failure.reason === "invalid_schema" ||
         failure.reason === "invalid_json"
       ) {
-        if (attempt === 2) break;
+        if (attempt === 2 && stage !== "reply") break;
         correction =
           failure.reason === "invalid_json"
             ? "上次不是完整 JSON，只返回一个完整 JSON 对象。"

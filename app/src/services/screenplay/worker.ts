@@ -1,5 +1,9 @@
 import { touchesProtectedScene } from "./scene-range";
-import { isMissingSkeletonScore } from "./quality-review";
+import { isMissingSkeletonScore, recordReadthrough } from "./quality-review";
+import {
+  readthroughChecks,
+  type ReadthroughCheck,
+} from "@/lib/screenplay/readthrough";
 import { sceneData, generateScene, commitScene } from "./scene-edit";
 import { writingPlanningImpact } from "@/lib/screenplay/planning-impact";
 import {
@@ -26,6 +30,7 @@ import {
   writingScopeMatchesPlan,
 } from "@/lib/screenplay/contracts";
 import {
+  generateReadthrough,
   generateWritingArtifact,
   parseSavedWritingPlan,
   preflightWritingGeneration,
@@ -870,7 +875,8 @@ async function prepareAttempt(
   jobId: string,
   token: string,
   fence: number,
-  context: WritingGenerationContext
+  context: WritingGenerationContext,
+  check?: ReadthroughCheck
 ) {
   return prisma.$transaction(async (tx) => {
     const job = await tx.writingJob.findUnique({ where: { id: jobId } });
@@ -933,7 +939,15 @@ async function prepareAttempt(
         number: (last._max.number ?? 0) + 1,
         status: "SUBMITTING",
         fence,
-        inputHash: stableHash(context),
+        inputHash: stableHash(
+          check
+            ? {
+                revisionId: job.targetRevisionId,
+                dependenciesHash: job.dependenciesHash,
+                ...check,
+              }
+            : context
+        ),
         configId: context.settings.configId,
         model: context.settings.modelId,
         submissionIntentAt: new Date(),
@@ -1055,18 +1069,87 @@ export async function runOneWritingJob(userId?: string) {
       context
     );
     attemptId = attempt.id;
-    const result = selection
+    const result: WritingEngineResult = selection
       ? await generateScene(context, selection, config)
       : await generateWritingArtifact(context, config);
-    await prisma.writingAttempt.update({
-      where: { id: attempt.id },
-      data: {
-        status: "RESPONSE_SAVED",
-        responseSavedAt: new Date(),
-        response: writingJson(result),
-      },
-    });
-    responseSaved = true;
+    const saveReceipt = async (receipt: WritingEngineResult) => {
+      await prisma.writingAttempt.update({
+        where: { id: attemptId! },
+        data: {
+          status: "RESPONSE_SAVED",
+          responseSavedAt: new Date(),
+          response: writingJson(receipt),
+        },
+      });
+      responseSaved = true;
+    };
+    if (
+      sceneData(job).directorContinuation === true &&
+      job.action === "review" &&
+      job.artifactKind === "script" &&
+      !candidateId &&
+      context.settings.specification.medium === "short_drama" &&
+      context.target &&
+      result.review?.status === "pass"
+    ) {
+      const target = context.target;
+      const checks = readthroughChecks(
+        target.text,
+        context.settings.storyBrief?.dialogueMode === "silent"
+      );
+      for (const check of checks) {
+        const label = check.channel === "pictures" ? "画面" : "声音";
+        const pendingReview: WritingReview = {
+          ...result.review,
+          status: "unknown",
+          summary: result.review.summary + "\n" + label + "审读尚未完成。",
+          ...(result.review.quality && {
+            quality: {
+              ...result.review.quality,
+              nextStage: "evidence_required",
+            },
+          }),
+        };
+        if (!check.material.trim()) {
+          result.review = {
+            ...pendingReview,
+            summary:
+              pendingReview.summary + "请补充可核对的" + label + "材料。",
+          };
+          break;
+        }
+        // 任意两次请求之间发生中断，恢复时只能提交已核对部分，不能将未审读项记为通过。
+        await saveReceipt({ ...result, review: pendingReview });
+        try {
+          const extra = await prepareAttempt(
+            job.id,
+            job.leaseToken!,
+            job.fence,
+            context,
+            check
+          );
+          attemptId = extra.id;
+          responseSaved = false;
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== "BUDGET_EXHAUSTED")
+            throw error;
+          result.review = {
+            ...pendingReview,
+            summary:
+              pendingReview.summary +
+              "文字调用预算已用完，请调整预算后重新审核。",
+          };
+          break;
+        }
+        result.review = recordReadthrough(
+          result.review,
+          target,
+          check,
+          await generateReadthrough(check, config)
+        );
+      }
+    }
+    await saveReceipt(result);
     await commitWritingResult(job.id, job.leaseToken!, job.fence, result);
   } catch (error) {
     if (responseSaved) {

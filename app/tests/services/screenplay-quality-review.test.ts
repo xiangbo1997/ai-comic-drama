@@ -5,7 +5,10 @@ import {
   type QualityReviewOutput,
 } from "@/lib/screenplay/quality-review";
 import type { WritingArtifactSnapshot } from "@/lib/screenplay/types";
-import { projectQualityReview } from "@/services/screenplay/quality-review";
+import {
+  projectQualityReview,
+  recordReadthrough,
+} from "@/services/screenplay/quality-review";
 
 const quote = "林秀兰夺回钥匙，决定自己选新的住处。";
 const evidence = [{ revisionId: "draft-1", quote }];
@@ -69,6 +72,63 @@ function project(
 }
 
 describe("short drama review stage applicability", () => {
+  it("两遍检查分别核对本版原句，未解决的画面问题不能被声音通过覆盖", () => {
+    const script = {
+      ...target,
+      kind: "script" as const,
+      text: "1-1 内 日 客厅\n△" + quote + "\n儿子：钥匙怎么在你手里？",
+    };
+    const report = {
+      ...project(output(), "script"),
+      contentHash: script.contentHash,
+      dependenciesHash: script.dependenciesHash,
+      model: "test",
+      createdAt: new Date().toISOString(),
+      readManifest: [],
+    };
+    const picture = { channel: "pictures" as const, material: "△" + quote };
+    const sound = {
+      channel: "sound" as const,
+      material: "儿子：钥匙怎么在你手里？",
+    };
+    const visual = JSON.stringify({
+      conflict: "母子争夺钥匙",
+      answer: "看不清钥匙原先在谁手里。",
+      quote,
+      fix: "补一个儿子扣住钥匙的动作。",
+    });
+    expect(() => recordReadthrough(report, script, sound, visual)).toThrow();
+    expect(() =>
+      recordReadthrough(
+        report,
+        { ...script, contentHash: "new" },
+        picture,
+        visual
+      )
+    ).toThrow();
+    const first = recordReadthrough(report, script, picture, visual);
+    const second = recordReadthrough(
+      first,
+      script,
+      sound,
+      JSON.stringify({
+        conflict: "争钥匙",
+        answer: "儿子质问母亲为何拿到钥匙。",
+        quote: "钥匙怎么在你手里",
+        fix: "",
+      })
+    );
+    expect(second.summary).toMatch(/只看画面[\s\S]+只听声音/u);
+    expect(second.status).toBe("needs_review");
+    expect(second.issues).toMatchObject([
+      {
+        status: "FIX_REQUIRED",
+        repair: "automatic",
+        citations: [{ revisionId: script.revisionId, quote }],
+      },
+    ]);
+    expect(second.dimensions).toEqual(report.dimensions);
+  });
   it("骨架没有时长和时间线依据时，两项不评分，仍核对原问题和必保设定", () => {
     const report: QualityReviewOutput = {
       ...output({

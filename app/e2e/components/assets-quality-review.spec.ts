@@ -198,14 +198,36 @@ test("独立复核：远端更新不把旧变体草稿切换到新身份基准",
   await page.getByLabel("变体名称").fill("基于旧版的雨淋状态");
   await page.getByLabel("变化说明").fill("只改变湿痕，保持原箱轮廓");
   current = data.asset;
-  await page.getByRole("button", { name: "刷新状态", exact: true }).click();
-  await expect(
-    page.getByText("服务器版本已变化", { exact: false })
-  ).toBeVisible();
-  await page.getByRole("button", { name: "保存变体设定", exact: true }).click();
+  // 服务器先更新而页面尚未刷新，提交仍须绑定旧版，冲突后保留输入。
+  const save = page.getByRole("button", { name: "保存变体设定", exact: true });
+  await save.click();
   await expect.poll(() => submitted?.expectedVersion).toBe(1);
   expect(submitted?.revisionId).toBe("revision-1");
   expect(submitted?.parentMediaIds).toEqual(["media-1"]);
   await expect(page.getByLabel("变体名称")).toHaveValue("基于旧版的雨淋状态");
+  await expect(page.getByText("设定版本冲突，请先核对新基准")).toBeVisible();
+  submitted = undefined;
+  await page.getByRole("button", { name: "刷新状态", exact: true }).click();
+  await expect(
+    page.getByText("服务器版本已变化", { exact: false })
+  ).toBeVisible();
+  // 已看到远端更新后，只有显式核对并载入新版才可提交。
+  await expect(save).toBeDisabled();
+  expect(submitted).toBeUndefined();
+  await page
+    .getByRole("button", { name: "已核对，沿用输入并载入当前版本" })
+    .click();
+  await expect(page.getByLabel("变体名称")).toHaveValue("基于旧版的雨淋状态");
+  await expect(page.getByLabel("变化说明")).toHaveValue(
+    "只改变湿痕，保持原箱轮廓"
+  );
+  await save.click();
+  await expect
+    .poll(() => submitted)
+    .toMatchObject({
+      expectedVersion: 2,
+      revisionId: "revision-2",
+      parentMediaIds: ["media-2"],
+    });
   await expect(page.getByText("设定版本冲突，请先核对新基准")).toBeVisible();
 });

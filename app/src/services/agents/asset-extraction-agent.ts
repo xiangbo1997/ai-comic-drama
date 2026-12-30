@@ -10,7 +10,7 @@ export type AssetExtractionPlan = {
   selectedAssetIds: string[];
   summary: string;
   ready?: boolean;
-  sources?: import("@/lib/assets/episode-list").Basis[];
+  sources?: import("../assets/episode-plan").EpisodeQuoteSource[];
 };
 
 export { buildAssetDecisions } from "@/lib/assets/asset-extraction-decisions";

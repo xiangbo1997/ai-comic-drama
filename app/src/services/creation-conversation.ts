@@ -4678,14 +4678,22 @@ export async function runCreationTurn(id: string) {
         };
       } else {
         const target = source ?? run;
+        // 从剧本页交接出的作品可能已有制作副本，普通写作对话不会预先加载这份计划。
+        const assetSeries =
+          series ??
+          (target.workflow === "screenplay" && target.result?.episodes.length
+            ? await readSeriesReceipt(input.userId, target.id)
+            : undefined);
         if (intent.allSharedAssets) {
-          receipt = await directProduction(input, target, series, intent);
+          receipt = await directProduction(input, target, assetSeries, intent);
         } else {
           // 默认只补有当前档案的保留项。即使为空也传空集合，严禁回落为全量出图。
-          const plan = await currentAssetPlan(input.userId, target, series, {
-            action: "judge",
-            episode: intent.episode,
-          });
+          const plan = await currentAssetPlan(
+            input.userId,
+            target,
+            assetSeries,
+            { action: "judge", episode: intent.episode }
+          );
           if (plan.ready === false) throw new LoopBlocked(plan.summary);
           const proposed = requestAssets
             ? priorDecisions?.flatMap((d) =>
@@ -4701,7 +4709,7 @@ export async function runCreationTurn(id: string) {
           const quote = await directProduction(
             input,
             target,
-            series,
+            assetSeries,
             {
               ...intent,
               assetDecisionIds: plan.selectedAssetIds,
@@ -6574,16 +6582,17 @@ function currentAssetPlan(
     ep.projectId ? [ep.projectId] : []
   );
   // 只有当前全剧计划已完成绑定，才能用制作副本代替原稿。绝不把部分分集当全剧。
-  if (
-    series?.assetDecisions &&
-    ids?.length &&
-    ids.length === series.total &&
-    ids.length === run.result?.episodes.length &&
-    series.status !== "stopped"
-  )
+  if (series?.assetDecisions && series.status !== "stopped") {
+    if (
+      !ids?.length ||
+      ids.length !== series.total ||
+      ids.length !== run.result?.episodes.length
+    )
+      return planCreationAssets(userId, run, [], request);
     return request === undefined
       ? planCreationAssets(userId, run, ids)
       : planCreationAssets(userId, run, ids, request);
+  }
   return request === undefined
     ? planCreationAssets(userId, run)
     : planCreationAssets(userId, run, undefined, request);
@@ -6716,6 +6725,19 @@ async function directProduction(
       input.requestId,
       storyboardRequest
     );
+  // 全量、按名称和按类别补图也要经过生产副本校验。没有副本时仍由出图服务按原稿读取一次。
+  if (
+    intent.command === "assets" &&
+    intent.allSharedAssets &&
+    series?.assetDecisions &&
+    series.status !== "stopped"
+  ) {
+    assetPlan = await currentAssetPlan(input.userId, source, current, {
+      action: "judge",
+      episode: intent.episode,
+    });
+    if (!assetPlan.ready) return { text: assetPlan.summary + " 未提交出图。" };
+  }
   if (assetPlan && intent.command === "assets")
     return performCreationCommand(
       input.userId,

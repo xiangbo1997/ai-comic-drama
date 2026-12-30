@@ -1412,7 +1412,8 @@ export async function confirmAssetPlan(
   userId: string,
   id: string,
   raw: z.input<typeof ConfirmAssetPlanZ>,
-  quick: boolean | "missing" | { candidateHash: string } = false
+  quick: boolean | "missing" | { candidateHash: string } = false,
+  beforeQueue?: (tx: AssetTransaction, assetId: string) => Promise<void>
 ) {
   const input = ConfirmAssetPlanZ.parse(raw);
   const confirmedId = await assetTransaction(async (tx) => {
@@ -1481,6 +1482,7 @@ export async function confirmAssetPlan(
       )
         throw new AssetStoreError("已有图片，已跳过本次生成");
     }
+    await beforeQueue?.(tx, p.assetId);
     const request = p.request as unknown as AssetPlanRequest;
     const credits = Number(request.estimatedCredits ?? request.maxCredits ?? 0);
     const owner = await tx.user.findUnique({

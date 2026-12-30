@@ -990,9 +990,11 @@ export async function performCreationCommand(
     let selectedIds = intent.allSharedAssets
       ? undefined
       : new Set(intent.assetDecisionIds ?? []);
-    let listSources: import("@/lib/assets/episode-list").Basis[] | undefined;
+    let listSources:
+      | import("./assets/episode-plan").EpisodeQuoteSource[]
+      | undefined;
     if (
-      workingRun.writingWorkspaceId &&
+      (workingRun.writingWorkspaceId || currentPlan?.sources?.length) &&
       (intent.allSharedAssets || selectedIds?.size)
     ) {
       const { planCreationAssets } =
@@ -1006,6 +1008,8 @@ export async function performCreationCommand(
         }));
       if (!list.ready) return { text: list.summary + " 未提交出图。" };
       listSources = list.sources;
+      if (!listSources?.length)
+        return { text: "本集清单来源待核对，请重新核价。未提交出图。" };
       // 历史报价里的档案可能已改为跟踪、叠字或声音。只能缩小原先选择，不扩大范围。
       const requested = selectedIds;
       selectedIds = new Set(
@@ -1150,11 +1154,19 @@ export async function performCreationCommand(
       };
     const ids: string[] = [];
     const errors: string[] = [];
+    const sources = listSources;
+    const verifyQuote = sources
+      ? (await import("./assets/episode-plan")).assertAssetQuote
+      : undefined;
     for (const asset of available) {
       try {
         const plan = await queueAssetMainImage(userId, asset.id, {
           expectedVersion: asset.version,
           operationId: requestId,
+          beforeQueue:
+            verifyQuote && sources
+              ? (tx, id) => verifyQuote(tx, userId, workingRun, id, sources)
+              : undefined,
           quote: {
             ...imageQuote,
             ...(asset.kind !== "character" && { layout: undefined }),

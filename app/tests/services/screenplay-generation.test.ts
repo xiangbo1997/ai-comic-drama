@@ -1,7 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { chatCompletion } from "@/services/ai";
+import { readthroughChecks } from "@/lib/screenplay/readthrough";
 import {
   formatWritingArtifact,
+  generateReadthrough,
   generateWritingArtifact,
   preflightWritingGeneration,
   readWritingReviewResponse,
@@ -97,6 +99,25 @@ const artifact = (): WritingArtifactSnapshot => ({
   review: null,
 });
 beforeEach(() => vi.clearAllMocks());
+
+it.each([true, false])("审读请求只发送单路材料，默剧 %s", async (silent) => {
+  const text = "1-1 内 日 厨房\n△她拿走钥匙。\n阿明：你别走！";
+  const checks = readthroughChecks(text, silent);
+  for (const check of checks) {
+    vi.mocked(chatCompletion).mockResolvedValueOnce("独立回执");
+    await generateReadthrough(check, config);
+  }
+  const calls = vi.mocked(chatCompletion).mock.calls;
+  expect(calls).toHaveLength(silent ? 1 : 2);
+  expect(calls[0][0]).toHaveLength(2);
+  expect(JSON.stringify(calls[0][0])).toContain("她拿走钥匙");
+  expect(JSON.stringify(calls[0][0])).not.toContain("你别走");
+  if (!silent) {
+    expect(calls[1][0]).toHaveLength(2);
+    expect(JSON.stringify(calls[1][0])).toContain("你别走");
+    expect(JSON.stringify(calls[1][0])).not.toMatch(/她拿走钥匙|独立回执/u);
+  }
+});
 
 it("正式骨架生成只把创作 Agent 原始规划作为待核对资料", () => {
   const ctx = context();

@@ -2486,6 +2486,29 @@ describe("主 Agent 对话衔接", () => {
   });
 });
 
+it("全量补图也核对已绑定的制作副本，来源冲突时不向出图服务报价", async () => {
+  mocks.readSeries.mockResolvedValue({
+    ...current,
+    series: { ...current.series, status: "completed", assetDecisions: [] },
+  });
+  mocks.assetPlan.mockResolvedValueOnce({
+    ready: false,
+    summary: "制作副本已变化",
+    selectedAssetIds: [],
+    decisions: [],
+  });
+  classify("asset_images", { scope: "all" });
+  const result = await send("全部共享资产都补图");
+  expect(mocks.assetPlan).toHaveBeenCalledWith(
+    "owner",
+    ready,
+    ["copy"],
+    expect.objectContaining({ action: "judge" })
+  );
+  expect(result.receipt.text).toContain("制作副本已变化");
+  expect(mocks.single).not.toHaveBeenCalled();
+});
+
 it("从当前制作副本重新提取。只有绑定计划编号的核价操作才能替换计划", async () => {
   mocks.readSeries.mockResolvedValue({
     ...current,
