@@ -1,5 +1,8 @@
 import { it, expect, vi } from "vitest";
-import { judgeTurnGoal } from "@/services/director/turn-goal";
+import {
+  goalWithoutScript,
+  judgeTurnGoal,
+} from "@/services/director/turn-goal";
 import { TruncatedOutputError } from "@/services/ai/errors";
 import { directorLoop, LoopBlocked } from "@/services/director-loop";
 const chat = vi.hoisted(() => vi.fn());
@@ -52,4 +55,30 @@ it("场次标题前的人物表不占场次，沿用正文真实编号", async (
   expect(scenes.map((s) => s.text).join("")).toBe(
     text.slice(text.indexOf("场1"))
   );
+});
+
+it("A-139 没有正文时修改整集等于写完整剧本，点名场次和选区不扩大", () => {
+  const goal = {
+    mode: "execute" as const,
+    scope: "revision" as const,
+    range: "episode" as const,
+    revisionAdvice: "儿子改成被外债逼迫",
+    doneWhen: "保存新稿",
+  };
+  expect(goalWithoutScript(goal, false)).toMatchObject({
+    mode: "execute",
+    scope: "writing",
+    range: undefined,
+    revisionAdvice: "儿子改成被外债逼迫",
+  });
+  expect(goalWithoutScript({ ...goal, range: "unclear" }, false).scope).toBe(
+    "writing"
+  );
+  for (const kept of [
+    goalWithoutScript(goal, true),
+    goalWithoutScript(goal, false, true),
+    goalWithoutScript({ ...goal, range: "scene", scene: 2 }, false),
+    goalWithoutScript({ ...goal, mode: "discuss" }, false),
+  ])
+    expect(kept.scope).toBe("revision");
 });

@@ -447,7 +447,10 @@ export interface WritingSnapshot {
 /** 本次完稿委托的创作要求，不代表作者对单条审核问题的选择。 */
 export type DirectorWritingGuidance = { instruction: string; advice: string };
 
+/** 已收到但不能用的回执，后台可带更正要求自动重试一次。 */
+export type WritingOutputRetry = "truncated" | "invalid_json";
 export interface WritingGenerationContext {
+  outputRetry?: WritingOutputRetry;
   scriptSupplement?: string[];
   scriptRewriteAdvice?: string[];
   separateEpisodeSteps?: boolean;

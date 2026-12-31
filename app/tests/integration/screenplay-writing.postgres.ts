@@ -5,6 +5,7 @@ import { parseWritingScriptDownload } from "@/lib/screenplay/script-file";
 import { readScreenplayStoryboardSource } from "@/lib/screenplay/storyboard-source";
 import { writingBaselineSettings } from "@/lib/screenplay/story-requirements";
 import { TimeoutAbortError } from "@/services/ai/abort";
+import { TruncatedOutputError } from "@/services/ai/errors";
 import { chatCompletion } from "@/services/ai";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -609,6 +610,75 @@ it("真实DB：满额参考资料可原子替换，旧版本冲突和越权不�
   expect(removed.settings.referenceIds).toEqual([second.id, third.id]);
   expect(removed.settings.referencePrimaryId).toBeUndefined();
 });
+const cut = () =>
+  new TruncatedOutputError({
+    finishReason: "length",
+    requestedMaxTokens: 24000,
+    partialContent: "残缺内容",
+  });
+it("A-134 真实DB：截断后自动精简重试一次，成功即保存并继续，两次回执和用量都保留", async () => {
+  const state = await workspace();
+  const queued = await queue(state.id, state.version);
+  const generate = vi.mocked(generateWritingArtifact);
+  generate.mockReset();
+  generate.mockRejectedValueOnce(cut()).mockResolvedValueOnce(draft);
+  expect(await runOneWritingJob(owner)).toBe(true);
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(generate.mock.calls[1][0].outputRetry).toBe("truncated");
+  const saved = await readWritingWorkspace(owner, state.id);
+  expect(saved.artifacts.find((a) => a.kind === "skeleton")?.text).toBe(
+    draft.text
+  );
+  expect(saved.error).toBeNull();
+  expect(saved.budgetUsed).toBe(state.budgetUsed + 2);
+  const attempts = await prisma.writingAttempt.findMany({
+    where: { jobId: queued.activeJob!.id },
+    orderBy: { number: "asc" },
+  });
+  expect(attempts).toMatchObject([
+    {
+      status: "RESPONSE_SAVED",
+      errorCode: "OUTPUT_TRUNCATED",
+      response: { finishReason: "length", partialChars: 4 },
+    },
+    { status: "RESPONSE_SAVED", errorCode: null },
+  ]);
+});
+it.each([
+  ["两次都失败", 5, [cut(), cut()], 2, "needs_review"],
+  ["额度只够一次", 1, [cut()], 1, "needs_review"],
+  ["超时", 5, [new TimeoutAbortError("timeout")], 1, "unknown"],
+  ["断线", 5, [new Error("connection closed")], 1, "unknown"],
+] as const)(
+  "A-135 A-136 真实DB：%s时停下，不发多余请求",
+  async (_, budgetLimit, errors, calls, status) => {
+    const state = await workspace();
+    await queue(state.id, state.version);
+    await prisma.writingWorkspace.update({
+      where: { id: state.id },
+      data: { budgetLimit: state.budgetUsed + budgetLimit },
+    });
+    const generate = vi.mocked(generateWritingArtifact);
+    generate.mockReset();
+    for (const error of errors) generate.mockRejectedValueOnce(error);
+    expect(await runOneWritingJob(owner)).toBe(true);
+    expect(generate).toHaveBeenCalledTimes(calls);
+    const stopped = await readWritingWorkspace(owner, state.id);
+    expect(stopped).toMatchObject({
+      status,
+      activeJob: null,
+      budgetUsed: state.budgetUsed + calls,
+    });
+    expect(!!stopped.error?.includes("已自动精简重试一次")).toBe(calls === 2);
+    if (status === "needs_review")
+      expect(stopped.error).toContain("达到输出上限");
+    // 结果未知会占住该账号的队列，核对后再跑下一例。
+    await prisma.writingJob.updateMany({
+      where: { workspaceId: state.id },
+      data: { status: "CANCELLED" },
+    });
+  }
+);
 it("真实DB：预算用尽时仍保存当前单元，不回滚已产生的模型结果", async () => {
   const w = await workspace();
   await startWritingJob(owner, w.id, {

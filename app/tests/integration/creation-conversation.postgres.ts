@@ -1476,13 +1476,13 @@ it("单集正文审核区分未知回执和截断，核对不重发，保留段�
   for (const partialContent of ["", "未完成的报告"]) {
     const saved = await latest();
     const review = await submit(saved.scriptReview!.version);
-    classify.mockRejectedValueOnce(
-      new TruncatedOutputError({
-        finishReason: "length",
-        requestedMaxTokens: 24000,
-        partialContent,
-      })
-    );
+    const truncated = new TruncatedOutputError({
+      finishReason: "length",
+      requestedMaxTokens: 24000,
+      partialContent,
+    });
+    // 自动精简重试一次仍截断才停下。
+    classify.mockRejectedValueOnce(truncated).mockRejectedValueOnce(truncated);
     expect(await runJob()).toBe(true);
     const attempt = await prisma.writingAttempt.findFirstOrThrow({
       where: { jobId: review.activeJob!.id },
@@ -1497,17 +1497,18 @@ it("单集正文审核区分未知回执和截断，核对不重发，保留段�
     const stopped = await latest();
     expect(stopped.scriptReview?.state).toBe("required");
     expect(stopped.text).toContain("达到输出上限");
+    expect(stopped.text).toContain("已自动精简重试一次");
     expect(stopped.clipQuestion).toEqual(q);
     expect(stopped.text).not.toContain("未完成的报告");
     expect(await runJob()).toBe(false);
   }
-  expect(classify).toHaveBeenCalledTimes(3);
+  expect(classify).toHaveBeenCalledTimes(5);
   expect(
     await prisma.writingReview.count({ where: { revisionId: q!.sourceId } })
   ).toBe(0);
   expect(
     await prisma.writingWorkspace.findUniqueOrThrow({ where: { id: ws } })
-  ).toMatchObject({ budgetUsed: 3, activeJobId: null });
+  ).toMatchObject({ budgetUsed: 5, activeJobId: null });
   expect(
     await prisma.timedStoryboardRevision.count({ where: { userId } })
   ).toBe(0);
@@ -1573,13 +1574,12 @@ it("单集画布续写按已确认需求接续，骨架审核截断可定位，�
       action: "review",
       artifactKind: "skeleton",
     });
-    classify.mockRejectedValueOnce(
-      new TruncatedOutputError({
-        finishReason: "length",
-        requestedMaxTokens: 24000,
-        partialContent: "",
-      })
-    );
+    const truncated = new TruncatedOutputError({
+      finishReason: "length",
+      requestedMaxTokens: 24000,
+      partialContent: "",
+    });
+    classify.mockRejectedValueOnce(truncated).mockRejectedValueOnce(truncated);
     expect(await runOneWritingJob(userId)).toBe(true);
     const after = await state();
     expect(after.status).toBe("needs_review");
@@ -1592,7 +1592,7 @@ it("单集画布续写按已确认需求接续，骨架审核截断可定位，�
       await prisma.writingAttempt.count({
         where: { job: { workspaceId: ws }, errorCode: "OUTPUT_TRUNCATED" },
       })
-    ).toBe(1);
+    ).toBe(2);
     expect(await prisma.writingJob.count({ where: { userId } })).toBe(2);
     await send("接着把剧本审修完成");
     const retryJob = (await state()).activeJob!;
@@ -1841,13 +1841,12 @@ it("单集画布续写按已确认需求接续，骨架审核截断可定位，�
     await control(resume.request!);
     const retry = (await state()).activeJob!;
     expect(retry.action).toBe("plan");
-    classify.mockRejectedValueOnce(
-      new TruncatedOutputError({
-        finishReason: "length",
-        requestedMaxTokens: 24000,
-        partialContent: "残缺规划",
-      })
-    );
+    const cutPlan = new TruncatedOutputError({
+      finishReason: "length",
+      requestedMaxTokens: 24000,
+      partialContent: "残缺规划",
+    });
+    classify.mockRejectedValueOnce(cutPlan).mockRejectedValueOnce(cutPlan);
     expect(await runOneWritingJob(userId)).toBe(true);
     const attempt = await prisma.writingAttempt.findFirstOrThrow({
       where: { jobId: retry.id },

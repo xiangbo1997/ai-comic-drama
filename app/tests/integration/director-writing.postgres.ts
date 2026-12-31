@@ -2360,6 +2360,36 @@ it("恢复旧需求审核只保存本版报告，确认后才开写", async () =
   expect((await state()).activeJob?.action).toBe("skeleton");
 });
 
+it("A-139 还没有正文时回答“整集”，进入写作，不重复追问范围", async () => {
+  const { read, send, state } = await showBrief();
+  expect((await state()).artifacts.some((a) => a.kind === "script")).toBe(
+    false
+  );
+  for (const [range, scene] of [
+    ["scene", 2],
+    ["episode", undefined],
+  ] as const) {
+    judge.mockResolvedValueOnce(
+      JSON.stringify({
+        mode: "execute",
+        scope: "revision",
+        range,
+        scene,
+        doneWhen: "改好这一集",
+      })
+    );
+    if (range === "episode")
+      classify.mockResolvedValueOnce(tool).mockResolvedValueOnce(finish);
+    await send({ message: scene ? "改第2场" : "整集" });
+    const last = (await read()).turns.at(-1)?.receipt;
+    if (scene) expect(JSON.stringify(last?.questions)).toContain("要改哪一场");
+    else {
+      expect(last?.questions).toBeUndefined();
+      expect(last?.writingJobId).toBeTruthy();
+      expect((await state()).activeJob).toBeTruthy();
+    }
+  }
+});
 it("审核收到空报告保持原稿和原委托，作者重新审核前不重复发起调用", async () => {
   const advice = "先让姐姐看一眼旧表";
   judge.mockResolvedValueOnce(
@@ -2378,11 +2408,13 @@ it("审核收到空报告保持原稿和原委托，作者重新审核前不重�
   await drain(userId, state, undefined, false, "plan");
   const before = await state();
   const jobId = before.activeJob!.id;
-  classify.mockResolvedValueOnce("");
+  classify.mockResolvedValueOnce("").mockResolvedValueOnce("");
   expect(await runOneWritingJob(userId)).toBe(true);
   const paused = await state();
   expect(paused.jobs[0].status).toBe("FAILED_CONTENT");
   expect(paused.error).toContain("空报告");
+  expect(paused.budgetUsed).toBe(before.budgetUsed + 2);
+  expect(await prisma.writingAttempt.count({ where: { jobId } })).toBe(2);
   expect(paused.activeJob).toBeNull();
   expect(await runOneWritingJob(userId)).toBe(false);
   expect(

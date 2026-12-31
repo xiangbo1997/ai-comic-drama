@@ -45,6 +45,27 @@ export const unavailableGoal: TurnGoal = {
   scope: "other",
   doneWhen: "照常回答，写作需另行确认。",
 };
+/**
+ * 还没有任何一集正文时，“修改整集”就是按已定需求写完整剧本。
+ * 点名某一场或选中几行仍按原范围确认。只改变目标，不增加授权。
+ */
+export function goalWithoutScript(
+  goal: TurnGoal,
+  hasScript: boolean,
+  selected = false
+): TurnGoal {
+  if (
+    hasScript ||
+    selected ||
+    goal.mode !== "execute" ||
+    goal.scope !== "revision" ||
+    goal.scene ||
+    goal.range === "scene" ||
+    goal.range === "lines"
+  )
+    return goal;
+  return { ...goal, scope: "writing", range: undefined };
+}
 export async function judgeTurnGoal(
   config: NonNullable<Awaited<ReturnType<typeof getUserLLMConfig>>>,
   context: unknown,

@@ -634,6 +634,7 @@ export function projectQualityReview({
   validation,
   rechecking,
   requireExactEvidence = false,
+  scriptIds = [],
 }: {
   output: QualityReviewOutput;
   beatReview?: NonNullable<WritingReview["quality"]>["beatReview"];
@@ -645,6 +646,8 @@ export function projectQualityReview({
   validation: WritingIssue[];
   rechecking: boolean;
   requireExactEvidence?: boolean;
+  /** 终审所核对的各集当前正文版本。 */
+  scriptIds?: string[];
 }) {
   const stage = finalReview ? "final_review" : target.kind;
   const inapplicable = stage === "idea" ? ideaInapplicable : {};
@@ -764,12 +767,25 @@ export function projectQualityReview({
       stage === "skeleton" &&
       raw.followUp &&
       (raw.priority === "P2" || raw.priority === "P3");
-    const status = followUp
-      ? "VERIFY_REQUIRED"
-      : raw.status === "FIX_REQUIRED" && !verifiedFix
-        ? "INSUFFICIENT_EVIDENCE"
-        : raw.status;
-    const missingAnchor = !followUp && status !== raw.status;
+    // 拍摄以已审正文为准。规划只是说法滞后时留作提醒，不能让正文跟着作废。
+    const planLagsScript =
+      finalReview &&
+      raw.scriptIsCorrect === true &&
+      raw.status === "FIX_REQUIRED" &&
+      raw.priority !== "P0" &&
+      verifiedFix &&
+      targetQuotes.length > 0 &&
+      verified.some(
+        (citation) =>
+          !isTarget(citation) && scriptIds.includes(citation.revisionId)
+      );
+    const status =
+      followUp || planLagsScript
+        ? "VERIFY_REQUIRED"
+        : raw.status === "FIX_REQUIRED" && !verifiedFix
+          ? "INSUFFICIENT_EVIDENCE"
+          : raw.status;
+    const missingAnchor = !followUp && !planLagsScript && status !== raw.status;
     const evidence =
       targetQuotes.length === 1
         ? targetQuotes[0].quote

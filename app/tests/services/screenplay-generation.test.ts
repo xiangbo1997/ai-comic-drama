@@ -1,6 +1,7 @@
 import { writingRepairRegressions } from "@/lib/screenplay/repair-regression";
 import { beforeEach, expect, it, vi } from "vitest";
 import { chatCompletion } from "@/services/ai";
+import { TruncatedOutputError } from "@/services/ai/errors";
 import { readthroughChecks } from "@/lib/screenplay/readthrough";
 import {
   formatWritingArtifact,
@@ -11,6 +12,7 @@ import {
   readWritingDraftResponse,
   WritingGenerationError,
   WritingRepairRegressionError,
+  writingOutputRetry,
 } from "@/services/screenplay/generation";
 import {
   defaultWritingSettings,
@@ -4216,3 +4218,59 @@ it.each(["新版", "平局", "额度不足", "换办法"] as const)(
     else expect(actual.comparison?.hold).toBeUndefined();
   }
 );
+
+it.each(["outline", "beats", "script"] as const)(
+  "A-133 %s 的输出上限跟随模型登记值，最高 24000",
+  async (kind) => {
+    for (const [maxOutputTokens, expected] of [
+      [64000, 24000],
+      [8192, 8192],
+      [undefined, 24000],
+    ] as const) {
+      const ctx = staged(kind);
+      ctx.action = kind;
+      vi.mocked(chatCompletion).mockReset();
+      vi.mocked(chatCompletion).mockResolvedValue("{}");
+      await expect(
+        generateWritingArtifact(ctx, { ...config, maxOutputTokens })
+      ).rejects.toThrow();
+      expect(vi.mocked(chatCompletion).mock.calls[0][1]?.maxTokens).toBe(
+        expected
+      );
+    }
+  }
+);
+it("A-134 A-135 自动重试带更正要求，不改动本阶段资料", async () => {
+  vi.mocked(chatCompletion).mockReset();
+  vi.mocked(chatCompletion).mockResolvedValue("{}");
+  for (const outputRetry of [undefined, "truncated", "invalid_json"] as const)
+    await expect(
+      generateWritingArtifact({ ...staged("beats"), outputRetry }, config)
+    ).rejects.toThrow();
+  const [first, shorter, json] = vi
+    .mocked(chatCompletion)
+    .mock.calls.map(([messages]) => messages);
+  expect(shorter[0].content).toBe(
+    first[0].content +
+      "\n上次输出到达长度上限，内容不完整。这次用短句精简，省去复述和重复说明，保留全部必需字段，返回一个完整的 JSON 对象。"
+  );
+  expect(json[0].content).toContain("上次返回的不是完整 JSON");
+  expect(shorter[1]).toEqual(first[1]);
+});
+it("A-136 只重试明确收到的坏回执，超时、断线和内容核验失败不重试", () => {
+  expect(
+    writingOutputRetry(
+      new TruncatedOutputError({ finishReason: "length", partialContent: "" })
+    )
+  ).toBe("truncated");
+  for (const issue of ["invalid_json", "empty_review"])
+    expect(
+      writingOutputRetry(new WritingGenerationError("", "", [issue]))
+    ).toBe("invalid_json");
+  for (const error of [
+    new Error("LLM chatCompletion timeout"),
+    new Error("connection closed"),
+    new WritingGenerationError("", "稿件", ["遗漏大纲事件"]),
+  ])
+    expect(writingOutputRetry(error)).toBeUndefined();
+});

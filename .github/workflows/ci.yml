@@ -54,6 +54,10 @@ jobs:
         working-directory: ./app
         run: pnpm format:check
 
+      # 视频审核、成片导出等测试会真实调用 ffmpeg / ffprobe
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Test
         working-directory: ./app
         run: pnpm test

@@ -1035,3 +1035,70 @@ describe("short drama review stage applicability", () => {
     expect(project(report, "idea", true).status).toBe("unknown");
   });
 });
+
+it.each([
+  ["两处原句齐全", {}, "pass"],
+  ["没有标明正文正确", { scriptIsCorrect: undefined }, "needs_review"],
+  ["属于 P0", { priority: "P0" as const }, "needs_review"],
+  ["只引规划", { evidence: "plan" }, "needs_review"],
+  ["正文引文对不上", { evidence: "wrong" }, "unknown"],
+])("A-137 A-138 终审以正文为准：%s", (_, change, expected) => {
+  const plan = { ...target, kind: "plan" as const };
+  const line = "△她摩挲婚戒，慢慢摘下。";
+  const planQuote = { revisionId: plan.revisionId, quote };
+  const scriptQuote = { revisionId: "script-1", episode: 1, quote: line };
+  const { evidence, ...rest } = change as {
+    evidence?: string;
+    priority?: "P0";
+    scriptIsCorrect?: boolean;
+  };
+  const raw = output();
+  raw.coveredEpisodes = [1];
+  raw.issues = [
+    {
+      dimensionKey: "continuity",
+      priority: "P1",
+      status: "FIX_REQUIRED",
+      location: "规划 ev6",
+      episodes: [1],
+      evidence:
+        evidence === "plan"
+          ? [planQuote]
+          : evidence === "wrong"
+            ? [planQuote, { ...scriptQuote, quote: "正文没有这句" }]
+            : [planQuote, scriptQuote],
+      message: "规划提前出现空指",
+      why: "正文先摩挲再摘戒",
+      impact: "规划说法滞后",
+      proposedChange: "规划同步正文",
+      crossEpisode: false,
+      acceptance: "说法一致",
+      scriptIsCorrect: true,
+      ...rest,
+    },
+  ];
+  const result = projectQualityReview({
+    output: raw,
+    target: plan,
+    sources: [
+      { id: plan.revisionId, text: [quote] },
+      { id: "script-1", episode: 1, text: [line] },
+    ],
+    scriptIds: ["script-1"],
+    expectedEpisodes: [1],
+    availableEpisodes: [1],
+    finalReview: true,
+    validation: [],
+    rechecking: false,
+  });
+  expect(result.status).toBe(expected);
+  if (expected !== "pass") return;
+  expect(result.quality?.nextStage).toBe("ready_with_verification");
+  expect(result.issues[0]).toMatchObject({
+    status: "VERIFY_REQUIRED",
+    severity: "suggestion",
+    message: "规划提前出现空指",
+    proposedChange: "规划同步正文",
+  });
+  expect(result.quality?.repairOrder).toEqual([]);
+});
