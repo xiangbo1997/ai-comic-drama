@@ -416,16 +416,16 @@ for (const width of [375, 1440])
       await expect(
         log.getByRole("link", { name: "查看骨架与人物" })
       ).toHaveAttribute("href", "/screenplays/draft?stage=skeleton");
-      await expect(
-        page.getByRole("button", { name: "修订骨架并继续写作" })
-      ).toBeEnabled();
+      const progress = page.getByRole("region", { name: "剧本进度与选择" });
+      const go = progress.getByRole("button", { name: "继续", exact: true });
+      await expect(progress).toContainText("接下来修订骨架，再自动复审");
+      await expect(go).toBeEnabled();
       data.writingNotice.request!.candidateId = "candidate-1";
       data.writingNotice.request!.candidateReviewId = "report-2";
       data.writingNotice.stage = "skeleton";
       await page.reload();
-      await expect(
-        page.getByRole("button", { name: "按复审意见修订并继续写作" })
-      ).toBeEnabled();
+      await expect(progress).toContainText("接下来按复审意见修订骨架");
+      await expect(go).toBeEnabled();
       await expect(page.getByRole("button", { name: "重新审核" })).toHaveCount(
         0
       );
@@ -464,9 +464,12 @@ for (const width of [375, 1440])
         await expect(
           log.getByRole("link", { name: "核对故事需求" })
         ).toHaveCount(0);
-        const resume = page.getByRole("button", { name: "恢复报告并继续写作" });
-        if (stage === "review") await expect(resume).toHaveCount(0);
-        else await expect(resume).toBeEnabled();
+        await expect(go).toBeEnabled();
+        await expect(progress).toContainText(
+          stage === "review"
+            ? "接下来保存已返回的审核报告。不使用文字调用"
+            : "接下来恢复审核报告，再继续写作"
+        );
         await expect(
           page.getByRole("button", { name: "重新审核" })
         ).toHaveCount(0);
@@ -487,12 +490,9 @@ for (const width of [375, 1440])
         },
       };
       await page.reload();
-      await expect(
-        page.getByRole("button", { name: "修订全剧规划并继续写作" })
-      ).toBeEnabled();
-      await expect(
-        page.getByRole("button", { name: "修订骨架并继续写作" })
-      ).toHaveCount(0);
+      await expect(go).toBeEnabled();
+      await expect(progress).toContainText("接下来修订全剧规划，再自动复审");
+      await expect(progress).not.toContainText("修订骨架");
       await expect(
         log.getByRole("link", { name: "查看全剧规划" })
       ).toHaveAttribute("href", "/screenplays/draft?stage=plan");
@@ -513,14 +513,11 @@ for (const width of [375, 1440])
         },
       };
       await page.reload();
-      await expect(
-        page.getByRole("button", { name: "继续写分集大纲" })
-      ).toBeEnabled();
-      await expect(
-        page.getByRole("button", {
-          name: /重新审核全剧规划|修订骨架并继续写作|恢复报告并继续写作/,
-        })
-      ).toHaveCount(0);
+      await expect(go).toBeEnabled();
+      await expect(progress).toContainText("接下来写分集大纲");
+      await expect(progress).not.toContainText(
+        /重新审核全剧规划|修订骨架|恢复审核报告/
+      );
       data.writingNotice = {
         stage: "script",
         title: "单集剧本待继续",
@@ -545,9 +542,27 @@ for (const width of [375, 1440])
       };
       await page.reload();
       const panel = page.getByRole("region", { name: "剧本进度与选择" });
+      await expect(go).toBeEnabled();
+      await expect(panel).toContainText("接下来写正文");
+      // A-158、A-159、A-160 先给成果，再说停下原因和下一步。
+      data.writingNotice.saved = {
+        text: "已写好骨架与人物、全剧规划、分集大纲、节拍",
+        link: "查看已写内容",
+        href: "/screenplays/draft?stage=script",
+      };
+      data.writingNotice.stopReason = "节拍，文字调用额度用完";
+      await page.reload();
       await expect(
-        panel.getByRole("button", { name: "继续写正文" })
-      ).toBeEnabled();
+        panel.getByRole("link", { name: "查看已写内容" })
+      ).toHaveAttribute("href", "/screenplays/draft?stage=script");
+      await expect(panel).toContainText(/^已写好骨架与人物/);
+      await expect(panel).toContainText("停下原因：节拍，文字调用额度用完");
+      await expect(go).toBeInViewport();
+      await expect(go).toHaveAccessibleDescription(/接下来写正文/);
+      if (process.env.SHOT_DIR)
+        await page.screenshot({
+          path: `${process.env.SHOT_DIR}/notice-${width}.png`,
+        });
       await panel.getByRole("button", { name: "查看审核详情" }).click();
       await expect(panel).toContainText("保留还表后的停顿");
       for (const mode of ["reuse", "rewrite"] as const) {
@@ -573,17 +588,19 @@ for (const width of [375, 1440])
           },
         };
         await page.reload();
-        const action = panel.getByRole("button", {
-          name:
-            mode === "reuse" ? "保存已有正文并继续审核" : "重写本集正文并继续",
-        });
+        const action = go;
+        await expect(panel).toContainText(
+          mode === "reuse"
+            ? "接下来保存已有正文，再审核"
+            : "接下来重写本集正文，再审核"
+        );
         await expect(action).toBeInViewport();
         await expect(action).toBeEnabled();
         await expect(log).toContainText(
           mode === "reuse" ? "已收到正文，待保存" : "正文待修正"
         );
         await expect(log).not.toContainText("尚未生成正文");
-        await expect(panel).not.toContainText("恢复报告");
+        await expect(panel).not.toContainText("恢复审核报告");
         data.writingNotice = {
           stage: "script",
           scriptReceipt: mode,
@@ -610,12 +627,9 @@ for (const width of [375, 1440])
         },
       };
       await page.reload();
-      await expect(
-        page.getByRole("button", { name: "重新审核全剧规划并继续写作" })
-      ).toBeEnabled();
-      await expect(
-        page.getByRole("button", { name: "恢复报告并继续写作" })
-      ).toHaveCount(0);
+      await expect(go).toBeEnabled();
+      await expect(progress).toContainText("接下来重新审核全剧规划");
+      await expect(progress).not.toContainText("恢复审核报告");
       data.writingNotice = {
         stage: "plan",
         title: "正在修订全剧规划",
@@ -626,9 +640,7 @@ for (const width of [375, 1440])
       await expect(
         page.getByRole("button", { name: "正在修订全剧规划…" })
       ).toBeDisabled();
-      await expect(
-        page.getByRole("button", { name: "恢复报告并继续写作" })
-      ).toHaveCount(0);
+      await expect(go).toHaveCount(0);
     }
   );
 
@@ -822,7 +834,7 @@ for (const width of [375, 1440])
       await page.goto("/creation-conversation.html");
       const panel = page.getByRole("region", { name: "剧本进度与选择" });
       const submit = panel.getByRole("button", {
-        name: "补评正文并继续写作",
+        name: "继续",
         exact: true,
       });
       const busy = panel.getByRole("button", { name: "正在补评正文…" });
@@ -837,7 +849,7 @@ for (const width of [375, 1440])
       await expect(panel).toContainText("保留父亲接表后的停顿");
       await submit.click();
       await expect(
-        panel.getByRole("button", { name: "正在提交正文补评…" })
+        panel.getByRole("button", { name: "正在继续…" })
       ).toBeDisabled();
       finish();
       await expect(busy).toBeDisabled();
@@ -897,10 +909,8 @@ for (const width of [375, 1440])
         request: { ...action, jobId: "recheck-failed", version: 27 },
       };
       await page.reload();
-      await expect(
-        panel.getByRole("button", { name: "重试补评正文并继续写作" })
-      ).toBeInViewport();
-      await expect(submit).toHaveCount(0);
+      await expect(panel).toContainText("接下来重试补评正文");
+      await expect(submit).toBeInViewport();
       await expect(panel).not.toContainText("修订骨架");
       expect(posts).toBe(1);
     }

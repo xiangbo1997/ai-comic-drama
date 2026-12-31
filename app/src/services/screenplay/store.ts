@@ -1,3 +1,5 @@
+import { readWritingStop } from "@/lib/screenplay/stop-reason";
+import { recordWritingStop } from "./stop-record";
 import {
   selectWritingSkills,
   skillVersions,
@@ -482,6 +484,9 @@ const jobSnapshot = ({
   ...(readWritingRevisionJob(snapshot ?? null).plannedRepair
     ? { plannedRepair: true }
     : {}),
+  ...(readWritingStop(jsonObject(snapshot ?? null).stop) && {
+    stop: readWritingStop(jsonObject(snapshot ?? null).stop),
+  }),
   action: job.action as WritingJobSnapshot["action"],
   artifactKind: job.artifactKind as WritingArtifactKind,
   createdAt: job.createdAt.toISOString(),
@@ -4134,6 +4139,10 @@ export async function pauseWritingWorkspace(
         error: null,
       },
     });
+    const stopped = await tx.writingJob.findFirst({
+      where: { workspaceId: id, status: { in: liveJobs } },
+      orderBy: { createdAt: "desc" },
+    });
     await tx.writingJob.updateMany({
       where: { workspaceId: id, status: { in: liveJobs } },
       data: { stopRequestedAt: new Date() },
@@ -4142,7 +4151,10 @@ export async function pauseWritingWorkspace(
       where: { workspaceId: id, status: "QUEUED" },
       data: { status: "CANCELLED" },
     });
-    return snapshotWritingWorkspace(tx, userId, id);
+    const paused = await snapshotWritingWorkspace(tx, userId, id);
+    return stopped
+      ? recordWritingStop(tx, paused, stopped, "author_paused")
+      : paused;
   });
 }
 export async function resumeWritingWorkspace(

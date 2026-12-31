@@ -11,6 +11,8 @@
 | 存储     | 生产已配 R2；`public/uploads` 里还有历史遗留文件                      |
 | 部署方式 | 开发机执行 `deploy.sh`（rsync + 远端构建重启 + 健康检查）             |
 
+> 系统组成、环境变量、手动切换步骤和故障排查，见[创作智能体主文档](<../../docs/创作Agent-完整开发说明 (3).md>)第 17 节。改了写作代码，网页和剧本后台都要重新构建并重启。
+
 ## 文件清单
 
 | 文件                     | 用途                                                    |
@@ -43,7 +45,7 @@ DRY_RUN=1 bash app/deploy/deploy.sh
 2. 远端 `pnpm install --frozen-lockfile`
 3. `SCHEMA_CHANGED=1` 时 `npx prisma db push`（本服务器无 migrate 历史，用 db push 部署）
 4. `pnpm db:generate` → `pnpm build`
-5. 已部署的资产服务负责执行视频画板任务。发布时用同一份源码执行 `pnpm build:asset-worker`、自检并重启资产服务，再重启 `ai-comic-drama.service`。若已安装的资产服务异常停止，应先排障。手动发布或回滚也需同步核对这两个程序。
+5. 剧本后台负责写作，资产后台负责出图和视频。发布时用同一份源码构建、自检并重启这两个后台，再重启 `ai-comic-drama.service`。已安装的后台若异常停止，应先排障。手动发布或回滚也需同步核对这三个程序。
 6. 轮询 `http://127.0.0.1:3100/api/health`，60s 内不健康即退出码非 0。若本机是 git 工作区，脚本还会把健康回执中的 `commit` 与本次同步的版本逐字核对，旧构建即使健康也会让发布失败。
 
 > `.env.local` 只在服务器上维护（含生产密钥），rsync 明确排除，不会被开发机覆盖。
