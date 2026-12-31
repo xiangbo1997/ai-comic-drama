@@ -3573,5 +3573,5 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 ## 2026-12-31 正文独立读演完整链路修复
 
 - 目标：按主文档 A-130 修复正文主审核成功、独立读演失败时的证据提取、审核持久化、重试入口、预算文案和恢复状态。
-- 顺序：先写回归测试，再改 `quality-review.ts`、`worker.ts`、`creation-conversation.ts` 与必要的请求类型，更新主文档和操作记录，运行定向单测、PostgreSQL、lint、构建与发布验证。
-- 约束：保留原稿、主审核回执和历史失败任务，不重新调用真实模型替用户验证，不修改生产作品数据。
+- 顺序：先写回归测试，再改 `quality-review.ts`、`worker.ts`、`creation-conversation.ts` 与必要的请求类型，更新主文档和操作记录，运行定向单测、PostgreSQL、lint、构建与发布验证。已完成。
+- 约束：保留原稿、主审核回执和历史失败任务，不重新调用真实模型替用户验证，不修改生产作品数据。已遵守。
