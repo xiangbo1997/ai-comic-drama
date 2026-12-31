@@ -116,7 +116,8 @@ async function lastFrame(video: Buffer) {
         "-y",
         frame,
       ]);
-    await decode(true);
+    // 末秒没有画面时，FFmpeg 6 正常退出但不出图，FFmpeg 8 会报错退出。两种情况都改走完整解码。
+    await decode(true).catch(() => rm(frame, { force: true }));
     // 容器末秒有可能只剩音轨。这时顺序读视频轨道，保留最后一个有效画面。
     const jpeg = await readFile(frame).catch(
       async (error: NodeJS.ErrnoException) => {
