@@ -235,7 +235,7 @@ fi
 if [ "$new_schema" != "$live_schema" ]; then
   log "备份数据库，然后同步结构"
   APP_DIR="$LIVE_APP" bash deploy/backup.sh
-  pnpm db:push
+  pnpm db:migrate sync
   printf '%s\n' "$new_schema" >"$SCHEMA_FILE"
 fi
 # 自检会查数据库，要放在同步结构之后。

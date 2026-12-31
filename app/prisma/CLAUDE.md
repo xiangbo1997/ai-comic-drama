@@ -101,12 +101,13 @@ erDiagram
 ```bash
 pnpm db:generate   # 生成 Prisma Client（prisma generate）
 pnpm db:seed       # 运行 seed 脚本
-pnpm db:push       # 同步 schema，再执行补充 SQL
+pnpm db:push       # 开发库同步 schema，再执行补充 SQL
+pnpm db:migrate    # 结构版本：new / rehearse / check / adopt / up / down
 ```
 
 ## 扩展点 / 常见坑
 
-- **改表方法**：改 `schema.prisma` 后运行 `pnpm db:push`。只能用 SQL 表达的索引和表写进 SQL 文件，并加到 `scripts/db-push.mjs`。空库不能用 `prisma migrate deploy` 建成。
+- **改表方法**：改 `schema.prisma` 后运行 `pnpm db:migrate new <名称>` 生成升级和回退 SQL，步骤见 `docs/modules/02-data-model.md`。`migrations/` 是历史存档，不再新增。
 - **枚举扩展**：Prisma 枚举（`ProjectStatus` / `OrderStatus` …）扩值需要 `migrate`；避免直接改字面量破坏旧数据。
 - **JSON 字段**：`artifacts / config / output / extraConfig` 使用 `Prisma.InputJsonValue`；写入时必要 `JSON.parse(JSON.stringify(obj))` 保证 Date/Buffer 等被序列化。
 - **选择向量列**：`CharacterFaceEmbedding.embedding: Float[]`（Prisma 7 + PostgreSQL 的 `double precision[]`），不是 pgvector；若要相似度近邻检索需要在应用层做/迁移到 pgvector。

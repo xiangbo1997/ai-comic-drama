@@ -9,13 +9,13 @@ import { EXTERNAL_TABLES } from "./prisma/external-tables";
 // 再加载 .env 兜底。否则 prisma CLI（db push / generate）只读 .env，在仅配了
 // .env.local 的环境（如线上服务器）会因 DATABASE_URL 缺失而失败。
 // 文件不存在时 dotenv 静默跳过，CI（用注入的环境变量）不受影响。
-loadEnv({ path: ".env.local" });
-loadEnv(); // .env 兜底
+loadEnv({ path: ".env.local", quiet: true });
+loadEnv({ quiet: true }); // .env 兜底
 
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
-    path: "prisma/migrations",
+    path: "prisma/migrate",
   },
   // 画板与导演的部分表由补充 SQL 管理。不登记的话，db push 会把它们当作多余的表删掉。
   experimental: { externalTables: true },
