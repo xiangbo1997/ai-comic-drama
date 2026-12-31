@@ -11,6 +11,7 @@
  *        拖慢 admin/metrics 的 groupBy 全表扫。
  *   ② 过期未支付订单（PENDING 且 createdAt 超 24h）置 EXPIRED
  *      ——订单无支付超时机制，PENDING 会永久堆积。
+ *      同时把到期的会员置 EXPIRED。
  *   ③ 主动回收僵尸：updatedAt 超阈值仍 PROCESSING 的 GenerationTask + 关联
  *      Scene，以及 RUNNING 的 WorkflowRun，置 FAILED。此前僵尸回收全是「惰性」
  *      （只在有人轮询时触发），关页面的任务永久 PROCESSING → 分镜永久「生成中」
@@ -29,6 +30,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveAdmin, type AdminUser } from "@/lib/admin";
 import { writeAuditLog, requestIp } from "@/lib/admin-audit";
+import { expireSubscriptions } from "@/lib/subscription";
 import { createLogger } from "@/lib/logger";
 import { recycleStaleGenerationTask } from "@/services/generation/jobs/recycle";
 import { pruneSceneAttempts } from "@/lib/cleanup/attempt-retention";
@@ -105,6 +107,9 @@ export async function POST(request: NextRequest) {
       data: { status: "EXPIRED" },
     });
 
+    // 到期的会员改状态；页面读取本来就以到期时间为准，这里让后台统计一致
+    const expiredSubscriptions = await expireSubscriptions(prisma);
+
     // ③ 主动回收僵尸：GenerationTask + 关联 Scene 三态 + WorkflowRun
     const zombieCandidates = await prisma.generationTask.findMany({
       where: { status: "PROCESSING", updatedAt: { lt: zombieCutoff } },
@@ -145,6 +150,7 @@ export async function POST(request: NextRequest) {
       deletedTasks,
       deletedWorkflows: deletedWorkflows.count,
       expiredOrders: expiredOrders.count,
+      expiredSubscriptions,
       recycledZombieTasks,
       recycledZombieWorkflows: zombieWorkflows.count,
       prunedAttempts: pruned?.deletedAttempts ?? 0,

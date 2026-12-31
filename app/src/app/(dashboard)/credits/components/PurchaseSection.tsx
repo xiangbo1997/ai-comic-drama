@@ -68,7 +68,7 @@ export function PurchaseSection({ onPurchase }: PurchaseSectionProps) {
       </div>
 
       {/* Subscription Plans */}
-      <div className="mb-8">
+      <div id="membership-plans" className="mb-8 scroll-mt-20">
         <h2 className="mb-4 text-lg font-semibold">会员订阅</h2>
         <div className="grid gap-4 md:grid-cols-2">
           {MONTHLY_PLANS.map((plan) => (

@@ -4,6 +4,16 @@ import {
   summarizeProjectStages,
 } from "@/lib/project-overview";
 
+const noDetail = {
+  typeLabel: null,
+  model: null,
+  createdAt: null,
+  completedAt: null,
+  cost: null,
+  durationMs: null,
+  durationIncludesQueue: false,
+};
+
 describe("项目阶段总览", () => {
   it("按阶段报告聚合完成数、阻塞数、过期数和下一步", () => {
     const result = summarizeProjectStages([
@@ -84,6 +94,7 @@ describe("项目阶段总览", () => {
           mayHaveCharged: null,
           nextAction: "核对原任务",
           updatedAt: null,
+          ...noDetail,
         },
         {
           source: "writing",
@@ -97,6 +108,7 @@ describe("项目阶段总览", () => {
           mayHaveCharged: false,
           nextAction: "重试当前任务",
           updatedAt: null,
+          ...noDetail,
         },
       ],
       preflight: {

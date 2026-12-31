@@ -272,7 +272,17 @@ export async function POST(request: NextRequest) {
       data: {
         type: "AUDIO_GENERATE",
         status: "PROCESSING",
-        input: { userId, text, voiceId, speed, kind },
+        input: {
+          userId,
+          text,
+          voiceId,
+          speed,
+          kind,
+          ...(ttsConfig?.model && {
+            model: ttsConfig.model,
+            protocol: ttsConfig.protocol,
+          }),
+        },
         projectId,
         sceneId,
         cost,

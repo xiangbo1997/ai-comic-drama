@@ -110,6 +110,7 @@ export async function POST(
     return NextResponse.json({
       status: outcome.status,
       clawedBack: outcome.clawedBack ?? 0,
+      subscription: outcome.subscription ?? null,
       order: updated
         ? { ...updated, amount: serializeAmount(updated.amount) }
         : null,

@@ -73,6 +73,7 @@ import {
   createGenerationJob,
   claimGenerationJob,
   assertGenerationOwnership,
+  recordGenerationModel,
 } from "./operation";
 import {
   GenerationJobError,
@@ -254,6 +255,7 @@ export async function submitImageJob(
       }
       // 获取用户的图像生成配置
       const imageConfig = await getUserImageConfig(userId, imageConfigId);
+      await recordGenerationModel(task.id, imageConfig);
       const llmConfig = await getUserLLMConfig(userId, options.llmConfigId);
 
       if (imageConfigId && !imageConfig) {

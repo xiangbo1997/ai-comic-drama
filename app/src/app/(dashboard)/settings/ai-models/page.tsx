@@ -7,6 +7,7 @@ import type { AIProvider, UserConfig } from "./components/types";
 import { categoryIcons, categoryLabels } from "./components/types";
 import { ProviderCard } from "./components/ProviderCard";
 import { ConfigDialog } from "./components/ConfigDialog";
+import { ModelMetrics } from "@/components/ai-models/model-metrics";
 import { PreferenceSettings } from "./components/PreferenceSettings";
 import { CustomProviderDialog } from "./components/CustomProviderDialog";
 import { ErrorState, LoadingState } from "@/components/ui/query-state";
@@ -235,6 +236,10 @@ export default function AIModelsPage() {
             </button>
           </div>
         ))}
+
+      {["IMAGE", "VIDEO", "TTS"].includes(activeCategory) && (
+        <ModelMetrics key={activeCategory} category={activeCategory} />
+      )}
 
       {activeCategory !== "SEARCH" && preference && (
         <div className="bg-card mt-8 rounded-xl p-6">

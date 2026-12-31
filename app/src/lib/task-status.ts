@@ -51,6 +51,13 @@ export interface TaskStatusInput {
   retryable?: boolean | null;
   mayHaveCharged?: boolean | null;
   updatedAt?: Date | string | null;
+  typeLabel?: string | null;
+  model?: string | null;
+  createdAt?: Date | string | null;
+  startedAt?: Date | string | null;
+  completedAt?: Date | string | null;
+  /** 预计或实扣的积分；没有记录时为 null，不写成 0。 */
+  cost?: number | null;
 }
 
 export interface TaskStatusProjection {
@@ -65,6 +72,15 @@ export interface TaskStatusProjection {
   mayHaveCharged: boolean | null;
   nextAction: string;
   updatedAt: string | null;
+  typeLabel: string | null;
+  model: string | null;
+  createdAt: string | null;
+  completedAt: string | null;
+  cost: number | null;
+  /** 毫秒。没有结束时间时为 null。 */
+  durationMs: number | null;
+  /** 没有开始时间时从提交算起，耗时里含排队。 */
+  durationIncludesQueue: boolean;
 }
 
 const NORMALIZED_STATUS: Record<string, TaskStatus> = {
@@ -190,6 +206,13 @@ export function projectTaskStatus(
   if (status === "CANCELED") nextAction = "重新安排任务";
   if (status === "SUCCEEDED") nextAction = "查看结果";
 
+  const createdAt = normalizeDate(input.createdAt);
+  const startedAt = normalizeDate(input.startedAt);
+  const completedAt = normalizeDate(input.completedAt);
+  const from = startedAt ?? createdAt;
+  const elapsed =
+    from && completedAt ? Date.parse(completedAt) - Date.parse(from) : -1;
+
   return {
     source: input.source,
     id: input.id,
@@ -202,5 +225,12 @@ export function projectTaskStatus(
     mayHaveCharged,
     nextAction,
     updatedAt: normalizeDate(input.updatedAt),
+    typeLabel: input.typeLabel ?? null,
+    model: input.model || null,
+    createdAt,
+    completedAt,
+    cost: input.cost ?? null,
+    durationMs: elapsed >= 0 ? elapsed : null,
+    durationIncludesQueue: elapsed >= 0 && !startedAt,
   };
 }

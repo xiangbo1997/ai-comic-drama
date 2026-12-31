@@ -18,6 +18,7 @@ import { useSession } from "next-auth/react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 import { adminFetch } from "@/lib/admin-client";
 
 import { AdminPageHeader } from "../components/AdminPageHeader";
@@ -37,6 +38,7 @@ import {
 const PAGE_SIZE = 30;
 
 export default function AdminOrdersPage() {
+  const toast = useToast();
   const { data: session } = useSession();
   const isSuperAdmin = session?.user?.role === "SUPER_ADMIN";
   const queryClient = useQueryClient();
@@ -116,17 +118,22 @@ export default function AdminOrdersPage() {
 
   const refundMutation = useMutation({
     mutationFn: (vars: { id: string; reason: string }) =>
-      adminFetch<{ status: string; clawedBack: number }>(
-        `/api/admin/orders/${vars.id}/refund`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            reason: vars.reason,
-            deductCredits: refundDeduct,
-          }),
-        }
-      ),
-    onSuccess: () => {
+      adminFetch<{
+        status: string;
+        clawedBack: number;
+        subscription: "cancelled" | "manual" | null;
+      }>(`/api/admin/orders/${vars.id}/refund`, {
+        method: "POST",
+        body: JSON.stringify({
+          reason: vars.reason,
+          deductCredits: refundDeduct,
+        }),
+      }),
+    onSuccess: (result) => {
+      if (result.subscription === "manual")
+        toast.warning(
+          "订单已退款，但没有找到唯一对应的会员记录，请人工核对该用户的会员状态。"
+        );
       void queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
       void queryClient.invalidateQueries({ queryKey: ["admin-order-detail"] });
     },
@@ -443,6 +450,9 @@ export default function AdminOrdersPage() {
                 同时扣回 {refundTarget?.credits} 积分（余额不足时只扣现有部分）
               </label>
             </span>
+            {refundTarget?.type === "SUBSCRIPTION" && (
+              <span className="mt-2 block">对应的会员会同时取消。</span>
+            )}
           </span>
         }
         confirmText="确认退款"
