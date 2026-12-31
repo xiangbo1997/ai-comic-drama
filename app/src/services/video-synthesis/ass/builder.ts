@@ -25,6 +25,7 @@ import {
 import {
   disclosureAssPos,
   disclosureTimeWindow,
+  disclosureFontPx,
   type ResolvedAiDisclosure,
 } from "@/lib/ai-disclosure";
 
@@ -189,8 +190,9 @@ export function buildAssHeader(
   // Alignment 写 7 仅作缺省，逐事件 \an + \pos 会覆盖。
   const disclosureStyle = disclosure
     ? (() => {
-        const size = resolveSubtitleFontPx(
-          s.fontSize * disclosure.fontScale,
+        const size = disclosureFontPx(
+          resolveSubtitleFontPx(s.fontSize * disclosure.fontScale, height),
+          width,
           height
         );
         const alpha = opacityToAssAlpha(disclosure.opacity);

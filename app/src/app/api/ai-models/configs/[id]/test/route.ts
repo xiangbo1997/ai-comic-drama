@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
+import { issueTestProof } from "@/lib/config-test-proof";
 import { prisma } from "@/lib/prisma";
 import { decrypt, decryptExtraConfig } from "@/lib/encryption";
 import { AI_PROVIDER_PROTOCOLS } from "@/types/ai";
@@ -216,6 +217,18 @@ export async function POST(
           ? " 配置已变化，此次结果未标记为当前配置通过，请重新测试。"
           : ""),
       verificationStored,
+      testProof:
+        testResult.success && !testsSavedConfig
+          ? issueTestProof({
+              userId: session.user.id,
+              providerId: config.providerId,
+              apiKey,
+              baseUrl: effectiveBaseUrl,
+              apiProtocol,
+              model: effectiveModelId,
+              extraConfig,
+            })
+          : undefined,
       errorCode: testResult.errorCode,
       errorType: testResult.errorType,
       suggestion: testResult.suggestion,

@@ -996,6 +996,34 @@ export function VideoQualityPanel({
                               </select>
                             </label>
                           ))}
+                          {reviewFields.some((f) => !draft.checks[f.key]) && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="sm:col-span-2 sm:justify-self-start"
+                              onClick={() =>
+                                patch({
+                                  checks: Object.fromEntries(
+                                    reviewFields.map((f) => [
+                                      f.key,
+                                      draft.checks[f.key] || "pass",
+                                    ])
+                                  ),
+                                  at:
+                                    draft.at ||
+                                    (player.current?.currentTime ?? 0).toFixed(
+                                      3
+                                    ),
+                                  note:
+                                    draft.note ||
+                                    "已完整看片，未发现其他问题。",
+                                })
+                              }
+                            >
+                              我已看完整段，其余项填“通过”
+                            </Button>
+                          )}
                           <label className="flex items-center gap-2">
                             证据秒数
                             <input

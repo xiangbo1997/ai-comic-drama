@@ -108,8 +108,10 @@ public/bgm/**/*.mp3
 *.wav.tmp
 .ace-tool/
 
-# 部署时注入的构建版本（deploy.sh 在 rsync 前写入，供 /api/health 回报）
+# 发布脚本写入的版本、数据库结构和发布清单（清单另有一份在 status/ 入库）
 app/.git-commit
+app/.schema-hash
+app/.release.json
 
 # codegraph 本地索引产物
 .codegraph/

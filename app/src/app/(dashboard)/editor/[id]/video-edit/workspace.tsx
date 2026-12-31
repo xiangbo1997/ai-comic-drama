@@ -220,16 +220,17 @@ function ClipForm({
         >
           {recognizing ? "正在识别字幕…" : "识别本片段字幕"}
         </Button>
-        {clip.subtitleText !== undefined && (
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={busy || dirty}
-            onClick={() => save(null)}
-          >
-            恢复台词字幕
-          </Button>
-        )}
+        {clip.subtitleText !== undefined &&
+          (clip.dialogue || clip.narration) && (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy || dirty}
+              onClick={() => save(null)}
+            >
+              恢复台词字幕
+            </Button>
+          )}
       </div>
       <p className="text-muted-foreground text-xs">
         {!hasSound
@@ -1001,6 +1002,10 @@ export function VideoEditWorkspace({
           projectId={projectId}
           videoEditVersion={version}
           videoEditScope={videoEditScope}
+          plannedDurationSec={clips.reduce(
+            (total, item) => total + videoEditDuration(item),
+            0
+          )}
           onClose={() => setExportOpen(false)}
           onExport={(options) =>
             void handleExport({

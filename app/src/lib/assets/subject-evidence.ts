@@ -11,7 +11,15 @@ const period =
 
 // 仅移除独立的场记时段，空间方位、楼层、门内外等仍是场景名的一部分。
 export function locationIdentity(raw: string) {
-  const value = raw.normalize("NFKC").trim();
+  // “夜 内 客厅”和“内 夜 客厅”都是常见写法，先统一成内外在前。
+  const value = raw
+    .normalize("NFKC")
+    .trim()
+    .replace(
+      /^([^\s]+)\s+(内外|内\/外|内|外|int\.?|ext\.?)\s+(?=\S)/iu,
+      (all, time: string, side: string) =>
+        period.test(time) ? `${side} ${time} ` : all
+    );
   const heading = value.match(
     /^(?:内外|内\/外|内|外|int\.?|ext\.?)\s+([^\s]+)\s+(.+)$/iu
   );

@@ -136,7 +136,7 @@ describe("buildAssHeader · AiDisclosure 样式声明", () => {
     const large = buildAssHeader(
       W,
       H,
-      { fontSize: 24 } as never,
+      { fontSize: 48 } as never,
       resolveAiDisclosure({ fontScale: 1.5 })
     );
     const sizeOf = (header: string): number => {
@@ -146,5 +146,7 @@ describe("buildAssHeader · AiDisclosure 样式声明", () => {
       return Number(line.split(",")[2]);
     };
     expect(sizeOf(large)).toBeGreaterThan(sizeOf(small));
+    // 国标 5.4：字形高度不低于短边 5%，字号含留白取 8%
+    expect(sizeOf(small)).toBe(Math.ceil(W * 0.08));
   });
 });

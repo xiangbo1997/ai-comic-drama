@@ -24,7 +24,7 @@
 
 创作智能体和剧本写作由[创作 Agent 完整开发说明](../创作Agent-完整开发说明%20(3).md)负责，本目录不重复。对应接口是 `/api/creation-agent/**`、`/api/producer-runs/**`、`/api/screenplays/**`、`/api/screenplay-series/**`、`/api/writing-*/**`、`/api/market-guidance` 和 `/api/admin/writing-skills`，对应数据表以 `Writing`、`Director` 开头，另有 `StoryBible`、`SceneIntent`、`ArtifactDependency`。
 
-`docs/` 下其余文件是历史设计、调研、上线和验收记录，日期写在文件名里。历史文件与本目录不一致时，以本目录和当前代码为准。
+`docs/` 下其余文件是历史设计、调研、上线和验收记录，日期写在文件名里。历史文件与本目录不一致时，以本目录和当前代码为准。线上运行的版本和未闭环事项只看 [`status/current-release.json`](../../status/current-release.json)，历史文件里写的线上版本都已过期。
 
 ## 状态写法
 

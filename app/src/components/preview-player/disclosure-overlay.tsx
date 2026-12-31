@@ -3,6 +3,7 @@
 import { SUBTITLE_FONT_BASE_HEIGHT } from "@/types/export-style";
 import {
   disclosureAnchor,
+  disclosureFontPx,
   DISCLOSURE_MARGIN_RATIO,
   type ResolvedAiDisclosure,
 } from "@/lib/ai-disclosure";
@@ -64,7 +65,7 @@ export function DisclosureOverlay({
       style={{
         ...horizontal,
         ...vertical,
-        fontSize: `${Math.max(1, Math.round(subtitleFontPx * disclosure.fontScale))}px`,
+        fontSize: `${disclosureFontPx(subtitleFontPx * disclosure.fontScale, stageWidth, stageHeight)}px`,
         color: "#FFFFFF",
         opacity: disclosure.opacity,
         lineHeight: 1.2,

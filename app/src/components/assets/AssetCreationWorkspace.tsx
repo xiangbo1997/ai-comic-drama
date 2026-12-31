@@ -14,6 +14,7 @@ import {
   type StoryboardAssetCandidate,
 } from "@/lib/assets/storyboard-intake";
 import { ASSET_LIBRARIES } from "@/lib/assets/library";
+import { SavedStoryboardPicker } from "./SavedStoryboardPicker";
 import { StoryboardAssetAnalysis } from "./StoryboardAssetAnalysis";
 import { AssetCreationCandidates } from "./AssetCreationCandidates";
 import { JimengAssetPrompts } from "./JimengAssetPrompts";
@@ -36,6 +37,7 @@ interface WorkspaceProps {
   userId: string;
   initialKind?: string;
   initialAssetId?: string;
+  initialStoryboard?: string;
 }
 
 const progressSchema = z.object({
@@ -102,6 +104,7 @@ export function AssetCreationWorkspace(props: WorkspaceProps) {
 function AssetCreationEditor({
   initialKind,
   initialAssetId,
+  initialStoryboard,
   progress,
   storageKey,
 }: WorkspaceProps & {
@@ -222,11 +225,22 @@ function AssetCreationEditor({
         aria-labelledby="asset-import-heading"
       >
         <h2 id="asset-import-heading" className="text-lg font-semibold">
-          导入分镜文件
+          导入分镜
         </h2>
+        <SavedStoryboardPicker
+          initial={initialStoryboard}
+          disabled={busy || analysisWaiting || !!drafts.length}
+          onFile={(next) => {
+            setFile(next);
+            setSource("");
+            identify.reset();
+            save.reset();
+            if (fileInput.current) fileInput.current.value = "";
+          }}
+        />
         <div className="flex flex-wrap items-end gap-2">
           <label className="block min-w-0 flex-1 space-y-1 text-sm">
-            <span>分镜文件（ZIP、JSON、TXT 或 Markdown）</span>
+            <span>或上传分镜文件（ZIP、JSON、TXT 或 Markdown）</span>
             <input
               ref={fileInput}
               className={ASSET_INPUT}

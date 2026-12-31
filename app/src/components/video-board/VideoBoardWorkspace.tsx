@@ -21,7 +21,10 @@ import {
   isMuseV2PilotCard,
 } from "@/lib/muse-v2-card-adapter";
 import { storyboardVideoCards } from "@/lib/video-board-file";
-import { linkStoryboardFileAssets } from "@/lib/video-board-import-assets";
+import {
+  linkMissingAssets,
+  linkStoryboardFileAssets,
+} from "@/lib/video-board-import-assets";
 import {
   videoBoardInputCheck,
   VIDEO_BOARD_MAX_IMAGES,
@@ -34,7 +37,7 @@ import {
 import { VideoBoardVoice } from "./VideoBoardVoice";
 import { VideoQualityPanel } from "./VideoQualityPanel";
 import {
-  continuityBlockers,
+  continuityGates,
   reviewVideoBoardContinuity,
   inspectVideoBoardContinuity,
 } from "@/lib/video-board-continuity";
@@ -184,6 +187,10 @@ export function VideoBoardWorkspace({
   const [document, setDocument] = useState<VideoBoardDocument | null>(null);
   const reviews = useMemo(
     () => reviewVideoBoardContinuity(document?.cards ?? []),
+    [document?.cards]
+  );
+  const gates = useMemo(
+    () => continuityGates(document?.cards ?? []),
     [document?.cards]
   );
   const documentRef = useRef(document);
@@ -771,7 +778,21 @@ export function VideoBoardWorkspace({
       const next = { ...boardRef.current, assets: response.board.assets };
       boardRef.current = next;
       setBoard(next);
-      setRefreshStatus("素材已刷新，原有关联保持不变。");
+      const current = documentRef.current;
+      const { added, cards } = linkMissingAssets(
+        current?.cards ?? [],
+        [
+          ...(next.episodeSource?.warnings ?? []),
+          ...(current?.importWarnings ?? []),
+        ],
+        next.assets
+      );
+      if (current && added) update({ ...current, cards });
+      setRefreshStatus(
+        added
+          ? `素材已刷新，为缺素材的片段补上 ${added} 处关联，正文和原有关联保持不变。`
+          : "素材已刷新，原有关联保持不变。"
+      );
     } catch (cause) {
       setRefreshStatus(
         `刷新失败，已保留原素材。请重试。${(cause as Error).message}`
@@ -820,32 +841,37 @@ export function VideoBoardWorkspace({
         );
         if (issue) throw new Error(`“${card.title}”${issue}`);
       }
-      const blockers = continuityBlockers(current.document.cards);
+      const currentGates = continuityGates(current.document.cards);
+      const pending = cardIds.flatMap(
+        (id) => currentGates.get(id)?.pending ?? []
+      );
       for (const id of cardIds) {
-        const reason = blockers.get(id)?.[0];
-        if (reason)
-          throw new Error(reason + " 请在导演设置中补充或核对连戏状态。");
+        const reason = currentGates.get(id)?.conflicts[0];
+        if (reason) throw new Error(reason + " 请在导演设置中改好后再生成。");
       }
       const notes = inspectVideoBoardContinuity(current.document.cards).filter(
         (note) => cardIds.includes(note.cardId)
       );
+      const unsure = [
+        ...pending,
+        ...notes.map((n) => n.shotId + " " + n.message),
+      ];
       if (
-        notes.length &&
+        unsure.length &&
         !window.confirm(
           "有 " +
-            notes.length +
+            unsure.length +
             " 处连戏待确认。\n" +
-            notes
-              .slice(0, 4)
-              .map((n) => n.shotId + " " + n.message)
-              .join("\n") +
-            "\n是否保留当前设计并继续生成？"
+            unsure.slice(0, 4).join("\n") +
+            "\n是否按当前提示词继续生成？生成后请逐镜检查前后是否连贯。"
         )
       )
         return;
+      const accept = pending.length ? { acceptPending: true } : {};
       const body = JSON.stringify({
         expectedVersion: current.version,
         cardIds,
+        ...accept,
       });
       if (generationOperation.current?.body !== body)
         generationOperation.current = { body, id: uid() };
@@ -857,6 +883,7 @@ export function VideoBoardWorkspace({
         operationId: generationOperation.current.id,
         expectedVersion: current.version,
         cardIds,
+        ...accept,
       });
       generationOperation.current = null;
       submitted = false;
@@ -1058,6 +1085,7 @@ export function VideoBoardWorkspace({
   const assetPanel = activeCard && (
     <EpisodeAssets
       projectId={projectId}
+      storyboardHref={board.episodeSource?.href}
       card={activeCard}
       cards={document.cards}
       onActivate={setFocus}
@@ -1488,12 +1516,14 @@ export function VideoBoardWorkspace({
           );
         }}
       />
-      <BlockingPreviewPanel
-        cards={document.cards}
-        onChangeShot={(cardId, _shotIndex, direction) =>
-          patchCard(cardId, { direction })
-        }
-      />
+      <div className="mx-3 sm:mx-5">
+        <BlockingPreviewPanel
+          cards={document.cards}
+          onChangeShot={(cardId, _shotIndex, direction) =>
+            patchCard(cardId, { direction })
+          }
+        />
+      </div>
       {studio && tools && boardTools}
       {studio && activeCard && (
         <>
@@ -1726,11 +1756,8 @@ export function VideoBoardWorkspace({
             if (studio && card.id !== activeCard?.id) return null;
             const input = cardInput(card, document.defaults.videoConfigId);
             const checks = reviews.filter((r) => r.cardId === card.id);
-            const blocked =
-              card.shotSources?.length ||
-              card.direction?.shots.some((s) => s.continuityPlan)
-                ? checks.find((r) => r.status !== "PASS")
-                : undefined;
+            const gate = gates.get(card.id);
+            const conflict = gate?.conflicts[0];
             const staleDirection =
               structure?.cardId === card.id &&
               !!structure.direction &&
@@ -1882,7 +1909,7 @@ export function VideoBoardWorkspace({
                       !!submitting.length ||
                       saving ||
                       unknown ||
-                      !!blocked ||
+                      !!conflict ||
                       !!input.issue ||
                       !!taskError
                     }
@@ -1906,17 +1933,16 @@ export function VideoBoardWorkspace({
                         {input.usage}
                       </span>
                     )}
-                    {blocked && (
+                    {conflict && (
                       <span className="text-destructive block">
-                        {blocked.shotId} ·{" "}
-                        {blocked.status === "FAIL" ? "连戏冲突" : "连戏待确认"}
-                        。
-                        {
-                          blocked.issues.find(
-                            (n) => n.status === blocked.status
-                          )?.message
-                        }{" "}
-                        请打开导演设置核对，草稿可以保存。
+                        {conflict} 请打开导演设置改好，草稿可以保存。
+                      </span>
+                    )}
+                    {!conflict && !!gate?.pending.length && (
+                      <span className="text-muted-foreground block">
+                        {gate.pending.length}{" "}
+                        镜的站位和机位还没核对。可以先到来源分镜用 AI
+                        导演细化再更新画板，也可以直接生成，提交时会请你确认。
                       </span>
                     )}
                     {input.issue && (
@@ -2590,8 +2616,7 @@ export function VideoBoardWorkspace({
                         {result.status === "UNKNOWN" &&
                           result.canResume === false && (
                             <p className="text-primary text-sm">
-                              尚未取得供应商任务
-                              ID，请先到原通道人工核对，不可自动重新下单。
+                              没有拿到供应商的任务编号，无法自动查询，不会重新下单。
                             </p>
                           )}
                         {result.error && (

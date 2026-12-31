@@ -62,12 +62,14 @@ export function CustomProviderDialog({
     !isJimengCli && baseUrl ? normalizeBaseUrl(baseUrl) : null;
   const currentProtocol = API_PROTOCOLS.find((p) => p.id === apiProtocol);
 
+  // 已填写但还没点添加的模型也要算进去，否则直接保存会静默丢掉。
+  const withPendingModel = () => {
+    const id = newModelId.trim();
+    if (!id || models.some((model) => model.id === id)) return models;
+    return [...models, { id, name: newModelName.trim() || id }];
+  };
   const handleAddModel = () => {
-    if (!newModelId.trim()) return;
-    setModels([
-      ...models,
-      { id: newModelId.trim(), name: newModelName.trim() || newModelId.trim() },
-    ]);
+    setModels(withPendingModel());
     setNewModelId("");
     setNewModelName("");
   };
@@ -100,7 +102,7 @@ export function CustomProviderDialog({
           ? null
           : urlValidation?.normalized || baseUrl.trim(),
         apiProtocol,
-        models: isJimengCli ? cliModels : models,
+        models: isJimengCli ? cliModels : withPendingModel(),
       };
 
       const url = existingProvider
@@ -333,10 +335,11 @@ export function CustomProviderDialog({
                 <button
                   type="button"
                   onClick={handleAddModel}
+                  aria-label="添加模型"
                   disabled={!newModelId.trim()}
                   className="bg-secondary text-foreground hover:bg-secondary/80 rounded px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Plus size={16} />
+                  <Plus size={16} aria-hidden="true" />
                 </button>
               </div>
             </div>

@@ -1,12 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { assetVariantScope, scopeCovers } from "@/lib/assets/authoring";
-import type { AssetKind, AssetSnapshot } from "@/lib/assets/types";
+import type {
+  AssetKind,
+  AssetMediaSnapshot,
+  AssetSnapshot,
+} from "@/lib/assets/types";
 import {
   assetRequest,
   assetUrl,
@@ -75,6 +79,94 @@ function characterLookSummary(asset: AssetSnapshot) {
     : "身份基准 · 尚未建立造型版本，可在资产页添加不同衣服";
 }
 
+/** 在同一页看图选定。采用即选为主图，并批准这张图的主参考用途。 */
+function ReferenceCandidates({
+  asset,
+  disabled,
+  onRedraw,
+  onSaved,
+}: {
+  asset: AssetSnapshot;
+  disabled: boolean;
+  onRedraw: () => void;
+  onSaved: () => Promise<unknown>;
+}) {
+  const [index, setIndex] = useState(0);
+  const base = asset.revision.variants.find(({ role }) => role === "base")!;
+  const candidates = base.media.filter(
+    (media) => media.technicalStatus === "valid" && !media.lateCandidate
+  );
+  const media = candidates[index] ?? candidates[0];
+  const adopt = useMutation({
+    mutationFn: async (picked: AssetMediaSnapshot) => {
+      if (base.selectedMediaId !== picked.id)
+        await assetRequest(`${assetUrl(asset.id)}/select-media`, {
+          variantId: base.id,
+          mediaId: picked.id,
+          expectedSelectionVersion: base.selectionVersion,
+        });
+      await assetRequest(`${assetUrl(asset.id)}/reviews`, {
+        mediaId: picked.id,
+        scope: assetVariantScope(base),
+        status: "approved",
+        note: "作者看图后采用为主参考",
+        viewed: true,
+      });
+    },
+    onSettled: onSaved,
+  });
+  if (!media) return null;
+  const busy = disabled || adopt.isPending;
+  return (
+    <article
+      aria-label={`核对${asset.name}`}
+      className="border-border min-w-0 space-y-2 rounded-lg border p-3 text-sm"
+    >
+      <p className="font-medium break-words">{asset.name}</p>
+      <a href={media.contentUrl} target="_blank" rel="noreferrer">
+        <img
+          src={media.contentUrl}
+          alt={`${asset.name}候选图，点击查看原图`}
+          className="bg-secondary h-72 w-full rounded-lg object-contain"
+        />
+      </a>
+      {candidates.length > 1 && (
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => setIndex((index + 1) % candidates.length)}
+          >
+            看下一张
+          </Button>
+          <span className="text-muted-foreground text-xs">
+            {candidates.indexOf(media) + 1} / {candidates.length}
+          </span>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          disabled={busy}
+          aria-busy={adopt.isPending || undefined}
+          onClick={() => adopt.mutate(media)}
+        >
+          {adopt.isPending ? "正在保存…" : "采用这张"}
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={onRedraw}>
+          重画一张
+        </Button>
+      </div>
+      {adopt.error && (
+        <p role="alert" className="text-destructive">
+          {adopt.error.message}
+        </p>
+      )}
+    </article>
+  );
+}
+
 export function EpisodeReferenceBatch({
   projectId,
   assets,
@@ -107,6 +199,13 @@ export function EpisodeReferenceBatch({
     status: referenceStatus(asset),
   }));
   const missing = items.filter(({ status }) => status === "待生成");
+  const reviewing = items.filter(({ status }) => status === "待选图或审核");
+  const refresh = () =>
+    Promise.all([
+      refs.refetch(),
+      client.invalidateQueries({ queryKey: ["assets"] }),
+      client.invalidateQueries({ queryKey: ["asset"] }),
+    ]);
   const queue = useMutation({
     mutationFn: async (pending: typeof missing) => {
       let queued = 0;
@@ -133,11 +232,7 @@ export function EpisodeReferenceBatch({
     onMutate: () => onSubmitting?.(true),
     onSettled: async () => {
       try {
-        await Promise.all([
-          refs.refetch(),
-          client.invalidateQueries({ queryKey: ["assets"] }),
-          client.invalidateQueries({ queryKey: ["asset"] }),
-        ]);
+        await refresh();
       } finally {
         onSubmitting?.(false);
       }
@@ -172,21 +267,51 @@ export function EpisodeReferenceBatch({
             {approved} / {ids.length} 项已选图并通过用途审核
             {queue.data && ` · 本次已提交 ${queue.data.queued} 项`}
           </p>
-          <Button
-            size="sm"
-            disabled={queue.isPending || !missing.length}
-            aria-busy={queue.isPending || undefined}
-            onClick={() => queue.mutate(missing)}
-          >
-            {queue.isPending && <Loader2 size={16} className="animate-spin" />}
-            {queue.isPending
-              ? "正在提交缺少的主参考…"
-              : `生成缺少的 ${missing.length} 张主参考`}
-          </Button>
+          {!projectId && approved === ids.length && (
+            <p className="text-sm">
+              参考图已就绪。
+              <Link href="/video-generation" className="ml-2 underline">
+                去视频生成，在本集画板刷新素材
+              </Link>
+            </p>
+          )}
+          {(missing.length > 0 || queue.isPending) && (
+            <Button
+              size="sm"
+              disabled={queue.isPending}
+              aria-busy={queue.isPending || undefined}
+              onClick={() => queue.mutate(missing)}
+            >
+              {queue.isPending && (
+                <Loader2 size={16} className="animate-spin" />
+              )}
+              {queue.isPending
+                ? "正在提交主参考…"
+                : `生成缺少的 ${missing.length} 张主参考`}
+            </Button>
+          )}
           {missing.length > 0 && (
             <p className="text-muted-foreground text-sm">
               使用已测试的默认图像模型，每项生成一张候选图，费用按模型结算。
             </p>
+          )}
+          {reviewing.length > 0 && (
+            <>
+              <p className="text-muted-foreground text-sm">
+                逐张看图，核对长相、服装和场景布局。采用后可直接用于视频；重画会按图像模型再计费一次。
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {reviewing.map((item) => (
+                  <ReferenceCandidates
+                    key={item.asset.id}
+                    asset={item.asset}
+                    disabled={queue.isPending}
+                    onRedraw={() => queue.mutate([item])}
+                    onSaved={refresh}
+                  />
+                ))}
+              </div>
+            </>
           )}
           {!!queue.data?.failures.length && (
             <ul

@@ -1200,6 +1200,12 @@ export function WritingWorkspace({
               暂停后续步骤
             </WritingActionButton>
             <WritingActionButton
+              className={`${WRITING_PRIMARY} flex items-center gap-1`}
+              title={
+                !requirementsBaseline || requiresNewBaseline
+                  ? "请先在故事需求里审核并确认需求基准"
+                  : undefined
+              }
               pending={
                 pendingControl === "resume" || activeAutoButton === "header"
               }

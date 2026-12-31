@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
+import { verifyTestProof } from "@/lib/config-test-proof";
 import { prisma } from "@/lib/prisma";
 import {
   encrypt,
@@ -104,6 +105,7 @@ export async function PUT(
       customModels,
       authType,
       tokenExpiresAt,
+      testProof,
     } = body;
 
     // 检查配置是否存在且属于当前用户
@@ -239,6 +241,41 @@ export async function PUT(
     if (isJimengCli || tokenExpiresAt !== undefined) {
       updateData.tokenExpiresAt =
         !isJimengCli && tokenExpiresAt ? new Date(tokenExpiresAt) : null;
+    }
+
+    // 凭证必须与保存后的完整配置一致，只改了其中一项也算没有测试过。
+    if (testProof) {
+      const savedKey =
+        typeof updateData.apiKey === "string"
+          ? decrypt(updateData.apiKey, updateData.apiKeyIv as string)
+          : decrypt(existingConfig.apiKey, existingConfig.apiKeyIv);
+      const extra =
+        updateData.extraConfig !== undefined
+          ? updateData.extraConfig
+          : existingConfig.extraConfig;
+      const value = <T>(key: string, saved: T) =>
+        key in updateData ? (updateData[key] as T) : saved;
+      if (
+        verifyTestProof(testProof, {
+          userId: session.user.id,
+          providerId: existingConfig.providerId,
+          apiKey: isJimengCli ? "" : savedKey,
+          baseUrl: isJimengCli
+            ? null
+            : value("customBaseUrl", existingConfig.customBaseUrl) ||
+              existingConfig.provider.baseUrl,
+          apiProtocol:
+            value("apiProtocol", existingConfig.apiProtocol) ||
+            existingConfig.provider.apiProtocol,
+          model: value("selectedModel", existingConfig.selectedModel),
+          extraConfig: withoutSearchSettings(
+            decryptExtraConfig(extra as typeof existingConfig.extraConfig)
+          ),
+        })
+      ) {
+        updateData.testStatus = "SUCCESS";
+        updateData.lastTestedAt = new Date();
+      }
     }
 
     const config = await prisma.userAIConfig.update({

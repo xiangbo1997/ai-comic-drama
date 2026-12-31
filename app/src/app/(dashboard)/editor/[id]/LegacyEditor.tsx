@@ -968,6 +968,10 @@ export default function EditorPage() {
         isOpen={showExportDialog}
         exportStatus={exportStatus}
         projectId={projectId}
+        plannedDurationSec={project.scenes.reduce(
+          (total, scene) => total + scene.duration,
+          0
+        )}
         onExport={handleExport}
         // 审片报告建议「定位」→ 选中该分镜并关闭导出弹窗（复用 3.1 跳转写法）
         onJumpToScene={(sceneId) => {

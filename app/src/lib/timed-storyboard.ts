@@ -202,6 +202,14 @@ export const timedShotSchema = z.object({
 export type TimedShot = z.infer<typeof timedShotSchema>;
 export type TimedDialogueLine = DialogueLine;
 
+/** 按规则排时间时写给作者的核对提醒，不是画面内容，不能进入视频提示词。 */
+export const DRAFT_NOTES = {
+  light: "沿用本场光源，变光须由动作或时空变化触发",
+  start: "以本场起始状态建立轴线和物件位置。",
+  anchor: "空间锚点待导演稿落位，复核出入口、朝向和互相视线。",
+  opening: "按原文核对在场人物及持物。",
+} as const;
+
 export function timedSpeechDelivery(
   speaker: string | undefined,
   dialogue: string | undefined,
@@ -520,71 +528,85 @@ export function parseTraditionalScript(source: string): {
         .filter(Boolean)
     ),
   ];
-  source
-    .replace(/^\ufeff/, "")
-    .split(/\r\n|\n|\r/)
-    .forEach((raw, index) => {
-      const text = raw.trim();
-      if (!text) return;
-      const heading = text.match(
-        /^(?:第\s*([\d零一二三四五六七八九十]+)\s*[集章]|(?:EP|Episode)\s*0*(\d+))(?=$|\s|[：:、.-])/i
-      );
-      if (heading) {
-        openEpisode(episodeNumber(heading[1] ?? heading[2]), text);
-        inStoryboardAppendix = false;
-        return;
+  const headingPattern =
+    /^(?:第\s*([\d零一二三四五六七八九十]+)\s*[集章]|(?:EP|Episode)\s*0*(\d+))(?=$|\s|[：:、.-])/i;
+  const rows = source.replace(/^\ufeff/, "").split(/\r\n|\n|\r/);
+  // 首个集标题前的剧名、梗概和人物表不是正文，不能单独排成一集。
+  // 出现场号或动作行时说明正文已经开始，照常保留。
+  const firstHeading = rows.findIndex((raw) => headingPattern.test(raw.trim()));
+  const front = rows.slice(0, Math.max(0, firstHeading)).map((r) => r.trim());
+  const skipFront =
+    front.some(Boolean) &&
+    !front.some(
+      (text) =>
+        text.startsWith("△") || /^(?:场\s*)?\d+[-–—]\d+(?:\s|$)/u.test(text)
+    );
+  if (skipFront)
+    issues.push(
+      `第 ${firstHeading + 1} 行“${rows[firstHeading].trim().slice(0, 20)}”之前的内容按剧名和说明处理，没有排入分镜。`
+    );
+  rows.forEach((raw, index) => {
+    const text = raw.trim();
+    if (!text || (skipFront && index < firstHeading)) return;
+    const heading = text.match(headingPattern);
+    if (heading) {
+      openEpisode(episodeNumber(heading[1] ?? heading[2]), text);
+      inStoryboardAppendix = false;
+      return;
+    }
+    // 分镜附录只供制作参考。逐行跳过可保留真实对白和动作的原文行号。
+    if (/^【(?:AI真人视频生成)?分镜提示词】$/u.test(text))
+      inStoryboardAppendix = true;
+    if (inStoryboardAppendix || isProductionNote(text)) return;
+    // 连续写作的集首清单属于全集，不把清单当成对白或套到每一场。
+    if (
+      (!scene && /^(?:预计时长|出场人物|主要道具)\s*[：:]/u.test(text)) ||
+      /^第\s*[\d零一二两三四五六七八九十]+\s*集完[。！!]?$/u.test(text)
+    )
+      return;
+    const sceneHeading = text.match(/^(?:场\s*)?(\d+[-–—]\d+)(?:\s+(.+))?$/u);
+    if (sceneHeading) {
+      if (!episode)
+        openEpisode(
+          sceneHeading[1].split(/[-–—]/)[0],
+          `第 ${sceneHeading[1].split(/[-–—]/)[0]} 集`
+        );
+      openScene(sceneHeading[1], sceneHeading[2] ?? "");
+      return;
+    }
+    const current = scene ?? openScene(`${episode?.id ?? "1"}-1`);
+    if (/^(?:出场)?(人物|角色|场景|道具)\s*[：:]/u.test(text)) {
+      for (const field of text.split(
+        /[。；;]\s*(?=(?:出场)?(?:人物|角色|场景|道具)\s*[：:])/u
+      )) {
+        const match = field.match(
+          /^(?:出场)?(人物|角色|场景|道具)\s*[：:]\s*(.*)$/u
+        );
+        if (!match) continue;
+        if (match[1] === "场景") current.location = match[2];
+        else if (match[1] === "道具") current.props = assetNames(match[2]);
+        else current.characters = assetNames(match[2]);
       }
-      // 分镜附录只供制作参考。逐行跳过可保留真实对白和动作的原文行号。
-      if (/^【(?:AI真人视频生成)?分镜提示词】$/u.test(text))
-        inStoryboardAppendix = true;
-      if (inStoryboardAppendix || isProductionNote(text)) return;
-      // 连续写作的集首清单属于全集，不把清单当成对白或套到每一场。
-      if (
-        (!scene && /^(?:预计时长|出场人物|主要道具)\s*[：:]/u.test(text)) ||
-        /^第\s*[\d零一二两三四五六七八九十]+\s*集完[。！!]?$/u.test(text)
-      )
-        return;
-      const sceneHeading = text.match(/^(?:场\s*)?(\d+[-–—]\d+)(?:\s+(.+))?$/u);
-      if (sceneHeading) {
-        if (!episode)
-          openEpisode(
-            sceneHeading[1].split(/[-–—]/)[0],
-            `第 ${sceneHeading[1].split(/[-–—]/)[0]} 集`
-          );
-        openScene(sceneHeading[1], sceneHeading[2] ?? "");
-        return;
-      }
-      const current = scene ?? openScene(`${episode?.id ?? "1"}-1`);
-      if (/^(人物|角色|场景|道具)\s*[：:]/u.test(text)) {
-        for (const field of text.split(
-          /[。；;]\s*(?=(?:人物|角色|场景|道具)\s*[：:])/u
-        )) {
-          const match = field.match(/^(人物|角色|场景|道具)\s*[：:]\s*(.*)$/u);
-          if (!match) continue;
-          if (match[1] === "场景") current.location = match[2];
-          else if (match[1] === "道具") current.props = assetNames(match[2]);
-          else current.characters = assetNames(match[2]);
-        }
-        return;
-      }
-      const speech = text.match(/^([^：:△\n]{1,64})[：:]\s*(.+)$/);
-      if (speech) {
-        current.lines.push({
-          line: index + 1,
-          text: speech[2],
-          kind: "speech",
-          speaker: speech[1].trim(),
-        });
-        return;
-      }
+      return;
+    }
+    const speech = text.match(/^([^：:△\n]{1,64})[：:]\s*(.+)$/);
+    if (speech) {
       current.lines.push({
         line: index + 1,
-        text: text.replace(/^△\s*/, ""),
-        kind: "action",
+        text: speech[2],
+        kind: "speech",
+        speaker: speech[1].trim(),
       });
-      if (!text.startsWith("△") && !/^【画面骤黑】$/u.test(text))
-        issues.push(`第 ${index + 1} 行按动作或场面说明保留，请核对归属。`);
+      return;
+    }
+    current.lines.push({
+      line: index + 1,
+      text: text.replace(/^△\s*/, ""),
+      kind: "action",
     });
+    if (!text.startsWith("△") && !/^【画面骤黑】$/u.test(text))
+      issues.push(`第 ${index + 1} 行按动作或场面说明保留，请核对归属。`);
+  });
   for (const item of episodes) {
     if (!item.scenes.some((entry) => entry.lines.length))
       issues.push(`${item.title}没有可拍内容。`);
@@ -888,9 +910,7 @@ export function buildTimedEpisode(
               ? "tracking"
               : "static"
             : "static",
-        lighting: options.lighting
-          ? "沿用本场光源，变光须由动作或时空变化触发"
-          : "沿用场景基础光",
+        lighting: options.lighting ? DRAFT_NOTES.light : "沿用场景基础光",
         ...(spoken
           ? {
               speaker: line.speaker,
@@ -900,7 +920,7 @@ export function buildTimedEpisode(
           : { action: part, sound: "保留与可见动作匹配的环境声与动作声" }),
         continuity: lastAction
           ? `承接上一动作：${lastAction.slice(0, 250)}`
-          : "以本场起始状态建立轴线和物件位置。",
+          : DRAFT_NOTES.start,
       });
       cursor += duration;
       open.endMs = cursor;
@@ -924,11 +944,11 @@ export function buildTimedEpisode(
             ).map(({ assetId }) => assetId),
           }
         : {}),
-      anchor: "空间锚点待导演稿落位，复核出入口、朝向和互相视线。",
+      anchor: DRAFT_NOTES.anchor,
       opening:
         scene.lines
           .find((line) => line.kind === "action")
-          ?.text.slice(0, 1500) ?? "按原文核对在场人物及持物。",
+          ?.text.slice(0, 1500) ?? DRAFT_NOTES.opening,
       segments:
         options.skill === "seedance_15"
           ? segments

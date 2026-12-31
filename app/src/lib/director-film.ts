@@ -12,10 +12,13 @@ export const filmOpening = z
     title: field.min(1),
     licenseNo: number.optional(),
     approvalNo: number.optional(),
-    programNo: number.min(1),
+    programNo: number.optional(),
+    // 送审版：平台审核通过前没有节目编号。缺省即发布版。
+    edition: z.literal("review").optional(),
   })
   .strict()
-  .refine((v) => !!(v.licenseNo || v.approvalNo));
+  // AI 短剧审核通过后只有节目编号，许可证号和批准文件编号有就填。
+  .refine((v) => v.edition === "review" || !!v.programNo);
 export type FilmOpening = z.infer<typeof filmOpening>;
 export type OpeningForm = FilmOpening & { version: string };
 export function openingValues(title: string, params: unknown): FilmOpening {
@@ -27,10 +30,11 @@ export function openingValues(title: string, params: unknown): FilmOpening {
     licenseNo: text(saved?.licenseNo),
     approvalNo: text(saved?.approvalNo),
     programNo: text(saved?.programNo),
+    ...(saved?.edition === "review" && { edition: "review" as const }),
   };
 }
 export const missingOpening =
-  "请填写本集剧名、节目编号，以及许可证号或批准文件编号。编号须含数字，已保留原剪辑。";
+  "请填写本集剧名和节目编号，编号须含数字。平台还没发编号时，请选择送审版。已保留原剪辑。";
 
 export type FilmReview = {
   status: "passed" | "failed" | "uncertain" | "not_run";

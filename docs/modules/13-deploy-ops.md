@@ -2,6 +2,8 @@
 
 发布步骤、回滚和排查命令以 [app/deploy/README.md](../../app/deploy/README.md) 为准，本文说明组成部分和配置。
 
+线上运行的版本只记录在 [`status/current-release.json`](../../status/current-release.json)，由发布脚本生成。其他文档需要说明线上版本时引用它，不另外抄写。实时版本以 `/api/health` 为准。
+
 ## 组成
 
 | 部分 | 作用 | 停止后的影响 |
@@ -30,6 +32,12 @@ pnpm build && pnpm start
 
 不要直接运行 `npx prisma db push`，它只建立 `schema.prisma` 里的表。需要素材和剧本后台时，运行 `pnpm build:asset-worker`、`pnpm build:screenplay-worker` 和对应的 `start` 命令。
 
+## 发布与回退
+
+`deploy/deploy.sh` 在服务器上运行。它先在独立目录构建和自检，再停服务、换版本、启动、核对，切换后任何一步失败都自动换回旧版本。`deploy.sh rollback` 换回上一版，`deploy.sh status` 核对线上与发布清单。
+
+数据库结构有变化时必须加 `SCHEMA_CHANGED=1`，脚本会先备份再同步。代码回退不会还原数据库。
+
 ## 环境变量
 
 只写变量用途，真实值只保存在服务器的 `.env.local`。
@@ -49,6 +57,7 @@ pnpm build && pnpm start
 | --- | --- |
 | `APP_BASE_URL`、`NEXT_PUBLIC_APP_URL`、`NEXT_PUBLIC_SITE_URL` | 把站内路径换成完整地址，三者填同一个值 |
 | `R2_ENDPOINT`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_BUCKET_NAME`、`R2_PUBLIC_URL` | 对象存储。留空时写本地目录 |
+| `AIGC_CONTENT_PRODUCER` | 写进导出文件标识信息的生成方名称或编码，不填写产品名。正式运营后填备案主体 |
 | `USE_LOCAL_STORAGE`、`LOCAL_STORAGE_DIR`、`LOCAL_STORAGE_URL_PREFIX` | 本地存储，默认 `public/uploads` |
 | `ASSET_PRIVATE_MEDIA_DIR`、`ASSET_PRIVATE_DERIVED_DIR` | 私有资产图片和视频，网页服务与素材后台必须指向同一目录 |
 
@@ -126,7 +135,9 @@ pnpm build && pnpm start
 
 ## 备份
 
-`deploy/backup.sh` 每天备份数据库和 `public/uploads`，各保留 2 份。**私有资产目录和对象存储不在备份范围内**，需要单独做快照。`ENCRYPTION_KEY` 要和数据库备份分开保存，丢失后用户的模型密钥无法恢复。
+`deploy/backup.sh` 每天备份数据库和 `public/uploads`，各保留 2 份，并增量备份私有素材目录。设置 `BACKUP_OBJECTS=1` 后同时增量下载对象存储，开启前先确认磁盘容量。`deploy/backup-verify.sh` 把备份还原到临时库，确认备份能用。
+
+备份目录和线上在同一块磁盘时，磁盘损坏会一起丢失。异地副本需要另一台机器或另一个存储桶。`ENCRYPTION_KEY` 要和数据库备份分开保存，丢失后用户的模型密钥无法恢复。
 
 ## 自动检查
 
