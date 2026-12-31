@@ -1694,9 +1694,12 @@ export async function runOneWritingJob(userId?: string) {
                         error.issues.includes("script_recheck_incomplete"))
                       ? error.message
                       : error instanceof WritingGenerationError &&
-                          error.issues.includes("invalid_json")
-                        ? "审核报告格式不完整，未采纳本次结果。当前稿件和上次审核意见已保留。"
-                        : "审核未返回有效报告，请重新审核。当前稿件已保留。"
+                          error.issues.includes("invalid_readthrough")
+                        ? "独立读演未返回有效报告，正文审核结果已保留。请重试独立读演，不能把这次结果当作正文审核失败。"
+                        : error instanceof WritingGenerationError &&
+                            error.issues.includes("invalid_json")
+                          ? "审核报告格式不完整，未采纳本次结果。当前稿件和上次审核意见已保留。"
+                          : "审核未返回有效报告，请重新审核。当前稿件已保留。"
                     : error instanceof WritingPlanDeviationError
                       ? error.message
                       : error instanceof WritingRepairRegressionError

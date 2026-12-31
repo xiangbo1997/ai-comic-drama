@@ -516,6 +516,35 @@ describe("short drama review stage applicability", () => {
       expect(directorCarryReviewId(item, [1])).toBeUndefined();
     }
   );
+  it("读演引用过长时截取可定位前缀，不把主审核误判为无效", () => {
+    const longQuote = "△" + "婆婆把红袋交给儿媳，".repeat(80);
+    const script = {
+      ...target,
+      kind: "script" as const,
+      text: "1-1 内 日 客厅\n" + longQuote,
+    };
+    const report = {
+      ...project(output(), "script"),
+      contentHash: script.contentHash,
+      dependenciesHash: script.dependenciesHash,
+      model: "test",
+      createdAt: new Date().toISOString(),
+      readManifest: [],
+    };
+    const result = recordReadthrough(
+      report,
+      script,
+      { channel: "pictures", material: longQuote },
+      JSON.stringify({
+        conflict: "红袋交接",
+        answer: "能看出交接动作。",
+        quote: longQuote,
+        fix: "",
+      })
+    );
+    expect(result.summary).toContain(longQuote.slice(0, 500));
+  });
+
   it("两遍检查分别核对本版原句，未解决的画面问题不能被声音通过覆盖", () => {
     const script = {
       ...target,
