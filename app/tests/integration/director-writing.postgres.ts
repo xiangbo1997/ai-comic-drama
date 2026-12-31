@@ -1524,6 +1524,25 @@ it("米缸里的红袋：补评后仍只说有问题却指不出哪一处，记�
   expect((await state()).status).toBe("completed");
 });
 
+it("普通自动写作复审只说有旧问题却指不出位置时，最多自动重审一次就停下", async () => {
+  const { userId, id, state, recheck } = await reviseAfterScriptSupplement();
+  await prisma.writingWorkspace.update({
+    where: { id },
+    data: { operationId: "manual:" + randomUUID() },
+  });
+  const before = (await state()).budgetUsed;
+  let calls = 0;
+  while ((await state()).activeJob && calls < 6) {
+    classify.mockResolvedValueOnce(recheck("矛盾"));
+    await runOneWritingJob(userId);
+    calls++;
+  }
+  const stopped = await state();
+  expect(calls).toBe(2);
+  expect(stopped.activeJob).toBeNull();
+  expect(stopped.budgetUsed).toBe(before + 2);
+});
+
 it("停在正文待核对时有主按钮，采用这一版后能打开分镜，重放和旧版本不能再采用", async () => {
   const { userId, id, thread, state, read, send, revised, checking, recheck } =
     await reviseAfterScriptSupplement();
