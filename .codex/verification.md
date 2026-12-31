@@ -4937,3 +4937,6 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 全量普通单测：`pnpm test`，422 个文件、4604 项通过，1 项跳过。
 - 全量 ESLint：0 个错误，保留既有 `src/services/screenplay/research.ts:266` 未使用参数 warning。
 - PostgreSQL 定向套件未启动，因为当前环境未设置独立临时库 `COMIC_POSTGRES_TEST_URL`，没有使用正式库替代。
+- 独立生产构建 `/software/ai-comic-build-f25f7f5-235632` 通过 Next.js、TypeScript、108 个静态页面、资产 worker 和剧本 worker 构建。保留既有 12 条 Turbopack 动态文件访问 warning，没有构建错误。
+- 已切换本机三个 systemd 服务。内网和公网 `/api/health` 均返回 `ok=true`、`commit=f25f7f5`，三个服务 active，发布前线上产物回退目录为 `/backup/ai-comic-f25f7f5-before-20261231T000501Z`。
+- 发布未改数据库结构，也未写入作者工作区或触发真实模型任务。构建临时目录仍保留，待确认运行稳定后再清理。
