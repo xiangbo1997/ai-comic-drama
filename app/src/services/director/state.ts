@@ -725,7 +725,11 @@ export async function productionSnapshot(
       (unknown
         ? "等待原单核对"
         : (inFlight[0]?.label ??
-          (cp.goal ? "会接着做到分镜" : "暂无在途任务"))),
+          (cp.goal
+            ? cp.goal.quote
+              ? `等你批准第 ${cp.goal.quote.episode} 集的报价`
+              : `会接着做到${cp.goal.through === "film" ? "成片" : "分镜"}`
+            : "暂无在途任务"))),
     decision,
     working,
     notice: cp.notice,

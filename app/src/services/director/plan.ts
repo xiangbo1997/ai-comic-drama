@@ -37,7 +37,9 @@ export type RecordState = {
   /** 作者交代的跨阶段目标。作品现状每次重新读取，这里只记做到哪和正在做的一步。 */
   goal?: {
     id: string;
-    through: "storyboard";
+    through: "storyboard" | "film";
+    /** 作者点名只做这一集。不写就是全部。 */
+    only?: number;
     thread: string;
     sessionId?: string;
     made: number[];
@@ -45,6 +47,19 @@ export type RecordState = {
     listsSince?: number;
     /** 已经自动修过的对象，每个只修一次（文档 F0.1）。 */
     fixed?: string[];
+    /** 等作者批准的报价，以及已批准的上限和已占用的金额（文档 F0.3）。 */
+    quote?: {
+      scope: string;
+      episode: number;
+      stage: "all" | "images" | "refs" | "sample" | "video";
+      amounts: number[];
+    };
+    budget?: Record<string, number>;
+    used?: Record<string, Record<string, number>>;
+    /** 已经提醒过的事，每件只说一次。 */
+    told?: string[];
+    /** 作者在画板自己拍的集，由目标接着合成的任务编号。 */
+    exports?: Record<string, string>;
     step?: {
       episode: number;
       revisionId: string;

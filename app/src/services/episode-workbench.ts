@@ -188,8 +188,14 @@ export async function openEpisodeWorkbench(
             segment.shots.some(
               (s) =>
                 s.direction &&
-                !s.castIdentities?.length &&
-                (s.direction.characters.length || s.speaker)
+                ((!s.castIdentities?.length &&
+                  (s.direction.characters.length || s.speaker)) ||
+                  [s.stateBefore, s.stateAfter].some(
+                    (state) =>
+                      state &&
+                      (!state.locationId ||
+                        state.props.some((p) => !p.instanceId))
+                  ))
             )
           )
         );

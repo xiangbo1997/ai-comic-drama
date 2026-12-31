@@ -8,6 +8,11 @@ const again = (label = "继续做到分镜"): Suggestion => ({
   message: "继续一路做到分镜，已有分镜保留",
 });
 
+const film = (label = "继续做到成片"): Suggestion => ({
+  label,
+  message: "继续一路做到成片，已有图片和片段保留",
+});
+
 /**
  * 写作以外各阶段停下的原因（文档 F0.1）。写作沿用 A18 的原因代码。
  * autoFix 只给确定已经返回、只是内容不能用的情况。不知道是否计费的一律不自动重试。
@@ -21,6 +26,22 @@ export const STAGE_STOPS = {
     next: { label: "去设置文字模型", href: "/settings/ai-models" },
   },
   storyboard_failed: { autoFix: false, next: again() },
+  list_failed: { autoFix: true, next: film("清单更新后继续") },
+  image_unknown: {
+    autoFix: false,
+    next: { label: "查看出图回执", href: "/asset-creation" },
+  },
+  image_failed: { autoFix: true, next: film("重新核价并继续") },
+  image_config: {
+    autoFix: false,
+    next: { label: "去设置图像模型", href: "/settings/ai-models" },
+  },
+  shoot_config: {
+    autoFix: false,
+    next: { label: "去设置视频模型", href: "/settings/ai-models" },
+  },
+  shoot_blocked: { autoFix: false, next: film("处理后继续") },
+  shoot_failed: { autoFix: false, next: film() },
 } as const satisfies Record<string, { autoFix: boolean; next: Suggestion }>;
 export type StageStopCode = keyof typeof STAGE_STOPS;
 

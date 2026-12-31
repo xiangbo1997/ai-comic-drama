@@ -67,9 +67,12 @@ import {
   type TurnGoal,
 } from "./director/turn-goal";
 import {
+  answerGoalQuote,
+  asksForFilm,
   asksForStoryboard,
   goalPromise,
   goalsEnabled,
+  onlyEpisode,
   cancelGoal,
   startGoal,
 } from "./director/goal";
@@ -2750,6 +2753,21 @@ export async function runCreationTurn(id: string) {
           : choiceLabel(pendingQuestions![i].options[answer])
       )
       .join("；");
+    // 批准花费和叫停不经过模型。作者打字或点按钮发出的原话完全一致才算。
+    const goalAnswer =
+      run && !turnGoal && !shortcut && !input.choiceReply
+        ? await answerGoalQuote(input.userId, run.id, input.message)
+        : undefined;
+    if (goalAnswer) {
+      turnGoal = {
+        mode: "discuss",
+        scope: "other",
+        doneWhen: "登记作者对报价的答复",
+      };
+      screenplayIntent = "production_status";
+      receipt = { text: goalAnswer };
+      break turn;
+    }
     if (!turnGoal) {
       // 按钮已有精确协议和版本，不能让模型重新解释或扩权。
       if (
@@ -2828,7 +2846,10 @@ export async function runCreationTurn(id: string) {
           : unavailableGoal;
       }
       // 目标必须来自作者原话。模型填了但作者没提分镜时，不能据此往下做。
-      if (turnGoal.through && !asksForStoryboard(choiceText ?? input.message))
+      const said = choiceText ?? input.message;
+      if (turnGoal.through === "film" && !asksForFilm(said))
+        turnGoal = { ...turnGoal, through: "storyboard" };
+      if (turnGoal.through === "storyboard" && !asksForStoryboard(said))
         turnGoal = { ...turnGoal, through: undefined };
       await renewClaim("正在核对本轮目标和完成条件…");
     }
@@ -5820,18 +5841,28 @@ export async function runCreationTurn(id: string) {
       screenplayIntent !== "stop"
     ) {
       // 先保存目标再承诺。没有存成时照常交付本轮结果。
-      const saved = await startGoal(input.userId, run, {
-        thread: input.thread,
-        sessionId: input.sessionId,
-      }).catch(() => false);
+      const saved = await startGoal(
+        input.userId,
+        run,
+        { thread: input.thread, sessionId: input.sessionId },
+        {
+          through: turnGoal.through,
+          only:
+            run.brief.episodeCount > 1
+              ? onlyEpisode(input.message, turnGoal.episode)
+              : undefined,
+        }
+      ).catch(() => false as const);
       if (saved)
-        receipt.text += "\n\n" + goalPromise(turnGoal.scope === "other");
+        receipt.text +=
+          "\n\n" +
+          goalPromise(turnGoal.scope === "other", saved, turnGoal.through);
       else log.warn("跨阶段目标未保存，只完成本轮操作");
     } else if (
       screenplayIntent === "stop" &&
       (await cancelGoal(input.userId, run.id).catch(() => false))
     )
-      receipt.text += "\n已取消写完后自动拆分镜的安排，已有内容都保留。";
+      receipt.text += "\n已取消后面的自动安排，已有内容都保留。";
   }
   // 制作回执已经产生。可选的导演调度摘要异常不能让会话滞留在处理中，也不能重放已完成的操作。
   const summary = report && DirectorDispatchZ.safeParse(dispatchOf(report));

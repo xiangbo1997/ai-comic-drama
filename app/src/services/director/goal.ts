@@ -1,19 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { CreationRun } from "@/lib/creation-agent";
-import type { CreationReceipt } from "@/lib/creation-conversation";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
 import { creationAgentEnabled } from "@/lib/creation-agent-toggle";
-import { checkTextSafety } from "@/lib/content-safety";
+import { matchesQuote, readApproval, stopSpending } from "@/lib/goal-approval";
 import { imageMethod } from "@/lib/assets/episode-list";
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import {
-  listAutoFix,
-  STAGE_STOPS,
-  storyboardStop,
-  type StageStopCode,
-} from "@/lib/stage-stop";
-import { timedDocumentSchema } from "@/lib/timed-storyboard";
+import { listAutoFix, STAGE_STOPS, storyboardStop } from "@/lib/stage-stop";
 import { queueEpisodeEvent } from "../assets/episode-events";
 import { episodeList } from "../assets/episode-list";
 import { readEpisodeSource } from "../assets/episode-source";
@@ -35,7 +28,25 @@ import {
   runtimeEnabled,
   type RecordState,
 } from "./plan";
-import { REPORT_KIND } from "./script-handoff";
+import {
+  boardHref,
+  boardOf,
+  changeGoal,
+  claimFix,
+  failureText,
+  haltGoal,
+  listOf,
+  report,
+  saveGoal,
+  scriptsOf,
+  type Claimed,
+  type DirectorGoal,
+} from "./goal-store";
+import {
+  filmGoalsEnabled,
+  produceEpisodes,
+  type EpisodeSource,
+} from "./goal-production";
 import { productionSnapshot } from "./state";
 
 const log = createLogger("director-goal");
@@ -46,13 +57,22 @@ const WAIT_MS = 15_000;
 const SCRIPT_WAIT_MS = 2 * 60_000;
 const LIST_WAIT_MS = 10 * 60_000;
 
-export type DirectorGoal = NonNullable<RecordState["goal"]>;
 export const goalsEnabled = () =>
   runtimeEnabled() && process.env.DIRECTOR_GOALS !== "0";
 
 /** 目标只由作者原话产生。模型说要继续，但作者没提分镜时不算。 */
 export const asksForStoryboard = (message: string) =>
   /分镜|拆镜/u.test(message);
+export const asksForFilm = (message: string) =>
+  /成片|出片|拍摄|拍出|拍成|拍完|视频|短片/u.test(message);
+
+/** 点名“第 3 集”“这一集”时只做那一集。说到“每集”“1 到 5 集”时做全部。 */
+export const onlyEpisode = (message: string, episode?: number) =>
+  episode &&
+  /第\s*[\d零一二三四五六七八九十百]+\s*集|[这本]一?集/u.test(message) &&
+  !/到|至|[-~～—]|全部|所有|每一?集|各集/u.test(message)
+    ? episode
+    : undefined;
 
 export type GoalFacts = {
   scriptReady: boolean;
@@ -73,7 +93,8 @@ export type GoalStep =
 
 /** 只按已保存的产物决定下一步，不依赖模型说自己做到了哪里。 */
 export function nextGoalStep(
-  goal: Pick<DirectorGoal, "step" | "listsSince">,
+  goal: Pick<DirectorGoal, "step" | "listsSince"> &
+    Partial<Pick<DirectorGoal, "through">>,
   facts: GoalFacts,
   now = Date.now()
 ): GoalStep {
@@ -86,9 +107,15 @@ export function nextGoalStep(
     )
       return { kind: "unknown", episode: step.episode };
   }
-  if (!facts.scriptReady || facts.busy || !facts.episodes.length)
-    return { kind: "wait" };
+  if (!facts.scriptReady || !facts.episodes.length) return { kind: "wait" };
   const missing = facts.episodes.find((e) => !e.board);
+  const listed =
+    !!goal.listsSince &&
+    (facts.episodes.every((e) => e.list === "ready" || e.list === "failed") ||
+      now - goal.listsSince > LIST_WAIT_MS);
+  // 出图和拍摄会一直占着在途名单，由各自的步骤核对，不能拿来当作“别人在忙”。
+  if (goal.through === "film" && !missing && listed) return { kind: "finish" };
+  if (facts.busy) return { kind: "wait" };
   if (missing)
     return {
       kind: "storyboard",
@@ -96,11 +123,7 @@ export function nextGoalStep(
       revisionId: missing.revisionId,
     };
   if (!goal.listsSince) return { kind: "lists" };
-  return facts.episodes.every(
-    (e) => e.list === "ready" || e.list === "failed"
-  ) || now - goal.listsSince > LIST_WAIT_MS
-    ? { kind: "finish" }
-    : { kind: "wait" };
+  return { kind: listed ? "finish" : "wait" };
 }
 
 /** 只适用于创作 Agent 自己的正式剧本，连载和旧流程仍由原入口推进。 */
@@ -110,43 +133,41 @@ const workspaceOf = (run: CreationRun) =>
 export async function startGoal(
   userId: string,
   run: CreationRun,
-  conversation: { thread: string; sessionId?: string }
+  conversation: { thread: string; sessionId?: string },
+  target: { through?: DirectorGoal["through"]; only?: number } = {}
 ) {
   const workspaceId = workspaceOf(run);
   if (!workspaceId || !goalsEnabled() || !(await available())) return false;
+  const through =
+    target.through === "film" && filmGoalsEnabled() ? "film" : "storyboard";
   await prisma.$transaction(async (db) => {
     const id = await beginRun(db, userId, run);
     const cp = await readRecord(db, userId, id, true);
     // 同一作品只有一个目标。重复交代沿用原目标，不打断正在拆的那一集。
     cp.goal = {
       id: randomUUID(),
-      through: "storyboard",
+      through,
       made: [],
       ...cp.goal,
+      // 已经在往成片做时，再提一次分镜不会把目标缩回去。
+      ...((through === "film" || !cp.goal) && {
+        through,
+        only: target.only,
+      }),
       thread: conversation.thread,
       sessionId: conversation.sessionId,
       nextAt: 0,
       // 作者重新交代后，每处可以再自动修一次。
       fixed: [],
+      // 等着处理的事重新说一遍。
+      told: [],
     };
     cp.assetWorkspace = workspaceId;
     await saveGoal(db, id, cp);
   });
-  return true;
+  return through;
 }
 
-type Db = Parameters<typeof readRecord>[0];
-/** 等待和续租不增加事件序号，否则会让作者手上的按钮提前失效。 */
-async function saveGoal(db: Db, id: string, cp: RecordState) {
-  await db.$executeRaw`UPDATE "DirectorRun" SET checkpoint=${JSON.stringify(cp)}::jsonb,"updatedAt"=now() WHERE id=${id}`;
-}
-
-type Claimed = {
-  id: string;
-  userId: string;
-  creationId: string;
-  goal: DirectorGoal;
-};
 async function claimGoal() {
   const now = Date.now();
   return prisma.$transaction(async (db): Promise<Claimed | undefined> => {
@@ -175,42 +196,10 @@ async function claimGoal() {
   });
 }
 
-/** 目标仍是同一个时才写。作者叫停或重新交代后，旧结果不能再推进。 */
-async function changeGoal(
-  { id, userId, goal }: Claimed,
-  change: (cp: RecordState, goal: DirectorGoal, db: Db) => Promise<void> | void
-) {
-  return prisma.$transaction(async (db) => {
-    const cp = await readRecord(db, userId, id, true);
-    if (cp.goal?.id !== goal.id) return false;
-    await change(cp, cp.goal, db);
-    return true;
-  });
-}
-
-async function boardOf(userId: string, revisionId: string) {
-  const row = await prisma.timedStoryboardRevision.findFirst({
-    where: { userId, scope: "standalone:script-" + revisionId },
-    orderBy: { version: "desc" },
-    select: { document: true },
-  });
-  return row && timedDocumentSchema.safeParse(row.document).data?.boards[0];
-}
-
-const scriptsOf = (draft: WritingSnapshot) =>
-  draft.units
-    .flatMap((unit) => {
-      const script = draft.artifacts.find(
-        (a) => a.kind === "script" && a.unitKey === unit.key
-      );
-      return script?.revisionId
-        ? [{ episode: unit.order, revisionId: script.revisionId }]
-        : [];
-    })
-    .sort((a, b) => a.episode - b.episode);
-
-const listOf = async (userId: string, workspaceId: string, episode: number) =>
-  episodeList(userId, await readEpisodeSource(userId, workspaceId, episode));
+const chosenScripts = (
+  { only }: Pick<DirectorGoal, "only">,
+  draft: WritingSnapshot
+) => scriptsOf(draft).filter((s) => !only || s.episode === only);
 
 async function readFacts(
   item: Claimed,
@@ -222,7 +211,7 @@ async function readFacts(
   if (!scriptReady && !goal.step)
     return { scriptReady, busy: false, episodes: [] };
   const episodes = await Promise.all(
-    scriptsOf(draft).map(async (e) => ({
+    chosenScripts(goal, draft).map(async (e) => ({
       ...e,
       board: !!(await boardOf(userId, e.revisionId)),
       list: goal.listsSince
@@ -241,76 +230,6 @@ async function readFacts(
 }
 /** 作品现状里显示的在途编号，推进时要排除自己。 */
 export const goalTask = (goal: Pick<DirectorGoal, "id">) => "goal:" + goal.id;
-
-async function report(
-  db: Db,
-  item: Claimed,
-  receipt: Pick<CreationReceipt, "text" | "suggestions">
-) {
-  const { userId, creationId, goal } = item;
-  await db.generationTask.create({
-    data: {
-      type: "SCRIPT_PARSE",
-      status: "COMPLETED",
-      startedAt: new Date(),
-      completedAt: new Date(),
-      input: {
-        kind: REPORT_KIND,
-        userId,
-        thread: goal.thread,
-        requestId: "director-goal:" + goal.id,
-        ...(goal.sessionId && { sessionId: goal.sessionId }),
-      },
-      output: { runId: creationId, receipt: { ...receipt } },
-    },
-  });
-}
-
-/** 停下只说一次原因。已经拆好的集留着，作者可以从这里接着做。 */
-async function haltGoal(item: Claimed, code: StageStopCode, text: string) {
-  await changeGoal(item, async (cp, goal, db) => {
-    delete cp.goal;
-    cp.notice = text;
-    await event(
-      db,
-      item.id,
-      cp,
-      "goal_blocked",
-      text,
-      { goalId: goal.id, made: goal.made, stop: code },
-      "PAUSED_BY_SYSTEM"
-    );
-    await report(db, item, { text, suggestions: [STAGE_STOPS[code].next] });
-  });
-}
-
-/** 先记下再动手，重启后不会再修第二次。已经修过或目标已取消时返回 false。 */
-async function claimFix(
-  item: Claimed,
-  key: string,
-  change?: (cp: RecordState) => void
-) {
-  let claimed = false;
-  await changeGoal(item, async (cp, goal, db) => {
-    if (goal.fixed?.includes(key)) return;
-    claimed = true;
-    goal.fixed = [...(goal.fixed ?? []), key];
-    change?.(cp);
-    await saveGoal(db, item.id, cp);
-  });
-  return claimed;
-}
-
-/** 内部报错不展示给作者，只保留本来就写给作者看的中文说明。 */
-function failureText(cause: unknown) {
-  const text = cause instanceof Error ? cause.message.trim() : "";
-  return /^\p{Script=Han}/u.test(text) &&
-    text.length <= 400 &&
-    !/Prisma|https?:\/\/|token|\{/iu.test(text) &&
-    checkTextSafety(text).safe
-    ? text.replace(/[。！？]?$/u, "。")
-    : "文字模型没有返回可用的分镜。";
-}
 
 async function makeStoryboard(
   item: Claimed,
@@ -443,7 +362,7 @@ async function requestLists(item: Claimed, workspaceId: string) {
   const { userId } = item;
   const draft = await readWritingWorkspace(userId, workspaceId);
   const sources = await Promise.all(
-    scriptsOf(draft).map(async ({ episode }) => {
+    chosenScripts(item.goal, draft).map(async ({ episode }) => {
       const source = await readEpisodeSource(userId, workspaceId, episode);
       return { source, list: await episodeList(userId, source) };
     })
@@ -466,14 +385,11 @@ async function requestLists(item: Claimed, workspaceId: string) {
   });
 }
 
-const boardHref = (e: { episode: number; revisionId: string }) =>
-  `/storyboards?board=${encodeURIComponent("script-" + e.revisionId)}&episodeId=${e.episode}`;
-
 /** 清单返回的内容不能用时，每集重新整理一次。 */
 async function retryLists(item: Claimed, draft: WritingSnapshot) {
   const { userId } = item;
   let retried = false;
-  for (const { episode } of scriptsOf(draft)) {
+  for (const { episode } of chosenScripts(item.goal, draft)) {
     const source = await readEpisodeSource(userId, draft.id, episode).catch(
       () => undefined
     );
@@ -552,7 +468,7 @@ async function finishGoal(
   const lines: string[] = [];
   const images = new Map<string, boolean>();
   const unlisted: number[] = [];
-  const scripts = scriptsOf(draft);
+  const scripts = chosenScripts(item.goal, draft);
   for (const { episode, revisionId } of scripts) {
     const board = await boardOf(userId, revisionId);
     if (!board) return;
@@ -628,6 +544,96 @@ async function finishGoal(
   });
 }
 
+async function makeFilm(
+  item: Claimed,
+  run: CreationRun,
+  draft: WritingSnapshot
+) {
+  const sources: EpisodeSource[] = [];
+  for (const script of chosenScripts(item.goal, draft)) {
+    const board = await boardOf(item.userId, script.revisionId);
+    const list = await listOf(item.userId, draft.id, script.episode).catch(
+      () => undefined
+    );
+    const boardId = list?.source.boardId;
+    if (!board || !boardId || list.status !== "ready")
+      return haltGoal(
+        item,
+        "list_failed",
+        `第 ${script.episode} 集的资产清单还没整理好，没有出图。剧本和分镜都已保留。${list?.error ?? ""}`,
+        [{ label: "打开资产清单", href: boardHref(script) }]
+      );
+    sources.push({ ...script, board, boardId });
+  }
+  if (!(await produceEpisodes(item, run, draft, sources))) return;
+  const text = `《${run.brief.title}》${
+    sources.length > 1
+      ? `共 ${sources.length} 集都已做成成片`
+      : `第 ${sources[0].episode} 集已做成成片`
+  }。可以在每集的制作进度里观看和下载，发布前请再核对一遍片头编号和字幕。`;
+  await changeGoal(item, async (cp, goal, db) => {
+    delete cp.goal;
+    cp.notice = "已做到成片。";
+    await event(
+      db,
+      item.id,
+      cp,
+      "goal_done",
+      cp.notice,
+      { goalId: goal.id, through: "film" },
+      "RESULT_RECEIVED"
+    );
+    await report(db, item, {
+      text,
+      suggestions: [{ label: "查看成片", href: "/video-edit" }],
+    });
+  });
+}
+
+/**
+ * 作者批准花费或叫停。只认服务端发出的原话，不经过模型。
+ * 不是这类消息时返回 undefined，照常理解。
+ */
+export async function answerGoalQuote(
+  userId: string,
+  runId: string,
+  message: string
+) {
+  if (!goalsEnabled() || !(await available())) return;
+  if (message.trim() === stopSpending)
+    return (await cancelGoal(userId, runId))
+      ? "已停下，后面不会再提交新的出图或拍摄。已经提交的任务会继续对账，已有内容都保留。"
+      : "现在没有自动进行的安排，也没有提交新的费用。";
+  const approval = readApproval(message);
+  if (!approval) return;
+  return prisma.$transaction(async (db) => {
+    const id = directorId(userId, runId);
+    const cp = await readRecord(db, userId, id, true);
+    const { goal } = cp;
+    if (!goal || !goal.quote || !matchesQuote(goal.quote, approval))
+      return "这份报价已经失效或金额不一致，没有批准，也没有提交。请按最新报价确认，或说“继续做到成片”重新核价。";
+    const { scope, episode, stage } = goal.quote;
+    goal.budget = { ...goal.budget, [scope]: approval.limit };
+    delete goal.quote;
+    goal.nextAt = 0;
+    const text =
+      stage === "refs"
+        ? `已确认第 ${episode} 集参考图，接着关联到镜头并核价。`
+        : `已批准第 ${episode} 集，总上限 ${approval.limit} 积分。我现在接着做，超出上限会先停下来问你。`;
+    cp.notice = text;
+    await event(
+      db,
+      id,
+      cp,
+      "goal_approved",
+      text,
+      { goalId: goal.id, scope, limit: approval.limit },
+      "USER_RESPONSE"
+    );
+    return text;
+  });
+}
+
 /** 每次只推进一步。是否已做只看产物，重启后从现状接着判断。 */
 export async function advanceGoal() {
   if (!creationAgentEnabled() || !goalsEnabled() || !(await available()))
@@ -668,7 +674,9 @@ export async function advanceGoal() {
   if (step.kind === "lists") return requestLists(item, workspaceId);
   if (step.kind === "finish") {
     if (await retryLists(item, draft)) return;
-    return finishGoal(item, run, draft);
+    return item.goal.through === "film"
+      ? makeFilm(item, run, draft)
+      : finishGoal(item, run, draft);
   }
   if (step.kind === "unknown")
     return haltGoal(
@@ -691,6 +699,13 @@ export async function cancelGoal(userId: string, runId: string) {
   });
 }
 
-export const goalPromise = (scriptReady: boolean) =>
+export const goalPromise = (
+  scriptReady: boolean,
+  through: DirectorGoal["through"] = "storyboard",
+  wanted: DirectorGoal["through"] = through
+) =>
   (scriptReady ? "接下来" : "剧本通过终审后，") +
-  "我会拆好每一集分镜并更新资产清单，做完一起交给你。这一段只用文字模型，不出图、不拍摄。随时可以说停。";
+  (through === "film"
+    ? "我会拆好分镜、整理资产清单，再给你一份出图和拍摄的报价。你批准前不花积分。批准后我按上限出图、试拍、拍完整集并合成，需要你看样片和成片时会停下来等你。随时可以说停。"
+    : "我会拆好每一集分镜并更新资产清单，做完一起交给你。这一段只用文字模型，不出图、不拍摄。随时可以说停。" +
+      (wanted === "film" ? "自动拍摄跟进还没有开启，所以先做到分镜。" : ""));

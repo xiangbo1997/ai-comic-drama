@@ -275,17 +275,41 @@ export function bindDirectionState(
   };
 }
 
+/** 清单判为“只跟踪状态”的道具没有档案，用名称作本集内的固定编号。重名档案仍要作者选。 */
+function trackedProp(name: string, { assets }: DirectorContext) {
+  const key = name.normalize("NFKC").trim();
+  return assets.some(
+    (a) => a.kind === "prop" && a.name.normalize("NFKC").trim() === key
+  )
+    ? undefined
+    : "tracked:" + key;
+}
+
 // 旧分镜或后补人物档案只在新交接副本中补唯一身份。已有 ID、原署名和导演的声源保持原值。
 // 错误的画外标记由三态检查拦截，不能在视频端替导演改成画内。
 export function bindMissingIdentities(
   episode: TimedEpisode,
-  context: DirectorContext
+  context: DirectorContext,
+  places = true
 ): TimedEpisode {
   const copy = structuredClone(episode);
   for (const scene of copy.scenes)
     for (const segment of scene.segments)
       for (const shot of segment.shots) {
-        if (!shot.direction || shot.castIdentities?.length) continue;
+        if (!shot.direction) continue;
+        // 场景和道具档案常在分镜之后才建。只补缺的编号，不改已有值。
+        if (places)
+          for (const key of ["stateBefore", "stateAfter"] as const) {
+            const state = shot[key];
+            if (!state) continue;
+            const bound = bindDirectionState(state, scene.location, context);
+            state.locationId ??= bound.locationId;
+            state.props.forEach((prop, i) => {
+              prop.instanceId ??=
+                bound.props[i].instanceId ?? trackedProp(prop.name, context);
+            });
+          }
+        if (shot.castIdentities?.length) continue;
         const ids = shotIdentities(
           context.cast,
           shot.direction.characters.map((c) => c.name),
