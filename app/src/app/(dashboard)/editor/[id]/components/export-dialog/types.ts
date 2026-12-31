@@ -64,6 +64,8 @@ export type ExportPersistHandler = (patch: {
 }) => void;
 
 export interface ExportDialogProps {
+  /** 计划成片时长（秒），用于发布前提醒 */
+  plannedDurationSec?: number;
   videoEditVersion?: number;
   videoEditScope?: import("@/lib/video-edit").VideoEditExportScope;
   isOpen: boolean;
@@ -108,6 +110,8 @@ export interface ExportDialogProps {
 
 /** ExportForm 的 props（拆分前为内联字面量类型，字段逐一保持一致） */
 export interface ExportFormProps {
+  /** 计划成片时长（秒），用于发布前提醒 */
+  plannedDurationSec?: number;
   videoEditVersion?: number;
   videoEditScope?: import("@/lib/video-edit").VideoEditExportScope;
   onExport: (options: ExportDialogOptions) => void;

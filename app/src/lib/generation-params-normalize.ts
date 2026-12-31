@@ -378,6 +378,7 @@ export function normalizeGenerationParams(
         const value = raw.trim().slice(0, CREDENTIAL_MAX_LEN);
         if (value) credentials[key] = value;
       }
+      if (cred.edition === "review") credentials.edition = "review";
       if (Object.keys(credentials).length > 0) {
         titleCards.credentials = credentials;
       }

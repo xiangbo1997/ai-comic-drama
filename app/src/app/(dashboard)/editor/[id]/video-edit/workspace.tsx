@@ -989,6 +989,10 @@ export function VideoEditWorkspace({
           projectId={projectId}
           videoEditVersion={version}
           videoEditScope={videoEditScope}
+          plannedDurationSec={clips.reduce(
+            (total, item) => total + videoEditDuration(item),
+            0
+          )}
           onClose={() => setExportOpen(false)}
           onExport={(options) =>
             void handleExport({

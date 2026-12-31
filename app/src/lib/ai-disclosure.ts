@@ -9,12 +9,10 @@
  *   （片头信息位在 lib/title-cards.ts 的 CardSpec 里落地，不在本文件）。
  * 来源：https://www.nrta.gov.cn/art/2026/7/31/art_113_73785.html
  *
- * ⚠️ 关于量化参数的重要说明：
- * 法规原文仅要求「每集明显位置添加提示标识」，**未规定**任何量化参数——
- * 字号占比、停留秒数、标识图形样式、具体角位均无条文依据。本文件下方所有
- * 数值（字号倍率 / 边距 / 透明度 / 时长模式）都是**我们自选的合理默认值**，
- * 全部可由用户在导出弹窗覆盖。请勿把任何数值当作「合规阈值」对外陈述，
- * 也勿据此给用户「已满足 X 秒/X 字号要求」的承诺。
+ * 量化参数：管理办法只要求「每集明显位置添加提示标识」，具体数值在强制性国标
+ * GB 45438-2025《人工智能生成合成内容标识方法》第 5.4 条：文字高度不低于画面
+ * 最短边的 5%，正常播放时持续不少于 2 秒。字号下限见 disclosureFontPx，时长
+ * 下限见 DISCLOSURE_HEAD_SEC_MIN。边距、位置和默认时长仍是我们自选的值。
  *
  * 默认开启：这是法定强制要求而非可选增强功能。允许关闭仅为覆盖「不投国内
  * 持证平台」的用途（如海外发布 / 内部样片），关闭后的合规责任归使用者。
@@ -89,7 +87,7 @@ export interface ResolvedAiDisclosure {
 }
 
 /**
- * 默认值（全部为我们自选的合理默认，**非**法规量化要求，见文件头说明）。
+ * 默认值（我们自选，国标下限在 disclosureFontPx 和时长区间里保证）。
  *
  * 取值理由（工程判断，可被用户覆盖）：
  * - text「本片由 AI 生成」：直白陈述生成事实，7 字在竖屏一行可读。
@@ -98,10 +96,10 @@ export interface ResolvedAiDisclosure {
  *   150px，见 lib/safe-area 的 VERTICAL_SAFE.right），而标识边距仅
  *   DISCLOSURE_MARGIN_RATIO×宽 ≈ 43px —— 右上角标识会被平台按钮盖住，
  *   **法定标识被遮挡等于没加**。左上角只有平台顶部 Tab，风险低得多。
- * - fontScale 0.62：小于正文字幕，起到提示作用而不抢戏；过小则不「明显」。
+ * - fontScale 0.62：小于国标下限时按下限显示。
  * - opacity 0.85：接近实心保证可辨识，略透以免过度压画面。
  * - mode "always" 全程显示：「每集明显位置」用全程显示最不易出错，
- *   也省去「多少秒才够」这种法规未规定的判断。
+ *   也不用担心剪辑变短后不足 2 秒。
  * - headSec 5：仅 mode="head" 时生效的片头停留秒数。
  */
 export const DEFAULT_AI_DISCLOSURE: ResolvedAiDisclosure = {
@@ -129,9 +127,72 @@ export const DISCLOSURE_MARGIN_RATIO = 0.04;
 export const DISCLOSURE_FONT_SCALE_MIN = 0.4;
 export const DISCLOSURE_FONT_SCALE_MAX = 1.5;
 
-/** mode="head" 时片头显示秒数的可选区间（非法规要求） */
-export const DISCLOSURE_HEAD_SEC_MIN = 1;
+/** mode="head" 时片头显示秒数的可选区间，下限来自 GB 45438-2025 第 5.4 条 */
+export const DISCLOSURE_HEAD_SEC_MIN = 2;
 export const DISCLOSURE_HEAD_SEC_MAX = 60;
+
+/**
+ * 标识不透明度下限。国标要求标识清晰可辨，调到全透明等于没有标识。
+ * 要去掉画面标识请用开关。
+ */
+export const DISCLOSURE_OPACITY_MIN = 0.5;
+
+/**
+ * 标识字号（px），导出端和预览端共用。
+ *
+ * 字号含字面外留白，实际字形约为字号的 0.7，所以按最短边的 8% 取下限，
+ * 保证字形高度达到国标要求的 5%。用户把字号调得更小时按下限显示。
+ */
+export function disclosureFontPx(
+  scaledPx: number,
+  width: number,
+  height: number
+): number {
+  const short = Math.min(width, height);
+  return Math.max(1, Math.round(scaledPx), Math.ceil(short * 0.08));
+}
+
+/** 国标附录 E 的文件元数据（隐式标识），写进导出文件的 AIGC 字段。 */
+export type AigcMetadata = {
+  /** 1 = 确定由 AI 生成合成 */
+  Label: "1";
+  ContentProducer: string;
+  ProduceID: string;
+  ReservedCode1: string;
+  ContentPropagator: string;
+  PropagateID: string;
+  ReservedCode2: string;
+};
+
+/** 生成方首次写入时，传播方字段与生成方一致。 */
+export function buildAigcMetadata(producer: string, id: string): AigcMetadata {
+  return {
+    Label: "1",
+    ContentProducer: producer,
+    ProduceID: id,
+    ReservedCode1: "",
+    ContentPropagator: producer,
+    PropagateID: id,
+    ReservedCode2: "",
+  };
+}
+
+/** 回读校验：能解析，且标明 AI 生成、生成方和编号。 */
+export function isAigcMetadata(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  try {
+    const data = JSON.parse(value) as Partial<AigcMetadata> | null;
+    return (
+      data?.Label === "1" &&
+      typeof data.ContentProducer === "string" &&
+      !!data.ContentProducer &&
+      typeof data.ProduceID === "string" &&
+      !!data.ProduceID
+    );
+  } catch {
+    return false;
+  }
+}
 
 /** 数值夹取（与 generation-params-normalize 的 clampNumber 同语义，此处自带避免跨层依赖） */
 function clamp(n: number, min: number, max: number): number {
@@ -195,7 +256,7 @@ export function resolveAiDisclosure(
         : DEFAULT_AI_DISCLOSURE.fontScale,
     opacity:
       typeof config.opacity === "number"
-        ? clamp(config.opacity, 0, 1)
+        ? clamp(config.opacity, DISCLOSURE_OPACITY_MIN, 1)
         : DEFAULT_AI_DISCLOSURE.opacity,
     mode,
     headSec:
