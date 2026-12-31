@@ -2,45 +2,6 @@ import type { AssetImageRatio } from "@/lib/assets/image-options";
 import type { CharacterListItem, Tag } from "@/types";
 import { formatApiError } from "@/lib/error-copy";
 
-export const VOICE_PRESETS = [
-  {
-    id: "zh_female_shuangkuaisisi_moon_bigtts",
-    name: "甜美女声",
-    gender: "female",
-    provider: "volcano",
-  },
-  {
-    id: "zh_female_tianmeixiaoyuan_moon_bigtts",
-    name: "温柔女声",
-    gender: "female",
-    provider: "volcano",
-  },
-  {
-    id: "zh_male_chunhou_moon_bigtts",
-    name: "磁性男声",
-    gender: "male",
-    provider: "volcano",
-  },
-  {
-    id: "zh_male_yangguang_moon_bigtts",
-    name: "阳光男声",
-    gender: "male",
-    provider: "volcano",
-  },
-  {
-    id: "zh_female_linjie_moon_bigtts",
-    name: "知性女声",
-    gender: "female",
-    provider: "volcano",
-  },
-  {
-    id: "zh_male_wennuanahu_moon_bigtts",
-    name: "温暖男声",
-    gender: "male",
-    provider: "volcano",
-  },
-];
-
 export const CATEGORY_LABELS: Record<string, string> = {
   style: "风格",
   gender: "性别",

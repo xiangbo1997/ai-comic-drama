@@ -108,6 +108,15 @@ describe("getVideoModelCapability — 按模型 ID 细分（优先于 protocol�
     expect(proxied.acceptsDurationParam).toBe(true);
   });
 
+  it("可灵 3.0 接受 3–15 秒，其他可灵型号仍是 5、10 秒", () => {
+    const v3 = getVideoModelCapability("kling", "kling-v3");
+    expect(v3.requestableDurations[0]).toBe(3);
+    expect(v3.requestableDurations.at(-1)).toBe(15);
+    expect(
+      getVideoModelCapability("kling", "kling-v2-6").requestableDurations
+    ).toEqual([5, 10]);
+  });
+
   it("空模型 ID → 回落 protocol 表", () => {
     const cap = getVideoModelCapability("flow2api", "");
     expect(cap.nativeClipSeconds).toBe(8);

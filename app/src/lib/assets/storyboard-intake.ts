@@ -330,6 +330,7 @@ function candidatesFromEvidence(scenes: SceneEvidence[]) {
   );
   const { props, evidence } = propScenes(scenes, explicitProps);
   const directions = new Map<string, Set<string>>();
+  const notes = new Map<string, string>();
   const characterName = (raw: string) => {
     const name = cleanName(raw.split(/[（(]/u)[0]);
     const key = normalizeStoryboardAssetName(name);
@@ -375,12 +376,16 @@ function candidatesFromEvidence(scenes: SceneEvidence[]) {
       );
     for (const raw of scene.characters) {
       const name = characterName(raw);
-      if (name)
-        add(
-          "character",
-          name,
-          scene.details.filter((detail) => detail.includes(name))
-        );
+      if (!name) continue;
+      // 「林晚（女，28岁）」括号里的说明用来选同性别、同年龄段的声音
+      const note = raw.split(/[（(]/u)[1];
+      const key = normalizeStoryboardAssetName(name);
+      if (note) notes.set(key, `${notes.get(key) ?? ""} ${note}`);
+      add(
+        "character",
+        name,
+        scene.details.filter((detail) => detail.includes(name))
+      );
     }
     for (const [key, object] of evidence[sceneIndex]) {
       const usage = props.get(key)!;
@@ -411,6 +416,8 @@ function candidatesFromEvidence(scenes: SceneEvidence[]) {
       )
       .map((candidate) => ({
         id: normalizeStoryboardAssetName(candidate.name),
+        gender: notes.get(normalizeStoryboardAssetName(candidate.name)),
+        age: notes.get(normalizeStoryboardAssetName(candidate.name)),
       }))
   );
   for (const candidate of characters) {

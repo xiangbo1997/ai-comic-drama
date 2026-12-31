@@ -7,7 +7,9 @@ import {
   AppearanceEditor,
   type AppearanceFormData,
 } from "@/components/appearance-editor";
-import { VOICE_PRESETS, type CharacterFormData } from "./constants";
+import type { CharacterFormData } from "./constants";
+import { VoiceOptions } from "@/components/voice-options";
+import { currentVoiceId } from "@/lib/voice-catalog";
 import type { UseMutationResult } from "@tanstack/react-query";
 import {
   Dialog,
@@ -197,20 +199,14 @@ export function CreateCharacterModal({
               声线
             </label>
             <select
-              value={formData.voiceId}
+              value={currentVoiceId(formData.voiceId)}
               onChange={(e) =>
                 onFormDataChange({ ...formData, voiceId: e.target.value })
               }
               className="bg-secondary w-full rounded-lg px-3 py-2"
             >
               <option value="">选择声线（可选）</option>
-              {VOICE_PRESETS.filter((v) => v.gender === formData.gender).map(
-                (voice) => (
-                  <option key={voice.id} value={voice.id}>
-                    {voice.name}
-                  </option>
-                )
-              )}
+              <VoiceOptions gender={formData.gender} />
             </select>
           </div>
           {tags.length > 0 && (

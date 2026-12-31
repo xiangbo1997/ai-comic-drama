@@ -140,6 +140,20 @@ describe("Kling provider", () => {
     });
   });
 
+  it("可灵 3.0 按原时长提交，不再压成 10 秒", async () => {
+    safeFetchMock
+      .mockResolvedValueOnce(submitted())
+      .mockResolvedValueOnce(completed());
+    await klingVideo.generateVideo(
+      { ...options, duration: 13 },
+      { ...config, model: "kling-v3" }
+    );
+    expect(JSON.parse(safeFetchMock.mock.calls[0][1].body)).toMatchObject({
+      model_name: "kling-v3",
+      duration: "13",
+    });
+  });
+
   it.each([
     ["on", options.imageUrl],
     ["off", options.imageUrl],
