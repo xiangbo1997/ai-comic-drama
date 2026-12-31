@@ -1,5 +1,6 @@
 "use client";
 import { useState, type FormEvent } from "react";
+import { directorGuide, type GuideIntent } from "@/lib/director-guide";
 import { ChevronDown, Clapperboard } from "lucide-react";
 import {
   stages,
@@ -66,7 +67,11 @@ export function ProductionPanel({
   runId,
   disabled,
   refresh,
+  onGuide,
+  handoffAvailable,
 }: {
+  handoffAvailable?: boolean;
+  onGuide?: (intent: GuideIntent) => void;
   state: ProductionState;
   runId: string;
   disabled: boolean;
@@ -177,8 +182,17 @@ export function ProductionPanel({
       });
   }
   const cap = state.capabilities;
+  const guide = directorGuide(state);
+  const completed = Object.values(state.stages)
+    .filter((s) => s.status === "ready")
+    .map((s) => stages[s.target]);
+  const waitingForScript =
+    guide.action === "writing" &&
+    state.episodes.some((e) => e.ready && !e.confirmed);
   return (
     <section
+      id="director-next-step"
+      tabIndex={-1}
       aria-label="导演制作进度"
       className="border-b border-zinc-800 bg-zinc-900/50 px-4 py-3 text-sm text-zinc-300 sm:px-6"
     >
@@ -187,8 +201,29 @@ export function ProductionPanel({
           <Clapperboard size={16} />
           {state.current}
         </strong>
-        <span role="status">{state.activity}</span>
-        <span className="min-w-0 text-amber-200">{state.decision}</span>
+        {!!completed.length && (
+          <span className="text-xs text-emerald-300">
+            已完成 · {completed.join("、")}
+          </span>
+        )}
+        {state.activity !== "暂无在途任务" &&
+          !guide.next.includes(state.activity) && (
+            <span role="status">{state.activity}</span>
+          )}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1 basis-48 break-words text-zinc-100">
+          {guide.next}
+        </span>
+        {onGuide && (
+          <button
+            type="button"
+            className={button}
+            onClick={() => onGuide(guide.action)}
+          >
+            {guide.label}
+          </button>
+        )}
       </div>
       {state.notice && (
         <p className="mt-1 max-h-32 overflow-auto wrap-anywhere whitespace-pre-wrap text-zinc-200">
@@ -292,24 +327,28 @@ export function ProductionPanel({
                         </option>
                       ))}
                     </select>
-                    {ep.ready && !ep.confirmed && (
-                      <button
-                        type="button"
-                        className={button}
-                        disabled={saving}
-                        aria-busy={pending === "adopt_script"}
-                        onClick={() =>
-                          void send({
-                            name: "adopt_script",
-                            episode: ep.episode,
-                          })
-                        }
-                      >
-                        {pending === "adopt_script"
-                          ? "正在确认定稿…"
-                          : "确认第 " + ep.episode + " 集定稿"}
-                      </button>
-                    )}
+                    {ep.ready &&
+                      !ep.confirmed &&
+                      (!handoffAvailable ||
+                        !waitingForScript ||
+                        state.episodes.length > 1) && (
+                        <button
+                          type="button"
+                          className={button}
+                          disabled={saving}
+                          aria-busy={pending === "adopt_script"}
+                          onClick={() =>
+                            void send({
+                              name: "adopt_script",
+                              episode: ep.episode,
+                            })
+                          }
+                        >
+                          {pending === "adopt_script"
+                            ? "正在确认定稿…"
+                            : "确认第 " + ep.episode + " 集定稿"}
+                        </button>
+                      )}
                     {ep.scenes > 0 && (
                       <button
                         type="button"

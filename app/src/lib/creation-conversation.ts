@@ -278,6 +278,8 @@ export function fullScriptHref(workspaceId: string) {
 }
 
 export const writingRequestMessages = {
+  adopt_script: "确认本版定稿",
+  optimize_script: "按导演建议优化并复审",
   confirm_brief:
     "确认当前故事需求，在已有文字预算内审核并自动写到终审，保留已有正文。",
   recover_review:
@@ -299,6 +301,9 @@ export const writingRequestMessages = {
 } as const;
 
 export type AgentWritingRequest = {
+  episode?: number;
+  finalReviewId?: string;
+  reportId?: string;
   scriptRecovery?: "reuse" | "rewrite";
   action: keyof typeof writingRequestMessages;
   jobId?: string;
@@ -313,6 +318,21 @@ export type AgentWritingRequest = {
 };
 
 export type AgentWritingNotice = {
+  handoff?: {
+    episode: number;
+    total: number;
+    confirmed: boolean;
+    adoptedCount: number;
+    summary: string;
+    highlights?: string[];
+    advice?: { scene: number; quote: string; problem: string; fix: string };
+    adopt?: AgentWritingRequest;
+    optimize?: AgentWritingRequest;
+    optimizeBlocked?: string;
+    blocked?: string;
+    next?: string;
+    report?: string;
+  };
   /** 由本版审核或在途任务提供。提交时沿用绑定版本的 resume 请求。 */
   scriptSupplement?: boolean;
   scriptReceipt?: "reuse" | "rewrite";
@@ -540,6 +560,8 @@ export function splitSourceEpisode(message: string) {
 }
 
 export const requestLabels = {
+  adopt_script: ["确认本版定稿", "正在确认本版定稿…"],
+  optimize_script: ["按导演建议优化并复审", "正在优化并复审…"],
   confirm_brief: ["按这版写到终审", "正在确认需求并启动写作…"],
   recover_review: ["恢复已返回的审核报告", "正在核验并恢复审核报告…"],
   final_review: ["开始全剧终审", "正在提交全剧终审…"],

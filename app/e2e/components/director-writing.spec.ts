@@ -1,6 +1,335 @@
 import { expect, test } from "@playwright/test";
 import type { CreationConversation } from "../../src/lib/creation-conversation";
 
+function scriptHandoff() {
+  const title = "剧本已通过终审，待你定稿";
+  const binding = {
+    runId: "project",
+    workspaceId: "draft",
+    version: 25,
+    episode: 1,
+    revisionId: "script-2",
+    reviewId: "review-2",
+    finalReviewId: "final-2",
+  };
+  const adopt = { ...binding, action: "adopt_script" } as const;
+  const optimize = {
+    ...binding,
+    action: "optimize_script",
+    reportId: "report-2",
+  } as const;
+  const handoff = {
+    episode: 1,
+    total: 1,
+    confirmed: false,
+    adoptedCount: 0,
+    summary: "建议让父亲的动作先于台词。",
+    highlights: ["最该读第1场。父亲迟疑后接过旧表。"],
+    advice: {
+      scene: 1,
+      quote: "修好了？",
+      problem: "开口太快。",
+      fix: "接表后先停半拍。",
+    },
+    report: "终审记录已核对，未见叙事阻塞。",
+    adopt,
+    optimize,
+  };
+  const data: CreationConversation = {
+    run: {
+      id: "project",
+      workflow: "screenplay",
+      status: "ready",
+      configId: "cfg",
+      modelId: "model",
+      writingWorkspaceId: "draft",
+      writingVersion: 25,
+      completedEpisodes: 1,
+      error: null,
+      brief: {
+        title: "旧表",
+        episodeCount: 1,
+        seconds: 120,
+        requirements: "妹妹交还旧表。",
+        style: "写实",
+        aspectRatio: "9:16",
+        audience: "家庭",
+      },
+    },
+    nodes: [],
+    projects: [],
+    turns: [
+      {
+        id: "first",
+        message: "写完了吗",
+        status: "ready",
+        receipt: { text: title },
+      },
+      {
+        id: "report",
+        message: "",
+        role: "director",
+        status: "ready",
+        receipt: { text: title },
+      },
+    ],
+    currentScript: {
+      version: 2,
+      text: "1-1 内 日 钟表店\n△妹妹把旧表交还给父亲。\n父亲：修好了？",
+      seconds: 120,
+      silent: false,
+      state: { state: "completed", saved: 1, total: 1, label: title },
+    },
+    writingNotice: {
+      title,
+      text: handoff.report,
+      stage: "review",
+      handoff,
+      issues: [
+        { label: "读演时核对", message: "实测交接时长" },
+        { label: "制作时核对", message: "道具交接手位" },
+        { label: "后续核对", message: "确认道具来源" },
+      ],
+    },
+  };
+  return { data, title, handoff, adopt, optimize };
+}
+
+for (const width of [375, 1440]) {
+  test(
+    width + "px 终审交稿合并正文，保留输入，定稿后进入制作下一步",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      const { data, title, handoff, adopt } = scriptHandoff();
+      let posts = 0;
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          if (route.request().method() === "GET")
+            return route.fulfill({ json: data });
+          posts++;
+          const body = route.request().postDataJSON();
+          expect(body.writingRequest).toEqual(adopt);
+          await wait;
+          data.turns.push({
+            id: body.requestId,
+            status: "ready",
+            writingAction: "adopt_script",
+            message: body.message,
+            receipt: { text: "已按你的选择定稿。" },
+          });
+          data.run!.writingVersion = 26;
+          data.writingNotice = {
+            title: "本集剧本已定稿",
+            text: "本版已确认。",
+            stage: "review",
+            handoff: {
+              ...handoff,
+              confirmed: true,
+              adoptedCount: 1,
+              summary: "本版已确认。",
+              next: "接下来确认主角和画风，再准备分镜。",
+              adopt: undefined,
+              optimize: undefined,
+            },
+          };
+          return route.fulfill({ json: { ok: true } });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const log = page.getByRole("log");
+      const card = log.getByRole("region", { name: "终审交稿" });
+      await expect(log.getByText(title, { exact: true })).toHaveCount(1);
+      await expect(log.getByText("导演 · 写作汇报")).toHaveCount(0);
+      await expect(
+        page.getByRole("region", { name: "剧本进度与选择" })
+      ).toHaveCount(0);
+      await expect(card.getByText(handoff.report)).not.toBeVisible();
+      await expect(card.getByText(/道具交接手位/)).not.toBeVisible();
+      const confirm = card.getByRole("button", {
+        name: "确认本版定稿",
+        exact: true,
+      });
+      await expect(confirm).toBeInViewport();
+      await expect(card).toContainText("不扣费");
+      await expect(card).toContainText("预留 5 次");
+      await expect(card).toContainText("第 1 场");
+      await expect(card).toContainText("“修好了？”");
+      await expect(card).toContainText("开口太快");
+      await expect(card).toContainText("接表后先停半拍");
+      const details = card.getByText("查看终审报告与后续核验");
+      await details.click();
+      await expect(card.getByText(handoff.report)).toBeVisible();
+      await expect(card.getByText(/道具交接手位/)).toBeVisible();
+      await expect(card).toContainText("不妨碍定稿");
+      await details.click();
+      await card.getByText("展开《旧表》全文").click();
+      await expect(
+        card.getByText(/妹妹把旧表交还给父亲/).first()
+      ).toBeVisible();
+      await expect(card.getByText(/只看台词和声音/)).toBeVisible();
+      await expect(
+        card.getByRole("link", { name: "打开剧本正文" })
+      ).toHaveAttribute("href", "/screenplays/draft?stage=script");
+      const field = page.getByLabel("输入制作指令");
+      await card.getByRole("button", { name: "改一处" }).click();
+      await expect(field).toHaveValue(/我想改/);
+      await field.fill("");
+      await card.getByRole("button", { name: "换个方向" }).click();
+      await expect(field).toHaveValue(/讨论/);
+      await field.fill("暂存的想法");
+      expect(posts).toBe(0);
+      await confirm.click();
+      await expect(
+        card.getByRole("button", { name: "正在确认本版定稿…" })
+      ).toBeDisabled();
+      await expect(
+        card.getByRole("button", { name: "按导演建议优化并复审" })
+      ).toBeDisabled();
+      release();
+      await expect(card.getByRole("status")).toHaveText("本集剧本已定稿");
+      await expect(field).toHaveValue("暂存的想法");
+      await page.reload();
+      await expect(card).toContainText("接下来确认主角和画风");
+      await expect(field).toHaveValue("暂存的想法");
+      await expect(confirm).toHaveCount(0);
+      await expect(
+        card.getByRole("button", { name: "按导演建议优化并复审" })
+      ).toHaveCount(0);
+      await field.fill("");
+      await page.reload();
+      await expect(field).toHaveValue("");
+      await card.getByRole("button", { name: "讨论主角与画风" }).click();
+      await expect(field).toHaveValue(/主角形象和画风/);
+      await field.fill("");
+      await card.getByRole("button", { name: "讨论分镜" }).click();
+      await expect(field).toHaveValue(/分镜方案/);
+      expect(posts).toBe(1);
+    }
+  );
+
+  test(
+    width +
+      "px 终审交稿优化仅提交本版意见，刷新恢复等待，旧版和额度受阻不能重放",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      const { data, handoff, optimize } = scriptHandoff();
+      let posts = 0;
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          if (route.request().method() === "GET")
+            return route.fulfill({ json: data });
+          const body = route.request().postDataJSON();
+          posts++;
+          expect(body.writingRequest).toEqual(optimize);
+          data.turns.push({
+            id: body.requestId,
+            message: body.message,
+            status: "processing",
+            writingAction: "optimize_script",
+          });
+          return route.fulfill({ json: { ok: true } });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const card = page.getByRole("region", { name: "终审交稿" });
+      const submit = card.getByRole("button", { name: "按导演建议优化并复审" });
+      await expect(submit).toBeInViewport();
+      await submit.click();
+      const busy = card.getByRole("button", { name: "正在优化并复审…" });
+      await expect(busy).toBeDisabled();
+      await page.reload();
+      await expect(busy).toHaveAttribute("aria-busy", "true");
+      await expect(
+        card.getByRole("button", { name: "确认本版定稿" })
+      ).toBeDisabled();
+      data.turns.pop();
+      data.run!.writingVersion = 26;
+      await page.reload();
+      await expect(card.getByRole("alert")).toContainText("版本不一致");
+      await expect(submit).toHaveCount(0);
+      data.run!.writingVersion = 25;
+      data.writingNotice!.handoff = {
+        ...handoff,
+        optimize: undefined,
+        optimizeBlocked: "文字预算不足，请先核对用量。",
+      };
+      await page.reload();
+      await expect(card).toContainText("文字预算不足");
+      await expect(submit).toHaveCount(0);
+      await expect(
+        card.getByRole("button", { name: "确认本版定稿" })
+      ).toBeEnabled();
+      expect(posts).toBe(1);
+    }
+  );
+
+  test(
+    width + "px 终审交稿后从下一步到视觉设定，保留讨论草稿，不自动出图",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      const { data, handoff } = scriptHandoff();
+      data.writingNotice = {
+        title: "本集剧本已定稿",
+        text: "已确认。",
+        handoff: {
+          ...handoff,
+          confirmed: true,
+          adoptedCount: 1,
+          summary: "已确认。",
+          next: "下一步核对主角和画风。",
+          adopt: undefined,
+          optimize: undefined,
+        },
+      };
+      const production = {
+        current: "主角和画风",
+        activity: "暂无在途任务",
+        stages: {
+          script: { target: "script", status: "ready", reason: "已定稿" },
+          look: { target: "look", status: "missing", reason: "等待视觉设定" },
+        },
+        episodes: [{ episode: 1, confirmed: true, ready: true, scenes: 1 }],
+        stateVersion: "v1",
+        inFlight: [],
+        affected: [],
+        budget: { approved: 0 },
+        intents: [],
+        memories: [],
+        storage: true,
+      };
+      let posts = 0;
+      await page.route("**/api/creation-agent/**", (route) => {
+        if (route.request().method() !== "GET") posts++;
+        return route.fulfill({ json: { ...data, production } });
+      });
+      await page.goto("/creation-conversation.html");
+      const card = page.getByRole("region", { name: "终审交稿" });
+      const field = page.getByLabel("输入制作指令");
+      await field.fill("请沿用这版的光线");
+      const next = card.getByRole("button", { name: "查看下一步" });
+      await expect(next).toBeInViewport();
+      await next.click();
+      const panel = page.getByRole("region", { name: "导演制作进度" });
+      await expect(panel).toBeInViewport();
+      if (width === 375) await expect(field).toHaveCount(0);
+      const guide = panel.getByRole("button", { name: "查看视觉设定" });
+      await guide.click();
+      await expect(field).toHaveValue("请沿用这版的光线");
+      await field.fill("");
+      await next.click();
+      await guide.click();
+      await expect(field).toHaveValue(/主角形象和画风/);
+      expect(posts).toBe(0);
+    }
+  );
+}
+
 for (const width of [375, 1440])
   test(
     width + "px 完稿失败后结束等待，未生成正文时可直接核对新版需求",

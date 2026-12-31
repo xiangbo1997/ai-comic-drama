@@ -59,6 +59,8 @@ import {
   type TurnGoal,
 } from "./director/turn-goal";
 import { REPORT_KIND } from "./director/writing-report";
+import { readHandoffReport } from "./director/script-handoff";
+import { scriptHandoff } from "./director/handoff-decision";
 import {
   directorLoop,
   validDirectorTool,
@@ -1230,6 +1232,15 @@ async function dispatchWriting(
     recoveryJobId?: string;
     scriptRecovery?: AgentWritingRequest["scriptRecovery"];
     directorGuidance?: DirectorWritingGuidance;
+    handoffOptimization?: {
+      finalReviewId: string;
+      reportId: string;
+      episode: number;
+      revisionId: string;
+      reviewId: string;
+      revisionInstruction: string;
+      revisionAdvice: string;
+    };
   }
 ): Promise<DirectorToolReceipt> {
   const revision = name === "revise_script";
@@ -1258,9 +1269,14 @@ async function dispatchWriting(
       retryCandidateId: verified?.retryCandidateId,
       recoveryJobId: verified?.recoveryJobId,
       scriptRecovery: verified?.scriptRecovery,
+      ...(verified?.handoffOptimization && {
+        handoffOptimization: verified.handoffOptimization,
+        revisionInstruction: verified.handoffOptimization.revisionInstruction,
+        revisionAdvice: verified.handoffOptimization.revisionAdvice,
+      }),
       ...(revision &&
         authorized &&
-        !verified && {
+        !verified?.handoffOptimization && {
           revisionInstruction: input.message,
           revisionAdvice: goal?.revisionAdvice ?? undefined,
           episode: control.selection?.episode ?? goal?.episode,
@@ -3639,7 +3655,8 @@ export async function runCreationTurn(id: string) {
           input.thread,
           run,
           snapshot,
-          history
+          history,
+          input.sessionId
         );
         if (notice) return writingFeedback(snapshot, notice);
       }
@@ -4094,7 +4111,8 @@ export async function runCreationTurn(id: string) {
             input.thread,
             run,
             await readWritingWorkspace(input.userId, answered.workspaceId),
-            history
+            history,
+            input.sessionId
           ),
           answered
         )
@@ -4212,10 +4230,50 @@ export async function runCreationTurn(id: string) {
           ? "start_writing"
           : input.writingRequest.action === "resume"
             ? "continue_writing"
-            : input.writingRequest.action === "retry_script"
+            : input.writingRequest.action === "retry_script" ||
+                input.writingRequest.action === "optimize_script"
               ? "revise_script"
               : undefined;
-      if (writingTool && run && writingCanvas(run)) {
+      if (
+        input.writingRequest.action === "adopt_script" &&
+        run &&
+        writingCanvas(run)
+      ) {
+        const baseVersion = await observationVersion(input.userId, run);
+        const current = await readWritingWorkspace(
+          input.userId,
+          input.writingRequest.workspaceId
+        );
+        const notice = await currentWritingNotice(
+          input.userId,
+          input.thread,
+          run,
+          current,
+          history,
+          input.sessionId
+        );
+        if (
+          run.id !== input.writingRequest.runId ||
+          run.writingWorkspaceId !== input.writingRequest.workspaceId ||
+          !notice ||
+          !matchesWritingRequest(notice, input.writingRequest)
+        )
+          throw Error(changedWriting);
+        const result = await callDirectorTool(
+          input.userId,
+          {
+            runId: run.id,
+            baseVersion,
+            operation: {
+              name: "adopt_script",
+              episode: input.writingRequest.episode!,
+            },
+          },
+          { thread: input.thread, sessionId: input.sessionId, turnClaim }
+        );
+        writingResult = result;
+        receipt = directorWritingReceipt(result);
+      } else if (writingTool && run && writingCanvas(run)) {
         // 先固定网关版本，防止核对按钮后再读到作者刚保存的新稿并套用旧操作。
         const baseVersion = await observationVersion(input.userId, run);
         const current = await readWritingWorkspace(
@@ -4227,7 +4285,8 @@ export async function runCreationTurn(id: string) {
           input.thread,
           run,
           current,
-          history
+          history,
+          input.sessionId
         );
         if (
           run.id !== input.writingRequest.runId ||
@@ -4261,6 +4320,20 @@ export async function runCreationTurn(id: string) {
               input.writingRequest.action === "retry_script"
                 ? input.writingRequest.candidateId
                 : undefined,
+            ...(input.writingRequest.action === "optimize_script" &&
+            notice.handoff?.optimize
+              ? {
+                  handoffOptimization: {
+                    finalReviewId: notice.handoff.optimize.finalReviewId!,
+                    reportId: notice.handoff.optimize.reportId!,
+                    episode: notice.handoff.optimize.episode!,
+                    revisionId: notice.handoff.optimize.revisionId!,
+                    reviewId: notice.handoff.optimize.reviewId!,
+                    revisionInstruction: `第${notice.handoff.advice!.scene}场“${notice.handoff.advice!.quote}”：${notice.handoff.advice!.fix}`,
+                    revisionAdvice: notice.handoff.advice!.fix,
+                  },
+                }
+              : {}),
           }
         );
         writingResult = result;
@@ -6421,12 +6494,10 @@ async function canvasWritingNotice(
       title:
         (run.brief.episodeCount === 1
           ? "单集"
-          : run.brief.episodeCount + " 集") + "剧本已通过全剧终审",
+          : run.brief.episodeCount + " 集") + "剧本已通过全剧终审，待你定稿",
       text: [
         draft.finalReview?.summary?.slice(0, 220),
-        draft.finalReview?.issues[0]?.location &&
-          "请重点读 " + draft.finalReview.issues[0].location + "。",
-        "请核对正文并定稿，再准备视觉设定和分镜。",
+        "请阅读交稿卡中的关键场次，选择定稿或按导演建议优化并复审。",
       ]
         .filter(Boolean)
         .join(" "),
@@ -7117,9 +7188,32 @@ async function currentWritingNotice(
   thread: string,
   run: CreationRun,
   draft: WritingSnapshot,
-  rows: GenerationTask[]
+  rows: GenerationTask[],
+  sessionId?: string
 ) {
-  const notice = await canvasWritingNotice(userId, run, draft, rows);
+  let notice = await canvasWritingNotice(userId, run, draft, rows);
+  if (notice && writingFullyReviewed(draft)) {
+    try {
+      const production = await getProductionState(userId, run, draft);
+      const report = await readHandoffReport(
+        userId,
+        run.id,
+        thread,
+        sessionId,
+        draft
+      );
+      const handoff = scriptHandoff(run.id, draft, production, report);
+      if (handoff)
+        notice = {
+          ...notice,
+          handoff,
+          text: handoff.summary + (handoff.next ? " " + handoff.next : ""),
+          issues: noticeIssues(draft.finalReview?.issues ?? []),
+        };
+    } catch {
+      /* 交稿卡读取失败时保留原进度提示 */
+    }
+  }
   if (notice?.request?.action !== "ask" || rows.length < historyPageSize)
     return notice;
   const previous = await prisma.generationTask.findFirst({
@@ -7138,9 +7232,13 @@ function matchesWritingRequest(
   notice: AgentWritingNotice | undefined,
   request: AgentWritingRequest
 ) {
-  return [notice?.request, notice?.askAgain, notice?.stop].some(
-    (item) => item && stableHash(request) === stableHash(item)
-  );
+  return [
+    notice?.request,
+    notice?.askAgain,
+    notice?.stop,
+    notice?.handoff?.adopt,
+    notice?.handoff?.optimize,
+  ].some((item) => item && stableHash(request) === stableHash(item));
 }
 
 async function performWritingRequest(
@@ -7163,7 +7261,8 @@ async function performWritingRequest(
     input.thread,
     run,
     draft,
-    history
+    history,
+    input.sessionId
   );
   if (!notice || !matchesWritingRequest(notice, request))
     throw Error(changedWriting);
@@ -8644,7 +8743,8 @@ export async function readCreationConversation(
         thread,
         run,
         writingSnapshot,
-        rows
+        rows,
+        sessionId
       );
       if (writingNotice?.scriptReceipt && !run.completedEpisodes) {
         const node = nodes.find((n) => n.id === "writing-workspace");
@@ -8931,6 +9031,15 @@ export async function readCreationConversation(
       return !prior || prior !== outputOf(r).receipt?.text;
     })
     // 仅折叠同一作品本次审核的重复失败汇报，历史回合仍可查阅。
+    // 终审交稿已把同版导演汇报折叠到交稿卡，历史只保留一次可展开的原始报告。
+    .filter((r) => {
+      const text = outputOf(r).receipt?.text;
+      return !(
+        writingNotice?.handoff?.report &&
+        outputOf(r).runId === run?.id &&
+        text === writingNotice.handoff.report
+      );
+    })
     .filter((r) => {
       const job = writingSnapshot?.jobs[0];
       const report = outputOf(r);

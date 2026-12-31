@@ -3476,6 +3476,9 @@ export async function enqueueWritingJob(
     ...(agentAnswer ? { agentAnswer } : {}),
     ...(request.selection ? { selection: request.selection } : {}),
     ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),
+    ...(request.handoffOptimization
+      ? { handoffOptimization: request.handoffOptimization }
+      : {}),
     ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
     ...(repairSelection ? { repairSelection } : {}),
     ...(request.repairBaseReviewId
@@ -3862,7 +3865,7 @@ export async function enqueueWritingJob(
     !(
       revisionInstruction?.trim() &&
       request.artifactKind === "script" &&
-      request.preserveScript
+      (request.preserveScript || request.handoffOptimization)
     ) &&
     !issues.some((issue) => issue.actionable)
   )
@@ -3949,6 +3952,9 @@ export async function enqueueWritingJob(
         ...(draftRepair && { directorDraftRepair: draftRepair.mode }),
         ...(request.reviewAfterParse ? { reviewAfterParse: true } : {}),
         ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),
+        ...(request.handoffOptimization
+          ? { handoffOptimization: request.handoffOptimization }
+          : {}),
         ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
         ...(repairSelection ? { repairSelection } : {}),
         ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),

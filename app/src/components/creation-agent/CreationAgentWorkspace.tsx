@@ -10,6 +10,7 @@ import type { TopicAction } from "@/lib/creation-research";
 import { DirectorScreening } from "./DirectorScreening";
 import { DirectorOpening } from "./DirectorOpening";
 import { ProductionPanel } from "./ProductionPanel";
+import type { GuideIntent } from "@/lib/director-guide";
 import { DirectorDelivery } from "./DirectorDelivery";
 import { MusePerformance } from "./MusePerformance";
 import { ClipLimit } from "./ClipLimit";
@@ -183,6 +184,20 @@ function watchConnectivity(update: () => void) {
   };
 }
 
+// 交稿操作可能在刷新后才收到回执。按账号、作品和会话保留提交前的草稿，不持久化操作指令。
+function handoffDraft(scope: string, text?: string) {
+  if (typeof window === "undefined") return "";
+  const key = scope + ":handoff";
+  try {
+    if (text === undefined) return sessionStorage.getItem(key) ?? "";
+    if (text) sessionStorage.setItem(key, text);
+    else sessionStorage.removeItem(key);
+  } catch {
+    // 无法使用会话存储时，仍保留输入框中的内容。
+  }
+  return "";
+}
+
 function AccountWorkspace({
   accountId,
   project,
@@ -210,7 +225,11 @@ function AccountWorkspace({
   const [expandedAssets, setExpandedAssets] = useState<string>();
   const [selected, setSelected] = useState("");
   const openedClipLink = useRef(false);
-  const [message, setMessage] = useState("");
+  const draftScope = draftKey + sessionId;
+  const [message, setMessage] = useState(() => handoffDraft(draftScope));
+  useEffect(() => {
+    handoffDraft(draftScope, message);
+  }, [draftScope, message]);
   const [model, setModel] = useState<{ configId: string; modelId?: string }>();
   const [sendingMessage, setSendingMessage] = useState("");
   // 服务端 navigator 没有 onLine。首屏与水合都不猜测离线，接管后再读取浏览器状态。
@@ -368,6 +387,8 @@ function AccountWorkspace({
   const last = snapshot?.turns.findLast((turn) => turn.role !== "director");
   const notice = snapshot?.writingNotice;
   const currentScript = run && !readError ? snapshot?.currentScript : undefined;
+  const handoff = currentScript && notice?.handoff;
+  const readingPanel = useRef<HTMLElement>(null);
   // 仅合并相邻的纯文字回执。用户原话、不同任务、选择卡和授权操作各自保留。
   const repeated = new Set<string>();
   const turns = snapshot?.turns ?? [];
@@ -483,6 +504,15 @@ function AccountWorkspace({
       reply.getBoundingClientRect().top - list.getBoundingClientRect().top - 16;
   }, [open, last?.id, last?.status]);
 
+  // 交稿或切换待定稿集时定位到本版决定。轮询同一版时保留作者的阅读位置。
+  useEffect(() => {
+    const list = log.current;
+    const card = readingPanel.current;
+    if (!open || !list || !card || !handoff?.episode) return;
+    list.scrollTop +=
+      card.getBoundingClientRect().top - list.getBoundingClientRect().top - 12;
+  }, [open, handoff?.episode, handoff?.confirmed, currentScript?.version]);
+
   useEffect(() => {
     if (open && focusRequest) input.current?.focus();
   }, [focusRequest, open]);
@@ -511,7 +541,7 @@ function AccountWorkspace({
     setSnapshot(undefined);
     setSelected("");
     setManaging(false);
-    setMessage("");
+    setMessage(handoffDraft(key + ":draft:" + id + ":"));
     setSendError("");
     setReadError("");
     setReading(false);
@@ -537,7 +567,9 @@ function AccountWorkspace({
     setReading(false);
     setRepairToken(undefined);
     retryRequest.current = null;
-    setMessage(sessionStorage.getItem(draftKey + id) ?? "");
+    setMessage(
+      handoffDraft(draftKey + id) || sessionStorage.getItem(draftKey + id) || ""
+    );
     sessionStorage.removeItem(draftKey + id);
     setFocusRequest((value) => value + 1);
   }
@@ -545,6 +577,22 @@ function AccountWorkspace({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void send(message.trim());
+  }
+
+  function submitWriting(request: AgentWritingRequest) {
+    if (
+      request.action === "adopt_script" ||
+      request.action === "optimize_script"
+    )
+      handoffDraft(draftScope, message);
+    void send(
+      writingRequestMessages[request.action],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      request
+    );
   }
 
   async function send(
@@ -664,6 +712,7 @@ function AccountWorkspace({
           series: prior?.series,
           writingNotice: prior?.writingNotice,
           currentScript: prior?.currentScript,
+          production: prior?.production,
           productionBatches: prior?.productionBatches,
           fullScript: prior?.fullScript,
           nodes: prior?.nodes ?? [],
@@ -676,6 +725,7 @@ function AccountWorkspace({
               id: requestId,
               message: content,
               status: "queued",
+              writingAction: writingRequest?.action,
               proposalTurnId,
               proposalAngle,
               proposalNumber,
@@ -718,6 +768,77 @@ function AccountWorkspace({
         seriesDetails.current.open = true;
       management.current?.scrollIntoView({ block: "start" });
       management.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function showProductionTarget(id: string) {
+    const target = document.getElementById(id);
+    if (!target) return;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    if (window.innerWidth < 768) setOpen(false);
+    else setDocked(true);
+    requestAnimationFrame(() => {
+      target.scrollIntoView({ block: "start" });
+      target.focus({ preventScroll: true });
+    });
+  }
+
+  // 这里只定位到已有回执、画布或准备讨论的输入框，不提交制作请求。
+  function guideProduction(intent: GuideIntent) {
+    if (intent === "plan")
+      return showProductionTarget("director-production-plan");
+    const target =
+      intent === "assets"
+        ? "asset"
+        : intent === "storyboard"
+          ? "storyboard"
+          : undefined;
+    const selection =
+      last?.receipt?.pending || awaitingChoice || last?.receipt?.clipQuestion;
+    if (!selection && target && nodes.some((node) => node.type === target)) {
+      return showProductionTarget("director-stage-" + target);
+    }
+    const receipt = selection
+      ? last
+      : turns.findLast((turn) =>
+          intent === "review"
+            ? turn.receipt?.episodeBoard?.projectId ||
+              turn.receipt?.prepareVideo
+            : intent === "delivery"
+              ? turn.receipt?.delivery || turn.receipt?.exportTaskId
+              : false
+        );
+    if (!receipt && intent === "assets" && run?.result) return openManagement();
+    if (
+      !receipt &&
+      intent === "delivery" &&
+      nodes.some((node) => node.type === "export")
+    ) {
+      return showProductionTarget("director-stage-export");
+    }
+    setOpen(true);
+    requestAnimationFrame(() => {
+      const card = receipt
+        ? document.getElementById("director-turn-" + receipt.id)
+        : intent === "writing"
+          ? (noticePanel.current ?? readingPanel.current)
+          : undefined;
+      if (card) {
+        card.scrollIntoView({ block: "start" });
+        card.focus({ preventScroll: true });
+        return;
+      }
+      const topic = {
+        assets: "主角形象和画风",
+        storyboard: "分镜与起画",
+        review: "审片与剪辑",
+        delivery: "成片交付",
+        writing: "当前剧本",
+      }[intent];
+      setMessage(
+        (draft) => draft || `请给我关于${topic}的下一步建议，先讨论。`
+      );
+      setFocusRequest((value) => value + 1);
     });
   }
 
@@ -1082,6 +1203,8 @@ function AccountWorkspace({
             key={run.id}
             state={snapshot.production}
             runId={run.id}
+            handoffAvailable={!!handoff}
+            onGuide={guideProduction}
             disabled={sending || pending || !!readError}
             refresh={() => setRefreshToken((v) => v + 1)}
           />
@@ -1227,6 +1350,8 @@ function AccountWorkspace({
               {stages.map(({ type, label, icon: Icon }) => (
                 <section
                   key={type}
+                  id={"director-stage-" + type}
+                  tabIndex={-1}
                   aria-label={label}
                   className="rounded-xl border border-zinc-800 bg-[#13171e]/95 p-3"
                 >
@@ -1516,18 +1641,7 @@ function AccountWorkspace({
             <button
               type="button"
               className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-zinc-700 px-3 text-xs text-sky-200 md:hidden"
-              onClick={() => {
-                const plan = document.getElementById(
-                  "director-production-plan"
-                );
-                if (plan instanceof HTMLDetailsElement) {
-                  plan.open = true;
-                  setOpen(false);
-                  requestAnimationFrame(() =>
-                    plan.scrollIntoView({ block: "start" })
-                  );
-                }
-              }}
+              onClick={() => showProductionTarget("director-production-plan")}
             >
               <span className="truncate">
                 {snapshot.production.current} · {snapshot.production.activity}
@@ -1597,7 +1711,12 @@ function AccountWorkspace({
                   </details>
                 </div>
               ) : (
-                <div key={turn.id} className="space-y-4">
+                <div
+                  key={turn.id}
+                  id={"director-turn-" + turn.id}
+                  tabIndex={-1}
+                  className="space-y-4"
+                >
                   {turn.role === "director" ? (
                     <p className="text-xs text-sky-200">导演 · 写作汇报</p>
                   ) : (
@@ -2221,6 +2340,8 @@ function AccountWorkspace({
                             </button>
                           )}
                         {turn.status === "failed" &&
+                          turn.writingAction !== "adopt_script" &&
+                          turn.writingAction !== "optimize_script" &&
                           !turn.receipt.retryDecision &&
                           !turn.choiceReply &&
                           !turn.receipt.clipQuestion && (
@@ -2246,6 +2367,7 @@ function AccountWorkspace({
               )
             )}
             {run?.brief.secondsRange &&
+              !handoff &&
               !pendingTurn?.storyboardEpisode &&
               !readError && (
                 <div className="text-sm text-zinc-300">
@@ -2269,7 +2391,12 @@ function AccountWorkspace({
               )}
             {currentScript && run && (
               <ScriptReading
-                key={run.id + ":" + currentScript.version}
+                key={[run.id, handoff?.episode, currentScript.version].join(
+                  ":"
+                )}
+                panelRef={readingPanel}
+                handoff={handoff}
+                hasProduction={!!snapshot?.production}
                 script={currentScript}
                 workspaceId={localWorkspace}
                 showStatus={
@@ -2283,9 +2410,34 @@ function AccountWorkspace({
                   setMessage(draft);
                   setFocusRequest((v) => v + 1);
                 }}
-              />
+              >
+                {notice && handoff && (
+                  <ScriptHandoff
+                    handoff={handoff}
+                    notice={notice}
+                    run={run}
+                    silent={currentScript.silent}
+                    disabled={pending || sending || offline || !!notice.running}
+                    busy={pendingTurn?.writingAction ?? activeMessage}
+                    choose={
+                      canHandleWriting
+                        ? undefined
+                        : () =>
+                            latestReply.current?.scrollIntoView({
+                              block: "start",
+                            })
+                    }
+                    submit={submitWriting}
+                    onNext={
+                      snapshot?.production
+                        ? () => showProductionTarget("director-next-step")
+                        : undefined
+                    }
+                  />
+                )}
+              </ScriptReading>
             )}
-            {run && screenplayProgressVisible && !readError && (
+            {run && screenplayProgressVisible && !handoff && !readError && (
               <div
                 role={currentScript ? undefined : "status"}
                 className="text-sm text-zinc-300"
@@ -2578,7 +2730,7 @@ function AccountWorkspace({
             )}
           </div>
 
-          {notice && !readError && (
+          {notice && !handoff && !readError && (
             <WritingNoticeCard
               panelRef={noticePanel}
               key={thread + ":" + notice.title + ":" + notice.request?.version}
@@ -2591,16 +2743,7 @@ function AccountWorkspace({
                       latestReply.current?.scrollIntoView({ block: "start" })
                   : undefined
               }
-              submit={(request) =>
-                void send(
-                  writingRequestMessages[request.action],
-                  undefined,
-                  undefined,
-                  undefined,
-                  undefined,
-                  request
-                )
-              }
+              submit={submitWriting}
             />
           )}
           <form
@@ -2766,6 +2909,7 @@ function WritingNoticeCard({
   return (
     <section
       ref={panelRef}
+      tabIndex={-1}
       aria-label="剧本进度与选择"
       className="max-h-[min(34dvh,16rem)] shrink-0 overflow-y-auto overscroll-contain border-t border-zinc-700 bg-[#20262f] px-3 py-2 text-[13px] leading-5 [overflow-wrap:anywhere]"
     >
@@ -3431,6 +3575,8 @@ function EpisodeConfirmation({
 
 const writingActionLabel: Record<keyof typeof writingRequestMessages, string> =
   {
+    adopt_script: "确认本版定稿",
+    optimize_script: "按导演建议优化并复审",
     confirm_brief: "确认故事并开始写作",
     recover_review: "恢复检查结果",
     final_review: "检查全剧",
@@ -3445,7 +3591,183 @@ const writingActionLabel: Record<keyof typeof writingRequestMessages, string> =
     resume: "继续写",
   };
 
+type ScriptHandoffData = NonNullable<AgentWritingNotice["handoff"]>;
+
+function ScriptHandoff({
+  handoff,
+  notice,
+  run,
+  silent,
+  disabled,
+  busy,
+  choose,
+  submit,
+  onNext,
+}: {
+  handoff: ScriptHandoffData;
+  notice: AgentWritingNotice;
+  run: CreationRun;
+  silent: boolean;
+  disabled: boolean;
+  busy: string;
+  choose?: () => void;
+  submit: (request: AgentWritingRequest) => void;
+  onNext?: () => void;
+}) {
+  const {
+    confirmed,
+    adoptedCount,
+    total,
+    advice,
+    adopt,
+    optimize,
+    blocked,
+    optimizeBlocked,
+  } = handoff;
+  const done = confirmed && adoptedCount === total;
+  // 正文版本号与工作区版本各自递增。只提交本次快照给出的完整操作，不能从提示语重建。
+  const stale = [adopt, optimize].some(
+    (request) =>
+      request &&
+      (request.runId !== run.id ||
+        request.workspaceId !==
+          (run.writingWorkspaceId ?? run.result?.screenplayId) ||
+        (run.writingVersion != null &&
+          request.version !== run.writingVersion) ||
+        request.episode !== handoff.episode ||
+        !request.revisionId ||
+        !request.finalReviewId)
+  );
+  const canOptimize = !!(
+    advice &&
+    optimize?.action === "optimize_script" &&
+    optimize.reportId &&
+    !optimizeBlocked
+  );
+  function actionButton(request: AgentWritingRequest, primary: boolean) {
+    const waiting =
+      busy === request.action ||
+      busy === writingRequestMessages[request.action];
+    return (
+      <button
+        type="button"
+        aria-busy={waiting}
+        disabled={disabled || waiting}
+        className={`min-h-11 rounded-lg px-3 py-2 font-medium disabled:opacity-60 ${
+          primary
+            ? "bg-sky-300 text-zinc-950"
+            : "border border-sky-700 text-sky-100"
+        }`}
+        onClick={() => submit(request)}
+      >
+        {requestLabels[request.action][waiting ? 1 : 0]}
+      </button>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-2 leading-6">
+      <p role="status" className="font-semibold text-emerald-300">
+        {notice.title}
+      </p>
+      {total > 1 && (
+        <p>
+          定稿进度 · {adoptedCount}/{total} 集
+        </p>
+      )}
+      <p>{handoff.summary}</p>
+      {!confirmed && advice && (
+        <div className="space-y-1 border-l-2 border-sky-300 pl-3">
+          <p className="font-medium text-sky-200">
+            导演建议 · 第 {advice.scene} 场
+          </p>
+          <blockquote>“{advice.quote}”</blockquote>
+          <p>{advice.problem}</p>
+          <p className="text-sky-100">建议改法 · {advice.fix}</p>
+        </div>
+      )}
+      {handoff.next && <p className="text-sky-100">{handoff.next}</p>}
+      {blocked || (!confirmed && stale) ? (
+        <p role="alert" className="text-amber-200">
+          {blocked || "当前稿件与交稿版本不一致，请刷新后核对本版。"}
+        </p>
+      ) : choose ? (
+        <button
+          type="button"
+          className="min-h-11 text-sky-200 underline"
+          onClick={choose}
+        >
+          查看待选问题
+        </button>
+      ) : confirmed ? (
+        done &&
+        onNext && (
+          <button
+            type="button"
+            className="min-h-11 rounded-lg bg-sky-300 px-3 font-medium text-zinc-950"
+            onClick={onNext}
+          >
+            查看下一步
+          </button>
+        )
+      ) : (
+        <>
+          {optimizeBlocked && (
+            <p className="text-amber-200">{optimizeBlocked}</p>
+          )}
+          {canOptimize && (
+            <p className="text-xs leading-5 text-zinc-300">
+              优化会保留旧稿，修订和复审至少需预留 {silent ? 4 : 5}{" "}
+              次文字调用，按实际用量计费。
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {canOptimize && optimize && actionButton(optimize, true)}
+            {adopt?.action === "adopt_script" &&
+              actionButton(adopt, !canOptimize)}
+          </div>
+          {adopt && (
+            <p className="text-xs leading-5 text-zinc-300">
+              仅确认本集定稿，不扣费，不自动生成图片或视频。
+            </p>
+          )}
+        </>
+      )}
+      {handoff.report || notice.issues?.length ? (
+        <details className="border-t border-zinc-700">
+          <summary className="cursor-pointer py-2 text-sky-200">
+            查看终审报告与后续核验
+          </summary>
+          {handoff.report && (
+            <p className="whitespace-pre-wrap">{handoff.report}</p>
+          )}
+          {!!notice.issues?.length && (
+            <>
+              <p className="mt-2 text-emerald-200">
+                以下事项在后续核验，不妨碍定稿。
+              </p>
+              {notice.issues.map((issue, i) => (
+                <div key={i} className="my-2">
+                  <p>
+                    <strong>{issue.label}</strong> · {issue.message}
+                  </p>
+                  {issue.suggestion && (
+                    <p className="text-zinc-300">{issue.suggestion}</p>
+                  )}
+                </div>
+              ))}
+            </>
+          )}
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 function ScriptReading({
+  panelRef,
+  handoff,
+  hasProduction,
+  children,
   script,
   title,
   workspaceId,
@@ -3454,6 +3776,10 @@ function ScriptReading({
   disabled,
   onDraft,
 }: {
+  panelRef: React.RefObject<HTMLElement | null>;
+  handoff?: ScriptHandoffData;
+  hasProduction: boolean;
+  children?: React.ReactNode;
   script: NonNullable<CreationConversation["currentScript"]>;
   title: string;
   workspaceId?: string;
@@ -3465,17 +3791,29 @@ function ScriptReading({
   const review = readthrough(script.text, script.seconds, script.silent);
   return (
     <section
-      aria-label="单集剧本"
+      ref={panelRef}
+      tabIndex={-1}
+      aria-label={handoff ? "终审交稿" : "单集剧本"}
       className="my-3 rounded-xl border border-zinc-700 px-4 py-3 text-sm text-zinc-100"
     >
       <h3 className="font-medium break-words">
-        《{title}》 · 第 {script.version} 版 · 约 {script.seconds} 秒
+        《{title}》
+        {handoff && handoff.total > 1 && ` · 第 ${handoff.episode} 集`} · 第{" "}
+        {script.version} 版 · 约 {script.seconds} 秒
       </h3>
-      {showStatus && (
+      {children}
+      {!handoff && showStatus && (
         <p role="status" className="text-sky-200">
           {script.state.label}
         </p>
       )}
+      {!script.highlight &&
+        !handoff?.confirmed &&
+        handoff?.highlights?.map((item, i) => (
+          <p key={i} className="my-2 border-l-2 border-sky-300 pl-3 leading-6">
+            {item}
+          </p>
+        ))}
       {script.highlight && (
         <div className="my-3 border-l-2 border-sky-300 pl-3 leading-6 break-words">
           <p className="font-medium text-sky-200">
@@ -3536,7 +3874,13 @@ function ScriptReading({
       <div className="mt-2 flex flex-wrap gap-2">
         {Object.entries({
           改一处: "我想改这一处：",
-          拆成分镜: "请按当前正文拆成分镜。",
+          ...(!handoff && { 拆成分镜: "请按当前正文拆成分镜。" }),
+          ...(handoff?.confirmed &&
+            !hasProduction &&
+            handoff.adoptedCount === handoff.total && {
+              讨论主角与画风: "请结合定稿推荐主角形象和画风，先讨论。",
+              讨论分镜: "请结合已确认的设定推荐分镜方案，先讨论。",
+            }),
           换个方向: "我们先讨论另一个方向：",
         }).map(([label, draft]) => (
           <button

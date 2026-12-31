@@ -489,6 +489,14 @@ export interface WritingGenerationContext {
   /** 作者针对当前正文提出的具体修改要求，只作为本次候选的约束。 */
   revisionInstruction?: string;
   revisionAdvice?: string;
+  /** 仅服务端交稿卡经终审绑定的自动修订，不接受客户端任意值。 */
+  handoffOptimization?: {
+    finalReviewId: string;
+    reportId: string;
+    episode: number;
+    revisionId: string;
+    reviewId: string;
+  };
   revisionIssueNumbers?: number[];
   repairSelection?: WritingRepairSelection;
   reviewingSkeletonCandidate?: SkeletonRevisionDetails;
@@ -568,6 +576,14 @@ export interface WritingJobRequest {
   agentAnswer?: string;
   revisionInstruction?: string;
   revisionAdvice?: string;
+  /** 仅服务端交稿卡经终审绑定的自动修订，不接受客户端任意值。 */
+  handoffOptimization?: {
+    finalReviewId: string;
+    reportId: string;
+    episode: number;
+    revisionId: string;
+    reviewId: string;
+  };
   revisionIssueNumbers?: number[];
   repairSelection?: WritingRepairSelection;
   scope?: WritingRunScope | null;

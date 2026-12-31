@@ -43,6 +43,8 @@ const MessageZ = z
     writingRequest: z
       .object({
         action: z.enum([
+          "adopt_script",
+          "optimize_script",
           "confirm_brief",
           "ask",
           "repair",
@@ -56,6 +58,12 @@ const MessageZ = z
           "allow_retry",
           "stop_unknown",
         ]),
+        episode: z.number().int().min(1).max(300).optional(),
+        finalReviewId: ThreadZ.optional(),
+        reportId: z
+          .string()
+          .regex(/^[0-9a-f]{64}$/u)
+          .optional(),
         scriptRecovery: z.enum(["reuse", "rewrite"]).optional(),
         jobId: ThreadZ.optional(),
         runId: ThreadZ,

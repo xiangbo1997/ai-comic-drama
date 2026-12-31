@@ -23,6 +23,7 @@ import {
   confirmAndStartWriting,
   writingWorkflowSnapshot,
   preserveWritingUnit,
+  writingFullyReviewed,
 } from "../screenplay/store";
 import {
   writingReviewMatchesArtifact,
@@ -89,6 +90,15 @@ type WritingAuthority = {
   episode?: number;
   thread?: string;
   sessionId?: string;
+  handoffOptimization?: {
+    finalReviewId: string;
+    reportId: string;
+    episode: number;
+    revisionId: string;
+    reviewId: string;
+    revisionInstruction: string;
+    revisionAdvice: string;
+  };
 };
 export async function callDirectorTool(
   userId: string,
@@ -131,7 +141,10 @@ export async function callDirectorTool(
           options
         );
         // 任务与原对话的回执一起提交。失去本轮租约时连同入队一起回滚。
-        if (options.turnClaim && result.status === "queued") {
+        if (
+          options.turnClaim &&
+          (result.status === "queued" || result.status === "done")
+        ) {
           const saved =
             await db.$executeRaw`UPDATE "GenerationTask" SET output=output||${JSON.stringify({ writingResult: result })}::jsonb,"updatedAt"=now()
           WHERE id=${options.turnClaim.id} AND status='PROCESSING' AND input->>'kind'='creation_conversation_turn'
@@ -508,6 +521,20 @@ async function writeDirectorTool(
     );
   }
   if (name === "revise_script") {
+    const handoff = options.handoffOptimization;
+    if (
+      handoff &&
+      (!draft.finalReview ||
+        draft.finalReview.id !== handoff.finalReviewId ||
+        draft.version !== expectedVersion ||
+        draft.activeJob ||
+        !writingFullyReviewed(draft))
+    )
+      return {
+        ...base,
+        status: "blocked",
+        failure: "终审交稿版本已变化，请刷新后重新核对。",
+      };
     const scripts = draft.artifacts.filter(
       (a) => a.kind === "script" && !!a.revisionId
     );
@@ -552,7 +579,8 @@ async function writeDirectorTool(
       !writingReviewMatchesArtifact(script) ||
       script.locked ||
       script.confirmed ||
-      (script.candidate && !approvedRetry)
+      (script.candidate && !approvedRetry) ||
+      (!handoff && script.confirmed)
     )
       return {
         ...base,
@@ -568,8 +596,12 @@ async function writeDirectorTool(
         idempotencyKey,
         revisionInstruction: options.revisionInstruction,
         revisionAdvice: options.revisionAdvice,
+        ...(handoff ? { handoffOptimization: handoff } : {}),
         auto: true,
-        preserveScript: !approvedRetry,
+        directorContinuation: true,
+        ...(handoff
+          ? { preserveScript: false }
+          : { preserveScript: !approvedRetry }),
       })
     );
   }
