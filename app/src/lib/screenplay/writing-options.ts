@@ -1,0 +1,305 @@
+import type {
+  AgentWritingNotice,
+  AgentWritingOption,
+  AgentWritingRequest,
+} from "@/lib/creation-conversation";
+import {
+  currentReview,
+  finalReviewMatchesScripts,
+  finishedDirectorScripts,
+  writingReviewMatchesArtifact,
+  writingRevisionIssues,
+  writingUpstreamReady,
+} from "./contracts";
+import type {
+  WritingArtifactSnapshot,
+  WritingIssue,
+  WritingReview,
+  WritingSnapshot,
+} from "./types";
+
+/** 校验失败的返回只留作历史，不需要作者挑选。 */
+const choiceCandidate = (a: WritingArtifactSnapshot) =>
+  a.candidate && a.candidate.content.rejectedDraft !== true
+    ? a.candidate
+    : undefined;
+
+const isProtected = (a: WritingArtifactSnapshot) =>
+  a.locked ||
+  a.confirmed ||
+  !!a.authorProtected ||
+  !!a.protectedScenes?.length ||
+  a.content.creationAgent === true;
+
+/** 写了改法、又不需要作者决定的意见。制作和读演提醒不算。 */
+const fixable = (issue: WritingIssue) =>
+  !issue.followUp &&
+  issue.status !== "VERIFY_REQUIRED" &&
+  issue.repair !== "author" &&
+  !!issue.proposedChange.trim();
+
+/** 按写作顺序找出第一份没有通过的稿件。正文写完后不回头看大纲和节拍。 */
+function blockedArtifact(draft: WritingSnapshot) {
+  const find = (kind: string, key: string) =>
+    draft.artifacts.find(
+      (a) => a.kind === kind && a.unitKey === key && a.revisionId
+    );
+  const open = (a?: WritingArtifactSnapshot) =>
+    a && !currentReview(a) && !writingUpstreamReady(a) ? a : undefined;
+  const plan = find("plan", "global");
+  const kinds = finishedDirectorScripts(draft)
+    ? ["script"]
+    : ["outline", "beats", "script"];
+  const skeleton = find("skeleton", "global");
+  // 已经写出规划后，沿用当前骨架，不再为它停下。
+  const settled = plan && !plan.stale && writingUpstreamReady(skeleton);
+  return (
+    (skeleton && !settled && !currentReview(skeleton) ? skeleton : undefined) ??
+    open(plan) ??
+    [...draft.units]
+      .sort((a, b) => a.order - b.order)
+      .flatMap((unit) => kinds.map((kind) => open(find(kind, unit.key))))
+      .find(Boolean)
+  );
+}
+
+export interface WritingFix {
+  target: WritingArtifactSnapshot;
+  issue: WritingIssue;
+  /** 审核意见不能直接定位到替换原句时，把意见整理成对本稿的修改要求。 */
+  instruction?: string;
+  finalReviewId?: string;
+}
+
+const instructionFor = (issues: WritingIssue[]) =>
+  issues
+    .map((i) => `${i.location}：${i.message} 改法：${i.proposedChange}`)
+    .join("\n")
+    .slice(0, 3000);
+
+/** 作者点“自动修好并继续”时改哪一稿、按哪些意见改。页面和提交共用同一判断。 */
+export function writingFix(draft: WritingSnapshot): WritingFix | undefined {
+  const final = draft.finalReview;
+  if (final && final.status !== "pass" && finalReviewMatchesScripts(draft)) {
+    for (const target of draft.artifacts) {
+      if (target.kind !== "script" || isProtected(target)) continue;
+      const issues = final.issues.filter(
+        (i) =>
+          fixable(i) &&
+          (i.citations?.length
+            ? i.citations.some(
+                (c) =>
+                  c.revisionId === target.revisionId &&
+                  target.text.includes(c.quote)
+              )
+            : i.evidence.trim().length >= 4 &&
+              target.text.includes(i.evidence.trim()))
+      );
+      if (issues.length)
+        return {
+          target,
+          issue: issues[0],
+          instruction: instructionFor(issues),
+          finalReviewId: final.id,
+        };
+    }
+    return;
+  }
+  const target = blockedArtifact(draft);
+  if (
+    !target ||
+    target.kind === "skeleton" ||
+    isProtected(target) ||
+    choiceCandidate(target) ||
+    !writingReviewMatchesArtifact(target)
+  )
+    return;
+  const actionable = writingRevisionIssues(target).find((i) => i.actionable);
+  if (actionable) return { target, issue: actionable };
+  const issues = target.review!.issues.filter(fixable);
+  return target.kind === "script" && issues.length
+    ? { target, issue: issues[0], instruction: instructionFor(issues) }
+    : undefined;
+}
+
+/** 正文已保存、是当前版本，只差审核没通过。作者可以决定直接采用。 */
+export function acceptableScript(draft: WritingSnapshot) {
+  if (
+    draft.activeJob ||
+    draft.status === "unknown" ||
+    draft.jobs.some((job) => job.status === "UNKNOWN")
+  )
+    return;
+  const target = blockedArtifact(draft);
+  return target?.kind === "script" &&
+    !!target.text.trim() &&
+    !target.stale &&
+    !target.locked &&
+    !target.confirmed &&
+    target.projectionStatus === "current" &&
+    !choiceCandidate(target)
+    ? target
+    : undefined;
+}
+
+export const authorAccepted = (review?: WritingReview | null) =>
+  review?.editorialReviewer?.type === "human" &&
+  review.editorialReviewer.name === AUTHOR_ACCEPTED;
+export const AUTHOR_ACCEPTED = "作者采用本版";
+
+const page = (draft: WritingSnapshot, stage: string) =>
+  `/screenplays/${encodeURIComponent(draft.id)}?stage=${stage}`;
+const stageOf = (kind?: string) =>
+  kind === "script" || kind === "skeleton" || kind === "plan" ? kind : "plan";
+
+/**
+ * 停下时一定给出下一步（文档 A18 第 6 条）。
+ * 已有主操作的沿用原操作，只补“就用这一版”。没有的按停下的情况选一个。
+ */
+export function withWritingOptions(
+  notice: AgentWritingNotice,
+  draft: WritingSnapshot,
+  runId: string,
+  enabled: boolean
+): AgentWritingNotice {
+  if (notice.running || draft.activeJob) return notice;
+  const base = { runId, workspaceId: draft.id, version: draft.version };
+  const request = (
+    value: Omit<AgentWritingRequest, "runId" | "workspaceId" | "version">
+  ) => ({ ...base, ...value });
+  const script = acceptableScript(draft);
+  const unit =
+    script && draft.units.find((item) => item.key === script.unitKey);
+  const accept: AgentWritingOption[] =
+    script && unit
+      ? [
+          {
+            label:
+              draft.units.length > 1
+                ? `就用第 ${unit.order} 集这一版，去拆分镜`
+                : "就用这一版，去拆分镜",
+            hint: "不改稿，不用文字调用。审核意见保留为提醒。",
+            request: request({
+              action: "use_script",
+              episode: unit.order,
+              revisionId: script.revisionId,
+              reviewId: script.review?.id,
+            }),
+          },
+        ]
+      : [];
+  if (notice.request)
+    return accept.length ? { ...notice, options: accept } : notice;
+
+  const link = (label: string, hint: string, stage: string) => ({
+    label,
+    hint,
+    href: page(draft, stage),
+  });
+  const done = (
+    option: AgentWritingOption,
+    text = notice.text
+  ): AgentWritingNotice => ({
+    ...notice,
+    text,
+    options: [option, ...accept],
+  });
+  const target = blockedArtifact(draft);
+  const chosen = draft.artifacts.find(
+    (a) =>
+      a.kind !== "idea" &&
+      (choiceCandidate(a) || a.skeletonCandidates?.some((c) => !c.stale))
+  );
+  const held = draft.artifacts.find(
+    (a) => a.kind !== "idea" && (a.locked || a.confirmed)
+  );
+  if (!enabled)
+    return done(
+      link("打开剧本查看", "剧本撰写暂不可用，已保存的稿件可以查看。", "script")
+    );
+  if (held || draft.runScope)
+    return done(
+      link(
+        "打开剧本核对",
+        held
+          ? "解除锁定或确认后，可以继续自动写作。"
+          : "当前只允许局部写作，在剧本页调整范围。",
+        stageOf(held?.kind ?? "script")
+      )
+    );
+  if (chosen)
+    return done(
+      link(
+        "去挑选修改稿",
+        "选好采用哪一稿后就能继续，原稿一直保留。",
+        stageOf(chosen.kind)
+      )
+    );
+  const left = draft.budgetLimit - draft.budgetUsed;
+  const need = Math.max(2, draft.directorScriptSupplement?.requiredBudget ?? 0);
+  if (left < need)
+    return done(
+      link(
+        "去调整文字额度",
+        `还剩 ${Math.max(0, left)} 次，继续需要 ${need} 次。在剧本页“高级”里调高上限。`,
+        "script"
+      )
+    );
+  const fix = writingFix(draft);
+  if (fix) {
+    const { issue } = fix;
+    const episode = draft.units.find((u) => u.key === fix.target.unitKey);
+    const where = [
+      episode && !issue.location.includes("集") && `第 ${episode.order} 集`,
+      issue.location,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return done(
+      {
+        label: "自动修好并继续",
+        hint: "按这条意见修改，再自动复审，原稿保留。各用 1 次文字调用。",
+        request: request({
+          action: "fix",
+          revisionId: fix.target.revisionId,
+          reviewId: fix.target.review?.id,
+          finalReviewId: fix.finalReviewId,
+        }),
+      },
+      `停在${where}：${issue.message}\n怎么改：${issue.proposedChange}`
+    );
+  }
+  if (!target && draft.finalReview && draft.finalReview.status !== "pass")
+    return done({
+      label: "重新终审",
+      hint: "终审没有指出能在正文里找到的问题。再检查一次全剧，用 1 次文字调用。",
+      request: request({ action: "final_review" }),
+    });
+  if (target?.kind === "script" && isProtected(target))
+    return done(
+      link("打开剧本核对", "这一集有你改过的原文，不会自动改动。", "script")
+    );
+  if (
+    target &&
+    !target.stale &&
+    target.projectionStatus === "current" &&
+    draft.requirementsBaseline
+  )
+    return done(
+      {
+        label: "重新审核并继续",
+        hint: "不改稿，重新审核这一稿，通过后接着写。审核用 1 次文字调用。",
+        request: request({
+          action: "review_again",
+          revisionId: target.revisionId,
+          reviewId: target.review?.id,
+        }),
+      },
+      target.review && !target.review.issues.some(fixable)
+        ? `${notice.text}\n审核没有指出具体哪一处需要改，稿件已保存。`
+        : notice.text
+    );
+  return done(
+    link("打开剧本查看", "稿件都已保存，可以核对后再继续。", "script")
+  );
+}

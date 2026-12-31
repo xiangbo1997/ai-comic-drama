@@ -3860,7 +3860,7 @@ it("正文补评不能用旧版简表代替十维与必要复核", () => {
   ).toThrow(WritingGenerationError);
 });
 
-it("正文修订复审补评逐项核对，拒绝缺失或无明细的报错，不把核验提醒算成改稿", () => {
+it("正文修订复审补评逐项核对，整份没有本集原文才报错，不把核验提醒算成改稿", () => {
   const { ctx, report } = craftReview();
   const read = (recheck?: Record<string, string>) =>
     readWritingReviewResponse(
@@ -3896,8 +3896,20 @@ it("正文修订复审补评逐项核对，拒绝缺失或无明细的报错，�
     undefined,
     { ...clear, protectedSettings: "unknown" },
   ]) {
-    expect(() => read(recheck)).toThrow("请重试补评");
+    // 说不清哪一处不再报错，由补评收尾时记为提醒。
+    expect(read(recheck).status).not.toBe("pass");
   }
+  expect(() =>
+    readWritingReviewResponse(
+      JSON.stringify({
+        ...report,
+        recheck: clear,
+        dimensions: report.dimensions.map((d) => ({ ...d, evidence: [] })),
+      }),
+      ctx,
+      "test"
+    )
+  ).toThrow("请重试补评");
   expect(() =>
     readWritingReviewResponse(
       JSON.stringify({ ...report, recheck: clear, coveredEpisodes: [2] }),

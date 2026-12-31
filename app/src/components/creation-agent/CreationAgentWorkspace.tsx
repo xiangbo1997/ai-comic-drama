@@ -73,6 +73,7 @@ import {
   seriesConfirmation,
   type CreationConversation,
   type CreationTurn,
+  type AgentWritingOption,
   type AgentWritingRequest,
   type AgentWritingNotice,
   writingRequestMessages,
@@ -474,7 +475,10 @@ function AccountWorkspace({
   const canAct =
     !last?.receipt?.clipQuestion && !awaitingChoice && !last?.receipt?.pending;
   const canHandleWriting =
-    canAct || (!!notice?.call && !awaitingChoice && !last?.receipt?.pending);
+    canAct ||
+    ((!!notice?.call || !!last?.receipt?.scriptReview) &&
+      !awaitingChoice &&
+      !last?.receipt?.pending);
   const canConfirm =
     canAct &&
     !notice &&
@@ -2854,6 +2858,65 @@ function writingButtonLabel(request: AgentWritingRequest, waiting: boolean) {
   return requestLabels[request.action][waiting ? 1 : 0];
 }
 
+/** 停下后的一个可选操作。需要先回答会话里的问题时，仍引导到待选问题。 */
+function WritingOption({
+  option,
+  recommended,
+  disabled,
+  busy,
+  choose,
+  submit,
+}: {
+  option: AgentWritingOption;
+  recommended?: boolean;
+  disabled: boolean;
+  busy: string;
+  choose?: () => void;
+  submit: (request: AgentWritingRequest) => void;
+}) {
+  const hintId = useId();
+  const { request, href, label, hint } = option;
+  const waiting = !!request && busy === writingRequestMessages[request.action];
+  const style =
+    "my-1 inline-flex min-h-10 items-center rounded-md px-3 font-medium disabled:opacity-60 " +
+    (recommended
+      ? "bg-sky-300 text-zinc-950"
+      : "border border-zinc-600 text-zinc-100");
+  if (request && choose)
+    return recommended ? (
+      <button
+        type="button"
+        onClick={choose}
+        className="min-h-10 text-sky-200 underline"
+      >
+        查看待选问题
+      </button>
+    ) : null;
+  return (
+    <>
+      {request ? (
+        <button
+          type="button"
+          disabled={disabled || waiting}
+          aria-busy={waiting}
+          aria-describedby={hintId}
+          className={style}
+          onClick={() => submit(request)}
+        >
+          {waiting ? requestLabels[request.action][1] : label}
+        </button>
+      ) : (
+        <a href={href} aria-describedby={hintId} className={style}>
+          {label}
+        </a>
+      )}
+      <span id={hintId} className="min-w-0 flex-1 text-xs text-zinc-300">
+        {hint}
+      </span>
+    </>
+  );
+}
+
 function WritingNoticeCard({
   panelRef,
   notice,
@@ -2875,6 +2938,8 @@ function WritingNoticeCard({
   const [expanded, setExpanded] = useState(false);
   const nextStepId = useId();
   const details = !!(issues?.length || changes?.length || selection);
+  // 没有专用操作时，第一项就是推荐的主按钮。
+  const options = notice.options ?? [];
   return (
     <section
       ref={panelRef}
@@ -2906,7 +2971,11 @@ function WritingNoticeCard({
         ) : (
           <strong
             role="status"
-            className={action || details ? "text-amber-200" : "text-sky-200"}
+            className={
+              action || options.length || details
+                ? "text-amber-200"
+                : "text-sky-200"
+            }
           >
             {notice.title}
           </strong>
@@ -3018,6 +3087,25 @@ function WritingNoticeCard({
                   : "文字模型可能计费")}
             </span>
           )}
+        </div>
+      )}
+      {!!options.length && (
+        <div className="sticky bottom-0 mt-1 space-y-1 bg-[#20262f]">
+          {options.map((option, index) => (
+            <div
+              key={option.label}
+              className="flex flex-wrap items-center gap-x-3"
+            >
+              <WritingOption
+                option={option}
+                recommended={!action && index === 0}
+                disabled={disabled}
+                busy={busy}
+                choose={choose}
+                submit={submit}
+              />
+            </div>
+          ))}
         </div>
       )}
     </section>
@@ -3573,6 +3661,9 @@ const writingActionLabel: Record<keyof typeof writingRequestMessages, string> =
     recheck: "重新检查",
     adopt: "采用新版并继续写",
     resume: "继续写",
+    fix: "自动修好并继续",
+    review_again: "重新审核并继续",
+    use_script: "采用这一版",
   };
 
 type ScriptHandoffData = NonNullable<AgentWritingNotice["handoff"]>;

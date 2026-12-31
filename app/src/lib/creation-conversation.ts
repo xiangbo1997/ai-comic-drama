@@ -298,7 +298,18 @@ export const writingRequestMessages = {
   recheck: "请创作 Agent 重新审核当前骨架修订候选，保留原稿。",
   adopt: "采用当前复审通过的骨架候选，请创作 Agent 继续完成单集剧本。",
   resume: "请创作 Agent 在现有文字预算内继续完成单集剧本。",
+  fix: "请按审核意见自动修好这一稿，复审后继续写作。",
+  review_again: "请重新审核这一稿，通过后继续写作。",
+  use_script: "就用这一版正文，去拆分镜。",
 } as const;
+
+/** 停下时的可选操作。第一项是推荐操作，没有 request 时用 href 打开对应页面。 */
+export type AgentWritingOption = {
+  label: string;
+  hint: string;
+  request?: AgentWritingRequest;
+  href?: string;
+};
 
 export type AgentWritingRequest = {
   episode?: number;
@@ -350,6 +361,8 @@ export type AgentWritingNotice = {
   text: string;
   running?: boolean;
   request?: AgentWritingRequest;
+  /** 没有 request 时第一项是主按钮，其余是备选。 */
+  options?: AgentWritingOption[];
   askAgain?: AgentWritingRequest;
   selection?: string;
   issues?: { label: string; message: string; suggestion?: string }[];
@@ -642,4 +655,7 @@ export const requestLabels = {
   adopt: ["采用候选并继续剧本", "正在采用候选并继续…"],
   recheck: ["重新复审候选", "正在提交复审…"],
   resume: ["继续完成单集剧本", "正在接续剧本…"],
+  fix: ["自动修好并继续", "正在提交修改…"],
+  review_again: ["重新审核并继续", "正在提交审核…"],
+  use_script: ["就用这一版，去拆分镜", "正在采用这一版…"],
 };

@@ -152,7 +152,7 @@ describe("正文补评", () => {
     relationships: "clear",
   } as const;
 
-  it("复审判断与明细矛盾时合并核对旧问题、必保设定和本版漏引文，仍矛盾则不能放行", () => {
+  it("复审判断与明细矛盾时合并补评，仍说不清则记为提醒，不拦正文", () => {
     const script = scriptSupplement((r) => {
       r.recheck = { ...clear, previousIssues: "issues" };
       for (const d of r.dimensions)
@@ -160,116 +160,125 @@ describe("正文补评", () => {
     }, true);
     const { review } = script;
     expect(review.status).toBe("needs_review");
-    expect(review.quality?.recheck?.previousIssues).toBe("issues");
-    expect(directorScriptMissingDimensions(script, [1])).toEqual([]);
-    const expected = [SCRIPT_RECHECK_LABEL, "情绪与爽点"];
-    expect(directorScriptMissingDimensions(script, [1], true)).toEqual(
-      expected
-    );
-    expect(scriptRecheckIncomplete(review)).toBe(true);
-    expect(finishScriptSupplement(script, [1], true)).toBe(review);
-    const summary = review.summary;
-    review.summary = "复审没有报告具体缺陷";
-    expect(directorScriptMissingDimensions(script, [1], true)).toEqual(
-      expected
-    );
+    expect(directorScriptMissingDimensions(script, [1])).toEqual([
+      SCRIPT_RECHECK_LABEL,
+      "情绪与爽点",
+    ]);
+    expect(scriptRecheckIncomplete(review)).toBe(false);
+    const finished = finishScriptSupplement(script, [1]);
+    expect(finished.status).toBe("pass");
+    expect(finished.quality?.nextStage).toBe("ready_with_verification");
+    expect(finished.issues.slice(0, -1)).toEqual(review.issues);
+    expect(finished.issues.at(-1)).toMatchObject({
+      status: "VERIFY_REQUIRED",
+      severity: "suggestion",
+      message: expect.stringContaining("上次提出的问题"),
+    });
+    expect(finished.summary).toMatch(/情绪与爽点这次没评/);
+    // 原报告不改。
+    expect(review.status).toBe("needs_review");
+    // 旧报告没有 recheck 明细，也照样补评。
     delete review.quality!.recheck;
-    expect(directorScriptMissingDimensions(script, [1], true)).toEqual([]);
-    review.summary = summary;
-    expect(directorScriptMissingDimensions(script, [1], true)).toEqual(
-      expected
+    expect(directorScriptMissingDimensions(script, [1])[0]).toBe(
+      SCRIPT_RECHECK_LABEL
     );
-    expect(directorScriptMissingDimensions(script, [1])).toEqual([]);
-    review.summary += " 与作者确认";
-    expect(directorScriptMissingDimensions(script, [1], true)).toEqual([]);
   });
 
   it.each([undefined, "unknown", "issues"] as const)(
-    "十维完整仍须补齐复核 %s，兼容旧版固定尾句但拒绝错配和未核验的修订",
+    "十维完整但必保设定复核为 %s 时先补评，再记为提醒",
     (status) => {
       const script = scriptSupplement((r) => {
         for (const d of r.dimensions) d.evidence = evidence;
         if (status) r.recheck = { ...clear, protectedSettings: status };
       }, true);
-      const { review } = script;
-      expect(review.quality?.recheck).toEqual(
-        status ? { ...clear, protectedSettings: status } : null
+      expect(directorScriptMissingDimensions(script, [1])).toEqual([
+        SCRIPT_RECHECK_LABEL,
+      ]);
+      const finished = finishScriptSupplement(script, [1]);
+      expect(finished.status).toBe("pass");
+      expect(finished.issues.map((i) => i.id)).toContain(
+        "recheck-protectedSettings"
       );
-      expect(scriptRecheckIncomplete(review)).toBe(true);
-      expect(directorScriptMissingDimensions(script, [1])).toEqual([]);
-      expect(directorScriptMissingDimensions(script, [1], true)).toEqual([
-        SCRIPT_RECHECK_LABEL,
-      ]);
-      expect(finishScriptSupplement(script, [1], true)).toBe(review);
-      delete review.quality!.recheck;
-      expect(directorScriptMissingDimensions(script, [1], true)).toEqual([
-        SCRIPT_RECHECK_LABEL,
-      ]);
-      review.status = review.status === "unknown" ? "needs_review" : "unknown";
-      expect(directorScriptMissingDimensions(script, [1], true)).toEqual([]);
     }
   );
 
-  it("仅明确核对通过后可把漏引文留给终审，未复审的首稿沿用原规则", () => {
-    const draft = scriptSupplement();
-    expect(draft.review.quality).not.toHaveProperty("recheck");
-    expect(finishScriptSupplement(draft, [1], true)).toBe(draft.review);
-    expect(finishScriptSupplement(draft, [1]).status).toBe("pass");
+  it("米缸里的红袋：旁边另有感染力建议、小意见或说不清的缺口，仍会补评，不停住", () => {
     const script = scriptSupplement((r) => {
-      r.recheck = clear;
+      r.recheck = { ...clear, protectedSettings: "issues" };
+      for (const d of r.dimensions) d.evidence = evidence;
     }, true);
-    expect(scriptRecheckIncomplete(script.review)).toBe(false);
-    expect(directorScriptMissingDimensions(script, [1], true)).toEqual([
-      "故事完整性",
-      "剧情因果",
-    ]);
-    expect(finishScriptSupplement(script, [1], true).status).toBe("pass");
-    script.review.summary += "\n修复后仍有未解决的连续性或必保设定问题。";
-    expect(directorScriptMissingDimensions(script, [1], true)).toEqual([
-      "故事完整性",
-      "剧情因果",
-    ]);
-    delete script.review.quality!.recheck;
-    expect(directorScriptMissingDimensions(script, [1], true)).toEqual([]);
+    const { review } = script;
+    const issue = review.issues[0];
+    for (const extra of [
+      // 感染力减弱的建议没有 status。
+      {
+        ...issue,
+        status: undefined,
+        severity: "suggestion" as const,
+        repair: "automatic" as const,
+      },
+      { ...issue, dimensionKey: "continuity" },
+      {
+        ...issue,
+        status: "FIX_REQUIRED" as const,
+        severity: "warning" as const,
+      },
+      { ...issue, status: "INSUFFICIENT_EVIDENCE" as const },
+    ]) {
+      const target = {
+        ...script,
+        review: { ...review, issues: [...review.issues, extra] },
+      };
+      expect(directorScriptMissingDimensions(target, [1])[0]).toBe(
+        SCRIPT_RECHECK_LABEL
+      );
+      const finished = finishScriptSupplement(target, [1]);
+      expect(finished.status).toBe("pass");
+      expect(finished.issues.every((i) => i.severity === "suggestion")).toBe(
+        true
+      );
+    }
   });
 
-  it("复核有具体改稿问题、未定位的问题、作者决定或跨集变动时，转回实际问题", () => {
+  it("能定位的必改问题、作者决定、跨集改动、关键场面断裂和代码查出的缺陷照旧处理", () => {
     const script = scriptSupplement((r) => {
       r.recheck = { ...clear, previousIssues: "issues" };
     }, true);
     const { review } = script;
-    const issue = review.issues[0];
+    const issue = {
+      ...review.issues[0],
+      status: "FIX_REQUIRED" as const,
+      severity: "warning" as const,
+    };
     for (const item of [
-      { ...issue, status: "FIX_REQUIRED" as const },
-      { ...issue, status: "INSUFFICIENT_EVIDENCE" as const },
-      { ...issue, repair: "author" as const },
+      { ...issue, repair: "automatic" as const },
+      { ...issue, source: "validation" as const },
       { ...issue, crossEpisode: true },
-      { ...issue, citations: [{ ...evidence[0], episode: 2 }] },
+      { ...issue, repair: "author" as const },
     ]) {
       const report = { ...review, issues: [item] };
       const target = { ...script, review: report };
-      expect(directorScriptMissingDimensions(target, [1], true)).toEqual([]);
-      expect(scriptRecheckIncomplete(report)).toBe(false);
-      expect(finishScriptSupplement(target, [1], true)).toBe(report);
+      expect(directorScriptMissingDimensions(target, [1])).toEqual([]);
+      expect(finishScriptSupplement(target, [1])).toBe(report);
     }
-    expect(
-      directorScriptMissingDimensions({ ...script, locked: true }, [1], true)
-    ).toEqual([]);
-    expect(
-      directorScriptMissingDimensions(
-        { ...script, revisionNumber: 4 },
-        [1],
-        true
-      )
-    ).toEqual([]);
+    for (const item of [
+      { ...script, locked: true },
+      { ...script, revisionNumber: 4 },
+      {
+        ...script,
+        review: { ...review, readthroughPending: ["sound" as const] },
+      },
+    ])
+      expect(directorScriptMissingDimensions(item, [1])).toEqual([]);
   });
-  it("补评返回的复核和引文全部缺失时只允许明确重试，不放行新稿或自动重复调用", () => {
+
+  it("补评整份没有本集原文时不当作审过，只允许明确重试或由作者采用", () => {
     const script = scriptSupplement((r) => {
       for (const d of r.dimensions) d.evidence = [];
+      for (const i of r.issues) i.evidence = [];
     }, true);
     expect(scriptRecheckIncomplete(script.review)).toBe(true);
-    expect(finishScriptSupplement(script, [1], true)).toBe(script.review);
-    expect(directorScriptMissingDimensions(script, [1], true)).toEqual([]);
+    expect(finishScriptSupplement(script, [1])).toBe(script.review);
   });
 
   it("旧报告同时补评完整性与因果，P1 读演和制作待核保留，原报告不变", () => {
@@ -303,7 +312,7 @@ describe("正文补评", () => {
       directorScriptMissingDimensions({ ...script, review: finished }, [1])
     ).toEqual([]);
   });
-  it("通过意见缺引文能补评，模型明确缺内容、无法定位的问题和错引别集不能放行", () => {
+  it("通过意见缺引文、模型说缺内容或意见无法定位都先补评，能定位的必改问题照旧修订", () => {
     const noQuote = scriptSupplement((r) => {
       r.dimensions[0].evidence = [];
     });
@@ -341,10 +350,14 @@ describe("正文补评", () => {
         for (const d of r.dimensions) d.evidence = [];
       },
     ];
-    for (const adjust of cases) {
+    const concrete = new Set([5]);
+    for (const [index, adjust] of cases.entries()) {
       const script = scriptSupplement(adjust);
-      expect(directorScriptMissingDimensions(script, [1])).toEqual([]);
-      expect(finishScriptSupplement(script, [1])).toBe(script.review);
+      const missing = directorScriptMissingDimensions(script, [1]);
+      if (concrete.has(index)) {
+        expect(missing).toEqual([]);
+        expect(finishScriptSupplement(script, [1])).toBe(script.review);
+      } else expect(missing.length).toBeGreaterThan(0);
     }
   });
   it("只认本版独立审读全文，保护、待选、旧依赖、作者决定和复审记录缺失均阻断", () => {
@@ -352,7 +365,6 @@ describe("正文补评", () => {
     const { review } = script;
     expect(directorScriptMissingDimensions(script, [2])).toEqual([]);
     for (const item of [
-      scriptSupplement(undefined, true),
       { ...script, locked: true },
       { ...script, authorProtected: true },
       { ...script, protectedScenes: [1] },

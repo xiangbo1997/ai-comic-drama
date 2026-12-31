@@ -1119,11 +1119,7 @@ async function prepareAttempt(
           (context.priorRepairReview?.id !== priorRepairReviewId ||
             !context.priorRepairReview.quality)) ||
         stableHash(
-          directorScriptMissingDimensions(
-            current,
-            [context.unit.order],
-            !!priorRepairReviewId
-          )
+          directorScriptMissingDimensions(current, [context.unit.order])
         ) !== stableHash(scriptSupplement))
     )
       throw new Error("REVISION_CHANGED");
@@ -1547,8 +1543,7 @@ export async function runOneWritingJob(userId?: string) {
           ...context.target,
           review: { ...result.review, id: job.id, action: "review" },
         },
-        [context.unit.order],
-        !!context.priorRepairReview?.quality
+        [context.unit.order]
       );
       result.review = checked;
     }

@@ -1,4 +1,9 @@
 import { WRITING_STOP_REASONS } from "@/lib/screenplay/stop-reason";
+import {
+  authorAccepted,
+  withWritingOptions,
+  writingFix,
+} from "@/lib/screenplay/writing-options";
 import { writingEpisodeKeys } from "./screenplay/episode-keys";
 import { scriptHighlight } from "@/lib/screenplay/script-highlight";
 import { storyCraft } from "@/lib/screenplay/authoring";
@@ -271,6 +276,7 @@ import {
   findRecheckedScript,
   findRecheckedReview,
   recoverWritingReview,
+  acceptWritingScript,
   computeWritingDependencies,
   editWritingArtifact,
   confirmWritingRequirements,
@@ -4219,7 +4225,8 @@ export async function runCreationTurn(id: string) {
       if (
         pending ||
         pendingQuestions ||
-        (clipQuestion && !resolving) ||
+        // 分镜被正文审核拦住时，先处理正文，不要求作者先回答段长。
+        (clipQuestion && !resolving && !last?.receipt?.scriptReview) ||
         (facts.full && facts.full.workspaceId !== run?.writingWorkspaceId)
       )
         throw Error("请先核对当前会话中的选择、报价或剧本版本。");
@@ -4362,7 +4369,9 @@ export async function runCreationTurn(id: string) {
         receipt.clipQuestion = clipQuestion;
         receipt.scriptReview = last.receipt.scriptReview;
       }
-      if (!asking) dispatched = { command: "screenplay" };
+      // 采用本版后接着选分镜段长，不能被剧本进度回执盖掉。
+      if (!asking && input.writingRequest.action !== "use_script")
+        dispatched = { command: "screenplay" };
     } else if (
       pendingQuestions &&
       !choiceOnly &&
@@ -7204,9 +7213,11 @@ async function canvasWritingNotice(
       const missing = pendingScriptDimensions(draft);
       return {
         stage: "review",
-        title: missing.length
-          ? "正文已保存，待全剧终审"
-          : "正文审核通过，待全剧终审",
+        title: authorAccepted(script.review)
+          ? "已采用本版正文，待全剧终审"
+          : missing.length
+            ? "正文已保存，待全剧终审"
+            : "正文审核通过，待全剧终审",
         text:
           (missing[0]?.message ?? "") +
           (problem || "已保存正文和审核报告。全剧终审另用 1 次文字调用。"),
@@ -7276,7 +7287,7 @@ async function currentWritingNotice(
   sessionId?: string
 ) {
   let notice = await canvasWritingNotice(userId, run, draft, rows);
-  if (notice) notice = describeWritingNotice(notice, draft);
+  if (notice) notice = describeWritingNotice(notice, draft, run.id);
   if (notice && writingFullyReviewed(draft)) {
     try {
       const production = await getProductionState(userId, run, draft);
@@ -7311,7 +7322,7 @@ async function currentWritingNotice(
   });
   if (!previous) return notice;
   const chosen = await canvasWritingNotice(userId, run, draft, [previous]);
-  return chosen && describeWritingNotice(chosen, draft);
+  return chosen && describeWritingNotice(chosen, draft, run.id);
 }
 // 只读当前保存的稿件。候选和已返回但未保存的内容不算成果。
 export function savedWriting(
@@ -7343,9 +7354,20 @@ export function savedWriting(
 
 /** 进度卡先给成果，再给下一步，停下时带上原因。不改变操作请求。 */
 function describeWritingNotice(
-  notice: AgentWritingNotice,
-  draft: WritingSnapshot
+  original: AgentWritingNotice,
+  draft: WritingSnapshot,
+  runId: string
 ): AgentWritingNotice {
+  // 已通过终审的作品由交稿卡给出定稿和优化按钮。
+  const notice =
+    writingFullyReviewed(draft) || draft.status === "unknown"
+      ? original
+      : withWritingOptions(
+          original,
+          draft,
+          runId,
+          process.env.SCREENPLAY_WRITING_ENABLED === "true"
+        );
   const stop = draft.jobs[0]?.stop;
   // 作者之后改过稿或核对过未知调用时，旧原因不再适用。
   const current =
@@ -7383,6 +7405,7 @@ function matchesWritingRequest(
     notice?.stop,
     notice?.handoff?.adopt,
     notice?.handoff?.optimize,
+    ...(notice?.options?.map((option) => option.request) ?? []),
   ].some((item) => item && stableHash(request) === stableHash(item));
 }
 
@@ -7463,6 +7486,57 @@ async function performWritingRequest(
         (report.status === "pass" ? "审核通过" : "仍需修订") +
         "。本次未调用模型，稿件未改动。",
     };
+  }
+  if (request.action === "use_script") {
+    if (!request.revisionId || !request.episode) throw Error(changedWriting);
+    const script = await acceptWritingScript(input.userId, draft.id, {
+      expectedVersion: request.version,
+      revisionId: request.revisionId,
+      reviewId: request.reviewId,
+    });
+    return {
+      text: `已采用第 ${request.episode} 集正文第 ${script.revisionNumber ?? 1} 版，未改稿。审核意见保留为提醒。请选择分镜每段的时长上限。`,
+      clipQuestion: {
+        episode: request.episode,
+        sourceId: script.revisionId,
+        suggested: run.clipSec ?? 15,
+      },
+    };
+  }
+  if (request.action === "fix" || request.action === "review_again") {
+    const fix = request.action === "fix" ? writingFix(draft) : undefined;
+    const target =
+      fix?.target ??
+      draft.artifacts.find((a) => a.revisionId === request.revisionId);
+    if (
+      !target ||
+      target.revisionId !== request.revisionId ||
+      (request.action === "fix" && !fix)
+    )
+      throw Error(changedWriting);
+    const updated = await startWritingJob(input.userId, draft.id, {
+      action: fix ? "revise" : "review",
+      artifactKind: target.kind,
+      unitKey: target.unitKey,
+      auto: true,
+      directorContinuation: true,
+      // 沿用上一次写作任务的创作要求。
+      directorGuidance: readWritingRevisionJob(
+        (
+          await prisma.writingJob.findFirst({
+            where: { id: draft.jobs[0]?.id, userId: input.userId },
+            select: { snapshot: true },
+          })
+        )?.snapshot ?? null
+      ).directorGuidance,
+      ...(fix?.instruction && {
+        revisionInstruction: fix.instruction,
+        revisionAdvice: fix.issue.proposedChange,
+      }),
+      expectedVersion: draft.version,
+      idempotencyKey: `agent-${request.action}:${draft.id}:${draft.version}`,
+    });
+    return writingFeedback(updated);
   }
   if (request.action === "final_review") {
     const updated = await startWritingJob(input.userId, draft.id, {
@@ -8383,6 +8457,7 @@ async function coveredWritingReports(
       (text.startsWith(pause) ||
         text.endsWith("请打开本版审核查看详情。") ||
         text.includes("审核还缺少可核对的依据。已保留稿件") ||
+        text.includes("审核没有指出具体哪一处需要改。") ||
         text.includes("审核发现待处理问题。当前审核未提供可定位的问题。"))
       ? [requestId.slice(prefix.length)]
       : [];

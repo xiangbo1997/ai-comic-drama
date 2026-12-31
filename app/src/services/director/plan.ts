@@ -258,7 +258,7 @@ export async function recordWritingEvent(
                                   "”缺少依据。" +
                                   missing.reason +
                                   " 请打开本版审核查看详情。"
-                                : "审核还缺少可核对的依据。已保留稿件，请打开本次审核查看详情。");
+                                : "审核没有指出具体哪一处需要改。稿件已保存，请在下方进度卡选择下一步。");
     const eventId = await event(
       db,
       id,

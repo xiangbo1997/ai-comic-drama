@@ -323,10 +323,13 @@ export async function storyboardReviewStep(
   if (manifest.review.text === "needs_review")
     return step(
       "blocked",
-      "当前正文审核后需修订，请打开正文查看意见，修订并通过审核后再生成分镜。"
+      "当前正文审核后需修订。可以在进度卡选择自动修好，或直接采用这一版再拆分镜。"
     );
   if (manifest.review.text === "unknown")
-    return step("blocked", "审核结果待核对，请打开正文先查看原任务回执。");
+    return step(
+      "blocked",
+      "正文审核没有得出结论。可以在进度卡选择继续，或直接采用这一版再拆分镜。"
+    );
   if (snapshot.budgetUsed >= snapshot.budgetLimit)
     return step("blocked", "文字调用预算已用完，请打开正文调整预算后再审核。");
   if (reviewJob?.status === "FAILED_CONTENT" || reviewJob?.status === "FAILED")
