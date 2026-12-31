@@ -2723,8 +2723,8 @@ export async function generateReadthrough(
       {
         config,
         temperature: 0.1,
-        maxTokens: capTokens(config, 4000),
-        timeoutMs: 120_000,
+        maxTokens: capTokens(config, 8000),
+        timeoutMs: 300_000,
         disableRetries: true,
         redactObservability: true,
       }

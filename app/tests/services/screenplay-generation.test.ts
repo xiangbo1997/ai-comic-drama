@@ -4270,7 +4270,7 @@ it("A-145 独立读演被截断归为报告不完整，上限不超过模型登�
   await expect(
     generateReadthrough(check, { ...config, maxOutputTokens: 2048 })
   ).rejects.toThrow("connection closed");
-  expect(chat.mock.calls.map((c) => c[1]?.maxTokens)).toEqual([4000, 2048]);
+  expect(chat.mock.calls.map((c) => c[1]?.maxTokens)).toEqual([8000, 2048]);
 });
 
 it.each(["outline", "beats", "script"] as const)(

@@ -65,7 +65,9 @@ export async function compareRevision(
     hold: "比较尚未完成，已保留原稿。",
   };
   const held = { ...result, comparison };
-  let maxTokens = 4000;
+  // 等待时间随上限一起放宽，否则截断会变成超时和结果未知。
+  let maxTokens = 8000;
+  let timeoutMs = 300_000;
   let retried = false;
   for (const reverse of [false, true]) {
     const pair = blindPair(target.text, result.text, reverse);
@@ -105,7 +107,7 @@ export async function compareRevision(
           config,
           temperature: 0.1,
           maxTokens: capTokens(config, maxTokens),
-          timeoutMs: 120000,
+          timeoutMs,
           disableRetries: true,
           redactObservability: true,
         }
@@ -122,6 +124,7 @@ export async function compareRevision(
         return held;
       retried = true;
       maxTokens *= 2;
+      timeoutMs *= 2;
       try {
         raw = await compare();
       } catch (again) {

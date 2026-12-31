@@ -1807,7 +1807,7 @@ it.each(["第二次正常", "两次都截断", "额度不够重试"] as const)(
     };
     const cut = new TruncatedOutputError({
       finishReason: "length",
-      requestedMaxTokens: 4000,
+      requestedMaxTokens: 8000,
       partialContent: "",
     });
     const caps: number[] = [];
@@ -1859,7 +1859,7 @@ it.each(["第二次正常", "两次都截断", "额度不够重试"] as const)(
     expect(row.attempts.every((a) => a.status === "RESPONSE_SAVED")).toBe(true);
     const saved = after.artifacts.find((a) => a.kind === "beats")!;
     if (mode === "第二次正常") {
-      expect(caps).toEqual([4000, 8000, 8000]);
+      expect(caps).toEqual([8000, 16000, 16000]);
       expect(row.attempts.map((a) => a.errorCode)).toEqual([
         null,
         "OUTPUT_TRUNCATED",
@@ -1873,7 +1873,7 @@ it.each(["第二次正常", "两次都截断", "额度不够重试"] as const)(
       });
       return;
     }
-    expect(caps).toEqual(mode === "两次都截断" ? [4000, 8000] : [4000]);
+    expect(caps).toEqual(mode === "两次都截断" ? [8000, 16000] : [8000]);
     expect(row.attempts).toHaveLength(mode === "两次都截断" ? 3 : 2);
     expect(saved.revisionId).toBe(draft.revisionId);
     expect(saved.text).toBe(draft.text);
