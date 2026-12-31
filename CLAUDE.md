@@ -23,7 +23,7 @@ pnpm db:push          # 同步 schema 并执行补充 SQL
 pnpm db:seed          # Seed database
 pnpm docs:check       # 核对 docs/modules 没有漏接口/数据表/环境变量
 pnpm test             # Vitest 单元测试
-pnpm ci               # Full CI: type-check + lint + format:check + test + build
+pnpm ci               # Full CI: type-check + lint + format:check + docs:check + test + build
 ```
 
 测试框架：Vitest（`tests/` 目录，node 环境，纯函数为主）。CI 已运行 `pnpm test`。

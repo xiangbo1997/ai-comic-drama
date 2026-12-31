@@ -8,11 +8,14 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import {
+  VIDEO_EDIT_TRIM_REQUIRED,
+  isVideoEditSegment,
   videoEditClipSchema,
   videoEditClipsSchema,
   videoEditSpeechFits,
   type VideoEditAction,
   type VideoEditClip,
+  type VideoEditSegmentCandidate,
   type VideoEditTimelineData,
   type VideoEditWorkspaceData,
 } from "@/lib/video-edit";
@@ -65,9 +68,65 @@ export async function readVideoEditWorkspace(
   const { videoEditTimeline, scenes, ...metadata } = project;
   return {
     project: metadata,
+    ...(includeScenes && {
+      segments: scenes?.length
+        ? await readSegmentCandidates(userId, projectId, scenes)
+        : [],
+    }),
     scenes: scenes ?? [],
     timeline: videoEditTimelineData(videoEditTimeline),
   };
+}
+
+/** 同一组镜头生成多次时只列最新一次。来源镜头已被删除的片段不再提供。 */
+async function readSegmentCandidates(
+  userId: string,
+  projectId: string,
+  scenes: Array<{ id: string; order: number }>
+): Promise<VideoEditSegmentCandidate[]> {
+  const tasks = await prisma.generationTask.findMany({
+    where: {
+      projectId,
+      type: "VIDEO_GENERATE",
+      status: "COMPLETED",
+      AND: [
+        { input: { path: ["userId"], equals: userId } },
+        {
+          input: {
+            path: ["storyboardSegmentVideo", "anchorId"],
+            string_starts_with: "",
+          },
+        },
+      ],
+    },
+    orderBy: { completedAt: "desc" },
+    take: 100,
+    select: { id: true, input: true, output: true },
+  });
+  const orders = new Map(scenes.map(({ id, order }) => [id, order]));
+  const seen = new Set<string>();
+  return tasks
+    .flatMap((task) => {
+      const output = segmentResult.safeParse(task.output);
+      const manifest = segmentManifest.safeParse(
+        (task.input as { storyboardSegmentVideo?: unknown } | null)
+          ?.storyboardSegmentVideo
+      );
+      if (!output.success || !manifest.success) return [];
+      const { sceneIds } = manifest.data;
+      const key = sceneIds.join("\n");
+      if (seen.has(key) || sceneIds.some((id) => !orders.has(id))) return [];
+      seen.add(key);
+      return [
+        {
+          taskId: task.id,
+          videoUrl: output.data.videoUrl,
+          sceneIds,
+          orders: sceneIds.map((id) => orders.get(id)!),
+        },
+      ];
+    })
+    .sort((left, right) => left.orders[0] - right.orders[0]);
 }
 
 async function probeVideo(
@@ -334,7 +393,9 @@ export async function updateVideoEditTimeline(
     if (clip && timeline.version === action.expectedVersion)
       await assertSpeechFits(userId, projectId, {
         ...clip,
-        ...action,
+        startMs: action.startMs,
+        endMs: action.endMs,
+        speed: action.speed,
         speechStartMs: action.speechStartMs ?? clip.speechStartMs,
       });
   }
@@ -366,10 +427,20 @@ export async function updateVideoEditTimeline(
     const media = await probeVideo(userId, projectId, scene.id, scene.videoUrl);
     const oldFullRange =
       pinned?.startMs === 0 && pinned.endMs === pinned.sourceDurationMs;
-    if (pinned && !oldFullRange && pinned.endMs > media.durationMs)
+    const shorter =
+      !!pinned && !oldFullRange && pinned.endMs > media.durationMs;
+    if (shorter && pinned.startMs >= media.durationMs)
       throw new WritingHttpError(
-        "新版本短于现有裁剪区间，请先调整当前裁剪",
-        409
+        "新版本比现有裁剪起点还短，请先调整当前裁剪",
+        422
+      );
+    if (shorter && !(action.action === "replace" && action.allowTrim))
+      throw Object.assign(
+        new WritingHttpError(
+          `新版本只有 ${(media.durationMs / 1000).toFixed(2)} 秒，替换后裁剪终点会从 ${(pinned.endMs / 1000).toFixed(2)} 秒改到视频末尾`,
+          409
+        ),
+        { code: VIDEO_EDIT_TRIM_REQUIRED }
       );
     target = videoEditClipSchema.parse({
       sceneId: scene.id,
@@ -380,12 +451,17 @@ export async function updateVideoEditTimeline(
       audioUrl: scene.audioUrl,
       sourceDurationMs: media.durationMs,
       startMs: pinned?.startMs ?? 0,
-      endMs: pinned && !oldFullRange ? pinned.endMs : media.durationMs,
+      endMs:
+        pinned && !oldFullRange && !shorter ? pinned.endMs : media.durationMs,
       speed: pinned?.speed ?? 1,
       ...(pinned?.speechStartMs !== undefined && {
         speechStartMs: pinned.speechStartMs,
       }),
       ...(pinned?.filter !== undefined && { filter: pinned.filter }),
+      ...(pinned?.subtitleText !== undefined && {
+        subtitleText: pinned.subtitleText,
+      }),
+      ...(pinned?.clipId && { clipId: pinned.clipId }),
       ...(pinned?.outgoingTransition && {
         outgoingTransition: pinned.outgoingTransition,
       }),
@@ -411,6 +487,11 @@ export async function updateVideoEditTimeline(
         : -1;
     const current = clips[currentIndex];
     if (target && current?.videoUrl === target.videoUrl) return state;
+    if (
+      action.action === "duplicate" &&
+      clips.some((clip) => clip.sceneId === `copy:${action.copyId}`)
+    )
+      return state;
     if ("expectedVersion" in action && action.expectedVersion !== state.version)
       throw new WritingHttpError("剪辑已在其他页面更新，请重新读取后保存", 409);
     if (target && action.action === "adopt-segment") {
@@ -479,8 +560,7 @@ export async function updateVideoEditTimeline(
       if (
         clips.some(
           (clip) =>
-            (action.action === "adopt-segment" ||
-              clip.sceneId.startsWith("segment:")) &&
+            (action.action === "adopt-segment" || isVideoEditSegment(clip)) &&
             (clip.sourceSceneIds ?? [clip.sceneId]).some((id) => chosen.has(id))
         )
       )
@@ -500,6 +580,18 @@ export async function updateVideoEditTimeline(
     } else {
       if (!current) throw new WritingHttpError("此分镜尚未加入视频编辑", 404);
       if (action.action === "replace" && target) clips[currentIndex] = target;
+      if (action.action === "duplicate") {
+        const copyId = `copy:${action.copyId}`;
+        // 原片段到下一段的转场由副本接上，原片段与副本之间直接切换。
+        clips.splice(currentIndex + 1, 0, {
+          ...current,
+          clipId: copyId,
+          sceneId: copyId,
+          ...(!current.importedMedia && {
+            sourceSceneIds: current.sourceSceneIds ?? [current.sceneId],
+          }),
+        });
+      }
       if (action.action === "remove") clips.splice(currentIndex, 1);
       if (action.action === "move") {
         const destination =
@@ -517,8 +609,14 @@ export async function updateVideoEditTimeline(
             "裁剪终点须晚于起点，并位于原片范围内",
             422
           );
+        const { subtitleText, ...rest } = current;
+        const nextSubtitle =
+          action.subtitleText === undefined
+            ? subtitleText
+            : (action.subtitleText ?? undefined);
         clips[currentIndex] = {
-          ...current,
+          ...rest,
+          ...(nextSubtitle !== undefined && { subtitleText: nextSubtitle }),
           startMs: action.startMs,
           endMs: action.endMs,
           speed: action.speed,

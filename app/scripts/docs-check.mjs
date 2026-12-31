@@ -52,7 +52,10 @@ export function findTables(appDir = APP_DIR) {
 
 export function findEnv(appDir = APP_DIR) {
   const names = new Set();
-  for (const path of walk(join(appDir, "src"))) {
+  for (const path of [
+    ...walk(join(appDir, "src")),
+    ...walk(join(appDir, "scripts")),
+  ]) {
     if (!/\.(ts|tsx|mjs)$/u.test(path) || /\.test\./u.test(path)) continue;
     const text = readFileSync(path, "utf8");
     for (const [, name] of text.matchAll(
