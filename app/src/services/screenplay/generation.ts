@@ -757,7 +757,11 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
       // 过期规划的原文也可能含有上一版场面，不能从完整附件绕回分集上下文。
       if (
         ctx.unit &&
-        kind === "plan" &&
+        (kind === "plan" ||
+          // 正文写成后不再重写大纲和节拍，旧版也不能拿来判正文的对错。
+          (ctx.artifactKind === "script" &&
+            (kind === "outline" || kind === "beats") &&
+            ["review", "revise"].includes(ctx.action))) &&
         (upstream?.stale || upstream?.projectionStatus !== "current")
       )
         continue;

@@ -1648,6 +1648,63 @@ it.each(["plan", "outline", "beats"] as const)(
   }
 );
 
+it("A-140 正文写成后上游过时、节拍改稿中断，继续后只复审正文和终审", async () => {
+  const { userId, id, read, send, state, card } = await showBrief();
+  await send({
+    message: writingRequestMessages.confirm_brief,
+    writingRequest: card,
+  });
+  await drain(userId, state);
+  const done = await state();
+  expect(done.status).toBe("completed");
+  const find = (kind: string) => done.artifacts.find((a) => a.kind === kind)!;
+  // 还原线上现场：规划改动后大纲、正文过时，节拍审过但有意见，改稿没有成功。
+  await prisma.writingArtifact.updateMany({
+    where: { id: { in: [find("outline").id, find("script").id] } },
+    data: { stale: true },
+  });
+  const beats = find("beats");
+  await prisma.writingReview.updateMany({
+    where: { revisionId: beats.revisionId },
+    data: {
+      status: "needs_review",
+      report: writingJson({
+        ...beats.review,
+        status: "needs_review",
+        issues: [
+          {
+            severity: "warning",
+            location: "第2节",
+            message: "省去了数钱动作",
+            evidence: "妹妹转动发条",
+            proposedChange: "补回数钱动作",
+          },
+        ],
+      }),
+    },
+  });
+  await prisma.writingWorkspace.update({
+    where: { id },
+    data: { status: "needs_review", error: "节拍达到输出上限" },
+  });
+  const notice = (await read()).writingNotice!;
+  expect(notice.request?.action).toBe("resume");
+  await send({
+    message: writingRequestMessages.resume,
+    writingRequest: notice.request,
+  });
+  expect(await drain(userId, state)).toEqual([
+    "review:script",
+    "final_review:plan",
+  ]);
+  const final = await state();
+  expect(final.status).toBe("completed");
+  expect(final.artifacts.find((a) => a.kind === "script")?.text).toBe(
+    find("script").text
+  );
+  expect(final.budgetUsed).toBe(done.budgetUsed);
+});
+
 it.each(["plan", "outline", "beats", "script"] as const)(
   "导演补写 %s 的虚构因果缺口，原稿审核有部分引文失配仍按本版可定位引文续修",
   async (kind) => {

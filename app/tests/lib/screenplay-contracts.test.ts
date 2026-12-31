@@ -412,6 +412,85 @@ it("完整当前审稿链推进到逐集写作和全剧核验，空标题不算�
   expect(nextWritingStep(s)?.action).toBe("parse");
 });
 
+it("A-140 正文写成后大纲和节拍过时或仍有意见，直接复审正文，不再重写节拍", () => {
+  const s = state();
+  s.settings.specification = {
+    medium: "short_drama",
+    episodeCount: 1,
+    targetEpisodeSeconds: 120,
+  };
+  s.origin = "creation_agent";
+  s.runMode = "auto";
+  const add = (kind: WritingArtifactSnapshot["kind"], key: string) => {
+    const a = artifact(kind, key);
+    a.review = {
+      status: "pass",
+      summary: "通过",
+      dimensions: [],
+      issues: [],
+      contentHash: a.contentHash,
+      dependenciesHash: a.dependenciesHash,
+      readManifest: [],
+      model: "m",
+      createdAt: "now",
+    };
+    return a;
+  };
+  const outline = add("outline", "e1");
+  const beats = add("beats", "e1");
+  const script = add("script", "e1");
+  s.artifacts = [
+    add("skeleton", "global"),
+    add("plan", "global"),
+    outline,
+    beats,
+    script,
+  ];
+  s.units = [
+    {
+      id: "u",
+      key: "e1",
+      order: 1,
+      title: "红袋",
+      unitType: "episode",
+      parentKey: null,
+      summary: "红袋",
+    },
+  ];
+  outline.stale = script.stale = true;
+  beats.review!.status = "needs_review";
+  beats.review!.issues = [
+    {
+      severity: "warning",
+      location: "第2节",
+      message: "省去了数钱动作",
+      evidence: beats.text,
+      proposedChange: "补回数钱动作",
+    },
+  ];
+  const review = { action: "review", artifactKind: "script", unitKey: "e1" };
+  expect(nextWritingStep(s)).toEqual(review);
+  script.stale = false;
+  expect(nextWritingStep(s)?.action).toBe("final_review");
+
+  // 手动作品、锁定稿和还没写出正文时，仍按原顺序核对上游。
+  for (const change of [
+    () => (s.origin = "writing_workspace"),
+    () => (s.runMode = "step"),
+    () => (beats.locked = true),
+    () => (script.text = " "),
+  ]) {
+    s.origin = "creation_agent";
+    s.runMode = "auto";
+    beats.locked = false;
+    change();
+    expect(nextWritingStep(s)).toEqual({
+      ...review,
+      artifactKind: "outline",
+    });
+  }
+});
+
 it("全剧终审定位到规划自动问题时进入修正规划并复审，而不是停在终审待核", () => {
   const s = currentOneUnit();
   const plan = s.artifacts.find((a) => a.kind === "plan")!;
