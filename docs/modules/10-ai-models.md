@@ -6,14 +6,14 @@
 
 ## 服务商
 
-| 类别 | 协议 | 状态 |
-| --- | --- | --- |
-| 文字 | `openai`、`claude`、`gemini`、`grok`、`proxy-unified`，含各种兼容地址 | 已实现 |
-| 图片 | `openai`、`gemini`、`fal`、`replicate`、`siliconflow` | 已实现 |
-| 视频 | `runway`、`kling`、`jimeng-cli`、`muse2api`、`minimax2api` 及异步兼容接口 | 已实现 |
-| 视频 | `minimax`（海螺官方）、`luma`（Dream Machine） | 已实现，待真实密钥核对 |
-| 配音 | `volcengine`、`elevenlabs`、`openai`、`gpt-sovits` | 已实现 |
-| 配音 | `fish-audio` | 已实现，待真实密钥核对 |
+| 类别 | 协议                                                                      | 状态                   |
+| ---- | ------------------------------------------------------------------------- | ---------------------- |
+| 文字 | `openai`、`claude`、`gemini`、`grok`、`proxy-unified`，含各种兼容地址     | 已实现                 |
+| 图片 | `openai`、`gemini`、`fal`、`replicate`、`siliconflow`                     | 已实现                 |
+| 视频 | `runway`、`kling`、`jimeng-cli`、`muse2api`、`minimax2api` 及异步兼容接口 | 已实现                 |
+| 视频 | `minimax`（海螺官方）、`luma`（Dream Machine）                            | 已实现，待真实密钥核对 |
+| 配音 | `volcengine`、`elevenlabs`、`openai`、`gpt-sovits`                        | 已实现                 |
+| 配音 | `fish-audio`                                                              | 已实现，待真实密钥核对 |
 
 “待真实密钥核对”表示请求和响应按官方文档实现，并用模拟服务测过成功、失败和恢复，没有发起过真实付费调用。
 
@@ -31,7 +31,7 @@
 ## Fish Audio
 
 - `POST {地址}/v1/tts`，默认地址 `https://api.fish.audio`，模型放在请求头 `model`。
-- 模型 `s2.1-pro`（默认）、`s2-pro`、`s1`。音色是 Fish Audio 的声音编号，写在角色音色里，也可以在配置里填默认值。
+- 模型 `s2.1-pro`（默认）、`s2-pro`、`s1`。音色是 Fish Audio 的声音编号。在素材库的角色声音里选“Fish Audio 音色”并填编号，保存为 `fish:编号`；角色没有指定时用配置里的默认编号。
 - 语速限制在 0.5 到 2.0，返回 MP3。
 - 401 提示密钥无效，402 提示余额不足，429 提示请求过快。
 
@@ -39,19 +39,23 @@
 
 默认地址 `https://api.minimax.io`。中国区账号填对应的官方地址。
 
-| 模型 | 接口 | 时长 | 图片 |
-| --- | --- | --- | --- |
-| `MiniMax-Hailuo-2.3`、`MiniMax-Hailuo-2.3-Fast` | v1 | 6、10 秒，1080P 只支持 6 秒 | 首帧 |
-| `MiniMax-Hailuo-02` | v1 | 6、10 秒 | 首帧、尾帧 |
-| `MiniMax-H3`、`MiniMax-H3-Highspeed` | v2 | 4 到 15 秒 | 首帧、尾帧 |
+| 模型                                            | 接口 | 时长                        | 图片       |
+| ----------------------------------------------- | ---- | --------------------------- | ---------- |
+| `MiniMax-Hailuo-2.3`、`MiniMax-Hailuo-2.3-Fast` | v1   | 6、10 秒，1080P 只支持 6 秒 | 首帧       |
+| `MiniMax-Hailuo-02`                             | v1   | 6、10 秒                    | 首帧、尾帧 |
+| `MiniMax-H3`、`MiniMax-H3-Highspeed`            | v2   | 4 到 15 秒                  | 首帧、尾帧 |
 
-v1 完成后返回文件编号，再换取一小时有效的下载地址。v2 直接返回地址。两者都马上转存。官方 Key 不再需要填写 Group ID。`minimax2api` 是另一条自建通道，两者互不影响。
+v1 完成后返回文件编号，再换取一小时有效的下载地址。v2 直接返回地址。两者都马上转存。视频画板和逐镜生成都可以使用，图片以数据形式提交，不需要公网地址。官方 Key 不再需要填写 Group ID。`minimax2api` 是另一条自建通道，两者互不影响。
 
 ## Luma
 
 - `POST {地址}/dream-machine/v1/generations`，默认地址 `https://api.lumalabs.ai`。
 - 模型 `ray-2`、`ray-flash-2`，时长 5 或 9 秒，支持首帧和尾帧。
 - 图片必须是公网能访问的地址。本地地址会在提交前拒绝，并提示配置对象存储。
+
+## 协议纠正
+
+火山引擎、ElevenLabs、Fish Audio、Runway、Luma、MiniMax、可灵、Fal、Replicate 的官方地址只认自家协议。设置页以前会把部分服务商存成 `openai`，导致请求发错格式。现在没有自定义地址时按服务商纠正，填了自定义地址则保留用户选择。实现在 `lib/native-provider-protocol.ts`。
 
 ## 连接测试
 
@@ -75,15 +79,15 @@ v1 完成后返回文件编号，再换取一小时有效的下载地址。v2 �
 
 ## 接口
 
-| 接口 | 方法 | 说明 |
-| --- | --- | --- |
-| `/api/ai-models/providers`、`/api/ai-models/providers/[id]` | GET POST、GET PUT DELETE | 服务商列表、自建服务商 |
-| `/api/ai-models/configs`、`/api/ai-models/configs/[id]` | GET POST、GET PUT DELETE | 我的配置 |
-| `/api/ai-models/configs/[id]/test`、`/api/ai-models/test` | POST | 测试已存配置、测试未保存的参数 |
-| `/api/ai-models/models` | POST | 从服务商读取模型列表 |
-| `/api/ai-models/preferences` | GET PUT | 默认模型和并发偏好 |
-| `/api/ai-models/metrics` | GET | 实际表现 |
-| `/api/ai-models/search`、`/api/ai-models/search/models` | GET PUT POST DELETE、POST | 联网搜索的来源设置和模型列表 |
+| 接口                                                        | 方法                      | 说明                           |
+| ----------------------------------------------------------- | ------------------------- | ------------------------------ |
+| `/api/ai-models/providers`、`/api/ai-models/providers/[id]` | GET POST、GET PUT DELETE  | 服务商列表、自建服务商         |
+| `/api/ai-models/configs`、`/api/ai-models/configs/[id]`     | GET POST、GET PUT DELETE  | 我的配置                       |
+| `/api/ai-models/configs/[id]/test`、`/api/ai-models/test`   | POST                      | 测试已存配置、测试未保存的参数 |
+| `/api/ai-models/models`                                     | POST                      | 从服务商读取模型列表           |
+| `/api/ai-models/preferences`                                | GET PUT                   | 默认模型和并发偏好             |
+| `/api/ai-models/metrics`                                    | GET                       | 实际表现                       |
+| `/api/ai-models/search`、`/api/ai-models/search/models`     | GET PUT POST DELETE、POST | 联网搜索的来源设置和模型列表   |
 
 ## 接入新服务商
 

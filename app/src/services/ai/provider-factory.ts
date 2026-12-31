@@ -31,6 +31,8 @@ import { klingVideo } from "./providers/kling";
 import { falVideo } from "./providers/fal";
 import { proxyUnifiedVideo } from "./providers/proxy-unified";
 import { flow2apiVideo } from "./providers/flow2api-video";
+import { minimaxVideo } from "./providers/minimax";
+import { lumaVideo } from "./providers/luma";
 import { minimax2apiVideo } from "./providers/minimax2api";
 import { muse2apiVideo } from "./providers/muse2api";
 import { jimengCliVideo } from "./providers/jimeng-cli";
@@ -40,6 +42,7 @@ import { volcengineTTS } from "./providers/tts/volcengine";
 import { elevenlabsTTS } from "./providers/tts/elevenlabs";
 import { openaiCompatibleTTS } from "./providers/tts/openai-compatible";
 import { grokTTS } from "./providers/tts/grok";
+import { fishAudioTTS } from "./providers/tts/fish-audio";
 import { gptSovitsTTS } from "./providers/tts/gpt-sovits";
 
 /** 图像 Provider 能力表 */
@@ -285,15 +288,6 @@ export function getImageProvider(
   return openaiCompatibleImage;
 }
 
-/**
- * 未接入的视频服务商 protocol → 中文提示。
- * 未接入协议不能静默回落到 Runway，否则用户会误以为是密钥问题。
- */
-const UNIMPLEMENTED_VIDEO_PROTOCOLS: Record<string, string> = {
-  minimax: "MiniMax",
-  luma: "Luma",
-};
-
 /** 获取视频生成 Provider */
 export function getVideoProvider(
   protocol: string,
@@ -312,6 +306,10 @@ export function getVideoProvider(
       return muse2apiVideo;
     case "minimax2api":
       return minimax2apiVideo;
+    case "minimax":
+      return minimaxVideo;
+    case "luma":
+      return lumaVideo;
     case "jimeng-cli":
       return jimengCliVideo;
     case "proxy-unified":
@@ -319,14 +317,6 @@ export function getVideoProvider(
       return proxyUnifiedVideo;
     default:
       break;
-  }
-
-  // 已知但未接入的服务商：显式报错，别静默兜底到 Runway 造成误导
-  const unimplemented = UNIMPLEMENTED_VIDEO_PROTOCOLS[protocol];
-  if (unimplemented) {
-    throw new Error(
-      `该服务商（${unimplemented}）暂未接入，请在 AI 模型设置选择其他服务商`
-    );
   }
 
   // 兼容旧配置：仅对未显式声明 protocol 的历史配置按 baseUrl 推断
@@ -358,12 +348,8 @@ export function getTTSProvider(
       return grokTTS;
     case "gpt-sovits":
       return gptSovitsTTS;
-    // Fish Audio 已在 seed 预置但 provider 未接入：此前落到默认兜底
-    // volcengineTTS，配好 Fish Audio Key 却打到火山导致鉴权失败误报。
     case "fish-audio":
-      throw new Error(
-        "该服务商（Fish Audio）暂未接入，请在 AI 模型设置选择其他服务商"
-      );
+      return fishAudioTTS;
     default:
       break;
   }

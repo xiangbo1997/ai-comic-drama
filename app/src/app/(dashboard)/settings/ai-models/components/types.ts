@@ -1,3 +1,4 @@
+import { nativeProviderProtocol } from "@/lib/native-provider-protocol";
 import { Cpu, Image, Video, Volume2 } from "lucide-react";
 import {
   asyncVideoApiBase,
@@ -12,6 +13,8 @@ export interface APIProtocol {
   description: string;
   authHeader: string;
   defaultBaseUrl?: string;
+  /** 只在对应的预置服务商里出现，自定义服务商不能选。 */
+  presetOnly?: boolean;
   endpoints: {
     LLM: {
       main: string;
@@ -221,10 +224,120 @@ export const API_PROTOCOLS: APIProtocol[] = [
       TTS: { main: "/tts" },
     },
   },
+  {
+    id: "minimax",
+    name: "MiniMax 官方",
+    description: "MiniMax 官方视频接口，测试只核对密钥，不提交视频",
+    authHeader: "Bearer",
+    defaultBaseUrl: "https://api.minimax.io",
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "" },
+      VIDEO: { main: "/v1/video_generation" },
+      TTS: { main: "" },
+    },
+  },
+  {
+    id: "luma",
+    name: "Luma",
+    description: "Luma 官方视频接口，图片需要公网能访问的地址",
+    authHeader: "Bearer",
+    defaultBaseUrl: "https://api.lumalabs.ai",
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "" },
+      VIDEO: { main: "/dream-machine/v1/generations" },
+      TTS: { main: "" },
+    },
+  },
+  {
+    id: "fish-audio",
+    name: "Fish Audio",
+    description: "Fish Audio 官方语音接口，音色使用声音编号",
+    authHeader: "Bearer",
+    defaultBaseUrl: "https://api.fish.audio",
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "" },
+      VIDEO: { main: "" },
+      TTS: { main: "/v1/tts" },
+    },
+  },
+  {
+    id: "runway",
+    name: "Runway",
+    description: "Runway 官方视频接口",
+    authHeader: "Bearer",
+    defaultBaseUrl: "https://api.dev.runwayml.com",
+    presetOnly: true,
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "" },
+      VIDEO: { main: "/v1/image_to_video" },
+      TTS: { main: "" },
+    },
+  },
+  {
+    id: "fal",
+    name: "Fal.ai",
+    description: "Fal.ai 官方图片接口",
+    authHeader: "Bearer",
+    defaultBaseUrl: "https://fal.run",
+    presetOnly: true,
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "/{model}" },
+      VIDEO: { main: "" },
+      TTS: { main: "" },
+    },
+  },
+  {
+    id: "replicate",
+    name: "Replicate",
+    description: "Replicate 官方图片接口",
+    authHeader: "Bearer",
+    defaultBaseUrl: "https://api.replicate.com",
+    presetOnly: true,
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "/v1/predictions" },
+      VIDEO: { main: "" },
+      TTS: { main: "" },
+    },
+  },
+  {
+    id: "volcengine",
+    name: "火山引擎",
+    description: "火山引擎官方语音接口",
+    authHeader: "Bearer",
+    defaultBaseUrl: "https://openspeech.bytedance.com",
+    presetOnly: true,
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "" },
+      VIDEO: { main: "" },
+      TTS: { main: "/api/v1/tts" },
+    },
+  },
+  {
+    id: "elevenlabs",
+    name: "ElevenLabs",
+    description: "ElevenLabs 官方语音接口",
+    authHeader: "Bearer",
+    defaultBaseUrl: "https://api.elevenlabs.io/v1",
+    presetOnly: true,
+    endpoints: {
+      LLM: { main: "" },
+      IMAGE: { main: "" },
+      VIDEO: { main: "" },
+      TTS: { main: "/text-to-speech/{voice}" },
+    },
+  },
 ];
 
 export function getProtocolsForCategory(category: AICategory): APIProtocol[] {
   return API_PROTOCOLS.filter((protocol) => {
+    if (protocol.presetOnly) return false;
     const endpoint = protocol.endpoints[category]?.main;
     return endpoint && endpoint.length > 0;
   });
@@ -459,12 +572,11 @@ export function getDefaultProtocolForProvider(slug: string): string {
     mistral: "openai",
     cohere: "cohere",
     "gpt-sovits": "gpt-sovits",
-    kling: "kling",
     muse2api: "muse2api",
     minimax2api: "minimax2api",
     "jimeng-cli": "jimeng-cli",
   };
-  return protocolMap[slug] || "openai";
+  return nativeProviderProtocol(slug) ?? protocolMap[slug] ?? "openai";
 }
 
 export type ModelAvailability = "available" | "unavailable" | "unknown";

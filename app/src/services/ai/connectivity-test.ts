@@ -18,6 +18,7 @@
  * connectivity-test-probes.ts，共享类型在 connectivity-test-types.ts。
  */
 
+import { resolveProviderProtocol } from "@/lib/native-provider-protocol";
 import { createLogger } from "@/lib/logger";
 import type {
   ProviderCategory,
@@ -165,6 +166,22 @@ export async function testProviderConnectivity(
       });
       return await testKling(accessKey, secretKey, config.baseUrl || "");
     }
+    // 官方视频服务只核对密钥，不能落到聊天模型探测。
+    const native = resolveProviderProtocol({
+      apiProtocol: config.apiProtocol,
+      customBaseUrl: config.baseUrl,
+      provider: { slug: config.slug },
+    });
+    if (
+      config.category === "VIDEO" &&
+      ["minimax", "luma", "runway"].includes(native)
+    )
+      return await testProviderConnection({
+        ...config,
+        slug: native,
+        apiProtocol: undefined,
+        enableCustomProviderFallback: false,
+      });
     if (config.category === "TTS") {
       const protocol =
         config.apiProtocol ||
@@ -416,9 +433,9 @@ async function testProviderConnection(
     case "runway":
       return testRunway(apiKey);
     case "luma":
-      return testLuma(apiKey);
+      return testLuma(apiKey, baseUrl ?? "");
     case "minimax":
-      return testMinimax(apiKey, extraConfig?.groupId || "");
+      return testMinimax(apiKey, baseUrl ?? "");
 
     // TTS 提供商
     case "volcengine": {
@@ -431,7 +448,7 @@ async function testProviderConnection(
       return testVolcengine(appId, accessToken);
     }
     case "fish-audio":
-      return testFishAudio(apiKey);
+      return testFishAudio(apiKey, baseUrl ?? "");
     case "elevenlabs":
       return testElevenLabs(apiKey);
     case "openai-tts":

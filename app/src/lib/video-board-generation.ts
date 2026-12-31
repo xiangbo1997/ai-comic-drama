@@ -2,6 +2,7 @@ import { MUSE_VIDEO_MAX_REFERENCES, museInputIssue } from "./muse2api-settings";
 import { CHARACTER_SHEET_INTENT } from "./assets/character-sheet";
 import type { VideoBoardCard, VideoBoardReference } from "./video-board";
 import { videoBoardDirectionIssue } from "./video-board-direction";
+import { minimaxVideoInputIssue } from "./minimax-settings";
 import { minimax2apiInputIssue } from "./minimax2api-settings";
 import {
   jimengVideoInputIssue,
@@ -122,6 +123,8 @@ export function videoBoardGenerationIssue(input: {
     return null;
   }
   if (input.protocol === "minimax2api") return minimax2apiInputIssue(input);
+  if (input.protocol === "minimax" && input.hasStart && input.images === 1)
+    return minimaxVideoInputIssue(input);
   if (input.protocol === "muse2api")
     return museInputIssue(input.duration, input.images);
   if (input.hasCharacterSheet)

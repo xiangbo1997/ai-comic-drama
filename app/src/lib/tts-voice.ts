@@ -32,6 +32,7 @@ export const VOLCANO_NARRATOR_VOICE_ID = "zh_male_chunhou_moon_bigtts";
  *   volcano / volcengine / bytedance → "volcano"
  *   elevenlabs                       → "elevenlabs"
  *   gpt-sovits / gptsovits / sovits  → "gpt-sovits"
+ *   fish                             → "fish-audio"
  *   其余                             → "" （未知家族，判定时按不匹配处理）
  */
 export function normalizeVoiceFamily(raw?: string | null): string {
@@ -40,8 +41,19 @@ export function normalizeVoiceFamily(raw?: string | null): string {
   if (v.includes("volc") || v.includes("bytedance")) return "volcano";
   if (v.includes("elevenlabs")) return "elevenlabs";
   if (v.includes("sovits")) return "gpt-sovits";
+  if (v.includes("fish")) return "fish-audio";
   return "";
 }
+
+/** 角色音色里的 Fish Audio 声音写成 fish:编号，和火山的预设音色区分。 */
+const FISH_VOICE = /^fish:([\w-]{8,64})$/;
+
+export const fishVoiceReference = (voiceId?: string | null) =>
+  FISH_VOICE.exec(voiceId ?? "")?.[1];
+
+/** 音色编号所属的厂商家族。预设音色都是火山的。 */
+export const voiceFamilyOf = (voiceId: string) =>
+  fishVoiceReference(voiceId) ? "fish-audio" : "volcano";
 
 /**
  * 解析「对白」应使用的角色声线（跨厂商防污染）。

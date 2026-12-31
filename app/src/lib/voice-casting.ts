@@ -29,6 +29,7 @@
  * Character 记录（不是复制角色），所以 voiceId 跨集共享。
  */
 
+import { fishVoiceReference } from "@/lib/tts-voice";
 import { VOLCANO_NARRATOR_VOICE_ID } from "./tts-voice";
 
 /** 可自动分配的音色（火山 Moon 系列）。旁白专用音色已排除，见下方过滤。 */
@@ -136,6 +137,7 @@ export function assignVoices(
 /** 供 UI 展示：音色 id → 中文名 */
 export function voiceDisplayName(voiceId?: string | null): string | null {
   if (!voiceId) return null;
+  if (fishVoiceReference(voiceId)) return "Fish Audio 音色";
   return VOICE_CASTING_POOL.find((v) => v.id === voiceId)?.name ?? null;
 }
 
