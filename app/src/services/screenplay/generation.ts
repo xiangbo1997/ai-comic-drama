@@ -112,6 +112,7 @@ import {
   writingUnitType,
   writingUnitKey,
   writingUpstreamKinds,
+  isMinorWritingIssue,
   writingUpstreamReady,
   writingReviewCanContinue,
   currentReview,
@@ -179,7 +180,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2026-12-31-v27";
+export const WRITING_PROMPT_VERSION = "screenplay-2026-12-31-v28";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -831,6 +832,8 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
             .filter(
               (i) =>
                 (i.followUp ||
+                  // 上游没有单独返修的小意见，写这一步时顺手落实。
+                  isMinorWritingIssue(i) ||
                   i.status === "VERIFY_REQUIRED" ||
                   i.status === "INSUFFICIENT_EVIDENCE") &&
                 episodeMatches(i.episodes)
@@ -1577,7 +1580,9 @@ function qualityResult(
     ctx.action === "final_review" &&
     result.status !== "needs_review" &&
     result.issues.every(
-      (i) => i.status === "VERIFY_REQUIRED" && i.repair !== "author"
+      (i) =>
+        i.repair !== "author" &&
+        (i.status === "VERIFY_REQUIRED" || isMinorWritingIssue(i))
     )
   ) {
     for (const { artifact, scope } of built.selected) {
@@ -1622,7 +1627,9 @@ function qualityResult(
           reviewSkill: {
             ...reviewSkill,
             coveredEpisodes: result.quality.coveredEpisodes,
-            ...(output.recheck ? { recheck: output.recheck } : {}),
+            ...((result.quality?.recheck ?? output.recheck)
+              ? { recheck: result.quality?.recheck ?? output.recheck }
+              : {}),
           },
         }
       : {}),
@@ -2285,7 +2292,7 @@ function prepareWritingContext(
     ? "\ncreationAgentPlan 是创作 Agent 保存的原始全剧规划资料，只能作为待核对参考。不得把其中的推断、人物关系、事件顺序或审读结论当作已确认事实。先与 storyRequirements、requirementsBaseline 和现有正文逐项核对，再将可成立的冲突、人物选择、生活细节和结局承接转化为正式骨架结构。任何不一致以已确认需求为准，无法确认的内容标为待核对，不要照抄原文。"
     : "";
   const carryInstruction = built.payload.carryForward?.length
-    ? "\ncarryForward 为上游待核事项，保留边界并继续本集创作。对照本版起因、选择、行动和结果补清衔接，优先采用不改变既定情节的节奏建议。空维度仅提示核对，不能当作已确认的剧情缺陷。没有依据的金额、来源、账户、权属等不作断言，不编造现实手续。读演与制作验证留到对应环节，不将未测信息写成实测，不在正文插入核对说明。"
+    ? "\ncarryForward 为上游待核事项，保留边界并继续本集创作。对照本版起因、选择、行动和结果补清衔接，优先采用不改变既定情节的节奏建议。空维度仅提示核对，不能当作已确认的剧情缺陷。没有依据的金额、来源、账户、权属等不作断言，不编造现实手续。读演与制作验证留到对应环节，不将未测信息写成实测，不在正文插入核对说明。status 为 FIX_REQUIRED 的条目是上游留下的小意见，写本集时按 proposedChange 顺手落实，不为它改动既定情节。"
     : "";
   const repairScopeInstruction =
     ctx.action === "revise" && specification.medium === "short_drama"

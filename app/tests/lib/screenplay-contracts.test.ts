@@ -1140,7 +1140,8 @@ it("节拍只剩待核事项时创作 Agent 继续写正文，但正文未知审
   for (const props of [
     { repair: "author" as const },
     { crossEpisode: true },
-    { status: "FIX_REQUIRED" as const },
+    { status: "FIX_REQUIRED" as const, severity: "warning" as const },
+    { status: "FIX_REQUIRED" as const, priority: "P1" as const },
   ]) {
     expect(
       writingReviewCanContinue(beats, {
@@ -1149,6 +1150,13 @@ it("节拍只剩待核事项时创作 Agent 继续写正文，但正文未知审
       })
     ).toBe(false);
   }
+  // 已降为建议的 P2 小意见不拦路（A-152）。
+  expect(
+    writingReviewCanContinue(beats, {
+      ...review,
+      issues: [{ ...review.issues[1], status: "FIX_REQUIRED" }],
+    })
+  ).toBe(true);
   expect(nextWritingStep({ ...s, status: "unknown" })).toBeNull();
   const creativeGap = {
     status: "INSUFFICIENT_EVIDENCE" as const,

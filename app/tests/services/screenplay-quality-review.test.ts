@@ -1106,3 +1106,107 @@ it.each([
   });
   expect(result.quality?.repairOrder).toEqual([]);
 });
+
+describe("小意见不拦路（A-152、A-153）", () => {
+  const second = "她把新钥匙交给邻居保管。";
+  const defect = (
+    priority: "P0" | "P1" | "P2" | "P3",
+    dimensionKey: "emotion" | "causality" = "emotion"
+  ): QualityReviewOutput["issues"][number] => ({
+    dimensionKey,
+    priority,
+    status: "FIX_REQUIRED",
+    location: "门口",
+    episodes: [],
+    evidence,
+    message: "这一句可以更具体",
+    why: "观众需要看清选择",
+    impact: "力度稍弱",
+    proposedChange: "补一个动作",
+    comparison: { before: quote, after: quote + "她把旧锁放进包里。" },
+    crossEpisode: false,
+    acceptance: "动作可见",
+  });
+  const run = (
+    kind: WritingArtifactSnapshot["kind"],
+    issues: QualityReviewOutput["issues"],
+    recheck?: Partial<NonNullable<QualityReviewOutput["recheck"]>>
+  ) => {
+    const report = output(
+      Object.fromEntries(
+        issues.map((issue) => [issue.dimensionKey, "FIX_REQUIRED"])
+      ),
+      issues
+    );
+    if (recheck)
+      report.recheck = {
+        timeline: "clear",
+        relationships: "clear",
+        finance: "clear",
+        causality: "clear",
+        previousIssues: "clear",
+        protectedSettings: "clear",
+        ...recheck,
+      };
+    return projectQualityReview({
+      output: report,
+      target: { ...target, kind, text: quote + "\n" + second },
+      sources: [{ id: target.revisionId, text: [quote + "\n" + second] }],
+      expectedEpisodes: [],
+      availableEpisodes: [],
+      finalReview: false,
+      validation: [],
+      rechecking: !!recheck,
+    });
+  };
+
+  it.each(["skeleton", "plan", "outline", "beats"] as const)(
+    "%s 只剩小意见时有条件通过",
+    (kind) => {
+      for (const priority of ["P2", "P3"] as const) {
+        const result = run(kind, [defect(priority)]);
+        expect(result.status).toBe("pass");
+        expect(result.quality?.nextStage).toBe("ready_with_suggestions");
+        expect(result.issues).toEqual([
+          expect.objectContaining({
+            status: "FIX_REQUIRED",
+            severity: "suggestion",
+            priority,
+          }),
+        ]);
+      }
+    }
+  );
+  it("正文首审的局部实质问题先改一轮，复审后不再拦路", () => {
+    expect(run("script", [defect("P2")]).status).toBe("needs_review");
+    expect(run("script", [defect("P3")]).status).toBe("pass");
+    for (const previousIssues of ["clear", "issues"] as const)
+      expect(run("script", [defect("P2")], { previousIssues }).status).toBe(
+        "pass"
+      );
+    expect(
+      run("script", [defect("P2")], { protectedSettings: "issues" }).status
+    ).toBe("needs_review");
+    // 只说有问题却没有明细，不能当小意见放过。
+    expect(run("script", [], { timeline: "issues" }).status).toBe(
+      "needs_review"
+    );
+  });
+  it("有必改问题时小意见一起改，因果断裂仍拦路", () => {
+    for (const priority of ["P0", "P1"] as const) {
+      const result = run("outline", [
+        defect(priority, "causality"),
+        {
+          ...defect("P2"),
+          evidence: [{ revisionId: "draft-1", quote: second }],
+          comparison: { before: second, after: second + "邻居点头。" },
+        },
+      ]);
+      expect(result.status).toBe("needs_review");
+      expect(result.issues).toHaveLength(2);
+      expect(result.issues.every((i) => i.severity !== "suggestion")).toBe(
+        true
+      );
+    }
+  });
+});
