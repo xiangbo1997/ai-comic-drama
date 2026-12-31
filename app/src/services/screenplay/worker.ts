@@ -1224,6 +1224,7 @@ export async function runOneWritingJob(userId?: string) {
   let responseSaved = false;
   let pending = false;
   let pendingReadthroughResult: WritingEngineResult | undefined;
+  let readthroughInFlight = false;
   const skeletonOptionCount = readWritingSkeletonOptionCount(job.snapshot);
   const {
     candidateId,
@@ -1523,6 +1524,7 @@ export async function runOneWritingJob(userId?: string) {
               pendingReview.summary + "请补充可核对的" + label + "材料。",
           };
           pendingReadthroughResult = { ...result, review: result.review };
+          readthroughInFlight = true;
           throw new WritingGenerationError("独立读演缺少本版可核对的材料", "", [
             "invalid_readthrough",
           ]);
@@ -1578,6 +1580,7 @@ export async function runOneWritingJob(userId?: string) {
           break;
         }
         if (parallelId && second) {
+          readthroughInFlight = true;
           const outcomes = await Promise.allSettled([
             generateReadthrough(check, config),
             generateReadthrough(second, config),
@@ -1638,14 +1641,17 @@ export async function runOneWritingJob(userId?: string) {
           await saveReceipt({ ...result, review: pendingReview });
           attemptId = parallelId;
           responseSaved = false;
+          readthroughInFlight = false;
           break;
         }
+        readthroughInFlight = true;
         result.review = recordReadthrough(
           result.review,
           target,
           check,
           await generateReadthrough(check, config)
         );
+        readthroughInFlight = false;
       }
       if ((singleFinal || readthroughFinal) && result.review?.status === "pass")
         result.episodeFinal = true;
@@ -1656,9 +1662,9 @@ export async function runOneWritingJob(userId?: string) {
     const invalidReadthrough =
       error instanceof WritingGenerationError &&
       error.issues.includes("invalid_readthrough");
-    if (invalidReadthrough && pendingReadthroughResult) {
-      // 主审核已经成功。先提交 unknown 报告，再把任务标成可恢复的读演失败，
-      // 让页面重试缺失通道，而不是重新生成或丢掉正文主审核。
+    if (readthroughInFlight && pendingReadthroughResult) {
+      // 主审核已经成功。先提交 unknown 报告，再把任务标成读演失败或未知，
+      // 让页面按错误类型恢复，而不是重新生成或丢掉正文主审核。
       try {
         await commitWritingResult(
           job.id,
@@ -1680,21 +1686,28 @@ export async function runOneWritingJob(userId?: string) {
           await tx.writingJob.update({
             where: { id: job.id },
             data: {
-              status: "FAILED_CONTENT",
+              status: invalidReadthrough ? "FAILED_CONTENT" : "UNKNOWN",
               leaseToken: null,
               leaseUntil: null,
-              error:
-                "独立读演未完成：正文主审核已保存，只需重试未完成的画面或声音审读。",
+              error: invalidReadthrough
+                ? "独立读演未完成：正文主审核已保存，只需重试未完成的画面或声音审读。"
+                : "独立读演结果未知：正文主审核已保存，请先核对本次调用和用量。",
             },
           });
           await tx.writingWorkspace.update({
             where: { id: job.workspaceId },
             data: {
-              status: "needs_review",
-              error:
-                "正文主审核已保存，独立读演未完成。请重试未完成的画面或声音审读。",
+              status: invalidReadthrough ? "needs_review" : "unknown",
+              error: invalidReadthrough
+                ? "正文主审核已保存，独立读演未完成。请重试未完成的画面或声音审读。"
+                : "正文主审核已保存，独立读演结果未知。请先核对调用记录和用量。",
             },
           });
+          if (!invalidReadthrough && attemptId)
+            await tx.writingAttempt.update({
+              where: { id: attemptId },
+              data: { status: "UNKNOWN", errorCode: "UPSTREAM_UNKNOWN" },
+            });
         });
         return true;
       } catch {
