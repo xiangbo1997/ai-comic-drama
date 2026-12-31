@@ -133,6 +133,7 @@ for (const width of [375, 1366]) {
       const prompt = page.getByRole("textbox", { name: "本段视频提示词" });
       const active = page.getByRole("button", { name: "正在生成本段视频…" });
       await expect(prompt).toHaveValue(defaultPrompt);
+      await page.getByText("查看逐镜分镜与台词").click();
       await expect(
         page.getByText("镜头 1", { exact: false }).first()
       ).toBeVisible();

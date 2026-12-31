@@ -99,5 +99,7 @@ test("粘贴保存后重新打开，并从 DOCX 替换同一份参考资料", as
     text,
     expectedVersion: 2,
     replaceId: "reference-1",
+    purpose: "other",
+    notes: "",
   });
 });

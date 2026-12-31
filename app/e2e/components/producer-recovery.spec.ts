@@ -95,6 +95,9 @@ test("服务端草稿关闭重开与刷新可恢复，重试只执行未完成�
         });
       return route.fulfill({ json: [{ id: "preserved-scene-1" }] });
     }
+    // 向导会读取市场参考，只读，不属于重复执行。
+    if (path === "/api/market-guidance" && request.method() === "GET")
+      return route.fulfill({ json: { report: null } });
     forbidden.push(`${request.method()} ${path}`);
     return route.fulfill({
       status: 500,
