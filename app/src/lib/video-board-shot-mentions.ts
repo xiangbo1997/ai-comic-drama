@@ -1,7 +1,11 @@
 import { museDirections } from "./video-board-muse";
 import type { VideoBoardCard } from "./video-board";
 import { compileVideoBoardPrompt } from "./video-board-references";
-import { compileMuseTaskPrompt, planMuseGeneration } from "./muse-task-planner";
+import {
+  compileMuseTaskPrompt,
+  MUSE_UNIT_PROMPT_MAX,
+  planMuseGeneration,
+} from "./muse-task-planner";
 
 const shotLabel = "本镜资产：";
 const segmentLabel = "本段资产：";
@@ -139,4 +143,31 @@ export function compileVideoBoardCardPrompt(
   const notes = museDirections(card, compiled.attachments, protocol);
   if (notes) compiled.submissionPrompt += "\n\n" + notes;
   return compiled;
+}
+
+// 返工意见优先于补充的画面细节。放不下时退回精简写法，下单和冻结复核共用此结果。
+export function museRepairSubmission(
+  card: VideoBoardCard,
+  protocol: string | null | undefined,
+  submissionPrompt: string,
+  guidance: string
+) {
+  const full = submissionPrompt + "\n" + guidance;
+  const plan = card.generationPlan;
+  if (
+    full.length <= MUSE_UNIT_PROMPT_MAX ||
+    !plan?.shootingUnit ||
+    !plan.promptVersion
+  )
+    return full;
+  const concise: VideoBoardCard = {
+    ...card,
+    generationPlan: { ...plan, promptVersion: undefined },
+  };
+  concise.prompt = compileMuseTaskPrompt(concise, plan.tasks[0]);
+  return (
+    compileVideoBoardCardPrompt(concise, protocol).submissionPrompt +
+    "\n" +
+    guidance
+  );
 }

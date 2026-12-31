@@ -28,7 +28,10 @@ import {
 import { directorVoiceSource } from "@/lib/video-board-voice";
 import { directorShotPackets } from "@/lib/director-shot-packet";
 import { ownedMuseMedia, loadMuseMedia } from "./video-board-muse";
-import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
+import {
+  compileVideoBoardCardPrompt,
+  museRepairSubmission,
+} from "@/lib/video-board-shot-mentions";
 import { continuityBlockers } from "@/lib/video-board-continuity";
 import { qualityGuidance, type QualityReview } from "@/lib/video-quality";
 import { videoBoardCardInputHash } from "./video-board-store";
@@ -244,7 +247,12 @@ function assertFrozenCompilation(snapshot: Snapshot) {
       expected.submissionPrompt = execution.submissionPrompt;
   }
   if (snapshot.repair && expected.compilerVersion === "video-board-muse-v6")
-    expected.submissionPrompt += "\n" + snapshot.repair.guidance;
+    expected.submissionPrompt = museRepairSubmission(
+      snapshot.card,
+      snapshot.protocol,
+      expected.submissionPrompt,
+      snapshot.repair.guidance
+    );
   if (
     expected.compilerVersion !== snapshot.compilerVersion ||
     (snapshot.compilerVersion !== "video-board-muse-v6" &&
@@ -680,7 +688,12 @@ export async function submitVideoBoardGeneration(
         409
       );
     if (repair && compiled.compilerVersion === "video-board-muse-v6")
-      compiled.submissionPrompt += "\n" + repair.guidance;
+      compiled.submissionPrompt = museRepairSubmission(
+        card,
+        config.protocol,
+        compiled.submissionPrompt,
+        repair.guidance
+      );
     if (
       card.generationPlan?.shootingUnit &&
       compiled.submissionPrompt.length > 400
