@@ -5038,3 +5038,10 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 主文档新增 A-129。读演引用提示限制为 400 字，服务端截取到 500 字校验上限并继续核对本版正文与读演材料。`invalid_readthrough` 单独提示读演失败，保留正文主审核结果，不再误报正文审核失败。
 - `screenplay-quality-review.test.ts`、`screenplay-generation.test.ts`、`readthrough.test.ts` 定向共 178 项通过。PostgreSQL `screenplay-editorial.postgres.ts` 1/1 通过，ESLint 和差异检查通过。
 - 线上当前失败任务保留原状态，没有直接修改工作区、报告或预算。修复发布后，作者可在原会话重新审核，系统会按当前审读流程重试。
+
+### A-129 发布收尾
+
+- 提交 `efe36cb539715a9c39f5e5352cacbb9a2e1f603b` 已推送并上线。生产 Web 与剧本 worker 构建通过，worker `--check` 通过。
+- 发布前确认无活动 `WritingJob` 和近期生成任务。发布后 Web、剧本和资产服务均为 `active`，`NRestarts=0`，内网与公网健康检查均返回 `efe36cb539715a9c39f5e5352cacbb9a2e1f603b`。
+- 公网客户端资源与发布包一致。回退包 `/backup/ai-comic-efe36cb-before-20261231T065949Z` 已保留。
+- 正式库只读回查显示原任务仍为历史失败记录，工作区第 110 版、57/300、无活动任务。没有修改失败任务或补扣预算，作者可在原会话重新审核。
