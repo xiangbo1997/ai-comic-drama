@@ -1396,6 +1396,17 @@ export function directorDraftIssues(
   return issues.map((i) => ({ ...i, actionable: true }));
 }
 
+/** 审核通过时留下的 P2、P3 小意见。不拦路，带进下一步或由作者勾选。 */
+export const isMinorWritingIssue = (
+  issue: Pick<
+    WritingReview["issues"][number],
+    "status" | "severity" | "priority"
+  >
+) =>
+  issue.status === "FIX_REQUIRED" &&
+  issue.severity === "suggestion" &&
+  (issue.priority === "P2" || issue.priority === "P3");
+
 /**
  * 结构稿只剩待核事项时，创作 Agent 可以把这些事项带入下一阶段。
  * 明确缺内容、作者决定、跨集修改和仍可执行的创作问题继续阻塞，
@@ -1427,13 +1438,18 @@ export function writingReviewCanContinue(
     if (
       issue.repair === "author" ||
       issue.crossEpisode ||
-      issue.status === "FIX_REQUIRED" ||
+      (issue.status === "FIX_REQUIRED" && !isMinorWritingIssue(issue)) ||
       (issue.source === "validation" &&
         !issue.followUp &&
         issue.status !== "VERIFY_REQUIRED")
     )
       return false;
-    if (issue.followUp || issue.status === "VERIFY_REQUIRED") return true;
+    if (
+      issue.followUp ||
+      issue.status === "VERIFY_REQUIRED" ||
+      issue.status === "FIX_REQUIRED"
+    )
+      return true;
     return (
       issue.status === "INSUFFICIENT_EVIDENCE" &&
       ["production", "finance", "facts"].includes(issue.dimensionKey ?? "")
@@ -1538,7 +1554,7 @@ export function canAdoptSkeletonRepair(report?: WritingReview | null): boolean {
     !Object.values(report.reviewSkill?.recheck ?? {}).includes("issues") &&
     !report.issues.some(
       (issue) =>
-        issue.status === "FIX_REQUIRED" ||
+        (issue.status === "FIX_REQUIRED" && !isMinorWritingIssue(issue)) ||
         (!issue.followUp && !issue.status && issue.severity !== "suggestion")
     )
   );

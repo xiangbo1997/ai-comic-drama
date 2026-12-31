@@ -602,7 +602,7 @@ export function qualityReviewInstruction(ctx: WritingGenerationContext) {
     stage === "script" &&
     (ctx.priorRepairReview?.quality ||
       ctx.scriptSupplement?.includes(SCRIPT_RECHECK_LABEL))
-      ? `复审必须填写 recheck，逐项核对${SCRIPT_RECHECK_LABEL}。对照 priorRepairReview 逐项核实 previousIssues 和 protectedSettings，并复查本集时间线、人物关系、资金与剧情因果。已解决的旧问题填 clear。仍有本轮改稿要求时填 issues，并在 issues 数组列出对应 FIX_REQUIRED 条目，附本集当前正文逐字引文、具体改法和验收条件。不得只报有问题而不给明细。读演和制作核验单列为 VERIFY_REQUIRED 和对应 followUp，不作为未解决的改稿要求。仅为建议可用 advisory，必保设定只允许 clear、issues 或 unknown。确实无法判断时填 unknown 并说明缺失的具体依据。`
+      ? `复审必须填写 recheck，逐项核对${SCRIPT_RECHECK_LABEL}。对照 priorRepairReview 逐项核实 previousIssues 和 protectedSettings，并复查本集时间线、人物关系、资金与剧情因果。已解决的旧问题填 clear。仍有本轮改稿要求时填 issues，并在 issues 数组列出对应 FIX_REQUIRED 条目，附本集当前正文逐字引文、具体改法和验收条件。不得只报有问题而不给明细。读演和制作核验单列为 VERIFY_REQUIRED 和对应 followUp，不作为未解决的改稿要求。只剩 P2、P3 或仅为建议时用 advisory，必保设定只允许 clear、issues 或 unknown。确实无法判断时填 unknown 并说明缺失的具体依据。`
       : ctx.priorRepairReview?.quality ||
           ctx.skeletonRepairChanges ||
           ctx.reviewingSkeletonCandidate
@@ -613,7 +613,7 @@ ${stage === "skeleton" && ctx.directorGuidance ? "导演已收到作者对创作
 十维独立规则：${JSON.stringify(QUALITY_RULES)}
 本阶段重点维度 ${reviewPriorities[stage].join("、")} 按双倍权重计入已评总分，并逐项给出依据。${scope}
 每个维度给五种状态之一。PASS 引用支持结论的当前稿逐字原文。FIX_REQUIRED 指出已证实且需要改稿的问题。VERIFY_REQUIRED 说明具体待外部核实的问题及所需资料；如属读演或制作事项，给对应 followUp。INSUFFICIENT_EVIDENCE 说明缺少哪项本阶段必要信息或哪些提供的片段不足以判断。NOT_APPLICABLE 说明此阶段不承担的审核职责；finance 仅在当前材料没有影响剧情的收支、资金来源或经营约束时可标不适用。通过和修复状态可给证据支持的分数，其他状态 score=null。
-每个问题仅归到最相关的维度，按根因合并。${stage === "idea" ? "" : "本阶段不填写 requirementField。"}非分集文本的全局引用省略 episode。引用必须是同一来源中的逐字连续原句，逐条给 artifacts.id 对应 revisionId、可确认的集号和 quote，不能自行加【第N集】或省略号。涉及多集分别引各集并标 crossEpisode；同一稿的多个位置可一并修复，缺其他稿证据则说明。timingEvidence 是正文各场的最低口播估计和行数，不含实际表演停顿、动作与转场；审核 rhythm 时另行估量这些时间，引用具体超载段落。P0 为主线或交付失效，P1 为关键因果或人物转折断裂，P2 为局部实质问题，P3 为轻微改善。为什么是问题、影响、改法与验收标准分别给出；需要改稿时 comparison.before 取当前目标中可唯一定位的逐字原句，after 写最小替换建议。
+每个问题仅归到最相关的维度，按根因合并。${stage === "idea" ? "" : "本阶段不填写 requirementField。"}非分集文本的全局引用省略 episode。引用必须是同一来源中的逐字连续原句，逐条给 artifacts.id 对应 revisionId、可确认的集号和 quote，不能自行加【第N集】或省略号。涉及多集分别引各集并标 crossEpisode；同一稿的多个位置可一并修复，缺其他稿证据则说明。timingEvidence 是正文各场的最低口播估计和行数，不含实际表演停顿、动作与转场；审核 rhythm 时另行估量这些时间，引用具体超载段落。P0 为主线或交付失效，P1 为关键因果或人物转折断裂，P2 为局部实质问题，P3 为轻微改善。违反 mustKeep 或 avoid、动机或因果断裂、观众看不懂的问题一律标 P0 或 P1，不能降级。P2 和 P3 只在同时有更严重的问题时一并修改，否则作为建议保留。为什么是问题、影响、改法与验收标准分别给出；需要改稿时 comparison.before 取当前目标中可唯一定位的逐字原句，after 写最小替换建议。
 跟踪影响主线的事件、道具、秘密、承诺、债务、资金流、关系与伏笔。chains.kind 按事件性质分类，收支和资金流向用 finance，债权债务用 debt，不照抄维度名。给已有的首次建立、触发事件、产生后果、证据出现、反转兑现、最终解决，各步必须有可核原文。阶段还未发生的环节将待核事项填在因果链的 openQuestion 字段，与 steps 同级。steps 只填带原文证据的事件。不补写事实。看到漏埋、漏收或结果无原因时，同时生成一条问题。coveredEpisodes 只列实际核对过的集。priorRepairReview 为旧问题清单，复审结合当前原文和相邻事件验证验收标准，已修复事项无需重复报错。
 ${recheck}`;
 }
@@ -1024,18 +1024,40 @@ export function projectQualityReview({
   const defects = issues
     .filter((issue) => issue.status === "FIX_REQUIRED")
     .sort((a, b) => a.priority!.localeCompare(b.priority!));
+  // 小意见不拦路。正文首审的局部实质问题仍先改一轮，复审后只剩小意见就交稿。
+  const minor = (issue: WritingIssue) =>
+    issue.priority === "P3" ||
+    (issue.priority === "P2" && (stage !== "script" || rechecking));
   const isBlocking = (issue: WritingIssue) =>
-    stage !== "idea" || issue.priority === "P0" || issue.priority === "P1";
+    issue.status === "FIX_REQUIRED"
+      ? !minor(issue)
+      : stage !== "idea" || issue.priority === "P0" || issue.priority === "P1";
+  // 复审列出的问题只剩小意见时，recheck 里对应的 issues 记为建议。必保设定不降级。
+  const recheck =
+    stage !== "idea" &&
+    output.recheck &&
+    output.recheck.protectedSettings !== "issues" &&
+    defects.length &&
+    !defects.some(isBlocking)
+      ? ({
+          ...output.recheck,
+          ...Object.fromEntries(
+            Object.entries(output.recheck)
+              .filter(([, value]) => value === "issues")
+              .map(([key]) => [key, "advisory"])
+          ),
+        } as typeof output.recheck)
+      : output.recheck;
   const recheckMissing =
     rechecking &&
     (stage === "idea"
       ? output.recheck?.protectedSettings === "unknown"
-      : recheckMissingEvidence(output.recheck, dimensions));
+      : recheckMissingEvidence(recheck, dimensions));
   const recheckFailed =
     stage !== "idea" &&
     rechecking &&
-    !!output.recheck &&
-    Object.values(output.recheck).includes("issues");
+    !!recheck &&
+    Object.values(recheck).includes("issues");
   const needsEvidence =
     !validKeys ||
     missingEpisodes.length > 0 ||
@@ -1066,6 +1088,9 @@ export function projectQualityReview({
       : needsEvidence
         ? "unknown"
         : "pass";
+  // 有必改问题时小意见一起改。没有时降为建议，作者可以勾选，不再自动返修。
+  if (stage !== "idea" && status !== "needs_review")
+    for (const issue of defects) issue.severity = "suggestion";
   const nextStage =
     status === "needs_review"
       ? "repair_required"
@@ -1077,17 +1102,16 @@ export function projectQualityReview({
             )
           ? "ready_with_verification"
           : beatReview?.verdict === "weakened" ||
+              defects.length ||
               (stage === "idea" &&
-                (defects.length ||
-                  dimensions.some(
-                    ({ status }) => status === "INSUFFICIENT_EVIDENCE"
-                  )))
+                dimensions.some(
+                  ({ status }) => status === "INSUFFICIENT_EVIDENCE"
+                ))
             ? "ready_with_suggestions"
             : "ready";
   const quality: NonNullable<WritingReview["quality"]> = {
     protocol: 2,
-    ...(stage === "script" &&
-      rechecking && { recheck: output.recheck ?? null }),
+    ...(stage === "script" && rechecking && { recheck: recheck ?? null }),
     revisionId: target.revisionId,
     version: target.revisionNumber ?? target.version,
     coveredEpisodes: covered,

@@ -58,6 +58,7 @@ pnpm build && pnpm start
 | --- | --- | --- |
 | `UNIFIED_ASSETS_ENABLED` | 关 | `true` 打开资产库和视频画板任务 |
 | `SCREENPLAY_WRITING_ENABLED` | 关 | `true` 打开剧本写作 |
+| `SCREENPLAY_CONTEXT_TRIM` | 关 | `1` 精简写作时带上的上下文，效果对比前保持关闭 |
 | `CREATION_AGENT_ENABLED` | 开 | `0` 关闭创作智能体 |
 | `ENABLE_VIDEO_XFADE` | 开 | `0` 关闭转场，合成更快 |
 | `DIRECTOR_RUNTIME` | 见创作 Agent 文档 | 导演运行方式 |

@@ -330,6 +330,8 @@ export interface WritingJobSnapshot {
   unitKey: string;
   status: string;
   error: string | null;
+  /** 自动写作在这次任务后停下的原因。 */
+  stop?: import("./stop-reason").WritingStop;
   createdAt: string;
   updatedAt: string;
 }
@@ -450,6 +452,10 @@ export type DirectorWritingGuidance = { instruction: string; advice: string };
 /** 已收到但不能用的回执，后台可带更正要求自动重试一次。 */
 export type WritingOutputRetry = "truncated" | "invalid_json";
 export interface WritingGenerationContext {
+  /** 只写进长度日志的任务编号。 */
+  traceId?: string;
+  /** 覆盖环境开关，供对比工具固定精简前后两种写法。 */
+  trimContext?: boolean;
   outputRetry?: WritingOutputRetry;
   scriptSupplement?: string[];
   scriptRewriteAdvice?: string[];

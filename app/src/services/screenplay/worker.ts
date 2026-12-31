@@ -80,6 +80,7 @@ import {
   confirmAndStartWriting,
 } from "./store";
 import { recordWritingEvent } from "../director/plan";
+import { recordWritingStop } from "./stop-record";
 import { directorSkeletonStep } from "../director/tools/writing";
 import type {
   WritingArtifactKind,
@@ -197,7 +198,12 @@ export async function recoverWritingLeases(userId?: string) {
           await recordWritingEvent(
             tx,
             job.userId,
-            await snapshotWritingWorkspace(tx, job.userId, job.workspaceId),
+            await recordWritingStop(
+              tx,
+              await snapshotWritingWorkspace(tx, job.userId, job.workspaceId),
+              job,
+              "outcome_unknown"
+            ),
             job
           );
       }
@@ -599,11 +605,17 @@ export async function commitWritingResult(
         if (
           director &&
           result.episodeDrafts &&
-          job.action === "skeleton" &&
+          (job.action === "skeleton" || job.action === "plan") &&
           !current
         ) {
           // 保存前在工作区锁内核对所有目标均为空，按上游实际分配的版本逐层计算依赖。
-          if (snapshot.artifacts.some((a) => a.kind !== "idea"))
+          if (
+            snapshot.artifacts.some(
+              (a) =>
+                a.kind !== "idea" &&
+                !(job.action === "plan" && a.kind === "skeleton")
+            )
+          )
             throw new WritingStoreError("已有结构稿，不能覆盖当前作品。");
           for (const part of result.episodeDrafts) {
             const stage = await snapshotWritingWorkspace(tx, w.userId, w.id);
@@ -663,7 +675,7 @@ export async function commitWritingResult(
           result.episodeReviews &&
           current?.episodeBundleId &&
           job.action === "review" &&
-          job.artifactKind === "skeleton"
+          (job.artifactKind === "skeleton" || job.artifactKind === "plan")
         ) {
           for (const {
             kind,
@@ -704,7 +716,7 @@ export async function commitWritingResult(
           if (
             plan &&
             currentReview(plan) &&
-            isSingleEpisodeBundle(snapshot.artifacts) &&
+            passedEpisodeStructure(snapshot.artifacts) &&
             result.review.readManifest.some(
               (m) =>
                 m.id === current.revisionId &&
@@ -774,7 +786,11 @@ export async function commitWritingResult(
       let after = await snapshotWritingWorkspace(tx, w.userId, w.id);
       // 后续入队和状态变更全部结束后才判断是否真正停下。
       const finish = async () => {
-        const saved = await snapshotWritingWorkspace(tx, w.userId, w.id);
+        const saved = await recordWritingStop(
+          tx,
+          await snapshotWritingWorkspace(tx, w.userId, w.id),
+          job
+        );
         await recordWritingEvent(tx, w.userId, saved, job);
         return saved;
       };
@@ -1134,6 +1150,8 @@ async function prepareAttempt(
       where: { jobId },
       _max: { number: true },
     });
+    // 恢复已返回的报告时按同一份材料重算摘要，日志编号和执行标记不能算进去。
+    const { traceId: _trace, compactFinal: _final, ...material } = context;
     const reserve = (offset: number, check?: ReadthroughCheck) =>
       tx.writingAttempt.create({
         data: {
@@ -1150,7 +1168,7 @@ async function prepareAttempt(
                     dependenciesHash: job.dependenciesHash,
                     ...check,
                   }
-                : context
+                : material
           ),
           configId: context.settings.configId,
           model: context.settings.modelId,
@@ -1174,13 +1192,15 @@ async function prepareAttempt(
     return { ...attempt, parallelId: parallel?.id };
   });
 }
-function isSingleEpisodeBundle(
-  artifacts: WritingGenerationContext["artifacts"]
+/** 从指定的第一份起，几份结构稿出自同一次合写，且都是当前版本。 */
+function sameEpisodeBundle(
+  artifacts: WritingGenerationContext["artifacts"],
+  kinds: readonly WritingArtifactKind[]
 ) {
-  const bundle = artifacts.find((a) => a.kind === "skeleton")?.episodeBundleId;
+  const bundle = artifacts.find((a) => a.kind === kinds[0])?.episodeBundleId;
   return (
     !!bundle &&
-    ["skeleton", "plan", "outline", "beats"].every((kind) =>
+    kinds.every((kind) =>
       artifacts.some(
         (a) =>
           a.kind === kind &&
@@ -1191,14 +1211,28 @@ function isSingleEpisodeBundle(
     )
   );
 }
-export function compactEpisodeStep(ctx: WritingGenerationContext) {
+/** 正文审核能同时承担终审的前提：四份结构稿都是当前版本且已通过审核。 */
+function passedEpisodeStructure(
+  artifacts: WritingGenerationContext["artifacts"]
+) {
+  return ["skeleton", "plan", "outline", "beats"].every((kind) => {
+    const found = artifacts.filter((a) => a.kind === kind && a.revisionId);
+    return found.length === 1 && currentReview(found[0]);
+  });
+}
+const shortEpisode = (ctx: WritingGenerationContext) => {
   const spec = ctx.settings.specification;
+  return (
+    !ctx.separateEpisodeSteps &&
+    spec.medium === "short_drama" &&
+    spec.episodeCount === 1 &&
+    spec.targetEpisodeSeconds <= 180 &&
+    !spec.secondsRange
+  );
+};
+export function compactEpisodeStep(ctx: WritingGenerationContext) {
   if (
-    ctx.separateEpisodeSteps ||
-    spec.medium !== "short_drama" ||
-    spec.episodeCount !== 1 ||
-    spec.targetEpisodeSeconds > 180 ||
-    spec.secondsRange ||
+    !shortEpisode(ctx) ||
     (ctx.skeletonOptionCount && ctx.skeletonOptionCount > 1)
   )
     return false;
@@ -1208,13 +1242,34 @@ export function compactEpisodeStep(ctx: WritingGenerationContext) {
       !ctx.units.length &&
       ctx.artifacts.every((a) => a.kind === "idea")
     );
+  const skeleton = ctx.artifacts.find((a) => a.kind === "skeleton");
+  // 已有作品的骨架通过后，规划、大纲、节拍一次写完再合审一次（文档 A18 第 2 条）。
+  const settled =
+    !!skeleton &&
+    currentReview(skeleton) &&
+    !skeleton.locked &&
+    !skeleton.candidate &&
+    !skeleton.skeletonCandidates?.some((c) => !c.stale);
+  if (ctx.action === "plan")
+    return (
+      settled &&
+      !ctx.target &&
+      !ctx.units.length &&
+      ctx.artifacts.every((a) => ["idea", "skeleton"].includes(a.kind))
+    );
+  if (ctx.action !== "review" || !ctx.target?.episodeBundleId) return false;
+  const kinds = (["skeleton", "plan", "outline", "beats"] as const).slice(
+    ctx.artifactKind === "plan" ? 1 : 0
+  );
   return (
-    ctx.action === "review" &&
-    ctx.artifactKind === "skeleton" &&
-    !!ctx.target?.episodeBundleId &&
-    isSingleEpisodeBundle(ctx.artifacts) &&
+    (ctx.artifactKind === "skeleton" ||
+      (ctx.artifactKind === "plan" && settled)) &&
+    sameEpisodeBundle(ctx.artifacts, kinds) &&
     !ctx.artifacts.some(
-      (a) => a.kind !== "idea" && (a.review || a.candidate || a.locked)
+      (a) =>
+        a.kind !== "idea" &&
+        !(a.kind === "skeleton" && ctx.artifactKind === "plan") &&
+        (a.review || a.candidate || a.locked)
     )
   );
 }
@@ -1316,6 +1371,7 @@ export async function runOneWritingJob(userId?: string) {
         : undefined,
       readWritingExecution(job.snapshot)
     );
+    context.traceId = job.id;
     if (job.action === "skeleton")
       context.workspaceTitle =
         readWritingJobTitle(job.snapshot) ?? context.workspaceTitle;
@@ -1407,34 +1463,25 @@ export async function runOneWritingJob(userId?: string) {
     if (!config) throw new Error("CONFIG_UNAVAILABLE");
     const { selection } = sceneData(job);
     const director = sceneData(job).directorContinuation === true;
-    if (director && !selection && !candidateId && compactEpisodeStep(context))
-      context.compactEpisode = true;
-    const readthroughFinal =
-      readthroughOnly &&
+    const scoped = !!readWritingRunScope(job.snapshot);
+    if (
       director &&
-      job.action === "review" &&
-      job.artifactKind === "script" &&
-      context.units.length === 1 &&
-      isSingleEpisodeBundle(context.artifacts) &&
-      context.artifacts
-        .filter((a) =>
-          ["skeleton", "plan", "outline", "beats"].includes(a.kind)
-        )
-        .every(currentReview);
-    const singleFinal =
-      director &&
-      !scriptSupplement &&
-      !context.separateEpisodeSteps &&
-      job.action === "review" &&
-      job.artifactKind === "script" &&
+      !selection &&
       !candidateId &&
+      !scoped &&
+      compactEpisodeStep(context)
+    )
+      context.compactEpisode = true;
+    const reviewsEpisode =
+      director &&
+      !scoped &&
+      job.action === "review" &&
+      job.artifactKind === "script" &&
       context.units.length === 1 &&
-      isSingleEpisodeBundle(context.artifacts) &&
-      context.artifacts
-        .filter((a) =>
-          ["skeleton", "plan", "outline", "beats"].includes(a.kind)
-        )
-        .every(currentReview);
+      shortEpisode(context) &&
+      passedEpisodeStructure(context.artifacts);
+    const readthroughFinal = readthroughOnly && reviewsEpisode;
+    const singleFinal = reviewsEpisode && !scriptSupplement && !candidateId;
     if (singleFinal || readthroughFinal) context.compactFinal = true;
     if (!selection) preflightWritingGeneration(context);
     let result: WritingEngineResult;
@@ -1781,6 +1828,12 @@ export async function runOneWritingJob(userId?: string) {
                 : "正文主审核已保存，独立读演结果未知。请先核对调用记录和用量。",
             },
           });
+          await recordWritingStop(
+            tx,
+            await snapshotWritingWorkspace(tx, job.userId, job.workspaceId),
+            job,
+            invalidReadthrough ? "readthrough" : "outcome_unknown"
+          );
           if (!invalidReadthrough && attemptId)
             await tx.writingAttempt.update({
               where: { id: attemptId },
@@ -2100,7 +2153,35 @@ export async function runOneWritingJob(userId?: string) {
         }
       }
       if (!sceneData(job).selection)
-        await recordWritingEvent(tx, w.userId, after, job);
+        await recordWritingEvent(
+          tx,
+          w.userId,
+          after.activeJob
+            ? after
+            : await recordWritingStop(
+                tx,
+                after,
+                job,
+                truncated
+                  ? "output_truncated"
+                  : invalidResponse
+                    ? "invalid_output"
+                    : !beforeSubmit
+                      ? "outcome_unknown"
+                      : error instanceof Error &&
+                          error.message === "BUDGET_EXHAUSTED"
+                        ? "budget_exhausted"
+                        : error instanceof Error &&
+                            error.message === "CONFIG_UNAVAILABLE"
+                          ? "config"
+                          : error instanceof Error &&
+                              error.message === "JOB_STOPPED" &&
+                              current.stopRequestedAt
+                            ? "author_paused"
+                            : "changed"
+              ),
+          job
+        );
     });
   } finally {
     clearInterval(timer);

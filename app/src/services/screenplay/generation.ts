@@ -1,3 +1,8 @@
+import {
+  contextTrimEnabled,
+  measureWritingPayload,
+  trimWritingPayload,
+} from "./prompt-context";
 import { dialogueModeInstruction } from "@/lib/creation-agent";
 import { checkEpisodes } from "@/lib/screenplay/plan-checks";
 import { performanceScenes } from "@/lib/screenplay/script-highlight";
@@ -107,6 +112,7 @@ import {
   writingUnitType,
   writingUnitKey,
   writingUpstreamKinds,
+  isMinorWritingIssue,
   writingUpstreamReady,
   writingReviewCanContinue,
   currentReview,
@@ -174,7 +180,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2026-12-31-v27";
+export const WRITING_PROMPT_VERSION = "screenplay-2026-12-31-v28";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -826,6 +832,8 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
             .filter(
               (i) =>
                 (i.followUp ||
+                  // 上游没有单独返修的小意见，写这一步时顺手落实。
+                  isMinorWritingIssue(i) ||
                   i.status === "VERIFY_REQUIRED" ||
                   i.status === "INSUFFICIENT_EVIDENCE") &&
                 episodeMatches(i.episodes)
@@ -1155,7 +1163,14 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
         }
       : {}),
   };
-  let serialized = JSON.stringify(payload);
+  // 引文来源和核对仍用完整资料，只在拼成提示词时精简。
+  const encode = (value: object) =>
+    JSON.stringify(
+      contextTrimEnabled(ctx)
+        ? trimWritingPayload(value, formatWritingArtifact)
+        : value
+    );
+  let serialized = encode(payload);
   while (
     !localEvidence &&
     serialized.length > MAX_PROMPT_CHARS &&
@@ -1163,7 +1178,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
   ) {
     continuityEvidence.pop();
     if (!continuityEvidence.length) delete payload.continuityEvidence;
-    serialized = JSON.stringify(payload);
+    serialized = encode(payload);
   }
   if (ctx.action === "final_review") {
     const artifacts = payload.artifacts.map((item, index) =>
@@ -1174,7 +1189,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
           }
         : item
     );
-    const expanded = JSON.stringify({ ...payload, artifacts });
+    const expanded = encode({ ...payload, artifacts });
     // 交给终审核对的漏项必须能读到该集完整原文，不能只送零散引文。
     if (localEvidence || expanded.length <= MAX_PROMPT_CHARS) {
       payload.artifacts = artifacts;
@@ -1183,7 +1198,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
       payload.artifacts = artifacts.map((item, index) =>
         item.review?.unassessed?.length ? item : payload.artifacts[index]
       );
-      serialized = JSON.stringify(payload);
+      serialized = encode(payload);
     }
   }
   if (!localEvidence && serialized.length > MAX_PROMPT_CHARS)
@@ -1221,9 +1236,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
   const withStoryFacts = storyFacts.length
     ? { ...payload, storyFacts }
     : payload;
-  const expanded = storyFacts.length
-    ? JSON.stringify(withStoryFacts)
-    : serialized;
+  const expanded = storyFacts.length ? encode(withStoryFacts) : serialized;
   const factsFit = expanded.length <= MAX_PROMPT_CHARS;
   return {
     payload: factsFit ? withStoryFacts : payload,
@@ -1567,7 +1580,9 @@ function qualityResult(
     ctx.action === "final_review" &&
     result.status !== "needs_review" &&
     result.issues.every(
-      (i) => i.status === "VERIFY_REQUIRED" && i.repair !== "author"
+      (i) =>
+        i.repair !== "author" &&
+        (i.status === "VERIFY_REQUIRED" || isMinorWritingIssue(i))
     )
   ) {
     for (const { artifact, scope } of built.selected) {
@@ -1612,7 +1627,9 @@ function qualityResult(
           reviewSkill: {
             ...reviewSkill,
             coveredEpisodes: result.quality.coveredEpisodes,
-            ...(output.recheck ? { recheck: output.recheck } : {}),
+            ...((result.quality?.recheck ?? output.recheck)
+              ? { recheck: result.quality?.recheck ?? output.recheck }
+              : {}),
           },
         }
       : {}),
@@ -2275,7 +2292,7 @@ function prepareWritingContext(
     ? "\ncreationAgentPlan 是创作 Agent 保存的原始全剧规划资料，只能作为待核对参考。不得把其中的推断、人物关系、事件顺序或审读结论当作已确认事实。先与 storyRequirements、requirementsBaseline 和现有正文逐项核对，再将可成立的冲突、人物选择、生活细节和结局承接转化为正式骨架结构。任何不一致以已确认需求为准，无法确认的内容标为待核对，不要照抄原文。"
     : "";
   const carryInstruction = built.payload.carryForward?.length
-    ? "\ncarryForward 为上游待核事项，保留边界并继续本集创作。对照本版起因、选择、行动和结果补清衔接，优先采用不改变既定情节的节奏建议。空维度仅提示核对，不能当作已确认的剧情缺陷。没有依据的金额、来源、账户、权属等不作断言，不编造现实手续。读演与制作验证留到对应环节，不将未测信息写成实测，不在正文插入核对说明。"
+    ? "\ncarryForward 为上游待核事项，保留边界并继续本集创作。对照本版起因、选择、行动和结果补清衔接，优先采用不改变既定情节的节奏建议。空维度仅提示核对，不能当作已确认的剧情缺陷。没有依据的金额、来源、账户、权属等不作断言，不编造现实手续。读演与制作验证留到对应环节，不将未测信息写成实测，不在正文插入核对说明。status 为 FIX_REQUIRED 的条目是上游留下的小意见，写本集时按 proposedChange 顺手落实，不为它改动既定情节。"
     : "";
   const repairScopeInstruction =
     ctx.action === "revise" && specification.medium === "short_drama"
@@ -2740,8 +2757,7 @@ export async function generateReadthrough(
   }
 }
 
-// 首次单集委托可以合并四份结构稿。只合并请求，不为未审核的稿件构造通过结论。
-const episodeParts = ["plan", "outline", "beats"] as const;
+// 单集委托可以合并结构稿。只合并请求，不为未审核的稿件构造通过结论。
 const shortStructureZ = z.object({
   skeleton: WritingSkeletonZ,
   plan: WritingPlanZ.required({ continuityRecords: true }).extend({
@@ -2750,6 +2766,11 @@ const shortStructureZ = z.object({
   outline: WritingOutlineZ,
   beats: WritingBeatsZ,
 });
+/** 骨架已通过时从规划起合写，不重写骨架。 */
+const compactParts = (ctx: WritingGenerationContext) =>
+  ctx.artifactKind === "plan"
+    ? (["outline", "beats"] as const)
+    : (["plan", "outline", "beats"] as const);
 
 function compactOpening(
   ctx: WritingGenerationContext,
@@ -2768,7 +2789,21 @@ function compactOpening(
       data: prepared.built.serialized,
     };
   }
-  const targets = episodeParts.map((kind) => {
+  if (ctx.action === "plan")
+    return {
+      system:
+        system +
+        "\n这是一部单集短剧，骨架已通过审核，不得改动骨架里的人物、因果和结局。一次完成全剧规划、分集大纲和节拍，返回一个 JSON 对象，三个属性为 plan、outline、beats。分段起止都是1，唯一集号 e1，order=1，unitType=episode。人物和事件 ID 跨层一致，主线到本集结尾，节拍覆盖每个事件，独立动作和预计停顿单列 performanceTiming。" +
+        sceneCraft +
+        "\n三份结构稿按以下完整格式交付：" +
+        JSON.stringify(
+          z.toJSONSchema(shortStructureZ.omit({ skeleton: true }))
+        ),
+      data: prepared.built.serialized,
+    };
+  const parts = compactParts(ctx);
+  const names = [ctx.artifactKind, ...parts].join("、");
+  const targets = parts.map((kind) => {
     const target = ctx.artifacts.find((a) => a.kind === kind)!;
     const child = {
       ...ctx,
@@ -2788,9 +2823,20 @@ function compactOpening(
   return {
     system:
       system +
-      "\n这是单集短剧的联合独立审核。严格分别看 skeleton、plan、outline、beats。每份用其当前版本的连续原句和版本编号，episode 为1。检查梗概的动机和选择、规划的终局和事件、大纲的因果和本集兑现、节拍的可演性和时长。不得把需要正文才可评价的对白问题当作结构缺陷。顶层返回一个对象，四个属性 skeleton、plan、outline、beats 各自按同一协议给完整十维审核：" +
+      "\n这是单集短剧的联合独立审核。严格分别看 " +
+      names +
+      "。每份用其当前版本的连续原句和版本编号，episode 为1。检查" +
+      (ctx.artifactKind === "skeleton" ? "梗概的动机和选择、" : "") +
+      "规划的终局和事件、大纲的因果和本集兑现、节拍的可演性和时长。不得把需要正文才可评价的对白问题当作结构缺陷。顶层返回一个对象，属性 " +
+      names +
+      " 各自按同一协议给完整十维审核：" +
       JSON.stringify(z.toJSONSchema(QualityReviewOutputZ)),
-    data: JSON.stringify({ ...prepared.built.payload, targets }),
+    data: JSON.stringify({
+      ...(contextTrimEnabled(ctx)
+        ? trimWritingPayload(prepared.built.payload, formatWritingArtifact)
+        : prepared.built.payload),
+      targets,
+    }),
   };
 }
 
@@ -2810,17 +2856,18 @@ function compactResult(
       ["invalid_json"]
     );
   }
+  const lead = ctx.artifactKind === "plan" ? "plan" : "skeleton";
   if (ctx.action === "review") {
-    if (!decoded.skeleton)
+    if (!decoded[lead])
       return readWritingReviewResponse(response, ctx, model, prepared);
     const base = readWritingReviewResponse(
-      JSON.stringify(decoded.skeleton),
+      JSON.stringify(decoded[lead]),
       ctx,
       model,
       prepared
     );
     const reviews: NonNullable<WritingEngineResult["episodeReviews"]> = [];
-    for (const kind of episodeParts) {
+    for (const kind of compactParts(ctx)) {
       const target = ctx.artifacts.find((a) => a.kind === kind)!;
       const child = {
         ...ctx,
@@ -2839,9 +2886,13 @@ function compactResult(
     }
     return { ...base, episodeReviews: reviews };
   }
-  if (!decoded.skeleton)
-    return readWritingDraftResponse(response, ctx, prepared);
-  const parsed = shortStructureZ.safeParse(decoded);
+  // 模型只交了完整的第一份时按单步保存，其余几份照常逐步写。
+  if (!decoded[lead]) return readWritingDraftResponse(response, ctx, prepared);
+  const parsed = (
+    lead === "plan"
+      ? shortStructureZ.partial({ skeleton: true })
+      : shortStructureZ
+  ).safeParse(decoded);
   if (!parsed.success)
     throw new WritingGenerationError(
       "本集前期稿未齐，请核对缺项。",
@@ -2849,7 +2900,7 @@ function compactResult(
       safeSchemaIssues(parsed.error)
     );
   const base = readWritingDraftResponse(
-    JSON.stringify(decoded.skeleton),
+    JSON.stringify(decoded[lead]),
     ctx,
     prepared
   );
@@ -2857,13 +2908,13 @@ function compactResult(
   const artifacts = ctx.artifacts.slice();
   const drafts: NonNullable<WritingEngineResult["episodeDrafts"]> = [];
   // 这里的临时对象仅用于校验人物、集号和事件引用，正式编号在事务内分配。
-  for (const kind of ["skeleton", ...episodeParts] as const) {
-    const content = parsed.data[kind];
+  for (const kind of [lead, ...compactParts(ctx)] as const) {
+    const content = parsed.data[kind]!;
     const global = kind === "plan" || kind === "skeleton";
     const text =
-      kind === "skeleton" ? base.text : formatWritingArtifact(kind, content);
+      kind === lead ? base.text : formatWritingArtifact(kind, content);
     const unitKey = global ? "global" : "e1";
-    if (kind !== "skeleton") {
+    if (kind !== lead && kind !== "skeleton") {
       const child = {
         ...ctx,
         action: kind,
@@ -2925,6 +2976,22 @@ export function writingOutputRetry(
     return "invalid_json";
 }
 
+/** 提示词各部分的字符数，只有数字，不含作品内容。 */
+export function writingContextSizes(
+  ctx: WritingGenerationContext,
+  prepared = preflightWritingGeneration(ctx)
+) {
+  const { payload } = prepared.built;
+  const trimmed = trimWritingPayload(payload, formatWritingArtifact);
+  return {
+    trim: contextTrimEnabled(ctx),
+    system: prepared.system.length,
+    full: JSON.stringify(payload).length,
+    trimmed: JSON.stringify(trimmed).length,
+    sizes: measureWritingPayload(contextTrimEnabled(ctx) ? trimmed : payload),
+  };
+}
+
 /** 一次调用对应一个可持久化attempt；业务调度与重试由耐久worker决定。 */
 export async function generateWritingArtifact(
   ctx: WritingGenerationContext,
@@ -2936,7 +3003,7 @@ export async function generateWritingArtifact(
   const { built, isReview, system } = prepared;
   const shortDrama = ctx.settings.specification.medium === "short_drama";
   const compact =
-    ctx.compactEpisode && ctx.artifactKind === "skeleton"
+    ctx.compactEpisode && ["skeleton", "plan"].includes(ctx.artifactKind)
       ? compactOpening(ctx, prepared)
       : undefined;
   if (compact && compact.data.length > MAX_PROMPT_CHARS)
@@ -2945,6 +3012,19 @@ export async function generateWritingArtifact(
       "",
       ["input_limit"]
     );
+  if (ctx.traceId) {
+    const { sizes, ...total } = writingContextSizes(ctx, prepared);
+    console.log(
+      JSON.stringify({
+        event: "screenplay_context",
+        jobId: ctx.traceId,
+        action: ctx.action,
+        kind: ctx.artifactKind,
+        ...total,
+        sizes,
+      })
+    );
+  }
   const shortDramaReview = isReview && shortDrama;
   const shortDramaPlan = shortDrama && !isReview && ctx.artifactKind === "plan";
   const input: LLMMessage[] = [
