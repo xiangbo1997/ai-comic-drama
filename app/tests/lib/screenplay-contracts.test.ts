@@ -1,4 +1,8 @@
-import { expect, it } from "vitest";
+import {
+  writingStopCode,
+  type WritingStopCode,
+} from "@/lib/screenplay/stop-reason";
+import { describe, expect, it } from "vitest";
 import {
   WritingSettingsZ,
   defaultWritingSettings,
@@ -1330,4 +1334,63 @@ it("没有错误详情的未知任务也不能显示未开始", () => {
   s.status = "unknown";
   s.error = null;
   expect(scriptStatus(s).state).toBe("blocked");
+});
+
+describe("停下原因（A-159）", () => {
+  const job = { artifactKind: "beats", unitKey: "e1", action: "review" };
+  const stopped = (change?: (s: WritingSnapshot) => void) => {
+    const s = currentOneUnit();
+    s.status = "needs_review";
+    s.budgetLimit = 20;
+    change?.(s);
+    return writingStopCode(s, job);
+  };
+  const beats = (s: WritingSnapshot) =>
+    s.artifacts.find((a) => a.kind === "beats")!;
+  const cases: [
+    WritingStopCode | undefined,
+    ((s: WritingSnapshot) => unknown)?,
+  ][] = [
+    ["completed", (s) => (s.status = "completed")],
+    ["scope_completed", (s) => (s.status = "scope_completed")],
+    ["outcome_unknown", (s) => (s.status = "unknown")],
+    [undefined, (s) => (s.status = "idle")],
+    ["locked", (s) => (beats(s).locked = true)],
+    ["issues_left", (s) => (beats(s).review!.status = "needs_review")],
+    ["evidence_missing", (s) => (beats(s).review!.status = "unknown")],
+    [
+      "readthrough",
+      (s) => {
+        beats(s).review!.status = "unknown";
+        beats(s).review!.readthroughPending = ["sound"];
+      },
+    ],
+    [
+      "budget_exhausted",
+      (s) => {
+        beats(s).review!.status = "needs_review";
+        s.budgetUsed = s.budgetLimit;
+      },
+    ],
+    [
+      "author_decision",
+      (s) => {
+        beats(s).review!.status = "needs_review";
+        beats(s).review!.issues = [
+          {
+            severity: "warning",
+            repair: "author",
+            location: "结尾",
+            message: "结局要你来定",
+            evidence: "",
+            proposedChange: "选择去留",
+          },
+        ];
+      },
+    ],
+    ["changed"],
+  ];
+  it.each(cases)("%s", (code, change) => {
+    expect(stopped(change)).toBe(code);
+  });
 });

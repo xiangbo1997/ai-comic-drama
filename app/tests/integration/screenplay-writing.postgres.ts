@@ -361,6 +361,11 @@ it("真实DB：暂停后的晚结果仅保留候选，不继续或伪报成功",
   expect(
     (await prisma.writingJob.findUnique({ where: { id: job!.id } }))?.status
   ).toBe("CONFLICT");
+  // A-159 晚到的结果不能盖掉“你点了暂停”。
+  expect(result?.jobs[0].stop).toMatchObject({
+    code: "author_paused",
+    stage: "skeleton",
+  });
 });
 it("真实DB：提交意图后租约失效变unknown，不重新排队或释放预算", async () => {
   const w = await workspace();
@@ -390,6 +395,7 @@ it("真实DB：提交意图后租约失效变unknown，不重新排队或释放�
   await recoverWritingLeases(owner);
   const current = await readWritingWorkspace(owner, w.id);
   expect(current.status).toBe("unknown");
+  expect(current.jobs[0].stop?.code).toBe("outcome_unknown");
   expect(current.budgetUsed).toBe(1);
   await expect(
     resumeWritingWorkspace(owner, w.id, { expectedVersion: current.version })
@@ -670,6 +676,10 @@ it.each([
       budgetUsed: state.budgetUsed + calls,
     });
     expect(!!stopped.error?.includes("已自动精简重试一次")).toBe(calls === 2);
+    expect(stopped.jobs[0].stop).toMatchObject({
+      code: status === "unknown" ? "outcome_unknown" : "output_truncated",
+      stage: "skeleton",
+    });
     if (budgetLimit === 1)
       expect(
         await prisma.writingAttempt.findFirst({
@@ -724,6 +734,14 @@ it("真实DB：预算用尽时仍保存当前单元，不回滚已产生的模�
   expect(current.activeJob).toBeNull();
   expect(current.status).toBe("needs_review");
   expect(current.error).toContain("预算");
+  // 只追加 stop，不改动任务已有的快照内容（A-159）。
+  const job = await prisma.writingJob.findFirstOrThrow({
+    where: { workspaceId: w.id },
+  });
+  expect(job.snapshot).toMatchObject({
+    auto: true,
+    stop: { code: "budget_exhausted", stage: "skeleton" },
+  });
 });
 it("真实DB：修改故事需求保留原稿，重审使用新依赖版本", async () => {
   const w = await workspace();
@@ -2164,6 +2182,12 @@ it("真实DB：两轮自动修订分别保留审核来源并完成独立复审�
     expect(current.activeJob).toBeNull();
     expect(current.status).toBe("needs_review");
     expect(current.budgetUsed).toBe(5);
+    expect(current.jobs[0].stop).toMatchObject({
+      code: "issues_left",
+      stage: "outline",
+    });
+    // 中间自动续写的任务没有停下，不记录。
+    expect(current.jobs.slice(1).every((j) => !j.stop)).toBe(true);
   } finally {
     respond.mockReset();
   }
@@ -2420,6 +2444,7 @@ it("真实DB：实际preflight缺目标在提交意图前失败，零调用零�
   expect(current.status).toBe("failed");
   expect(current.budgetUsed).toBe(0);
   expect(current.jobs[0].status).toBe("FAILED");
+  expect(current.jobs[0].stop?.code).toBe("changed");
   expect(
     await prisma.writingAttempt.count({ where: { job: { workspaceId: w.id } } })
   ).toBe(0);

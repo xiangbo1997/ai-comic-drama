@@ -80,6 +80,7 @@ import {
   confirmAndStartWriting,
 } from "./store";
 import { recordWritingEvent } from "../director/plan";
+import { recordWritingStop } from "./stop-record";
 import { directorSkeletonStep } from "../director/tools/writing";
 import type {
   WritingArtifactKind,
@@ -197,7 +198,12 @@ export async function recoverWritingLeases(userId?: string) {
           await recordWritingEvent(
             tx,
             job.userId,
-            await snapshotWritingWorkspace(tx, job.userId, job.workspaceId),
+            await recordWritingStop(
+              tx,
+              await snapshotWritingWorkspace(tx, job.userId, job.workspaceId),
+              job,
+              "outcome_unknown"
+            ),
             job
           );
       }
@@ -774,7 +780,11 @@ export async function commitWritingResult(
       let after = await snapshotWritingWorkspace(tx, w.userId, w.id);
       // 后续入队和状态变更全部结束后才判断是否真正停下。
       const finish = async () => {
-        const saved = await snapshotWritingWorkspace(tx, w.userId, w.id);
+        const saved = await recordWritingStop(
+          tx,
+          await snapshotWritingWorkspace(tx, w.userId, w.id),
+          job
+        );
         await recordWritingEvent(tx, w.userId, saved, job);
         return saved;
       };
@@ -1782,6 +1792,12 @@ export async function runOneWritingJob(userId?: string) {
                 : "正文主审核已保存，独立读演结果未知。请先核对调用记录和用量。",
             },
           });
+          await recordWritingStop(
+            tx,
+            await snapshotWritingWorkspace(tx, job.userId, job.workspaceId),
+            job,
+            invalidReadthrough ? "readthrough" : "outcome_unknown"
+          );
           if (!invalidReadthrough && attemptId)
             await tx.writingAttempt.update({
               where: { id: attemptId },
@@ -2101,7 +2117,35 @@ export async function runOneWritingJob(userId?: string) {
         }
       }
       if (!sceneData(job).selection)
-        await recordWritingEvent(tx, w.userId, after, job);
+        await recordWritingEvent(
+          tx,
+          w.userId,
+          after.activeJob
+            ? after
+            : await recordWritingStop(
+                tx,
+                after,
+                job,
+                truncated
+                  ? "output_truncated"
+                  : invalidResponse
+                    ? "invalid_output"
+                    : !beforeSubmit
+                      ? "outcome_unknown"
+                      : error instanceof Error &&
+                          error.message === "BUDGET_EXHAUSTED"
+                        ? "budget_exhausted"
+                        : error instanceof Error &&
+                            error.message === "CONFIG_UNAVAILABLE"
+                          ? "config"
+                          : error instanceof Error &&
+                              error.message === "JOB_STOPPED" &&
+                              current.stopRequestedAt
+                            ? "author_paused"
+                            : "changed"
+              ),
+          job
+        );
     });
   } finally {
     clearInterval(timer);

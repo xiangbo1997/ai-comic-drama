@@ -330,6 +330,8 @@ export interface WritingJobSnapshot {
   unitKey: string;
   status: string;
   error: string | null;
+  /** 自动写作在这次任务后停下的原因。 */
+  stop?: import("./stop-reason").WritingStop;
   createdAt: string;
   updatedAt: string;
 }
