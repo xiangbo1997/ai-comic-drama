@@ -1,3 +1,9 @@
+import {
+  continuesWriting,
+  requestLabels,
+  writingNextStep,
+  type AgentWritingRequest,
+} from "@/lib/creation-conversation";
 import { describe, expect, it } from "vitest";
 import {
   isScreenplayProgressQuestion,
@@ -180,4 +186,52 @@ describe("创作对话的语义与执行边界", () => {
   ])("拒绝无法校验的模型字段 %j", (fields) =>
     expect(read(fields).intent).toBe("unavailable")
   );
+});
+
+describe("统一的继续按钮（A-157）", () => {
+  const request = (props: Partial<AgentWritingRequest>) => ({
+    action: "resume" as const,
+    runId: "run",
+    workspaceId: "draft",
+    version: 1,
+    ...props,
+  });
+  const notice = { title: "", text: "" };
+  it("不需要作者选择的操作都叫继续，并说清接下来做什么", () => {
+    const steps = (
+      Object.keys(requestLabels) as AgentWritingRequest["action"][]
+    )
+      .filter((action) => continuesWriting(request({ action })))
+      .map((action) => writingNextStep(notice, request({ action })));
+    expect(steps).toHaveLength(7);
+    expect(steps.every((text) => /^接下来.+文字.+。$/.test(text!))).toBe(true);
+  });
+  it("需要选择或承担费用风险的操作保留原名", () => {
+    for (const action of [
+      "confirm_brief",
+      "adopt",
+      "ask",
+      "allow_retry",
+      "stop_unknown",
+      "adopt_script",
+      "optimize_script",
+    ] as const) {
+      expect(continuesWriting(request({ action }))).toBe(false);
+      expect(writingNextStep(notice, request({ action }))).toBeUndefined();
+    }
+  });
+  it("说明按进度卡的具体情况变化", () => {
+    expect(
+      writingNextStep(
+        { ...notice, draftRepair: "修订全剧规划" },
+        request({ reviewId: "review", jobId: "job" })
+      )
+    ).toBe("接下来修订全剧规划，再自动复审。各用 1 次文字调用。");
+    expect(
+      writingNextStep({ ...notice, nextOperation: "生成正文" }, request({}))
+    ).toContain("接下来生成正文。");
+    expect(
+      writingNextStep(notice, request({ action: "recover_review" }))
+    ).toContain("不使用文字调用");
+  });
 });

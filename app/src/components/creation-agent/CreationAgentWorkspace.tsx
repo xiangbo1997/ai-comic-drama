@@ -35,6 +35,7 @@ import {
 import {
   memo,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -75,7 +76,9 @@ import {
   type AgentWritingRequest,
   type AgentWritingNotice,
   writingRequestMessages,
+  continuesWriting,
   requestLabels,
+  writingNextStep,
   type CreationControl,
   type CreationNode,
   type CreationReceipt,
@@ -2846,45 +2849,8 @@ function productionSummary(receipt?: CreationReceipt) {
   }
 }
 
-function writingButtonLabel(
-  notice: AgentWritingNotice,
-  request: AgentWritingRequest,
-  waiting: boolean
-) {
-  if (request.scriptRecovery === "reuse")
-    return waiting ? "正在提交已有正文…" : "保存已有正文并继续审核";
-  if (request.scriptRecovery === "rewrite")
-    return waiting ? "正在提交正文重写…" : "重写本集正文并继续";
-  if (request.action === "resume") {
-    if (notice.scriptSupplement && notice.retryReview)
-      return waiting ? "正在重新提交正文补评…" : "重试补评正文并继续写作";
-    if (notice.scriptSupplement)
-      return waiting ? "正在提交正文补评…" : "补评正文并继续写作";
-    if (notice.continueStage)
-      return waiting
-        ? "正在提交" + notice.continueStage + "…"
-        : "继续写" + notice.continueStage;
-    if (notice.draftRepair)
-      return waiting
-        ? "正在提交" + notice.draftRepair + "…"
-        : notice.draftRepair + "并继续写作";
-    if (notice.retryReview)
-      return waiting
-        ? "正在提交重新审核…"
-        : notice.retryReview === "独立读演"
-          ? "重试独立读演并继续"
-          : notice.retryReview === "全剧终审"
-            ? "重新提交全剧终审"
-            : "重新审核" + notice.retryReview + "并继续写作";
-    if (request.jobId && !request.reviewId)
-      return waiting ? "正在恢复报告并继续写作…" : "恢复报告并继续写作";
-    if (request.reviewId)
-      return waiting
-        ? "正在提交骨架修订…"
-        : request.candidateId
-          ? "按复审意见修订并继续写作"
-          : "修订骨架并继续写作";
-  }
+function writingButtonLabel(request: AgentWritingRequest, waiting: boolean) {
+  if (continuesWriting(request)) return waiting ? "正在继续…" : "继续";
   return requestLabels[request.action][waiting ? 1 : 0];
 }
 
@@ -2907,6 +2873,7 @@ function WritingNoticeCard({
   const waiting = !!action && busy === writingRequestMessages[action.action];
   const reasking = busy === writingRequestMessages.ask;
   const [expanded, setExpanded] = useState(false);
+  const nextStepId = useId();
   const details = !!(issues?.length || changes?.length || selection);
   return (
     <section
@@ -2915,6 +2882,17 @@ function WritingNoticeCard({
       aria-label="剧本进度与选择"
       className="max-h-[min(34dvh,16rem)] shrink-0 overflow-y-auto overscroll-contain border-t border-zinc-700 bg-[#20262f] px-3 py-2 text-[13px] leading-5 [overflow-wrap:anywhere]"
     >
+      {notice.saved && (
+        <p className="flex flex-wrap items-center gap-x-3 text-emerald-200">
+          <span>{notice.saved.text}</span>
+          <a
+            href={notice.saved.href}
+            className="inline-block py-1 underline underline-offset-2"
+          >
+            {notice.saved.link}
+          </a>
+        </p>
+      )}
       <div className="flex items-center justify-between gap-2">
         {notice.running ? (
           <button
@@ -2945,6 +2923,9 @@ function WritingNoticeCard({
         )}
       </div>
       <p className="whitespace-pre-wrap text-zinc-200">{notice.text}</p>
+      {notice.stopReason && (
+        <p className="text-xs text-zinc-400">停下原因：{notice.stopReason}</p>
+      )}
       {expanded && (
         <div className="my-2 space-y-2 border-t border-white/10 pt-2">
           {selection && (
@@ -3019,23 +3000,22 @@ function WritingNoticeCard({
               type="button"
               disabled={disabled || waiting}
               aria-busy={waiting}
+              aria-describedby={notice.call ? undefined : nextStepId}
               className="my-1 min-h-10 rounded-md bg-sky-300 px-3 font-medium text-zinc-950 disabled:opacity-60"
               onClick={() => submit(action)}
             >
-              {writingButtonLabel(notice, action, waiting)}
+              {writingButtonLabel(action, waiting)}
             </button>
           )}
           {!choose && !notice.call && (
-            <span className="text-xs text-zinc-400">
-              {action.action === "recover_review"
-                ? "不使用文字调用"
-                : action.action === "ask"
+            <span
+              id={nextStepId}
+              className="min-w-0 flex-1 text-xs text-zinc-300"
+            >
+              {writingNextStep(notice, action) ??
+                (action.action === "ask"
                   ? "只提问，不改稿"
-                  : notice.scriptSupplement
-                    ? "补评 1 次，文字模型可能计费"
-                    : notice.retryReview === "独立读演"
-                      ? "只重试未完成的独立读演，按实际路数计费"
-                      : "文字模型可能计费"}
+                  : "文字模型可能计费")}
             </span>
           )}
         </div>

@@ -606,6 +606,36 @@ describe("主 Agent 对话衔接", () => {
         if (missing)
           expect(card.text).toContain(missing + "缺少可定位的原文依据");
         expect(card.issues?.[0].label).toBe("制作时核对");
+        // A-158、A-159 有正文时先给成果，停下时带中文原因。
+        const stop = { code: "evidence_missing", stage: "script", at: "" };
+        const stopped = await read({
+          directorScriptSupplement: supplement,
+          jobs: [{ ...job, stop }],
+        });
+        expect(stopped.saved).toEqual({
+          text: "已写好 1/1 集正文",
+          link: "看正文",
+          href: "/screenplays/workspace?stage=script",
+        });
+        expect(stopped.stopReason).toBe("正文，审核没有找到足够的原文依据");
+        expect(stopped.request).toEqual(card.request);
+        // 作者改过稿后，旧的停下原因不再显示。
+        const edited = await read({
+          directorScriptSupplement: supplement,
+          status: "paused",
+          jobs: [{ ...job, stop }],
+        });
+        expect(edited.stopReason).toBeUndefined();
+        const drafted = await read({
+          directorScriptSupplement: undefined,
+          artifacts: draft.artifacts.filter(
+            (a) => !["beats", "script"].includes((a as { kind: string }).kind)
+          ),
+        });
+        expect(drafted.saved).toMatchObject({
+          text: "已写好骨架与人物、全剧规划、分集大纲",
+          link: "查看已写内容",
+        });
         const active = {
           ...job,
           id: "supplement",

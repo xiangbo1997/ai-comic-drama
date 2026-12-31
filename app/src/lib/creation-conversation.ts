@@ -318,6 +318,12 @@ export type AgentWritingRequest = {
 };
 
 export type AgentWritingNotice = {
+  /** 已保存的成果和查看入口。先给成果，再给下一步。 */
+  saved?: { text: string; link: string; href: string };
+  /** 自动写作停下的原因，只读任务记录。 */
+  stopReason?: string;
+  /** 普通续写时由服务端给出的下一步，例如“生成正文”。 */
+  nextOperation?: string;
   handoff?: {
     episode: number;
     total: number;
@@ -557,6 +563,68 @@ export function splitSourceEpisode(message: string) {
       ),
   ];
   if (sources.length === 1) return episodeNumber(sources[0][1]);
+}
+
+// 下一步不需要作者选择时，按钮一律叫“继续”（文档 A18 第 3 条）。
+const continueActions: readonly AgentWritingRequest["action"][] = [
+  "resume",
+  "reuse_script",
+  "retry_script",
+  "repair",
+  "recheck",
+  "recover_review",
+  "final_review",
+];
+export const continuesWriting = (request: AgentWritingRequest) =>
+  continueActions.includes(request.action);
+
+/** 按钮旁说明这次“继续”具体做什么、用几次文字调用。 */
+export function writingNextStep(
+  notice: AgentWritingNotice,
+  request: AgentWritingRequest
+): string | undefined {
+  if (!continuesWriting(request)) return undefined;
+  const step = (action: string, calls?: string) =>
+    `接下来${action}。${calls ?? "按已有文字额度进行，文字模型可能计费"}。`;
+  switch (request.action) {
+    case "recover_review":
+      return step("保存已返回的审核报告", "不使用文字调用");
+    case "final_review":
+      return step("检查全剧", "用 1 次文字调用");
+    case "reuse_script":
+      return step("保存已返回的正文，再自动复审", "复审用 1 次文字调用");
+    case "retry_script":
+      return step("按审核意见修订正文，再自动复审", "各用 1 次文字调用");
+    case "repair":
+      return step("生成修改稿，再自动复审，原稿保留", "各用 1 次文字调用");
+    case "recheck":
+      return step("复审修改稿", "用 1 次文字调用");
+  }
+  if (request.scriptRecovery === "reuse")
+    return step("保存已有正文，再审核", "审核用 1 次文字调用");
+  if (request.scriptRecovery === "rewrite")
+    return step("重写本集正文，再审核", "各用 1 次文字调用");
+  if (notice.scriptSupplement)
+    return step(
+      (notice.retryReview ? "重试" : "") + "补评正文，不改稿，再继续写作",
+      "补评用 1 次文字调用，读演另计"
+    );
+  if (notice.continueStage) return step("写" + notice.continueStage);
+  if (notice.draftRepair)
+    return step(notice.draftRepair + "，再自动复审", "各用 1 次文字调用");
+  if (notice.retryReview === "独立读演")
+    return step("重试没完成的读演", "按实际路数计费");
+  if (notice.retryReview)
+    return step("重新审核" + notice.retryReview, "用 1 次文字调用");
+  if (request.jobId && !request.reviewId)
+    return step("恢复审核报告，再继续写作", "恢复不使用文字调用");
+  if (request.reviewId)
+    return step(
+      (request.candidateId ? "按复审意见修订骨架" : "修订骨架") +
+        "，再自动复审",
+      "各用 1 次文字调用"
+    );
+  return step(notice.nextOperation ?? "接着写剧本");
 }
 
 export const requestLabels = {
