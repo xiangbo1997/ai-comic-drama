@@ -3,7 +3,11 @@ import { ASSET_IMAGE_RATIOS, type AssetImageRatio } from "./image-options";
 import { locationIdentity } from "./subject-evidence";
 import type { AssetKind } from "./types";
 import type { TimedEpisode } from "@/lib/timed-storyboard";
-import { assignVoices, voiceDisplayName } from "@/lib/voice-casting";
+import {
+  assignVoices,
+  castingFromText,
+  voiceDisplayName,
+} from "@/lib/voice-casting";
 import { voiceFamilyOf } from "@/lib/tts-voice";
 
 export function normalizeStoryboardAssetName(value: string) {
@@ -330,6 +334,7 @@ function candidatesFromEvidence(scenes: SceneEvidence[]) {
   );
   const { props, evidence } = propScenes(scenes, explicitProps);
   const directions = new Map<string, Set<string>>();
+  const notes = new Map<string, string[]>();
   const characterName = (raw: string) => {
     const name = cleanName(raw.split(/[（(]/u)[0]);
     const key = normalizeStoryboardAssetName(name);
@@ -375,12 +380,15 @@ function candidatesFromEvidence(scenes: SceneEvidence[]) {
       );
     for (const raw of scene.characters) {
       const name = characterName(raw);
-      if (name)
-        add(
-          "character",
-          name,
-          scene.details.filter((detail) => detail.includes(name))
-        );
+      if (!name) continue;
+      // 「林晚（女，28岁）」括号里的说明用来选同性别、同年龄段的声音
+      const key = normalizeStoryboardAssetName(name);
+      if (/[（(]/u.test(raw)) notes.set(key, [...(notes.get(key) ?? []), raw]);
+      add(
+        "character",
+        name,
+        scene.details.filter((detail) => detail.includes(name))
+      );
     }
     for (const [key, object] of evidence[sceneIndex]) {
       const usage = props.get(key)!;
@@ -411,6 +419,10 @@ function candidatesFromEvidence(scenes: SceneEvidence[]) {
       )
       .map((candidate) => ({
         id: normalizeStoryboardAssetName(candidate.name),
+        ...castingFromText(candidate.name, [
+          ...(notes.get(normalizeStoryboardAssetName(candidate.name)) ?? []),
+          ...candidate.description.split("\n"),
+        ]),
       }))
   );
   for (const candidate of characters) {

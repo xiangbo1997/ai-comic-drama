@@ -53,6 +53,10 @@ v1 完成后返回文件编号，再换取一小时有效的下载地址。v2 �
 - 模型 `ray-2`、`ray-flash-2`，时长 5 或 9 秒，支持首帧和尾帧。
 - 图片必须是公网能访问的地址。本地地址会在提交前拒绝，并提示配置对象存储。
 
+## 可灵
+
+`kling-v3` 接受 3 到 15 秒整数时长，`kling-v2-6` 和 `kling-v2-5-turbo` 只接受 5 或 10 秒。三个型号都走官方图生视频接口，只开放首帧。默认仍是 `kling-v2-6`。多镜头、角色元素和声音控制没有接入。`kling-v3` 的参数按公开接口资料接入，还没有用真实账号生成过。
+
 ## 协议纠正
 
 火山引擎、ElevenLabs、Fish Audio、Runway、Luma、MiniMax、可灵、Fal、Replicate 的官方地址只认自家协议。设置页以前会把部分服务商存成 `openai`，导致请求发错格式。现在没有自定义地址时按服务商纠正，填了自定义地址则保留用户选择。实现在 `lib/native-provider-protocol.ts`。
@@ -101,4 +105,4 @@ v1 完成后返回文件编号，再换取一小时有效的下载地址。v2 �
 4. 用模拟响应测试提交、轮询、失败、恢复和密钥不外泄。
 5. 更新本文。真实付费核对需要单独确认预算。
 
-已有环境更新服务商列表时运行 `npx tsx prisma/seed.ts --only=fish-audio,minimax,luma`，只改列出的服务商。
+已有环境更新服务商列表时运行 `npx tsx prisma/seed.ts --only=fish-audio,minimax,luma,kling`，只改列出的服务商。

@@ -8,18 +8,16 @@
  *      激活配置若是 ElevenLabs/GPT-SoVITS 则原样传会被当未知声线（报错/跑偏），
  *      家族不匹配时回落该 provider 默认声线；
  *   3) 旁白独立声线（resolveNarratorVoiceId）：旁白不应与角色用同一「甜美女声」，
- *      火山家族给一条沉稳磁性男声作旁白默认，其他家族省略 voiceId 用 provider 默认。
+ *      火山家族给一条沉稳解说男声作旁白默认，其他家族省略 voiceId 用 provider 默认。
  */
 
 /**
- * 火山家族旁白默认声线：磁性男声。
+ * 火山家族旁白默认声线：解说小明，中性的解说男声。
  *
- * 漫剧旁白惯例是与角色对白区分的独立声线（多为沉稳男声做「说书人」）。此处选
- * VOICE_PRESETS 里的磁性男声作火山家族旁白默认，让旁白与角色对白听感分离。
- * 仅在激活 TTS 为火山家族时使用；其他家族（ElevenLabs/GPT-SoVITS）该串是未知
- * 声线，故 resolveNarratorVoiceId 对非火山家族返回 undefined 走 provider 默认。
+ * 旁白要和角色对白区分开，所以自动选声不会把它分给角色。只在语音配置属于
+ * 火山时使用，其他服务商由 resolveNarratorVoiceId 返回 undefined 走各自默认。
  */
-export const VOLCANO_NARRATOR_VOICE_ID = "zh_male_chunhou_moon_bigtts";
+export const VOLCANO_NARRATOR_VOICE_ID = "zh_male_jieshuoxiaoming_moon_bigtts";
 
 /**
  * 把「厂商标识」归一到 TTS 声线家族，用于判定角色声线与激活配置是否同源。
@@ -81,7 +79,7 @@ export function resolveDialogueVoiceId(params: {
 }
 
 /**
- * 解析「旁白」应使用的声线：火山家族给独立磁性男声，其他家族用 provider 默认。
+ * 解析「旁白」应使用的声线：火山家族给独立解说男声，其他家族用 provider 默认。
  *
  * 旁白与角色对白应听感分离（说书人 vs 剧中人）。仅火山家族有可靠的预置旁白声线
  * （VOLCANO_NARRATOR_VOICE_ID）；ElevenLabs/GPT-SoVITS 该串是未知声线，返回

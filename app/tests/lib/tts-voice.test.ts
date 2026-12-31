@@ -33,17 +33,17 @@ describe("resolveDialogueVoiceId（对白角色声线跨厂商防污染）", () 
   it("家族匹配 → 采用角色 voiceId", () => {
     expect(
       resolveDialogueVoiceId({
-        characterVoiceId: "zh_male_yangguang_moon_bigtts",
+        characterVoiceId: "zh_male_yangguangqingnian_moon_bigtts",
         characterVoiceProvider: "volcano",
         activeFamily: "volcano",
       })
-    ).toBe("zh_male_yangguang_moon_bigtts");
+    ).toBe("zh_male_yangguangqingnian_moon_bigtts");
   });
 
   it("家族不匹配（角色火山，激活 ElevenLabs）→ undefined 回落默认", () => {
     expect(
       resolveDialogueVoiceId({
-        characterVoiceId: "zh_male_yangguang_moon_bigtts",
+        characterVoiceId: "zh_male_yangguangqingnian_moon_bigtts",
         characterVoiceProvider: "volcano",
         activeFamily: "elevenlabs",
       })
@@ -63,7 +63,7 @@ describe("resolveDialogueVoiceId（对白角色声线跨厂商防污染）", () 
   it("激活家族无法判定（空串）→ undefined（按不匹配处理）", () => {
     expect(
       resolveDialogueVoiceId({
-        characterVoiceId: "zh_male_yangguang_moon_bigtts",
+        characterVoiceId: "zh_male_yangguangqingnian_moon_bigtts",
         characterVoiceProvider: "volcano",
         activeFamily: "",
       })

@@ -288,6 +288,7 @@ const providers: SeedProvider[] = [
     apiProtocol: "kling",
     models: [
       // 模型 ID 来自官方图生视频文档；价格随套餐变化，不录入未经核实的单价。
+      { id: "kling-v3", name: "可灵 3.0" },
       { id: "kling-v2-6", name: "可灵 2.6" },
       { id: "kling-v2-5-turbo", name: "可灵 2.5 Turbo" },
     ],
