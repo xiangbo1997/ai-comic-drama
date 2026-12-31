@@ -1069,11 +1069,8 @@ export function guidedSkeletonIssues(
     !issues.length ||
     (review.reviewSkill?.recheck?.protectedSettings &&
       review.reviewSkill.recheck.protectedSettings !== "clear") ||
-    review.dimensions.some(
-      (d) =>
-        d.status === "INSUFFICIENT_EVIDENCE" &&
-        !issues.some((i) => i.dimensionKey === d.key)
-    ) ||
+    // 没有对应问题的空维度继续显示为待核，不能阻塞已经有本版引文和
+    // 明确改法的骨架续修。作者决定、保护设置和逐条问题仍由下面的门禁处理。
     issues.some(
       (i) =>
         (i.status !== "INSUFFICIENT_EVIDENCE" &&
@@ -1274,7 +1271,18 @@ export function directorDraftIssues(
   )
     return [];
   const issues = writingRevisionIssues(target, review)
-    .filter((i) => !i.followUp && i.status !== "VERIFY_REQUIRED")
+    .filter(
+      (i) =>
+        !i.followUp &&
+        i.status !== "VERIFY_REQUIRED" &&
+        // 制作、金额和事实的证据缺口继续留作待核事项，不能遮住同一报告
+        // 中已经有稿件依据的创作修订。
+        (i.actionable ||
+          isEvidenceBackedCreativeSuggestion(target, i) ||
+          isStructuredRhythmRepair(target, i) ||
+          (i.status === "INSUFFICIENT_EVIDENCE" &&
+            directorCreativeDimensions.has(i.dimensionKey ?? "")))
+    )
     .map((issue) => ({
       ...issue,
       // 导演续修可消费两类“总体 unknown 但局部有依据”的意见。
@@ -1286,12 +1294,9 @@ export function directorDraftIssues(
     }));
   if (
     !issues.length ||
-    review.dimensions.some(
-      (d) =>
-        d.status === "INSUFFICIENT_EVIDENCE" &&
-        !d.unlocatedPass &&
-        !issues.some((i) => i.dimensionKey === d.key)
-    ) ||
+    // 维度级的空报告只保留为待核事项。只有逐条问题经过下面的作者决定、
+    // 跨集和改法校验后才会阻塞本次修订，不能让没有对应问题的空维度遮住
+    // 同一份报告中已经可以执行的节奏或创作改稿。
     issues.some(
       (i) =>
         i.repair === "author" ||

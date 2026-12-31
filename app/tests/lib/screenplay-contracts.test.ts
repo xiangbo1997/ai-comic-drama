@@ -14,6 +14,7 @@ import {
   formatWritingText,
   reviewScoreSummary,
   skeletonRevisionIssues,
+  guidedSkeletonIssues,
   writingRevisionIssues,
   directorDraftIssues,
 } from "@/lib/screenplay/contracts";
@@ -742,6 +743,141 @@ it("总体unknown时保留完整性待核，但不丢掉有依据的节奏与人
     "antagonist",
   ]);
   expect(writingRevisionIssues(target, review)[0].actionable).toBe(false);
+});
+
+it("节拍的制作证据不足不阻塞已有的节奏压缩方案", () => {
+  const target = currentOneUnit().artifacts.find((a) => a.kind === "beats")!;
+  const revisionId = target.revisionId;
+  target.text = "第五节：治疗费、还袋、抓袋角、摘戒、让路。";
+  const review = target.review!;
+  review.status = "unknown";
+  review.readManifest = [
+    { id: revisionId, hash: target.contentHash, scope: "full" },
+  ];
+  review.quality = {
+    protocol: 2,
+    version: 1,
+    revisionId,
+    nextStage: "evidence_required",
+    chains: [],
+    coveredEpisodes: [1],
+    repairOrder: [],
+    counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+    keyIssueIds: [],
+  };
+  // 真实报告会把没有对应问题的维度也补成 INSUFFICIENT_EVIDENCE。
+  // 这些空维度必须继续显示待核，不能吞掉节奏改稿入口。
+  review.dimensions = [
+    "completeness",
+    "character",
+    "antagonist",
+    "causality",
+    "emotion",
+    "continuity",
+    "facts",
+    "rhythm",
+    "production",
+  ].map((key) => ({
+    key,
+    label: key,
+    status: "INSUFFICIENT_EVIDENCE" as const,
+    score: null,
+    reason: "缺少本维度依据",
+    evidence: [],
+  }));
+  review.issues = [
+    {
+      status: "INSUFFICIENT_EVIDENCE",
+      priority: "P1",
+      dimensionKey: "rhythm",
+      location: "第五节",
+      severity: "suggestion",
+      message: "两节内连续动作可能超过标注时长。",
+      proposedChange:
+        "合并或压缩第五节的重复抓袋动作，保留还袋、摘戒和让路，删除一次拉扯反复。",
+      acceptance: "唯一高潮和关键交接仍清楚",
+      evidence: "",
+      citations: [],
+      episodes: [1],
+    },
+    {
+      status: "INSUFFICIENT_EVIDENCE",
+      priority: "P1",
+      dimensionKey: "production",
+      location: "第五节",
+      severity: "suggestion",
+      message: "拉扯安全和手位需要现场排练。",
+      proposedChange: "改为手部近景并由制作核验安全支点。",
+      acceptance: "现场动作安全",
+      evidence: "",
+      citations: [],
+      episodes: [1],
+    },
+  ];
+  expect(directorDraftIssues(target, review)).toMatchObject([
+    {
+      dimensionKey: "rhythm",
+      actionable: true,
+      status: "INSUFFICIENT_EVIDENCE",
+    },
+  ]);
+});
+
+it("骨架续修同样忽略没有对应问题的空维度", () => {
+  const target = currentOneUnit().artifacts.find((a) => a.kind === "skeleton")!;
+  const revisionId = target.revisionId;
+  const quote = "她把钥匙交给女儿。";
+  target.text = quote;
+  target.content = { ...target.content, synopsis: quote };
+  const review = target.review!;
+  review.status = "unknown";
+  review.readManifest = [
+    { id: revisionId, hash: target.contentHash, scope: "full" },
+  ];
+  review.quality = {
+    protocol: 2,
+    version: 1,
+    revisionId,
+    nextStage: "evidence_required",
+    chains: [],
+    coveredEpisodes: [1],
+    repairOrder: [],
+    counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+    keyIssueIds: [],
+  };
+  review.dimensions = [
+    "completeness",
+    "character",
+    "antagonist",
+    "causality",
+    "emotion",
+    "continuity",
+    "facts",
+  ].map((key) => ({
+    key,
+    label: key,
+    status: "INSUFFICIENT_EVIDENCE" as const,
+    score: null,
+    reason: "缺少本维度依据",
+    evidence: [],
+  }));
+  review.issues = [
+    {
+      status: "INSUFFICIENT_EVIDENCE",
+      priority: "P1",
+      dimensionKey: "causality",
+      location: "交接",
+      severity: "warning",
+      message: "交接前缺少动机",
+      proposedChange: "补上她先取出钥匙并说明原因的动作",
+      evidence: quote,
+      citations: [{ revisionId, quote }],
+      episodes: [1],
+    },
+  ];
+  expect(guidedSkeletonIssues(target, review)).toMatchObject([
+    { dimensionKey: "causality", actionable: true, matched: [quote] },
+  ]);
 });
 
 it("以能唯一定位的原句恢复部分引号不匹配的审核意见", () => {

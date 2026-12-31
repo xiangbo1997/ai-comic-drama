@@ -29,6 +29,7 @@ it("同一问题核对两次，匿名交换顺序，两侧原句都要能定位"
       quoteB: choice.quoteA,
     })
   );
+  if (!first || !second) throw new Error("测试比较回执未通过引文校验");
   expect(preferRevision([first, second])).toBe(true);
   expect(preferRevision([first, { ...second, winner: "B" }])).toBe(false);
   expect(preferRevision([first, { ...second, winner: "tie" }])).toBe(false);
