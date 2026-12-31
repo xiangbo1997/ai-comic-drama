@@ -22,6 +22,7 @@ import type {
   WritingIssue,
   WritingReview,
 } from "@/lib/screenplay/types";
+import { parseLooseJSON } from "@/lib/json-repair";
 import { stableHash } from "@/lib/stable-hash";
 import type { ReadthroughCheck } from "@/lib/screenplay/readthrough";
 import { WritingGenerationError } from "./errors";
@@ -85,7 +86,7 @@ export function recordReadthrough(
     );
   let data;
   try {
-    data = JSON.parse(response);
+    data = parseLooseJSON(response) as Record<string, string> | null;
   } catch {
     throw invalid();
   }
