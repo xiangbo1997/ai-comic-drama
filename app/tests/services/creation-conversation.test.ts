@@ -606,7 +606,7 @@ describe("主 Agent 对话衔接", () => {
         if (missing)
           expect(card.text).toContain(missing + "缺少可定位的原文依据");
         expect(card.issues?.[0].label).toBe("制作时核对");
-        // A-158、A-159 有正文时先给成果，停下时带中文原因。
+        // A-159、A-160 有正文时先给成果，停下时带中文原因。
         const stop = { code: "evidence_missing", stage: "script", at: "" };
         const stopped = await read({
           directorScriptSupplement: supplement,

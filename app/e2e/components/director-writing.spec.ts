@@ -544,7 +544,7 @@ for (const width of [375, 1440])
       const panel = page.getByRole("region", { name: "剧本进度与选择" });
       await expect(go).toBeEnabled();
       await expect(panel).toContainText("接下来写正文");
-      // A-157、A-158、A-159 先给成果，再说停下原因和下一步。
+      // A-158、A-159、A-160 先给成果，再说停下原因和下一步。
       data.writingNotice.saved = {
         text: "已写好骨架与人物、全剧规划、分集大纲、节拍",
         link: "查看已写内容",

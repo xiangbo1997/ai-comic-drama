@@ -188,7 +188,7 @@ describe("创作对话的语义与执行边界", () => {
   );
 });
 
-describe("统一的继续按钮（A-157）", () => {
+describe("统一的继续按钮（A-158）", () => {
   const request = (props: Partial<AgentWritingRequest>) => ({
     action: "resume" as const,
     runId: "run",

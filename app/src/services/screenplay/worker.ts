@@ -605,11 +605,17 @@ export async function commitWritingResult(
         if (
           director &&
           result.episodeDrafts &&
-          job.action === "skeleton" &&
+          (job.action === "skeleton" || job.action === "plan") &&
           !current
         ) {
           // 保存前在工作区锁内核对所有目标均为空，按上游实际分配的版本逐层计算依赖。
-          if (snapshot.artifacts.some((a) => a.kind !== "idea"))
+          if (
+            snapshot.artifacts.some(
+              (a) =>
+                a.kind !== "idea" &&
+                !(job.action === "plan" && a.kind === "skeleton")
+            )
+          )
             throw new WritingStoreError("已有结构稿，不能覆盖当前作品。");
           for (const part of result.episodeDrafts) {
             const stage = await snapshotWritingWorkspace(tx, w.userId, w.id);
@@ -669,7 +675,7 @@ export async function commitWritingResult(
           result.episodeReviews &&
           current?.episodeBundleId &&
           job.action === "review" &&
-          job.artifactKind === "skeleton"
+          (job.artifactKind === "skeleton" || job.artifactKind === "plan")
         ) {
           for (const {
             kind,
@@ -710,7 +716,7 @@ export async function commitWritingResult(
           if (
             plan &&
             currentReview(plan) &&
-            isSingleEpisodeBundle(snapshot.artifacts) &&
+            passedEpisodeStructure(snapshot.artifacts) &&
             result.review.readManifest.some(
               (m) =>
                 m.id === current.revisionId &&
@@ -1184,13 +1190,15 @@ async function prepareAttempt(
     return { ...attempt, parallelId: parallel?.id };
   });
 }
-function isSingleEpisodeBundle(
-  artifacts: WritingGenerationContext["artifacts"]
+/** 从指定的第一份起，几份结构稿出自同一次合写，且都是当前版本。 */
+function sameEpisodeBundle(
+  artifacts: WritingGenerationContext["artifacts"],
+  kinds: readonly WritingArtifactKind[]
 ) {
-  const bundle = artifacts.find((a) => a.kind === "skeleton")?.episodeBundleId;
+  const bundle = artifacts.find((a) => a.kind === kinds[0])?.episodeBundleId;
   return (
     !!bundle &&
-    ["skeleton", "plan", "outline", "beats"].every((kind) =>
+    kinds.every((kind) =>
       artifacts.some(
         (a) =>
           a.kind === kind &&
@@ -1201,14 +1209,28 @@ function isSingleEpisodeBundle(
     )
   );
 }
-export function compactEpisodeStep(ctx: WritingGenerationContext) {
+/** 正文审核能同时承担终审的前提：四份结构稿都是当前版本且已通过审核。 */
+function passedEpisodeStructure(
+  artifacts: WritingGenerationContext["artifacts"]
+) {
+  return ["skeleton", "plan", "outline", "beats"].every((kind) => {
+    const found = artifacts.filter((a) => a.kind === kind && a.revisionId);
+    return found.length === 1 && currentReview(found[0]);
+  });
+}
+const shortEpisode = (ctx: WritingGenerationContext) => {
   const spec = ctx.settings.specification;
+  return (
+    !ctx.separateEpisodeSteps &&
+    spec.medium === "short_drama" &&
+    spec.episodeCount === 1 &&
+    spec.targetEpisodeSeconds <= 180 &&
+    !spec.secondsRange
+  );
+};
+export function compactEpisodeStep(ctx: WritingGenerationContext) {
   if (
-    ctx.separateEpisodeSteps ||
-    spec.medium !== "short_drama" ||
-    spec.episodeCount !== 1 ||
-    spec.targetEpisodeSeconds > 180 ||
-    spec.secondsRange ||
+    !shortEpisode(ctx) ||
     (ctx.skeletonOptionCount && ctx.skeletonOptionCount > 1)
   )
     return false;
@@ -1218,13 +1240,34 @@ export function compactEpisodeStep(ctx: WritingGenerationContext) {
       !ctx.units.length &&
       ctx.artifacts.every((a) => a.kind === "idea")
     );
+  const skeleton = ctx.artifacts.find((a) => a.kind === "skeleton");
+  // 已有作品的骨架通过后，规划、大纲、节拍一次写完再合审一次（文档 A18 第 2 条）。
+  const settled =
+    !!skeleton &&
+    currentReview(skeleton) &&
+    !skeleton.locked &&
+    !skeleton.candidate &&
+    !skeleton.skeletonCandidates?.some((c) => !c.stale);
+  if (ctx.action === "plan")
+    return (
+      settled &&
+      !ctx.target &&
+      !ctx.units.length &&
+      ctx.artifacts.every((a) => ["idea", "skeleton"].includes(a.kind))
+    );
+  if (ctx.action !== "review" || !ctx.target?.episodeBundleId) return false;
+  const kinds = (["skeleton", "plan", "outline", "beats"] as const).slice(
+    ctx.artifactKind === "plan" ? 1 : 0
+  );
   return (
-    ctx.action === "review" &&
-    ctx.artifactKind === "skeleton" &&
-    !!ctx.target?.episodeBundleId &&
-    isSingleEpisodeBundle(ctx.artifacts) &&
+    (ctx.artifactKind === "skeleton" ||
+      (ctx.artifactKind === "plan" && settled)) &&
+    sameEpisodeBundle(ctx.artifacts, kinds) &&
     !ctx.artifacts.some(
-      (a) => a.kind !== "idea" && (a.review || a.candidate || a.locked)
+      (a) =>
+        a.kind !== "idea" &&
+        !(a.kind === "skeleton" && ctx.artifactKind === "plan") &&
+        (a.review || a.candidate || a.locked)
     )
   );
 }
@@ -1418,34 +1461,25 @@ export async function runOneWritingJob(userId?: string) {
     if (!config) throw new Error("CONFIG_UNAVAILABLE");
     const { selection } = sceneData(job);
     const director = sceneData(job).directorContinuation === true;
-    if (director && !selection && !candidateId && compactEpisodeStep(context))
-      context.compactEpisode = true;
-    const readthroughFinal =
-      readthroughOnly &&
+    const scoped = !!readWritingRunScope(job.snapshot);
+    if (
       director &&
-      job.action === "review" &&
-      job.artifactKind === "script" &&
-      context.units.length === 1 &&
-      isSingleEpisodeBundle(context.artifacts) &&
-      context.artifacts
-        .filter((a) =>
-          ["skeleton", "plan", "outline", "beats"].includes(a.kind)
-        )
-        .every(currentReview);
-    const singleFinal =
-      director &&
-      !scriptSupplement &&
-      !context.separateEpisodeSteps &&
-      job.action === "review" &&
-      job.artifactKind === "script" &&
+      !selection &&
       !candidateId &&
+      !scoped &&
+      compactEpisodeStep(context)
+    )
+      context.compactEpisode = true;
+    const reviewsEpisode =
+      director &&
+      !scoped &&
+      job.action === "review" &&
+      job.artifactKind === "script" &&
       context.units.length === 1 &&
-      isSingleEpisodeBundle(context.artifacts) &&
-      context.artifacts
-        .filter((a) =>
-          ["skeleton", "plan", "outline", "beats"].includes(a.kind)
-        )
-        .every(currentReview);
+      shortEpisode(context) &&
+      passedEpisodeStructure(context.artifacts);
+    const readthroughFinal = readthroughOnly && reviewsEpisode;
+    const singleFinal = reviewsEpisode && !scriptSupplement && !candidateId;
     if (singleFinal || readthroughFinal) context.compactFinal = true;
     if (!selection) preflightWritingGeneration(context);
     let result: WritingEngineResult;

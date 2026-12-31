@@ -361,7 +361,7 @@ it("真实DB：暂停后的晚结果仅保留候选，不继续或伪报成功",
   expect(
     (await prisma.writingJob.findUnique({ where: { id: job!.id } }))?.status
   ).toBe("CONFLICT");
-  // A-159 晚到的结果不能盖掉“你点了暂停”。
+  // A-160 晚到的结果不能盖掉“你点了暂停”。
   expect(result?.jobs[0].stop).toMatchObject({
     code: "author_paused",
     stage: "skeleton",
@@ -734,7 +734,7 @@ it("真实DB：预算用尽时仍保存当前单元，不回滚已产生的模�
   expect(current.activeJob).toBeNull();
   expect(current.status).toBe("needs_review");
   expect(current.error).toContain("预算");
-  // 只追加 stop，不改动任务已有的快照内容（A-159）。
+  // 只追加 stop，不改动任务已有的快照内容（A-160）。
   const job = await prisma.writingJob.findFirstOrThrow({
     where: { workspaceId: w.id },
   });
@@ -3975,7 +3975,14 @@ it.each([1, 2, 3])("A13 回执按实耗保留，额度 %i 不越界", async (lim
   }
 });
 
-it.each(["首轮通过", "画面引文失配", "声音结果未知"] as const)(
+it.each([
+  "首轮通过",
+  "画面引文失配",
+  "声音结果未知",
+  // A-155、A-157 旧作品已有骨架，规划起合写合审。逐步写好的四份稿也由正文审核同时承担终审。
+  "已有骨架",
+  "逐步写好",
+] as const)(
   "A-69 单集120秒，四份前期稿和本版独立审核只占六次调用 · %s",
   async (mode) => {
     const actual = await vi.importActual<
@@ -4120,10 +4127,19 @@ it.each(["首轮通过", "画面引文失配", "声音结果未知"] as const)(
       unitKey: "global",
       auto: true,
       directorContinuation: true,
-      budgetLimit: 6,
+      budgetLimit: 20,
       expectedVersion: w.version,
       idempotencyKey: randomUUID(),
     });
+    const steps =
+      mode === "已有骨架"
+        ? ["skeleton", "review", "plan", "review", "script", "review"]
+        : mode === "逐步写好"
+          ? ["skeleton", "plan", "outline", "beats", "script"].flatMap(
+              (kind) => [kind, "review"]
+            )
+          : ["skeleton", "review", "script", "review"];
+    const calls = steps.length + 2;
     const report = (a: WritingArtifactSnapshot) => {
       const quote = a.kind === "skeleton" ? "最后推开店门" : "推开店门";
       return {
@@ -4152,7 +4168,7 @@ it.each(["首轮通过", "画面引文失配", "声音结果未知"] as const)(
           : {}),
       };
     };
-    for (const step of ["skeleton", "review", "script", "review"]) {
+    for (const step of steps) {
       const state = await readWritingWorkspace(owner, w.id);
       expect(
         state.activeJob?.action,
@@ -4160,18 +4176,31 @@ it.each(["首轮通过", "画面引文失配", "声音结果未知"] as const)(
       ).toBe(step);
       const body = state.artifacts.find((a) => a.kind === "script");
       if (body) expect(body.text).toEqual(script.text);
+      const target = state.artifacts.find(
+        (a) => a.kind === state.activeJob!.artifactKind
+      );
+      // 模型只交回单独一份时按单步保存，不影响后面的合写。
+      const single =
+        mode === "逐步写好" ||
+        (mode === "已有骨架" && state.activeJob!.artifactKind === "skeleton");
       const response =
-        step === "skeleton"
-          ? opening
-          : step === "script"
-            ? script
-            : body
-              ? report(body)
-              : Object.fromEntries(
-                  state.artifacts
-                    .filter((a) => a.kind !== "idea")
-                    .map((a) => [a.kind, report(a)])
-                );
+        single && step in opening
+          ? opening[step as keyof typeof opening]
+          : single && step === "review" && !body
+            ? report(target!)
+            : step === "plan"
+              ? { ...opening, skeleton: undefined }
+              : step === "skeleton"
+                ? opening
+                : step === "script"
+                  ? script
+                  : body
+                    ? report(body)
+                    : Object.fromEntries(
+                        state.artifacts
+                          .filter((a) => a.kind !== "idea" && !a.review)
+                          .map((a) => [a.kind, report(a)])
+                      );
       charge.mockResolvedValueOnce(JSON.stringify(response));
       if (body) {
         let audioStarted = false;
@@ -4201,14 +4230,14 @@ it.each(["首轮通过", "画面引文失配", "声音结果未知"] as const)(
       await runOneWritingJob(owner);
     }
     const done = await readWritingWorkspace(owner, w.id);
-    if (mode !== "首轮通过") {
+    if (mode === "画面引文失配" || mode === "声音结果未知") {
       expect(done.artifacts.find((a) => a.kind === "script")?.text).toBe(
         script.text
       );
       expect(done.status).not.toBe("completed");
       expect(done.finalReview?.status).not.toBe("pass");
-      expect(done.budgetUsed).toBe(6);
-      expect(charge).toHaveBeenCalledTimes(6);
+      expect(done.budgetUsed).toBe(calls);
+      expect(charge).toHaveBeenCalledTimes(calls);
       const attempts = await prisma.writingAttempt.findMany({
         where: { job: { workspaceId: w.id } },
       });
@@ -4232,9 +4261,23 @@ it.each(["首轮通过", "画面引文失配", "声音结果未知"] as const)(
       JSON.stringify([done.status, done.error, done.jobs[0]?.error])
     ).toBe("pass");
     expect(done.status).toBe("completed");
-    expect(done.budgetUsed).toBe(6);
-    expect(charge).toHaveBeenCalledTimes(6);
-    expect(charge.mock.calls[4][0][1].content).not.toContain("这店我来开");
-    expect(charge.mock.calls[5][0][1].content).not.toContain("推开店门");
+    expect(done.budgetUsed).toBe(calls);
+    expect(charge).toHaveBeenCalledTimes(calls);
+    expect(done.jobs.some((j) => j.action === "final_review")).toBe(false);
+    expect(done.jobs[0].stop?.code).toBe("completed");
+    if (mode === "已有骨架") {
+      expect(charge.mock.calls[2][0][0].content).toContain(
+        "骨架已通过审核，不得改动"
+      );
+      expect(
+        done.artifacts.find((a) => a.kind === "skeleton")?.revisionNumber
+      ).toBe(1);
+    }
+    expect(charge.mock.calls[calls - 2][0][1].content).not.toContain(
+      "这店我来开"
+    );
+    expect(charge.mock.calls[calls - 1][0][1].content).not.toContain(
+      "推开店门"
+    );
   }
 );

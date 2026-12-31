@@ -1336,7 +1336,7 @@ it("没有错误详情的未知任务也不能显示未开始", () => {
   expect(scriptStatus(s).state).toBe("blocked");
 });
 
-describe("停下原因（A-159）", () => {
+describe("停下原因（A-160）", () => {
   const job = { artifactKind: "beats", unitKey: "e1", action: "review" };
   const stopped = (change?: (s: WritingSnapshot) => void) => {
     const s = currentOneUnit();
