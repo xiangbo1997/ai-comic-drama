@@ -1,3 +1,8 @@
+import {
+  contextTrimEnabled,
+  measureWritingPayload,
+  trimWritingPayload,
+} from "./prompt-context";
 import { dialogueModeInstruction } from "@/lib/creation-agent";
 import { checkEpisodes } from "@/lib/screenplay/plan-checks";
 import { performanceScenes } from "@/lib/screenplay/script-highlight";
@@ -1155,7 +1160,14 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
         }
       : {}),
   };
-  let serialized = JSON.stringify(payload);
+  // 引文来源和核对仍用完整资料，只在拼成提示词时精简。
+  const encode = (value: object) =>
+    JSON.stringify(
+      contextTrimEnabled(ctx)
+        ? trimWritingPayload(value, formatWritingArtifact)
+        : value
+    );
+  let serialized = encode(payload);
   while (
     !localEvidence &&
     serialized.length > MAX_PROMPT_CHARS &&
@@ -1163,7 +1175,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
   ) {
     continuityEvidence.pop();
     if (!continuityEvidence.length) delete payload.continuityEvidence;
-    serialized = JSON.stringify(payload);
+    serialized = encode(payload);
   }
   if (ctx.action === "final_review") {
     const artifacts = payload.artifacts.map((item, index) =>
@@ -1174,7 +1186,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
           }
         : item
     );
-    const expanded = JSON.stringify({ ...payload, artifacts });
+    const expanded = encode({ ...payload, artifacts });
     // 交给终审核对的漏项必须能读到该集完整原文，不能只送零散引文。
     if (localEvidence || expanded.length <= MAX_PROMPT_CHARS) {
       payload.artifacts = artifacts;
@@ -1183,7 +1195,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
       payload.artifacts = artifacts.map((item, index) =>
         item.review?.unassessed?.length ? item : payload.artifacts[index]
       );
-      serialized = JSON.stringify(payload);
+      serialized = encode(payload);
     }
   }
   if (!localEvidence && serialized.length > MAX_PROMPT_CHARS)
@@ -1221,9 +1233,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
   const withStoryFacts = storyFacts.length
     ? { ...payload, storyFacts }
     : payload;
-  const expanded = storyFacts.length
-    ? JSON.stringify(withStoryFacts)
-    : serialized;
+  const expanded = storyFacts.length ? encode(withStoryFacts) : serialized;
   const factsFit = expanded.length <= MAX_PROMPT_CHARS;
   return {
     payload: factsFit ? withStoryFacts : payload,
@@ -2790,7 +2800,12 @@ function compactOpening(
       system +
       "\n这是单集短剧的联合独立审核。严格分别看 skeleton、plan、outline、beats。每份用其当前版本的连续原句和版本编号，episode 为1。检查梗概的动机和选择、规划的终局和事件、大纲的因果和本集兑现、节拍的可演性和时长。不得把需要正文才可评价的对白问题当作结构缺陷。顶层返回一个对象，四个属性 skeleton、plan、outline、beats 各自按同一协议给完整十维审核：" +
       JSON.stringify(z.toJSONSchema(QualityReviewOutputZ)),
-    data: JSON.stringify({ ...prepared.built.payload, targets }),
+    data: JSON.stringify({
+      ...(contextTrimEnabled(ctx)
+        ? trimWritingPayload(prepared.built.payload, formatWritingArtifact)
+        : prepared.built.payload),
+      targets,
+    }),
   };
 }
 
@@ -2925,6 +2940,22 @@ export function writingOutputRetry(
     return "invalid_json";
 }
 
+/** 提示词各部分的字符数，只有数字，不含作品内容。 */
+export function writingContextSizes(
+  ctx: WritingGenerationContext,
+  prepared = preflightWritingGeneration(ctx)
+) {
+  const { payload } = prepared.built;
+  const trimmed = trimWritingPayload(payload, formatWritingArtifact);
+  return {
+    trim: contextTrimEnabled(ctx),
+    system: prepared.system.length,
+    full: JSON.stringify(payload).length,
+    trimmed: JSON.stringify(trimmed).length,
+    sizes: measureWritingPayload(contextTrimEnabled(ctx) ? trimmed : payload),
+  };
+}
+
 /** 一次调用对应一个可持久化attempt；业务调度与重试由耐久worker决定。 */
 export async function generateWritingArtifact(
   ctx: WritingGenerationContext,
@@ -2945,6 +2976,19 @@ export async function generateWritingArtifact(
       "",
       ["input_limit"]
     );
+  if (ctx.traceId) {
+    const { sizes, ...total } = writingContextSizes(ctx, prepared);
+    console.log(
+      JSON.stringify({
+        event: "screenplay_context",
+        jobId: ctx.traceId,
+        action: ctx.action,
+        kind: ctx.artifactKind,
+        ...total,
+        sizes,
+      })
+    );
+  }
   const shortDramaReview = isReview && shortDrama;
   const shortDramaPlan = shortDrama && !isReview && ctx.artifactKind === "plan";
   const input: LLMMessage[] = [

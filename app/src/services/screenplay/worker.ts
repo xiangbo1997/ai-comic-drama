@@ -1316,6 +1316,7 @@ export async function runOneWritingJob(userId?: string) {
         : undefined,
       readWritingExecution(job.snapshot)
     );
+    context.traceId = job.id;
     if (job.action === "skeleton")
       context.workspaceTitle =
         readWritingJobTitle(job.snapshot) ?? context.workspaceTitle;
