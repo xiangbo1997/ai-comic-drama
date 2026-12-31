@@ -4259,7 +4259,7 @@ export async function runCreationTurn(id: string) {
           !matchesWritingRequest(notice, input.writingRequest)
         )
           throw Error(changedWriting);
-        const result = await callDirectorTool(
+        const result = (await callDirectorTool(
           input.userId,
           {
             runId: run.id,
@@ -4270,7 +4270,7 @@ export async function runCreationTurn(id: string) {
             },
           },
           { thread: input.thread, sessionId: input.sessionId, turnClaim }
-        );
+        )) as DirectorToolReceipt;
         writingResult = result;
         receipt = directorWritingReceipt(result);
       } else if (writingTool && run && writingCanvas(run)) {
