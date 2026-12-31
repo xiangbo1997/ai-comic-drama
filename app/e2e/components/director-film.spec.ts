@@ -93,7 +93,14 @@ for (const width of [375, 1440]) {
       });
       await page.goto("/creation-conversation.html");
       const save = page.getByRole("button", { name: "保存片头并继续合成" });
+      // 没有编号的新作品先选中送审版，不填编号也能保存。
+      await expect(page.getByLabel("送审版", { exact: true })).toBeChecked();
+      await expect(save).toBeEnabled();
+      await page.getByLabel("发布版", { exact: true }).check();
       await expect(save).toBeDisabled();
+      await expect(
+        page.getByText(/平台还没发编号时，请选择送审版/)
+      ).toBeVisible();
       await page.getByLabel("许可证号", { exact: true }).fill("沪批 2026-08");
       await page.getByLabel("节目编号", { exact: true }).fill("节目 01");
       await save.click();

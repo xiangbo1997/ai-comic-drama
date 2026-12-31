@@ -63,6 +63,7 @@ import {
   applyVideoEditTimeline,
   videoEditTransitions,
   type VideoEditClip,
+  videoEditDuration,
 } from "@/lib/video-edit";
 import { createVideoEditDownloader } from "@/services/video-edit-import";
 import { videoEditTimelineData } from "@/services/video-edit";
@@ -416,6 +417,13 @@ export async function exportProjectVideo(
         narration: scene.narration,
       })),
       aiDisclosure: resolvedAiDisclosure ?? null,
+      durationSec: editTimeline
+        ? editTimeline.clips.reduce(
+            (total, clip) => total + videoEditDuration(clip),
+            0
+          )
+        : scenes.reduce((total, scene) => total + scene.duration, 0),
+      reviewEdition: directorOpening?.edition === "review",
     });
 
     // 检查是否有足够的内容可以导出。
@@ -775,7 +783,7 @@ export async function exportProjectVideo(
         } = await runWithGenerationSlot(`export:${task.id}`, () =>
           synthesizeVideoToPath(
             sceneMediaList,
-            exportOptions,
+            { ...exportOptions, contentId: task.id },
             (outputPath, plan) => {
               renderPlan = plan;
               return consumeVerifiedExport(
@@ -998,7 +1006,7 @@ async function processExportAsync(
     } = await runWithGenerationSlot(`export:${taskId}`, () =>
       synthesizeVideoToPath(
         scenes,
-        options,
+        { ...options, contentId: taskId },
         (outputPath, plan) => {
           renderPlan = plan;
           return consumeVerifiedExport(

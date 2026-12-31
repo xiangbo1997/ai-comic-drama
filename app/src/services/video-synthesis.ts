@@ -1,3 +1,4 @@
+import { aigcMetadataArgs } from "./video-synthesis/aigc-metadata";
 import { directorOpeningEvents } from "./video-synthesis/ass/director-opening";
 import type { FilmOpening } from "@/lib/director-film";
 import {
@@ -279,6 +280,8 @@ export interface ExportOptions {
    */
   aiDisclosure?: AiDisclosure;
   directorOpening?: FilmOpening;
+  /** 写进文件元数据的内容编号，导出时用任务编号 */
+  contentId?: string;
 }
 
 /**
@@ -372,9 +375,9 @@ function buildOutputEncodingArgs(
   format: "mp4" | "webm",
   bitrate: string,
   outputPath: string,
-  directorOpening: boolean
+  contentId?: string
 ): string[] {
-  const metadata = directorOpening ? ["-metadata", "AIGC=AI generated"] : [];
+  const metadata = aigcMetadataArgs(contentId);
   if (format === "webm") {
     return [
       "-c:v",
@@ -428,7 +431,7 @@ function buildOutputEncodingArgs(
     "128k",
     ...metadata,
     "-movflags",
-    directorOpening ? "+faststart+use_metadata_tags" : "+faststart",
+    "+faststart+use_metadata_tags",
     "-y",
     outputPath,
   ];
@@ -1745,7 +1748,7 @@ export async function synthesizeVideoToPath<T>(
           options.format,
           quality.bitrate,
           outputPath,
-          !!options.directorOpening
+          options.contentId
         )
       );
 
@@ -1851,7 +1854,7 @@ export async function synthesizeVideoToPath<T>(
           options.format,
           quality.bitrate,
           outputPath,
-          !!options.directorOpening
+          options.contentId
         )
       );
 

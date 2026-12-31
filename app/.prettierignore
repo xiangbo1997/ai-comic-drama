@@ -24,3 +24,4 @@ yarn.lock
 
 # shadcn/ui 组件（已格式化）
 src/components/ui/
+prisma/migrate/schema.snapshot.prisma

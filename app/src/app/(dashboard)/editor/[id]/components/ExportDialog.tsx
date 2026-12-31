@@ -58,6 +58,7 @@ function PublishPreflightSummary({
 export function ExportDialog({
   videoEditVersion,
   videoEditScope,
+  plannedDurationSec,
   isOpen,
   exportStatus,
   projectId,
@@ -190,6 +191,7 @@ export function ExportDialog({
               <ExportForm
                 videoEditVersion={videoEditVersion}
                 videoEditScope={videoEditScope}
+                plannedDurationSec={plannedDurationSec}
                 onExport={onExport}
                 onCancel={onClose}
                 initialSubtitleStyle={initialSubtitleStyle}

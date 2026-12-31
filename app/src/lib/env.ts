@@ -319,10 +319,9 @@ export function getObservabilityEnv(
 /**
  * 部署 commit 的文件兜底路径。
  *
- * 服务器上没有 git（代码靠 rsync 同步），拿不到 `git rev-parse`；systemd unit
- * 里也没有注入 GIT_COMMIT，于是 /api/health 的 commit 恒为 null，无法确认
- * 「重启后跑的到底是不是新代码」。deploy.sh 在 rsync 前把本地短 SHA 写进
- * app/.git-commit 一并推送，这里在 env 缺失时读它。
+ * systemd unit 里没有注入 GIT_COMMIT，工作区的 git 提交也不等于正在运行的构建，
+ * 需要另外确认「重启后跑的到底是不是新代码」。deploy.sh 发布时把提交号写进
+ * app/.git-commit，这里在 env 缺失时读它。
  */
 const GIT_COMMIT_FILE = "app/.git-commit";
 

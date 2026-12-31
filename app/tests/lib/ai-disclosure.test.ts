@@ -22,6 +22,7 @@ import {
   DISCLOSURE_MARGIN_RATIO,
   DISCLOSURE_TEXT_MAX_LEN,
   DISCLOSURE_FONT_SCALE_MIN,
+  DISCLOSURE_OPACITY_MIN,
   DISCLOSURE_FONT_SCALE_MAX,
   DISCLOSURE_HEAD_SEC_MAX,
 } from "@/lib/ai-disclosure";
@@ -94,8 +95,9 @@ describe("resolveAiDisclosure · 非法值一律回落默认（绝不因坏字�
       headSec: -10,
     });
     expect(low.fontScale).toBe(DISCLOSURE_FONT_SCALE_MIN);
-    expect(low.opacity).toBe(0);
-    expect(low.headSec).toBeGreaterThan(0);
+    expect(low.opacity).toBe(DISCLOSURE_OPACITY_MIN);
+    // 国标要求至少显示 2 秒
+    expect(low.headSec).toBe(2);
 
     const high = resolveAiDisclosure({
       fontScale: 99,

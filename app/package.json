@@ -16,6 +16,7 @@
     "db:seed:kling": "tsx prisma/seed.ts --only=kling",
     "docs:check": "node scripts/docs-check.mjs",
     "db:push": "node scripts/db-push.mjs",
+    "db:migrate": "node scripts/db-migrate.mjs",
     "db:generate": "prisma generate",
     "test": "vitest run",
     "test:watch": "vitest",

@@ -56,11 +56,11 @@ export function DirectorOpening({
         const data = await r.json();
         if (!ignore) {
           setForm(data);
-          const { title, licenseNo, approvalNo, programNo } = data;
-          onVerified?.(
-            filmOpening.safeParse({ title, licenseNo, approvalNo, programNo })
-              .success
-          );
+          const { version: _, ...opening } = data;
+          onVerified?.(filmOpening.safeParse(opening).success);
+          // 新作品还没有编号，先选中送审版，作者核对后保存才生效。
+          if (!opening.programNo && !opening.edition)
+            setForm({ ...data, edition: "review" });
         }
       })
       .catch(() => {
@@ -71,6 +71,14 @@ export function DirectorOpening({
       controller.abort();
     };
   }, [projectId, read, onVerified]);
+  const review = form?.edition === "review";
+  function change(patch: Partial<OpeningForm>) {
+    if (!form) return;
+    setForm({ ...form, ...patch });
+    setError("");
+    setSaved(false);
+    onVerified?.(false);
+  }
   const parsed =
     form &&
     filmOpening.safeParse({
@@ -78,6 +86,7 @@ export function DirectorOpening({
       licenseNo: form.licenseNo,
       approvalNo: form.approvalNo,
       programNo: form.programNo,
+      ...(review && { edition: "review" as const }),
     });
   async function save() {
     if (!form || !parsed?.success || offline || saving) return;
@@ -109,25 +118,50 @@ export function DirectorOpening({
     <section className="my-3 space-y-2 rounded-lg border border-zinc-700 p-3 text-sm">
       <strong>本集片头</strong>
       <p className="text-xs text-zinc-300">
-        许可证号和批准文件编号至少填一项，均由你提供。合成时自动添加 AI
-        生成提示和文件标识。
+        编号均由你提供，系统不会代填。合成时自动添加 AI 生成提示和文件标识。
       </p>
       {form ? (
         <>
+          <fieldset disabled={saving} className="grid gap-2 sm:grid-cols-2">
+            <legend className="mb-1">成片版本</legend>
+            {(
+              [
+                ["review", "送审版", "提交平台审核，还没有节目编号时使用"],
+                [undefined, "发布版", "审核通过后使用，须填写节目编号"],
+              ] as const
+            ).map(([edition, name, hint]) => (
+              <label
+                key={name}
+                className="flex min-h-11 items-start gap-2 rounded border border-zinc-700 p-2"
+              >
+                <input
+                  type="radio"
+                  name={`opening-edition-${projectId}`}
+                  aria-label={name}
+                  className="mt-1"
+                  checked={form.edition === edition}
+                  onChange={() => change({ edition })}
+                />
+                <span>
+                  {name}
+                  <span className="block text-xs text-zinc-300">{hint}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
           {fields.map(([field, name]) => (
             <label key={field} className="block">
               {name}
+              {field !== "title" && (field !== "programNo" || review)
+                ? "（没有可不填）"
+                : ""}
               <input
+                aria-label={name}
                 value={form[field] ?? ""}
                 maxLength={64}
                 disabled={saving}
                 className="mt-1 block min-h-10 w-full rounded bg-zinc-800 p-2 text-zinc-100"
-                onChange={(e) => {
-                  setForm({ ...form, [field]: e.target.value });
-                  setError("");
-                  setSaved(false);
-                  onVerified?.(false);
-                }}
+                onChange={(e) => change({ [field]: e.target.value })}
               />
             </label>
           ))}

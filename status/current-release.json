@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "deployedAt": "2026-12-31T15:19:03Z",
+  "commit": "6d577a3f41605dac919c7e7a152ebc01c06204f6",
+  "buildId": "FosoqrwgvIAayCGGdiLMj",
+  "schemaHash": "3d9dc35a86c66a9f1ba0359ea607f03a857b0bcbc2afffd63e617bb31681116f",
+  "services": [
+    {
+      "name": "ai-comic-drama",
+      "state": "active",
+      "restarts": 0,
+      "artifactSha256": null
+    },
+    {
+      "name": "ai-comic-asset-worker",
+      "state": "active",
+      "restarts": 0,
+      "artifactSha256": null
+    },
+    {
+      "name": "ai-comic-screenplay-worker",
+      "state": "active",
+      "restarts": 0,
+      "artifactSha256": null
+    }
+  ],
+  "healthCommit": "6d577a3f41605dac919c7e7a152ebc01c06204f6",
+  "rollbackDir": "/backup/ai-comic-6d577a3-before-20261231T151903Z",
+  "rollbackCommit": "00e95e0d1624345a62c4f2dd72109a376e9db63a",
+  "checks": {
+    "Build": "success",
+    "E2E Smoke (Playwright)": "success",
+    "Lint & Type Check": "success"
+  },
+  "openItems": [
+    "这一版发布时还没有发布清单，三个程序的摘要未记录，下次用 deploy.sh 发布后自动补上",
+    "PostgreSQL 集成测试和页面组件测试当时不在自动检查里，这一版没有结果",
+    "真实付费生成、真实支付退款和整集成片质量没有核对，见 docs/modules/15-backlog.md"
+  ]
+}
