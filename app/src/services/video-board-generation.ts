@@ -64,6 +64,7 @@ import {
   createVideoBoardCardPreflight,
   requireVideoBoardCardPreflight,
 } from "./video-board-card-preflight";
+import { unknownResultNotice } from "@/lib/billing";
 import { WritingHttpError } from "@/services/screenplay/errors";
 import {
   lockVideoBoard,
@@ -470,7 +471,10 @@ export async function listVideoBoardGenerations(
         status: r.status,
         duration: r.duration,
         cost: r.cost,
-        error: r.error,
+        error:
+          r.status === "UNKNOWN"
+            ? `${r.error ?? "视频任务结果不明。"}${unknownResultNotice(r.updatedAt)}`
+            : r.error,
         canResume: r.status === "UNKNOWN" && Boolean(r.upstreamTaskId),
         ...(r.status === "COMPLETED"
           ? { videoUrl: `/api/video-board-results/${r.id}/content` }

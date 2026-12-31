@@ -9,12 +9,14 @@
  */
 
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
 import {
   BookOpen,
   Coins,
   LayoutDashboard,
   Receipt,
+  Scale,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -23,6 +25,7 @@ import {
 } from "lucide-react";
 import type { UserRole } from "@prisma/client";
 
+import { adminFetch } from "@/lib/admin-client";
 import { cn } from "@/lib/utils";
 
 const navItems = [
@@ -30,6 +33,7 @@ const navItems = [
   { href: "/admin/users", label: "用户", icon: Users, exact: false },
   { href: "/admin/orders", label: "订单", icon: Receipt, exact: false },
   { href: "/admin/credits", label: "积分流水", icon: Coins, exact: false },
+  { href: "/admin/billing", label: "账单核对", icon: Scale, exact: false },
   {
     href: "/admin/writing-skills",
     label: "剧本内置 Skill",
@@ -49,6 +53,13 @@ export default function AdminShell({
   role: UserRole;
 }) {
   const pathname = usePathname();
+  // 结果不明超时等需要人工处理的账单，任何后台页面都能看到数量
+  const pendingBills = useQuery({
+    queryKey: ["admin-billing-count"],
+    queryFn: () =>
+      adminFetch<{ count: number }>("/api/admin/billing?view=count"),
+    refetchInterval: 5 * 60_000,
+  }).data?.count;
 
   return (
     <div className="container mx-auto flex flex-col gap-6 px-6 py-6 md:flex-row">
@@ -84,6 +95,14 @@ export default function AdminShell({
               >
                 <Icon size={16} />
                 {item.label}
+                {item.href === "/admin/billing" && !!pendingBills && (
+                  <span
+                    aria-label={`${pendingBills} 条待核对`}
+                    className="bg-destructive ml-auto rounded-full px-1.5 text-xs text-white"
+                  >
+                    {pendingBills}
+                  </span>
+                )}
               </Link>
             );
           })}
