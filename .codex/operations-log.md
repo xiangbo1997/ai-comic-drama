@@ -3961,3 +3961,9 @@ P0 接入分镜与画板、提交和重试预检，保存版本化连戏证据�
 - 生产 Web 构建成功，108 个页面，保留 12 条已有 Turbopack 动态文件追踪警告。剧本 worker 与素材 worker `--check` 通过，均 `noSubmissions=true`。发布前生产只读预检 active WritingJob=[]、近 15 分钟 GenerationTask=[]。
 - 正式工作区只读验证返回 `directorFinalRepair={jobId,finalReviewId,revisionId,issueId,mode}`、`nextWritingStep={revise,plan,global}`，导演 handoff 给出继续修正规划并复审。未创建任务、未扣预算、未修改正式作品。
 - 隔离 PostgreSQL 定向命令在共享测试容器上长时间无输出且连接均 idle，已手动中止，未将其记为通过。待提交后部署健康检查与回退包验证。
+
+## 2026-12-31 A-131/A-132 发布收尾
+- 提交 `e754a9ece4b6058400de8e4c6f8c2361a97c4e14` 已推送 `origin/develop`。
+- 标准 deploy.sh 因当前环境没有 `team-register-server` DNS/SSH 别名失败，未同步远端。按本机 systemd 布局完成等价切换，仅重启 Web 和剧本 worker，素材 worker 未重启。保留回退 `/backup/ai-comic-d79074a-before-20261231T080303Z`，本次记录 `/backup/ai-comic-e754a9-before-20261231T090200Z`。
+- 内网与公网健康均返回 e754a9，三个服务 active/running，NRestarts=0，发布后 error 日志为空。正式工作区只读保持版本118、预算65/300、无活动任务，终审自动修订入口和 handoff 均正常返回。
+- 未代作者点击继续、未调用真实模型、未修改正式作品。隔离 PostgreSQL 运行因共享容器长时间 idle 已中止，不能算集成套件通过。

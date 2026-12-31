@@ -3588,5 +3588,5 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 - [x] 增加终审引文匹配、版本绑定、无效引用和续写标记回归测试。
 - [x] 全量 Vitest 426 文件、4667 项通过（1 项跳过），类型、格式、ESLint、Web 构建、剧本/素材 worker 检查通过。
 - [x] 正式工作区只读回归返回 `directorFinalRepair`，下一步为 `revise / plan / global`，未修改作品或调用模型。
-- [ ] 提交、推送并部署，发布后核对健康接口、三项服务和工作区只读状态。
+- [x] 提交、推送并部署，发布后核对健康接口、三项服务和工作区只读状态。
 - [ ] 浏览器和真实创作对话由作者自行验收，不代作者发送续写或消费模型预算。

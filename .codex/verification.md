@@ -5068,3 +5068,14 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 本机和公网 `/api/health` 均返回 `e95859d658bb98aabda23f747983178769f79ee0`。Web、剧本 worker、资产 worker 均为 `active`，`NRestarts=0`。
 - 使用服务相同的 `.env.local` 重新执行 `screenplay-worker.cjs --check` 与 `asset-worker.cjs --check`，均返回 `noSubmissions: true`。只读预检仍确认无活动写作任务和近期生成任务。
 - 发布后未修改正式作品、未代作者重试模型请求。下一步由作者刷新原会话，按页面的“重试独立读演并继续”入口自行验收真实模型回执。
+
+## 2026-12-31 A-131/A-132 终审自动修订入口发布验证
+
+- 根因已修复：任务快照脱敏投影保留 `auto` 与 `directorContinuation` 布尔标记，终审门禁同时核对规划版本、结果版本、运行代数、版本增量、当前引文和自动修法。原稿、终审报告、历史任务及读演/制作/金额/事实待核事项继续保留。
+- 验证通过：全量 Vitest 426 个文件、4667 项通过，1 项跳过。`pnpm type-check`、`pnpm format:check`、`pnpm lint`、`git diff --check` 通过。Lint 仅保留既有 `src/services/screenplay/research.ts:266` 未使用参数警告，无错误。
+- 生产构建通过：Next.js 生成 108 个页面，构建 ID `XAoMGmS1JoVPyr2_yLosL`。保留项目既有 12 条 Turbopack 动态文件追踪警告。剧本 worker 与素材 worker `--check` 均通过并报告 `noSubmissions=true`，素材检查显示已有队列 5 条，未提交新任务。
+- PostgreSQL 集成回归尝试使用本机隔离容器 `ai_comic_verify_step1`，运行约 6 分钟无输出，连接均为 idle，已主动中止，未把该套件记为通过，也未触碰生产库。
+- 发布前只读预检：`WritingJob` 活动任务为空，近 15 分钟 `GenerationTask` 为空。未修改正式作品、预算或审核记录。
+- 部署脚本的 `team-register-server` SSH 别名无法解析，未通过该别名同步。按本机 systemd 生产布局完成等价安全切换，仅重启 Web 和剧本 worker，素材 worker 保持原进程。上一版回退路径 `/backup/ai-comic-d79074a-before-20261231T080303Z`，本次发布记录 `/backup/ai-comic-e754a9-before-20261231T090200Z`。
+- 发布后内网与公网 `/api/health` 均 HTTP 200、`ok=true`、commit `e754a9ece4b6058400de8e4c6f8c2361a97c4e14`。Web、剧本 worker、素材 worker 均 `active/running`，`NRestarts=0`，发布后三项服务 error 日志为空。
+- 发布后只读回查正式工作区 `cmy8tw8b30003u3320az1ayl3`：版本 118、预算 65/300、无活动任务，`directorFinalRepair` 绑定 `QC-12ca1eddca7a`，下一步为 `revise / plan / global`，导演 handoff 明确“先修正规划，再自动复审并重新进行全剧终审”。没有替作者点击继续或调用真实模型。
