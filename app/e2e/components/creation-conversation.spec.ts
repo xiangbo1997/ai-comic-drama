@@ -2722,7 +2722,7 @@ for (const width of [375, 1440])
       await expect(stop).toBeDisabled();
       finish();
       await expect(
-        panel.getByRole("button", { name: "继续完成单集剧本" })
+        panel.getByRole("button", { name: "继续", exact: true })
       ).toBeEnabled();
       await page.reload();
       await expect(panel).toContainText("尚未重新调用");
@@ -2807,7 +2807,8 @@ for (const reuse of [false, true])
         await page.goto("/creation-conversation.html");
         const panel = page.getByRole("region", { name: "剧本进度与选择" });
         const action = panel.getByRole("button", {
-          name: reuse ? "保存已返回的正文并复审" : "按上限重修正文并继续",
+          name: "继续",
+          exact: true,
         });
         await expect(action).toBeEnabled();
         await expect(action).toBeInViewport({ ratio: 1 });
@@ -2820,7 +2821,7 @@ for (const reuse of [false, true])
         await action.click();
         await expect(
           panel.getByRole("button", {
-            name: reuse ? "正在提交已返回的正文…" : "正在提交正文修订…",
+            name: "正在继续…",
           })
         ).toBeDisabled();
         finish();
@@ -2918,7 +2919,8 @@ for (const width of [375, 1440])
       await page.goto("/creation-conversation.html");
       const panel = page.getByRole("region", { name: "剧本进度与选择" });
       const button = (name: string) => panel.getByRole("button", { name });
-      const restore = button("恢复已返回的审核报告");
+      const restore = panel.getByRole("button", { name: "继续", exact: true });
+      await expect(panel).toContainText("接下来保存已返回的审核报告");
       await expect(restore).toBeInViewport({ ratio: 1 });
       await expect(panel).toContainText("不使用文字调用");
       await expect(panel).not.toContainText("文字模型可能计费");
@@ -2928,13 +2930,15 @@ for (const width of [375, 1440])
       await expect(restore).toBeEnabled();
       expect(posts).toBe(0);
       await restore.click();
-      await expect(button("正在核验并恢复审核报告…")).toBeDisabled();
+      await expect(button("正在继续…")).toBeDisabled();
       finish();
-      await expect(button("开始全剧终审")).toBeEnabled();
+      await expect(restore).toBeEnabled();
+      await expect(panel).toContainText("接下来检查全剧");
       await expect(panel).toContainText("全剧终审另用 1 次文字调用");
       await page.reload();
-      await expect(button("开始全剧终审")).toBeEnabled();
-      await expect(restore).toHaveCount(0);
+      await expect(restore).toBeEnabled();
+      await expect(panel).toContainText("接下来检查全剧");
+      await expect(panel).not.toContainText("接下来保存已返回");
       expect(posts).toBe(1);
     }
   );

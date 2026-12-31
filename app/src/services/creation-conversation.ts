@@ -1,3 +1,4 @@
+import { WRITING_STOP_REASONS } from "@/lib/screenplay/stop-reason";
 import { writingEpisodeKeys } from "./screenplay/episode-keys";
 import { scriptHighlight } from "@/lib/screenplay/script-highlight";
 import { storyCraft } from "@/lib/screenplay/authoring";
@@ -7275,6 +7276,7 @@ async function currentWritingNotice(
   sessionId?: string
 ) {
   let notice = await canvasWritingNotice(userId, run, draft, rows);
+  if (notice) notice = describeWritingNotice(notice, draft);
   if (notice && writingFullyReviewed(draft)) {
     try {
       const production = await getProductionState(userId, run, draft);
@@ -7307,9 +7309,69 @@ async function currentWritingNotice(
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
-  return previous
-    ? canvasWritingNotice(userId, run, draft, [previous])
-    : notice;
+  if (!previous) return notice;
+  const chosen = await canvasWritingNotice(userId, run, draft, [previous]);
+  return chosen && describeWritingNotice(chosen, draft);
+}
+// 只读当前保存的稿件。候选和已返回但未保存的内容不算成果。
+export function savedWriting(
+  draft: WritingSnapshot
+): AgentWritingNotice["saved"] {
+  const { saved, total } = scriptStatus(draft);
+  const href = (stage: string) =>
+    `/screenplays/${encodeURIComponent(draft.id)}?stage=${stage}`;
+  if (saved)
+    return {
+      text: `已写好 ${saved}/${total} 集正文`,
+      link: "看正文",
+      href: href("script"),
+    };
+  const kinds = (["skeleton", "plan", "outline", "beats"] as const).filter(
+    (kind) =>
+      draft.artifacts.some(
+        (a) => a.kind === kind && a.revisionId && !a.stale && a.text.trim()
+      )
+  );
+  return kinds.length
+    ? {
+        text: "已写好" + kinds.map((kind) => writingNames[kind]).join("、"),
+        link: "查看已写内容",
+        href: href(writingStage(kinds.at(-1)!)),
+      }
+    : undefined;
+}
+
+/** 进度卡先给成果，再给下一步，停下时带上原因。不改变操作请求。 */
+function describeWritingNotice(
+  notice: AgentWritingNotice,
+  draft: WritingSnapshot
+): AgentWritingNotice {
+  const stop = draft.jobs[0]?.stop;
+  // 作者之后改过稿或核对过未知调用时，旧原因不再适用。
+  const current =
+    stop &&
+    stop.code !== "completed" &&
+    !notice.running &&
+    (draft.status !== "paused" ||
+      ["author_paused", "candidate", "changed"].includes(stop.code));
+  const next =
+    notice.request?.action === "resume"
+      ? nextWritingStep(writingWorkflowSnapshot(draft))
+      : null;
+  const saved = savedWriting(draft);
+  return {
+    ...notice,
+    ...(saved && { saved }),
+    ...(next && { nextOperation: writingOperation(next) }),
+    ...(current && {
+      stopReason:
+        (stop.stage === "final_review"
+          ? "全剧终审"
+          : (writingNames[stop.stage as keyof typeof writingNames] ?? "写作")) +
+        "，" +
+        WRITING_STOP_REASONS[stop.code],
+    }),
+  };
 }
 function matchesWritingRequest(
   notice: AgentWritingNotice | undefined,

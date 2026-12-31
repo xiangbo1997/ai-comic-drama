@@ -28,7 +28,7 @@ pnpm ci               # Full CI: type-check + lint + format:check + test + build
 
 ## Tech Stack
 
-- **Framework**: Next.js 16 (App Router), TypeScript 5, Node.js 20, pnpm 8
+- **Framework**: Next.js 16 (App Router), TypeScript 5, Node.js 22, pnpm 10
 - **UI**: Tailwind CSS v4 + Radix UI + shadcn/ui, lucide-react icons
 - **State**: TanStack React Query v5 (server) + Zustand v5 (client)
 - **Auth**: NextAuth.js v5 (beta)
@@ -91,6 +91,10 @@ Browser → Next.js App Router → API Routes
     → External AI APIs
     → Cloudflare R2 / 本地盘降级
 ```
+
+## 创作智能体
+
+改创作智能体或剧本写作前，先读 `docs/创作Agent-完整开发说明 (3).md`。第 17 节是开发与部署手册。大功能先改文档再写代码，小 bug 可以直接改。
 
 ## Key Patterns
 

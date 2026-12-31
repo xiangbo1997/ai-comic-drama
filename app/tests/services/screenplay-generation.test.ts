@@ -1022,6 +1022,25 @@ it("结构稿继续下一阶段时保留未知审核的待核事项和空维度"
   expect(preflightWritingGeneration(ctx).system).toContain(
     "carryForward 为上游待核事项"
   );
+
+  // A-154 审核通过时留下的小意见也带进下一步。P1 不会这样放过。
+  const minor = {
+    ...upstream.review.issues[0],
+    status: "FIX_REQUIRED" as const,
+    followUp: undefined,
+    priority: "P3" as const,
+    message: "门牌可以更具体",
+  };
+  upstream.review.status = "pass";
+  upstream.review.issues = [
+    minor,
+    { ...minor, priority: "P1", severity: "warning", message: "不该带入" },
+  ];
+  const carried = JSON.stringify(
+    preflightWritingGeneration(ctx).built.payload.carryForward
+  );
+  expect(carried).toContain("门牌可以更具体");
+  expect(carried).not.toContain("不该带入");
 });
 it.each([
   ["plan", craftPlan],
@@ -4147,6 +4166,66 @@ it("A-71 多集、长篇、分阶段配置、并行备选和已有稿保留完�
   expect(compactEpisodeStep({ ...ctx, skeletonOptionCount: 2 })).toBe(false);
   expect(compactEpisodeStep({ ...ctx, artifacts: [artifact()] })).toBe(false);
   expect(compactEpisodeStep({ ...ctx, target: artifact() })).toBe(false);
+});
+it("A-155 A-156 已有单集作品骨架通过后才合写规划、大纲和节拍", () => {
+  const ctx = staged("plan");
+  ctx.action = "plan";
+  ctx.units = [];
+  ctx.settings.specification = {
+    medium: "short_drama",
+    episodeCount: 1,
+    targetEpisodeSeconds: 120,
+  };
+  const skeleton = ctx.artifacts[0];
+  expect(compactEpisodeStep(ctx)).toBe(true);
+  for (const change of [
+    { locked: true },
+    { stale: true },
+    { review: null },
+    { review: { ...skeleton.review!, status: "needs_review" as const } },
+  ])
+    expect(
+      compactEpisodeStep({ ...ctx, artifacts: [{ ...skeleton, ...change }] })
+    ).toBe(false);
+  // 已有任何一份规划、大纲或节拍时不合写，避免覆盖。
+  for (const kind of ["plan", "outline", "beats"] as const)
+    expect(
+      compactEpisodeStep({
+        ...ctx,
+        artifacts: [skeleton, { ...artifact(), kind }],
+      })
+    ).toBe(false);
+  expect(compactEpisodeStep({ ...ctx, separateEpisodeSteps: true })).toBe(
+    false
+  );
+  expect(
+    compactEpisodeStep({
+      ...ctx,
+      settings: {
+        ...ctx.settings,
+        specification: {
+          medium: "short_drama",
+          episodeCount: 2,
+          targetEpisodeSeconds: 120,
+        },
+      },
+    })
+  ).toBe(false);
+  // 合审只针对同一次合写、还没审过的三份稿。
+  const bundle = (["plan", "outline", "beats"] as const).map((kind) => ({
+    ...artifact(),
+    kind,
+    episodeBundleId: "job",
+  }));
+  const review = {
+    ...ctx,
+    action: "review" as const,
+    target: bundle[0],
+    artifacts: [skeleton, ...bundle],
+  };
+  expect(compactEpisodeStep(review)).toBe(true);
+  bundle[2].review = skeleton.review;
+  expect(compactEpisodeStep(review)).toBe(false);
 });
 it.each(["新版", "平局", "额度不足", "换办法"] as const)(
   "A-45 两稿匿名换序且比较之前核对额度 · %s",
