@@ -5,18 +5,28 @@ import { redirect } from "next/navigation";
 export default async function AssetCreationPage({
   searchParams,
 }: {
-  searchParams: Promise<{ kind?: string; assetId?: string }>;
+  searchParams: Promise<{
+    kind?: string;
+    assetId?: string;
+    storyboard?: string;
+  }>;
 }) {
-  const [session, { kind, assetId }] = await Promise.all([
+  const [session, { kind, assetId, storyboard }] = await Promise.all([
     auth(),
     searchParams,
   ]);
-  if (!session?.user?.id) redirect("/login?callbackUrl=%2Fasset-creation");
+  if (!session?.user?.id)
+    redirect(
+      `/login?callbackUrl=${encodeURIComponent(storyboard ? `/asset-creation?${new URLSearchParams({ storyboard })}` : "/asset-creation")}`
+    );
   return (
     <AssetCreationWorkspace
       userId={session.user.id}
       initialKind={kind}
       initialAssetId={assetId}
+      initialStoryboard={
+        typeof storyboard === "string" ? storyboard : undefined
+      }
     />
   );
 }

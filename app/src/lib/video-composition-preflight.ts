@@ -99,7 +99,9 @@ export function videoBoardInputBlockers(
         "CONTINUITY_INVALID",
         `${card.title}：${message}`,
         shotId,
-        "核对本镜与前镜的连戏依据并保存"
+        message.includes("连戏待确认")
+          ? "补齐依据，或在生成时确认按当前提示词继续"
+          : "核对本镜与前镜的连戏依据并保存"
       )
     );
   }

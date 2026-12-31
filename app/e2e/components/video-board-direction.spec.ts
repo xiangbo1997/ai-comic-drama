@@ -426,7 +426,7 @@ for (const width of [375, 1440]) {
 
 for (const width of [375, 1440]) {
   test(
-    "导演交接 " + width + " 缺证禁发、补齐后放行、冲突阻断且刷新保留",
+    "导演交接 " + width + " 缺证须作者确认、补齐后放行、冲突阻断且刷新保留",
     async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       const { state } = await mockDirectorBoard(page, true);
@@ -472,7 +472,17 @@ for (const width of [375, 1440]) {
         name: "生成本卡视频",
         exact: true,
       });
-      await expect(button).toBeDisabled();
+      // 依据不足时可以提交，但要作者确认。取消确认不会下单。
+      await expect(
+        page.getByText("镜的站位和机位还没核对", { exact: false })
+      ).toBeVisible();
+      page.once("dialog", (dialog) => {
+        expect(dialog.message()).toContain("连戏待确认");
+        void dialog.dismiss();
+      });
+      await button.click();
+      await expect(button).toBeEnabled();
+      expect(state().generated).toBe(0);
       const panel = page.locator("details").filter({
         has: page
           .locator("summary")

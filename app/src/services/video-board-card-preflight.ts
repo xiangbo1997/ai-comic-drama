@@ -13,7 +13,11 @@ import { getUserVideoConfig } from "@/lib/ai-config";
 import { prisma } from "@/lib/prisma";
 import { getVideoTierCosts } from "@/lib/system-config";
 import type { VideoBoardCard } from "@/lib/video-board";
-import { continuityBlockers } from "@/lib/video-board-continuity";
+import {
+  continuityBlockers,
+  continuityGates,
+  type ContinuityGate,
+} from "@/lib/video-board-continuity";
 import { videoBoardInputCheck } from "@/lib/video-board-generation";
 import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
 import {
@@ -32,11 +36,15 @@ export function createVideoBoardCardPreflight(
   cards: readonly VideoBoardCard[],
   defaultConfigId?: string,
   projectId?: string,
-  selectedCards: readonly VideoBoardCard[] = cards
+  selectedCards: readonly VideoBoardCard[] = cards,
+  acceptPending = false
 ) {
   // 按原顺序保留未选中的前镜作为证据，阻断理由只归属实际受影响的卡。
   let evidence: ReturnType<typeof readMusePilotEvidence> | undefined;
-  const continuity = continuityBlockers(cards);
+  const continuity = continuityBlockers(cards, true, acceptPending);
+  const accepted = acceptPending
+    ? continuityGates(cards)
+    : new Map<string, ContinuityGate>();
   const models = new Map<
     string | undefined,
     ReturnType<typeof getUserVideoConfig>
@@ -116,7 +124,15 @@ export function createVideoBoardCardPreflight(
         error instanceof Error ? error.message : "请重新核对参考素材"
       );
     }
-    if (config.protocol === "muse2api" && isMuseV2PilotCard(card)) {
+    // 逐镜对白和定妆复核以导演稿为依据。没有导演稿，或作者已确认依据不足时，按卡片正文生成。
+    const verifyPlan =
+      card.direction?.shots.some((shot) => shot.continuityPlan) &&
+      !accepted.get(card.id)?.pending.length;
+    if (
+      config.protocol === "muse2api" &&
+      isMuseV2PilotCard(card) &&
+      verifyPlan
+    ) {
       try {
         const verified = projectId
           ? await (evidence ??= readMusePilotEvidence(

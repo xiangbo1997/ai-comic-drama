@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { readWritingDocx } from "@/lib/screenplay/reference-import";
+import { storyboardAssetsHref } from "@/lib/assets/saved-storyboard";
 import {
   downloadableTimedDocument,
   portableTimedDocument,
@@ -1756,6 +1757,16 @@ function BoardEditor({
                             ? "保存并进入本集制作"
                             : "进入本集制作"}
                       </button>
+                    )}
+                    {board && !!version && !dirty && !sourceChanged && (
+                      <Link
+                        className={button}
+                        href={storyboardAssetsHref(
+                          `/storyboards${currentLink.search}`
+                        )}
+                      >
+                        制作本集素材
+                      </Link>
                     )}
                     {canGenerateSelected && dirty && (
                       <button

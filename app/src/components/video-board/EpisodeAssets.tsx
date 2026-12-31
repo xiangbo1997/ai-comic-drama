@@ -19,6 +19,8 @@ import type {
   VideoBoardCard,
   VideoBoardReference,
 } from "@/lib/video-board";
+import { assetNameKey } from "@/lib/video-board-import-assets";
+import { storyboardAssetsHref } from "@/lib/assets/saved-storyboard";
 import type { VideoBoardReferenceCandidate } from "@/lib/video-board-references";
 import {
   boardReferenceImageHref,
@@ -37,6 +39,7 @@ export function EpisodeAssets({
   items,
   candidates,
   projectId,
+  storyboardHref,
   card,
   cards,
   onActivate,
@@ -50,6 +53,7 @@ export function EpisodeAssets({
   items: VideoBoardReference[];
   candidates: VideoBoardReferenceCandidate[];
   projectId: string;
+  storyboardHref?: string;
   card: VideoBoardCard;
   cards: VideoBoardCard[];
   onActivate: (id: string) => void;
@@ -75,16 +79,14 @@ export function EpisodeAssets({
         .includes(query.toLowerCase().trim())
   );
   const attached = new Set(card.references.map(referenceKey));
-  const normalize = (name: string) =>
-    name.normalize("NFKC").trim().toLowerCase();
   const notes = warnings.filter(
     (w) =>
       w.cardId === card.id &&
       !card.references.some(
         (ref) =>
           ref.type === "image" &&
-          ref.kind === w.kind &&
-          normalize(ref.name) === normalize(w.name)
+          ref.kind &&
+          assetNameKey({ kind: ref.kind, name: ref.name }) === assetNameKey(w)
       )
   );
   return (
@@ -234,6 +236,16 @@ export function EpisodeAssets({
           <summary className="cursor-pointer text-amber-600 dark:text-amber-300">
             本段导入时待核对 · {notes.length}
           </summary>
+          {storyboardHref?.startsWith("/storyboards?") && (
+            <a
+              target="_blank"
+              rel="noreferrer"
+              href={storyboardAssetsHref(storyboardHref)}
+              className="text-primary my-2 block underline underline-offset-4"
+            >
+              批量制作本集素材，完成后回来刷新素材
+            </a>
+          )}
           {notes.map((note, i) => (
             <a
               key={i}

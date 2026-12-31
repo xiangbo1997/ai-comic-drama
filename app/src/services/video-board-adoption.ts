@@ -2,8 +2,14 @@ import { directorEdit } from "@/lib/director-edit";
 import type { Prisma } from "@prisma/client";
 import { authorizedMachineReview } from "./director-automation";
 import { replaceQualityClip, type QualityReview } from "@/lib/video-quality";
-import { videoBoardDocumentSchema } from "@/lib/video-board";
 import {
+  videoBoardDocumentSchema,
+  type VideoBoardCard,
+} from "@/lib/video-board";
+import { timedDocumentSchema } from "@/lib/timed-storyboard";
+import { storyboardSubtitle } from "@/lib/video-board-file";
+import {
+  readEpisodeSource,
   readVideoBoardRow,
   videoBoardCardInputHash,
 } from "./video-board-store";
@@ -23,6 +29,25 @@ import { readVideoBoardResult } from "./video-board-generation";
 import { videoEditTimelineData } from "./video-edit";
 import { lockVideoBoard, requireVideoBoardProject } from "./video-board-store";
 const execute = promisify(execFile);
+
+/** 取本卡对应原镜的台词，作者改过正文或换了来源时不猜。 */
+async function cardSubtitle(
+  db: Prisma.TransactionClient,
+  userId: string,
+  projectId: string,
+  card: VideoBoardCard
+) {
+  if (!card.shotSources?.length) return "";
+  const source = await readEpisodeSource(userId, projectId, db);
+  const row =
+    source &&
+    (await db.timedStoryboardRevision.findFirst({
+      where: { userId, id: source.revisionId, scope: source.scope },
+      select: { document: true },
+    }));
+  const document = timedDocumentSchema.safeParse(row?.document);
+  return document.success ? storyboardSubtitle(document.data, card) : "";
+}
 export const videoBoardAdoptSchema = z
   .object({
     operationId: z.string().min(1).max(160),
@@ -209,6 +234,9 @@ export async function adoptVideoBoardResult(
         .filter((c) => !remove.has(c))
         .map((c) => ({ ...c, clipId: c.clipId ?? `scene:${c.sceneId}` }));
       const clipId = `card:${result.id}`;
+      const subtitleText = director
+        ? ""
+        : await cardSubtitle(db, userId, projectId, result.snapshot.card);
       const clip = videoEditClipSchema.parse({
         clipId,
         cardId: result.cardId,
@@ -226,7 +254,13 @@ export async function adoptVideoBoardResult(
         speed: 1,
         ...(director
           ? directorEdit(result.snapshot.card, duration)
-          : { endMs: duration, dialogue: null, narration: null }),
+          : {
+              endMs: duration,
+              dialogue: null,
+              narration: null,
+              // 供应商未必逐字照念，台词先作为可改的字幕带入，不当成已核实的对白。
+              ...(subtitleText && { subtitleText }),
+            }),
         hasEmbeddedAudio:
           probe.streams?.some((s) => s.codec_type === "audio") ?? false,
       });

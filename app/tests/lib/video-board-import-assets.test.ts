@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { AssetSetMember } from "@/lib/assets/sets";
-import { emptyTimedDocument, parseBoardTable } from "@/lib/timed-storyboard";
-import { storyboardVideoCards } from "@/lib/video-board-file";
 import {
+  buildTimedEpisode,
+  emptyTimedDocument,
+  parseBoardTable,
+  parseTraditionalScript,
+  timedDefaults,
+} from "@/lib/timed-storyboard";
+import {
+  storyboardSubtitle,
+  storyboardVideoCards,
+} from "@/lib/video-board-file";
+import {
+  linkMissingAssets,
   linkStoryboardFileAssets,
   videoBoardAssetRequests,
 } from "@/lib/video-board-import-assets";
@@ -233,4 +243,71 @@ describe("分镜导入关联已审素材", () => {
       linkStoryboardFileAssets(boards, cards.slice(1), catalog)
     ).toThrow("制作段与片段数量不一致");
   });
+});
+
+describe("后补素材关联", () => {
+  it("只补缺的素材，场景忽略时段，同名多份和已有图片都不动", () => {
+    const { cards, catalog } = fixture();
+    const missing = [
+      { cardId: cards[0].id, kind: "character", name: "叶禾", message: "缺" },
+      {
+        cardId: cards[0].id,
+        kind: "location",
+        name: "夜 内 旧戏院",
+        message: "缺",
+      },
+      { cardId: cards[1].id, kind: "character", name: "叶禾", message: "缺" },
+      { cardId: cards[1].id, kind: "prop", name: "不存在", message: "缺" },
+    ] as const;
+    const first = linkMissingAssets(cards, [...missing], catalog);
+    expect(first.added).toBe(3);
+    expect(first.cards[0].references.map((ref) => ref.name)).toEqual([
+      "叶禾",
+      "旧戏院",
+    ]);
+    expect(first.cards[0].prompt).toBe(cards[0].prompt);
+    const again = linkMissingAssets(first.cards, [...missing], catalog);
+    expect(again.added).toBe(0);
+    expect(again.cards[0]).toBe(first.cards[0]);
+    const twice = [
+      ...catalog,
+      { ...asset("character", "叶禾"), assetId: "another" },
+    ];
+    expect(linkMissingAssets(cards, [missing[0]], twice).added).toBe(0);
+  });
+});
+
+it("规则分镜的作者提醒和重复动作不进入视频提示词", () => {
+  const board = buildTimedEpisode(
+    parseTraditionalScript(
+      "第1集\n1-1 夜 内 旧戏院\n出场人物：叶禾\n△叶禾推开门。\n叶禾：有人吗？"
+    ).episodes[0],
+    timedDefaults
+  );
+  const [card] = storyboardVideoCards(
+    { ...emptyTimedDocument, boards: [board] },
+    { duration: 5, aspectRatio: "9:16" }
+  );
+  expect(card.prompt.match(/叶禾推开门。/gu)?.length).toBeLessThanOrEqual(2);
+  expect(card.prompt).toContain("固定机位");
+  expect(card.prompt).not.toMatch(/待导演稿|变光须由|以本场起始状态|static/u);
+});
+
+it("采用视频时带入本卡原镜台词，正文删掉的不带", () => {
+  const board = buildTimedEpisode(
+    parseTraditionalScript(
+      "第1集\n1-1 夜 内 旧戏院\n出场人物：叶禾、陈叔\n△叶禾推开门。\n叶禾：有人吗？\n陈叔（回头）：你来晚了。"
+    ).episodes[0],
+    timedDefaults
+  );
+  const document = { ...emptyTimedDocument, boards: [board] };
+  const cards = storyboardVideoCards(document, {
+    duration: 5,
+    aspectRatio: "9:16",
+  });
+  const all = cards.map((card) => storyboardSubtitle(document, card));
+  expect(all.join("\n")).toBe("有人吗？\n你来晚了。");
+  expect(storyboardSubtitle(document, { ...cards[0], prompt: "只看门" })).toBe(
+    ""
+  );
 });
