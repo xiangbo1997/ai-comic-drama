@@ -1,5 +1,6 @@
 import {
   currentReview,
+  writingUpstreamReady,
   writingReviewMatchesArtifact,
   writingProgress,
   hasCurrentFinalReview,
@@ -88,7 +89,7 @@ export function creationRequirementsStep(
     const skeleton = artifacts.find((a) => a.kind === "skeleton");
     const plan = artifacts.find((a) => a.kind === "plan");
     if (skeleton && currentReview(skeleton)) {
-      if (!plan || !currentReview(plan))
+      if (!plan || !writingUpstreamReady(plan))
         return {
           state: "plan",
           text: plan
@@ -98,7 +99,9 @@ export function creationRequirementsStep(
       if (!writingProgress(snapshot).reviewComplete)
         return {
           state: "script",
-          text: "全剧规划已通过审核。下一步核对分集大纲、节拍与正文。",
+          text: currentReview(plan)
+            ? "全剧规划已通过审核。下一步核对分集大纲、节拍与正文。"
+            : "全剧规划已保存，待核事项随稿进入分集写作。",
         };
       return {
         state: "review",

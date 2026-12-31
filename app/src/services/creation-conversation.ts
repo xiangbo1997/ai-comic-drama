@@ -6599,6 +6599,66 @@ async function canvasWritingNotice(
           },
     };
   }
+  const carry = draft.directorCarryForward;
+  const pending =
+    carry &&
+    artifacts.find(
+      (a) =>
+        a.revisionId === carry.revisionId && a.review?.id === carry.reviewId
+    );
+  if (
+    carry &&
+    pending?.review?.id &&
+    next &&
+    ["outline", "beats", "script"].includes(next.action)
+  ) {
+    const problem = available(1);
+    const nextName = writingNames[next.artifactKind];
+    const report = pending.review;
+    const advice = report.issues.find(
+      (i) => i.followUp === "readthrough" && i.proposedChange.trim()
+    )?.proposedChange;
+    return {
+      stage: writingStage(next.artifactKind),
+      title:
+        (run.brief.episodeCount === 1
+          ? "单集"
+          : run.brief.episodeCount + " 集") + "剧本待继续",
+      continueStage: nextName,
+      text:
+        problem ||
+        [
+          writingNames[pending.kind] +
+            "已保存，待核事项将带入" +
+            nextName +
+            "。",
+          advice && "导演建议" + advice,
+          "继续后按已有预算" + writingOperation(next) + "并自动复审。",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      issues: [
+        ...noticeIssues(report.issues),
+        ...report.dimensions
+          .filter(
+            (d) =>
+              d.status === "INSUFFICIENT_EVIDENCE" &&
+              !report.issues.some((i) => i.dimensionKey === d.key)
+          )
+          .map((d) => ({
+            label: "后续核对",
+            message: d.label + "缺少本版可定位的引文，保留待核。",
+          })),
+      ],
+      request: problem
+        ? undefined
+        : {
+            ...base,
+            action: "resume",
+            ...carry,
+          },
+    };
+  }
   if (!next && skeleton?.evidencePending && skeleton.review)
     return {
       stage: "skeleton",
@@ -6690,7 +6750,7 @@ async function canvasWritingNotice(
       text: [
         pending[0]?.message,
         pending[0]?.proposedChange,
-        "已保留各版稿件。请在剧本页核对并调整情节后继续，不会重复审核同一稿。",
+        "已保留各版稿件。可以在这里和导演讨论新的改法，不会重复审核同一稿。",
       ]
         .filter(Boolean)
         .join(" "),
@@ -8328,8 +8388,9 @@ export async function readCreationConversation(
                 "已保存，请核对下方的审核进度。",
               intent: { command: "screenplay" },
             }
-          : writingSnapshot.directorStructureCheck &&
-              writingNotice.continueStage
+          : writingNotice.continueStage &&
+              (writingSnapshot.directorStructureCheck ||
+                writingSnapshot.directorCarryForward)
             ? {
                 text: "已保存当前稿和审核，待核事项可留到后续处理。",
                 intent: { command: "screenplay" },
@@ -8551,12 +8612,15 @@ export async function readCreationConversation(
         !text ||
         !(writingNotice?.draftRepair || writingNotice?.continueStage) ||
         (writingSnapshot?.directorDraftRepair?.jobId ??
-          writingSnapshot?.directorStructureCheck?.jobId) !== job.id
+          writingSnapshot?.directorStructureCheck?.jobId ??
+          writingSnapshot?.directorCarryForward?.jobId) !== job.id
       )
         return true;
       if (
         r.createdAt.getTime() >= Date.parse(job.createdAt) &&
-        text.includes("审核还缺少可核对的依据。已保留稿件")
+        (text.includes("审核还缺少可核对的依据。已保留稿件") ||
+          (text.startsWith(writingNames[job.artifactKind] + "的“") &&
+            text.endsWith("请打开本版审核查看详情。")))
       )
         return false;
       // 同次写作中已按该意见改过稿，不能再把上一稿“无法定位”的提示当作当前阻塞。

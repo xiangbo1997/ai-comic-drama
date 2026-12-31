@@ -946,6 +946,81 @@ function staged(
     });
   return ctx;
 }
+it("结构稿继续下一阶段时保留未知审核的待核事项和空维度", () => {
+  const ctx = staged("outline");
+  const upstream = ctx.artifacts.find((a) => a.kind === "plan")!;
+  upstream.directorCarryReviewId = "plan-review";
+  upstream.review = {
+    id: "plan-review",
+    status: "unknown",
+    contentHash: upstream.contentHash,
+    dependenciesHash: upstream.dependenciesHash,
+    createdAt: "",
+    model: "test",
+    readManifest: [
+      { id: upstream.revisionId, hash: upstream.contentHash, scope: "full" },
+    ],
+    summary: "保留待核事项",
+    dimensions: [
+      {
+        key: "completeness",
+        label: "故事完整性",
+        status: "INSUFFICIENT_EVIDENCE",
+        score: null,
+        reason: "缺少可定位的完整性依据",
+        evidence: [],
+      },
+    ],
+    issues: [
+      {
+        dimensionKey: "finance",
+        status: "VERIFY_REQUIRED",
+        severity: "suggestion",
+        location: "现金",
+        message: "金额和来源留待核对。",
+        evidence: "现金",
+        proposedChange: "保留虚构设定，不补现实金额。",
+        followUp: "production",
+      },
+    ],
+    quality: {
+      protocol: 2,
+      version: 1,
+      revisionId: upstream.revisionId,
+      nextStage: "evidence_required",
+      chains: [],
+      coveredEpisodes: [1, 2],
+      repairOrder: [],
+      counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+      keyIssueIds: [],
+    },
+  };
+
+  const payload = preflightWritingGeneration(ctx).built.payload as {
+    carryForward?: Array<{
+      dimensionKey?: string;
+      status?: string;
+      message: string;
+    }>;
+  };
+  expect(payload.carryForward).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        dimensionKey: "finance",
+        status: "VERIFY_REQUIRED",
+        message: "金额和来源留待核对。",
+      }),
+      expect.objectContaining({
+        dimensionKey: "completeness",
+        status: "INSUFFICIENT_EVIDENCE",
+        message: "故事完整性：缺少可定位的完整性依据",
+      }),
+    ])
+  );
+  expect(preflightWritingGeneration(ctx).system).toContain(
+    "carryForward 为上游待核事项"
+  );
+});
 it.each([
   ["plan", craftPlan],
   ["outline", outline],

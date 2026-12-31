@@ -193,6 +193,35 @@ for (const width of [375, 1440])
         })
       ).toHaveCount(0);
       data.writingNotice = {
+        stage: "script",
+        title: "单集剧本待继续",
+        continueStage: "正文",
+        text: "节拍已保存，待核事项将带入正文。导演建议读演时核对停顿。",
+        issues: [
+          {
+            label: "读演时核对",
+            message: "台词停顿时间待确认",
+            suggestion: "保留还表后的停顿。",
+          },
+        ],
+        request: {
+          action: "resume",
+          runId: "project",
+          workspaceId: "draft",
+          version: 8,
+          revisionId: "beats-2",
+          reviewId: "report-4",
+          jobId: "check-beats",
+        },
+      };
+      await page.reload();
+      const panel = page.getByRole("region", { name: "剧本进度与选择" });
+      await expect(
+        panel.getByRole("button", { name: "继续写正文" })
+      ).toBeEnabled();
+      await panel.getByRole("button", { name: "查看审核详情" }).click();
+      await expect(panel).toContainText("保留还表后的停顿");
+      data.writingNotice = {
         stage: "plan",
         title: "全剧规划审核报告未通过校验",
         text: "报告为空，重新审核会使用 1 次文字调用。",

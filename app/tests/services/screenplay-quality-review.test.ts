@@ -7,6 +7,7 @@ import {
 import type { WritingArtifactSnapshot } from "@/lib/screenplay/types";
 import {
   directorStructureEvidence,
+  directorCarryReviewId,
   projectQualityReview,
   recordReadthrough,
 } from "@/services/screenplay/quality-review";
@@ -177,9 +178,27 @@ describe("short drama review stage applicability", () => {
       expect(
         directorStructureEvidence({ ...item, kind: "script" }, [1])
       ).toBeUndefined();
+      expect(directorCarryReviewId(item, [1])).toBe(review.id);
+      expect(
+        directorCarryReviewId({ ...item, text: cause + action }, [1])
+      ).toBeUndefined();
+      expect(
+        directorCarryReviewId({ ...item, kind: "script" }, [1])
+      ).toBeUndefined();
+      expect(
+        directorCarryReviewId({ ...item, locked: true }, [1])
+      ).toBeUndefined();
+      expect(directorCarryReviewId(item, [1, 2])).toBeUndefined();
+      expect(
+        directorCarryReviewId(
+          { ...item, review: { ...review, readManifest: [] } },
+          [1]
+        )
+      ).toBeUndefined();
       review.dimensions.find((d) => d.key === "completeness")!.unlocatedPass =
         false;
       expect(directorStructureEvidence(item, [1])).toBeUndefined();
+      expect(directorCarryReviewId(item, [1])).toBeUndefined();
     }
   );
   it("两遍检查分别核对本版原句，未解决的画面问题不能被声音通过覆盖", () => {

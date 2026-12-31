@@ -942,6 +942,144 @@ it.each(["plan", "outline", "beats", "script"] as const)(
     expect(prepared.built.payload.revisionIssues).toMatchObject([
       { dimensionKey: "causality", matched: [quote], actionable: true },
     ]);
+    if (kind === "beats") {
+      // 模拟改稿后的完整复审。节奏留给读演，缺引文的空维度随稿进入正文。
+      const edit = (await claimWritingJob(userId))!;
+      const actions = [
+        "姐姐取出旧表。",
+        "妹妹转动发条。",
+        "妹妹把走动的表还给姐姐。",
+      ];
+      const text = actions.join("\n");
+      await commitWritingResult(edit.id, edit.leaseToken!, edit.fence, {
+        text,
+        content: {
+          unitKey: edit.unitKey,
+          title: "修表",
+          estimatedSeconds: 30,
+          beats: actions.map((action, i) => ({
+            id: "b" + i,
+            location: "店内",
+            action,
+            change: action,
+            eventIds: [],
+            characterIds: [],
+            props: [],
+            dialogueIntent: "",
+            durationSec: 10,
+          })),
+        },
+      });
+      const check = (await claimWritingJob(userId))!;
+      const latest = (await state()).artifacts.find((a) => a.kind === kind)!;
+      expect(check.targetRevisionId).toBe(latest.revisionId);
+      expect(latest.revisionId).not.toBe(draft.revisionId);
+      const verification = ["rhythm", "production", "finance"];
+      const gaps = ["completeness", "continuity", "facts"];
+      const response = {
+        content: latest.content,
+        text,
+        review: {
+          ...review,
+          status: "unknown" as const,
+          summary: "主线收束，读演时核对时长。",
+          contentHash: latest.contentHash,
+          dependenciesHash: check.dependenciesHash,
+          createdAt: new Date().toISOString(),
+          readManifest: [
+            {
+              id: latest.revisionId,
+              hash: latest.contentHash,
+              scope: "full" as const,
+            },
+          ],
+          dimensions: STORY_DOCTOR_DIMENSIONS.map(([key, label]) => ({
+            key,
+            label,
+            score: null,
+            status: gaps.includes(key)
+              ? ("INSUFFICIENT_EVIDENCE" as const)
+              : verification.includes(key)
+                ? ("VERIFY_REQUIRED" as const)
+                : ("PASS" as const),
+            reason: gaps.includes(key)
+              ? "缺少该维度可定位的当前原文或结构化审核结论，请复审核对。"
+              : "见本版原句",
+            evidence: gaps.includes(key) ? [] : actions,
+            ...(key === "completeness" && { unlocatedPass: true }),
+          })),
+          issues: verification.map((dimensionKey, i) => ({
+            dimensionKey,
+            status: "VERIFY_REQUIRED" as const,
+            severity: "suggestion" as const,
+            priority: "P1" as const,
+            followUp: (["readthrough", "production", undefined] as const)[i],
+            message: "待核对" + dimensionKey,
+            location: "钟表店",
+            evidence: actions[i],
+            proposedChange: ["读演时核对停顿", "核对手位", "不补价格"][i],
+            episodes: [1],
+          })),
+          quality: {
+            ...review.quality,
+            revisionId: latest.revisionId,
+            version: latest.revisionNumber!,
+            nextStage: "evidence_required" as const,
+            counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+          },
+        },
+      };
+      await commitWritingResult(
+        check.id,
+        check.leaseToken!,
+        check.fence,
+        response
+      );
+      await commitWritingResult(
+        check.id,
+        check.leaseToken!,
+        check.fence,
+        response
+      );
+      expect((await state()).activeJob).toMatchObject({
+        action: "script",
+        unitKey: edit.unitKey,
+      });
+      expect(
+        await prisma.writingJob.count({ where: { userId, action: "script" } })
+      ).toBe(1);
+      const ctx = await buildWritingGenerationContext(
+        prisma,
+        userId,
+        id,
+        "script",
+        "script",
+        edit.unitKey
+      );
+      const carried =
+        preflightWritingGeneration(ctx).built.payload.carryForward;
+      expect(carried?.map((item) => item.dimensionKey)).toEqual([
+        ...verification,
+        ...gaps,
+      ]);
+      const scriptJob = await prisma.writingJob.findFirstOrThrow({
+        where: { userId, action: "script" },
+      });
+      expect(
+        readWritingRevisionJob(scriptJob.snapshot).directorGuidance?.advice
+      ).toBe(advice);
+      const rest = await drain(userId, state);
+      expect(rest).toEqual([
+        "script:script",
+        "review:script",
+        "final_review:plan",
+      ]);
+      expect(
+        (await state()).artifacts.find((a) => a.kind === "beats")?.review
+          ?.status
+      ).toBe("unknown");
+      return;
+    }
     if (kind === "outline") {
       // 连续两轮后只允许从上一层重写一次。每次必须使用本次的新版引文和报告。
       for (let round = 1; round <= 3; round++) {
@@ -1000,9 +1138,14 @@ it.each(["plan", "outline", "beats", "script"] as const)(
   }
 );
 
-it.each([false, true])(
-  "待核事项随规划进入大纲，无需再审原稿，旧会话恢复 %s",
-  async (paused) => {
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+] as const)(
+  "待核事项随规划进入大纲，无需再审原稿，旧会话恢复 %s，保留待核结论 %s",
+  async (paused, carry) => {
     const { userId, id, read, send, state, card } = await showBrief();
     await send({
       message: writingRequestMessages.confirm_brief,
@@ -1214,6 +1357,14 @@ it.each([false, true])(
       readWritingReviewResponse(JSON.stringify(raw), reviewCtx, "mock").review
         ?.status
     ).toBe("pass");
+    // 另有空维度时只能带入下一阶段，不能写入一份通过报告。
+    if (carry) {
+      const empty = review.dimensions.find((d) => d.key === "continuity")!;
+      empty.status = "INSUFFICIENT_EVIDENCE";
+      empty.reason = "缺少该维度可定位的当前原文或结构化审核结论，请复审核对。";
+      empty.evidence = [];
+      expect(directorStructureEvidence(current, [1])).toBeUndefined();
+    }
     if (paused)
       await prisma.writingWorkspace.update({
         where: { id },
@@ -1230,7 +1381,11 @@ it.each([false, true])(
         data: { budgetUsed: draft.budgetUsed },
       });
       const notice = (await read()).writingNotice!;
-      expect(notice.title).toContain("可继续");
+      if (carry) {
+        expect(notice.continueStage).toBe("分集大纲");
+        expect(notice.text).toContain("待核事项");
+        expect(notice.issues?.[0].suggestion).toContain("不虚构旧表价格");
+      } else expect(notice.title).toContain("可继续");
       expect(notice.request).toMatchObject({
         action: "resume",
         revisionId,
@@ -1260,13 +1415,17 @@ it.each([false, true])(
       where: { revisionId },
       orderBy: { createdAt: "asc" },
     });
-    expect(history.map((r) => r.status)).toEqual(["unknown", "pass"]);
+    expect(history.map((r) => r.status)).toEqual(
+      carry ? ["unknown"] : ["unknown", "pass"]
+    );
     const supplemented = next.artifacts.find((a) => a.kind === "plan")!.review!;
-    expect(supplemented.quality?.nextStage).toBe("ready_with_verification");
+    expect(supplemented.quality?.nextStage).toBe(
+      carry ? "evidence_required" : "ready_with_verification"
+    );
     expect(supplemented.issues).toHaveLength(3);
     expect(
       supplemented.dimensions.find((d) => d.key === "completeness")
-    ).toMatchObject({ score: null, evidence: quotes });
+    ).toMatchObject({ score: null, evidence: carry ? [] : quotes });
     const ctx = await buildWritingGenerationContext(
       prisma,
       userId,
@@ -1280,13 +1439,19 @@ it.each([false, true])(
     );
     expect(
       payload.carryForward.map((v: { dimensionKey: string }) => v.dimensionKey)
-    ).toEqual(followUps);
+    ).toEqual(carry ? [...followUps, "completeness", "continuity"] : followUps);
     expect(
       await prisma.writingJob.count({
         where: { userId, artifactKind: "plan", action: "review" },
       })
     ).toBe(1);
-    expect((await drain(userId, state)).at(-1)).toBe("final_review:plan");
+    const steps = await drain(userId, state, undefined, true);
+    expect(steps).toContain("revise:script");
+    expect(steps.filter((step) => step === "final_review:plan")).toHaveLength(
+      1
+    );
+    expect((await state()).status).toBe("completed");
+    expect((await read()).writingNotice?.request).toBeUndefined();
   }
 );
 

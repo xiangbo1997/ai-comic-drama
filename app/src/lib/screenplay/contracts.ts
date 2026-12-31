@@ -843,7 +843,8 @@ export function writingReviewMatchesArtifact(
 }
 export function writingUpstreamReady(a: WritingArtifactSnapshot | undefined) {
   if (!a) return false;
-  if (a.kind !== "skeleton") return currentReview(a);
+  if (a.kind !== "skeleton")
+    return currentReview(a) || writingReviewCanContinue(a);
   const review = a.review;
   return (
     !!a.revisionId &&
@@ -880,7 +881,7 @@ export function finalReviewMatchesScripts(snapshot: WritingSnapshot): boolean {
     !finalReview ||
     finalReview.status === "stale" ||
     !plan ||
-    !currentReview(plan) ||
+    !writingUpstreamReady(plan) ||
     finalReview.contentHash !== plan.contentHash ||
     finalReview.dependenciesHash !== plan.dependenciesHash ||
     snapshot.units.length !== writingUnitCount(snapshot.settings)
@@ -1324,6 +1325,51 @@ export function directorDraftIssues(
   return issues.map((i) => ({ ...i, actionable: true }));
 }
 
+/**
+ * 结构稿只剩待核事项时，创作 Agent 可以把这些事项带入下一阶段。
+ * 明确缺内容、作者决定、跨集修改和仍可执行的创作问题继续阻塞，
+ * 读演、制作、金额、事实以及没有对应问题的空维度留在审核报告中。
+ */
+export function writingReviewCanContinue(
+  artifact: WritingArtifactSnapshot | null | undefined,
+  review = artifact?.review
+) {
+  if (
+    !artifact ||
+    !["plan", "outline", "beats"].includes(artifact.kind) ||
+    !review?.id ||
+    review.id !== artifact.directorCarryReviewId ||
+    review.status !== "unknown" ||
+    review.quality?.nextStage !== "evidence_required" ||
+    artifact.locked ||
+    artifact.confirmed ||
+    artifact.candidate ||
+    artifact.authorProtected ||
+    artifact.protectedScenes?.length ||
+    artifact.automaticRevisionFailed ||
+    artifact.evidencePending ||
+    !writingReviewMatchesArtifact(artifact, review) ||
+    directorDraftIssues(artifact, review).length
+  )
+    return false;
+  return review.issues.every((issue) => {
+    if (
+      issue.repair === "author" ||
+      issue.crossEpisode ||
+      issue.status === "FIX_REQUIRED" ||
+      (issue.source === "validation" &&
+        !issue.followUp &&
+        issue.status !== "VERIFY_REQUIRED")
+    )
+      return false;
+    if (issue.followUp || issue.status === "VERIFY_REQUIRED") return true;
+    return (
+      issue.status === "INSUFFICIENT_EVIDENCE" &&
+      ["production", "finance", "facts"].includes(issue.dimensionKey ?? "")
+    );
+  });
+}
+
 export function selectableWritingRepairIssues(
   artifact: WritingArtifactSnapshot | null | undefined,
   review = artifact?.review
@@ -1547,12 +1593,20 @@ export function nextWritingStep(
       directorDraftIssues(a).length
     )
       return { action: "revise", artifactKind: kind, unitKey: key };
-    if (
-      a.review.status === "unknown" ||
-      a.locked ||
-      (kind === "skeleton" && a.review.quality)
-    )
+    if (a.review.status === "unknown") {
+      // 结构稿只剩读演、制作、金额、事实或空维度待核时，创作 Agent
+      // 继续生成下一阶段，待核事项随输入传递。正文审核仍需独立完成。
+      if (
+        !scope &&
+        !snapshot.runScope &&
+        snapshot.status !== "unknown" &&
+        !snapshot.jobs.some((job) => job.status === "UNKNOWN") &&
+        writingReviewCanContinue(a)
+      )
+        return undefined;
       return null;
+    }
+    if (a.locked || (kind === "skeleton" && a.review.quality)) return null;
     if (a.automaticRevisionFailed || (a.automaticRevisionDepth ?? 0) >= 2)
       return null;
     const actionable = writingRevisionIssues(a).some(

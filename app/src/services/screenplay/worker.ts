@@ -26,6 +26,7 @@ import { stableHash } from "@/lib/stable-hash";
 import {
   nextWritingStep,
   currentReview,
+  writingReviewCanContinue,
   WritingPlanZ,
   writingRevisionIssues,
   batchCandidateArtifact,
@@ -866,8 +867,9 @@ export async function commitWritingResult(
         !candidate &&
         !alternatives &&
         // 审核拿到了报告但证据不足时，旧依赖仍会令 nextWritingStep 指回同一稿。
-        // 只能转入有依据的修订，不能在后台对未改稿反复扣用文字额度。
+        // 只沿用本次审核的修订、结构补核或待核接续，不能反复送审同一稿件。
         (result.review?.status !== "unknown" ||
+          (director && after.directorCarryForward?.jobId === job.id) ||
           repair ||
           (director && after.directorStructureCheck?.jobId === job.id) ||
           (director && after.directorDraftRepair?.jobId === job.id)) &&
@@ -966,7 +968,9 @@ export async function commitWritingResult(
             (item) =>
               item.kind !== "idea" &&
               (!scope || scope.unitKeys.includes(item.unitKey)) &&
-              (item.locked || item.review?.status !== "pass")
+              (item.locked ||
+                (item.review?.status !== "pass" &&
+                  !writingReviewCanContinue(item)))
           );
           const issue = blocked?.review?.issues.find(
             (item) =>

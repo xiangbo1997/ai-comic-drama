@@ -17,6 +17,8 @@ import {
   guidedSkeletonIssues,
   writingRevisionIssues,
   directorDraftIssues,
+  writingReviewCanContinue,
+  writingUpstreamReady,
 } from "@/lib/screenplay/contracts";
 import type {
   WritingSnapshot,
@@ -821,6 +823,145 @@ it("节拍的制作证据不足不阻塞已有的节奏压缩方案", () => {
       status: "INSUFFICIENT_EVIDENCE",
     },
   ]);
+});
+
+it("节拍只剩待核事项时创作 Agent 继续写正文，但正文未知审核仍阻塞", () => {
+  const s = currentOneUnit();
+  const beats = s.artifacts.find((a) => a.kind === "beats")!;
+  const script = s.artifacts.find((a) => a.kind === "script")!;
+  s.artifacts = s.artifacts.filter((a) => a !== script);
+  const review = beats.review!;
+  review.id = "review-beats";
+  beats.directorCarryReviewId = review.id;
+  review.status = "unknown";
+  review.readManifest = [
+    { id: beats.revisionId, hash: beats.contentHash, scope: "full" },
+  ];
+  review.quality = {
+    protocol: 2,
+    version: 1,
+    revisionId: beats.revisionId,
+    nextStage: "evidence_required",
+    chains: [],
+    coveredEpisodes: [1],
+    repairOrder: [],
+    counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+    keyIssueIds: [],
+  };
+  review.dimensions = ["completeness", "continuity", "facts"].map((key) => ({
+    key,
+    label: key,
+    status: "INSUFFICIENT_EVIDENCE" as const,
+    score: null,
+    reason: "缺少本维度依据",
+    evidence: [],
+  }));
+  review.issues = [
+    {
+      status: "VERIFY_REQUIRED",
+      priority: "P2",
+      dimensionKey: "finance",
+      location: "现金",
+      severity: "suggestion",
+      message: "金额和来源留待核对。",
+      proposedChange: "保留虚构设定，不补现实金额。",
+      evidence: "现金",
+      citations: [],
+      episodes: [1],
+    },
+    {
+      status: "VERIFY_REQUIRED",
+      priority: "P2",
+      dimensionKey: "production",
+      location: "门口",
+      severity: "suggestion",
+      message: "拉扯安全留待现场核验。",
+      proposedChange: "由制作核验安全支点。",
+      evidence: "门口",
+      citations: [],
+      followUp: "production",
+      episodes: [1],
+    },
+    {
+      status: "VERIFY_REQUIRED",
+      priority: "P2",
+      dimensionKey: "rhythm",
+      location: "第五节",
+      severity: "suggestion",
+      message: "读演时核对动作与对白时长。",
+      proposedChange: "按实测口播复核。",
+      evidence: "第五节",
+      citations: [],
+      followUp: "readthrough",
+      episodes: [1],
+    },
+  ];
+  expect(writingReviewCanContinue(beats)).toBe(true);
+  expect(writingUpstreamReady(beats)).toBe(true);
+  expect(nextWritingStep(s)).toEqual({
+    action: "script",
+    artifactKind: "script",
+    unitKey: "e1",
+  });
+
+  for (const props of [
+    { locked: true },
+    { confirmed: true },
+    { stale: true },
+    { authorProtected: true },
+    { directorCarryReviewId: "old" },
+    { automaticRevisionFailed: true },
+  ]) {
+    expect(writingUpstreamReady({ ...beats, ...props })).toBe(false);
+  }
+  for (const props of [
+    { repair: "author" as const },
+    { crossEpisode: true },
+    { status: "FIX_REQUIRED" as const },
+  ]) {
+    expect(
+      writingReviewCanContinue(beats, {
+        ...review,
+        issues: [{ ...review.issues[1], ...props }],
+      })
+    ).toBe(false);
+  }
+  expect(nextWritingStep({ ...s, status: "unknown" })).toBeNull();
+  const creativeGap = {
+    status: "INSUFFICIENT_EVIDENCE" as const,
+    priority: "P1" as const,
+    dimensionKey: "causality",
+    location: "现金",
+    severity: "suggestion" as const,
+    message: "儿子当场动机缺少前置依据。",
+    proposedChange: "补出他收到催收消息后才伸手的动作。",
+    acceptance: "观众能看出当场选择的原因。",
+    evidence: "稿件",
+    citations: [{ revisionId: beats.revisionId, quote: "稿件" }],
+    episodes: [1],
+  };
+  expect(
+    writingReviewCanContinue(beats, { ...review, issues: [creativeGap] })
+  ).toBe(false);
+
+  const fixRequired = {
+    ...creativeGap,
+    status: "FIX_REQUIRED" as const,
+    repair: "automatic" as const,
+  };
+  expect(
+    writingReviewCanContinue(beats, { ...review, issues: [fixRequired] })
+  ).toBe(false);
+
+  const scriptReview = script.review!;
+  scriptReview.status = "unknown";
+  scriptReview.quality = { ...review.quality, revisionId: script.revisionId };
+  scriptReview.readManifest = [
+    { id: script.revisionId, hash: script.contentHash, scope: "full" },
+  ];
+  const withScript = { ...s, artifacts: [...s.artifacts, script] };
+  expect(writingReviewCanContinue(script)).toBe(false);
+  expect(nextWritingStep(withScript)).toBeNull();
 });
 
 it("骨架续修同样忽略没有对应问题的空维度", () => {

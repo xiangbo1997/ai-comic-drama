@@ -259,6 +259,8 @@ export interface WritingCandidateSnapshot {
 export interface WritingArtifactSnapshot {
   /** 同一原稿已按新依赖审过，等待补充证据；禁止自动重审未修改的原稿。 */
   evidencePending?: boolean;
+  /** 服务端已核对当前结构和审读范围，仅允许带着原报告继续创作。 */
+  directorCarryReviewId?: string;
   episodeBundleId?: string;
   authorProtected?: boolean;
   protectedScenes?: number[];
@@ -341,6 +343,12 @@ export interface WritingRunScope {
   unitKeys: string[];
 }
 export interface WritingSnapshot {
+  /** 原委托与当前报告一致，接续时沿用导演建议并保留原审核。 */
+  directorCarryForward?: {
+    jobId: string;
+    reviewId: string;
+    revisionId: string;
+  };
   directorStructureCheck?: {
     jobId: string;
     reviewId: string;

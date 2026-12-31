@@ -69,6 +69,7 @@ import {
   answeredSkeletonIssues,
   guidedSkeletonIssues,
   directorDraftIssues,
+  writingReviewCanContinue,
   skeletonCandidateArtifact,
   planningCandidateArtifact,
   batchCandidateArtifact,
@@ -115,7 +116,10 @@ import {
   formatWritingArtifact,
   validateWritingContent,
 } from "./generation";
-import { directorStructureEvidence } from "./quality-review";
+import {
+  directorCarryReviewId,
+  directorStructureEvidence,
+} from "./quality-review";
 
 export class WritingStoreError extends Error {
   constructor(
@@ -1021,7 +1025,19 @@ export async function snapshotWritingWorkspace(
   };
   const skeleton = artifacts.find((a) => a.kind === "skeleton");
   const priorReview = skeleton?.review;
-  const projection = currentWritingProjection(result);
+  const revisionSources = new Map<string, string>();
+  const parents = new Map<string, string>();
+  for (const artifact of w.artifacts) {
+    const revision = artifact.currentRevision;
+    if (!revision) continue;
+    revisionSources.set(revision.id, revision.source);
+    if (!["skeleton", "plan", "outline", "script"].includes(artifact.kind))
+      continue;
+    const manifest = jsonObject(revision.inputManifest);
+    const parentId = manifest.targetRevisionId ?? manifest.parentRevisionId;
+    if (typeof parentId === "string") parents.set(revision.id, parentId);
+  }
+  const projection = currentWritingProjection(result, revisionSources);
   // 投影已将旧基准的稿件标为过时。只读核对新版委托下的原始报告，不改动稿件。
   if (
     skeleton &&
@@ -1042,18 +1058,6 @@ export async function snapshotWritingWorkspace(
       const next = candidateRepairSource(projection, skeleton, w.jobs);
       if (next) projection.directorRepair = next;
     }
-  }
-  const revisionSources = new Map<string, string>();
-  const parents = new Map<string, string>();
-  for (const artifact of w.artifacts) {
-    const revision = artifact.currentRevision;
-    if (!revision) continue;
-    revisionSources.set(revision.id, revision.source);
-    if (!["skeleton", "plan", "outline", "script"].includes(artifact.kind))
-      continue;
-    const manifest = jsonObject(revision.inputManifest);
-    const parentId = manifest.targetRevisionId ?? manifest.parentRevisionId;
-    if (typeof parentId === "string") parents.set(revision.id, parentId);
   }
   // 取当前版本最近一次完整复审。入队和提交各增加一个版本，作者改过稿或暂停后不能继承委托。
   const latest = w.jobs[0];
@@ -1106,6 +1110,15 @@ export async function snapshotWritingWorkspace(
           revisionId: target.revisionId,
           reviewId: report.id,
           evidence,
+        };
+      else if (
+        !projection.jobs.some((j) => j.status === "UNKNOWN") &&
+        writingReviewCanContinue(target)
+      )
+        projection.directorCarryForward = {
+          jobId: latest.id,
+          revisionId: target.revisionId,
+          reviewId: report.id,
         };
       const issues = directorDraftIssues(target);
       if (
@@ -1238,7 +1251,10 @@ async function saveWritingIdeaRevision(
 }
 
 /** 列表与详情共用当前规划和动态依赖口径，历史产物不混入当前完成率。 */
-function currentWritingProjection(result: WritingSnapshot): WritingSnapshot {
+function currentWritingProjection(
+  result: WritingSnapshot,
+  revisionSources: ReadonlyMap<string, string>
+): WritingSnapshot {
   const currentPlan = result.artifacts.find(
     (a) => a.kind === "plan" && a.unitKey === "global"
   );
@@ -1314,6 +1330,18 @@ function currentWritingProjection(result: WritingSnapshot): WritingSnapshot {
     )
       a.evidencePending = true;
     if (a.stale && a.review) a.review = { ...a.review, status: "stale" };
+    if (
+      result.origin === "creation_agent" &&
+      a.review?.status === "unknown" &&
+      revisionSources.get(a.revisionId) === "ai" &&
+      ["plan", "outline", "beats"].includes(a.kind)
+    ) {
+      const episodes = result.units
+        .filter((u) => a.unitKey === "global" || a.unitKey === u.key)
+        .map((u) => u.order);
+      const verified = directorCarryReviewId(a, episodes);
+      if (verified) a.directorCarryReviewId = verified;
+    }
     if (a.stale && a.candidate?.planningRevision)
       a.candidate.planningRevision.stale = true;
   }
@@ -1333,6 +1361,7 @@ export async function listWritingWorkspaces(userId: string) {
     take: 50,
     select: {
       id: true,
+      operationId: true,
       title: true,
       version: true,
       settings: true,
@@ -1389,6 +1418,8 @@ export async function listWritingWorkspaces(userId: string) {
           select: {
             id: true,
             text: true,
+            source: true,
+            number: true,
             contentHash: true,
             dependenciesHash: true,
             reviews: { orderBy: { createdAt: "desc" }, take: 1 },
@@ -1418,14 +1449,25 @@ export async function listWritingWorkspaces(userId: string) {
   const planContent = new Map(
     plans.map((a) => [a.id, a.currentRevision?.content])
   );
-  return rows.map(({ units, references, activeJobId, jobs, ...row }) => {
+  const planSources = new Map(
+    artifacts.flatMap((a) =>
+      a.kind === "plan" && a.currentRevision
+        ? [[a.currentRevision.id, a.currentRevision.source] as const]
+        : []
+    )
+  );
+  return rows.map((item) => {
+    const { units, references, activeJobId, jobs, operationId, ...row } = item;
     const reports =
       plans
         .find((p) => p.workspaceId === row.id)
         ?.currentRevision?.reviews.map(reviewSnapshot) ?? [];
     const job = jobs.find((j) => j.id === activeJobId);
-    const snapshot = currentWritingProjection({
+    const listed: WritingSnapshot = {
       ...row,
+      origin: operationId?.startsWith("creation:")
+        ? "creation_agent"
+        : "writing_workspace",
       ...splitWritingSettings(row.settings),
       runMode: row.runMode as WritingSnapshot["runMode"],
       updatedAt: row.updatedAt.toISOString(),
@@ -1460,6 +1502,7 @@ export async function listWritingWorkspaces(userId: string) {
             unitKey: a.unitKey,
             version: a.version,
             revisionId: rev.id,
+            revisionNumber: rev.number,
             content: (planContent.get(a.id) ?? {}) as Record<string, unknown>,
             text: rev.text,
             contentHash: rev.contentHash,
@@ -1484,7 +1527,8 @@ export async function listWritingWorkspaces(userId: string) {
                   : null,
           };
         }),
-    });
+    };
+    const snapshot = currentWritingProjection(listed, planSources);
     const { expected, outlines, beats, scripts, reviewed, confirmed } =
       writingProgress(snapshot);
     const savedScriptKeys = new Set(
@@ -3243,7 +3287,8 @@ export async function enqueueWritingJob(
   });
   if (active) throw new WritingStoreError("本工作区已有写作任务，请等待或暂停");
   // 只读时不改报告。沿用工作区锁，补核与下一步入队同时成功或一起回滚。
-  const check = snapshot.directorStructureCheck;
+  const check =
+    snapshot.directorStructureCheck ?? snapshot.directorCarryForward;
   if (check && request.auto && request.directorContinuation && !request.scope) {
     const next = nextWritingStep(writingWorkflowSnapshot(snapshot));
     const target = snapshot.artifacts.find(
@@ -3259,7 +3304,7 @@ export async function enqueueWritingJob(
       !prior.quality
     )
       throw new WritingStoreError(
-        "补核的稿件或下一步已变化，请刷新后继续。",
+        "接续的稿件或下一步已变化，请刷新后继续。",
         409
       );
     const source = await tx.writingJob.findFirstOrThrow({
@@ -3269,52 +3314,56 @@ export async function enqueueWritingJob(
     directorGuidance ??= readWritingRevisionJob(
       source.snapshot
     ).directorGuidance;
-    const createdAt = new Date(
-      Math.max(Date.now(), Date.parse(prior.createdAt) + 1)
-    );
-    const { id: sourceReviewId, ...report } = prior;
-    const pending =
-      prior.issues.length > 0 ||
-      prior.dimensions.some((d) => d.status === "VERIFY_REQUIRED");
-    await tx.writingReview.create({
-      data: {
-        revisionId: check.revisionId,
-        contentHash: prior.contentHash,
-        dependenciesHash: prior.dependenciesHash,
-        createdAt,
-        status: "pass",
-        report: writingJson({
-          ...report,
-          sourceReviewId,
-          sourceJobId: check.jobId,
-          createdAt: createdAt.toISOString(),
+    // 只有严格补核可以另存报告。其余接续仅沿用原任务的创作要求。
+    const evidence = snapshot.directorStructureCheck?.evidence;
+    if (evidence) {
+      const createdAt = new Date(
+        Math.max(Date.now(), Date.parse(prior.createdAt) + 1)
+      );
+      const { id: sourceReviewId, ...report } = prior;
+      const pending =
+        prior.issues.length > 0 ||
+        prior.dimensions.some((d) => d.status === "VERIFY_REQUIRED");
+      await tx.writingReview.create({
+        data: {
+          revisionId: check.revisionId,
+          contentHash: prior.contentHash,
+          dependenciesHash: prior.dependenciesHash,
+          createdAt,
           status: "pass",
-          editorialReviewer: {
-            type: "creation_agent",
-            name: "导演 · 本版结构核对",
-          },
-          quality: {
-            ...prior.quality,
-            nextStage: pending ? "ready_with_verification" : "ready",
-          },
-          dimensions: prior.dimensions.map((d) =>
-            d.key !== "completeness"
-              ? d
-              : {
-                  key: d.key,
-                  label: d.label,
-                  weight: d.weight,
-                  status: "PASS",
-                  score: null,
-                  reason:
-                    "已从本版原稿核对起因、行动和结果。沿用其他维度的审核意见，不另行评分。",
-                  evidence: check.evidence,
-                }
-          ),
-        }),
-      },
-    });
-    snapshot = await snapshotWritingWorkspace(tx, userId, id);
+          report: writingJson({
+            ...report,
+            sourceReviewId,
+            sourceJobId: check.jobId,
+            createdAt: createdAt.toISOString(),
+            status: "pass",
+            editorialReviewer: {
+              type: "creation_agent",
+              name: "导演 · 本版结构核对",
+            },
+            quality: {
+              ...prior.quality,
+              nextStage: pending ? "ready_with_verification" : "ready",
+            },
+            dimensions: prior.dimensions.map((d) =>
+              d.key !== "completeness"
+                ? d
+                : {
+                    key: d.key,
+                    label: d.label,
+                    weight: d.weight,
+                    status: "PASS",
+                    score: null,
+                    reason:
+                      "已从本版原稿核对起因、行动和结果。沿用其他维度的审核意见，不另行评分。",
+                    evidence,
+                  }
+            ),
+          }),
+        },
+      });
+      snapshot = await snapshotWritingWorkspace(tx, userId, id);
+    }
   }
   if (guided) {
     const source = await tx.writingJob.findFirstOrThrow({

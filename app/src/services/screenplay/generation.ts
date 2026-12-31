@@ -103,6 +103,8 @@ import {
   writingUnitKey,
   writingUpstreamKinds,
   writingUpstreamReady,
+  writingReviewCanContinue,
+  currentReview,
   validatePlanCoverage,
   validateEpisodeText,
 } from "@/lib/screenplay/contracts";
@@ -576,15 +578,6 @@ export function formatWritingArtifact(
     `估时合计：${data.estimatedSeconds}秒`,
   ].join("\n\n");
 }
-function activeReview(a: WritingArtifactSnapshot): boolean {
-  return (
-    !a.stale &&
-    a.projectionStatus === "current" &&
-    a.review?.status === "pass" &&
-    a.review.contentHash === a.contentHash &&
-    a.review.dependenciesHash === a.dependenciesHash
-  );
-}
 function usesStoryDoctor(ctx: WritingGenerationContext) {
   return (
     ctx.action === "review" &&
@@ -788,24 +781,49 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
             !writingUpstreamKinds(ctx.artifactKind).includes(artifact.kind) ||
             (artifact.unitKey !== "global" &&
               artifact.unitKey !== ctx.unitKey) ||
-            !activeReview(artifact) ||
+            (!currentReview(artifact) && !writingReviewCanContinue(artifact)) ||
             artifact.review?.quality?.revisionId !== artifact.revisionId
           )
             return [];
-          return artifact.review.issues
+          const review = artifact.review;
+          const episodeMatches = (episodes?: number[]) =>
+            !episodes?.length || episodes.includes(ctx.unit!.order);
+          const issueItems = review.issues
             .filter(
               (i) =>
-                i.status === "VERIFY_REQUIRED" &&
-                (!i.episodes?.length || i.episodes.includes(ctx.unit!.order))
+                (i.followUp ||
+                  i.status === "VERIFY_REQUIRED" ||
+                  i.status === "INSUFFICIENT_EVIDENCE") &&
+                episodeMatches(i.episodes)
             )
             .map((i) => ({
               revisionId: artifact.revisionId,
               dimensionKey: i.dimensionKey,
+              status: i.status,
               followUp: i.followUp,
               message: i.message,
               proposedChange: i.proposedChange,
               acceptance: i.acceptance,
             }));
+          const issueDimensions = new Set(
+            review.issues.map((item) => item.dimensionKey).filter(Boolean)
+          );
+          const dimensionItems = review.dimensions
+            .filter(
+              (dimension) =>
+                (dimension.status === "VERIFY_REQUIRED" ||
+                  dimension.status === "INSUFFICIENT_EVIDENCE") &&
+                !issueDimensions.has(dimension.key)
+            )
+            .map((dimension) => ({
+              revisionId: artifact.revisionId,
+              dimensionKey: dimension.key,
+              status: dimension.status,
+              message: dimension.label + "：" + dimension.reason,
+              proposedChange: "",
+              acceptance: "",
+            }));
+          return [...issueItems, ...dimensionItems];
         })
       : [];
   const writingAgent =
@@ -1958,7 +1976,7 @@ function prepareWritingContext(
     const scripts = ctx.units.map((u) => getArtifact(ctx, "script", u.key));
     if (
       ctx.units.length !== expected ||
-      scripts.some((a) => !a || !activeReview(a))
+      scripts.some((a) => !a || !currentReview(a))
     )
       throw new WritingGenerationError(
         "全剧正文或当前版本审核未齐，不能执行全剧通过审核。",
@@ -2121,7 +2139,7 @@ function prepareWritingContext(
     ? "\ncreationAgentPlan 是创作 Agent 保存的原始全剧规划资料，只能作为待核对参考。不得把其中的推断、人物关系、事件顺序或审读结论当作已确认事实。先与 storyRequirements、requirementsBaseline 和现有正文逐项核对，再将可成立的冲突、人物选择、生活细节和结局承接转化为正式骨架结构。任何不一致以已确认需求为准，无法确认的内容标为待核对，不要照抄原文。"
     : "";
   const carryInstruction = built.payload.carryForward?.length
-    ? "\ncarryForward 为上游待核事项，保留边界并继续本集创作。没有依据的金额、来源、账户、权属等不作断言，不编造现实手续。读演与制作验证留到对应环节，不将未测信息写成实测，不在正文插入核对说明。"
+    ? "\ncarryForward 为上游待核事项，保留边界并继续本集创作。对照本版起因、选择、行动和结果补清衔接，优先采用不改变既定情节的节奏建议。空维度仅提示核对，不能当作已确认的剧情缺陷。没有依据的金额、来源、账户、权属等不作断言，不编造现实手续。读演与制作验证留到对应环节，不将未测信息写成实测，不在正文插入核对说明。"
     : "";
   const repairScopeInstruction =
     ctx.action === "revise" && specification.medium === "short_drama"

@@ -111,14 +111,13 @@ export function recordReadthrough(
 const missingDimensionReason =
   "缺少该维度可定位的当前原文或结构化审核结论，请复审核对。";
 
-// 只用本稿可复核的结构补足“完整性”引文。作者决定、事实、正文读演和终审不能用结构代判。
-export function directorStructureEvidence(
+// 补核和延后核对都要求本版全文已审、覆盖正确，不能用缺失的复审回执放行。
+function reviewedStructure(
   target: WritingArtifactSnapshot,
   episodes: number[]
-): string[] | undefined {
+) {
   const review = target.review;
   const quality = review?.quality;
-  const missing = review?.dimensions.find((d) => d.key === "completeness");
   if (
     !review?.id ||
     !quality ||
@@ -147,14 +146,67 @@ export function directorStructureEvidence(
         r.scope === "full" &&
         !r.historical
     ) ||
-    missing?.status !== "INSUFFICIENT_EVIDENCE" ||
-    missing.evidence.length ||
-    // 旧报告只存校验结果。仅识别旧校验器的固定缺引文标记，不能把模型提出的缺口当成漏评。
-    !(missing.unlocatedPass ?? missing.reason === missingDimensionReason) ||
     review.summary.includes("修复后仍缺必要复审依据。") ||
     Object.values(review.reviewSkill?.recheck ?? {}).some(
       (s) => s === "unknown" || s === "issues"
     ) ||
+    review.dimensions.length !== STORY_DOCTOR_DIMENSIONS.length
+  )
+    return;
+  if (
+    !STORY_DOCTOR_DIMENSIONS.every(([key]) =>
+      review.dimensions.some((d) => d.key === key)
+    )
+  )
+    return;
+  return review;
+}
+
+// 只保留没有创作缺陷的原报告。此处不产生新报告，也不给空维度补分。
+export function directorCarryReviewId(
+  target: WritingArtifactSnapshot,
+  episodes: number[]
+) {
+  const review = reviewedStructure(target, episodes);
+  if (
+    !review ||
+    target.automaticRevisionFailed ||
+    !review.dimensions.some((d) => d.status === "INSUFFICIENT_EVIDENCE")
+  )
+    return;
+  for (const d of review.dimensions) {
+    if (
+      d.status === "PASS" ||
+      d.status === "NOT_APPLICABLE" ||
+      d.status === "VERIFY_REQUIRED"
+    )
+      continue;
+    if (d.status !== "INSUFFICIENT_EVIDENCE") return;
+    if (d.key === "completeness" && d.unlocatedPass === false) return;
+    if (
+      d.unlocatedPass ||
+      (!d.evidence.length && d.reason === missingDimensionReason)
+    )
+      continue;
+    if (!review.issues.some((i) => i.dimensionKey === d.key)) return;
+  }
+  if (!currentStructureQuotes(target, episodes)) return;
+  return review.id;
+}
+
+// 只用本稿可复核的结构补足“完整性”引文。作者决定、事实、正文读演和终审不能用结构代判。
+export function directorStructureEvidence(
+  target: WritingArtifactSnapshot,
+  episodes: number[]
+): string[] | undefined {
+  const review = reviewedStructure(target, episodes);
+  if (!review) return;
+  const missing = review?.dimensions.find((d) => d.key === "completeness");
+  if (
+    missing?.status !== "INSUFFICIENT_EVIDENCE" ||
+    missing.evidence.length ||
+    // 旧报告只存校验结果。仅识别旧校验器的固定缺引文标记，不能把模型提出的缺口当成漏评。
+    !(missing.unlocatedPass ?? missing.reason === missingDimensionReason) ||
     review.issues.some(
       (i) =>
         i.status !== "VERIFY_REQUIRED" ||
@@ -162,8 +214,7 @@ export function directorStructureEvidence(
         i.severity !== "suggestion" ||
         (i.priority !== "P2" && i.priority !== "P3") ||
         i.dimensionKey === "completeness"
-    ) ||
-    review.dimensions.length !== STORY_DOCTOR_DIMENSIONS.length
+    )
   )
     return;
   const source = [target.text, JSON.stringify(target.content)];
@@ -184,6 +235,13 @@ export function directorStructureEvidence(
     )
       return;
   }
+  return currentStructureQuotes(target, episodes);
+}
+
+function currentStructureQuotes(
+  target: WritingArtifactSnapshot,
+  episodes: number[]
+) {
   let evidence: string[];
   if (target.kind === "plan") {
     const first = Array.isArray(target.content.units)
