@@ -116,7 +116,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      COMIC_POSTGRES_TEST_URL: "postgresql://postgres:postgres@localhost:5432/ai_comic_verify?schema=public"
+      COMIC_POSTGRES_TEST_URL: "postgresql://postgres:postgres@127.0.0.1:5432/ai_comic_verify?schema=public"
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
