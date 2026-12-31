@@ -3944,3 +3944,10 @@ P0 接入分镜与画板、提交和重试预检，保存版本化连戏证据�
 - sequential-thinking 已触发。按主文档 A-130 和项目验收要求收口正文主审核、独立读演失败分流、unknown 持久化、仅缺失路数重试、刷新恢复和预算提示。
 - 代码 `af7aa79470889f27ffae4c35b2d14e28afcd5328` 已完成定向单测、隔离持久化、TypeScript、ESLint、差异检查和独立生产构建。构建号 `2AE6TigALlA4KtyXU-WJA`，待切换到生产。
 - 发布前只读预检无活动写作任务和近期生成任务。保留 `/backup` 回退包，未代作者发起真实创作请求，未写入正式作品。
+
+## 2026-12-31 A-130 生产切换完成
+
+- 发布脚本切换到 `e95859d658bb98aabda23f747983178769f79ee0`，保留回退包 `/backup/ai-comic-e95859d-before-20261231T080125Z`。切换前 `WritingJob active []`、`GenerationTask recent 0`。
+- 内网和公网健康检查均返回 `e95859d658bb98aabda23f747983178769f79ee0`。Web、剧本 worker、资产 worker active，`NRestarts=0`。构建 `2AE6TigALlA4KtyXU-WJA` 与部署目录一致。
+- 加载 `.env.local` 后，两个 worker 的 `--check` 均通过并报告 `noSubmissions: true`。发布后只读预检无活动任务，正式作品和历史审核保持不变。
+- 本次只完成代码和文档交付，没有替作者点击重试、调用真实模型或修改作品。

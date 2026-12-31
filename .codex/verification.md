@@ -5061,3 +5061,10 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 最新代码提交 `af7aa79470889f27ffae4c35b2d14e28afcd5328` 已包含 A-130 实现。定向 Vitest 343/343、读演质量单测 31/31、隔离 `screenplay-writing.postgres.ts` 71/71、TypeScript、定向 ESLint 和 `git diff --check` 通过。导演 PostgreSQL 套件 63/78，通过项之外的 15 项为既有终审/意图测试夹具失败，已单独记录，未归因本次读演链路。
 - 独立生产构建已完成，Next.js 生成 108 个静态页面，构建号 `2AE6TigALlA4KtyXU-WJA`，剧本 worker 构建文件存在并通过 `--check`。构建保留 12 条既有动态文件跟踪警告，没有新增错误。
 - 本轮发布前使用只读预检确认无活动写作任务和近期生成任务，正式作品、原稿、历史审核和预算不做修改。待发布脚本会保留上一版构建和版本标记，失败自动回退。
+
+### A-130 生产发布收尾（应用产物来自 `af7aa794`, 文档提交为 `e95859d`）
+
+- 生产切换于 08:01 UTC 完成。回退包 `/backup/ai-comic-e95859d-before-20261231T080125Z` 已保留，部署构建号为 `2AE6TigALlA4KtyXU-WJA`，线上 `.next/BUILD_ID` 与回退包记录一致。
+- 本机和公网 `/api/health` 均返回 `e95859d658bb98aabda23f747983178769f79ee0`。Web、剧本 worker、资产 worker 均为 `active`，`NRestarts=0`。
+- 使用服务相同的 `.env.local` 重新执行 `screenplay-worker.cjs --check` 与 `asset-worker.cjs --check`，均返回 `noSubmissions: true`。只读预检仍确认无活动写作任务和近期生成任务。
+- 发布后未修改正式作品、未代作者重试模型请求。下一步由作者刷新原会话，按页面的“重试独立读演并继续”入口自行验收真实模型回执。

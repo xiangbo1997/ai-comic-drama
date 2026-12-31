@@ -3579,4 +3579,4 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 ## 2026-12-31 A-130 最终交付
 - [x] 完成正文主审核与独立读演的状态分流、证据提取、重试、刷新恢复和预算提示。
 - [x] 完成定向单测、隔离 PostgreSQL、类型、ESLint、差异检查、生产 Web 构建和剧本 worker 检查。
-- [ ] 完成生产切换、内外网健康检查、三项服务状态和发布后只读回查。
+- [x] 完成生产切换、内外网健康检查、三项服务状态和发布后只读回查。
