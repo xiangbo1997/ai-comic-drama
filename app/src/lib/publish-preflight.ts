@@ -33,6 +33,10 @@ export type PublishPreflightInput = {
   title?: string | null;
   scenes: readonly PublishPreflightScene[];
   aiDisclosure?: AiDisclosure | null;
+  /** 计划成片时长。缺省时不检查 */
+  durationSec?: number;
+  /** 送审版还没有节目编号 */
+  reviewEdition?: boolean;
 };
 
 type Rule = {
@@ -71,6 +75,12 @@ const REVIEW_RULES: readonly Rule[] = [
   },
 ];
 
+/** 视频号对过短的 AI 短剧可能不予上架。只提醒，不阻止导出。 */
+export function shortFilmNotice(durationSec: number | undefined) {
+  if (!durationSec || durationSec >= 60) return null;
+  return `成片约 ${Math.round(durationSec)} 秒，不足 1 分钟。视频号对过短的 AI 短剧可能不予上架，请以平台后台要求为准。`;
+}
+
 export function buildPublishPreflight(
   input: PublishPreflightInput
 ): PublishPreflightResult {
@@ -89,6 +99,16 @@ export function buildPublishPreflight(
       text: "在导出设置中开启 AI 生成提示标识，再重新跑发布前检查。",
     });
   }
+
+  const short = shortFilmNotice(input.durationSec);
+  if (short) {
+    warn = true;
+    lines.push(short);
+  }
+  if (input.reviewEdition)
+    suggestions.push({
+      text: "本次为送审版。平台审核通过并拿到节目编号后，请把片头改成发布版重新导出，再上架。",
+    });
 
   const sources = [
     input.title ?? "",

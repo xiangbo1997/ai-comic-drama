@@ -7,6 +7,7 @@ import {
   DISCLOSURE_HEAD_SEC_MAX,
   DISCLOSURE_FONT_SCALE_MIN,
   DISCLOSURE_FONT_SCALE_MAX,
+  DISCLOSURE_OPACITY_MIN,
   type DisclosurePosition,
   type DisclosureMode,
   type ResolvedAiDisclosure,
@@ -37,8 +38,7 @@ const MODE_LABELS: Record<DisclosureMode, string> = {
  * - 第三十四条：AI 生成、制作的微短剧应当「在每集明显位置添加提示标识」；
  * - 第二十七条：片头应「在明显位置标注剧名、许可证号、批准文件编号、节目编号」。
  *
- * ⚠️ 面板内所有数值（字号倍率 / 位置 / 秒数）均为可配置默认值，法规原文未规定
- * 量化参数——文案里不对用户做「已满足 X 秒/X 字号」这类承诺。
+ * 字号和时长下限来自 GB 45438-2025 第 5.4 条，由 lib/ai-disclosure 保证。
  */
 export function AiDisclosurePanel({
   disclosure,
@@ -70,7 +70,8 @@ export function AiDisclosurePanel({
         <p className="text-muted-foreground text-[11px] leading-relaxed">
           《微短剧管理办法》（广电总局令第 16 号，2026-09-01
           施行）第三十四条要求 AI 生成制作的微短剧在每集明显位置添加提示标识。
-          默认开启；关闭后成片将不带标识，合规责任由发布方承担。
+          默认开启；关闭后画面不带标识，合规责任由发布方承担，文件信息里仍会注明
+          AI 生成。
         </p>
 
         {disclosure.enabled && (
@@ -158,7 +159,7 @@ export function AiDisclosurePanel({
                 <input
                   aria-label="标识不透明度"
                   type="range"
-                  min={0}
+                  min={DISCLOSURE_OPACITY_MIN}
                   max={1}
                   step={0.01}
                   value={disclosure.opacity}
@@ -167,6 +168,11 @@ export function AiDisclosurePanel({
                 />
               </label>
             </div>
+
+            <p className="text-muted-foreground text-[11px] leading-relaxed">
+              国家标准要求标识文字高度不低于画面短边的
+              5%。字号调得更小时，成片按这个下限显示。
+            </p>
 
             {disclosure.mode === "head" && (
               <div>
@@ -194,7 +200,7 @@ export function AiDisclosurePanel({
           <p className="text-sm font-medium">片头信息位（选填）</p>
           <p className="text-muted-foreground text-[11px] leading-relaxed">
             第二十七条要求片头标注剧名、许可证号、批准文件编号、节目编号。剧名取自项目名自动标注；
-            以下编号由持证方向主管部门取得，填写后会显示在片头标题卡（需开启片头卡），留空则不显示。
+            节目编号在平台审核通过后取得，其余编号由持证方向主管部门取得，填写后会显示在片头标题卡（需开启片头卡），留空则不显示。
           </p>
           <div className="space-y-2 pl-1">
             <CredentialInput

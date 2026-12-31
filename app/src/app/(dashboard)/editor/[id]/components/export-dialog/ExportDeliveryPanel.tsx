@@ -34,9 +34,11 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [proof, setProof] = useState<{ url: string; duration: number } | null>(
-    null
-  );
+  const [proof, setProof] = useState<{
+    url: string;
+    duration: number;
+    notes: string[];
+  } | null>(null);
   const [proofDuration, setProofDuration] = useState(60);
   const [proofBusy, setProofBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,6 +127,8 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
         url?: string;
         duration?: number;
         includedClips?: number;
+        unavailableClips?: number;
+        omittedShots?: number;
         error?: string;
       } | null;
       if (!response.ok || !data?.url)
@@ -132,6 +136,15 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
       setProof({
         url: data.url,
         duration: data.duration ?? proofDuration,
+        notes: [
+          `已放入 ${data.includedClips ?? 0} 个片段`,
+          ...(data.unavailableClips
+            ? [`${data.unavailableClips} 个片段暂时无法读取`]
+            : []),
+          ...(data.omittedShots
+            ? [`${data.omittedShots} 个镜头的文字记录放不下，可选更长时长`]
+            : []),
+        ],
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "制作证明生成失败");
@@ -221,6 +234,11 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
                 </a>
               )}
             </div>
+            {proof && (
+              <p role="status" className="text-muted-foreground mt-2">
+                {proof.notes.join("，")}。
+              </p>
+            )}
           </div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-5">
             <div>

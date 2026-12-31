@@ -20,6 +20,7 @@ import {
   resolveAiDisclosure,
   type ResolvedAiDisclosure,
 } from "@/lib/ai-disclosure";
+import { shortFilmNotice } from "@/lib/publish-preflight";
 import { AiDisclosurePanel } from "./AiDisclosurePanel";
 import { SubtitleStylePanel } from "../SubtitleStylePanel";
 import { WatermarkPanel } from "../WatermarkPanel";
@@ -32,6 +33,7 @@ import type { ExportFormProps } from "./types";
 export function ExportForm({
   videoEditVersion,
   videoEditScope,
+  plannedDurationSec,
   onExport,
   onCancel,
   initialSubtitleStyle,
@@ -126,6 +128,7 @@ export function ExportForm({
     onPersist({ colorGrade: next });
   };
 
+  const shortNotice = shortFilmNotice(plannedDurationSec);
   const handleExport = () => {
     onExport({
       format,
@@ -289,6 +292,11 @@ export function ExportForm({
         <WatermarkPanel value={watermark} onChange={setWatermark} />
       </CollapsibleSection>
 
+      {shortNotice && (
+        <p role="note" className="text-sm text-amber-500">
+          {shortNotice}仍可导出。
+        </p>
+      )}
       {fullEpisode && !verified && (
         <p role="status" className="text-sm text-amber-500">
           请先在合规标识中核对并保存本集片头。

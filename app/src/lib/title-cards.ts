@@ -32,6 +32,8 @@ export interface TitleCardCredentials {
   approvalNo?: string;
   /** 节目编号 */
   programNo?: string;
+  /** 送审版：平台审核通过前没有节目编号。缺省即发布版。 */
+  edition?: "review";
 }
 
 /** 单条编号的最大长度（编号是短标识，防超长文案压画面） */

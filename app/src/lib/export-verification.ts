@@ -1,3 +1,4 @@
+import { isAigcMetadata } from "@/lib/ai-disclosure";
 import type { VideoAuditReport } from "@/services/creation-video-findings";
 
 export type TechnicalCheckStatus = "passed" | "failed" | "unknown";
@@ -134,13 +135,13 @@ export function assessEncodedMedia(
   ];
   if (expected.directorOpening) {
     const marked =
-      probe?.format?.tags?.AIGC === "AI generated" && (durationSec ?? 0) >= 2;
+      isAigcMetadata(probe?.format?.tags?.AIGC) && (durationSec ?? 0) >= 2;
     checks.push({
       key: "director_opening",
       status: measured(marked),
       message: marked
-        ? "已回读 AIGC 元数据且时长满足片头要求。"
-        : "未能验证 AIGC 元数据或时长不足 2 秒。",
+        ? "已回读文件里的 AI 标识信息且时长满足片头要求。"
+        : "未能验证文件里的 AI 标识信息或时长不足 2 秒。",
     });
   }
   const { audit } = observation;

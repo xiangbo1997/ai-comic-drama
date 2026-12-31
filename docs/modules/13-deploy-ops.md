@@ -57,6 +57,7 @@ pnpm build && pnpm start
 | --- | --- |
 | `APP_BASE_URL`、`NEXT_PUBLIC_APP_URL`、`NEXT_PUBLIC_SITE_URL` | 把站内路径换成完整地址，三者填同一个值 |
 | `R2_ENDPOINT`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_BUCKET_NAME`、`R2_PUBLIC_URL` | 对象存储。留空时写本地目录 |
+| `AIGC_CONTENT_PRODUCER` | 写进导出文件标识信息的生成方名称或编码，不填写产品名。正式运营后填备案主体 |
 | `USE_LOCAL_STORAGE`、`LOCAL_STORAGE_DIR`、`LOCAL_STORAGE_URL_PREFIX` | 本地存储，默认 `public/uploads` |
 | `ASSET_PRIVATE_MEDIA_DIR`、`ASSET_PRIVATE_DERIVED_DIR` | 私有资产图片和视频，网页服务与素材后台必须指向同一目录 |
 
