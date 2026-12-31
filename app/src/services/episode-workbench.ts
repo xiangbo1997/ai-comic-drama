@@ -194,7 +194,9 @@ export async function openEpisodeWorkbench(
                     (state) =>
                       state &&
                       (!state.locationId ||
-                        state.props.some((p) => !p.instanceId))
+                        state.props.some(
+                          (p) => p.instanceId?.startsWith("tracked:") ?? true
+                        ))
                   ))
             )
           )

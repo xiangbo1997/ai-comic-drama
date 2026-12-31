@@ -35,6 +35,7 @@ import {
   claimFix,
   failureText,
   haltGoal,
+  leaseStep,
   listOf,
   report,
   saveGoal,
@@ -50,8 +51,6 @@ import {
 import { productionSnapshot } from "./state";
 
 const log = createLogger("director-goal");
-const LEASE_MS = 3 * 60_000;
-const RENEW_MS = 45_000;
 const WAIT_MS = 15_000;
 // 等剧本可能要很久。写完时会立即叫醒，这里只兜底。
 const SCRIPT_WAIT_MS = 2 * 60_000;
@@ -236,26 +235,8 @@ async function makeStoryboard(
   run: CreationRun,
   { episode, revisionId }: { episode: number; revisionId: string }
 ) {
-  const token = randomUUID();
-  const lease = () => Date.now() + LEASE_MS;
-  let started = false;
-  await changeGoal(item, async (cp, goal, db) => {
-    // 两个进程可能同时判断到这一步，只让先登记的一个动手。
-    if (goal.step && goal.step.until > Date.now()) return;
-    started = true;
-    goal.step = { episode, revisionId, token, until: lease() };
-    await saveGoal(db, item.id, cp);
-  });
-  if (!started) return;
-  const timer = setInterval(() => {
-    void changeGoal(item, async (cp, goal, db) => {
-      if (goal.step?.token !== token) return;
-      goal.step.until = lease();
-      goal.nextAt = Date.now() + WAIT_MS;
-      await saveGoal(db, item.id, cp);
-    }).catch(() => log.warn("目标续租失败，等待下次续租"));
-  }, RENEW_MS);
-  timer.unref();
+  const release = await leaseStep(item, { episode, revisionId });
+  if (!release) return;
   let trace: StoryboardTrace = { calls: 0, limit: 0, events: [] };
   let parts: StoryboardPart[] = [];
   let fixing = false;
@@ -354,7 +335,7 @@ async function makeStoryboard(
       `第 ${episode} 集分镜没有拆成。${failureText(cause)}剧本和其他集的分镜都已保留，${fixing ? "已经自动修过一次。" : "没有自动重试。"}`
     );
   } finally {
-    clearInterval(timer);
+    release();
   }
 }
 

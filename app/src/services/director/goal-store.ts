@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
 import { checkTextSafety } from "@/lib/content-safety";
+import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { STAGE_STOPS, type StageStopCode } from "@/lib/stage-stop";
 import { timedDocumentSchema } from "@/lib/timed-storyboard";
@@ -8,6 +10,11 @@ import { episodeList } from "../assets/episode-list";
 import { readEpisodeSource } from "../assets/episode-source";
 import { event, readRecord, type RecordState } from "./plan";
 import { REPORT_KIND } from "./script-handoff";
+
+const log = createLogger("director-goal");
+const LEASE_MS = 3 * 60_000;
+const RENEW_MS = 45_000;
+const WAIT_MS = 15_000;
 
 export type DirectorGoal = NonNullable<RecordState["goal"]>;
 export type Db = Parameters<typeof readRecord>[0];
@@ -154,3 +161,33 @@ export function failureText(
 
 export const boardHref = (e: { episode: number; revisionId: string }) =>
   `/storyboards?board=${encodeURIComponent("script-" + e.revisionId)}&episodeId=${e.episode}`;
+
+/**
+ * 较久的文字步骤先登记再动手，期间自动续租。两个进程同时判断到这一步时只有一个拿到。
+ * 返回停止续租的函数，没拿到时返回 undefined。
+ */
+export async function leaseStep(
+  item: Claimed,
+  { episode, revisionId }: { episode: number; revisionId: string }
+) {
+  const token = randomUUID();
+  const lease = () => Date.now() + LEASE_MS;
+  let started = false;
+  await changeGoal(item, async (cp, goal, db) => {
+    if (goal.step && goal.step.until > Date.now()) return;
+    started = true;
+    goal.step = { episode, revisionId, token, until: lease() };
+    await saveGoal(db, item.id, cp);
+  });
+  if (!started) return;
+  const timer = setInterval(() => {
+    void changeGoal(item, async (cp, goal, db) => {
+      if (goal.step?.token !== token) return;
+      goal.step.until = lease();
+      goal.nextAt = Date.now() + WAIT_MS;
+      await saveGoal(db, item.id, cp);
+    }).catch(() => log.warn("目标续租失败，等待下次续租"));
+  }, RENEW_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}

@@ -233,6 +233,10 @@ export function shotIdentities(
   };
 }
 
+/** 清单判为“只跟踪状态”的道具没有档案，用名称作本剧内的固定编号。重名档案仍要作者选。 */
+const TRACKED = "tracked:";
+const sameProp = (a: string, b: string) =>
+  a.normalize("NFKC").trim() === b.normalize("NFKC").trim();
 // 身份、地点、实物编号只由服务端同作品唯一匹配写入，忽略模型返回的数据库标识。
 export function bindDirectionState(
   state: TimedDirectionState,
@@ -266,23 +270,17 @@ export function bindDirectionState(
     }),
     props: state.props.map((prop) => ({
       ...prop,
-      instanceId: unique("prop", prop.name),
+      instanceId:
+        unique("prop", prop.name) ??
+        (assets.some((a) => a.kind === "prop" && sameProp(a.name, prop.name))
+          ? undefined
+          : TRACKED + prop.name.normalize("NFKC").trim()),
       holder: prop.holder && canonical(prop.holder),
       ...(prop.holders && {
         holders: prop.holders.map((h) => ({ ...h, name: canonical(h.name) })),
       }),
     })),
   };
-}
-
-/** 清单判为“只跟踪状态”的道具没有档案，用名称作本集内的固定编号。重名档案仍要作者选。 */
-function trackedProp(name: string, { assets }: DirectorContext) {
-  const key = name.normalize("NFKC").trim();
-  return assets.some(
-    (a) => a.kind === "prop" && a.name.normalize("NFKC").trim() === key
-  )
-    ? undefined
-    : "tracked:" + key;
 }
 
 // 旧分镜或后补人物档案只在新交接副本中补唯一身份。已有 ID、原署名和导演的声源保持原值。
@@ -305,8 +303,9 @@ export function bindMissingIdentities(
             const bound = bindDirectionState(state, scene.location, context);
             state.locationId ??= bound.locationId;
             state.props.forEach((prop, i) => {
-              prop.instanceId ??=
-                bound.props[i].instanceId ?? trackedProp(prop.name, context);
+              // 后来建了档案的，换成档案编号。
+              if (!prop.instanceId || prop.instanceId.startsWith(TRACKED))
+                prop.instanceId = bound.props[i].instanceId;
             });
           }
         if (shot.castIdentities?.length) continue;

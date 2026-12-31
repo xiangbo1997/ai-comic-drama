@@ -179,7 +179,7 @@ export async function project(
         where: { userId },
         orderBy: { version: "asc" },
       })
-    ).filter((b) => (b.document as { boards: unknown[] }).boards.length);
+    ).filter((b) => (b.document as { boards?: unknown[] }).boards?.length);
   const reports = async () =>
     (await readCreationConversation(userId, task.id)).turns.filter((t) =>
       t.id.startsWith("director-goal:")

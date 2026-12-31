@@ -1,9 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { listAutoFix, STAGE_STOPS, storyboardStop } from "@/lib/stage-stop";
 import {
+  approvalMessage,
+  matchesQuote,
+  readApproval,
+} from "@/lib/goal-approval";
+import {
+  asksForFilm,
   asksForStoryboard,
   goalsEnabled,
   nextGoalStep,
+  onlyEpisode,
   type GoalFacts,
 } from "@/services/director/goal";
 
@@ -103,5 +110,45 @@ describe("跨阶段目标按产物决定下一步", () => {
     expect(
       listAutoFix("主文字模型响应超时，备用文字模型的答复格式无法读取。")
     ).toBe(false);
+  });
+});
+
+describe("F-35 批准花费只认完整原话", () => {
+  const quote = {
+    scope: "r1:all",
+    episode: 1,
+    stage: "all" as const,
+    amounts: [126, 63],
+  };
+  const answer = (message: string) => {
+    const approval = readApproval(message);
+    return !!approval && matchesQuote(quote, approval);
+  };
+  it("两个报价金额都能批，集数、金额、阶段不符都不算", () => {
+    expect(answer(approvalMessage(1, "all", 126))).toBe(true);
+    expect(answer(approvalMessage(1, "all", 63))).toBe(true);
+    expect(answer(approvalMessage(1, "all", 200))).toBe(false);
+    expect(answer(approvalMessage(2, "all", 126))).toBe(false);
+    expect(answer(approvalMessage(1, "images", 126))).toBe(false);
+    expect(readApproval("同意")).toBeUndefined();
+    expect(
+      readApproval(approvalMessage(1, "all", 126) + "，另外把结局改掉")
+    ).toBeUndefined();
+  });
+  it("拍成片要作者自己说出来，点名一集时只做那一集", () => {
+    expect(asksForFilm("把这一集拍出来")).toBe(true);
+    expect(asksForFilm("写完剧本就行")).toBe(false);
+    expect(onlyEpisode("把第 3 集拍出来", 3)).toBe(3);
+    expect(onlyEpisode("一路做到成片", 3)).toBeUndefined();
+    expect(onlyEpisode("第1集到第5集都拍出来", 1)).toBeUndefined();
+  });
+  it("自己的出图和拍摄任务在途时不会卡住，剧本改动仍先等待", () => {
+    const goal = { through: "film" as const, listsSince: now };
+    const busy = { ...done("ready"), busy: true };
+    expect(nextGoalStep(goal, busy, now).kind).toBe("finish");
+    expect(nextGoalStep({ listsSince: now }, busy, now).kind).toBe("wait");
+    expect(nextGoalStep(goal, { ...busy, scriptReady: false }, now).kind).toBe(
+      "wait"
+    );
   });
 });

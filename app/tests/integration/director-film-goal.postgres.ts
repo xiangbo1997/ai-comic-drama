@@ -8,6 +8,7 @@ import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { approvalMessage, stopSpending } from "@/lib/goal-approval";
+import { readEpisodeSource } from "@/services/assets/episode-source";
 import { runOneEpisodeList } from "@/services/assets/episode-worker";
 import { runOneAssetJob } from "@/services/assets/worker";
 import { savePrivateDerivedFile } from "@/services/assets/derived-media";
@@ -17,9 +18,14 @@ import {
 } from "@/services/creation-conversation";
 import { startGoal } from "@/services/director/goal";
 import { readOpening, submitFilm } from "@/services/director/tools/film";
+import { directEpisodeVideo } from "@/services/creation-episode-video";
 import { runOneDirectorStep } from "@/services/director-run";
 import { readDirectorRuns } from "@/services/director-run-store";
-import { runOneVideoBoardGeneration } from "@/services/video-board-generation";
+import { readVideoBoardWorkspace } from "@/services/video-board-store";
+import {
+  runOneVideoBoardGeneration,
+  submitVideoBoardGeneration,
+} from "@/services/video-board-generation";
 import { runOneQualityReview } from "@/services/video-quality";
 import { directScene, project } from "./director-goal-fixture";
 
@@ -155,7 +161,10 @@ async function filmedScene(messages: { content: string }[]) {
 }
 
 /** 两场戏的一集，分镜和资产清单已经就绪，停在第一次报价。 */
-async function ready(goal = true) {
+async function ready(
+  goal = true,
+  directed: (messages: { content: string }[]) => Promise<string> = filmedScene
+) {
   const p = await project(
     1,
     true,
@@ -190,39 +199,40 @@ async function ready(goal = true) {
     { thread: p.thread },
     { through: goal ? "film" : "storyboard" }
   );
-  chat.mockImplementation(filmedScene);
+  chat.mockImplementation(directed);
   await p.tick();
   await p.tick();
-  const { readEpisodeSource } =
-    await import("@/services/assets/episode-source");
-  const basis = await readEpisodeSource(userId, p.workspaceId, 1);
-  const shots = basis.shots.filter((s) => s.visible.includes("小雪"));
-  chat.mockReset().mockResolvedValue(
-    JSON.stringify({
-      items: [
-        {
-          name: "小雪",
-          kind: "character",
-          method: "image",
-          reason: "前后保持身份",
-          appearances: [{ shot: shots[0].key, quote: "小雪" }],
-        },
-        ...["钟表店", "旧巷"].map((name) => ({
-          name,
-          kind: "location",
-          method: "image",
-          reason: "场景要前后一致",
-          appearances: [
-            {
-              shot: basis.shots.find((s) => s.location?.includes(name))!.key,
-              quote: name,
-            },
-          ],
-        })),
-      ],
-    })
-  );
-  while (await runOneEpisodeList(userId));
+  const listAssets = async () => {
+    const basis = await readEpisodeSource(userId, p.workspaceId, 1);
+    const shots = basis.shots.filter((s) => s.visible.includes("小雪"));
+    chat.mockReset().mockResolvedValue(
+      JSON.stringify({
+        items: [
+          {
+            name: "小雪",
+            kind: "character",
+            method: "image",
+            reason: "前后保持身份",
+            appearances: [{ shot: shots[0].key, quote: "小雪" }],
+          },
+          ...["钟表店", "旧巷"].map((name) => ({
+            name,
+            kind: "location",
+            method: "image",
+            reason: "场景要前后一致",
+            appearances: [
+              {
+                shot: basis.shots.find((s) => s.location?.includes(name))!.key,
+                quote: name,
+              },
+            ],
+          })),
+        ],
+      })
+    );
+    while (await runOneEpisodeList(userId));
+  };
+  await listAssets();
   const balance = async () =>
     (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).credits;
   const last = async () => (await p.reports()).at(-1)!.receipt!;
@@ -237,6 +247,13 @@ async function ready(goal = true) {
       .poll(async () => (await turn())?.status, { timeout: 8000 })
       .toMatch(/ready|failed/u);
     return (await turn())!.receipt!;
+  };
+  /** 点最新一份报价的第几个按钮。 */
+  const pick = async (index = 0) => {
+    const options = (await last()).suggestions!.flatMap((s) =>
+      "message" in s ? [s.message] : []
+    );
+    return say(options[index]);
   };
   const draw = async () => {
     while (await runOneAssetJob(userId));
@@ -259,7 +276,19 @@ async function ready(goal = true) {
   const approve = async (projectId: string) => {
     await prisma.$executeRaw`UPDATE "VideoQualityReview" SET decision='{"approved":true}'::jsonb WHERE "projectId"=${projectId} AND decision IS NULL AND status='completed'`;
   };
-  return { ...p, balance, last, say, draw, deliveries, wake, record, approve };
+  return {
+    ...p,
+    balance,
+    last,
+    say,
+    draw,
+    deliveries,
+    wake,
+    record,
+    approve,
+    listAssets,
+    pick,
+  };
 }
 
 it("F-34 到 F-36、F-41 批准一次后自动出图、试拍、整集、合成，只在该看片时停下", async () => {
@@ -356,8 +385,228 @@ it("F-34 到 F-36、F-41 批准一次后自动出图、试拍、整集、合成�
   expect((await p.checkpoint())?.goal).toBeUndefined();
   // 实际扣费等于图片、样片和剩余片段之和，没有重复。
   const spent = before - (await p.balance());
-  expect(spent).toBeGreaterThan(0);
-  expect(spent).toBeLessThanOrEqual(limit);
+  expect(spent).toBe(Number(/一次成功约 (\d+)/u.exec(offer.text)![1]));
 }, 240_000);
 
-void stopSpending;
+it("F-37 每步都问时，出图、参考图、试拍分别批准，叫停后不再提交", async () => {
+  const p = await ready();
+  await prisma.$executeRaw`UPDATE "DirectorRun" SET checkpoint=jsonb_set(checkpoint,'{mode}','"ask"') WHERE "userId"=${p.userId}`;
+  await p.tick();
+  expect((await p.last()).text).toContain("共 3 张");
+  expect((await p.last()).text).not.toContain("拍摄：");
+  expect((await p.pick()).text).toContain("已批准第 1 集");
+  await p.tick();
+  await p.draw();
+  await p.tick();
+  const refs = await p.last();
+  expect(refs.episodeImages, refs.text).toHaveLength(3);
+  expect(
+    await prisma.libraryAssetReview.count({ where: { userId: p.userId } })
+  ).toBe(0);
+  expect((await p.pick()).text).toContain("已确认第 1 集参考图");
+  await p.tick();
+  const [review] = await prisma.libraryAssetReview.findMany({
+    where: { userId: p.userId },
+  });
+  expect(review.note).toContain("作者在创作 Agent 确认");
+  expect((await p.last()).text).toContain("先拍最难的一场");
+  expect(await p.deliveries()).toEqual([]);
+  const balance = await p.balance();
+  expect((await p.say(stopSpending)).text).toContain("已停下");
+  await p.tick();
+  expect(await p.deliveries()).toEqual([]);
+  expect(await p.balance()).toBe(balance);
+  expect((await p.checkpoint())?.goal).toBeUndefined();
+}, 60_000);
+
+it("F-38 花费会超过上限时不提交，给出含已用金额的新报价", async () => {
+  const p = await ready();
+  await p.tick();
+  await p.pick(1);
+  await p.tick();
+  await p.draw();
+  // 出图后视频调价，剩余额度不够。
+  await prisma.$executeRaw`UPDATE "DirectorRun" SET checkpoint=jsonb_set(checkpoint,ARRAY['goal','budget'],(SELECT jsonb_object_agg(key,3) FROM jsonb_each(checkpoint->'goal'->'budget'))) WHERE "userId"=${p.userId} AND checkpoint->'goal' ? 'budget'`;
+  await p.tick();
+  expect(await p.deliveries()).toEqual([]);
+  expect((await p.last()).text).toContain("本集已用");
+  await p.pick();
+  await p.tick();
+  expect(await p.deliveries()).toHaveLength(1);
+}, 60_000);
+
+it("F-39 失败的图只重做一次，再失败就停，已成功的图保留", async () => {
+  const p = await ready();
+  await p.tick();
+  await p.pick();
+  picture.mockImplementationOnce(
+    async () => new Response("{}", { status: 400 })
+  );
+  await p.tick();
+  await p.draw();
+  expect(picture).toHaveBeenCalledTimes(3);
+  picture.mockImplementation(async () => new Response("{}", { status: 400 }));
+  await p.tick();
+  await p.draw();
+  expect(picture).toHaveBeenCalledTimes(4);
+  await p.tick();
+  expect((await p.last()).text).toContain("连续两次没有生成可用的图");
+  expect((await p.checkpoint())?.goal).toBeUndefined();
+  await p.tick();
+  await p.draw();
+  expect(picture).toHaveBeenCalledTimes(4);
+  expect(
+    await prisma.libraryAssetMedia.count({ where: { userId: p.userId } })
+  ).toBe(2);
+}, 60_000);
+
+it("F-40 出图结果不明时不重试，指向资产回执", async () => {
+  const p = await ready();
+  await p.tick();
+  await p.pick();
+  await p.tick();
+  picture.mockRejectedValueOnce(new Error("socket hang up"));
+  await p.draw();
+  const calls = picture.mock.calls.length;
+  await p.tick();
+  const stop = await p.last();
+  expect(stop.text).toContain("结果没有返回");
+  expect(stop.suggestions).toContainEqual({
+    label: "查看出图回执",
+    href: "/asset-creation",
+  });
+  await p.tick();
+  await p.draw();
+  expect(picture).toHaveBeenCalledTimes(calls);
+}, 60_000);
+
+it("F-43 分镜没写持物手时自己补一次，原版保留，再继续试拍", async () => {
+  const p = await ready(true, async (messages) => {
+    const reply = JSON.parse(await filmedScene(messages));
+    for (const shot of reply.scenes[0].shots)
+      for (const state of [shot.stateBefore, shot.stateAfter])
+        for (const actor of state.characters) {
+          delete actor.leftHand;
+          delete actor.rightHand;
+        }
+    return JSON.stringify(reply);
+  });
+  const { length } = await p.boards();
+  await p.tick();
+  await p.pick();
+  await p.tick();
+  await p.draw();
+  chat.mockReset().mockResolvedValue("{}");
+  await p.tick();
+  expect((await p.last()).text).toContain("我已按原稿补齐");
+  expect(await p.boards()).toHaveLength(length + 1);
+  await p.tick();
+  await p.listAssets();
+  await p.tick();
+  expect(await p.deliveries(), JSON.stringify(await p.last())).toHaveLength(1);
+}, 90_000);
+
+it("F-42 出图后换手到页面自己拍，确认完由目标接着合成，走的是同一套画板、审片和合成", async () => {
+  const p = await ready();
+  await p.tick();
+  await p.pick();
+  await p.tick();
+  await p.draw();
+  // 作者先打开画板自己提交，没有经过 Agent。
+  const run = await p.run();
+  const offer = await directEpisodeVideo(
+    p.userId,
+    run,
+    { command: "video", episode: 1 },
+    randomUUID()
+  );
+  const quote = await directEpisodeVideo(
+    p.userId,
+    run,
+    offer.pending!,
+    randomUUID()
+  );
+  const { projectId } = quote.episodeBoard!;
+  const board = await readVideoBoardWorkspace(p.userId, projectId);
+  const before = await p.balance();
+  await submitVideoBoardGeneration(p.userId, projectId, {
+    operationId: randomUUID(),
+    expectedVersion: board.version,
+    cardIds: board.document.cards.map((c) => c.id),
+  });
+  const paid = before - (await p.balance());
+  // 页面手动拍和 Agent 报价里的拍摄费用一致。
+  expect(paid).toBe(
+    Number(
+      /拍摄：.*预计 (\d+) 积分/u.exec((await p.reports())[0].receipt!.text)![1]
+    )
+  );
+  await p.tick();
+  expect(await p.deliveries()).toEqual([]);
+  expect((await p.last()).text).toContain("沿用你在画板拍的片段");
+  await p.record(projectId);
+  await p.approve(projectId);
+  await p.tick();
+  expect((await p.last()).openingProjectId).toBe(projectId);
+  const { version } = await readOpening(p.userId, projectId);
+  await submitFilm(p.userId, {
+    action: "opening",
+    projectId,
+    version,
+    opening: {
+      title: "旧表",
+      licenseNo: "京剧字 007",
+      approvalNo: "",
+      programNo: "X-01",
+    },
+  });
+  await p.tick();
+  const timeline = await prisma.videoEditTimeline.findUniqueOrThrow({
+    where: { projectId },
+  });
+  expect((timeline.clips as unknown[]).length).toBe(
+    board.document.cards.length
+  );
+  await expect
+    .poll(
+      async () =>
+        (
+          await prisma.generationTask.findFirst({
+            where: { projectId, type: "EXPORT" },
+          })
+        )?.status,
+      { timeout: 90_000, interval: 500 }
+    )
+    .toBe("COMPLETED");
+  await p.tick();
+  expect((await p.last()).text).toContain("已做成成片");
+  expect(before - (await p.balance())).toBe(paid);
+}, 240_000);
+
+it("一句“拍成片”就记下目标，没提成片的话不记", async () => {
+  const p = await project(1);
+  const ask = async (message: string) => {
+    judge.mockResolvedValueOnce({
+      mode: "execute",
+      scope: "writing",
+      through: "film",
+      doneWhen: "做到成片",
+    });
+    const requestId = randomUUID();
+    await submitCreationTurn(p.userId, {
+      thread: p.thread,
+      requestId,
+      message,
+    });
+    const turn = async () =>
+      (await readCreationConversation(p.userId, p.thread)).turns.find(
+        (t) => t.id === requestId
+      );
+    await expect
+      .poll(async () => (await turn())?.status, { timeout: 8000 })
+      .toMatch(/ready|failed/u);
+    return (await turn())!.receipt!.text;
+  };
+  expect(await ask("剧本可以了，一路做到成片")).toContain("你批准前不花积分");
+  expect((await p.checkpoint())?.goal).toMatchObject({ through: "film" });
+});

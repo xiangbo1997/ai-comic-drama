@@ -5861,8 +5861,12 @@ export async function runCreationTurn(id: string) {
     } else if (
       screenplayIntent === "stop" &&
       (await cancelGoal(input.userId, run.id).catch(() => false))
-    )
-      receipt.text += "\n已取消后面的自动安排，已有内容都保留。";
+    ) {
+      const stopped = "已取消后面的自动安排，已有内容都保留。";
+      // 叫停时不再反问“处理第几集”。
+      if (receipt.pending) receipt = { text: stopped };
+      else receipt.text += "\n" + stopped;
+    }
   }
   // 制作回执已经产生。可选的导演调度摘要异常不能让会话滞留在处理中，也不能重放已完成的操作。
   const summary = report && DirectorDispatchZ.safeParse(dispatchOf(report));

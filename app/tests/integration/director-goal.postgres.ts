@@ -269,7 +269,7 @@ it("F-25 拆第一集时作者说停，不再开始下一集；两个进程同�
   });
   chat.mockResolvedValueOnce(JSON.stringify({ intent: "stop", confidence: 1 }));
   const turn = await say(p, "先停，不要继续了");
-  expect(turn.receipt?.text).toContain("已取消写完后自动拆分镜");
+  expect(turn.receipt?.text).toContain("已取消后面的自动安排");
   release();
   await running;
   const calls = chat.mock.calls.length;

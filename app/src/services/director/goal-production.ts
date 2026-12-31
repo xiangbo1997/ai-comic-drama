@@ -2,7 +2,7 @@ import type { CreationRun } from "@/lib/creation-agent";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
 import type { TimedEpisode } from "@/lib/timed-storyboard";
-import { getUserVideoConfig } from "@/lib/ai-config";
+import { getUserLLMConfig, getUserVideoConfig } from "@/lib/ai-config";
 import { imageMethod, type EpisodeList } from "@/lib/assets/episode-list";
 import {
   approvalMessage,
@@ -18,15 +18,22 @@ import { defaultAssetImageModel } from "../assets/generation";
 import { createAssetRecord } from "../assets/store";
 import { performCreationCommand } from "../creation-conversation-production";
 import { getVideoModelCapability } from "../ai/video-capabilities";
+import { completeCreationText } from "../creation-model-budget";
 import { directEpisodeVideo } from "../creation-episode-video";
+import {
+  generateRevision,
+  resolveCandidate,
+} from "../creation-storyboard-revision";
 import { readDirectorRuns } from "../director-run-store";
 import { findEpisodeWorkbench } from "../episode-workbench";
 import { estimateVideoCost } from "../generation/video-segmenter";
 import {
   boardHref,
   changeGoal,
+  claimFix,
   failureText,
   haltGoal,
+  leaseStep,
   listOf,
   report,
   saveGoal,
@@ -609,6 +616,82 @@ async function followHandmade(
   return;
 }
 
+// 试拍前核对拦下的连戏字段。画面、台词、时长和出镜人物不在此列。
+const CONTINUITY =
+  /预期状态|左手|右手|持物|持有|需补|站位|姿态|朝向|视线|空间锚点|画面方位|构图|机位|焦距|焦段|景别|连戏/u;
+
+/** 站位、视线和持物没写全时自己补一次，存为新版分镜，原版保留。 */
+async function repairBoard(
+  item: Claimed,
+  run: CreationRun,
+  source: EpisodeSource
+) {
+  const release = await leaseStep(item, source);
+  if (!release) return;
+  let problem = "";
+  try {
+    const config = await getUserLLMConfig(
+      item.userId,
+      run.configId,
+      run.modelId
+    );
+    if (!config) throw Error("请先启用对话模型。");
+    const thread = {
+      userId: item.userId,
+      thread: item.goal.thread,
+      sessionId: "goal:" + item.goal.id,
+      requestId: `director-goal:${item.goal.id}:board:${source.boardId}`,
+    };
+    const { candidate } = await generateRevision(
+      thread,
+      run,
+      { episode: source.episode, repair: "director_continuity" },
+      async () => {
+        throw Error("这一步只补导演字段。");
+      },
+      source.boardId,
+      async (_shots, _scene, _issues, continuity) => {
+        if (!continuity) throw Error("当前分镜缺少起止状态，请重新拆分镜。");
+        return completeCreationText(
+          [
+            { role: "system", content: continuity.policy },
+            { role: "user", content: continuity.content },
+          ],
+          config,
+          "normal",
+          undefined,
+          continuity.schema
+        );
+      }
+    );
+    if (!candidate) throw Error("修复稿没有保存。");
+    await resolveCandidate(thread, run, candidate.id, "adopt");
+  } catch (cause) {
+    log.warn("自动补分镜字段没有完成", {
+      runId: run.id,
+      episode: source.episode,
+      error: cause instanceof Error ? cause.name : "unknown",
+    });
+    problem = failureText(cause, "分镜字段没有补全。");
+  } finally {
+    release();
+  }
+  await changeGoal(item, async (cp, goal, db) => {
+    delete goal.step;
+    goal.nextAt = 0;
+    if (problem) return saveGoal(db, item.id, cp);
+    // 分镜换了版本，资产清单要按新版再核对一次。
+    delete goal.listsSince;
+    const text = `第 ${source.episode} 集有镜头没写清站位、视线或持物，我已按原稿补齐并存为新版分镜。画面、台词和时长没有改，原版保留在历史里。`;
+    await event(db, item.id, cp, "goal_repair", text, {
+      goalId: goal.id,
+      episode: source.episode,
+    });
+    await report(db, item, { text });
+  });
+  if (problem) log.warn("留给作者处理分镜字段", { runId: run.id });
+}
+
 async function shoot(
   item: Claimed,
   run: CreationRun,
@@ -660,6 +743,11 @@ async function shoot(
       : [];
     if (workbench && started)
       return followHandmade(item, run, source, workbench.projectId);
+    if (
+      CONTINUITY.test(receipt.text) &&
+      (await claimFix(item, "board:" + source.revisionId))
+    )
+      return repairBoard(item, run, source);
     return halt(
       item,
       source,
