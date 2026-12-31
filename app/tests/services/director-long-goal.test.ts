@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { listAutoFix, STAGE_STOPS, storyboardStop } from "@/lib/stage-stop";
 import {
   asksForStoryboard,
   goalsEnabled,
@@ -83,5 +84,24 @@ describe("跨阶段目标按产物决定下一步", () => {
     vi.stubEnv("DIRECTOR_GOALS", "0");
     expect(goalsEnabled()).toBe(false);
     vi.unstubAllEnvs();
+  });
+  it("F-28 F-29 F-32 只有确定已返回、内容不能用时才自动修", () => {
+    const fix = (outcome?: string) =>
+      STAGE_STOPS[storyboardStop({ outcome }, "")].autoFix;
+    expect(fix("rejected")).toBe(true);
+    expect(fix("truncated")).toBe(true);
+    expect(fix("unknown")).toBe(false);
+    expect(fix(undefined)).toBe(false);
+    expect(
+      storyboardStop(undefined, "请在设置里启用对话模型，再生成本集分镜。")
+    ).toBe("storyboard_config");
+    expect(storyboardStop(undefined, "其他")).toBe("storyboard_failed");
+    expect(listAutoFix("文字模型的答复格式无法读取。请重新判断本集。")).toBe(
+      true
+    );
+    expect(listAutoFix("文字模型响应超时。请重新判断本集。")).toBe(false);
+    expect(
+      listAutoFix("主文字模型响应超时，备用文字模型的答复格式无法读取。")
+    ).toBe(false);
   });
 });

@@ -43,6 +43,8 @@ export type RecordState = {
     made: number[];
     nextAt: number;
     listsSince?: number;
+    /** 已经自动修过的对象，每个只修一次（文档 F0.1）。 */
+    fixed?: string[];
     step?: {
       episode: number;
       revisionId: string;

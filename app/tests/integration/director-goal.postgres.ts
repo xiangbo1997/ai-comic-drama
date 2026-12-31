@@ -323,6 +323,94 @@ it("剧本没写完先等待，通过终审后自动接上", async () => {
   expect(await p.boards()).toHaveLength(1);
 });
 
+it("F-28 分镜两次没通过核对时自己再修一次，修好就继续，不打扰作者", async () => {
+  const p = await project(1);
+  await p.start();
+  chat
+    .mockResolvedValueOnce("{}")
+    .mockResolvedValueOnce("{}")
+    .mockImplementation(directScene);
+  await p.tick();
+  expect(chat).toHaveBeenCalledTimes(3);
+  expect(await p.boards()).toHaveLength(1);
+  expect(await p.reports()).toEqual([]);
+  expect((await p.record())?.goal?.fixed).toEqual(["storyboard:1"]);
+}, 60_000);
+
+it("F-29 拆分镜超时不重试，提示先核对用量", async () => {
+  const p = await project(1);
+  await p.start();
+  chat.mockRejectedValue(Error("LLM chatCompletion timeout"));
+  await p.tick();
+  await p.tick();
+  expect(chat).toHaveBeenCalledTimes(1);
+  const [report] = await p.reports();
+  expect(report.receipt?.text).toContain("没有自动重试");
+  expect(report.receipt?.suggestions).toEqual([
+    { label: "核对用量后继续", message: expect.stringContaining("分镜") },
+  ]);
+}, 60_000);
+
+it("F-32 清单格式不对只重新整理一次，仍不行照常交分镜并给出入口", async () => {
+  const p = await project(1);
+  await p.start();
+  chat.mockImplementation(directScene);
+  await p.tick();
+  await p.tick();
+  chat.mockReset().mockResolvedValue("不是清单");
+  while (await runOneEpisodeList(p.userId));
+  const first = chat.mock.calls.length;
+  expect(first).toBeGreaterThan(0);
+  await p.tick();
+  expect(await p.reports()).toEqual([]);
+  while (await runOneEpisodeList(p.userId));
+  const second = chat.mock.calls.length;
+  expect(second).toBeGreaterThan(first);
+  await p.tick();
+  while (await runOneEpisodeList(p.userId));
+  expect(chat.mock.calls.length).toBe(second);
+  const [report] = await p.reports();
+  expect(report.receipt?.text).toContain("分镜不受影响");
+  expect(report.receipt?.suggestions?.map((s) => s.label)).toEqual([
+    "打开分镜",
+    "打开第 1 集资产清单",
+  ]);
+}, 60_000);
+
+it("F-33 拆分镜期间正文换了版本不算失败，等新稿就绪", async () => {
+  const p = await project(1);
+  await p.start();
+  chat.mockImplementationOnce(async (messages: Message[]) => {
+    const old = await prisma.writingRevision.findUniqueOrThrow({
+      where: { id: p.scripts[0].id },
+    });
+    const text = old.text + "\n△小雪合上表盖。";
+    const next = await prisma.writingRevision.create({
+      data: {
+        artifactId: old.artifactId,
+        number: 2,
+        text,
+        content: {},
+        contentHash: stableHash({ content: {}, text }),
+        dependenciesHash: old.dependenciesHash,
+        inputManifest: {},
+        source: "fixture",
+      },
+    });
+    await prisma.writingArtifact.update({
+      where: { id: old.artifactId },
+      data: { currentRevisionId: next.id },
+    });
+    return directScene(messages);
+  });
+  await p.tick();
+  expect(await p.boards()).toHaveLength(0);
+  expect(await p.reports()).toEqual([]);
+  const goal = (await p.record())?.goal;
+  expect(goal).toMatchObject({ through: "storyboard" });
+  expect(goal?.step).toBeUndefined();
+}, 60_000);
+
 it("F-26 F-23 拆分镜失败只停一次、只说一次；再次交代后只补缺的集", async () => {
   const p = await project();
   await p.start();
@@ -331,6 +419,7 @@ it("F-26 F-23 拆分镜失败只停一次、只说一次；再次交代后只补
   await p.tick();
   const [report] = await p.reports();
   expect(report.receipt?.text).toContain("第 2 集分镜没有拆成");
+  expect(report.receipt?.text).toContain("已经自动修过一次");
   expect(report.receipt?.suggestions).toEqual([
     { label: "继续做到分镜", message: expect.stringContaining("分镜") },
   ]);

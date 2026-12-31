@@ -7,11 +7,21 @@ import { checkTextSafety } from "@/lib/content-safety";
 import { imageMethod } from "@/lib/assets/episode-list";
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import {
+  listAutoFix,
+  STAGE_STOPS,
+  storyboardStop,
+  type StageStopCode,
+} from "@/lib/stage-stop";
 import { timedDocumentSchema } from "@/lib/timed-storyboard";
 import { queueEpisodeEvent } from "../assets/episode-events";
 import { episodeList } from "../assets/episode-list";
 import { readEpisodeSource } from "../assets/episode-source";
 import { readCreationRun } from "../creation-agent";
+import type {
+  StoryboardPart,
+  StoryboardTrace,
+} from "../creation-storyboard-director";
 import {
   readWritingWorkspace,
   writingFullyReviewed,
@@ -116,6 +126,8 @@ export async function startGoal(
       thread: conversation.thread,
       sessionId: conversation.sessionId,
       nextAt: 0,
+      // 作者重新交代后，每处可以再自动修一次。
+      fixed: [],
     };
     cp.assetWorkspace = workspaceId;
     await saveGoal(db, id, cp);
@@ -254,12 +266,8 @@ async function report(
   });
 }
 
-const again = {
-  label: "继续做到分镜",
-  message: "继续一路做到分镜，已有分镜保留",
-};
 /** 停下只说一次原因。已经拆好的集留着，作者可以从这里接着做。 */
-async function haltGoal(item: Claimed, text: string) {
+async function haltGoal(item: Claimed, code: StageStopCode, text: string) {
   await changeGoal(item, async (cp, goal, db) => {
     delete cp.goal;
     cp.notice = text;
@@ -269,11 +277,28 @@ async function haltGoal(item: Claimed, text: string) {
       cp,
       "goal_blocked",
       text,
-      { goalId: goal.id, made: goal.made },
+      { goalId: goal.id, made: goal.made, stop: code },
       "PAUSED_BY_SYSTEM"
     );
-    await report(db, item, { text, suggestions: [again] });
+    await report(db, item, { text, suggestions: [STAGE_STOPS[code].next] });
   });
+}
+
+/** 先记下再动手，重启后不会再修第二次。已经修过或目标已取消时返回 false。 */
+async function claimFix(
+  item: Claimed,
+  key: string,
+  change?: (cp: RecordState) => void
+) {
+  let claimed = false;
+  await changeGoal(item, async (cp, goal, db) => {
+    if (goal.fixed?.includes(key)) return;
+    claimed = true;
+    goal.fixed = [...(goal.fixed ?? []), key];
+    change?.(cp);
+    await saveGoal(db, item.id, cp);
+  });
+  return claimed;
 }
 
 /** 内部报错不展示给作者，只保留本来就写给作者看的中文说明。 */
@@ -312,23 +337,68 @@ async function makeStoryboard(
     }).catch(() => log.warn("目标续租失败，等待下次续租"));
   }, RENEW_MS);
   timer.unref();
+  let trace: StoryboardTrace = { calls: 0, limit: 0, events: [] };
+  let parts: StoryboardPart[] = [];
+  let fixing = false;
+  const stopCode = (cause: unknown) =>
+    storyboardStop(
+      trace.events.at(-1),
+      cause instanceof Error ? cause.message : ""
+    );
+  /** 拆分镜期间作者换了正文，旧稿的分镜已经没有用处。 */
+  const replaced = async () => {
+    const draft = await readWritingWorkspace(
+      item.userId,
+      run.writingWorkspaceId!
+    );
+    return !scriptsOf(draft).some((s) => s.revisionId === revisionId);
+  };
   try {
     const { performCreationCommand } =
       await import("../creation-conversation-production");
     // 作者已经交代做到分镜。段长用作品设置，正文版本和已有分镜仍由分镜服务在锁内核对。
-    await performCreationCommand(
-      item.userId,
-      run,
-      { command: "storyboard", episode },
-      `director-goal:${item.goal.id}:${episode}`,
-      {
-        message: "按当前正文完整拆分本集分镜。",
-        sourceId: revisionId,
-        clipSec: run.clipSec,
-        configId: run.configId,
-        modelId: run.modelId,
-      }
-    );
+    const request = (previousIssue?: string) => {
+      trace = { calls: 0, limit: 0, events: [] };
+      const keep = (saved: StoryboardPart[]) => {
+        parts = saved;
+      };
+      return performCreationCommand(
+        item.userId,
+        run,
+        { command: "storyboard", episode },
+        `director-goal:${item.goal.id}:${episode}`,
+        {
+          message: "按当前正文完整拆分本集分镜。",
+          sourceId: revisionId,
+          clipSec: run.clipSec,
+          configId: run.configId,
+          modelId: run.modelId,
+          trace,
+          onInterrupted: keep,
+          checkpoint: async (saved) => keep(saved),
+          ...(fixing && { resumeParts: parts, reduceFirst: true }),
+          ...(previousIssue && { previousIssue }),
+        }
+      );
+    };
+    try {
+      await request();
+    } catch (cause) {
+      const code = stopCode(cause);
+      if (
+        !STAGE_STOPS[code].autoFix ||
+        (await replaced()) ||
+        !(await claimFix(item, "storyboard:" + episode))
+      )
+        throw cause;
+      // 已核对的分段直接沿用，只补后面的部分。
+      fixing = true;
+      await request(
+        code === "storyboard_invalid"
+          ? trace.events.at(-1)?.reason?.slice(0, 240)
+          : undefined
+      );
+    }
     if (!(await boardOf(item.userId, revisionId)))
       throw Error("分镜没有保存成功，正文未改动。");
     await changeGoal(item, async (cp, goal, db) => {
@@ -351,9 +421,18 @@ async function makeStoryboard(
       episode,
       error: cause instanceof Error ? cause.name : "unknown",
     });
+    if (await replaced().catch(() => false)) {
+      await changeGoal(item, async (cp, goal, db) => {
+        delete goal.step;
+        goal.nextAt = 0;
+        await saveGoal(db, item.id, cp);
+      });
+      return;
+    }
     await haltGoal(
       item,
-      `第 ${episode} 集分镜没有拆成。${failureText(cause)}剧本和其他集的分镜都已保留，没有自动重试。`
+      stopCode(cause),
+      `第 ${episode} 集分镜没有拆成。${failureText(cause)}剧本和其他集的分镜都已保留，${fixing ? "已经自动修过一次。" : "没有自动重试。"}`
     );
   } finally {
     clearInterval(timer);
@@ -385,6 +464,83 @@ async function requestLists(item: Claimed, workspaceId: string) {
     goal.nextAt = Date.now() + WAIT_MS;
     await saveGoal(db, item.id, cp);
   });
+}
+
+const boardHref = (e: { episode: number; revisionId: string }) =>
+  `/storyboards?board=${encodeURIComponent("script-" + e.revisionId)}&episodeId=${e.episode}`;
+
+/** 清单返回的内容不能用时，每集重新整理一次。 */
+async function retryLists(item: Claimed, draft: WritingSnapshot) {
+  const { userId } = item;
+  let retried = false;
+  for (const { episode } of scriptsOf(draft)) {
+    const source = await readEpisodeSource(userId, draft.id, episode).catch(
+      () => undefined
+    );
+    const list = source && (await episodeList(userId, source));
+    if (!source || list?.status !== "failed" || !listAutoFix(list.error))
+      continue;
+    if (!(await claimFix(item, "list:" + episode))) continue;
+    retried = true;
+    await changeGoal(item, async (cp, goal, db) => {
+      await queueEpisodeEvent(db, {
+        userId,
+        workspaceId: draft.id,
+        episode,
+        revisionId: source.source.revisionId,
+        ...(source.source.boardId && { boardId: source.source.boardId }),
+        manual: true,
+        retry: true,
+      });
+      goal.listsSince = Date.now();
+      goal.nextAt = Date.now() + WAIT_MS;
+      await saveGoal(db, item.id, cp);
+    });
+  }
+  return retried;
+}
+
+/** 剧本停在能自动修的意见上时，替作者点一次主按钮。 */
+async function repairWriting(
+  item: Claimed,
+  run: CreationRun,
+  draft: WritingSnapshot
+) {
+  const { pausedWritingRepair } = await import("../creation-conversation");
+  const repair = await pausedWritingRepair(item.userId, run, draft);
+  if (!repair || item.goal.fixed?.includes(repair.key)) return false;
+  // 和任务结果竞争时宁可多等一轮，所以先登记跟进，再提交任务。
+  const claimed = await claimFix(item, repair.key, (cp) => {
+    cp.watch = draft.id;
+    cp.conversation = {
+      thread: item.goal.thread,
+      sessionId: item.goal.sessionId,
+    };
+  });
+  if (!claimed) return false;
+  try {
+    await repair.start();
+  } catch (cause) {
+    log.warn("自动修剧本没有提交，留给作者处理", {
+      runId: run.id,
+      error: cause instanceof Error ? cause.name : "unknown",
+    });
+    await changeGoal(item, async (cp, _goal, db) => {
+      delete cp.watch;
+      delete cp.conversation;
+      await saveGoal(db, item.id, cp);
+    });
+    return false;
+  }
+  await changeGoal(item, async (cp, goal, db) => {
+    const text = `${repair.text}\n原稿已保留，我先${repair.label}，这一处只自动处理一次。`;
+    await event(db, item.id, cp, "goal_repair", text, {
+      goalId: goal.id,
+      fixed: repair.key,
+    });
+    await report(db, item, { text });
+  });
+  return true;
 }
 
 async function finishGoal(
@@ -422,7 +578,7 @@ async function finishGoal(
       ? `资产清单里有 ${images.size} 项要用设定图，${missing ? `其中 ${missing} 项还没有主图` : "都已有主图"}。`
       : "",
     unlisted.length
-      ? `第 ${unlisted.join("、")} 集的资产清单还没整理好，可以在资产清单里更新。`
+      ? `第 ${unlisted.join("、")} 集的资产清单还没整理好，分镜不受影响，可以在分镜页的资产清单里更新。`
       : "",
     "这次只用了文字模型，没有出图或拍摄。",
     missing ? "建议下一步先为缺图的资产核价，核价不扣积分。" : "",
@@ -447,8 +603,18 @@ async function finishGoal(
       suggestions: [
         {
           label: "打开分镜",
-          href: `/storyboards?board=${encodeURIComponent("script-" + first.revisionId)}&episodeId=${first.episode}`,
+          href: boardHref(first),
         },
+        ...(unlisted.length
+          ? [
+              {
+                label: `打开第 ${unlisted[0]} 集资产清单`,
+                href: boardHref(
+                  scripts.find((s) => s.episode === unlisted[0])!
+                ),
+              },
+            ]
+          : []),
         ...(missing
           ? [
               {
@@ -489,19 +655,25 @@ export async function advanceGoal() {
   const facts = await readFacts(item, run, draft);
   const step = nextGoalStep(item.goal, facts);
   if (step.kind === "wait") {
-    if (!facts.scriptReady && !item.goal.step)
+    if (!facts.scriptReady && !item.goal.step) {
+      await repairWriting(item, run, draft);
       await changeGoal(item, async (cp, goal, db) => {
         goal.nextAt = Date.now() + SCRIPT_WAIT_MS;
         await saveGoal(db, item.id, cp);
       });
+    }
     return;
   }
   if (step.kind === "storyboard") return makeStoryboard(item, run, step);
   if (step.kind === "lists") return requestLists(item, workspaceId);
-  if (step.kind === "finish") return finishGoal(item, run, draft);
+  if (step.kind === "finish") {
+    if (await retryLists(item, draft)) return;
+    return finishGoal(item, run, draft);
+  }
   if (step.kind === "unknown")
     return haltGoal(
       item,
+      "storyboard_unknown",
       `第 ${step.episode} 集拆分镜时服务中断，结果没有保存，文字模型可能已经计费。没有自动重试，剧本和其他集的分镜都已保留。`
     );
 }

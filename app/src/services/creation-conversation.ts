@@ -1,4 +1,5 @@
 import { WRITING_STOP_REASONS } from "@/lib/screenplay/stop-reason";
+import { writingAutoFix } from "@/lib/stage-stop";
 import {
   authorAccepted,
   withWritingOptions,
@@ -7473,6 +7474,93 @@ function matchesWritingRequest(
   ].some((item) => item && stableHash(request) === stableHash(item));
 }
 
+/** 作者点主按钮和目标自动修共用。绑定当前版本，同一版重复提交只算一次。 */
+async function startWritingRepair(
+  userId: string,
+  draft: WritingSnapshot,
+  request: Pick<AgentWritingRequest, "action" | "revisionId">
+) {
+  if (request.action === "final_review")
+    return startWritingJob(userId, draft.id, {
+      action: "final_review",
+      artifactKind: "plan",
+      unitKey: "global",
+      auto: false,
+      expectedVersion: draft.version,
+      idempotencyKey: "agent-final-review:" + draft.id + ":" + draft.version,
+    });
+  const fix = request.action === "fix" ? writingFix(draft) : undefined;
+  const target =
+    fix?.target ??
+    draft.artifacts.find((a) => a.revisionId === request.revisionId);
+  if (
+    !target ||
+    target.revisionId !== request.revisionId ||
+    (request.action === "fix" && !fix)
+  )
+    throw Error(changedWriting);
+  return startWritingJob(userId, draft.id, {
+    action: fix ? "revise" : "review",
+    artifactKind: target.kind,
+    unitKey: target.unitKey,
+    auto: true,
+    directorContinuation: true,
+    // 沿用上一次写作任务的创作要求。
+    directorGuidance: readWritingRevisionJob(
+      (
+        await prisma.writingJob.findFirst({
+          where: { id: draft.jobs[0]?.id, userId },
+          select: { snapshot: true },
+        })
+      )?.snapshot ?? null
+    ).directorGuidance,
+    ...(fix?.instruction && {
+      revisionInstruction: fix.instruction,
+      revisionAdvice: fix.issue.proposedChange,
+    }),
+    expectedVersion: draft.version,
+    idempotencyKey: `agent-${request.action}:${draft.id}:${draft.version}`,
+  });
+}
+
+/**
+ * 剧本停下时能不能自动修一次（文档 F0.1）。和进度卡用同一个主按钮，
+ * 额度不够、需要作者选择、锁定或手改过的稿件都不会给出这几种操作。
+ */
+export async function pausedWritingRepair(
+  userId: string,
+  run: CreationRun,
+  draft: WritingSnapshot
+) {
+  const stop = draft.jobs[0]?.stop;
+  if (
+    draft.activeJob ||
+    draft.status === "paused" ||
+    draft.version !== run.writingVersion ||
+    !writingAutoFix(stop?.code)
+  )
+    return;
+  const original = await canvasWritingNotice(userId, run, draft, []);
+  const notice = original && describeWritingNotice(original, draft, run.id);
+  const option = notice?.options?.[0];
+  const request = !notice?.request && option?.request;
+  if (
+    !request ||
+    !["fix", "review_again", "final_review"].includes(request.action)
+  )
+    return;
+  const target = draft.artifacts.find(
+    (a) => a.revisionId === request.revisionId
+  );
+  return {
+    /** 同一份稿件换了版本仍算同一处。 */
+    key: target ? `writing:${target.kind}:${target.unitKey}` : "writing:final",
+    label: option!.label,
+    text: notice!.text,
+    start: () => startWritingRepair(userId, draft, request),
+  };
+}
+
 async function performWritingRequest(
   input: TurnInput,
   run: CreationRun | null,
@@ -7567,52 +7655,14 @@ async function performWritingRequest(
       },
     };
   }
-  if (request.action === "fix" || request.action === "review_again") {
-    const fix = request.action === "fix" ? writingFix(draft) : undefined;
-    const target =
-      fix?.target ??
-      draft.artifacts.find((a) => a.revisionId === request.revisionId);
-    if (
-      !target ||
-      target.revisionId !== request.revisionId ||
-      (request.action === "fix" && !fix)
-    )
-      throw Error(changedWriting);
-    const updated = await startWritingJob(input.userId, draft.id, {
-      action: fix ? "revise" : "review",
-      artifactKind: target.kind,
-      unitKey: target.unitKey,
-      auto: true,
-      directorContinuation: true,
-      // 沿用上一次写作任务的创作要求。
-      directorGuidance: readWritingRevisionJob(
-        (
-          await prisma.writingJob.findFirst({
-            where: { id: draft.jobs[0]?.id, userId: input.userId },
-            select: { snapshot: true },
-          })
-        )?.snapshot ?? null
-      ).directorGuidance,
-      ...(fix?.instruction && {
-        revisionInstruction: fix.instruction,
-        revisionAdvice: fix.issue.proposedChange,
-      }),
-      expectedVersion: draft.version,
-      idempotencyKey: `agent-${request.action}:${draft.id}:${draft.version}`,
-    });
-    return writingFeedback(updated);
-  }
-  if (request.action === "final_review") {
-    const updated = await startWritingJob(input.userId, draft.id, {
-      action: "final_review",
-      artifactKind: "plan",
-      unitKey: "global",
-      auto: false,
-      expectedVersion: draft.version,
-      idempotencyKey: "agent-final-review:" + draft.id + ":" + draft.version,
-    });
-    return writingFeedback(updated);
-  }
+  if (
+    request.action === "fix" ||
+    request.action === "review_again" ||
+    request.action === "final_review"
+  )
+    return writingFeedback(
+      await startWritingRepair(input.userId, draft, request)
+    );
   if (request.action === "reuse_script") {
     const script = draft.artifacts.find(
       (a) => a.kind === "script" && a.revisionId === request.revisionId

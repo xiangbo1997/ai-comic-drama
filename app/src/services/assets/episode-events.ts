@@ -10,6 +10,8 @@ export type EpisodeEvent = {
   revisionId: string;
   boardId?: string;
   manual?: boolean;
+  /** 上次返回的内容不能用，重新整理一次。 */
+  retry?: boolean;
 };
 export async function queueEpisodeEvent(db: Db, input: EpisodeEvent) {
   await db.generationTask.createMany({
