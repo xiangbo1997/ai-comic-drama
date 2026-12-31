@@ -183,7 +183,7 @@ async function upsertBibleCharacter(
 }
 
 /**
- * 给项目下所有尚无音色的角色自动分配音色（按性别分池 + 项目内互斥）。
+ * 给项目下所有尚无音色的角色自动分配音色（按性别和年龄段 + 项目内互斥）。
  *
  * 为什么在这里而不是配音路径：配音是每镜调用一次的热路径，现算会让同一角色
  * 在不同镜因「当时已占用集合」不同而拿到不同音色（前 3 镜少年音、后 5 镜青年音）。
@@ -200,7 +200,13 @@ export async function assignProjectVoices(projectId: string): Promise<void> {
     // 主角通常最早建档，能优先拿到池里第一条音色。
     const characters = await prisma.character.findMany({
       where: { projects: { some: { projectId } } },
-      select: { id: true, name: true, gender: true, age: true, voiceId: true },
+      select: {
+        id: true,
+        name: true,
+        gender: true,
+        age: true,
+        voiceId: true,
+      },
       orderBy: { createdAt: "asc" },
     });
     if (characters.length === 0) return;

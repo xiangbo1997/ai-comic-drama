@@ -113,6 +113,10 @@ it("导演计划有两端证据才通过，旧版无状态要列出镜号并阻�
   expect(continuityBlockers([{ ...legacy, shotSources: undefined }]).size).toBe(
     0
   );
+  // 作者确认后可跳过依据不足，矛盾仍拦下。
+  expect(continuityBlockers([card(0), legacy], true, true).size).toBe(0);
+  const duplicate = { ...card(1), shotSources: card(0).shotSources };
+  expect(continuityBlockers([card(0), duplicate], true, true).size).toBe(1);
 });
 it("未指定位置、未声明持有人、未知手别、缺失角色均不能通过", () => {
   for (const mutate of [

@@ -25,8 +25,15 @@ test("落地页展示独立创作模块", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "AI 漫剧工作台" })
   ).toBeVisible();
-  await expect(page.getByRole("link", { name: /^剧本撰写/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /^视频剪辑/ })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "从这里开始" }).getByRole("link")
+  ).toHaveCount(2);
+  const steps = page
+    .getByRole("navigation", { name: "手动制作五步" })
+    .getByRole("link");
+  await expect(steps).toHaveCount(5);
+  await expect(steps.first()).toContainText("剧本撰写");
+  await expect(steps.last()).toContainText("视频剪辑");
 });
 
 test("登录页渲染：双 Tab、表单字段与条款链接可达", async ({ page }) => {

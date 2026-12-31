@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { VOICE_PRESETS } from "@/app/(dashboard)/characters/components/constants";
+import { NO_ELDER_MALE_VOICE, VoiceOptions } from "@/components/voice-options";
+import { currentVoiceId, findCatalogVoice } from "@/lib/voice-catalog";
 import { fishVoiceReference, voiceFamilyOf } from "@/lib/tts-voice";
 import { Button } from "@/components/ui/button";
 import { ASSET_INPUT, assetRequest, assetUrl } from "./asset-api";
@@ -127,7 +128,7 @@ export function AssetVoicePicker({
   disabled?: boolean;
   onChange: (voiceId: string) => void;
 }) {
-  const preset = VOICE_PRESETS.find(({ id }) => id === voiceId);
+  const preset = findCatalogVoice(voiceId);
   const fish = voiceId.startsWith(FISH_PREFIX);
   const known = preset || fishVoiceReference(voiceId);
   return (
@@ -136,7 +137,7 @@ export function AssetVoicePicker({
         <span>角色音色</span>
         <select
           className={ASSET_INPUT}
-          value={fish ? FISH_PREFIX : voiceId}
+          value={fish ? FISH_PREFIX : currentVoiceId(voiceId)}
           disabled={disabled}
           onChange={(event) => onChange(event.target.value)}
         >
@@ -144,14 +145,13 @@ export function AssetVoicePicker({
           {voiceId && !preset && !fish && (
             <option value={voiceId}>当前音色</option>
           )}
-          {VOICE_PRESETS.map(({ id, name }) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
+          <VoiceOptions />
           <option value={FISH_PREFIX}>Fish Audio 音色</option>
         </select>
       </label>
+      {!fish && (
+        <p className="text-muted-foreground text-xs">{NO_ELDER_MALE_VOICE}</p>
+      )}
       {fish && (
         <label className="block space-y-1 text-sm">
           <span>Fish Audio 声音编号</span>

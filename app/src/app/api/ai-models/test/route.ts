@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
+import { issueTestProof } from "@/lib/config-test-proof";
 import { prisma } from "@/lib/prisma";
 import { assertSafeUrl } from "@/lib/url-guard";
 import {
@@ -91,11 +92,24 @@ export async function POST(request: Request) {
       modelId,
       extraConfig: withoutSearchSettings<string>(extraConfig),
       apiProtocol: effectiveProtocol,
+      // 自建渠道没有预置编号，保存前后都按协议测试。
+      enableCustomProviderFallback: true,
     });
     const latency = Date.now() - startTime;
 
     return NextResponse.json({
       success: testResult.success,
+      testProof: testResult.success
+        ? issueTestProof({
+            userId: session.user.id,
+            providerId: provider.id,
+            apiKey: isJimengCli ? "" : apiKey,
+            baseUrl: effectiveBaseUrl,
+            apiProtocol: effectiveProtocol,
+            model: modelId,
+            extraConfig: withoutSearchSettings(extraConfig),
+          })
+        : undefined,
       message: testResult.message,
       errorCode: testResult.errorCode,
       errorType: testResult.errorType,

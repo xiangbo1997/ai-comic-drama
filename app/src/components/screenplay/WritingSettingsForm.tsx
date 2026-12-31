@@ -120,6 +120,25 @@ export function WritingSettingsForm({
     onChange({ ...creative, ...patch });
   const updateProduction = (patch: Partial<WritingSettings>) =>
     onProductionChange({ ...productionValue, ...patch });
+  const modelPicker = (
+    <div>
+      <p className="mb-2 text-sm">文字 AI 模型</p>
+      <ModelSelector
+        category="LLM"
+        value={productionValue.configId}
+        onChange={(configId, modelId) =>
+          updateProduction({ configId, modelId })
+        }
+        disabled={productionDisabled}
+        autoSelect={autoSelectModel && !productionDisabled}
+      />
+      {productionValue.modelId && (
+        <p className="text-muted-foreground mt-1 text-xs break-all">
+          本作品所选模型 · {productionValue.modelId}
+        </p>
+      )}
+    </div>
+  );
   const toggleRequirement = (id: WritingSpecialRequirement) => {
     const isLocation = WRITING_LOCATION_REQUIREMENTS.some(
       (location) => location === id
@@ -821,6 +840,8 @@ export function WritingSettingsForm({
           </>
         )}
       {reviewControls && renderSection("review", reviewControls)}
+      {/* 新建时直接露出模型，没有配置时能马上看到去哪里配。 */}
+      {quickStart && modelPicker}
       <details
         id="writing-production-settings"
         open={productionOpen}
@@ -833,23 +854,7 @@ export function WritingSettingsForm({
         {productionOpen && (
           <div className="mt-4 space-y-4" aria-label="高级生产设置">
             <div className="grid gap-4 sm:grid-cols-3">
-              <div>
-                <p className="mb-2 text-sm">文字 AI 模型</p>
-                <ModelSelector
-                  category="LLM"
-                  value={productionValue.configId}
-                  onChange={(configId, modelId) =>
-                    updateProduction({ configId, modelId })
-                  }
-                  disabled={productionDisabled}
-                  autoSelect={autoSelectModel && !productionDisabled}
-                />
-                {productionValue.modelId && (
-                  <p className="text-muted-foreground mt-1 text-xs break-all">
-                    本作品所选模型 · {productionValue.modelId}
-                  </p>
-                )}
-              </div>
+              {!quickStart && modelPicker}
               <label className="block text-sm">
                 制作视觉风格
                 <select

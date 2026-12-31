@@ -8,13 +8,13 @@
 import { createHmac } from "node:crypto";
 import { safeFetch } from "@/lib/url-guard";
 import type { VideoProvider } from "../types";
+import { getVideoModelCapability } from "../video-capabilities";
 import { trimUrl, fetchWithError } from "./base";
 import { requestSignal } from "./async-video-transport";
 import { pollUntilDone, type PollStep } from "./poll";
 import { nearestVideoDuration } from "@/services/generation/video-segmenter";
 
 const KLING_API_VERSION = "/v1";
-const KLING_DURATIONS = [5, 10] as const;
 const KLING_DEFAULT_BASE_URL = "https://api-beijing.klingai.com";
 const KLING_POLL_INTERVAL_MS = 5_000;
 const KLING_POLL_TIMEOUT_MS = 600_000;
@@ -118,7 +118,10 @@ function getKlingVideoUrl(payload: Record<string, unknown>): string {
 export const klingVideo: VideoProvider = {
   async generateVideo(options, config, requestOptions) {
     const signal = requestOptions?.signal;
-    const duration = nearestVideoDuration(options.duration, KLING_DURATIONS);
+    const duration = nearestVideoDuration(
+      options.duration,
+      getVideoModelCapability("kling", config.model).requestableDurations
+    );
     const authorization = createKlingAuthorization(config);
     const mode = config.extraConfig?.mode?.trim() || "std";
     if (!["std", "pro"].includes(mode)) {

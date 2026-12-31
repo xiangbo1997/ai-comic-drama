@@ -288,6 +288,13 @@ export function getVideoModelCapability(
       maxChainSegments: 6,
     };
   }
+  // 可灵 3.0 图生视频接受 3–15 秒整数时长。首尾帧要按型号和模式另行确认，未开放。
+  if (protocol === "kling" && model === "kling-v3")
+    return {
+      ...VIDEO_PROVIDER_CAPABILITIES.kling,
+      nativeClipSeconds: 15,
+      requestableDurations: Array.from({ length: 13 }, (_, i) => i + 3),
+    };
   if (protocol === "muse2api") return VIDEO_PROVIDER_CAPABILITIES.muse2api;
   if (protocol === "jimeng-cli") {
     const max = model === "Seedance_2.5_flash" ? 30 : 15;

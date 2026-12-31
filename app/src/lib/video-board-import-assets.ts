@@ -24,7 +24,8 @@ import {
 type NamedAsset = { kind: AssetKind; name: string };
 const normalized = (value: string) =>
   value.normalize("NFKC").trim().toLowerCase();
-const keyOf = ({ kind, name }: NamedAsset) =>
+/** 场景去掉内外和时段后比较，“夜 内 客厅”和“客厅”是同一处。 */
+export const assetNameKey = ({ kind, name }: NamedAsset) =>
   kind +
   ":" +
   normalized(kind === "location" ? locationIdentity(name).name : name);
@@ -32,7 +33,7 @@ const keyOf = ({ kind, name }: NamedAsset) =>
 function requestedAssets(scene: TimedScene, segment: TimedSegment) {
   const wanted = new Map<string, NamedAsset>();
   function add(kind: AssetKind, name: string) {
-    const key = keyOf({ kind, name });
+    const key = assetNameKey({ kind, name });
     if (name.trim() && !wanted.has(key))
       wanted.set(key, { kind, name: name.trim() });
   }
@@ -111,7 +112,7 @@ export function videoBoardAssetRequests(episodes: TimedEpisode[]) {
   );
   const byKey = new Map<string, NamedAsset>();
   for (const item of segments.flat()) {
-    const key = keyOf(item);
+    const key = assetNameKey(item);
     if (
       !byKey.has(key) ||
       (item.kind === "location" && !locationIdentity(item.name).period)
@@ -129,18 +130,23 @@ export function videoBoardAssetRequests(episodes: TimedEpisode[]) {
       shots
     )
       .filter((item) => item.selected)
-      .map(keyOf)
+      .map(assetNameKey)
   );
   const priority = new Map(
     chooseContinuityAssets(assets, shots)
-      .filter((item) => item.kind === "prop" || subjects.has(keyOf(item)))
-      .map((item, index) => [keyOf(item), index])
+      .filter(
+        (item) => item.kind === "prop" || subjects.has(assetNameKey(item))
+      )
+      .map((item, index) => [assetNameKey(item), index])
   );
   return segments.map((requested) =>
     requested
-      .filter((item) => priority.has(keyOf(item)))
-      .map((item) => byKey.get(keyOf(item))!)
-      .sort((a, b) => priority.get(keyOf(a))! - priority.get(keyOf(b))!)
+      .filter((item) => priority.has(assetNameKey(item)))
+      .map((item) => byKey.get(assetNameKey(item))!)
+      .sort(
+        (a, b) =>
+          priority.get(assetNameKey(a))! - priority.get(assetNameKey(b))!
+      )
   );
 }
 
@@ -161,7 +167,7 @@ export function linkDirectedShots(
     const unique = new Map<string, string | null>();
     for (const ref of card.references) {
       if (ref.type !== "image" || !ref.kind) continue;
-      const key = keyOf({ kind: ref.kind, name: ref.name });
+      const key = assetNameKey({ kind: ref.kind, name: ref.name });
       unique.set(key, unique.has(key) ? null : ref.id);
     }
     const shots = card.direction.shots.map((shot, i) => {
@@ -172,7 +178,7 @@ export function linkDirectedShots(
         ? (byShot[index]?.[i] ?? [])
         : requestedAssets(scene, { ...segment, shots: [source] });
       const ids = requests
-        .map((item) => unique.get(keyOf(item)))
+        .map((item) => unique.get(assetNameKey(item)))
         .filter((id): id is string => Boolean(id));
       return ids.length ? { ...shot, referenceIds: ids } : shot;
     });
@@ -189,10 +195,60 @@ export function linkStoryboardFileAssets(
   const requests = videoBoardAssetRequests(episodes);
   if (requests.length !== cards.length)
     throw new Error("制作段与片段数量不一致，请重新核对分镜。");
+  const { cards: linked, warnings } = bindCatalog(
+    cards,
+    requests,
+    catalog,
+    limit
+  );
+  return { cards: linkDirectedShots(episodes, linked), warnings };
+}
+
+/** 只补导入时缺的素材。已有同名图片的卡、已有关联和正文都不改。 */
+export function linkMissingAssets(
+  cards: VideoBoardCard[],
+  missing: EpisodeBoardSource["warnings"],
+  catalog: AssetSetMember[],
+  limit: number = VIDEO_BOARD_MAX_IMAGES
+) {
+  const requests = cards.map((card) => {
+    const held = new Set(
+      card.references.flatMap((ref) =>
+        ref.type === "image" && ref.kind
+          ? [assetNameKey({ kind: ref.kind, name: ref.name })]
+          : []
+      )
+    );
+    return missing.filter(
+      (item) => item.cardId === card.id && !held.has(assetNameKey(item))
+    );
+  });
+  const { cards: linked } = bindCatalog(cards, requests, catalog, limit);
+  const added = linked.reduce(
+    (sum, card, index) =>
+      sum + card.references.length - cards[index].references.length,
+    0
+  );
+  return {
+    added,
+    cards: linked.map((card, index) =>
+      card.references.length === cards[index].references.length
+        ? cards[index]
+        : card
+    ),
+  };
+}
+
+function bindCatalog(
+  cards: VideoBoardCard[],
+  requests: NamedAsset[][],
+  catalog: AssetSetMember[],
+  limit: number
+) {
   const warnings: EpisodeBoardSource["warnings"] = [];
   const available = new Map<string, AssetSetMember[]>();
   for (const member of catalog) {
-    const key = keyOf(member);
+    const key = assetNameKey(member);
     const group = available.get(key) ?? [];
     group.push(member);
     available.set(key, group);
@@ -205,9 +261,14 @@ export function linkStoryboardFileAssets(
       Number(!!card.predecessorCardId);
     for (const asset of requests[index]) {
       const warn = (message: string) =>
-        warnings.push({ ...asset, cardId: card.id, message });
+        warnings.push({
+          kind: asset.kind,
+          name: asset.name,
+          cardId: card.id,
+          message,
+        });
       // 仅凭当前资产库的审核回执绑定，文件里的 assetId、套装和图片版本均不参与匹配。
-      let matches = available.get(keyOf(asset)) ?? [];
+      let matches = available.get(assetNameKey(asset)) ?? [];
       if (asset.kind === "location" && matches.length > 1) {
         // 同一空间优先复用原场景。库内只有时段版时，仍允许唯一的同名版本。
         const original = matches.filter(
@@ -263,5 +324,5 @@ export function linkStoryboardFileAssets(
     }
     return { ...card, references };
   });
-  return { cards: linkDirectedShots(episodes, linked), warnings };
+  return { cards: linked, warnings };
 }

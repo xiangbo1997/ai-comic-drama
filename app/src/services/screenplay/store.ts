@@ -1,3 +1,7 @@
+import {
+  readPerformanceReviews,
+  type PerformanceReview,
+} from "@/lib/performance-review";
 import { readWritingStop } from "@/lib/screenplay/stop-reason";
 import { recordWritingStop } from "./stop-record";
 import {
@@ -103,7 +107,6 @@ import type {
   WritingArtifactKind,
   WritingArtifactSnapshot,
   WritingAuthorSnapshot,
-  AudienceFeedback,
   WritingGenerationContext,
   WritingEngineResult,
   WritingJobRequest,
@@ -4547,27 +4550,32 @@ async function audienceFeedback(
   workspaceId: string,
   before: number
 ): Promise<NonNullable<WritingGenerationContext["audienceFeedback"]>> {
-  const rows = await db.$queryRaw<
-    {
-      episode: number;
-      review: AudienceFeedback & { points: unknown };
-    }[]
-  >`SELECT DISTINCT ON (u."order") u."order" episode, r.value review
+  const rows = await db.$queryRaw<{ episode: number; params: unknown }[]>`
+    SELECT DISTINCT u."order" episode, p."generationParams" params
     FROM "WritingUnit" u
     JOIN "WritingArtifact" a ON a."workspaceId"=u."workspaceId" AND a.kind::text='script' AND a."unitKey"=u.key
     JOIN "WritingRevision" w ON w."artifactId"=a.id
     JOIN "VideoBoardOperation" o ON o.action='timed-import' AND o."userId"=${userId} AND o.receipt->>'scriptRevisionId'=w.id
     JOIN "Project" p ON p.id=o."boardId" AND p."userId"=${userId}
-    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(p."generationParams"->'performanceReviews')='array' THEN p."generationParams"->'performanceReviews' ELSE '[]'::jsonb END) r
-    WHERE u."workspaceId"=${workspaceId} AND u."order"<${before}
-    ORDER BY u."order", r.value->>'createdAt' DESC`;
-  return rows.slice(-5).map(({ episode, review }) => ({
-    episode,
-    biggestDrop: review.biggestDrop,
-    completedPercent: review.completedPercent,
-    recommendation: review.recommendation,
-    change: review.change,
-  }));
+    WHERE u."workspaceId"=${workspaceId} AND u."order"<${before}`;
+  const latest = new Map<number, PerformanceReview>();
+  for (const { episode, params } of rows)
+    for (const review of readPerformanceReviews(params)) {
+      const prior = latest.get(episode);
+      if (!prior || review.createdAt >= prior.createdAt)
+        latest.set(episode, review);
+    }
+  return [...latest]
+    .sort(([x], [y]) => x - y)
+    .slice(-5)
+    .map(([episode, review]) => ({
+      episode,
+      biggestDrop: review.biggestDrop,
+      completedPercent: review.completedPercent,
+      sharePercent: review.sharePercent,
+      recommendation: review.recommendation,
+      change: review.change,
+    }));
 }
 
 export async function buildWritingGenerationContext(

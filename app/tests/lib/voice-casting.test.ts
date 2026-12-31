@@ -6,6 +6,13 @@ import {
   voiceDisplayName,
   ASSIGNABLE_VOICE_COUNT,
 } from "@/lib/voice-casting";
+import {
+  currentVoiceId,
+  findCatalogVoice,
+  VOICE_CATALOG,
+  voiceAge,
+  voiceGender,
+} from "@/lib/voice-catalog";
 import { VOLCANO_NARRATOR_VOICE_ID } from "@/lib/tts-voice";
 
 /**
@@ -61,7 +68,11 @@ describe("assignVoices", () => {
 
   it("已有音色的角色被跳过——用户手选与系列前作分配的都不覆盖", () => {
     const result = assignVoices([
-      { id: "kept", gender: "female", voiceId: "zh_female_linjie_moon_bigtts" },
+      {
+        id: "kept",
+        gender: "female",
+        voiceId: "zh_female_wenrouxiaoya_moon_bigtts",
+      },
       { id: "new", gender: "female" },
     ]);
     expect(result.has("kept")).toBe(false);
@@ -101,6 +112,39 @@ describe("assignVoices", () => {
     expect(new Set(result.values()).size).toBe(3);
   });
 
+  it("按年龄段选声，老年女性不会拿到少女音", () => {
+    const result = assignVoices([
+      { id: "grandma", gender: "女", age: "七十多岁" },
+      { id: "boss", gender: "男", age: "52" },
+      { id: "kid", gender: "男", age: "8岁" },
+      { id: "girl", gender: "女", age: "22" },
+    ]);
+    expect(findCatalogVoice(result.get("grandma"))?.age).toBe("elder");
+    expect(findCatalogVoice(result.get("boss"))?.age).toBe("adult");
+    expect(findCatalogVoice(result.get("kid"))?.age).toBe("child");
+    expect(findCatalogVoice(result.get("girl"))?.age).toBe("young");
+  });
+
+  it("没有老年男声时借用中年男声，不用青年音", () => {
+    const result = assignVoices([{ id: "a", gender: "男", age: "老年" }]);
+    expect(findCatalogVoice(result.get("a"))).toMatchObject({
+      gender: "male",
+      age: "adult",
+    });
+  });
+
+  it("同段音色用完先借相邻年龄段，再复用本段", () => {
+    const result = assignVoices(
+      Array.from({ length: 12 }, (_, i) => ({
+        id: `c${i}`,
+        gender: "女",
+        age: "25",
+      }))
+    );
+    expect(new Set([...result.values()].slice(0, 9)).size).toBe(9);
+    expect(findCatalogVoice(result.get("c10"))?.age).toBe("young");
+  });
+
   it("空输入返回空 Map", () => {
     expect(assignVoices([]).size).toBe(0);
   });
@@ -112,7 +156,7 @@ describe("assignVoices", () => {
 
 describe("voiceDisplayName", () => {
   it("已知音色返回中文名", () => {
-    expect(voiceDisplayName("zh_female_linjie_moon_bigtts")).toBe("知性女声");
+    expect(voiceDisplayName("zh_female_popo_mars_bigtts")).toBe("婆婆");
   });
 
   it("未知 / 空值返回 null", () => {
@@ -122,28 +166,53 @@ describe("voiceDisplayName", () => {
   });
 });
 
-describe("按年龄和称呼选声", () => {
-  it("年长角色先选成熟音色，年轻角色先选年轻音色，被占用时仍有声音", () => {
-    const voices = assignVoices([
-      { id: "mother", gender: "女", age: "58" },
-      { id: "girl", gender: "女", age: "少女" },
-      { id: "father", gender: "男", age: "中老年" },
-      { id: "aunt", gender: "女", age: "60岁" },
-    ]);
-    expect(voices.get("mother")).toContain("linjie");
-    expect(voices.get("girl")).not.toContain("linjie");
-    expect(voices.get("father")).toContain("wennuan");
-    expect(voices.get("aunt")).toContain("zh_female");
+describe("音色目录", () => {
+  it("编号不重复，停用的编号换成仍在目录里的同性别音色", () => {
+    const ids = VOICE_CATALOG.map(({ id }) => id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain(VOLCANO_NARRATOR_VOICE_ID);
+    for (const retired of [
+      "zh_male_chunhou_moon_bigtts",
+      "zh_male_yangguang_moon_bigtts",
+      "zh_female_linjie_moon_bigtts",
+    ]) {
+      expect(ids).not.toContain(retired);
+      expect(ids).toContain(currentVoiceId(retired));
+      expect(currentVoiceId(retired).slice(0, 7)).toBe(retired.slice(0, 7));
+    }
   });
-  it("只认称呼和明写的资料，看不出来就不猜", () => {
-    expect(castingFromText("林妈妈")).toEqual({ gender: "女", age: "中老年" });
-    expect(castingFromText("李建国", ["李建国（男，62岁，退休）"])).toEqual({
-      gender: "男",
-      age: "62",
-    });
-    expect(castingFromText("小雪", ["小雪拿起旧表"])).toEqual({
-      gender: undefined,
-      age: undefined,
-    });
+
+  it.each([
+    ["28", "young"],
+    ["28岁", "young"],
+    ["二十八岁", "young"],
+    ["十岁", "child"],
+    ["五十多岁", "adult"],
+    ["女，68岁，退休教师", "elder"],
+    ["中年", "adult"],
+    ["神秘", undefined],
+    ["", undefined],
+  ])("年龄写法 %s", (raw, expected) => {
+    expect(voiceAge(raw)).toBe(expected);
+  });
+
+  it("性别同时出现两种时不猜", () => {
+    expect(voiceGender("女主的男友")).toBeUndefined();
+    expect(voiceGender("女，28岁")).toBe("female");
+  });
+});
+
+describe("从称呼和资料判断性别与年龄", () => {
+  it.each([
+    ["林妈妈", [], "女", "adult"],
+    ["外婆", [], "女", "elder"],
+    ["张爷爷", [], "男", "elder"],
+    ["李建国", ["李建国（男，62岁，退休）"], "男", "elder"],
+    ["林晚", ["林晚（女，二十八岁）"], "女", "young"],
+    ["小雪", ["小雪拿起旧表"], undefined, undefined],
+  ] as const)("%s", (name, details, gender, age) => {
+    const cast = castingFromText(name, details);
+    expect(cast.gender).toBe(gender);
+    expect(voiceAge(cast.age)).toBe(age);
   });
 });

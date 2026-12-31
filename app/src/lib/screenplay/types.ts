@@ -455,6 +455,7 @@ export interface AudienceFeedback {
   episode: number;
   biggestDrop: { from: number; to: number; loss: number } | null;
   completedPercent?: number;
+  sharePercent?: number;
   recommendation: string;
   change?: string;
 }

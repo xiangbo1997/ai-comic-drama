@@ -39,6 +39,11 @@ describe("角色与空间的镜头证据", () => {
       name: "旧宅客厅",
       period: "午后",
     });
+    expect(locationIdentity("夜 内 旧宅客厅")).toEqual({
+      name: "旧宅客厅",
+      period: "夜",
+    });
+    expect(locationIdentity("旧宅 内 院")).toEqual({ name: "旧宅 内 院" });
     expect(locationIdentity("旧宅客厅·深夜")).toEqual({
       name: "旧宅客厅",
       period: "深夜",

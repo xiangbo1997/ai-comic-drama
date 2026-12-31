@@ -113,6 +113,7 @@ export function ConfigDialog({
     suggestion?: string;
     testedModel?: string;
     testedUrl?: string;
+    testProof?: string;
   } | null>(null);
   const [showErrorDetails, setShowErrorDetails] = useState(false);
   const [showAdvancedProtocols, setShowAdvancedProtocols] = useState(false);
@@ -179,7 +180,9 @@ export function ConfigDialog({
                 modelId: selectedModel || undefined,
                 customBaseUrl: isJimengCli
                   ? undefined
-                  : customBaseUrl.trim() || undefined,
+                  : urlValidation?.normalized ||
+                    customBaseUrl.trim() ||
+                    undefined,
                 apiProtocol: selectedProtocol || undefined,
                 apiKey: isJimengCli ? undefined : apiKey.trim() || undefined,
                 extraConfig,
@@ -198,6 +201,7 @@ export function ConfigDialog({
             suggestion: data.suggestion,
             testedModel: data.testedModel,
             testedUrl: data.testedUrl,
+            testProof: data.testProof,
           });
         } catch {
           setTestResult({
@@ -224,7 +228,9 @@ export function ConfigDialog({
         body: JSON.stringify({
           providerId: provider.id,
           apiKey: isJimengCli ? undefined : apiKey,
-          customBaseUrl: isJimengCli ? null : customBaseUrl.trim() || null,
+          customBaseUrl: isJimengCli
+            ? null
+            : urlValidation?.normalized || customBaseUrl.trim() || null,
           extraConfig: Object.keys(extraConfig).length > 0 ? extraConfig : null,
           modelId: selectedModel || undefined,
           apiProtocol: selectedProtocol || undefined,
@@ -243,6 +249,7 @@ export function ConfigDialog({
         suggestion: data.suggestion,
         testedModel: data.testedModel,
         testedUrl: data.testedUrl,
+        testProof: data.testProof,
       });
     } catch {
       setTestResult({
@@ -269,6 +276,8 @@ export function ConfigDialog({
           : urlValidation?.normalized || customBaseUrl.trim() || null,
         apiProtocol: selectedProtocol,
         authType: effectiveAuthType,
+        // 测试后没有改动时，保存即沿用测试结果，不用再测一次。
+        testProof: testResult?.testProof,
       };
 
       // ChatGPT token 设置 30 天过期
@@ -650,6 +659,8 @@ export function ConfigDialog({
                   </p>
                 ) : (
                   <p className="text-muted-foreground text-xs">
+                    {provider.category === "IMAGE" &&
+                      "测试会真实生成一张小图，供应方可能计费。"}
                     常用选择：
                     <span className="text-muted-foreground">
                       {" "}
@@ -682,8 +693,8 @@ export function ConfigDialog({
                 value={customBaseUrl}
                 onChange={(e) => setCustomBaseUrl(e.target.value)}
                 placeholder={
-                  currentProtocol?.defaultBaseUrl ||
                   provider.baseUrl ||
+                  currentProtocol?.defaultBaseUrl ||
                   "留空使用默认地址"
                 }
                 className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary w-full rounded-lg px-4 py-2 focus:ring-2 focus:outline-none"
@@ -718,8 +729,8 @@ export function ConfigDialog({
                       <code className="bg-card rounded px-2 py-0.5 text-xs break-all text-green-400">
                         {generateUrlPreview(
                           customBaseUrl ||
-                            currentProtocol?.defaultBaseUrl ||
                             provider.baseUrl ||
+                            currentProtocol?.defaultBaseUrl ||
                             "",
                           currentProtocol!,
                           provider.category,
@@ -735,8 +746,8 @@ export function ConfigDialog({
                         <code className="bg-card text-primary rounded px-2 py-0.5 text-xs break-all">
                           {generateUrlPreview(
                             customBaseUrl ||
-                              currentProtocol?.defaultBaseUrl ||
                               provider.baseUrl ||
+                              currentProtocol?.defaultBaseUrl ||
                               "",
                             currentProtocol!,
                             provider.category,

@@ -842,8 +842,25 @@ it("F-44 前一集录入过真实留存时，写下一集带上最近一次，�
       userId: p.userId,
       generationParams: {
         performanceReviews: [
-          { createdAt: "2026-12-01", recommendation: "旧建议" },
           {
+            id: "r",
+            baseVersion: "v",
+            biggestDrop: null,
+            points: [
+              { second: 0, percent: 100 },
+              { second: 3, percent: 60 },
+            ],
+            createdAt: "2026-12-01",
+            recommendation: "旧建议",
+          },
+          {
+            id: "s",
+            baseVersion: "v",
+            points: [
+              { second: 0, percent: 100 },
+              { second: 3, percent: 60 },
+            ],
+            sharePercent: 1.5,
             createdAt: "2026-12-09",
             recommendation: "建议只改开场第一句",
             completedPercent: 21,
@@ -870,6 +887,7 @@ it("F-44 前一集录入过真实留存时，写下一集带上最近一次，�
       episode: 1,
       recommendation: "建议只改开场第一句",
       completedPercent: 21,
+      sharePercent: 1.5,
       biggestDrop: { from: 0, to: 3, loss: 40 },
     },
   ]);
