@@ -1241,6 +1241,7 @@ export async function runOneWritingJob(userId?: string) {
     revisionAdvice,
     directorGuidance,
     directorDraftRepair,
+    directorFinalRepair,
     readthroughOnly,
   } = readWritingRevisionJob(job.snapshot);
   const revisingSkeleton =
@@ -1283,6 +1284,7 @@ export async function runOneWritingJob(userId?: string) {
     if (directorGuidance) context.directorGuidance = directorGuidance;
     if (scriptSupplement) context.scriptSupplement = scriptSupplement;
     if (directorDraftRepair) context.directorDraftRepair = directorDraftRepair;
+    if (directorFinalRepair) context.directorFinalRepair = directorFinalRepair;
     if (revisionInstruction) context.revisionInstruction = revisionInstruction;
     if (revisionAdvice) context.revisionAdvice = revisionAdvice;
     if (scriptRewriteAdvice && firstScriptJobId && job.action === "script")

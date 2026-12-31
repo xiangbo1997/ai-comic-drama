@@ -266,7 +266,9 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
   if (draft.artifacts.some((a) => a.kind === "script" && a.candidate))
     return blocked("已保留正文修订候选，请在剧本页选择是否采用。");
   if (
-    (draft.directorRepair || draft.directorDraftRepair) &&
+    (draft.directorRepair ||
+      draft.directorDraftRepair ||
+      draft.directorFinalRepair) &&
     draft.budgetLimit - draft.budgetUsed < 2
   )
     return blocked("修订与复审需要两次文字调用，请先核对剩余额度。");
@@ -303,6 +305,12 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
         draft.error ||
         "请核对当前审核意见或待选候选后继续。"
     );
+  if (draft.directorFinalRepair)
+    return {
+      stage: "start_writing",
+      reason:
+        "全剧终审已定位到规划中的可修正问题。继续后先修正规划，再自动复审并重新进行全剧终审，原稿和终审报告会保留。",
+    };
   return {
     stage: "start_writing",
     reason: "已确认当前故事需求，可以从上次保存的位置继续。",

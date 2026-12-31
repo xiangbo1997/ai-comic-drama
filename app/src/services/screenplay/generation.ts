@@ -83,6 +83,7 @@ import {
   answeredSkeletonIssues,
   guidedSkeletonIssues,
   directorDraftIssues,
+  finalReviewRevisionIssues,
   selectedWritingRepairIssues,
   writingRevisionIssues,
   WritingSkeletonZ,
@@ -155,9 +156,11 @@ const exactRepairIssues = (ctx: WritingGenerationContext) =>
           )
         : undefined;
 function revisionIssuesForDraft(ctx: WritingGenerationContext) {
-  return ctx.directorDraftRepair
-    ? directorDraftIssues(ctx.target, ctx.review)
-    : writingRevisionIssues(ctx.target, ctx.review, ctx.revisionIssueNumbers);
+  return ctx.directorFinalRepair && ctx.finalReview
+    ? finalReviewRevisionIssues(ctx.target, ctx.finalReview)
+    : ctx.directorDraftRepair
+      ? directorDraftIssues(ctx.target, ctx.review)
+      : writingRevisionIssues(ctx.target, ctx.review, ctx.revisionIssueNumbers);
 }
 const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   const parsed = WritingSkeletonZ.safeParse(target.content);
@@ -1003,9 +1006,14 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
         }
       : {}),
     previousReview:
-      exactIssues && ctx.review
-        ? { id: ctx.review.id, issues: exactIssues }
-        : ctx.review,
+      ctx.directorFinalRepair && ctx.finalReview
+        ? {
+            id: ctx.finalReview.id,
+            issues: revisionIssuesForDraft(ctx),
+          }
+        : exactIssues && ctx.review
+          ? { id: ctx.review.id, issues: exactIssues }
+          : ctx.review,
     ...(ctx.action === "review" &&
     ctx.artifactKind === "plan" &&
     ctx.target?.planningImpact
@@ -1075,6 +1083,12 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
               ? "连续两轮修订仍有同类问题。这次从已确认的上游内容重新组织本阶段稿件，换用不同的动作与因果安排。"
               : "本次按复审意见补足虚构情节的铺垫与后果。") +
             "只解决 revisionIssues 中可定位的创作缺口。matched 是本版逐字原句，未能定位的引文不能当作事实。先写人物可见的动机或选择，再写行动及后果，联动同集前后事件。保留已解决的情节、所有标识、结局、作者选择、事实和其他集。读演、制作、金额、权属等待核事项保留到相应环节，不编造结论。",
+        }
+      : {}),
+    ...(ctx.directorFinalRepair
+      ? {
+          repairScope:
+            "本次按全剧终审中已定位到当前规划的 FIX_REQUIRED 问题修正规划。只改 revisionIssues 中与当前规划原句匹配的结构内容，保留正文、人物、事件ID、已确认设定和其他终审待核项。不要把读演、制作、金额、事实待核写成已完成。",
         }
       : {}),
     ...(ctx.agentAnswer
@@ -2092,6 +2106,21 @@ function prepareWritingContext(
   )
     throw new WritingGenerationError(
       "补写依据已变化，请核对当前稿和审核。",
+      "",
+      ["revision_evidence"]
+    );
+  if (
+    ctx.directorFinalRepair &&
+    (!ctx.finalReview ||
+      ctx.action !== "revise" ||
+      ctx.artifactKind !== "plan" ||
+      !finalReviewRevisionIssues(ctx.target, ctx.finalReview).some(
+        (issue) =>
+          issue.id === ctx.directorFinalRepair?.issueId && issue.actionable
+      ))
+  )
+    throw new WritingGenerationError(
+      "全剧终审修订依据已变化，请核对当前规划和终审报告。",
       "",
       ["revision_evidence"]
     );

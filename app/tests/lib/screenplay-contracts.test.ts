@@ -17,6 +17,7 @@ import {
   guidedSkeletonIssues,
   writingRevisionIssues,
   directorDraftIssues,
+  directorFinalReviewIssues,
   writingReviewCanContinue,
   writingUpstreamReady,
 } from "@/lib/screenplay/contracts";
@@ -24,6 +25,7 @@ import type {
   WritingSnapshot,
   WritingArtifactSnapshot,
 } from "@/lib/screenplay/types";
+import { writingJobContinuationMarkers } from "@/services/screenplay/store";
 
 it("作品 Skill 可保存和取消，只接受短剧支持的内置 ID", () => {
   const settings = { ...defaultWritingSettings(), requirements: "重开老店" };
@@ -408,6 +410,89 @@ it("完整当前审稿链推进到逐集写作和全剧核验，空标题不算�
   script.stale = false;
   script.projectionStatus = "stale";
   expect(nextWritingStep(s)?.action).toBe("parse");
+});
+
+it("全剧终审定位到规划自动问题时进入修正规划并复审，而不是停在终审待核", () => {
+  const s = currentOneUnit();
+  const plan = s.artifacts.find((a) => a.kind === "plan")!;
+  const script = s.artifacts.find((a) => a.kind === "script")!;
+  const quote = plan.text;
+  s.finalReview = {
+    ...plan.review!,
+    id: "final-repair",
+    action: "final_review",
+    status: "needs_review",
+    quality: {
+      protocol: 2,
+      version: 1,
+      revisionId: plan.revisionId,
+      nextStage: "repair_required",
+      chains: [],
+      coveredEpisodes: [1],
+      repairOrder: [],
+      counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+      keyIssueIds: [],
+    },
+    readManifest: [
+      { id: plan.revisionId, hash: plan.contentHash, scope: "summary" },
+      { id: script.revisionId, hash: script.contentHash, scope: "summary" },
+    ],
+    issues: [
+      {
+        id: "final-plan-issue",
+        status: "FIX_REQUIRED",
+        severity: "warning",
+        repair: "automatic",
+        dimensionKey: "continuity",
+        message: "规划动作顺序与正文不一致",
+        location: "e1，高潮段",
+        evidence: quote,
+        proposedChange: "同步规划动作并保留后续停顿",
+        citations: [{ revisionId: plan.revisionId, quote }],
+      },
+      {
+        id: "final-production-follow-up",
+        status: "VERIFY_REQUIRED",
+        severity: "suggestion",
+        followUp: "production",
+        dimensionKey: "production",
+        message: "试拍待核",
+        location: "e1，全剧",
+        evidence: script.text,
+        proposedChange: "保留到制作阶段核对",
+        citations: [{ revisionId: script.revisionId, quote: script.text }],
+      },
+    ],
+  };
+  s.directorFinalRepair = {
+    jobId: "final-review-job",
+    finalReviewId: "final-repair",
+    revisionId: plan.revisionId,
+    issueId: "final-plan-issue",
+    mode: "revise",
+  };
+  expect(directorFinalReviewIssues(plan, s.finalReview)).toMatchObject([
+    { id: "final-plan-issue", matched: [quote], actionable: true },
+  ]);
+  expect(nextWritingStep(s)).toEqual({
+    action: "revise",
+    artifactKind: "plan",
+    unitKey: "global",
+  });
+  s.finalReview!.issues[0].citations = [{ revisionId: "other-plan", quote }];
+  expect(directorFinalReviewIssues(plan, s.finalReview)).toEqual([]);
+});
+it("任务投影只保留终审续写所需标记，不丢失自动续写凭证", () => {
+  expect(
+    writingJobContinuationMarkers({
+      auto: true,
+      directorContinuation: true,
+      settings: { modelId: "private" },
+    })
+  ).toEqual({ auto: true, directorContinuation: true });
+  expect(
+    writingJobContinuationMarkers({ auto: false, directorContinuation: false })
+  ).toEqual({});
 });
 it("导出选定范围和正文保留，不混入另一单元", () => {
   const s = state();

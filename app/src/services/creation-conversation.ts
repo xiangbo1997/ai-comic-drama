@@ -248,6 +248,7 @@ import {
   writingReviewMatchesArtifact,
   writingRevisionIssues,
   directorDraftIssues,
+  finalReviewRevisionIssues,
   requiresAuthorDecision,
   answeredSkeletonIssues,
   finalReviewMatchesScripts,
@@ -6964,6 +6965,47 @@ async function canvasWritingNotice(
       issues: noticeIssues(target.review?.issues ?? []),
     };
   const repair = draft.directorDraftRepair;
+  const finalRepair = draft.directorFinalRepair;
+  if (
+    finalRepair &&
+    final &&
+    target?.kind === "plan" &&
+    target.revisionId === finalRepair.revisionId &&
+    final.id === finalRepair.finalReviewId
+  ) {
+    const issue = finalReviewRevisionIssues(target, final).find(
+      (item) => item.id === finalRepair.issueId && item.actionable
+    );
+    if (issue) {
+      const problem = available(2);
+      return {
+        stage: "plan",
+        draftRepair: "修订全剧规划",
+        title: "全剧终审发现可修正的规划问题",
+        text: [
+          issue.message,
+          issue.proposedChange,
+          problem ||
+            "继续后先修正规划，再自动审核新版并重新进行全剧终审。旧规划、终审报告和待核事项都会保留。",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        issues: noticeIssues([issue]).map((item) => ({
+          ...item,
+          label: "按终审意见修正规划",
+        })),
+        request: problem
+          ? undefined
+          : {
+              ...base,
+              action: "resume",
+              jobId: finalRepair.jobId,
+              revisionId: finalRepair.revisionId,
+              reviewId: finalRepair.finalReviewId,
+            },
+      };
+    }
+  }
   if (
     repair &&
     target?.revisionId === repair.revisionId &&

@@ -1185,6 +1185,76 @@ export function writingRevisionIssues(
   });
 }
 
+/**
+ * 终审报告的引文可能同时指向规划和正文，不能直接复用普通稿件审核的
+ * `writingReviewMatchesArtifact` 门禁。这里只提取当前规划原句支持的终审问题。
+ */
+export function finalReviewRevisionIssues(
+  artifact: WritingArtifactSnapshot | null | undefined,
+  review: WritingReview | null | undefined
+) {
+  if (
+    artifact?.kind !== "plan" ||
+    !review ||
+    review.action !== "final_review" ||
+    !review.quality ||
+    !review.readManifest.some(
+      (entry) =>
+        entry.id === artifact.revisionId &&
+        entry.hash === artifact.contentHash &&
+        !entry.historical
+    )
+  )
+    return [];
+  const source = [artifact.text, JSON.stringify(artifact.content)];
+  return review.issues.map((issue, index) => {
+    const quotes = issue.citations
+      ?.filter((citation) => citation.revisionId === artifact.revisionId)
+      .map((citation) => citation.quote);
+    const matched = (quotes ?? []).filter((quote) =>
+      source.some((part) => part.includes(quote))
+    );
+    return {
+      ...issue,
+      number: index + 1,
+      matched,
+      canConfirm: false,
+      actionable:
+        issue.status === "FIX_REQUIRED" &&
+        issue.repair === "automatic" &&
+        !issue.followUp &&
+        !issue.crossEpisode &&
+        !!issue.proposedChange?.trim() &&
+        matched.length > 0,
+    };
+  });
+}
+
+/** 只允许所有必改项都落在当前规划并有明确自动改法时启动终审修订。 */
+export function directorFinalReviewIssues(
+  artifact: WritingArtifactSnapshot | null | undefined,
+  review: WritingReview | null | undefined
+) {
+  if (
+    !artifact ||
+    artifact.locked ||
+    artifact.confirmed ||
+    artifact.authorProtected ||
+    artifact.candidate ||
+    artifact.automaticRevisionFailed ||
+    (artifact.automaticRevisionDepth ?? 0) >= 3 ||
+    review?.status !== "needs_review"
+  )
+    return [];
+  const issues = finalReviewRevisionIssues(artifact, review);
+  const required = issues.filter(
+    (issue) => !issue.followUp && issue.status === "FIX_REQUIRED"
+  );
+  if (!required.length || required.some((issue) => !issue.actionable))
+    return [];
+  return required;
+}
+
 const directorCreativeDimensions = new Set([
   "character",
   "antagonist",
@@ -1670,6 +1740,17 @@ export function nextWritingStep(
       if (next !== undefined) return next;
     }
   if (scope) return null;
+  const finalRepair = snapshot.directorFinalRepair;
+  const finalPlan = find("plan", "global");
+  if (
+    finalRepair &&
+    snapshot.finalReview?.id === finalRepair.finalReviewId &&
+    finalPlan?.revisionId === finalRepair.revisionId &&
+    directorFinalReviewIssues(finalPlan, snapshot.finalReview).some(
+      (issue) => issue.id === finalRepair.issueId
+    )
+  )
+    return { action: "revise", artifactKind: "plan", unitKey: "global" };
   // 已审终稿留给作者处理终审反馈，稿件变更并逐集通过后再自动终审。
   return finalReviewMatchesScripts(snapshot)
     ? null

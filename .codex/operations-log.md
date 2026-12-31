@@ -3951,3 +3951,13 @@ P0 接入分镜与画板、提交和重试预检，保存版本化连戏证据�
 - 内网和公网健康检查均返回 `e95859d658bb98aabda23f747983178769f79ee0`。Web、剧本 worker、资产 worker active，`NRestarts=0`。构建 `2AE6TigALlA4KtyXU-WJA` 与部署目录一致。
 - 加载 `.env.local` 后，两个 worker 的 `--check` 均通过并报告 `noSubmissions: true`。发布后只读预检无活动任务，正式作品和历史审核保持不变。
 - 本次只完成代码和文档交付，没有替作者点击重试、调用真实模型或修改作品。
+
+## 2026-12-31 A-131/A-132 全剧终审自动修订入口修复
+- 触发 sequential-thinking。项目声明的 codex-init/taskflow/governance skill 文件不存在，按 AGENTS.md 手动维护 plan、operations-log、verification，并使用 TDD 与 verification-loop skill。
+- 只读复现正式工作区 `cmy8tw8b30003u3320az1ayl3` 第 118 版：终审 `needs_review`，问题 `QC-12ca1eddca7a` 有当前规划引文和 `repair=automatic`，但 `directorFinalRepair` 为空。
+- 根因是 `jobSnapshot` 脱敏时丢弃任务快照中的 `auto` 与 `directorContinuation`，投影门禁因此误判，停在终审待核。
+- 文档先行补 A-131 与 A-132。代码保留两个布尔续写标记以及版本/结果字段，生成终审修订入口，入队和生成阶段重新校验终审编号、原句、版本、预算和锁定状态。视听、制作、金额和事实待核不被消费。
+- 定向 Vitest 4 文件 233 项通过。全量 Vitest 426 文件、4667 项通过，1 项跳过。`pnpm type-check`、`pnpm format:check`、定向与全量 ESLint、`git diff --check` 通过。全量 lint 仅有既有 `research.ts:266` 未使用参数警告。
+- 生产 Web 构建成功，108 个页面，保留 12 条已有 Turbopack 动态文件追踪警告。剧本 worker 与素材 worker `--check` 通过，均 `noSubmissions=true`。发布前生产只读预检 active WritingJob=[]、近 15 分钟 GenerationTask=[]。
+- 正式工作区只读验证返回 `directorFinalRepair={jobId,finalReviewId,revisionId,issueId,mode}`、`nextWritingStep={revise,plan,global}`，导演 handoff 给出继续修正规划并复审。未创建任务、未扣预算、未修改正式作品。
+- 隔离 PostgreSQL 定向命令在共享测试容器上长时间无输出且连接均 idle，已手动中止，未将其记为通过。待提交后部署健康检查与回退包验证。

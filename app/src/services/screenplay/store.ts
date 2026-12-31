@@ -69,6 +69,7 @@ import {
   answeredSkeletonIssues,
   guidedSkeletonIssues,
   directorDraftIssues,
+  directorFinalReviewIssues,
   writingReviewCanContinue,
   skeletonCandidateArtifact,
   planningCandidateArtifact,
@@ -235,6 +236,12 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
       (fields.directorDraftRepair === "revise" ||
         fields.directorDraftRepair === "rewrite")
         ? (fields.directorDraftRepair as "revise" | "rewrite")
+        : undefined,
+    directorFinalRepair:
+      fields.directorFinalRepair &&
+      typeof fields.directorFinalRepair === "object" &&
+      !Array.isArray(fields.directorFinalRepair)
+        ? (fields.directorFinalRepair as WritingSnapshot["directorFinalRepair"])
         : undefined,
     directorGuidance:
       fields.directorContinuation === true &&
@@ -425,6 +432,15 @@ export function computeWritingDependencies(
       .sort((a, b) => a.id.localeCompare(b.id)),
   });
 }
+export function writingJobContinuationMarkers(snapshot: Prisma.JsonValue) {
+  const fields = jsonObject(snapshot ?? null);
+  return {
+    ...(fields.auto === true ? { auto: true as const } : {}),
+    ...(fields.directorContinuation === true
+      ? { directorContinuation: true as const }
+      : {}),
+  };
+}
 const jobSnapshot = ({
   snapshot,
   ...job
@@ -441,6 +457,7 @@ const jobSnapshot = ({
 }): WritingJobSnapshot => ({
   ...job,
   ...writingJobSkills(snapshot),
+  ...writingJobContinuationMarkers(snapshot ?? null),
   ...(readWritingRevisionJob(snapshot ?? null).scriptSupplement && {
     scriptSupplement: true,
     scriptSupplementDimensions: readWritingRevisionJob(snapshot ?? null)
@@ -1316,6 +1333,51 @@ export async function snapshotWritingWorkspace(
           mode:
             (target.automaticRevisionDepth ?? 0) === 2 ? "rewrite" : "revise",
         };
+    }
+  }
+  // 全剧终审的可定位结构问题不能落成“待核对”后停住。只接收同一轮、同一
+  // 规划版本、带原句和明确 automatic 改法的问题，制作与事实待核仍留在报告。
+  if (
+    projection.origin === "creation_agent" &&
+    !projection.activeJob &&
+    !projection.runScope &&
+    projection.runMode === "auto" &&
+    ["running", "needs_review"].includes(projection.status) &&
+    !projection.jobs.some((job) => job.status === "UNKNOWN") &&
+    !projection.artifacts.some(
+      (a) => a.kind !== "idea" && (a.locked || a.confirmed)
+    )
+  ) {
+    const latestFinal = projection.jobs[0];
+    const plan = projection.artifacts.find(
+      (artifact) => artifact.kind === "plan" && artifact.unitKey === "global"
+    );
+    const report = projection.finalReview;
+    const finalIssues = directorFinalReviewIssues(plan, report).filter(
+      (issue) => typeof issue.id === "string"
+    );
+    if (
+      latestFinal?.action === "final_review" &&
+      latestFinal.status === "SUCCEEDED" &&
+      latestFinal.targetRevisionId === plan?.revisionId &&
+      latestFinal.resultRevisionId === plan?.revisionId &&
+      latestFinal.runEpoch === projection.runEpoch &&
+      latestFinal.baseVersion !== undefined &&
+      latestFinal.baseVersion + 2 === projection.version &&
+      latestFinal.auto === true &&
+      latestFinal.directorContinuation === true &&
+      report?.id &&
+      report.status === "needs_review" &&
+      plan &&
+      finalIssues.length
+    ) {
+      projection.directorFinalRepair = {
+        jobId: latestFinal.id,
+        finalReviewId: report.id,
+        revisionId: plan.revisionId,
+        issueId: finalIssues[0].id!,
+        mode: (plan.automaticRevisionDepth ?? 0) >= 2 ? "rewrite" : "revise",
+      };
     }
   }
   const previous = parents.size
@@ -3820,6 +3882,21 @@ export async function enqueueWritingJob(
     !revisionInstruction
       ? snapshot.directorDraftRepair
       : undefined;
+  const finalRepair =
+    revising &&
+    request.auto &&
+    request.directorContinuation &&
+    snapshot.directorFinalRepair &&
+    request.artifactKind === "plan" &&
+    request.unitKey === "global" &&
+    target?.revisionId === snapshot.directorFinalRepair.revisionId &&
+    snapshot.finalReview?.id === snapshot.directorFinalRepair.finalReviewId &&
+    !request.scope &&
+    !request.preserveScript &&
+    !request.selection &&
+    !revisionInstruction
+      ? snapshot.directorFinalRepair
+      : undefined;
   if (draftRepair && !directorGuidance) {
     const source = await tx.writingJob.findFirstOrThrow({
       where: {
@@ -3832,16 +3909,31 @@ export async function enqueueWritingJob(
     });
     directorGuidance = readWritingRevisionJob(source.snapshot).directorGuidance;
   }
+  const finalRepairIssue = finalRepair
+    ? directorFinalReviewIssues(target, snapshot.finalReview).find(
+        (issue) => issue.id === finalRepair.issueId
+      )
+    : undefined;
+  if (finalRepair && !finalRepairIssue)
+    throw new WritingStoreError("全剧终审修订依据已变化，请刷新后核对当前报告");
+  if (finalRepair && !directorGuidance) {
+    directorGuidance = {
+      instruction: "按全剧终审当前问题修正规划",
+      advice: finalRepairIssue!.proposedChange,
+    };
+  }
   const issues = revising
-    ? draftRepair
-      ? directorDraftIssues(target)
-      : agentAnswer
-        ? answeredSkeletonIssues(target, target?.review)
-        : guided && directorGuidance
-          ? parent
-            ? guidedSkeletonIssues(parent, parent.review, true)
-            : guidedSkeletonIssues(target)
-          : writingRevisionIssues(target)
+    ? finalRepair
+      ? directorFinalReviewIssues(target, snapshot.finalReview)
+      : draftRepair
+        ? directorDraftIssues(target)
+        : agentAnswer
+          ? answeredSkeletonIssues(target, target?.review)
+          : guided && directorGuidance
+            ? parent
+              ? guidedSkeletonIssues(parent, parent.review, true)
+              : guidedSkeletonIssues(target)
+            : writingRevisionIssues(target)
     : [];
   if (
     repairSelection &&
@@ -3964,6 +4056,7 @@ export async function enqueueWritingJob(
         }),
         ...(directorGuidance && { directorGuidance }),
         ...(draftRepair && { directorDraftRepair: draftRepair.mode }),
+        ...(finalRepair && { directorFinalRepair: finalRepair }),
         ...(request.reviewAfterParse ? { reviewAfterParse: true } : {}),
         ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),
         ...(request.handoffOptimization
@@ -4757,6 +4850,7 @@ export async function buildWritingGenerationContext(
         : ("sync" as const),
     }),
     review: review ?? null,
+    ...(snapshot.finalReview ? { finalReview: snapshot.finalReview } : {}),
     ...(usesSkeletonReviewSettings(artifactKind, action) &&
     snapshot.settings.skeletonSettings?.storyDoctorEnabled === false
       ? { storyDoctorEnabled: false }

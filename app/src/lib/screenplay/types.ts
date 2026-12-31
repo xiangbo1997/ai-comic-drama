@@ -307,6 +307,12 @@ export interface WritingUnitSnapshot {
   summary: string;
 }
 export interface WritingJobSnapshot {
+  /** 仅投影调度所需的布尔标记，不暴露完整任务快照。 */
+  auto?: boolean;
+  directorContinuation?: boolean;
+  baseVersion?: number;
+  resultRevisionId?: string | null;
+  runEpoch?: number;
   scriptSupplement?: boolean;
   scriptSupplementDimensions?: string[];
   rewriteScriptRevisionId?: string;
@@ -386,6 +392,14 @@ export interface WritingSnapshot {
     revisionId: string;
     mode: "revise" | "rewrite";
   };
+  /** 全剧终审发现可定位的结构稿矛盾时，绑定一次自动修订循环。 */
+  directorFinalRepair?: {
+    jobId: string;
+    finalReviewId: string;
+    revisionId: string;
+    issueId: string;
+    mode: "revise" | "rewrite";
+  };
   /** 同版导演审核已有可定位的创作缺口，继续时修订，不重复审原稿。 */
   directorRepair?: {
     jobId: string;
@@ -443,6 +457,7 @@ export interface WritingGenerationContext {
   directorDraftRepair?: NonNullable<
     WritingSnapshot["directorDraftRepair"]
   >["mode"];
+  directorFinalRepair?: NonNullable<WritingSnapshot["directorFinalRepair"]>;
   /** 服务端核对上一版候选及其复审后，允许联动修订一次、重写一次。 */
   skeletonContinuation?: "sync" | "rewrite";
   directorGuidance?: DirectorWritingGuidance;
@@ -483,6 +498,8 @@ export interface WritingGenerationContext {
   }>;
   target: WritingArtifactSnapshot | null;
   review: WritingReview | null;
+  /** 仅终审结构修订使用的当前全剧终审报告。 */
+  finalReview?: WritingReview | null;
   priorRepairReview?: WritingReview;
   storyDoctorEnabled?: boolean;
   skeletonOptionCount?: number;
