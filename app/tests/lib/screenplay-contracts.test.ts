@@ -463,6 +463,57 @@ function currentOneUnit(): WritingSnapshot {
   return s;
 }
 
+it("正文补评只续接本次导演任务的同一稿和同一审核，等待时保留已保存集数", () => {
+  const s = currentOneUnit();
+  const script = s.artifacts.at(-1)!;
+  script.review!.status = "unknown";
+  script.review!.id = "review";
+  s.origin = "creation_agent";
+  s.status = "needs_review";
+  const job = {
+    id: "review-job",
+    action: "review" as const,
+    artifactKind: "script" as const,
+    unitKey: script.unitKey,
+    status: "SUCCEEDED",
+    error: null,
+    createdAt: "now",
+    updatedAt: "now",
+    targetRevisionId: script.revisionId,
+  };
+  s.jobs = [job];
+  expect(nextWritingStep(s)).toBeNull();
+  s.directorScriptSupplement = {
+    jobId: job.id,
+    revisionId: script.revisionId,
+    reviewId: "review",
+    dimensions: ["故事完整性", "剧情因果"],
+    requiredBudget: 3,
+  };
+  expect(nextWritingStep(s)).toEqual({
+    action: "review",
+    artifactKind: "script",
+    unitKey: "e1",
+  });
+  expect(nextWritingStep({ ...s, status: "paused" })).toBeNull();
+  expect(
+    nextWritingStep({ ...s, jobs: [{ ...job, status: "UNKNOWN" }] })
+  ).toBeNull();
+  expect(nextWritingStep({ ...s, jobs: [{ ...job, id: "later" }] })).toBeNull();
+  script.locked = true;
+  expect(nextWritingStep(s)).toBeNull();
+  script.locked = false;
+  script.review!.id = "newer";
+  expect(nextWritingStep(s)).toBeNull();
+  s.activeJob = { ...job, status: "QUEUED", scriptSupplement: true };
+  expect(scriptStatus(s)).toMatchObject({
+    state: "reviewing",
+    saved: 1,
+    total: 1,
+    label: "正在补评正文",
+  });
+});
+
 it("终审调度只按当前单元覆盖，历史正文不会触发无尽全剧审核", () => {
   const s = currentOneUnit();
   const active = s.artifacts.at(-1)!;

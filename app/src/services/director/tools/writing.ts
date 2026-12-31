@@ -95,6 +95,55 @@ export function directorSkeletonStep(draft: WritingSnapshot) {
   };
 }
 
+// 只解释本集已收到的独立审核。未获得服务端补评资格时，不从提示文字推断授权。
+export function scriptReviewBlocker(draft: WritingSnapshot) {
+  const job = draft.jobs[0];
+  if (
+    job?.action !== "review" ||
+    job.artifactKind !== "script" ||
+    job.status !== "SUCCEEDED"
+  )
+    return;
+  const script = draft.artifacts.find(
+    (a) => a.kind === "script" && a.unitKey === job.unitKey
+  );
+  const review = script?.review;
+  if (!script || review?.status !== "unknown") return;
+  if (draft.status === "paused")
+    return "写作已暂停，原稿已保留。请先恢复本集写作委托。";
+  if (
+    script.authorProtected ||
+    script.protectedScenes?.length ||
+    script.content.creationAgent === true
+  )
+    return "本集有作者保留的原文。请先核对保护范围和修改授权。";
+  if (
+    job.targetRevisionId !== script.revisionId ||
+    !writingReviewMatchesArtifact(script)
+  )
+    return "正文或上游资料已更新，请按当前版本重新审核。";
+  const unit = draft.units.find((u) => u.key === script.unitKey);
+  if (
+    !unit ||
+    !review.quality?.coveredEpisodes?.includes(unit.order) ||
+    !review.readManifest?.some(
+      (r) =>
+        r.id === script.revisionId &&
+        r.hash === script.contentHash &&
+        r.scope === "full" &&
+        !r.historical
+    )
+  )
+    return "上次审核未完整覆盖本集正文。请重新审核当前全文，原稿已保留。";
+  if (
+    review.summary.includes("修复后仍缺必要复审依据。") ||
+    Object.values(review.reviewSkill?.recheck ?? {}).includes("unknown")
+  )
+    return "上次复审缺少对照原稿或必保设定的依据，请先核对本版修订和复审记录。";
+  if (draft.runMode !== "auto")
+    return "本次只审核了当前稿。请先核对写作范围，再委托导演继续完稿。";
+}
+
 export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
   const blocked = (reason: string): WritingHandoff => ({
     stage: "blocked",
@@ -159,6 +208,14 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
     return blocked(
       "请先在故事需求中选择并保存可用的文字模型，已有作品会保留。"
     );
+  const supplement = draft.directorScriptSupplement;
+  if (
+    supplement &&
+    draft.budgetLimit - draft.budgetUsed < supplement.requiredBudget
+  )
+    return blocked(
+      `正文补评和后续审读需预留 ${supplement.requiredBudget} 次文字调用，剩余次数不足，请先核对预算。`
+    );
   if (draft.budgetUsed >= draft.budgetLimit)
     return blocked("文字调用已达到上限，请先核对剧本页的累计调用预算再继续。");
   if (!baseline && idea) {
@@ -213,8 +270,39 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
     draft.budgetLimit - draft.budgetUsed < 2
   )
     return blocked("修订与复审需要两次文字调用，请先核对剩余额度。");
-  if (!directorSkeletonStep(draft) && !nextWritingStep(draft))
-    return blocked(draft.error || "请核对当前审核意见或待选候选后继续。");
+  const next = nextWritingStep(draft);
+  if (supplement) {
+    const job = draft.jobs[0];
+    if (
+      next?.action !== "review" ||
+      next.artifactKind !== "script" ||
+      job?.id !== supplement.jobId ||
+      job.unitKey !== next.unitKey ||
+      !draft.artifacts.some(
+        (a) =>
+          a.kind === "script" &&
+          a.unitKey === next.unitKey &&
+          a.revisionId === supplement.revisionId &&
+          a.review?.id === supplement.reviewId &&
+          writingReviewMatchesArtifact(a)
+      )
+    )
+      return blocked("本集正文或审核记录已更新，请刷新后核对当前版本。");
+    return {
+      stage: "start_writing",
+      reason:
+        (supplement.retry ? "上次补评未完成，请先核对用量再重试。" : "") +
+        "保留本集原稿，补评" +
+        supplement.dimensions.join("、") +
+        `。补评和审读需预留 ${supplement.requiredBudget} 次文字调用，终审另计。`,
+    };
+  }
+  if (!directorSkeletonStep(draft) && !next)
+    return blocked(
+      scriptReviewBlocker(draft) ||
+        draft.error ||
+        "请核对当前审核意见或待选候选后继续。"
+    );
   return {
     stage: "start_writing",
     reason: "已确认当前故事需求，可以从上次保存的位置继续。",

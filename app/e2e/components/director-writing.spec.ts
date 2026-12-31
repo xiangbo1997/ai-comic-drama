@@ -395,6 +395,152 @@ for (const width of [375, 1440])
 
 for (const width of [375, 1440])
   test(
+    width + "px 正文补评绑定本版报告，保留原稿，提交和刷新不重复扣费",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      const action = {
+        action: "resume" as const,
+        runId: "project",
+        workspaceId: "draft",
+        version: 21,
+        jobId: "review-script",
+        reviewId: "review-1",
+        revisionId: "script-1",
+      };
+      const data: CreationConversation = {
+        run: {
+          id: "project",
+          workflow: "screenplay",
+          status: "ready",
+          configId: "cfg",
+          modelId: "model",
+          writingWorkspaceId: "draft",
+          completedEpisodes: 1,
+          error: null,
+          brief: {
+            title: "旧表",
+            episodeCount: 1,
+            seconds: 120,
+            requirements: "妹妹交还旧表。",
+            style: "写实",
+            aspectRatio: "9:16",
+            audience: "家庭",
+          },
+        },
+        nodes: [],
+        projects: [],
+        turns: [
+          {
+            id: "latest",
+            message: "继续写",
+            status: "ready",
+            receipt: { text: "正文已保存，审核需要补评。" },
+          },
+        ],
+        currentScript: {
+          version: 1,
+          text: "1-1 内 日 钟表店\n△妹妹把旧表交还给父亲。\n父亲：修好了？",
+          seconds: 120,
+          silent: false,
+          state: {
+            state: "reviewing",
+            saved: 1,
+            total: 1,
+            label: "正文已保存",
+          },
+        },
+        writingNotice: {
+          stage: "script",
+          scriptSupplement: true,
+          title: "第 1 集正文已保存，审核需要补评",
+          text: "故事完整性、剧情因果缺少可定位的原文依据。导演建议保留原稿，重读本集全文。补评使用 1 次文字调用，画面和声音审读各用 1 次。需预留 3 次，按实际调用占用额度，终审另计。",
+          issues: [{ label: "读演时核对", message: "保留父亲接表后的停顿。" }],
+          request: action,
+        },
+      };
+      let posts = 0;
+      let finish!: () => void;
+      const waiting = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          const req = route.request();
+          if (req.method() === "POST") {
+            posts++;
+            expect(req.postDataJSON().writingRequest).toEqual(action);
+            await waiting;
+            data.turns.push({
+              id: req.postDataJSON().requestId,
+              message: req.postDataJSON().message,
+              status: "ready",
+              receipt: { text: "正在补评正文" },
+            });
+            data.currentScript!.state.label = "正在补评正文";
+            data.writingNotice = {
+              stage: "script",
+              title: "正在补评正文",
+              text: "正在逐项核对本版动作和对白，原稿已保留。",
+              scriptSupplement: true,
+              running: true,
+            };
+            return route.fulfill({ json: { ok: true } });
+          }
+          return route.fulfill({ json: data });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const panel = page.getByRole("region", { name: "剧本进度与选择" });
+      const submit = panel.getByRole("button", { name: "补评正文并继续写作" });
+      const busy = panel.getByRole("button", { name: "正在补评正文…" });
+      await expect(submit).toBeInViewport();
+      await expect(panel).toContainText("故事完整性、剧情因果");
+      await expect(panel).toContainText("补评使用 1 次文字调用");
+      await expect(panel).toContainText("需预留 3 次");
+      await expect(panel).toContainText("终审另计");
+      await expect(panel).not.toContainText("修订骨架");
+      await expect(page.getByRole("log")).not.toContainText("尚未生成正文");
+      await panel.getByRole("button", { name: "查看审核详情" }).click();
+      await expect(panel).toContainText("保留父亲接表后的停顿");
+      await submit.click();
+      await expect(
+        panel.getByRole("button", { name: "正在提交正文补评…" })
+      ).toBeDisabled();
+      finish();
+      await expect(busy).toBeDisabled();
+      await page.reload();
+      await expect(busy).toHaveAttribute("aria-busy", "true");
+      await expect(submit).toHaveCount(0);
+      await page.getByText("展开《旧表》全文").click();
+      await expect(page.getByRole("log")).toContainText("妹妹把旧表交还给父亲");
+      data.currentScript!.state.label = "正文已保存";
+      data.writingNotice = {
+        stage: "script",
+        scriptSupplement: true,
+        title: "正文审核需要补评",
+        text: "剩余文字调用次数不足，请先核对预算。",
+      };
+      await page.reload();
+      await expect(panel).toContainText("次数不足");
+      await expect(submit).toHaveCount(0);
+      await expect(busy).toHaveCount(0);
+      data.writingNotice = {
+        stage: "script",
+        scriptSupplement: true,
+        title: "第 1 集正文补评未完成",
+        text: "未收到有效报告。未自动重发，请核对用量后手动重试。",
+        request: { ...action, jobId: "supplement-empty", version: 23 },
+      };
+      await page.reload();
+      await expect(panel).toContainText("核对用量后手动重试");
+      await expect(submit).toBeEnabled();
+      expect(posts).toBe(1);
+    }
+  );
+
+for (const width of [375, 1440])
+  test(
     width + "px 未定规模的选题先填集数、时长，失败后保留所填规格",
     async ({ page }) => {
       await page.setViewportSize({ width, height: 812 });

@@ -663,6 +663,7 @@ function AccountWorkspace({
           run: prior?.run ?? null,
           series: prior?.series,
           writingNotice: prior?.writingNotice,
+          currentScript: prior?.currentScript,
           productionBatches: prior?.productionBatches,
           fullScript: prior?.fullScript,
           nodes: prior?.nodes ?? [],
@@ -2702,6 +2703,44 @@ function productionSummary(receipt?: CreationReceipt) {
   }
 }
 
+function writingButtonLabel(
+  notice: AgentWritingNotice,
+  request: AgentWritingRequest,
+  waiting: boolean
+) {
+  if (request.scriptRecovery === "reuse")
+    return waiting ? "正在提交已有正文…" : "保存已有正文并继续审核";
+  if (request.scriptRecovery === "rewrite")
+    return waiting ? "正在提交正文重写…" : "重写本集正文并继续";
+  if (request.action === "resume") {
+    if (notice.scriptSupplement)
+      return waiting ? "正在提交正文补评…" : "补评正文并继续写作";
+    if (notice.continueStage)
+      return waiting
+        ? "正在提交" + notice.continueStage + "…"
+        : "继续写" + notice.continueStage;
+    if (notice.draftRepair)
+      return waiting
+        ? "正在提交" + notice.draftRepair + "…"
+        : notice.draftRepair + "并继续写作";
+    if (notice.retryReview)
+      return waiting
+        ? "正在提交重新审核…"
+        : notice.retryReview === "全剧终审"
+          ? "重新提交全剧终审"
+          : "重新审核" + notice.retryReview + "并继续写作";
+    if (request.jobId && !request.reviewId)
+      return waiting ? "正在恢复报告并继续写作…" : "恢复报告并继续写作";
+    if (request.reviewId)
+      return waiting
+        ? "正在提交骨架修订…"
+        : request.candidateId
+          ? "按复审意见修订并继续写作"
+          : "修订骨架并继续写作";
+  }
+  return requestLabels[request.action][waiting ? 1 : 0];
+}
+
 function WritingNoticeCard({
   panelRef,
   notice,
@@ -2835,41 +2874,7 @@ function WritingNoticeCard({
               className="my-1 min-h-10 rounded-md bg-sky-300 px-3 font-medium text-zinc-950 disabled:opacity-60"
               onClick={() => submit(action)}
             >
-              {action.scriptRecovery === "reuse"
-                ? waiting
-                  ? "正在提交已有正文…"
-                  : "保存已有正文并继续审核"
-                : action.scriptRecovery === "rewrite"
-                  ? waiting
-                    ? "正在提交正文重写…"
-                    : "重写本集正文并继续"
-                  : action.action === "resume" && notice.continueStage
-                    ? waiting
-                      ? "正在提交" + notice.continueStage + "…"
-                      : "继续写" + notice.continueStage
-                    : action.action === "resume" && notice.draftRepair
-                      ? waiting
-                        ? "正在提交" + notice.draftRepair + "…"
-                        : notice.draftRepair + "并继续写作"
-                      : action.action === "resume" && notice.retryReview
-                        ? waiting
-                          ? "正在提交重新审核…"
-                          : notice.retryReview === "全剧终审"
-                            ? "重新提交全剧终审"
-                            : "重新审核" + notice.retryReview + "并继续写作"
-                        : action.action === "resume" &&
-                            action.jobId &&
-                            !action.reviewId
-                          ? waiting
-                            ? "正在恢复报告并继续写作…"
-                            : "恢复报告并继续写作"
-                          : action.action === "resume" && action.reviewId
-                            ? waiting
-                              ? "正在提交骨架修订…"
-                              : action.candidateId
-                                ? "按复审意见修订并继续写作"
-                                : "修订骨架并继续写作"
-                            : requestLabels[action.action][waiting ? 1 : 0]}
+              {writingButtonLabel(notice, action, waiting)}
             </button>
           )}
           {!choose && !notice.call && (
@@ -2878,7 +2883,9 @@ function WritingNoticeCard({
                 ? "不使用文字调用"
                 : action.action === "ask"
                   ? "只提问，不改稿"
-                  : "文字模型可能计费"}
+                  : notice.scriptSupplement
+                    ? "补评 1 次，文字模型可能计费"
+                    : "文字模型可能计费"}
             </span>
           )}
         </div>

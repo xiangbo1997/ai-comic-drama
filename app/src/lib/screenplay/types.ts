@@ -305,6 +305,7 @@ export interface WritingUnitSnapshot {
   summary: string;
 }
 export interface WritingJobSnapshot {
+  scriptSupplement?: boolean;
   rewriteScriptRevisionId?: string;
   reuseScriptRevisionId?: string;
   targetRevisionId?: string | null;
@@ -344,6 +345,15 @@ export interface WritingRunScope {
   unitKeys: string[];
 }
 export interface WritingSnapshot {
+  /** 当前导演委托中需要同稿补评的维度。只在上一次审核及任务仍有效时提供。 */
+  directorScriptSupplement?: {
+    jobId: string;
+    revisionId: string;
+    reviewId: string;
+    dimensions: string[];
+    requiredBudget: number;
+    retry?: boolean;
+  };
   /** 仅服务器核对原任务和已返回的整集正文后提供。 */
   directorScriptRecovery?: {
     jobId: string;
@@ -420,6 +430,7 @@ export interface WritingSnapshot {
 export type DirectorWritingGuidance = { instruction: string; advice: string };
 
 export interface WritingGenerationContext {
+  scriptSupplement?: string[];
   scriptRewriteAdvice?: string[];
   separateEpisodeSteps?: boolean;
   comparisonFeedback?: { keep: string[]; reasons: string[] };

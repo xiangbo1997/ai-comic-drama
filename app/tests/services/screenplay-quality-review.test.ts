@@ -4,8 +4,13 @@ import {
   QualityReviewOutputZ,
   type QualityReviewOutput,
 } from "@/lib/screenplay/quality-review";
-import type { WritingArtifactSnapshot } from "@/lib/screenplay/types";
+import type {
+  WritingArtifactSnapshot,
+  WritingReview,
+} from "@/lib/screenplay/types";
 import {
+  directorScriptMissingDimensions,
+  finishScriptSupplement,
   directorStructureEvidence,
   directorCarryReviewId,
   projectQualityReview,
@@ -72,6 +77,183 @@ function project(
     rechecking,
   });
 }
+
+function scriptSupplement(
+  adjust?: (report: QualityReviewOutput) => void,
+  rechecking = false
+) {
+  const script = {
+    ...target,
+    kind: "script" as const,
+    unitKey: "e1",
+    revisionNumber: 2,
+    text: "1-1 内 日 楼道\n△" + quote + "\n林秀兰：钥匙我收着。",
+  };
+  const raw = output();
+  raw.coveredEpisodes = [1];
+  for (const d of raw.dimensions) {
+    if (["completeness", "causality"].includes(d.key))
+      d.evidence[0].quote = "漏引了本稿的原文";
+    if (!["rhythm", "production", "facts"].includes(d.key)) continue;
+    d.status = "VERIFY_REQUIRED";
+    if (d.key === "rhythm") d.evidence = [];
+    raw.issues.push({
+      dimensionKey: d.key,
+      priority: d.key === "facts" ? "P3" : "P1",
+      status: "VERIFY_REQUIRED",
+      location: "门口",
+      episodes: [1],
+      evidence: d.evidence,
+      message: "核对表演和道具",
+      why: "待现场核对",
+      impact: "估时待核",
+      proposedChange: d.key + " 留到现场核对",
+      crossEpisode: false,
+      acceptance: "现场确认",
+    });
+  }
+  adjust?.(raw);
+  const result = projectQualityReview({
+    output: raw,
+    target: script,
+    sources: [{ id: script.revisionId, text: [script.text], episode: 1 }],
+    expectedEpisodes: [1],
+    availableEpisodes: [1],
+    finalReview: false,
+    validation: [],
+    rechecking,
+  });
+  const review: WritingReview = {
+    ...result,
+    id: "script-review",
+    action: "review",
+    contentHash: script.contentHash,
+    dependenciesHash: script.dependenciesHash,
+    readManifest: [
+      { id: script.revisionId, hash: script.contentHash, scope: "full" },
+    ],
+    model: "mock",
+    createdAt: "",
+  };
+  return { ...script, review };
+}
+
+describe("正文补评", () => {
+  it("旧报告同时补评完整性与因果，P1 读演和制作待核保留，原报告不变", () => {
+    const script = scriptSupplement();
+    const { review } = script;
+    delete review.dimensions.find((d) => d.key === "causality")!.unlocatedPass;
+    expect(review.dimensions[0].unlocatedPass).toBe(true);
+    expect(directorScriptMissingDimensions(script, [1])).toEqual([
+      "故事完整性",
+      "剧情因果",
+    ]);
+    const finished = finishScriptSupplement(script, [1]);
+    expect(finished.status).toBe("pass");
+    expect(finished.quality?.nextStage).toBe("ready_with_verification");
+    expect(finished.issues).toEqual(review.issues);
+    expect(finished.summary).toMatch(/故事完整性、剧情因果.*这次没评.*终审/);
+    const missing = finished.dimensions.filter(
+      (d) => d.status === "INSUFFICIENT_EVIDENCE"
+    );
+    expect(missing).toHaveLength(2);
+    for (const dimension of missing)
+      expect(dimension).toMatchObject({
+        reason: expect.stringContaining("这次没评"),
+        evidence: [],
+        score: null,
+      });
+    expect(review.status).toBe("unknown");
+    expect(review.summary).not.toContain("这次没评");
+    expect(review.dimensions[0].reason).not.toContain("这次没评");
+    expect(
+      directorScriptMissingDimensions({ ...script, review: finished }, [1])
+    ).toEqual([]);
+  });
+  it("通过意见缺引文能补评，模型明确缺内容、无法定位的问题和错引别集不能放行", () => {
+    const noQuote = scriptSupplement((r) => {
+      r.dimensions[0].evidence = [];
+    });
+    expect(directorScriptMissingDimensions(noQuote, [1])).toContain(
+      "故事完整性"
+    );
+    const cases: Array<(raw: QualityReviewOutput) => void> = [
+      (r) => {
+        r.dimensions[0].status = "INSUFFICIENT_EVIDENCE";
+      },
+      (r) => {
+        r.dimensions[3].status = "FIX_REQUIRED";
+      },
+      (r) => {
+        // 同维度既有明确改稿要求，又有单独的制作提醒，后者不能抵消前者。
+        r.dimensions.find((d) => d.key === "production")!.status =
+          "FIX_REQUIRED";
+      },
+      (r) => {
+        r.dimensions[3].evidence[0].episode = 2;
+      },
+      (r) => {
+        r.issues[0].status = "FIX_REQUIRED";
+      },
+      (r) => {
+        r.issues[1].status = "FIX_REQUIRED";
+      },
+      (r) => {
+        r.issues[1].crossEpisode = true;
+      },
+      (r) => {
+        r.issues[1].episodes = [2];
+      },
+      (r) => {
+        for (const d of r.dimensions) d.evidence = [];
+      },
+    ];
+    for (const adjust of cases) {
+      const script = scriptSupplement(adjust);
+      expect(directorScriptMissingDimensions(script, [1])).toEqual([]);
+      expect(finishScriptSupplement(script, [1])).toBe(script.review);
+    }
+  });
+  it("只认本版独立审读全文，保护、待选、旧依赖、作者决定和复审记录缺失均阻断", () => {
+    const script = scriptSupplement();
+    const { review } = script;
+    expect(directorScriptMissingDimensions(script, [2])).toEqual([]);
+    for (const item of [
+      scriptSupplement(undefined, true),
+      { ...script, locked: true },
+      { ...script, authorProtected: true },
+      { ...script, protectedScenes: [1] },
+      {
+        ...script,
+        candidate: { revisionId: "other", content: {}, text: quote },
+      },
+      { ...script, dependenciesHash: "new" },
+      { ...script, revisionNumber: 3 },
+      { ...script, kind: "beats" as const },
+      { ...script, review: { ...review, readManifest: [] } },
+      {
+        ...script,
+        review: {
+          ...review,
+          readManifest: [
+            { ...review.readManifest[0], historical: true as const },
+          ],
+        },
+      },
+      { ...script, review: { ...review, action: "final_review" as const } },
+      {
+        ...script,
+        review: {
+          ...review,
+          issues: [{ ...review.issues[0], repair: "author" as const }],
+        },
+      },
+    ]) {
+      expect(directorScriptMissingDimensions(item, [1])).toEqual([]);
+      expect(finishScriptSupplement(item, [1])).toBe(item.review);
+    }
+  });
+});
 
 describe("short drama review stage applicability", () => {
   it.each(["outline", "beats"] as const)(

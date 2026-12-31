@@ -1,6 +1,11 @@
 import { compareRevision } from "./revision-comparison";
 import { touchesProtectedScene } from "./scene-range";
-import { isMissingSkeletonScore, recordReadthrough } from "./quality-review";
+import {
+  directorScriptMissingDimensions,
+  finishScriptSupplement,
+  isMissingSkeletonScore,
+  recordReadthrough,
+} from "./quality-review";
 import {
   readthroughChecks,
   type ReadthroughCheck,
@@ -290,6 +295,7 @@ export async function commitWritingResult(
       const scope = readWritingRunScope(job.snapshot);
       const {
         candidateId,
+        scriptSupplement,
         reviewId,
         parentRevisionId,
         parentReviewId,
@@ -311,6 +317,14 @@ export async function commitWritingResult(
         ? skeletonCandidateArtifact(current)
         : undefined;
       const changed =
+        (!!scriptSupplement &&
+          (!current ||
+            current.locked ||
+            current.confirmed ||
+            current.authorProtected ||
+            !!current.protectedScenes?.length ||
+            !!current.candidate ||
+            current.stale)) ||
         (!!parentRevisionId &&
           (revisionParent?.revisionId !== parentRevisionId ||
             revisionParent.review?.id !== parentReviewId)) ||
@@ -871,6 +885,9 @@ export async function commitWritingResult(
         // 审核拿到了报告但证据不足时，旧依赖仍会令 nextWritingStep 指回同一稿。
         // 只沿用本次审核的修订、结构补核或待核接续，不能反复送审同一稿件。
         (result.review?.status !== "unknown" ||
+          (director &&
+            after.directorScriptSupplement?.jobId === job.id &&
+            !after.directorScriptSupplement.retry) ||
           (director && after.directorCarryForward?.jobId === job.id) ||
           repair ||
           (director && after.directorStructureCheck?.jobId === job.id) ||
@@ -1057,14 +1074,31 @@ async function prepareAttempt(
     const snapshot = await snapshotWritingWorkspace(tx, w.userId, w.id);
     const scope = readWritingRunScope(job.snapshot);
     if (scope) assertWritingRunScope(snapshot, scope, job.unitKey);
-    const { candidateId, reviewId, parentRevisionId, parentReviewId } =
-      readWritingRevisionJob(job.snapshot);
+    const {
+      candidateId,
+      reviewId,
+      parentRevisionId,
+      parentReviewId,
+      scriptSupplement,
+    } = readWritingRevisionJob(job.snapshot);
     const current = snapshot.artifacts.find(
       (item) => item.kind === job.artifactKind && item.unitKey === job.unitKey
     );
     if (
       (current?.revisionId ?? null) !== job.targetRevisionId ||
       (reviewId && current?.review?.id !== reviewId)
+    )
+      throw new Error("REVISION_CHANGED");
+    if (
+      scriptSupplement &&
+      (!current ||
+        !context.unit ||
+        job.action !== "review" ||
+        candidateId ||
+        scope ||
+        stableHash(
+          directorScriptMissingDimensions(current, [context.unit.order])
+        ) !== stableHash(scriptSupplement))
     )
       throw new Error("REVISION_CHANGED");
     if (candidateId) requireWritingReviewCandidate(current, candidateId);
@@ -1190,6 +1224,7 @@ export async function runOneWritingJob(userId?: string) {
     reuseScriptRevisionId,
     firstScriptJobId,
     scriptRewriteAdvice,
+    scriptSupplement,
     repairSelection,
     agentAnswer,
     revisionInstruction,
@@ -1235,6 +1270,7 @@ export async function runOneWritingJob(userId?: string) {
     if (repairSelection) context.repairSelection = repairSelection;
     if (agentAnswer) context.agentAnswer = agentAnswer;
     if (directorGuidance) context.directorGuidance = directorGuidance;
+    if (scriptSupplement) context.scriptSupplement = scriptSupplement;
     if (directorDraftRepair) context.directorDraftRepair = directorDraftRepair;
     if (revisionInstruction) context.revisionInstruction = revisionInstruction;
     if (revisionAdvice) context.revisionAdvice = revisionAdvice;
@@ -1318,6 +1354,7 @@ export async function runOneWritingJob(userId?: string) {
       context.compactEpisode = true;
     const singleFinal =
       director &&
+      !scriptSupplement &&
       !context.separateEpisodeSteps &&
       job.action === "review" &&
       job.artifactKind === "script" &&
@@ -1341,6 +1378,17 @@ export async function runOneWritingJob(userId?: string) {
     let result: WritingEngineResult = selection
       ? await generateScene(context, selection, config)
       : await generateWritingArtifact(context, config);
+    if (scriptSupplement && result.review && context.target && context.unit) {
+      // 只处理本次独立模型的新报告。读演仍走下面的逐路校验，单集也必须另做终审。
+      const { id: _pendingId, ...checked } = finishScriptSupplement(
+        {
+          ...context.target,
+          review: { ...result.review, id: job.id, action: "review" },
+        },
+        [context.unit.order]
+      );
+      result.review = checked;
+    }
     const saveReceipt = async (receipt: WritingEngineResult) => {
       await prisma.writingAttempt.update({
         where: { id: attemptId! },
@@ -1633,9 +1681,12 @@ export async function runOneWritingJob(userId?: string) {
                   ? "候选复审未返回有效报告，请重试复审"
                   : reviewing
                     ? error instanceof WritingGenerationError &&
-                      error.issues.includes("invalid_json")
-                      ? "审核报告格式不完整，未采纳本次结果。当前稿件和上次审核意见已保留。"
-                      : "审核未返回有效报告，请重新审核。当前稿件已保留。"
+                      error.issues.includes("final_script_evidence")
+                      ? error.message
+                      : error instanceof WritingGenerationError &&
+                          error.issues.includes("invalid_json")
+                        ? "审核报告格式不完整，未采纳本次结果。当前稿件和上次审核意见已保留。"
+                        : "审核未返回有效报告，请重新审核。当前稿件已保留。"
                     : error instanceof WritingPlanDeviationError
                       ? error.message
                       : error instanceof WritingRepairRegressionError

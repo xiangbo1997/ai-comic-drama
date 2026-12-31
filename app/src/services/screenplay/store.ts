@@ -118,8 +118,13 @@ import {
 } from "./generation";
 import {
   directorCarryReviewId,
+  directorScriptMissingDimensions,
   directorStructureEvidence,
 } from "./quality-review";
+
+function scriptSupplementKey(revisionId: string, dependenciesHash: string) {
+  return `script-supplement:${revisionId}:${dependenciesHash}`;
+}
 
 export class WritingStoreError extends Error {
   constructor(
@@ -209,6 +214,16 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
   const fields = jsonObject(snapshot);
   const guidance = jsonObject(fields.directorGuidance ?? null);
   return {
+    scriptSupplement:
+      fields.directorContinuation === true &&
+      fields.auto === true &&
+      typeof fields.baseReviewId === "string" &&
+      typeof fields.supplementSourceJobId === "string" &&
+      Array.isArray(fields.scriptSupplement) &&
+      fields.scriptSupplement.length &&
+      fields.scriptSupplement.every((d): d is string => typeof d === "string")
+        ? fields.scriptSupplement
+        : undefined,
     directorDraftRepair:
       fields.directorContinuation === true &&
       fields.auto === true &&
@@ -421,6 +436,9 @@ const jobSnapshot = ({
 }): WritingJobSnapshot => ({
   ...job,
   ...writingJobSkills(snapshot),
+  ...(readWritingRevisionJob(snapshot ?? null).scriptSupplement && {
+    scriptSupplement: true,
+  }),
   ...(jsonObject(snapshot ?? null).confirmRequirements === true
     ? { confirmRequirements: true }
     : {}),
@@ -1082,23 +1100,35 @@ export async function snapshotWritingWorkspace(
   }
   // 取当前版本最近一次完整复审。入队和提交各增加一个版本，作者改过稿或暂停后不能继承委托。
   const latest = w.jobs[0];
+  const lastReviewJob = latest && readWritingRevisionJob(latest.snapshot);
+  const retryAllowed =
+    latest?.status === "RESOLVED_RETRY" && projection.status === "paused";
+  // 失败回执只供作者在原会话明确重试。核对未知调用会额外增加一次版本与运行代数。
+  const retrySupplement =
+    latest?.artifactKind === "script" &&
+    !!lastReviewJob?.scriptSupplement &&
+    (retryAllowed ||
+      (latest.status === "FAILED_CONTENT" &&
+        projection.status === "needs_review") ||
+      (latest.status === "FAILED" && projection.status === "failed"));
   if (
     projection.origin === "creation_agent" &&
     !projection.activeJob &&
     !projection.runScope &&
     projection.runMode === "auto" &&
-    ["running", "needs_review"].includes(projection.status) &&
+    (["running", "needs_review"].includes(projection.status) ||
+      retrySupplement) &&
     activeIdea &&
     !activeIdea.stale &&
     requirementsBaseline?.revisionId === activeIdea.revisionId &&
     latest?.action === "review" &&
-    latest.status === "SUCCEEDED" &&
+    (latest.status === "SUCCEEDED" || retrySupplement) &&
     !latest.stopRequestedAt &&
-    latest.baseVersion + 2 === projection.version &&
-    latest.runEpoch === projection.runEpoch &&
-    latest.resultRevisionId &&
-    latest.targetRevisionId === latest.resultRevisionId &&
-    revisionSources.get(latest.resultRevisionId) === "ai" &&
+    latest.baseVersion + (retryAllowed ? 3 : 2) === projection.version &&
+    latest.runEpoch + (retryAllowed ? 1 : 0) === projection.runEpoch &&
+    latest.targetRevisionId &&
+    (retrySupplement || latest.targetRevisionId === latest.resultRevisionId) &&
+    revisionSources.get(latest.targetRevisionId) === "ai" &&
     jsonObject(latest.snapshot).auto === true &&
     jsonObject(latest.snapshot).directorContinuation === true &&
     !readWritingRevisionJob(latest.snapshot).candidateId &&
@@ -1108,7 +1138,7 @@ export async function snapshotWritingWorkspace(
   ) {
     const target = projection.artifacts.find(
       (a) =>
-        a.revisionId === latest.resultRevisionId &&
+        a.revisionId === latest.targetRevisionId &&
         a.kind === latest.artifactKind &&
         a.unitKey === latest.unitKey
     );
@@ -1118,12 +1148,46 @@ export async function snapshotWritingWorkspace(
       report?.id &&
       report.quality &&
       latest.dependenciesHash === target.dependenciesHash &&
-      latest.createdAt.getTime() <= Date.parse(report.createdAt) &&
+      (retrySupplement
+        ? lastReviewJob?.reviewId === report.id
+        : latest.createdAt.getTime() <= Date.parse(report.createdAt)) &&
       latest.updatedAt.getTime() >= Date.parse(report.createdAt)
     ) {
       const episodes = projection.units
         .filter((u) => target.unitKey === "global" || u.key === target.unitKey)
         .map((u) => u.order);
+      const missing = directorScriptMissingDimensions(target, episodes);
+      if (
+        missing.length &&
+        !projection.jobs.some((job) => job.status === "UNKNOWN") &&
+        !projection.artifacts.some((a) => a.kind === "script" && a.candidate) &&
+        (retrySupplement ||
+          !(await db.writingJob.findUnique({
+            where: {
+              userId_idempotencyKey: {
+                userId,
+                idempotencyKey: scriptSupplementKey(
+                  target.revisionId,
+                  target.dependenciesHash
+                ),
+              },
+            },
+            select: { id: true },
+          })))
+      ) {
+        projection.directorScriptSupplement = {
+          jobId: latest.id,
+          revisionId: target.revisionId,
+          reviewId: report.id,
+          dimensions: missing,
+          requiredBudget:
+            writingWorkflowSnapshot(projection).settings.storyBrief
+              ?.dialogueMode === "silent"
+              ? 2
+              : 3,
+          ...(retrySupplement && { retry: true }),
+        };
+      }
       const evidence = directorStructureEvidence(target, episodes);
       if (evidence && !projection.jobs.some((j) => j.status === "UNKNOWN"))
         projection.directorStructureCheck = {
@@ -3544,6 +3608,43 @@ export async function enqueueWritingJob(
   const target = snapshot.artifacts.find(
     (a) => a.kind === request.artifactKind && a.unitKey === request.unitKey
   );
+  const supplement =
+    request.action === "review" &&
+    request.artifactKind === "script" &&
+    request.auto &&
+    !scope &&
+    !request.reviewCandidateRevisionId
+      ? snapshot.directorScriptSupplement
+      : undefined;
+  if (supplement) {
+    // 入口只传动作。工作区锁内重新绑定同版稿件、原报告、任务与预算，不能让客户端指定漏项。
+    const step = nextWritingStep(snapshot);
+    if (
+      step?.action !== "review" ||
+      step.artifactKind !== "script" ||
+      step.unitKey !== request.unitKey ||
+      target?.revisionId !== supplement.revisionId ||
+      target.review?.id !== supplement.reviewId
+    )
+      throw new WritingStoreError("补评目标已变化，请刷新后核对本集正文。");
+    if (budgetLimit - w.budgetUsed < supplement.requiredBudget)
+      throw new WritingStoreError(
+        `正文补评和视听审读需预留 ${supplement.requiredBudget} 次文字调用，请先调整剩余预算。`
+      );
+    const source = await tx.writingJob.findFirstOrThrow({
+      where: {
+        id: supplement.jobId,
+        userId,
+        workspaceId: id,
+        targetRevisionId: target.revisionId,
+      },
+      select: { snapshot: true },
+    });
+    directorGuidance ??= readWritingRevisionJob(
+      source.snapshot
+    ).directorGuidance;
+    inheritedExecution ??= readWritingExecution(source.snapshot);
+  }
   if (request.reviewCandidateRevisionId) {
     if (
       request.action !== "review" ||
@@ -3693,7 +3794,10 @@ export async function enqueueWritingJob(
     data: {
       workspaceId: id,
       userId,
-      idempotencyKey: request.idempotencyKey,
+      idempotencyKey:
+        supplement && !supplement.retry
+          ? scriptSupplementKey(supplement.revisionId, dependency)
+          : request.idempotencyKey,
       inputHash,
       action: request.action,
       artifactKind: request.artifactKind,
@@ -3740,7 +3844,14 @@ export async function enqueueWritingJob(
               },
             }
           : {}),
-        ...(request.directorContinuation ? { directorContinuation: true } : {}),
+        ...(request.directorContinuation || supplement
+          ? { directorContinuation: true }
+          : {}),
+        ...(supplement && {
+          scriptSupplement: supplement.dimensions,
+          supplementSourceJobId: supplement.jobId,
+          baseReviewId: supplement.reviewId,
+        }),
         ...(directorGuidance && { directorGuidance }),
         ...(draftRepair && { directorDraftRepair: draftRepair.mode }),
         ...(request.reviewAfterParse ? { reviewAfterParse: true } : {}),
@@ -4927,6 +5038,7 @@ export async function findRecheckedReview(
     draft.runScope ||
     draft.activeJob ||
     latest?.status !== "FAILED_CONTENT" ||
+    latest.scriptSupplement ||
     (latest.action !== "review" && latest.action !== "final_review") ||
     latest.reviewCandidateRevisionId ||
     draft.jobs.some((j) => j.status === "UNKNOWN") ||

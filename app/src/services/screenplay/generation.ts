@@ -652,6 +652,12 @@ function scriptTimingEvidence(text: string) {
   );
 }
 function artifactInput(a: WritingArtifactSnapshot, scope: "full" | "summary") {
+  const unassessed =
+    scope === "summary"
+      ? a.review?.dimensions
+          .filter((d) => d.status === "INSUFFICIENT_EVIDENCE")
+          .map((d) => d.label)
+      : undefined;
   return scope === "full"
     ? {
         id: a.revisionId,
@@ -693,6 +699,7 @@ function artifactInput(a: WritingArtifactSnapshot, scope: "full" | "summary") {
         review: a.review
           ? {
               status: a.review.status,
+              ...(unassessed?.length ? { unassessed } : {}),
               contentHash: a.review.contentHash,
               dependenciesHash: a.review.dependenciesHash,
               summary: a.review.summary,
@@ -967,6 +974,11 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
     ),
     ...(continuityEvidence.length ? { continuityEvidence } : {}),
     ...(carryForward.length ? { carryForward } : {}),
+    ...(ctx.action === "review" &&
+    ctx.artifactKind === "script" &&
+    ctx.scriptSupplement?.length
+      ? { scriptSupplement: ctx.scriptSupplement }
+      : {}),
     ...(usesQualityReview(ctx) &&
     ctx.artifactKind === "plan" &&
     ctx.target &&
@@ -1139,9 +1151,15 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
         : item
     );
     const expanded = JSON.stringify({ ...payload, artifacts });
+    // 交给终审核对的漏项必须能读到该集完整原文，不能只送零散引文。
     if (localEvidence || expanded.length <= MAX_PROMPT_CHARS) {
       payload.artifacts = artifacts;
       serialized = expanded;
+    } else if (artifacts.some((item) => item.review?.unassessed?.length)) {
+      payload.artifacts = artifacts.map((item, index) =>
+        item.review?.unassessed?.length ? item : payload.artifacts[index]
+      );
+      serialized = JSON.stringify(payload);
     }
   }
   if (!localEvidence && serialized.length > MAX_PROMPT_CHARS)
@@ -1517,6 +1535,38 @@ function qualityResult(
       ctx.reviewingSkeletonCandidate
     ),
   });
+  // 分集漏项只能由对应集的正文原句补足。同名维度在规划或其他集的引文不能代替。
+  if (
+    ctx.action === "final_review" &&
+    result.status !== "needs_review" &&
+    result.issues.every(
+      (i) => i.status === "VERIFY_REQUIRED" && i.repair !== "author"
+    )
+  ) {
+    for (const { artifact, scope } of built.selected) {
+      if (scope !== "summary" || !artifact.review) continue;
+      const episode = ctx.units.find((u) => u.key === artifact.unitKey)?.order;
+      for (const d of artifact.review.dimensions) {
+        if (d.status !== "INSUFFICIENT_EVIDENCE") continue;
+        const assessment = output.dimensions.find((item) => item.key === d.key);
+        if (
+          assessment?.status === "PASS" &&
+          !assessment.evidence.some(
+            (e) =>
+              e.revisionId === artifact.revisionId &&
+              (e.episode === undefined || e.episode === episode) &&
+              e.quote.trim() &&
+              scriptBody(artifact.text).includes(e.quote)
+          )
+        )
+          throw new WritingGenerationError(
+            "终审未引用对应集的正文原句。已保留正文和独立审核，请只重试全剧终审。",
+            JSON.stringify(raw),
+            ["final_script_evidence"]
+          );
+      }
+    }
+  }
   return {
     ...result,
     contentHash: target.contentHash,
@@ -1860,8 +1910,24 @@ function taskInstruction(ctx: WritingGenerationContext): string {
       : "";
   const finalReviewScope =
     "这是全剧最终聚合审核。逐单元正文已经分别审核，本次提供正文事件、道具、scriptExcerpts正文材料、经核对的对白片段及审核摘要。按十维给结论，逐维标出有材料支持的评价；对白必须引用至少一条实际分集对白。引文仅出自规划或骨架原文、正文材料、已核对的对白片段和事件证据，保持一个来源中的连续原文。版本归属以附件的id及绑定哈希为准。分集审核摘要只用于定位与理解，不作为原文引证。核对所有单元版本覆盖、前后因果与结局。分集报告中仍适用的现场读演和专业核验，归并为明确的followUp=readthrough或production项目，标明涉及集数；它们继续交给制作，不阻塞文字审核。作品实际出现的事实矛盾、无依据的现实断言和缺少必需内容仍须修订。";
-  if (usesQualityReview(ctx))
-    return `本轮审核对象为${targetTitle}（${ctx.unitKey}）。${qualityReviewInstruction(ctx)}`;
+  if (usesQualityReview(ctx)) {
+    const supplement =
+      ctx.action === "review" &&
+      ctx.artifactKind === "script" &&
+      ctx.scriptSupplement?.length
+        ? "\n这是同版正文补评。scriptSupplement 列出上轮未定位原句的维度。重新独立检查本集全文、十维和必保项，逐项给出依据。各项 evidence 使用 targetRevisionId 和本集集号，从该稿 text 逐字复制简短、连续原句。起因、行动、结果分别引用实际动作或对白，不拼接、不转述。发现真实缺口要在 issues 写明问题和改法，不改稿。"
+        : ctx.action === "final_review" &&
+            ctx.artifacts.some(
+              (a) =>
+                a.kind === "script" &&
+                a.review?.dimensions.some(
+                  (d) => d.status === "INSUFFICIENT_EVIDENCE"
+                )
+            )
+          ? "\n各集 review.unassessed 为本集尚未评出的维度。请逐一核对对应集 scriptExcerpts 全文，引用本集连续原句并独立判断。缺少结论不能当作通过依据。"
+          : "";
+    return `本轮审核对象为${targetTitle}（${ctx.unitKey}）。${qualityReviewInstruction(ctx)}${supplement}`;
+  }
   if (ctx.action === "review" || ctx.action === "final_review")
     return `你现在是独立审稿人，而非起草者。只审核本轮实际提供版本，不修改、重写或补齐正文。${ctx.action === "review" ? `本轮审核对象为${targetTitle}（${ctx.unitKey}）。只给artifacts中id等于targetRevisionId的稿件评分；其余稿件仅用于核对设定和连续性。` : ""}${skeletonReviewScope}${planReviewScope}${episodeDraftReviewScope}${scriptReviewScope}${candidateReviewScope}${reviewSeverity}每个assessed维度必须提供逐字原句，每条只引用一个连续片段，保留说话人和动作标签原样。每条issues的dimensionKey写入最相关的审核维度key。issues.evidence只给连续原句；确需多个位置时逐条用中文双引号引用，每个引文均须逐字匹配。缺材料设unknown，确实不适用设not_applicable；两者score=null。总分不可掩盖严重问题。骨架对白尚未成稿，不能给对白质量虚分。审核维度必须恰好为：${JSON.stringify(dimensionsFor(ctx))}。检查主线终局、动作主体、道具/资金/时空和人物知情状态；总经理冻结账户、商标受理即禁用招牌、封存物料擅自销毁、40分钟前空运、每人半薪变成只给一半人发薪等应定位具体问题而非泛写增强逻辑。${ctx.action === "final_review" ? finalReviewScope : ""}`;
   if (ctx.action === "parse") {

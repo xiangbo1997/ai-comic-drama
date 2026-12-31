@@ -313,6 +313,8 @@ export type AgentWritingRequest = {
 };
 
 export type AgentWritingNotice = {
+  /** 由本版审核或在途任务提供。提交时沿用绑定版本的 resume 请求。 */
+  scriptSupplement?: boolean;
   scriptReceipt?: "reuse" | "rewrite";
   continueStage?: string;
   retryReview?: string;

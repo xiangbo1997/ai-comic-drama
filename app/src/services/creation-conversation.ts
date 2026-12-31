@@ -37,7 +37,12 @@ import {
   runTopicResearch,
   type TopicScope,
 } from "./creation-research";
-import { acceptsWritingScope, briefDecision } from "./director/tools/writing";
+import {
+  acceptsWritingScope,
+  briefDecision,
+  scriptReviewBlocker,
+  writingHandoff,
+} from "./director/tools/writing";
 import { readScreenplayResearch } from "./screenplay/research-task";
 import { searchWebWithModel } from "./ai/web-search";
 import {
@@ -6037,6 +6042,7 @@ function noticeIssues(issues: WritingReview["issues"], automatic?: number[]) {
 function writingOperation(
   job: Pick<
     WritingSnapshot["jobs"][number],
+    | "scriptSupplement"
     | "rewriteScriptRevisionId"
     | "reuseScriptRevisionId"
     | "reviewCandidateRevisionId"
@@ -6044,6 +6050,7 @@ function writingOperation(
     | "action"
   >
 ) {
+  if (job.scriptSupplement) return "补评正文";
   if (job.rewriteScriptRevisionId) return "重写本集正文";
   if (job.reuseScriptRevisionId) return "核验已返回的正文";
   if (job.action === "final_review") return "进行全剧终审";
@@ -6272,6 +6279,30 @@ async function rejectedScriptNotice(
   };
 }
 
+// 补评后仍留给终审的空项只展示真实状态，不当作已核实的结论。
+function pendingScriptDimensions(draft: WritingSnapshot) {
+  return draft.artifacts.flatMap((a) => {
+    if (
+      a.kind !== "script" ||
+      !currentReview(a) ||
+      a.review?.quality?.nextStage !== "ready_with_verification"
+    )
+      return [];
+    const missing = a.review.dimensions.filter(
+      (d) => d.status === "INSUFFICIENT_EVIDENCE" && d.score === null
+    );
+    const episode = draft.units.find((u) => u.key === a.unitKey);
+    return missing.length && episode
+      ? [
+          {
+            label: "终审待核",
+            message: `第 ${episode.order} 集的${missing.map((d) => d.label).join("、")}这次没评，留给全剧终审核对。`,
+          },
+        ]
+      : [];
+  });
+}
+
 // 只依据当前稿、依赖与有效报告恢复。讨论、切会话、刷新都不推进工作。
 async function canvasWritingNotice(
   userId: string,
@@ -6283,6 +6314,32 @@ async function canvasWritingNotice(
   if (!acceptsWritingScope(draft, run.brief.episodeCount)) return;
   if (version !== run.writingVersion)
     return { title: "正在同步剧本版本", text: "稿件刚刚更新，正在重新读取。" };
+  if (active?.scriptSupplement) {
+    const silent =
+      writingWorkflowSnapshot(draft).settings.storyBrief?.dialogueMode ===
+      "silent";
+    return {
+      stage: "script",
+      scriptSupplement: true,
+      title: "正在补评正文",
+      text:
+        "正在重读本集全文，原稿已保留。补评使用 1 次文字调用，" +
+        (silent ? "画面审读另用 1 次。" : "画面和声音审读各用 1 次。") +
+        "按实际调用占用额度，终审另计。",
+      running: true,
+    };
+  }
+  if (active?.action === "final_review") {
+    const missing = pendingScriptDimensions(draft);
+    if (missing.length)
+      return {
+        stage: "review",
+        title: "正在进行全剧终审",
+        text: missing[0].message + "正在核对全剧正文。",
+        issues: missing,
+        running: true,
+      };
+  }
   if (active) {
     return {
       stage: writingStage(
@@ -6384,13 +6441,15 @@ async function canvasWritingNotice(
   );
   const candidate = skeletonCandidateArtifact(skeleton);
   const remaining = draft.budgetLimit - draft.budgetUsed;
-  const available = (count: number) =>
+  const available = (count: number, operation?: string) =>
     process.env.SCREENPLAY_WRITING_ENABLED !== "true"
       ? "剧本撰写暂不可用，原稿已保留。"
       : remaining < count
-        ? count === 2
-          ? "修订和复审共需 2 次文字调用，剩余次数不足，请先核对预算。"
-          : "剩余文字调用次数不足，请先核对预算。"
+        ? operation
+          ? `${operation}需预留 ${count} 次文字调用，剩余次数不足，请先核对预算。`
+          : count === 2
+            ? "修订和复审共需 2 次文字调用，剩余次数不足，请先核对预算。"
+            : "剩余文字调用次数不足，请先核对预算。"
         : undefined;
   if (draft.directorRepair && skeleton?.review) {
     const problem = available(2);
@@ -6629,6 +6688,51 @@ async function canvasWritingNotice(
     };
   }
   const next = nextWritingStep(writingWorkflowSnapshot(draft));
+  const supplement = draft.directorScriptSupplement;
+  if (supplement) {
+    const { jobId, revisionId, reviewId, dimensions, requiredBudget, retry } =
+      supplement;
+    const script = artifacts.find(
+      (a) => a.kind === "script" && a.revisionId === revisionId
+    );
+    const episode = draft.units.find((u) => u.key === script?.unitKey);
+    const handoff = writingHandoff(draft);
+    const problem =
+      available(requiredBudget, "补评和审读") ||
+      (handoff.stage !== "start_writing"
+        ? handoff.reason
+        : !episode ||
+            next?.action !== "review" ||
+            next.artifactKind !== "script" ||
+            next.unitKey !== episode.key
+          ? "审核目标已变化，请刷新后核对本集正文。"
+          : undefined);
+    const reading =
+      requiredBudget === 2 ? "画面审读另用 1 次" : "画面和声音审读各用 1 次";
+    return {
+      stage: "script",
+      scriptSupplement: true,
+      title:
+        (episode ? `第 ${episode.order} 集` : "") +
+        (retry ? "正文补评未完成" : "正文已保存，审核需要补评"),
+      text: [
+        retry && (failure || "上次补评未完成，原稿和原审核已保留。"),
+        dimensions.join("、") + "缺少可定位的原文依据。",
+        retry
+          ? "未自动重发，请核对用量后手动重试。"
+          : "导演建议保留原稿，重读本集全文。",
+        `补评使用 1 次文字调用，${reading}。`,
+        problem ||
+          `需预留 ${requiredBudget} 次，按实际调用占用额度，终审另计。`,
+      ]
+        .filter(Boolean)
+        .join(""),
+      issues: noticeIssues(script?.review?.issues ?? []),
+      request: problem
+        ? undefined
+        : { ...base, action: "resume", jobId, revisionId, reviewId },
+    };
+  }
   const check = draft.directorStructureCheck;
   const checked =
     check &&
@@ -6917,12 +7021,17 @@ async function canvasWritingNotice(
     const script = artifacts.find(
       (a) => a.kind === "script" && a.revisionId === status.targetRevisionId
     );
-    if (script && currentReview(script))
+    if (script && currentReview(script)) {
+      const missing = pendingScriptDimensions(draft);
       return {
         stage: "review",
-        title: "正文审核通过，待全剧终审",
-        text: problem || "已保存正文和审核报告。全剧终审另用 1 次文字调用。",
-        issues: noticeIssues(script.review!.issues),
+        title: missing.length
+          ? "正文已保存，待全剧终审"
+          : "正文审核通过，待全剧终审",
+        text:
+          (missing[0]?.message ?? "") +
+          (problem || "已保存正文和审核报告。全剧终审另用 1 次文字调用。"),
+        issues: [...missing, ...noticeIssues(script.review!.issues)],
         request: problem
           ? undefined
           : {
@@ -6932,6 +7041,7 @@ async function canvasWritingNotice(
               reviewId: script.review!.id,
             },
       };
+    }
   }
   const resolved =
     status?.status === "RESOLVED_RETRY"
@@ -6962,6 +7072,7 @@ async function canvasWritingNotice(
       failure ||
       problem ||
       resolved ||
+      (!next && !final && scriptReviewBlocker(draft)) ||
       review?.issues.find((i) => !i.followUp && i.status !== "VERIFY_REQUIRED")
         ?.message ||
       (gap && "“" + gap.label + "”缺少依据。" + gap.reason) ||
@@ -7223,19 +7334,21 @@ function writingFeedback(
           ? "解析"
           : "生成";
   const progress = scriptStatus(snapshot);
-  const text = active?.reuseScriptRevisionId
-    ? "正在核验已返回的正文。校验通过后保存新版并复审，不重新生成。"
-    : active
-      ? (active.action === "final_review"
-          ? "正在进行全剧终审"
-          : "正在" + action + names[active.artifactKind]) +
-        "。可在原会话查看进度，无需重复提交。"
-      : snapshot.error ||
-        (writingFullyReviewed(snapshot)
-          ? "单集剧本已通过全剧终审，可以继续核对资产和生成分镜。"
-          : progress.saved
-            ? progress.label
-            : creationRequirementsStep(snapshot).text);
+  const text = active?.scriptSupplement
+    ? "正在补评正文。保留本集原稿，核对完成后按现有预算继续。"
+    : active?.reuseScriptRevisionId
+      ? "正在核验已返回的正文。校验通过后保存新版并复审，不重新生成。"
+      : active
+        ? (active.action === "final_review"
+            ? "正在进行全剧终审"
+            : "正在" + action + names[active.artifactKind]) +
+          "。可在原会话查看进度，无需重复提交。"
+        : snapshot.error ||
+          (writingFullyReviewed(snapshot)
+            ? "单集剧本已通过全剧终审，可以继续核对资产和生成分镜。"
+            : progress.saved
+              ? progress.label
+              : creationRequirementsStep(snapshot).text);
   return {
     text,
     ...(active && { writingJobId: active.id }),
@@ -7988,8 +8101,9 @@ async function coveredWritingReports(
   const latest = draft.jobs[0];
   const pause = "正文任务已暂停。";
   const currentReviewJobId =
-    notice?.draftRepair || notice?.continueStage
-      ? (draft.directorDraftRepair?.jobId ??
+    notice?.draftRepair || notice?.continueStage || notice?.scriptSupplement
+      ? (draft.directorScriptSupplement?.jobId ??
+        draft.directorDraftRepair?.jobId ??
         draft.directorStructureCheck?.jobId ??
         draft.directorCarryForward?.jobId)
       : undefined;
@@ -8026,6 +8140,8 @@ async function coveredWritingReports(
       AND n.snapshot->>'auto'='true' AND n.snapshot->>'directorContinuation'='true'
       AND n.snapshot->>'scope' IS NULL AND (j."unitKey"='global' OR n."unitKey"=j."unitKey")
       AND ((j.action='review' AND (n.action=n."artifactKind" OR
+          (j."artifactKind"='script' AND n."artifactKind"='script' AND n.action='review'
+            AND n."targetRevisionId"=j."resultRevisionId" AND n.snapshot->>'supplementSourceJobId'=j.id) OR
           (n.action='revise' AND n."artifactKind"=j."artifactKind" AND n."targetRevisionId"=j."resultRevisionId")))
         OR (j.action='script' AND n.action='script' AND n.snapshot->>'firstScriptJobId'=j.id
           AND EXISTS (SELECT 1 FROM "WritingRevision" c WHERE c."jobId"=j.id AND c.content->>'rejectedDraft'='true'
@@ -8046,6 +8162,7 @@ async function coveredWritingReports(
       (e.artifactKind === "plan" && e.nextAction === "outline") ||
       (e.artifactKind === "outline" && e.nextAction === "beats") ||
       (e.artifactKind === "beats" && e.nextAction === "script") ||
+      (e.artifactKind === "script" && e.nextAction === "review") ||
       e.nextAction === "revise";
     const reviewed =
       e.action === "review" &&
@@ -8567,24 +8684,29 @@ export async function readCreationConversation(
                 "已保存，请核对下方的审核进度。",
               intent: { command: "screenplay" },
             }
-          : writingNotice.continueStage &&
-              (writingSnapshot.directorStructureCheck ||
-                writingSnapshot.directorCarryForward)
+          : writingNotice.scriptSupplement && !writingNotice.running
             ? {
-                text: "已保存当前稿和审核，待核事项可留到后续处理。",
+                text: "本集正文和原审核已保存，补评时会逐项核对缺少的原文依据。",
                 intent: { command: "screenplay" },
               }
-            : writingSnapshot.directorDraftRepair && writingNotice.draftRepair
+            : writingNotice.continueStage &&
+                (writingSnapshot.directorStructureCheck ||
+                  writingSnapshot.directorCarryForward)
               ? {
-                  text: "已保存本版稿件和复审意见，旧稿保留在历史中。",
+                  text: "已保存当前稿和审核，待核事项可留到后续处理。",
                   intent: { command: "screenplay" },
                 }
-              : writingSnapshot.directorRepair
+              : writingSnapshot.directorDraftRepair && writingNotice.draftRepair
                 ? {
-                    text: "故事需求已通过审核，原稿已保留。",
+                    text: "已保存本版稿件和复审意见，旧稿保留在历史中。",
                     intent: { command: "screenplay" },
                   }
-                : writingFeedback(writingSnapshot, writingNotice);
+                : writingSnapshot.directorRepair
+                  ? {
+                      text: "故事需求已通过审核，原稿已保留。",
+                      intent: { command: "screenplay" },
+                    }
+                  : writingFeedback(writingSnapshot, writingNotice);
       if (
         saved.writingJobId &&
         writingSnapshot.activeJob?.id === saved.writingJobId

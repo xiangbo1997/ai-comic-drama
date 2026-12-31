@@ -34,6 +34,7 @@ import {
   buildWritingGenerationContext,
   readWritingRevisionJob,
   updateWritingWorkspace,
+  writingJson,
 } from "@/services/screenplay/store";
 import {
   runOneWritingJob,
@@ -152,7 +153,8 @@ async function drain(
     | "outline"
     | "beats"
     | "beforeScript"
-    | "beforePlan" = false
+    | "beforePlan" = false,
+  planForReview?: Record<string, unknown>
 ) {
   const steps: string[] = [];
   for (let i = 0; i < 20; i++) {
@@ -204,7 +206,7 @@ async function drain(
       text: "场1-1 日内·钟表店\n△姐姐拿起旧表。\n姐姐：我还记得。\n△妹妹转动发条。",
       content:
         job.action === "plan"
-          ? { units }
+          ? { ...planForReview, units }
           : job.artifactKind === "skeleton"
             ? {
                 title: "旧表",
@@ -798,6 +800,422 @@ it.each(["reuse", "rewrite"] as const)(
     ]);
     expect((await state()).status).toBe("completed");
     expect((await read()).currentScript?.state.saved).toBe(1);
+  }
+);
+
+async function startScriptReviewWithMissingQuotes(paused: boolean) {
+  const project = await showBrief();
+  const { userId, id, send, state, card } = project;
+  await send({
+    message: writingRequestMessages.confirm_brief,
+    writingRequest: card,
+  });
+  const unitKey = "e1";
+  const quote = "姐姐拿起旧表。";
+  const text =
+    "1-1 内 日 钟表店\n△姐姐拿起旧表。\n姐姐：你还愿意修吗？\n△妹妹转动发条。";
+  const events = [
+    {
+      id: "ev1",
+      unitKey,
+      actorId: "sister",
+      action: "拿起旧表",
+      object: "表",
+      outcome: "请妹妹修表",
+      characterIds: ["sister"],
+      props: ["旧表"],
+      evidence: quote,
+    },
+  ];
+  // 终审由真实校验器读取规划结构，不能用早期调度用例的空规划替代。
+  await drain(userId, state, undefined, false, "beforeScript", {
+    title: "旧表",
+    ending: "姐妹和好",
+    events,
+    parts: [{ id: "p", title: "旧表", start: 1, end: 1, goal: "请妹妹修表" }],
+    storylines: [
+      {
+        id: "s",
+        kind: "main",
+        title: "姐妹和好",
+        start: quote,
+        turns: ["请妹妹修表"],
+        ending: "姐妹和好",
+        unitKeys: [unitKey],
+        eventIds: ["ev1"],
+      },
+    ],
+    threads: [],
+    relationships: [],
+  });
+  classify.mockResolvedValueOnce(
+    JSON.stringify({
+      unitKey,
+      title: "旧表",
+      text,
+      estimatedSeconds: 90,
+      characterIds: ["sister"],
+      props: ["旧表"],
+      events,
+    })
+  );
+  await runOneWritingJob(userId);
+  const before = await state();
+  const script = before.artifacts.find((a) => a.kind === "script")!;
+  const { revisionId } = script;
+  const jobId = before.activeJob!.id;
+  expect(before.activeJob).toMatchObject({
+    action: "review",
+    artifactKind: "script",
+    unitKey,
+    targetRevisionId: revisionId,
+  });
+  const missing = ["completeness", "causality"];
+  const labels = STORY_DOCTOR_DIMENSIONS.filter(([k]) =>
+    missing.includes(k)
+  ).map(([, label]) => label);
+  const evidence = { revisionId, quote, episode: 1 };
+  const report = (outcome: "漏项" | "通过" | "需修订") => {
+    const defect = outcome === "需修订";
+    return JSON.stringify({
+      protocol: 2,
+      summary: "姐姐试探，妹妹用修表回应。",
+      dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+        key,
+        status: !defect && key === "rhythm" ? "VERIFY_REQUIRED" : "PASS",
+        score: !defect && key === "rhythm" ? null : 8,
+        reason: "有本集动作依据",
+        evidence:
+          !defect && key === "rhythm"
+            ? []
+            : [
+                outcome === "漏项" && missing.includes(key)
+                  ? { ...evidence, quote: "原稿不存在的连续引文" }
+                  : evidence,
+              ],
+      })),
+      issues: [
+        {
+          dimensionKey: defect ? "causality" : "rhythm",
+          status: defect ? "FIX_REQUIRED" : "VERIFY_REQUIRED",
+          priority: "P1",
+          location: "旧表交接",
+          episodes: [1],
+          evidence: defect ? [evidence] : [],
+          message: defect ? "未交代旧表来自谁" : "需核对实际表演时长",
+          why: "动作信息密集",
+          impact: "可能看不清",
+          crossEpisode: false,
+          proposedChange: defect ? "先交代旧表来源" : "带动作读演",
+          acceptance: "能看清交接",
+          ...(defect
+            ? {
+                comparison: {
+                  before: quote,
+                  after: "姐姐拿起父亲留下的旧表。",
+                },
+              }
+            : { followUp: "readthrough" }),
+        },
+      ],
+      chains: [],
+      coveredEpisodes: [1],
+    });
+  };
+  // 原审核扣一次，还剩两次。不足以完成补评和两次视听审读，不能先扣补评费。
+  if (paused)
+    await prisma.writingWorkspace.update({
+      where: { id },
+      data: { budgetLimit: before.budgetUsed + 3 },
+    });
+  classify.mockResolvedValueOnce(report("漏项"));
+  await runOneWritingJob(userId);
+  const first = await state();
+  const current = first.artifacts.find((a) => a.kind === "script")!.review!;
+  expect(current, first.error ?? "").toMatchObject({
+    status: "unknown",
+    quality: { nextStage: "evidence_required", repairOrder: [] },
+  });
+  expect(first.budgetUsed).toBe(before.budgetUsed + 1);
+  expect(
+    current.dimensions
+      .filter((d) => d.status === "INSUFFICIENT_EVIDENCE")
+      .map((d) => d.key)
+  ).toEqual(missing);
+  return {
+    ...project,
+    before,
+    script,
+    unitKey,
+    quote,
+    text,
+    revisionId,
+    jobId,
+    current,
+    first,
+    report,
+    labels,
+    missing,
+  };
+}
+
+type ScriptReviewProject = Awaited<
+  ReturnType<typeof startScriptReviewWithMissingQuotes>
+>;
+
+async function resumeMissingScriptQuotes(
+  project: ScriptReviewProject,
+  useButton: boolean
+) {
+  const {
+    userId,
+    id,
+    read,
+    send,
+    state,
+    before,
+    first,
+    script,
+    current,
+    labels,
+    jobId,
+    revisionId,
+  } = project;
+  expect(first.activeJob).toBeNull();
+  expect(first.budgetLimit - first.budgetUsed).toBe(2);
+  expect((await read()).writingNotice?.request).toBeUndefined();
+  expect(await runOneWritingJob(userId)).toBe(false);
+  // 旧版仅完整性维度保存了通过意见缺引文的标志。
+  const legacy = structuredClone(current);
+  delete legacy.dimensions.find((d) => d.key === "causality")!.unlocatedPass;
+  await prisma.writingReview.update({
+    where: { id: current.id },
+    data: { report: writingJson(legacy) },
+  });
+  await prisma.writingWorkspace.update({
+    where: { id },
+    data: { budgetLimit: before.budgetLimit },
+  });
+  await prisma.writingArtifact.update({
+    where: { id: script.id },
+    data: { locked: true },
+  });
+  expect((await state()).directorScriptSupplement).toBeUndefined();
+  expect((await read()).writingNotice?.request).toBeUndefined();
+  await prisma.writingArtifact.update({
+    where: { id: script.id },
+    data: { locked: false },
+  });
+  const binding = { jobId, revisionId, reviewId: current.id };
+  expect((await state()).directorScriptSupplement).toMatchObject({
+    ...binding,
+    dimensions: labels,
+    requiredBudget: 3,
+  });
+  const notice = (await read()).writingNotice!;
+  expect(notice.request).toMatchObject({ action: "resume", ...binding });
+  for (const label of labels) expect(notice.text).toContain(label);
+  expect(notice.text).toContain("1 次文字调用");
+  expect((await read()).writingNotice).toEqual(notice);
+  expect((await state()).version).toBe(first.version);
+  if (useButton) {
+    const message = writingRequestMessages.resume;
+    await send(
+      { message, writingRequest: { ...notice.request!, reviewId: "old" } },
+      "failed"
+    );
+    expect((await state()).activeJob).toBeNull();
+    const turn = await send({ message, writingRequest: notice.request });
+    await submitCreationTurn(userId, turn);
+  } else {
+    classify
+      .mockResolvedValueOnce(JSON.stringify({ tool: "continue_writing" }))
+      .mockResolvedValueOnce(finish);
+    await send({ message: "按刚才那份把缺的核完，接着写到终审" });
+  }
+}
+
+async function retryEmptyScriptSupplement(
+  project: ScriptReviewProject,
+  jobId: string
+) {
+  const { userId, state, read, send, first, current, revisionId } = project;
+  classify.mockResolvedValueOnce("");
+  expect(await runOneWritingJob(userId)).toBe(true);
+  const stopped = await state();
+  expect(stopped.jobs[0]).toMatchObject({
+    id: jobId,
+    status: "FAILED_CONTENT",
+  });
+  expect(stopped.activeJob).toBeNull();
+  expect(stopped.budgetUsed).toBe(first.budgetUsed + 1);
+  expect(stopped.artifacts.find((a) => a.kind === "script")?.review?.id).toBe(
+    current.id
+  );
+  const binding = { jobId, revisionId, reviewId: current.id };
+  expect(stopped.directorScriptSupplement).toMatchObject({
+    ...binding,
+    retry: true,
+  });
+  const notice = (await read()).writingNotice!;
+  expect(notice.request).toMatchObject({ ...binding, action: "resume" });
+  expect(notice.text).toContain("重试");
+  expect(await runOneWritingJob(userId)).toBe(false);
+  expect((await state()).budgetUsed).toBe(stopped.budgetUsed);
+  const turn = await send({
+    message: writingRequestMessages.resume,
+    writingRequest: notice.request,
+  });
+  await submitCreationTurn(userId, turn);
+  const retry = await state();
+  expect(retry.activeJob).toMatchObject({
+    action: "review",
+    artifactKind: "script",
+    scriptSupplement: true,
+    targetRevisionId: revisionId,
+  });
+  expect(retry.activeJob!.id).not.toBe(jobId);
+  expect(retry.budgetUsed).toBe(stopped.budgetUsed);
+}
+
+it.each([
+  ["自动接续", "漏项"],
+  ["旧会话按钮", "通过"],
+  ["旧会话口语", "需修订"],
+  ["空报告手动重试", "通过"],
+] as const)(
+  "正文独立审核漏引文，%s，同版本只自动补评一次，复核结果为%s",
+  async (mode, outcome) => {
+    const paused = mode === "旧会话按钮" || mode === "旧会话口语";
+    const project = await startScriptReviewWithMissingQuotes(paused);
+    const {
+      userId,
+      id,
+      read,
+      state,
+      unitKey,
+      quote,
+      text,
+      revisionId,
+      first,
+      current,
+      report,
+      labels,
+      missing,
+    } = project;
+    if (paused) await resumeMissingScriptQuotes(project, mode === "旧会话按钮");
+    const queued = await state();
+    expect(queued.activeJob, queued.error ?? "").toMatchObject({
+      action: "review",
+      artifactKind: "script",
+      scriptSupplement: true,
+      unitKey,
+      targetRevisionId: revisionId,
+    });
+    expect(queued.budgetUsed).toBe(first.budgetUsed);
+    expect((await read()).writingNotice).toMatchObject({
+      running: true,
+      scriptSupplement: true,
+    });
+    const retry = mode === "空报告手动重试";
+    if (retry) await retryEmptyScriptSupplement(project, queued.activeJob!.id);
+    const defect = outcome === "需修订";
+    const calls = classify.mock.calls.length;
+    classify.mockResolvedValueOnce(report(outcome));
+    if (!defect)
+      for (const excerpt of [quote, "你还愿意修吗？"])
+        classify.mockResolvedValueOnce(
+          JSON.stringify({
+            conflict: "要不要修表",
+            answer: "姐姐请妹妹修表",
+            quote: excerpt,
+            fix: "",
+          })
+        );
+    await runOneWritingJob(userId);
+    const after = await state();
+    const saved = after.artifacts.find((a) => a.kind === "script")!;
+    expect(saved).toMatchObject({ revisionId, text });
+    const payload = JSON.parse(classify.mock.calls[calls][0][1].content);
+    expect(payload.scriptSupplement).toEqual(labels);
+    expect(payload.artifacts).toContainEqual(
+      expect.objectContaining({ id: revisionId, text })
+    );
+    expect(after.budgetUsed).toBe(
+      first.budgetUsed + Number(retry) + (defect ? 1 : 3)
+    );
+    const history = await prisma.writingReview.findMany({
+      where: { revisionId },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, status: true },
+    });
+    expect(history).toEqual([
+      { id: current.id, status: "unknown" },
+      { id: saved.review!.id, status: defect ? "needs_review" : "pass" },
+    ]);
+    expect(
+      await prisma.writingJob.count({
+        where: {
+          workspaceId: id,
+          action: "review",
+          targetRevisionId: revisionId,
+        },
+      })
+    ).toBe(retry ? 3 : 2);
+    expect(after.directorScriptSupplement).toBeUndefined();
+    expect(after.finalReview).toBeFalsy();
+    if (defect) {
+      expect(saved.review?.status).toBe("needs_review");
+      expect(after.activeJob).toMatchObject({
+        action: "revise",
+        artifactKind: "script",
+        targetRevisionId: revisionId,
+      });
+      return;
+    }
+    expect(saved.review?.summary).toContain("只看画面");
+    expect(saved.review?.summary).toContain("只听声音");
+    for (const dimension of saved.review!.dimensions.filter((d) =>
+      missing.includes(d.key)
+    ))
+      expect(dimension).toMatchObject(
+        outcome === "通过"
+          ? { status: "PASS", score: 8, evidence: [quote] }
+          : {
+              status: "INSUFFICIENT_EVIDENCE",
+              score: null,
+              evidence: [],
+              reason: expect.stringContaining("这次没评"),
+            }
+      );
+    expect(after.activeJob).toMatchObject({
+      action: "final_review",
+      artifactKind: "plan",
+    });
+    if (outcome === "漏项") {
+      classify.mockResolvedValueOnce(report("漏项"));
+      await runOneWritingJob(userId);
+      const failed = await state();
+      expect(failed.finalReview).toBeFalsy();
+      expect(failed.activeJob).toBeNull();
+      expect(failed.jobs[0].status).toBe("FAILED_CONTENT");
+      expect(await runOneWritingJob(userId)).toBe(false);
+      const notice = (await read()).writingNotice!;
+      expect(notice.retryReview).toBe("全剧终审");
+      expect(notice.text).toContain("正文原句");
+      await project.send({
+        message: writingRequestMessages.resume,
+        writingRequest: notice.request,
+      });
+      expect((await state()).activeJob?.action).toBe("final_review");
+      classify.mockResolvedValueOnce(report("通过"));
+      await runOneWritingJob(userId);
+      expect((await state()).status).toBe("completed");
+      expect((await state()).budgetUsed).toBe(after.budgetUsed + 2);
+      return;
+    }
+    expect(await drain(userId, state)).toEqual(["final_review:plan"]);
+    expect((await state()).status).toBe("completed");
   }
 );
 

@@ -162,6 +162,101 @@ function reviewedStructure(
   return review;
 }
 
+const scriptVerificationKeys = new Set([
+  "rhythm",
+  "production",
+  "facts",
+  "finance",
+]);
+
+// 正文没有结构稿的本地补核路径。只为已读全文、没有改稿要求的同集报告补评。
+export function directorScriptMissingDimensions(
+  target: WritingArtifactSnapshot,
+  episodes: number[]
+): string[] {
+  if (
+    target.kind !== "script" ||
+    episodes.length !== 1 ||
+    target.automaticRevisionFailed ||
+    target.evidencePending
+  )
+    return [];
+  const review = reviewedStructure(target, episodes);
+  if (!review || review.quality?.beatReview?.verdict === "broken") return [];
+  for (const issue of review.issues) {
+    // 读演和制作提醒可能是 P1，是否要求本轮改稿取决于审核状态。
+    if (
+      issue.status !== "VERIFY_REQUIRED" ||
+      !scriptVerificationKeys.has(issue.dimensionKey ?? "") ||
+      issue.repair === "author" ||
+      issue.repair === "automatic" ||
+      issue.crossEpisode ||
+      issue.episodes?.some((n) => n !== episodes[0]) ||
+      (issue.severity !== "suggestion" &&
+        !(
+          issue.source === "validation" &&
+          issue.severity === "warning" &&
+          issue.followUp === "readthrough"
+        ))
+    )
+      return [];
+  }
+  const missing: string[] = [];
+  let hasPass = false;
+  for (const [key, label] of STORY_DOCTOR_DIMENSIONS) {
+    const d = review.dimensions.find((item) => item.key === key)!;
+    if (d.status === "PASS") {
+      if (!d.evidence.some((q) => q.trim() && target.text.includes(q)))
+        return [];
+      hasPass = true;
+      continue;
+    }
+    if (d.status === "NOT_APPLICABLE" && key === "finance") continue;
+    if (
+      d.status === "VERIFY_REQUIRED" &&
+      scriptVerificationKeys.has(key) &&
+      (d.evidence.length || review.issues.some((i) => i.dimensionKey === key))
+    )
+      continue;
+    // 旧版只给完整性存 unlocatedPass，其他维度仅识别校验器的缺引文标记。
+    if (
+      d.status !== "INSUFFICIENT_EVIDENCE" ||
+      d.unlocatedPass === false ||
+      d.reason !== missingDimensionReason ||
+      d.score !== null ||
+      d.evidence.length ||
+      review.issues.some((i) => i.dimensionKey === key)
+    )
+      return [];
+    missing.push(label);
+  }
+  return hasPass ? missing : [];
+}
+
+/** 只用于已经补评的本版新报告。保留空项和实际意见，交全剧终审逐项核对。 */
+export function finishScriptSupplement(
+  target: WritingArtifactSnapshot,
+  episodes: number[]
+): WritingReview {
+  const review = target.review;
+  if (!review) throw new Error("正文补评缺少本版独立审核报告");
+  const missing = directorScriptMissingDimensions(target, episodes);
+  if (!missing.length || !review.quality) return review;
+  return {
+    ...review,
+    status: "pass",
+    summary:
+      review.summary +
+      `\n第${episodes[0]}集的${missing.join("、")}这次没评，留给全剧终审核对。`,
+    quality: { ...review.quality, nextStage: "ready_with_verification" },
+    dimensions: review.dimensions.map((d) =>
+      d.status === "INSUFFICIENT_EVIDENCE"
+        ? { ...d, score: null, reason: "这次没评，留给全剧终审核对。" }
+        : d
+    ),
+  };
+}
+
 // 只保留没有创作缺陷的原报告。此处不产生新报告，也不给空维度补分。
 export function directorCarryReviewId(
   target: WritingArtifactSnapshot,
@@ -692,12 +787,15 @@ export function projectQualityReview({
         (finalReview && matched.some((item) => item.episode !== undefined));
       const verifiedDimension = !!model && targetEvidence;
       const passed = model?.status === "PASS" && verifiedDimension;
+      // 正文维度要求改稿却没有对应的可定位问题，不能被同维度的制作提醒覆盖。
+      const missingScriptFix =
+        stage === "script" && model?.status === "FIX_REQUIRED" && !fix;
       const verification =
         (verify && (verify.source !== "validation" || passed)) ||
         (model?.status === "VERIFY_REQUIRED" && verifiedDimension);
       const status = fix
         ? "FIX_REQUIRED"
-        : missing && !passed
+        : missingScriptFix || (missing && !passed)
           ? "INSUFFICIENT_EVIDENCE"
           : verification
             ? "VERIFY_REQUIRED"
@@ -708,13 +806,19 @@ export function projectQualityReview({
         key,
         label,
         status,
-        ...(key === "completeness" &&
+        ...((key === "completeness" || stage === "script") &&
           status === "INSUFFICIENT_EVIDENCE" && {
             unlocatedPass:
               model?.status === "PASS" &&
               !related.length &&
-              model.evidence.length > 0 &&
-              model.evidence.every(isTarget),
+              (stage === "script"
+                ? model.evidence.every(
+                    (q) =>
+                      isTarget(q) &&
+                      (q.episode === undefined ||
+                        expectedEpisodes.includes(q.episode))
+                  )
+                : model.evidence.length > 0 && model.evidence.every(isTarget)),
           }),
         score:
           (status === "PASS" || status === "FIX_REQUIRED") &&
@@ -726,6 +830,7 @@ export function projectQualityReview({
         reason:
           fix?.message ??
           (!passed ? missing?.why : undefined) ??
+          (missingScriptFix ? model.reason : undefined) ??
           verify?.message ??
           (passed ||
           model?.status === "INSUFFICIENT_EVIDENCE" ||

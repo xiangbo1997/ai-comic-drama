@@ -3793,6 +3793,78 @@ function craftReview() {
   };
   return { ctx, report };
 }
+it("正文补评提供同版全文和漏评维度，要求按本集原句重新独立审读", () => {
+  const { ctx } = craftReview();
+  expect(preflightWritingGeneration(ctx).built.payload).not.toHaveProperty(
+    "scriptSupplement"
+  );
+  ctx.scriptSupplement = ["故事完整性", "剧情因果"];
+  const { built, system } = preflightWritingGeneration(ctx);
+  expect(built.payload).toMatchObject({
+    scriptSupplement: ctx.scriptSupplement,
+    targetRevisionId: "script-1",
+  });
+  expect(built.payload.artifacts[0]).toMatchObject({
+    id: "script-1",
+    text: ctx.target!.text,
+  });
+  expect(system).toContain("scriptSupplement");
+  expect(system).toContain("连续原句");
+  expect(chatCompletion).not.toHaveBeenCalled();
+});
+
+it("终审重新核对本版正文仍未评的维度，不能沿用空白结论", () => {
+  const ctx = finalReviewContext();
+  const a = ctx.artifacts.find((a) => a.kind === "script")!;
+  a.review!.dimensions = [
+    {
+      key: "causality",
+      label: "剧情因果",
+      reason: "这次没评",
+      status: "INSUFFICIENT_EVIDENCE",
+      score: null,
+      evidence: [],
+    },
+  ];
+  const { built, system } = preflightWritingGeneration(ctx);
+  expect(
+    built.payload.artifacts.find((item) => item.id === a.revisionId)
+  ).toMatchObject({
+    review: { unassessed: ["剧情因果"] },
+    scriptExcerpts: [expect.stringContaining("△")],
+  });
+  expect(system).toContain("unassessed");
+  const evidence = {
+    revisionId: "e2-current",
+    episode: 2,
+    quote: "林秀兰把钥匙放在桌上。",
+  };
+  const read = () =>
+    readWritingReviewResponse(
+      JSON.stringify({
+        protocol: 2,
+        summary: "按集复核",
+        coveredEpisodes: [1, 2],
+        chains: [],
+        issues: [],
+        dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+          key,
+          status: "PASS",
+          score: 9,
+          reason: "核对同集证据",
+          evidence: [evidence],
+        })),
+      }),
+      ctx,
+      config.model
+    );
+  expect(read).toThrow("终审未引用对应集的正文原句");
+  evidence.revisionId = a.revisionId;
+  expect(read).toThrow("终审未引用对应集的正文原句");
+  evidence.episode = 1;
+  expect(read().review?.status).toBe("pass");
+});
+
 it("正文独立核对替代表演，必须引用本集正文，不能借用制作注或他集", () => {
   const { ctx, report } = craftReview();
   const read = () =>

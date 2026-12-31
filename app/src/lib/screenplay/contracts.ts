@@ -1594,6 +1594,28 @@ export function nextWritingStep(
     )
       return { action: "revise", artifactKind: kind, unitKey: key };
     if (a.review.status === "unknown") {
+      const supplement = snapshot.directorScriptSupplement;
+      if (
+        kind === "script" &&
+        supplement &&
+        !scope &&
+        !snapshot.runScope &&
+        snapshot.origin === "creation_agent" &&
+        snapshot.runMode === "auto" &&
+        (["running", "needs_review"].includes(snapshot.status) ||
+          (supplement.retry &&
+            ["failed", "paused"].includes(snapshot.status))) &&
+        !snapshot.jobs.some((job) => job.status === "UNKNOWN") &&
+        snapshot.jobs[0]?.id === supplement.jobId &&
+        supplement.revisionId === a.revisionId &&
+        supplement.reviewId === a.review.id &&
+        !a.locked &&
+        !a.confirmed &&
+        !a.authorProtected &&
+        !a.candidate &&
+        writingReviewMatchesArtifact(a)
+      )
+        return { action: "review", artifactKind: kind, unitKey: key };
       // 结构稿只剩读演、制作、金额、事实或空维度待核时，创作 Agent
       // 继续生成下一阶段，待核事项随输入传递。正文审核仍需独立完成。
       if (
@@ -1742,6 +1764,8 @@ export function scriptStatus(snapshot: WritingSnapshot): {
       label: snapshot.error || "写作受阻，请核对任务后重试",
     };
   if (task) {
+    if (task.scriptSupplement)
+      return { state: "reviewing", saved, total, label: "正在补评正文" };
     if (task.reuseScriptRevisionId || task.rewriteScriptRevisionId)
       return {
         state: "writing",
