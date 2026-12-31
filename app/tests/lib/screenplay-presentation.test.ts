@@ -2,12 +2,15 @@ import { describe, expect, it } from "vitest";
 import { defaultWritingSettings } from "@/lib/screenplay/contracts";
 import type {
   WritingArtifactSnapshot,
+  WritingReview,
   WritingSnapshot,
 } from "@/lib/screenplay/types";
 import {
   creationAgentProgress,
   estimateWritingCalls,
   isSavedWritingArtifact,
+  writingReviewFollowUp,
+  writingQualityOverview,
   writingUpstreamBlockReason,
   writingPartProgress,
 } from "@/lib/screenplay/presentation";
@@ -122,6 +125,182 @@ describe("上游审核门禁说明", () => {
       createdAt: "now",
     };
     expect(writingUpstreamBlockReason(a, "故事骨架")).toBeNull();
+  });
+});
+
+describe("正文审核后续核验说明", () => {
+  function review(issues: WritingReview["issues"]): WritingReview {
+    return {
+      status: "needs_review",
+      summary: "待核对",
+      dimensions: [],
+      issues,
+      contentHash: "content",
+      dependenciesHash: "dependencies",
+      readManifest: [],
+      model: "test",
+      createdAt: "now",
+    };
+  }
+
+  it("只有读演与制作待核时标为无需修改正文", () => {
+    const result = writingReviewFollowUp(
+      review([
+        {
+          status: "VERIFY_REQUIRED",
+          severity: "suggestion",
+          followUp: "readthrough",
+          location: "第1集全文",
+          message: "需要完整读演",
+          evidence: "",
+          proposedChange: "",
+        },
+        {
+          status: "VERIFY_REQUIRED",
+          severity: "suggestion",
+          followUp: "production",
+          location: "门口场面",
+          message: "需要竖屏试拍",
+          evidence: "",
+          proposedChange: "",
+        },
+      ])
+    );
+
+    expect(result).toMatchObject({
+      onlyOperationalFollowUps: true,
+      hasReadthrough: true,
+      hasProduction: true,
+      label: "正文已保存，待读演与制作核验",
+    });
+  });
+
+  it("混有正文修复问题时不误报为只需核验", () => {
+    const result = writingReviewFollowUp(
+      review([
+        {
+          status: "VERIFY_REQUIRED",
+          severity: "suggestion",
+          followUp: "readthrough",
+          location: "全文",
+          message: "需要读演",
+          evidence: "",
+          proposedChange: "",
+        },
+        {
+          status: "FIX_REQUIRED",
+          severity: "warning",
+          location: "第1场",
+          message: "因果缺失",
+          evidence: "原句",
+          proposedChange: "补充因果",
+        },
+      ])
+    );
+
+    expect(result.onlyOperationalFollowUps).toBe(false);
+    expect(result.label).toBeNull();
+  });
+
+  it("复审标记仍有问题时提示重新审核，不把它隐藏成制作核验", () => {
+    const result = writingReviewFollowUp({
+      ...review([
+        {
+          status: "VERIFY_REQUIRED",
+          severity: "suggestion",
+          followUp: "production",
+          location: "门口场面",
+          message: "需要试拍",
+          evidence: "",
+          proposedChange: "",
+        },
+      ]),
+      quality: {
+        protocol: 2,
+        revisionId: "revision",
+        version: 4,
+        coveredEpisodes: [1],
+        chains: [],
+        counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+        keyIssueIds: [],
+        repairOrder: [],
+        nextStage: "repair_required",
+        recheck: {
+          timeline: "clear",
+          relationships: "clear",
+          finance: "clear",
+          causality: "clear",
+          previousIssues: "issues",
+          protectedSettings: "clear",
+        },
+      },
+    });
+
+    expect(result).toMatchObject({
+      onlyOperationalFollowUps: false,
+      needsRecheck: true,
+      label: "审核回执待复核",
+    });
+  });
+
+  it("复审字段矛盾时阶段显示待复核，而不是需修复", () => {
+    const snapshot = state();
+    snapshot.settings.specification = {
+      medium: "short_drama",
+      episodeCount: 1,
+      targetEpisodeSeconds: 120,
+    };
+    snapshot.units = [
+      {
+        id: "e1",
+        key: "e1",
+        order: 1,
+        title: "第一集",
+        unitType: "episode",
+        parentKey: null,
+        summary: "",
+      },
+    ];
+    const script = artifact("script", "e1");
+    script.review = {
+      ...review([
+        {
+          status: "VERIFY_REQUIRED",
+          severity: "suggestion",
+          followUp: "production",
+          location: "门口场面",
+          message: "需要试拍",
+          evidence: "",
+          proposedChange: "",
+        },
+      ]),
+      contentHash: script.contentHash,
+      dependenciesHash: script.dependenciesHash,
+      quality: {
+        protocol: 2,
+        revisionId: script.revisionId,
+        version: 1,
+        coveredEpisodes: [1],
+        chains: [],
+        counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+        keyIssueIds: [],
+        repairOrder: [],
+        nextStage: "repair_required",
+        recheck: {
+          timeline: "clear",
+          relationships: "clear",
+          finance: "clear",
+          causality: "clear",
+          previousIssues: "issues",
+          protectedSettings: "clear",
+        },
+      },
+    };
+    snapshot.artifacts = [script];
+
+    expect(writingQualityOverview(snapshot).stages[3].status).toBe(
+      "审核待复核"
+    );
   });
 });
 

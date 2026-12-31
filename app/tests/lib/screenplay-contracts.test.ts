@@ -631,6 +631,51 @@ function currentOneUnit(): WritingSnapshot {
   return s;
 }
 
+it("复审标记旧问题但正文没有对应改稿项时重新审核当前正文", () => {
+  const s = currentOneUnit();
+  const script = s.artifacts.at(-1)!;
+  script.review = {
+    ...script.review!,
+    id: "script-review",
+    status: "needs_review",
+    quality: {
+      protocol: 2,
+      revisionId: script.revisionId,
+      version: script.version,
+      coveredEpisodes: [1],
+      chains: [],
+      counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+      keyIssueIds: [],
+      repairOrder: [],
+      nextStage: "repair_required",
+      recheck: {
+        timeline: "clear",
+        relationships: "clear",
+        finance: "clear",
+        causality: "clear",
+        previousIssues: "issues",
+        protectedSettings: "clear",
+      },
+    },
+    issues: [
+      {
+        status: "VERIFY_REQUIRED",
+        severity: "suggestion",
+        followUp: "production",
+        location: "门口",
+        message: "试拍待核",
+        evidence: script.text,
+        proposedChange: "现场核对",
+      },
+    ],
+  };
+  expect(nextWritingStep(s)).toEqual({
+    action: "review",
+    artifactKind: "script",
+    unitKey: "e1",
+  });
+});
+
 it("正文补评只续接本次导演任务的同一稿和同一审核，等待时保留已保存集数", () => {
   const s = currentOneUnit();
   const script = s.artifacts.at(-1)!;

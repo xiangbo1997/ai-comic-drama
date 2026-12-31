@@ -62,6 +62,84 @@ export function hasCurrentReview(artifact: WritingArtifactSnapshot) {
   return currentReview(artifact);
 }
 
+export type WritingReviewFollowUpSummary = {
+  onlyOperationalFollowUps: boolean;
+  needsRecheck: boolean;
+  hasReadthrough: boolean;
+  hasProduction: boolean;
+  label: string | null;
+  description: string | null;
+};
+
+/**
+ * 将审核报告中的读演和制作核验与需要改正文的问题分开解释。
+ * 这两类事项需要真实制作证据，不能显示成“修复正文”或让作者反复改稿。
+ */
+export function writingReviewFollowUp(
+  review: WritingReview | null | undefined
+): WritingReviewFollowUpSummary {
+  const issues = review?.issues ?? [];
+  const hasReadthrough = issues.some(
+    (issue) => issue.followUp === "readthrough"
+  );
+  const hasProduction = issues.some((issue) => issue.followUp === "production");
+  const needsRecheck = Object.values(review?.quality?.recheck ?? {}).includes(
+    "issues"
+  );
+  const hasOperationalFollowUp = hasReadthrough || hasProduction;
+  const hasOtherUnresolvedIssue = issues.some(
+    (issue) => !issue.followUp && issue.status !== "VERIFY_REQUIRED"
+  );
+  const hasOtherVerification = issues.some(
+    (issue) => !issue.followUp && issue.status === "VERIFY_REQUIRED"
+  );
+  const onlyOperationalFollowUps =
+    hasOperationalFollowUp && !hasOtherUnresolvedIssue && !hasOtherVerification;
+  if (needsRecheck) {
+    const hasCurrentRepair = hasOtherUnresolvedIssue;
+    return {
+      onlyOperationalFollowUps: false,
+      needsRecheck: true,
+      hasReadthrough,
+      hasProduction,
+      label: hasCurrentRepair ? "审核回执需修订" : "审核回执待复核",
+      description: hasCurrentRepair
+        ? "审核回执仍标记有问题，且下方列出了正文定位。请按具体意见修订并复审。"
+        : "审核回执标记仍有连续性或必保设定问题，但没有列出对应正文位置。请重新审核当前版本，系统不会自动改稿。",
+    };
+  }
+  if (!onlyOperationalFollowUps) {
+    return {
+      onlyOperationalFollowUps: false,
+      needsRecheck,
+      hasReadthrough,
+      hasProduction,
+      label: null,
+      description: null,
+    };
+  }
+  const label =
+    hasReadthrough && hasProduction
+      ? "正文已保存，待读演与制作核验"
+      : hasReadthrough
+        ? "正文已保存，待读演核验"
+        : "正文已保存，待制作核验";
+  const description =
+    hasReadthrough && hasProduction
+      ? "当前没有需要修改的正文问题。请按审核详情完成完整读演，再做竖屏试拍和安全排练。"
+      : hasReadthrough
+        ? "当前没有需要修改的正文问题。请按审核详情完成完整读演并记录实际时长。"
+        : "当前没有需要修改的正文问题。请按审核详情完成竖屏试拍和安全排练。";
+  return {
+    onlyOperationalFollowUps: true,
+    needsRecheck: false,
+    hasReadthrough,
+    hasProduction,
+    label,
+    description,
+  };
+}
+
 /**
  * 返回上游门禁的具体原因。统一由展示层解释状态，避免同一缺口在不同阶段
  * 被笼统显示成“请先审核”，也让创作 Agent 生成稿和普通写作稿使用同一套口径。
@@ -216,7 +294,24 @@ function writingStageStatus({
   stale: boolean;
 }) {
   if (running) return "处理中";
-  if (reports.some(({ status }) => status === "needs_review")) return "需修复";
+  const needsRepair = reports.some((report) => {
+    if (report.status !== "needs_review") return false;
+    const followUp = writingReviewFollowUp(report);
+    return !followUp.needsRecheck || followUp.label === "审核回执需修订";
+  });
+  const needsRecheck = reports.some(
+    (report) =>
+      report.status === "needs_review" &&
+      writingReviewFollowUp(report).needsRecheck
+  );
+  if (needsRepair) return "需修复";
+  if (needsRecheck) return "审核待复核";
+  if (
+    reports.some(
+      (report) => writingReviewFollowUp(report).onlyOperationalFollowUps
+    )
+  )
+    return "待读演/制作核验";
   if (stale) return "待重新审核";
   if (reports.some(({ status }) => status === "unknown")) return "证据不足";
   if (!started) return "未开始";

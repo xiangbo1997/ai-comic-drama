@@ -270,6 +270,7 @@ import {
   creationStepLink,
   type CreationRequirementsState,
 } from "@/lib/screenplay/creation-requirements";
+import { writingReviewFollowUp } from "@/lib/screenplay/presentation";
 import {
   acknowledgeWritingUnknown,
   buildWritingGenerationContext,
@@ -7244,6 +7245,24 @@ async function canvasWritingNotice(
   const gap = review?.dimensions.find(
     (d) => d.status === "INSUFFICIENT_EVIDENCE"
   );
+  const reviewFollowUp = writingReviewFollowUp(review);
+  const recheckPending = reviewFollowUp.label === "审核回执待复核";
+  const blocker = !next && !final ? scriptReviewBlocker(draft) : undefined;
+  const reviewText =
+    failure ||
+    problem ||
+    resolved ||
+    blocker ||
+    (recheckPending ? reviewFollowUp.description : undefined) ||
+    review?.issues.find((i) => !i.followUp && i.status !== "VERIFY_REQUIRED")
+      ?.message ||
+    (gap && "“" + gap.label + "”缺少依据。" + gap.reason) ||
+    review?.summary ||
+    (next
+      ? artifacts.some((a) => a.kind === "script" && a.revisionId)
+        ? "正文已保留，尚未通过全剧终审。"
+        : "下一步是" + writingOperation(next) + "。"
+      : draft.error || "请核对当前稿。");
   return {
     stage: kind
       ? writingStage(
@@ -7253,25 +7272,15 @@ async function canvasWritingNotice(
       : undefined,
     title: failure
       ? name + "未完成"
-      : next
-        ? (run.brief.episodeCount === 1
-            ? "单集"
-            : run.brief.episodeCount + " 集") + "剧本待继续"
-        : name + "待核对",
-    text:
-      failure ||
-      problem ||
-      resolved ||
-      (!next && !final && scriptReviewBlocker(draft)) ||
-      review?.issues.find((i) => !i.followUp && i.status !== "VERIFY_REQUIRED")
-        ?.message ||
-      (gap && "“" + gap.label + "”缺少依据。" + gap.reason) ||
-      review?.summary ||
-      (next
-        ? artifacts.some((a) => a.kind === "script" && a.revisionId)
-          ? "正文已保留，尚未通过全剧终审。"
-          : "下一步是" + writingOperation(next) + "。"
-        : draft.error || "请核对当前稿。"),
+      : recheckPending
+        ? "正文审核回执待复核"
+        : next
+          ? (run.brief.episodeCount === 1
+              ? "单集"
+              : run.brief.episodeCount + " 集") + "剧本待继续"
+          : name + "待核对",
+    text: reviewText,
+    retryReview: recheckPending ? "正文" : undefined,
     issues: review ? noticeIssues(review.issues) : undefined,
     request: next && !problem ? { ...base, action: "resume" } : undefined,
   };

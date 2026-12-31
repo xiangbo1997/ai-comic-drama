@@ -5079,3 +5079,31 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 部署脚本的 `team-register-server` SSH 别名无法解析，未通过该别名同步。按本机 systemd 生产布局完成等价安全切换，仅重启 Web 和剧本 worker，素材 worker 保持原进程。上一版回退路径 `/backup/ai-comic-d79074a-before-20261231T080303Z`，本次发布记录 `/backup/ai-comic-e754a9-before-20261231T090200Z`。
 - 发布后内网与公网 `/api/health` 均 HTTP 200、`ok=true`、commit `e754a9ece4b6058400de8e4c6f8c2361a97c4e14`。Web、剧本 worker、素材 worker 均 `active/running`，`NRestarts=0`，发布后三项服务 error 日志为空。
 - 发布后只读回查正式工作区 `cmy8tw8b30003u3320az1ayl3`：版本 118、预算 65/300、无活动任务，`directorFinalRepair` 绑定 `QC-12ca1eddca7a`，下一步为 `revise / plan / global`，导演 handoff 明确“先修正规划，再自动复审并重新进行全剧终审”。没有替作者点击继续或调用真实模型。
+
+## 2026-12-31 develop a825ee7 重新构建运行验证
+
+- Git：git fetch origin develop 后 git merge --ff-only origin/develop，be3c6c1 -> a825ee7932111189a328cf94b68b33d08f74cd31，工作区源码无未提交改动。
+- 构建：独立目录 /software/.comic-develop-a825ee7.6cPVfRPq 执行 pnpm install --frozen-lockfile --prefer-offline --ignore-scripts、pnpm db:generate、pnpm build:screenplay-worker、pnpm build:asset-worker、pnpm build，均通过。Next.js 生成构建号 UcbXdZ0WkZsA3ftSa143K。构建内 TypeScript 阶段通过。
+- 定向测试：pnpm exec vitest run tests/services/director-goal.test.ts tests/services/screenplay-generation.test.ts tests/services/screenplay-quality-review.test.ts tests/integration/creation-conversation.postgres.ts，3 个文件、192 项通过。
+- 静态检查：定向 ESLint、pnpm format:check（项目全部文件）与 git diff --check be3c6c1..HEAD 通过。
+- worker 自检：screenplay-worker.cjs --check 与 asset-worker.cjs --check 均返回 ok=true、noSubmissions=true。资产检查报告已有队列 5 条，未提交新任务。
+- 发布前只读队列检查：WritingJob 的 QUEUED/RUNNING 为空，GenerationTask 的 PENDING/PROCESSING 为空。首次辅助脚本误用 Prisma 7 无参数构造器，随后改用项目 adapter 封装完成检查。该辅助脚本退出时未自行结束，已终止检查进程，未触碰业务数据。
+- 切换：停止 Web、剧本 worker、素材 worker，保存旧版构建和 health 回执，替换 .next、build 与 .git-commit 后重新启动。旧版回退包为 /backup/ai-comic-a825ee7-before-20261231T114513Z，包含旧 .next、两个旧 worker 构建和切换前 health。
+- 发布后：本机与 https://comic.cloudsentryai.com/api/health 均 HTTP 200，返回 ok=true、commit a825ee7932111189a328cf94b68b33d08f74cd31。首页 HEAD HTTP 200。Web、剧本 worker、素材 worker 均 active/running，NRestarts=0，最近 3 分钟错误日志为空。
+- 切换脚本第一次因 systemd 停止后的 Web 状态为 failed 而不是 inactive 中止在替换前，未改动运行产物。确认三项服务已停止后重新执行产物替换并启动，最终验证通过。
+
+## 2026-12-31 develop 00e95e0 重新构建部署验证
+
+- Git：git fetch origin develop 后 git merge --ff-only origin/develop，a825ee7 -> 00e95e0d1624345a62c4f2dd72109a376e9db63a。远端新增 5 个提交，包含节拍比较截断保护、完成稿优先审核和比较/读演上限调整。
+- 发布前只读队列检查：WritingJob QUEUED/RUNNING 为空，GenerationTask PENDING/PROCESSING 为空。
+- 构建：独立目录 /software/.comic-develop-00e95e0.LOvSTiju 执行 Prisma generate、screenplay worker、asset worker 和 Next.js production build。Next.js 构建号 N0WL9F2Cl_1dzsCkkXCXw，TypeScript 阶段通过。
+- 定向测试：screenplay-generation、screenplay-quality-review、screenplay-contracts 共 3 个文件、230 项通过。两个 worker --check 均 ok=true、noSubmissions=true。
+- 静态检查：定向 ESLint 无错误，保留既有 research.ts:267 未使用参数警告；Prettier 检查与 git diff --check 通过。
+- 部署：保存旧产物到 /backup/ai-comic-00e95e0-before-20261231T135157Z，替换 Web、剧本 worker、素材 worker 的 .next/build/.git-commit 后启动。
+- 发布后：本机和公网 /api/health 均 HTTP 200，commit 为 00e95e0d1624345a62c4f2dd72109a376e9db63a。首页 HTTP 200。三项服务 active/running，NRestarts=0，最近错误日志为空。10 秒后复查仍健康。
+- 构建第一次因临时目录 node_modules 符号链接位于项目根外被 Turbopack 拒绝，改为硬链接依赖后重跑成功。线上旧版本在整个构建失败期间保持运行。
+- 未执行数据库结构变更，未手工修改正式作品、预算或任务记录。
+
+## 2026-12-31 正文审核回执矛盾修复（收尾中）
+- 已完成回执分类、正文审核卡片、创作 Agent 提示和制作核验锚点的实现，以及 presentation/contracts 回归用例。
+- 之前已通过全量 Vitest、类型检查、定向 ESLint、Prettier、生产构建和两个 worker 自检。本轮在提交前还需复跑关键静态检查并记录提交、部署及健康检查结果。

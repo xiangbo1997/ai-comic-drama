@@ -3967,3 +3967,23 @@ P0 接入分镜与画板、提交和重试预检，保存版本化连戏证据�
 - 标准 deploy.sh 因当前环境没有 `team-register-server` DNS/SSH 别名失败，未同步远端。按本机 systemd 布局完成等价切换，仅重启 Web 和剧本 worker，素材 worker 未重启。保留回退 `/backup/ai-comic-d79074a-before-20261231T080303Z`，本次记录 `/backup/ai-comic-e754a9-before-20261231T090200Z`。
 - 内网与公网健康均返回 e754a9，三个服务 active/running，NRestarts=0，发布后 error 日志为空。正式工作区只读保持版本118、预算65/300、无活动任务，终审自动修订入口和 handoff 均正常返回。
 - 未代作者点击继续、未调用真实模型、未修改正式作品。隔离 PostgreSQL 运行因共享容器长时间 idle 已中止，不能算集成套件通过。
+
+## 2026-12-31 develop a825ee7 重新构建运行
+
+- 已执行 sequential-thinking，五项核心 MCP 均已启用，权限清单齐全。项目协议从 /software/codex-bootstrap/codex/skills 加载，补充使用 verification-loop。
+- 原工作区干净，git fetch origin develop 后以 git merge --ff-only origin/develop 更新 be3c6c1 至 a825ee7。线上原版本 e754a9e 内外网健康，三个 systemd 服务均在本机。沿用本机部署方式，避免覆盖运行中构建，保留 .env.local、历史媒体与数据库。
+
+- 独立构建完成，Next.js BUILD_ID 为 UcbXdZ0WkZsA3ftSa143K。定向 Vitest 192/192、worker 自检、定向 ESLint、全项目 Prettier、diff check 均通过。
+- 发布前 WritingJob QUEUED/RUNNING 与 GenerationTask PENDING/PROCESSING 均为空。切换时先保存 /backup/ai-comic-a825ee7-before-20261231T114513Z，再替换 .next、worker build 和 .git-commit。首次停止检查因 systemd 将 Web 标为 failed 而非 inactive 提前退出，未替换文件，随后确认三项已停止后完成替换并启动。
+- 发布后内网、公网 health 均返回 a825ee7，首页 200，Web、剧本 worker、素材 worker active，NRestarts=0，错误日志为空。
+
+## 2026-12-31 develop 00e95e0 部署收尾
+
+- develop 快进 a825ee7 -> 00e95e0。部署前 WritingJob 和 GenerationTask 活动队列均为空。
+- 独立构建生成 BUILD_ID N0WL9F2Cl_1dzsCkkXCXw，定向测试 230/230，worker 自检通过。首次临时目录符号链接被 Turbopack 拒绝，改硬链接依赖后成功。
+- 切换完成，回退包 /backup/ai-comic-00e95e0-before-20261231T135157Z。内外网 health 返回 00e95e0，Web、剧本 worker、素材 worker active，NRestarts=0，错误日志为空。
+
+## 2026-12-31 正文审核回执矛盾修复收尾
+- 只读复核《米缸里的红袋》正文第 4 版和当前审核。正文报告实际只有读演与制作待核，复审字段却保留 `previousIssues=issues`，且没有当前正文 `FIX_REQUIRED` 定位，页面因此误显示“修复后仍有未解决的问题”。原稿、审核历史、预算和任务记录保持不变。
+- 已将该矛盾分流为“审核回执待复核”，仅有读演/制作待核时显示对应核验状态。创作 Agent 提供重新审核当前正文入口，不自动改稿或重发模型调用。制作面板明确竖屏试拍与安全排练不能由素材核对替代。
+- 已补充 presentation、contracts、WritingReviewPanel、WritingArtifactEditor、EpisodeProductionPanel、creation-conversation 及对应回归测试。下一步完成最终检查、提交推送和生产发布，失败时保留上一版回退包。

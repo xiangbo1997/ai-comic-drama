@@ -43,6 +43,7 @@ import { STORY_DOCTOR_SKILL } from "@/lib/screenplay/skills";
 import {
   hasCurrentReview,
   isSavedWritingArtifact,
+  writingReviewFollowUp,
 } from "@/lib/screenplay/presentation";
 
 export function WritingArtifactEditor({
@@ -299,6 +300,8 @@ export function WritingArtifactEditor({
   const reviewing =
     activeAction === "review" && !activeJob?.reviewCandidateRevisionId;
   const reviewStatus = artifact?.review?.status;
+  const followUp = writingReviewFollowUp(artifact?.review);
+  const recheckPending = followUp.label === "审核回执待复核";
   const reportId = `writing-review-${kind}-${unitKey}`;
   const skeleton = kind === "skeleton";
   const planning = kind === "plan";
@@ -430,7 +433,10 @@ export function WritingArtifactEditor({
     else if (artifact.stale || reviewStatus === "stale")
       reviewText = "当前稿需要重新审核。";
     else if (reviewStatus === "needs_review")
-      reviewText = "当前版本审核已完成，需修订。";
+      reviewText =
+        recheckPending || followUp.onlyOperationalFollowUps
+          ? (followUp.label ?? "正文审核已保存，待核验。")
+          : "当前版本审核已完成，需修订。";
     else if (reviewStatus === "unknown") reviewText = "审核结果待核对。";
     else reviewText = "当前版本待审核。";
   }
@@ -1024,9 +1030,12 @@ export function WritingArtifactEditor({
                           : hasSelectable ||
                               (authorChoices.length && !automaticRevision)
                             ? "展开十维评分，勾选需要修复的问题。"
-                            : pass && revisionBlocked
-                              ? "当前版本审核通过，暂无可自动修复的问题。"
-                              : reviewText)}
+                            : recheckPending ||
+                                followUp.onlyOperationalFollowUps
+                              ? followUp.description
+                              : pass && revisionBlocked
+                                ? "当前版本审核通过，暂无可自动修复的问题。"
+                                : reviewText)}
               </p>
               {showRepairPlan && (
                 <section

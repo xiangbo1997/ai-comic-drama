@@ -2,6 +2,7 @@
 
 import { QUALITY_PRIORITIES } from "@/lib/screenplay/quality-review";
 import { resolveReviewEvidence } from "@/lib/screenplay/review-evidence";
+import { writingReviewFollowUp } from "@/lib/screenplay/presentation";
 import type {
   WritingArtifactSnapshot,
   WritingDimension,
@@ -59,6 +60,8 @@ export function WritingReviewPanel({
 }) {
   const review = artifact.review;
   const quality = review?.quality;
+  const followUp = writingReviewFollowUp(review);
+  const recheckPending = followUp.label === "审核回执待复核";
   const dimensions: Array<
     Omit<WritingDimension, "status"> & {
       status: WritingDimension["status"] | "pending";
@@ -283,7 +286,11 @@ export function WritingReviewPanel({
                   ? `${actionLabel}已过时，请重新审核当前稿`
                   : unknownCount > 0 && review.status === "pass"
                     ? labels.unknown
-                    : labels[review.status]}
+                    : recheckPending
+                      ? (followUp.label ?? "审核回执待复核")
+                      : followUp.onlyOperationalFollowUps
+                        ? "正文待核验"
+                        : labels[review.status]}
           </h3>
           {reviewDimensions && (
             <p className="text-muted-foreground mt-1 text-sm">
@@ -293,9 +300,11 @@ export function WritingReviewPanel({
                   ? labels.stale
                   : unknownCount > 0 && review.status === "pass"
                     ? "部分维度待审核"
-                    : review.status === "needs_review"
-                      ? "建议修复"
-                      : labels[review.status]}
+                    : recheckPending || followUp.onlyOperationalFollowUps
+                      ? followUp.label
+                      : review.status === "needs_review"
+                        ? "建议修复"
+                        : labels[review.status]}
             </p>
           )}
           <p className="text-muted-foreground mt-1 text-xs">
@@ -347,6 +356,23 @@ export function WritingReviewPanel({
         </div>
       </div>
       <p className="text-sm leading-relaxed">{review.summary}</p>
+      {(recheckPending || followUp.onlyOperationalFollowUps) && (
+        <div
+          role="status"
+          className="border-primary/30 bg-primary/5 space-y-2 rounded-lg border p-3 text-sm"
+        >
+          <p className="font-medium">{followUp.label}</p>
+          <p>{followUp.description}</p>
+          <div className="flex flex-wrap gap-3 text-xs">
+            <span>请展开下方“审核详情”查看逐项验收标准。</span>
+            {followUp.onlyOperationalFollowUps && followUp.hasProduction && (
+              <a className="underline" href="#episode-production-check">
+                前往本集制作核验
+              </a>
+            )}
+          </div>
+        </div>
+      )}
       {quality && (
         <div className="space-y-2 text-sm">
           {!stale && (

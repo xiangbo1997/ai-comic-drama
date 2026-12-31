@@ -82,6 +82,7 @@ export function EpisodeProductionPanel({
   const warnings = m.issues.filter((issue) => issue.category === "production");
   return (
     <section
+      id="episode-production-check"
       aria-label="本集生产清单"
       className="border-border bg-card min-w-0 space-y-3 rounded-xl border p-4 text-sm break-words"
     >
@@ -153,7 +154,7 @@ export function EpisodeProductionPanel({
       <p role="status" className="text-muted-foreground text-xs">
         {entries
           ? `逐场核对 ${entries.length} 项，${entries.length - missing} 项有已审参考图，${missing} 项待处理。展开场次可定位素材。`
-          : "核对素材可查看每场的已审参考图和缺项，不会生成图片或更改绑定。"}
+          : "核对素材可查看每场的已审参考图和缺项，不会生成图片或更改绑定。此项不能替代审核要求的竖屏试拍和安全排练。"}
       </p>
       <div className="divide-border divide-y">
         {m.scenes.map((scene, index) => {

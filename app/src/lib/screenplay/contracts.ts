@@ -1732,6 +1732,16 @@ export function nextWritingStep(
       writingReviewMatchesArtifact(a)
     )
       return { action: "review", artifactKind: kind, unitKey: key };
+    // 复审字段若标记仍有旧问题，却没有列出任何当前正文改稿项，
+    // 不能把含糊回执当成修订依据，先重新审核当前正文以取得可定位报告。
+    if (
+      a.review.status === "needs_review" &&
+      Object.values(a.review.quality?.recheck ?? {}).includes("issues") &&
+      !a.review.issues.some(
+        (issue) => !issue.followUp && issue.status !== "VERIFY_REQUIRED"
+      )
+    )
+      return { action: "review", artifactKind: kind, unitKey: key };
     if (a.review.status === "unknown") {
       // 结构稿只剩读演、制作、金额、事实或空维度待核时，创作 Agent
       // 继续生成下一阶段，待核事项随输入传递。正文审核仍需独立完成。
