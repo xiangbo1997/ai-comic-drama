@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   assignVoices,
+  castingFromText,
   voiceDisplayName,
   ASSIGNABLE_VOICE_COUNT,
 } from "@/lib/voice-casting";
@@ -118,5 +119,31 @@ describe("voiceDisplayName", () => {
     expect(voiceDisplayName("unknown")).toBeNull();
     expect(voiceDisplayName(null)).toBeNull();
     expect(voiceDisplayName(undefined)).toBeNull();
+  });
+});
+
+describe("按年龄和称呼选声", () => {
+  it("年长角色先选成熟音色，年轻角色先选年轻音色，被占用时仍有声音", () => {
+    const voices = assignVoices([
+      { id: "mother", gender: "女", age: "58" },
+      { id: "girl", gender: "女", age: "少女" },
+      { id: "father", gender: "男", age: "中老年" },
+      { id: "aunt", gender: "女", age: "60岁" },
+    ]);
+    expect(voices.get("mother")).toContain("linjie");
+    expect(voices.get("girl")).not.toContain("linjie");
+    expect(voices.get("father")).toContain("wennuan");
+    expect(voices.get("aunt")).toContain("zh_female");
+  });
+  it("只认称呼和明写的资料，看不出来就不猜", () => {
+    expect(castingFromText("林妈妈")).toEqual({ gender: "女", age: "中老年" });
+    expect(castingFromText("李建国", ["李建国（男，62岁，退休）"])).toEqual({
+      gender: "男",
+      age: "62",
+    });
+    expect(castingFromText("小雪", ["小雪拿起旧表"])).toEqual({
+      gender: undefined,
+      age: undefined,
+    });
   });
 });

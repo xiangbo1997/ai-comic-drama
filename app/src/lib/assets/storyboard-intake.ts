@@ -2,7 +2,11 @@ import { z } from "zod";
 import { ASSET_IMAGE_RATIOS, type AssetImageRatio } from "./image-options";
 import type { AssetKind } from "./types";
 import type { TimedEpisode } from "@/lib/timed-storyboard";
-import { assignVoices, voiceDisplayName } from "@/lib/voice-casting";
+import {
+  assignVoices,
+  castingFromText,
+  voiceDisplayName,
+} from "@/lib/voice-casting";
 import { voiceFamilyOf } from "@/lib/tts-voice";
 
 export function normalizeStoryboardAssetName(value: string) {
@@ -406,6 +410,7 @@ function candidatesFromEvidence(scenes: SceneEvidence[]) {
       )
       .map((candidate) => ({
         id: normalizeStoryboardAssetName(candidate.name),
+        ...castingFromText(candidate.name, candidate.description.split("\n")),
       }))
   );
   for (const candidate of characters) {

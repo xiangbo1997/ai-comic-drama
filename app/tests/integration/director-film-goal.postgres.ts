@@ -16,6 +16,26 @@ import {
   readCreationConversation,
   submitCreationTurn,
 } from "@/services/creation-conversation";
+import {
+  timedDirectorOptionsSchema,
+  timedDocumentSchema,
+} from "@/lib/timed-storyboard";
+import { currentStoryboard } from "@/services/assets/episode-source";
+import { episodeList, judgeEpisode } from "@/services/assets/episode-list";
+import { queueAssetMainImage } from "@/services/assets/generation";
+import {
+  createAsset,
+  readAsset,
+  reviewAssetMedia,
+  selectAssetMedia,
+} from "@/services/assets/store";
+import { openEpisodeWorkbench } from "@/services/episode-workbench";
+import { exportProjectVideo } from "@/services/project-video-export";
+import { prepareScreenplayStoryboard } from "@/services/screenplay/storyboard";
+import { buildWritingGenerationContext } from "@/services/screenplay/store";
+import { startDirection } from "@/services/storyboard/page-direction";
+import { latest, save } from "@/services/storyboard/versions";
+import { adoptVideoBoardResult } from "@/services/video-board-adoption";
 import { startGoal } from "@/services/director/goal";
 import { readOpening, submitFilm } from "@/services/director/tools/film";
 import { directEpisodeVideo } from "@/services/creation-episode-video";
@@ -33,6 +53,7 @@ const chat = vi.hoisted(() => vi.fn());
 const judge = vi.hoisted(() => vi.fn());
 const picture = vi.hoisted(() => vi.fn());
 const film = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 vi.mock("@/lib/ai-config", async (original) => ({
   ...(await original<typeof import("@/lib/ai-config")>()),
   getUserLLMConfig: async () => ({ model: "test", configId: "test" }),
@@ -162,7 +183,7 @@ async function filmedScene(messages: { content: string }[]) {
 
 /** 两场戏的一集，分镜和资产清单已经就绪，停在第一次报价。 */
 async function ready(
-  goal = true,
+  way: "goal" | "page" = "goal",
   directed: (messages: { content: string }[]) => Promise<string> = filmedScene
 ) {
   const p = await project(
@@ -193,15 +214,39 @@ async function ready(
       selectedModel: "gpt-image-2",
     },
   });
-  await startGoal(
-    userId,
-    await p.run(),
-    { thread: p.thread },
-    { through: goal ? "film" : "storyboard" }
-  );
   chat.mockImplementation(directed);
-  await p.tick();
-  await p.tick();
+  if (way === "goal") {
+    await startGoal(
+      userId,
+      await p.run(),
+      { thread: p.thread },
+      { through: "film" }
+    );
+    await p.tick();
+    await p.tick();
+  } else {
+    // 剧本撰写页点“生成分镜”，再在时间分镜页点单集导演并保存。
+    const [script] = p.scripts;
+    await prepareScreenplayStoryboard(
+      userId,
+      p.workspaceId,
+      script.unitKey,
+      script.id
+    );
+    const scope = `standalone:script-${script.id}`;
+    const row = (await latest(userId, scope))!;
+    const document = timedDocumentSchema.parse(row.document);
+    const { run } = await startDirection(userId, scope, {
+      action: "direct",
+      expectedVersion: row.version,
+      episodeId: "1",
+      settings: timedDirectorOptionsSchema.parse(document.options),
+      configId: "test",
+      modelId: "test",
+    });
+    const { board } = await run!();
+    await save(userId, scope, row.version, { ...document, boards: [board] });
+  }
   const listAssets = async () => {
     const basis = await readEpisodeSource(userId, p.workspaceId, 1);
     const shots = basis.shots.filter((s) => s.visible.includes("小雪"));
@@ -230,7 +275,9 @@ async function ready(
         ],
       })
     );
-    while (await runOneEpisodeList(userId));
+    // 页面上由作者点“整理本集清单”，和后台走同一个判断入口。
+    if (way === "page") await judgeEpisode(userId, basis);
+    else while (await runOneEpisodeList(userId));
   };
   await listAssets();
   const balance = async () =>
@@ -481,7 +528,7 @@ it("F-40 出图结果不明时不重试，指向资产回执", async () => {
 }, 60_000);
 
 it("F-43 分镜没写持物手时自己补一次，原版保留，再继续试拍", async () => {
-  const p = await ready(true, async (messages) => {
+  const p = await ready("goal", async (messages) => {
     const reply = JSON.parse(await filmedScene(messages));
     for (const shot of reply.scenes[0].shots)
       for (const state of [shot.stateBefore, shot.stateAfter])
@@ -609,4 +656,250 @@ it("一句“拍成片”就记下目标，没提成片的话不记", async () =
   };
   expect(await ask("剧本可以了，一路做到成片")).toContain("你批准前不花积分");
   expect((await p.checkpoint())?.goal).toMatchObject({ through: "film" });
+});
+
+/** 一集做完后的样子，去掉各自的编号和时间。 */
+async function outcome(
+  p: Awaited<ReturnType<typeof ready>>,
+  projectId: string
+) {
+  const { document } = await readVideoBoardWorkspace(p.userId, projectId);
+  const timeline = await prisma.videoEditTimeline.findUniqueOrThrow({
+    where: { projectId },
+  });
+  const [{ results }] = await prisma.$queryRaw<
+    { results: number }[]
+  >`SELECT count(*)::int results FROM "VideoBoardGeneration" g JOIN "VideoBoardCandidate" r ON r."groupId"=g.id WHERE g."projectId"=${projectId}`;
+  // 两部作品各有自己的档案编号，比较时换成名称。
+  const names = await prisma.libraryAsset.findMany({
+    where: { userId: p.userId },
+    select: { id: true, name: true },
+  });
+  const plain = <T>(value: T): T =>
+    JSON.parse(
+      names.reduce(
+        (text, { id, name }) => text.replaceAll(id, name),
+        JSON.stringify(value)
+      )
+    );
+  return plain({
+    cards: document.cards.map((c) => ({
+      title: c.title,
+      prompt: c.prompt,
+      duration: c.duration,
+      aspectRatio: c.aspectRatio,
+      references: c.references.map((r) => [r.name, r.purpose]),
+      shots: c.direction?.shots.map(
+        ({ referenceIds, continuityPlan, ...shot }) => ({
+          ...shot,
+          cast: continuityPlan?.cast.map((x) => x.name),
+          references: referenceIds?.map(
+            (id) => c.references.find((r) => r.id === id)?.name
+          ),
+        })
+      ),
+    })),
+    clips: (timeline.clips as { start?: number; duration?: number }[]).map(
+      (c) => [c.start, c.duration]
+    ),
+    results,
+    spent: 1000 - (await p.balance()),
+  });
+}
+const opening = {
+  title: "旧表",
+  licenseNo: "京剧字 007",
+  approvalNo: "",
+  programNo: "X-01",
+};
+
+it("F-42 同一部作品分别由 Agent 和页面从剧本做到合成，画板、候选、时间线和扣费一致", async () => {
+  const agent = await ready();
+  await agent.tick();
+  await agent.pick();
+  await agent.tick();
+  await agent.draw();
+  await agent.tick();
+  const [sample] = await agent.deliveries();
+  await agent.record(sample.projectId);
+  await agent.approve(sample.projectId);
+  await agent.wake(sample.id);
+  await agent.wake(sample.id);
+  await agent.tick();
+  const [, full] = await agent.deliveries();
+  await agent.record(full.projectId);
+  await agent.approve(full.projectId);
+  let state = await agent.wake(full.id);
+  for (let i = 0; i < 9 && !state.openingProjectId; i++)
+    state = await agent.wake(full.id);
+  const byAgent = await outcome(agent, full.projectId);
+
+  // 页面：逐个按钮，全程不经过对话和目标。
+  const page = await ready("page");
+  const { userId, workspaceId } = page;
+  const [script] = page.scripts;
+  const list = await episodeList(
+    userId,
+    await readEpisodeSource(userId, workspaceId, 1)
+  );
+  const run = await page.run();
+  for (const item of list.items.filter((i) => i.method === "image")) {
+    const { id } = await createAsset(userId, {
+      kind: item.kind as "character",
+      name: item.name,
+      operationId: randomUUID(),
+      definition: { description: item.reason },
+      source: { kind: "manual", runId: run.id, workspaceId, episode: 1 },
+    });
+    await queueAssetMainImage(userId, id, {
+      expectedVersion: (await readAsset(userId, id)).version,
+      operationId: randomUUID(),
+    });
+  }
+  await page.draw();
+  for (const { id } of await prisma.libraryAsset.findMany({
+    where: { userId },
+  })) {
+    const asset = await readAsset(userId, id);
+    const [base] = asset.revision.variants;
+    await selectAssetMedia(userId, id, {
+      variantId: base.id,
+      mediaId: base.media[0].id,
+      expectedSelectionVersion: base.selectionVersion,
+    });
+    await reviewAssetMedia(userId, id, {
+      mediaId: base.media[0].id,
+      scope: { purpose: base.name },
+      status: "approved",
+      viewed: true,
+      note: "页面确认",
+    });
+  }
+  const current = (await currentStoryboard(
+    prisma,
+    userId,
+    script.id,
+    workspaceId,
+    1,
+    script.unitKey
+  ))!;
+  const { projectId } = await openEpisodeWorkbench(userId, current.row.scope, {
+    expectedVersion: current.row.version,
+    episodeId: "1",
+  });
+  const board = await readVideoBoardWorkspace(userId, projectId);
+  await submitVideoBoardGeneration(userId, projectId, {
+    operationId: randomUUID(),
+    expectedVersion: board.version,
+    cardIds: board.document.cards.map((c) => c.id),
+  });
+  await page.record(projectId);
+  await page.approve(projectId);
+  let version = 0;
+  for (const card of board.document.cards) {
+    const [chosen] = await prisma.$queryRaw<
+      { id: string; reviewId: string }[]
+    >`SELECT r.id, q.id "reviewId" FROM "VideoBoardCandidate" r JOIN "VideoBoardGeneration" g ON g.id=r."groupId" JOIN "VideoQualityReview" q ON q."targetId"=r.id WHERE g."projectId"=${projectId} AND g."cardId"=${card.id}`;
+    const timeline = await adoptVideoBoardResult(userId, projectId, {
+      operationId: randomUUID(),
+      resultId: chosen.id,
+      reviewId: chosen.reviewId,
+      expectedTimelineVersion: version,
+    });
+    if ("conflict" in timeline) throw Error("时间线冲突");
+    version = timeline.version;
+  }
+  const byPage = await outcome(page, projectId);
+  expect(byPage).toEqual(byAgent);
+  expect(byAgent.cards.flatMap((c) => c.references).length).toBeGreaterThan(2);
+  expect(byAgent.clips).toHaveLength(2);
+  expect(byAgent.results).toBe(2);
+  expect(byAgent.spent).toBeGreaterThan(0);
+  expect(await page.deliveries()).toEqual([]);
+
+  // 片头和合成也是同一个入口。
+  const { version: openingVersion } = await readOpening(userId, projectId);
+  await submitFilm(userId, {
+    action: "opening",
+    projectId,
+    version: openingVersion,
+    opening,
+  });
+  const exported = await exportProjectVideo(
+    userId,
+    projectId,
+    async () => ({ videoEditVersion: version, videoEditScope: "full" }),
+    randomUUID()
+  );
+  expect(exported.status, await exported.clone().text()).toBeLessThan(300);
+}, 240_000);
+
+it("F-44 前一集录入过真实留存时，写下一集带上最近一次，写前一集不带", async () => {
+  const p = await project(2);
+  const { id } = await prisma.project.create({
+    data: {
+      title: "第1集",
+      userId: p.userId,
+      generationParams: {
+        performanceReviews: [
+          { createdAt: "2026-12-01", recommendation: "旧建议" },
+          {
+            createdAt: "2026-12-09",
+            recommendation: "建议只改开场第一句",
+            completedPercent: 21,
+            biggestDrop: { from: 0, to: 3, loss: 40 },
+          },
+        ],
+      },
+    },
+  });
+  const receipt = JSON.stringify({ scriptRevisionId: p.scripts[0].id });
+  await prisma.$executeRaw`INSERT INTO "VideoBoard" (id,"projectId","userId",version,document) VALUES (${id},${id},${p.userId},1,'{}'::jsonb)`;
+  await prisma.$executeRaw`INSERT INTO "VideoBoardOperation" ("boardId","userId",action,"operationId","requestHash",receipt) VALUES (${id},${p.userId},'timed-import',${randomUUID()},'test',${receipt}::jsonb)`;
+  const context = (unit: string) =>
+    buildWritingGenerationContext(
+      prisma,
+      p.userId,
+      p.workspaceId,
+      "script",
+      "script",
+      unit
+    );
+  expect((await context("e2")).audienceFeedback).toEqual([
+    {
+      episode: 1,
+      recommendation: "建议只改开场第一句",
+      completedPercent: 21,
+      biggestDrop: { from: 0, to: 3, loss: 40 },
+    },
+  ]);
+  expect((await context("e1")).audienceFeedback).toBeUndefined();
+});
+
+it("F-45 新的多集作品说“制作全剧”时交给目标逐集推进，不再另建连载任务", async () => {
+  const p = await project(2);
+  judge.mockResolvedValueOnce({
+    mode: "execute",
+    scope: "other",
+    doneWhen: "全剧制作",
+  });
+  chat.mockResolvedValueOnce(
+    JSON.stringify({ intent: "production", confidence: 1 })
+  );
+  const requestId = randomUUID();
+  await submitCreationTurn(p.userId, {
+    thread: p.thread,
+    requestId,
+    message: "开始制作全剧",
+  });
+  const turn = async () =>
+    (await readCreationConversation(p.userId, p.thread)).turns.find(
+      (t) => t.id === requestId
+    );
+  await expect
+    .poll(async () => (await turn())?.status, { timeout: 8000 })
+    .toMatch(/ready|failed/u);
+  expect((await turn())!.receipt!.text).toContain("你批准前不花积分");
+  expect((await p.checkpoint())?.goal).toMatchObject({ through: "film" });
+  expect((await turn())!.receipt!.series).toBeUndefined();
 });

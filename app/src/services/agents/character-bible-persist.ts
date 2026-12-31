@@ -200,7 +200,7 @@ export async function assignProjectVoices(projectId: string): Promise<void> {
     // 主角通常最早建档，能优先拿到池里第一条音色。
     const characters = await prisma.character.findMany({
       where: { projects: { some: { projectId } } },
-      select: { id: true, name: true, gender: true, voiceId: true },
+      select: { id: true, name: true, gender: true, age: true, voiceId: true },
       orderBy: { createdAt: "asc" },
     });
     if (characters.length === 0) return;

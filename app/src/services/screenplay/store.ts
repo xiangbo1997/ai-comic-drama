@@ -103,6 +103,7 @@ import type {
   WritingArtifactKind,
   WritingArtifactSnapshot,
   WritingAuthorSnapshot,
+  AudienceFeedback,
   WritingGenerationContext,
   WritingEngineResult,
   WritingJobRequest,
@@ -4539,6 +4540,36 @@ async function resolveWritingExecution(
   };
 }
 
+/** 前几集发布后的留存。整集画板的导入回执记着它拍的是哪一版正文。 */
+async function audienceFeedback(
+  db: WritingTransaction | PrismaClient,
+  userId: string,
+  workspaceId: string,
+  before: number
+): Promise<NonNullable<WritingGenerationContext["audienceFeedback"]>> {
+  const rows = await db.$queryRaw<
+    {
+      episode: number;
+      review: AudienceFeedback & { points: unknown };
+    }[]
+  >`SELECT DISTINCT ON (u."order") u."order" episode, r.value review
+    FROM "WritingUnit" u
+    JOIN "WritingArtifact" a ON a."workspaceId"=u."workspaceId" AND a.kind::text='script' AND a."unitKey"=u.key
+    JOIN "WritingRevision" w ON w."artifactId"=a.id
+    JOIN "VideoBoardOperation" o ON o.action='timed-import' AND o."userId"=${userId} AND o.receipt->>'scriptRevisionId'=w.id
+    JOIN "Project" p ON p.id=o."boardId" AND p."userId"=${userId}
+    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(p."generationParams"->'performanceReviews')='array' THEN p."generationParams"->'performanceReviews' ELSE '[]'::jsonb END) r
+    WHERE u."workspaceId"=${workspaceId} AND u."order"<${before}
+    ORDER BY u."order", r.value->>'createdAt' DESC`;
+  return rows.slice(-5).map(({ episode, review }) => ({
+    episode,
+    biggestDrop: review.biggestDrop,
+    completedPercent: review.completedPercent,
+    recommendation: review.recommendation,
+    change: review.change,
+  }));
+}
+
 export async function buildWritingGenerationContext(
   db: WritingTransaction | PrismaClient,
   userId: string,
@@ -4802,6 +4833,12 @@ export async function buildWritingGenerationContext(
     baselineRevision?.inputManifest ?? null
   ).legacyCharacterNotes;
   // 合并写作和合审不能绕过作者指定的阶段模型或自选技能。
+  const feedback =
+    unit &&
+    unit.order > 1 &&
+    ["outline", "beats", "script"].includes(artifactKind)
+      ? await audienceFeedback(db, userId, id, unit.order)
+      : [];
   const separateEpisodeSteps =
     [
       snapshot.settings.planSettings?.model,
@@ -4854,6 +4891,7 @@ export async function buildWritingGenerationContext(
     unit,
     artifacts: snapshot.artifacts,
     ...(storyFacts.length ? { storyFacts } : {}),
+    ...(feedback.length ? { audienceFeedback: feedback } : {}),
     units: snapshot.units,
     author: w?.authorSnapshot as WritingGenerationContext["author"],
     referenceExcerpts: excerpts,

@@ -134,6 +134,10 @@ export type DirectorAsset = {
 export type DirectorContext = {
   assets: readonly DirectorAsset[];
   cast: EpisodeIdentity[];
+  aliases?: ReadonlyMap<string, string>;
+  ages?: ReadonlyMap<string, string>;
+  /** 作品立项时的画风，分镜里的画风缺失或仍是默认值时使用。 */
+  style?: string;
 };
 
 export function directorContext(
@@ -158,7 +162,9 @@ export function directorContext(
 export async function workspaceDirectorContext(
   db: Prisma.TransactionClient,
   userId: string,
-  workspaceId: string
+  workspaceId: string,
+  /** 本集清单已对上的档案。作者在页面手动建的没有作品编号，只能从清单认。 */
+  listed: readonly string[] = []
 ) {
   const workspace = await db.writingWorkspace.findFirst({
     where: { id: workspaceId, userId, deletedAt: null },
@@ -180,10 +186,10 @@ export async function workspaceDirectorContext(
           : { input: { path: ["screenplaySource"], equals: workspaceId } },
       ],
     },
-    select: { id: true, output: true },
+    select: { id: true, input: true, output: true },
   });
-  if (!task) return;
-  const selected = (task.output as { result?: { assetIds?: unknown } } | null)
+  if (!task && !listed.length) return;
+  const selected = (task?.output as { result?: { assetIds?: unknown } } | null)
     ?.result?.assetIds;
   const ids = Array.isArray(selected)
     ? selected.filter((v): v is string => typeof v === "string")
@@ -193,18 +199,36 @@ export async function workspaceDirectorContext(
       userId,
       deletedAt: null,
       OR: [
-        { id: { in: ids } },
-        {
-          revisions: { some: { source: { path: ["runId"], equals: task.id } } },
-        },
+        { id: { in: [...ids, ...listed] } },
+        ...(task
+          ? [
+              {
+                revisions: {
+                  some: { source: { path: ["runId"], equals: task.id } },
+                },
+              },
+            ]
+          : []),
       ],
     },
     select: { id: true, kind: true, name: true, currentRevisionId: true },
     orderBy: { id: "asc" },
   });
   if (!assets.length) return;
-  const { aliases } = await characterDetails(db, userId, assets, workspaceId);
-  return directorContext(assets, aliases);
+  const { aliases, ages } = await characterDetails(
+    db,
+    userId,
+    assets,
+    workspaceId
+  );
+  const style = (task?.input as { brief?: { style?: unknown } } | null)?.brief
+    ?.style;
+  return {
+    ...directorContext(assets, aliases),
+    aliases,
+    ages,
+    ...(typeof style === "string" && { style }),
+  };
 }
 
 export function shotIdentities(

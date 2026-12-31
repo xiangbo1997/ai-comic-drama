@@ -76,6 +76,7 @@ import {
   cancelGoal,
   startGoal,
 } from "./director/goal";
+import { filmGoalsEnabled } from "./director/goal-production";
 import { REPORT_KIND } from "./director/writing-report";
 import { readHandoffReport } from "./director/script-handoff";
 import { scriptHandoff } from "./director/handoff-decision";
@@ -1363,7 +1364,7 @@ function proposalBrief(
     aspectRatio: "9:16",
     episodeCount,
     dialogueMode,
-    seconds: duration?.seconds ?? story?.seconds ?? 120,
+    seconds: duration?.seconds ?? story?.seconds ?? 90,
     ...duration,
   };
 }
@@ -1463,7 +1464,7 @@ async function answerWithoutActions(
             (idea
               ? "本轮直接给出具体故事方案，按指定集数逐集列出。"
               : "正常回答当前问题。若作者在委托动手写作或改稿，开头加【请求执行】，不得声称已经开始。若是构思，直接给出指定集数的具体故事方案。") +
-            "故事方案按作者指定时长分成连续时间段，从第一秒拍到结尾。尊重平台、受众、时长和题材。开场给一个有悬念的动作，每一次冲突升级都由人物可见的选择和有因果关系的道具交接推动，最后用画面回收开场。" +
+            "故事方案按作者指定时长分成连续时间段，从第一秒拍到结尾。作者没说时长时，每集定 75 到 90 秒，并写进补充设定。尊重平台、受众、时长和题材。开场给一个有悬念的动作，每一次冲突升级都由人物可见的选择和有因果关系的道具交接推动，最后用画面回收开场。" +
             dialogueModeInstruction(goal.dialogueMode) +
             "少人物、少场地，动作实际可演，不堆煽情巧合。围绕一件核心物品，核对每段结束时谁拿着、下一段怎样交接；不让物品凭空出现、复制或消失。开场让人看懂主角具体想做什么、为什么受阻。反转要提前埋下看得见的线索，谁看到什么才改变了做法必须拍得出来，逐段闭合动机和钱物去向。直接给可拍的细节，不反问，不附带选项，不写整集剧本。限制在1000个汉字内，尽快直接给出方案。非故事方案不要用片名作首行。" +
             (idea ? storyCraft + proposalFormat : "") +
@@ -5853,11 +5854,16 @@ export async function runCreationTurn(id: string) {
               : undefined,
         }
       ).catch(() => false as const);
-      if (saved)
-        receipt.text +=
-          "\n\n" +
-          goalPromise(turnGoal.scope === "other", saved, turnGoal.through);
-      else log.warn("跨阶段目标未保存，只完成本轮操作");
+      if (saved) {
+        const promise = goalPromise(
+          turnGoal.scope === "other",
+          saved,
+          turnGoal.through
+        );
+        // 全剧制作的回执里已经说过一遍。
+        if (!receipt.text.includes("你批准前不花积分"))
+          receipt.text += "\n\n" + promise;
+      } else log.warn("跨阶段目标未保存，只完成本轮操作");
     } else if (
       screenplayIntent === "stop" &&
       (await cancelGoal(input.userId, run.id).catch(() => false))
@@ -7949,6 +7955,20 @@ async function directProduction(
   assetPlan?: import("./agents/asset-extraction-agent").AssetExtractionPlan
 ): Promise<CreationReceipt> {
   const series = current?.series;
+  // 还没有连载计划的剧本作品，全剧制作改由目标逐集推进。已有的连载照旧跑完。
+  if (
+    intent.seriesAction === "plan" &&
+    run.workflow === "screenplay" &&
+    !series &&
+    filmGoalsEnabled() &&
+    (await startGoal(
+      input.userId,
+      run,
+      { thread: input.thread, sessionId: input.sessionId },
+      { through: "film" }
+    )) === "film"
+  )
+    return { text: goalPromise(run.status === "ready", "film") };
   // 连续写作完成时已有分集正文，但还没有可供旧制作队列使用的项目。
   if (
     intent.seriesAction === "plan" &&

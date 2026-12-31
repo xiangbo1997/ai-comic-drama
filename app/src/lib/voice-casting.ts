@@ -73,6 +73,8 @@ export interface CastingCharacter {
   id: string;
   /** 性别：识别 male/男/f/female/女 等常见写法；无法判定走兜底池 */
   gender?: string | null;
+  /** 年龄描述：数字或“老年”“少女”等写法，只用来排先后 */
+  age?: string | null;
   /** 已有音色：非空则原样保留，不参与重新分配 */
   voiceId?: string | null;
 }
@@ -86,10 +88,59 @@ function normalizeGender(raw?: string | null): "male" | "female" | "unknown" {
   return "unknown";
 }
 
+/** 音色池没有老年和儿童声线，只能按听感先选更接近的。 */
+const VOICE_AGE: Record<string, "young" | "mature"> = {
+  zh_female_shuangkuaisisi_moon_bigtts: "young",
+  zh_female_tianmeixiaoyuan_moon_bigtts: "young",
+  zh_female_linjie_moon_bigtts: "mature",
+  zh_male_yangguang_moon_bigtts: "young",
+  zh_male_wennuanahu_moon_bigtts: "mature",
+};
+
+function ageGroup(raw?: string | null): "young" | "mature" | undefined {
+  const age = raw?.trim();
+  if (!age) return;
+  const years = Number(/\d{1,3}/u.exec(age)?.[0]);
+  if (years) return years >= 40 ? "mature" : "young";
+  if (/老|中年|长辈|成熟|elder|senior|middle/iu.test(age)) return "mature";
+  if (/少|青|童|孩|年轻|young|teen|child/iu.test(age)) return "young";
+}
+
+const FEMALE_NAME =
+  /妈|母|奶奶|姥|外婆|婆婆|阿姨|姨|姑|姐|妹|嫂|婶|媳|妻|太太|女士|女儿|女孩|少女|老太/u;
+const MALE_NAME =
+  /爸|父|爷爷|外公|公公|叔|伯|舅|哥|弟|丈夫|先生|儿子|男孩|少年|老头|大爷/u;
+const ELDER_NAME =
+  /妈|母|奶奶|姥|外婆|婆婆|阿姨|婶|爸|父|爷爷|外公|公公|叔|伯|舅|老太|老头|大爷/u;
+
+/** 只认称呼和“女，58岁”这类明写的资料。看不出来就留空，不按名字猜。 */
+export function castingFromText(name: string, details: readonly string[] = []) {
+  const described = details
+    .map(
+      (text) =>
+        new RegExp(
+          `${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}\\s*[（(：:]\\s*([^）)。\\n]{1,40})`,
+          "u"
+        ).exec(text)?.[1] ?? ""
+    )
+    .join("，");
+  const sex = /(?:^|[，,、\s])(男|女)(?:性)?(?=$|[，,、\s\d])/u.exec(
+    described
+  )?.[1];
+  const female = FEMALE_NAME.test(name);
+  const male = MALE_NAME.test(name);
+  return {
+    gender: sex ?? (female === male ? undefined : female ? "女" : "男"),
+    age:
+      /\d{1,3}\s*(?=岁)/u.exec(described)?.[0] ??
+      (ELDER_NAME.test(name) ? "中老年" : undefined),
+  };
+}
+
 /**
  * 给一批角色分配音色。
  *
- * 策略：按性别取池 → 优先取本项目尚未占用的 → 全被占用则按序轮转复用
+ * 策略：按性别取池 → 优先取本项目尚未占用、年龄相近的 → 全被占用则按序轮转复用
  * （角色数超过池子容量时必然复用，此时保证的是「尽量分散」而非「绝对不撞」）。
  *
  * @param characters 待分配角色；已有 voiceId 的会被跳过并计入已占用集合
@@ -123,7 +174,10 @@ export function assignVoices(
     if (pool.length === 0) continue; // 理论不可达（池非空），防御
 
     // 先找池里没被占用的
-    const free = pool.find((v) => !used.has(v.id));
+    const age = ageGroup(c.age);
+    const free =
+      (age && pool.find((v) => !used.has(v.id) && VOICE_AGE[v.id] === age)) ||
+      pool.find((v) => !used.has(v.id));
     const picked = free ?? pool[cursors[gender] % pool.length];
 
     cursors[gender] += 1;

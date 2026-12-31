@@ -451,6 +451,14 @@ export type DirectorWritingGuidance = { instruction: string; advice: string };
 
 /** 已收到但不能用的回执，后台可带更正要求自动重试一次。 */
 export type WritingOutputRetry = "truncated" | "invalid_json";
+export interface AudienceFeedback {
+  episode: number;
+  biggestDrop: { from: number; to: number; loss: number } | null;
+  completedPercent?: number;
+  recommendation: string;
+  change?: string;
+}
+
 export interface WritingGenerationContext {
   /** 只写进长度日志的任务编号。 */
   traceId?: string;
@@ -491,6 +499,8 @@ export interface WritingGenerationContext {
   unit: WritingUnitSnapshot | null;
   artifacts: WritingArtifactSnapshot[];
   storyFacts?: WritingStoryFact[];
+  /** 作者录入的已发布分集留存，每集取最近一次。 */
+  audienceFeedback?: AudienceFeedback[];
   units: WritingUnitSnapshot[];
   author: { name: string; profile: string } | null;
   referenceExcerpts: Array<{

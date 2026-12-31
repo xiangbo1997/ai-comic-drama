@@ -77,7 +77,7 @@ export const StoryProposalZ = z.object({
 });
 export type StoryProposal = z.infer<typeof StoryProposalZ>;
 export const proposalFormat =
-  '只返回一份 JSON，不加代码围栏。人物首位是主角，别名放在 aliases，勿重复建人。每集分段从 0 秒连续到 seconds，episode 从 1 开始。关键台词按“人物：台词”填写，默剧时 keyLines 为空。先检查主角做的选择、对手眼前的压力和结尾是否回应开场。结合全篇分别提炼卖点、从开场担心到终局回应的情绪承诺。每个标签都要在人物行动上有依据，冲突的方向选最符合原话的一种，在补充设定中说明。结构为 {"title":"片名","logline":"一句话看点","sellingPoint":"独特矛盾和抉择","emotionalPromise":"观众在意什么，如何得到回应","angle":{"world":["题材"],"conflict":["冲突"],"payoff":["期待看到的事"],"avoid":[],"source":"director"},"audience":"受众","style":"题材风格","seconds":120,"situation":"开场处境","conflict":"谁要什么，谁在阻止","ending":"结尾画面","characters":[{"name":"姓名","aliases":[],"relation":"关系","wants":"目标","fears":"怕失去什么","pressure":"眼前压力"}],"beats":[{"episode":1,"from":0,"to":12,"action":"可见行动","keyLines":["姓名：台词"],"change":"局面改变"}],"assumptions":[{"text":"补充设定","reason":"依据"}]}。';
+  '只返回一份 JSON，不加代码围栏。人物首位是主角，别名放在 aliases，勿重复建人。每集分段从 0 秒连续到 seconds，episode 从 1 开始。关键台词按“人物：台词”填写，默剧时 keyLines 为空。先检查主角做的选择、对手眼前的压力和结尾是否回应开场。结合全篇分别提炼卖点、从开场担心到终局回应的情绪承诺。每个标签都要在人物行动上有依据，冲突的方向选最符合原话的一种，在补充设定中说明。结构为 {"title":"片名","logline":"一句话看点","sellingPoint":"独特矛盾和抉择","emotionalPromise":"观众在意什么，如何得到回应","angle":{"world":["题材"],"conflict":["冲突"],"payoff":["期待看到的事"],"avoid":[],"source":"director"},"audience":"受众","style":"题材风格","seconds":90,"situation":"开场处境","conflict":"谁要什么，谁在阻止","ending":"结尾画面","characters":[{"name":"姓名","aliases":[],"relation":"关系","wants":"目标","fears":"怕失去什么","pressure":"眼前压力"}],"beats":[{"episode":1,"from":0,"to":12,"action":"可见行动","keyLines":["姓名：台词"],"change":"局面改变"}],"assumptions":[{"text":"补充设定","reason":"依据"}]}。';
 
 export function readStoryProposal(
   raw: string,
