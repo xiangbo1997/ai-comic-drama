@@ -3938,3 +3938,9 @@ P0 接入分镜与画板、提交和重试预检，保存版本化连戏证据�
 - 定向 Vitest 343/343、质量单测 31/31、隔离 screenplay-writing PostgreSQL 71/71、tsc、定向 ESLint、差异检查通过。导演综合 PostgreSQL 63/78，通过项与本次链路无关的 15 个既有夹具失败已记录。
 - 提交 `61d60900ce62382dc5a7d220cf8134aae3590e28` 已推送并上线。构建号 `Z1gDNe9M4N18bddPSGecn`，worker `--check` 通过。服务 active，NRestarts=0，内外网健康检查一致。回退包 `/backup/ai-comic-61d6090-before-20261231T074755Z`。
 - 正式作品未写入、未调用真实模型，保留线上历史失败任务和原稿，等待作者刷新后自行重试独立读演。
+
+## 2026-12-31 A-130 最终发布准备
+
+- sequential-thinking 已触发。按主文档 A-130 和项目验收要求收口正文主审核、独立读演失败分流、unknown 持久化、仅缺失路数重试、刷新恢复和预算提示。
+- 代码 `af7aa79470889f27ffae4c35b2d14e28afcd5328` 已完成定向单测、隔离持久化、TypeScript、ESLint、差异检查和独立生产构建。构建号 `2AE6TigALlA4KtyXU-WJA`，待切换到生产。
+- 发布前只读预检无活动写作任务和近期生成任务。保留 `/backup` 回退包，未代作者发起真实创作请求，未写入正式作品。

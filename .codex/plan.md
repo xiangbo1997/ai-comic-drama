@@ -3575,3 +3575,8 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 - 目标：按主文档 A-130 修复正文主审核成功、独立读演失败时的证据提取、审核持久化、重试入口、预算文案和恢复状态。
 - 顺序：先写回归测试，再改 `quality-review.ts`、`worker.ts`、`creation-conversation.ts` 与必要的请求类型，更新主文档和操作记录，运行定向单测、PostgreSQL、lint、构建与发布验证。已完成。
 - 约束：保留原稿、主审核回执和历史失败任务，不重新调用真实模型替用户验证，不修改生产作品数据。已遵守。
+
+## 2026-12-31 A-130 最终交付
+- [x] 完成正文主审核与独立读演的状态分流、证据提取、重试、刷新恢复和预算提示。
+- [x] 完成定向单测、隔离 PostgreSQL、类型、ESLint、差异检查、生产 Web 构建和剧本 worker 检查。
+- [ ] 完成生产切换、内外网健康检查、三项服务状态和发布后只读回查。
