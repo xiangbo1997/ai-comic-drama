@@ -79,6 +79,9 @@ export async function registerNode(): Promise<void> {
       const { startProductionScheduler } =
         await import("./services/production-scheduler");
       startProductionScheduler();
+      const { startDirectorBatchWorker } =
+        await import("./services/storyboard/director-batch");
+      startDirectorBatchWorker();
     }
   }
 }

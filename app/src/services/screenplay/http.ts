@@ -70,7 +70,11 @@ export async function writingApi(
       error.status < 500
     )
       return NextResponse.json(
-        { error: error.message },
+        {
+          error: error.message,
+          ...("code" in error &&
+            typeof error.code === "string" && { code: error.code }),
+        },
         { status: error.status }
       );
     log.error("Writing operation failed", {

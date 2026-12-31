@@ -265,16 +265,19 @@ const providers: SeedProvider[] = [
     slug: "luma",
     name: "Luma AI",
     category: AICategory.VIDEO,
-    description: "Dream Machine，高质量视频生成（暂未接入）",
+    description: "Dream Machine 图生视频，图片需要公网能访问的地址",
     baseUrl: "https://api.lumalabs.ai",
-    models: [{ id: "dream-machine", name: "Dream Machine", costPerUnit: 8 }],
+    apiProtocol: "luma",
+    models: [
+      { id: "ray-2", name: "Ray 2" },
+      { id: "ray-flash-2", name: "Ray 2 Flash" },
+    ],
     configSchema: {
       fields: [
         { key: "apiKey", label: "API Key", type: "password", required: true },
       ],
     },
     sortOrder: 2,
-    isActive: false,
   },
   {
     slug: "kling",
@@ -316,17 +319,22 @@ const providers: SeedProvider[] = [
     slug: "minimax",
     name: "MiniMax",
     category: AICategory.VIDEO,
-    description: "MiniMax 视频生成，有免费额度（暂未接入）",
-    baseUrl: "https://api.minimax.chat",
-    models: [{ id: "video-01", name: "Video-01", costPerUnit: 5 }],
+    description: "MiniMax 官方图生视频，支持 Hailuo 和 H3 系列",
+    baseUrl: "https://api.minimax.io",
+    apiProtocol: "minimax",
+    models: [
+      { id: "MiniMax-Hailuo-2.3", name: "Hailuo 2.3" },
+      { id: "MiniMax-Hailuo-2.3-Fast", name: "Hailuo 2.3 Fast" },
+      { id: "MiniMax-Hailuo-02", name: "Hailuo 02" },
+      { id: "MiniMax-H3", name: "H3" },
+      { id: "MiniMax-H3-Highspeed", name: "H3 Highspeed" },
+    ],
     configSchema: {
       fields: [
         { key: "apiKey", label: "API Key", type: "password", required: true },
-        { key: "groupId", label: "Group ID", type: "text", required: true },
       ],
     },
     sortOrder: 4,
-    isActive: false,
   },
 
   // ============ TTS ============
@@ -370,16 +378,26 @@ const providers: SeedProvider[] = [
     slug: "fish-audio",
     name: "Fish Audio",
     category: AICategory.TTS,
-    description: "高质量中文 TTS，支持声音克隆（暂未接入）",
+    description: "中文语音合成，支持使用自己克隆的声音",
     baseUrl: "https://api.fish.audio",
-    models: [{ id: "default", name: "默认音色", costPerUnit: 1 }],
+    apiProtocol: "fish-audio",
+    models: [
+      { id: "s2.1-pro", name: "S2.1 Pro" },
+      { id: "s2-pro", name: "S2 Pro" },
+      { id: "s1", name: "S1" },
+    ],
     configSchema: {
       fields: [
         { key: "apiKey", label: "API Key", type: "password", required: true },
+        {
+          key: "referenceId",
+          label: "默认声音编号（角色没有指定时使用）",
+          type: "text",
+          required: false,
+        },
       ],
     },
     sortOrder: 2,
-    isActive: false,
   },
   {
     slug: "elevenlabs",
@@ -486,10 +504,22 @@ const defaultTags = [
 async function main() {
   console.log("Seeding AI providers...");
 
-  // 已有数据库仅同步可灵元数据，避免为了开启单个模型重置所有预设及标签。
-  const klingOnly = process.argv.includes("--kling-only");
-  const selectedProviders = klingOnly
-    ? providers.filter((provider) => provider.slug === "kling")
+  // 已有数据库可只同步指定服务商，避免为了开启单个模型重置所有预设及标签。
+  const only = process.argv
+    .find((value) => value.startsWith("--only="))
+    ?.slice("--only=".length)
+    .split(",")
+    .map((slug) => slug.trim())
+    .filter(Boolean);
+  const unknown = only?.filter(
+    (slug) => !providers.some((provider) => provider.slug === slug)
+  );
+  if (only && (!only.length || unknown?.length))
+    throw new Error(
+      `--only 中有不存在的服务商：${unknown?.join("、") || "空"}`
+    );
+  const selectedProviders = only
+    ? providers.filter((provider) => only.includes(provider.slug))
     : providers;
   for (const provider of selectedProviders) {
     await prisma.aIProvider.upsert({
@@ -522,10 +552,8 @@ async function main() {
     console.log(`  ✓ ${provider.name}`);
   }
 
-  if (klingOnly) {
-    console.log(
-      "Kling preset synced; user configurations and other presets preserved."
-    );
+  if (only) {
+    console.log("所选服务商已同步，用户配置和其他服务商未改动。");
     return;
   }
   console.log("\nSeeding character tags...");

@@ -1,4 +1,6 @@
 import { minimax2apiInputIssue } from "@/lib/minimax2api-settings";
+import { minimaxVideoInputIssue } from "@/lib/minimax-settings";
+import { minimaxVideo } from "@/services/ai/providers/minimax";
 import { generateMinimaxVideoToFile } from "@/services/ai/providers/minimax2api";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -140,10 +142,15 @@ export function resolveAssetVideoModel(
   }
   if (input?.mode === "asset-references")
     videoConflict("请在视频模型中选择 Muse 或即梦视频，或改用本镜首帧图。");
+  if (config?.protocol === "minimax") {
+    const issue = minimaxVideoInputIssue({ model: config.model, duration: 1 });
+    if (issue) videoConflict(issue);
+    return config;
+  }
   if (config && isPrivateAsyncFrameModel(config)) return config;
   if (config?.protocol !== "flow2api" || usesAsyncVideoApi(config))
     return videoConflict(
-      "请选择支持私有首帧的 Muse、Seedance、Grok Imagine 或 Flow2API 图生视频模型。"
+      "请选择支持私有首帧的 Muse、MiniMax、Seedance、Grok Imagine 或 Flow2API 图生视频模型。"
     );
   const model = chooseModel(
     {
@@ -803,6 +810,17 @@ export async function generatePrivateShotVideo(input: {
         } finally {
           await grant.revoke();
         }
+      } else if (input.config.protocol === "minimax") {
+        const url = await minimaxVideo.generateVideo(
+          {
+            ...options,
+            imageUrl,
+            resumeTaskId: input.resumeTaskId,
+            onTaskSubmitted: input.onTaskSubmitted,
+          },
+          input.config
+        );
+        source = await downloadFile(url, "source.mp4", temp);
       } else {
         const url = await flow2apiVideo.generateVideo(
           { ...options, imageUrl },

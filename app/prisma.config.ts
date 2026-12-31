@@ -2,6 +2,7 @@
 // npm install --save-dev prisma dotenv
 import { config as loadEnv } from "dotenv";
 import { defineConfig } from "prisma/config";
+import { EXTERNAL_TABLES } from "./prisma/external-tables";
 
 // 与 Next.js 的 env 优先级对齐：.env.local > .env。
 // dotenv 默认 override:false（不覆盖已加载值），所以先加载 .env.local 让它占位，
@@ -16,6 +17,9 @@ export default defineConfig({
   migrations: {
     path: "prisma/migrations",
   },
+  // 画板与导演的部分表由补充 SQL 管理。不登记的话，db push 会把它们当作多余的表删掉。
+  experimental: { externalTables: true },
+  tables: { external: EXTERNAL_TABLES.map((name) => `public.${name}`) },
   datasource: {
     url: process.env["DATABASE_URL"],
   },

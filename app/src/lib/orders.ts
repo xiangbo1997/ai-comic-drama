@@ -36,6 +36,7 @@ import { writeAuditLog } from "@/lib/admin-audit";
 import { chargeCredits, grantCredits } from "@/lib/credits";
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { cancelOrderSubscription } from "@/lib/subscription";
 
 const log = createLogger("lib:orders");
 
@@ -164,7 +165,7 @@ export async function fulfillPaidOrder(
         const now = new Date();
         const periodEnd = computePeriodEnd(order.productId, now);
 
-        await tx.subscription.create({
+        const subscription = await tx.subscription.create({
           data: {
             userId: order.userId,
             planId: order.productId,
@@ -179,7 +180,7 @@ export async function fulfillPaidOrder(
 
         await tx.order.update({
           where: { id: order.id },
-          data: { expiresAt: periodEnd },
+          data: { expiresAt: periodEnd, subscriptionId: subscription.id },
         });
       }
 
@@ -248,6 +249,8 @@ export interface RefundOrderResult {
   order?: Order;
   /** 实际扣回的积分（余额不足时小于订单积分；未选择扣减时为 0） */
   clawedBack?: number;
+  /** 会员订单的处理结果；manual 表示找不到唯一对应的会员，需人工核对 */
+  subscription?: "cancelled" | "manual";
 }
 
 export interface RefundOrderParams {
@@ -290,6 +293,7 @@ export async function refundOrder(
   }
 
   let clawedBack = 0;
+  let subscription: RefundOrderResult["subscription"];
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -325,6 +329,9 @@ export async function refundOrder(
         }
       }
 
+      if (order.type === "SUBSCRIPTION")
+        subscription = await cancelOrderSubscription(tx, order, reason);
+
       await writeAuditLog(tx, {
         actorId: adminId,
         action: "order.refund",
@@ -337,8 +344,12 @@ export async function refundOrder(
           clawedBack,
           // 想扣但没扣够的差额，人工追讨的依据
           shortfall: deductCredits ? order.credits - clawedBack : 0,
+          ...(subscription && { subscription }),
         },
-        note: reason,
+        note:
+          subscription === "manual"
+            ? `${reason}（没有找到唯一对应的会员记录，请人工核对会员状态）`
+            : reason,
         ip,
       });
     });
@@ -354,7 +365,7 @@ export async function refundOrder(
     `订单退款完成: ${order.orderNo}, 扣回 ${clawedBack} 积分（deductCredits=${deductCredits}）`
   );
 
-  return { status: "refunded", order, clawedBack };
+  return { status: "refunded", order, clawedBack, subscription };
 }
 
 /** 把 Prisma Decimal 金额转成前端可用的字符串（避免浮点精度损失） */

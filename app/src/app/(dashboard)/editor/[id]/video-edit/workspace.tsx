@@ -5,6 +5,8 @@ import { useRef, useState, type FormEvent } from "react";
 import { VideoQualityPanel } from "@/components/video-board/VideoQualityPanel";
 import { Button } from "@/components/ui/button";
 import {
+  VIDEO_EDIT_TRIM_REQUIRED,
+  isVideoEditCopy,
   videoEditDuration,
   videoEditTransitions,
   type VideoEditAction,
@@ -20,6 +22,9 @@ import { SubtitleStyleDialog } from "../components/SubtitleStyleDialog";
 import { WatermarkDialog } from "../components/WatermarkDialog";
 import { StickerDialog } from "../components/StickerDialog";
 import { TransitionDialog } from "../components/TransitionDialog";
+import { buildSubtitleSourceText } from "@/lib/subtitle-segments";
+import { MAX_SUBTITLE_TEXT_LENGTH } from "@/lib/subtitle-overrides";
+import { MaterialPanel, type BatchAdoption } from "./material-panel";
 
 const card = "min-w-0 space-y-4 rounded-xl border bg-card p-4";
 const input = "block w-full rounded-md border bg-background px-3 py-2";
@@ -49,26 +54,39 @@ async function readResponse<T>(
   fallback: string
 ): Promise<T> {
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || fallback);
+  if (!response.ok || !data)
+    throw Object.assign(new Error(data?.error || fallback), {
+      code: data?.code as string | undefined,
+    });
   return data as T;
 }
+
+const clipName = (clip: VideoEditClip) =>
+  (clip.importedMedia?.name ?? `片段 ${clip.sourceOrder}`) +
+  (isVideoEditCopy(clip) ? "（副本）" : "");
 
 function ClipForm({
   clip,
   saving,
   busy,
+  recognizing,
   onSave,
+  onRecognize,
 }: {
   clip: VideoEditClip;
   saving: boolean;
   busy: boolean;
+  recognizing: boolean;
   onSave: (
     patch: Pick<
       VideoEditClip,
       "startMs" | "endMs" | "speed" | "filter" | "speechStartMs"
-    >
+    > & { subtitleText?: string | null }
   ) => void;
+  onRecognize: () => void;
 }) {
+  const savedSubtitle = buildSubtitleSourceText(clip);
+  const [subtitle, setSubtitle] = useState(savedSubtitle);
   const [start, setStart] = useState(String(clip.startMs / 1000));
   const [end, setEnd] = useState(String(clip.endMs / 1000));
   const [speed, setSpeed] = useState(String(clip.speed));
@@ -76,9 +94,17 @@ function ClipForm({
   const [speechStart, setSpeechStart] = useState(
     String((clip.speechStartMs ?? 0) / 1_000)
   );
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const dirty =
+    subtitle !== savedSubtitle ||
+    start !== String(clip.startMs / 1000) ||
+    end !== String(clip.endMs / 1000) ||
+    speed !== String(clip.speed) ||
+    filter !== (clip.filter ?? "") ||
+    speechStart !== String((clip.speechStartMs ?? 0) / 1_000);
+  const hasSound = Boolean(clip.audioUrl) || clip.hasEmbeddedAudio;
+  function save(subtitleText?: string | null) {
     onSave({
+      ...(subtitleText !== undefined && { subtitleText }),
       startMs: Math.round(Number(start) * 1000),
       endMs: Math.round(Number(end) * 1000),
       speed: Number(speed),
@@ -87,6 +113,10 @@ function ClipForm({
         speechStartMs: Math.round(Number(speechStart) * 1_000),
       }),
     });
+  }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    save(subtitle === savedSubtitle ? undefined : subtitle);
   }
   return (
     <form onSubmit={submit} className="space-y-3">
@@ -164,9 +194,50 @@ function ClipForm({
           ))}
         </select>
       </label>
-      <Button type="submit" disabled={busy} aria-busy={saving}>
-        {saving ? "正在保存片段设置…" : "保存片段设置"}
-      </Button>
+      <label className="block text-sm">
+        片段字幕
+        <textarea
+          className={input}
+          rows={3}
+          maxLength={MAX_SUBTITLE_TEXT_LENGTH}
+          value={subtitle}
+          onChange={(event) => setSubtitle(event.target.value)}
+        />
+        <span className="text-muted-foreground block text-xs">
+          只影响这个片段的字幕，不改分镜台词。留空则不显示字幕。
+        </span>
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={busy} aria-busy={saving}>
+          {saving ? "正在保存片段设置…" : "保存片段设置"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || !hasSound || dirty}
+          aria-busy={recognizing}
+          onClick={onRecognize}
+        >
+          {recognizing ? "正在识别字幕…" : "识别本片段字幕"}
+        </Button>
+        {clip.subtitleText !== undefined && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={busy || dirty}
+            onClick={() => save(null)}
+          >
+            恢复台词字幕
+          </Button>
+        )}
+      </div>
+      <p className="text-muted-foreground text-xs">
+        {!hasSound
+          ? "本片段没有声音，无法识别字幕。"
+          : dirty
+            ? "请先保存片段设置，再识别字幕。"
+            : "识别会调用你配置的文字模型服务一次，由服务商计费。"}
+      </p>
     </form>
   );
 }
@@ -204,7 +275,7 @@ export function VideoEditWorkspace({
     queryKey: ["video-edit", projectId],
     queryFn: async () =>
       readResponse<VideoEditWorkspaceData>(
-        await fetch(endpoint + "?source=files"),
+        await fetch(endpoint),
         "读取视频编辑失败"
       ),
   });
@@ -263,11 +334,91 @@ export function VideoEditWorkspace({
       );
       if (action.action === "adopt" || action.action === "replace")
         setSelected(action.sceneId);
+      if (action.action === "duplicate") setSelected(`copy:${action.copyId}`);
       setFeedback(
-        action.action === "adopt" ? "分镜已加入时间线" : "时间线已保存"
+        action.action === "adopt" || action.action === "adopt-segment"
+          ? "已加入时间线"
+          : action.action === "replace"
+            ? "已替换为新版本，字幕文字如有单独修改请核对"
+            : action.action === "duplicate"
+              ? "已复制片段"
+              : "时间线已保存"
       );
     },
   });
+  const recognition = useMutation({
+    onMutate: () =>
+      queryClient.cancelQueries({ queryKey: ["video-edit", projectId] }),
+    mutationFn: async (target: {
+      sceneId: string;
+      expectedVersion: number;
+    }) => {
+      setFeedback("");
+      return readResponse<VideoEditTimelineData>(
+        await fetch(endpoint + "/subtitles", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(target),
+        }),
+        "识别字幕没有完成，请重新读取时间线后核对"
+      );
+    },
+    onSuccess: (timeline) => {
+      queryClient.setQueryData<VideoEditWorkspaceData>(
+        ["video-edit", projectId],
+        (old) => (old ? { ...old, timeline } : old)
+      );
+      setFeedback("已写入识别结果，请核对文字");
+    },
+  });
+  const [batch, setBatch] = useState<BatchAdoption>();
+
+  /** 逐个加入。每次加入都由服务端去重，中途关闭页面后再点会接着做剩下的。 */
+  async function adoptAll(sceneIds: string[]) {
+    if (batch?.running || mutation.isPending) return;
+    setFeedback("");
+    mutation.reset();
+    const failures: BatchAdoption["failures"] = [];
+    const total = sceneIds.length;
+    for (const [done, sceneId] of sceneIds.entries()) {
+      setBatch({ done, total, running: true, failures });
+      const latest = queryClient.getQueryData<VideoEditWorkspaceData>([
+        "video-edit",
+        projectId,
+      ]);
+      const scene = latest?.scenes.find(({ id }) => id === sceneId);
+      try {
+        if (!scene?.videoUrl) throw new Error("镜头已没有可用视频");
+        const timeline = await readResponse<VideoEditTimelineData>(
+          await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "adopt",
+              sceneId,
+              videoUrl: scene.videoUrl,
+            } satisfies VideoEditAction),
+          }),
+          "加入失败，请重试"
+        );
+        queryClient.setQueryData<VideoEditWorkspaceData>(
+          ["video-edit", projectId],
+          (old) => (old ? { ...old, timeline } : old)
+        );
+      } catch (cause) {
+        failures.push({
+          sceneId,
+          order: scene?.order ?? done + 1,
+          message: cause instanceof Error ? cause.message : "加入失败",
+        });
+      }
+    }
+    setBatch({ done: total, total, running: false, failures });
+    if (total > failures.length)
+      setFeedback(`已加入 ${total - failures.length} 个镜头`);
+    // 失败常见原因是镜头刚换了版本，重新读取后再重试才会用到新地址。
+    void workspace.refetch();
+  }
 
   async function importFiles(
     files: Array<{ file: File; operationId: string }>
@@ -341,13 +492,18 @@ export function VideoEditWorkspace({
   } = workspace.data;
   const clip = clips.find((item) => item.sceneId === selected) ?? clips[0];
   const clipIndex = clips.findIndex((item) => item.sceneId === clip?.sceneId);
-  const busy = mutation.isPending || Boolean(importing);
-  const active = mutation.variables;
+  const busy =
+    mutation.isPending ||
+    recognition.isPending ||
+    Boolean(batch?.running) ||
+    Boolean(importing);
+  const active = mutation.isPending ? mutation.variables : undefined;
+  const failedAction = mutation.isError ? mutation.variables : undefined;
   const values = details.data?.generationParams;
   const orderedScenes = clips.map((item, index) => ({
     id: item.sceneId,
     order: index + 1,
-    description: item.importedMedia?.name ?? "",
+    description: item.importedMedia ? clipName(item) : "",
   }));
   const closeSettings = () => setSettings(undefined);
   function select(sceneId: string) {
@@ -433,31 +589,77 @@ export function VideoEditWorkspace({
           {feedback}
         </p>
       )}
-      {mutation.isError && (
+      {mutation.isError &&
+      mutation.error &&
+      "code" in mutation.error &&
+      mutation.error.code === VIDEO_EDIT_TRIM_REQUIRED &&
+      failedAction?.action === "replace" ? (
         <div
           role="alert"
-          className="border-destructive/40 flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm"
         >
           {mutation.error.message}
-          <Button
-            variant="outline"
-            disabled={workspace.isFetching}
-            onClick={() => void workspace.refetch()}
-          >
-            {workspace.isFetching ? "正在重新读取时间线…" : "重新读取时间线"}
-          </Button>
+          <span className="flex gap-2">
+            <Button
+              disabled={busy}
+              onClick={() =>
+                mutation.mutate({
+                  ...failedAction,
+                  allowTrim: true,
+                  expectedVersion: version,
+                })
+              }
+            >
+              缩短并替换
+            </Button>
+            <Button variant="outline" onClick={() => mutation.reset()}>
+              保留旧版本
+            </Button>
+          </span>
         </div>
+      ) : (
+        (mutation.isError || recognition.isError) && (
+          <div
+            role="alert"
+            className="border-destructive/40 flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm"
+          >
+            {mutation.error?.message ?? recognition.error?.message}
+            <Button
+              variant="outline"
+              disabled={workspace.isFetching}
+              onClick={() => {
+                mutation.reset();
+                recognition.reset();
+                void workspace.refetch();
+              }}
+            >
+              {workspace.isFetching ? "正在重新读取时间线…" : "重新读取时间线"}
+            </Button>
+          </div>
+        )
       )}
+      <MaterialPanel
+        projectId={projectId}
+        data={workspace.data}
+        clips={clips}
+        version={version}
+        busy={busy}
+        active={active}
+        batch={batch}
+        onAction={(action) => {
+          recognition.reset();
+          mutation.mutate(action);
+        }}
+        onAdoptAll={(sceneIds) => void adoptAll(sceneIds)}
+        onLocate={select}
+      />
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section className={card} aria-label="时间线预览">
           {clip ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-medium">
-                  预览 ·{" "}
-                  {clip.importedMedia?.name ?? `片段 ${clip.sourceOrder}`}
-                </h2>
+                <h2 className="font-medium">预览 · {clipName(clip)}</h2>
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -523,7 +725,9 @@ export function VideoEditWorkspace({
             <>
               <h2 className="font-medium">时间线还没有片段</h2>
               <p className="text-muted-foreground text-sm">
-                导入 MP4 或 WebM 文件后可裁剪和排序。单个文件最大 200 MB。
+                {workspace.data.scenes.length
+                  ? "从上方项目素材加入已生成的镜头，或导入 MP4、WebM 文件。单个文件最大 200 MB。"
+                  : "导入 MP4 或 WebM 文件后可裁剪和排序。单个文件最大 200 MB。"}
               </p>
             </>
           )}
@@ -541,6 +745,7 @@ export function VideoEditWorkspace({
                 clip.speed,
                 clip.filter,
                 clip.speechStartMs,
+                clip.subtitleText,
               ].join(":")}
               clip={clip}
               busy={busy}
@@ -549,6 +754,17 @@ export function VideoEditWorkspace({
                 active?.action === "edit" &&
                 active.sceneId === clip.sceneId
               }
+              recognizing={
+                recognition.isPending &&
+                recognition.variables.sceneId === clip.sceneId
+              }
+              onRecognize={() => {
+                mutation.reset();
+                recognition.mutate({
+                  sceneId: clip.sceneId,
+                  expectedVersion: version,
+                });
+              }}
               onSave={(patch) =>
                 mutation.mutate({
                   action: "edit",
@@ -632,8 +848,7 @@ export function VideoEditWorkspace({
                   aria-pressed={item.sceneId === clip.sceneId}
                   onClick={() => select(item.sceneId)}
                 >
-                  {item.importedMedia?.name ?? `片段 ${item.sourceOrder}`} ·{" "}
-                  {videoEditDuration(item).toFixed(2)} 秒
+                  {clipName(item)} · {videoEditDuration(item).toFixed(2)} 秒
                 </Button>
               </li>
             ))}
@@ -670,6 +885,23 @@ export function VideoEditWorkspace({
                 </Button>
               );
             })}
+            <Button
+              variant="outline"
+              disabled={busy || clips.length >= 500}
+              aria-busy={busy && active?.action === "duplicate"}
+              onClick={() =>
+                mutation.mutate({
+                  action: "duplicate",
+                  copyId: crypto.randomUUID(),
+                  expectedVersion: version,
+                  sceneId: clip.sceneId,
+                })
+              }
+            >
+              {mutation.isPending && active?.action === "duplicate"
+                ? "正在复制所选片段…"
+                : "复制所选片段"}
+            </Button>
             <Button
               variant="outline"
               disabled={busy}

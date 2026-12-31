@@ -1,3 +1,4 @@
+import { resolveProviderProtocol } from "@/lib/native-provider-protocol";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
@@ -99,7 +100,7 @@ export async function POST(
     }
 
     const apiProtocol =
-      bodyApiProtocol || config.apiProtocol || config.provider.apiProtocol;
+      bodyApiProtocol || resolveProviderProtocol(config) || null;
     const isJimengCli = apiProtocol === "jimeng-cli";
     if (isJimengCli) {
       if (config.provider.category !== "VIDEO")

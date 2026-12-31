@@ -1,9 +1,18 @@
 "use client";
 
+import { useState } from "react";
 import { X } from "lucide-react";
+import { durationText } from "@/components/ai-models/model-metrics";
+import {
+  filterTasks,
+  taskProgressLabels,
+  taskSourceLabels,
+  type TaskProgress,
+} from "@/lib/task-filter";
+import type { TaskSource } from "@/lib/task-status";
 import { Button } from "@/components/ui/button";
 
-type Task = {
+export type ProjectTask = {
   id: string;
   source: string;
   status: string;
@@ -14,6 +23,13 @@ type Task = {
   mayHaveCharged?: boolean | null;
   operationId?: string | null;
   updatedAt?: string | null;
+  typeLabel?: string | null;
+  model?: string | null;
+  createdAt?: string | null;
+  completedAt?: string | null;
+  cost?: number | null;
+  durationMs?: number | null;
+  durationIncludesQueue?: boolean;
 };
 
 const statusLabels: Record<string, string> = {
@@ -26,6 +42,19 @@ const statusLabels: Record<string, string> = {
   FAILED: "失败",
   UNKNOWN: "结果待核对",
   CANCELED: "已取消",
+};
+
+const errorLabels: Record<string, string> = {
+  validation_error: "输入有误",
+  version_conflict: "版本已变化",
+  capability_unsupported: "模型不支持",
+  insufficient_credits: "余额不足",
+  provider_failed: "服务商失败",
+  storage_failed: "保存失败",
+  export_failed: "导出失败",
+  unknown_result: "结果不明",
+  canceled: "已取消",
+  internal_error: "系统错误",
 };
 
 const statusClasses: Record<string, string> = {
@@ -45,7 +74,81 @@ function updatedAtLabel(value: string | null | undefined) {
     : `更新于 ${date.toLocaleString("zh-CN", { hour12: false })}`;
 }
 
-function chargedLabel(task: Task) {
+const timeText = (value?: string | null) => {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime())
+    ? date.toLocaleString("zh-CN", { hour12: false })
+    : "未记录";
+};
+
+function TaskDetail({ task }: { task: ProjectTask }) {
+  const rows = [
+    ["任务类型", task.typeLabel ?? "未记录"],
+    ["模型", task.model ?? "未记录"],
+    ["提交时间", timeText(task.createdAt)],
+    ["完成时间", timeText(task.completedAt)],
+    [
+      "耗时",
+      durationText(task.durationMs ?? null) +
+        (task.durationIncludesQueue ? "（含排队）" : ""),
+    ],
+    [
+      task.status === "SUCCEEDED" ? "积分" : "预计积分",
+      task.cost ? String(task.cost) : "未记录",
+    ],
+    ["任务编号", task.id],
+    ...(task.operationId ? [["操作编号", task.operationId]] : []),
+  ];
+  return (
+    <details className="text-sm">
+      <summary className="text-muted-foreground min-h-8 cursor-pointer">
+        任务详情
+      </summary>
+      <dl className="mt-1 grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 break-all">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+function FilterGroup<T extends string>({
+  label,
+  options,
+  counts,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: Record<T, string>;
+  counts: Record<T, number>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+      {(Object.keys(options) as T[]).map((key) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={value === key}
+          className={`min-h-9 rounded-full border px-3 text-sm ${value === key ? "border-primary bg-primary/10 text-primary" : "border-border"}`}
+          onClick={() => onChange(key)}
+        >
+          {options[key]} {counts[key]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const sourceOptions = { all: "全部来源", ...taskSourceLabels };
+
+function chargedLabel(task: ProjectTask) {
   if (task.mayHaveCharged === null || task.status === "UNKNOWN")
     return "可能已扣费，先核对原任务";
   if (task.mayHaveCharged) return "可能已扣费";
@@ -54,11 +157,16 @@ function chargedLabel(task: Task) {
 
 export function ProjectTaskDrawer({
   tasks,
+  truncated = false,
   onClose,
 }: {
-  tasks: Task[];
+  tasks: ProjectTask[];
+  truncated?: boolean;
   onClose: () => void;
 }) {
+  const [progress, setProgress] = useState<TaskProgress>("all");
+  const [source, setSource] = useState<TaskSource | "all">("all");
+  const filtered = filterTasks(tasks, progress, source);
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end"
@@ -81,6 +189,7 @@ export function ProjectTaskDrawer({
             <h2 className="text-lg font-semibold">项目任务中心</h2>
             <p className="text-muted-foreground mt-1 text-sm">
               状态来自现有任务记录，未知回执不会自动重提。
+              {truncated && "只显示最近 100 条生成任务。"}
             </p>
           </div>
           <Button type="button" variant="ghost" onClick={onClose}>
@@ -89,13 +198,48 @@ export function ProjectTaskDrawer({
           </Button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          {tasks.length === 0 ? (
+          {tasks.length > 0 && (
+            <div className="mb-4 space-y-2">
+              <FilterGroup
+                label="按进度筛选"
+                options={taskProgressLabels}
+                counts={filtered.progressCounts}
+                value={progress}
+                onChange={setProgress}
+              />
+              <FilterGroup
+                label="按来源筛选"
+                options={sourceOptions}
+                counts={filtered.sourceCounts}
+                value={source}
+                onChange={setSource}
+              />
+            </div>
+          )}
+          {tasks.length > 0 && filtered.tasks.length === 0 ? (
+            <div role="status" className="space-y-2">
+              <p className="text-muted-foreground">
+                没有符合“{taskProgressLabels[progress]}”和“
+                {sourceOptions[source]}”的任务。
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setProgress("all");
+                  setSource("all");
+                }}
+              >
+                清除筛选
+              </Button>
+            </div>
+          ) : tasks.length === 0 ? (
             <p role="status" className="text-muted-foreground">
               当前没有项目后台任务。
             </p>
           ) : (
             <ul className="divide-y">
-              {tasks.map((task) => {
+              {filtered.tasks.map((task) => {
                 const charged = chargedLabel(task);
                 return (
                   <li
@@ -106,15 +250,15 @@ export function ProjectTaskDrawer({
                       <div className="min-w-0">
                         <p className="font-medium">
                           <span className="text-muted-foreground mr-2 text-xs">
-                            {task.source}
+                            {taskSourceLabels[task.source as TaskSource] ??
+                              task.source}
                           </span>
-                          <span className="break-all">{task.id}</span>
+                          <span className="break-words">
+                            {task.typeLabel ?? task.id}
+                          </span>
                         </p>
                         <p className="text-muted-foreground mt-1 text-xs">
                           {updatedAtLabel(task.updatedAt)}
-                          {task.operationId
-                            ? ` · operationId ${task.operationId}`
-                            : ""}
                         </p>
                       </div>
                       <span
@@ -131,13 +275,14 @@ export function ProjectTaskDrawer({
                     )}
                     {task.errorCode && (
                       <p className="text-muted-foreground text-xs">
-                        错误分类：{task.errorCode}
+                        {errorLabels[task.errorCode] ?? "未分类的错误"}
                         {task.retryable ? " · 可以重试" : " · 需先处理原因"}
                       </p>
                     )}
                     {charged && (
                       <p className="text-xs text-amber-600">{charged}</p>
                     )}
+                    <TaskDetail task={task} />
                   </li>
                 );
               })}

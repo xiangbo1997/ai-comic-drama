@@ -22,13 +22,17 @@ type MockTx = {
     update: ReturnType<typeof vi.fn>;
     updateMany: ReturnType<typeof vi.fn>;
   };
-  subscription: { create: ReturnType<typeof vi.fn> };
+  subscription: {
+    create: ReturnType<typeof vi.fn>;
+    findMany: ReturnType<typeof vi.fn>;
+    updateMany: ReturnType<typeof vi.fn>;
+  };
 };
 
 const tx: MockTx = {
   user: { findUnique: vi.fn() },
   order: { update: vi.fn(), updateMany: vi.fn() },
-  subscription: { create: vi.fn() },
+  subscription: { create: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
 };
 
 const orderFindUnique = vi.fn();
@@ -96,7 +100,9 @@ beforeEach(() => {
   tx.user.findUnique.mockReset();
   tx.order.update.mockReset();
   tx.order.updateMany.mockReset();
-  tx.subscription.create.mockReset();
+  tx.subscription.create.mockReset().mockResolvedValue({ id: "sub-1" });
+  tx.subscription.findMany.mockReset();
+  tx.subscription.updateMany.mockReset();
   grantCredits.mockReset();
   chargeCredits.mockReset();
   writeAuditLog.mockReset();
@@ -236,7 +242,10 @@ describe("fulfillPaidOrder — 履约状态机", () => {
       }),
     });
     expect(tx.order.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "order-id-1" } })
+      expect.objectContaining({
+        where: { id: "order-id-1" },
+        data: expect.objectContaining({ subscriptionId: "sub-1" }),
+      })
     );
   });
 
@@ -342,6 +351,56 @@ describe("refundOrder — 退款与扣回", () => {
         type: "ADMIN_DEDUCT",
         sourceId: "order-id-1",
       })
+    );
+  });
+
+  it("会员订单：同事务取消对应会员", async () => {
+    orderFindUnique.mockResolvedValue(
+      makeOrder({
+        status: "PAID",
+        type: "SUBSCRIPTION",
+        subscriptionId: "sub-1",
+      })
+    );
+    tx.order.updateMany.mockResolvedValue({ count: 1 });
+    tx.subscription.findMany.mockResolvedValue([{ id: "sub-1" }]);
+    const result = await refundOrder({
+      orderNo: "NO20260908001",
+      adminId: "admin-1",
+      reason: "重复购买",
+      deductCredits: false,
+    });
+    expect(result.subscription).toBe("cancelled");
+    expect(tx.subscription.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "CANCELLED",
+          cancelReason: "重复购买",
+        }),
+      })
+    );
+  });
+
+  it("找不到唯一会员：只退订单，并在审计里写明人工核对", async () => {
+    orderFindUnique.mockResolvedValue(
+      makeOrder({ status: "PAID", type: "SUBSCRIPTION" })
+    );
+    tx.order.updateMany.mockResolvedValue({ count: 1 });
+    tx.subscription.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }]);
+    const result = await refundOrder({
+      orderNo: "NO20260908001",
+      adminId: "admin-1",
+      reason: "重复购买",
+      deductCredits: false,
+    });
+    expect(result).toMatchObject({
+      status: "refunded",
+      subscription: "manual",
+    });
+    expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+    expect(writeAuditLog).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ note: expect.stringContaining("人工核对") })
     );
   });
 

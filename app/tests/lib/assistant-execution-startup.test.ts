@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerNode } from "@/instrumentation-node";
 import { startAssistantExecutionWorker } from "@/services/assistant-execution/worker";
 import { startProductionScheduler } from "@/services/production-scheduler";
+import { startDirectorBatchWorker } from "@/services/storyboard/director-batch";
 
 vi.mock("@/lib/logger", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -27,6 +28,9 @@ vi.mock("@/services/creation-conversation", () => ({
 vi.mock("@/services/production-scheduler", () => ({
   startProductionScheduler: vi.fn(),
 }));
+vi.mock("@/services/storyboard/director-batch", () => ({
+  startDirectorBatchWorker: vi.fn(),
+}));
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
@@ -46,5 +50,6 @@ describe("启动恢复仅运行在服务进程", () => {
     await registerNode();
     expect(startAssistantExecutionWorker).toHaveBeenCalledOnce();
     expect(startProductionScheduler).toHaveBeenCalledOnce();
+    expect(startDirectorBatchWorker).toHaveBeenCalledOnce();
   });
 });

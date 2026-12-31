@@ -11,8 +11,14 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  metricSummary,
+  useModelMetrics,
+} from "@/components/ai-models/model-metrics";
+import { taskSourceLabels } from "@/lib/task-filter";
+import type { TaskSource } from "@/lib/task-status";
 import { ProjectPreflightPanel } from "./ProjectPreflightPanel";
-import { ProjectTaskDrawer } from "./ProjectTaskDrawer";
+import { ProjectTaskDrawer, type ProjectTask } from "./ProjectTaskDrawer";
 import { PerformanceReviewPanel } from "./PerformanceReviewPanel";
 
 type Stage = {
@@ -20,19 +26,6 @@ type Stage = {
   state: string;
   detail: string;
   locked: boolean;
-};
-
-type Task = {
-  id: string;
-  source: string;
-  status: string;
-  nextAction: string;
-  error?: string | null;
-  errorCode?: string | null;
-  retryable?: boolean;
-  mayHaveCharged?: boolean | null;
-  operationId?: string | null;
-  updatedAt?: string | null;
 };
 
 type Overview = {
@@ -52,7 +45,8 @@ type Overview = {
     nextGate: string | null;
     nextAction: string;
   };
-  tasks: Task[];
+  tasks: ProjectTask[];
+  tasksTruncated?: boolean;
   taskSummary: {
     total: number;
     active: number;
@@ -148,6 +142,8 @@ export function ProjectOverviewPanel({ projectId }: { projectId: string }) {
     refetchInterval: (current) =>
       current.state.data?.taskSummary.active ? 5000 : false,
   });
+
+  const metrics = useModelMetrics(30, !!query.data?.providerHealth?.total);
 
   if (query.isLoading) {
     return (
@@ -318,6 +314,20 @@ export function ProjectOverviewPanel({ projectId }: { projectId: string }) {
                   <p className="text-muted-foreground mt-1">
                     {provider.nextAction}
                   </p>
+                  {metrics.data?.models
+                    .filter(
+                      (metric) =>
+                        metric.model === provider.selectedModel &&
+                        metric.category === provider.category
+                    )
+                    .map((metric) => (
+                      <p
+                        key={metric.model}
+                        className="text-muted-foreground mt-1 text-xs"
+                      >
+                        近 30 天{metricSummary(metric)}
+                      </p>
+                    ))}
                 </div>
                 <span
                   className={
@@ -396,9 +406,9 @@ export function ProjectOverviewPanel({ projectId }: { projectId: string }) {
               >
                 <span>
                   <span className="text-muted-foreground mr-2">
-                    {task.source}
+                    {taskSourceLabels[task.source as TaskSource] ?? task.source}
                   </span>
-                  {task.id}
+                  {task.typeLabel ?? task.id}
                 </span>
                 <span
                   className={
@@ -421,6 +431,7 @@ export function ProjectOverviewPanel({ projectId }: { projectId: string }) {
       {taskDrawerOpen && (
         <ProjectTaskDrawer
           tasks={overview.tasks}
+          truncated={overview.tasksTruncated}
           onClose={() => setTaskDrawerOpen(false)}
         />
       )}

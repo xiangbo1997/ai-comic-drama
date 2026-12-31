@@ -26,10 +26,10 @@ export function normalizeSubtitleOverrides(input: unknown): SubtitleOverride[] {
   return [...entries.values()];
 }
 
-export function applySubtitleOverrides<T extends { id: string }>(
-  scenes: T[],
-  overrides: unknown
-): (T & { subtitleText?: string })[] {
+/** 剪辑片段自己写过字幕时以片段为准，旧编辑器的覆盖只补没有写过的。 */
+export function applySubtitleOverrides<
+  T extends { id: string; subtitleText?: string },
+>(scenes: T[], overrides: unknown): (T & { subtitleText?: string })[] {
   const map = new Map(
     normalizeSubtitleOverrides(overrides).map((item) => [
       item.sceneId,
@@ -37,6 +37,8 @@ export function applySubtitleOverrides<T extends { id: string }>(
     ])
   );
   return scenes.map((scene) =>
-    map.has(scene.id) ? { ...scene, subtitleText: map.get(scene.id) } : scene
+    scene.subtitleText === undefined && map.has(scene.id)
+      ? { ...scene, subtitleText: map.get(scene.id) }
+      : scene
   );
 }

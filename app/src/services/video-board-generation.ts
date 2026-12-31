@@ -300,6 +300,7 @@ export type BoardCandidateRow = {
   error: string | null;
   leaseToken: string | null;
   attemptNumber: number;
+  updatedAt: Date;
 };
 export async function readVideoBoardResult(
   userId: string,
@@ -440,6 +441,12 @@ export async function listVideoBoardGenerations(
       status,
       error: group.error,
       createdAt: group.createdAt.toISOString(),
+      model: group.snapshot.model,
+      completedAt: ["COMPLETED", "FAILED"].includes(status)
+        ? new Date(
+            Math.max(...results.map((r) => r.updatedAt.getTime()))
+          ).toISOString()
+        : null,
       sourcePrompt: group.snapshot.sourcePrompt,
       preparation: group.snapshot.preparation?.changes,
       startCheck: group.snapshot.startFrame?.check,

@@ -14,6 +14,9 @@ import { replicateImage } from "@/services/ai/providers/replicate";
 import { siliconflowImage } from "@/services/ai/providers/siliconflow";
 import { openaiCompatibleImage } from "@/services/ai/providers/openai-compatible";
 import { falVideo } from "@/services/ai/providers/fal";
+import { fishAudioTTS } from "@/services/ai/providers/tts/fish-audio";
+import { lumaVideo } from "@/services/ai/providers/luma";
+import { minimaxVideo } from "@/services/ai/providers/minimax";
 import { klingVideo } from "@/services/ai/providers/kling";
 import { volcengineTTS } from "@/services/ai/providers/tts/volcengine";
 import { elevenlabsTTS } from "@/services/ai/providers/tts/elevenlabs";
@@ -66,9 +69,9 @@ describe("getVideoProvider", () => {
     expect(() => getVideoProvider("unknown")).toThrow("未知的视频生成协议");
   });
 
-  it("未接入的服务商（minimax/luma）抛出明确未接入错误", () => {
-    expect(() => getVideoProvider("minimax")).toThrow("暂未接入");
-    expect(() => getVideoProvider("luma")).toThrow("暂未接入");
+  it("minimax、luma 路由到官方适配器", () => {
+    expect(getVideoProvider("minimax")).toBe(minimaxVideo);
+    expect(getVideoProvider("luma")).toBe(lumaVideo);
   });
 });
 
@@ -83,8 +86,8 @@ describe("getTTSProvider", () => {
     expect(() => getTTSProvider("unknown")).toThrow("未知的语音合成协议");
   });
 
-  it("未接入的服务商（fish-audio）抛出明确未接入错误", () => {
-    expect(() => getTTSProvider("fish-audio")).toThrow("暂未接入");
+  it("fish-audio 路由到 fishAudioTTS", () => {
+    expect(getTTSProvider("fish-audio")).toBe(fishAudioTTS);
   });
 });
 

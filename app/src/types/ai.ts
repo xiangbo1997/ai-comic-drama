@@ -176,6 +176,8 @@ export const AI_PROVIDER_PROTOCOLS = [
   "flow2api",
   "muse2api",
   "minimax2api",
+  "minimax",
+  "luma",
   "jimeng-cli",
   "runway",
   "kling",

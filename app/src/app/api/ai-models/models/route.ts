@@ -138,6 +138,12 @@ async function fetchModelsFromProvider(
         );
         return models?.filter(({ id }) => isMuseVideoModel(id)) ?? null;
       }
+      // 官方视频和语音服务没有模型列表接口，使用预置列表。
+      case "minimax":
+      case "luma":
+      case "runway":
+      case "fish-audio":
+        return null;
       case "openai":
       case "mistral":
       case "cohere":

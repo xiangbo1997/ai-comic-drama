@@ -147,3 +147,22 @@ export async function claimGenerationJob(
     return claim.count === 1;
   });
 }
+
+/**
+ * 记下本次实际使用的模型，供任务详情和模型表现统计使用。
+ * 在建单之后补写，不参与请求指纹，更换模型后重试仍能找回原任务。
+ */
+export async function recordGenerationModel(
+  taskId: string,
+  config?: { model?: string; protocol?: string } | null
+) {
+  if (!config?.model) return;
+  const { model, protocol } = config;
+  try {
+    await prisma.$executeRaw`UPDATE "GenerationTask"
+      SET input = input || jsonb_strip_nulls(jsonb_build_object('model', ${model}::text, 'protocol', ${protocol ?? null}::text))
+      WHERE id = ${taskId}`;
+  } catch {
+    // 只影响统计，不能因此中断生成。
+  }
+}

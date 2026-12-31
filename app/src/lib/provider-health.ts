@@ -111,3 +111,33 @@ export function buildProviderHealthSummary(
     providers,
   };
 }
+
+export const providerFailureLabels = {
+  rate_limit: "限流",
+  balance: "余额不足",
+  auth: "密钥或权限",
+  timeout: "超时",
+  content: "内容限制",
+  other: "其他",
+} as const;
+export type ProviderFailure = keyof typeof providerFailureLabels;
+
+/** 按保存的失败原因归类。取消不是服务商的问题，返回 null。 */
+export function classifyProviderFailure(
+  reason?: string | null
+): ProviderFailure | null {
+  const text = (reason ?? "").toLowerCase();
+  if (/已取消|已停止|用户取消|cancel/.test(text)) return null;
+  if (/\b429\b|限流|过于频繁|请求过快|rate.?limit|too many/.test(text))
+    return "rate_limit";
+  if (/\b402\b|余额|欠费|quota|balance|insufficient|credit/.test(text))
+    return "balance";
+  if (/\b40[13]\b|密钥|鉴权|权限|unauthori|forbidden|api.?key|auth/.test(text))
+    return "auth";
+  if (/超时|time.?out|timed out|etimedout/.test(text)) return "timeout";
+  if (
+    /审核|敏感|违规|安全|内容限制|sensitive|safety|moderation|policy/.test(text)
+  )
+    return "content";
+  return "other";
+}

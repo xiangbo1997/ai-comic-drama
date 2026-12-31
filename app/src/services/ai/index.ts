@@ -26,6 +26,7 @@ import {
   ASYNC_VIDEO_TIMEOUT_MS,
   usesAsyncVideoApi,
 } from "@/lib/async-video-settings";
+import { NATIVE_VIDEO_TIMEOUT_MS } from "@/lib/minimax-settings";
 import { MINIMAX2API_TIMEOUT_MS } from "@/lib/minimax2api-settings";
 import { MUSE_VIDEO_TIMEOUT_MS } from "@/lib/muse2api-settings";
 import { JIMENG_VIDEO_TIMEOUT_MS } from "@/lib/jimeng-cli-settings";
@@ -379,7 +380,9 @@ export async function generateVideo(
           ? MUSE_VIDEO_TIMEOUT_MS
           : usesAsyncVideoApi(config)
             ? ASYNC_VIDEO_TIMEOUT_MS
-            : DEFAULT_VIDEO_TIMEOUT_MS);
+            : ["minimax", "luma"].includes(config?.protocol ?? "")
+              ? NATIVE_VIDEO_TIMEOUT_MS
+              : DEFAULT_VIDEO_TIMEOUT_MS);
 
   // Stage 2.10：Langfuse trace
   return observeLLM(

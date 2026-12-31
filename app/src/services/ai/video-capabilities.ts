@@ -1,3 +1,8 @@
+import {
+  LUMA_DURATIONS,
+  MINIMAX_DEFAULT_MODEL,
+  MINIMAX_VIDEO_MODELS,
+} from "@/lib/minimax-settings";
 import { MUSE_MAX_SECONDS } from "@/lib/muse2api-settings";
 import { SEEDANCE_PRIVATE_FRAME_MODEL } from "@/lib/async-video-settings";
 
@@ -100,6 +105,14 @@ const VIDEO_PROVIDER_CAPABILITIES: Record<string, VideoModelCapability> = {
     requestableDurations: [5, 10],
     acceptsDurationParam: true,
     supportsFirstLastFrame: false,
+    maxChainSegments: 6,
+  },
+  // Luma Ray 2 接受 5、9 秒，可指定首帧和尾帧。
+  luma: {
+    nativeClipSeconds: 9,
+    requestableDurations: LUMA_DURATIONS,
+    acceptsDurationParam: true,
+    supportsFirstLastFrame: true,
     maxChainSegments: 6,
   },
   fal: {
@@ -263,6 +276,18 @@ export function getVideoModelCapability(
       supportsFirstLastFrame: true,
       maxChainSegments: 1,
     };
+  if (protocol === "minimax") {
+    const official =
+      MINIMAX_VIDEO_MODELS[model || MINIMAX_DEFAULT_MODEL] ??
+      MINIMAX_VIDEO_MODELS[MINIMAX_DEFAULT_MODEL];
+    return {
+      nativeClipSeconds: official.durations[official.durations.length - 1],
+      requestableDurations: official.durations,
+      acceptsDurationParam: true,
+      supportsFirstLastFrame: official.lastFrame,
+      maxChainSegments: 6,
+    };
+  }
   if (protocol === "muse2api") return VIDEO_PROVIDER_CAPABILITIES.muse2api;
   if (protocol === "jimeng-cli") {
     const max = model === "Seedance_2.5_flash" ? 30 : 15;

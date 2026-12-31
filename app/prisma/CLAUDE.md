@@ -12,21 +12,23 @@ Prisma 7 的数据模型定义（PostgreSQL），外加初始化种子脚本。�
 
 | 文件            | 作用                                                          |
 | --------------- | ------------------------------------------------------------- |
-| `schema.prisma` | **611 行**，19 个模型 + 多个 enum                             |
+| `schema.prisma` | Prisma 管理的表。完整表清单见 `docs/modules/02-data-model.md` |
 | `seed.ts`       | 种子数据（通过 `pnpm db:seed` 调用 `npx tsx prisma/seed.ts`） |
 
-## 数据模型总览（按领域）
+另有 22 张表由 SQL 文件建立，登记在 `external-tables.ts`，`db push` 不会改动它们。
+
+## 数据模型总览（早期核心表）
 
 ### 1. 用户 / 鉴权
 
-| 模型                | 要点                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `User`              | id / email / password(hash) / name / image / emailVerified / credits(默认 100) / inviteCode(唯一) / invitedBy |
-| `Account`           | NextAuth OAuth 账户表；关联 `@@unique([provider, providerAccountId])`                                         |
-| `Session`           | NextAuth 会话表                                                                                               |
-| `VerificationToken` | NextAuth 邮箱验证令牌                                                                                         |
-| `Checkin`           | 每日签到 `@@unique([userId, date])`，默认积分 5                                                               |
-| `Invitation`        | inviter/invitee 关系 + 50 积分奖励；`@@unique([inviterId, inviteeEmail])`                                     |
+| 模型                | 要点                                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `User`              | id / email / password(hash) / name / image / emailVerified / credits（注册赠送由系统配置决定） / inviteCode(唯一) / invitedBy |
+| `Account`           | NextAuth OAuth 账户表；关联 `@@unique([provider, providerAccountId])`                                                         |
+| `Session`           | NextAuth 会话表                                                                                                               |
+| `VerificationToken` | NextAuth 邮箱验证令牌                                                                                                         |
+| `Checkin`           | 每日签到 `@@unique([userId, date])`，默认积分 5                                                                               |
+| `Invitation`        | inviter/invitee 关系 + 50 积分奖励；`@@unique([inviterId, inviteeEmail])`                                                     |
 
 ### 2. 项目 / 分镜 / 角色
 
@@ -99,13 +101,12 @@ erDiagram
 ```bash
 pnpm db:generate   # 生成 Prisma Client（prisma generate）
 pnpm db:seed       # 运行 seed 脚本
-npx prisma db push # 同步 schema 到数据库（开发）
-npx prisma migrate # 生产迁移流程（建议启用）
+pnpm db:push       # 同步 schema，再执行补充 SQL
 ```
 
 ## 扩展点 / 常见坑
 
-- **Migration 策略**：当前 README/CI 未显式使用 `prisma migrate`；在向生产推广前建议切换到 migrate。
+- **改表方法**：改 `schema.prisma` 后运行 `pnpm db:push`。只能用 SQL 表达的索引和表写进 SQL 文件，并加到 `scripts/db-push.mjs`。空库不能用 `prisma migrate deploy` 建成。
 - **枚举扩展**：Prisma 枚举（`ProjectStatus` / `OrderStatus` …）扩值需要 `migrate`；避免直接改字面量破坏旧数据。
 - **JSON 字段**：`artifacts / config / output / extraConfig` 使用 `Prisma.InputJsonValue`；写入时必要 `JSON.parse(JSON.stringify(obj))` 保证 Date/Buffer 等被序列化。
 - **选择向量列**：`CharacterFaceEmbedding.embedding: Float[]`（Prisma 7 + PostgreSQL 的 `double precision[]`），不是 pgvector；若要相似度近邻检索需要在应用层做/迁移到 pgvector。

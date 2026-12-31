@@ -274,15 +274,15 @@ for (const width of [375, 1440]) {
           },
         })
       );
-      await page.route(
-        "**/api/projects/episode-one/video-edit?source=files",
-        (r) =>
-          r.fulfill({
-            json: {
-              project: { title: "第一集" },
-              timeline: { version: 1, clips: [] },
-            },
-          })
+      await page.route("**/api/projects/episode-one/video-edit", (r) =>
+        r.fulfill({
+          json: {
+            project: { title: "第一集" },
+            timeline: { version: 1, clips: [] },
+            scenes: [],
+            segments: [],
+          },
+        })
       );
       await page.goto("/creation-conversation.html");
       const input = page.getByRole("textbox", { name: "输入制作指令" });

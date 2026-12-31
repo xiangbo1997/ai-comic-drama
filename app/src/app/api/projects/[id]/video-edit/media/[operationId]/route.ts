@@ -12,8 +12,10 @@ export function GET(
     async (userId) => {
       const { id, operationId } = await params;
       const { timeline } = await readVideoEditWorkspace(userId, id, false);
+      // 按地址查找：原片段移出后，它的副本仍引用同一个文件。
+      const videoUrl = `/api/projects/${encodeURIComponent(id)}/video-edit/media/${encodeURIComponent(operationId)}`;
       const media = timeline.clips.find(
-        (clip) => clip.sceneId === `file:${operationId}`
+        (clip) => clip.videoUrl === videoUrl
       )?.importedMedia;
       if (!media) throw new WritingHttpError("视频文件不存在", 404);
       return privateDerivedAssetResponse(

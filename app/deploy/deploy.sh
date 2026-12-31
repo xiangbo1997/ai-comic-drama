@@ -104,9 +104,9 @@ echo "--- pnpm install"
 pnpm install --frozen-lockfile
 
 if [ "$SCHEMA_CHANGED" = "1" ]; then
-  echo "--- prisma db push（schema 有变更）"
-  # 服务器用 db push 部署（无 migrate 历史）
-  npx prisma db push
+  echo "--- 同步数据库结构（schema 有变更）"
+  # 服务器用 db push 部署（无 migrate 历史）；db:push 会接着执行补充 SQL
+  pnpm db:push
 fi
 
 echo "--- prisma generate"
