@@ -27,6 +27,7 @@ import { writingPlanDeviations } from "@/lib/screenplay/plan-deviation";
 import { WritingPlanDeviationError } from "./errors";
 import {
   projectQualityReview,
+  scriptRecheckIncomplete,
   qualityReviewInstruction,
   readthroughInstruction,
 } from "./quality-review";
@@ -94,6 +95,7 @@ import {
   WritingReviewOutputZ,
   StoryDoctorReviewOutputZ,
   SKELETON_DIMENSIONS,
+  SCRIPT_RECHECK_LABEL,
   STORY_DOCTOR_DIMENSIONS,
   PLAN_DIMENSIONS,
   UNIT_DIMENSIONS,
@@ -1598,7 +1600,7 @@ function reviewResult(
   built: ReturnType<typeof buildContext>,
   reviewSkill?: NonNullable<WritingReview["reviewSkill"]>
 ): Omit<WritingReview, "id"> {
-  if (object(raw).protocol !== undefined)
+  if (object(raw).protocol !== undefined || ctx.scriptSupplement?.length)
     return qualityResult(raw, ctx, model, built, reviewSkill);
   const parsed = reviewSkill
     ? StoryDoctorReviewOutputZ.parse(raw)
@@ -1915,7 +1917,7 @@ function taskInstruction(ctx: WritingGenerationContext): string {
       ctx.action === "review" &&
       ctx.artifactKind === "script" &&
       ctx.scriptSupplement?.length
-        ? "\n这是同版正文补评。scriptSupplement 列出上轮未定位原句的维度。重新独立检查本集全文、十维和必保项，逐项给出依据。各项 evidence 使用 targetRevisionId 和本集集号，从该稿 text 逐字复制简短、连续原句。起因、行动、结果分别引用实际动作或对白，不拼接、不转述。发现真实缺口要在 issues 写明问题和改法，不改稿。"
+        ? `\n这是同版正文补评。scriptSupplement 列出本轮待核项。${ctx.scriptSupplement[0] === SCRIPT_RECHECK_LABEL ? "前次修订与必保设定是复核任务，必须完整填写 recheck。priorRepairReview 列出修订前的意见，previousReview 是本稿复审，请按当前原文独立重判。其余待核项为未定位原句的维度。" : ""}重新独立检查本集全文、十维和必保项，逐项给出依据。各项 evidence 使用 targetRevisionId 和本集集号，从该稿 text 逐字复制简短、连续原句。起因、行动、结果分别引用实际动作或对白，不拼接、不转述。发现真实缺口要在 issues 写明问题和改法，不改稿。`
         : ctx.action === "final_review" &&
             ctx.artifacts.some(
               (a) =>
@@ -2136,6 +2138,13 @@ function prepareWritingContext(
           sourceRevisionId: ctx.target.revisionId,
         }
       : undefined;
+  // 请求格式明确要求复核。接收时仍保留缺项，供同版补评或明确重试。
+  const qualitySchema =
+    ctx.action === "review" &&
+    ctx.artifactKind === "script" &&
+    ctx.priorRepairReview?.quality
+      ? QualityReviewOutputZ.required({ recheck: true })
+      : QualityReviewOutputZ;
   const schema = isRequirementsAnalysis(ctx)
     ? WritingRequirementsAnalysisZ
     : isRequirementsSuggestion(ctx)
@@ -2147,8 +2156,8 @@ function prepareWritingContext(
         : isReview
           ? usesQualityReview(ctx)
             ? built.payload.dramaticBeat && ctx.artifactKind === "script"
-              ? QualityReviewOutputZ.extend({ beatReview: BeatReviewZ })
-              : QualityReviewOutputZ
+              ? qualitySchema.extend({ beatReview: BeatReviewZ })
+              : qualitySchema
             : doctorApplies
               ? StoryDoctorReviewOutputZ
               : WritingReviewOutputZ
@@ -2552,6 +2561,30 @@ export function readWritingReviewResponse(
       );
     throw error;
   }
+  if (
+    ctx.scriptSupplement?.length &&
+    (!ctx.unit ||
+      review.quality?.coveredEpisodes.length !== 1 ||
+      review.quality.coveredEpisodes[0] !== ctx.unit.order)
+  )
+    throw new WritingGenerationError(
+      "正文补评未覆盖本集，原稿和上次审核已保留，请重试补评。",
+      response,
+      ["script_recheck_incomplete"]
+    );
+  // 补评的复核结论仍然矛盾时，保留原报告和调用回执，只有作者明确重试才再次调用。
+  if (
+    ctx.action === "review" &&
+    ctx.artifactKind === "script" &&
+    ctx.scriptSupplement?.length &&
+    ctx.priorRepairReview?.quality &&
+    scriptRecheckIncomplete(review)
+  )
+    throw new WritingGenerationError(
+      "正文补评没有明确核对前次修订与必保设定，也没有列出本稿待改问题。原稿和上次审核已保留，请重试补评。",
+      response,
+      ["script_recheck_incomplete"]
+    );
   return {
     content: ctx.target.content,
     text: ctx.target.text,

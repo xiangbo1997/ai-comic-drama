@@ -3813,6 +3813,90 @@ it("正文补评提供同版全文和漏评维度，要求按本集原句重新�
   expect(chatCompletion).not.toHaveBeenCalled();
 });
 
+it("正文补评不能用旧版简表代替十维与必要复核", () => {
+  const { ctx, report } = craftReview();
+  ctx.scriptSupplement = ["前次修订与必保设定"];
+  ctx.priorRepairReview = readWritingReviewResponse(
+    JSON.stringify(report),
+    ctx,
+    "test"
+  ).review;
+  const old = {
+    status: "pass",
+    summary: "旧版简表",
+    issues: [],
+    dimensions: UNIT_DIMENSIONS.map(([key, label]) => ({
+      key,
+      label,
+      status: "assessed",
+      score: 9,
+      reason: "能演出",
+      evidence: [report.beatReview.quote],
+    })),
+  };
+  expect(() =>
+    readWritingReviewResponse(JSON.stringify(old), ctx, "test")
+  ).toThrow(WritingGenerationError);
+});
+
+it("正文修订复审补评逐项核对，拒绝缺失或无明细的报错，不把核验提醒算成改稿", () => {
+  const { ctx, report } = craftReview();
+  const read = (recheck?: Record<string, string>) =>
+    readWritingReviewResponse(
+      JSON.stringify({ ...report, recheck }),
+      ctx,
+      "test"
+    ).review!;
+  ctx.priorRepairReview = { ...read(), id: "old-report" };
+  const clear = {
+    timeline: "clear",
+    relationships: "clear",
+    finance: "clear",
+    causality: "clear",
+    previousIssues: "clear",
+    protectedSettings: "clear",
+  };
+  const failed = { ...clear, previousIssues: "issues" };
+  const schema = preflightWritingGeneration(ctx).schema;
+  expect(schema.safeParse(report).success).toBe(false);
+  expect(schema.safeParse({ ...report, recheck: clear }).success).toBe(true);
+  expect(
+    schema.safeParse({ ...report, recheck: clear, beatReview: undefined })
+      .success
+  ).toBe(false);
+  const first = read(failed);
+  expect(first.status).toBe("needs_review");
+  ctx.scriptSupplement = ["前次修订与必保设定"];
+  expect(preflightWritingGeneration(ctx).schema.safeParse(report).success).toBe(
+    false
+  );
+  for (const recheck of [
+    failed,
+    undefined,
+    { ...clear, protectedSettings: "unknown" },
+  ]) {
+    expect(() => read(recheck)).toThrow("请重试补评");
+  }
+  expect(() =>
+    readWritingReviewResponse(
+      JSON.stringify({ ...report, recheck: clear, coveredEpisodes: [2] }),
+      ctx,
+      "test"
+    )
+  ).toThrow("正文补评未覆盖本集");
+  expect(first.quality?.recheck).toEqual(failed);
+  const { system, built } = preflightWritingGeneration(ctx);
+  expect(system).toContain("前次修订与必保设定");
+  expect(built.payload).toMatchObject({
+    priorRepairReview: { id: "old-report" },
+  });
+  const valid = { ...clear, previousIssues: "advisory" };
+  const checked = read(valid);
+  expect(checked.quality?.recheck).toEqual(valid);
+  expect(checked.status).toBe("pass");
+  expect(chatCompletion).not.toHaveBeenCalled();
+});
+
 it("终审重新核对本版正文仍未评的维度，不能沿用空白结论", () => {
   const ctx = finalReviewContext();
   const a = ctx.artifacts.find((a) => a.kind === "script")!;

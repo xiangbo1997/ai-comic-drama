@@ -306,6 +306,7 @@ export interface WritingUnitSnapshot {
 }
 export interface WritingJobSnapshot {
   scriptSupplement?: boolean;
+  scriptSupplementDimensions?: string[];
   rewriteScriptRevisionId?: string;
   reuseScriptRevisionId?: string;
   targetRevisionId?: string | null;
@@ -347,6 +348,7 @@ export interface WritingRunScope {
 export interface WritingSnapshot {
   /** 当前导演委托中需要同稿补评的维度。只在上一次审核及任务仍有效时提供。 */
   directorScriptSupplement?: {
+    priorRepairReviewId?: string;
     jobId: string;
     revisionId: string;
     reviewId: string;

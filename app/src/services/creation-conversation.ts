@@ -237,6 +237,7 @@ import {
 } from "@/lib/director-stages";
 import { readAssistantSkill } from "./assistant-skills";
 import {
+  SCRIPT_RECHECK_LABEL,
   currentReview,
   nextWritingStep,
   skeletonCandidateArtifact,
@@ -6303,6 +6304,12 @@ function pendingScriptDimensions(draft: WritingSnapshot) {
   });
 }
 
+// 复核标记指向上次修订的结论，不能把它也列为缺少引文的审核维度。
+function scriptSupplementFocus(labels: string[] = []) {
+  const recheck = labels[0] === SCRIPT_RECHECK_LABEL;
+  return { recheck, missing: (recheck ? labels.slice(1) : labels).join("、") };
+}
+
 // 只依据当前稿、依赖与有效报告恢复。讨论、切会话、刷新都不推进工作。
 async function canvasWritingNotice(
   userId: string,
@@ -6315,6 +6322,9 @@ async function canvasWritingNotice(
   if (version !== run.writingVersion)
     return { title: "正在同步剧本版本", text: "稿件刚刚更新，正在重新读取。" };
   if (active?.scriptSupplement) {
+    const { recheck, missing } = scriptSupplementFocus(
+      active.scriptSupplementDimensions
+    );
     const silent =
       writingWorkflowSnapshot(draft).settings.storyBrief?.dialogueMode ===
       "silent";
@@ -6323,7 +6333,10 @@ async function canvasWritingNotice(
       scriptSupplement: true,
       title: "正在补评正文",
       text:
-        "正在重读本集全文，原稿已保留。补评使用 1 次文字调用，" +
+        "正在重读本集全文，原稿已保留。" +
+        (recheck ? `正在核对${SCRIPT_RECHECK_LABEL}。` : "") +
+        (missing ? `逐项核对${missing}的本版引文。` : "") +
+        "补评使用 1 次文字调用，" +
         (silent ? "画面审读另用 1 次。" : "画面和声音审读各用 1 次。") +
         "按实际调用占用额度，终审另计。",
       running: true,
@@ -6692,6 +6705,7 @@ async function canvasWritingNotice(
   if (supplement) {
     const { jobId, revisionId, reviewId, dimensions, requiredBudget, retry } =
       supplement;
+    const { recheck, missing } = scriptSupplementFocus(dimensions);
     const script = artifacts.find(
       (a) => a.kind === "script" && a.revisionId === revisionId
     );
@@ -6712,15 +6726,25 @@ async function canvasWritingNotice(
     return {
       stage: "script",
       scriptSupplement: true,
+      retryReview: retry && recheck ? "正文" : undefined,
       title:
         (episode ? `第 ${episode.order} 集` : "") +
         (retry ? "正文补评未完成" : "正文已保存，审核需要补评"),
       text: [
         retry && (failure || "上次补评未完成，原稿和原审核已保留。"),
-        dimensions.join("、") + "缺少可定位的原文依据。",
+        recheck &&
+          !retry &&
+          `复审没有明确说明${SCRIPT_RECHECK_LABEL}是否符合要求，也没有列出本稿待改的具体问题。`,
+        missing && missing + "缺少可定位的原文依据。",
+        retry &&
+          recheck &&
+          !failure?.includes(SCRIPT_RECHECK_LABEL) &&
+          `重试时将核对${SCRIPT_RECHECK_LABEL}。`,
         retry
           ? "未自动重发，请核对用量后手动重试。"
-          : "导演建议保留原稿，重读本集全文。",
+          : recheck
+            ? "导演建议保留原稿，对照前次意见补评本集全文。"
+            : "导演建议保留原稿，重读本集全文。",
         `补评使用 1 次文字调用，${reading}。`,
         problem ||
           `需预留 ${requiredBudget} 次，按实际调用占用额度，终审另计。`,
@@ -8686,7 +8710,11 @@ export async function readCreationConversation(
             }
           : writingNotice.scriptSupplement && !writingNotice.running
             ? {
-                text: "本集正文和原审核已保存，补评时会逐项核对缺少的原文依据。",
+                text:
+                  writingSnapshot.directorScriptSupplement?.dimensions[0] ===
+                  SCRIPT_RECHECK_LABEL
+                    ? `本集正文和原审核已保留，${SCRIPT_RECHECK_LABEL}仍需核对。`
+                    : "本集正文和原审核已保存，补评时会逐项核对缺少的原文依据。",
                 intent: { command: "screenplay" },
               }
             : writingNotice.continueStage &&

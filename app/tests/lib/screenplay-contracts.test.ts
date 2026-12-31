@@ -495,6 +495,14 @@ it("正文补评只续接本次导演任务的同一稿和同一审核，等待�
     artifactKind: "script",
     unitKey: "e1",
   });
+  script.review!.status = "needs_review";
+  expect(nextWritingStep(s)).toBeNull();
+  s.directorScriptSupplement.dimensions = ["前次修订与必保设定", "情绪与爽点"];
+  expect(nextWritingStep(s)).toEqual({
+    action: "review",
+    artifactKind: "script",
+    unitKey: "e1",
+  });
   expect(nextWritingStep({ ...s, status: "paused" })).toBeNull();
   expect(
     nextWritingStep({ ...s, jobs: [{ ...job, status: "UNKNOWN" }] })

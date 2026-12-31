@@ -1080,6 +1080,7 @@ async function prepareAttempt(
       parentRevisionId,
       parentReviewId,
       scriptSupplement,
+      priorRepairReviewId,
     } = readWritingRevisionJob(job.snapshot);
     const current = snapshot.artifacts.find(
       (item) => item.kind === job.artifactKind && item.unitKey === job.unitKey
@@ -1096,8 +1097,15 @@ async function prepareAttempt(
         job.action !== "review" ||
         candidateId ||
         scope ||
+        (priorRepairReviewId &&
+          (context.priorRepairReview?.id !== priorRepairReviewId ||
+            !context.priorRepairReview.quality)) ||
         stableHash(
-          directorScriptMissingDimensions(current, [context.unit.order])
+          directorScriptMissingDimensions(
+            current,
+            [context.unit.order],
+            !!priorRepairReviewId
+          )
         ) !== stableHash(scriptSupplement))
     )
       throw new Error("REVISION_CHANGED");
@@ -1385,7 +1393,8 @@ export async function runOneWritingJob(userId?: string) {
           ...context.target,
           review: { ...result.review, id: job.id, action: "review" },
         },
-        [context.unit.order]
+        [context.unit.order],
+        !!context.priorRepairReview?.quality
       );
       result.review = checked;
     }
@@ -1681,7 +1690,8 @@ export async function runOneWritingJob(userId?: string) {
                   ? "候选复审未返回有效报告，请重试复审"
                   : reviewing
                     ? error instanceof WritingGenerationError &&
-                      error.issues.includes("final_script_evidence")
+                      (error.issues.includes("final_script_evidence") ||
+                        error.issues.includes("script_recheck_incomplete"))
                       ? error.message
                       : error instanceof WritingGenerationError &&
                           error.issues.includes("invalid_json")

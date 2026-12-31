@@ -138,6 +138,7 @@ vi.mock("@/services/creation-conversation-production", () => ({
 vi.mock("@/services/assistant-execution/store", () => ({}));
 vi.mock("@/services/screenplay/store", () => ({
   readWritingWorkspace: mocks.readWritingWorkspace,
+  writingWorkflowSnapshot: (draft: unknown) => draft,
   writingFullyReviewed: (s: { status: string }) => s.status === "completed",
   startWritingJob: mocks.startWritingJob,
   confirmWritingRequirements: mocks.confirmWritingRequirements,
@@ -510,6 +511,134 @@ describe("主 Agent 对话衔接", () => {
       expect(rows).toHaveLength(5);
       expect(mocks.write).not.toHaveBeenCalled();
     });
+
+    it.each(["", "情绪与爽点"])(
+      "正文复审结论不明确时单独说明待核对内容，保留补评和失败重试入口 %#",
+      async (missing) => {
+        const names = ["前次修订与必保设定", ...(missing ? [missing] : [])];
+        mocks.readRun.mockResolvedValue({
+          ...ready,
+          workflow: "screenplay",
+          writingWorkspaceId: workspace.id,
+          writingVersion: workspace.version,
+          result: {
+            screenplayId: workspace.id,
+            storyboardId: "screenplay:" + workspace.id,
+            episodes: [],
+            assetIds: [],
+          },
+        });
+        const job = {
+          id: "check-script",
+          action: "review",
+          artifactKind: "script",
+          targetRevisionId: "script-2",
+          unitKey: "e1",
+          status: "SUCCEEDED",
+        };
+        const source = { contentHash: "h", dependenciesHash: "d" };
+        const binding = {
+          revisionId: job.targetRevisionId,
+          reviewId: "report",
+          jobId: job.id,
+        };
+        const supplement = { ...binding, dimensions: names, requiredBudget: 3 };
+        const script = {
+          ...source,
+          kind: "script",
+          unitKey: job.unitKey,
+          text: "1-1 内 日 店里\n△姐姐交还旧表。",
+          revisionId: binding.revisionId,
+          projectionStatus: "current",
+          content: {},
+          review: {
+            ...source,
+            id: binding.reviewId,
+            status: "unknown",
+            dimensions: [],
+            issues: [
+              {
+                followUp: "production",
+                message: "拍摄时确认手位",
+                proposedChange: "协调道具交接。",
+              },
+            ],
+          },
+        };
+        const draft = {
+          ...workspace,
+          jobs: [job],
+          origin: "creation_agent",
+          runMode: "auto",
+          status: "needs_review",
+          budgetUsed: 2,
+          requirementsBaseline: { revisionId: idea.revisionId },
+          settings: {
+            configId: "config",
+            modelId: "model",
+            specification: { medium: "short_drama", episodeCount: 1 },
+          },
+          units: [{ key: job.unitKey, order: 1, unitType: "episode" }],
+          artifacts: [
+            idea,
+            ...["skeleton", "plan", "outline", "beats"].map((kind) => ({
+              ...script,
+              kind,
+              revisionId: kind,
+              unitKey: ["skeleton", "plan"].includes(kind)
+                ? "global"
+                : job.unitKey,
+              review: { ...source, status: "pass" },
+            })),
+            script,
+          ],
+        };
+        const read = async (state: object) => {
+          mocks.readWritingWorkspace.mockResolvedValue({ ...draft, ...state });
+          return (await readCreationConversation("owner", "run"))
+            .writingNotice!;
+        };
+        const card = await read({ directorScriptSupplement: supplement });
+        expect(card.request).toMatchObject({ action: "resume", ...binding });
+        expect(card.text).toContain("前次修订与必保设定");
+        expect(card.text).toContain("没有列出");
+        expect(card.text.includes("缺少可定位的原文依据")).toBe(!!missing);
+        if (missing)
+          expect(card.text).toContain(missing + "缺少可定位的原文依据");
+        expect(card.issues?.[0].label).toBe("制作时核对");
+        const active = {
+          ...job,
+          id: "supplement",
+          status: "PROCESSING",
+          scriptSupplement: true,
+          scriptSupplementDimensions: names,
+        };
+        const waiting = await read({ activeJob: active, jobs: [active, job] });
+        expect(waiting.running).toBe(true);
+        expect(waiting.text).toContain("前次修订与必保设定");
+        if (missing) expect(waiting.text).toContain(missing);
+        const error =
+          "正文补评没有明确核对前次修订与必保设定，也没有列出本稿待改问题。原稿和上次审核已保留，请重试补评。";
+        const retry = await read({
+          jobs: [{ ...active, status: "FAILED_CONTENT", error }, job],
+          directorScriptSupplement: {
+            ...supplement,
+            jobId: active.id,
+            retry: true,
+          },
+        });
+        expect(retry.text).toContain(error);
+        expect(retry.text.match(/前次修订与必保设定/g)).toHaveLength(1);
+        expect(retry.text).toContain("核对用量");
+        expect(retry.request).toMatchObject({
+          action: "resume",
+          ...binding,
+          jobId: active.id,
+        });
+        expect(retry.retryReview).toBe("正文");
+        expect(mocks.startWritingJob).not.toHaveBeenCalled();
+      }
+    );
 
     it("剧本服务关闭或只在单独审核时不得承诺自动确认", async () => {
       mocks.readWritingWorkspace.mockResolvedValue({

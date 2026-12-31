@@ -152,6 +152,8 @@ export const BeatReviewZ = z.object({
 });
 export type BeatReview = z.infer<typeof BeatReviewZ>;
 export interface WritingQualityReport {
+  /** 仅正文修订复审保存，null 表示本次未提交复核结论。 */
+  recheck?: NonNullable<QualityReviewOutput["recheck"]> | null;
   beatReview?: BeatReview;
   protocol: 2;
   revisionId: string;

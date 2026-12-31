@@ -2713,6 +2713,8 @@ function writingButtonLabel(
   if (request.scriptRecovery === "rewrite")
     return waiting ? "正在提交正文重写…" : "重写本集正文并继续";
   if (request.action === "resume") {
+    if (notice.scriptSupplement && notice.retryReview)
+      return waiting ? "正在重新提交正文补评…" : "重试补评正文并继续写作";
     if (notice.scriptSupplement)
       return waiting ? "正在提交正文补评…" : "补评正文并继续写作";
     if (notice.continueStage)

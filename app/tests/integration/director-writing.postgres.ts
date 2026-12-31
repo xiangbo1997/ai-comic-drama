@@ -2,6 +2,7 @@ import { stableHash } from "@/lib/stable-hash";
 import { writingEpisodeKeys } from "@/services/screenplay/episode-keys";
 import { storyboardReviewStep } from "@/services/creation-conversation-production";
 import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
+import type { QualityReviewOutput } from "@/lib/screenplay/quality-review";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -874,8 +875,11 @@ async function startScriptReviewWithMissingQuotes(paused: boolean) {
   const labels = STORY_DOCTOR_DIMENSIONS.filter(([k]) =>
     missing.includes(k)
   ).map(([, label]) => label);
-  const evidence = { revisionId, quote, episode: 1 };
-  const report = (outcome: "漏项" | "通过" | "需修订") => {
+  const report = (
+    outcome: "漏项" | "通过" | "需修订",
+    targetId = revisionId
+  ) => {
+    const evidence = { revisionId: targetId, quote, episode: 1 };
     const defect = outcome === "需修订";
     return JSON.stringify({
       protocol: 2,
@@ -1218,6 +1222,260 @@ it.each([
     expect((await state()).status).toBe("completed");
   }
 );
+
+async function reviseAfterScriptSupplement() {
+  const project = await startScriptReviewWithMissingQuotes(false);
+  const { userId, state, report, revisionId, script, text, quote } = project;
+  classify.mockResolvedValueOnce(report("需修订"));
+  await runOneWritingJob(userId);
+  const repairing = await state();
+  expect(repairing.activeJob).toMatchObject({
+    action: "revise",
+    artifactKind: "script",
+    targetRevisionId: revisionId,
+  });
+  const prior = repairing.artifacts.find((a) => a.kind === "script")!.review!;
+  const revisedText = text.replace(quote, quote + "表盖内刻着父亲的名字。");
+  classify.mockResolvedValueOnce(
+    JSON.stringify({ ...script.content, text: revisedText })
+  );
+  await runOneWritingJob(userId);
+  const checking = await state();
+  const revised = checking.artifacts.find((a) => a.kind === "script")!;
+  expect(revised, checking.error ?? "").toMatchObject({
+    text: revisedText,
+    automaticRevisionDepth: 1,
+  });
+  expect(revised.revisionId).not.toBe(revisionId);
+  expect(checking.activeJob).toMatchObject({
+    action: "review",
+    artifactKind: "script",
+    targetRevisionId: revised.revisionId,
+  });
+  const source = await prisma.writingRevision.findUniqueOrThrow({
+    where: { id: revised.revisionId },
+  });
+  expect(source.inputManifest).toMatchObject({
+    action: "revise",
+    directRepair: true,
+    targetRevisionId: revisionId,
+    baseReviewId: prior.id,
+  });
+  function recheck(
+    result: "矛盾" | "缺结论" | "通过" | "有缺陷",
+    omit = false
+  ) {
+    const data: QualityReviewOutput = JSON.parse(
+      report(result === "有缺陷" ? "需修订" : "通过", revised.revisionId)
+    );
+    if (result === "有缺陷") {
+      const before = "妹妹转动发条。";
+      data.issues[0] = {
+        ...data.issues[0],
+        dimensionKey: "continuity",
+        message: "旧表还在姐姐手里，妹妹已经转动了发条",
+        proposedChange: "转发条前先接表",
+        evidence: [
+          { revisionId: revised.revisionId, episode: 1, quote: before },
+        ],
+        comparison: { before, after: "妹妹接过表，转动发条。" },
+      };
+    }
+    if (result !== "缺结论")
+      data.recheck = {
+        timeline: result === "有缺陷" ? "issues" : "clear",
+        relationships: "clear",
+        finance: "clear",
+        causality: "clear",
+        protectedSettings: "clear",
+        previousIssues: result === "矛盾" ? "issues" : "clear",
+      };
+    if (omit)
+      data.dimensions.find((d) => d.key === "emotion")!.evidence[0].quote =
+        "姐姐垂下眼看着表盖";
+    return JSON.stringify(data);
+  }
+  return { ...project, checking, revised, prior, recheck, source };
+}
+
+it.each([
+  "复核矛盾与缺引文",
+  "旧会话",
+  "复核缺失后手动重试",
+  "补评发现真实问题",
+] as const)("正文修订复审，%s，绑定前一稿修订依据与新稿全文", async (mode) => {
+  const {
+    userId,
+    id,
+    state,
+    read,
+    send,
+    prior,
+    revised,
+    checking,
+    recheck,
+    source,
+    quote,
+    current,
+  } = await reviseAfterScriptSupplement();
+  const revisionId = revised.revisionId;
+  const legacy = mode === "旧会话";
+  const retry = mode === "复核缺失后手动重试";
+  const defect = mode === "补评发现真实问题";
+  const omit = legacy || mode === "复核矛盾与缺引文";
+  const labels = ["前次修订与必保设定", ...(omit ? ["情绪与爽点"] : [])];
+  if (legacy)
+    await prisma.writingWorkspace.update({
+      where: { id },
+      data: { budgetLimit: checking.budgetUsed + 3 },
+    });
+  classify.mockResolvedValueOnce(recheck(retry ? "缺结论" : "矛盾", omit));
+  await runOneWritingJob(userId);
+  const first = await state();
+  const review = first.artifacts.find((a) => a.kind === "script")!.review!;
+  expect(review.status).not.toBe("pass");
+  expect(review.quality?.repairOrder).toEqual([]);
+  if (retry) expect(review.quality?.recheck).toBeNull();
+  else
+    expect(review.quality?.recheck).toMatchObject({ previousIssues: "issues" });
+  expect(first.budgetUsed).toBe(checking.budgetUsed + 1);
+  if (legacy) {
+    expect(first.activeJob).toBeNull();
+    const oldReview = structuredClone(review);
+    delete oldReview.quality!.recheck;
+    delete oldReview.dimensions.find((d) => d.key === "emotion")!.unlocatedPass;
+    await prisma.writingReview.update({
+      where: { id: review.id },
+      data: { report: writingJson(oldReview) },
+    });
+    await prisma.writingWorkspace.update({
+      where: { id },
+      data: { budgetLimit: checking.budgetLimit },
+    });
+    // 即使是同一稿件的旧报告，也不能替代真正触发修订的那份审核。
+    const manifest = source.inputManifest as Record<string, unknown>;
+    await prisma.writingRevision.update({
+      where: { id: revisionId },
+      data: {
+        inputManifest: writingJson({ ...manifest, baseReviewId: current.id }),
+      },
+    });
+    expect((await state()).directorScriptSupplement).toBeUndefined();
+    await prisma.writingRevision.update({
+      where: { id: revisionId },
+      data: { inputManifest: writingJson(manifest) },
+    });
+    const notice = (await read()).writingNotice!;
+    expect(notice.request).toMatchObject({
+      action: "resume",
+      revisionId,
+      reviewId: review.id,
+      jobId: checking.activeJob!.id,
+    });
+    await send({
+      message: writingRequestMessages.resume,
+      writingRequest: notice.request,
+    });
+  }
+  const queued = await state();
+  expect(queued.activeJob, queued.error ?? "").toMatchObject({
+    action: "review",
+    artifactKind: "script",
+    scriptSupplement: true,
+    targetRevisionId: revisionId,
+  });
+  if (retry) {
+    const contradictory = recheck("矛盾");
+    classify.mockResolvedValueOnce(contradictory);
+    await runOneWritingJob(userId);
+    const held = await state();
+    expect(held.activeJob).toBeNull();
+    expect(held.finalReview).toBeFalsy();
+    expect(held.budgetUsed).toBe(first.budgetUsed + 1);
+    expect(held.artifacts.find((a) => a.kind === "script")?.review?.id).toBe(
+      review.id
+    );
+    expect(
+      await prisma.writingAttempt.findFirst({
+        where: { jobId: queued.activeJob!.id },
+      })
+    ).toMatchObject({
+      status: "RESPONSE_SAVED",
+      response: { candidateText: contradictory },
+    });
+    expect(held.directorScriptSupplement).toMatchObject({
+      retry: true,
+      revisionId,
+      reviewId: review.id,
+    });
+    expect(await runOneWritingJob(userId)).toBe(false);
+    const notice = (await read()).writingNotice!;
+    expect(notice.request).toMatchObject({
+      action: "resume",
+      revisionId,
+      jobId: queued.activeJob!.id,
+    });
+    expect(notice.text).toContain("重试");
+    const turn = await send({
+      message: writingRequestMessages.resume,
+      writingRequest: notice.request,
+    });
+    await submitCreationTurn(userId, turn);
+  }
+  const calls = classify.mock.calls.length;
+  classify.mockResolvedValueOnce(recheck(defect ? "有缺陷" : "通过"));
+  if (!defect)
+    for (const excerpt of [quote, "你还愿意修吗？"])
+      classify.mockResolvedValueOnce(
+        JSON.stringify({
+          conflict: "修表",
+          answer: "姐姐请妹妹修表",
+          quote: excerpt,
+          fix: "",
+        })
+      );
+  await runOneWritingJob(userId);
+  const result = await state();
+  const payload = JSON.parse(classify.mock.calls[calls][0][1].content);
+  expect(payload).toMatchObject({
+    targetRevisionId: revisionId,
+    scriptSupplement: labels,
+    previousReview: { id: review.id },
+    priorRepairReview: { id: prior.id },
+  });
+  expect(payload.artifacts).toContainEqual(
+    expect.objectContaining({ id: revisionId, text: revised.text })
+  );
+  expect(result.budgetUsed).toBe(
+    first.budgetUsed + Number(retry) + (defect ? 1 : 3)
+  );
+  expect(result.artifacts.find((a) => a.kind === "script")).toMatchObject({
+    revisionId,
+    text: revised.text,
+    review: {
+      quality: {
+        recheck: {
+          previousIssues: "clear",
+          timeline: defect ? "issues" : "clear",
+        },
+      },
+    },
+  });
+  expect(result.activeJob?.action).toBe(defect ? "revise" : "final_review");
+  expect(
+    await prisma.writingJob.count({
+      where: {
+        workspaceId: id,
+        action: "review",
+        targetRevisionId: revisionId,
+      },
+    })
+  ).toBe(retry ? 3 : 2);
+  if (!defect) {
+    expect(await drain(userId, state)).toEqual(["final_review:plan"]);
+    expect((await state()).status).toBe("completed");
+  }
+});
 
 it.each(["plan", "outline", "beats"] as const)(
   "旧版 %s 回执恢复与修订原子提交，按本轮委托继续，不重审原稿",

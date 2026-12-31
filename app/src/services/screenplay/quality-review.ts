@@ -1,4 +1,5 @@
 import {
+  SCRIPT_RECHECK_LABEL,
   STORY_DOCTOR_DIMENSIONS,
   WritingOutlineZ,
   WritingBeatsZ,
@@ -8,6 +9,7 @@ import { writingPlanEpisodeInput } from "@/lib/screenplay/story-dependencies";
 import {
   QUALITY_PRIORITIES,
   QUALITY_RULES,
+  QualityReviewOutputZ,
   type QualityCitation,
   type QualityDimensionKey,
   type QualityReviewOutput,
@@ -110,18 +112,62 @@ export function recordReadthrough(
 
 const missingDimensionReason =
   "缺少该维度可定位的当前原文或结构化审核结论，请复审核对。";
+const missingRecheckReason = "修复后仍缺必要复审依据。";
+const failedRecheckReason = "修复后仍有未解决的连续性或必保设定问题。";
+
+function recheckMissingEvidence(
+  recheck: QualityReviewOutput["recheck"] | null,
+  dimensions: WritingDimension[]
+) {
+  return (
+    !recheck ||
+    Object.entries(recheck).some(
+      ([key, result]) =>
+        result === "unknown" &&
+        !dimensions.some(
+          (d) =>
+            d.status === "NOT_APPLICABLE" &&
+            d.key === (key === "timeline" ? "continuity" : key)
+        )
+    )
+  );
+}
+
+function scriptRecheckState(review: WritingReview) {
+  const recheck = QualityReviewOutputZ.shape.recheck.safeParse(
+    review.quality?.recheck
+  ).data;
+  if (recheck && Object.values(recheck).includes("issues")) return "issues";
+  return recheckMissingEvidence(recheck, review.dimensions)
+    ? "missing"
+    : "clear";
+}
+
+// 只有旧报告没有 recheck 字段。服务端只会把复审提示作为单独一行附在摘要末尾。
+function storedScriptRecheck(review: WritingReview) {
+  if (review.quality?.recheck !== undefined) return scriptRecheckState(review);
+  if (review.summary.endsWith("\n" + failedRecheckReason)) return "issues";
+  if (review.summary.endsWith("\n" + missingRecheckReason)) return "missing";
+  if (
+    review.summary.includes(failedRecheckReason) ||
+    review.summary.includes(missingRecheckReason)
+  )
+    return "invalid";
+  return "clear";
+}
 
 // 补核和延后核对都要求本版全文已审、覆盖正确，不能用缺失的复审回执放行。
 function reviewedStructure(
   target: WritingArtifactSnapshot,
-  episodes: number[]
+  episodes: number[],
+  recheckFailed = false
 ) {
   const review = target.review;
   const quality = review?.quality;
   if (
     !review?.id ||
     !quality ||
-    review.status !== "unknown" ||
+    review.status !== (recheckFailed ? "needs_review" : "unknown") ||
     review.action !== "review" ||
     review.editorialReviewer ||
     !writingReviewMatchesArtifact(target, review) ||
@@ -132,7 +178,8 @@ function reviewedStructure(
     target.protectedScenes?.length ||
     target.content.creationAgent === true ||
     quality.version !== target.revisionNumber ||
-    quality.nextStage !== "evidence_required" ||
+    quality.nextStage !==
+      (recheckFailed ? "repair_required" : "evidence_required") ||
     quality.repairOrder.length ||
     quality.keyIssueIds.length ||
     Object.values(quality.counts).some(Boolean) ||
@@ -146,7 +193,8 @@ function reviewedStructure(
         r.scope === "full" &&
         !r.historical
     ) ||
-    review.summary.includes("修复后仍缺必要复审依据。") ||
+    (target.kind !== "script" &&
+      review.summary.includes(missingRecheckReason)) ||
     Object.values(review.reviewSkill?.recheck ?? {}).some(
       (s) => s === "unknown" || s === "issues"
     ) ||
@@ -172,17 +220,46 @@ const scriptVerificationKeys = new Set([
 // 正文没有结构稿的本地补核路径。只为已读全文、没有改稿要求的同集报告补评。
 export function directorScriptMissingDimensions(
   target: WritingArtifactSnapshot,
-  episodes: number[]
+  episodes: number[],
+  verifiedRepair = false
 ): string[] {
   if (
     target.kind !== "script" ||
+    !target.review ||
     episodes.length !== 1 ||
     target.automaticRevisionFailed ||
     target.evidencePending
   )
     return [];
-  const review = reviewedStructure(target, episodes);
-  if (!review || review.quality?.beatReview?.verdict === "broken") return [];
+  const state = storedScriptRecheck(target.review);
+  if (state === "invalid" || (state !== "clear" && !verifiedRepair)) return [];
+  const review = reviewedStructure(target, episodes, state === "issues");
+  if (!review) return [];
+  const missing = scriptReviewGaps(review, episodes[0], target.text);
+  if (!missing) return [];
+  return state === "clear" ? missing : [SCRIPT_RECHECK_LABEL, ...missing];
+}
+
+// 补评仍未明确复核时保留原报告；本版有实际问题则交给正常修订或作者决定。
+export function scriptRecheckIncomplete(review: WritingReview): boolean {
+  const quality = review.quality;
+  return (
+    !!quality &&
+    scriptRecheckState(review) !== "clear" &&
+    !quality.repairOrder.length &&
+    !quality.keyIssueIds.length &&
+    !Object.values(quality.counts).some(Boolean) &&
+    scriptReviewGaps(review, quality.coveredEpisodes[0]) !== undefined
+  );
+}
+
+// 空数组表示没有缺引文的维度；undefined 表示存在实际问题或不符合补评条件。
+function scriptReviewGaps(
+  review: WritingReview,
+  episode: number,
+  text?: string
+) {
+  if (review.quality?.beatReview?.verdict === "broken") return;
   for (const issue of review.issues) {
     // 读演和制作提醒可能是 P1，是否要求本轮改稿取决于审核状态。
     if (
@@ -191,7 +268,10 @@ export function directorScriptMissingDimensions(
       issue.repair === "author" ||
       issue.repair === "automatic" ||
       issue.crossEpisode ||
-      issue.episodes?.some((n) => n !== episodes[0]) ||
+      issue.episodes?.some((n) => n !== episode) ||
+      issue.citations?.some(
+        (q) => q.episode !== undefined && q.episode !== episode
+      ) ||
       (issue.severity !== "suggestion" &&
         !(
           issue.source === "validation" &&
@@ -199,15 +279,20 @@ export function directorScriptMissingDimensions(
           issue.followUp === "readthrough"
         ))
     )
-      return [];
+      return;
   }
   const missing: string[] = [];
   let hasPass = false;
   for (const [key, label] of STORY_DOCTOR_DIMENSIONS) {
-    const d = review.dimensions.find((item) => item.key === key)!;
+    const d = review.dimensions.find((item) => item.key === key);
+    if (!d) return;
     if (d.status === "PASS") {
-      if (!d.evidence.some((q) => q.trim() && target.text.includes(q)))
-        return [];
+      if (
+        !d.evidence.some(
+          (q) => q.trim() && (text === undefined || text.includes(q))
+        )
+      )
+        return;
       hasPass = true;
       continue;
     }
@@ -227,19 +312,22 @@ export function directorScriptMissingDimensions(
       d.evidence.length ||
       review.issues.some((i) => i.dimensionKey === key)
     )
-      return [];
+      return;
     missing.push(label);
   }
-  return hasPass ? missing : [];
+  // 发起或采纳补评需有本版通过证据。仅检查回执失败时，全无引文也要提示重试。
+  return hasPass || text === undefined ? missing : undefined;
 }
 
 /** 只用于已经补评的本版新报告。保留空项和实际意见，交全剧终审逐项核对。 */
 export function finishScriptSupplement(
   target: WritingArtifactSnapshot,
-  episodes: number[]
+  episodes: number[],
+  requireRecheck = false
 ): WritingReview {
   const review = target.review;
   if (!review) throw new Error("正文补评缺少本版独立审核报告");
+  if (requireRecheck && scriptRecheckState(review) !== "clear") return review;
   const missing = directorScriptMissingDimensions(target, episodes);
   if (!missing.length || !review.quality) return review;
   return {
@@ -462,6 +550,16 @@ export function qualityReviewInstruction(ctx: WritingGenerationContext) {
       : stage === "plan"
         ? "规划已有每场动作或分段时间安排时，检查因果和表达资源是否具体。只有预计停顿、口播、实拍辨认时间不确定时，将相关意见写为 VERIFY_REQUIRED 并设置 followUp=readthrough，以便进入分集验证。不得把估计写成实测。"
         : "";
+  const recheck =
+    stage === "script" &&
+    (ctx.priorRepairReview?.quality ||
+      ctx.scriptSupplement?.includes(SCRIPT_RECHECK_LABEL))
+      ? `复审必须填写 recheck，逐项核对${SCRIPT_RECHECK_LABEL}。对照 priorRepairReview 逐项核实 previousIssues 和 protectedSettings，并复查本集时间线、人物关系、资金与剧情因果。已解决的旧问题填 clear。仍有本轮改稿要求时填 issues，并在 issues 数组列出对应 FIX_REQUIRED 条目，附本集当前正文逐字引文、具体改法和验收条件。不得只报有问题而不给明细。读演和制作核验单列为 VERIFY_REQUIRED 和对应 followUp，不作为未解决的改稿要求。仅为建议可用 advisory，必保设定只允许 clear、issues 或 unknown。确实无法判断时填 unknown 并说明缺失的具体依据。`
+      : ctx.priorRepairReview?.quality ||
+          ctx.skeletonRepairChanges ||
+          ctx.reviewingSkeletonCandidate
+        ? "复审必须填写 recheck，逐项核查原问题、必保设定和关联集的时间线、道具、知情、人物关系及资金。沿用原审核维度，对照原稿和候选，独立报告受这次修复影响而退步的内容和新问题。"
+        : "";
   return `独立审核当前版本，只输出有效 JSON 报告，每个 quote 直接抄录连续原文，禁止在字符串后追加函数调用、拼接或替换表达式。阶段要求：${focus}
 ${stage === "skeleton" && ctx.directorGuidance ? "导演已收到作者对创作方向的明确委托。对照 directorGuidance 检查当前 targetRevisionId，原稿仅供比较。已确认的虚构情节以作者最新决定为准，旧版资料中的未定细节不推翻已确认的方向。复审时检查原问题与改动影响，不要求所有资料栏逐字重复同一事件。不改变原有事实的补充不算矛盾。已决定的虚构动机、冲突或转折没有写进稿件，属于当前需要补写的问题，标 FIX_REQUIRED。引用梗概与人物弧光中需要改动的原句，提供可唯一定位的 comparison，说明改法及验收条件。不要把待补写的情节当作待作者重新确认的事实。未决定的重大方向、外部事实和人工锁定仍须保留边界。" : ""}
 十维独立规则：${JSON.stringify(QUALITY_RULES)}
@@ -469,7 +567,7 @@ ${stage === "skeleton" && ctx.directorGuidance ? "导演已收到作者对创作
 每个维度给五种状态之一。PASS 引用支持结论的当前稿逐字原文。FIX_REQUIRED 指出已证实且需要改稿的问题。VERIFY_REQUIRED 说明具体待外部核实的问题及所需资料；如属读演或制作事项，给对应 followUp。INSUFFICIENT_EVIDENCE 说明缺少哪项本阶段必要信息或哪些提供的片段不足以判断。NOT_APPLICABLE 说明此阶段不承担的审核职责；finance 仅在当前材料没有影响剧情的收支、资金来源或经营约束时可标不适用。通过和修复状态可给证据支持的分数，其他状态 score=null。
 每个问题仅归到最相关的维度，按根因合并。${stage === "idea" ? "" : "本阶段不填写 requirementField。"}非分集文本的全局引用省略 episode。引用必须是同一来源中的逐字连续原句，逐条给 artifacts.id 对应 revisionId、可确认的集号和 quote，不能自行加【第N集】或省略号。涉及多集分别引各集并标 crossEpisode；同一稿的多个位置可一并修复，缺其他稿证据则说明。timingEvidence 是正文各场的最低口播估计和行数，不含实际表演停顿、动作与转场；审核 rhythm 时另行估量这些时间，引用具体超载段落。P0 为主线或交付失效，P1 为关键因果或人物转折断裂，P2 为局部实质问题，P3 为轻微改善。为什么是问题、影响、改法与验收标准分别给出；需要改稿时 comparison.before 取当前目标中可唯一定位的逐字原句，after 写最小替换建议。
 跟踪影响主线的事件、道具、秘密、承诺、债务、资金流、关系与伏笔。chains.kind 按事件性质分类，收支和资金流向用 finance，债权债务用 debt，不照抄维度名。给已有的首次建立、触发事件、产生后果、证据出现、反转兑现、最终解决，各步必须有可核原文。阶段还未发生的环节将待核事项填在因果链的 openQuestion 字段，与 steps 同级。steps 只填带原文证据的事件。不补写事实。看到漏埋、漏收或结果无原因时，同时生成一条问题。coveredEpisodes 只列实际核对过的集。priorRepairReview 为旧问题清单，复审结合当前原文和相邻事件验证验收标准，已修复事项无需重复报错。
-${ctx.priorRepairReview?.quality || ctx.skeletonRepairChanges || ctx.reviewingSkeletonCandidate ? "复审必须填写 recheck，逐项核查原问题、必保设定和关联集的时间线、道具、知情、人物关系及资金。沿用原审核维度，对照原稿和候选，独立报告受这次修复影响而退步的内容和新问题。" : ""}`;
+${recheck}`;
 }
 
 type EvidenceSource = {
@@ -864,23 +962,11 @@ export function projectQualityReview({
     .sort((a, b) => a.priority!.localeCompare(b.priority!));
   const isBlocking = (issue: WritingIssue) =>
     stage !== "idea" || issue.priority === "P0" || issue.priority === "P1";
-  const applicableRechecks = output.recheck
-    ? Object.entries(output.recheck).filter(
-        ([key, result]) =>
-          result !== "unknown" ||
-          !dimensions.some(
-            (dimension) =>
-              dimension.status === "NOT_APPLICABLE" &&
-              dimension.key === (key === "timeline" ? "continuity" : key)
-          )
-      )
-    : [];
   const recheckMissing =
     rechecking &&
     (stage === "idea"
       ? output.recheck?.protectedSettings === "unknown"
-      : !output.recheck ||
-        applicableRechecks.some(([, result]) => result === "unknown"));
+      : recheckMissingEvidence(output.recheck, dimensions));
   const recheckFailed =
     stage !== "idea" &&
     rechecking &&
@@ -936,6 +1022,8 @@ export function projectQualityReview({
             : "ready";
   const quality: NonNullable<WritingReview["quality"]> = {
     protocol: 2,
+    ...(stage === "script" &&
+      rechecking && { recheck: output.recheck ?? null }),
     revisionId: target.revisionId,
     version: target.revisionNumber ?? target.version,
     coveredEpisodes: covered,
@@ -958,8 +1046,8 @@ export function projectQualityReview({
       missingEpisodes.length
         ? `本轮缺少第 ${missingEpisodes.join("、")} 集的审核覆盖。`
         : "",
-      recheckMissing ? "修复后仍缺必要复审依据。" : "",
-      recheckFailed ? "修复后仍有未解决的连续性或必保设定问题。" : "",
+      recheckMissing ? missingRecheckReason : "",
+      recheckFailed ? failedRecheckReason : "",
     ]
       .filter(Boolean)
       .join("\n"),

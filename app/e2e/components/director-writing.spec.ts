@@ -492,7 +492,10 @@ for (const width of [375, 1440])
       );
       await page.goto("/creation-conversation.html");
       const panel = page.getByRole("region", { name: "剧本进度与选择" });
-      const submit = panel.getByRole("button", { name: "补评正文并继续写作" });
+      const submit = panel.getByRole("button", {
+        name: "补评正文并继续写作",
+        exact: true,
+      });
       const busy = panel.getByRole("button", { name: "正在补评正文…" });
       await expect(submit).toBeInViewport();
       await expect(panel).toContainText("故事完整性、剧情因果");
@@ -535,6 +538,41 @@ for (const width of [375, 1440])
       await page.reload();
       await expect(panel).toContainText("核对用量后手动重试");
       await expect(submit).toBeEnabled();
+      data.writingNotice = {
+        stage: "script",
+        scriptSupplement: true,
+        title: "第 1 集正文已保存，审核需要补评",
+        text: "复审没有明确说明前次修订与必保设定是否符合要求，也没有列出本稿待改的具体问题。情绪与爽点缺少可定位的原文依据。导演建议保留原稿，对照前次意见补评本集全文。补评使用 1 次文字调用，画面和声音审读各用 1 次。需预留 3 次，按实际调用占用额度，终审另计。",
+        request: { ...action, jobId: "recheck", version: 25 },
+      };
+      await page.reload();
+      await expect(submit).toBeInViewport();
+      await expect(panel).toContainText("前次修订与必保设定");
+      await expect(panel).toContainText("情绪与爽点缺少可定位的原文依据");
+      data.writingNotice = {
+        stage: "script",
+        scriptSupplement: true,
+        title: "正在补评正文",
+        text: "正在核对前次修订与必保设定。逐项核对情绪与爽点的本版引文。",
+        running: true,
+      };
+      await page.reload();
+      await expect(busy).toBeDisabled();
+      await expect(panel).toContainText("正在核对前次修订与必保设定");
+      data.writingNotice = {
+        stage: "script",
+        scriptSupplement: true,
+        retryReview: "正文",
+        title: "第 1 集正文补评未完成",
+        text: "正文补评没有明确核对前次修订与必保设定，也没有列出本稿待改问题。原稿和上次审核已保留，请重试补评。未自动重发，请核对用量后手动重试。",
+        request: { ...action, jobId: "recheck-failed", version: 27 },
+      };
+      await page.reload();
+      await expect(
+        panel.getByRole("button", { name: "重试补评正文并继续写作" })
+      ).toBeInViewport();
+      await expect(submit).toHaveCount(0);
+      await expect(panel).not.toContainText("修订骨架");
       expect(posts).toBe(1);
     }
   );

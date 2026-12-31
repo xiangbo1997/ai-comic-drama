@@ -214,6 +214,10 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
   const fields = jsonObject(snapshot);
   const guidance = jsonObject(fields.directorGuidance ?? null);
   return {
+    priorRepairReviewId:
+      typeof fields.priorRepairReviewId === "string"
+        ? fields.priorRepairReviewId
+        : undefined,
     scriptSupplement:
       fields.directorContinuation === true &&
       fields.auto === true &&
@@ -438,6 +442,8 @@ const jobSnapshot = ({
   ...writingJobSkills(snapshot),
   ...(readWritingRevisionJob(snapshot ?? null).scriptSupplement && {
     scriptSupplement: true,
+    scriptSupplementDimensions: readWritingRevisionJob(snapshot ?? null)
+      .scriptSupplement,
   }),
   ...(jsonObject(snapshot ?? null).confirmRequirements === true
     ? { confirmRequirements: true }
@@ -725,6 +731,73 @@ function candidateRepairSource(
     candidateId: candidate.revisionId,
     candidateReviewId: report.id,
   };
+}
+
+// 旧报告未持久化逐项复核。核对本集的修订任务和实际采用的上一版审核，不能仅凭摘要恢复委托。
+async function verifiedScriptRepairReviewId(
+  db: WritingTransaction | PrismaClient,
+  workspaceId: string,
+  userId: string,
+  target: WritingArtifactSnapshot,
+  revision: { jobId: string | null; inputManifest: Prisma.JsonValue }
+) {
+  const manifest = jsonObject(revision.inputManifest);
+  if (
+    !revision.jobId ||
+    revision.jobId !== manifest.jobId ||
+    manifest.action !== "revise" ||
+    manifest.directRepair !== true ||
+    typeof manifest.baseReviewId !== "string" ||
+    typeof manifest.targetRevisionId !== "string" ||
+    manifest.targetRevisionId === target.revisionId
+  )
+    return;
+  const source = await db.writingJob.findFirst({
+    where: {
+      id: revision.jobId,
+      workspaceId,
+      userId,
+      action: "revise",
+      artifactKind: "script",
+      unitKey: target.unitKey,
+      status: "SUCCEEDED",
+      targetRevisionId: manifest.targetRevisionId,
+      resultRevisionId: target.revisionId,
+      dependenciesHash: target.dependenciesHash,
+    },
+    select: { snapshot: true },
+  });
+  if (
+    !source ||
+    readWritingRevisionJob(source.snapshot).reviewId !== manifest.baseReviewId
+  )
+    return;
+  const previous = await db.writingReview.findFirst({
+    where: {
+      id: manifest.baseReviewId,
+      revisionId: manifest.targetRevisionId,
+      revision: { artifactId: target.id },
+    },
+    include: {
+      revision: {
+        select: { number: true, contentHash: true, dependenciesHash: true },
+      },
+    },
+  });
+  if (
+    !previous ||
+    previous.contentHash !== previous.revision.contentHash ||
+    previous.dependenciesHash !== previous.revision.dependenciesHash ||
+    previous.dependenciesHash !== target.dependenciesHash
+  )
+    return;
+  const prior = reviewSnapshot(previous);
+  if (
+    prior.action === "review" &&
+    prior.quality?.revisionId === manifest.targetRevisionId &&
+    prior.quality.version === previous.revision.number
+  )
+    return previous.id;
 }
 
 export async function snapshotWritingWorkspace(
@@ -1156,7 +1229,25 @@ export async function snapshotWritingWorkspace(
       const episodes = projection.units
         .filter((u) => target.unitKey === "global" || u.key === target.unitKey)
         .map((u) => u.order);
-      const missing = directorScriptMissingDimensions(target, episodes);
+      const revision =
+        target.kind === "script" &&
+        (report.status === "unknown" || report.status === "needs_review")
+          ? w.artifacts.find((a) => a.currentRevisionId === target.revisionId)
+              ?.currentRevision
+          : undefined;
+      const repaired =
+        revision && jsonObject(revision.inputManifest).action === "revise";
+      const priorRepairReviewId = repaired
+        ? await verifiedScriptRepairReviewId(db, id, userId, target, revision)
+        : undefined;
+      const missing =
+        repaired && !priorRepairReviewId
+          ? []
+          : directorScriptMissingDimensions(
+              target,
+              episodes,
+              !!priorRepairReviewId
+            );
       if (
         missing.length &&
         !projection.jobs.some((job) => job.status === "UNKNOWN") &&
@@ -1180,6 +1271,7 @@ export async function snapshotWritingWorkspace(
           revisionId: target.revisionId,
           reviewId: report.id,
           dimensions: missing,
+          ...(priorRepairReviewId && { priorRepairReviewId }),
           requiredBudget:
             writingWorkflowSnapshot(projection).settings.storyBrief
               ?.dialogueMode === "silent"
@@ -3850,6 +3942,7 @@ export async function enqueueWritingJob(
         ...(supplement && {
           scriptSupplement: supplement.dimensions,
           supplementSourceJobId: supplement.jobId,
+          priorRepairReviewId: supplement.priorRepairReviewId,
           baseReviewId: supplement.reviewId,
         }),
         ...(directorGuidance && { directorGuidance }),
