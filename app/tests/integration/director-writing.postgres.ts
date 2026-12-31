@@ -1,6 +1,8 @@
 import { stableHash } from "@/lib/stable-hash";
 import { writingEpisodeKeys } from "@/services/screenplay/episode-keys";
 import { storyboardReviewStep } from "@/services/creation-conversation-production";
+import { acceptWritingScript } from "@/services/screenplay/store";
+import { prepareScreenplayStoryboard } from "@/services/screenplay/storyboard";
 import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
 import type { QualityReviewOutput } from "@/lib/screenplay/quality-review";
 import { randomUUID } from "node:crypto";
@@ -1361,7 +1363,10 @@ it.each([
         inputManifest: writingJson({ ...manifest, baseReviewId: current.id }),
       },
     });
-    expect((await state()).directorScriptSupplement).toBeUndefined();
+    // 来源核实不了时仍可补评，但不把别的报告当作上次意见。
+    expect(
+      (await state()).directorScriptSupplement?.priorRepairReviewId
+    ).toBeUndefined();
     await prisma.writingRevision.update({
       where: { id: revisionId },
       data: { inputManifest: writingJson(manifest) },
@@ -1386,7 +1391,10 @@ it.each([
     targetRevisionId: revisionId,
   });
   if (retry) {
-    const contradictory = recheck("矛盾");
+    const empty = JSON.parse(recheck("矛盾"));
+    for (const d of empty.dimensions) d.evidence = [];
+    for (const i of empty.issues) i.evidence = [];
+    const contradictory = JSON.stringify(empty);
     classify.mockResolvedValueOnce(contradictory);
     await runOneWritingJob(userId);
     const held = await state();
@@ -1477,6 +1485,240 @@ it.each([
     expect((await state()).status).toBe("completed");
   }
 });
+
+it("米缸里的红袋：补评后仍只说有问题却指不出哪一处，记为提醒并走到终审", async () => {
+  const { userId, state, revised, recheck, quote } =
+    await reviseAfterScriptSupplement();
+  classify.mockResolvedValueOnce(recheck("矛盾"));
+  await runOneWritingJob(userId);
+  expect((await state()).activeJob).toMatchObject({
+    action: "review",
+    scriptSupplement: true,
+  });
+  classify.mockResolvedValueOnce(recheck("矛盾"));
+  for (const excerpt of [quote, "你还愿意修吗？"])
+    classify.mockResolvedValueOnce(
+      JSON.stringify({
+        conflict: "修表",
+        answer: "姐姐请妹妹修表",
+        quote: excerpt,
+        fix: "",
+      })
+    );
+  await runOneWritingJob(userId);
+  const checked = await state();
+  const script = checked.artifacts.find((a) => a.kind === "script")!;
+  expect(script).toMatchObject({
+    revisionId: revised.revisionId,
+    text: revised.text,
+    review: { status: "pass" },
+  });
+  expect(script.review!.issues).toContainEqual(
+    expect.objectContaining({
+      id: "recheck-previousIssues",
+      status: "VERIFY_REQUIRED",
+      severity: "suggestion",
+    })
+  );
+  expect(await drain(userId, state)).toEqual(["final_review:plan"]);
+  expect((await state()).status).toBe("completed");
+});
+
+it("停在正文待核对时有主按钮，采用这一版后能打开分镜，重放和旧版本不能再采用", async () => {
+  const { userId, id, thread, state, read, send, revised, checking, recheck } =
+    await reviseAfterScriptSupplement();
+  await prisma.writingWorkspace.update({
+    where: { id },
+    data: { budgetLimit: checking.budgetUsed + 1 },
+  });
+  classify.mockResolvedValueOnce(recheck("矛盾"));
+  await runOneWritingJob(userId);
+  const stopped = await state();
+  expect(stopped.activeJob).toBeNull();
+  await expect(
+    prepareScreenplayStoryboard(userId, id, revised.unitKey, revised.revisionId)
+  ).rejects.toThrow("审核通过");
+  const notice = (await read()).writingNotice!;
+  expect(notice.request).toBeUndefined();
+  expect(notice.options?.map((o) => o.label)).toEqual([
+    "去调整文字额度",
+    "就用这一版，去拆分镜",
+  ]);
+  const accept = notice.options![1].request!;
+  // 作者先点过“拆成分镜”并被拦住，这时仍可直接采用。
+  const last = await prisma.generationTask.findFirstOrThrow({
+    where: { input: { path: ["thread"], equals: thread }, status: "COMPLETED" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+  await prisma.generationTask.update({
+    where: { id: last.id },
+    data: {
+      output: writingJson({
+        ...(last.output as object),
+        receipt: {
+          text: "当前正文审核后需修订。",
+          clipQuestion: {
+            episode: 1,
+            sourceId: revised.revisionId,
+            suggested: 15,
+          },
+          scriptReview: {
+            state: "blocked",
+            workspaceId: id,
+            version: stopped.version,
+          },
+        },
+      }),
+    },
+  });
+  const calls = classify.mock.calls.length;
+  await send({
+    message: writingRequestMessages.use_script,
+    writingRequest: accept,
+  });
+  const latest = await read();
+  expect(classify.mock.calls.length).toBe(calls);
+  expect(latest.turns.at(-1)?.receipt).toMatchObject({
+    clipQuestion: { episode: 1, sourceId: revised.revisionId },
+  });
+  expect(latest.turns.at(-1)?.receipt?.scriptReview).toBeUndefined();
+  const accepted = await state();
+  const script = accepted.artifacts.find((a) => a.kind === "script")!;
+  expect(script).toMatchObject({
+    revisionId: revised.revisionId,
+    text: revised.text,
+    review: {
+      status: "pass",
+      editorialReviewer: { type: "human", name: "作者采用本版" },
+    },
+  });
+  expect(accepted.budgetUsed).toBe(stopped.budgetUsed);
+  expect(
+    await prisma.writingReview.count({
+      where: { revisionId: revised.revisionId },
+    })
+  ).toBe(2);
+  await expect(
+    prepareScreenplayStoryboard(userId, id, revised.unitKey, revised.revisionId)
+  ).resolves.toBeTruthy();
+  await expect(
+    acceptWritingScript(userId, id, {
+      revisionId: accept.revisionId!,
+      reviewId: accept.reviewId,
+      expectedVersion: stopped.version,
+    })
+  ).rejects.toThrow();
+});
+
+it("终审指出正文里的具体问题时，主按钮改正文、复审，再终审到完成", async () => {
+  const { userId, state, read, send, revised, recheck, quote } =
+    await reviseAfterScriptSupplement();
+  const readings = () => {
+    for (const excerpt of [quote, "你还愿意修吗？"])
+      classify.mockResolvedValueOnce(
+        JSON.stringify({
+          conflict: "修表",
+          answer: "姐姐请妹妹修表",
+          quote: excerpt,
+          fix: "",
+        })
+      );
+  };
+  classify.mockResolvedValueOnce(recheck("矛盾"));
+  await runOneWritingJob(userId);
+  classify.mockResolvedValueOnce(recheck("通过"));
+  readings();
+  await runOneWritingJob(userId);
+  expect((await state()).activeJob?.action).toBe("final_review");
+  const final = JSON.parse(recheck("有缺陷"));
+  delete final.recheck;
+  classify.mockResolvedValueOnce(JSON.stringify(final));
+  await runOneWritingJob(userId);
+  const stopped = await state();
+  expect(stopped.activeJob).toBeNull();
+  expect(stopped.finalReview?.status).toBe("needs_review");
+  const notice = (await read()).writingNotice!;
+  expect(notice.request).toBeUndefined();
+  expect(notice.options?.[0]).toMatchObject({
+    label: "自动修好并继续",
+    request: { action: "fix", revisionId: revised.revisionId },
+  });
+  await send({
+    message: writingRequestMessages.fix,
+    writingRequest: notice.options![0].request,
+  });
+  expect((await state()).activeJob).toMatchObject({
+    action: "revise",
+    artifactKind: "script",
+  });
+  const calls = classify.mock.calls.length;
+  classify.mockResolvedValueOnce(
+    JSON.stringify({
+      ...revised.content,
+      text: revised.text.replace("妹妹转动发条。", "妹妹接过表，转动发条。"),
+    })
+  );
+  await runOneWritingJob(userId);
+  expect(JSON.stringify(classify.mock.calls[calls])).toContain(
+    "转发条前先接表"
+  );
+  const fixed = await state();
+  const script = fixed.artifacts.find((a) => a.kind === "script")!;
+  expect(script.text, fixed.error ?? "").toContain("妹妹接过表");
+  expect(fixed.activeJob?.action).toBe("review");
+});
+
+it.each(["具体问题", "说不清"] as const)(
+  "自动修改次数用完后，%s 也有主按钮能继续到终审",
+  async (kind) => {
+    const { userId, state, read, send, revised, recheck, source } =
+      await reviseAfterScriptSupplement();
+    const concrete = kind === "具体问题";
+    await prisma.writingRevision.update({
+      where: { id: revised.revisionId },
+      data: {
+        inputManifest: writingJson({
+          ...(source.inputManifest as Record<string, unknown>),
+          automaticRevisionDepth: 3,
+        }),
+      },
+    });
+    classify.mockResolvedValueOnce(recheck(concrete ? "有缺陷" : "矛盾"));
+    await runOneWritingJob(userId);
+    if (!concrete) {
+      // 旧版部署时已经用掉这一版的补评机会。
+      const queued = await state();
+      await prisma.writingJob.update({
+        where: { id: queued.activeJob!.id },
+        data: { status: "CANCELLED", createdAt: new Date(0) },
+      });
+      await prisma.writingWorkspace.update({
+        where: { id: queued.id },
+        data: { activeJobId: null, status: "needs_review" },
+      });
+    }
+    const stopped = await state();
+    expect(stopped.activeJob).toBeNull();
+    const notice = (await read()).writingNotice!;
+    expect(notice.request).toBeUndefined();
+    const [primary, second] = notice.options!;
+    expect(primary.label).toBe(concrete ? "自动修好并继续" : "重新审核并继续");
+    expect(second.label).toBe("就用这一版，去拆分镜");
+    if (concrete) {
+      expect(notice.text).toContain("停在");
+      expect(notice.text).toContain("怎么改：转发条前先接表");
+    }
+    await send({
+      message: writingRequestMessages[primary.request!.action],
+      writingRequest: primary.request,
+    });
+    expect((await state()).activeJob).toMatchObject({
+      action: concrete ? "revise" : "review",
+      artifactKind: "script",
+      targetRevisionId: revised.revisionId,
+    });
+  }
+);
 
 it.each(["plan", "outline", "beats"] as const)(
   "旧版 %s 回执恢复与修订原子提交，按本轮委托继续，不重审原稿",

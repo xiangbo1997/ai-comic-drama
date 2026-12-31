@@ -180,7 +180,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2026-12-31-v28";
+export const WRITING_PROMPT_VERSION = "screenplay-2026-12-31-v29";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -2629,16 +2629,15 @@ export function readWritingReviewResponse(
       response,
       ["script_recheck_incomplete"]
     );
-  // 补评的复核结论仍然矛盾时，保留原报告和调用回执，只有作者明确重试才再次调用。
+  // 整份补评没有一句本集原文时，保留原报告和调用回执，只有作者明确重试才再次调用。
   if (
     ctx.action === "review" &&
     ctx.artifactKind === "script" &&
     ctx.scriptSupplement?.length &&
-    ctx.priorRepairReview?.quality &&
-    scriptRecheckIncomplete(review)
+    scriptRecheckIncomplete(review as WritingReview)
   )
     throw new WritingGenerationError(
-      "正文补评没有明确核对前次修订与必保设定，也没有列出本稿待改问题。原稿和上次审核已保留，请重试补评。",
+      "正文补评没有引用本集的任何一句原文，不能当作审过。原稿和上次审核已保留，请重试补评。",
       response,
       ["script_recheck_incomplete"]
     );

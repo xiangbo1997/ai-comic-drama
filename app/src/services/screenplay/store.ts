@@ -1,6 +1,10 @@
 import { readWritingStop } from "@/lib/screenplay/stop-reason";
 import { recordWritingStop } from "./stop-record";
 import {
+  AUTHOR_ACCEPTED,
+  acceptableScript,
+} from "@/lib/screenplay/writing-options";
+import {
   selectWritingSkills,
   skillVersions,
   type SkillUse,
@@ -1263,14 +1267,8 @@ export async function snapshotWritingWorkspace(
       const priorRepairReviewId = repaired
         ? await verifiedScriptRepairReviewId(db, id, userId, target, revision)
         : undefined;
-      const missing =
-        repaired && !priorRepairReviewId
-          ? []
-          : directorScriptMissingDimensions(
-              target,
-              episodes,
-              !!priorRepairReviewId
-            );
+      // 来源核实不了时照样补评，只是不对照上次意见。
+      const missing = directorScriptMissingDimensions(target, episodes);
       if (
         missing.length &&
         !projection.jobs.some((job) => job.status === "UNKNOWN") &&
@@ -3976,7 +3974,12 @@ export async function enqueueWritingJob(
     !(
       revisionInstruction?.trim() &&
       request.artifactKind === "script" &&
-      (request.preserveScript || request.handoffOptimization)
+      (request.preserveScript ||
+        request.handoffOptimization ||
+        // 作者在停下的进度卡点了“自动修好并继续”，要求由服务端按审核意见整理。
+        (request.auto &&
+          request.directorContinuation &&
+          snapshot.origin === "creation_agent"))
     ) &&
     !issues.some((issue) => issue.actionable)
   )
@@ -5462,6 +5465,91 @@ export async function saveRecheckedReview(
     },
   });
   return report;
+}
+
+/**
+ * 作者决定直接采用当前正文。不调用模型，不改稿，原报告保留。
+ * 另存一份标明由作者采用的记录，意见降为提醒，供分镜和终审按已通过的正文处理。
+ */
+export async function acceptWritingScript(
+  userId: string,
+  id: string,
+  input: { revisionId: string; reviewId?: string; expectedVersion: number }
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      const w = await lockWritingWorkspace(tx, userId, id);
+      checkVersion(w.version, input.expectedVersion);
+      const draft = await snapshotWritingWorkspace(tx, userId, id);
+      const target = acceptableScript(draft);
+      if (
+        w.activeJobId ||
+        !target ||
+        target.revisionId !== input.revisionId ||
+        target.review?.id !== input.reviewId
+      )
+        throw new WritingStoreError("正文或审核已变化，请刷新后再决定。");
+      const prior = writingReviewMatchesArtifact(target)
+        ? target.review
+        : undefined;
+      const createdAt = new Date(
+        Math.max(Date.now(), Date.parse(prior?.createdAt ?? "") + 1 || 0)
+      );
+      const {
+        id: sourceReviewId,
+        readthroughPending: _,
+        ...report
+      } = prior ?? ({} as Partial<WritingReview>);
+      await tx.writingReview.create({
+        data: {
+          revisionId: target.revisionId,
+          contentHash: target.contentHash,
+          dependenciesHash: target.dependenciesHash,
+          createdAt,
+          status: "pass",
+          report: writingJson({
+            model: AUTHOR_ACCEPTED,
+            readManifest: [],
+            ...report,
+            action: "review",
+            status: "pass",
+            contentHash: target.contentHash,
+            dependenciesHash: target.dependenciesHash,
+            createdAt: createdAt.toISOString(),
+            ...(sourceReviewId && { sourceReviewId }),
+            editorialReviewer: { type: "human", name: AUTHOR_ACCEPTED },
+            summary: [
+              report.summary,
+              "作者决定采用本版。原审核意见保留为提醒，不代表审核已通过。",
+            ]
+              .filter(Boolean)
+              .join("\n"),
+            dimensions: report.dimensions ?? [],
+            issues: (report.issues ?? []).map((issue) => ({
+              ...issue,
+              severity: "suggestion",
+            })),
+            ...(report.quality && {
+              quality: {
+                ...report.quality,
+                nextStage: "ready_with_verification",
+              },
+            }),
+          }),
+        },
+      });
+      await tx.writingWorkspace.update({
+        where: { id },
+        data: {
+          version: { increment: 1 },
+          status: "needs_review",
+          error: null,
+        },
+      });
+      return target;
+    },
+    { timeout: 20000 }
+  );
 }
 
 // 由原会话明确委托，锁内再校验。保留原调用、回执和预算，恢复失败绝不转为付费重试。

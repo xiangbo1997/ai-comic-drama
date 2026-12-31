@@ -1002,3 +1002,81 @@ for (const width of [375, 1440])
       expect(attempts).toBe(1);
     }
   );
+
+for (const width of [375, 1440]) {
+  test(
+    width + "px 正文停下时写清原因，有主按钮，也能直接采用去拆分镜",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      const { data } = scriptHandoff();
+      const bound = {
+        runId: "project",
+        workspaceId: "draft",
+        version: 25,
+        revisionId: "script-4",
+        reviewId: "review-4",
+      };
+      // 先点过“拆成分镜”被拦住，进度卡的按钮仍然可用。
+      data.turns = [
+        {
+          id: "board",
+          message: "请按当前正文拆成分镜。",
+          status: "ready",
+          receipt: {
+            text: "第 1 集 · 当前正文审核后需修订。",
+            clipQuestion: { episode: 1, sourceId: "script-4", suggested: 15 },
+            scriptReview: {
+              state: "blocked",
+              workspaceId: "draft",
+              version: 25,
+            },
+          },
+        },
+      ];
+      data.writingNotice = {
+        stage: "script",
+        title: "正文待核对",
+        text: "停在第 1 集 1-3 堂屋：红袋在谁手里没交代\n怎么改：补一句老太太松手",
+        options: [
+          {
+            label: "自动修好并继续",
+            hint: "按这条意见修改，再自动复审，原稿保留。各用 1 次文字调用。",
+            request: { ...bound, action: "fix" },
+          },
+          {
+            label: "就用这一版，去拆分镜",
+            hint: "不改稿，不用文字调用。审核意见保留为提醒。",
+            request: { ...bound, action: "use_script", episode: 1 },
+          },
+        ],
+      };
+      const sent: unknown[] = [];
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          if (route.request().method() === "POST")
+            sent.push(route.request().postDataJSON().writingRequest);
+          return route.fulfill({
+            json: route.request().method() === "GET" ? data : { ok: true },
+          });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const panel = page.getByRole("region", { name: "剧本进度与选择" });
+      const fix = panel.getByRole("button", { name: "自动修好并继续" });
+      const use = panel.getByRole("button", { name: "就用这一版，去拆分镜" });
+      await expect(panel).toContainText("怎么改：补一句老太太松手");
+      await expect(fix).toBeInViewport();
+      await expect(use).toBeInViewport();
+      await expect(fix).toHaveAccessibleDescription(/原稿保留/);
+      if (process.env.SHOT_DIR)
+        await page.screenshot({
+          path: `${process.env.SHOT_DIR}/options-${width}.png`,
+        });
+      await use.click();
+      await expect
+        .poll(() => sent)
+        .toEqual([{ ...bound, action: "use_script", episode: 1 }]);
+    }
+  );
+}
