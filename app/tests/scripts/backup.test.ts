@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, expect, it } from "vitest";
-// @ts-expect-error 纯 JS 脚本，没有类型声明
 import { backupObjects } from "../../scripts/backup-objects.mjs";
 
 let root = "";
