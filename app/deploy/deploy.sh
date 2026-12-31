@@ -118,17 +118,20 @@ node scripts/fetch-bgm.mjs
 echo "--- next build"
 pnpm build
 
-# 视频任务由资产服务执行，必须与网页使用相同的提示词编译器。
-worker=ai-comic-asset-worker.service
-if systemctl is-active --quiet "$worker"; then
-  pnpm build:asset-worker
-  node --env-file=.env.local build/asset-worker.cjs --check
-  systemctl restart "$worker"
-  systemctl is-active --quiet "$worker"
-elif systemctl cat "$worker" >/dev/null 2>&1; then
-  echo "资产服务未运行，不能确认视频任务执行版本，请先检查服务状态。" >&2
-  exit 1
-fi
+# 写作、出图和视频由后台服务执行，必须与网页使用同一次构建。
+for name in screenplay-worker asset-worker; do
+  worker="ai-comic-${name}.service"
+  if systemctl is-active --quiet "$worker"; then
+    echo "--- build and restart ${worker}"
+    pnpm "build:${name}"
+    node --env-file=.env.local "build/${name}.cjs" --check
+    systemctl restart "$worker"
+    systemctl is-active --quiet "$worker"
+  elif systemctl cat "$worker" >/dev/null 2>&1; then
+    echo "${worker} 未运行，不能确认后台执行版本，请先检查服务状态。" >&2
+    exit 1
+  fi
+done
 
 echo "--- restart ${SERVICE}"
 systemctl restart "${SERVICE}"
