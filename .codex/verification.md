@@ -5107,3 +5107,10 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 ## 2026-12-31 正文审核回执矛盾修复（收尾中）
 - 已完成回执分类、正文审核卡片、创作 Agent 提示和制作核验锚点的实现，以及 presentation/contracts 回归用例。
 - 之前已通过全量 Vitest、类型检查、定向 ESLint、Prettier、生产构建和两个 worker 自检。本轮在提交前还需复跑关键静态检查并记录提交、部署及健康检查结果。
+
+## 2026-12-31 最新 develop 拉取、合并、构建与发布
+- Git 已从 `00e95e0` 快进到远端 `1807d26`，本轮修复提交为 `6d577a3f41605dac919c7e7a152ebc01c06204f6`，已推送 `origin/develop`。
+- 定向 Vitest 5 个文件 274/274，通过 TypeScript、定向 ESLint、全项目 Prettier 和 `git diff --check`。独立生产构建在提高 Node 堆上限并加载 `.env.local` 后通过，Next.js 110/110 页面，BUILD_ID `FosoqrwgvIAayCGGdiLMj`。12 条动态文件追踪警告为既有警告。
+- 发布前和发布后只读队列均为空。剧本 worker、素材 worker `--check` 通过且 `noSubmissions=true`。
+- 发布回退包 `/backup/ai-comic-6d577a3-before-20261231T151903Z`。内网与公网 `/api/health` 均 HTTP 200、`ok=true`、commit 为 `6d577a3f41605dac919c7e7a152ebc01c06204f6`。首页 HTTP 200，Web、剧本 worker、素材 worker active，`NRestarts=0`，最近错误日志为空。
+- 本轮只发布代码和文档，没有修改正式作品，没有替作者重试模型调用或消费预算。浏览器真实会话仍需作者刷新后自行确认入口文案。

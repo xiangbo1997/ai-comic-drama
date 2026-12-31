@@ -3987,3 +3987,10 @@ P0 接入分镜与画板、提交和重试预检，保存版本化连戏证据�
 - 只读复核《米缸里的红袋》正文第 4 版和当前审核。正文报告实际只有读演与制作待核，复审字段却保留 `previousIssues=issues`，且没有当前正文 `FIX_REQUIRED` 定位，页面因此误显示“修复后仍有未解决的问题”。原稿、审核历史、预算和任务记录保持不变。
 - 已将该矛盾分流为“审核回执待复核”，仅有读演/制作待核时显示对应核验状态。创作 Agent 提供重新审核当前正文入口，不自动改稿或重发模型调用。制作面板明确竖屏试拍与安全排练不能由素材核对替代。
 - 已补充 presentation、contracts、WritingReviewPanel、WritingArtifactEditor、EpisodeProductionPanel、creation-conversation 及对应回归测试。下一步完成最终检查、提交推送和生产发布，失败时保留上一版回退包。
+
+## 2026-12-31 develop 1807d26 + 6d577a3 拉取合并构建替换
+- `git fetch origin develop` 发现远端已从 `00e95e0` 快进到 `1807d26`，先暂存本轮未提交修改，`git merge --ff-only origin/develop` 后恢复修改，再提交 `6d577a3f41605dac919c7e7a152ebc01c06204f6` 并推送 `origin/develop`。
+- 最新源码定向回归 5 个文件共 274 项通过，TypeScript、定向 ESLint、全项目 Prettier 和 `git diff --check` 通过。独立生产构建首次受 Node 默认堆上限影响 OOM，未触碰线上。提高构建堆上限并加载服务器同一 `.env.local` 后重跑成功，Next.js 生成 110 个页面，构建 ID `FosoqrwgvIAayCGGdiLMj`。保留项目已有 12 条动态文件跟踪警告。
+- 发布前只读检查 `WritingJob` 的 `QUEUED/RUNNING` 与 `GenerationTask` 的 `PENDING/PROCESSING` 均为空。剧本和素材 worker 自检均 `ok=true`、`noSubmissions=true`。
+- 按本机 systemd 布局停止三项服务，保存旧构建和健康回执到 `/backup/ai-comic-6d577a3-before-20261231T151903Z`，替换 Web `.next`、两个 worker 构建和 `.git-commit` 后启动。内网与公网健康均返回提交 `6d577a3f41605dac919c7e7a152ebc01c06204f6`，首页 HTTP 200，三项服务 active，`NRestarts=0`，发布后错误日志为空。
+- 发布后 worker 自检仍为 `noSubmissions=true`，队列只读复核仍为空。未修改正式作品、预算、审核历史，未代作者重试或调用模型。

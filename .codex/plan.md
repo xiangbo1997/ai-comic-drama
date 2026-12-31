@@ -3614,4 +3614,4 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 ## 2026-12-31 正文审核回执矛盾收尾与发布
 - [x] 保留正文、审核历史和预算，修正复审字段矛盾在页面与创作 Agent 中的分流，避免误导为正文必须修稿。
 - [x] 增加回归用例，覆盖仅读演/制作待核、真实正文问题和 `previousIssues=issues` 无当前定位三种情况。
-- [ ] 完成最终静态检查、提交推送、生产切换及发布后健康核对。
+- [x] 完成最终静态检查、提交推送、生产切换及发布后健康核对。
