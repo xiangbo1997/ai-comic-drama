@@ -218,6 +218,29 @@ test("恢复单张自动保存时保留其它角色的多候选", async ({ page 
   const singleReady = new Promise<void>((resolve) => {
     releaseSingle = resolve;
   });
+  // 保存后页面会重新读取列表，列表要带上已保存的图
+  await page.route("**/api/characters?*", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: "hero",
+            name: "测试角色",
+            referenceImages: ["/portrait.svg"],
+            canonicalImageUrl: "/portrait.svg",
+            tags: [],
+          },
+          {
+            id: "empty",
+            name: "无图角色",
+            referenceImages: saved ? ["/portrait.svg"] : [],
+            tags: [],
+          },
+        ],
+        nextCursor: null,
+      },
+    })
+  );
   await page.route("**/api/characters/reference-generations", (route) =>
     route.fulfill({
       json: {
