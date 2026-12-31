@@ -54,6 +54,10 @@ jobs:
         working-directory: ./app
         run: pnpm format:check
 
+      - name: Module docs check
+        working-directory: ./app
+        run: pnpm docs:check
+
       # 视频审核、成片导出等测试会真实调用 ffmpeg / ffprobe
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -153,7 +157,7 @@ jobs:
 
       - name: Push schema to database
         working-directory: ./app
-        run: npx prisma db push
+        run: pnpm db:push
 
       - name: Install Playwright browser
         working-directory: ./app

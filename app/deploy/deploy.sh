@@ -104,9 +104,9 @@ echo "--- pnpm install"
 pnpm install --frozen-lockfile
 
 if [ "$SCHEMA_CHANGED" = "1" ]; then
-  echo "--- prisma db push（schema 有变更）"
-  # 服务器用 db push 部署（无 migrate 历史）
-  npx prisma db push
+  echo "--- 同步数据库结构（schema 有变更）"
+  # 服务器用 db push 部署（无 migrate 历史）；db:push 会接着执行补充 SQL
+  pnpm db:push
 fi
 
 echo "--- prisma generate"
@@ -118,17 +118,21 @@ node scripts/fetch-bgm.mjs
 echo "--- next build"
 pnpm build
 
-# 视频任务由资产服务执行，必须与网页使用相同的提示词编译器。
-worker=ai-comic-asset-worker.service
-if systemctl is-active --quiet "$worker"; then
-  pnpm build:asset-worker
-  node --env-file=.env.local build/asset-worker.cjs --check
-  systemctl restart "$worker"
-  systemctl is-active --quiet "$worker"
-elif systemctl cat "$worker" >/dev/null 2>&1; then
-  echo "资产服务未运行，不能确认视频任务执行版本，请先检查服务状态。" >&2
-  exit 1
-fi
+# 视频、资产和剧本任务由后台服务执行，必须与网页使用同一份源码。
+# 未安装的服务跳过；已安装却没在运行的，先排障再发布，避免误报发布成功。
+for name in asset screenplay; do
+  worker="ai-comic-${name}-worker.service"
+  if systemctl is-active --quiet "$worker"; then
+    echo "--- rebuild ${worker}"
+    pnpm "build:${name}-worker"
+    node --env-file=.env.local "build/${name}-worker.cjs" --check
+    systemctl restart "$worker"
+    systemctl is-active --quiet "$worker"
+  elif systemctl cat "$worker" >/dev/null 2>&1; then
+    echo "${worker} 未运行，不能确认后台任务的执行版本，请先检查服务状态。" >&2
+    exit 1
+  fi
+done
 
 echo "--- restart ${SERVICE}"
 systemctl restart "${SERVICE}"

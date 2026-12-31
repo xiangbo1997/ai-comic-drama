@@ -118,7 +118,7 @@ graph TD
 
 ## 测试与质量
 
-- 无单测；敏感逻辑（`encryption.ts`）建议补测。
+- 单元测试在 `app/tests/lib/` 和 `app/tests/`，新增纯函数要带测试。
 - `ENCRYPTION_KEY` 校验在启动时抛错；缺失立即发现。
 
 ## 扩展点 / 常见坑
