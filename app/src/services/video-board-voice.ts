@@ -19,6 +19,7 @@ import {
   privateDerivedFilePath,
   savePrivateDerivedFile,
 } from "@/services/assets/derived-media";
+import { unknownResultNotice } from "@/lib/billing";
 import { WritingHttpError } from "@/services/screenplay/errors";
 import { readVideoBoardResult } from "./video-board-generation";
 import {
@@ -55,12 +56,16 @@ type VoiceJob = {
   error: string | null;
   resultId: string | null;
   leaseToken: string | null;
+  updatedAt: Date;
 };
 const jobView = (job: VoiceJob) => ({
   id: job.id,
   sourceResultId: job.sourceResultId,
   status: job.status,
-  error: job.error ?? undefined,
+  error:
+    job.status === "UNKNOWN"
+      ? `${job.error ?? "配音结果不明。"}${unknownResultNotice(job.updatedAt)}`
+      : (job.error ?? undefined),
   resultId: job.resultId ?? undefined,
 });
 const identity = (config: AIServiceConfig) =>

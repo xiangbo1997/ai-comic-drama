@@ -2590,8 +2590,7 @@ export function VideoBoardWorkspace({
                         {result.status === "UNKNOWN" &&
                           result.canResume === false && (
                             <p className="text-primary text-sm">
-                              尚未取得供应商任务
-                              ID，请先到原通道人工核对，不可自动重新下单。
+                              没有拿到供应商的任务编号，无法自动查询，不会重新下单。
                             </p>
                           )}
                         {result.error && (
