@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseLooseJSON } from "@/lib/json-repair";
 import { parseTraditionalScript } from "@/lib/timed-storyboard";
 import { isScriptSpeech, scriptPerformanceText } from "./repair-regression";
 
@@ -45,7 +46,7 @@ export function compareVote(
   response: string
 ) {
   try {
-    const vote = VoteZ.parse(JSON.parse(response));
+    const vote = VoteZ.parse(parseLooseJSON(response));
     if (pair.A.includes(vote.quoteA) && pair.B.includes(vote.quoteB))
       return vote;
   } catch {

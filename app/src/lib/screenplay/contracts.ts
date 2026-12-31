@@ -1603,6 +1603,34 @@ function writingCandidateArtifact(
   };
 }
 
+/** 创作 Agent 自动写作的作品正文已全部写完并审过，大纲和节拍也都写过，没有人工锁定。 */
+export function finishedDirectorScripts(
+  snapshot: Pick<
+    WritingSnapshot,
+    "origin" | "runMode" | "settings" | "units" | "artifacts"
+  >
+) {
+  return (
+    snapshot.origin === "creation_agent" &&
+    snapshot.runMode === "auto" &&
+    snapshot.units.length === writingUnitCount(snapshot.settings) &&
+    snapshot.units.every(({ key }) => {
+      const own = snapshot.artifacts.filter((a) => a.unitKey === key);
+      const script = own.find((a) => a.kind === "script");
+      return (
+        !!script?.revisionId &&
+        !!script.text.trim() &&
+        script.projectionStatus === "current" &&
+        // 作者导入、还没审过的正文，仍先补齐并核对大纲和节拍。
+        !!script.review &&
+        ["outline", "beats"].every((kind) =>
+          own.some((a) => a.kind === kind && a.revisionId)
+        ) &&
+        !own.some((a) => a.locked || a.confirmed)
+      );
+    })
+  );
+}
 export function nextWritingStep(
   snapshot: WritingSnapshot,
   scope?: WritingRunScope | null
@@ -1732,10 +1760,14 @@ export function nextWritingStep(
   }
   if (snapshot.units.length !== writingUnitCount(snapshot.settings))
     return null;
+  // 正文写成后以正文为准。大纲和节拍只是写正文的依据，过时或仍有意见都不再回头重写。
+  const scriptFirst =
+    !scope && !snapshot.runScope && finishedDirectorScripts(snapshot);
   for (const unit of [...snapshot.units]
     .filter((u) => !scope || scope.unitKeys.includes(u.key))
     .sort((a, b) => a.order - b.order))
     for (const kind of ["outline", "beats", "script"] as const) {
+      if (scriptFirst && kind !== "script") continue;
       const next = check(kind, unit.key);
       if (next !== undefined) return next;
     }

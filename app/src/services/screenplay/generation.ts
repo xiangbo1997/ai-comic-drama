@@ -40,6 +40,7 @@ import { resolveReviewEvidence } from "@/lib/screenplay/review-evidence";
 import { z } from "zod";
 import { chatCompletion } from "@/services/ai";
 import { isTruncatedOutputError } from "@/services/ai/errors";
+import { capTokens } from "@/lib/cap-tokens";
 import { parseLooseJSON } from "@/lib/json-repair";
 import { stableHash } from "@/lib/stable-hash";
 import {
@@ -757,7 +758,11 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
       // 过期规划的原文也可能含有上一版场面，不能从完整附件绕回分集上下文。
       if (
         ctx.unit &&
-        kind === "plan" &&
+        (kind === "plan" ||
+          // 正文写成后不再重写大纲和节拍，旧版也不能拿来判正文的对错。
+          (ctx.artifactKind === "script" &&
+            (kind === "outline" || kind === "beats") &&
+            ["review", "revise"].includes(ctx.action))) &&
         (upstream?.stale || upstream?.projectionStatus !== "current")
       )
         continue;
@@ -2705,24 +2710,34 @@ function restoreActionEvidence(
 }
 
 // 该入口没有上下文参数，禁止把整稿、剧情、另一路材料或先前的判断带给审查员。
-export function generateReadthrough(
+export async function generateReadthrough(
   check: ReadthroughCheck,
   config: AIServiceConfig
 ) {
-  return chatCompletion(
-    [
-      { role: "system", content: readthroughInstruction(check.channel) },
-      { role: "user", content: check.material },
-    ],
-    {
-      config,
-      temperature: 0.1,
-      maxTokens: Math.min(1200, config.maxOutputTokens ?? 1200),
-      timeoutMs: 120_000,
-      disableRetries: true,
-      redactObservability: true,
-    }
-  );
+  try {
+    return await chatCompletion(
+      [
+        { role: "system", content: readthroughInstruction(check.channel) },
+        { role: "user", content: check.material },
+      ],
+      {
+        config,
+        temperature: 0.1,
+        maxTokens: capTokens(config, 8000),
+        timeoutMs: 300_000,
+        disableRetries: true,
+        redactObservability: true,
+      }
+    );
+  } catch (error) {
+    // 被截断的报告已经收到，只重试这一路读演，不当作结果未知。
+    if (!isTruncatedOutputError(error)) throw error;
+    throw new WritingGenerationError(
+      "独立读演的报告不完整，请重试这一路。",
+      error.partialContent || "空回执",
+      ["invalid_readthrough"]
+    );
+  }
 }
 
 // 首次单集委托可以合并四份结构稿。只合并请求，不为未审核的稿件构造通过结论。
