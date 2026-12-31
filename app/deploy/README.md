@@ -43,7 +43,7 @@ DRY_RUN=1 bash app/deploy/deploy.sh
    能报出版本号的唯一来源。该文件被 `.gitignore` 忽略，不进版本库。
 1. `rsync -az --delete` 推送仓库（排除 `node_modules`、`.next`、`public/uploads`、`.env*` 等）
 2. 远端 `pnpm install --frozen-lockfile`
-3. `SCHEMA_CHANGED=1` 时 `npx prisma db push`（本服务器无 migrate 历史，用 db push 部署）
+3. `SCHEMA_CHANGED=1` 时 `pnpm db:push`（本服务器无 migrate 历史；该命令先执行 `prisma db push`，再执行补充 SQL。补充 SQL 管理的表登记在 `prisma/external-tables.ts`，`db push` 不会改动或删除它们）
 4. `pnpm db:generate` → `pnpm build`
 5. 剧本后台负责写作，资产后台负责出图和视频。发布时用同一份源码构建、自检并重启这两个后台，再重启 `ai-comic-drama.service`。已安装的后台若异常停止，应先排障。手动发布或回滚也需同步核对这三个程序。
 6. 轮询 `http://127.0.0.1:3100/api/health`，60s 内不健康即退出码非 0。若本机是 git 工作区，脚本还会把健康回执中的 `commit` 与本次同步的版本逐字核对，旧构建即使健康也会让发布失败。

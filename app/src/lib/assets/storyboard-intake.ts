@@ -3,6 +3,7 @@ import { ASSET_IMAGE_RATIOS, type AssetImageRatio } from "./image-options";
 import type { AssetKind } from "./types";
 import type { TimedEpisode } from "@/lib/timed-storyboard";
 import { assignVoices, voiceDisplayName } from "@/lib/voice-casting";
+import { voiceFamilyOf } from "@/lib/tts-voice";
 
 export function normalizeStoryboardAssetName(value: string) {
   return value.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
@@ -582,7 +583,7 @@ export function storyboardCandidateDefinition(
     ...(kind === "character" && voiceId
       ? {
           voiceId,
-          voiceProvider: "volcano",
+          voiceProvider: voiceFamilyOf(voiceId ?? ""),
           voiceName: voiceDisplayName(voiceId) ?? voiceId,
         }
       : {}),

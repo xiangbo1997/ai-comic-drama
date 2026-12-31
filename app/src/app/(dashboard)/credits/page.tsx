@@ -18,6 +18,7 @@ import {
 import { CurrentCreditsCard } from "./components/CurrentCreditsCard";
 import { CheckinCard } from "./components/CheckinCard";
 import { CreditTransactionsCard } from "./components/CreditTransactionsCard";
+import { MembershipCard } from "./components/MembershipCard";
 import { RecentOrdersCard } from "./components/RecentOrdersCard";
 import { InviteCard } from "./components/InviteCard";
 import { PurchaseSection } from "./components/PurchaseSection";
@@ -119,6 +120,7 @@ export default function CreditsPage() {
           queryClient.invalidateQueries({ queryKey: ["credits"] });
           queryClient.invalidateQueries({ queryKey: ["credit-transactions"] });
           queryClient.invalidateQueries({ queryKey: ["recent-orders"] });
+          queryClient.invalidateQueries({ queryKey: ["membership"] });
           toast.success(`支付成功！获得 ${order.credits} 积分`);
           return;
         }
@@ -185,6 +187,8 @@ export default function CreditsPage() {
         isLoading={creditsLoading}
         isError={creditsError}
       />
+
+      <MembershipCard />
 
       {/* Daily Checkin */}
       <CheckinCard

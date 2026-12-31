@@ -309,6 +309,7 @@ import {
   createGenerationJob,
   claimGenerationJob,
   assertGenerationOwnership,
+  recordGenerationModel,
 } from "./operation";
 import {
   GenerationJobError,
@@ -667,6 +668,7 @@ export async function submitVideoJob(
     let assetShotStarted = !!singleScene && !!assetInput;
     let producedVideoUrl: string | undefined;
     try {
+      await recordGenerationModel(task.id, assetVideoConfig ?? videoConfig);
       if (projectId && sceneId && assetInput && !singleScene) {
         await prisma.$transaction(async (tx) => {
           await lockAssetVideoInput(tx, projectId, sceneId, assetInput);

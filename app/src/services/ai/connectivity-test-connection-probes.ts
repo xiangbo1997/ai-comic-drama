@@ -9,6 +9,9 @@
 
 import type { TestResult } from "./connectivity-test-types";
 import { createKlingAuthorization, klingUrl } from "./providers/kling";
+import { lumaUrl } from "./providers/luma";
+import { minimaxUrl } from "./providers/minimax";
+import { fishAudioUrl } from "./providers/tts/fish-audio";
 import { safeFetch } from "@/lib/url-guard";
 
 // OpenAI 兼容接口测试（DeepSeek、OpenAI、硅基流动等）
@@ -128,22 +131,43 @@ export async function testRunway(apiKey: string): Promise<TestResult> {
   };
 }
 
-// Luma 测试
-export async function testLuma(apiKey: string): Promise<TestResult> {
-  const response = await fetch(
-    "https://api.lumalabs.ai/dream-machine/v1/generations",
-    {
-      headers: { Authorization: `Bearer ${apiKey}` },
+/** 官方接口的鉴权核对：不提交生成，错误正文截短。 */
+async function readProbe(
+  url: string,
+  apiKey: string
+): Promise<{ data?: unknown; failure?: TestResult }> {
+  const response = await safeFetch(url, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  if (response.ok)
+    return { data: await response.json().catch(() => undefined) };
+  const auth = response.status === 401 || response.status === 403;
+  return {
+    failure: {
+      success: false,
+      message: auth
+        ? `密钥无效或没有权限（HTTP ${response.status}）`
+        : `连接失败（HTTP ${response.status}）${(await response.text()).slice(0, 200)}`,
+      errorType: auth ? "auth" : "network",
+    },
+  };
+}
+
+// Luma：读取一条历史记录，不提交生成。
+export async function testLuma(
+  apiKey: string,
+  baseUrl = ""
+): Promise<TestResult> {
+  const { failure } = await readProbe(
+    lumaUrl(baseUrl, "/generations?limit=1"),
+    apiKey
+  );
+  return (
+    failure ?? {
+      success: true,
+      message: "密钥有效；尚未验证实际生成。",
     }
   );
-  if (response.ok || response.status === 404) {
-    return { success: true, message: "连接成功" };
-  }
-  const error = await response.text();
-  return {
-    success: false,
-    message: `连接失败: ${response.status} ${error.slice(0, 200)}`,
-  };
 }
 
 // 仅查询任务列表验证鉴权，不提交视频任务；不把凭据签发成功误当成上游认证通过。
@@ -217,36 +241,31 @@ export async function testKling(
   }
 }
 
-// MiniMax 测试
+// MiniMax：查询一个不存在的任务。密钥无效时返回鉴权业务码，有效时只提示任务不存在。
 export async function testMinimax(
   apiKey: string,
-  groupId: string
+  baseUrl = ""
 ): Promise<TestResult> {
-  if (!groupId) {
-    return { success: false, message: "需要 Group ID" };
-  }
-  const response = await fetch(
-    `https://api.minimax.chat/v1/text/chatcompletion_v2?GroupId=${groupId}`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "abab6.5s-chat",
-        messages: [{ role: "user", content: "Hi" }],
-      }),
-    }
+  const { data, failure } = await readProbe(
+    minimaxUrl(baseUrl, "/v1/query/video_generation?task_id=0"),
+    apiKey
   );
-  if (response.ok) {
-    return { success: true, message: "连接成功" };
-  }
-  const error = await response.text();
-  return {
-    success: false,
-    message: `连接失败: ${response.status} ${error.slice(0, 200)}`,
-  };
+  if (failure) return failure;
+  const code = (data as { base_resp?: { status_code?: number } } | undefined)
+    ?.base_resp?.status_code;
+  if (code === undefined)
+    return {
+      success: false,
+      message: "返回内容不是 MiniMax 官方接口的格式，请核对地址。",
+      errorType: "config",
+    };
+  if (code === 1004 || code === 2049)
+    return {
+      success: false,
+      message: `密钥无效（业务码 ${code}）`,
+      errorType: "auth",
+    };
+  return { success: true, message: "密钥有效；尚未验证余额和实际生成。" };
 }
 
 // 火山引擎测试（TTS 需要复杂签名，这里简单验证格式）
@@ -260,18 +279,22 @@ export async function testVolcengine(
   return { success: true, message: "配置格式正确（需实际调用验证）" };
 }
 
-// Fish Audio 测试
-export async function testFishAudio(apiKey: string): Promise<TestResult> {
-  const response = await fetch("https://api.fish.audio/model", {
-    headers: { Authorization: `Bearer ${apiKey}` },
-  });
-  if (response.ok) {
-    return { success: true, message: "连接成功" };
-  }
-  const error = await response.text();
+// Fish Audio：读取余额。声音列表不登录也能读，不能用来核对密钥。
+export async function testFishAudio(
+  apiKey: string,
+  baseUrl = ""
+): Promise<TestResult> {
+  const { data, failure } = await readProbe(
+    fishAudioUrl(baseUrl, "/wallet/self/api-credit"),
+    apiKey
+  );
+  if (failure) return failure;
+  const credit = Number((data as { credit?: unknown } | undefined)?.credit);
   return {
-    success: false,
-    message: `连接失败: ${response.status} ${error.slice(0, 200)}`,
+    success: true,
+    message: Number.isFinite(credit)
+      ? `密钥有效，接口余额 ${credit}；尚未验证实际合成。`
+      : "密钥有效；尚未验证实际合成。",
   };
 }
 

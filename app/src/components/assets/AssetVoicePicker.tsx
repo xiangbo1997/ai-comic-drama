@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { VOICE_PRESETS } from "@/app/(dashboard)/characters/components/constants";
+import { fishVoiceReference, voiceFamilyOf } from "@/lib/tts-voice";
 import { Button } from "@/components/ui/button";
 import { ASSET_INPUT, assetRequest, assetUrl } from "./asset-api";
 import type { AssetSnapshot } from "@/lib/assets/types";
@@ -47,7 +48,7 @@ function VoicePreview({
       assetRequest<{ taskId: string }>("/api/generate/tts", {
         text: PREVIEW_TEXT,
         voiceId,
-        voiceProvider: "volcano",
+        voiceProvider: voiceFamilyOf(voiceId),
       }),
     onSuccess: ({ taskId }) => {
       setTaskId(taskId);
@@ -115,6 +116,8 @@ function VoicePreview({
   );
 }
 
+const FISH_PREFIX = "fish:";
+
 export function AssetVoicePicker({
   voiceId,
   disabled = false,
@@ -125,26 +128,46 @@ export function AssetVoicePicker({
   onChange: (voiceId: string) => void;
 }) {
   const preset = VOICE_PRESETS.find(({ id }) => id === voiceId);
+  const fish = voiceId.startsWith(FISH_PREFIX);
+  const known = preset || fishVoiceReference(voiceId);
   return (
     <div className="space-y-2">
       <label className="block space-y-1 text-sm">
         <span>角色音色</span>
         <select
           className={ASSET_INPUT}
-          value={voiceId}
+          value={fish ? FISH_PREFIX : voiceId}
           disabled={disabled}
           onChange={(event) => onChange(event.target.value)}
         >
           <option value="">稍后选择</option>
-          {voiceId && !preset && <option value={voiceId}>当前音色</option>}
+          {voiceId && !preset && !fish && (
+            <option value={voiceId}>当前音色</option>
+          )}
           {VOICE_PRESETS.map(({ id, name }) => (
             <option key={id} value={id}>
               {name}
             </option>
           ))}
+          <option value={FISH_PREFIX}>Fish Audio 音色</option>
         </select>
       </label>
-      {preset && (
+      {fish && (
+        <label className="block space-y-1 text-sm">
+          <span>Fish Audio 声音编号</span>
+          <input
+            className={ASSET_INPUT}
+            value={voiceId.slice(FISH_PREFIX.length)}
+            maxLength={64}
+            disabled={disabled}
+            placeholder="在 Fish Audio 声音页面的地址中复制"
+            onChange={(event) =>
+              onChange(FISH_PREFIX + event.target.value.trim())
+            }
+          />
+        </label>
+      )}
+      {known && (
         <VoicePreview key={voiceId} voiceId={voiceId} disabled={disabled} />
       )}
     </div>

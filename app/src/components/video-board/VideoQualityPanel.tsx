@@ -133,7 +133,13 @@ export function VideoQualityPanel({
   >({});
   const endpoint =
     "/api/projects/" + encodeURIComponent(projectId) + "/video-board";
-  const imports = clips?.filter((c) => c.importedMedia) ?? [];
+  // 副本和原片段是同一个文件，只审核一次。
+  const imports =
+    clips?.filter(
+      (c, index) =>
+        c.importedMedia &&
+        clips.findIndex((other) => other.videoUrl === c.videoUrl) === index
+    ) ?? [];
   const items = clips
     ? imports.map((c) => ({ id: c.sceneId, title: c.importedMedia!.name }))
     : cards;

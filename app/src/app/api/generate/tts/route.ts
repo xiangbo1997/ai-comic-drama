@@ -108,8 +108,7 @@ export async function POST(request: NextRequest) {
       if (!expectedFamily || expectedFamily !== activeFamily) {
         return NextResponse.json(
           {
-            error:
-              "当前语音模型与所选音色不兼容，请在模型设置中启用火山语音后重试。",
+            error: `当前语音模型与所选音色不兼容，请在模型设置中启用${expectedFamily === "fish-audio" ? " Fish Audio " : "火山"}语音后重试。`,
           },
           { status: 400 }
         );
@@ -273,7 +272,17 @@ export async function POST(request: NextRequest) {
       data: {
         type: "AUDIO_GENERATE",
         status: "PROCESSING",
-        input: { userId, text, voiceId, speed, kind },
+        input: {
+          userId,
+          text,
+          voiceId,
+          speed,
+          kind,
+          ...(ttsConfig?.model && {
+            model: ttsConfig.model,
+            protocol: ttsConfig.protocol,
+          }),
+        },
         projectId,
         sceneId,
         cost,

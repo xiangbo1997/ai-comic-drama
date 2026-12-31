@@ -78,6 +78,7 @@ vi.mock("@/services/generation/jobs/operation", () => ({
   assertGenerationOwnership: vi.fn(),
   createGenerationJob: async () => ({ id: "t1" }),
   claimGenerationJob: mocks.claim,
+  recordGenerationModel: vi.fn(),
 }));
 vi.mock("@/lib/generation-concurrency", () => ({
   runWithGenerationSlot: (_key: string, run: () => Promise<unknown>) => {

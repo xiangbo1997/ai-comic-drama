@@ -3,6 +3,7 @@
  * 从用户配置中获取 AI 服务的 API Key 和 Base URL
  */
 
+import { resolveProviderProtocol } from "@/lib/native-provider-protocol";
 import { prisma } from "@/lib/prisma";
 import { decrypt, decryptExtraConfig } from "@/lib/encryption";
 import { assertSafeUrl } from "@/lib/url-guard";
@@ -119,10 +120,8 @@ async function assembleServiceConfig(
   // default 静默当 openai 处理，表现为「配了 X 协议却按 OpenAI 发请求」的
   // 难排查故障。空串是合法的历史配置形态（下游按 baseUrl 推断），放行。
   const rawProtocol =
-    config.apiProtocol ||
-    config.provider.apiProtocol ||
-    // 早期 Kling seed 行没有 apiProtocol；按 slug 兼容这些已保存配置。
-    (config.provider.slug === "kling" ? "kling" : defaultProtocol);
+    // 早期预置行没有 apiProtocol，或被设置页误存为 openai，按服务商纠正。
+    resolveProviderProtocol(config) || defaultProtocol;
   if (rawProtocol !== "" && !isAIProviderProtocol(rawProtocol)) {
     throw new Error(
       `未知的 AI 协议「${rawProtocol}」，请在 AI 模型设置中检查该配置的协议类型`

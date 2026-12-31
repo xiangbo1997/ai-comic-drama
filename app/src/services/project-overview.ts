@@ -39,6 +39,19 @@ type GenerationTaskOverviewRow = {
   output?: unknown | null;
   error: string | null;
   updatedAt: Date;
+  createdAt?: Date;
+  startedAt?: Date | null;
+  completedAt?: Date | null;
+  cost?: number;
+};
+
+const TASK_LIMIT = 100;
+const taskTypeLabels: Record<string, string> = {
+  SCRIPT_PARSE: "文字处理",
+  IMAGE_GENERATE: "图片生成",
+  VIDEO_GENERATE: "视频生成",
+  AUDIO_GENERATE: "配音",
+  EXPORT: "成片导出",
 };
 
 /** 将 GenerationTask 适配为用户状态，保留助手执行的内部状态。 */
@@ -75,13 +88,21 @@ export function taskStatusInputsFromGenerationTasks(
           typeof output.errorCode === "string" ? output.errorCode : undefined,
         updatedAt: task.updatedAt,
         mayHaveCharged: isAssistant ? null : undefined,
+        typeLabel: isAssistant ? "项目助手" : taskTypeLabels[task.type],
+        model: typeof input.model === "string" ? input.model : null,
+        createdAt: task.createdAt,
+        startedAt: task.startedAt,
+        completedAt: task.completedAt,
+        // 文字任务大多不扣积分，0 可能是没有记录，不当作免费。
+        cost: task.cost || null,
       },
     ];
   });
 }
 
 export function taskStatusInputsFromWritingJobs(
-  jobs: Pick<WritingJobSnapshot, "id" | "status" | "error" | "updatedAt">[]
+  jobs: (Pick<WritingJobSnapshot, "id" | "status" | "error" | "updatedAt"> &
+    Partial<Pick<WritingJobSnapshot, "createdAt">>)[]
 ): TaskStatusInput[] {
   return jobs.map((job) => ({
     source: "writing",
@@ -89,6 +110,8 @@ export function taskStatusInputsFromWritingJobs(
     rawStatus: job.status,
     error: job.error,
     updatedAt: job.updatedAt,
+    typeLabel: "剧本写作",
+    createdAt: job.createdAt,
   }));
 }
 
@@ -103,6 +126,11 @@ function taskStatusInputsFromVideoBoard(
     error: group.error,
     mayHaveCharged: group.status === "UNKNOWN" ? null : undefined,
     updatedAt: group.createdAt,
+    typeLabel: `视频画板 · ${group.results.length} 个候选`,
+    model: group.model,
+    createdAt: group.createdAt,
+    completedAt: group.completedAt,
+    cost: group.results.reduce((total, { cost }) => total + cost, 0) || null,
   }));
 }
 
@@ -129,7 +157,7 @@ export async function readProjectOverview(
   const generationTasks = await prisma.generationTask.findMany({
     where: { projectId },
     orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-    take: 100,
+    take: TASK_LIMIT,
     select: {
       id: true,
       type: true,
@@ -138,6 +166,10 @@ export async function readProjectOverview(
       output: true,
       error: true,
       updatedAt: true,
+      createdAt: true,
+      startedAt: true,
+      completedAt: true,
+      cost: true,
     },
   });
 
@@ -210,6 +242,7 @@ export async function readProjectOverview(
     },
     stages,
     tasks,
+    tasksTruncated: generationTasks.length === TASK_LIMIT,
     preflight: hasUsableBoard
       ? {
           status: preflightData.status,

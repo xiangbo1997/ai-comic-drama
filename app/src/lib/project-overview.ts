@@ -46,6 +46,7 @@ export interface ProjectOverviewFacts {
   };
   stages: ProjectStageInput[];
   tasks: TaskStatusProjection[];
+  tasksTruncated?: boolean;
   preflight?: {
     status: string;
     blockers?: Array<{
@@ -62,6 +63,8 @@ export interface ProjectOverview {
   stages: ProjectStageInput[];
   stageSummary: ProjectStageSummary;
   tasks: TaskStatusProjection[];
+  /** 通用任务达到读取上限，更早的没有列出。 */
+  tasksTruncated: boolean;
   taskSummary: {
     total: number;
     confirm: number;
@@ -233,6 +236,7 @@ export function buildProjectOverview(
     stages: facts.stages,
     stageSummary,
     tasks: facts.tasks,
+    tasksTruncated: facts.tasksTruncated ?? false,
     taskSummary,
     preflight,
     providerHealth: facts.providerHealth ?? null,

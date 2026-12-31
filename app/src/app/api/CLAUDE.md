@@ -17,37 +17,16 @@
 | **动态路由参数** | 使用 `Promise<{ id: string }>`（Next.js 16 要求 `await params`）                     |
 | **限流**         | 重要端点必须走 `rateLimiters.*`（来自 `@/lib/rate-limit`），失败返回 `429`           |
 | **内容安全**     | 图像/视频生成前必须 `contentSafetyMiddleware(prompt, kind)`                          |
-| **积分扣减**     | 生成类端点查 `User.credits`，不足返回 `400`                                          |
+| **积分扣减**     | 先核对余额，扣费和退回只走 `lib/credits.ts`                                          |
 | **日志**         | 使用 `createLogger("api:<name>")`；不要直接 `console.*`                              |
 
 ## 入口与启动
 
 所有文件按路径即路由加载：`app/src/app/api/<path>/route.ts` → `/api/<path>`。
 
-## 主要端点族（索引）
+## 接口清单
 
-| 路径前缀                                   | 主要端点                                                          | 作用                                      |
-| ------------------------------------------ | ----------------------------------------------------------------- | ----------------------------------------- |
-| `/api/auth/**`                             | NextAuth handlers (`[...nextauth]/route.ts`) + 自定义 `register/` | 登录/注册/会话                            |
-| `/api/projects`                            | `GET`（列表）、`POST`（新建）                                     | 项目 CRUD                                 |
-| `/api/projects/[id]`                       | `GET` / `PATCH` / `DELETE`                                        | 单项目                                    |
-| `/api/projects/[id]/scenes`                | `POST`（批量保存）                                                | 分镜持久化                                |
-| `/api/projects/[id]/export`                | `POST`（触发导出）、`GET?taskId=`                                 | 视频合成导出                              |
-| `/api/projects/[id]/workflow`              | `POST` / `GET` / SSE                                              | 启动/查询 Agent Workflow                  |
-| `/api/script/parse`                        | `POST`                                                            | 文本 → 分镜 JSON                          |
-| `/api/generate/image`                      | `POST`                                                            | 图像生成（含 orchestrateImageGeneration） |
-| `/api/generate/video`                      | `POST`                                                            | 视频生成                                  |
-| `/api/generate/tts`                        | `POST`                                                            | 语音合成                                  |
-| `/api/characters` + `/api/characters/[id]` | CRUD                                                              | 角色管理                                  |
-| `/api/characters/[id]/reference-assets`    | `POST` / `DELETE`                                                 | 参考图资产                                |
-| `/api/ai-configs` + `/api/ai-configs/[id]` | CRUD                                                              | 用户 AI 配置（API Key AES-256 加密）      |
-| `/api/ai-configs/[id]/test`                | `POST`                                                            | 测试配置连通性                            |
-| `/api/ai-providers`                        | `GET`                                                             | 系统预置 + 用户自定义提供商               |
-| `/api/credits` + `/api/checkins`           | `GET` / `POST`                                                    | 积分 / 签到                               |
-| `/api/orders` + `/api/payment/**`          | 下单 / 回调                                                       | 微信/支付宝/Stripe                        |
-| `/api/upload`                              | `POST`                                                            | 文件直传 R2                               |
-
-> 完整清单以实际 `route.ts` 文件为准；本表为采样索引。
+每个接口的方法和说明在 [docs/modules](../../../../docs/modules/README.md) 对应模块。新增或删除接口后更新文档，并运行 `pnpm docs:check`。
 
 ## 端点示范：`POST /api/generate/image`
 
@@ -75,12 +54,10 @@
 - `@/services/ai` —— LLM/Image/Video/TTS
 - `@/services/generation` —— 图像编排
 - `@/services/storage` —— R2 上传
-- `@/services/queue` —— 异步任务
 
 ## 测试与质量
 
-- 无单测；依赖 `pnpm type-check` 确保类型严格。
-- 建议：关键端点引入 `vitest` + `supertest`（未配置）。
+单元测试用 Vitest，接口测试在 `app/tests/api/`，需要真实数据库的测试在 `app/tests/integration/`（`pnpm test:postgres`）。
 
 ## 扩展点 / 常见坑
 

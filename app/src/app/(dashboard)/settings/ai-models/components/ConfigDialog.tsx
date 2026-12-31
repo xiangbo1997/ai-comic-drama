@@ -1,5 +1,6 @@
 "use client";
 
+import { resolveProviderProtocol } from "@/lib/native-provider-protocol";
 import { useEffect, useMemo, useState } from "react";
 import {
   Check,
@@ -58,9 +59,11 @@ export function ConfigDialog({
   );
   const [apiKey, setApiKey] = useState("");
   const initialProtocol =
-    existingConfig?.apiProtocol ||
-    provider.apiProtocol ||
-    getDefaultProtocolForProvider(provider.slug);
+    resolveProviderProtocol({
+      apiProtocol: existingConfig?.apiProtocol,
+      customBaseUrl: existingConfig?.customBaseUrl,
+      provider,
+    }) || getDefaultProtocolForProvider(provider.slug);
   const initialModel =
     existingConfig?.selectedModel || provider.models[0]?.id || "";
   const [selectedModel, setSelectedModel] = useState(
@@ -114,11 +117,8 @@ export function ConfigDialog({
   const [showErrorDetails, setShowErrorDetails] = useState(false);
   const [showAdvancedProtocols, setShowAdvancedProtocols] = useState(false);
 
-  const [selectedProtocol, setSelectedProtocol] = useState<string>(
-    existingConfig?.apiProtocol ||
-      provider.apiProtocol ||
-      getDefaultProtocolForProvider(provider.slug)
-  );
+  const [selectedProtocol, setSelectedProtocol] =
+    useState<string>(initialProtocol);
 
   const isJimengCli = selectedProtocol === "jimeng-cli";
   const showAuthTabs = !isJimengCli && supportedAuth.length > 1;
@@ -144,10 +144,21 @@ export function ConfigDialog({
   const selectedProtocolIsAdvanced = advancedProtocols.some(
     (protocol) => protocol.id === selectedProtocol
   );
-  const visibleProtocols =
+  const listedProtocols =
     showAdvancedProtocols || selectedProtocolIsAdvanced
       ? [...primaryProtocols, ...advancedProtocols]
       : primaryProtocols;
+  // 预置服务商的专用协议不在通用列表里，需要补上当前项，否则下拉框显示错误。
+  const nativeProtocol = API_PROTOCOLS.find(
+    ({ id }) => id === getDefaultProtocolForProvider(provider.slug)
+  );
+  const visibleProtocols = [
+    ...new Set(
+      [nativeProtocol, currentProtocol, ...listedProtocols].filter(
+        (protocol) => protocol !== undefined
+      )
+    ),
+  ];
 
   const configFields = getProviderConfigFields(provider, selectedProtocol);
 

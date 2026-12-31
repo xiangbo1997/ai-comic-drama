@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 it("独立协议、目录与模型时长", () => {
   expect(getVideoProvider("minimax2api")).toBe(minimax2apiVideo);
-  expect(() => getVideoProvider("minimax")).toThrow("暂未接入");
+  expect(getVideoProvider("minimax")).not.toBe(minimax2apiVideo);
   const protocol = API_PROTOCOLS.find((p) => p.id === "minimax2api")!;
   expect(generateUrlPreview(config.baseUrl, protocol, "VIDEO")).toBe(
     "https://minimax.example/v1/videos/generations"

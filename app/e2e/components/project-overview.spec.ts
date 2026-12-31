@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test";
 
+test.beforeEach(({ page }) =>
+  page.route("**/api/ai-models/metrics**", (route) =>
+    route.fulfill({ json: { days: 30, truncated: false, models: [] } })
+  )
+);
+
 const overview = {
   project: {
     id: "overview-project",
@@ -36,6 +42,13 @@ const overview = {
     {
       id: "failed-task",
       source: "writing",
+      typeLabel: "剧本写作",
+      model: "writer-model",
+      createdAt: "2026-12-23T00:00:00.000Z",
+      completedAt: "2026-12-23T00:01:00.000Z",
+      cost: null,
+      durationMs: 60_000,
+      durationIncludesQueue: true,
       status: "FAILED",
       errorCode: "provider_failed",
       error: "上游暂时失败",
@@ -132,6 +145,21 @@ for (const width of [375, 1440]) {
     await expect(drawer).toContainText("结果待核对");
     await expect(drawer).toContainText("可能已扣费，先核对原任务");
     await expect(drawer).toContainText("上游暂时失败");
+    const progress = drawer.getByRole("group", { name: "按进度筛选" });
+    const source = drawer.getByRole("group", { name: "按来源筛选" });
+    await source.getByRole("button", { name: "剧本 1" }).click();
+    await expect(drawer.getByRole("listitem")).toHaveCount(1);
+    await drawer.getByText("任务详情").click();
+    await expect(drawer).toContainText("writer-model");
+    await expect(drawer).toContainText("1 分（含排队）");
+    expect(
+      await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth)
+    ).toBe(true);
+    await page.screenshot({ path: `test-results/tasks-${width}.png` });
+    await progress.getByRole("button", { name: "已完成 0" }).click();
+    await expect(drawer).toContainText("没有符合");
+    await drawer.getByRole("button", { name: "清除筛选" }).click();
+    await expect(drawer.getByRole("listitem")).toHaveCount(2);
     await drawer.getByRole("button", { name: "关闭任务中心" }).click();
     await expect(drawer).toBeHidden();
   });

@@ -61,7 +61,7 @@ src/
 - 使用 Prisma Client (`@/lib/prisma`)
 - 关联数据使用 `include` 查询
 - 多表操作使用 `prisma.$transaction`
-- 数据库变更后运行 `npx prisma db push`
+- 数据库变更后运行 `pnpm db:push`（只用 `prisma db push` 会缺少补充 SQL 管理的表）
 
 ### 5. 前端状态
 

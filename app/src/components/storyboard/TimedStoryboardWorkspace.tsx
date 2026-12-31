@@ -29,6 +29,9 @@ import {
   type ShotEdit,
   type StoryboardIssue,
 } from "@/lib/timed-storyboard-editing";
+import { DirectorBatchPanel, directorBatchKey } from "./DirectorBatchPanel";
+import { InteractivePathPanel } from "./InteractivePathPanel";
+import { StoryboardVersionCompare } from "./StoryboardVersionCompare";
 import { useRouter } from "next/navigation";
 import { ModelSelector } from "@/components/ai-models/model-selector";
 import {
@@ -186,6 +189,7 @@ function BoardEditor({
   const router = useRouter();
   const queryClient = useQueryClient();
   const [showWorkspaces, setShowWorkspaces] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
   const workspaces = useQuery({
     queryKey: ["timed-storyboard", savedWorkspacesEndpoint],
     queryFn: async () =>
@@ -653,6 +657,27 @@ function BoardEditor({
       await directorQuery.refetch();
     }
   };
+  const submitDirectorBatch = async (episodeIds: string[]) => {
+    const targetVersion = dirty || !version ? await save() : version;
+    await request(endpoint, {
+      action: "direct-batch",
+      expectedVersion: targetVersion,
+      episodeIds,
+      settings: timedDirectorOptionsSchema.parse(current.options),
+      ...model,
+    });
+  };
+  const reviewDirectorBatch = (boards: TimedEpisode[]) => {
+    // 候选区在当前集里显示，先切到其中一集，再把焦点移过去。
+    if (!boards.some(({ episodeId }) => episodeId === selected))
+      setActive(boards[0].episodeId);
+    setCandidate({ base: current, boards });
+    requestAnimationFrame(() => {
+      const element = document.getElementById("timed-candidate");
+      element?.scrollIntoView({ block: "center" });
+      element?.focus({ preventScroll: true });
+    });
+  };
   const generateFromSource = async () => {
     if (!episode || !canGenerateSelected || !model.configId || directorBlock)
       return;
@@ -782,7 +807,7 @@ function BoardEditor({
       category="LLM"
       size="sm"
       value={model.configId}
-      autoSelect={seedance || episodeDirector}
+      autoSelect
       disabled={busy || directorRunning}
       onChange={(configId, modelId) =>
         setModel((previous) =>
@@ -962,7 +987,10 @@ function BoardEditor({
         </div>
       </details>
       {!readOnly && version > 1 && (
-        <details className={`${panel} text-sm`}>
+        <details
+          className={`${panel} text-sm`}
+          onToggle={(event) => setShowVersions(event.currentTarget.open)}
+        >
           <summary className="cursor-pointer">历史版本</summary>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <label>
@@ -984,6 +1012,16 @@ function BoardEditor({
               {pending === "restore" ? "正在载入历史稿…" : "载入历史稿"}
             </button>
           </div>
+          {showVersions && (
+            <div className="border-border mt-4 border-t pt-4">
+              <StoryboardVersionCompare
+                endpoint={endpoint}
+                version={version}
+                current={current}
+                dirty={dirty}
+              />
+            </div>
+          )}
         </details>
       )}
       {(error || feedback) && (
@@ -1251,6 +1289,50 @@ function BoardEditor({
           </p>
         ) : null}
       </div>
+      {!readOnly && ids.length > 1 && (
+        <DirectorBatchPanel
+          endpoint={endpoint}
+          enabled={version > 0}
+          unit={current.mode === "interactive" ? "节点" : "集"}
+          episodes={ids.map((id) => {
+            const source = parsed.episodes.find((entry) => entry.id === id);
+            const entry = current.boards.find(
+              ({ episodeId }) => episodeId === id
+            );
+            return {
+              id,
+              title: entry?.title ?? source!.title,
+              disabledReason: lockedIds.has(id)
+                ? "有锁定镜头，解锁后可细化"
+                : !entry && !source!.scenes.some(({ lines }) => lines.length)
+                  ? "没有可拍内容"
+                  : undefined,
+            };
+          })}
+          model={directorModel}
+          hasModel={!!model.configId}
+          block={
+            editBlock ??
+            (seedance && current.mode === "table"
+              ? "请先导入剧本原文，再按即梦预设生成。"
+              : undefined)
+          }
+          reviewBlock={
+            editBlock ??
+            (dirty
+              ? "请先保存当前修改，再查看候选。"
+              : candidate
+                ? "请先应用或关闭正在查看的候选。"
+                : undefined)
+          }
+          busy={busy}
+          onSubmit={submitDirectorBatch}
+          onReview={reviewDirectorBatch}
+        />
+      )}
+      {current.mode === "interactive" && (
+        <InteractivePathPanel document={current} onSelect={selectEpisode} />
+      )}
       {!!chaptersOutsideTarget.length && (
         <details className={panel}>
           <summary className="cursor-pointer text-sm font-medium">
@@ -1764,6 +1846,8 @@ function BoardEditor({
               )}
               {candidate && !readOnly && (
                 <section
+                  id="timed-candidate"
+                  tabIndex={-1}
                   className="border-primary/40 space-y-2 rounded-lg border p-3"
                   aria-label="分镜候选"
                 >
@@ -1807,6 +1891,9 @@ function BoardEditor({
                         if (currentReceipt)
                           setDismissedReceipt(currentReceipt.id);
                         setCandidate(null);
+                        void queryClient.invalidateQueries({
+                          queryKey: directorBatchKey(endpoint),
+                        });
                       }, "apply-candidate")
                     }
                   >

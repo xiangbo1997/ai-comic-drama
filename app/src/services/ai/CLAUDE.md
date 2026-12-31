@@ -61,24 +61,9 @@ estimateCost({ tokens?, images?, imagesWithRef?, video5s?, video10s?, ttsChars? 
 | `openai`                  | `openaiCompatibleImage`                                |
 | （兜底：按 baseUrl 推断） | `x.ai → grok` / `siliconflow → siliconflow` / `fal.run | fal.ai → fal`/`replicate → replicate` |
 
-### `getVideoProvider(protocol, baseUrl?)`
+### 视频和配音
 
-| protocol                   | Provider            |
-| -------------------------- | ------------------- |
-| `runway`                   | `runwayVideo`       |
-| `kling`                    | `klingVideo`        |
-| `fal`                      | `falVideo`          |
-| `proxy-unified` / `openai` | `proxyUnifiedVideo` |
-| 兜底                       | `runwayVideo`       |
-
-### `getTTSProvider(protocol, baseUrl?)`
-
-| protocol     | Provider              |
-| ------------ | --------------------- |
-| `volcengine` | `volcengineTTS`       |
-| `elevenlabs` | `elevenlabsTTS`       |
-| `openai`     | `openaiCompatibleTTS` |
-| 兜底         | `volcengineTTS`       |
+视频、配音的协议和状态见 [模型配置与 AI 服务](../../../../docs/modules/10-ai-models.md)，代码以 `provider-factory.ts` 的 `getVideoProvider` 和 `getTTSProvider` 为准。没有协议的旧配置按 `baseUrl` 推断。视频模型的时长、画幅、参考图和尾帧能力在 `video-capabilities.ts`。
 
 ## 能力表：`IMAGE_PROVIDER_CAPABILITIES`
 

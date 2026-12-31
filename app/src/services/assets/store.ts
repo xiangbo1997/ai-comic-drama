@@ -1,5 +1,6 @@
 import { readAssetVoice, ReviseAssetVoiceZ } from "@/lib/assets/voice";
 import { voiceDisplayName } from "@/lib/voice-casting";
+import { voiceFamilyOf } from "@/lib/tts-voice";
 import { assetQuickVariant, assetVariantScope } from "@/lib/assets/authoring";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -498,7 +499,7 @@ export async function reviseAssetVoice(
     if (asset.projectId) await ownProject(tx, userId, asset.projectId);
     const voice = {
       voiceId: input.voiceId,
-      voiceProvider: input.voiceId ? "volcano" : "",
+      voiceProvider: input.voiceId ? voiceFamilyOf(input.voiceId) : "",
       voiceName: voiceDisplayName(input.voiceId) ?? "",
       voiceDirection: input.voiceDirection,
     };

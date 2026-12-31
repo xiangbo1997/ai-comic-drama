@@ -48,6 +48,7 @@ vi.mock("@/lib/prisma", () => ({
       updateMany: vi.fn(async () => ({ count: 0 })),
     },
     order: { updateMany: vi.fn(async () => ({ count: 0 })) },
+    subscription: { updateMany: vi.fn(async () => ({ count: 0 })) },
   },
 }));
 import { POST } from "@/app/api/admin/cleanup/route";
