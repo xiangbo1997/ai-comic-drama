@@ -226,6 +226,8 @@ export interface WritingReview {
     coveredEpisodes?: number[];
     recheck?: Record<string, "clear" | "advisory" | "issues" | "unknown">;
   };
+  /** 正文主审核已完成但独立读演仍待重试的通道。 */
+  readthroughPending?: Array<"pictures" | "sound">;
   createdAt: string;
 }
 export interface WritingRepairSelection {
@@ -558,6 +560,8 @@ export interface WritingJobRequest {
   /** 仅供服务端持久化作者确认过的完稿委托。 */
   completeAfterConfirmation?: boolean;
   preserveScript?: boolean;
+  /** 只重试当前正文尚未完成的独立读演，不重复主审核。 */
+  readthroughOnly?: boolean;
   directorContinuation?: boolean;
   directorGuidance?: DirectorWritingGuidance;
   reviewAfterParse?: boolean;

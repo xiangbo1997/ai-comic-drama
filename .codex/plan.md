@@ -3569,3 +3569,9 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 - [x] 核对原会话、主文档 A7、A10、A11、A17、F1，先补文档和验收表。
 - [x] 原会话推荐、报告与同版动作，导演网关确认和按建议复审，制作计划阶段引导。
 - [x] 隔离验证，提交、推送、构建、发布和只读回查。
+
+## 2026-12-31 正文独立读演完整链路修复
+
+- 目标：按主文档 A-130 修复正文主审核成功、独立读演失败时的证据提取、审核持久化、重试入口、预算文案和恢复状态。
+- 顺序：先写回归测试，再改 `quality-review.ts`、`worker.ts`、`creation-conversation.ts` 与必要的请求类型，更新主文档和操作记录，运行定向单测、PostgreSQL、lint、构建与发布验证。
+- 约束：保留原稿、主审核回执和历史失败任务，不重新调用真实模型替用户验证，不修改生产作品数据。

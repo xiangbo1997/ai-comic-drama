@@ -228,6 +228,7 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
       fields.scriptSupplement.every((d): d is string => typeof d === "string")
         ? fields.scriptSupplement
         : undefined,
+    readthroughOnly: fields.readthroughOnly === true,
     directorDraftRepair:
       fields.directorContinuation === true &&
       fields.auto === true &&
@@ -3373,6 +3374,18 @@ export async function enqueueWritingJob(
       "多套方案只用于单步生成全局故事骨架（1—3套）",
       400
     );
+  if (
+    request.readthroughOnly &&
+    !(
+      request.action === "review" &&
+      request.artifactKind === "script" &&
+      request.unitKey !== "global" &&
+      request.auto &&
+      request.directorContinuation &&
+      request.preserveScript
+    )
+  )
+    throw new WritingStoreError("独立读演重试必须绑定当前正文版本", 400);
   const w = await lockWritingWorkspace(tx, userId, id);
   let snapshot = await snapshotWritingWorkspace(tx, userId, id);
   const {
@@ -3470,6 +3483,7 @@ export async function enqueueWritingJob(
       ? { completeAfterConfirmation: true }
       : {}),
     ...(request.preserveScript ? { preserveScript: true } : {}),
+    ...(request.readthroughOnly ? { readthroughOnly: true } : {}),
     budgetLimit: request.budgetLimit ?? null,
     scope: request.scope ?? null,
     ...(skeletonOptionCount > 1 ? { skeletonOptionCount } : {}),
@@ -3983,6 +3997,7 @@ export async function enqueueWritingJob(
           ? { completeAfterConfirmation: true }
           : {}),
         ...(request.preserveScript ? { preserveScript: true } : {}),
+        ...(request.readthroughOnly ? { readthroughOnly: true } : {}),
         scope,
         ...(skeletonOptionCount > 1 ? { skeletonOptionCount } : {}),
       }),

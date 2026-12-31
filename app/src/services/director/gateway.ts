@@ -419,6 +419,35 @@ async function writeDirectorTool(
   }
   const idempotencyKey = `director-${name}:${workspaceId}:${draft.version}:${draft.runEpoch}`;
 
+  const readthroughRetry =
+    retryReview && failed?.error?.includes("独立读演未完成");
+  if (name === "continue_writing" && readthroughRetry) {
+    const target = draft.artifacts.find(
+      (a) =>
+        a.kind === "script" &&
+        a.unitKey === failed.unitKey &&
+        a.revisionId === failed.targetRevisionId &&
+        !a.stale &&
+        a.review?.status === "unknown" &&
+        writingReviewMatchesArtifact(a)
+    );
+    if (!target)
+      return conflict("正文主审核或版本已变化，请刷新后核对独立读演状态。");
+    return submitted(
+      await enqueueWritingJob(db, userId, workspaceId, {
+        action: "review",
+        artifactKind: "script",
+        unitKey: failed.unitKey,
+        expectedVersion,
+        idempotencyKey,
+        auto: true,
+        directorContinuation: true,
+        preserveScript: true,
+        readthroughOnly: true,
+      })
+    );
+  }
+
   const recovery = draft.directorScriptRecovery;
   if (name === "continue_writing" && (recovery || options.scriptRecovery)) {
     if (

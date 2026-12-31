@@ -2871,9 +2871,11 @@ function writingButtonLabel(
     if (notice.retryReview)
       return waiting
         ? "正在提交重新审核…"
-        : notice.retryReview === "全剧终审"
-          ? "重新提交全剧终审"
-          : "重新审核" + notice.retryReview + "并继续写作";
+        : notice.retryReview === "独立读演"
+          ? "重试独立读演并继续"
+          : notice.retryReview === "全剧终审"
+            ? "重新提交全剧终审"
+            : "重新审核" + notice.retryReview + "并继续写作";
     if (request.jobId && !request.reviewId)
       return waiting ? "正在恢复报告并继续写作…" : "恢复报告并继续写作";
     if (request.reviewId)
@@ -3031,7 +3033,9 @@ function WritingNoticeCard({
                   ? "只提问，不改稿"
                   : notice.scriptSupplement
                     ? "补评 1 次，文字模型可能计费"
-                    : "文字模型可能计费"}
+                    : notice.retryReview === "独立读演"
+                      ? "只重试未完成的独立读演，按实际路数计费"
+                      : "文字模型可能计费"}
             </span>
           )}
         </div>

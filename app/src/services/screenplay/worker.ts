@@ -1223,6 +1223,7 @@ export async function runOneWritingJob(userId?: string) {
   let attemptId: string | undefined;
   let responseSaved = false;
   let pending = false;
+  let pendingReadthroughResult: WritingEngineResult | undefined;
   const skeletonOptionCount = readWritingSkeletonOptionCount(job.snapshot);
   const {
     candidateId,
@@ -1239,6 +1240,7 @@ export async function runOneWritingJob(userId?: string) {
     revisionAdvice,
     directorGuidance,
     directorDraftRepair,
+    readthroughOnly,
   } = readWritingRevisionJob(job.snapshot);
   const revisingSkeleton =
     job.action === "revise" && job.artifactKind === "skeleton";
@@ -1360,6 +1362,18 @@ export async function runOneWritingJob(userId?: string) {
     const director = sceneData(job).directorContinuation === true;
     if (director && !selection && !candidateId && compactEpisodeStep(context))
       context.compactEpisode = true;
+    const readthroughFinal =
+      readthroughOnly &&
+      director &&
+      job.action === "review" &&
+      job.artifactKind === "script" &&
+      context.units.length === 1 &&
+      isSingleEpisodeBundle(context.artifacts) &&
+      context.artifacts
+        .filter((a) =>
+          ["skeleton", "plan", "outline", "beats"].includes(a.kind)
+        )
+        .every(currentReview);
     const singleFinal =
       director &&
       !scriptSupplement &&
@@ -1374,18 +1388,36 @@ export async function runOneWritingJob(userId?: string) {
           ["skeleton", "plan", "outline", "beats"].includes(a.kind)
         )
         .every(currentReview);
-    if (singleFinal) context.compactFinal = true;
+    if (singleFinal || readthroughFinal) context.compactFinal = true;
     if (!selection) preflightWritingGeneration(context);
-    const attempt = await prepareAttempt(
-      job.id,
-      job.leaseToken!,
-      job.fence,
-      context
-    );
-    attemptId = attempt.id;
-    let result: WritingEngineResult = selection
-      ? await generateScene(context, selection, config)
-      : await generateWritingArtifact(context, config);
+    let result: WritingEngineResult;
+    if (readthroughOnly) {
+      const target = context.target;
+      if (!target?.review || target.kind !== "script")
+        throw new WritingGenerationError(
+          "独立读演重试缺少当前正文审核报告",
+          "",
+          ["invalid_readthrough"]
+        );
+      const { id: _reviewId, ...review } = target.review;
+      result = {
+        content: target.content,
+        text: target.text,
+        // 读演成功前按通过报告继续处理，失败时再写回 unknown 待重试。
+        review: { ...review, status: "pass", readthroughPending: undefined },
+      };
+    } else {
+      const attempt = await prepareAttempt(
+        job.id,
+        job.leaseToken!,
+        job.fence,
+        context
+      );
+      attemptId = attempt.id;
+      result = selection
+        ? await generateScene(context, selection, config)
+        : await generateWritingArtifact(context, config);
+    }
     if (scriptSupplement && result.review && context.target && context.unit) {
       // 只处理本次独立模型的新报告。读演仍走下面的逐路校验，单集也必须另做终审。
       const { id: _pendingId, ...checked } = finishScriptSupplement(
@@ -1457,16 +1489,26 @@ export async function runOneWritingJob(userId?: string) {
       result.review?.status === "pass"
     ) {
       const target = context.target;
-      const checks = readthroughChecks(
+      const allChecks = readthroughChecks(
         target.text,
         context.settings.storyBrief?.dialogueMode === "silent"
       );
-      for (const check of checks) {
+      const pendingChannels = readthroughOnly
+        ? (target.review?.readthroughPending ??
+          allChecks.map((check) => check.channel))
+        : allChecks.map((check) => check.channel);
+      const checks = allChecks.filter((check) =>
+        pendingChannels.includes(check.channel)
+      );
+      for (const [checkIndex, check] of checks.entries()) {
         const label = check.channel === "pictures" ? "画面" : "声音";
         const pendingReview: WritingReview = {
           ...result.review,
           status: "unknown",
           summary: result.review.summary + "\n" + label + "审读尚未完成。",
+          readthroughPending: checks
+            .slice(checkIndex)
+            .map((item) => item.channel),
           ...(result.review.quality && {
             quality: {
               ...result.review.quality,
@@ -1480,16 +1522,20 @@ export async function runOneWritingJob(userId?: string) {
             summary:
               pendingReview.summary + "请补充可核对的" + label + "材料。",
           };
-          break;
+          pendingReadthroughResult = { ...result, review: result.review };
+          throw new WritingGenerationError("独立读演缺少本版可核对的材料", "", [
+            "invalid_readthrough",
+          ]);
         }
-        // 任意两次请求之间发生中断，恢复时只能提交已核对部分，不能将未审读项记为通过。
-        await saveReceipt({ ...result, review: pendingReview });
         const second =
-          singleFinal && check === checks[0] && checks[1]?.material.trim()
+          (singleFinal || readthroughFinal) &&
+          checkIndex === 0 &&
+          checks[1]?.material.trim()
             ? checks[1]
             : undefined;
         let parallelId: string | undefined;
-        try {
+        // 任意两次请求之间发生中断，恢复时只能提交已核对部分，不能将未审读项记为通过。
+        if (readthroughOnly) {
           const extra = await prepareAttempt(
             job.id,
             job.leaseToken!,
@@ -1501,6 +1547,25 @@ export async function runOneWritingJob(userId?: string) {
           parallelId = extra.parallelId;
           attemptId = extra.id;
           responseSaved = false;
+        }
+        pendingReadthroughResult = { ...result, review: pendingReview };
+        await saveReceipt({ ...result, review: pendingReview });
+        try {
+          if (readthroughOnly) {
+            // 上面已为独立读演预留本次调用，不能再次创建主审核调用。
+          } else {
+            const extra = await prepareAttempt(
+              job.id,
+              job.leaseToken!,
+              job.fence,
+              context,
+              check,
+              second
+            );
+            parallelId = extra.parallelId;
+            attemptId = extra.id;
+            responseSaved = false;
+          }
         } catch (error) {
           if (!(error instanceof Error) || error.message !== "BUDGET_EXHAUSTED")
             throw error;
@@ -1529,7 +1594,7 @@ export async function runOneWritingJob(userId?: string) {
                 outcome.value
               );
             } catch (error) {
-              failures.push({ id: ids[i], error });
+              failures.push({ id: ids[i]!, error });
             }
           }
           // 最新回执是恢复依据。两路合并前，即使一边已返回也只允许恢复为未完成。
@@ -1582,12 +1647,60 @@ export async function runOneWritingJob(userId?: string) {
           await generateReadthrough(check, config)
         );
       }
-      if (singleFinal && result.review?.status === "pass")
+      if ((singleFinal || readthroughFinal) && result.review?.status === "pass")
         result.episodeFinal = true;
     }
     await saveReceipt(result);
     await commitWritingResult(job.id, job.leaseToken!, job.fence, result);
   } catch (error) {
+    const invalidReadthrough =
+      error instanceof WritingGenerationError &&
+      error.issues.includes("invalid_readthrough");
+    if (invalidReadthrough && pendingReadthroughResult) {
+      // 主审核已经成功。先提交 unknown 报告，再把任务标成可恢复的读演失败，
+      // 让页面重试缺失通道，而不是重新生成或丢掉正文主审核。
+      try {
+        await commitWritingResult(
+          job.id,
+          job.leaseToken!,
+          job.fence,
+          pendingReadthroughResult
+        );
+        await prisma.$transaction(async (tx) => {
+          if (attemptId)
+            await tx.writingAttempt.update({
+              where: { id: attemptId },
+              data: {
+                status: "RESPONSE_SAVED",
+                errorCode: "CONTENT_VALIDATION",
+                responseSavedAt: new Date(),
+                response: writingJson(pendingReadthroughResult),
+              },
+            });
+          await tx.writingJob.update({
+            where: { id: job.id },
+            data: {
+              status: "FAILED_CONTENT",
+              leaseToken: null,
+              leaseUntil: null,
+              error:
+                "独立读演未完成：正文主审核已保存，只需重试未完成的画面或声音审读。",
+            },
+          });
+          await tx.writingWorkspace.update({
+            where: { id: job.workspaceId },
+            data: {
+              status: "needs_review",
+              error:
+                "正文主审核已保存，独立读演未完成。请重试未完成的画面或声音审读。",
+            },
+          });
+        });
+        return true;
+      } catch {
+        // 提交失败继续走原有错误处理，避免吞掉租约或版本冲突。
+      }
+    }
     if (responseSaved) {
       // 响应已落盘时仅待补提交，不把已知返回改成未知或再次调用模型。
       await prisma.writingJob.updateMany({

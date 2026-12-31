@@ -37,6 +37,40 @@ export function readthroughInstruction(channel: ReadthroughCheck["channel"]) {
   );
 }
 
+const sceneHeadingLine = /^\d+(?:-\d+)?\s+(?:内|外)\b/u;
+
+/**
+ * 读演模型常把场头和相邻动作一起复制，也可能省略动作行的 △/▲ 标记。
+ * 只从当前版本两份材料里挑选真实存在的整行，最终证据始终使用正文原文。
+ */
+function locateReadthroughQuote(
+  rawQuote: string,
+  material: string,
+  text: string
+) {
+  const rawLines = rawQuote.split(/\r?\n/u).map((line) => line.trim());
+  if (!rawLines.some((line) => sceneHeadingLine.test(line))) {
+    const direct = [rawQuote, rawQuote.slice(0, 500)].find(
+      (candidate) =>
+        candidate && material.includes(candidate) && text.includes(candidate)
+    );
+    if (direct) return direct;
+  }
+
+  const candidates = rawLines
+    .filter((line) => line && !sceneHeadingLine.test(line))
+    .flatMap((line) => [line, "△" + line, "▲" + line]);
+  return candidates
+    .filter(
+      (candidate) => material.includes(candidate) && text.includes(candidate)
+    )
+    .sort((a, b) => b.length - a.length)
+    .map((candidate) => candidate.slice(0, 500))
+    .find(
+      (candidate) => material.includes(candidate) && text.includes(candidate)
+    );
+}
+
 export function recordReadthrough(
   report: WritingReview,
   target: WritingArtifactSnapshot,
@@ -56,8 +90,7 @@ export function recordReadthrough(
     throw invalid();
   }
   const rawQuote = typeof data?.quote === "string" ? data.quote.trim() : "";
-  // 模型偶尔会把相邻动作整段复制回来。保留可定位的前缀，避免读演结果被误判成正文审核失败。
-  const quote = rawQuote.slice(0, 500);
+  const quote = locateReadthroughQuote(rawQuote, check.material, target.text);
   if (
     !data ||
     ![data.conflict, data.answer].every(
@@ -74,16 +107,26 @@ export function recordReadthrough(
     throw invalid();
   const visual = check.channel === "pictures";
   const label = visual ? "只看画面" : "只听声音";
+  const pending = (report.readthroughPending ?? []).filter(
+    (channel) => channel !== check.channel
+  );
   const summary = [
     report.summary,
     label + " · " + data.conflict,
     data.answer + "（“" + quote + "”）",
   ].join("\n");
-  if (!data.fix.trim()) return { ...report, summary };
+  const base = {
+    ...report,
+    summary,
+    ...(pending.length
+      ? { readthroughPending: pending }
+      : { readthroughPending: undefined }),
+  };
+  if (!data.fix.trim()) return base;
   const id = "readthrough-" + check.channel;
   const quality = report.quality;
   return {
-    ...report,
+    ...base,
     summary,
     status: "needs_review",
     ...(quality && {

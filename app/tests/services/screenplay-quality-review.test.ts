@@ -545,6 +545,73 @@ describe("short drama review stage applicability", () => {
     expect(result.summary).toContain(longQuote.slice(0, 500));
   });
 
+  it("从混入场头且省略△的读演引用提取本版原始动作句", () => {
+    const action = "婆婆死死压住红袋，儿媳扶住她的胳膊。";
+    const script = {
+      ...target,
+      kind: "script" as const,
+      text:
+        "1-6 内 日 门槛前\n△" +
+        action +
+        "\n1-7 内 日 门口\n△儿媳扶老太太走到门槛前。",
+    };
+    const report = {
+      ...project(output(), "script"),
+      contentHash: script.contentHash,
+      dependenciesHash: script.dependenciesHash,
+      model: "test",
+      createdAt: new Date().toISOString(),
+      readManifest: [],
+    };
+    const result = recordReadthrough(
+      report,
+      script,
+      {
+        channel: "pictures",
+        material:
+          "1-6 内 日 门槛前\n△" +
+          action +
+          "\n1-7 内 日 门口\n△儿媳扶老太太走到门槛前。",
+      },
+      JSON.stringify({
+        conflict: "红袋争夺",
+        answer: "动作能看出双方争夺红袋。",
+        quote: "1-6 内 日 门槛前\n" + action + "\n1-7 内 日 门口",
+        fix: "",
+      })
+    );
+    expect(result.summary).toContain("“△" + action + "”");
+  });
+
+  it("拒绝跨场拼接且没有任何本版连续原句的读演引用", () => {
+    const script = {
+      ...target,
+      kind: "script" as const,
+      text: "1-6 内 日 门槛前\n△婆婆压住红袋。\n1-7 内 日 门口\n△儿媳扶老太太。",
+    };
+    const report = {
+      ...project(output(), "script"),
+      contentHash: script.contentHash,
+      dependenciesHash: script.dependenciesHash,
+      model: "test",
+      createdAt: new Date().toISOString(),
+      readManifest: [],
+    };
+    expect(() =>
+      recordReadthrough(
+        report,
+        script,
+        { channel: "pictures", material: "△婆婆压住红袋。\n△儿媳扶老太太。" },
+        JSON.stringify({
+          conflict: "红袋争夺",
+          answer: "两个场景被拼成一条证据。",
+          quote: "婆婆压住红袋，儿媳扶老太太。",
+          fix: "",
+        })
+      )
+    ).toThrow(/原句/u);
+  });
+
   it("两遍检查分别核对本版原句，未解决的画面问题不能被声音通过覆盖", () => {
     const script = {
       ...target,

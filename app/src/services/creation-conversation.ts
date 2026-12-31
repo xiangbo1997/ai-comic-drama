@@ -7035,6 +7035,39 @@ async function canvasWritingNotice(
       : kind
         ? writingNames[kind]
         : "剧本";
+  const readthroughFailure =
+    status?.status === "FAILED_CONTENT" &&
+    status.error?.includes("独立读演未完成") &&
+    status.action === "review" &&
+    status.artifactKind === "script" &&
+    !!target &&
+    target?.revisionId === status.targetRevisionId &&
+    target.review?.status === "unknown" &&
+    writingReviewMatchesArtifact(target);
+  if (readthroughFailure && target) {
+    const channels = target.review?.readthroughPending ?? ["pictures", "sound"];
+    const labels = channels.map((channel) =>
+      channel === "pictures" ? "画面" : "声音"
+    );
+    return {
+      stage: "script",
+      retryReview: "独立读演",
+      title: "正文审核已保存，独立读演待重试",
+      text: `正文主审核已保存，当前只缺${labels.join("和")}审读。重试只调用未完成的独立读演，不重复正文主审核。`,
+      issues: [
+        {
+          label: "独立读演",
+          message: `待重试：${labels.join("、")}。`,
+        },
+      ],
+      request: {
+        ...base,
+        action: "resume",
+        jobId: status.id,
+        revisionId: target.revisionId,
+      },
+    };
+  }
   if (
     status?.status === "FAILED_CONTENT" &&
     (status.action === "review" || status.action === "final_review") &&
