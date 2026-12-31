@@ -286,7 +286,7 @@ it("版本化保存角色声音、保留参考图并固定每个入库版本的�
     data: { title: "音色连贯性", userId: user.id },
   });
   const oldVoice = "zh_female_tianmeixiaoyuan_moon_bigtts";
-  const newVoice = "zh_female_linjie_moon_bigtts";
+  const newVoice = "zh_female_kailangjiejie_moon_bigtts";
   const asset = await createAsset(user.id, {
     projectId: project.id,
     kind: "character",
@@ -329,7 +329,7 @@ it("版本化保存角色声音、保留参考图并固定每个入库版本的�
   expect(updated).toMatchObject({
     currentRevisionId: asset.currentRevisionId,
     version: asset.version + 1,
-    voice: { voiceId: newVoice, voiceName: "知性女声", voiceDirection: "平稳" },
+    voice: { voiceId: newVoice, voiceName: "开朗姐姐", voiceDirection: "平稳" },
     revision: {
       variants: [
         { id: asset.revision.variants[0].id, media: [{ id: media.id }] },

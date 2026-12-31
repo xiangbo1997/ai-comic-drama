@@ -14,7 +14,7 @@ export const elevenlabsTTS: TTSProvider = {
       speed = 1.0,
     } = options;
     const effectiveVoiceId =
-      voiceId !== "zh_female_shuangkuaisisi_moon_bigtts"
+      voiceId !== "default" && !voiceId.startsWith("zh_")
         ? voiceId
         : config.model || "21m00Tcm4TlvDq8ikWAM"; // ElevenLabs 默认 Rachel
 

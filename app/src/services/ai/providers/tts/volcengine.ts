@@ -7,6 +7,7 @@ import type { AIServiceConfig, TTSOptions } from "@/types";
 import { isAbortError } from "../../abort";
 import { resolveVolcengineCredentials } from "./volcengine-config";
 import { mapEmotionToVolcengine } from "@/lib/tts-emotion";
+import { currentVoiceId } from "@/lib/voice-catalog";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("ai:tts:volcengine");
@@ -19,6 +20,8 @@ const log = createLogger("ai:tts:volcengine");
  * 透传，优先级更高（不被本默认覆盖）。
  */
 const DEFAULT_SPEED_RATIO = 1.1;
+
+const DEFAULT_VOICE_ID = "zh_female_shuangkuaisisi_moon_bigtts";
 
 /**
  * 调一次火山 TTS。抽出以支持「带情绪失败后不带情绪重试」——某些声线不支持
@@ -49,7 +52,7 @@ async function callVolcengineTTS(params: {
       },
       user: { uid: "user" },
       audio: {
-        voice_type: voiceId,
+        voice_type: currentVoiceId(voiceId),
         encoding: "mp3",
         speed_ratio: speed,
         // 情绪（批3）：有值时下发 emotion + 开启情绪合成；neutral/未知不进此分支。
@@ -85,11 +88,12 @@ export const volcengineTTS: TTSProvider = {
     requestOptions?: ProviderRequestOptions
   ) {
     const signal = requestOptions?.signal;
-    const {
-      text,
-      voiceId = "zh_female_shuangkuaisisi_moon_bigtts",
-      speed = DEFAULT_SPEED_RATIO,
-    } = options;
+    const { text, speed = DEFAULT_SPEED_RATIO } = options;
+    // 路由在角色没有音色时传 "default"，这不是火山的编号
+    const voiceId =
+      options.voiceId && options.voiceId !== "default"
+        ? options.voiceId
+        : DEFAULT_VOICE_ID;
     // 凭证解析与连通性测试共用同一函数（volcengine-config），根治「测试过生成挂」：
     // 用户在 extraConfig 填的 appId/accessToken 此前被生成路径忽略。
     const { accessToken: token, appId } = resolveVolcengineCredentials(config);

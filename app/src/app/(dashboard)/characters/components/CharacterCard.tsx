@@ -27,7 +27,10 @@ import {
 } from "@/lib/expression-sheet";
 import { AppearanceEditor } from "@/components/appearance-editor";
 import type { AppearanceFormData } from "@/components/appearance-editor";
-import { VOICE_PRESETS, type CharacterFormData } from "./constants";
+import type { CharacterFormData } from "./constants";
+import { VoiceOptions } from "@/components/voice-options";
+import { currentVoiceId } from "@/lib/voice-catalog";
+import { voiceDisplayName } from "@/lib/voice-casting";
 import type { UseMutationResult } from "@tanstack/react-query";
 import type { CharacterGenerationKind } from "./GenerateReferenceModal";
 
@@ -502,20 +505,14 @@ function CharacterEditForm({
         )}
       </div>
       <select
-        value={formData.voiceId}
+        value={currentVoiceId(formData.voiceId)}
         onChange={(e) =>
           onFormDataChange({ ...formData, voiceId: e.target.value })
         }
         className="bg-secondary w-full rounded-lg px-3 py-2 text-sm"
       >
         <option value="">选择声线</option>
-        {VOICE_PRESETS.filter((v) => v.gender === formData.gender).map(
-          (voice) => (
-            <option key={voice.id} value={voice.id}>
-              {voice.name}
-            </option>
-          )
-        )}
+        <VoiceOptions gender={formData.gender} />
       </select>
       {tags.length > 0 && (
         <div className="space-y-2">
@@ -655,9 +652,7 @@ function CharacterViewInfo({
         )}
         {character.voiceId && (
           <p className="text-primary">
-            🎤{" "}
-            {VOICE_PRESETS.find((v) => v.id === character.voiceId)?.name ||
-              "自定义声线"}
+            🎤 {voiceDisplayName(character.voiceId) || "自定义声线"}
           </p>
         )}
       </div>
