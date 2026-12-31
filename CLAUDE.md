@@ -20,6 +20,7 @@ pnpm format:check     # Prettier check
 pnpm type-check       # TypeScript type check (tsc --noEmit)
 pnpm db:generate      # Generate Prisma Client
 pnpm db:push          # 同步 schema 并执行补充 SQL
+pnpm db:migrate       # 数据库结构版本，改表步骤见 docs/modules/02-data-model.md
 pnpm db:seed          # Seed database
 pnpm docs:check       # 核对 docs/modules 没有漏接口/数据表/环境变量
 pnpm test             # Vitest 单元测试

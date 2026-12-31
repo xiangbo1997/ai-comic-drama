@@ -4,15 +4,42 @@
 
 ## 改表方法
 
-在 `app/` 执行 `pnpm db:push`。它先执行 `prisma db push`，再按顺序执行补充 SQL。每个 SQL 都可以重复执行。
+结构版本放在 `app/prisma/migrate/`，每个版本是一个目录，`migration.sql` 升级，`down.sql` 回退。第一个版本是 2026-12-31 的完整结构，叫基线。`prisma/migrations/` 是更早的零散记录，在空库上跑不通，只作存档，不再新增。
 
-- `prisma/external-tables.ts` 登记所有由补充 SQL 建立的表。**没有登记的表会被 `prisma db push` 当作多余的表删掉。**
-- `scripts/db-push.mjs` 是补充 SQL 的执行清单。
-- `tests/db-external-tables.test.ts` 核对两处一致。
+| 命令（在 `app/` 执行） | 作用 |
+| --- | --- |
+| `pnpm db:push` | 开发库和测试库使用。按 `schema.prisma` 同步，再执行补充 SQL |
+| `pnpm db:migrate new <名称>` | 改完 `schema.prisma` 后生成升级和回退两份 SQL，不连数据库 |
+| `pnpm db:migrate rehearse [备份]` | 在本机临时库演练全部版本，可以带一份真实备份。用完自动删除临时库 |
+| `pnpm db:migrate check` | 只读比对数据库与基线 |
+| `pnpm db:migrate adopt` | 现有数据库接入版本管理。结构与基线完全一致才会写入一条版本记录，不改业务表 |
+| `pnpm db:migrate status`、`up`、`down` | 查看版本、升级、回退最近一个版本 |
 
-新增一张补充表时，写好可重复执行的 SQL，加进执行清单，再登记表名。只需要补建表时用 `pnpm db:push --sql-only`。
+改表步骤：
 
-服务器没有迁移历史，不能使用 `prisma migrate deploy`。在空库上按顺序执行 `prisma/migrations` 也会失败，因为早期的表是用 `db push` 建的。删除字段或表之前先备份，代码回滚不会恢复数据。
+1. 改 `schema.prisma`，运行 `pnpm db:migrate new add_xxx`。
+2. 检查两份 SQL。重命名字段、搬数据要手工改写，自动生成的是删旧建新。
+3. Prisma 不能描述的表、索引和约束，写进新版本的 `migration.sql` 和 `down.sql`，同时放进一个可重复执行的 SQL 文件，加到 `scripts/db-push.mjs`。表名登记到 `prisma/external-tables.ts`，**没有登记的表会被 `prisma db push` 删掉。**
+4. 用 `COMIC_POSTGRES_TEST_URL` 指定本机测试库，运行 `pnpm db:migrate rehearse`。
+
+自动检查会核对三件事：`schema.prisma` 的改动都有对应版本，按版本建库与 `db:push` 的结果一致，每个版本都能回退再升级。
+
+删除字段或表分两次发布：先发布不再使用它的代码，确认不需要回退后再删。回退 SQL 只能还原结构，**被删掉的数据只能从备份恢复**。
+
+### 线上接入
+
+线上数据库目前没有版本记录。接入只做一次，需要平台负责人确认后执行：
+
+1. `bash deploy/backup.sh` 备份，`bash deploy/backup-verify.sh` 确认备份能用。
+2. 把备份拿到本机测试库，运行 `pnpm db:migrate rehearse <备份文件>`。
+3. 在线上运行 `pnpm db:migrate check`，确认没有差异。
+4. 运行 `pnpm db:migrate adopt`。
+
+接入前，发布脚本遇到结构变化会执行 `db:push`。接入后自动改为 `db:migrate up`。要撤销接入，删除 `_prisma_migrations` 表即可，业务数据不受影响。
+
+### 升级后发现问题
+
+先用 `deploy.sh rollback` 换回旧代码。新增的表和字段旧代码用不到，一般不用动数据库。旧代码确实不能配合新结构时，备份后运行 `pnpm db:migrate down`。
 
 ## 账号与运营
 

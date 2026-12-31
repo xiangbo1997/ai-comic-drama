@@ -175,7 +175,9 @@ describe("发布脚本", { timeout: 60_000 }, () => {
     expect(deploy([], { SCHEMA_CHANGED: "1" }).code).toBe(0);
     const calls = read("calls").split("\n");
     expect(calls.indexOf("backup")).toBeGreaterThan(0);
-    expect(calls.indexOf("backup")).toBeLessThan(calls.indexOf("pnpm db:push"));
+    expect(calls.indexOf("backup")).toBeLessThan(
+      calls.indexOf("pnpm db:migrate sync")
+    );
     expect(read("live/app/.git-commit")).toBe(v2);
   });
 
