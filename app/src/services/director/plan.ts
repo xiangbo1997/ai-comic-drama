@@ -34,6 +34,22 @@ export type RecordState = {
   watch?: string;
   assetWorkspace?: string;
   conversation?: { thread: string; sessionId?: string };
+  /** 作者交代的跨阶段目标。作品现状每次重新读取，这里只记做到哪和正在做的一步。 */
+  goal?: {
+    id: string;
+    through: "storyboard";
+    thread: string;
+    sessionId?: string;
+    made: number[];
+    nextAt: number;
+    listsSince?: number;
+    step?: {
+      episode: number;
+      revisionId: string;
+      token: string;
+      until: number;
+    };
+  };
 };
 export type Edge = {
   source: string;
@@ -141,6 +157,7 @@ export async function recordWritingEvent(
     if (!conversation) continue;
     if (draft.status === "completed") {
       cp.assetWorkspace = draft.id;
+      if (cp.goal) cp.goal.nextAt = 0;
       for (const unit of draft.units) {
         const revisionId = draft.artifacts.find(
           (a) => a.kind === "script" && a.unitKey === unit.key

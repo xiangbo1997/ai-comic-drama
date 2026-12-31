@@ -65,6 +65,13 @@ import {
   unavailableGoal,
   type TurnGoal,
 } from "./director/turn-goal";
+import {
+  asksForStoryboard,
+  goalPromise,
+  goalsEnabled,
+  cancelGoal,
+  startGoal,
+} from "./director/goal";
 import { REPORT_KIND } from "./director/writing-report";
 import { readHandoffReport } from "./director/script-handoff";
 import { scriptHandoff } from "./director/handoff-decision";
@@ -2499,6 +2506,8 @@ export async function runCreationTurn(id: string) {
       turnGoal = {
         mode: "execute",
         scope: "writing",
+        // 构思时交代过“写完接着拆分镜”，点按钮开写后仍然算数。
+        through: turnGoal?.through ?? outputOf(chosen!).turnGoal?.through,
         doneWhen: "为作者刚选定的故事方案提交写作任务至终审",
       };
       await renewClaim("正在核对方案并提交剧本写作…");
@@ -2817,6 +2826,9 @@ export async function runCreationTurn(id: string) {
             ).catch(() => unavailableGoal)
           : unavailableGoal;
       }
+      // 目标必须来自作者原话。模型填了但作者没提分镜时，不能据此往下做。
+      if (turnGoal.through && !asksForStoryboard(choiceText ?? input.message))
+        turnGoal = { ...turnGoal, through: undefined };
       await renewClaim("正在核对本轮目标和完成条件…");
     }
     if (
@@ -2953,6 +2965,29 @@ export async function runCreationTurn(id: string) {
         turnGoal.episode
       );
       break turn;
+    }
+    if (
+      run &&
+      goalsEnabled() &&
+      writingCanvas(run) &&
+      turnGoal.mode === "execute" &&
+      turnGoal.through &&
+      !turnGoal.needsAnswer &&
+      !turnGoal.unresolved
+    ) {
+      const draft = await readWritingWorkspace(
+        input.userId,
+        run.writingWorkspaceId!
+      );
+      // 剧本已经写完时不再进入写作分支，直接从分镜接着做。
+      if (writingFullyReviewed(draft) && !draft.activeJob) {
+        turnGoal = { ...turnGoal, scope: "other" };
+        screenplayIntent = "storyboard";
+        receipt = {
+          text: `剧本已通过终审，共 ${draft.units.length} 集。`,
+        };
+        break turn;
+      }
     }
     const writingGoal =
       turnGoal.mode === "execute" && turnGoal.scope !== "other";
@@ -5777,6 +5812,26 @@ export async function runCreationTurn(id: string) {
       "\n\n" + choiceFallbackText(receipt.questions, !!receipt.canvasGoal);
   if (receipt.questions && screenplayIntent === "asset_images")
     screenplayIntent = "clarify";
+  if (run && status === "COMPLETED" && !blocked) {
+    if (
+      turnGoal?.mode === "execute" &&
+      turnGoal.through &&
+      screenplayIntent !== "stop"
+    ) {
+      // 先保存目标再承诺。没有存成时照常交付本轮结果。
+      const saved = await startGoal(input.userId, run, {
+        thread: input.thread,
+        sessionId: input.sessionId,
+      }).catch(() => false);
+      if (saved)
+        receipt.text += "\n\n" + goalPromise(turnGoal.scope === "other");
+      else log.warn("跨阶段目标未保存，只完成本轮操作");
+    } else if (
+      screenplayIntent === "stop" &&
+      (await cancelGoal(input.userId, run.id).catch(() => false))
+    )
+      receipt.text += "\n已取消写完后自动拆分镜的安排，已有内容都保留。";
+  }
   // 制作回执已经产生。可选的导演调度摘要异常不能让会话滞留在处理中，也不能重放已完成的操作。
   const summary = report && DirectorDispatchZ.safeParse(dispatchOf(report));
   if (summary && !summary.success)

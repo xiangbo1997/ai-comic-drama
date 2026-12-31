@@ -62,6 +62,7 @@ pnpm build && pnpm start
 | `CREATION_AGENT_ENABLED` | 开 | `0` 关闭创作智能体 |
 | `ENABLE_VIDEO_XFADE` | 开 | `0` 关闭转场，合成更快 |
 | `DIRECTOR_RUNTIME` | 见创作 Agent 文档 | 导演运行方式 |
+| `DIRECTOR_GOALS` | 打开 | 设为 `0` 停用跨阶段目标，见创作 Agent 文档 F0 |
 | `DIRECTOR_MODEL_LOOP`、`DIRECTOR_PREPARE`、`DIRECTOR_SHOT_REPAIR` | 开 | `0` 关闭多步查询、字段补齐、逐镜修复 |
 | `DIRECTOR_SHOOTING_UNITS`、`DIRECTOR_RUNS`、`DIRECTOR_AUDIT`、`DIRECTOR_AUTOMATION` | 关 | `1` 打开拍摄单元、交付任务、自动看片、自动重拍授权 |
 | `DIRECTOR_SPEECH_MODEL` | `whisper-1` | 看片时的语音识别模型 |
