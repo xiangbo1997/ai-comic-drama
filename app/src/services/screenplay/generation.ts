@@ -165,7 +165,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2026-12-31-v26";
+export const WRITING_PROMPT_VERSION = "screenplay-2026-12-31-v27";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -476,12 +476,26 @@ export function validateWritingContent(
     const data = WritingScriptZ.parse(content);
     if (data.unitKey !== ctx.unitKey) problems.push("正文单元与任务不匹配");
     if (
-      ctx.action === "revise" &&
+      (ctx.action === "script" || ctx.action === "revise") &&
       ctx.settings.specification.medium === "short_drama" &&
-      !ctx.repairSelection &&
-      /^\s*\d+[-－–—]\s*(?:内|外)/m.test(scriptBody(data.text))
-    )
-      problems.push("场次编号不完整，请按本集集号和场号逐场核对");
+      !ctx.repairSelection
+    ) {
+      const body = scriptBody(data.text);
+      const order = ctx.unit?.order;
+      // 通用格式校验只要求有一个合法场头，不能让其他场混入未还原的编号。
+      if (
+        /^[ \t　]*(?:场[ \t　]*)?\d+[-－–—][ \t　]*(?:场|内|外)/m.test(body) ||
+        (ctx.action === "script" &&
+          order !== undefined &&
+          Array.from(
+            body.matchAll(/^[ \t　]*(?:场[ \t　]*)?(\d+)[-－–—](\d+)\s/gm)
+          ).some(
+            ([, episode, scene], i) =>
+              Number(episode) !== order || Number(scene) !== i + 1
+          ))
+      )
+        problems.push("场次编号不完整，请按本集集号和场号逐场核对");
+    }
     problems.push(
       ...validateEpisodeText(
         data.text,
@@ -1016,6 +1030,13 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
       : {}),
     ...(ctx.revisionMemory?.length
       ? { revisionMemory: ctx.revisionMemory }
+      : {}),
+    ...(ctx.action === "script" && ctx.scriptRewriteAdvice?.length
+      ? {
+          scriptRewriteAdvice: ctx.scriptRewriteAdvice,
+          rewritePolicy:
+            "上一版没有通过正文校验。本次仅基于本集已确认的上游材料重写，按 scriptRewriteAdvice 逐条核对，不得改变作者决定。",
+        }
       : {}),
     ...(ctx.directorGuidance && ctx.action !== "parse"
       ? {
@@ -1879,7 +1900,7 @@ function taskInstruction(ctx: WritingGenerationContext): string {
     return `${revision}。仅写${ctx.unitKey}，保留规划事件ID，细化开场、起因、角色行动、具体结果与尾声。人物动作主体和上下文一致，不提前泄露未来才获得的信息；facts只记录本单元已发生的状态变化，未发生的未来规划不是事实。`;
   if (ctx.artifactKind === "beats")
     return `${revision}。仅写${ctx.unitKey}，将本单元大纲转换为可表演节拍，含场景、动作、角色、道具、信息变化、对白意图和合理时长，eventIds引用本单元大纲事件；estimatedSeconds必须等于各节拍时长合计。不得只复述大纲。`;
-  return `${revision}。仅写${ctx.unitKey}完整传统剧本，目标约${ctx.settings.wordsPerUnit}字，篇幅是参考而非硬凑字数。text用${ctx.unit?.order ?? 1}-场号 内/外 日/夜 地点的场次头、人物与道具行、△动作、角色：台词。只在用户需求明确要求分镜提示词时，在正文后用独立标题【AI真人视频生成分镜提示词】逐场给镜头段落，保留连续动作、景别、光线、角色服装和道具方向，不重复整集对白；制作核验继续保留在制作注。每个动作句真正推动表演；必要时明确时间跳转，连续场景不反复填进出句。events逐一引用text中连续原句，稳定eventId/actorId；对话或资料摘要不能代替动作。${medium === "spoken_ad" ? "广告以旁白/口播者为说话人，不编产品资质、效果、销量或用户证言；包含演示和明确CTA。" : "写全本单元的结果和结尾事件，不能通过删末场符合目标字数或时长。"}`;
+  return `${revision}。仅写${ctx.unitKey}完整传统剧本，目标约${ctx.settings.wordsPerUnit}字，篇幅是参考而非硬凑字数。text用纯数字集号和场号，第一场如“${ctx.unit?.order ?? 1}-1 内 日 客厅”，第二场如“${ctx.unit?.order ?? 1}-2 外 夜 街道”。连字符左边固定为本集号，右边从1连续递增，编号中不写汉字。场头后写人物与道具行、△动作、角色：台词。只在用户需求明确要求分镜提示词时，在正文后用独立标题【AI真人视频生成分镜提示词】逐场给镜头段落，保留连续动作、景别、光线、角色服装和道具方向，不重复整集对白；制作核验继续保留在制作注。每个动作句真正推动表演；必要时明确时间跳转，连续场景不反复填进出句。每个events.evidence从最终text逐字复制一段连续动作原句，不得跳过对白拼接两段动作。稳定eventId/actorId，对话或资料摘要不能代替动作。${medium === "spoken_ad" ? "广告以旁白/口播者为说话人，不编产品资质、效果、销量或用户证言；包含演示和明确CTA。" : "写全本单元的结果和结尾事件，不能通过删末场符合目标字数或时长。"}`;
 }
 /** 纯前置检查必须在记录付费提交意图/占预算之前执行。 */
 export function preflightWritingGeneration(ctx: WritingGenerationContext) {
@@ -2481,16 +2502,72 @@ function completeSceneNumbers(text: string, episode: number) {
   const body = scriptBody(text);
   const lines = body.split("\n");
   let count = 0;
+  let repeated: boolean | undefined;
   for (const [index, line] of lines.entries()) {
     if (/^\s*(?:第.+[集章]|EP(?:isode)?\s*\d+)/i.test(line)) return text;
     if (!/^\s*(?:场\s*)?\d+[-－–—]/.test(line)) continue;
     const match = line.match(
-      /^(\s*)(\d+)-(内|外|内\/外|内外)\s+(?:日|夜|晨|昏|黄昏|清晨|傍晚)\s+\S/
+      /^(\s*)(\d+)-(?:场(\d+)\s+)?(?=(?:内|外|内\/外|内外)\s+(?:日|夜|晨|昏|黄昏|清晨|傍晚)\s+\S)/
     );
     if (!match || match[2] !== String(++count)) return text;
-    lines[index] = line.replace(/^\s*\d+-/, `${match[1]}${episode}-${count} `);
+    const labelled = Boolean(match[3]);
+    repeated ??= labelled;
+    if (labelled !== repeated || (labelled && match[3] !== match[2]))
+      return text;
+    lines[index] =
+      `${match[1]}${episode}-${count} ${line.slice(match[0].length)}`;
   }
   return count ? lines.join("\n") + text.slice(body.length) : text;
+}
+
+// 仅恢复同一场内「完整动作、对白、完整动作」的原文，不以删字或近似匹配修补引文。
+function restoreActionEvidence(
+  text: string,
+  events: z.infer<typeof WritingScriptZ>["events"],
+  episode: number
+) {
+  const body = scriptPerformanceText(text);
+  if (events.every(({ evidence }) => body.includes(evidence))) return events;
+  const { episodes } = parseTraditionalScript(body);
+  if (episodes.length !== 1 || episodes[0].id !== String(episode))
+    return events;
+  const lines = body.split("\n");
+  const quotes = new Map<string, string | null>();
+  for (const scene of episodes[0].scenes) {
+    if (!scene.id.startsWith(`${episode}-`)) return events;
+    for (let i = 2; i < scene.lines.length; i++) {
+      const first = scene.lines[i - 2],
+        last = scene.lines[i];
+      if (
+        first.kind !== "action" ||
+        last.kind !== "action" ||
+        !isScriptSpeech(scene.lines[i - 1]) ||
+        last.line !== first.line + 2 ||
+        !lines[first.line - 1].trimStart().startsWith("△") ||
+        !lines[last.line - 1].trimStart().startsWith("△") ||
+        !first.text ||
+        !last.text
+      )
+        continue;
+      const key = first.text + last.text;
+      const quote = lines
+        .slice(first.line - 1, last.line)
+        .join("\n")
+        .trim();
+      quotes.set(
+        key,
+        quotes.has(key) || quote.length > 2000 || !text.includes(quote)
+          ? null
+          : quote
+      );
+    }
+  }
+  return events.map((event) => {
+    const evidence = quotes.get(event.evidence);
+    return evidence && !body.includes(event.evidence)
+      ? { ...event, evidence }
+      : event;
+  });
 }
 
 // 该入口没有上下文参数，禁止把整稿、剧情、另一路材料或先前的判断带给审查员。
@@ -2780,16 +2857,36 @@ export function readWritingDraftResponse(
   let content = parsed.data as Record<string, unknown>;
   if (
     shortDrama &&
-    ctx.action === "revise" &&
+    (ctx.action === "script" || ctx.action === "revise") &&
     ctx.artifactKind === "script" &&
     !ctx.repairSelection &&
     ctx.unit &&
+    ctx.unit.key === ctx.unitKey &&
     content.unitKey === ctx.unitKey
   ) {
-    content.text = completeSceneNumbers(string(content.text), ctx.unit.order);
+    const { order } = ctx.unit;
+    const units = ctx.units.filter(
+      (u) => u.key === ctx.unitKey || u.order === order
+    );
+    if (
+      units.length === 1 &&
+      units[0].key === ctx.unitKey &&
+      units[0].order === order
+    ) {
+      const text = completeSceneNumbers(string(content.text), order);
+      content = {
+        ...content,
+        text,
+        events: restoreActionEvidence(
+          text,
+          WritingScriptZ.shape.events.parse(content.events),
+          order
+        ),
+      };
+    }
     if (!WritingScriptTextZ.safeParse(content.text).success)
       throw new WritingGenerationError(
-        "修订正文不符合文本长度或格式要求",
+        "正文不符合文本长度或格式要求",
         response,
         ["正文长度或格式不符合要求"]
       );

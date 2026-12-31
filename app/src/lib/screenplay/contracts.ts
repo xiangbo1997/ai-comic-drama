@@ -1742,6 +1742,15 @@ export function scriptStatus(snapshot: WritingSnapshot): {
       label: snapshot.error || "写作受阻，请核对任务后重试",
     };
   if (task) {
+    if (task.reuseScriptRevisionId || task.rewriteScriptRevisionId)
+      return {
+        state: "writing",
+        saved,
+        total,
+        label: task.reuseScriptRevisionId
+          ? "正在核验已有正文"
+          : "正在重写本集正文",
+      };
     if (
       saved === total &&
       ["review", "revise", "final_review", "polish"].includes(task.action)
@@ -1777,6 +1786,16 @@ export function scriptStatus(snapshot: WritingSnapshot): {
         : "正在处理写作任务",
     };
   }
+  if (snapshot.directorScriptRecovery)
+    return {
+      state: "blocked",
+      saved,
+      total,
+      label:
+        snapshot.directorScriptRecovery.mode === "reuse"
+          ? "已收到正文，待保存"
+          : "正文待修正",
+    };
   if (!saved)
     return { state: "not_started", saved, total, label: "还没开始写" };
   if (saved < total)

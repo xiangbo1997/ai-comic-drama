@@ -299,6 +299,7 @@ export const writingRequestMessages = {
 } as const;
 
 export type AgentWritingRequest = {
+  scriptRecovery?: "reuse" | "rewrite";
   action: keyof typeof writingRequestMessages;
   jobId?: string;
   runId: string;
@@ -312,6 +313,7 @@ export type AgentWritingRequest = {
 };
 
 export type AgentWritingNotice = {
+  scriptReceipt?: "reuse" | "rewrite";
   continueStage?: string;
   retryReview?: string;
   draftRepair?: string;

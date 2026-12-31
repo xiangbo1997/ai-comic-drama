@@ -446,7 +446,6 @@ async function source(
     !!workspaceId &&
     result?.screenplayId === workspaceId &&
     result.storyboardId === "screenplay:" + workspaceId;
-  const unitKey = "episode-" + episode;
   const label = "第 " + episode + " 集";
   const changed = label + "正文、分镜或制作项目已更新，请重新生成制作计划。";
   if (
@@ -464,13 +463,14 @@ async function source(
     await snapshotWritingWorkspace(tx, userId, workspaceId)
   );
   const unit = snapshot.units.find(
-    (u) => u.key === unitKey && u.order === episode && u.unitType === "episode"
+    (u) => u.order === episode && u.unitType === "episode"
   );
+  if (!unit) throw new Error(changed);
+  const unitKey = unit.key;
   const script = snapshot.artifacts.find(
     (a) => a.unitKey === unitKey && a.kind === "script"
   );
   if (
-    !unit ||
     !script?.text.trim() ||
     !script.revisionId ||
     script.stale ||

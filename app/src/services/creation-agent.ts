@@ -395,7 +395,10 @@ export async function readCreationRun(userId: string, id?: string) {
         serial.drafts.every((draft) =>
           scripts.some(
             (a) =>
-              a.unitKey === "episode-" + draft.episode &&
+              a.unitKey ===
+                snapshot.units.find(
+                  (u) => u.order === draft.episode && u.unitType === "episode"
+                )?.key &&
               a.content.creationAgent === true &&
               a.text === draft.text
           )
@@ -1054,24 +1057,28 @@ ${reason.slice(0, 500)}`);
       const workspace = writingWorkspaceId
         ? await readWritingWorkspace(userId, writingWorkspaceId)
         : undefined;
-      const priorKeys = new Set(
-        checkpoint.episodes.map((_, index) => `episode-${index + 1}`)
+      const previous = workspace?.units.flatMap(
+        ({ key, title, order, unitType }) => {
+          if (
+            unitType !== "episode" ||
+            order < 1 ||
+            order > checkpoint.episodes.length
+          )
+            return [];
+          const script = workspace.artifacts.find(
+            (item) =>
+              item.kind === "script" && item.unitKey === key && item.revisionId
+          );
+          if (!script?.text.trim()) return [];
+          return [
+            `${title}：${
+              script.text.length > 1400
+                ? script.text.slice(0, 600) + "\n…\n" + script.text.slice(-800)
+                : script.text
+            }`,
+          ];
+        }
       );
-      const previous = workspace?.units.flatMap(({ key, title }) => {
-        if (!priorKeys.has(key)) return [];
-        const script = workspace.artifacts.find(
-          (item) =>
-            item.kind === "script" && item.unitKey === key && item.revisionId
-        );
-        if (!script?.text.trim()) return [];
-        return [
-          `${title}：${
-            script.text.length > 1400
-              ? script.text.slice(0, 600) + "\n…\n" + script.text.slice(-800)
-              : script.text
-          }`,
-        ];
-      });
       // 旧版可能只因估时拒收了已审通过的稿件。切到建议区间后复用原文。
       const selected = await projectSkills({
         settings: workspace?.settings ?? settings,

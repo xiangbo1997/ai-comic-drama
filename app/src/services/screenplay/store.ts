@@ -222,6 +222,15 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
       typeof guidance.advice === "string"
         ? { instruction: guidance.instruction, advice: guidance.advice }
         : undefined,
+    firstScriptJobId:
+      typeof fields.firstScriptJobId === "string"
+        ? fields.firstScriptJobId
+        : undefined,
+    scriptRewriteAdvice: Array.isArray(fields.scriptRewriteAdvice)
+      ? fields.scriptRewriteAdvice.filter(
+          (v): v is string => typeof v === "string"
+        )
+      : undefined,
     reuseScriptRevisionId:
       typeof fields.reuseScriptRevisionId === "string"
         ? fields.reuseScriptRevisionId
@@ -417,6 +426,11 @@ const jobSnapshot = ({
     : {}),
   reviewCandidateRevisionId: readWritingRevisionJob(snapshot ?? null)
     .candidateId,
+  ...(typeof jsonObject(snapshot ?? null).rewriteScriptRevisionId ===
+    "string" && {
+    rewriteScriptRevisionId: jsonObject(snapshot ?? null)
+      .rewriteScriptRevisionId as string,
+  }),
   reuseScriptRevisionId: readWritingRevisionJob(snapshot ?? null)
     .reuseScriptRevisionId,
   repairSelection: readWritingRevisionJob(snapshot ?? null).repairSelection,
@@ -809,7 +823,14 @@ export async function snapshotWritingWorkspace(
               })
               .sort((left, right) => left.option - right.option)
           : undefined;
-      const candidate = skeletonCandidates ? undefined : newest;
+      // 校验失败的旧版只留历史，不能挡住新正文复审、修订或终审。
+      const superseded =
+        a.kind === "script" &&
+        rev &&
+        newest &&
+        newest.number < rev.number &&
+        jsonObject(newest.content).rejectedDraft === true;
+      const candidate = skeletonCandidates || superseded ? undefined : newest;
       const manifest = jsonObject(candidate?.inputManifest ?? null);
       const currentIdeaCandidate =
         a.kind !== "idea" ||
@@ -1169,6 +1190,16 @@ export async function snapshotWritingWorkspace(
       ) ?? []
     );
   });
+  if (
+    latest?.action === "script" &&
+    latest.artifactKind === "script" &&
+    latest.status === "FAILED_CONTENT"
+  )
+    projection.directorScriptRecovery = await projectFirstScriptRecovery(
+      db,
+      projection,
+      latest
+    );
   return projection;
 }
 async function saveWritingIdeaRevision(
@@ -1835,7 +1866,10 @@ export async function saveCreationWritingEpisode(
   if (!snapshot.artifacts.some(({ kind }) => kind === "idea"))
     await saveWritingIdeaRevision(tx, snapshot);
 
-  const unitKey = `episode-${episodeNumber}`;
+  const unitKey =
+    snapshot.units.find(
+      (u) => u.order === episodeNumber && u.unitType === "episode"
+    )?.key ?? `episode-${episodeNumber}`;
   const current = snapshot.artifacts.find(
     (item) =>
       item.kind === "script" && item.unitKey === unitKey && item.revisionId
@@ -3190,6 +3224,7 @@ export async function enqueueWritingJob(
     repairSelection,
     agentAnswer,
     reuseScriptRevisionId,
+    rewriteScriptRevisionId,
     revisionInstruction,
     revisionAdvice,
   } = request;
@@ -3205,8 +3240,34 @@ export async function enqueueWritingJob(
     snapshot.directorRepair.reviewId === repairBaseReviewId
       ? snapshot.directorRepair
       : undefined;
+  const firstScript =
+    request.action === "script" &&
+    (reuseScriptRevisionId || rewriteScriptRevisionId);
+  if (
+    (rewriteScriptRevisionId && !firstScript) ||
+    (firstScript &&
+      (request.artifactKind !== "script" ||
+        !request.auto ||
+        !request.directorContinuation ||
+        request.scope ||
+        request.selection ||
+        request.preserveScript ||
+        revisionInstruction ||
+        !snapshot.directorScriptRecovery ||
+        snapshot.directorScriptRecovery.unitKey !== request.unitKey ||
+        snapshot.directorScriptRecovery.candidateId !== firstScript ||
+        snapshot.directorScriptRecovery.mode !==
+          (reuseScriptRevisionId ? "reuse" : "rewrite") ||
+        (reuseScriptRevisionId && rewriteScriptRevisionId) ||
+        snapshot.budgetLimit - snapshot.budgetUsed <
+          (reuseScriptRevisionId ? 1 : 2)))
+  )
+    throw new WritingStoreError(
+      "本集正文回执、委托或额度已变化，请刷新后继续。"
+    );
   if (
     reuseScriptRevisionId &&
+    !firstScript &&
     (snapshot.origin !== "creation_agent" ||
       request.action !== "revise" ||
       request.artifactKind !== "script" ||
@@ -3244,6 +3305,7 @@ export async function enqueueWritingJob(
     unitKey: request.unitKey,
     expectedVersion: request.expectedVersion,
     ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),
+    ...(rewriteScriptRevisionId && { rewriteScriptRevisionId }),
     auto: !!request.auto,
     ...(request.directorContinuation ? { directorContinuation: true } : {}),
     ...(directorGuidance && { directorGuidance }),
@@ -3686,6 +3748,13 @@ export async function enqueueWritingJob(
         ...(revisionIssueNumbers ? { revisionIssueNumbers } : {}),
         ...(repairSelection ? { repairSelection } : {}),
         ...(reuseScriptRevisionId ? { reuseScriptRevisionId } : {}),
+        ...(firstScript && {
+          firstScriptJobId: snapshot.directorScriptRecovery!.jobId,
+        }),
+        ...(rewriteScriptRevisionId && {
+          rewriteScriptRevisionId,
+          scriptRewriteAdvice: snapshot.directorScriptRecovery!.advice,
+        }),
         ...(plannedRepair ? { plannedRepair: true } : {}),
         ...(parent && {
           parentRevisionId: parent.revisionId,
@@ -4146,14 +4215,13 @@ export async function buildWritingGenerationContext(
   unitKey: string,
   candidateId?: string,
   parent?: { revisionId: string; reviewId?: string },
-  execution?: WritingExecution
+  execution?: WritingExecution,
+  // 只读预检复用本次投影，避免递归读取同一份工作区。
+  loaded?: WritingSnapshot
 ): Promise<WritingGenerationContext> {
-  const draft = await snapshotWritingWorkspace(
-    db,
-    userId,
-    id,
-    execution?.orderedReview
-  );
+  const draft =
+    loaded ??
+    (await snapshotWritingWorkspace(db, userId, id, execution?.orderedReview));
   const snapshot =
     artifactKind === "idea" ? draft : writingWorkflowSnapshot(draft);
   const baseline = artifactKind === "idea" ? null : draft.requirementsBaseline;
@@ -4524,6 +4592,207 @@ export async function acknowledgeWritingUnknown(
     });
     return snapshotWritingWorkspace(tx, userId, id);
   });
+}
+
+// 把校验器的具体结论转成固定的改法，不能把模型返回的标识或错误文本当作下一轮指令。
+export function firstScriptAdvice(issues: unknown): string[] {
+  const advice = new Set<string>();
+  for (const issue of Array.isArray(issues) ? issues : []) {
+    if (typeof issue !== "string") continue;
+    if (/场次|场号|编号/.test(issue))
+      advice.add("场头编号不规范。按本集集号和连续场号逐场标注。");
+    else if (/原句|证据/.test(issue))
+      advice.add(
+        "事件引文与正文不一致。逐项引用同一场内的连续原句，保留中间的动作和对白。"
+      );
+    else if (/台词|动作|占位/.test(issue))
+      advice.add("表演内容不完整。按已定对白方式补齐可见动作、台词和结尾。");
+    else if (/单元|大纲|人物|角色|事件/.test(issue))
+      advice.add(
+        "人物或事件与已定内容不一致。核对本集人物、动作主体和大纲事件，逐一保留原编号。"
+      );
+    else if (issue === "plan_deviation")
+      advice.add("正文偏离已确认的规划。按本集规划核对事件、人物和结局。");
+    else
+      advice.add(
+        "返回的正文结构不完整。按本集要求补齐全文、人物、事件和估时。"
+      );
+  }
+  return [...advice];
+}
+
+// 同一回执在展示前和后台落稿前都要复核。校验失败的稿件本身不能作为写作依据。
+export async function checkFirstScriptReceipt(
+  db: WritingTransaction | PrismaClient,
+  source: WritingJob,
+  context: WritingGenerationContext,
+  candidateId: string
+) {
+  const { target, requirementsBaseline: baseline } = context;
+  const fields = jsonObject(source.snapshot);
+  const original = jsonObject(fields.requirementsBaseline ?? null);
+  if (
+    source.action !== "script" ||
+    source.artifactKind !== "script" ||
+    source.status !== "FAILED_CONTENT" ||
+    source.stopRequestedAt ||
+    source.targetRevisionId ||
+    fields.auto !== true ||
+    fields.directorContinuation !== true ||
+    fields.scope ||
+    fields.selection ||
+    fields.reuseScriptRevisionId ||
+    !baseline ||
+    original.revisionId !== baseline.revisionId ||
+    original.contentHash !== baseline.contentHash ||
+    !target ||
+    target.revisionId ||
+    target.locked ||
+    target.authorProtected ||
+    target.confirmed ||
+    target.unitKey !== source.unitKey ||
+    target.candidate?.revisionId !== candidateId ||
+    target.candidate.content.rejectedDraft !== true ||
+    target.candidate.contentHash !== stableHash(target.candidate.text)
+  )
+    return;
+  const candidate = await db.writingRevision.findFirst({
+    where: {
+      id: candidateId,
+      artifactId: target.id,
+      source: "ai",
+      candidate: true,
+      jobId: source.id,
+      dependenciesHash: source.dependenciesHash,
+      contentHash: target.candidate.contentHash,
+      artifact: {
+        kind: "script",
+        unitKey: source.unitKey,
+        currentRevisionId: null,
+        locked: false,
+        confirmed: false,
+        stale: false,
+        workspace: {
+          id: source.workspaceId,
+          userId: source.userId,
+          deletedAt: null,
+        },
+      },
+    },
+    select: { inputManifest: true, text: true },
+  });
+  if (
+    !candidate ||
+    jsonObject(candidate.inputManifest).jobId !== source.id ||
+    candidate.text !== target.candidate.text
+  )
+    return;
+  const received = await db.writingAttempt.findFirst({
+    where: {
+      jobId: source.id,
+      status: "RESPONSE_SAVED",
+      responseSavedAt: { not: null },
+      errorCode: "CONTENT_VALIDATION",
+    },
+    orderBy: { number: "desc" },
+    select: { response: true },
+  });
+  if (
+    !received ||
+    jsonObject(received.response).candidateText !== candidate.text
+  )
+    return;
+  try {
+    return {
+      mode: "reuse" as const,
+      result: readWritingDraftResponse(candidate.text, context),
+      advice: firstScriptAdvice(target.candidate.content.issues),
+    };
+  } catch (error) {
+    if (!(error instanceof WritingGenerationError) || !error.candidateText)
+      return;
+    return {
+      mode: "rewrite" as const,
+      advice: firstScriptAdvice(error.issues),
+    };
+  }
+}
+
+async function projectFirstScriptRecovery(
+  db: WritingTransaction | PrismaClient,
+  draft: WritingSnapshot,
+  job: WritingJob
+): Promise<WritingSnapshot["directorScriptRecovery"]> {
+  const { unitKey } = job;
+  const script = draft.artifacts.find(
+    (a) => a.kind === "script" && a.unitKey === unitKey
+  );
+  const idea = draft.artifacts.find((a) => a.kind === "idea");
+  if (
+    draft.origin !== "creation_agent" ||
+    draft.status !== "needs_review" ||
+    draft.settings.specification.medium !== "short_drama" ||
+    draft.activeJob ||
+    draft.runScope ||
+    draft.runMode !== "auto" ||
+    job.runEpoch !== draft.runEpoch ||
+    job.baseVersion + 2 !== draft.version ||
+    !idea?.revisionId ||
+    idea.stale ||
+    draft.requirementsBaseline?.revisionId !== idea.revisionId ||
+    !script?.candidate ||
+    script.revisionId ||
+    script.candidate.content.rejectedDraft !== true ||
+    draft.jobs.some((j) => j.status === "UNKNOWN") ||
+    draft.artifacts.some(
+      (a) =>
+        a !== script &&
+        ((a.kind !== "idea" &&
+          (a.locked || a.confirmed || a.authorProtected)) ||
+          (a.candidate &&
+            !a.candidate.skeletonRevision?.stale &&
+            !a.candidate.planningRevision?.stale) ||
+          a.skeletonCandidates?.some((c) => !c.stale))
+    ) ||
+    job.dependenciesHash !==
+      computeWritingDependencies(draft, "script", unitKey)
+  )
+    return;
+  const next = nextWritingStep({
+    ...writingWorkflowSnapshot(draft),
+    artifacts: draft.artifacts.filter((a) => a !== script),
+  });
+  if (next?.action !== "script" || next.unitKey !== unitKey) return;
+  const context = await buildWritingGenerationContext(
+    db,
+    job.userId,
+    draft.id,
+    "script",
+    "script",
+    unitKey,
+    undefined,
+    undefined,
+    readWritingExecution(job.snapshot),
+    draft
+  );
+  context.directorGuidance = readWritingRevisionJob(
+    job.snapshot
+  ).directorGuidance;
+  const checked = await checkFirstScriptReceipt(
+    db,
+    job,
+    context,
+    script.candidate.revisionId
+  );
+  if (!checked) return;
+  return {
+    mode: checked.mode,
+    jobId: job.id,
+    candidateId: script.candidate.revisionId,
+    unitKey,
+    advice: checked.advice,
+    retried: !!jsonObject(job.snapshot).rewriteScriptRevisionId,
+  };
 }
 
 // 仅查同一原稿、同一审核和依赖下已收到的创作 Agent 整稿。界面预检和写入前共用，绝不发起新调用。

@@ -1,3 +1,4 @@
+import { requireWritingEpisodeKey } from "./screenplay/episode-keys";
 import { currentStoryboard, scopeFor } from "./assets/episode-source";
 import { pendingSource } from "@/lib/assets/episode-list";
 import { readApprovedPilot } from "./director-reuse";
@@ -262,7 +263,12 @@ export async function directEpisodeVideo(
   if (!workspaceId || !episode || episode > run.brief.episodeCount)
     return { text: "请指定要继续制作的集数，本轮没有提交视频。" };
   const episodeId = String(episode),
-    unitKey = "episode-" + episode;
+    unitKey = await requireWritingEpisodeKey(
+      prisma,
+      userId,
+      workspaceId,
+      episode
+    );
   const script = await prisma.writingArtifact.findFirst({
     where: {
       workspaceId,

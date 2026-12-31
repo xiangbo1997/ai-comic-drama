@@ -221,6 +221,53 @@ for (const width of [375, 1440])
       ).toBeEnabled();
       await panel.getByRole("button", { name: "查看审核详情" }).click();
       await expect(panel).toContainText("保留还表后的停顿");
+      for (const mode of ["reuse", "rewrite"] as const) {
+        data.writingNotice = {
+          stage: "script",
+          scriptReceipt: mode,
+          title:
+            mode === "reuse"
+              ? "第 1 集正文已通过格式和来源校验，待保存"
+              : "第 1 集正文需要修正",
+          text:
+            mode === "reuse"
+              ? "保存已有正文，不重新生成。审核使用 1 次文字调用。"
+              : "事件引文与正文不一致。重写和审核各用 1 次文字调用。",
+          request: {
+            action: "resume",
+            scriptRecovery: mode,
+            runId: "project",
+            workspaceId: "draft",
+            version: 9,
+            jobId: "job-script",
+            candidateId: "draft-1",
+          },
+        };
+        await page.reload();
+        const action = panel.getByRole("button", {
+          name:
+            mode === "reuse" ? "保存已有正文并继续审核" : "重写本集正文并继续",
+        });
+        await expect(action).toBeInViewport();
+        await expect(action).toBeEnabled();
+        await expect(log).toContainText(
+          mode === "reuse" ? "已收到正文，待保存" : "正文待修正"
+        );
+        await expect(log).not.toContainText("尚未生成正文");
+        await expect(panel).not.toContainText("恢复报告");
+        data.writingNotice = {
+          stage: "script",
+          scriptReceipt: mode,
+          running: true,
+          title: mode === "reuse" ? "正在核验已返回的正文" : "正在重写本集正文",
+          text: "通过校验后保存并审核。",
+        };
+        await page.reload();
+        await expect(
+          panel.getByRole("button", { name: data.writingNotice.title + "…" })
+        ).toBeDisabled();
+        await expect(action).toHaveCount(0);
+      }
       data.writingNotice = {
         stage: "plan",
         title: "全剧规划审核报告未通过校验",

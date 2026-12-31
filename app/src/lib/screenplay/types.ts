@@ -305,6 +305,7 @@ export interface WritingUnitSnapshot {
   summary: string;
 }
 export interface WritingJobSnapshot {
+  rewriteScriptRevisionId?: string;
   reuseScriptRevisionId?: string;
   targetRevisionId?: string | null;
   confirmRequirements?: boolean;
@@ -343,6 +344,15 @@ export interface WritingRunScope {
   unitKeys: string[];
 }
 export interface WritingSnapshot {
+  /** 仅服务器核对原任务和已返回的整集正文后提供。 */
+  directorScriptRecovery?: {
+    jobId: string;
+    candidateId: string;
+    unitKey: string;
+    mode: "reuse" | "rewrite";
+    advice: string[];
+    retried: boolean;
+  };
   /** 原委托与当前报告一致，接续时沿用导演建议并保留原审核。 */
   directorCarryForward?: {
     jobId: string;
@@ -410,6 +420,7 @@ export interface WritingSnapshot {
 export type DirectorWritingGuidance = { instruction: string; advice: string };
 
 export interface WritingGenerationContext {
+  scriptRewriteAdvice?: string[];
   separateEpisodeSteps?: boolean;
   comparisonFeedback?: { keep: string[]; reasons: string[] };
   compactEpisode?: boolean;
@@ -520,6 +531,8 @@ export interface WritingEngineResult {
   }>;
 }
 export interface WritingJobRequest {
+  /** 首稿校验失败时，仅可在导演委托内从已确认的上游重写本集一次。 */
+  rewriteScriptRevisionId?: string;
   selection?: import("./scene-edit").SceneSelection;
   /** 仅供服务端持久化作者确认过的完稿委托。 */
   completeAfterConfirmation?: boolean;

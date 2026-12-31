@@ -47,6 +47,7 @@ import { productionSnapshot } from "./state";
 import { remember } from "./memory";
 export class DirectorConflict extends Error {}
 export type DirectorToolReceipt = {
+  scriptRecovery?: "reuse" | "rewrite";
   editingScene?: boolean;
   status: "queued" | "in_progress" | "done" | "blocked" | "unknown";
   version?: number;
@@ -84,6 +85,7 @@ type WritingAuthority = {
   revisionAdvice?: string;
   retryCandidateId?: string;
   recoveryJobId?: string;
+  scriptRecovery?: "reuse" | "rewrite";
   episode?: number;
   thread?: string;
   sessionId?: string;
@@ -404,6 +406,41 @@ async function writeDirectorTool(
   }
   const idempotencyKey = `director-${name}:${workspaceId}:${draft.version}:${draft.runEpoch}`;
 
+  const recovery = draft.directorScriptRecovery;
+  if (name === "continue_writing" && (recovery || options.scriptRecovery)) {
+    if (
+      !recovery ||
+      (options.recoveryJobId && recovery.jobId !== options.recoveryJobId) ||
+      (options.scriptRecovery && recovery.mode !== options.scriptRecovery)
+    )
+      return conflict("本集正文的恢复方式已改变，未重新生成。请刷新后核对。");
+    const source = await db.writingJob.findFirstOrThrow({
+      where: {
+        id: recovery.jobId,
+        userId,
+        workspaceId,
+        status: "FAILED_CONTENT",
+      },
+      select: { snapshot: true },
+    });
+    const updated = await enqueueWritingJob(db, userId, workspaceId, {
+      action: "script",
+      artifactKind: "script",
+      unitKey: recovery.unitKey,
+      expectedVersion,
+      idempotencyKey,
+      auto: true,
+      directorContinuation: true,
+      directorGuidance:
+        directorGuidance ??
+        readWritingRevisionJob(source.snapshot).directorGuidance,
+      ...(recovery.mode === "reuse"
+        ? { reuseScriptRevisionId: recovery.candidateId }
+        : { rewriteScriptRevisionId: recovery.candidateId }),
+    });
+    return { ...submitted(updated), scriptRecovery: recovery.mode };
+  }
+
   // 恢复和写作入队共用版本锁与会话回执，任一步冲突都回滚，不能退回付费重审。
   if (options.recoveryJobId || (retryReview && name !== "revise_script")) {
     const saved = await findRecheckedReview(db, userId, draft);
@@ -474,15 +511,19 @@ async function writeDirectorTool(
     const scripts = draft.artifacts.filter(
       (a) => a.kind === "script" && !!a.revisionId
     );
-    const script = options.episode
+    const script = options.retryCandidateId
       ? scripts.find(
-          (a) =>
-            a.unitKey ===
-            draft.units.find((u) => u.order === options.episode)?.key
+          (a) => a.candidate?.revisionId === options.retryCandidateId
         )
-      : scripts.length === 1
-        ? scripts[0]
-        : undefined;
+      : options.episode
+        ? scripts.find(
+            (a) =>
+              a.unitKey ===
+              draft.units.find((u) => u.order === options.episode)?.key
+          )
+        : scripts.length === 1
+          ? scripts[0]
+          : undefined;
     if (options.selection && script && options.revisionInstruction) {
       return {
         editingScene: true,

@@ -1,3 +1,4 @@
+import { requireWritingEpisodeKey } from "./screenplay/episode-keys";
 import { saveBoardVersion } from "./storyboard/versions";
 import { proposeShots } from "./storyboard/shot-edit";
 import { creationAssetScope } from "./director/asset-scope";
@@ -65,23 +66,31 @@ export async function materializeSerialEpisode(
     throw new Error("剧本工作区尚未准备好，请等待第 1 集正文保存后重试。");
   const workspace = await prisma.writingWorkspace.findFirst({
     where: { id: workspaceId, userId, deletedAt: null },
-    select: { id: true, version: true },
+    select: {
+      id: true,
+      version: true,
+      units: {
+        where: { order: episode, unitType: "episode" },
+        select: { key: true },
+      },
+    },
   });
-  const artifact = workspace
+  const unitKey = workspace?.units[0]?.key;
+  const artifact = unitKey
     ? await prisma.writingArtifact.findFirst({
         where: {
           workspaceId,
           kind: "script",
-          unitKey: "episode-" + episode,
+          unitKey,
           workspace: { userId },
         },
         select: { currentRevisionId: true },
       })
     : null;
-  if (!workspace || !artifact?.currentRevisionId)
+  if (!workspace || !unitKey || !artifact?.currentRevisionId)
     throw new Error(`第 ${episode} 集正文尚未保存，请先等待创作检查点。`);
   const handoff = await handoffWritingUnit(userId, workspaceId, {
-    unitKey: "episode-" + episode,
+    unitKey,
     revisionId: artifact.currentRevisionId,
     expectedVersion: workspace.version,
   });
@@ -200,8 +209,10 @@ export async function storyboardReviewStep(
     await readWritingWorkspace(userId, workspaceId)
   );
   const { episode, sourceId, suggested } = question;
-  const key = "episode-" + episode;
-  const unit = snapshot.units.find((u) => u.key === key);
+  const unit = snapshot.units.find(
+    (u) => u.order === episode && u.unitType === "episode"
+  );
+  const key = unit?.key;
   const script = snapshot.artifacts.find(
     (a) => a.kind === "script" && a.unitKey === key
   );
@@ -353,7 +364,12 @@ export async function buildCreationStoryboard(
     run.workflow === "screenplay" &&
     !result?.episodes.some((item, i) => (item.episode ?? i + 1) === episode);
   const expectedVersion = standalone ? run.writingVersion : undefined;
-  const unitKey = "episode-" + episode;
+  const unitKey = await requireWritingEpisodeKey(
+    prisma,
+    userId,
+    workspaceId,
+    episode
+  );
   const [artifact, original] = await Promise.all([
     prisma.writingArtifact.findFirst({
       where: { workspaceId, kind: "script", unitKey, workspace: { userId } },
@@ -567,7 +583,12 @@ async function productionSourceIssue(
   const currentScript = await prisma.writingArtifact.findFirst({
     where: {
       workspaceId,
-      unitKey: "episode-" + episode,
+      unitKey: await requireWritingEpisodeKey(
+        prisma,
+        userId,
+        workspaceId,
+        episode
+      ),
       kind: "script",
       workspace: { userId },
     },
@@ -822,7 +843,12 @@ export async function performCreationCommand(
           where: {
             workspaceId,
             workspace: { userId },
-            unitKey: "episode-" + episode,
+            unitKey: await requireWritingEpisodeKey(
+              prisma,
+              userId,
+              workspaceId,
+              episode
+            ),
             kind: "script",
           },
           select: {

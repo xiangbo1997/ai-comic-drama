@@ -212,7 +212,7 @@ async function readScriptEdition(
       version: true,
       status: true,
       units: {
-        select: { key: true, order: true, title: true },
+        select: { key: true, order: true, title: true, unitType: true },
         orderBy: { order: "asc" },
       },
       artifacts: {
@@ -230,9 +230,7 @@ async function readScriptEdition(
   if (
     !current.units.every(
       (u, i) =>
-        u.order === i + 1 &&
-        u.key === "episode-" + (i + 1) &&
-        scripts.has(u.key)
+        u.order === i + 1 && u.unitType === "episode" && scripts.has(u.key)
     )
   )
     return;

@@ -1,3 +1,4 @@
+import { writingEpisodeKeys } from "./screenplay/episode-keys";
 import { scriptHighlight } from "@/lib/screenplay/script-highlight";
 import { storyCraft } from "@/lib/screenplay/authoring";
 import {
@@ -1221,6 +1222,7 @@ async function dispatchWriting(
   verified?: {
     retryCandidateId?: string;
     recoveryJobId?: string;
+    scriptRecovery?: AgentWritingRequest["scriptRecovery"];
     directorGuidance?: DirectorWritingGuidance;
   }
 ): Promise<DirectorToolReceipt> {
@@ -1249,6 +1251,7 @@ async function dispatchWriting(
         : writingGuidance(input, goal),
       retryCandidateId: verified?.retryCandidateId,
       recoveryJobId: verified?.recoveryJobId,
+      scriptRecovery: verified?.scriptRecovery,
       ...(revision &&
         authorized &&
         !verified && {
@@ -4242,6 +4245,7 @@ export async function runCreationTurn(id: string) {
               history[0],
               current
             ),
+            scriptRecovery: input.writingRequest.scriptRecovery,
             recoveryJobId:
               input.writingRequest.action === "resume" &&
               !input.writingRequest.reviewId
@@ -5813,21 +5817,28 @@ async function discussCreation(
       ? await readFullScript(input.userId, local)
       : undefined;
   const workspaceId = full?.workspaceId ?? local;
-  const scripts = workspaceId
-    ? await prisma.writingArtifact.findMany({
-        where: {
-          workspaceId,
-          workspace: { userId: input.userId, deletedAt: null },
-          kind: "script",
-          ...(episode && { unitKey: "episode-" + episode }),
-        },
-        select: {
-          unitKey: true,
-          currentRevision: { select: { number: true, text: true } },
-        },
-        orderBy: { unitKey: "asc" },
-      })
-    : [];
+  const discussionKey =
+    workspaceId && episode
+      ? (
+          await writingEpisodeKeys(prisma, input.userId, workspaceId, [episode])
+        ).get(episode)
+      : undefined;
+  const scripts =
+    workspaceId && (!episode || discussionKey)
+      ? await prisma.writingArtifact.findMany({
+          where: {
+            workspaceId,
+            workspace: { userId: input.userId, deletedAt: null },
+            kind: "script",
+            ...(discussionKey && { unitKey: discussionKey }),
+          },
+          select: {
+            unitKey: true,
+            currentRevision: { select: { number: true, text: true } },
+          },
+          orderBy: { unitKey: "asc" },
+        })
+      : [];
   const specialist = report?.stages.find((s) => s.id === report?.focus);
   const skill = specialist
     ? await readAssistantSkill(specialist.skill).catch(() => null)
@@ -6026,12 +6037,14 @@ function noticeIssues(issues: WritingReview["issues"], automatic?: number[]) {
 function writingOperation(
   job: Pick<
     WritingSnapshot["jobs"][number],
+    | "rewriteScriptRevisionId"
     | "reuseScriptRevisionId"
     | "reviewCandidateRevisionId"
     | "artifactKind"
     | "action"
   >
 ) {
+  if (job.rewriteScriptRevisionId) return "重写本集正文";
   if (job.reuseScriptRevisionId) return "核验已返回的正文";
   if (job.action === "final_review") return "进行全剧终审";
   if (job.reviewCandidateRevisionId)
@@ -6150,7 +6163,7 @@ async function rejectedScriptNotice(
   reviewProblem?: string
 ): Promise<AgentWritingNotice | undefined> {
   const script = draft.artifacts.find(
-    (a) => a.kind === "script" && a.unitKey === "episode-1"
+    (a) => a.kind === "script" && a.unitKey === draft.jobs[0]?.unitKey
   );
   const candidate = script && pendingCandidate(script);
   if (!script || !candidate || candidate.content.rejectedDraft !== true) return;
@@ -6277,21 +6290,28 @@ async function canvasWritingNotice(
         active.action === "final_review"
       ),
       title: "正在" + writingOperation(active),
+      scriptReceipt: active.reuseScriptRevisionId
+        ? "reuse"
+        : active.rewriteScriptRevisionId
+          ? "rewrite"
+          : undefined,
       text: active.reuseScriptRevisionId
-        ? "正在核验已返回的正文，通过后保存新版并复审，不重新生成。"
-        : active.directRepair && active.artifactKind === "script"
-          ? active.action === "revise"
-            ? "按当前审核和上限修订，校验通过后保存新版并复审。原稿保留在历史中。"
-            : "新版正文已保存，正在复审。原稿保留在历史中。"
-          : active.reviewCandidateRevisionId
-            ? "候选已保存，原稿保留。"
-            : active.plannedRepair
-              ? "正在生成修订候选，保存后自动复审。"
-              : "后台任务正在进行，文字调用已用 " +
-                draft.budgetUsed +
-                "/" +
-                draft.budgetLimit +
-                " 次。可以关闭页面，进度会保留。",
+        ? "核验通过后保存正文并审核，不重新生成。"
+        : active.rewriteScriptRevisionId
+          ? "上一稿没有通过校验。正在按本集大纲和节拍重写，通过校验后保存并审核。"
+          : active.directRepair && active.artifactKind === "script"
+            ? active.action === "revise"
+              ? "按当前审核和上限修订，校验通过后保存新版并复审。原稿保留在历史中。"
+              : "新版正文已保存，正在复审。原稿保留在历史中。"
+            : active.reviewCandidateRevisionId
+              ? "候选已保存，原稿保留。"
+              : active.plannedRepair
+                ? "正在生成修订候选，保存后自动复审。"
+                : "后台任务正在进行，文字调用已用 " +
+                  draft.budgetUsed +
+                  "/" +
+                  draft.budgetLimit +
+                  " 次。可以关闭页面，进度会保留。",
       running: true,
     };
   }
@@ -6403,17 +6423,68 @@ async function canvasWritingNotice(
           },
     };
   }
+  const recovery = draft.directorScriptRecovery;
+  if (recovery) {
+    const reuse = recovery.mode === "reuse";
+    const problem = available(reuse ? 1 : 2);
+    const episode = draft.units.find((u) => u.key === recovery.unitKey)!.order;
+    return {
+      stage: "script",
+      scriptReceipt: recovery.mode,
+      title:
+        `第 ${episode} 集` +
+        (reuse
+          ? "正文已通过格式和来源校验，待保存"
+          : "正文" + (recovery.retried ? "重写后仍需处理" : "需要修正")),
+      text: [
+        reuse
+          ? "场头编号和事件引文已核对，动作和对白保留。导演建议保存本版，不重新生成。"
+          : recovery.advice.join(""),
+        problem ||
+          (reuse
+            ? "审核使用 1 次文字调用。"
+            : "导演建议按本集大纲和节拍重写，重写和审核各用 1 次文字调用。") +
+            "随后在原预算内继续到终审。",
+      ].join(""),
+      request: problem
+        ? undefined
+        : {
+            ...base,
+            action: "resume",
+            scriptRecovery: recovery.mode,
+            jobId: recovery.jobId,
+            candidateId: recovery.candidateId,
+          },
+    };
+  }
   const rejected = artifacts.find(
     (a) =>
       a.kind === "script" && pendingCandidate(a)?.content.rejectedDraft === true
   );
   if (
     rejected &&
+    !rejected.revisionId &&
+    status?.action === "script" &&
+    status.unitKey === rejected.unitKey
+  )
+    return {
+      stage: "script",
+      title: "本集正文暂未保存",
+      text:
+        draft.status === "paused"
+          ? "写作已暂停，保留了已返回的正文。"
+          : "本次返回与当前任务、稿件或上游资料不再匹配。已保留原始内容，请核对最新版本和本集写作范围。",
+    };
+  if (
+    rejected &&
     !artifacts.some(
       (a) =>
         a !== rejected &&
         a.kind !== "idea" &&
-        (pendingCandidate(a) || a.skeletonCandidates?.some((c) => !c.stale))
+        ((pendingCandidate(a) &&
+          !a.candidate?.skeletonRevision?.stale &&
+          !a.candidate?.planningRevision?.stale) ||
+          a.skeletonCandidates?.some((c) => !c.stale))
     )
   )
     return rejectedScriptNotice(userId, run, draft, available(2), available(1));
@@ -7026,11 +7097,14 @@ async function performWritingRequest(
     return writingFeedback(updated);
   }
   if (request.action === "reuse_script") {
-    if (!request.candidateId) throw Error(changedWriting);
+    const script = draft.artifacts.find(
+      (a) => a.kind === "script" && a.revisionId === request.revisionId
+    );
+    if (!request.candidateId || !script) throw Error(changedWriting);
     const updated = await startWritingJob(input.userId, draft.id, {
       action: "revise",
       artifactKind: "script",
-      unitKey: "episode-1",
+      unitKey: script.unitKey,
       auto: false,
       expectedVersion: draft.version,
       reuseScriptRevisionId: request.candidateId,
@@ -7177,9 +7251,13 @@ function writingFeedback(
 function directorWritingReceipt(result: DirectorToolReceipt): CreationReceipt {
   const text =
     result.status === "queued" && result.taskId
-      ? result.editingScene
-        ? "已提交选区改稿，正在核对修改范围。"
-        : "已提交剧本写作任务，后台会按当前版本继续到终审。"
+      ? result.scriptRecovery === "reuse"
+        ? "正在核验已有正文，通过后保存并审核，不重新生成。"
+        : result.scriptRecovery === "rewrite"
+          ? "已提交本集正文重写，校验通过后保存并审核。"
+          : result.editingScene
+            ? "已提交选区改稿，正在核对修改范围。"
+            : "已提交剧本写作任务，后台会按当前版本继续到终审。"
       : result.status === "in_progress"
         ? "剧本写作任务已在进行中，无需重复提交。"
         : result.status === "done"
@@ -7895,6 +7973,100 @@ async function sessionView(
   return { sessions, visible };
 }
 
+// 续写后最新任务已经改变。用汇报的原事件和同一会话实际提交的任务核对，
+// 不按提示相似度或投递时间推测是否已处理，迟到的汇报也能正确归属。
+async function coveredWritingReports(
+  reports: GenerationTask[],
+  userId: string,
+  runId: string,
+  thread: string,
+  sessionId: string | undefined,
+  draft: WritingSnapshot,
+  notice?: AgentWritingNotice
+) {
+  const prefix = "director-wake:";
+  const latest = draft.jobs[0];
+  const pause = "正文任务已暂停。";
+  const currentReviewJobId =
+    notice?.draftRepair || notice?.continueStage
+      ? (draft.directorDraftRepair?.jobId ??
+        draft.directorStructureCheck?.jobId ??
+        draft.directorCarryForward?.jobId)
+      : undefined;
+  const ids = reports.flatMap((r) => {
+    const { requestId } = inputOf(r);
+    const text = outputOf(r).receipt?.text;
+    return requestId?.startsWith(prefix) &&
+      text &&
+      (text.startsWith(pause) ||
+        text.endsWith("请打开本版审核查看详情。") ||
+        text.includes("审核还缺少可核对的依据。已保留稿件") ||
+        text.includes("审核发现待处理问题。当前审核未提供可定位的问题。"))
+      ? [requestId.slice(prefix.length)]
+      : [];
+  });
+  const covered = new Map<string, string>();
+  if (!ids.length) return covered;
+  const events = await prisma.$queryRaw<
+    Array<{
+      id: string;
+      message: string;
+      jobId: string;
+      artifactKind: keyof typeof writingNames;
+      action: string;
+      status: string;
+      error: string | null;
+      nextAction: string | null;
+    }>
+  >`SELECT e.id, e.message, j.id AS "jobId", j."artifactKind", j.action, j.status, j.error, n.action AS "nextAction"
+    FROM "DirectorEvent" e JOIN "DirectorRun" d ON d.id=e."directorRunId"
+    JOIN "WritingJob" j ON j.id=e.result->>'jobId' AND j."userId"=d."userId" AND j."workspaceId"=e.result->>'workspaceId'
+    LEFT JOIN "WritingJob" n ON n."workspaceId"=j."workspaceId" AND n."userId"=j."userId"
+      AND n."runEpoch"=j."runEpoch" AND n."baseVersion"=j."baseVersion"+2 AND n."createdAt">=j."createdAt"
+      AND n.snapshot->>'auto'='true' AND n.snapshot->>'directorContinuation'='true'
+      AND n.snapshot->>'scope' IS NULL AND (j."unitKey"='global' OR n."unitKey"=j."unitKey")
+      AND ((j.action='review' AND (n.action=n."artifactKind" OR
+          (n.action='revise' AND n."artifactKind"=j."artifactKind" AND n."targetRevisionId"=j."resultRevisionId")))
+        OR (j.action='script' AND n.action='script' AND n.snapshot->>'firstScriptJobId'=j.id
+          AND EXISTS (SELECT 1 FROM "WritingRevision" c WHERE c."jobId"=j.id AND c.content->>'rejectedDraft'='true'
+            AND c.id=COALESCE(n.snapshot->>'reuseScriptRevisionId', n.snapshot->>'rewriteScriptRevisionId'))))
+      AND EXISTS (SELECT 1 FROM "GenerationTask" t WHERE t.status='COMPLETED' AND t.type='SCRIPT_PARSE'
+        AND t."createdAt">=j."createdAt"
+        AND t.input->>'kind'=${KIND} AND t.input->>'userId'=d."userId"
+        AND t.input->>'thread'=e.result->>'thread' AND t.input->>'sessionId' IS NOT DISTINCT FROM e.result->>'sessionId'
+        AND t.output->>'runId'=d.context->>'creationId' AND t.output->'receipt'->>'writingJobId'=n.id)
+    WHERE e.id=ANY(${ids}::text[]) AND e."actionTaken"='writing_result'
+      AND d."userId"=${userId} AND d.context->>'kind'='creation-v2' AND d.context->>'creationId'=${runId}
+      AND e.result->>'workspaceId'=${draft.id} AND e.result->>'thread'=${thread}
+      AND e.result->>'sessionId' IS NOT DISTINCT FROM ${sessionId ?? null}::text
+      AND j.snapshot->>'auto'='true' AND j.snapshot->>'directorContinuation'='true' AND j.snapshot->>'scope' IS NULL
+      AND e.result->>'status'='needs_review' AND e.result->>'version'=(j."baseVersion"+2)::text`;
+  for (const e of events) {
+    const advanced =
+      (e.artifactKind === "plan" && e.nextAction === "outline") ||
+      (e.artifactKind === "outline" && e.nextAction === "beats") ||
+      (e.artifactKind === "beats" && e.nextAction === "script") ||
+      e.nextAction === "revise";
+    const reviewed =
+      e.action === "review" &&
+      e.status === "SUCCEEDED" &&
+      (advanced ||
+        (e.jobId === latest?.id && e.jobId === currentReviewJobId)) &&
+      e.message?.startsWith(writingNames[e.artifactKind]);
+    const recovered =
+      e.action === "script" &&
+      e.status === "FAILED_CONTENT" &&
+      e.error &&
+      e.message === pause + e.error &&
+      (e.nextAction === "script" ||
+        (notice?.request?.action === "resume" &&
+          notice.request.jobId === e.jobId &&
+          latest?.id === e.jobId));
+    if (reviewed || recovered) covered.set(prefix + e.id, e.message);
+  }
+  return covered;
+}
+
 export async function readCreationConversation(
   userId: string,
   thread: string,
@@ -8333,6 +8505,13 @@ export async function readCreationConversation(
         writingSnapshot,
         rows
       );
+      if (writingNotice?.scriptReceipt && !run.completedEpisodes) {
+        const node = nodes.find((n) => n.id === "writing-workspace");
+        if (node) {
+          node.detail = writingNotice.title;
+          node.href = `/screenplays/${workspaceId}?stage=script`;
+        }
+      }
       if (
         writingNotice &&
         writingSnapshot.artifacts.some(
@@ -8578,11 +8757,29 @@ export async function readCreationConversation(
     turn,
     time: visible[i].createdAt,
   }));
-  const replies = reports
-    .filter(
-      (r) =>
-        inputOf(r).kind === REPORT_KIND && inputOf(r).sessionId === sessionId
-    )
+  const sessionReports = reports.filter(
+    (r) => inputOf(r).kind === REPORT_KIND && inputOf(r).sessionId === sessionId
+  );
+  const covered =
+    run && writingSnapshot
+      ? await coveredWritingReports(
+          sessionReports,
+          userId,
+          run.id,
+          thread,
+          sessionId,
+          writingSnapshot,
+          writingNotice
+        ).catch(() => {
+          log.warn("暂时无法核对旧写作汇报，保留原消息");
+          return undefined;
+        })
+      : undefined;
+  const replies = sessionReports
+    .filter((r) => {
+      const prior = covered?.get(inputOf(r).requestId);
+      return !prior || prior !== outputOf(r).receipt?.text;
+    })
     // 仅折叠同一作品本次审核的重复失败汇报，历史回合仍可查阅。
     .filter((r) => {
       const job = writingSnapshot?.jobs[0];
@@ -8598,45 +8795,6 @@ export async function readCreationConversation(
           writingStage(job.artifactKind, job.action === "final_review") &&
         r.createdAt.getTime() >= Date.parse(job.createdAt) &&
         report.receipt?.text?.includes(job.error)
-      );
-    })
-    // 旧版本的通用提示不适用于已能沿本版引文继续修订的任务。
-    .filter((r) => {
-      const report = outputOf(r);
-      const job = writingSnapshot?.jobs[0];
-      const text = report.receipt?.text;
-      if (
-        !run ||
-        report.runId !== run.id ||
-        !job ||
-        !text ||
-        !(writingNotice?.draftRepair || writingNotice?.continueStage) ||
-        (writingSnapshot?.directorDraftRepair?.jobId ??
-          writingSnapshot?.directorStructureCheck?.jobId ??
-          writingSnapshot?.directorCarryForward?.jobId) !== job.id
-      )
-        return true;
-      if (
-        r.createdAt.getTime() >= Date.parse(job.createdAt) &&
-        (text.includes("审核还缺少可核对的依据。已保留稿件") ||
-          (text.startsWith(writingNames[job.artifactKind] + "的“") &&
-            text.endsWith("请打开本版审核查看详情。")))
-      )
-        return false;
-      // 同次写作中已按该意见改过稿，不能再把上一稿“无法定位”的提示当作当前阻塞。
-      return !(
-        text.startsWith(
-          writingNames[job.artifactKind] +
-            "审核发现待处理问题。当前审核未提供可定位的问题。"
-        ) &&
-        writingSnapshot?.jobs.some(
-          (j) =>
-            j.action === "review" &&
-            j.status === "SUCCEEDED" &&
-            j.artifactKind === job.artifactKind &&
-            j.unitKey === job.unitKey &&
-            Date.parse(j.createdAt) <= r.createdAt.getTime()
-        )
       );
     })
     // 旧版导演曾把过时的修订候选当作当前结果。当前任务由已核实的修订卡统一说明。
@@ -8937,13 +9095,14 @@ async function standaloneStoryboardNodes(
     { length: run.brief.episodeCount },
     (_, i) => i + 1
   );
+  const keys = await writingEpisodeKeys(prisma, userId, workspaceId, requested);
   const scripts = await prisma.writingArtifact.findMany({
     where: {
       workspaceId,
       workspace: { userId, deletedAt: null },
       kind: "script",
       stale: false,
-      unitKey: { in: requested.map((n) => "episode-" + n) },
+      unitKey: { in: [...keys.values()] },
     },
     select: { unitKey: true, currentRevisionId: true },
   });
@@ -8964,7 +9123,8 @@ async function standaloneStoryboardNodes(
   });
   const nodes: CreationNode[] = [];
   for (const episode of requested) {
-    const unitKey = "episode-" + episode;
+    const unitKey = keys.get(episode);
+    if (!unitKey) continue;
     const revisionId = byUnit.get(unitKey);
     if (!revisionId) continue;
     const boardKey = "script-" + revisionId;
@@ -9140,9 +9300,19 @@ async function creationNodes(
   const videosByProject = new Map(
     savedVideos.map((project) => [project.id, project])
   );
+  const manualScript = result.storyboardId.startsWith("screenplay:");
+  const manualKeys =
+    manualScript && result.episodes.length
+      ? await writingEpisodeKeys(
+          prisma,
+          userId,
+          result.screenplayId,
+          result.episodes.map((e, i) => e.episode ?? i + 1)
+        )
+      : undefined;
   for (const [index, target] of result.episodes.entries()) {
     const episode = target.episode ?? index + 1;
-    const manualScript = result.storyboardId.startsWith("screenplay:");
+    const actualKey = manualKeys?.get(episode);
     const storyboard = [...receipts]
       .reverse()
       .find(
@@ -9179,7 +9349,7 @@ async function creationNodes(
       href:
         storyboard?.href ??
         (manualScript
-          ? `/screenplays/${result.screenplayId}?stage=script&unit=episode-${episode}`
+          ? `/screenplays/${result.screenplayId}?stage=script${actualKey ? "&unit=" + encodeURIComponent(actualKey) : ""}`
           : `/storyboards?board=${encodeURIComponent(result.storyboardId.replace(/^standalone:/, ""))}&episodeId=${episode}`),
       dependsOn: [
         "script",

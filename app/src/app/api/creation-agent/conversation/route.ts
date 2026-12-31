@@ -56,6 +56,7 @@ const MessageZ = z
           "allow_retry",
           "stop_unknown",
         ]),
+        scriptRecovery: z.enum(["reuse", "rewrite"]).optional(),
         jobId: ThreadZ.optional(),
         runId: ThreadZ,
         workspaceId: ThreadZ,

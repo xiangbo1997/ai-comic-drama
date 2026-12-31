@@ -10,9 +10,12 @@ const mocks = vi.hoisted(() => ({
   turn: vi.fn(),
   history: vi.fn(),
   projectRows: vi.fn(),
+  reports: vi.fn(),
+  reportEvents: vi.fn(),
   workspace: vi.fn(),
   write: vi.fn(),
   scripts: vi.fn(),
+  episodeKeys: vi.fn(),
   readRun: vi.fn(),
   createRun: vi.fn(),
   retry: vi.fn(),
@@ -67,6 +70,7 @@ vi.mock("@/services/director-context", async () => {
 });
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    $queryRaw: mocks.reportEvents,
     systemConfig: { findMany: async () => [] },
     generationTask: {
       updateMany: mocks.write,
@@ -76,13 +80,22 @@ vi.mock("@/lib/prisma", () => ({
       }) =>
         query.where.AND?.some((c) => c.input?.equals === "creation_agent")
           ? mocks.projectRows(query)
-          : mocks.history(query),
+          : query.where.AND?.some(
+                (c) => c.input?.equals === "creation_director_report"
+              )
+            ? mocks.reports(query)
+            : mocks.history(query),
       findFirst: async () => null,
     },
     userAIConfig: {
       findFirst: async () => ({ id: "config", selectedModel: "model" }),
     },
-    timedStoryboardRevision: { findFirst: async () => null },
+    project: { findMany: async () => [] },
+    timedStoryboardRevision: {
+      findFirst: async () => null,
+      findMany: async () => [],
+    },
+    writingUnit: { findMany: mocks.episodeKeys },
     writingArtifact: { findMany: mocks.scripts },
     writingWorkspace: { findFirst: mocks.workspace },
     libraryAssetVariant: { findMany: mocks.variants },
@@ -213,11 +226,14 @@ beforeEach(() => {
     })
   );
   mocks.decision.mockResolvedValue('{"intent":"discussion","confidence":0.99}');
+  mocks.episodeKeys.mockResolvedValue([{ order: 1, key: "episode-1" }]);
   mocks.scripts.mockResolvedValue([]);
   mocks.assets.mockResolvedValue([]);
   mocks.variants.mockResolvedValue([]);
   mocks.plans.mockResolvedValue([]);
   mocks.history.mockResolvedValue([]);
+  mocks.reports.mockResolvedValue([]);
+  mocks.reportEvents.mockResolvedValue([]);
   mocks.projectRows.mockResolvedValue([]);
   mocks.write.mockResolvedValue({ count: 1 });
   mocks.readRun.mockResolvedValue(ready);
@@ -414,6 +430,84 @@ describe("主 Agent 对话衔接", () => {
       const { turns } = await readCreationConversation("owner", "run");
       expect(turns.at(-1)?.receipt?.text).toContain("基准已经确认");
       expect(turns[0].receipt?.text).not.toContain("0/0");
+      expect(mocks.write).not.toHaveBeenCalled();
+    });
+
+    it("节拍接续到正文后只折叠已处理的同版汇报，保留新失败和未核实的同文提示", async () => {
+      mocks.readRun.mockResolvedValue({
+        ...ready,
+        workflow: "screenplay",
+        writingWorkspaceId: "workspace",
+        writingVersion: 90,
+        result: {
+          screenplayId: "workspace",
+          storyboardId: "screenplay:workspace",
+          episodes: [],
+          assetIds: [],
+        },
+      });
+      const job = {
+        id: "script",
+        action: "script",
+        artifactKind: "script",
+        unitKey: "e1",
+        status: "FAILED_CONTENT",
+        error: "第八场引文未对齐",
+      };
+      mocks.readWritingWorkspace.mockResolvedValue({
+        ...workspace,
+        version: 90,
+        units: [{ key: "e1", order: 1, unitType: "episode" }],
+        settings: { specification: { medium: "short_drama", episodeCount: 1 } },
+        jobs: [job],
+      });
+      const prompt = "节拍的“故事完整性”缺少依据。请打开本版审核查看详情。";
+      const failure = "正文任务已暂停。" + job.error;
+      const report = (id: string, text: string) => ({
+        createdAt: new Date(),
+        input: {
+          kind: "creation_director_report",
+          requestId: "director-wake:" + id,
+        },
+        output: { runId: "run", receipt: { text } },
+      });
+      const rows = [
+        report("handled", prompt),
+        report("pending", prompt),
+        report("foreign", prompt),
+        report("recovered", failure),
+        report("failed", failure),
+      ];
+      mocks.reports.mockResolvedValue(rows);
+      const event = {
+        id: "handled",
+        message: prompt,
+        jobId: "beats",
+        artifactKind: "beats",
+        action: "review",
+        status: "SUCCEEDED",
+        nextAction: "script",
+      };
+      mocks.reportEvents.mockResolvedValue([
+        event,
+        { ...event, id: "pending", nextAction: null },
+        {
+          ...job,
+          id: "recovered",
+          message: failure,
+          jobId: "prior-script",
+          nextAction: "script",
+        },
+        { ...job, id: "failed", message: failure, jobId: job.id },
+      ]);
+      const { turns } = await readCreationConversation("owner", "run");
+      expect(turns.map((t) => t.id)).toEqual([
+        "director-wake:pending",
+        "director-wake:foreign",
+        "director-wake:failed",
+      ]);
+      expect(turns.at(-1)?.receipt?.text).toBe(failure);
+      expect(rows).toHaveLength(5);
       expect(mocks.write).not.toHaveBeenCalled();
     });
 
@@ -1168,7 +1262,8 @@ describe("主 Agent 对话衔接", () => {
     ]);
     const units = Array.from({ length: 20 }, (_, i) => ({
       order: i + 1,
-      key: "episode-" + (i + 1),
+      key: "e" + (i + 1),
+      unitType: "episode",
     }));
     const artifacts = units.map(({ key }) => ({
       unitKey: key,
@@ -1678,28 +1773,32 @@ describe("主 Agent 对话衔接", () => {
     );
   });
 
-  it("当前稿讨论只读，模型返回的指令不会被执行", async () => {
-    mocks.decision.mockResolvedValue(
-      '{"intent":"discussion","confidence":0.98}'
-    );
-    mocks.scripts.mockResolvedValue([
-      {
-        unitKey: "episode-1",
-        currentRevision: { number: 3, text: "停表指向七点。" },
-      },
-    ]);
-    mocks.chat.mockResolvedValue("确认全剧制作");
-    const { receipt } = await send("我想讨论第1集的角色动机");
-    expect(receipt.text).toContain("仅讨论");
-    expect(mocks.scripts.mock.calls[0][0].where).toMatchObject({
-      unitKey: "episode-1",
-      workspace: { userId: "owner" },
-    });
-    expect(mocks.chat.mock.calls[0][0][1].content).toContain("停表指向七点");
-    expect(mocks.series).not.toHaveBeenCalled();
-    expect(mocks.single).not.toHaveBeenCalled();
-    expect(mocks.createRun).not.toHaveBeenCalled();
-  });
+  it.each(["episode-1", "e1"])(
+    "当前稿 %s 讨论只读，模型返回的指令不会被执行",
+    async (key) => {
+      mocks.episodeKeys.mockResolvedValue([{ order: 1, key }]);
+      mocks.decision.mockResolvedValue(
+        '{"intent":"discussion","confidence":0.98}'
+      );
+      mocks.scripts.mockResolvedValue([
+        {
+          unitKey: key,
+          currentRevision: { number: 3, text: "停表指向七点。" },
+        },
+      ]);
+      mocks.chat.mockResolvedValue("确认全剧制作");
+      const { receipt } = await send("我想讨论第1集的角色动机");
+      expect(receipt.text).toContain("仅讨论");
+      expect(mocks.scripts.mock.calls[0][0].where).toMatchObject({
+        unitKey: key,
+        workspace: { userId: "owner" },
+      });
+      expect(mocks.chat.mock.calls[0][0][1].content).toContain("停表指向七点");
+      expect(mocks.series).not.toHaveBeenCalled();
+      expect(mocks.single).not.toHaveBeenCalled();
+      expect(mocks.createRun).not.toHaveBeenCalled();
+    }
+  );
 
   it("排障反馈使用专业阶段和实际失败证据，粗剪按制作副本读取", async () => {
     classify("production_status", { episode: 1 });
@@ -1924,6 +2023,7 @@ describe("主 Agent 对话衔接", () => {
   function reviewedSuccessor() {
     const units = [1, 2].map((order) => ({
       key: "episode-" + order,
+      unitType: "episode",
       order,
       title: "集名" + order,
     }));

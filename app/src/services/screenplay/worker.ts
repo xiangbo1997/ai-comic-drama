@@ -49,6 +49,8 @@ import {
   rebindWritingReview,
   buildWritingGenerationContext,
   findRecheckedScript,
+  checkFirstScriptReceipt,
+  firstScriptAdvice,
   readWritingRunScope,
   readWritingSkeletonOptionCount,
   readWritingRevisionJob,
@@ -1186,6 +1188,8 @@ export async function runOneWritingJob(userId?: string) {
     parentReviewId,
     revisionIssueNumbers,
     reuseScriptRevisionId,
+    firstScriptJobId,
+    scriptRewriteAdvice,
     repairSelection,
     agentAnswer,
     revisionInstruction,
@@ -1234,6 +1238,42 @@ export async function runOneWritingJob(userId?: string) {
     if (directorDraftRepair) context.directorDraftRepair = directorDraftRepair;
     if (revisionInstruction) context.revisionInstruction = revisionInstruction;
     if (revisionAdvice) context.revisionAdvice = revisionAdvice;
+    if (scriptRewriteAdvice && firstScriptJobId && job.action === "script")
+      context.scriptRewriteAdvice = scriptRewriteAdvice;
+    if (reuseScriptRevisionId && job.action === "script") {
+      // 首稿没有当前正文或审核号。按委托、原任务、分集与上游重新核对，失败不发起生成。
+      const source =
+        firstScriptJobId &&
+        (await prisma.writingJob.findFirst({
+          where: {
+            id: firstScriptJobId,
+            userId: job.userId,
+            workspaceId: job.workspaceId,
+            unitKey: job.unitKey,
+            dependenciesHash: job.dependenciesHash,
+            baseVersion: job.baseVersion - 2,
+            runEpoch: job.runEpoch,
+            status: "FAILED_CONTENT",
+            stopRequestedAt: null,
+          },
+        }));
+      const saved = source
+        ? await checkFirstScriptReceipt(
+            prisma,
+            source,
+            context,
+            reuseScriptRevisionId
+          )
+        : undefined;
+      if (!saved?.result) throw Error("SCRIPT_RECEIPT_CHANGED");
+      await commitWritingResult(
+        job.id,
+        job.leaseToken!,
+        job.fence,
+        saved.result
+      );
+      return true;
+    }
     if (reuseScriptRevisionId) {
       // 复用失败也不能退回模型重写。提交仍由原事务核对版本、审核、人工锁和停止状态。
       const saved = await findRecheckedScript(
@@ -1569,57 +1609,65 @@ export async function runOneWritingJob(userId?: string) {
         job.action === "final_review"
           ? "全剧终审"
           : stage + (reviewing ? "审核" : "");
+      const draftAdvice =
+        job.action === "script" &&
+        rejected &&
+        error instanceof WritingGenerationError
+          ? firstScriptAdvice(error.issues)
+          : [];
       const safeMessage = reuseScriptRevisionId
-        ? "已返回的修订稿未能通过当前核验，原稿已保留。请刷新核对当前版本，未重新调用模型。"
-        : truncated
-          ? operation +
-            "达到输出上限，" +
-            (reviewing ? "报告" : "返回内容") +
-            "不完整。原稿已保留，本次调用可能已计费。请核对用量，可换用输出上限更高的文字模型后" +
-            (reviewing ? "重新审核。" : "重试。")
-          : emptyReview
+        ? "已返回的正文未能通过当前核验，原稿已保留。请刷新核对当前版本，未重新调用模型。"
+        : draftAdvice.length
+          ? draftAdvice.join("") + "已保留本次返回，尚未保存为正文。"
+          : truncated
             ? operation +
-              "返回了空报告，原稿和上次意见已保留。请核对用量后决定是否重新审核。"
-            : rejected
-              ? candidateId
-                ? "候选复审未返回有效报告，请重试复审"
-                : reviewing
-                  ? error instanceof WritingGenerationError &&
-                    error.issues.includes("invalid_json")
-                    ? "审核报告格式不完整，未采纳本次结果。当前稿件和上次审核意见已保留。"
-                    : "审核未返回有效报告，请重新审核。当前稿件已保留。"
-                  : error instanceof WritingPlanDeviationError
-                    ? error.message
-                    : error instanceof WritingRepairRegressionError
-                      ? `${error.message}。当前稿件已保留。`
-                      : episodeMismatch
-                        ? `${episodeMismatch}。旧稿和本次候选已保留，请按当前需求重新生成。`
-                        : planValidation
-                          ? `${planValidation}。当前稿件和候选已保留，可勾选具体问题后重新修复。`
-                          : revisingSkeleton && error instanceof Error
-                            ? error.message
-                            : "已保存模型候选，但结构/来源校验仍有问题，请修订"
-              : beforeSubmit
-                ? error instanceof Error &&
-                  error.message === "CONFIG_UNAVAILABLE"
-                  ? usesSkeletonReviewSettings(
-                      job.artifactKind as WritingArtifactKind,
-                      job.action as WritingJobRequest["action"]
-                    )
-                    ? "骨架与人物的文字 AI 模型已不可用。请在骨架与人物重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
-                    : usesPlanningSettings(
-                          job.artifactKind as WritingArtifactKind,
-                          job.action as WritingJobRequest["action"]
-                        )
-                      ? "全局规划的文字 AI 模型已不可用。请在全局规划重新选择模型并保存。此次未发起模型调用。"
-                      : "作品保存的文字 AI 模型已不可用。请返回故事需求，重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
-                  : error instanceof Error &&
-                      error.message === "BUDGET_EXHAUSTED"
-                    ? "文字调用预算已用完，请调整预算后继续"
-                    : "任务前置条件已变化。请刷新工作区并核对当前需求与稿件后重试。"
-                : timedOut
-                  ? "等待模型返回超时，已暂停。请先核对通道用量再决定是否重试。系统不会自动重发。"
-                  : "模型调用结果未知，已暂停；不会自动重复计费，请核对后再处理";
+              "达到输出上限，" +
+              (reviewing ? "报告" : "返回内容") +
+              "不完整。原稿已保留，本次调用可能已计费。请核对用量，可换用输出上限更高的文字模型后" +
+              (reviewing ? "重新审核。" : "重试。")
+            : emptyReview
+              ? operation +
+                "返回了空报告，原稿和上次意见已保留。请核对用量后决定是否重新审核。"
+              : rejected
+                ? candidateId
+                  ? "候选复审未返回有效报告，请重试复审"
+                  : reviewing
+                    ? error instanceof WritingGenerationError &&
+                      error.issues.includes("invalid_json")
+                      ? "审核报告格式不完整，未采纳本次结果。当前稿件和上次审核意见已保留。"
+                      : "审核未返回有效报告，请重新审核。当前稿件已保留。"
+                    : error instanceof WritingPlanDeviationError
+                      ? error.message
+                      : error instanceof WritingRepairRegressionError
+                        ? `${error.message}。当前稿件已保留。`
+                        : episodeMismatch
+                          ? `${episodeMismatch}。旧稿和本次候选已保留，请按当前需求重新生成。`
+                          : planValidation
+                            ? `${planValidation}。当前稿件和候选已保留，可勾选具体问题后重新修复。`
+                            : revisingSkeleton && error instanceof Error
+                              ? error.message
+                              : "已保存模型候选，但结构/来源校验仍有问题，请修订"
+                : beforeSubmit
+                  ? error instanceof Error &&
+                    error.message === "CONFIG_UNAVAILABLE"
+                    ? usesSkeletonReviewSettings(
+                        job.artifactKind as WritingArtifactKind,
+                        job.action as WritingJobRequest["action"]
+                      )
+                      ? "骨架与人物的文字 AI 模型已不可用。请在骨架与人物重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
+                      : usesPlanningSettings(
+                            job.artifactKind as WritingArtifactKind,
+                            job.action as WritingJobRequest["action"]
+                          )
+                        ? "全局规划的文字 AI 模型已不可用。请在全局规划重新选择模型并保存。此次未发起模型调用。"
+                        : "作品保存的文字 AI 模型已不可用。请返回故事需求，重新选择可用模型并保存。此次未发起模型调用，现有稿件已保留。"
+                    : error instanceof Error &&
+                        error.message === "BUDGET_EXHAUSTED"
+                      ? "文字调用预算已用完，请调整预算后继续"
+                      : "任务前置条件已变化。请刷新工作区并核对当前需求与稿件后重试。"
+                  : timedOut
+                    ? "等待模型返回超时，已暂停。请先核对通道用量再决定是否重试。系统不会自动重发。"
+                    : "模型调用结果未知，已暂停；不会自动重复计费，请核对后再处理";
       if (rejected && !reviewing && !parentRevisionId) {
         const artifact = await tx.writingArtifact.upsert({
           where: {
@@ -1746,6 +1794,39 @@ export async function runOneWritingJob(userId?: string) {
           },
         });
       const after = await snapshotWritingWorkspace(tx, w.userId, w.id);
+      const recovery = after.directorScriptRecovery;
+      if (
+        recovery?.mode === "rewrite" &&
+        !recovery.retried &&
+        recovery.jobId === job.id &&
+        after.budgetLimit - after.budgetUsed >= 2 &&
+        w.activeJobId === job.id &&
+        w.status === "running" &&
+        !current.stopRequestedAt &&
+        writingEnabled()
+      ) {
+        // 唯一一次重写与失败回执一起落库。无法接续时保留失败历史，交还原会话。
+        await tx.$executeRaw`SAVEPOINT script_rewrite`;
+        try {
+          await enqueueWritingJob(tx, w.userId, w.id, {
+            action: "script",
+            artifactKind: "script",
+            unitKey: job.unitKey,
+            auto: true,
+            directorContinuation: true,
+            directorGuidance,
+            expectedVersion: after.version,
+            rewriteScriptRevisionId: recovery.candidateId,
+            idempotencyKey: "director-script-rewrite:" + job.id,
+          });
+          return;
+        } catch (cause) {
+          if (!(cause instanceof WritingStoreError)) throw cause;
+          await tx.$executeRaw`ROLLBACK TO SAVEPOINT script_rewrite`;
+        } finally {
+          await tx.$executeRaw`RELEASE SAVEPOINT script_rewrite`;
+        }
+      }
       if (!sceneData(job).selection)
         await recordWritingEvent(tx, w.userId, after, job);
     });

@@ -1,3 +1,6 @@
+import { stableHash } from "@/lib/stable-hash";
+import { writingEpisodeKeys } from "@/services/screenplay/episode-keys";
+import { storyboardReviewStep } from "@/services/creation-conversation-production";
 import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -148,12 +151,15 @@ async function drain(
     | "plan"
     | "outline"
     | "beats"
+    | "beforeScript"
     | "beforePlan" = false
 ) {
   const steps: string[] = [];
   for (let i = 0; i < 20; i++) {
     const draft = await state();
     if (!draft.activeJob) break;
+    if (stopAtReview === "beforeScript" && draft.activeJob.action === "script")
+      break;
     if (stopAtReview === "beforePlan" && draft.activeJob.action === "plan")
       break;
     if (
@@ -179,7 +185,7 @@ async function drain(
     const units = [
       {
         unitType: "episode" as const,
-        key: "episode-1",
+        key: stopAtReview === "beforeScript" ? "e1" : "episode-1",
         title: "旧表",
         order: 1,
         parentKey: null,
@@ -203,7 +209,8 @@ async function drain(
             ? {
                 title: "旧表",
                 synopsis: "姐姐拿起旧表",
-                ...(stopAtReview === "beforePlan" && {
+                ...((stopAtReview === "beforePlan" ||
+                  stopAtReview === "beforeScript") && {
                   characters: [{ id: "sister", name: "姐姐" }],
                 }),
               }
@@ -626,6 +633,173 @@ async function showBrief() {
   expect((await project.state()).activeJob).toBeNull();
   return { ...project, card: card! };
 }
+
+it.each(["reuse", "rewrite"] as const)(
+  "正文首稿原会话接续 %s，实际分集键、版本、回执与自动重写上限",
+  async (mode) => {
+    const { userId, id, read, send, state, card } = await showBrief();
+    await send({
+      message: writingRequestMessages.confirm_brief,
+      writingRequest: card,
+    });
+    await drain(userId, state, undefined, false, "beforeScript");
+    const before = await state();
+    const key = "e1";
+    const jobId = before.activeJob!.id;
+    expect(before.activeJob).toMatchObject({ action: "script", unitKey: key });
+    const body = JSON.stringify({
+      title: "旧表",
+      unitKey: key,
+      estimatedSeconds: 90,
+      text: "1-场1 内 日 钟表店\n△姐姐拿起旧表。\n姐姐：我还记得。\n△妹妹转动发条。\n2-场2 内 日 店门\n△姐姐推开门。\n姐姐：走吧。\n△姐姐拿好旧表。",
+      characterIds: ["sister"],
+      props: ["旧表"],
+      events: [
+        {
+          id: "ev1",
+          unitKey: key,
+          actorId: "sister",
+          action: "拿走旧表",
+          object: "表",
+          outcome: "离开",
+          characterIds: ["sister"],
+          props: ["旧表"],
+          evidence: "姐姐推开门。姐姐拿好旧表。",
+        },
+      ],
+    });
+    const bad = body.replace("姐姐推开门。姐姐拿好旧表。", "不存在的原句");
+    if (mode === "reuse")
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { budgetLimit: before.budgetUsed + 2 },
+      });
+    classify.mockResolvedValueOnce(bad);
+    expect(await runOneWritingJob(userId)).toBe(true);
+    const failed = await state();
+    const script = failed.artifacts.find((a) => a.kind === "script")!;
+    const candidateId = script.candidate!.revisionId;
+    expect(script.revisionId).toBe("");
+    expect(failed.budgetUsed).toBe(before.budgetUsed + 1);
+    if (mode === "reuse") {
+      expect(failed.activeJob).toBeNull();
+      expect((await read()).writingNotice?.request).toBeUndefined();
+      // 模拟旧解析器拒绝的完整回执。只改候选时，即使能够重新解析也不能复用。
+      await prisma.writingRevision.update({
+        where: { id: candidateId },
+        data: { text: body, contentHash: stableHash(body) },
+      });
+      expect((await read()).writingNotice?.request).toBeUndefined();
+      await prisma.writingAttempt.updateMany({
+        where: { jobId },
+        data: { response: { candidateText: body } },
+      });
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { budgetLimit: before.budgetLimit },
+      });
+      await prisma.writingArtifact.update({
+        where: { id: script.id },
+        data: { locked: true },
+      });
+      expect((await read()).writingNotice?.request).toBeUndefined();
+      await prisma.writingArtifact.update({
+        where: { id: script.id },
+        data: { locked: false },
+      });
+    } else {
+      expect(failed.activeJob).toMatchObject({
+        action: "script",
+        unitKey: key,
+      });
+      classify.mockResolvedValueOnce(bad);
+      expect(await runOneWritingJob(userId)).toBe(true);
+      expect((await state()).budgetUsed).toBe(before.budgetUsed + 2);
+      expect((await state()).activeJob).toBeNull();
+      expect(JSON.stringify(classify.mock.calls.at(-1))).toContain("连续原句");
+    }
+    const paused = await state();
+    const notice = (await read()).writingNotice!;
+    expect(notice.request).toMatchObject({
+      action: "resume",
+      scriptRecovery: mode,
+      jobId: paused.jobs[0].id,
+      candidateId: paused.artifacts.find((a) => a.kind === "script")!.candidate!
+        .revisionId,
+    });
+    expect((await read()).writingNotice).toEqual(notice);
+    expect(notice.text).toContain(mode === "reuse" ? "不重新生成" : "原句");
+    expect((await state()).version).toBe(paused.version);
+    const message = writingRequestMessages.resume;
+    const request = notice.request!;
+    await send(
+      {
+        message,
+        writingRequest: {
+          ...request,
+          scriptRecovery: mode === "reuse" ? "rewrite" : "reuse",
+        },
+      },
+      "failed"
+    );
+    await send(
+      { message, writingRequest: { ...request, version: request.version - 1 } },
+      "failed"
+    );
+    expect((await state()).activeJob).toBeNull();
+    const turn = await send({ message, writingRequest: request });
+    await submitCreationTurn(userId, turn);
+    const queued = await state();
+    expect(queued.activeJob).toMatchObject({ action: "script", unitKey: key });
+    if (mode === "reuse")
+      expect(queued.activeJob!.reuseScriptRevisionId).toBe(candidateId);
+    else classify.mockResolvedValueOnce(body);
+    const calls = classify.mock.calls.length;
+    await runOneWritingJob(userId);
+    const review = await state();
+    expect(review.activeJob).toMatchObject({
+      action: "review",
+      artifactKind: "script",
+      unitKey: key,
+    });
+    expect(review.budgetUsed).toBe(
+      paused.budgetUsed + (mode === "reuse" ? 0 : 1)
+    );
+    expect(classify.mock.calls.length).toBe(calls + (mode === "reuse" ? 0 : 1));
+    const saved = review.artifacts.find((a) => a.kind === "script")!;
+    expect(saved.text).toContain("1-2 内 日 店门");
+    expect(saved.candidate).toBeUndefined();
+    expect(review.activeJob!.targetRevisionId).toBe(saved.revisionId);
+    expect((await writingEpisodeKeys(prisma, userId, id, [1])).get(1)).toBe(
+      "e1"
+    );
+    expect((await writingEpisodeKeys(prisma, "other", id, [1])).size).toBe(0);
+    const question = { episode: 1, sourceId: saved.revisionId, suggested: 15 };
+    expect(
+      (await storyboardReviewStep(userId, id, question))?.scriptReview?.state
+    ).toBe("reviewing");
+    expect(
+      (
+        await storyboardReviewStep(userId, id, {
+          ...question,
+          sourceId: candidateId,
+        })
+      )?.scriptReview?.state
+    ).toBe("blocked");
+    expect((await read()).currentScript?.text).toBe(saved.text);
+    expect(
+      await prisma.writingRevision.count({
+        where: { id: candidateId, candidate: true },
+      })
+    ).toBe(1);
+    expect(await drain(userId, state)).toEqual([
+      "review:script",
+      "final_review:plan",
+    ]);
+    expect((await state()).status).toBe("completed");
+    expect((await read()).currentScript?.state.saved).toBe(1);
+  }
+);
 
 it.each(["plan", "outline", "beats"] as const)(
   "旧版 %s 回执恢复与修订原子提交，按本轮委托继续，不重审原稿",

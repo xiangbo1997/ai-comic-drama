@@ -1,3 +1,4 @@
+import { requireWritingEpisodeKey } from "./screenplay/episode-keys";
 import { saveBoardVersion } from "./storyboard/versions";
 import {
   strictStoryboardSchema,
@@ -114,7 +115,12 @@ async function baseSource(
   if (!workspaceId || episode > run.brief.episodeCount)
     throw Error("请先指定已有分镜的集号。");
   if (locking) await lockWritingWorkspace(db, userId, workspaceId);
-  const unitKey = "episode-" + episode;
+  const unitKey = await requireWritingEpisodeKey(
+    db,
+    userId,
+    workspaceId,
+    episode
+  );
   const script = await db.writingArtifact.findFirst({
     where: {
       workspaceId,

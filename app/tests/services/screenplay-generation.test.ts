@@ -3465,6 +3465,112 @@ it("定长正文重修同时提示实际口播容量、估时偏差和集场编�
   expect(preflightWritingGeneration(ctx).system).not.toContain("纯口播最多");
 });
 
+it("正文首稿和原回执共用八场连续场号及末场完整引文还原，保持表演与附录原样", async () => {
+  const ctx = staged("script");
+  const closing =
+    "△林秀兰把钥匙放在桌上。\n林秀兰：还给你。\n△她转身走出屋子。";
+  const scenes = Array.from({ length: 8 }, (_, i) =>
+    i === 7
+      ? `8-场8 内/外 日 门口\n${closing}`
+      : `${i + 1}-场${i + 1} 内 日 厅堂\n△时针跳了一格。`
+  );
+  const appendix = "\n【分镜提示词】\n9-场9 内 日 屋内";
+  const draft = {
+    ...script(),
+    text: scenes.join("\n\n") + appendix,
+    events: [
+      { ...event(), evidence: "林秀兰把钥匙放在桌上。她转身走出屋子。" },
+    ],
+  };
+  const raw = JSON.stringify(draft);
+  const text = scenes.join("\n\n").replace(/^\d+-场/gm, "1-") + appendix;
+  const expected = {
+    text,
+    content: { ...draft, text, events: [{ ...event(), evidence: closing }] },
+  };
+  const { system } = preflightWritingGeneration(ctx);
+  expect(system).not.toContain("1-场号");
+  expect(system).toContain("1-2 外 夜");
+  expect(readWritingDraftResponse(raw, ctx)).toMatchObject(expected);
+  expect(chatCompletion).not.toHaveBeenCalled();
+  vi.mocked(chatCompletion).mockResolvedValueOnce(raw);
+  await expect(generateWritingArtifact(ctx, config)).resolves.toMatchObject(
+    expected
+  );
+  expect(chatCompletion).toHaveBeenCalledTimes(1);
+});
+
+it("按分集表中当前单元的实际集号还原每一场", () => {
+  const ctx = staged("script");
+  ctx.unit = units[1];
+  ctx.unitKey = ctx.unit.key;
+  const draft = {
+    ...script(),
+    unitKey: ctx.unitKey,
+    events: [event(ctx.unitKey)],
+    text:
+      script().text.replace("第一集\n1-1", "1-场1") +
+      "\n2-场2 外 夜 走廊\n△灯灭。",
+  };
+  expect(readWritingDraftResponse(JSON.stringify(draft), ctx).text).toBe(
+    draft.text.replace("1-场1", "2-1").replace("2-场2", "2-2")
+  );
+});
+
+it("整集重复场号不能混排、跳号或跨集，集别不明及手稿解析不自动改场号", () => {
+  const ctx = staged("script");
+  const first = script().text.replace("第一集\n1-1", "1-场1");
+  const second = "\n2-场2 外 夜 走廊\n△灯灭。";
+  const read = (text: string) =>
+    readWritingDraftResponse(JSON.stringify({ ...script(), text }), ctx);
+  for (const text of [
+    first + second.replace("2-场2", "3-场3"),
+    first + second.replace("2-场2", "1-场1"),
+    first + second.replace("2-场2", "1-2"),
+    first + second.replace("2-场2 外", "2-外"),
+    first.replace("1-场1", "1-1") + second,
+    first.replace("1-场1", "1-1") + second.replace("2-场2", "2-1"),
+    "第2集\n" + first + second,
+  ])
+    expect(() => read(text)).toThrow(WritingGenerationError);
+  ctx.units = [units[0], { ...units[1], order: 1 }];
+  expect(() => read(first + second)).toThrow(WritingGenerationError);
+  ctx.units = units;
+  ctx.action = "parse";
+  ctx.target = {
+    ...artifact(),
+    kind: "script",
+    unitKey: "e1",
+    text: first + second,
+  };
+  expect(() => read(first + second)).toThrow(WritingGenerationError);
+});
+
+it("引文还原拒绝跨场、跨制作注、非唯一、倒序、片段和伪造动作", () => {
+  const ctx = staged("script");
+  const start = "林秀兰把钥匙放在桌上。";
+  const end = "她转身走出屋子。";
+  const scene = `△${start}\n林秀兰：还给你。\n△${end}`;
+  const text = `1-1 内 日 店里\n${scene}`;
+  for (const [body, evidence] of [
+    [text.replace("△她", "1-2 外 日 走廊\n△她"), start + end],
+    [text.replace("林秀兰：", "制作注：现场核实\n林秀兰："), start + end],
+    [text + "\n" + scene, start + end],
+    [text, end + start],
+    [text, start.slice(3) + end],
+    [text, start + "她转身走进屋子。"],
+  ]) {
+    const raw = JSON.stringify({
+      ...script(),
+      text: body,
+      events: [{ ...event(), evidence }],
+    });
+    expect(() => readWritingDraftResponse(raw, ctx)).toThrow(
+      WritingGenerationError
+    );
+  }
+});
+
 it("仅为模型整稿重修的连续简写场号补齐本集编号，保留台词、动作、证据和估时", async () => {
   const ctx = scriptRepair();
   const revised = {

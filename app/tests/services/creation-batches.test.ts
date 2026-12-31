@@ -121,6 +121,7 @@ const next = {
 function workspaces() {
   const units = Array.from({ length: 4 }, (_, i) => ({
     key: "episode-" + (i + 1),
+    unitType: "episode",
     order: i + 1,
     title: "集名" + (i + 1),
   }));

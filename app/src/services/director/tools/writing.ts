@@ -194,6 +194,18 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
         .join(""),
     };
   }
+  const recovery = draft.directorScriptRecovery;
+  if (recovery) {
+    if (recovery.mode === "rewrite" && draft.budgetLimit - draft.budgetUsed < 2)
+      return blocked("重写本集正文和审核需要两次文字调用，请先核对剩余额度。");
+    return {
+      stage: "start_writing",
+      reason:
+        recovery.mode === "reuse"
+          ? "可以保存本集已返回的正文并继续审核。"
+          : "可以按校验意见重写本集正文并继续审核。",
+    };
+  }
   if (draft.artifacts.some((a) => a.kind === "script" && a.candidate))
     return blocked("已保留正文修订候选，请在剧本页选择是否采用。");
   if (
