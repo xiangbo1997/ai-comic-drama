@@ -1,5 +1,5 @@
 "use client";
-
+import { UNKNOWN_REVIEW_HOURS } from "@/lib/billing";
 import { useCallback, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ImageAspectOptions } from "./ImageAspectOptions";
@@ -555,7 +555,8 @@ export function AssetGeneration({
                     className="space-y-2 rounded-lg bg-amber-500/10 p-3"
                   >
                     <p className="text-amber-500">
-                      供应商调用结果未知，不会自动重发
+                      供应商调用结果未知，不会自动重发，积分先保留。超过
+                      {UNKNOWN_REVIEW_HOURS} 小时会转人工核对。
                     </p>
                     <label className="block">
                       核对说明

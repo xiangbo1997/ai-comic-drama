@@ -1556,6 +1556,30 @@ export async function pauseAssetPlan(userId: string, id: string) {
   });
   return readAssetPlan(userId, id);
 }
+/**
+ * 全部结果不明的调用核对完后结束计划。不结束的话，同一造型会一直提示有任务
+ * 在等核对，无法再生成。还没提交的候选一并取消，它们没有扣过积分。
+ */
+export async function releaseUnknownAssetPlan(
+  tx: AssetTransaction,
+  planId: string
+) {
+  if (await tx.libraryAssetJob.count({ where: { planId, status: "UNKNOWN" } }))
+    return;
+  const released = await tx.libraryAssetPlan.updateMany({
+    where: { id: planId, status: "UNKNOWN" },
+    data: {
+      status: "NEEDS_REVIEW",
+      error: "已核对没有生成，可以重新生成",
+      version: { increment: 1 },
+    },
+  });
+  if (released.count)
+    await tx.libraryAssetJob.updateMany({
+      where: { planId, status: "QUEUED" },
+      data: { status: "CANCELLED" },
+    });
+}
 export async function resolveAssetAttempt(
   userId: string,
   id: string,
@@ -1586,9 +1610,10 @@ export async function resolveAssetAttempt(
         where: { id: attempt.jobId },
         data: {
           status: "FAILED_SAFE",
-          error: "已核对失败；新生成需创建独立计划",
+          error: "已核对失败，可以重新生成。积分由平台核对后退回",
         },
       });
+      await releaseUnknownAssetPlan(tx, attempt.job.planId);
     }
     if (input.outcome === "keep_unknown")
       await tx.libraryAssetAttempt.update({

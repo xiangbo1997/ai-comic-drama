@@ -475,6 +475,24 @@ model SceneCharacter {
   @@index([characterId])
 }
 
+/// 供应商账单登记和结果不明的人工核对，每次外部执行最多一条
+model BillingReview {
+  id           String   @id @default(cuid())
+  kind         String
+  executionId  String
+  userId       String
+  providerBill String
+  providerCost String?
+  credits      String?
+  note         String
+  actorId      String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([kind, executionId])
+  @@index([userId])
+}
+
 model GenerationTask {
   id          String              @id @default(cuid())
   type        TaskType

@@ -52,6 +52,7 @@
 | `SystemConfig` | 运行时配置，没有记录时用代码默认值 |
 | `Checkin`、`Invitation` | 签到、邀请 |
 | `CreditTransaction` | 积分流水，含变动后余额 |
+| `BillingReview` | 供应商账单登记和结果不明的核对记录 |
 | `Order`、`Subscription` | 订单、会员周期 |
 
 ## 项目与旧管线

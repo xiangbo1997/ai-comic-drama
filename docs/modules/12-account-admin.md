@@ -54,6 +54,7 @@
 | `/api/admin/orders`、`/api/admin/orders/[id]` | GET | 订单 |
 | `/api/admin/orders/[id]/mark-paid`、`/api/admin/orders/[id]/refund` | POST | 标记已支付、退款 |
 | `/api/admin/credit-transactions`、`/api/admin/credit-transactions/summary` | GET | 积分流水 |
+| `/api/admin/billing` | GET POST | 积分与供应商账单对账，见 [09](09-credits-payment.md) |
 | `/api/admin/system-config` | GET PUT | 系统配置 |
 | `/api/admin/audit-logs` | GET | 审计记录 |
 | `/api/admin/ops/status`、`/api/admin/ops/cleanup`、`/api/admin/ops/zombies/[taskId]/fail` | GET、POST、POST | 运维 |
