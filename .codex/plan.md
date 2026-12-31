@@ -3540,3 +3540,8 @@ Deploy detached commit from its lockfile, initialize isolated demo database, sta
 - [x] 运行全量普通单测、类型、格式、ESLint 和差异检查。
 - [x] 构建并发布 `b1beb13e3a7732c6716534ed7b696c54d69b0829`，保留 `/backup/ai-comic-b1beb13-before-20261231T020250Z` 回退包，核对内外网健康和三项服务状态。
 - [ ] PostgreSQL 集成套件、Playwright 浏览器套件和真实创作对话由作者自行验证，本轮未代执行。
+
+## 2026-12-31 导演复审自动接续
+- [x] 只读复现第 88 版，先增补主文档 4.7 及 A-108 至 A-110。
+- [x] 复用本版结构证据，保持原报告，统一调度、后台接续、终审绑定及对话建议。无表结构变更。
+- [x] 在隔离库核对自动推进、暂停恢复、版本冲突及重复回执。校验提交，保留前版 Web 和 worker，失败恢复前版。

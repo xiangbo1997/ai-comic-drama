@@ -4969,3 +4969,12 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - 提交 `b1beb13e3a7732c6716534ed7b696c54d69b0829` 已推送 `origin/develop`。生产构建、Prisma Client 和剧本 worker 构建通过，worker `--check` 通过。未执行数据库迁移。
 - 回退包 `/backup/ai-comic-b1beb13-before-20261231T020250Z` 已保存旧 `.next`、worker 构建和版本标记。Web 与剧本 worker 已切换，资产 worker 保持原进程。内网和公网 `/api/health` 均返回 `ok=true` 和完整新提交号，三个服务 active，自动重启次数为 0。
 - 本轮未运行 PostgreSQL 集成套件和 Playwright 浏览器套件。用户要求自行验证真实创作对话，因此没有代用户点击修订、发送文字调用或改动作品。
+
+## 2026-12-31 A-108 至 A-110 导演复审后自动接续
+
+- 首轮格式检查提示两个文件，定向格式化后全项目 Prettier 通过。全项目 ESLint 无错误，research.ts:266 既有未使用参数告警 1 条。最终 15 个 TS 文件提交钩子通过格式与 ESLint，pnpm type-check 退出 0，git diff --check 通过。
+- app 中 pnpm test --maxWorkers=2 通过 424 文件 4625 项，离线样本 1 项跳过。随后将原导演任务绑定统一到审核入队事务，按最终代码重跑 screenplay-contracts、screenplay-quality-review、screenplay-generation、creation-conversation 共 350 项通过。
+- 独立 PostgreSQL 16 ai_comic_verify_a108 使用模拟模型。director-writing.postgres.ts 基线 2 项通过，新增场景先复现 2 项失败，修复后 4 项通过，增加节拍真实结构测试后 8 项通过，最终定向 11 项通过。覆盖自动接续和历史会话、版本不符、额度不足、原要求沿用、节拍待核入正文、重复回执、修订重写、正文复审和单次终审。
+- Playwright 模拟数据下 director-writing 基线 6 项通过。新增正文续写入口和意见展开后，director-writing 与 screenplay 定向 8 项通过，覆盖手机 375px、桌面 1280px 和 1440px 的等待、刷新、受阻、自动审核和建议。未代用户验证线上真实创作对话。
+- 生产构建、剧本 worker --check 和 108 个静态页通过。Turbopack 提示 12 条既有动态文件跟踪警告。Web 构建 rbJDuW36jHp0vEPHMsBw2。发布前无活跃写作任务和近期生成任务。Web、剧本和资产服务 active，NRestarts 均为 0。本机和公网 /api/health 返回 76378e15a21fe9653c311b407fd31ac1ede914b0。
+- 发布后在强制只读事务配置下核对正式工作区和原会话，仍是第 88 版、已用 41 次、无活动任务。原节拍审核保持 unknown。续写卡绑定本版报告，附导演建议，动作 resume 指向正文。最后一条消息不再要求“请打开本版审核查看详情”。未生成正文，未向供应方发送请求。
