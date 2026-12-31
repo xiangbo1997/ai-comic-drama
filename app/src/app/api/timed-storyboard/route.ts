@@ -1,6 +1,12 @@
 import { latest, checkDocument, save } from "@/services/storyboard/versions";
 import { direct, directorReceipt } from "@/services/storyboard/page-direction";
-import { NextRequest } from "next/server";
+import {
+  controlDirectorBatch,
+  createDirectorBatch,
+  directorBatchRequest,
+  readDirectorBatch,
+} from "@/services/storyboard/director-batch";
+import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ZipArchive } from "archiver";
 import { PassThrough, Readable } from "node:stream";
@@ -60,7 +66,40 @@ const inputSchema = z.discriminatedUnion("action", [
     configId: idSchema,
     modelId: z.string().max(200),
   }),
+  directorBatchRequest,
+  z.object({
+    action: z.literal("control-batch"),
+    batchId: idSchema,
+    command: z.enum(["stop", "resume"]),
+  }),
 ]);
+
+/** 供版本列表使用，只取标题、集数和时长，不传整份分镜。 */
+async function listVersions(userId: string, scope: string) {
+  const rows = await prisma.$queryRaw<
+    Array<{
+      version: number;
+      createdAt: Date;
+      episodes: number;
+      durationMs: number;
+    }>
+  >`
+    SELECT "version", "createdAt",
+      jsonb_array_length("document"->'boards')::int AS "episodes",
+      COALESCE((
+        SELECT SUM((board->>'durationMs')::int)
+        FROM jsonb_array_elements("document"->'boards') AS board
+      ), 0)::int AS "durationMs"
+    FROM "TimedStoryboardRevision"
+    WHERE "userId" = ${userId} AND "scope" = ${scope}
+    ORDER BY "version" DESC
+    LIMIT 100
+  `;
+  return rows.map((row) => ({
+    ...row,
+    createdAt: row.createdAt.toISOString(),
+  }));
+}
 
 function resolveScope(request: NextRequest) {
   const params = request.nextUrl.searchParams;
@@ -123,6 +162,14 @@ export async function GET(request: NextRequest) {
       if (request.nextUrl.searchParams.has("list"))
         return { items: await listWorkspaces(userId) };
       const scope = resolveScope(request);
+      if (request.nextUrl.searchParams.has("versions"))
+        return { versions: await listVersions(userId, scope) };
+      if (request.nextUrl.searchParams.has("directorBatch"))
+        return readDirectorBatch(
+          userId,
+          scope,
+          request.nextUrl.searchParams.has("boards")
+        );
       const directorEpisode =
         request.nextUrl.searchParams.get("directorEpisode");
       if (directorEpisode !== null) {
@@ -237,6 +284,18 @@ export async function POST(request: NextRequest) {
       }
       if (input.action === "save")
         return save(userId, scope, input.expectedVersion, input.document);
+      if (input.action === "direct-batch")
+        return NextResponse.json(
+          await createDirectorBatch(userId, request, scope, input),
+          { status: 202 }
+        );
+      if (input.action === "control-batch")
+        return controlDirectorBatch(
+          userId,
+          scope,
+          input.batchId,
+          input.command
+        );
       return direct(userId, request, scope, input);
     },
     "storyboard"

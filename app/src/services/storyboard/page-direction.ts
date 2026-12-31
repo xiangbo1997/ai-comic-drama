@@ -38,8 +38,16 @@ import {
 } from "@/lib/timed-storyboard";
 
 const DIRECTOR_REQUEST_BUDGET_MS = 85_000;
-const DIRECTOR_BACKGROUND_BUDGET_MS = 240_000;
-const DIRECTOR_RECEIPT_GRACE_MS = 35_000;
+export const DIRECTOR_BACKGROUND_BUDGET_MS = 240_000;
+export const DIRECTOR_RECEIPT_GRACE_MS = 35_000;
+/** 单集导演失败时，任务里带这个前缀的原因是明确结论，其余视为结果不明。 */
+export const DIRECTOR_ISSUE_PREFIX = "分镜校验：";
+/** 整批执行据此区分“等一等再试”和“本集失败”。 */
+export const DIRECTOR_BUSY = "DIRECTOR_BUSY";
+export const DIRECTOR_VERSION_CHANGED = "DIRECTOR_VERSION_CHANGED";
+
+const directorConflict = (message: string, code: string) =>
+  Object.assign(new WritingHttpError(message, 409), { code });
 const directorTaskScope = (
   userId: string,
   scope: string
@@ -84,8 +92,9 @@ export async function directorReceipt(
     .parse(receipt.input);
   const board = timedEpisodeSchema.safeParse(receipt.output);
   const issue =
-    receipt.status === "FAILED" && receipt.error?.startsWith("分镜校验：")
-      ? receipt.error.slice("分镜校验：".length)
+    receipt.status === "FAILED" &&
+    receipt.error?.startsWith(DIRECTOR_ISSUE_PREFIX)
+      ? receipt.error.slice(DIRECTOR_ISSUE_PREFIX.length)
       : undefined;
   return {
     id: receipt.id,
@@ -140,26 +149,63 @@ const directorResult = z.object({
     )
     .max(80),
 });
+export interface DirectInput {
+  action: "direct";
+  expectedVersion: number;
+  episodeId: string;
+  settings: z.infer<typeof timedDirectorOptionsSchema>;
+  configId: string;
+  modelId: string;
+  background?: true;
+}
+
 export async function direct(
   userId: string,
   request: NextRequest,
   scope: string,
-  input: {
-    action: "direct";
-    expectedVersion: number;
-    episodeId: string;
-    settings: z.infer<typeof timedDirectorOptionsSchema>;
-    configId: string;
-    modelId: string;
-    background?: true;
-  }
+  input: DirectInput
 ) {
   const limit = await rateLimiters.strictPerUser(request, userId);
   if (!limit.success)
     throw new WritingHttpError("模型请求过于频繁，请稍后继续。", 429);
+  const started = await startDirection(userId, scope, input);
+  if (!started.run)
+    return {
+      id: started.id,
+      ...(started.board && { board: started.board }),
+    };
+  const { id, run } = started;
+  if (!input.background) return run();
+  after(async () => {
+    try {
+      await run();
+    } catch (error) {
+      // 生成结果已经写入原回执，页面按该回执恢复状态。
+      if (!(error instanceof WritingHttpError)) throw error;
+    }
+  });
+  return Response.json({ id }, { status: 202 });
+}
+
+/**
+ * 核对输入并登记单集导演任务。返回 run 时由调用方决定何时执行，
+ * 没有 run 表示相同输入已有任务，直接沿用。
+ */
+export async function startDirection(
+  userId: string,
+  scope: string,
+  input: DirectInput
+): Promise<{
+  id: string;
+  board?: TimedEpisode;
+  run?: () => Promise<{ id: string; board: TimedEpisode }>;
+}> {
   const archived = await latest(userId, scope);
   if (archived?.version !== input.expectedVersion)
-    throw new WritingHttpError("分镜版本已变化，请重新打开已保存版本。", 409);
+    throw directorConflict(
+      "分镜版本已变化，请重新打开已保存版本。",
+      DIRECTOR_VERSION_CHANGED
+    );
   const document = portableTimedDocument(
     timedDocumentSchema.parse(archived.document)
   );
@@ -284,7 +330,10 @@ export async function direct(
   const task = await prisma.$transaction(async (tx) => {
     await lockWorkspace(tx, userId, scope);
     if ((await latest(userId, scope, tx))?.version !== input.expectedVersion)
-      throw new WritingHttpError("分镜版本已更新，尚未提交导演任务。", 409);
+      throw directorConflict(
+        "分镜版本已更新，尚未提交导演任务。",
+        DIRECTOR_VERSION_CHANGED
+      );
     const existing = await tx.generationTask.findFirst({
       where: {
         type: "SCRIPT_PARSE",
@@ -304,7 +353,8 @@ export async function direct(
       existing &&
       !resumable &&
       !(
-        existing.status === "FAILED" && existing.error?.startsWith("分镜校验：")
+        existing.status === "FAILED" &&
+        existing.error?.startsWith(DIRECTOR_ISSUE_PREFIX)
       )
     )
       return { existing };
@@ -342,7 +392,7 @@ export async function direct(
       select: { id: true },
     });
     if (running)
-      throw new WritingHttpError("该工作区已有导演细化正在执行。", 409);
+      throw directorConflict("该工作区已有导演细化正在执行。", DIRECTOR_BUSY);
     const created = await tx.generationTask.create({
       data: {
         type: "SCRIPT_PARSE",
@@ -611,7 +661,9 @@ export async function direct(
           where: { id: taskId },
           data: {
             status: "FAILED",
-            error: reason ? `分镜校验：${reason.slice(0, 390)}` : "结果待核对",
+            error: reason
+              ? `${DIRECTOR_ISSUE_PREFIX}${reason.slice(0, 390)}`
+              : "结果待核对",
             completedAt: new Date(),
           },
         })
@@ -624,14 +676,5 @@ export async function direct(
       );
     }
   };
-  if (!input.background) return run();
-  after(async () => {
-    try {
-      await run();
-    } catch (error) {
-      // 生成结果已经写入原回执，页面按该回执恢复状态。
-      if (!(error instanceof WritingHttpError)) throw error;
-    }
-  });
-  return Response.json({ id: taskId }, { status: 202 });
+  return { id: taskId, run };
 }
