@@ -670,6 +670,12 @@ it.each([
       budgetUsed: state.budgetUsed + calls,
     });
     expect(!!stopped.error?.includes("已自动精简重试一次")).toBe(calls === 2);
+    if (budgetLimit === 1)
+      expect(
+        await prisma.writingAttempt.findFirst({
+          where: { job: { workspaceId: state.id } },
+        })
+      ).toMatchObject({ response: { retryBlocked: "BUDGET_EXHAUSTED" } });
     if (status === "needs_review")
       expect(stopped.error).toContain("达到输出上限");
     // 结果未知会占住该账号的队列，核对后再跑下一例。
@@ -679,6 +685,25 @@ it.each([
     });
   }
 );
+it("A-141 真实DB：重试前数据库断开一次，仍完成自动重试", async () => {
+  const state = await workspace();
+  await queue(state.id, state.version);
+  const generate = vi.mocked(generateWritingArtifact);
+  generate.mockReset();
+  generate.mockImplementationOnce(async () => {
+    vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(
+      new Error("Connection terminated unexpectedly")
+    );
+    throw cut();
+  });
+  generate.mockResolvedValueOnce(draft);
+  expect(await runOneWritingJob(owner)).toBe(true);
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect((await readWritingWorkspace(owner, state.id)).budgetUsed).toBe(
+    state.budgetUsed + 2
+  );
+  vi.mocked(prisma.$transaction).mockRestore();
+});
 it("真实DB：预算用尽时仍保存当前单元，不回滚已产生的模型结果", async () => {
   const w = await workspace();
   await startWritingJob(owner, w.id, {

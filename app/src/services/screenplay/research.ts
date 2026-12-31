@@ -3,6 +3,7 @@ import { searchAssistantWeb } from "@/services/assistant-web-search";
 import { searchWebWithModel } from "@/services/ai/web-search";
 import { searchDramaNews } from "@/services/drama-market-research/news";
 import { chatCompletion } from "@/services/ai";
+import { capTokens } from "@/lib/cap-tokens";
 import { parseLooseJSON } from "@/lib/json-repair";
 import {
   publicScreenplayKeywords,
@@ -83,7 +84,7 @@ async function researchKeywords(
       {
         config,
         redactObservability: true,
-        maxTokens: 180,
+        maxTokens: capTokens(config, 1000),
         timeoutMs: 150_000,
         disableRetries: true,
       }
@@ -327,7 +328,7 @@ async function recommendDirections(
       config,
       temperature: 0.4,
       redactObservability: true,
-      maxTokens: 3200,
+      maxTokens: capTokens(config, 8000),
       timeoutMs: 180_000,
       disableRetries: true,
     }

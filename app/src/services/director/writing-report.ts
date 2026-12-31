@@ -7,6 +7,7 @@ import { checkTextSafety } from "@/lib/content-safety";
 import { prisma } from "@/lib/prisma";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
 import { chatCompletion } from "../ai";
+import { capTokens } from "@/lib/cap-tokens";
 import { directorLoop } from "../director-loop";
 import { readWritingWorkspace } from "../screenplay/store";
 import { finishedScriptReading, REPORT_KIND } from "./script-handoff";
@@ -83,7 +84,7 @@ async function readFinishedReport(userId: string, draft: WritingSnapshot) {
           {
             config,
             model: config.model,
-            maxTokens: 1200,
+            maxTokens: capTokens(config, 4000),
             timeoutMs: Math.min(40000, remaining / 2),
             disableRetries: true,
             redactObservability: true,

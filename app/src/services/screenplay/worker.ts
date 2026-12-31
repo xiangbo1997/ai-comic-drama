@@ -1218,6 +1218,19 @@ export function compactEpisodeStep(ctx: WritingGenerationContext) {
     )
   );
 }
+const attemptStops = [
+  "JOB_MISSING",
+  "USER_INACTIVE",
+  "JOB_STOPPED",
+  "BUDGET_EXHAUSTED",
+  "REVISION_CHANGED",
+  "DEPENDENCIES_CHANGED",
+];
+/** 占用额度前核对未通过的原因。其他错误可能只是数据库暂时不可用。 */
+const retryStop = (error: unknown) =>
+  error instanceof Error && attemptStops.includes(error.message)
+    ? error.message
+    : undefined;
 /** 已收到但不能用的回执。保留失败类型和已返回字数，便于判断额度用在哪里。 */
 function failedReceipt(error: unknown, reason: WritingOutputRetry) {
   return {
@@ -1255,6 +1268,7 @@ export async function runOneWritingJob(userId?: string) {
   let pendingReadthroughResult: WritingEngineResult | undefined;
   let readthroughInFlight = false;
   let outputRetried = false;
+  let retryBlocked: string | undefined;
   const skeletonOptionCount = readWritingSkeletonOptionCount(job.snapshot);
   const {
     candidateId,
@@ -1457,12 +1471,18 @@ export async function runOneWritingJob(userId?: string) {
         if (!reason) throw error;
         context.outputRetry = reason;
         // 重试另占一次额度，并重新核对租约、暂停、版本和上游。核对不过就按首次失败停下。
-        const extra = await prepareAttempt(
-          job.id,
-          job.leaseToken!,
-          job.fence,
-          context
-        ).catch(() => null);
+        const reserve = () =>
+          prepareAttempt(job.id, job.leaseToken!, job.fence, context);
+        const extra = await reserve()
+          // 长时间等待模型后，数据库连接偶发失败只再试一次，核对未通过则不再试。
+          .catch((cause) => {
+            if (retryStop(cause)) throw cause;
+            return reserve();
+          })
+          .catch((cause) => {
+            retryBlocked = retryStop(cause) ?? "DATABASE_ERROR";
+            return null;
+          });
         if (!extra) throw error;
         await prisma.writingAttempt.update({
           where: { id: attemptId },
@@ -1485,13 +1505,17 @@ export async function runOneWritingJob(userId?: string) {
       );
       result.review = checked;
     }
-    const saveReceipt = async (receipt: WritingEngineResult) => {
+    const saveReceipt = async (
+      receipt: WritingEngineResult,
+      errorCode?: string
+    ) => {
       await prisma.writingAttempt.update({
         where: { id: attemptId! },
         data: {
           status: "RESPONSE_SAVED",
           responseSavedAt: new Date(),
           response: writingJson(receipt),
+          ...(errorCode && { errorCode }),
         },
       });
       responseSaved = true;
@@ -1510,9 +1534,9 @@ export async function runOneWritingJob(userId?: string) {
         context,
         result,
         config,
-        async (held, input, remaining) => {
+        async (held, input, remaining, truncated) => {
           // 重启只允许恢复为保留原稿。核对回执齐备后，最终回执才能覆盖这条中间结果。
-          await saveReceipt(held);
+          await saveReceipt(held, truncated ? "OUTPUT_TRUNCATED" : undefined);
           try {
             const extra = await prepareAttempt(
               job.id,
@@ -1997,6 +2021,7 @@ export async function runOneWritingJob(userId?: string) {
                     finishReason: truncated.finishReason,
                     requestedMaxTokens: truncated.requestedMaxTokens,
                     partialChars: truncated.partialContent.length,
+                    ...(retryBlocked && { retryBlocked }),
                   }),
                 }
               : emptyReview

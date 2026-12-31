@@ -1,6 +1,7 @@
 import { createLogger } from "@/lib/logger";
 import type { AIServiceConfig, LLMMessage } from "@/types";
 import { getUserLLMConfig } from "@/lib/ai-config";
+import { capTokens } from "@/lib/cap-tokens";
 import { prisma } from "@/lib/prisma";
 import { chatCompletion } from "../ai";
 import { isTruncatedOutputError } from "../ai/errors";
@@ -118,7 +119,7 @@ async function alternate(
         config: backup,
         model: backup.model,
         stream: backup.protocol === "openai",
-        maxTokens: 256,
+        maxTokens: capTokens(backup, 1024),
         timeoutMs: Math.min(10000, until - Date.now() - 500),
         disableRetries: true,
         redactObservability: true,
