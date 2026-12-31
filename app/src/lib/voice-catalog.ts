@@ -116,6 +116,7 @@ export function voiceAge(raw?: string | null): VoiceAge | undefined {
         : years < 60
           ? "adult"
           : "elder";
+  if (/中老年/u.test(text)) return "adult";
   if (/老年|老人|老头|老太|年迈|elder|senior/u.test(text)) return "elder";
   if (/中年|middle/u.test(text)) return "adult";
   if (/儿童|小孩|孩童|幼年|child|kid/u.test(text)) return "child";

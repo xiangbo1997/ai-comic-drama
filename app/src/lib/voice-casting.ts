@@ -39,6 +39,41 @@ export interface CastingCharacter {
   voiceId?: string | null;
 }
 
+const ELDER_NAME = /奶奶|姥|外婆|婆婆|爷爷|外公|公公|老太|老头|大爷/u;
+const PARENT_NAME = /妈|母|阿姨|婶|爸|父|叔|伯|舅/u;
+const FEMALE_NAME =
+  /妈|母|奶奶|姥姥|外婆|婆婆|阿姨|姨|姑|姐|妹|嫂|婶|媳|妻|太太|女士|女儿|女孩|少女|老太/u;
+const MALE_NAME =
+  /爸|父|爷|外公|公公|叔|伯|舅|哥|弟|丈夫|先生|儿子|男孩|少年|老头/u;
+
+/** 只认称呼和“林晚（女，28岁）”这类明写的资料。看不出来就留空，不按名字猜。 */
+export function castingFromText(name: string, details: readonly string[] = []) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const pattern = new RegExp(
+    `${escaped}\\s*[（(：:]\\s*([^）)。\\n]{1,40})`,
+    "u"
+  );
+  const described = details
+    .map((text) => pattern.exec(text)?.[1] ?? "")
+    .filter(Boolean)
+    .join("，");
+  const sex = /(?:^|[，,、\s])(男|女)(?:性)?(?=$|[，,、\s\d])/u.exec(
+    described
+  )?.[1];
+  const female = FEMALE_NAME.test(name);
+  const male = MALE_NAME.test(name);
+  return {
+    gender: sex ?? (female === male ? undefined : female ? "女" : "男"),
+    age: voiceAge(described)
+      ? described
+      : ELDER_NAME.test(name)
+        ? "老年"
+        : PARENT_NAME.test(name)
+          ? "中年"
+          : undefined,
+  };
+}
+
 /**
  * 给一批角色分配音色。
  *

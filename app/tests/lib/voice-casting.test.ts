@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   assignVoices,
+  castingFromText,
   voiceDisplayName,
   ASSIGNABLE_VOICE_COUNT,
 } from "@/lib/voice-casting";
@@ -198,5 +199,20 @@ describe("音色目录", () => {
   it("性别同时出现两种时不猜", () => {
     expect(voiceGender("女主的男友")).toBeUndefined();
     expect(voiceGender("女，28岁")).toBe("female");
+  });
+});
+
+describe("从称呼和资料判断性别与年龄", () => {
+  it.each([
+    ["林妈妈", [], "女", "adult"],
+    ["外婆", [], "女", "elder"],
+    ["张爷爷", [], "男", "elder"],
+    ["李建国", ["李建国（男，62岁，退休）"], "男", "elder"],
+    ["林晚", ["林晚（女，二十八岁）"], "女", "young"],
+    ["小雪", ["小雪拿起旧表"], undefined, undefined],
+  ] as const)("%s", (name, details, gender, age) => {
+    const cast = castingFromText(name, details);
+    expect(cast.gender).toBe(gender);
+    expect(voiceAge(cast.age)).toBe(age);
   });
 });
