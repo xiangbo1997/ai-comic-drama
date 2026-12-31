@@ -16,6 +16,7 @@ import {
   callDirectorTool,
   DirectorConflict,
 } from "@/services/director/gateway";
+import { TruncatedOutputError } from "@/services/ai/errors";
 import { formatChoiceReply } from "@/lib/creation-choices";
 import { readCreationRun, createCreationRun } from "@/services/creation-agent";
 import { persistCanvasDraft } from "@/services/creation-canvas";
@@ -1704,6 +1705,182 @@ it("A-140 正文写成后上游过时、节拍改稿中断，继续后只复审�
   );
   expect(final.budgetUsed).toBe(done.budgetUsed);
 });
+
+it.each(["第二次正常", "两次都截断", "额度不够重试"] as const)(
+  "A-142 A-143 节拍改稿成功后两稿比较被截断 · %s，改稿不丢也不误报",
+  async (mode) => {
+    judge.mockResolvedValueOnce(
+      JSON.stringify({
+        mode: "execute",
+        scope: "writing",
+        doneWhen: "写完这集",
+        revisionAdvice: "交还旧表时要能看出姐妹各自的动机",
+      })
+    );
+    const { userId, id, send, state, card } = await showBrief();
+    await send({
+      message: writingRequestMessages.confirm_brief,
+      writingRequest: card,
+    });
+    await drain(userId, state, undefined, false, "beats");
+    const draft = (await state()).artifacts.find((a) => a.kind === "beats")!;
+    const job = (await claimWritingJob(userId))!;
+    const kept = "姐姐拿起旧表";
+    const quote = "妹妹转动发条";
+    await commitWritingResult(job.id, job.leaseToken!, job.fence, {
+      text: draft.text,
+      content: draft.content,
+      review: {
+        status: "needs_review",
+        summary: "动作缺少依据",
+        dimensions: [
+          {
+            key: "character",
+            label: "人物塑造",
+            status: "PASS",
+            score: 9,
+            reason: "动作可见",
+            evidence: [kept],
+          },
+        ],
+        issues: [
+          {
+            dimensionKey: "causality",
+            status: "INSUFFICIENT_EVIDENCE",
+            severity: "suggestion",
+            priority: "P1",
+            location: "第1集",
+            message: "缺少动机",
+            proposedChange: "补一个前置动作",
+            episodes: [1],
+            acceptance: "看得出原因",
+            why: "缺少铺垫",
+            evidence: quote,
+            citations: [{ revisionId: draft.revisionId, episode: 1, quote }],
+          },
+        ],
+        contentHash: draft.contentHash,
+        dependenciesHash: job.dependenciesHash,
+        model: "local-test",
+        createdAt: new Date().toISOString(),
+        readManifest: [
+          { id: draft.revisionId, hash: draft.contentHash, scope: "full" },
+        ],
+        quality: {
+          protocol: 2,
+          revisionId: draft.revisionId,
+          version: 1,
+          coveredEpisodes: [1],
+          chains: [],
+          counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+          keyIssueIds: [],
+          repairOrder: [],
+          nextStage: "repair_required",
+        },
+      },
+    });
+    const before = await state();
+    const revise = before.activeJob!;
+    expect(revise).toMatchObject({ action: "revise", artifactKind: "beats" });
+    if (mode === "额度不够重试")
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { budgetLimit: before.budgetUsed + 4 },
+      });
+    const beats = {
+      unitKey: revise.unitKey,
+      title: "修表",
+      estimatedSeconds: 30,
+      beats: ["姐姐把表放上柜台。", "妹妹转动发条。", "姐姐接过走动的表。"].map(
+        (action, i) => ({
+          id: "b" + i,
+          location: "店内",
+          action,
+          change: action,
+          eventIds: [],
+          characterIds: [],
+          props: [],
+          dialogueIntent: "",
+          durationSec: 10,
+        })
+      ),
+    };
+    const cut = new TruncatedOutputError({
+      finishReason: "length",
+      requestedMaxTokens: 4000,
+      partialContent: "",
+    });
+    const caps: number[] = [];
+    const vote = (options: { maxTokens: number }, answer: () => string) => {
+      caps.push(options.maxTokens);
+      return Promise.resolve().then(answer);
+    };
+    classify.mockReset();
+    classify.mockResolvedValueOnce(JSON.stringify(beats));
+    classify.mockImplementationOnce((_m, options) =>
+      vote(options, () => {
+        throw cut;
+      })
+    );
+    if (mode !== "额度不够重试")
+      classify.mockImplementationOnce((_m, options) =>
+        vote(options, () => {
+          if (mode === "两次都截断") throw cut;
+          return JSON.stringify({
+            winner: "B",
+            quoteA: quote,
+            quoteB: "姐姐接过走动的表",
+            reason: "补上了动机",
+          });
+        })
+      );
+    if (mode === "第二次正常")
+      classify.mockImplementationOnce((_m, options) =>
+        vote(options, () =>
+          JSON.stringify({
+            winner: "A",
+            quoteA: "姐姐接过走动的表",
+            quoteB: quote,
+            reason: "补上了动机",
+          })
+        )
+      );
+    expect(await runOneWritingJob(userId)).toBe(true);
+    const after = await state();
+    const row = await prisma.writingJob.findUniqueOrThrow({
+      where: { id: revise.id },
+      include: { attempts: { orderBy: { number: "asc" } } },
+    });
+    // 保留原稿并另存候选的任务记为 CONFLICT，等作者决定。
+    expect(row.status).toBe(mode === "第二次正常" ? "SUCCEEDED" : "CONFLICT");
+    if (mode === "第二次正常") expect(row.error).toBeNull();
+    else expect(row.error).toContain("两稿比较的结果不完整");
+    expect(after.error ?? "").not.toContain("达到输出上限");
+    expect(row.attempts.every((a) => a.status === "RESPONSE_SAVED")).toBe(true);
+    const saved = after.artifacts.find((a) => a.kind === "beats")!;
+    if (mode === "第二次正常") {
+      expect(caps).toEqual([4000, 8000, 8000]);
+      expect(row.attempts.map((a) => a.errorCode)).toEqual([
+        null,
+        "OUTPUT_TRUNCATED",
+        null,
+        null,
+      ]);
+      expect(saved.text).toContain("姐姐接过走动的表");
+      expect(after.activeJob).toMatchObject({
+        action: "review",
+        artifactKind: "beats",
+      });
+      return;
+    }
+    expect(caps).toEqual(mode === "两次都截断" ? [4000, 8000] : [4000]);
+    expect(row.attempts).toHaveLength(mode === "两次都截断" ? 3 : 2);
+    expect(saved.revisionId).toBe(draft.revisionId);
+    expect(saved.text).toBe(draft.text);
+    expect(saved.candidate?.text).toContain("姐姐接过走动的表");
+    expect(after.activeJob).toBeNull();
+  }
+);
 
 it.each(["plan", "outline", "beats", "script"] as const)(
   "导演补写 %s 的虚构因果缺口，原稿审核有部分引文失配仍按本版可定位引文续修",

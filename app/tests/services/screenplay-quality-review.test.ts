@@ -647,6 +647,10 @@ describe("short drama review stage applicability", () => {
       )
     ).toThrow();
     const first = recordReadthrough(report, script, picture, visual);
+    // A-145 有的模型会在 JSON 外包一层代码围栏。
+    expect(
+      recordReadthrough(report, script, picture, "```json\n" + visual + "\n```")
+    ).toEqual(first);
     const second = recordReadthrough(
       first,
       script,

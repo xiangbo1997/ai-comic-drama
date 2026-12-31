@@ -1505,13 +1505,17 @@ export async function runOneWritingJob(userId?: string) {
       );
       result.review = checked;
     }
-    const saveReceipt = async (receipt: WritingEngineResult) => {
+    const saveReceipt = async (
+      receipt: WritingEngineResult,
+      errorCode?: string
+    ) => {
       await prisma.writingAttempt.update({
         where: { id: attemptId! },
         data: {
           status: "RESPONSE_SAVED",
           responseSavedAt: new Date(),
           response: writingJson(receipt),
+          ...(errorCode && { errorCode }),
         },
       });
       responseSaved = true;
@@ -1530,9 +1534,9 @@ export async function runOneWritingJob(userId?: string) {
         context,
         result,
         config,
-        async (held, input, remaining) => {
+        async (held, input, remaining, truncated) => {
           // 重启只允许恢复为保留原稿。核对回执齐备后，最终回执才能覆盖这条中间结果。
-          await saveReceipt(held);
+          await saveReceipt(held, truncated ? "OUTPUT_TRUNCATED" : undefined);
           try {
             const extra = await prepareAttempt(
               job.id,

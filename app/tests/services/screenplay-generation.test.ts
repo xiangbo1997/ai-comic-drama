@@ -4219,6 +4219,60 @@ it.each(["新版", "平局", "额度不足", "换办法"] as const)(
   }
 );
 
+it.each(["截断", "核验没过", "断线"] as const)(
+  "A-144 比较后换办法的第二稿%s时，已收到的失败保留第一稿",
+  async (mode) => {
+    const { ctx, report } = craftReview();
+    ctx.review = readWritingReviewResponse(
+      JSON.stringify(report),
+      ctx,
+      config.model
+    ).review!;
+    ctx.action = "revise";
+    ctx.target!.automaticRevisionDepth = 0;
+    const line = report.beatReview.quote;
+    const after = ctx.target!.text.replace(line, "△林秀兰推开店门。");
+    const draft = { text: after, content: { ...script(), text: after } };
+    const chat = vi.mocked(chatCompletion);
+    chat.mockReset();
+    chat.mockResolvedValueOnce("{}").mockResolvedValueOnce("{}");
+    if (mode === "核验没过") chat.mockResolvedValueOnce("{}");
+    else
+      chat.mockRejectedValueOnce(
+        mode === "断线"
+          ? new Error("connection closed")
+          : new TruncatedOutputError({
+              finishReason: "length",
+              partialContent: "",
+            })
+      );
+    const run = compareRevision(ctx, draft, config, async () => true);
+    if (mode === "断线") {
+      await expect(run).rejects.toThrow("connection closed");
+      return;
+    }
+    const actual = await run;
+    expect(actual.text).toBe(after);
+    expect(actual.comparison?.hold).toContain("已保留原稿");
+  }
+);
+it("A-145 独立读演被截断归为报告不完整，上限不超过模型登记值", async () => {
+  const chat = vi.mocked(chatCompletion);
+  chat.mockReset();
+  chat.mockRejectedValueOnce(
+    new TruncatedOutputError({ finishReason: "length", partialContent: "" })
+  );
+  const check = { channel: "sound" as const, material: "妈：钥匙呢？" };
+  await expect(generateReadthrough(check, config)).rejects.toMatchObject({
+    issues: ["invalid_readthrough"],
+  });
+  chat.mockRejectedValueOnce(new Error("connection closed"));
+  await expect(
+    generateReadthrough(check, { ...config, maxOutputTokens: 2048 })
+  ).rejects.toThrow("connection closed");
+  expect(chat.mock.calls.map((c) => c[1]?.maxTokens)).toEqual([4000, 2048]);
+});
+
 it.each(["outline", "beats", "script"] as const)(
   "A-133 %s 的输出上限跟随模型登记值，最高 24000",
   async (kind) => {
