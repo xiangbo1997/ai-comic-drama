@@ -1150,6 +1150,8 @@ async function prepareAttempt(
       where: { jobId },
       _max: { number: true },
     });
+    // 恢复已返回的报告时按同一份材料重算摘要，日志编号和执行标记不能算进去。
+    const { traceId: _trace, compactFinal: _final, ...material } = context;
     const reserve = (offset: number, check?: ReadthroughCheck) =>
       tx.writingAttempt.create({
         data: {
@@ -1166,7 +1168,7 @@ async function prepareAttempt(
                     dependenciesHash: job.dependenciesHash,
                     ...check,
                   }
-                : context
+                : material
           ),
           configId: context.settings.configId,
           model: context.settings.modelId,
