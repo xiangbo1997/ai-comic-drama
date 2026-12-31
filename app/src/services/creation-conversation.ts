@@ -1,3 +1,4 @@
+import { scriptHighlight } from "@/lib/screenplay/script-highlight";
 import { storyCraft } from "@/lib/screenplay/authoring";
 import {
   readStoryOptions,
@@ -8631,6 +8632,12 @@ export async function readCreationConversation(
       writingSnapshot &&
       run && {
         currentScript: {
+          highlight: scriptHighlight(
+            currentScript,
+            writingSnapshot.artifacts.find(
+              (a) => a.kind === "plan" && a.unitKey === "global"
+            )
+          ),
           text: currentScript.text,
           version: currentScript.version,
           state: scriptStatus(writingSnapshot),

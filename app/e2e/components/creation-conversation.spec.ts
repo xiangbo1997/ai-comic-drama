@@ -122,6 +122,11 @@ for (const width of [375, 1440]) {
         },
       ],
       currentScript: {
+        highlight: {
+          scene: 1,
+          quote: "林秀兰接过钥匙。",
+          reason: "林秀兰答应接下老店。",
+        },
         seconds: 120,
         silent: false,
         text: "场1-1 日内·老店\n△林秀兰接过钥匙。\n林秀兰：我等这天可太久了。",
@@ -139,6 +144,11 @@ for (const width of [375, 1440]) {
     const log = page.getByRole("log");
     const card = log.getByRole("region", { name: "单集剧本" });
     await expect(card).toContainText("第 3 版 · 约 120 秒");
+    await expect(card.getByText("最值得看的是第 1 场")).toBeVisible();
+    await expect(card.getByText("林秀兰答应接下老店。")).toBeVisible();
+    await expect(
+      card.getByText("“林秀兰接过钥匙。”", { exact: true })
+    ).toBeVisible();
     await expect(card.getByRole("status")).toHaveText(label);
     await expect(log.getByText(label, { exact: true })).toHaveCount(1);
     await expect(log.getByText("正在写第一稿", { exact: true })).toHaveCount(1);

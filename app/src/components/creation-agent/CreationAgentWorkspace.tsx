@@ -3453,6 +3453,15 @@ function ScriptReading({
           {script.state.label}
         </p>
       )}
+      {script.highlight && (
+        <div className="my-3 border-l-2 border-sky-300 pl-3 leading-6 break-words">
+          <p className="font-medium text-sky-200">
+            最值得看的是第 {script.highlight.scene} 场
+          </p>
+          <blockquote>“{script.highlight.quote}”</blockquote>
+          <p>{script.highlight.reason}</p>
+        </div>
+      )}
       <details>
         <summary className="cursor-pointer py-2 text-sky-200">
           展开《{title}》全文

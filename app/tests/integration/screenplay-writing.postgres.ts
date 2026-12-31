@@ -395,6 +395,54 @@ it("真实DB：提交意图后租约失效变unknown，不重新排队或释放�
   ).rejects.toThrow("未知");
   expect(await claimWritingJob(owner)).toBeNull();
 });
+it.each([true, false])(
+  "A-20 并行审读中断，未返回的调用逐条保留为未知，另一条已返回 %s",
+  async (returned) => {
+    const w = await workspace();
+    await queue(w.id, w.version);
+    const job = await claimWritingJob(owner);
+    for (const number of [1, 2]) {
+      const saved = number === 2 && returned;
+      await prisma.writingAttempt.create({
+        data: {
+          jobId: job!.id,
+          number,
+          status: saved ? "RESPONSE_SAVED" : "SUBMITTING",
+          fence: job!.fence,
+          inputHash: "track-" + number,
+          configId: "local",
+          model: "local-test",
+          submissionIntentAt: new Date(),
+          ...(saved
+            ? { responseSavedAt: new Date(), response: draft as never }
+            : {}),
+        },
+      });
+    }
+    await prisma.writingWorkspace.update({
+      where: { id: w.id },
+      data: { budgetUsed: 2 },
+    });
+    await prisma.writingJob.update({
+      where: { id: job!.id },
+      data: { leaseUntil: new Date(Date.now() - 1000) },
+    });
+    await recoverWritingLeases(owner);
+    await recoverWritingLeases(owner);
+    const current = await readWritingWorkspace(owner, w.id);
+    expect(current.budgetUsed).toBe(2);
+    expect(current.status).toBe("unknown");
+    const attempts = await prisma.writingAttempt.findMany({
+      where: { jobId: job!.id },
+      orderBy: { number: "asc" },
+    });
+    expect(attempts.map((a) => a.status)).toEqual([
+      "UNKNOWN",
+      returned ? "RESPONSE_SAVED" : "UNKNOWN",
+    ]);
+    expect(await claimWritingJob(owner)).toBeNull();
+  }
+);
 it("真实DB：过期旧fence不能覆盖新fence的稿件", async () => {
   const w = await workspace();
   await queue(w.id, w.version);
@@ -3016,6 +3064,34 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
   await expect(save(extra)).rejects.toThrow("仅允许更新当前集所选事件");
   invalid.events[1].action = "夹带改动下一集";
   await expect(save(invalid)).rejects.toThrow("仅允许更新当前集所选事件");
+  const moveInput = {
+    artifactId: plan.id,
+    expectedVersion: ready.version,
+    planningMove: {
+      eventId: "e3.event",
+      toUnitKey: "e2",
+      exchangeId: "e2.event",
+    },
+  };
+  await expect(
+    editWritingArtifact(owner, w.id, { ...moveInput, text: "夹带改稿" })
+  ).rejects.toThrow("单独移动");
+  await expect(
+    editWritingArtifact(owner, w.id, {
+      ...moveInput,
+      planningMove: { ...moveInput.planningMove, exchangeId: "e1.event" },
+    })
+  ).rejects.toThrow("重新预览");
+  await expect(
+    editWritingArtifact(owner, w.id, {
+      ...moveInput,
+      planningMove: {
+        eventId: "e1.event",
+        toUnitKey: "e2",
+        exchangeId: "e2.event",
+      },
+    })
+  ).rejects.toThrow("前因");
   const saved = await save(nextContent);
   const current = saved.artifacts.find((artifact) => artifact.kind === "plan")!;
   expect(current.revisionId).not.toBe(plan.revisionId);
@@ -3084,6 +3160,33 @@ it("画布仅保存所选事件，新规划自动审核关联且保留相邻集"
   expect(
     await prisma.writingReview.count({ where: { revisionId: plan.revisionId } })
   ).toBe(1);
+  await expect(editWritingArtifact(owner, w.id, moveInput)).rejects.toThrow();
+  const latest = await readWritingWorkspace(owner, w.id);
+  const moved = await editWritingArtifact(owner, w.id, {
+    ...moveInput,
+    expectedVersion: latest.version,
+  });
+  const after = moved.artifacts.find((a) => a.kind === "plan")!;
+  expect(after.content.events).toContainEqual({
+    ...content.events[2],
+    unitKey: "e2",
+  });
+  expect(after.content.events).toContainEqual({
+    ...content.events[1],
+    unitKey: "e3",
+  });
+  expect(after.locked).toBe(true);
+  expect(moved.activeJob).toMatchObject({
+    action: "review",
+    targetRevisionId: after.revisionId,
+  });
+  expect(
+    moved.artifacts
+      .filter((a) => a.kind === "outline")
+      .map((a) => a.text)
+      .sort()
+  ).toEqual(["分集大纲 e1", "分集大纲 e2", "分集大纲 e3"]);
+  await pauseWritingWorkspace(owner, w.id);
 });
 
 it("真实DB：需求修复先保存建议，作者采用后版本和来源原子更新并重新审核", async () => {
@@ -3751,3 +3854,267 @@ it.each([1, 2, 3])("A13 回执按实耗保留，额度 %i 不越界", async (lim
     expect(report?.summary).toContain("预算已用完");
   }
 });
+
+it.each(["首轮通过", "画面引文失配", "声音结果未知"] as const)(
+  "A-69 单集120秒，四份前期稿和本版独立审核只占六次调用 · %s",
+  async (mode) => {
+    const actual = await vi.importActual<
+      typeof import("@/services/screenplay/generation")
+    >("@/services/screenplay/generation");
+    const { STORY_DOCTOR_DIMENSIONS } =
+      await import("@/lib/screenplay/contracts");
+    const charge = vi.mocked(chatCompletion).mockReset();
+    const actor = {
+      id: "c1",
+      name: "林秀兰",
+      aliases: [],
+      description: "餐馆掌勺",
+      goal: "守住老店",
+      flaw: "退让",
+      arc: "决定亲自开店",
+    };
+    const event = {
+      id: "e1.open",
+      unitKey: "e1",
+      actorId: "c1",
+      characterIds: ["c1"],
+      action: "推开店门",
+      object: "钥匙",
+      props: ["钥匙"],
+      outcome: "重新开张",
+      evidence: "△林秀兰推开店门。",
+    };
+    const unit = {
+      key: "e1",
+      order: 1,
+      title: "开门",
+      unitType: "episode",
+      parentKey: "p1",
+      summary: "林秀兰推开店门",
+      dramaticBeat,
+    };
+    const opening = {
+      skeleton: {
+        title: "老号",
+        logline: "林秀兰开店",
+        synopsis:
+          "第1集 林秀兰收到转让书，她取回钥匙，拒绝卖店，最后推开店门重新开张。",
+        ending: "林秀兰重新开店",
+        characters: [actor],
+        facts: [],
+        arcs: [
+          {
+            id: "a",
+            characterId: "c1",
+            start: "害怕",
+            turn: "拿钥匙",
+            end: "开店",
+          },
+        ],
+        promise: "重新做主",
+      },
+      plan: {
+        title: "老号",
+        parts: [{ id: "p1", title: "开门", start: 1, end: 1, goal: "开店" }],
+        units: [unit],
+        events: [event],
+        relationships: [],
+        storylines: [
+          {
+            id: "l",
+            kind: "main",
+            title: "开门",
+            start: "卖店",
+            turns: ["拿钥匙"],
+            ending: "开门",
+            unitKeys: ["e1"],
+            eventIds: [event.id],
+          },
+        ],
+        threads: [],
+        continuityRecords: [],
+        ending: "开门",
+      },
+      outline: {
+        unitKey: "e1",
+        title: "开门",
+        cause: "店要转让",
+        action: "林秀兰推开店门",
+        result: "重新开张",
+        opening: "拦下合同",
+        hook: "",
+        characterIds: ["c1"],
+        props: ["钥匙"],
+        eventIds: [event.id],
+        events: [event],
+        facts: [],
+      },
+      beats: {
+        unitKey: "e1",
+        title: "开门",
+        beats: [
+          {
+            id: "b1",
+            eventIds: [event.id],
+            location: "老店",
+            action: "林秀兰推开店门",
+            characterIds: ["c1"],
+            props: ["钥匙"],
+            dialogueIntent: "拒绝转让",
+            change: "重新开张",
+            durationSec: 120,
+          },
+        ],
+        estimatedSeconds: 120,
+      },
+    };
+    const script = {
+      unitKey: "e1",
+      title: "开门",
+      text: "1-1 内 日 老店\n人物：林秀兰\n道具：钥匙\n△林秀兰推开店门。\n林秀兰：这店我来开。",
+      characterIds: ["c1"],
+      props: ["钥匙"],
+      events: [event],
+      estimatedSeconds: 120,
+    };
+    const w = await createApprovedWritingWorkspace(owner, {
+      title: "老号",
+      settings: {
+        ...settings(),
+        specification: {
+          medium: "short_drama",
+          episodeCount: 1,
+          targetEpisodeSeconds: 120,
+        },
+        storyBrief: {
+          audience: "家庭观众",
+          endingDirection: "重新开张",
+          dialogueMode: "normal",
+        },
+      },
+      operationId: randomUUID(),
+    });
+    await startWritingJob(owner, w.id, {
+      action: "skeleton",
+      artifactKind: "skeleton",
+      unitKey: "global",
+      auto: true,
+      directorContinuation: true,
+      budgetLimit: 6,
+      expectedVersion: w.version,
+      idempotencyKey: randomUUID(),
+    });
+    const report = (a: WritingArtifactSnapshot) => {
+      const quote = a.kind === "skeleton" ? "最后推开店门" : "推开店门";
+      return {
+        protocol: 2,
+        coveredEpisodes: [1],
+        summary: "开张的动作已写出",
+        chains: [],
+        issues: [],
+        dimensions: STORY_DOCTOR_DIMENSIONS.map(([key]) => ({
+          key,
+          status: "PASS",
+          score: 9,
+          reason: "已写明",
+          evidence: [{ revisionId: a.revisionId, episode: 1, quote }],
+        })),
+        ...(a.kind === "script"
+          ? {
+              beatReview: {
+                eventId: event.id,
+                verdict: "equivalent",
+                quote,
+                reason: "母亲自己动手开门。",
+                repair: "",
+              },
+            }
+          : {}),
+      };
+    };
+    for (const step of ["skeleton", "review", "script", "review"]) {
+      const state = await readWritingWorkspace(owner, w.id);
+      expect(
+        state.activeJob?.action,
+        JSON.stringify([state.status, state.error, state.jobs[0]?.error])
+      ).toBe(step);
+      const body = state.artifacts.find((a) => a.kind === "script");
+      if (body) expect(body.text).toEqual(script.text);
+      const response =
+        step === "skeleton"
+          ? opening
+          : step === "script"
+            ? script
+            : body
+              ? report(body)
+              : Object.fromEntries(
+                  state.artifacts
+                    .filter((a) => a.kind !== "idea")
+                    .map((a) => [a.kind, report(a)])
+                );
+      charge.mockResolvedValueOnce(JSON.stringify(response));
+      if (body) {
+        let audioStarted = false;
+        const responseFor = (quote: string) =>
+          JSON.stringify({
+            conflict: "谁来开店",
+            answer: "林秀兰开店",
+            quote,
+            fix: "",
+          });
+        charge.mockImplementationOnce(async () => {
+          await Promise.resolve();
+          if (!audioStarted) throw new Error("两路审读未并行");
+          return responseFor(
+            mode === "画面引文失配" ? "不存在的画面" : "推开店门"
+          );
+        });
+        charge.mockImplementationOnce(async () => {
+          audioStarted = true;
+          if (mode === "声音结果未知") throw new Error("上游断开");
+          return responseFor("这店我来开");
+        });
+      }
+      vi.mocked(generateWritingArtifact).mockImplementationOnce(
+        actual.generateWritingArtifact
+      );
+      await runOneWritingJob(owner);
+    }
+    const done = await readWritingWorkspace(owner, w.id);
+    if (mode !== "首轮通过") {
+      expect(done.artifacts.find((a) => a.kind === "script")?.text).toBe(
+        script.text
+      );
+      expect(done.status).not.toBe("completed");
+      expect(done.finalReview?.status).not.toBe("pass");
+      expect(done.budgetUsed).toBe(6);
+      expect(charge).toHaveBeenCalledTimes(6);
+      const attempts = await prisma.writingAttempt.findMany({
+        where: { job: { workspaceId: w.id } },
+      });
+      expect(attempts).toHaveLength(6);
+      expect(attempts.some((a) => a.status === "SUBMITTING")).toBe(false);
+      expect(attempts.some((a) => a.status === "UNKNOWN")).toBe(
+        mode === "声音结果未知"
+      );
+      return;
+    }
+    expect(
+      done.artifacts
+        .filter((a) => a.kind !== "idea")
+        .map((a) => [a.kind, a.review?.status])
+        .sort()
+    ).toEqual(
+      ["beats", "outline", "plan", "script", "skeleton"].map((k) => [k, "pass"])
+    );
+    expect(
+      done.finalReview?.status,
+      JSON.stringify([done.status, done.error, done.jobs[0]?.error])
+    ).toBe("pass");
+    expect(done.status).toBe("completed");
+    expect(done.budgetUsed).toBe(6);
+    expect(charge).toHaveBeenCalledTimes(6);
+    expect(charge.mock.calls[4][0][1].content).not.toContain("这店我来开");
+    expect(charge.mock.calls[5][0][1].content).not.toContain("推开店门");
+  }
+);

@@ -573,6 +573,12 @@ export const WritingOutlineZ = z.object({
   facts: z.array(WritingFactZ).max(60),
 });
 export const WritingBeatsZ = z.object({
+  performanceTiming: z
+    .object({
+      actionOnlySeconds: z.number().min(0).max(14400),
+      pauseCount: z.number().int().min(0).max(1000),
+    })
+    .optional(),
   unitKey: id,
   title: text.min(1).max(200),
   beats: z
@@ -1562,7 +1568,8 @@ export function nextWritingStep(
         kind === "skeleton" &&
         plan?.revisionId &&
         !plan.stale &&
-        writingUpstreamReady(global)
+        writingUpstreamReady(global) &&
+        (!global?.episodeBundleId || currentReview(global))
       )
         continue;
       const next = check(kind, "global");

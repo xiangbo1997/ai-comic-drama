@@ -1,3 +1,4 @@
+import { writingRepairRegressions } from "@/lib/screenplay/repair-regression";
 import { beforeEach, expect, it, vi } from "vitest";
 import { chatCompletion } from "@/services/ai";
 import { readthroughChecks } from "@/lib/screenplay/readthrough";
@@ -3562,6 +3563,9 @@ it.each(["outline", "beats", "script"] as const)(
     expect(prepared.built.payload).toMatchObject({ dramaticBeat });
     expect(prepared.system).toContain("关键场面");
     ctx.artifacts.find((a) => a.kind === "plan")!.stale = true;
+    expect(
+      JSON.stringify(preflightWritingGeneration(ctx).built.payload)
+    ).not.toContain(dramaticBeat.detail);
     expect(preflightWritingGeneration(ctx).built.payload).not.toHaveProperty(
       "dramaticBeat"
     );
@@ -3681,3 +3685,197 @@ it("缺失核对、引用非表演行和虚构依据都不能登记为保留", (
     )
   ).toThrow();
 });
+
+it.each(["母女为了老店要不要转让起了分歧", "退休夫妻争着掌勺的生活喜剧"])(
+  "阶段要求随作者的题材和本集原稿进入，审稿独立读稿 %s",
+  (requirements) => {
+    const draft = withCraft("script");
+    draft.settings.requirements = requirements;
+    const material = preflightWritingGeneration(draft);
+    expect(material.built.payload.settings.requirements).toBe(requirements);
+    expect(material.system).toContain("两种选择各有得失");
+    expect(material.system).toContain("保留开头、关键选择、结尾");
+    expect(material.system).not.toMatch(/邓春花|梁静云|钥匙圈/);
+    const { ctx } = craftReview();
+    ctx.settings.requirements = requirements;
+    const review = preflightWritingGeneration(ctx);
+    expect(review.built.payload.dramaticBeat).toEqual(dramaticBeat);
+    expect(review.system).toContain("beatReview");
+    expect(review.system).not.toContain("重大转折比较三种做法");
+    const repair = scriptRepair();
+    repair.artifacts = withCraft("script").artifacts;
+    expect(
+      preflightWritingGeneration(repair).built.payload.dramaticBeat
+    ).toEqual(dramaticBeat);
+  }
+);
+it("明确要求保留的原句在润色时仍受保护", () => {
+  const ctx = scriptRepair();
+  ctx.action = "polish";
+  ctx.settings.mustKeep = "保留“钥匙，我拿回来了。”";
+  const replacement = ctx.target!.text.replace(
+    "钥匙，我拿回来了。",
+    "你回来啦。"
+  );
+  expect(writingRepairRegressions(ctx, {}, replacement)).toContainEqual(
+    expect.stringContaining("必")
+  );
+});
+
+import { scriptHighlight } from "@/lib/screenplay/script-highlight";
+it("交稿的推荐场次来自本版正文，隐去重复、未通过或改动后的引文", () => {
+  const { ctx, report } = craftReview();
+  const draft = ctx.target!;
+  const plan = ctx.artifacts.find((a) => a.kind === "plan")!;
+  const review = readWritingReviewResponse(
+    JSON.stringify(report),
+    ctx,
+    config.model
+  ).review!;
+  draft.review = review;
+  const show = () => scriptHighlight(draft, plan);
+  expect(show()).toEqual({
+    scene: 1,
+    quote: report.beatReview.quote,
+    reason: report.beatReview.reason,
+  });
+  plan.stale = true;
+  expect(show()).toBeUndefined();
+  plan.stale = false;
+  for (const change of [
+    { status: "unknown" as const },
+    { contentHash: "old" },
+    { dependenciesHash: "old" },
+    { quality: { ...review.quality!, revisionId: "old" } },
+    {
+      quality: {
+        ...review.quality!,
+        beatReview: {
+          ...review.quality!.beatReview!,
+          verdict: "weakened" as const,
+        },
+      },
+    },
+  ]) {
+    draft.review = { ...review, ...change };
+    expect(show()).toBeUndefined();
+  }
+  draft.review = review;
+  draft.text += "\n1-2 内 日 客厅\n△" + report.beatReview.quote;
+  expect(show()).toBeUndefined();
+  draft.text = "1-1 内 日 客厅\n制作注：" + report.beatReview.quote;
+  expect(show()).toBeUndefined();
+});
+it("先给独立动作和停顿留时间，再把台词上限交给正文写作。过期节拍不算数", () => {
+  const ctx = staged("script");
+  const timing = ctx.artifacts.find((a) => a.kind === "beats")!;
+  timing.content = {
+    ...timing.content,
+    performanceTiming: { actionOnlySeconds: 8, pauseCount: 2 },
+  };
+  const request = () => preflightWritingGeneration(ctx).built.payload;
+  expect(request()).toMatchObject({
+    dialogueBudget: {
+      maxWords: 323,
+      slowWords: 202,
+      actionOnlySeconds: 8,
+      pauseCount: 2,
+    },
+  });
+  timing.stale = true;
+  expect(request()).not.toHaveProperty("dialogueBudget");
+});
+
+import { compareRevision } from "@/services/screenplay/revision-comparison";
+import { compactEpisodeStep } from "@/services/screenplay/worker";
+it("A-71 多集、长篇、分阶段配置、并行备选和已有稿保留完整写作步骤", () => {
+  const ctx = context();
+  const spec = {
+    medium: "short_drama" as const,
+    episodeCount: 1,
+    targetEpisodeSeconds: 180,
+  };
+  ctx.settings.specification = spec;
+  expect(compactEpisodeStep(ctx)).toBe(true);
+  for (const change of [{ episodeCount: 3 }, { targetEpisodeSeconds: 300 }]) {
+    ctx.settings.specification = { ...spec, ...change };
+    expect(compactEpisodeStep(ctx)).toBe(false);
+  }
+  ctx.settings.specification = spec;
+  expect(compactEpisodeStep({ ...ctx, separateEpisodeSteps: true })).toBe(
+    false
+  );
+  expect(compactEpisodeStep({ ...ctx, skeletonOptionCount: 2 })).toBe(false);
+  expect(compactEpisodeStep({ ...ctx, artifacts: [artifact()] })).toBe(false);
+  expect(compactEpisodeStep({ ...ctx, target: artifact() })).toBe(false);
+});
+it.each(["新版", "平局", "额度不足", "换办法"] as const)(
+  "A-45 两稿匿名换序且比较之前核对额度 · %s",
+  async (mode) => {
+    const { ctx, report } = craftReview();
+    ctx.review = readWritingReviewResponse(
+      JSON.stringify(report),
+      ctx,
+      config.model
+    ).review!;
+    ctx.action = "revise";
+    ctx.target!.automaticRevisionDepth = mode === "换办法" ? 0 : 1;
+    const before = ctx.target!.text;
+    const line = report.beatReview.quote;
+    const after = before.replace(line, "△林秀兰推开店门。");
+    const draft = { text: after, content: { ...script(), text: after } };
+    const reserve = vi.fn(
+      async (_held: unknown, _data: string, _remaining: number) =>
+        mode !== "额度不足"
+    );
+    if (mode !== "额度不足") {
+      const vote = {
+        quoteA: line,
+        quoteB: "林秀兰推开店门",
+        reason: "交代人物动机",
+      };
+      vi.mocked(chatCompletion)
+        .mockResolvedValueOnce(
+          JSON.stringify({ ...vote, winner: mode === "新版" ? "B" : "tie" })
+        )
+        .mockResolvedValueOnce(
+          JSON.stringify({
+            ...vote,
+            quoteA: vote.quoteB,
+            quoteB: vote.quoteA,
+            winner: "A",
+          })
+        );
+    }
+    if (mode === "换办法") {
+      vi.mocked(chatCompletion).mockResolvedValueOnce(
+        JSON.stringify({
+          ...script(),
+          text: before.replace("我拿回来了", "这回由我保管"),
+        })
+      );
+    }
+    const actual = await compareRevision(ctx, draft, config, reserve);
+    if (mode === "额度不足") {
+      expect(actual.comparison?.hold).toContain("额度不足");
+      expect(chatCompletion).not.toHaveBeenCalled();
+      return;
+    }
+    const inputs = vi
+      .mocked(chatCompletion)
+      .mock.calls.map((c) => String(c[0][1].content));
+    expect(JSON.parse(inputs[0])).toMatchObject({ A: before, B: after });
+    expect(JSON.parse(inputs[1])).toMatchObject({ A: after, B: before });
+    expect(inputs.slice(0, 2).join("")).not.toMatch(/新稿|旧稿|新版|原稿/);
+    expect(reserve.mock.calls.map((c) => c[2])).toEqual(
+      mode === "换办法" ? [3, 2, 2] : [3, 2]
+    );
+    if (mode === "换办法") {
+      expect(actual.comparison?.retried).toBe(true);
+      expect(actual.text).toContain(line);
+      expect(inputs[2]).toContain("交代人物动机");
+    }
+    if (mode === "平局") expect(actual.comparison?.hold).toContain("保留原稿");
+    else expect(actual.comparison?.hold).toBeUndefined();
+  }
+);

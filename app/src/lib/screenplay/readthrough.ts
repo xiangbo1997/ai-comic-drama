@@ -15,8 +15,27 @@ export function readthroughChecks(text: string, silent: boolean) {
   return checks;
 }
 
+export function dialogueCapacity(
+  seconds: number,
+  actionOnlySeconds: number,
+  pauseCount: number
+) {
+  const usable = Math.max(0, seconds - actionOnlySeconds - 0.55 * pauseCount);
+  return {
+    actionOnlySeconds,
+    pauseCount,
+    maxWords: Math.floor(usable * 4),
+    slowWords: Math.floor(usable * 2.5),
+  };
+}
+
 // 两份材料按原文拆分，镜头、人物表与制作备注均不计入口播。
-export function readthrough(text: string, seconds: number, silent = false) {
+export function readthrough(
+  text: string,
+  seconds: number,
+  silent = false,
+  actionOnlySeconds = 0
+) {
   const pictures: string[] = [],
     sound: string[] = [],
     notes: string[] = [];
@@ -49,6 +68,18 @@ export function readthrough(text: string, seconds: number, silent = false) {
         if (visual.length > 1) pictures.push(visual);
         if (/意识到|心如刀割|想起了|感到非常/u.test(line))
           notes.push(location + "，可把心理描写改成表情或动作。");
+        // 只提醒明确写了长时特写的动作。审读员仍要看原句和前后反应。
+        if (
+          /特写/u.test(visual) &&
+          /大哭|嚎啕|痛哭|崩溃/u.test(visual) &&
+          Array.from(
+            visual.normalize("NFKC").matchAll(/(\d+(?:\.\d+)?)\s*秒/gu)
+          ).some(([, duration]) => Number(duration) >= 15)
+        )
+          notes.push(
+            location +
+              "，长时间哭戏特写难保持一致，可以用克制的手部动作和对方反应承接。"
+          );
         pauses += (line.match(/停顿|停了停|沉默/gu) ?? []).length;
         previous = "";
         consecutive = 0;
@@ -89,10 +120,10 @@ export function readthrough(text: string, seconds: number, silent = false) {
         notes.push(location + "，五轮对白没有动作，可插入人物或道具变化。");
     }
   }
-  const usable = Math.max(0, seconds - 0.55 * pauses);
-  if (count > Math.floor(usable * 4))
+  const capacity = dialogueCapacity(seconds, actionOnlySeconds, pauses);
+  if (count > capacity.maxWords)
     notes.push("按每秒四字估算，台词已超时，建议压缩。");
-  else if (count > Math.floor(usable * 2.5))
+  else if (count > capacity.slowWords)
     notes.push("慢速朗读可能偏满，请试读长句。");
   return {
     pictures: pictures.join("\n"),

@@ -55,6 +55,14 @@ const EditZ = z.object({
   confirmed: z.boolean().optional(),
   applyCandidateRevisionId: z.string().max(128).optional(),
   planningEventId: z.string().min(1).max(120).optional(),
+  planningMove: z
+    .object({
+      eventId: z.string().min(1).max(120),
+      toUnitKey: z.string().min(1).max(120),
+      exchangeId: z.string().min(1).max(120).optional(),
+    })
+    .strict()
+    .optional(),
 });
 const JobZ = z.object({
   action: z.enum([

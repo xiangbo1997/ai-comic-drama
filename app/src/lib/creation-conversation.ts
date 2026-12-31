@@ -331,6 +331,7 @@ export type AgentWritingNotice = {
 
 export type CreationConversation = {
   currentScript?: {
+    highlight?: { scene: number; quote: string; reason: string };
     text: string;
     version: number;
     state: ReturnType<typeof import("./screenplay/contracts").scriptStatus>;

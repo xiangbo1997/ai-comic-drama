@@ -1,5 +1,6 @@
 import { dialogueModeInstruction } from "@/lib/creation-agent";
-import { screenplayScenes } from "@/lib/screenplay/scenes";
+import { checkEpisodes } from "@/lib/screenplay/plan-checks";
+import { performanceScenes } from "@/lib/screenplay/script-highlight";
 import { timingGuidance } from "@/lib/creation-duration";
 import {
   storyCraft,
@@ -29,7 +30,11 @@ import {
   qualityReviewInstruction,
   readthroughInstruction,
 } from "./quality-review";
-import type { ReadthroughCheck } from "@/lib/screenplay/readthrough";
+import {
+  readthrough,
+  dialogueCapacity,
+  type ReadthroughCheck,
+} from "@/lib/screenplay/readthrough";
 import { resolveReviewEvidence } from "@/lib/screenplay/review-evidence";
 import { z } from "zod";
 import { chatCompletion } from "@/services/ai";
@@ -158,7 +163,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2026-12-30-v25";
+export const WRITING_PROMPT_VERSION = "screenplay-2026-12-31-v26";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -454,6 +459,13 @@ export function validateWritingContent(
     const covered = new Set(data.beats.flatMap((beat) => beat.eventIds));
     for (const eventId of ids)
       if (!covered.has(eventId)) problems.push(`节拍遗漏大纲事件${eventId}`);
+    if (
+      data.performanceTiming &&
+      data.performanceTiming.actionOnlySeconds +
+        data.performanceTiming.pauseCount * 0.55 >
+        data.estimatedSeconds + 0.001
+    )
+      problems.push("独立动作与停顿已经超过节拍总时长，请核对是否重复计时");
     const total = data.beats.reduce((n, b) => n + b.durationSec, 0);
     if (Math.abs(total - data.estimatedSeconds) > 1)
       problems.push("节拍合计与总估时不一致");
@@ -714,14 +726,21 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
   };
   if ((ctx.skeletonOptionCount ?? 1) === 1) {
     if (ctx.action !== "skeleton" || !ctx.target?.stale) add(ctx.target);
-    for (const kind of writingUpstreamKinds(ctx.artifactKind))
-      add(
-        getArtifact(
-          ctx,
-          kind,
-          kind === "skeleton" || kind === "plan" ? "global" : ctx.unitKey
-        )
+    for (const kind of writingUpstreamKinds(ctx.artifactKind)) {
+      const upstream = getArtifact(
+        ctx,
+        kind,
+        kind === "skeleton" || kind === "plan" ? "global" : ctx.unitKey
       );
+      // 过期规划的原文也可能含有上一版场面，不能从完整附件绕回分集上下文。
+      if (
+        ctx.unit &&
+        kind === "plan" &&
+        (upstream?.stale || upstream?.projectionStatus !== "current")
+      )
+        continue;
+      add(upstream);
+    }
   }
   if (ctx.action === "final_review")
     for (const a of ctx.artifacts.filter(
@@ -801,8 +820,39 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
     ["outline", "beats", "script"].includes(ctx.artifactKind)
       ? currentDramaticBeat(getArtifact(ctx, "plan"), ctx.unitKey)
       : undefined;
+  const timingBeats =
+    ctx.artifactKind === "script" && ctx.action !== "parse"
+      ? getArtifact(ctx, "beats", ctx.unitKey)
+      : undefined;
+  const timing =
+    timingBeats?.revisionId &&
+    !timingBeats.stale &&
+    timingBeats.projectionStatus === "current"
+      ? WritingBeatsZ.shape.performanceTiming.safeParse(
+          timingBeats.content.performanceTiming
+        ).data
+      : undefined;
   const payload = {
+    ...(timing &&
+    ctx.settings.specification.medium === "short_drama" &&
+    !ctx.settings.specification.secondsRange &&
+    ctx.settings.storyBrief?.dialogueMode !== "silent"
+      ? {
+          dialogueBudget: dialogueCapacity(
+            ctx.settings.specification.targetEpisodeSeconds,
+            timing.actionOnlySeconds,
+            timing.pauseCount
+          ),
+        }
+      : {}),
     ...(dramaticBeat ? { dramaticBeat } : {}),
+    ...(ctx.action === "revise" && ctx.comparisonFeedback
+      ? {
+          comparisonFeedback: ctx.comparisonFeedback,
+          revisionMethod:
+            "上一次改写损失了原有表演。改用局部补写，不再重排全稿。逐字保留 keep 中的原句，reasons 仅供核对，不作为新要求。",
+        }
+      : {}),
     ...(writingAgent ? { writingAgent } : {}),
     ...(ctx.action === "skeleton" &&
     workspaceTitle &&
@@ -851,7 +901,19 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
       }),
     },
     ...(usesQualityReview(ctx) && ctx.artifactKind === "script" && ctx.target
-      ? { timingEvidence: scriptTimingEvidence(ctx.target.text) }
+      ? {
+          timingEvidence: scriptTimingEvidence(ctx.target.text),
+          ...(ctx.settings.specification.medium === "short_drama"
+            ? {
+                performanceNotes: readthrough(
+                  ctx.target.text,
+                  ctx.settings.specification.targetEpisodeSeconds,
+                  ctx.settings.storyBrief?.dialogueMode === "silent",
+                  timing?.actionOnlySeconds
+                ).notes,
+              }
+            : {}),
+        }
       : {}),
     unit: ctx.unit,
     unitKey: ctx.unitKey,
@@ -873,6 +935,20 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
     ),
     ...(continuityEvidence.length ? { continuityEvidence } : {}),
     ...(carryForward.length ? { carryForward } : {}),
+    ...(usesQualityReview(ctx) &&
+    ctx.artifactKind === "plan" &&
+    ctx.target &&
+    !ctx.target.stale &&
+    ctx.target.projectionStatus === "current"
+      ? {
+          episodeChecks: checkEpisodes(ctx.target.content)
+            .slice(0, 12)
+            .map((f) => ({
+              ...f,
+              quotes: f.quotes.slice(0, 3).map((q) => q.slice(0, 140)),
+            })),
+        }
+      : {}),
     references: ctx.referenceExcerpts,
     ...(ctx.referenceExcerpts.length
       ? {
@@ -1372,27 +1448,11 @@ function qualityResult(
       ? BeatReviewZ.parse(report.beatReview)
       : undefined;
   if (beatReview) {
-    const body = scriptPerformanceText(target.text);
-    const found = screenplayScenes(body).some((scene) => {
-      if (scene.episode !== ctx.unit?.order) return false;
-      const lines = scene.text.split("\n");
-      return parseTraditionalScript(scene.text).episodes.some((ep) =>
-        ep.scenes.some((entry) =>
-          entry.lines.some((line) => {
-            const raw = lines[line.line - 1]?.trim();
-            return (
-              raw?.includes(beatReview.quote) &&
-              (line.kind === "action"
-                ? raw.startsWith("△")
-                : isScriptSpeech(line) &&
-                  !/^(出场人物|主要道具|预计时长|分镜|镜头|字幕|人物表|道具表|说明|地点)/u.test(
-                    line.speaker ?? ""
-                  ))
-            );
-          })
-        )
-      );
-    });
+    const found = performanceScenes(
+      target.text,
+      ctx.unit?.order,
+      beatReview.quote
+    ).length;
     if (
       !found ||
       target.unitKey !== ctx.unitKey ||
@@ -2100,11 +2160,20 @@ function prepareWritingContext(
     ctx.artifactKind === "idea" ? REQUIREMENTS_SYSTEM_BASE : SYSTEM_BASE;
   const craft = isReview
     ? reviewCraft +
+      (ctx.compactFinal
+        ? "本轮同时承担单集终审。逐条复查与上游主线、人物、道具、对白和结局的连续性及总时长，列出可删的重复、解释和心理描写。删前保护关键反应与指定原句。"
+        : "") +
       (built.payload.dramaticBeat && ctx.artifactKind === "script"
         ? beatReviewInstruction
         : "")
     : [
         storyCraft,
+        ctx.artifactKind === "beats" && !ctx.repairSelection
+          ? "在 performanceTiming 填整集独立动作秒数 actionOnlySeconds（不与对白重叠，不含停顿）和预计停顿次数 pauseCount，不重复计时。"
+          : "",
+        built.payload.dialogueBudget
+          ? "dialogueBudget 已扣除动作与停顿。maxWords 是每秒四字的台词上限，超过 slowWords 请试读长句。先删解释和复述，不加快语速。"
+          : "",
         ctx.artifactKind === "plan" && !ctx.repairSelection
           ? planningCraft
           : "",
@@ -2427,6 +2496,168 @@ export function generateReadthrough(
   );
 }
 
+// 首次单集委托可以合并四份结构稿。只合并请求，不为未审核的稿件构造通过结论。
+const episodeParts = ["plan", "outline", "beats"] as const;
+const shortStructureZ = z.object({
+  skeleton: WritingSkeletonZ,
+  plan: WritingPlanZ.required({ continuityRecords: true }).extend({
+    units: z.array(WritingUnitZ.required({ dramaticBeat: true })).length(1),
+  }),
+  outline: WritingOutlineZ,
+  beats: WritingBeatsZ,
+});
+
+function compactOpening(
+  ctx: WritingGenerationContext,
+  prepared: ReturnType<typeof preflightWritingGeneration>
+) {
+  const system = prepared.system.split("严格满足JSON Schema：")[0];
+  if (ctx.action === "skeleton") {
+    return {
+      system:
+        system +
+        "\n这是一部单集短剧。一次完成完整故事、全剧规划、分集大纲和节拍，返回一个 JSON 对象，四个属性为 skeleton、plan、outline、beats。梗概以第1集开头。分段起止都是1，唯一集号 e1，order=1，unitType=episode。人物和事件 ID 跨层一致，主线到本集结尾，节拍覆盖每个事件，独立动作和预计停顿单列 performanceTiming。" +
+        planningCraft +
+        sceneCraft +
+        "\n四份结构稿按以下完整格式交付：" +
+        JSON.stringify(z.toJSONSchema(shortStructureZ)),
+      data: prepared.built.serialized,
+    };
+  }
+  const targets = episodeParts.map((kind) => {
+    const target = ctx.artifacts.find((a) => a.kind === kind)!;
+    const child = {
+      ...ctx,
+      artifactKind: kind,
+      target,
+      unitKey: target.unitKey,
+      unit: kind === "plan" ? null : ctx.units[0],
+      review: null,
+    };
+    const { built } = preflightWritingGeneration(child);
+    return {
+      kind,
+      target: artifactInput(target, "full"),
+      episodeChecks: built.payload.episodeChecks,
+    };
+  });
+  return {
+    system:
+      system +
+      "\n这是单集短剧的联合独立审核。严格分别看 skeleton、plan、outline、beats。每份用其当前版本的连续原句和版本编号，episode 为1。检查梗概的动机和选择、规划的终局和事件、大纲的因果和本集兑现、节拍的可演性和时长。不得把需要正文才可评价的对白问题当作结构缺陷。顶层返回一个对象，四个属性 skeleton、plan、outline、beats 各自按同一协议给完整十维审核：" +
+      JSON.stringify(z.toJSONSchema(QualityReviewOutputZ)),
+    data: JSON.stringify({ ...prepared.built.payload, targets }),
+  };
+}
+
+function compactResult(
+  response: string,
+  ctx: WritingGenerationContext,
+  model: string,
+  prepared: ReturnType<typeof preflightWritingGeneration>
+): WritingEngineResult {
+  let decoded: Record<string, unknown>;
+  try {
+    decoded = object(parseLooseJSON(response));
+  } catch {
+    throw new WritingGenerationError(
+      "单集材料没有完整返回，已保留回执。",
+      response,
+      ["invalid_json"]
+    );
+  }
+  if (ctx.action === "review") {
+    if (!decoded.skeleton)
+      return readWritingReviewResponse(response, ctx, model, prepared);
+    const base = readWritingReviewResponse(
+      JSON.stringify(decoded.skeleton),
+      ctx,
+      model,
+      prepared
+    );
+    const reviews: NonNullable<WritingEngineResult["episodeReviews"]> = [];
+    for (const kind of episodeParts) {
+      const target = ctx.artifacts.find((a) => a.kind === kind)!;
+      const child = {
+        ...ctx,
+        artifactKind: kind,
+        target,
+        unitKey: target.unitKey,
+        unit: kind === "plan" ? null : ctx.units[0],
+        review: null,
+      };
+      const review = readWritingReviewResponse(
+        JSON.stringify(decoded[kind] ?? null),
+        child,
+        model
+      ).review!;
+      reviews.push({ kind, revisionId: target.revisionId, review });
+    }
+    return { ...base, episodeReviews: reviews };
+  }
+  if (!decoded.skeleton)
+    return readWritingDraftResponse(response, ctx, prepared);
+  const parsed = shortStructureZ.safeParse(decoded);
+  if (!parsed.success)
+    throw new WritingGenerationError(
+      "本集前期稿未齐，请核对缺项。",
+      response,
+      safeSchemaIssues(parsed.error)
+    );
+  const base = readWritingDraftResponse(
+    JSON.stringify(decoded.skeleton),
+    ctx,
+    prepared
+  );
+  const unit = { ...parsed.data.plan.units[0], id: "e1" };
+  const artifacts = ctx.artifacts.slice();
+  const drafts: NonNullable<WritingEngineResult["episodeDrafts"]> = [];
+  // 这里的临时对象仅用于校验人物、集号和事件引用，正式编号在事务内分配。
+  for (const kind of ["skeleton", ...episodeParts] as const) {
+    const content = parsed.data[kind];
+    const global = kind === "plan" || kind === "skeleton";
+    const text =
+      kind === "skeleton" ? base.text : formatWritingArtifact(kind, content);
+    const unitKey = global ? "global" : "e1";
+    if (kind !== "skeleton") {
+      const child = {
+        ...ctx,
+        action: kind,
+        artifactKind: kind,
+        unitKey,
+        unit: global ? null : unit,
+        units: kind === "plan" ? [] : [unit],
+        artifacts,
+      };
+      const issues = validateWritingContent(kind, content, child);
+      if (issues.length || writingPlanDeviations(child, content).length)
+        throw new WritingGenerationError(
+          "单集结构稿的事件、人物或时长不一致。",
+          response,
+          issues.length ? issues : ["plan_deviation"]
+        );
+      drafts.push({ kind, content, text, unitKey });
+    }
+    artifacts.push({
+      kind,
+      unitKey,
+      text,
+      content,
+      id: kind,
+      revisionId: kind,
+      version: 1,
+      projectionStatus: "current",
+      stale: false,
+      locked: false,
+      confirmed: false,
+      contentHash: stableHash({ content, text }),
+      dependenciesHash: "",
+      review: null,
+    });
+  }
+  return { ...base, episodeDrafts: drafts };
+}
+
 /** 一次调用对应一个可持久化attempt；业务调度与重试由耐久worker决定。 */
 export async function generateWritingArtifact(
   ctx: WritingGenerationContext,
@@ -2437,21 +2668,33 @@ export async function generateWritingArtifact(
   const prepared = preflightWritingGeneration(ctx);
   const { built, isReview, system } = prepared;
   const shortDrama = ctx.settings.specification.medium === "short_drama";
+  const compact =
+    ctx.compactEpisode && ctx.artifactKind === "skeleton"
+      ? compactOpening(ctx, prepared)
+      : undefined;
+  if (compact && compact.data.length > MAX_PROMPT_CHARS)
+    throw new WritingGenerationError(
+      "单集审核资料超过上下文容量，请按阶段检查。",
+      "",
+      ["input_limit"]
+    );
   const shortDramaReview = isReview && shortDrama;
   const shortDramaPlan = shortDrama && !isReview && ctx.artifactKind === "plan";
   const response = await chatCompletion(
     [
       {
         role: "system",
-        content: shortDramaReview
-          ? system +
-            "\n请返回精简完整的审核报告。保留十维结论、阻塞问题、因果链和必需的逐字证据。每条理由用短句，引用能定位的连续原句，合并重复意见，省去剧情复述和整场抄录。"
-          : shortDramaPlan
+        content: compact
+          ? compact.system
+          : shortDramaReview
             ? system +
-              "\n用紧凑的 JSON 完成规划，按要求保留全部单元、事件及引用关系。摘要用短句，不重复骨架原文，不扩写场景和台词。"
-            : system,
+              "\n请返回精简完整的审核报告。保留十维结论、阻塞问题、因果链和必需的逐字证据。每条理由用短句，引用能定位的连续原句，合并重复意见，省去剧情复述和整场抄录。"
+            : shortDramaPlan
+              ? system +
+                "\n用紧凑的 JSON 完成规划，按要求保留全部单元、事件及引用关系。摘要用短句，不重复骨架原文，不扩写场景和台词。"
+              : system,
       },
-      { role: "user", content: built.serialized },
+      { role: "user", content: compact?.data ?? built.serialized },
     ],
     {
       config,
@@ -2462,7 +2705,7 @@ export async function generateWritingArtifact(
           : 0.55,
       // 短剧规划需同时输出单元、事件和关系，沿用完整审核的上限。
       maxTokens:
-        shortDramaReview || shortDramaPlan
+        compact || shortDramaReview || shortDramaPlan
           ? Math.min(24_000, config.maxOutputTokens ?? 24_000)
           : isSkeletonRevision(ctx)
             ? ctx.skeletonContinuation
@@ -2480,6 +2723,7 @@ export async function generateWritingArtifact(
       redactObservability: true,
     }
   );
+  if (compact) return compactResult(response, ctx, config.model, prepared);
   if (isReview)
     return readWritingReviewResponse(response, ctx, config.model, prepared);
   return readWritingDraftResponse(response, ctx, prepared);

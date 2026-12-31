@@ -1,3 +1,4 @@
+import { previewEventMove } from "../../src/lib/screenplay/plan-checks";
 import { dramaticBeat } from "../../tests/fixtures/screenplay-craft";
 import { expect, test, type Page } from "@playwright/test";
 import { defaultWritingSettings } from "../../src/lib/screenplay/contracts";
@@ -133,6 +134,15 @@ async function setup(page: Page, conflict = false) {
           status: 409,
           json: { error: "服务器已有较新版本，请保留本地修改" },
         });
+      const move = body.planningMove;
+      const moved =
+        move &&
+        previewEventMove(
+          state.artifacts.find((a) => a.id === body.artifactId)?.content,
+          move.eventId,
+          move.toUnitKey
+        ).plan;
+      if (move && !moved) throw new Error("无法核验跨集移动");
       state = {
         ...state,
         version: state.version + 1,
@@ -140,8 +150,8 @@ async function setup(page: Page, conflict = false) {
           a.id === body.artifactId
             ? {
                 ...a,
-                text: body.text,
-                content: body.content,
+                text: moved ? JSON.stringify(moved) : body.text,
+                content: moved ?? body.content,
                 revisionId: "plan-r2",
                 version: 2,
                 locked: true,
@@ -483,4 +493,33 @@ for (const width of [375, 1280])
     state.artifacts.at(-1)!.review!.quality!.revisionId = "old";
     await page.reload();
     await expect(page.getByText("母亲用手拦下了签字")).toHaveCount(0);
+  });
+
+for (const width of [375, 1280])
+  test("跨集预览不保存，确认后只提交事件编号 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 840 });
+    const calls = await setup(page);
+    await page.getByRole("button", { name: "编辑事件 e1.event" }).click();
+    await page.getByText("移动事件到其他集", { exact: true }).click();
+    await page.getByLabel("目标集", { exact: true }).selectOption("e2");
+    await expect(page.getByText("需要核对第 1、2 集。")).toBeVisible();
+    await expect(page.getByText(/将与“核对账目”互换/)).toBeVisible();
+    expect(calls.patches).toHaveLength(0);
+    await page.getByRole("button", { name: "确认互换事件并锁定规划" }).click();
+    await expect.poll(() => calls.patches.length).toBe(1);
+    expect(calls.patches[0]).toEqual({
+      artifactId: "plan-1",
+      expectedVersion: 1,
+      planningMove: {
+        eventId: "e1.event",
+        toUnitKey: "e2",
+        exchangeId: "e2.event",
+      },
+    });
+    await expect(page.getByText(/全局规划已锁定.*重新解析/)).toBeVisible();
+    await page.reload();
+    await page
+      .getByRole("button", { name: "3. 全剧规划", exact: true })
+      .click();
+    await expect(page.getByText(/全局规划已锁定.*重新解析/)).toBeVisible();
   });

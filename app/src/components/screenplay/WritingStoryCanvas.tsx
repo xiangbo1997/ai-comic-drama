@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { checkEpisodes } from "@/lib/screenplay/plan-checks";
 import { screenplayScenes } from "@/lib/screenplay/scenes";
 import {
   currentDramaticBeat,
@@ -104,6 +105,13 @@ export function WritingStoryCanvas({
       .join("、");
   const impact = plan?.planningImpact;
   const continuity = objects(plan?.content.continuityRecords);
+  const checks =
+    plan &&
+    !plan.stale &&
+    plan.projectionStatus === "current" &&
+    snapshot.settings.specification.medium === "short_drama"
+      ? checkEpisodes(plan.content)
+      : [];
   return (
     <section
       className="border-border space-y-4 rounded-xl border p-4"
@@ -146,6 +154,25 @@ export function WritingStoryCanvas({
           <p className="mt-2 text-xs">
             请核对关联剧情及承接，再审核当前规划版本。
           </p>
+        </details>
+      )}
+      {checks.length > 0 && (
+        <details className="text-sm">
+          <summary className="cursor-pointer">
+            跨集核对（{checks.length}）
+          </summary>
+          <ol className="mt-2 space-y-2 break-words">
+            {checks.map((finding, i) => (
+              <li key={i}>
+                <p>{finding.advice}</p>
+                {finding.episodes.map((n, at) => (
+                  <p key={at} className="text-muted-foreground text-xs">
+                    第{n}集 · {finding.quotes[at]}
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ol>
         </details>
       )}
       {continuity.length > 0 && (

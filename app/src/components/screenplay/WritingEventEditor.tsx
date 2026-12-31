@@ -1,5 +1,6 @@
 "use client";
 
+import { previewEventMove } from "@/lib/screenplay/plan-checks";
 import { useEffect, useRef, useState } from "react";
 import {
   beatLabels,
@@ -62,6 +63,12 @@ export function WritingEventEditor({
   const [dirty, setDirty] = useState(false);
   const [baseVersion, setBaseVersion] = useState(snapshot.version);
   const [saving, setSaving] = useState(false);
+  const [destination, setDestination] = useState<{
+    key: string;
+    version: number;
+  } | null>(null);
+  const [moving, setMoving] = useState(false);
+  const movingRef = useRef(false);
   const [localError, setLocalError] = useState("");
   const dirtyRef = useRef(false);
   const base = useRef({ version: snapshot.version, content: plan.content });
@@ -193,7 +200,53 @@ export function WritingEventEditor({
       setSaving(false);
     }
   };
-  const editable = !blocked && !saving && plan.projectionStatus === "current";
+  const editable =
+    !blocked && !saving && !moving && plan.projectionStatus === "current";
+  const preview =
+    destination && destination.version === snapshot.version && !dirty
+      ? previewEventMove(plan.content, event.id, destination.key)
+      : undefined;
+  const exchange = preview?.plan?.events.find((e) => e.id === preview.exchange);
+  const move = async () => {
+    if (
+      !editable ||
+      !preview?.plan ||
+      !destination ||
+      movingRef.current ||
+      plan.stale
+    )
+      return;
+    movingRef.current = true;
+    setMoving(true);
+    setLocalError("");
+    try {
+      const next = await writingRequest<WritingSnapshot>(
+        writingUrl(snapshot.id) + "/artifacts",
+        {
+          artifactId: plan.id,
+          expectedVersion: destination.version,
+          planningMove: {
+            eventId: event.id,
+            toUnitKey: destination.key,
+            exchangeId: preview.exchange,
+          },
+        },
+        "PATCH"
+      );
+      setDestination(null);
+      onError("");
+      onSaved(next);
+    } catch (error) {
+      setLocalError(
+        error instanceof Error
+          ? error.message
+          : "移动失败，请核对本版规划后重试。"
+      );
+    } finally {
+      movingRef.current = false;
+      setMoving(false);
+    }
+  };
   return (
     <aside
       aria-label="事件编辑侧栏"
@@ -352,6 +405,84 @@ export function WritingEventEditor({
           )}
         </details>
       )}
+      {snapshot.settings.specification.medium === "short_drama" &&
+        snapshot.units.length > 1 && (
+          <details className="space-y-2 text-sm">
+            <summary className="min-h-9 cursor-pointer">
+              移动事件到其他集
+            </summary>
+            <label className="block">
+              目标集
+              <select
+                aria-label="目标集"
+                className={WRITING_INPUT + " mt-1"}
+                value={destination?.key ?? ""}
+                disabled={!editable || dirty || plan.stale}
+                onChange={(e) => {
+                  setLocalError("");
+                  setDestination(
+                    e.target.value
+                      ? { key: e.target.value, version: snapshot.version }
+                      : null
+                  );
+                }}
+              >
+                <option value="">选一集查看影响</option>
+                {snapshot.units
+                  .filter((u) => u.key !== event.unitKey)
+                  .map((u) => (
+                    <option key={u.key} value={u.key}>
+                      第{u.order}集 · {u.title}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            {plan.stale ? (
+              <p>请先按最新故事更新规划。</p>
+            ) : dirty ? (
+              <p>先保存或放弃本次修改，再预览移动。</p>
+            ) : destination && !preview ? (
+              <p>规划已更新，请重新选择目标集查看影响。</p>
+            ) : null}
+            {preview && (
+              <div className="space-y-2 break-words">
+                {preview.episodes.length > 0 && (
+                  <p>需要核对第 {preview.episodes.join("、")} 集。</p>
+                )}
+                {preview.error ? (
+                  <p role="alert">{preview.error}</p>
+                ) : (
+                  <>
+                    <p>
+                      {exchange
+                        ? "为保留两集的关键事件，将与“" +
+                          exchange.action +
+                          "”互换。两集都只有这一件事时，摘要也会互换。"
+                        : "只移动这件事，原集其余事件保留。"}
+                    </p>
+                    <p>
+                      请核对时间、人物知情和物件去向。原稿保留在历史，已写的正文不变。保存后将审核新规划。
+                    </p>
+                    {preview.checks.map((note, index) => (
+                      <p key={index}>{note}</p>
+                    ))}
+                    <button
+                      className={WRITING_BUTTON}
+                      disabled={!editable || plan.stale}
+                      onClick={() => void move()}
+                    >
+                      {moving
+                        ? "正在移动事件…"
+                        : exchange
+                          ? "确认互换事件并锁定规划"
+                          : "确认移动事件并锁定规划"}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </details>
+        )}
       {localError && (
         <p role="alert" className="text-sm text-amber-200">
           {localError}

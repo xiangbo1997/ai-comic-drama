@@ -417,7 +417,11 @@ export function WritingArtifactEditor({
   else if (hasUnsaved) statusText = "请先保存本页其他修改。";
   else if (workspaceBusy || snapshot.activeJob)
     statusText = "本作品有其他操作正在进行。";
-  else if (needsParse) statusText = "原稿已保存。重新解析后可审核当前版本。";
+  else if (needsParse)
+    statusText =
+      kind === "plan" && artifact?.locked
+        ? "全局规划已锁定，请重新解析原稿后审核当前版本，核对关联剧情。"
+        : "原稿已保存。重新解析后可审核当前版本。";
   let reviewText: string | undefined;
   if (hasCurrent && artifact) {
     if (latestReviewFailed)
@@ -918,7 +922,7 @@ export function WritingArtifactEditor({
               }}
             />
           )}
-          {!skeleton && (
+          {!skeleton && (!hasCurrent || !statusText) && (
             <p role="status" className="text-muted-foreground text-sm">
               {statusText ?? reviewText}
             </p>

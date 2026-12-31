@@ -3,6 +3,7 @@ import {
   skillVersions,
   type SkillUse,
 } from "./skill-selection";
+import { previewEventMove } from "@/lib/screenplay/plan-checks";
 import { resolveScene } from "./scene-range";
 import { Prisma, type PrismaClient, type WritingJob } from "@prisma/client";
 import {
@@ -832,6 +833,9 @@ export async function snapshotWritingWorkspace(
         unitKey: a.unitKey,
         revisionId: rev?.id ?? "",
         revisionNumber: rev?.number,
+        ...(rev?.jobId && jsonObject(rev.inputManifest).episodeBundle === true
+          ? { episodeBundleId: rev.jobId }
+          : {}),
         // 人工原稿及其解析结果不能由导演委托自动换稿。
         ...(a.kind === "skeleton" &&
           rev &&
@@ -2601,6 +2605,7 @@ export async function editWritingArtifact(
     confirmed?: boolean;
     applyCandidateRevisionId?: string;
     planningEventId?: string;
+    planningMove?: { eventId: string; toUnitKey: string; exchangeId?: string };
     approvedDeviationRevisionId?: string;
   },
   transaction?: WritingTransaction,
@@ -2629,6 +2634,59 @@ export async function editWritingArtifact(
     let revision = a.currentRevision!;
     let changed = false;
     let verifiedPlanEdit = false;
+    // 移动只接收编号。服务端重新计算，不能夹带重写其他集，也不能把未预览的调换自动应用。
+    if (input.planningMove) {
+      if (
+        a.kind !== "plan" ||
+        a.projectionStatus !== "current" ||
+        a.stale ||
+        directorEdit ||
+        w.activeJobId ||
+        input.text !== undefined ||
+        input.content !== undefined ||
+        input.planningEventId ||
+        input.applyCandidateRevisionId !== undefined ||
+        input.confirmed !== undefined ||
+        input.locked !== undefined ||
+        input.approvedDeviationRevisionId
+      )
+        throw new WritingStoreError("请等当前操作结束，再单独移动事件。");
+      const snap = await snapshotWritingWorkspace(tx, userId, id);
+      const current = snap.artifacts.find((item) => item.id === a.id);
+      if (
+        !current ||
+        current.stale ||
+        current.revisionId !== revision.id ||
+        snap.settings.specification.medium !== "short_drama" ||
+        snap.settings.specification.episodeCount !== snap.units.length
+      )
+        throw new WritingStoreError("全剧规划已变化，请核对本版集数后重试。");
+      const { eventId, toUnitKey, exchangeId } = input.planningMove;
+      const move = previewEventMove(revision.content, eventId, toUnitKey);
+      if (
+        !move.plan ||
+        move.exchange !== exchangeId ||
+        move.plan.units.length !== snap.units.length ||
+        move.plan.units.some(
+          (u) =>
+            !snap.units.some(
+              (old) => old.key === u.key && old.order === u.order
+            )
+        ) ||
+        stableHash(WritingPlanZ.parse(revision.content)) !==
+          stableHash(revision.content)
+      )
+        throw new WritingStoreError(
+          move.error ?? "事件归属已变化，请重新预览后再移动。"
+        );
+      input = {
+        ...input,
+        content: move.plan,
+        text: JSON.stringify(move.plan, null, 2),
+      };
+      await syncWritingPlanUnits(tx, id, move.plan.units);
+      verifiedPlanEdit = true;
+    }
     if (input.applyCandidateRevisionId) {
       if (a.locked) throw new WritingStoreError("请先明确解锁，再应用修订候选");
       const candidate = await tx.writingRevision.findFirst({
@@ -4293,7 +4351,24 @@ export async function buildWritingGenerationContext(
   const legacyCharacterNotes = jsonObject(
     baselineRevision?.inputManifest ?? null
   ).legacyCharacterNotes;
+  // 合并写作和合审不能绕过作者指定的阶段模型或自选技能。
+  const separateEpisodeSteps =
+    [
+      snapshot.settings.planSettings?.model,
+      snapshot.settings.skeletonSettings?.model,
+    ].some(
+      (choice) =>
+        choice &&
+        (choice.configId !== snapshot.settings.configId ||
+          choice.modelId !== snapshot.settings.modelId)
+    ) ||
+    !!snapshot.settings.planSettings?.skillId ||
+    !!snapshot.settings.skeletonSettings?.skills ||
+    Object.keys(snapshot.settings.moduleSkills ?? {}).some((k) =>
+      ["skeletonReview", "planning", "screenplay", "finalReview"].includes(k)
+    );
   return {
+    ...(separateEpisodeSteps && { separateEpisodeSteps: true }),
     settings: {
       ...writingSettingsForJob(snapshot.settings, artifactKind, action),
       ...model,

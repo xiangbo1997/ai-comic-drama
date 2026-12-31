@@ -259,6 +259,7 @@ export interface WritingCandidateSnapshot {
 export interface WritingArtifactSnapshot {
   /** 同一原稿已按新依赖审过，等待补充证据；禁止自动重审未修改的原稿。 */
   evidencePending?: boolean;
+  episodeBundleId?: string;
   authorProtected?: boolean;
   protectedScenes?: number[];
   id: string;
@@ -401,6 +402,10 @@ export interface WritingSnapshot {
 export type DirectorWritingGuidance = { instruction: string; advice: string };
 
 export interface WritingGenerationContext {
+  separateEpisodeSteps?: boolean;
+  comparisonFeedback?: { keep: string[]; reasons: string[] };
+  compactEpisode?: boolean;
+  compactFinal?: boolean;
   directorDraftRepair?: NonNullable<
     WritingSnapshot["directorDraftRepair"]
   >["mode"];
@@ -465,6 +470,23 @@ export interface WritingGenerationContext {
   }>;
 }
 export interface WritingEngineResult {
+  comparison?: {
+    votes: (import("./comparison").RevisionVote | null)[];
+    hold?: string;
+    retried?: boolean;
+  };
+  episodeDrafts?: Array<{
+    kind: "plan" | "outline" | "beats";
+    unitKey: string;
+    content: Record<string, unknown>;
+    text: string;
+  }>;
+  episodeReviews?: Array<{
+    kind: "plan" | "outline" | "beats";
+    revisionId: string;
+    review: WritingReview;
+  }>;
+  episodeFinal?: boolean;
   content: Record<string, unknown>;
   text: string;
   skeletonAlternatives?: Array<

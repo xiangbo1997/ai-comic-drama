@@ -1,3 +1,4 @@
+import { compareRevision } from "./revision-comparison";
 import { touchesProtectedScene } from "./scene-range";
 import { isMissingSkeletonScore, recordReadthrough } from "./quality-review";
 import {
@@ -24,6 +25,8 @@ import { getUserLLMConfig } from "@/lib/ai-config";
 import { stableHash } from "@/lib/stable-hash";
 import {
   nextWritingStep,
+  currentReview,
+  WritingPlanZ,
   writingRevisionIssues,
   batchCandidateArtifact,
   writingScopeFullyReviewed,
@@ -120,7 +123,7 @@ export async function recoverWritingLeases(userId?: string) {
       await lockWritingWorkspace(tx, row.userId, row.workspaceId);
       const job = await tx.writingJob.findUnique({
         where: { id: row.id },
-        include: { attempts: { orderBy: { number: "desc" }, take: 1 } },
+        include: { attempts: { orderBy: { number: "desc" }, take: 2 } },
       });
       if (
         !job ||
@@ -129,7 +132,14 @@ export async function recoverWritingLeases(userId?: string) {
         job.leaseUntil > new Date()
       )
         return null;
-      const attempt = job.attempts[0];
+      // 最多两路并行。只要同一轮还有一路未收妥，就不能拿另一路的回执交稿。
+      const attempt =
+        job.attempts.find(
+          (a) =>
+            a.fence === job.fence &&
+            a.submissionIntentAt &&
+            (a.status === "SUBMITTING" || a.status === "UNKNOWN")
+        ) ?? job.attempts[0];
       // 响应可能在扫描和取得锁之间落盘；锁内重读凭证，不能用旧快照误判unknown。
       if (attempt?.status === "RESPONSE_SAVED" && attempt.response)
         return {
@@ -155,8 +165,13 @@ export async function recoverWritingLeases(userId?: string) {
         },
       });
       if (uncertain) {
-        await tx.writingAttempt.update({
-          where: { id: attempt!.id },
+        await tx.writingAttempt.updateMany({
+          where: {
+            jobId: job.id,
+            fence: job.fence,
+            status: "SUBMITTING",
+            submissionIntentAt: { not: null },
+          },
           data: { status: "UNKNOWN", errorCode: "LEASE_EXPIRED_AFTER_INTENT" },
         });
         await tx.writingWorkspace.update({
@@ -338,8 +353,14 @@ export async function commitWritingResult(
             unitKey: job.unitKey,
           },
         });
+      const hold =
+        !changed && job.action === "revise"
+          ? result.comparison?.hold
+          : undefined;
       const candidate =
-        changed || (!reviewing && job.action !== "parse" && artifact.locked);
+        !!hold ||
+        changed ||
+        (!reviewing && job.action !== "parse" && artifact.locked);
       const alternatives = result.skeletonAlternatives;
       const scopedRevision =
         result.skeletonRevision && parentRevisionId
@@ -385,7 +406,7 @@ export async function commitWritingResult(
       const priorDepth = current?.automaticRevisionDepth ?? 0;
       const automaticRevisionDepth =
         job.action === "revise" && w.runMode === "auto"
-          ? priorDepth + 1
+          ? priorDepth + (result.comparison?.retried ? 2 : 1)
           : preserveText
             ? priorDepth
             : 0;
@@ -449,6 +470,8 @@ export async function commitWritingResult(
                 ...(planningImpact ? { planningImpact } : {}),
                 ...(planningRevision ? { planningRevision: true } : {}),
                 schemaVersion: 1,
+                ...(result.comparison && { comparison: result.comparison }),
+                ...(result.episodeDrafts && { episodeBundle: true }),
                 ...(scopedRevision
                   ? {
                       skeletonRevision: scopedRevision,
@@ -554,6 +577,140 @@ export async function commitWritingResult(
             },
           });
         if (result.units) await syncWritingPlanUnits(tx, w.id, result.units);
+        if (
+          director &&
+          result.episodeDrafts &&
+          job.action === "skeleton" &&
+          !current
+        ) {
+          // 保存前在工作区锁内核对所有目标均为空，按上游实际分配的版本逐层计算依赖。
+          if (snapshot.artifacts.some((a) => a.kind !== "idea"))
+            throw new WritingStoreError("已有结构稿，不能覆盖当前作品。");
+          for (const part of result.episodeDrafts) {
+            const stage = await snapshotWritingWorkspace(tx, w.userId, w.id);
+            const dependenciesHash = computeWritingDependencies(
+              stage,
+              part.kind,
+              part.unitKey
+            );
+            const child = await tx.writingArtifact.create({
+              data: {
+                workspaceId: w.id,
+                kind: part.kind,
+                unitKey: part.unitKey,
+              },
+            });
+            const revision = await tx.writingRevision.create({
+              data: {
+                artifactId: child.id,
+                number: 1,
+                text: part.text,
+                content: writingJson(part.content),
+                contentHash: stableHash({
+                  content: part.content,
+                  text: part.text,
+                }),
+                dependenciesHash,
+                inputManifest: writingJson({
+                  jobId,
+                  action: part.kind,
+                  episodeBundle: true,
+                  schemaVersion: 1,
+                  references: result.referenceManifest ?? [],
+                }),
+                source: "ai",
+                jobId,
+              },
+            });
+            await tx.writingArtifact.update({
+              where: { id: child.id },
+              data: {
+                currentRevisionId: revision.id,
+                version: { increment: 1 },
+                projectionStatus: "current",
+                stale: false,
+              },
+            });
+            if (part.kind === "plan")
+              await syncWritingPlanUnits(
+                tx,
+                w.id,
+                WritingPlanZ.parse(part.content).units
+              );
+          }
+        }
+        if (
+          director &&
+          result.episodeReviews &&
+          current?.episodeBundleId &&
+          job.action === "review" &&
+          job.artifactKind === "skeleton"
+        ) {
+          for (const {
+            kind,
+            revisionId: childId,
+            review,
+          } of result.episodeReviews) {
+            const part = snapshot.artifacts.find((a) => a.kind === kind);
+            if (
+              part?.revisionId !== childId ||
+              part.episodeBundleId !== current.episodeBundleId ||
+              part.review ||
+              part.stale ||
+              part.dependenciesHash !== review.dependenciesHash ||
+              part.contentHash !== review.contentHash ||
+              review.quality?.revisionId !== childId
+            )
+              throw new WritingStoreError("单集稿件已更新，请按本版重新检查。");
+            await tx.writingReview.create({
+              data: {
+                revisionId: childId,
+                contentHash: part.contentHash,
+                dependenciesHash: part.dependenciesHash,
+                status: review.status,
+                report: writingJson({ ...review, action: "review" }),
+              },
+            });
+          }
+        }
+        if (
+          result.episodeFinal &&
+          director &&
+          job.action === "review" &&
+          job.artifactKind === "script" &&
+          current &&
+          result.review?.status === "pass"
+        ) {
+          const plan = snapshot.artifacts.find((a) => a.kind === "plan");
+          if (
+            plan &&
+            currentReview(plan) &&
+            isSingleEpisodeBundle(snapshot.artifacts) &&
+            result.review.readManifest.some(
+              (m) =>
+                m.id === current.revisionId &&
+                m.hash === current.contentHash &&
+                m.scope === "full"
+            )
+          ) {
+            // 单集只有一份正文。独立视听回执齐备后才写终审索引，引文仍指向真实正文版本。
+            const final = {
+              ...result.review,
+              action: "final_review",
+              contentHash: plan.contentHash,
+              dependenciesHash: plan.dependenciesHash,
+            };
+            await tx.writingReview.create({
+              data: {
+                revisionId: plan.revisionId,
+                contentHash: plan.contentHash,
+                dependenciesHash: plan.dependenciesHash,
+                status: "pass",
+                report: writingJson(final),
+              },
+            });
+          }
+        }
       }
       await tx.writingJob.update({
         where: { id: jobId },
@@ -570,9 +727,11 @@ export async function commitWritingResult(
           leaseUntil: null,
           leaseToken: null,
           error: candidate
-            ? repairedDraft
-              ? "稿件、上游设定、人工锁或任务状态已变化，请刷新后核对当前稿件。"
-              : "上游、人工锁或暂停状态已变化，结果保留为候选"
+            ? hold
+              ? hold
+              : repairedDraft
+                ? "稿件、上游设定、人工锁或任务状态已变化，请刷新后核对当前稿件。"
+                : "上游、人工锁或暂停状态已变化，结果保留为候选"
             : null,
         },
       });
@@ -584,9 +743,11 @@ export async function commitWritingResult(
           ...(candidate
             ? {
                 status: "paused",
-                error: repairedDraft
-                  ? "本次修复未写入，请刷新后核对当前稿件。"
-                  : "本次结果已保留为候选，请审阅差异",
+                error: hold
+                  ? hold
+                  : repairedDraft
+                    ? "本次修复未写入，请刷新后核对当前稿件。"
+                    : "本次结果已保留为候选，请审阅差异",
               }
             : { error: null }),
         },
@@ -863,7 +1024,9 @@ async function prepareAttempt(
   token: string,
   fence: number,
   context: WritingGenerationContext,
-  check?: ReadthroughCheck
+  check?: ReadthroughCheck,
+  second?: ReadthroughCheck,
+  comparison?: { input: string; remaining: number }
 ) {
   return prisma.$transaction(async (tx) => {
     const job = await tx.writingJob.findUnique({ where: { id: jobId } });
@@ -883,7 +1046,8 @@ async function prepareAttempt(
       !writingEnabled()
     )
       throw new Error("JOB_STOPPED");
-    if (w.budgetUsed >= w.budgetLimit) throw new Error("BUDGET_EXHAUSTED");
+    if (w.budgetUsed + (comparison?.remaining ?? 1) > w.budgetLimit)
+      throw new Error("BUDGET_EXHAUSTED");
     const snapshot = await snapshotWritingWorkspace(tx, w.userId, w.id);
     const scope = readWritingRunScope(job.snapshot);
     if (scope) assertWritingRunScope(snapshot, scope, job.unitKey);
@@ -920,36 +1084,89 @@ async function prepareAttempt(
       where: { jobId },
       _max: { number: true },
     });
-    const attempt = await tx.writingAttempt.create({
-      data: {
-        jobId,
-        number: (last._max.number ?? 0) + 1,
-        status: "SUBMITTING",
-        fence,
-        inputHash: stableHash(
-          check
-            ? {
-                revisionId: job.targetRevisionId,
-                dependenciesHash: job.dependenciesHash,
-                ...check,
-              }
-            : context
-        ),
-        configId: context.settings.configId,
-        model: context.settings.modelId,
-        submissionIntentAt: new Date(),
-      },
-    });
+    const reserve = (offset: number, check?: ReadthroughCheck) =>
+      tx.writingAttempt.create({
+        data: {
+          jobId,
+          number: (last._max.number ?? 0) + offset,
+          status: "SUBMITTING",
+          fence,
+          inputHash: stableHash(
+            comparison
+              ? { revisionId: job.targetRevisionId, input: comparison.input }
+              : check
+                ? {
+                    revisionId: job.targetRevisionId,
+                    dependenciesHash: job.dependenciesHash,
+                    ...check,
+                  }
+                : context
+          ),
+          configId: context.settings.configId,
+          model: context.settings.modelId,
+          submissionIntentAt: new Date(),
+        },
+      });
+    const attempt = await reserve(1, check);
+    // 两路独立计费。只有两次预算、租约和同版稿件同时有效才允许并行。
+    const parallel =
+      check && second && w.budgetUsed + 2 <= w.budgetLimit
+        ? await reserve(2, second)
+        : undefined;
     await tx.writingWorkspace.update({
       where: { id: w.id },
-      data: { budgetUsed: { increment: 1 } },
+      data: { budgetUsed: { increment: parallel ? 2 : 1 } },
     });
     await tx.writingJob.update({
       where: { id: jobId },
       data: { status: "SUBMITTING" },
     });
-    return attempt;
+    return { ...attempt, parallelId: parallel?.id };
   });
+}
+function isSingleEpisodeBundle(
+  artifacts: WritingGenerationContext["artifacts"]
+) {
+  const bundle = artifacts.find((a) => a.kind === "skeleton")?.episodeBundleId;
+  return (
+    !!bundle &&
+    ["skeleton", "plan", "outline", "beats"].every((kind) =>
+      artifacts.some(
+        (a) =>
+          a.kind === kind &&
+          !a.stale &&
+          a.projectionStatus === "current" &&
+          a.episodeBundleId === bundle
+      )
+    )
+  );
+}
+export function compactEpisodeStep(ctx: WritingGenerationContext) {
+  const spec = ctx.settings.specification;
+  if (
+    ctx.separateEpisodeSteps ||
+    spec.medium !== "short_drama" ||
+    spec.episodeCount !== 1 ||
+    spec.targetEpisodeSeconds > 180 ||
+    spec.secondsRange ||
+    (ctx.skeletonOptionCount && ctx.skeletonOptionCount > 1)
+  )
+    return false;
+  if (ctx.action === "skeleton")
+    return (
+      !ctx.target &&
+      !ctx.units.length &&
+      ctx.artifacts.every((a) => a.kind === "idea")
+    );
+  return (
+    ctx.action === "review" &&
+    ctx.artifactKind === "skeleton" &&
+    !!ctx.target?.episodeBundleId &&
+    isSingleEpisodeBundle(ctx.artifacts) &&
+    !ctx.artifacts.some(
+      (a) => a.kind !== "idea" && (a.review || a.candidate || a.locked)
+    )
+  );
 }
 export async function runOneWritingJob(userId?: string) {
   await recoverWritingLeases(userId);
@@ -1052,6 +1269,23 @@ export async function runOneWritingJob(userId?: string) {
     ).catch(() => null);
     if (!config) throw new Error("CONFIG_UNAVAILABLE");
     const { selection } = sceneData(job);
+    const director = sceneData(job).directorContinuation === true;
+    if (director && !selection && !candidateId && compactEpisodeStep(context))
+      context.compactEpisode = true;
+    const singleFinal =
+      director &&
+      !context.separateEpisodeSteps &&
+      job.action === "review" &&
+      job.artifactKind === "script" &&
+      !candidateId &&
+      context.units.length === 1 &&
+      isSingleEpisodeBundle(context.artifacts) &&
+      context.artifacts
+        .filter((a) =>
+          ["skeleton", "plan", "outline", "beats"].includes(a.kind)
+        )
+        .every(currentReview);
+    if (singleFinal) context.compactFinal = true;
     if (!selection) preflightWritingGeneration(context);
     const attempt = await prepareAttempt(
       job.id,
@@ -1060,7 +1294,7 @@ export async function runOneWritingJob(userId?: string) {
       context
     );
     attemptId = attempt.id;
-    const result: WritingEngineResult = selection
+    let result: WritingEngineResult = selection
       ? await generateScene(context, selection, config)
       : await generateWritingArtifact(context, config);
     const saveReceipt = async (receipt: WritingEngineResult) => {
@@ -1074,6 +1308,44 @@ export async function runOneWritingJob(userId?: string) {
       });
       responseSaved = true;
     };
+    if (
+      director &&
+      !selection &&
+      !candidateId &&
+      job.action === "revise" &&
+      !(
+        job.artifactKind === "script" &&
+        readWritingRevisionJob(job.snapshot).preserveScript
+      )
+    ) {
+      result = await compareRevision(
+        context,
+        result,
+        config,
+        async (held, input, remaining) => {
+          // 重启只允许恢复为保留原稿。核对回执齐备后，最终回执才能覆盖这条中间结果。
+          await saveReceipt(held);
+          try {
+            const extra = await prepareAttempt(
+              job.id,
+              job.leaseToken!,
+              job.fence,
+              context,
+              undefined,
+              undefined,
+              { input, remaining }
+            );
+            attemptId = extra.id;
+            responseSaved = false;
+            return true;
+          } catch (error) {
+            if (error instanceof Error && error.message === "BUDGET_EXHAUSTED")
+              return false;
+            throw error;
+          }
+        }
+      );
+    }
     if (
       sceneData(job).directorContinuation === true &&
       job.action === "review" &&
@@ -1111,14 +1383,21 @@ export async function runOneWritingJob(userId?: string) {
         }
         // 任意两次请求之间发生中断，恢复时只能提交已核对部分，不能将未审读项记为通过。
         await saveReceipt({ ...result, review: pendingReview });
+        const second =
+          singleFinal && check === checks[0] && checks[1]?.material.trim()
+            ? checks[1]
+            : undefined;
+        let parallelId: string | undefined;
         try {
           const extra = await prepareAttempt(
             job.id,
             job.leaseToken!,
             job.fence,
             context,
-            check
+            check,
+            second
           );
+          parallelId = extra.parallelId;
           attemptId = extra.id;
           responseSaved = false;
         } catch (error) {
@@ -1132,6 +1411,69 @@ export async function runOneWritingJob(userId?: string) {
           };
           break;
         }
+        if (parallelId && second) {
+          const outcomes = await Promise.allSettled([
+            generateReadthrough(check, config),
+            generateReadthrough(second, config),
+          ]);
+          const ids = [attemptId, parallelId];
+          const failures: Array<{ id: string; error: unknown }> = [];
+          for (const [i, outcome] of outcomes.entries()) {
+            try {
+              if (outcome.status === "rejected") throw outcome.reason;
+              result.review = recordReadthrough(
+                result.review,
+                target,
+                checks[i],
+                outcome.value
+              );
+            } catch (error) {
+              failures.push({ id: ids[i], error });
+            }
+          }
+          // 最新回执是恢复依据。两路合并前，即使一边已返回也只允许恢复为未完成。
+          if (failures.length) {
+            const failure =
+              failures.find(
+                (f) => !(f.error instanceof WritingGenerationError)
+              ) ?? failures[0];
+            const other = ids.find((id) => id !== failure.id)!;
+            const failed = failures.find((f) => f.id === other);
+            if (failed) {
+              const invalid = failed.error instanceof WritingGenerationError;
+              await prisma.writingAttempt.update({
+                where: { id: other },
+                data: invalid
+                  ? {
+                      status: "RESPONSE_SAVED",
+                      errorCode: "CONTENT_VALIDATION",
+                      responseSavedAt: new Date(),
+                      response: writingJson({
+                        ...result,
+                        review: pendingReview,
+                      }),
+                    }
+                  : { status: "UNKNOWN", errorCode: "UPSTREAM_UNKNOWN" },
+              });
+            } else {
+              attemptId = other;
+              await saveReceipt({
+                ...result,
+                review: {
+                  ...pendingReview,
+                  summary: result.review.summary + "\n独立审读未全部完成。",
+                },
+              });
+            }
+            attemptId = failure.id;
+            responseSaved = false;
+            throw failure.error;
+          }
+          await saveReceipt({ ...result, review: pendingReview });
+          attemptId = parallelId;
+          responseSaved = false;
+          break;
+        }
         result.review = recordReadthrough(
           result.review,
           target,
@@ -1139,6 +1481,8 @@ export async function runOneWritingJob(userId?: string) {
           await generateReadthrough(check, config)
         );
       }
+      if (singleFinal && result.review?.status === "pass")
+        result.episodeFinal = true;
     }
     await saveReceipt(result);
     await commitWritingResult(job.id, job.leaseToken!, job.fence, result);
