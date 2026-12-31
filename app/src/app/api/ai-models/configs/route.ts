@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
+import { verifyTestProof } from "@/lib/config-test-proof";
 import { prisma } from "@/lib/prisma";
 import {
   encrypt,
@@ -106,6 +107,7 @@ export async function POST(request: Request) {
       customModels,
       authType,
       tokenExpiresAt,
+      testProof,
     } = body;
 
     if (!providerId) {
@@ -180,6 +182,20 @@ export async function POST(request: Request) {
       });
     }
 
+    const tested = verifyTestProof(testProof, {
+      userId: session.user.id,
+      providerId,
+      apiKey: isJimengCli ? "" : apiKey,
+      baseUrl: isJimengCli ? null : customBaseUrl || provider.baseUrl,
+      apiProtocol: apiProtocol || provider.apiProtocol,
+      model: selectedModel,
+      extraConfig: withoutSearchSettings(extraConfig),
+    });
+    const testResult = {
+      testStatus: tested ? ("SUCCESS" as const) : null,
+      lastTestedAt: tested ? new Date() : null,
+    };
+
     // 创建或更新配置
     const config = await prisma.userAIConfig.upsert({
       where: {
@@ -200,8 +216,7 @@ export async function POST(request: Request) {
         authType: effectiveAuthType,
         tokenExpiresAt:
           !isJimengCli && tokenExpiresAt ? new Date(tokenExpiresAt) : null,
-        testStatus: null,
-        lastTestedAt: null,
+        ...testResult,
       },
       create: {
         userId: session.user.id,
@@ -217,6 +232,7 @@ export async function POST(request: Request) {
         authType: effectiveAuthType,
         tokenExpiresAt:
           !isJimengCli && tokenExpiresAt ? new Date(tokenExpiresAt) : null,
+        ...testResult,
       },
     });
 

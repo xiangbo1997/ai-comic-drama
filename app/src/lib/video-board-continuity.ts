@@ -409,11 +409,14 @@ export function blockingContinuityIssue(review: ContinuityReview) {
     review.issues.find((n) => !n.reviewOnly)
   );
 }
-export function continuityBlockers(
+export type ContinuityGate = { conflicts: string[]; pending: string[] };
+
+/** 冲突必须先改，待确认表示依据不足，由作者决定补齐还是按当前提示词生成。 */
+export function continuityGates(
   cards: readonly VideoBoardCard[],
   prepare = true
 ) {
-  const blocked = new Map<string, string[]>();
+  const gates = new Map<string, ContinuityGate>();
   const managed = new Set(
     cards
       .filter(
@@ -429,15 +432,28 @@ export function continuityBlockers(
     if (!managed.has(r.cardId) || r.status === "PASS") continue;
     const reason = blockingContinuityIssue(r);
     if (!reason) continue;
-    const messages = blocked.get(r.cardId) ?? [];
-    messages.push(
+    const gate = gates.get(r.cardId) ?? { conflicts: [], pending: [] };
+    (reason.status === "FAIL" ? gate.conflicts : gate.pending).push(
       r.shotId +
         " · " +
         (reason.status === "FAIL" ? "连戏冲突" : "连戏待确认") +
         " · " +
         reason.message
     );
-    blocked.set(r.cardId, messages);
+    gates.set(r.cardId, gate);
+  }
+  return gates;
+}
+
+export function continuityBlockers(
+  cards: readonly VideoBoardCard[],
+  prepare = true,
+  acceptPending = false
+) {
+  const blocked = new Map<string, string[]>();
+  for (const [id, { conflicts, pending }] of continuityGates(cards, prepare)) {
+    const messages = acceptPending ? conflicts : [...conflicts, ...pending];
+    if (messages.length) blocked.set(id, messages);
   }
   return blocked;
 }

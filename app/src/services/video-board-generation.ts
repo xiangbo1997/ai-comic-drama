@@ -32,7 +32,10 @@ import {
   compileVideoBoardCardPrompt,
   museRepairSubmission,
 } from "@/lib/video-board-shot-mentions";
-import { continuityBlockers } from "@/lib/video-board-continuity";
+import {
+  continuityBlockers,
+  continuityGates,
+} from "@/lib/video-board-continuity";
 import { qualityGuidance, type QualityReview } from "@/lib/video-quality";
 import { videoBoardCardInputHash } from "./video-board-store";
 import { silentBatch, type EpisodeRetake } from "./creation-episode-retake";
@@ -87,6 +90,8 @@ export const videoBoardGenerateSchema = z
     operationId: z.string().min(1).max(160),
     expectedVersion: z.number().int().nonnegative(),
     cardIds: z.array(z.string().min(1).max(160)).min(1).max(100),
+    /** 作者已看过连戏待确认项，决定按当前提示词生成。冲突项不受此影响。 */
+    acceptPending: z.literal(true).optional(),
   })
   .strict();
 type GenerateRequest = z.infer<typeof videoBoardGenerateSchema>;
@@ -96,6 +101,7 @@ type Snapshot = {
   framePlan?: FramePlan;
   startFrame?: StartFrame;
   directorAudit?: string;
+  acceptedPending?: string[];
   intent?: ShotIntent;
   previousCard?: { id: string; operationId: string };
   pilotEvidence?: MusePilotEvidence;
@@ -178,9 +184,11 @@ async function frozenContinuityIssues(
     const document = videoBoardDocumentSchema.safeParse(row.document);
     if (!document.success) continue;
     const cards = document.data.cards;
-    const issues = continuityBlockers(cards);
+    const strict = continuityBlockers(cards);
+    const accepted = continuityBlockers(cards, true, true);
     for (const group of relevant) {
       const { snapshot } = group;
+      const issues = snapshot.acceptedPending ? accepted : strict;
       if (row.version !== snapshot.boardVersion) continue;
       const original = cards.find((card) => card.id === group.cardId);
       if (
@@ -621,13 +629,19 @@ export async function submitVideoBoardGeneration(
     snapshot: Snapshot;
     cost: number;
   }> = [];
+  // 只有作者能接受依据不足，自动制作仍须补齐。修复沿用原片提交时的确认。
+  const acceptPending =
+    !agent &&
+    (!!request.acceptPending || !!originalResult?.snapshot.acceptedPending);
+  const gates = acceptPending ? continuityGates(document.cards) : undefined;
   // 仅检查本次提交的镜头，修复按加入审核建议后的实际提示词检查。
   const inspect = createVideoBoardCardPreflight(
     userId,
     document.cards,
     document.defaults.videoConfigId,
     projectId,
-    cards as VideoBoardCard[]
+    cards as VideoBoardCard[],
+    acceptPending
   );
   const packets = document.cards.some((c) => c.generationPlan)
     ? directorShotPackets(document.cards)
@@ -820,6 +834,9 @@ export async function submitVideoBoardGeneration(
             ),
           },
         }),
+      ...(gates?.get(original.id)?.pending.length && {
+        acceptedPending: gates.get(original.id)!.pending,
+      }),
       ...(repair && { repair }),
       ...compiled,
       card,

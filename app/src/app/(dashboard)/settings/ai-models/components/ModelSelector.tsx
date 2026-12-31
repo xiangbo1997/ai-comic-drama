@@ -193,6 +193,8 @@ export function ModelSelector({
             aria-label={label + " ID"}
             onChange={(e) => {
               setManualModel(e.target.value);
+              // 直接保存或测试也要用正在输入的模型，不能要求先点确认。
+              onModelChange(e.target.value.trim());
             }}
             placeholder="输入模型 ID，如 gpt-4o"
             className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary flex-1 rounded-lg px-4 py-2 focus:ring-2 focus:outline-none"

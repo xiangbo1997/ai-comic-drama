@@ -76,7 +76,11 @@ describe("视频画板制作预检", () => {
       new Map([["s2", ["1-4/S9 缴费单持有人冲突"]]])
     );
     const result = await read();
-    expect(mocks.continuity).toHaveBeenCalledExactlyOnceWith(cards);
+    expect(mocks.continuity).toHaveBeenCalledExactlyOnceWith(
+      cards,
+      true,
+      false
+    );
     expect(result).toMatchObject({
       status: "blocked",
       summary: { ready: 1 },
@@ -98,7 +102,11 @@ describe("视频画板制作预检", () => {
       await readVideoBoardPreflight("owner", "p1", { cardIds: ["s1"] })
     ).preflight;
     // 连戏按整板顺序核对，只有选中镜头的阻断计入本轮。
-    expect(mocks.continuity).toHaveBeenCalledExactlyOnceWith(cards);
+    expect(mocks.continuity).toHaveBeenCalledExactlyOnceWith(
+      cards,
+      true,
+      false
+    );
     expect(mocks.validate).toHaveBeenCalledWith(
       "owner",
       "p1",

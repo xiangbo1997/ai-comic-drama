@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ASSET_IMAGE_RATIOS, type AssetImageRatio } from "./image-options";
+import { locationIdentity } from "./subject-evidence";
 import type { AssetKind } from "./types";
 import type { TimedEpisode } from "@/lib/timed-storyboard";
 import { assignVoices, voiceDisplayName } from "@/lib/voice-casting";
@@ -367,7 +368,11 @@ function candidatesFromEvidence(scenes: SceneEvidence[]) {
       candidates.set(key, candidate);
     };
     if (scene.location)
-      add("location", scene.location, scene.details.slice(0, 4));
+      add(
+        "location",
+        locationIdentity(scene.location).name,
+        scene.details.slice(0, 4)
+      );
     for (const raw of scene.characters) {
       const name = characterName(raw);
       if (name)

@@ -1,11 +1,21 @@
 import { resolveIdentity } from "./episode-identity";
 import { timedDirectionCuesSchema } from "@/lib/timed-storyboard-direction";
-import type { TimedDocument, TimedShot } from "@/lib/timed-storyboard";
+import {
+  DRAFT_NOTES,
+  type TimedDocument,
+  type TimedShot,
+} from "@/lib/timed-storyboard";
 import type { VideoBoardCard, VideoBoardDocument } from "@/lib/video-board";
 import {
   videoBoardDirectionSchema,
   type VideoBoardShot,
 } from "@/lib/video-board-direction";
+
+const draftNotes = new Set<string>(Object.values(DRAFT_NOTES));
+const cameraNames: Record<string, string> = {
+  static: "固定机位",
+  tracking: "跟随主体移动",
+};
 
 export function directedShot(
   shot: TimedShot,
@@ -158,6 +168,11 @@ export function storyboardVideoCards(
           throw new Error(
             "分镜中的导演设置过长，请精简本镜人物或道具状态后重新导入。"
           );
+        // 规则排时间的稿子里有给作者的核对提醒，同一句动作也会写进开场和画面。
+        const draft = (value: string | undefined, ...said: unknown[]) =>
+          !directed && value && (draftNotes.has(value) || said.includes(value))
+            ? undefined
+            : value;
         const shotLines = segment.shots.map((shot, index) => {
           const start = (shot.startMs - segment.startMs) / 1000;
           const end = (shot.endMs - segment.startMs) / 1000;
@@ -166,9 +181,13 @@ export function storyboardVideoCards(
               ? `镜头 ${index + 1}：`
               : `镜头 ${index + 1}（${start}–${end}秒）`,
             shot.visual,
-            shot.action,
+            draft(shot.action, shot.visual),
             !directed &&
-              [shot.shotSize, shot.camera, shot.lighting]
+              [
+                shot.shotSize,
+                cameraNames[shot.camera] ?? shot.camera,
+                draft(shot.lighting),
+              ]
                 .filter(Boolean)
                 .join("，"),
             !shot.dialogueLines?.length &&
@@ -182,7 +201,7 @@ export function storyboardVideoCards(
                 )
                 .join("\n"),
             shot.sound,
-            shot.continuity,
+            draft(shot.continuity),
           ]
             .filter(Boolean)
             .join("\n");
@@ -191,8 +210,12 @@ export function storyboardVideoCards(
           scene.location,
           directed ? undefined : scene.characters.join("、"),
           directed ? undefined : scene.props.join("、"),
-          scene.anchor,
-          segment === scene.segments[0] && scene.opening,
+          draft(scene.anchor),
+          segment === scene.segments[0] &&
+            draft(
+              scene.opening,
+              ...segment.shots.flatMap((s) => [s.visual, s.action])
+            ),
           directed && scene.axis && `轴线：${scene.axis}`,
           segment.blocking,
           ...shotLines,
@@ -242,4 +265,41 @@ export function storyboardVideoCards(
     }
   }
   return cards;
+}
+
+/** 卡片所含原镜的台词，同一人连续的分句合成一行，换人另起一行。正文已删掉的台词不带入。 */
+export function storyboardSubtitle(
+  document: TimedDocument,
+  card: Pick<VideoBoardCard, "shotSources" | "prompt">
+) {
+  const shots = new Map(
+    document.boards.flatMap((board) =>
+      board.scenes.flatMap((scene) =>
+        scene.segments.flatMap((segment) =>
+          segment.shots.map(
+            (shot) => [board.episodeId + "/" + shot.id, shot] as const
+          )
+        )
+      )
+    )
+  );
+  const lines: { speaker?: string; text: string }[] = [];
+  for (const source of card.shotSources ?? []) {
+    const shot = shots.get(source.episodeId + "/" + source.shotId);
+    for (const part of shot?.dialogueLines?.length
+      ? shot.dialogueLines.map((l) => ({
+          speaker: l.originalLabel,
+          text: l.text,
+        }))
+      : [{ speaker: shot?.speaker, text: shot?.dialogue ?? "" }]) {
+      if (!part.text.trim() || !card.prompt.includes(part.text)) continue;
+      const last = lines.at(-1);
+      if (last && last.speaker === part.speaker) last.text += part.text;
+      else lines.push(part);
+    }
+  }
+  return lines
+    .map((line) => line.text)
+    .join("\n")
+    .slice(0, 5000);
 }

@@ -48,6 +48,22 @@ describe("多集时间分镜", () => {
     expect(issues).toEqual([]);
   });
 
+  it("集标题前的剧名不单独成集，场内出场人物不当成对白", () => {
+    const { episodes, issues } = parseTraditionalScript(
+      "《雨夜退婚》\n类型：都市\n\n第1集\n1-1 宴会厅\n出场人物：林知夏、陆承\n△她放下信封。"
+    );
+    expect(episodes.map((item) => item.title)).toEqual(["第1集"]);
+    expect(episodes[0].scenes[0].characters).toEqual(["林知夏", "陆承"]);
+    expect(episodes[0].scenes[0].lines.map((item) => item.line)).toEqual([7]);
+    expect(issues.join("")).toContain("没有排入分镜");
+    // 正文写在集标题前时仍要保留。
+    expect(
+      parseTraditionalScript(
+        "△她推开门。\n第2集\n2-1 家中\n△她坐下。"
+      ).episodes.map((item) => item.id)
+    ).toEqual(["1", "2"]);
+  });
+
   it("制作注及分镜提示词留在原稿，按原行号生成可拍正文", () => {
     const source = [
       "第1集 开门",
