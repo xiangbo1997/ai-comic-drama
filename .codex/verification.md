@@ -4959,3 +4959,13 @@ XHS接入开发中，当前不宣称已登录或真实采集/发布成功。现�
 - Playwright：screenplay-events.spec.ts -g 跨集预览 桌面与移动 2/2 通过。保存后刷新仍显示重新解析提示。
 - Vitest：改稿比较及短路线分支定向 5/5 通过。pnpm type-check 通过。
 - 未运行或未通过：最终全量 lint、完整生产构建和线上发布尚未完成。真实登录走查仍被 /login 阻塞。
+
+## 2026-12-31 节拍空维度分流修复与上线
+
+- 文档先行。主文档第 4.6 节补充空维度规则，新增 A-107，明确无对应问题的 `INSUFFICIENT_EVIDENCE` 维度继续待核，不阻塞有明确范围的节奏或创作修订。
+- 代码修复 `directorDraftIssues` 和 `guidedSkeletonIssues`。维度级空报告不再遮住逐条可执行问题，人工锁、作者保护、候选、版本依赖、跨集、作者决定和未知回执保护保持不变。制作、金额、事实和读演事项仍只作为待核项传递。
+- 新增节拍真实形状回归和骨架空维度回归。普通单测 `pnpm test` 通过 424 个文件、4623 项，1 项跳过。定向剧本契约和比较用例通过。`pnpm type-check`、`pnpm lint`、`pnpm format:check` 和 `git diff --check` 通过。ESLint 保留既有 `src/services/screenplay/research.ts:266` 未使用参数 warning，无错误。
+- 只读读取正式工作区 `cmy8tw8b30003u3320az1ayl3` 第 84 版后，`directorDraftRepair` 已返回节拍 `e1` 的修订任务，下一步为 `revise / beats / e1`。原稿、审核和版本未写入，未调用模型。
+- 提交 `b1beb13e3a7732c6716534ed7b696c54d69b0829` 已推送 `origin/develop`。生产构建、Prisma Client 和剧本 worker 构建通过，worker `--check` 通过。未执行数据库迁移。
+- 回退包 `/backup/ai-comic-b1beb13-before-20261231T020250Z` 已保存旧 `.next`、worker 构建和版本标记。Web 与剧本 worker 已切换，资产 worker 保持原进程。内网和公网 `/api/health` 均返回 `ok=true` 和完整新提交号，三个服务 active，自动重启次数为 0。
+- 本轮未运行 PostgreSQL 集成套件和 Playwright 浏览器套件。用户要求自行验证真实创作对话，因此没有代用户点击修订、发送文字调用或改动作品。
