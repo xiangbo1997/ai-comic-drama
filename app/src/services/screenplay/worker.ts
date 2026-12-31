@@ -43,6 +43,7 @@ import {
   generateWritingArtifact,
   parseSavedWritingPlan,
   preflightWritingGeneration,
+  writingOutputRetry,
 } from "./generation";
 import {
   WritingGenerationError,
@@ -85,6 +86,7 @@ import type {
   WritingEngineResult,
   WritingGenerationContext,
   WritingJobRequest,
+  WritingOutputRetry,
   WritingReview,
 } from "@/lib/screenplay/types";
 
@@ -1216,6 +1218,33 @@ export function compactEpisodeStep(ctx: WritingGenerationContext) {
     )
   );
 }
+/** 已收到但不能用的回执。保留失败类型和已返回字数，便于判断额度用在哪里。 */
+function failedReceipt(error: unknown, reason: WritingOutputRetry) {
+  return {
+    status: "RESPONSE_SAVED",
+    responseSavedAt: new Date(),
+    errorCode:
+      reason === "truncated"
+        ? "OUTPUT_TRUNCATED"
+        : error instanceof WritingGenerationError && !error.candidateText
+          ? "EMPTY_REVIEW"
+          : "CONTENT_VALIDATION",
+    response: writingJson(
+      isTruncatedOutputError(error)
+        ? {
+            finishReason: error.finishReason,
+            requestedMaxTokens: error.requestedMaxTokens,
+            partialChars: error.partialContent.length,
+          }
+        : {
+            candidateText:
+              error instanceof WritingGenerationError
+                ? error.candidateText.slice(0, 100000)
+                : "",
+          }
+    ),
+  };
+}
 export async function runOneWritingJob(userId?: string) {
   await recoverWritingLeases(userId);
   const job = await claimWritingJob(userId);
@@ -1225,6 +1254,7 @@ export async function runOneWritingJob(userId?: string) {
   let pending = false;
   let pendingReadthroughResult: WritingEngineResult | undefined;
   let readthroughInFlight = false;
+  let outputRetried = false;
   const skeletonOptionCount = readWritingSkeletonOptionCount(job.snapshot);
   const {
     candidateId,
@@ -1417,9 +1447,31 @@ export async function runOneWritingJob(userId?: string) {
         context
       );
       attemptId = attempt.id;
-      result = selection
-        ? await generateScene(context, selection, config)
-        : await generateWritingArtifact(context, config);
+      try {
+        result = selection
+          ? await generateScene(context, selection, config)
+          : await generateWritingArtifact(context, config);
+      } catch (error) {
+        const reason =
+          selection || scriptSupplement ? undefined : writingOutputRetry(error);
+        if (!reason) throw error;
+        context.outputRetry = reason;
+        // 重试另占一次额度，并重新核对租约、暂停、版本和上游。核对不过就按首次失败停下。
+        const extra = await prepareAttempt(
+          job.id,
+          job.leaseToken!,
+          job.fence,
+          context
+        ).catch(() => null);
+        if (!extra) throw error;
+        await prisma.writingAttempt.update({
+          where: { id: attemptId },
+          data: failedReceipt(error, reason),
+        });
+        attemptId = extra.id;
+        outputRetried = true;
+        result = await generateWritingArtifact(context, config);
+      }
     }
     if (scriptSupplement && result.review && context.target && context.unit) {
       // 只处理本次独立模型的新报告。读演仍走下面的逐路校验，单集也必须另做终审。
@@ -1808,7 +1860,9 @@ export async function runOneWritingJob(userId?: string) {
             ? operation +
               "达到输出上限，" +
               (reviewing ? "报告" : "返回内容") +
-              "不完整。原稿已保留，本次调用可能已计费。请核对用量，可换用输出上限更高的文字模型后" +
+              "不完整。" +
+              (outputRetried ? "已自动精简重试一次。" : "") +
+              "原稿已保留，本次调用可能已计费。请核对用量后" +
               (reviewing ? "重新审核。" : "重试。")
             : emptyReview
               ? operation +
@@ -1942,6 +1996,7 @@ export async function runOneWritingJob(userId?: string) {
                   response: writingJson({
                     finishReason: truncated.finishReason,
                     requestedMaxTokens: truncated.requestedMaxTokens,
+                    partialChars: truncated.partialContent.length,
                   }),
                 }
               : emptyReview

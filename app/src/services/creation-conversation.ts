@@ -54,6 +54,7 @@ import {
   followConversationDelivery,
 } from "./director-episode-tools";
 import {
+  goalWithoutScript,
   judgeTurnGoal,
   unavailableGoal,
   type TurnGoal,
@@ -2958,7 +2959,7 @@ export async function runCreationTurn(id: string) {
         : undefined;
     if (writingGoal && !requiredQuestions) pendingQuestions = undefined;
     let sceneRange: SceneSelection | undefined;
-    const scoped =
+    let scoped =
       writingGoal &&
       turnGoal.scope === "revision" &&
       !!(input.editor || turnGoal.scene || turnGoal.range);
@@ -2969,11 +2970,18 @@ export async function runCreationTurn(id: string) {
         (input.editor && input.editor.workspaceId !== workspace)
       )
         throw new LoopBlocked("请重新打开当前剧本并选择要改的场次。");
-      sceneRange = editorRange(
-        await readWritingWorkspace(input.userId, workspace),
-        input.editor,
-        turnGoal
+      const draft = await readWritingWorkspace(input.userId, workspace);
+      const goal = goalWithoutScript(
+        turnGoal,
+        draft.artifacts.some((a) => a.kind === "script" && !!a.text.trim()),
+        !!input.editor?.selection
       );
+      if (goal === turnGoal)
+        sceneRange = editorRange(draft, input.editor, turnGoal);
+      else {
+        turnGoal = goal;
+        scoped = false;
+      }
     }
     const canWrite =
       !!run &&

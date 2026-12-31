@@ -93,6 +93,8 @@ export const QualityReviewOutputZ = z.object({
         crossEpisode: z.boolean(),
         acceptance: text,
         followUp: z.enum(["readthrough", "production"]).optional(),
+        // 仅终审使用。正文正确、只有规划说法滞后时为 true，服务端会另行核对引文。
+        scriptIsCorrect: z.boolean().optional(),
         comparison: z
           .object({ before: z.string().min(1).max(1000), after: text })
           .optional(),

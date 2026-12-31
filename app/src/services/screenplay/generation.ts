@@ -39,6 +39,7 @@ import {
 import { resolveReviewEvidence } from "@/lib/screenplay/review-evidence";
 import { z } from "zod";
 import { chatCompletion } from "@/services/ai";
+import { isTruncatedOutputError } from "@/services/ai/errors";
 import { parseLooseJSON } from "@/lib/json-repair";
 import { stableHash } from "@/lib/stable-hash";
 import {
@@ -124,12 +125,14 @@ import {
   SkeletonEditsZ,
 } from "@/lib/screenplay/skeleton-revision";
 import type { AIServiceConfig } from "@/types";
+import type { LLMMessage } from "@/services/ai/types";
 import type {
   WritingArtifactKind,
   WritingArtifactSnapshot,
   WritingGenerationContext,
   WritingEngineResult,
   WritingIssue,
+  WritingOutputRetry,
   WritingReview,
   WritingDimension,
 } from "@/lib/screenplay/types";
@@ -1545,6 +1548,9 @@ function qualityResult(
     finalReview: ctx.action === "final_review",
     validation: reviewValidationIssues(ctx),
     requireExactEvidence,
+    scriptIds: ctx.artifacts
+      .filter((a) => a.kind === "script" && !a.stale && currentReview(a))
+      .map((a) => a.revisionId),
     rechecking: !!(
       ctx.priorRepairReview?.quality ||
       ctx.skeletonRepairChanges ||
@@ -1925,7 +1931,7 @@ function taskInstruction(ctx: WritingGenerationContext): string {
       ? "逐项复核原审核问题及改动相邻情节，检查人物卡与稿件一致。recheck 中仅当前稿有具体、需本轮修订的 P0/P1 问题时用 issues，并在 issues 列表列明集数、当前原句和需改内容。原 P2/P3 仍可改善时用 advisory，例如现有资金收支能支撑剧情但可补汇总；保留建议，当前稿可通过。后续读演或制作核对写入 followUp，不单独标 recheck=issues。必保设定仅用 clear、issues 或 unknown，证据不足用 unknown。"
       : "";
   const finalReviewScope =
-    "这是全剧最终聚合审核。逐单元正文已经分别审核，本次提供正文事件、道具、scriptExcerpts正文材料、经核对的对白片段及审核摘要。按十维给结论，逐维标出有材料支持的评价；对白必须引用至少一条实际分集对白。引文仅出自规划或骨架原文、正文材料、已核对的对白片段和事件证据，保持一个来源中的连续原文。版本归属以附件的id及绑定哈希为准。分集审核摘要只用于定位与理解，不作为原文引证。核对所有单元版本覆盖、前后因果与结局。分集报告中仍适用的现场读演和专业核验，归并为明确的followUp=readthrough或production项目，标明涉及集数；它们继续交给制作，不阻塞文字审核。作品实际出现的事实矛盾、无依据的现实断言和缺少必需内容仍须修订。";
+    "这是全剧最终聚合审核。逐单元正文已经分别审核，本次提供正文事件、道具、scriptExcerpts正文材料、经核对的对白片段及审核摘要。按十维给结论，逐维标出有材料支持的评价；对白必须引用至少一条实际分集对白。引文仅出自规划或骨架原文、正文材料、已核对的对白片段和事件证据，保持一个来源中的连续原文。版本归属以附件的id及绑定哈希为准。分集审核摘要只用于定位与理解，不作为原文引证。核对所有单元版本覆盖、前后因果与结局。分集报告中仍适用的现场读演和专业核验，归并为明确的followUp=readthrough或production项目，标明涉及集数；它们继续交给制作，不阻塞文字审核。作品实际出现的事实矛盾、无依据的现实断言和缺少必需内容仍须修订。正文已经通过审核，拍摄以正文为准。规划和正文说法不一致时先判断哪一份对。正文写法正确、只是规划还留着旧说法、改规划不需要动正文时，该问题填 scriptIsCorrect=true，evidence 同时引用规划原句和正文原句。正文缺戏、因果断裂或两份都要改时不填。";
   if (usesQualityReview(ctx)) {
     const supplement =
       ctx.action === "review" &&
@@ -2881,6 +2887,29 @@ function compactResult(
   return { ...base, episodeDrafts: drafts };
 }
 
+const WRITING_MAX_TOKENS = 24_000;
+const retryInstruction: Record<WritingOutputRetry, string> = {
+  truncated:
+    "上次输出到达长度上限，内容不完整。这次用短句精简，省去复述和重复说明，保留全部必需字段，返回一个完整的 JSON 对象。",
+  invalid_json:
+    "上次返回的不是完整 JSON。这次只输出一个完整的 JSON 对象，不加说明、围栏或多余字符。",
+};
+
+/**
+ * 只有明确收到、且未形成可用内容的回执才能自动重试。
+ * 超时、断线和结果未知可能已经计费，情节或引文没通过核验由修订流程处理。
+ */
+export function writingOutputRetry(
+  error: unknown
+): WritingOutputRetry | undefined {
+  if (isTruncatedOutputError(error)) return "truncated";
+  if (
+    error instanceof WritingGenerationError &&
+    error.issues.some((i) => i === "invalid_json" || i === "empty_review")
+  )
+    return "invalid_json";
+}
+
 /** 一次调用对应一个可持久化attempt；业务调度与重试由耐久worker决定。 */
 export async function generateWritingArtifact(
   ctx: WritingGenerationContext,
@@ -2903,49 +2932,44 @@ export async function generateWritingArtifact(
     );
   const shortDramaReview = isReview && shortDrama;
   const shortDramaPlan = shortDrama && !isReview && ctx.artifactKind === "plan";
-  const response = await chatCompletion(
-    [
-      {
-        role: "system",
-        content: compact
-          ? compact.system
-          : shortDramaReview
-            ? system +
-              "\n请返回精简完整的审核报告。保留十维结论、阻塞问题、因果链和必需的逐字证据。每条理由用短句，引用能定位的连续原句，合并重复意见，省去剧情复述和整场抄录。"
-            : shortDramaPlan
-              ? system +
-                "\n用紧凑的 JSON 完成规划，按要求保留全部单元、事件及引用关系。摘要用短句，不重复骨架原文，不扩写场景和台词。"
-              : system,
-      },
-      { role: "user", content: compact?.data ?? built.serialized },
-    ],
+  const input: LLMMessage[] = [
     {
-      config,
-      temperature: isReview
-        ? 0.1
-        : isSkeletonRevision(ctx) || isRequirementsSuggestion(ctx)
-          ? 0.25
-          : 0.55,
-      // 短剧规划需同时输出单元、事件和关系，沿用完整审核的上限。
-      maxTokens:
-        compact || shortDramaReview || shortDramaPlan
-          ? Math.min(24_000, config.maxOutputTokens ?? 24_000)
-          : isSkeletonRevision(ctx)
-            ? ctx.skeletonContinuation
-              ? Math.min(16000, config.maxOutputTokens ?? 16000)
-              : 6000
-            : ctx.artifactKind === "plan"
-              ? 14000
-              : 12000,
-      // 网关可等待上游响应头 600 秒，额外留出排队及接收响应的时间。
-      timeoutMs: 660_000,
-      disableRetries: true,
-      stream:
-        ctx.settings.specification.medium === "short_drama" &&
-        ctx.settings.technique === "motion_comic",
-      redactObservability: true,
-    }
-  );
+      role: "system",
+      content: compact
+        ? compact.system
+        : shortDramaReview
+          ? system +
+            "\n请返回精简完整的审核报告。保留十维结论、阻塞问题、因果链和必需的逐字证据。每条理由用短句，引用能定位的连续原句，合并重复意见，省去剧情复述和整场抄录。"
+          : shortDramaPlan
+            ? system +
+              "\n用紧凑的 JSON 完成规划，按要求保留全部单元、事件及引用关系。摘要用短句，不重复骨架原文，不扩写场景和台词。"
+            : system,
+    },
+    { role: "user", content: compact?.data ?? built.serialized },
+  ];
+  if (ctx.outputRetry)
+    input[0].content += "\n" + retryInstruction[ctx.outputRetry];
+  const response = await chatCompletion(input, {
+    config,
+    temperature: isReview
+      ? 0.1
+      : isSkeletonRevision(ctx) || isRequirementsSuggestion(ctx)
+        ? 0.25
+        : 0.55,
+    // 各阶段共用一个上限，模型登记值更低时以登记值为准。
+    // 再提高须连同下面的等待时间一起改，否则截断会变成超时和结果未知。
+    maxTokens: Math.min(
+      WRITING_MAX_TOKENS,
+      config.maxOutputTokens ?? WRITING_MAX_TOKENS
+    ),
+    // 网关可等待上游响应头 600 秒，额外留出排队及接收响应的时间。
+    timeoutMs: 660_000,
+    disableRetries: true,
+    stream:
+      ctx.settings.specification.medium === "short_drama" &&
+      ctx.settings.technique === "motion_comic",
+    redactObservability: true,
+  });
   if (compact) return compactResult(response, ctx, config.model, prepared);
   if (isReview)
     return readWritingReviewResponse(response, ctx, config.model, prepared);
