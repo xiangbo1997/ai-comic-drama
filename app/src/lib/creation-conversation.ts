@@ -171,6 +171,8 @@ export type CreationReceipt = {
     /** 当前视频委托实际覆盖的场次。缺省表示整集。 */
     sceneIds?: string[];
   };
+  /** 导入即梦画布的卡片。进度由画板接口读取，不写进回执。 */
+  jimengImport?: { projectId: string; episode: number };
   series?: {
     id: string;
     status: string;
@@ -504,7 +506,7 @@ export function seriesConfirmation(message: string) {
     );
 }
 
-function episodeNumber(value: string) {
+export function episodeNumber(value: string) {
   if (/^\d+$/u.test(value)) return Number(value);
   if (value === "两") return 2;
   const parts = value.split("十");

@@ -406,7 +406,34 @@ export function planJimengCanvas(
   };
 }
 
-/** 页面看到的核对结果，不含提示词和图片编号。 */
+/** 即梦登录状态。fault 是网络或服务器故障，重新授权解决不了。 */
+export type JimengAuth =
+  | { state: "ok" | "needed" | "expired" | "denied" }
+  | { state: "waiting"; url?: string; expiresAt?: string }
+  | { state: "fault"; message: string };
+
+export type JimengImportStatus =
+  | "running"
+  | "needs_login"
+  | "paused"
+  | "failed"
+  | "creating_unknown"
+  | "done";
+
+export interface JimengImportProgress {
+  status: JimengImportStatus;
+  message?: string;
+  /** 即梦画布的网页地址 */
+  url?: string;
+  done: number;
+  total: number;
+  /** 正在做或下一步要做的事 */
+  next?: string;
+  /** 作者在画布上改过、因此没有覆盖的内容等 */
+  notes: string[];
+}
+
+/** 页面看到的核对结果和导入进度，不含提示词和图片编号。 */
 export type JimengCanvasCheck =
   | { available: false }
   | {
@@ -417,4 +444,5 @@ export type JimengCanvasCheck =
         JimengCanvasClip,
         "cardId" | "title" | "key" | "duration" | "issues"
       > & { references: number })[];
+      progress?: JimengImportProgress;
     };

@@ -211,11 +211,11 @@ describe("即梦 CLI 命令桥", () => {
     });
   });
 
-  it("未登录与授权错误给出官方 CLI 恢复提示", async () => {
+  it("未登录与授权错误指向页面上的重新授权入口", async () => {
     reply({ status: "not_logged_in", logged_in: false });
     await expect(runJimengCommand(["status"])).rejects.toMatchObject({
       code: "AUTH_REQUIRED",
-      message: expect.stringContaining("jimeng-novel login"),
+      message: expect.stringContaining("重新授权"),
     });
     reply(
       {

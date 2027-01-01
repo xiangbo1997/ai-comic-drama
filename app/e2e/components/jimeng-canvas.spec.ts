@@ -66,12 +66,15 @@ for (const available of [true, false])
     const answered = page.waitForResponse(`**${endpoint}/jimeng-canvas`);
     await page.goto("/video-board.html");
     await answered;
-    const panel = page.getByRole("region", { name: "即梦画布导入核对" });
+    const panel = page.getByRole("region", { name: "导入即梦画布" });
     if (!available) {
       await expect(page.getByText("新卡默认设置")).toBeVisible();
       await expect(panel).toHaveCount(0);
       return;
     }
+    await expect(
+      panel.getByRole("button", { name: "导入即梦画布" })
+    ).toBeDisabled();
     await expect(panel.getByRole("status")).toHaveText(
       "1 段里有 1 段需要先处理。"
     );
@@ -82,3 +85,97 @@ for (const available of [true, false])
     ).toBeVisible();
     await panel.screenshot({ path: test.info().outputPath("panel.png") });
   });
+
+test("即梦登录失效时给出授权链接，过期能换新，授权后接着导入", async ({
+  page,
+}) => {
+  const clips = [{ ...check.clips[0], issues: [] }];
+  let progress: Record<string, unknown> | undefined;
+  let auth: Record<string, unknown> = { state: "waiting" };
+  const actions: string[] = [];
+  const restarts: boolean[] = [];
+  await page.route("**/api/**", (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === "/api/jimeng-auth") {
+      if (request.method() === "POST") {
+        restarts.push(request.postDataJSON().restart);
+        auth = { state: "waiting" };
+        return route.fulfill({
+          json: {
+            state: "waiting",
+            url: `https://jimeng.jianying.com/auth?n=${restarts.length}`,
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          },
+        });
+      }
+      return route.fulfill({ json: auth });
+    }
+    if (pathname === `${endpoint}/jimeng-canvas`) {
+      if (request.method() === "POST") {
+        const { action } = request.postDataJSON();
+        actions.push(action);
+        const base = { total: 4, notes: [], next: "资产图 病房" };
+        if (action === "start")
+          progress = { ...base, status: "running", done: 2 };
+        else if (auth.state !== "ok")
+          progress = {
+            ...base,
+            status: "needs_login",
+            done: 2,
+            message: "即梦登录已失效，重新授权后会从这一步继续。",
+          };
+        else
+          progress = {
+            ...base,
+            status: "done",
+            done: 4,
+            url: "https://jimeng.jianying.com/novel/1",
+          };
+      }
+      return route.fulfill({
+        json: { available: true, version: 1, ready: true, clips, progress },
+      });
+    }
+    if (pathname === `${endpoint}/video-board`)
+      return route.fulfill({
+        json: {
+          board: {
+            id: "board",
+            version: 1,
+            document: {
+              name: "测试",
+              cards: [card],
+              defaults: { duration: 8, aspectRatio: "9:16" },
+            },
+            history: [],
+            assets: [],
+          },
+        },
+      });
+    return route.fulfill({ json: { configs: [], groups: [] } });
+  });
+  await page.goto("/video-board.html");
+  const panel = page.getByRole("region", { name: "导入即梦画布" });
+  await panel.getByRole("button", { name: "导入即梦画布" }).click();
+  await expect(panel).toContainText("等待即梦授权");
+  await panel.getByRole("button", { name: "重新授权" }).click();
+  const link = panel.getByRole("link", { name: "去即梦授权" });
+  await expect(link).toHaveAttribute("href", /n=1$/);
+  await panel.screenshot({ path: test.info().outputPath("login.png") });
+
+  auth = { state: "expired" };
+  await expect(panel).toContainText("授权链接已过期");
+  await panel.getByRole("button", { name: "换一条新链接" }).click();
+  await expect(link).toHaveAttribute("href", /n=2$/);
+  expect(restarts).toEqual([false, true]);
+
+  auth = { state: "ok" };
+  await expect(panel).toContainText("已导入即梦画布");
+  await expect(panel).toContainText("4/4");
+  await expect(
+    panel.getByRole("link", { name: "打开即梦画布" })
+  ).toHaveAttribute("href", "https://jimeng.jianying.com/novel/1");
+  expect(actions).toEqual(["start", "step", "start", "step"]);
+  await panel.screenshot({ path: test.info().outputPath("done.png") });
+});
