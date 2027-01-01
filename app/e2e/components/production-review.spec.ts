@@ -117,12 +117,15 @@ for (const width of [375, 1280]) {
       });
     });
     await page.goto("/screenplay-storyboard.html");
-    const preflight = page.getByRole("region", { name: "制作预检" });
+    await page.getByText(/处要看一眼/).click({ timeout: 15_000 });
+    const preflight = page.getByRole("list", { name: "要看一眼的地方" });
     await expect(preflight).toContainText(
       "手机 · 上镜 林秀兰（亮屏） · 本镜 地面（亮屏）",
       { timeout: 15_000 }
     );
-    await preflight.getByRole("button", { name: /核对剪接/ }).click();
+    await preflight
+      .getByRole("button", { name: /第1场第1镜接第1场第2镜/ })
+      .click();
     await expect(page.locator(`[id="timed-${shots[1].id}"]`)).toBeFocused();
   });
 }

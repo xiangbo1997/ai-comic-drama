@@ -11,7 +11,7 @@ import {
   WRITING_PRIMARY as primary,
 } from "@/components/screenplay/writing-api";
 import { readWritingScriptFile } from "@/lib/screenplay/script-file";
-import { emptyTimedDocument } from "@/lib/timed-storyboard";
+import { emptyTimedDocument, spokenTime } from "@/lib/timed-storyboard";
 import {
   importedStoryboard,
   readStoryboardUpload,
@@ -295,13 +295,6 @@ export function StoryboardHome() {
   );
 }
 
-const minutes = (ms: number) => {
-  const seconds = Math.round(ms / 1000);
-  return seconds < 60
-    ? `${seconds} 秒`
-    : `${Math.floor(seconds / 60)} 分${seconds % 60 ? ` ${seconds % 60} 秒` : "钟"}`;
-};
-
 function WorkCard({
   work,
   pending,
@@ -353,7 +346,7 @@ function WorkCard({
                 </p>
                 <p className="text-muted-foreground mt-0.5 text-xs">
                   {state === "done"
-                    ? `${board!.shots} 个镜头，约 ${minutes(board!.durationMs)}`
+                    ? `${board!.shots} 个镜头，约 ${spokenTime(board!.durationMs)}`
                     : state === "working"
                       ? "导演正在拆"
                       : state === "changed"

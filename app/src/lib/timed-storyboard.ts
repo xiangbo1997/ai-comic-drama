@@ -1167,6 +1167,15 @@ export function planFromStoryboard(
   ].join("\n\n");
 }
 
+/** 给作者看的时长，例如“1 分 20 秒”。 */
+export function spokenTime(ms: number) {
+  const total = Math.round(ms / 1000);
+  const rest = total % 60;
+  return total < 60
+    ? `${total} 秒`
+    : `${Math.floor(total / 60)} 分${rest ? ` ${rest} 秒` : "钟"}`;
+}
+
 export function storyboardTime(ms: number) {
   const minutes = Math.floor(ms / 60000);
   const seconds = ((ms % 60000) / 1000).toFixed(3).replace(/\.?0+$/, "");

@@ -242,13 +242,10 @@ test("没有资产套装也能生成、保存并恢复时序草稿", async ({ pa
     return route.fulfill({ json: [] });
   });
   await page.goto("/project-assets.html?mode=storyboard");
-  const generate = page.getByRole("button", { name: "全部生成分镜" });
-  await generate.click();
-  await expect(page.getByText(/已生成 1 集时序草稿/)).toBeVisible();
-  await page.getByRole("button", { name: "保存分镜更改" }).click();
-  await expect(page.getByText("已保存版本 1")).toBeVisible();
+  await page.getByRole("button", { name: "先按规则拆一版" }).click();
+  await expect(page.getByText(/按规则拆好了 1 集/)).toBeVisible();
   await page.reload();
-  await expect(page.getByText(/全剧已生成 .* 1\/1 集/)).toBeVisible();
+  await expect(page.getByText(/分镜做好了/)).toBeVisible();
 });
 
 test("上传剧本的候选保存到本剧，并能回到剧内列表", async ({ page }) => {

@@ -29,9 +29,9 @@ type Batch = {
 const statusLabels = {
   pending: "等待",
   running: "正在生成",
-  ready: "候选已完成",
+  ready: "做好了，等你看",
   failed: "未完成",
-  unknown: "结果待核对",
+  unknown: "结果没核对上",
   skipped: "已跳过",
 };
 const stateLabels = {
@@ -75,7 +75,6 @@ export function DirectorBatchPanel({
 }) {
   const client = useQueryClient();
   const key = directorBatchKey(endpoint);
-  const [open, setOpen] = useState(false);
   /** 只记录取消勾选的集，新增的集默认选中。 */
   const [excluded, setExcluded] = useState<string[]>([]);
   const [choice, setChoice] = useState<Record<string, boolean>>({});
@@ -110,14 +109,14 @@ export function DirectorBatchPanel({
     batch?.items.filter(
       ({ status }) => status !== "pending" && status !== "running"
     ).length ?? 0;
-  // 完成的集数变化时才重新读取候选内容。
+  // 完成的集数变化时才重新读取新分镜内容。
   const boards = useQuery({
     queryKey: [...key, "boards", batch?.id, ready.length],
     queryFn: () =>
       storyboardRequest<{ batch: Batch | null }>(
         withQuery(endpoint, { directorBatch: "1", boards: "1" })
       ),
-    enabled: enabled && open && !!ready.length,
+    enabled: enabled && !!ready.length,
     retry: false,
   });
   const results = new Map(
@@ -165,202 +164,190 @@ export function DirectorBatchPanel({
   const locked = busy || !!pending;
 
   return (
-    <details
-      className="border-border bg-card rounded-xl border p-4 text-sm"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="cursor-pointer font-medium">
-        AI 导演细化多{unit}
-        {batch &&
-          ` · ${stateLabels[batch.state]} ${finished}/${batch.items.length}`}
-      </summary>
-      <div className="mt-3 space-y-4">
-        {query.isError && (
-          <p role="alert">
-            {query.error.message}{" "}
-            <button
-              type="button"
-              className="text-primary underline"
-              onClick={() => void query.refetch()}
-            >
-              重新读取进度
-            </button>
+    <div className="space-y-4 text-sm">
+      {query.isError && (
+        <p role="alert">
+          {query.error.message}{" "}
+          <button
+            type="button"
+            className="text-primary underline"
+            onClick={() => void query.refetch()}
+          >
+            重新读取进度
+          </button>
+        </p>
+      )}
+      {batch && (
+        <section className="space-y-2" aria-label="整批导演进度">
+          <p role="status">
+            {stateLabels[batch.state]} · {finished}/{batch.items.length} ·{" "}
+            {batch.model}
           </p>
-        )}
-        {batch && (
-          <section className="space-y-2" aria-label="整批导演进度">
-            <p role="status">
-              {stateLabels[batch.state]} · {finished}/{batch.items.length} ·{" "}
-              {batch.model}
-            </p>
-            {batch.note && <p>{batch.note}</p>}
-            {batch.state === "stopped" && active && (
-              <p>已发出的调用会等它结束，后面的{unit}不再提交。</p>
-            )}
-            <ul className="border-border max-h-72 divide-y overflow-y-auto rounded-lg border">
-              {batch.items.map((item) => {
-                const result = results.get(item.episodeId);
-                const label = (
-                  <span className="min-w-0 flex-1 break-words">
-                    {item.title}
-                    <span className="text-muted-foreground block text-xs">
-                      {result?.adopted
-                        ? "已采用"
-                        : result?.stale
-                          ? "候选已完成，本集已有新修改"
-                          : statusLabels[item.status]}
-                      {item.checkpoint && ` · ${item.checkpoint}`}
-                      {item.error && ` · ${item.error}`}
-                    </span>
+          {batch.note && <p>{batch.note}</p>}
+          {batch.state === "stopped" && active && (
+            <p>已发出的调用会等它结束，后面的{unit}不再提交。</p>
+          )}
+          <ul className="border-border max-h-72 divide-y overflow-y-auto rounded-lg border">
+            {batch.items.map((item) => {
+              const result = results.get(item.episodeId);
+              const label = (
+                <span className="min-w-0 flex-1 break-words">
+                  {item.title}
+                  <span className="text-muted-foreground block text-xs">
+                    {result?.adopted
+                      ? "已采用"
+                      : result?.stale
+                        ? "做好了，但这一集后来改过"
+                        : statusLabels[item.status]}
+                    {item.checkpoint && ` · ${item.checkpoint}`}
+                    {item.error && ` · ${item.error}`}
                   </span>
-                );
-                return (
-                  <li key={item.episodeId}>
-                    {result?.board ? (
-                      <label className="flex min-h-11 items-start gap-3 px-3 py-2">
-                        <input
-                          type="checkbox"
-                          className="mt-1"
-                          checked={wanted(result)}
-                          onChange={(event) => {
-                            const { checked } = event.currentTarget;
-                            setChoice((previous) => ({
-                              ...previous,
-                              [`${batch.id}/${item.episodeId}`]: checked,
-                            }));
-                          }}
-                        />
-                        {label}
-                      </label>
-                    ) : (
-                      <div className="flex min-h-11 px-3 py-2">{label}</div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-            {boards.isError && (
-              <p role="alert">
-                {boards.error.message}{" "}
-                <button
-                  type="button"
-                  className="text-primary underline"
-                  onClick={() => void boards.refetch()}
-                >
-                  重新读取候选
-                </button>
-              </p>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {!!ready.length && (
-                <button
-                  type="button"
-                  className={primary}
-                  disabled={locked || !!reviewBlock || !reviewable.length}
-                  aria-busy={boards.isFetching || undefined}
-                  onClick={() =>
-                    onReview(reviewable.map(({ board }) => board!))
-                  }
-                >
-                  {boards.isPending
-                    ? "正在读取候选…"
-                    : `查看整批候选（${reviewable.length}）`}
-                </button>
-              )}
-              {batch.state === "running" && (
-                <button
-                  type="button"
-                  className={button}
-                  disabled={!!pending}
-                  aria-busy={pending === "stop" || undefined}
-                  onClick={() => void control("stop")}
-                >
-                  {pending === "stop" ? "正在停止…" : "停止后续生成"}
-                </button>
-              )}
-              {resumable && (
-                <button
-                  type="button"
-                  className={button}
-                  disabled={locked}
-                  aria-busy={pending === "resume" || undefined}
-                  onClick={() => void control("resume")}
-                >
-                  {pending === "resume" ? "正在继续…" : `继续未完成的${unit}`}
-                </button>
-              )}
-            </div>
-            {!!ready.length && reviewBlock && (
-              <p className="text-muted-foreground text-xs">{reviewBlock}</p>
-            )}
-          </section>
-        )}
-        {!active && (
-          <fieldset className="space-y-2" disabled={locked}>
-            <legend className="font-medium">选择要细化的{unit}</legend>
-            <ul className="border-border max-h-60 divide-y overflow-y-auto rounded-lg border">
-              {episodes.map(({ id, title, disabledReason }) => (
-                <li key={id}>
-                  <label className="flex min-h-11 items-center gap-3 px-3 py-2">
-                    <input
-                      type="checkbox"
-                      disabled={!!disabledReason}
-                      checked={!disabledReason && !excluded.includes(id)}
-                      onChange={(event) => {
-                        const { checked } = event.currentTarget;
-                        setExcluded((previous) =>
-                          checked
-                            ? previous.filter((item) => item !== id)
-                            : [...previous, id]
-                        );
-                      }}
-                    />
-                    <span className="min-w-0 flex-1 break-words">
-                      {title}
-                      {disabledReason && (
-                        <span className="text-muted-foreground block text-xs">
-                          {disabledReason}
-                        </span>
-                      )}
-                    </span>
-                  </label>
+                </span>
+              );
+              return (
+                <li key={item.episodeId}>
+                  {result?.board ? (
+                    <label className="flex min-h-11 items-start gap-3 px-3 py-2">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={wanted(result)}
+                        onChange={(event) => {
+                          const { checked } = event.currentTarget;
+                          setChoice((previous) => ({
+                            ...previous,
+                            [`${batch.id}/${item.episodeId}`]: checked,
+                          }));
+                        }}
+                      />
+                      {label}
+                    </label>
+                  ) : (
+                    <div className="flex min-h-11 px-3 py-2">{label}</div>
+                  )}
                 </li>
-              ))}
-            </ul>
-            <div className="flex flex-wrap items-center gap-2">
-              <span>文字模型</span>
-              {model}
+              );
+            })}
+          </ul>
+          {boards.isError && (
+            <p role="alert">
+              {boards.error.message}{" "}
               <button
                 type="button"
-                className={ready.length ? button : primary}
-                disabled={!!block || !hasModel || !chosen.length}
-                aria-busy={pending === "submit" || undefined}
-                onClick={() =>
-                  void run("submit", async () => {
-                    await onSubmit(chosen.map(({ id }) => id));
-                    await query.refetch();
-                  })
-                }
+                className="text-primary underline"
+                onClick={() => void boards.refetch()}
               >
-                {pending === "submit"
-                  ? "正在提交…"
-                  : `细化所选 ${chosen.length} ${unit}`}
+                重新读取新分镜
               </button>
-            </div>
-            <p className="text-muted-foreground text-xs">
-              {block ??
-                (hasModel
-                  ? `每${unit}至少调用一次文字模型，按所选模型计费。关闭页面后继续，结果先作为候选。`
-                  : "请选择已通过连通性测试的文字模型。")}
             </p>
-          </fieldset>
-        )}
-        {error && (
-          <p role="alert" className="text-destructive break-words">
-            {error}
+          )}
+          <div className="flex flex-wrap gap-2">
+            {!!ready.length && (
+              <button
+                type="button"
+                className={primary}
+                disabled={locked || !!reviewBlock || !reviewable.length}
+                aria-busy={boards.isFetching || undefined}
+                onClick={() => onReview(reviewable.map(({ board }) => board!))}
+              >
+                {boards.isPending
+                  ? "正在读取新分镜…"
+                  : `看新分镜（${reviewable.length} ${unit}）`}
+              </button>
+            )}
+            {batch.state === "running" && (
+              <button
+                type="button"
+                className={button}
+                disabled={!!pending}
+                aria-busy={pending === "stop" || undefined}
+                onClick={() => void control("stop")}
+              >
+                {pending === "stop" ? "正在停止…" : "停止后续生成"}
+              </button>
+            )}
+            {resumable && (
+              <button
+                type="button"
+                className={button}
+                disabled={locked}
+                aria-busy={pending === "resume" || undefined}
+                onClick={() => void control("resume")}
+              >
+                {pending === "resume" ? "正在继续…" : `继续未完成的${unit}`}
+              </button>
+            )}
+          </div>
+          {!!ready.length && reviewBlock && (
+            <p className="text-muted-foreground text-xs">{reviewBlock}</p>
+          )}
+        </section>
+      )}
+      {!active && (
+        <fieldset className="space-y-2" disabled={locked}>
+          <legend className="font-medium">选几{unit}让导演做</legend>
+          <ul className="border-border max-h-60 divide-y overflow-y-auto rounded-lg border">
+            {episodes.map(({ id, title, disabledReason }) => (
+              <li key={id}>
+                <label className="flex min-h-11 items-center gap-3 px-3 py-2">
+                  <input
+                    type="checkbox"
+                    disabled={!!disabledReason}
+                    checked={!disabledReason && !excluded.includes(id)}
+                    onChange={(event) => {
+                      const { checked } = event.currentTarget;
+                      setExcluded((previous) =>
+                        checked
+                          ? previous.filter((item) => item !== id)
+                          : [...previous, id]
+                      );
+                    }}
+                  />
+                  <span className="min-w-0 flex-1 break-words">
+                    {title}
+                    {disabledReason && (
+                      <span className="text-muted-foreground block text-xs">
+                        {disabledReason}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>文字模型</span>
+            {model}
+            <button
+              type="button"
+              className={ready.length ? button : primary}
+              disabled={!!block || !hasModel || !chosen.length}
+              aria-busy={pending === "submit" || undefined}
+              onClick={() =>
+                void run("submit", async () => {
+                  await onSubmit(chosen.map(({ id }) => id));
+                  await query.refetch();
+                })
+              }
+            >
+              {pending === "submit"
+                ? "正在提交…"
+                : `让导演做这 ${chosen.length} ${unit}`}
+            </button>
+          </div>
+          <p className="text-muted-foreground text-xs">
+            {block ??
+              (hasModel
+                ? `每${unit}至少调用一次文字模型，按所选模型计费。关掉页面也会继续，做好先给你看。`
+                : "请先选一个能用的文字模型。")}
           </p>
-        )}
-      </div>
-    </details>
+        </fieldset>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive break-words">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

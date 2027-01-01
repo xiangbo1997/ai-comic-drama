@@ -31,6 +31,27 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+type SceneEntries = ScreenplayStoryboardReferences[number]["entries"];
+
+/** 缺图的素材每场只说一次，不在每段里重复。 */
+function MissingAssets({ entries }: { entries?: SceneEntries }) {
+  const byIssue = new Map<string, string[]>();
+  for (const entry of entries ?? [])
+    if ("issue" in entry && entry.issue)
+      byIssue.set(entry.issue, [
+        ...(byIssue.get(entry.issue) ?? []),
+        entry.name,
+      ]);
+  return [...byIssue].map(([issue, names]) => (
+    <p
+      key={issue}
+      className="text-xs break-words text-amber-700 dark:text-amber-300"
+    >
+      {issue === "缺素材" ? "还没有图" : issue}：{names.join("、")}
+    </p>
+  ));
+}
+
 /** 一集的镜头卡。先给画面、谁说什么、几秒，拍法和依据收起来。 */
 export function StoryboardShots({
   board,
@@ -136,6 +157,11 @@ export function StoryboardShots({
                 </button>
               </div>
             )}
+            <MissingAssets
+              entries={
+                references?.find(({ sceneId }) => sceneId === scene.id)?.entries
+              }
+            />
             <details className="text-xs">
               <summary className="text-muted-foreground cursor-pointer py-1">
                 这一场的站位和空间
@@ -157,7 +183,8 @@ export function StoryboardShots({
             );
             const entries = references
               ?.find(({ sceneId }) => sceneId === scene.id)
-              ?.entries.filter(
+              ?.entries.filter((entry) => "mediaId" in entry)
+              .filter(
                 (entry) =>
                   entry.kind !== "character" ||
                   pictured.size === 0 ||
@@ -180,20 +207,14 @@ export function StoryboardShots({
                     >
                       {entries.map((entry) => (
                         <li key={`${entry.kind}-${entry.name}`}>
-                          {"mediaId" in entry ? (
-                            <a
-                              className="text-primary underline"
-                              href={`/api/asset-media/${entry.mediaId}/content`}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              {entry.assetName} · {entry.variant}
-                            </a>
-                          ) : (
-                            <span className="text-amber-700 dark:text-amber-300">
-                              {entry.name} · {entry.issue}
-                            </span>
-                          )}
+                          <a
+                            className="text-primary underline"
+                            href={`/api/asset-media/${entry.mediaId}/content`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {entry.assetName} · {entry.variant}
+                          </a>
                         </li>
                       ))}
                     </ul>

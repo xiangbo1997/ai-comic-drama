@@ -63,7 +63,7 @@ import {
   planFromStoryboard,
   searchTimedStoryboard,
   storyboardSource,
-  storyboardTime,
+  spokenTime,
   timedDirectorOptionsSchema,
   timedDurationWarning,
   timedEpisodeSchema,
@@ -539,6 +539,15 @@ function BoardEditor({
       }),
     };
   };
+  const showCandidate = (boards: TimedEpisode[]) => {
+    setCandidate({ base: current, boards });
+    setTool("");
+    requestAnimationFrame(() => {
+      const element = document.getElementById("timed-candidate");
+      element?.scrollIntoView({ block: "start" });
+      element?.focus({ preventScroll: true });
+    });
+  };
   const generate = async (all: boolean) => {
     if (hasOpenEdit) throw new Error("请先保存或取消正在改的镜头。");
     const options = timedOptionsSchema.parse(current.options);
@@ -550,8 +559,7 @@ function BoardEditor({
       throw new Error("这一集有锁定的镜头，解锁后才能重排。");
     const generated = targets.map((entry) => buildTimedEpisode(entry, options));
     if ((all && regenerate) || (!all && board)) {
-      setCandidate({ base: current, boards: generated });
-      setFeedback("新分镜排好了，看过再决定换不换。");
+      showCandidate(generated);
       return;
     }
     setHits(null);
@@ -675,12 +683,7 @@ function BoardEditor({
     // 候选区在当前集里显示，先切到其中一集，再把焦点移过去。
     if (!boards.some(({ episodeId }) => episodeId === selected))
       setActive(boards[0].episodeId);
-    setCandidate({ base: current, boards });
-    requestAnimationFrame(() => {
-      const element = document.getElementById("timed-candidate");
-      element?.scrollIntoView({ block: "center" });
-      element?.focus({ preventScroll: true });
-    });
+    showCandidate(boards);
   };
   const generateFromSource = async () => {
     if (!episode || !canGenerateSelected || !model.configId || directorBlock)
@@ -801,13 +804,7 @@ function BoardEditor({
   );
   const showDirectorCandidate = () => {
     if (!currentReceipt?.board) return;
-    setCandidate({ base: current, boards: [currentReceipt.board] });
-    setTool("");
-    requestAnimationFrame(() => {
-      const element = document.getElementById("timed-candidate");
-      element?.scrollIntoView({ block: "start" });
-      element?.focus({ preventScroll: true });
-    });
+    showCandidate([currentReceipt.board]);
   };
   const jumpTo = (id: string) => {
     const element = document.getElementById(`timed-${id}`);
@@ -929,7 +926,7 @@ function BoardEditor({
           text: "这是历史版本，只能看。",
           action: (
             <Link
-              className={`${primary} inline-flex min-h-11 items-center`}
+              className={`${primary} inline-flex min-h-11 items-center justify-center`}
               href={`/storyboards?${currentLink.searchParams}`}
             >
               回到现在这版
@@ -1088,10 +1085,10 @@ function BoardEditor({
                         }
                     : board
                       ? {
-                          text: `分镜做好了，${shotCount} 个镜头，约 ${storyboardTime(board.durationMs)}。接下来给人物、场景和道具配图。`,
+                          text: `分镜做好了，${shotCount} 个镜头，约 ${spokenTime(board.durationMs)}。接下来给人物、场景和道具配图。`,
                           action: (
                             <Link
-                              className={`${primary} inline-flex min-h-11 items-center`}
+                              className={`${primary} inline-flex min-h-11 items-center justify-center`}
                               href={storyboardAssetsHref(
                                 `/storyboards${currentLink.search}`
                               )}
@@ -1751,7 +1748,7 @@ function BoardEditor({
               {board && (
                 <p className="text-muted-foreground mt-1 text-sm">
                   {board.scenes.length} 场，{shotCount} 镜，约{" "}
-                  {storyboardTime(board.durationMs)}
+                  {spokenTime(board.durationMs)}
                 </p>
               )}
             </div>
@@ -1799,7 +1796,7 @@ function BoardEditor({
                   >
                     <summary className="cursor-pointer text-sm font-medium">
                       {entry.title} · {framesOf(entry).length} 镜，约{" "}
-                      {storyboardTime(entry.durationMs)}
+                      {spokenTime(entry.durationMs)}
                     </summary>
                     <ol className="mt-2 max-h-[60dvh] space-y-2 overflow-y-auto text-sm">
                       {framesOf(entry).map(({ shot, label }) => (
@@ -2095,7 +2092,7 @@ function StoryboardDownload({
       >
         下载
       </summary>
-      <div className="border-border bg-card absolute left-0 z-40 mt-2 w-72 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border p-4 text-sm shadow-lg sm:right-0 sm:left-auto">
+      <div className="border-border bg-card absolute right-0 z-40 mt-2 w-72 space-y-3 rounded-xl border p-4 text-sm shadow-lg">
         {single && (
           <label className="block">
             下载哪些

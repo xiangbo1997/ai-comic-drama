@@ -18,10 +18,10 @@ const directionFields = [
 ] as const;
 
 const shootingChecks = [
-  ["visual", "画面", "要说明这一镜看见什么"],
-  ["shotSize", "景别", "要让机位距离明确"],
-  ["camera", "运镜", "要说明镜头是否固定或移动"],
-  ["continuity", "连戏", "要说明与前后镜头怎样接上"],
+  ["visual", "画面", "还没写，要说明这一镜看见什么"],
+  ["shotSize", "景别", "还没写，要让人知道拍多近"],
+  ["camera", "运镜", "还没写，要说明镜头动不动"],
+  ["continuity", "连戏", "还没写，要说明和前后镜头怎么接"],
 ] as const;
 
 export function StoryboardShotForm({
@@ -54,6 +54,7 @@ export function StoryboardShotForm({
       )
     );
   };
+  const missing = shootingChecks.filter(([name]) => !checklist[name]);
   return (
     <form
       className="bg-background space-y-3 rounded-lg border p-3 text-xs"
@@ -70,7 +71,12 @@ export function StoryboardShotForm({
           locked: fields.has("locked"),
           visual: read("visual"),
           ...Object.fromEntries(
-            directionFields.map(([name]) => [name, read(name)])
+            directionFields.map(([name]) => [
+              name,
+              name === "camera" && read(name) === "固定机位"
+                ? "static"
+                : read(name),
+            ])
           ),
           ...(editableDialogue
             ? { speaker: read("speaker"), dialogue: read("dialogue") }
@@ -119,6 +125,29 @@ export function StoryboardShotForm({
           defaultValue={shot.visual}
         />
       </label>
+      {editableDialogue && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label>
+            角色
+            <input
+              className={input}
+              name="speaker"
+              maxLength={200}
+              defaultValue={shot.speaker}
+            />
+          </label>
+          <label>
+            对白
+            <textarea
+              className={input}
+              name="dialogue"
+              rows={2}
+              maxLength={4000}
+              defaultValue={shot.dialogue}
+            />
+          </label>
+        </div>
+      )}
       <div className="grid gap-2 sm:grid-cols-2">
         {directionFields.map(([name, label, limit]) => (
           <label key={name}>
@@ -128,65 +157,20 @@ export function StoryboardShotForm({
               rows={2}
               name={name}
               maxLength={limit}
-              defaultValue={shot[name]}
+              defaultValue={
+                name === "camera" && shot[name] === "static"
+                  ? "固定机位"
+                  : shot[name]
+              }
             />
           </label>
         ))}
-        {editableDialogue && (
-          <>
-            <label>
-              角色
-              <input
-                className={input}
-                name="speaker"
-                maxLength={200}
-                defaultValue={shot.speaker}
-              />
-            </label>
-            <label>
-              对白
-              <textarea
-                className={input}
-                name="dialogue"
-                rows={2}
-                maxLength={4000}
-                defaultValue={shot.dialogue}
-              />
-            </label>
-          </>
-        )}
       </div>
-      <section
-        className="bg-muted/40 space-y-2 rounded-md border p-2"
-        aria-label="拍摄前检查"
-      >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <strong>拍摄前检查</strong>
-          <span className="text-muted-foreground">
-            {Object.values(checklist).filter(Boolean).length}/
-            {shootingChecks.length} 项已填写
-          </span>
-        </div>
-        <ul className="grid gap-1 sm:grid-cols-2">
-          {shootingChecks.map(([name, label, hint]) => (
-            <li
-              key={name}
-              className={
-                checklist[name] ? "text-emerald-700" : "text-amber-700"
-              }
-            >
-              <span aria-hidden="true">{checklist[name] ? "✓" : "○"}</span>{" "}
-              <span>{label}</span>
-              {!checklist[name] && (
-                <span className="text-muted-foreground">
-                  {" "}
-                  · 待补充（{hint}）
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      </section>
+      {missing.length > 0 && (
+        <p className="text-amber-700 dark:text-amber-300" role="status">
+          {missing.map(([, label, hint]) => `${label}${hint}`).join("；")}。
+        </p>
+      )}
       {original.length > 0 && (
         <div className="bg-muted space-y-1 rounded-md p-2">
           <strong>对应原文</strong>
