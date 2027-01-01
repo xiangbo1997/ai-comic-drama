@@ -3758,12 +3758,17 @@ it("已完成分集按原稿版本只创建一次分镜，拒绝他人及过时�
     where: { workspaceId: id, kind: "script" },
   });
   const revisionId = artifact.currentRevisionId!;
+  // 自己导入的成稿不用先检查就能做分镜，上游改过的仍要先核对正文。
+  await prisma.writingArtifact.update({
+    where: { id: artifact.id },
+    data: { stale: true },
+  });
   await expect(
     prepareScreenplayStoryboard(owner, id, "episode-5", revisionId)
   ).rejects.toMatchObject({ status: 409 });
   await prisma.writingArtifact.update({
     where: { id: artifact.id },
-    data: { projectionStatus: "current", confirmed: true },
+    data: { stale: false, projectionStatus: "current", confirmed: true },
   });
   await expect(
     prepareScreenplayStoryboard(other, id, "episode-5", revisionId)
@@ -3840,7 +3845,7 @@ it("已完成分集按原稿版本只创建一次分镜，拒绝他人及过时�
   ).rejects.toMatchObject({ status: 409 });
   await prisma.writingArtifact.update({
     where: { id: artifact.id },
-    data: { confirmed: false },
+    data: { stale: true },
   });
   await expect(verifyDirectorSource(owner, document)).rejects.toMatchObject({
     status: 409,
