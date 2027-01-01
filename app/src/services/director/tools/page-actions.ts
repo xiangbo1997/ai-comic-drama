@@ -7,6 +7,8 @@ export type PageActionContext = {
   workspaceId: string;
   /** 作者本轮的原话。删除等不能撤回的操作只认原话。 */
   message: string;
+  /** 作者正开着哪一集、哪一段。没说第几集时按它来。 */
+  page?: { episode?: number; clip?: number };
 };
 
 /** 一个页面功能交给创作 Agent 用时的说明。界面和 Agent 调用同一个服务。 */
@@ -156,6 +158,63 @@ export const assetsActionInputs = {
       episode: episode.optional(),
       name: text.max(120).optional(),
       tool: z.enum(["episode", "all", "upload", "looks", "sets", "import"]),
+    })
+    .strict(),
+};
+
+const clip = z.number().int().min(1).max(100);
+const clipAsset = {
+  episode: episode.optional(),
+  clip: clip.optional(),
+  name: text.max(120),
+};
+export const videoActionInputs = {
+  check_video: z.object({ episode: episode.optional() }).strict(),
+  use_clip_asset: z
+    .object({ ...clipAsset, look: text.max(120).optional() })
+    .strict(),
+  drop_clip_asset: z.object(clipAsset).strict(),
+  clip_settings: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      every: z.boolean().optional(),
+      seconds: z.number().int().min(1).max(60).optional(),
+      aspect: z.enum(["9:16", "16:9", "1:1", "21:9", "4:3", "3:4"]).optional(),
+      takes: z.number().int().min(1).max(4).optional(),
+      model: text.max(120).optional(),
+    })
+    .strict(),
+  shoot_clips: z
+    .object({
+      episode: episode.optional(),
+      clips: z.array(clip).min(1).max(100).optional(),
+      trial: z.boolean().optional(),
+    })
+    .strict(),
+  use_takes: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      take: z.number().int().min(1).max(50).optional(),
+    })
+    .strict(),
+  open_video_tool: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      tool: z.enum([
+        "page",
+        "words",
+        "voices",
+        "check",
+        "blocking",
+        "history",
+        "import",
+        "jimeng",
+        "download",
+        "defaults",
+      ]),
     })
     .strict(),
 };

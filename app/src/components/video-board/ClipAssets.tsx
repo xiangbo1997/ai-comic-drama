@@ -30,18 +30,12 @@ import {
   markUnused,
   removeClipAsset,
   swapClipAsset,
+  lookLabel,
 } from "@/lib/video-clip-assets";
 import { VideoBoardImage } from "./VideoBoardImage";
 import { boardReferenceImageHref } from "./VideoBoardPrompt";
 
 const KINDS = ["character", "location", "prop"] as const;
-const lookLabel = (purpose?: string, sheet?: boolean) =>
-  sheet
-    ? "四个角度拼一张"
-    : !purpose || purpose === "主参考"
-      ? "主图"
-      : purpose;
-
 /** 这一段用到的人物、场景、道具：看得见、能换、能加，并写明哪几张真的会发给模型。 */
 export function ClipAssets({
   projectId,

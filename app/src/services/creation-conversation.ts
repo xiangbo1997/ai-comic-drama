@@ -34,6 +34,8 @@ import { editorRange, scriptThread } from "./director/script-thread";
 import { sceneData } from "./screenplay/scene-edit";
 import type { SceneSelection, ScriptEditor } from "@/lib/screenplay/scene-edit";
 import { readStep, stepMessage, wantsEveryEpisode } from "@/lib/episode-steps";
+import { readShootConsent } from "@/lib/clip-quote";
+import { shootAgreed } from "./director/tools/video-page";
 import { adjustBoardLength } from "./storyboard/board-length";
 import { watchWriting } from "./director/writing-continue";
 import {
@@ -2857,6 +2859,30 @@ async function runTurn(id: string) {
       receipt = await performEpisodeStep(input, run, step);
       break turn;
     }
+    // 报价下面的同意按钮，原话里写明段数和积分，不经过模型。
+    const shoot =
+      run?.writingWorkspaceId && !turnGoal && !shortcut && !input.choiceReply
+        ? readShootConsent(input.message)
+        : undefined;
+    if (shoot && run?.writingWorkspaceId) {
+      turnGoal = {
+        mode: "execute",
+        scope: "other",
+        doneWhen: "按作者同意的报价开拍",
+      };
+      screenplayIntent = "page_action";
+      await renewClaim("正在核对报价…");
+      receipt = await shootAgreed(
+        {
+          userId: input.userId,
+          workspaceId: run.writingWorkspaceId,
+          message: input.message,
+        },
+        shoot,
+        input.requestId
+      );
+      break turn;
+    }
     // 导入即梦只搬运已有成果，不花积分，由固定规则识别，和画板按钮共用一套流程。
     const plainText =
       !turnGoal && !shortcut && !input.choiceReply && !input.clipSelection;
@@ -3421,6 +3447,7 @@ async function runTurn(id: string) {
                 userId: input.userId,
                 workspaceId: writingId,
                 message: input.message,
+                page: input.editor,
               },
               decision.action,
               turnGoal.mode === "execute"

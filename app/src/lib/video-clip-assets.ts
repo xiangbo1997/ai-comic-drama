@@ -241,3 +241,11 @@ export function linkClipAssets(
     }),
   };
 }
+
+/** 一张图在页面和对话里叫什么。 */
+export const lookLabel = (purpose?: string, sheet?: boolean) =>
+  sheet
+    ? "四个角度拼一张"
+    : !purpose || purpose === "主参考"
+      ? "主图"
+      : purpose;

@@ -181,6 +181,7 @@ export function ScreenplayDirectorPanel({
         episode,
         revisionId: storyboard?.revisionId ?? script?.revisionId,
         board: storyboard?.selection,
+        clip: video?.clip,
         dirty,
         dirtyEpisode,
         dirtyScenes,

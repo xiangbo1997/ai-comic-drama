@@ -24,7 +24,21 @@ import {
 } from "@/services/assets/episode-make";
 import { readEpisodeSource } from "@/services/assets/episode-source";
 import { runPageAction } from "@/services/director/tools/registry";
-import { importWritingScript } from "@/services/screenplay/store";
+import { shootConsent } from "@/lib/clip-quote";
+import {
+  buildTimedEpisode,
+  storyboardSource,
+  timedDocumentSchema,
+} from "@/lib/timed-storyboard";
+import { shootAgreed } from "@/services/director/tools/video-page";
+import { prepareScreenplayStoryboard } from "@/services/screenplay/storyboard";
+import {
+  importWritingScript,
+  readWritingWorkspace,
+} from "@/services/screenplay/store";
+import { latest, save } from "@/services/storyboard/versions";
+import { readVideoBoardWorkspace } from "@/services/video-board-store";
+import { videoPage } from "@/services/video-page";
 
 const model = vi.hoisted(() => vi.fn());
 vi.mock("@/services/ai", async (original) => ({
@@ -39,6 +53,13 @@ vi.mock("@/lib/ai-config", async (original) => ({
   ...(await original<typeof import("@/lib/ai-config")>()),
   getUserLLMConfig: async () => ({ model: "mock", protocol: "openai" }),
   getUserImageConfig: vi.fn(),
+  getUserVideoConfig: async () => ({
+    configId: "video",
+    apiKey: "mock",
+    baseUrl: "https://model.invalid",
+    model: "muse-video",
+    protocol: "muse2api",
+  }),
 }));
 beforeEach(() => {
   vi.stubEnv("UNIFIED_ASSETS_ENABLED", "true");
@@ -96,33 +117,36 @@ async function setup(credits = 1000) {
     ],
     notes: "母亲：六十多岁，女，头发花白，手上有旧烫伤。",
   });
-  const source = await readEpisodeSource(userId, workspaceId, 1);
-  const item = (kind: string, name: string, method: string) => {
-    const shot = source.shots.find(({ visible }) => visible.includes(name))!;
-    return {
-      kind,
-      name,
-      method,
-      reason: `${name}前后要认出是同一个。`,
-      appearances: [
-        {
-          shot: shot.key,
-          quote: shot.visible.split("\n").find((row) => row.includes(name))!,
-        },
-      ],
+  const judge = async () => {
+    const source = await readEpisodeSource(userId, workspaceId, 1);
+    const item = (kind: string, name: string, method: string) => {
+      const shot = source.shots.find(({ visible }) => visible.includes(name))!;
+      return {
+        kind,
+        name,
+        method,
+        reason: `${name}前后要认出是同一个。`,
+        appearances: [
+          {
+            shot: shot.key,
+            quote: shot.visible.split("\n").find((row) => row.includes(name))!,
+          },
+        ],
+      };
     };
+    model.mockResolvedValue(
+      JSON.stringify({
+        items: [
+          item("character", "母亲", "image"),
+          item("character", "儿子", "image"),
+          item("prop", "围裙", "track"),
+        ],
+      })
+    );
+    await judgeEpisode(userId, source);
   };
-  model.mockResolvedValue(
-    JSON.stringify({
-      items: [
-        item("character", "母亲", "image"),
-        item("character", "儿子", "image"),
-        item("prop", "围裙", "track"),
-      ],
-    })
-  );
-  await judgeEpisode(userId, source);
-  return { userId, target: { workspaceId, episode: 1 } };
+  await judge();
+  return { userId, target: { workspaceId, episode: 1 }, judge };
 }
 /** 代替真实出图：把任务记成完成，放进一张图。 */
 async function finish(userId: string, assetId: string) {
@@ -353,4 +377,149 @@ it("换装在主图基础上做，先报价再出图；改了样子能用回去�
   });
   expect(itemState(asset)).toBe("ready");
   expect(asset.revision.variants).toHaveLength(2);
+});
+
+it("在对话里拍视频：查缺图、换衣服、去掉一样、改秒数，报价同意后才提交一次", async () => {
+  const { userId, target, judge } = await setup();
+  const { workspaceId } = target;
+  const run = (
+    name: string,
+    input: Record<string, unknown> = {},
+    page?: { episode?: number; clip?: number }
+  ) =>
+    runPageAction(
+      { userId, workspaceId, message: "", page },
+      { name, input },
+      true
+    );
+  await expect(run("check_video")).rejects.toThrow("还没拆分镜");
+
+  const draft = await readWritingWorkspace(userId, workspaceId);
+  const { revisionId } = draft.artifacts.find(({ kind }) => kind === "script")!;
+  await prepareScreenplayStoryboard(
+    userId,
+    workspaceId,
+    draft.units[0].key,
+    revisionId!
+  );
+  const scope = `standalone:script-${revisionId}`;
+  const document = timedDocumentSchema.parse(
+    (await latest(userId, scope))!.document
+  );
+  await save(userId, scope, 1, {
+    ...document,
+    boards: [
+      buildTimedEpisode(
+        storyboardSource(document).episodes[0],
+        document.options
+      ),
+    ],
+  });
+  const progress = await run("check_video");
+  expect(progress.text).toContain("拍好 0 段");
+  expect(progress.text).toContain("“母亲”");
+  const projectId = (await videoPage(userId)).works[0].episodes[0].board!
+    .projectId;
+  const cards = async () =>
+    (await readVideoBoardWorkspace(userId, projectId)).document.cards;
+  const refs = async () =>
+    (await cards())[0].references
+      .filter(({ type }) => type === "image")
+      .map(({ name, purpose }) => `${name}:${purpose}`);
+
+  // 图做好以后，再加一身雨衣。
+  await judge();
+  const quote = await quoteEpisodeImages(userId, target);
+  await makeEpisodeImages(userId, target, {
+    token: quote.token,
+    operationId: randomUUID(),
+  });
+  const { assets } = await readEpisodeAssets(userId, target);
+  for (const asset of assets) {
+    await finish(userId, asset.id);
+    await run("choose_asset_image", { name: asset.name });
+  }
+  await run("add_asset_look", {
+    name: "母亲",
+    kind: "outfit",
+    look: "深蓝雨衣",
+  });
+  const snap = async () =>
+    (await readEpisodeAssets(userId, target)).assets.find(
+      ({ name }) => name === "母亲"
+    )!;
+  const mother = await snap();
+  const look = (await snap()).revision.variants.find(
+    ({ role }) => role !== "base"
+  )!;
+  const lookQuote = await quoteAssetImage(userId, mother.id, look.id);
+  await makeAssetImage(userId, mother.id, {
+    variantId: look.id,
+    token: lookQuote.token,
+    operationId: randomUUID(),
+  });
+  const rain = await finish(userId, mother.id);
+  await adoptAssetImage(userId, await snap(), rain.id, "用这张");
+
+  expect(
+    (await run("use_clip_asset", { clip: 1, name: "母亲", look: "婚纱" })).text
+  ).toContain("深蓝雨衣");
+  const swapped = await run(
+    "use_clip_asset",
+    { name: "母亲", look: "雨衣" },
+    { episode: 1, clip: 1 }
+  );
+  expect(swapped.text).toContain("深蓝雨衣");
+  expect(await refs()).toContain("母亲:深蓝雨衣");
+  await run("drop_clip_asset", { clip: 1, name: "儿子" });
+  expect((await refs()).join()).not.toContain("儿子");
+  expect((await cards())[0].unusedAssets).toEqual([
+    { kind: "character", name: "儿子" },
+  ]);
+  // 去掉的不会在下一次打开时又被补回来。
+  await run("clip_settings", { every: true, seconds: 8, takes: 1 });
+  expect((await refs()).join()).not.toContain("儿子");
+  expect((await cards()).every(({ duration }) => duration === 8)).toBe(true);
+
+  const before = (
+    await prisma.user.findUniqueOrThrow({ where: { id: userId } })
+  ).credits;
+  const offer = await run("shoot_clips", { clips: [1] });
+  expect(offer.text).toContain("还没有提交");
+  const agree = offer.suggestions!.find(({ label }) =>
+    label.startsWith("同意")
+  ) as { label: string; message: string };
+  const credits = Number(/花 (\d+) 积分/u.exec(agree.label)![1]);
+  expect(agree.message).toBe(shootConsent(1, [1], credits));
+  const balance = async () =>
+    (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).credits;
+  expect(await balance()).toBe(before);
+
+  const context = { userId, workspaceId, message: agree.message };
+  const lower = await shootAgreed(
+    context,
+    { credits: credits - 1, episode: 1, clips: [1] },
+    randomUUID()
+  );
+  expect(lower.text).toContain("价钱变了");
+  expect(await balance()).toBe(before);
+  const started = await shootAgreed(
+    context,
+    { credits, episode: 1, clips: [1] },
+    randomUUID()
+  );
+  expect(started.text).toContain("开拍了");
+  expect(await balance()).toBe(before - credits);
+  const again = await shootAgreed(
+    context,
+    { credits, episode: 1, clips: [1] },
+    randomUUID()
+  );
+  expect(again.text).toContain("没有重复提交");
+  expect(await balance()).toBe(before - credits);
+  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" c SET status='FAILED' FROM "VideoBoardGeneration" g WHERE g.id=c."groupId" AND g."projectId"=${projectId}`;
+  expect((await run("use_takes")).text).toContain("都已经放进剪辑");
+  expect(
+    (await run("open_video_tool", { clip: 1, tool: "voices" })).suggestions
+  ).toEqual([{ label: "打开", href: expect.stringContaining("tool=voices") }]);
 });

@@ -13,7 +13,7 @@ import {
 
 import { VideoBoardImage } from "./VideoBoardImage";
 import { linkClipAssets } from "@/lib/video-clip-assets";
-import { VideoStudio, type StudioTool } from "./VideoStudio";
+import { studioTool, VideoStudio, type StudioTool } from "./VideoStudio";
 
 import { videoPageHref } from "@/lib/video-page";
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
@@ -167,8 +167,14 @@ export function VideoBoardWorkspace({
   projectId,
   onEdit,
   editing,
+  clip = 1,
+  tool: openedTool,
 }: {
   projectId: string;
+  /** 打开时先看第几段。 */
+  clip?: number;
+  /** 打开时先展开哪项功能。 */
+  tool?: string;
   onEdit?: () => void;
   editing?: boolean;
 }) {
@@ -182,7 +188,9 @@ export function VideoBoardWorkspace({
     document: VideoBoardDocument;
   } | null>(null);
   const [focus, setFocus] = useState("");
-  const [tool, setTool] = useState<StudioTool>();
+  const [tool, setTool] = useState<StudioTool | undefined>(() =>
+    studioTool(openedTool)
+  );
   const [taskError, setTaskError] = useState("");
   const [board, setBoard] = useState<Workspace | null>(null);
   const [document, setDocument] = useState<VideoBoardDocument | null>(null);
@@ -1088,7 +1096,9 @@ export function VideoBoardWorkspace({
       </section>
     );
   const activeCard =
-    document.cards.find((card) => card.id === focus) ?? document.cards[0];
+    document.cards.find((card) => card.id === focus) ??
+    document.cards[clip - 1] ??
+    document.cards[0];
   const strip = {
     cards: document.cards,
     savedCards: board.document.cards,

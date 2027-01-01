@@ -19,6 +19,8 @@ export const ScriptEditorZ = z
     episode: ordinal.optional(),
     revisionId: key.optional(),
     board: boardSelectionZ.optional(),
+    /** 视频页正在看第几段。 */
+    clip: ordinal.optional(),
     selection: SceneSelectionZ.optional(),
     dirty: z.boolean(),
     dirtyScenes: z.array(ordinal).max(500),

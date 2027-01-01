@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { ClipQuote } from "@/lib/clip-quote";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -24,12 +25,7 @@ import { clipShotViews } from "@/lib/video-clip-view";
 import type { QualityReview } from "@/lib/video-quality";
 import { ClipAssets } from "./ClipAssets";
 import { ClipPlayer, type Take } from "./ClipPlayer";
-import {
-  boardApi,
-  quoteClips,
-  readQualityData,
-  type ClipQuote,
-} from "./studio-api";
+import { boardApi, quoteClips, readQualityData } from "./studio-api";
 import { LAST_VIDEO, VideoPicker } from "./VideoPicker";
 
 export type StudioGroup = {
@@ -84,6 +80,9 @@ const MORE: [StudioTool | "add", string, string][] = [
   ["jimeng", "即梦画布", "拿到即梦网页去拍，再收回来"],
   ["defaults", "新片段默认设置", "名称、时长、画面比例和模型"],
 ];
+/** 网址里带的功能名，认不出就不展开。 */
+export const studioTool = (name?: string) =>
+  MORE.flatMap(([key]) => (key !== "add" && key === name ? [key] : []))[0];
 const PLAIN: Record<string, string> = {
   已完成: "拍好了",
   待生成: "还没拍",

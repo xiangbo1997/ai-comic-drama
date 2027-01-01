@@ -6,12 +6,14 @@ import {
 import { ASSETS_ACTIONS } from "./assets-page";
 import { SCREENPLAY_ACTIONS } from "./screenplay-page";
 import { STORYBOARD_ACTIONS } from "./storyboard-page";
+import { VIDEO_ACTIONS } from "./video-page";
 
 /** 各页面的功能都登记在这里。新页面只加自己的清单，不另写一套对话逻辑。 */
 export const PAGE_ACTIONS: Record<string, PageAction> = {
   ...SCREENPLAY_ACTIONS,
   ...STORYBOARD_ACTIONS,
   ...ASSETS_ACTIONS,
+  ...VIDEO_ACTIONS,
 };
 
 export const pageActionPolicy = `
@@ -36,5 +38,12 @@ export async function runPageAction(
     return { text: "没有改动。我没听清要改哪一处、改成什么，请再说一次。" };
   if (!execute && !action.readOnly)
     return { text: "现在还没有改动。要我动手，就直接说要改成什么。" };
-  return action.run(context, input.data);
+  // 没说第几集时，就是作者正开着的那一集。
+  const opened = context.page?.episode;
+  return action.run(
+    context,
+    opened && "episode" in action.input.shape && !input.data.episode
+      ? { ...input.data, episode: opened }
+      : input.data
+  );
 }
