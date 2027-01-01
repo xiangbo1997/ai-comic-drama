@@ -19,6 +19,7 @@ export default async function StoryboardPage({
       initialEpisodeId={
         typeof values.episodeId === "string" ? values.episodeId : undefined
       }
+      initialTool={typeof values.tool === "string" ? values.tool : undefined}
     />
   );
 }

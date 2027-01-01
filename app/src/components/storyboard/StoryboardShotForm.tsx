@@ -200,10 +200,10 @@ export function StoryboardShotForm({
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1">
           <input name="locked" type="checkbox" defaultChecked={shot.locked} />
-          锁定镜头，保留人工内容
+          锁定这一镜，重做分镜时不动它
         </label>
         <button className={primary} type="submit">
-          应用镜头修改
+          保存修改
         </button>
         <button className={button} type="button" onClick={onCancel}>
           取消

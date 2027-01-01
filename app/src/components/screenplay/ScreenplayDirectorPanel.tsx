@@ -46,6 +46,7 @@ export function ScreenplayDirectorPanel({
   show,
   collapsed = false,
   onCollapse,
+  raised = false,
 }: {
   workspaceId: string;
   storyboard?: {
@@ -68,6 +69,8 @@ export function ScreenplayDirectorPanel({
   /** 电脑上把导演收成一个按钮，把地方让给正文。 */
   collapsed?: boolean;
   onCollapse?: (collapsed: boolean) => void;
+  /** 手机底部已有主按钮时，导演按钮往上让一行。 */
+  raised?: boolean;
 }) {
   const cache = useQueryClient();
   const [message, setMessage] = useState("");
@@ -210,7 +213,7 @@ export function ScreenplayDirectorPanel({
     <>
       <button
         type="button"
-        className={`bg-primary text-primary-foreground fixed right-4 bottom-5 z-30 flex items-center gap-2 rounded-full px-4 py-3 text-sm font-medium shadow-lg ${collapsed ? "" : "lg:hidden"}`}
+        className={`bg-primary text-primary-foreground fixed right-4 z-20 flex items-center gap-2 rounded-full px-4 py-3 text-sm font-medium shadow-lg ${raised ? "bottom-36 lg:bottom-5" : "bottom-5"} ${collapsed ? "" : "lg:hidden"}`}
         onClick={() => {
           show(true);
           onCollapse?.(false);
