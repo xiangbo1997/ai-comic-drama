@@ -5,6 +5,8 @@ import {
   videoBoardAdoptSchema,
   undoReviewedAdoptionSchema,
   undoReviewedAdoption,
+  pickVideoBoardResult,
+  pickVideoBoardResultSchema,
 } from "@/services/video-board-adoption";
 export function POST(
   request: NextRequest,
@@ -24,6 +26,17 @@ export function POST(
           userId,
           (await params).id,
           undoReviewedAdoptionSchema.parse(body)
+        );
+      if (
+        body &&
+        typeof body === "object" &&
+        "action" in body &&
+        body.action === "use"
+      )
+        return pickVideoBoardResult(
+          userId,
+          (await params).id,
+          pickVideoBoardResultSchema.parse(body).resultId
         );
       const result = await adoptVideoBoardResult(
         userId,

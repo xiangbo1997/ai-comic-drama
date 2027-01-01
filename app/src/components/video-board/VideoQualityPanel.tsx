@@ -474,7 +474,7 @@ export function VideoQualityPanel({
                     </span>
                     <span>
                       {label(r)} ·{" "}
-                      {r?.decision && r.decision.by !== "director"
+                      {r?.decision && !r.decision.by
                         ? r.decision.score + " 分"
                         : "未评分"}
                     </span>
@@ -772,8 +772,10 @@ export function VideoQualityPanel({
                     <b>
                       {label(review)} ·{" "}
                       {decision
-                        ? decision.by === "director"
-                          ? "导演按你的同意采用"
+                        ? decision.by
+                          ? decision.by === "author"
+                            ? "你看过，直接选用"
+                            : "导演按你的同意采用"
                           : "人工核对 " + decision.score + "/100"
                         : "未评分"}
                     </b>
@@ -923,8 +925,10 @@ export function VideoQualityPanel({
                           className="text-primary underline"
                           onClick={() => show(decision.atMs)}
                         >
-                          {decision.by === "director"
-                            ? "导演记录"
+                          {decision.by
+                            ? decision.by === "author"
+                              ? "选用记录"
+                              : "导演记录"
                             : "人工记录 · " + time(decision.atMs)}
                         </button>
                         <p className="break-words">{decision.note}</p>
@@ -958,7 +962,7 @@ export function VideoQualityPanel({
                             </div>
                           );
                         })}
-                        {decision.by !== "director" && (
+                        {!decision.by && (
                           <p>
                             {reviewFields
                               .map(
@@ -1272,9 +1276,8 @@ export function VideoQualityPanel({
                     <div className="my-2 border-t py-2" key={r.id}>
                       {new Date(r.createdAt).toLocaleString()} · {label(r)} ·{" "}
                       {r.decision
-                        ? (r.decision.by === "director"
-                            ? ""
-                            : r.decision.score + " 分 · ") + r.decision.note
+                        ? (r.decision.by ? "" : r.decision.score + " 分 · ") +
+                          r.decision.note
                         : "未评分"}
                       {r.report?.findings.map((f, i) => (
                         <p key={i}>

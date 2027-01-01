@@ -111,7 +111,7 @@ export function videoBoardInputBlockers(
     blockers.push(
       blocker(
         "REFERENCES_MISSING",
-        `${card.title}：请先选择已核对的参考图，或设置上一镜接续。`,
+        `${card.title}：请先放上人物或场景的图，或接着上一段的最后一帧拍。`,
         shotId,
         "打开素材引用"
       )

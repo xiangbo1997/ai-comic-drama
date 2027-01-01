@@ -58,8 +58,8 @@ export type QualityDecision = {
   score: number;
   approved: boolean;
   decidedAt: string;
-  /** 作者同意自动扣积分后由导演采用，没有人工逐项评分。 */
-  by?: "director";
+  /** 导演按作者同意自动采用，或作者看完直接选用，都没有逐项评分。 */
+  by?: "director" | "author";
   doubt?: string;
   /** P2 逐镜实测副本。旧审核记录没有此字段，仍可读取。 */
   reviewerId?: string;

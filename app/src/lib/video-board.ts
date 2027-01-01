@@ -86,6 +86,18 @@ export const videoBoardCardSchema = z
       .strict()
       .optional(),
     version: z.number().int().positive().optional(),
+    // 作者说过这一段不用的素材，自动补图时跳过。
+    unusedAssets: z
+      .array(
+        z
+          .object({
+            kind: z.enum(["character", "location", "prop"]),
+            name: z.string().min(1).max(500),
+          })
+          .strict()
+      )
+      .max(80)
+      .optional(),
   })
   .strict();
 export const videoBoardDocumentSchema = z
@@ -202,6 +214,8 @@ export interface EpisodeBoardSource {
   version: number;
   revisionId: string;
   href: string;
+  /** 这一集要做哪些图还没整理过，缺图名单按分镜里出镜的人和地点估。 */
+  assetsUnlisted?: boolean;
   warnings: Array<{
     cardId: string;
     name: string;

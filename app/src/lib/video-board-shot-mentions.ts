@@ -28,6 +28,23 @@ export function assetLine(card: VideoBoardCard, ids?: string[]) {
   return shotLabel + (aliases.join(" ") || noPicture);
 }
 
+/** 参考图变了以后，重写正文里的资产行。别的字不动。 */
+export function syncAssetLines(card: VideoBoardCard) {
+  if (!hasEpisodeMentions(card.prompt)) return card.prompt;
+  const shots = card.direction?.shots;
+  let index = -1;
+  return card.prompt
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith(segmentLabel)) return assetLine(card);
+      if (/^镜头 \d+：\r?$/u.test(line)) index++;
+      if (line.startsWith(shotLabel) && shots?.[index])
+        return assetLine(card, shots[index].referenceIds ?? []);
+      return line;
+    })
+    .join("\n");
+}
+
 // 取消勾选再选回时，选中顺序可能改变。图号只由附件顺序决定，别名中可以含空格。
 function sameImages(actual: string | undefined, expected: string) {
   if (actual === expected) return true;

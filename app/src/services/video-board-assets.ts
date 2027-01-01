@@ -184,8 +184,15 @@ export async function generationBoardAssets(
         : undefined;
     const images: AssetSetMember["images"] = approved.flatMap(
       ({ v, m, sheet }) => {
+        // 换装、换角度等从主图画出来的样子，作者可以指定，不自动关联。
+        const look =
+          v.role === "derived" &&
+          Array.isArray(v.parentMediaIds) &&
+          v.parentMediaIds.length > 0;
         if (
-          sheet ? !sheets.some((item) => item.v.id === v.id) : v.role !== "base"
+          sheet
+            ? !sheets.some((item) => item.v.id === v.id)
+            : v.role !== "base" && !look
         )
           return [];
         return [

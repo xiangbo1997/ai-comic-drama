@@ -227,12 +227,12 @@ export function videoBoardDirectionIssue(
   }
   const total = directedSeconds(direction.shots);
   if (total > duration)
-    return `导演设置中已分配 ${total} 秒，超过本卡 ${duration} 秒，请缩短镜头或调整本卡时长。`;
+    return `各镜头加起来 ${total} 秒，超过这一段的 ${duration} 秒，请缩短镜头或把这一段改长。`;
   if (
     total === duration &&
     direction.shots.some((shot) => shot.seconds === undefined)
   )
-    return "本卡时长已用完，请为未设置时长的镜头留出时间，或移除多余镜头。";
+    return "这一段的时间已经排满，请给没写时长的镜头留出时间，或去掉多余的镜头。";
   return null;
 }
 

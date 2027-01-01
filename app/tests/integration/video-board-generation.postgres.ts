@@ -883,7 +883,7 @@ describe("视频画板真实PG生成契约，供应商模拟", () => {
     control.config.model = "minimax-h3-max";
     try {
       await setup();
-      await expect(submit()).rejects.toThrow("起画图");
+      await expect(submit()).rejects.toThrow("开场画面");
       expect(await balance()).toBe(1000);
       expect(generatePrivateShotVideo).not.toHaveBeenCalled();
     } finally {

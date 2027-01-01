@@ -162,7 +162,7 @@ describe("视频画板逐镜导演设置", () => {
       videoBoardDirectionIssue({ shots: [{ props: "[图3]" }] }, 8, references)
     ).toContain("勾选素材");
     expect(videoBoardDirectionIssue(direction, 6, references)).toContain(
-      "超过本卡 6 秒"
+      "超过这一段的 6 秒"
     );
     expect(videoBoardDirectionIssue(direction, 8, references)).toBeNull();
     expect(

@@ -61,7 +61,7 @@ describe("按视频通道翻译提示词", () => {
       images: 1,
       hasStart: true,
     });
-    expect(check(card, "kling", "kling-v3").issue).toContain("设为起画图");
+    expect(check(card, "kling", "kling-v3").issue).toContain("当开场画面");
     // Muse 仍自动补一张起画图。
     expect(check(card, "muse2api", "muse-video-2.0").images).toBe(3);
   });

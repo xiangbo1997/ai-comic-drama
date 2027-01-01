@@ -144,7 +144,7 @@ describe("视频画板制作预检", () => {
         expect.objectContaining({
           shotId: "s1",
           code: "MODEL_INPUT_INVALID",
-          message: expect.stringContaining("起画图"),
+          message: expect.stringContaining("开场画面"),
         }),
         expect.objectContaining({ shotId: "s2", code: "MODEL_MISSING" }),
       ])

@@ -93,6 +93,8 @@ export const videoBoardGenerateSchema = z
     cardIds: z.array(z.string().min(1).max(160)).min(1).max(100),
     /** 作者已看过连戏待确认项，决定按当前提示词生成。冲突项不受此影响。 */
     acceptPending: z.literal(true).optional(),
+    /** 作者看到并同意的合计积分。现价更高就不提交。 */
+    maxCost: z.number().int().nonnegative().optional(),
   })
   .strict();
 type GenerateRequest = z.infer<typeof videoBoardGenerateSchema>;
@@ -886,6 +888,15 @@ export async function submitVideoBoardGeneration(
       throw new WritingHttpError("重拍输入或模型已变更，请重新核价。", 409);
     prepared.push({ card, snapshot, cost });
   }
+  const total = prepared.reduce(
+    (sum, { cost, card }) => sum + cost * (card.candidateCount ?? 1),
+    0
+  );
+  if (request.maxCost !== undefined && total > request.maxCost)
+    throw new WritingHttpError(
+      `价钱变了，现在要 ${total} 积分。没有提交，请重新看报价。`,
+      409
+    );
   await prisma.$transaction(
     async (db) => {
       if (agent) {
@@ -904,10 +915,7 @@ export async function submitVideoBoardGeneration(
               snapshot.model !== agent.model ||
               snapshot.protocol !== agent.protocol
           ) ||
-          prepared.reduce(
-            (sum, { cost, card }) => sum + cost * (card.candidateCount ?? 1),
-            0
-          ) !== agent.budget
+          total !== agent.budget
         )
           throw new WritingHttpError(
             "分镜、模型或费用已变化，请重新核价。",
@@ -1222,7 +1230,7 @@ export async function runOneVideoBoardGeneration(
       parentResults.length &&
       parentResults.every((r) => r.status === "FAILED")
     ) {
-      await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status='FAILED',error='前驱生成失败，请先重试前驱后再生成本卡',"updatedAt"=now() WHERE "groupId"=${child.id} AND status='WAITING'`;
+      await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status='FAILED',error='上一段没拍成，请先重拍上一段，再拍这一段',"updatedAt"=now() WHERE "groupId"=${child.id} AND status='WAITING'`;
     }
   }
   const token = randomUUID();

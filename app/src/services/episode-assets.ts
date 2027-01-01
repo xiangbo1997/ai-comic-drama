@@ -119,13 +119,12 @@ export function assertEpisodeAsset({
     isSheet !== (ref.imageLayout === CHARACTER_SHEET_INTENT) ||
     (isSheet && asset.kind !== "character") ||
     (baseSheet && derivedSheet) ||
-    (derivedSheet
-      ? variant.role !== "derived" ||
-        !Array.isArray(variant.parentMediaIds) ||
-        !variant.parentMediaIds.length
-      : variant.role !== "base")
+    // 换装、换角度、夜戏等都从主图画出来，必须带着主图来源。
+    (variant.role === "derived"
+      ? !Array.isArray(variant.parentMediaIds) || !variant.parentMediaIds.length
+      : variant.role !== "base" || derivedSheet)
   )
-    throw new WritingHttpError("请重新选择已确认的主图或四栏角色参考图。", 409);
+    throw new WritingHttpError("请重新选择已选好的图。", 409);
   if (isSheet && start)
     throw new WritingHttpError(
       "四栏图只能作为角色外观参考，请选择实际开场画面。",
@@ -221,6 +220,34 @@ export function episodeAssetRequests(
   aliases?: ReadonlyMap<string, string>
 ) {
   return referencePlan(episode, items, aliases).segments;
+}
+/** 每一镜要用哪些素材，键是“场次/制作段/镜头”。 */
+export function shotAssetRequests(
+  episode: TimedEpisode,
+  items?: EpisodeItem[],
+  aliases?: ReadonlyMap<string, string>
+) {
+  const requests = new Map<string, NamedAsset[]>();
+  const segments = episode.scenes.flatMap((scene) =>
+    scene.segments.map((segment) => ({ scene, segment }))
+  );
+  if (!items)
+    videoBoardAssetRequests([episode]).forEach((list, index) => {
+      const { scene, segment } = segments[index];
+      for (const shot of segment.shots)
+        requests.set(`${scene.id}/${segment.id}/${shot.id}`, list);
+    });
+  else
+    referencePlan(episode, items, aliases).byShot?.forEach((shots, index) => {
+      const { scene, segment } = segments[index];
+      shots.forEach((list, shot) =>
+        requests.set(
+          `${scene.id}/${segment.id}/${segment.shots[shot].id}`,
+          list
+        )
+      );
+    });
+  return requests;
 }
 export async function bindEpisodeAssets(
   userId: string,

@@ -5,16 +5,20 @@ import {
   readVideoBoardWorkspace,
   saveVideoBoardWorkspace,
 } from "@/services/video-board-store";
+import { withClipNeeds } from "@/services/video-page";
 type Context = { params: Promise<{ id: string }> };
 export function GET(request: NextRequest, { params }: Context) {
   return writingApi(
     request,
     async (userId) => ({
-      board: await readVideoBoardWorkspace(
+      board: await withClipNeeds(
         userId,
-        (await params).id,
-        undefined,
-        true
+        await readVideoBoardWorkspace(
+          userId,
+          (await params).id,
+          undefined,
+          true
+        )
       ),
     }),
     "storyboard"

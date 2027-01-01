@@ -1,0 +1,196 @@
+import { prisma } from "@/lib/prisma";
+import type { VideoEpisode, VideoPage } from "@/lib/video-page";
+import { EPISODE_BOARD_PREFIX } from "@/lib/video-workspaces";
+import { videoWorkspaceModules } from "@/lib/video-workspaces";
+import type { VideoBoardWorkspace } from "@/lib/video-board";
+import { assetNameKey } from "@/lib/video-board-import-assets";
+import { episodeList } from "./assets/episode-list";
+import {
+  readEpisodeSource,
+  scopeFor,
+  SourceConflict,
+} from "./assets/episode-source";
+import { shotAssetRequests } from "./episode-assets";
+import { workspaceDirectorContext } from "./episode-cast";
+import { openEpisodeWorkbench } from "./episode-workbench";
+import { WritingHttpError } from "./screenplay/errors";
+import { storyboardWorks } from "./storyboard/works";
+
+type Row = {
+  projectId: string;
+  title: string;
+  clips: number;
+  done: number;
+  workspaceId: string | null;
+  episode: number | null;
+  /** 做这份画板用的分镜还是不是最新的。 */
+  current: boolean;
+};
+
+/** 视频页左边：每部作品各集拍到哪里，以及没有剧本的单独片段。 */
+export async function videoPage(userId: string): Promise<VideoPage> {
+  const [{ works }, rows] = await Promise.all([
+    storyboardWorks(userId),
+    prisma.$queryRaw<Row[]>`
+      SELECT p."id" AS "projectId", p."title",
+        COALESCE(jsonb_array_length(b."document"->'cards'), 0)::int AS "clips",
+        (SELECT COUNT(DISTINCT g."cardId")::int FROM "VideoBoardGeneration" g
+          JOIN "VideoBoardCandidate" c ON c."groupId" = g."id"
+          WHERE g."projectId" = p."id" AND c."status" = 'COMPLETED'
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements(b."document"->'cards') card
+              WHERE card->>'id' = g."cardId")) AS "done",
+        s."document" #>> '{screenplay,workspaceId}' AS "workspaceId",
+        CASE WHEN o."receipt"->>'episodeId' ~ '^[0-9]{1,4}$'
+          THEN (o."receipt"->>'episodeId')::int END AS "episode",
+        COALESCE(NOT EXISTS (
+          SELECT 1 FROM "TimedStoryboardRevision" n
+          WHERE n."userId" = s."userId" AND n."scope" = s."scope" AND n."version" > s."version"
+        ), false) AS "current"
+      FROM "Project" p
+      LEFT JOIN "VideoBoard" b ON b."projectId" = p."id"
+      LEFT JOIN LATERAL (
+        SELECT "receipt" FROM "VideoBoardOperation"
+        WHERE "boardId" = b."id" AND "userId" = p."userId" AND "action" = 'timed-import'
+        LIMIT 1
+      ) o ON true
+      LEFT JOIN "TimedStoryboardRevision" s
+        ON s."id" = o."receipt"->>'revisionId' AND s."userId" = p."userId"
+      WHERE p."userId" = ${userId}
+        AND p."id" LIKE ${videoWorkspaceModules["video-generation"].prefix + "%"}
+      ORDER BY p."createdAt" DESC
+      LIMIT 300`,
+  ]);
+  const shown = new Set<string>();
+  return {
+    works: works.map((work) => ({
+      id: work.id,
+      title: work.title,
+      episodes: work.episodes.map((episode): VideoEpisode => {
+        const boards = rows.filter(
+          (row) =>
+            row.workspaceId === work.id &&
+            row.episode === episode.order &&
+            row.projectId.startsWith(EPISODE_BOARD_PREFIX)
+        );
+        for (const { projectId } of boards) shown.add(projectId);
+        const current =
+          episode.state === "done"
+            ? boards.find((row) => row.current)
+            : undefined;
+        // 一段都没拍过的旧画板没有回看的价值。
+        const older = boards.filter((row) => row !== current && row.done);
+        const brief = ({ projectId, clips, done }: Row) => ({
+          projectId,
+          clips,
+          done,
+        });
+        return {
+          order: episode.order,
+          title: episode.title,
+          state: current
+            ? "open"
+            : episode.state === "no_script"
+              ? "no_script"
+              : episode.state === "changed"
+                ? "storyboard_changed"
+                : episode.state !== "done"
+                  ? "no_storyboard"
+                  : boards.length
+                    ? "updated"
+                    : "ready",
+          ...(current && { board: brief(current) }),
+          ...(older.length && { older: older.slice(0, 5).map(brief) }),
+        };
+      }),
+    })),
+    others: rows
+      .filter(({ projectId }) => !shown.has(projectId))
+      .map(({ projectId, title, clips, done }) => ({
+        projectId,
+        title,
+        clips,
+        done,
+      })),
+  };
+}
+
+/**
+ * 各片段现在还缺哪些图。导入时记下的名单会过时：
+ * 素材清单可能是后来才整理的，也可能改过，所以每次打开都按当前清单重算。
+ */
+export async function withClipNeeds(
+  userId: string,
+  board: VideoBoardWorkspace
+): Promise<VideoBoardWorkspace> {
+  const origin = board.episodeSource;
+  const evidence = origin?.evidence;
+  if (!evidence) return board;
+  const current = await readEpisodeSource(
+    userId,
+    evidence.workspaceId,
+    evidence.episode
+  ).catch((error) => {
+    if (error instanceof SourceConflict) return undefined;
+    throw error;
+  });
+  // 分镜换过以后，旧名单对不上新镜头，保留导入时的记录。
+  const episode = current?.document?.boards.find(
+    ({ episodeId }) => episodeId === origin.episodeId
+  );
+  if (!current || !episode || current.source.boardId !== origin.revisionId)
+    return board;
+  const list = await episodeList(userId, current);
+  const listed = list.status === "ready";
+  const work = await workspaceDirectorContext(
+    prisma,
+    userId,
+    evidence.workspaceId,
+    list.items.flatMap(({ assetId }) => assetId ?? [])
+  );
+  const requests = shotAssetRequests(
+    episode,
+    listed ? list.items : undefined,
+    work?.aliases
+  );
+  const warnings = board.document.cards.flatMap((card) => {
+    const wanted = new Map(
+      (card.shotSources ?? [])
+        .flatMap(
+          ({ sceneId, segmentId, shotId }) =>
+            requests.get(`${sceneId}/${segmentId}/${shotId}`) ?? []
+        )
+        // 没整理过的清单里，道具大多不用单独出图，先只提醒人和地点。
+        .filter(({ kind }) => listed || kind !== "prop")
+        .map((item) => [assetNameKey(item), item])
+    );
+    return [...wanted.values()].map((item) => ({
+      ...item,
+      cardId: card.id,
+      message: "还没有选好的图。",
+    }));
+  });
+  return {
+    ...board,
+    episodeSource: {
+      ...origin,
+      warnings,
+      ...(!listed && { assetsUnlisted: true }),
+    },
+  };
+}
+
+/** 把一集分镜变成要拍的片段。已经准备过的直接打开，不重复建。 */
+export async function prepareVideoEpisode(
+  userId: string,
+  { workspaceId, episode }: { workspaceId: string; episode: number }
+) {
+  const { source } = await readEpisodeSource(userId, workspaceId, episode);
+  if (!source.boardId || !source.version)
+    throw new WritingHttpError("这一集还没拆分镜，拆好才能拍。", 409);
+  const { projectId } = await openEpisodeWorkbench(
+    userId,
+    scopeFor(source.revisionId),
+    { expectedVersion: source.version, episodeId: String(episode) }
+  );
+  return { projectId };
+}
