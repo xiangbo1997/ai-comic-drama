@@ -2,6 +2,7 @@ import { quoteStartFrame } from "./director-first-frame";
 import { prepareDirectorCard } from "@/lib/director-preparation";
 import {
   compileMuseTaskPrompt,
+  museShotLines,
   planMuseGeneration,
 } from "@/lib/muse-task-planner";
 import {
@@ -18,6 +19,7 @@ import {
   continuityGates,
   type ContinuityGate,
 } from "@/lib/video-board-continuity";
+import { shotWordingNotes } from "@/lib/shot-wording";
 import { videoBoardInputCheck } from "@/lib/video-board-generation";
 import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
 import {
@@ -187,6 +189,15 @@ export function createVideoBoardCardPreflight(
       }
     }
     input.inputIssues = [...new Set(input.inputIssues)];
+    if (compiled) {
+      const shots = card.direction?.shots ?? [];
+      const notes = shotWordingNotes(compiled.submissionPrompt, {
+        shots: shots.length,
+        seconds,
+        spoken: shots.some((shot) => museShotLines(shot, "").length > 0),
+      });
+      if (notes.length) input.wordingNotes = notes;
+    }
 
     if (!compiled || (!input.references && !input.hasPredecessor))
       return { input, prepared: null };

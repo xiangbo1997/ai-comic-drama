@@ -35,6 +35,8 @@ export type PreflightCardInput = {
   hasPredecessor: boolean;
   inputIssues: string[];
   continuityIssues?: string[];
+  /** 写法提醒，不影响能否提交。 */
+  wordingNotes?: string[];
   modelIssue: string | null;
   capabilityIssue: string | null;
   estimatedCredits: number | null;
