@@ -1,27 +1,44 @@
-import { AssetsWorkspace } from "@/components/assets/AssetsWorkspace";
-import { AssetSetsLibrary } from "@/components/assets/AssetSetsLibrary";
+import { AssetPage } from "@/components/assets/AssetPage";
+import { AssetsHome } from "@/components/assets/AssetsHome";
+import { assetCardAction } from "@/lib/assets/authoring";
+import { ASSET_LIBRARIES } from "@/lib/assets/library";
 
 export default async function AssetsPage({
   searchParams,
 }: {
-  searchParams: Promise<{
-    assetId?: string;
-    variant?: string;
-    action?: string;
-    projectId?: string;
-    set?: string;
-  }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const params = await searchParams;
-  if (!params.assetId)
-    return <AssetSetsLibrary key={params.set} initialSet={params.set} />;
+  const values = await searchParams;
+  const read = (key: string) => {
+    const value = values[key];
+    return typeof value === "string" && value ? value : undefined;
+  };
+  const number = Number(read("episode"));
+  const episode = Number.isInteger(number) && number > 0 ? number : undefined;
+  const assetId = read("assetId");
+  const work = read("work");
+  if (assetId)
+    return (
+      <AssetPage
+        key={assetId}
+        id={assetId}
+        tab={read("tab") === "all" ? "all" : undefined}
+        work={work}
+        episode={episode}
+        variantId={read("variant")}
+        action={assetCardAction(read("action"))}
+      />
+    );
+  const set = read("set");
   return (
-    <AssetsWorkspace
-      initialAction={params.action}
-      initialVariantId={params.variant}
-      initialAssetId={params.assetId}
-      initialProjectId={params.projectId}
-      initialKind="character"
+    <AssetsHome
+      tab={read("tab") === "all" || set ? "all" : "episode"}
+      work={work}
+      episode={episode}
+      kind={ASSET_LIBRARIES.find(({ kind }) => kind === read("kind"))?.kind}
+      query={read("q")}
+      tool={set ? "sets" : read("tool")}
+      set={set}
     />
   );
 }

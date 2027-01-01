@@ -502,14 +502,19 @@ export async function judgeEpisode(
           completedAt: new Date(),
         },
       });
-    if (!submitted) throw new SourceConflictModel();
+    if (!submitted) throw new SourceConflictModel(!!d.configId);
   }
   return episodeList(userId, d);
 }
 class SourceConflictModel extends Error {
   status = 409;
-  constructor() {
-    super("请在剧本设置中选择可用的文字模型后重试。");
+  constructor(chosen: boolean) {
+    // 剧本指定的模型不自动换成别的，免得用错账号。
+    super(
+      chosen
+        ? "这部剧选的文字模型现在用不了，去剧本里换一个再来找。"
+        : "还没有能用的文字模型，去模型配置里配好再来找。"
+    );
   }
 }
 export type Choice = {

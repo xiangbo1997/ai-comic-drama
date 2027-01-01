@@ -434,23 +434,14 @@ export function AssetDetail({
                   }}
                 />
               )}
-            <h3 className="font-medium">来源与身份</h3>
-            <dl className="space-y-2 text-xs">
-              <div>
-                <dt className="text-muted-foreground">稳定身份</dt>
-                <dd className="mt-1 break-all">{asset.id}</dd>
+            {textField(asset.revision.source.quote) && (
+              <div className="space-y-1 text-sm">
+                <h3 className="font-medium">剧本里是这么写的</h3>
+                <p className="text-muted-foreground break-words">
+                  {textField(asset.revision.source.quote)}
+                </p>
               </div>
-              <div>
-                <dt className="text-muted-foreground">当前设定版本</dt>
-                <dd className="mt-1 break-all">{asset.currentRevisionId}</dd>
-              </div>
-            </dl>
-            <pre className="bg-secondary max-h-80 overflow-auto rounded-lg p-3 text-xs break-words whitespace-pre-wrap">
-              {JSON.stringify(asset.revision.source, null, 2)}
-            </pre>
-            <p className="text-muted-foreground text-xs">
-              原文来源与创作补充分别保留。文字设定不代表图片已生成或已审核。
-            </p>
+            )}
             <AssetCopy asset={asset} disabled={dirty || saving} />
           </aside>
         </div>
@@ -723,9 +714,6 @@ export function AssetDetail({
                   );
                 })}
               </div>
-              <p className="text-muted-foreground text-xs break-all">
-                设定指纹 {r.contentHash}
-              </p>
             </section>
           ))}
         </div>

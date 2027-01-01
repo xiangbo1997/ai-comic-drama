@@ -7,6 +7,7 @@ import { defaultWritingSettings } from "@/lib/screenplay/contracts";
 import { judgeEpisode } from "@/services/assets/episode-list";
 import {
   makeEpisodeImages,
+  openEpisodeItems,
   quoteEpisodeImages,
   readEpisodeAssets,
 } from "@/services/assets/episode-make";
@@ -165,6 +166,7 @@ it("缺的一次报价，同意后建档出图，重复确认不多花；挑图�
     })
   ).toBe(2);
 
+  // 模型没写成外观时用小传和原文，照样能出图。
   let { list, assets } = await readEpisodeAssets(userId, target);
   const mother = assets.find(({ name }) => name === "母亲")!;
   expect(mother.revision.definition.description).toContain("头发花白");
@@ -241,4 +243,28 @@ it("积分不够不提交；Agent 改样子、换声音用的是同一份素材"
     number: 2,
     definition: { description: "六十多岁，齐耳短发，手上有旧烫伤。" },
   });
+});
+
+it("找出来以后按剧本和小传写好外观，原句另外留着", async () => {
+  const { userId, target } = await setup();
+  const look =
+    "女，六十多岁，圆脸，头发花白，齐耳短发，穿藏蓝色旧棉袄，左手背有旧烫伤。";
+  model.mockReset();
+  model.mockResolvedValue(
+    JSON.stringify({
+      items: [
+        { id: "character:母亲", look },
+        { id: "character:别人", look },
+      ],
+    })
+  );
+  const { assets } = await openEpisodeItems(userId, target);
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(model.mock.calls[0])).toContain("旧烫伤");
+  const of = (name: string) => assets.find((asset) => asset.name === name)!;
+  expect(of("母亲").revision.definition.description).toBe(look);
+  expect(of("母亲").revision.source).toMatchObject({
+    quote: expect.stringContaining("母亲"),
+  });
+  expect(of("儿子").revision.definition.description).toContain("儿子");
 });

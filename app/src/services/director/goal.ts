@@ -756,7 +756,7 @@ async function makeImagesOnly(
           label: `把第 ${first} 集做到成片`,
           message: stepMessage("film", first),
         },
-        { label: "换图", href: "/asset-creation" },
+        { label: "换图", href: "/assets" },
         ...followUp(goal, draft),
       ],
     });

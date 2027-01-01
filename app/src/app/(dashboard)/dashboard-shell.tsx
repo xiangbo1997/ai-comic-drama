@@ -9,7 +9,6 @@ import {
   BookOpen,
   Bot,
   PanelsTopLeft,
-  Box,
   Users,
 } from "lucide-react";
 import { UserMenu } from "@/components/user-menu";
@@ -17,17 +16,11 @@ import { CreditsDisplay } from "@/components/credits-display";
 
 const navItems = [
   { href: "/creation-agent", label: "Agent 创作", short: "创作", icon: Bot },
-  { href: "/screenplays", label: "剧本撰写", short: "剧本", icon: BookOpen },
-  {
-    href: "/storyboards",
-    label: "时间分镜",
-    short: "分镜",
-    icon: PanelsTopLeft,
-  },
-  { href: "/asset-creation", label: "素材制作", short: "素材", icon: Users },
-  { href: "/assets", label: "资产库", short: "资产库", icon: Box },
-  { href: "/video-generation", label: "视频生成", short: "视频", icon: Film },
-  { href: "/video-edit", label: "视频剪辑", short: "剪辑", icon: Scissors },
+  { href: "/screenplays", label: "剧本", short: "剧本", icon: BookOpen },
+  { href: "/storyboards", label: "分镜", short: "分镜", icon: PanelsTopLeft },
+  { href: "/assets", label: "素材", short: "素材", icon: Users },
+  { href: "/video-generation", label: "视频", short: "视频", icon: Film },
+  { href: "/video-edit", label: "剪辑", short: "剪辑", icon: Scissors },
 ];
 
 export default function DashboardShell({
@@ -75,7 +68,8 @@ export default function DashboardShell({
   const isCurrent = (href: string) =>
     pathname === href ||
     pathname.startsWith(`${href}/`) ||
-    (href === "/assets" && pathname.startsWith("/characters")) ||
+    (href === "/assets" &&
+      /^\/(?:characters|asset-creation)(?:\/|$)/.test(pathname)) ||
     (href === "/video-edit" &&
       /^\/editor\/[^/]+\/video-edit$/.test(pathname)) ||
     (href === "/video-generation" && /^\/editor\/[^/]+$/.test(pathname));

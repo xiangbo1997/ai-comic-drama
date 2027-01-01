@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ListChecks, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import {
   treatments,
   imageMethod,
@@ -14,43 +14,6 @@ import { Button } from "@/components/ui/button";
 
 const endpoint = "/api/assets/episode-list";
 type Target = { workspaceId: string; episode: number };
-export function ChooseEpisode() {
-  const query = useQuery({
-    queryKey: ["asset-episodes"],
-    queryFn: () => assetRequest<(Target & { title: string })[]>(endpoint),
-    retry: false,
-  });
-  const [index, pick] = useState("");
-  const selected = index !== "" ? query.data?.[Number(index)] : undefined;
-  if (!query.data?.length) return null;
-  return (
-    <div className="space-y-3">
-      <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
-        <ListChecks size={16} />
-        分集资产清单
-        <select
-          className={ASSET_INPUT + " max-w-sm"}
-          value={index}
-          onChange={(e) => pick(e.target.value)}
-        >
-          <option value="">选择作品和集数</option>
-          {query.data.map((t, i) => (
-            <option key={t.workspaceId + "-" + t.episode} value={i}>
-              {t.title} · 第 {t.episode} 集
-            </option>
-          ))}
-        </select>
-      </label>
-      {selected && (
-        <EpisodeListPanel
-          key={index}
-          workspaceId={selected.workspaceId}
-          episode={selected.episode}
-        />
-      )}
-    </div>
-  );
-}
 export function EpisodeListPanel({
   workspaceId,
   episode,

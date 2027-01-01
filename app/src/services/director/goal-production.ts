@@ -1116,6 +1116,9 @@ async function readyImages(
         .filter((a) => PROFILE_KINDS.includes(a.kind) && !a.stale)
         .map((a) => a.text)
         .join("\n"),
+      script:
+        draft.artifacts.find((a) => a.revisionId === source.revisionId)?.text ??
+        "",
       items: wanted(),
     });
     list = await listOf(item.userId, draft.id, source.episode);

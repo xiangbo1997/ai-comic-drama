@@ -33,15 +33,16 @@ export type ImageQuote = {
 type Target = { workspaceId: string; episode: number };
 
 /** 这一集的清单，和每一样现有的图。 */
-export async function readEpisodeAssets(
-  userId: string,
-  { workspaceId, episode }: Target
-): Promise<EpisodeAssets> {
+export const readEpisodeAssets = async (userId: string, target: Target) =>
+  (await load(userId, target)).view;
+
+async function load(userId: string, { workspaceId, episode }: Target) {
   const source = await readEpisodeSource(userId, workspaceId, episode);
   const list = await episodeList(userId, source);
   const ids = list.items.flatMap(({ assetId }) => assetId ?? []);
   const { items } = await readAssetsByIds(userId, undefined, ids);
-  return { list, assets: items };
+  const view: EpisodeAssets = { list, assets: items };
+  return { view, text: source.text };
 }
 
 async function prepare(
@@ -49,7 +50,10 @@ async function prepare(
   target: Target,
   only: string[] | undefined
 ) {
-  const { list, assets } = await readEpisodeAssets(userId, target);
+  const {
+    view: { list, assets },
+    text,
+  } = await load(userId, target);
   if (list.status !== "ready")
     throw new AssetStoreError("先找出这一集要准备的，再出图。", 409);
   const byId = new Map(assets.map((asset) => [asset.id, asset]));
@@ -111,15 +115,61 @@ async function prepare(
   };
   return {
     list,
+    text,
     picked,
     hashes,
     quote,
     configId,
     style: VISUAL_STYLES.find(({ value }) => value === style)?.label ?? style,
-    runId: work.operationId.startsWith("creation:")
-      ? work.operationId.slice(9)
-      : undefined,
+    runId: runOf(work.operationId),
   };
+}
+
+async function openItems(
+  userId: string,
+  target: Target,
+  {
+    text,
+    runId,
+    items,
+  }: { text: string; runId?: string; items: EpisodeList["items"] }
+) {
+  const profile = await prisma.writingArtifact.findMany({
+    where: {
+      workspaceId: target.workspaceId,
+      kind: { in: PROFILE_KINDS },
+      stale: false,
+      workspace: { userId },
+    },
+    select: { currentRevision: { select: { text: true } } },
+  });
+  return openListRecords(userId, {
+    ...target,
+    runId,
+    profile: profile
+      .flatMap(({ currentRevision }) => currentRevision?.text ?? [])
+      .join("\n"),
+    script: text,
+    items,
+  });
+}
+
+const runOf = (operationId: string) =>
+  operationId.startsWith("creation:") ? operationId.slice(9) : undefined;
+
+/** 给要出图的先写好样子、配好声音，作者看过再决定出图。不花积分。 */
+export async function openEpisodeItems(userId: string, target: Target) {
+  const { view, text } = await load(userId, target);
+  const items = view.list.items.filter(
+    (item) => needsImage(item) && !item.assetId
+  );
+  if (view.list.status !== "ready" || !items.length) return view;
+  const { operationId } = await prisma.writingWorkspace.findFirstOrThrow({
+    where: { id: target.workspaceId, userId },
+    select: { operationId: true },
+  });
+  await openItems(userId, target, { text, runId: runOf(operationId), items });
+  return readEpisodeAssets(userId, target);
 }
 
 /** 先报价，不花积分。不指定时给所有缺图的报，指定时可以重画。 */
@@ -135,11 +185,8 @@ export async function makeEpisodeImages(
   target: Target,
   input: { token: string; operationId: string; only?: string[] }
 ) {
-  const { list, picked, hashes, quote, configId, style, runId } = await prepare(
-    userId,
-    target,
-    input.only
-  );
+  const { list, text, picked, hashes, quote, configId, style, runId } =
+    await prepare(userId, target, input.only);
   if (quote.token !== input.token)
     throw new AssetStoreError("清单、价格或模型变了，请重新报价。", 409);
   if (quote.credits < quote.total)
@@ -147,23 +194,7 @@ export async function makeEpisodeImages(
       `要花 ${quote.total} 积分，现在只有 ${quote.credits} 积分。还没有提交，也没有扣积分。`,
       402
     );
-  const profile = await prisma.writingArtifact.findMany({
-    where: {
-      workspaceId: target.workspaceId,
-      kind: { in: PROFILE_KINDS },
-      stale: false,
-      workspace: { userId },
-    },
-    select: { currentRevision: { select: { text: true } } },
-  });
-  const ids = await openListRecords(userId, {
-    ...target,
-    runId,
-    profile: profile
-      .flatMap(({ currentRevision }) => currentRevision?.text ?? [])
-      .join("\n"),
-    items: picked,
-  });
+  const ids = await openItems(userId, target, { text, runId, items: picked });
   const queued: string[] = [];
   const failures: { name: string; error: string }[] = [];
   for (const item of picked)

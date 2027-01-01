@@ -1,5 +1,6 @@
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { assetVariantScope } from "@/lib/assets/authoring";
+import { withLook } from "@/lib/assets/definition";
 import { baseVariant, candidateImages } from "@/lib/assets/episode-progress";
 import type { AssetSnapshot } from "@/lib/assets/types";
 import { checkTextSafety } from "@/lib/content-safety";
@@ -89,7 +90,7 @@ export async function rewriteAssetLook(
   return reviseAsset(userId, asset.id, {
     name: asset.name,
     expectedVersion: asset.version,
-    definition: { ...definition, displayText: description, description },
+    definition: withLook(definition, description),
     source,
   });
 }

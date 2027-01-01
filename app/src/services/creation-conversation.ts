@@ -10299,7 +10299,7 @@ async function assetNodes(
       ...(mediaId && {
         image: "/api/asset-media/" + encodeURIComponent(mediaId) + "/content",
       }),
-      href: `/asset-creation?assetId=${asset.id}&kind=${asset.kind}`,
+      href: `/assets?assetId=${asset.id}`,
       dependsOn: [sharedIds?.has(asset.id) ? "full-script" : "script"],
     });
   }

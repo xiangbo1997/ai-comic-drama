@@ -33,6 +33,7 @@ type View = {
 const api = "/api/creation-agent/conversation";
 export function ScreenplayDirectorPanel({
   workspaceId,
+  assets = false,
   storyboard,
   script,
   episode,
@@ -49,6 +50,8 @@ export function ScreenplayDirectorPanel({
   raised = false,
 }: {
   workspaceId: string;
+  /** 在素材页里用。 */
+  assets?: boolean;
   storyboard?: {
     selection: BoardSelection;
     /** 没发成功时，把上次选中的镜头选回来。 */
@@ -205,9 +208,11 @@ export function ScreenplayDirectorPanel({
       setBusy(false);
     }
   };
+  const title = assets ? "素材导演" : storyboard ? "分镜导演" : "剧本导演";
   const approval = last?.receipt?.writingApproval;
   const label =
     storyboard?.label ??
+    (assets && episode ? `正在看第 ${episode} 集的素材` : undefined) ??
     (selection
       ? "第 " + selection.episode + " 集 · 第 " + selection.scene + " 场"
       : "选择一场或在正文划选几行");
@@ -226,12 +231,10 @@ export function ScreenplayDirectorPanel({
           ? "导演已关闭"
           : selection
             ? "修改第 " + selection.scene + " 场"
-            : storyboard
-              ? "分镜导演"
-              : "剧本导演"}
+            : title}
       </button>
       <aside
-        aria-label={storyboard ? "分镜导演" : "剧本导演"}
+        aria-label={title}
         className={
           (open ? "fixed inset-x-2 bottom-2 z-40 shadow-2xl " : "hidden ") +
           " bg-card border-border " +
@@ -245,7 +248,7 @@ export function ScreenplayDirectorPanel({
       >
         <header className="border-border flex items-center gap-2 border-b p-4">
           <Clapperboard className="text-primary" size={19} />
-          <strong>{storyboard ? "分镜导演" : "剧本导演"}</strong>
+          <strong>{title}</strong>
           <span className="text-muted-foreground ml-auto text-xs">
             {view?.disabled
               ? "已关闭"
@@ -282,9 +285,11 @@ export function ScreenplayDirectorPanel({
                 ? "正在读取对话…"
                 : !turns.length && (
                     <p className="text-muted-foreground">
-                      {storyboard
-                        ? "选择一镜、连续几镜或整场，告诉我想怎么改。也可以直接说场号和镜号。"
-                        : "可以讨论剧情，也可以选中一场，告诉我想怎么改。"}
+                      {assets
+                        ? "告诉我想改哪个人物、场景或道具，比如“把妈妈改成短发”“儿子换个年轻的声音”“这一集还缺什么图”。"
+                        : storyboard
+                          ? "选择一镜、连续几镜或整场，告诉我想怎么改。也可以直接说场号和镜号。"
+                          : "可以讨论剧情，也可以选中一场，告诉我想怎么改。"}
                     </p>
                   )}
               {turns.map((t) => (
@@ -317,15 +322,30 @@ export function ScreenplayDirectorPanel({
                       }}
                     />
                   )}
-                  {storyboard &&
-                    t.receipt?.suggestions?.map(
-                      (s) =>
-                        "href" in s && (
+                  {(storyboard || assets) && (
+                    <div className="flex flex-wrap gap-2">
+                      {t.receipt?.suggestions?.map((s) =>
+                        "href" in s ? (
                           <a className="underline" key={s.label} href={s.href}>
                             {s.label}
                           </a>
+                        ) : (
+                          assets &&
+                          t.id === last?.id && (
+                            <button
+                              key={s.label}
+                              type="button"
+                              className="border-border hover:bg-secondary min-h-9 rounded-lg border px-3 disabled:opacity-50"
+                              disabled={disabled}
+                              onClick={() => void send(s.message)}
+                            >
+                              {s.label}
+                            </button>
+                          )
                         )
-                    )}
+                      )}
+                    </div>
+                  )}
                   {t.receipt?.sceneEdit && (
                     <SceneEditCard
                       edit={t.receipt.sceneEdit}

@@ -1,11 +1,8 @@
 "use client";
 
-import { ChooseEpisode } from "./EpisodeListPanel";
-import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { ASSET_LIBRARIES, assetLibraryHref } from "@/lib/assets/library";
 import { assetSetVoice, type AssetSet } from "@/lib/assets/sets";
 import {
   ASSET_INPUT,
@@ -39,21 +36,7 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
   );
 
   return (
-    <div className="container mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">资产库</h1>
-        <Button asChild variant="outline">
-          <Link href="/asset-creation">资产制作</Link>
-        </Button>
-      </header>
-      <ChooseEpisode />
-      <nav aria-label="单项资产子库" className="flex flex-wrap gap-2">
-        {ASSET_LIBRARIES.map(({ kind, label }) => (
-          <Button key={kind} asChild variant="outline">
-            <Link href={assetLibraryHref(kind)}>{label}</Link>
-          </Button>
-        ))}
-      </nav>
+    <section aria-label="素材套装">
       <div className="grid gap-4 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2.5fr)]">
         <section className={`${ASSET_PANEL} min-w-0 space-y-3`}>
           <h2 className="text-lg font-semibold">资产套装</h2>
@@ -174,6 +157,6 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
           </section>
         )}
       </div>
-    </div>
+    </section>
   );
 }

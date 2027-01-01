@@ -1,6 +1,5 @@
 import CharacterLibrary from "../../characters/CharacterLibrary";
-import { notFound } from "next/navigation";
-import { AssetsWorkspace } from "@/components/assets/AssetsWorkspace";
+import { notFound, redirect } from "next/navigation";
 import { ASSET_LIBRARIES } from "@/lib/assets/library";
 
 export default async function AssetLibraryPage({
@@ -20,24 +19,16 @@ export default async function AssetLibraryPage({
   const { library } = await params;
   const kind = ASSET_LIBRARIES.find((entry) => entry.slug === library)?.kind;
   if (!kind) notFound();
-  const query = await searchParams;
-  if (kind === "character" && !query.assetId && query.view !== "looks") {
-    return (
-      <CharacterLibrary
-        initialSearch={query.q}
-        initialProjectId={query.projectId}
-      />
-    );
-  }
-  return (
-    <AssetsWorkspace
-      key={kind}
-      initialKind={kind}
-      initialAction={query.action}
-      initialVariantId={query.variant}
-      initialAssetId={query.assetId}
-      initialProjectId={query.projectId}
-      initialSearch={query.q}
-    />
+  const { assetId, projectId, variant, action, q } = await searchParams;
+  // 带着作品来挑旧角色的，仍在原来的页面里加入作品。
+  if (kind === "character" && projectId && !assetId)
+    return <CharacterLibrary initialSearch={q} initialProjectId={projectId} />;
+  const query = new URLSearchParams(
+    Object.entries(
+      assetId
+        ? { tab: "all", assetId, variant, action }
+        : { tab: "all", kind, q }
+    ).filter((entry): entry is [string, string] => !!entry[1])
   );
+  redirect(`/assets?${query}`);
 }

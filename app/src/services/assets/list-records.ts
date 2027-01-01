@@ -10,13 +10,14 @@ import {
 } from "@/lib/voice-casting";
 import type { AssetKind } from "@/lib/assets/types";
 import { readAssetVoice } from "@/lib/assets/voice";
+import { designLooks } from "./looks";
 import { createAssetRecord } from "./store";
 
 type Listed = EpisodeList["items"][number];
 /** 人物小传和场景说明写在这些前期资料里。 */
 export const PROFILE_KINDS = ["idea", "plan", "skeleton"];
 
-const about = (profile: string, name: string) =>
+const mentions = (profile: string, name: string) =>
   profile
     .split(/[\n。]/u)
     .map((line) => line.replace(/^[#\-*\s]+/u, "").trim())
@@ -25,7 +26,7 @@ const about = (profile: string, name: string) =>
 
 /** 小传写成“沈桂兰，六十多岁”时，改成能认出性别年龄的写法。 */
 function ownLine(name: string, profile: string) {
-  const line = about(profile, name)[0] ?? "";
+  const line = mentions(profile, name)[0] ?? "";
   const rest = line.slice(line.indexOf(name) + name.length);
   return rest ? `${name}：${rest.replace(/^[：:，,\s（(]+/u, "")}` : "";
 }
@@ -41,6 +42,7 @@ export async function openListRecords(
     episode,
     runId,
     profile,
+    script,
     items,
   }: {
     workspaceId: string;
@@ -48,6 +50,8 @@ export async function openListRecords(
     runId?: string;
     /** 前期资料的全文。 */
     profile: string;
+    /** 这一集的正文。作者自己加的没有引文，从这里找写到它的句子。 */
+    script: string;
     items: Listed[];
   }
 ) {
@@ -58,18 +62,40 @@ export async function openListRecords(
     else fresh.push(entry);
   const key = (entry: Listed) =>
     `episode-item:${workspaceId}:${stableHash(entry.id)}`;
+  const evidence = new Map(
+    fresh.map((entry) => {
+      const quotes = entry.appearances.length
+        ? entry.appearances.map(({ quote }) => quote.trim())
+        : mentions(script, entry.name);
+      // 小传和场景说明比单句台词更适合用来出图。
+      const facts =
+        [
+          ...new Set([
+            ...mentions(profile, entry.name),
+            ...quotes,
+            ...(entry.manual ? [] : [entry.reason]),
+          ]),
+        ]
+          .filter(Boolean)
+          .join("。")
+          .slice(0, 900) || entry.name;
+      return [entry.id, { facts, quote: quotes[0] }];
+    })
+  );
+  const looks = await designLooks(userId, {
+    profile,
+    script,
+    items: fresh.map(({ id, name, kind }) => ({
+      id,
+      name,
+      kind,
+      facts: evidence.get(id)!.facts,
+    })),
+    existing: fresh.length ? await castLooks(userId, workspaceId) : [],
+  });
   for (const entry of fresh) {
-    // 小传和场景说明比单句台词更适合用来出图。
-    const description = [
-      ...new Set([
-        ...about(profile, entry.name),
-        ...entry.appearances.map(({ quote }) => quote.trim()),
-        entry.reason,
-      ]),
-    ]
-      .filter(Boolean)
-      .join("。")
-      .slice(0, 900);
+    const { facts, quote } = evidence.get(entry.id)!;
+    const description = looks.get(entry.id) ?? facts;
     // 删掉过的档案不再复活，另建一份。
     const removed = await prisma.libraryAsset.count({
       where: {
@@ -85,14 +111,14 @@ export async function openListRecords(
           kind: entry.kind as AssetKind,
           name: entry.name,
           operationId,
-          definition: { displayText: description, description },
+          definition: { description },
           source: {
             kind: runId ? "creation_agent" : "episode_list",
             ...(runId && { runId }),
             workspaceId,
             episode,
             listed: entry.id,
-            ...(entry.appearances[0] && { quote: entry.appearances[0].quote }),
+            ...(quote && { quote }),
           },
         })
       )
@@ -121,6 +147,34 @@ export async function openListRecords(
     )
   );
   return ids;
+}
+
+/** 这部作品已有角色的样子。 */
+async function castLooks(userId: string, workspaceId: string) {
+  const cast = await prisma.libraryAsset.findMany({
+    where: {
+      userId,
+      kind: "character",
+      deletedAt: null,
+      revisions: {
+        some: { source: { path: ["workspaceId"], equals: workspaceId } },
+      },
+    },
+    select: {
+      name: true,
+      revisions: {
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: { definition: true },
+      },
+    },
+    take: 20,
+  });
+  return cast.flatMap(({ name, revisions: [latest] }) => {
+    const look = (latest?.definition as { description?: unknown } | null)
+      ?.description;
+    return typeof look === "string" ? [{ name, look }] : [];
+  });
 }
 
 /** 新角色配一个这部作品里没人用的声音。作者选过的不动。 */

@@ -311,6 +311,8 @@ export async function listAssets(
     kind?: AssetKind;
     projectId?: string;
     projectWorkspace?: boolean;
+    /** 只看为这部作品准备的。 */
+    workspaceId?: string;
     query?: string;
     q?: string;
     page?: number;
@@ -324,6 +326,15 @@ export async function listAssets(
     userId,
     deletedAt: null,
     ...(filter.kind ? { kind: filter.kind } : {}),
+    ...(filter.workspaceId
+      ? {
+          revisions: {
+            some: {
+              source: { path: ["workspaceId"], equals: filter.workspaceId },
+            },
+          },
+        }
+      : {}),
     ...(filter.query || filter.q
       ? { name: { contains: filter.query || filter.q, mode: "insensitive" } }
       : {}),
