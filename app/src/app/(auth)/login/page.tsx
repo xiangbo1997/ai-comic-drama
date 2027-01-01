@@ -6,6 +6,17 @@ import { useState, useEffect, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { Gift, Loader2, Mail, Lock, ShieldAlert, User } from "lucide-react";
 
+/**
+ * 首次打开网站时，读取登录状态的请求可能晚于登录校验码返回，把校验码换掉，
+ * 账号密码正确也会登录失败。这种失败和密码无关，换新校验码再登录一次。
+ */
+async function signInWithPassword(email: string, password: string) {
+  const attempt = () =>
+    signIn("credentials", { email, password, redirect: false });
+  const result = await attempt();
+  return result?.error === "MissingCSRF" ? attempt() : result;
+}
+
 function LoginContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -115,11 +126,7 @@ function LoginContent() {
         }
 
         // 注册成功后自动登录
-        const result = await signIn("credentials", {
-          email,
-          password,
-          redirect: false,
-        });
+        const result = await signInWithPassword(email, password);
 
         if (result?.error) {
           setError("登录失败，请重试");
@@ -130,11 +137,7 @@ function LoginContent() {
         router.push(redirectTarget);
       } else {
         // 登录
-        const result = await signIn("credentials", {
-          email,
-          password,
-          redirect: false,
-        });
+        const result = await signInWithPassword(email, password);
 
         if (result?.error) {
           setError("邮箱或密码错误");

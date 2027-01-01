@@ -37,6 +37,12 @@ async function fillWhenReady(
 }
 
 test("首页说一句故事就能开始，注册后内容还在", async ({ page }) => {
+  // 首次访问时登录校验码可能被同时进行的请求换掉，注册后仍要能自动登录。
+  await page.route(
+    "**/api/auth/csrf",
+    (route) => route.fulfill({ json: { csrfToken: "stale" } }),
+    { times: 1 }
+  );
   await page.goto("/");
   await expect(
     page.getByRole("heading", { name: "说一个故事， 做成一集漫剧" })
