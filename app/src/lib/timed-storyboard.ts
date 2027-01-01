@@ -592,7 +592,11 @@ export function parseTraditionalScript(source: string): {
       return;
     }
     const speech = text.match(/^([^：:△\n]{1,64})[：:]\s*(.+)$/);
-    if (speech) {
+    // 冒号前已经是一整句话时，它是叙述，不是说话人的名字。
+    if (
+      speech &&
+      !/[。！？!?；;]|，.{6,}/u.test(speech[1].replace(/[（(【\[].*$/u, ""))
+    ) {
       current.lines.push({
         line: index + 1,
         text: speech[2],
@@ -733,7 +737,9 @@ function speechParts(
 }
 
 function visualActionParts(text: string): string[] {
-  return text.match(/[^。！？]+[。！？]*|[。！？]+/g) ?? [text];
+  return (
+    text.match(/[^。！？]+[。！？]*[”’」』"]?|[。！？]+[”’」』"]?/g) ?? [text]
+  );
 }
 
 export function timedDurationWarning(
@@ -743,7 +749,7 @@ export function timedDurationWarning(
   if (durationMs > maxSec * 1000)
     return `分镜估时 ${durationMs / 1000} 秒，超出目标上限 ${(durationMs - maxSec * 1000) / 1000} 秒。`;
   if (durationMs < minSec * 1000)
-    return `分镜估时 ${durationMs / 1000} 秒，低于目标下限 ${(minSec * 1000 - durationMs) / 1000} 秒。`;
+    return `分镜估时 ${durationMs / 1000} 秒，比目标下限少 ${(minSec * 1000 - durationMs) / 1000} 秒。`;
   return undefined;
 }
 
@@ -874,7 +880,8 @@ export function buildTimedEpisode(
       }
       const offscreen =
         spoken && /电话|画外|旁白|OS|VO/iu.test(line.speaker ?? "");
-      const changeSpeaker = spoken && line.speaker !== previousSpeaker;
+      const actor = line.speaker?.replace(/[（(].*$/u, "").trim();
+      const changeSpeaker = spoken && actor !== previousSpeaker;
       const shotSize = spoken
         ? offscreen
           ? "听者近景"
@@ -886,8 +893,8 @@ export function buildTimedEpisode(
           : "场景建立";
       const framing =
         options.aspect === "9:16"
-          ? "竖屏，保留主体与字幕安全区"
-          : "横屏，保留人物关系与动作空间";
+          ? "竖屏，人物居中，下方给字幕留空"
+          : "横屏，看得清人物之间的位置";
       const focus =
         options.skill === "commerce_story"
           ? "商品与操作区域可读"
@@ -896,8 +903,13 @@ export function buildTimedEpisode(
             : options.route === "family_business"
               ? "对话关系与权责道具可读"
               : framing;
+      const others = characters.filter((name) => name !== actor);
+      const listener =
+        others.length === 1
+          ? others[0]
+          : others.find((name) => name === previousSpeaker);
       const visual = spoken
-        ? `${offscreen ? "保持发声者画外，画面给听者或已建立场景" : `以${line.speaker}为说话主体`}。${focus}。`
+        ? `${offscreen ? "画面给正在听的人，说话的人不出现" : `${actor}${listener ? `对${listener}` : ""}说话，看清表情和口型`}。${focus}。`
         : part;
       open.shots.push({
         id: `${scene.id}/S${++shotIndex}`,
@@ -927,7 +939,7 @@ export function buildTimedEpisode(
       cursor += duration;
       open.endMs = cursor;
       if (!spoken) lastAction = part;
-      if (spoken) previousSpeaker = line.speaker ?? "";
+      if (spoken) previousSpeaker = actor ?? "";
     }
     return {
       id: scene.id,
@@ -1038,6 +1050,64 @@ function csvTime(text: string) {
   if (!/^\d+(?:\.\d{1,3})?$/.test(text))
     throw new Error("分镜表时间须为以秒计的非负数字");
   return Math.round(Number(text) * 1000);
+}
+
+const csvCell = (value: string | number) =>
+  /[",\n\r]/.test(String(value))
+    ? `"${String(value).replace(/"/g, '""')}"`
+    : String(value);
+/** 开头的标记让 Excel 按中文读取。 */
+const csvText = (rows: Array<Array<string | number>>) =>
+  `\ufeff${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
+
+/** 分镜表格，列名和上传时认的一致，改完可以再传回来。 */
+export function boardTableCsv(boards: TimedEpisode[]) {
+  return csvText([
+    [
+      "集",
+      "场次",
+      "场景",
+      "开始",
+      "结束",
+      "景别",
+      "运镜",
+      "光线",
+      "画面",
+      "说话人",
+      "台词",
+    ],
+    ...boards.flatMap((board) =>
+      board.scenes.flatMap((scene) =>
+        scene.segments.flatMap(({ shots }) =>
+          shots.map((shot) => [
+            board.episodeId,
+            scene.id,
+            scene.location,
+            shot.startMs / 1000,
+            shot.endMs / 1000,
+            shot.shotSize ?? "",
+            shot.camera === "static" ? "固定机位" : (shot.camera ?? ""),
+            shot.lighting ?? "",
+            shot.visual,
+            shot.dialogue ? (shot.speaker ?? "") : "",
+            shot.dialogue ?? "",
+          ])
+        )
+      )
+    ),
+  ]);
+}
+
+/** 要准备的人物、场景、道具和声音，一行一样。 */
+export function timedAssetsCsv(boards: TimedEpisode[]) {
+  return csvText([
+    ["类型", "名称", "出现在哪几场"],
+    ...exportTimedAssets(boards).map(({ kind, name, scenes }) => [
+      kind,
+      name,
+      scenes.join("、"),
+    ]),
+  ]);
 }
 
 export function parseBoardTable(raw: string): TimedEpisode[] {
@@ -1167,6 +1237,15 @@ export function planFromStoryboard(
   ].join("\n\n");
 }
 
+/** 给作者看的时长，例如“1 分 20 秒”。 */
+export function spokenTime(ms: number) {
+  const total = Math.round(ms / 1000);
+  const rest = total % 60;
+  return total < 60
+    ? `${total} 秒`
+    : `${Math.floor(total / 60)} 分${rest ? ` ${rest} 秒` : "钟"}`;
+}
+
 export function storyboardTime(ms: number) {
   const minutes = Math.floor(ms / 60000);
   const seconds = ((ms % 60000) / 1000).toFixed(3).replace(/\.?0+$/, "");
@@ -1247,7 +1326,13 @@ export function timedEpisodeText(board: TimedEpisode) {
   const line = (shot: TimedShot) =>
     [
       `${storyboardTime(shot.startMs)}–${storyboardTime(shot.endMs)}  ${shot.id}${shot.sourceLine ? ` · 原文第 ${shot.sourceLine} 行` : ""}`,
-      [shot.shotSize, shot.camera, shot.lighting].filter(Boolean).join(" · "),
+      [
+        shot.shotSize,
+        shot.camera === "static" ? "固定机位" : shot.camera,
+        shot.lighting,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       timedShotDirectionVisual(shot),
       shot.direction &&
         `导演意图 ${shot.direction.intent} · 景别理由 ${shot.direction.framingReason}\n主体动作 ${shot.direction.performance}`,

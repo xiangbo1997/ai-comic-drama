@@ -127,7 +127,14 @@ for (const width of [375, 1366])
     });
     await page.goto("/screenplay-storyboard.html?scope=board%3Dbatch");
 
-    await page.getByText("历史版本", { exact: true }).click();
+    const openTool = async (name: RegExp) => {
+      await page.getByRole("button", { name: "更多", exact: true }).click();
+      await page
+        .getByRole("navigation", { name: "更多功能" })
+        .getByRole("button", { name })
+        .click();
+    };
+    await openTool(/^历史版本/);
     const compare = page.getByRole("region", { name: "版本对比" });
     await expect(compare.getByText("旧画面")).toBeVisible();
     await expect(compare.getByLabel("对比前")).toHaveValue("1");
@@ -138,12 +145,10 @@ for (const width of [375, 1366])
       path: `test-results/storyboard-compare-${width}.png`,
       fullPage: true,
     });
-    await page.getByText("历史版本", { exact: true }).click();
-
-    await page.getByText("AI 导演细化多集").click();
+    await openTool(/^一次做多集/);
     const locked = page.getByRole("checkbox", { name: /第2集/ });
     await expect(locked).toBeDisabled();
-    const submit = page.getByRole("button", { name: "细化所选 2 集" });
+    const submit = page.getByRole("button", { name: "让导演做这 2 集" });
     await submit.click();
     await expect(page.getByRole("alert")).toHaveText(
       "该工作区已有整批导演正在执行。"
@@ -160,11 +165,11 @@ for (const width of [375, 1366])
 
     // 刷新后仍能看到进度。
     await page.reload();
-    await page.getByText(/AI 导演细化多集/).click();
+    await openTool(/^一次做多集/);
     await progress.getByRole("button", { name: "停止后续生成" }).click();
     await expect(progress.getByText(/余额不足/)).toBeVisible();
     const review = progress.getByRole("button", {
-      name: "查看整批候选（1）",
+      name: "看新分镜（1 集）",
     });
     await expect(review).toBeEnabled();
     await page.screenshot({
@@ -177,10 +182,11 @@ for (const width of [375, 1366])
       )
     ).toBe(true);
     await review.click();
-    const candidate = page.getByRole("region", { name: "分镜候选" });
+    const candidate = page.getByRole("region", { name: "新分镜" });
     await expect(candidate).toBeFocused();
-    await expect(candidate).toContainText("候选分镜 · 1 集");
-    await candidate.getByRole("button", { name: "关闭候选" }).click();
+    await expect(candidate).toContainText("第1场第1镜");
+    await page.getByRole("button", { name: "不换", exact: true }).click();
+    await openTool(/^一次做多集/);
     await progress.getByRole("button", { name: "继续未完成的集" }).click();
     await expect(progress.getByText("正在生成")).toBeVisible();
     expect(posts.at(-1)).toMatchObject({ command: "resume", batchId: "b1" });

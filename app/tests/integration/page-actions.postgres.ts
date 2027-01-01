@@ -6,10 +6,20 @@ import {
   readCreationConversation,
   submitCreationTurn,
 } from "@/services/creation-conversation";
+import { readWritingScriptFile } from "@/lib/screenplay/script-file";
 import {
+  importWritingScript,
   readWritingWorkspace,
   updateWritingWorkspace,
 } from "@/services/screenplay/store";
+import {
+  buildTimedEpisode,
+  storyboardSource,
+  timedDocumentSchema,
+} from "@/lib/timed-storyboard";
+import { prepareScreenplayStoryboard } from "@/services/screenplay/storyboard";
+import { latest, save } from "@/services/storyboard/versions";
+import { storyboardWorks } from "@/services/storyboard/works";
 import { closeDirectorLeftovers } from "./director-leftovers";
 
 const model = vi.hoisted(() => ({
@@ -176,4 +186,140 @@ it("下载给链接，没检查过的不能定稿，检查会排一个任务", a
     "failed"
   );
   expect(busy.text).toContain("暂停");
+});
+
+it("分镜页的设置、锁镜、检查、退回和下载，Agent 用的是同一份分镜", async () => {
+  const { userId, id, say, state } = await setup();
+  const draft = await state();
+  const revisionId = draft.artifacts.find(
+    ({ kind }) => kind === "script"
+  )!.revisionId!;
+  const first = async () =>
+    (await storyboardWorks(userId)).works.find((work) => work.id === id)!
+      .episodes[0];
+  // 没检查过的剧本不能直接拆，首页也不给会失败的按钮。
+  expect(await first()).toMatchObject({ state: "unchecked", blocked: true });
+  const revision = await prisma.writingRevision.findUniqueOrThrow({
+    where: { id: revisionId },
+  });
+  await prisma.writingArtifact.update({
+    where: { id: revision.artifactId },
+    data: { projectionStatus: "current" },
+  });
+  await prisma.writingReview.create({
+    data: {
+      revisionId,
+      status: "pass",
+      report: { summary: "", dimensions: [], issues: [], readManifest: [] },
+      contentHash: revision.contentHash,
+      dependenciesHash: revision.dependenciesHash,
+    },
+  });
+  expect(await first()).toMatchObject({ state: "ready", revisionId });
+  expect(
+    (
+      await say(
+        "锁定第一镜",
+        "lock_shot",
+        { scene: 1, shot: 1, locked: true },
+        "failed"
+      )
+    ).text
+  ).toContain("还没有分镜");
+
+  const { href } = await prepareScreenplayStoryboard(
+    userId,
+    id,
+    draft.units[0].key,
+    revisionId
+  );
+  const scope = `standalone:script-${revisionId}`;
+  const current = async () => {
+    const row = (await latest(userId, scope))!;
+    return {
+      version: row.version,
+      document: timedDocumentSchema.parse(row.document),
+    };
+  };
+  const { document } = await current();
+  await save(userId, scope, 1, {
+    ...document,
+    boards: [
+      buildTimedEpisode(
+        storyboardSource(document).episodes[0],
+        document.options
+      ),
+    ],
+  });
+  expect(await first()).toMatchObject({ state: "done", board: { href } });
+
+  const settings = await say("改成横屏，每段最多十秒", "storyboard_settings", {
+    aspect: "16:9",
+    clipSeconds: 11,
+    maxSeconds: 40,
+  });
+  expect(settings.text).toContain("每段最长：11 秒");
+  expect(settings.text).toContain("现在的镜头没有动");
+  expect((await current()).document.options).toMatchObject({
+    aspect: "16:9",
+    clipSec: 11,
+    minSec: 32,
+    maxSec: 40,
+  });
+
+  const lock = { scene: 1, shot: 2, locked: true };
+  await say("第一场第二镜别动了", "lock_shot", lock);
+  const shots = async () =>
+    (await current()).document.boards[0].scenes[0].segments.flatMap(
+      (segment) => segment.shots
+    );
+  expect((await shots()).map(({ locked }) => !!locked)).toContain(true);
+
+  model.goal = { ...model.goal, mode: "discuss" };
+  expect((await say("分镜有没有问题", "check_storyboard")).text).toMatch(
+    /处要看一眼|没发现问题/
+  );
+  expect(
+    (await say("分镜怎么下载", "download_storyboard")).suggestions?.[0]
+  ).toEqual({
+    label: "下载分镜",
+    href: `/api/timed-storyboard?board=script-${revisionId}&download=txt`,
+  });
+  model.goal = { ...model.goal, mode: "execute" };
+  const { version } = await current();
+  await say("分镜退回上一版", "restore_storyboard");
+  expect((await current()).version).toBe(version + 1);
+  expect((await shots()).some(({ locked }) => locked)).toBe(false);
+});
+
+it("作者导入的多集成稿不用先过检查，直接能做分镜", async () => {
+  const { id: userId } = await prisma.user.create({
+    data: { email: randomUUID() + "@example.test" },
+  });
+  const script = await readWritingScriptFile(
+    new File(
+      [
+        "人物：林秀兰\n第一集 开门\n1-1 店里\n△她开门。\n第二集 还钱\n2-1 店里\n△他放下钱。",
+      ],
+      "老字号.txt"
+    )
+  );
+  const { id } = await importWritingScript(userId, randomUUID(), script);
+  const work = (await storyboardWorks(userId)).works[0];
+  expect(work).toMatchObject({
+    id,
+    title: "老字号",
+    episodes: [{ state: "ready" }, { state: "ready", title: "还钱" }],
+  });
+  const second = work.episodes[1];
+  const { href } = await prepareScreenplayStoryboard(
+    userId,
+    id,
+    second.unitKey,
+    second.revisionId!
+  );
+  expect(href).toContain("episodeId=2");
+  expect((await readWritingWorkspace(userId, id)).settings.requirements).toBe(
+    "人物：林秀兰"
+  );
 });

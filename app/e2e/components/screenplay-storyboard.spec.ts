@@ -4,13 +4,21 @@ import {
   applyStoryboardDirection,
   storyboardDirectorInput,
 } from "@/services/timed-storyboard-director";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { emptyTimedDocument, type TimedDocument } from "@/lib/timed-storyboard";
 
 const firstTitle = "第1集 你的房间，已经租出去了，钥匙已经交到新租客手里";
 const first = `${firstTitle}\n1-1 老店\n△她拿起钥匙。\n林秀兰：开门。`;
 const third = "第3集 回家\n3-1 家中\n△她将行李箱放下。";
 const fixture = "/screenplay-storyboard.html";
+const openTool = async (page: Page, name: string) => {
+  await page.getByRole("button", { name: "更多", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "更多功能" })
+    .getByRole("button", { name })
+    .click();
+};
+
 for (const viewport of [
   { width: 375, height: 812 },
   { width: 1440, height: 900 },
@@ -39,20 +47,6 @@ for (const viewport of [
           document = route.request().postDataJSON().document;
           return route.fulfill({ json: { version: ++version } });
         }
-        if (url.searchParams.has("list"))
-          return route.fulfill({
-            json: {
-              items: version
-                ? [
-                    {
-                      href: "/storyboards?board=default",
-                      title: document.filename,
-                      version,
-                    },
-                  ]
-                : [],
-            },
-          });
         if (url.searchParams.has("directorEpisode"))
           return route.fulfill({ json: { receipt: null } });
         const roundTrip = url.searchParams.get("board") === "round-trip";
@@ -68,13 +62,8 @@ for (const viewport of [
     });
 
     await page.goto(fixture, { waitUntil: "domcontentloaded" });
-    await expect(
-      page.getByRole("button", { name: "全部生成分镜" })
-    ).toBeDisabled();
-    await expect(
-      page.getByRole("button", { name: "关联内部剧本" })
-    ).toHaveCount(0);
-    await page.getByLabel("上传剧本文件").setInputFiles({
+    await expect(page.getByText("把剧本或分镜放进来")).toBeVisible();
+    await page.getByLabel("上传文件").setInputFiles({
       name: "无效剧本.json",
       mimeType: "application/json",
       buffer: Buffer.from("{}"),
@@ -87,14 +76,29 @@ for (const viewport of [
         `老字号\n导出已有2个正文单元 · 作品版本4\n稿件状态与源版本见附录。\n\n${firstTitle.replace("第1集 ", "第1集 · ")}\n${first}\n\n第3集 · 回家\n${third}\n\n——导出版本清单——\nepisode-1 | r1`
       ),
     };
-    await page.getByLabel("上传剧本文件").setInputFiles(file);
-    await expect(page.getByText("文件已读取，请核对原文后导入")).toBeVisible();
-    await page.getByRole("button", { name: "解析并导入" }).click();
-    await expect(page.getByText("已导入 2 集")).toBeVisible();
-    const chapters = page.getByRole("complementary", { name: "章节" });
+    // 没存上时内容留在页面里，可以再存一次。
+    await page.getByLabel("上传文件").setInputFiles(file);
+    await expect(page.getByRole("alert")).toHaveText("服务器版本已更新");
+    await expect(page.getByRole("heading", { name: firstTitle })).toBeVisible();
+    saveAllowed = true;
+    await page.getByRole("button", { name: "保存分镜更改" }).click();
+    await expect(
+      page.getByRole("button", { name: "正在保存…" })
+    ).toBeDisabled();
+    const finish = async () => {
+      await expect.poll(() => !!finishSave).toBe(true);
+      finishSave?.();
+      finishSave = undefined;
+    };
+    await finish();
+    await expect(
+      page.getByText("已保存", { exact: true }).last()
+    ).toBeVisible();
+
+    const chapters = page.getByRole("complementary", { name: "集和场" });
     const openChapters = async () => {
       if (viewport.width < 1024)
-        await page.getByRole("button", { name: /切换集/ }).click();
+        await page.getByRole("button", { name: /换一集或跳到某场/ }).click();
     };
     await openChapters();
     const firstChapter = chapters.getByRole("button", { name: firstTitle });
@@ -111,39 +115,22 @@ for (const viewport of [
     ).toBeVisible();
     await openChapters();
     await firstChapter.click();
-    await expect(page.getByRole("heading", { name: firstTitle })).toBeVisible();
-    await page.getByRole("button", { name: "全部生成分镜" }).click();
-    await expect(
-      page.getByText("已生成 2 集时序草稿，可细化和审阅")
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "保存分镜更改", exact: true })
-      .click();
-    await expect(page.getByRole("alert")).toHaveText("服务器版本已更新");
-    await expect(
-      page.getByRole("button", { name: "下载全剧分镜 JSON" })
-    ).toBeEnabled();
 
-    saveAllowed = true;
-    await page
-      .getByRole("button", { name: "保存分镜更改", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "正在保存版本…" })
-    ).toBeDisabled();
-    await expect.poll(() => !!finishSave).toBe(true);
-    finishSave?.();
-    await expect(page.getByText("已保存版本 1")).toBeVisible();
-    await page.getByText("已保存的分镜", { exact: true }).click();
-    await expect(
-      page.getByRole("link", { name: "老字号.txt · 版本 1" })
-    ).toHaveAttribute("href", "/storyboards?board=default");
+    await openTool(page, "一次做多集");
+    await page.getByRole("button", { name: "按规则拆全部" }).click();
+    await finish();
+    await expect(page.getByText(/按规则拆好了 2 集/)).toBeVisible();
     expect(document.boards.map(({ episodeId }) => episodeId)).toEqual([
       "1",
       "3",
     ]);
+    await expect(
+      page.getByRole("link", { name: "去做参考图" })
+    ).toHaveAttribute("href", /asset-creation\?storyboard=board%3Ddefault/);
     await page.reload({ waitUntil: "domcontentloaded" });
-    const prompt = page.getByText("本段提示词模板", { exact: true }).first();
+    const prompt = page
+      .getByText("复制这段的视频提示词", { exact: true })
+      .first();
     await prompt.click();
     await expect(page.getByRole("textbox", { name: "本段模板" })).toHaveValue(
       /【参考】[\s\S]+【叙事】[\s\S]+【约束】/
@@ -157,46 +144,46 @@ for (const viewport of [
       page.getByRole("textbox", { name: "本段模板" })
     ).not.toHaveValue(/「开门。」/);
     await prompt.click();
-    await expect(
-      page.getByRole("button", { name: "下载本集分镜 JSON" })
-    ).toBeVisible();
-    const regenerate = page.getByRole("button", {
-      name: "重新生成全部分镜",
-      exact: true,
-    });
-    await expect(regenerate).toBeEnabled();
-    await regenerate.click();
-    await expect(page.getByRole("region", { name: "分镜候选" })).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "下载本集分镜 JSON" })
-    ).toBeEnabled();
-    await page.getByRole("button", { name: "关闭候选" }).click();
-    await expect(page.getByRole("region", { name: "分镜候选" })).toHaveCount(0);
+
+    await openTool(page, "一次做多集");
+    await page.getByRole("button", { name: "按规则重排全部" }).click();
+    const candidate = page.getByRole("region", { name: "新分镜" });
+    await expect(candidate).toBeVisible();
+    await page.getByRole("button", { name: "不换", exact: true }).click();
+    await expect(candidate).toHaveCount(0);
 
     document.boards[0].scenes[0].segments[0].shots[0].locked = true;
     await page.reload({ waitUntil: "domcontentloaded" });
-    const regenerateUnlocked = page.getByRole("button", {
-      name: "重新生成未锁定分镜",
-    });
-    await expect(regenerateUnlocked).toBeEnabled();
-    await regenerateUnlocked.click();
-    await expect(page.getByRole("region", { name: "分镜候选" })).toContainText(
-      "候选分镜 · 1 集"
-    );
-    await page.getByRole("button", { name: "应用候选到草稿" }).click();
-    const previousSave = finishSave;
-    await page
-      .getByRole("button", { name: "保存分镜更改", exact: true })
-      .click();
-    await expect.poll(() => finishSave).not.toBe(previousSave);
-    finishSave?.();
-    await expect(page.getByText("已保存版本 2")).toBeVisible();
+    await expect(page.getByText("已锁定").first()).toBeVisible();
+    await openTool(page, "一次做多集");
+    await page.getByRole("button", { name: "按规则重排没锁定的" }).click();
+    await expect(candidate).toContainText("第3集 回家");
+    await page.getByRole("button", { name: "换成新分镜" }).click();
+    await finish();
+    await expect(page.getByText("分镜拆好了，已经保存。")).toBeVisible();
     expect(document.boards[0].scenes[0].segments[0].shots[0].locked).toBe(true);
+
+    // 改一镜自动保存。
+    await page
+      .getByRole("button", { name: /^编辑镜头/ })
+      .first()
+      .click();
+    await page.locator("textarea[name=visual]").fill("她攥紧钥匙。");
+    await page.getByRole("button", { name: "保存修改" }).click();
+    await finish();
+    await expect(page.getByText("改好了，已保存")).toBeVisible();
+    expect(document.boards[0].scenes[0].segments[0].shots[0].visual).toBe(
+      "她攥紧钥匙。"
+    );
     expect(
       await page.evaluate(() => window.document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(viewport.width);
+
+    await page.locator("summary", { hasText: "下载" }).click();
+    await page.getByLabel("下载哪些").selectOption("all");
+    await page.getByLabel("下载什么").selectOption("backup");
     const downloading = page.waitForEvent("download");
-    await page.getByRole("button", { name: "下载全剧分镜 JSON" }).click();
+    await page.getByRole("button", { name: "下载", exact: true }).click();
     const download = await downloading;
     const filePath = await download.path();
     const saved = JSON.parse(await readFile(filePath, "utf8")) as TimedDocument;
@@ -205,13 +192,13 @@ for (const viewport of [
     await page.goto(`${fixture}?scope=board%3Dround-trip`, {
       waitUntil: "domcontentloaded",
     });
-    await page.getByLabel("上传分镜文件").setInputFiles({
-      name: download.suggestedFilename(),
+    await page.getByLabel("上传文件").setInputFiles({
+      name: "分镜备份.json",
       mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(saved)),
     });
-    await page.getByRole("button", { name: "解析并导入" }).click();
-    await expect(page.getByText("已导入 2 集")).toBeVisible();
+    await finish();
+    await expect(page.getByText("读好了，共 2 集。")).toBeVisible();
     await expect(page.getByRole("heading", { name: firstTitle })).toBeVisible();
   });
 
@@ -221,62 +208,59 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     const actions = "△她拿起钥匙。\n";
     const source = `第1集 开门\n1-1 老店\n${actions.repeat(22)}林秀兰：等门开了再把钥匙交给我，我们一起进去。\n制作注（不口播）：核对老店钥匙。\n【AI真人视频生成分镜提示词】\n${actions.repeat(30)}\n第2集 整理\n2-1 老店\n${actions.repeat(30)}`;
+    let version = 0;
     await page.route("**/api/**", (route) =>
       route.fulfill({
         json:
-          new URL(route.request().url()).pathname === "/api/timed-storyboard"
-            ? {
-                title: "时间分镜",
-                version: 0,
-                source,
-                document: { ...emptyTimedDocument, source },
-              }
-            : [],
+          route.request().method() === "POST"
+            ? { version: ++version }
+            : new URL(route.request().url()).pathname ===
+                "/api/timed-storyboard"
+              ? {
+                  title: "时间分镜",
+                  version: 0,
+                  source,
+                  document: { ...emptyTimedDocument, source },
+                }
+              : [],
       })
     );
 
     await page.goto(fixture, { waitUntil: "domcontentloaded" });
-    await page.getByText("分镜设置", { exact: true }).click();
-    const cap = page.getByLabel("生成段规划上限");
+    await openTool(page, "分镜设置");
+    const cap = page.getByLabel("每段最长");
     for (const tier of ["5", "6", "8", "10", "30", "15"]) {
       await cap.selectOption(tier);
       await expect(cap).toHaveValue(tier);
     }
-    await page.getByLabel("单集目标最短秒数").fill("60");
-    await page.getByLabel("单集目标最长秒数").fill("80");
-    await page.getByRole("button", { name: "全部生成分镜" }).click();
-    await expect(
-      page.getByText("本章 80s · 单集目标 60–80 秒", { exact: false })
-    ).toBeVisible();
-    await page.getByText("1 集时长待核对", { exact: true }).click();
-    await page.getByRole("button", { name: "查看第2集 整理" }).click();
+    await page.getByLabel("每集最短秒数").fill("60");
+    await page.getByLabel("每集最长秒数").fill("80");
+    await page.getByRole("button", { name: "保存分镜更改" }).click();
+    await openTool(page, "一次做多集");
+    await page.getByRole("button", { name: "按规则拆全部" }).click();
+    await page.getByText(/处要看一眼|没发现问题/).click();
+    await page.getByText("其他说明").click();
+    await page.getByRole("button", { name: "第2集 整理" }).last().click();
     await expect(
       page.getByRole("heading", { name: "第2集 整理" })
     ).toBeVisible();
     await expect(
-      page.getByRole("status").filter({ hasText: "超出目标上限 13 秒" })
-    ).toContainText("分镜估时 93 秒，超出目标上限 13 秒");
-    await page.getByRole("button", { name: "编辑导入原文" }).click();
-    await expect(page.getByLabel("待导入原文")).toBeFocused();
-    await expect(page.getByLabel("待导入原文")).toHaveValue(source);
-    await expect(page.getByRole("button", { name: "重排本章" })).toBeEnabled();
-    await page.getByRole("button", { name: "调整时长目标" }).click();
-    await expect(page.getByLabel("单集目标最长秒数")).toBeFocused();
-    await page.getByLabel("单集目标最长秒数").fill("100");
-    await page.getByRole("button", { name: "重排本章" }).click();
-    await expect(
-      page.getByText("本章 93s · 单集目标 60–80 秒", { exact: false })
+      page.getByText("分镜估时 93 秒，超出目标上限 13 秒")
     ).toBeVisible();
-    await page.getByRole("button", { name: "应用候选到草稿" }).click();
-    await expect(
-      page.getByText("本章 99s · 单集目标 60–100 秒", { exact: false })
-    ).toBeVisible();
+    await page.getByRole("button", { name: "去改原文" }).click();
+    await expect(page.getByLabel("剧本或分镜原文")).toBeFocused();
+    await expect(page.getByLabel("剧本或分镜原文")).toHaveValue(source);
+    await page.getByRole("button", { name: "改每集时长" }).click();
+    await expect(page.getByLabel("每集最长秒数")).toBeFocused();
+    await page.getByLabel("每集最长秒数").fill("100");
+    await page.getByRole("button", { name: "保存分镜更改" }).click();
+    await openTool(page, "重做这一集");
+    await page.getByRole("button", { name: "按规则重排，不用模型" }).click();
+    await page.getByRole("button", { name: "换成新分镜" }).click();
+    await expect(page.getByText(/约 1 分 39 秒/).first()).toBeVisible();
     await expect(
       page.getByText("超出目标上限 13 秒", { exact: false })
     ).toHaveCount(0);
-    await expect(page.getByText("1 集时长待核对", { exact: true })).toHaveCount(
-      0
-    );
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(viewport.width);
@@ -376,20 +360,18 @@ for (const width of [375, 1440]) {
       });
     });
     await page.goto(fixture);
-    await expect(
-      page.getByRole("button", { name: "下载本集分镜 JSON" })
-    ).toBeEnabled();
-    await page.getByText("分镜设置", { exact: true }).click();
+    await openTool(page, "分镜设置");
     await page
-      .getByRole("combobox", { name: "分镜 Skill" })
+      .getByRole("combobox", { name: "拍法" })
       .selectOption("seedance_15");
+    await openTool(page, "重做这一集");
     const regenerate = page.getByRole("button", {
-      name: "重新生成本集分镜",
+      name: "让导演重做这一集",
       exact: true,
     });
     await expect(regenerate).toBeEnabled();
     await regenerate.click();
-    const running = page.getByRole("button", { name: "正在重新生成本集分镜…" });
+    const running = page.getByRole("button", { name: "正在拆分镜…" });
     await expect(running).toBeDisabled();
     await expect.poll(() => started).toBe(1);
     expect(savedVersion).toBe(2);
@@ -400,15 +382,131 @@ for (const width of [375, 1440]) {
     await expect(
       page.getByText("声画超出预算，可重排", { exact: false })
     ).toBeVisible();
+    await openTool(page, "重做这一集");
     await regenerate.click();
-    await page.getByRole("button", { name: "查看导演候选" }).click();
-    await page.getByRole("button", { name: "应用候选到草稿" }).click();
-    await expect(page.getByText(/证据文字图层 · 协议/)).toBeVisible();
+    await page.getByRole("button", { name: "看新分镜" }).click();
+    await page.getByRole("button", { name: "换成新分镜" }).click();
+    await expect(page.getByText("分镜拆好了，已经保存。")).toBeVisible();
+    for (const row of await page.getByText("拍法和依据").all())
+      await row.click();
+    await expect(page.getByText(/协议 · 第/).first()).toBeVisible();
     await expect(
       page.getByText("余款三万", { exact: false }).last()
     ).toBeVisible();
+    await expect(page.getByRole("link", { name: "去做参考图" })).toBeVisible();
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(`分镜首页按作品和集数挑，上传自动认格式 ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const posts: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const episodes = [
+      {
+        order: 1,
+        title: "开门",
+        unitKey: "e1",
+        revisionId: "r1",
+        state: "done",
+        board: {
+          href: "/storyboards?board=script-r1&episodeId=1",
+          shots: 12,
+          durationMs: 80_000,
+        },
+      },
+      {
+        order: 2,
+        title: "还钱",
+        unitKey: "e2",
+        revisionId: "r2b",
+        state: "changed",
+        board: {
+          href: "/storyboards?board=script-r2&episodeId=2",
+          shots: 9,
+          durationMs: 50_000,
+        },
+      },
+      {
+        order: 3,
+        title: "第 3 集",
+        unitKey: "e3",
+        revisionId: "r3",
+        state: "ready",
+      },
+      { order: 4, title: "第 4 集", unitKey: "e4", state: "no_script" },
+    ];
+    await page.route("**/api/**", (route) => {
+      const url = new URL(route.request().url());
+      if (route.request().method() === "POST") {
+        posts.push({
+          path: url.pathname + url.search,
+          body: route.request().postDataJSON(),
+        });
+        return route.fulfill({ json: { id: "w2", version: 1 } });
+      }
+      return route.fulfill({
+        json: {
+          works: [{ id: "w1", title: "老字号", episodes }],
+          others: [
+            {
+              href: "/storyboards?board=default",
+              title: "互动.json",
+              version: 1,
+              shots: 0,
+              interactive: true,
+            },
+          ],
+        },
+      });
+    });
+    await page.goto(`${fixture}?home=1`);
     await expect(
-      page.getByRole("button", { name: "保存分镜更改", exact: true })
+      page.getByRole("link", { name: "接着看《老字号》第 1 集" })
+    ).toHaveAttribute("href", "/storyboards?board=script-r1&episodeId=1");
+    await expect(page.getByText("12 个镜头，约 1 分 20 秒")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "看《老字号》第 2 集的旧分镜" })
     ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "按新剧本做《老字号》第 2 集" })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "做分镜《老字号》第 3 集" })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "打开《互动.json》" })
+    ).toHaveAttribute("href", "/storyboards?board=default");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(width);
+
+    const upload = (name: string, text: string) =>
+      page
+        .getByLabel("上传文件")
+        .setInputFiles({ name, mimeType: "", buffer: Buffer.from(text) });
+    await upload("乱码.pdf", "x");
+    await expect(page.getByRole("alert")).toContainText("读不了这个文件");
+    await upload("新剧本.txt", `${first}\n${third}`);
+    await expect(
+      page.getByText(/《新剧本》已经放进来了，共 2 集/)
+    ).toBeVisible();
+    expect(posts.at(-1)).toMatchObject({
+      path: "/api/screenplays/import",
+      body: {
+        script: { title: "新剧本", units: [{ order: 1 }, { order: 3 }] },
+      },
+    });
+    await upload(
+      "分镜.csv",
+      "集,场次,场景,开始,结束,画面\n1,1-1,店里,0,3,她开门。"
+    );
+    await expect
+      .poll(() => posts.at(-1)?.path)
+      .toMatch(/^\/api\/timed-storyboard\?board=/);
+    expect(posts.at(-1)?.body).toMatchObject({
+      action: "save",
+      expectedVersion: 0,
+      document: { mode: "table", filename: "分镜.csv" },
+    });
   });
 }

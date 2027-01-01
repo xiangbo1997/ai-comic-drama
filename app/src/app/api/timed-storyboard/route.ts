@@ -1,11 +1,13 @@
 import { latest, checkDocument, save } from "@/services/storyboard/versions";
-import { direct, directorReceipt } from "@/services/storyboard/page-direction";
+import { directorReceipt } from "@/services/storyboard/director-receipt";
+import { direct } from "@/services/storyboard/page-direction";
 import {
   controlDirectorBatch,
   createDirectorBatch,
   directorBatchRequest,
   readDirectorBatch,
 } from "@/services/storyboard/director-batch";
+import { deleteStoryboard, storyboardWorks } from "@/services/storyboard/works";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ZipArchive } from "archiver";
@@ -25,7 +27,8 @@ import {
 } from "@/lib/timed-storyboard-file";
 import {
   emptyTimedDocument,
-  exportTimedAssets,
+  boardTableCsv,
+  timedAssetsCsv,
   timedDocumentSchema,
   type TimedDocument,
   timedDirectorOptionsSchema,
@@ -81,11 +84,13 @@ async function listVersions(userId: string, scope: string) {
       version: number;
       createdAt: Date;
       episodes: number;
+      shots: number;
       durationMs: number;
     }>
   >`
     SELECT "version", "createdAt",
       jsonb_array_length("document"->'boards')::int AS "episodes",
+      jsonb_array_length(jsonb_path_query_array("document", '$.boards[*].scenes[*].segments[*].shots[*]'))::int AS "shots",
       COALESCE((
         SELECT SUM((board->>'durationMs')::int)
         FROM jsonb_array_elements("document"->'boards') AS board
@@ -161,7 +166,11 @@ export async function GET(request: NextRequest) {
     async (userId) => {
       if (request.nextUrl.searchParams.has("list"))
         return { items: await listWorkspaces(userId) };
+      if (request.nextUrl.searchParams.has("works"))
+        return storyboardWorks(userId);
       const scope = resolveScope(request);
+      const format = request.nextUrl.searchParams.get("download");
+      if (format) return downloadSaved(userId, scope, format);
       if (request.nextUrl.searchParams.has("versions"))
         return { versions: await listVersions(userId, scope) };
       if (request.nextUrl.searchParams.has("directorBatch"))
@@ -230,21 +239,20 @@ function zipDocument(document: TimedDocument) {
   zip.on("error", (error) => out.destroy(error));
   zip.pipe(out);
   zip.append(JSON.stringify(document, null, 2), { name: "storyboard.json" });
-  zip.append(JSON.stringify(exportTimedAssets(document.boards), null, 2), {
-    name: "assets.json",
-  });
+  zip.append(timedAssetsCsv(document.boards), { name: "要准备的素材.csv" });
+  zip.append(boardTableCsv(document.boards), { name: "分镜表.csv" });
   zip.append(document.boards.map(timedEpisodeText).join("\n\n"), {
-    name: "storyboard.txt",
+    name: "分镜文字稿.txt",
   });
   const evidence = timedEvidenceManifest(document.boards);
   if (evidence.length)
     zip.append(JSON.stringify(evidence, null, 2), {
       name: "evidence-layers.json",
     });
-  if (document.source) zip.append(document.source, { name: "source.txt" });
+  if (document.source) zip.append(document.source, { name: "剧本原文.txt" });
   document.boards.forEach((board, index) =>
     zip.append(timedEpisodeText(board), {
-      name: `episodes/${String(index + 1).padStart(3, "0")}.txt`,
+      name: `分集/${String(index + 1).padStart(3, "0")}-${board.title.replace(/[\\/:*?"<>|]/g, " ").slice(0, 60)}.txt`,
     })
   );
   void zip.finalize().catch((error: Error) => out.destroy(error));
@@ -252,6 +260,21 @@ function zipDocument(document: TimedDocument) {
     headers: {
       "Content-Type": "application/zip",
       "Content-Disposition": 'attachment; filename="storyboards.zip"',
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
+
+/** 已保存分镜的下载地址，创作 Agent 把它发给作者。 */
+async function downloadSaved(userId: string, scope: string, format: string) {
+  const saved = await latest(userId, scope);
+  const document = saved && timedDocumentSchema.parse(saved.document);
+  if (!document?.boards.length) throw new WritingHttpError("还没有分镜", 404);
+  if (format === "zip") return zipDocument(document);
+  return new Response(document.boards.map(timedEpisodeText).join("\n\n"), {
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Disposition": `attachment; filename="storyboard.txt"; filename*=UTF-8''${encodeURIComponent(`${document.filename.replace(/\.[^.]+$/, "") || "分镜"}.txt`)}`,
       "Cache-Control": "private, no-store",
     },
   });
@@ -298,6 +321,14 @@ export async function POST(request: NextRequest) {
         );
       return direct(userId, request, scope, input);
     },
+    "storyboard"
+  );
+}
+
+export async function DELETE(request: NextRequest) {
+  return writingApi(
+    request,
+    async (userId) => deleteStoryboard(userId, resolveScope(request)),
     "storyboard"
   );
 }

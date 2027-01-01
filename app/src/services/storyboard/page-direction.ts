@@ -1,5 +1,11 @@
 import { withModelCallContext } from "@/services/ai/model-call";
 import { screenplayStoryboardReferences } from "@/services/screenplay/storyboard-references";
+import {
+  DIRECTOR_BACKGROUND_BUDGET_MS,
+  DIRECTOR_ISSUE_PREFIX,
+  DIRECTOR_RECEIPT_GRACE_MS,
+  DIRECTOR_REQUEST_BUDGET_MS,
+} from "./director-receipt";
 import { latest, lockWorkspace, checkDocument } from "./versions";
 import { buildTimedEpisode, type TimedEpisode } from "@/lib/timed-storyboard";
 import {
@@ -16,6 +22,10 @@ import { getUserLLMConfig } from "@/lib/ai-config";
 import { rateLimiters } from "@/lib/rate-limit";
 import { stableHash } from "@/lib/stable-hash";
 import { parseLooseJSON } from "@/lib/json-repair";
+import {
+  everySceneLocked,
+  keepLockedScenes,
+} from "@/lib/timed-storyboard-editing";
 import { storyboardReplanSchema } from "@/lib/timed-storyboard-direction";
 import {
   applyStoryboardDirection,
@@ -38,94 +48,12 @@ import {
   timedSkills,
 } from "@/lib/timed-storyboard";
 
-const DIRECTOR_REQUEST_BUDGET_MS = 85_000;
-export const DIRECTOR_BACKGROUND_BUDGET_MS = 240_000;
-export const DIRECTOR_RECEIPT_GRACE_MS = 35_000;
-/** 单集导演失败时，任务里带这个前缀的原因是明确结论，其余视为结果不明。 */
-export const DIRECTOR_ISSUE_PREFIX = "分镜校验：";
 /** 整批执行据此区分“等一等再试”和“本集失败”。 */
 export const DIRECTOR_BUSY = "DIRECTOR_BUSY";
 export const DIRECTOR_VERSION_CHANGED = "DIRECTOR_VERSION_CHANGED";
 
 const directorConflict = (message: string, code: string) =>
   Object.assign(new WritingHttpError(message, 409), { code });
-const directorTaskScope = (
-  userId: string,
-  scope: string
-): Prisma.GenerationTaskWhereInput[] => [
-  { input: { path: ["kind"], equals: "timed_storyboard_director" } },
-  { input: { path: ["userId"], equals: userId } },
-  { input: { path: ["scope"], equals: scope } },
-];
-
-export async function directorReceipt(
-  userId: string,
-  scope: string,
-  episodeId: string
-) {
-  const receipt = await prisma.generationTask.findFirst({
-    where: {
-      type: "SCRIPT_PARSE",
-      AND: [
-        ...directorTaskScope(userId, scope),
-        { input: { path: ["episodeId"], equals: episodeId } },
-        { input: { path: ["version"], not: Prisma.AnyNull } },
-      ],
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: {
-      id: true,
-      status: true,
-      input: true,
-      output: true,
-      startedAt: true,
-      updatedAt: true,
-      error: true,
-    },
-  });
-  if (!receipt) return null;
-  const { version, model, background } = z
-    .object({
-      version: z.number(),
-      model: z.string(),
-      background: z.boolean().optional(),
-    })
-    .parse(receipt.input);
-  const board = timedEpisodeSchema.safeParse(receipt.output);
-  const issue =
-    receipt.status === "FAILED" &&
-    receipt.error?.startsWith(DIRECTOR_ISSUE_PREFIX)
-      ? receipt.error.slice(DIRECTOR_ISSUE_PREFIX.length)
-      : undefined;
-  return {
-    id: receipt.id,
-    version,
-    model,
-    status:
-      receipt.status === "COMPLETED" && board.success
-        ? "ready"
-        : receipt.status === "PROCESSING" &&
-            receipt.startedAt &&
-            Date.now() - +(receipt.updatedAt ?? receipt.startedAt) <
-              (background
-                ? DIRECTOR_BACKGROUND_BUDGET_MS
-                : DIRECTOR_REQUEST_BUDGET_MS) +
-                DIRECTOR_RECEIPT_GRACE_MS
-          ? "running"
-          : issue
-            ? "invalid"
-            : "unknown",
-    ...(issue && { issue }),
-    ...(receipt.status === "PROCESSING" && {
-      checkpoint: (receipt.output as { label?: string } | null)?.label,
-    }),
-    ...(board.success &&
-      receipt.status === "COMPLETED" && {
-        board: portableTimedEpisode(board.data),
-      }),
-  };
-}
-
 const directorResult = z.object({
   scenes: z
     .array(
@@ -237,12 +165,16 @@ export async function startDirection(
     input.configId,
     input.modelId || undefined
   ).catch(() => null);
-  if (!config) throw new WritingHttpError("文字模型配置不可用");
+  if (!config)
+    throw new WritingHttpError(
+      "这个文字模型现在用不了。请换一个，或到“模型配置”里检查。"
+    );
   const settings = input.settings;
-  const locked = board.scenes.some(({ segments }) =>
+  const locked = everySceneLocked(board);
+  const anyLocked = board.scenes.some(({ segments }) =>
     segments.some(({ shots }) => shots.some(({ locked }) => locked))
   );
-  if (settings.skill === "seedance_15" && (!source || locked))
+  if (settings.skill === "seedance_15" && (!source || anyLocked))
     throw new WritingHttpError(
       "即梦 15 秒预设需要可重排的原文。请导入剧本或解锁镜头后再生成。",
       409
@@ -468,10 +400,10 @@ export async function startDirection(
           },
           aliases
         );
-        const directed: TimedEpisode = {
-          ...checked,
-          directorOptions: settings,
-        };
+        const directed: TimedEpisode = keepLockedScenes(
+          { ...checked, directorOptions: settings },
+          saved
+        );
         await prisma.generationTask.update({
           where: { id: taskId },
           data: {

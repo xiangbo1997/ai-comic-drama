@@ -2,7 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { WRITING_INPUT as input } from "@/components/screenplay/writing-api";
+import {
+  WRITING_BUTTON as button,
+  WRITING_INPUT as input,
+} from "@/components/screenplay/writing-api";
 import {
   compareTimedDocuments,
   type ShotChange,
@@ -14,6 +17,7 @@ type Version = {
   version: number;
   createdAt: string;
   episodes: number;
+  shots: number;
   durationMs: number;
 };
 const kindLabels = { added: "新增", removed: "删除", changed: "修改" };
@@ -28,11 +32,15 @@ export function StoryboardVersionCompare({
   version,
   current,
   dirty,
+  busy,
+  onRestore,
 }: {
   endpoint: string;
   version: number;
   current: TimedDocument;
   dirty: boolean;
+  busy: boolean;
+  onRestore: (version: number) => void;
 }) {
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("current");
@@ -87,6 +95,52 @@ export function StoryboardVersionCompare({
 
   return (
     <section className="space-y-3" aria-label="版本对比">
+      <ul
+        className="divide-border border-border max-h-72 divide-y overflow-y-auto rounded-lg border text-sm"
+        aria-label="历史版本"
+      >
+        {items
+          .filter((item) => item.version !== version)
+          .map((item) => (
+            <li
+              key={item.version}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"
+            >
+              <span className="min-w-0 flex-1 basis-48">
+                第 {item.version} 版
+                <span className="text-muted-foreground block text-xs">
+                  {new Date(item.createdAt).toLocaleString("zh-CN")} ·{" "}
+                  {item.episodes
+                    ? `${item.shots} 镜，${seconds(item.durationMs)}`
+                    : "还没拆镜头"}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="text-primary min-h-9 underline"
+                aria-label={`看第 ${item.version} 版改了什么`}
+                onClick={() => {
+                  setLeft(String(item.version));
+                  setRight("current");
+                }}
+              >
+                和现在比
+              </button>
+              <button
+                type="button"
+                className={button}
+                disabled={busy}
+                aria-label={`换回第 ${item.version} 版`}
+                onClick={() => onRestore(item.version)}
+              >
+                换回
+              </button>
+            </li>
+          ))}
+        {versions.isSuccess && items.length < 2 && (
+          <li className="text-muted-foreground px-3 py-2">还没有旧版本。</li>
+        )}
+      </ul>
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="min-w-0">
           对比前

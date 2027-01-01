@@ -116,9 +116,11 @@ export function writingProductionManifest(
   const reviewPassed = currentReview(artifact);
   const blockers: string[] = [];
   if (artifact.stale) blockers.push("上游已更新，请按当前版本重新核对正文。");
-  if (artifact.projectionStatus !== "current")
+  // 作者自己导入的成稿不用先过 AI 检查。已经检查过并指出问题的，仍要先处理。
+  const supplied = artifact.content.imported === true && !artifact.review;
+  if (artifact.projectionStatus !== "current" && !supplied)
     blockers.push("请先重新解析原稿。");
-  if (!reviewPassed && (!artifact.confirmed || !!artifact.review))
+  if (!reviewPassed && !supplied && (!artifact.confirmed || !!artifact.review))
     blockers.push("审核通过或人工确认当前正文后可打开本集分镜。");
   if (episodes.length !== 1 || !scenes.some((scene) => scene.lines.length))
     blockers.push("当前正文需要包含一集可拍的场次和动作或对白。");

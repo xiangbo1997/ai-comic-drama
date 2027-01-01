@@ -1972,10 +1972,11 @@ export async function importWritingScript(
       });
       if (existing) return { id: existing.id };
 
-      const { title, specification, units } = script;
+      const { title, specification, units, notes } = script;
       const settings = {
         ...defaultWritingSettings(specification.medium),
         specification,
+        ...(notes && { requirements: notes }),
       };
       const workspace = await tx.writingWorkspace.create({
         data: { userId, operationId, title, settings: writingJson(settings) },
@@ -1999,6 +2000,7 @@ export async function importWritingScript(
       });
       const snapshot = await snapshotWritingWorkspace(tx, userId, workspace.id);
       await saveWritingIdeaRevision(tx, snapshot);
+      const saved: Array<{ id: string; unitKey: string }> = [];
       for (const { order, text } of units) {
         const unitKey = keyFor(order);
         const artifact = await tx.writingArtifact.create({
@@ -2018,11 +2020,7 @@ export async function importWritingScript(
             text,
             content,
             contentHash: stableHash({ content, text }),
-            dependenciesHash: computeWritingDependencies(
-              snapshot,
-              "script",
-              unitKey
-            ),
+            dependenciesHash: "",
             inputManifest: { importedFileHash: fileHash },
             source: "human",
           },
@@ -2031,7 +2029,21 @@ export async function importWritingScript(
           where: { id: artifact.id },
           data: { currentRevisionId: revision.id },
         });
+        saved.push({ id: revision.id, unitKey });
       }
+      // 后面的集依赖前面的正文，全部存好后再算，否则第二集起会被当成过期。
+      const complete = await snapshotWritingWorkspace(tx, userId, workspace.id);
+      for (const { id, unitKey } of saved)
+        await tx.writingRevision.update({
+          where: { id },
+          data: {
+            dependenciesHash: computeWritingDependencies(
+              complete,
+              "script",
+              unitKey
+            ),
+          },
+        });
       return { id: workspace.id };
     },
     { timeout: 30_000 }

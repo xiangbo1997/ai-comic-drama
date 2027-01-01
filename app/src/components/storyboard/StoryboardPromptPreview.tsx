@@ -77,17 +77,16 @@ export function TimedSegmentPrompt({
 }) {
   const [soundMode, setSoundMode] = useState<"post" | "native">("post");
   return (
-    <details className="space-y-2 rounded-md border p-2 text-sm">
-      <summary className="min-h-8 cursor-pointer font-medium">
-        本段提示词模板
+    <details className="space-y-2">
+      <summary className="text-muted-foreground cursor-pointer py-1">
+        复制这段的视频提示词
       </summary>
       {blocked ? (
         <p className="text-muted-foreground">{blocked}</p>
       ) : (
         <>
           <p className="text-muted-foreground">
-            来源分镜 v{version} · 使用段内时间 ·
-            确认外部通道的多镜与画面来源能力后使用。
+            拿到别的平台拍时用。在这里拍视频不用复制，会自动带上。
           </p>
           <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
             <div>
