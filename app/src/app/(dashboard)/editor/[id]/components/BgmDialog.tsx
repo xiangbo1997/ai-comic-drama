@@ -78,7 +78,7 @@ export function BgmDialog({
               onSave(draft, autoSegments);
               onClose();
             }}
-            className="bg-primary hover:bg-primary/90 rounded-lg px-4 py-2 text-sm"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-4 py-2 text-sm"
           >
             完成
           </button>

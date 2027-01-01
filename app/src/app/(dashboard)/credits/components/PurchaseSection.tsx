@@ -30,7 +30,7 @@ export function PurchaseSection({ onPurchase }: PurchaseSectionProps) {
               }`}
             >
               {pkg.popular && (
-                <div className="bg-primary absolute -top-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-xs">
+                <div className="bg-primary text-primary-foreground absolute -top-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-xs">
                   最受欢迎
                 </div>
               )}

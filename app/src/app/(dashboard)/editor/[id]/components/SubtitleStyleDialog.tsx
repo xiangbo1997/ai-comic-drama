@@ -31,6 +31,7 @@ export function SubtitleStyleDialog({
   onClose,
   onTranscribe,
   previewImageUrl,
+  previewVideoUrl,
   aspectRatio,
   withFont = false,
 }: {
@@ -41,6 +42,7 @@ export function SubtitleStyleDialog({
   onTranscribe?: () => Promise<string>;
   /** 预览底板图（首个有图分镜的画面）；缺省时面板显示占位 */
   previewImageUrl?: string;
+  previewVideoUrl?: string;
   /** 画面比例（如 "9:16"），驱动预览舞台尺寸；缺省 "16:9" */
   aspectRatio?: string;
   /** 显示字体选择。 */
@@ -94,7 +96,7 @@ export function SubtitleStyleDialog({
                 <button
                   onClick={handleTranscribe}
                   disabled={transcribing}
-                  className="bg-primary hover:bg-primary/90 flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm disabled:opacity-50"
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm disabled:opacity-50"
                 >
                   {transcribing ? (
                     <Loader2 size={15} className="animate-spin" />
@@ -131,6 +133,7 @@ export function SubtitleStyleDialog({
             value={draft}
             onChange={setDraft}
             previewImageUrl={previewImageUrl}
+            previewVideoUrl={previewVideoUrl}
             aspectRatio={aspectRatio}
             interactive
           />
@@ -147,7 +150,7 @@ export function SubtitleStyleDialog({
               onSave(draft);
               onClose();
             }}
-            className="bg-primary hover:bg-primary/90 rounded-lg px-4 py-2 text-sm"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-4 py-2 text-sm"
           >
             完成
           </button>

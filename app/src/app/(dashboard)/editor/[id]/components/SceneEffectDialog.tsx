@@ -385,7 +385,7 @@ export function SceneEffectDialog({
           </button>
           <button
             onClick={handleSave}
-            className="bg-primary hover:bg-primary/90 rounded-lg px-4 py-2 text-sm"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-4 py-2 text-sm"
           >
             完成
           </button>

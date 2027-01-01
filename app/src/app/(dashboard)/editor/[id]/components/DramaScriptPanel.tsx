@@ -840,7 +840,7 @@ export function DramaScriptPanel({
                       isApplyingToScenes ||
                       updateMutation.isPending
                     }
-                    className="bg-primary hover:bg-primary/90 disabled:bg-secondary flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs transition disabled:cursor-not-allowed"
+                    className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-secondary flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs transition disabled:cursor-not-allowed"
                   >
                     {isApplyingToScenes ? (
                       <Loader2 size={13} className="animate-spin" />

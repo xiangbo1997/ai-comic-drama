@@ -161,6 +161,9 @@ export function FilmStyle({
           initialValue={params.subtitleStyle}
           aspectRatio={aspectRatio}
           previewImageUrl={current?.imageUrl ?? undefined}
+          previewVideoUrl={
+            current && `${current.videoUrl}#t=${current.startMs / 1_000 + 0.3}`
+          }
           withFont
           onClose={close}
           onSave={(subtitleStyle) => onSave({ subtitleStyle }, "字幕样式")}

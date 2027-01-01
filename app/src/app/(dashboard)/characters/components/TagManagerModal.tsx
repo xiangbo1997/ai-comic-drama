@@ -136,7 +136,7 @@ export function TagManagerModal({
                   disabled={
                     !tagFormData.name.trim() || createTagMutation.isPending
                   }
-                  className="bg-primary hover:bg-primary/90 disabled:bg-secondary flex items-center gap-1 rounded-lg px-4 py-2 text-sm"
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-secondary flex items-center gap-1 rounded-lg px-4 py-2 text-sm"
                 >
                   {createTagMutation.isPending && (
                     <Loader2 size={14} className="animate-spin" />

@@ -318,7 +318,7 @@ export function ExportForm({
         <button
           onClick={handleExport}
           disabled={fullEpisode && !verified}
-          className="bg-primary hover:bg-primary/90 flex-1 rounded-lg px-4 py-2"
+          className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1 rounded-lg px-4 py-2"
         >
           开始导出
         </button>

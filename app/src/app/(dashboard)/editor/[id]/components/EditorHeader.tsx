@@ -260,7 +260,7 @@ export function EditorHeader({
                 ? "至少为一个分镜生成图片或视频后才能导出"
                 : "导出成片"
           }
-          className="bg-primary hover:bg-primary/90 disabled:bg-secondary flex items-center gap-2 rounded-lg px-4 py-2 disabled:cursor-not-allowed"
+          className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-secondary flex items-center gap-2 rounded-lg px-4 py-2 disabled:cursor-not-allowed"
         >
           <Download size={18} />
           导出

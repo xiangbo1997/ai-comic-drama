@@ -219,7 +219,7 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
                 type="button"
                 onClick={() => void createProof()}
                 disabled={proofBusy}
-                className="bg-primary rounded-md px-3 py-1.5 text-xs disabled:opacity-50"
+                className="bg-primary text-primary-foreground rounded-md px-3 py-1.5 text-xs disabled:opacity-50"
               >
                 {proofBusy ? "正在生成制作证明…" : "生成制作证明视频"}
               </button>
@@ -310,7 +310,7 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
               manifest.status !== "ready_for_review" ||
               !manifest.exportTaskId
             }
-            className="bg-primary hover:bg-primary/90 mt-4 inline-flex items-center gap-2 rounded-md px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 mt-4 inline-flex items-center gap-2 rounded-md px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-50"
           >
             {downloading ? (
               <Loader2 size={14} className="animate-spin" />

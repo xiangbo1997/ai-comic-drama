@@ -137,7 +137,7 @@ export function CharacterManagerDialog({
             onClick={onSave}
             disabled={isSaving || isLoading || !!loadError}
             aria-busy={isSaving || undefined}
-            className="bg-primary hover:bg-primary/90 disabled:bg-secondary flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 transition"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-secondary flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 transition"
           >
             {isSaving ? (
               <Loader2 size={18} className="animate-spin" />

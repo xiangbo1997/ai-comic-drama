@@ -207,7 +207,7 @@ export function ScriptPanel({
           <button
             onClick={onParse}
             disabled={!inputText.trim() || isParsing || isWorkflowRunning}
-            className="bg-primary hover:bg-primary/90 disabled:bg-secondary flex w-full items-center justify-center gap-2 rounded-lg px-4 py-3 transition disabled:cursor-not-allowed"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-secondary flex w-full items-center justify-center gap-2 rounded-lg px-4 py-3 transition disabled:cursor-not-allowed"
           >
             {isParsing ? (
               <Loader2 size={20} className="animate-spin" />

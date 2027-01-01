@@ -328,7 +328,10 @@ export function EditStudio({
       undoWith(timeline, "写字幕");
       setNotice("字幕写好了，对着声音核对一遍。");
     },
-    onError: (cause) => setError(cause.message),
+    onError: (cause) => {
+      setError(cause.message);
+      void refresh();
+    },
   });
   const fill = useMutation({
     mutationFn: () =>
@@ -372,6 +375,7 @@ export function EditStudio({
       ),
     onSuccess: async (answer) => {
       setUndo(undefined);
+      setError("");
       setNotice(
         answer.state === "checking"
           ? "正在检查画面和声音，大约半分钟后再点一次。"
@@ -1180,7 +1184,7 @@ export function EditStudio({
                 <EditClipForm
                   key={clip.sceneId}
                   clip={clip}
-                  disabled={listen.isPending}
+                  disabled={listen.isPending || adopt.isPending}
                   recognizing={listen.isPending}
                   positionRef={position}
                   onChange={(patch) => change(clip.sceneId, patch)}

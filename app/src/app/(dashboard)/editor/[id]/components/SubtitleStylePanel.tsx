@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { SubtitleStyle, SubtitleAnimation } from "@/types/export-style";
 import {
   presetPositionToXY,
@@ -22,6 +22,8 @@ interface SubtitleStylePanelProps {
   onChange: (s: SubtitleStyle) => void;
   /** 预览底板图（首个有图分镜的画面）；缺省显示占位 */
   previewImageUrl?: string;
+  /** 没有图时用视频的一帧当底板，地址带 #t= 指明第几秒 */
+  previewVideoUrl?: string;
   /** 画面比例（如 "9:16"），驱动预览舞台尺寸；缺省 "16:9" */
   aspectRatio?: string;
   /** 是否允许在预览里拖拽/拖角编辑（缺省 true；导出表单传 false 为只读预览） */
@@ -80,6 +82,7 @@ export function SubtitleStylePanel({
   value,
   onChange,
   previewImageUrl,
+  previewVideoUrl,
   aspectRatio,
   interactive = true,
 }: SubtitleStylePanelProps) {
@@ -299,8 +302,13 @@ export function SubtitleStylePanel({
         <div className="flex w-full items-center justify-center overflow-hidden rounded-lg bg-black">
           <div
             ref={stageRef}
-            className="relative max-h-[38vh] w-full overflow-hidden bg-black md:max-h-[68vh]"
-            style={{ aspectRatio: aspectRatioToCss(aspectRatio ?? "16:9") }}
+            className="relative mx-auto w-full max-w-[calc(38vh*(var(--ratio)))] overflow-hidden bg-black md:max-w-[calc(68vh*(var(--ratio)))]"
+            style={
+              {
+                aspectRatio: "var(--ratio)",
+                "--ratio": aspectRatioToCss(aspectRatio ?? "16:9"),
+              } as CSSProperties
+            }
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
@@ -315,9 +323,17 @@ export function SubtitleStylePanel({
                 alt=""
                 className="absolute inset-0 h-full w-full object-contain"
               />
+            ) : previewVideoUrl ? (
+              <video
+                src={previewVideoUrl}
+                muted
+                playsInline
+                preload="auto"
+                className="absolute inset-0 h-full w-full object-contain"
+              />
             ) : (
               <div className="text-muted-foreground absolute inset-0 flex items-center justify-center text-xs">
-                暂无分镜图，仅预览字幕样式
+                没有画面，只看字的样子
               </div>
             )}
 
