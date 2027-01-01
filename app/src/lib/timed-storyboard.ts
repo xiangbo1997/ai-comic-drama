@@ -743,7 +743,7 @@ export function timedDurationWarning(
   if (durationMs > maxSec * 1000)
     return `分镜估时 ${durationMs / 1000} 秒，超出目标上限 ${(durationMs - maxSec * 1000) / 1000} 秒。`;
   if (durationMs < minSec * 1000)
-    return `分镜估时 ${durationMs / 1000} 秒，低于目标下限 ${(minSec * 1000 - durationMs) / 1000} 秒。`;
+    return `分镜估时 ${durationMs / 1000} 秒，比目标下限少 ${(minSec * 1000 - durationMs) / 1000} 秒。`;
   return undefined;
 }
 

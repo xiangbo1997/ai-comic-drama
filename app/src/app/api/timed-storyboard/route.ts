@@ -1,5 +1,6 @@
 import { latest, checkDocument, save } from "@/services/storyboard/versions";
-import { direct, directorReceipt } from "@/services/storyboard/page-direction";
+import { directorReceipt } from "@/services/storyboard/director-receipt";
+import { direct } from "@/services/storyboard/page-direction";
 import {
   controlDirectorBatch,
   createDirectorBatch,

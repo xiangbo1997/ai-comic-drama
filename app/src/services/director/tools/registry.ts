@@ -4,14 +4,16 @@ import {
   type PageActionContext,
 } from "./page-actions";
 import { SCREENPLAY_ACTIONS } from "./screenplay-page";
+import { STORYBOARD_ACTIONS } from "./storyboard-page";
 
 /** 各页面的功能都登记在这里。新页面只加自己的清单，不另写一套对话逻辑。 */
 export const PAGE_ACTIONS: Record<string, PageAction> = {
   ...SCREENPLAY_ACTIONS,
+  ...STORYBOARD_ACTIONS,
 };
 
 export const pageActionPolicy = `
-页面上的功能也由你操作。作者要用下面这些功能时，输出 {"intent":"page_action","confidence":0.9,"action":{"name":"功能名","input":{参数}}}。参数只取作者原话里明确说的，不猜。改某一场、某几句正文不在这里，仍用改稿工具。作者只是问怎么改、好不好时仍用 discussion。
+页面上的功能也由你操作。作者要用下面这些功能时，输出 {"intent":"page_action","confidence":0.9,"action":{"name":"功能名","input":{参数}}}。参数只取作者原话里明确说的，不猜。改某一场、某几句正文，拆分镜，改某一镜的画面都不在这里，仍用原来的工具。作者只是问怎么改、好不好时仍用 discussion。
 ${describePageActions(PAGE_ACTIONS)}
 `;
 

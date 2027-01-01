@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { CreationReceipt } from "@/lib/creation-conversation";
 import { blockedDraft, scriptCheck } from "@/lib/screenplay/desk";
 import {
   applyStoryCard,

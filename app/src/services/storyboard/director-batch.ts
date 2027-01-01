@@ -30,9 +30,11 @@ import { WritingHttpError } from "@/services/screenplay/errors";
 import { json } from "../assets/episode-source";
 import {
   DIRECTOR_BACKGROUND_BUDGET_MS,
-  DIRECTOR_BUSY,
   DIRECTOR_ISSUE_PREFIX,
   DIRECTOR_RECEIPT_GRACE_MS,
+} from "./director-receipt";
+import {
+  DIRECTOR_BUSY,
   DIRECTOR_VERSION_CHANGED,
   startDirection,
 } from "./page-direction";

@@ -164,7 +164,7 @@ describe("多集时间分镜", () => {
       "吴婶（电话）：店里的人都走了，我在等您回来。你记得把钥匙取下来。"
     );
     expect(
-      board.warnings.some((warning) => warning.includes("低于目标下限"))
+      board.warnings.some((warning) => warning.includes("比目标下限少"))
     ).toBe(true);
   });
   it("可搜索未生成集并按章节聚合资产", () => {

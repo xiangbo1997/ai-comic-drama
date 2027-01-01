@@ -62,11 +62,13 @@ export function StoryboardEpisodes({
           changed: "剧本改过了",
           working: "正在拆",
           ready: "还没做",
+          unchecked: "剧本没检查",
           no_script: "剧本没写",
         }[episode.state],
         current: episode.order === order,
         ...(episode.state === "done" && { href: episode.board!.href }),
         ...(episode.revisionId &&
+          !episode.blocked &&
           episode.state !== "done" && {
             open: () => {
               if (!leave()) return;

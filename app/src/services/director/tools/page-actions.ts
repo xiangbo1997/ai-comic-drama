@@ -88,3 +88,53 @@ export const screenplayActionInputs = {
     .strict(),
   delete_script: z.object({}).strict(),
 };
+
+const shotAt = {
+  episode: episode.optional(),
+  scene: z.number().int().min(1).max(150),
+  shot: z.number().int().min(1).max(500),
+};
+export const storyboardActionInputs = {
+  storyboard_settings: z
+    .object({
+      episode: episode.optional(),
+      aspect: z.enum(["9:16", "16:9"]).optional(),
+      clipSeconds: z.number().int().min(1).max(60).optional(),
+      minSeconds: z.number().int().min(1).max(600).optional(),
+      maxSeconds: z.number().int().min(1).max(600).optional(),
+      rhythm: z.enum(["standard", "quick", "hold"]).optional(),
+      camera: z.boolean().optional(),
+      lighting: z.boolean().optional(),
+      dynamic: z.boolean().optional(),
+      note: text.max(2000).optional(),
+    })
+    .strict(),
+  lock_shot: z.object({ ...shotAt, locked: z.boolean() }).strict(),
+  check_storyboard: z.object({ episode: episode.optional() }).strict(),
+  restore_storyboard: z
+    .object({
+      episode: episode.optional(),
+      version: z.number().int().positive().optional(),
+    })
+    .strict(),
+  download_storyboard: z
+    .object({
+      episode: episode.optional(),
+      format: z.enum(["txt", "zip"]).optional(),
+    })
+    .strict(),
+  open_storyboard_tool: z
+    .object({
+      episode: episode.optional(),
+      tool: z.enum([
+        "settings",
+        "redo",
+        "history",
+        "search",
+        "source",
+        "assets",
+        "code",
+      ]),
+    })
+    .strict(),
+};

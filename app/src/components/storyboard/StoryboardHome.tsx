@@ -353,7 +353,9 @@ function WorkCard({
                         ? "剧本改过了，分镜还是旧的"
                         : state === "ready"
                           ? "剧本写好了，还没做分镜"
-                          : "剧本还没写"}
+                          : state === "unchecked"
+                            ? "剧本还没检查通过"
+                            : "剧本还没写"}
                 </p>
               </div>
               {state === "no_script" ? (
@@ -383,22 +385,32 @@ function WorkCard({
                       看旧分镜
                     </Link>
                   )}
-                  <button
-                    type="button"
-                    className={`${recommended ? primary : button} min-h-11`}
-                    disabled={!!pending}
-                    aria-busy={busy || undefined}
-                    aria-label={`${state === "changed" ? "按新剧本做" : state === "working" ? "看进度" : "做分镜"}《${work.title}》${name}`}
-                    onClick={() => onOpen(episode)}
-                  >
-                    {busy
-                      ? "正在打开…"
-                      : state === "changed"
-                        ? "按新剧本做"
-                        : state === "working"
-                          ? "看进度"
-                          : "做分镜"}
-                  </button>
+                  {episode.blocked ? (
+                    <Link
+                      className={`${recommended ? primary : button} inline-flex min-h-11 items-center`}
+                      href={`/screenplays/${work.id}?stage=review&unit=${encodeURIComponent(episode.unitKey)}`}
+                      aria-label={`去检查《${work.title}》${name}的剧本`}
+                    >
+                      去检查剧本
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`${recommended ? primary : button} min-h-11`}
+                      disabled={!!pending}
+                      aria-busy={busy || undefined}
+                      aria-label={`${state === "changed" ? "按新剧本做" : state === "working" ? "看进度" : "做分镜"}《${work.title}》${name}`}
+                      onClick={() => onOpen(episode)}
+                    >
+                      {busy
+                        ? "正在打开…"
+                        : state === "changed"
+                          ? "按新剧本做"
+                          : state === "working"
+                            ? "看进度"
+                            : "做分镜"}
+                    </button>
+                  )}
                 </>
               )}
             </li>
