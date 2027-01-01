@@ -213,7 +213,7 @@ export default function CreditsPage() {
       />
       <section aria-label="积分记录" className="bg-card rounded-xl p-5">
         <Tabs defaultValue="records">
-          <TabsList>
+          <TabsList className="h-11!">
             <TabsTrigger value="records">积分明细</TabsTrigger>
             <TabsTrigger value="orders">充值订单</TabsTrigger>
           </TabsList>

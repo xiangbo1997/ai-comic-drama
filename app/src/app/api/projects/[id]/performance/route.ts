@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { performanceInputSchema } from "@/lib/performance-review";
 import {
   listPerformance,
+  removePerformance,
   savePerformance,
 } from "@/services/performance-review";
 
@@ -40,4 +41,16 @@ export async function POST(request: NextRequest, { params }: Context) {
     parsed.data
   );
   return review ? NextResponse.json({ review }) : missing();
+}
+
+export async function DELETE(request: NextRequest, { params }: Context) {
+  const session = await auth();
+  if (!session?.user?.id)
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const removed = await removePerformance(
+    session.user.id,
+    (await params).id,
+    request.nextUrl.searchParams.get("id") ?? ""
+  );
+  return removed ? NextResponse.json({ ok: true }) : missing();
 }

@@ -53,7 +53,7 @@
 | `/api/projects` | GET POST | 列表、新建 |
 | `/api/projects/[id]` | GET PATCH DELETE | 读取、修改、删除；`view=video-edit-settings` 只读剪辑设置 |
 | `/api/projects/[id]/cover` | POST | 生成封面 |
-| `/api/projects/[id]/performance` | GET POST | 读取、录入发布后的播放数据。记录格式在 `lib/performance-review.ts` |
+| `/api/projects/[id]/performance` | GET POST DELETE | 读取、录入、删掉填错的发布后的播放数据。记录格式在 `lib/performance-review.ts` |
 | `/api/projects/[id]/production-proof` | POST | 生成制作过程证明 |
 | `/api/video-workspaces/[kind]` | POST | 新建独立画板或剪辑 |
 | `/api/upload` | POST PUT | 上传文件、申请直传 |

@@ -76,6 +76,8 @@ export default function McpSettingsPage() {
       }
     },
     onSuccess: () => {
+      // 刚建的那把可能就是删掉的，别再留着让人复制。
+      setFreshKey(null);
       queryClient.invalidateQueries({ queryKey: ["mcp-keys"] });
       toast.success("密钥已删除");
     },
@@ -95,7 +97,8 @@ export default function McpSettingsPage() {
 
   const handleRevoke = async (key: McpKey) => {
     const ok = await toast.confirm(
-      `确定删除「${key.name}」吗？正在用它的工具会马上断开。`
+      `确定删除「${key.name}」吗？正在用它的工具会马上断开。`,
+      "删除"
     );
     if (!ok) return;
     revokeMutation.mutate(key.id);
@@ -155,7 +158,7 @@ export default function McpSettingsPage() {
             </code>
             <button
               onClick={() => copy(freshKey, "fresh")}
-              className="bg-primary hover:bg-primary/90 text-primary-foreground flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs transition"
             >
               {copied === "fresh" ? <Check size={13} /> : <Copy size={13} />}
               {copied === "fresh" ? "已复制" : "复制"}
@@ -199,6 +202,10 @@ export default function McpSettingsPage() {
             创建密钥
           </button>
         </div>
+
+        <p className="text-muted-foreground -mt-2 mb-4 text-xs">
+          先写这把密钥给哪台电脑或哪个工具用，再点创建。
+        </p>
 
         {keys.length === 0 ? (
           <p className="text-muted-foreground py-6 text-center text-sm">

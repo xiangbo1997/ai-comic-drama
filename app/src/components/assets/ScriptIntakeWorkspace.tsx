@@ -183,7 +183,7 @@ export function ScriptIntakeWorkspace({
             选剧本
           </h2>
           <fieldset disabled={busy || reading} className="space-y-4">
-            <label className="border-border flex cursor-pointer flex-wrap items-center gap-3 rounded-lg border border-dashed p-4">
+            <label className="border-border focus-within:ring-ring hover:bg-accent flex cursor-pointer flex-wrap items-center gap-3 rounded-lg border border-dashed p-4 focus-within:ring-2">
               <Upload size={20} />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium break-all">
@@ -199,7 +199,7 @@ export function ScriptIntakeWorkspace({
                 aria-label="上传剧本文件"
                 type="file"
                 accept=".txt,.md,text/plain,text/markdown"
-                className="w-full text-sm file:mr-3 file:rounded file:border-0 file:px-3 file:py-2 sm:w-auto"
+                className="sr-only"
                 onChange={(event) => void readFile(event.target.files?.[0])}
               />
             </label>

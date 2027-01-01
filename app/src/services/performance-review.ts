@@ -46,3 +46,31 @@ export async function savePerformance(
     return review;
   });
 }
+
+/** 填错的可以删，写下一集时就不再参考。 */
+export async function removePerformance(
+  userId: string,
+  projectId: string,
+  id: string
+) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id=${projectId} FOR UPDATE`;
+    const project = await tx.project.findFirst({
+      where: { id: projectId, userId },
+      select: { generationParams: true },
+    });
+    if (!project) return false;
+    await tx.project.update({
+      where: { id: projectId },
+      data: {
+        generationParams: {
+          ...((project.generationParams ?? {}) as object),
+          performanceReviews: readPerformanceReviews(
+            project.generationParams
+          ).filter((review) => review.id !== id),
+        } as never,
+      },
+    });
+    return true;
+  });
+}

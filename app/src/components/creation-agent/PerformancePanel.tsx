@@ -38,7 +38,9 @@ export function PerformancePanel({ episodes }: { episodes: EpisodeRow[] }) {
           <p className="text-zinc-400">
             照平台后台显示的数填，没有的空着。会指出哪里掉人最多，写下一集时也会参考。
           </p>
-          {shot.length > 1 && (
+          {shot.length === 1 ? (
+            <p className="text-zinc-200">第 {row.episode} 集</p>
+          ) : (
             <label className="block text-zinc-300">
               哪一集
               <select
@@ -91,6 +93,17 @@ function PerformanceForm({
       live = false;
     };
   }, [projectId]);
+
+  async function remove(id: string) {
+    const response = await fetch(
+      `${url(projectId)}?id=${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    ).catch(() => undefined);
+    if (!response?.ok)
+      return setMessage({ text: "没删掉，请再试一次。", bad: true });
+    setReviews((items) => items.filter((item) => item.id !== id));
+    setMessage({ text: "删掉了，写下一集时不再参考这条。" });
+  }
 
   async function submit(data: FormData) {
     const read = (key: string) => String(data.get(key) ?? "").trim();
@@ -179,7 +192,7 @@ function PerformanceForm({
           ))}
         </div>
         <label className="block">
-          留存曲线
+          留存曲线，平台后台里每个时间点还剩多少人在看
           <textarea
             name="points"
             className={`${field} min-h-24 py-2`}
@@ -213,13 +226,26 @@ function PerformanceForm({
             .slice(-5)
             .reverse()
             .map((item) => (
-              <li key={item.id} className="py-2 text-zinc-300">
-                {new Date(item.createdAt).toLocaleDateString("zh-CN")}，
-                {performanceLine(item)}
-                <span className="block text-xs text-zinc-400">
-                  {item.recommendation}
-                  {item.change && `当时改了：${item.change}`}
-                </span>
+              <li
+                key={item.id}
+                className="flex items-start gap-2 py-2 text-zinc-300"
+              >
+                <p className="min-w-0 flex-1">
+                  {new Date(item.createdAt).toLocaleDateString("zh-CN")}，
+                  {performanceLine(item)}
+                  <span className="block text-xs text-zinc-400">
+                    {item.recommendation}
+                    {item.change && `当时改了：${item.change}`}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  className="min-h-11 shrink-0 px-2 text-xs text-zinc-400 hover:text-red-300"
+                  aria-label={`删除 ${performanceLine(item)}`}
+                  onClick={() => void remove(item.id)}
+                >
+                  删除
+                </button>
               </li>
             ))}
         </ul>

@@ -197,9 +197,7 @@ export const SYSTEM_CONFIG_DEFS = {
     label: "自动检查人物设定",
     group: "feature",
     description:
-      "评分函数 reviewCharacterBible 是纯函数（零 LLM 调用、零积分、毫秒级），" +
-      "仅在评分不达标时才重新生成圣经（上界 maxRounds=2，每轮 1 次 LLM）。" +
-      "绝大多数项目一轮过，成本≈0，故默认开启。",
+      "旧编辑器自动制作时，检查人物设定写得全不全，不合格才重写，最多两次，每次多用一次文字模型。大多不用重写，几乎不多花钱。",
   },
   CLOSED_LOOP_STORYBOARD: {
     default: false,
@@ -207,8 +205,7 @@ export const SYSTEM_CONFIG_DEFS = {
     label: "自动检查分镜连贯",
     group: "feature",
     description:
-      "每次 workflow 固定增加 1 次纯文本 LLM 调用（整套分镜摘要进 prompt，约 1-3k tokens），" +
-      "当前实现只评分不重生成。会给用户感知路径增加数秒等待，收益仅为一条评分记录，故默认关闭。",
+      "旧编辑器自动制作时，多用一次文字模型给整套分镜打分，只打分不改，会多等几秒。",
   },
   CLOSED_LOOP_VIDEO_COHERENCE: {
     default: false,
@@ -216,8 +213,7 @@ export const SYSTEM_CONFIG_DEFS = {
     label: "自动检查视频连贯",
     group: "feature",
     description:
-      "每次 workflow 固定增加 1 次纯文本 LLM 调用，只评分不重生成（视频重生成成本最高，未接）。" +
-      "与分镜评审同理，默认关闭；需要采集质量数据时再开。",
+      "旧编辑器自动制作时，多用一次文字模型给片段连贯打分，只打分不重拍。想收集质量数据时再开。",
   },
 } as const satisfies Record<string, SystemConfigDef>;
 

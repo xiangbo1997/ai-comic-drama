@@ -4,6 +4,14 @@ import { fetchCreditTransactions, TX_TYPE_LABELS } from "./constants";
 
 /* 积分明细：消费 / 失败退款 / 充值 / 签到全量可见。此前只有余额数字，
    用户遇到「生成失败但积分变少」时无法自证退款是否到账（ux-config P1-6） */
+/** 以前的流水写的是内部说法，显示时换成看得懂的。 */
+const plainNote = (note: string) =>
+  /单次提交预算预占/u.test(note)
+    ? "画素材图，没画成会退回"
+    : /退还预占积分/u.test(note)
+      ? "素材图没画成，积分退回"
+      : note;
+
 export function CreditTransactionsCard() {
   const {
     data: txData,
@@ -45,7 +53,10 @@ export function CreditTransactionsCard() {
                 <p className="text-foreground truncate">
                   {TX_TYPE_LABELS[tx.type] ?? tx.type}
                   {tx.note ? (
-                    <span className="text-muted-foreground"> · {tx.note}</span>
+                    <span className="text-muted-foreground">
+                      {" "}
+                      · {plainNote(tx.note)}
+                    </span>
                   ) : null}
                 </p>
                 <p className="text-muted-foreground text-xs">

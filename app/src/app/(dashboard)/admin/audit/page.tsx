@@ -336,7 +336,7 @@ function AuditRow({
           ) : null}
         </td>
         <td className="px-4 py-3 text-xs whitespace-nowrap">
-          {new Date(item.createdAt).toLocaleString()}
+          {new Date(item.createdAt).toLocaleString("zh-CN")}
         </td>
         <td className="px-4 py-3 text-xs">
           {item.actorEmail ?? (

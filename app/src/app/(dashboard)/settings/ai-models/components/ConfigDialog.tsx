@@ -889,7 +889,7 @@ export function ConfigDialog({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3 pt-4">
+          <div className="bg-background border-border sticky -bottom-6 -mx-6 grid grid-cols-2 gap-3 border-t px-6 py-4">
             <button
               type="button"
               onClick={onClose}

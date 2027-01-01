@@ -6,6 +6,9 @@ it("答复被包成 JSON 时只取里面的话，普通答复和故事方案不�
   expect(plainReply('{"reply":"先试拍第二段。"}')).toBe("先试拍第二段。");
   expect(plainReply('```json\n{"reply": "好"}\n```')).toBe("好");
   expect(plainReply(" 直接回答 ")).toBe("直接回答");
+  expect(plainReply('{"intent":"page_action","confidence":0.9}')).toContain(
+    "换个说法"
+  );
   expect(plainReply('{"options":[]}')).toBe('{"options":[]}');
   expect(plainReply('{"reply":"没写完')).toBe('{"reply":"没写完');
 });

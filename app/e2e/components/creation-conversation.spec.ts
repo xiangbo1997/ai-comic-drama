@@ -332,7 +332,7 @@ for (const width of [375, 1440]) {
     if (width < 768)
       await page.getByRole("button", { name: "收起对话" }).click();
     const panel = page.getByRole("region", { name: "参考图", exact: true });
-    await expect(panel).toContainText("已有图片 1/1");
+    await expect(panel).toContainText("1 样里 1 样有图");
     await expect(
       panel.getByRole("button", { name: "正在生成 1 项…" })
     ).toBeDisabled();
@@ -380,13 +380,13 @@ for (const width of [375, 1440]) {
     const panel = page.getByRole("region", { name: "参考图", exact: true });
     const heading = panel.getByRole("heading");
     await expect(heading).toHaveText("参考图（3）");
-    await expect(panel).toContainText("已有图片 3/3");
+    await expect(panel).toContainText("3 样里 3 样有图");
     await expect(panel.locator("article")).toHaveCount(3);
     await expect(panel).not.toContainText("纸杯");
     await expect(panel).not.toContainText("广播员");
     await panel.getByRole("button", { name: "查看略过的 2 项素材" }).click();
     await expect(heading).toHaveText("参考图（5）");
-    await expect(panel).toContainText("已有图片 5/5");
+    await expect(panel).toContainText("5 样里 5 样有图");
     await expect(panel.locator("article")).toHaveCount(5);
     await expect(panel.getByRole("img", { name: "纸杯" })).toHaveAttribute(
       "src",
@@ -481,7 +481,7 @@ for (const width of [375, 1440]) {
     };
     await open();
     const panel = page.getByRole("region", { name: "参考图", exact: true });
-    await expect(panel).toContainText("已有图片 1/3");
+    await expect(panel).toContainText("3 样里 1 样有图");
     await panel.getByRole("button", { name: "给缺的图报价" }).click();
     await expect(
       panel.getByRole("button", { name: "确认补图 · 最多 1 积分" })
@@ -507,7 +507,7 @@ for (const width of [375, 1440]) {
     ).toHaveCount(0);
     data.nodes[1].imageStatus = undefined;
     data.nodes[1].image = "/api/asset-media/second/content";
-    await expect(panel).toContainText("已有图片 2/2");
+    await expect(panel).toContainText("2 样里 2 样有图");
     await expect(panel).toContainText("要画的都有图了");
     await expect(
       panel.getByRole("button", { name: "给缺的图报价" })
@@ -4086,7 +4086,7 @@ for (const width of [375, 1440])
     await save.click();
     await expect(page.getByText("看完比例填 0 到 100")).toBeVisible();
     await page.getByLabel("看完比例（%）").fill("32%");
-    await page.getByLabel("留存曲线").fill("3，80\n15 41");
+    await page.getByLabel(/^留存曲线/).fill("3，80\n15 41");
     await save.click();
     await expect(page.getByText("存好了。只改开场第一句。")).toBeVisible();
     expect(posted).toEqual([

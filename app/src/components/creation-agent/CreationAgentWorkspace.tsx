@@ -1472,7 +1472,7 @@ function AccountWorkspace({
                       <div className="my-3 space-y-2 text-xs leading-5 text-zinc-300">
                         <p role="status">
                           {shownAssets.length
-                            ? `已有图片 ${pictured}/${shownAssets.length}`
+                            ? `${shownAssets.length} 样里 ${pictured} 样有图${pictured < shownAssets.length && work && ["ready", "shooting", "done"].includes(work.stage) ? "，要用的已经齐了" : ""}`
                             : "本次筛选没有保留项"}
                         </p>
                         {currentSkipped === null && (

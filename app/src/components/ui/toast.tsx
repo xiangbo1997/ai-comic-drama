@@ -37,6 +37,7 @@ interface ToastItem {
 interface ConfirmState {
   id: number;
   message: string;
+  danger?: string;
   resolve: (ok: boolean) => void;
 }
 
@@ -47,7 +48,11 @@ interface ToastApi {
   info: (message: string) => void;
   warning: (message: string) => void;
   /** 替代 window.confirm，返回 Promise<boolean>；message 支持 \n 换行 */
-  confirm: (message: string) => Promise<boolean>;
+  confirm: (
+    message: string,
+    /** 删除这类做了就回不来的，按钮写清是什么并标红。 */
+    danger?: string
+  ) => Promise<boolean>;
 }
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -88,9 +93,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     error: (m, cta) => push("error", m, cta),
     info: (m) => push("info", m),
     warning: (m) => push("warning", m),
-    confirm: (message) =>
+    confirm: (message, danger) =>
       new Promise<boolean>((resolve) => {
-        setConfirmState({ id: nextId(), message, resolve });
+        setConfirmState({ id: nextId(), message, danger, resolve });
       }),
   };
 
@@ -178,9 +183,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               </button>
               <button
                 onClick={() => resolveConfirm(true)}
-                className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:bg-primary/90"
+                className={`rounded-lg px-4 py-2 text-sm font-medium transition ${confirmState.danger ? "bg-destructive text-white hover:bg-destructive/90" : "bg-primary text-primary-foreground hover:bg-primary/90"}`}
               >
-                确定
+                {confirmState.danger ?? "确定"}
               </button>
             </div>
           </div>

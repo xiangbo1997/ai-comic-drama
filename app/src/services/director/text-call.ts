@@ -151,6 +151,9 @@ async function alternate(
 export function plainReply(raw: string) {
   const text = raw.trim();
   const body = text.replace(/^```(?:json)?\s*|\s*```$/gu, "");
+  // 模型本该回答，却只吐了一段操作代码时，不把代码给作者看。
+  if (/^\{\s*"intent"\s*:/u.test(body))
+    return "我没弄明白这句话要做什么，换个说法再告诉我一次。";
   if (!/^\{\s*"reply"\s*:/u.test(body)) return text;
   try {
     const { reply } = JSON.parse(body) as { reply: unknown };

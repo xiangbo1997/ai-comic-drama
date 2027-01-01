@@ -149,7 +149,7 @@ const workflowColumns: DataTableColumn<RecentWorkflow>[] = [
     key: "createdAt",
     header: "创建时间",
     className: "text-xs",
-    render: (w) => new Date(w.createdAt).toLocaleString(),
+    render: (w) => new Date(w.createdAt).toLocaleString("zh-CN"),
   },
 ];
 
@@ -177,7 +177,7 @@ const failureColumns: DataTableColumn<RecentFailure>[] = [
     key: "updatedAt",
     header: "时间",
     className: "text-xs whitespace-nowrap",
-    render: (f) => new Date(f.updatedAt).toLocaleString(),
+    render: (f) => new Date(f.updatedAt).toLocaleString("zh-CN"),
   },
 ];
 
@@ -217,7 +217,7 @@ export default function AdminDashboardPage() {
         title="总览"
         description={`用户、积分、收入和最近 7 天的生成情况${
           data?.generatedAt
-            ? `　·　更新于 ${new Date(data.generatedAt).toLocaleString()}`
+            ? `　·　更新于 ${new Date(data.generatedAt).toLocaleString("zh-CN")}`
             : ""
         }`}
         actions={
@@ -242,7 +242,7 @@ export default function AdminDashboardPage() {
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard
           label="用户总数"
-          value={data?.users.total.toLocaleString() ?? "-"}
+          value={data?.users.total.toLocaleString("zh-CN") ?? "-"}
           hint={
             data
               ? `7 日新增 ${data.users.new7d}　活跃 ${data.users.active7d}　封禁 ${data.users.banned}`
@@ -252,10 +252,10 @@ export default function AdminDashboardPage() {
         />
         <StatCard
           label="所有用户剩余积分"
-          value={data?.credits.totalBalance.toLocaleString() ?? "-"}
+          value={data?.credits.totalBalance.toLocaleString("zh-CN") ?? "-"}
           hint={
             data
-              ? `7 日发放 ${data.credits.granted7d.toLocaleString()}　消耗 ${data.credits.charged7d.toLocaleString()}`
+              ? `7 日发放 ${data.credits.granted7d.toLocaleString("zh-CN")}　消耗 ${data.credits.charged7d.toLocaleString("zh-CN")}`
               : undefined
           }
           isLoading={isLoading}
@@ -289,7 +289,10 @@ export default function AdminDashboardPage() {
       </section>
 
       <section>
-        <h2 className="mb-3 text-lg font-medium">近 7 天生成统计</h2>
+        <h2 className="mb-3 text-lg font-medium">近 7 天文字和导出任务</h2>
+        <p className="text-muted-foreground -mt-2 mb-3 text-sm">
+          图片和视频不在这里，花了多少看积分流水。
+        </p>
         <DataTable
           columns={generationColumns}
           rows={stats}

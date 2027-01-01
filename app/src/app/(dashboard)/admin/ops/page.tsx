@@ -96,7 +96,7 @@ const backupColumns: DataTableColumn<BackupFile>[] = [
     key: "mtime",
     header: "生成时间",
     className: "text-xs whitespace-nowrap",
-    render: (b) => new Date(b.mtime).toLocaleString(),
+    render: (b) => new Date(b.mtime).toLocaleString("zh-CN"),
   },
 ];
 
@@ -229,7 +229,7 @@ export default function AdminOpsPage() {
         title="服务器"
         description={`运行状态、卡住的任务、备份和清理${
           data?.generatedAt
-            ? `　·　更新于 ${new Date(data.generatedAt).toLocaleString()}`
+            ? `　·　更新于 ${new Date(data.generatedAt).toLocaleString("zh-CN")}`
             : ""
         }`}
         actions={

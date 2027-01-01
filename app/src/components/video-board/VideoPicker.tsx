@@ -115,7 +115,8 @@ export function VideoPicker({
   const remove = async (id: string, title: string) => {
     if (
       !(await toast.confirm(
-        `删除“${title}”吗？\n里面的片段、图片、配音和成片会一起删掉，找不回来。`
+        `删除“${title}”吗？\n里面的片段、图片、配音和成片会一起删掉，找不回来。`,
+        "删除"
       ))
     )
       return;

@@ -14,10 +14,10 @@ export default function TermsPage() {
     <div className="bg-background text-foreground min-h-screen">
       <div className="container mx-auto max-w-3xl px-6 py-12">
         <Link
-          href="/login"
+          href="/"
           className="text-primary mb-8 inline-block text-sm hover:underline"
         >
-          ← 返回登录
+          ← 返回首页
         </Link>
         <h1 className="mb-2 text-3xl font-bold">服务条款</h1>
         <p className="text-muted-foreground mb-8 text-sm">

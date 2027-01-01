@@ -216,7 +216,7 @@ export function StoryboardHome() {
               >
                 更多
               </summary>
-              <div className="border-border bg-card absolute right-0 z-10 mt-2 w-60 rounded-xl border p-2 shadow-lg">
+              <div className="border-border bg-card absolute left-0 z-10 mt-2 w-60 rounded-xl border p-2 shadow-lg sm:right-0 sm:left-auto">
                 <button
                   type="button"
                   className="hover:bg-accent block w-full rounded-lg px-3 py-2 text-left text-sm"

@@ -280,7 +280,7 @@ async function prepareAssetAttempt(job: ClaimedAssetJob, currentCost: number) {
           request.target === "scene" ? "GENERATE_IMAGE" : "GENERATE_REFERENCE",
         source: "asset-library:reservation",
         sourceId: attempt.id,
-        note: "素材生成单次提交预算预占；未知结果保留待核对",
+        note: "画素材图，没画成会退回",
       });
     await tx.libraryAssetPlan.update({
       where: { id: plan.id },
@@ -669,7 +669,7 @@ async function markAssetFailure(
         amount,
         source: "asset-library:rejected",
         sourceId: attempt.id,
-        note: "确定未提交或服务明确拒绝，退还预占积分；供应商费用以回执为准",
+        note: "素材图没画成，积分退回",
       });
   }
   await prisma.libraryAssetJob.updateMany({

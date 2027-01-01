@@ -4,6 +4,7 @@ import { projectHome } from "@/services/project-home";
 import { videoPage } from "@/services/video-page";
 import {
   listPerformance,
+  removePerformance,
   savePerformance,
 } from "@/services/performance-review";
 
@@ -64,7 +65,13 @@ it("两处同时填播放数据都留下，别的设置不变", async () => {
     savePerformance(userId, board, { points: [], completedPercent: 30 }),
     savePerformance(userId, board, { points: [], sharePercent: 2 }),
   ]);
-  expect(await listPerformance(userId, board)).toHaveLength(2);
+  const saved = (await listPerformance(userId, board))!;
+  expect(saved).toHaveLength(2);
+  expect(await removePerformance("someone-else", board, saved[0].id)).toBe(
+    false
+  );
+  expect(await removePerformance(userId, board, saved[0].id)).toBe(true);
+  expect(await listPerformance(userId, board)).toEqual([saved[1]]);
   const { generationParams } = await prisma.project.findUniqueOrThrow({
     where: { id: board },
   });
