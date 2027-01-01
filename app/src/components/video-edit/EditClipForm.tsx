@@ -16,6 +16,16 @@ export type ClipChange = Partial<
 > & { subtitleText?: string | null };
 
 const seconds = (ms: number) => String(Number((ms / 1_000).toFixed(2)));
+/** 正在改、还没存上的内容。存上或撤销以后，跟着存下来的走。 */
+function useDraft(saved: string) {
+  const [draft, setDraft] = useState<string>();
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    setDraft(undefined);
+  }
+  return [draft, setDraft] as const;
+}
 const SPEEDS = [0.75, 1, 1.25, 1.5];
 
 /** 填秒数，离开输入框就保存。填错了回到原来的。 */
@@ -34,7 +44,7 @@ function Seconds({
   disabled: boolean;
   onChange: (ms: number) => void;
 }) {
-  const [draft, setDraft] = useState<string>();
+  const [draft, setDraft] = useDraft(seconds(ms));
   return (
     <label className="block space-y-1 text-sm">
       <span>{label}</span>
@@ -49,10 +59,13 @@ function Seconds({
           value={draft ?? seconds(ms)}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={() => {
-            const next = Math.round(Number(draft) * 1_000);
-            setDraft(undefined);
-            if (draft !== undefined && Number.isFinite(next) && next !== ms)
-              onChange(Math.min(Math.max(0, next), max));
+            if (draft === undefined) return;
+            const next = Math.min(
+              Math.max(0, Math.round(Number(draft) * 1_000)),
+              max
+            );
+            if (Number.isFinite(next) && next !== ms) onChange(next);
+            else setDraft(undefined);
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter") event.currentTarget.blur();
@@ -85,7 +98,7 @@ export function EditClipForm({
   onRecognize: () => void;
 }) {
   const saved = buildSubtitleSourceText(clip);
-  const [words, setWords] = useState<string>();
+  const [words, setWords] = useDraft(saved);
   const [hint, setHint] = useState("");
   const tail = clip.sourceDurationMs - clip.endMs;
   const sound = !!clip.audioUrl || clip.hasEmbeddedAudio;
@@ -212,9 +225,9 @@ export function EditClipForm({
             value={words ?? saved}
             onChange={(event) => setWords(event.target.value)}
             onBlur={() => {
-              setWords(undefined);
-              if (words !== undefined && words.trim() !== saved)
-                onChange({ subtitleText: words.trim() });
+              if (words === undefined) return;
+              if (words.trim() === saved) setWords(undefined);
+              else onChange({ subtitleText: words.trim() });
             }}
           />
         </label>

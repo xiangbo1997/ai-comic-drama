@@ -104,7 +104,10 @@ it("persists a dialogue offset and rejects one that exceeds the pinned audio win
     ).rejects.toMatchObject({ status: 422 });
     const saved = await updateVideoEditTimeline(owner.id, project.id, edit);
     const refreshed = await readVideoEditWorkspace(owner.id, project.id);
-    expect(refreshed.timeline).toEqual(saved);
+    expect(refreshed.timeline).toEqual({
+      version: saved.version,
+      clips: saved.clips,
+    });
     const [clip] = refreshed.timeline.clips;
     expect(clip.speechStartMs).toBe(650);
     // 编码后的无声区和字幕区须一起从 650 毫秒开始。

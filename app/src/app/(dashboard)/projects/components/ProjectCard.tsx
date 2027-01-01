@@ -67,6 +67,7 @@ export function ProjectCard({ project, deleting, onDelete }: ProjectCardProps) {
                 alt={project.title}
                 fill
                 sizes="(max-width: 768px) 100vw, 25vw"
+                unoptimized={project.thumbnail.startsWith("/api/")}
                 className="object-cover"
               />
             ) : (

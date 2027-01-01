@@ -268,8 +268,10 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
           `第 ${at} 段原片只有 ${(clip.sourceDurationMs / 1_000).toFixed(1)} 秒，掐这么多就没有了。`
         );
       const changes = [
-        input.cutStart !== undefined && `开头掐掉 ${input.cutStart} 秒`,
-        input.cutEnd !== undefined && `结尾掐掉 ${input.cutEnd} 秒`,
+        input.cutStart !== undefined &&
+          (input.cutStart ? `开头掐掉 ${input.cutStart} 秒` : "开头不掐了"),
+        input.cutEnd !== undefined &&
+          (input.cutEnd ? `结尾掐掉 ${input.cutEnd} 秒` : "结尾不掐了"),
         input.speed !== undefined &&
           (input.speed === 1 ? "恢复正常快慢" : `放 ${input.speed} 倍`),
         input.subtitle !== undefined &&

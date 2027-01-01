@@ -275,14 +275,30 @@ for (const width of [375, 1440]) {
           },
         })
       );
-      await page.route("**/api/projects/episode-one/video-edit", (r) =>
+      await page.route("**/api/projects/episode-one?*", (r) =>
+        r.fulfill({ json: { generationParams: {}, coverImageUrl: null } })
+      );
+      await page.route("**/api/projects/episode-one/video-edit*", (r) =>
         r.fulfill({
-          json: {
-            project: { title: "第一集" },
-            timeline: { version: 1, clips: [] },
-            scenes: [],
-            segments: [],
-          },
+          json: r.request().url().includes("view=page")
+            ? {
+                shootHref: "/video-generation/episode-one",
+                planned: 1,
+                shot: 0,
+                shooting: 0,
+                ready: [],
+                removed: [],
+                newer: [],
+                numbers: {},
+                checks: [],
+                exports: [],
+              }
+            : {
+                project: { title: "第一集" },
+                timeline: { version: 1, clips: [] },
+                scenes: [],
+                segments: [],
+              },
         })
       );
       await page.goto("/creation-conversation.html");
@@ -302,8 +318,8 @@ for (const width of [375, 1440]) {
       ).toBeDisabled();
       await review.getByRole("button", { name: "剪辑与导出" }).click();
       await expect(
-        review.getByRole("button", { name: "导出时间线" })
-      ).toBeDisabled();
+        review.getByText("还没有拍好的片段", { exact: false })
+      ).toBeVisible();
       await review.getByRole("button", { name: "返回审片" }).click();
       await expect(
         review.getByRole("button", { name: /正在检查…/ })

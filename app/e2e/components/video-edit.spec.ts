@@ -1,295 +1,368 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { checkEdit, type EditPage } from "../../src/lib/edit-page";
 import type {
   VideoEditAction,
   VideoEditClip,
   VideoEditWorkspaceData,
 } from "../../src/lib/video-edit";
 
-const clip: VideoEditClip = {
-  sceneId: "file:a",
-  importedMedia: {
-    name: "门口.mp4",
-    objectKey: "fixture",
-    contentHash: "original",
-    mimeType: "video/mp4",
-  },
-  sourceOrder: 1,
-  sourceVersion: "original",
-  videoUrl: "/original.mp4",
+const clip = (order: number, more?: Partial<VideoEditClip>): VideoEditClip => ({
+  sceneId: `scene-${order}`,
+  sourceOrder: order,
+  sourceVersion: "v1",
+  videoUrl: `/v${order}.mp4`,
   imageUrl: null,
-  audioUrl: "/voice.mp3",
+  audioUrl: null,
   sourceDurationMs: 5_000,
   startMs: 0,
   endMs: 5_000,
   speed: 1,
-  dialogue: null,
+  dialogue: "原台词",
   narration: null,
-  hasEmbeddedAudio: false,
-};
+  hasEmbeddedAudio: true,
+  ...more,
+});
 
-for (const width of [375, 1366]) {
-  test(
-    width +
-      "px imports a clip, recovers failed upload, and preserves edits on refresh",
-    async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      const data: VideoEditWorkspaceData = {
-        project: {
-          id: "video-edit-fixture",
-          title: "老店",
-          aspectRatio: "9:16",
-        },
-        timeline: { version: 0, clips: [] },
-        scenes: [],
-      };
-      let finishUpload = () => {};
-      const upload = new Promise<void>((resolve) => {
-        finishUpload = resolve;
-      });
-      const operationIds: Array<string | null> = [];
-      await page.route(
-        "**/api/projects/video-edit-fixture/video-edit/media?*",
-        async (route) => {
-          const url = new URL(route.request().url());
-          operationIds.push(url.searchParams.get("operationId"));
-          if (operationIds.length === 1)
-            return route.fulfill({
-              status: 422,
-              json: { error: "视频解码失败" },
-            });
-          await upload;
-          expect(url.searchParams.get("name")).toBe("门口.mp4");
-          data.timeline = { version: 1, clips: [clip] };
-          return route.fulfill({
-            json: { timeline: data.timeline, clipId: clip.sceneId },
-          });
-        }
-      );
-      let blockSave = true;
-      await page.route("**/original.mp4", (route) =>
-        route.fulfill({ status: 404 })
-      );
-      await page.route(
-        /\/api\/projects\/video-edit-fixture\/video-edit(?:\?source=files)?$/,
-        async (route) => {
-          if (route.request().method() === "GET")
-            return route.fulfill({ json: data });
-          const action = route.request().postDataJSON() as VideoEditAction;
-          if (action.action === "edit") {
-            if (blockSave)
-              return route.fulfill({
-                status: 422,
-                json: { error: "裁剪终点须晚于起点" },
-              });
-            data.timeline = {
-              version: 2,
-              clips: [
-                {
-                  ...clip,
-                  startMs: action.startMs,
-                  endMs: action.endMs,
-                  speed: action.speed,
-                  speechStartMs: action.speechStartMs,
-                },
-              ],
-            };
-          }
-          return route.fulfill({ json: data.timeline });
-        }
-      );
-      await page.goto("/video-edit.html");
-      await expect(
-        page.getByRole("heading", { name: "时间线还没有片段" })
-      ).toBeVisible();
-      const input = page.getByLabel("导入视频文件");
-      await input.setInputFiles({
-        name: "门口.mp4",
-        mimeType: "video/mp4",
-        buffer: Buffer.from("clip"),
-      });
-      await expect(page.getByRole("alert")).toContainText("视频解码失败");
-      await page.getByRole("button", { name: "重试导入失败的文件" }).click();
-      await expect(page.getByText("正在导入 门口.mp4…")).toBeVisible();
-      await expect(input).toBeDisabled();
-      finishUpload();
-      await expect(
-        page.getByRole("button", { name: "门口.mp4 · 5.00 秒" })
-      ).toBeVisible();
-      expect(operationIds[0]).toBe(operationIds[1]);
-
-      const end = page.getByLabel("裁剪结束（秒）");
-      const speechStart = page.getByLabel("对白起点（秒）");
-      await speechStart.fill("0.75");
-      await end.fill("3");
-      await page.getByRole("button", { name: "保存片段设置" }).click();
-      await expect(page.getByRole("alert")).toContainText("裁剪终点须晚于起点");
-      await expect(end).toHaveValue("3");
-      await expect(speechStart).toHaveValue("0.75");
-      blockSave = false;
-      await page.getByRole("button", { name: "保存片段设置" }).click();
-      await expect(
-        page.getByRole("button", { name: "门口.mp4 · 3.00 秒" })
-      ).toBeVisible();
-
-      await page.reload();
-      await expect(speechStart).toHaveValue("0.75");
-      await expect(page.locator("video")).toHaveAttribute(
-        "src",
-        "/original.mp4"
-      );
-      await expect(
-        page.getByRole("button", { name: "门口.mp4 · 3.00 秒" })
-      ).toBeVisible();
-      expect(
-        await page.evaluate(() => document.documentElement.scrollWidth)
-      ).toBeLessThanOrEqual(width);
-    }
+/** 一个记得住改动的假后台：改剪辑、撤销、改整片设置、导出。 */
+async function studio(
+  page: Page,
+  start: {
+    clips?: VideoEditClip[];
+    scenes?: VideoEditWorkspaceData["scenes"];
+    state?: Partial<EditPage>;
+    /** 先拦一下，返回错误就不往下做。 */
+    fail?: (action: VideoEditAction) => object | undefined;
+  } = {}
+) {
+  const api = {
+    actions: [] as Array<VideoEditAction | { action: "fill" }>,
+    exports: [] as Record<string, unknown>[],
+    data: {
+      project: { id: "video-edit-fixture", title: "老店", aspectRatio: "9:16" },
+      timeline: { version: 1, clips: start.clips ?? [] },
+      scenes: start.scenes ?? [],
+      segments: [],
+    } as VideoEditWorkspaceData,
+    state: {
+      planned: 0,
+      shot: 0,
+      shooting: 0,
+      ready: [],
+      removed: [],
+      newer: [],
+      numbers: {},
+      checks: [],
+      exports: [],
+      ...start.state,
+    } as EditPage,
+    params: {} as Record<string, unknown>,
+  };
+  const saved: VideoEditClip[][] = [];
+  const save = (clips: VideoEditClip[]) => {
+    saved.push(api.data.timeline.clips);
+    api.data.timeline = { version: api.data.timeline.version + 1, clips };
+    return {
+      json: { ...api.data.timeline, undo: String(saved.length - 1) },
+    };
+  };
+  const at = "**/api/projects/video-edit-fixture";
+  await page.route("**/*.mp4", (route) => route.fulfill({ status: 404 }));
+  await page.route(at + "?view=video-edit-settings", (route) =>
+    route.fulfill({
+      json: {
+        generationParams: api.params,
+        coverImageUrl: null,
+        seriesId: null,
+      },
+    })
   );
+  await page.route(at, (route) => {
+    api.params = route.request().postDataJSON().generationParams;
+    return route.fulfill({ json: { generationParams: api.params } });
+  });
+  await page.route(at + "/export", (route) => {
+    api.exports.push(route.request().postDataJSON());
+    api.state.exports = [
+      {
+        id: "film",
+        status: "completed",
+        progress: 100,
+        videoUrl: "/film.mp4",
+        quality: "1080p",
+        createdAt: "2027-01-01T00:00:00.000Z",
+        current: true,
+      },
+    ];
+    return route.fulfill({ json: { taskId: "film" } });
+  });
+  await page.route(at + "/video-edit/media?*", (route) => route.abort());
+  await page.route(at + "/video-edit?view=page", (route) =>
+    route.fulfill({
+      json: {
+        ...api.state,
+        checks: checkEdit({ clips: api.data.timeline.clips }),
+      },
+    })
+  );
+  await page.route(at + "/video-edit", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: api.data });
+    const action = route.request().postDataJSON() as
+      | VideoEditAction
+      | { action: "fill" };
+    api.actions.push(action);
+    const { clips } = api.data.timeline;
+    if (action.action === "fill") {
+      save(api.state.ready.map((order) => clip(order)));
+      const added = api.state.ready.length;
+      api.state.ready = [];
+      return route.fulfill({ json: { added, checking: [], notes: [] } });
+    }
+    const error = start.fail?.(action);
+    if (error) return route.fulfill({ status: 409, json: error });
+    if (action.action === "undo")
+      return route.fulfill(save(saved[Number(action.token)]));
+    if (action.action === "edit")
+      return route.fulfill(
+        save(
+          clips.map((item) => {
+            if (item.sceneId !== action.sceneId) return item;
+            const next = {
+              ...item,
+              startMs: action.startMs,
+              endMs: action.endMs,
+              speed: action.speed,
+              filter: action.filter ?? undefined,
+            };
+            if (action.subtitleText === null) delete next.subtitleText;
+            else if (action.subtitleText !== undefined)
+              next.subtitleText = action.subtitleText;
+            return next;
+          })
+        )
+      );
+    if (action.action === "remove")
+      return route.fulfill(
+        save(clips.filter(({ sceneId }) => sceneId !== action.sceneId))
+      );
+    if (action.action === "duplicate")
+      return route.fulfill(
+        save([...clips, clip(1, { sceneId: `copy:${action.copyId}` })])
+      );
+    if (action.action === "move") {
+      const from = clips.findIndex(({ sceneId }) => sceneId === action.sceneId);
+      const to = from + (action.direction === "earlier" ? -1 : 1);
+      const next = [...clips];
+      next.splice(to, 0, ...next.splice(from, 1));
+      return route.fulfill(save(next));
+    }
+    if (action.action === "adopt")
+      return route.fulfill(
+        save([
+          ...clips,
+          clip(Number(action.sceneId.slice(-1)), { videoUrl: action.videoUrl }),
+        ])
+      );
+    if (action.action === "replace")
+      return route.fulfill(
+        save(
+          clips.map((item) =>
+            item.sceneId === action.sceneId
+              ? { ...item, videoUrl: action.videoUrl }
+              : item
+          )
+        )
+      );
+    return route.fulfill({ status: 400, json: { error: "没有准备这个动作" } });
+  });
+  await page.goto("/video-edit.html");
+  return api;
 }
 
+const fits = async (page: Page, width: number) =>
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth)
+  ).toBeLessThanOrEqual(width);
+
 for (const width of [375, 1366]) {
-  test(`${width}px adds generated scenes, replaces a version, copies and captions a clip`, async ({
+  test(`${width}px 传视频来剪：没传上的能再传，改了就存，刷新还在`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
-    const sceneClip = (order: number): VideoEditClip => ({
-      ...clip,
-      importedMedia: undefined,
-      sceneId: `scene-${order}`,
-      sourceOrder: order,
-      audioUrl: null,
-      hasEmbeddedAudio: true,
-      dialogue: "原台词",
+    let blocked = true;
+    const api = await studio(page, {
+      fail: (action) =>
+        action.action === "edit" && blocked
+          ? { error: "别人刚改过，请再试一次。" }
+          : undefined,
     });
-    const scene = (order: number, videoUrl: string | null) => ({
-      id: `scene-${order}`,
-      order,
-      description: `她推开老店的木门，回头看见门外的人（第 ${order} 镜）`,
-      videoUrl,
-      videoStatus: videoUrl ? ("COMPLETED" as const) : ("PENDING" as const),
-    });
-    const data: VideoEditWorkspaceData = {
-      project: { id: "video-edit-fixture", title: "老店", aspectRatio: "9:16" },
-      timeline: { version: 0, clips: [] },
-      scenes: [scene(1, "/v1.mp4"), scene(2, "/v2.mp4"), scene(3, null)],
-      segments: [],
-    };
-    const save = (clips: VideoEditClip[]) => {
-      data.timeline = { version: data.timeline.version + 1, clips };
-      return { json: data.timeline };
-    };
-    let failSecond = true;
-    await page.route("**/*.mp4", (route) => route.fulfill({ status: 404 }));
+    let finish = () => {};
+    const upload = new Promise<void>((resolve) => (finish = resolve));
+    const ids: Array<string | null> = [];
     await page.route(
-      /\/api\/projects\/video-edit-fixture\/video-edit(\/subtitles)?$/,
+      "**/api/projects/video-edit-fixture/video-edit/media?*",
       async (route) => {
-        const { clips } = data.timeline;
-        if (route.request().method() === "GET")
-          return route.fulfill({ json: data });
-        if (route.request().url().endsWith("/subtitles"))
-          return route.fulfill(
-            save(
-              clips.map((item) =>
-                item.sceneId === "scene-1"
-                  ? { ...item, subtitleText: "你终于回来了" }
-                  : item
-              )
-            )
-          );
-        const action = route.request().postDataJSON() as VideoEditAction;
-        if (action.action === "adopt") {
-          if (action.sceneId === "scene-2" && failSecond) {
-            failSecond = false;
-            return route.fulfill({
-              status: 422,
-              json: { error: "视频无法解码" },
-            });
-          }
-          return route.fulfill(
-            save([
-              ...clips,
-              {
-                ...sceneClip(Number(action.sceneId.slice(-1))),
-                videoUrl: action.videoUrl,
+        const query = new URL(route.request().url()).searchParams;
+        ids.push(query.get("operationId"));
+        if (ids.length === 1)
+          return route.fulfill({
+            status: 422,
+            json: { error: "这个视频打不开" },
+          });
+        await upload;
+        expect(query.get("name")).toBe("门口.mp4");
+        api.data.timeline = {
+          version: 2,
+          clips: [
+            clip(1, {
+              sceneId: "file:a",
+              dialogue: null,
+              audioUrl: "/voice.mp3",
+              importedMedia: {
+                name: "门口.mp4",
+                objectKey: "fixture",
+                contentHash: "original",
+                mimeType: "video/mp4",
               },
-            ])
-          );
-        }
-        if (action.action === "replace") {
-          if (!action.allowTrim)
-            return route.fulfill({
-              status: 409,
-              json: { error: "新版本只有 2.00 秒", code: "TRIM_REQUIRED" },
-            });
-          return route.fulfill(
-            save(
-              clips.map((item) =>
-                item.sceneId === action.sceneId
-                  ? { ...item, videoUrl: action.videoUrl }
-                  : item
-              )
-            )
-          );
-        }
-        if (action.action === "duplicate")
-          return route.fulfill(
-            save([
-              ...clips,
-              { ...sceneClip(1), sceneId: `copy:${action.copyId}` },
-            ])
-          );
-        return route.fulfill({ json: data.timeline });
+            }),
+          ],
+        };
+        return route.fulfill({
+          json: { timeline: api.data.timeline, clipId: "file:a" },
+        });
       }
     );
-    await page.goto("/video-edit.html");
-    const material = page.getByRole("region", { name: "项目素材" });
-    await expect(material.getByText("还没有生成视频")).toBeVisible();
-    await material
-      .getByRole("button", { name: "加入全部已完成镜头（2）" })
-      .click();
-    await expect(material.getByRole("alert")).toContainText(
-      "镜头 2 · 视频无法解码"
-    );
-    await material.getByRole("button", { name: "重试没有加入的镜头" }).click();
-    await expect(
-      material.getByRole("button", { name: "没有可加入的镜头" })
-    ).toBeDisabled();
-    expect(data.timeline.clips.map((item) => item.sceneId)).toEqual([
-      "scene-1",
-      "scene-2",
-    ]);
+    const next = page.getByRole("region", { name: "下一步" });
+    await expect(next).toContainText("还没有视频");
+    await next.getByRole("button", { name: "上传视频" }).click();
+    const input = page.getByLabel("选视频", { exact: true }).last();
+    await input.setInputFiles({
+      name: "门口.mp4",
+      mimeType: "video/mp4",
+      buffer: Buffer.from("clip"),
+    });
+    await expect(page.getByText("门口.mp4：这个视频打不开")).toBeVisible();
+    await page.getByRole("button", { name: "没传上的再传一次" }).click();
+    await expect(page.getByText("正在传 门口.mp4…")).toBeVisible();
+    await expect(input).toBeDisabled();
+    finish();
+    await expect(page.getByText("传好了 1 个，放在最后。")).toBeVisible();
+    expect(ids[0]).toBe(ids[1]);
 
-    data.scenes[0].videoUrl = "/v1-new.mp4";
+    // 没存上时，填的数字还在，不用重新填。
+    const tail = page.getByLabel("结尾掐掉");
+    await tail.fill("2");
+    await tail.press("Enter");
+    await expect(page.getByText("别人刚改过，请再试一次。")).toBeVisible();
+    await expect(tail).toHaveValue("2");
+    blocked = false;
+    await tail.focus();
+    await tail.press("Enter");
+    const list = page.getByRole("navigation", { name: "片段" });
+    await expect(list).toContainText("3.0 秒");
+    await expect(list).toContainText("掐过");
+
     await page.reload();
-    await material
-      .getByRole("button", { name: "把镜头 1替换为新版本" })
-      .click();
-    await expect(page.getByText("新版本只有 2.00 秒")).toBeVisible();
-    expect(data.timeline.clips[0].videoUrl).toBe("/v1.mp4");
-    await page.getByRole("button", { name: "缩短并替换" }).click();
-    await expect(page.getByText("已替换为新版本")).toBeVisible();
-    expect(data.timeline.clips[0].videoUrl).toBe("/v1-new.mp4");
+    await expect(page.getByLabel("结尾掐掉")).toHaveValue("2");
+    await expect(list).toContainText("3.0 秒");
+    await fits(page, width);
+  });
 
-    const caption = page.getByLabel("片段字幕");
-    await expect(caption).toHaveValue("原台词");
-    await caption.fill("改一半");
+  test(`${width}px 放进来、剪、撤销、检查、导出，一路走通`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const api = await studio(page, {
+      state: { planned: 3, shot: 3, ready: [1, 2, 3], shootHref: "/shoot" },
+    });
+    const next = page.getByRole("region", { name: "下一步" });
+    await next.getByRole("button", { name: "把拍好的 3 段放进来" }).click();
+    const list = page.getByRole("navigation", { name: "片段" });
+    await expect(list).toContainText("3 段共 15 秒");
+
+    await list.getByRole("button", { name: "看第 2 段" }).click();
+    await page.getByRole("button", { name: "1.25 倍" }).click();
+    await expect(list).toContainText("1.25 倍");
+    await page.getByRole("button", { name: "撤销这一段的修改" }).click();
+    await expect(list).not.toContainText("1.25 倍");
+    await page.getByRole("button", { name: "重做这一段的修改" }).click();
+    await expect(list).toContainText("1.25 倍");
+
+    const words = page.getByRole("textbox", { name: "字幕" });
+    await expect(words).toHaveValue("原台词");
+    await words.fill("这一句特别长".repeat(12));
+    await words.blur();
+    await expect(page.getByText(/^字幕太长/)).toBeVisible();
+    await page.getByRole("button", { name: "换回台词" }).click();
+    await expect(words).toHaveValue("原台词");
+    await expect(page.getByText(/^字幕太长/)).toBeHidden();
+
+    await page.getByRole("button", { name: "复制一份" }).click();
+    await expect(list).toContainText("第 4 段（复制的）");
     await expect(
-      page.getByRole("button", { name: "识别本片段字幕" })
-    ).toBeDisabled();
-    await caption.fill("原台词");
-    await page.getByRole("button", { name: "识别本片段字幕" }).click();
-    await expect(caption).toHaveValue("你终于回来了");
+      list.getByRole("button", { name: "看第 4 段" })
+    ).toHaveAttribute("aria-current", "step");
+    await page.getByRole("button", { name: "去掉", exact: true }).click();
+    await expect(list).toContainText("3 段共");
+    await list.getByRole("button", { name: "看第 3 段" }).click();
+    await page.getByRole("button", { name: "往前", exact: true }).click();
+    await expect
+      .poll(() => api.data.timeline.clips.map((item) => item.sourceOrder))
+      .toEqual([1, 3, 2]);
+
+    await next.getByRole("button", { name: "导出成片" }).click();
+    await expect(next).toContainText("检查过了，没发现问题");
+    await next.getByRole("button", { name: "开始合成" }).click();
+    await expect(next.getByRole("link", { name: "下载成片" })).toHaveAttribute(
+      "href",
+      /film\.mp4/
+    );
+    expect(api.exports[0]).toMatchObject({
+      quality: "1080p",
+      includeSubtitles: true,
+      includeAudio: true,
+      videoEditScope: "timeline",
+      videoEditVersion: api.data.timeline.version,
+    });
     await page.screenshot({
-      path: `test-results/video-edit-material-${width}.png`,
+      path: `test-results/video-edit-${width}.png`,
       fullPage: true,
     });
-
-    await page.getByRole("button", { name: "复制所选片段" }).click();
-    await expect(
-      page.getByRole("button", { name: "片段 1（副本）" })
-    ).toHaveAttribute("aria-pressed", "true");
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth)
-    ).toBeLessThanOrEqual(width);
+    await fits(page, width);
   });
 }
+
+test("按镜头挑：换成更短的新视频前先问，看得到每个镜头放没放", async ({
+  page,
+}) => {
+  const scene = (order: number, videoUrl: string | null) => ({
+    id: `scene-${order}`,
+    order,
+    description: `她推开老店的木门（第 ${order} 镜）`,
+    videoUrl,
+    videoStatus: videoUrl ? ("COMPLETED" as const) : ("PENDING" as const),
+  });
+  const api = await studio(page, {
+    clips: [clip(1)],
+    scenes: [scene(1, "/v1-new.mp4"), scene(2, "/v2.mp4"), scene(3, null)],
+    fail: (action) =>
+      action.action === "replace" && !action.allowTrim
+        ? { error: "新版本只有 2.00 秒", code: "TRIM_REQUIRED" }
+        : undefined,
+  });
+  await page.getByRole("button", { name: "更多", exact: true }).click();
+  await page.getByRole("button", { name: /^挑镜头放进来/ }).click();
+  await page.getByRole("button", { name: "把镜头 2放进来" }).click();
+  await expect(
+    page.getByRole("button", { name: "看镜头 2在哪一段" })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "把镜头 1换成新拍的" }).click();
+  await expect(
+    page.getByRole("button", { name: "换上", exact: true })
+  ).toBeVisible();
+  expect(api.data.timeline.clips[0].videoUrl).toBe("/v1.mp4");
+  await page.getByRole("button", { name: "换上", exact: true }).click();
+  await expect
+    .poll(() => api.data.timeline.clips[0].videoUrl)
+    .toBe("/v1-new.mp4");
+});

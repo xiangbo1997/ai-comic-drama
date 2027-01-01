@@ -128,7 +128,7 @@ it("replaces with a shorter version only after confirmation and leaves copies al
   // 网络重试同一次点击时不会再多出一份。
   expect(
     await updateVideoEditTimeline(owner.id, project.id, duplicate)
-  ).toEqual(copied);
+  ).toEqual({ version: copied.version, clips: copied.clips });
   expect(copied.clips.map((clip) => clip.sceneId)).toEqual([
     scene.id,
     `copy:${copyId}`,
