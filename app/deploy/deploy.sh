@@ -7,7 +7,7 @@
 #
 # 用法（在要发布的 git 工作区执行，可以就是线上目录本身）：
 #   bash app/deploy/deploy.sh                    # 发布当前提交
-#   SCHEMA_CHANGED=1 bash app/deploy/deploy.sh   # 本次改了数据库结构，会先备份再同步
+#   SCHEMA_CHANGED=1 bash app/deploy/deploy.sh   # 本次改了数据库结构，会先备份再升级
 #   DRY_RUN=1 bash app/deploy/deploy.sh          # 只构建和自检，不切换
 #   bash app/deploy/deploy.sh rollback           # 换回上一次发布前的版本
 #   bash app/deploy/deploy.sh status             # 核对线上与发布清单是否一致
@@ -214,6 +214,11 @@ if [ -z "$live_schema" ] && [ -n "$live_commit" ] &&
   git -C "$SOURCE_ROOT" archive "$live_commit" app/prisma app/scripts | tar -x -C "${stage}-live"
   live_schema="$(node scripts/release-manifest.mjs schema --app "${stage}-live/app")"
 fi
+# 构建前先看数据库能不能只做新增地升级，对不上就停下。这一步不改数据库。
+if [ "$new_schema" != "$live_schema" ]; then
+  log "核对数据库结构"
+  pnpm db:migrate check || fail "数据库结构对不上，线上和数据库都没有改动"
+fi
 if [ "$new_schema" != "$live_schema" ] && [ "$SCHEMA_CHANGED" != "1" ]; then
   fail "数据库结构有变化或无法判断。请看 docs/modules/02-data-model.md，确认后加 SCHEMA_CHANGED=1 重新执行"
 fi
@@ -233,8 +238,9 @@ if [ "$DRY_RUN" = "1" ]; then
 fi
 
 if [ "$new_schema" != "$live_schema" ]; then
-  log "备份数据库，然后同步结构"
+  log "备份数据库，然后升级结构。会删除已有内容的版本会自动撤销并停下"
   APP_DIR="$LIVE_APP" bash deploy/backup.sh
+  bash deploy/backup-verify.sh || fail "备份不能还原，没有升级数据库，线上未改动"
   pnpm db:migrate sync
   printf '%s\n' "$new_schema" >"$SCHEMA_FILE"
 fi

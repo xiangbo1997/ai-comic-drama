@@ -83,6 +83,7 @@ esac
     "bin/pnpm",
     `#!/bin/bash
 echo "pnpm $*" >> "$FAKE/calls"
+[ "$*" = "db:migrate check" ] && [ -e "$FAKE/mismatch" ] && exit 1
 case "$1" in
   install) mkdir -p node_modules;;
   build) mkdir -p .next/static; cp marker.txt .next/BUILD_ID; cp marker.txt ".next/static/$(cat marker.txt).js";;
@@ -105,6 +106,7 @@ printf '{"ok":true,"commit":"%s"}' "$(cat "$FAKE/live/app/.git-commit")"
       recursive: true,
     });
   put("source/app/deploy/backup.sh", 'echo backup >> "$FAKE/calls"\n');
+  put("source/app/deploy/backup-verify.sh", 'echo verify >> "$FAKE/calls"\n');
   put("source/app/scripts/fetch-bgm.mjs", "");
   put("source/app/scripts/release-drain.mjs", "");
   put("source/app/scripts/db-push.mjs", 'export const SQL = ["prisma/a.sql"];');
@@ -164,7 +166,7 @@ describe("发布脚本", { timeout: 60_000 }, () => {
     expect(existsSync(join(root, "source/status"))).toBe(false);
   });
 
-  it("数据库结构变化必须明确确认，并先备份再同步", () => {
+  it("数据库结构变化必须明确确认，并先备份并核对备份再升级", () => {
     put("source/app/prisma/a.sql", "SELECT 2;");
     const v2 = commit("v2");
     const blocked = deploy();
@@ -175,10 +177,21 @@ describe("发布脚本", { timeout: 60_000 }, () => {
     expect(deploy([], { SCHEMA_CHANGED: "1" }).code).toBe(0);
     const calls = read("calls").split("\n");
     expect(calls.indexOf("backup")).toBeGreaterThan(0);
-    expect(calls.indexOf("backup")).toBeLessThan(
+    expect(calls.indexOf("backup")).toBeLessThan(calls.indexOf("verify"));
+    expect(calls.indexOf("verify")).toBeLessThan(
       calls.indexOf("pnpm db:migrate sync")
     );
     expect(read("live/app/.git-commit")).toBe(v2);
+  });
+
+  it("数据库结构对不上时，构建和备份之前就停下", () => {
+    put("source/app/prisma/a.sql", "SELECT 2;");
+    put("mismatch", "");
+    commit("v2");
+    const result = deploy([], { SCHEMA_CHANGED: "1" });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("线上和数据库都没有改动");
+    expect(read("calls")).not.toMatch(/^(?:backup|stop|pnpm build)/m);
   });
 
   it("可以换回上一次发布前的版本，再回到新版本", () => {
