@@ -1293,7 +1293,12 @@ it("创作 Agent 在询问分镜段长前显示本集审核，旧失败保留原
   expect(await prisma.libraryAssetJob.count({ where: { userId } })).toBe(0);
   // 有共享资产的单集仍按当前分镜查片，不触发正式项目交接或下单。
   expect(run.result?.assetIds).toHaveLength(3);
-  expect(receipt.prepareVideo).toBe(true);
+  // 清单还没整理好，先给出参考图的入口，由它整理清单再报价。
+  expect(receipt.prepareVideo).toBeUndefined();
+  expect(receipt.suggestions).toContainEqual({
+    label: "出参考图，先报价",
+    message: "准备第 1 集的参考图，先报价",
+  });
   const prepare = {
     thread,
     message: "核对第 1 集参考图并核价",

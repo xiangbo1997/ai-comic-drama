@@ -7654,7 +7654,10 @@ async function withEpisodeStep(
     stage: card.stage,
     saved: notice.saved,
     issues: notice.issues,
-    options: [...(card.options ?? []), ...finalReviewOption(run, draft)],
+    options: [
+      ...(card.options ?? []),
+      ...(card.running ? [] : finalReviewOption(run, draft)),
+    ],
   };
 }
 
@@ -9449,7 +9452,7 @@ export async function readCreationConversation(
       run.writingWorkspaceId ?? run.result!.screenplayId
     )
       .then((draft) => episodeProgress(userId, draft))
-      .then(([e]) => ["images", "list_failed"].includes(e?.stage))
+      .then(([e]) => ["images", "list_failed", "listing"].includes(e?.stage))
       .catch(() => false);
     // 只更新展示，保留老会话的历史回执。读取页面不得重发指令。
     const legacy =

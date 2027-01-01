@@ -515,6 +515,9 @@ it("F-61 F-62 分镜做完后各处都指向参考图，超时长给两个办法
 
   const page = await p.read();
   expect(page.currentScript?.boarded).toBe(true);
+  expect(page.production?.current).not.toMatch(/故事|剧本/u);
+  // 清单还在整理时，不给只会报“没有参考图”的按钮。
+  expect(page.turns.at(-1)?.receipt?.prepareVideo).toBeUndefined();
   const notice = page.writingNotice!;
   expect(notice.title).toContain("第 1 集分镜已完成");
   expect(JSON.stringify(notice)).not.toMatch(/待全剧终审|拆第 1 集分镜/u);

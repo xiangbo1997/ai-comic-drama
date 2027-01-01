@@ -1,5 +1,5 @@
 import {
-  stages,
+  currentStage,
   type ProductionState,
   type Stage,
 } from "./director-production";
@@ -52,9 +52,7 @@ const guides: Record<Stage, Guide> = {
 
 // 入口只定位已有操作，不能把导航或进度查询当作执行授权。
 export function directorGuide(state: ProductionState): Guide {
-  const first = (Object.keys(stages) as Stage[])
-    .map((k) => state.stages[k])
-    .find((s) => s && s.status !== "ready");
+  const first = currentStage(state.stages);
   const active = state.inFlight?.[0];
   if (state.inFlight?.some((j) => j.unknown))
     return {
