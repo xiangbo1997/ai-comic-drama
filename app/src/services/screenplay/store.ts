@@ -1972,10 +1972,11 @@ export async function importWritingScript(
       });
       if (existing) return { id: existing.id };
 
-      const { title, specification, units } = script;
+      const { title, specification, units, notes } = script;
       const settings = {
         ...defaultWritingSettings(specification.medium),
         specification,
+        ...(notes && { requirements: notes }),
       };
       const workspace = await tx.writingWorkspace.create({
         data: { userId, operationId, title, settings: writingJson(settings) },

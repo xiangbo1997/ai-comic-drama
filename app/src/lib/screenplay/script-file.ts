@@ -20,6 +20,8 @@ export const WritingScriptImportZ = z
     title: z.string().trim().min(1).max(200),
     specification: WritingSpecificationZ,
     units: z.array(ScriptUnitZ).min(1).max(300),
+    /** 第一集标题前的梗概、人物表等说明，存为作品说明，不排进正文。 */
+    notes: z.string().trim().min(1).max(20_000).optional(),
   })
   .refine(({ units, specification }) => {
     const limit =
@@ -90,6 +92,62 @@ export function parseWritingScriptDownload(
   return result.data;
 }
 
+const episodeHeading =
+  /^(?:#{1,6}\s+)?(?:第\s*([\d零一二两三四五六七八九十百]+)\s*[集章]|(?:EP|Episode)\s*0*(\d+))(?=$|[\s：:、.·\-—])/iu;
+
+/** “第一集”“第 2 集”“EP03”各自成集。标题重复或只有一集时不拆。 */
+export function splitScriptEpisodes(text: string) {
+  const rows = text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
+  const starts = rows.flatMap((row, index) =>
+    episodeHeading.test(row.trim()) ? [index] : []
+  );
+  if (starts.length < 2) return null;
+  const units = starts.map((start, index) => {
+    const heading = rows[start].trim();
+    const match = heading.match(episodeHeading)!;
+    return {
+      order: chineseNumber(match[1] ?? match[2]),
+      title: (
+        heading.slice(match[0].length).replace(/^[\s：:、.·\-—]+/, "") ||
+        `第 ${chineseNumber(match[1] ?? match[2])} 集`
+      ).slice(0, 200),
+      text: rows
+        .slice(start + 1, starts[index + 1])
+        .join("\n")
+        .trim(),
+    };
+  });
+  if (
+    units.some(({ text, order }) => !text || order < 1 || order > 300) ||
+    new Set(units.map(({ order }) => order)).size !== units.length
+  )
+    return null;
+  const front = rows.slice(0, starts[0]).join("\n").trim();
+  // 第一个集标题前已经开始写戏，说明前面也是正文，不能当说明收走。
+  if (/^\s*(?:△|(?:场\s*)?\d+[-–—]\d+(?:\s|$))/mu.test(front)) return null;
+  return {
+    units: units.sort((a, b) => a.order - b.order),
+    notes: front.slice(0, 20_000) || undefined,
+  };
+}
+
+function chineseNumber(value: string) {
+  if (/^\d+$/.test(value)) return Number(value);
+  const digits = "零一二三四五六七八九";
+  let total = 0;
+  let digit = 0;
+  for (const char of value.replace("两", "二")) {
+    if (char === "百") {
+      total += (digit || 1) * 100;
+      digit = 0;
+    } else if (char === "十") {
+      total += (digit || 1) * 10;
+      digit = 0;
+    } else digit = digits.indexOf(char);
+  }
+  return total + digit;
+}
+
 export async function readWritingScriptFile(
   file: File
 ): Promise<WritingScriptImport> {
@@ -121,11 +179,13 @@ export async function readWritingScriptFile(
     throw new Error("请选择剧本 JSON、TXT、MD 或 DOCX 文件");
   }
   const exported = readWritingTextExport(text.trim());
-  const units = exported?.map(({ order, title, lines }) => ({
-    order,
-    title,
-    text: lines.join("\n").trim(),
-  })) ?? [{ order: 1, title: "第 1 集", text }];
+  const split = exported ? null : splitScriptEpisodes(text);
+  const units = split?.units ??
+    exported?.map(({ order, title, lines }) => ({
+      order,
+      title,
+      text: lines.join("\n").trim(),
+    })) ?? [{ order: 1, title: "第 1 集", text }];
   const title =
     (exported ? text.split(/\r?\n/)[0] : file.name.replace(/\.[^.]+$/, ""))
       .trim()
@@ -143,6 +203,7 @@ export async function readWritingScriptFile(
       Math.max(...units.map(({ order }) => order))
     ),
     units,
+    ...(split?.notes && { notes: split.notes }),
   });
   if (!result.success) throw new Error("正文为空、格式不正确或超过 10 万字符");
   return result.data;

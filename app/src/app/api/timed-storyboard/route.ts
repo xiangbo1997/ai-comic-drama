@@ -6,6 +6,7 @@ import {
   directorBatchRequest,
   readDirectorBatch,
 } from "@/services/storyboard/director-batch";
+import { storyboardWorks } from "@/services/storyboard/works";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ZipArchive } from "archiver";
@@ -161,7 +162,11 @@ export async function GET(request: NextRequest) {
     async (userId) => {
       if (request.nextUrl.searchParams.has("list"))
         return { items: await listWorkspaces(userId) };
+      if (request.nextUrl.searchParams.has("works"))
+        return storyboardWorks(userId);
       const scope = resolveScope(request);
+      const format = request.nextUrl.searchParams.get("download");
+      if (format) return downloadSaved(userId, scope, format);
       if (request.nextUrl.searchParams.has("versions"))
         return { versions: await listVersions(userId, scope) };
       if (request.nextUrl.searchParams.has("directorBatch"))
@@ -252,6 +257,21 @@ function zipDocument(document: TimedDocument) {
     headers: {
       "Content-Type": "application/zip",
       "Content-Disposition": 'attachment; filename="storyboards.zip"',
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
+
+/** 已保存分镜的下载地址，创作 Agent 把它发给作者。 */
+async function downloadSaved(userId: string, scope: string, format: string) {
+  const saved = await latest(userId, scope);
+  const document = saved && timedDocumentSchema.parse(saved.document);
+  if (!document?.boards.length) throw new WritingHttpError("还没有分镜", 404);
+  if (format === "zip") return zipDocument(document);
+  return new Response(document.boards.map(timedEpisodeText).join("\n\n"), {
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Disposition": `attachment; filename="storyboard.txt"; filename*=UTF-8''${encodeURIComponent(`${document.filename.replace(/\.[^.]+$/, "") || "分镜"}.txt`)}`,
       "Cache-Control": "private, no-store",
     },
   });
