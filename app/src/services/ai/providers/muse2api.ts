@@ -150,6 +150,22 @@ function buildPayload(options: MuseOptions, configuredModel?: string) {
   };
 }
 
+/** 网关错误原文可能带账号信息，只按已知类型换成可操作的说明。 */
+export function museFailureReason(error: unknown): string {
+  if (typeof error !== "string") return "";
+  if (error === "等待生成超时，未出现新的生成结果")
+    return "Muse 视频生成超时，未返回成片。";
+  if (/找不到上传控件|参考素材上传未确认|附加参考素材失败/u.test(error))
+    return "参考图没有传进 Muse 网页，请检查 Muse 网关能否上传图片后重试。";
+  if (/参考素材被 Muse 拒绝/u.test(error))
+    return "Muse 拒收了参考图，请压缩或更换图片后重试。";
+  if (/找不到聊天输入框/u.test(error))
+    return "Muse 网页没有打开，请检查网关的账号、代理和网络配置后重试。";
+  if (/额度/u.test(error))
+    return "Muse 账号的视频额度不足，请稍后重试或在网关配置中更换账号。";
+  return "";
+}
+
 function mediaName(task: {
   result?: { filename?: string; url?: string };
   video?: { url?: string };
@@ -273,10 +289,7 @@ async function requestMuseVideo(
           const status =
             typeof task?.status === "string" ? task.status.toLowerCase() : "";
           if (FAILED.has(status)) {
-            const reason =
-              task.error === "等待生成超时，未出现新的生成结果"
-                ? "Muse 视频生成超时，未返回成片。"
-                : "";
+            const reason = museFailureReason(task.error);
             throw new MuseTerminalFailure(
               `Muse 视频任务已结束（${status}）。${reason}`
             );

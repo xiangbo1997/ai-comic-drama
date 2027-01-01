@@ -16,6 +16,7 @@ import {
   generateMuseVideoToFile,
   muse2apiVideo,
 } from "@/services/ai/providers/muse2api";
+import { videoBoardFailureStatus } from "@/lib/video-board-generation";
 import { getVideoProvider } from "@/services/ai/provider-factory";
 import {
   MUSE_ASSISTANT_VIDEO_TIMEOUT_MS,
@@ -385,6 +386,30 @@ describe("Muse2API 视频适配", () => {
       generateMuseVideoToFile({ resumeTaskId: "timed_out" }, config, path)
     ).rejects.toThrow("Muse 视频生成超时，未返回成片。");
     expect(deps.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["找不到上传控件，已停止生成", "参考图没有传进 Muse 网页"],
+    ["参考素材上传未确认（0/3），已停止生成", "参考图没有传进 Muse 网页"],
+    ["参考素材被 Muse 拒绝（0/1）: too large", "Muse 拒收了参考图"],
+    ["找不到聊天输入框；请检查页面加载", "Muse 网页没有打开"],
+    ["账号视频/媒体额度已耗尽: someone@example.com", "视频额度不足"],
+  ])("网关失败 %s 给出可操作的原因，不回显原文", async (error, reason) => {
+    deps.fetch.mockResolvedValueOnce(
+      Response.json({ status: "failed", error })
+    );
+    const failure = await generateMuseVideoToFile(
+      { resumeTaskId: "failed_task" },
+      config,
+      path
+    ).catch((e: Error) => e);
+    expect(failure).toBeInstanceOf(MuseTerminalFailure);
+    const { message } = failure as Error;
+    expect(message).toContain(reason);
+    expect(message).not.toMatch(/someone@|0\/3|too large/u);
+    // 画板只展示带这些字样的失败原因，并据此退回积分。
+    expect(message).toMatch(/图片|参考|配置/u);
+    expect(videoBoardFailureStatus(message, true)).toBe("FAILED");
   });
 
   it.each(["edit", "extend"] as const)(
