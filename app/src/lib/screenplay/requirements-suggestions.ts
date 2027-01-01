@@ -78,3 +78,15 @@ export function writingRequirementFieldValue(
     return settings[field as keyof typeof STORY_CONSTRAINT_FIELDS];
   return settings.storyBrief?.[field as keyof typeof STORY_BRIEF_FIELDS];
 }
+
+/** 建议里标的“待确认”是写给作者看的。作者采用就是确认，不能把标记一起存进故事。 */
+export function confirmedSuggestion(value: string) {
+  return (
+    value
+      .replace(
+        /^\s*(?:[^\s：:。，（(]{0,12}\s*[（(]待(?:作者)?确认[）)]|待(?:作者)?确认)\s*[：:]?\s*/,
+        ""
+      )
+      .trim() || value
+  );
+}

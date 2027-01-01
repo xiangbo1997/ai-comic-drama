@@ -133,7 +133,7 @@ export function WritingStoryCanvas({
           <summary className="cursor-pointer">本版本的关联检查</summary>
           <ul className="mt-2 space-y-1 text-xs">
             {[
-              ["变更单元", displayKeys(impact.changedUnits)],
+              ["有改动的集", displayKeys(impact.changedUnits)],
               ["待核对承接", displayKeys(impact.nextUnits)],
               [
                 "人物",
@@ -191,7 +191,7 @@ export function WritingStoryCanvas({
       )}
       <div className="flex flex-wrap gap-2" aria-label="画布视图">
         {[
-          ["units", "按单元"],
+          ["units", "按集"],
           ["events", "人物事件"],
           ["storylines", "故事线"],
           ["relationships", "人物关系"],
@@ -237,16 +237,16 @@ export function WritingStoryCanvas({
               </select>
             </label>
             <label className="text-xs">
-              单元筛选
+              按集筛选
               <select
-                aria-label="事件单元筛选"
+                aria-label="按集筛选事件"
                 className={`${WRITING_INPUT} mt-1`}
                 value={eventUnit}
                 onChange={(event) =>
                   changeView(() => setEventUnit(event.target.value))
                 }
               >
-                <option value="">全部单元</option>
+                <option value="">全部集</option>
                 {snapshot.units.map((unit) => (
                   <option key={unit.key} value={unit.key}>
                     {unitNames.get(unit.key)}
@@ -389,7 +389,7 @@ export function WritingStoryCanvas({
                 })}
               </div>
               <p className="text-muted-foreground mt-3 text-xs">
-                总览只引用已保存的单元摘要和事件。缺少事件时保留原摘要，不替作者补写剧情。
+                总览只引用已保存的每集摘要和事件。缺少事件时保留原摘要，不替作者补写剧情。
               </p>
             </details>
           )}
@@ -511,7 +511,7 @@ export function WritingStoryCanvas({
           </div>
           {!snapshot.units.length && (
             <p className="text-muted-foreground text-sm">
-              完成全剧规划后，人物与单元卡片会显示在这里。
+              完成全剧规划后，人物和分集卡片会显示在这里。
             </p>
           )}
         </>

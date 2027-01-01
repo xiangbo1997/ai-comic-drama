@@ -26,6 +26,7 @@ import {
   WritingHistoryQueryZ,
   WritingRestoreZ,
 } from "@/services/screenplay/history";
+import { openInAgent } from "@/services/director/script-thread";
 export const maxDuration = 60;
 type Context = { params: Promise<{ path: string[] }> };
 const VersionZ = z.number().int().positive();
@@ -63,6 +64,12 @@ const EditZ = z.object({
     })
     .strict()
     .optional(),
+});
+const StartZ = z.object({
+  expectedVersion: VersionZ,
+  revisionId: z.string().min(1).max(128),
+  budgetLimit: z.number().int().min(1).max(2000).optional(),
+  acceptAdvice: z.boolean().optional(),
 });
 const JobZ = z.object({
   action: z.enum([
@@ -137,6 +144,8 @@ async function handle(request: NextRequest, context: Context) {
     }
     if (request.method === "DELETE" && resource === "references" && child)
       return store.deleteWritingReference(user, id, child);
+    if (request.method === "DELETE" && !resource)
+      return store.deleteWritingWorkspace(user, id);
     if (request.method === "PATCH") {
       if (!resource)
         return store.updateWritingWorkspace(
@@ -153,6 +162,9 @@ async function handle(request: NextRequest, context: Context) {
     }
     if (request.method === "POST" && !child) {
       const body = await writingBody(request);
+      if (resource === "start")
+        return store.startWritingFromStory(user, id, StartZ.parse(body));
+      if (resource === "agent") return openInAgent(user, id);
       if (resource === "jobs")
         return store.startWritingJob(user, id, JobZ.parse(body));
       if (resource === "initialize-episodes")

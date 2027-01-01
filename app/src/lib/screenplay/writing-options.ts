@@ -227,6 +227,10 @@ export function withWritingOptions(
   };
 }
 
+/** 再往下写一步至少要留几次文字调用。 */
+export const writingCallsNeeded = (draft: WritingSnapshot) =>
+  Math.max(2, draft.directorScriptSupplement?.requiredBudget ?? 0);
+
 function writingOptions(
   notice: AgentWritingNotice,
   draft: WritingSnapshot,
@@ -307,12 +311,12 @@ function writingOptions(
       )
     );
   const left = draft.budgetLimit - draft.budgetUsed;
-  const need = Math.max(2, draft.directorScriptSupplement?.requiredBudget ?? 0);
+  const need = writingCallsNeeded(draft);
   if (left < need)
     return done(
       link(
         "去调整文字额度",
-        `还剩 ${Math.max(0, left)} 次，继续需要 ${need} 次。在剧本页“高级”里调高上限。`,
+        `还剩 ${Math.max(0, left)} 次，继续需要 ${need} 次。在剧本页点“再加 50 次”。`,
         "script"
       )
     );

@@ -44,6 +44,8 @@ export function ScreenplayDirectorPanel({
   jump,
   open,
   show,
+  collapsed = false,
+  onCollapse,
 }: {
   workspaceId: string;
   storyboard?: {
@@ -63,6 +65,9 @@ export function ScreenplayDirectorPanel({
   jump: (episode: number, scene: number) => void;
   open: boolean;
   show: (v: boolean) => void;
+  /** 电脑上把导演收成一个按钮，把地方让给正文。 */
+  collapsed?: boolean;
+  onCollapse?: (collapsed: boolean) => void;
 }) {
   const cache = useQueryClient();
   const [message, setMessage] = useState("");
@@ -205,8 +210,11 @@ export function ScreenplayDirectorPanel({
     <>
       <button
         type="button"
-        className="bg-primary text-primary-foreground fixed right-4 bottom-5 z-30 flex items-center gap-2 rounded-full px-4 py-3 text-sm font-medium shadow-lg lg:hidden"
-        onClick={() => show(true)}
+        className={`bg-primary text-primary-foreground fixed right-4 bottom-5 z-30 flex items-center gap-2 rounded-full px-4 py-3 text-sm font-medium shadow-lg ${collapsed ? "" : "lg:hidden"}`}
+        onClick={() => {
+          show(true);
+          onCollapse?.(false);
+        }}
       >
         <Clapperboard size={17} />
         {view?.disabled
@@ -223,7 +231,11 @@ export function ScreenplayDirectorPanel({
           (open ? "fixed inset-x-2 bottom-2 z-40 shadow-2xl " : "hidden ") +
           " bg-card border-border " +
           (open ? "flex " : "") +
-          "h-[min(80dvh,760px)] min-w-0 flex-col overflow-hidden rounded-2xl border lg:sticky lg:top-4 lg:col-start-3 lg:row-start-1 lg:flex lg:h-[calc(100dvh-3rem)] lg:max-h-[850px] lg:shadow-sm"
+          "h-[min(80dvh,760px)] min-w-0 flex-col overflow-hidden rounded-2xl border lg:sticky lg:col-start-3 lg:row-start-1 lg:max-h-[850px] lg:shadow-sm " +
+          (onCollapse
+            ? "lg:top-28 lg:h-[calc(100dvh-8rem)] "
+            : "lg:top-4 lg:h-[calc(100dvh-3rem)] ") +
+          (collapsed ? "lg:hidden" : "lg:flex")
         }
       >
         <header className="border-border flex items-center gap-2 border-b p-4">
@@ -241,9 +253,13 @@ export function ScreenplayDirectorPanel({
                     : "与创作页同步"}
           </span>
           <button
-            className="p-1 lg:hidden"
+            type="button"
+            className={`-m-1 p-2 ${onCollapse ? "" : "lg:hidden"}`}
             aria-label="收起导演"
-            onClick={() => show(false)}
+            onClick={() => {
+              show(false);
+              onCollapse?.(true);
+            }}
           >
             <X size={18} />
           </button>

@@ -3,12 +3,30 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, BookOpen, Loader2, ArrowRight, Upload } from "lucide-react";
+import {
+  Plus,
+  BookOpen,
+  Loader2,
+  ArrowRight,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { readWritingScriptFile } from "@/lib/screenplay/script-file";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
+import { WritingActionButton } from "./WritingActionButton";
 import {
   writingRequest,
+  writingUrl,
   specificationLabel,
+  unitLabel,
   snapshotProgress,
   WRITING_BUTTON,
   WRITING_PRIMARY,
@@ -25,6 +43,9 @@ export function WritingList() {
   } | null>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
+  const [removing, setRemoving] = useState<{ id: string; title: string }>();
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeError, setRemoveError] = useState("");
 
   async function importScript(selection: NonNullable<typeof chosen>) {
     setChosen(selection);
@@ -61,6 +82,22 @@ export function WritingList() {
     },
     retry: false,
   });
+  async function remove() {
+    if (!removing) return;
+    setRemoveBusy(true);
+    setRemoveError("");
+    try {
+      await writingRequest(writingUrl(removing.id), undefined, "DELETE");
+      await queryClient.invalidateQueries({ queryKey: ["screenplays"] });
+      setRemoving(undefined);
+    } catch (error) {
+      setRemoveError(
+        error instanceof Error ? error.message : "没有删掉，请再试一次"
+      );
+    } finally {
+      setRemoveBusy(false);
+    }
+  }
   const searchTerm = search.trim().toLocaleLowerCase();
   const matches = workspaces.data?.filter((workspace) =>
     workspace.title.toLocaleLowerCase().includes(searchTerm)
@@ -74,7 +111,7 @@ export function WritingList() {
             <h1 className="text-2xl font-bold">剧本撰写</h1>
           </div>
           <p className="text-muted-foreground mt-2 text-sm">
-            从故事需求到分集剧本，边写、边审、逐步完善。
+            说一句故事，导演帮你写成剧本。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -161,7 +198,7 @@ export function WritingList() {
         <div className="border-border text-muted-foreground rounded-2xl border border-dashed p-12 text-center">
           <BookOpen size={32} className="mx-auto mb-3 opacity-50" />
           <p>还没有写作作品。</p>
-          <p className="mt-2 text-sm">写下一个点子，从完整骨架开始。</p>
+          <p className="mt-2 text-sm">写一句故事就能开始。</p>
         </div>
       ) : !matches?.length ? (
         <p
@@ -202,41 +239,84 @@ export function WritingList() {
                     {specificationLabel(workspace.settings)}
                   </p>
                   {workspace.origin === "creation_agent" && (
-                    <p className="text-primary mt-2 text-xs">
-                      创作 Agent 生成稿
-                    </p>
+                    <p className="text-primary mt-2 text-xs">来自 Agent 创作</p>
                   )}
                   <p className="mt-5 text-sm">
                     {p
-                      ? `正文 ${p.scripts}/${p.total} · 已审 ${p.reviewed}/${p.total}`
-                      : `已保存 ${workspace._count?.artifacts ?? 0} 个写作产物`}
+                      ? `已写好 ${p.scripts}/${p.total} ${unitLabel(workspace.settings)}`
+                      : "还没开始写"}
                   </p>
                   <p className="text-muted-foreground mt-2 text-xs">
-                    {workspace.scriptStatus?.label ??
-                      (workspace.status === "running"
-                        ? "后台写作中"
-                        : workspace.status === "needs_review"
-                          ? "有待审阅内容"
-                          : workspace.status === "completed"
-                            ? "本次流程已完成"
-                            : "草稿已保存")}{" "}
-                    · {new Date(workspace.updatedAt).toLocaleString("zh-CN")}
+                    {workspace.status === "running" && "正在写 · "}
+                    {new Date(workspace.updatedAt).toLocaleString("zh-CN")}
                   </p>
                 </Link>
-                {workspace.settings.specification.medium === "short_drama" && (
-                  <Link
-                    href={`/screenplays/${workspace.id}/series`}
-                    aria-describedby={`title-${workspace.id}`}
-                    className={`${WRITING_BUTTON} mt-4 inline-flex min-h-11 items-center justify-center`}
+                <div className="mt-4 flex gap-2">
+                  {workspace.settings.specification.medium ===
+                    "short_drama" && (
+                    <Link
+                      href={`/screenplays/${workspace.id}/series`}
+                      aria-describedby={`title-${workspace.id}`}
+                      className={`${WRITING_BUTTON} inline-flex min-h-11 flex-1 items-center justify-center`}
+                    >
+                      全剧成片
+                    </Link>
+                  )}
+                  <button
+                    type="button"
+                    className={`${WRITING_BUTTON} ml-auto inline-flex min-h-11 items-center gap-2`}
+                    aria-label={`删除《${workspace.title}》`}
+                    onClick={() => {
+                      setRemoveError("");
+                      setRemoving(workspace);
+                    }}
                   >
-                    全剧成片
-                  </Link>
-                )}
+                    <Trash2 size={16} aria-hidden />
+                    删除
+                  </button>
+                </div>
               </article>
             );
           })}
         </div>
       )}
+      <Dialog
+        open={!!removing}
+        onOpenChange={(open) => !open && !removeBusy && setRemoving(undefined)}
+      >
+        <DialogContent role="alertdialog">
+          <DialogHeader>
+            <DialogTitle>删除《{removing?.title}》？</DialogTitle>
+            <DialogDescription>
+              剧本会从列表里消失，在 Agent
+              创作里也打不开这份剧本。已经做好的分镜、图片和视频还在。
+            </DialogDescription>
+          </DialogHeader>
+          {removeError && (
+            <p role="alert" className="text-destructive text-sm">
+              {removeError}
+            </p>
+          )}
+          <DialogFooter>
+            <button
+              type="button"
+              className={`${WRITING_BUTTON} min-h-11`}
+              disabled={removeBusy}
+              onClick={() => setRemoving(undefined)}
+            >
+              不删
+            </button>
+            <WritingActionButton
+              className="bg-destructive min-h-11 rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+              pending={removeBusy}
+              pendingLabel="正在删除…"
+              onClick={() => void remove()}
+            >
+              删除剧本
+            </WritingActionButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

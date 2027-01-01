@@ -170,7 +170,7 @@ for (const width of [375, 1280]) {
       });
     });
 
-    await page.goto("/screenplay.html?stage=review");
+    await page.goto("/screenplay.html?advanced=1&stage=review");
     const panel = page.getByRole("region", { name: "跨集修复" });
     const save = panel.getByRole("button", {
       name: "保存跨集候选",

@@ -173,7 +173,9 @@ async function setup(page: Page, conflict = false) {
       json: { error: `Unexpected ${path}` },
     });
   });
-  await page.goto("/screenplay.html", { waitUntil: "domcontentloaded" });
+  await page.goto("/screenplay.html?advanced=1", {
+    waitUntil: "domcontentloaded",
+  });
   await page.getByRole("button", { name: "3. 全剧规划", exact: true }).click();
   await page.getByRole("button", { name: "人物事件", exact: true }).click();
   return {
@@ -388,7 +390,7 @@ for (const width of [375, 1280])
   test("关键场面随分集显示，保留关系与牵挂 " + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 });
     await setup(page);
-    await page.getByRole("button", { name: "按单元", exact: true }).click();
+    await page.getByRole("button", { name: "按集", exact: true }).click();
     const card = page
       .getByRole("button", { name: /拿回钥匙/ })
       .filter({ hasText: dramaticBeat.detail });
@@ -474,13 +476,12 @@ for (const width of [375, 1280])
         json: route.request().url().endsWith("/writing-1") ? state : [],
       })
     );
-    await page.goto("/screenplay.html?stage=script");
+    await page.goto("/screenplay.html?advanced=1&stage=script");
     await expect(page.getByRole("link", { name: "全剧总览" })).toHaveCount(0);
     await page.getByText("本集关键场面", { exact: true }).click();
     await expect(
       page.getByText(dramaticBeat.detail, { exact: false })
     ).toBeVisible();
-    await page.getByRole("button", { name: "写作过程", exact: true }).click();
     await page.locator("summary").filter({ hasText: "情绪与爽点" }).click();
     await expect(page.getByText("母亲用手拦下了签字")).toBeVisible();
     await page.getByRole("button", { name: "定位关键场面原句" }).click();

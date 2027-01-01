@@ -33,12 +33,10 @@ export function FullScriptReader({ snapshot }: { snapshot: WritingSnapshot }) {
     >
       <header className="space-y-3">
         <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <span>
-            {complete ? "完整剧本" : "已有正文"} · 第 {snapshot.version} 版
-          </span>
+          <span>{complete ? "完整剧本" : "已有正文"}</span>
           {hasCurrentFinalReview(snapshot) && (
             <span className="text-emerald-600 dark:text-emerald-400">
-              全剧终审通过
+              整部剧检查通过
             </span>
           )}
         </div>
@@ -46,21 +44,7 @@ export function FullScriptReader({ snapshot }: { snapshot: WritingSnapshot }) {
           {snapshot.title}
         </h1>
         <p className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          <span>
-            大纲 {p.outlines}/{p.total}
-          </span>
-          <span>
-            节拍 {p.beats}/{p.total}
-          </span>
-          <span>
-            正文 {p.scripts}/{p.total}
-          </span>
-          <span>
-            当前已审 {p.reviewed}/{p.total}
-          </span>
-          <span>
-            人工确认 {p.confirmed}/{p.total}
-          </span>
+          已写好 {p.scripts}/{p.total} {unit}
         </p>
         <div className="flex flex-wrap gap-2">
           {complete && (
@@ -68,14 +52,14 @@ export function FullScriptReader({ snapshot }: { snapshot: WritingSnapshot }) {
               className={WRITING_BUTTON}
               href={writingUrl(snapshot.id) + "/export?format=docx"}
             >
-              下载全剧 DOCX
+              下载 Word 文档
             </a>
           )}
           <a className={WRITING_BUTTON} href={base + "?stage=review"}>
-            审阅与下载
+            去定稿
           </a>
           <a className={WRITING_BUTTON} href={base + "?stage=script"}>
-            查看大纲与节拍
+            返回剧本
           </a>
         </div>
       </header>
@@ -120,7 +104,7 @@ export function FullScriptReader({ snapshot }: { snapshot: WritingSnapshot }) {
                 className="py-3 hover:underline"
                 href={base + "?stage=script&unit=" + encodeURIComponent(u.key)}
               >
-                分集写作
+                改这{unit}
               </a>
             </footer>
           </article>

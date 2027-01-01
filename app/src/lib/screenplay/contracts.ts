@@ -425,6 +425,8 @@ export const WritingSkeletonZ = z.object({
   logline: text.min(1).max(1000),
   synopsis: text.min(20).max(14000),
   ending: text.min(1).max(3000),
+  /** 作者没定结局时才有。第一条是导演推荐、全稿正在用的结局。 */
+  endingOptions: z.array(text.min(1).max(300)).max(3).optional(),
   characters: z.array(WritingCharacterZ).max(60),
   arcs: z
     .array(
@@ -1619,15 +1621,25 @@ function writingCandidateArtifact(
   };
 }
 
-/** 创作 Agent 自动写作的作品正文已全部写完并审过，大纲和节拍也都写过，没有人工锁定。 */
+/** 作者把整部剧本交给导演写：从 Agent 创作发起，或在剧本页点了“开始写剧本”。 */
+export function directorWrites(
+  snapshot: Pick<WritingSnapshot, "origin" | "jobs">
+) {
+  return (
+    snapshot.origin === "creation_agent" ||
+    snapshot.jobs.some((job) => job.directorContinuation)
+  );
+}
+
+/** 交给导演写的作品正文已全部写完并审过，大纲和节拍也都写过，没有人工锁定。 */
 export function finishedDirectorScripts(
   snapshot: Pick<
     WritingSnapshot,
-    "origin" | "runMode" | "settings" | "units" | "artifacts"
+    "origin" | "jobs" | "runMode" | "settings" | "units" | "artifacts"
   >
 ) {
   return (
-    snapshot.origin === "creation_agent" &&
+    directorWrites(snapshot) &&
     snapshot.runMode === "auto" &&
     snapshot.units.length === writingUnitCount(snapshot.settings) &&
     snapshot.units.every(({ key }) => {
@@ -1717,7 +1729,7 @@ export function nextWritingStep(
           supplement.dimensions[0] === SCRIPT_RECHECK_LABEL)) &&
       !scope &&
       !snapshot.runScope &&
-      snapshot.origin === "creation_agent" &&
+      directorWrites(snapshot) &&
       snapshot.runMode === "auto" &&
       (["running", "needs_review"].includes(snapshot.status) ||
         (supplement.retry && ["failed", "paused"].includes(snapshot.status))) &&
@@ -1736,7 +1748,7 @@ export function nextWritingStep(
     // 不能把含糊回执当成修订依据，先重新审核当前正文以取得可定位报告。
     // 创作 Agent 的稿件已有一次补评，之后由进度卡给出重审和采用两种选择，见 A17、A18。
     if (
-      snapshot.origin !== "creation_agent" &&
+      !directorWrites(snapshot) &&
       a.review.status === "needs_review" &&
       Object.values(a.review.quality?.recheck ?? {}).includes("issues") &&
       !a.review.issues.some(

@@ -1,3 +1,4 @@
+import { confirmedSuggestion } from "./requirements-suggestions";
 import {
   currentReview,
   WritingCharacterZ,
@@ -101,7 +102,12 @@ function artifactFacts(
           path,
           value,
           source: { ...source, kind: "user_setting" },
-          status: artifact.stale ? "stale" : "confirmed",
+          // 早先采用的建议会带着“待确认”存下来，不能显示成已确认。
+          status: artifact.stale
+            ? "stale"
+            : typeof value === "string" && confirmedSuggestion(value) !== value
+              ? "proposed"
+              : "confirmed",
         });
       if ("brief" in baseline) {
         const brief = WritingStoryBriefZ.safeParse(baseline.brief).data;
@@ -278,4 +284,62 @@ export function selectWritingStoryFacts(
     if (selected.length === 24) break;
   }
   return selected;
+}
+
+const shown = (value: unknown) =>
+  typeof value === "string" ? value.trim() : "";
+
+/** 把一条记录写成作者能读的话。编号换成人名，认不出的编号不显示。 */
+export function storyFactText(
+  fact: WritingStoryFact,
+  names: ReadonlyMap<string, string>
+): string {
+  const { value } = fact;
+  if (typeof value === "string") return value;
+  if (fact.path === "storyRequirements.ending")
+    return value.status === "decided"
+      ? `结局：${shown(value.direction)}`
+      : "结局还没定";
+  const name = (id: unknown) => names.get(shown(id)) ?? "";
+  const lines = (...rows: [string, unknown][]) =>
+    rows
+      .filter(([, text]) => shown(text))
+      .map(([label, text]) => label + shown(text))
+      .join("\n");
+  if (Array.isArray(value.characterIds) && shown(value.development))
+    return lines([
+      value.characterIds.map(name).filter(Boolean).join("和") + "：",
+      value.development,
+    ]);
+  if (shown(value.name))
+    return lines(
+      [`${shown(value.name)}：`, value.description],
+      ["想要：", value.goal],
+      ["弱点：", value.flaw],
+      ["变化：", value.arc]
+    );
+  if (shown(value.value)) {
+    const subject = name(value.subjectId);
+    return `${subject && subject + "："}${shown(value.value)}${shown(value.unit)}`;
+  }
+  if (shown(value.action)) {
+    const outcome = shown(value.outcome);
+    return `${name(value.actorId)}${shown(value.action)}${outcome && `，${outcome}`}`;
+  }
+  return shown(value.change);
+}
+
+/** 骨架里的人物编号对应的名字。 */
+export function storyCharacterNames(
+  snapshot: Pick<WritingSnapshot, "artifacts">
+) {
+  return new Map(
+    snapshot.artifacts.flatMap(({ content }) =>
+      storyRecords(content.characters).flatMap((row) =>
+        shown(row.id) && shown(row.name)
+          ? [[shown(row.id), shown(row.name)] as const]
+          : []
+      )
+    )
+  );
 }

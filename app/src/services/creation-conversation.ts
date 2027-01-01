@@ -6784,6 +6784,20 @@ async function canvasWritingNotice(
         .filter(Boolean)
         .join(" "),
     };
+  if (
+    draft.units.length > 0 &&
+    draft.units.every((unit) =>
+      artifacts.some(
+        (a) => a.kind === "script" && a.unitKey === unit.key && a.confirmed
+      )
+    )
+  )
+    // 作者在剧本撰写里已经定稿，不再提示解锁或继续写。
+    return {
+      title: "剧本已定稿",
+      text: "接着拆分镜，就告诉我“把剧本拆成分镜”。",
+      options: [],
+    };
   const locked = artifacts.find(
     (a) => a.kind !== "idea" && (a.locked || a.confirmed)
   );
