@@ -68,6 +68,7 @@ pnpm build && pnpm start
 | `UNIFIED_ASSETS_ENABLED` | 关 | `true` 打开资产库和视频画板任务 |
 | `SCREENPLAY_WRITING_ENABLED` | 关 | `true` 打开剧本写作 |
 | `SCREENPLAY_CONTEXT_TRIM` | 关 | `1` 精简写作时带上的上下文，效果对比前保持关闭 |
+| `ALLOW_DROP` | 空 | 只在升级数据库、且某个版本确实要删除内容时临时指定版本名，不写进配置文件 |
 | `CREATION_AGENT_ENABLED` | 开 | `0` 关闭创作智能体 |
 | `ENABLE_VIDEO_XFADE` | 开 | `0` 关闭转场，合成更快 |
 | `DIRECTOR_RUNTIME`、`DIRECTOR_RUNS`、`DIRECTOR_AUDIT` | 已取消 | 三项能力一直打开。旧配置里留着也不读，不用删 |
