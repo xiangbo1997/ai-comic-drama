@@ -1468,3 +1468,27 @@ enum DirectorEventType {
   COMPLETED_SUCCESS
   COMPLETED_FAIL
 }
+
+/// 本集或独立画板导入即梦画布的进度。同一作品的各集共用一个即梦项目。
+model JimengCanvasLink {
+  id              String    @id @default(cuid())
+  userId          String
+  /// 本站画板所在的项目
+  projectId       String
+  /// 同一剧本的各集相同，独立画板用自己的项目编号
+  sourceKey       String
+  jimengProjectId String?
+  url             String?
+  /// running、needs_login、paused、failed、creating_unknown、done
+  status          String
+  message         String?
+  /// 每一步写入内容的哈希，内容没变就跳过
+  steps           Json
+  /// 防止两个页面同时推进同一步
+  leaseUntil      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([userId, projectId])
+  @@index([userId, sourceKey])
+}

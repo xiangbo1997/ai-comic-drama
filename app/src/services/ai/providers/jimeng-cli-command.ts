@@ -15,7 +15,7 @@ export type JimengCliErrorCode =
 
 const ERROR_MESSAGES: Record<JimengCliErrorCode, string> = {
   AUTH_REQUIRED:
-    "即梦尚未授权或授权已失效，请由服务管理员执行 jimeng-novel login。",
+    "即梦尚未授权或授权已失效，请在视频画板的“导入即梦画布”里重新授权。",
   CLI_UNAVAILABLE: "即梦 CLI 不可用，请检查服务器安装路径和执行权限。",
   CLI_TIMEOUT: "即梦 CLI 等待超时；生成结果待核对，请续查原任务，勿重复提交。",
   CLI_ABORTED: "即梦 CLI 操作已中断；已提交的生成任务请继续查询，勿重复提交。",
@@ -29,7 +29,11 @@ const ERROR_MESSAGES: Record<JimengCliErrorCode, string> = {
 };
 
 export class JimengCliError extends Error {
-  constructor(public readonly code: JimengCliErrorCode) {
+  constructor(
+    public readonly code: JimengCliErrorCode,
+    /** 官方返回的原因代码，例如 authorization_expired。只用于判断下一步，不直接展示。 */
+    public readonly reason?: string
+  ) {
     super(ERROR_MESSAGES[code]);
     this.name = "JimengCliError";
   }
@@ -38,6 +42,8 @@ export class JimengCliError extends Error {
 export interface JimengCommandOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** init 会在当前目录写绑定文件，需要放进临时目录执行。 */
+  cwd?: string;
 }
 
 export interface JimengCommandResult<
@@ -84,7 +90,7 @@ function parseResult(stdout: string, error: unknown): JimengCommandResult {
   // 官方 AUTH_FAILED 同时承载网络和存储故障；这类故障不能误导用户重新登录。
   if (upstreamError.code === "AUTH_FAILED" && typeof auth.reason === "string") {
     if (auth.reason === "network_timeout")
-      throw new JimengCliError("CLI_TIMEOUT");
+      throw new JimengCliError("CLI_TIMEOUT", auth.reason);
     if (
       [
         "network_connection_failed",
@@ -97,7 +103,7 @@ function parseResult(stdout: string, error: unknown): JimengCommandResult {
         "auth_dependency_failed",
       ].includes(auth.reason)
     )
-      throw new JimengCliError("CLI_FAILED");
+      throw new JimengCliError("CLI_FAILED", auth.reason);
   }
   if (
     result.logged_in === false ||
@@ -105,7 +111,10 @@ function parseResult(stdout: string, error: unknown): JimengCommandResult {
     upstreamError.code === "AUTH_FAILED" ||
     upstreamError.code === "AUTH_REQUIRED"
   )
-    throw new JimengCliError("AUTH_REQUIRED");
+    throw new JimengCliError(
+      "AUTH_REQUIRED",
+      typeof auth.reason === "string" ? auth.reason : undefined
+    );
   // CLI 外层也可能写 failed；只有无传输错误且 data 明确终态，才结束原任务。
   if (
     !result.error &&
@@ -116,7 +125,10 @@ function parseResult(stdout: string, error: unknown): JimengCommandResult {
   )
     throw new JimengCliError("GENERATION_FAILED");
   if (result.error || ["error", "failed", "failure"].includes(result.status))
-    throw new JimengCliError("CLI_FAILED");
+    throw new JimengCliError(
+      "CLI_FAILED",
+      typeof upstreamError.code === "string" ? upstreamError.code : undefined
+    );
   // status 命令返回裸对象；其余 -j 命令使用信封。两种结果统一后交给上层。
   const data = "data" in result ? result.data : result;
   if (!record(data)) throw new JimengCliError("CLI_INVALID_RESPONSE");
@@ -158,6 +170,7 @@ export async function runJimengCommand<
           timeout,
           maxBuffer: 2 * 1024 * 1024,
           signal: options.signal,
+          ...(options.cwd && { cwd: options.cwd }),
         },
         (error, stdout) => {
           try {
