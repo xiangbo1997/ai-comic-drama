@@ -1,3 +1,4 @@
+import { SPEECH_RATE_PLAN } from "./speech-rate";
 import {
   clipLimits,
   clipLimit,
@@ -258,7 +259,8 @@ export function timedSpeechBudgetMs(
   return (
     shot.measuredSpeechMs ??
     Math.ceil(
-      (speed ? (seconds * 2.5) / speed : seconds) * 1000 + punctuation * 130
+      (speed ? (seconds * SPEECH_RATE_PLAN) / speed : seconds) * 1000 +
+        punctuation * 130
     )
   );
 }

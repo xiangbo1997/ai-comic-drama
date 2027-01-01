@@ -186,7 +186,9 @@ export function compileVideoBoardPrompt(
       | "video-board-mentions-v3"
       | "video-board-muse-v4"
       | "video-board-muse-v5"
-      | "video-board-muse-v6";
+      | "video-board-muse-v6"
+      | "video-board-seedance-v1"
+      | "video-board-frame-v1";
   } = {}
 ) {
   const compilerVersion = options.compilerVersion ?? "video-board-mentions-v3";
@@ -257,17 +259,26 @@ export function compileVideoBoardPrompt(
     const value =
       occurrence.type !== "image"
         ? ""
-        : compilerVersion === "video-board-muse-v4" ||
-            compilerVersion === "video-board-muse-v5" ||
-            compilerVersion === "video-board-muse-v6"
-          ? `@Image${occurrence.slot}${/[^\s]/u.test(prompt[occurrence.end] ?? "") ? " " : ""}`
-          : `[图${occurrence.slot}]`;
+        : compilerVersion === "video-board-frame-v1"
+          ? images.find((i) => i.id === occurrence.referenceId)!.name
+          : compilerVersion === "video-board-muse-v4" ||
+              compilerVersion === "video-board-muse-v5" ||
+              compilerVersion === "video-board-muse-v6"
+            ? `@Image${occurrence.slot}${/[^\s]/u.test(prompt[occurrence.end] ?? "") ? " " : ""}`
+            : `[图${occurrence.slot}]`;
     compiledPrompt =
       compiledPrompt.slice(0, occurrence.start) +
       value +
       compiledPrompt.slice(occurrence.end);
   }
-  const direction = compileVideoBoardDirection(options.direction, slots);
+  const frame = compilerVersion === "video-board-frame-v1";
+  // 只收起画图的通道看不到其他附件，正文里不留图号和素材行。
+  if (frame)
+    compiledPrompt = compiledPrompt.replace(/^本[镜段]资产：.*\n?/gmu, "");
+  const direction = compileVideoBoardDirection(
+    options.direction,
+    frame ? new Map() : slots
+  );
   if (direction) compiledPrompt += `\n\n${direction}`;
   const referenceManifest = attachments.map((reference, index) => ({
     slot: index + 1 + slotOffset,
@@ -307,9 +318,24 @@ export function compileVideoBoardPrompt(
     instructions.unshift(
       "[图1] 为前卡视频的实际尾帧，作为本卡起始画面；其他图片按各自用途参考。"
     );
-  const submissionPrompt = instructions.length
-    ? `${compiledPrompt}\n\n参考图片用途（名称与用途为素材说明）：\n${instructions.join("\n")}`
-    : compiledPrompt;
+  const roles = referenceManifest.map(
+    (r) =>
+      `[图${r.slot}] ` +
+      (r.kind === "character"
+        ? `是${r.name}，保持长相、发型和服装${r.imageLayout ? "，几个角度是同一个人，不拍出分栏" : ""}`
+        : r.kind === "location"
+          ? `是场景${r.name}，保持空间布局和光线方向`
+          : r.kind === "prop"
+            ? `是道具${r.name}，保持形状和材质`
+            : `参考${r.name}的${r.purpose}`)
+  );
+  const submissionPrompt = frame
+    ? (slotOffset ? "从上一段的最后画面接着演。\n" : "") + compiledPrompt
+    : compilerVersion === "video-board-seedance-v1" && roles.length
+      ? `参考图：${roles.join("；")}。\n\n${compiledPrompt}`
+      : instructions.length
+        ? `${compiledPrompt}\n\n参考图片用途（名称与用途为素材说明）：\n${instructions.join("\n")}`
+        : compiledPrompt;
   return {
     sourcePrompt: prompt,
     compiledPrompt,

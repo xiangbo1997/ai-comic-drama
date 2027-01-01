@@ -42,7 +42,8 @@ export function compileStartFrame(
     card.predecessorCardId ||
     card.muse?.endImageId ||
     card.muse?.mode ||
-    card.muse?.media.length ||
+    // 声音样本不影响画面，参考视频和文档会改变起画依据。
+    card.muse?.media.some((m) => m.kind !== "audio") ||
     (card.candidateCount ?? 1) !== 1
   )
     throw Error("起画图需要单一候选、入镜状态和已确认的参考图。");

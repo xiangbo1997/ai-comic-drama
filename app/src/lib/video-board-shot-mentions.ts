@@ -6,6 +6,7 @@ import {
   MUSE_UNIT_PROMPT_MAX,
   planMuseGeneration,
 } from "./muse-task-planner";
+import { directedPrompt, videoPromptProfile } from "./video-prompt-profiles";
 
 const shotLabel = "本镜资产：";
 const segmentLabel = "本段资产：";
@@ -74,7 +75,8 @@ export function episodeMentionIssue(card: VideoBoardCard) {
 // 草稿预览、核价和下单使用同一份槽位和用途说明。历史任务仍按冻结的编译器版本复算。
 export function compileVideoBoardCardPrompt(
   card: VideoBoardCard,
-  protocol?: string | null
+  protocol?: string | null,
+  concise = false
 ) {
   if (card.generationPlan && protocol === "muse2api") {
     // 不信任客户端的分组或时长。已保存计划只有完整对应同一份原镜，才能作为一次供应商请求。
@@ -82,7 +84,7 @@ export function compileVideoBoardCardPrompt(
     const task = actual?.tasks[0];
     if (!actual || !task || actual.tasks.length !== 1)
       throw Error("复杂镜头需先按方案拆为独立生成卡，不能合并提交。");
-    const prompt = compileMuseTaskPrompt(card, task);
+    const prompt = compileMuseTaskPrompt(card, task, concise);
     // 早期 Muse 编排曾把第一张图片别名误写在总提示词开头，例如
     // “@王秀兰-1真人实拍…”。别名必须属于本卡已绑定的图片，且去掉后其余
     // 文本必须逐字等于当前编译结果，才允许兼容读取。任何其他改动仍阻断。
@@ -120,12 +122,42 @@ export function compileVideoBoardCardPrompt(
         !card.muse?.endImageId &&
         "按 @Image1 起画。",
       compiled.attachments.some((x) => x.imageLayout) &&
-        "人物设定图的多视图是同一人，不复刻分栏或拼图。",
+        (card.generationPlan.promptVersion === 3
+          ? "设定图里的几个角度是同一个人，画面只拍现场。"
+          : "人物设定图的多视图是同一人，不复刻分栏或拼图。"),
       notes,
     ]
       .filter(Boolean)
       .join("\n");
     return compiled;
+  }
+  const profile = videoPromptProfile(protocol);
+  const directed = profile && directedPrompt(card, profile);
+  if (profile && directed) {
+    const used = new Set(
+      card.direction!.shots.flatMap((s) => s.referenceIds ?? [])
+    );
+    const images = card.references.filter(
+      (r) =>
+        r.type === "image" &&
+        (r.id === card.startImageReferenceId || used.has(r.id))
+    );
+    const start = images.filter((r) => r.id === card.startImageReferenceId);
+    // 只收起画图的通道没有指定起画图时留一张，由提交前核对提示作者去选。
+    const frames = card.predecessorCardId
+      ? []
+      : start.length
+        ? start
+        : images.slice(0, 1);
+    return compileVideoBoardPrompt(
+      directed,
+      profile === "seedance" ? images : frames,
+      {
+        compilerVersion: `video-board-${profile}-v1`,
+        startImageReferenceId: card.startImageReferenceId,
+        slotOffset: card.predecessorCardId ? 1 : 0,
+      }
+    );
   }
   const conflict = episodeMentionIssue(card);
   if (conflict) throw Error(conflict);
@@ -135,7 +167,7 @@ export function compileVideoBoardCardPrompt(
       ? "video-board-muse-v5"
       : protocol === "muse2api" && hasEpisodeMentions(card.prompt)
         ? "video-board-muse-v4"
-        : undefined,
+        : profile && (`video-board-${profile}-v1` as const),
     direction: card.direction,
     startImageReferenceId: card.startImageReferenceId,
     slotOffset: card.predecessorCardId ? 1 : 0,
@@ -162,11 +194,15 @@ export function museRepairSubmission(
     return full;
   const concise: VideoBoardCard = {
     ...card,
-    generationPlan: { ...plan, promptVersion: undefined },
+    // 第二版沿用无版本写法，已冻结的返工任务才能复算。第三版有自己的精简写法。
+    generationPlan: {
+      ...plan,
+      promptVersion: plan.promptVersion === 3 ? 3 : undefined,
+    },
   };
-  concise.prompt = compileMuseTaskPrompt(concise, plan.tasks[0]);
+  concise.prompt = compileMuseTaskPrompt(concise, plan.tasks[0], true);
   return (
-    compileVideoBoardCardPrompt(concise, protocol).submissionPrompt +
+    compileVideoBoardCardPrompt(concise, protocol, true).submissionPrompt +
     "\n" +
     guidance
   );

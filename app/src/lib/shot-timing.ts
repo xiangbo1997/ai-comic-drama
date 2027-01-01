@@ -21,9 +21,10 @@
  */
 
 import { normalizeShotType } from "./shot-type-normalize";
+import { SPEECH_RATE_PLAN } from "./speech-rate";
 
 /** 中文口播速率：字 / 秒（漫剧行业估算惯例） */
-const CN_CHARS_PER_SEC = 2.5;
+const CN_CHARS_PER_SEC = SPEECH_RATE_PLAN;
 
 /** 英文口播速率：词 / 秒（~150 wpm） */
 const EN_WORDS_PER_SEC = 2.5;

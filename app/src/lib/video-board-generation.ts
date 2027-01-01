@@ -41,7 +41,9 @@ export function videoBoardInputCheck(
   compiled: { attachments: VideoBoardReference[]; submissionPrompt?: string },
   config?: VideoBoardModel
 ) {
+  // 自动起画只用于 Muse 拍摄单元。换到其他通道时按该通道自己的起画规则。
   const generatedFrame =
+    (!config || config.protocol === "muse2api") &&
     !!card.generationPlan?.shootingUnit &&
     !card.startImageReferenceId &&
     !card.predecessorCardId;

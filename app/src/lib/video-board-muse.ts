@@ -81,6 +81,7 @@ export function museDirections(
   )
     throw Error("首尾引导需要两张不同的图片，请先指定起画图和结束图。");
   const notes: string[] = [];
+  const natural = card.generationPlan?.promptVersion === 3;
   if (muse.endImageId)
     notes.push("从 @Image1 起画，向 @Image2 的收尾构图自然过渡。");
   const roles = new Set<string>();
@@ -95,10 +96,12 @@ export function museDirections(
     }
     if (ref.kind === "audio")
       notes.push(
-        label +
-          " 仅参考" +
-          (ref.role ? "角色「" + ref.role + "」的" : "") +
-          "说话音色和语气，按本段原文生成同期声，不复述样本内容，不混用其他角色的声线。"
+        natural
+          ? (ref.role ?? "说话人") + "的嗓音用 " + label + "。"
+          : label +
+              " 仅参考" +
+              (ref.role ? "角色「" + ref.role + "」的" : "") +
+              "说话音色和语气，按本段原文生成同期声，不复述样本内容，不混用其他角色的声线。"
       );
     if (ref.kind === "video")
       notes.push(

@@ -116,7 +116,7 @@ function legacy(card: VideoBoardCard, shootingUnit: boolean): VideoBoardCard {
 describe("Muse 提示词补回导演细节", () => {
   it("单段拍摄写入运镜、听者视线、道具归属和动作声", () => {
     const { prompt, generationPlan } = unit(hospital(0));
-    expect(generationPlan?.promptVersion).toBe(2);
+    expect(generationPlan?.promptVersion).toBe(3);
     expect(museGenerationPlanSchema.parse(generationPlan)).toEqual(
       generationPlan
     );
@@ -127,7 +127,10 @@ describe("Muse 提示词补回导演细节", () => {
       "住院缴费通知单，王秀兰右手持有，兄妹之间，递出未交",
       "现场声有纸张轻响，衣袖摩擦声",
       "王建国、孙丽、刘桂芬闭口",
-      "不加配乐和字幕",
+      "没有配乐和字幕",
+      "王秀兰是 @王秀兰 里的人",
+      "场景是 @医院病房 里的医院病房",
+      "王秀兰用普通话说：“哥，妈手术费三万，你去交吧。”，口型同步",
     ])
       expect(prompt).toContain(text);
     expect(prompt).not.toContain("同一机位");
@@ -220,7 +223,7 @@ describe("Muse 提示词补回导演细节", () => {
       "孙丽，画右，建国身旁，面向王建国，看着王秀兰，站立"
     );
     expect(prompt).toContain("表演：王建国看着缴费单；孙丽看着王秀兰");
-    expect(prompt).toContain("不加配乐。不加字幕");
+    expect(prompt).toContain("不加配乐。画面没有字幕");
   });
 
   it("返工意见放不下时退回精简写法，结果可重复核对", () => {
@@ -238,7 +241,8 @@ describe("Muse 提示词补回导演细节", () => {
       guidance
     );
     expect(repaired.length).toBeLessThanOrEqual(400);
-    expect(repaired).toContain("同一机位连续拍摄");
+    expect(repaired).toContain("王秀兰是 @Image2 里的人");
+    expect(repaired).not.toContain("现场声有");
     expect(repaired.endsWith(guidance)).toBe(true);
     expect(
       museRepairSubmission(card, "muse2api", submissionPrompt, guidance)

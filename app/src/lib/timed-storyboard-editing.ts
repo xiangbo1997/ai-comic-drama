@@ -1,6 +1,7 @@
 import { resolveIdentity } from "./episode-identity";
 import { inspectShotCut, inspectShotState } from "./shot-continuity";
 import { estimateSpeechSeconds } from "./shot-timing";
+import { SPEECH_RATE_PLAN } from "./speech-rate";
 import {
   assertBoardTiming,
   buildTimedEpisode,
@@ -70,7 +71,9 @@ export function inspectStoryboardTiming(
         if (!shot.dialogue?.trim()) continue;
         const rate = shot.direction?.speechRate;
         const speechMs = Math.round(
-          estimateSpeechSeconds(shot.dialogue) * 1000 * (rate ? 2.5 / rate : 1)
+          estimateSpeechSeconds(shot.dialogue) *
+            1000 *
+            (rate ? SPEECH_RATE_PLAN / rate : 1)
         );
         const beatMs = shot.direction
           ? (shot.dialogue.match(/[，、,：:；;。？！?!…]/gu) ?? []).length * 130

@@ -23,8 +23,11 @@ export const museGenerationPlanSchema = z
     // 旧任务没有此标记，继续复算原提示词及订单快照。
     speechTiming: z.literal(true).optional(),
     shootingUnit: z.literal(true).optional(),
-    // 2 起带入可见表演、镜末变化和现场声。旧卡无此标记，按原写法复算。
-    promptVersion: z.literal(2).optional(),
+    // 2 起带入可见表演、镜末变化和现场声，3 改用“谁是哪张图里的人”和正面说法。
+    // 旧卡保留自己的版本，按原写法复算。
+    promptVersion: z.union([z.literal(2), z.literal(3)]).optional(),
+    // 两人一问一答放进一段。提交前按同样条件复算，不能单凭标记放行。
+    dialoguePair: z.literal(true).optional(),
     mode: z.enum(["multi-shot-continuous", "single-shot"]),
     tasks: z.array(taskSchema).min(1).max(150),
     warnings: z.array(z.string().min(1).max(500)).max(450),
@@ -36,6 +39,7 @@ export type MuseGenerationTask = MuseGenerationPlan["tasks"][number];
 
 import { resolveIdentity } from "./episode-identity";
 import type { DialogueLine } from "./dialogue-contract";
+import { SPEECH_RATE_MAX } from "./speech-rate";
 import { actorPlacement, propPlacement } from "./shot-continuity";
 import {
   MUSE_MIN_SECONDS,
@@ -84,7 +88,7 @@ function speechMs(shot: VideoBoardShot, line: DialogueLine) {
   const p = shot.continuityPlan;
   const units = line.text.match(/[\p{Script=Han}0-9]|[a-z]+/giu)?.length ?? 0;
   return (
-    Math.ceil((1000 * units) / (p?.speechRate ?? 4)) +
+    Math.ceil((1000 * units) / (p?.speechRate ?? SPEECH_RATE_MAX)) +
     (line.text.match(/[，、,:：；;。！？!?…]/gu)?.length ?? 0) * 130
   );
 }
@@ -176,9 +180,50 @@ export function museShotAssessment(shot: VideoBoardShot) {
   };
 }
 
+const PAIR_MAX_MS = 10000;
+const PAIR_MAX_SHOTS = 3;
+const isPilotShot = (source?: NonNullable<VideoBoardCard["shotSources"]>[0]) =>
+  source?.episodeId === "1" &&
+  source.sceneId === "1-1" &&
+  /^1-1\/S[1-9]$/u.test(source.shotId);
+
+// 每镜一句画内原声，正好两人说话。首场试拍九镜另有逐镜核对，不在此合并。
+function isDialoguePair(
+  card: VideoBoardCard,
+  indexes: number[],
+  ids: string[]
+) {
+  const shots = indexes.map((i) => card.direction!.shots[i]);
+  const lines = indexes.map((i) =>
+    museShotLines(card.direction!.shots[i], ids[i])
+  );
+  if (
+    shots.length < 2 ||
+    shots.length > PAIR_MAX_SHOTS ||
+    shots.reduce((t, s) => t + lengthMs(s), 0) > PAIR_MAX_MS ||
+    shots.some((s) => s.continuityPlan?.audioMode === "post_dub") ||
+    indexes.some((i) => isPilotShot(card.shotSources?.[i])) ||
+    lines.some((l) => l.length !== 1 || l[0].delivery !== "onscreen") ||
+    lines.some(([l]) => !l.speakerId) ||
+    new Set(lines.map(([l]) => l.speakerId)).size !== 2
+  )
+    return false;
+  try {
+    pairPrompt(
+      card,
+      indexes,
+      indexes.map((i) => ids[i])
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function planMuseGeneration(
   card: VideoBoardCard,
-  shootingUnit = !!card.generationPlan?.shootingUnit
+  shootingUnit = !!card.generationPlan?.shootingUnit,
+  dialoguePair = !!card.generationPlan?.dialoguePair
 ): MuseGenerationPlan | undefined {
   const shots = card.direction?.shots;
   if (!shots?.length || !shots.every((s) => s.continuityPlan)) return;
@@ -189,6 +234,7 @@ export function planMuseGeneration(
   const checks = reviewVideoBoardContinuity([card]);
   const warnings: string[] = [];
   const tasks: MuseGenerationTask[] = [];
+  let paired = false;
   for (const [i, s] of shots.entries()) {
     const score = scores[i],
       id = ids[i];
@@ -209,10 +255,16 @@ export function planMuseGeneration(
       !s.stateBefore?.resetReason &&
       checks[i]?.status === "PASS" &&
       prev.continuityPlan?.audioMode === s.continuityPlan?.audioMode;
+    const pair =
+      dialoguePair &&
+      shootingUnit &&
+      !s.stateBefore?.axisChangeReason &&
+      isDialoguePair(card, trial, ids);
     const join =
       last &&
       match &&
-      (!shootingUnit ||
+      (pair ||
+        !shootingUnit ||
         (total <= MUSE_GROUPING_MAX_MS &&
           trial.length <= MUSE_GROUPING_MAX_SHOTS &&
           prev.position === s.position &&
@@ -224,7 +276,7 @@ export function planMuseGeneration(
           !s.stateBefore?.axisChangeReason)) &&
       last.risk !== "high" &&
       score.risk !== "high" &&
-      lines.length <= 1 &&
+      (pair || lines.length <= 1) &&
       new Set(trial.flatMap((j) => shots[j].continuityPlan!.visible)).size <=
         2 &&
       total <= MUSE_MAX_SECONDS * 1000 &&
@@ -246,7 +298,10 @@ export function planMuseGeneration(
       last.shotIds.push(id);
       last.requestedSeconds = seconds;
       if (score.risk === "medium") last.risk = score.risk;
-      last.reason = "同一空间和轴线，接点通过核对，至多一轮对白";
+      last.reason = pair
+        ? "同一空间和轴线，两人一问一答，每镜一句"
+        : "同一空间和轴线，接点通过核对，至多一轮对白";
+      paired ||= !!pair;
     } else
       tasks.push({
         taskId: card.id + ":task:" + (tasks.length + 1),
@@ -261,9 +316,12 @@ export function planMuseGeneration(
     version: 1,
     speechTiming: true,
     ...(shootingUnit && { shootingUnit: true as const }),
-    ...((!card.generationPlan || card.generationPlan.promptVersion) && {
-      promptVersion: 2 as const,
-    }),
+    ...(paired && { dialoguePair: true as const }),
+    ...(card.generationPlan
+      ? card.generationPlan.promptVersion && {
+          promptVersion: card.generationPlan.promptVersion,
+        }
+      : { promptVersion: 3 as const }),
     // 模式表达执行策略。单镜头的低风险任务也沿用连续模式，便于后续追加同场镜头。
     mode:
       tasks.length === 1 && tasks[0].risk !== "high"
@@ -421,12 +479,43 @@ export function museSpeaker(shot: VideoBoardShot, line: DialogueLine) {
     line.originalLabel
   );
 }
+/** 首次出现时写明谁是哪张图里的人，之后只用名字。同一人的多张图写在一起。 */
+function bindReferences(card: VideoBoardCard, shots: VideoBoardShot[]) {
+  const groups = new Map<string, { kind?: string; name: string; at: string }>();
+  for (const r of card.references) {
+    if (
+      r.type !== "image" ||
+      !shots.some((s) => s.referenceIds?.includes(r.id))
+    )
+      continue;
+    const key = (r.kind ?? "") + ":" + r.name;
+    const group = groups.get(key);
+    if (group) group.at += " 和 " + r.alias;
+    else groups.set(key, { kind: r.kind, name: r.name, at: r.alias });
+  }
+  return [...groups.values()]
+    .map(({ kind, name, at }) =>
+      kind === "character"
+        ? name + "是 " + at + " 里的人"
+        : kind === "location"
+          ? "场景是 " + at + " 里的" + name
+          : (kind === "prop" ? "道具" : "") + name + "以 " + at + " 为准"
+    )
+    .join("，");
+}
+
+/** concise 用于返工：只写必需内容，给修改意见让出字数。 */
 export function compileMuseTaskPrompt(
   card: VideoBoardCard,
-  task: MuseGenerationTask
+  task: MuseGenerationTask,
+  concise = false
 ) {
-  if (card.generationPlan?.shootingUnit) return shootingPrompt(card, task);
-  const detailed = card.generationPlan?.promptVersion === 2;
+  if (card.generationPlan?.shootingUnit)
+    return card.generationPlan.dialoguePair && task.shotIndexes.length > 1
+      ? pairPrompt(card, task.shotIndexes, task.shotIds, concise)
+      : shootingPrompt(card, task, concise);
+  const detailed = !!card.generationPlan?.promptVersion;
+  const natural = card.generationPlan?.promptVersion === 3;
   let cursor = 0;
   const parts = task.shotIndexes.map((i, k) => {
     const s = card.direction!.shots[i],
@@ -449,6 +538,16 @@ export function compileMuseTaskPrompt(
             );
             const cue =
               l.delivery === "narration" ? "旁白" : on ? "画内" : "画外";
+            if (natural && !post)
+              return (
+                "片内 " +
+                (start + l.startMs) / 1000 +
+                "–" +
+                (start + l.endMs) / 1000 +
+                " 秒，" +
+                spokenLine(who, l) +
+                (silent.length ? "，" + silent.join("、") + "闭口" : "")
+              );
             return [
               card.generationPlan?.speechTiming
                 ? "片内 " +
@@ -520,7 +619,8 @@ export function compileMuseTaskPrompt(
         ]
           .filter(Boolean)
           .join("，"),
-      "本镜资产：" + refs.map((r) => r.alias + " " + r.name).join("，"),
+      !natural &&
+        "本镜资产：" + refs.map((r) => r.alias + " " + r.name).join("，"),
       "入镜：" + before,
       visible && "动作：" + visible,
       "人声：" + mute,
@@ -551,14 +651,36 @@ export function compileMuseTaskPrompt(
       )
         ? "不加配乐。"
         : "") +
-      "不加字幕，纸张和屏幕不生成可读字。",
+      (natural
+        ? "画面没有字幕，纸张和屏幕保持空白。"
+        : "不加字幕，纸张和屏幕不生成可读字。"),
+    natural &&
+      bindReferences(
+        card,
+        task.shotIndexes.map((i) => card.direction!.shots[i])
+      ),
     ...parts,
     task.requestedSeconds * 1000 > cursor
-      ? "余时保持末镜落点，不重复动作和台词。"
+      ? natural
+        ? "剩余时间停在最后一镜的状态。"
+        : "余时保持末镜落点，不重复动作和台词。"
       : "",
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+export function spokenLine(who: string, line: DialogueLine) {
+  if (line.delivery === "narration")
+    return "旁白用普通话说：“" + line.text + "”";
+  return (
+    (line.delivery === "offscreen" ? "画外的" : "") +
+    who +
+    "用普通话说：“" +
+    line.text +
+    "”" +
+    (line.delivery === "onscreen" ? "，口型同步" : "")
+  );
 }
 
 // 长对白只按能容纳原句的自然停顿切开。最后一段沿用原镜号，保证后镜的明确前驱仍可核对。
@@ -700,9 +822,10 @@ function splitPerformance(card: VideoBoardCard) {
 export function museTaskCards(
   card: VideoBoardCard,
   independent = false,
-  shootingUnit = !!card.generationPlan?.shootingUnit
+  shootingUnit = !!card.generationPlan?.shootingUnit,
+  dialoguePair = !!card.generationPlan?.dialoguePair
 ): VideoBoardCard[] {
-  const plan = planMuseGeneration(card, shootingUnit);
+  const plan = planMuseGeneration(card, shootingUnit, dialoguePair);
   if (!plan) return [card];
   const shots = card.direction!.shots;
   if (card.shotSources?.length !== shots.length)
@@ -739,14 +862,17 @@ export function museTaskCards(
       startImageReferenceId: k ? undefined : card.startImageReferenceId,
     };
     if (shootingUnit && next.duration > 10) return splitPerformance(next);
-    next.generationPlan = planMuseGeneration(next, shootingUnit);
+    next.generationPlan = planMuseGeneration(next, shootingUnit, dialoguePair);
     next.prompt = compileMuseTaskPrompt(next, next.generationPlan!.tasks[0]);
     return next;
   });
 }
 
 export function museExecutionIssue(
-  card: Pick<VideoBoardCard, "direction" | "shotSources" | "duration" | "muse">,
+  card: Pick<
+    VideoBoardCard,
+    "direction" | "shotSources" | "duration" | "muse" | "generationPlan"
+  >,
   refs: VideoBoardCard["references"]
 ) {
   const shots = card.direction?.shots;
@@ -759,10 +885,7 @@ export function museExecutionIssue(
     const prefix = origin.shotId + " · ";
     if (!p || origin.endMs - origin.startMs !== lengthMs(s))
       return prefix + "导演时码与原镜不一致，请回分镜核对。";
-    const optionalLens =
-      origin.episodeId === "1" &&
-      origin.sceneId === "1-1" &&
-      /^1-1\/S[1-9]$/u.test(origin.shotId);
+    const optionalLens = isPilotShot(origin);
     if ((!s.lens && !optionalLens) || !s.composition || !s.position || !s.size)
       return (
         prefix +
@@ -834,7 +957,9 @@ export function museExecutionIssue(
     )
       return prefix + "请补场景空间参考图。";
   }
-  if (speakers.size > 1) return "请将不同说话人的对白分开生成。";
+  // 两人同段的条件在编译时已按计划复算，此处只认带标记的计划。
+  if (speakers.size > (card.generationPlan?.dialoguePair ? 2 : 1))
+    return "请将不同说话人的对白分开生成。";
   for (const media of card.muse?.media ?? []) {
     if (media.kind !== "audio") continue;
     if (
@@ -868,18 +993,34 @@ type ShootingDetail = Partial<
 >;
 
 // 提交时别名会换成 @Image 槽位，并附起画和多视图说明，先为它们留出字数。
-function submissionOverhead(card: VideoBoardCard, shots: VideoBoardShot[]) {
+function submissionOverhead(
+  card: VideoBoardCard,
+  shots: VideoBoardShot[],
+  natural = card.generationPlan?.promptVersion === 3
+) {
   const images = card.references.filter(
     (r) =>
       r.type === "image" &&
       (r.id === card.startImageReferenceId ||
         shots.some((s) => s.referenceIds?.includes(r.id)))
   );
+  const media = card.muse?.media ?? [];
+  // 第三版按每个说话人都带声音样本预留，之后挂上或移除样本时正文不变。
+  const voices = new Set(
+    shots.flatMap((s) =>
+      s.continuityPlan?.audioMode === "post_dub"
+        ? []
+        : museShotLines(s, "").map((l) => museSpeaker(s, l))
+    )
+  );
   return (
     28 +
     (images.some((r) => r.imageLayout) ? 28 : 0) +
     images.reduce((n, r) => n + Math.max(0, 9 - (r.alias?.length ?? 0)), 0) +
-    (card.muse?.media.length ?? 0) * 40
+    (natural
+      ? [...voices].reduce((n, name) => n + name.length + 14, 0) +
+        media.filter((m) => m.kind !== "audio").length * 40
+      : media.length * 40)
   );
 }
 
@@ -969,12 +1110,9 @@ function shootingDetails(
   ];
 }
 
-// 编排版本随卡冻结。旧卡继续按原编译器复算，不能用上线后的默认值替换已确认正文。
-function shootingPrompt(card: VideoBoardCard, task: MuseGenerationTask) {
-  const shots = task.shotIndexes.map((i) => card.direction!.shots[i]);
-  const first = shots[0];
-  const lines = shots.flatMap((s, i) => museShotLines(s, task.shotIds[i]));
-  const clean = (input?: string) => {
+// 台词、屏幕文字和剪辑用语不进画面描述。
+export function shotCleaner(shots: VideoBoardShot[], lines: DialogueLine[]) {
+  return (input?: string) => {
     let text = input ?? "";
     for (const omit of [
       ...shots.flatMap(postTextForShot),
@@ -989,6 +1127,85 @@ function shootingPrompt(card: VideoBoardCard, task: MuseGenerationTask) {
       .replace(/^[，。；\s]+|[，；\s]+$/gu, "")
       .trim();
   };
+}
+
+const naturalEnding = (spoken: boolean) =>
+  "人物造型、服装和房间布局前后一致。声音只有" +
+  (spoken ? "对白和" : "") +
+  "现场声，没有配乐和字幕。动作做完后自然停住。";
+
+/** 两人一问一答，每镜各写时间、机位、动作和台词。放不下时先略去机位细节，仍超限就不合并。 */
+function pairPrompt(
+  card: VideoBoardCard,
+  indexes: number[],
+  ids: string[],
+  concise = false
+) {
+  const shots = indexes.map((i) => card.direction!.shots[i]);
+  const lines = shots.flatMap((s, i) => museShotLines(s, ids[i]));
+  const clean = shotCleaner(shots, lines);
+  const light = clean(shots[0].light ?? shots[0].stateBefore?.light);
+  const render = (full: boolean) => {
+    let cursor = 0;
+    return [
+      "真人实拍，共" + shots.length + "镜，直接切换。",
+      bindReferences(card, shots) + "。",
+      light,
+      ...shots.map((s, i) => {
+        const plan = s.continuityPlan!;
+        const start = cursor;
+        cursor += lengthMs(s);
+        const action = clean(plan.action) || clean(plan.visual);
+        if (!action) throw Error("缺少可拍的动作，请重新规划本段。");
+        const [line] = museShotLines(s, ids[i]);
+        const silent = plan.visible.filter(
+          (name) => resolveIdentity(name, plan.cast)?.id !== line.speakerId
+        );
+        const camera = [s.size, s.position, full && s.lens, full && s.movement]
+          .map((text) => clean(text || undefined))
+          .filter((text) => text && !blank(text) && !/切/u.test(text))
+          .join("，");
+        return (
+          "第" +
+          (i + 1) +
+          "镜，" +
+          Math.round(start / 100) / 10 +
+          "–" +
+          Math.round(cursor / 100) / 10 +
+          "秒，" +
+          [camera, action].filter(Boolean).join("。") +
+          "。" +
+          spokenLine(museSpeaker(s, line), line) +
+          (silent.length ? "，" + silent.join("、") + "闭口听" : "") +
+          "。"
+        );
+      }),
+      shots.some((s) => s.continuityPlan?.evidenceLayers?.length)
+        ? "单据正面朝向镜头，保持无字底板平稳、无遮挡。"
+        : "",
+      naturalEnding(true),
+    ]
+      .filter(Boolean)
+      .join("\n");
+  };
+  const limit = MUSE_UNIT_PROMPT_MAX - submissionOverhead(card, shots, true);
+  const full = concise ? "" : render(true);
+  const prompt = full && full.length <= limit ? full : render(false);
+  if (prompt.length > limit) throw Error("两人对白较长，需要拆分后再拍。");
+  return prompt;
+}
+
+// 编排版本随卡冻结。旧卡继续按原编译器复算，不能用上线后的默认值替换已确认正文。
+function shootingPrompt(
+  card: VideoBoardCard,
+  task: MuseGenerationTask,
+  concise = false
+) {
+  const shots = task.shotIndexes.map((i) => card.direction!.shots[i]);
+  const first = shots[0];
+  const lines = shots.flatMap((s, i) => museShotLines(s, task.shotIds[i]));
+  const clean = shotCleaner(shots, lines);
+  const natural = card.generationPlan?.promptVersion === 3;
   const actors = [...new Set(shots.flatMap((s) => s.continuityPlan!.visible))];
   const actions = [
     ...new Set(
@@ -1011,6 +1228,11 @@ function shootingPrompt(card: VideoBoardCard, task: MuseGenerationTask) {
           l.delivery !== "onscreen" ||
           resolveIdentity(n, s.continuityPlan!.cast)?.id !== l.speakerId
       );
+      if (natural)
+        return (
+          spokenLine(who, l) +
+          (silent.length ? "，" + silent.join("、") + "闭口" : "")
+        );
       return (
         who +
         (l.delivery === "onscreen"
@@ -1031,14 +1253,16 @@ function shootingPrompt(card: VideoBoardCard, task: MuseGenerationTask) {
         r.type === "image" && shots.some((s) => s.referenceIds?.includes(r.id))
     )
     .map((r) => r.alias + " " + r.name);
-  const detailed = card.generationPlan?.promptVersion === 2;
+  const detailed = !!card.generationPlan?.promptVersion && !concise;
   const render = (extra: ShootingDetail = {}) =>
     [
-      (detailed ? "真人实拍，一镜到底。" : "真人实拍，同一机位连续拍摄。") +
+      (detailed || natural
+        ? "真人实拍，一镜到底。"
+        : "真人实拍，同一机位连续拍摄。") +
         (actors.length
           ? "画面中只有" + actors.join("、") + "。"
           : "保持空镜。"),
-      names.join("，"),
+      natural ? bindReferences(card, shots) : names.join("，"),
       [
         first.size,
         first.lens,
@@ -1063,7 +1287,11 @@ function shootingPrompt(card: VideoBoardCard, task: MuseGenerationTask) {
       extra.ending,
       extra.sfx && "现场声有" + extra.sfx + "。",
       extra.ambient && "环境底声是" + extra.ambient + "。",
-      "保持人物发型、服装、房间布局与道具归属一致。只保留现场声，不加配乐和字幕，不复刻分栏。动作结束后自然停留，不重复台词或动作。",
+      natural
+        ? naturalEnding(
+            lines.length > 0 && first.continuityPlan!.audioMode !== "post_dub"
+          )
+        : "保持人物发型、服装、房间布局与道具归属一致。只保留现场声，不加配乐和字幕，不复刻分栏。动作结束后自然停留，不重复台词或动作。",
     ]
       .filter(Boolean)
       .join("\n");

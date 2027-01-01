@@ -310,7 +310,8 @@ export async function openEpisodeWorkbench(
               return museTaskCards(
                 prepared.card,
                 false,
-                process.env.DIRECTOR_SHOOTING_UNITS === "1"
+                process.env.DIRECTOR_SHOOTING_UNITS === "1",
+                process.env.MUSE_DIALOGUE_PAIR === "1"
               );
             })
           : originals;

@@ -97,6 +97,26 @@ it("起画报价绑定素材，失去租约不调用，保存私有图片与实�
     }
     const plan = await quoteStartFrame(userId, card, card.references);
     expect(plan.cost).toBe(3);
+    const sample = {
+      id: randomUUID(),
+      name: "声音样本",
+      contentHash: "b".repeat(64),
+    };
+    // 声音样本不影响起画图，参考视频仍需作者指定起画。
+    expect(
+      await quoteStartFrame(
+        userId,
+        { ...card, muse: { media: [{ ...sample, kind: "audio" }] } },
+        card.references
+      )
+    ).toEqual(plan);
+    await expect(
+      quoteStartFrame(
+        userId,
+        { ...card, muse: { media: [{ ...sample, kind: "video" }] } },
+        card.references
+      )
+    ).rejects.toThrow("起画图需要");
     await prisma.$executeRaw`INSERT INTO "VideoBoardGeneration"(id,"userId","projectId","operationId","requestHash","cardId","cardVersion",snapshot) VALUES (${group},${userId},${projectId},'test','request','card',1,${JSON.stringify({ framePlan: plan })}::jsonb)`;
     await prisma.$executeRaw`INSERT INTO "VideoBoardCandidate"(id,"groupId",ordinal,status,"leaseToken","leaseUntil",cost) VALUES (${candidateId},${group},0,'PROCESSING',${token},now()+interval '1 minute',13)`;
     const args = {

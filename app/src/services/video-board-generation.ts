@@ -215,7 +215,9 @@ function assertFrozenCompilation(snapshot: Snapshot) {
       snapshot.compilerVersion !== "video-board-mentions-v3" &&
       snapshot.compilerVersion !== "video-board-muse-v4" &&
       snapshot.compilerVersion !== "video-board-muse-v5" &&
-      snapshot.compilerVersion !== "video-board-muse-v6") ||
+      snapshot.compilerVersion !== "video-board-muse-v6" &&
+      snapshot.compilerVersion !== "video-board-seedance-v1" &&
+      snapshot.compilerVersion !== "video-board-frame-v1") ||
     !snapshot.submissionPrompt ||
     !Array.isArray(snapshot.referenceManifest)
   )
@@ -225,7 +227,9 @@ function assertFrozenCompilation(snapshot: Snapshot) {
     );
   const expected =
     snapshot.compilerVersion === "video-board-muse-v5" ||
-    snapshot.compilerVersion === "video-board-muse-v6"
+    snapshot.compilerVersion === "video-board-muse-v6" ||
+    snapshot.compilerVersion === "video-board-seedance-v1" ||
+    snapshot.compilerVersion === "video-board-frame-v1"
       ? compileVideoBoardCardPrompt(snapshot.card, snapshot.protocol)
       : compileVideoBoardPrompt(
           snapshot.card.prompt,
@@ -713,6 +717,7 @@ export async function submitVideoBoardGeneration(
       );
     if (
       card.generationPlan?.shootingUnit &&
+      config.protocol === "muse2api" &&
       compiled.submissionPrompt.length > 400
     )
       throw new WritingHttpError(
@@ -1273,6 +1278,7 @@ export async function runOneVideoBoardGeneration(
     const start = snapshot.card.startImageReferenceId ? resolved[0] : undefined;
     if (
       snapshot.card.generationPlan?.shootingUnit &&
+      snapshot.protocol === "muse2api" &&
       !start &&
       !snapshot.parentResultId &&
       !snapshot.framePlan
