@@ -5,6 +5,8 @@ import {
 import { writingAutoFix } from "@/lib/stage-stop";
 import {
   authorAccepted,
+  scriptAcceptedSince,
+  scriptsAccepted,
   withWritingOptions,
   writingFix,
 } from "@/lib/screenplay/writing-options";
@@ -142,6 +144,8 @@ import {
   jimengImportRequest,
 } from "@/lib/jimeng-import-request";
 import { importFromConversation } from "./jimeng-canvas/agent";
+import { clipQuestionOf, savedStoryboard } from "./storyboard/saved-parts";
+import { boardOf } from "./director/goal-store";
 import { readFullScript, readProductionBatches } from "./creation-batches";
 import { Prisma, type GenerationTask } from "@prisma/client";
 import {
@@ -2175,7 +2179,9 @@ export async function submitCreationTurn(
       });
       const previous = rows[0];
       if (
-        recoveredClip(rows, input.sessionId)?.question.confirmUsage &&
+        (recoveredClip(rows, input.sessionId)?.question.confirmUsage ||
+          (previous?.status === "COMPLETED" &&
+            outputOf(previous).receipt?.clipQuestion?.confirmUsage)) &&
         !input.clipSelection.usageChecked
       )
         throw Error("请先核对上次调用和用量，再确认接续分镜。");
@@ -2800,6 +2806,7 @@ export async function runCreationTurn(id: string) {
             run?.writingWorkspaceId ??
             run?.result?.screenplayId,
           total: facts.full?.total ?? run?.brief.episodeCount,
+          run: run ?? undefined,
         },
         jimengImport.episode ?? input.editor?.episode,
         !!jimengCollect
@@ -4320,7 +4327,12 @@ export async function runCreationTurn(id: string) {
         pending ||
         pendingQuestions ||
         // 分镜被正文审核拦住时，先处理正文，不要求作者先回答段长。
-        (clipQuestion && !resolving && !last?.receipt?.scriptReview) ||
+        (clipQuestion &&
+          !resolving &&
+          !last?.receipt?.scriptReview &&
+          !["use_script", "final_review"].includes(
+            input.writingRequest.action
+          )) ||
         (facts.full && facts.full.workspaceId !== run?.writingWorkspaceId)
       )
         throw Error("请先核对当前会话中的选择、报价或剧本版本。");
@@ -5723,6 +5735,14 @@ export async function runCreationTurn(id: string) {
                   : message.slice(0, 800),
     };
   }
+  // 按钮对应的是旧状态时，告诉作者现在到哪一步、点哪个，不只说“已变化”。
+  if (
+    status === "FAILED" &&
+    receipt.text === changedWriting &&
+    input.writingRequest &&
+    run?.writingWorkspaceId
+  )
+    receipt.text = await staleButtonText(input, run.id, history);
   if (input.proposalTurnId && status === "FAILED" && !run)
     receipt.retryDecision = true;
   if (writingResult) {
@@ -6661,13 +6681,68 @@ async function canvasWritingNotice(
         : "当前只允许局部写作，请先核对写作范围。",
     };
   const status = jobs[0];
+  const accepted = scriptAcceptedSince(draft);
   const failure =
-    status?.status === "FAILED" ||
-    status?.status === "FAILED_CONTENT" ||
-    status?.status === "CONFLICT"
+    !accepted &&
+    (status?.status === "FAILED" ||
+      status?.status === "FAILED_CONTENT" ||
+      status?.status === "CONFLICT")
       ? draft.error || status.error || "未完成，请核对后重试。"
       : undefined;
   const base = { runId: run.id, workspaceId: draft.id, version };
+  // 作者已经决定用这一版，下一步就是拆分镜。终审可以以后再做，不再带回正文审核。
+  const acceptedUnit =
+    accepted && draft.units.find((u) => u.key === accepted.unitKey);
+  if (accepted && acceptedUnit && scriptsAccepted(draft)) {
+    const episode = acceptedUnit.order;
+    const board = await boardOf(userId, accepted.revisionId);
+    if (!board) {
+      const kept = await savedStoryboard({
+        userId,
+        runId: run.id,
+        episode,
+        sourceId: accepted.revisionId,
+      });
+      const canReview =
+        process.env.SCREENPLAY_WRITING_ENABLED === "true" &&
+        draft.budgetLimit > draft.budgetUsed;
+      return {
+        stage: "script",
+        title: `已采用第 ${episode} 集正文第 ${accepted.revisionNumber ?? 1} 版`,
+        text: kept?.shots
+          ? `分镜上次拆到一半，已保留 ${kept.shots} 镜，会从断开的地方接着拆。`
+          : "可以拆分镜了。审核意见保留为提醒，不影响往下做。",
+        issues: noticeIssues(accepted.review!.issues),
+        options: [
+          {
+            label: kept?.shots ? "接着拆分镜" : `拆第 ${episode} 集分镜`,
+            hint: "只用文字模型，不出图、不拍摄。",
+            request: {
+              ...base,
+              action: "use_script",
+              episode,
+              revisionId: accepted.revisionId,
+              reviewId: accepted.review!.id,
+            },
+          },
+          ...(canReview
+            ? [
+                {
+                  label: "先做全剧终审",
+                  hint: "可选。再检查一遍全剧，用 1 次文字调用。",
+                  request: {
+                    ...base,
+                    action: "final_review" as const,
+                    revisionId: accepted.revisionId,
+                    reviewId: accepted.review!.id,
+                  },
+                },
+              ]
+            : []),
+        ],
+      };
+    }
+  }
   const skeleton = artifacts.find(
     (a) => a.kind === "skeleton" && a.unitKey === "global"
   );
@@ -7331,7 +7406,7 @@ async function canvasWritingNotice(
   if (
     !failure &&
     next?.action === "final_review" &&
-    status?.status === "SUCCEEDED" &&
+    (accepted || status?.status === "SUCCEEDED") &&
     status.action === "review" &&
     status.artifactKind === "script"
   ) {
@@ -7505,7 +7580,10 @@ function describeWritingNotice(
           runId,
           process.env.SCREENPLAY_WRITING_ENABLED === "true"
         );
-  const current = notice.running ? undefined : currentWritingStop(draft);
+  const current =
+    notice.running || scriptAcceptedSince(draft)
+      ? undefined
+      : currentWritingStop(draft);
   const next =
     notice.request?.action === "resume"
       ? nextWritingStep(writingWorkflowSnapshot(draft))
@@ -7619,6 +7697,35 @@ export async function pausedWritingRepair(
   };
 }
 
+async function staleButtonText(
+  input: TurnInput,
+  runId: string,
+  history: GenerationTask[]
+) {
+  try {
+    const run = await readCreationRun(input.userId, runId);
+    const draft = await readWritingWorkspace(
+      input.userId,
+      run!.writingWorkspaceId!
+    );
+    const notice = await currentWritingNotice(
+      input.userId,
+      input.thread,
+      run!,
+      draft,
+      history,
+      input.sessionId
+    );
+    if (!notice) return changedWriting;
+    const next = notice.request
+      ? "主按钮"
+      : notice.options?.[0] && `“${notice.options[0].label}”`;
+    return `刚才的按钮已经过期，这次没有提交，也没有调用模型。现在的进度是“${notice.title}”。${next ? `请点下方剧本进度里的${next}接着做。` : notice.text}`;
+  } catch {
+    return changedWriting;
+  }
+}
+
 async function performWritingRequest(
   input: TurnInput,
   run: CreationRun | null,
@@ -7699,18 +7806,40 @@ async function performWritingRequest(
   }
   if (request.action === "use_script") {
     if (!request.revisionId || !request.episode) throw Error(changedWriting);
-    const script = await acceptWritingScript(input.userId, draft.id, {
-      expectedVersion: request.version,
-      revisionId: request.revisionId,
-      reviewId: request.reviewId,
+    // 已经采用过的，再点就是接着拆分镜。
+    const already = draft.artifacts.find(
+      (a) =>
+        a.kind === "script" &&
+        a.revisionId === request.revisionId &&
+        currentReview(a) &&
+        authorAccepted(a.review)
+    );
+    const script =
+      already ??
+      (await acceptWritingScript(input.userId, draft.id, {
+        expectedVersion: request.version,
+        revisionId: request.revisionId,
+        reviewId: request.reviewId,
+      }));
+    const kept = await savedStoryboard({
+      userId: input.userId,
+      runId: run.id,
+      episode: request.episode,
+      sourceId: script.revisionId,
     });
     return {
-      text: `已采用第 ${request.episode} 集正文第 ${script.revisionNumber ?? 1} 版，未改稿。审核意见保留为提醒。请选择分镜每段的时长上限。`,
-      clipQuestion: {
-        episode: request.episode,
-        sourceId: script.revisionId,
-        suggested: run.clipSec ?? 15,
-      },
+      text:
+        (already
+          ? `第 ${request.episode} 集用正文第 ${script.revisionNumber ?? 1} 版拆分镜。`
+          : `已采用第 ${request.episode} 集正文第 ${script.revisionNumber ?? 1} 版，未改稿。审核意见保留为提醒。`) +
+        (kept?.shots
+          ? `上次已拆好 ${kept.shots} 镜，保持 ${kept.clipSec} 秒会从断开的地方接着拆。`
+          : "请选择分镜每段的时长上限。"),
+      clipQuestion: clipQuestionOf(
+        kept,
+        { episode: request.episode, sourceId: script.revisionId },
+        run.clipSec ?? 15
+      ),
     };
   }
   if (
@@ -9524,7 +9653,8 @@ export async function readCreationConversation(
             )
           ),
           text: currentScript.text,
-          version: currentScript.version,
+          // 和对话里说的版本号保持一致，用正文自己的版本。
+          version: currentScript.revisionNumber ?? currentScript.version,
           state: scriptStatus(writingSnapshot),
           seconds:
             writingSnapshot.settings.specification.medium === "short_drama"

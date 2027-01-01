@@ -1,3 +1,4 @@
+import { scriptsAccepted } from "@/lib/screenplay/writing-options";
 import { randomUUID } from "node:crypto";
 import type { CreationRun } from "@/lib/creation-agent";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
@@ -214,7 +215,9 @@ async function readFacts(
   draft: WritingSnapshot
 ): Promise<GoalFacts> {
   const { userId, goal } = item;
-  const scriptReady = writingFullyReviewed(draft) && !draft.activeJob;
+  // 作者已经决定采用现有正文时，不再等全剧终审。
+  const scriptReady =
+    !draft.activeJob && (writingFullyReviewed(draft) || scriptsAccepted(draft));
   if (!scriptReady && !goal.step)
     return { scriptReady, busy: false, episodes: [] };
   const episodes = await Promise.all(
