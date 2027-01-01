@@ -61,11 +61,10 @@ export function DrawButton({
     },
   });
   const { mutate: request } = ask;
-  const asked = useRef(false);
   useEffect(() => {
-    if (!auto || asked.current) return;
-    asked.current = true;
-    request();
+    if (!auto) return;
+    const timer = setTimeout(() => request());
+    return () => clearTimeout(timer);
   }, [auto, request]);
   const quote = ask.data;
   const error = ask.error ?? make.error;

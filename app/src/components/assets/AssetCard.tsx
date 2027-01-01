@@ -116,9 +116,11 @@ export function AssetCard({
       id={id}
       tabIndex={-1}
       aria-label={name}
-      className={`bg-card grid min-w-0 scroll-mt-24 grid-cols-[8.5rem_minmax(0,1fr)] overflow-hidden rounded-xl border sm:block ${state === "pick" ? "border-primary/60" : "border-border"}`}
+      className={`bg-card min-w-0 scroll-mt-24 overflow-hidden rounded-xl border ${open ? "" : "max-sm:grid max-sm:grid-cols-[8.5rem_minmax(0,1fr)]"} ${state === "pick" ? "border-primary/60" : "border-border"}`}
     >
-      <div className="bg-secondary relative grid min-h-36 place-items-center overflow-hidden sm:aspect-[4/3]">
+      <div
+        className={`bg-secondary relative grid place-items-center overflow-hidden sm:aspect-[4/3] ${open ? "aspect-[4/3]" : "min-h-36"}`}
+      >
         {shown ? (
           <a
             href={shown.contentUrl}

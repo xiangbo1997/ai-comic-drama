@@ -309,10 +309,10 @@ test("生成先预览再确认，能暂停，unknown不自动重发", async ({ p
   expect(confirmed).toBe(0);
   await page.getByLabel("取景").selectOption("完整物件");
   await expect(
-    page.getByRole("button", { name: "确认生成 1 张" })
+    page.getByRole("button", { name: "同意，出 1 张" })
   ).toBeDisabled();
   await page.getByLabel("取景").selectOption("细节特写");
-  await page.getByRole("button", { name: "确认生成 1 张" }).click();
+  await page.getByRole("button", { name: "同意，出 1 张" }).click();
   await expect.poll(() => confirmed).toBe(1);
   await page.getByRole("button", { name: "剩下的先不出" }).click();
   await expect.poll(() => paused).toBe(1);
@@ -460,8 +460,8 @@ test("采用新版先看影响，显式采用保留旧镜头", async ({ page }) 
   await page.getByRole("button", { name: "使用与影响", exact: true }).click();
   await page.getByRole("button", { name: "换成现在的样子" }).click();
   expect(adoption).toBeUndefined();
-  await expect(page.getByText(/采用设定 v2 只改变后续选用/)).toBeVisible();
-  await page.getByRole("button", { name: "确认此实例采用 v2" }).click();
+  await expect(page.getByText(/新做的用新样子，做好的不变/)).toBeVisible();
+  await page.getByRole("button", { name: "换", exact: true }).click();
   await expect
     .poll(() => adoption)
     .toMatchObject({ revisionId: "rev-2", expectedVersion: 3 });
@@ -536,14 +536,14 @@ for (const viewport of [
       await page.getByRole("button", { name: "保存变体设定" }).click();
       await expect(variants).toHaveValue(`outfit-${index + 1}`);
       await expect(
-        page.getByText(`为「${name}」生成图片候选`, { exact: false })
+        page.getByRole("button", { name: "先报价", exact: true })
       ).toBeVisible();
       await expect(page.getByAltText("基础定妆原图")).toBeVisible();
     }
     expect(parents).toEqual([["identity"], ["identity"]]);
     await variants.selectOption({ label: "工作装" });
     await expect(
-      page.getByText("为「工作装」生成图片候选", { exact: false })
+      page.getByRole("button", { name: "先报价", exact: true })
     ).toBeVisible();
   });
 }

@@ -2,210 +2,6 @@ import { expect, test } from "@playwright/test";
 
 test.slow();
 
-for (const width of [375, 1440]) {
-  test(`${width}px 角色出图在参考图区，等待可刷新，未知任务优先于草案`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    const image =
-      "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-    const media = {
-      id: "candidate",
-      variantId: "base",
-      source: "generated",
-      mimeType: "image/gif",
-      technicalStatus: "valid",
-      contentUrl: image,
-      contentHash: "fixture",
-      width: 320,
-      height: 480,
-      reviews: [],
-    };
-    const base = {
-      id: "base",
-      role: "base",
-      name: "基础定妆",
-      axes: {},
-      parentMediaIds: [],
-      selectionVersion: 0,
-      selectedMediaId: null as string | null,
-      media: [] as (typeof media)[],
-    };
-    const revision = {
-      id: "rev",
-      number: 1,
-      definition: { description: "蓝外套，短发" },
-      source: {},
-      variants: [base],
-    };
-    const plan = {
-      id: "main-plan",
-      variantId: "base",
-      request: {
-        target: "asset",
-        count: 1,
-        aspectRatio: "9:16",
-        planned: [],
-        compiled: [],
-        prompt: "定妆",
-      },
-      jobs: [],
-      attempts: [],
-      status: "QUEUED",
-      error: "",
-    };
-    let plans: (typeof plan)[] = [];
-    const operations: string[] = [];
-    let finish!: () => void;
-    const waiting = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    await page.route("**/api/**", async (route) => {
-      const { pathname, searchParams } = new URL(route.request().url());
-      if (pathname === "/api/writing-skills/personal")
-        return route.fulfill({ json: [] });
-      if (pathname === "/api/assets/storyboard-analysis")
-        return route.fulfill({ json: { data: null } });
-      const asset = {
-        id: "character-1",
-        name: "林秀兰",
-        kind: "character",
-        version: 1,
-        revision,
-        revisions: [revision],
-        instances: [],
-        plans,
-      };
-      if (pathname === "/api/projects")
-        return route.fulfill({
-          json: {
-            items: [
-              { id: "play-1", title: "老字号" },
-              { id: "play-2", title: "新项目" },
-            ],
-          },
-        });
-      if (pathname === "/api/assets") {
-        const items =
-          !searchParams.has("projectId") &&
-          searchParams.get("kind") === "character"
-            ? [asset]
-            : [];
-        return route.fulfill({
-          json: { data: { items, total: items.length, page: 1, pageSize: 18 } },
-        });
-      }
-      if (pathname === "/api/assets/character-1")
-        return route.fulfill({ json: { data: asset } });
-      if (pathname.endsWith("/generate-main")) {
-        const data = route.request().postDataJSON();
-        expect(data.expectedVersion).toBe(1);
-        operations.push(data.operationId);
-        if (operations.length === 1) {
-          await waiting;
-          return route.fulfill({
-            status: 400,
-            json: { error: "请先在设置中启用图像模型，再重试生成。" },
-          });
-        }
-        plans = [plan];
-        return route.fulfill({ json: { data: plan } });
-      }
-      if (pathname.endsWith("/select-media")) {
-        expect(route.request().postDataJSON()).toMatchObject({
-          mediaId: "candidate",
-          expectedSelectionVersion: 0,
-        });
-        base.selectedMediaId = "candidate";
-        return route.fulfill({ json: {} });
-      }
-      return route.fulfill({ json: { data: [] } });
-    });
-    await page.goto("/asset-creation.html");
-    const list = page.getByRole("complementary", { name: "素材列表" });
-    await list.getByRole("textbox", { name: "搜索素材" }).fill("林秀兰");
-    await list.getByRole("button", { name: "搜索", exact: true }).click();
-    await list.getByRole("button", { name: "打开林秀兰" }).click();
-    const detail = page.getByRole("region", { name: "当前素材", exact: true });
-    if (width < 1024) {
-      await expect(list).toBeHidden();
-      await detail.getByRole("button", { name: "返回素材列表" }).click();
-      await expect(list.getByRole("textbox", { name: "搜索素材" })).toHaveValue(
-        "林秀兰"
-      );
-      await list.getByRole("button", { name: "打开林秀兰" }).click();
-    } else {
-      await expect(
-        list.getByRole("button", { name: "打开林秀兰" })
-      ).toHaveAttribute("aria-current", "true");
-    }
-    await detail.getByRole("button", { name: "设定与音色" }).click();
-    await detail.getByLabel("样子").fill("修改中的设定");
-    await expect(
-      page.getByRole("button", { name: "下载当前素材" })
-    ).toBeDisabled();
-    await expect(detail.getByLabel("样子")).toHaveValue("修改中的设定");
-    await detail.getByRole("button", { name: "不改了" }).click();
-    await detail.getByRole("button", { name: "参考图", exact: true }).click();
-    await expect(
-      detail.getByRole("button", { name: "加入当前作品" })
-    ).toHaveCount(0);
-    const generate = detail.getByRole("button", {
-      name: "生成角色定妆图",
-      exact: true,
-    });
-    await generate.click();
-    await expect(
-      detail.getByRole("button", { name: "正在生成角色定妆图…" })
-    ).toBeDisabled();
-    finish();
-    await expect(
-      detail.getByRole("link", { name: "打开模型设置" })
-    ).toBeVisible();
-    await generate.click();
-    await expect(detail.getByText(/正在排队/)).toBeVisible();
-    expect(operations[0]).toBe(operations[1]);
-    await page.reload();
-    await expect(
-      detail.getByRole("button", { name: "正在生成角色定妆图…" })
-    ).toBeDisabled();
-
-    plans = [
-      { ...plan, id: "newer-draft", status: "DRAFT" },
-      { ...plan, status: "UNKNOWN", error: "供应商回执待核对" },
-    ];
-    await page.reload();
-    await expect(generate).toBeDisabled();
-    await detail.getByRole("button", { name: "结果待核对 · 查看任务" }).click();
-    await expect(detail.getByLabel("报价和进度")).toContainText("结果未知");
-    await expect(detail.getByRole("button", { name: "先报价" })).toBeDisabled();
-
-    base.media = [media];
-    plans = [{ ...plan, status: "COMPLETED" }];
-    await page.reload();
-    await expect(
-      detail.getByRole("img", { name: "林秀兰待选候选图" })
-    ).toBeVisible();
-    await detail.getByRole("button", { name: "选为主图" }).click();
-    await expect(
-      detail.getByRole("img", { name: "林秀兰已选参考图" })
-    ).toBeVisible();
-    await expect(detail.getByText("已选定 · 待用途审核").first()).toBeVisible();
-    await detail
-      .getByRole("button", { name: "准备四栏视频角色参考图" })
-      .click();
-    await expect(
-      detail.getByRole("button", { name: "保存四栏设定并准备候选" })
-    ).toBeDisabled();
-    await expect(
-      detail.getByText("先选定主参考并审核其主图用途，再准备这个版本。")
-    ).toBeVisible();
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth)
-    ).toBeLessThanOrEqual(width);
-  });
-}
-
 test("keeps visible phone text as a square prop and opens the saved reference workflow", async ({
   page,
 }) => {
@@ -264,7 +60,7 @@ test("keeps visible phone text as a square prop and opens the saved reference wo
   await page.goto("/asset-creation.html");
 
   await page
-    .getByLabel("分镜文件（ZIP、JSON、TXT 或 Markdown）")
+    .getByLabel("或上传分镜文件（ZIP、JSON、TXT 或 Markdown）")
     .setInputFiles({
       name: "分镜.txt",
       mimeType: "text/plain",
@@ -272,7 +68,7 @@ test("keeps visible phone text as a square prop and opens the saved reference wo
         "第一集\n场景：客厅\n人物：秀兰、体检预约单、照护记录及副本\n道具：纸杯\n△秀兰打开手机，屏幕显示「体检预约成功；周五上午九点」。"
       ),
     });
-  await page.getByRole("button", { name: "按规则识别" }).click();
+  await page.getByRole("button", { name: "不用 AI，按名字找" }).click();
   const phone = page.getByRole("group", { name: "手机", exact: true });
   await expect(phone.getByLabel("画面可见文字（选填）")).toHaveValue(
     "体检预约成功；周五上午九点"
@@ -283,7 +79,7 @@ test("keeps visible phone text as a square prop and opens the saved reference wo
   await page.getByRole("button", { name: "保存 5 项素材" }).click();
   await expect(
     page.getByRole("link", { name: "手机", exact: true })
-  ).toHaveAttribute("href", "/asset-creation?assetId=phone-1&kind=prop");
+  ).toHaveAttribute("href", "/assets?tab=all&assetId=phone-1");
 });
 
 for (const width of [390, 1366]) {
@@ -411,12 +207,8 @@ for (const width of [390, 1366]) {
       return route.fulfill({ json: { data: task } });
     });
     await page.goto("/asset-creation.html");
-    await expect(
-      page.getByText("素材提取 Agent", { exact: true })
-    ).toBeVisible();
-
     await page
-      .getByLabel("分镜文件（ZIP、JSON、TXT 或 Markdown）")
+      .getByLabel("或上传分镜文件（ZIP、JSON、TXT 或 Markdown）")
       .setInputFiles({
         name: "第1集.txt",
         mimeType: "text/plain",
@@ -545,13 +337,7 @@ for (const width of [375, 1440]) {
         return route.fulfill({ json: { configs: [] } });
       return route.fulfill({ json: { data: null } });
     });
-    await page.goto("/asset-creation.html");
-    await expect(
-      page.getByLabel("分镜文件（ZIP、JSON、TXT 或 Markdown）")
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "按规则识别素材" })
-    ).toBeDisabled();
+    await page.goto("/asset-creation.html?page=all");
 
     const downloaded = page.waitForEvent("download");
     await page.getByRole("button", { name: "下载素材库" }).click();

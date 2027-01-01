@@ -14,7 +14,7 @@ async function mockDirectorBoard(page: Page, agent = false) {
         id: "first",
         title: "渡口",
         prompt: agent
-          ? "镜头 1：\n本镜素材：@钥匙-1 @渡口-1\n手持钥匙。"
+          ? "镜头 1：\n本镜资产：@钥匙-1 @渡口-1\n手持钥匙。"
           : original,
         ...(agent && {
           direction: {
@@ -123,13 +123,13 @@ for (const width of [375, 1440]) {
     const card = page.getByRole("article", { name: "生成卡 1", exact: true });
     const check = async () => {
       await expect(card.getByLabel("卡片提示词")).toHaveValue(
-        /本镜素材：@钥匙-1 @渡口-1/
+        /本镜资产：@钥匙-1 @渡口-1/
       );
       await card.getByText("核对提交图片和提示词", { exact: true }).click();
       const list = card.getByRole("list", { name: "送出图片与用途" });
       await expect(list).toContainText("图1 · 渡口 · @Image1");
       await expect(list.locator("..").locator("pre")).toContainText(
-        "本镜素材：@Image2 @Image1"
+        "本镜资产：@Image2 @Image1"
       );
       await expect(
         card.getByRole("button", { name: "生成本卡视频", exact: true })

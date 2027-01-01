@@ -435,7 +435,7 @@ for (const viewport of [
   });
 }
 
-test("三视图和表情集独立确认，不展示无效的来源或候选张数", async ({ page }) => {
+test("三视图和表情集独立确认，不展示无效的来源或出几张", async ({ page }) => {
   for (const [name, cost] of [
     ["三视图", 9],
     ["表情集", 18],

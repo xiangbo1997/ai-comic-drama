@@ -490,7 +490,7 @@ for (const width of [375, 1440]) {
     await open();
     await expect(panel).toContainText("略过普通道具");
     expect(posts).toEqual([
-      "只为提取方案保留的共享素材核算补图费用，人物使用四栏图",
+      "只为提取方案保留的共享资产核算补图费用，人物使用四栏图",
     ]);
     await panel.getByRole("button", { name: "确认补图 · 最多 1 积分" }).click();
     await expect(
@@ -515,7 +515,7 @@ for (const width of [375, 1440]) {
     await panel.getByRole("button", { name: "查看略过的 1 项素材" }).click();
     await expect(panel).toContainText("纸杯");
     expect(posts).toEqual([
-      "只为提取方案保留的共享素材核算补图费用，人物使用四栏图",
+      "只为提取方案保留的共享资产核算补图费用，人物使用四栏图",
       "确认共享资产补图 1 积分",
     ]);
   });

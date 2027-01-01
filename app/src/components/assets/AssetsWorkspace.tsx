@@ -777,7 +777,7 @@ export function AssetsWorkspace({
               创建{creating ? ASSET_LABEL[creating] : "素材"}
             </DialogTitle>
             <DialogDescription>
-              先保存文字身份与视觉设定，再单独准备参考图片。
+              先保存文字身份与样子，再单独准备参考图片。
             </DialogDescription>
           </DialogHeader>
           {creating &&
@@ -973,9 +973,9 @@ function CreateAssetForm({
       onChange={() => onDirty(true)}
     >
       <label className="block text-sm">
-        素材名称
+        名字
         <input
-          aria-label="素材名称"
+          aria-label="名字"
           className={`${ASSET_INPUT} mt-1`}
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -986,7 +986,7 @@ function CreateAssetForm({
       </label>
       <div className="flex items-center justify-between gap-2">
         <label htmlFor="library-asset-description" className="text-sm">
-          视觉设定
+          样子
         </label>
         <Button
           type="button"
@@ -1001,13 +1001,13 @@ function CreateAssetForm({
           }
           onClick={() => assist.mutate()}
         >
-          {assist.isPending ? "补全视觉设定中…" : "AI 补全视觉设定"}
+          {assist.isPending ? "补全样子中…" : "AI 补全样子"}
         </Button>
       </div>
       <div>
         <textarea
           id="library-asset-description"
-          aria-label="视觉设定"
+          aria-label="样子"
           className={`${ASSET_INPUT} mt-1 min-h-32`}
           placeholder={
             kind === "location"

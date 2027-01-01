@@ -344,7 +344,7 @@ export function EpisodeReferenceBatch({
                 href={
                   projectId
                     ? `/assets/project/${encodeURIComponent(projectId)}?${params}`
-                    : `/asset-creation?${params}`
+                    : `/assets?tab=all&assetId=${encodeURIComponent(id)}`
                 }
                 className="underline"
               >

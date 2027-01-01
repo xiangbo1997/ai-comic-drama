@@ -209,7 +209,7 @@ test("独立复核：远端更新不把旧变体草稿切换到新身份基准",
   submitted = undefined;
   await page.getByRole("button", { name: "刷新状态", exact: true }).click();
   await expect(
-    page.getByText("服务器版本已变化", { exact: false })
+    page.getByText("别的地方刚改过这一样", { exact: false })
   ).toBeVisible();
   // 已看到远端更新后，只有显式核对并载入新版才可提交。
   await expect(save).toBeDisabled();

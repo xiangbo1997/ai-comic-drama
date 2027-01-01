@@ -66,7 +66,7 @@ for (const [kind, name, label, width] of [
   ["prop", "铜钥匙", "生成道具主图", 375],
   ["location", "店里", "生成主空景", 1366],
 ] as const) {
-  test(`${width}px ${name}从卡片提交，刷新继续等待并支持重试和整套入库`, async ({
+  test(`${width}px ${name}从卡片提交，刷新继续等待并支持重试和存成套装`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -183,7 +183,7 @@ for (const [kind, name, label, width] of [
     await expect(
       page.getByRole("heading", { name: "老字号 · 剧内素材" })
     ).toBeVisible();
-    await page.getByRole("button", { name: "整套入库" }).click();
+    await page.getByRole("button", { name: "存成套装" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("套装名称").fill(set.name);
     await dialog.getByRole("button", { name: "保存素材套装" }).click();
@@ -191,7 +191,7 @@ for (const [kind, name, label, width] of [
     await expect(dialog.getByLabel("套装名称")).toHaveValue(set.name);
     await dialog.getByRole("button", { name: "保存素材套装" }).click();
     await expect(
-      page.getByText(`「${set.name}」已保存到总素材库，共 1 项。`)
+      page.getByText(`「${set.name}」存好了，共 1 项。`)
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "带此套装去视频创作" })
