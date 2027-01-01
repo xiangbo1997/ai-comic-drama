@@ -115,7 +115,7 @@ test("即梦登录失效时给出授权链接，过期能换新，授权后接�
       if (request.method() === "POST") {
         const { action } = request.postDataJSON();
         actions.push(action);
-        const base = { total: 4, notes: [], next: "资产图 病房" };
+        const base = { total: 4, notes: [], next: "素材图 病房" };
         if (action === "start")
           progress = { ...base, status: "running", done: 2 };
         else if (auth.state !== "ok")

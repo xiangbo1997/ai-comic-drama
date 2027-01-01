@@ -28,7 +28,6 @@ import {
   ASSET_PANEL,
   assetRequest,
   assetStatus,
-  assetOutputSize,
   assetUrl,
 } from "./asset-api";
 
@@ -267,9 +266,9 @@ export function AssetGeneration({
     ].find((n) => typeof n === "number");
   const uploadPanel = (
     <div className="border-border space-y-3 border-t pt-4">
-      <h4 className="text-sm font-medium">上传已有参考</h4>
+      <h4 className="text-sm font-medium">传自己的图</h4>
       <p className="text-muted-foreground text-xs">
-        上传后仍需选择与审核。文件会核对实际格式、尺寸及内容，不会因上传成功自动批准。
+        PNG、JPG 或 WebP，不超过 20 MB。传好以后在上面点“就用这张”。
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <input
@@ -291,18 +290,18 @@ export function AssetGeneration({
           onClick={() => void upload()}
         >
           <Upload size={14} />
-          {uploading ? "上传核对中…" : "上传为候选"}
+          {uploading ? "正在上传…" : "上传"}
         </Button>
       </div>
     </div>
   );
   return (
-    <section className={`${ASSET_PANEL} space-y-5`} aria-label="生成与上传">
+    <section className={`${ASSET_PANEL} space-y-5`} aria-label="出图设置">
       {uploadFirst && uploadPanel}
       <div>
-        <h3 className="font-medium">生成参考候选</h3>
+        <h3 className="font-medium">自己挑模型和张数</h3>
         <p className="text-muted-foreground mt-1 text-xs">
-          为「{variant.name}」生成图片候选。生成不会自动选为主图或批准用途。
+          出好以后在上面挑一张，点“就用这张”。
         </p>
       </div>
       <div className="grid items-end gap-4 sm:grid-cols-3">
@@ -317,7 +316,7 @@ export function AssetGeneration({
           />
         </div>
         <label className="block text-sm">
-          主体构图
+          取景
           <select
             className={`${ASSET_INPUT} mt-1`}
             value={framing}
@@ -335,7 +334,7 @@ export function AssetGeneration({
           </select>
         </label>
         <label className="block text-sm">
-          候选张数
+          出几张
           <select
             className={`${ASSET_INPUT} mt-1`}
             value={count}
@@ -352,17 +351,17 @@ export function AssetGeneration({
       </div>
       {optionsQuery.isFetching && (
         <p role="status" className="text-muted-foreground text-xs">
-          正在读取模型画幅…
+          正在读取这个模型能出的尺寸…
         </p>
       )}
       {optionsQuery.error && (
         <p role="alert" className="text-destructive text-xs">
-          {optionsQuery.error.message}。请切换图片模型。
+          {optionsQuery.error.message}。请换一个图片模型。
         </p>
       )}
       {characterSheet && optionsQuery.data && !options.length && (
         <p role="status" className="text-sm text-amber-600">
-          此图片模型没有可用的横向画幅，请切换模型。
+          这个模型画不了横图，请换一个。
         </p>
       )}
       <ImageAspectOptions
@@ -373,14 +372,14 @@ export function AssetGeneration({
       />
       {uploadReferences.length > 0 && (
         <label className="block text-sm">
-          生成引导图
+          照着哪张图画
           <select
             className={`${ASSET_INPUT} mt-1`}
             value={referenceMediaId}
             disabled={locked}
             onChange={(event) => setReferenceMediaId(event.target.value)}
           >
-            <option value="">从文字生成</option>
+            <option value="">不照图，按文字画</option>
             {uploadReferences.map((media, index) => (
               <option key={media.id} value={media.id}>
                 上传图片 {index + 1} · {media.width} × {media.height}
@@ -390,7 +389,7 @@ export function AssetGeneration({
         </label>
       )}
       <label className="block text-sm">
-        补充美术要求
+        还有什么要求（可以不写）
         <textarea
           rows={2}
           className={`${ASSET_INPUT} mt-1`}
@@ -402,7 +401,7 @@ export function AssetGeneration({
       </label>
       {incompatible && (
         <p role="alert" className="text-sm text-amber-600">
-          该模型无法使用所需参考图，请选择支持参考编辑的模型。
+          这个模型不能照着主图画，请换一个支持参考图的。
         </p>
       )}
       <Button
@@ -411,11 +410,11 @@ export function AssetGeneration({
         onClick={() => void createPlan()}
       >
         {action === "preview" && <Loader2 className="animate-spin" size={15} />}
-        {action === "preview" ? "准备生成计划中…" : "查看生成计划"}
+        {action === "preview" ? "正在算价钱…" : "先报价"}
       </Button>
       {configChanged && (
         <p role="status" className="text-sm text-amber-600">
-          配置已修改，请重新查看计划。
+          设置改过了，请重新报价。
         </p>
       )}
       {error && (
@@ -426,11 +425,12 @@ export function AssetGeneration({
       {plan && (
         <div
           className="border-border space-y-4 rounded-xl border p-4"
-          aria-label="生成计划详情"
+          aria-label="报价和进度"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="font-medium">
-              {variant.name} · {plan.request.count} 张候选
+              {variant.role === "base" ? "主图" : variant.name}，
+              {plan.request.count} 张
             </h4>
             <p
               className={
@@ -442,66 +442,29 @@ export function AssetGeneration({
               {assetStatus(plan.status)}
             </p>
           </div>
-          <dl className="grid gap-3 text-xs sm:grid-cols-2">
-            <div>
-              <dt className="text-muted-foreground">模型与请求画幅</dt>
-              <dd className="mt-1 break-words">
-                {plan.request.modelId} ·{" "}
-                {String(plan.request.aspectLabel ?? plan.request.aspectRatio)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">调用上限 / 已提交</dt>
-              <dd className="mt-1">
-                {plan.maxCalls} / {plan.usedCalls} 次
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">平台积分</dt>
-              <dd className="mt-1">
-                {typeof credits === "number"
-                  ? `${credits} 积分`
-                  : "按服务端计划计费，未提供总额"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">供应商费用</dt>
-              <dd className="mt-1">
-                {typeof plan.request.providerCostLabel === "string"
-                  ? plan.request.providerCostLabel
-                  : "按供应商实际计费；尚无确定金额"}
-              </dd>
-            </div>
-          </dl>
-          <p className="text-muted-foreground text-xs">
-            {assetOutputSize(plan.request)}
+          <p className="text-sm">
+            {typeof credits === "number" && (
+              <strong>花 {credits} 积分。</strong>
+            )}{" "}
+            用 {plan.request.modelId}，
+            {String(plan.request.aspectLabel ?? plan.request.aspectRatio)}。
+            {plan.request.planned.length > 0 &&
+              `照着 ${plan.request.planned.length} 张图画。`}
           </p>
-          <div className="text-muted-foreground text-xs">
-            {plan.request.planned.length
-              ? `固定 ${plan.request.planned.length} 项父参考：${plan.request.planned.map((r) => `${r.purpose} · ${r.mediaId.slice(-8)}`).join("、")}`
-              : "本次为独立主参考，无父图输入"}
-          </div>
           <details className="text-xs">
             <summary className="text-muted-foreground cursor-pointer">
-              查看本次设定与参考输入
+              看看发给图片模型的原话
             </summary>
-            <p className="mt-2 break-words whitespace-pre-wrap">
+            <p className="bg-secondary mt-2 max-h-64 overflow-auto rounded-lg p-3 break-words whitespace-pre-wrap">
               {plan.request.prompt}
             </p>
-            <pre className="bg-secondary mt-3 max-h-48 overflow-auto rounded-lg p-3 break-words whitespace-pre-wrap">
-              {JSON.stringify(plan.request.compiled, null, 2)}
-            </pre>
           </details>
           {plan.error && <p className="text-sm text-amber-500">{plan.error}</p>}
           <div className="flex flex-wrap gap-2">
             {active && (
               <Button disabled>
                 <Loader2 size={15} className="animate-spin" />
-                {characterSheet
-                  ? "正在生成四栏视频角色参考图…"
-                  : variant.axes.intent === "character-view"
-                    ? "正在生成角色视角…"
-                    : "正在生成候选…"}
+                正在出图…
               </Button>
             )}
             {plan.status.toLowerCase() === "draft" && (
@@ -513,8 +476,8 @@ export function AssetGeneration({
                   <Loader2 size={15} className="animate-spin" />
                 )}
                 {action === "confirm"
-                  ? "提交生成中…"
-                  : `确认生成 ${plan.request.count} 张`}
+                  ? "正在提交…"
+                  : `同意，出 ${plan.request.count} 张`}
               </Button>
             )}
             {[
@@ -531,12 +494,12 @@ export function AssetGeneration({
                 disabled={busy}
                 onClick={() => void pause(plan)}
               >
-                {action === "pause" ? "暂停生成中…" : "暂停后续生成"}
+                {action === "pause" ? "正在停…" : "剩下的先不出"}
               </Button>
             )}
           </div>
           <p className="text-muted-foreground text-xs">
-            关闭页面后由后台任务继续。暂停阻止后续提交，已发生的供应商费用不会自动撤回。结果未知时先核对，不自动重发。
+            关掉页面也会接着出。点“剩下的先不出”只停还没开始的，已经在画的不退。
           </p>
           {plan.jobs.map((job) => (
             <div
@@ -544,7 +507,7 @@ export function AssetGeneration({
               className="border-border space-y-2 border-t pt-2 text-xs"
             >
               <p>
-                候选 {job.ordinal + 1} · {assetStatus(job.status)}
+                第 {job.ordinal + 1} 张 · {assetStatus(job.status)}
                 {job.error ? ` · ${job.error}` : ""}
               </p>
               {job.attempts
@@ -555,11 +518,11 @@ export function AssetGeneration({
                     className="space-y-2 rounded-lg bg-amber-500/10 p-3"
                   >
                     <p className="text-amber-500">
-                      供应商调用结果未知，不会自动重发，积分先保留。超过
+                      图片服务没有回话，不会自动再画，积分先留着。超过
                       {UNKNOWN_REVIEW_HOURS} 小时会转人工核对。
                     </p>
                     <label className="block">
-                      核对说明
+                      你查到的结果
                       <textarea
                         className={`${ASSET_INPUT} mt-1`}
                         value={resolveNotes[a.id] ?? ""}
@@ -569,7 +532,7 @@ export function AssetGeneration({
                             [a.id]: e.target.value,
                           }))
                         }
-                        placeholder="先核对供应商任务/账单，记录实际结果"
+                        placeholder="先去图片服务的后台看看这张有没有画出来"
                         maxLength={1000}
                       />
                     </label>
@@ -580,7 +543,7 @@ export function AssetGeneration({
                         disabled={busy || !resolveNotes[a.id]?.trim()}
                         onClick={() => void resolve(a.id, "keep_unknown")}
                       >
-                        保存待核对记录
+                        先记下，还不确定
                       </Button>
                       <Button
                         size="sm"
@@ -588,7 +551,7 @@ export function AssetGeneration({
                         disabled={busy || !resolveNotes[a.id]?.trim()}
                         onClick={() => void resolve(a.id, "confirmed_failed")}
                       >
-                        确认未生成并记录
+                        确定没画出来
                       </Button>
                     </div>
                   </div>
@@ -600,7 +563,7 @@ export function AssetGeneration({
       {plans.length > 1 && (
         <details className="text-xs">
           <summary className="text-muted-foreground cursor-pointer">
-            历史计划（{plans.length}）
+            以前的出图记录（{plans.length}）
           </summary>
           <div className="mt-3 space-y-2">
             {plans.map((p) => (

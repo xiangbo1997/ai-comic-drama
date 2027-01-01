@@ -197,7 +197,7 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
           <div className="border-border mb-3 rounded-md border p-3 text-xs">
             <p className="font-medium">AI 制作证明视频</p>
             <p className="text-muted-foreground mt-1">
-              使用当前作品已保存的资产、分镜和提示词记录生成。缺少的内容会明确标记，不会补写。
+              使用当前作品已保存的素材、分镜和提示词记录生成。缺少的内容会明确标记，不会补写。
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <label className="text-muted-foreground inline-flex items-center gap-1">

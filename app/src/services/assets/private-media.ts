@@ -40,7 +40,7 @@ function privateRoot() {
       (p) => configured === p || configured.startsWith(p + path.sep)
     )
   )
-    throw new Error("资产私有目录不可位于公开目录");
+    throw new Error("素材私有目录不可位于公开目录");
   return configured;
 }
 export function privateAssetObjectBelongsToUser(
@@ -54,9 +54,9 @@ export function privateAssetObjectBelongsToUser(
 }
 function resolveObject(userId: string, objectKey: string) {
   if (!/^[a-f0-9]{64}\/[a-f0-9]{64}\.(png|jpg|webp)$/.test(objectKey))
-    throw new Error("无效资产路径");
+    throw new Error("无效素材路径");
   if (objectKey.split("/")[0] !== ownerDirectory(userId))
-    throw new Error("没有资产文件访问权限");
+    throw new Error("没有素材文件访问权限");
   const root = privateRoot();
   return { root, file: path.join(root, objectKey) };
 }
@@ -119,7 +119,7 @@ export async function savePrivateAssetImage(
   const realRoot = await realpath(root),
     realParent = await realpath(path.dirname(file));
   if (!realParent.startsWith(realRoot + path.sep))
-    throw new Error("无效资产路径");
+    throw new Error("无效素材路径");
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
     const handle = await open(temporary, "wx", 0o600);
@@ -150,16 +150,16 @@ export async function readPrivateAssetImage(
   const realRoot = await realpath(root),
     realFile = await realpath(file);
   if (!realFile.startsWith(realRoot + path.sep))
-    throw new Error("无效资产路径");
+    throw new Error("无效素材路径");
   const size = (await stat(realFile)).size;
-  if (size > ASSET_IMAGE_MAX_BYTES) throw new Error("资产文件校验失败");
+  if (size > ASSET_IMAGE_MAX_BYTES) throw new Error("素材文件校验失败");
   const bytes = await readFile(realFile);
   const objectHash = path.basename(file).split(".")[0];
   if (
     hash(bytes) !== objectHash ||
     (expectedHash && hash(bytes) !== expectedHash)
   )
-    throw new Error("资产文件校验失败");
+    throw new Error("素材文件校验失败");
   return bytes;
 }
 export async function loadGeneratedAssetImage(output: string): Promise<Buffer> {

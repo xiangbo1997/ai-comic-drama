@@ -18,7 +18,7 @@ export function JimengAssetPrompts({
   return (
     <details className="border-border min-w-0 space-y-2 rounded-lg border p-3">
       <summary className="cursor-pointer text-sm font-medium break-words">
-        即梦资产提示词 · {prompts.length} 条
+        即梦素材提示词 · {prompts.length} 条
       </summary>
       <label className="block min-w-0 space-y-1 text-sm">
         <span>要复制的提示词</span>
@@ -27,7 +27,7 @@ export function JimengAssetPrompts({
           value={prompt ? selection : "all"}
           onChange={(event) => setSelection(event.target.value)}
         >
-          <option value="all">全部即梦资产提示词</option>
+          <option value="all">全部即梦素材提示词</option>
           {prompts.map(({ title }, index) => (
             <option key={`${index}:${title}`} value={index}>
               {title}
@@ -37,7 +37,7 @@ export function JimengAssetPrompts({
       </label>
       <StoryboardPromptText
         key={`${prompt ? selection : "all"}:${prompt?.title ?? ""}`}
-        label={prompt ? "即梦提示词" : "全部即梦资产提示词"}
+        label={prompt ? "即梦提示词" : "全部即梦素材提示词"}
         text={
           prompt?.text ??
           prompts.map(({ title, text }) => `${title}\n${text}`).join("\n\n")

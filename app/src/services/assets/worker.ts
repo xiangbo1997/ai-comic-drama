@@ -246,13 +246,13 @@ async function prepareAssetAttempt(job: ClaimedAssetJob, currentCost: number) {
       include: { revision: { include: { asset: true } } },
     });
     if (!variant || variant.revision.asset.deletedAt)
-      throw new AssetStoreError("资产版本已不可用");
+      throw new AssetStoreError("素材版本已不可用");
     if (
       request.target !== "scene" &&
       (variant.revision.asset.version !== plan.baseAssetVersion ||
         variant.selectionVersion !== plan.baseSelectionVersion)
     )
-      throw new AssetStoreError("资产设定或选择已变更，请重建计划");
+      throw new AssetStoreError("素材设定或选择已变更，请重建计划");
     if (!(await assetParentsAreCurrent(tx, job.userId, request)))
       throw new AssetStoreError("派生主锚已变更，请重建计划");
     const attempt = await tx.libraryAssetAttempt.create({
@@ -280,7 +280,7 @@ async function prepareAssetAttempt(job: ClaimedAssetJob, currentCost: number) {
           request.target === "scene" ? "GENERATE_IMAGE" : "GENERATE_REFERENCE",
         source: "asset-library:reservation",
         sourceId: attempt.id,
-        note: "资产生成单次提交预算预占；未知结果保留待核对",
+        note: "素材生成单次提交预算预占；未知结果保留待核对",
       });
     await tx.libraryAssetPlan.update({
       where: { id: plan.id },
@@ -368,7 +368,7 @@ export async function recordAssetAttemptActualSent(
         target.selectionVersion !== plan.baseSelectionVersion
       )
         throw new AssetProviderError(
-          "资产版本在提交前已变化",
+          "素材版本在提交前已变化",
           "failed_safe",
           "TARGET_CHANGED_BEFORE_SEND"
         );

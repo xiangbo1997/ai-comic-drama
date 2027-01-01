@@ -39,7 +39,7 @@ export function AssetCopy({
         新身份只复制已保存设定并保留来源；参考图需重新准备。两只同款剧情实物可直接采用为两个作品实例。
       </p>
       <label className="block">
-        新资产名称
+        新素材名称
         <input
           className={`${ASSET_INPUT} mt-1`}
           value={name}
@@ -53,14 +53,14 @@ export function AssetCopy({
         disabled={disabled || busy || !name.trim()}
         onClick={() => void copy()}
       >
-        复制为独立资产
+        复制为独立素材
       </Button>
       {created && (
         <a
           className="text-primary block underline"
           href={`/assets?assetId=${encodeURIComponent(created)}`}
         >
-          查看新资产
+          查看新素材
         </a>
       )}
       {error && (

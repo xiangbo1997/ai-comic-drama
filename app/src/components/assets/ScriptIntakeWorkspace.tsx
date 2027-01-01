@@ -34,7 +34,7 @@ export function ScriptIntakeWorkspace({
   workspaceProjectId,
 }: {
   initialTaskId?: string;
-  /** 兼容旧项目页调用，分析始终按上传文件进入独立资产库。 */
+  /** 兼容旧项目页调用，分析始终按上传文件进入独立素材库。 */
   workspaceProjectId?: string;
 }) {
   const client = useQueryClient();
@@ -109,7 +109,7 @@ export function ScriptIntakeWorkspace({
       setFile({ filename: selectedFile.name, text });
     } catch {
       setFileError(
-        "文件为空、超过 8 万字符或无法读取。请以 UTF-8 保存剧本后重新选择。"
+        "文件是空的、超过 8 万字，或者打不开。用记事本另存为 TXT，编码选 UTF-8，再选一次。"
       );
     } finally {
       setReading(false);
@@ -148,7 +148,7 @@ export function ScriptIntakeWorkspace({
       setError(
         failure instanceof Error
           ? failure.message
-          : "分析提交未完成，请检查最近分析后重试。"
+          : "分析提交未完成，请检查以前找过的后重试。"
       );
       void history.refetch();
     } finally {
@@ -160,19 +160,17 @@ export function ScriptIntakeWorkspace({
     <main className="container mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
       <header className="space-y-3">
         <Link
-          href="/asset-creation"
+          href="/assets"
           className="text-muted-foreground hover:text-foreground inline-flex items-center gap-2 text-sm"
         >
-          <ArrowLeft size={16} /> 返回资产制作
+          <ArrowLeft size={16} /> 回到素材
         </Link>
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-bold sm:text-3xl">从剧本生成资产</h1>
-          <span className="bg-secondary rounded-md px-2 py-1 text-sm font-medium">
-            资产提取 Agent
-          </span>
+          <h1 className="text-2xl font-bold sm:text-3xl">从剧本文件找素材</h1>
         </div>
         <p className="text-muted-foreground text-sm">
-          只提取需要保持一致的角色、场景和关键道具。普通摆设留在画面描述里，核对原文后再入库。
+          上传剧本，AI
+          找出前后要长得一样的人物、场景和道具。你看过以后再保存，不会自动出图。
         </p>
       </header>
 
@@ -182,7 +180,7 @@ export function ScriptIntakeWorkspace({
           aria-labelledby="script-source"
         >
           <h2 id="script-source" className="text-lg font-semibold">
-            剧本来源
+            选剧本
           </h2>
           <fieldset disabled={busy || reading} className="space-y-4">
             <label className="border-border flex cursor-pointer flex-wrap items-center gap-3 rounded-lg border border-dashed p-4">
@@ -194,7 +192,7 @@ export function ScriptIntakeWorkspace({
                     : (file?.filename ?? "选择剧本文件")}
                 </span>
                 <span className="text-muted-foreground text-xs">
-                  UTF-8 的 TXT、Markdown，最多 8 万字符
+                  TXT 或 Markdown 文件，最多 8 万字
                 </span>
               </span>
               <input
@@ -221,7 +219,7 @@ export function ScriptIntakeWorkspace({
               disabled={busy}
             />
             <p className="text-muted-foreground text-xs">
-              分析会向所选模型发送剧本文字，供应商可能计费。
+              剧本会发给你选的文字模型，用的是你自己的模型额度，不花积分。
             </p>
           </div>
           <Button
@@ -241,9 +239,7 @@ export function ScriptIntakeWorkspace({
               href="#script-intake-review"
               className="text-primary block text-sm underline underline-offset-4"
             >
-              {task.data.result.candidates.length
-                ? "查看本次分析候选"
-                : "查看本次分析结果"}
+              {task.data.result.candidates.length ? "去看找到的" : "去看结果"}
             </a>
           )}
         </section>
@@ -252,7 +248,7 @@ export function ScriptIntakeWorkspace({
           aria-labelledby="analysis-history"
         >
           <h2 id="analysis-history" className="text-base font-semibold">
-            最近分析
+            以前找过的
           </h2>
           {history.isError && (
             <Button
@@ -270,7 +266,7 @@ export function ScriptIntakeWorkspace({
           )}
           {history.data?.length === 0 && (
             <p className="text-muted-foreground text-sm">
-              提交分析后，可从这里重新打开结果。
+              找过以后，可以从这里再打开。
             </p>
           )}
           {history.data?.map((item) => (

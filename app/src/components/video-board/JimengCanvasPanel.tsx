@@ -190,7 +190,7 @@ export function JimengCanvasPanel({
     >
       <h2 className="font-semibold">导入即梦画布</h2>
       <p className="text-muted-foreground text-xs">
-        只导入剧本、资产图和分镜，不生成视频，不扣积分。导入后在即梦网页上点生成，再回来取回视频。
+        只导入剧本、素材图和分镜，不生成视频，不扣积分。导入后在即梦网页上点生成，再回来取回视频。
       </p>
       <p role="status" className={blocked.length ? "text-destructive" : ""}>
         {!check.clips.length

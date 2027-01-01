@@ -91,7 +91,7 @@ export function SavedStoryboardPicker({
       )}
       {read.isSuccess && !disabled && (
         <p role="status">
-          已读取“{read.data.name}”，请选择下方一种方式识别资产。
+          已读取“{read.data.name}”，请选择下方一种方式识别素材。
         </p>
       )}
       {list.error && (

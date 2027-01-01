@@ -35,8 +35,6 @@ type Saved = {
 
 interface WorkspaceProps {
   userId: string;
-  initialKind?: string;
-  initialAssetId?: string;
   initialStoryboard?: string;
 }
 
@@ -88,7 +86,7 @@ export function AssetCreationWorkspace(props: WorkspaceProps) {
   if (progress === undefined)
     return (
       <p className="container mx-auto px-4 py-6" role="status">
-        正在读取资产创作进度…
+        正在读取素材创作进度…
       </p>
     );
 
@@ -102,8 +100,6 @@ export function AssetCreationWorkspace(props: WorkspaceProps) {
 }
 
 function AssetCreationEditor({
-  initialKind,
-  initialAssetId,
   initialStoryboard,
   progress,
   storageKey,
@@ -132,7 +128,9 @@ function AssetCreationEditor({
             await input.arrayBuffer()
           );
         } catch {
-          throw new Error("请将分镜另存为 UTF-8 后重新选择文件。");
+          throw new Error(
+            "文件打不开。用记事本另存为 TXT，编码选 UTF-8，再选一次。"
+          );
         }
         return extractTextStoryboardAssets(text);
       }
@@ -198,7 +196,7 @@ function AssetCreationEditor({
         } satisfies WorkspaceProgress)
       );
     } catch {
-      // 已保存的资产和识别任务仍由服务端恢复。
+      // 已保存的素材和识别任务仍由服务端恢复。
     }
   }, [storageKey, source, drafts, references]);
   const keys = selectedDrafts.map(
@@ -210,14 +208,17 @@ function AssetCreationEditor({
   return (
     <main className="container mx-auto max-w-7xl space-y-4 px-4 py-5 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-bold sm:text-2xl">资产制作</h1>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/assets/import-script">导入剧本</Link>
-          </Button>
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/assets">资产库</Link>
-          </Button>
+        <div>
+          <Link
+            href="/assets"
+            className="text-muted-foreground hover:text-foreground inline-flex min-h-9 items-center text-sm"
+          >
+            回到素材
+          </Link>
+          <h1 className="text-xl font-bold sm:text-2xl">从分镜文件找素材</h1>
+          <p className="text-muted-foreground mt-1 text-sm">
+            选一份分镜，AI 找出要准备的人物、场景和道具，你看过再存。
+          </p>
         </div>
       </header>
       <section
@@ -225,7 +226,7 @@ function AssetCreationEditor({
         aria-labelledby="asset-import-heading"
       >
         <h2 id="asset-import-heading" className="text-lg font-semibold">
-          导入分镜
+          选分镜
         </h2>
         <SavedStoryboardPicker
           initial={initialStoryboard}
@@ -265,7 +266,7 @@ function AssetCreationEditor({
             {identify.isPending && (
               <Loader2 size={16} className="animate-spin" />
             )}
-            {identify.isPending ? "正在按规则识别…" : "按规则识别资产"}
+            {identify.isPending ? "正在找…" : "不用 AI，按名字找"}
           </Button>
         </div>
         {identify.error && (
@@ -275,7 +276,7 @@ function AssetCreationEditor({
         )}
         {!!drafts.length && (
           <p className="text-muted-foreground text-sm">
-            保存或放弃待保存的资产后，可以重新选择文件。
+            保存或放弃待保存的素材后，可以重新选择文件。
           </p>
         )}
         <StoryboardAssetAnalysis
@@ -294,7 +295,7 @@ function AssetCreationEditor({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 id="review-assets-heading" className="text-lg font-semibold">
-                核对待创建资产
+                看看找得对不对
               </h2>
               <p className="text-muted-foreground text-sm break-words">
                 {source}
@@ -320,7 +321,7 @@ function AssetCreationEditor({
                   save.reset();
                 }}
               >
-                补充资产
+                补充素材
               </Button>
               <Button
                 variant="ghost"
@@ -333,12 +334,12 @@ function AssetCreationEditor({
           </div>
           {!drafts.length && (
             <p role="status" className="text-sm">
-              未识别到资产。可手动补充或使用模型识别。
+              没找到。可以自己加，或者用 AI 找。
             </p>
           )}
           {invalidDraft && (
             <p className="text-muted-foreground text-sm">
-              请补全已勾选资产的名称并合并同名项。
+              请补全已勾选素材的名称并合并同名项。
             </p>
           )}
           {discardImport && (
@@ -389,8 +390,8 @@ function AssetCreationEditor({
           >
             {save.isPending && <Loader2 size={16} className="animate-spin" />}
             {save.isPending
-              ? "正在保存资产…"
-              : `保存 ${selectedDrafts.length} 项资产`}
+              ? "正在保存素材…"
+              : `保存 ${selectedDrafts.length} 项素材`}
           </Button>
           {save.error && (
             <p role="alert" className="text-destructive text-sm">
@@ -402,9 +403,12 @@ function AssetCreationEditor({
       {save.data && (
         <p role="status" className="text-sm">
           已保存 {save.data.items.filter(({ existing }) => !existing).length}{" "}
-          项新资产，
+          项新素材，
           {save.data.items.filter(({ existing }) => existing).length}{" "}
-          项沿用已有资产。
+          项沿用已有素材。{" "}
+          <Link className="underline" href="/assets?tab=all">
+            去全部素材里看
+          </Link>
         </p>
       )}
       {!!references.length && (
@@ -414,14 +418,6 @@ function AssetCreationEditor({
           onSubmitting={setReferenceSubmitting}
         />
       )}
-      <AssetsWorkspace
-        creationWorkspace
-        initialKind={
-          ASSET_LIBRARIES.find(({ kind }) => kind === initialKind)?.kind ??
-          "character"
-        }
-        initialAssetId={initialAssetId}
-      />
     </main>
   );
 }

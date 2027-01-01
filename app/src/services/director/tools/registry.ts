@@ -3,6 +3,7 @@ import {
   type PageAction,
   type PageActionContext,
 } from "./page-actions";
+import { ASSETS_ACTIONS } from "./assets-page";
 import { SCREENPLAY_ACTIONS } from "./screenplay-page";
 import { STORYBOARD_ACTIONS } from "./storyboard-page";
 
@@ -10,6 +11,7 @@ import { STORYBOARD_ACTIONS } from "./storyboard-page";
 export const PAGE_ACTIONS: Record<string, PageAction> = {
   ...SCREENPLAY_ACTIONS,
   ...STORYBOARD_ACTIONS,
+  ...ASSETS_ACTIONS,
 };
 
 export const pageActionPolicy = `

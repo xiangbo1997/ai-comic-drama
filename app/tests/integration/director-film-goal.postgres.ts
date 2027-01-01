@@ -718,8 +718,8 @@ it("F-40 出图结果不明时不重试，指向资产回执", async () => {
   const stop = await p.last();
   expect(stop.text).toContain("结果没有返回");
   expect(stop.suggestions).toContainEqual({
-    label: "查看出图回执",
-    href: "/asset-creation",
+    label: "去看出图结果",
+    href: "/assets",
   });
   await p.tick();
   await p.draw();

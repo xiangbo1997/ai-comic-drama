@@ -143,9 +143,6 @@ for (const width of [375, 1440]) {
       ? "保存四栏设定并准备候选"
       : "保存角色视角并准备候选";
     const saving = isSheet ? "保存四栏设定中…" : "保存角色视角中…";
-    const running = isSheet
-      ? "正在生成四栏视频角色参考图…"
-      : "正在生成角色视角…";
     test(`${width}px ${action}，保存等待、后台等待与刷新恢复`, async ({
       page,
     }) => {
@@ -229,24 +226,22 @@ for (const width of [375, 1440]) {
       await expect(page.getByRole("button", { name: saving })).toBeDisabled();
       releaseSave();
       await expect(page.getByLabel("当前视觉版本")).toHaveValue("view-back");
-      await expect(page.getByLabel("主体构图")).toHaveValue(framing);
-      await page
-        .getByRole("button", { name: "查看生成计划", exact: true })
-        .click();
-      await expect(page.getByLabel("生成计划详情")).toContainText(framing);
-      await page.getByRole("button", { name: "确认生成 1 张" }).click();
+      await expect(page.getByLabel("取景")).toHaveValue(framing);
+      await page.getByRole("button", { name: "先报价", exact: true }).click();
+      await expect(page.getByLabel("报价和进度")).toContainText(framing);
+      await page.getByRole("button", { name: "同意，出 1 张" }).click();
       await expect(
-        page.getByRole("button", { name: "提交生成中…" })
+        page.getByRole("button", { name: "正在提交…" })
       ).toBeDisabled();
       releaseConfirm();
-      await expect(page.getByRole("button", { name: running })).toBeDisabled();
+      await expect(page.getByText("正在出图…", { exact: true })).toBeDisabled();
       // 组件夹具的卡片导航保存在内存；以详情 URL 模拟真实页面重新进入。
       await page.goto("/assets.html?assetId=character-1");
       await page.getByRole("button", { name: "视觉候选", exact: true }).click();
       await page.getByLabel("当前视觉版本").selectOption("view-back");
-      await expect(page.getByRole("button", { name: running })).toBeDisabled();
+      await expect(page.getByText("正在出图…", { exact: true })).toBeDisabled();
       await expect(
-        page.getByRole("button", { name: "查看生成计划", exact: true })
+        page.getByRole("button", { name: "先报价", exact: true })
       ).toBeDisabled();
       await expect(page.locator("body")).toHaveJSProperty(
         "scrollWidth",

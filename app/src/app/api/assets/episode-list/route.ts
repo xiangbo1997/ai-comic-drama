@@ -64,11 +64,16 @@ export function GET(req: NextRequest) {
           },
         },
       });
-      return works.flatMap((w) =>
-        w.units
+      // 重名的作品编上号，页面各处显示同一个名字。
+      const names = new Map<string, number>();
+      return works.flatMap((w) => {
+        const count = (names.get(w.title) ?? 0) + 1;
+        names.set(w.title, count);
+        const title = count > 1 ? `${w.title}（同名 ${count}）` : w.title;
+        return w.units
           .filter((u) => w.artifacts.some((a) => a.unitKey === u.key))
-          .map((u) => ({ workspaceId: w.id, episode: u.order, title: w.title }))
-      );
+          .map((u) => ({ workspaceId: w.id, episode: u.order, title }));
+      });
     }
     const { workspaceId, episode } = params.parse(
       Object.fromEntries(req.nextUrl.searchParams)

@@ -322,7 +322,7 @@ async function synchronizeReferences(
     input.action === "references" ? [...new Set(input.selectedIds)] : null;
   const setIds = new Set(set.members.map((member) => member.assetId));
   if (explicit?.some((memberId) => !setIds.has(memberId)))
-    throw new WritingHttpError("只能使用已关联套装里的资产");
+    throw new WritingHttpError("只能使用已关联套装里的素材");
   const selected = new Map(
     requested.map((shot) => {
       const automatic = [
@@ -391,7 +391,7 @@ async function synchronizeReferences(
           pointer?.currentBindingId !== shot.automaticBindingId))
     )
       throw new WritingHttpError(
-        `分镜 ${shot.shotId} 已有高级资产绑定，请从该镜的资产面板调整`,
+        `分镜 ${shot.shotId} 已有高级素材绑定，请从该镜的素材面板调整`,
         409
       );
     const items: AssetBindingItem[] = [];
@@ -830,7 +830,7 @@ export async function saveProjectStoryboard(
       imported = additions.length;
     } else if (input.action === "video-input") {
       const shot = state.shots.find((entry) => entry.sceneId === input.sceneId);
-      if (!shot) throw new WritingHttpError("请先匹配本镜资产", 409);
+      if (!shot) throw new WritingHttpError("请先匹配本镜素材", 409);
       const ordered = [...project.scenes].sort((a, b) => a.order - b.order);
       const index = ordered.findIndex(({ id }) => id === input.sceneId);
       const previous = state.shots.find(

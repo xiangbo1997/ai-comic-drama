@@ -77,7 +77,7 @@ export function StoryboardScriptField({
         aria-controls={match ? id : undefined}
         aria-describedby={error ? `${id}-error` : undefined}
         className="border-border bg-card focus:ring-primary block w-full resize-y rounded-lg border p-3 text-sm leading-relaxed focus:ring-2 focus:outline-none"
-        placeholder="写下场景、动作和构图。输入 @ 引用资产"
+        placeholder="写下场景、动作和构图。输入 @ 引用素材"
         rows={10}
         value={value}
         readOnly={saving}
@@ -135,14 +135,14 @@ export function StoryboardScriptField({
           ))}
           {!candidates.length && (
             <p className="text-muted-foreground p-2 text-sm">
-              {members.length ? "没有匹配的资产" : "请先关联项目资产套装"}
+              {members.length ? "没有匹配的素材" : "请先关联项目素材套装"}
             </p>
           )}
         </div>
       )}
       {saving && (
         <p role="status" className="text-sm">
-          正在添加资产引用…
+          正在添加素材引用…
         </p>
       )}
       {error && (

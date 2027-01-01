@@ -8,19 +8,19 @@ import DashboardShell from "./(dashboard)/dashboard-shell";
 
 // 顺序就是制作一集的步骤。
 const steps = [
-  { name: "剧本撰写", href: "/screenplays", description: "写作、审核和定稿" },
-  { name: "时间分镜", href: "/storyboards", description: "把剧本拆成镜头" },
+  { name: "剧本", href: "/screenplays", description: "写作、审核和定稿" },
+  { name: "分镜", href: "/storyboards", description: "把剧本拆成镜头" },
   {
-    name: "素材制作",
-    href: "/asset-creation",
+    name: "素材",
+    href: "/assets",
     description: "画人物、场景和道具",
   },
   {
-    name: "视频生成",
+    name: "视频",
     href: "/video-generation",
     description: "逐段拍摄和挑选",
   },
-  { name: "视频剪辑", href: "/video-edit", description: "配乐、字幕和导出" },
+  { name: "剪辑", href: "/video-edit", description: "配乐、字幕和导出" },
 ];
 
 export default async function Home() {

@@ -34,14 +34,38 @@ export function usesPlanningSettings(
   );
 }
 
+/** 文字模型、画风和画幅不改变剧本内容，换了以后稿子仍然有效。 */
+export function keepWrittenWith(
+  saved: WritingSettings,
+  next: WritingSettings
+): WritingSettings {
+  const before = saved.writtenWith ?? {
+    configId: saved.configId,
+    modelId: saved.modelId,
+    style: saved.style,
+    aspectRatio: saved.aspectRatio,
+  };
+  const { writtenWith: _sent, ...settings } = next;
+  const same = (Object.keys(before) as (keyof typeof before)[]).every(
+    (key) => settings[key] === before[key]
+  );
+  return same ? settings : { ...settings, writtenWith: before };
+}
+
 export function writingStorySettings(settings: WritingSettings) {
   const {
     skeletonSettings: _skeleton,
     planSettings: _plan,
     moduleSkills: _modules,
+    writtenWith: _written,
     ...story
   } = settings;
   return story;
+}
+
+/** 判断稿子过没过期时用。写稿子仍然用当前选的模型。 */
+export function writingDependencySettings(settings: WritingSettings) {
+  return { ...writingStorySettings(settings), ...settings.writtenWith };
 }
 
 export function writingSkillModuleForJob(

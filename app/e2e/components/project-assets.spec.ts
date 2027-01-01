@@ -66,7 +66,7 @@ for (const [kind, name, label, width] of [
   ["prop", "铜钥匙", "生成道具主图", 375],
   ["location", "店里", "生成主空景", 1366],
 ] as const) {
-  test(`${width}px ${name}从卡片提交，刷新继续等待并支持重试和整套入库`, async ({
+  test(`${width}px ${name}从卡片提交，刷新继续等待并支持重试和存成套装`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -181,17 +181,17 @@ for (const [kind, name, label, width] of [
       page.getByRole("img", { name: `${name}主图候选` })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "老字号 · 剧内资产" })
+      page.getByRole("heading", { name: "老字号 · 剧内素材" })
     ).toBeVisible();
-    await page.getByRole("button", { name: "整套入库" }).click();
+    await page.getByRole("button", { name: "存成套装" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("套装名称").fill(set.name);
-    await dialog.getByRole("button", { name: "保存资产套装" }).click();
+    await dialog.getByRole("button", { name: "保存素材套装" }).click();
     await expect(dialog.getByRole("alert")).toContainText("请重试");
     await expect(dialog.getByLabel("套装名称")).toHaveValue(set.name);
-    await dialog.getByRole("button", { name: "保存资产套装" }).click();
+    await dialog.getByRole("button", { name: "保存素材套装" }).click();
     await expect(
-      page.getByText(`「${set.name}」已保存到总资产库，共 1 项。`)
+      page.getByText(`「${set.name}」存好了，共 1 项。`)
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "带此套装去视频创作" })
@@ -204,7 +204,7 @@ for (const [kind, name, label, width] of [
   });
 }
 
-test("没有资产套装也能生成、保存并恢复时序草稿", async ({ page }) => {
+test("没有素材套装也能生成、保存并恢复时序草稿", async ({ page }) => {
   let document: TimedDocument = { ...emptyTimedDocument, source: script };
   let version = 0;
   await page.route("**/api/**", async (route) => {
@@ -229,7 +229,7 @@ test("没有资产套装也能生成、保存并恢复时序草稿", async ({ pa
     if (url.pathname === "/api/timed-storyboard") {
       if (route.request().method() === "POST") {
         document = route.request().postDataJSON().document;
-        // 资产在画板和逐镜编辑页关联，草稿只写原文内容。
+        // 素材在画板和逐镜编辑页关联，草稿只写原文内容。
         expect(JSON.stringify(document.boards[0].scenes)).toContain(
           "林秀兰取出铜钥匙。"
         );
@@ -373,13 +373,13 @@ test("上传剧本的候选保存到本剧，并能回到剧内列表", async ({
   await expect(page.getByText("贯穿开门动作并在两镜出现。")).toBeVisible();
   await expect(page.getByText("出现在 第一集/1-1，第一集/1-2")).toBeVisible();
   await page.getByRole("button", { name: "勾选全部待保存候选" }).click();
-  await page.getByRole("button", { name: "保存所选资产（2）" }).click();
+  await page.getByRole("button", { name: "保存所选素材（2）" }).click();
   await expect(
-    page.getByRole("link", { name: "回到剧内资产生成参考图" })
+    page.getByRole("link", { name: "回到剧内素材生成参考图" })
   ).toHaveAttribute("href", "/assets/project/play-1");
 });
 
-test("资产库可以按剧名查找套装、查看音色并下载", async ({ page }) => {
+test("素材库可以按剧名查找套装、查看音色并下载", async ({ page }) => {
   test.setTimeout(75_000);
   const withVoice: AssetSet = {
     ...set,
@@ -415,6 +415,6 @@ test("资产库可以按剧名查找套装、查看音色并下载", async ({ pa
   await expect(page.getByText("道具 · 铜钥匙")).toBeVisible();
   await expect(page.getByText("音色 · 沉稳女声")).toBeVisible();
   await expect(
-    page.getByRole("link", { name: "下载资产套装" })
+    page.getByRole("link", { name: "下载素材套装" })
   ).toHaveAttribute("href", "/api/assets/file?set=set-1");
 });

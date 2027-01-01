@@ -302,7 +302,7 @@ export function StoryboardShotAssets({
     }
   };
   return (
-    <div className="min-w-0 space-y-3" aria-label="分镜脚本资产引用">
+    <div className="min-w-0 space-y-3" aria-label="分镜脚本素材引用">
       <p className="text-muted-foreground text-xs break-words">
         {shot.episodeTitle} · {shot.shotId}
       </p>
@@ -336,7 +336,7 @@ export function StoryboardShotAssets({
       ) : (
         <p className="text-muted-foreground text-sm">
           {assetSet
-            ? "暂无参考素材。匹配本镜资产，或在下方选择要添加的资产。"
+            ? "暂无参考素材。匹配本镜素材，或在下方选择要添加的素材。"
             : "当前片段没有保存参考素材。"}
         </p>
       )}
@@ -360,17 +360,17 @@ export function StoryboardShotAssets({
               disabled={busy || pending}
               onClick={onMatch}
             >
-              {matching ? "正在匹配本镜资产…" : "匹配本镜资产"}
+              {matching ? "正在匹配本镜素材…" : "匹配本镜素材"}
             </Button>
           )}
           <select
-            aria-label="选择要添加的资产"
+            aria-label="选择要添加的素材"
             className={fieldClass + " min-h-10 sm:max-w-56"}
             value={choice}
             disabled={busy || pending}
             onChange={(event) => setChoice(event.target.value)}
           >
-            <option value="">选择要添加的资产</option>
+            <option value="">选择要添加的素材</option>
             {assetSet.members
               .filter((member) => !shot.selectedIds.includes(member.assetId))
               .map((member) => (
@@ -391,7 +391,7 @@ export function StoryboardShotAssets({
             disabled={!choice || busy || pending}
             onClick={() => void send([...shot.selectedIds, choice])}
           >
-            {pending ? "保存资产引用中…" : "添加 @资产"}
+            {pending ? "保存素材引用中…" : "添加 @素材"}
           </Button>
         </div>
       ) : null}
@@ -402,7 +402,7 @@ export function StoryboardShotAssets({
       )}
       {saved && (
         <p role="status" className="text-muted-foreground text-xs">
-          已保存本镜资产引用。
+          已保存本镜素材引用。
         </p>
       )}
     </div>

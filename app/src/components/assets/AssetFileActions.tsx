@@ -10,7 +10,7 @@ import type { AssetSnapshot } from "@/lib/assets/types";
 async function checkedResponse(response: Response) {
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    throw new Error(payload?.error ?? "资产文件操作未完成，请重试。");
+    throw new Error(payload?.error ?? "素材文件操作未完成，请重试。");
   }
   return response;
 }
@@ -56,7 +56,7 @@ export function AssetFileActions({
       anchor.href = fileUrl;
       anchor.download = selected
         ? `${selected.name}.assets.json`
-        : "资产库.assets.json";
+        : "素材库.assets.json";
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(fileUrl), 1000);
     },
@@ -69,7 +69,7 @@ export function AssetFileActions({
           ref={input}
           type="file"
           accept=".json,application/json"
-          aria-label="选择资产文件"
+          aria-label="选择素材文件"
           className="hidden"
           onChange={(event) => {
             const selected = event.target.files?.[0];
@@ -80,7 +80,7 @@ export function AssetFileActions({
             setError("");
             setFile(undefined);
             if (selected.size > ASSET_FILE_LIMIT) {
-              setError("资产文件需小于 32 MB。");
+              setError("素材文件需小于 32 MB。");
               return;
             }
             setFile({ file: selected, operationId: crypto.randomUUID() });
@@ -92,7 +92,7 @@ export function AssetFileActions({
           disabled={disabled || busy}
           onClick={() => input.current?.click()}
         >
-          <Upload size={15} /> 选择资产文件
+          <Upload size={15} /> 选择素材文件
         </Button>
         {file && (
           <Button
@@ -103,7 +103,7 @@ export function AssetFileActions({
             onClick={() => write.mutate(file)}
           >
             {write.isPending && <Loader2 size={15} className="animate-spin" />}
-            {write.isPending ? "正在导入资产…" : "导入资产"}
+            {write.isPending ? "正在导入素材…" : "导入素材"}
           </Button>
         )}
         <Button
@@ -119,10 +119,10 @@ export function AssetFileActions({
             <Download size={15} />
           )}
           {download.isPending
-            ? "正在下载资产…"
+            ? "正在下载素材…"
             : asset
-              ? "下载当前资产"
-              : "下载资产库"}
+              ? "下载当前素材"
+              : "下载素材库"}
         </Button>
       </div>
       {file && (
@@ -132,7 +132,7 @@ export function AssetFileActions({
       )}
       {write.isSuccess && (
         <p role="status" className="text-sm">
-          已导入 {write.data} 项资产。
+          已导入 {write.data} 项素材。
         </p>
       )}
       {(error || write.error || download.error) && (

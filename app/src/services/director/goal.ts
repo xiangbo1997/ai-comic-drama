@@ -625,14 +625,14 @@ async function finishGoal(
     ...lines,
     ...(item.goal.notes ?? []),
     images.size
-      ? `资产清单里有 ${images.size} 项要用设定图，${missing ? `其中 ${missing} 项还没有主图` : "都已有主图"}。`
+      ? `素材清单里有 ${images.size} 项要用设定图，${missing ? `其中 ${missing} 项还没有主图` : "都已有主图"}。`
       : "",
     unlisted.length
-      ? `第 ${unlisted.join("、")} 集的资产清单还没整理好，分镜不受影响，可以在分镜页的资产清单里更新。`
+      ? `第 ${unlisted.join("、")} 集的素材清单还没整理好，分镜不受影响，可以在分镜页的素材清单里更新。`
       : "",
     "这次只用了文字模型，没有出图或拍摄。",
     lacking
-      ? `建议下一步先为${scripts.length > 1 ? `第 ${lacking} 集` : ""}缺图的资产核价，核价不扣积分。`
+      ? `建议下一步先为${scripts.length > 1 ? `第 ${lacking} 集` : ""}缺图的素材核价，核价不扣积分。`
       : "",
   ]
     .filter(Boolean)
@@ -656,7 +656,7 @@ async function finishGoal(
         ...(lacking
           ? [
               {
-                label: "为缺图的资产核价",
+                label: "为缺图的素材核价",
                 message: stepMessage("images", lacking),
               },
             ]
@@ -668,7 +668,7 @@ async function finishGoal(
         ...(unlisted.length
           ? [
               {
-                label: `打开第 ${unlisted[0]} 集资产清单`,
+                label: `打开第 ${unlisted[0]} 集素材清单`,
                 href: boardHref(
                   scripts.find((s) => s.episode === unlisted[0])!
                 ),
@@ -695,13 +695,13 @@ async function listedSources(item: Claimed, draft: WritingSnapshot) {
       await haltGoal(
         item,
         "list_failed",
-        `第 ${script.episode} 集的资产清单还没整理好，没有出图。剧本和分镜都已保留。${list?.error ?? ""}`,
+        `第 ${script.episode} 集的素材清单还没整理好，没有出图。剧本和分镜都已保留。${list?.error ?? ""}`,
         [
           {
             label: "重新整理并报价",
             message: stepMessage("images", script.episode),
           },
-          { label: "打开资产清单", href: boardHref(script) },
+          { label: "打开素材清单", href: boardHref(script) },
         ]
       );
       return;
@@ -728,10 +728,10 @@ async function makeImagesOnly(
   const text = [
     images.length
       ? `第 ${sources.map((s) => s.episode).join("、")} 集参考图已备齐，共 ${images.length} 张。${spent ? "" : "这次没有新出图，也没有扣积分。"}`
-      : `第 ${first} 集没有需要出图的资产，可以直接开始拍。`,
+      : `第 ${first} 集没有需要出图的素材，可以直接开始拍。`,
     ...(item.goal.notes ?? []),
     images.length
-      ? "请先看图。不满意的可以在资产制作里换掉，满意就接着往下做。"
+      ? "请先看图。不满意的可以在素材页里换掉，满意就接着往下做。"
       : "",
   ]
     .filter(Boolean)
@@ -756,7 +756,7 @@ async function makeImagesOnly(
           label: `把第 ${first} 集做到成片`,
           message: stepMessage("film", first),
         },
-        { label: "换图", href: "/asset-creation" },
+        { label: "换图", href: "/assets" },
         ...followUp(goal, draft),
       ],
     });
@@ -920,7 +920,7 @@ async function declineFilm(userId: string, runId: string) {
     goal.nextAt = 0;
     delete goal.quote;
     const text =
-      "好，不扣积分。我只做到分镜和资产清单，想拍的时候告诉我“做到成片”。";
+      "好，不扣积分。我只做到分镜和素材清单，想拍的时候告诉我“做到成片”。";
     cp.notice = text;
     await event(
       db,
@@ -1061,11 +1061,11 @@ export const goalPromise = (
         ? which + "正文通过后，"
         : "剧本通过终审后，") +
     {
-      film: `我会拆好${which || ""}分镜、整理资产清单，再出图、拍摄、合成，一路做到成片。出图和拍摄要扣积分，我马上给你一个大概数目，问你是否同意自动扣。同意前不扣积分，同意后中间不再逐步确认。`,
-      images: `我会核对${which || "本集"}的分镜和资产清单，为缺图的项目建好档案并报价。你同意后才出图，做完把图给你看。同意前不扣积分。`,
+      film: `我会拆好${which || ""}分镜、整理素材清单，再出图、拍摄、合成，一路做到成片。出图和拍摄要扣积分，我马上给你一个大概数目，问你是否同意自动扣。同意前不扣积分，同意后中间不再逐步确认。`,
+      images: `我会核对${which || "本集"}的分镜和素材清单，为缺图的项目建好档案并报价。你同意后才出图，做完把图给你看。同意前不扣积分。`,
       storyboard: which
-        ? `我会拆好${which}分镜并更新资产清单，做完先给你看，再接着做下一集。这一段只用文字模型，不出图、不拍摄。`
-        : "我会拆好每一集分镜并更新资产清单，做完一起交给你。这一段只用文字模型，不出图、不拍摄。",
+        ? `我会拆好${which}分镜并更新素材清单，做完先给你看，再接着做下一集。这一段只用文字模型，不出图、不拍摄。`
+        : "我会拆好每一集分镜并更新素材清单，做完一起交给你。这一段只用文字模型，不出图、不拍摄。",
     }[through] +
     (which && through !== "images" ? "想连着做完，就说“全部集一起做”。" : "") +
     "随时可以说停。"

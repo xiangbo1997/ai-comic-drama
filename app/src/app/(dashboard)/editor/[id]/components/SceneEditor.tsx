@@ -772,7 +772,7 @@ export function SceneEditor({
       </div>
       {storyboardReferencesPending && (
         <p className="text-muted-foreground text-xs">
-          请在本镜的分镜脚本中完成资产关联或补齐待审核引用，再生成图片。
+          请在本镜的分镜脚本中完成素材关联或补齐待审核引用，再生成图片。
         </p>
       )}
       <div

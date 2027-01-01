@@ -7,6 +7,7 @@ import { createAsset, listAssets } from "@/services/assets/store";
 const QueryZ = z.object({
   kind: AssetKindZ.optional(),
   projectId: z.string().min(1).max(160).optional(),
+  workspaceId: z.string().min(1).max(128).optional(),
   projectWorkspace: z.boolean().optional(),
   q: z.string().max(200).optional(),
   page: z.coerce.number().int().min(1).max(10000).default(1),
@@ -20,6 +21,7 @@ export async function GET(request: NextRequest) {
       QueryZ.parse({
         kind: q.get("type") || q.get("kind") || undefined,
         projectId: q.get("projectId") || undefined,
+        workspaceId: q.get("workspaceId") || undefined,
         projectWorkspace: q.get("scope") === "project",
         q: q.get("q") || undefined,
         page: q.get("page") || undefined,

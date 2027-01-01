@@ -146,10 +146,10 @@ test("三类均能文字建档，不能把文字卡当成已生图", async ({ pa
       .getByRole("button", { name: `新建${label}`, exact: true })
       .click();
     await page
-      .getByLabel(kind === "character" ? "角色名称" : "资产名称")
+      .getByLabel(kind === "character" ? "角色名称" : "名字")
       .fill(`${label}一号`);
     await page
-      .getByLabel(kind === "character" ? "外貌描述" : "视觉设定")
+      .getByLabel(kind === "character" ? "外貌描述" : "样子")
       .fill(`${label}的清晰外观设定`);
     await page
       .getByRole("button", { name: `创建${label}`, exact: true })
@@ -158,7 +158,7 @@ test("三类均能文字建档，不能把文字卡当成已生图", async ({ pa
     await expect(
       page.getByText("尚未生成参考图", { exact: true })
     ).toBeVisible();
-    await page.getByRole("button", { name: "返回资产列表" }).click();
+    await page.getByRole("button", { name: "返回素材列表" }).click();
   }
   expect(created).toHaveLength(3);
   expect(created.every((c) => typeof c.operationId === "string")).toBeTruthy();
@@ -294,8 +294,8 @@ test("生成先预览再确认，能暂停，unknown不自动重发", async ({ p
   await page.goto("/assets.html?assetId=asset-1");
   await page.getByRole("button", { name: "视觉候选", exact: true }).click();
   await page.getByRole("button", { name: "2:3", exact: true }).click();
-  await page.getByLabel("主体构图").selectOption("细节特写");
-  await page.getByRole("button", { name: "查看生成计划", exact: true }).click();
+  await page.getByLabel("取景").selectOption("细节特写");
+  await page.getByRole("button", { name: "先报价", exact: true }).click();
   await expect
     .poll(() => planned)
     .toMatchObject({
@@ -307,14 +307,14 @@ test("生成先预览再确认，能暂停，unknown不自动重发", async ({ p
       variantId: "variant-1",
     });
   expect(confirmed).toBe(0);
-  await page.getByLabel("主体构图").selectOption("完整物件");
+  await page.getByLabel("取景").selectOption("完整物件");
   await expect(
-    page.getByRole("button", { name: "确认生成 1 张" })
+    page.getByRole("button", { name: "同意，出 1 张" })
   ).toBeDisabled();
-  await page.getByLabel("主体构图").selectOption("细节特写");
-  await page.getByRole("button", { name: "确认生成 1 张" }).click();
+  await page.getByLabel("取景").selectOption("细节特写");
+  await page.getByRole("button", { name: "同意，出 1 张" }).click();
   await expect.poll(() => confirmed).toBe(1);
-  await page.getByRole("button", { name: "暂停后续生成" }).click();
+  await page.getByRole("button", { name: "剩下的先不出" }).click();
   await expect.poll(() => paused).toBe(1);
   plan.status = "unknown";
   plan.error = "供应商结果待核对";
@@ -325,7 +325,7 @@ test("生成先预览再确认，能暂停，unknown不自动重发", async ({ p
   expect(confirmed).toBe(1);
 });
 
-test("轮询和409保留人工设定，未保存不能切资产", async ({ page }) => {
+test("轮询和409保留人工设定，未保存不能切素材", async ({ page }) => {
   const state = { value: asset() };
   await mocks(page, state);
   await page.route("**/api/assets/asset-1", (route) =>
@@ -337,7 +337,7 @@ test("轮询和409保留人工设定，未保存不能切资产", async ({ page 
       : route.fulfill({ json: { data: state.value } })
   );
   await page.goto("/assets.html?assetId=asset-1");
-  await page.getByLabel("视觉设定").fill("人工保留的短发与左耳耳钉");
+  await page.getByLabel("样子").fill("人工保留的短发与左耳耳钉");
   state.value = {
     ...state.value,
     version: 2,
@@ -347,20 +347,16 @@ test("轮询和409保留人工设定，未保存不能切资产", async ({ page 
     },
   };
   await page.getByRole("button", { name: "刷新状态" }).click();
-  await expect(page.getByLabel("视觉设定")).toHaveValue(
-    "人工保留的短发与左耳耳钉"
-  );
-  await page.getByRole("button", { name: "返回资产列表" }).click();
+  await expect(page.getByLabel("样子")).toHaveValue("人工保留的短发与左耳耳钉");
+  await page.getByRole("button", { name: "返回素材列表" }).click();
   await expect(
-    page.getByText("请先保存或放弃当前修改，再切换资产。", { exact: true })
+    page.getByText("请先保存或放弃当前修改，再切换素材。", { exact: true })
   ).toBeVisible();
-  await page.getByRole("button", { name: "保存为新版本", exact: true }).click();
+  await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(
     page.getByRole("alert").filter({ hasText: "服务器已有新版本" })
   ).toBeVisible();
-  await expect(page.getByLabel("视觉设定")).toHaveValue(
-    "人工保留的短发与左耳耳钉"
-  );
+  await expect(page.getByLabel("样子")).toHaveValue("人工保留的短发与左耳耳钉");
 });
 
 test("新建弹窗的未保存输入受保护，可显式放弃", async ({ page }) => {
@@ -368,9 +364,9 @@ test("新建弹窗的未保存输入受保护，可显式放弃", async ({ page 
   await mocks(page, state);
   await page.goto("/assets.html");
   await page.getByRole("button", { name: "新建道具", exact: true }).click();
-  await page.getByLabel("资产名称").fill("只有一把的钥匙");
+  await page.getByLabel("名字").fill("只有一把的钥匙");
   await page.keyboard.press("Escape");
-  await expect(page.getByLabel("资产名称")).toHaveValue("只有一把的钥匙");
+  await expect(page.getByLabel("名字")).toHaveValue("只有一把的钥匙");
   await expect(
     page.getByRole("alert").filter({ hasText: "新建内容尚未保存" })
   ).toBeVisible();
@@ -462,10 +458,10 @@ test("采用新版先看影响，显式采用保留旧镜头", async ({ page }) 
   });
   await page.goto("/assets.html?assetId=asset-1");
   await page.getByRole("button", { name: "使用与影响", exact: true }).click();
-  await page.getByRole("button", { name: "查看采用新版影响" }).click();
+  await page.getByRole("button", { name: "换成现在的样子" }).click();
   expect(adoption).toBeUndefined();
-  await expect(page.getByText(/采用设定 v2 只改变后续选用/)).toBeVisible();
-  await page.getByRole("button", { name: "确认此实例采用 v2" }).click();
+  await expect(page.getByText(/新做的用新样子，做好的不变/)).toBeVisible();
+  await page.getByRole("button", { name: "换", exact: true }).click();
   await expect
     .poll(() => adoption)
     .toMatchObject({ revisionId: "rev-2", expectedVersion: 3 });
@@ -540,14 +536,14 @@ for (const viewport of [
       await page.getByRole("button", { name: "保存变体设定" }).click();
       await expect(variants).toHaveValue(`outfit-${index + 1}`);
       await expect(
-        page.getByText(`为「${name}」生成图片候选`, { exact: false })
+        page.getByRole("button", { name: "先报价", exact: true })
       ).toBeVisible();
       await expect(page.getByAltText("基础定妆原图")).toBeVisible();
     }
     expect(parents).toEqual([["identity"], ["identity"]]);
     await variants.selectOption({ label: "工作装" });
     await expect(
-      page.getByText("为「工作装」生成图片候选", { exact: false })
+      page.getByRole("button", { name: "先报价", exact: true })
     ).toBeVisible();
   });
 }
@@ -596,7 +592,7 @@ for (const kind of ["prop", "location"] as const) {
     const action = kind === "prop" ? "制作手持参考" : "补机位";
     await page.getByRole("button", { name: "上传参考图", exact: true }).click();
     await expect(page.getByLabel("上传参考图片")).toBeVisible();
-    await page.getByRole("button", { name: "返回资产列表" }).click();
+    await page.getByRole("button", { name: "返回素材列表" }).click();
     await page.getByRole("button", { name: action, exact: true }).click();
     await expect(page.getByRole("heading", { name: action })).toBeVisible();
     await expect(
@@ -606,7 +602,7 @@ for (const kind of ["prop", "location"] as const) {
     await expect(
       page.getByRole("heading", { name: "候选对比与审核" })
     ).toBeVisible();
-    await page.getByRole("button", { name: "返回资产列表" }).click();
+    await page.getByRole("button", { name: "返回素材列表" }).click();
     base.selectedMediaId = "base-photo";
     base.media = [
       {

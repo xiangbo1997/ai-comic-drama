@@ -365,8 +365,8 @@ export async function directEpisodeVideo(
     return {
       text:
         list.error ??
-        "本集资产清单待更新，请先在资产页更新本集清单，再核对参考图。未扣费。",
-      href: "/asset-creation",
+        "本集素材清单待更新，请先在素材页更新本集清单，再核对参考图。未扣费。",
+      href: "/assets",
       // 正在整理时等它做完，没整理好的由参考图这一步重新整理。
       ...(list.status === "failed" && { needsImages: episode }),
     };
@@ -480,8 +480,8 @@ export async function directEpisodeVideo(
     );
     if (plan.blocked.length)
       return {
-        text: `第 ${episode} 集的${plan.blocked.join("、")}需要核对参考图版本、审核或原任务回执。请在资产库处理后继续，未扣费。`,
-        href: "/asset-creation",
+        text: `第 ${episode} 集的${plan.blocked.join("、")}需要核对参考图版本、审核或原任务回执。请在素材库处理后继续，未扣费。`,
+        href: "/assets",
       };
     const fingerprint = (value: typeof plan) =>
       stableHash([

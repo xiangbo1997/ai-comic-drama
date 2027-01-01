@@ -72,7 +72,7 @@ export function CreateCharacterModal({
             className="border-border hover:bg-muted flex items-center gap-2 rounded-lg border p-3 text-sm font-medium"
           >
             <FileText size={18} className="shrink-0" />
-            从剧本生成资产
+            从剧本生成素材
           </Link>
           <div>
             <label className="text-muted-foreground mb-1 block text-sm">

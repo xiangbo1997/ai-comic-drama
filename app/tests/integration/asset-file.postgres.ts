@@ -54,7 +54,7 @@ it("资产文件在不同用户独立资产库保留设定和选中参考图，�
     const downloaded = await exportAssetFile(first.id, source.id);
     expect(JSON.parse(downloaded)).toEqual(input);
     await expect(exportAssetFile(second.id, source.id)).rejects.toThrow(
-      "没有可下载的资产"
+      "没有可下载的素材"
     );
     const imported = await importAssetFile(
       second.id,

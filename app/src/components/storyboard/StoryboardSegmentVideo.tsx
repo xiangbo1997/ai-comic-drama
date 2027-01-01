@@ -164,7 +164,7 @@ export function StoryboardSegmentVideo({
   const origin = plan?.shots[0]?.shot.startMs ?? 0;
   const hasResult = task?.status === "COMPLETED" && !!task.videoUrl;
   const modelBlocked = /模型|通道.*秒|单次.*秒/u.test(plan?.issue ?? "");
-  const assetBlocked = /资产|参考图/u.test(plan?.issue ?? "");
+  const assetBlocked = /素材|参考图/u.test(plan?.issue ?? "");
   const blockedSceneId =
     plan?.shots.find(({ shot }) => plan.issue?.startsWith(`${shot.id} · `))
       ?.sceneId ?? sceneId;

@@ -150,7 +150,7 @@ export function EpisodeAssets({
         <p className="text-muted-foreground text-xs leading-5">
           {catalog.size
             ? "没有匹配项，请更换关键词或分类。"
-            : "请到资产库准备参考图，或在片段中上传图片。"}
+            : "请到素材库准备参考图，或在片段中上传图片。"}
         </p>
       )}
       <div className="max-h-[42vh] space-y-3 overflow-y-auto">
@@ -268,7 +268,7 @@ export function EpisodeAssets({
             filter ? assetLibraryHref(filter, { q: query.trim() }) : "/assets"
           }
         >
-          {filter ? "打开" + referenceLabels[filter] + "库" : "打开资产库"}
+          {filter ? "打开" + referenceLabels[filter] + "库" : "打开素材库"}
         </a>
         <button
           type="button"

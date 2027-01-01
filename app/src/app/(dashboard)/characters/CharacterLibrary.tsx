@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { assetLibraryHref, ASSET_LIBRARIES } from "@/lib/assets/library";
+import { assetLibraryHref } from "@/lib/assets/library";
 import { assetRequest } from "@/components/assets/asset-api";
 import type { AssetImageRatio } from "@/lib/assets/image-options";
 import type { AssetSnapshot } from "@/lib/assets/types";
@@ -13,7 +13,7 @@ import {
   useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
-import { Plus, Settings, Loader2 } from "lucide-react";
+import { ArrowLeft, Plus, Settings, Loader2 } from "lucide-react";
 import type { CursorPage, CharacterListItem, Tag } from "@/types";
 import { useDebounce } from "@/hooks/use-debounce";
 import {
@@ -734,26 +734,17 @@ export default function CharacterLibrary({
 
   return (
     <div className="container mx-auto max-w-7xl px-4 py-7 sm:px-6">
-      <nav
-        aria-label="资产子库"
-        className="border-border bg-card mb-6 grid grid-cols-3 gap-1 rounded-xl border p-1"
+      <Link
+        href="/assets"
+        className="text-muted-foreground hover:text-foreground mb-3 inline-flex min-h-11 items-center gap-2 text-sm"
       >
-        {ASSET_LIBRARIES.map((entry) => (
-          <Link
-            key={entry.kind}
-            href={assetLibraryHref(entry.kind, { projectId: initialProjectId })}
-            aria-current={entry.kind === "character" ? "page" : undefined}
-            className={`hover:bg-secondary rounded-lg px-2 py-2 text-center text-sm ${entry.kind === "character" ? "bg-secondary font-medium" : ""}`}
-          >
-            {entry.label}
-          </Link>
-        ))}
-      </nav>
+        <ArrowLeft size={16} /> 回到素材
+      </Link>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-foreground text-2xl font-bold">角色库</h1>
+          <h1 className="text-foreground text-2xl font-bold">旧角色</h1>
           <p className="text-muted-foreground mt-1">
-            管理你的角色，确保生成时保持一致性
+            以前单独建的角色都在这里，标签和表情也能接着改。新戏的人物去“素材”里建。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -764,7 +755,7 @@ export default function CharacterLibrary({
               projectId: initialProjectId,
             })}
           >
-            角色资产与造型
+            去看人物素材
           </Link>
           <button
             onClick={() => setShowTagManager(true)}
@@ -818,7 +809,7 @@ export default function CharacterLibrary({
             还没有角色
           </h2>
           <p className="text-muted-foreground mb-6">
-            创建角色卡，让 AI 生成时保持角色一致性
+            新戏的人物在“素材”里会按剧本自动列出来，不用在这里建。
           </p>
           <button
             onClick={() => setShowCreateModal(true)}
@@ -959,7 +950,7 @@ export default function CharacterLibrary({
         />
       )}
 
-      {/* 多候选画廊（批次 2 · 1.4B）：≥2 张时点选一张入库；并发生成时按队列依次弹出 */}
+      {/* 多候选画廊（批次 2 · 1.4B）：≥2 张时点选一张采用；并发生成时按队列依次弹出 */}
       {candidateQueue.length > 0 && (
         <ReferenceCandidateGallery
           characterName={candidateQueue[0].characterName}

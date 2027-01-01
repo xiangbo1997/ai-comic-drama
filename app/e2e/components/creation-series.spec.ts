@@ -151,7 +151,7 @@ for (const width of [375, 1440]) {
     );
     await expect(shots.nth(0)).not.toContainText("道具");
     await expect(shots.nth(1)).toContainText(
-      /按资产构图.*已取得回执.*图 1 角色 小程.*图 2 道具 船票/
+      /按素材构图.*已取得回执.*图 1 角色 小程.*图 2 道具 船票/
     );
     await expect(shots.nth(2)).toContainText(/上段尾帧.*待提交/);
     await expect(shots.nth(3)).toContainText(/分镜首帧.*失败/);

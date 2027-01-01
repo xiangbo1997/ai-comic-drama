@@ -34,7 +34,7 @@ export async function listAssetSets(userId: string) {
 
 export async function readAssetSet(userId: string, id: string) {
   const row = await prisma.libraryAssetSet.findFirst({ where: { id, userId } });
-  if (!row) throw new AssetStoreError("找不到这套资产，请重新选择。", 404);
+  if (!row) throw new AssetStoreError("找不到这套素材，请重新选择。", 404);
   return view(row);
 }
 
@@ -68,7 +68,7 @@ export async function saveProjectAssetSet(
       orderBy: { id: "asc" },
     });
     if (!ids.length)
-      throw new AssetStoreError("请先从分镜或剧本准备剧内资产。", 400);
+      throw new AssetStoreError("请先从分镜或剧本准备剧内素材。", 400);
     for (const { id } of ids) await lockAsset(tx, userId, id);
     const rows = await tx.libraryAsset.findMany({
       where: { ...where, id: { in: ids.map(({ id }) => id) } },
@@ -112,7 +112,7 @@ export async function saveProjectAssetSet(
     });
     if (!members.some((member) => member.images.length))
       throw new AssetStoreError(
-        "请先在资产卡片上生成或上传参考图，再保存套装。",
+        "请先在素材卡片上生成或上传参考图，再保存套装。",
         400
       );
     return view(

@@ -1,11 +1,11 @@
 import type { AssetDecision } from "./importance";
 export const treatments = {
-  image: "出设定图",
+  image: "要出图",
   reuse: "沿用已有图",
-  track: "只跟踪状态",
+  track: "只记状态",
   overlay: "后期叠字",
   voice: "固定声音",
-  describe: "随镜头描述",
+  describe: "跟着镜头描述",
   check: "待核对",
 } as const;
 export type Treatment = keyof typeof treatments;

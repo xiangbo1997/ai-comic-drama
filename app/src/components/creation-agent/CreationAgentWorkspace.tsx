@@ -969,7 +969,7 @@ function AccountWorkspace({
     series?.assetDecisions ??
     snapshot?.turns.findLast((turn) => turn.receipt?.decisions)?.receipt
       ?.decisions;
-  // 当前作品的只读筛选优先于历史回执。筛选暂不可用时显示全部，避免按旧稿隐藏资产。
+  // 当前作品的只读筛选优先于历史回执。筛选暂不可用时显示全部，避免按旧稿隐藏素材。
   const currentSkipped = snapshot?.canvasSkippedAssetIds;
   const skipped = new Set(
     currentSkipped === undefined
@@ -1025,7 +1025,7 @@ function AccountWorkspace({
   const steps = workSteps(work, nodes, !!handoff && !handoff.confirmed);
   const doing = steps.find((step) => step.state === "now");
   const planMessage = "规划全剧成片，每集一个 MP4";
-  const assetPlanMessage = "资产提取 Agent 分析一下";
+  const assetPlanMessage = "素材提取 Agent 分析一下";
   const planning = activeMessage === planMessage;
   const planningAssets = activeMessage === assetPlanMessage;
   const running = active.has(run?.status ?? "");
@@ -1501,12 +1501,12 @@ function AccountWorkspace({
                         {!showAll &&
                           optional.some((node) => node.imageStatus) && (
                             <p className="text-amber-200">
-                              略过的资产有出图任务或待处理结果，请展开查看。
+                              略过的素材有出图任务或待处理结果，请展开查看。
                             </p>
                           )}
                         {uncertain > 0 && (
                           <p className="text-amber-200">
-                            {uncertain} 项结果待核对，请打开对应资产查看回执。
+                            {uncertain} 项结果待核对，请打开对应素材查看回执。
                           </p>
                         )}
                         {imageQuote !== undefined ? (
@@ -1598,8 +1598,8 @@ function AccountWorkspace({
                         }
                       >
                         {showAll
-                          ? "收起略过的资产"
-                          : "查看略过的 " + optional.length + " 项资产"}
+                          ? "收起略过的素材"
+                          : "查看略过的 " + optional.length + " 项素材"}
                       </button>
                     )}
                     {list.length > 0 && (
@@ -1642,7 +1642,7 @@ function AccountWorkspace({
                   ? open
                     ? "对话里有完整稿件，可在输入框上方保存到画布。"
                     : "对话里有完整稿件，可直接保存到画布。"
-                  : "剧本、资产、故事板和成片保存后会出现在这里。"}
+                  : "剧本、素材、故事板和成片保存后会出现在这里。"}
               </p>
               {!open && draftAction}
               {!open && draft && feedback}
@@ -2598,7 +2598,7 @@ function AccountWorkspace({
                     </summary>
                     <p>原版剧本 · {run.error ?? run.serialProgress}</p>
                     <p>
-                      这条记录属于原版写作。共享资产和分集分镜按当前终审稿单独核对。
+                      这条记录属于原版写作。共享素材和分集分镜按当前终审稿单独核对。
                     </p>
                   </details>
                 )}
@@ -2732,7 +2732,7 @@ function AccountWorkspace({
                     >
                       {shownAssets.length
                         ? `查看参考图（${shownAssets.length}）`
-                        : `查看略过的资产（${optional.length}）`}
+                        : `查看略过的素材（${optional.length}）`}
                     </button>
                   )}
                 </div>
@@ -3422,7 +3422,7 @@ function runAction(run: CreationRun) {
   const episode = (run.completedEpisodes ?? 0) + 1;
   const recovery = creationHookRecoveryLabel(run);
   return run.status === "saving"
-    ? "正在保存剧本、资产和分镜"
+    ? "正在保存剧本、素材和分镜"
     : recovery
       ? `${queued ? "等待" : "正在"}${recovery}`
       : `${queued ? "等待制作" : "正在制作"}第 ${episode} 集`;
@@ -3686,8 +3686,8 @@ function CanvasCard({
                   ? "打开剪辑"
                   : node.type === "asset"
                     ? node.image
-                      ? "查看资产图片"
-                      : "打开资产制作"
+                      ? "查看素材图片"
+                      : "打开素材制作"
                     : node.type === "storyboard" && node.episode
                       ? "打开第 " + node.episode + " 集分镜"
                       : "打开"}

@@ -179,7 +179,7 @@ export function VideoBoardContinuity({
           className="min-w-0 space-y-3 rounded-md border p-2"
         >
           <p className="text-muted-foreground leading-5">
-            左右手以演员自身为准。同一件道具跨镜沿用同一编号，不同手机用不同编号。编号仅供核对，不作为资产授权。
+            左右手以演员自身为准。同一件道具跨镜沿用同一编号，不同手机用不同编号。编号仅供核对，不作为素材授权。
           </p>
           <div className="flex flex-wrap gap-2">
             <Button

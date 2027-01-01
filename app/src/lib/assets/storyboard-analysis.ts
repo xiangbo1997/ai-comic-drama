@@ -352,12 +352,12 @@ export function readStateResult(
 export const ASSET_ANALYSIS_SKILLS = {
   recognize: {
     id: "storyboard-asset-recognition",
-    label: "漫剧分镜资产识别与生成决策器",
+    label: "找出要准备的素材",
     version: 2,
   },
   states: {
     id: "storyboard-asset-states",
-    label: "漫剧镜头资产状态识别",
+    label: "看每个镜头里的状态",
     version: 2,
   },
 } as const;

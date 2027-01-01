@@ -245,7 +245,7 @@ it("F-32 清单格式不对只重新整理一次，仍不行照常交分镜并�
   expect(report.receipt?.text).toContain("分镜不受影响");
   expect(report.receipt?.suggestions?.map((s) => s.label)).toEqual([
     "打开分镜",
-    "打开第 1 集资产清单",
+    "打开第 1 集素材清单",
   ]);
 }, 60_000);
 

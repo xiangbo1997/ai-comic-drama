@@ -1,11 +1,8 @@
 "use client";
 
-import { ChooseEpisode } from "./EpisodeListPanel";
-import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { ASSET_LIBRARIES, assetLibraryHref } from "@/lib/assets/library";
 import { assetSetVoice, type AssetSet } from "@/lib/assets/sets";
 import {
   ASSET_INPUT,
@@ -39,24 +36,10 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
   );
 
   return (
-    <div className="container mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">资产库</h1>
-        <Button asChild variant="outline">
-          <Link href="/asset-creation">资产制作</Link>
-        </Button>
-      </header>
-      <ChooseEpisode />
-      <nav aria-label="单项资产子库" className="flex flex-wrap gap-2">
-        {ASSET_LIBRARIES.map(({ kind, label }) => (
-          <Button key={kind} asChild variant="outline">
-            <Link href={assetLibraryHref(kind)}>{label}</Link>
-          </Button>
-        ))}
-      </nav>
+    <section aria-label="素材套装">
       <div className="grid gap-4 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2.5fr)]">
         <section className={`${ASSET_PANEL} min-w-0 space-y-3`}>
-          <h2 className="text-lg font-semibold">资产套装</h2>
+          <h2 className="text-lg font-semibold">素材套装</h2>
           {!!sets.data?.length && (
             <label className="block space-y-1 text-sm">
               <span>搜索套装或剧名</span>
@@ -80,7 +63,9 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
             </div>
           )}
           {sets.data?.length === 0 && (
-            <p className="text-muted-foreground text-sm">暂无资产套装。</p>
+            <p className="text-muted-foreground text-sm">
+              还没有套装。在整集制作的“素材”里点“存成套装”，一部戏的人物、场景、道具就会一起存到这里。
+            </p>
           )}
           {term && matches?.length === 0 && (
             <p className="text-muted-foreground text-sm">没有匹配的套装。</p>
@@ -106,14 +91,14 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
         </section>
         {selected && (
           <section className={`${ASSET_PANEL} min-w-0 space-y-4`}>
-            {detail.isPending && <p role="status">正在读取套装资产…</p>}
+            {detail.isPending && <p role="status">正在读取套装素材…</p>}
             {detail.error && (
               <div className="space-y-2">
                 <p role="alert" className="text-destructive">
                   {detail.error.message}
                 </p>
                 <Button variant="outline" onClick={() => void detail.refetch()}>
-                  重新读取套装资产
+                  重新读取套装素材
                 </Button>
               </div>
             )}
@@ -132,7 +117,7 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
                     href={`/api/assets/file?set=${encodeURIComponent(detail.data.id)}`}
                     download
                   >
-                    下载资产套装
+                    下载素材套装
                   </a>
                 </Button>
                 <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -174,6 +159,6 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
           </section>
         )}
       </div>
-    </div>
+    </section>
   );
 }

@@ -33,7 +33,7 @@ export function AssetCreationCandidates({
           className="border-border min-w-0 space-y-3 rounded-lg border p-3"
         >
           <legend className="max-w-full px-1 text-sm font-semibold break-words">
-            {candidate.name || "补充资产"}
+            {candidate.name || "补充素材"}
           </legend>
           <label className="flex items-center gap-2 text-sm">
             <input

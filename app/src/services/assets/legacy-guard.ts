@@ -11,7 +11,7 @@ export async function legacySceneHasFrozenAssets(
 ): Promise<boolean> {
   if (!db.libraryShotPointer) {
     if (process.env.UNIFIED_ASSETS_ENABLED === "true")
-      throw new Error("资产数据客户端尚未就绪");
+      throw new Error("素材数据客户端尚未就绪");
     return false;
   }
   if (
@@ -41,5 +41,5 @@ export async function lockLegacySceneWriter(
   if (typeof tx.$executeRaw === "function")
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`library-shot:${sceneId}`},0))`;
   else if (process.env.UNIFIED_ASSETS_ENABLED === "true")
-    throw new Error("资产事务尚未就绪");
+    throw new Error("素材事务尚未就绪");
 }

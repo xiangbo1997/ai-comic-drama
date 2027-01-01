@@ -30,9 +30,9 @@ export async function exportAssetFile(userId: string, assetId?: string) {
       voice: true,
     },
   });
-  if (!assets.length) throw new AssetStoreError("没有可下载的资产。", 404);
+  if (!assets.length) throw new AssetStoreError("没有可下载的素材。", 404);
   if (assets.length > 200)
-    throw new AssetStoreError("单个文件最多 200 项资产，请逐项下载。", 400);
+    throw new AssetStoreError("单个文件最多 200 项素材，请逐项下载。", 400);
   const revisions = await prisma.libraryAssetRevision.findMany({
     where: {
       id: { in: assets.map(({ currentRevisionId }) => currentRevisionId) },
@@ -61,7 +61,7 @@ export async function exportAssetFile(userId: string, assetId?: string) {
   for (const asset of assets) {
     const revision = byRevision.get(asset.currentRevisionId);
     if (!revision)
-      throw new AssetStoreError("资产版本已变化，请刷新后重试。", 409);
+      throw new AssetStoreError("素材版本已变化，请刷新后重试。", 409);
     const ordered = [...revision.variants].sort(
       (a, b) => Number(b.role === "base") - Number(a.role === "base")
     );
@@ -105,7 +105,7 @@ export async function exportAssetFile(userId: string, assetId?: string) {
 export async function exportLegacyAssetSet(userId: string, setId: string) {
   const { members } = await readAssetSet(userId, setId);
   if (members.length > 200)
-    throw new AssetStoreError("单个文件最多 200 项资产，请逐项下载。", 400);
+    throw new AssetStoreError("单个文件最多 200 项素材，请逐项下载。", 400);
   const images = await prisma.libraryAssetMedia.findMany({
     where: {
       userId,
@@ -169,7 +169,7 @@ function serializeAssetFile(result: unknown) {
   });
   const text = JSON.stringify(value);
   if (Buffer.byteLength(text) > ASSET_FILE_LIMIT)
-    throw new AssetStoreError("资产文件过大，请逐项下载。", 413);
+    throw new AssetStoreError("素材文件过大，请逐项下载。", 413);
   return text;
 }
 
@@ -243,7 +243,7 @@ export async function importAssetFile(
       });
       let anchorId: string | undefined;
       for (const variant of asset.variants) {
-        // 文件中的派生参考仅在本资产内重新关联主参考图。
+        // 文件中的派生参考仅在本素材内重新关联主参考图。
         const row =
           variant.role === "base"
             ? await tx.libraryAssetVariant.update({

@@ -111,7 +111,7 @@ export function resolveAssetVideoModel(
     if (access) videoConflict(access);
     if (input?.mode !== "asset-references")
       videoConflict(
-        "即梦直出通道仅支持资产参考图模式，请关闭固定首帧或上一镜尾帧衔接。"
+        "即梦直出通道仅支持素材参考图模式，请关闭固定首帧或上一镜尾帧衔接。"
       );
     const issue = jimengVideoInputIssue({
       model: config.model,
@@ -137,7 +137,7 @@ export function resolveAssetVideoModel(
       MUSE_VIDEO_MAX_REFERENCES - (input?.mode === "asset-references" ? 0 : 1);
     if (input && input.references.length > available)
       videoConflict(
-        `Muse 允许本镜使用最多 ${available} 张资产参考图，请调整本镜关联资产或改用分镜首帧图。`
+        `Muse 允许本镜使用最多 ${available} 张素材参考图，请调整本镜关联素材或改用分镜首帧图。`
       );
     return { ...config, model: museVideoModelForRequest(config.model) };
   }
@@ -203,7 +203,7 @@ async function loadVideoScene(
     return videoConflict(staleVideo);
   const items = binding.items as unknown as AssetBindingItem[];
   if (!Array.isArray(items) || !items.length)
-    return videoConflict("请先匹配并确认本镜的资产参考图。");
+    return videoConflict("请先匹配并确认本镜的素材参考图。");
   const references = [];
   for (const item of items) {
     try {
@@ -236,7 +236,7 @@ async function loadVideoScene(
       if (!(error instanceof AssetStoreError) || error.status >= 500)
         throw error;
       return videoConflict(
-        "本镜的资产参考已变化或需要重新审核，请在资产库核对后重试。"
+        "本镜的素材参考已变化或需要重新审核，请在素材库核对后重试。"
       );
     }
   }
@@ -281,7 +281,7 @@ async function resolveShotStill(
     pointer.currentRenderId !== renderId ||
     scene.imageStatus !== "COMPLETED"
   )
-    return videoConflict("请按当前资产引用生成本镜首帧图。");
+    return videoConflict("请按当前素材引用生成本镜首帧图。");
   const render = await db.libraryAssetRender.findFirst({
     where: {
       id: renderId,
@@ -353,7 +353,7 @@ function assertContinuity(previous: VideoSceneInput, current: VideoSceneInput) {
     assetHash(identity(previous)) !== assetHash(identity(current))
   )
     return videoConflict(
-      "本镜与上一镜的人物、服装或场景参考有变化，请用本镜首帧或资产参考图。"
+      "本镜与上一镜的人物、服装或场景参考有变化，请用本镜首帧或素材参考图。"
     );
 }
 
@@ -569,7 +569,7 @@ export async function resolveAssetVideoInput(
         ]
       : []),
     ...(changes.length
-      ? ["保持资产外观与身份，按以下起止状态完成动作", ...changes]
+      ? ["保持素材外观与身份，按以下起止状态完成动作", ...changes]
       : []),
   ].join("\n");
   return {

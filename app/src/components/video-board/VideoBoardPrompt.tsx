@@ -232,9 +232,9 @@ export function VideoBoardPrompt({
       >
         <option value="all">图片和音色</option>
         <option value="image">参考图片</option>
-        <option value="character">角色资产</option>
-        <option value="location">场景资产</option>
-        <option value="prop">道具资产</option>
+        <option value="character">角色素材</option>
+        <option value="location">场景素材</option>
+        <option value="prop">道具素材</option>
         <option value="voice">角色音色</option>
       </select>
       {lookup?.attach && (
@@ -285,14 +285,14 @@ export function VideoBoardPrompt({
         <p className="text-muted-foreground text-sm">
           {lookup?.query
             ? "没有匹配项，请更换关键词或分类。"
-            : "没有可用候选，请在资产库准备图片或音色，刷新素材后重试。"}
+            : "没有可用候选，请在素材库准备图片或音色，刷新素材后重试。"}
         </p>
       )}
     </section>
   );
   return (
     <div className="space-y-3">
-      <section aria-label="本段资产关联" className="space-y-2">
+      <section aria-label="本段素材关联" className="space-y-2">
         <div className="flex flex-wrap items-center gap-1.5">
           {shortcuts.map(({ kind: category, Icon }) => (
             <button

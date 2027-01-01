@@ -76,7 +76,7 @@ function characterLookSummary(asset: AssetSnapshot) {
   if (!base) return "身份基准待建立";
   return looks.length
     ? `身份基准 · 已有 ${looks.length} 套造型：${looks.join("、")}`
-    : "身份基准 · 尚未建立造型版本，可在资产页添加不同衣服";
+    : "身份基准 · 尚未建立造型版本，可在素材页添加不同衣服";
 }
 
 /** 在同一页看图选定。采用即选为主图，并批准这张图的主参考用途。 */
@@ -242,10 +242,10 @@ export function EpisodeReferenceBatch({
   const approved = items.filter(({ status }) => status === "已审核").length;
   return (
     <section
-      aria-label="已确认资产主参考"
+      aria-label="已确认素材主参考"
       className="border-border space-y-3 rounded-lg border p-3"
     >
-      <h2 className="font-semibold">已确认资产主参考</h2>
+      <h2 className="font-semibold">已确认素材主参考</h2>
       {refs.isPending && <p role="status">正在读取参考图状态…</p>}
       {refs.isError && (
         <div className="space-y-2">
@@ -344,7 +344,7 @@ export function EpisodeReferenceBatch({
                 href={
                   projectId
                     ? `/assets/project/${encodeURIComponent(projectId)}?${params}`
-                    : `/asset-creation?${params}`
+                    : `/assets?tab=all&assetId=${encodeURIComponent(id)}`
                 }
                 className="underline"
               >
@@ -356,7 +356,7 @@ export function EpisodeReferenceBatch({
                   ? "读取中"
                   : refs.isError
                     ? "参考图状态待核对"
-                    : "资产不可用")}
+                    : "素材不可用")}
               {item?.asset.kind === "character" && (
                 <p className="text-muted-foreground mt-1 text-xs">
                   {characterLookSummary(item.asset)}

@@ -23,7 +23,7 @@ import type { StageStopCode } from "@/lib/stage-stop";
 import { getSystemConfigs, getVideoTierCosts } from "@/lib/system-config";
 import { stableHash } from "@/lib/stable-hash";
 import { defaultAssetImageModel } from "../assets/generation";
-import { createAssetRecord } from "../assets/store";
+import { openListRecords, PROFILE_KINDS } from "../assets/list-records";
 import { performCreationCommand } from "../creation-conversation-production";
 import { getVideoModelCapability } from "../ai/video-capabilities";
 import { completeCreationText } from "../creation-model-budget";
@@ -215,7 +215,7 @@ async function quote(
   });
 }
 
-// 还没有资产清单时按常见的一集估算，写明是估算。
+// 还没有素材清单时按常见的一集估算，写明是估算。
 const ROUGH_IMAGES = { first: 6, later: 3 };
 /** 刚交代做到成片就问清楚，作者不用等分镜做完再回来。没回答时不花钱的步骤照常做。 */
 export async function askConsent(item: Claimed, run: CreationRun) {
@@ -325,53 +325,6 @@ const halt = (
     `第 ${source.episode} 集${text}已完成的图片和片段都保留。`,
     first
   );
-
-/** 清单里要出图、还没有档案的，按原文建档。重复执行沿用同一份。 */
-async function openRecords(
-  item: Claimed,
-  run: CreationRun,
-  draft: WritingSnapshot,
-  source: EpisodeSource,
-  items: Listed[]
-) {
-  const profile = draft.artifacts
-    .filter((a) => ["idea", "plan", "skeleton"].includes(a.kind) && !a.stale)
-    .map((a) => a.text)
-    .join("\n");
-  for (const entry of items) {
-    if (entry.assetId) continue;
-    // 人物小传和场景说明写在前期资料里，出图时比单句台词更有用。
-    const about = profile
-      .split(/[\n。]/u)
-      .map((line) => line.replace(/^[#\-*\s]+/u, "").trim())
-      .filter((line) => line.includes(entry.name) && line.length >= 6)
-      .slice(0, 4);
-    const seen = entry.appearances.map((a) => a.quote.trim());
-    const description = [...new Set([...about, ...seen, entry.reason])]
-      .filter(Boolean)
-      .join("。")
-      .slice(0, 900);
-    await prisma.$transaction((tx) =>
-      createAssetRecord(tx, item.userId, {
-        kind: entry.kind as "character" | "location" | "prop",
-        name: entry.name,
-        operationId: "creation:" + run.id + ":list:" + stableHash(entry.id),
-        definition: { displayText: description, description },
-        source: {
-          kind: "creation_agent",
-          runId: run.id,
-          workspaceId: draft.id,
-          episode: source.episode,
-          listed: entry.id,
-        },
-      }).catch((cause) => {
-        // 之前已按旧文字建过同一项，沿用原档案。
-        if (failureText(cause, "").includes("同一操作标识")) return "";
-        throw cause;
-      })
-    );
-  }
-}
 
 const spentLine = (spent: number) =>
   spent ? [`已用 ${spent} 积分，下面的金额包含这部分。`] : [];
@@ -996,7 +949,7 @@ async function repairBoard(
     delete goal.step;
     goal.nextAt = 0;
     if (problem) return saveGoal(db, item.id, cp);
-    // 分镜换了版本，资产清单要按新版再核对一次。
+    // 分镜换了版本，素材清单要按新版再核对一次。
     delete goal.listsSince;
     const text = `第 ${source.episode} 集有镜头没写清站位、视线或持物，我已按原稿补齐并存为新版分镜。画面、台词和时长没有改，原版保留在历史里。`;
     await event(db, item.id, cp, "goal_repair", text, {
@@ -1041,7 +994,7 @@ async function shoot(
         stage: "refs",
         money: { once: 0, most: 0 },
         lines: [
-          `请看 ${receipt.episodeImages?.length ?? 0} 张参考图。确认后设为主图并关联到镜头，这一步不花积分。不满意的图可以先在资产制作里换掉。`,
+          `请看 ${receipt.episodeImages?.length ?? 0} 张参考图。确认后设为主图并关联到镜头，这一步不花积分。不满意的图可以先在素材页里换掉。`,
         ],
         images: receipt.episodeImages,
       });
@@ -1155,7 +1108,19 @@ async function readyImages(
   let list = await listOf(item.userId, draft.id, source.episode);
   const wanted = () => wantedImages(list);
   if (wanted().some((i) => !i.assetId)) {
-    await openRecords(item, run, draft, source, wanted());
+    await openListRecords(item.userId, {
+      workspaceId: draft.id,
+      episode: source.episode,
+      runId: run.id,
+      profile: draft.artifacts
+        .filter((a) => PROFILE_KINDS.includes(a.kind) && !a.stale)
+        .map((a) => a.text)
+        .join("\n"),
+      script:
+        draft.artifacts.find((a) => a.revisionId === source.revisionId)?.text ??
+        "",
+      items: wanted(),
+    });
     list = await listOf(item.userId, draft.id, source.episode);
   }
   const unmatched = wanted().filter((i) => !i.assetId);
@@ -1164,8 +1129,8 @@ async function readyImages(
       item,
       source,
       "image_failed",
-      `的${unmatched.map((i) => i.name).join("、")}有同名档案，请在资产清单里指定用哪一个。`,
-      [{ label: "打开资产清单", href: boardHref(source) }]
+      `的${unmatched.map((i) => i.name).join("、")}有同名档案，请在素材清单里指定用哪一个。`,
+      [{ label: "打开素材清单", href: boardHref(source) }]
     );
     return false;
   }

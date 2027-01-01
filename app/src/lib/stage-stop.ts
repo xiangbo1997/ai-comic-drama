@@ -29,7 +29,7 @@ export const STAGE_STOPS = {
   list_failed: { autoFix: true, next: film("清单更新后继续") },
   image_unknown: {
     autoFix: false,
-    next: { label: "查看出图回执", href: "/asset-creation" },
+    next: { label: "去看出图结果", href: "/assets" },
   },
   image_failed: { autoFix: true, next: film("重新核价并继续") },
   image_config: {

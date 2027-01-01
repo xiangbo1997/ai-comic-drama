@@ -54,7 +54,7 @@ export async function assertAssetQuote(
 ) {
   const workspaceId = run.writingWorkspaceId ?? run.result?.screenplayId;
   const relevant = sources.filter((s) => s.imageAssetIds.includes(assetId));
-  const changed = "正文、分镜、资产选择或作品归属已变化，请重新核价。";
+  const changed = "正文、分镜、素材选择或作品归属已变化，请重新核价。";
   if (
     !workspaceId ||
     !relevant.length ||
@@ -126,7 +126,7 @@ export async function episodePlan(
       decisions,
       selectedAssetIds: [],
       sources,
-      summary: "请指定要调整的集数和资产名称。",
+      summary: "请指定要调整的集数和素材名称。",
       ready: false,
     };
   if (projects && projects.length !== run.result?.episodes.length)
@@ -208,7 +208,7 @@ export async function episodePlan(
         list.error ??
           (list.status === "processing"
             ? "正在核对逐镜证据。"
-            : "清单待更新。请在资产清单选择「更新本集清单」。")
+            : "清单待更新。请在素材清单选择「更新本集清单」。")
       );
     }
     if (!request?.name && list.items.length) {

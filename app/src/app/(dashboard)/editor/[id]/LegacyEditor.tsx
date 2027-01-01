@@ -565,7 +565,7 @@ export default function EditorPage() {
           href={`/assets/project/${encodeURIComponent(projectId)}`}
           className="text-primary text-xs hover:underline"
         >
-          剧内资产
+          剧内素材
         </Link>
         <Link
           href="/storyboards"

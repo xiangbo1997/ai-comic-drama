@@ -946,9 +946,9 @@ it("审核回归：派生不能仅依赖别人的主图，空axes不能绕过本
   });
   await expect(
     createAssetVariant(owner, a.id, { ...input, parentMediaIds: [mb.id] })
-  ).rejects.toThrow(/本资产/);
+  ).rejects.toThrow(/本素材/);
   await expect(createAssetVariant(owner, a.id, input)).rejects.toThrow(
-    /本资产/
+    /本素材/
   );
   await selectAssetMedia(owner, a.id, {
     variantId: ma.variantId,

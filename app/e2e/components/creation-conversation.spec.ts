@@ -384,7 +384,7 @@ for (const width of [375, 1440]) {
     await expect(panel.locator("article")).toHaveCount(3);
     await expect(panel).not.toContainText("纸杯");
     await expect(panel).not.toContainText("广播员");
-    await panel.getByRole("button", { name: "查看略过的 2 项资产" }).click();
+    await panel.getByRole("button", { name: "查看略过的 2 项素材" }).click();
     await expect(heading).toHaveText("参考图（5）");
     await expect(panel).toContainText("已有图片 5/5");
     await expect(panel.locator("article")).toHaveCount(5);
@@ -393,9 +393,9 @@ for (const width of [375, 1440]) {
       "/api/asset-media/cup/content"
     );
     await expect(panel).toContainText("已选主图");
-    await panel.getByRole("button", { name: "收起略过的资产" }).click();
+    await panel.getByRole("button", { name: "收起略过的素材" }).click();
     await expect(panel.locator("article")).toHaveCount(3);
-    await panel.getByRole("button", { name: "查看略过的 2 项资产" }).click();
+    await panel.getByRole("button", { name: "查看略过的 2 项素材" }).click();
     await open();
     await expect(heading).toHaveText("参考图（3）");
     data.canvasSkippedAssetIds = null;
@@ -426,7 +426,7 @@ for (const width of [375, 1440]) {
           type: "asset",
           id: "asset:3",
           title: "纸杯",
-          detail: "资产设定已保存",
+          detail: "素材设定已保存",
         },
       ],
     };
@@ -467,7 +467,7 @@ for (const width of [375, 1440]) {
                     layout: "sheet",
                   },
                 }
-              : { text: "已提交 1 项资产出图。" },
+              : { text: "已提交 1 项素材出图。" },
         });
         if (posts.length === 2) data.nodes[1].imageStatus = "QUEUED";
         return route.fulfill({ json: { id: body.requestId } });
@@ -512,7 +512,7 @@ for (const width of [375, 1440]) {
     await expect(
       panel.getByRole("button", { name: "给缺的图报价" })
     ).toHaveCount(0);
-    await panel.getByRole("button", { name: "查看略过的 1 项资产" }).click();
+    await panel.getByRole("button", { name: "查看略过的 1 项素材" }).click();
     await expect(panel).toContainText("纸杯");
     expect(posts).toEqual([
       "只为提取方案保留的共享资产核算补图费用，人物使用四栏图",
@@ -1585,14 +1585,14 @@ for (const width of [375, 1440]) {
     ).toHaveAttribute("aria-pressed", "true");
     if (width < 768) await expect(panel).toBeHidden();
     await expect(
-      page.getByRole("link", { name: "查看资产图片" })
+      page.getByRole("link", { name: "查看素材图片" })
     ).toHaveAttribute("href", "/assets/characters?assetId=a");
     await expect(page.getByRole("img", { name: "桂芳" })).toHaveAttribute(
       "src",
       "/api/asset-media/card/content"
     );
     await expect(
-      page.getByRole("link", { name: "打开资产制作" })
+      page.getByRole("link", { name: "打开素材制作" })
     ).toHaveAttribute("href", "/asset-creation?assetId=b&kind=prop");
   });
 }
@@ -1727,7 +1727,7 @@ for (const width of [375, 900, 1440]) {
           completed: 0,
           credits: 9,
           status: "blocked",
-          assetPlanSummary: "资产提取 Agent 已核对 4 项候选",
+          assetPlanSummary: "素材提取 Agent 已核对 4 项候选",
           episodes: [],
         },
       },
@@ -1822,7 +1822,7 @@ for (const width of [375, 900, 1440]) {
     expect((await message.boundingBox())!.height).toBeGreaterThan(preview * 3);
     await log.getByRole("button", { name: "收起原文" }).click();
     await expect(panel).not.toContainText(
-      /导演|G2｜|G8|scene-|Muse|全剧成片|提取依据|资产提取|制作管理|制作详情|制作工具|处理详情|钩子复审|默认对话模型/
+      /导演|G2｜|G8|scene-|Muse|全剧成片|提取依据|素材提取|制作管理|制作详情|制作工具|处理详情|钩子复审|默认对话模型/
     );
     await expect(panel.getByRole("region")).toHaveCount(0);
     await expect(draft).toBeInViewport({ ratio: 1 });
@@ -1833,7 +1833,7 @@ for (const width of [375, 900, 1440]) {
     await expect(progress).toBeHidden();
     await summary.click();
     await expect(progress).toContainText("Muse 单次支持");
-    await expect(progress).toContainText("资产提取 Agent");
+    await expect(progress).toContainText("素材提取 Agent");
     await summary.click();
     await expect(progress).toBeHidden();
     await management.getByRole("button", { name: "默认对话模型" }).click();

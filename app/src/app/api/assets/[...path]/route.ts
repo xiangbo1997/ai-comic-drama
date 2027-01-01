@@ -122,9 +122,9 @@ export async function POST(request: NextRequest, context: Context) {
         operationId: form.get("operationId"),
       });
       if (asset.version !== input.expectedVersion)
-        throw new AssetHttpError("资产已有新版本，请保留修改并重新读取", 409);
+        throw new AssetHttpError("素材已有新版本，请保留修改并重新读取", 409);
       if (!asset.revision.variants.some((v) => v.id === input.variantId))
-        throw new AssetHttpError("变体不属于当前资产版本", 409);
+        throw new AssetHttpError("变体不属于当前素材版本", 409);
       const file = form.get("file");
       if (
         !(file instanceof Blob) ||
