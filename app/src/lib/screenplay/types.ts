@@ -455,6 +455,10 @@ export interface AudienceFeedback {
   episode: number;
   biggestDrop: { from: number; to: number; loss: number } | null;
   completedPercent?: number;
+  /** 3 秒以上播放率 */
+  threeSecondPercent?: number;
+  averageWatchSeconds?: number;
+  interactionPercent?: number;
   sharePercent?: number;
   recommendation: string;
   change?: string;

@@ -410,6 +410,48 @@ for (const viewport of [
   });
 }
 
+for (const width of [375, 1366]) {
+  test(`自动写作停下后显示停在哪里和下一步（${width}px）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const state = snapshot();
+    state.status = "needs_review";
+    state.runMode = "auto";
+    state.artifacts = [];
+    state.jobs = [
+      {
+        id: "job-1",
+        action: "write",
+        artifactKind: "script",
+        unitKey: "episode-1",
+        status: "COMPLETED",
+        error: null,
+        stop: {
+          code: "budget_exhausted",
+          stage: "script",
+          at: new Date().toISOString(),
+        },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      } as unknown as WritingSnapshot["jobs"][number],
+    ];
+    await page.route("**/api/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/api/screenplays/writing-1")
+        return route.fulfill({ json: state });
+      if (path === "/api/ai-models/configs")
+        return route.fulfill({ json: { configs: [] } });
+      return route.fulfill({ json: [] });
+    });
+    await page.goto("/screenplay.html");
+    const notice = page.getByLabel("停止原因");
+    await expect(notice).toContainText("停在正文，文字调用额度用完。");
+    await expect(notice).toContainText("把累计文字调用上限调高");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(width);
+  });
+}
+
 test("特别要求可组合，互斥地名自动替换，保存后恢复用途", async ({ page }) => {
   let state = snapshot();
   await page.route("**/api/**", async (route) => {

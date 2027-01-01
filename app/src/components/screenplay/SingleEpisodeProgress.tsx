@@ -1,3 +1,4 @@
+import { WritingStopNotice } from "./WritingStopNotice";
 import { Loader2, Download } from "lucide-react";
 import { scriptStatus } from "@/lib/screenplay/contracts";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
@@ -126,6 +127,7 @@ export function SingleEpisodeProgress({
                 "，可关闭页面"
             : label}
         </p>
+        {!processing && !saved && <WritingStopNotice snapshot={snapshot} />}
         {reason && !processing && (
           <p className="text-muted-foreground mt-1 break-words">{reason}</p>
         )}

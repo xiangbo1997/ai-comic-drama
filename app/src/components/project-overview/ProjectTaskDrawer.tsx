@@ -9,7 +9,11 @@ import {
   taskSourceLabels,
   type TaskProgress,
 } from "@/lib/task-filter";
-import type { TaskSource } from "@/lib/task-status";
+import {
+  TASK_STATUS_LABELS,
+  type TaskSource,
+  type TaskStatus,
+} from "@/lib/task-status";
 import { Button } from "@/components/ui/button";
 
 export type ProjectTask = {
@@ -30,18 +34,6 @@ export type ProjectTask = {
   cost?: number | null;
   durationMs?: number | null;
   durationIncludesQueue?: boolean;
-};
-
-const statusLabels: Record<string, string> = {
-  CONFIRM: "待确认",
-  QUEUED: "排队中",
-  SUBMITTING: "提交中",
-  PROCESSING: "处理中",
-  CALLBACK_PENDING: "等待回执",
-  SUCCEEDED: "已完成",
-  FAILED: "失败",
-  UNKNOWN: "结果待核对",
-  CANCELED: "已取消",
 };
 
 const errorLabels: Record<string, string> = {
@@ -266,7 +258,8 @@ export function ProjectTaskDrawer({
                           statusClasses[task.status] ?? "text-muted-foreground"
                         }
                       >
-                        {statusLabels[task.status] ?? task.status}
+                        {TASK_STATUS_LABELS[task.status as TaskStatus] ??
+                          task.status}
                       </span>
                     </div>
                     <p className="text-sm">下一步：{task.nextAction}</p>
