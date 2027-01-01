@@ -12,18 +12,22 @@ import { readIdea, saveIdea, startWith } from "@/lib/home-idea";
  */
 const samples: { image?: string; label: string; idea: string }[] = [
   {
+    image: "/home/office.webp",
     label: "职场",
     idea: "她来递辞职信，总经理却推过来一份三年前的旧合同，上面签着她父亲的名字。",
   },
   {
+    image: "/home/period.webp",
     label: "古装",
     idea: "师父要把掌门之位传给她，条件是她当众认下一桩没做过的错事。",
   },
   {
+    image: "/home/night.webp",
     label: "情感",
     idea: "深夜，她接到一通电话，对方说出了旧照片背面只有她知道的那句话。",
   },
   {
+    image: "/home/shop.webp",
     label: "都市",
     idea: "直播卖衣服时，她认出镜头外的顾客，就是当年不告而别的弟弟。",
   },
