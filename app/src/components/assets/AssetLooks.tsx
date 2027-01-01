@@ -46,6 +46,7 @@ export function AssetLooks({
 }) {
   const choices = LOOK_CHOICES[asset.kind];
   const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState<string>();
   const [kind, setKind] = useState<LookKind>(choices[0].value);
   const [text, setText] = useState("");
   const [operationId, setOperationId] = useState(() => crypto.randomUUID());
@@ -53,14 +54,15 @@ export function AssetLooks({
   const choice = choices.find(({ value }) => value === kind)!;
   const add = useMutation({
     mutationFn: () =>
-      assetRequest(MAKE, {
+      assetRequest<{ createdVariantId: string }>(MAKE, {
         action: "add-look",
         assetId: asset.id,
         kind,
         text: text.trim(),
         operationId,
       }),
-    onSuccess: async () => {
+    onSuccess: async ({ createdVariantId }) => {
+      setAdded(createdVariantId);
       setText("");
       setAdding(false);
       setOperationId(crypto.randomUUID());
@@ -68,7 +70,10 @@ export function AssetLooks({
     },
   });
   const looks = asset.revision.variants.filter(({ role }) => role !== "base");
-  const fresh = looks.filter((look) => !lookIsStale(asset, look));
+  // 新加的排在最前面，加完马上看得到。
+  const fresh = looks
+    .filter((look) => !lookIsStale(asset, look))
+    .sort((a, b) => Number(b.id === added) - Number(a.id === added));
   const stale = looks.filter((look) => lookIsStale(asset, look));
   const [title, hint] = TITLES[asset.kind];
   return (
@@ -152,7 +157,7 @@ export function AssetLooks({
               className={`${primary} min-h-11`}
               disabled={add.isPending || (!choice.ready && !text.trim())}
             >
-              {add.isPending ? "正在加…" : "加好，下一步出图"}
+              {add.isPending ? "正在加…" : "加好，看报价"}
             </button>
           </div>
         </form>
@@ -161,6 +166,7 @@ export function AssetLooks({
         <div className="grid gap-4 sm:grid-cols-2">
           {fresh.map((look) => (
             <Look
+              auto={look.id === added}
               key={look.id}
               asset={asset}
               look={look}
@@ -205,10 +211,12 @@ export function AssetLooks({
 function Look({
   asset,
   look,
+  auto,
   onChanged,
 }: {
   asset: AssetSnapshot;
   look: AssetVariantSnapshot;
+  auto: boolean;
   onChanged: () => Promise<unknown>;
 }) {
   const [index, setIndex] = useState<number>();
@@ -327,6 +335,8 @@ function Look({
               variantId={look.id}
               label={images.length ? "重画一张" : "出图，先报价"}
               disabled={adopt.isPending}
+              derived
+              auto={auto && state === "missing"}
               onChanged={onChanged}
             />
           )}

@@ -131,7 +131,7 @@ flowchart LR
 | `/api/assets/legacy-character` | POST | 把旧角色转入资产库 |
 | `/api/assets/script-intake` | GET POST | 从剧本识别 |
 | `/api/assets/storyboard-analysis`、`/api/assets/storyboard-intake` | GET POST、POST | 从分镜识别、保存结果 |
-| `/api/assets/episode-make` | GET POST | 这一集的素材和图。建档、报价、出图、挑图、AI 改样子、加换装、用回以前的样子 |
+| `/api/assets/episode-make` | GET POST | 这一集的素材和图。建档、报价、出图、挑图、AI 写样子和改样子（只返回文字，不保存）、加换装、用回以前的样子 |
 | `/api/assets/episode-list`、`/api/assets/episode-references` | GET POST、POST | 本集清单、绑定到分镜 |
 | `/api/asset-generation-plans/[...path]` | GET POST | 生成计划、确认、停止 |
 | `/api/asset-attempts/[id]/resolve-unknown` | POST | 给未知调用下结论 |

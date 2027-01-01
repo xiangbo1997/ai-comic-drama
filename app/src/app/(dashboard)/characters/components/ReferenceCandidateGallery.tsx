@@ -47,7 +47,7 @@ export function ReferenceCandidateGallery({
         <DialogHeader className="border-border shrink-0 border-b p-4 text-left">
           <DialogTitle>挑选参考图 · {characterName}</DialogTitle>
           <DialogDescription>
-            共生成 {candidates.length} 张候选，点选一张作为角色参考图入库
+            共生成 {candidates.length} 张候选，点一张当这个角色的参考图
             {candidates.some((c) => c.vlmScore !== null) &&
               "（分数越高越贴合角色）"}
             。候选已保存，刷新页面后可继续选择。
@@ -69,7 +69,7 @@ export function ReferenceCandidateGallery({
                       ? "border-agent"
                       : "border-border hover:border-muted-foreground"
                   }`}
-                  title={c.recommended ? "推荐张（AI 择优）" : "点选入库"}
+                  title={c.recommended ? "推荐张（AI 择优）" : "用这张"}
                 >
                   <img
                     src={c.imageUrl}

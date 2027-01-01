@@ -115,7 +115,10 @@ export function writingProductionManifest(
   const validReview = writingReviewMatchesArtifact(artifact);
   const reviewPassed = currentReview(artifact);
   const blockers: string[] = [];
-  if (artifact.stale) blockers.push("上游已更新，请按当前版本重新核对正文。");
+  if (artifact.stale)
+    blockers.push(
+      "故事设定改过了，这一集还是按旧设定写的。去剧本里重新检查一遍。"
+    );
   // 作者自己导入的成稿不用先过 AI 检查。已经检查过并指出问题的，仍要先处理。
   const supplied = artifact.content.imported === true && !artifact.review;
   if (artifact.projectionStatus !== "current" && !supplied)

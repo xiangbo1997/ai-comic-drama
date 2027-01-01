@@ -336,6 +336,12 @@ export function reconcile(
   }
   return { items: [...after.values()], changes };
 }
+class NothingFound extends Error {
+  constructor() {
+    super("没找到人物、场景和道具，可能是漏了。再找一次，或者自己加。");
+  }
+}
+
 export async function judgeEpisode(
   userId: string,
   d: Source,
@@ -476,6 +482,8 @@ export async function judgeEpisode(
       item.shots = [...new Set(item.appearances.map((a) => a.shot))];
       item.occurrences = item.shots.length;
     }
+    // 一集不可能没有人也没有地方。空清单当成没找到，让作者能再找一次。
+    if (!result.items.length) throw new NothingFound();
     await prisma.generationTask.updateMany({
       where: owned,
       data: {
@@ -495,10 +503,13 @@ export async function judgeEpisode(
         data: {
           status: "FAILED",
           error:
-            error instanceof DirectorTextError && error.fields.includes("引文")
-              ? "模型引文与镜头原句不符，纠正后仍无有效依据。请重新判断本集。"
-              : textFailureReceipt(error).text.split("。")[0] +
-                "。请重新判断本集。",
+            error instanceof NothingFound
+              ? error.message
+              : error instanceof DirectorTextError &&
+                  error.fields.includes("引文")
+                ? "模型引文与镜头原句不符，纠正后仍无有效依据。请重新判断本集。"
+                : textFailureReceipt(error).text.split("。")[0] +
+                  "。请重新判断本集。",
           completedAt: new Date(),
         },
       });
@@ -553,7 +564,10 @@ export async function changeList(
         manual: true,
         selected: choice.method !== "describe" && choice.method !== "check",
         reason:
-          choice.reason || "作者指定，" + treatments[choice.method] + "。",
+          choice.reason ||
+          (choice.method === "image"
+            ? "你加的，要出图。"
+            : "你选的，不用单独出图。"),
       };
       items.splice(0, items.length, ...items.filter((i) => i.id !== id), edit);
     }

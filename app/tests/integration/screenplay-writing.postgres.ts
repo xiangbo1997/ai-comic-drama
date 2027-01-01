@@ -1,3 +1,4 @@
+import { writingStorySettings } from "@/lib/screenplay/settings";
 import { dramaticBeat } from "../fixtures/screenplay-craft";
 import { exportWritingDocument } from "@/services/screenplay/export";
 import { directorSkeletonStep } from "@/services/director/tools/writing";
@@ -2504,9 +2505,11 @@ it("真实DB：确认12集后旧模型失效保留旧稿，换模型重试使用
   await runOneWritingJob(owner);
   expect(vi.mocked(generateWritingArtifact)).toHaveBeenLastCalledWith(
     expect.objectContaining({
-      settings: writingBaselineSettings(
-        reconfigured.settings,
-        reconfigured.requirementsBaseline
+      settings: writingStorySettings(
+        writingBaselineSettings(
+          reconfigured.settings,
+          reconfigured.requirementsBaseline
+        )
       ),
     }),
     expect.anything()
@@ -2518,6 +2521,35 @@ it("真实DB：确认12集后旧模型失效保留旧稿，换模型重试使用
     text: "重新生成的12集骨架",
     stale: false,
   });
+});
+
+it("真实DB：写好以后换文字模型、画风或画幅，稿子不过期；改故事设定才过期", async () => {
+  const initial = await workspace();
+  await queue(initial.id, initial.version);
+  const job = (await claimWritingJob(owner))!;
+  await commitWritingResult(job.id, job.leaseToken!, job.fence, draft);
+  const written = await readWritingWorkspace(owner, initial.id);
+  const skeleton = (snapshot: typeof written) =>
+    snapshot.artifacts.find(({ kind }) => kind === "skeleton")!;
+  expect(skeleton(written).stale).toBe(false);
+  const change = async (
+    from: typeof written,
+    patch: Partial<typeof written.settings>
+  ) =>
+    updateWritingWorkspace(owner, initial.id, {
+      expectedVersion: from.version,
+      settings: { ...from.settings, ...patch },
+    });
+  const model = await change(written, { configId: "other", modelId: "new" });
+  expect(model.settings).toMatchObject({ configId: "other", modelId: "new" });
+  expect(skeleton(model).stale).toBe(false);
+  const wide = await change(model, { style: "realistic", aspectRatio: "16:9" });
+  expect(skeleton(wide).stale).toBe(false);
+  const story = await approveWritingDraft(
+    owner,
+    await change(wide, { wordsPerUnit: 700 })
+  );
+  expect(skeleton(story).stale).toBe(true);
 });
 
 it("真实DB：多套骨架只占一次预算，明确采用指定候选才切换当前稿", async () => {

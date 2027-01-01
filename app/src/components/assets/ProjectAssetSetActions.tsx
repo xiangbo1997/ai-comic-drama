@@ -91,13 +91,13 @@ export function ProjectAssetSetActions({
             setOpen(true);
           }}
         >
-          整套入库
+          存成套装
         </Button>
         {saved && (
           <>
             <Button asChild variant="outline">
               <Link href={`/assets?set=${encodeURIComponent(saved.id)}`}>
-                查看已入库套装
+                去看套装
               </Link>
             </Button>
             {episodeSource ? (
@@ -128,7 +128,7 @@ export function ProjectAssetSetActions({
       </div>
       {saved && (
         <p className="text-sm" role="status">
-          「{saved.name}」已保存到总素材库，共 {saved.members.length} 项。
+          「{saved.name}」存好了，共 {saved.members.length} 项。
         </p>
       )}
       {createDraft.error && (
@@ -154,9 +154,9 @@ export function ProjectAssetSetActions({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>整套存入总素材库</DialogTitle>
+            <DialogTitle>存成素材套装</DialogTitle>
             <DialogDescription>
-              保存当前剧的角色、角色音色、场景、道具和参考图，供项目复用。
+              把这部戏的人物、声音、场景、道具和图一起存下来，别的作品也能用。
             </DialogDescription>
           </DialogHeader>
           <form

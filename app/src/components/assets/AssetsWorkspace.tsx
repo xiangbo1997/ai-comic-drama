@@ -583,7 +583,7 @@ export function AssetsWorkspace({
                 {projectWorkspace
                   ? creationWorkspace
                     ? "可在卡片上生成参考图，打开角色设定可调整音色。"
-                    : "从剧本提取角色、场景和道具，生成参考图后将整套素材入库。"
+                    : "从剧本提取角色、场景和道具，出好图后可以存成套装。"
                   : "统一准备人物、场景和道具，让每个镜头使用明确的视觉版本。"}
               </p>
             </div>

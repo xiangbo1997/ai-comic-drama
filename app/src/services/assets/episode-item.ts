@@ -55,8 +55,8 @@ export async function adoptAssetImage(
   return readAsset(userId, asset.id);
 }
 
-/** 把“改成短发”写进原来的样子里，没提到的保持不变。 */
-export async function rewriteAssetLook(
+/** 把“改成短发”写进原来的样子里，没提到的保持不变。只返回文字，不保存。 */
+export async function describeAssetChange(
   userId: string,
   asset: AssetSnapshot,
   change: string
@@ -66,7 +66,7 @@ export async function rewriteAssetLook(
   const config = await getUserLLMConfig(userId);
   if (!config)
     throw new AssetStoreError("还没有能用的文字模型，请先去模型配置。", 409);
-  const { definition, source } = asset.revision;
+  const { definition } = asset.revision;
   const before =
     typeof definition.description === "string" ? definition.description : "";
   const { chatCompletion } = await import("@/services/ai");
@@ -94,11 +94,21 @@ export async function rewriteAssetLook(
     .slice(0, 900);
   if (!description)
     throw new AssetStoreError("文字模型没有写出内容，请再试一次。", 502);
+  return description;
+}
+
+/** 对话里说的改法直接存。页面上先给作者看，点保存才存。 */
+export async function rewriteAssetLook(
+  userId: string,
+  asset: AssetSnapshot,
+  change: string
+) {
+  const description = await describeAssetChange(userId, asset, change);
   return reviseAsset(userId, asset.id, {
     name: asset.name,
     expectedVersion: asset.version,
-    definition: withLook(definition, description),
-    source,
+    definition: withLook(asset.revision.definition, description),
+    source: asset.revision.source,
   });
 }
 

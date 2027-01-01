@@ -63,7 +63,9 @@ export function AssetSetsLibrary({ initialSet = "" }: { initialSet?: string }) {
             </div>
           )}
           {sets.data?.length === 0 && (
-            <p className="text-muted-foreground text-sm">暂无素材套装。</p>
+            <p className="text-muted-foreground text-sm">
+              还没有套装。在整集制作的“素材”里点“存成套装”，一部戏的人物、场景、道具就会一起存到这里。
+            </p>
           )}
           {term && matches?.length === 0 && (
             <p className="text-muted-foreground text-sm">没有匹配的套装。</p>

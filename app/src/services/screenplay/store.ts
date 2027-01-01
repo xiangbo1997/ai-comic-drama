@@ -39,7 +39,8 @@ import { resolvePersonalWritingSkills } from "./personal-skills";
 import {
   usesSkeletonReviewSettings,
   usesPlanningSettings,
-  writingStorySettings,
+  keepWrittenWith,
+  writingDependencySettings,
   writingSettingsForJob,
 } from "@/lib/screenplay/settings";
 import { WRITING_SKILL_MODULES } from "@/lib/screenplay/skills";
@@ -399,7 +400,7 @@ export function computeWritingDependencies(
     unitKey
   );
   // 保留已有稿件的依赖摘要格式。规划偏好只用于执行，不进入故事版本。
-  const settings = writingStorySettings(effectiveSettings);
+  const settings = writingDependencySettings(effectiveSettings);
   const review = snapshot.settings.skeletonSettings;
   const reviewSettings =
     kind === "skeleton"
@@ -2405,7 +2406,7 @@ async function persistWritingRequirementsDraft(
   workspace: LockedWritingWorkspace,
   {
     title,
-    settings,
+    settings: requested,
     author,
     restoredFromRevisionId,
     requirementsAdoption,
@@ -2425,23 +2426,31 @@ async function persistWritingRequirementsDraft(
   const { settings: saved, requirementsBaseline } = splitWritingSettings(
     workspace.settings
   );
+  const settings = keepWrittenWith(saved, requested);
   const changed = stableHash(settings) !== stableHash(saved);
   const effectiveChanged =
     stableHash(
-      writingStorySettings(
+      writingDependencySettings(
         writingBaselineSettings(settings, requirementsBaseline)
       )
     ) !==
       stableHash(
-        writingStorySettings(
+        writingDependencySettings(
           writingBaselineSettings(saved, requirementsBaseline)
         )
       ) ||
     (!requirementsBaseline && title !== workspace.title);
+  // 换模型、画风或画幅不让稿子过期，但正在写的要停下来按新设置继续。
+  const restart =
+    effectiveChanged ||
+    settings.configId !== saved.configId ||
+    settings.modelId !== saved.modelId ||
+    settings.style !== saved.style ||
+    settings.aspectRatio !== saved.aspectRatio;
   const executionChanged =
     stableHash({ ...settings, ...writingCreativeSettings(saved) }) !==
     stableHash(saved);
-  if (changed && executionChanged && !effectiveChanged && workspace.activeJobId)
+  if (changed && executionChanged && !restart && workspace.activeJobId)
     throw new WritingStoreError("请等待当前任务结束后再修改阶段设置");
   if (effectiveChanged) await invalidateWritingRequirements(tx, id);
   await tx.writingWorkspace.update({
@@ -2454,7 +2463,7 @@ async function persistWritingRequirementsDraft(
       }),
       authorSnapshot: author ? writingJson(author) : Prisma.DbNull,
       version: { increment: 1 },
-      ...(effectiveChanged
+      ...(restart
         ? {
             runEpoch: { increment: 1 },
             status: "paused",

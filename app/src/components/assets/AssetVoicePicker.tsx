@@ -101,7 +101,9 @@ function VoicePreview({
         </Button>
       )}
       {!url && !busy && !task.error && (
-        <p className="text-muted-foreground text-xs">生成试听消耗语音积分。</p>
+        <p className="text-muted-foreground text-xs">
+          每 100 字 2 积分，一段试听一般 2 积分，以实际扣费为准。
+        </p>
       )}
       {error && (
         <p role="alert" className="text-destructive text-sm">

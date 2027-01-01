@@ -107,6 +107,11 @@ export interface WritingSettings extends WritingSkillSelection {
   referenceIds: string[];
   style: string;
   aspectRatio: "9:16" | "16:9" | "1:1";
+  /** 换文字模型、画风或画幅时记下最早的那份。已写好的稿子按它核对，不会因此过期。 */
+  writtenWith?: Pick<
+    WritingSettings,
+    "configId" | "modelId" | "style" | "aspectRatio"
+  >;
 }
 export type WritingArtifactKind =
   | "idea"

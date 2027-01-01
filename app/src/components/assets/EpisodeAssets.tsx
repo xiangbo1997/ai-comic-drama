@@ -94,7 +94,6 @@ export function EpisodeAssets({
   const episodes = all.filter(
     (t) => t.workspaceId === (target?.workspaceId ?? work)
   );
-  const names = new Map<string, number>();
   const picker = (
     <section
       aria-label="选作品和集数"
@@ -108,16 +107,11 @@ export function EpisodeAssets({
           onChange={(event) => open(find(event.target.value))}
         >
           {!target && <option value="">选一部作品</option>}
-          {works.map((t) => {
-            const count = (names.get(t.title) ?? 0) + 1;
-            names.set(t.title, count);
-            return (
-              <option key={t.workspaceId} value={t.workspaceId}>
-                {t.title}
-                {count > 1 ? `（${count}）` : ""}
-              </option>
-            );
-          })}
+          {works.map((t) => (
+            <option key={t.workspaceId} value={t.workspaceId}>
+              {t.title}
+            </option>
+          ))}
         </select>
       </label>
       <nav
@@ -300,6 +294,10 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
   const judging =
     list?.status === "processing" ||
     (edit.variables?.action === "judge" && edit.isPending);
+  // 出完一张就把右上角的积分更新一次。
+  useEffect(() => {
+    void client.invalidateQueries({ queryKey: ["credits"] });
+  }, [client, drawing]);
   const busy =
     edit.isPending || ask.isPending || make.isPending || shoot.isPending;
   const error = [view, edit, ask, make, shoot, opening].find(
@@ -326,9 +324,12 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
     };
   else if (list.status !== "ready")
     step = {
-      text: list.items.length
-        ? "剧本或分镜改过了，重新找一遍才准。已经准备好的都保留。"
-        : "先从剧本里找出这一集要准备的人物、场景和道具。用一次你自己的文字模型，不花积分。",
+      text:
+        list.status === "failed"
+          ? (list.error ?? "没找成，再试一次。")
+          : list.items.length
+            ? "剧本或分镜改过了，重新找一遍才准。已经准备好的都保留。"
+            : "先从剧本里找出这一集要准备的人物、场景和道具。用一次你自己的文字模型，不花积分。",
       action: (
         <button
           type="button"
@@ -352,7 +353,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
           {quote.items.some(({ redraw }) => redraw) && "旧图会留着。"}
           <span className="text-muted-foreground block text-xs">
             用 {quote.model} 出图，
-            <Link className="underline" href="/settings/ai-models">
+            <Link className="underline" href="/settings/ai-models#image">
               换模型
             </Link>
           </span>
@@ -422,9 +423,11 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
     step = { text: "有图没收到结果，打开那一样核对一下再继续。" };
   else
     step = {
-      text: rows.length
-        ? `${rows.length} 样都准备好了。拍视频时会按这些图来，人和场景前后一致。`
-        : "这一集没有要单独出图的，可以直接拍。",
+      text: !list.source.boardId
+        ? `${rows.length ? `${rows.length} 样都准备好了。` : "这一集没有要单独出图的。"}还没拆分镜，拆好才能拍。`
+        : rows.length
+          ? `${rows.length} 样都准备好了。拍视频时会按这些图来，人和场景前后一致。`
+          : "这一集没有要单独出图的，可以直接拍。",
       action: list.source.boardId ? (
         <button
           type="button"
@@ -437,7 +440,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
       ) : (
         <Link
           className={`${main} inline-flex items-center justify-center`}
-          href="/storyboards"
+          href={`/storyboards#work-${encodeURIComponent(workspaceId)}`}
         >
           先去拆分镜
         </Link>
@@ -460,7 +463,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
     <>
       <section
         aria-label="下一步"
-        className="border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none"
+        className="border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] max-lg:group-has-[article_form]/assets:hidden lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none"
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <p role="status" className="min-w-0 flex-1 text-sm leading-6">
@@ -490,7 +493,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
               去模型配置
             </Link>
           )}
-          {view.error && (
+          {(view.error || shoot.error) && (
             <Link
               className="underline"
               href={`/screenplays/${encodeURIComponent(workspaceId)}`}
@@ -661,6 +664,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
           <NewAssetForm
             lookOptional
             workspaceId={workspaceId}
+            episode={episode}
             onSaved={async ({ name, kind }) => {
               await edit.mutateAsync({
                 action: "edit",

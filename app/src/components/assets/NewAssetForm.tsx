@@ -34,11 +34,13 @@ function castVoice(name: string, look: string) {
 export function NewAssetForm({
   kind: initialKind = "character",
   workspaceId,
+  episode,
   lookOptional = false,
   onSaved,
 }: {
   kind?: AssetKind;
   workspaceId?: string;
+  episode?: number;
   lookOptional?: boolean;
   onSaved: (saved: {
     name: string;
@@ -53,10 +55,13 @@ export function NewAssetForm({
   const [operationId] = useState(() => crypto.randomUUID());
   const write = useMutation({
     mutationFn: () =>
-      assetRequest<{ description: string }>(
-        "/api/characters/generate-description",
-        { name: name.trim(), kind, description: look.slice(0, 4000) }
-      ),
+      assetRequest<{ description: string }>("/api/assets/episode-make", {
+        action: "write-look",
+        name: name.trim(),
+        kind,
+        facts: look.trim().slice(0, 4000),
+        ...(workspaceId && { workspaceId, episode }),
+      }),
     onSuccess: ({ description }) => setLook(description),
   });
   const save = useMutation({
@@ -137,6 +142,9 @@ export function NewAssetForm({
           onChange={(event) => setLook(event.target.value)}
         />
       </label>
+      <p className="text-muted-foreground text-xs">
+        “AI 帮我写样子”用你自己的文字模型，不花积分。写好后可以再改。
+      </p>
       {error && (
         <p role="alert" className="text-destructive">
           {error.message}
@@ -147,7 +155,6 @@ export function NewAssetForm({
           type="button"
           className={`${button} min-h-11`}
           disabled={busy || !name.trim()}
-          title="用一次文字模型，花少量积分"
           onClick={() => write.mutate()}
         >
           {write.isPending ? "正在写…" : "AI 帮我写样子"}

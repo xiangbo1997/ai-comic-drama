@@ -4,7 +4,7 @@ import {
   itemState,
   needsImage,
 } from "@/lib/assets/episode-progress";
-import type { AssetSnapshot } from "@/lib/assets/types";
+import type { AssetKind, AssetSnapshot } from "@/lib/assets/types";
 import { VISUAL_STYLES } from "@/lib/screenplay/visual-styles";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
@@ -12,6 +12,7 @@ import { getSystemConfigs } from "@/lib/system-config";
 import { episodeList } from "./episode-list";
 import { readEpisodeSource } from "./episode-source";
 import { defaultAssetImageModel, queueAssetMainImage } from "./generation";
+import { designLooks } from "./looks";
 import { openListRecords, PROFILE_KINDS } from "./list-records";
 import {
   assetCandidateHash,
@@ -125,6 +126,22 @@ async function prepare(
   };
 }
 
+/** 人物小传和场景说明写在前期资料里。 */
+async function profileOf(userId: string, workspaceId: string) {
+  const profile = await prisma.writingArtifact.findMany({
+    where: {
+      workspaceId,
+      kind: { in: PROFILE_KINDS },
+      stale: false,
+      workspace: { userId },
+    },
+    select: { currentRevision: { select: { text: true } } },
+  });
+  return profile
+    .flatMap(({ currentRevision }) => currentRevision?.text ?? [])
+    .join("\n");
+}
+
 async function openItems(
   userId: string,
   target: Target,
@@ -134,21 +151,10 @@ async function openItems(
     items,
   }: { text: string; runId?: string; items: EpisodeList["items"] }
 ) {
-  const profile = await prisma.writingArtifact.findMany({
-    where: {
-      workspaceId: target.workspaceId,
-      kind: { in: PROFILE_KINDS },
-      stale: false,
-      workspace: { userId },
-    },
-    select: { currentRevision: { select: { text: true } } },
-  });
   return openListRecords(userId, {
     ...target,
     runId,
-    profile: profile
-      .flatMap(({ currentRevision }) => currentRevision?.text ?? [])
-      .join("\n"),
+    profile: await profileOf(userId, target.workspaceId),
     script: text,
     items,
   });
@@ -170,6 +176,36 @@ export async function openEpisodeItems(userId: string, target: Target) {
   });
   await openItems(userId, target, { text, runId: runOf(operationId), items });
   return readEpisodeAssets(userId, target);
+}
+
+/** 新加的一样，按这一集的剧本和小传先写好样子，给作者看。不建档，不花积分。 */
+export async function writeNewLook(
+  userId: string,
+  input: {
+    workspaceId?: string;
+    episode?: number;
+    kind: AssetKind;
+    name: string;
+    facts: string;
+  }
+) {
+  const { workspaceId, episode = 1, kind, name, facts } = input;
+  const script = workspaceId
+    ? (await readEpisodeSource(userId, workspaceId, episode)).text
+    : "";
+  const looks = await designLooks(userId, {
+    profile: workspaceId ? await profileOf(userId, workspaceId) : "",
+    script,
+    items: [{ id: name, name, kind, facts: facts || name }],
+    existing: [],
+  });
+  const look = looks.get(name);
+  if (!look)
+    throw new AssetStoreError(
+      "没写出来。先去模型配置看看文字模型能不能用，或者自己写。",
+      502
+    );
+  return { description: look };
 }
 
 /** 先报价，不花积分。不指定时给所有缺图的报，指定时可以重画。 */

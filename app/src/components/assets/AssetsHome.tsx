@@ -46,7 +46,7 @@ export function AssetsHome({
   const router = useRouter();
   const [more, setMore] = useState(false);
   return (
-    <main className="mx-auto max-w-[96rem] space-y-4 px-4 pt-6 pb-44 sm:px-6 lg:pb-8">
+    <main className="group/assets mx-auto max-w-[96rem] space-y-4 px-4 pt-6 pb-44 sm:px-6 lg:pb-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">素材</h1>
         <button

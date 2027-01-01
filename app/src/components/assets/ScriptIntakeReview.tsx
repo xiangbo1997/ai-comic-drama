@@ -155,7 +155,7 @@ export function ScriptIntakeReview({ task }: { task: ScriptIntakeTask }) {
         {!result.candidates.length && (
           <p className="text-muted-foreground text-sm">
             {result.decisions?.length
-              ? "本次没有需要单独入库的素材。可展开提取依据，核对略过的内容。"
+              ? "这次没找到要单独出图的。可以展开下面，看看略过了什么。"
               : "没有提取到带原文依据的素材。可以检查所选集段或换一份剧本。"}
           </p>
         )}
@@ -322,7 +322,7 @@ function CandidateCard({
             ? "已复用"
             : projectId
               ? "已保存到本剧"
-              : "已入库"}{" "}
+              : "已保存"}{" "}
           ·{" "}
           <Link
             href={`${projectId ? projectAssetsHref(projectId) : "/assets"}?assetId=${encodeURIComponent(saved.id)}`}

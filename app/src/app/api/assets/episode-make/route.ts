@@ -5,10 +5,11 @@ import {
   openEpisodeItems,
   quoteEpisodeImages,
   readEpisodeAssets,
+  writeNewLook,
 } from "@/services/assets/episode-make";
 import {
   adoptAssetImage,
-  rewriteAssetLook,
+  describeAssetChange,
 } from "@/services/assets/episode-item";
 import {
   addAssetLook,
@@ -47,6 +48,14 @@ const ActionZ = z.discriminatedUnion("action", [
       action: z.literal("rewrite"),
       assetId,
       change: z.string().trim().min(1).max(1000),
+    })
+    .strict(),
+  TargetZ.partial()
+    .extend({
+      action: z.literal("write-look"),
+      kind: z.enum(["character", "location", "prop"]),
+      name: z.string().trim().min(1).max(100),
+      facts: z.string().trim().max(4000).default(""),
     })
     .strict(),
   z.object({ action: z.literal("quote-image"), assetId, variantId }).strict(),
@@ -106,11 +115,15 @@ export function POST(request: NextRequest) {
           "作者看图后采用"
         );
       case "rewrite":
-        return rewriteAssetLook(
-          userId,
-          await readAsset(userId, input.assetId),
-          input.change
-        );
+        return {
+          description: await describeAssetChange(
+            userId,
+            await readAsset(userId, input.assetId),
+            input.change
+          ),
+        };
+      case "write-look":
+        return writeNewLook(userId, input);
       case "quote-image":
         return quoteAssetImage(userId, input.assetId, input.variantId);
       case "make-image":

@@ -574,7 +574,7 @@ function StateReview({
       </fieldset>
       {task.confirmed ? (
         <p className="text-muted-foreground text-sm">
-          可按上面的状态图名称在对应素材里准备、选定并审核参考图。整套入库时会携带已确认状态。
+          去对应的素材里，按上面的名字把图出好。存成套装时会一起带上。
         </p>
       ) : (
         <Button

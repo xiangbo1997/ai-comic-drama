@@ -116,9 +116,9 @@ export function AssetCard({
       id={id}
       tabIndex={-1}
       aria-label={name}
-      className={`bg-card min-w-0 scroll-mt-24 overflow-hidden rounded-xl border ${state === "pick" ? "border-primary/60" : "border-border"}`}
+      className={`bg-card grid min-w-0 scroll-mt-24 grid-cols-[8.5rem_minmax(0,1fr)] overflow-hidden rounded-xl border sm:block ${state === "pick" ? "border-primary/60" : "border-border"}`}
     >
-      <div className="bg-secondary relative grid aspect-[4/3] place-items-center overflow-hidden">
+      <div className="bg-secondary relative grid min-h-36 place-items-center overflow-hidden sm:aspect-[4/3]">
         {shown ? (
           <a
             href={shown.contentUrl}
@@ -161,12 +161,15 @@ export function AssetCard({
               )
             }
           >
-            第 {images.findIndex(({ id }) => id === shown?.id) + 1} 张，共{" "}
-            {images.length} 张 · 换一张看
+            <span className="max-sm:hidden">
+              第 {images.findIndex(({ id }) => id === shown?.id) + 1} 张，共{" "}
+              {images.length} 张 ·{" "}
+            </span>
+            换一张看
           </button>
         )}
       </div>
-      <div className="space-y-3 p-4">
+      <div className="min-w-0 space-y-3 p-3 sm:p-4">
         <div>
           <h3 className="font-semibold break-words">{name}</h3>
           {why && (
@@ -347,12 +350,15 @@ function LookForm({
   });
   const rewrite = useMutation({
     mutationFn: () =>
-      assetRequest<AssetSnapshot>(MAKE, {
+      assetRequest<{ description: string }>(MAKE, {
         action: "rewrite",
         assetId: asset.id,
         change: change.trim(),
       }),
-    onSuccess: onSaved,
+    onSuccess: ({ description }) => {
+      setLook(description);
+      setChange("");
+    },
   });
   const busy = save.isPending || rewrite.isPending;
   const error = save.error ?? rewrite.error;
@@ -387,6 +393,11 @@ function LookForm({
         >
           {rewrite.isPending ? "正在改写…" : "让 AI 改"}
         </button>
+        {rewrite.isSuccess && look !== before && (
+          <p role="status" className="text-primary text-xs">
+            改好写在下面了，看一眼，点“保存”才算数。
+          </p>
+        )}
       </form>
       <form
         className="space-y-2"
@@ -419,7 +430,9 @@ function LookForm({
         </label>
         {hasImage && (
           <p className="text-muted-foreground text-xs">
-            改了样子，现在的图和换装就对不上了，要重新出。不满意可以在“更多”里用回以前的样子。
+            改了样子，现在的图和换装就对不上了，要重新出。不满意可以在“
+            {asset.kind === "character" ? "换装和更多" : "更多"}
+            ”里用回以前的样子。
           </p>
         )}
         <button

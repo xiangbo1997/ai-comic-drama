@@ -128,7 +128,9 @@ function AssetCreationEditor({
             await input.arrayBuffer()
           );
         } catch {
-          throw new Error("请将分镜另存为 UTF-8 后重新选择文件。");
+          throw new Error(
+            "文件打不开。用记事本另存为 TXT，编码选 UTF-8，再选一次。"
+          );
         }
         return extractTextStoryboardAssets(text);
       }

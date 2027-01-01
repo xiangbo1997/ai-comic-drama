@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -165,6 +165,12 @@ export function StoryboardHome() {
     });
   };
   const works = list.data?.works ?? [];
+  // 从别的页面带着作品过来，直接滚到那一部。
+  const loaded = !!list.data;
+  useEffect(() => {
+    if (loaded && location.hash.startsWith("#work-"))
+      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  }, [loaded]);
   const others = list.data?.others ?? [];
   const wanted = term.trim().toLocaleLowerCase();
   const matches = <T extends { title: string }>(items: T[]) =>
@@ -397,7 +403,10 @@ function WorkCard({
   );
   const shown = all ? episodes : episodes.slice(start, start + SHOWN_EPISODES);
   return (
-    <li className="border-border bg-card rounded-2xl border p-4 sm:p-5">
+    <li
+      id={`work-${work.id}`}
+      className="border-border bg-card scroll-mt-24 rounded-2xl border p-4 sm:p-5"
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="min-w-0 text-lg font-semibold break-words">
           {work.title}
