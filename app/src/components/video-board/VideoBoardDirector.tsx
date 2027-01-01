@@ -164,11 +164,11 @@ export function VideoBoardDirector({
         className="border-border min-w-0 rounded-lg border p-2.5"
       >
         <summary className="mr-32 min-h-9 cursor-pointer text-sm font-medium">
-          导演设置 · 站位与镜头
+          站位和镜头
           <span className="text-muted-foreground block pl-3 text-xs font-normal">
             {shots.length
-              ? `镜头 ${index + 1}/${count} · 已分配 ${total}/${card.duration} 秒`
-              : `${count} 镜 · 可逐镜设置`}
+              ? `镜头 ${index + 1}/${count} · 已排 ${total}/${card.duration} 秒`
+              : `${count} 个镜头，可以一个个调`}
           </span>
         </summary>
         <div className="mt-3 min-w-0 space-y-3 text-sm">
@@ -221,7 +221,7 @@ export function VideoBoardDirector({
               disabled={!shots[index]}
               onClick={remove}
             >
-              移除本镜设置
+              去掉这个镜头的设置
             </Button>
           </div>
           {source[index] && (
@@ -230,7 +230,7 @@ export function VideoBoardDirector({
             </p>
           )}
           <p className="text-muted-foreground text-xs leading-5">
-            按正文顺序补充摄影要求，随卡片保存并提交。时长留空由模型安排，正文已有时间时请保持一致。
+            不写就由模型自己安排。写了会一起发给模型。
           </p>
           {issue && (
             <p role="alert" className="text-destructive text-sm">
@@ -259,9 +259,9 @@ export function VideoBoardDirector({
               />
             </label>
             <label className="min-w-0 text-xs">
-              轴线侧
+              镜头在哪一侧
               <select
-                aria-label="轴线侧"
+                aria-label="镜头在哪一侧"
                 value={shot.axis ?? ""}
                 className={inputClass}
                 onChange={(event) =>
@@ -271,7 +271,7 @@ export function VideoBoardDirector({
                   })
                 }
               >
-                <option value="">跟随正文</option>
+                <option value="">不指定</option>
                 {Object.entries(axisLabels).map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}
@@ -282,23 +282,23 @@ export function VideoBoardDirector({
           </div>
           {origin && (
             <p className="text-muted-foreground text-xs leading-5 break-all">
-              原分镜 · 第 {origin.episodeId} 集 · {origin.shotId} ·{" "}
+              分镜第 {origin.episodeId} 集 · {origin.shotId} ·{" "}
               {origin.startMs / 1000}–{origin.endMs / 1000} 秒
             </p>
           )}
           {review && (origin || shot.continuityPlan) && (
             <section
-              aria-label="导演预期连戏检查"
+              aria-label="前后连不连得上"
               className="space-y-1 rounded-md border p-2 text-xs leading-5 break-words"
             >
               <p className="font-medium">
                 {review.status} ·{" "}
                 {review.status === "FAIL"
-                  ? "连戏冲突"
+                  ? "前后对不上"
                   : review.status === "PENDING"
-                    ? "待确认"
-                    : "计划连戏通过"}{" "}
-                · 尚未核验成片
+                    ? "还没核对"
+                    : "前后对得上"}{" "}
+                （只看写的，没看成片）
               </p>
               {review.issues.map((item, n) => (
                 <p key={n}>
@@ -310,7 +310,7 @@ export function VideoBoardDirector({
               ))}
               {review.status !== "PASS" && (
                 <p>
-                  请补齐入镜和镜末状态。原稿身份、声源或来源有误时，请核对分镜后导入新版本。
+                  请补上这一镜开头和结尾人在哪、手里拿什么。人物写错了就去分镜改。
                 </p>
               )}
             </section>
@@ -321,7 +321,7 @@ export function VideoBoardDirector({
               className="space-y-1 rounded-md border border-amber-500/50 p-2 text-xs leading-5 break-words"
             >
               <p className="font-medium">
-                本镜有 {continuity.length} 项连戏待核对
+                这个镜头有 {continuity.length} 处要看看前后连不连得上
               </p>
               {continuity.map((item, i) => (
                 <p key={i}>{item.message}</p>
@@ -335,7 +335,7 @@ export function VideoBoardDirector({
           />
           {notes("intent", "例如先交代两人距离，再让观众看到藏起的钥匙")}
           <fieldset className="min-w-0 space-y-1">
-            <legend className="text-xs">本镜参考图 · 复用已关联图片</legend>
+            <legend className="text-xs">这个镜头照哪几张图拍</legend>
             {pictures.length ? (
               <div className="flex flex-wrap gap-2">
                 {pictures.map((ref) => (
@@ -363,7 +363,7 @@ export function VideoBoardDirector({
               </div>
             ) : (
               <p className="text-muted-foreground text-xs">
-                先给本卡关联角色、场景或道具图片，再指定本镜参考。
+                先在“这一段用到的”里放图，再来选。
               </p>
             )}
             {available.length !== ids.length && (
@@ -372,7 +372,7 @@ export function VideoBoardDirector({
                 variant="outline"
                 onClick={() => patch({ referenceIds: available })}
               >
-                清除失效关联（{ids.length - available.length}）
+                去掉已经没有的图（{ids.length - available.length}）
               </Button>
             )}
           </fieldset>

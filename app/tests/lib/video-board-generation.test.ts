@@ -93,7 +93,7 @@ describe("画板编译后图片数校验", () => {
         protocol: "jimeng-cli",
         model: "Seedance_2.5_flash",
       }).issue
-    ).toContain("只接收普通参考图");
+    ).toContain("不收开场画面");
     expect(
       videoBoardInputCheck({ duration: 31 }, compile(1), muse).issue
     ).toContain("4–30 秒");

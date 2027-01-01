@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openMore } from "./video-studio-page";
 import type {
   VideoBoardCard,
   VideoBoardDocument,
@@ -150,17 +151,18 @@ for (const width of [375, 1440])
       return route.fulfill({ json: {} });
     });
     await page.goto("/video-board.html");
-    const panel = page.getByRole("region", { name: "角色声音样本" });
+    await openMore(page, "声音样本");
+    const panel = page.getByRole("region", { name: "人物声音样本" });
     await expect(panel).toContainText(
-      "2 个说话的角色还没有声音样本：王秀兰、孙丽"
+      "2 个会说话的人还没有声音样本：王秀兰、孙丽"
     );
-    await panel.getByRole("button", { name: "给说话的角色配声音样本" }).click();
-    await expect(panel).toContainText("王秀兰，温和阿姨，2 张卡，2 积分");
+    await panel.getByRole("button", { name: "做声音样本，先报价" }).click();
+    await expect(panel).toContainText("王秀兰，温和阿姨，2 段，2 积分");
     await expect(panel).toContainText("还没有选音色");
     expect(created).toEqual([]);
-    await panel.getByRole("button", { name: "合成并挂上，2 积分" }).click();
-    await expect(panel).toContainText("已挂上 2 处，请保存画板。");
-    await expect(panel).toContainText("1 个说话的角色还没有声音样本：孙丽");
+    await panel.getByRole("button", { name: "同意，花 2 积分" }).click();
+    await expect(panel).toContainText("已放进 2 段。");
+    await expect(panel).toContainText("1 个会说话的人还没有声音样本：孙丽");
     expect(created).toEqual([
       { action: "create", assetId: "lan", expectedCost: 2 },
     ]);
@@ -170,10 +172,6 @@ for (const width of [375, 1440])
       )
     ).toBe(true);
     await page.screenshot({ path: `/tmp/voice-${width}.png` });
-    await page
-      .getByRole("button", { name: /^保存画板/ })
-      .first()
-      .click();
     await expect
       .poll(() => saved.cards.map((c) => c.muse?.media.map((m) => m.role)))
       .toEqual([["王秀兰"], ["王秀兰"], undefined]);

@@ -45,7 +45,7 @@ export function VideoPicker({
 }) {
   const router = useRouter();
   const { data } = useVideoPage();
-  if (!data) return null;
+  if (!data?.works) return null;
   const current = data.works.find(({ id }) => id === work);
   const go = (id: string, order?: number) => {
     const episodes = data.works.find((item) => item.id === id)?.episodes ?? [];

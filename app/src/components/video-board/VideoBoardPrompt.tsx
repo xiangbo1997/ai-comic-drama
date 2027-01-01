@@ -19,7 +19,7 @@ export const referenceLabels = {
   location: "场景",
   prop: "道具",
   image: "图片",
-  voice: "音色",
+  voice: "声音",
 };
 export function referenceKey(ref: ReferenceCandidate) {
   return JSON.stringify([
@@ -149,7 +149,7 @@ export function VideoBoardPrompt({
           target.all
         );
         if (next.references.length > 80)
-          throw new Error("本段参考素材已满，请先移除不用的素材。");
+          throw new Error("这一段的图放满了，先去掉不用的。");
         onChange(next.prompt, next.references);
         setTarget(null);
         return;
@@ -162,7 +162,7 @@ export function VideoBoardPrompt({
         ? references
         : [...references, ref];
       if (nextRefs.length > 80)
-        throw new Error("本段参考素材已满，请先移除不用的素材。");
+        throw new Error("这一段的图放满了，先去掉不用的。");
       if (lookup?.attach) {
         onChange(prompt, nextRefs);
         setLookup(null);
@@ -199,16 +199,12 @@ export function VideoBoardPrompt({
   const picker = (lookup || target) && (
     <section
       ref={chooser}
-      aria-label="选择引用素材"
+      aria-label="选一样素材"
       className="border-primary/40 bg-background space-y-2 rounded-lg border p-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong>
-          {target
-            ? "选择替换素材"
-            : lookup?.attach
-              ? "关联到本段，保留正文"
-              : "在正文插入引用"}
+          {target ? "换成哪一样" : lookup?.attach ? "放进这一段" : "插到光标处"}
         </strong>
         <button
           type="button"
@@ -218,7 +214,7 @@ export function VideoBoardPrompt({
             setTarget(null);
           }}
         >
-          关闭素材选择
+          关掉
         </button>
       </div>
       <select
@@ -230,17 +226,17 @@ export function VideoBoardPrompt({
         }}
         className="bg-card min-h-10 rounded border p-2"
       >
-        <option value="all">图片和音色</option>
+        <option value="all">图片和声音</option>
         <option value="image">参考图片</option>
         <option value="character">角色素材</option>
         <option value="location">场景素材</option>
         <option value="prop">道具素材</option>
-        <option value="voice">角色音色</option>
+        <option value="voice">人物声音</option>
       </select>
       {lookup?.attach && (
         <input
-          aria-label="搜索待关联素材"
-          placeholder="搜索名称或用途"
+          aria-label="找素材"
+          placeholder="按名字找"
           value={lookup.query}
           onChange={(e) => {
             setLookup({ ...lookup, query: e.target.value });
@@ -271,7 +267,7 @@ export function VideoBoardPrompt({
               {candidate.name}
               <span className="text-muted-foreground block text-xs">
                 {candidate.type === "voice"
-                  ? `音色 · ${candidate.provider}`
+                  ? `声音 · ${candidate.provider}`
                   : `${candidate.kind ? referenceLabels[candidate.kind] : ""}图片 · ${candidate.purpose ?? "所选版本"}`}
               </span>
               {lookup?.attach && attached.has(referenceKey(candidate)) && (
@@ -285,14 +281,14 @@ export function VideoBoardPrompt({
         <p className="text-muted-foreground text-sm">
           {lookup?.query
             ? "没有匹配项，请更换关键词或分类。"
-            : "没有可用候选，请在素材库准备图片或音色，刷新素材后重试。"}
+            : "还没有选好图的素材，先去素材页做。"}
         </p>
       )}
     </section>
   );
   return (
     <div className="space-y-3">
-      <section aria-label="本段素材关联" className="space-y-2">
+      <section aria-label="文字里能用的素材" className="space-y-2">
         <div className="flex flex-wrap items-center gap-1.5">
           {shortcuts.map(({ kind: category, Icon }) => (
             <button
@@ -364,7 +360,7 @@ export function VideoBoardPrompt({
               })}
             </div>
             <p className="text-muted-foreground text-xs">
-              参考图会随本段提交。点击素材可在光标处插入 @ 引用。
+              点一下就插到光标处，模型就知道这里说的是哪张图。
             </p>
           </>
         )}
@@ -372,11 +368,11 @@ export function VideoBoardPrompt({
       {lookup?.attach && picker}
       <textarea
         ref={textarea}
-        aria-label="卡片提示词"
+        aria-label="这一段的文字"
         rows={14}
         value={prompt}
         className="border-border bg-background focus:ring-primary block min-h-64 w-full resize-y rounded-lg border p-3 text-sm leading-7 focus:ring-2 focus:outline-none"
-        placeholder="粘贴完整多镜提示词，输入 @ 选择具体图片或音色。"
+        placeholder="写清谁在哪里、做什么、说什么。输入 @ 可以选图。"
         onChange={(event) => {
           const next = event.target.value;
           const used = new Set(
@@ -432,20 +428,20 @@ export function VideoBoardPrompt({
       {!lookup?.attach && picker}
       <div className="text-muted-foreground flex flex-wrap gap-3 text-xs">
         <span>
-          图像标记{" "}
+          用了图{" "}
           {mentions.occurrences.filter((item) => item.type === "image").length}{" "}
           处
         </span>
         <span>
-          音色标记{" "}
+          用了声音{" "}
           {mentions.occurrences.filter((item) => item.type === "voice").length}{" "}
           处
         </span>
-        <span>待关联 {mentions.unresolved.length} 处</span>
+        <span>没选图 {mentions.unresolved.length} 处</span>
       </div>
       {!!mentions.unresolved.length && (
         <div className="border-primary/40 space-y-2 rounded border p-3">
-          <p className="text-sm">以下标记尚未关联具体素材，处理后才能生成：</p>
+          <p className="text-sm">下面这些 @ 还没选图，选好才能拍：</p>
           {mentions.unresolved.map((item, index) => (
             <div
               key={`${item.start}-${index}`}
@@ -463,7 +459,7 @@ export function VideoBoardPrompt({
                 className="bg-secondary min-h-10 rounded px-3"
                 onClick={() => replaceAt(item.start)}
               >
-                选择这处素材
+                选图
               </button>
               <button
                 type="button"
@@ -475,19 +471,19 @@ export function VideoBoardPrompt({
                   )
                 }
               >
-                解除这处标记
+                去掉 @
               </button>
             </div>
           ))}
         </div>
       )}
       <details className="border-border rounded border p-3">
-        <summary className="cursor-pointer text-sm">查看与替换正文引用</summary>
+        <summary className="cursor-pointer text-sm">
+          看看文字里用了哪些图
+        </summary>
         {mentions.occurrences.length > 0 && (
           <div className="bg-background mt-3 space-y-1 rounded-md p-2 text-sm">
-            <p className="text-muted-foreground text-xs">
-              点击正文中的标记替换该处引用。
-            </p>
+            <p className="text-muted-foreground text-xs">点一个就能换。</p>
             <p className="max-h-64 overflow-auto leading-8 break-words whitespace-pre-wrap">
               {mentions.occurrences.map((item, index) => {
                 const mediaId =
@@ -546,14 +542,12 @@ export function VideoBoardPrompt({
                 className="min-h-10 px-2 underline"
                 onClick={() => replaceAt(item.start, true)}
               >
-                替换本卡同名引用
+                这一段同名的都换
               </button>
             </div>
           ))}
           {!mentions.occurrences.length && (
-            <p className="text-muted-foreground text-sm">
-              输入 @ 或粘贴已有引用格式。
-            </p>
+            <p className="text-muted-foreground text-sm">文字里还没用到图。</p>
           )}
         </div>
       </details>
@@ -562,7 +556,7 @@ export function VideoBoardPrompt({
         className="bg-secondary min-h-10 rounded px-3 text-sm"
         onClick={() => openChooser()}
       >
-        在光标处添加 @引用
+        在光标处插一张图
       </button>
     </div>
   );

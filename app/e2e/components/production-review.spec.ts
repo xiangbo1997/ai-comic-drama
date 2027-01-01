@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { unfold } from "./video-studio-page";
 import {
   buildTimedEpisode,
   emptyTimedDocument,
@@ -57,7 +58,8 @@ for (const width of [375, 1280]) {
       });
     });
     await page.goto("/video-board.html");
-    await page.getByText("核对提交图片和提示词", { exact: true }).click();
+    await unfold(page, "怎么拍");
+    await page.getByText("看看会发给模型什么", { exact: true }).click();
     const images = page.getByRole("list", { name: "送出图片与用途" });
     await expect(images.getByRole("listitem").nth(0)).toContainText(
       "图1 · 起画"

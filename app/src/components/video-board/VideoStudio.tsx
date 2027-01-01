@@ -176,6 +176,17 @@ export function VideoStudio({
   const [chosen, choose] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState("");
   const [waiting, setWaiting] = useState<string[]>([]);
+  // 即梦画布只有登录了即梦的账号能用，用不了就不显示。
+  const jimeng = useQuery({
+    queryKey: ["jimeng-canvas", projectId, "entry"],
+    queryFn: () =>
+      assetRequest<{ available: boolean }>(
+        `/api/projects/${encodeURIComponent(projectId)}/jimeng-canvas`
+      ),
+    enabled: more,
+    retry: false,
+    staleTime: 60_000,
+  });
   const toolArea = useRef<HTMLDivElement>(null);
   const details = useRef<HTMLDetailsElement>(null);
   const href = `/editor/${encodeURIComponent(projectId)}/video-edit`;
@@ -613,7 +624,9 @@ export function VideoStudio({
           aria-label="更多功能"
           className="border-border bg-card grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-3"
         >
-          {MORE.map(([key, label, hint]) => (
+          {MORE.filter(
+            ([key]) => key !== "jimeng" || jimeng.data?.available
+          ).map(([key, label, hint]) => (
             <button
               key={key}
               type="button"

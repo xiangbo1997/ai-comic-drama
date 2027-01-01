@@ -12,7 +12,7 @@ import {
 type Candidate = CandidateItem["candidates"][number];
 
 function candidateLabel(candidate: Candidate) {
-  return `候选 ${candidate.ordinal} · ${candidate.current ? "当前" : "历史"} v${candidate.version}`;
+  return `第 ${candidate.ordinal} 条${candidate.current ? "" : "（旧内容）"}`;
 }
 
 function CandidatePreview({
@@ -40,21 +40,21 @@ function CandidatePreview({
       />
       {failed && (
         <p role="status" className="text-destructive text-xs">
-          预览失败，请重新勾选此候选重试。
+          没放出来，请取消勾选再勾一次。
         </p>
       )}
       <p className="text-muted-foreground text-xs">
-        {candidate.duration ? candidate.duration + " 秒" : "时长待核对"} ·{" "}
-        {candidate.cost != null ? candidate.cost + " 积分" : "积分待核对"}
+        {candidate.duration ? candidate.duration + " 秒" : "时长未知"} ·{" "}
+        {candidate.cost != null ? candidate.cost + " 积分" : "积分未知"}
       </p>
       <Button
         type="button"
         variant="outline"
         size="sm"
-        aria-label={`查看${label}的审片记录`}
+        aria-label={`查看${label}的核对记录`}
         onClick={() => onReview(candidate.id)}
       >
-        查看审片记录
+        核对这一条
       </Button>
     </article>
   );
@@ -77,10 +77,10 @@ function CandidateComparison({
     return (
       <p className="text-muted-foreground text-sm" role="status">
         {item.status === "unknown"
-          ? "请先在镜头卡中核对原任务回执。"
+          ? "还没收到结果，请先核对。"
           : item.status === "processing"
-            ? "正在生成候选，完成后可在这里预览。"
-            : "暂无可播放的候选，请前往镜头卡检查生成状态。"}
+            ? "正在拍，拍好能在这里看。"
+            : "还没有拍好的。"}
       </p>
     );
   }
@@ -89,9 +89,9 @@ function CandidateComparison({
       <fieldset className="min-w-0">
         <legend className="text-muted-foreground text-xs">
           {candidates.length === 1
-            ? "只有一个可播放的候选，可先预览。"
-            : "勾选 2 至 3 个候选并排比较。已选满时，先取消一个再更换。"}
-          采用候选请在审片记录中完成。历史版本仅供对照。
+            ? "只拍了一条，可以先看。"
+            : "勾 2 到 3 条放在一起看。"}
+          看好了，回到那一段点“就用这条”。
         </legend>
         <div className="mt-2 flex max-h-32 flex-wrap gap-2 overflow-auto">
           {candidates.map((candidate) => {
@@ -121,7 +121,7 @@ function CandidateComparison({
       </fieldset>
       {!selected.length && (
         <p role="status" className="text-sm">
-          勾选候选后可预览。
+          勾上就能看。
         </p>
       )}
       <div
@@ -159,12 +159,10 @@ export function VideoCandidateStatusSummary({
   const current =
     summary.items.find((item) => item.card.id === cardId) ?? summary.items[0];
   if (!current)
-    return (
-      <p className="text-muted-foreground text-sm">添加镜头后可查看候选。</p>
-    );
+    return <p className="text-muted-foreground text-sm">还没有片段。</p>;
   return (
     <section
-      aria-label="候选状态总览"
+      aria-label="几条放一起对比"
       className="min-w-0 space-y-3 border-t p-3 sm:p-4"
     >
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
@@ -180,16 +178,16 @@ export function VideoCandidateStatusSummary({
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <select
-          aria-label="选择比较镜头"
+          aria-label="选哪一段"
           className="bg-background min-h-10 max-w-full min-w-0 flex-1 rounded-md border px-2 text-sm"
           value={current.card.id}
           onChange={(event) => setCardId(event.target.value)}
         >
           {summary.items.map((item) => (
             <option key={item.card.id} value={item.card.id}>
-              {item.number} · {item.card.title || "未命名镜头"} ·{" "}
+              {item.number} · {item.card.title || "没起名"} ·{" "}
               {candidateStatusLabels[item.status]} · {item.candidates.length}{" "}
-              个可预览
+              条能看
             </option>
           ))}
         </select>
@@ -198,12 +196,12 @@ export function VideoCandidateStatusSummary({
           variant="outline"
           onClick={() => onLocate(current.card.id)}
         >
-          定位镜头卡
+          去这一段
         </Button>
       </div>
       {current.dirty && (
         <p role="status" className="text-sm">
-          这个镜头有未保存修改，现有候选仅供对照。请先保存画板。
+          这一段刚改过还没保存，下面是改之前拍的。
         </p>
       )}
       <CandidateComparison

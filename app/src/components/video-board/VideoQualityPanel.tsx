@@ -48,26 +48,28 @@ type Props = {
   editing?: boolean;
   onDubCandidate?: (resultId: string) => void;
   clips?: VideoEditClip[];
+  /** 从“更多”里点开的，不用再点一次展开。 */
+  expanded?: boolean;
 };
 type Option = Result & { cardId: string; group?: Group };
 const input = "rounded-md border bg-background p-2 min-w-0 max-w-full";
 const phase: Record<string, string> = {
   QUEUED: "排队中",
-  WAITING: "等待前驱",
+  WAITING: "等上一段",
   PROCESSING: "生成中",
-  COMPLETED: "已生成",
-  FAILED: "生成失败",
-  UNKNOWN: "生成待核对",
+  COMPLETED: "拍好了",
+  FAILED: "没拍成",
+  UNKNOWN: "结果没收到",
 };
 const time = (n: number) => (n / 1000).toFixed(2) + " 秒";
 const pending = (r?: QualityReview) =>
   r?.status === "queued" || r?.status === "running";
 function label(r?: QualityReview) {
-  if (!r) return "未审片";
-  if (r.status === "failed") return "检测失败";
-  if (pending(r)) return "正在检测";
-  if (r.decision) return r.decision.approved ? "已通过" : "需修复";
-  return r.report && reviewBlocked(r.report) ? "有阻断问题" : "待人工核对";
+  if (!r) return "没检查";
+  if (r.status === "failed") return "没检查成";
+  if (pending(r)) return "正在检查";
+  if (r.decision) return r.decision.approved ? "已通过" : "要改";
+  return r.report && reviewBlocked(r.report) ? "有问题，用不了" : "还没核对";
 }
 async function send(url: string, payload?: unknown) {
   const res = await fetch(
@@ -99,8 +101,9 @@ export function VideoQualityPanel({
   editing,
   onDubCandidate,
   clips,
+  expanded,
 }: Props) {
-  const [open, setOpen] = useState(!!onEdit);
+  const [open, setOpen] = useState(!!onEdit || !!expanded);
   const [id, select] = useState("");
   const [compareId, setCompareId] = useState("");
   const [data, setData] = useState<QualityData>();
@@ -234,7 +237,7 @@ export function VideoQualityPanel({
   const blocked =
     disabledReason ||
     (current && active?.group && current.version !== active.group.cardVersion
-      ? "候选对应旧版分镜，请核对版本。"
+      ? "这一条是按旧分镜拍的。"
       : "");
   const submitting = !!busy;
   function patch(changes: Partial<typeof draft>) {
@@ -273,7 +276,7 @@ export function VideoQualityPanel({
       }
       message(success);
     } catch (e) {
-      message((e as Error).message + " 请刷新记录核对后再操作。");
+      message((e as Error).message + " 请点“刷新”再看。");
       if (route === "generate") void onChange?.().catch(() => {});
     } finally {
       await refresh();
@@ -336,11 +339,11 @@ export function VideoQualityPanel({
         onClick={() => setOpen(!open)}
       >
         <strong>
-          {clips ? "导入视频审片" : "全局质量面板"} · {items.length} 个片段
+          {clips ? "核对传上来的视频" : "逐项核对"} · {items.length} 个片段
         </strong>
         <span className="text-muted-foreground">
           {continuity.length ? `${continuity.length} 处连戏待核对 · ` : ""}
-          {open ? "收起" : "展开审片与修复"}
+          {open ? "收起" : "展开核对"}
         </span>
       </button>
       {open && (
@@ -357,13 +360,13 @@ export function VideoQualityPanel({
                   await onChange?.();
                   await refresh();
                 } catch {
-                  message("生成记录读取失败，请稍后重试");
+                  message("没读到拍摄记录，请稍后重试");
                 } finally {
                   setBusy("");
                 }
               }}
             >
-              {busy === "refresh" ? "正在刷新记录…" : "刷新记录"}
+              {busy === "refresh" ? "正在刷新…" : "刷新"}
             </Button>
             {data?.evidence?.version && (
               <span>拍摄依据 · 分镜 v{data.evidence.version}</span>
@@ -393,7 +396,7 @@ export function VideoQualityPanel({
                   "/editor/" + encodeURIComponent(projectId) + "/video-edit"
                 }
               >
-                去剪辑台合成整集
+                去剪辑
               </a>
             )}
             {!clips && data?.undo && (
@@ -411,11 +414,11 @@ export function VideoQualityPanel({
                       adoptionId: data.undo,
                       expectedTimelineVersion: data.timelineVersion,
                     },
-                    "已恢复上次采用前的时间线。"
+                    "剪辑已经回到上次放进去之前。"
                   )
                 }
               >
-                {busy === "undo" ? "正在回滚…" : "回滚上次采用"}
+                {busy === "undo" ? "正在撤回…" : "撤回上次放进剪辑的"}
               </Button>
             )}
           </div>
@@ -434,7 +437,7 @@ export function VideoQualityPanel({
               {error}
             </p>
           )}
-          {!data && !error && <p role="status">正在读取审核记录…</p>}
+          {!data && !error && <p role="status">正在读取…</p>}
           {data && (
             <div className="max-h-60 overflow-y-auto rounded-md border">
               {items.map((card, i) => {
@@ -497,7 +500,7 @@ export function VideoQualityPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <strong className="break-all">{title}</strong>
                 <select
-                  aria-label="审看片段版本"
+                  aria-label="看哪一条"
                   className={input}
                   disabled={submitting}
                   value={active.id}
@@ -510,15 +513,13 @@ export function VideoQualityPanel({
                     .filter((v) => v.cardId === active.cardId)
                     .map((v, i) => (
                       <option key={v.id} value={v.id}>
-                        {clips
-                          ? "导入原片"
-                          : `分镜 v${v.group?.cardVersion} · 候选 ${i + 1}`}{" "}
+                        {clips ? "传上来的原片" : `第 ${i + 1} 条`}{" "}
                         {v.group?.repair
                           ? "修复版 " + v.group.repair.round
                           : ""}{" "}
                         {phase[v.status]}{" "}
                         {data.clips.some((c) => c.resultId === v.id)
-                          ? "· 已采用"
+                          ? "· 已放进剪辑"
                           : ""}
                       </option>
                     ))}
@@ -531,13 +532,13 @@ export function VideoQualityPanel({
                       v.id !== active.id
                   ).length > 0 && (
                     <select
-                      aria-label="对比候选视频"
+                      aria-label="和哪一条对比"
                       className={input}
                       disabled={submitting}
                       value={compareId}
                       onChange={(e) => setCompareId(e.target.value)}
                     >
-                      <option value="">选择另一候选对比</option>
+                      <option value="">和另一条对比</option>
                       {versions
                         .filter(
                           (v) =>
@@ -547,7 +548,7 @@ export function VideoQualityPanel({
                         )
                         .map((v, i) => (
                           <option key={v.id} value={v.id}>
-                            候选 {i + 1}
+                            另一条 {i + 1}
                           </option>
                         ))}
                     </select>
@@ -568,15 +569,15 @@ export function VideoQualityPanel({
                         kind: clips ? "import" : "candidate",
                         targetId: active.id,
                       },
-                      "已交给后台检测，结果会自动更新。"
+                      "正在检查，查完自动显示。"
                     )
                   }
                 >
                   {busy === "inspect" || pending(review)
-                    ? "正在检测视频…"
+                    ? "正在检查…"
                     : review
-                      ? "新建复审"
-                      : "检测原片"}
+                      ? "再查一遍"
+                      : "自动检查"}
                 </Button>
               </div>
               {notice && (
@@ -594,13 +595,13 @@ export function VideoQualityPanel({
                     >
                       <div>
                         <p className="text-muted-foreground mb-1 text-xs">
-                          {compareId ? "候选 A" : "当前候选"}
+                          {compareId ? "这一条" : "这一条"}
                         </p>
                         <video
                           key={active.id}
                           ref={player}
                           src={active.videoUrl}
-                          aria-label={compareId ? "对比候选 A" : "审片播放器"}
+                          aria-label={compareId ? "对比的第一条" : "核对播放器"}
                           className="max-h-96 w-full rounded bg-black"
                           controls
                           playsInline
@@ -611,7 +612,7 @@ export function VideoQualityPanel({
                         versions.find((v) => v.id === compareId)?.videoUrl && (
                           <div>
                             <p className="text-muted-foreground mb-1 text-xs">
-                              候选 B · 仅供对比
+                              另一条，只用来对比
                             </p>
                             <video
                               key={compareId}
@@ -619,7 +620,7 @@ export function VideoQualityPanel({
                                 versions.find((v) => v.id === compareId)!
                                   .videoUrl
                               }
-                              aria-label="对比候选 B"
+                              aria-label="对比的第二条"
                               className="max-h-96 w-full rounded bg-black"
                               controls
                               playsInline
@@ -631,36 +632,34 @@ export function VideoQualityPanel({
                     {report.directorReview && (
                       <div className="space-y-1 rounded border p-3 text-sm">
                         <strong>
-                          导演看片 ·{" "}
+                          自动检查 ·{" "}
                           {
                             {
-                              passed: "画面通过",
+                              passed: "画面没问题",
                               failed: "画面有问题",
-                              uncertain: "待复核",
-                              not_run: "未执行",
+                              uncertain: "拿不准",
+                              not_run: "没检查",
                             }[report.directorReview.status]
                           }
                         </strong>
                         <p>{report.directorReview.note}</p>
                         {report.reusedReview && (
-                          <p>
-                            原片和拍摄输入未变，已沿用上次看片意见，没有再次调用模型。
-                          </p>
+                          <p>片子没变，用的是上次的检查结果。</p>
                         )}
                         {report.directorReview.intent && (
                           <p>
-                            本镜意图 ·{" "}
+                            想拍的意思 ·{" "}
                             {
                               {
-                                passed: "画面有对应证据",
-                                failed: "画面未体现意图",
-                                uncertain: "请对照意图卡复核",
+                                passed: "画面里看得到",
+                                failed: "画面里没拍出来",
+                                uncertain: "拿不准，请自己看",
                               }[report.directorReview.intent]
                             }
                           </p>
                         )}
                         {report.directorReview.speaker === "uncertain" && (
-                          <p>嘴部活动证据不足，请听审原声。</p>
+                          <p>看不清谁在说话，请自己听一遍。</p>
                         )}
                         {report.directorReview.mouthEvidence?.map((e, i) => (
                           <button
@@ -671,8 +670,8 @@ export function VideoQualityPanel({
                           >
                             {time(e.atMs)} 应为{e.expected ?? "画外声"}，
                             {e.status === "uncertain"
-                              ? "嘴部活动待核对"
-                              : "观测到" +
+                              ? "看不清有没有动嘴"
+                              : "看到" +
                                 (e.observed
                                   .filter((x) => x.moving)
                                   .map((x) => x.name)
@@ -686,25 +685,24 @@ export function VideoQualityPanel({
                             className="min-h-10 underline"
                             onClick={() => show(report.directorReview!.atMs!)}
                           >
-                            查看 {time(report.directorReview.atMs)} 证据帧
+                            查看 {time(report.directorReview.atMs)} 的画面
                           </button>
                         )}
                         {report.directorReview.speech && (
                           <p>
                             {
                               {
-                                matched:
-                                  "识别对白与原文一致，请复核说话人和口型。",
+                                matched: "台词和剧本一致，口型请自己看一眼。",
                                 different:
-                                  "对白与原文不同，建议保留画面并核对配音。",
-                                not_required: "本段无需核对对白。",
-                                not_run: "未能核对对白，请听审原声。",
+                                  "台词和剧本不一样，可以留画面、重新配音。",
+                                not_required: "这一段没有台词。",
+                                not_run: "没能核对台词，请自己听一遍。",
                               }[report.directorReview.speech]
                             }
                           </p>
                         )}
                         <p className="text-muted-foreground">
-                          自动意见供参考，确认候选仍以你的审片决定为准。
+                          自动检查只是参考，用不用由你定。
                         </p>
                       </div>
                     )}
@@ -717,7 +715,7 @@ export function VideoQualityPanel({
                             key={ms}
                             onClick={() => show(ms)}
                           >
-                            查看 {time(ms)} 采样帧
+                            查看 {time(ms)} 的画面
                           </button>
                         ))}
                       </div>
@@ -744,9 +742,9 @@ export function VideoQualityPanel({
                             "&atMs=" +
                             frame.at
                           }
-                          alt="该时刻无法取帧，请换一个位置重试"
+                          alt="这一刻取不到画面，请换个位置"
                         />
-                        查看 {time(frame.at)} 证据原图
+                        查看 {time(frame.at)} 的原图
                       </a>
                     )}
                     <div>
@@ -780,7 +778,7 @@ export function VideoQualityPanel({
                         : "未评分"}
                     </b>
                     <p className="text-muted-foreground">
-                      技术检测无法确认身份、对白逐字准确性和口型。逐项核对后按通过项计分，技术阻断问题须另行解决。
+                      机器看不准人像不像、台词对不对。想仔细核对，就在下面一项项打勾。
                     </p>
                     {findings.map((f, i) => (
                       <div key={i} className="space-y-1 rounded-md border p-3">
@@ -790,16 +788,16 @@ export function VideoQualityPanel({
                           onClick={() => show(f.startMs)}
                         >
                           #{i + 1} · {f.severity} · {time(f.startMs)} –{" "}
-                          {time(f.endMs)} · 定位画面
+                          {time(f.endMs)} · 看画面
                         </button>
                         <p>{f.description}</p>
                         <p>
                           {f.suggestion} ·{" "}
                           {f.needsRegeneration === null
-                            ? "需判断是否重拍"
+                            ? "看看要不要重拍"
                             : f.needsRegeneration
                               ? "建议重拍"
-                              : "可先后期处理"}
+                              : "剪辑时能修"}
                         </p>
                       </div>
                     ))}
@@ -812,9 +810,7 @@ export function VideoQualityPanel({
                         disabled={submitting || !!error}
                         className="min-w-0 space-y-3 rounded-md border p-3"
                       >
-                        <legend className="font-medium">
-                          逐镜实测与连戏核对
-                        </legend>
+                        <legend className="font-medium">逐个镜头核对</legend>
                         <p>
                           计划 {(report.plan.durationMs / 1000).toFixed(3)}{" "}
                           秒，实测 {Math.round(report.duration * 1000) / 1000}{" "}
@@ -1037,7 +1033,7 @@ export function VideoQualityPanel({
                             </Button>
                           )}
                           <label className="flex items-center gap-2">
-                            证据秒数
+                            第几秒
                             <input
                               type="number"
                               className={input + " w-24"}
@@ -1058,11 +1054,11 @@ export function VideoQualityPanel({
                               )
                             }
                           >
-                            记录当前帧
+                            用现在播到的位置
                           </button>
                           <textarea
                             className={input + " sm:col-span-2"}
-                            placeholder="填写具体表现、判断依据和修正要求"
+                            placeholder="哪里好、哪里要改"
                             maxLength={500}
                             value={draft.note}
                             onChange={(e) => patch({ note: e.target.value })}

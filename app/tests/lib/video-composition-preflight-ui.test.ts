@@ -8,7 +8,7 @@ import {
 
 describe("video composition preflight labels", () => {
   it("maps persisted statuses to actionable Chinese labels", () => {
-    expect(preflightStatusLabel("READY_FOR_PREVIEW")).toBe("可预览");
+    expect(preflightStatusLabel("READY_FOR_PREVIEW")).toBe("可以看");
     expect(preflightStatusLabel("PREFLIGHT_BLOCKED")).toBe("需要处理");
     expect(preflightStatusLabel("UNKNOWN")).toBe("待核对");
   });
@@ -43,7 +43,7 @@ describe("video composition preflight labels", () => {
         onLocate: () => {},
       })
     );
-    expect(html).toContain("1 张卡有写法提醒，不影响提交");
+    expect(html).toContain("1 段有写法提醒，不影响拍");
     expect(html).toContain("写法一");
     expect(html).not.toContain("出门");
     expect(html).toContain("通过基础输入预检");

@@ -194,14 +194,14 @@ export function JimengCanvasPanel({
       </p>
       <p role="status" className={blocked.length ? "text-destructive" : ""}>
         {!check.clips.length
-          ? "还没有视频卡片。"
+          ? "还没有片段。"
           : blocked.length
             ? `${check.clips.length} 段里有 ${blocked.length} 段需要先处理。`
             : `${check.clips.length} 段的素材和时长都已核对。`}
       </p>
       {dirty && (
         <p className="text-muted-foreground text-xs">
-          这里用的是已保存的版本，请先保存画板再导入。
+          还有改动没保存，保存好再导入。
         </p>
       )}
       {progress && (
@@ -260,7 +260,7 @@ export function JimengCanvasPanel({
             {collecting ? `正在取回 ${collecting}` : "取回视频"}
           </Button>
           <p className="text-muted-foreground text-xs">
-            在即梦生成好一条就能取一条，排队中的下次再取。只下载，不重新生成，不扣积分。取回后在视频画板里审片和采用。
+            在即梦生成好一条就能取一条，排队中的下次再取。只下载，不重新生成，不扣积分。取回后在这里看，满意就点“就用这条”。
           </p>
           {imported.some((clip) => clip.video !== "unchecked") && (
             <ul

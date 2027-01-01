@@ -812,7 +812,7 @@ describe("视频画板真实PG生成契约，供应商模拟", () => {
       parent,
       { ...parent, id: "second", predecessorCardId: parent.id, references },
     ]);
-    await expect(submit(["first", "second"])).rejects.toThrow("移除 1 张图片");
+    await expect(submit(["first", "second"])).rejects.toThrow("请去掉 1 张");
     expect(await balance()).toBe(1000);
     expect(
       (await listVideoBoardGenerations(userId, projectId)).groups

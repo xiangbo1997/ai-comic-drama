@@ -4,11 +4,11 @@ import { MuseV2PreviewPanel } from "./MuseV2PreviewPanel";
 
 const statusLabels: Record<string, string> = {
   READY: "可继续",
-  READY_FOR_PREVIEW: "可预览",
+  READY_FOR_PREVIEW: "可以看",
   BLOCKED: "需要处理",
   PREFLIGHT_BLOCKED: "需要处理",
-  UNKNOWN: "待核对",
-  STALE: "已过期",
+  UNKNOWN: "没收到结果",
+  STALE: "内容改过",
   PROCESSING: "处理中",
 };
 
@@ -17,7 +17,7 @@ export function preflightStatusLabel(status: string) {
 }
 
 function credits(value: number | null | undefined) {
-  return value == null ? "积分待核对" : value + " 积分";
+  return value == null ? "积分未知" : value + " 积分";
 }
 
 export function VideoCompositionPreflightPanel({
@@ -46,17 +46,16 @@ export function VideoCompositionPreflightPanel({
         </p>
       </div>
       <dl className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-        <Metric label="镜头" value={summary.shots} />
-        <Metric label="可生成" value={summary.ready} />
-        <Metric label="已完成" value={summary.completed} />
-        <Metric label="待核对" value={summary.unknown} />
-        <Metric label="已过期" value={summary.stale} />
+        <Metric label="片段" value={summary.shots} />
+        <Metric label="能拍" value={summary.ready} />
+        <Metric label="拍好了" value={summary.completed} />
+        <Metric label="没收到结果" value={summary.unknown} />
+        <Metric label="内容改过" value={summary.stale} />
       </dl>
       {cards.length > 0 && (
         <details>
           <summary className="cursor-pointer py-1">
-            全部镜头按当前候选数重新生成一次，预计{" "}
-            {credits(summary.estimatedCredits)}
+            全部重拍一遍，大约 {credits(summary.estimatedCredits)}
           </summary>
           <ul className="mt-2 max-h-48 space-y-1 overflow-auto text-xs">
             {cards.map((card, index) => (
@@ -65,7 +64,7 @@ export function VideoCompositionPreflightPanel({
                 className="flex items-baseline justify-between gap-2"
               >
                 <span className="break-all">
-                  {index + 1} · {card.title || "未命名镜头"}
+                  {index + 1} · {card.title || "没起名"}
                 </span>
                 <span className="shrink-0">
                   {credits(preflight.estimatedCreditsByShot?.[card.id])}
@@ -100,7 +99,7 @@ export function VideoCompositionPreflightPanel({
                       className="text-primary min-h-9 underline"
                       onClick={() => onLocate(id)}
                     >
-                      定位镜头卡
+                      去这一段
                     </button>
                   )}
                 </li>
@@ -110,7 +109,7 @@ export function VideoCompositionPreflightPanel({
         </div>
       ) : (
         <p role="status" className="text-primary">
-          已保存的画板通过基础输入预检。
+          都没问题，可以拍。
         </p>
       )}
       {noted.length > 0 && (
@@ -119,7 +118,7 @@ export function VideoCompositionPreflightPanel({
           className="space-y-2 rounded border border-amber-500/40 bg-amber-500/5 p-3"
         >
           <summary className="cursor-pointer font-medium">
-            {noted.length} 张卡有写法提醒，不影响提交
+            {noted.length} 段有写法提醒，不影响拍
           </summary>
           <ul className="mt-2 max-h-64 space-y-2 overflow-auto">
             {noted.map((card) => (
@@ -128,7 +127,7 @@ export function VideoCompositionPreflightPanel({
                 className="flex flex-wrap items-start justify-between gap-2"
               >
                 <div className="min-w-0 flex-1 break-words">
-                  <p>{card.title || "未命名镜头"}</p>
+                  <p>{card.title || "没起名"}</p>
                   {card.wordingNotes!.map((note) => (
                     <p key={note} className="text-muted-foreground text-xs">
                       {note}
@@ -141,7 +140,7 @@ export function VideoCompositionPreflightPanel({
                     className="text-primary min-h-9 underline"
                     onClick={() => onLocate(card.id)}
                   >
-                    定位镜头卡
+                    去这一段
                   </button>
                 )}
               </li>

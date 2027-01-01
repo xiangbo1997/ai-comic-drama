@@ -292,9 +292,7 @@ export function VideoBoardWorkspace({
           if (!current || receipt.status === "PROCESSING") return;
           if (receipt.status === "UNKNOWN") {
             setOptimizationUnknown(true);
-            setError(
-              receipt.error || "优化结果待核对，请核对原模型通道，勿重复提交。"
-            );
+            setError(receipt.error || "改写结果没收到，请稍后再看。");
             return;
           }
           if (receipt.status === "COMPLETED" && receipt.prompt) {
@@ -305,8 +303,7 @@ export function VideoBoardWorkspace({
               direction: optimizationOperation.direction,
               candidate: receipt.prompt,
             });
-          } else
-            setError(receipt.error || "优化未完成，原文已保留，请核对原请求。");
+          } else setError(receipt.error || "没改成，原来的文字还在。");
           setOptimizing(null);
           setOptimizationUnknown(false);
           setOptimizationOperation(null);
@@ -314,7 +311,7 @@ export function VideoBoardWorkspace({
         })
         .catch((cause) => {
           if (current)
-            setError(cause.message + "；正在读取原优化请求，原稿已保留。");
+            setError(cause.message + "；正在重新读取，原来的文字还在。");
         });
     }, 2500);
     return () => {
@@ -740,7 +737,7 @@ export function VideoBoardWorkspace({
       const start = card.predecessorCardId
         ? "，含前卡尾帧"
         : card.startImageReferenceId
-          ? "，含起画图"
+          ? "，含开场画面"
           : "";
       return {
         limit,
@@ -1006,9 +1003,7 @@ export function VideoBoardWorkspace({
       setUploads((previous) => ({
         ...previous,
         [card.id]: {
-          message: imageLayout
-            ? "正在上传四栏视频角色参考图…"
-            : `正在上传 ${file.name}…`,
+          message: imageLayout ? "正在上传人物拼图…" : `正在上传 ${file.name}…`,
           imageLayout,
         },
       }));
@@ -1248,7 +1243,7 @@ export function VideoBoardWorkspace({
               key={item.version}
               className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm"
             >
-              <span>{new Date(item.createdAt).toLocaleString()}</span>
+              <span>{new Date(item.createdAt).toLocaleString("zh-CN")}</span>
               <Button
                 size="sm"
                 variant="outline"
@@ -1271,6 +1266,7 @@ export function VideoBoardWorkspace({
         cards={document.cards}
         groups={groups}
         version={board.version}
+        expanded
         panelRef={reviewPanel}
         onEdit={onEdit}
         editing={editing}
@@ -1418,7 +1414,7 @@ export function VideoBoardWorkspace({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex min-w-0 basis-full items-center gap-2 sm:flex-1 sm:basis-auto">
               <input
-                aria-label={`卡片 ${index + 1} 名称`}
+                aria-label={`第 ${index + 1} 段名称`}
                 value={card.title}
                 onChange={(event) =>
                   patchCard(card.id, { title: event.target.value })
@@ -1444,14 +1440,14 @@ export function VideoBoardWorkspace({
                 下移
               </Button>
               <Button size="sm" variant="ghost" onClick={() => copyCard(card)}>
-                复制卡片
+                复制这一段
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => removeCard(card)}
               >
-                移除卡片
+                去掉这一段
               </Button>
             </div>
           </div>
@@ -1509,10 +1505,10 @@ export function VideoBoardWorkspace({
                             : { ...c, videoConfigId: card.videoConfigId }
                         ),
                       });
-                      setNotice("已为未选模型的片段设置相同视频模型。");
+                      setNotice("没选模型的段都用上了。");
                     }}
                   >
-                    将此模型用于未选模型的片段
+                    别的段也用这个模型
                   </Button>
                 )}
             </div>
@@ -1616,23 +1612,23 @@ export function VideoBoardWorkspace({
       optimize: (
         <>
           <details className="border-border rounded border p-3">
-            <summary className="cursor-pointer text-sm">AI 提示词优化</summary>
+            <summary className="cursor-pointer text-sm">让 AI 帮忙改写</summary>
             <div className="mt-3 space-y-3">
               <ModelSelector
                 category="LLM"
                 value={optimizationConfig}
                 onChange={(id) => setOptimizationConfig(id)}
-                placeholder="选择文字模型"
+                placeholder="选文字模型"
               />
               <label className="block text-sm">
-                优化要求
+                想怎么改
                 <input
-                  aria-label="提示词优化要求"
+                  aria-label="想怎么改"
                   value={optimizationInstruction}
                   onChange={(event) =>
                     setOptimizationInstruction(event.target.value)
                   }
-                  placeholder="例如：保留台词与站位，明确动作衔接"
+                  placeholder="比如：台词别动，动作写细一点"
                   className="bg-background mt-1 min-h-10 w-full rounded border p-2"
                 />
               </label>
@@ -1643,12 +1639,12 @@ export function VideoBoardWorkspace({
               >
                 {optimizing === card.id
                   ? optimizationUnknown
-                    ? "优化结果待核对原通道"
-                    : "正在优化本卡提示词…"
-                  : "生成本卡优化候选"}
+                    ? "结果没收到，请核对"
+                    : "正在改写…"
+                  : "改写一版看看"}
               </Button>
               <p className="text-muted-foreground text-xs">
-                结果与原稿并列，采用后才改写当前正文；生成失败保留原文。
+                改好放在旁边给你比，点了采用才会换。
               </p>
             </div>
           </details>
@@ -1658,20 +1654,20 @@ export function VideoBoardWorkspace({
         <>
           {structure?.cardId === card.id && (
             <section
-              aria-label="提示词候选比较"
+              aria-label="改写前后对比"
               className="border-primary/40 space-y-3 rounded border p-3"
             >
               <div className="grid gap-3 md:grid-cols-2">
                 <div>
-                  <h3 className="mb-2 text-sm">当前原文</h3>
+                  <h3 className="mb-2 text-sm">原来的</h3>
                   <pre className="bg-background max-h-96 overflow-auto rounded p-3 text-sm break-words whitespace-pre-wrap">
                     {structure.original}
                   </pre>
                 </div>
                 <label className="text-sm">
-                  待采用候选
+                  改写的
                   <textarea
-                    aria-label="待采用提示词候选"
+                    aria-label="改写的文字"
                     className="bg-background mt-2 min-h-64 w-full rounded border p-3"
                     value={structure.candidate}
                     onChange={(event) =>
@@ -1685,7 +1681,7 @@ export function VideoBoardWorkspace({
               </div>
               {staleDirection && (
                 <p role="alert" className="text-destructive text-sm">
-                  导演设置已变化，请核对本镜参考图并重新生成优化候选。
+                  站位或图刚改过，请重新改写一版。
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
@@ -1693,17 +1689,17 @@ export function VideoBoardWorkspace({
                   disabled={staleDirection}
                   onClick={() => {
                     if (card.prompt !== structure.original) {
-                      setError("正文在编辑候选期间已变化，请重新打开比较。");
+                      setError("原文刚才又改了，请重新改写。");
                       return;
                     }
                     patchCard(card.id, { prompt: structure.candidate });
                     setStructure(null);
                   }}
                 >
-                  采用候选为当前正文
+                  用改写的
                 </Button>
                 <Button variant="ghost" onClick={() => setStructure(null)}>
-                  保留原文
+                  还用原来的
                 </Button>
               </div>
             </section>
@@ -1714,13 +1710,13 @@ export function VideoBoardWorkspace({
         <>
           <details className="border-border rounded-lg border p-3">
             <summary className="cursor-pointer text-sm">
-              本卡设置、空间锚点与故事版
+              开场画面和接着上一段拍
             </summary>
             <div className="mt-3 space-y-3">
               <label className="block text-sm">
-                起画图
+                开场画面
                 <select
-                  aria-label="起画图"
+                  aria-label="开场画面"
                   value={card.startImageReferenceId ?? ""}
                   onChange={(event) =>
                     patchCard(card.id, {
@@ -1729,7 +1725,7 @@ export function VideoBoardWorkspace({
                   }
                   className="bg-background mt-1 min-h-10 w-full rounded border p-2"
                 >
-                  <option value="">按参考素材构图（Muse / 即梦 / H3）</option>
+                  <option value="">不指定，让模型照参考图来</option>
                   {card.references
                     .filter(
                       (reference) =>
@@ -1744,9 +1740,9 @@ export function VideoBoardWorkspace({
                 </select>
               </label>
               <label className="block text-sm">
-                前卡尾帧衔接
+                接着哪一段的最后一帧拍
                 <select
-                  aria-label="前卡尾帧衔接"
+                  aria-label="接着哪一段的最后一帧拍"
                   value={card.predecessorCardId ?? ""}
                   onChange={(event) =>
                     patchCard(card.id, {
@@ -1755,7 +1751,7 @@ export function VideoBoardWorkspace({
                   }
                   className="bg-background mt-1 min-h-10 w-full rounded border p-2"
                 >
-                  <option value="">不使用前卡尾帧</option>
+                  <option value="">不接</option>
                   {document.cards.slice(0, index).map((previous) => (
                     <option key={previous.id} value={previous.id}>
                       {previous.title}
@@ -1784,7 +1780,7 @@ export function VideoBoardWorkspace({
         <>
           <details className="border-border rounded-lg border p-3">
             <summary className="cursor-pointer text-sm">
-              核对提交图片和提示词
+              看看会发给模型什么
             </summary>
             <RequestPreview
               card={card}
@@ -1798,29 +1794,29 @@ export function VideoBoardWorkspace({
       ),
       record: (
         <>
-          {history.map((group) => (
+          {history.map((group, position) => (
             <section
               key={group.id}
               className="border-border space-y-3 rounded-lg border p-3"
             >
               <h3 className="text-sm">
-                生成历史 · 输入版本 {group.cardVersion} ·{" "}
+                第 {history.length - position} 次拍 ·{" "}
                 {group.status === "COMPLETED"
-                  ? "视频完成"
+                  ? "拍好了"
                   : group.status === "FAILED"
-                    ? "生成失败"
+                    ? "没拍成"
                     : activeStatus(group.status)
-                      ? "后台处理中"
-                      : group.status}
+                      ? "正在拍"
+                      : "没收到结果"}
               </h3>
               {group.startCheck && (
                 <p>
-                  起始画面 ·{" "}
+                  开场画面 ·{" "}
                   {
                     {
                       passed: "已核对",
                       failed: "未通过，请调整参考图",
-                      uncertain: "证据不足，请核对参考图和模型配置",
+                      uncertain: "没看准，请自己看一眼",
                     }[group.startCheck]
                   }
                 </p>
@@ -1828,7 +1824,7 @@ export function VideoBoardWorkspace({
               {!!group.preparation?.length && (
                 <details className="border-border rounded border p-3 text-sm">
                   <summary>
-                    查看导演补齐依据（{group.preparation.length} 项）
+                    看看导演补了什么（{group.preparation.length} 项）
                   </summary>
                   {group.preparation.map((change, i) => (
                     <p key={i}>
@@ -1840,11 +1836,10 @@ export function VideoBoardWorkspace({
               {group.compiledPrompt && (
                 <details className="border-border rounded border p-3">
                   <summary className="cursor-pointer text-sm">
-                    查看本次提交提示词快照
+                    看看这次发给模型的文字
                   </summary>
                   <p className="text-muted-foreground mt-2 text-xs">
-                    当前卡片编辑不会改变此历史输入。Muse 声音参考以本次 @Audio
-                    标记为准。
+                    这是当时发出去的，之后再改不影响它。
                   </p>
                   <pre className="bg-background mt-2 max-h-80 overflow-auto rounded p-3 text-sm break-words whitespace-pre-wrap">
                     {group.promptReceipt?.submitted ?? group.compiledPrompt}
@@ -1852,10 +1847,10 @@ export function VideoBoardWorkspace({
                   {group.promptReceipt && (
                     <p className="text-xs break-words whitespace-pre-wrap">
                       {group.promptReceipt.gateway
-                        ? "网关最终提示词 · " + group.promptReceipt.gateway
+                        ? "模型那边实际用的：" + group.promptReceipt.gateway
                         : group.promptReceipt.gatewayHash
-                          ? "网关返回的长文本已保存摘要。"
-                          : "网关没有回传最终提示词，以上为应用发送的正文。"}
+                          ? "模型那边改写过，文字太长没存全。"
+                          : ""}
                     </p>
                   )}
                 </details>
@@ -1868,7 +1863,7 @@ export function VideoBoardWorkspace({
                       controls
                       playsInline
                       preload="metadata"
-                      aria-label="卡片视频结果"
+                      aria-label="拍好的视频"
                       className="mx-auto max-h-[60vh] w-full rounded bg-black"
                     />
                   )}
@@ -1878,21 +1873,20 @@ export function VideoBoardWorkspace({
                         {result.duration
                           ? `实测 ${result.duration} 秒${group.targetSeconds ? " / 计划 " + group.targetSeconds + " 秒" : ""} · `
                           : ""}
-                        视频可下载
                       </span>
                       <Button
                         size="sm"
                         variant="outline"
                         onClick={() => inspect(result.id)}
                       >
-                        审片与修复
+                        逐项核对和修
                       </Button>
                       <a
                         href={`/api/video-board-results/${encodeURIComponent(result.id)}/content?download=1`}
                         download
                         className="text-primary min-h-10 px-2 py-2 underline"
                       >
-                        下载这个结果
+                        下载这一条
                       </a>
                     </div>
                   )}
@@ -1909,7 +1903,7 @@ export function VideoBoardWorkspace({
                     )}
                   {result.status === "FAILED" && group.retryIssue && (
                     <p role="status" className="text-destructive text-sm">
-                      原候选无法重试。{group.retryIssue} 请调整本卡后重新生成。
+                      这一条没法按原样再试。{group.retryIssue}
                     </p>
                   )}
                   {result.status === "FAILED" && !group.retryIssue && (
@@ -1922,8 +1916,8 @@ export function VideoBoardWorkspace({
                         onClick={() => retryCandidate(result.id)}
                       >
                         {retrying === result.id
-                          ? "正在重试这个候选…"
-                          : "重试这个失败候选"}
+                          ? "正在再试…"
+                          : "按原样再试一次"}
                       </Button>
                       {museAccountBlocked(result.error) && (
                         <Button
@@ -1955,15 +1949,13 @@ export function VideoBoardWorkspace({
                             .finally(() => setResuming(null));
                         }}
                       >
-                        {resuming === result.id
-                          ? "正在查询原任务…"
-                          : "继续查询原供应商任务"}
+                        {resuming === result.id ? "正在查…" : "查一下拍好没有"}
                       </Button>
                     )}
                   {result.status === "UNKNOWN" &&
                     result.canResume === false && (
                       <p className="text-primary text-sm">
-                        没有拿到供应商的任务编号，无法自动查询，不会重新下单。
+                        没拿到任务编号，查不了。等几分钟还没有，就重拍这一段。
                       </p>
                     )}
                   {result.error && (
@@ -2185,9 +2177,9 @@ function Settings({
       }
     >
       <label className="text-sm">
-        整卡时长（秒）
+        这一段拍几秒
         <input
-          aria-label="整卡时长（秒）"
+          aria-label="这一段拍几秒"
           type="number"
           min={1}
           max={60}
@@ -2215,18 +2207,18 @@ function Settings({
           </div>
           <p className={tier ? "text-muted-foreground" : "text-destructive"}>
             {tier
-              ? `Muse 将请求 ${tier} 秒，成片以实测为准。`
-              : "Muse 单次支持 4–30 秒，请调整时长。"}
+              ? `会按 ${tier} 秒拍，拍出来可能差一点。`
+              : "Muse 一段只能拍 4 到 30 秒，请改一下。"}
           </p>
           <p className="text-muted-foreground">
-            最多 10 个附件，含图片、声音、视频、文档和前卡尾帧。
+            图片、声音、参考视频加起来最多 10 样。
           </p>
         </div>
       )}
       <label className="text-sm">
-        画幅
+        画面比例
         <select
-          aria-label="画幅"
+          aria-label="画面比例"
           value={value.aspectRatio}
           onChange={(event) =>
             onChange({
@@ -2244,9 +2236,9 @@ function Settings({
         </select>
       </label>
       <label className="text-sm">
-        候选数量
+        一次拍几条
         <select
-          aria-label="候选数量"
+          aria-label="一次拍几条"
           value={value.candidateCount ?? 1}
           onChange={(event) =>
             onChange({ candidateCount: Number(event.target.value) })
@@ -2255,7 +2247,7 @@ function Settings({
         >
           {[1, 2, 3, 4].map((count) => (
             <option key={count} value={count}>
-              {count} 个独立任务
+              {count} 条{count > 1 && `，花 ${count} 份积分`}
             </option>
           ))}
         </select>
@@ -2266,7 +2258,9 @@ function Settings({
           category="VIDEO"
           value={id}
           onChange={(id) => onChange({ videoConfigId: id })}
-          placeholder="选择视频模型"
+          placeholder={
+            selected ? `默认：${selected.provider.name}` : "选视频模型"
+          }
         />
       </div>
     </div>
