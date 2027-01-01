@@ -183,6 +183,7 @@ async function source(userId: string, projectId: string, target: Target) {
         shots.length && shots.every((s) => s.cues?.audio?.delivery === "silent")
       ) &&
         /对白|台词|画外音|电话[）)]|[「“]|(?:说|喊|问)[：:]/u.test(prompt));
+    const plan = qualityPlan(result.snapshot.card);
     return {
       result,
       key: result.outputKey!,
@@ -195,7 +196,8 @@ async function source(userId: string, projectId: string, target: Target) {
       dialogue:
         !silentPicture &&
         (speech || result.snapshot.soundStrategy === "post-production"),
-      plan: qualityPlan(result.snapshot.card),
+      plan,
+      plannedShots: plan.shots.length,
     };
   }
   const { project, timeline } = await readVideoEditWorkspace(

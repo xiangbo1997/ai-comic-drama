@@ -7,6 +7,8 @@ export type VideoAuditExpectations = {
   dialogue: boolean;
   aspectRatio: string;
   targetSeconds?: number;
+  /** 本段计划的镜头数，填了才核对切镜。 */
+  plannedShots?: number;
   /** 仅传已确认的本片源时间窗，不使用估算的字幕长度代替台词时刻。 */
   dialogueWindows?: readonly Interval[];
 };
@@ -37,6 +39,8 @@ export type VideoAuditReport = {
     integratedLufs: number | null;
     truePeakDbtp: number | null;
     silenceIntervals: Interval[];
+    /** 按画面变化估计的切镜时间。没有核对时不填，旧报告也没有。 */
+    cutsMs?: number[];
     dialogueCheck: "unverified" | "missing_or_silent" | "not_requested";
     visualCheck: "not_run" | "sampled";
     decodeStatus: "passed" | "failed" | "unknown";
@@ -64,6 +68,8 @@ export type VideoAuditMetadata = {
 
 export const analysisFps = 12;
 export const silenceDb = -45;
+/** 相邻画面差异超过它算切镜。15 条 Muse 试拍中真切镜 ≥0.35，不切 ≤0.12。 */
+export const cutScore = 0.2;
 
 export function newVideoAudit(
   expect: VideoAuditExpectations
@@ -279,6 +285,39 @@ export function checkFrames(report: VideoAuditReport, stderr: string) {
       range
     );
   }
+}
+
+/** 核对切镜次数。画面统计不等于看懂画面，所以只提醒，不阻断。 */
+export function checkCuts(
+  report: VideoAuditReport,
+  stderr: string,
+  planned?: number
+) {
+  if (!planned) return;
+  const cuts: number[] = [];
+  for (const match of stderr.matchAll(
+    /pts_time:([\d.]+)[^\n]*\n[^\n]*lavfi\.scene_score=/gu
+  )) {
+    const at = Math.round(Number(match[1]) * 1000);
+    // 开头的编码波动不算，连着几帧的变化算同一次。
+    if (at >= 300 && at - (cuts.at(-1) ?? -Infinity) >= 300) cuts.push(at);
+  }
+  report.metrics.cutsMs = cuts;
+  const shots = cuts.length + 1;
+  if (shots === planned) return;
+  const where = cuts.length
+    ? "，切在第 " + cuts.map((at) => (at / 1000).toFixed(1)).join("、") + " 秒"
+    : "，没有看到切镜";
+  const less = shots < planned;
+  addFinding(
+    report,
+    less ? "SHOT_MISSING" : "SHOT_EXTRA",
+    less ? "P2" : "P3",
+    `计划 ${planned} 镜，成片约 ${shots} 镜${where}。可能${less ? "漏了" : "多切了"}镜头。`,
+    less
+      ? "对照分镜看漏了哪一镜。用一个连续运镜拍完也算，不一定要重拍。"
+      : "看看是不是闪光或快速摇镜。真的多切了，可在剪辑中去掉。"
+  );
 }
 
 function measure(log: string, pattern: RegExp) {
