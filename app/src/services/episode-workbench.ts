@@ -307,12 +307,9 @@ export async function openEpisodeWorkbench(
           ? originals.flatMap((c) => {
               const prepared = prepareDirectorCard(c);
               preparation.push(...prepared.changes);
-              return museTaskCards(
-                prepared.card,
-                false,
-                process.env.DIRECTOR_SHOOTING_UNITS === "1",
-                process.env.MUSE_DIALOGUE_PAIR === "1"
-              );
+              // 两人一问一答随拍摄单元启用，真实试拍记录见 docs/muse-video-quality-2027-01-01.md。
+              const units = process.env.DIRECTOR_SHOOTING_UNITS === "1";
+              return museTaskCards(prepared.card, false, units, units);
             })
           : originals;
       if (cards.length > 100)

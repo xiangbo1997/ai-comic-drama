@@ -110,8 +110,8 @@ export function MuseVoiceSamples({
         <p className="text-muted-foreground text-xs leading-5">
           {speakers.length} 个说话的角色还没有声音样本：
           {speakers.map((s) => s.name).join("、")}
-          。配上后，Muse
-          会参考同一个嗓音出片。嗓音由模型参考，无法保证完全一致。
+          。样本随卡片交给 Muse
+          参考，但试拍中成片嗓音没有明显靠近样本，建议先给一条试听。声音要统一时用后期配音。
         </p>
       )}
       {!quote && speakers.length > 0 && (
