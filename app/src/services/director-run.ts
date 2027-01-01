@@ -1,3 +1,7 @@
+import {
+  MUSE_ACCOUNT_UNAVAILABLE,
+  museAccountBlocked,
+} from "@/lib/muse2api-settings";
 import type { FilmReview } from "@/lib/director-film";
 import type { ExportVerification } from "@/lib/export-verification";
 import { randomUUID } from "node:crypto";
@@ -47,6 +51,7 @@ type Result = {
   reviewStatus?: string;
   closeUp?: boolean;
   attemptNumber: number;
+  error?: string;
   upstreamTaskId?: string;
   protocol: string;
   duration?: number;
@@ -180,7 +185,7 @@ async function advance(run: Run) {
   ];
   const ordered = await prisma.$queryRaw<
     Result[]
-  >`SELECT g."operationId",g.snapshot->'previousCard' AS "previousCard",g.snapshot->>'parentResultId' AS "parentResultId",to_jsonb(q) review,g.snapshot->>'protocol' protocol,c."upstreamTaskId",c.duration,c."contentHash",c.id,c.status,c.cost,c.charged,c."attemptNumber",g."cardId",g."cardVersion" version,
+  >`SELECT g."operationId",g.snapshot->'previousCard' AS "previousCard",g.snapshot->>'parentResultId' AS "parentResultId",to_jsonb(q) review,g.snapshot->>'protocol' protocol,c."upstreamTaskId",c.duration,c."contentHash",c.id,c.status,c.error,c.cost,c.charged,c."attemptNumber",g."cardId",g."cardVersion" version,
  g.snapshot#>>'{card,direction,shots,0,size}' IN ('近景','特写','大特写') AS "closeUp",
  q.status AS "reviewStatus",q.id AS "reviewId",CASE WHEN q.status='completed' THEN (q.decision->>'approved')::boolean END approved
  FROM "VideoBoardGeneration" g JOIN "VideoBoardCandidate" c ON c."groupId"=g.id
@@ -306,6 +311,19 @@ async function advance(run: Run) {
     }
     return save("unknown", "原订单回执待核对，请续查原任务。未重复下单。");
   }
+  // 固定账号不可用时马上重试也不会成功，换账号会变声，停下由作者决定。
+  const retries = run.budget.retries ?? 1;
+  if (
+    step.action === "failed" &&
+    rows.some((r) => r.status === "FAILED" && museAccountBlocked(r.error)) &&
+    (!consent || (checkpoint.accountStop ?? retries) >= retries)
+  )
+    return save(
+      "failed",
+      MUSE_ACCOUNT_UNAVAILABLE +
+        "已停止自动重试，失败片段的积分会退回。可以等账号恢复后重试，也可以在视频画板的失败片段里选择“换账号继续”，人物声音可能会变。",
+      { accountStop: retries }
+    );
   if (step.action === "failed" && consent) {
     // 失败的费用已退回，用原价再试一次，不占用新的额度。
     const again = rows.filter(
@@ -317,7 +335,9 @@ async function advance(run: Run) {
     )
       return save(
         "wait",
-        `有 ${again.length} 段生成失败，费用已退回，正在自动重试。`
+        `有 ${again.length} 段生成失败，费用已退回，正在自动重试。`,
+        // 作者的一次“接着做”只换来一次重试，账号仍不可用就再停下。
+        { accountStop: retries }
       );
   }
   if (step.action === "failed")
@@ -626,7 +646,9 @@ async function retryFailed(run: Run, rows: Result[]) {
         run.userId,
         run.projectId,
         row.id,
-        "director-retry-" + stableHash([run.id, row.id, row.attemptNumber])
+        "director-retry-" + stableHash([run.id, row.id, row.attemptNumber]),
+        museAccountBlocked(row.error) &&
+          run.budget.switchRetry === (run.budget.retries ?? 1)
       );
     return rows.length > 0;
   } catch (cause) {

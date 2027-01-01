@@ -5,12 +5,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { compileVideoBoardPrompt } from "@/lib/video-board-references";
 import type { AIServiceConfig } from "@/types";
 
-const deps = vi.hoisted(() => ({ fetch: vi.fn(), upload: vi.fn() }));
+const deps = vi.hoisted(() => ({
+  fetch: vi.fn(),
+  upload: vi.fn(),
+  project: vi.fn(),
+}));
 vi.mock("@/lib/url-guard", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/url-guard")>()),
   safeFetch: deps.fetch,
 }));
 vi.mock("@/services/storage", () => ({ uploadFile: deps.upload }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { project: { findUnique: deps.project } },
+}));
 
 import {
   generateMuseVideoToFile,
@@ -22,6 +29,7 @@ import {
   MUSE_ASSISTANT_VIDEO_TIMEOUT_MS,
   MUSE_VIDEO_MODEL,
   MuseTerminalFailure,
+  museAccountBlocked,
 } from "@/lib/muse2api-settings";
 import { testProviderConnectivity } from "@/services/ai/connectivity-test";
 import {
@@ -410,6 +418,123 @@ describe("Muse2API 视频适配", () => {
     // 画板只展示带这些字样的失败原因，并据此退回积分。
     expect(message).toMatch(/图片|参考|配置/u);
     expect(videoBoardFailureStatus(message, true)).toBe("FAILED");
+  });
+
+  it("同一部作品各集带同一个账号标记，默认不换号，作者确认后才允许", async () => {
+    const send = async (
+      projectId: string,
+      first?: string,
+      allowAccountSwitch?: boolean
+    ) => {
+      deps.project.mockResolvedValueOnce({
+        series: first ? { projects: [{ id: first }] } : null,
+      });
+      completeWith({ filename: "one.mp4" });
+      await muse2apiVideo.generateVideo(
+        {
+          imageUrl: firstFrame,
+          prompt: "转身",
+          duration: 5,
+          allowAccountSwitch,
+          storageContext: { userId: "u", projectId },
+        },
+        config
+      );
+      const post = deps.fetch.mock.calls.filter(
+        ([, init]) => init.method === "POST"
+      );
+      return JSON.parse(post.at(-1)![1].body);
+    };
+    const one = await send("ep1");
+    expect(one.affinity_key).toMatch(/^comic-[a-f0-9]{40}$/u);
+    expect(one).not.toHaveProperty("affinity_fallback");
+    // 单集转成系列后，第一集和后面各集都沿用原来的标记。
+    expect((await send("ep1", "ep1")).affinity_key).toBe(one.affinity_key);
+    const second = await send("ep2", "ep1", true);
+    expect(second.affinity_key).toBe(one.affinity_key);
+    expect(second.affinity_fallback).toBe(true);
+    expect((await send("other")).affinity_key).not.toBe(one.affinity_key);
+  });
+
+  it("没有所属作品或续查原任务时不带账号标记", async () => {
+    completeWith({ filename: "one.mp4" });
+    await muse2apiVideo.generateVideo(
+      {
+        imageUrl: firstFrame,
+        prompt: "转身",
+        duration: 5,
+        storageContext: { userId: "u" },
+      },
+      config
+    );
+    expect(JSON.parse(deps.fetch.mock.calls[0][1].body)).not.toHaveProperty(
+      "affinity_key"
+    );
+    expect(deps.project).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    // 以下返回结构来自网关维护方 2027-01-01 的说明。
+    [
+      "创建时返回 503",
+      () => [
+        Response.json(
+          {
+            detail: {
+              error_code: "affinity_account_unavailable",
+              message:
+                "affinity_account_unavailable: 绑定账号视频额度处于冷却中，可重试时间 01-08 00:00",
+              retry_at: 1799366400,
+              retry_at_iso: "2027-01-08T00:00:00Z",
+            },
+          },
+          { status: 503 }
+        ),
+      ],
+      "预计北京时间 1月8日 08:00 以后可以重试",
+    ],
+    [
+      "入队后任务失败",
+      () => [
+        Response.json({ id: "task_123", status: "queued" }),
+        Response.json({
+          status: "failed",
+          error_code: "affinity_account_unavailable",
+          retry_at: 1799366400,
+          retry_at_iso: "2027-01-08T00:00:00Z",
+          error:
+            "affinity_account_unavailable: 绑定账号额度已用完，可重试时间 01-08 00:00",
+        }),
+      ],
+      "预计北京时间 1月8日 08:00 以后可以重试",
+    ],
+    [
+      "没有确定的恢复时间",
+      () => [
+        Response.json({ id: "task_123", status: "queued" }),
+        Response.json({
+          status: "failed",
+          error_code: "affinity_account_unavailable",
+          retry_at: null,
+          retry_at_iso: null,
+          error: "affinity_account_unavailable: 账号 d7b423df7dc7 登录失效",
+        }),
+      ],
+      "登录失效。可以等它恢复后重试，或换账号继续。",
+    ],
+  ])("固定账号不可用：%s", async (_, responses, text) => {
+    for (const response of responses())
+      deps.fetch.mockResolvedValueOnce(response);
+    const failure = (await generateMuseVideoToFile(
+      { prompt: "转身", duration: 5, affinityKey: "comic-1" },
+      config,
+      path
+    ).catch((e: Error) => e)) as Error;
+    expect(failure).toBeInstanceOf(MuseTerminalFailure);
+    expect(museAccountBlocked(failure.message)).toBe(true);
+    expect(failure.message).toContain(text);
+    expect(failure.message).not.toMatch(/d7b423|someone@|affinity_/u);
+    expect(videoBoardFailureStatus(failure.message, false)).toBe("FAILED");
   });
 
   it.each(["edit", "extend"] as const)(

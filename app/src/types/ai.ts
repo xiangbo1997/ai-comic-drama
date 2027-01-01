@@ -120,6 +120,8 @@ export interface VideoGenerationOptions {
   onTaskSubmitted?: (taskId: string) => Promise<void>;
   /** 已有上游任务时只续查/下载，不重新创建。由受信任的服务端设置。 */
   resumeTaskId?: string;
+  /** 作者确认过可以换 Muse 账号继续，仅对这一次提交有效。 */
+  allowAccountSwitch?: boolean;
   /** 画幅；与图像端一致，便于 i2v provider 路由（flow2api/Veo 横/竖屏）。 */
   aspectRatio?: "1:1" | "9:16" | "16:9" | "21:9" | "4:3" | "3:4";
   /** 参考图 URL 列表（R2V 多参考图语义；目前 flow2api-video 使用） */

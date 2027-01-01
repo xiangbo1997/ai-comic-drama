@@ -15,12 +15,14 @@ import {
   MUSE_VIDEO_MODEL,
   museVideoModelForRequest,
   isMuseVideoModel,
+  MUSE_ACCOUNT_UNAVAILABLE,
   MUSE_VIDEO_TIMEOUT_MS,
 } from "@/lib/muse2api-settings";
 import { isPrivateOrReservedIp, safeFetch } from "@/lib/url-guard";
 import { uploadFile } from "@/services/storage";
 import type { AIServiceConfig, VideoGenerationOptions } from "@/types";
 import { throwIfAborted } from "../abort";
+import { museAffinityKey } from "../muse-affinity";
 import type { ProviderRequestOptions, VideoProvider } from "../types";
 import {
   requestSignal,
@@ -33,6 +35,8 @@ type MuseOptions = Omit<VideoGenerationOptions, "imageUrl"> &
   Partial<Pick<VideoGenerationOptions, "imageUrl">> & {
     muse?: MuseTransport;
     shootingUnit?: boolean;
+    /** 同一部作品共用，网关据此固定账号。 */
+    affinityKey?: string;
     onMusePrompt?: (submitted: string, gateway?: string) => void;
   };
 
@@ -142,6 +146,11 @@ function buildPayload(options: MuseOptions, configuredModel?: string) {
       .filter(Boolean)
       .join("\n"),
     images: references.map((url) => ({ url })),
+    // 默认不许换号，只有作者确认过的那一次才带 fallback。
+    ...(options.affinityKey && {
+      affinity_key: options.affinityKey,
+      ...(options.allowAccountSwitch && { affinity_fallback: true }),
+    }),
     ...(options.aspectRatio ? { aspect_ratio: options.aspectRatio } : {}),
     ...(options.duration && options.duration > 0
       ? { duration: museRequestDuration(options.duration) }
@@ -150,8 +159,51 @@ function buildPayload(options: MuseOptions, configuredModel?: string) {
   };
 }
 
+const ACCOUNT_UNAVAILABLE = "affinity_account_unavailable";
+/** 网关的 retry_at 是 UTC 秒，没有确定时间时为 null。给作者看北京时间。 */
+function retryTime(seconds: unknown) {
+  if (typeof seconds !== "number" || !(seconds > 0) || seconds > 1e11)
+    return "";
+  const at = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    month: "long",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(seconds * 1000));
+  return `预计北京时间 ${at} 以后可以重试。`;
+}
+/** 只取网关写明的可重试时间，不透出其余原文。 */
+function retryHint(text: string) {
+  const at = text.match(
+    /最早(约 ?\d+(?:\.\d+)? ?(?:分钟|小时|天)后(?:（\d{2}-\d{2} \d{2}:\d{2}）)?)/u
+  )?.[1];
+  return at ? `网关提示最早${at}可重试。` : "";
+}
+
+function rejectedRetryAt(body: string): unknown {
+  try {
+    return JSON.parse(body)?.detail?.retry_at;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 网关错误原文可能带账号信息，只按已知类型换成可操作的说明。 */
-export function museFailureReason(error: unknown): string {
+export function museFailureReason(
+  error: unknown,
+  code?: unknown,
+  retryAt?: unknown
+): string {
+  const text =
+    typeof error === "string" ? error : error ? JSON.stringify(error) : "";
+  if (code === ACCOUNT_UNAVAILABLE || text.includes(ACCOUNT_UNAVAILABLE))
+    return (
+      MUSE_ACCOUNT_UNAVAILABLE +
+      (retryTime(retryAt) || retryHint(text)) +
+      "可以等它恢复后重试，或换账号继续。"
+    );
   if (typeof error !== "string") return "";
   if (error === "等待生成超时，未出现新的生成结果")
     return "Muse 视频生成超时，未返回成片。";
@@ -159,10 +211,13 @@ export function museFailureReason(error: unknown): string {
     return "参考图没有传进 Muse 网页，请检查 Muse 网关能否上传图片后重试。";
   if (/参考素材被 Muse 拒绝/u.test(error))
     return "Muse 拒收了参考图，请压缩或更换图片后重试。";
-  if (/找不到聊天输入框/u.test(error))
+  if (/找不到聊天输入框|页面未恢复输入框|上传前连接中断/u.test(error))
     return "Muse 网页没有打开，请检查网关的账号、代理和网络配置后重试。";
   if (/额度/u.test(error))
-    return "Muse 账号的视频额度不足，请稍后重试或在网关配置中更换账号。";
+    return (
+      "Muse 账号的视频额度不足，请稍后重试或在网关配置中更换账号。" +
+      retryHint(error)
+    );
   return "";
 }
 
@@ -222,7 +277,12 @@ async function requestMuseVideo(
         signal: requestSignal(signal, 75_000),
       });
       if (!response.ok) {
-        await response.body?.cancel();
+        // 网关在创建时就拒绝时没有生成任务，可以明确记为失败。
+        const body = (await response.text().catch(() => "")).slice(0, 4000);
+        if (body.includes(ACCOUNT_UNAVAILABLE))
+          throw new MuseTerminalFailure(
+            `Muse 视频任务已结束（failed）。${museFailureReason(body, undefined, rejectedRetryAt(body))}`
+          );
         throw new Error(`HTTP ${response.status}`);
       }
       const task = await response.json();
@@ -237,6 +297,7 @@ async function requestMuseVideo(
       if (typeof taskId !== "string" || !TASK_ID.test(taskId))
         throw new Error("响应缺少任务 ID");
     } catch (error) {
+      if (error instanceof MuseTerminalFailure) throw error;
       // 输入校验失败时保留可执行的原因，只有上游 HTTP/网络异常才进入未知回执文案。
       if (
         error instanceof Error &&
@@ -289,7 +350,11 @@ async function requestMuseVideo(
           const status =
             typeof task?.status === "string" ? task.status.toLowerCase() : "";
           if (FAILED.has(status)) {
-            const reason = museFailureReason(task.error);
+            const reason = museFailureReason(
+              task.error,
+              task.error_code ?? task.code,
+              task.retry_at
+            );
             throw new MuseTerminalFailure(
               `Muse 视频任务已结束（${status}）。${reason}`
             );
@@ -347,11 +412,22 @@ export const muse2apiVideo: VideoProvider = {
   async generateVideo(options, config, requestOptions) {
     if (!options.storageContext?.userId)
       throw new Error("Muse 视频下载缺少当前用户存储归属");
-    return uploadFile(await requestMuseVideo(options, config, requestOptions), {
-      ...options.storageContext,
-      fileName: "muse_video.mp4",
-      fileType: "video",
-      contentType: "video/mp4",
-    });
+    // 续查原任务不重新下单，不需要标记。
+    const affinityKey = options.resumeTaskId
+      ? undefined
+      : await museAffinityKey(options.storageContext.projectId);
+    return uploadFile(
+      await requestMuseVideo(
+        { ...options, affinityKey },
+        config,
+        requestOptions
+      ),
+      {
+        ...options.storageContext,
+        fileName: "muse_video.mp4",
+        fileType: "video",
+        contentType: "video/mp4",
+      }
+    );
   },
 };

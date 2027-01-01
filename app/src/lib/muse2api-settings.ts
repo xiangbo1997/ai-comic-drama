@@ -27,6 +27,15 @@ export const MUSE_ASSISTANT_VIDEO_TIMEOUT_MS =
 /** 仅网关明确返回原任务失败或取消时使用；本地超时、断线一律待核对。 */
 export class MuseTerminalFailure extends Error {}
 
+/** 固定账号不可用时的说明。页面靠这句话判断能不能给出“换账号继续”。 */
+export const MUSE_ACCOUNT_UNAVAILABLE =
+  "这部作品固定使用的 Muse 账号暂时不能出片，可能是额度用完或登录失效。";
+export const MUSE_SWITCH_CONFIRM =
+  "换账号后，人物的声音可能和前面的片段不一样，之后的片段也会改用新账号。确定换账号继续？";
+export function museAccountBlocked(error?: string | null): boolean {
+  return !!error?.includes(MUSE_ACCOUNT_UNAVAILABLE);
+}
+
 // 这些是界面常用快捷值。服务端实际接受 4–30 秒的任意整数。
 export const MUSE_DURATION_TIERS = [4, 5, 6, 8, 10, 15, 20, 25, 30] as const;
 export const MUSE_MIN_SECONDS = 4;

@@ -24,6 +24,8 @@ export const stopSpending = "先停在这里，不要继续花费";
 export const declineSpending = "先不扣积分，只做到分镜";
 /** 停下以后，作者在对话里决定怎么接着做。 */
 export const resumeMaking = "从停下的地方接着做";
+/** 固定的 Muse 账号不可用时，作者同意换一个账号。 */
+export const switchAccount = "换一个 Muse 账号接着做，声音可以变";
 export const acceptExisting = "接受现有片段，继续做到成片";
 
 export type Approval = {

@@ -1,3 +1,5 @@
+import { MUSE_ACCOUNT_UNAVAILABLE } from "@/lib/muse2api-settings";
+import { resumeMaking, switchAccount } from "@/lib/goal-approval";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -511,6 +513,33 @@ it("F-49 生成失败退款后自动重试一次，再失败停下，回复接�
   expect((await p.last()).text).toContain("已做成成片");
   expect(film).toHaveBeenCalledTimes(4);
   expect(before - (await p.balance())).toBeGreaterThan(images);
+}, 240_000);
+
+it("F-65 固定的 Muse 账号不可用时不自动重试也不换号，作者点了才换", async () => {
+  const p = await ready();
+  await p.say("同意");
+  const blocked = () =>
+    film.mockRejectedValueOnce(
+      Error("Muse 视频任务已结束（failed）。" + MUSE_ACCOUNT_UNAVAILABLE)
+    );
+  blocked();
+  await autopilot(p, 10);
+  const stop = await p.last();
+  expect(stop.text).toContain(MUSE_ACCOUNT_UNAVAILABLE);
+  expect(stop.suggestions?.map((x) => x.label)).toContain("换账号继续");
+  expect(film).toHaveBeenCalledTimes(1);
+  // 只说接着做，仍用原账号再试一次。
+  blocked();
+  await p.say(resumeMaking);
+  await autopilot(p, 10);
+  expect(film).toHaveBeenCalledTimes(2);
+  expect(film.mock.calls[1][0].allowAccountSwitch).toBe(false);
+  expect((await p.say(switchAccount)).text).toContain("换一个 Muse 账号");
+  await autopilot(p);
+  expect(film.mock.calls[2][0].allowAccountSwitch).toBe(true);
+  // 换号只用于失败的那一段，后面的片段由网关沿用新绑定。
+  expect(film.mock.calls[3][0].allowAccountSwitch).toBe(false);
+  expect((await p.last()).text).toContain("已做成成片");
 }, 240_000);
 
 it("F-50 不同意就不扣积分，只做到分镜", async () => {

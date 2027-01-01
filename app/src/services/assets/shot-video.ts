@@ -30,6 +30,7 @@ import {
   flow2apiVideo,
 } from "@/services/ai/providers/flow2api-video";
 import { generateMuseVideoToFile } from "@/services/ai/providers/muse2api";
+import { museAffinityKey } from "@/services/ai/muse-affinity";
 import { generateAsyncVideoToFile } from "@/services/ai/providers/async-video";
 import { generateJimengVideoToFile } from "@/services/ai/providers/jimeng-cli";
 import {
@@ -661,6 +662,8 @@ export async function generatePrivateShotVideo(input: {
   shootingUnit?: boolean;
   onMusePrompt?: (submitted: string, gateway?: string) => void;
   workflow?: "video-board";
+  projectId?: string;
+  allowAccountSwitch?: boolean;
 }) {
   if (
     input.config.protocol === "jimeng-cli" &&
@@ -763,6 +766,10 @@ export async function generatePrivateShotVideo(input: {
           muse: input.muse,
           shootingUnit: input.shootingUnit,
           onMusePrompt: input.onMusePrompt,
+          affinityKey: input.resumeTaskId
+            ? undefined
+            : await museAffinityKey(input.projectId),
+          allowAccountSwitch: input.allowAccountSwitch,
           ...options,
           prompt: [input.prompt, ...labels].join("\n"),
           referenceImages: await Promise.all(

@@ -52,6 +52,8 @@ export function POST(request: NextRequest, { params }: Context) {
             action: z.literal("retry"),
             resultId: z.string().min(1).max(160),
             operationId: z.string().min(1).max(160),
+            /** 作者确认换 Muse 账号继续。 */
+            switchAccount: z.literal(true).optional(),
           })
           .strict()
           .parse(body);
@@ -59,7 +61,8 @@ export function POST(request: NextRequest, { params }: Context) {
           userId,
           (await params).id,
           retry.resultId,
-          retry.operationId
+          retry.operationId,
+          retry.switchAccount
         );
       }
       const limit = await rateLimiters.videoGeneration(request, userId);

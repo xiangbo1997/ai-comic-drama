@@ -1,3 +1,4 @@
+import { MUSE_ACCOUNT_UNAVAILABLE } from "@/lib/muse2api-settings";
 import {
   afterAll,
   afterEach,
@@ -292,6 +293,41 @@ describe("视频画板真实PG生成契约，供应商模拟", () => {
     await runOneVideoBoardGeneration();
     expect((await candidate(group.results[0].id)).status).toBe("COMPLETED");
     expect(await balance()).toBe(990);
+  });
+  it("固定的 Muse 账号不可用时退款并写明原因，作者确认后只有那一次允许换号", async () => {
+    await setup();
+    const id = (await submit()).groups[0].results[0].id;
+    const retry = (switchAccount?: boolean) =>
+      retryVideoBoardResult(userId, projectId, id, randomUUID(), switchAccount);
+    const fail = async (message: string) => {
+      vi.mocked(generatePrivateShotVideo).mockRejectedValueOnce(
+        new Error(message)
+      );
+      await runOneVideoBoardGeneration();
+      await runOneVideoBoardGeneration();
+    };
+    const last = () =>
+      vi.mocked(generatePrivateShotVideo).mock.calls.at(-1)![0];
+    await fail("HTTP 402");
+    await expect(retry(true)).rejects.toMatchObject({ status: 409 });
+    await retry();
+    const blocked =
+      "Muse 视频任务已结束（failed）。" + MUSE_ACCOUNT_UNAVAILABLE;
+    await fail(blocked);
+    expect(last()).toMatchObject({ projectId, allowAccountSwitch: false });
+    expect(await candidate(id)).toMatchObject({
+      status: "FAILED",
+      error: blocked,
+    });
+    expect(await balance()).toBe(1000);
+    await retry(true);
+    await fail(blocked);
+    expect(last().allowAccountSwitch).toBe(true);
+    // 再次普通重试时，上次的同意不再有效。
+    await retry();
+    await runOneVideoBoardGeneration();
+    expect(last().allowAccountSwitch).toBe(false);
+    expect((await candidate(id)).status).toBe("COMPLETED");
   });
   it("浏览器不能删改导演执行依据或原镜号，状态修改和旧版读取仍可用", async () => {
     const ref = image();

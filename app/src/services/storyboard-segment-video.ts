@@ -311,6 +311,7 @@ export async function submitStoryboardSegmentVideo(
         confirmPlan(current, request.sourceFingerprint);
         const video = await generatePrivateShotVideo({
           userId,
+          projectId,
           image: current.input.still ?? undefined,
           previousVideo: current.input.lineage[0],
           references: current.input.references,

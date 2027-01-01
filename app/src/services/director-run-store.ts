@@ -31,6 +31,8 @@ export type Run = {
     acceptExisting?: boolean;
     /** 生成失败后最多再试几次，不写就是一次。 */
     retries?: number;
+    /** 作者同意换 Muse 账号时的 retries，再次接着做时失效。 */
+    switchRetry?: number;
   };
   checkpoint: {
     sequence: number;
@@ -44,6 +46,8 @@ export type Run = {
     queried?: Record<string, number>;
     /** 审片工具出错时，每段只重新检查一次。 */
     rechecked?: string[];
+    /** 固定账号不可用而停下时的 retries，作者说接着做以后才再试。 */
+    accountStop?: number;
   };
   results: DeliveryProgress;
   status: string;
@@ -301,7 +305,8 @@ export async function revokeDeliveryConsent(
 export async function continueDelivery(
   userId: string,
   id: string,
-  acceptExisting: boolean
+  acceptExisting: boolean,
+  switchAccount = false
 ) {
   const [run] = await prisma.$queryRaw<
     Run[]
@@ -313,9 +318,10 @@ export async function continueDelivery(
     !(await controlDirectorRun(userId, id, run.checkpoint.sequence, "resume"))
   )
     return false;
+  const retries = (run.budget.retries ?? 1) + 1;
   const change = acceptExisting
     ? { acceptExisting: true }
-    : { retries: (run.budget.retries ?? 1) + 1 };
+    : { retries, ...(switchAccount && { switchRetry: retries }) };
   await prisma.$executeRaw`UPDATE "DirectorRun" SET budget=budget || ${JSON.stringify(change)}::jsonb WHERE id=${id}`;
   return true;
 }

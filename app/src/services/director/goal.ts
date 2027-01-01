@@ -13,6 +13,7 @@ import {
   readApproval,
   readPlainAnswer,
   resumeMaking,
+  switchAccount,
   stopSpending,
 } from "@/lib/goal-approval";
 import { imageMethod } from "@/lib/assets/episode-list";
@@ -837,8 +838,13 @@ export async function answerGoalQuote(
       ? "已停下，后面不会再提交新的出图或拍摄。已经提交的任务会继续对账，已有内容都保留。"
       : "现在没有自动进行的安排，也没有提交新的费用。";
   const command = message.trim().replace(/。$/u, "");
-  if (command === resumeMaking || command === acceptExisting)
-    return continueMaking(userId, runId, command === acceptExisting);
+  if ([resumeMaking, acceptExisting, switchAccount].includes(command))
+    return continueMaking(
+      userId,
+      runId,
+      command === acceptExisting,
+      command === switchAccount
+    );
   let approval = readApproval(message);
   const answer = approval ? undefined : readPlainAnswer(message);
   if (!approval && !answer) return;
@@ -929,10 +935,16 @@ async function declineFilm(userId: string, runId: string) {
   });
 }
 
-async function continueMaking(userId: string, runId: string, accept: boolean) {
+async function continueMaking(
+  userId: string,
+  runId: string,
+  accept: boolean,
+  switching: boolean
+) {
   const id = directorId(userId, runId);
   const { goal } = await readRecord(prisma, userId, id);
-  const delivery = goal && (await resumeDelivery({ userId, goal }, accept));
+  const delivery =
+    goal && (await resumeDelivery({ userId, goal }, accept, switching));
   if (!goal || !delivery)
     return "现在没有停下来等你处理的片段。要接着做，可以说“继续做到成片”。";
   await changeGoal(
@@ -943,6 +955,8 @@ async function continueMaking(userId: string, runId: string, accept: boolean) {
       await saveGoal(db, id, cp);
     }
   );
+  if (switching)
+    return "好，绑定的账号不可用时会换一个 Muse 账号接着拍。人物声音可能和前面不同，已拍好的片段不会重拍。";
   return accept
     ? "好，就用现有片段，我接着合成。"
     : "好，我从停下的地方接着做，已拍好的片段不会重拍。";
