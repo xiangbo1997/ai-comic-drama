@@ -758,7 +758,7 @@ async function consentTo(item: Claimed, id: string, extra: number) {
   if (saved) await grantDeliveryConsent(item.userId, id, extra);
 }
 
-/** 没有节目编号时按送审版做片头，作者填过的内容原样保留。 */
+/** 作者没选过版本也没填编号时，按普通视频做片头。填过的内容原样保留。 */
 async function fillOpening(
   item: Claimed,
   source: EpisodeSource,
@@ -779,7 +779,7 @@ async function fillOpening(
     opening: {
       ...saved,
       title: title || `第 ${source.episode} 集`,
-      ...(!saved.programNo && { edition: "review" as const }),
+      ...(!saved.programNo && !saved.edition && { edition: "plain" as const }),
     },
     ...(run && { resume: { id: run.id, sequence: run.sequence } }),
   });
@@ -822,6 +822,7 @@ async function handOver(
       opening.edition === "review"
         ? "还没有节目编号，片头用的是送审版。拿到编号后填进片头信息再合成一次，就是发布版，不用重拍。"
         : "",
+      opening.edition === "plain" ? "发布时请在平台选择“含 AI 生成内容”。" : "",
     ]
       .filter(Boolean)
       .join("\n"),
