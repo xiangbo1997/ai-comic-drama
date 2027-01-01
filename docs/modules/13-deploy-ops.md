@@ -36,7 +36,7 @@ pnpm build && pnpm start
 
 `deploy/deploy.sh` 在服务器上运行。它先在独立目录构建和自检，再停服务、换版本、启动、核对，切换后任何一步失败都自动换回旧版本。`deploy.sh rollback` 换回上一版，`deploy.sh status` 核对线上与发布清单。
 
-数据库结构有变化时必须加 `SCHEMA_CHANGED=1`，脚本会先备份再同步。代码回退不会还原数据库。
+数据库结构有变化时必须加 `SCHEMA_CHANGED=1`，脚本会先备份并核对备份，再执行缺少的版本。发现会删除已有内容就撤销并停下，见[数据模型](02-data-model.md)。代码回退不会还原数据库。
 
 ## 环境变量
 
@@ -68,6 +68,7 @@ pnpm build && pnpm start
 | `UNIFIED_ASSETS_ENABLED` | 关 | `true` 打开资产库和视频画板任务 |
 | `SCREENPLAY_WRITING_ENABLED` | 关 | `true` 打开剧本写作 |
 | `SCREENPLAY_CONTEXT_TRIM` | 关 | `1` 精简写作时带上的上下文，效果对比前保持关闭 |
+| `ALLOW_DROP` | 空 | 只在升级数据库、且某个版本确实要删除内容时临时指定版本名，不写进配置文件 |
 | `CREATION_AGENT_ENABLED` | 开 | `0` 关闭创作智能体 |
 | `ENABLE_VIDEO_XFADE` | 开 | `0` 关闭转场，合成更快 |
 | `DIRECTOR_RUNTIME`、`DIRECTOR_RUNS`、`DIRECTOR_AUDIT` | 已取消 | 三项能力一直打开。旧配置里留着也不读，不用删 |

@@ -8,34 +8,42 @@
 
 | 命令（在 `app/` 执行） | 作用 |
 | --- | --- |
-| `pnpm db:push` | 开发库和测试库使用。按 `schema.prisma` 同步，再执行补充 SQL |
+| `pnpm db:push` | 只给开发库和测试库使用。按 `schema.prisma` 同步，再执行补充 SQL。会删表或删字段时停下，确认要删才加 `--accept-data-loss` |
 | `pnpm db:migrate new <名称>` | 改完 `schema.prisma` 后生成升级和回退两份 SQL，不连数据库 |
 | `pnpm db:migrate rehearse [备份]` | 在本机临时库演练全部版本，可以带一份真实备份。用完自动删除临时库 |
-| `pnpm db:migrate check` | 只读比对数据库与基线 |
-| `pnpm db:migrate adopt` | 现有数据库接入版本管理。结构与基线完全一致才会写入一条版本记录，不改业务表 |
+| `pnpm db:migrate check` | 认出数据库在哪个版本，列出待执行的版本和差异，不改动 |
+| `pnpm db:migrate adopt` | 只登记版本记录，不升级。`sync` 已包含这一步 |
+| `pnpm db:migrate sync` | 线上升级用，规则见下文 |
 | `pnpm db:migrate status`、`up`、`down` | 查看版本、升级、回退最近一个版本 |
 
 改表步骤：
 
 1. 改 `schema.prisma`，运行 `pnpm db:migrate new add_xxx`。
 2. 检查两份 SQL。重命名字段、搬数据要手工改写，自动生成的是删旧建新。
-3. Prisma 不能描述的表、索引和约束，写进新版本的 `migration.sql` 和 `down.sql`，同时放进一个可重复执行的 SQL 文件，加到 `scripts/db-push.mjs`。表名登记到 `prisma/external-tables.ts`，**没有登记的表会被 `prisma db push` 删掉。**
+3. Prisma 不能描述的表、索引和约束，写进新版本的 `migration.sql` 和 `down.sql`，同时放进一个可重复执行的 SQL 文件，加到 `scripts/db-push.mjs`。表名登记到 `prisma/external-tables.ts`，没有登记的表会被 `prisma db push` 当成多余的表。
 4. 用 `COMIC_POSTGRES_TEST_URL` 指定本机测试库，运行 `pnpm db:migrate rehearse`。
 
 自动检查会核对三件事：`schema.prisma` 的改动都有对应版本，按版本建库与 `db:push` 的结果一致，每个版本都能回退再升级。
 
 删除字段或表分两次发布：先发布不再使用它的代码，确认不需要回退后再删。回退 SQL 只能还原结构，**被删掉的数据只能从备份恢复**。
 
-### 线上接入
+### 线上升级
 
-线上数据库目前没有版本记录。接入只做一次，需要平台负责人确认后执行：
+线上一律用 `pnpm db:migrate sync`，发布脚本会自动调用。**线上不要运行 `db:push`**，它会删掉 `schema.prisma` 里没有的表。
 
-1. `bash deploy/backup.sh` 备份，`bash deploy/backup-verify.sh` 确认备份能用。
-2. 把备份拿到本机测试库，运行 `pnpm db:migrate rehearse <备份文件>`。
-3. 在线上运行 `pnpm db:migrate check`，确认没有差异。
-4. 运行 `pnpm db:migrate adopt`。
+`sync` 的规则：
 
-接入前，发布脚本遇到结构变化会执行 `db:push`。接入后自动改为 `db:migrate up`。要撤销接入，删除 `_prisma_migrations` 表即可，业务数据不受影响。
+- **第一次运行时自动接入。** 拿线上结构与每个版本比对，认出线上处在哪个版本，只登记记录，不重跑已有的版本。基线之前的旧记录保留，不参与判断。
+- **只执行缺少的版本。** 代码里没有的表原样保留。索引、约束、默认值和版本不同时只列出来，不去改动。
+- **对不上就停下。** 缺表、缺字段、字段类型不同，或者某个版本只执行了一部分，都不升级。
+- **不删除。** 全部步骤在一个事务里。提交前核对原有的表、字段、索引、约束和枚举值一样不少，也没有删数据的语句，否则整体撤销。等锁超过 10 秒也会撤销，可以稍后重试。
+- **确实要删时**，按下面的两次发布做，并用 `ALLOW_DROP=<版本名>` 指定那一个版本。
+
+升级前可以先运行 `pnpm db:migrate check`，它会列出当前版本、待执行的版本和差异，不改动数据库。
+
+### 停用功能留下的表
+
+线上有 21 张 `Sv` 开头的表，是 2026-11 短视频自动生成和抖音发布功能的数据。代码在 2026-12-13 移除，表和数据保留作历史记录，当前代码不读不写。要删除需要平台负责人确认，并单独做一个版本。
 
 ### 升级后发现问题
 
