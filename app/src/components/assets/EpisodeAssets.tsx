@@ -236,14 +236,10 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
         token: quote.token,
         operationId: operation.current,
       }),
-    onSuccess: ({ queued, failures }) => {
+    onSuccess: ({ failures }) => {
       setNotice(
-        [
-          queued.length &&
-            `${queued.length} 样开始出图了，关掉页面也会接着做。`,
-          ...failures.map(({ name, error }) => `${name}没有提交：${error}`),
-        ]
-          .filter(Boolean)
+        failures
+          .map(({ name, error }) => `${name}没有提交：${error}`)
           .join("\n")
       );
       setAsked(undefined);
@@ -554,7 +550,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
                     {group.length} 已选好
                   </span>
                 </h3>
-                <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
+                <div className="grid items-start gap-4 sm:grid-cols-2 2xl:grid-cols-3">
                   {group.map(({ item, asset }) => (
                     <AssetCard
                       key={item.id}

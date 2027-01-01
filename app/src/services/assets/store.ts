@@ -497,6 +497,27 @@ export async function reviseAsset(
   });
   return readAsset(userId, id);
 }
+/** 用回以前的样子，连同那时的图和换装。 */
+export async function restoreAssetRevision(
+  userId: string,
+  id: string,
+  input: { revisionId: string; expectedVersion: number }
+) {
+  await assetTransaction(async (tx) => {
+    const asset = await lockAsset(tx, userId, id);
+    expected(asset.version, input.expectedVersion);
+    const revision = await tx.libraryAssetRevision.findFirst({
+      where: { id: input.revisionId, assetId: id },
+      select: { id: true },
+    });
+    if (!revision) throw notFound();
+    await tx.libraryAsset.update({
+      where: { id },
+      data: { currentRevisionId: revision.id, version: { increment: 1 } },
+    });
+  });
+  return readAsset(userId, id);
+}
 export async function reviseAssetVoice(
   userId: string,
   id: string,

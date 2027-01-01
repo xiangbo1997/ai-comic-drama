@@ -10,7 +10,13 @@ import {
   adoptAssetImage,
   rewriteAssetLook,
 } from "@/services/assets/episode-item";
-import { readAsset } from "@/services/assets/store";
+import {
+  addAssetLook,
+  makeAssetImage,
+  quoteAssetImage,
+} from "@/services/assets/asset-images";
+import { LOOK_KINDS } from "@/lib/assets/looks";
+import { readAsset, restoreAssetRevision } from "@/services/assets/store";
 import { assetApi, assetBody } from "@/services/assets/http";
 
 const TargetZ = z.object({
@@ -18,6 +24,8 @@ const TargetZ = z.object({
   episode: z.coerce.number().int().positive(),
 });
 const only = z.array(z.string().min(1).max(300)).min(1).max(100).optional();
+const assetId = z.string().min(1).max(128);
+const variantId = z.string().min(1).max(128).optional();
 const ActionZ = z.discriminatedUnion("action", [
   TargetZ.extend({ action: z.literal("open") }).strict(),
   TargetZ.extend({ action: z.literal("quote"), only }).strict(),
@@ -30,15 +38,43 @@ const ActionZ = z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("adopt"),
-      assetId: z.string().min(1).max(128),
+      assetId,
       mediaId: z.string().min(1).max(128),
     })
     .strict(),
   z
     .object({
       action: z.literal("rewrite"),
-      assetId: z.string().min(1).max(128),
+      assetId,
       change: z.string().trim().min(1).max(1000),
+    })
+    .strict(),
+  z.object({ action: z.literal("quote-image"), assetId, variantId }).strict(),
+  z
+    .object({
+      action: z.literal("make-image"),
+      assetId,
+      variantId,
+      token: z.string().length(64),
+      operationId: z.uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("add-look"),
+      assetId,
+      kind: z.enum(LOOK_KINDS),
+      text: z.string().trim().max(300).default(""),
+      name: z.string().trim().max(60).optional(),
+      operationId: z.uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("restore"),
+      assetId,
+      revisionId: z.string().min(1).max(128),
+      expectedVersion: z.number().int().positive(),
     })
     .strict(),
 ]);
@@ -75,6 +111,18 @@ export function POST(request: NextRequest) {
           await readAsset(userId, input.assetId),
           input.change
         );
+      case "quote-image":
+        return quoteAssetImage(userId, input.assetId, input.variantId);
+      case "make-image":
+        return makeAssetImage(userId, input.assetId, input);
+      case "add-look":
+        return addAssetLook(
+          userId,
+          await readAsset(userId, input.assetId),
+          input
+        );
+      case "restore":
+        return restoreAssetRevision(userId, input.assetId, input);
     }
   });
 }

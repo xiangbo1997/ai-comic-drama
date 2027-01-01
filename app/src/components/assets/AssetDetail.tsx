@@ -49,6 +49,12 @@ const tabs: [Tab, string][] = [
   ["versions", "版本"],
 ];
 
+const SETTINGS_TABS: [Tab, string][] = [
+  ["media", "出图设置和记录"],
+  ["definition", "细节和画幅"],
+  ["usage", "用在哪部作品"],
+];
+
 export function AssetDetail({
   asset,
   projects,
@@ -59,6 +65,7 @@ export function AssetDetail({
   requestedVariantId,
   onVariantChange,
   creationWorkspace = false,
+  settingsOnly = false,
   onDirty,
   onRefresh,
 }: {
@@ -71,6 +78,8 @@ export function AssetDetail({
   requestedVariantId?: string;
   onVariantChange?: (id: string) => void;
   creationWorkspace?: boolean;
+  /** 只留出图设置和细节。看图、挑图、换装由外面的页面负责。 */
+  settingsOnly?: boolean;
   onDirty: (dirty: boolean) => void;
   onRefresh: () => Promise<void>;
 }) {
@@ -147,7 +156,8 @@ export function AssetDetail({
       (media) => media.technicalStatus === "valid" && !media.lateCandidate
     );
   const isMain = variant?.id === base?.id;
-  const showAdvanced = !creationWorkspace || !isMain || generationOpen;
+  const showAdvanced =
+    settingsOnly || !creationWorkspace || !isMain || generationOpen;
   const changeVariant = (id: string) => {
     setVariantId(id);
     onVariantChange?.(id);
@@ -210,7 +220,8 @@ export function AssetDetail({
   return (
     <div className="min-w-0 space-y-4">
       <section
-        className={`${ASSET_PANEL} flex min-w-0 flex-wrap items-start justify-between gap-3`}
+        hidden={settingsOnly}
+        className={`${ASSET_PANEL} min-w-0 flex-wrap items-start justify-between gap-3 ${settingsOnly ? "" : "flex"}`}
       >
         <div className="min-w-0">
           <p className="text-primary mb-1 text-xs">
@@ -239,18 +250,27 @@ export function AssetDetail({
       </section>
       <nav
         className={`border-border flex gap-1 border-b pb-2 ${creationWorkspace ? "flex-wrap" : "overflow-x-auto"}`}
-        aria-label="资产详情页签"
+        aria-label="更多设置"
       >
-        {(creationWorkspace ? [tabs[1], tabs[0], ...tabs.slice(2)] : tabs).map(
-          ([key, title]) => (
-            <Button
-              variant={tab === key ? "secondary" : "ghost"}
-              key={key}
-              size={creationWorkspace ? "sm" : "default"}
-              aria-pressed={tab === key}
-              onClick={() => setTab(key)}
-            >
-              {key === "variants"
+        {(settingsOnly
+          ? SETTINGS_TABS.filter(
+              ([key]) =>
+                key !== "usage" || asset.instances.length || projects.length
+            )
+          : creationWorkspace
+            ? [tabs[1], tabs[0], ...tabs.slice(2)]
+            : tabs
+        ).map(([key, title]) => (
+          <Button
+            variant={tab === key ? "secondary" : "ghost"}
+            key={key}
+            size={creationWorkspace ? "sm" : "default"}
+            aria-pressed={tab === key}
+            onClick={() => setTab(key)}
+          >
+            {settingsOnly
+              ? title
+              : key === "variants"
                 ? asset.kind === "character"
                   ? "定妆造型"
                   : creationWorkspace
@@ -265,14 +285,13 @@ export function AssetDetail({
                       asset.kind === "character"
                     ? "设定与音色"
                     : title}
-              {key === "definition" && dirty ? " · 未保存" : ""}
-            </Button>
-          )
-        )}
+            {key === "definition" && dirty ? " · 未保存" : ""}
+          </Button>
+        ))}
       </nav>
       {asset.version !== editingVersion && (
         <p className="rounded-lg border border-amber-500/30 p-3 text-sm text-amber-500">
-          服务器版本已变化。当前编辑仍保留；保存将校验版本，放弃修改后可载入新设定。
+          别的地方刚改过这一样。你写的还在，点“不改了”会换成最新的。
         </p>
       )}
       {error && (
@@ -290,10 +309,10 @@ export function AssetDetail({
             }}
           >
             <label className="block text-sm">
-              资产名称
+              名字
               <input
                 className={`${ASSET_INPUT} mt-1`}
-                aria-label="资产名称"
+                aria-label="名字"
                 value={draft.name}
                 onChange={(e) =>
                   setDraft((v) => ({ ...v, name: e.target.value }))
@@ -303,10 +322,10 @@ export function AssetDetail({
               />
             </label>
             <label className="block text-sm">
-              视觉设定
+              样子
               <textarea
                 className={`${ASSET_INPUT} mt-1 min-h-44`}
-                aria-label="视觉设定"
+                aria-label="样子"
                 value={draft.description}
                 onChange={(e) =>
                   setDraft((v) => ({ ...v, description: e.target.value }))
@@ -317,10 +336,10 @@ export function AssetDetail({
             </label>
             <label className="block text-sm">
               {asset.kind === "character"
-                ? "身份与外貌不变项"
+                ? "换装也不能变的"
                 : asset.kind === "location"
-                  ? "固定布局与空间不变项"
-                  : "物件身份与尺度不变项"}
+                  ? "不管怎么拍都不能变的"
+                  : "不管怎么拍都不能变的"}
               <textarea
                 className={`${ASSET_INPUT} mt-1 min-h-20`}
                 value={draft.invariants}
@@ -331,10 +350,10 @@ export function AssetDetail({
                 disabled={saving}
                 placeholder={
                   asset.kind === "character"
-                    ? "发分、体型、不对称标记；换装时仍须保留"
+                    ? "比如：左眉有疤，右边分缝"
                     : asset.kind === "location"
-                      ? "门窗、出入口和固定陈设位置"
-                      : "轮廓、材质、标记；尺寸注明实测或创作指定"
+                      ? "比如：门在左边，窗户朝南"
+                      : "比如：右下角有红手印，巴掌大"
                 }
               />
             </label>
@@ -366,7 +385,7 @@ export function AssetDetail({
             </label>
             {(asset.projectId || creationWorkspace) && (
               <label className="block text-sm">
-                建议画幅
+                图的尺寸
                 <select
                   className={`${ASSET_INPUT} mt-1`}
                   value={draft.imageAspectRatio}
@@ -379,7 +398,7 @@ export function AssetDetail({
                   }
                 >
                   <option value="">
-                    按资产推荐 · {storyboardAssetRatio(asset.kind, draft.name)}
+                    自动 · {storyboardAssetRatio(asset.kind, draft.name)}
                   </option>
                   {ASSET_IMAGE_RATIOS.map((ratio) => (
                     <option value={ratio} key={ratio}>
@@ -400,7 +419,7 @@ export function AssetDetail({
                 }
               >
                 <Save size={15} />
-                {saving ? "保存中…" : "保存为新版本"}
+                {saving ? "正在保存…" : "保存"}
               </Button>
               <Button
                 type="button"
@@ -410,15 +429,16 @@ export function AssetDetail({
                 }
                 onClick={reset}
               >
-                放弃修改并载入当前版
+                不改了
               </Button>
             </div>
             <p className="text-muted-foreground text-xs">
-              新设定建立独立版本，既有参考图保留在对应版本。
+              改了样子，现在的图就对不上了，要重新出。以前的样子随时能用回去。
             </p>
           </form>
           <aside className={`${ASSET_PANEL} min-w-0 space-y-4`}>
-            {(asset.projectId || creationWorkspace) &&
+            {!settingsOnly &&
+              (asset.projectId || creationWorkspace) &&
               asset.kind === "character" && (
                 <AssetVoiceSettings
                   key={asset.id}
@@ -456,7 +476,7 @@ export function AssetDetail({
             加入当前作品
           </Button>
         )}
-      {tab === "definition" && (
+      {tab === "definition" && !settingsOnly && (
         <Button variant="outline" onClick={() => setTab("media")}>
           {asset.kind === "character"
             ? "准备定妆照"
@@ -469,7 +489,7 @@ export function AssetDetail({
         hidden={tab !== "media" && tab !== "variants"}
         className="min-w-0 space-y-4"
       >
-        {creationWorkspace && variant && (
+        {creationWorkspace && !settingsOnly && variant && (
           <section
             hidden={tab !== "media"}
             className={`${ASSET_PANEL} space-y-3`}
@@ -547,7 +567,7 @@ export function AssetDetail({
         )}
         <div className="flex flex-wrap items-center gap-3">
           <label className="min-w-0 flex-1 text-sm">
-            当前视觉版本
+            {settingsOnly ? "给哪个样子出图" : "当前视觉版本"}
             <select
               className={`${ASSET_INPUT} mt-1`}
               aria-label="当前视觉版本"
@@ -556,12 +576,12 @@ export function AssetDetail({
             >
               {asset.revision.variants.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.name}
+                  {settingsOnly && v.role === "base" ? "主图" : v.name}
                 </option>
               ))}
             </select>
           </label>
-          {asset.kind === "character" && (
+          {!settingsOnly && asset.kind === "character" && (
             <>
               <Button
                 variant="outline"
@@ -592,7 +612,7 @@ export function AssetDetail({
               </Button>
             </>
           )}
-          {variant && (
+          {variant && !settingsOnly && (
             <p className="text-muted-foreground text-xs">
               {variant.parentMediaIds.length
                 ? `${variant.parentMediaIds.length} 张固定父参考`
@@ -648,19 +668,21 @@ export function AssetDetail({
                   />
                 </div>
               )}
-              <AssetCandidates
-                key={`candidates-${variant.id}`}
-                asset={asset}
-                variant={variant}
-                disabled={dirty}
-                onRefresh={onRefresh}
-              />
+              {!settingsOnly && (
+                <AssetCandidates
+                  key={`candidates-${variant.id}`}
+                  asset={asset}
+                  variant={variant}
+                  disabled={dirty}
+                  onRefresh={onRefresh}
+                />
+              )}
             </>
           )}
         </div>
         {dirty && (
           <p className="text-sm text-amber-500">
-            请先保存设定，再上传、生成或修改选用版本。
+            先保存上面的修改，再出图或传图。
           </p>
         )}
       </div>
@@ -1577,7 +1599,7 @@ function AssetUsage({
         name: name.trim(),
         operationId,
       });
-      setNotice("已创建固定版本的作品实例；后续库更新不会自动覆盖它。");
+      setNotice("放进去了。以后这边改样子，那部作品不会跟着变。");
       setOperationId(crypto.randomUUID());
       await onRefresh();
       void usage.refetch();
@@ -1590,12 +1612,12 @@ function AssetUsage({
   return (
     <div className="grid gap-5 lg:grid-cols-2">
       <section className={`${ASSET_PANEL} space-y-4`}>
-        <h3 className="font-medium">引用到作品</h3>
+        <h3 className="font-medium">放进一部作品</h3>
         <label className="block text-sm">
-          目标作品
+          哪部作品
           <select
             className={`${ASSET_INPUT} mt-1`}
-            aria-label="目标作品"
+            aria-label="哪部作品"
             value={projectId}
             onChange={(e) => {
               setProjectId(e.target.value);
@@ -1611,7 +1633,7 @@ function AssetUsage({
           </select>
         </label>
         <label className="block text-sm">
-          固定设计版本
+          用哪一版样子
           <select
             className={`${ASSET_INPUT} mt-1`}
             value={revisionId}
@@ -1629,10 +1651,10 @@ function AssetUsage({
           </select>
         </label>
         <label className="block text-sm">
-          作品实例名称
+          在作品里叫什么
           <input
             className={`${ASSET_INPUT} mt-1`}
-            aria-label="作品实例名称"
+            aria-label="在作品里叫什么"
             value={name}
             onChange={(e) => {
               setName(e.target.value);
@@ -1642,7 +1664,7 @@ function AssetUsage({
           />
         </label>
         <p className="text-muted-foreground text-xs">
-          每次采用创建独立剧情实例。同款两只行李箱应分别创建；同一只箱子的破损或拿放属于该实例的剧情状态。
+          放进去以后，这边再改样子不会动到那部作品。剧里有两件一样的东西，就放两次、起两个名字。
         </p>
         {error && (
           <p role="alert" className="text-destructive text-sm">
@@ -1658,13 +1680,13 @@ function AssetUsage({
           disabled={disabled || busy || !projectId || !name.trim()}
           onClick={() => void adopt()}
         >
-          {busy ? "采用中…" : "引用固定版本并创建实例"}
+          {busy ? "正在放…" : "放进去"}
         </Button>
       </section>
       <section className={`${ASSET_PANEL} space-y-3`}>
-        <h3 className="font-medium">作品采用与剧情状态</h3>
+        <h3 className="font-medium">已经用在这些作品</h3>
         {!asset.instances.length && (
-          <p className="text-muted-foreground text-sm">尚未被作品采用。</p>
+          <p className="text-muted-foreground text-sm">还没有放进哪部作品。</p>
         )}
         {asset.instances.map((i) => (
           <div
@@ -1679,16 +1701,18 @@ function AssetUsage({
                 "历史"}
             </p>
             <p className="text-muted-foreground text-xs">
-              {i.states.length} 个不可变剧情状态
+              {i.states.length > 0 && `${i.states.length} 个剧情里的状态`}
             </p>
             {i.states.map((s) => (
               <details key={s.id} className="text-xs">
                 <summary className="cursor-pointer">
                   {s.storyBranchId} · {s.storyTime} · {s.occurrenceId}
                 </summary>
-                <pre className="text-muted-foreground mt-2 break-words whitespace-pre-wrap">
-                  {JSON.stringify(s.data, null, 2)}
-                </pre>
+                <p className="text-muted-foreground mt-2 break-words">
+                  {Object.values(s.data)
+                    .filter((v) => typeof v === "string")
+                    .join("，")}
+                </p>
               </details>
             ))}
             {i.revisionId !== asset.currentRevisionId && (
@@ -1702,9 +1726,9 @@ function AssetUsage({
             )}
           </div>
         ))}
-        <h4 className="pt-3 text-sm font-medium">镜头与产物使用记录</h4>
+        <h4 className="pt-3 text-sm font-medium">用过它的镜头</h4>
         {usage.isPending ? (
-          <p className="text-muted-foreground text-xs">正在读取影响范围…</p>
+          <p className="text-muted-foreground text-xs">正在读取…</p>
         ) : usage.error ? (
           <p role="alert" className="text-destructive text-xs">
             {usage.error.message}
@@ -1712,8 +1736,8 @@ function AssetUsage({
         ) : (
           <div className="space-y-2 text-xs">
             <p className="text-muted-foreground">
-              {usage.data?.bindings.length ?? 0} 个镜头绑定版本 ·{" "}
-              {usage.data?.renders.length ?? 0} 份生成产物
+              {usage.data?.bindings.length ?? 0} 个镜头用了它，{" "}
+              {usage.data?.renders.length ?? 0} 份图和视频
             </p>
             {usage.data?.bindings.map((b) => (
               <div className="bg-secondary space-y-1 rounded-lg p-3" key={b.id}>
@@ -1721,13 +1745,13 @@ function AssetUsage({
                   className="text-primary"
                   href={`/editor/${encodeURIComponent(b.projectId)}`}
                 >
-                  打开作品查看镜头
+                  去看这个镜头
                 </a>
                 <p>
                   {b.storyBranchId} · {b.storyTime} · {b.occurrenceId}
                 </p>
                 <p className="text-muted-foreground">
-                  绑定 v{b.version} · {b.items.length} 项固定参考
+                  用了 {b.items.length} 样素材
                 </p>
               </div>
             ))}
@@ -1744,7 +1768,7 @@ function AssetUsage({
           </div>
         )}
         <p className="text-muted-foreground text-xs">
-          采用新版前核对受影响镜头与生成费用；此处不会自动收费重生成旧片。
+          换成新样子，不会自动重做以前的图和视频，也不花积分。
         </p>
       </section>
     </div>
@@ -1801,24 +1825,23 @@ function AssetRevisionAdoption({
         disabled={disabled || busy}
         onClick={() => setPreview((v) => !v)}
       >
-        查看采用新版影响
+        换成现在的样子
       </Button>
       {preview && (
         <div className="space-y-2">
           <p className="text-muted-foreground text-xs">
-            此实例曾用于 {new Set(used.map((b) => b.sceneId)).size} 个镜头、
-            {used.length} 个绑定版本。采用设定 v{asset.revision.number}{" "}
-            只改变后续选用，旧镜头与产物继续引用原版；不会自动收费重生成。
+            有 {new Set(used.map((b) => b.sceneId)).size}{" "}
+            个镜头用的是旧样子。换了以后，新做的用新样子，做好的不变，也不花积分。
           </p>
           <p className="text-muted-foreground text-xs">
-            新版参考图和变体仍需单独准备、选定与审核。
+            新样子也要先有选好的图。
           </p>
           <Button
             size="sm"
             disabled={disabled || busy}
             onClick={() => void adopt()}
           >
-            {busy ? "采用中…" : `确认此实例采用 v${asset.revision.number}`}
+            {busy ? "正在换…" : "换"}
           </Button>
         </div>
       )}

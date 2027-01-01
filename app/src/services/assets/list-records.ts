@@ -142,8 +142,12 @@ export async function openListRecords(
     userId,
     workspaceId,
     profile,
-    fresh.flatMap((entry) =>
-      entry.kind === "character" ? [ids.get(entry.id)!] : []
+    new Map(
+      fresh.flatMap((entry) =>
+        entry.kind === "character"
+          ? [[ids.get(entry.id)!, looks.get(entry.id) ?? ""]]
+          : []
+      )
     )
   );
   return ids;
@@ -182,16 +186,17 @@ async function castVoices(
   userId: string,
   workspaceId: string,
   profile: string,
-  fresh: string[]
+  /** 新建的角色，和刚写好的外观。 */
+  fresh: Map<string, string>
 ) {
-  if (!fresh.length) return;
+  if (!fresh.size) return;
   const cast = await prisma.libraryAsset.findMany({
     where: {
       userId,
       kind: "character",
       deletedAt: null,
       OR: [
-        { id: { in: fresh } },
+        { id: { in: [...fresh.keys()] } },
         {
           revisions: {
             some: { source: { path: ["workspaceId"], equals: workspaceId } },
@@ -205,13 +210,17 @@ async function castVoices(
   const voices = assignVoices(
     cast.map(({ id, name, voice }) => ({
       id,
-      ...castingFromText(name, [ownLine(name, profile), profile]),
+      ...castingFromText(name, [
+        `${name}：${fresh.get(id) ?? ""}`,
+        ownLine(name, profile),
+        profile,
+      ]),
       voiceId: readAssetVoice(voice)?.voiceId,
     }))
   );
   for (const { id, voice } of cast) {
     const voiceId = voices.get(id);
-    if (!voiceId || voice || !fresh.includes(id)) continue;
+    if (!voiceId || voice || !fresh.has(id)) continue;
     await prisma.libraryAsset.updateMany({
       where: { id, userId, voice: { equals: Prisma.AnyNull } },
       data: {

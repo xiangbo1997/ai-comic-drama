@@ -3,6 +3,7 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { getUserImageConfig } from "@/lib/ai-config";
 import { itemState } from "@/lib/assets/episode-progress";
 import { prisma } from "@/lib/prisma";
+import { VOICE_CATALOG } from "@/lib/voice-catalog";
 import { defaultWritingSettings } from "@/lib/screenplay/contracts";
 import { judgeEpisode } from "@/services/assets/episode-list";
 import {
@@ -254,6 +255,7 @@ it("找出来以后按剧本和小传写好外观，原句另外留着", async (
     JSON.stringify({
       items: [
         { id: "character:母亲", look },
+        { id: "character:儿子", look: "男，三十五岁左右，长脸，下巴有胡茬。" },
         { id: "character:别人", look },
       ],
     })
@@ -266,5 +268,9 @@ it("找出来以后按剧本和小传写好外观，原句另外留着", async (
   expect(of("母亲").revision.source).toMatchObject({
     quote: expect.stringContaining("母亲"),
   });
-  expect(of("儿子").revision.definition.description).toContain("儿子");
+  // 声音跟着写好的年纪和性别走。
+  expect(of("儿子").voice?.voiceName).toBeTruthy();
+  expect(
+    VOICE_CATALOG.find(({ id }) => id === of("儿子").voice?.voiceId)?.gender
+  ).toBe("male");
 });

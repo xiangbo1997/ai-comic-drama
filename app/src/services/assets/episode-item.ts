@@ -1,7 +1,7 @@
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { assetVariantScope } from "@/lib/assets/authoring";
 import { withLook } from "@/lib/assets/definition";
-import { baseVariant, candidateImages } from "@/lib/assets/episode-progress";
+import { lookIsStale, variantImages } from "@/lib/assets/episode-progress";
 import type { AssetSnapshot } from "@/lib/assets/types";
 import { checkTextSafety } from "@/lib/content-safety";
 import {
@@ -20,26 +20,33 @@ import {
   selectAssetMediaInTransaction,
 } from "./store";
 
-/** 就用这张：选为主图，并记下作者看过认可。页面和创作 Agent 共用。 */
+/** 就用这张：选为主图，并记下作者看过认可。换装等别的样子也一样。页面和创作 Agent 共用。 */
 export async function adoptAssetImage(
   userId: string,
   asset: AssetSnapshot,
   mediaId: string,
   note: string
 ) {
-  const base = baseVariant(asset);
-  if (!base || !candidateImages(asset).some(({ id }) => id === mediaId))
+  const variant = asset.revision.variants.find((entry) =>
+    variantImages(entry).some(({ id }) => id === mediaId)
+  );
+  if (!variant)
     throw new AssetStoreError("这张图已经不在候选里，请重新看一下。", 409);
+  if (variant.role !== "base" && lookIsStale(asset, variant))
+    throw new AssetStoreError(
+      "主图换过了，这个样子要按现在的主图重做一份。",
+      409
+    );
   await assetTransaction(async (tx) => {
-    if (base.selectedMediaId !== mediaId)
+    if (variant.selectedMediaId !== mediaId)
       await selectAssetMediaInTransaction(tx, userId, asset.id, {
-        variantId: base.id,
+        variantId: variant.id,
         mediaId,
-        expectedSelectionVersion: base.selectionVersion,
+        expectedSelectionVersion: variant.selectionVersion,
       });
     await reviewAssetMediaInTransaction(tx, userId, asset.id, {
       mediaId,
-      scope: assetVariantScope(base),
+      scope: assetVariantScope(variant),
       status: "approved",
       viewed: true,
       note,

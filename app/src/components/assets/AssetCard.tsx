@@ -19,6 +19,7 @@ import { withLook } from "@/lib/assets/definition";
 import type { AssetKind, AssetSnapshot } from "@/lib/assets/types";
 import { ASSET_INPUT, assetRequest, assetUrl, textField } from "./asset-api";
 import { AssetVoiceSettings } from "./AssetVoicePicker";
+import { DrawButton } from "./DrawButton";
 
 const MAKE = "/api/assets/episode-make";
 const MAX_FILE = 20 * 1024 * 1024;
@@ -84,19 +85,16 @@ export function AssetCard({
       form.set("variantId", baseVariant(asset)!.id);
       form.set("expectedVersion", String(asset!.version));
       form.set("operationId", crypto.randomUUID());
-      const had = new Set(candidateImages(asset).map(({ id }) => id));
-      const next = await assetRequest<AssetSnapshot>(
+      const { id: mediaId } = await assetRequest<{ id: string }>(
         `${assetUrl(asset!.id)}/media`,
         form
       );
       // 自己传的就是要用的，不用再点一次。
-      const media = candidateImages(next).find(({ id }) => !had.has(id));
-      if (media)
-        await assetRequest(MAKE, {
-          action: "adopt",
-          assetId: next.id,
-          mediaId: media.id,
-        });
+      await assetRequest(MAKE, {
+        action: "adopt",
+        assetId: asset!.id,
+        mediaId,
+      });
     },
     onSuccess: () => setIndex(0),
     onSettled: settle,
@@ -104,6 +102,8 @@ export function AssetCard({
   const error = adopt.error ?? upload.error;
   const waiting = busy || adopt.isPending || upload.isPending;
   const isChosen = !!chosen && shown?.id === chosen.id;
+  // 已经选好一张时，翻到别的图要说清楚用的不是它。
+  const other = state === "ready" && !isChosen;
   return (
     <article
       id={id}
@@ -132,7 +132,7 @@ export function AssetCard({
         )}
         <span
           className={`absolute top-2 left-2 rounded-md px-2 py-1 text-xs font-medium ${
-            state === "ready"
+            state === "ready" && !other
               ? "bg-emerald-600 text-white"
               : state === "pick"
                 ? "bg-primary text-primary-foreground"
@@ -141,7 +141,7 @@ export function AssetCard({
                   : "bg-background/85 text-foreground"
           }`}
         >
-          {itemStateLabel[state]}
+          {other ? "这张没在用" : itemStateLabel[state]}
         </span>
         {images.length > 1 && (
           <button
@@ -169,7 +169,7 @@ export function AssetCard({
           )}
         </div>
         {asset && (
-          <p className="line-clamp-2 text-sm break-words">
+          <p className="line-clamp-4 text-sm break-words">
             {textField(asset.revision.definition.description)}
           </p>
         )}
@@ -204,6 +204,14 @@ export function AssetCard({
             >
               {adopt.isPending ? "正在保存…" : "就用这张"}
             </button>
+          )}
+          {asset && !onRedraw && !["drawing", "unknown"].includes(state) && (
+            <DrawButton
+              assetId={asset.id}
+              label={images.length ? "重画一张" : "出图，先报价"}
+              disabled={waiting}
+              onChanged={settle}
+            />
           )}
           {onRedraw && !["drawing", "unknown"].includes(state) && (
             <button
@@ -404,7 +412,7 @@ function LookForm({
         </label>
         {hasImage && (
           <p className="text-muted-foreground text-xs">
-            改了样子，现在的图就对不上了，要重新出一张。旧图在“更多”的版本里。
+            改了样子，现在的图和换装就对不上了，要重新出。不满意可以在“更多”里用回以前的样子。
           </p>
         )}
         <button
