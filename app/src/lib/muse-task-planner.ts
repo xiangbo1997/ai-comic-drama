@@ -491,6 +491,30 @@ export const speakerVoice = (shot: VideoBoardShot, line: DialogueLine) =>
     ? undefined
     : shot.continuityPlan?.voices?.find((v) => v.characterId === line.speakerId)
         ?.text;
+/**
+ * 官方指南：同时给声音样本和音色形容词时，Muse 会听形容词，不听样本。
+ * 绑定了样本的人去掉年龄音色，只留普通话。没绑样本的人照旧写。
+ */
+export function withoutSampledVoices(card: VideoBoardCard, text: string) {
+  const samples = card.muse?.media.filter((m) => m.kind === "audio") ?? [];
+  if (!samples.length) return text;
+  for (const { continuityPlan: plan } of card.direction?.shots ?? [])
+    for (const voice of plan?.voices ?? []) {
+      const actor = plan!.cast.find((c) => c.id === voice.characterId);
+      const sampled = samples.some(
+        ({ role }) =>
+          !role ||
+          role === actor?.name ||
+          resolveIdentity(role, plan!.cast)?.id === voice.characterId
+      );
+      if (actor && sampled)
+        text = text.replaceAll(
+          actor.name + "用" + voice.text + "、普通话说",
+          actor.name + "用普通话说"
+        );
+    }
+  return text;
+}
 /** 首次出现时写明谁是哪张图里的人，之后只用名字。同一人的多张图写在一起。 */
 function bindReferences(card: VideoBoardCard, shots: VideoBoardShot[]) {
   const groups = new Map<string, { kind?: string; name: string; at: string }>();

@@ -5,6 +5,7 @@ import {
   compileMuseTaskPrompt,
   MUSE_UNIT_PROMPT_MAX,
   planMuseGeneration,
+  withoutSampledVoices,
 } from "./muse-task-planner";
 import { directedPrompt, videoPromptProfile } from "./video-prompt-profiles";
 
@@ -116,7 +117,7 @@ export function compileVideoBoardCardPrompt(
     const notes = museDirections(card, compiled.attachments, protocol);
     compiled.submissionPrompt = [
       generatedFrame && "从 @Image1 的画面开始。",
-      compiled.compiledPrompt,
+      withoutSampledVoices(card, compiled.compiledPrompt),
       card.predecessorCardId && "@Image1 为已核对前卡尾帧，按此起画。",
       card.startImageReferenceId &&
         !card.muse?.endImageId &&

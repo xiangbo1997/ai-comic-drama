@@ -58,6 +58,34 @@ it("导入时只给本镜说话的人写声音要求，并带进各模型的提�
       "kling"
     ).submissionPrompt
   ).toContain(said);
+  // 带了本人的声音样本时，只听样本，不再写年龄音色。别人的样本不影响他。
+  const sampled = (role?: string) =>
+    compileVideoBoardCardPrompt(
+      {
+        ...card,
+        muse: {
+          media: [
+            {
+              id: "11111111-1111-4111-8111-111111111111",
+              kind: "audio",
+              name: "样本.wav",
+              contentHash: "a".repeat(64),
+              role,
+            },
+          ],
+        },
+      },
+      "muse2api"
+    ).submissionPrompt;
+  const who = card.direction!.shots[0].continuityPlan!.cast.find(
+    (c) => c.id === speaker
+  )!.name;
+  for (const role of [who, undefined]) {
+    expect(sampled(role)).not.toContain("老年女声");
+    expect(sampled(role)).toContain(who + "用普通话说：“");
+    expect(sampled(role)).toContain("@Audio1");
+  }
+  expect(sampled("旁人")).toContain(said);
   expect(planJimengClip(card, "E01/S01").prompt).toContain(
     "用老年女声、普通话说："
   );
