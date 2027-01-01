@@ -2630,7 +2630,8 @@ for (const width of [375, 1440])
 
 for (const width of [375, 1440])
   test(
-    width + "px 全剧规划回执未知时由创作 Agent 核对，刷新及允许重试不发起写作",
+    width +
+      "px 全剧规划回执未知时由创作 Agent 核对，刷新不重发，允许重试后接着写",
     async ({ page }) => {
       await page.setViewportSize({ width, height: 812 });
       const base = {
@@ -2684,17 +2685,11 @@ for (const width of [375, 1440])
             id: input.requestId,
             status: "ready",
             message: input.message,
-            receipt: { text: "已记录重试选择。" },
+            receipt: { text: "已提交剧本写作任务。" },
           });
           data.writingNotice = {
-            title: "单集剧本待继续",
-            text: "尚未重新调用",
-            request: {
-              runId: "project",
-              workspaceId: "draft",
-              version: 25,
-              action: "resume",
-            },
+            title: "生成全剧规划",
+            text: "正在重新生成全剧规划",
           };
           return route.fulfill({ status: 202, json: { id: input.requestId } });
         }
@@ -2716,15 +2711,14 @@ for (const width of [375, 1440])
       await expect(page.getByText("核对未完成，请重试")).toBeVisible();
       await allow.click();
       await expect(
-        panel.getByRole("button", { name: "正在记录重试选择…" })
+        panel.getByRole("button", { name: "正在重试…" })
       ).toBeDisabled();
       await expect(stop).toBeDisabled();
       finish();
-      await expect(
-        panel.getByRole("button", { name: "继续", exact: true })
-      ).toBeEnabled();
+      await expect(panel).toContainText("正在重新生成全剧规划");
+      await expect(allow).toHaveCount(0);
       await page.reload();
-      await expect(panel).toContainText("尚未重新调用");
+      await expect(panel).toContainText("正在重新生成全剧规划");
       expect(posts).toEqual(Array(2).fill("/api/creation-agent/conversation"));
     }
   );
