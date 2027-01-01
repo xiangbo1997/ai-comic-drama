@@ -5158,7 +5158,7 @@ async function runTurn(id: string) {
               text:
                 series?.series?.status === "awaiting_confirmation"
                   ? "请在全剧制作计划里核对集数和积分上限，再点确认全剧制作。本轮没有提交。"
-                  : "没有与这条消息匹配的有效报价，未提交制作。请先查看当前计划，或重新核价。",
+                  : "没有与这条消息匹配的有效报价，未提交制作。请先查看当前计划，或重新报价。",
             };
     } else if (
       input.retryToken &&
@@ -5388,11 +5388,11 @@ async function runTurn(id: string) {
         (full?.finalVersion && full.workspaceId !== workspaceId && !source)
       ) {
         receipt = {
-          text: "共享资产来源已变化，请刷新画布后重新核价。本轮没有提交出图。",
+          text: "共享资产来源已变化，请刷新画布后重新报价。本轮没有提交出图。",
         };
       } else if (blocked) {
         receipt = {
-          text: `${blocked.label}的任务结果待核对，本轮没有提交出图。请先查看对应任务回执，再重新核价。`,
+          text: `${blocked.label}的任务结果待核对，本轮没有提交出图。请先查看对应任务回执，再重新报价。`,
         };
       } else {
         const target = source ?? run;

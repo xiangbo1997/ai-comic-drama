@@ -1501,7 +1501,7 @@ export async function confirmAssetPlan(
           select: { id: true, contentHash: true, technicalStatus: true },
         });
         if (assetCandidateHash(v, media) !== quick.candidateHash)
-          throw new AssetStoreError("候选图或主图选择已变化，请重新核价");
+          throw new AssetStoreError("候选图或主图选择已变化，请重新报价");
       }
       if (active) return active.id;
       // 批量核价与提交之间可能刚好有另一轮图片入库，持锁复查后再排队。

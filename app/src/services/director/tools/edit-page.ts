@@ -14,6 +14,14 @@ import {
   type VideoEditAction,
   type VideoEditClip,
 } from "@/lib/video-edit";
+import {
+  performanceInputSchema,
+  performanceLine,
+} from "@/lib/performance-review";
+import {
+  listPerformance,
+  savePerformance,
+} from "@/services/performance-review";
 import { editPage, fillEdit, saveFilmStyle } from "@/services/edit-page";
 import { exportProjectVideo } from "@/services/project-video-export";
 import {
@@ -559,6 +567,47 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
           look(cut, "看合成到哪了"),
           { label: "好了没有", message: `第 ${episode} 集成片合成好了吗` },
         ],
+      };
+    },
+  }),
+  record_performance: pageAction({
+    when: "发布以后，作者报平台后台的播放数据，或者问以前填的数据怎么样时用。会影响写下一集。",
+    needs: `${episodeNeed}；作者说了的才填：completedPercent 看完比例、threeSecondPercent 3 秒以上播放率、averageWatchSeconds 平均看了几秒、interactionPercent 互动率、sharePercent 转发率、points 留存曲线 [{second,percent}]、change 这次改了什么。都没说就是看以前填的`,
+    cost: "不花积分",
+    input: inputs.record_performance,
+    run: async (context, { episode, points = [], change, ...metrics }) => {
+      const cut = await cutOf(context, episode);
+      const told =
+        points.length || Object.values(metrics).some((v) => v !== undefined);
+      if (!told) {
+        const last = (await listPerformance(context.userId, cut.projectId))?.at(
+          -1
+        );
+        return {
+          text: last
+            ? `${cut.label}最近一次：${performanceLine(last)}。${last.recommendation}`
+            : `${cut.label}还没填过播放数据。照平台后台说就行，比如“看完比例 32%，3 秒播放率 61%”。`,
+        };
+      }
+      const parsed = performanceInputSchema.safeParse({
+        ...metrics,
+        points,
+        change,
+        episode: cut.episode,
+      });
+      if (!parsed.success)
+        throw new Error(
+          parsed.error.issues.find(({ code }) => code === "custom")?.message ??
+            "这些数超出范围，请核对后再说一次。"
+        );
+      const review = await savePerformance(
+        context.userId,
+        cut.projectId,
+        parsed.data
+      );
+      if (!review) throw new Error("没有找到这一集。");
+      return {
+        text: `记下了，${cut.label}：${performanceLine(review)}。${review.recommendation}写下一集时会参考。`,
       };
     },
   }),

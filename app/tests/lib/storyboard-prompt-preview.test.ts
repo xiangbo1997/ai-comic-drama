@@ -5,7 +5,6 @@ import {
   storyboardSegmentShots,
   storyboardVideoSlots,
 } from "@/lib/storyboard-prompt-preview";
-import { formatStoryboardSegmentVideo } from "@/lib/storyboard-segment-video";
 import type { ProjectStoryboardShot } from "@/lib/video-storyboard";
 
 const shot: ProjectStoryboardShot = {
@@ -81,44 +80,6 @@ describe("分镜提示词预览", () => {
     expect(
       storyboardProductionSegmentShots(third, [shot, authored, third])
     ).toEqual([third]);
-  });
-
-  it("整段提交保留时间、连戏和拍摄对象，标记电话声音在画外", () => {
-    const prompt = formatStoryboardSegmentVideo({
-      aspect: "9:16",
-      duration: 8,
-      location: "后厨",
-      characters: ["秀兰", "秀兰"],
-      props: ["盆"],
-      references: [
-        { slot: "[图1]", name: "秀兰", purpose: "角色参考", version: "hash" },
-      ],
-      states: [{ shotId: "2", changes: ["盆从门边放到桌上"] }],
-      shots: [
-        {
-          id: "1",
-          startMs: 15000,
-          endMs: 19000,
-          visual: "秀兰看向门框",
-          continuity: "盆始终在画面左侧",
-        },
-        {
-          id: "2",
-          startMs: 19000,
-          endMs: 23000,
-          visual: "秀兰听电话",
-          speaker: "小周（电话）",
-          dialogue: "我马上回来",
-        },
-      ],
-    });
-    expect(prompt).toContain("镜头1（0–4秒）");
-    expect(prompt).toContain("镜头2（4–8秒）");
-    expect(prompt).toContain("[图1] 角色参考 秀兰");
-    expect(prompt).toContain("盆始终在画面左侧");
-    expect(prompt).toContain("盆从门边放到桌上");
-    expect(prompt).toContain("小周（电话）是画外声，不生成说话人入画");
-    expect(prompt).not.toContain("我马上回来");
   });
 
   it("输出三段及段内时钟，在原生模式中只写一次原文对白", () => {

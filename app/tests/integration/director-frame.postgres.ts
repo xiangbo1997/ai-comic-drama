@@ -134,7 +134,7 @@ it("起画报价绑定素材，失去租约不调用，保存私有图片与实�
     ).rejects.toThrow(/核对/);
     await expect(
       generateStartFrame({ ...args, refs: [...card.references].reverse() })
-    ).rejects.toThrow(/重新核价/);
+    ).rejects.toThrow(/重新报价/);
     expect(submitAssetImageRequest).not.toHaveBeenCalled();
     const data = await sharp({
       create: { width: 540, height: 960, channels: 3, background: "#336699" },

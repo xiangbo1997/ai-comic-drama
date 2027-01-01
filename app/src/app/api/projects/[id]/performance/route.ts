@@ -1,40 +1,27 @@
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
+import { performanceInputSchema } from "@/lib/performance-review";
 import {
-  performanceInputSchema,
-  readPerformanceReviews,
-  reviewPerformance,
-} from "@/lib/performance-review";
+  listPerformance,
+  savePerformance,
+} from "@/services/performance-review";
 
-export async function GET(
-  _request: NextRequest,
-  { params }: { params: Promise<Record<string, string>> }
-) {
+type Context = { params: Promise<Record<string, string>> };
+const missing = () =>
+  NextResponse.json({ error: "作品不存在" }, { status: 404 });
+
+export async function GET(_request: NextRequest, { params }: Context) {
   const session = await auth();
   if (!session?.user?.id)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const { id } = await params;
-  const project = await prisma.project.findFirst({
-    where: { id, userId: session.user.id },
-    select: { generationParams: true, updatedAt: true },
-  });
-  if (!project)
-    return NextResponse.json({ error: "作品不存在" }, { status: 404 });
-  return NextResponse.json({
-    baseVersion: project.updatedAt.toISOString(),
-    reviews: readPerformanceReviews(project.generationParams),
-  });
+  const reviews = await listPerformance(session.user.id, (await params).id);
+  return reviews ? NextResponse.json({ reviews }) : missing();
 }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<Record<string, string>> }
-) {
+export async function POST(request: NextRequest, { params }: Context) {
   const session = await auth();
   if (!session?.user?.id)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const { id } = await params;
   const parsed = performanceInputSchema.safeParse(
     await request.json().catch(() => null)
   );
@@ -47,33 +34,10 @@ export async function POST(
       },
       { status: 400 }
     );
-  const result = await prisma.$transaction(async (tx) => {
-    const project = await tx.project.findFirst({
-      where: { id, userId: session.user.id },
-      select: { generationParams: true, updatedAt: true },
-    });
-    if (!project) return null;
-    const current = (project.generationParams ?? {}) as Record<string, unknown>;
-    const baseVersion = project.updatedAt.toISOString();
-    const saved = readPerformanceReviews(current);
-    const next = reviewPerformance(parsed.data, saved, {
-      id: crypto.randomUUID(),
-      createdAt: new Date().toISOString(),
-      baseVersion,
-    });
-    const history = [...saved, next].slice(-30);
-    await tx.project.update({
-      where: { id },
-      data: {
-        generationParams: {
-          ...current,
-          performanceReviews: history,
-        } as never,
-      },
-    });
-    return next;
-  });
-  if (!result)
-    return NextResponse.json({ error: "作品不存在" }, { status: 404 });
-  return NextResponse.json({ review: result });
+  const review = await savePerformance(
+    session.user.id,
+    (await params).id,
+    parsed.data
+  );
+  return review ? NextResponse.json({ review }) : missing();
 }

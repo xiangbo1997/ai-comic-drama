@@ -932,7 +932,7 @@ export async function answerGoalQuote(
           : chosen
       )
     )
-      return "这份报价已经失效或金额不一致，没有批准，也没有提交。请按最新报价确认，或说“继续做到成片”重新核价。";
+      return "这份报价已经失效或金额不一致，没有批准，也没有提交。请按最新报价确认，或说“继续做到成片”重新报价。";
     const { scope, episode, stage } = goal.quote;
     goal.budget = { ...goal.budget, [scope]: chosen.limit };
     delete goal.quote;

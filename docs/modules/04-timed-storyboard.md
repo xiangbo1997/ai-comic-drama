@@ -253,8 +253,6 @@ Agent 用的是同一份分镜和同一套服务。拆分镜、改镜头沿用�
 | `/api/timed-storyboard` | POST | `save`、`zip`、`direct`、`direct-batch`、`control-batch`、`prepare-screenplay`、`prepare-video-board` |
 | `/api/timed-storyboard/sources` | GET | 可导入的剧本和项目来源 |
 | `/api/projects/[id]/storyboard-import` | GET POST | 把分镜写入项目镜头，读取提示词预览 |
-| `/api/projects/[id]/storyboard-segment-video` | GET POST | 多镜合成一段视频 |
-| `/api/projects/[id]/storyboard-segment-video/optimize` | POST | 生成提示词候选，不覆盖原稿 |
 
 ## 代码
 

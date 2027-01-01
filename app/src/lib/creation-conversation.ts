@@ -349,8 +349,9 @@ export type EpisodeRow = Pick<WorkState, "episode" | "stage"> & {
   /** 还缺几张参考图。 */
   missing?: number;
   film?: { url?: string; changed: boolean };
-  /** 已经开拍时，片段在哪看。 */
+  /** 已经开拍时，片段在哪看，存在哪个项目。 */
   video?: string;
+  projectId?: string;
 };
 
 export type AgentWritingNotice = {

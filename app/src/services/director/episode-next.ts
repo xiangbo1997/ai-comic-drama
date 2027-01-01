@@ -41,8 +41,9 @@ export type EpisodeProgress = {
   href?: string;
   /** 合成好的成片。changed 表示之后又改过剪辑。 */
   film?: { url?: string; changed: boolean };
-  /** 已经开拍时，片段在哪看。 */
+  /** 已经开拍时，片段在哪看，存在哪个项目。 */
   video?: string;
+  projectId?: string;
 };
 
 export const scriptUsable = (draft: WritingSnapshot, revisionId: string) =>
@@ -98,6 +99,7 @@ export async function episodeProgress(
       const shot = projectId &&
         (mine.length || video?.started) && {
           video: "/video-generation/" + encodeURIComponent(projectId),
+          projectId,
         };
       const done = {
         ...base,
@@ -402,7 +404,7 @@ export function episodeRows(
           : now!.href!,
       ...(now?.missing?.length && { missing: now.missing.length }),
       ...(now?.film && { film: now.film }),
-      ...(now?.video && { video: now.video }),
+      ...(now?.video && { video: now.video, projectId: now.projectId }),
     };
   });
 }

@@ -283,7 +283,7 @@ export function CreationSeriesProgress({
           {(canConfirm || series.reextracting) &&
             control(
               "reextract",
-              "正在重新提取素材并核价…",
+              "正在重新提取素材并报价…",
               !!series.reextracting
             )}
           {canResume && control("resume", "正在继续全剧制作…")}

@@ -24,6 +24,8 @@ import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
 import { takeStart } from "@/lib/home-idea";
 import { readthrough } from "@/lib/screenplay/readthrough";
 import { workSteps, type WorkStep } from "@/lib/work-progress";
+import { workNames } from "@/lib/same-name";
+import { PerformancePanel } from "./PerformancePanel";
 import { EpisodeList, EpisodeMade } from "./EpisodeList";
 import { WorkProgress } from "./WorkProgress";
 import {
@@ -1021,6 +1023,7 @@ function AccountWorkspace({
     workspaceId !== localWorkspace &&
     !!run?.serialProgress;
   const work = notice?.work;
+  const projectNames = workNames(snapshot?.projects ?? []);
   const showWork = !!run || nodes.length > 0;
   const steps = workSteps(work, nodes, !!handoff && !handoff.confirmed);
   const doing = steps.find((step) => step.state === "now");
@@ -1214,18 +1217,18 @@ function AccountWorkspace({
           {snapshot?.projects.length ? (
             <select
               className="min-w-0 rounded-lg border border-zinc-700 bg-[#181c23] px-3 py-2 text-sm max-sm:flex-1 sm:max-w-48"
-              aria-label="切换创作项目"
+              aria-label="换一部作品"
               value={projectSelected}
               onChange={(event) => {
                 if (event.target.value) chooseThread(event.target.value);
               }}
             >
               <option value="" disabled>
-                {run ? "切换项目" : "打开已有项目"}
+                {run ? "换一部作品" : "打开以前的作品"}
               </option>
               {snapshot.projects.map((project) => (
                 <option key={project.id} value={project.thread}>
-                  {project.title}
+                  {projectNames.get(project.id)}
                 </option>
               ))}
             </select>
@@ -1241,7 +1244,7 @@ function AccountWorkspace({
             }}
           >
             <Plus size={16} />
-            新项目
+            新作品
           </Button>
         </header>
         {(managing || (run && snapshot?.production)) && (
@@ -1335,6 +1338,10 @@ function AccountWorkspace({
                   )}
                 </div>
                 {!series && <AssetDecisions decisions={decisions} />}
+                <PerformancePanel
+                  key={"performance:" + run?.id}
+                  episodes={notice?.episodes ?? []}
+                />
                 {run && (
                   <DirectorPanel
                     key={thread + run.id}
@@ -2283,6 +2290,11 @@ function AccountWorkspace({
                             </div>
                           )}
                         {turn.receipt.prepareVideo &&
+                          // 已经开拍或拍好时，不再催着核图报价。
+                          !notice?.episodes?.some(
+                            ({ episode, projectId }) =>
+                              episode === 1 && projectId
+                          ) &&
                           (last?.id === turn.id ||
                             (activeMessage === prepareVideoMessage &&
                               snapshot?.turns.at(-2)?.id === turn.id)) && (
@@ -2310,7 +2322,7 @@ function AccountWorkspace({
                                 {activeMessage === prepareVideoMessage
                                   ? "正在核对参考图和费用…"
                                   : turn.receipt.museRetry
-                                    ? "重新核价 1-1 九镜"
+                                    ? "重新报价 1-1 九镜"
                                     : prepareVideoMessage}
                               </button>
                             </div>

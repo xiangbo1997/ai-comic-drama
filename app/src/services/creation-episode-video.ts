@@ -631,7 +631,7 @@ export async function directEpisodeVideo(
     : undefined;
   if (firstScene && !config && !status)
     return {
-      text: "当前场次选定的视频模型不可用，未切换到其他模型。请告诉我要用哪个视频模型重新核价。",
+      text: "当前场次选定的视频模型不可用，未切换到其他模型。请告诉我要用哪个视频模型重新报价。",
     };
   const pilot = firstScene && config?.protocol === "muse2api";
   if (pilot && museV2PilotScope(allCards) !== "complete")
@@ -1116,7 +1116,7 @@ export async function directEpisodeVideo(
   if (!(await readReviewStorage()).quality)
     return {
       ...receipt,
-      text: "审片服务尚未完成数据库升级，已保留画板。请联系管理员完成迁移后重新核价，未提交或扣费。",
+      text: "审片服务尚未完成数据库升级，已保留画板。请联系管理员完成迁移后重新报价，未提交或扣费。",
     };
   const shotIntents = await readShotIntents(userId, doc);
   const audit = !pilotRetry ? await auditConfig(userId) : undefined;
@@ -1175,7 +1175,7 @@ export async function directEpisodeVideo(
       ...(pilotRetry && { museRetry: true }),
       text:
         (pilotRetry
-          ? "上次在提交 Muse 前失败，原费用已退回。本次是重新核价，确认后才会再次扣费。\n"
+          ? "上次在提交 Muse 前失败，原费用已退回。本次是重新报价，确认后才会再次扣费。\n"
           : "") +
         auditSummary +
         frameSummary +

@@ -22,8 +22,8 @@ export function ProjectDramaWorkspace({
     return (
       <p role="alert">
         无法读取项目。
-        <Link href="/projects" className="text-primary hover:underline">
-          返回项目列表
+        <Link href="/video-generation" className="text-primary hover:underline">
+          回到视频页
         </Link>
       </p>
     );

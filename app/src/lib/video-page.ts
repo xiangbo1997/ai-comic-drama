@@ -33,7 +33,11 @@ export type VideoWork = {
 export type VideoPage = {
   works: VideoWork[];
   /** 没有剧本、单独拍的。 */
-  others: (VideoEpisodeBoard & { title: string })[];
+  others: (VideoEpisodeBoard & {
+    title: string;
+    /** 镜头存在 Scene 里的旧项目，用旧编辑器打开。 */
+    scenes?: boolean;
+  })[];
   /** 自己传视频来剪的。 */
   edits: {
     projectId: string;

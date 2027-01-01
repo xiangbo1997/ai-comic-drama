@@ -252,3 +252,22 @@ it("片头和封面用的画面只认剪辑里还在的片段", () => {
   expect(findClipFrame(first, clips)).toMatchObject({ atMs: 1_300 });
   expect(findClipFrame(first, [clip(2)])).toBeUndefined();
 });
+
+it("对话里报播放数据，记到那一集，没给数字时只看以前的", async () => {
+  const { say, params } = await setup();
+  expect((await say("record_performance")).text).toContain("还没填过");
+  const saved = await say("record_performance", {
+    completedPercent: 32,
+    points: [
+      { second: 3, percent: 80 },
+      { second: 15, percent: 41 },
+    ],
+  });
+  expect(saved.text).toContain("看完比例 32%");
+  expect(saved.text).toContain("最大掉点在前 15 秒");
+  expect((await params()).performanceReviews).toHaveLength(1);
+  expect((await say("record_performance", { episode: 1 })).text).toContain(
+    "最近一次：看完比例 32%"
+  );
+  expect((await params()).performanceReviews).toHaveLength(1);
+});

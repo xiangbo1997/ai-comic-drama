@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Trash2 } from "lucide-react";
+import { useToast } from "@/components/ui/toast";
 import { ASSET_INPUT } from "@/components/assets/asset-api";
+import { workNames } from "@/lib/same-name";
 import { editHomeHref, editPageHref } from "@/lib/edit-page";
 import {
   videoBoardHref,
@@ -52,14 +55,6 @@ export function pickEpisode(
   return { work, episode };
 }
 
-/** 重名的作品标上第几个，才分得清。 */
-const sameName = (works: VideoWork[], index: number) => {
-  const before = works
-    .slice(0, index)
-    .filter(({ title }) => title === works[index].title).length;
-  return before ? `，同名第 ${before + 1} 部` : "";
-};
-
 const progress = (board?: { clips: number; done: number }) =>
   !board
     ? ""
@@ -99,8 +94,11 @@ export function VideoPicker({
   edit?: boolean;
 }) {
   const router = useRouter();
+  const toast = useToast();
+  const client = useQueryClient();
   const { data } = useVideoPage();
   if (!data?.works) return null;
+  const names = workNames(data.works);
   const current = data.works.find(({ id }) => id === work);
   const open = edit ? editPageHref : videoBoardHref;
   const say = edit ? cutting : progress;
@@ -114,6 +112,22 @@ export function VideoPicker({
         ...item,
         now: item.clips ? progress(item) : "还没加片段",
       }));
+  const remove = async (id: string, title: string) => {
+    if (
+      !(await toast.confirm(
+        `删除“${title}”吗？\n里面的片段、图片、配音和成片会一起删掉，找不回来。`
+      ))
+    )
+      return;
+    const response = await fetch(`/api/projects/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }).catch(() => undefined);
+    if (!response?.ok) return toast.error("没删掉，请再试一次。");
+    toast.success("已删除");
+    await client.invalidateQueries({ queryKey: ["video-page"] });
+    if (id === projectId)
+      router.push(edit ? "/video-edit" : "/video-generation");
+  };
   const go = (id: string, order?: number) => {
     const episodes = data.works.find((item) => item.id === id)?.episodes ?? [];
     const target =
@@ -147,10 +161,9 @@ export function VideoPicker({
             onChange={(event) => go(event.target.value)}
           >
             {!current && <option value="">选一部作品</option>}
-            {data.works.map(({ id, title }, index) => (
+            {data.works.map(({ id }) => (
               <option key={id} value={id}>
-                {title}
-                {sameName(data.works, index)}
+                {names.get(id)}
               </option>
             ))}
           </select>
@@ -199,21 +212,37 @@ export function VideoPicker({
           open={!current || others.some((item) => item.projectId === projectId)}
         >
           <summary className="text-muted-foreground cursor-pointer py-1 text-xs">
-            {edit ? "单独剪的" : "以前单独拍的"}，{others.length} 个
+            {edit ? "单独剪的" : "以前单独做的"}，{others.length} 个
           </summary>
           <div className="max-h-60 overflow-y-auto">
             {others.map((item) => (
-              <Link
-                key={item.projectId}
-                aria-current={item.projectId === projectId ? "page" : undefined}
-                className="hover:bg-accent aria-[current=page]:bg-primary/15 block rounded-lg px-3 py-2 break-words"
-                href={open(item.projectId)}
-              >
-                {item.title}
-                <span className="text-muted-foreground block text-xs">
-                  {item.now}
-                </span>
-              </Link>
+              <div key={item.projectId} className="flex items-center">
+                <Link
+                  aria-current={
+                    item.projectId === projectId ? "page" : undefined
+                  }
+                  className="hover:bg-accent aria-[current=page]:bg-primary/15 min-w-0 flex-1 rounded-lg px-3 py-2 break-words"
+                  href={
+                    !edit && "scenes" in item && item.scenes
+                      ? `/editor/${encodeURIComponent(item.projectId)}`
+                      : open(item.projectId)
+                  }
+                >
+                  {item.title}
+                  <span className="text-muted-foreground block text-xs">
+                    {item.now}
+                  </span>
+                </Link>
+                <button
+                  type="button"
+                  aria-label={`删除 ${item.title}`}
+                  title="删除"
+                  className="text-muted-foreground hover:text-destructive flex size-11 shrink-0 items-center justify-center rounded-lg"
+                  onClick={() => void remove(item.projectId, item.title)}
+                >
+                  <Trash2 size={15} aria-hidden />
+                </button>
+              </div>
             ))}
           </div>
         </details>

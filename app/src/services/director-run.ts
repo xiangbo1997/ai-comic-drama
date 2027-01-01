@@ -445,7 +445,7 @@ async function advance(run: Run) {
       )
         return save(
           "pause",
-          "剩余授权不足以重拍本段，请人工核对候选或重新核价。"
+          "剩余授权不足以重拍本段，请人工核对候选或重新报价。"
         );
       const source = await prisma.timedStoryboardRevision.findFirst({
         where: { userId, scope: plan.scope },

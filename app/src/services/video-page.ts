@@ -46,7 +46,7 @@ const brief = ({ projectId, clips, done, cuts, exported }: Row) => ({
 
 /** 视频页左边：每部作品各集拍到哪里，以及没有剧本的单独片段。 */
 export async function videoPage(userId: string): Promise<VideoPage> {
-  const [{ works }, rows, edits] = await Promise.all([
+  const [{ works }, rows, edits, scenes] = await Promise.all([
     storyboardWorks(userId),
     prisma.$queryRaw<Row[]>`
       SELECT p."id" AS "projectId", p."title",
@@ -84,6 +84,30 @@ export async function videoPage(userId: string): Promise<VideoPage> {
       LEFT JOIN "VideoEditTimeline" t ON t."projectId" = p."id"
       WHERE p."userId" = ${userId}
         AND p."id" LIKE ${videoWorkspaceModules["video-edit"].prefix + "%"}
+      ORDER BY p."updatedAt" DESC
+      LIMIT 100`,
+    prisma.$queryRaw<VideoPage["others"]>`
+      SELECT p."id" AS "projectId", p."title",
+        COALESCE(NULLIF(b.cards, 0), s.total) AS "clips",
+        CASE WHEN b.cards > 0 THEN b.done ELSE s.done END AS "done",
+        COALESCE(b.cards, 0) = 0 AS "scenes",
+        ${CUTS}
+      FROM "Project" p
+      LEFT JOIN "VideoEditTimeline" t ON t."projectId" = p."id"
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(jsonb_array_length(v."document"->'cards'), 0)::int AS cards,
+          (SELECT COUNT(DISTINCT g."cardId")::int FROM "VideoBoardGeneration" g
+            JOIN "VideoBoardCandidate" c ON c."groupId" = g."id"
+            WHERE g."projectId" = p."id" AND c."status" = 'COMPLETED') AS done
+        FROM "VideoBoard" v WHERE v."projectId" = p."id"
+      ) b ON true
+      CROSS JOIN LATERAL (
+        SELECT COUNT(*)::int AS total, COUNT(x."videoUrl")::int AS done
+        FROM "Scene" x WHERE x."projectId" = p."id"
+      ) s
+      WHERE p."userId" = ${userId}
+        AND p."id" NOT LIKE ${videoWorkspaceModules["video-generation"].prefix + "%"}
+        AND p."id" NOT LIKE ${videoWorkspaceModules["video-edit"].prefix + "%"}
       ORDER BY p."updatedAt" DESC
       LIMIT 100`,
   ]);
@@ -125,9 +149,12 @@ export async function videoPage(userId: string): Promise<VideoPage> {
         };
       }),
     })),
-    others: rows
-      .filter(({ projectId }) => !shown.has(projectId))
-      .map((row) => ({ ...brief(row), title: row.title })),
+    others: [
+      ...rows
+        .filter(({ projectId }) => !shown.has(projectId))
+        .map((row) => ({ ...brief(row), title: row.title })),
+      ...scenes,
+    ],
     edits,
   };
 }

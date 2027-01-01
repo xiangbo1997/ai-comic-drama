@@ -184,7 +184,7 @@ export function createVideoBoardCardPreflight(
         }
       } catch {
         input.inputIssues.push(
-          "剧本或定妆图版本未能核实，请在对话中重新核价。"
+          "剧本或定妆图版本未能核实，请在对话中重新报价。"
         );
       }
     }

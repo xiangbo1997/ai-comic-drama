@@ -258,7 +258,7 @@ function assertFrozenCompilation(snapshot: Snapshot) {
       execution.seconds !== snapshot.museRequestSeconds
     )
       throw new WritingHttpError(
-        "Muse 任务依据或时长已变化，请重新核价。",
+        "Muse 任务依据或时长已变化，请重新报价。",
         409
       );
     if (execution.submissionPrompt)
@@ -774,7 +774,7 @@ export async function submitVideoBoardGeneration(
       reuseFrame &&
       assetHash(resolved) !== assetHash(originalResult?.snapshot.resolved)
     )
-      throw new WritingHttpError("起画所用参考已变化，请重新核价。", 409);
+      throw new WritingHttpError("起画所用参考已变化，请重新报价。", 409);
     if (config.protocol === "muse2api" && (card.muse || resolved.length > 5))
       await loadMuseMedia(
         userId,
@@ -885,7 +885,7 @@ export async function submitVideoBoardGeneration(
         assetHash(resolved) !== assetHash(originalResult.snapshot.resolved) ||
         snapshot.boardVersion !== originalResult.snapshot.boardVersion)
     )
-      throw new WritingHttpError("重拍输入或模型已变更，请重新核价。", 409);
+      throw new WritingHttpError("重拍输入或模型已变更，请重新报价。", 409);
     prepared.push({ card, snapshot, cost });
   }
   const total = prepared.reduce(
@@ -918,7 +918,7 @@ export async function submitVideoBoardGeneration(
           total !== agent.budget
         )
           throw new WritingHttpError(
-            "分镜、模型或费用已变化，请重新核价。",
+            "分镜、模型或费用已变化，请重新报价。",
             409
           );
       }
@@ -969,7 +969,7 @@ export async function submitVideoBoardGeneration(
             assetHash(saved.document) !== assetHash(document)
           )
             throw new WritingHttpError(
-              "本集画板或参考图已变化，请重新核价。",
+              "本集画板或参考图已变化，请重新报价。",
               409
             );
         } else if (agent.reuse) {
@@ -993,7 +993,7 @@ export async function submitVideoBoardGeneration(
               )
           )
             throw new WritingHttpError(
-              "试拍候选或整集范围已变化，请重新核价。",
+              "试拍候选或整集范围已变化，请重新报价。",
               409
             );
         } else if (!agent.pilotRetry && !agent.automation) {
@@ -1078,7 +1078,7 @@ export async function submitVideoBoardGeneration(
       }
       if (agent?.pilotRetry) {
         if (revision || repair || agent.protocol !== "muse2api")
-          throw new WritingHttpError("重试范围已变化，请重新核价。", 409);
+          throw new WritingHttpError("重试范围已变化，请重新报价。", 409);
         for (const { snapshot } of prepared) assertFrozenCompilation(snapshot);
         return requeuePilot(
           db,
@@ -1294,7 +1294,7 @@ export async function runOneVideoBoardGeneration(
       !snapshot.parentResultId &&
       !snapshot.framePlan
     )
-      throw Error("缺少起画图依据，请先重新核价");
+      throw Error("缺少起画图依据，请先重新报价");
     if (submitted && snapshot.framePlan && !snapshot.startFrame)
       throw Error("起画图结果需核对");
     const generated =
@@ -1313,7 +1313,7 @@ export async function runOneVideoBoardGeneration(
           })
         : undefined);
     if (!submitted && generated?.check && generated.check !== "passed")
-      throw Error("起画图片未通过核对，请检查定妆和场景参考后重新核价。");
+      throw Error("起画图片未通过核对，请检查定妆和场景参考后重新报价。");
     const parent = snapshot.parentResultId
       ? await readVideoBoardResult(group.userId, snapshot.parentResultId)
       : undefined;
@@ -1478,7 +1478,7 @@ export async function retryVideoBoardResult(
       group[0].snapshot.startFrame.check !== "passed"
     )
       throw new WritingHttpError(
-        "原起画图未通过核对，请先调整参考图后重新核价。",
+        "原起画图未通过核对，请先调整参考图后重新报价。",
         409
       );
     const issue =

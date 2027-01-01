@@ -227,6 +227,7 @@ export const videoActionInputs = {
 
 const toggle = z.enum(["on", "off"]);
 const seconds = z.number().min(0).max(3600);
+const percent = z.number().min(0).max(100).optional();
 export const editActionInputs = {
   check_edit: z.object({ episode: episode.optional() }).strict(),
   fill_edit: z.object({ episode: episode.optional() }).strict(),
@@ -294,6 +295,26 @@ export const editActionInputs = {
       quality: z.enum(["1080p", "720p", "480p"]).optional(),
       subtitles: z.boolean().optional(),
       anyway: z.boolean().optional(),
+    })
+    .strict(),
+  record_performance: z
+    .object({
+      episode: episode.optional(),
+      completedPercent: percent,
+      threeSecondPercent: percent,
+      averageWatchSeconds: seconds.optional(),
+      interactionPercent: percent,
+      sharePercent: percent,
+      points: z
+        .array(
+          z.object({
+            second: seconds.int(),
+            percent: z.number().min(0).max(100),
+          })
+        )
+        .max(120)
+        .optional(),
+      change: z.string().trim().max(500).optional(),
     })
     .strict(),
   open_edit_tool: z

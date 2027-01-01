@@ -10,7 +10,6 @@ import { SceneEditor } from "@/app/(dashboard)/editor/[id]/components/SceneEdito
 import { EditorHeader } from "@/app/(dashboard)/editor/[id]/components/EditorHeader";
 import { ToastProvider } from "@/components/ui/toast";
 import { InteractionFixture } from "./interaction-fixture";
-import { ProducerFixture } from "./producer-fixture";
 import type { ProjectDetail, Scene } from "@/types";
 import "@/app/globals.css";
 
@@ -126,9 +125,7 @@ function Fixture() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  location.search.includes("producer") ? (
-    <ProducerFixture />
-  ) : location.search.includes("interactions") ? (
+  location.search.includes("interactions") ? (
     <InteractionFixture />
   ) : (
     <Fixture />

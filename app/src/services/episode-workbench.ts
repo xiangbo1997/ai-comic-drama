@@ -165,7 +165,7 @@ export async function openEpisodeWorkbench(
             stableHash([old.version, old.document, old.episodeSource])
         )
           throw new WritingHttpError(
-            "画板已编辑或已提交制作，保留原画板。请刷新后重新核价。",
+            "画板已编辑或已提交制作，保留原画板。请刷新后重新报价。",
             409
           );
       }

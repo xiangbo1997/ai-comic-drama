@@ -8,7 +8,7 @@
 
 ## 页面怎么走（2027-01-01）
 
-视频页把一集分镜变成一段段视频。地址 `/video-generation?work=作品&episode=集数`，打开后自动进入这一集的 `/video-generation/画板编号`。没有剧本的单独片段在“以前单独拍的”里。
+视频页把一集分镜变成一段段视频。地址 `/video-generation?work=作品&episode=集数`，打开后自动进入这一集的 `/video-generation/画板编号`。没有剧本的单独片段在“以前单独做的”里。
 
 **布局**
 
@@ -226,10 +226,6 @@ Muse 任务失败时，候选会写明原因：参考图没传进网页、图片
 | `/api/projects/[id]/jimeng-canvas` | GET POST | 导入即梦画布：核对、进度、开始、推进一步、暂停、重新新建、取回一段视频 |
 | `/api/jimeng-auth` | GET POST | 即梦登录状态、发起授权 |
 | `/api/video-board-results/[id]/content`、`/api/video-board-artifacts/[id]/content` | GET HEAD | 播放结果和合成产物 |
-
-## 逐镜视频
-
-`/editor/[id]?workspace=shots` 用于按单个镜头或相邻多镜生成视频，数据在 `Scene` 和 `LibraryAssetRender`。完成后在视频剪辑的素材区加入时间线。
 
 ## 代码
 

@@ -31,7 +31,7 @@ export async function readShotIntents(
       const coverage = scene.intentCoverage;
       if (coverage && (!intent || stableHash(intent) !== coverage.intentHash))
         throw new WritingHttpError(
-          "场次意图已变更，请先核对该场分镜后重新核价。",
+          "场次意图已变更，请先核对该场分镜后重新报价。",
           409
         );
       if (!intent) continue;

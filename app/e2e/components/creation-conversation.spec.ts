@@ -235,7 +235,7 @@ for (const width of [375, 1440]) {
     await draft.fill("旧剧草稿");
     if (width < 768)
       await panel.getByRole("button", { name: "收起对话" }).click();
-    await page.getByRole("button", { name: "新项目" }).click();
+    await page.getByRole("button", { name: "新作品" }).click();
     await expect(log).toContainText("告诉我你想做什么故事");
     await expect(draft).toHaveValue("");
     data.turns.push({
@@ -3163,7 +3163,7 @@ for (const width of [375, 1440])
 
 for (const width of [375, 1440])
   test(
-    width + "px Muse 失败的九镜退款后可在原会话重新核价，刷新不重试",
+    width + "px Muse 失败的九镜退款后可在原会话重新报价，刷新不重试",
     async ({ page }) => {
       await page.setViewportSize({ width, height: 840 });
       const data: CreationConversation = {
@@ -3204,7 +3204,7 @@ for (const width of [375, 1440])
       await page.goto("/creation-conversation.html");
       const log = page.getByRole("log");
       await expect(log).toContainText("已退回 90 积分");
-      await log.getByRole("button", { name: "重新核价 1-1 九镜" }).click();
+      await log.getByRole("button", { name: "重新报价 1-1 九镜" }).click();
       await expect(
         log.getByRole("button", { name: "正在核对参考图和费用…" })
       ).toBeDisabled();
@@ -3212,7 +3212,7 @@ for (const width of [375, 1440])
       Object.assign(data.turns[1], {
         status: "ready",
         receipt: {
-          text: "已重新核价。",
+          text: "已重新报价。",
           museRetry: true,
           pending: {
             command: "video",
@@ -3353,7 +3353,7 @@ for (const width of [375, 1440])
       await log.getByText("对照原导演分镜").click();
       await expect(log.getByText("原始导演意图")).toBeVisible();
       await expect(
-        log.getByRole("button", { name: /确认生成|确认重试|重新核价/ })
+        log.getByRole("button", { name: /确认生成|确认重试|重新报价/ })
       ).toHaveCount(0);
       expect(posts).toHaveLength(1);
     }
@@ -3469,7 +3469,7 @@ for (const width of [375, 1440])
       await page.reload();
       await expect(log).toContainText("并关联至本场预览");
       await expect(
-        log.getByRole("button", { name: /确认生成|确认重试|重新核价|确认道具/ })
+        log.getByRole("button", { name: /确认生成|确认重试|重新报价|确认道具/ })
       ).toHaveCount(0);
       expect(posts).toEqual(["confirm_muse_props"]);
     }
@@ -4002,4 +4002,108 @@ for (const width of [375, 1440])
     await expect(list.getByRole("button", { name: /做到成片/ })).toHaveCount(0);
     await list.getByRole("button", { name: "停下，不再花积分" }).click();
     await expect.poll(() => sent.at(-1)).toBe("先停在这里，不要继续花费");
+  });
+
+for (const width of [375, 1440])
+  test(`${width}px 发布后的播放数据按集填，填错说清，存好给建议`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [
+        { id: "c2", thread: "t2", title: "夜市", episodeCount: 1, ready: true },
+        { id: "c1", thread: "t1", title: "夜市", episodeCount: 1, ready: true },
+      ],
+      turns: [],
+      nodes: [],
+      writingNotice: {
+        title: "第 2 集正在拍",
+        text: "拍好会告诉你。",
+        work: { episode: 2, total: 3, stage: "shooting" },
+        options: [],
+        episodes: [
+          {
+            episode: 1,
+            stage: "done",
+            title: "夜市",
+            href: "/1",
+            projectId: "p1",
+          },
+          {
+            episode: 2,
+            stage: "shooting",
+            title: "夜市",
+            href: "/2",
+            projectId: "p2",
+          },
+          { episode: 3, stage: "script", title: "夜市", href: "/3" },
+        ],
+      },
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({ json: data })
+    );
+    let posted: unknown;
+    await page.route("**/api/projects/*/performance", (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { reviews: [] } });
+      posted = [
+        new URL(route.request().url()).pathname,
+        route.request().postDataJSON(),
+      ];
+      return route.fulfill({
+        json: {
+          review: {
+            ...route.request().postDataJSON(),
+            id: "r1",
+            biggestDrop: null,
+            recommendation: "只改开场第一句。",
+            createdAt: "2027-01-01T00:00:00.000Z",
+            baseVersion: "v",
+          },
+        },
+      });
+    });
+    await page.goto("/creation-conversation.html");
+    await expect(
+      page.getByLabel("换一部作品").getByRole("option").nth(1)
+    ).toHaveText("夜市，同名第 2 部");
+    const close = page.getByRole("button", { name: "收起对话" });
+    if (width < 768 && (await close.isVisible())) await close.click();
+    await page.getByRole("button", { name: "更多设置" }).click();
+    await page.getByText("发布后的播放数据").click();
+    // 没开拍的集不能填，默认是已经有成片的那一集。
+    await expect(page.getByLabel("哪一集").getByRole("option")).toHaveText([
+      "第 1 集",
+      "第 2 集",
+    ]);
+    await expect(page.getByLabel("哪一集")).toHaveValue("1");
+    const save = page.getByRole("button", { name: "保存，看看哪里该改" });
+    await save.click();
+    await expect(page.getByText("至少填一样。")).toBeVisible();
+    await page.getByLabel("看完比例（%）").fill("132");
+    await save.click();
+    await expect(page.getByText("看完比例填 0 到 100")).toBeVisible();
+    await page.getByLabel("看完比例（%）").fill("32%");
+    await page.getByLabel("留存曲线").fill("3，80\n15 41");
+    await save.click();
+    await expect(page.getByText("存好了。只改开场第一句。")).toBeVisible();
+    expect(posted).toEqual([
+      "/api/projects/p1/performance",
+      {
+        episode: 1,
+        completedPercent: 32,
+        points: [
+          { second: 3, percent: 80 },
+          { second: 15, percent: 41 },
+        ],
+      },
+    ]);
+    await expect(page.getByRole("list", { name: "以前填的" })).toContainText(
+      "看完比例 32%"
+    );
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(width);
   });

@@ -1,5 +1,6 @@
 "use client";
 
+import { workNames } from "@/lib/same-name";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -91,6 +92,9 @@ export function EpisodeAssets({
       </Empty>
     );
   const works = [...new Map(all.map((t) => [t.workspaceId, t])).values()];
+  const names = workNames(
+    works.map((t) => ({ id: t.workspaceId, title: t.title }))
+  );
   const episodes = all.filter(
     (t) => t.workspaceId === (target?.workspaceId ?? work)
   );
@@ -109,7 +113,7 @@ export function EpisodeAssets({
           {!target && <option value="">选一部作品</option>}
           {works.map((t) => (
             <option key={t.workspaceId} value={t.workspaceId}>
-              {t.title}
+              {names.get(t.workspaceId)}
             </option>
           ))}
         </select>

@@ -4,7 +4,7 @@ import type { ProductionBatches } from "@/lib/creation-conversation";
 import { writingRequest } from "@/components/screenplay/writing-api";
 
 const labels: Record<string, string> = {
-  planning: "核价中",
+  planning: "正在算价",
   waiting_script: "等待剧本",
   awaiting_confirmation: "待确认",
   stopping: "正在停止",

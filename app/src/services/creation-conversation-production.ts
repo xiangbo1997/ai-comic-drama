@@ -1094,7 +1094,7 @@ export async function performCreationCommand(
       if (!list.ready) return { text: list.summary + " 未提交出图。" };
       listSources = list.sources;
       if (!listSources?.length)
-        return { text: "本集清单来源待核对，请重新核价。未提交出图。" };
+        return { text: "本集清单来源待核对，请重新报价。未提交出图。" };
       // 历史报价里的档案可能已改为跟踪、叠字或声音。只能缩小原先选择，不扩大范围。
       const requested = selectedIds;
       selectedIds = new Set(
