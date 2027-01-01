@@ -86,7 +86,7 @@ import { EpisodeProductionPanel } from "./EpisodeProductionPanel";
 import { WritingArtifactEditor } from "./WritingArtifactEditor";
 import { WritingDeskProgress } from "./WritingDeskProgress";
 import { EpisodeCards, WritingDeskStory } from "./WritingDeskStory";
-import { WritingDeskFinal } from "./WritingDeskFinal";
+import { DownloadMenu, WritingDeskFinal } from "./WritingDeskFinal";
 import {
   endingChoice,
   questionForAuthor,
@@ -114,10 +114,10 @@ import {
 
 const STAGES = [
   "故事需求",
-  "骨架与人物",
-  "全剧规划",
+  "故事结构和人物",
+  "分集安排",
   "分集写作",
-  "审阅与下载",
+  "检查和下载",
 ] as const;
 const STAGE_KEYS = [
   "requirements",
@@ -284,6 +284,11 @@ export function WritingWorkspace({
   } | null>(null);
   const [dirtyIds, setDirtyIds] = useState<Record<string, boolean>>({});
   const hasUnsaved = Object.values(dirtyIds).some(Boolean);
+  const [queuedStage, setQueuedStage] = useState<number>();
+  if (queuedStage !== undefined && !hasUnsaved) {
+    setQueuedStage(undefined);
+    setStage(queuedStage);
+  }
   useEffect(() => {
     if (!hasUnsaved) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -399,10 +404,24 @@ export function WritingWorkspace({
     },
     [id, queryClient]
   );
-  const error = (message: string) =>
+  const error = (message: string) => {
+    if (message) setQueuedStage(undefined);
     setLocalError(
       message ? { message, version: snapshot?.version ?? 0 } : null
     );
+  };
+  useEffect(() => {
+    if (queuedStage === undefined) return;
+    // 没能自动保存时说清楚，不让点击没有回应。
+    const timer = window.setTimeout(() => {
+      setQueuedStage(undefined);
+      setLocalError({
+        message: "还有改动没保存，请先点“保存正文”，再打开下一步。",
+        version: snapshot?.version ?? 0,
+      });
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [queuedStage, snapshot?.version]);
   const perform = async (path: string, body: unknown, method = "POST") => {
     setBusy(true);
     try {
@@ -524,7 +543,9 @@ export function WritingWorkspace({
       return;
     }
     if (hasUnsaved) {
-      error("请先保存当前修改，再切换步骤或集。");
+      // 离开正文就会自动保存，存好再打开，不用点第二次。
+      if (compact) setQueuedStage(next);
+      else error("请先保存当前修改，再切换步骤或集。");
       return;
     }
     if (next === 1 || next === 2) setAdvanced(true);
@@ -653,20 +674,10 @@ export function WritingWorkspace({
       isSavedWritingArtifact(currentOutline) &&
       isSavedWritingArtifact(currentBeats)
     );
-  const planningDownloads = [
-    { kind: "skeleton", label: "故事骨架", artifact: skeleton },
-    { kind: "plan", label: "全剧规划", artifact: plan },
-    {
-      kind: "outline",
-      label: `当前${unitLabel(snapshot.settings)}大纲`,
-      artifact: currentOutline,
-    },
-    {
-      kind: "beats",
-      label: `当前${unitLabel(snapshot.settings)}节拍`,
-      artifact: currentBeats,
-    },
-  ].filter(({ artifact }) => isSavedWritingArtifact(artifact));
+  // 导入或自己改过的正文，结构还没重新整理，也算写好了。
+  const scriptsDone =
+    scriptProgress.total > 0 &&
+    Math.max(scriptProgress.saved, p.scripts) >= scriptProgress.total;
   const planApproved = !!plan && hasCurrentReview(plan);
   const finalReady = planApproved && writingProgress(snapshot).reviewComplete;
   const finalReview = snapshot.finalReview;
@@ -948,7 +959,10 @@ export function WritingWorkspace({
     currentBeats?.candidate
       ? editor("beats", selectedKey, "分场大纲")
       : null;
-  const needsStory = !requirementsBaseline || requiresNewBaseline;
+  // 导入的剧本没有故事需求基准。全部写好时不再劝作者重写，免得盖掉原稿。
+  const needsStory = requirementsBaseline
+    ? requiresNewBaseline
+    : !(scriptsDone && !skeleton?.revisionId);
   // 开始、继续和重写共用一个入口：确认当前故事，再从上次停下的地方往下写。
   const start = async (
     from = draftSnapshot,
@@ -986,8 +1000,6 @@ export function WritingWorkspace({
     needsStory || deskBlocked || nextAuto
       ? undefined
       : questionForAuthor(snapshot);
-  const scriptsDone =
-    scriptProgress.total > 0 && scriptProgress.saved === scriptProgress.total;
   const deskAction = needsStory
     ? skeleton?.revisionId || hasScript
       ? "按新故事写"
@@ -1180,7 +1192,7 @@ export function WritingWorkspace({
               暂停后续步骤
             </WritingActionButton>
             <WritingActionButton
-              className={`${WRITING_PRIMARY} flex items-center gap-1`}
+              className={`${scriptsDone ? WRITING_BUTTON : WRITING_PRIMARY} flex items-center gap-1`}
               title={
                 !requirementsBaseline || requiresNewBaseline
                   ? "请先在故事需求里审核并确认需求基准"
@@ -1218,7 +1230,9 @@ export function WritingWorkspace({
                 ? "继续本段写作"
                 : snapshot.status === "paused" || snapshot.status === "failed"
                   ? "继续自动写作"
-                  : "自动完稿"}
+                  : scriptsDone
+                    ? "自动检查完"
+                    : "自动完稿"}
             </WritingActionButton>
           </div>
         )}
@@ -1350,11 +1364,13 @@ export function WritingWorkspace({
           pending={pendingControl === "start"}
           pausing={pendingControl === "pause"}
           blocker={
-            hasUnsaved && stage !== 0
-              ? "正文有改动，先保存再继续。"
+            hasUnsaved && stage !== 0 && deskAction
+              ? "正文有改动，点一下别处就会保存。"
               : deskBlocked
           }
-          action={hasUnsaved && stage !== 0 ? undefined : progressAction}
+          action={
+            hasUnsaved && stage !== 0 && deskAction ? undefined : progressAction
+          }
           question={question}
           onAccept={() => void start(draftSnapshot, { acceptAdvice: true })}
           onPause={pause}
@@ -1613,7 +1629,7 @@ export function WritingWorkspace({
               working={active}
               starting={pendingControl === "start"}
               blocker={deskBlocked}
-              action={deskAction}
+              action={question ? undefined : deskAction}
               onStart={(saved) => void start(saved)}
               onSnapshot={apply}
               onDirtyChange={(dirty) =>
@@ -2116,82 +2132,15 @@ export function WritingWorkspace({
           {stage === 4 && !compact && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-lg font-semibold">审阅与下载</h2>
+                <h2 className="text-lg font-semibold">检查和下载</h2>
                 <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
-                  写齐、AI 已审和人工确认分别统计。已保存的待修稿也可以下载。
+                  已写好 {p.scripts}/{p.total} {unitLabel(snapshot.settings)}
+                  ，检查过 {p.reviewed} {unitLabel(snapshot.settings)}
+                  。没检查的也可以下载。
                 </p>
               </div>
               {snapshot.units.length > 0 && selection}
-              <div className="border-border space-y-3 rounded-xl border p-4">
-                <h3 className="font-medium">下载剧本正文</h3>
-                <p className="text-muted-foreground text-sm">
-                  已保存正文 {p.scripts}/{p.total} · 当前已审 {p.reviewed}/
-                  {p.total}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {savedScript ? (
-                    ["txt", "json", "docx"].map((format) => (
-                      <a
-                        key={format}
-                        href={`${writingUrl(id)}/export?format=${format}&unitKey=${encodeURIComponent(selectedKey)}`}
-                        className={`${WRITING_BUTTON} flex items-center gap-1`}
-                      >
-                        <Download size={14} />
-                        下载当前{unitLabel(snapshot.settings)} .{format}
-                      </a>
-                    ))
-                  ) : (
-                    <p className="text-muted-foreground text-sm">
-                      当前{unitLabel(snapshot.settings)}保存正文后即可下载。
-                    </p>
-                  )}
-                </div>
-                {p.scripts > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    <a
-                      href={`${writingUrl(id)}/export?format=txt`}
-                      className={WRITING_BUTTON}
-                    >
-                      下载{p.scripts === p.total ? "全剧" : "已有正文"} TXT
-                    </a>
-                    <a
-                      href={`${writingUrl(id)}/export?format=json`}
-                      className={WRITING_BUTTON}
-                    >
-                      下载{p.scripts === p.total ? "全剧" : "已有正文"} JSON
-                    </a>
-                    <a
-                      href={`${writingUrl(id)}/export?format=docx`}
-                      className={WRITING_BUTTON}
-                    >
-                      下载{p.scripts === p.total ? "全剧" : "已有正文"} DOCX
-                    </a>
-                  </div>
-                )}
-                <p className="text-muted-foreground text-xs">
-                  文件包含当前已保存的正文。使用「时间分镜」的导入入口可上传
-                  TXT、JSON 或 DOCX。
-                </p>
-              </div>
-              {planningDownloads.length > 0 && (
-                <section
-                  aria-label="下载创作稿"
-                  className="border-border space-y-3 rounded-xl border p-4"
-                >
-                  <h3 className="font-medium">下载创作稿</h3>
-                  <div className="flex flex-wrap gap-2">
-                    {planningDownloads.map(({ kind, label, artifact }) => (
-                      <a
-                        key={kind}
-                        href={`${writingUrl(id)}/export?format=txt&kind=${kind}${artifact?.unitKey !== "global" ? `&unitKey=${encodeURIComponent(selectedKey)}` : ""}`}
-                        className={WRITING_BUTTON}
-                      >
-                        下载{label} TXT
-                      </a>
-                    ))}
-                  </div>
-                </section>
-              )}
+              <DownloadMenu snapshot={snapshot} script={currentScript} />
               <section
                 aria-label="全剧终审"
                 className="border-border space-y-3 rounded-xl border p-4"
@@ -2209,7 +2158,7 @@ export function WritingWorkspace({
                     disabled={!finalReady || active || busy || hasUnsaved}
                     onClick={() => void job("final_review", "plan", "global")}
                   >
-                    {finalReview ? "重新终审全剧" : "审核全剧十维"}
+                    {finalReview ? "重新终审全剧" : "检查整部剧"}
                   </WritingActionButton>
                 </div>
                 {!finalReady && (

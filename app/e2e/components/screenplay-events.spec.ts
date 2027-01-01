@@ -176,7 +176,7 @@ async function setup(page: Page, conflict = false) {
   await page.goto("/screenplay.html?advanced=1", {
     waitUntil: "domcontentloaded",
   });
-  await page.getByRole("button", { name: "3. 全剧规划", exact: true }).click();
+  await page.getByRole("button", { name: "3. 分集安排", exact: true }).click();
   await page.getByRole("button", { name: "人物事件", exact: true }).click();
   return {
     patches,
@@ -520,7 +520,7 @@ for (const width of [375, 1280])
     await expect(page.getByText(/全局规划已锁定.*重新解析/)).toBeVisible();
     await page.reload();
     await page
-      .getByRole("button", { name: "3. 全剧规划", exact: true })
+      .getByRole("button", { name: "3. 分集安排", exact: true })
       .click();
     await expect(page.getByText(/全局规划已锁定.*重新解析/)).toBeVisible();
   });

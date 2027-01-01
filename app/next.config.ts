@@ -12,6 +12,15 @@ const nextConfig: NextConfig = {
       "../.agents/skills/**/SKILL.md",
     ],
   },
+  // 菜单里出现过的旧地址，不再打不开。
+  redirects: async () => [
+    {
+      source: "/settings",
+      destination: "/settings/ai-models",
+      permanent: false,
+    },
+    { source: "/profile", destination: "/credits", permanent: false },
+  ],
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "**.r2.cloudflarestorage.com" },

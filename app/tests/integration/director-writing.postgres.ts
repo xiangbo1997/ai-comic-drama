@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { closeDirectorLeftovers } from "./director-leftovers";
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@prisma/client";
 import {
   writingRequestMessages,
   type AgentWritingRequest,
@@ -1533,6 +1534,18 @@ it("普通自动写作复审只说有旧问题却指不出位置时，最多自�
     where: { id },
     data: { operationId: "manual:" + randomUUID() },
   });
+  // 作者自己逐步写的作品，没有把整部剧本交给导演。
+  const jobs = await prisma.writingJob.findMany({ where: { workspaceId: id } });
+  for (const job of jobs)
+    await prisma.writingJob.update({
+      where: { id: job.id },
+      data: {
+        snapshot: {
+          ...(job.snapshot as Record<string, unknown>),
+          directorContinuation: false,
+        } as Prisma.InputJsonValue,
+      },
+    });
   const before = (await state()).budgetUsed;
   let calls = 0;
   while ((await state()).activeJob && calls < 6) {
@@ -4774,7 +4787,7 @@ it("真实接口和数据库：浏览器选第三场、核对中文 CRLF 和表�
       const undo = panel.getByRole("button", { name: "退回这次修改" });
       await undo.waitFor();
       await page
-        .getByLabel("传统剧本编辑区")
+        .getByLabel("剧本编辑区")
         .evaluate((e) => e.scrollIntoView({ block: "center" }));
       await undo.scrollIntoViewIfNeeded();
       if (process.env.SCREENSHOT_DIR)

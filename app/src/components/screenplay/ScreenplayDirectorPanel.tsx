@@ -233,7 +233,7 @@ export function ScreenplayDirectorPanel({
           (open ? "flex " : "") +
           "h-[min(80dvh,760px)] min-w-0 flex-col overflow-hidden rounded-2xl border lg:sticky lg:col-start-3 lg:row-start-1 lg:max-h-[850px] lg:shadow-sm " +
           (onCollapse
-            ? "lg:top-28 lg:h-[calc(100dvh-8rem)] "
+            ? "lg:top-28 lg:h-[calc(100dvh-19rem)] lg:min-h-96 "
             : "lg:top-4 lg:h-[calc(100dvh-3rem)] ") +
           (collapsed ? "lg:hidden" : "lg:flex")
         }
@@ -248,9 +248,7 @@ export function ScreenplayDirectorPanel({
                 ? "正在改稿"
                 : waiting
                   ? "处理中"
-                  : view?.thread === "new"
-                    ? "首次发送后建会话"
-                    : "与创作页同步"}
+                  : ""}
           </span>
           <button
             type="button"

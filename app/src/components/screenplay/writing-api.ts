@@ -32,6 +32,13 @@ export async function writingRequest<T>(
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         }),
+  }).catch((cause: unknown) => {
+    if (signal?.aborted) throw cause;
+    throw new Error(
+      body === undefined && method === "GET"
+        ? "没连上网络，请检查后再试"
+        : "没保存上，请检查网络后再试。你填的内容还在"
+    );
   });
   const data = await response.json().catch(() => null);
   if (!response.ok)

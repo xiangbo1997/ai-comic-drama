@@ -335,7 +335,7 @@ for (const viewport of [
     });
 
     await page.goto("/screenplay.html?advanced=1");
-    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    await page.getByRole("button", { name: "2. 故事结构和人物" }).click();
     const skeletonSettings = page
       .locator("summary")
       .filter({ hasText: "骨架审核模型与 Skill" });
@@ -382,7 +382,7 @@ for (const viewport of [
     await expect(region.getByText("沿用作品模型 · model-1")).toBeVisible();
     expect(state.settings.skeletonSettings).toBeUndefined();
 
-    await page.getByRole("button", { name: "3. 全剧规划" }).click();
+    await page.getByRole("button", { name: "3. 分集安排" }).click();
     await page.getByText("规划模型与 Skill", { exact: true }).click();
     const planning = page.getByRole("region", { name: "规划模型与 Skill" });
     await expect(
@@ -490,7 +490,7 @@ test("特别要求可组合，互斥地名自动替换，保存后恢复用途",
   await expect(page.getByLabel("参考资料用途")).toHaveValue("continue");
   await page
     .getByRole("navigation", { name: "写作阶段" })
-    .getByRole("button", { name: /骨架与人物/ })
+    .getByRole("button", { name: /故事结构和人物/ })
     .click();
   await expect(
     page.getByRole("button", { name: "重新生成故事骨架" })
@@ -555,7 +555,7 @@ for (const viewport of [
     await expect(page.getByText("需求已保存", { exact: false })).toBeVisible();
     await page
       .getByRole("navigation", { name: "写作阶段" })
-      .getByRole("button", { name: /骨架与人物/ })
+      .getByRole("button", { name: /故事结构和人物/ })
       .click();
     await generate.click();
     await expect.poll(() => queuedVersion).toBe(2);
@@ -607,12 +607,12 @@ for (const viewport of [
     await page.locator("#writing-production-settings summary").click();
     await expect(page.getByLabel("内置 Skill 匹配方式")).toHaveValue("auto");
     await expect(retiredSkill).toHaveCount(0);
-    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    await page.getByRole("button", { name: "2. 故事结构和人物" }).click();
     await page.getByText("骨架审核模型与 Skill", { exact: true }).click();
     await expect(
       page.getByRole("checkbox", { name: /Drama Story Doctor/ })
     ).toBeChecked();
-    await page.getByRole("button", { name: "3. 全剧规划" }).click();
+    await page.getByRole("button", { name: "3. 分集安排" }).click();
     await page.getByText("规划模型与 Skill", { exact: true }).click();
     await expect(page.getByRole("radio", { name: "全剧规划师" })).toBeChecked();
     await page.getByRole("button", { name: "4. 分集写作" }).click();
@@ -622,7 +622,7 @@ for (const viewport of [
     ).toBeChecked();
     const auditor = page.getByRole("checkbox", { name: "剧本质量审核" });
     await expect(auditor).toBeChecked();
-    await page.getByRole("button", { name: "5. 审阅与下载" }).click();
+    await page.getByRole("button", { name: "5. 检查和下载" }).click();
     await page.getByText("全剧终审 Skill", { exact: true }).click();
     await expect(auditor).toBeChecked();
   });
@@ -804,11 +804,11 @@ test("人工修改CAS保存并锁定，不因切阶段或轮询丢输入；未�
     });
   });
   await page.goto("/screenplay.html?advanced=1");
-  await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+  await page.getByRole("button", { name: "2. 故事结构和人物" }).click();
   await expect(page.getByText("证据不足", { exact: true })).toBeVisible();
   const text = page.getByLabel("故事骨架编辑区");
   await text.fill("人工确认主角必须亲手拿回钥匙，结局保留老店。");
-  await page.getByRole("button", { name: "3. 全剧规划" }).click();
+  await page.getByRole("button", { name: "3. 分集安排" }).click();
   await expect(
     page.getByText("请先保存当前修改，再切换步骤或集。")
   ).toBeVisible();
@@ -859,7 +859,7 @@ for (const width of [375, 1280]) {
             : [],
       });
     });
-    const planStage = page.getByRole("button", { name: "3. 全剧规划" });
+    const planStage = page.getByRole("button", { name: "3. 分集安排" });
     const plan = page.getByRole("group", { name: "全剧规划操作" });
     const loading = plan.getByRole("button", { name: "生成全剧规划中…" });
     await page.goto("/screenplay.html?advanced=1");
@@ -867,7 +867,7 @@ for (const width of [375, 1280]) {
     await plan.getByRole("button", { name: "生成全剧规划" }).click();
     await expect(loading).toBeDisabled();
     await expect(loading).toHaveAttribute("aria-busy", "true");
-    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    await page.getByRole("button", { name: "2. 故事结构和人物" }).click();
     const review = page.getByRole("button", { name: "重新审核" });
     await expect(review).toBeDisabled();
     await expect(review).not.toHaveAttribute("aria-busy", "true");
@@ -950,7 +950,7 @@ test("全剧规划指向待审骨架，保存并解析后可在十维区审核�
     });
   });
   await page.goto("/screenplay.html?advanced=1");
-  await page.getByRole("button", { name: "3. 全剧规划" }).click();
+  await page.getByRole("button", { name: "3. 分集安排" }).click();
   await expect(
     page.getByRole("button", { name: "生成全剧规划" })
   ).toBeDisabled();
@@ -1024,14 +1024,13 @@ test("待审稿可以下载，剧本页由用户自行交接文件", async ({ pa
     });
   });
   await page.goto("/screenplay.html?advanced=1");
-  await page.getByRole("button", { name: "5. 审阅与下载" }).click();
+  await page.getByRole("button", { name: "5. 检查和下载" }).click();
   await expect(
     page.getByRole("button", { name: "以当前单元创建制作草稿" })
   ).toHaveCount(0);
   await expect(page.locator('a[href^="/storyboards"]')).toHaveCount(0);
-  await expect(
-    page.getByRole("link", { name: "下载当前集 .docx" })
-  ).toHaveAttribute(
+  await page.getByText("下载", { exact: true }).click();
+  await expect(page.getByRole("link", { name: "下载文件" })).toHaveAttribute(
     "href",
     "/api/screenplays/writing-1/export?format=docx&unitKey=ep1"
   );
@@ -1207,18 +1206,21 @@ for (const width of [375, 1280]) {
       page.getByRole("button", { name: "生成故事骨架", exact: true })
     ).toBeDisabled();
 
-    await page.getByRole("button", { name: "5. 审阅与下载" }).click();
-    await expect(
-      page.getByRole("link", { name: "下载当前集 .docx" })
-    ).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: "下载已有正文 JSON" })
-    ).toBeVisible();
-    await expect(page.getByRole("region", { name: "下载创作稿" })).toHaveCount(
-      0
+    await page.getByRole("button", { name: "5. 检查和下载" }).click();
+    await page.getByText("下载", { exact: true }).click();
+    const downloads = page.getByLabel("下载什么");
+    await expect(page.getByRole("link", { name: "下载文件" })).toHaveAttribute(
+      "href",
+      /format=docx&unitKey=episode-1/
+    );
+    await expect(downloads.locator("option")).toHaveText(["剧本"]);
+    await page.getByLabel("文件格式").selectOption("json");
+    await expect(page.getByRole("link", { name: "下载文件" })).toHaveAttribute(
+      "href",
+      /format=json&unitKey=episode-1/
     );
     await expect(
-      page.getByRole("button", { name: "审核全剧十维" })
+      page.getByRole("button", { name: "检查整部剧" })
     ).toBeDisabled();
 
     state.artifacts.push(
@@ -1233,21 +1235,24 @@ for (const width of [375, 1280]) {
       }
     );
     await page.reload();
-    await expect(
-      page.getByRole("link", { name: "下载全剧规划 TXT" })
-    ).toHaveAttribute(
+    await page.getByText("下载", { exact: true }).click();
+    await expect(downloads.locator("option")).toHaveText([
+      "剧本",
+      "故事和人物",
+      "每集安排",
+      "大纲",
+    ]);
+    const file = page.getByRole("link", { name: "下载文件" });
+    await downloads.selectOption("plan");
+    await expect(file).toHaveAttribute(
       "href",
       "/api/screenplays/writing-1/export?format=txt&kind=plan"
     );
-    await expect(
-      page.getByRole("link", { name: "下载当前集大纲 TXT" })
-    ).toHaveAttribute(
+    await downloads.selectOption("outline");
+    await expect(file).toHaveAttribute(
       "href",
       "/api/screenplays/writing-1/export?format=txt&kind=outline&unitKey=episode-1"
     );
-    await expect(
-      page.getByRole("link", { name: "下载当前集节拍 TXT" })
-    ).toHaveCount(0);
   });
 }
 
@@ -1399,7 +1404,7 @@ test("只有失败候选的单元画布不称正文已保存", async ({ page }) 
     });
   });
   await page.goto("/screenplay.html?advanced=1");
-  await page.getByRole("button", { name: "3. 全剧规划" }).click();
+  await page.getByRole("button", { name: "3. 分集安排" }).click();
   await expect(
     page.getByText("仅候选，正文待写", { exact: false })
   ).toBeVisible();
@@ -1690,7 +1695,7 @@ for (const width of [375, 1280]) {
       ).toHaveCount(0);
     };
     await page.goto("/screenplay.html?advanced=1");
-    await page.getByRole("button", { name: "3. 全剧规划" }).click();
+    await page.getByRole("button", { name: "3. 分集安排" }).click();
     const planActions = page.getByRole("group", { name: "全剧规划审核与修复" });
     const planRepair = planActions.getByRole("button", { name: "按审核修复" });
     await expect(planRepair).toBeDisabled();
@@ -1824,7 +1829,7 @@ test("历史分页可比对，候选不可恢复，恢复追加新锁定版本�
     });
   });
   await page.goto("/screenplay.html?advanced=1");
-  await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+  await page.getByRole("button", { name: "2. 故事结构和人物" }).click();
   await page.getByRole("button", { name: "历史版本", exact: true }).click();
   const history = page.getByRole("region", { name: "故事骨架历史版本" });
   await history.getByLabel("选择历史版本").selectOption("candidate");
@@ -1907,7 +1912,7 @@ test("历史恢复遇并发冲突保留当前稿，未保存时禁止恢复", as
     });
   });
   await page.goto("/screenplay.html?advanced=1");
-  await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+  await page.getByRole("button", { name: "2. 故事结构和人物" }).click();
   await page.getByRole("button", { name: "历史版本", exact: true }).click();
   const restore = page.getByRole("button", { name: "恢复为新版本并锁定" });
   await restore.click();
@@ -2135,7 +2140,7 @@ test("规划已过时不能启动Part续写", async ({ page }) => {
   ).toBeDisabled();
   await page.getByRole("button", { name: "前往全剧规划" }).click();
   await expect(
-    page.getByRole("button", { name: "3. 全剧规划" })
+    page.getByRole("button", { name: "3. 分集安排" })
   ).toHaveAttribute("aria-current", "step");
   expect(calls).toBe(0);
 });
@@ -2423,7 +2428,7 @@ for (const viewport of [
     });
 
     await page.goto("/screenplay.html?advanced=1");
-    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    await page.getByRole("button", { name: "2. 故事结构和人物" }).click();
     const report = page.getByRole("region", { name: "十维自检" });
     const actions = page.getByRole("group", { name: "骨架审核与修复" });
     const revise = actions.getByRole("button", { name: "按审核修复" });
@@ -2568,9 +2573,9 @@ for (const width of [375, 1280]) {
       });
     });
     await page.goto("/screenplay.html?advanced=1");
-    const handoff = page.getByRole("button", { name: "5. 审阅与下载" });
+    const handoff = page.getByRole("button", { name: "5. 检查和下载" });
     const final = page.getByRole("region", { name: "全剧终审", exact: true });
-    const start = final.getByRole("button", { name: "审核全剧十维" });
+    const start = final.getByRole("button", { name: "检查整部剧" });
     await handoff.click();
     await expect(start).toBeDisabled();
     await expect(
@@ -2611,7 +2616,7 @@ for (const width of [375, 1280]) {
     ).toHaveAttribute("aria-current", "step");
     await page.reload();
     await expect(page.getByLabel("当前写作的集")).toHaveValue("e2");
-    await page.getByRole("button", { name: "3. 全剧规划" }).click();
+    await page.getByRole("button", { name: "3. 分集安排" }).click();
     await expect(page.getByText("当前版本审核通过。")).toBeVisible();
     await expect(page.getByText("第 2 集钥匙的交接需要补足。")).toHaveCount(0);
     expect(submitted).toBe(1);
@@ -2644,13 +2649,13 @@ for (const viewport of [
       page.getByRole("button", { name: "4. 分集写作" })
     ).toHaveAttribute("aria-current", "step");
     await expect(page.getByLabel("当前写作的集")).toHaveValue("ep-2");
-    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    await page.getByRole("button", { name: "2. 故事结构和人物" }).click();
     await expect
       .poll(() => new URL(page.url()).searchParams.get("stage"))
       .toBe("skeleton");
     await page.reload();
     await expect(
-      page.getByRole("button", { name: "2. 骨架与人物" })
+      page.getByRole("button", { name: "2. 故事结构和人物" })
     ).toHaveAttribute("aria-current", "step");
     expect(
       await page.locator("body").evaluate((body) => body.scrollWidth)
@@ -2766,10 +2771,10 @@ for (const width of [375, 1280]) {
       .toBe(1);
 
     for (const [stage, title, label] of [
-      ["2. 骨架与人物", "骨架审核模型与 Skill", "保存骨架审核设置"],
-      ["3. 全剧规划", "规划模型与 Skill", "保存规划设置"],
+      ["2. 故事结构和人物", "骨架审核模型与 Skill", "保存骨架审核设置"],
+      ["3. 分集安排", "规划模型与 Skill", "保存规划设置"],
       ["4. 分集写作", "分集写作 Skill", "保存分集写作 Skill"],
-      ["5. 审阅与下载", "全剧终审 Skill", "保存全剧终审 Skill"],
+      ["5. 检查和下载", "全剧终审 Skill", "保存全剧终审 Skill"],
     ]) {
       await page.getByRole("button", { name: stage, exact: true }).click();
       await page.getByText(title, { exact: true }).click();
@@ -3166,7 +3171,7 @@ for (const width of [375, 1280]) {
       page.getByRole("button", { name: "撤回人工确认" })
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "3. 全剧规划" }).click();
+    await page.getByRole("button", { name: "3. 分集安排" }).click();
     const ledger = page.getByRole("region", { name: "人物和设定" });
     await ledger.getByRole("button", { name: "查看人物和设定" }).click();
     await expect(ledger.getByText("已核对的稿子").first()).toBeVisible();
@@ -3655,7 +3660,7 @@ for (const width of [375, 1440]) {
       });
     });
     await page.goto("/screenplay.html?stage=plan");
-    await page.getByRole("button", { name: /3. 全剧规划/ }).click();
+    await page.getByRole("button", { name: /3. 分集安排/ }).click();
     const field = page.getByLabel("全剧规划首稿");
     await field.fill(text);
     const save = page.getByRole("button", { name: "保存全剧规划首稿" });
@@ -4220,7 +4225,7 @@ for (const width of [375, 1280]) {
     await expect(
       page.getByRole("button", { name: "历史", exact: true })
     ).toBeVisible();
-    await page.getByRole("button", { name: "2. 骨架与人物" }).click();
+    await page.getByRole("button", { name: "2. 故事结构和人物" }).click();
     await expect(page.getByLabel("故事骨架编辑区")).toHaveValue(
       state.artifacts[0].text
     );
@@ -4417,4 +4422,69 @@ test("选另一个结局：先存进故事卡，再按新故事写", async ({ pa
   });
   expect(calls[1][1]).toMatchObject({ expectedVersion: state.version });
   await expect(card).toHaveCount(0);
+});
+
+test("导入的剧本显示写好了，改完字点一次定稿就保存并打开", async ({ page }) => {
+  const state = snapshot();
+  state.settings.specification = {
+    ...state.settings.specification,
+    medium: "short_drama",
+    episodeCount: 1,
+  } as typeof state.settings.specification;
+  state.units = [
+    {
+      id: "u1",
+      key: "episode-1",
+      order: 1,
+      title: "借条",
+      unitType: "episode",
+      parentKey: null,
+      summary: "",
+    },
+  ];
+  state.artifacts[0] = { ...state.artifacts[0], kind: "idea" };
+  state.artifacts.push({
+    ...state.artifacts[0],
+    id: "script-1",
+    kind: "script",
+    unitKey: "episode-1",
+    text: "1-1 内 日 客厅\n林秀兰：钥匙给我。",
+    stale: true,
+    projectionStatus: "stale",
+    review: null,
+  });
+  const saves: Record<string, unknown>[] = [];
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/screenplays/writing-1/artifacts") {
+      const body = route.request().postDataJSON();
+      saves.push(body);
+      const script = state.artifacts.at(-1)!;
+      script.text = body.text;
+      script.version++;
+      state.version++;
+      await new Promise((done) => setTimeout(done, 400));
+    }
+    return route.fulfill({
+      json: path.startsWith("/api/screenplays/writing-1")
+        ? state
+        : path.endsWith("/configs")
+          ? { configs: [] }
+          : [],
+    });
+  });
+  await page.goto("/screenplay.html");
+  const progress = page.getByRole("region", { name: "写作进度" });
+  await expect(progress).toContainText("剧本写好了");
+  await page.getByRole("button", { name: "1. 故事" }).click();
+  await expect(page.getByRole("button", { name: "按新故事写" })).toHaveCount(0);
+  await progress.getByRole("button", { name: "看剧本" }).click();
+  const text = page.getByLabel("剧本编辑区");
+  await text.fill("1-1 内 日 客厅\n林秀兰：钥匙还给我。");
+  await page.getByRole("button", { name: "3. 定稿" }).click();
+  await expect(page.getByRole("heading", { name: /还没检查/ })).toBeVisible();
+  expect(saves).toHaveLength(1);
+  expect(saves[0]).toMatchObject({
+    text: "1-1 内 日 客厅\n林秀兰：钥匙还给我。",
+  });
 });

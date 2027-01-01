@@ -171,15 +171,16 @@ export function WritingResearch({
     (task?.status === "failed" ? task.error : "");
   return (
     <section
-      aria-label="选题搜索 Agent"
+      aria-label="找选题"
+      ref={(node) => node?.scrollIntoView({ block: "nearest" })}
       className="border-border space-y-3 rounded-xl border p-4"
     >
-      <h3 className="font-semibold">选题搜索 Agent</h3>
+      <h3 className="font-semibold">找选题</h3>
       <p className="text-muted-foreground text-sm">
-        公开平台只检索关键词。选题建议会参考已填的作品规格、故事创意、创作要求和编剧方向。
+        写几个关键词，导演去公开平台看看大家在看什么，再结合你填的内容给选题。
       </p>
       <label className="block space-y-1 text-sm">
-        <span>公开搜索关键词</span>
+        <span>关键词</span>
         <input
           className={WRITING_INPUT}
           value={draft.keywords}

@@ -85,7 +85,7 @@ test("选题搜索 Agent 用公开关键词独立检索，并保留手动平台�
   await openMore(page, "编剧方向");
   await page.getByRole("button", { name: "帮我找选题" }).click();
   const agent = page.getByLabel("编剧 Agent", { exact: true });
-  const research = page.getByRole("region", { name: "选题搜索 Agent" });
+  const research = page.getByRole("region", { name: "找选题" });
   const wechat = research.getByRole("checkbox", { name: "微信视频号" });
   const douyin = research.getByRole("checkbox", { name: "抖音" });
   await agent.selectOption(profile.id);
@@ -101,7 +101,7 @@ test("选题搜索 Agent 用公开关键词独立检索，并保留手动平台�
 
   const search = research.getByRole("button", { name: "搜索平台并推荐选题" });
   await expect(search).toBeDisabled();
-  await research.getByLabel("公开搜索关键词").fill("家庭伦理 养老");
+  await research.getByLabel("关键词").fill("家庭伦理 养老");
   await expect(page.getByLabel("你的故事")).toHaveValue("");
   await search.click();
   await expect

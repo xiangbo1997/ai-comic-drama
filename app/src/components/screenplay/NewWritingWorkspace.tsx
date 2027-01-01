@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,6 +22,7 @@ import {
 import {
   applyStoryCard,
   emptyStoryCard,
+  STORY_CARD_FIELDS,
   STORY_CARD_KEYS,
   wordsForSeconds,
   type StoryCard,
@@ -381,11 +382,16 @@ function NewWritingForm({ accountId }: { accountId: string }) {
                 className="border-border bg-card space-y-3 rounded-2xl border p-5"
               >
                 <h2 className="text-lg font-semibold">{item.title}</h2>
-                <p className="leading-7">
-                  {item.protagonist} {item.goal}
-                </p>
-                <p className="leading-7">{item.obstacle}</p>
-                <p className="text-muted-foreground leading-7">{item.ending}</p>
+                <dl className="grid gap-x-4 gap-y-2 leading-7 sm:grid-cols-[6rem_minmax(0,1fr)]">
+                  {STORY_CARD_KEYS.map((key) => (
+                    <Fragment key={key}>
+                      <dt className="text-primary text-sm font-medium sm:pt-0.5">
+                        {STORY_CARD_FIELDS[key].label}
+                      </dt>
+                      <dd>{item[key]}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
                 <button
                   type="button"
                   className={`${result.kind === "card" ? WRITING_PRIMARY : WRITING_BUTTON} min-h-11`}

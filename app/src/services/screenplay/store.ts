@@ -1805,6 +1805,7 @@ export async function listWritingWorkspaces(userId: string) {
       ...row,
       updatedAt: row.updatedAt.toISOString(),
       scriptStatus: scriptStatus(snapshot),
+      waiting: !!blockedDraft(snapshot)?.issue,
       scriptUnits: snapshot.units
         .filter(({ key }) => savedScriptKeys.has(key))
         .map(({ key, order, title, unitType }) => ({

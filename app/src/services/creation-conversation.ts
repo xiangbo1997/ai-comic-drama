@@ -713,10 +713,10 @@ function screenplayWorkspaceReceipt(
   const href = `/screenplays/${encodeURIComponent(workspaceId)}?stage=${stage}`;
   const stageLinks = [
     ["requirements", "故事需求"],
-    ["skeleton", "骨架与人物"],
-    ["plan", "全剧规划"],
+    ["skeleton", "故事结构和人物"],
+    ["plan", "分集安排"],
     ["script", "分集写作"],
-    ["review", "审阅与下载"],
+    ["review", "检查和下载"],
   ] as const;
   return {
     text: [
@@ -5563,7 +5563,7 @@ async function runTurn(id: string) {
           href: intent.screenplayStage ? path + intent.screenplayStage : href,
           suggestions: [
             { label: "打开完整剧本", href },
-            { label: "审阅与下载", href: path + "review" },
+            { label: "检查和下载", href: path + "review" },
           ],
         };
       } else receipt = screenplayWorkspaceReceipt(run, intent.screenplayStage);
@@ -5602,7 +5602,7 @@ async function runTurn(id: string) {
           href: `/screenplays/${encodeURIComponent(workspaceId)}?stage=review`,
           suggestions: [
             {
-              label: "打开审阅与下载",
+              label: "打开检查和下载",
               href: `/screenplays/${encodeURIComponent(workspaceId)}?stage=review`,
             },
             {

@@ -101,11 +101,12 @@ export function WritingDeskProgress({
       .filter((a) => a.kind === "script" && a.text.trim())
       .map((a) => a.unitKey)
   );
+  const savedCount = Math.max(status.saved, written.size);
   const left = snapshot.units.filter(({ key }) => !written.has(key));
   const missing =
     left.length && left.length <= 5
       ? `第 ${left.map(({ order }) => order).join("、")} ${unit}`
-      : ` ${status.total - status.saved} ${unit}`;
+      : ` ${status.total - savedCount} ${unit}`;
   const working = !!active || pending;
   const has = (kind: "skeleton" | "plan") =>
     snapshot.artifacts.some((a) => a.kind === kind && !!a.revisionId);
@@ -115,9 +116,9 @@ export function WritingDeskProgress({
       ? doing(active, snapshot)
       : pending
         ? "正在开始"
-        : status.total > 0 && status.saved === status.total
+        : status.total > 0 && savedCount >= status.total
           ? "剧本写好了"
-          : status.saved
+          : savedCount
             ? `还差${missing}`
             : has("plan")
               ? "停在写正文之前，故事和分集安排都写好了"
@@ -149,7 +150,7 @@ export function WritingDeskProgress({
         {working ? (
           <p className="text-muted-foreground">
             {status.total > 1 &&
-              `已写好 ${status.saved}/${status.total} ${unit}，`}
+              `已写好 ${savedCount}/${status.total} ${unit}，`}
             可以关掉页面，写好会自动保存。
           </p>
         ) : question ? (

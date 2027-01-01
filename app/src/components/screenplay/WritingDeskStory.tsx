@@ -207,21 +207,26 @@ export function WritingDeskStory({
           <div>
             <h2 className="text-lg font-semibold">结局想要哪一个？</h2>
             <p className="text-muted-foreground mt-1 text-sm">
-              {ending.options.length
-                ? ending.settled
-                  ? "你不选，就按导演推荐的写。"
-                  : "稿子里留了几个结局，选定一个再往下写。"
-                : "故事结构写好了，但你还没定结局。下面写着导演现在用的结局，想换就在故事卡的“最后怎样”里改。"}
+              {working && ending.options.length
+                ? "正在写。想换结局，先点“暂停”，停下后再选。"
+                : ending.options.length
+                  ? ending.settled
+                    ? "你不选，就按导演推荐的写。"
+                    : "稿子里留了几个结局，选定一个再往下写。"
+                  : "故事结构写好了，但你还没定结局。下面写着导演现在用的结局，想换就在故事卡的“最后怎样”里改。"}
             </p>
           </div>
           {ending.options.length > 0 && (
             <>
-              <fieldset className="space-y-2" disabled={locked}>
+              <fieldset
+                className="space-y-2 disabled:opacity-60"
+                disabled={locked}
+              >
                 <legend className="sr-only">结局</legend>
                 {ending.options.map((option) => (
                   <label
                     key={option.text}
-                    className="border-border bg-card has-checked:border-primary flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border p-3"
+                    className="border-border bg-card has-checked:border-primary flex min-h-11 items-start gap-3 rounded-xl border p-3 has-enabled:cursor-pointer"
                   >
                     <input
                       type="radio"
@@ -241,11 +246,7 @@ export function WritingDeskStory({
                   </label>
                 ))}
               </fieldset>
-              {working ? (
-                <p className="text-muted-foreground text-sm">
-                  正在写。想换结局，先点上面的“暂停”。
-                </p>
-              ) : (
+              {!working && (
                 <div className="flex flex-wrap gap-3">
                   <WritingActionButton
                     className={`${WRITING_PRIMARY} min-h-11`}

@@ -70,6 +70,8 @@ export function WritingList() {
   type ListItem = WritingSnapshot & {
     progress?: ReturnType<typeof snapshotProgress>;
     scriptStatus?: { label: string; saved: number };
+    /** 停下来，有一处要作者看。 */
+    waiting?: boolean;
     _count?: { artifacts: number; units: number };
   };
   const workspaces = useQuery({
@@ -246,20 +248,39 @@ export function WritingList() {
                       ? `已写好 ${p.scripts}/${p.total} ${unitLabel(workspace.settings)}`
                       : "还没开始写"}
                   </p>
+                  {workspace.waiting && (
+                    <p className="text-primary mt-2 text-sm font-medium">
+                      写作停下了，等你看一眼
+                    </p>
+                  )}
                   <p className="text-muted-foreground mt-2 text-xs">
                     {workspace.status === "running" && "正在写 · "}
                     {new Date(workspace.updatedAt).toLocaleString("zh-CN")}
                   </p>
                 </Link>
                 <div className="mt-4 flex gap-2">
-                  {workspace.settings.specification.medium ===
-                    "short_drama" && (
+                  {p && p.scripts >= p.total && p.total > 0 ? (
+                    workspace.settings.specification.medium ===
+                      "short_drama" && (
+                      <Link
+                        href={`/screenplays/${workspace.id}/series`}
+                        aria-describedby={`title-${workspace.id}`}
+                        className={`${WRITING_BUTTON} inline-flex min-h-11 flex-1 items-center justify-center`}
+                      >
+                        做成视频
+                      </Link>
+                    )
+                  ) : (
                     <Link
-                      href={`/screenplays/${workspace.id}/series`}
+                      href={`/screenplays/${workspace.id}${workspace.scriptStatus?.saved ? "?stage=script" : ""}`}
                       aria-describedby={`title-${workspace.id}`}
                       className={`${WRITING_BUTTON} inline-flex min-h-11 flex-1 items-center justify-center`}
                     >
-                      全剧成片
+                      {workspace.status === "running"
+                        ? "看进度"
+                        : workspace.waiting
+                          ? "去看看"
+                          : "继续写"}
                     </Link>
                   )}
                   <button

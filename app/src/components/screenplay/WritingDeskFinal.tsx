@@ -18,10 +18,11 @@ import {
 } from "./writing-api";
 
 /** 先说最弱的一处和怎么改，十项明细点开才看。 */
-function Verdict({ review }: { review: WritingReview }) {
+function Verdict({ review, note }: { review: WritingReview; note?: string }) {
   const { weakest, issue } = reviewHighlight(review);
   return (
     <div className="space-y-3">
+      {issue && note && <p className="leading-7">{note}</p>}
       {issue ? (
         <dl className="space-y-3 leading-7">
           <div>
@@ -70,31 +71,53 @@ function Verdict({ review }: { review: WritingReview }) {
 }
 
 /** 一个下载按钮，点开再选内容和格式。 */
-function DownloadMenu({
+export function DownloadMenu({
   snapshot,
   script,
 }: {
   snapshot: WritingSnapshot;
-  script: WritingArtifactSnapshot;
+  script?: WritingArtifactSnapshot;
 }) {
   const unit = unitLabel(snapshot.settings);
   const many = snapshot.units.length > 1;
-  const order = snapshot.units.find(({ key }) => key === script.unitKey)?.order;
-  const [content, setContent] = useState("script");
+  const order = snapshot.units.find(
+    ({ key }) => key === script?.unitKey
+  )?.order;
+  const [picked, setContent] = useState("script");
   const [format, setFormat] = useState("docx");
-  const saved = (kind: string) =>
-    snapshot.artifacts.some((a) => a.kind === kind && a.text.trim());
+  const saved = (kind: string, unitKey?: string) =>
+    snapshot.artifacts.some(
+      (a) =>
+        a.kind === kind && a.text.trim() && (!unitKey || a.unitKey === unitKey)
+    );
+  const current = many ? `第 ${order} ${unit}` : "";
   const contents = [
-    { value: "script", label: many ? `第 ${order} ${unit}剧本` : "剧本" },
-    ...(many ? [{ value: "all", label: "已写好的全部剧本" }] : []),
+    ...(script?.text.trim()
+      ? [{ value: "script", label: `${current}剧本` }]
+      : []),
+    ...(many && saved("script")
+      ? [{ value: "all", label: "已写好的全部剧本" }]
+      : []),
     ...(saved("skeleton") ? [{ value: "skeleton", label: "故事和人物" }] : []),
     ...(saved("plan") ? [{ value: "plan", label: `每${unit}安排` }] : []),
+    ...(script && saved("outline", script.unitKey)
+      ? [{ value: "outline", label: `${current}大纲` }]
+      : []),
+    ...(script && saved("beats", script.unitKey)
+      ? [{ value: "beats", label: `${current}场面` }]
+      : []),
   ];
-  const draft = content === "skeleton" || content === "plan";
+  if (!contents.length) return null;
+  const content = contents.some(({ value }) => value === picked)
+    ? picked
+    : contents[0].value;
+  const draft = content !== "script" && content !== "all";
   const query = new URLSearchParams({
     format: draft ? "txt" : format,
     ...(draft ? { kind: content } : {}),
-    ...(content === "script" ? { unitKey: script.unitKey } : {}),
+    ...(script && ["script", "outline", "beats"].includes(content)
+      ? { unitKey: script.unitKey }
+      : {}),
   });
   return (
     <details className="border-border rounded-xl border">
@@ -204,7 +227,14 @@ export function WritingDeskFinal({
                 : `${name}还有地方要改`}
         </h2>
         {review ? (
-          <Verdict review={review} />
+          <Verdict
+            review={review}
+            note={
+              pass && !script.confirmed
+                ? "可以直接定稿，也可以先改下面这一处。"
+                : undefined
+            }
+          />
         ) : (
           <p className="text-muted-foreground">
             正文有改动，检查一遍再定稿更稳妥。

@@ -6,8 +6,6 @@ import { usePathname } from "next/navigation";
 import {
   Film,
   Scissors,
-  Coins,
-  Cpu,
   BookOpen,
   Bot,
   PanelsTopLeft,
@@ -18,15 +16,18 @@ import { UserMenu } from "@/components/user-menu";
 import { CreditsDisplay } from "@/components/credits-display";
 
 const navItems = [
-  { href: "/creation-agent", label: "Agent 创作", icon: Bot },
-  { href: "/screenplays", label: "剧本撰写", icon: BookOpen },
-  { href: "/storyboards", label: "时间分镜", icon: PanelsTopLeft },
-  { href: "/asset-creation", label: "素材制作", icon: Users },
-  { href: "/assets", label: "资产库", icon: Box },
-  { href: "/video-generation", label: "视频生成", icon: Film },
-  { href: "/video-edit", label: "视频剪辑", icon: Scissors },
-  { href: "/credits", label: "积分", icon: Coins },
-  { href: "/settings/ai-models", label: "模型配置", icon: Cpu },
+  { href: "/creation-agent", label: "Agent 创作", short: "创作", icon: Bot },
+  { href: "/screenplays", label: "剧本撰写", short: "剧本", icon: BookOpen },
+  {
+    href: "/storyboards",
+    label: "时间分镜",
+    short: "分镜",
+    icon: PanelsTopLeft,
+  },
+  { href: "/asset-creation", label: "素材制作", short: "素材", icon: Users },
+  { href: "/assets", label: "资产库", short: "资产库", icon: Box },
+  { href: "/video-generation", label: "视频生成", short: "视频", icon: Film },
+  { href: "/video-edit", label: "视频剪辑", short: "剪辑", icon: Scissors },
 ];
 
 export default function DashboardShell({
@@ -129,7 +130,7 @@ export default function DashboardShell({
       {/* Mobile Nav */}
       <nav
         aria-label="制作工作台"
-        className="border-border grid grid-cols-4 gap-1 border-b px-3 py-2 sm:grid-cols-8 xl:hidden"
+        className="border-border grid grid-cols-7 border-b px-1 py-1 xl:hidden"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -139,14 +140,16 @@ export default function DashboardShell({
               key={item.href}
               href={item.href}
               aria-current={isActive ? "page" : undefined}
-              className={`flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 transition ${
+              className={`flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg py-1.5 transition ${
                 isActive
                   ? "bg-secondary text-foreground"
                   : "text-muted-foreground"
               }`}
             >
               <Icon size={20} />
-              <span className="text-xs">{item.label}</span>
+              <span className="text-[11px] whitespace-nowrap">
+                {item.short}
+              </span>
             </Link>
           );
         })}

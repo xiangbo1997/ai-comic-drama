@@ -8,6 +8,14 @@ import {
 import type { WritingArtifactKind } from "@/lib/screenplay/types";
 import { writingProductionManifest } from "@/lib/screenplay/production-manifest";
 import { screenplayStoryboardBlock } from "@/lib/screenplay/storyboard-source";
+const KIND_NAMES: Record<WritingArtifactKind, string> = {
+  idea: "故事",
+  skeleton: "故事和人物",
+  plan: "每集安排",
+  outline: "大纲",
+  beats: "场面",
+  script: "剧本",
+};
 export async function exportWritingDocument(
   userId: string,
   id: string,
@@ -31,7 +39,7 @@ export async function exportWritingDocument(
   const safe =
     snapshot.title.replace(/[\r\n/\\<>:"|?*]/g, "_").slice(0, 60) || "剧本";
   const unit = snapshot.units.find(({ key }) => key === scope);
-  const filename = `${safe}-${unit ? `第${unit.order}${unit.unitType === "episode" ? "集" : unit.unitType === "scene" ? "场" : "段"}` : `${selected.artifacts.length}个单元`}-v${snapshot.version}.${format}`;
+  const filename = `${safe}-${unit ? `第${unit.order}${unit.unitType === "episode" ? "集" : unit.unitType === "scene" ? "场" : "段"}` : selected.artifacts.length >= snapshot.units.length || kind === "skeleton" || kind === "plan" ? "全部" : `已写好的${selected.artifacts.length}份`}${KIND_NAMES[kind]}.${format}`;
   const headers = {
     "Content-Disposition": `attachment; filename="screenplay.${format}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
     "Cache-Control": "private, no-store",

@@ -1739,11 +1739,11 @@ describe("主 Agent 对话衔接", () => {
       href: "/screenplays/workspace?stage=requirements",
     });
     expect(result.receipt.suggestions).toContainEqual({
-      label: "骨架与人物",
+      label: "故事结构和人物",
       href: "/screenplays/workspace?stage=skeleton",
     });
     expect(result.receipt.suggestions).toContainEqual({
-      label: "审阅与下载",
+      label: "检查和下载",
       href: "/screenplays/workspace?stage=review",
     });
     expect(mocks.series).not.toHaveBeenCalled();
