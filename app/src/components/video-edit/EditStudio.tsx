@@ -700,7 +700,7 @@ export function EditStudio({
       )}
       <section
         aria-label="下一步"
-        className="border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none"
+        className="border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] max-lg:mb-0 lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none"
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="min-w-0 flex-1 space-y-2">

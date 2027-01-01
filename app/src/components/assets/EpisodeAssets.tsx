@@ -463,7 +463,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
     <>
       <section
         aria-label="下一步"
-        className="border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] max-lg:group-has-[article_form]/assets:hidden lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none"
+        className="border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] max-lg:mb-0 max-lg:group-has-[article_form]/assets:hidden lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none"
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <p role="status" className="min-w-0 flex-1 text-sm leading-6">

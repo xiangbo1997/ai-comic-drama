@@ -138,9 +138,9 @@ export function SubtitleOverlay({
           // undefined，动画落到逐字符 span 上。
           animation: subtitleAnimationCss,
           // 折行宽度与导出端一致（每行至多 maxCharsPerLine 个全角字，
-          // 中文近似全角等宽故用 em 表达）。normal 而非 nowrap：导出端会主动
+          // 中文近似全角等宽故用 em 表达，另加左右留白 2rem）。normal 而非 nowrap：导出端会主动
           // 折行，预览恒单行会让长句两端占位不同（违反预览=成片）。
-          maxWidth: `${maxCharsPerLine}em`,
+          maxWidth: `calc(${maxCharsPerLine}em + 2rem)`,
           whiteSpace: "normal",
           wordBreak: "break-word",
           // 字号平滑过渡：拖角/滚轮/滑块改字号时 CSS 插值，消除整数 px

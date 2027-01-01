@@ -1324,7 +1324,7 @@ function BoardEditor({
       {/* 手机上固定在底部，电脑上就在标题下面。 */}
       <section
         aria-label="下一步"
-        className={`border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none ${moreOpen ? "max-lg:hidden" : ""}`}
+        className={`border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] max-lg:mb-0 lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none ${moreOpen ? "max-lg:hidden" : ""}`}
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <p
