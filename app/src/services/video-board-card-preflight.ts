@@ -225,15 +225,13 @@ export function createVideoBoardCardPreflight(
         "连续接戏最多使用一次尾帧。请换机位，用定妆和场景图重新起画。";
       return { input, prepared: null };
     }
-    if (card.generationPlan?.shootingUnit) {
+    if (card.generationPlan?.shootingUnit && config.protocol === "muse2api") {
       if (
-        config.protocol !== "muse2api" ||
         seconds > 10 ||
         seconds < 4 ||
         compiled.submissionPrompt.length > 400
       ) {
-        input.capabilityIssue =
-          "拍摄单元需要 Muse 通道、4–10 秒和不超过 400 字的执行稿。";
+        input.capabilityIssue = "拍摄单元需要 4–10 秒和不超过 400 字的执行稿。";
         return { input, prepared: null };
       }
       if (!card.startImageReferenceId && !card.predecessorCardId) {

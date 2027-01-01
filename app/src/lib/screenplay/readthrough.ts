@@ -1,3 +1,4 @@
+import { SPEECH_RATE_MAX, SPEECH_RATE_PLAN } from "../speech-rate";
 import { screenplayScenes } from "./scenes";
 import { screenplayBody } from "./continuity";
 
@@ -24,8 +25,8 @@ export function dialogueCapacity(
   return {
     actionOnlySeconds,
     pauseCount,
-    maxWords: Math.floor(usable * 4),
-    slowWords: Math.floor(usable * 2.5),
+    maxWords: Math.floor(usable * SPEECH_RATE_MAX),
+    slowWords: Math.floor(usable * SPEECH_RATE_PLAN),
   };
 }
 

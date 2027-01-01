@@ -1,5 +1,11 @@
 "use client";
 import { MuseReferences } from "./MuseReferences";
+import { MuseVoiceSamples } from "./MuseVoiceSamples";
+import {
+  attachVoiceSamples,
+  missingVoiceSpeakers,
+  withMuseMedia,
+} from "@/lib/muse-voice-samples";
 
 import { VideoBoardImage } from "./VideoBoardImage";
 
@@ -715,6 +721,11 @@ export function VideoBoardWorkspace({
       setRestoring(null);
     }
   }
+  function usesMuse(card: VideoBoardCard, fallbackId?: string) {
+    const id = card.videoConfigId ?? fallbackId ?? defaultConfig?.id;
+    const config = configs.find((c) => c.id === id && c.isEnabled !== false);
+    return (config?.apiProtocol || config?.provider.apiProtocol) === "muse2api";
+  }
   function cardInput(card: VideoBoardCard, fallbackId?: string) {
     const configId = card.videoConfigId ?? fallbackId ?? defaultConfig?.id;
     const config = configs.find(
@@ -1120,6 +1131,12 @@ export function VideoBoardWorkspace({
       />
     </label>
   );
+  const voiceSpeakers = missingVoiceSpeakers(
+    document.cards.filter((card) =>
+      usesMuse(card, document.defaults.videoConfigId)
+    ),
+    board.assets
+  );
   const boardTools = (
     <aside
       className={
@@ -1177,6 +1194,30 @@ export function VideoBoardWorkspace({
           支持时间分镜导出的 JSON 或 ZIP。
         </p>
       </section>
+      <MuseVoiceSamples
+        endpoint={endpoint}
+        speakers={voiceSpeakers}
+        disabled={saving || conflict}
+        onAttach={(samples) => {
+          const current = documentRef.current;
+          if (!current) return { attached: 0, skipped: [] };
+          const { cards, ...summary } = attachVoiceSamples(
+            current.cards,
+            samples,
+            (card) =>
+              mediaBusy.includes(card.id) ||
+              submitting.includes(card.id) ||
+              groups.some(
+                (g) =>
+                  g.cardId === card.id &&
+                  (activeStatus(g.status) || g.status === "UNKNOWN")
+              ),
+            (card) => usesMuse(card, current.defaults.videoConfigId)
+          );
+          if (summary.attached) update({ ...current, cards });
+          return summary;
+        }}
+      />
       <JimengCanvasPanel
         projectId={projectId}
         version={board.version}
@@ -2177,7 +2218,13 @@ export function VideoBoardWorkspace({
                           : list.filter((id) => id !== card.id)
                       )
                     }
-                    onUpdate={(muse) => patchCard(card.id, { muse })}
+                    onUpdate={(muse) => {
+                      const current = documentRef.current?.cards.find(
+                        (c) => c.id === card.id
+                      );
+                      if (current)
+                        patchCard(card.id, withMuseMedia(current, muse));
+                    }}
                     onShare={(ref) => {
                       const current = documentRef.current;
                       if (!current) return 0;
@@ -2208,13 +2255,10 @@ export function VideoBoardWorkspace({
                         )
                           return c;
                         count++;
-                        return {
-                          ...c,
-                          muse: {
-                            ...c.muse,
-                            media: [...(c.muse?.media ?? []), ref],
-                          },
-                        };
+                        return withMuseMedia(c, {
+                          ...c.muse,
+                          media: [...(c.muse?.media ?? []), ref],
+                        });
                       });
                       if (count) update({ ...current, cards });
                       return count;

@@ -180,6 +180,7 @@ it("新卡将镜内开口时间折算到片段时钟，旧卡按原提示词复�
   const task = card.generationPlan!.tasks[0];
   const legacy = structuredClone(card);
   Reflect.deleteProperty(legacy.generationPlan!, "speechTiming");
+  Reflect.deleteProperty(legacy.generationPlan!, "promptVersion");
   legacy.prompt = compileMuseTaskPrompt(legacy, task);
   expect(
     compileVideoBoardCardPrompt(legacy, "muse2api").submissionPrompt

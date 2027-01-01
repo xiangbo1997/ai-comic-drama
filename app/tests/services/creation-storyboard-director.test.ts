@@ -543,7 +543,8 @@ it("先留动作再加对白和停顿，超时给出逐场建议，实测只替�
   board.options.maxSec = 2;
   const [a, b] = board.scenes[0].segments.flatMap((g) => g.shots);
   b.locked = true;
-  expect(b.endMs - b.startMs).toBe(timedSpeechBudgetMs(b) + 1600);
+  // 模型给的语速偏快，按自然上限每秒 3.5 字留时间。
+  expect(b.endMs - b.startMs).toBe(timedSpeechBudgetMs(b, 3.5) + 1600);
   expect(beatSummary(board).delta).toContain("超出目标");
   expect(beatSummary(board).solutions.join("")).toContain("找到了吗");
   const measured = applyShotEdits(

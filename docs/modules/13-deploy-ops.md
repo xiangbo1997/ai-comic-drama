@@ -74,6 +74,7 @@ pnpm build && pnpm start
 | `DIRECTOR_GOALS` | 打开 | 设为 `0` 停用跨阶段目标，见创作 Agent 文档 F0 |
 | `DIRECTOR_MODEL_LOOP`、`DIRECTOR_PREPARE`、`DIRECTOR_SHOT_REPAIR` | 开 | `0` 关闭多步查询、字段补齐、逐镜修复 |
 | `DIRECTOR_SHOOTING_UNITS`、`DIRECTOR_AUTOMATION` | 关 | `1` 打开拍摄单元、按校准样本自动采用 |
+| `MUSE_DIALOGUE_PAIR` | 关 | `1` 允许两人一问一答放进同一段 Muse 视频，只影响新导入的画板，需要同时打开 `DIRECTOR_SHOOTING_UNITS`。真实试拍通过前保持关闭 |
 | `DIRECTOR_SPEECH_MODEL` | `whisper-1` | 看片时的语音识别模型 |
 
 `DIRECTOR_*` 的细节见 [导演 Agent 验收说明](../architecture/creative-director-acceptance-2026-12-27.md)。
