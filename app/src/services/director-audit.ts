@@ -33,7 +33,7 @@ export async function reviewCandidate(
     note,
     speech: dialogue ? "not_run" : "not_required",
   });
-  if (!snapshot.directorAudit || process.env.DIRECTOR_AUDIT !== "1")
+  if (!snapshot.directorAudit)
     return skip("本次订单未启用自动看片，请人工核对。");
   const settings = await auditConfig(userId);
   if (!settings || settings.hash !== snapshot.directorAudit)

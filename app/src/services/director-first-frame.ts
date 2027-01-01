@@ -173,8 +173,7 @@ export async function generateStartFrame(input: {
     if (input.auditHash) {
       check = "uncertain";
       try {
-        const settings =
-          process.env.DIRECTOR_AUDIT === "1" && (await auditConfig(userId));
+        const settings = await auditConfig(userId);
         if (settings && settings.hash === input.auditHash) {
           const bytes = await readPrivateAssetImage(
             userId,

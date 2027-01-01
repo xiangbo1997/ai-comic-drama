@@ -6,7 +6,8 @@ import { prepareScreenplayStoryboard } from "@/services/screenplay/storyboard";
 import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
 import type { QualityReviewOutput } from "@/lib/screenplay/quality-review";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { closeDirectorLeftovers } from "./director-leftovers";
 import { prisma } from "@/lib/prisma";
 import {
   writingRequestMessages,
@@ -82,6 +83,7 @@ vi.mock("@/services/ai", async (original) => ({
       : classify(messages, options),
 }));
 beforeAll(() => vi.stubEnv("SCREENPLAY_WRITING_ENABLED", "true"));
+beforeEach(closeDirectorLeftovers);
 afterAll(async () => {
   vi.unstubAllEnvs();
   await prisma.$disconnect();
@@ -1673,8 +1675,6 @@ it.each([false, true])(
     const repairs = async () =>
       (await read()).turns.filter((t) => t.id.startsWith("director-goal:"));
     if (goal) {
-      vi.stubEnv("DIRECTOR_RUNTIME", "1");
-      onTestFinished(() => void vi.stubEnv("DIRECTOR_RUNTIME", undefined));
       const run = (await read()).run!;
       await startGoal(userId, run, { thread });
       // F-31 作者暂停时不替作者动手。
@@ -3608,7 +3608,6 @@ const generatedNote = {
 it.each(["旧会话作者稿定稿", "旧会话优化", "新会话优化"])(
   "终审交稿，%s，按钮绑定当前稿和本次汇报，重放不重复执行",
   async (mode) => {
-    vi.stubEnv("DIRECTOR_RUNTIME", "1");
     try {
       const protectedDraft = mode === "旧会话作者稿定稿";
       const note = protectedDraft ? readNote : generatedNote;
@@ -3850,7 +3849,6 @@ it.each(["旧会话作者稿定稿", "旧会话优化", "新会话优化"])(
 );
 
 it("重启恢复、网关与唤醒并发，终审只发一条导演引文汇报，原选择卡仍可答", async () => {
-  vi.stubEnv("DIRECTOR_RUNTIME", "1");
   try {
     const { userId, thread, read, state, send } = await setup(true);
     const button = (await read()).writingNotice!.request!;
@@ -3945,7 +3943,6 @@ it("导入正文审核待修仅生成候选，原文待作者决定", async () =
   expect(script.candidate?.text).toContain("转动发条");
 });
 it("终审读稿失败先报进度并自动补发，已通过稿按作者原话另存候选", async () => {
-  vi.stubEnv("DIRECTOR_RUNTIME", "1");
   try {
     const { userId, thread, read, state, send } = await setup(true);
     const button = (await read()).writingNotice!.request!;
@@ -4173,7 +4170,6 @@ it("导演生成的正文中断后续写，首次未过自动修订复审至终�
   expect((await state()).status).toBe("completed");
 });
 it("读稿三次失败停下，只允许原作者重新读稿；删除工作区终止待发", async () => {
-  vi.stubEnv("DIRECTOR_RUNTIME", "1");
   try {
     const { send, thread, userId, read, state, id } = await setup(true);
     await send({

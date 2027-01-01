@@ -58,6 +58,8 @@ export type RecordState = {
     used?: Record<string, Record<string, number>>;
     /** 已经提醒过的事，每件只说一次。 */
     told?: string[];
+    /** 作者同意后由导演做到底的整集交付。 */
+    deliveries?: string[];
     /** 作者在画板自己拍的集，由目标接着合成的任务编号。 */
     exports?: Record<string, string>;
     step?: {
@@ -76,9 +78,7 @@ export type Edge = {
 };
 export const directorId = (userId: string, runId: string) =>
   stableHash(["creation-v2", userId, runId]);
-export const runtimeEnabled = () => process.env.DIRECTOR_RUNTIME === "1";
 export async function available(db: Db = prisma) {
-  if (!runtimeEnabled()) return false;
   const [row] = await db.$queryRaw<
     { ok: boolean }[]
   >`SELECT to_regclass('"DirectorPlanItem"') IS NOT NULL AND to_regclass('"DirectorMemory"') IS NOT NULL AND to_regclass('"StoryBible"') IS NOT NULL AND to_regclass('"SceneIntent"') IS NOT NULL AND to_regclass('"ArtifactDependency"') IS NOT NULL AS ok`;

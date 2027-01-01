@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, it, expect, vi } from "vitest";
+import { closeDirectorLeftovers } from "./director-leftovers";
 import { prisma } from "@/lib/prisma";
 import { persistCanvasDraft } from "@/services/creation-canvas";
 import { readCreationRun } from "@/services/creation-agent";
@@ -18,12 +19,11 @@ vi.mock("@/lib/ai-config", async (original) => ({
   ...(await original<typeof import("@/lib/ai-config")>()),
   getUserLLMConfig: async () => ({ model: "local" }),
 }));
+beforeEach(closeDirectorLeftovers);
 beforeEach(() => {
   chat.mockReset();
 });
-beforeAll(() => {
-  vi.stubEnv("DIRECTOR_RUNTIME", "1");
-});
+beforeAll(() => {});
 afterAll(async () => {
   vi.unstubAllEnvs();
   await prisma.$disconnect();

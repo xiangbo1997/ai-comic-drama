@@ -45,10 +45,10 @@ it("未登录、停用、限流和夹带身份均不能控制导演", async () =
   expect((await run({ ...pause, userId: "other" })).status).toBe(400);
   expect(deps.control).not.toHaveBeenCalled();
 });
-it("恢复受开关控制，过期序号拒绝，暂停仍可用", async () => {
+it("旧配置里留着关闭也能恢复，过期序号拒绝，暂停仍可用", async () => {
   vi.stubEnv("DIRECTOR_RUNS", "0");
-  expect((await run({ ...pause, action: "resume" })).status).toBe(409);
-  expect(deps.control).not.toHaveBeenCalled();
+  deps.control.mockResolvedValueOnce(true);
+  expect((await run({ ...pause, action: "resume" })).status).toBe(200);
   deps.control.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   expect((await run(pause)).status).toBe(409);
   expect((await run(pause)).status).toBe(200);

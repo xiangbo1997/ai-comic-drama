@@ -20,7 +20,18 @@ export type Run = {
   userId: string;
   projectId: string;
   plan: DeliveryPlan;
-  budget: { limit: number; auto?: boolean; base?: number; used?: number };
+  budget: {
+    limit: number;
+    auto?: boolean;
+    base?: number;
+    used?: number;
+    /** 作者已同意自动扣积分，一路做到成片（文档 F0.3）。 */
+    consent?: boolean;
+    /** 作者要求接受现有片段，不再重拍。 */
+    acceptExisting?: boolean;
+    /** 生成失败后最多再试几次，不写就是一次。 */
+    retries?: number;
+  };
   checkpoint: {
     sequence: number;
     steps: number;
@@ -31,6 +42,8 @@ export type Run = {
     exportAttempt?: number;
     errors?: number;
     queried?: Record<string, number>;
+    /** 审片工具出错时，每段只重新检查一次。 */
+    rechecked?: string[];
   };
   results: DeliveryProgress;
   status: string;
@@ -178,11 +191,13 @@ export async function readDirectorRuns(userId: string, ids: string[]) {
       ...r.results,
       id: r.id,
       automated: !!r.budget.auto && eligible.has(r.id),
+      consent: !!r.budget.consent,
       canAuthorize:
         eligible.has(r.id) &&
         !!r.plan.auditHash &&
         r.plan.fullEpisode &&
         !r.budget.auto &&
+        !r.budget.consent &&
         ["wait", "review"].includes(r.results.status),
       events: r.events ?? [],
       sequence: r.checkpoint.sequence,
@@ -248,13 +263,70 @@ export async function controlDirectorRun(
   });
 }
 
+/** 作者同意后交付自己做到底。extra 是已经在上限里占用、只用于重拍的金额。 */
+export async function grantDeliveryConsent(
+  userId: string,
+  id: string,
+  extra = 0
+) {
+  return prisma.$transaction(async (db) => {
+    const [run] = await db.$queryRaw<
+      Run[]
+    >`SELECT * FROM "DirectorRun" WHERE id=${id} AND "userId"=${userId} AND context->>'kind'='episode-delivery-v1' FOR UPDATE`;
+    if (!run || run.budget.consent || run.status === "COMPLETED") return false;
+    const base = run.budget.base ?? run.budget.limit;
+    const budget = {
+      ...run.budget,
+      base,
+      used: run.budget.used ?? 0,
+      limit: Math.max(run.budget.limit, base + extra),
+      consent: true,
+    };
+    // 登记同意之前就失败的，也按同意重新判断能不能自己重试。作者点的暂停不动。
+    await db.$executeRaw`UPDATE "DirectorRun" SET budget=${JSON.stringify(budget)}::jsonb,checkpoint=checkpoint-'wakeAt',status=CASE WHEN status='FAILED' THEN 'PENDING' ELSE status END,"updatedAt"=now() WHERE id=${id}`;
+    return true;
+  });
+}
+
+/** 作者在对话里叫停。已提交的订单照常对账，不再自动采用或重拍。 */
+export async function revokeDeliveryConsent(
+  db: Db,
+  userId: string,
+  ids: string[]
+) {
+  await db.$executeRaw`UPDATE "DirectorRun" SET budget=budget-'consent',"updatedAt"=now() WHERE "userId"=${userId} AND context->>'kind'='episode-delivery-v1' AND budget->>'consent'='true' AND id=ANY(${ids}::text[])`;
+}
+
+/** 作者在对话里说“接着做”或“接受现有片段”。 */
+export async function continueDelivery(
+  userId: string,
+  id: string,
+  acceptExisting: boolean
+) {
+  const [run] = await prisma.$queryRaw<
+    Run[]
+  >`SELECT * FROM "DirectorRun" WHERE id=${id} AND "userId"=${userId} AND context->>'kind'='episode-delivery-v1'`;
+  if (!run || run.results.film) return false;
+  const active = ["PENDING", "RUNNING"].includes(run.status);
+  if (
+    !active &&
+    !(await controlDirectorRun(userId, id, run.checkpoint.sequence, "resume"))
+  )
+    return false;
+  const change = acceptExisting
+    ? { acceptExisting: true }
+    : { retries: (run.budget.retries ?? 1) + 1 };
+  await prisma.$executeRaw`UPDATE "DirectorRun" SET budget=budget || ${JSON.stringify(change)}::jsonb WHERE id=${id}`;
+  return true;
+}
+
 // 扣款事务提交后，聊天进程可能尚未来得及写最后一条消息。只寻找会话可见的原请求，不按项目猜最近订单。
 export async function recoverInterruptedDeliveries(
   userId: string,
   requestIds: string[]
 ) {
   const operations = requestIds.map((id) => "creation:" + id);
-  if (!operations.length || process.env.DIRECTOR_RUNS !== "1") return [];
+  if (!operations.length) return [];
   return prisma.$queryRaw<
     {
       id: string;

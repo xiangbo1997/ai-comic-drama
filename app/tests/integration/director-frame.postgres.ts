@@ -57,7 +57,6 @@ afterAll(() => prisma.$disconnect());
 it("起画报价绑定素材，失去租约不调用，保存私有图片与实际核对结果", async () => {
   const directory = await mkdtemp(join(tmpdir(), "director-frames-"));
   vi.stubEnv("ASSET_PRIVATE_MEDIA_DIR", directory);
-  vi.stubEnv("DIRECTOR_AUDIT", "1");
   try {
     const { id: userId } = await prisma.user.create({
       data: { email: randomUUID() + "@frame.test" },

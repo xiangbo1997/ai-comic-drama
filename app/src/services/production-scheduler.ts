@@ -306,10 +306,8 @@ export function productionSchedulerTick() {
   if (state.stopped) return;
   runJob("series", sweepSeries);
   runJob("exports", reconcileCreationExports);
-  if (process.env.DIRECTOR_RUNS === "1")
-    runUntrackedJob("directorRuns", () => runOneDirectorStep());
-  if (creationAgentEnabled() && process.env.DIRECTOR_RUNTIME === "1")
-    runUntrackedJob("directorRuntime", wakeDirector);
+  runUntrackedJob("directorRuns", () => runOneDirectorStep());
+  if (creationAgentEnabled()) runUntrackedJob("directorRuntime", wakeDirector);
   // 拆一集分镜要几分钟，单独领取，不挡住汇报、导出和其他作品的目标。
   if (creationAgentEnabled() && goalsEnabled())
     runUntrackedJob("directorGoals", advanceGoal);
@@ -318,10 +316,6 @@ export function productionSchedulerTick() {
 export function startProductionScheduler() {
   if (state.timer) return;
   state.stopped = false;
-  if (process.env.DIRECTOR_RUNS === "1" && !process.env.DIRECTOR_RUNTIME)
-    log.warn(
-      "DIRECTOR_RUNS=1 但未设置 DIRECTOR_RUNTIME=1，导演 v2 不会启动。发布前请补齐配置。"
-    );
   state.timer = setInterval(productionSchedulerTick, TICK_MS);
   state.timer.unref();
   productionSchedulerTick();

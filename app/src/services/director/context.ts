@@ -1,6 +1,6 @@
 import type { CreationRun } from "@/lib/creation-agent";
 import { writingCatalog } from "../screenplay/skill-selection";
-import { available, runtimeEnabled } from "./plan";
+import { available } from "./plan";
 import { recall } from "./memory";
 import { getProductionState } from "./state";
 
@@ -8,7 +8,6 @@ export async function directorContext(
   userId: string,
   run: CreationRun | null
 ): Promise<string> {
-  if (!runtimeEnabled()) return "";
   try {
     const state = run ? await getProductionState(userId, run) : undefined;
     const memory =

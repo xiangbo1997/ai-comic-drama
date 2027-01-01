@@ -1,21 +1,30 @@
 import { readCalibration } from "./director/reviewers/calibration";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { machineAction } from "@/lib/director-automation";
+import { consentVerdict, machineAction } from "@/lib/director-automation";
 import type { QualityReview } from "@/lib/video-quality";
 import type { Run } from "./director-run-store";
 import { randomUUID } from "node:crypto";
 import { stableHash } from "@/lib/stable-hash";
-export const automationEnabled = () =>
-  process.env.DIRECTOR_AUTOMATION === "1" &&
-  process.env.DIRECTOR_AUDIT === "1" &&
-  process.env.DIRECTOR_RUNS === "1";
+export const automationEnabled = () => process.env.DIRECTOR_AUTOMATION === "1";
 export type Automation = {
   runId: string;
   token: string;
   cardId: string;
   reviewId: string;
   round: number;
+  /** 依据是作者在对话里的同意，不是校准样本。 */
+  consent?: true;
+};
+/** 自动重拍的依据。两种授权各用各的判断，提交时和锁内复查必须一致。 */
+export const repairAction = (
+  review: Pick<QualityReview, "report" | "decision" | "status">,
+  auto: Automation
+) => {
+  const action = auto.consent
+    ? consentVerdict(review)
+    : machineAction(review, auto.round);
+  return action?.kind === "repair" ? action : undefined;
 };
 export const repairKey = (runId: string, reviewId: string) =>
   "director-retake-" + stableHash([runId, reviewId]);
@@ -83,9 +92,10 @@ export async function reserveRepair(
   >`SELECT * FROM "DirectorRun" WHERE id=${auto.runId} AND "userId"=${userId} AND "projectId"=${projectId} AND status='RUNNING' AND checkpoint->>'token'=${auto.token} AND (checkpoint->>'leaseUntil')::bigint>${Date.now()} FOR UPDATE`;
   const card = run?.plan.cards.find((c) => c.id === auto.cardId);
   if (
-    !automationEnabled() ||
-    !run?.budget.auto ||
-    !run.plan.fullEpisode ||
+    !run ||
+    (auto.consent
+      ? !run.budget.consent || auto.round > (run.budget.retries ?? 1)
+      : !automationEnabled() || !run.budget.auto || !run.plan.fullEpisode) ||
     !card ||
     (card.operationId ?? run.plan.operationId) !== oldOperation ||
     auto.round !== (card.round ?? 0) + 1 ||
@@ -98,14 +108,15 @@ export async function reserveRepair(
       (n) => Number.isSafeInteger(n) && n >= 0
     ) ||
     run.budget.base + run.budget.used + cost > run.budget.limit ||
-    !(
-      await readCalibration(
-        db,
-        userId,
-        run.plan.auditHash,
-        run.plan.videoIdentity
-      )
-    ).ready
+    (!auto.consent &&
+      !(
+        await readCalibration(
+          db,
+          userId,
+          run.plan.auditHash,
+          run.plan.videoIdentity
+        )
+      ).ready)
   )
     throw Error("请核对自动重拍授权和预算");
   const conflict = await db.$queryRaw<

@@ -63,7 +63,7 @@ export async function getShootingCapabilities(
   const [storage, config, audit] = await Promise.all([
     readReviewStorage(),
     getUserVideoConfig(userId),
-    process.env.DIRECTOR_AUDIT === "1" ? auditConfig(userId) : undefined,
+    auditConfig(userId),
   ]);
   const identity = config && videoConfigIdentity(config);
   const calibration =

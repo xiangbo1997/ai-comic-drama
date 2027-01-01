@@ -1,13 +1,17 @@
 import type { FilmReview } from "@/lib/director-film";
 import type { ExportVerification } from "@/lib/export-verification";
+import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { WritingHttpError } from "./screenplay/errors";
 import { readCalibration } from "./director/reviewers/calibration";
 import { readReviewStorage } from "./director/reviewers/storage";
 import { automationEnabled, repairKey } from "./director-automation";
-import { machineAction } from "@/lib/director-automation";
+import { consentVerdict, machineAction } from "@/lib/director-automation";
+import { acceptByConsent, updateQuality } from "./video-quality";
 import { timedDocumentSchema } from "@/lib/timed-storyboard";
 import {
   readVideoBoardResult,
+  retryVideoBoardResult,
   submitVideoBoardGeneration,
 } from "./video-board-generation";
 import type { QualityReview } from "@/lib/video-quality";
@@ -58,6 +62,8 @@ async function advance(run: Run) {
     extra: Partial<Run["checkpoint"]> = {},
     download?: string
   ) => saveDirectorStep(run, { ...progress, status, message, download }, extra);
+  const consent = !!run.budget.consent;
+  const maxAttempts = 1 + (run.budget.retries ?? 1);
   let progress = run.results;
   if (
     checkpoint.steps > plan.cards.length * 5 + 30 ||
@@ -261,7 +267,10 @@ async function advance(run: Run) {
   if (
     paid.reduce((s, r) => s + r.cost, 0) !==
       (run.budget.base ?? run.budget.limit) ||
-    rows.some((r) => r.attemptNumber !== 1)
+    // 同意过自动继续的订单，失败退款后会用原价重试。
+    paid.some(
+      (r) => r.attemptNumber > (run.budget.base === undefined ? 1 : maxAttempts)
+    )
   )
     return save("pause", "订单费用或尝试次数已变化，请核对原订单。");
   const timeline = videoEditTimelineData(
@@ -292,10 +301,24 @@ async function advance(run: Run) {
         { queried }
       );
       if (saved)
-        await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status='QUEUED',error=NULL,"updatedAt"=now() WHERE id=${query.id} AND status='UNKNOWN' AND "upstreamTaskId"=${query.upstreamTaskId} AND "attemptNumber"=1`;
+        await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status='QUEUED',error=NULL,"updatedAt"=now() WHERE id=${query.id} AND status='UNKNOWN' AND "upstreamTaskId"=${query.upstreamTaskId} AND "attemptNumber"=${query.attemptNumber}`;
       return saved;
     }
     return save("unknown", "原订单回执待核对，请续查原任务。未重复下单。");
+  }
+  if (step.action === "failed" && consent) {
+    // 失败的费用已退回，用原价再试一次，不占用新的额度。
+    const again = rows.filter(
+      (r) => r.status === "FAILED" && r.attemptNumber < maxAttempts
+    );
+    if (
+      again.length === rows.filter((r) => r.status === "FAILED").length &&
+      (await retryFailed(run, again))
+    )
+      return save(
+        "wait",
+        `有 ${again.length} 段生成失败，费用已退回，正在自动重试。`
+      );
   }
   if (step.action === "failed")
     return save(
@@ -304,8 +327,72 @@ async function advance(run: Run) {
     );
   if (step.action === "wait")
     return save("wait", `已生成 ${completed}/${total} 段，正在等待原任务。`);
+  const unchecked = rows.find(
+    (r) => r.reviewStatus === "failed" && !checkpoint.rechecked?.includes(r.id)
+  );
+  if (consent && step.action === "review" && unchecked) {
+    // 先记下再重新检查，避免反复排队。
+    const saved = await save("review", "审片没有完成，正在重新检查。", {
+      rechecked: [...(checkpoint.rechecked ?? []), unchecked.id],
+    });
+    if (saved)
+      await updateQuality(userId, projectId, {
+        action: "inspect",
+        operationId: randomUUID(),
+        targetId: unchecked.id,
+        kind: "candidate",
+      });
+    return saved;
+  }
   if (step.action === "pause" || rows.some((r) => r.reviewStatus === "failed"))
     return save("pause", "候选、审核或剪辑顺序需要核对。请在画板处理后恢复。");
+  if (step.action === "review" && consent) {
+    const stopped: string[] = [];
+    for (const [i, card] of plan.cards.entries()) {
+      const row = rows.find((r) => r.cardId === card.id);
+      if (!row?.review || row.approved) continue;
+      const verdict = consentVerdict(
+        row.review,
+        // 作者要求再试一次时，多给一次重拍机会。
+        (card.round ?? 0) < (run.budget.retries ?? 1) ? 1 : 2,
+        run.budget.acceptExisting
+      );
+      if (!verdict) continue;
+      const label = `第 ${i + 1} 段`;
+      if (
+        verdict.kind === "repair" &&
+        (await retake(run, card, row, timeline.clips.length))
+      )
+        return save(
+          "wait",
+          `${label}审片发现问题，已在上限内重拍一次，原片保留。`
+        );
+      // 额度不够重拍时，能播放的照用并写明问题。
+      if (
+        verdict.kind === "approve" ||
+        (verdict.kind === "repair" && verdict.usable)
+      ) {
+        await acceptByConsent(userId, projectId, row.review, verdict.doubt);
+        if (verdict.doubt)
+          progress = {
+            ...progress,
+            doubts: [...(progress.doubts ?? []), label + verdict.doubt],
+          };
+      } else stopped.push(label + verdict.doubt);
+    }
+    if (stopped.length)
+      return save(
+        "pause",
+        `${stopped.join("；").replace(/[。；]?$/u, "。")}重拍后仍不能直接用，没有合成。`
+      );
+    const accepted = plan.cards.filter((c) =>
+      rows.some((r) => r.cardId === c.id && r.review?.status === "completed")
+    ).length;
+    return save(
+      accepted === total ? "wait" : "review",
+      `已生成 ${total} 段，审完 ${accepted} 段。按你的同意自动采用，不用逐段确认。`
+    );
+  }
   if (
     step.action === "review" &&
     automatic &&
@@ -530,6 +617,83 @@ async function advance(run: Run) {
   return save("export", "正在合成整集，完成后将在这里显示成片。", {
     exportTaskId: receipt.exportTaskId,
   });
+}
+/** 失败的任务逐个重试。补不上时交给作者，不反复提交。 */
+async function retryFailed(run: Run, rows: Result[]) {
+  try {
+    for (const row of rows)
+      await retryVideoBoardResult(
+        run.userId,
+        run.projectId,
+        row.id,
+        "director-retry-" + stableHash([run.id, row.id, row.attemptNumber])
+      );
+    return rows.length > 0;
+  } catch (cause) {
+    if (cause instanceof WritingHttpError) return false;
+    throw cause;
+  }
+}
+
+/** 按作者同意重拍一段。额度、版本或提示词不允许时返回 false，由调用处决定用不用原片。 */
+async function retake(
+  run: Run,
+  card: Run["plan"]["cards"][number],
+  row: Result,
+  edited: number
+) {
+  const { userId, projectId, plan, budget } = run;
+  if (
+    !row.reviewId ||
+    card.reused ||
+    edited ||
+    (budget.base ?? budget.limit) + (budget.used ?? 0) + row.cost > budget.limit
+  )
+    return false;
+  const source = await prisma.timedStoryboardRevision.findFirst({
+    where: { userId, scope: plan.scope },
+    orderBy: { version: "desc" },
+  });
+  if (source?.id !== plan.revisionId) return false;
+  const { snapshot } = await readVideoBoardResult(userId, row.id);
+  try {
+    await submitVideoBoardGeneration(
+      userId,
+      projectId,
+      {
+        expectedVersion: plan.boardVersion,
+        operationId: repairKey(run.id, row.reviewId),
+        cardIds: [card.id],
+        repair: { reviewId: row.reviewId, maxCost: row.cost },
+      },
+      {
+        document: timedDocumentSchema.parse(source.document),
+        scope: plan.scope,
+        sourceId: source.id,
+        model: snapshot.model,
+        protocol: snapshot.protocol,
+        budget: row.cost,
+        auditHash: plan.auditHash,
+        sampleScene: snapshot.sampleScene,
+        frames: snapshot.framePlan
+          ? [{ id: card.id, ...snapshot.framePlan }]
+          : undefined,
+        automation: {
+          runId: run.id,
+          token: run.checkpoint.token!,
+          cardId: card.id,
+          reviewId: row.reviewId,
+          round: (card.round ?? 0) + 1,
+          consent: true,
+        },
+      }
+    );
+    return true;
+  } catch (cause) {
+    // 提交和扣费在同一事务里，被拒绝时没有新订单。
+    if (cause instanceof WritingHttpError) return false;
+    throw cause;
+  }
 }
 const adoptKey = (id: string, resultId: string) =>
   "director-" + stableHash([id, resultId]);

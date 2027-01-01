@@ -18,7 +18,6 @@ import {
   beginRun,
   event,
   readRecord,
-  runtimeEnabled,
   saveBible,
   saveIntents,
   savePlan,
@@ -202,8 +201,7 @@ async function prepare(
 }
 
 export async function wakeDirector() {
-  if (!creationAgentEnabled() || !runtimeEnabled() || !(await available()))
-    return;
+  if (!creationAgentEnabled() || !(await available())) return;
   if (await deliverWritingReport()) return;
   const item = await claim();
   if (!item) return;
@@ -291,7 +289,6 @@ export async function guardTurn(
   base?: ProductionState
 ) {
   if (
-    !runtimeEnabled() ||
     ![
       "write_screenplay",
       "continue_screenplay",
@@ -303,6 +300,8 @@ export async function guardTurn(
     ].includes(action)
   )
     return;
+  // 数据库还没升级到导演表时没有现状可比，按原流程执行。
+  if (!(await available())) return;
   const { state, w } = await productionSnapshot(userId, run);
   if (!base || base.stateVersion !== state.stateVersion)
     throw Error("作品已有更新，请核对最新状态再继续。");
