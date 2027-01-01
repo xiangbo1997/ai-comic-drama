@@ -92,7 +92,12 @@ for (const width of [375, 1366]) {
       await page.goto(workspace);
       const script = page.getByRole("textbox", { name: "画面描述" });
       await expect(script).toHaveValue(description);
-      await expect(page.getByText("@铜钥匙", { exact: true })).toBeVisible();
+      // 输入 @ 能看到已关联的资产。
+      await script.press("End");
+      await script.pressSequentially("@铜");
+      await expect(
+        page.getByRole("button", { name: "@铜钥匙 · 道具 · 已引用" })
+      ).toBeVisible();
       await script.fill(updatedDescription);
       await expect.poll(() => scene.description).toBe(updatedDescription);
       await page

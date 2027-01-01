@@ -19,6 +19,11 @@ export default defineConfig({
     fileParallelism: false,
     testTimeout: 30_000,
     hookTimeout: 30_000,
-    env: { DATABASE_URL: databaseUrl, PG_POOL_MAX: "20" },
+    env: {
+      DATABASE_URL: databaseUrl,
+      PG_POOL_MAX: "20",
+      // 只用于隔离测试库，不读取真实密钥。
+      ENCRYPTION_KEY: "0123456789abcdef".repeat(4),
+    },
   },
 });

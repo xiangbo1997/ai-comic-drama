@@ -115,7 +115,7 @@ for (const width of [375, 1366]) {
     };
     const zip = new ZipWriter(new BlobWriter());
     await zip.add("storyboard.json", new TextReader(JSON.stringify(boardFile)));
-    await page.getByLabel("分镜文件").setInputFiles({
+    await page.getByLabel("分镜文件", { exact: true }).setInputFiles({
       name: "分镜.zip",
       mimeType: "application/zip",
       buffer: Buffer.from(await (await zip.close()).arrayBuffer()),
@@ -148,7 +148,7 @@ for (const width of [375, 1366]) {
     await page.reload({ waitUntil: "commit" });
     await eventually(page.getByText("@铜钥匙", { exact: true })).toBeVisible();
 
-    await page.getByLabel("分镜文件").setInputFiles({
+    await page.getByLabel("分镜文件", { exact: true }).setInputFiles({
       name: "分镜.json",
       mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(boardFile)),

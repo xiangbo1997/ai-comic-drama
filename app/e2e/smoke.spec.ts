@@ -20,6 +20,22 @@ async function registerFreshUser(page: Page): Promise<string> {
   return email;
 }
 
+/** 页面脚本就绪前填的字会被清掉，所以填到提交按钮可用为止。 */
+async function fillWhenReady(
+  page: Page,
+  label: string,
+  value: string,
+  submit: string
+) {
+  await expect(async () => {
+    await page.getByLabel(label).fill("");
+    await page.getByLabel(label).fill(value);
+    await expect(page.getByRole("button", { name: submit })).toBeEnabled({
+      timeout: 1_000,
+    });
+  }).toPass({ timeout: 30_000 });
+}
+
 test("落地页展示独立创作模块", async ({ page }) => {
   await page.goto("/");
   await expect(
@@ -108,13 +124,13 @@ test("视频生成和剪辑各自创建作品", async ({ page }) => {
   await expect(page).toHaveURL(/\/screenplays/, { timeout: 30_000 });
 
   await page.goto("/video-generation");
-  await page.getByLabel("视频画板名称").fill("分镜生成试片");
+  await fillWhenReady(page, "视频画板名称", "分镜生成试片", "创建视频画板");
   await page.getByRole("button", { name: "创建视频画板" }).click();
   await expect(page).toHaveURL(/\/video-generation\//);
 
   await page.goto("/video-edit");
   await expect(page.getByText("分镜生成试片")).toHaveCount(0);
-  await page.getByLabel("剪辑时间线名称").fill("剪辑试片");
+  await fillWhenReady(page, "剪辑时间线名称", "剪辑试片", "创建剪辑时间线");
   await page.getByRole("button", { name: "创建剪辑时间线" }).click();
   await expect(page).toHaveURL(/\/video-edit\//);
 });

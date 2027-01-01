@@ -1,0 +1,26 @@
+name: 准备依赖
+description: 安装 pnpm、Node.js、项目依赖，并生成 Prisma Client
+runs:
+  using: composite
+  steps:
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v6
+      with:
+        package_json_file: app/package.json
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v5
+      with:
+        node-version: "22"
+        cache: "pnpm"
+        cache-dependency-path: "app/pnpm-lock.yaml"
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: ./app
+      run: pnpm install --frozen-lockfile
+
+    - name: Generate Prisma Client
+      shell: bash
+      working-directory: ./app
+      run: pnpm db:generate

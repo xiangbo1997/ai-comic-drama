@@ -576,7 +576,10 @@ for (const width of [375, 1440]) {
     await expect(page.getByText("已导入 1 项资产。")).toBeVisible();
     expect(attempts[0]).toBeTruthy();
     expect(attempts[0]).toBe(attempts[1]);
-    expect(crossModuleRequests).toEqual([]);
+    // 页面只读取已保存分镜的列表，供作者直接选用
+    expect(
+      crossModuleRequests.filter((path) => path !== "/api/timed-storyboard")
+    ).toEqual([]);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(width);

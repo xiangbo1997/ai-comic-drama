@@ -260,6 +260,8 @@ export function VideoEditWorkspace({
   const [settings, setSettings] = useState<Settings>();
   const [exportOpen, setExportOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
+  // 播放提示单独保存，避免盖掉保存、替换的结果
+  const [playback, setPlayback] = useState<{ url: string; message: string }>();
   const [previewRun, setPreviewRun] = useState(0);
   const sequence = useRef(false);
   const importFlight = useRef(false);
@@ -688,20 +690,25 @@ export function VideoEditWorkspace({
                 playsInline
                 preload="metadata"
                 onError={() =>
-                  setFeedback(
-                    "这段视频暂时无法播放，请重新读取或选择另一个片段。"
-                  )
+                  setPlayback({
+                    url: clip.videoUrl,
+                    message:
+                      "这段视频暂时无法播放，请重新读取或选择另一个片段。",
+                  })
                 }
                 onLoadedMetadata={(event) => {
                   const video = event.currentTarget;
+                  setPlayback(undefined);
                   video.currentTime = clip.startMs / 1000;
                   video.playbackRate = clip.speed;
                   if (sequence.current)
                     void video.play().catch(() => {
                       sequence.current = false;
-                      setFeedback(
-                        "浏览器暂停了连续预览，请点击播放器继续播放当前片段。"
-                      );
+                      setPlayback({
+                        url: clip.videoUrl,
+                        message:
+                          "浏览器暂停了连续预览，请点击播放器继续播放当前片段。",
+                      });
                     });
                 }}
                 onPlay={(event) => {
@@ -721,6 +728,11 @@ export function VideoEditWorkspace({
                 }}
                 onEnded={nextClip}
               />
+              {playback?.url === clip.videoUrl && (
+                <p aria-live="polite" className="text-sm">
+                  {playback.message}
+                </p>
+              )}
             </>
           ) : (
             <>
