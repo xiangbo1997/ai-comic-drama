@@ -40,6 +40,30 @@ describe("出片前的写法提醒", () => {
     expect(notes("桌上有刀，王建国说：“走。”")).not.toContain("台词不用改");
   });
 
+  it.each([
+    ["两人隔着饭桌相对而坐", "桌子另一边"],
+    ["王强的手机弹出一条新消息", "没有浮层"],
+    ["她把手伸出二十厘米", "碰到哪里停住"],
+  ])("试拍里不起作用的写法：%s", (text, tip) => {
+    expect(notes(text)).toContain(tip);
+  });
+
+  it.each([
+    "隔着桌子，李梅把碗推给王强",
+    "手机屏幕亮起，显示一条新消息",
+    "王强拿起手机放在桌上，转头看着李梅",
+    "墙上挂着一幅三十厘米宽的照片",
+  ])("相近的正常写法不提醒：%s", (text) => {
+    expect(notes(text)).toBe("");
+  });
+
+  it("超过 20 秒且 6 镜以上才提醒后面的镜头会丢", () => {
+    const clip = { shots: 6, seconds: 24, spoken: false };
+    expect(shotWordingNotes("近景", clip)[0]).toContain("24 秒里有 6 镜");
+    expect(shotWordingNotes("近景", { ...clip, shots: 5 })).toEqual([]);
+    expect(shotWordingNotes("近景", { ...clip, seconds: 20 })).toEqual([]);
+  });
+
   it("有台词且平均每镜不到 2 秒才提醒镜头太挤", () => {
     const clip = { shots: 4, seconds: 6, spoken: true };
     expect(shotWordingNotes("近景", clip)[0]).toContain("6 秒里有 4 镜");

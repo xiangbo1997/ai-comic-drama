@@ -180,3 +180,42 @@ it("片尾静帧与尾部静音不能超过媒体时长，无台词时不误报�
   expect(result.findings.some((f) => f.code === "DURATION_SHORT")).toBe(true);
   expect(result.issues).toEqual([]);
 });
+
+it("按画面切换次数核对计划镜头，少切和多切都只提醒", async () => {
+  const two =
+    "color=c=white:s=108x192:r=12:d=2[a];testsrc2=s=108x192:r=12:d=2[b];[a][b]concat=n=2:v=1";
+  const url = await clip("cuts", two);
+  const check = (plannedShots?: number) =>
+    audit(url, { ...expected, dialogue: false, plannedShots });
+  const codes = (r: Awaited<ReturnType<typeof check>>) =>
+    r.findings.map((f) => f.code).filter((c) => c.startsWith("SHOT_"));
+
+  const same = await check(2);
+  expect(same.metrics.cutsMs).toEqual([2000]);
+  expect(codes(same)).toEqual([]);
+
+  const less = await check(3);
+  expect(codes(less)).toEqual(["SHOT_MISSING"]);
+  expect(less.issues).toEqual([]);
+  expect(less.warnings.join()).toContain("计划 3 镜，成片约 2 镜");
+
+  expect(codes(await check(1))).toEqual(["SHOT_EXTRA"]);
+  // 没有逐镜计划时不核对，报告里也不出现这一项。
+  const none = await check();
+  expect(none.metrics).not.toHaveProperty("cutsMs");
+  expect(codes(none)).toEqual([]);
+  // 核对切镜不改变原有的静帧统计。
+  const freezes = (r: typeof none) =>
+    r.findings.filter((f) => f.code === "FREEZE");
+  expect(freezes(same)).toEqual(freezes(none));
+});
+
+it("超过 12 秒且时长带小数的视频能正常审核", async () => {
+  const url = await clip("long", "testsrc2=s=108x192:r=12:d=12.083333");
+  const result = await audit(url, {
+    dialogue: false,
+    aspectRatio: "9:16",
+  });
+  expect(result.duration * 2500).not.toBe(Math.round(result.duration * 2500));
+  expect(result.metrics.decodeStatus).toBe("passed");
+});

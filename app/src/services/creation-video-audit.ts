@@ -7,8 +7,10 @@ import { storageIdentityFromUrl, copyStorageToPath } from "@/services/storage";
 import {
   addFinding,
   analysisFps,
+  checkCuts,
   checkFrames,
   checkSound,
+  cutScore,
   newVideoAudit,
   readVideoMetadata,
   silenceDb,
@@ -82,7 +84,12 @@ async function inspect(
         "-vf",
         "fps=" +
           analysisFps +
-          ",scale=320:320:force_original_aspect_ratio=decrease:force_divisible_by=2,blackdetect=d=0.25:pix_th=0.025:pic_th=0.995,freezedetect=n=0.00005:d=0.75",
+          ",scale=320:320:force_original_aspect_ratio=decrease:force_divisible_by=2,blackdetect=d=0.25:pix_th=0.025:pic_th=0.995,freezedetect=n=0.00005:d=0.75" +
+          (expect.plannedShots
+            ? ",select='gte(scene,0)',metadata=mode=print:key=lavfi.scene_score:value=" +
+              cutScore +
+              ":function=greater"
+            : ""),
         ...(audio
           ? [
               "-map",
@@ -103,7 +110,10 @@ async function inspect(
         "-",
       ],
       {
-        timeout: Math.max(30000, Math.min(180000, report.duration * 2500)),
+        // 必须是整数，否则时长带小数的 12 秒以上视频会直接报错。
+        timeout: Math.round(
+          Math.max(30000, Math.min(180000, report.duration * 2500))
+        ),
         maxBuffer: 1024 * 1024,
       }
     );
@@ -129,6 +139,7 @@ async function inspect(
       );
     } else report.metrics.decodeStatus = "passed";
     checkFrames(report, decoded.stderr);
+    checkCuts(report, decoded.stderr, expect.plannedShots);
     checkSound(report, decoded.stderr, expect);
   } catch (error) {
     const failure = error as {

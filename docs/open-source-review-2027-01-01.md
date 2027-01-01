@@ -68,3 +68,48 @@
 
 - Muse 视频额度恢复后（约 2027-01-08），同一镜用“脸沉下来”和“恼怒，眉头压低，盯着对方”各拍一条，看提醒在 Muse 上是否成立。不成立就改词表。
 - 记录被平台拒收的提示词，和提醒过的词对照。一直没出问题的词移出词表。
+
+# 第二轮：在 GitHub 上另找的项目
+
+2027-01-01。按短剧、漫剧、分镜、Seedance、Muse、角色一致性、口型、配音搜索，看了约 100 个搜索结果的名称、简介和许可证，下载了 9 个，其中细读两个，其余看说明和部分规则。同样只读不运行。
+
+## 有用的
+
+| 项目 | 许可证 | 有用的地方 |
+| --- | --- | --- |
+| [drama-skills](https://github.com/zenstory-ai/drama-skills)，`207fbe3` | MIT | 一份真实试拍记录，写明每种写法拍了几次、成了几次、哪些没用。多数每组只有 3 到 4 次，模型是 Seedance、MiniMax H3、可灵等，没有 Muse |
+| [universal-video-skills](https://github.com/svenkatreddy/universal-video-skills)，`ea3854f` | MIT | 专门写 Muse Video 2 的用法和常见毛病，来自官方指南和发布头几天的试用反馈 |
+
+| 它们的发现 | 咱们现在 | 处理 |
+| --- | --- | --- |
+| Muse 一条里镜头多、时间长时会漏镜头。切镜时间可能差 1 秒 | 成片不核对切了几次 | **采用**，新增切镜核对 |
+| 30 秒 21 镜，结尾乱掉；20 秒 5 镜正常 | 只提醒平均每镜太短 | **采用**，补写法提醒 |
+| “隔桌相对”9 次都站到同一侧，按前后景写 3 次都对 | 没有 | **采用**，提醒并写进拆镜规则 |
+| 站位写了场景图里没有的书架，3 次都凭空多出书架 | 没有 | **采用**，写进拆镜规则 |
+| 手机通知会画成飘在画面上的气泡 | 没有 | **采用**，写法提醒 |
+| “二十厘米”这类距离不起作用，写“碰到杯沿停住”4 次都对 | 没有 | **采用**，写法提醒 |
+| 只写“打耳光”3 次都像碰一下，写全过程才有反应 | 有接触点规则，没有这类动作的写法 | **采用**，写进拆镜规则 |
+| 旁边的人可能抢着对口型，要写明闭口 | 已写“其他人闭口” | 已有 |
+| 写明画面里有几个人、没有配乐、台词只写一次、带声音样本时不形容音色 | 已有 | 已有 |
+| 首尾帧能锁住最后一格，但动作不一定做完 | 默认只用首帧 | 已有 |
+| 从上一条接着延长 | 优先换机位，用定妆图重新起画 | 不采用，越接越走样 |
+| 被平台拒收后反复改词再试 | 提醒把东西移出画面 | 不采用，不绕审核 |
+
+## 看过但这次不用的
+
+| 项目 | 原因 |
+| --- | --- |
+| [Toonflow](https://github.com/HBAI-Ltd/Toonflow-app)、[Jellyfish](https://github.com/Forget-C/Jellyfish) | 完整的短剧平台。从介绍看，剧本、资产、分镜、画布、剪辑咱们都有，没有逐行对比代码 |
+| [ArcReel](https://github.com/ArcReel/ArcReel) | 功能相近，许可证是 AGPL，不能直接搬代码 |
+| [manju-laoli-skill](https://github.com/lixiaoxiao9888-create/manju-laoli-skill) | 连戏台账、切段规则咱们已有，没看到附带的试拍数据 |
+| [shuohao-skills](https://github.com/eternityspring/shuohao-skills)、[ai-manju-skills](https://github.com/zhanghao123vip/ai-manju-skills)、[muse-video-skill](https://github.com/LuoJiangYong/muse-video-skill) | 只看了目录和说明，都是写作或广告片模板，没有发现优先要补的 |
+| [GPT-SoVITS](https://github.com/bilibili/GPT-SoVITS)、[VoxCPM](https://github.com/OpenBMB/VoxCPM) 等配音，[ComplexSync](https://github.com/Playmate111/ComplexSync) 等对口型 | 只看了简介。这类模型通常要另外准备显卡服务器，是长期开销，要先定预算，不放进这次部署 |
+
+## 第二轮开发的内容
+
+1. **切镜核对**，规则见[视频生成](modules/06-video-board.md)的“审核与采用”。
+2. **写法提醒加 4 条**，见同一篇的“写法提醒”。
+3. **拆镜规则加 3 条**，见[时间分镜](modules/04-timed-storyboard.md)的“画面文字怎么写”。
+4. **顺手修复**：时长带小数的 12 到 72 秒视频，系统审核会直接报“审核工具暂不可用”。核对切镜时用试拍片发现，已修好。
+
+没有数据库改动、环境变量和新依赖。这些写法在 Muse 上是否同样有效，等额度恢复后一起核对。
