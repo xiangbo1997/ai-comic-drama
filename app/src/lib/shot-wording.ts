@@ -3,6 +3,9 @@
  *
  * 检查项参考 Emily2040/seedance-2.0（MIT，Copyright (c) 2026 Iamemily2050）的
  * direct-for-the-model 和 moderation-prescreen。词表按中文短剧重写。
+ * 隔桌、手机浮层、距离三条参考 zenstory-ai/drama-skills（MIT，Copyright (c) 2026
+ * drama-skills contributors）的试拍记录，长段漏镜参考 svenkatreddy/universal-video-skills
+ * （MIT，Copyright (c) 2026 Smarty）。
  * 依据是少量真实试拍和拒收记录，所以只作提醒。规则见 docs/modules/06-video-board.md。
  */
 const WORDING: { pattern: RegExp; text: (hits: string) => string }[] = [
@@ -23,6 +26,23 @@ const WORDING: { pattern: RegExp; text: (hits: string) => string }[] = [
       /失手|不小心|不慎|无意[中间]|意外(?:地)?(?:滑|摔|打|碰|掉|撞)\S?|滑倒|绊倒/gu,
     text: (hits) =>
       `“${hits}”这类意外容易演成故意的。拆成起因和结果两镜，或只拍结果。`,
+  },
+  {
+    pattern:
+      /隔着?[^，。；、\n]{0,6}[桌台柜][^，。；、\n]{0,4}(?:相对|对坐|对视|对峙|面对面)/gu,
+    text: (hits) =>
+      `“${hits}”容易把两人拍到同一侧。写成前后景，例如“李梅在前景，背对镜头，王强在桌子另一边”。`,
+  },
+  {
+    pattern:
+      /手机(?!屏幕)[^，。；、\n屏]{0,8}(?:弹出|跳出|收到|亮起|显示)[^，。；、\n屏]{0,8}(?:消息|通知|来电|提示|微信|短信)/gu,
+    text: (hits) =>
+      `“${hits}”可能被画成飘在画面上的气泡。写明只亮在手机屏幕上，画面上没有浮层。`,
+  },
+  {
+    pattern:
+      /[移推伸抬退挪靠落倾][^，。；、\n]{0,5}?(?:\d+(?:\.\d+)?|[一二两三四五六七八九十半几]+)(?:厘米|公分|毫米)/gu,
+    text: (hits) => `“${hits}”这类距离模型不会照做。改写碰到哪里停住。`,
   },
 ];
 
@@ -77,6 +97,10 @@ export function shotWordingNotes(
   if (clip?.spoken && clip.shots > 1 && clip.seconds / clip.shots < 2)
     notes.push(
       `${clip.seconds} 秒里有 ${clip.shots} 镜还有台词，容易漏镜头或念错词。合并镜头，或拆成两段。`
+    );
+  if (clip && clip.seconds > 20 && clip.shots >= 6)
+    notes.push(
+      `${clip.seconds} 秒里有 ${clip.shots} 镜，后面的镜头容易丢。拆成约 10 秒一段。`
     );
   return notes;
 }
