@@ -488,10 +488,10 @@ export const categoryIcons = {
 };
 
 export const categoryLabels: Record<AICategory, string> = {
-  LLM: "大语言模型",
-  IMAGE: "图像生成",
-  VIDEO: "视频生成",
-  TTS: "语音合成",
+  LLM: "文字",
+  IMAGE: "图片",
+  VIDEO: "视频",
+  TTS: "配音",
 };
 
 export function normalizeBaseUrl(url: string): {

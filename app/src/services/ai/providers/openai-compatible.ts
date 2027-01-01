@@ -402,7 +402,7 @@ async function throwOpenAIImageError(
     throw new Error(
       `图像生成失败：API 地址「${baseUrl}」返回了网页而不是 API 响应（HTTP ${response.status}）。\n` +
         `可能原因：\n` +
-        `1. API 地址不正确，请检查「设置 > AI 模型配置」中的 Base URL\n` +
+        `1. API 地址不正确，请检查「模型配置」中的 Base URL\n` +
         `2. 该 API 服务不支持图像生成接口 ${endpoint}\n` +
         `3. API Key 无效或已过期\n` +
         `4. 上游网关临时不可用（502/525 等）\n\n` +
@@ -566,7 +566,7 @@ export const openaiCompatibleImage: ImageProvider = {
     if (model && isLikelyWrongCategoryModel(model)) {
       log.warn(
         `模型「${model}」看起来像文本对话模型，但仍按图像生成请求发出；` +
-          `若上游报错，请在「设置 > AI 模型配置 > 图像生成」确认模型选择`
+          `若上游报错，请在「模型配置 > 图片」确认模型选择`
       );
     }
 
@@ -655,7 +655,7 @@ export const openaiCompatibleImage: ImageProvider = {
         throw new Error(
           `图像生成失败：API 地址「${baseUrl}」返回了网页而不是 API 响应（HTTP ${response.status}）。\n` +
             `可能原因：\n` +
-            `1. API 地址不正确，请检查「设置 > AI 模型配置」中的 Base URL\n` +
+            `1. API 地址不正确，请检查「模型配置」中的 Base URL\n` +
             `2. 该 API 服务不支持图像生成接口 /images/generations\n` +
             `3. API Key 无效或已过期\n` +
             `4. 上游网关临时不可用（502/525 等）\n\n` +

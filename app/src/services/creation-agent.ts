@@ -470,7 +470,7 @@ export async function chatCreation(
   renewClaim?: () => Promise<void>
 ) {
   const config = await getUserLLMConfig(userId, configId, modelId);
-  if (!config) throw new Error("请先在「设置 > AI 模型配置」中配置大语言模型");
+  if (!config) throw new Error("请先在「模型配置」中配置文字模型");
   const latest = messages.findLast((m) => m.role === "user");
   const preference = latest && episodeTiming(latest.content);
   const brief = applyEpisodeTiming(
@@ -576,7 +576,7 @@ export async function createCreationRun(
 ) {
   const serial = workflow === "screenplay" && !!serialSource;
   const brief = (serial ? SerialBriefZ : CreationBriefZ).parse(briefInput);
-  if (!configId || !modelId) throw new Error("请选择已测试成功的大语言模型");
+  if (!configId || !modelId) throw new Error("请选择已测试成功的文字模型");
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(operationId))
     throw new Error("操作标识无效");
   const task = await prisma.$transaction(async (tx) => {
@@ -1039,7 +1039,7 @@ ${reason.slice(0, 500)}`);
         ? await getUserLLMConfig(input.userId ?? "", configId, modelId)
         : null;
     if (phase === "writing" && !config)
-      throw new Error("大语言模型配置不可用，请重新测试模型");
+      throw new Error("文字模型配置不可用，请重新测试模型");
     while (episode <= brief.episodeCount) {
       const current = await prisma.generationTask.findUnique({
         where: { id },

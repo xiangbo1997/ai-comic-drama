@@ -99,7 +99,7 @@ export const volcengineTTS: TTSProvider = {
     const { accessToken: token, appId } = resolveVolcengineCredentials(config);
 
     if (!token) {
-      throw new Error("未配置 TTS 服务，请在 AI 模型配置页面添加配置");
+      throw new Error("未配置 TTS 服务，请在 模型配置页面添加配置");
     }
 
     const emotion = mapEmotionToVolcengine(options.emotion);

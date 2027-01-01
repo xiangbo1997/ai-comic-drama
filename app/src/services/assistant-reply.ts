@@ -369,12 +369,9 @@ export async function generateAssistantReply(input: {
   try {
     config = await getUserLLMConfig(input.userId, input.configId, input.model);
   } catch {
-    throw new AssistantReplyError(
-      "无法使用所选大语言模型配置，请检查设置",
-      400
-    );
+    throw new AssistantReplyError("无法使用所选文字模型配置，请检查设置", 400);
   }
-  if (!config) throw new AssistantReplyError("请先在设置中配置大语言模型", 400);
+  if (!config) throw new AssistantReplyError("请先在设置中配置文字模型", 400);
   const reply = await runAssistantAgent({
     report: input.report,
     messages,

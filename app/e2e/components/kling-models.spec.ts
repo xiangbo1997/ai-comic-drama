@@ -8,6 +8,7 @@ test("旧预设新建：API Key 单密钥可保存，默认协议和端点正确
     route.fulfill({ json: { success: true } })
   );
   await page.goto("/kling-models.html");
+  await page.getByText(/^高级：/).click();
   await expect(page.getByRole("combobox")).toHaveValue("kling");
   await page
     .getByPlaceholder("输入 API Key / Access Key", { exact: true })
@@ -52,7 +53,7 @@ test("编辑 AK/SK：测试请求包含修改的 Secret Key，主密钥留空保
       request.url().endsWith("/kling-config/test") &&
       request.method() === "POST"
   );
-  await page.getByRole("button", { name: "测试", exact: true }).click();
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
   expect((await sent).postDataJSON()).toMatchObject({
     apiProtocol: "kling",
     extraConfig: { secretKey: "edited-secret", mode: "std" },
@@ -65,6 +66,7 @@ test("自定义可灵协议：显示双密钥字段、v1端点无重复且手机
   page,
 }) => {
   await page.goto("/kling-models.html?custom");
+  await page.getByText(/^高级：/).click();
   await expect(page.getByRole("combobox")).toHaveValue("kling");
   await expect(page.getByPlaceholder(/输入 Secret Key/)).toBeVisible();
   await page

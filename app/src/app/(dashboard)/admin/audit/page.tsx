@@ -20,6 +20,7 @@ import { ChevronDown, ChevronRight, RotateCcw, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { adminFetch } from "@/lib/admin-client";
+import { ACTION_LABELS, actionLabel } from "../labels";
 
 import { AdminPageHeader } from "../components/AdminPageHeader";
 
@@ -82,6 +83,15 @@ function buildQuery(filters: Filters, cursor?: string): string {
   return params.toString();
 }
 
+const TARGET_LABELS: Record<string, string> = {
+  user: "用户",
+  order: "订单",
+  credit: "积分",
+  system_config: "积分和价格",
+  ai_provider: "模型服务",
+  ops: "服务器",
+};
+
 const inputClass =
   "border-border bg-input text-foreground placeholder-muted-foreground focus:border-primary focus:ring-primary/40 rounded-lg border px-3 py-1.5 text-sm transition focus:ring-2 focus:outline-none";
 
@@ -122,19 +132,25 @@ export default function AdminAuditPage() {
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="审计日志"
-        description="后台写操作留痕：操作者、动作、变更前后快照。只读，不可修改或删除。"
+        title="操作记录"
+        description="谁在后台改了什么，点一行看改动前后。只能看，不能改。"
       />
 
       <section className="border-border flex flex-wrap items-end gap-3 rounded-lg border p-4">
         <label className="flex flex-col gap-1 text-xs">
-          <span className="text-muted-foreground">动作前缀</span>
-          <input
+          <span className="text-muted-foreground">做了什么</span>
+          <select
             className={inputClass}
-            placeholder="如 user. 或 ops.cleanup"
             value={draft.action}
             onChange={(e) => setField("action", e.target.value)}
-          />
+          >
+            <option value="">全部</option>
+            {Object.entries(ACTION_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
         </label>
 
         <label className="flex flex-col gap-1 text-xs">
@@ -147,27 +163,27 @@ export default function AdminAuditPage() {
             <option value="">全部</option>
             {TARGET_TYPES.map((t) => (
               <option key={t} value={t}>
-                {t}
+                {TARGET_LABELS[t] ?? t}
               </option>
             ))}
           </select>
         </label>
 
         <label className="flex flex-col gap-1 text-xs">
-          <span className="text-muted-foreground">对象 ID</span>
+          <span className="text-muted-foreground">对象编号</span>
           <input
             className={inputClass}
-            placeholder="targetId"
+            placeholder="可不填"
             value={draft.targetId}
             onChange={(e) => setField("targetId", e.target.value)}
           />
         </label>
 
         <label className="flex flex-col gap-1 text-xs">
-          <span className="text-muted-foreground">操作者 ID</span>
+          <span className="text-muted-foreground">操作者编号</span>
           <input
             className={inputClass}
-            placeholder="actorId"
+            placeholder="可不填"
             value={draft.actorId}
             onChange={(e) => setField("actorId", e.target.value)}
           />
@@ -212,8 +228,8 @@ export default function AdminAuditPage() {
         </div>
       </section>
 
-      <section className="border-border overflow-hidden rounded-lg border">
-        <table className="w-full text-sm">
+      <section className="border-border overflow-x-auto rounded-lg border">
+        <table className="w-full min-w-3xl text-sm">
           <thead className="bg-secondary/50">
             <tr className="text-muted-foreground">
               <th className="w-8 px-2 py-3" />
@@ -254,7 +270,7 @@ export default function AdminAuditPage() {
                   colSpan={7}
                   className="text-muted-foreground px-4 py-10 text-center"
                 >
-                  无匹配的审计记录
+                  没有符合条件的记录
                 </td>
               </tr>
             )}
@@ -329,10 +345,14 @@ function AuditRow({
             </span>
           )}
         </td>
-        <td className="px-4 py-3 font-mono text-xs">{item.action}</td>
+        <td className="px-4 py-3 text-xs whitespace-nowrap">
+          {actionLabel(item.action)}
+        </td>
         <td className="text-muted-foreground px-4 py-3 font-mono text-xs">
-          {item.targetType}
-          {item.targetId ? `/${item.targetId.slice(0, 8)}` : ""}
+          {TARGET_LABELS[item.targetType] ?? item.targetType}
+          {item.targetId && item.targetType !== "system_config"
+            ? ` ${item.targetId.slice(0, 8)}`
+            : ""}
         </td>
         <td className="text-muted-foreground max-w-xs truncate px-4 py-3 text-xs">
           {item.note ?? "-"}

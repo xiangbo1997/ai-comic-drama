@@ -2,7 +2,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Globe, Plus, Settings } from "lucide-react";
+import { Globe } from "lucide-react";
 import type { AIProvider, UserConfig } from "./components/types";
 import { categoryIcons, categoryLabels } from "./components/types";
 import { ProviderCard } from "./components/ProviderCard";
@@ -10,6 +10,7 @@ import { ConfigDialog } from "./components/ConfigDialog";
 import { ModelMetrics } from "@/components/ai-models/model-metrics";
 import { PreferenceSettings } from "./components/PreferenceSettings";
 import { CustomProviderDialog } from "./components/CustomProviderDialog";
+import { Button } from "@/components/ui/button";
 import { ErrorState, LoadingState } from "@/components/ui/query-state";
 import { useToast } from "@/components/ui/toast";
 import {
@@ -60,7 +61,7 @@ export default function AIModelsPage() {
     queryKey: ["ai-providers"],
     queryFn: async () => {
       const res = await fetch("/api/ai-models/providers");
-      if (!res.ok) throw new Error("获取提供商失败");
+      if (!res.ok) throw new Error("读取服务列表失败");
       return res.json();
     },
   });
@@ -95,6 +96,19 @@ export default function AIModelsPage() {
     return configs.find((c: UserConfig) => c.providerId === providerId);
   };
 
+  // 没选过“改用这个”时，后台用最早接入的。只有一个就是它
+  const enabled: UserConfig[] = configs.filter(
+    (c: UserConfig) => c.provider.category === activeCategory && c.isEnabled
+  );
+  const inUse =
+    enabled.find((c) => c.isDefault) ??
+    (enabled.length === 1 ? enabled[0] : undefined);
+
+  const mine = providers.filter((p: AIProvider) => getConfigForProvider(p.id));
+  const others = providers.filter(
+    (p: AIProvider) => !getConfigForProvider(p.id)
+  );
+
   const openConfigDialog = (
     provider: AIProvider,
     existingConfig?: UserConfig
@@ -111,7 +125,7 @@ export default function AIModelsPage() {
 
   const deleteCustomProvider = async (provider: AIProvider) => {
     const ok = await toast.confirm(
-      `确定要删除自定义提供商「${provider.name}」吗？相关配置也会被删除。`
+      `确定删除「${provider.name}」吗？它的密钥和设置会一起删除。`
     );
     if (!ok) return;
     try {
@@ -121,66 +135,89 @@ export default function AIModelsPage() {
       if (!res.ok) throw new Error("删除失败");
       queryClient.invalidateQueries({ queryKey: ["ai-providers"] });
       queryClient.invalidateQueries({ queryKey: ["ai-configs"] });
-      toast.success("提供商已删除");
+      toast.success("已删除");
     } catch {
       toast.error("删除失败");
     }
   };
 
+  const card = (provider: AIProvider) => {
+    const config = getConfigForProvider(provider.id);
+    return (
+      <ProviderCard
+        key={provider.id}
+        provider={provider}
+        config={config}
+        inUse={Boolean(config && config.id === inUse?.id)}
+        onConfigure={() => openConfigDialog(provider, config)}
+        onRefresh={() =>
+          queryClient.invalidateQueries({ queryKey: ["ai-configs"] })
+        }
+        onEditProvider={
+          provider.isCustom
+            ? () => openCustomProviderDialog(provider)
+            : undefined
+        }
+        onDeleteProvider={
+          provider.isCustom ? () => deleteCustomProvider(provider) : undefined
+        }
+      />
+    );
+  };
+
   return (
-    <div className="container mx-auto max-w-5xl px-3 py-6 sm:px-6 sm:py-8">
-      <div className="mb-8">
-        <h1 className="text-foreground mb-2 text-2xl font-bold">AI 模型配置</h1>
+    <div className="container mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-8">
+      <div className="mb-5">
+        <h1 className="text-foreground mb-2 text-2xl font-bold">模型配置</h1>
         <p className="text-muted-foreground">
-          配置你的 AI 服务 API Key，选择默认模型
+          每一类接入一个服务就能用。密钥加密保存，页面上只显示打码后的样子。
         </p>
       </div>
 
-      <div className="bg-card mb-6 flex flex-wrap gap-1 rounded-lg p-1 lg:w-fit lg:gap-2">
+      <div className="bg-card mb-5 grid grid-cols-5 gap-1 rounded-lg p-1">
         {categories.map((category) => {
           const Icon = category === "SEARCH" ? Globe : categoryIcons[category];
           const label =
-            category === "SEARCH" ? "搜索模型" : categoryLabels[category];
+            category === "SEARCH" ? "联网搜索" : categoryLabels[category];
           const isActive = activeCategory === category;
-          // 分类级配置状态点：一眼看出哪个分类还没配默认模型，
-          // 避免用户配好 LLM 就去创作、走到视频/TTS 步骤才发现没配
-          const hasDefault =
+          // 每一类都写明接没接，避免写完剧本到出视频时才发现没配
+          const ready =
             category === "SEARCH"
               ? searchConfig?.isEnabled && searchConfig.testStatus === "SUCCESS"
               : configs.some(
                   (c: UserConfig) =>
-                    c.provider.category === category &&
-                    c.isDefault &&
-                    c.isEnabled
+                    c.provider.category === category && c.isEnabled
                 );
+          const loading =
+            category === "SEARCH" ? search.isPending : configsLoading;
           return (
             <button
               key={category}
+              type="button"
               onClick={() => {
                 window.location.hash = category.toLowerCase();
               }}
               aria-pressed={isActive}
-              title={
-                category === "SEARCH"
-                  ? "配置联网搜索模型"
-                  : hasDefault
-                    ? `${label}已配置默认模型`
-                    : `${label}尚未配置默认模型`
-              }
-              className={`flex min-h-10 flex-auto flex-col items-center justify-center gap-1 rounded-md px-1 py-2 text-xs transition sm:flex-row sm:px-2 sm:text-sm lg:gap-2 lg:px-4 lg:text-base ${
+              aria-label={label}
+              className={`flex min-h-14 flex-col items-center justify-center rounded-md px-1 py-2 text-sm transition ${
                 isActive
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:bg-secondary hover:text-foreground"
               }`}
             >
-              <Icon size={18} />
-              <span>{label}</span>
-              <span
-                className={`hidden h-1.5 w-1.5 rounded-full sm:inline-block ${
-                  hasDefault ? "bg-green-400" : "bg-muted-foreground/40"
-                }`}
-                aria-hidden
-              />
+              <span className="flex items-center gap-1.5">
+                <Icon size={16} className="hidden sm:block" />
+                {label}
+              </span>
+              <span className="mt-0.5 text-xs">
+                {loading
+                  ? "…"
+                  : ready
+                    ? "已接入"
+                    : category === "SEARCH"
+                      ? "可不接"
+                      : "没接入"}
+              </span>
             </button>
           );
         })}
@@ -201,39 +238,38 @@ export default function AIModelsPage() {
             }}
           />
         ) : (
-          <div className="space-y-4">
-            {providers.map((provider: AIProvider) => {
-              const config = getConfigForProvider(provider.id);
-              return (
-                <ProviderCard
-                  key={provider.id}
-                  provider={provider}
-                  config={config}
-                  onConfigure={() => openConfigDialog(provider, config)}
-                  onRefresh={() =>
-                    queryClient.invalidateQueries({ queryKey: ["ai-configs"] })
-                  }
-                  onEditProvider={
-                    provider.isCustom
-                      ? () => openCustomProviderDialog(provider)
-                      : undefined
-                  }
-                  onDeleteProvider={
-                    provider.isCustom
-                      ? () => deleteCustomProvider(provider)
-                      : undefined
-                  }
-                />
-              );
-            })}
-
-            <button
-              onClick={() => openCustomProviderDialog()}
-              className="border-border bg-card/50 text-muted-foreground hover:border-primary hover:bg-card hover:text-primary flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed p-5 transition"
+          <div className="space-y-5">
+            {mine.length > 0 && <ul className="space-y-3">{mine.map(card)}</ul>}
+            <details
+              key={activeCategory}
+              open={mine.length === 0}
+              className="bg-card rounded-xl px-4 sm:px-5"
             >
-              <Plus size={20} />
-              <span>添加自定义提供商</span>
-            </button>
+              <summary className="min-h-12 cursor-pointer py-3 font-medium">
+                {mine.length > 0
+                  ? "接入其他服务"
+                  : `选一个${categoryLabels[activeCategory]}服务接入`}
+              </summary>
+              <ul className="divide-border divide-y pb-2">
+                {others.map(card)}
+                <li className="flex items-center justify-between gap-3 py-3">
+                  <div>
+                    <h3 className="font-medium">自己的服务或中转站</h3>
+                    <p className="text-muted-foreground mt-0.5 text-sm">
+                      上面没有的服务，填接口地址就能加
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-11 shrink-0"
+                    onClick={() => openCustomProviderDialog()}
+                  >
+                    添加
+                  </Button>
+                </li>
+              </ul>
+            </details>
           </div>
         ))}
 
@@ -241,20 +277,22 @@ export default function AIModelsPage() {
         <ModelMetrics key={activeCategory} category={activeCategory} />
       )}
 
-      {activeCategory !== "SEARCH" && preference && (
-        <div className="bg-card mt-8 rounded-xl p-6">
-          <h2 className="text-foreground mb-4 flex items-center gap-2 text-lg font-semibold">
-            <Settings size={20} />
-            生成策略
-          </h2>
-          <PreferenceSettings preference={preference} />
-        </div>
+      {activeCategory === "IMAGE" && preference && (
+        <details className="bg-card mt-6 rounded-xl px-4 pb-4 sm:px-5">
+          <summary className="min-h-12 cursor-pointer pt-3 font-medium">
+            更多设置
+          </summary>
+          <div className="mt-3">
+            <PreferenceSettings preference={preference} />
+          </div>
+        </details>
       )}
 
       {configDialogOpen && selectedProvider && (
         <ConfigDialog
           provider={selectedProvider}
           existingConfig={editingConfig}
+          useByDefault={!enabled.some((c) => c.isDefault)}
           onClose={() => {
             setConfigDialogOpen(false);
             setSelectedProvider(null);

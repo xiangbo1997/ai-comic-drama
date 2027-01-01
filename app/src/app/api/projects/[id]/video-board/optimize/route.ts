@@ -146,7 +146,7 @@ export function POST(
         if (!safety.safe)
           throw new WritingHttpError("提示词未通过内容检查，请修改后重试", 400);
         const config = await getUserLLMConfig(userId, body.configId);
-        if (!config) throw new WritingHttpError("请先配置大语言模型", 409);
+        if (!config) throw new WritingHttpError("请先配置文字模型", 409);
         const prompt = await chatCompletion(
           [
             {

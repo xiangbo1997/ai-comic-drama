@@ -65,7 +65,7 @@ export async function researchAudience(
   if (!config && optional) return;
   if (!config)
     throw Error(
-      "请在「AI 模型配置 → 搜索模型」中启用并测试搜索模型，再重试受众分析。"
+      "请在「模型配置 > 联网搜索」中启用并测试搜索模型，再重试受众分析。"
     );
   const result = await searchWebWithModel(config, audienceSearchQuery(context));
   return {

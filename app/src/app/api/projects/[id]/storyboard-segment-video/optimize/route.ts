@@ -51,7 +51,7 @@ export function POST(request: NextRequest, { params }: Context) {
           409
         );
       const config = await getUserLLMConfig(userId);
-      if (!config) throw new WritingHttpError("请先配置大语言模型。", 409);
+      if (!config) throw new WritingHttpError("请先配置文字模型。", 409);
       const safety = await contentSafetyMiddleware(
         [body.prompt, body.instruction].filter(Boolean).join("\n"),
         "video"

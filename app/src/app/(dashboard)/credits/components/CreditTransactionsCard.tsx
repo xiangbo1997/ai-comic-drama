@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { History, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { fetchCreditTransactions, TX_TYPE_LABELS } from "./constants";
 
 /* 积分明细：消费 / 失败退款 / 充值 / 签到全量可见。此前只有余额数字，
@@ -21,11 +21,7 @@ export function CreditTransactionsCard() {
   const transactions = txData?.pages.flatMap((page) => page.transactions) ?? [];
 
   return (
-    <div className="bg-card mb-8 rounded-xl p-6">
-      <div className="mb-4 flex items-center gap-3">
-        <History size={24} className="text-primary" />
-        <h2 className="text-lg font-semibold">积分明细</h2>
-      </div>
+    <div>
       {txLoading ? (
         <div className="flex justify-center py-6">
           <Loader2 size={24} className="text-muted-foreground animate-spin" />
@@ -39,7 +35,7 @@ export function CreditTransactionsCard() {
           暂无积分变动记录
         </p>
       ) : (
-        <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
+        <div className="space-y-1">
           {transactions.map((tx) => (
             <div
               key={tx.id}
@@ -60,7 +56,7 @@ export function CreditTransactionsCard() {
                 <p
                   className={
                     tx.delta >= 0
-                      ? "font-medium text-green-400"
+                      ? "font-medium text-emerald-600 dark:text-emerald-400"
                       : "text-foreground font-medium"
                   }
                 >

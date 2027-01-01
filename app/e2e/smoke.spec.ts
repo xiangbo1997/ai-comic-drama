@@ -127,9 +127,9 @@ test("登录尊重 callbackUrl：深链登录后回到原页面", async ({ page 
   await registerFreshUser(page);
 
   await expect(page).toHaveURL(/\/credits/, { timeout: 30_000 });
-  await expect(page.getByText("当前积分")).toBeVisible();
+  await expect(page.getByText("剩余积分")).toBeVisible();
   // 积分明细区块存在（ux 整改验证）
-  await expect(page.getByText("积分明细")).toBeVisible();
+  await expect(page.getByRole("tab", { name: "积分明细" })).toBeVisible();
 });
 
 test("视频生成和剪辑各自创建作品", async ({ page }) => {

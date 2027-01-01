@@ -19,26 +19,11 @@ import { Button } from "@/components/ui/button";
 import { adminFetch } from "@/lib/admin-client";
 
 import { AdminPageHeader } from "../components/AdminPageHeader";
+import { TYPE_LABELS } from "../labels";
 import { DataTable, type DataTableColumn } from "../components/DataTable";
 import { formatDateTime } from "../orders/types";
 
 const PAGE_SIZE = 50;
-
-/** 类型筛选下拉项；与服务端 TRANSACTION_TYPES 白名单一一对应 */
-const TYPE_LABELS: Record<string, string> = {
-  PAYMENT: "充值到账",
-  SUBSCRIPTION: "订阅发放",
-  CHECKIN: "签到奖励",
-  INVITE: "邀请奖励",
-  ADMIN_GRANT: "管理员发放",
-  REFUND: "退款返还",
-  GENERATE_IMAGE: "图像生成",
-  GENERATE_VIDEO: "视频生成",
-  GENERATE_TTS: "语音合成",
-  GENERATE_REFERENCE: "参考图生成",
-  GENERATE_SCRIPT: "剧本解析",
-  ADMIN_DEDUCT: "管理员扣减",
-};
 
 interface CreditTransactionRow {
   id: string;
@@ -191,7 +176,7 @@ function CreditsPageInner() {
     <div>
       <AdminPageHeader
         title="积分流水"
-        description="全站积分变动流水，支持按用户与类型筛选。本页只读——积分变动一律由业务动作产生。"
+        description="所有用户的积分增减，可以按用户和类型筛选。要改积分请到用户页。"
       />
 
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">

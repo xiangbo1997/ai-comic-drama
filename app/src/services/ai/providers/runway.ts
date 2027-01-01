@@ -19,7 +19,7 @@ export const runwayVideo: VideoProvider = {
     const apiKey = config.apiKey;
 
     if (!apiKey) {
-      throw new Error("未配置视频生成服务，请在 AI 模型配置页面添加配置");
+      throw new Error("未配置视频生成服务，请在 模型配置页面添加配置");
     }
 
     const response = await fetchWithError(

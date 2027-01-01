@@ -5,7 +5,7 @@
  * 请求体 { text, text_lang, ref_audio_path, prompt_text?, prompt_lang, speed_factor?,
  * media_type, streaming_mode }，200 返回原始音频字节。
  *
- * 「音色」= AI 模型配置里通过 extraConfig 配置的参考音频（refAudioPath 必填，
+ * 「音色」= 模型配置里通过 extraConfig 配置的参考音频（refAudioPath 必填，
  * promptText 提升相似度）。参考音频需先在网关 /docs 页用 /upload_ref 上传拿到服务端路径。
  *
  * voiceId 语义：以 "sovits:" 开头时，其余部分覆盖 ref_audio_path（为后续「按角色克隆
@@ -176,7 +176,7 @@ export const gptSovitsTTS: TTSProvider = {
     const voice = resolveSovitsVoice(voiceId, config.extraConfig);
     if (!voice.refAudioPath) {
       throw new Error(
-        "GPT-SoVITS 未配置参考音频：请在 AI 模型配置里填写「参考音频路径」" +
+        "GPT-SoVITS 未配置参考音频：请在 模型配置里填写「参考音频路径」" +
           "（先在网关 /docs 页用 /upload_ref 上传参考音频，拿到服务端路径后填入）"
       );
     }

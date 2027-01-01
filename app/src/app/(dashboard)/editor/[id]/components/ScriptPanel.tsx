@@ -23,7 +23,7 @@ import { toFriendlyError } from "@/lib/error-copy";
 /** 创作面板折叠态持久化 key */
 const COLLAPSE_STORAGE_KEY = "editor-script-panel-collapsed";
 
-/** 探测用户是否已配置可用的大语言模型（与 ModelSelector 共享 ["ai-configs"] 缓存） */
+/** 探测用户是否已配置可用的文字模型（与 ModelSelector 共享 ["ai-configs"] 缓存） */
 function useHasLLMConfig() {
   const { data } = useQuery({
     queryKey: ["ai-configs"],
@@ -164,7 +164,7 @@ export function ScriptPanel({
                   开始创作前，请先配置 AI 模型
                 </p>
                 <p className="text-muted-foreground mt-1 text-xs">
-                  平台使用你自己的 API Key 生成内容。请先配置大语言模型（如
+                  平台使用你自己的 API Key 生成内容。请先配置文字模型（如
                   DeepSeek），否则无法拆解分镜。
                 </p>
                 <Link

@@ -178,7 +178,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         projectId: id,
       });
       return NextResponse.json(
-        { error: "请先在「设置 > AI 模型配置」中配置大语言模型" },
+        { error: "请先在「模型配置」中配置文字模型" },
         { status: 400 }
       );
     }
@@ -347,7 +347,7 @@ async function startDraftReview(
   const config = await getUserLLMConfig(project.userId);
   if (!config)
     return NextResponse.json(
-      { error: "请先在「设置 > AI 模型配置」中配置大语言模型" },
+      { error: "请先在「模型配置」中配置文字模型" },
       { status: 400 }
     );
 

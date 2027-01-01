@@ -82,12 +82,12 @@ export function CustomProviderDialog({
     e.preventDefault();
 
     if (!name.trim()) {
-      toast.warning("请输入提供商名称");
+      toast.warning("请输入名称");
       return;
     }
 
     if (!isJimengCli && !baseUrl.trim()) {
-      toast.warning("请输入 API 基础地址");
+      toast.warning("请输入 接口地址");
       return;
     }
 
@@ -141,10 +141,10 @@ export function CustomProviderDialog({
       <DialogContent className="flex max-h-[90vh] max-w-lg flex-col p-0">
         <DialogHeader className="border-border shrink-0 border-b p-6 text-left">
           <DialogTitle className="text-foreground text-xl">
-            {existingProvider ? "编辑" : "添加"}自定义提供商
+            {existingProvider ? "修改服务信息" : "添加自己的服务"}
           </DialogTitle>
           <DialogDescription>
-            添加到「{categoryLabels[category]}」分类
+            添加后再填密钥，用来生成{categoryLabels[category]}
           </DialogDescription>
         </DialogHeader>
 
@@ -154,7 +154,7 @@ export function CustomProviderDialog({
         >
           <div>
             <label className="text-muted-foreground mb-1 block text-sm">
-              提供商名称 <span className="text-red-400">*</span>
+              名称 <span className="text-red-400">*</span>
             </label>
             <input
               type="text"
@@ -180,7 +180,7 @@ export function CustomProviderDialog({
 
           <div>
             <label className="text-muted-foreground mb-1 block text-sm">
-              API 协议
+              接口格式
             </label>
             {(() => {
               const availableProtocols = getProtocolsForCategory(category);
@@ -197,7 +197,7 @@ export function CustomProviderDialog({
               }
               return (
                 <select
-                  aria-label="API 协议"
+                  aria-label="接口格式"
                   disabled={saving}
                   value={apiProtocol}
                   onChange={(e) => setApiProtocol(e.target.value)}
@@ -225,13 +225,13 @@ export function CustomProviderDialog({
                 Key。创建后使用服务器已授权账号，并由管理员绑定当前网站账号。
               </p>
               <p className="text-muted-foreground text-xs">
-                此通道目前用于视频画板的参考图模式。逐镜和按段生成暂不可用。
+                此通道目前用于视频页的参考图模式。逐镜和按段生成暂不可用。
               </p>
             </div>
           ) : (
             <div>
               <label className="text-muted-foreground mb-1 block text-sm">
-                API 基础地址 <span className="text-red-400">*</span>
+                接口地址 <span className="text-red-400">*</span>
               </label>
               <input
                 type="url"
@@ -263,7 +263,7 @@ export function CustomProviderDialog({
               {baseUrl && currentProtocol && (
                 <div className="bg-secondary/50 mt-2 rounded-lg p-2">
                   <p className="text-muted-foreground mb-1 text-xs">
-                    API 地址预览：
+                    实际会请求的地址：
                   </p>
                   <code className="bg-card rounded px-2 py-0.5 text-xs break-all text-green-400">
                     {generateUrlPreview(
@@ -286,10 +286,10 @@ export function CustomProviderDialog({
           ) : (
             <div>
               <label className="text-muted-foreground mb-1 block text-sm">
-                预置模型
+                模型
               </label>
               <p className="text-muted-foreground mb-2 text-xs">
-                添加常用模型，方便后续快速选择
+                把要用的模型名加进来
               </p>
 
               {models.length > 0 && (
@@ -317,12 +317,12 @@ export function CustomProviderDialog({
                 </div>
               )}
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input
                   type="text"
                   value={newModelId}
                   onChange={(e) => setNewModelId(e.target.value)}
-                  placeholder="模型 ID"
+                  placeholder="模型名"
                   className="bg-secondary text-foreground placeholder-muted-foreground focus:ring-primary flex-1 rounded px-3 py-1.5 text-sm focus:ring-1 focus:outline-none"
                 />
                 <input
@@ -357,16 +357,16 @@ export function CustomProviderDialog({
               type="submit"
               disabled={saving}
               aria-busy={saving || undefined}
-              className="bg-primary text-foreground hover:bg-primary/90 flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 transition disabled:opacity-50"
+              className="bg-primary text-primary-foreground hover:bg-primary/90 flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 transition disabled:opacity-50"
             >
               {saving && <Loader2 size={16} className="animate-spin" />}
               {saving
                 ? existingProvider
-                  ? "正在保存提供商…"
-                  : "正在创建提供商…"
+                  ? "正在保存…"
+                  : "正在添加…"
                 : existingProvider
                   ? "保存修改"
-                  : "创建提供商"}
+                  : "添加"}
             </button>
           </div>
         </form>

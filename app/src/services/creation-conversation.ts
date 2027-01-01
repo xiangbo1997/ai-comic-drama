@@ -1128,7 +1128,7 @@ async function searchCreationTopics(
   const searchConfig = await getUserDramaSearchConfig(input.userId);
   if (!searchConfig)
     throw new Error(
-      "请在「AI 模型配置 → 搜索模型」中启用并测试搜索模型，再重新发送。"
+      "请在「模型配置 > 联网搜索」中启用并测试搜索模型，再重新发送。"
     );
   const result = await searchWebWithModel(
     searchConfig,
@@ -1651,10 +1651,7 @@ async function inferDirectorDecision(
   let writingToolReceipt: DirectorToolReceipt | undefined;
   try {
     const config = await conversationConfig(input, run).catch((error) => {
-      if (
-        error instanceof Error &&
-        error.message === "所选大语言模型配置不可用"
-      )
+      if (error instanceof Error && error.message === "所选文字模型配置不可用")
         return null;
       throw error;
     });
@@ -5084,7 +5081,7 @@ async function runTurn(id: string) {
               ? "暂时无法读取搜索模型配置。"
               : available
                 ? "账号已启用搜索模型，且测试通过。"
-                : "当前仍可检索公开网页与新闻。如需使用搜索模型，请在「AI 模型配置 → 搜索模型」中启用并测试。") +
+                : "当前仍可检索公开网页与新闻。如需使用搜索模型，请在「模型配置 > 联网搜索」中启用并测试。") +
             "本轮尚未搜索。没有平台后台的真实完播率、播放量或评论数据。",
         };
       } else if (mode === "reuse") {

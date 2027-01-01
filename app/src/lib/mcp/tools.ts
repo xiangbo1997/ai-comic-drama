@@ -305,7 +305,7 @@ export function registerTools(server: McpServer, ctx: McpToolContext): void {
       const llmConfig = await getUserLLMConfig(ctx.userId);
       if (!llmConfig) {
         return fail(
-          "尚未配置大语言模型，请先到网页端「设置 > AI 模型配置」添加并启用一个 LLM 配置。"
+          "尚未配置文字模型，请先到网页端「模型配置」添加并启用一个 LLM 配置。"
         );
       }
 

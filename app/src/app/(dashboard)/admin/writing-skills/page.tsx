@@ -131,8 +131,8 @@ export default function AdminWritingSkills() {
   return (
     <>
       <AdminPageHeader
-        title="剧本内置 Skill"
-        description="管理编剧工作台各模块可选用的内置 Skill。"
+        title="写作方法"
+        description="写剧本时导演和作者能选用的方法，改了以后新写的内容就用新的。"
       />
       <button
         type="button"
@@ -140,12 +140,12 @@ export default function AdminWritingSkills() {
         disabled={!!editor || catalog.isPending}
         onClick={() => select(blank)}
       >
-        新增内置 Skill
+        新增写作方法
       </button>
-      {catalog.isPending && <p role="status">正在读取内置 Skill…</p>}
+      {catalog.isPending && <p role="status">正在读取写作方法…</p>}
       {catalog.isError && (
         <p role="alert">
-          读取内置 Skill 失败。{" "}
+          读取写作方法 失败。{" "}
           <button
             className={WRITING_BUTTON}
             onClick={() => void catalog.refetch()}
@@ -184,13 +184,11 @@ export default function AdminWritingSkills() {
             ref={focusEditor}
             tabIndex={-1}
             onSubmit={submit}
-            aria-label={
-              skill ? `内置 Skill · ${skill.label}` : "新增内置 Skill"
-            }
+            aria-label={skill ? `写作方法 · ${skill.label}` : "新增写作方法"}
             className="border-border order-first space-y-4 rounded-xl border p-4 xl:order-none"
           >
             <h2 className="font-semibold">
-              {skill ? skill.label : "新增内置 Skill"}
+              {skill ? skill.label : "新增写作方法"}
             </h2>
             <fieldset
               disabled={!!pending || !!skill?.removed || confirmDelete}
@@ -254,7 +252,7 @@ export default function AdminWritingSkills() {
                 />
               </label>
               <label className="block text-sm">
-                执行指令
+                给模型的要求
                 <textarea
                   className={`${WRITING_INPUT} min-h-56`}
                   required
@@ -267,7 +265,7 @@ export default function AdminWritingSkills() {
               </label>
               {editor.revisionContent !== undefined && (
                 <label className="block text-sm">
-                  按审核修订指令
+                  按审核意见修改时的要求
                   <textarea
                     className={`${WRITING_INPUT} min-h-32`}
                     required
@@ -287,7 +285,9 @@ export default function AdminWritingSkills() {
             )}
             {conflict && (
               <div role="alert" className="space-y-2 text-sm">
-                <p>此 Skill 已更新。请读取最新版，或保留当前编辑后重新发布。</p>
+                <p>
+                  此写作方法 已更新。请读取最新版，或保留当前编辑后重新发布。
+                </p>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -310,7 +310,7 @@ export default function AdminWritingSkills() {
             )}
             {confirmDelete && (
               <p role="status" className="text-sm">
-                删除后将从工作台下架，已排队任务继续使用入队时的版本。
+                删除后将从剧本页下架，已经在写的内容继续用原来的版本。
               </p>
             )}
             <div className="flex flex-wrap gap-2">
@@ -320,9 +320,9 @@ export default function AdminWritingSkills() {
                   className={WRITING_PRIMARY}
                   disabled={!!pending || conflict}
                   pending={pending === "save"}
-                  pendingLabel={skill ? "发布 Skill 中…" : "新增 Skill 中…"}
+                  pendingLabel={skill ? "发布写作方法 中…" : "新增写作方法 中…"}
                 >
-                  {skill ? "发布 Skill" : "新增 Skill"}
+                  {skill ? "发布写作方法" : "新增写作方法"}
                 </WritingActionButton>
               )}
               {skill && !skill.removed && (
@@ -331,14 +331,14 @@ export default function AdminWritingSkills() {
                   className={WRITING_BUTTON}
                   disabled={!!pending || conflict}
                   pending={pending === "delete"}
-                  pendingLabel="删除 Skill 中…"
+                  pendingLabel="删除写作方法 中…"
                   onClick={() =>
                     confirmDelete
                       ? void mutate("delete")
                       : setConfirmDelete(true)
                   }
                 >
-                  {confirmDelete ? "确认删除 Skill" : "删除 Skill"}
+                  {confirmDelete ? "确认删除写作方法" : "删除写作方法"}
                 </WritingActionButton>
               )}
               {skill?.removed && (
@@ -347,10 +347,10 @@ export default function AdminWritingSkills() {
                   className={WRITING_PRIMARY}
                   disabled={!!pending || conflict}
                   pending={pending === "restore"}
-                  pendingLabel="恢复 Skill 中…"
+                  pendingLabel="恢复写作方法 中…"
                   onClick={() => void mutate("restore")}
                 >
-                  恢复 Skill
+                  恢复写作方法
                 </WritingActionButton>
               )}
               <button

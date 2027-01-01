@@ -2983,7 +2983,7 @@ it("作者最后一次明确的联网选择优先，未启用搜索时不虚构�
       "资料",
       state
     )
-  ).rejects.toThrow("请在「AI 模型配置 → 搜索模型」中启用并测试");
+  ).rejects.toThrow("请在「模型配置 > 联网搜索」中启用并测试");
 });
 it("受众检索遇到限流时不清空搜索模型并重发请求", async () => {
   const { researchAudience } = await import("@/services/creation-audience");

@@ -266,7 +266,7 @@ export async function collectDramaResearchSources(
             result: null,
             reason:
               index === 0 && searchConfig
-                ? "搜索模型请求失败，请在「AI 模型配置 → 搜索模型」中重新测试。"
+                ? "搜索模型请求失败，请在「模型配置 > 联网搜索」中重新测试。"
                 : "公开网页搜索不可用",
           };
         }

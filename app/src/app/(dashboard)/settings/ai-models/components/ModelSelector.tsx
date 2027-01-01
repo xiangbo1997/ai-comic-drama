@@ -163,14 +163,14 @@ export function ModelSelector({
         </label>
         <div className="flex items-center gap-2">
           {modelSource === "remote" && (
-            <span className="text-xs text-green-400">已从 API 获取</span>
+            <span className="text-xs text-green-400">已读取</span>
           )}
           <button
             type="button"
             onClick={fetchModels}
             disabled={loading}
             className="text-primary hover:text-primary/80 flex items-center gap-1 text-xs"
-            title="从 API 获取模型列表"
+            title="读取服务商的模型列表"
           >
             <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
             刷新
@@ -202,7 +202,7 @@ export function ModelSelector({
           <button
             type="button"
             onClick={handleManualInputConfirm}
-            className="bg-primary text-foreground hover:bg-primary/90 rounded-lg px-3 py-2 transition"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-3 py-2 transition"
           >
             <Check size={16} />
           </button>
@@ -291,7 +291,7 @@ export function ModelSelector({
       )}
 
       <p className="text-muted-foreground mt-1 text-xs">
-        点击「刷新」从 API 获取最新模型列表，或切换到「手动输入」添加自定义模型
+        填好密钥后点“刷新”读取服务商的模型，也可以手动输入模型名
       </p>
     </div>
   );

@@ -64,7 +64,7 @@ export async function searchWebWithModel(
     webSearchTransport(config.extraConfig) !== "responses"
   )
     throw new SearchResponseError(
-      "请在「AI 模型配置 → 搜索模型」启用并测试联网搜索。"
+      "请在「模型配置 > 联网搜索」启用并测试联网搜索。"
     );
   const model = config.model;
   const inlineSources =

@@ -25,16 +25,18 @@ export async function GET() {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    // 获取邀请统计
-    const invitations = await prisma.invitation.findMany({
-      where: { inviterId: session.user.id },
-      orderBy: { createdAt: "desc" },
-      take: 20,
-    });
-
-    const completedCount = invitations.filter(
-      (i) => i.status === "COMPLETED"
-    ).length;
+    // 列表只取最近 20 条，人数要按全部邀请统计
+    const where = { inviterId: session.user.id };
+    const [invitations, total, completedCount, pending] = await Promise.all([
+      prisma.invitation.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        take: 20,
+      }),
+      prisma.invitation.count({ where }),
+      prisma.invitation.count({ where: { ...where, status: "COMPLETED" } }),
+      prisma.invitation.count({ where: { ...where, status: "PENDING" } }),
+    ]);
     // 邀请奖励额度走系统配置（与 lib/auth.ts 发放时读同一个键）
     const inviteReward = await getSystemConfig("INVITE_REWARD");
     const totalEarned = completedCount * inviteReward;
@@ -43,9 +45,9 @@ export async function GET() {
       inviteCode: user.inviteCode,
       inviteLink: `${process.env.NEXTAUTH_URL || ""}/login?invite=${user.inviteCode}`,
       stats: {
-        total: invitations.length,
+        total,
         completed: completedCount,
-        pending: invitations.filter((i) => i.status === "PENDING").length,
+        pending,
         totalEarned,
       },
       recentInvitations: invitations.map((i) => ({

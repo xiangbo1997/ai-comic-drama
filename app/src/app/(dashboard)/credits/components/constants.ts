@@ -23,52 +23,16 @@ export interface PaymentInfo {
   }>;
 }
 
-export const PACKAGES = [
-  {
-    id: "trial",
-    name: "体验包",
-    price: 9.9,
-    credits: 100,
-    description: "约1条完整漫剧",
-    popular: false,
-  },
-  {
-    id: "basic",
-    name: "基础包",
-    price: 49,
-    credits: 600,
-    description: "约5条漫剧",
-    popular: true,
-  },
-  {
-    id: "pro",
-    name: "专业包",
-    price: 199,
-    credits: 3000,
-    description: "约25条漫剧",
-    popular: false,
-  },
-];
+export interface Prices {
+  pricing: Record<string, number>;
+  credits: Record<string, number>;
+}
 
-export const MONTHLY_PLANS = [
-  {
-    id: "monthly",
-    name: "月度会员",
-    price: 99,
-    credits: 1500,
-    description: "每月1500积分",
-    period: "月",
-  },
-  {
-    id: "yearly",
-    name: "年度会员",
-    price: 999,
-    credits: 20000,
-    description: "每月约1666积分",
-    period: "年",
-    discount: "省17%",
-  },
-];
+export async function fetchPrices(): Promise<Prices> {
+  const res = await fetch("/api/config/pricing");
+  if (!res.ok) throw new Error("读取单价失败");
+  return res.json();
+}
 
 export async function fetchCredits() {
   const res = await fetch("/api/user/credits");
@@ -111,13 +75,15 @@ export const TX_TYPE_LABELS: Record<string, string> = {
   GENERATE_IMAGE: "图片生成",
   GENERATE_VIDEO: "视频生成",
   GENERATE_TTS: "语音合成",
-  GENERATE_REFERENCE: "参考图生成",
-  GENERATE_SCRIPT: "脚本生成",
+  GENERATE_REFERENCE: "素材图片",
+  GENERATE_SCRIPT: "文字整理",
   PAYMENT: "充值",
   SUBSCRIPTION: "会员订阅",
   REFUND: "失败退款",
   CHECKIN: "每日签到",
   INVITE: "邀请奖励",
+  ADMIN_GRANT: "管理员发放",
+  ADMIN_DEDUCT: "管理员扣减",
 };
 
 export async function fetchCreditTransactions(cursor: string | null): Promise<{
