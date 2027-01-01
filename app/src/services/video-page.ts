@@ -3,6 +3,7 @@ import type { VideoEpisode, VideoPage } from "@/lib/video-page";
 import { EPISODE_BOARD_PREFIX } from "@/lib/video-workspaces";
 import { videoWorkspaceModules } from "@/lib/video-workspaces";
 import type { VideoBoardWorkspace } from "@/lib/video-board";
+import { locationIdentity } from "@/lib/assets/subject-evidence";
 import { assetNameKey } from "@/lib/video-board-import-assets";
 import { episodeList } from "./assets/episode-list";
 import {
@@ -163,6 +164,20 @@ export async function withClipNeeds(
         .filter(({ kind }) => listed || kind !== "prop")
         .map((item) => [assetNameKey(item), item])
     );
+    if (
+      !wanted.size &&
+      !card.references.some(({ type, mediaId }) => type === "image" && mediaId)
+    )
+      // 只出现一次的地方不在清单里，可一张图都没有就拍不了，至少要有地点。
+      for (const { sceneId } of card.shotSources ?? []) {
+        const scene = episode.scenes.find(({ id }) => id === sceneId);
+        const name = scene && locationIdentity(scene.location).name;
+        if (name)
+          wanted.set(assetNameKey({ kind: "location", name }), {
+            kind: "location",
+            name,
+          });
+      }
     return [...wanted.values()].map((item) => ({
       ...item,
       cardId: card.id,

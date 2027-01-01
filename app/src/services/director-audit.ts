@@ -33,8 +33,7 @@ export async function reviewCandidate(
     note,
     speech: dialogue ? "not_run" : "not_required",
   });
-  if (!snapshot.directorAudit)
-    return skip("本次订单未启用自动看片，请人工核对。");
+  if (!snapshot.directorAudit) return skip("没让导演看片，请自己看一遍。");
   const settings = await auditConfig(userId);
   if (!settings || settings.hash !== snapshot.directorAudit)
     return skip("视觉模型不可用或配置已变化，请人工复核。");

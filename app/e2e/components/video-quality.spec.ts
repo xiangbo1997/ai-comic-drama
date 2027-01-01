@@ -161,7 +161,7 @@ for (const width of [375, 1440]) {
       await save.click();
       await expect(page.getByText(/人工核对 100/)).toBeVisible();
       await page.getByRole("button", { name: "采用到时间线" }).click();
-      await expect(page.getByText("当前候选已在时间线中。")).toBeVisible();
+      await expect(page.getByText("这一条已经放进剪辑了。")).toBeVisible();
       await page.getByRole("button", { name: "撤回上次放进剪辑的" }).click();
       await expect(
         page.getByRole("button", { name: "采用到时间线" })

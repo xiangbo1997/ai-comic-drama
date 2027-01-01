@@ -143,6 +143,18 @@ async function alternate(
     return null;
   }
 }
+/** 有的模型会把答复包成一层 {"reply":"…"}，只取里面的话。 */
+export function plainReply(raw: string) {
+  const text = raw.trim();
+  const body = text.replace(/^```(?:json)?\s*|\s*```$/gu, "");
+  if (!/^\{\s*"reply"\s*:/u.test(body)) return text;
+  try {
+    const { reply } = JSON.parse(body) as { reply: unknown };
+    return typeof reply === "string" && reply.trim() ? reply.trim() : text;
+  } catch {
+    return text;
+  }
+}
 // 只重试纯文字调用。回执落库、工具动作、联网查询不进入重试体。
 export type TextOptions = {
   deadline?: number;

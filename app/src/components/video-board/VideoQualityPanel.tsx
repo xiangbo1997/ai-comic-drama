@@ -330,22 +330,24 @@ export function VideoQualityPanel({
   return (
     <section
       ref={root}
-      className="bg-card mx-3 my-2 min-w-0 rounded-xl border text-sm sm:mx-5"
+      className={`min-w-0 text-sm ${expanded ? "" : "bg-card mx-3 my-2 rounded-xl border sm:mx-5"}`}
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        className="flex min-h-12 w-full flex-wrap items-center justify-between gap-2 px-4 text-left"
-        onClick={() => setOpen(!open)}
-      >
-        <strong>
-          {clips ? "核对传上来的视频" : "逐项核对"} · {items.length} 个片段
-        </strong>
-        <span className="text-muted-foreground">
-          {continuity.length ? `${continuity.length} 处连戏待核对 · ` : ""}
-          {open ? "收起" : "展开核对"}
-        </span>
-      </button>
+      {!expanded && (
+        <button
+          type="button"
+          aria-expanded={open}
+          className="flex min-h-12 w-full flex-wrap items-center justify-between gap-2 px-4 text-left"
+          onClick={() => setOpen(!open)}
+        >
+          <strong>
+            {clips ? "核对传上来的视频" : "逐项核对"} · {items.length} 个片段
+          </strong>
+          <span className="text-muted-foreground">
+            {continuity.length ? `${continuity.length} 处连戏待核对 · ` : ""}
+            {open ? "收起" : "展开核对"}
+          </span>
+        </button>
+      )}
       {open && (
         <div className="space-y-4 border-t p-3 sm:p-4">
           <div className="flex flex-wrap items-center gap-3">
@@ -1109,7 +1111,7 @@ export function VideoQualityPanel({
                 <>
                   {decision?.approved && outcome === "pass" ? (
                     adopted ? (
-                      <p>当前候选已在时间线中。</p>
+                      <p>这一条已经放进剪辑了。</p>
                     ) : (
                       (linked.length ? linked : [undefined]).map((c) => (
                         <Button

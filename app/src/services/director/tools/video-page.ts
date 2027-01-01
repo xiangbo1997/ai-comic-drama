@@ -541,7 +541,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
   }),
   use_takes: pageAction({
     when: "视频已经拍好，作者说就用这条、用第几条，或者拍好的都用上、放进剪辑时用。",
-    needs: `${episodeNeed}；clip 第几段，说都用上时不填；take 第几条，从最新的数，没说就不填`,
+    needs: `${episodeNeed}；clip 第几段，说都用上时不填；take 第几条，照页面上的编号，没说就不填`,
     cost: "不花积分",
     input: inputs.use_takes,
     run: async (context, input) => {
@@ -563,7 +563,10 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       const concerns: string[] = [];
       for (const { candidates, number } of clips) {
         const at = Number(number);
-        const take = candidates[(input.take ?? 1) - 1];
+        // 页面上第 1 条是最早拍的。没说第几条时用最新的。
+        const take = input.take
+          ? candidates[candidates.length - input.take]
+          : candidates[0];
         if (!take)
           throw new Error(
             candidates.length

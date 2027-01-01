@@ -187,6 +187,7 @@ import { checkTextSafety } from "@/lib/content-safety";
 import { createLogger } from "@/lib/logger";
 import { productionAdvice, specialists } from "@/lib/creation-production";
 import {
+  plainReply,
   directorText,
   DirectorTextError,
   textFailure,
@@ -1428,7 +1429,7 @@ function proposalBrief(
 function safeDirectorReply(raw: string) {
   if (!raw.trim()) throw new DirectorTextError("empty");
   if (!checkTextSafety(raw).safe) throw new DirectorTextError("content");
-  return raw.trim();
+  return plainReply(raw);
 }
 
 async function answerWithoutActions(

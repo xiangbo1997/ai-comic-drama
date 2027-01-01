@@ -99,7 +99,12 @@ export function ClipPlayer({
       </div>
       <div
         className="relative mx-auto grid max-h-[52dvh] w-full max-w-full place-items-center overflow-hidden rounded-lg bg-black"
-        style={{ aspectRatio: card.aspectRatio.replace(":", "/") }}
+        // 没有画面可看时不占一整屏。
+        style={
+          take?.videoUrl || image?.mediaId
+            ? { aspectRatio: card.aspectRatio.replace(":", "/") }
+            : { height: "9rem" }
+        }
       >
         {take?.videoUrl ? (
           <video
