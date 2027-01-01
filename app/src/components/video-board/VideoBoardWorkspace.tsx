@@ -1,4 +1,8 @@
 "use client";
+import {
+  MUSE_SWITCH_CONFIRM,
+  museAccountBlocked,
+} from "@/lib/muse2api-settings";
 import { MuseReferences } from "./MuseReferences";
 import { MuseVoiceSamples } from "./MuseVoiceSamples";
 import {
@@ -814,6 +818,38 @@ export function VideoBoardWorkspace({
     } finally {
       setRefreshingAssets(false);
     }
+  }
+  function retryCandidate(resultId: string, switchAccount = false) {
+    const key = resultId + (switchAccount ? ":switch" : "");
+
+    if (
+      !window.confirm(
+        switchAccount
+          ? MUSE_SWITCH_CONFIRM
+          : "仅重试这个明确失败的候选，沿用其原始输入快照并按实际通道计费。继续？"
+      )
+    )
+      return;
+    setRetrying(resultId);
+    setError("");
+    const operationId = retryOperations.current.get(key) ?? uid();
+    retryOperations.current.set(key, operationId);
+    void api(endpoint + "/generate", {
+      action: "retry",
+      resultId,
+      operationId,
+      ...(switchAccount && { switchAccount: true }),
+    })
+      .then(() => {
+        retryOperations.current.delete(key);
+        return refreshGroups();
+      })
+      .catch((cause: ApiError) => {
+        if (cause.status) retryOperations.current.delete(key);
+        setError(cause.message);
+        void refreshGroups().catch(() => {});
+      })
+      .finally(() => setRetrying(null));
   }
   async function generate(cardIds: string[]) {
     if (
@@ -2602,48 +2638,30 @@ export function VideoBoardWorkspace({
                           </p>
                         )}
                         {result.status === "FAILED" && !group.retryIssue && (
-                          <Button
-                            variant="outline"
-                            disabled={
-                              retrying !== null || isRunning || isSubmitting
-                            }
-                            onClick={() => {
-                              if (
-                                !window.confirm(
-                                  "仅重试这个明确失败的候选，沿用其原始输入快照并按实际通道计费。继续？"
-                                )
-                              )
-                                return;
-                              setRetrying(result.id);
-                              setError("");
-                              const operationId =
-                                retryOperations.current.get(result.id) ?? uid();
-                              retryOperations.current.set(
-                                result.id,
-                                operationId
-                              );
-                              void api(endpoint + "/generate", {
-                                action: "retry",
-                                resultId: result.id,
-                                operationId,
-                              })
-                                .then(() => {
-                                  retryOperations.current.delete(result.id);
-                                  return refreshGroups();
-                                })
-                                .catch((cause: ApiError) => {
-                                  if (cause.status)
-                                    retryOperations.current.delete(result.id);
-                                  setError(cause.message);
-                                  void refreshGroups().catch(() => {});
-                                })
-                                .finally(() => setRetrying(null));
-                            }}
-                          >
-                            {retrying === result.id
-                              ? "正在重试这个候选…"
-                              : "重试这个失败候选"}
-                          </Button>
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              variant="outline"
+                              disabled={
+                                retrying !== null || isRunning || isSubmitting
+                              }
+                              onClick={() => retryCandidate(result.id)}
+                            >
+                              {retrying === result.id
+                                ? "正在重试这个候选…"
+                                : "重试这个失败候选"}
+                            </Button>
+                            {museAccountBlocked(result.error) && (
+                              <Button
+                                variant="outline"
+                                disabled={
+                                  retrying !== null || isRunning || isSubmitting
+                                }
+                                onClick={() => retryCandidate(result.id, true)}
+                              >
+                                换账号继续
+                              </Button>
+                            )}
+                          </div>
                         )}
                         {result.status === "UNKNOWN" &&
                           result.canResume !== false && (

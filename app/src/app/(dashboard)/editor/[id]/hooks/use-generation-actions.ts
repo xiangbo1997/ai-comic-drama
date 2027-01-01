@@ -5,6 +5,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Scene, ProjectDetail } from "@/types";
 import { buildFinalPrompt } from "@/lib/prompt-builder";
 import { buildVideoScenePrompt } from "@/lib/prompts";
+import {
+  MUSE_SWITCH_CONFIRM,
+  museAccountBlocked,
+} from "@/lib/muse2api-settings";
 import { buildCanonicalCharacterEntry } from "@/lib/prompts/canonical-appearance";
 import { getThreeViewUrls } from "@/lib/three-views";
 // 配音文本字段单一真源（旁白+对白双段），与 workflow 侧两段合成对等
@@ -470,7 +474,8 @@ export function useGenerationActions(
   const requestVideo = async (
     scene: Scene,
     videoConfigId?: string,
-    assetVideoInput?: import("@/lib/video-storyboard").StoryboardVideoInput
+    assetVideoInput?: import("@/lib/video-storyboard").StoryboardVideoInput,
+    allowAccountSwitch?: boolean
   ) => {
     // 复用图像端的派生：拿到与图像生成相同的 referenceImages
     // 让 flow2api-video / Veo 能走 R2V 路由
@@ -526,6 +531,7 @@ export function useGenerationActions(
         sceneId: scene.id,
         videoConfigId,
         singleScene: true,
+        ...(allowAccountSwitch && { allowAccountSwitch }),
       },
       { timeoutMs: GENERATION_TIMEOUTS.video, fallbackError: "视频生成失败" }
     );
@@ -648,7 +654,18 @@ export function useGenerationActions(
       patchSceneInCache(sceneId, { videoStatus: "PROCESSING" });
 
       // 同步路径：服务端已把 videoUrl 落库并返回，onSuccess 精确写回缓存
-      return requestVideo(scene, videoConfigId, assetVideoInput);
+      try {
+        return await requestVideo(scene, videoConfigId, assetVideoInput);
+      } catch (error) {
+        // 固定的 Muse 账号不可用。换账号会变声，只有作者确认才换。
+        const reason = error instanceof Error ? error.message : "";
+        if (
+          !museAccountBlocked(reason) ||
+          !window.confirm(reason + "\n\n" + MUSE_SWITCH_CONFIRM)
+        )
+          throw error;
+        return requestVideo(scene, videoConfigId, assetVideoInput, true);
+      }
     },
     onSuccess: (result, { sceneId }) =>
       patchSceneInCache(sceneId, {

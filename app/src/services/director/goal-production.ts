@@ -1,3 +1,4 @@
+import { museAccountBlocked } from "@/lib/muse2api-settings";
 import { withModelCallContext } from "@/services/ai/model-call";
 import type { CreationRun } from "@/lib/creation-agent";
 import type { CreationReceipt } from "@/lib/creation-conversation";
@@ -11,6 +12,7 @@ import {
   approvalMessage,
   declineSpending,
   resumeMaking,
+  switchAccount,
   stopSpending,
   type SpendStage,
 } from "@/lib/goal-approval";
@@ -734,6 +736,9 @@ async function followDelivery(
         ...(auto && run.status !== "unknown"
           ? [
               { label: "接着做", message: resumeMaking },
+              ...(museAccountBlocked(run.message)
+                ? [{ label: "换账号继续", message: switchAccount }]
+                : []),
               ...(run.message.includes("重拍后仍")
                 ? [{ label: "就用现有片段", message: acceptExisting }]
                 : []),
@@ -831,13 +836,15 @@ async function handOver(
 /** 作者在对话里说接着做，或接受现有片段。 */
 export async function resumeDelivery(
   item: Pick<Claimed, "userId" | "goal">,
-  accept: boolean
+  accept: boolean,
+  switching = false
 ) {
   const runs = await readDirectorRuns(item.userId, item.goal.deliveries ?? []);
   const stopped = runs.find(
     (r) => !r.film && ["pause", "failed", "review"].includes(r.status)
   );
-  return stopped && (await continueDelivery(item.userId, stopped.id, accept))
+  return stopped &&
+    (await continueDelivery(item.userId, stopped.id, accept, switching))
     ? stopped.id
     : undefined;
 }

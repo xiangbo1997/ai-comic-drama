@@ -329,6 +329,8 @@ export interface VideoJobBody {
   sceneId?: string;
   videoConfigId?: string;
   singleScene?: boolean;
+  /** 作者确认换 Muse 账号继续，只对本次有效。 */
+  allowAccountSwitch?: boolean;
   assetVideoInput?: StoryboardVideoInput;
 }
 
@@ -837,6 +839,8 @@ export async function submitVideoJob(
         assetInput && assetVideoConfig
           ? await generatePrivateShotVideo({
               userId,
+              projectId,
+              allowAccountSwitch: rawBody.allowAccountSwitch === true,
               image: assetInput.still ?? undefined,
               previousVideo: assetInput.lineage[0],
               references: assetInput.references,
@@ -870,6 +874,7 @@ export async function submitVideoJob(
             identityPrompt: safeIdentityPrompt,
             lastFrameImage: effectiveLastFrame,
             config: videoConfig ?? undefined,
+            allowAccountSwitch: rawBody.allowAccountSwitch === true,
             userId,
             projectId,
             sceneId,

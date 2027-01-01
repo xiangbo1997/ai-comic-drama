@@ -68,6 +68,7 @@ import {
   requireVideoBoardCardPreflight,
 } from "./video-board-card-preflight";
 import { unknownResultNotice } from "@/lib/billing";
+import { museAccountBlocked } from "@/lib/muse2api-settings";
 import { WritingHttpError } from "@/services/screenplay/errors";
 import {
   lockVideoBoard,
@@ -97,6 +98,8 @@ export const videoBoardGenerateSchema = z
 type GenerateRequest = z.infer<typeof videoBoardGenerateSchema>;
 type ResolvedImage = Awaited<ReturnType<typeof resolveVideoBoardImage>>;
 export type Snapshot = {
+  /** 作者同意换账号继续的候选和对应的尝试次数，重试下一次时自动失效。 */
+  accountSwitch?: Record<string, number>;
   promptReceipt?: { submitted: string; gateway?: string; gatewayHash?: string };
   framePlan?: FramePlan;
   startFrame?: StartFrame;
@@ -1321,6 +1324,9 @@ export async function runOneVideoBoardGeneration(
       },
       workflow: "video-board",
       userId: group.userId,
+      projectId: group.projectId,
+      allowAccountSwitch:
+        snapshot.accountSwitch?.[candidate.id] === candidate.attemptNumber,
       muse:
         snapshot.card.muse && !submitted
           ? await loadMuseMedia(
@@ -1383,7 +1389,8 @@ export async function runOneVideoBoardGeneration(
     const safeError =
       status === "UNKNOWN"
         ? "视频通道原任务待核对。请继续查询原任务，不能直接重复下单。"
-        : /积分不足|图片|参考|配置|权限|用途|审核|请选择|连戏/u.test(message)
+        : museAccountBlocked(message) ||
+            /积分不足|图片|参考|配置|权限|用途|审核|请选择|连戏/u.test(message)
           ? message.slice(0, 240)
           : "视频生成失败，请检查模型通道后重试；本次积分将自动退回。";
     await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status=${status},error=${safeError},"leaseUntil"=NULL,"leaseToken"=NULL,"updatedAt"=now() WHERE id=${candidate.id} AND "leaseToken"=${token}`;
@@ -1415,7 +1422,8 @@ export async function retryVideoBoardResult(
   userId: string,
   projectId: string,
   resultId: string,
-  operationId: string
+  operationId: string,
+  switchAccount = false
 ) {
   await requireVideoBoardProject(userId, projectId);
   const rows = await prisma.$queryRaw<
@@ -1431,6 +1439,8 @@ export async function retryVideoBoardResult(
       "仅明确失败的候选可以重试，未知任务须查询原任务",
       409
     );
+  if (switchAccount && !museAccountBlocked(rows[0].error))
+    throw new WritingHttpError("这个片段不需要换账号，请直接重试。", 409);
   if (rows[0].charged)
     await refundCredits({
       userId,
@@ -1481,6 +1491,8 @@ export async function retryVideoBoardResult(
       sourceId: `${resultId}:attempt:${next}`,
     });
     await db.$executeRaw`UPDATE "VideoBoardCandidate" SET status=${nextStatus},"attemptNumber"=${next},charged=true,"upstreamTaskId"=NULL,error=NULL,"updatedAt"=now() WHERE id=${resultId}`;
+    if (switchAccount)
+      await db.$executeRaw`UPDATE "VideoBoardGeneration" SET snapshot=jsonb_set(snapshot,'{accountSwitch}',COALESCE(snapshot->'accountSwitch','{}'::jsonb)||${JSON.stringify({ [resultId]: next })}::jsonb) WHERE id=${group[0].id}`;
     await db.$executeRaw`INSERT INTO "VideoBoardRetry" ("candidateId","operationId","attemptNumber") VALUES (${resultId},${operationId},${next})`;
   });
   return listVideoBoardGenerations(userId, projectId);

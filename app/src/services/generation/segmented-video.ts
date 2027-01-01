@@ -43,6 +43,8 @@ export interface SegmentedVideoArgs {
   /** 新执行器逐段核对租约/停止/预算；旧调用不传时保持原行为。 */
   beforeSegment?: () => Promise<void>;
   timeoutMs?: number;
+  /** 作者确认过这次可以换 Muse 账号。 */
+  allowAccountSwitch?: boolean;
   onTaskSubmitted?: (taskId: string, segmentIndex: number) => Promise<void>;
   /** 分镜首帧图 URL（第 1 段的 image_url） */
   imageUrl: string;
@@ -267,6 +269,7 @@ export async function generateSceneVideoSegmented(
       seed: args.seed,
       lastFrameImage: lastFrameForSeg,
       config: args.config,
+      allowAccountSwitch: args.allowAccountSwitch,
       storageContext: { userId: args.userId, projectId: args.projectId },
       onTaskSubmitted: args.onTaskSubmitted
         ? (taskId) => args.onTaskSubmitted!(taskId, seg.index)
