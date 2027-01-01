@@ -125,7 +125,19 @@ export const videoEditActionSchema = z.discriminatedUnion("action", [
     direction: z.enum(["earlier", "later"]),
     expectedVersion,
   }),
+  z.object({
+    action: z.literal("place"),
+    sceneId,
+    /** 放到第几个，从 1 数。 */
+    position: z.number().int().min(1).max(500),
+    expectedVersion,
+  }),
   z.object({ action: z.literal("remove"), sceneId, expectedVersion }),
+  /** 撤销刚才那一步。凭据由服务端签发，只在之后没有别的改动时有效。 */
+  z.object({
+    action: z.literal("undo"),
+    token: z.string().min(1).max(60_000),
+  }),
   z.object({
     action: z.literal("transitions"),
     transitions: z.array(transitionSchema).max(499),
@@ -138,6 +150,8 @@ export type VideoEditAction = z.infer<typeof videoEditActionSchema>;
 export interface VideoEditTimelineData {
   version: number;
   clips: VideoEditClip[];
+  /** 撤销这一步用的凭据。太大时没有。 */
+  undo?: string;
 }
 
 export interface VideoEditCandidate {

@@ -66,6 +66,9 @@ import {
   videoEditDuration,
 } from "@/lib/video-edit";
 import { createVideoEditDownloader } from "@/services/video-edit-import";
+import { clipFrameUrl, isClipFrame } from "@/lib/clip-frame";
+import { normalizeGenerationParams } from "@/lib/generation-params-normalize";
+import { filmName } from "@/lib/video-workspaces";
 import { videoEditTimelineData } from "@/services/video-edit";
 import { WritingHttpError } from "@/services/screenplay/errors";
 import {
@@ -506,13 +509,18 @@ export async function exportProjectVideo(
     // 卡片底图：片头取首个有图分镜、片尾取末个有图分镜（卡片是普通图片分镜，
     // 底图自带 Ken Burns 缓推）。全片无图时对应卡跳过（下方 buildTitleCards 后判 null）。
     const scenesWithImage = scenesWithContent.filter((scene) => scene.imageUrl);
-    const coverImageUrl = scenesWithImage[0]?.imageUrl ?? null;
+    // 整集画板拍出来的片段没有单独的图，片头用第一段的画面，片尾用最后一段的。
+    const clips = editTimeline?.clips ?? [];
+    const coverImageUrl =
+      scenesWithImage[0]?.imageUrl ?? clipFrameUrl(clips[0], "first");
     const endImageUrl =
-      scenesWithImage[scenesWithImage.length - 1]?.imageUrl ?? null;
+      scenesWithImage[scenesWithImage.length - 1]?.imageUrl ??
+      clipFrameUrl(clips.at(-1), "last");
+    const film = filmName(project.title);
 
     const { intro, outro } = buildTitleCards({
-      projectTitle: project.title,
-      episodeNumber: project.episodeNumber,
+      projectTitle: film.title,
+      episodeNumber: project.episodeNumber ?? film.episode,
       hookText,
       coverImageUrl,
       endImageUrl,
@@ -684,7 +692,9 @@ export async function exportProjectVideo(
         ...(binding && { timelineAuditKey: binding.key }),
       },
       sceneMediaList.flatMap((s) =>
-        [s.imageUrl, s.videoUrl].filter((u): u is string => !!u)
+        [s.imageUrl, s.videoUrl].filter(
+          (u): u is string => !!u && !isClipFrame(u)
+        )
       )
     );
 
@@ -721,6 +731,12 @@ export async function exportProjectVideo(
             videoEdit: true,
             ...(coverage && { coverage }),
             ...(videoEditScope && { videoEditScope }),
+          }),
+          // 导出后又改了配乐、字幕样式这些，成片就不是最新的了。
+          ...(editTimeline && {
+            settingsHash: stableHash(
+              normalizeGenerationParams(project.generationParams) ?? {}
+            ),
           }),
           publishPreflight,
         },
