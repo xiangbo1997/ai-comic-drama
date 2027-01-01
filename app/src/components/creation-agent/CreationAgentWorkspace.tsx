@@ -1,4 +1,5 @@
 "use client";
+import { JimengCanvasPanel } from "@/components/video-board/JimengCanvasPanel";
 import { StoryDirectionCard } from "./StoryDirectionCard";
 import {
   updateAngleMessage,
@@ -1776,6 +1777,17 @@ function AccountWorkspace({
                             refresh={() => setRefreshToken((v) => v + 1)}
                           />
                         )}
+                        {turn.receipt.jimengImport &&
+                          // 同一集只在最近一次的卡片上推进，旧卡片只留文字。
+                          snapshot?.turns.findLast(
+                            (t) =>
+                              t.receipt?.jimengImport?.projectId ===
+                              turn.receipt?.jimengImport?.projectId
+                          )?.id === turn.id && (
+                            <JimengCanvasPanel
+                              projectId={turn.receipt.jimengImport.projectId}
+                            />
+                          )}
                         {turn.receipt.episodeBoard?.projectId && (
                           <DirectorScreening
                             key={turn.receipt.episodeBoard.projectId}

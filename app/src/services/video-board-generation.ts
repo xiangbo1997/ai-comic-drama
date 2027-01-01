@@ -96,7 +96,7 @@ export const videoBoardGenerateSchema = z
   .strict();
 type GenerateRequest = z.infer<typeof videoBoardGenerateSchema>;
 type ResolvedImage = Awaited<ReturnType<typeof resolveVideoBoardImage>>;
-type Snapshot = {
+export type Snapshot = {
   promptReceipt?: { submitted: string; gateway?: string; gatewayHash?: string };
   framePlan?: FramePlan;
   startFrame?: StartFrame;

@@ -118,6 +118,7 @@
 | `VideoBoardAdoption` | 采用到剪辑时间线的回执，可撤回 |
 | `VideoBoardOptimization` | 提示词优化回执 |
 | `VideoBoardVoiceJob`、`VideoBoardVoiceLine` | 画板配音任务和逐句音频 |
+| `JimengCanvasLink` | 导入即梦画布的项目、链接、状态和每一步的内容哈希 |
 | `VideoQualityReview` | 视频审核结果和人工处理 |
 | `DirectorPlanItem`、`DirectorMemory` | 导演计划项、偏好记忆 |
 | `StoryBible`、`SceneIntent`、`ArtifactDependency` | 故事圣经、场次意图、产物依赖 |

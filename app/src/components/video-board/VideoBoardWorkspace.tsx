@@ -44,6 +44,7 @@ import {
 import { VideoBoardDirector } from "./VideoBoardDirector";
 import { VideoBoardReviewTools } from "./VideoBoardReviewTools";
 import { BlockingPreviewPanel } from "./BlockingPreviewPanel";
+import { JimengCanvasPanel } from "./JimengCanvasPanel";
 import { MuseV2PreviewPanel } from "./MuseV2PreviewPanel";
 import {
   videoBoardDirectionSchema,
@@ -1176,6 +1177,13 @@ export function VideoBoardWorkspace({
           支持时间分镜导出的 JSON 或 ZIP。
         </p>
       </section>
+      <JimengCanvasPanel
+        projectId={projectId}
+        version={board.version}
+        dirty={dirty}
+        onLocate={setFocus}
+        onCollected={() => void refreshGroups().catch(() => {})}
+      />
       {!studio && assetPanel}
       <details className="border-border rounded-xl border p-4 text-sm">
         <summary className="cursor-pointer font-medium">
