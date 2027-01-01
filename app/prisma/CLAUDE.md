@@ -101,7 +101,7 @@ erDiagram
 ```bash
 pnpm db:generate   # 生成 Prisma Client（prisma generate）
 pnpm db:seed       # 运行 seed 脚本
-pnpm db:push       # 开发库同步 schema，再执行补充 SQL
+pnpm db:push       # 只给开发库用：同步 schema，再执行补充 SQL。线上用 db:migrate sync
 pnpm db:migrate    # 结构版本：new / rehearse / check / adopt / up / down
 ```
 
