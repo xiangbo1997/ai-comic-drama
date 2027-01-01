@@ -7,6 +7,7 @@ import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
 import type { QualityReviewOutput } from "@/lib/screenplay/quality-review";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { closeDirectorLeftovers } from "./director-leftovers";
 import { prisma } from "@/lib/prisma";
 import {
   writingRequestMessages,
@@ -82,11 +83,7 @@ vi.mock("@/services/ai", async (original) => ({
       : classify(messages, options),
 }));
 beforeAll(() => vi.stubEnv("SCREENPLAY_WRITING_ENABLED", "true"));
-// 后台一直打开，前面用例没等完的跟进不能被后面的用例领走。
-beforeEach(async () => {
-  await prisma.$executeRaw`UPDATE "DirectorRun" SET checkpoint=checkpoint-'watch'-'job'-'goal'`;
-  await prisma.$executeRaw`UPDATE "DirectorEvent" SET "nextSteps"='{"closed":true}'::jsonb WHERE "actionTaken"='writing_result' AND "nextSteps" ? 'due'`;
-});
+beforeEach(closeDirectorLeftovers);
 afterAll(async () => {
   vi.unstubAllEnvs();
   await prisma.$disconnect();
