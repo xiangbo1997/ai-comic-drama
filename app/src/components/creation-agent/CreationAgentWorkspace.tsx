@@ -20,6 +20,7 @@ import { creationStepLink } from "@/lib/screenplay/creation-requirements";
 import { DirectorPanel } from "@/components/project-assistant/DirectorPanel";
 import { AssistantMarkdown } from "@/components/project-assistant/AssistantMarkdown";
 import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
+import { takeStart } from "@/lib/home-idea";
 import { readthrough } from "@/lib/screenplay/readthrough";
 import {
   prepareVideoMessage,
@@ -36,6 +37,7 @@ import {
 import {
   memo,
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -537,6 +539,20 @@ function AccountWorkspace({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [position]);
+
+  // 首页点过“开始创作”就是提交，新会话读到后直接发送一次。
+  const beginFromHome = useEffectEvent(() => {
+    const text = takeStart(thread);
+    if (!text) return;
+    setMessage(text);
+    void send(text);
+  });
+  const loaded = !!snapshot && !snapshot.turns.length && !snapshot.run;
+  useEffect(() => {
+    if (!loaded) return;
+    const timer = setTimeout(beginFromHome);
+    return () => clearTimeout(timer);
+  }, [loaded]);
 
   function chooseThread(id: string) {
     syncGeneration.current++;

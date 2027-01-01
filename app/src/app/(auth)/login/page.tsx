@@ -40,7 +40,7 @@ function LoginContent() {
   const redirectTarget =
     callbackUrl && callbackUrl.startsWith("/") && !callbackUrl.startsWith("//")
       ? callbackUrl
-      : "/screenplays";
+      : "/";
 
   // 验证邀请码
   useEffect(() => {
