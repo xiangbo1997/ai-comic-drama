@@ -93,6 +93,7 @@ export async function productionSnapshot(
         mode: "standard" as const,
         job: undefined,
         notice: undefined,
+        goal: undefined,
       };
   const scripts =
     w?.artifacts.filter((a) => a.kind === "script" && a.revisionId) ?? [];
@@ -391,6 +392,12 @@ export async function productionSnapshot(
         ? "正在整理作品设定和场次意图"
         : undefined;
   if (working) inFlight.push({ id, label: working });
+  const goalStep = cp.goal?.step;
+  if (cp.goal && goalStep && goalStep.until > Date.now())
+    inFlight.push({
+      id: "goal:" + cp.goal.id,
+      label: `正在拆第 ${goalStep.episode} 集分镜`,
+    });
   const unknown = inFlight.some((j) => j.unknown);
   // 旧分镜对应的订单保留在历史和在途核对中，不能作为新版交付证据。
   const currentDeliveries = deliveries.filter((d) =>
@@ -715,7 +722,14 @@ export async function productionSnapshot(
     current: first ? stages[first.target] : "交付",
     activity:
       working ??
-      (unknown ? "等待原单核对" : (inFlight[0]?.label ?? "暂无在途任务")),
+      (unknown
+        ? "等待原单核对"
+        : (inFlight[0]?.label ??
+          (cp.goal
+            ? cp.goal.quote
+              ? `等你批准第 ${cp.goal.quote.episode} 集的报价`
+              : `会接着做到${cp.goal.through === "film" ? "成片" : "分镜"}`
+            : "暂无在途任务"))),
     decision,
     working,
     notice: cp.notice,

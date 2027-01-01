@@ -134,6 +134,10 @@ export type DirectorAsset = {
 export type DirectorContext = {
   assets: readonly DirectorAsset[];
   cast: EpisodeIdentity[];
+  aliases?: ReadonlyMap<string, string>;
+  ages?: ReadonlyMap<string, string>;
+  /** 作品立项时的画风，分镜里的画风缺失或仍是默认值时使用。 */
+  style?: string;
 };
 
 export function directorContext(
@@ -158,7 +162,9 @@ export function directorContext(
 export async function workspaceDirectorContext(
   db: Prisma.TransactionClient,
   userId: string,
-  workspaceId: string
+  workspaceId: string,
+  /** 本集清单已对上的档案。作者在页面手动建的没有作品编号，只能从清单认。 */
+  listed: readonly string[] = []
 ) {
   const workspace = await db.writingWorkspace.findFirst({
     where: { id: workspaceId, userId, deletedAt: null },
@@ -180,10 +186,10 @@ export async function workspaceDirectorContext(
           : { input: { path: ["screenplaySource"], equals: workspaceId } },
       ],
     },
-    select: { id: true, output: true },
+    select: { id: true, input: true, output: true },
   });
-  if (!task) return;
-  const selected = (task.output as { result?: { assetIds?: unknown } } | null)
+  if (!task && !listed.length) return;
+  const selected = (task?.output as { result?: { assetIds?: unknown } } | null)
     ?.result?.assetIds;
   const ids = Array.isArray(selected)
     ? selected.filter((v): v is string => typeof v === "string")
@@ -193,18 +199,36 @@ export async function workspaceDirectorContext(
       userId,
       deletedAt: null,
       OR: [
-        { id: { in: ids } },
-        {
-          revisions: { some: { source: { path: ["runId"], equals: task.id } } },
-        },
+        { id: { in: [...ids, ...listed] } },
+        ...(task
+          ? [
+              {
+                revisions: {
+                  some: { source: { path: ["runId"], equals: task.id } },
+                },
+              },
+            ]
+          : []),
       ],
     },
     select: { id: true, kind: true, name: true, currentRevisionId: true },
     orderBy: { id: "asc" },
   });
   if (!assets.length) return;
-  const { aliases } = await characterDetails(db, userId, assets, workspaceId);
-  return directorContext(assets, aliases);
+  const { aliases, ages } = await characterDetails(
+    db,
+    userId,
+    assets,
+    workspaceId
+  );
+  const style = (task?.input as { brief?: { style?: unknown } } | null)?.brief
+    ?.style;
+  return {
+    ...directorContext(assets, aliases),
+    aliases,
+    ages,
+    ...(typeof style === "string" && { style }),
+  };
 }
 
 export function shotIdentities(
@@ -233,6 +257,10 @@ export function shotIdentities(
   };
 }
 
+/** 清单判为“只跟踪状态”的道具没有档案，用名称作本剧内的固定编号。重名档案仍要作者选。 */
+const TRACKED = "tracked:";
+const sameProp = (a: string, b: string) =>
+  a.normalize("NFKC").trim() === b.normalize("NFKC").trim();
 // 身份、地点、实物编号只由服务端同作品唯一匹配写入，忽略模型返回的数据库标识。
 export function bindDirectionState(
   state: TimedDirectionState,
@@ -266,7 +294,11 @@ export function bindDirectionState(
     }),
     props: state.props.map((prop) => ({
       ...prop,
-      instanceId: unique("prop", prop.name),
+      instanceId:
+        unique("prop", prop.name) ??
+        (assets.some((a) => a.kind === "prop" && sameProp(a.name, prop.name))
+          ? undefined
+          : TRACKED + prop.name.normalize("NFKC").trim()),
       holder: prop.holder && canonical(prop.holder),
       ...(prop.holders && {
         holders: prop.holders.map((h) => ({ ...h, name: canonical(h.name) })),
@@ -279,13 +311,28 @@ export function bindDirectionState(
 // 错误的画外标记由三态检查拦截，不能在视频端替导演改成画内。
 export function bindMissingIdentities(
   episode: TimedEpisode,
-  context: DirectorContext
+  context: DirectorContext,
+  places = true
 ): TimedEpisode {
   const copy = structuredClone(episode);
   for (const scene of copy.scenes)
     for (const segment of scene.segments)
       for (const shot of segment.shots) {
-        if (!shot.direction || shot.castIdentities?.length) continue;
+        if (!shot.direction) continue;
+        // 场景和道具档案常在分镜之后才建。只补缺的编号，不改已有值。
+        if (places)
+          for (const key of ["stateBefore", "stateAfter"] as const) {
+            const state = shot[key];
+            if (!state) continue;
+            const bound = bindDirectionState(state, scene.location, context);
+            state.locationId ??= bound.locationId;
+            state.props.forEach((prop, i) => {
+              // 后来建了档案的，换成档案编号。
+              if (!prop.instanceId || prop.instanceId.startsWith(TRACKED))
+                prop.instanceId = bound.props[i].instanceId;
+            });
+          }
+        if (shot.castIdentities?.length) continue;
         const ids = shotIdentities(
           context.cast,
           shot.direction.characters.map((c) => c.name),
