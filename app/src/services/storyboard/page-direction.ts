@@ -161,7 +161,10 @@ export async function startDirection(
     input.configId,
     input.modelId || undefined
   ).catch(() => null);
-  if (!config) throw new WritingHttpError("文字模型配置不可用");
+  if (!config)
+    throw new WritingHttpError(
+      "这个文字模型现在用不了。请换一个，或到“模型配置”里检查。"
+    );
   const settings = input.settings;
   const locked = board.scenes.some(({ segments }) =>
     segments.some(({ shots }) => shots.some(({ locked }) => locked))

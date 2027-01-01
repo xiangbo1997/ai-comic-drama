@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { ArrowLeft, Loader2, Upload } from "lucide-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { storyboardAssetsHref } from "@/lib/assets/saved-storyboard";
 import {
@@ -563,6 +563,7 @@ function BoardEditor({
       return;
     }
     setHits(null);
+    setTool("");
     await store(
       withBoards(generated),
       `按规则拆好了 ${targets.length} ${unitLabel}，可以直接改，也可以在“更多”里让导演重做。`
@@ -786,6 +787,9 @@ function BoardEditor({
     setFeedback("正在打开这一集的拍摄页…");
     router.push(result.href);
   };
+  // 模型列表读出来之前不换主按钮，免得按钮在手指底下变成别的。
+  const loadingModels =
+    useIsFetching({ queryKey: ["ai-configs"] }) > 0 && !model.configId;
   const directorModel = (
     <ModelSelector
       category="LLM"
@@ -1054,35 +1058,49 @@ function BoardEditor({
                             </button>
                           ),
                         }
-                      : {
-                          text: (
-                            <>
-                              还没有能用的文字模型。可以先按规则拆一版，或者
-                              <Link
-                                href="/settings/ai-models"
-                                className="text-primary underline"
+                      : loadingModels
+                        ? {
+                            text: "剧本准备好了，正在读取你的文字模型…",
+                            action: (
+                              <button
+                                type="button"
+                                className={`${primary} min-h-11`}
+                                disabled
+                                aria-busy
                               >
-                                去配置模型
-                              </Link>
-                              让导演来拆。
-                            </>
-                          ),
-                          action: (
-                            <button
-                              type="button"
-                              className={`${primary} min-h-11`}
-                              disabled={busy}
-                              onClick={() =>
-                                void handle(
-                                  () => generate(false),
-                                  "generate-one"
-                                )
-                              }
-                            >
-                              先按规则拆一版
-                            </button>
-                          ),
-                        }
+                                生成这集分镜
+                              </button>
+                            ),
+                          }
+                        : {
+                            text: (
+                              <>
+                                还没有能用的文字模型。可以先按规则拆一版，或者
+                                <Link
+                                  href="/settings/ai-models"
+                                  className="text-primary underline"
+                                >
+                                  去配置模型
+                                </Link>
+                                让导演来拆。
+                              </>
+                            ),
+                            action: (
+                              <button
+                                type="button"
+                                className={`${primary} min-h-11`}
+                                disabled={busy}
+                                onClick={() =>
+                                  void handle(
+                                    () => generate(false),
+                                    "generate-one"
+                                  )
+                                }
+                              >
+                                先按规则拆一版
+                              </button>
+                            ),
+                          }
                     : board
                       ? {
                           text: `分镜做好了，${shotCount} 个镜头，约 ${spokenTime(board.durationMs)}。接下来给人物、场景和道具配图。`,
