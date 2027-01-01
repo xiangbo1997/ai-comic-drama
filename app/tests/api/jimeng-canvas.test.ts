@@ -5,6 +5,10 @@ const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
   board: vi.fn(),
   validate: vi.fn(),
+  link: vi.fn(),
+}));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { jimengCanvasLink: { findUnique: mocks.link } },
 }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/services/video-board-store", () => ({
@@ -35,6 +39,7 @@ beforeEach(() => {
   vi.stubEnv("JIMENG_CLI_OWNER_USER_ID", "owner");
   mocks.auth.mockResolvedValue({ user: { id: "owner", status: "ACTIVE" } });
   mocks.validate.mockResolvedValue([]);
+  mocks.link.mockResolvedValue(null);
   mocks.board.mockResolvedValue({
     version: 3,
     episodeSource: { episodeId: "2" },
