@@ -58,6 +58,12 @@ export interface LLMOptions {
     onRequestId?: (id: string) => void;
     onProgress?: (chars: number) => Promise<void>;
   };
+  /** 运行记录里的用途代码，例如 storyboard_part。见 services/ai/model-call.ts。 */
+  purpose?: string;
+  /** 运行记录里的集、场、段编号，只写编号，不写内容。 */
+  unit?: string;
+  /** 正常返回后拿到一个函数，内容没通过核对时用它补记原因代码。 */
+  onRecord?: (reject: (code: string) => void) => void;
   /** 私有写作素材仅记录脱敏观测元数据，原文不进入外部trace。 */
   redactObservability?: boolean;
   /**

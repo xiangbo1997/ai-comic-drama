@@ -182,7 +182,13 @@ async function draftImportedScript(
         }),
       },
     ],
-    { config, temperature: 0.1, maxTokens: 12000, timeoutMs: 300_000 }
+    {
+      config,
+      temperature: 0.1,
+      purpose: "script_import",
+      maxTokens: 12000,
+      timeoutMs: 300_000,
+    }
   );
 }
 
@@ -574,7 +580,13 @@ export async function importProducerScript(
             }),
           },
         ],
-        { config, temperature: 0.1, maxTokens: 12000, timeoutMs: 300_000 }
+        {
+          config,
+          temperature: 0.1,
+          purpose: "script_import",
+          maxTokens: 12000,
+          timeoutMs: 300_000,
+        }
       );
       const envelope = ReviewEnvelopeZ.safeParse(parseLooseJSON(response));
       if (!envelope.success) throw new Error("审核稿缺少审核结论或完整脚本");

@@ -126,7 +126,13 @@ export async function executeReviewTool(
         { role: "system", content: LINK_SUGGEST_SYSTEM },
         { role: "user", content: buildLinkSuggestPrompt(candidates) },
       ],
-      { config, temperature: 0.3, maxTokens: 2048, timeoutMs: 75_000 }
+      {
+        config,
+        temperature: 0.3,
+        purpose: "assistant_review",
+        maxTokens: 2048,
+        timeoutMs: 75_000,
+      }
     );
     const suggestions = parseLinkSuggestOutput(raw, candidates);
     if (await isStopped(input))

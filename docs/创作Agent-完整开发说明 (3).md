@@ -475,6 +475,22 @@ type Receipt = {
 
 **7. 分数不能证明好看。** 有的模型会给七八成作品打满分。总分只作参考，放行看具体问题有没有解决。
 
+#### 5.7.1 对照编程助手的运行机制（2027-01-01）
+
+参考的是一本拆解 Claude Code 架构的非官方书（[目录](https://github.com/lintsinghua/claude-code-book)）。只借思路，不照搬数字和文字。下面“现状”一列按代码核对过。
+
+| 方面 | 现状 | 差距和处理 |
+|---|---|---|
+| 每次模型调用留记录 | 剧本后台有 `WritingAttempt`。对话、拆分镜、资产提取、看图核对没有统一记录，失败后只剩一句提示 | **本次补上**，见 A8“每次文字模型调用都留记录” |
+| 循环有上限，停下有原因 | 对话循环每段最多 6 步、90 秒，最多 8 段，连续两段没有新资料就停。写作停下记 `stop` | 已有 |
+| 花钱前确认，结果不明不重发 | 已有，见 5.5、A8、D2 | 已有 |
+| 写稿和审稿分开 | 已有，审核和读演用独立调用 | 已有 |
+| 对话太长时分级精简 | 讨论历史最多 48000 字符，超出时直接丢掉最早的整轮，不留摘要。写作资料的精简（A9）默认关闭 | 待做。先清掉能重新读取的工具结果，再丢旧回执，仍不够才写摘要。作者的决定和要求永远原样保留 |
+| 连续失败就停 | 单个任务最多自动重试一次。作者反复点“继续”、每次因同一原因失败时，没有跨任务的提醒 | 待做。同一步、同一原因连续失败 3 次，不再给“继续”，改为说明原因和其他办法。判断依据用这次新增的记录 |
+| 小输出上限 | 留存复盘仍是 1000 token，推理模型可能没写答案就用完 | 待做。先看记录里 `director_retention` 有没有截断，再决定放宽多少 |
+
+待做的三项这次不开发，做之前先把规则写进对应小节。
+
 ### 5.8 AI 导演要多做什么
 
 讲故事的本事和传统导演一样。不同的是，真人剧组里有演员、场记和现场替剧本补上没写的东西，视频模型不会，它会自己乱补。所以要提前写清楚，拍完会挑。
@@ -784,6 +800,42 @@ type CreationDecision = {
    - 超时、断线仍记为结果未知，不重发。
 8. 其他写死的小上限一并放宽：独立读演 8000（等待 5 分钟），读稿意见 4000，联网检索关键词 1000，创作方向 8000，备用模型检测 1024。都不超过模型登记值。推理模型的思考也占输出额度，几百到一千多的上限容易还没写答案就用完。
 9. 独立读演被截断属于“已收到但不完整”，正文审核照常保留，只重试未完成的一路，不能记成结果未知。读演和两稿比较的 JSON 外面带代码围栏时照常解析，引文仍须逐字核对。
+
+#### A8 每次文字模型调用都留记录（2027-01-01）
+
+**为什么。** 2027-01-01 拆分镜在第 6 场因输出过长失败，服务器上查不到用了哪个模型、上限多少、为什么停，只能读代码推断。之后已经改成自动切小接着拆，但只有从选择段长进入的拆分镜会留下逐次经过，从分镜页或其他入口进入的仍不留。其他对话调用也一样。
+
+**做法。** 文字模型、看图对话和联网搜索都经过同一个入口，在入口处记，不靠各个功能自己记。每次请求一行，存在 `ModelCall` 表。
+
+| 内容 | 字段 | 说明 |
+|---|---|---|
+| 在做什么 | `purpose`、`unit` | 用途代码，例如 `storyboard_part`、`writing_review`。`unit` 是集、场、段的编号 |
+| 属于哪里 | `userId`、`taskKind`、`taskId`、`workspaceId`、`runId`、`projectId` | 对话和页面任务的 `taskId` 是 `GenerationTask` 编号，剧本后台的是 `WritingJob` 编号 |
+| 用了什么 | `configId`、`protocol`、`model`、`maxTokens`、`timeoutMs` | 实际下发的值，不是配置里的默认值 |
+| 多长 | `inputChars`、`outputChars`、`inputTokens`、`outputTokens`、`reasoningTokens` | 字符数总有。token 数只在通道返回时才有，没返回就留空，不估算 |
+| 结果 | `status`、`finishReason`、`errorCode`、`httpStatus`、`errorDetail`、`requestId` | 见下表 |
+| 收到之后 | `rejected` | 模型正常返回，但内容没通过核对时的原因代码 |
+| 时间 | `createdAt`、`durationMs` | |
+
+| `status` | 意思 |
+|---|---|
+| `RUNNING` | 已发出，还没有结果。超过 30 分钟仍是这个状态，说明进程中途退出，结果未知 |
+| `OK` | 完整返回 |
+| `TRUNCATED` | 到达输出上限。`outputChars` 是已收到的字数 |
+| `TIMEOUT` | 等待超时，可能已计费。流式返回时 `outputChars` 是超时前收到的字数 |
+| `FAILED` | 其他失败。`errorCode` 是 `HTTP_400` 这类代码、网络错误代码、`INVALID_RESPONSE`（收到了但格式不对），或 `REQUEST_FAILED`（没有发出或没有收到回复） |
+
+1. **不存内容。** 不存提示词、正文和模型的回复。`errorDetail` 只在通道返回 HTTP 错误时保存，最多 300 字，密钥先替换掉。通道可能在报错里带回一小段原文，所以贴给别人之前先看一眼。
+2. **记录不能影响写作。** 发出前先记一行，不等它写完。写库失败只在日志里留一行同样的信息，不报错、不重试、不改变任务结果。
+3. **不改变调用行为。** 不为了拿到 token 数给请求加参数，有的中转通道遇到不认识的参数会直接拒绝。所以流式调用的 token 数可能为空，这时看字符数。
+4. 连接层自己的重试（限流、网关故障）算同一次调用，`durationMs` 包含重试时间。业务层的重试每次各记一行。
+5. 保留 90 天，由定时清理删除。
+6. 它只用于排查和统计。能不能重试、有没有扣费，仍以 `WritingAttempt` 和任务回执为准。
+7. 连接测试、出图、视频和配音不记在这里，它们已有各自的任务记录。
+
+**版本冲突。** “正文主审核或版本已变化”这类拒绝发生在调用模型之前，不会有 `ModelCall`。拒绝时在网页日志里记一行 `readthrough_retry_conflict`，写明工作区版本、上次失败时和当前的稿件编号、审核状态，以及具体哪一项对不上，不含稿件内容。
+
+查询办法见 17.9，用例见 A-171 到 A-178。
 
 ### A9 等多久
 
@@ -2443,6 +2495,19 @@ type DirectorStep =
 | A-169 | 额度不够 | 写明还差几次，主按钮是“去调整文字额度”，正文可用时仍可采用本版 |
 | A-170 | 终审没通过，问题能在正文里找到 | 主按钮按终审意见改正文、复审、再终审。找不到具体问题时为“重新终审” |
 
+#### 每次文字模型调用都留记录（2027-01-01）
+
+| 编号 | 前置和操作 | 预期 |
+|---|---|---|
+| A-171 | 三种协议各正常返回一次，通道带 token 用量 | 各一行 `OK`，模型、上限、结束原因、字数、token 数和返回一致 |
+| A-172 | 输出到达上限，另测流式返回 | `TRUNCATED`，有上限、结束原因和已收到的字数 |
+| A-173 | 超时，另测通道返回 400、断线、返回格式不对 | 分别为 `TIMEOUT`、`HTTP_400`、网络错误代码、`INVALID_RESPONSE`。原来的报错原样交给上层 |
+| A-174 | 通道在报错里带回密钥 | 记录里的密钥已替换，最多 300 字 |
+| A-175 | 数据库写不进去，或表还没建 | 调用照常返回，日志留一行，不含提示词和回复 |
+| A-176 | 提示词和回复里放入特定句子，查整行记录 | 任何字段都没有这句话 |
+| A-177 | 拆分镜第 6 场写不完，切小后完成，其中一段没通过核对 | 每次请求各一行，`unit` 写明集、场和段，都带剧本编号。没通过的那次 `status` 为 `OK`，`rejected` 有代码 |
+| A-178 | 两个作品同时调用 | 各自的任务和剧本编号不串 |
+
 #### A-129 独立读演失败与正文审核分流（2026-12-31）
 
 正文审核通过后，短剧正文还会分别进行声音和画面读演。读演模型的返回只用于对应的后续核验，不能覆盖已经保存的正文审核。读演引用应在模型提示中明确长度上限，服务端再次截取到校验上限内并核对本版正文和读演材料。读演返回无效时，保留正文及主审核报告，提示“独立读演未返回有效报告”，给出重新审核入口，按当前审读流程重试，不能显示为“正文审核报告无效”，也不能重复保存或重审正文。
@@ -2926,6 +2991,7 @@ Next.js 16 网页加三个常驻进程，共用一个 PostgreSQL 和一份 `.env
 | `WritingReview` | 每一次审核报告，绑定版本和上游 |
 | `WritingJob` | 一个写作任务。`snapshot` 存任务参数和停下原因 |
 | `WritingAttempt` | 每一次模型调用的回执：状态、错误类型、返回内容 |
+| `ModelCall` | 每次文字、看图和联网搜索请求的用途、模型、上限、字数、结束原因和耗时，不含内容，保留 90 天 |
 | `WritingReference`、`WritingSkill`、`WritingAuthor`、`WritingTagTemplate` | 参考资料、个人技能、作者风格、标签模板 |
 | `WritingHandoff` | 剧本交给分镜的记录 |
 | `WritingWorker` | 剧本后台的心跳 |
@@ -3129,6 +3195,23 @@ SELECT a."createdAt", a.number, a.status, a."errorCode", a.model,
 FROM "WritingAttempt" a JOIN "WritingJob" j ON j.id = a."jobId"
 WHERE j."workspaceId" = '剧本编号' ORDER BY a."createdAt" DESC LIMIT 20;
 
+-- 一部剧本最近的全部文字模型调用，包括对话和拆分镜
+SELECT "createdAt", purpose, unit, model, status, "finishReason", "maxTokens",
+       "inputChars", "outputChars", "outputTokens", "durationMs",
+       "errorCode", "errorDetail", rejected, "taskKind", "taskId"
+FROM "ModelCall" WHERE "workspaceId" = '剧本编号'
+ORDER BY "createdAt" DESC LIMIT 50;
+
+-- 最近 7 天哪一步最常出问题
+SELECT purpose, model, count(*) AS calls,
+       count(*) FILTER (WHERE status = 'TRUNCATED') AS truncated,
+       count(*) FILTER (WHERE status = 'TIMEOUT') AS timeout,
+       count(*) FILTER (WHERE status = 'FAILED') AS failed,
+       count(*) FILTER (WHERE rejected IS NOT NULL) AS rejected,
+       count(*) FILTER (WHERE status = 'RUNNING' AND "createdAt" < now() - interval '30 minutes') AS interrupted
+FROM "ModelCall" WHERE "createdAt" > now() - interval '7 days'
+GROUP BY 1, 2 ORDER BY calls DESC;
+
 -- 最近 30 天停下的原因排行
 SELECT snapshot->'stop'->>'code' AS code, snapshot->'stop'->>'stage' AS stage, count(*)
 FROM "WritingJob"
@@ -3140,6 +3223,8 @@ GROUP BY 1, 2 ORDER BY 3 DESC;
 |---|---|
 | 一直排队不动 | 剧本后台有没有运行，`SCREENPLAY_WRITING_ENABLED` 是不是 `"true"`，`WritingWorker` 的心跳是不是最近一分钟 |
 | “达到输出上限” | 回执里的 `requestedMaxTokens`。数字很小，是代码里有小上限。等于 24000，才是真的太长。`retryBlocked` 有值说明重试被挡住 |
+| 拆分镜、对话或资产核对失败 | 用剧本编号查 `ModelCall`。没有剧本编号时，用 `userId` 加时间查。一行都没有，说明在调用模型之前就停了，看网页日志 |
+| “正文主审核或版本已变化” | 网页日志里的 `readthrough_retry_conflict`，`reasons` 写明哪一项对不上 |
 | “等待超时”“结果未知” | 去模型通道核对用量。确认没有返回再允许重试 |
 | 页面规则和后台表现不一致 | 两个进程不是同一次构建。重新构建并一起重启 |
 | 刚改完又说稿件过时 | 上游内容变了。看是哪份稿的 `updatedAt` 最新 |

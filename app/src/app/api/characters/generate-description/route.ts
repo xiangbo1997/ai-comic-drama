@@ -119,6 +119,7 @@ export async function POST(request: NextRequest) {
     const description = await chatCompletion(messages, {
       config: llmConfig || undefined,
       temperature: 0.8,
+      purpose: "character_describe",
       maxTokens: 200,
     });
 

@@ -1,3 +1,4 @@
+import { withModelCallContext } from "@/services/ai/model-call";
 import { screenplayStoryboardReferences } from "@/services/screenplay/storyboard-references";
 import { latest, lockWorkspace, checkDocument } from "./versions";
 import { buildTimedEpisode, type TimedEpisode } from "@/lib/timed-storyboard";
@@ -424,7 +425,7 @@ export async function startDirection(
     return { id: task.existing.id };
   }
   const taskId = task.created.id;
-  const run = async () => {
+  const direct = async () => {
     try {
       if (split) {
         const link = document.screenplay;
@@ -546,6 +547,7 @@ export async function startDirection(
           {
             config,
             temperature: 0.4,
+            purpose: "storyboard_page",
             maxTokens: comicDirector
               ? Math.min(22_000, Math.max(4500, 2100 + sourceUnitCount * 520))
               : planning
@@ -676,5 +678,16 @@ export async function startDirection(
       );
     }
   };
+  const run = () =>
+    withModelCallContext(
+      {
+        userId,
+        taskKind: "storyboard_page",
+        taskId,
+        workspaceId: document.screenplay?.workspaceId,
+        unit: `第 ${board.episodeId} 集`,
+      },
+      direct
+    );
   return { id: taskId, run };
 }

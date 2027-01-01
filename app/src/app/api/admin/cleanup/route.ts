@@ -32,6 +32,7 @@ import { resolveAdmin, type AdminUser } from "@/lib/admin";
 import { writeAuditLog, requestIp } from "@/lib/admin-audit";
 import { expireSubscriptions } from "@/lib/subscription";
 import { createLogger } from "@/lib/logger";
+import { MODEL_CALL_RETENTION_MS } from "@/services/ai/model-call";
 import { recycleStaleGenerationTask } from "@/services/generation/jobs/recycle";
 import { pruneSceneAttempts } from "@/lib/cleanup/attempt-retention";
 
@@ -101,6 +102,16 @@ export async function POST(request: NextRequest) {
       }),
     ]);
 
+    // 模型调用记录只供排查，到期删除。失败不影响其余清理。
+    const deletedModelCalls = await prisma.modelCall
+      .deleteMany({
+        where: { createdAt: { lt: new Date(now - MODEL_CALL_RETENTION_MS) } },
+      })
+      .catch((err: unknown) => {
+        log.error("Model call pruning failed:", err);
+        return null;
+      });
+
     // ② 过期未支付订单置 EXPIRED
     const expiredOrders = await prisma.order.updateMany({
       where: { status: "PENDING", createdAt: { lt: orderCutoff } },
@@ -149,6 +160,7 @@ export async function POST(request: NextRequest) {
     const summary = {
       deletedTasks,
       deletedWorkflows: deletedWorkflows.count,
+      deletedModelCalls: deletedModelCalls?.count ?? 0,
       expiredOrders: expiredOrders.count,
       expiredSubscriptions,
       recycledZombieTasks,

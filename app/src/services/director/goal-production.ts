@@ -1,3 +1,4 @@
+import { withModelCallContext } from "@/services/ai/model-call";
 import type { CreationRun } from "@/lib/creation-agent";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
@@ -933,27 +934,40 @@ async function repairBoard(
       sessionId: "goal:" + item.goal.id,
       requestId: `director-goal:${item.goal.id}:board:${source.boardId}`,
     };
-    const { candidate } = await generateRevision(
-      thread,
-      run,
-      { episode: source.episode, repair: "director_continuity" },
-      async () => {
-        throw Error("这一步只补导演字段。");
+    const { candidate } = await withModelCallContext(
+      {
+        userId: item.userId,
+        taskKind: "director",
+        taskId: item.goal.id,
+        runId: run.id,
+        workspaceId: run.writingWorkspaceId,
+        unit: `第 ${source.episode} 集`,
       },
-      source.boardId,
-      async (_shots, _scene, _issues, continuity) => {
-        if (!continuity) throw Error("当前分镜缺少起止状态，请重新拆分镜。");
-        return completeCreationText(
-          [
-            { role: "system", content: continuity.policy },
-            { role: "user", content: continuity.content },
-          ],
-          config,
-          "normal",
-          undefined,
-          continuity.schema
-        );
-      }
+      () =>
+        generateRevision(
+          thread,
+          run,
+          { episode: source.episode, repair: "director_continuity" },
+          async () => {
+            throw Error("这一步只补导演字段。");
+          },
+          source.boardId,
+          async (_shots, _scene, _issues, continuity) => {
+            if (!continuity)
+              throw Error("当前分镜缺少起止状态，请重新拆分镜。");
+            return completeCreationText(
+              [
+                { role: "system", content: continuity.policy },
+                { role: "user", content: continuity.content },
+              ],
+              config,
+              "normal",
+              undefined,
+              continuity.schema,
+              "storyboard_repair"
+            );
+          }
+        )
     );
     if (!candidate) throw Error("修复稿没有保存。");
     await resolveCandidate(thread, run, candidate.id, "adopt");

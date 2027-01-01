@@ -186,6 +186,7 @@ export class DramaScriptAgent implements Agent<
         restart = false;
         const response = await chatCompletion(messages, {
           temperature: llmParams.temperature,
+          purpose: "drama_script",
           maxTokens,
           ...(attempt > 1 && { disableRetries: true }),
           config: ctx.config.llm,

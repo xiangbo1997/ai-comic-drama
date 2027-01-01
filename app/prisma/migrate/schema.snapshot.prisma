@@ -1492,3 +1492,48 @@ model JimengCanvasLink {
   @@unique([userId, projectId])
   @@index([userId, sourceKey])
 }
+
+/// 每次文字、看图和联网搜索请求的运行记录。只存元数据，不存提示词、正文和回复。
+/// 只用于排查和统计，不能据此重试或判断扣费。没有外键，任务或作品删除后仍可查。
+model ModelCall {
+  id              String   @id @default(cuid())
+  userId          String?
+  /// 用途代码，例如 storyboard_part、writing_review
+  purpose         String
+  /// 集、场、段的编号，或写作步骤
+  unit            String?
+  /// conversation、writing、storyboard_page 等，决定 taskId 指向哪张表
+  taskKind        String?
+  taskId          String?
+  workspaceId     String?
+  runId           String?
+  projectId       String?
+  configId        String?
+  protocol        String
+  model           String
+  maxTokens       Int?
+  timeoutMs       Int?
+  /// RUNNING、OK、TRUNCATED、TIMEOUT、FAILED
+  status          String   @default("RUNNING")
+  finishReason    String?
+  inputChars      Int
+  outputChars     Int?
+  /// 通道没有返回用量时留空，不估算
+  inputTokens     Int?
+  outputTokens    Int?
+  reasoningTokens Int?
+  requestId       String?
+  errorCode       String?
+  httpStatus      Int?
+  /// 仅 HTTP 错误保存，已替换密钥，最多 300 字
+  errorDetail     String?
+  /// 返回完整但内容没通过核对的原因代码
+  rejected        String?
+  durationMs      Int?
+  createdAt       DateTime @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([userId, createdAt])
+  @@index([taskId])
+  @@index([createdAt])
+}

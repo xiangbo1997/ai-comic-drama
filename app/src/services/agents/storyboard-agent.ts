@@ -147,6 +147,7 @@ export class StoryboardAgent implements Agent<
           ],
           {
             temperature: storyboardParams.temperature,
+            purpose: "workflow_storyboard",
             maxTokens: storyboardParams.maxTokens,
             config: ctx.config.llm,
             timeoutMs: LONG_FORM_LLM_TIMEOUT_MS,

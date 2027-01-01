@@ -10,6 +10,7 @@ import type {
   VideoGenerationOptions,
   TTSOptions,
 } from "@/types";
+import type { ModelCallMeta } from "@/services/ai/model-call";
 
 /**
  * Provider 请求级选项：承载跨全部 provider 的传输层控制参数。
@@ -37,6 +38,8 @@ export interface LLMProvider {
       disableRetries?: boolean;
       stream?: boolean;
       jsonResponse?: LLMOptions["jsonResponse"];
+      /** 上报结束原因、用量等元数据，只用于运行记录。 */
+      onMeta?: (meta: ModelCallMeta) => void;
     }
   ): Promise<string>;
 }

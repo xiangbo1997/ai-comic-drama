@@ -118,6 +118,7 @@ export class CharacterBibleAgent implements Agent<
           ],
           {
             temperature: mainParams.temperature,
+            purpose: "character_bible",
             maxTokens: mainParams.maxTokens,
             config: ctx.config.llm,
           }
@@ -222,6 +223,7 @@ export class CharacterBibleAgent implements Agent<
           ],
           {
             temperature: compactParams.temperature,
+            purpose: "character_bible",
             maxTokens: compactParams.maxTokens,
             config: ctx.config.llm,
           }

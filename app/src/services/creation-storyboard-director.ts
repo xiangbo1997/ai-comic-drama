@@ -1,3 +1,7 @@
+import {
+  withModelCallContext,
+  type RejectModelCall,
+} from "@/services/ai/model-call";
 import { projectSkills } from "./screenplay/skill-selection";
 import {
   directorContext,
@@ -621,6 +625,7 @@ async function requestPart(
       await announce(chars);
     };
     let response: string;
+    let reject: RejectModelCall | undefined;
     try {
       response = await chatCompletion(
         [
@@ -638,6 +643,11 @@ async function requestPart(
         {
           config,
           model: config.model,
+          purpose: "storyboard_part",
+          unit: label,
+          onRecord: (record) => {
+            reject = record;
+          },
           maxTokens: limit,
           timeoutMs: 8 * 60_000,
           stream: openAI,
@@ -706,6 +716,7 @@ async function requestPart(
     } catch (error) {
       if (!(error instanceof PlanProblem)) throw error;
       event.outcome = "rejected";
+      reject?.(error.field ? "PLAN:" + error.field : "PLAN");
       event.field = error.field;
       event.reason = error.message;
       if (attempt === 2)
@@ -1056,18 +1067,22 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
           }
         } else
           try {
-            checked = await requestPart(
-              config,
-              system,
-              protocol.strict,
-              input,
-              count,
-              request,
-              partsChecked,
-              trace,
-              shots.length,
-              validate,
-              sized
+            checked = await withModelCallContext(
+              { userId, workspaceId: run.writingWorkspaceId },
+              () =>
+                requestPart(
+                  config,
+                  system,
+                  protocol.strict,
+                  input,
+                  count,
+                  request,
+                  partsChecked,
+                  trace,
+                  shots.length,
+                  validate,
+                  sized
+                )
             );
           } catch (error) {
             if (!(error instanceof PartTooLong)) throw error;

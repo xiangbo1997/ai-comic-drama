@@ -67,7 +67,8 @@ export async function completeCreationText(
   config: AIServiceConfig,
   depth: Depth,
   beforeAttempt?: () => Promise<void>,
-  schema?: Record<string, unknown>
+  schema?: Record<string, unknown>,
+  purpose = "creation_text"
 ) {
   const options = {
     config,
@@ -76,6 +77,7 @@ export async function completeCreationText(
     timeoutMs: budgets[depth].timeoutMs,
     stream: config.protocol === "openai",
     redactObservability: true,
+    purpose,
     ...(schema &&
       config.protocol === "openai" && {
         jsonResponse:

@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
     input?: unknown;
   }>,
   raw: vi.fn(),
+  calls: vi.fn(),
   remove: vi.fn(),
   admin: vi.fn(),
   transaction: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock("@/lib/prisma", () => ({
       deleteMany: vi.fn(async () => ({ count: 0 })),
       updateMany: vi.fn(async () => ({ count: 0 })),
     },
+    modelCall: { deleteMany: m.calls },
     order: { updateMany: vi.fn(async () => ({ count: 0 })) },
     subscription: { updateMany: vi.fn(async () => ({ count: 0 })) },
   },
@@ -61,6 +63,7 @@ beforeEach(() => {
   m.admin.mockResolvedValue({ id: "admin" });
   m.rows = [];
   m.zombies = [];
+  m.calls.mockResolvedValue({ count: 0 });
   m.transaction.mockImplementation(async (queries: Promise<unknown>[]) =>
     Promise.all(queries)
   );
@@ -202,5 +205,19 @@ describe("历史清理保留持久制作证据", () => {
     expect((await run()).status).toBe(404);
     expect(m.raw).not.toHaveBeenCalled();
     expect(m.remove).not.toHaveBeenCalled();
+  });
+
+  it("模型调用记录只删 90 天前的，删除失败不影响其余清理", async () => {
+    m.calls.mockResolvedValueOnce({ count: 3 });
+    expect((await (await run()).json()).deletedModelCalls).toBe(3);
+    const before = m.calls.mock.calls[0][0].where.createdAt.lt.getTime();
+    expect(Math.round((Date.now() - before) / 86_400_000)).toBe(90);
+    m.calls.mockRejectedValueOnce(new Error("relation does not exist"));
+    const response = await run();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      deletedModelCalls: 0,
+      expiredOrders: 0,
+    });
   });
 });

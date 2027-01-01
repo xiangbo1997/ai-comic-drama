@@ -338,6 +338,7 @@ async function runOneVote(
     images: [{ url: args.referenceUrl }, { url: args.generatedUrl }],
     config: args.llmConfig,
     temperature: 0,
+    purpose: "face_check",
     maxTokens: 600,
   });
 

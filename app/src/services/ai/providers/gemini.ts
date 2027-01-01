@@ -42,7 +42,23 @@ export const geminiLLM: LLMProvider = {
       options.disableRetries ? "none" : "standard"
     );
 
+    options.onMeta?.({ responded: true });
     const data = await response.json();
+    const { candidates, usageMetadata } = (data ?? {}) as {
+      candidates?: Array<{ finishReason?: string | null }>;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        thoughtsTokenCount?: number;
+      };
+    };
+    const finishReason = candidates?.[0]?.finishReason;
+    options.onMeta?.({
+      finishReason,
+      inputTokens: usageMetadata?.promptTokenCount,
+      outputTokens: usageMetadata?.candidatesTokenCount,
+      reasoningTokens: usageMetadata?.thoughtsTokenCount,
+    });
     // 安全取值：Gemini 命中 SAFETY/RECITATION 阻断时 candidates 常为空或缺 parts，
     // 四层裸下标必崩；pluckPath 在缺失处给可读错误（含 finishReason 片段）
     const text = pluckPath<string>(
@@ -53,9 +69,6 @@ export const geminiLLM: LLMProvider = {
 
     // 截断检测：Gemini 的对应信号是 finishReason==="MAX_TOKENS"（语义同 OpenAI
     // 的 "length"）。见 errors.ts 说明——不抛错则上层会拿半截 JSON 原样重试。
-    const finishReason = (
-      data as { candidates?: Array<{ finishReason?: string | null }> }
-    )?.candidates?.[0]?.finishReason;
     if (finishReason === "MAX_TOKENS") {
       throw new TruncatedOutputError({
         finishReason,

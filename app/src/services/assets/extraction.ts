@@ -124,6 +124,7 @@ export function requestAssetExtraction(
       disableRetries: true,
       redactObservability: true,
       temperature: 0.1,
+      purpose: "asset_extraction",
       maxTokens: 12000,
       timeoutMs: 300_000,
     }

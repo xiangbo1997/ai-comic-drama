@@ -31,6 +31,7 @@ export async function parseScript(
     ],
     {
       temperature: 0.3,
+      purpose: "script_parse",
       maxTokens: 8192,
       config,
       timeoutMs: LONG_FORM_LLM_TIMEOUT_MS,

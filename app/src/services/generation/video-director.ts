@@ -359,6 +359,7 @@ export async function directVideoScene(
       {
         config: llmConfig,
         temperature: DIRECTOR_TEMPERATURE,
+        purpose: "video_direction",
         maxTokens: DIRECTOR_MAX_TOKENS,
       }
     );

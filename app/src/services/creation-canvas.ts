@@ -107,7 +107,9 @@ export async function composeCanvasDraft(
     ],
     config,
     "analysis",
-    renew
+    renew,
+    undefined,
+    "canvas_script"
   );
   let value: unknown;
   try {

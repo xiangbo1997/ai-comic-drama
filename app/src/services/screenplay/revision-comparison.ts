@@ -106,6 +106,7 @@ export async function compareRevision(
         {
           config,
           temperature: 0.1,
+          purpose: "revision_comparison",
           maxTokens: capTokens(config, maxTokens),
           timeoutMs,
           disableRetries: true,

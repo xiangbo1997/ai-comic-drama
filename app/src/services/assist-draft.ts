@@ -63,6 +63,7 @@ export async function runStructuredDraft<T>(
         {
           config: config || undefined,
           temperature,
+          purpose: "assist_draft",
           maxTokens,
         }
       );

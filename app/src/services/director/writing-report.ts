@@ -1,3 +1,4 @@
+import { withModelCallContext } from "@/services/ai/model-call";
 import { screenplayScenes } from "@/lib/screenplay/scenes";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -33,7 +34,13 @@ export async function readFinishedScript(
   return (await readFinishedReport(userId, draft)).text;
 }
 
-async function readFinishedReport(userId: string, draft: WritingSnapshot) {
+function readFinishedReport(userId: string, draft: WritingSnapshot) {
+  return withModelCallContext({ userId, workspaceId: draft.id }, () =>
+    writeFinishedReport(userId, draft)
+  );
+}
+
+async function writeFinishedReport(userId: string, draft: WritingSnapshot) {
   const config = await getUserLLMConfig(
     userId,
     draft.settings.configId,
@@ -84,6 +91,7 @@ async function readFinishedReport(userId: string, draft: WritingSnapshot) {
           {
             config,
             model: config.model,
+            purpose: "writing_report",
             maxTokens: capTokens(config, 4000),
             timeoutMs: Math.min(40000, remaining / 2),
             disableRetries: true,

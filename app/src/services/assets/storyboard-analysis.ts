@@ -1,3 +1,7 @@
+import {
+  noteModelCallContext,
+  withModelCallContext,
+} from "@/services/ai/model-call";
 import { readEpisodeSource, SourceConflict } from "./episode-source";
 import { judgeEpisode } from "./episode-list";
 import { judgmentPolicy } from "./episode-evidence";
@@ -414,7 +418,13 @@ async function enqueue(
   });
 }
 
-export async function runOneStoryboardAnalysis() {
+export function runOneStoryboardAnalysis() {
+  return withModelCallContext({ taskKind: "storyboard_assets" }, () =>
+    runNextAnalysis()
+  );
+}
+
+async function runNextAnalysis() {
   const task = await prisma.generationTask.findFirst({
     where: {
       id: { startsWith: prefix },
@@ -430,6 +440,12 @@ export async function runOneStoryboardAnalysis() {
   });
   if (!claimed.count) return false;
   const input = inputOf(task);
+  noteModelCallContext({
+    userId: input.userId,
+    taskId: task.id,
+    projectId: task.projectId ?? undefined,
+    workspaceId: input.shared?.workspaceId,
+  });
   let submitted = false;
   let raw: string | undefined;
   let error = "文字模型配置已变化，请重新选择模型。";
@@ -490,6 +506,7 @@ export async function runOneStoryboardAnalysis() {
           temperature: 0.1,
           disableRetries: true,
           redactObservability: true,
+          purpose: "storyboard_assets",
           maxTokens: 12000,
           timeoutMs: timeout,
         }

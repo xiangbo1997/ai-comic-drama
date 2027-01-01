@@ -1,3 +1,4 @@
+import { withModelCallContext } from "@/services/ai/model-call";
 import { delegate } from "./tools/delegate";
 import { deliverWritingReport } from "./writing-report";
 import { z } from "zod";
@@ -181,6 +182,7 @@ async function prepare(
     {
       config,
       model: config.model,
+      purpose: retention ? "director_retention" : "director_plan",
       maxTokens: retention ? 1000 : 8192,
       timeoutMs: 85000,
       disableRetries: true,
@@ -214,7 +216,17 @@ export async function wakeDirector() {
     : undefined;
   const draft =
     job && run && snapshot
-      ? await prepare(userId, run, job, snapshot).catch(() => null)
+      ? await withModelCallContext(
+          {
+            userId,
+            taskKind: "director",
+            taskId: id,
+            runId: run.id,
+            workspaceId: snapshot.w?.id,
+            unit: `第 ${job.episode} 集`,
+          },
+          () => prepare(userId, run, job, snapshot)
+        ).catch(() => null)
       : undefined;
   await prisma.$transaction(async (db) => {
     const current = snapshot?.w

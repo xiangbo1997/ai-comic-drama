@@ -104,7 +104,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
               content: buildLabelPrompt(unlabeled as LabelScene[]),
             },
           ],
-          { config: llmConfig, temperature: 0.3, maxTokens: 2048 }
+          {
+            config: llmConfig,
+            temperature: 0.3,
+            purpose: "location_describe",
+            maxTokens: 2048,
+          }
         );
 
         let labels;
@@ -175,7 +180,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           { role: "system", content: DESCRIBE_SYSTEM },
           { role: "user", content: buildDescribePrompt(targets) },
         ],
-        { config: llmConfig, temperature: 0.4, maxTokens: 2048 }
+        {
+          config: llmConfig,
+          temperature: 0.4,
+          purpose: "location_describe",
+          maxTokens: 2048,
+        }
       );
 
       let descriptions;

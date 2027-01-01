@@ -105,7 +105,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         { role: "system", content: LINK_SUGGEST_SYSTEM },
         { role: "user", content: buildLinkSuggestPrompt(candidates) },
       ],
-      { config: llmConfig, temperature: 0.3, maxTokens: 1024 }
+      {
+        config: llmConfig,
+        temperature: 0.3,
+        purpose: "suggest_links",
+        maxTokens: 1024,
+      }
     );
 
     let suggestions;

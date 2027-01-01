@@ -2745,6 +2745,7 @@ export async function generateReadthrough(
       {
         config,
         temperature: 0.1,
+        purpose: "readthrough_" + check.channel,
         maxTokens: capTokens(config, 8000),
         timeoutMs: 300_000,
         disableRetries: true,
@@ -3051,6 +3052,7 @@ export async function generateWritingArtifact(
     input[0].content += "\n" + retryInstruction[ctx.outputRetry];
   const response = await chatCompletion(input, {
     config,
+    purpose: isReview ? "writing_review" : "writing_draft",
     temperature: isReview
       ? 0.1
       : isSkeletonRevision(ctx) || isRequirementsSuggestion(ctx)

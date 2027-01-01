@@ -22,6 +22,11 @@
 import type { AIServiceConfig } from "@/types";
 import { trimUrl } from "./providers/base";
 import { assertSafeUrl } from "@/lib/url-guard";
+import {
+  openAIUsage,
+  recordModelCall,
+  type ModelCallMeta,
+} from "@/services/ai/model-call";
 
 /** 单张图的可消费形态：data URL 或 http(s) 外链 */
 export interface VisionImage {
@@ -67,7 +72,10 @@ export interface VisionChatArgs {
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
+  /** 运行记录里的用途代码 */
+  purpose?: string;
 }
+type Report = (meta: ModelCallMeta) => void;
 
 /** 拆解 data URL → { mime, base64 }；非 data URL 返回 null */
 function parseDataUrl(url: string): { mime: string; base64: string } | null {
@@ -103,20 +111,34 @@ async function toInlineBase64(
  * 三协议均支持；不支持的协议抛错（调用方降级并记录原因）。
  */
 export async function visionChat(args: VisionChatArgs): Promise<string> {
-  const protocol = args.config.protocol || "openai";
-  switch (protocol) {
-    case "claude":
-      return claudeVisionChat(args);
-    case "gemini":
-      return geminiVisionChat(args);
-    default:
-      // openai / proxy-unified / grok / siliconflow 等 OpenAI 兼容端点
-      return openaiVisionChat(args);
-  }
+  return recordModelCall(
+    {
+      purpose: args.purpose ?? "vision",
+      config: args.config,
+      model: args.config.model,
+      maxTokens: args.maxTokens ?? 600,
+      inputChars: args.system.length + args.text.length,
+    },
+    (report) => {
+      switch (args.config.protocol || "openai") {
+        case "claude":
+          return claudeVisionChat(args, report);
+        case "gemini":
+          return geminiVisionChat(args, report);
+        default:
+          // openai / proxy-unified / grok / siliconflow 等 OpenAI 兼容端点
+          return openaiVisionChat(args, report);
+      }
+    },
+    (answer) => answer
+  );
 }
 
 /** OpenAI 兼容：content parts + image_url（data URL 与外链均可直传） */
-async function openaiVisionChat(args: VisionChatArgs): Promise<string> {
+async function openaiVisionChat(
+  args: VisionChatArgs,
+  report: Report
+): Promise<string> {
   const baseUrl = trimUrl(args.config.baseUrl);
   const endpoint = `${baseUrl}/chat/completions`;
   // 视觉判别对细节识别要求高，未显式配置时默认 gpt-4o
@@ -152,14 +174,26 @@ async function openaiVisionChat(args: VisionChatArgs): Promise<string> {
   if (!res.ok) {
     throw new Error(`视觉校验 LLM HTTP ${res.status}`);
   }
+  report({ responded: true });
   const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{
+      message?: { content?: string };
+      finish_reason?: string | null;
+    }>;
+    usage?: unknown;
   };
+  report({
+    ...openAIUsage(data.usage),
+    finishReason: data.choices?.[0]?.finish_reason,
+  });
   return data.choices?.[0]?.message?.content ?? "";
 }
 
 /** Claude Messages API：image source 必须是 base64（不收外链 URL） */
-async function claudeVisionChat(args: VisionChatArgs): Promise<string> {
+async function claudeVisionChat(
+  args: VisionChatArgs,
+  report: Report
+): Promise<string> {
   const baseUrl =
     trimUrl(args.config.baseUrl) || "https://api.anthropic.com/v1";
   const model = args.config.model || "claude-sonnet-5";
@@ -203,14 +237,21 @@ async function claudeVisionChat(args: VisionChatArgs): Promise<string> {
   if (!res.ok) {
     throw new Error(`视觉校验 Claude HTTP ${res.status}`);
   }
+  report({ responded: true });
   const data = (await res.json()) as {
     content?: Array<{ text?: string }>;
+    stop_reason?: string | null;
+    usage?: unknown;
   };
+  report({ ...openAIUsage(data.usage), finishReason: data.stop_reason });
   return data.content?.[0]?.text ?? "";
 }
 
 /** Gemini generateContent：parts 内联 inline_data（base64） */
-async function geminiVisionChat(args: VisionChatArgs): Promise<string> {
+async function geminiVisionChat(
+  args: VisionChatArgs,
+  report: Report
+): Promise<string> {
   const baseUrl =
     trimUrl(args.config.baseUrl) ||
     "https://generativelanguage.googleapis.com/v1beta";
@@ -248,8 +289,21 @@ async function geminiVisionChat(args: VisionChatArgs): Promise<string> {
   if (!res.ok) {
     throw new Error(`视觉校验 Gemini HTTP ${res.status}`);
   }
+  report({ responded: true });
   const data = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+      finishReason?: string | null;
+    }>;
+    usageMetadata?: {
+      promptTokenCount?: number;
+      candidatesTokenCount?: number;
+    };
   };
+  report({
+    finishReason: data.candidates?.[0]?.finishReason,
+    inputTokens: data.usageMetadata?.promptTokenCount,
+    outputTokens: data.usageMetadata?.candidatesTokenCount,
+  });
   return data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
 }

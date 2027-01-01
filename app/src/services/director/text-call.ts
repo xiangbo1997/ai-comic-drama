@@ -1,3 +1,4 @@
+import type { RejectModelCall } from "@/services/ai/model-call";
 import { createLogger } from "@/lib/logger";
 import type { AIServiceConfig, LLMMessage } from "@/types";
 import { getUserLLMConfig } from "@/lib/ai-config";
@@ -119,6 +120,7 @@ async function alternate(
         config: backup,
         model: backup.model,
         stream: backup.protocol === "openai",
+        purpose: "backup_probe",
         maxTokens: capTokens(backup, 1024),
         timeoutMs: Math.min(10000, until - Date.now() - 500),
         disableRetries: true,
@@ -227,6 +229,7 @@ export async function directorText<T>(
       attempt,
       maxTokens,
     };
+    let reject: RejectModelCall | undefined;
     try {
       const raw = await chatCompletion(
         correction
@@ -243,6 +246,10 @@ export async function directorText<T>(
         {
           config,
           model: config.model,
+          purpose: "director_" + stage,
+          onRecord: (record) => {
+            reject = record;
+          },
           maxTokens,
           ...(stage === "assets" && { temperature: 0.1 }),
           timeoutMs: Math.max(1, Math.min(timeout, until - Date.now() - 200)),
@@ -264,6 +271,8 @@ export async function directorText<T>(
       return result;
     } catch (err) {
       failure = textFailure(err);
+      // 模型没有返回时拿不到 reject，只有答复没通过核对才会补记。
+      reject?.([failure.reason, ...failure.fields].join(":"));
       log.warn("文字调用未完成", {
         ...trace,
         ms: Date.now() - started,

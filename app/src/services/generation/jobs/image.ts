@@ -562,7 +562,12 @@ export async function submitImageJob(
                   },
                   { role: "user", content: analysisPrompt },
                 ],
-                { config: llmConfig, temperature: 0.3, maxTokens: 1024 }
+                {
+                  config: llmConfig,
+                  temperature: 0.3,
+                  purpose: "scene_analysis",
+                  maxTokens: 1024,
+                }
               );
               // 仅成功拿到响应后写缓存（下方 parse 失败会抛，进 catch 降级）
               void setAnalysisCache(analysisCacheKey, analysisResponse);

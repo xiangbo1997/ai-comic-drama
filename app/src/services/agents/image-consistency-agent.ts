@@ -265,6 +265,7 @@ export class ImageConsistencyAgent implements Agent<
         ],
         {
           temperature: 0.3,
+          purpose: "image_consistency",
           maxTokens: 1024,
           config: ctx.config.llm,
         }

@@ -84,6 +84,7 @@ async function researchKeywords(
       {
         config,
         redactObservability: true,
+        purpose: "research_query",
         maxTokens: capTokens(config, 1000),
         timeoutMs: 150_000,
         disableRetries: true,
@@ -328,6 +329,7 @@ async function recommendDirections(
       config,
       temperature: 0.4,
       redactObservability: true,
+      purpose: "creative_directions",
       maxTokens: capTokens(config, 8000),
       timeoutMs: 180_000,
       disableRetries: true,

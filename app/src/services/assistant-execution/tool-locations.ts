@@ -292,6 +292,7 @@ async function prepareLocations(
       {
         config: await loadConfig(),
         temperature: 0.3,
+        purpose: "assistant_locations",
         maxTokens: 2048,
         timeoutMs: 75_000,
       }
@@ -389,6 +390,7 @@ async function prepareLocations(
       {
         config: await loadConfig(),
         temperature: 0.3,
+        purpose: "assistant_locations",
         maxTokens: 2048,
         timeoutMs: 75_000,
       }

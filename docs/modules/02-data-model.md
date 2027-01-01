@@ -79,6 +79,7 @@
 | `UserAIConfig` | 用户的密钥、模型、测试结果 |
 | `UserSearchConfig` | 联网搜索配置 |
 | `UserGenerationPreference` | 默认选择和并发偏好 |
+| `ModelCall` | 每次文字、看图和联网搜索请求的运行记录，不含内容，保留 90 天 |
 
 ## 时间分镜与剪辑
 

@@ -198,6 +198,7 @@ export class ScriptParserAgent implements Agent<
         }
         const response = await chatCompletion(messages, {
           temperature: llmParams.temperature,
+          purpose: "script_parse",
           maxTokens: effectiveMaxTokens,
           config: ctx.config.llm,
           timeoutMs: LONG_FORM_LLM_TIMEOUT_MS,
