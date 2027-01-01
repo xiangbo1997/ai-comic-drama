@@ -2,6 +2,7 @@ import {
   noteModelCallContext,
   withModelCallContext,
 } from "@/services/ai/model-call";
+import { discussionBudget } from "@/lib/discussion-history";
 import {
   currentWritingStop,
   writingStopText,
@@ -6110,13 +6111,12 @@ async function runTurn(id: string) {
   }
 }
 
-/** 会话只分开显示，共享同项目的创作资料。按整轮保留，超出预算先省略最早的轮次。 */
+/** 会话只分开显示，共享同项目的创作资料。超出预算先缩短较早的回复，再省略最早的轮次。 */
 async function discussionHistory(
   input: TurnInput,
   firstPage: GenerationTask[]
 ) {
-  let remaining = 48_000;
-  const turns: { question: string; answer: string }[] = [];
+  const budget = discussionBudget(48_000);
   let page = firstPage;
   for (;;) {
     for (const row of page) {
@@ -6133,9 +6133,8 @@ async function discussionHistory(
       ]
         .filter(Boolean)
         .join("\n");
-      remaining -= question.length + answer.length + 32;
-      if (remaining < 0) return { turns: turns.reverse(), truncated: true };
-      turns.push({ question, answer });
+      if (!budget.add({ question, answer }))
+        return { turns: budget.turns(), truncated: true };
     }
     if (page.length < historyPageSize) break;
     const oldest = page[page.length - 1];
@@ -6152,7 +6151,7 @@ async function discussionHistory(
       take: historyPageSize,
     });
   }
-  return { turns: turns.reverse(), truncated: false };
+  return { turns: budget.turns(), truncated: false };
 }
 
 /** 讨论模型只读当前稿和项目对话，回答不会送进指令解析器。 */

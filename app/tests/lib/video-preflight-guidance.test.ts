@@ -66,6 +66,27 @@ describe("videoPreflightGuidance", () => {
     expect(text).toBe("第 1 集可以提交 9 镜视频，等待费用确认。");
   });
 
+  it("写法提醒最多列三条，不改变能否提交的说法", () => {
+    const text = videoPreflightGuidance(1, {
+      blockers: [],
+      summary: {
+        shots: 1,
+        ready: 1,
+        completed: 0,
+        unknown: 0,
+        stale: 0,
+        estimatedCredits: 10,
+      },
+      cards: [
+        { title: "开场", wordingNotes: ["一", "二", "三", "四"] },
+      ] as never,
+    });
+    expect(text).toContain("可以提交 1 镜视频");
+    expect(text).toContain("有 4 条写法提醒，不影响提交");
+    expect(text).toContain("开场：三");
+    expect(text).not.toContain("开场：四");
+  });
+
   it("offers a scoped director repair candidate for a repairable blocker", () => {
     const question = directorRepairQuestion(1, {
       blockers: [

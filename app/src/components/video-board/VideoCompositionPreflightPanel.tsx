@@ -31,6 +31,7 @@ export function VideoCompositionPreflightPanel({
 }) {
   const { summary, sources, blockers } = preflight;
   const cardIds = new Set(cards.map((card) => card.id));
+  const noted = preflight.cards.filter((card) => card.wordingNotes?.length);
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -111,6 +112,42 @@ export function VideoCompositionPreflightPanel({
         <p role="status" className="text-primary">
           已保存的画板通过基础输入预检。
         </p>
+      )}
+      {noted.length > 0 && (
+        <details
+          open
+          className="space-y-2 rounded border border-amber-500/40 bg-amber-500/5 p-3"
+        >
+          <summary className="cursor-pointer font-medium">
+            {noted.length} 张卡有写法提醒，不影响提交
+          </summary>
+          <ul className="mt-2 max-h-64 space-y-2 overflow-auto">
+            {noted.map((card) => (
+              <li
+                key={card.id}
+                className="flex flex-wrap items-start justify-between gap-2"
+              >
+                <div className="min-w-0 flex-1 break-words">
+                  <p>{card.title || "未命名镜头"}</p>
+                  {card.wordingNotes!.map((note) => (
+                    <p key={note} className="text-muted-foreground text-xs">
+                      {note}
+                    </p>
+                  ))}
+                </div>
+                {cardIds.has(card.id) && (
+                  <button
+                    type="button"
+                    className="text-primary min-h-9 underline"
+                    onClick={() => onLocate(card.id)}
+                  >
+                    定位镜头卡
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {preflight.cards
         .filter((card) => card.museV2)
