@@ -30,7 +30,7 @@ interface SceneOption {
  * "none" 为硬切（导出侧用极短淡化近似）。
  */
 const TRANSITION_OPTIONS: { value: TransitionType; label: string }[] = [
-  { value: "none", label: "硬切（无转场）" },
+  { value: "none", label: "直接切，没有转场" },
   { value: "fade", label: "淡入淡出" },
   { value: "fadeblack", label: "黑场过渡" },
   { value: "fadewhite", label: "白场过渡" },
@@ -98,36 +98,34 @@ export function TransitionDialog({
     >
       <DialogContent className="flex max-h-[88vh] max-w-lg flex-col p-0">
         <DialogHeader className="border-border shrink-0 border-b px-5 py-4 text-left">
-          <DialogTitle>转场设置（分镜之间）</DialogTitle>
+          <DialogTitle>转场</DialogTitle>
           <DialogDescription className="sr-only">
-            为相邻分镜之间设置转场类型与时长
+            选择每两段之间怎么接
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex-1 space-y-3 overflow-y-auto p-5">
           {gapCount === 0 ? (
             <p className="text-muted-foreground py-4 text-center text-sm">
-              至少需要 2 个分镜才能设置转场
+              至少要有两段才用得到转场
             </p>
           ) : (
             <>
               <div className="flex items-center justify-between">
                 <p className="text-muted-foreground text-xs">
-                  共 {gapCount} 个衔接，可逐个或一键统一设置
+                  共 {gapCount} 处，一处一处选，或者一次全改
                 </p>
                 <button
                   onClick={applyToAll}
                   className="text-primary hover:bg-secondary rounded px-2 py-1 text-xs transition"
                 >
-                  应用首项到全部
+                  全部用第一处的
                 </button>
               </div>
 
               {/* 漫剧剪辑惯例提示（批2）：硬切为主，闪白留爆点，叠化仅用于时间流逝 */}
               <p className="bg-secondary/40 text-muted-foreground rounded-lg px-3 py-2 text-[11px] leading-relaxed">
-                漫剧节奏建议：硬切为主（干脆利落，不拖沓）· 闪白 /
-                闪黑留给情绪爆点或时空跳切 ·
-                叠化仅用于时间流逝。全片叠化会显得像 PPT。
+                大多数地方直接切最利落。情绪最强的那一下用黑场或白场，淡入淡出留给时间过去了。整集都淡入淡出会拖沓。
               </p>
 
               {transitions.map((t, k) => (
@@ -136,7 +134,7 @@ export function TransitionDialog({
                   className="bg-secondary/40 space-y-2 rounded-lg p-3"
                 >
                   <p className="text-xs font-medium">
-                    镜 #{k + 1} → 镜 #{k + 2}
+                    第 {k + 1} 段接第 {k + 2} 段
                   </p>
 
                   <div className="flex items-center gap-3">
@@ -148,6 +146,8 @@ export function TransitionDialog({
                       onChange={(e) =>
                         updateGap(k, {
                           type: e.target.value as TransitionType,
+                          // 从直接切换过来时没有时长，不补上就看不出转场。
+                          duration: t.duration || 0.3,
                         })
                       }
                       className="bg-card focus:ring-primary min-w-0 flex-1 rounded px-2 py-1.5 text-xs focus:ring-2 focus:outline-none"

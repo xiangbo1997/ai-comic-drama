@@ -80,7 +80,7 @@ export function WatermarkPanel({ value, onChange }: WatermarkPanelProps) {
     <div className="space-y-4">
       {/* 启用开关 */}
       <label className="flex cursor-pointer items-center justify-between">
-        <span className="text-sm font-medium">启用品牌水印</span>
+        <span className="text-sm font-medium">加水印</span>
         <button
           type="button"
           role="switch"
@@ -104,7 +104,7 @@ export function WatermarkPanel({ value, onChange }: WatermarkPanelProps) {
           {/* Logo 上传区 */}
           <div>
             <label className="text-muted-foreground mb-1 block text-sm">
-              品牌 Logo
+              标志图片
             </label>
             <div className="flex items-center gap-3">
               {/* 缩略图预览 */}
@@ -136,7 +136,7 @@ export function WatermarkPanel({ value, onChange }: WatermarkPanelProps) {
                   {uploading ? "上传中..." : "选择图片"}
                 </button>
                 <span className="text-muted-foreground text-xs">
-                  支持 PNG / JPEG，建议透明背景 PNG
+                  支持 PNG 和 JPEG，透明底的 PNG 最好
                 </span>
               </div>
             </div>

@@ -24,6 +24,11 @@ export interface SubtitleFontSpec {
   label: string;
   /** ASS Style Fontname（须与字体文件内部英文 family 名一致，libass 按此匹配） */
   assFontName: string;
+  /**
+   * ASS 的字号量的是行高，网页的字号量的是字身。字号乘上它，成片的字才和预览一样大。
+   * 取自字体文件的 (usWinAscent + usWinDescent) / unitsPerEm。
+   */
+  assLineRatio: number;
   /** 预览端 CSS font-family 值（与 @font-face 声明一致，带回退栈） */
   cssFamily: string;
   /** 预览端 @font-face 的字体文件（public 下的 URL 路径） */
@@ -38,6 +43,7 @@ export const SUBTITLE_FONTS: SubtitleFontSpec[] = [
     id: "source-han-sans",
     label: "思源黑体",
     assFontName: "Source Han Sans CN",
+    assLineRatio: 1.448,
     cssFamily:
       '"Source Han Sans CN", "PingFang SC", "Microsoft YaHei", sans-serif',
     webFile: "/fonts/SourceHanSansCN-Subset.woff2",
@@ -47,6 +53,7 @@ export const SUBTITLE_FONTS: SubtitleFontSpec[] = [
     id: "smiley-sans",
     label: "得意黑",
     assFontName: "Smiley Sans Oblique",
+    assLineRatio: 1.2,
     cssFamily:
       '"Smiley Sans Oblique", "Source Han Sans CN", "PingFang SC", sans-serif',
     webFile: "/fonts/SmileySans-Oblique.woff2",

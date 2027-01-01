@@ -35,6 +35,7 @@ export function ScreenplayDirectorPanel({
   workspaceId,
   assets = false,
   video,
+  edit,
   storyboard,
   script,
   episode,
@@ -55,6 +56,8 @@ export function ScreenplayDirectorPanel({
   assets?: boolean;
   /** 在视频页里用。clip 是正在看的第几段。 */
   video?: { clip?: number; updated: () => void };
+  /** 在剪辑页里用。clip 是剪辑里从头数的第几段。 */
+  edit?: { clip?: number; updated: () => void };
   storyboard?: {
     selection: BoardSelection;
     /** 没发成功时，把上次选中的镜头选回来。 */
@@ -125,7 +128,8 @@ export function ScreenplayDirectorPanel({
     !!chat?.busyElsewhere;
   // 导演做完一件事，页面跟着更新。
   const wasWaiting = useRef(false);
-  const updated = video?.updated;
+  const clips = video ?? edit;
+  const updated = clips?.updated;
   useEffect(() => {
     if (wasWaiting.current && !waiting) updated?.();
     wasWaiting.current = waiting;
@@ -182,6 +186,7 @@ export function ScreenplayDirectorPanel({
         revisionId: storyboard?.revisionId ?? script?.revisionId,
         board: storyboard?.selection,
         clip: video?.clip,
+        cut: edit?.clip,
         dirty,
         dirtyEpisode,
         dirtyScenes,
@@ -219,18 +224,20 @@ export function ScreenplayDirectorPanel({
       setBusy(false);
     }
   };
-  const title = video
-    ? "视频导演"
-    : assets
-      ? "素材导演"
-      : storyboard
-        ? "分镜导演"
-        : "剧本导演";
+  const title = edit
+    ? "剪辑导演"
+    : video
+      ? "视频导演"
+      : assets
+        ? "素材导演"
+        : storyboard
+          ? "分镜导演"
+          : "剧本导演";
   const approval = last?.receipt?.writingApproval;
   const label =
     storyboard?.label ??
-    (video
-      ? [episode && `第 ${episode} 集`, video.clip && `第 ${video.clip} 段`]
+    (clips
+      ? [episode && `第 ${episode} 集`, clips.clip && `第 ${clips.clip} 段`]
           .filter(Boolean)
           .join(" · ")
       : undefined) ??
@@ -307,13 +314,15 @@ export function ScreenplayDirectorPanel({
                 ? "正在读取对话…"
                 : !turns.length && (
                     <p className="text-muted-foreground">
-                      {video
-                        ? "告诉我想怎么拍，比如“先试拍第一段”“第二段让妈妈换那件雨衣”“这一段就用刚拍的”。花积分的事我会先报价。"
-                        : assets
-                          ? "告诉我想改哪个人物、场景或道具，比如“把妈妈改成短发”“儿子换个年轻的声音”“这一集还缺什么图”。"
-                          : storyboard
-                            ? "选择一镜、连续几镜或整场，告诉我想怎么改。也可以直接说场号和镜号。"
-                            : "可以讨论剧情，也可以选中一场，告诉我想怎么改。"}
+                      {edit
+                        ? "告诉我想怎么剪，比如“第三段掐掉最后两秒”“配乐轻一点”“导出成片”。"
+                        : video
+                          ? "告诉我想怎么拍，比如“先试拍第一段”“第二段让妈妈换那件雨衣”“这一段就用刚拍的”。花积分的事我会先报价。"
+                          : assets
+                            ? "告诉我想改哪个人物、场景或道具，比如“把妈妈改成短发”“儿子换个年轻的声音”“这一集还缺什么图”。"
+                            : storyboard
+                              ? "选择一镜、连续几镜或整场，告诉我想怎么改。也可以直接说场号和镜号。"
+                              : "可以讨论剧情，也可以选中一场，告诉我想怎么改。"}
                     </p>
                   )}
               {turns.map((t) => (
@@ -346,7 +355,7 @@ export function ScreenplayDirectorPanel({
                       }}
                     />
                   )}
-                  {(storyboard || assets || video) && (
+                  {(storyboard || assets || clips) && (
                     <div className="flex flex-wrap gap-2">
                       {t.receipt?.suggestions?.map((s) =>
                         "href" in s ? (
@@ -354,7 +363,7 @@ export function ScreenplayDirectorPanel({
                             {s.label}
                           </a>
                         ) : (
-                          (assets || video) &&
+                          (assets || clips) &&
                           t.id === last?.id && (
                             <button
                               key={s.label}

@@ -1,3 +1,4 @@
+import { editPageHref } from "@/lib/edit-page";
 import { isTimedDurationWarning } from "@/lib/timed-storyboard";
 import { stepMessage } from "@/lib/episode-steps";
 import { lengthOptions } from "./storyboard/board-length";
@@ -726,7 +727,7 @@ async function episodeProductionStatus(
     execution?.status === "stopping";
   const projectPath = "/editor/" + encodeURIComponent(projectId);
   const boardPath = "/video-generation/" + encodeURIComponent(projectId);
-  const editPath = projectPath + "/video-edit";
+  const editPath = editPageHref(projectId);
   const scenePending = scenes.length - sceneReady - sceneRunning - sceneFailed;
   const group = "第 " + episode + " 集";
   const suggestions: NonNullable<CreationReceipt["suggestions"]> = [];

@@ -16,8 +16,7 @@ const Board = lazy(async () => ({
     .VideoBoardWorkspace,
 }));
 const Timeline = lazy(async () => ({
-  default: (await import("@/app/(dashboard)/editor/[id]/video-edit/workspace"))
-    .VideoEditWorkspace,
+  default: (await import("@/components/video-edit/EditStudio")).EditStudio,
 }));
 
 export function DirectorScreening({
@@ -105,7 +104,7 @@ export function DirectorScreening({
                   </p>
                 }
               >
-                <Timeline projectId={board.projectId} director />
+                <Timeline projectId={board.projectId} full />
               </Suspense>
             </div>
           )}

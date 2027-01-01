@@ -8,7 +8,13 @@ export type PageActionContext = {
   /** 作者本轮的原话。删除等不能撤回的操作只认原话。 */
   message: string;
   /** 作者正开着哪一集、哪一段。没说第几集时按它来。 */
-  page?: { episode?: number; clip?: number };
+  page?: {
+    episode?: number;
+    /** 视频页的第几段。 */
+    clip?: number;
+    /** 剪辑里从头数的第几段。 */
+    cut?: number;
+  };
 };
 
 /** 一个页面功能交给创作 Agent 用时的说明。界面和 Agent 调用同一个服务。 */
@@ -214,6 +220,96 @@ export const videoActionInputs = {
         "jimeng",
         "download",
         "defaults",
+      ]),
+    })
+    .strict(),
+};
+
+const toggle = z.enum(["on", "off"]);
+const seconds = z.number().min(0).max(3600);
+export const editActionInputs = {
+  check_edit: z.object({ episode: episode.optional() }).strict(),
+  fill_edit: z.object({ episode: episode.optional() }).strict(),
+  edit_clip: z
+    .object({
+      episode: episode.optional(),
+      clip: z.number().int().min(1).max(500).optional(),
+      cutStart: seconds.optional(),
+      cutEnd: seconds.optional(),
+      speed: z.number().min(0.25).max(4).optional(),
+      subtitle: z.string().trim().max(500).optional(),
+      filter: z
+        .enum([
+          "none",
+          "bw",
+          "vivid",
+          "sepia",
+          "cold",
+          "warm",
+          "vignette",
+          "blur",
+          "oldfilm",
+          "sharpen",
+          "vintage",
+          "tealorange",
+          "dreampurple",
+        ])
+        .optional(),
+      moveTo: z.number().int().min(1).max(500).optional(),
+      copy: z.boolean().optional(),
+      remove: z.boolean().optional(),
+    })
+    .strict(),
+  edit_style: z
+    .object({
+      episode: episode.optional(),
+      music: z
+        .enum([
+          "off",
+          "calm",
+          "tension",
+          "upbeat",
+          "suspense",
+          "epic",
+          "sad",
+          "romance",
+        ])
+        .optional(),
+      musicVolume: z
+        .union([z.number().min(0).max(100), z.enum(["lower", "higher"])])
+        .optional(),
+      subtitleSize: z.enum(["small", "normal", "large", "huge"]).optional(),
+      subtitlePosition: z.enum(["top", "middle", "bottom"]).optional(),
+      opening: toggle.optional(),
+      ending: toggle.optional(),
+      grade: z
+        .enum(["off", "warm-nostalgic", "cold-steel", "vivid-anime"])
+        .optional(),
+      transition: z.enum(["none", "fade", "fadeblack", "fadewhite"]).optional(),
+    })
+    .strict(),
+  export_film: z
+    .object({
+      episode: episode.optional(),
+      quality: z.enum(["1080p", "720p", "480p"]).optional(),
+      subtitles: z.boolean().optional(),
+      anyway: z.boolean().optional(),
+    })
+    .strict(),
+  open_edit_tool: z
+    .object({
+      episode: episode.optional(),
+      tool: z.enum([
+        "page",
+        "upload",
+        "bgm",
+        "stickers",
+        "watermark",
+        "cover",
+        "disclosure",
+        "draft",
+        "delivery",
+        "exports",
       ]),
     })
     .strict(),

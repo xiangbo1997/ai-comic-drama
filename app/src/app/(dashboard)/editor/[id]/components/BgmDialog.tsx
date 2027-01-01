@@ -52,9 +52,9 @@ export function BgmDialog({
     >
       <DialogContent className="flex max-h-[85vh] max-w-lg flex-col p-0">
         <DialogHeader className="border-border shrink-0 border-b px-5 py-4 text-left">
-          <DialogTitle>配乐 / 背景音乐（全片统一）</DialogTitle>
+          <DialogTitle>配乐</DialogTitle>
           <DialogDescription className="sr-only">
-            为全片设置统一的背景音乐
+            给整集加背景音乐
           </DialogDescription>
         </DialogHeader>
         <div className="overflow-y-auto p-5">

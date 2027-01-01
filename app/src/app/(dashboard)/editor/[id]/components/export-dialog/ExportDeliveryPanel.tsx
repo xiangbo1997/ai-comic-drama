@@ -7,16 +7,16 @@ import type { VideoExportManifest } from "@/lib/video-export-manifest";
 type ManifestResponse = { manifest: VideoExportManifest };
 
 const STATUS_LABELS: Record<VideoExportManifest["status"], string> = {
-  ready_for_review: "待人工复核",
-  processing: "处理中",
+  ready_for_review: "可以下载",
+  processing: "正在合成",
   failed: "导出失败",
-  blocked: "待处理",
-  stale: "已过期",
-  unbound: "缺少版本绑定",
+  blocked: "还不能下载",
+  stale: "剪辑改过了",
+  unbound: "要重新导出",
 };
 
 function shortHash(value: string | null) {
-  return value ? `${value.slice(0, 12)}…${value.slice(-8)}` : "未生成";
+  return value ? `${value.slice(0, 12)}…${value.slice(-8)}` : "还没有";
 }
 
 function technicalLabel(
@@ -24,8 +24,8 @@ function technicalLabel(
     | NonNullable<VideoExportManifest["verification"]>["technicalStatus"]
     | undefined
 ) {
-  if (status === "passed") return "已通过，仍需人工复核";
-  if (status === "failed") return "未通过";
+  if (status === "passed") return "没问题";
+  if (status === "failed") return "有问题";
   return "待检查";
 }
 
@@ -57,14 +57,12 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
         | null;
       if (!response.ok || !data || !("manifest" in data)) {
         throw new Error(
-          data && "error" in data && data.error
-            ? data.error
-            : "读取交付清单失败"
+          data && "error" in data && data.error ? data.error : "没读到资料"
         );
       }
       setManifest(data.manifest);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "读取交付清单失败");
+      setError(cause instanceof Error ? cause.message : "没读到资料");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -93,7 +91,7 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
         const data = (await response.json().catch(() => null)) as {
           error?: string;
         } | null;
-        throw new Error(data?.error || "资料包下载失败，请先刷新交付清单");
+        throw new Error(data?.error || "没下载成，刷新后再试");
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -105,7 +103,7 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
       anchor.remove();
       URL.revokeObjectURL(url);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "资料包下载失败");
+      setError(cause instanceof Error ? cause.message : "没下载成");
     } finally {
       setDownloading(false);
     }
@@ -159,7 +157,7 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
         <div>
           <h3 className="text-sm font-semibold">交付资料</h3>
           <p className="text-muted-foreground mt-1 text-xs">
-            资料包绑定本次成片的制作版本，状态变化后需重新读取。
+            成片、片段清单和检查结果打成一包，给平台或合作方看。剪辑改过要重新导出再下载。
           </p>
         </div>
         <button
@@ -179,7 +177,7 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
 
       {loading ? (
         <p className="text-muted-foreground flex items-center gap-2 text-sm">
-          <Loader2 size={15} className="animate-spin" /> 正在读取交付清单…
+          <Loader2 size={15} className="animate-spin" /> 正在读取…
         </p>
       ) : error && !manifest ? (
         <div className="space-y-2 text-sm">
@@ -197,7 +195,8 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
           <div className="border-border mb-3 rounded-md border p-3 text-xs">
             <p className="font-medium">AI 制作证明视频</p>
             <p className="text-muted-foreground mt-1">
-              使用当前作品已保存的素材、分镜和提示词记录生成。缺少的内容会明确标记，不会补写。
+              用保存下来的素材、分镜和拍摄时写的话，做一条说明片，证明是你用 AI
+              做的。缺的地方会写明，不会编。
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <label className="text-muted-foreground inline-flex items-center gap-1">
@@ -242,33 +241,33 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
           </div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-5">
             <div>
-              <dt className="text-muted-foreground">交付状态</dt>
+              <dt className="text-muted-foreground">资料</dt>
               <dd className="mt-1 font-medium">
                 {STATUS_LABELS[manifest.status]}
               </dd>
             </div>
             <div>
-              <dt className="text-muted-foreground">剪辑版本</dt>
+              <dt className="text-muted-foreground">第几版剪辑</dt>
               <dd className="mt-1 font-medium">
-                {manifest.timelineVersion ?? "未绑定"}
+                {manifest.timelineVersion ?? "还没有"}
               </dd>
             </div>
             <div>
-              <dt className="text-muted-foreground">清单版本</dt>
+              <dt className="text-muted-foreground">第几版清单</dt>
               <dd className="mt-1 font-medium">
-                {manifest.manifestRevision ?? "未绑定"}
+                {manifest.manifestRevision ?? "还没有"}
               </dd>
             </div>
             <div>
-              <dt className="text-muted-foreground">技术检查</dt>
+              <dt className="text-muted-foreground">文件检查</dt>
               <dd className="mt-1 font-medium">
                 {technicalLabel(manifest.verification?.technicalStatus)}
               </dd>
             </div>
             <div>
-              <dt className="text-muted-foreground">计划 / 实际时长</dt>
+              <dt className="text-muted-foreground">剪辑 / 成片时长</dt>
               <dd className="mt-1 font-medium">
-                {manifest.output.plannedDurationSec ?? "未记录"} /{" "}
+                {manifest.output.plannedDurationSec ?? "没记录"} /{" "}
                 {manifest.verification?.observed.durationSec ?? "待检查"} 秒
               </dd>
             </div>
@@ -276,19 +275,18 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
 
           <div className="text-muted-foreground mt-3 space-y-1 text-xs">
             <p className="break-all">
-              清单哈希：{shortHash(manifest.manifestHash)}
+              核对码：{shortHash(manifest.manifestHash)}
             </p>
             <p>
-              审核记录：{manifest.quality.approvedCount}/
-              {manifest.quality.reviewCount} 已通过
+              片段检查：{manifest.quality.approvedCount}/
+              {manifest.quality.reviewCount} 通过
               {manifest.quality.blockingCount > 0
-                ? `，${manifest.quality.blockingCount} 项待处理`
+                ? `，${manifest.quality.blockingCount} 项有问题`
                 : ""}
             </p>
             {manifest.coverage && (
               <p>
-                镜头覆盖：{manifest.coverage.adopted}/
-                {manifest.coverage.planned}
+                镜头：{manifest.coverage.adopted}/{manifest.coverage.planned}
                 {manifest.coverage.complete ? "，完整" : "，有缺失"}
               </p>
             )}
@@ -319,7 +317,7 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
             ) : (
               <Download size={14} />
             )}
-            下载交付资料包
+            下载资料包
           </button>
         </>
       ) : null}

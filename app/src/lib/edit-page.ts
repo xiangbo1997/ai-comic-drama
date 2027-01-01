@@ -12,6 +12,14 @@ export const editPageHref = (
   return `/video-edit/${encodeURIComponent(projectId)}${query && `?${query}`}`;
 };
 
+export const editHomeHref = (target?: { work: string; episode?: number }) =>
+  target
+    ? `/video-edit?${new URLSearchParams({
+        work: target.work,
+        ...(target.episode && { episode: String(target.episode) }),
+      })}`
+    : "/video-edit";
+
 /** 剪辑页一次读全：拍好的放进来没有、有没有问题、导出过没有。 */
 export type EditPage = {
   work?: { id: string; title: string; episode: number };

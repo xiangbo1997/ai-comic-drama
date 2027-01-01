@@ -18,7 +18,7 @@ interface BgmPanelProps {
   /** 当前项目 ID（用户上传归档用） */
   projectId: string;
   /**
-   * 分段自动配乐开关当前值（缺省即开）。
+   * 跟着剧情自动换曲子开关当前值（缺省即开）。
    * 该字段存在 generationParams.autoBgmSegments，不属于 BackgroundMusic，
    * 故与 value/onChange 分开传。
    */
@@ -51,7 +51,7 @@ export function BgmPanel({
   // 必须显示为「开」，否则 UI 说关、导出实际在闪避，两边对不上。
   const duckingOn = value.ducking !== false;
 
-  // 分段自动配乐缺省即开（`!== false`），与导出端 options.autoBgmSegments
+  // 跟着剧情自动换曲子缺省即开（`!== false`），与导出端 options.autoBgmSegments
   // 及 generation-params-normalize 的判据同源——老配置缺此字段时开关必须
   // 显示为「开」，否则 UI 说关、导出实际在分段，两边对不上。
   const autoSegmentsOn = autoSegments !== false;
@@ -125,7 +125,7 @@ export function BgmPanel({
     <div className="space-y-4">
       {/* 启用开关 */}
       <label className="flex cursor-pointer items-center justify-between">
-        <span className="text-sm font-medium">启用配乐</span>
+        <span className="text-sm font-medium">加配乐</span>
         <button
           type="button"
           role="switch"
@@ -167,7 +167,7 @@ export function BgmPanel({
           <div className="border-border max-h-52 space-y-1 overflow-y-auto rounded-lg border p-1">
             {tracks.length === 0 ? (
               <p className="text-muted-foreground px-2 py-3 text-center text-xs">
-                该分类暂无曲目
+                这一类还没有曲子
               </p>
             ) : (
               tracks.map((track) => {
@@ -229,7 +229,7 @@ export function BgmPanel({
               </button>
             </div>
             {isUploadedSelected && (
-              <p className="text-primary mt-1 text-xs">已选用上传的音乐</p>
+              <p className="text-primary mt-1 text-xs">用的是上传的音乐</p>
             )}
             <input
               ref={fileInputRef}
@@ -300,11 +300,11 @@ export function BgmPanel({
             </div>
           </div>
 
-          {/* 分段自动配乐（按剧情情绪切换曲目） */}
+          {/* 跟着剧情自动换曲子（按剧情情绪切换曲目） */}
           {onAutoSegmentsChange && (
             <div>
               <label className="flex cursor-pointer items-center justify-between">
-                <span className="text-sm">分段自动配乐</span>
+                <span className="text-sm">跟着剧情自动换曲子</span>
                 <button
                   type="button"
                   role="switch"
@@ -325,17 +325,17 @@ export function BgmPanel({
               </label>
               <p className="text-muted-foreground mt-1 text-xs">
                 {segmentsOverriddenByTrack
-                  ? "已手动选定曲目，全片将统一使用该曲；清除选曲后分段才生效。"
+                  ? "已经选了一首，整集都用它。取消选中才会自动换。"
                   : autoSegmentsOn
-                    ? "按剧情情绪把全片切成数段，各段自动配不同曲目，段间交叉淡化衔接。"
-                    : "全片统一使用一首曲目。"}
+                    ? "按每段的情绪配不同的曲子，接的地方自动过渡。"
+                    : "整集用同一首。"}
               </p>
             </div>
           )}
 
           {/* 循环铺满 */}
           <label className="flex cursor-pointer items-center justify-between">
-            <span className="text-sm">循环铺满整片</span>
+            <span className="text-sm">不够长就循环放</span>
             <button
               type="button"
               role="switch"
@@ -353,13 +353,11 @@ export function BgmPanel({
             </button>
           </label>
 
-          {/* 对白时自动压低音乐（ducking） */}
+          {/* 有人说话时音乐变轻（ducking） */}
           <label className="flex cursor-pointer items-center justify-between">
             <div>
-              <span className="text-sm">对白时自动压低音乐</span>
-              <p className="text-muted-foreground text-xs">
-                有配音时对白更清晰
-              </p>
+              <span className="text-sm">有人说话时音乐变轻</span>
+              <p className="text-muted-foreground text-xs">台词听得更清楚</p>
             </div>
             <button
               type="button"

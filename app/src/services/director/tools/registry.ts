@@ -4,6 +4,7 @@ import {
   type PageActionContext,
 } from "./page-actions";
 import { ASSETS_ACTIONS } from "./assets-page";
+import { EDIT_ACTIONS } from "./edit-page";
 import { SCREENPLAY_ACTIONS } from "./screenplay-page";
 import { STORYBOARD_ACTIONS } from "./storyboard-page";
 import { VIDEO_ACTIONS } from "./video-page";
@@ -14,6 +15,7 @@ export const PAGE_ACTIONS: Record<string, PageAction> = {
   ...STORYBOARD_ACTIONS,
   ...ASSETS_ACTIONS,
   ...VIDEO_ACTIONS,
+  ...EDIT_ACTIONS,
 };
 
 export const pageActionPolicy = `

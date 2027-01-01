@@ -1,5 +1,6 @@
 "use client";
 
+import { editPageHref } from "@/lib/edit-page";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -656,9 +657,9 @@ export function StoryboardSegmentVideo({
                     </p>
                     <Link
                       className="text-primary underline"
-                      href={`/editor/${encodeURIComponent(projectId)}/video-edit`}
+                      href={editPageHref(projectId)}
                     >
-                      打开视频编辑
+                      打开剪辑
                     </Link>
                   </div>
                 )}

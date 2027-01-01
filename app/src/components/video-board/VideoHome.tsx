@@ -11,13 +11,12 @@ import {
 import { assetRequest } from "@/components/assets/asset-api";
 import { assetsHref } from "@/lib/assets/library";
 import { videoBoardHref } from "@/lib/video-page";
-import { LAST_VIDEO, useVideoPage, VideoPicker } from "./VideoPicker";
-
-const remembered = () => {
-  if (typeof window === "undefined") return;
-  const [work, episode] = (localStorage.getItem(LAST_VIDEO) ?? "").split(":");
-  return work ? { work, episode: Number(episode) || undefined } : undefined;
-};
+import {
+  lastVideo,
+  pickEpisode,
+  useVideoPage,
+  VideoPicker,
+} from "./VideoPicker";
 
 /** 视频页的入口：选一集，准备好就直接进去拍。 */
 export function VideoHome({
@@ -30,24 +29,11 @@ export function VideoHome({
   const router = useRouter();
   const page = useVideoPage();
   const works = page.data?.works ?? [];
-  const last = remembered();
-  const currentWork =
-    works.find(({ id }) => id === work) ??
-    (work
-      ? undefined
-      : (works.find(({ id }) => id === last?.work) ??
-        works.find(({ episodes }) =>
-          episodes.some(({ state }) => state === "open")
-        ) ??
-        works[0]));
-  const order = episode ?? (work ? undefined : last?.episode);
-  const target =
-    currentWork?.episodes.find((item) => item.order === order) ??
-    currentWork?.episodes.find(({ state }) => state === "open") ??
-    currentWork?.episodes.find(
-      ({ state }) => state === "ready" || state === "updated"
-    ) ??
-    currentWork?.episodes[0];
+  const { work: currentWork, episode: target } = pickEpisode(
+    works,
+    { work, episode },
+    lastVideo()
+  );
   const ready = target?.board?.projectId;
   useEffect(() => {
     if (ready) router.replace(videoBoardHref(ready));

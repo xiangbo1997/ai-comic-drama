@@ -119,15 +119,15 @@ export function SubtitleOverlay({
           background: subtitleStyle?.backgroundBox
             ? "rgba(0,0,0,0.7)"
             : "transparent",
-          textShadow: subtitleStyle
-            ? `${subtitleStyle.outlineColor} 1px 1px 0, ${subtitleStyle.outlineColor} -1px -1px 0, ${subtitleStyle.outlineColor} 1px -1px 0, ${subtitleStyle.outlineColor} -1px 1px 0`
-            : "rgba(0,0,0,0.8) 0 1px 2px",
+          textShadow: subtitleStyle ? undefined : "rgba(0,0,0,0.8) 0 1px 2px",
+          // 描边画在字的外面，小画面里才不会把字盖黑。
+          paintOrder: "stroke fill",
           // 描边宽度随画面高等比缩放（对齐导出端 ScaledBorderAndShadow:yes），
           // 系数 = 画面框高 / 1080 基准；字越大描边越粗，两端比例一致。
           // 金句花字描边再 ×outlineScale（大字需更粗描边保可读）。
           WebkitTextStroke:
             subtitleStyle && subtitleStyle.outlineWidth > 0
-              ? `${(subtitleStyle.outlineWidth * (isEmphasisScene ? EMPHASIS_STYLE.outlineScale : 1) * (stageHeight > 0 ? stageHeight : SUBTITLE_FONT_BASE_HEIGHT)) / SUBTITLE_FONT_BASE_HEIGHT}px ${subtitleStyle.outlineColor}`
+              ? `${(2 * subtitleStyle.outlineWidth * (isEmphasisScene ? EMPHASIS_STYLE.outlineScale : 1) * (stageHeight > 0 ? stageHeight : SUBTITLE_FONT_BASE_HEIGHT)) / SUBTITLE_FONT_BASE_HEIGHT}px ${subtitleStyle.outlineColor}`
               : undefined,
           // 拖拽期间禁用文本选中，避免选中文字干扰拖动
           userSelect: subtitleEditable ? "none" : undefined,

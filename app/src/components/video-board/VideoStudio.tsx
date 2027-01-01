@@ -1,5 +1,6 @@
 "use client";
 
+import { editPageHref } from "@/lib/edit-page";
 import Link from "next/link";
 import type { ClipQuote } from "@/lib/clip-quote";
 import { useRouter } from "next/navigation";
@@ -195,7 +196,7 @@ export function VideoStudio({
   });
   const toolArea = useRef<HTMLDivElement>(null);
   const details = useRef<HTMLDetailsElement>(null);
-  const href = `/editor/${encodeURIComponent(projectId)}/video-edit`;
+  const href = editPageHref(projectId);
 
   useEffect(() => {
     if (work && !embedded)

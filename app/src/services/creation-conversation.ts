@@ -1,3 +1,4 @@
+import { editPageHref } from "@/lib/edit-page";
 import {
   noteModelCallContext,
   withModelCallContext,
@@ -10673,7 +10674,7 @@ async function creationNodes(
         episode,
         title: `第 ${episode} 集视频`,
         detail: `${playback.clips.length} / ${saved._count.scenes} 个片段可播放`,
-        href: `/editor/${encodeURIComponent(target.projectId)}/video-edit`,
+        href: editPageHref(target.projectId),
         ...playback,
         dependsOn: [id],
       });

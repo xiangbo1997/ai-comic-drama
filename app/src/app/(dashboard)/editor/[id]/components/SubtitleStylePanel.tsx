@@ -267,14 +267,12 @@ export function SubtitleStylePanel({
     color: value.fontColor,
     fontWeight: value.bold ? 700 : 400,
     background: value.backgroundBox ? "rgba(0,0,0,0.7)" : "transparent",
-    textShadow:
-      value.outlineWidth > 0
-        ? `${value.outlineColor} 1px 1px 0, ${value.outlineColor} -1px -1px 0, ${value.outlineColor} 1px -1px 0, ${value.outlineColor} -1px 1px 0`
-        : undefined,
+    // 描边画在字的外面，小画面里才不会把字盖黑。
+    paintOrder: "stroke fill",
     // 描边宽度随舞台高等比缩放（对齐导出端 ScaledBorderAndShadow:yes）。
     WebkitTextStroke:
       value.outlineWidth > 0
-        ? `${(value.outlineWidth * (stageHeight > 0 ? stageHeight : SUBTITLE_FONT_BASE_HEIGHT)) / SUBTITLE_FONT_BASE_HEIGHT}px ${value.outlineColor}`
+        ? `${(2 * value.outlineWidth * (stageHeight > 0 ? stageHeight : SUBTITLE_FONT_BASE_HEIGHT)) / SUBTITLE_FONT_BASE_HEIGHT}px ${value.outlineColor}`
         : undefined,
     userSelect: "none",
     touchAction: interactive ? "none" : undefined,

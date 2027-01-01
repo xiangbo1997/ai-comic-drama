@@ -1,5 +1,6 @@
 "use client";
 
+import { editPageHref } from "@/lib/edit-page";
 import {
   type Ref,
   useImperativeHandle,
@@ -396,9 +397,7 @@ export function VideoQualityPanel({
             {!clips && !onEdit && (
               <a
                 className="text-primary underline"
-                href={
-                  "/editor/" + encodeURIComponent(projectId) + "/video-edit"
-                }
+                href={editPageHref(projectId)}
               >
                 去剪辑
               </a>

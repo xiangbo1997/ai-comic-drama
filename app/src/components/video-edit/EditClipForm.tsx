@@ -204,6 +204,7 @@ export function EditClipForm({
         <label className="block space-y-2">
           <span className="font-medium">字幕</span>
           <textarea
+            aria-label="字幕"
             className={ASSET_INPUT}
             rows={3}
             maxLength={MAX_SUBTITLE_TEXT_LENGTH}

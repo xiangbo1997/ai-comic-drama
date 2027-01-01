@@ -6,6 +6,7 @@ import {
   DEFAULT_SUBTITLE_STYLE,
   type SubtitleStyle,
 } from "@/types/export-style";
+import { DEFAULT_SUBTITLE_FONT_ID, SUBTITLE_FONTS } from "@/lib/subtitle-fonts";
 import { SubtitleStylePanel } from "./SubtitleStylePanel";
 import {
   Dialog,
@@ -31,6 +32,7 @@ export function SubtitleStyleDialog({
   onTranscribe,
   previewImageUrl,
   aspectRatio,
+  withFont = false,
 }: {
   initialValue?: SubtitleStyle;
   onSave: (style: SubtitleStyle) => void;
@@ -41,6 +43,8 @@ export function SubtitleStyleDialog({
   previewImageUrl?: string;
   /** 画面比例（如 "9:16"），驱动预览舞台尺寸；缺省 "16:9" */
   aspectRatio?: string;
+  /** 显示字体选择。 */
+  withFont?: boolean;
 }) {
   const [draft, setDraft] = useState<SubtitleStyle>(
     initialValue ?? DEFAULT_SUBTITLE_STYLE
@@ -72,7 +76,7 @@ export function SubtitleStyleDialog({
     >
       <DialogContent className="flex max-h-[88vh] max-w-md flex-col p-0 md:max-w-3xl">
         <DialogHeader className="border-border shrink-0 border-b px-5 py-4 text-left">
-          <DialogTitle>字幕样式（全片统一）</DialogTitle>
+          <DialogTitle>字幕样式</DialogTitle>
           <DialogDescription className="sr-only">
             设置全片统一的字幕样式，可选从配音识别生成字幕
           </DialogDescription>
@@ -104,6 +108,24 @@ export function SubtitleStyleDialog({
                 <p className="text-muted-foreground text-xs">{transcribeMsg}</p>
               )}
             </div>
+          )}
+          {withFont && (
+            <label className="mb-4 block space-y-1 text-sm">
+              <span className="text-muted-foreground">字体</span>
+              <select
+                value={draft.fontFamily ?? DEFAULT_SUBTITLE_FONT_ID}
+                onChange={(event) =>
+                  setDraft({ ...draft, fontFamily: event.target.value })
+                }
+                className="bg-secondary focus:ring-primary w-full rounded-lg px-3 py-2 focus:ring-2 focus:outline-none"
+              >
+                {SUBTITLE_FONTS.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           <SubtitleStylePanel
             value={draft}

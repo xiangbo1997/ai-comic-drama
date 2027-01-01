@@ -81,9 +81,9 @@ export function StickerDialog({
     >
       <DialogContent className="flex max-h-[88vh] max-w-lg flex-col p-0">
         <DialogHeader className="border-border shrink-0 border-b px-5 py-4 text-left">
-          <DialogTitle>贴图 / 表情（按分镜叠加）</DialogTitle>
+          <DialogTitle>贴图</DialogTitle>
           <DialogDescription className="sr-only">
-            上传贴图并绑定到分镜，调整位置与大小
+            上传贴图，选放在哪一段，再调位置和大小
           </DialogDescription>
         </DialogHeader>
 
@@ -95,7 +95,7 @@ export function StickerDialog({
             ) : (
               <Upload size={16} />
             )}
-            {uploading ? "上传中..." : "上传贴图（PNG 透明底最佳）"}
+            {uploading ? "上传中..." : "上传贴图，透明底的 PNG 最好"}
             <input
               type="file"
               accept="image/png,image/jpeg,image/webp"
@@ -112,7 +112,7 @@ export function StickerDialog({
 
           {stickers.length === 0 && (
             <p className="text-muted-foreground py-4 text-center text-sm">
-              暂无贴图，上传后可绑定到分镜并调整位置
+              还没有贴图。传一张，再选放在哪一段。
             </p>
           )}
 

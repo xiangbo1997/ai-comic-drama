@@ -21,6 +21,9 @@ export type VideoEpisodeBoard = {
   projectId: string;
   clips: number;
   done: number;
+  /** 剪辑里放了几段，导出过没有。 */
+  cuts: number;
+  exported: boolean;
 };
 export type VideoWork = {
   id: string;
@@ -30,7 +33,14 @@ export type VideoWork = {
 export type VideoPage = {
   works: VideoWork[];
   /** 没有剧本、单独拍的。 */
-  others: { projectId: string; title: string; clips: number; done: number }[];
+  others: (VideoEpisodeBoard & { title: string })[];
+  /** 自己传视频来剪的。 */
+  edits: {
+    projectId: string;
+    title: string;
+    cuts: number;
+    exported: boolean;
+  }[];
 };
 
 export const videoPageHref = (target?: { work: string; episode?: number }) =>

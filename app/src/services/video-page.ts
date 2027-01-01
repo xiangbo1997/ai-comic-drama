@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { VideoEpisode, VideoPage } from "@/lib/video-page";
 import { EPISODE_BOARD_PREFIX } from "@/lib/video-workspaces";
@@ -24,13 +25,28 @@ type Row = {
   done: number;
   workspaceId: string | null;
   episode: number | null;
+  cuts: number;
+  exported: boolean;
   /** 做这份画板用的分镜还是不是最新的。 */
   current: boolean;
 };
 
+/** 剪辑里放了几段，导出过没有。 */
+const CUTS = Prisma.sql`COALESCE(jsonb_array_length(t."clips"), 0)::int AS "cuts",
+        EXISTS (SELECT 1 FROM "GenerationTask" e
+          WHERE e."projectId" = p."id" AND e."type" = 'EXPORT' AND e."status" = 'COMPLETED'
+        ) AS "exported"`;
+const brief = ({ projectId, clips, done, cuts, exported }: Row) => ({
+  projectId,
+  clips,
+  done,
+  cuts,
+  exported,
+});
+
 /** 视频页左边：每部作品各集拍到哪里，以及没有剧本的单独片段。 */
 export async function videoPage(userId: string): Promise<VideoPage> {
-  const [{ works }, rows] = await Promise.all([
+  const [{ works }, rows, edits] = await Promise.all([
     storyboardWorks(userId),
     prisma.$queryRaw<Row[]>`
       SELECT p."id" AS "projectId", p."title",
@@ -46,9 +62,11 @@ export async function videoPage(userId: string): Promise<VideoPage> {
         COALESCE(NOT EXISTS (
           SELECT 1 FROM "TimedStoryboardRevision" n
           WHERE n."userId" = s."userId" AND n."scope" = s."scope" AND n."version" > s."version"
-        ), false) AS "current"
+        ), false) AS "current",
+        ${CUTS}
       FROM "Project" p
       LEFT JOIN "VideoBoard" b ON b."projectId" = p."id"
+      LEFT JOIN "VideoEditTimeline" t ON t."projectId" = p."id"
       LEFT JOIN LATERAL (
         SELECT "receipt" FROM "VideoBoardOperation"
         WHERE "boardId" = b."id" AND "userId" = p."userId" AND "action" = 'timed-import'
@@ -60,6 +78,14 @@ export async function videoPage(userId: string): Promise<VideoPage> {
         AND p."id" LIKE ${videoWorkspaceModules["video-generation"].prefix + "%"}
       ORDER BY p."createdAt" DESC
       LIMIT 300`,
+    prisma.$queryRaw<VideoPage["edits"]>`
+      SELECT p."id" AS "projectId", p."title", ${CUTS}
+      FROM "Project" p
+      LEFT JOIN "VideoEditTimeline" t ON t."projectId" = p."id"
+      WHERE p."userId" = ${userId}
+        AND p."id" LIKE ${videoWorkspaceModules["video-edit"].prefix + "%"}
+      ORDER BY p."updatedAt" DESC
+      LIMIT 100`,
   ]);
   const shown = new Set<string>();
   return {
@@ -80,11 +106,6 @@ export async function videoPage(userId: string): Promise<VideoPage> {
             : undefined;
         // 一段都没拍过的旧画板没有回看的价值。
         const older = boards.filter((row) => row !== current && row.done);
-        const brief = ({ projectId, clips, done }: Row) => ({
-          projectId,
-          clips,
-          done,
-        });
         return {
           order: episode.order,
           title: episode.title,
@@ -106,12 +127,8 @@ export async function videoPage(userId: string): Promise<VideoPage> {
     })),
     others: rows
       .filter(({ projectId }) => !shown.has(projectId))
-      .map(({ projectId, title, clips, done }) => ({
-        projectId,
-        title,
-        clips,
-        done,
-      })),
+      .map((row) => ({ ...brief(row), title: row.title })),
+    edits,
   };
 }
 

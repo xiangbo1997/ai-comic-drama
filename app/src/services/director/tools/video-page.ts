@@ -1,3 +1,4 @@
+import { editPageHref } from "@/lib/edit-page";
 import { randomUUID } from "node:crypto";
 import { assetsHref } from "@/lib/assets/library";
 import { clipQuotes, shootConsent } from "@/lib/clip-quote";
@@ -555,7 +556,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
               candidates.length &&
               !candidates.some(({ id }) => found.used.has(id))
           );
-      const edit = [{ label: "去剪辑", href: "/video-editing" }];
+      const edit = [{ label: "去剪辑", href: editPageHref(found.projectId) }];
       if (!clips.length)
         return {
           text: "拍好的都已经放进剪辑了。",

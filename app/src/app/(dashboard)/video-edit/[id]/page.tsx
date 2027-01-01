@@ -1,13 +1,27 @@
-import { notFound } from "next/navigation";
-import { videoWorkspaceModules } from "@/lib/video-workspaces";
-import { VideoEditWorkspace } from "../../editor/[id]/video-edit/workspace";
+import { EditStudio } from "@/components/video-edit/EditStudio";
 
-export default async function VideoEditPage({
+type Query = Partial<Record<"clip" | "scene" | "tool", string | string[]>>;
+const one = (value?: string | string[]) =>
+  typeof value === "string" ? value : undefined;
+
+export default async function EditPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<Query>;
 }) {
-  const { id } = await params;
-  if (!id.startsWith(videoWorkspaceModules["video-edit"].prefix)) notFound();
-  return <VideoEditWorkspace key={id} projectId={id} />;
+  const [{ id }, { clip, scene, tool }] = await Promise.all([
+    params,
+    searchParams,
+  ]);
+  return (
+    <EditStudio
+      key={`${id}:${one(clip)}:${one(tool)}`}
+      projectId={id}
+      initialClip={Number(one(clip)) || undefined}
+      initialScene={one(scene)}
+      initialTool={one(tool)}
+    />
+  );
 }

@@ -3682,7 +3682,7 @@ function CanvasCard({
               ? "打开" + node.title
               : node.type === "export"
                 ? "播放或下载"
-                : node.type === "video" && node.href.endsWith("/video-edit")
+                : node.type === "video" && node.href.includes("/video-edit")
                   ? "打开剪辑"
                   : node.type === "asset"
                     ? node.image

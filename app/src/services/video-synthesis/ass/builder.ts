@@ -135,14 +135,16 @@ export function buildAssHeader(
   // BackColour 用于 OpaqueBox 底框（半透明黑，alpha 80）
   const backColour = "&H80000000";
   // 正文/字幕字体：白名单解析（替换旧 Arial 硬编码，中文字形两端可控）
-  const bodyFont = resolveSubtitleFont(style?.fontFamily).assFontName;
+  const body = resolveSubtitleFont(style?.fontFamily);
+  const bodyFont = body.assFontName;
+  const bodySize = Math.round(fontSize * body.assLineRatio);
   // 标题/花字/卡片字体：得意黑（显示型斜体，冲击力强）
   const titleFont = resolveSubtitleFont(TITLE_FONT_ID).assFontName;
 
   // ── 金句花字 Emphasis：正文字号 × fontScale、暖金主色、更粗描边、粗体 ──
   const emphasisSize = Math.max(
     1,
-    Math.round(fontSize * EMPHASIS_STYLE.fontScale)
+    Math.round(bodySize * EMPHASIS_STYLE.fontScale)
   );
   const emphasisColor = hexToAssColor(EMPHASIS_STYLE.color);
   const emphasisOutline = Math.max(
@@ -215,7 +217,7 @@ export function buildAssHeader(
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Default,${bodyFont},${fontSize},${primary},&H000000FF,${outline},${backColour},${bold},0,0,0,100,100,0,0,${borderStyle},${s.outlineWidth},0,5,20,20,20,1`,
+    `Style: Default,${bodyFont},${bodySize},${primary},&H000000FF,${outline},${backColour},${bold},0,0,0,100,100,0,0,${borderStyle},${s.outlineWidth},0,5,20,20,20,1`,
     // 金句花字：大字号 + 暖金 + 粗描边 + 粗体，BorderStyle 恒 1（描边，不套底框）
     `Style: Emphasis,${bodyFont},${emphasisSize},${emphasisColor},&H000000FF,${blackOutline},${backColour},-1,0,0,0,100,100,0,0,1,${emphasisOutline},0,5,20,20,20,1`,
     // 卡片标题：得意黑巨字，白字粗描边

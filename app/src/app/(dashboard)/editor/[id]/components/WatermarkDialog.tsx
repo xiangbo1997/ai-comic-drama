@@ -40,9 +40,9 @@ export function WatermarkDialog({
     >
       <DialogContent className="flex max-h-[85vh] max-w-md flex-col p-0">
         <DialogHeader className="border-border shrink-0 border-b px-5 py-4 text-left">
-          <DialogTitle>品牌水印 / Logo（全片统一）</DialogTitle>
+          <DialogTitle>水印</DialogTitle>
           <DialogDescription className="sr-only">
-            设置全片统一的品牌水印或 Logo
+            整集都显示的标志
           </DialogDescription>
         </DialogHeader>
         <div className="overflow-y-auto p-5">
