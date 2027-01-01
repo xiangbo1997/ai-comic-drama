@@ -125,6 +125,7 @@ pnpm build && pnpm start
 每小时调用一次 `POST /api/admin/cleanup`，请求头 `x-cron-secret`。
 
 - 删除 30 天前已结束的生成任务和流程，保留制作检查点。
+- 删除 90 天前的模型调用记录（`ModelCall`）。
 - 24 小时未支付的订单标为过期。
 - 到期会员标为 `EXPIRED`。
 - 15 分钟没有更新的执行中任务标为失败。
