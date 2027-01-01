@@ -1,0 +1,90 @@
+import { z } from "zod";
+import type { CreationReceipt } from "@/lib/creation-conversation";
+
+export type PageActionContext = {
+  userId: string;
+  workspaceId: string;
+  /** 作者本轮的原话。删除等不能撤回的操作只认原话。 */
+  message: string;
+};
+
+/** 一个页面功能交给创作 Agent 用时的说明。界面和 Agent 调用同一个服务。 */
+export type PageAction<S extends z.ZodObject = z.ZodObject> = {
+  /** 作者怎么说时用它。 */
+  when: string;
+  /** 要从作者原话里取什么。 */
+  needs: string;
+  cost: "不花积分" | "用一次文字模型" | "用作者自己的文字模型";
+  /** 只读的操作，作者在讨论时也能用。 */
+  readOnly?: true;
+  input: S;
+  run: (
+    context: PageActionContext,
+    input: z.output<S>
+  ) => Promise<CreationReceipt>;
+};
+
+export const pageAction = <S extends z.ZodObject>(action: PageAction<S>) =>
+  action as unknown as PageAction;
+
+/** 写进导演提示词的工具说明。 */
+export function describePageActions(actions: Record<string, PageAction>) {
+  return Object.entries(actions)
+    .map(
+      ([name, action]) =>
+        `${name}：${action.when}填 ${action.needs}。${action.cost}。`
+    )
+    .join("\n");
+}
+
+const text = z.string().trim().min(1);
+const episode = z.number().int().min(1).max(300);
+
+/** 参数形状单独列出，模型输出先过这一关，再交给服务。 */
+export const screenplayActionInputs = {
+  edit_story: z
+    .object({
+      title: text.max(60).optional(),
+      protagonist: text.max(2000).optional(),
+      goal: text.max(2000).optional(),
+      obstacle: text.max(2000).optional(),
+      ending: text.max(2000).optional(),
+      idea: text.max(20000).optional(),
+      must: text.max(5000).optional(),
+    })
+    .strict(),
+  edit_settings: z
+    .object({
+      episodeCount: episode.optional(),
+      episodeSeconds: z.number().int().min(10).max(7200).optional(),
+      style: text.max(40).optional(),
+      aspectRatio: z.enum(["9:16", "16:9", "1:1"]).optional(),
+      addTags: z.array(text.max(60)).min(1).max(12).optional(),
+      removeTags: z.array(text.max(60)).min(1).max(12).optional(),
+      author: text.max(80).optional(),
+    })
+    .strict(),
+  write_from_story: z.object({}).strict(),
+  check_script: z.object({ episode: episode.optional() }).strict(),
+  confirm_script: z.object({ episode: episode.optional() }).strict(),
+  restore_script: z
+    .object({
+      episode: episode.optional(),
+      version: z.number().int().positive().optional(),
+    })
+    .strict(),
+  download_script: z
+    .object({
+      episode: episode.optional(),
+      content: z.enum(["script", "skeleton", "plan"]).optional(),
+      format: z.enum(["docx", "txt", "json"]).optional(),
+    })
+    .strict(),
+  add_writing_calls: z.object({}).strict(),
+  open_page_tool: z
+    .object({
+      tool: z.enum(["references", "authors", "skills", "model", "skeletons"]),
+    })
+    .strict(),
+  delete_script: z.object({}).strict(),
+};

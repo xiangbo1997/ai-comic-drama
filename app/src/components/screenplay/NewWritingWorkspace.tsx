@@ -30,7 +30,8 @@ import {
 } from "@/lib/screenplay/story-card";
 import { StoryCardFields } from "./StoryCardFields";
 import { WritingResearch } from "./WritingResearch";
-import { VISUAL_STYLES, WritingSettingsForm } from "./WritingSettingsForm";
+import { VISUAL_STYLES } from "@/lib/screenplay/visual-styles";
+import { WritingSettingsForm } from "./WritingSettingsForm";
 import { WritingAuthors } from "./WritingAuthors";
 import { WritingActionButton } from "./WritingActionButton";
 import {

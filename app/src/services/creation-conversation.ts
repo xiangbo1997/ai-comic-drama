@@ -172,6 +172,7 @@ import {
   type DirectorDecision,
   type DecisionResult,
 } from "./creation-director-decision";
+import { pageActionPolicy, runPageAction } from "./director/tools/registry";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
 import {
@@ -1689,7 +1690,9 @@ async function inferDirectorDecision(
             {
               role: "system",
               content:
-                directorIntentPolicy + (enabled ? observationPolicy : ""),
+                directorIntentPolicy +
+                (run?.writingWorkspaceId ? pageActionPolicy : "") +
+                (enabled ? observationPolicy : ""),
             },
             {
               role: "user",
@@ -3393,6 +3396,7 @@ async function runTurn(id: string) {
         turnGoal.scope !== "other" &&
         (["discussion", "status"].includes(decision.intent) ||
           (turnGoal.scope === "revision" &&
+            decision.intent !== "page_action" &&
             decision.intent !== "clarify" &&
             canWrite))
       ) {
@@ -3402,6 +3406,26 @@ async function runTurn(id: string) {
           "未取得写作任务、稿件新版本或确认卡。请核对当前剧本和文字模型后重试。"
         );
       }
+    }
+    if (decision.intent === "page_action") {
+      screenplayIntent = "page_action";
+      const writingId = run?.writingWorkspaceId;
+      receipt =
+        !writingId ||
+        decision.confidence < 0.75 ||
+        freeRequest ||
+        !decision.action
+          ? { text: "没有改动。请说清要改哪部作品的哪一处。" }
+          : await runPageAction(
+              {
+                userId: input.userId,
+                workspaceId: writingId,
+                message: input.message,
+              },
+              decision.action,
+              turnGoal.mode === "execute"
+            );
+      break turn;
     }
     if (
       decision.intent === "edit_storyboard" &&

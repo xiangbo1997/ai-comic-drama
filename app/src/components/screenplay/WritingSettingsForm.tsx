@@ -1,5 +1,6 @@
 "use client";
 
+import { VISUAL_STYLES } from "@/lib/screenplay/visual-styles";
 import { useState, type ReactNode } from "react";
 
 import {
@@ -60,12 +61,6 @@ const [shortDramaSpec, filmSpec, adSpec] = WritingSpecificationZ.options;
 const constraintFields = Object.keys(
   STORY_CONSTRAINT_FIELDS
 ) as (keyof typeof STORY_CONSTRAINT_FIELDS)[];
-export const VISUAL_STYLES = [
-  { value: "anime", label: "日漫风格" },
-  { value: "realistic", label: "真人写实" },
-  { value: "3d", label: "3D 动画" },
-  { value: "chinese_anime", label: "国漫风格" },
-];
 
 export const writingRequirementsFieldId = (field: string) =>
   `writing-requirements-${field}`;
