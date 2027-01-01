@@ -48,7 +48,7 @@
 | `/api/projects/[id]` | GET PATCH DELETE | 读取、修改、删除；`view=video-edit-settings` 只读剪辑设置 |
 | `/api/projects/[id]/overview` | GET | 项目总览 |
 | `/api/projects/[id]/cover` | POST | 生成封面 |
-| `/api/projects/[id]/performance` | GET POST | 按集录入留存、看完比例和转发率，指出掉点，和同一集上一次的数据对比，给出一处修改建议。记录格式和读取方法在 `lib/performance-review.ts` |
+| `/api/projects/[id]/performance` | GET POST | 按集录入留存曲线、看完比例、3 秒以上播放率、平均停留时长、综合互动率和转发率，曲线和单项都可以留空，但至少填一样。指出掉点，和同一集上一次的数据对比，给出一处修改建议。记录格式和读取方法在 `lib/performance-review.ts` |
 | `/api/projects/[id]/production-proof` | POST | 生成制作过程证明 |
 | `/api/video-workspaces/[kind]` | POST | 新建独立画板或剪辑 |
 | `/api/upload` | POST PUT | 上传文件、申请直传 |
