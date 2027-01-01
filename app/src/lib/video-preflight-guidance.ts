@@ -19,17 +19,34 @@ function uniqueShotIds(blockers: readonly PreflightBlocker[]) {
   return new Set(blockers.map((blocker) => blocker.shotId).filter(Boolean));
 }
 
+/** 写法提醒不拦提交，只列前三条，其余到画板预检里看。 */
+export function wordingText(cards: VideoCompositionPreflight["cards"] = []) {
+  const notes = cards.flatMap((card) =>
+    (card.wordingNotes ?? []).map((note) => `${card.title}：${note}`)
+  );
+  if (!notes.length) return "";
+  return [
+    `\n有 ${notes.length} 条写法提醒，不影响提交：`,
+    ...notes.slice(0, 3),
+    ...(notes.length > 3 ? ["其余在视频画板的预检里查看。"] : []),
+  ].join("\n");
+}
+
 /**
  * 将视频预检的首个阻断整理成作者可执行的下一步，避免只显示一条字段错误。
  * 这里只提供建议，不替作者填写导演状态，也不代表已经提交视频。
  */
 export function videoPreflightGuidance(
   episode: number,
-  preflight: Pick<VideoCompositionPreflight, "blockers" | "summary">
+  preflight: Pick<VideoCompositionPreflight, "blockers" | "summary"> &
+    Partial<Pick<VideoCompositionPreflight, "cards">>
 ) {
   const first = preflight.blockers[0];
   if (!first)
-    return `第 ${episode} 集可以提交 ${preflight.summary.shots} 镜视频，等待费用确认。`;
+    return (
+      `第 ${episode} 集可以提交 ${preflight.summary.shots} 镜视频，等待费用确认。` +
+      wordingText(preflight.cards)
+    );
 
   const firstShotBlockers = preflight.blockers.filter(
     (blocker) => blocker.shotId === first.shotId
@@ -70,7 +87,8 @@ ${outfits.join("。")}。请在对话里告诉我沿用哪套造型，或让我�
     "本轮不会提交视频或扣费。",
   ]
     .filter(Boolean)
-    .join(" ");
+    .join(" ")
+    .concat(wordingText(preflight.cards));
 }
 
 /**

@@ -183,7 +183,7 @@ async function prepare(
       config,
       model: config.model,
       purpose: retention ? "director_retention" : "director_plan",
-      maxTokens: retention ? 1000 : 8192,
+      maxTokens: retention ? 4096 : 8192,
       timeoutMs: 85000,
       disableRetries: true,
       redactObservability: true,
