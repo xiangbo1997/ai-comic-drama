@@ -37,6 +37,16 @@ describe("导演成片", () => {
       );
     }
   });
+  it("普通视频只要剧名，片头不出现编号，AI 生成提示保留", () => {
+    const saved = normalizeGenerationParams({
+      titleCards: { credentials: { edition: "plain" } },
+    });
+    const opening = filmOpening.parse(openingValues("分界", saved));
+    expect(opening.edition).toBe("plain");
+    const events = directorOpeningEvents(opening, 1080, 1920, 10).join("\n");
+    expect(events).toContain("AI 生成");
+    expect(events).not.toContain("编号");
+  });
   it("送审版没有编号也能导出，旧作品不带版本时片头指纹不变", () => {
     expect(
       filmOpening.safeParse({ title: "分界", edition: "review" }).success

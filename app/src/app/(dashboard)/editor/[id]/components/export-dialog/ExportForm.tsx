@@ -128,7 +128,12 @@ export function ExportForm({
     onPersist({ colorGrade: next });
   };
 
-  const shortNotice = shortFilmNotice(plannedDurationSec);
+  // 普通视频不走短剧审核，不用提醒时长。
+  const shortNotice =
+    credentials.edition === "review" ||
+    (!credentials.edition && credentials.programNo)
+      ? shortFilmNotice(plannedDurationSec)
+      : null;
   const handleExport = () => {
     onExport({
       format,

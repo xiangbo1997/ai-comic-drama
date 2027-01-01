@@ -35,8 +35,8 @@ export type PublishPreflightInput = {
   aiDisclosure?: AiDisclosure | null;
   /** 计划成片时长。缺省时不检查 */
   durationSec?: number;
-  /** 送审版还没有节目编号 */
-  reviewEdition?: boolean;
+  /** 片头版本。只有送审版和发布版按短剧审核要求提醒 */
+  edition?: "plain" | "review" | "publish";
 };
 
 type Rule = {
@@ -75,7 +75,7 @@ const REVIEW_RULES: readonly Rule[] = [
   },
 ];
 
-/** 视频号对过短的 AI 短剧可能不予上架。只提醒，不阻止导出。 */
+/** 走短剧审核时，视频号对过短的 AI 短剧可能不予上架。只提醒，不阻止导出。 */
 export function shortFilmNotice(durationSec: number | undefined) {
   if (!durationSec || durationSec >= 60) return null;
   return `成片约 ${Math.round(durationSec)} 秒，不足 1 分钟。视频号对过短的 AI 短剧可能不予上架，请以平台后台要求为准。`;
@@ -100,12 +100,19 @@ export function buildPublishPreflight(
     });
   }
 
-  const short = shortFilmNotice(input.durationSec);
+  const short =
+    input.edition === "review" || input.edition === "publish"
+      ? shortFilmNotice(input.durationSec)
+      : null;
   if (short) {
     warn = true;
     lines.push(short);
   }
-  if (input.reviewEdition)
+  if (input.edition === "plain")
+    suggestions.push({
+      text: "按普通视频发布时，请在平台发布页选择“含 AI 生成内容”。",
+    });
+  if (input.edition === "review")
     suggestions.push({
       text: "本次为送审版。平台审核通过并拿到节目编号后，请把片头改成发布版重新导出，再上架。",
     });

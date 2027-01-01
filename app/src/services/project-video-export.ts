@@ -423,7 +423,7 @@ export async function exportProjectVideo(
             0
           )
         : scenes.reduce((total, scene) => total + scene.duration, 0),
-      reviewEdition: directorOpening?.edition === "review",
+      edition: directorOpening && (directorOpening.edition ?? "publish"),
     });
 
     // 检查是否有足够的内容可以导出。
