@@ -433,6 +433,15 @@ export interface JimengImportProgress {
   notes: string[];
 }
 
+/** unchecked 已导入还没查过；idle 没点过生成；outdated 视频是按旧分镜生成的。 */
+export type JimengVideoState =
+  | "unchecked"
+  | "idle"
+  | "generating"
+  | "failed"
+  | "outdated"
+  | "done";
+
 /** 页面看到的核对结果和导入进度，不含提示词和图片编号。 */
 export type JimengCanvasCheck =
   | { available: false }
@@ -443,6 +452,8 @@ export type JimengCanvasCheck =
       clips: (Pick<
         JimengCanvasClip,
         "cardId" | "title" | "key" | "duration" | "issues"
-      > & { references: number })[];
+      > & { references: number; video?: JimengVideoState })[];
       progress?: JimengImportProgress;
+      /** 这次取回没有完成的原因 */
+      collectIssue?: { login: boolean; message: string };
     };

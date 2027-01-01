@@ -15,3 +15,17 @@ export function jimengImportRequest(message: string) {
   const number = match[1] ?? match[2];
   return number ? { episode: episodeNumber(number) } : {};
 }
+
+const collect = new RegExp(
+  `^(?:请|麻烦)?(?:你)?(?:帮我|给我|帮忙)?(?:现在|继续|开始)?(?:把|将)?${episode}的?(?:从)?(?:取回|下载|拿回)?${episode}的?(?:在)?即梦(?:画布)?(?:里|上|中)?(?:生成|做好|完成)?(?:好)?的?(?:视频|成片|片段)(?:都|全部)?(?:取回来?|下载下?来?|拿回来?)?吧?[。！!]*$`,
+  "u"
+);
+
+/** 识别“取回即梦视频”“把第2集即梦的视频取回来”。只说到视频、没说取回的不算。 */
+export function jimengCollectRequest(message: string) {
+  const value = message.normalize("NFKC").replace(/\s+/gu, "");
+  const match = /取回|下载|拿回/u.test(value) ? collect.exec(value) : null;
+  if (!match) return undefined;
+  const number = match[1] ?? match[2];
+  return number ? { episode: episodeNumber(number) } : {};
+}

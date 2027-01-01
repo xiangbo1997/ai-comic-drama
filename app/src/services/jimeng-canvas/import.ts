@@ -6,6 +6,7 @@ import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
 import {
   JIMENG_CANVAS_MODEL,
   planJimengCanvas,
+  type JimengVideoState,
   type JimengCanvasCheck,
   type JimengCanvasClip,
   type JimengCanvasReference,
@@ -30,7 +31,7 @@ import {
 } from "@/services/video-board-store";
 
 const log = createLogger("services:jimeng-canvas");
-const LEASE_MS = 5 * 60_000;
+export const LEASE_MS = 5 * 60_000;
 const SCRIPT_KEY = "story/main";
 
 /** 保存在 JimengCanvasLink.steps。done 记录每一步写入内容的哈希。 */
@@ -41,6 +42,10 @@ type Saved = {
   /** 写入后读回的提示词哈希，用来发现作者在网页上的修改。 */
   written: Record<string, string>;
   notes: Record<string, string>;
+  /** 画布上每段来自哪一版画板。stale 是改写分镜前就选中的旧视频，不能当成新分镜的成片。 */
+  sources: Record<string, { version: number; hash: string; stale?: string }>;
+  /** 各段取回情况，按卡片编号保存。 */
+  videos: Record<string, JimengVideoState>;
 };
 type Step = {
   id: string;
@@ -55,24 +60,26 @@ const emptySaved = (): Saved => ({
   keys: {},
   written: {},
   notes: {},
+  sources: {},
+  videos: {},
 });
-const savedOf = (link?: { steps: unknown } | null): Saved => ({
+export const savedOf = (link?: { steps: unknown } | null): Saved => ({
   ...emptySaved(),
   ...((link?.steps as Partial<Saved>) ?? {}),
 });
 const asJson = (value: Saved) => value as unknown as Prisma.InputJsonValue;
 
-const command = (
+export const jimengCommand = (
   args: string[],
   options: { cwd?: string; timeoutMs?: number } = {}
 ) => runJimengCommand([...args, "-j"], { timeoutMs: 120_000, ...options });
 const notFound = (error: unknown) =>
   error instanceof JimengCliError && error.reason === "TARGET_NOT_FOUND";
-const text = (value: unknown) =>
+export const text = (value: unknown) =>
   typeof value === "string" || typeof value === "number"
     ? String(value)
     : undefined;
-const record = (value: unknown): Record<string, unknown> =>
+export const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null
     ? (value as Record<string, unknown>)
     : {};
@@ -87,7 +94,7 @@ function cardOf(ref: JimengCanvasReference) {
   };
 }
 
-async function load(userId: string, projectId: string) {
+export async function load(userId: string, projectId: string) {
   const board = await readVideoBoardWorkspace(
     userId,
     projectId,
@@ -185,7 +192,7 @@ async function steps(
             `image.${image.mimeType.split("/")[1].replace("jpeg", "jpg")}`
           );
           await writeFile(file, bytes, { mode: 0o600 });
-          await command(
+          await jimengCommand(
             [
               "node",
               "create",
@@ -210,7 +217,7 @@ async function steps(
       id: `clip:${clip.key}`,
       label: `分镜 ${clip.key}`,
       hash: clipHash(clip),
-      run: (context) => writeClip(context, clip),
+      run: (context) => writeClip(context, clip, board.version),
     });
   const order = clips.map((clip) => clip.key);
   result.push({
@@ -229,7 +236,7 @@ async function steps(
   return result;
 }
 
-const clipHash = (clip: JimengCanvasClip) =>
+export const clipHash = (clip: JimengCanvasClip) =>
   stableHash([
     JIMENG_CANVAS_MODEL,
     clip.prompt,
@@ -238,10 +245,10 @@ const clipHash = (clip: JimengCanvasClip) =>
     clip.references.map((ref) => [ref.alias, cardOf(ref).key]),
   ]);
 
-/** 读回画布上保存的提示词。节点不存在时返回 null。 */
-async function readPrompt(jimengProjectId: string, key: string) {
+/** 读回画布上保存的提示词和选中的视频。节点不存在时返回 null。 */
+async function readClip(jimengProjectId: string, key: string) {
   try {
-    const { data } = await command([
+    const { data } = await jimengCommand([
       "node",
       "get",
       "--project-id",
@@ -250,7 +257,10 @@ async function readPrompt(jimengProjectId: string, key: string) {
       key,
       "--full",
     ]);
-    return text(record(record(data.config).generation).prompt) ?? "";
+    return {
+      prompt: text(record(record(data.config).generation).prompt) ?? "",
+      video: text(record(data.state).selectedAssetId),
+    };
   } catch (error) {
     if (notFound(error)) return null;
     throw error;
@@ -259,19 +269,22 @@ async function readPrompt(jimengProjectId: string, key: string) {
 
 async function writeClip(
   { jimengProjectId, saved }: Context,
-  clip: JimengCanvasClip
+  clip: JimengCanvasClip,
+  version: number
 ) {
+  let stale: string | undefined;
   const before = saved.written[clip.key];
   if (before) {
-    const current = await readPrompt(jimengProjectId, clip.key);
-    if (current !== null && stableHash(current) !== before) {
+    const current = await readClip(jimengProjectId, clip.key);
+    if (current && stableHash(current.prompt) !== before) {
       saved.notes[clip.key] =
         `${clip.key} 在即梦画布上被改过，已保留画布上的内容，没有覆盖。`;
       return;
     }
+    stale = current?.video;
   }
   try {
-    await command([
+    await jimengCommand([
       "node",
       "create",
       "--project-id",
@@ -304,7 +317,9 @@ async function writeClip(
     throw error;
   }
   delete saved.notes[clip.key];
-  const written = await readPrompt(jimengProjectId, clip.key);
+  saved.sources[clip.key] = { version, hash: clipHash(clip), stale };
+  delete saved.videos[clip.cardId];
+  const written = (await readClip(jimengProjectId, clip.key))?.prompt;
   if (written) saved.written[clip.key] = stableHash(written);
 }
 
@@ -316,15 +331,16 @@ async function writeScript(
   const target = ["--project-id", jimengProjectId, "--key", SCRIPT_KEY];
   const read = async (args: string[]) => {
     try {
-      return (await command(["script", "get", ...target, ...args, "--full"]))
-        .data;
+      return (
+        await jimengCommand(["script", "get", ...target, ...args, "--full"])
+      ).data;
     } catch (error) {
       if (notFound(error)) return null;
       throw error;
     }
   };
   const edit = (args: string[]) =>
-    command([
+    jimengCommand([
       "script",
       "edit",
       ...target,
@@ -333,7 +349,7 @@ async function writeScript(
       ...args,
     ]);
   if (!(await read([])))
-    await command([
+    await jimengCommand([
       "node",
       "create",
       ...target,
@@ -390,10 +406,11 @@ async function writeBoard(
   const videos = order.flatMap((item) => ["--video", `node:${item}`]);
   let data: Record<string, unknown>;
   try {
-    data = (await command(["storyboard", "get", ...target, "--full"])).data;
+    data = (await jimengCommand(["storyboard", "get", ...target, "--full"]))
+      .data;
   } catch (error) {
     if (!notFound(error)) throw error;
-    await command([
+    await jimengCommand([
       "storyboard",
       "create",
       ...target,
@@ -406,7 +423,7 @@ async function writeBoard(
   const before = Array.isArray(data.videoNodePippitAssetIDs)
     ? data.videoNodePippitAssetIDs.map(String)
     : [];
-  await command([
+  await jimengCommand([
     "storyboard",
     "update",
     ...target,
@@ -426,7 +443,7 @@ async function verify(
   const found = new Map<string, Record<string, unknown>>();
   let cursor: string | undefined;
   for (let page = 0; page < 20; page++) {
-    const { data } = await command([
+    const { data } = await jimengCommand([
       "node",
       "list",
       "--project-id",
@@ -498,6 +515,7 @@ function view(
   loaded: Loaded,
   progress?: JimengImportProgress
 ): JimengCanvasCheck {
+  const { sources, videos } = savedOf(loaded.link);
   return {
     available: true,
     version: loaded.board.version,
@@ -509,12 +527,14 @@ function view(
       duration: clip.duration,
       references: clip.references.length,
       issues: clip.issues,
+      ...(loaded.link?.jimengProjectId &&
+        sources[clip.key] && { video: videos[clip.cardId] ?? "unchecked" }),
     })),
     ...(progress && { progress }),
   };
 }
 
-function requireOwner(userId: string) {
+export function requireOwner(userId: string) {
   const issue = jimengCliAccessIssue(userId);
   if (issue) throw new WritingHttpError(issue, 403);
 }
@@ -649,7 +669,7 @@ async function createProject(
     },
   });
   try {
-    const { data } = await command(["init", "--title", title], { cwd });
+    const { data } = await jimengCommand(["init", "--title", title], { cwd });
     const jimengProjectId = text(data.projectId);
     const url = text(data.url);
     if (!jimengProjectId) throw new JimengCliError("CLI_INVALID_RESPONSE");
