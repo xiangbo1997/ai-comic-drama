@@ -40,3 +40,44 @@ export function clipShotViews(prompt: string): ClipShotView[] {
   });
   return views;
 }
+
+/** 一个镜头里作者会改的那几行：画面、动作和台词。给模型的说明不在里面。 */
+function editableLines(section: string) {
+  const lines = section.split(/\r?\n/u);
+  const head = heading.exec(lines[0])?.[0] ?? "";
+  lines[0] = lines[0].slice(head.length);
+  return {
+    head,
+    lines,
+    own: lines.map((line) => !!line.trim() && !technical.test(line.trim())),
+  };
+}
+export function clipShotTexts(prompt: string) {
+  return videoBoardShotSections(prompt).map((section) => {
+    const { lines, own } = editableLines(section);
+    return lines.filter((_, index) => own[index]).join("\n");
+  });
+}
+/** 只换一个镜头的画面、动作和台词，镜头标题、衔接说明和别的镜头原样保留。 */
+export function editClipShot(prompt: string, index: number, text: string) {
+  const section = videoBoardShotSections(prompt)[index];
+  if (section === undefined) return prompt;
+  let start = 0;
+  for (const earlier of videoBoardShotSections(prompt).slice(0, index))
+    start = prompt.indexOf(earlier, start) + earlier.length;
+  start = prompt.indexOf(section, start);
+  const { head, lines, own } = editableLines(section);
+  const first = own.indexOf(true);
+  const at = first < 0 ? 0 : first;
+  // 标题独占一行时，画面从下一行写起。
+  const inserted = lines[0].trim() ? [text, lines[0]] : ["", text];
+  const next = lines.flatMap((line, row) =>
+    row === at ? (first < 0 ? inserted : [text]) : own[row] ? [] : [line]
+  );
+  return (
+    prompt.slice(0, start) +
+    head +
+    next.join("\n") +
+    prompt.slice(start + section.length)
+  );
+}

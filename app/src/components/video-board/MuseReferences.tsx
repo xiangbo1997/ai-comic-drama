@@ -1,4 +1,6 @@
 "use client";
+
+import { Button } from "@/components/ui/button";
 import { useState, useRef } from "react";
 import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import type { VideoBoardCard } from "@/lib/video-board";
@@ -98,11 +100,19 @@ export function MuseReferences({
           可以传声音样本、参考视频或文档。单个不超过 40 MB，合计不超过 100
           MB，视频不超过 120 秒。声音只是参考，不保证一模一样。
         </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => picker.current?.click()}
+        >
+          {file ? `换一个，已选 ${file.name}` : "从电脑里选一个"}
+        </Button>
         <input
           type="file"
           aria-label="选要传的文件"
           ref={picker}
-          className="block w-full min-w-0 text-xs"
+          className="sr-only"
           accept=".wav,.mp3,.m4a,.ogg,.flac,.opus,.aac,.mp4,.mov,.webm,.3gp,.pdf,.doc,.docx"
           onChange={(e) => {
             setFile(e.target.files?.[0]);

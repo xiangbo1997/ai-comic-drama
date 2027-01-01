@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { assetsHref } from "@/lib/assets/library";
 import { clipQuotes, shootConsent } from "@/lib/clip-quote";
-import { buildEpisodeTimeline } from "@/lib/episode-timeline";
+import { buildEpisodeTimeline, takeNumbers } from "@/lib/episode-timeline";
 import { stepMessage } from "@/lib/episode-steps";
 import { prisma } from "@/lib/prisma";
 import type { VideoBoardCard } from "@/lib/video-board";
@@ -86,17 +86,18 @@ async function clipsOf(
       expectedVersion: board.version,
       document: { ...board.document, cards: next },
     });
+  const takes = groups.map((group) => ({
+    ...group,
+    results: group.results.map(({ id, status, videoUrl }) => ({
+      id,
+      status,
+      videoUrl,
+    })),
+  }));
   const { items } = buildEpisodeTimeline({
     cards,
     savedCards: cards,
-    groups: groups.map((group) => ({
-      ...group,
-      results: group.results.map(({ id, status, videoUrl }) => ({
-        id,
-        status,
-        videoUrl,
-      })),
-    })),
+    groups: takes,
     submitting: [],
     unknown: [],
     chosen: {},
@@ -114,6 +115,7 @@ async function clipsOf(
     linked: cards !== board.document.cards,
     save,
     items,
+    numbers: takeNumbers(takes),
     used,
     warnings,
     href: videoBoardHref(projectId),
@@ -561,16 +563,17 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         };
       const checking: string[] = [];
       const concerns: string[] = [];
-      for (const { candidates, number } of clips) {
+      for (const { candidates, older, number } of clips) {
         const at = Number(number);
         // 页面上第 1 条是最早拍的。没说第几条时用最新的。
+        const all = [...candidates, ...older];
         const take = input.take
-          ? candidates[candidates.length - input.take]
-          : candidates[0];
+          ? all.find(({ id }) => found.numbers.get(id) === input.take)
+          : all[0];
         if (!take)
           throw new Error(
-            candidates.length
-              ? `第 ${at} 段只拍好 ${candidates.length} 条。`
+            all.length
+              ? `第 ${at} 段只拍好 ${all.length} 条。`
               : `第 ${at} 段还没拍好。`
           );
         const answer = await pickVideoBoardResult(

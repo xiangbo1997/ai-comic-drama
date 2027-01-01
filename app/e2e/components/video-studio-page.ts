@@ -16,9 +16,23 @@ export async function saveByHand(page: Page) {
   await page.getByRole("button", { name: "收起", exact: true }).first().click();
 }
 
-/** 展开“这一段拍什么”的改字区。 */
-export const editWords = (page: Page) =>
-  page.getByRole("button", { name: "改一改", exact: true }).click();
+/** 展开“这一段拍什么”的改字区，有分镜时连整段文字一起展开。 */
+export async function editWords(page: Page) {
+  await page.getByRole("button", { name: "改一改", exact: true }).click();
+  const whole = page.locator("summary", { hasText: "发给模型的整段文字" });
+  const words = page.getByRole("textbox", { name: "这一段的文字" });
+  const planned = page.getByText("这一段的文字由导演按分镜排好");
+  await expect(whole.or(words).or(planned).first()).toBeVisible();
+  if (await whole.count()) await whole.click();
+}
+
+/** 展开“站位和镜头”里平时收起的专业设置。 */
+export async function openPro(page: Page) {
+  const pro = page.locator("summary", { hasText: "专业设置" });
+  await expect(pro).toBeVisible();
+  if (!(await pro.evaluate((item) => item.closest("details")?.open)))
+    await pro.click();
+}
 
 /** 展开“怎么拍”或“这一段的拍摄记录”。 */
 export const unfold = (page: Page, name: "怎么拍" | "这一段的拍摄记录") =>

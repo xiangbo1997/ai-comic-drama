@@ -74,7 +74,8 @@ export function textFailureReceipt(error: unknown) {
   const messages = {
     timeout: "文字模型响应超时",
     rate_limit: "文字模型请求被限流",
-    config: "文字模型配置不可用，请检查模型设置",
+    config:
+      "没有能用的文字模型，导演暂时回答不了。请去模型配置里选一个，测试通过再来",
     bad_request: "文字模型拒绝了请求，请核对模型配置",
     empty: "文字模型返回了空答复",
     content: "文字模型的答复未通过内容检查",
@@ -88,8 +89,11 @@ export function textFailureReceipt(error: unknown) {
       ? "主" + messages[primaryReason] + "，备用" + messages[reason]
       : messages[reason];
   return {
-    text: message + "。原消息已保留，请点“重试”。",
+    text: message + "。原消息已保留，可点“编辑并重试”。",
     retryDecision: true,
+    ...((primaryReason ?? reason) === "config" && {
+      suggestions: [{ label: "去模型配置", href: "/settings/ai-models" }],
+    }),
   };
 }
 async function alternate(

@@ -13,6 +13,7 @@ import {
 import { assetRequest } from "@/components/assets/asset-api";
 import {
   buildEpisodeTimeline,
+  takeNumbers,
   type TimelineItem,
 } from "@/lib/episode-timeline";
 import type {
@@ -24,6 +25,7 @@ import { VIDEO_BOARD_MAX_IMAGES } from "@/lib/video-board-generation";
 import { clipShotViews } from "@/lib/video-clip-view";
 import type { QualityReview } from "@/lib/video-quality";
 import { ClipAssets } from "./ClipAssets";
+import { ClipShotEditor } from "./ClipShotEditor";
 import { ClipPlayer, type Take } from "./ClipPlayer";
 import { boardApi, quoteClips, readQualityData } from "./studio-api";
 import { LAST_VIDEO, VideoPicker } from "./VideoPicker";
@@ -83,6 +85,11 @@ const MORE: [StudioTool | "add", string, string][] = [
 /** 网址里带的功能名，认不出就不展开。 */
 export const studioTool = (name?: string) =>
   MORE.flatMap(([key]) => (key !== "add" && key === name ? [key] : []))[0];
+/** 一段里拍好的全部，最新的在前。 */
+const allTakes = (entry: TimelineItem): Take[] => [
+  ...entry.candidates,
+  ...entry.older,
+];
 const PLAIN: Record<string, string> = {
   已完成: "拍好了",
   待生成: "还没拍",
@@ -195,7 +202,7 @@ export function VideoStudio({
       localStorage.setItem(LAST_VIDEO, `${work}:${episode}`);
   }, [work, episode, embedded]);
 
-  const { items, playable } = useMemo(
+  const { items } = useMemo(
     () =>
       buildEpisodeTimeline({
         cards,
@@ -241,9 +248,16 @@ export function VideoStudio({
     )
   );
   const takeOf = (entry: TimelineItem): Take | undefined =>
-    entry.candidates.find(({ id }) => id === picks[entry.card.id]) ??
+    allTakes(entry).find(({ id }) => id === picks[entry.card.id]) ??
     entry.candidates.find(({ id }) => id === used.get(entry.card.id)) ??
-    entry.result;
+    entry.result ??
+    entry.older.find(({ id }) => id === used.get(entry.card.id)) ??
+    entry.older[0];
+  const playable = items.filter((entry) => takeOf(entry));
+  const numbers = takeNumbers(groups);
+  /** 剪辑里用的是改内容之前拍的。作者可以一直用着，不催着重拍。 */
+  const keepsOld = (entry: TimelineItem) =>
+    entry.older.some(({ id }) => id === used.get(entry.card.id));
   const take = item && takeOf(item);
   const review = quality.data?.reviews.find(
     ({ kind, targetId }) => kind === "candidate" && targetId === take?.id
@@ -372,11 +386,15 @@ export function VideoStudio({
   const main = `${primary} min-h-11 w-full sm:w-auto`;
   const second = `${button} min-h-11 w-full sm:w-auto`;
   const shooting = items.filter(({ busy }) => busy).length;
-  const todo = items.filter(({ busy, result }) => !busy && !result);
+  const todo = items.filter(
+    (entry) => !entry.busy && !entry.result && !keepsOld(entry)
+  );
   const lost = items.find(({ label }) => label === "待核对");
   const unused = items.filter((entry) => {
     const found = takeOf(entry);
-    return found && used.get(entry.card.id) !== found.id;
+    return (
+      found && !todo.includes(entry) && used.get(entry.card.id) !== found.id
+    );
   });
   const busy = ask.isPending || shoot.isPending || use.isPending;
   // 缺图、没写内容的段先不提，能拍的里面挑一段试。
@@ -761,6 +779,9 @@ export function VideoStudio({
             >
               <p className="text-muted-foreground mb-2 text-xs">
                 片段，拍好 {playable.length}/{items.length}
+                {items.length > 2 && (
+                  <span className="lg:hidden">，左右滑动看全部</span>
+                )}
               </p>
               <div className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:gap-1 lg:overflow-visible lg:pb-0">
                 {items.map((entry) => {
@@ -782,16 +803,29 @@ export function VideoStudio({
                       </span>
                       <span
                         className={`block text-xs ${
-                          entry.attention && entry.label !== "待选模型"
+                          (entry.attention && entry.label !== "待选模型") ||
+                          (!entry.busy && !entry.result && entry.older.length)
                             ? "text-amber-700 dark:text-amber-300"
                             : entry.result
                               ? "text-emerald-700 dark:text-emerald-300"
                               : "text-muted-foreground"
                         }`}
                       >
-                        {picked && entry.result
-                          ? "已放进剪辑"
-                          : (PLAIN[entry.label] ?? entry.label)}
+                        {entry.busy && entry.result
+                          ? "正在重拍"
+                          : keepsOld(entry) && !entry.busy
+                            ? entry.result
+                              ? "有新的一条，还没选用"
+                              : "改过内容，剪辑里是旧的"
+                            : picked && entry.result && !entry.busy
+                              ? used.get(entry.card.id) === takeOf(entry)?.id
+                                ? "已放进剪辑"
+                                : "有新的一条，还没选用"
+                              : !entry.busy &&
+                                  !entry.result &&
+                                  entry.older.length
+                                ? "改过内容，要重拍"
+                                : (PLAIN[entry.label] ?? entry.label)}
                       </span>
                     </button>
                   );
@@ -863,7 +897,8 @@ export function VideoStudio({
                 item={item}
                 playable={playable}
                 take={take}
-                takes={item.candidates}
+                takes={allTakes(item)}
+                numbers={numbers}
                 usedId={used.get(active.id)}
                 takeOf={takeOf}
                 onTake={(id) => setPicks({ ...picks, [active.id]: id })}
@@ -872,6 +907,11 @@ export function VideoStudio({
                 {failure && !item.busy && (
                   <p role="alert" className="text-destructive text-sm">
                     上次没拍成：{failure} 积分已退回。
+                  </p>
+                )}
+                {take && item.older.some(({ id }) => id === take.id) && (
+                  <p className="rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm">
+                    这条是改内容之前拍的。觉得还行就接着用，想按现在的内容来就重拍。改回原来的内容，它就重新算数。
                   </p>
                 )}
                 {take && (
@@ -903,12 +943,11 @@ export function VideoStudio({
                     <button
                       type="button"
                       className={`${button} min-h-11`}
-                      disabled={busy || item.busy || busyCard}
+                      disabled={busy || item.busy || busyCard || !!issue}
+                      title={issue ?? undefined}
                       onClick={() => ask.mutate([active.id])}
                     >
-                      {item.result
-                        ? "重拍这一段，先报价"
-                        : "只拍这一段，先报价"}
+                      {take ? "重拍这一段，先报价" : "只拍这一段，先报价"}
                     </button>
                   )}
                   {take && (
@@ -935,16 +974,24 @@ export function VideoStudio({
                     >
                       去模型配置
                     </Link>
+                  ) : /图/u.test(issue) && !/开场画面/u.test(issue) ? (
+                    "在下面“这一段用到的”里加。"
+                  ) : !active.prompt.trim() ? (
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => setEditing(true)}
+                    >
+                      去写
+                    </button>
                   ) : (
-                    item.label !== "待补素材" && (
-                      <button
-                        type="button"
-                        className="underline"
-                        onClick={showSettings}
-                      >
-                        去“怎么拍”里改
-                      </button>
-                    )
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={showSettings}
+                    >
+                      去“怎么拍”里改
+                    </button>
                   )}
                 </p>
               )}
@@ -1033,9 +1080,32 @@ export function VideoStudio({
                       </p>
                     ) : (
                       <>
-                        {parts.prompt}
+                        {shots.length > 0 && (
+                          <ClipShotEditor
+                            key={active.id}
+                            prompt={active.prompt}
+                            titles={shots.map(({ title }) => title)}
+                            disabled={item.busy || busyCard}
+                            onChange={(prompt) =>
+                              changeCard({ ...active, prompt })
+                            }
+                          />
+                        )}
                         {parts.optimize}
                         {parts.compare}
+                        {shots.length ? (
+                          <details className="border-border rounded border p-3">
+                            <summary className="cursor-pointer text-sm">
+                              发给模型的整段文字
+                            </summary>
+                            <p className="text-muted-foreground my-2 text-xs">
+                              除了镜头，还有画风、声音和衔接的要求。一般不用改。
+                            </p>
+                            {parts.prompt}
+                          </details>
+                        ) : (
+                          parts.prompt
+                        )}
                       </>
                     )}
                   </div>

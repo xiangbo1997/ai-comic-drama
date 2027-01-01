@@ -6,7 +6,15 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
 import { prisma } from "@/lib/prisma";
-import { adoptVideoBoardResult } from "@/services/video-board-adoption";
+import {
+  adoptVideoBoardResult,
+  pickVideoBoardResult,
+} from "@/services/video-board-adoption";
+import {
+  readVideoBoardWorkspace,
+  saveVideoBoardWorkspace,
+} from "@/services/video-board-store";
+import { runOneQualityReview } from "@/services/video-quality";
 import { downloadVideoBoardResults } from "@/services/video-board-download";
 import {
   snapshotAssetDownstream,
@@ -140,4 +148,32 @@ it("真实PG与模拟编码视频：采用幂等、重叠选择、CAS、权限�
     downloadVideoBoardResults(strangerId, projectId, [results[0].id])
   ).rejects.toMatchObject({ status: 404 });
   expect(join(fixture.directory, "downloaded.mp4")).toBe(downloaded);
+}, 60_000);
+
+it("改过内容以后，作者还能选用以前拍的那一条", async () => {
+  const { userId, projectId, results } = await seedVideoBoardQa();
+  const resultId = results[0].id;
+  const board = await readVideoBoardWorkspace(userId, projectId);
+  await saveVideoBoardWorkspace(userId, projectId, {
+    operationId: randomUUID(),
+    expectedVersion: board.version,
+    document: {
+      ...board.document,
+      cards: board.document.cards.map((card) => ({
+        ...card,
+        prompt: card.prompt + "她回头看了一眼。",
+      })),
+    },
+  });
+  expect(await pickVideoBoardResult(userId, projectId, resultId)).toEqual({
+    state: "checking",
+  });
+  expect(await runOneQualityReview(projectId)).toBe(true);
+  expect(await pickVideoBoardResult(userId, projectId, resultId)).toMatchObject(
+    { state: "used" }
+  );
+  const row = await prisma.videoEditTimeline.findUniqueOrThrow({
+    where: { projectId },
+  });
+  expect(JSON.stringify(row)).toContain(resultId);
 }, 60_000);

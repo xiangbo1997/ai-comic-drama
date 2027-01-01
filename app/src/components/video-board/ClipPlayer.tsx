@@ -21,6 +21,7 @@ export function ClipPlayer({
   playable,
   take,
   takes,
+  numbers,
   usedId,
   takeOf,
   onTake,
@@ -32,6 +33,8 @@ export function ClipPlayer({
   playable: TimelineItem[];
   take?: Take;
   takes: Take[];
+  /** 每条的编号，和“逐项核对”“拍摄记录”里一致。 */
+  numbers: Map<string, number>;
   usedId?: string;
   takeOf: (item: TimelineItem) => Take | undefined;
   onTake: (id: string) => void;
@@ -146,7 +149,7 @@ export function ClipPlayer({
               className="motion-safe:animate-spin"
               aria-hidden
             />
-            {item.label}
+            正在拍
           </span>
         )}
       </div>
@@ -171,7 +174,7 @@ export function ClipPlayer({
           aria-label="这一段拍过的"
           className="flex flex-wrap gap-2"
         >
-          {takes.map((entry, index) => (
+          {takes.map((entry) => (
             <button
               key={entry.id}
               type="button"
@@ -182,8 +185,9 @@ export function ClipPlayer({
                 onTake(entry.id);
               }}
             >
-              第 {takes.length - index} 条
+              第 {numbers.get(entry.id)} 条
               {entry.duration ? `，${entry.duration} 秒` : ""}
+              {item.older.some(({ id }) => id === entry.id) && "，改之前拍的"}
               {entry.id === usedId && "，在用"}
             </button>
           ))}

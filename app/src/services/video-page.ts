@@ -4,7 +4,7 @@ import { EPISODE_BOARD_PREFIX } from "@/lib/video-workspaces";
 import { videoWorkspaceModules } from "@/lib/video-workspaces";
 import type { VideoBoardWorkspace } from "@/lib/video-board";
 import { locationIdentity } from "@/lib/assets/subject-evidence";
-import { assetNameKey } from "@/lib/video-board-import-assets";
+import { assetNameKey, speakersIn } from "@/lib/video-board-import-assets";
 import { episodeList } from "./assets/episode-list";
 import {
   readEpisodeSource,
@@ -153,6 +153,8 @@ export async function withClipNeeds(
     listed ? list.items : undefined,
     work?.aliases
   );
+  // 清单漏掉的说话人也要提醒，不然长相由模型随便定。作者说过不用单独出图的不再提。
+  const known = new Set(list.items.map(assetNameKey));
   const warnings = board.document.cards.flatMap((card) => {
     const wanted = new Map(
       (card.shotSources ?? [])
@@ -164,6 +166,10 @@ export async function withClipNeeds(
         .filter(({ kind }) => listed || kind !== "prop")
         .map((item) => [assetNameKey(item), item])
     );
+    for (const { sceneId, segmentId } of listed ? (card.shotSources ?? []) : [])
+      for (const item of speakersIn(episode, sceneId, segmentId))
+        if (!known.has(assetNameKey(item)))
+          wanted.set(assetNameKey(item), item);
     if (
       !wanted.size &&
       !card.references.some(({ type, mediaId }) => type === "image" && mediaId)

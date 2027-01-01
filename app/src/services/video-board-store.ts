@@ -638,17 +638,36 @@ export async function saveVideoBoardWorkspace(
           );
       }
     }
+    // 改回以前的样子时接着用那一版的编号，按那一版拍的片子就还算数。
+    const hashes = new Map(
+      document.cards.map((card) => [card.id, videoBoardCardInputHash(card)])
+    );
+    const past = await db.$queryRaw<
+      Array<{ cardId: string; version: number; inputHash: string }>
+    >`SELECT "cardId","version","inputHash" FROM "VideoCardRevision"
+      WHERE "boardId"=${projectId} AND "inputHash" = ANY(${[...hashes.values()]}::text[]) ORDER BY "version"`;
+    const reused = new Map(
+      past
+        .filter(({ cardId, inputHash }) => hashes.get(cardId) === inputHash)
+        .map((item) => [item.cardId, item.version])
+    );
+    const latest = new Map(
+      (
+        await db.$queryRaw<
+          Array<{ cardId: string; version: number }>
+        >`SELECT "cardId",MAX("version")::int AS "version" FROM "VideoCardRevision" WHERE "boardId"=${projectId} GROUP BY "cardId"`
+      ).map((item) => [item.cardId, item.version])
+    );
     const nextDocument: VideoBoardDocument = {
       ...document,
       cards: document.cards.map((card) => {
         const old = versions.get(card.id);
-        const inputHash = videoBoardCardInputHash(card);
         return {
           ...card,
           version:
-            old && old.inputHash === inputHash
+            old && old.inputHash === hashes.get(card.id)
               ? old.version
-              : (old?.version ?? 0) + 1,
+              : (reused.get(card.id) ?? (latest.get(card.id) ?? 0) + 1),
         };
       }),
     };
@@ -663,7 +682,11 @@ export async function saveVideoBoardWorkspace(
       const version = card.version!;
       const inputHash = videoBoardCardInputHash(card);
       await db.$executeRaw`INSERT INTO "VideoCard" ("id","boardId","currentVersion","archived") VALUES (${card.id},${projectId},${version},false) ON CONFLICT ("boardId","id") DO UPDATE SET "currentVersion"=EXCLUDED."currentVersion","archived"=false`;
-      if (versions.get(card.id)?.version === version) continue;
+      if (
+        versions.get(card.id)?.version === version ||
+        reused.get(card.id) === version
+      )
+        continue;
       await db.$executeRaw`INSERT INTO "VideoCardRevision" ("boardId","cardId","version","document","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify(card)}::jsonb,${inputHash})`;
       await db.$executeRaw`INSERT INTO "VideoCardInputRevision" ("boardId","cardId","cardVersion","snapshot","issues","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify({ references: card.references, muse: card.muse, sourceSceneIds: card.sourceSceneIds, sourceSnapshots: card.sourceSnapshots, occurrences: parseVideoBoardMentions(card.prompt, card.references).occurrences })}::jsonb,${JSON.stringify(issues.filter((issue) => issue.cardId === card.id))}::jsonb,${inputHash})`;
     }

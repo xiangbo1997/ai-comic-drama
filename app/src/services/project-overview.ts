@@ -200,7 +200,7 @@ export async function readProjectOverview(
             message:
               error instanceof Error
                 ? error.message
-                : "暂时无法读取生成前预检。",
+                : "暂时无法读取开拍前的检查。",
             action: "稍后重新预检",
           },
         ],

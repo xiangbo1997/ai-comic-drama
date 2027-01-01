@@ -66,7 +66,7 @@ for (const width of [390, 1366]) {
     await openClip(page);
     await page.getByText("看看会发给模型什么", { exact: true }).click();
     const list = page.getByRole("list", { name: "送出图片与用途" });
-    await expect(list).toContainText("图1 · 秀兰");
+    await expect(list).toContainText("图 1，秀兰");
     await expect(list.getByRole("listitem").first()).toContainText("正脸特写");
     await expect(
       list.getByRole("img", { name: "秀兰 · 背面全身" })
@@ -74,7 +74,7 @@ for (const width of [390, 1366]) {
     await page.getByText("开场画面和接着上一段拍", { exact: true }).click();
     await page.getByLabel("开场画面", { exact: true }).selectOption("back");
     await expect(list.getByRole("listitem").first()).toContainText(
-      "背面全身 · 锁定起始构图与可见状态"
+      "背面全身，当开场画面"
     );
     await expect(list.locator("..").locator("pre")).toContainText(
       '[图1] 角色参考："秀兰"；用途："背面全身"'

@@ -59,6 +59,20 @@ function taskLabel(
   if (active) return "生成中";
 }
 
+/** 一段里每条片子的编号，最早拍的是第 1 条。各处都用这一份，不另外数。 */
+export function takeNumbers(groups: TimelineGroup[]) {
+  const counts = new Map<string, number>();
+  const numbers = new Map<string, number>();
+  for (const group of [...groups].reverse())
+    for (const { id, status, videoUrl } of group.results) {
+      if (status !== "COMPLETED" || !videoUrl) continue;
+      const next = (counts.get(group.cardId) ?? 0) + 1;
+      counts.set(group.cardId, next);
+      numbers.set(id, next);
+    }
+  return numbers;
+}
+
 export function buildEpisodeTimeline(input: TimelineInput) {
   const saved = new Map(input.savedCards.map((c) => [c.id, c]));
   const groups = new Map<string, TimelineGroup[]>();
@@ -81,6 +95,11 @@ export function buildEpisodeTimeline(input: TimelineInput) {
         ? []
         : history.filter((g) => g.cardVersion === card.version);
     const candidates = current
+      .flatMap((g) => g.results)
+      .filter((r) => r.status === "COMPLETED" && r.videoUrl);
+    // 改过内容以后，以前拍的还在，作者能接着用。
+    const older = history
+      .filter((group) => !current.includes(group))
       .flatMap((g) => g.results)
       .filter((r) => r.status === "COMPLETED" && r.videoUrl);
     const result =
@@ -137,6 +156,7 @@ export function buildEpisodeTimeline(input: TimelineInput) {
       attention,
       busy: !!task && task !== "待核对",
       candidates,
+      older,
       result,
     };
   });
@@ -165,7 +185,9 @@ export function remainingClips(queue: QueueItem[], playable: TimelineItem[]) {
       playable.some(
         (item) =>
           item.card.id === clip.cardId &&
-          item.candidates.some((r) => r.id === clip.resultId)
+          [...item.candidates, ...item.older].some(
+            (r) => r.id === clip.resultId
+          )
       )
     );
 }

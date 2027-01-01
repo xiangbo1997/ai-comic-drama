@@ -1,5 +1,6 @@
 import {
   buildEpisodeTimeline,
+  takeNumbers,
   type TimelineInput,
   type TimelineGroup,
   type TimelineItem,
@@ -37,6 +38,7 @@ function candidateStatus(
 
 export function summarizeVideoCandidates(input: CandidateTimeline) {
   const timeline = buildEpisodeTimeline(input);
+  const numbers = takeNumbers(input.groups);
   const byCard = new Map<string, CandidateGroup[]>();
   for (const group of input.groups) {
     const entries = byCard.get(group.cardId) ?? [];
@@ -53,14 +55,12 @@ export function summarizeVideoCandidates(input: CandidateTimeline) {
   };
   const items = timeline.items.map((item) => {
     const current = new Set(item.candidates.map((result) => result.id));
-    // 保留质量面板的候选编号，失败项虽不能预览，也占用原编号。
-    let ordinal = 0;
     const candidates = (byCard.get(item.card.id) ?? [])
       .flatMap((group) =>
         group.results
           .map((result) => ({
             ...result,
-            ordinal: ++ordinal,
+            ordinal: numbers.get(result.id) ?? 0,
             version: group.cardVersion,
             current: current.has(result.id),
           }))

@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   expectReady,
   openClip,
+  openPro,
   saveByHand,
   saveChanges,
 } from "./video-studio-page";
@@ -134,7 +135,7 @@ for (const width of [375, 1440]) {
       );
       await card.getByText("看看会发给模型什么", { exact: true }).click();
       const list = card.getByRole("list", { name: "送出图片与用途" });
-      await expect(list).toContainText("图1 · 渡口 · @Image1");
+      await expect(list).toContainText("图 1，渡口");
       await expect(list.locator("..").locator("pre")).toContainText(
         "本镜资产：@Image2 @Image1"
       );
@@ -178,7 +179,8 @@ for (const width of [375, 1440]) {
     const director = card.locator("details details").filter({
       has: page.locator("summary").filter({ hasText: "站位和镜头" }),
     });
-    await director.locator("summary").click();
+    await director.locator("summary").first().click();
+    await openPro(page);
     await director.getByLabel("导演意图").fill("交代人物与环境的距离");
     await director.getByLabel("角色站位与视线").fill("林昭站在左侧，望向河面");
     await director.getByLabel("镜头在哪一侧").selectOption("A");
@@ -252,6 +254,7 @@ test("优化遵从逐镜导演设置，过期的候选保留比较但不能覆�
   await saveByHand(page);
   await openClip(page);
   await page.locator("summary").filter({ hasText: "站位和镜头" }).click();
+  await openPro(page);
   await page.getByLabel("导演意图").fill("突出空间距离");
   await page.getByText("让 AI 帮忙改写", { exact: true }).click();
   await page.getByRole("button", { name: "改写一版看看", exact: true }).click();
@@ -319,14 +322,14 @@ for (const width of [375, 1440]) {
       has: page.locator("summary").filter({ hasText: "站位和镜头" }),
     });
     const openSecond = async () => {
-      await director.locator("summary").click();
+      await director.locator("summary").first().click();
       await director.getByLabel("选择导演镜头").selectOption("1");
+      await openPro(page);
       await director
         .getByRole("button", { name: "编辑入镜和镜末状态" })
         .click();
     };
     await openSecond();
-    await expect(director.getByText(/分镜第.*S2/u)).toBeVisible();
     await expect(director.getByRole("status")).toContainText(/右手.*左手/u);
     await director
       .getByRole("combobox", { name: "持物手", exact: true })
@@ -472,25 +475,26 @@ for (const width of [375, 1440]) {
       const panel = page.locator("details details").filter({
         has: page.locator("summary").filter({ hasText: "站位和镜头" }),
       });
-      await panel.locator("summary").click();
-      await expect(panel.getByText(/PENDING/)).toBeVisible();
+      await panel.locator("summary").first().click();
+      await openPro(page);
+      await expect(panel.getByText("还没核对")).toBeVisible();
       await panel.getByRole("button", { name: "编辑入镜和镜末状态" }).click();
       await panel
         .getByRole("button", { name: "镜末状态", exact: true })
         .click();
       await panel.getByRole("button", { name: "用入镜状态填写镜末" }).click();
-      await expect(panel.getByText(/PASS/)).toBeVisible();
+      await expect(panel.getByText("前后对得上")).toBeVisible();
       await expectReady(page, true);
       await panel.getByLabel("道具位置").fill("船边");
-      await expect(panel.getByText(/FAIL/)).toBeVisible();
+      await expect(panel.getByText("前后对不上")).toBeVisible();
       await expectReady(page, false);
       await saveChanges(page);
       await expect.poll(() => state().version).toBe(2);
       await page.reload();
       await openClip(page);
       await expectReady(page, false);
-      await panel.locator("summary").click();
-      await expect(panel.getByText(/FAIL/)).toBeVisible();
+      await panel.locator("summary").first().click();
+      await expect(panel.getByText("前后对不上")).toBeVisible();
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth

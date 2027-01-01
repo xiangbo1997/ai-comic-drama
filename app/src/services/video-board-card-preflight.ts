@@ -296,12 +296,8 @@ export function requireVideoBoardCardPreflight(
   result: Awaited<ReturnType<ReturnType<typeof createVideoBoardCardPreflight>>>
 ) {
   const [issue] = videoBoardInputBlockers(result.input);
-  if (issue)
-    throw new WritingHttpError(
-      `生成前预检未通过，${issue.message} 请${issue.action}后再试。`,
-      409
-    );
+  if (issue) throw new WritingHttpError(`还不能拍。${issue.message}`, 409);
   if (!result.prepared)
-    throw new WritingHttpError("生成前预检未完成，请重新核对镜头和模型。", 409);
+    throw new WritingHttpError("开拍前的检查没做完，请刷新页面再试一次。", 409);
   return result.prepared;
 }

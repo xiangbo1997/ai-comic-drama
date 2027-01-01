@@ -68,7 +68,9 @@ export function VideoPicker({
     >
       {!!data.works.length && (
         <label className="block space-y-1 text-sm">
-          <span className="text-muted-foreground text-xs">作品</span>
+          <span className="text-muted-foreground text-xs max-lg:sr-only">
+            作品
+          </span>
           <select
             className={`${ASSET_INPUT} min-h-11`}
             value={current?.id ?? ""}
@@ -86,7 +88,7 @@ export function VideoPicker({
       {current && (
         <nav
           aria-label="集数"
-          className="flex gap-2 overflow-x-auto pb-1 lg:max-h-60 lg:flex-col lg:gap-1 lg:overflow-y-auto lg:pb-0"
+          className={`flex gap-2 overflow-x-auto pb-1 lg:max-h-60 lg:flex-col lg:gap-1 lg:overflow-y-auto lg:pb-0 ${current.episodes.length === 1 ? "max-lg:hidden" : ""}`}
         >
           {current.episodes.map(({ order, state, board }) => (
             <button

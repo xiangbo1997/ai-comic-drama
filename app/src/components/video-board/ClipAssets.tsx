@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useMutation } from "@tanstack/react-query";
+import { assetRequest } from "@/components/assets/asset-api";
 import { useState } from "react";
 import {
   Dialog,
@@ -77,6 +80,7 @@ export function ClipAssets({
     kind: AssetKind;
   }>();
   const [query, setQuery] = useState("");
+  const router = useRouter();
   const images = card.references.filter(({ type }) => type === "image");
   const catalog = assetSetMemberCandidates(members).filter(
     ({ type }) => type === "image"
@@ -118,6 +122,37 @@ export function ClipAssets({
     assetsHref(
       work ? { work, episode } : { tab: "all", ...(kind && { kind }), q: name }
     );
+  // 素材页的清单里没有它时先加进去，过去就能直接报价出图。
+  const make = useMutation({
+    mutationFn: async ({ kind, name }: { kind: AssetKind; name: string }) => {
+      const target = { workspaceId: work!, episode: episode! };
+      const { list } = await assetRequest<{
+        list: {
+          status: string;
+          version: string;
+          items: { kind: AssetKind; name: string; method: string }[];
+        };
+      }>(
+        `/api/assets/episode-make?${new URLSearchParams({ workspaceId: target.workspaceId, episode: String(target.episode) })}`
+      );
+      if (
+        list.status === "ready" &&
+        !list.items.some(
+          (item) =>
+            assetNameKey(item) === assetNameKey({ kind, name }) &&
+            item.method === "image"
+        )
+      )
+        await assetRequest("/api/assets/episode-list", {
+          ...target,
+          version: list.version,
+          action: "edit",
+          choice: { kind, name, method: "image" },
+        });
+    },
+    onSuccess: () => router.push(assetsHref({ work, episode })),
+    onError: (error) => onError(error.message),
+  });
   const found = catalog.filter(
     (item) =>
       item.kind === picking?.kind &&
@@ -350,12 +385,23 @@ export function ClipAssets({
                   : "不补也能拍，只是模型会自己想样子，前后可能不一样。"}
             </p>
             <div className="flex flex-wrap gap-2">
-              <Link
-                className={`${button} inline-flex min-h-10 items-center`}
-                href={source(item.name, item.kind)}
-              >
-                去出图
-              </Link>
+              {work && episode ? (
+                <button
+                  type="button"
+                  className={`${button} min-h-10`}
+                  disabled={make.isPending}
+                  onClick={() => make.mutate(item)}
+                >
+                  {make.isPending ? "正在打开…" : "去出图"}
+                </button>
+              ) : (
+                <Link
+                  className={`${button} inline-flex min-h-10 items-center`}
+                  href={source(item.name, item.kind)}
+                >
+                  去出图
+                </Link>
+              )}
               <button
                 type="button"
                 className={`${button} min-h-10`}

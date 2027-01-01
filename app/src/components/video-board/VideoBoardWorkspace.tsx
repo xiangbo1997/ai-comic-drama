@@ -12,7 +12,7 @@ import {
 } from "@/lib/muse-voice-samples";
 
 import { VideoBoardImage } from "./VideoBoardImage";
-import { linkClipAssets } from "@/lib/video-clip-assets";
+import { linkClipAssets, lookLabel } from "@/lib/video-clip-assets";
 import { studioTool, VideoStudio, type StudioTool } from "./VideoStudio";
 
 import { videoPageHref } from "@/lib/video-page";
@@ -35,11 +35,7 @@ import {
   videoBoardInputCheck,
   VIDEO_BOARD_MAX_IMAGES,
 } from "@/lib/video-board-generation";
-import { storyboardReferenceDuty } from "@/lib/storyboard-reference-duty";
-import {
-  CHARACTER_SHEET_INTENT,
-  CHARACTER_SHEET_VIDEO_DUTY,
-} from "@/lib/assets/character-sheet";
+import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import { VideoBoardVoice } from "./VideoBoardVoice";
 import { VideoQualityPanel } from "./VideoQualityPanel";
 import {
@@ -52,11 +48,9 @@ import { VideoBoardReviewTools } from "./VideoBoardReviewTools";
 import { BlockingPreviewPanel } from "./BlockingPreviewPanel";
 import { JimengCanvasPanel } from "./JimengCanvasPanel";
 import { MuseV2PreviewPanel } from "./MuseV2PreviewPanel";
-import {
-  videoBoardDirectionSchema,
-  videoBoardShotSections,
-} from "@/lib/video-board-direction";
+import { videoBoardDirectionSchema } from "@/lib/video-board-direction";
 import type { VideoBoardReference } from "@/lib/video-board-references";
+import { takeNumbers } from "@/lib/episode-timeline";
 import { assetSetMemberCandidates } from "@/lib/video-board-references";
 import type {
   EpisodeBoardSource,
@@ -612,13 +606,6 @@ export function VideoBoardWorkspace({
   }
   function removeCard(card: VideoBoardCard) {
     if (!document) return;
-    if (
-      card.prompt.trim() &&
-      !window.confirm(
-        `去掉“${card.title}”？正在拍的不会停，以后能从“历史版本”里找回来。`
-      )
-    )
-      return;
     if (document.cards.some((item) => item.predecessorCardId === card.id)) {
       setError(
         "后面有一段接着它的最后一帧拍，请先在那一段的“怎么拍”里改掉，再去掉这一段。"
@@ -626,6 +613,12 @@ export function VideoBoardWorkspace({
       return;
     }
     const i = document.cards.findIndex((c) => c.id === card.id);
+    if (
+      !window.confirm(
+        `去掉第 ${i + 1} 段“${card.title}”？正在拍的不会停，以后能从“历史版本”里找回来。`
+      )
+    )
+      return;
     setFocus(document.cards[i + 1]?.id ?? document.cards[i - 1]?.id ?? "");
     update({
       ...document,
@@ -634,6 +627,7 @@ export function VideoBoardWorkspace({
         (w) => w.cardId !== card.id
       ),
     });
+    setNotice(`去掉了“${card.title}”。`);
   }
   async function prepareImport(file: File) {
     const current = documentRef.current;
@@ -1191,6 +1185,15 @@ export function VideoBoardWorkspace({
       {notice && (
         <p role="status" className="text-primary text-sm break-words">
           {notice}
+          {notice.startsWith("去掉了") && undoDocument && (
+            <button
+              type="button"
+              className="ml-2 min-h-10 underline"
+              onClick={undoEdit}
+            >
+              放回来
+            </button>
+          )}
         </p>
       )}
       {error && (
@@ -1400,6 +1403,7 @@ export function VideoBoardWorkspace({
       !!structure.direction &&
       structure.direction !== directionKey(card);
     const history = groups.filter((group) => group.cardId === card.id);
+    const numbers = takeNumbers(history);
     const current = history[0];
     const isRunning = history.some((group) => activeStatus(group.status));
     const isSubmitting = submitting.includes(card.id);
@@ -1452,14 +1456,17 @@ export function VideoBoardWorkspace({
               <Button size="sm" variant="ghost" onClick={() => copyCard(card)}>
                 复制这一段
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => removeCard(card)}
-              >
-                去掉这一段
-              </Button>
             </div>
+          </div>
+          <div className="border-t pt-3">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-destructive"
+              onClick={() => removeCard(card)}
+            >
+              去掉这一段
+            </Button>
           </div>
         </>
       ),
@@ -1769,19 +1776,6 @@ export function VideoBoardWorkspace({
                   ))}
                 </select>
               </label>
-              <p className="text-muted-foreground text-xs">
-                下方按正文顺序查看分镜。站位、机位和衔接可在导演设置中调整，提交前可核对完整提示词。
-              </p>
-              <ol className="space-y-2">
-                {videoBoardShotSections(card.prompt).map((part, shotIndex) => (
-                  <li
-                    key={shotIndex}
-                    className="bg-background rounded p-3 text-sm leading-6 break-words whitespace-pre-wrap"
-                  >
-                    {part}
-                  </li>
-                ))}
-              </ol>
             </div>
           </details>
         </>
@@ -1867,6 +1861,14 @@ export function VideoBoardWorkspace({
               )}
               {group.results.map((result) => (
                 <div key={result.id} className="space-y-2">
+                  {numbers.has(result.id) && (
+                    <p className="text-sm font-medium">
+                      第 {numbers.get(result.id)} 条
+                      <span className="text-muted-foreground ml-2 font-normal">
+                        要用它，在上面的播放器里选，再点“就用这条”。
+                      </span>
+                    </p>
+                  )}
                   {result.videoUrl && (
                     <video
                       src={result.videoUrl}
@@ -2299,14 +2301,10 @@ function RequestPreview({
   return (
     <div className="mt-3 space-y-2 text-sm">
       <p className="text-muted-foreground">
-        这是当前草稿预览，源正文不会被改写。前卡尾帧若启用将占图1；实际提交版本见生成历史，通道支持由服务端再次校验。
+        按现在的内容，会把下面这些图和文字发给模型。
       </p>
       <ol aria-label="送出图片与用途" className="space-y-2">
-        {card.predecessorCardId && (
-          <li>
-            图1 · 前卡实际尾帧 · {storyboardReferenceDuty(undefined, true)}
-          </li>
-        )}
+        {card.predecessorCardId && <li>图 1，上一段的最后一帧，当开场画面</li>}
         {result.referenceManifest.map((reference) => (
           <li
             key={reference.referenceId}
@@ -2320,23 +2318,11 @@ function RequestPreview({
               />
             )}
             <span className="min-w-0 break-words">
-              图{reference.slot} · {reference.name}
-              {result.compilerVersion === "video-board-muse-v4" &&
-                " · @Image" + reference.slot}
+              图 {reference.slot}，{reference.name}
               <span className="text-muted-foreground block">
-                {reference.purpose} ·{" "}
-                {reference.imageLayout === CHARACTER_SHEET_INTENT
-                  ? CHARACTER_SHEET_VIDEO_DUTY
-                  : storyboardReferenceDuty(
-                      reference.kind,
-                      reference.inputRole === "first-frame"
-                    )}
+                {lookLabel(reference.purpose, !!reference.imageLayout)}
+                {reference.inputRole === "first-frame" && "，当开场画面"}
               </span>
-              {(reference.revisionId || reference.contentHash) && (
-                <span className="text-muted-foreground block text-xs break-all">
-                  素材版本 {reference.revisionId ?? reference.contentHash}
-                </span>
-              )}
             </span>
           </li>
         ))}

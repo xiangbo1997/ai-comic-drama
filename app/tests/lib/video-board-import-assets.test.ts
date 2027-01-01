@@ -14,6 +14,7 @@ import {
 import {
   linkMissingAssets,
   linkStoryboardFileAssets,
+  speakersIn,
   videoBoardAssetRequests,
 } from "@/lib/video-board-import-assets";
 import { compileVideoBoardPrompt } from "@/lib/video-board-references";
@@ -310,4 +311,19 @@ it("采用视频时带入本卡原镜台词，正文删掉的不带", () => {
   expect(storyboardSubtitle(document, { ...cards[0], prompt: "只看门" })).toBe(
     ""
   );
+});
+
+it("找出一段里说话的人，没台词的路人不算", () => {
+  const episode = buildTimedEpisode(
+    parseTraditionalScript(
+      "第一集\n1-1\n场景：店里\n△赵明推门进来，路人看了一眼。\n赵明：老板在吗？"
+    ).episodes[0],
+    timedDefaults
+  );
+  const scene = episode.scenes[0];
+  const names = scene.segments.flatMap(({ id }) =>
+    speakersIn(episode, scene.id, id).map(({ name }) => name)
+  );
+  expect([...new Set(names)]).toEqual(["赵明"]);
+  expect(speakersIn(episode, scene.id, "没有这一段")).toEqual([]);
 });

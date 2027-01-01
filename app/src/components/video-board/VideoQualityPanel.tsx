@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { takeNumbers } from "@/lib/episode-timeline";
 import { inspectVideoBoardContinuity } from "@/lib/video-board-continuity";
 import type { VideoBoardCard } from "@/lib/video-board";
 import type { VideoEditClip } from "@/lib/video-edit";
@@ -160,6 +161,11 @@ export function VideoQualityPanel({
           group,
         }))
       );
+  const numbers = takeNumbers(
+    groups.map((group) => ({ ...group, status: "", cardVersion: 0 }))
+  );
+  const takeName = (v: Option) =>
+    numbers.has(v.id) ? `第 ${numbers.get(v.id)} 条` : "没拍好的一次";
   const active =
     versions.find((v) => v.id === id) ??
     versions.find((v) => v.videoUrl) ??
@@ -370,9 +376,6 @@ export function VideoQualityPanel({
             >
               {busy === "refresh" ? "正在刷新…" : "刷新"}
             </Button>
-            {data?.evidence?.version && (
-              <span>拍摄依据 · 分镜 v{data.evidence.version}</span>
-            )}
             {data?.sourceIssue && (
               <p role="status">
                 {data.sourceIssue}
@@ -380,7 +383,6 @@ export function VideoQualityPanel({
                   " 有变化或相接的镜头：" + data.changedShots.join("、")}
               </p>
             )}
-            {data && <span>剪辑 v{data.timelineVersion}</span>}
             {!clips && onEdit && (
               <Button
                 size="sm"
@@ -513,15 +515,15 @@ export function VideoQualityPanel({
                 >
                   {versions
                     .filter((v) => v.cardId === active.cardId)
-                    .map((v, i) => (
+                    .map((v) => (
                       <option key={v.id} value={v.id}>
-                        {clips ? "传上来的原片" : `第 ${i + 1} 条`}{" "}
+                        {clips ? "传上来的原片" : takeName(v)}{" "}
                         {v.group?.repair
                           ? "修复版 " + v.group.repair.round
                           : ""}{" "}
                         {phase[v.status]}{" "}
                         {data.clips.some((c) => c.resultId === v.id)
-                          ? "· 已放进剪辑"
+                          ? "· 在用"
                           : ""}
                       </option>
                     ))}
@@ -548,9 +550,9 @@ export function VideoQualityPanel({
                             v.videoUrl &&
                             v.id !== active.id
                         )
-                        .map((v, i) => (
+                        .map((v) => (
                           <option key={v.id} value={v.id}>
-                            另一条 {i + 1}
+                            {takeName(v)}
                           </option>
                         ))}
                     </select>
@@ -749,24 +751,30 @@ export function VideoQualityPanel({
                         查看 {time(frame.at)} 的原图
                       </a>
                     )}
-                    <div>
-                      {report.duration.toFixed(2)} 秒 · {metrics.width ?? "—"} ×{" "}
-                      {metrics.height ?? "—"} · {metrics.frameRate ?? "—"} fps
-                    </div>
-                    <div>
-                      {report.hasAudio
-                        ? `${metrics.integratedLufs ?? "—"} LUFS · ${metrics.truePeakDbtp ?? "—"} dBTP`
-                        : "无音轨"}
-                    </div>
-                    <div>
-                      解码
-                      {metrics.decodeStatus === "passed"
-                        ? "通过"
-                        : metrics.decodeStatus === "failed"
-                          ? "失败"
-                          : "待核实"}{" "}
-                      · 画面统计 {metrics.analysisFps} fps
-                    </div>
+                    <details className="text-muted-foreground text-xs">
+                      <summary className="cursor-pointer py-1">
+                        画面和声音的技术数据
+                      </summary>
+                      <div>
+                        {report.duration.toFixed(2)} 秒 · {metrics.width ?? "—"}{" "}
+                        × {metrics.height ?? "—"} · {metrics.frameRate ?? "—"}{" "}
+                        fps
+                      </div>
+                      <div>
+                        {report.hasAudio
+                          ? `${metrics.integratedLufs ?? "—"} LUFS · ${metrics.truePeakDbtp ?? "—"} dBTP`
+                          : "无音轨"}
+                      </div>
+                      <div>
+                        解码
+                        {metrics.decodeStatus === "passed"
+                          ? "通过"
+                          : metrics.decodeStatus === "failed"
+                            ? "失败"
+                            : "待核实"}{" "}
+                        · 画面统计 {metrics.analysisFps} fps
+                      </div>
+                    </details>
                   </div>
                   <div className="min-w-0 space-y-3">
                     <b>

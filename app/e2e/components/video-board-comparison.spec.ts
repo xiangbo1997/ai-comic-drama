@@ -102,7 +102,7 @@ for (const width of [375, 1366]) {
               {
                 code: "REFERENCES_MISSING",
                 message: "回到屋内缺少参考图",
-                action: "打开素材引用",
+                action: "去放图",
                 shotId: "room",
               },
             ],
@@ -137,11 +137,11 @@ for (const width of [375, 1366]) {
     await compare.getByRole("combobox").selectOption("door");
     await expect(compare.locator("video")).toHaveCount(2);
     await expect(compare.getByText("7 秒 · 0 积分")).toBeVisible();
-    await compare.getByRole("checkbox", { name: "第 3 条（旧内容）" }).check();
+    await compare.getByRole("checkbox", { name: "第 1 条（旧内容）" }).check();
     await expect(compare.locator("video")).toHaveCount(3);
-    const fourth = compare.getByRole("checkbox", { name: "第 4 条（旧内容）" });
+    const fourth = compare.getByRole("checkbox", { name: "第 2 条（旧内容）" });
     await expect(fourth).toBeDisabled();
-    await compare.getByRole("checkbox", { name: "第 2 条" }).uncheck();
+    await compare.getByRole("checkbox", { name: "第 4 条" }).uncheck();
     await fourth.check();
     await expect(compare.locator("video").last()).toHaveAttribute(
       "src",
@@ -151,7 +151,7 @@ for (const width of [375, 1366]) {
       await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(width);
     await compare
-      .getByRole("button", { name: "查看第 4 条（旧内容）的核对记录" })
+      .getByRole("button", { name: "查看第 2 条（旧内容）的核对记录" })
       .click();
     await expect(page.getByRole("combobox", { name: "看哪一条" })).toHaveValue(
       "fourth"

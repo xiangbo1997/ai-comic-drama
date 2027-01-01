@@ -89,7 +89,7 @@ describe("视频画板制作预检", () => {
           code: "CONTINUITY_INVALID",
           shotId: "s2",
           message: expect.stringContaining("1-4/S9"),
-          action: expect.stringContaining("连戏"),
+          action: expect.stringContaining("前一段"),
         },
       ],
     });

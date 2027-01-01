@@ -195,8 +195,10 @@ export async function adoptVideoBoardResult(
           videoBoardCardInputHash(result.snapshot.card);
         if (
           !current ||
-          current.version !== result.snapshot.card.version ||
-          videoBoardCardInputHash(current) !== originalHash ||
+          // 作者看着片子直接选用时，内容后来改过也可以接着用。
+          (review?.decision?.by !== "author" &&
+            (current.version !== result.snapshot.card.version ||
+              videoBoardCardInputHash(current) !== originalHash)) ||
           review?.id !== request.reviewId ||
           (director && row?.version !== director.boardVersion) ||
           (!review.decision?.approved &&

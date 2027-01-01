@@ -3,7 +3,6 @@
 import { VideoBoardImage } from "./VideoBoardImage";
 
 import { useRef, useState } from "react";
-import { MapPin, Package, UserRound } from "lucide-react";
 import type { AssetSetMember } from "@/lib/assets/sets";
 import {
   assetSetMemberCandidates,
@@ -33,11 +32,6 @@ export function referenceKey(ref: ReferenceCandidate) {
     ref.imageLayout,
   ]);
 }
-const shortcuts = [
-  { kind: "character", Icon: UserRound },
-  { kind: "location", Icon: MapPin },
-  { kind: "prop", Icon: Package },
-] as const;
 export function boardCandidates(
   assets: AssetSetMember[]
 ): ReferenceCandidate[] {
@@ -290,17 +284,6 @@ export function VideoBoardPrompt({
     <div className="space-y-3">
       <section aria-label="文字里能用的素材" className="space-y-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          {shortcuts.map(({ kind: category, Icon }) => (
-            <button
-              key={category}
-              type="button"
-              className="bg-secondary hover:bg-secondary/70 inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-xs"
-              onClick={() => openChooser(category, true)}
-            >
-              <Icon size={14} />
-              关联{referenceLabels[category]}
-            </button>
-          ))}
           {usage && (
             <span className="text-muted-foreground text-xs tabular-nums sm:ml-auto">
               {usage}
