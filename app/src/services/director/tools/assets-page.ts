@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { ASSET_KIND_NAMES, assetsHref } from "@/lib/assets/library";
 import {
   candidateImages,
@@ -8,6 +9,7 @@ import {
 import { stepMessage } from "@/lib/episode-steps";
 import { prisma } from "@/lib/prisma";
 import { readEpisodeAssets } from "@/services/assets/episode-make";
+import { addAssetLook } from "@/services/assets/asset-images";
 import {
   adoptAssetImage,
   matchVoice,
@@ -191,6 +193,27 @@ export const ASSETS_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       return {
         text: `“${asset.name}”的声音换成“${voice.name}”了。试听在素材页，会花少量积分。`,
         suggestions: link(href, "去试听"),
+      };
+    },
+  }),
+  add_asset_look: pageAction({
+    when: "作者要给同一个人物加一身衣服、一个角度，给场景加夜戏或另一个机位，给道具加打碎、拿在手里的样子时用。原来的样子保留。要把原来的样子改掉时用 edit_asset。",
+    needs: `${episodeNeed}；${nameNeed}；kind 人物用 outfit 换衣服、angle 换角度、sheet 四个角度拼一张，场景用 time 换时间天气、camera 换机位，道具用 state 变样、detail 细节、hold 拿在手里；look 要变成什么样，照作者原话`,
+    cost: "不花积分",
+    input: inputs.add_asset_look,
+    run: async (context, input) => {
+      const { asset, href } = await itemOf(context, input);
+      await addAssetLook(context.userId, asset, {
+        kind: input.kind,
+        text: input.look,
+        operationId: randomUUID(),
+      });
+      return {
+        text: `给“${asset.name}”加好了：${input.look}。原来的样子不变。还没有出图，打开后先看报价，同意了才花积分。`,
+        suggestions: link(
+          `${href}&assetId=${encodeURIComponent(asset.id)}`,
+          "去出这张图"
+        ),
       };
     },
   }),

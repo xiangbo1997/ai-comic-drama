@@ -267,7 +267,7 @@ function bindCatalog(
           cardId: card.id,
           message,
         });
-      // 仅凭当前资产库的审核回执绑定，文件里的 assetId、套装和图片版本均不参与匹配。
+      // 仅凭当前素材库的审核回执绑定，文件里的 assetId、套装和图片版本均不参与匹配。
       let matches = available.get(assetNameKey(asset)) ?? [];
       if (asset.kind === "location" && matches.length > 1) {
         // 同一空间优先复用原场景。库内只有时段版时，仍允许唯一的同名版本。
@@ -282,7 +282,7 @@ function bindCatalog(
       }
       const member = matches[0];
       if (!member) {
-        warn("没有同类同名资产，可在资产库补齐后重新导入。");
+        warn("没有同类同名素材，可在素材库补齐后重新导入。");
         continue;
       }
       const images = member.images.filter((image) => image.autoBind);
@@ -292,7 +292,7 @@ function bindCatalog(
       }
       const image = images[0];
       if (!image) {
-        warn("没有可自动关联的已审主图，请核对资产版本和审核状态。");
+        warn("没有可自动关联的已审主图，请核对素材版本和审核状态。");
         continue;
       }
       try {

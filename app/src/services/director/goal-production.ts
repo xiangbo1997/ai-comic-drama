@@ -215,7 +215,7 @@ async function quote(
   });
 }
 
-// 还没有资产清单时按常见的一集估算，写明是估算。
+// 还没有素材清单时按常见的一集估算，写明是估算。
 const ROUGH_IMAGES = { first: 6, later: 3 };
 /** 刚交代做到成片就问清楚，作者不用等分镜做完再回来。没回答时不花钱的步骤照常做。 */
 export async function askConsent(item: Claimed, run: CreationRun) {
@@ -949,7 +949,7 @@ async function repairBoard(
     delete goal.step;
     goal.nextAt = 0;
     if (problem) return saveGoal(db, item.id, cp);
-    // 分镜换了版本，资产清单要按新版再核对一次。
+    // 分镜换了版本，素材清单要按新版再核对一次。
     delete goal.listsSince;
     const text = `第 ${source.episode} 集有镜头没写清站位、视线或持物，我已按原稿补齐并存为新版分镜。画面、台词和时长没有改，原版保留在历史里。`;
     await event(db, item.id, cp, "goal_repair", text, {
@@ -994,7 +994,7 @@ async function shoot(
         stage: "refs",
         money: { once: 0, most: 0 },
         lines: [
-          `请看 ${receipt.episodeImages?.length ?? 0} 张参考图。确认后设为主图并关联到镜头，这一步不花积分。不满意的图可以先在资产制作里换掉。`,
+          `请看 ${receipt.episodeImages?.length ?? 0} 张参考图。确认后设为主图并关联到镜头，这一步不花积分。不满意的图可以先在素材页里换掉。`,
         ],
         images: receipt.episodeImages,
       });
@@ -1129,8 +1129,8 @@ async function readyImages(
       item,
       source,
       "image_failed",
-      `的${unmatched.map((i) => i.name).join("、")}有同名档案，请在资产清单里指定用哪一个。`,
-      [{ label: "打开资产清单", href: boardHref(source) }]
+      `的${unmatched.map((i) => i.name).join("、")}有同名档案，请在素材清单里指定用哪一个。`,
+      [{ label: "打开素材清单", href: boardHref(source) }]
     );
     return false;
   }

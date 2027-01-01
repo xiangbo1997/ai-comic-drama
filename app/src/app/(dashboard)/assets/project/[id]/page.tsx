@@ -40,7 +40,7 @@ export default async function ProjectAssetsPage({
           href="/assets"
           className="text-primary mb-4 inline-block text-sm hover:underline"
         >
-          返回资产库
+          返回素材库
         </Link>
         <ProjectCharacters projectId={project.id} />
       </div>

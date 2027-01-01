@@ -104,7 +104,7 @@ export function StoryboardAssetAnalysis({
       if (action === "states") {
         const parentId =
           task?.stage === "recognize" && task.saved ? task.id : task?.parentId;
-        if (!parentId) throw new Error("请先确认资产清单。");
+        if (!parentId) throw new Error("请先确认素材清单。");
         return assetRequest<StoryboardAnalysisTask>(endpoint, {
           action,
           parentId,
@@ -145,7 +145,7 @@ export function StoryboardAssetAnalysis({
   const waiting = start.isPending || active(task);
   useEffect(() => onAnalysisWaiting?.(waiting), [onAnalysisWaiting, waiting]);
   const disabled = waiting || blocked;
-  const stageLabel = stage === "states" ? "识别镜头状态" : "识别分镜资产";
+  const stageLabel = stage === "states" ? "识别镜头状态" : "识别分镜素材";
   const canRun =
     stage === "states"
       ? Boolean(task?.saved || task?.parentId)
@@ -155,7 +155,7 @@ export function StoryboardAssetAnalysis({
       className="border-border space-y-3 rounded-lg border p-3"
       aria-label="模型识别"
     >
-      <h3 className="text-base font-semibold">资产提取 Agent</h3>
+      <h3 className="text-base font-semibold">用 AI 找</h3>
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-44 flex-1">
           <p className="mb-1 text-sm font-medium">识别文字模型</p>
@@ -184,7 +184,7 @@ export function StoryboardAssetAnalysis({
       )}
       <details className="space-y-2">
         <summary className="cursor-pointer text-sm">
-          Skill · {builtin ? ASSET_ANALYSIS_SKILLS[stage].label : "自定义"}
+          用哪套找法：{builtin ? ASSET_ANALYSIS_SKILLS[stage].label : "自定义"}
           {personal.length ? ` · 个人 ${personal.length} 项` : ""}
         </summary>
         <label className="flex items-center gap-2 text-sm">
@@ -242,11 +242,11 @@ export function StoryboardAssetAnalysis({
         task.stage === "recognize" &&
         (task.saved ? (
           <p role="status" className="text-sm">
-            已确认 {task.saved.length} 项资产，可识别逐镜状态。
+            已确认 {task.saved.length} 项素材，可识别逐镜状态。
           </p>
         ) : !task.assets?.length ? (
           <p role="status" className="text-muted-foreground text-sm">
-            没有需要固定外观的资产，可直接制作片段。需要指定参考图时可在视频画板手动添加。
+            没有需要固定外观的素材，可直接制作片段。需要指定参考图时可在视频画板手动添加。
           </p>
         ) : (
           <RecognitionReview key={task.id} task={task} update={update} />
@@ -271,7 +271,7 @@ export function StoryboardAssetAnalysis({
       {recognition.isError && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-destructive text-sm">
-            无法读取即梦资产提示词。
+            无法读取即梦素材提示词。
           </p>
           <Button
             variant="outline"
@@ -384,10 +384,10 @@ function RecognitionReview({
                     modify(item.key, { enabled: event.target.checked })
                   }
                 />
-                准备此资产
+                准备此素材
               </label>
               <label className="block text-sm">
-                资产名称
+                素材名称
                 <input
                   className={ASSET_INPUT}
                   value={item.name}
@@ -461,7 +461,7 @@ function RecognitionReview({
         }
         onClick={() => save.mutate()}
       >
-        {save.isPending ? "正在确认资产清单…" : `确认 ${chosen.length} 项资产`}
+        {save.isPending ? "正在确认素材清单…" : `确认 ${chosen.length} 项素材`}
       </Button>
       {save.error && (
         <p role="alert" className="text-destructive text-sm">
@@ -517,7 +517,7 @@ function StateReview({
           >
             <summary className="cursor-pointer text-sm break-words">
               {task.saved?.find(({ id }) => id === state.assetId)?.name ??
-                "资产"}{" "}
+                "素材"}{" "}
               · {decodeURIComponent(state.shot)}
             </summary>
             <p className="text-muted-foreground text-xs break-words">
@@ -574,7 +574,7 @@ function StateReview({
       </fieldset>
       {task.confirmed ? (
         <p className="text-muted-foreground text-sm">
-          可按上面的状态图名称在对应资产里准备、选定并审核参考图。整套入库时会携带已确认状态。
+          可按上面的状态图名称在对应素材里准备、选定并审核参考图。整套入库时会携带已确认状态。
         </p>
       ) : (
         <Button

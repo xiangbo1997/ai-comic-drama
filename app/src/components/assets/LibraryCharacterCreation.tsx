@@ -67,7 +67,7 @@ export function LibraryCharacterCreation({
             libraryOperationId: operationId,
           })
         ).assetId;
-      if (!id) throw new Error("创建回执缺少资产标识，请重试读取");
+      if (!id) throw new Error("创建回执缺少素材标识，请重试读取");
       setSavedAssetId(id);
       return assetRequest<AssetSnapshot>(assetUrl(id));
     },

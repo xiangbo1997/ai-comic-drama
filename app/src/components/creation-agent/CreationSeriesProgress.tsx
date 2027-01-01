@@ -25,7 +25,7 @@ const states: Record<string, string> = {
 
 const shotSources = {
   still: "分镜首帧",
-  references: "按资产构图",
+  references: "按素材构图",
   previous: "上段尾帧",
 };
 const shotStates = {
@@ -36,7 +36,7 @@ const shotStates = {
 };
 const referenceKinds = { character: "角色", location: "场景", prop: "道具" };
 
-// 导入资产可能以媒体地址命名，回执只展示名称、类型和实际提交图号。
+// 导入素材可能以媒体地址命名，回执只展示名称、类型和实际提交图号。
 function referenceName(value: string) {
   const name = value.trim();
   return !name ||
@@ -280,7 +280,7 @@ export function CreationSeriesProgress({
       )}
       {canConfirm && (
         <p className="text-xs leading-5 text-zinc-300">
-          重新提取会更新制作清单和报价，保留原资产库及手工绑定，不会自动扣费。
+          重新提取会更新制作清单和报价，保留原素材库及手工绑定，不会自动扣费。
         </p>
       )}
       {(canConfirm || canResume || canStop) && (
@@ -289,7 +289,7 @@ export function CreationSeriesProgress({
           {(canConfirm || series.reextracting) &&
             control(
               "reextract",
-              "正在重新提取资产并核价…",
+              "正在重新提取素材并核价…",
               !!series.reextracting
             )}
           {canResume && control("resume", "正在继续全剧制作…")}

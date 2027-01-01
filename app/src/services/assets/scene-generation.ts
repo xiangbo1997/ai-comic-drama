@@ -106,7 +106,7 @@ export async function assertCurrentAssetSource(
     (await savedProjectSource(userId, projectId)).sourceRevisionId !==
     sourceRevisionId
   )
-    throw new AssetStoreError("剧本或镜头已更新，请核对资产状态并重新绑定");
+    throw new AssetStoreError("剧本或镜头已更新，请核对素材状态并重新绑定");
 }
 
 async function resolveSceneInputs(
@@ -132,7 +132,7 @@ async function resolveSceneInputs(
     (binding.id !== expectedBinding.id ||
       binding.contentHash !== expectedBinding.contentHash)
   )
-    throw new AssetStoreError("分镜资产已改变，请重新查看计划");
+    throw new AssetStoreError("分镜素材已改变，请重新查看计划");
   await assertCurrentAssetSource(
     userId,
     scene.projectId,
@@ -156,7 +156,7 @@ async function resolveSceneInputs(
       media.contentHash !== item.contentHash ||
       media.variant.assetId !== instance.assetId
     )
-      throw new AssetStoreError("资产媒体身份或内容已变化");
+      throw new AssetStoreError("素材媒体身份或内容已变化");
     const start = instance.states.find(
       (s) => s.id === item.startStateRevisionId
     );
@@ -253,7 +253,7 @@ export async function createAssetScenePlan(
   if (
     !shotInputsReady(resolved.binding.items, resolved.refs, compiled.capability)
   )
-    throw new AssetStoreError("本镜必要资产未准备完整");
+    throw new AssetStoreError("本镜必要素材未准备完整");
   const first = resolved.refs.find((r) => r.required) ?? resolved.refs[0];
   const asset = await readAsset(userId, first.assetId);
   const prices = await getSystemConfigs();
@@ -305,7 +305,7 @@ export async function validateAssetScenePlanPreflight(
     resolved.pointer.epoch !== request.bindingEpoch ||
     resolved.sceneInputHash !== request.sceneInputHash
   )
-    throw new AssetStoreError("镜头输入或资产绑定已变化，请重新查看计划");
+    throw new AssetStoreError("镜头输入或素材绑定已变化，请重新查看计划");
   const compiled = request.compiledRequest as CompiledAssetImageRequest;
   if (!compiled || assetHash(compiled.references) !== assetHash(resolved.refs))
     throw new AssetStoreError("冻结参考清单不符");

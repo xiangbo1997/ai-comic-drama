@@ -11,7 +11,7 @@ createRoot(document.getElementById("root")!).render(
   >
     {new URLSearchParams(location.search).get("workspace") ? (
       <main className="mx-auto max-w-4xl px-3 py-6">
-        <h1 className="mb-4 text-xl font-semibold">资产库 · 旧围裙</h1>
+        <h1 className="mb-4 text-xl font-semibold">素材库 · 旧围裙</h1>
         <EpisodeListPanel
           workspaceId={new URLSearchParams(location.search).get("workspace")!}
           episode={1}

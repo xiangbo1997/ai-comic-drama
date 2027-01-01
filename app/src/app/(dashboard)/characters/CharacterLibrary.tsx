@@ -735,7 +735,7 @@ export default function CharacterLibrary({
   return (
     <div className="container mx-auto max-w-7xl px-4 py-7 sm:px-6">
       <nav
-        aria-label="资产子库"
+        aria-label="素材子库"
         className="border-border bg-card mb-6 grid grid-cols-3 gap-1 rounded-xl border p-1"
       >
         {ASSET_LIBRARIES.map((entry) => (
@@ -764,7 +764,7 @@ export default function CharacterLibrary({
               projectId: initialProjectId,
             })}
           >
-            角色资产与造型
+            角色素材与造型
           </Link>
           <button
             onClick={() => setShowTagManager(true)}

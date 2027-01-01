@@ -96,7 +96,7 @@ async function assets(
     const set = await db.libraryAssetSet.findFirst({
       where: { id: setId, userId },
     });
-    if (!set) throw new WritingHttpError("资产套装不存在，请重新选择", 404);
+    if (!set) throw new WritingHttpError("素材套装不存在，请重新选择", 404);
     // 套装是候选目录，实际保存及生成仍逐一核对当前媒体权限与审核。
     return set.members as unknown as AssetSetMember[];
   }
@@ -343,7 +343,7 @@ export async function validateVideoBoardReferences(
           if (uploads[0].contentHash !== ref.contentHash)
             throw new WritingHttpError("上传图片版本不一致，请重新上传", 409);
           if (ref.assetId || ref.revisionId || ref.variantId)
-            throw new WritingHttpError("上传图片不能伪装成资产版本", 409);
+            throw new WritingHttpError("上传图片不能伪装成素材版本", 409);
           continue;
         }
         const media = await db.libraryAssetMedia.findFirst({
@@ -425,7 +425,7 @@ export async function validateVideoBoardReferences(
           asset.name.normalize("NFKC").trim()
         )
           throw new WritingHttpError(
-            "音色角色名称与资产不一致，请重新关联正确角色",
+            "音色角色名称与素材不一致，请重新关联正确角色",
             409
           );
         const revision = asset.revisions.find(

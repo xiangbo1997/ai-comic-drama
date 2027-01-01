@@ -170,7 +170,7 @@ function goalNotice(goal: DirectorGoal, notice?: string): AgentWritingNotice {
           )
         ),
         quote.stage === "all"
-          ? button("先不扣积分", "只做到分镜和资产清单。", declineSpending)
+          ? button("先不扣积分", "只做到分镜和素材清单。", declineSpending)
           : button("先不做", "停在这里，已有内容都保留。", stopSpending),
       ],
     };
@@ -287,8 +287,8 @@ export function productionNotice(
       ]);
     case "list_failed":
       return card(
-        `第 ${n} 集分镜已完成，资产清单没有整理好`,
-        "可以重新整理，或打开分镜页的资产清单更新。",
+        `第 ${n} 集分镜已完成，素材清单没有整理好`,
+        "可以重新整理，或打开分镜页的素材清单更新。",
         [
           button(
             "重新整理并报价",

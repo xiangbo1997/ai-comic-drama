@@ -1,10 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { getUserImageConfig } from "@/lib/ai-config";
-import { itemState } from "@/lib/assets/episode-progress";
+import { itemState, variantState } from "@/lib/assets/episode-progress";
 import { prisma } from "@/lib/prisma";
 import { VOICE_CATALOG } from "@/lib/voice-catalog";
 import { defaultWritingSettings } from "@/lib/screenplay/contracts";
+import {
+  addAssetLook,
+  makeAssetImage,
+  quoteAssetImage,
+} from "@/services/assets/asset-images";
+import {
+  adoptAssetImage,
+  rewriteAssetLook,
+} from "@/services/assets/episode-item";
+import { readAsset, restoreAssetRevision } from "@/services/assets/store";
 import { judgeEpisode } from "@/services/assets/episode-list";
 import {
   makeEpisodeImages,
@@ -273,4 +283,74 @@ it("找出来以后按剧本和小传写好外观，原句另外留着", async (
   expect(
     VOICE_CATALOG.find(({ id }) => id === of("儿子").voice?.voiceId)?.gender
   ).toBe("male");
+});
+
+it("换装在主图基础上做，先报价再出图；改了样子能用回去；Agent 加的和页面是同一份", async () => {
+  const { userId, target } = await setup();
+  const { assets } = await openEpisodeItems(userId, target);
+  const { id } = assets.find(({ name }) => name === "母亲")!;
+  const snap = () => readAsset(userId, id);
+  const add = async (kind: "outfit" | "time", text: string) =>
+    addAssetLook(userId, await snap(), {
+      kind,
+      text,
+      operationId: randomUUID(),
+    });
+  await expect(add("outfit", "深蓝雨衣")).rejects.toThrow("先有主图");
+
+  const first = await quoteAssetImage(userId, id);
+  await makeAssetImage(userId, id, {
+    token: first.token,
+    operationId: randomUUID(),
+  });
+  await expect(quoteAssetImage(userId, id)).rejects.toThrow("正在出图");
+  const main = await finish(userId, id);
+  await expect(add("outfit", "深蓝雨衣")).rejects.toThrow("就用这张");
+  await adoptAssetImage(userId, await snap(), main.id, "用这张");
+  await expect(add("time", "深夜")).rejects.toThrow("不能做这种样子");
+
+  await runPageAction(
+    { userId, workspaceId: target.workspaceId, message: "" },
+    {
+      name: "add_asset_look",
+      input: { name: "母亲", kind: "outfit", look: "深蓝雨衣，黑色胶靴" },
+    },
+    true
+  );
+  let asset = await snap();
+  const look = asset.revision.variants.find(({ role }) => role !== "base")!;
+  expect(look).toMatchObject({
+    name: "深蓝雨衣",
+    parentMediaIds: [main.id],
+    axes: { axis: "造型", description: "深蓝雨衣，黑色胶靴" },
+  });
+  const plans = () =>
+    prisma.libraryAssetPlan.count({ where: { userId, assetId: id } });
+  const before = await plans();
+  const quote = await quoteAssetImage(userId, id, look.id);
+  expect(await plans()).toBe(before);
+  await makeAssetImage(userId, id, {
+    variantId: look.id,
+    token: quote.token,
+    operationId: randomUUID(),
+  });
+  const worn = await finish(userId, id);
+  asset = await adoptAssetImage(userId, await snap(), worn.id, "用这张");
+  expect(
+    variantState(
+      asset,
+      asset.revision.variants.find(({ id: v }) => v === look.id)!
+    )
+  ).toBe("ready");
+
+  const old = asset.currentRevisionId;
+  model.mockResolvedValueOnce("女，六十多岁，齐耳短发。");
+  asset = await rewriteAssetLook(userId, asset, "改成短发");
+  expect(itemState(asset)).toBe("missing");
+  asset = await restoreAssetRevision(userId, id, {
+    revisionId: old,
+    expectedVersion: asset.version,
+  });
+  expect(itemState(asset)).toBe("ready");
+  expect(asset.revision.variants).toHaveLength(2);
 });

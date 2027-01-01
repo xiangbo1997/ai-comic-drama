@@ -83,7 +83,7 @@ export function assetStatus(status: string) {
         claimed: "准备中",
         submitting: "已提交供应商",
         response_saved: "结果已保存",
-        completed: "生成完成，待审核",
+        completed: "画好了",
         committed: "候选已归档",
         paused: "已暂停",
         unknown: "结果未知，先核对回执",

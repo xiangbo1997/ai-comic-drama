@@ -38,7 +38,7 @@ export function AssetDecisions({ decisions }: { decisions?: AssetDecision[] }) {
       </summary>
       {decisions.length ? (
         <ul
-          aria-label="资产提取依据"
+          aria-label="素材提取依据"
           className="divide-border max-h-72 divide-y overflow-y-auto overscroll-contain pb-2"
         >
           {decisions.map(({ kind, name, selected, reason, shots }, index) => (
@@ -73,7 +73,7 @@ export function AssetDecisions({ decisions }: { decisions?: AssetDecision[] }) {
           ))}
         </ul>
       ) : (
-        <p className="text-muted-foreground pb-3">本次没有可核对的资产记录。</p>
+        <p className="text-muted-foreground pb-3">本次没有可核对的素材记录。</p>
       )}
     </details>
   );

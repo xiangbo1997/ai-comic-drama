@@ -152,7 +152,7 @@ export function AssetsWorkspace({
         (projectWorkspace && asset.projectId !== projectWorkspace.id) ||
         (standalone && asset.projectId)
       )
-        throw new Error("该资产不在当前资产库。");
+        throw new Error("该素材不在当前素材库。");
       return asset;
     },
     enabled: !!selectedId,
@@ -233,7 +233,7 @@ export function AssetsWorkspace({
   }, [initialKind, projectWorkspace, standalone]);
   const select = (id: string, action?: AssetCardAction, variantId?: string) => {
     if (blocked) {
-      setNotice("请先保存或放弃当前修改，再切换资产。");
+      setNotice("请先保存或放弃当前修改，再切换素材。");
       return;
     }
     setNotice("");
@@ -322,7 +322,7 @@ export function AssetsWorkspace({
     : ASSET_LIBRARIES;
   const kindNavigation = (
     <nav
-      aria-label="资产子库"
+      aria-label="素材子库"
       className={
         creationWorkspace
           ? "bg-muted/50 grid min-w-0 grid-cols-3 gap-1 rounded-xl p-1 sm:w-72"
@@ -390,7 +390,7 @@ export function AssetsWorkspace({
     >
       <input
         className={ASSET_INPUT}
-        aria-label="搜索资产"
+        aria-label="搜索素材"
         placeholder="搜索名称"
         value={search}
         onChange={(event) => setSearch(event.target.value)}
@@ -403,15 +403,15 @@ export function AssetsWorkspace({
   );
   const detailPanel = detail.isPending ? (
     <p className="text-muted-foreground p-8" role="status">
-      正在读取资产…
+      正在读取素材…
     </p>
   ) : !currentAsset ? (
     <div className="space-y-2">
       <p role="alert" className="text-destructive">
-        {detail.error?.message ?? "该资产不属于当前剧。"}
+        {detail.error?.message ?? "该素材不属于当前剧。"}
       </p>
       <Button variant="outline" onClick={() => void detail.refetch()}>
-        重新读取资产
+        重新读取素材
       </Button>
     </div>
   ) : (
@@ -432,7 +432,7 @@ export function AssetsWorkspace({
   );
   const creationList = (
     <aside
-      aria-label="资产列表"
+      aria-label="素材列表"
       className={`${ASSET_PANEL} min-w-0 space-y-3 ${selectedId ? "hidden lg:block" : ""}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -452,7 +452,7 @@ export function AssetsWorkspace({
       {searchForm}
       {list.isPending ? (
         <p role="status" className="text-muted-foreground py-4 text-sm">
-          正在读取资产…
+          正在读取素材…
         </p>
       ) : list.error ? (
         <div className="space-y-2">
@@ -470,8 +470,8 @@ export function AssetsWorkspace({
       ) : !list.data?.items.length ? (
         <p className="text-muted-foreground py-5 text-sm">
           {query
-            ? "没有符合搜索条件的资产。"
-            : "暂无资产。可手动新建，或从分镜导入。"}
+            ? "没有符合搜索条件的素材。"
+            : "暂无素材。可手动新建，或从分镜导入。"}
         </p>
       ) : (
         <>
@@ -538,7 +538,7 @@ export function AssetsWorkspace({
             <section
               ref={detailHeading}
               tabIndex={-1}
-              aria-label="当前资产"
+              aria-label="当前素材"
               className="min-w-0 space-y-3"
             >
               {selectedId ? (
@@ -548,7 +548,7 @@ export function AssetsWorkspace({
                     variant="ghost"
                     onClick={() => select("")}
                   >
-                    <ArrowLeft size={16} /> 返回资产列表
+                    <ArrowLeft size={16} /> 返回素材列表
                   </Button>
                   {detailPanel}
                 </>
@@ -558,7 +558,7 @@ export function AssetsWorkspace({
                 >
                   <div className="text-muted-foreground">
                     <ImageIcon size={26} className="mx-auto mb-3" />
-                    <p className="text-sm">选择一项资产，查看设定与参考图。</p>
+                    <p className="text-sm">选择一项素材，查看设定与参考图。</p>
                   </div>
                 </div>
               )}
@@ -575,15 +575,15 @@ export function AssetsWorkspace({
                   {projectWorkspace
                     ? creationWorkspace
                       ? "制作参考图与音色"
-                      : `${projectWorkspace.title} · 剧内资产`
-                    : "资产库"}
+                      : `${projectWorkspace.title} · 剧内素材`
+                    : "素材库"}
                 </h1>
               </div>
               <p className="text-muted-foreground mt-2 text-sm">
                 {projectWorkspace
                   ? creationWorkspace
                     ? "可在卡片上生成参考图，打开角色设定可调整音色。"
-                    : "从剧本提取角色、场景和道具，生成参考图后将整套资产入库。"
+                    : "从剧本提取角色、场景和道具，生成参考图后将整套素材入库。"
                   : "统一准备人物、场景和道具，让每个镜头使用明确的视觉版本。"}
               </p>
             </div>
@@ -599,7 +599,7 @@ export function AssetsWorkspace({
               </Button>
               {projectWorkspace && (
                 <Button asChild variant="ghost">
-                  <Link href="/assets">总资产库</Link>
+                  <Link href="/assets">总素材库</Link>
                 </Button>
               )}
               {!selectedId && !creationWorkspace && (
@@ -620,7 +620,7 @@ export function AssetsWorkspace({
           {selectedId ? (
             <>
               <Button variant="ghost" onClick={() => select("")}>
-                返回资产列表
+                返回素材列表
               </Button>
               {detailPanel}
             </>
@@ -658,7 +658,7 @@ export function AssetsWorkspace({
                         setPage(1);
                       }}
                     >
-                      <option value="">我的全部资产</option>
+                      <option value="">我的全部素材</option>
                       {projects.data?.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.title}
@@ -676,7 +676,7 @@ export function AssetsWorkspace({
               )}
               {list.isPending ? (
                 <p className="text-muted-foreground p-12 text-center">
-                  正在读取资产…
+                  正在读取素材…
                 </p>
               ) : list.error ? (
                 <p role="alert" className="text-destructive">
@@ -690,10 +690,10 @@ export function AssetsWorkspace({
                     className="text-muted-foreground mx-auto mb-3"
                     size={32}
                   />
-                  <p>还没有符合条件的资产</p>
+                  <p>还没有符合条件的素材</p>
                   <p className="text-muted-foreground mt-2 text-sm">
                     {creationWorkspace
-                      ? "识别上方分镜或手动新建资产。"
+                      ? "识别上方分镜或手动新建素材。"
                       : "新建设定或从已保存剧本提取，再生成并审核参考图。"}
                   </p>
                 </div>
@@ -774,7 +774,7 @@ export function AssetsWorkspace({
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              创建{creating ? ASSET_LABEL[creating] : "资产"}
+              创建{creating ? ASSET_LABEL[creating] : "素材"}
             </DialogTitle>
             <DialogDescription>
               先保存文字身份与视觉设定，再单独准备参考图片。
@@ -973,9 +973,9 @@ function CreateAssetForm({
       onChange={() => onDirty(true)}
     >
       <label className="block text-sm">
-        资产名称
+        素材名称
         <input
-          aria-label="资产名称"
+          aria-label="素材名称"
           className={`${ASSET_INPUT} mt-1`}
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -1096,7 +1096,7 @@ function CreateAssetForm({
         disabled={saving}
         onClick={() => (createdAsset ? onSaved(createdAsset) : onCancel())}
       >
-        {locked ? "查看已保存资产" : "放弃新建"}
+        {locked ? "查看已保存素材" : "放弃新建"}
       </Button>
     </form>
   );

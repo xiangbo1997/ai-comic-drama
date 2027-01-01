@@ -968,7 +968,7 @@ export async function performCreationCommand(
       (w) => !long.text || !isTimedDurationWarning(w)
     );
     return {
-      text: `第 ${episode} 集分镜${reused ? "已存在，保留当前版本" : "已保存"}。共 ${board.scenes.length} 个场次、${segments.length} 个片段、${shots} 镜，约 ${Math.round(board.durationMs / 1000)} 秒，每段上限 ${board.options.clipSec} 秒，${board.options.aspect}，已关联 ${bound} 项资产档案。${warnings.length ? "\n" + warnings.join(" ") : ""}${long.text ? "\n" + long.text : ""}`,
+      text: `第 ${episode} 集分镜${reused ? "已存在，保留当前版本" : "已保存"}。共 ${board.scenes.length} 个场次、${segments.length} 个片段、${shots} 镜，约 ${Math.round(board.durationMs / 1000)} 秒，每段上限 ${board.options.clipSec} 秒，${board.options.aspect}，已关联 ${bound} 项素材。${warnings.length ? "\n" + warnings.join(" ") : ""}${long.text ? "\n" + long.text : ""}`,
       nodeId,
       href,
       intent: pending,
@@ -1051,13 +1051,13 @@ export async function performCreationCommand(
       return {
         text: "重画需要指定具体档案，本轮没有提交。",
         questions: [
-          { question: "要为哪些资产新增候选图？请填写档案全名。", options: [] },
+          { question: "要为哪些素材新增候选图？请填写档案全名。", options: [] },
         ],
       };
     // 不模糊匹配名称，重名、缺失时让作者指定档案，不能扩大到同类或全库。
     if (byName?.some((name) => all.filter((a) => a.name === name).length !== 1))
       return {
-        text: "有资产名称未匹配到唯一档案，请在共享资产中核对名称。我还没有提交出图。",
+        text: "有素材名称未匹配到唯一档案，请在共享资产中核对名称。我还没有提交出图。",
         questions: [{ question: "请填写要补图的共享资产全名。", options: [] }],
       };
     const assets = all.filter(
@@ -1154,7 +1154,7 @@ export async function performCreationCommand(
     const summary = [
       `${selectedIds ? "筛选后" : scopeLabel}共 ${records.length} 项，已有图片 ${existing} 项。`,
       active ? `${active} 项正在出图。` : "",
-      unknown ? `${unknown} 项结果待核对，请打开资产查看回执，暂不重提。` : "",
+      unknown ? `${unknown} 项结果待核对，请打开素材查看回执，暂不重提。` : "",
       records.length > existing + active + unknown + available.length
         ? "缺少基础版本的档案已跳过。"
         : "",
@@ -1172,7 +1172,7 @@ export async function performCreationCommand(
             ? "没有匹配到需出图的保留档案。请核对剧本和档案名称，或在对话中点名核价。"
             : records.length
               ? summary + "本轮无需提交出图。"
-              : "当前范围还没有可出图的资产档案。",
+              : "当前范围还没有可出图的素材。",
         nodeId: targetsInScope[0] && "asset:" + targetsInScope[0].id,
       };
     // 人物的默认版式在报价前确定，报价、确认、实际请求使用同一份版式和模型。
@@ -1270,8 +1270,8 @@ export async function performCreationCommand(
         ids.length
           ? redraw
             ? `已提交 ${ids.length} 项重画，保留原图和主图选择。`
-            : `已提交 ${ids.length} 项资产出图。`
-          : "资产出图暂未提交。",
+            : `已提交 ${ids.length} 项素材出图。`
+          : "素材出图暂未提交。",
         ...errors,
       ]
         .filter(Boolean)

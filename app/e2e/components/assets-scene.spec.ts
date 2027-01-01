@@ -217,12 +217,12 @@ test("分镜绑定固定实例、已审用途与起止状态，保存前不能�
     requests = { confirms: 0 };
   await setup(page, data, requests);
   await page.goto("/assets.html?mode=scene");
-  await page.getByRole("button", { name: "展开资产绑定" }).click();
+  await page.getByRole("button", { name: "展开素材绑定" }).click();
   await page.getByLabel("使用 林秀兰的行李箱").check();
   await expect(
-    page.getByRole("button", { name: "查看资产分镜生成计划" })
+    page.getByRole("button", { name: "查看素材分镜生成计划" })
   ).toBeDisabled();
-  await page.getByRole("button", { name: "保存镜头资产绑定" }).click();
+  await page.getByRole("button", { name: "保存镜头素材绑定" }).click();
   await expect
     .poll(() => (requests as { binding?: unknown }).binding)
     .toMatchObject({
@@ -246,7 +246,7 @@ test("闪回状态按剧本版本与叙事分支创建，不改写原状态", as
     requests = { confirms: 0 };
   await setup(page, data, requests);
   await page.goto("/assets.html?mode=scene");
-  await page.getByRole("button", { name: "展开资产绑定" }).click();
+  await page.getByRole("button", { name: "展开素材绑定" }).click();
   await page.getByLabel("使用 林秀兰的行李箱").check();
   await page.getByLabel("叙事分支").fill("flashback");
   await page.getByLabel("叙事时间").fill("三年前");
@@ -265,7 +265,7 @@ test("闪回状态按剧本版本与叙事分支创建，不改写原状态", as
   await expect(page.getByLabel("起始状态")).toHaveValue("state-flashback");
 });
 
-test("绑定生效后资产计划显式确认，模型与绑定版本进入请求", async ({ page }) => {
+test("绑定生效后素材计划显式确认，模型与绑定版本进入请求", async ({ page }) => {
   const data = context(),
     requests = { confirms: 0 };
   const binding: AssetBindingSnapshot = {
@@ -295,8 +295,8 @@ test("绑定生效后资产计划显式确认，模型与绑定版本进入请�
   };
   await setup(page, data, requests, binding);
   await page.goto("/assets.html?mode=scene");
-  await page.getByRole("button", { name: "展开资产绑定" }).click();
-  await page.getByRole("button", { name: "查看资产分镜生成计划" }).click();
+  await page.getByRole("button", { name: "展开素材绑定" }).click();
+  await page.getByRole("button", { name: "查看素材分镜生成计划" }).click();
   await expect
     .poll(() => (requests as { plan?: unknown }).plan)
     .toMatchObject({
@@ -306,17 +306,17 @@ test("绑定生效后资产计划显式确认，模型与绑定版本进入请�
       aspectRatio: "9:16",
     });
   expect(requests.confirms).toBe(0);
-  await page.getByRole("button", { name: "确认生成资产分镜图" }).click();
+  await page.getByRole("button", { name: "确认生成素材分镜图" }).click();
   await expect.poll(() => requests.confirms).toBe(1);
 });
 
-test("未启用资产库时准确提示，不能显示已准备或触发生成", async ({ page }) => {
+test("未启用素材库时准确提示，不能显示已准备或触发生成", async ({ page }) => {
   await page.route("**/api/**", (route) =>
-    route.fulfill({ status: 503, json: { error: "资产库尚未启用" } })
+    route.fulfill({ status: 503, json: { error: "素材库尚未启用" } })
   );
   await page.goto("/assets.html?mode=scene");
-  await expect(page.getByText("资产库尚未启用", { exact: true })).toBeVisible();
+  await expect(page.getByText("素材库尚未启用", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "查看资产分镜生成计划" })
+    page.getByRole("button", { name: "查看素材分镜生成计划" })
   ).toHaveCount(0);
 });

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LOOK_KINDS } from "@/lib/assets/looks";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 
 export type PageActionContext = {
@@ -147,6 +148,9 @@ export const assetsActionInputs = {
     .object({ ...asset, number: z.number().int().min(1).max(20).optional() })
     .strict(),
   set_asset_voice: z.object({ ...asset, voice: text.max(120) }).strict(),
+  add_asset_look: z
+    .object({ ...asset, kind: z.enum(LOOK_KINDS), look: text.max(300) })
+    .strict(),
   open_assets_tool: z
     .object({
       episode: episode.optional(),

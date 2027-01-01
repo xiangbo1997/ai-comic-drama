@@ -211,9 +211,9 @@ export async function createAssetGenerationPlan(
   const input = AssetGenerationInputZ.parse(raw);
   const asset = await readAsset(userId, assetId);
   if (asset.version !== input.expectedVersion)
-    throw new AssetStoreError("资产设定已更新，请重新查看计划");
+    throw new AssetStoreError("样子刚改过，请重新报价");
   const variant = asset.revision.variants.find((v) => v.id === input.variantId);
-  if (!variant) throw new AssetStoreError("变体不属于当前设定版本", 409);
+  if (!variant) throw new AssetStoreError("样子改过了，请刷新后再出图", 409);
   const config = await requireAssetImageConfig(
     userId,
     input.configId,
@@ -267,9 +267,9 @@ export async function createAssetGenerationPlan(
     !characterSheet &&
     !(ASSET_FRAMINGS[asset.kind] as readonly string[]).includes(framing)
   )
-    throw new AssetStoreError("请选择当前资产类型支持的构图", 400);
+    throw new AssetStoreError("这种素材不能用这个取景，请换一个", 400);
   if (derived && !variant.parentMediaIds.length)
-    throw new AssetStoreError("请先选定并审核主锚，再生成派生变体");
+    throw new AssetStoreError("先在主图上点“就用这张”，再出这个样子");
   const references: AssetReferenceEntry[] = [];
   const parentSelections: Array<{
     variantId: string;
@@ -291,7 +291,7 @@ export async function createAssetGenerationPlan(
     )
       hasIdentityAnchor = true;
     if (media.variant.selectedMediaId !== media.id)
-      throw new AssetStoreError("派生主锚必须为已选定且已审的参考图");
+      throw new AssetStoreError("主图换过了，这个样子要按现在的主图重做一份");
     if (media.variantId === variant.id)
       throw new AssetStoreError("变体不能依赖自己的候选图");
     await readPrivateAssetImage(userId, media.objectKey, media.contentHash);
@@ -315,9 +315,7 @@ export async function createAssetGenerationPlan(
     });
   }
   if (derived && !hasIdentityAnchor)
-    throw new AssetStoreError(
-      "派生变体必须包含本资产当前设定的已选已审主锚，其他资产不能代替身份主锚"
-    );
+    throw new AssetStoreError("先在主图上点“就用这张”，再出这个样子");
   if (input.referenceMediaId) {
     const media = await requireAssetMedia(userId, input.referenceMediaId);
     if (
@@ -454,7 +452,7 @@ export async function queueAssetMainImage(
     (variant) => variant.role === "base"
   );
   if (!base || asset.version !== expectedVersion)
-    throw new AssetStoreError("资产设定已更新，请重新读取后生成");
+    throw new AssetStoreError("样子刚改过，请重新报价");
   const idempotencyKey = `quick:${asset.id}:${operationId}`;
   const prior = await prisma.libraryAssetPlan.findUnique({
     where: {

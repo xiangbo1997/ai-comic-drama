@@ -32,7 +32,7 @@ export async function assetApi(
   const historicalRead =
     options.historicalRead && ["GET", "HEAD"].includes(request.method);
   if (process.env.UNIFIED_ASSETS_ENABLED !== "true" && !historicalRead)
-    return failure("资产库尚未启用", 503);
+    return failure("素材库尚未启用", 503);
   if (!["GET", "HEAD"].includes(request.method)) {
     const origin = request.headers.get("origin");
     let sameOrigin = true;
@@ -68,10 +68,10 @@ export async function assetApi(
     )
       return failure(error.message, error.status);
     // 外部模型错误可能包含私有URL、正文或凭据；仅保留错误类型。
-    log.error("资产操作未完成", {
+    log.error("素材操作未完成", {
       type: error instanceof Error ? error.name : typeof error,
     });
-    return failure("操作未完成，请重新读取状态；已有资产仍保留", 500);
+    return failure("操作未完成，请重新读取状态；已有素材仍保留", 500);
   }
 }
 

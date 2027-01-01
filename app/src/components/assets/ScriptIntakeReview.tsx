@@ -108,7 +108,7 @@ export function ScriptIntakeReview({ task }: { task: ScriptIntakeTask }) {
       setNotice(
         projectId
           ? `已保存 ${selected.length} 项，可回到剧内列表直接生成参考图。`
-          : `已保存 ${selected.length} 项，可打开资产详情准备参考图。`
+          : `已保存 ${selected.length} 项，可打开素材详情准备参考图。`
       );
     } catch (error) {
       setSaveError(
@@ -127,7 +127,7 @@ export function ScriptIntakeReview({ task }: { task: ScriptIntakeTask }) {
     >
       <header className="space-y-2">
         <h2 id="review-heading" className="text-lg font-semibold">
-          核对资产候选
+          核对素材候选
         </h2>
         <p className="text-sm break-words">{task.label}</p>
         {result.comparedWith && (
@@ -139,7 +139,7 @@ export function ScriptIntakeReview({ task }: { task: ScriptIntakeTask }) {
                 {result.removed
                   .map(({ kind, name }) => `${ASSET_LABEL[kind]}「${name}」`)
                   .join("、")}
-                。可在资产库核对已有记录。
+                。可在素材库核对已有记录。
               </p>
             )}
           </div>
@@ -155,8 +155,8 @@ export function ScriptIntakeReview({ task }: { task: ScriptIntakeTask }) {
         {!result.candidates.length && (
           <p className="text-muted-foreground text-sm">
             {result.decisions?.length
-              ? "本次没有需要单独入库的资产。可展开提取依据，核对略过的内容。"
-              : "没有提取到带原文依据的资产。可以检查所选集段或换一份剧本。"}
+              ? "本次没有需要单独入库的素材。可展开提取依据，核对略过的内容。"
+              : "没有提取到带原文依据的素材。可以检查所选集段或换一份剧本。"}
           </p>
         )}
       </header>
@@ -218,7 +218,7 @@ export function ScriptIntakeReview({ task }: { task: ScriptIntakeTask }) {
                 {saving && <Loader2 size={16} className="animate-spin" />}
                 {saving
                   ? `正在保存 ${selected.length} 项…`
-                  : `保存所选资产（${selected.length}）`}
+                  : `保存所选素材（${selected.length}）`}
               </Button>
             )}
             {task.saved.length > 0 && (
@@ -226,12 +226,12 @@ export function ScriptIntakeReview({ task }: { task: ScriptIntakeTask }) {
                 href={projectId ? projectAssetsHref(projectId) : "/assets"}
                 className="text-primary text-sm underline underline-offset-4"
               >
-                {projectId ? "回到剧内资产生成参考图" : "打开资产库"}
+                {projectId ? "回到剧内素材生成参考图" : "打开素材库"}
               </Link>
             )}
             {draftInvalid && (
               <p className="text-destructive text-sm">
-                请补充所选资产的名称和设定。
+                请补充所选素材的名称和设定。
               </p>
             )}
           </div>
@@ -337,8 +337,8 @@ function CandidateCard({
             {draft.reuse
               ? `复用「${draft.reuse.name}」`
               : candidate.matches?.length
-                ? "编辑设定或选择已有同名资产"
-                : "编辑设定或复用已有资产"}
+                ? "编辑设定或选择已有同名素材"
+                : "编辑设定或复用已有素材"}
           </summary>
           <fieldset disabled={disabled} className="space-y-3">
             <div className="flex flex-wrap gap-4 text-sm">
@@ -351,7 +351,7 @@ function CandidateCard({
                     onChange({ reuseMode: false, reuse: undefined });
                   }}
                 />{" "}
-                新建资产
+                新建素材
               </label>
               <label className="flex items-center gap-2">
                 <input
@@ -362,14 +362,14 @@ function CandidateCard({
                     onChange({ reuseMode: true, selected: false });
                   }}
                 />{" "}
-                复用已有资产
+                复用已有素材
               </label>
             </div>
             {reuseMode ? (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                   <input
-                    aria-label="搜索已有资产"
+                    aria-label="搜索已有素材"
                     className={ASSET_INPUT}
                     value={search}
                     maxLength={120}
@@ -386,7 +386,7 @@ function CandidateCard({
                     ) : (
                       <Search size={14} />
                     )}
-                    {searching ? "正在搜索…" : "搜索已有资产"}
+                    {searching ? "正在搜索…" : "搜索已有素材"}
                   </Button>
                 </div>
                 {searchError && (
@@ -396,7 +396,7 @@ function CandidateCard({
                 )}
                 {!options.length && (
                   <p className="text-muted-foreground text-sm">
-                    当前没有匹配项。可换个名称搜索，或新建资产。
+                    当前没有匹配项。可换个名称搜索，或新建素材。
                   </p>
                 )}
                 {options.map((asset) => (
@@ -427,7 +427,7 @@ function CandidateCard({
             ) : (
               <>
                 <label className="block space-y-1 text-sm">
-                  <span>资产名称</span>
+                  <span>素材名称</span>
                   <input
                     className={ASSET_INPUT}
                     value={draft.name ?? candidate.name}

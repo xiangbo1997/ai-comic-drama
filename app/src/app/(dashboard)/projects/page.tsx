@@ -137,7 +137,7 @@ function ProjectsWorkspace() {
     },
   });
 
-  // 删除确认带上项目名 + 级联后果：项目下已生成的媒体资产会一并销毁，
+  // 删除确认带上项目名 + 级联后果：项目下已生成的媒体素材会一并销毁，
   // 此前「此操作不可恢复」未说清用户花积分生成的作品也会蒸发（ux P1）
   const handleDelete = async (
     e: React.MouseEvent,

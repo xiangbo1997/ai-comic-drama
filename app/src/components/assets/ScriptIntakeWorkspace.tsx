@@ -34,7 +34,7 @@ export function ScriptIntakeWorkspace({
   workspaceProjectId,
 }: {
   initialTaskId?: string;
-  /** 兼容旧项目页调用，分析始终按上传文件进入独立资产库。 */
+  /** 兼容旧项目页调用，分析始终按上传文件进入独立素材库。 */
   workspaceProjectId?: string;
 }) {
   const client = useQueryClient();
@@ -163,12 +163,12 @@ export function ScriptIntakeWorkspace({
           href="/asset-creation"
           className="text-muted-foreground hover:text-foreground inline-flex items-center gap-2 text-sm"
         >
-          <ArrowLeft size={16} /> 返回资产制作
+          <ArrowLeft size={16} /> 回到素材
         </Link>
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-bold sm:text-3xl">从剧本生成资产</h1>
+          <h1 className="text-2xl font-bold sm:text-3xl">从剧本文件找素材</h1>
           <span className="bg-secondary rounded-md px-2 py-1 text-sm font-medium">
-            资产提取 Agent
+            素材提取 Agent
           </span>
         </div>
         <p className="text-muted-foreground text-sm">

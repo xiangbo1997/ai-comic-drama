@@ -147,7 +147,7 @@ it("派生不允许无主锚偷偷纯文生图", async () => {
     },
   } as never);
   await expect(createAssetGenerationPlan("u", "a", input)).rejects.toThrow(
-    "主锚"
+    "主图"
   );
   expect(createAssetPlan).not.toHaveBeenCalled();
 });
@@ -301,7 +301,7 @@ it.each([
   );
   mockCharacterAnchor(override);
   await expect(createAssetGenerationPlan("u", "a", input)).rejects.toThrow(
-    /主锚/
+    "主图"
   );
   expect(createAssetPlan).not.toHaveBeenCalled();
 });
@@ -314,7 +314,7 @@ it("角色视图的主锚未审核时不编译或提交生成计划", async () =
     new Error("此用途尚未审核")
   );
   await expect(createAssetGenerationPlan("u", "a", input)).rejects.toThrow(
-    /审核/
+    "审核"
   );
   expect(createAssetPlan).not.toHaveBeenCalled();
 });

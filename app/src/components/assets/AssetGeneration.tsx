@@ -389,7 +389,7 @@ export function AssetGeneration({
         </label>
       )}
       <label className="block text-sm">
-        补充美术要求
+        还有什么要求（可以不写）
         <textarea
           rows={2}
           className={`${ASSET_INPUT} mt-1`}

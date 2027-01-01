@@ -211,11 +211,18 @@ function Look({
   look: AssetVariantSnapshot;
   onChanged: () => Promise<unknown>;
 }) {
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState<number>();
   const state = variantState(asset, look);
   const images = variantImages(look);
   const chosen = approvedIn(look);
-  const shown = images[index] ?? chosen ?? images[0];
+  const [last, setLast] = useState(state);
+  if (last !== state) {
+    setLast(state);
+    if (last === "drawing") setIndex(0);
+  }
+  const shown =
+    (index === undefined ? undefined : images[index]) ?? chosen ?? images[0];
+  const at = images.findIndex(({ id }) => id === shown?.id);
   const adopt = useMutation({
     mutationFn: (mediaId: string) =>
       assetRequest(MAKE, { action: "adopt", assetId: asset.id, mediaId }),
@@ -275,9 +282,9 @@ function Look({
           <button
             type="button"
             className="bg-background/85 absolute right-2 bottom-2 min-h-9 rounded-md px-3 text-xs"
-            onClick={() => setIndex((index + 1) % images.length)}
+            onClick={() => setIndex((at + 1) % images.length)}
           >
-            第 {index + 1} 张，共 {images.length} 张 · 换一张看
+            第 {at + 1} 张，共 {images.length} 张 · 换一张看
           </button>
         )}
       </div>

@@ -138,8 +138,8 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
     if (storyboardBlock) return storyboardBlock;
     const linked = shots.find((item) => item.sceneId === scene.id);
     if (linked && (!set || linked.matchedAtSetId !== set.id))
-      return "请先匹配本镜资产";
-    if (linked?.unavailableIds.length) return "请在项目资产中补齐参考图或审核";
+      return "请先匹配本镜素材";
+    if (linked?.unavailableIds.length) return "请在项目素材中补齐参考图或审核";
     if (linked?.videoInput === "asset-references") {
       return linked.selectedIds.length ? null : "请先匹配并确认本镜参考图";
     }
@@ -230,7 +230,7 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
     }
   }
   const saveReferences = async (selectedIds: string[]) => {
-    if (!shot || !set) throw new Error("请先关联资产套装");
+    if (!shot || !set) throw new Error("请先关联素材套装");
     await storyboard.mutation.mutateAsync({
       action: "references",
       sceneId: shot.sceneId,
@@ -439,7 +439,7 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                 }}
               >
                 <Sparkles aria-hidden="true" />
-                {matchingEpisode ? "正在匹配本集资产…" : "匹配本集资产"}
+                {matchingEpisode ? "正在匹配本集素材…" : "匹配本集素材"}
               </Button>
             )}
             {!segmentMode && (
@@ -683,7 +683,7 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                           接上一镜尾帧
                         </option>
                         <option value="asset-references">
-                          用资产参考图直接生成
+                          用素材参考图直接生成
                         </option>
                       </select>
                     </label>
@@ -699,7 +699,7 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                     ) : videoInput === "asset-references" ? (
                       <p className="text-muted-foreground text-sm">
                         选择 Muse
-                        视频。模型根据已匹配的资产图和分镜描述构图。即梦视频请使用视频画板。
+                        视频。模型根据已匹配的素材图和分镜描述构图。即梦视频请使用视频画板。
                       </p>
                     ) : videoInput === "previous-tail" ? (
                       <p className="text-muted-foreground text-sm">
@@ -774,7 +774,7 @@ export function StoryboardVideoWorkspace({ projectId }: { projectId: string }) {
                           打开首帧工具
                         </a>
                       )}
-                      {currentBlock === "请先匹配本镜资产" && (
+                      {currentBlock === "请先匹配本镜素材" && (
                         <a
                           className="text-primary ml-2 underline"
                           href="#storyboard-references"

@@ -44,7 +44,7 @@ export function CreationMedia({
           Agent 媒体制作
         </h2>
         <p className="text-muted-foreground text-sm">
-          剧本、分镜和资产已经自动保存。选择一集后确认图片与视频制作计划，后台会继续执行。
+          剧本、分镜和素材已经自动保存。选择一集后确认图片与视频制作计划，后台会继续执行。
         </p>
       </div>
 
@@ -65,7 +65,7 @@ export function CreationMedia({
               {episodes.map((episode) => (
                 <option key={episode.projectId} value={episode.projectId}>
                   {episode.title} · {episode.sceneCount} 镜 ·{" "}
-                  {episode.assetCount} 项资产
+                  {episode.assetCount} 项素材
                 </option>
               ))}
             </select>
@@ -79,7 +79,7 @@ export function CreationMedia({
               </p>
               <p className="flex items-center gap-2">
                 <ImageIcon size={15} aria-hidden />
-                {selected.assetCount} 项资产
+                {selected.assetCount} 项素材
               </p>
               <div className="flex flex-wrap items-center gap-3">
                 <a
@@ -93,7 +93,7 @@ export function CreationMedia({
                   href={`/assets/project/${encodeURIComponent(selected.projectId)}`}
                   className="text-primary inline-flex items-center gap-1 hover:underline"
                 >
-                  查看资产
+                  查看素材
                 </a>
               </div>
             </div>

@@ -142,7 +142,7 @@ test("独立复核：采用新版后旧绑定仍可显示原参考版本", async
     return route.fulfill({ status: 500, json: { error: "未预期接口" } });
   });
   await page.goto("/assets.html?mode=scene");
-  await page.getByRole("button", { name: "展开资产绑定" }).click();
+  await page.getByRole("button", { name: "展开素材绑定" }).click();
   await expect(page.getByLabel("绑定视觉版本")).toHaveValue("variant-1");
   await expect(page.getByLabel("绑定已审参考")).toHaveValue("media-1");
   await expect(page.getByAltText("林秀兰的行李箱绑定参考")).toBeVisible();

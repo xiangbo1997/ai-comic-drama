@@ -92,7 +92,7 @@ for (const width of [375, 1366]) {
       await page.goto(workspace);
       const script = page.getByRole("textbox", { name: "画面描述" });
       await expect(script).toHaveValue(description);
-      // 输入 @ 能看到已关联的资产。
+      // 输入 @ 能看到已关联的素材。
       await script.press("End");
       await script.pressSequentially("@铜");
       await expect(

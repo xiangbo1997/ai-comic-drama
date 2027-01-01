@@ -178,7 +178,7 @@ export function SceneAssetPanel({
   return (
     <section
       className="border-border bg-card/50 mb-4 space-y-3 rounded-xl border p-3"
-      aria-label="本镜资产绑定"
+      aria-label="本镜素材绑定"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -189,7 +189,7 @@ export function SceneAssetPanel({
           variant="ghost"
           size="sm"
           onClick={() => setOpen((v) => !v)}
-          aria-label={open ? "收起资产绑定" : "展开资产绑定"}
+          aria-label={open ? "收起素材绑定" : "展开素材绑定"}
         >
           <ChevronDown size={14} className={open ? "rotate-180" : ""} />
         </Button>
@@ -199,12 +199,12 @@ export function SceneAssetPanel({
           {binding.error.message}
         </p>
       ) : binding.isPending ? (
-        <p className="text-muted-foreground text-xs">正在核对资产绑定…</p>
+        <p className="text-muted-foreground text-xs">正在核对素材绑定…</p>
       ) : (
         <p className="text-muted-foreground text-xs">
           {bound
-            ? `已固定 ${binding.data?.binding?.items.length} 项资产 · 绑定 v${binding.data?.version}。请使用下方资产生成入口。`
-            : "未绑定资产；可从作品资产选择固定版本。"}
+            ? `已固定 ${binding.data?.binding?.items.length} 项素材 · 绑定 v${binding.data?.version}。请使用下方素材生成入口。`
+            : "未绑定素材；可从作品素材选择固定版本。"}
         </p>
       )}
       {showPlan && bound && !open && (
@@ -221,7 +221,7 @@ export function SceneAssetPanel({
       {open && !binding.error && (
         <>
           {context.isPending ? (
-            <p className="text-muted-foreground text-xs">正在读取作品资产…</p>
+            <p className="text-muted-foreground text-xs">正在读取作品素材…</p>
           ) : context.error ? (
             <p role="alert" className="text-destructive text-xs">
               {context.error.message}
@@ -353,7 +353,7 @@ function SceneAssetEditor({
         target="_blank"
         rel="noreferrer"
       >
-        打开作品资产准备
+        打开作品素材准备
       </a>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-xs">
@@ -406,7 +406,7 @@ function SceneAssetEditor({
       )}
       {!context.instances.length && (
         <p className="text-muted-foreground text-xs">
-          作品尚无资产实例，请先在资产库引用人物、场景或道具。
+          作品尚无素材实例，请先在素材库引用人物、场景或道具。
         </p>
       )}
       {context.instances.map((instance) => {
@@ -434,7 +434,7 @@ function SceneAssetEditor({
               />
               {instance.name}
               <span className="text-muted-foreground font-normal">
-                {asset ? ASSET_LABEL[asset.kind] : "资产"}
+                {asset ? ASSET_LABEL[asset.kind] : "素材"}
               </span>
             </label>
             {item && (
@@ -479,7 +479,7 @@ function SceneAssetEditor({
           }
           onClick={() => void save()}
         >
-          保存镜头资产绑定
+          保存镜头素材绑定
         </Button>
         <Button
           size="sm"
@@ -499,13 +499,13 @@ function SceneAssetEditor({
           size="sm"
           variant="ghost"
           onClick={() => void onRefresh()}
-          aria-label="刷新资产绑定"
+          aria-label="刷新素材绑定"
         >
           <RefreshCw size={13} />
         </Button>
       </div>
       <p className="text-muted-foreground text-xs">
-        起止状态相同表示本镜不改变物件。闪回引用较早状态，不更新现在时实例。取消全部并保存可解除本镜资产绑定。
+        起止状态相同表示本镜不改变物件。闪回引用较早状态，不更新现在时实例。取消全部并保存可解除本镜素材绑定。
       </p>
       <SceneAssetPlan
         sceneId={sceneId}
@@ -1003,7 +1003,7 @@ function SceneAssetPlan({
       setIdempotencyKey(crypto.randomUUID());
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : "计划创建失败，请核对资产和模型能力"
+        e instanceof Error ? e.message : "计划创建失败，请核对素材和模型能力"
       );
     } finally {
       setBusy(false);
@@ -1049,7 +1049,7 @@ function SceneAssetPlan({
   };
   return (
     <div className="border-border space-y-3 border-t pt-3">
-      <h4 className="text-xs font-medium">按固定资产生成本镜</h4>
+      <h4 className="text-xs font-medium">按固定素材生成本镜</h4>
       <ModelSelector
         category="IMAGE"
         value={model.configId}
@@ -1066,7 +1066,7 @@ function SceneAssetPlan({
         }
         onClick={() => void create()}
       >
-        查看资产分镜生成计划
+        查看素材分镜生成计划
       </Button>
       {error && (
         <p role="alert" className="text-destructive text-xs">
@@ -1101,7 +1101,7 @@ function SceneAssetPlan({
               disabled={disabled || busy || stale}
               onClick={() => void confirm()}
             >
-              确认生成资产分镜图
+              确认生成素材分镜图
             </Button>
           )}
           {[

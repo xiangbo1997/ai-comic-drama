@@ -182,7 +182,7 @@ export function assertReferenceCoverage(
   if (
     required.some((r) => !actual.some((s) => stableHash(s) === stableHash(r)))
   )
-    throw new Error("必需资产参考未完整送入模型");
+    throw new Error("必需素材参考未完整送入模型");
   if (actual.some((s, i) => s.order !== i)) throw new Error("参考顺序不连续");
 }
 export function assertAssetDependencyDAG(
@@ -194,7 +194,7 @@ export function assertAssetDependencyDAG(
   const visiting = new Set<string>(),
     done = new Set<string>();
   function visit(id: string) {
-    if (visiting.has(id)) throw new Error("资产生成依赖存在循环");
+    if (visiting.has(id)) throw new Error("素材生成依赖存在循环");
     if (done.has(id)) return;
     visiting.add(id);
     for (const to of graph.get(id) ?? []) visit(to);

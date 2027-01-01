@@ -122,15 +122,15 @@ for (const width of [375, 1440]) {
       return route.fulfill({ json: { data: [] } });
     });
     await page.goto("/asset-creation.html");
-    const list = page.getByRole("complementary", { name: "资产列表" });
-    await list.getByRole("textbox", { name: "搜索资产" }).fill("林秀兰");
+    const list = page.getByRole("complementary", { name: "素材列表" });
+    await list.getByRole("textbox", { name: "搜索素材" }).fill("林秀兰");
     await list.getByRole("button", { name: "搜索", exact: true }).click();
     await list.getByRole("button", { name: "打开林秀兰" }).click();
-    const detail = page.getByRole("region", { name: "当前资产", exact: true });
+    const detail = page.getByRole("region", { name: "当前素材", exact: true });
     if (width < 1024) {
       await expect(list).toBeHidden();
-      await detail.getByRole("button", { name: "返回资产列表" }).click();
-      await expect(list.getByRole("textbox", { name: "搜索资产" })).toHaveValue(
+      await detail.getByRole("button", { name: "返回素材列表" }).click();
+      await expect(list.getByRole("textbox", { name: "搜索素材" })).toHaveValue(
         "林秀兰"
       );
       await list.getByRole("button", { name: "打开林秀兰" }).click();
@@ -140,12 +140,12 @@ for (const width of [375, 1440]) {
       ).toHaveAttribute("aria-current", "true");
     }
     await detail.getByRole("button", { name: "设定与音色" }).click();
-    await detail.getByLabel("视觉设定").fill("修改中的设定");
+    await detail.getByLabel("样子").fill("修改中的设定");
     await expect(
-      page.getByRole("button", { name: "下载当前资产" })
+      page.getByRole("button", { name: "下载当前素材" })
     ).toBeDisabled();
-    await expect(detail.getByLabel("视觉设定")).toHaveValue("修改中的设定");
-    await detail.getByRole("button", { name: "放弃修改并载入当前版" }).click();
+    await expect(detail.getByLabel("样子")).toHaveValue("修改中的设定");
+    await detail.getByRole("button", { name: "不改了" }).click();
     await detail.getByRole("button", { name: "参考图", exact: true }).click();
     await expect(
       detail.getByRole("button", { name: "加入当前作品" })
@@ -177,10 +177,8 @@ for (const width of [375, 1440]) {
     await page.reload();
     await expect(generate).toBeDisabled();
     await detail.getByRole("button", { name: "结果待核对 · 查看任务" }).click();
-    await expect(detail.getByLabel("生成计划详情")).toContainText("结果未知");
-    await expect(
-      detail.getByRole("button", { name: "查看生成计划" })
-    ).toBeDisabled();
+    await expect(detail.getByLabel("报价和进度")).toContainText("结果未知");
+    await expect(detail.getByRole("button", { name: "先报价" })).toBeDisabled();
 
     base.media = [media];
     plans = [{ ...plan, status: "COMPLETED" }];
@@ -282,7 +280,7 @@ test("keeps visible phone text as a square prop and opens the saved reference wo
   await expect(
     page.getByRole("group", { name: "纸杯", exact: true })
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "保存 5 项资产" }).click();
+  await page.getByRole("button", { name: "保存 5 项素材" }).click();
   await expect(
     page.getByRole("link", { name: "手机", exact: true })
   ).toHaveAttribute("href", "/asset-creation?assetId=phone-1&kind=prop");
@@ -414,7 +412,7 @@ for (const width of [390, 1366]) {
     });
     await page.goto("/asset-creation.html");
     await expect(
-      page.getByText("资产提取 Agent", { exact: true })
+      page.getByText("素材提取 Agent", { exact: true })
     ).toBeVisible();
 
     await page
@@ -425,21 +423,21 @@ for (const width of [390, 1366]) {
         buffer: Buffer.from("△吴敏摊开接班表。"),
       });
     await page
-      .getByRole("button", { name: "识别分镜资产", exact: true })
+      .getByRole("button", { name: "识别分镜素材", exact: true })
       .click();
     await expect(
-      page.getByRole("button", { name: "正在识别分镜资产…" })
+      page.getByRole("button", { name: "正在识别分镜素材…" })
     ).toBeDisabled();
     await page.reload();
     await expect(
-      page.getByRole("button", { name: "正在识别分镜资产…" })
+      page.getByRole("button", { name: "正在识别分镜素材…" })
     ).toBeDisabled();
     task = { ...initial, status: "COMPLETED", assets: [asset] };
     const decisions = page.getByText("为什么画这些 · 保留 1 项 · 略过 1 项");
     await expect(decisions).toHaveCount(1);
     await decisions.click();
     await expect(page.getByText("镜头摊开并持续使用。")).toBeVisible();
-    await page.getByText("即梦资产提示词 · 1 条", { exact: true }).click();
+    await page.getByText("即梦素材提示词 · 1 条", { exact: true }).click();
     await page
       .getByLabel("要复制的提示词")
       .selectOption({ label: "接班表 · 道具三视图 · 16:9" });
@@ -460,7 +458,7 @@ for (const width of [390, 1366]) {
         exact: true,
       })
     ).toBeVisible();
-    await page.getByRole("button", { name: "确认 1 项资产" }).click();
+    await page.getByRole("button", { name: "确认 1 项素材" }).click();
     await page
       .getByRole("button", { name: "识别镜头状态", exact: true })
       .click();
@@ -469,9 +467,9 @@ for (const width of [390, 1366]) {
     await page.getByRole("button", { name: "确认镜头状态" }).click();
     await expect(page.getByText(/状态已确认/)).toBeVisible();
     await page.reload();
-    await page.getByText("即梦资产提示词 · 1 条", { exact: true }).click();
+    await page.getByText("即梦素材提示词 · 1 条", { exact: true }).click();
     await expect(
-      page.getByRole("textbox", { name: "全部即梦资产提示词", exact: true })
+      page.getByRole("textbox", { name: "全部即梦素材提示词", exact: true })
     ).toHaveValue(/接班表[\s\S]*三视图/);
     await page.evaluate(() => {
       Object.defineProperty(navigator, "clipboard", {
@@ -484,7 +482,7 @@ for (const width of [390, 1366]) {
         },
       });
     });
-    await page.getByRole("button", { name: "复制全部即梦资产提示词" }).click();
+    await page.getByRole("button", { name: "复制全部即梦素材提示词" }).click();
     await expect(page.getByText("已复制", { exact: true })).toBeVisible();
     expect(
       await page.evaluate(() => sessionStorage.getItem("copied-asset-prompts"))
@@ -496,7 +494,7 @@ for (const width of [390, 1366]) {
 }
 
 for (const width of [375, 1440]) {
-  test(`${width}px 资产库文件下载、错误重试与导入`, async ({ page }) => {
+  test(`${width}px 素材库文件下载、错误重试与导入`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const assetFile = {
       format: "ai-comic-asset-library",
@@ -552,28 +550,28 @@ for (const width of [375, 1440]) {
       page.getByLabel("分镜文件（ZIP、JSON、TXT 或 Markdown）")
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "按规则识别资产" })
+      page.getByRole("button", { name: "按规则识别素材" })
     ).toBeDisabled();
 
     const downloaded = page.waitForEvent("download");
-    await page.getByRole("button", { name: "下载资产库" }).click();
-    expect((await downloaded).suggestedFilename()).toBe("资产库.assets.json");
-    await page.getByLabel("选择资产文件", { exact: true }).setInputFiles({
+    await page.getByRole("button", { name: "下载素材库" }).click();
+    expect((await downloaded).suggestedFilename()).toBe("素材库.assets.json");
+    await page.getByLabel("选择素材文件", { exact: true }).setInputFiles({
       name: "asset.json",
       mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(assetFile)),
     });
-    await page.getByRole("button", { name: "导入资产", exact: true }).click();
+    await page.getByRole("button", { name: "导入素材", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "正在导入资产…" })
+      page.getByRole("button", { name: "正在导入素材…" })
     ).toBeDisabled();
     release();
     await expect(
       page.getByRole("alert").getByText("服务繁忙，请重试。")
     ).toBeVisible();
     await expect(page.getByText("asset.json")).toBeVisible();
-    await page.getByRole("button", { name: "导入资产", exact: true }).click();
-    await expect(page.getByText("已导入 1 项资产。")).toBeVisible();
+    await page.getByRole("button", { name: "导入素材", exact: true }).click();
+    await expect(page.getByText("已导入 1 项素材。")).toBeVisible();
     expect(attempts[0]).toBeTruthy();
     expect(attempts[0]).toBe(attempts[1]);
     // 页面只读取已保存分镜的列表，供作者直接选用

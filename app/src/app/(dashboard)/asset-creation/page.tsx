@@ -8,13 +8,12 @@ export default async function AssetCreationPage({
   searchParams,
 }: {
   searchParams: Promise<{
-    kind?: string;
     assetId?: string;
     storyboard?: string;
     from?: string;
   }>;
 }) {
-  const [session, { kind, assetId, storyboard, from }] = await Promise.all([
+  const [session, { assetId, storyboard, from }] = await Promise.all([
     auth(),
     searchParams,
   ]);
@@ -51,7 +50,6 @@ export default async function AssetCreationPage({
   return (
     <AssetCreationWorkspace
       userId={session.user.id}
-      initialKind={kind}
       initialStoryboard={
         typeof storyboard === "string" ? storyboard : undefined
       }

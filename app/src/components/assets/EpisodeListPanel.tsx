@@ -94,7 +94,7 @@ export function EpisodeListPanel({
       setPending("");
     }
   };
-  const heading = "第 " + episode + " 集 · 资产清单";
+  const heading = "第 " + episode + " 集 · 素材清单";
   return (
     <section
       aria-label={heading}

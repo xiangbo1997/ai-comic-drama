@@ -52,14 +52,21 @@ export function AssetCard({
   onChanged: () => Promise<unknown>;
 }) {
   const client = useQueryClient();
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState<number>();
   const [open, setOpen] = useState<"look" | "voice">();
   const state = itemState(asset);
   const images = candidateImages(asset);
   const chosen = approvedImage(asset);
-  const image =
-    images[index] ?? images.find(({ id }) => id === chosen?.id) ?? images[0];
-  const shown = image ?? chosen;
+  // 平时看在用的那张；刚画完一张新的，先给作者看新的。
+  const [last, setLast] = useState(state);
+  if (last !== state) {
+    setLast(state);
+    if (last === "drawing") setIndex(0);
+  }
+  const shown =
+    (index === undefined ? undefined : images[index]) ??
+    images.find(({ id }) => id === chosen?.id) ??
+    images[0];
   const failure = asset?.plans.find(
     ({ status }) => status === "FAILED" || status === "NEEDS_REVIEW"
   );
@@ -96,7 +103,7 @@ export function AssetCard({
         mediaId,
       });
     },
-    onSuccess: () => setIndex(0),
+    onSuccess: () => setIndex(undefined),
     onSettled: settle,
   });
   const error = adopt.error ?? upload.error;

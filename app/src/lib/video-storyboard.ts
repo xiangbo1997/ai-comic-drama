@@ -194,7 +194,7 @@ export function storyboardMatchIssues(
         if (matches.some((member) => selectedIds.includes(member.assetId)))
           return [];
         if (matches.length > 1) return [`${name} 有同名候选，请用 @ 选择`];
-        if (!matches.length) return [`${name} 未找到对应资产`];
+        if (!matches.length) return [`${name} 未找到对应素材`];
         return [];
       }
     )
@@ -257,9 +257,9 @@ export function storyboardReferenceBlock(
   );
   if (!shot) return null;
   const set = state?.assetSet as { id: string } | undefined;
-  if (!set) return "请先为导入的分镜关联资产套装";
-  if (shot.matchedAtSetId !== set.id) return "请先匹配本镜的套装资产";
+  if (!set) return "请先为导入的分镜关联素材套装";
+  if (shot.matchedAtSetId !== set.id) return "请先匹配本镜的套装素材";
   if (shot.unavailableIds?.length)
-    return "本镜有参考图待生成或审核，请在资产库补齐后重新匹配";
+    return "本镜有参考图待生成或审核，请在素材库补齐后重新匹配";
   return null;
 }

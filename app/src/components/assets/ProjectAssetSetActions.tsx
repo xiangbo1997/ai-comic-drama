@@ -128,7 +128,7 @@ export function ProjectAssetSetActions({
       </div>
       {saved && (
         <p className="text-sm" role="status">
-          「{saved.name}」已保存到总资产库，共 {saved.members.length} 项。
+          「{saved.name}」已保存到总素材库，共 {saved.members.length} 项。
         </p>
       )}
       {createDraft.error && (
@@ -154,7 +154,7 @@ export function ProjectAssetSetActions({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>整套存入总资产库</DialogTitle>
+            <DialogTitle>整套存入总素材库</DialogTitle>
             <DialogDescription>
               保存当前剧的角色、角色音色、场景、道具和参考图，供项目复用。
             </DialogDescription>
@@ -186,7 +186,7 @@ export function ProjectAssetSetActions({
               {submit.isPending && (
                 <Loader2 size={16} className="animate-spin" />
               )}
-              {submit.isPending ? "正在保存资产套装…" : "保存资产套装"}
+              {submit.isPending ? "正在保存素材套装…" : "保存素材套装"}
             </Button>
           </form>
         </DialogContent>

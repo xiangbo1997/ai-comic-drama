@@ -10,7 +10,7 @@ test.describe.configure({ timeout: 120_000 });
 const eventually = expect.configure({ timeout: 30_000 });
 
 for (const width of [375, 1366]) {
-  test(`${width}px 上传分镜并保留历史资产引用`, async ({ page }) => {
+  test(`${width}px 上传分镜并保留历史素材引用`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const pack = {
       id: "set-1",
@@ -135,9 +135,9 @@ for (const width of [375, 1366]) {
     ).toBeVisible();
     await eventually(page.getByText("@秀兰（待备图或审核）")).toBeVisible();
     await eventually(page.getByText("@秀兰的音色 · 沉稳女声")).toBeVisible();
-    const addition = page.getByRole("combobox", { name: "选择要添加的资产" });
+    const addition = page.getByRole("combobox", { name: "选择要添加的素材" });
     await addition.selectOption("prop");
-    const addButton = page.getByRole("button", { name: "添加 @资产" });
+    const addButton = page.getByRole("button", { name: "添加 @素材" });
     await addButton.click();
     await eventually(page.getByRole("alert")).toHaveText(
       "分镜已更新，请重试保存引用"

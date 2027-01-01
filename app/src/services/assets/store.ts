@@ -59,7 +59,7 @@ function expected(actual: number, version: number) {
     throw new AssetStoreError("服务器已有新版本，请保留本地修改并重新加载");
 }
 const notFound = () =>
-  new AssetStoreError("资产或引用不存在", 404, "ASSET_NOT_FOUND");
+  new AssetStoreError("素材或引用不存在", 404, "ASSET_NOT_FOUND");
 export async function lockAsset(
   tx: AssetTransaction,
   userId: string,
@@ -272,7 +272,7 @@ export function assetSnapshot(a: AssetRow): AssetSnapshot {
     })),
   }));
   const revision = revisions.find((r) => r.id === a.currentRevisionId);
-  if (!revision) throw new AssetStoreError("资产当前设定缺失");
+  if (!revision) throw new AssetStoreError("素材当前设定缺失");
   return {
     id: a.id,
     kind: a.kind as AssetKind,
@@ -566,7 +566,7 @@ export async function createAssetVariant(
         assetHash(prior.axes) !== assetHash(input.axes) ||
         assetHash(prior.parentMediaIds) !== assetHash(input.parentMediaIds)
       )
-        throw new AssetStoreError("此操作已保存其他造型，请重新打开资产");
+        throw new AssetStoreError("此操作已保存其他造型，请重新打开素材");
       return prior.id;
     }
     expected(a.version, input.expectedVersion);
@@ -601,7 +601,7 @@ export async function createAssetVariant(
         media.variant.role === "base"
       ) {
         if (media.variant.selectedMediaId !== media.id)
-          throw new AssetStoreError("本资产基础主锚尚未选定");
+          throw new AssetStoreError("本素材基础主锚尚未选定");
         await requireAssetMedia(
           userId,
           mediaId,
@@ -613,7 +613,7 @@ export async function createAssetVariant(
     }
     if (!hasOwnBaseAnchor)
       throw new AssetStoreError(
-        "派生变体必须包含本资产同设定版本已选且已审的基础主锚"
+        "派生变体必须包含本素材同设定版本已选且已审的基础主锚"
       );
     await tx.libraryAssetVariant.create({
       data: {
@@ -832,7 +832,7 @@ export async function selectAssetMediaInTransaction(
     m.variantId !== input.variantId ||
     m.variant.revisionId !== a.currentRevisionId
   )
-    throw new AssetStoreError("候选不属于当前资产版本");
+    throw new AssetStoreError("候选不属于当前素材版本");
   expected(m.variant.selectionVersion, input.expectedSelectionVersion);
   if (m.technicalStatus !== "valid")
     throw new AssetStoreError("媒体文件尚未通过技术检查");
@@ -928,7 +928,7 @@ export async function deleteAsset(
     const a = await lockAsset(tx, userId, id);
     expected(a.version, expectedVersion);
     if (await tx.libraryAssetInstance.count({ where: { assetId: id } }))
-      throw new AssetStoreError("资产已被作品采用，请保留历史版本");
+      throw new AssetStoreError("素材已被作品采用，请保留历史版本");
     await tx.libraryAsset.update({
       where: { id },
       data: { deletedAt: new Date(), version: { increment: 1 } },
@@ -964,7 +964,7 @@ export async function adoptAsset(
         )
       )
         throw new AssetStoreError(
-          "剧内资产只能在所属剧内直接采用，请先将资产套装入库。"
+          "剧内素材只能在所属剧内直接采用，请先将素材套装入库。"
         );
     }
     await ownProject(tx, userId, input.projectId);
@@ -1371,7 +1371,7 @@ export async function createAssetPlan(
           (i) => i.variantId === v.id
         )
       )
-        throw new AssetStoreError("镜头冻结绑定已变化或不含此资产");
+        throw new AssetStoreError("镜头冻结绑定已变化或不含此素材");
     }
     if (
       !Number.isInteger(input.request.count) ||
@@ -1422,7 +1422,7 @@ export async function readAssetPlan(
   if (!p) throw notFound();
   return planSnapshot(p);
 }
-// 同一资产可以有多张候选而不改变设定版本。报价和入队要核对同一批图及主图选择。
+// 同一素材可以有多张候选而不改变设定版本。报价和入队要核对同一批图及主图选择。
 export function assetCandidateHash(
   variant: {
     id: string;

@@ -297,7 +297,7 @@ function stageLabel(stage: DirectorStage) {
     story: "故事与人物",
     writing: "剧本撰写",
     storyboard: "分镜导演",
-    assets: "资产准备",
+    assets: "素材准备",
     production: "媒体制作",
     review: "审核质检",
     delivery: "交付导出",

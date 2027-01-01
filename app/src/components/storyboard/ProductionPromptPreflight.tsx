@@ -13,7 +13,7 @@ import { StoryboardPromptText } from "./StoryboardPromptPreview";
 const inputLabels: Record<string, string> = {
   "image-to-video": "本镜首帧图",
   "previous-tail": "上一镜尾帧",
-  "asset-references": "资产参考图直出",
+  "asset-references": "素材参考图直出",
 };
 
 export function ProductionPromptPreflight({

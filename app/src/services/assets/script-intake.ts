@@ -309,7 +309,7 @@ export async function saveScriptIntakeAssets(
         ? [item.assetId]
         : []
     );
-    // 固定锁顺序，避免不同批次复用相同资产时发生死锁。
+    // 固定锁顺序，避免不同批次复用相同素材时发生死锁。
     for (const id of [...new Set(existingIds)].sort())
       reusedAssets.set(id, await lockAsset(tx, userId, id));
     for (const item of items) {
@@ -324,7 +324,7 @@ export async function saveScriptIntakeAssets(
           asset.kind !== candidate.kind ||
           asset.projectId !== (input.workspaceProjectId ?? null)
         )
-          throw new AssetStoreError("请选择同一类型的已有资产", 400);
+          throw new AssetStoreError("请选择同一类型的已有素材", 400);
         saved.set(candidate.id, {
           candidateId: candidate.id,
           id: asset.id,

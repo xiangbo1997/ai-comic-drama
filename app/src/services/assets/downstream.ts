@@ -31,7 +31,7 @@ export async function assertAssetSceneOutputsCurrent(
       if (!frozen && !privateVideo) continue;
       if (!privateVideo || !scene.videoUrl)
         throw new AssetStoreError(
-          "请使用当前绑定的资产生成分镜视频后再导出。",
+          "请使用当前绑定的素材生成分镜视频后再导出。",
           409
         );
       const { assertAssetVideoRenderCurrent } = await import("./shot-video");
@@ -60,7 +60,7 @@ export async function assertAssetSceneOutputsCurrent(
       : null;
     if (!render || scene.imageUrl !== `/api/asset-renders/${render.id}/content`)
       throw new AssetStoreError(
-        "资产绑定已更新，请先按当前绑定生成分镜图，旧图和视频仍保留",
+        "素材绑定已更新，请先按当前绑定生成分镜图，旧图和视频仍保留",
         409
       );
   }
@@ -103,7 +103,7 @@ export async function snapshotAssetDownstream(
   inputs: unknown,
   urls: string[]
 ): Promise<AssetDownstreamSnapshot> {
-  // 存量公网导出保持原路径；只有实际使用私有资产才查询新增表。
+  // 存量公网导出保持原路径；只有实际使用私有素材才查询新增表。
   if (!urls.some((url) => privateRenderId(url) || videoBoardResultId(url)))
     return {
       projectId,
@@ -235,7 +235,7 @@ export async function saveAssetDerivedResult(
   }
 ) {
   const first = snapshot.parents[0];
-  if (!first) throw new AssetStoreError("没有冻结的资产父产物");
+  if (!first) throw new AssetStoreError("没有冻结的素材父产物");
   const media = input.bytes
     ? await savePrivateAssetImage(userId, input.bytes, input.mimeType)
     : await savePrivateDerivedFile(userId, input.path!, input.mimeType);
