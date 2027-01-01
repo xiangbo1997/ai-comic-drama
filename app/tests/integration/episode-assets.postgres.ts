@@ -143,7 +143,7 @@ it("整集入口复用个人已审图，排除同名项目和异主图，撤审�
         },
       ],
     })
-  ).rejects.toThrow("四栏");
+  ).rejects.toThrow("请重新选择");
 
   await expect(
     validateVideoBoardReferences(owner.id, standalone.id, document)
