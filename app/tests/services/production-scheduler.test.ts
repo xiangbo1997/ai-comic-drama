@@ -67,8 +67,6 @@ type MockTask = {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
-  vi.stubEnv("DIRECTOR_RUNTIME", "1");
-  vi.stubEnv("DIRECTOR_RUNS", "1");
   vi.stubEnv("CREATION_AGENT_ENABLED", "1");
   mocks.prisma.$transaction.mockImplementation(
     async (callback: (db: typeof mocks.prisma) => unknown) =>

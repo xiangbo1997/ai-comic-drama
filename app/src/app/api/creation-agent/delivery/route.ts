@@ -26,11 +26,6 @@ export async function POST(request: NextRequest) {
   if (!data.success)
     return NextResponse.json({ error: "请重新读取制作进度" }, { status: 400 });
   const { id, sequence, action } = data.data;
-  if (action === "resume" && process.env.DIRECTOR_RUNS !== "1")
-    return NextResponse.json(
-      { error: "后台跟进已关闭，请在画板核对原订单。" },
-      { status: 409 }
-    );
   const ok =
     action === "authorize"
       ? await authorizeDirector(

@@ -117,8 +117,7 @@ async function saveOpening(
   const run = resume ? await readRun(tx, userId, resume) : null;
   if (
     run &&
-    (process.env.DIRECTOR_RUNS !== "1" ||
-      run.status !== "PAUSED" ||
+    (run.status !== "PAUSED" ||
       run.projectId !== projectId ||
       run.results.openingProjectId !== projectId ||
       run.checkpoint.exportTaskId)

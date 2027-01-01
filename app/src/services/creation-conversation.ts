@@ -27,7 +27,6 @@ import { editorRange, scriptThread } from "./director/script-thread";
 import { sceneData } from "./screenplay/scene-edit";
 import type { SceneSelection, ScriptEditor } from "@/lib/screenplay/scene-edit";
 import { guardTurn, observationVersion, recordTurn } from "./director/runtime";
-import { runtimeEnabled } from "./director/plan";
 import { getProductionState } from "./director/state";
 import { directorContext as productionContext } from "@/services/director/context";
 import {
@@ -79,7 +78,6 @@ import {
   cancelGoal,
   startGoal,
 } from "./director/goal";
-import { filmGoalsEnabled } from "./director/goal-production";
 import { REPORT_KIND } from "./director/writing-report";
 import { readHandoffReport } from "./director/script-handoff";
 import { scriptHandoff } from "./director/handoff-decision";
@@ -2641,10 +2639,9 @@ export async function runCreationTurn(id: string) {
     const pending =
       last?.runId === run?.id ? last?.receipt?.pending : undefined;
     if (last?.receipt?.clipQuestion) timing = last.timing;
-    const base =
-      run && runtimeEnabled()
-        ? await getProductionState(input.userId, run).catch(() => undefined)
-        : undefined;
+    const base = run
+      ? await getProductionState(input.userId, run).catch(() => undefined)
+      : undefined;
     const facts = await directorEvidence(input.userId, run, series);
     const choiceOnly = !!input.choiceReply;
     const freeRequest = !!(
@@ -2791,28 +2788,27 @@ export async function runCreationTurn(id: string) {
         };
       } else {
         const config = await conversationConfig(input, run).catch(() => null);
-        const report =
-          run && runtimeEnabled()
-            ? await prisma.generationTask.findFirst({
-                where: {
-                  type: "SCRIPT_PARSE",
-                  status: "COMPLETED",
-                  AND: [
-                    { input: { path: ["kind"], equals: REPORT_KIND } },
-                    { input: { path: ["userId"], equals: input.userId } },
-                    { input: { path: ["thread"], equals: input.thread } },
-                    {
-                      input: {
-                        path: ["sessionId"],
-                        equals: input.sessionId ?? Prisma.DbNull,
-                      },
+        const report = run
+          ? await prisma.generationTask.findFirst({
+              where: {
+                type: "SCRIPT_PARSE",
+                status: "COMPLETED",
+                AND: [
+                  { input: { path: ["kind"], equals: REPORT_KIND } },
+                  { input: { path: ["userId"], equals: input.userId } },
+                  { input: { path: ["thread"], equals: input.thread } },
+                  {
+                    input: {
+                      path: ["sessionId"],
+                      equals: input.sessionId ?? Prisma.DbNull,
                     },
-                    { output: { path: ["runId"], equals: run.id } },
-                  ],
-                },
-                orderBy: { createdAt: "desc" },
-              })
-            : null;
+                  },
+                  { output: { path: ["runId"], equals: run.id } },
+                ],
+              },
+              orderBy: { createdAt: "desc" },
+            })
+          : null;
         if (!config) log.warn("目标登记未配置模型");
         turnGoal = config
           ? await judgeTurnGoal(
@@ -3469,7 +3465,6 @@ export async function runCreationTurn(id: string) {
     if (
       run &&
       resolved &&
-      runtimeEnabled() &&
       !settlingWriting &&
       !writingToolReceipt &&
       !importedCanvasRun
@@ -5858,13 +5853,9 @@ export async function runCreationTurn(id: string) {
         }
       ).catch(() => false as const);
       if (saved) {
-        const promise = goalPromise(
-          turnGoal.scope === "other",
-          saved,
-          turnGoal.through
-        );
+        const promise = goalPromise(turnGoal.scope === "other", saved);
         // 全剧制作的回执里已经说过一遍。
-        if (!receipt.text.includes("你批准前不花积分"))
+        if (!receipt.text.includes("同意前不扣积分"))
           receipt.text += "\n\n" + promise;
       } else log.warn("跨阶段目标未保存，只完成本轮操作");
     } else if (
@@ -5935,7 +5926,7 @@ export async function runCreationTurn(id: string) {
       completedAt: new Date(),
     },
   });
-  if (saved.count && run && runtimeEnabled()) {
+  if (saved.count && run) {
     await recordTurn(
       input.userId,
       run,
@@ -7949,7 +7940,6 @@ async function directProduction(
     intent.seriesAction === "plan" &&
     run.workflow === "screenplay" &&
     !series &&
-    filmGoalsEnabled() &&
     (await startGoal(
       input.userId,
       run,
@@ -9480,13 +9470,12 @@ export async function readCreationConversation(
           .sort((a, b) => a.time.getTime() - b.time.getTime())
           .map((t) => t.turn)
       : turns,
-    production:
-      run && runtimeEnabled()
-        ? await getProductionState(userId, run, writingSnapshot).catch(() => {
-            log.warn("暂时无法读取导演制作计划，保留原工作区");
-            return undefined;
-          })
-        : undefined,
+    production: run
+      ? await getProductionState(userId, run, writingSnapshot).catch(() => {
+          log.warn("暂时无法读取导演制作计划，保留原工作区");
+          return undefined;
+        })
+      : undefined,
     ...(currentScript &&
       writingSnapshot &&
       run && {

@@ -160,8 +160,6 @@ it("恢复时跳过已入时间线的候选，读取真实导出回执后才提�
 });
 it("自动采用需单独授权，预算不足和重复保留均回滚", async () => {
   vi.stubEnv("DIRECTOR_AUTOMATION", "1");
-  vi.stubEnv("DIRECTOR_AUDIT", "1");
-  vi.stubEnv("DIRECTOR_RUNS", "1");
   try {
     const { id, userId, projectId, plan, candidateId } = await setup(true);
     expect(await authorizeDirector("other", id, 1, 10)).toBe(false);
@@ -292,7 +290,6 @@ it("跨会话、集号、作品均不能叫停，查询不会推进任务", asyn
 it("断线后只按本账号原请求恢复，账号停用后后台停止推进", async () => {
   const { recoverInterruptedDeliveries } =
     await import("@/services/director-run-store");
-  vi.stubEnv("DIRECTOR_RUNS", "1");
   try {
     const { id, userId, wake } = await setup(true);
     const req = randomUUID();

@@ -107,7 +107,7 @@ export async function reviewEncodedFilm(
   verification: ExportVerification,
   auditHash?: string
 ): Promise<FilmReview> {
-  if (!auditHash || process.env.DIRECTOR_AUDIT !== "1") return unavailable;
+  if (!auditHash) return unavailable;
   if (verification.technicalStatus !== "passed" || !verification.contentHash)
     return uncertain;
   try {

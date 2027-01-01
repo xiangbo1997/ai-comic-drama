@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 import type { CreationRun } from "@/lib/creation-agent";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
 import { creationAgentEnabled } from "@/lib/creation-agent-toggle";
-import { matchesQuote, readApproval, stopSpending } from "@/lib/goal-approval";
+import {
+  acceptExisting,
+  approvalMessage,
+  matchesQuote,
+  readApproval,
+  readPlainAnswer,
+  resumeMaking,
+  stopSpending,
+} from "@/lib/goal-approval";
 import { imageMethod } from "@/lib/assets/episode-list";
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
@@ -25,7 +33,6 @@ import {
   directorId,
   event,
   readRecord,
-  runtimeEnabled,
   type RecordState,
 } from "./plan";
 import {
@@ -44,11 +51,14 @@ import {
   type DirectorGoal,
 } from "./goal-store";
 import {
-  filmGoalsEnabled,
+  askConsent,
+  resumeDelivery,
   produceEpisodes,
   type EpisodeSource,
 } from "./goal-production";
 import { productionSnapshot } from "./state";
+import { revokeDeliveryConsent } from "../director-run-store";
+import { REPORT_KIND } from "./script-handoff";
 
 const log = createLogger("director-goal");
 const WAIT_MS = 15_000;
@@ -56,8 +66,7 @@ const WAIT_MS = 15_000;
 const SCRIPT_WAIT_MS = 2 * 60_000;
 const LIST_WAIT_MS = 10 * 60_000;
 
-export const goalsEnabled = () =>
-  runtimeEnabled() && process.env.DIRECTOR_GOALS !== "0";
+export const goalsEnabled = () => process.env.DIRECTOR_GOALS !== "0";
 
 /** 目标只由作者原话产生。模型说要继续，但作者没提分镜时不算。 */
 export const asksForStoryboard = (message: string) =>
@@ -137,8 +146,7 @@ export async function startGoal(
 ) {
   const workspaceId = workspaceOf(run);
   if (!workspaceId || !goalsEnabled() || !(await available())) return false;
-  const through =
-    target.through === "film" && filmGoalsEnabled() ? "film" : "storyboard";
+  const through = target.through ?? "storyboard";
   await prisma.$transaction(async (db) => {
     const id = await beginRun(db, userId, run);
     const cp = await readRecord(db, userId, id, true);
@@ -551,7 +559,7 @@ async function makeFilm(
     sources.length > 1
       ? `共 ${sources.length} 集都已做成成片`
       : `第 ${sources[0].episode} 集已做成成片`
-  }。可以在每集的制作进度里观看和下载，发布前请再核对一遍片头编号和字幕。`;
+  }。可以在每集的制作进度里观看和下载，发布前请再核对一遍片头和字幕。`;
   await changeGoal(item, async (cp, goal, db) => {
     delete cp.goal;
     cp.notice = "已做到成片。";
@@ -571,8 +579,31 @@ async function makeFilm(
   });
 }
 
+/** 会话里最近一条是不是这份询问。“可以”“好的”只有紧接着询问才算答复它。 */
+async function justAsked(userId: string, goal: DirectorGoal) {
+  const quote = goal.quote!;
+  const last = await prisma.generationTask.findFirst({
+    where: {
+      type: "SCRIPT_PARSE",
+      status: "COMPLETED",
+      AND: [
+        { input: { path: ["userId"], equals: userId } },
+        { input: { path: ["thread"], equals: goal.thread } },
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { input: true, output: true },
+  });
+  return (
+    (last?.input as { kind?: string } | undefined)?.kind === REPORT_KIND &&
+    JSON.stringify(last?.output).includes(
+      approvalMessage(quote.episode, quote.stage, quote.amounts[0])
+    )
+  );
+}
+
 /**
- * 作者批准花费或叫停。只认服务端发出的原话，不经过模型。
+ * 作者同意或拒绝扣积分、叫停、决定怎么接着做。按固定规则判断，不经过模型。
  * 不是这类消息时返回 undefined，照常理解。
  */
 export async function answerGoalQuote(
@@ -585,22 +616,59 @@ export async function answerGoalQuote(
     return (await cancelGoal(userId, runId))
       ? "已停下，后面不会再提交新的出图或拍摄。已经提交的任务会继续对账，已有内容都保留。"
       : "现在没有自动进行的安排，也没有提交新的费用。";
-  const approval = readApproval(message);
-  if (!approval) return;
+  const command = message.trim().replace(/。$/u, "");
+  if (command === resumeMaking || command === acceptExisting)
+    return continueMaking(userId, runId, command === acceptExisting);
+  let approval = readApproval(message);
+  const answer = approval ? undefined : readPlainAnswer(message);
+  if (!approval && !answer) return;
+  const { goal: current } = await readRecord(
+    prisma,
+    userId,
+    directorId(userId, runId)
+  );
+  if (answer) {
+    const quote = current?.quote;
+    if (!quote) return;
+    if (answer.kind === "no")
+      return quote.stage === "all"
+        ? declineFilm(userId, runId)
+        : (await cancelGoal(userId, runId))
+          ? "好，没有花费。后面的安排已停下，已有内容都保留。"
+          : undefined;
+    if (answer.weak && !(await justAsked(userId, current))) return;
+    approval = {
+      episode: quote.episode,
+      stage: quote.stage,
+      limit: answer.limit ?? quote.amounts[0],
+    };
+  }
+  const chosen = approval!;
   return prisma.$transaction(async (db) => {
     const id = directorId(userId, runId);
     const cp = await readRecord(db, userId, id, true);
     const { goal } = cp;
-    if (!goal || !goal.quote || !matchesQuote(goal.quote, approval))
+    if (
+      !goal?.quote ||
+      // 作者自己说了上限时按作者说的数，其余仍要和当前询问一致。
+      !matchesQuote(
+        goal.quote,
+        answer?.kind === "yes" && answer.limit !== undefined
+          ? { ...chosen, limit: goal.quote.amounts[0] }
+          : chosen
+      )
+    )
       return "这份报价已经失效或金额不一致，没有批准，也没有提交。请按最新报价确认，或说“继续做到成片”重新核价。";
     const { scope, episode, stage } = goal.quote;
-    goal.budget = { ...goal.budget, [scope]: approval.limit };
+    goal.budget = { ...goal.budget, [scope]: chosen.limit };
     delete goal.quote;
     goal.nextAt = 0;
     const text =
       stage === "refs"
         ? `已确认第 ${episode} 集参考图，接着关联到镜头并核价。`
-        : `已批准第 ${episode} 集，总上限 ${approval.limit} 积分。我现在接着做，超出上限会先停下来问你。`;
+        : stage === "all"
+          ? `好，总上限 ${chosen.limit} 积分。我现在一路做到成片，中间不再逐步确认，要超出上限时先停下来问你。随时可以说停。`
+          : `已批准第 ${episode} 集，总上限 ${chosen.limit} 积分。我现在接着做，超出上限会先停下来问你。`;
     cp.notice = text;
     await event(
       db,
@@ -608,11 +676,56 @@ export async function answerGoalQuote(
       cp,
       "goal_approved",
       text,
-      { goalId: goal.id, scope, limit: approval.limit },
+      { goalId: goal.id, scope, limit: chosen.limit },
       "USER_RESPONSE"
     );
     return text;
   });
+}
+
+/** 不同意扣积分时，保留不花钱的部分。 */
+async function declineFilm(userId: string, runId: string) {
+  return prisma.$transaction(async (db) => {
+    const id = directorId(userId, runId);
+    const cp = await readRecord(db, userId, id, true);
+    const { goal } = cp;
+    if (!goal) return "现在没有自动进行的安排，也没有扣积分。";
+    goal.through = "storyboard";
+    goal.nextAt = 0;
+    delete goal.quote;
+    const text =
+      "好，不扣积分。我只做到分镜和资产清单，想拍的时候告诉我“做到成片”。";
+    cp.notice = text;
+    await event(
+      db,
+      id,
+      cp,
+      "goal_declined",
+      text,
+      { goalId: goal.id },
+      "USER_RESPONSE"
+    );
+    return text;
+  });
+}
+
+async function continueMaking(userId: string, runId: string, accept: boolean) {
+  const id = directorId(userId, runId);
+  const { goal } = await readRecord(prisma, userId, id);
+  const delivery = goal && (await resumeDelivery({ userId, goal }, accept));
+  if (!goal || !delivery)
+    return "现在没有停下来等你处理的片段。要接着做，可以说“继续做到成片”。";
+  await changeGoal(
+    { id, userId, creationId: runId, goal },
+    async (cp, current, db) => {
+      current.told = current.told?.filter((key) => !key.startsWith(delivery));
+      current.nextAt = 0;
+      await saveGoal(db, id, cp);
+    }
+  );
+  return accept
+    ? "好，就用现有片段，我接着合成。"
+    : "好，我从停下的地方接着做，已拍好的片段不会重拍。";
 }
 
 /** 每次只推进一步。是否已做只看产物，重启后从现状接着判断。 */
@@ -641,6 +754,9 @@ export async function advanceGoal() {
   }
   const facts = await readFacts(item, run, draft);
   const step = nextGoalStep(item.goal, facts);
+  // 分镜还没齐就先问清楚能不能花积分，问完不等，文字步骤照常做。
+  if (!facts.scriptReady || facts.episodes.some((e) => !e.board))
+    await askConsent(item, run);
   if (step.kind === "wait") {
     if (!facts.scriptReady && !item.goal.step) {
       await repairWriting(item, run, draft);
@@ -674,6 +790,7 @@ export async function cancelGoal(userId: string, runId: string) {
     const id = directorId(userId, runId);
     const cp = await readRecord(db, userId, id, true);
     if (!cp.goal) return false;
+    await revokeDeliveryConsent(db, userId, cp.goal.deliveries ?? []);
     delete cp.goal;
     await saveGoal(db, id, cp);
     return true;
@@ -682,11 +799,9 @@ export async function cancelGoal(userId: string, runId: string) {
 
 export const goalPromise = (
   scriptReady: boolean,
-  through: DirectorGoal["through"] = "storyboard",
-  wanted: DirectorGoal["through"] = through
+  through: DirectorGoal["through"] = "storyboard"
 ) =>
   (scriptReady ? "接下来" : "剧本通过终审后，") +
   (through === "film"
-    ? "我会拆好分镜、整理资产清单，再给你一份出图和拍摄的报价。你批准前不花积分。批准后我按上限出图、试拍、拍完整集并合成，需要你看样片和成片时会停下来等你。随时可以说停。"
-    : "我会拆好每一集分镜并更新资产清单，做完一起交给你。这一段只用文字模型，不出图、不拍摄。随时可以说停。" +
-      (wanted === "film" ? "自动拍摄跟进还没有开启，所以先做到分镜。" : ""));
+    ? "我会拆好分镜、整理资产清单，再出图、拍摄、合成，一路做到成片。出图和拍摄要扣积分，我马上给你一个大概数目，问你是否同意自动扣。同意前不扣积分，同意后中间不再逐步确认。随时可以说停。"
+    : "我会拆好每一集分镜并更新资产清单，做完一起交给你。这一段只用文字模型，不出图、不拍摄。随时可以说停。");

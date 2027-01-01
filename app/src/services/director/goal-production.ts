@@ -1,14 +1,19 @@
 import type { CreationRun } from "@/lib/creation-agent";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
-import type { TimedEpisode } from "@/lib/timed-storyboard";
+import { timedDefaults, type TimedEpisode } from "@/lib/timed-storyboard";
+import { CREDENTIAL_MAX_LEN } from "@/lib/title-cards";
 import { getUserLLMConfig, getUserVideoConfig } from "@/lib/ai-config";
 import { imageMethod, type EpisodeList } from "@/lib/assets/episode-list";
 import {
+  acceptExisting,
   approvalMessage,
+  declineSpending,
+  resumeMaking,
   stopSpending,
   type SpendStage,
 } from "@/lib/goal-approval";
+import type { DeliveryReceipt } from "@/lib/director-delivery";
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import type { StageStopCode } from "@/lib/stage-stop";
@@ -24,7 +29,12 @@ import {
   generateRevision,
   resolveCandidate,
 } from "../creation-storyboard-revision";
-import { readDirectorRuns } from "../director-run-store";
+import { auditConfig } from "../director-audit-config";
+import {
+  continueDelivery,
+  grantDeliveryConsent,
+  readDirectorRuns,
+} from "../director-run-store";
 import { findEpisodeWorkbench } from "../episode-workbench";
 import { estimateVideoCost } from "../generation/video-segmenter";
 import {
@@ -40,6 +50,7 @@ import {
   type Claimed,
 } from "./goal-store";
 import { event, readRecord } from "./plan";
+import { readOpening, submitFilm } from "./tools/film";
 
 const log = createLogger("director-goal");
 const STEP_MS = 2 * 60_000;
@@ -54,8 +65,6 @@ export type EpisodeSource = {
 };
 type Listed = EpisodeList["items"][number];
 type Money = { once: number; most: number };
-
-export const filmGoalsEnabled = () => process.env.DIRECTOR_RUNS === "1";
 
 /** 停下来等。only 之外的集不动。 */
 async function wait(item: Claimed, ms: number) {
@@ -85,9 +94,17 @@ async function tell(
 
 const modeOf = async (item: Claimed) =>
   (await readRecord(prisma, item.userId, item.id)).mode;
-/** “每步都问”时每个阶段各有上限，其余情况一集共用一个。 */
+const ALL = "all";
+/** “每步都问”时每个阶段各有上限，其余情况整部作品只同意一次。 */
 const scopeOf = (ask: boolean, source: EpisodeSource, stage: SpendStage) =>
-  source.revisionId + ":" + (ask ? stage : "all");
+  ask ? source.revisionId + ":" + stage : ALL;
+const wantedImages = (list: EpisodeList) =>
+  list.items.filter(
+    (i) =>
+      i.selected &&
+      imageMethod(i.method) &&
+      ["character", "location", "prop"].includes(i.kind)
+  );
 
 const approvedLimit = (item: Claimed, scope: string) =>
   item.goal.budget?.[scope];
@@ -97,37 +114,55 @@ const usedIn = (item: Claimed, scope: string, except: string[] = []) =>
     0
   );
 
+/** 看片用作者自己的对话模型。看不了图时如实说明只做技术检查。 */
+const watchText = async (userId: string) =>
+  (await auditConfig(userId))
+    ? "每段拍完由你的对话模型看片检查，用的是你自己的模型额度。有明显问题会在上限内重拍一次。"
+    : "你的对话模型看不了图，拍完只做技术检查，有明显问题会在上限内重拍一次。";
+
 async function quote(
   item: Claimed,
-  source: EpisodeSource,
   {
     scope,
     stage,
+    episode = 0,
     money,
     lines,
     images,
+    wait: pause = AUTHOR_MS,
   }: {
     scope: string;
     stage: SpendStage;
+    episode?: number;
     money: Money;
     lines: string[];
     images?: CreationReceipt["episodeImages"];
+    wait?: number;
   }
 ) {
   const { credits } = await prisma.user.findUniqueOrThrow({
     where: { id: item.userId },
     select: { credits: true },
   });
+  const all = stage === "all";
   const amounts = [...new Set([money.most, money.once])];
+  const cost = `一次成功约 ${money.once} 积分，建议上限 ${money.most} 积分，留出每项重做一次的余量。当前余额 ${credits} 积分${credits < money.once ? "，不够一次做完，用到不足时会停下来等你充值" : ""}。`;
   const text = [
-    `第 ${source.episode} 集${stage === "refs" ? "参考图待你确认" : "报价"}。`,
+    all
+      ? "一路做到成片要自动扣积分，是否同意？"
+      : `第 ${episode} 集${stage === "refs" ? "参考图待你确认" : "报价"}。`,
     ...lines,
-    ...(stage === "refs"
-      ? []
-      : [
-          `一次成功约 ${money.once} 积分，建议上限 ${money.most} 积分，留出每项重做一次的余量。当前余额 ${credits} 积分。`,
-          "批准后，上限以内我直接做，超出会停下来再问。现在没有提交，也没有扣费。",
-        ]),
+    ...(stage === "refs" ? [] : [cost]),
+    ...(all
+      ? [
+          `同意后我会自动出图、试拍、拍完并合成，中间不再逐步确认，做好直接给你看。${await watchText(item.userId)}`,
+          "花费不会超过上限，要超出时先停下来问你。这次还没有扣费。直接回复“同意”按建议上限算，也可以回复“同意，上限多少积分”。",
+        ]
+      : stage === "refs"
+        ? []
+        : [
+            "批准后，上限以内我直接做，超出会停下来再问。现在没有提交，也没有扣费。",
+          ]),
   ].join("\n");
   await changeGoal(item, async (cp, goal, db) => {
     // 核价期间作者已经批准，直接按批准继续。
@@ -135,13 +170,22 @@ async function quote(
       goal.nextAt = 0;
       return saveGoal(db, item.id, cp);
     }
-    goal.nextAt = Date.now() + AUTHOR_MS;
-    const next = { scope, episode: source.episode, stage, amounts };
+    goal.nextAt = Date.now() + pause;
+    // 已经问过，实际费用又没超出当时说的上限，就不重复问。
+    if (
+      all &&
+      goal.quote?.stage === "all" &&
+      goal.quote.amounts[0] >= money.once
+    )
+      return saveGoal(db, item.id, cp);
+    const next = { scope, episode, stage, amounts };
     const key = "quote:" + stableHash(next);
     goal.quote = next;
     if (goal.told?.includes(key)) return saveGoal(db, item.id, cp);
     goal.told = [...(goal.told ?? []), key].slice(-200);
-    cp.notice = `等待批准第 ${source.episode} 集的${stage === "refs" ? "参考图" : "费用"}`;
+    cp.notice = all
+      ? "等你决定是否同意自动扣积分"
+      : `等待批准第 ${episode} 集的${stage === "refs" ? "参考图" : "费用"}`;
     await event(db, item.id, cp, "goal_quote", cp.notice, {
       goalId: goal.id,
       ...next,
@@ -155,12 +199,91 @@ async function quote(
             stage === "refs"
               ? "使用这些参考图"
               : `同意，上限 ${limit} 积分` + (i ? "（不含重做）" : ""),
-          message: approvalMessage(source.episode, stage, limit),
+          message: approvalMessage(episode, stage, limit),
         })),
-        { label: "先不做", message: stopSpending },
+        all
+          ? { label: "先不扣，只做到分镜", message: declineSpending }
+          : { label: "先不做", message: stopSpending },
       ],
     });
   });
+}
+
+// 还没有资产清单时按常见的一集估算，写明是估算。
+const ROUGH_IMAGES = { first: 6, later: 3 };
+/** 刚交代做到成片就问清楚，作者不用等分镜做完再回来。没回答时不花钱的步骤照常做。 */
+export async function askConsent(item: Claimed, run: CreationRun) {
+  const { goal, userId } = item;
+  if (
+    goal.through !== "film" ||
+    goal.quote ||
+    goal.told?.includes("consent") ||
+    approvedLimit(item, ALL) !== undefined ||
+    (await modeOf(item)) === "ask"
+  )
+    return;
+  const config = await getUserVideoConfig(userId);
+  // 没有视频模型时，走到拍摄前会给出设置入口。
+  if (!config) return;
+  const episodes = goal.only ? 1 : run.brief.episodeCount;
+  const clip = run.clipSec ?? timedDefaults.clipSec;
+  const segments = Math.max(1, Math.ceil(run.brief.seconds / clip));
+  const video =
+    episodes *
+    segments *
+    estimateVideoCost(
+      Math.ceil(run.brief.seconds / segments),
+      getVideoModelCapability(config.protocol ?? "", config.model),
+      await getVideoTierCosts()
+    );
+  const images = ROUGH_IMAGES.first + (episodes - 1) * ROUGH_IMAGES.later;
+  const { COST_IMAGE_NORMAL: price } = await getSystemConfigs();
+  const once = video + images * price;
+  await changeGoal(item, async (cp, current, db) => {
+    current.told = [...(current.told ?? []), "consent"];
+    await saveGoal(db, item.id, cp);
+  });
+  await quote(item, {
+    scope: ALL,
+    stage: "all",
+    money: { once, most: once * 2 },
+    lines: [
+      `现在还没有分镜，先按${episodes > 1 ? `${episodes} 集、每集` : ""}约 ${run.brief.seconds} 秒估算：拍摄约 ${video} 积分，出图约 ${images} 张、${images * price} 积分。`,
+    ],
+    wait: WORK_MS,
+  });
+}
+
+/** 后面各集还要花多少。同意一次管全部，所以一起算进报价。 */
+async function laterCost(
+  item: Claimed,
+  workspaceId: string,
+  seen: string[],
+  rest: EpisodeSource[]
+) {
+  if (!rest.length) return { cost: 0, lines: [] as string[] };
+  const { COST_IMAGE_NORMAL: price } = await getSystemConfigs();
+  const known = new Set(seen);
+  let images = 0;
+  let video = 0;
+  for (const source of rest) {
+    video += (await videoEstimate(item.userId, source.board))?.cost ?? 0;
+    for (const entry of wantedImages(
+      await listOf(item.userId, workspaceId, source.episode)
+    )) {
+      const key = entry.assetId ?? entry.name;
+      if (known.has(key) || entry.mediaId) continue;
+      known.add(key);
+      images++;
+    }
+  }
+  const cost = video + images * price;
+  return {
+    cost,
+    lines: [
+      `后面 ${rest.length} 集：拍摄预计 ${video} 积分，出图约 ${images} 张、${images * price} 积分。`,
+    ],
+  };
 }
 
 /** 先占用再提交。提交带固定编号，重启后重放只会读回原任务。 */
@@ -244,6 +367,9 @@ async function openRecords(
   }
 }
 
+const spentLine = (spent: number) =>
+  spent ? [`已用 ${spent} 积分，下面的金额包含这部分。`] : [];
+
 type ImageState = "ready" | "active" | "unknown" | "need" | "again" | "failed";
 const imageOperation = (item: Claimed, round: 1 | 2) =>
   `director-goal:${item.goal.id}:image:${round}`;
@@ -319,7 +445,8 @@ async function makeImages(
   run: CreationRun,
   source: EpisodeSource,
   items: Listed[],
-  ask: boolean
+  ask: boolean,
+  later: () => ReturnType<typeof laterCost>
 ) {
   const named = new Map(
     items.flatMap((i) => (i.assetId ? [[i.assetId, i.name]] : []))
@@ -376,22 +503,38 @@ async function makeImages(
       return;
     }
     const { config } = await defaultAssetImageModel(item.userId);
-    const total = once + (video?.cost ?? 0);
-    await quote(item, source, {
+    const after = ask ? undefined : await later();
+    const total = once + (video?.cost ?? 0) + (after?.cost ?? 0);
+    await quote(item, {
       scope,
+      episode: ask ? source.episode : 0,
       stage: ask ? "images" : "all",
-      money: { once: total, most: total * 2 },
+      money: {
+        once: total,
+        most: total * 2 - usedIn(item, scope, Object.keys(costs)),
+      },
       lines: [
-        `出图：${names([...need, ...again])}，共 ${need.length + again.length} 张，用 ${config.model}，每张 ${price} 积分。`,
+        ...spentLine(usedIn(item, scope, Object.keys(costs))),
+        `${ask ? "" : `第 ${source.episode} 集`}出图：${names([...need, ...again])}，共 ${need.length + again.length} 张，用 ${config.model}，每张 ${price} 积分。`,
         ...(video
           ? [
-              `拍摄：${video.segments} 段，用 ${video.model}，预计 ${video.cost} 积分。先拍最难的一场给你看，你认可后再拍其余片段。`,
+              `第 ${source.episode} 集拍摄：${video.segments} 段，用 ${video.model}，预计 ${video.cost} 积分。先拍最难的一场，检查没问题再拍其余片段。`,
             ]
           : []),
+        ...(after?.lines ?? []),
       ],
     });
   };
-  if (approvedLimit(item, scope) === undefined) {
+  const limit = approvedLimit(item, scope);
+  // 同意时还是估算。实际一次成功的费用已经超出时，先问清楚再开始花。
+  const short =
+    !ask &&
+    limit !== undefined &&
+    limit <
+      once +
+        ((await videoEstimate(item.userId, source.board))?.cost ?? 0) +
+        (await later()).cost;
+  if (limit === undefined || short) {
     await ask4money();
     return false;
   }
@@ -501,16 +644,30 @@ async function handmadeFilm(projectId: string) {
 async function followDelivery(
   item: Claimed,
   source: EpisodeSource,
-  { id, projectId, full }: Delivery
+  { id, projectId, full }: Delivery,
+  ask: boolean
 ): Promise<"done" | "sampled" | undefined> {
   const [run] = await readDirectorRuns(item.userId, [id]);
+  // 同意一次就管到底。作者自己在页面上处理过的决定仍然优先。
+  const auto = !ask && approvedLimit(item, ALL) !== undefined;
   if (!run) {
     await wait(item, AUTHOR_MS);
     return;
   }
   if (run.film?.decision === "approved") return "done";
   if (run.status === "done") return full ? "done" : "sampled";
-  if (["wait", "adopt", "export"].includes(run.status)) {
+  if (auto && !run.consent && !run.film) {
+    await consentTo(
+      item,
+      id,
+      item.goal.used?.[ALL]?.[retakeKey(source, full)] ?? 0
+    );
+    return;
+  }
+  if (
+    ["wait", "adopt", "export"].includes(run.status) ||
+    (auto && run.status === "review")
+  ) {
     await wait(item, WORK_MS);
     return;
   }
@@ -526,6 +683,25 @@ async function followDelivery(
     },
     href: "/video-generation/" + encodeURIComponent(projectId),
   };
+  if (auto && run.film && !run.film.decision) {
+    await handOver(item, source, projectId, run, base);
+    return "done";
+  }
+  if (auto && run.openingProjectId) {
+    await fillOpening(item, source, run);
+    return;
+  }
+  // 合成失败不影响已拍片段，也不扣积分，先自己重试一次。
+  if (
+    auto &&
+    run.status === "failed" &&
+    run.message.includes("合成") &&
+    (await claimFix(item, "export:" + id))
+  ) {
+    await continueDelivery(item.userId, id, false);
+    await wait(item, WORK_MS);
+    return;
+  }
   if (run.status === "review")
     await tell(item, id + ":review", {
       ...base,
@@ -549,10 +725,117 @@ async function followDelivery(
   else
     await tell(item, `${id}:${run.status}:${run.message}`, {
       ...base,
-      text: `${label}${run.message}已有片段都保留。处理后在制作进度里点“恢复”，我会接着做。`,
-      suggestions: [{ label: "打开视频画板", href: base.href }],
+      text: `${label}${run.message}已有片段都保留。${auto ? "告诉我怎么接着做就行。" : "处理后在制作进度里点“恢复”，我会接着做。"}`,
+      suggestions: [
+        ...(auto && run.status !== "unknown"
+          ? [
+              { label: "接着做", message: resumeMaking },
+              ...(run.message.includes("重拍后仍")
+                ? [{ label: "就用现有片段", message: acceptExisting }]
+                : []),
+            ]
+          : []),
+        { label: "打开视频画板", href: base.href },
+      ],
     });
   return;
+}
+
+const retakeKey = (source: EpisodeSource, full: boolean) =>
+  `retake:${full ? "video" : "sample"}:${source.boardId}`;
+
+/** 先登记再授权。中途中断时下一轮会补上，叫停时按登记逐个收回。 */
+async function consentTo(item: Claimed, id: string, extra: number) {
+  const saved = await changeGoal(item, async (cp, goal, db) => {
+    goal.deliveries = [...new Set([...(goal.deliveries ?? []), id])];
+    goal.nextAt = Date.now() + WORK_MS;
+    await saveGoal(db, item.id, cp);
+  });
+  if (saved) await grantDeliveryConsent(item.userId, id, extra);
+}
+
+/** 没有节目编号时按送审版做片头，作者填过的内容原样保留。 */
+async function fillOpening(
+  item: Claimed,
+  source: EpisodeSource,
+  run?: DeliveryReceipt,
+  projectId = run?.openingProjectId
+) {
+  if (!projectId) return;
+  const { version, ...saved } = await readOpening(item.userId, projectId);
+  const title = saved.title
+    .replace(/\s*·\s*分镜 v\d+$/u, "")
+    .replace(/[{}\\\p{Cc}\p{Cf}]/gu, "")
+    .slice(0, CREDENTIAL_MAX_LEN)
+    .trim();
+  await submitFilm(item.userId, {
+    action: "opening",
+    projectId,
+    version,
+    opening: {
+      ...saved,
+      title: title || `第 ${source.episode} 集`,
+      ...(!saved.programNo && { edition: "review" as const }),
+    },
+    ...(run && { resume: { id: run.id, sequence: run.sequence } }),
+  });
+  await wait(item, WORK_MS);
+}
+
+/** 一集做完就交片，只说一次，接着做下一集。 */
+async function handOver(
+  item: Claimed,
+  source: EpisodeSource,
+  projectId: string,
+  run: DeliveryReceipt,
+  base: Partial<CreationReceipt>
+) {
+  const key = run.id + ":handover";
+  if (item.goal.told?.includes(key)) return;
+  const others = (await deliveriesOf(item.userId, source.boardId)).filter(
+    (d) => d.id !== run.id
+  );
+  const samples = await readDirectorRuns(
+    item.userId,
+    others.map((d) => d.id)
+  );
+  const doubts = [
+    ...samples.flatMap((s) => (s.doubts ?? []).map((d) => "样片" + d)),
+    ...(run.doubts ?? []),
+  ];
+  const { review } = run.film!;
+  const opening = await readOpening(item.userId, projectId);
+  await tell(item, key, {
+    ...base,
+    text: [
+      `第 ${source.episode} 集成片做好了，可以直接观看和下载。片段由我按你的同意采用，没有逐段请你确认。`,
+      doubts.length
+        ? `这几处重拍后仍有疑点，请留意：${doubts.join("；")}。`
+        : "",
+      ["failed", "uncertain"].includes(review.status)
+        ? `看片意见：${review.weakest}`
+        : "",
+      opening.edition === "review"
+        ? "还没有节目编号，片头用的是送审版。拿到编号后填进片头信息再合成一次，就是发布版，不用重拍。"
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  });
+}
+
+/** 作者在对话里说接着做，或接受现有片段。 */
+export async function resumeDelivery(
+  item: Pick<Claimed, "userId" | "goal">,
+  accept: boolean
+) {
+  const runs = await readDirectorRuns(item.userId, item.goal.deliveries ?? []);
+  const stopped = runs.find(
+    (r) => !r.film && ["pause", "failed", "review"].includes(r.status)
+  );
+  return stopped && (await continueDelivery(item.userId, stopped.id, accept))
+    ? stopped.id
+    : undefined;
 }
 
 /** 作者在画板自己提交的片段没有交付记录，确认完由同一个合成入口接上。 */
@@ -603,6 +886,14 @@ async function followHandmade(
   }
   const opening =
     "openingProjectId" in result ? result.openingProjectId : undefined;
+  if (
+    opening &&
+    approvedLimit(item, ALL) !== undefined &&
+    (await modeOf(item)) !== "ask"
+  ) {
+    await fillOpening(item, source, undefined, opening);
+    return;
+  }
   await tell(
     item,
     `${projectId}:handmade:${opening ? "opening" : task ? "failed" : "review"}`,
@@ -697,7 +988,8 @@ async function shoot(
   run: CreationRun,
   source: EpisodeSource,
   ask: boolean,
-  sampled: boolean
+  sampled: boolean,
+  later: () => ReturnType<typeof laterCost>
 ) {
   const operation = `director-goal:${item.goal.id}:${source.boardId}:${sampled ? "video" : "sample"}`;
   const direct = (
@@ -718,8 +1010,9 @@ async function shoot(
       scopeOf(true, source, "refs") + ":" + receipt.pending.episodeAssetHash;
     const seen = approvedLimit(item, refs) !== undefined;
     if (ask && !seen)
-      return quote(item, source, {
+      return quote(item, {
         scope: refs,
+        episode: source.episode,
         stage: "refs",
         money: { once: 0, most: 0 },
         lines: [
@@ -762,35 +1055,55 @@ async function shoot(
   const scope = scopeOf(ask, source, stage);
   const key = `${stage}:${source.boardId}`;
   const cost = pending.budget;
+  const spare = retakeKey(source, !partial);
+  const spent = usedIn(item, scope, [key, spare]);
+  const whole =
+    !partial || ask
+      ? undefined
+      : await videoEstimate(item.userId, source.board);
   const ask4money = async () => {
-    const whole =
-      !partial || ask
-        ? undefined
-        : await videoEstimate(item.userId, source.board);
-    const once = usedIn(item, scope, [key]) + Math.max(cost, whole?.cost ?? 0);
-    const spent = usedIn(item, scope, [key]);
-    await quote(item, source, {
+    const after = ask ? undefined : await later();
+    const once = spent + Math.max(cost, whole?.cost ?? 0) + (after?.cost ?? 0);
+    await quote(item, {
       scope,
+      episode: ask ? source.episode : 0,
       stage: ask ? stage : "all",
       money: { once, most: once + (once - spent) },
       lines: [
-        ...(spent ? [`本集已用 ${spent} 积分，下面的金额包含这部分。`] : []),
+        ...spentLine(spent),
         sampled
-          ? `样片已认可。其余片段拍摄 ${cost} 积分。`
-          : (partial ? "先拍最难的一场" : "拍摄整集") +
+          ? `第 ${source.episode} 集样片已拍好。其余片段拍摄 ${cost} 积分。`
+          : `第 ${source.episode} 集` +
+            (partial ? "先拍最难的一场" : "拍摄整集") +
             `，${cost} 积分。` +
             (whole
               ? `整集共 ${whole.segments} 段，预计 ${whole.cost} 积分。`
               : ""),
+        ...(after?.lines ?? []),
       ],
     });
   };
   if (approvedLimit(item, scope) === undefined) return ask4money();
   if (!(await enough(item, cost))) return;
-  if (!(await reserve(item, scope, { [key]: cost }))) return ask4money();
+  // 重拍的钱先在上限里占好，并给本集其余片段和后面各集留足，不会因为重拍拍不完。
+  const limit = approvedLimit(item, scope)!;
+  const left =
+    limit -
+    spent -
+    Math.max(cost, whole?.cost ?? 0) -
+    (ask ? 0 : (await later()).cost);
+  const extra = ask ? 0 : Math.max(0, Math.min(cost, left));
+  if (
+    !(await reserve(item, scope, {
+      [key]: cost,
+      ...(extra && { [spare]: extra }),
+    }))
+  )
+    return ask4money();
   const sent = await direct(pending, false);
   if (!sent.deliveryId)
     return halt(item, source, "shoot_blocked", "拍摄没有提交。" + sent.text);
+  if (!ask) await consentTo(item, sent.deliveryId, extra);
   await changeGoal(item, async (cp, goal, db) => {
     goal.nextAt = Date.now() + WORK_MS;
     await event(
@@ -809,27 +1122,31 @@ async function advanceEpisode(
   item: Claimed,
   run: CreationRun,
   draft: WritingSnapshot,
-  source: EpisodeSource
+  source: EpisodeSource,
+  rest: EpisodeSource[]
 ): Promise<"done" | undefined> {
   const ask = (await modeOf(item)) === "ask";
   const deliveries = await deliveriesOf(item.userId, source.boardId);
   const full = deliveries.find((d) => d.full);
   const sample = deliveries.find((d) => !d.full);
   let sampled = false;
+  const later = async () => {
+    const current = await listOf(item.userId, draft.id, source.episode);
+    return laterCost(
+      item,
+      draft.id,
+      wantedImages(current).map((i) => i.assetId ?? i.name),
+      rest
+    );
+  };
   if (full ?? sample) {
-    const state = await followDelivery(item, source, (full ?? sample)!);
+    const state = await followDelivery(item, source, (full ?? sample)!, ask);
     if (state !== "sampled") return state;
     sampled = true;
   }
   if (!sampled) {
     let list = await listOf(item.userId, draft.id, source.episode);
-    const wanted = () =>
-      list.items.filter(
-        (i) =>
-          i.selected &&
-          imageMethod(i.method) &&
-          ["character", "location", "prop"].includes(i.kind)
-      );
+    const wanted = () => wantedImages(list);
     if (wanted().some((i) => !i.assetId)) {
       await openRecords(item, run, draft, source, wanted());
       list = await listOf(item.userId, draft.id, source.episode);
@@ -845,9 +1162,9 @@ async function advanceEpisode(
       );
       return;
     }
-    if (!(await makeImages(item, run, source, wanted(), ask))) return;
+    if (!(await makeImages(item, run, source, wanted(), ask, later))) return;
   }
-  const result = await shoot(item, run, source, ask, sampled);
+  const result = await shoot(item, run, source, ask, sampled, later);
   return result === "done" ? "done" : undefined;
 }
 
@@ -861,11 +1178,17 @@ export async function produceEpisodes(
   draft: WritingSnapshot,
   sources: EpisodeSource[]
 ) {
-  for (const source of sources) {
+  for (const [i, source] of sources.entries()) {
     // 出图和核对素材可能较久，先推迟下一次领取，进程中断后仍会接上。
     await wait(item, STEP_MS);
     try {
-      const state = await advanceEpisode(item, run, draft, source);
+      const state = await advanceEpisode(
+        item,
+        run,
+        draft,
+        source,
+        sources.slice(i + 1)
+      );
       if (item.goal.fixed?.includes("error:" + source.boardId))
         await changeGoal(item, async (cp, goal, db) => {
           goal.fixed = goal.fixed?.filter((f) => !f.startsWith("error:"));

@@ -327,6 +327,30 @@ export async function updateQuality(
   }
   return readQuality(userId, projectId);
 }
+/** 按作者在对话里的同意自动采用。不写审核人，不冒充人工评分，也不计入校准样本。 */
+export async function acceptByConsent(
+  userId: string,
+  projectId: string,
+  row: Pick<QualityReview, "id" | "targetId">,
+  doubt?: string
+) {
+  const decision: NonNullable<QualityReview["decision"]> = {
+    by: "director",
+    checks: [],
+    score: 0,
+    atMs: 0,
+    approved: true,
+    decidedAt: new Date().toISOString(),
+    note:
+      "导演按作者同意自动采用，作者未逐段查看。" +
+      (doubt ? "留意：" + doubt : ""),
+    ...(doubt && { doubt }),
+  };
+  return prisma.$transaction(async (db) => {
+    await lockVideoBoard(db, projectId);
+    return !!(await db.$executeRaw`UPDATE "VideoQualityReview" SET decision=${JSON.stringify(decision)}::jsonb WHERE id=${row.id} AND "userId"=${userId} AND status='completed' AND decision IS NULL AND id=(SELECT id FROM "VideoQualityReview" WHERE "projectId"=${projectId} AND "userId"=${userId} AND kind='candidate' AND "targetId"=${row.targetId} ORDER BY "createdAt" DESC,id DESC LIMIT 1)`);
+  });
+}
 // 每次领取一个实际文件，媒体错误仅影响审核任务，不能使已付费生成重新下单。
 export async function runOneQualityReview(projectId?: string) {
   if (!(await readReviewStorage()).quality) return false;
