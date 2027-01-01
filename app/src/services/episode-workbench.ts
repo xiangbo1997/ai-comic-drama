@@ -6,6 +6,8 @@ import { episodeList } from "./assets/episode-list";
 import { pendingSource } from "@/lib/assets/episode-list";
 import { prepareDirectorCard } from "@/lib/director-preparation";
 import { museTaskCards } from "@/lib/muse-task-planner";
+import { getUserVideoConfig } from "@/lib/ai-config";
+import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
@@ -16,7 +18,7 @@ import {
 import { emptyVideoBoardDocument } from "@/lib/video-board";
 import { storyboardVideoCards } from "@/lib/video-board-file";
 import { EPISODE_BOARD_PREFIX } from "@/lib/video-workspaces";
-import { episodeVideoCards } from "./creation-episode-direction";
+import { episodeStyle, episodeVideoCards } from "./creation-episode-direction";
 import { withEpisodeMentions } from "./episode-shot-mentions";
 import { bindEpisodeAssets } from "./episode-assets";
 import { WritingHttpError } from "./screenplay/errors";
@@ -180,7 +182,49 @@ export async function openEpisodeWorkbench(
         ...emptyVideoBoardDocument().defaults,
         aspectRatio: episode.options.aspect,
       };
+      const shared = document.screenplay
+        ? await currentSource(
+            userId,
+            document.screenplay.workspaceId,
+            Number(episodeId),
+            tx
+          )
+        : undefined;
+      if (shared && shared.source.boardId !== source.id)
+        throw new WritingHttpError(pendingSource, 409);
+      let list = shared ? await episodeList(userId, shared, tx) : undefined;
+      const evidence = shared ? boardSummary(shared) : undefined;
       let rawCards;
+      // 页面进入时按同一份立项资料补齐画风、声线和别名，做出来的卡片和 Agent 一致。
+      const work =
+        agent?.directorContext ??
+        (document.screenplay &&
+          (await workspaceDirectorContext(
+            tx,
+            userId,
+            document.screenplay.workspaceId,
+            list?.items.flatMap((item) => item.assetId ?? [])
+          )));
+      const making = agent
+        ? {
+            style: agent.style,
+            ages: agent.voiceAges,
+            aliases: agent.aliases,
+            planMuse: agent.planMuse,
+          }
+        : document.screenplay && {
+            style: episodeStyle(
+              work?.style ?? document.screenplay.style,
+              document.screenplay.style
+            ),
+            ages: work?.ages ?? new Map<string, string>(),
+            aliases: work?.aliases,
+            planMuse: false,
+          };
+      if (making && !agent)
+        making.planMuse =
+          resolveStyleId(making.style) === "realistic" &&
+          (await getUserVideoConfig(userId))?.protocol === "muse2api";
       try {
         validateStoryboardDocument(document);
         const needsCast = episode.scenes.some((scene) =>
@@ -188,30 +232,30 @@ export async function openEpisodeWorkbench(
             segment.shots.some(
               (s) =>
                 s.direction &&
-                !s.castIdentities?.length &&
-                (s.direction.characters.length || s.speaker)
+                ((!s.castIdentities?.length &&
+                  (s.direction.characters.length || s.speaker)) ||
+                  [s.stateBefore, s.stateAfter].some(
+                    (state) =>
+                      state &&
+                      (!state.locationId ||
+                        state.props.some(
+                          (p) => p.instanceId?.startsWith("tracked:") ?? true
+                        ))
+                  ))
             )
           )
         );
-        const context = needsCast
-          ? (agent?.directorContext ??
-            (document.screenplay &&
-              (await workspaceDirectorContext(
-                tx,
-                userId,
-                document.screenplay.workspaceId
-              ))))
-          : undefined;
+        const context = needsCast ? work : undefined;
         const sourceDocument = {
           ...document,
           boards: [context ? bindMissingIdentities(episode, context) : episode],
         };
-        rawCards = agent
+        rawCards = making
           ? episodeVideoCards(
               sourceDocument,
               defaults,
-              agent.style,
-              agent.voiceAges
+              making.style,
+              making.ages
             )
           : storyboardVideoCards(sourceDocument, defaults);
       } catch (error) {
@@ -235,37 +279,31 @@ export async function openEpisodeWorkbench(
           return { ...card, id: previous.id, title: previous.title };
         });
       }
-      await agent?.beforeBind?.(tx);
-      const shared = document.screenplay
-        ? await currentSource(
-            userId,
-            document.screenplay.workspaceId,
-            Number(episodeId),
-            tx
-          )
-        : undefined;
-      if (shared && shared.source.boardId !== source.id)
-        throw new WritingHttpError(pendingSource, 409);
-      const list = shared ? await episodeList(userId, shared, tx) : undefined;
-      const evidence = shared ? boardSummary(shared) : undefined;
+      if (agent?.beforeBind) {
+        await agent.beforeBind(tx);
+        // 确认参考图会改主图和审核结果，绑定前重读清单。
+        if (shared) list = await episodeList(userId, shared, tx);
+      }
       const { cards: linked, warnings } = await bindEpisodeAssets(
         userId,
-        agent?.aliases ? episodeForReferences(episode, agent.aliases) : episode,
+        making?.aliases
+          ? episodeForReferences(episode, making.aliases)
+          : episode,
         rawCards,
         tx,
         agent?.assetIds,
         list?.status === "ready" ? list.items : list ? [] : undefined,
-        agent?.aliases
+        making?.aliases
       );
       const segments = episode.scenes.flatMap((scene) => scene.segments);
-      const originals = agent
+      const originals = making
         ? linked.map((card, i) => withEpisodeMentions(card, segments[i].shots))
         : linked;
       // 在逐镜参考图绑定之后分组。已存在的回执保持原卡数量与标识，调整由作者在画板发起。
       const preparation: import("@/lib/director-preparation").DirectionChange[] =
         [];
       const cards =
-        agent?.planMuse && !old
+        making?.planMuse && !old
           ? originals.flatMap((c) => {
               const prepared = prepareDirectorCard(c);
               preparation.push(...prepared.changes);

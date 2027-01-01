@@ -436,6 +436,34 @@ export function applyScenePlan(
         t.action
       );
     });
+    fillHands(start);
+    fillHands(end);
     remember(history, end, id);
+  }
+}
+
+/** 持物记录已经写全时，没写的手可以直接算出来。有一件道具手别不明就不猜。 */
+function fillHands(state: NonNullable<TimedShot["stateBefore"]>) {
+  const grips = state.props.map((p) =>
+    p.holders
+      ? p.holders
+      : p.hand === "none"
+        ? []
+        : p.holder && p.hand && p.hand !== "unknown"
+          ? [{ name: p.holder, hand: p.hand }]
+          : undefined
+  );
+  if (state.props.some((p, i) => !grips[i] || !p.instanceId)) return;
+  const held = (name: string, side: "left" | "right") =>
+    state.props.flatMap((p, i) =>
+      grips[i]!.some(
+        (g) => g.name === name && (g.hand === side || g.hand === "both")
+      )
+        ? [p.instanceId!]
+        : []
+    );
+  for (const actor of state.characters) {
+    actor.leftHand ??= held(actor.name, "left");
+    actor.rightHand ??= held(actor.name, "right");
   }
 }

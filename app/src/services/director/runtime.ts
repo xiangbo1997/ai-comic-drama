@@ -56,6 +56,7 @@ export async function recordTurn(
       delete cp.watch;
       delete cp.conversation;
       delete cp.job;
+      delete cp.goal;
       cp.notice = "已停止后续操作，已有任务仍按原单核对。";
     }
     await event(
@@ -311,6 +312,11 @@ export async function guardTurn(
     w?.status === "unknown";
   if (state.inFlight.some((j) => j.unknown && !(recovery && j.id === w?.id)))
     throw Error("上次任务结果待核对，请先查原单。已保留现有内容。");
+  if (
+    ["storyboard", "storyboard_revision"].includes(action) &&
+    state.inFlight.some((j) => j.id.startsWith("goal:"))
+  )
+    throw Error("正在按你的交代自动拆分镜，请等这一集保存后再操作，或先说停。");
   if (
     ["production", "confirm_quote"].includes(action) &&
     state.inFlight.some(

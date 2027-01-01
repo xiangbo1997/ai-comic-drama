@@ -242,7 +242,9 @@ export async function directEpisodeVideo(
   run: CreationRun,
   intent: CreationIntent,
   requestId: string,
-  confirmedProps?: string
+  confirmedProps?: string,
+  /** 作者批准了花费范围，没有逐张看图。审核记录要写清楚。 */
+  byGoal = false
 ): Promise<CreationReceipt> {
   if (confirmedProps && !intent.performancePreview)
     return { text: propsChanged };
@@ -564,7 +566,9 @@ export async function directEpisodeVideo(
             scope: p.scope,
             status: "approved",
             viewed: true,
-            note: `作者在创作 Agent 确认第 ${episode} 集参考图，分镜 v${source.version}。`,
+            note: byGoal
+              ? `导演按作者批准的范围选用第 ${episode} 集参考图，作者未逐张查看，分镜 v${source.version}。`
+              : `作者在创作 Agent 确认第 ${episode} 集参考图，分镜 v${source.version}。`,
           });
         }
       };
@@ -838,7 +842,12 @@ export async function directEpisodeVideo(
           {
             ...doc,
             boards: [
-              bindMissingIdentities(board, directorContext(assets, aliases)),
+              // 旧画板导入时只补过人物。
+              bindMissingIdentities(
+                board,
+                directorContext(assets, aliases),
+                false
+              ),
             ],
           },
           style,

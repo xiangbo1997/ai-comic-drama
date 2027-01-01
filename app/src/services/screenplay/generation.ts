@@ -995,6 +995,9 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
     ),
     ...(continuityEvidence.length ? { continuityEvidence } : {}),
     ...(carryForward.length ? { carryForward } : {}),
+    ...(ctx.audienceFeedback?.length
+      ? { audienceFeedback: ctx.audienceFeedback }
+      : {}),
     ...(ctx.action === "review" &&
     ctx.artifactKind === "script" &&
     ctx.scriptSupplement?.length
@@ -2381,7 +2384,10 @@ function prepareWritingContext(
           : "") +
         "先确定人物要什么、怕失去什么、谁出于什么压力阻止。用选择改变局面，转折写出人物得知了什么。单集结尾兑现开场，不另起悬念。需求、故事结构阶段不以精确台词、秒数或镜头作为返修依据；正文检查冗长对白、动作和反应；终审核对道具换手、因果与时长。"
       : "";
-  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${carryInstruction}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(requestedSchema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
+  const feedbackInstruction = built.payload.audienceFeedback?.length
+    ? "\naudienceFeedback 是作者录入的前几集真实留存。只据此调整本集对应位置的节奏，例如掉点在开场就把冲突提前，掉点在中段就删解释、补一次局面变化。一集数据不能证明原因，不改已定的人物、情节和结局。"
+    : "";
+  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${carryInstruction}${feedbackInstruction}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(requestedSchema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
   return { built, schema, isReview, system, reviewSkill };
 }
 
