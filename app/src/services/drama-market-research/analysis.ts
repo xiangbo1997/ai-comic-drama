@@ -41,7 +41,13 @@ export async function analyzeDramaResearch(
           }),
         },
       ],
-      { config, temperature: 0.2, maxTokens: 5000, timeoutMs: 120_000 }
+      {
+        config,
+        temperature: 0.2,
+        purpose: "market_research",
+        maxTokens: 5000,
+        timeoutMs: 120_000,
+      }
     );
     const parsed = DramaResearchAnalysisZ.safeParse(parseLooseJSON(raw));
     if (!parsed.success)

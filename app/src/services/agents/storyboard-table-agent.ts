@@ -99,6 +99,7 @@ export class StoryboardTableAgent implements Agent<
         });
         const response = await chatCompletion(messages, {
           temperature: llmParams.temperature,
+          purpose: "storyboard_table",
           maxTokens: llmParams.maxTokens,
           config: ctx.config.llm,
         });

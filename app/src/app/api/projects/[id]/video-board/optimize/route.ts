@@ -163,7 +163,12 @@ export function POST(
               }),
             },
           ],
-          { config, maxTokens: 12000, temperature: 0.3 }
+          {
+            config,
+            purpose: "prompt_optimize",
+            maxTokens: 12000,
+            temperature: 0.3,
+          }
         );
         try {
           assertVideoBoardOptimization(body.prompt, prompt, body.references);

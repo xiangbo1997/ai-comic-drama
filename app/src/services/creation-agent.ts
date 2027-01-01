@@ -508,11 +508,14 @@ export async function chatCreation(
         )
           ? "analysis"
           : "normal",
-        renewClaim
+        renewClaim,
+        undefined,
+        "creation_chat"
       )
     : await chatCompletion(prompt, {
         config,
         model: modelId || config.model,
+        purpose: "creation_chat",
         maxTokens: 1800,
       });
   const parsed = parseLooseJSON(response);

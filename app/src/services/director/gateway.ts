@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { createLogger } from "@/lib/logger";
 import type {
   DirectorWritingGuidance,
   WritingSnapshot,
@@ -72,6 +73,7 @@ const isWritingToolName = (name: string): name is WritingToolName =>
     "import_script",
     "revise_script",
   ].includes(name as WritingToolName);
+const log = createLogger("director-gateway");
 const conflict = (
   message = "作品或导演记录已有更新。请刷新后核对本版，输入已保留。"
 ): never => {
@@ -426,17 +428,31 @@ async function writeDirectorTool(
     failed?.error?.includes("独立读演未完成") &&
     !scriptAcceptedSince(draft);
   if (name === "continue_writing" && readthroughRetry) {
-    const target = draft.artifacts.find(
-      (a) =>
-        a.kind === "script" &&
-        a.unitKey === failed.unitKey &&
-        a.revisionId === failed.targetRevisionId &&
-        !a.stale &&
-        a.review?.status === "unknown" &&
-        writingReviewMatchesArtifact(a)
+    const script = draft.artifacts.find(
+      (a) => a.kind === "script" && a.unitKey === failed.unitKey
     );
-    if (!target)
+    const reasons = [
+      !script && "script_missing",
+      script?.revisionId !== failed.targetRevisionId && "revision_changed",
+      script?.stale && "script_stale",
+      script?.review?.status !== "unknown" && "review_settled",
+      !writingReviewMatchesArtifact(script) && "review_mismatch",
+    ].filter(Boolean);
+    if (reasons.length) {
+      // 拒绝发生在调用模型之前，不会有模型调用记录，只能靠这一行排查。
+      log.warn("readthrough_retry_conflict", {
+        workspaceId,
+        jobId: failed.id,
+        unitKey: failed.unitKey,
+        workspaceVersion: draft.version,
+        failedRevisionId: failed.targetRevisionId,
+        currentRevisionId: script?.revisionId,
+        reviewId: script?.review?.id,
+        reviewStatus: script?.review?.status,
+        reasons,
+      });
       return conflict("正文主审核或版本已变化，请刷新后核对独立读演状态。");
+    }
     return submitted(
       await enqueueWritingJob(db, userId, workspaceId, {
         action: "review",

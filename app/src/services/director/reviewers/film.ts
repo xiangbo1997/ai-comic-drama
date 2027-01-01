@@ -136,6 +136,7 @@ export async function reviewEncodedFilm(
     const result = await visionChat({
       config: settings.config,
       temperature: 0,
+      purpose: "film_review",
       maxTokens: 600,
       signal: AbortSignal.timeout(45000),
       images,

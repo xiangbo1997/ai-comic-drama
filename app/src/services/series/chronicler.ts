@@ -287,6 +287,7 @@ export async function chronicleEpisode(args: {
       {
         config: llmConfig,
         temperature: CHRONICLER_TEMPERATURE,
+        purpose: "series_chronicle",
         maxTokens: CHRONICLER_MAX_TOKENS,
       }
     );

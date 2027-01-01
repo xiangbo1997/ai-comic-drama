@@ -103,6 +103,7 @@ export async function serialScreenplayCall(
         phase === "director" ? PLANNING_TIMEOUT_MS : LONG_FORM_LLM_TIMEOUT_MS,
       redactObservability: true,
       // 规划按全剧分配，分集编写和独立审读继续按批次处理。
+      purpose: "serial_screenplay",
       maxTokens: creationMaxTokens(
         config,
         phase === "director" ? "planning" : "normal",

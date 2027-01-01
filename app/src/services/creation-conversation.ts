@@ -1,4 +1,8 @@
 import {
+  noteModelCallContext,
+  withModelCallContext,
+} from "@/services/ai/model-call";
+import {
   currentWritingStop,
   writingStopText,
 } from "@/lib/screenplay/stop-reason";
@@ -2269,7 +2273,13 @@ export async function submitCreationTurn(
   return { id: row.id };
 }
 
-export async function runCreationTurn(id: string) {
+export function runCreationTurn(id: string) {
+  return withModelCallContext({ taskKind: "conversation", taskId: id }, () =>
+    runTurn(id)
+  );
+}
+
+async function runTurn(id: string) {
   const claim = randomUUID();
   const claimed = await prisma.generationTask.updateMany({
     where: {
@@ -2307,7 +2317,14 @@ export async function runCreationTurn(id: string) {
   let storyboardTrace: StoryboardTrace | undefined;
   let directorProgress: DirectorProgress | undefined;
   const observations: string[] = [];
+  const noteWork = () =>
+    noteModelCallContext({
+      userId: input.userId,
+      runId: run?.id,
+      workspaceId: run?.writingWorkspaceId,
+    });
   const renewClaim = async (activity?: string, storyboardEpisode?: number) => {
+    noteWork();
     const current = await prisma.generationTask.updateMany({
       where: {
         id,
@@ -2426,6 +2443,7 @@ export async function runCreationTurn(id: string) {
   let status: "COMPLETED" | "FAILED" = "COMPLETED";
   turn: try {
     run = await projectForThread(input.userId, input.thread, history);
+    noteWork();
     // 调整方向时保留作者原话和后续讨论。上一张卡的方向决定由新选择取代。
     const proposalSources = (
       chosen: GenerationTask,
@@ -4041,7 +4059,8 @@ export async function runCreationTurn(id: string) {
                       " 场的交接、机位和对白…",
                     resolved.episode ?? undefined
                   ),
-                schema
+                schema,
+                "storyboard_review"
               ),
             previous.receipt?.text
           );
@@ -4133,7 +4152,9 @@ export async function runCreationTurn(id: string) {
                     shots.at(-1)?.id +
                     "…",
                   episode
-                )
+                ),
+              undefined,
+              "storyboard_revise"
             );
           },
           option?.sourceId,

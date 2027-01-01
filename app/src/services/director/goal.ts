@@ -1,3 +1,4 @@
+import { withModelCallContext } from "@/services/ai/model-call";
 import { scriptsAccepted } from "@/lib/screenplay/writing-options";
 import { randomUUID } from "node:crypto";
 import type { CreationRun } from "@/lib/creation-agent";
@@ -273,23 +274,27 @@ async function makeStoryboard(
       const keep = (saved: StoryboardPart[]) => {
         parts = saved;
       };
-      return performCreationCommand(
-        item.userId,
-        run,
-        { command: "storyboard", episode },
-        `director-goal:${item.goal.id}:${episode}`,
-        {
-          message: "按当前正文完整拆分本集分镜。",
-          sourceId: revisionId,
-          clipSec: run.clipSec,
-          configId: run.configId,
-          modelId: run.modelId,
-          trace,
-          onInterrupted: keep,
-          checkpoint: async (saved) => keep(saved),
-          ...(fixing && { resumeParts: parts, reduceFirst: true }),
-          ...(previousIssue && { previousIssue }),
-        }
+      return withModelCallContext(
+        { taskKind: "director", taskId: item.goal.id, runId: run.id },
+        () =>
+          performCreationCommand(
+            item.userId,
+            run,
+            { command: "storyboard", episode },
+            `director-goal:${item.goal.id}:${episode}`,
+            {
+              message: "按当前正文完整拆分本集分镜。",
+              sourceId: revisionId,
+              clipSec: run.clipSec,
+              configId: run.configId,
+              modelId: run.modelId,
+              trace,
+              onInterrupted: keep,
+              checkpoint: async (saved) => keep(saved),
+              ...(fixing && { resumeParts: parts, reduceFirst: true }),
+              ...(previousIssue && { previousIssue }),
+            }
+          )
       );
     };
     try {

@@ -1,3 +1,7 @@
+import {
+  noteModelCallContext,
+  withModelCallContext,
+} from "@/services/ai/model-call";
 import { compareRevision } from "./revision-comparison";
 import { touchesProtectedScene } from "./scene-range";
 import {
@@ -1328,10 +1332,22 @@ function failedReceipt(error: unknown, reason: WritingOutputRetry) {
     ),
   };
 }
-export async function runOneWritingJob(userId?: string) {
+export function runOneWritingJob(userId?: string) {
+  return withModelCallContext({ taskKind: "writing" }, () =>
+    runNextWritingJob(userId)
+  );
+}
+
+async function runNextWritingJob(userId?: string) {
   await recoverWritingLeases(userId);
   const job = await claimWritingJob(userId);
   if (!job) return false;
+  noteModelCallContext({
+    userId: job.userId,
+    taskId: job.id,
+    workspaceId: job.workspaceId,
+    unit: [job.action, job.artifactKind, job.unitKey].join("/"),
+  });
   let attemptId: string | undefined;
   let responseSaved = false;
   let pending = false;

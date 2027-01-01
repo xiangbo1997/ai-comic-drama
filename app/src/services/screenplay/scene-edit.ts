@@ -98,6 +98,7 @@ export async function generateScene(
     {
       config,
       temperature: 0.35,
+      purpose: "scene_edit",
       maxTokens: 12000,
       disableRetries: true,
       timeoutMs: 660000,

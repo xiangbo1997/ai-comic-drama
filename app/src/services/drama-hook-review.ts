@@ -164,6 +164,7 @@ export async function reviewDramaHooks(
       {
         config,
         temperature: 0.1,
+        purpose: "hook_review",
         maxTokens: 5000,
         timeoutMs:
           previous || script.hookReview?.status === "UNKNOWN"

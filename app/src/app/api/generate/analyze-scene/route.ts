@@ -103,6 +103,7 @@ export async function POST(request: NextRequest) {
       {
         config: llmConfig || undefined,
         temperature: 0.3, // 使用较低温度以获得更一致的结果
+        purpose: "scene_analysis",
         maxTokens: 1024,
       }
     );

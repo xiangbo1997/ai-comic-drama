@@ -83,7 +83,12 @@ async function runSequenceReview(
         { role: "system", content: system },
         { role: "user", content: userPrompt },
       ],
-      { temperature: 0.2, maxTokens: 1024, config: ctx.config.llm }
+      {
+        temperature: 0.2,
+        purpose: "narrative_review",
+        maxTokens: 1024,
+        config: ctx.config.llm,
+      }
     );
     const parsed = VerdictSchema.safeParse(extractJSON(response));
     if (parsed.success) {

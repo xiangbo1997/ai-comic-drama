@@ -300,6 +300,7 @@ async function compressChunk(
           config: llmConfig,
           temperature: 0.3,
           // 输出目标约为输入的 1/3，但对白逐字保留会撑高下限，给足余量。
+          purpose: "novel_compress",
           maxTokens: 4096,
         }
       );
@@ -435,6 +436,7 @@ export async function compressNovel(
           {
             config: llmConfig,
             temperature: 0.2,
+            purpose: "novel_aggregate",
             maxTokens: 8192,
             timeoutMs: LONG_FORM_LLM_TIMEOUT_MS,
           }

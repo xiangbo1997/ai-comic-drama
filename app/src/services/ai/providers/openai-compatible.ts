@@ -15,6 +15,7 @@ import { withRetry, isConnectionPhaseError } from "@/lib/retry";
 import { TruncatedOutputError } from "../errors";
 import { isAbortError, throwIfAborted } from "../abort";
 import { createLogger } from "@/lib/logger";
+import { openAIUsage, type ModelCallMeta } from "@/services/ai/model-call";
 
 const log = createLogger("ai:provider:openai-compatible");
 
@@ -111,10 +112,30 @@ export function isLikelyWrongCategoryModel(modelId: string): boolean {
   return isLLMModel(modelId);
 }
 
+/**
+ * 有的通道在结束标记之后另发一帧用量。只看已经收到的部分，
+ * 不为它继续等待，读不懂就当作没有。
+ */
+function reportTrailingUsage(
+  lines: string[],
+  onMeta?: (meta: ModelCallMeta) => void
+) {
+  for (const line of lines) {
+    if (!line.startsWith("data:") || !line.includes('"usage"')) continue;
+    try {
+      const { usage } = JSON.parse(line.slice(5)) as { usage?: unknown };
+      if (usage) onMeta?.(openAIUsage(usage));
+    } catch {
+      return;
+    }
+  }
+}
+
 async function readChatCompletionStream(
   response: Response,
   maxTokens: number,
-  onProgress?: (chars: number) => Promise<void>
+  onProgress?: (chars: number) => Promise<void>,
+  onMeta?: (meta: ModelCallMeta) => void
 ) {
   let lastReport = Date.now();
   if (!response.body) throw new Error("文字模型流式响应为空");
@@ -131,7 +152,7 @@ async function readChatCompletionStream(
       buffer += decoder.decode(chunk.value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
-      for (const raw of lines) {
+      for (const [index, raw] of lines.entries()) {
         const line = raw.replace(/\r$/, "");
         if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
         if (line || !data.length) continue;
@@ -148,7 +169,9 @@ async function readChatCompletionStream(
             delta?: { content?: string | null; refusal?: string | null };
             finish_reason?: string | null;
           }>;
+          usage?: unknown;
         } | null;
+        if (frame?.usage) onMeta?.(openAIUsage(frame.usage));
         if (frame?.error) throw new Error("文字模型流式响应返回错误");
         const choice = frame?.choices?.find(
           ({ index }) => index === 0 || index === undefined
@@ -161,6 +184,7 @@ async function readChatCompletionStream(
           await onProgress(content.length);
         }
         const finishReason = choice?.finish_reason;
+        if (finishReason) onMeta?.({ finishReason });
         if (finishReason === "length")
           throw new TruncatedOutputError({
             finishReason,
@@ -170,6 +194,7 @@ async function readChatCompletionStream(
         if (choice?.delta?.refusal || (finishReason && finishReason !== "stop"))
           throw new Error("文字模型未正常完成正文");
         if (finishReason === "stop") {
+          reportTrailingUsage(lines.slice(index + 1), onMeta);
           end = true;
           break;
         }
@@ -181,6 +206,7 @@ async function readChatCompletionStream(
         throw new Error("文字模型流式帧过长");
     }
   } finally {
+    onMeta?.({ outputChars: content.length });
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
@@ -233,9 +259,12 @@ export const openaiCompatibleLLM: LLMProvider = {
       options.disableRetries ? "none" : "standard"
     );
 
+    options.onMeta?.({ responded: true });
     const requestId = response.headers.get("x-request-id");
-    if (requestId && /^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId))
+    if (requestId && /^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId)) {
       options.jsonResponse?.onRequestId?.(requestId);
+      options.onMeta?.({ requestId });
+    }
     if (
       options.stream &&
       response.headers.get("content-type")?.includes("text/event-stream")
@@ -243,7 +272,8 @@ export const openaiCompatibleLLM: LLMProvider = {
       return readChatCompletionStream(
         response,
         options.maxTokens,
-        options.jsonResponse?.onProgress
+        options.jsonResponse?.onProgress,
+        options.onMeta
       );
     const data = await response.json();
     // 有些模型耗尽预算时没有 message.content，先读明确的结束原因。
@@ -255,6 +285,10 @@ export const openaiCompatibleLLM: LLMProvider = {
         }>;
       }
     )?.choices?.[0];
+    options.onMeta?.({
+      ...openAIUsage((data as { usage?: unknown } | null)?.usage),
+      finishReason: choice?.finish_reason,
+    });
     if (choice?.finish_reason === "length") {
       const content = choice.message?.content;
       throw new TruncatedOutputError({

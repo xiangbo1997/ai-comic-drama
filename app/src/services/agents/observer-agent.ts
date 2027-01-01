@@ -124,6 +124,7 @@ export class ObserverAgent implements Agent<ObserverInput, ObserverVerdict> {
         ],
         {
           temperature: 0.2,
+          purpose: "image_observer",
           maxTokens: 1024,
           config: ctx.config.llm,
         }

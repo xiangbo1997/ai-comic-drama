@@ -21,6 +21,7 @@ import {
 } from "./provider-factory";
 import { createLogger } from "@/lib/logger";
 import { observeLLM } from "@/lib/observability/langfuse";
+import { recordModelCall } from "@/services/ai/model-call";
 import { TimeoutAbortError, throwIfAborted } from "./abort";
 import {
   ASYNC_VIDEO_TIMEOUT_MS,
@@ -174,52 +175,73 @@ export async function chatCompletion(
       tags: ["llm"],
     },
     async () =>
-      // signal 由 withTimeout 持有并下传到 provider 的 fetch：超时即断连，
-      // 不再留悬挂 socket 占用上游资源
-      withTimeout(
-        async (signal) => {
-          if (config) {
-            const protocol = config.protocol || "openai";
-            const provider = getLLMProvider(protocol);
-            return provider.chatCompletion(messages, config, {
-              temperature,
-              maxTokens,
-              model: options.model,
-              signal,
-              headersTimeout: timeoutMs > 300_000 ? timeoutMs : undefined,
-              disableRetries: options.disableRetries,
-              stream: options.stream,
-              jsonResponse: options.jsonResponse,
-            });
-          }
-
-          // 回退到环境变量配置（兼容旧代码）
-          const baseUrl =
-            process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com";
-          const apiKey = process.env.DEEPSEEK_API_KEY;
-          const model = options.model || "deepseek-chat";
-
-          if (!apiKey) {
-            throw new Error("未配置 LLM 服务，请在 AI 模型配置页面添加配置");
-          }
-
-          const provider = getLLMProvider("openai");
-          return provider.chatCompletion(
-            messages,
-            { apiKey, baseUrl: `${baseUrl}/v1`, model, protocol: "openai" },
-            {
-              temperature,
-              maxTokens,
-              model,
-              signal,
-              headersTimeout: timeoutMs > 300_000 ? timeoutMs : undefined,
-              disableRetries: options.disableRetries,
-              stream: options.stream,
-            }
-          );
+      recordModelCall(
+        {
+          purpose: options.purpose,
+          unit: options.unit,
+          config,
+          model: resolvedModel ?? "deepseek-chat",
+          maxTokens,
+          timeoutMs,
+          inputChars: messages.reduce(
+            (total, message) => total + (message.content?.length ?? 0),
+            0
+          ),
+          onRecord: options.onRecord,
         },
-        timeoutMs,
-        "LLM chatCompletion timeout"
+        (onMeta) =>
+          // signal 由 withTimeout 持有并下传到 provider 的 fetch：超时即断连，
+          // 不再留悬挂 socket 占用上游资源
+          withTimeout(
+            async (signal) => {
+              if (config) {
+                const protocol = config.protocol || "openai";
+                const provider = getLLMProvider(protocol);
+                return provider.chatCompletion(messages, config, {
+                  temperature,
+                  maxTokens,
+                  model: options.model,
+                  signal,
+                  headersTimeout: timeoutMs > 300_000 ? timeoutMs : undefined,
+                  disableRetries: options.disableRetries,
+                  stream: options.stream,
+                  jsonResponse: options.jsonResponse,
+                  onMeta,
+                });
+              }
+
+              // 回退到环境变量配置（兼容旧代码）
+              const baseUrl =
+                process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com";
+              const apiKey = process.env.DEEPSEEK_API_KEY;
+              const model = options.model || "deepseek-chat";
+
+              if (!apiKey) {
+                throw new Error(
+                  "未配置 LLM 服务，请在 AI 模型配置页面添加配置"
+                );
+              }
+
+              const provider = getLLMProvider("openai");
+              return provider.chatCompletion(
+                messages,
+                { apiKey, baseUrl: `${baseUrl}/v1`, model, protocol: "openai" },
+                {
+                  temperature,
+                  maxTokens,
+                  model,
+                  signal,
+                  headersTimeout: timeoutMs > 300_000 ? timeoutMs : undefined,
+                  disableRetries: options.disableRetries,
+                  stream: options.stream,
+                  onMeta,
+                }
+              );
+            },
+            timeoutMs,
+            "LLM chatCompletion timeout"
+          ),
+        (result) => result
       ),
     (result) => ({
       output: result,

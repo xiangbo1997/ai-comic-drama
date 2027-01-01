@@ -89,7 +89,12 @@ export function POST(request: NextRequest, { params }: Context) {
             }),
           },
         ],
-        { config, maxTokens: 12_000, temperature: 0.3 }
+        {
+          config,
+          purpose: "prompt_optimize",
+          maxTokens: 12_000,
+          temperature: 0.3,
+        }
       );
       const text = candidate
         .replace(/^```(?:text|markdown)?\s*/i, "")
