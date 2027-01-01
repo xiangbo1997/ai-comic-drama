@@ -5,7 +5,7 @@ import {
 import { episodeList } from "./assets/episode-list";
 import { pendingSource } from "@/lib/assets/episode-list";
 import { prepareDirectorCard } from "@/lib/director-preparation";
-import { museTaskCards } from "@/lib/muse-task-planner";
+import { DIALOGUE_PAIR_READY, museTaskCards } from "@/lib/muse-task-planner";
 import { getUserVideoConfig } from "@/lib/ai-config";
 import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { randomUUID } from "node:crypto";
@@ -27,6 +27,7 @@ import { timedSourceScopeZ } from "./timed-storyboard-sources";
 import {
   episodeForReferences,
   bindMissingIdentities,
+  withCharacterVoices,
   workspaceDirectorContext,
   type DirectorContext,
 } from "./episode-cast";
@@ -255,9 +256,10 @@ export async function openEpisodeWorkbench(
               sourceDocument,
               defaults,
               making.style,
-              making.ages
+              making.ages,
+              { staged: !old }
             )
-          : storyboardVideoCards(sourceDocument, defaults);
+          : storyboardVideoCards(sourceDocument, defaults, { staged: !old });
       } catch (error) {
         throw new WritingHttpError(
           error instanceof Error
@@ -296,9 +298,12 @@ export async function openEpisodeWorkbench(
         making?.aliases
       );
       const segments = episode.scenes.flatMap((scene) => scene.segments);
-      const originals = making
+      const mentioned = making
         ? linked.map((card, i) => withEpisodeMentions(card, segments[i].shots))
         : linked;
+      const originals = old
+        ? mentioned
+        : await withCharacterVoices(tx, userId, mentioned);
       // 在逐镜参考图绑定之后分组。已存在的回执保持原卡数量与标识，调整由作者在画板发起。
       const preparation: import("@/lib/director-preparation").DirectionChange[] =
         [];
@@ -307,9 +312,14 @@ export async function openEpisodeWorkbench(
           ? originals.flatMap((c) => {
               const prepared = prepareDirectorCard(c);
               preparation.push(...prepared.changes);
-              // 两人一问一答随拍摄单元启用，真实试拍记录见 docs/muse-video-quality-2027-01-01.md。
+              // 两人同段先不启用，复拍达标后改 DIALOGUE_PAIR_READY，不交给作者配置。
               const units = process.env.DIRECTOR_SHOOTING_UNITS === "1";
-              return museTaskCards(prepared.card, false, units, units);
+              return museTaskCards(
+                prepared.card,
+                false,
+                units,
+                units && DIALOGUE_PAIR_READY
+              );
             })
           : originals;
       if (cards.length > 100)

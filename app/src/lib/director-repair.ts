@@ -86,9 +86,9 @@ function visibleNames(shot: TimedShot) {
 function gazeFor(shot: TimedShot, name: string, names: string[]) {
   const speaker = shot.speaker?.trim();
   const other = names.find((item) => item !== name);
-  if (speaker === name) return other ?? "镜头方向";
+  if (speaker === name) return other ?? "画外前方";
   if (speaker && names.includes(speaker)) return speaker;
-  return shot.direction?.focus?.trim() || other || "镜头方向";
+  return shot.direction?.focus?.trim() || other || "画外前方";
 }
 
 function handFor(

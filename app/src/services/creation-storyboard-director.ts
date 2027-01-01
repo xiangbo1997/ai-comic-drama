@@ -22,7 +22,10 @@ import {
   strictStoryboardSchema,
 } from "./creation-storyboard-response";
 import { chatCompletion } from "./ai";
-import { DIRECTOR_CRAFT_RULES } from "@/lib/prompts/director-craft";
+import {
+  DIRECTOR_CRAFT_RULES,
+  STAGING_RULES,
+} from "@/lib/prompts/director-craft";
 import {
   beatDurationMs,
   assertTimedCues,
@@ -58,9 +61,15 @@ export type StoryboardPart = {
   binding: string;
   response: string;
   slice?: 1 | 2;
+  /** 输出过长后改小的分段，记下覆盖几处原文，接续时按同样的边界切开。 */
+  size?: number;
+  /** 同一组原文后面还有没拆完的部分。 */
+  open?: true;
 };
 export type StoryboardRequest = {
   resumeParts?: StoryboardPart[];
+  /** 自动找回的分段。资料已变化时从变化处重新设计，不要求作者重新委托。 */
+  resumeIfCurrent?: boolean;
   checkpoint?: (
     parts: StoryboardPart[],
     count: number,
@@ -275,6 +284,7 @@ function shotRole(
 
 // 限制每次需要设计的原文量。只在本段全部核对通过后，才把镜头接到已通过的部分。
 const maxUnits = 16;
+const tooLong = "模型输出过长，请精简可选字段";
 
 function checkPart(
   response: string,
@@ -517,6 +527,9 @@ function storyboardProtocol(request?: StoryboardRequest) {
   return { version, json, strict: strictStoryboardSchema(json) };
 }
 
+/** 一段写不完时交给外层切小，不用同样的长度再付费试一次。 */
+class PartTooLong extends Error {}
+
 async function requestPart(
   config: AIServiceConfig,
   system: string,
@@ -531,12 +544,21 @@ async function requestPart(
   parts: StoryboardPart[],
   trace: StoryboardTrace,
   offset: number,
-  validate: (response: string) => ReturnType<typeof checkPart>
+  validate: (response: string) => ReturnType<typeof checkPart>,
+  shortened = false
 ) {
   const label = input.part;
-  let repair = trace.calls === 0 ? request?.previousIssue : undefined;
+  let repair = shortened
+    ? tooLong
+    : trace.calls === 0
+      ? request?.previousIssue
+      : undefined;
   let patch: ReturnType<typeof localCorrection>;
-  let limit = creationMaxTokens(config, "analysis");
+  let limit = creationMaxTokens(
+    config,
+    "analysis",
+    shortened ? "truncated" : undefined
+  );
   const failure = (reason: string) => {
     if (request?.onInterrupted) {
       request.onInterrupted(parts);
@@ -643,7 +665,11 @@ async function requestPart(
       if (isTruncatedOutputError(error)) {
         event.chars = error.partialContent.length;
         event.outcome = "truncated";
-        event.reason = "模型输出过长，请精简可选字段";
+        event.reason = tooLong;
+        if (!patch && input.scenes[0].units.length > 1) {
+          event.elapsedMs = Date.now() - event.started;
+          throw new PartTooLong();
+        }
         limit = creationMaxTokens(config, "analysis", "truncated");
       } else if (
         structured &&
@@ -783,6 +809,7 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
     (legacy
       ? ""
       : "\n逐镜填写有依据的 stateBefore、stateAfter，包括地点固定锚点 anchorId、人物实地位置 position、画面侧 screenSide、姿态视线、手别和道具。共持同一件道具用 holders，接触不等于交接。相同空间的连续拍摄沿用 continuityGroupId，换轴或重置说明原因。别名与正式姓名指同一人，出镜表用档案姓名。无依据的状态可缺省，禁止编造身份、资产编号或外观。") +
+    (protocol.version === 4 ? "\n" + STAGING_RULES : "") +
     (protocol.version === 4
       ? "\n默认每分钟 15–25 镜，明确要求舒缓才按每分钟 8–12 镜。一镜一个动作和机位，以约 10 秒 2–4 镜为参考，连续表演最长 20 秒。优先换机位，起始状态重述持物人。按 sceneIntent 的情绪和验收方式选择切点。covers 写本镜能让观众看清的 visible 序号数组，从 1 开始，无对应项写 []。全场必须覆盖每一项。意图仅供判断，不要把意图或说明写入可拍动作。"
       : "") +
@@ -810,13 +837,17 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
   );
   const trace = request?.trace ?? { calls: 0, limit: 0, events: [] };
   const complete =
-    request?.resumeParts?.filter((part) => part.slice !== 1).length ?? 0;
+    request?.resumeParts?.filter((part) => part.slice !== 1 && !part.open)
+      .length ?? 0;
   trace.limit = Math.max(
     0,
     2 * (total - complete) - (request?.resumeParts?.at(-1)?.slice === 1 ? 1 : 0)
   );
   const scenes: TimedScene[] = [];
   let previousShot: TimedShot | undefined;
+  // 已经写不完的段长。后面同样长的段直接切小，不再先失败一次。
+  let longest = Infinity;
+  let resumeParts = request?.resumeParts;
   let count = 0;
   let cursor = 0;
   for (const [i, scene] of seed.scenes.entries()) {
@@ -833,7 +864,7 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
         Math.floor((p * units.length) / parts),
         Math.floor(((p + 1) * units.length) / parts)
       );
-      const cached = request?.resumeParts?.[partsChecked.length];
+      const cached = resumeParts?.[partsChecked.length];
       const chars = group.reduce(
         (sum, u) => sum + (u.action?.length ?? 0) + (u.dialogue?.length ?? 0),
         0
@@ -846,19 +877,47 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
           group.length >= 15 ||
           (group.length >= 10 && chars > 300);
       const middle = Math.ceil(group.length / 2);
-      const chunks = split
-        ? [group.slice(0, middle), group.slice(middle)]
-        : [group];
-      for (const [section, chunk] of chunks.entries()) {
-        const slice = split
-          ? section === 0
-            ? (1 as const)
-            : (2 as const)
-          : undefined;
+      const queue: {
+        units: TimedShot[];
+        slice?: 1 | 2;
+        sized?: true;
+        open?: true;
+      }[] = split
+        ? [
+            { units: group.slice(0, middle), slice: 1 },
+            { units: group.slice(middle), slice: 2 },
+          ]
+        : [{ units: group }];
+      const cut = (size: number) => {
+        const [{ units: whole, slice, open }] = queue;
+        queue.splice(
+          0,
+          1,
+          { units: whole.slice(0, size), slice, sized: true, open: true },
+          { units: whole.slice(size), slice, sized: true, open }
+        );
+      };
+      // 前面仍一致的分段继续用，从变化的这一段起重新设计。
+      const redesign = () => {
+        trace.limit += 2 * (resumeParts!.length - partsChecked.length);
+        resumeParts = resumeParts!.slice(0, partsChecked.length);
+      };
+      while (queue.length) {
+        const prior = resumeParts?.[partsChecked.length];
+        if (prior?.size && prior.size < queue[0].units.length) cut(prior.size);
+        else if (!prior && queue[0].units.length >= longest) {
+          cut(Math.ceil(queue[0].units.length / 2));
+          trace.limit += 2;
+        }
+        const { units: chunk, slice, sized, open } = queue[0];
         const label =
           `第 ${episode} 集第 ${i + 1}/${seed.scenes.length} 场` +
           (parts > 1 ? `第 ${p + 1}/${parts} 段` : "") +
-          (slice ? "（小段 " + slice + "/2）" : "");
+          (sized
+            ? `（原文第 ${units.indexOf(chunk[0]) + 1} 至 ${units.indexOf(chunk.at(-1)!) + 1} 处）`
+            : slice
+              ? "（小段 " + slice + "/2）"
+              : "");
         const input = {
           title: seed.title,
           style,
@@ -937,7 +996,7 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
               );
             if (
               p === parts - 1 &&
-              section === chunks.length - 1 &&
+              queue.length === 1 &&
               covered.size !== sceneIntent.visible.length
             )
               throw new PlanProblem(
@@ -966,7 +1025,6 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
         // 原文、资产、模型、前镜和段长都必须一致。回放重新核对顺序、时长与表演，失败不能悄悄转为付费调用。
         const binding = (response: string) =>
           stableHash({ sourceKey, input, response });
-        const prior = request?.resumeParts?.[partsChecked.length];
         let checked: ReturnType<typeof checkPart>;
         if (prior) {
           if (
@@ -974,35 +1032,56 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
             prior.slice !== slice ||
             typeof prior.response !== "string" ||
             binding(prior.response) !== prior.binding
-          )
+          ) {
+            if (request?.resumeIfCurrent) {
+              redesign();
+              continue;
+            }
             throw Error(
               "分镜资料或已核对的回执已变化，请核对当前版本后重新委托。未发起新调用。"
             );
+          }
           await request?.progress?.(`正在核对已返回的${label}分镜…`);
           try {
             checked = validate(prior.response);
           } catch (error) {
             if (!(error instanceof PlanProblem)) throw error;
+            if (request?.resumeIfCurrent) {
+              redesign();
+              continue;
+            }
             throw Error(
               label + "分镜回执未通过核对，请重新委托。未发起新调用。"
             );
           }
         } else
-          checked = await requestPart(
-            config,
-            system,
-            protocol.strict,
-            input,
-            count,
-            request,
-            partsChecked,
-            trace,
-            shots.length,
-            validate
-          );
+          try {
+            checked = await requestPart(
+              config,
+              system,
+              protocol.strict,
+              input,
+              count,
+              request,
+              partsChecked,
+              trace,
+              shots.length,
+              validate,
+              sized
+            );
+          } catch (error) {
+            if (!(error instanceof PartTooLong)) throw error;
+            longest = Math.min(longest, chunk.length);
+            cut(Math.ceil(chunk.length / 2));
+            trace.limit += 2;
+            continue;
+          }
+        queue.shift();
         partsChecked.push({
           ...(!legacy && { version: protocol.version }),
           ...(slice && { slice }),
+          ...(sized && { size: chunk.length }),
+          ...(open && { open }),
           ...(protocol.version === 4 && {
             skills: selected.versions,
           }),
@@ -1035,7 +1114,7 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
       segments: segmentShots(scene.id, shots, clipSec),
     });
   }
-  if ((request?.resumeParts?.length ?? 0) > partsChecked.length)
+  if ((resumeParts?.length ?? 0) > partsChecked.length)
     throw Error("分镜回执数量与当前稿不符，未覆盖现有分镜。");
   await request?.progress?.(
     `已核对第 ${episode} 集 ${count} 镜，正在复核整集原文、时长和连戏…`

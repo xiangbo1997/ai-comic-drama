@@ -1,6 +1,7 @@
 import type { VideoBoardCard } from "./video-board";
 import {
   compileMuseTaskPrompt,
+  eyelinePrompt,
   museShotLines,
   museSpeaker,
   planMuseGeneration,
@@ -8,6 +9,7 @@ import {
   spokenLine,
 } from "./muse-task-planner";
 import { resolveIdentity } from "./episode-identity";
+import { eyeline, eyelinePosition } from "./eyeline";
 
 /**
  * 同一份导演稿，按视频通道翻译成各自习惯的写法。
@@ -68,9 +70,14 @@ export function directedPrompt(
     cursor += Math.round((shot.seconds ?? 0) * 1000);
     const lines = museShotLines(shot, ids[i]);
     const movement = clean(shot.movement);
+    const sight = eyelinePrompt(card) ? eyeline(shot).text : "";
+    const speaker = lines.find((l) => l.delivery === "onscreen");
+    const position = sight
+      ? eyelinePosition(shot, speaker && museSpeaker(shot, speaker))
+      : shot.position;
     const camera = [
       // 起画图已经定好首镜的景别和机位。
-      ...(profile === "frame" && !i ? [] : [shot.size, shot.position]),
+      ...(profile === "frame" && !i ? [] : [shot.size, position]),
       ...(profile === "seedance" ? [shot.lens, shot.composition] : []),
       /^(?:static|固定)$/iu.test(movement) ? "固定机位" : movement,
       ...(profile === "seedance" ? [shot.light] : []),
@@ -96,7 +103,7 @@ export function directedPrompt(
         ? line.delivery === "onscreen"
           ? who + "按台词做口型，不发声：“" + line.text + "”"
           : ""
-        : spokenLine(who, line);
+        : spokenLine(shot, line);
     });
     const sound = [shot.cues?.audio?.sfx, shot.cues?.audio?.ambient]
       .map((text) => clean(text))
@@ -108,6 +115,7 @@ export function directedPrompt(
         : "") +
       [
         (i ? "切到" : "") + camera,
+        sight,
         action,
         performance && !action.includes(performance) ? performance : "",
         ...voice,

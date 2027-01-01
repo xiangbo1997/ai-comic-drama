@@ -23,7 +23,10 @@ import {
   type StoryboardReplan,
   type TimedDirectionState,
 } from "@/lib/timed-storyboard-direction";
-import { DIRECTOR_CRAFT_RULES } from "@/lib/prompts/director-craft";
+import {
+  DIRECTOR_CRAFT_RULES,
+  STAGING_RULES,
+} from "@/lib/prompts/director-craft";
 import { z } from "zod";
 
 const generic = /按动作设机位|固定或小幅跟随|按动作取景|视情况(?:调整|处理)/u;
@@ -140,6 +143,7 @@ export function storyboardDirectorPrompt(
   compact = false
 ) {
   const cues = `${DIRECTOR_CRAFT_RULES}
+${STAGING_RULES}
 在 direction.lens 写镜头焦距，composition 写具体构图，audioMode 选 native 或 post_dub。initial.continuityVersion 填 2，人物左右手分别用 leftHand、rightHand 记录演员手势及持有的实物，明确空手写空数组，无法确定留待核。换轴写 axisChangeReason。同一镜避免安排连续复杂任务，关键手部交接、对白与反应优先分镜。
 先辨认冲突、爆发、揭示、关键道具、反转、悬念，再按信息量、实读、动作和反应预算时长，不平均分配。每镜 direction.beat 选 conflict/outburst/reveal/prop/reversal/suspense/reaction/setup。cut 写具体切点，cutReason 说明此刻为什么转移观众注意力；保留长镜时写明维持构图的理由。除纯景物外，为出镜主体写 acting，逐人按年龄、性格及当下所知写 name、emotion、emotion_intensity（0–1）、facial_expression、eye_direction（指向对象）、body_language、speaking_style、movement_speed、emotional_transition。performance 串起动作起势、接触、完成和镜末姿势，不能用运镜代替表演。
 direction.audio 写 delivery（onscreen、offscreen、narration 或无对白 silent）、ambient、sfx、music；没有的声音填“无”。电话、画外说话者、旁白和听者反应不让画中人物跟读。有台词的 speechStartMs 与 speechEndMs 成对给出，镜内相对毫秒，容纳原声实读与标点，留出 pauseMs，禁止截掉尾句。

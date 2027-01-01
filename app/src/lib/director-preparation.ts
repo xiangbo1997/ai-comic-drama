@@ -90,7 +90,7 @@ export function prepareDirectorCard(original: VideoBoardCard) {
                 (n) => resolveIdentity(n, p.cast)?.id !== who?.id
               ) ??
               s.focus ??
-              "镜头方向");
+              "画外前方");
         const prefix = boundary + "·" + a.name + "·";
         const keep = (
           k:
@@ -131,7 +131,7 @@ export function prepareDirectorCard(original: VideoBoardCard) {
         );
         keep("pose", "保持当前姿态", "避免凭空换姿势");
         keep("gaze", target.slice(0, 160), "按说话人和对手安排视线");
-        keep("facing", a.gaze?.slice(0, 160) ?? "镜头方向", "顺着视线安排朝向");
+        keep("facing", a.gaze?.slice(0, 160) ?? "画外前方", "顺着视线安排朝向");
       }
       for (const prop of state.props) {
         const peer = other?.props.find(

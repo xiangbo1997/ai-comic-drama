@@ -29,6 +29,15 @@ export const continuityPlanSchema = z
     dialogue: z.string().min(1).max(4000).optional(),
     // 逐句保留原署名、说话人、对白类型和镜内时间窗。
     dialogueLines: z.array(dialogueLineSchema).max(30).optional(),
+    // 说话人的年龄段和性别，如“老年女声”。导入时从角色资料写入，旧卡没有这一项。
+    voices: z
+      .array(
+        z
+          .object({ characterId: label, text: z.string().min(1).max(20) })
+          .strict()
+      )
+      .max(50)
+      .optional(),
     // 身份参考与同场服装参考分开锁定，不能用一张身份图代替造型依据。
     characterReferences: z.array(characterReferenceSchema).max(50).optional(),
     action: z.string().max(4000).optional(),

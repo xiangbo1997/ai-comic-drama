@@ -1,3 +1,4 @@
+import { eyeline, eyelinePosition, faceText, lookText } from "./eyeline";
 import { z } from "zod";
 import type { VideoBoardCard } from "./video-board";
 import type { VideoBoardShot } from "./video-board-direction";
@@ -24,8 +25,10 @@ export const museGenerationPlanSchema = z
     speechTiming: z.literal(true).optional(),
     shootingUnit: z.literal(true).optional(),
     // 2 起带入可见表演、镜末变化和现场声，3 改用“谁是哪张图里的人”和正面说法。
-    // 旧卡保留自己的版本，按原写法复算。
-    promptVersion: z.union([z.literal(2), z.literal(3)]).optional(),
+    // 4 补上人物左右、朝向和视线。旧卡保留自己的版本，按原写法复算。
+    promptVersion: z
+      .union([z.literal(2), z.literal(3), z.literal(4)])
+      .optional(),
     // 两人一问一答放进一段。提交前按同样条件复算，不能单凭标记放行。
     dialoguePair: z.literal(true).optional(),
     mode: z.enum(["multi-shot-continuous", "single-shot"]),
@@ -180,6 +183,11 @@ export function museShotAssessment(shot: VideoBoardShot) {
   };
 }
 
+/**
+ * 新导入的画板是否把两人一问一答合成一段。首轮试拍视线和站位不对，
+ * 改完写法还没复拍，先关着。记录见 docs/muse-video-quality-2027-01-01.md。
+ */
+export const DIALOGUE_PAIR_READY: boolean = false;
 const PAIR_MAX_MS = 10000;
 const PAIR_MAX_SHOTS = 3;
 const isPilotShot = (source?: NonNullable<VideoBoardCard["shotSources"]>[0]) =>
@@ -321,7 +329,7 @@ export function planMuseGeneration(
       ? card.generationPlan.promptVersion && {
           promptVersion: card.generationPlan.promptVersion,
         }
-      : { promptVersion: 3 as const }),
+      : { promptVersion: 4 as const }),
     // 模式表达执行策略。单镜头的低风险任务也沿用连续模式，便于后续追加同场镜头。
     mode:
       tasks.length === 1 && tasks[0].risk !== "high"
@@ -332,6 +340,13 @@ export function planMuseGeneration(
   };
 }
 
+/** 第三版起用“谁是哪张图里的人”的写法。 */
+export const naturalPrompt = (card: VideoBoardCard) =>
+  (card.generationPlan?.promptVersion ?? 0) >= 3;
+/** 第四版起写明人物左右、朝向和视线。 */
+export const eyelinePrompt = (card: VideoBoardCard) =>
+  (card.generationPlan?.promptVersion ?? 0) >= 4;
+
 const placement = { left: "画左", right: "画右", center: "画中", out: "画外" };
 type StateActor = NonNullable<
   VideoBoardShot["stateBefore"]
@@ -341,26 +356,9 @@ const blank = (text?: string) =>
   /^(?:(?:无|没有)[^，。；]{0,6}|自然|正常|保持(?:不变|原样|当前姿态)?|同上|不变|未知|未指定|待核对?|待确认|待补|不明|unknown)[。]?$/iu.test(
     text.trim()
   );
-// 只加方向动词，不改导演原意。看向镜头是自动补空值，不当作反应。
-function lookText(value?: string) {
-  const text = value?.trim();
-  if (!text || blank(text) || /镜头/u.test(text)) return "";
-  return /看|望[向着]|盯|瞥|瞄|[注目凝平俯仰环扫直对]视|视线|目光|眼神|眼睛|[抬垂闭眯斜]眼|低头|抬头|避开|扫过/u.test(
-    text
-  )
-    ? text
-    : /^[向朝]/u.test(text)
-      ? "视线" + text
-      : "看着" + text;
-}
-function faceText(value?: string) {
-  const text = value?.trim();
-  if (!text || blank(text)) return "";
-  return /[面朝向侧背]/u.test(text) ? text : "面向" + text;
-}
 const actorLook = (actor?: StateActor) =>
   lookText(actor?.gazeTarget) || lookText(actor?.gaze);
-function labelledPlacement(actor: StateActor) {
+export function labelledPlacement(actor: StateActor) {
   return [actor.position, faceText(actor.facing), actorLook(actor), actor.pose]
     .filter(Boolean)
     .join("，");
@@ -380,7 +378,8 @@ const sameActor = (
 function visiblePerformance(
   shots: VideoBoardShot[],
   lines: DialogueLine[],
-  clean: (text?: string) => string
+  clean: (text?: string) => string,
+  sight = ""
 ) {
   const cast = shots.flatMap((s) => s.continuityPlan?.cast ?? []);
   const people = [
@@ -414,9 +413,16 @@ function visiblePerformance(
     const state = shots[0].stateBefore?.characters.find(match);
     if (state?.screenSide === "out") return "";
     const main = isMain(name);
-    const look = main
-      ? ""
-      : lookText(clause(acting?.eye_direction)) || clean(actorLook(state));
+    const turn = main ? "" : lookText(clause(acting?.eye_direction));
+    const seated = sight.includes(name + "在") || sight.includes(name + "看");
+    // 站位句写过的人，只补导演另写的眼神变化。
+    const look = seated
+      ? turn && !sight.includes(turn)
+        ? turn
+        : ""
+      : main
+        ? ""
+        : turn || clean(actorLook(state));
     const detail =
       clause(acting?.facial_expression) || clause(acting?.body_language);
     const text = [look, detail].filter(Boolean).join("，");
@@ -479,6 +485,12 @@ export function museSpeaker(shot: VideoBoardShot, line: DialogueLine) {
     line.originalLabel
   );
 }
+/** 说话人的年龄段和性别，如“老年女声”。旧卡没有记录时为空，提示词保持原样。 */
+export const speakerVoice = (shot: VideoBoardShot, line: DialogueLine) =>
+  line.delivery === "narration"
+    ? undefined
+    : shot.continuityPlan?.voices?.find((v) => v.characterId === line.speakerId)
+        ?.text;
 /** 首次出现时写明谁是哪张图里的人，之后只用名字。同一人的多张图写在一起。 */
 function bindReferences(card: VideoBoardCard, shots: VideoBoardShot[]) {
   const groups = new Map<string, { kind?: string; name: string; at: string }>();
@@ -515,7 +527,7 @@ export function compileMuseTaskPrompt(
       ? pairPrompt(card, task.shotIndexes, task.shotIds, concise)
       : shootingPrompt(card, task, concise);
   const detailed = !!card.generationPlan?.promptVersion;
-  const natural = card.generationPlan?.promptVersion === 3;
+  const natural = naturalPrompt(card);
   let cursor = 0;
   const parts = task.shotIndexes.map((i, k) => {
     const s = card.direction!.shots[i],
@@ -545,7 +557,7 @@ export function compileMuseTaskPrompt(
                 "–" +
                 (start + l.endMs) / 1000 +
                 " 秒，" +
-                spokenLine(who, l) +
+                spokenLine(s, l) +
                 (silent.length ? "，" + silent.join("、") + "闭口" : "")
               );
             return [
@@ -670,13 +682,17 @@ export function compileMuseTaskPrompt(
     .join("\n");
 }
 
-export function spokenLine(who: string, line: DialogueLine) {
+export function spokenLine(shot: VideoBoardShot, line: DialogueLine) {
+  const who = museSpeaker(shot, line);
+  const voice = speakerVoice(shot, line);
   if (line.delivery === "narration")
     return "旁白用普通话说：“" + line.text + "”";
   return (
     (line.delivery === "offscreen" ? "画外的" : "") +
     who +
-    "用普通话说：“" +
+    "用" +
+    (voice ? voice + "、" : "") +
+    "普通话说：“" +
     line.text +
     "”" +
     (line.delivery === "onscreen" ? "，口型同步" : "")
@@ -996,7 +1012,7 @@ type ShootingDetail = Partial<
 function submissionOverhead(
   card: VideoBoardCard,
   shots: VideoBoardShot[],
-  natural = card.generationPlan?.promptVersion === 3
+  natural = naturalPrompt(card)
 ) {
   const images = card.references.filter(
     (r) =>
@@ -1029,7 +1045,8 @@ function shootingDetails(
   shots: VideoBoardShot[],
   lines: DialogueLine[],
   actions: string[],
-  clean: (text?: string) => string
+  clean: (text?: string) => string,
+  sight: string
 ): [keyof ShootingDetail, string][] {
   const first = shots[0],
     last = shots.at(-1)!;
@@ -1044,7 +1061,7 @@ function shootingDetails(
           ? ""
           : rawMove;
   const focus = clean(first.focus);
-  const { main, reactions } = visiblePerformance(shots, lines, clean);
+  const { main, reactions } = visiblePerformance(shots, lines, clean, sight);
   const before = first.stateBefore,
     after = last.stateAfter;
   const cast = first.continuityPlan?.cast ?? [];
@@ -1145,12 +1162,18 @@ function pairPrompt(
   const lines = shots.flatMap((s, i) => museShotLines(s, ids[i]));
   const clean = shotCleaner(shots, lines);
   const light = clean(shots[0].light ?? shots[0].stateBefore?.light);
+  // 各镜关系相同时只写一次，并要求切镜后左右不变。
+  const sight = eyelinePrompt(card)
+    ? shots.map((s) => eyeline(s).text)
+    : shots.map(() => "");
+  const shared = !!sight[0] && sight.every((text) => text === sight[0]);
   const render = (full: boolean) => {
     let cursor = 0;
     return [
       "真人实拍，共" + shots.length + "镜，直接切换。",
       bindReferences(card, shots) + "。",
       light,
+      shared && sight[0] + "。切镜后左右位置不变。",
       ...shots.map((s, i) => {
         const plan = s.continuityPlan!;
         const start = cursor;
@@ -1161,7 +1184,10 @@ function pairPrompt(
         const silent = plan.visible.filter(
           (name) => resolveIdentity(name, plan.cast)?.id !== line.speakerId
         );
-        const camera = [s.size, s.position, full && s.lens, full && s.movement]
+        const position = eyelinePrompt(card)
+          ? eyelinePosition(s, museSpeaker(s, line))
+          : s.position;
+        const camera = [s.size, position, full && s.lens, full && s.movement]
           .map((text) => clean(text || undefined))
           .filter((text) => text && !blank(text) && !/切/u.test(text))
           .join("，");
@@ -1173,9 +1199,9 @@ function pairPrompt(
           "–" +
           Math.round(cursor / 100) / 10 +
           "秒，" +
-          [camera, action].filter(Boolean).join("。") +
+          [camera, !shared && sight[i], action].filter(Boolean).join("。") +
           "。" +
-          spokenLine(museSpeaker(s, line), line) +
+          spokenLine(s, line) +
           (silent.length ? "，" + silent.join("、") + "闭口听" : "") +
           "。"
         );
@@ -1205,7 +1231,7 @@ function shootingPrompt(
   const first = shots[0];
   const lines = shots.flatMap((s, i) => museShotLines(s, task.shotIds[i]));
   const clean = shotCleaner(shots, lines);
-  const natural = card.generationPlan?.promptVersion === 3;
+  const natural = naturalPrompt(card);
   const actors = [...new Set(shots.flatMap((s) => s.continuityPlan!.visible))];
   const actions = [
     ...new Set(
@@ -1230,7 +1256,7 @@ function shootingPrompt(
       );
       if (natural)
         return (
-          spokenLine(who, l) +
+          spokenLine(s, l) +
           (silent.length ? "，" + silent.join("、") + "闭口" : "")
         );
       return (
@@ -1254,6 +1280,12 @@ function shootingPrompt(
     )
     .map((r) => r.alias + " " + r.name);
   const detailed = !!card.generationPlan?.promptVersion && !concise;
+  const onscreen = lines.find((l) => l.delivery === "onscreen");
+  const position = eyelinePrompt(card)
+    ? eyelinePosition(first, onscreen && museSpeaker(first, onscreen))
+    : first.position;
+  const staging = eyelinePrompt(card) ? eyeline(first) : undefined;
+  let sight = staging?.text ?? "";
   const render = (extra: ShootingDetail = {}) =>
     [
       (detailed || natural
@@ -1266,7 +1298,7 @@ function shootingPrompt(
       [
         first.size,
         first.lens,
-        first.position,
+        position,
         extra.movement,
         extra.focus,
         first.light ?? first.stateBefore?.light,
@@ -1274,6 +1306,7 @@ function shootingPrompt(
         .map(clean)
         .filter(Boolean)
         .join("，"),
+      sight && sight + "。",
       actions.join("，"),
       extra.performance,
       shots.some((s) => s.continuityPlan?.evidenceLayers?.length)
@@ -1295,15 +1328,33 @@ function shootingPrompt(
     ]
       .filter(Boolean)
       .join("\n");
+  const room = MUSE_UNIT_PROMPT_MAX - submissionOverhead(card, shots);
+  // 人多放不下时，先保住道具归属和镜末变化，站位句只留说话和互相看着的人。
+  if (staging) {
+    const ending = new Map(
+      shootingDetails(shots, lines, actions, clean, sight)
+    );
+    const needed = {
+      movement: ending.get("movement"),
+      ending: ending.get("ending"),
+    };
+    if (render(needed).length > room) sight = staging.brief;
+    if (render().length > room) sight = "";
+  }
   let prompt = render();
   if (detailed) {
     // 加不下就略去补充项。原本能提交的镜头不会因为补细节而超限。
-    const limit = MUSE_UNIT_PROMPT_MAX - submissionOverhead(card, shots);
     const chosen: ShootingDetail = {};
-    for (const [key, text] of shootingDetails(shots, lines, actions, clean)) {
+    for (const [key, text] of shootingDetails(
+      shots,
+      lines,
+      actions,
+      clean,
+      sight
+    )) {
       if (!text) continue;
       const next = render({ ...chosen, [key]: text });
-      if (next.length > limit) continue;
+      if (next.length > room) continue;
       chosen[key] = text;
       prompt = next;
     }

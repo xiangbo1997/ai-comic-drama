@@ -7,6 +7,8 @@ import {
 } from "@/lib/episode-identity";
 import { locationIdentity } from "@/lib/assets/subject-evidence";
 import type { TimedEpisode } from "@/lib/timed-storyboard";
+import type { VideoBoardCard } from "@/lib/video-board";
+import { voiceDescription } from "@/lib/voice-casting";
 
 // 仅认人物档案的身份栏，不从介绍里提及的其他角色猜测身份。
 function identities(description: string) {
@@ -115,7 +117,7 @@ export async function characterDetails(
   for (const r of revisions) {
     const age = String(
       (r.definition as { description?: string } | null)?.description ?? ""
-    ).match(/^\s*(\d{1,3}岁)/u)?.[1];
+    ).match(/^\s*((?:\d{1,3}|[一二三四五六七八九十]{1,3})[多来几余]?岁)/u)?.[1];
     if (age) ages.set(r.asset.name, age);
   }
   for (const [label, name] of aliases) {
@@ -123,6 +125,64 @@ export async function characterDetails(
     if (age) ages.set(label, age);
   }
   return { ages, aliases };
+}
+
+/** 给有对白的镜头记下说话人的年龄段和性别，供各视频模型的提示词使用。 */
+export async function withCharacterVoices(
+  db: Prisma.TransactionClient,
+  userId: string,
+  cards: VideoBoardCard[]
+) {
+  const plans = cards.flatMap((card) =>
+    (card.direction?.shots ?? []).flatMap((s) => s.continuityPlan ?? [])
+  );
+  const ids = [...new Set(plans.flatMap((p) => p.cast.map((c) => c.id)))];
+  if (!ids.length) return cards;
+  const assets = await db.libraryAsset.findMany({
+    where: { id: { in: ids }, userId, kind: "character", deletedAt: null },
+    select: { id: true, name: true, currentRevisionId: true },
+  });
+  const revisions = await db.libraryAssetRevision.findMany({
+    where: { id: { in: assets.map((a) => a.currentRevisionId) } },
+    select: { id: true, definition: true },
+  });
+  const definitions = new Map(revisions.map((r) => [r.id, r.definition]));
+  const voices = new Map(
+    assets.flatMap(({ id, name, currentRevisionId }) => {
+      const definition = (definitions.get(currentRevisionId) ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const read = (key: string) =>
+        typeof definition[key] === "string" ? definition[key] : undefined;
+      const text = voiceDescription(name, {
+        description: [read("age"), read("description")]
+          .filter(Boolean)
+          .join("，"),
+        gender: read("gender"),
+      });
+      return text ? [[id, text] as const] : [];
+    })
+  );
+  if (!voices.size) return cards;
+  return cards.map((card) => {
+    if (!card.direction) return card;
+    const shots = card.direction.shots.map((shot) => {
+      const plan = shot.continuityPlan;
+      const speakers = new Set([
+        plan?.speakerId,
+        ...(plan?.dialogueLines ?? []).map((line) => line.speakerId),
+      ]);
+      const spoken = [...speakers].flatMap((characterId) => {
+        const text = characterId && voices.get(characterId);
+        return text ? [{ characterId, text }] : [];
+      });
+      return plan && spoken.length
+        ? { ...shot, continuityPlan: { ...plan, voices: spoken } }
+        : shot;
+    });
+    return { ...card, direction: { shots } };
+  });
 }
 
 export type DirectorAsset = {

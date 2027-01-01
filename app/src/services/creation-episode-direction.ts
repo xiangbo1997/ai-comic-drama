@@ -35,7 +35,8 @@ export function episodeVideoCards(
   document: TimedDocument,
   defaults: VideoBoardDocument["defaults"],
   style: string,
-  voiceAges: ReadonlyMap<string, string>
+  voiceAges: ReadonlyMap<string, string>,
+  options?: { staged?: boolean }
 ) {
   const live = resolveStyleId(style) === "realistic";
   const boards = document.boards.map((board) => ({
@@ -75,7 +76,7 @@ export function episodeVideoCards(
     })),
   }));
   const segments = boards.flatMap((b) => b.scenes.flatMap((s) => s.segments));
-  return storyboardVideoCards({ ...document, boards }, defaults).map(
+  return storyboardVideoCards({ ...document, boards }, defaults, options).map(
     (card, index) => {
       const shots = segments[index].shots;
       // 不改分镜时间码。极短场次只在视频请求端留足收尾，避免低于通道最短时长。

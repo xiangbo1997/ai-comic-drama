@@ -1,3 +1,11 @@
+import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
+import {
+  clipQuestionOf,
+  forgetStoryboard,
+  interruptStoryboard,
+  resumableStoryboard,
+  savedStoryboard,
+} from "./storyboard/saved-parts";
 import { requireWritingEpisodeKey } from "./screenplay/episode-keys";
 import { saveBoardVersion } from "./storyboard/versions";
 import { proposeShots } from "./storyboard/shot-edit";
@@ -439,6 +447,7 @@ export async function buildCreationStoryboard(
     initial.options.minSec = secondsRange.min;
     initial.options.maxSec = secondsRange.max;
   }
+  const progress = { userId, runId: run.id, episode, sourceId: script.id };
   const directed =
     initial && !initial.boards.length
       ? await directScreenplayEpisode(
@@ -447,12 +456,15 @@ export async function buildCreationStoryboard(
           initial,
           episode,
           assets,
-          request,
+          request && (await resumableStoryboard(progress, request)),
           assets.length
             ? (await characterDetails(prisma, userId, assets, workspaceId))
                 .aliases
             : undefined
-        )
+        ).catch(async (error) => {
+          await interruptStoryboard(progress, request?.trace);
+          throw error;
+        })
       : undefined;
   let reused = false;
   if (directed)
@@ -554,6 +566,7 @@ export async function buildCreationStoryboard(
     });
     return next;
   });
+  if (directed) await forgetStoryboard(progress);
   return { board, href, reused };
 }
 
@@ -878,12 +891,22 @@ export async function performCreationCommand(
       });
       const existing = saved && timedDocumentSchema.parse(saved.document);
       if (!original && !existing?.boards.length) {
-        const suggested =
+        const kept = request.clipSec
+          ? undefined
+          : await savedStoryboard({
+              userId,
+              runId: workingRun.id,
+              episode,
+              sourceId: script.id,
+            });
+        const clipQuestion = clipQuestionOf(
+          kept,
+          { episode, sourceId: script.id },
           request.clipSec ??
-          request.projectLimit ??
-          existing?.options.clipSec ??
-          timedDefaults.clipSec;
-        const clipQuestion = { episode, sourceId: script.id, suggested };
+            request.projectLimit ??
+            existing?.options.clipSec ??
+            timedDefaults.clipSec
+        );
         if (workingRun.workflow === "screenplay" && !target) {
           const review = await storyboardReviewStep(
             userId,
@@ -896,6 +919,9 @@ export async function performCreationCommand(
           return {
             clipQuestion,
             text:
+              (kept?.shots
+                ? `上次已拆好 ${kept.shots} 镜，保持 ${kept.clipSec} 秒会从断开的地方接着拆。`
+                : "") +
               "第 " +
               episode +
               " 集分镜，每个生成段最长安排多少秒？项目上限为 " +
@@ -939,6 +965,12 @@ export async function performCreationCommand(
       nodeId,
       href,
       intent: pending,
+      // 即梦入口只给绑定了账号的用户。缺参考图时由导入这一步说明并给核价按钮。
+      ...(!jimengCliAccessIssue(userId) && {
+        suggestions: [
+          { label: "导入到即梦", message: `把第${episode}集导入即梦画布` },
+        ],
+      }),
     };
   }
 

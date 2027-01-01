@@ -116,16 +116,15 @@ function legacy(card: VideoBoardCard, shootingUnit: boolean): VideoBoardCard {
 describe("Muse 提示词补回导演细节", () => {
   it("单段拍摄写入运镜、听者视线、道具归属和动作声", () => {
     const { prompt, generationPlan } = unit(hospital(0));
-    expect(generationPlan?.promptVersion).toBe(3);
+    expect(generationPlan?.promptVersion).toBe(4);
     expect(museGenerationPlanSchema.parse(generationPlan)).toEqual(
       generationPlan
     );
     for (const text of [
       "沿缴费单方向缓慢前推",
       "王建国看着缴费单",
-      "孙丽看着王秀兰",
+      "孙丽在画右看着王秀兰",
       "住院缴费通知单，王秀兰右手持有，兄妹之间，递出未交",
-      "现场声有纸张轻响，衣袖摩擦声",
       "王建国、孙丽、刘桂芬闭口",
       "没有配乐和字幕",
       "王秀兰是 @王秀兰 里的人",
@@ -143,9 +142,11 @@ describe("Muse 提示词补回导演细节", () => {
       "王秀兰右手持有，秀兰胸前，退回"
     );
     const card = hospital(3);
-    expect(unit(card).prompt).toMatch(/王建国看着手机。王秀兰看着缴费单/u);
+    expect(unit(card).prompt).toMatch(
+      /王建国在画右看着手机；王秀兰在画左看着缴费单/u
+    );
     first(card).stateBefore!.characters[1].screenSide = "out";
-    expect(unit(card).prompt).not.toContain("王建国看着手机");
+    expect(unit(card).prompt).not.toMatch(/王建国(?:在画右)?看着手机/u);
   });
 
   it("优先用导演表演，不输出情绪强度和说话方式，没有依据时不编造", () => {
@@ -183,7 +184,7 @@ describe("Muse 提示词补回导演细节", () => {
     first(card).stateAfter!.characters[1].gaze = "电视";
     const { prompt } = unit(card);
     expect(prompt).toContain("现场声有自然衣物与纸张声");
-    expect(prompt).toContain("王建国看着电视");
+    expect(prompt).toContain("王建国在画右看着电视");
   });
 
   it("补充细节放不下时略去，不会让原来能提交的镜头超限", () => {
