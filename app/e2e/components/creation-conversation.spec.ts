@@ -9,7 +9,7 @@ import {
 async function openManagement(page: Page) {
   if (page.viewportSize()!.width < 768)
     await page.getByRole("button", { name: "收起对话" }).click();
-  await page.getByRole("button", { name: "制作管理" }).click();
+  await page.getByRole("button", { name: "更多设置" }).click();
 }
 
 async function returnToChat(page: Page) {
@@ -155,9 +155,10 @@ for (const width of [375, 1440]) {
     await expect(log).toContainText("写到哪了");
     await expect(log).toContainText("接下来呢");
     await expect(log).not.toContainText("已保存 0/1");
+    await expect(log.getByRole("link")).toHaveCount(0);
     await expect(
-      card.getByRole("link", { name: "打开剧本正文" })
-    ).toHaveAttribute("href", "/screenplays/writing-1?stage=script");
+      page.locator('a[href^="/screenplays/writing-1?stage=script"]')
+    ).toHaveText(["阅读完整剧本"]);
     const field = page.getByLabel("输入制作指令");
     for (const name of ["改一处", "拆成分镜", "换个方向"]) {
       const draft = card.getByRole("button", { name, exact: true });
@@ -330,7 +331,7 @@ for (const width of [375, 1440]) {
     await page.reload();
     if (width < 768)
       await page.getByRole("button", { name: "收起对话" }).click();
-    const panel = page.getByRole("region", { name: "共享资产", exact: true });
+    const panel = page.getByRole("region", { name: "参考图", exact: true });
     await expect(panel).toContainText("已有图片 1/1");
     await expect(
       panel.getByRole("button", { name: "正在生成 1 项…" })
@@ -344,7 +345,7 @@ for (const width of [375, 1440]) {
       "/api/asset-media/new/content"
     );
     await expect(
-      panel.getByRole("button", { name: /核算补图|确认重画/ })
+      panel.getByRole("button", { name: /给缺的图报价|确认重画/ })
     ).toHaveCount(0);
     expect(posts).toBe(1);
   });
@@ -376,15 +377,15 @@ for (const width of [375, 1440]) {
         await page.getByRole("button", { name: "收起对话" }).click();
     };
     await open();
-    const panel = page.getByRole("region", { name: "共享资产", exact: true });
+    const panel = page.getByRole("region", { name: "参考图", exact: true });
     const heading = panel.getByRole("heading");
-    await expect(heading).toHaveText("共享资产（3）");
+    await expect(heading).toHaveText("参考图（3）");
     await expect(panel).toContainText("已有图片 3/3");
     await expect(panel.locator("article")).toHaveCount(3);
     await expect(panel).not.toContainText("纸杯");
     await expect(panel).not.toContainText("广播员");
     await panel.getByRole("button", { name: "查看略过的 2 项资产" }).click();
-    await expect(heading).toHaveText("共享资产（5）");
+    await expect(heading).toHaveText("参考图（5）");
     await expect(panel).toContainText("已有图片 5/5");
     await expect(panel.locator("article")).toHaveCount(5);
     await expect(panel.getByRole("img", { name: "纸杯" })).toHaveAttribute(
@@ -396,12 +397,12 @@ for (const width of [375, 1440]) {
     await expect(panel.locator("article")).toHaveCount(3);
     await panel.getByRole("button", { name: "查看略过的 2 项资产" }).click();
     await open();
-    await expect(heading).toHaveText("共享资产（3）");
+    await expect(heading).toHaveText("参考图（3）");
     data.canvasSkippedAssetIds = null;
     await expect(panel).toContainText("筛选结果暂时无法读取");
     await expect(panel.locator("article")).toHaveCount(5);
     data.canvasSkippedAssetIds = ["cup", "voice"];
-    await expect(heading).toHaveText("共享资产（3）");
+    await expect(heading).toHaveText("参考图（3）");
     expect(posts).toBe(0);
   });
   test(`${width}px 共享资产补图先核价，刷新保留进度和结果待核对提示`, async ({
@@ -479,9 +480,9 @@ for (const width of [375, 1440]) {
         await page.getByRole("button", { name: "收起对话" }).click();
     };
     await open();
-    const panel = page.getByRole("region", { name: "共享资产", exact: true });
+    const panel = page.getByRole("region", { name: "参考图", exact: true });
     await expect(panel).toContainText("已有图片 1/3");
-    await panel.getByRole("button", { name: "核算筛选后补图费用" }).click();
+    await panel.getByRole("button", { name: "给缺的图报价" }).click();
     await expect(
       panel.getByRole("button", { name: "确认补图 · 最多 1 积分" })
     ).toBeEnabled();
@@ -502,14 +503,14 @@ for (const width of [375, 1440]) {
     data.nodes[1].imageStatus = "UNKNOWN";
     await expect(panel).toContainText("1 项结果待核对");
     await expect(
-      panel.getByRole("button", { name: "核算筛选后补图费用" })
+      panel.getByRole("button", { name: "给缺的图报价" })
     ).toHaveCount(0);
     data.nodes[1].imageStatus = undefined;
     data.nodes[1].image = "/api/asset-media/second/content";
     await expect(panel).toContainText("已有图片 2/2");
-    await expect(panel).toContainText("筛选保留项无需补图");
+    await expect(panel).toContainText("要画的都有图了");
     await expect(
-      panel.getByRole("button", { name: "核算筛选后补图费用" })
+      panel.getByRole("button", { name: "给缺的图报价" })
     ).toHaveCount(0);
     await panel.getByRole("button", { name: "查看略过的 1 项资产" }).click();
     await expect(panel).toContainText("纸杯");
@@ -603,7 +604,7 @@ for (const width of [375, 1440]) {
     expect(sent).toBe(0);
     receipt.scriptReview = undefined;
     receipt.text = "第 1 集正文已核对，可以生成分镜。";
-    await expect(log.getByLabel("第 1 集生成段上限")).toHaveValue("30");
+    await expect(log.getByLabel("第 1 集每段最长")).toHaveValue("30");
     expect(sent).toBe(0);
     await log.getByRole("button", { name: "按此上限生成第 1 集分镜" }).click();
     await expect(log).toContainText("分镜已保存");
@@ -856,7 +857,7 @@ for (const width of [375, 1440]) {
       log.getByRole("link", { name: "打开第 1 集分镜" })
     ).toHaveAttribute("href", href);
     await log.getByRole("button", { name: "在画布查看" }).click();
-    const card = page.getByRole("region", { name: "分集故事板" });
+    const card = page.getByRole("region", { name: "分镜" });
     await expect(card).toContainText("12 镜");
     await expect(
       card.getByRole("link", { name: "打开第 1 集分镜" })
@@ -923,8 +924,8 @@ for (const width of [375, 1440]) {
         .evaluate((el) => el.clientHeight)
     ).toBeLessThan(30);
     await expect(
-      page.getByRole("region", { name: "共享资产" }).getByRole("heading")
-    ).toContainText("共享资产（1）");
+      page.getByRole("region", { name: "参考图" }).getByRole("heading")
+    ).toContainText("参考图（1）");
     await expect(
       script.getByRole("link", { name: "打开原版剧本" })
     ).toHaveAttribute("href", "/screenplays/old?stage=script");
@@ -1144,23 +1145,17 @@ for (const width of [375, 1440]) {
       route.fulfill({ json: data })
     );
     await page.goto("/creation-conversation.html");
+    await expect(page.getByRole("link", { name: "打开剧本" })).toHaveAttribute(
+      "href",
+      "/screenplays/writing-1?stage=requirements"
+    );
+    await openManagement(page);
     await expect(
-      page.getByRole("link", { name: "打开完整剧本" })
-    ).toHaveAttribute("href", "/screenplays/writing-1?stage=requirements");
-    await expect(
-      page.getByRole("link", { name: "打开全剧制作台" })
+      page.getByRole("link", { name: "全剧进度和下载" })
     ).toHaveAttribute("href", "/screenplays/writing-1/series");
-    for (const [label, stage] of [
-      ["故事需求", "requirements"],
-      ["骨架与人物", "skeleton"],
-      ["全剧规划", "plan"],
-      ["分集写作", "script"],
-      ["审阅与下载", "review"],
-    ]) {
-      await expect(
-        page.getByRole("link", { name: label, exact: true })
-      ).toHaveAttribute("href", `/screenplays/writing-1?stage=${stage}`);
-    }
+    await expect(
+      page.getByRole("region", { name: "剧本", exact: true }).getByRole("link")
+    ).toHaveCount(1);
   });
 }
 
@@ -1200,7 +1195,7 @@ for (const width of [375, 1440]) {
       route.fulfill({ status: 404 })
     );
     await page.goto("/creation-conversation.html?project=p#video:1");
-    const stage = page.getByRole("region", { name: "片段视频" });
+    const stage = page.getByRole("region", { name: "视频", exact: true });
     await expect(stage.getByText("18 / 18 个片段可播放")).toBeInViewport();
     await expect(page.getByRole("region", { name: "Agent 对话" })).toBeHidden();
     const pick = stage.getByRole("combobox", { name: "选择第 1 集片段" });
@@ -1674,7 +1669,7 @@ for (const width of [375, 1440]) {
       const draft = page.getByRole("textbox", { name: "输入制作指令" });
       await draft.fill("我还在想这个结尾");
       await openManagement(page);
-      await page.getByRole("button", { name: /导演进度与依据/ }).click();
+      await page.getByRole("button", { name: /依据核对/ }).click();
       await expect(panel.getByText(/禁止重复提交/)).toBeVisible();
       const log = page
         .getByRole("region", { name: "Agent 对话" })
@@ -1809,7 +1804,7 @@ for (const width of [375, 900, 1440]) {
     await expect(log.getByRole("listitem")).toHaveCount(3);
     await expect(log.getByText("最后一项")).not.toBeInViewport();
     await expect(
-      panel.getByRole("button", { name: "规划全剧成片" })
+      panel.getByRole("button", { name: "一次做完全剧，先看计划" })
     ).toBeHidden();
     expect((await log.boundingBox())!.height).toBeGreaterThan(
       width === 375 ? 500 : 350
@@ -1832,7 +1827,7 @@ for (const width of [375, 900, 1440]) {
     await expect(panel.getByRole("region")).toHaveCount(0);
     await expect(draft).toBeInViewport({ ratio: 1 });
     await openManagement(page);
-    const management = page.getByRole("region", { name: "制作管理" });
+    const management = page.getByRole("region", { name: "更多设置" });
     const summary = management.getByText("全剧成片进度", { exact: true });
     const progress = management.getByRole("region", { name: "全剧成片进度" });
     await expect(progress).toBeHidden();
@@ -1865,7 +1860,7 @@ for (const width of [375, 900, 1440]) {
       0
     );
     await expect(
-      page.getByRole("button", { name: "制作管理" })
+      page.getByRole("button", { name: "更多设置" })
     ).toHaveAttribute("aria-expanded", "false");
   });
 }
@@ -1981,7 +1976,7 @@ for (const width of [375, 1440]) {
       "https://example.org/study"
     );
     await expect(
-      log.getByRole("link", { name: "阅读分集剧本" })
+      page.getByRole("link", { name: "阅读完整剧本" })
     ).toHaveAttribute("href", "/screenplays/writing-1?stage=script");
     expect(await log.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true
@@ -2399,9 +2394,9 @@ for (const width of [375, 1440]) {
       );
       await page.goto("/creation-conversation.html?project=clip-run");
       await openManagement(page);
-      const limit = page.getByLabel("生成段规划上限");
+      const limit = page.getByLabel("每段视频最长");
       await limit.selectOption("25");
-      const save = page.getByRole("button", { name: "保存项目上限" });
+      const save = page.getByRole("button", { name: "保存" });
       await save.click();
       await expect(page.getByText("保存失败，请重试")).toBeVisible();
       await expect(limit).toHaveValue("25");
@@ -2419,7 +2414,7 @@ for (const width of [375, 1440]) {
         },
       ];
       await page.reload();
-      const one = page.getByLabel("第 2 集生成段上限");
+      const one = page.getByLabel("第 2 集每段最长");
       await expect(one).toHaveValue("25");
       await one.selectOption("30");
       await page
@@ -2996,7 +2991,7 @@ for (const width of [375, 1440])
         0
       );
       await page.reload();
-      await expect(page.getByLabel("第 1 集生成段上限")).toHaveValue("30");
+      await expect(page.getByLabel("第 1 集每段最长")).toHaveValue("30");
       const button = page.getByRole("button", {
         name: "按此上限生成第 1 集分镜",
       });
@@ -3068,7 +3063,7 @@ for (const width of [375, 1440])
       });
       await check.check();
       await expect(button).toBeEnabled();
-      await page.getByLabel("第 1 集生成段上限").selectOption("15");
+      await page.getByLabel("第 1 集每段最长").selectOption("15");
       await expect(
         page.getByRole("button", { name: "重新生成第 1 集分镜" })
       ).toBeVisible();
@@ -3796,3 +3791,99 @@ for (const width of [375, 1440])
       proposalTurnId: "ideas",
     });
   });
+
+for (const width of [375, 1440]) {
+  test(`${width}px 有分镜后只有一条进度和一个主按钮，左右不重复`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const ask = "准备第 1 集的参考图，先报价";
+    const data: CreationConversation = {
+      run: {
+        id: "red-bag",
+        brief: {
+          title: "米缸里的红袋",
+          episodeCount: 1,
+          seconds: 120,
+          requirements: "婆婆把红袋藏进米缸。",
+          style: "写实",
+          aspectRatio: "9:16",
+          audience: "家庭",
+        },
+        workflow: "screenplay",
+        status: "ready",
+        configId: "cfg",
+        modelId: "model",
+        writingWorkspaceId: "writing-1",
+        error: null,
+      },
+      projects: [],
+      turns: [],
+      nodes: [
+        {
+          id: "storyboard:1",
+          type: "storyboard",
+          episode: 1,
+          title: "第 1 集分镜",
+          detail: "8 场 · 48 镜 · 152 秒",
+          href: "/storyboards?board=one&episodeId=1",
+        },
+      ],
+      writingNotice: {
+        title: "第 1 集分镜已完成，下一步是参考图",
+        text: "还缺 2 张：老太太、红布袋。",
+        work: {
+          episode: 1,
+          total: 1,
+          stage: "images",
+          missing: ["老太太", "红布袋"],
+        },
+        options: [
+          { label: "出参考图，先报价", hint: "同意后才出图。", message: ask },
+          { label: "看第 1 集分镜", hint: "可以逐镜修改。", href: "/x" },
+        ],
+      },
+    };
+    const sent: string[] = [];
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      if (route.request().method() === "POST") {
+        const { message, requestId } = route.request().postDataJSON();
+        sent.push(message);
+        data.turns.push({
+          id: requestId,
+          message,
+          status: "ready",
+          receipt: {
+            text: "出图报价 8 积分。",
+            pending: { command: "assets" },
+          },
+        } as CreationConversation["turns"][number]);
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html");
+    const progress = page.getByRole("region", { name: "作品进度" });
+    await expect(progress.locator('[aria-current="step"]')).toContainText(
+      "参考图"
+    );
+    const chat = page.getByRole("region", { name: "Agent 对话" });
+    // 手机先看进度和下一步，电脑的对话照常打开。
+    await expect(chat).toHaveCount(width < 768 ? 0 : 1);
+    const next = page.getByRole("button", { name: "出参考图，先报价" });
+    await expect(next).toHaveCount(1);
+    await expect(next).toBeInViewport();
+    await expect(page.getByRole("region", { name: "视频" })).toContainText(
+      "参考图备齐后开始拍"
+    );
+    await expect(page.locator("body")).not.toContainText(/G\d|主角和画风/);
+    await next.click();
+    await expect(chat).toContainText("出图报价 8 积分");
+    expect(sent).toEqual([ask]);
+    // 有报价等作者同意时，刷新后直接打开对话。
+    await page.reload();
+    await expect(chat).toContainText("出图报价 8 积分");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(width);
+  });
+}

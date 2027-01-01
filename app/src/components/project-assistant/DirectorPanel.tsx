@@ -5,6 +5,7 @@ import {
   gateStates,
   roles,
   type DirectorReport,
+  type Gate,
   type DirectorDispatch,
 } from "@/lib/director-stages";
 
@@ -17,12 +18,12 @@ export function DirectorDecision({
   return (
     <details className="mt-2 text-xs leading-relaxed">
       <summary className="cursor-pointer">
-        {decision.focus} · {roles[decision.focus].agent}的本轮判断
+        {roles[decision.focus].agent}的本轮判断
       </summary>
       <p className="mt-1">{decision.reason}</p>
       <p>参与核对 · {decision.agents.map((k) => roles[k].agent).join("、")}</p>
       {!!decision.affected.length && (
-        <p>修改后需复核 {decision.affected.join("、")}</p>
+        <p>改动后要重看 {names(decision.affected)}</p>
       )}
       {decision.conflicts.map((s, i) => (
         <p key={i}>{s}</p>
@@ -31,6 +32,8 @@ export function DirectorDecision({
     </details>
   );
 }
+
+const names = (gates: Gate[]) => gates.map((g) => roles[g].label).join("、");
 
 const sourceNames = {
   user: "用户确认",
@@ -61,6 +64,8 @@ type Props = {
   onCommand?: (message: string) => void;
   onProduction?: (projectId: string) => void;
   activeMessage?: string;
+  /** 只核对依据。下一步由页面的进度卡给出，这里不再给写作和分镜按钮。 */
+  inspectOnly?: boolean;
 };
 export function DirectorPanel({
   query,
@@ -69,6 +74,7 @@ export function DirectorPanel({
   onCommand,
   onProduction,
   activeMessage,
+  inspectOnly,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<DirectorReport>();
@@ -161,7 +167,7 @@ export function DirectorPanel({
   const filtered =
     data?.knowledge.filter((k) =>
       [
-        k.gate,
+        roles[k.gate].label,
         k.subject,
         k.value,
         k.sourceId,
@@ -195,11 +201,11 @@ export function DirectorPanel({
         }}
       >
         <ChevronDown size={15} className={open ? "rotate-180" : ""} />
-        导演进度与依据
+        依据核对
         <span className="ml-auto truncate opacity-80">
-          {!open || !current || error || loading
-            ? "G0–G12"
-            : current.id + " · " + gateStates[current.state]}
+          {inspectOnly || !open || !current || error || loading
+            ? "排查问题时用"
+            : current.label + " · " + gateStates[current.state]}
         </span>
       </button>
       {open && (
@@ -237,16 +243,18 @@ export function DirectorPanel({
               }}
             >
               <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
-              {loading ? "正在核对版本…" : "刷新导演依据"}
+              {loading ? "正在核对版本…" : "重新核对"}
             </button>
           </div>
           {error && <p role="alert">{error} 请刷新后继续。</p>}
           {notice && <p role="status">{notice}</p>}
           {data && !error && !loading && (
             <>
-              <p className="rounded-md bg-sky-500/10 p-2" role="status">
-                {data.reason}
-              </p>
+              {(!inspectOnly || blocked) && (
+                <p className="rounded-md bg-sky-500/10 p-2" role="status">
+                  {data.reason}
+                </p>
+              )}
               {data.conflicts.map((s, i) => (
                 <p key={i} className="rounded bg-amber-500/10 p-2">
                   依据冲突 · {s}
@@ -275,6 +283,7 @@ export function DirectorPanel({
                   </a>
                 )}
                 {onCommand &&
+                  !inspectOnly &&
                   !blocked &&
                   data.episode &&
                   data.stages.find((s) => s.id === "G5")?.state === "ready" &&
@@ -328,7 +337,7 @@ export function DirectorPanel({
                   </a>
                 )}
               </div>
-              {action && !blocked && (
+              {action && !inspectOnly && !blocked && (
                 <div className="space-y-1 rounded-md border border-current/20 p-2">
                   <p>
                     工作区版本 {action.version} · {action.model} ·
@@ -370,7 +379,7 @@ export function DirectorPanel({
                 <details key={s.id} className="border-t border-current/10 pt-1">
                   <summary className="cursor-pointer py-1">
                     <span className="float-right">{gateStates[s.state]}</span>
-                    {s.id} · {s.label}
+                    {s.label}
                     {s.locked ? " · 人工锁定" : ""}
                   </summary>
                   <p>
@@ -378,11 +387,11 @@ export function DirectorPanel({
                   </p>
                   <p>{s.detail}</p>
                   {s.dependsOn.length > 0 && (
-                    <p className="opacity-75">依赖 {s.dependsOn.join("、")}</p>
+                    <p className="opacity-75">依据来自 {names(s.dependsOn)}</p>
                   )}
                   {s.affected.length > 0 && (
                     <p className="opacity-75">
-                      变更后复核 {s.affected.join("、")}
+                      改动后要重看 {names(s.affected)}
                     </p>
                   )}
                 </details>
@@ -406,14 +415,14 @@ export function DirectorPanel({
                     key={k.id}
                   >
                     <p>
-                      {k.gate} · {k.subject} · {statusNames[k.status]}
+                      {roles[k.gate].label} · {k.subject} ·{" "}
+                      {statusNames[k.status]}
                       {k.locked ? " · 人工锁定" : ""}
                     </p>
                     <p>{k.value}</p>
                     <p className="break-all opacity-75">
-                      {sourceNames[k.source]} · {confidenceNames[k.confidence]}{" "}
-                      · {k.sourceId}
-                      {k.revisionId ? " · 版本 " + k.revisionId : ""}
+                      {sourceNames[k.source]} ·{" "}
+                      {confidenceNames[k.confidence]}{" "}
                     </p>
                     {k.evidence.map(
                       (e, i) =>

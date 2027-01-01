@@ -1,10 +1,8 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { directorGuide, type GuideIntent } from "@/lib/director-guide";
-import { ChevronDown, Clapperboard } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import {
-  stages,
-  statusLabel,
   type DirectorOperation,
   type ProductionState,
   type SceneIntent,
@@ -67,11 +65,9 @@ export function ProductionPanel({
   runId,
   disabled,
   refresh,
-  onGuide,
   handoffAvailable,
 }: {
   handoffAvailable?: boolean;
-  onGuide?: (intent: GuideIntent) => void;
   state: ProductionState;
   runId: string;
   disabled: boolean;
@@ -183,81 +179,26 @@ export function ProductionPanel({
   }
   const cap = state.capabilities;
   const guide = directorGuide(state);
-  const completed = Object.values(state.stages)
-    .filter((s) => s.status === "ready")
-    .map((s) => stages[s.target]);
   const waitingForScript =
     guide.action === "writing" &&
     state.episodes.some((e) => e.ready && !e.confirmed);
   return (
-    <section
-      id="director-next-step"
-      tabIndex={-1}
-      aria-label="导演制作进度"
-      className="border-b border-zinc-800 bg-zinc-900/50 px-4 py-3 text-sm text-zinc-300 sm:px-6"
-    >
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <strong className="inline-flex items-center gap-1.5 text-sky-200">
-          <Clapperboard size={16} />
-          {state.current}
-        </strong>
-        {!!completed.length && (
-          <span className="text-xs text-emerald-300">
-            已完成 · {completed.join("、")}
-          </span>
-        )}
-        {state.activity !== "暂无在途任务" &&
-          !guide.next.includes(state.activity) && (
-            <span role="status">{state.activity}</span>
-          )}
-      </div>
-      <div className="mt-1 flex flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 basis-48 break-words text-zinc-100">
-          {guide.next}
-        </span>
-        {onGuide && (
-          <button
-            type="button"
-            className={button}
-            onClick={() => onGuide(guide.action)}
-          >
-            {guide.label}
-          </button>
-        )}
-      </div>
-      {state.notice && (
-        <p className="mt-1 max-h-32 overflow-auto wrap-anywhere whitespace-pre-wrap text-zinc-200">
-          {state.notice}
-        </p>
-      )}
-      {state.working && (
-        <button
-          type="button"
-          disabled={!!busy || disabled}
-          className={button}
-          onClick={() => void send({ name: "stop" })}
-        >
-          {pending === "stop" ? "正在停止整理…" : "停止本次整理"}
-        </button>
-      )}
+    <div className="text-sm text-zinc-300">
       <details
         id="director-production-plan"
-        className="group mt-1 scroll-mt-20"
+        tabIndex={-1}
+        className="group scroll-mt-20 rounded-lg border border-zinc-700 px-3 outline-none"
       >
-        <summary className="inline-flex min-h-10 cursor-pointer items-center gap-1 text-sky-300">
-          制作计划与导演记忆
+        <summary className="flex min-h-11 cursor-pointer items-center gap-1 text-sky-200">
+          创作偏好与记忆
           <ChevronDown className="group-open:rotate-180" size={15} />
         </summary>
-        <div className="space-y-3">
-          <ol className={grid}>
-            {Object.values(state.stages).map((s) => (
-              <li key={s.target} className="border-l-2 border-zinc-700 pl-2">
-                <strong className="text-zinc-100">{stages[s.target]}</strong> ·{" "}
-                {statusLabel[s.status]}
-                <p className="mt-1 text-xs text-zinc-400">{s.reason}</p>
-              </li>
-            ))}
-          </ol>
+        <div className="space-y-3 pb-3">
+          {state.notice && (
+            <p className="max-h-32 overflow-auto wrap-anywhere whitespace-pre-wrap text-zinc-200">
+              {state.notice}
+            </p>
+          )}
           {state.affected.length > 0 && (
             <p className="text-amber-200">
               本次变动影响 {state.affected.join("、")}。其他镜头保留。
@@ -270,19 +211,13 @@ export function ProductionPanel({
               {state.budget.available}。
             </p>
           )}
-          {cap && (
+          {cap?.model && (
             <p>
-              {cap.model ?? "尚未选择视频模型"}{" "}
-              {cap.referenceLimit &&
-                "· 最多 " + cap.referenceLimit + " 张参考图"}{" "}
-              ·{" "}
-              {cap.quality
-                ? "审片校准 " + cap.calibrated + "/" + cap.required
-                : "审片服务待升级"}{" "}
-              · {cap.voice ? "可配音" : "配音服务待升级"}
-              {cap.unverified?.length
-                ? "。待实拍验证 " + cap.unverified.join("、")
+              视频模型 {cap.model}
+              {cap.referenceLimit
+                ? `，每段最多用 ${cap.referenceLimit} 张参考图`
                 : ""}
+              。
             </p>
           )}
           {!state.storage ? (
@@ -377,7 +312,7 @@ export function ProductionPanel({
                   {ep.scenes > 0 && (
                     <details>
                       <summary className="cursor-pointer py-2 text-sky-200">
-                        逐场意图与连戏记录
+                        每场要拍出什么
                       </summary>
                       <select
                         aria-label="选择场次"
@@ -609,64 +544,25 @@ export function ProductionPanel({
                   )}
                 </div>
               </div>
-              <details className="space-y-2 border-t border-zinc-800 pt-3">
-                <summary className="cursor-pointer py-2 text-sky-200">
-                  多集承接与线索
-                </summary>
-                <p className="text-xs text-zinc-400">
-                  以下内容来自当前作品的正式设定和各集场次意图。导演在后续集数中沿用这些记录，修改前会保留原版本。
-                </p>
-                {state.bible && (
-                  <div className="space-y-1 text-xs text-zinc-300">
-                    <p>
-                      <strong className="text-zinc-100">人物</strong> ·{" "}
-                      {state.bible.characters}
-                    </p>
-                    <p>
-                      <strong className="text-zinc-100">关系</strong> ·{" "}
-                      {state.bible.relationships}
-                    </p>
-                    <p>
-                      <strong className="text-zinc-100">视觉规则</strong> ·{" "}
-                      {state.bible.visual}
-                    </p>
-                  </div>
+              {state.episodes.length > 1 &&
+                state.intents.some((item) => item.continuity.trim()) && (
+                  <details className="border-t border-zinc-800 pt-3">
+                    <summary className="cursor-pointer py-2 text-sky-200">
+                      各集怎样接上
+                    </summary>
+                    <ul className="space-y-1 text-xs text-zinc-300">
+                      {state.intents
+                        .filter((item) => item.continuity.trim())
+                        .slice(0, 60)
+                        .map((item) => (
+                          <li key={`${item.episode}:${item.scene}`}>
+                            第 {item.episode} 集 · 第 {item.scene} 场 ·{" "}
+                            {item.continuity}
+                          </li>
+                        ))}
+                    </ul>
+                  </details>
                 )}
-                {state.episodes.length > 0 && (
-                  <ul className="space-y-1 text-xs text-zinc-300">
-                    {state.episodes.map((item) => (
-                      <li key={item.episode}>
-                        第 {item.episode} 集 · {item.scenes} 场 ·{" "}
-                        {item.confirmed
-                          ? "已定稿"
-                          : item.ready
-                            ? "待定稿"
-                            : "审核中"}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {state.intents.some((item) => item.continuity.trim()) && (
-                  <ul className="space-y-1 text-xs text-zinc-300">
-                    {state.intents
-                      .filter((item) => item.continuity.trim())
-                      .slice(0, 60)
-                      .map((item) => (
-                        <li key={`${item.episode}:${item.scene}`}>
-                          第 {item.episode} 集 · 第 {item.scene} 场 ·{" "}
-                          {item.continuity}
-                        </li>
-                      ))}
-                  </ul>
-                )}
-                {!state.bible &&
-                  !state.episodes.length &&
-                  !state.intents.length && (
-                    <p className="text-xs text-zinc-400">
-                      暂无可承接的作品设定或场次线索。
-                    </p>
-                  )}
-              </details>
             </>
           )}
           {error ? (
@@ -681,6 +577,90 @@ export function ProductionPanel({
           ) : null}
         </div>
       </details>
+    </div>
+  );
+}
+
+/**
+ * 进度线下面的一行状态。正在整理时给停止按钮。没有进度卡时（旧作品或读取失败），
+ * 说明下一步并定位到对应内容。
+ */
+export function ProductionStatus({
+  state,
+  runId,
+  disabled,
+  refresh,
+  onGuide,
+}: {
+  state: ProductionState;
+  runId: string;
+  disabled: boolean;
+  refresh: () => void;
+  onGuide?: (intent: GuideIntent) => void;
+}) {
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState("");
+  const guide = directorGuide(state);
+  async function stop() {
+    setStopping(true);
+    setError("");
+    try {
+      const res = await fetch("/api/creation-agent/director", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          runId,
+          baseVersion: state.stateVersion,
+          operation: { name: "stop" },
+        }),
+      });
+      if (!res.ok)
+        setError((await res.json()).error || "没有停下，请刷新后再试。");
+    } catch {
+      setError("暂未收到停止回执，请刷新后核对。");
+    } finally {
+      setStopping(false);
+      refresh();
+    }
+  }
+  if (!state.working && !onGuide) return null;
+  return (
+    <section
+      id="director-next-step"
+      tabIndex={-1}
+      aria-label="导演制作进度"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-zinc-200 outline-none"
+    >
+      <p role="status" className="min-w-0 flex-1 basis-56 break-words">
+        {state.working && !guide.next.includes(state.working)
+          ? state.working
+          : guide.next}
+      </p>
+      {state.working ? (
+        <button
+          type="button"
+          disabled={stopping || disabled}
+          className={button}
+          onClick={() => void stop()}
+        >
+          {stopping ? "正在停止整理…" : "停止本次整理"}
+        </button>
+      ) : (
+        onGuide && (
+          <button
+            type="button"
+            className={button}
+            onClick={() => onGuide(guide.action)}
+          >
+            {guide.label}
+          </button>
+        )
+      )}
+      {error && (
+        <p role="alert" className="w-full text-amber-200">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

@@ -522,7 +522,7 @@ for (const width of [375, 1440]) {
         });
       });
       const open = () =>
-        panel.getByRole("button", { name: /导演进度与依据/ }).click();
+        panel.getByRole("button", { name: /依据核对/ }).click();
       await open();
       await expect(panel.locator("details")).toHaveCount(14);
       await panel.getByText(/知识依据 ·/).click();

@@ -5217,7 +5217,7 @@ async function runTurn(id: string) {
         intent?.seriesAction === "confirm")
     ) {
       receipt = {
-        text: "制作依据已有变化，本轮未提交。请在导演进度中核对过期版本，再重新生成计划。",
+        text: "制作依据已有变化，本轮未提交。请在更多设置的依据核对中查看过期版本，再重新生成计划。",
       };
     } else if (
       run &&
@@ -7624,10 +7624,22 @@ async function withEpisodeStep(
   draft: WritingSnapshot,
   notice: AgentWritingNotice
 ): Promise<AgentWritingNotice> {
-  const next = await productionStep(userId, run.id, draft).catch(
+  const step = await productionStep(userId, run.id, draft).catch(
     () => undefined
   );
-  if (!next) return notice;
+  if (!step) return notice;
+  const { next, start, work } = step;
+  notice = { ...notice, work };
+  if (!next) {
+    const { handoff } = notice;
+    return handoff?.confirmed && handoff.adoptedCount === handoff.total && start
+      ? {
+          ...notice,
+          handoff: { ...handoff, next: undefined },
+          production: start,
+        }
+      : notice;
+  }
   const { rest, ...card } = next;
   // 正文还没写完，或有调用结果待核对，写作的按钮仍是主按钮。
   if (notice.call || (rest && !card.running))
@@ -7642,6 +7654,7 @@ async function withEpisodeStep(
     text: card.text,
     options: card.options,
     running: card.running,
+    ...(card.quote && { quote: card.quote }),
   };
   if (notice.handoff)
     return {
@@ -7651,6 +7664,7 @@ async function withEpisodeStep(
     };
   return {
     ...production,
+    work,
     stage: card.stage,
     saved: notice.saved,
     issues: notice.issues,
@@ -7686,8 +7700,9 @@ async function currentWritingNotice(
       if (handoff)
         notice = {
           ...notice,
+          ...(handoff.confirmed && { title: "剧本已定稿" }),
           handoff,
-          text: handoff.summary + (handoff.next ? " " + handoff.next : ""),
+          text: [handoff.summary, handoff.next].filter(Boolean).join(" "),
           issues: noticeIssues(draft.finalReview?.issues ?? []),
         };
     } catch {
@@ -10324,7 +10339,7 @@ async function standaloneStoryboardNodes(
       id: "storyboard:" + episode,
       episode,
       title: `第 ${episode} 集分镜`,
-      detail: `${draft.scenes.length} 场 · ${shots} 镜 · ${Math.round(draft.durationMs / 1000)} 秒 · v${row.version} · ${draft.scenes.map((s) => s.id).join("、")}`,
+      detail: `${draft.scenes.length} 场 · ${shots} 镜 · ${Math.round(draft.durationMs / 1000)} 秒`,
       href: `/storyboards?board=${encodeURIComponent(boardKey)}&episodeId=${episode}`,
       dependsOn: [
         scriptId,

@@ -76,7 +76,7 @@ export async function recentWorks(
       };
       try {
         const draft = await snapshotWritingWorkspace(prisma, userId, id);
-        const next = run && (await productionStep(userId, run.id, draft));
+        const next = run && (await productionStep(userId, run.id, draft))?.next;
         return {
           ...work,
           step: next && !next.rest ? next.title : scriptStep(draft),
