@@ -405,3 +405,16 @@ export function planJimengCanvas(
       clips.every((clip) => clip.issues.every((i) => i.level !== "block")),
   };
 }
+
+/** 页面看到的核对结果，不含提示词和图片编号。 */
+export type JimengCanvasCheck =
+  | { available: false }
+  | {
+      available: true;
+      version: number;
+      ready: boolean;
+      clips: (Pick<
+        JimengCanvasClip,
+        "cardId" | "title" | "key" | "duration" | "issues"
+      > & { references: number })[];
+    };

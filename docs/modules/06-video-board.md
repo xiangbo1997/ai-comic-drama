@@ -59,6 +59,12 @@
 
 `VideoBoardVoiceJob` 按台词逐句合成，再和画面混合成新的产物，见 [08](08-audio-subtitles.md)。
 
+## 导入即梦画布
+
+画板工具区有“即梦画布导入核对”，只有 `JIMENG_CLI_OWNER_USER_ID` 对应的账号能看到。它读取已保存的画板，逐段核对人物图、场景图、素材审核、空场景名、台词和时长，不调用即梦，也不扣积分。片段时长取镜头合计并向上取整，超过模型上限时要求拆分。
+
+状态：核对已实现，写入画布和取回视频尚未开发。方案见[自有剧本、资产、分镜导入即梦画布](../jimeng-canvas-import-design.md)。规则在 `lib/jimeng-canvas-plan.ts`。
+
 ## 接口
 
 | 接口 | 方法 | 说明 |
@@ -73,6 +79,7 @@
 | `/api/projects/[id]/video-board/optimize` | GET POST | 提示词优化 |
 | `/api/projects/[id]/video-board/download` | POST | 打包选定结果 |
 | `/api/projects/[id]/video-board/manifest` | GET | 合成清单 |
+| `/api/projects/[id]/jimeng-canvas` | GET | 导入即梦画布前的核对 |
 | `/api/video-board-results/[id]/content`、`/api/video-board-artifacts/[id]/content` | GET HEAD | 播放结果和合成产物 |
 
 ## 逐镜视频
