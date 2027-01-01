@@ -89,21 +89,25 @@ function exchange(): VideoBoardCard {
 const config = { protocol: "muse2api", model: "muse-video-2.0" };
 
 describe("两人对白同段", () => {
-  it("默认仍逐人拆开，开关打开后合成一段", () => {
+  it("默认逐人拆开，指定时合成一段", () => {
     expect(museTaskCards(exchange(), false, true)).toHaveLength(2);
     const cards = museTaskCards(exchange(), false, true, true);
     expect(cards).toHaveLength(1);
     const [card] = cards;
     expect(card.generationPlan).toMatchObject({
       dialoguePair: true,
-      promptVersion: 3,
+      promptVersion: 4,
       shootingUnit: true,
     });
     expect(museGenerationPlanSchema.parse(card.generationPlan)).toEqual(
       card.generationPlan
     );
-    expect(card.prompt).toContain("第1镜，0–4.2秒，近景，兰正面");
-    expect(card.prompt).toContain("第2镜，4.2–7秒，近景，国正面");
+    expect(card.prompt).toContain(
+      "第1镜，0–4.2秒，近景，从国肩后拍兰，国只露肩背"
+    );
+    expect(card.prompt).toContain(
+      "第2镜，4.2–7秒，近景，从兰肩后拍国，兰只露肩背"
+    );
     expect(card.prompt).toContain(
       "兰用普通话说：“哥，妈手术费三万，你去交吧。”，口型同步，国闭口听"
     );

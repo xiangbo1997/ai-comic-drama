@@ -318,8 +318,11 @@ function buildAudioDirective(input: VideoScenePromptInput): string {
       const visible = resolveDialogueDelivery(dialogue) === "onscreen";
       return [
         "生成清晰可听的中文原声人声与现场环境音，按原句和顺序表演，逐字保留台词，不增删、不改写，不念角色名标签、括号提示、声源标记或动作说明。不加配乐、字幕。",
-        speaker && dialogue && `对白角色为${speaker}。`,
-        visible && "仅当面说话的角色自然发声，嘴型同步，听者不跟读。",
+        speaker &&
+          dialogue &&
+          `对白角色为${speaker}，用符合画面中本人年龄和性别的声音说普通话。`,
+        visible &&
+          "仅当面说话的角色自然发声，嘴型同步，听者不跟读。说话时看着对方，不看镜头，画面写明对镜头说话的除外。",
         "OS、心声、VO、画外音和旁白保留可听人声，画中人物不做口型。",
         ...lines,
       ]

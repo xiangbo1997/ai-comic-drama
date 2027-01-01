@@ -641,7 +641,9 @@ export function VideoBoardWorkspace({
     setImportCandidates(null);
     try {
       const storyboard = await readTimedStoryboardFile(file);
-      const cards = storyboardVideoCards(storyboard, current.defaults);
+      const cards = storyboardVideoCards(storyboard, current.defaults, {
+        staged: true,
+      });
       if (current.cards.length + cards.length > 100)
         throw new Error(
           "画板最多 100 张卡片，请分集导出分镜或新建画板再导入。"

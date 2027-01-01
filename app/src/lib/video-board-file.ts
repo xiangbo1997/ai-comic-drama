@@ -1,4 +1,6 @@
 import { resolveIdentity } from "./episode-identity";
+import { eyeline } from "./eyeline";
+import { newStaging, stageShot } from "./shot-staging";
 import { timedDirectionCuesSchema } from "@/lib/timed-storyboard-direction";
 import {
   DRAFT_NOTES,
@@ -146,21 +148,30 @@ export function directedShot(
 
 export function storyboardVideoCards(
   document: TimedDocument,
-  defaults: VideoBoardDocument["defaults"]
+  defaults: VideoBoardDocument["defaults"],
+  /** 新导入时补齐站位和视线。核对旧卡是否改过时不补，才能和当时的文字比对。 */
+  { staged = false }: { staged?: boolean } = {}
 ): VideoBoardCard[] {
   const cards: VideoBoardCard[] = [];
   for (const board of document.boards) {
     let previousShotId: string | undefined;
     for (const scene of board.scenes) {
+      const staging = newStaging();
       for (const segment of scene.segments) {
         const directed = segment.shots.some(
           (shot) => shot.direction || shot.stateBefore || shot.stateAfter
         );
         const direction = directed
           ? videoBoardDirectionSchema.safeParse({
-              shots: segment.shots.map((shot, i) =>
-                directedShot(shot, i ? segment.shots[i - 1].id : previousShotId)
-              ),
+              shots: segment.shots.map((shot, i) => {
+                const directed = directedShot(
+                  shot,
+                  i ? segment.shots[i - 1].id : previousShotId
+                );
+                return staged
+                  ? stageShot(directed, staging, shot.locked)
+                  : directed;
+              }),
             })
           : undefined;
         previousShotId = segment.shots.at(-1)?.id;
@@ -180,6 +191,10 @@ export function storyboardVideoCards(
             directed
               ? `镜头 ${index + 1}：`
               : `镜头 ${index + 1}（${start}–${end}秒）`,
+            staged &&
+              direction?.success &&
+              !shot.locked &&
+              eyeline(direction.data.shots[index]).text,
             shot.visual,
             draft(shot.action, shot.visual),
             !directed &&

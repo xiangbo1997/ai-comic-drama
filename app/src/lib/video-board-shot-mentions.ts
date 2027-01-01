@@ -5,6 +5,7 @@ import {
   compileMuseTaskPrompt,
   MUSE_UNIT_PROMPT_MAX,
   planMuseGeneration,
+  withoutSampledVoices,
 } from "./muse-task-planner";
 import { directedPrompt, videoPromptProfile } from "./video-prompt-profiles";
 
@@ -116,13 +117,13 @@ export function compileVideoBoardCardPrompt(
     const notes = museDirections(card, compiled.attachments, protocol);
     compiled.submissionPrompt = [
       generatedFrame && "从 @Image1 的画面开始。",
-      compiled.compiledPrompt,
+      withoutSampledVoices(card, compiled.compiledPrompt),
       card.predecessorCardId && "@Image1 为已核对前卡尾帧，按此起画。",
       card.startImageReferenceId &&
         !card.muse?.endImageId &&
         "按 @Image1 起画。",
       compiled.attachments.some((x) => x.imageLayout) &&
-        (card.generationPlan.promptVersion === 3
+        ((card.generationPlan.promptVersion ?? 0) >= 3
           ? "设定图里的几个角度是同一个人，画面只拍现场。"
           : "人物设定图的多视图是同一人，不复刻分栏或拼图。"),
       notes,
@@ -197,7 +198,7 @@ export function museRepairSubmission(
     // 第二版沿用无版本写法，已冻结的返工任务才能复算。第三版有自己的精简写法。
     generationPlan: {
       ...plan,
-      promptVersion: plan.promptVersion === 3 ? 3 : undefined,
+      promptVersion: plan.promptVersion === 2 ? undefined : plan.promptVersion,
     },
   };
   concise.prompt = compileMuseTaskPrompt(concise, plan.tasks[0], true);

@@ -1,11 +1,14 @@
 import { resolveIdentity } from "./episode-identity";
+import { eyeline, eyelinePosition } from "./eyeline";
 import { JIMENG_VIDEO_MODELS } from "./jimeng-cli-settings";
 import {
+  labelledPlacement,
   museShotLines,
   museSpeaker,
+  speakerVoice,
   postTextForShot,
 } from "./muse-task-planner";
-import { actorPlacement, propPlacement } from "./shot-continuity";
+import { propPlacement } from "./shot-continuity";
 import type { VideoBoardCard, VideoBoardDocument } from "./video-board";
 import {
   compileVideoBoardDirection,
@@ -149,6 +152,7 @@ function directedText(
   const lines = shots.map((shot, i) => {
     const plan = shot.continuityPlan!;
     const speech = museShotLines(shot, `${card.id}-${i}`);
+    const lead = speech.find((line) => line.delivery === "onscreen");
     const names = card.references
       .filter((ref) => ref.type === "image" && aliases.has(ref.id))
       .sort((a, b) => b.name.length - a.name.length);
@@ -178,7 +182,7 @@ function directedText(
     const state = (value: typeof shot.stateBefore) =>
       [
         ...(value?.characters ?? []).map(
-          (actor) => `${nameTag(actor.name)}${clean(actorPlacement(actor))}`
+          (actor) => `${nameTag(actor.name)}${clean(labelledPlacement(actor))}`
         ),
         ...(value?.props ?? []).map(
           (prop) => `${nameTag(prop.name)}${clean(propPlacement(prop))}`
@@ -197,10 +201,13 @@ function directedText(
         return line.delivery === "onscreen"
           ? `${who}按台词做口型，不发声："${line.text}"`
           : "";
-      if (line.delivery === "narration") return `画外响起旁白："${line.text}"`;
+      if (line.delivery === "narration")
+        return `画外响起普通话旁白："${line.text}"`;
+      const voice = speakerVoice(shot, line);
+      const spoken = `用${voice ? `${voice}、` : ""}普通话说`;
       if (line.delivery === "offscreen")
-        return `画外传来${who}的声音："${line.text}"`;
-      return `${who}嘴唇随字张合，说："${line.text}"。说完嘴唇合拢`;
+        return `画外传来${who}的声音，${spoken}："${line.text}"`;
+      return `${who}嘴唇随字张合，${spoken}："${line.text}"。说完嘴唇合拢`;
     });
     const speakers = new Set(
       speech
@@ -218,7 +225,7 @@ function directedText(
       `分镜${i + 1}：${seconds[i] ? `${seconds[i]}秒：` : ""}${[
         shot.size,
         shot.lens,
-        shot.position,
+        eyelinePosition(shot, lead && museSpeaker(shot, lead)),
         shot.composition,
         shot.movement,
         shot.light,
@@ -227,6 +234,7 @@ function directedText(
         .filter(Boolean)
         .join("，")}`,
       before,
+      eyeline(shot).text,
       action,
       ...voices,
       quiet.length && `${quiet.join("、")}嘴唇紧闭不说话`,

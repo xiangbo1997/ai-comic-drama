@@ -9,6 +9,7 @@ import { fishVoiceReference, VOLCANO_NARRATOR_VOICE_ID } from "./tts-voice";
 import {
   currentVoiceId,
   findCatalogVoice,
+  VOICE_AGE_LABELS,
   VOICE_CATALOG,
   voiceAge,
   voiceGender,
@@ -72,6 +73,34 @@ export function castingFromText(name: string, details: readonly string[] = []) {
           ? "中年"
           : undefined,
   };
+}
+
+/**
+ * 写进视频提示词的声音要求，如“老年女声”。年龄段写不明确时不写，
+ * 避免模型按错误的年龄配音。
+ */
+export function voiceDescription(
+  name: string,
+  { description = "", gender }: { description?: string; gender?: string } = {}
+): string | undefined {
+  // 资料开头写的是本人，后文可能提到别人的年龄和性别。
+  const opening = description
+    .trim()
+    .split(/[。；\n]/u)[0]
+    .slice(0, 40);
+  const cast = castingFromText(name, [`${name}：${opening}`]);
+  const age = voiceAge(cast.age) ?? voiceAge(opening);
+  if (!age) return;
+  const woman = /女性|女人|女孩|少女|老太|老妇/u.test(opening);
+  const man = /男性|男人|男孩|少年|老头|老汉/u.test(opening);
+  const sex =
+    voiceGender(gender) ??
+    voiceGender(cast.gender) ??
+    (woman === man ? undefined : woman ? "female" : "male");
+  return (
+    VOICE_AGE_LABELS[age] +
+    (sex ? (sex === "female" ? "女声" : "男声") : "的声音")
+  );
 }
 
 /**

@@ -12,6 +12,7 @@
  */
 
 import { z } from "zod";
+import { normalizeScreenSide } from "@/lib/timed-storyboard-direction";
 import { CAMERA_MOVEMENTS } from "@/lib/prompts";
 import { HOOK_TYPES } from "@/types/series-bible";
 
@@ -81,7 +82,10 @@ export const CharacterOutfitsSchema = z
  * 不因它让整镜结构校验失败——站位是增强项，缺了不该阻断解析。
  */
 export const ScreenSideSchema = z
-  .record(z.string(), z.enum(["left", "right", "center"]))
+  .record(
+    z.string(),
+    z.preprocess(normalizeScreenSide, z.enum(["left", "right", "center"]))
+  )
   .optional()
   .transform((rec) => {
     if (!rec) return undefined;

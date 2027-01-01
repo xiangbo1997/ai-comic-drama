@@ -194,7 +194,9 @@ describe("导入即梦画布前的核对", () => {
     expect(clip.issues.filter((i) => i.level === "block")).toEqual([]);
     expect(clip.prompt).not.toContain("Muse");
     expect(clip.prompt.split("你签字吧。")).toHaveLength(2);
-    expect(clip.prompt).toContain('{{周建国}}嘴唇随字张合，说："你签字吧。"');
+    expect(clip.prompt).toContain(
+      '{{周建国}}嘴唇随字张合，用普通话说："你签字吧。"'
+    );
     expect(clip.prompt).toContain("{{王秀莲}}嘴唇紧闭不说话");
     expect(clip.prompt).toContain("分镜1：5秒：");
     // 镜头没有勾选的图片不送

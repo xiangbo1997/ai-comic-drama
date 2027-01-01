@@ -3,6 +3,18 @@ import { dialogueLineSchema } from "./dialogue-contract";
 
 const detail = (max = 200) => z.string().trim().min(1).max(max);
 const name = detail(100);
+/** 模型常把画面侧写成“画左”“画右前景”，只认含义明确的写法，其他仍报错。 */
+export const normalizeScreenSide = (value: unknown) => {
+  if (typeof value !== "string") return value;
+  const sides = [
+    ["left", /画面?左|^左侧?$/u],
+    ["right", /画面?右|^右侧?$/u],
+    ["center", /画面?(?:正中|中)|^(?:正中|中间|居中|中央)$/u],
+    ["out", /画外|^不在画面/u],
+  ] as const;
+  const found = sides.filter(([, pattern]) => pattern.test(value.trim()));
+  return found.length === 1 ? found[0][0] : value;
+};
 const characterState = z.object({
   movementReason: detail().optional(),
   // 新版状态可分别记录演员自身左右手，缺失表示待核，空数组表示有明确空手证据。
@@ -10,7 +22,9 @@ const characterState = z.object({
   rightHand: z.union([detail(300), z.array(detail(160)).max(50)]).optional(),
   characterId: detail(160).optional(),
   anchorId: detail(160).optional(),
-  screenSide: z.enum(["left", "center", "right", "out"]).optional(),
+  screenSide: z
+    .preprocess(normalizeScreenSide, z.enum(["left", "center", "right", "out"]))
+    .optional(),
   costumeId: detail(160).optional(),
   // 人物身份参考和同场服装参考分开登记，均为素材版本 ID。
   identityReferenceIds: z.array(detail(160)).max(20).optional(),

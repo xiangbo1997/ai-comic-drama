@@ -15,6 +15,12 @@ import {
   readPrivateAssetImage,
   savePrivateAssetImage,
 } from "./assets/private-media";
+import { eyeline, eyelinePosition, faceText } from "@/lib/eyeline";
+import {
+  eyelinePrompt,
+  museShotLines,
+  museSpeaker,
+} from "@/lib/muse-task-planner";
 import type { resolveVideoBoardImage } from "./video-board-media";
 import { prisma } from "@/lib/prisma";
 import type { AIServiceConfig } from "@/types/ai";
@@ -28,6 +34,24 @@ export type StartFrame = {
   check?: "passed" | "failed" | "uncertain";
 };
 type Image = Awaited<ReturnType<typeof resolveVideoBoardImage>>;
+const SIDES = { left: "画左", right: "画右", center: "画中", out: "画外" };
+/** 先写清谁看着谁，再写机位。对视时“正面、居中”会让人物正对镜头，不照搬。 */
+function framing(shot: NonNullable<VideoBoardCard["direction"]>["shots"][0]) {
+  const { start: text, facing } = eyeline(shot);
+  const line = museShotLines(shot, "").find((l) => l.delivery === "onscreen");
+  const camera = [
+    shot.size,
+    eyelinePosition(shot, line && museSpeaker(shot, line)),
+    shot.lens,
+    facing && /居中/u.test(shot.composition ?? "")
+      ? undefined
+      : shot.composition,
+    shot.light,
+  ]
+    .filter(Boolean)
+    .join("，");
+  return [text && text + "。", camera].filter(Boolean).join("\n");
+}
 export function compileStartFrame(
   card: VideoBoardCard,
   refs: VideoBoardReference[],
@@ -75,9 +99,11 @@ export function compileStartFrame(
       .map((r, i) => `图${i + 1} ${r.name}（${r.purpose ?? "外观"}）`)
       .join("，"),
     "仅以下人物入画：" + (shot.continuityPlan.visible.join("、") || "无人"),
-    [shot.size, shot.position, shot.lens, shot.composition, shot.light]
-      .filter(Boolean)
-      .join("，"),
+    eyelinePrompt(card)
+      ? framing(shot)
+      : [shot.size, shot.position, shot.lens, shot.composition, shot.light]
+          .filter(Boolean)
+          .join("，"),
     "入镜：" +
       JSON.stringify({
         background: shot.stateBefore.background,
@@ -85,8 +111,9 @@ export function compileStartFrame(
         people: shot.stateBefore.characters.map((a) => [
           a.name,
           a.position,
-          a.facing,
-          a.gaze,
+          ...(eyelinePrompt(card)
+            ? [a.screenSide && SIDES[a.screenSide], faceText(a.facing)]
+            : [a.facing, a.gaze]),
           a.pose,
         ]),
         props: shot.stateBefore.props.map((p) => [
@@ -193,7 +220,7 @@ export async function generateStartFrame(input: {
               入镜状态: card.direction?.shots[0].stateBefore,
               本镜必看: input.intent?.visible,
               验收条件: input.intent?.test,
-              要求: "只依据画面核对人物、关键物和布局是否支持该动作，起始时人物还未完成动作。",
+              要求: "只依据画面核对人物、关键物和布局是否支持该动作，起始时人物还未完成动作。placement 包括左右站位、朝向和视线，应看着对方的人却看镜头时为 false。",
             }),
             images: [...images, { bytes, mimeType: image.mimeType }].map(
               (i) => ({

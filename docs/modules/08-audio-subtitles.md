@@ -37,7 +37,7 @@
 
 ## Muse 声音样本
 
-角色的音色合成约 11 秒的普通话样本，作为 Muse 出片时的嗓音参考，入口和规则见 [06](06-video-board.md)。代码在 `services/muse-voice-samples.ts`，真实效果还没验证。
+角色的音色合成约 11 秒的普通话样本，作为 Muse 出片时的嗓音参考，入口和规则见 [06](06-video-board.md)。代码在 `services/muse-voice-samples.ts`，2027-01-01 试拍没有看出成片嗓音靠近样本，声音要统一时用后期配音。
 
 ## 字幕
 

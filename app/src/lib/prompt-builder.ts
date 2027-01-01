@@ -106,7 +106,9 @@ export function buildScreenSidePhrases(
   if (phrases.length === 0) return null;
   // 多人对话才需要强调轴线一致性；单人只给位置不加轴线说明
   const axisNote =
-    phrases.length >= 2 ? ", consistent 180-degree axis, eyelines matched" : "";
+    phrases.length >= 2
+      ? ", consistent 180-degree axis, eyelines matched, looking at each other, not at the camera"
+      : "";
   return `${phrases.join(", ")}${axisNote}`;
 }
 

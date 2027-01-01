@@ -81,7 +81,7 @@ export function museDirections(
   )
     throw Error("首尾引导需要两张不同的图片，请先指定起画图和结束图。");
   const notes: string[] = [];
-  const natural = card.generationPlan?.promptVersion === 3;
+  const natural = (card.generationPlan?.promptVersion ?? 0) >= 3;
   if (muse.endImageId)
     notes.push("从 @Image1 起画，向 @Image2 的收尾构图自然过渡。");
   const roles = new Set<string>();
