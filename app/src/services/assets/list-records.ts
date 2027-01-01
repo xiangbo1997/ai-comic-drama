@@ -1,0 +1,173 @@
+import type { EpisodeList } from "@/lib/assets/episode-list";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { stableHash } from "@/lib/stable-hash";
+import { voiceFamilyOf } from "@/lib/tts-voice";
+import {
+  assignVoices,
+  castingFromText,
+  voiceDisplayName,
+} from "@/lib/voice-casting";
+import type { AssetKind } from "@/lib/assets/types";
+import { readAssetVoice } from "@/lib/assets/voice";
+import { createAssetRecord } from "./store";
+
+type Listed = EpisodeList["items"][number];
+/** 人物小传和场景说明写在这些前期资料里。 */
+export const PROFILE_KINDS = ["idea", "plan", "skeleton"];
+
+const about = (profile: string, name: string) =>
+  profile
+    .split(/[\n。]/u)
+    .map((line) => line.replace(/^[#\-*\s]+/u, "").trim())
+    .filter((line) => line.includes(name) && line.length >= 6)
+    .slice(0, 4);
+
+/** 小传写成“沈桂兰，六十多岁”时，改成能认出性别年龄的写法。 */
+function ownLine(name: string, profile: string) {
+  const line = about(profile, name)[0] ?? "";
+  const rest = line.slice(line.indexOf(name) + name.length);
+  return rest ? `${name}：${rest.replace(/^[：:，,\s（(]+/u, "")}` : "";
+}
+
+/**
+ * 清单里要出图、还没有档案的，按原文建档。页面和创作 Agent 共用。
+ * 重复执行沿用同一份，返回每一项的档案编号。
+ */
+export async function openListRecords(
+  userId: string,
+  {
+    workspaceId,
+    episode,
+    runId,
+    profile,
+    items,
+  }: {
+    workspaceId: string;
+    episode: number;
+    runId?: string;
+    /** 前期资料的全文。 */
+    profile: string;
+    items: Listed[];
+  }
+) {
+  const ids = new Map<string, string>();
+  const fresh: Listed[] = [];
+  for (const entry of items)
+    if (entry.assetId) ids.set(entry.id, entry.assetId);
+    else fresh.push(entry);
+  const key = (entry: Listed) =>
+    `episode-item:${workspaceId}:${stableHash(entry.id)}`;
+  for (const entry of fresh) {
+    // 小传和场景说明比单句台词更适合用来出图。
+    const description = [
+      ...new Set([
+        ...about(profile, entry.name),
+        ...entry.appearances.map(({ quote }) => quote.trim()),
+        entry.reason,
+      ]),
+    ]
+      .filter(Boolean)
+      .join("。")
+      .slice(0, 900);
+    // 删掉过的档案不再复活，另建一份。
+    const removed = await prisma.libraryAsset.count({
+      where: {
+        userId,
+        operationId: { startsWith: key(entry) },
+        deletedAt: { not: null },
+      },
+    });
+    const operationId = key(entry) + (removed ? `:${removed}` : "");
+    const id = await prisma
+      .$transaction((tx) =>
+        createAssetRecord(tx, userId, {
+          kind: entry.kind as AssetKind,
+          name: entry.name,
+          operationId,
+          definition: { displayText: description, description },
+          source: {
+            kind: runId ? "creation_agent" : "episode_list",
+            ...(runId && { runId }),
+            workspaceId,
+            episode,
+            listed: entry.id,
+            ...(entry.appearances[0] && { quote: entry.appearances[0].quote }),
+          },
+        })
+      )
+      .catch(async (cause) => {
+        // 之前已按旧文字建过同一项，沿用原档案。
+        if (
+          !(cause instanceof Error) ||
+          !cause.message.includes("同一操作标识")
+        )
+          throw cause;
+        const prior = await prisma.libraryAsset.findFirst({
+          where: { userId, operationId },
+          select: { id: true },
+        });
+        if (!prior) throw cause;
+        return prior.id;
+      });
+    ids.set(entry.id, id);
+  }
+  await castVoices(
+    userId,
+    workspaceId,
+    profile,
+    fresh.flatMap((entry) =>
+      entry.kind === "character" ? [ids.get(entry.id)!] : []
+    )
+  );
+  return ids;
+}
+
+/** 新角色配一个这部作品里没人用的声音。作者选过的不动。 */
+async function castVoices(
+  userId: string,
+  workspaceId: string,
+  profile: string,
+  fresh: string[]
+) {
+  if (!fresh.length) return;
+  const cast = await prisma.libraryAsset.findMany({
+    where: {
+      userId,
+      kind: "character",
+      deletedAt: null,
+      OR: [
+        { id: { in: fresh } },
+        {
+          revisions: {
+            some: { source: { path: ["workspaceId"], equals: workspaceId } },
+          },
+        },
+      ],
+    },
+    select: { id: true, name: true, voice: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const voices = assignVoices(
+    cast.map(({ id, name, voice }) => ({
+      id,
+      ...castingFromText(name, [ownLine(name, profile), profile]),
+      voiceId: readAssetVoice(voice)?.voiceId,
+    }))
+  );
+  for (const { id, voice } of cast) {
+    const voiceId = voices.get(id);
+    if (!voiceId || voice || !fresh.includes(id)) continue;
+    await prisma.libraryAsset.updateMany({
+      where: { id, userId, voice: { equals: Prisma.AnyNull } },
+      data: {
+        voice: {
+          voiceId,
+          voiceProvider: voiceFamilyOf(voiceId),
+          voiceName: voiceDisplayName(voiceId) ?? "",
+          voiceDirection: "",
+        },
+      },
+    });
+  }
+}

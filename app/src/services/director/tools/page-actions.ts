@@ -138,3 +138,20 @@ export const storyboardActionInputs = {
     })
     .strict(),
 };
+
+const asset = { episode: episode.optional(), name: text.max(120) };
+export const assetsActionInputs = {
+  check_assets: z.object({ episode: episode.optional() }).strict(),
+  edit_asset: z.object({ ...asset, change: text.max(1000) }).strict(),
+  choose_asset_image: z
+    .object({ ...asset, number: z.number().int().min(1).max(20).optional() })
+    .strict(),
+  set_asset_voice: z.object({ ...asset, voice: text.max(120) }).strict(),
+  open_assets_tool: z
+    .object({
+      episode: episode.optional(),
+      name: text.max(120).optional(),
+      tool: z.enum(["episode", "all", "upload", "looks", "sets", "import"]),
+    })
+    .strict(),
+};

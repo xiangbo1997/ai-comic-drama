@@ -24,3 +24,27 @@ export function assetLibraryHref(
   }
   return `/assets/${slug}${params.size ? `?${params}` : ""}`;
 }
+
+export const ASSET_KIND_NAMES: Record<AssetKind, string> = {
+  character: "角色",
+  location: "场景",
+  prop: "道具",
+};
+
+/** 素材页的地址。带上作品和集数，过去不用重新选。 */
+export function assetsHref(
+  options: {
+    work?: string;
+    episode?: number | string;
+    tab?: "all";
+    kind?: AssetKind;
+    tool?: "sets" | "import";
+    assetId?: string;
+    q?: string;
+  } = {}
+) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(options))
+    if (value) params.set(key, String(value));
+  return `/assets${params.size ? `?${params}` : ""}`;
+}

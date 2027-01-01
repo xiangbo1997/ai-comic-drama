@@ -23,7 +23,7 @@ import type { StageStopCode } from "@/lib/stage-stop";
 import { getSystemConfigs, getVideoTierCosts } from "@/lib/system-config";
 import { stableHash } from "@/lib/stable-hash";
 import { defaultAssetImageModel } from "../assets/generation";
-import { createAssetRecord } from "../assets/store";
+import { openListRecords, PROFILE_KINDS } from "../assets/list-records";
 import { performCreationCommand } from "../creation-conversation-production";
 import { getVideoModelCapability } from "../ai/video-capabilities";
 import { completeCreationText } from "../creation-model-budget";
@@ -325,53 +325,6 @@ const halt = (
     `第 ${source.episode} 集${text}已完成的图片和片段都保留。`,
     first
   );
-
-/** 清单里要出图、还没有档案的，按原文建档。重复执行沿用同一份。 */
-async function openRecords(
-  item: Claimed,
-  run: CreationRun,
-  draft: WritingSnapshot,
-  source: EpisodeSource,
-  items: Listed[]
-) {
-  const profile = draft.artifacts
-    .filter((a) => ["idea", "plan", "skeleton"].includes(a.kind) && !a.stale)
-    .map((a) => a.text)
-    .join("\n");
-  for (const entry of items) {
-    if (entry.assetId) continue;
-    // 人物小传和场景说明写在前期资料里，出图时比单句台词更有用。
-    const about = profile
-      .split(/[\n。]/u)
-      .map((line) => line.replace(/^[#\-*\s]+/u, "").trim())
-      .filter((line) => line.includes(entry.name) && line.length >= 6)
-      .slice(0, 4);
-    const seen = entry.appearances.map((a) => a.quote.trim());
-    const description = [...new Set([...about, ...seen, entry.reason])]
-      .filter(Boolean)
-      .join("。")
-      .slice(0, 900);
-    await prisma.$transaction((tx) =>
-      createAssetRecord(tx, item.userId, {
-        kind: entry.kind as "character" | "location" | "prop",
-        name: entry.name,
-        operationId: "creation:" + run.id + ":list:" + stableHash(entry.id),
-        definition: { displayText: description, description },
-        source: {
-          kind: "creation_agent",
-          runId: run.id,
-          workspaceId: draft.id,
-          episode: source.episode,
-          listed: entry.id,
-        },
-      }).catch((cause) => {
-        // 之前已按旧文字建过同一项，沿用原档案。
-        if (failureText(cause, "").includes("同一操作标识")) return "";
-        throw cause;
-      })
-    );
-  }
-}
 
 const spentLine = (spent: number) =>
   spent ? [`已用 ${spent} 积分，下面的金额包含这部分。`] : [];
@@ -1155,7 +1108,16 @@ async function readyImages(
   let list = await listOf(item.userId, draft.id, source.episode);
   const wanted = () => wantedImages(list);
   if (wanted().some((i) => !i.assetId)) {
-    await openRecords(item, run, draft, source, wanted());
+    await openListRecords(item.userId, {
+      workspaceId: draft.id,
+      episode: source.episode,
+      runId: run.id,
+      profile: draft.artifacts
+        .filter((a) => PROFILE_KINDS.includes(a.kind) && !a.stale)
+        .map((a) => a.text)
+        .join("\n"),
+      items: wanted(),
+    });
     list = await listOf(item.userId, draft.id, source.episode);
   }
   const unmatched = wanted().filter((i) => !i.assetId);

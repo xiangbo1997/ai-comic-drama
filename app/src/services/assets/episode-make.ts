@@ -1,0 +1,192 @@
+import type { EpisodeList } from "@/lib/assets/episode-list";
+import {
+  baseVariant,
+  itemState,
+  needsImage,
+} from "@/lib/assets/episode-progress";
+import type { AssetSnapshot } from "@/lib/assets/types";
+import { VISUAL_STYLES } from "@/lib/screenplay/visual-styles";
+import { prisma } from "@/lib/prisma";
+import { stableHash } from "@/lib/stable-hash";
+import { getSystemConfigs } from "@/lib/system-config";
+import { episodeList } from "./episode-list";
+import { readEpisodeSource } from "./episode-source";
+import { defaultAssetImageModel, queueAssetMainImage } from "./generation";
+import { openListRecords, PROFILE_KINDS } from "./list-records";
+import {
+  assetCandidateHash,
+  AssetStoreError,
+  readAsset,
+  readAssetsByIds,
+} from "./store";
+
+export type EpisodeAssets = { list: EpisodeList; assets: AssetSnapshot[] };
+export type ImageQuote = {
+  /** 确认时原样带回。清单、单价或模型变了就对不上，要重新报价。 */
+  token: string;
+  items: { id: string; name: string; redraw: boolean }[];
+  model: string;
+  price: number;
+  total: number;
+  credits: number;
+};
+type Target = { workspaceId: string; episode: number };
+
+/** 这一集的清单，和每一样现有的图。 */
+export async function readEpisodeAssets(
+  userId: string,
+  { workspaceId, episode }: Target
+): Promise<EpisodeAssets> {
+  const source = await readEpisodeSource(userId, workspaceId, episode);
+  const list = await episodeList(userId, source);
+  const ids = list.items.flatMap(({ assetId }) => assetId ?? []);
+  const { items } = await readAssetsByIds(userId, undefined, ids);
+  return { list, assets: items };
+}
+
+async function prepare(
+  userId: string,
+  target: Target,
+  only: string[] | undefined
+) {
+  const { list, assets } = await readEpisodeAssets(userId, target);
+  if (list.status !== "ready")
+    throw new AssetStoreError("先找出这一集要准备的，再出图。", 409);
+  const byId = new Map(assets.map((asset) => [asset.id, asset]));
+  const picked = list.items.filter((item) => {
+    if (only ? !only.includes(item.id) : !needsImage(item)) return false;
+    const state = itemState(byId.get(item.assetId ?? ""));
+    // 正在出图和结果没返回的不重复提交，避免花两次钱。
+    return only
+      ? !["drawing", "unknown"].includes(state)
+      : ["missing", "failed"].includes(state);
+  });
+  if (!picked.length)
+    throw new AssetStoreError(
+      only ? "这一样正在出图，等它出来再说。" : "这一集不缺图。",
+      409
+    );
+  const [{ configId, config }, { COST_IMAGE_NORMAL: price }, work, user] =
+    await Promise.all([
+      defaultAssetImageModel(userId),
+      getSystemConfigs(),
+      prisma.writingWorkspace.findFirstOrThrow({
+        where: { id: target.workspaceId, userId },
+        select: { settings: true, operationId: true },
+      }),
+      prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { credits: true },
+      }),
+    ]);
+  const { style = "anime" } = work.settings as { style?: string };
+  const hashes = new Map(
+    picked.flatMap((item) => {
+      const asset = byId.get(item.assetId ?? "");
+      const base = baseVariant(asset);
+      return base?.media.some(
+        ({ technicalStatus }) => technicalStatus === "valid"
+      )
+        ? [[item.id, assetCandidateHash(base, base.media)] as const]
+        : [];
+    })
+  );
+  const quote: ImageQuote = {
+    token: stableHash([
+      list.source,
+      picked.map((item) => [
+        item.id,
+        byId.get(item.assetId ?? "")?.version ?? 0,
+        hashes.get(item.id) ?? "",
+      ]),
+      configId,
+      config.model,
+      price,
+    ]),
+    items: picked.map(({ id, name }) => ({ id, name, redraw: hashes.has(id) })),
+    model: config.model,
+    price,
+    total: picked.length * price,
+    credits: user.credits,
+  };
+  return {
+    list,
+    picked,
+    hashes,
+    quote,
+    configId,
+    style: VISUAL_STYLES.find(({ value }) => value === style)?.label ?? style,
+    runId: work.operationId.startsWith("creation:")
+      ? work.operationId.slice(9)
+      : undefined,
+  };
+}
+
+/** 先报价，不花积分。不指定时给所有缺图的报，指定时可以重画。 */
+export const quoteEpisodeImages = async (
+  userId: string,
+  target: Target,
+  only?: string[]
+) => (await prepare(userId, target, only)).quote;
+
+/** 作者同意报价后出图。建档和出图与创作 Agent 同一条路。 */
+export async function makeEpisodeImages(
+  userId: string,
+  target: Target,
+  input: { token: string; operationId: string; only?: string[] }
+) {
+  const { list, picked, hashes, quote, configId, style, runId } = await prepare(
+    userId,
+    target,
+    input.only
+  );
+  if (quote.token !== input.token)
+    throw new AssetStoreError("清单、价格或模型变了，请重新报价。", 409);
+  if (quote.credits < quote.total)
+    throw new AssetStoreError(
+      `要花 ${quote.total} 积分，现在只有 ${quote.credits} 积分。还没有提交，也没有扣积分。`,
+      402
+    );
+  const profile = await prisma.writingArtifact.findMany({
+    where: {
+      workspaceId: target.workspaceId,
+      kind: { in: PROFILE_KINDS },
+      stale: false,
+      workspace: { userId },
+    },
+    select: { currentRevision: { select: { text: true } } },
+  });
+  const ids = await openListRecords(userId, {
+    ...target,
+    runId,
+    profile: profile
+      .flatMap(({ currentRevision }) => currentRevision?.text ?? [])
+      .join("\n"),
+    items: picked,
+  });
+  const queued: string[] = [];
+  const failures: { name: string; error: string }[] = [];
+  for (const item of picked)
+    try {
+      const asset = await readAsset(userId, ids.get(item.id)!);
+      await queueAssetMainImage(userId, asset.id, {
+        expectedVersion: asset.version,
+        operationId: input.operationId,
+        quote: {
+          configId,
+          model: quote.model,
+          price: quote.price,
+          style,
+          redrawCandidateHash: hashes.get(item.id),
+          ...(item.kind === "character" && { layout: "sheet" as const }),
+        },
+      });
+      queued.push(item.name);
+    } catch (error) {
+      failures.push({
+        name: item.name,
+        error: error instanceof Error ? error.message : "没有提交成功",
+      });
+    }
+  return { queued, failures, episode: list.source.episode };
+}
