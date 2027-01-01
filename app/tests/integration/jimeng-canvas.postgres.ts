@@ -471,6 +471,14 @@ describe("从即梦取回视频", () => {
     expect((await groups())[0].sourcePrompt).not.toContain("他坐下。");
   });
 
+  it("首版导入没有记录画板版本，分镜没改过时照样能取回", async () => {
+    await importAll();
+    await prisma.$executeRaw`UPDATE "JimengCanvasLink" SET steps=steps-'sources'-'videos' WHERE "userId"=${userId}`;
+    select("E01/S01", "v1");
+    expect((await videoOf("a")).video).toBe("done");
+    expect(await groups()).toHaveLength(1);
+  });
+
   it("没点生成、失败和登录失效分开说明，不影响导入状态", async () => {
     await importAll();
     expect((await videoOf("a")).video).toBe("idle");

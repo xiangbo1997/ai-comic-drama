@@ -33,6 +33,7 @@ import {
   record,
   requireOwner,
   savedOf,
+  sourceOf,
   text,
 } from "./import";
 
@@ -112,7 +113,7 @@ async function collect(
 ): Promise<JimengVideoState> {
   const jimengProjectId = loaded.link!.jimengProjectId!;
   const current = loaded.clips.find((clip) => clip.cardId === cardId)!;
-  const source = savedOf(loaded.link).sources[current.key];
+  const source = sourceOf(savedOf(loaded.link), current.key)!;
   const target = ["--project-id", jimengProjectId, "--key", current.key];
   // node get 会顺带查询一次正在生成的任务，不会重新提交。
   const { data } = await jimengCommand(["node", "get", ...target, "--full"]);
@@ -230,7 +231,7 @@ export async function collectJimengVideo(
   if (
     !clip ||
     !loaded.link?.jimengProjectId ||
-    !savedOf(loaded.link).sources[clip.key]
+    !sourceOf(savedOf(loaded.link), clip.key)
   )
     throw new WritingHttpError("这一段还没有导入即梦画布。", 409);
   const claimed = await prisma.jimengCanvasLink.updateMany({

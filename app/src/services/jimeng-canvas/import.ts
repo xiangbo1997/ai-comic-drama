@@ -67,6 +67,15 @@ export const savedOf = (link?: { steps: unknown } | null): Saved => ({
   ...emptySaved(),
   ...((link?.steps as Partial<Saved>) ?? {}),
 });
+/** 片段来自哪一版画板。首版导入没记版本，只有当时的内容哈希，分镜没改过时照样能取回。 */
+export const sourceOf = (
+  saved: Saved,
+  key: string
+): Saved["sources"][string] | undefined =>
+  saved.sources[key] ??
+  (saved.done[`clip:${key}`]
+    ? { version: 0, hash: saved.done[`clip:${key}`] }
+    : undefined);
 const asJson = (value: Saved) => value as unknown as Prisma.InputJsonValue;
 
 export const jimengCommand = (
@@ -515,7 +524,7 @@ function view(
   loaded: Loaded,
   progress?: JimengImportProgress
 ): JimengCanvasCheck {
-  const { sources, videos } = savedOf(loaded.link);
+  const saved = savedOf(loaded.link);
   return {
     available: true,
     version: loaded.board.version,
@@ -528,7 +537,9 @@ function view(
       references: clip.references.length,
       issues: clip.issues,
       ...(loaded.link?.jimengProjectId &&
-        sources[clip.key] && { video: videos[clip.cardId] ?? "unchecked" }),
+        sourceOf(saved, clip.key) && {
+          video: saved.videos[clip.cardId] ?? "unchecked",
+        }),
     })),
     ...(progress && { progress }),
   };
