@@ -349,6 +349,8 @@ export type EpisodeRow = Pick<WorkState, "episode" | "stage"> & {
   /** 还缺几张参考图。 */
   missing?: number;
   film?: { url?: string; changed: boolean };
+  /** 已经开拍时，片段在哪看。 */
+  video?: string;
 };
 
 export type AgentWritingNotice = {
@@ -399,6 +401,8 @@ export type AgentWritingNotice = {
   episodes?: EpisodeRow[];
   /** 已经交代了要做到哪，正在做或等作者处理。 */
   making?: boolean;
+  /** 先给 options 里的按钮，改写正文的 request 放在后面。 */
+  optionsFirst?: boolean;
   askAgain?: AgentWritingRequest;
   selection?: string;
   issues?: { label: string; message: string; suggestion?: string }[];

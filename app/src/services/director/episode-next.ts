@@ -41,6 +41,8 @@ export type EpisodeProgress = {
   href?: string;
   /** 合成好的成片。changed 表示之后又改过剪辑。 */
   film?: { url?: string; changed: boolean };
+  /** 已经开拍时，片段在哪看。 */
+  video?: string;
 };
 
 export const scriptUsable = (draft: WritingSnapshot, revisionId: string) =>
@@ -93,11 +95,16 @@ export async function episodeProgress(
       // 作者在视频页、剪辑页自己做的也算（文档 F0.12）。
       const video = videos.get(board);
       const projectId = mine[0]?.projectId ?? video?.projectId;
+      const shot = projectId &&
+        (mine.length || video?.started) && {
+          video: "/video-generation/" + encodeURIComponent(projectId),
+        };
       const done = {
         ...base,
+        ...shot,
         stage: "done" as const,
         ...(projectId && {
-          href: "/video-edit/" + encodeURIComponent(projectId),
+          href: `/video-edit/${encodeURIComponent(projectId)}?view=film`,
         }),
         ...(video?.film && { film: video.film }),
       };
@@ -112,12 +119,8 @@ export async function episodeProgress(
         )
       )
         return done;
-      if (projectId && (mine.length || video?.started))
-        return {
-          ...base,
-          stage: "shooting",
-          href: "/video-generation/" + encodeURIComponent(projectId),
-        };
+      if (shot)
+        return { ...base, ...shot, stage: "shooting", href: shot.video };
       const list = await listOf(userId, draft.id, episode).catch(
         () => undefined
       );
@@ -380,14 +383,12 @@ export function storyboardNotice(
   };
 }
 
-/** 多集作品的“各集进度”，没写的集也列出来（文档 F0.12）。 */
+/** “各集进度”，没写的集也列出来（文档 F0.12）。 */
 export function episodeRows(
   progress: EpisodeProgress[],
   draft: Pick<WritingSnapshot, "id" | "units">
 ): AgentWritingNotice["episodes"] {
-  const units = draft.units.filter((u) => u.unitType === "episode");
-  if (units.length < 2) return;
-  return units.map(({ key, order, title }) => {
+  return draft.units.map(({ key, order, title }) => {
     const now = progress.find((e) => e.episode === order);
     const stage = now?.stage ?? "script";
     return {
@@ -401,6 +402,7 @@ export function episodeRows(
           : now!.href!,
       ...(now?.missing?.length && { missing: now.missing.length }),
       ...(now?.film && { film: now.film }),
+      ...(now?.video && { video: now.video }),
     };
   });
 }

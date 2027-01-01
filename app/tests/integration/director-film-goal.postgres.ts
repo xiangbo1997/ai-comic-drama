@@ -827,7 +827,8 @@ it("F-42 出图后换手到页面自己拍，确认完由目标接着合成，�
     )[0];
   expect(await progress()).toMatchObject({
     stage: "done",
-    href: "/video-edit/" + projectId,
+    href: `/video-edit/${projectId}?view=film`,
+    video: "/video-generation/" + projectId,
     film: { url: expect.any(String), changed: false },
   });
   await prisma.videoEditTimeline.update({

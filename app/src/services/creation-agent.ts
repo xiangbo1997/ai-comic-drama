@@ -304,6 +304,7 @@ export async function readCreationRun(userId: string, id?: string) {
   const input = inputOf(task);
   if (input.userId !== userId) return null;
   const run = view(task);
+  if (input.linkedWorkspace) run.linked = true;
   // 选题建立的需求稿与对话入库的正文共用正式工作区。版本、完成数只能从当前工作区恢复。
   if (
     run.writingWorkspaceId &&

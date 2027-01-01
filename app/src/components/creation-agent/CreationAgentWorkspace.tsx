@@ -15,6 +15,7 @@ import type { GuideIntent } from "@/lib/director-guide";
 import { DirectorDelivery } from "./DirectorDelivery";
 import { MusePerformance } from "./MusePerformance";
 import { ClipLimit } from "./ClipLimit";
+import { STYLE_PACK_OPTIONS } from "@/lib/prompts/style-packs";
 import { clipAnswer, type ClipSelection } from "@/lib/segment-planning";
 import { creationStepLink } from "@/lib/screenplay/creation-requirements";
 import { DirectorPanel } from "@/components/project-assistant/DirectorPanel";
@@ -23,7 +24,7 @@ import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
 import { takeStart } from "@/lib/home-idea";
 import { readthrough } from "@/lib/screenplay/readthrough";
 import { workSteps, type WorkStep } from "@/lib/work-progress";
-import { EpisodeList } from "./EpisodeList";
+import { EpisodeList, EpisodeMade } from "./EpisodeList";
 import { WorkProgress } from "./WorkProgress";
 import {
   prepareVideoMessage,
@@ -1195,7 +1196,9 @@ function AccountWorkspace({
             </h1>
             {run && (
               <p className="mt-1 text-xs text-zinc-400">
-                {run.brief.aspectRatio} · {run.brief.style}
+                {run.brief.aspectRatio === "16:9" ? "横屏" : "竖屏"} ·{" "}
+                {STYLE_PACK_OPTIONS.find((o) => o.value === run.brief.style)
+                  ?.label ?? run.brief.style}
               </p>
             )}
           </div>
@@ -1379,20 +1382,23 @@ function AccountWorkspace({
               />
             )}
             {!open && nextStep}
-            {notice?.episodes && !series && !batches && (
-              <EpisodeList
-                key={"episodes:" + run?.id}
-                episodes={notice.episodes}
-                busy={!!notice.making}
-                disabled={
-                  sending || pending || !!readError || !canHandleWriting
-                }
-                say={(text) => {
-                  openChat();
-                  void send(text);
-                }}
-              />
-            )}
+            {notice?.episodes &&
+              notice.episodes.length > 1 &&
+              !series &&
+              !batches && (
+                <EpisodeList
+                  key={"episodes:" + run?.id}
+                  episodes={notice.episodes}
+                  busy={!!notice.making}
+                  disabled={
+                    sending || pending || !!readError || !canHandleWriting
+                  }
+                  say={(text) => {
+                    openChat();
+                    void send(text);
+                  }}
+                />
+              )}
           </div>
         )}
         <div role="region" aria-label="创作画布" className="p-4 pb-24 sm:p-6">
@@ -1401,8 +1407,13 @@ function AccountWorkspace({
               {stages.map(({ type, label, icon: Icon }, index) => {
                 const { state, note } = steps[index];
                 const list = visibleNodes.filter((node) => node.type === type);
+                // 在视频页、剪辑页做的，也能从这里看和下载。
+                const made = (notice?.episodes ?? []).filter((e) =>
+                  type === "video" ? e.video : type === "export" && e.film
+                );
                 const empty =
                   !list.length &&
+                  !made.length &&
                   !(type === "asset" && savedAssets.length) &&
                   !(type === "script" && scriptHref);
                 return (
@@ -1446,6 +1457,10 @@ function AccountWorkspace({
                         <ExternalLink size={12} aria-hidden />
                       </a>
                     )}
+                    {!list.length &&
+                      made.map((row) => (
+                        <EpisodeMade key={row.episode} row={row} type={type} />
+                      ))}
                     {type === "asset" && savedAssets.length > 0 && (
                       <div className="my-3 space-y-2 text-xs leading-5 text-zinc-300">
                         <p role="status">
@@ -1623,17 +1638,23 @@ function AccountWorkspace({
       </div>
 
       {!open && (
-        <Button
-          className={`fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 z-40 h-11 md:left-auto ${nextStep ? "border border-sky-700 bg-[#1b2532] text-sky-100 hover:bg-[#243246]" : "bg-sky-300 text-[#101820] hover:bg-sky-200"}`}
-          onClick={() => {
-            if (seriesDetails.current) seriesDetails.current.open = false;
-            setOpen(true);
-            setFocusRequest((value) => value + 1);
-          }}
-        >
-          <MessageSquare size={17} />与 Agent 对话
-          {pending ? " · 处理中" : notice?.request ? " · " + notice.title : ""}
-        </Button>
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-800 bg-[#101318] px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:inset-x-auto md:right-4 md:bottom-4 md:border-0 md:bg-transparent md:p-0">
+          <Button
+            className={`h-11 w-full ${nextStep ? "border border-sky-700 bg-[#1b2532] text-sky-100 hover:bg-[#243246]" : "bg-sky-300 text-[#101820] hover:bg-sky-200"}`}
+            onClick={() => {
+              if (seriesDetails.current) seriesDetails.current.open = false;
+              setOpen(true);
+              setFocusRequest((value) => value + 1);
+            }}
+          >
+            <MessageSquare size={17} />与 Agent 对话
+            {pending
+              ? " · 处理中"
+              : notice?.request
+                ? " · " + notice.title
+                : ""}
+          </Button>
+        </div>
       )}
 
       {open && (
@@ -3022,14 +3043,26 @@ function WritingNoticeCard({
   choose?: () => void;
   submit: (request: AgentWritingRequest) => void;
 }) {
-  const { request: action, issues, selection, changes } = notice;
+  const { issues, selection, changes } = notice;
+  const action = notice.optionsFirst ? undefined : notice.request;
   const waiting = !!action && busy === writingRequestMessages[action.action];
   const reasking = busy === writingRequestMessages.ask;
   const [expanded, setExpanded] = useState(false);
   const nextStepId = useId();
   const details = !!(issues?.length || changes?.length || selection);
   // 没有专用操作时，第一项就是推荐的主按钮。
-  const options = notice.options ?? [];
+  const options = [
+    ...(notice.options ?? []),
+    ...(notice.optionsFirst && notice.request
+      ? [
+          {
+            label: "让 Agent 接着改写",
+            hint: "会按故事需求改写正文，文字模型可能计费。",
+            request: notice.request,
+          },
+        ]
+      : []),
+  ];
   return (
     <section
       ref={panelRef}

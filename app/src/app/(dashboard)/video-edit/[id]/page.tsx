@@ -1,6 +1,8 @@
 import { EditStudio } from "@/components/video-edit/EditStudio";
 
-type Query = Partial<Record<"clip" | "scene" | "tool", string | string[]>>;
+type Query = Partial<
+  Record<"clip" | "scene" | "tool" | "view", string | string[]>
+>;
 const one = (value?: string | string[]) =>
   typeof value === "string" ? value : undefined;
 
@@ -11,7 +13,7 @@ export default async function EditPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<Query>;
 }) {
-  const [{ id }, { clip, scene, tool }] = await Promise.all([
+  const [{ id }, { clip, scene, tool, view }] = await Promise.all([
     params,
     searchParams,
   ]);
@@ -22,6 +24,7 @@ export default async function EditPage({
       initialClip={Number(one(clip)) || undefined}
       initialScene={one(scene)}
       initialTool={one(tool)}
+      initialView={one(view) === "film" ? "film" : undefined}
     />
   );
 }

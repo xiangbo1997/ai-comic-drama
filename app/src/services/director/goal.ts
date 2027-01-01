@@ -70,6 +70,7 @@ import {
 import { currentEpisode, episodeProgress, scriptUsable } from "./episode-next";
 import { triedEnough } from "./writing-continue";
 import { imagesMade } from "./asset-images";
+import { episodeVideos } from "./episode-film";
 import { productionSnapshot } from "./state";
 import { revokeDeliveryConsent } from "../director-run-store";
 import { REPORT_KIND } from "./script-handoff";
@@ -735,7 +736,7 @@ async function listedSources(item: Claimed, draft: WritingSnapshot) {
       await haltGoal(
         item,
         "list_failed",
-        `第 ${script.episode} 集的素材清单还没整理好，没有出图。剧本和分镜都已保留。${list?.error ?? ""}`,
+        `第 ${script.episode} 集的素材清单还没整理好，所以没能报出价，也没有出图和扣积分。剧本和分镜都已保留。${list?.error ?? ""}`,
         [
           {
             label: "重新整理并报价",
@@ -818,6 +819,8 @@ async function makeFilm(
     }。可以在每集的制作进度里观看和下载，发布前请再核对一遍片头和字幕。`,
     ...(item.goal.notes ?? []),
   ].join("\n");
+  const { boardId } = sources.at(-1)!;
+  const made = (await episodeVideos(item.userId, [boardId])).get(boardId);
   await changeGoal(item, async (cp, goal, db) => {
     delete cp.goal;
     cp.notice = "已做到成片。";
@@ -833,7 +836,12 @@ async function makeFilm(
     await report(db, item, {
       text,
       suggestions: [
-        { label: "查看成片", href: "/video-edit" },
+        {
+          label: "查看成片",
+          href: made
+            ? `/video-edit/${encodeURIComponent(made.projectId)}?view=film`
+            : "/video-edit",
+        },
         ...followUp(goal, draft),
       ],
     });

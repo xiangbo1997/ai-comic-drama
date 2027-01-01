@@ -64,6 +64,8 @@ export type CreationBrief = Omit<
 };
 export type CreationMessage = { role: "user" | "assistant"; content: string };
 export type CreationRun = {
+  /** 作者自己写好的剧本，从剧本页打开到 Agent 创作。 */
+  linked?: boolean;
   clipSec?: number;
   id: string;
   status:

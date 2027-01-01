@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Download } from "lucide-react";
 import { downloadHref } from "@/components/video-edit/FinishedFilm";
 import type { EpisodeRow } from "@/lib/creation-conversation";
+import { stopSpending } from "@/lib/goal-approval";
 import { filmRangeMessage, stepMessage } from "@/lib/episode-steps";
 
 const SHOWN = 6;
@@ -95,6 +96,10 @@ export function EpisodeList({
   const end =
     from &&
     (ends.find((e) => e.episode === picked?.to) ?? ends.at(-1))?.episode;
+  const blocked = episodes.find(
+    (e) => e.episode > (end || 0) && e.stage === "script"
+  );
+  const fixed = starts.length === 1 && ends.length === 1;
   return (
     <section
       aria-label="各集进度"
@@ -104,6 +109,7 @@ export function EpisodeList({
         各集进度
         <span className="text-xs font-normal text-zinc-400">
           共 {episodes.length} 集，做好 {done} 集
+          {!busy && !!todo.length && "。做到成片都先报价，你同意后才扣积分"}
         </span>
       </h2>
       <ul className="mt-1 divide-y divide-zinc-800">
@@ -169,41 +175,61 @@ export function EpisodeList({
           {all ? "收起" : `看全部 ${episodes.length} 集`}
         </button>
       )}
-      {busy && !!todo.length && (
-        <p className="mt-1 border-t border-zinc-800 pt-3 text-xs text-zinc-400">
-          已经在按你交代的做。想换成别的集，先在对话里说“停下”。
-        </p>
+      {busy && (
+        <div className="mt-1 flex flex-wrap items-center gap-2 border-t border-zinc-800 pt-3 text-xs text-zinc-400">
+          <p className="min-w-0 flex-1 basis-36">
+            已经在按你交代的做。想换成别的集，先停下。
+          </p>
+          <button
+            type="button"
+            className={`${button} border border-zinc-600 text-zinc-100 hover:bg-zinc-800`}
+            disabled={disabled}
+            onClick={() => say(stopSpending)}
+          >
+            停下，不再花积分
+          </button>
+        </div>
       )}
       {!busy && !!end && (
         <div className="mt-1 flex flex-wrap items-center gap-2 border-t border-zinc-800 pt-3 text-sm text-zinc-300">
-          <span>连着做</span>
-          <select
-            className={field}
-            aria-label="从第几集"
-            value={from}
-            onChange={(e) =>
-              setPicked({ from: Number(e.target.value), to: end })
-            }
-          >
-            {starts.map((e) => (
-              <option key={e.episode} value={e.episode}>
-                第 {e.episode} 集
-              </option>
-            ))}
-          </select>
-          <span>到</span>
-          <select
-            className={field}
-            aria-label="到第几集"
-            value={end}
-            onChange={(e) => setPicked({ from, to: Number(e.target.value) })}
-          >
-            {ends.map((e) => (
-              <option key={e.episode} value={e.episode}>
-                第 {e.episode} 集
-              </option>
-            ))}
-          </select>
+          {fixed ? (
+            <span>
+              第 {from} 到 {end} 集连着
+            </span>
+          ) : (
+            <>
+              <span>连着做</span>
+              <select
+                className={field}
+                aria-label="从第几集"
+                value={from}
+                onChange={(e) =>
+                  setPicked({ from: Number(e.target.value), to: end })
+                }
+              >
+                {starts.map((e) => (
+                  <option key={e.episode} value={e.episode}>
+                    第 {e.episode} 集
+                  </option>
+                ))}
+              </select>
+              <span>到</span>
+              <select
+                className={field}
+                aria-label="到第几集"
+                value={end}
+                onChange={(e) =>
+                  setPicked({ from, to: Number(e.target.value) })
+                }
+              >
+                {ends.map((e) => (
+                  <option key={e.episode} value={e.episode}>
+                    第 {e.episode} 集
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <button
             type="button"
             className={`${button} border border-sky-700 text-sky-200 hover:bg-sky-950`}
@@ -213,10 +239,48 @@ export function EpisodeList({
             做到成片，先报总价
           </button>
           <p className="basis-full text-xs text-zinc-400">
-            你同意总价和上限以后才扣积分，已经做好的集不会重做。
+            已经做好的集不会重做。
+            {blocked && `第 ${blocked.episode} 集剧本检查好以后，才能一起做。`}
           </p>
         </div>
       )}
     </section>
+  );
+}
+
+/** “视频”“成片”两块里，作者自己在页面上做好的。 */
+export function EpisodeMade({
+  row,
+  type,
+}: {
+  row: EpisodeRow;
+  type: "video" | "export" | (string & {});
+}) {
+  const name = `第 ${row.episode} 集`;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+      <p className="min-w-0 flex-1 basis-32 text-zinc-200">
+        {name}
+        {type === "export" &&
+          (row.film?.changed ? "成片，之后又改过剪辑" : "成片")}
+      </p>
+      <a
+        className={`${button} text-sky-200 hover:underline`}
+        href={type === "video" ? row.video : row.href}
+      >
+        {type === "video" ? "看片段" : "播放"}
+        <span className="sr-only">，{name}</span>
+      </a>
+      {type === "export" && row.film?.url && (
+        <a
+          className={`${button} border border-zinc-600 text-zinc-100 hover:bg-zinc-800`}
+          href={downloadHref(row.film.url)}
+          download
+        >
+          <Download size={15} aria-hidden />
+          下载<span className="sr-only">{name}成片</span>
+        </a>
+      )}
+    </div>
   );
 }

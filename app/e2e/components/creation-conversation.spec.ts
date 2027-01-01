@@ -3962,6 +3962,9 @@ for (const width of [375, 1440])
       list.getByRole("link", { name: "第 1 集，看成片" })
     ).toHaveAttribute("href", "/open/1");
     await expect(list).toContainText("还缺 2 张参考图");
+    await expect(
+      page.getByRole("region", { name: "成片", exact: true })
+    ).toContainText("第 1 集成片，之后又改过剪辑");
     await list.getByRole("button", { name: "看全部 8 集" }).click();
     await expect(list.getByRole("listitem")).toHaveCount(8);
     await expect(
@@ -3997,4 +4000,6 @@ for (const width of [375, 1440])
     await page.reload();
     await expect(list).toContainText("已经在按你交代的做");
     await expect(list.getByRole("button", { name: /做到成片/ })).toHaveCount(0);
+    await list.getByRole("button", { name: "停下，不再花积分" }).click();
+    await expect.poll(() => sent.at(-1)).toBe("先停在这里，不要继续花费");
   });

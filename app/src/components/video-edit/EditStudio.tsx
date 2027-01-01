@@ -93,6 +93,7 @@ export function EditStudio({
   initialClip,
   initialScene,
   initialTool,
+  initialView,
   full = false,
 }: {
   projectId: string;
@@ -100,6 +101,8 @@ export function EditStudio({
   initialClip?: number;
   initialScene?: string;
   initialTool?: string;
+  /** 从“查看成片”进来时直接放成片。 */
+  initialView?: "film";
   /** 在创作 Agent 里打开：要求全部镜头都在，并核对片头信息。 */
   full?: boolean;
 }) {
@@ -124,7 +127,7 @@ export function EditStudio({
   const [past, setPast] = useState<Undo[]>([]);
   const [future, setFuture] = useState<Undo[]>([]);
   /** 看剪辑还是看成片。没选过时，成片是最新的就看成片。 */
-  const [view, setView] = useState<"edit" | "film">();
+  const [view, setView] = useState<"edit" | "film" | undefined>(initialView);
   const [shorten, setShorten] = useState<VideoEditAction>();
   const [uploads, setUploads] = useState<
     { file: File; operationId: string; message: string }[]

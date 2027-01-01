@@ -7742,11 +7742,16 @@ async function withEpisodeStep(
     else
       notice = {
         ...notice,
+        ...(run.linked && {
+          optionsFirst: true,
+          title: "剧本写好了，先检查一遍",
+          text: "检查没有大问题，就接着拆分镜、出参考图、拍视频、合成片。",
+        }),
         options: [
           ...(notice.options ?? []),
           {
-            label: "不改写，直接检查定稿",
-            hint: "检查没有大问题，就可以拆分镜、做成视频。",
+            label: run.linked ? "检查剧本" : "不改写，直接检查定稿",
+            hint: "在剧本页检查和定稿，不改写正文。",
             href: `/screenplays/${encodeURIComponent(draft.id)}?stage=review&unit=${encodeURIComponent(draft.units[0].key)}`,
           },
         ],
@@ -10380,7 +10385,7 @@ async function assetNodes(
             ? "已选主图"
             : mediaId
               ? "候选图待选择"
-              : "资产设定已保存"),
+              : "设定写好了，还没出图"),
       ...(detail && plan && { imageStatus: plan.status }),
       ...(mediaId && {
         image: "/api/asset-media/" + encodeURIComponent(mediaId) + "/content",

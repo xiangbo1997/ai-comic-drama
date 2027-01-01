@@ -2419,7 +2419,9 @@ F0.2 和 F0.3 由 `DIRECTOR_GOALS` 一起控制，不改数据库结构。
 5. 连着做几集时，已经有成片的集直接跳过，不出图、不拍摄，也不算进报价。
 6. 已经交代了要做的集，页面不再给这些按钮，只写怎么停下，避免点错换掉正在做的安排。
 7. 剧本列表的“做成视频”和旧地址 `/screenplays/[id]/series` 都转到这部作品的 Agent 创作。手写的剧本第一次打开时建立关联，以后是同一个会话。Agent 关闭时转到视频页，接着手动做。
-8. 以前按批制作的老作品仍由 `services/creation-series.ts` 推进，进度在更多设置里看。
+8. 作者自己写好的剧本打开后，先给“检查剧本”，改写正文放在第二个按钮。已经拆过分镜的集不再要求检查。
+9. 正在做时有“停下，不再花积分”按钮。作者在视频页、剪辑页做好的片段和成片，也列在“视频”“成片”两块里，能播放和下载。
+10. 以前按批制作的老作品仍由 `services/creation-series.ts` 推进，进度在更多设置里看。
 
 代码位置：进度在 `director/episode-next.ts` 和 `director/episode-film.ts`，连着做几集的说法在 `lib/episode-steps.ts`，页面在 `components/creation-agent/EpisodeList.tsx`。不改数据库，不加配置项。
 

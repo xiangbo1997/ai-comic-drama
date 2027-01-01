@@ -52,6 +52,13 @@ export function FinishedFilm({
       </p>
       {film.videoUrl && (
         <>
+          <a
+            className={`${button} inline-flex min-h-11 items-center`}
+            href={downloadHref(film.videoUrl)}
+            download
+          >
+            下载这个成片
+          </a>
           <video
             src={film.videoUrl}
             aria-label="成片"
@@ -60,13 +67,6 @@ export function FinishedFilm({
             preload="metadata"
             className="max-h-[48dvh] w-full rounded-lg bg-black object-contain lg:max-h-[56dvh]"
           />
-          <a
-            className={`${button} inline-flex min-h-11 items-center`}
-            href={downloadHref(film.videoUrl)}
-            download
-          >
-            下载这个成片
-          </a>
         </>
       )}
       {!!notes.length && (
