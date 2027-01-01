@@ -60,7 +60,7 @@ it("F-21 一句交代后自动拆好两集分镜、更新清单，只交一份�
     through: "storyboard",
     doneWhen: "全部分镜拆好",
   });
-  const turn = await say(p, "剧本可以了，一路做到分镜");
+  const turn = await say(p, "剧本可以了，全部集一路做到分镜");
   expect(turn.receipt?.text).toContain("接下来我会拆好每一集分镜");
   expect(turn.receipt?.clipQuestion).toBeUndefined();
   expect((await p.record())?.goal).toMatchObject({ through: "storyboard" });
@@ -90,6 +90,85 @@ it("F-21 一句交代后自动拆好两集分镜、更新清单，只交一份�
   expect(chat.mock.calls.length).toBe(after);
   expect(calls).toBe(2);
   expect(await p.paid()).toBe(0);
+}, 60_000);
+
+it("F-63 没说连着做时只做第 1 集，做完给出接着做第 2 集的按钮", async () => {
+  const p = await project();
+  judge.mockResolvedValueOnce({
+    mode: "execute",
+    scope: "other",
+    through: "storyboard",
+    doneWhen: "分镜拆好",
+  });
+  const turn = await say(p, "剧本可以了，一路做到分镜");
+  expect(turn.receipt?.text).toContain("我会拆好第 1 集分镜");
+  expect((await p.record())?.goal?.only).toBe(1);
+  const finish = async () => {
+    chat.mockReset().mockImplementation(directScene);
+    await p.tick();
+    await p.tick();
+    chat.mockReset().mockResolvedValue('{"items":[]}');
+    while (await runOneEpisodeList(p.userId));
+    await p.tick();
+  };
+  await finish();
+  expect(await p.boards()).toHaveLength(1);
+  expect((await p.record())?.goal).toBeUndefined();
+  const [report] = await p.reports();
+  expect(report.receipt?.text).toContain("第 1 集已经做到分镜");
+  const next = report.receipt!.suggestions!.at(-1)!;
+  expect(next).toEqual({
+    label: "接着做第 2 集",
+    message: "接着做第 2 集的分镜",
+  });
+  await say(p, "message" in next ? next.message : "");
+  expect((await p.record())?.goal?.only).toBe(2);
+  await finish();
+  expect(await p.boards()).toHaveLength(2);
+  expect(await p.reports()).toHaveLength(2);
+}, 60_000);
+
+it("F-64 第 1 集已通过，第 2 集还在写时也能先做第 1 集", async () => {
+  const p = await project(2, false);
+  const workspace = await prisma.writingWorkspace.update({
+    where: { id: p.workspaceId },
+    data: { status: "running" },
+  });
+  const job = await prisma.writingJob.create({
+    data: {
+      workspaceId: p.workspaceId,
+      userId: p.userId,
+      idempotencyKey: randomUUID(),
+      inputHash: "fixture",
+      action: "revise",
+      artifactKind: "script",
+      unitKey: "e2",
+      status: "PROCESSING",
+      baseVersion: workspace.version,
+      dependenciesHash: "deps",
+      snapshot: {},
+      runEpoch: workspace.runEpoch,
+    },
+  });
+  await prisma.writingWorkspace.update({
+    where: { id: p.workspaceId },
+    data: { activeJobId: job.id },
+  });
+  await say(p, "接着做第 1 集的分镜");
+  chat.mockImplementation(async (messages) => {
+    // 拆分镜途中第 2 集又保存了一版。
+    await prisma.writingWorkspace.update({
+      where: { id: p.workspaceId },
+      data: { version: { increment: 1 } },
+    });
+    return directScene(messages);
+  });
+  await p.tick();
+  expect(await p.boards()).toHaveLength(1);
+  // 第 2 集还在写，不能开始。
+  await say(p, "接着做第 2 集的分镜");
+  await p.tick();
+  expect(await p.boards()).toHaveLength(1);
 }, 60_000);
 
 it("F-22 没有提到分镜就不记目标，即使模型填了", async () => {

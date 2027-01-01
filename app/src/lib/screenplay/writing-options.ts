@@ -11,6 +11,7 @@ import {
   writingRevisionIssues,
   writingUpstreamReady,
 } from "./contracts";
+import { repeatedStops } from "./stop-reason";
 import type {
   WritingArtifactSnapshot,
   WritingIssue,
@@ -185,6 +186,48 @@ const stageOf = (kind?: string) =>
  * 已有主操作的沿用原操作，只补“就用这一版”。没有的按停下的情况选一个。
  */
 export function withWritingOptions(
+  notice: AgentWritingNotice,
+  draft: WritingSnapshot,
+  runId: string,
+  enabled: boolean
+): AgentWritingNotice {
+  const next = writingOptions(notice, draft, runId, enabled);
+  const times = repeatedStops(draft);
+  const { request } = next;
+  if (next.running || next.call || times < 3) return next;
+  const options = next.options ?? [];
+  const accept = options.filter((o) => o.request?.action === "use_script");
+  const again = [
+    ...(request && ["resume", "retry_script"].includes(request.action)
+      ? [
+          {
+            label: "再试一次",
+            hint: "还是同一步、同一个模型，用文字调用。",
+            request,
+          },
+        ]
+      : []),
+    ...options.filter((o) => !accept.includes(o)),
+  ];
+  // 锁定、调额度这类要作者动手的，原样给出。
+  if (!again.some((o) => o.request)) return next;
+  return {
+    ...next,
+    request: undefined,
+    text: `同一处已经停了 ${times} 次，再试多半还是一样，建议换个办法。\n${next.text}`,
+    options: [
+      ...accept,
+      {
+        label: "换一个文字模型",
+        hint: "换好后回到这里接着写，已写的内容都保留。",
+        href: "/settings/ai-models",
+      },
+      ...again,
+    ],
+  };
+}
+
+function writingOptions(
   notice: AgentWritingNotice,
   draft: WritingSnapshot,
   runId: string,

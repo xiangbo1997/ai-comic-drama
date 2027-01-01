@@ -1,3 +1,6 @@
+import { isTimedDurationWarning } from "@/lib/timed-storyboard";
+import { stepMessage } from "@/lib/episode-steps";
+import { lengthOptions } from "./storyboard/board-length";
 import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
 import {
   clipQuestionOf,
@@ -960,17 +963,32 @@ export async function performCreationCommand(
     const bound = new Set(
       board.scenes.flatMap(({ assetIds }) => assetIds ?? [])
     ).size;
+    const long = lengthOptions(episode, board);
+    const warnings = board.warnings.filter(
+      (w) => !long.text || !isTimedDurationWarning(w)
+    );
     return {
-      text: `第 ${episode} 集分镜${reused ? "已存在，保留当前版本" : "已保存"}。共 ${board.scenes.length} 个场次、${segments.length} 个片段、${shots} 镜，约 ${Math.round(board.durationMs / 1000)} 秒，每段上限 ${board.options.clipSec} 秒，${board.options.aspect}，已关联 ${bound} 项资产档案。${board.warnings.length ? "\n" + board.warnings.join(" ") : ""}`,
+      text: `第 ${episode} 集分镜${reused ? "已存在，保留当前版本" : "已保存"}。共 ${board.scenes.length} 个场次、${segments.length} 个片段、${shots} 镜，约 ${Math.round(board.durationMs / 1000)} 秒，每段上限 ${board.options.clipSec} 秒，${board.options.aspect}，已关联 ${bound} 项资产档案。${warnings.length ? "\n" + warnings.join(" ") : ""}${long.text ? "\n" + long.text : ""}`,
       nodeId,
       href,
       intent: pending,
-      // 即梦入口只给绑定了账号的用户。缺参考图时由导入这一步说明并给核价按钮。
-      ...(!jimengCliAccessIssue(userId) && {
-        suggestions: [
-          { label: "导入到即梦", message: `把第${episode}集导入即梦画布` },
-        ],
-      }),
+      suggestions: [
+        // 有分镜以后下一步就是参考图（文档 F0.4）。旧流程没有正式剧本，沿用原入口。
+        ...(workingRun.workflow === "screenplay" &&
+        workingRun.writingWorkspaceId
+          ? [
+              {
+                label: "出参考图，先报价",
+                message: stepMessage("images", episode),
+              },
+              ...long.suggestions,
+            ]
+          : []),
+        // 即梦入口只给绑定了账号的用户。缺参考图时由导入这一步说明并给核价按钮。
+        ...(!jimengCliAccessIssue(userId)
+          ? [{ label: "导入到即梦", message: `把第${episode}集导入即梦画布` }]
+          : []),
+      ],
     };
   }
 

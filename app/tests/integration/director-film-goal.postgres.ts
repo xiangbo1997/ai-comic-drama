@@ -36,9 +36,9 @@ import { buildWritingGenerationContext } from "@/services/screenplay/store";
 import { startDirection } from "@/services/storyboard/page-direction";
 import { latest, save } from "@/services/storyboard/versions";
 import { adoptVideoBoardResult } from "@/services/video-board-adoption";
+import { directEpisodeVideo } from "@/services/creation-episode-video";
 import { startGoal } from "@/services/director/goal";
 import { readOpening, submitFilm } from "@/services/director/tools/film";
-import { directEpisodeVideo } from "@/services/creation-episode-video";
 import { runOneDirectorStep } from "@/services/director-run";
 import { readDirectorRuns } from "@/services/director-run-store";
 import { readVideoBoardWorkspace } from "@/services/video-board-store";
@@ -361,6 +361,64 @@ async function autopilot(p: Awaited<ReturnType<typeof ready>>, rounds = 60) {
 }
 const texts = async (p: Awaited<ReturnType<typeof ready>>) =>
   (await p.reports()).map((r) => r.receipt!.text);
+
+it("F-60 分镜做完没有参考图，点核对参考图直接建档报价，同意后出图并把图给作者看", async () => {
+  const p = await ready("page");
+  const start = await p.balance();
+  const notice = async () =>
+    (await readCreationConversation(p.userId, p.thread)).writingNotice!;
+  const step = async () => {
+    const n = await notice();
+    return n.production ?? n;
+  };
+  expect((await step()).title).toBe("第 1 集分镜已完成，下一步是参考图");
+  judge.mockResolvedValueOnce({
+    mode: "execute",
+    scope: "other",
+    doneWhen: "核对参考图并报价",
+  });
+  chat.mockResolvedValue(
+    JSON.stringify({ intent: "video", episode: 1, confidence: 1 })
+  );
+  const asked = await p.say("核对第 1 集参考图并核价");
+  expect(asked.text).toContain("还没有参考图，我来准备");
+  expect(asked.text).not.toContain("请先在创作 Agent");
+  await p.tick();
+  await p.tick();
+  const quote = await p.last();
+  expect(quote.text).toContain("第 1 集报价");
+  expect(quote.text).toContain("共 3 张");
+  expect(quote.text).not.toContain("拍摄：");
+  expect((await step()).title).toBe("等你确认第 1 集的花费");
+  expect(await p.balance()).toBe(start);
+  expect((await p.pick()).text).toContain("已批准第 1 集");
+  await p.tick();
+  await p.draw();
+  await p.tick();
+  const done = await p.last();
+  expect(done.text).toContain("参考图已备齐，共 3 张");
+  expect(done.episodeImages).toHaveLength(3);
+  const spent = start - (await p.balance());
+  expect(spent).toBeGreaterThan(0);
+  expect((await p.checkpoint())?.goal).toBeUndefined();
+  expect((await step()).title).toBe("第 1 集参考图已备齐");
+
+  // 图有了以后，同一个按钮进入核图和核价，不回到原处。
+  const check = await directEpisodeVideo(
+    p.userId,
+    await p.run(),
+    { command: "video", episode: 1, previewOnly: true },
+    randomUUID()
+  );
+  expect(check.episodeImages).toHaveLength(3);
+  expect(check.pending?.episodeAssetHash).toBeTruthy();
+  expect(await p.pick()).toMatchObject({
+    text: expect.stringContaining("一路做到成片"),
+  });
+  expect((await p.checkpoint())?.goal).toMatchObject({ through: "film" });
+  expect(start - (await p.balance())).toBe(spent);
+  expect(film).not.toHaveBeenCalled();
+}, 120_000);
 
 it("F-34 到 F-36、F-46、F-47 不设开关，只回一句“同意”，从剧本一路做到成片", async () => {
   const p = await ready();

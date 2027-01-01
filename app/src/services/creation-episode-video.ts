@@ -1,3 +1,4 @@
+import { stepMessage } from "@/lib/episode-steps";
 import { requireWritingEpisodeKey } from "./screenplay/episode-keys";
 import { currentStoryboard, scopeFor } from "./assets/episode-source";
 import { pendingSource } from "@/lib/assets/episode-list";
@@ -366,6 +367,8 @@ export async function directEpisodeVideo(
         list.error ??
         "本集资产清单待更新，请先在资产页更新本集清单，再核对参考图。未扣费。",
       href: "/asset-creation",
+      // 正在整理时等它做完，没整理好的由参考图这一步重新整理。
+      ...(list.status === "failed" && { needsImages: episode }),
     };
   const assets = await creationAssets(userId, run);
   const assetIds = new Set(assets.map((a) => a.id));
@@ -498,7 +501,14 @@ export async function directEpisodeVideo(
       return { text: changed };
     if (!plan.pending.length && !plan.approved.length)
       return {
-        text: "本集没有可关联的参考图，请先在创作 Agent 核对本剧出镜人物和场景的候选图。未扣费。",
+        text: `第 ${episode} 集还没有参考图，要先出图才能核价。未扣费。`,
+        needsImages: episode,
+        suggestions: [
+          {
+            label: "出参考图，先报价",
+            message: stepMessage("images", episode),
+          },
+        ],
       };
     const needsConfirmation =
       !!plan.pending.length ||
@@ -519,9 +529,7 @@ export async function directEpisodeVideo(
           "。"
         : "";
       const gaps = plan.missing.length
-        ? "未匹配参考图的项目：" +
-          plan.missing.join("、") +
-          "。如需补图，请先告诉我。"
+        ? "未匹配参考图的项目：" + plan.missing.join("、") + "。"
         : "";
       const images = [
         ...plan.pending.map((p) => ({
@@ -540,6 +548,14 @@ export async function directEpisodeVideo(
             "/api/asset-media/" + encodeURIComponent(p.mediaId) + "/content",
         })),
         pending: { ...base, episodeAssetHash: fingerprint(plan) },
+        ...(plan.missing.length && {
+          suggestions: [
+            {
+              label: "先补齐缺的参考图，报价",
+              message: stepMessage("images", episode),
+            },
+          ],
+        }),
       };
     }
     if (needsConfirmation)

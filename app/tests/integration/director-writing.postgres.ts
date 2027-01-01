@@ -1632,9 +1632,10 @@ it("停在正文待核对时有主按钮，采用这一版后能打开分镜，�
   ).rejects.toThrow();
 });
 
-it.each([false, true])(
-  "终审指出正文里的具体问题时，主按钮改正文、复审，再终审到完成（F-30 目标自动修 %s）",
-  async (goal) => {
+it.each(["点主按钮", "F-30 目标自动修", "F-58 说按你的来"])(
+  "终审指出正文里的具体问题时，改正文、复审，再终审到完成（%s）",
+  async (way) => {
+    const goal = way.startsWith("F-30");
     const { userId, id, thread, state, read, send, revised, recheck, quote } =
       await reviseAfterScriptSupplement();
     const readings = () => {
@@ -1692,6 +1693,20 @@ it.each([false, true])(
       await tick();
       expect(await repairs()).toHaveLength(1);
       expect((await repairs())[0].receipt?.text).toContain("只自动处理一次");
+    } else if (way.startsWith("F-58")) {
+      judge.mockResolvedValueOnce(
+        JSON.stringify({
+          mode: "execute",
+          scope: "writing",
+          doneWhen: "按审核意见改好并继续",
+        })
+      );
+      classify.mockResolvedValueOnce(
+        JSON.stringify({ intent: "continue_screenplay", confidence: 0.98 })
+      );
+      await send({ message: "按你的来吧" });
+      const reply = (await read()).turns.at(-1)!.receipt!.text;
+      expect(reply).not.toContain("请核对当前审核意见");
     } else
       await send({
         message: writingRequestMessages.fix,

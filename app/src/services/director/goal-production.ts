@@ -50,6 +50,7 @@ import {
   saveGoal,
   type Claimed,
 } from "./goal-store";
+import { usableImages } from "./asset-images";
 import { event, readRecord } from "./plan";
 import { readOpening, submitFilm } from "./tools/film";
 
@@ -71,6 +72,7 @@ type Money = { once: number; most: number };
 async function wait(item: Claimed, ms: number) {
   await changeGoal(item, async (cp, goal, db) => {
     goal.nextAt = Date.now() + ms;
+    delete goal.waiting;
     await saveGoal(db, item.id, cp);
   });
 }
@@ -83,6 +85,7 @@ async function tell(
 ) {
   await changeGoal(item, async (cp, goal, db) => {
     goal.nextAt = Date.now() + AUTHOR_MS;
+    goal.waiting = true;
     if (goal.told?.includes(key)) return saveGoal(db, item.id, cp);
     goal.told = [...(goal.told ?? []), key].slice(-200);
     cp.notice = receipt.text.slice(0, 200);
@@ -1132,13 +1135,73 @@ async function shoot(
   return;
 }
 
+/** 清单里要出图的都有档案和可用的图时返回 true。成片和只做参考图共用。 */
+async function readyImages(
+  item: Claimed,
+  run: CreationRun,
+  draft: WritingSnapshot,
+  source: EpisodeSource,
+  ask: boolean,
+  later: () => ReturnType<typeof laterCost>
+) {
+  let list = await listOf(item.userId, draft.id, source.episode);
+  const wanted = () => wantedImages(list);
+  if (wanted().some((i) => !i.assetId)) {
+    await openRecords(item, run, draft, source, wanted());
+    list = await listOf(item.userId, draft.id, source.episode);
+  }
+  const unmatched = wanted().filter((i) => !i.assetId);
+  if (unmatched.length) {
+    await halt(
+      item,
+      source,
+      "image_failed",
+      `的${unmatched.map((i) => i.name).join("、")}有同名档案，请在资产清单里指定用哪一个。`,
+      [{ label: "打开资产清单", href: boardHref(source) }]
+    );
+    return false;
+  }
+  return makeImages(item, run, source, wanted(), ask, later);
+}
+
+/** 本次要用的参考图，主图优先，没有选定时取最新一张可用的。 */
+export async function pictures(
+  userId: string,
+  workspaceId: string,
+  sources: EpisodeSource[]
+): Promise<NonNullable<CreationReceipt["episodeImages"]>> {
+  const items = new Map<string, Listed>();
+  for (const { episode } of sources)
+    for (const i of wantedImages(await listOf(userId, workspaceId, episode)))
+      if (i.assetId) items.set(i.assetId, i);
+  const usable = await usableImages(userId, [...items.keys()]);
+  return [...usable].map(([assetId, mediaId]) => {
+    const { name, kind } = items.get(assetId)!;
+    return {
+      name,
+      purpose:
+        kind === "character" ? "人物" : kind === "location" ? "场景" : "道具",
+      image: `/api/asset-media/${encodeURIComponent(mediaId)}/content`,
+    };
+  });
+}
+
 async function advanceEpisode(
   item: Claimed,
   run: CreationRun,
   draft: WritingSnapshot,
   source: EpisodeSource,
-  rest: EpisodeSource[]
+  rest: EpisodeSource[],
+  imagesOnly: boolean
 ): Promise<"done" | undefined> {
+  // 只做参考图时，只问这一集出图的花费。
+  if (imagesOnly)
+    return (await readyImages(item, run, draft, source, true, async () => ({
+      cost: 0,
+      lines: [],
+    })))
+      ? "done"
+      : undefined;
   const ask = (await modeOf(item)) === "ask";
   const deliveries = await deliveriesOf(item.userId, source.boardId);
   const full = deliveries.find((d) => d.full);
@@ -1158,26 +1221,8 @@ async function advanceEpisode(
     if (state !== "sampled") return state;
     sampled = true;
   }
-  if (!sampled) {
-    let list = await listOf(item.userId, draft.id, source.episode);
-    const wanted = () => wantedImages(list);
-    if (wanted().some((i) => !i.assetId)) {
-      await openRecords(item, run, draft, source, wanted());
-      list = await listOf(item.userId, draft.id, source.episode);
-    }
-    const unmatched = wanted().filter((i) => !i.assetId);
-    if (unmatched.length) {
-      await halt(
-        item,
-        source,
-        "image_failed",
-        `的${unmatched.map((i) => i.name).join("、")}有同名档案，请在资产清单里指定用哪一个。`,
-        [{ label: "打开资产清单", href: boardHref(source) }]
-      );
-      return;
-    }
-    if (!(await makeImages(item, run, source, wanted(), ask, later))) return;
-  }
+  if (!sampled && !(await readyImages(item, run, draft, source, ask, later)))
+    return;
   const result = await shoot(item, run, source, ask, sampled, later);
   return result === "done" ? "done" : undefined;
 }
@@ -1190,7 +1235,8 @@ export async function produceEpisodes(
   item: Claimed,
   run: CreationRun,
   draft: WritingSnapshot,
-  sources: EpisodeSource[]
+  sources: EpisodeSource[],
+  imagesOnly = false
 ) {
   for (const [i, source] of sources.entries()) {
     // 出图和核对素材可能较久，先推迟下一次领取，进程中断后仍会接上。
@@ -1201,7 +1247,8 @@ export async function produceEpisodes(
         run,
         draft,
         source,
-        sources.slice(i + 1)
+        sources.slice(i + 1),
+        imagesOnly
       );
       if (item.goal.fixed?.includes("error:" + source.boardId))
         await changeGoal(item, async (cp, goal, db) => {

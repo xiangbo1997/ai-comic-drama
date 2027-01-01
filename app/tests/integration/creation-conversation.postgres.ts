@@ -1832,14 +1832,12 @@ it("单集画布续写按已确认需求接续，骨架审核截断可定位，�
     expect(classify.mock.calls.length).toBe(calls);
     const resolved = await state();
     expect(resolved.budgetUsed).toBe(paused.budgetUsed);
-    expect(resolved.activeJob).toBeNull();
-    expect(resolved.jobs[0].status).toBe("RESOLVED_RETRY");
-    const resume = (await read()).writingNotice!;
-    expect(resume.stop).toBeUndefined();
-    expect(resume.text).toContain("尚未重新调用");
-    expect(resume.request?.action).toBe("resume");
-    await control(resume.request!);
-    const retry = (await state()).activeJob!;
+    // F-59 看过重复计费提示后点一次就接着写，不用再点第二个按钮。
+    expect(resolved.jobs.find((j) => j.id === plan.id)?.status).toBe(
+      "RESOLVED_RETRY"
+    );
+    const retry = resolved.activeJob!;
+    expect(retry.id).not.toBe(plan.id);
     expect(retry.action).toBe("plan");
     const cutPlan = new TruncatedOutputError({
       finishReason: "length",

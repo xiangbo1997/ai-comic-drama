@@ -29,6 +29,11 @@ import { readJimengCanvas } from "@/services/jimeng-canvas/import";
 import { callDirectorTool } from "@/services/director/gateway";
 import { observationVersion } from "@/services/director/runtime";
 import { startGoal } from "@/services/director/goal";
+import { recordWritingEvent } from "@/services/director/plan";
+import { watchWriting } from "@/services/director/writing-continue";
+import { deliverWritingReport } from "@/services/director/writing-report";
+import { timedDocumentSchema } from "@/lib/timed-storyboard";
+import type { WritingStopCode } from "@/lib/screenplay/stop-reason";
 import {
   computeWritingDependencies,
   readWritingWorkspace,
@@ -479,6 +484,114 @@ it("采用现有正文后说做到分镜，不等全剧终审，也接着用已�
   chat.mockClear();
   await start();
   await p.tick();
-  expect(await p.boards()).toHaveLength(1);
+  // 超出目标时长时自动收紧一次，原版保留，不多调用模型。
+  const boards = await p.boards();
+  expect(boards).toHaveLength(2);
   expect(chat).toHaveBeenCalledTimes(3);
+  expect(boardIn(boards[1]).durationMs).toBeLessThan(
+    boardIn(boards[0]).durationMs
+  );
+  expect((await p.record())?.goal?.notes?.[0]).toContain("收紧到约");
 });
+
+const boardIn = (row: { document: unknown }) =>
+  timedDocumentSchema.parse(row.document).boards[0];
+const spoken = (row: { document: unknown }) =>
+  boardIn(row).scenes.flatMap((s) =>
+    s.segments.flatMap((g) => g.shots.map((x) => [x.dialogue, x.visual]))
+  );
+
+it("F-61 F-62 分镜做完后各处都指向参考图，超时长给两个办法", async () => {
+  const p = await stuck();
+  const question = await accept(p);
+  chat.mockImplementation(directScene);
+  const made = await p.send(clipAnswer(15), split(question.id));
+  expect(made.receipt?.text).toMatch(/比本集上限 \d+ 秒长约 \d+ 秒/u);
+  const message = (label: RegExp) =>
+    made.receipt!.suggestions!.flatMap((s) =>
+      "message" in s && label.test(s.label) ? [s.message] : []
+    )[0];
+  expect(message(/出参考图/u)).toBe("准备第 1 集的参考图，先报价");
+
+  const page = await p.read();
+  expect(page.currentScript?.boarded).toBe(true);
+  const notice = page.writingNotice!;
+  expect(notice.title).toContain("第 1 集分镜已完成");
+  expect(JSON.stringify(notice)).not.toMatch(/待全剧终审|拆第 1 集分镜/u);
+  expect(notice.request).toBeUndefined();
+  expect(notice.options?.[0].message).toBe(message(/出参考图/u));
+  expect(notice.options?.at(-1)?.label).toBe("先做全剧终审");
+
+  chat.mockClear();
+  const tight = await p.send(message(/收紧节奏/u));
+  expect(tight.receipt?.text).toContain("台词和画面没变");
+  const [before, after] = await p.boards();
+  expect(spoken(after)).toEqual(spoken(before));
+  expect(boardIn(after).durationMs).toBeLessThan(boardIn(before).durationMs);
+  const kept = await p.send("第 1 集就按现在的分镜时长做");
+  expect(kept.receipt?.text).toMatch(/本集就按约 \d+ 秒做|没有超出上限/u);
+  const last = boardIn((await p.boards()).at(-1)!);
+  expect(last.durationMs).toBeLessThanOrEqual(last.options.maxSec * 1000);
+  expect(chat).not.toHaveBeenCalled();
+}, 60_000);
+
+it("F-56 F-57 写作停下先自动接着做，第 3 次停在同一处才找作者并换办法，结果不明不自动", async () => {
+  const p = await stuck();
+  const { userId, workspaceId } = p;
+  await watchWriting(userId, await p.run(), workspaceId, { thread: p.thread });
+  const stop = async (code: WritingStopCode) => {
+    const draft = await readWritingWorkspace(userId, workspaceId);
+    const job = draft.activeJob ?? draft.jobs[0];
+    if (draft.activeJob) {
+      await prisma.writingJob.update({
+        where: { id: job.id },
+        data: {
+          status: "FAILED_CONTENT",
+          error:
+            "独立读演未完成：正文主审核已保存，只需重试未完成的画面或声音审读。",
+        },
+      });
+      await prisma.writingWorkspace.update({
+        where: { id: workspaceId },
+        data: { status: "needs_review" },
+      });
+    }
+    await prisma.$transaction(async (tx) => {
+      const row = await tx.writingJob.findUniqueOrThrow({
+        where: { id: job.id },
+      });
+      const now = await readWritingWorkspace(userId, workspaceId);
+      await recordWritingStop(tx, now, row, code);
+      await recordWritingEvent(tx, userId, now, row);
+    });
+    while (await deliverWritingReport());
+    return readWritingWorkspace(userId, workspaceId);
+  };
+  const told = async () =>
+    (await p.read()).turns.filter((t) => t.id.startsWith("director-wake:"));
+  for (const times of [1, 2]) {
+    expect((await stop("readthrough")).activeJob, String(times)).toMatchObject({
+      action: "review",
+      artifactKind: "script",
+    });
+    expect(await told()).toEqual([]);
+  }
+  expect((await stop("readthrough")).activeJob).toBeNull();
+  const [report, ...rest] = await told();
+  expect(rest).toEqual([]);
+  expect(report.receipt?.text).toContain("自动接着处理了 2 次");
+  const notice = (await p.read()).writingNotice!;
+  expect(notice.request).toBeUndefined();
+  expect(notice.options?.map((o) => o.label)).toEqual([
+    "就用这一版，去拆分镜",
+    "换一个文字模型",
+    "再试一次",
+  ]);
+  // 作者自己再点一次，重新计数，之后照样自动接。
+  const again = notice.options!.at(-1)!.request!;
+  await p.send(writingRequestMessages.resume, { writingRequest: again });
+  expect((await p.record())?.auto).toBeUndefined();
+  expect((await stop("budget_exhausted")).activeJob).toBeNull();
+  expect(await told()).toHaveLength(2);
+  expect(chat).not.toHaveBeenCalled();
+}, 60_000);
