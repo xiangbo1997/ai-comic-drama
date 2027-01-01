@@ -56,4 +56,24 @@ describe("buildPublishPreflight", () => {
     expect(result.suggestions.every((item) => !item.sceneId)).toBe(true);
     expect(result.lines.join("\n")).toContain("真实事件");
   });
+
+  it("普通视频不提时长和编号，只提醒选择含 AI 生成内容", () => {
+    const check = (edition?: "plain" | "review" | "publish") => {
+      const result = buildPublishPreflight({
+        title: "分界",
+        scenes: [],
+        durationSec: 40,
+        edition,
+      });
+      return [
+        ...result.lines,
+        ...result.suggestions.map(({ text }) => text),
+      ].join("\n");
+    };
+    expect(check("plain")).not.toMatch(/不足 1 分钟|节目编号/);
+    expect(check("plain")).toContain("含 AI 生成内容");
+    expect(check()).not.toContain("不足 1 分钟");
+    expect(check("review")).toMatch(/不足 1 分钟[^]*节目编号/);
+    expect(check("publish")).toContain("不足 1 分钟");
+  });
 });

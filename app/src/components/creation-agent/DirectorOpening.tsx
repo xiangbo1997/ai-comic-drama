@@ -58,9 +58,9 @@ export function DirectorOpening({
           setForm(data);
           const { version: _, ...opening } = data;
           onVerified?.(filmOpening.safeParse(opening).success);
-          // 新作品还没有编号，先选中送审版，作者核对后保存才生效。
+          // 没选过版本也没有编号时先选中普通视频，作者核对后保存才生效。
           if (!opening.programNo && !opening.edition)
-            setForm({ ...data, edition: "review" });
+            setForm({ ...data, edition: "plain" });
         }
       })
       .catch(() => {
@@ -71,7 +71,7 @@ export function DirectorOpening({
       controller.abort();
     };
   }, [projectId, read, onVerified]);
-  const review = form?.edition === "review";
+  const plain = form?.edition === "plain";
   function change(patch: Partial<OpeningForm>) {
     if (!form) return;
     setForm({ ...form, ...patch });
@@ -83,10 +83,13 @@ export function DirectorOpening({
     form &&
     filmOpening.safeParse({
       title: form.title,
-      licenseNo: form.licenseNo,
-      approvalNo: form.approvalNo,
-      programNo: form.programNo,
-      ...(review && { edition: "review" as const }),
+      // 普通视频的片头不显示编号。
+      ...(!plain && {
+        licenseNo: form.licenseNo,
+        approvalNo: form.approvalNo,
+        programNo: form.programNo,
+      }),
+      ...(form.edition && { edition: form.edition }),
     });
   async function save() {
     if (!form || !parsed?.success || offline || saving) return;
@@ -118,15 +121,22 @@ export function DirectorOpening({
     <section className="my-3 space-y-2 rounded-lg border border-zinc-700 p-3 text-sm">
       <strong>本集片头</strong>
       <p className="text-xs text-zinc-300">
-        编号均由你提供，系统不会代填。合成时自动添加 AI 生成提示和文件标识。
+        {plain
+          ? "合成时自动添加 AI 生成提示和文件标识。发布时请在平台选择“含 AI 生成内容”。"
+          : "编号均由你提供，系统不会代填。合成时自动添加 AI 生成提示和文件标识。"}
       </p>
       {form ? (
         <>
-          <fieldset disabled={saving} className="grid gap-2 sm:grid-cols-2">
+          <fieldset disabled={saving} className="grid gap-2 sm:grid-cols-3">
             <legend className="mb-1">成片版本</legend>
             {(
               [
-                ["review", "送审版", "提交平台审核，还没有节目编号时使用"],
+                ["plain", "普通视频", "一两集直接发布，不用编号"],
+                [
+                  "review",
+                  "送审版",
+                  "按短剧提交平台审核，还没有节目编号时使用",
+                ],
                 [undefined, "发布版", "审核通过后使用，须填写节目编号"],
               ] as const
             ).map(([edition, name, hint]) => (
@@ -149,10 +159,10 @@ export function DirectorOpening({
               </label>
             ))}
           </fieldset>
-          {fields.map(([field, name]) => (
+          {(plain ? fields.slice(0, 1) : fields).map(([field, name]) => (
             <label key={field} className="block">
               {name}
-              {field !== "title" && (field !== "programNo" || review)
+              {field !== "title" && (field !== "programNo" || form.edition)
                 ? "（没有可不填）"
                 : ""}
               <input

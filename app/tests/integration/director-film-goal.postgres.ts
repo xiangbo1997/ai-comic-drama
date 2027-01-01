@@ -450,7 +450,7 @@ it("F-34 到 F-36、F-46、F-47 不设开关，只回一句“同意”，从剧
   // 中间一句都不问，只交片和收尾。
   expect(said, said.join("\n---\n")).toHaveLength(2);
   expect(said[0]).toContain("第 1 集成片做好了");
-  expect(said[0]).toContain("送审版");
+  expect(said[0]).toContain("含 AI 生成内容");
   expect(said[1]).toContain("已做成成片");
   expect(picture).toHaveBeenCalledTimes(3);
   expect(film).toHaveBeenCalledTimes(2);
@@ -458,7 +458,7 @@ it("F-34 到 F-36、F-46、F-47 不设开关，只回一句“同意”，从剧
   const [done] = await readDirectorRuns(p.userId, [full.id]);
   expect(done.film?.hash).toBeTruthy();
   expect(await readOpening(p.userId, full.projectId)).toMatchObject({
-    edition: "review",
+    edition: "plain",
   });
   const decisions = await prisma.$queryRaw<
     { decision: Record<string, unknown> }[]
@@ -789,9 +789,9 @@ it("F-42 出图后换手到页面自己拍，确认完由目标接着合成，�
   await p.record(projectId);
   await p.approve(projectId);
   await p.tick();
-  // 同意过自动继续，没有节目编号时按送审版做片头，不再停下来问。
+  // 同意过自动继续，没选过版本时按普通视频做片头，不再停下来问。
   expect(await readOpening(p.userId, projectId)).toMatchObject({
-    edition: "review",
+    edition: "plain",
   });
   await p.tick();
   const timeline = await prisma.videoEditTimeline.findUniqueOrThrow({
