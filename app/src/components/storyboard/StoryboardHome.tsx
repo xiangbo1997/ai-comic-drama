@@ -11,7 +11,11 @@ import {
   WRITING_PRIMARY as primary,
 } from "@/components/screenplay/writing-api";
 import { readWritingScriptFile } from "@/lib/screenplay/script-file";
-import { emptyTimedDocument, spokenTime } from "@/lib/timed-storyboard";
+import {
+  emptyTimedDocument,
+  spokenTime,
+  type TimedDocument,
+} from "@/lib/timed-storyboard";
 import {
   importedStoryboard,
   readStoryboardUpload,
@@ -26,6 +30,13 @@ import type {
 import { storyboardRequest } from "./storyboard-request";
 
 const endpoint = "/api/timed-storyboard";
+const day = (value: string) =>
+  new Date(value).toLocaleString("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 /** 集数多的作品先露出正在做的几集，避免一部作品占满整页。 */
 const SHOWN_EPISODES = 6;
 
@@ -80,6 +91,11 @@ export function StoryboardHome() {
       const read = await readStoryboardUpload(file);
       if (read.mode === "script") {
         const script = await readWritingScriptFile(file);
+        // 同名的作品分不清，后来的加上序号。
+        const titles = new Set(list.data?.works.map(({ title }) => title));
+        const { title } = script;
+        for (let n = 2; titles.has(script.title); n++)
+          script.title = `${title.slice(0, 190)}（${n}）`;
         await storyboardRequest("/api/screenplays/import", {
           operationId: crypto.randomUUID(),
           script,
@@ -102,6 +118,50 @@ export function StoryboardHome() {
         document: importedStoryboard(emptyTimedDocument, read),
       });
       router.push(`/storyboards?board=${board}`);
+    });
+  };
+  const saved = async (message: string) => {
+    await queryClient.invalidateQueries({
+      queryKey: ["timed-storyboard", "works"],
+    });
+    setNotice(message);
+    setPending("");
+  };
+  const api = (item: SavedStoryboard) =>
+    `${endpoint}?${item.href.split("?")[1]}`;
+  const rename = (item: SavedStoryboard) => {
+    const title = window
+      .prompt("给这份分镜起个名字", item.title.replace(/\.[^.]+$/, ""))
+      ?.trim()
+      .slice(0, 200);
+    if (!title || title === item.title) return;
+    void run(item.href, async () => {
+      const { version, document } = await storyboardRequest<{
+        version: number;
+        document: TimedDocument;
+      }>(api(item));
+      await storyboardRequest(api(item), {
+        action: "save",
+        expectedVersion: version,
+        document: { ...document, filename: title },
+      });
+      await saved(`改名为《${title}》了。`);
+    });
+  };
+  const remove = (item: SavedStoryboard) => {
+    if (
+      !window.confirm(
+        `删掉《${item.title}》和它的所有历史版本？删了找不回来，需要的话先打开下载一份。`
+      )
+    )
+      return;
+    void run(item.href, async () => {
+      const response = await fetch(api(item), { method: "DELETE" });
+      if (!response.ok)
+        throw new Error(
+          (await response.json().catch(() => null))?.error || "没有删掉，请重试"
+        );
+      await saved(`《${item.title}》删掉了。`);
     });
   };
   const works = list.data?.works ?? [];
@@ -253,22 +313,42 @@ export function StoryboardHome() {
                   单独的分镜
                 </h2>
                 <p className="text-muted-foreground mt-1 text-xs">
-                  上传的分镜表、互动剧本，和没有关联剧本的分镜。
+                  上传的分镜表、互动剧本，和没有关联剧本的分镜。想让导演逐镜改，请用剧本来做分镜。
                 </p>
               </div>
               <ul className="border-border bg-card divide-border divide-y rounded-2xl border">
                 {matches(others).map((item) => (
                   <li
                     key={item.href}
-                    className="flex items-center gap-3 px-4 py-3"
+                    className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3"
                   >
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 basis-48">
                       <p className="text-sm break-words">{item.title}</p>
                       <p className="text-muted-foreground mt-0.5 text-xs">
                         {item.interactive && "互动剧本 · "}
-                        {item.shots ? `${item.shots} 个镜头` : "还没拆镜头"}
+                        {item.shots
+                          ? `${item.shots} 个镜头`
+                          : "还没拆镜头"} · {day(item.updatedAt)}
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      className="text-muted-foreground min-h-11 shrink-0 text-sm underline underline-offset-4"
+                      disabled={!!pending}
+                      aria-label={`给《${item.title}》改名`}
+                      onClick={() => rename(item)}
+                    >
+                      改名
+                    </button>
+                    <button
+                      type="button"
+                      className="text-muted-foreground min-h-11 shrink-0 text-sm underline underline-offset-4"
+                      disabled={!!pending}
+                      aria-label={`删除《${item.title}》`}
+                      onClick={() => remove(item)}
+                    >
+                      删除
+                    </button>
                     <Link
                       href={item.href}
                       aria-label={`打开《${item.title}》`}
@@ -323,7 +403,7 @@ function WorkCard({
           {work.title}
         </h2>
         <p className="text-muted-foreground text-sm">
-          做好 {done}/{episodes.length} 集
+          做好 {done}/{episodes.length} 集 · {day(work.updatedAt)}
         </p>
       </div>
       <ul className="divide-border mt-3 divide-y">

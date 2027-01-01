@@ -1,5 +1,6 @@
 "use client";
 
+import { VISUAL_STYLES } from "@/lib/screenplay/visual-styles";
 import { framesOf } from "@/lib/storyboard-edit";
 import { ScreenplayDirectorPanel } from "../screenplay/ScreenplayDirectorPanel";
 import { EpisodeListPanel } from "../assets/EpisodeListPanel";
@@ -39,6 +40,8 @@ import { StoryboardOptions } from "./StoryboardOptions";
 import { StoryboardEpisodes } from "./StoryboardEpisodes";
 import {
   applyShotEdits,
+  everySceneLocked,
+  keepLockedScenes,
   inspectStoryboardTiming,
   inspectStoryboardCuts,
   updateStoryboardSource,
@@ -58,7 +61,8 @@ import {
 import {
   assertBoardTiming,
   buildTimedEpisode,
-  exportTimedAssets,
+  boardTableCsv,
+  timedAssetsCsv,
   isTimedDurationWarning,
   planFromStoryboard,
   searchTimedStoryboard,
@@ -104,7 +108,7 @@ type Tool =
   | "assets"
   | "code";
 const tools: Record<Tool, { label: string; hint: string }> = {
-  settings: { label: "分镜设置", hint: "画风、节奏、时长、画幅、导演说明" },
+  settings: { label: "分镜设置", hint: "拍法、节奏、时长、画幅、导演说明" },
   redo: { label: "重做这一集", hint: "先看新的，再决定换不换" },
   batch: { label: "一次做多集", hint: "选几集一起拆" },
   history: { label: "历史版本", hint: "找回旧版，对比两版" },
@@ -114,10 +118,16 @@ const tools: Record<Tool, { label: string; hint: string }> = {
   code: { label: "编辑分镜代码", hint: "熟悉格式的人用" },
 };
 
-function hasLockedShots(board?: TimedEpisode) {
-  return board?.scenes.some((scene) =>
-    scene.segments.some((segment) => segment.shots.some((shot) => shot.locked))
-  );
+/** 先在页面里核对，说清哪一格要改。 */
+function checkedOptions(options: TimedOptions) {
+  for (const value of [options.minSec, options.maxSec])
+    if (!Number.isInteger(value) || value < 1 || value > 600)
+      throw new Error("每集秒数要填 1 到 600 之间的整数。");
+  if (options.minSec > options.maxSec)
+    throw new Error(
+      `每集最短 ${options.minSec} 秒比最长 ${options.maxSec} 秒还长，请改一下。`
+    );
+  return timedOptionsSchema.parse(options);
 }
 
 async function request(path: string, body?: unknown) {
@@ -218,7 +228,7 @@ function BoardEditor({
   const [version, setVersion] = useState(initial.version);
   const [picked, pick] = useState<string[]>([]);
   const [directorOpen, openDirector] = useState(false);
-  const [restoreVersion, setRestoreVersion] = useState("");
+  const lastPicked = useRef<string[]>([]);
   const [dirty, setDirty] = useState(false);
   const [mode, setMode] = useState<StoryboardMode>(initial.document.mode);
   const [raw, setRaw] = useState(initial.document.source);
@@ -351,9 +361,9 @@ function BoardEditor({
     element?.focus({ preventScroll: true });
   }, [focusId, selected, tool]);
   const durationWarning =
-    board && timedDurationWarning(board.durationMs, board.options);
+    board && timedDurationWarning(board.durationMs, current.options);
   const chaptersOutsideTarget = current.boards.filter((entry) =>
-    timedDurationWarning(entry.durationMs, entry.options)
+    timedDurationWarning(entry.durationMs, current.options)
   );
   const episode = parsed.episodes.find((item) => item.id === selected);
   const seedance = current.options.skill === "seedance_15";
@@ -377,7 +387,7 @@ function BoardEditor({
   const missing = generatable.filter((entry) => !generatedIds.has(entry.id));
   const regenerate = generatable.length > 0 && missing.length === 0;
   const lockedIds = new Set(
-    current.boards.filter(hasLockedShots).map((entry) => entry.episodeId)
+    current.boards.filter(everySceneLocked).map((entry) => entry.episodeId)
   );
   const bulkTargets = regenerate
     ? generatable.filter((entry) => !lockedIds.has(entry.id))
@@ -386,7 +396,7 @@ function BoardEditor({
   const interactive = current.mode === "interactive";
   const unitLabel = interactive ? "个节点" : "集";
   const lockedNotice = lockedCount
-    ? `${lockedCount} ${unitLabel}含锁定镜头，将保留当前分镜。`
+    ? `${lockedCount} ${unitLabel}每一场都有锁定的镜头，保持不动。`
     : "";
   const bulkLabel = regenerate
     ? lockedCount && bulkTargets.length
@@ -550,14 +560,19 @@ function BoardEditor({
   };
   const generate = async (all: boolean) => {
     if (hasOpenEdit) throw new Error("请先保存或取消正在改的镜头。");
-    const options = timedOptionsSchema.parse(current.options);
+    const options = checkedOptions(current.options);
     const targets = all
       ? bulkTargets
       : generatable.filter((entry) => entry.id === selected);
     if (!targets.length) throw new Error("没有可以拆的原文");
-    if (!all && hasLockedShots(board))
-      throw new Error("这一集有锁定的镜头，解锁后才能重排。");
-    const generated = targets.map((entry) => buildTimedEpisode(entry, options));
+    if (!all && everySceneLocked(board))
+      throw new Error("每一场都有锁定的镜头，解锁后才能重排。");
+    const generated = targets.map((entry) =>
+      keepLockedScenes(
+        buildTimedEpisode(entry, options),
+        current.boards.find(({ episodeId }) => episodeId === entry.id)
+      )
+    );
     if ((all && regenerate) || (!all && board)) {
       showCandidate(generated);
       return;
@@ -566,13 +581,19 @@ function BoardEditor({
     setTool("");
     await store(
       withBoards(generated),
-      `按规则拆好了 ${targets.length} ${unitLabel}，可以直接改，也可以在“更多”里让导演重做。`
+      `${targets.length > 1 ? `按规则拆好了 ${targets.length} ${unitLabel}` : "按规则拆好了"}。这是简单的草稿，镜头比较平，想要更好的可以在“更多”里让导演重做。${
+        !current.screenplay &&
+        targets.every(({ scenes }) => scenes.every((scene) => !scene.location))
+          ? "原文没有写场号和地点，人物和台词可能认不准，请看一遍。"
+          : ""
+      }`
     );
   };
   const replace = (boards: TimedEpisode[], message: string) =>
     store(withBoards(boards), message);
   /** 先放进页面再保存。没存上时页面里的内容还在，可以再存一次。 */
   const store = async (document: TimedDocument, message = "已保存") => {
+    checkedOptions(document.options);
     validateStoryboardDocument(document);
     setCurrent(document);
     setDirty(true);
@@ -605,13 +626,11 @@ function BoardEditor({
       throw new Error("原文改了还没用上，请先点“用这份原文”。");
     return store(current, message);
   };
-  const restore = async () => {
+  const restore = async (restoreVersion: number) => {
     if (!guardEdit()) return;
     const separator = endpoint.includes("?") ? "&" : "?";
     const result = (await (
-      await request(
-        `${endpoint}${separator}version=${encodeURIComponent(restoreVersion)}`
-      )
+      await request(`${endpoint}${separator}version=${restoreVersion}`)
     ).json()) as Workspace;
     setRaw(result.document.source);
     setMode(result.document.mode);
@@ -694,7 +713,20 @@ function BoardEditor({
     await submitDirector(episode.id, targetVersion);
   };
   const commitEdit = async () => {
-    const edited = timedEpisodeSchema.parse(JSON.parse(rawBoard || ""));
+    let value: unknown;
+    try {
+      value = JSON.parse(rawBoard || "");
+    } catch {
+      throw new Error(
+        "代码格式不对，多半是少了引号、逗号或括号。原来的分镜没有动。"
+      );
+    }
+    const checked = timedEpisodeSchema.safeParse(value);
+    if (!checked.success)
+      throw new Error(
+        `代码里“${checked.error.issues[0]?.path.join(".") || "开头"}”这一项不对。原来的分镜没有动。`
+      );
+    const edited = checked.data;
     if (!board || edited.episodeId !== board.episodeId)
       throw new Error("集号 episodeId 不能改");
     assertBoardTiming(edited);
@@ -713,6 +745,9 @@ function BoardEditor({
     setEditingShot(null);
     await replace([revised], "改好了，已保存");
   };
+  const scriptHref = current.screenplay
+    ? `/screenplays/${current.screenplay.workspaceId}?stage=script&unit=${encodeURIComponent(current.screenplay.unitKey)}`
+    : undefined;
   const totalMs = current.boards.reduce(
     (sum, entry) => sum + entry.durationMs,
     0
@@ -747,23 +782,25 @@ function BoardEditor({
     !!episode?.scenes.some((scene) => scene.lines.length) &&
     !sourceChanged &&
     !hasOpenEdit;
-  const lockedShot = board?.scenes
-    .flatMap(({ segments }) => segments.flatMap(({ shots }) => shots))
-    .find(({ locked }) => locked);
+  const lockedShot = frameList.find(({ shot }) => shot.locked)?.shot;
   const editBlock = sourceChanged
     ? "原文改了还没用上，请先点“用这份原文”。"
     : hasOpenEdit
       ? "请先保存或取消正在改的镜头。"
       : undefined;
-  const lockBlock = lockedShot
-    ? "这一集有锁定的镜头，解锁后才能重做。"
+  const lockBlock = everySceneLocked(board)
+    ? "每一场都有锁定的镜头，解锁后才能重新拆。"
     : undefined;
   const directorBlock =
     editBlock ??
     (seedance && current.mode === "table"
       ? "即梦 15 秒的排法要有剧本原文，请先上传剧本。"
       : undefined) ??
-    (seedance || episodeDirector ? lockBlock : undefined) ??
+    (seedance && lockedShot
+      ? "即梦 15 秒的排法要整集重排，请先解锁镜头。"
+      : episodeDirector
+        ? lockBlock
+        : undefined) ??
     (!seedance && !episodeDirector && (dirty || !version)
       ? "先保存分镜，再让导演细化。"
       : undefined);
@@ -1173,7 +1210,7 @@ function BoardEditor({
                 {" · "}
                 <Link
                   className="text-primary underline underline-offset-4"
-                  href={`/screenplays/${current.screenplay.workspaceId}?stage=script&unit=${encodeURIComponent(current.screenplay.unitKey)}`}
+                  href={scriptHref!}
                 >
                   看剧本
                 </Link>
@@ -1202,9 +1239,11 @@ function BoardEditor({
                     downloadBoards(one ? board : undefined);
                   else if (content === "assets")
                     download(
-                      JSON.stringify(exportTimedAssets(boards), null, 2),
-                      `${name}-素材需求.json`
+                      timedAssetsCsv(boards),
+                      `${name}-要准备的素材.csv`
                     );
+                  else if (content === "table")
+                    download(boardTableCsv(boards), `${name}-分镜表.csv`);
                   else if (content === "script" && board)
                     download(
                       planFromStoryboard(board, episode),
@@ -1285,7 +1324,7 @@ function BoardEditor({
       {/* 手机上固定在底部，电脑上就在标题下面。 */}
       <section
         aria-label="下一步"
-        className="border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none"
+        className={`border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none ${moreOpen ? "max-lg:hidden" : ""}`}
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <p
@@ -1296,6 +1335,15 @@ function BoardEditor({
             {main.text}
           </p>
           <div className="flex flex-wrap items-center gap-2 *:flex-1 sm:*:flex-none">
+            {linked && !dirty && !unchosen && (
+              <button
+                type="button"
+                className={`${button} min-h-11 lg:hidden`}
+                onClick={() => openDirector(true)}
+              >
+                {picked.length ? `让导演改 ${picked.length} 镜` : "导演"}
+              </button>
+            )}
             {main.side}
             {main.action}
           </div>
@@ -1326,6 +1374,28 @@ function BoardEditor({
           role="alert"
         >
           {error || productionError}
+          {/文字模型/.test(error) && (
+            <span className="mt-3 flex flex-wrap gap-2">
+              <Link
+                href="/settings/ai-models"
+                className={`${button} text-foreground inline-flex min-h-11 items-center`}
+              >
+                去模型配置
+              </Link>
+              {canGenerateSelected && (
+                <button
+                  type="button"
+                  className={`${button} text-foreground min-h-11`}
+                  disabled={busy}
+                  onClick={() =>
+                    void handle(() => generate(false), "generate-one")
+                  }
+                >
+                  先按规则拆一版
+                </button>
+              )}
+            </span>
+          )}
         </p>
       )}
       {!error && failed && (
@@ -1369,6 +1439,15 @@ function BoardEditor({
                     ? "改完不会动现在的镜头，重做这一集时才按新的来。"
                     : "生成分镜时按这里的来。不改也行，已经按剧本填好了。"}
               </p>
+              {current.screenplay && (
+                <p className="text-sm">
+                  画风跟着剧本走，现在是“
+                  {VISUAL_STYLES.find(
+                    ({ value }) => value === current.screenplay?.style
+                  )?.label ?? current.screenplay.style}
+                  ”，出图和拍视频都用它。
+                </p>
+              )}
               <StoryboardOptions
                 options={current.options}
                 onChange={setOptions}
@@ -1410,6 +1489,7 @@ function BoardEditor({
                 {current.mode === "table"
                   ? "导演会补好构图、站位、灯光和声音，不改台词和时间。"
                   : "导演会按原文重新拆这一集。"}
+                {lockedShot && !lockBlock && "有锁定镜头的场次整场保持不动。"}
                 做好先给你看，同意才换。
               </p>
               <div className="flex flex-wrap items-center gap-2">
@@ -1447,7 +1527,7 @@ function BoardEditor({
               {(directorBlock || !model.configId) && (
                 <p className="text-muted-foreground">
                   {directorBlock ?? "请先选一个能用的文字模型。"}
-                  {directorBlock === lockBlock && lockedShot && (
+                  {lockedShot && directorBlock !== editBlock && (
                     <button
                       type="button"
                       className="text-primary ml-2 underline"
@@ -1477,7 +1557,7 @@ function BoardEditor({
                     id,
                     title: entry?.title ?? source!.title,
                     disabledReason: lockedIds.has(id)
-                      ? "有锁定的镜头，解锁后可以做"
+                      ? "每一场都有锁定的镜头，解锁后可以做"
                       : !entry &&
                           !source!.scenes.some(({ lines }) => lines.length)
                         ? "没有可以拍的内容"
@@ -1526,47 +1606,29 @@ function BoardEditor({
           )}
           {openedTool === "history" && (
             <div className="space-y-4">
-              <form
-                className="flex flex-wrap items-center gap-2 text-sm"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (guardEdit()) void handle(restore, "restore");
-                }}
-              >
-                <label>
-                  换回第{" "}
-                  <input
-                    aria-label="版本号"
-                    className={`${input} !w-20`}
-                    type="number"
-                    min={1}
-                    max={version - 1}
-                    required
-                    value={restoreVersion}
-                    onChange={(event) => setRestoreVersion(event.target.value)}
-                  />{" "}
-                  版
-                </label>
-                <button
-                  className={button}
-                  disabled={busy || running || !restoreVersion}
-                >
-                  {pending === "restore" ? "正在换回…" : "换回这版"}
-                </button>
-                <span className="text-muted-foreground text-xs">
-                  现在是第 {version} 版。换回后另存一版，都找得到。
-                </span>
-              </form>
+              <p className="text-muted-foreground text-sm">
+                现在是第 {version}{" "}
+                版。换回旧版会另存成新的一版，哪一版都不会丢。
+              </p>
               <StoryboardVersionCompare
                 endpoint={endpoint}
                 version={version}
                 current={current}
                 dirty={dirty}
+                busy={busy || running}
+                onRestore={(value) =>
+                  void handle(() => restore(value), "restore")
+                }
               />
             </div>
           )}
           {openedTool === "search" && (
             <div className="space-y-3">
+              {current.screenplay && (
+                <p className="text-muted-foreground text-sm">
+                  只找这一集。别的集请先切过去再搜。
+                </p>
+              )}
               <form
                 className="flex gap-2"
                 onSubmit={(event) => {
@@ -1629,10 +1691,7 @@ function BoardEditor({
               {current.screenplay ? (
                 <p className="text-sm">
                   这份分镜跟着剧本走。要改原文，请{" "}
-                  <Link
-                    className="text-primary underline"
-                    href={`/screenplays/${current.screenplay.workspaceId}?stage=script&unit=${encodeURIComponent(current.screenplay.unitKey)}`}
-                  >
+                  <Link className="text-primary underline" href={scriptHref!}>
                     去剧本里改
                   </Link>
                   ，改完回来点“按新剧本做”。
@@ -1807,36 +1866,67 @@ function BoardEditor({
                   {candidate.boards.length > 1 &&
                     `，共 ${candidate.boards.length} ${unitLabel}`}
                 </h3>
-                {candidate.boards.map((entry) => (
-                  <details
-                    key={entry.episodeId}
-                    open={candidate.boards.length === 1}
-                  >
-                    <summary className="cursor-pointer text-sm font-medium">
-                      {entry.title} · {framesOf(entry).length} 镜，约{" "}
-                      {spokenTime(entry.durationMs)}
-                    </summary>
-                    <ol className="mt-2 max-h-[60dvh] space-y-2 overflow-y-auto text-sm">
-                      {framesOf(entry).map(({ shot, label }) => (
-                        <li key={shot.id} className="break-words">
-                          <span className="text-muted-foreground text-xs">
-                            {label} · {(shot.endMs - shot.startMs) / 1000} 秒
-                          </span>
-                          <br />
-                          {shot.visual}
-                          {shot.dialogue && (
-                            <>
-                              <br />
-                              <strong className="font-medium">
-                                {shot.speaker}：{shot.dialogue}
-                              </strong>
-                            </>
-                          )}
-                        </li>
-                      ))}
-                    </ol>
-                  </details>
-                ))}
+                {candidate.boards.map((entry) => {
+                  const old = new Map(
+                    current.boards
+                      .filter(({ episodeId }) => episodeId === entry.episodeId)
+                      .flatMap(framesOf)
+                      .map(({ shot }) => [shot.id, shot])
+                  );
+                  const change = (shot: TimedShot) => {
+                    const before = old.get(shot.id);
+                    if (!old.size) return "";
+                    if (!before) return "新增";
+                    return before.visual === shot.visual &&
+                      before.dialogue === shot.dialogue &&
+                      before.endMs - before.startMs ===
+                        shot.endMs - shot.startMs
+                      ? "没变"
+                      : "有变化";
+                  };
+                  return (
+                    <details
+                      key={entry.episodeId}
+                      open={candidate.boards.length === 1}
+                    >
+                      <summary className="cursor-pointer text-sm font-medium">
+                        {entry.title} · {framesOf(entry).length} 镜，约{" "}
+                        {spokenTime(entry.durationMs)}
+                      </summary>
+                      <ol className="mt-2 max-h-[60dvh] space-y-2 overflow-y-auto text-sm">
+                        {framesOf(entry).map(({ shot, label }) => (
+                          <li key={shot.id} className="break-words">
+                            <span className="text-muted-foreground text-xs">
+                              {label} · {(shot.endMs - shot.startMs) / 1000} 秒
+                              {change(shot) && (
+                                <span
+                                  className={
+                                    change(shot) === "没变"
+                                      ? ""
+                                      : "text-primary"
+                                  }
+                                >
+                                  {" · "}
+                                  {change(shot)}
+                                </span>
+                              )}
+                            </span>
+                            <br />
+                            {shot.visual}
+                            {shot.dialogue && (
+                              <>
+                                <br />
+                                <strong className="font-medium">
+                                  {shot.speaker}：{shot.dialogue}
+                                </strong>
+                              </>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    </details>
+                  );
+                })}
               </section>
             )}
             {board && (
@@ -1857,7 +1947,7 @@ function BoardEditor({
                         {current.screenplay ? (
                           <Link
                             className="text-primary underline"
-                            href={`/screenplays/${current.screenplay.workspaceId}?stage=script&unit=${encodeURIComponent(current.screenplay.unitKey)}`}
+                            href={scriptHref!}
                           >
                             去改剧本
                           </Link>
@@ -1879,7 +1969,7 @@ function BoardEditor({
                             onClick={() =>
                               openTool(
                                 "settings",
-                                board.durationMs > board.options.maxSec * 1000
+                                board.durationMs > current.options.maxSec * 1000
                                   ? "timed-max-seconds"
                                   : "timed-min-seconds"
                               )
@@ -1965,7 +2055,7 @@ function BoardEditor({
                           ：
                           {timedDurationWarning(
                             entry.durationMs,
-                            entry.options
+                            current.options
                           )}
                         </li>
                       ))}
@@ -2003,6 +2093,7 @@ function BoardEditor({
                 episode={episode}
                 issues={issues}
                 editingShot={editingShot}
+                scriptHref={scriptHref}
                 editableDialogue={
                   current.mode === "table" && !current.screenplay
                 }
@@ -2038,7 +2129,10 @@ function BoardEditor({
               episode={Number(selected)}
               dirty={dirty || hasOpenEdit || sourceChanged || !!candidate}
               dirtyScript={false}
-              select={() => pick([])}
+              select={() => {
+                lastPicked.current = picked;
+                pick([]);
+              }}
               jump={(_ep, n) =>
                 document
                   .getElementById("timed-" + board.scenes[n - 1]?.id)
@@ -2052,6 +2146,12 @@ function BoardEditor({
               storyboard={{
                 revisionId: current.screenplay.revisionId,
                 selection: { version, ids: picked },
+                restoreSelection: () =>
+                  pick(
+                    lastPicked.current.filter((id) =>
+                      frameList.some(({ shot }) => shot.id === id)
+                    )
+                  ),
                 label: picked.length
                   ? frameList
                       .filter((f) => picked.includes(f.shot.id))
@@ -2088,7 +2188,13 @@ function BoardEditor({
   );
 }
 
-type DownloadContent = "text" | "backup" | "assets" | "script" | "zip";
+type DownloadContent =
+  | "text"
+  | "table"
+  | "backup"
+  | "assets"
+  | "script"
+  | "zip";
 
 /** 一个下载入口。先选下载什么，多集时再选这一集还是全部。 */
 function StoryboardDownload({
@@ -2134,8 +2240,9 @@ function StoryboardDownload({
             }
           >
             <option value="text">分镜文字稿（TXT）</option>
+            <option value="table">分镜表格（可用 Excel 打开）</option>
             <option value="backup">分镜备份，可以再上传（JSON）</option>
-            <option value="assets">要准备的素材（JSON）</option>
+            <option value="assets">要准备的素材（表格）</option>
             <option value="script">整理成剧本（TXT，只含这一集）</option>
             <option value="zip">全部打包（ZIP）</option>
           </select>

@@ -28,12 +28,15 @@ export function StoryboardShotForm({
   shot,
   editableDialogue,
   original,
+  scriptHref,
   onSave,
   onCancel,
 }: {
   shot: TimedShot;
   editableDialogue: boolean;
   original: string[];
+  /** 跟着剧本走的分镜，台词回剧本改。 */
+  scriptHref?: string;
   onSave: (edit: ShotEdit) => void;
   onCancel: () => void;
 }) {
@@ -125,6 +128,19 @@ export function StoryboardShotForm({
           defaultValue={shot.visual}
         />
       </label>
+      {!editableDialogue && shot.dialogue && (
+        <p className="text-muted-foreground">
+          台词和剧本保持一致，
+          {scriptHref ? (
+            <a className="text-primary underline" href={scriptHref}>
+              去剧本里改台词
+            </a>
+          ) : (
+            "要改请到“更多”里的“原文”"
+          )}
+          。
+        </p>
+      )}
       {editableDialogue && (
         <div className="grid gap-2 sm:grid-cols-2">
           <label>
@@ -184,7 +200,7 @@ export function StoryboardShotForm({
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1">
           <input name="locked" type="checkbox" defaultChecked={shot.locked} />
-          锁定这一镜，重做分镜时不动它
+          锁定。重做分镜时，这一场保持不动
         </label>
         <button className={primary} type="submit">
           保存修改

@@ -5,6 +5,7 @@ import { Lock } from "lucide-react";
 import { framesOf } from "@/lib/storyboard-edit";
 import {
   beatSummary,
+  DRAFT_NOTES,
   storyboardTime,
   timedShotDirectionVisual,
   type SourceEpisode,
@@ -20,6 +21,11 @@ import { TimedSegmentPrompt } from "./StoryboardPromptPreview";
 const seconds = (ms: number) => `${Number((ms / 1000).toFixed(1))} 秒`;
 const cameraText = (camera: string) =>
   camera === "static" ? "固定机位" : camera;
+
+/** 按规则拆的占位说明不是内容，不给作者看。 */
+const drafts = new Set<string>(Object.values(DRAFT_NOTES));
+const written = (text?: string) =>
+  text && drafts.has(text) ? undefined : text;
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   if (!children) return null;
@@ -60,6 +66,7 @@ export function StoryboardShots({
   issues,
   editingShot,
   editableDialogue,
+  scriptHref,
   busy,
   onEdit,
   onSave,
@@ -81,6 +88,7 @@ export function StoryboardShots({
   issues: StoryboardIssue[];
   editingShot: string | null;
   editableDialogue: boolean;
+  scriptHref?: string;
   busy: boolean;
   onEdit: (shotId: string | null) => void;
   onSave: (shot: TimedShot, edit: ShotEdit) => void;
@@ -167,8 +175,8 @@ export function StoryboardShots({
                 这一场的站位和空间
               </summary>
               <dl className="mt-1 space-y-1">
-                <Row label="空间">{scene.anchor}</Row>
-                <Row label="开场站位">{scene.opening}</Row>
+                <Row label="空间">{written(scene.anchor)}</Row>
+                <Row label="开场站位">{written(scene.opening)}</Row>
                 <Row label="左右关系">{scene.axis}</Row>
                 <Row label="时间安排">{scene.timingRationale}</Row>
               </dl>
@@ -230,7 +238,7 @@ export function StoryboardShots({
                         id={`timed-${shot.id}`}
                         tabIndex={-1}
                         aria-label={frame?.label}
-                        className={`scroll-mt-24 space-y-2 px-3 py-4 text-sm break-words sm:px-4 ${selected ? "bg-primary/5" : ""}`}
+                        className={`focus:ring-primary scroll-mt-24 space-y-2 px-3 py-4 text-sm break-words outline-none focus:ring-2 focus:ring-inset sm:px-4 ${selected ? "bg-primary/5" : ""}`}
                       >
                         <div className="flex flex-wrap items-center gap-2">
                           <strong>第 {frame?.number} 镜</strong>
@@ -284,6 +292,7 @@ export function StoryboardShots({
                             shot={shot}
                             editableDialogue={editableDialogue}
                             original={original(shot)}
+                            scriptHref={scriptHref}
                             onSave={(edit) => onSave(shot, edit)}
                             onCancel={() => onEdit(null)}
                           />
@@ -295,7 +304,7 @@ export function StoryboardShots({
                             <dl className="mt-1 space-y-1">
                               <Row label="景别">{shot.shotSize}</Row>
                               <Row label="镜头">{cameraText(shot.camera)}</Row>
-                              <Row label="灯光">{shot.lighting}</Row>
+                              <Row label="灯光">{written(shot.lighting)}</Row>
                               <Row label="声音">{shot.sound}</Row>
                               {shot.direction && (
                                 <>
@@ -327,7 +336,9 @@ export function StoryboardShots({
                                   </Row>
                                 </>
                               )}
-                              <Row label="和前后接">{shot.continuity}</Row>
+                              <Row label="和前后接">
+                                {written(shot.continuity)}
+                              </Row>
                               {shot.evidenceLayers?.map((layer, index) => (
                                 <Row
                                   label="画面文字"

@@ -19,7 +19,7 @@ export function StoryboardOptions({
     <div className="space-y-3 border-t pt-3 text-sm">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label>
-          分镜类型
+          拍法
           <select
             className={input}
             value={options.skill}

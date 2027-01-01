@@ -243,7 +243,7 @@ test("没有资产套装也能生成、保存并恢复时序草稿", async ({ pa
   });
   await page.goto("/project-assets.html?mode=storyboard");
   await page.getByRole("button", { name: "先按规则拆一版" }).click();
-  await expect(page.getByText(/按规则拆好了 1 集/)).toBeVisible();
+  await expect(page.getByText(/按规则拆好了/)).toBeVisible();
   await page.reload();
   await expect(page.getByText(/分镜做好了/)).toBeVisible();
 });

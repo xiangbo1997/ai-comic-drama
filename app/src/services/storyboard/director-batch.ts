@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { everySceneLocked } from "@/lib/timed-storyboard-editing";
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
@@ -20,7 +21,6 @@ import {
   timedDocumentSchema,
   timedEpisodeSchema,
   type TimedDocument,
-  type TimedEpisode,
 } from "@/lib/timed-storyboard";
 import {
   portableTimedDocument,
@@ -94,11 +94,6 @@ export const directorBatchRequest = z.object({
   modelId: z.string().max(200),
 });
 
-const hasLockedShots = (board?: TimedEpisode) =>
-  !!board?.scenes.some(({ segments }) =>
-    segments.some(({ shots }) => shots.some(({ locked }) => locked))
-  );
-
 /** 行号会随其他集的改动移动，只比较本集的文字。 */
 function episodeBaseHash(
   document: TimedDocument,
@@ -151,7 +146,10 @@ export async function createDirectorBatch(
     input.configId,
     input.modelId || undefined
   ).catch(() => null);
-  if (!config) throw new WritingHttpError("文字模型配置不可用");
+  if (!config)
+    throw new WritingHttpError(
+      "这个文字模型现在用不了。请换一个，或到“模型配置”里检查。"
+    );
   await prisma.$transaction(async (tx) => {
     await lockWorkspace(tx, userId, scope);
     const saved = await latest(userId, scope, tx);
@@ -173,8 +171,8 @@ export async function createDirectorBatch(
       if (!board && !source)
         throw new WritingHttpError("所选集已不存在，请重新读取分镜。", 409);
       const title = board?.title ?? source!.title;
-      const reason = hasLockedShots(board)
-        ? "本集有锁定镜头"
+      const reason = everySceneLocked(board)
+        ? "每一场都有锁定的镜头"
         : !board && !source!.scenes.some(({ lines }) => lines.length)
           ? "本集没有可拍内容"
           : undefined;
@@ -499,8 +497,11 @@ async function runBatch(batchId: string, owner: string) {
       const board = document.boards.find(
         (entry) => entry.episodeId === episodeId
       );
-      if (hasLockedShots(board)) {
-        await patch(episodeId, { status: "skipped", error: "本集有锁定镜头" });
+      if (everySceneLocked(board)) {
+        await patch(episodeId, {
+          status: "skipped",
+          error: "每一场都有锁定的镜头",
+        });
         continue;
       }
       const started = await startDirection(userId, scope, {

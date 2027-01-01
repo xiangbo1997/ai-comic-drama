@@ -51,6 +51,8 @@ export function ScreenplayDirectorPanel({
   workspaceId: string;
   storyboard?: {
     selection: BoardSelection;
+    /** 没发成功时，把上次选中的镜头选回来。 */
+    restoreSelection?: () => void;
     label: string;
     revisionId: string;
     updated: (card: ShotCard) => void;
@@ -69,7 +71,7 @@ export function ScreenplayDirectorPanel({
   /** 电脑上把导演收成一个按钮，把地方让给正文。 */
   collapsed?: boolean;
   onCollapse?: (collapsed: boolean) => void;
-  /** 手机底部已有主按钮时，导演按钮往上让一行。 */
+  /** 手机底部已有主按钮时，打开导演的按钮放在那一栏里。 */
   raised?: boolean;
 }) {
   const cache = useQueryClient();
@@ -213,7 +215,7 @@ export function ScreenplayDirectorPanel({
     <>
       <button
         type="button"
-        className={`bg-primary text-primary-foreground fixed right-4 z-20 flex items-center gap-2 rounded-full px-4 py-3 text-sm font-medium shadow-lg ${raised ? "bottom-36 lg:bottom-5" : "bottom-5"} ${collapsed ? "" : "lg:hidden"}`}
+        className={`bg-primary text-primary-foreground fixed right-4 bottom-5 z-20 flex items-center gap-2 rounded-full px-4 py-3 text-sm font-medium shadow-lg ${raised ? "max-lg:hidden" : ""} ${collapsed ? "" : "lg:hidden"}`}
         onClick={() => {
           show(true);
           onCollapse?.(false);
@@ -353,7 +355,10 @@ export function ScreenplayDirectorPanel({
                   {t.status === "failed" && (
                     <button
                       className="underline"
-                      onClick={() => setMessage(t.message)}
+                      onClick={() => {
+                        setMessage(t.message);
+                        storyboard?.restoreSelection?.();
+                      }}
                     >
                       编辑并重试
                     </button>

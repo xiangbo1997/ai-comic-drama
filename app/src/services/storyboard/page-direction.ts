@@ -22,6 +22,10 @@ import { getUserLLMConfig } from "@/lib/ai-config";
 import { rateLimiters } from "@/lib/rate-limit";
 import { stableHash } from "@/lib/stable-hash";
 import { parseLooseJSON } from "@/lib/json-repair";
+import {
+  everySceneLocked,
+  keepLockedScenes,
+} from "@/lib/timed-storyboard-editing";
 import { storyboardReplanSchema } from "@/lib/timed-storyboard-direction";
 import {
   applyStoryboardDirection,
@@ -166,10 +170,11 @@ export async function startDirection(
       "这个文字模型现在用不了。请换一个，或到“模型配置”里检查。"
     );
   const settings = input.settings;
-  const locked = board.scenes.some(({ segments }) =>
+  const locked = everySceneLocked(board);
+  const anyLocked = board.scenes.some(({ segments }) =>
     segments.some(({ shots }) => shots.some(({ locked }) => locked))
   );
-  if (settings.skill === "seedance_15" && (!source || locked))
+  if (settings.skill === "seedance_15" && (!source || anyLocked))
     throw new WritingHttpError(
       "即梦 15 秒预设需要可重排的原文。请导入剧本或解锁镜头后再生成。",
       409
@@ -395,10 +400,10 @@ export async function startDirection(
           },
           aliases
         );
-        const directed: TimedEpisode = {
-          ...checked,
-          directorOptions: settings,
-        };
+        const directed: TimedEpisode = keepLockedScenes(
+          { ...checked, directorOptions: settings },
+          saved
+        );
         await prisma.generationTask.update({
           where: { id: taskId },
           data: {

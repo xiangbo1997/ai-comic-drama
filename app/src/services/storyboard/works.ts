@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { WritingHttpError } from "../screenplay/errors";
+import { lockWorkspace } from "./versions";
 
 /** 一集做到哪里。changed 表示分镜还是按旧正文做的。 */
 export type WorkEpisode = {
@@ -15,6 +17,7 @@ export type WorkEpisode = {
 export type StoryboardWork = {
   id: string;
   title: string;
+  updatedAt: string;
   episodes: WorkEpisode[];
 };
 export type SavedStoryboard = {
@@ -23,6 +26,7 @@ export type SavedStoryboard = {
   version: number;
   shots: number;
   interactive: boolean;
+  updatedAt: string;
 };
 
 type ScriptRow = {
@@ -40,6 +44,7 @@ type BoardRow = {
   unitKey: string | null;
   shots: number;
   durationMs: number;
+  createdAt: Date;
 };
 
 const href = (scope: string, episode?: number) => {
@@ -65,6 +70,7 @@ export async function storyboardWorks(userId: string): Promise<{
       select: {
         id: true,
         title: true,
+        updatedAt: true,
         units: {
           where: { unitType: "episode" },
           orderBy: { order: "asc" },
@@ -95,7 +101,7 @@ export async function storyboardWorks(userId: string): Promise<{
     `,
     // 只取镜数和时长，不把整份分镜读进来。
     prisma.$queryRaw<BoardRow[]>`
-      SELECT "scope", "version",
+      SELECT "scope", "version", "createdAt",
         COALESCE(NULLIF("document"->>'filename', ''), "document" #>> '{boards,0,title}') AS "title",
         "document"->>'mode' AS "mode",
         "document" #>> '{screenplay,workspaceId}' AS "workspaceId",
@@ -131,7 +137,7 @@ export async function storyboardWorks(userId: string): Promise<{
   );
   const known = new Set(workspaces.map(({ id }) => id));
   const byScope = new Map(boards.map((board) => [board.scope, board]));
-  const works = workspaces.flatMap(({ id, title, ...work }) => {
+  const works = workspaces.flatMap(({ id, title, updatedAt, ...work }) => {
     const written = new Map(
       scripts
         .filter(({ workspaceId }) => workspaceId === id)
@@ -166,7 +172,7 @@ export async function storyboardWorks(userId: string): Promise<{
         ? { ...base, state: "changed", board: done(previous) }
         : { ...base, state: script?.usable ? "ready" : "unchecked" };
     });
-    return [{ id, title, episodes }];
+    return [{ id, title, updatedAt: updatedAt.toISOString(), episodes }];
   });
   const others = boards.flatMap((row) => {
     const link = href(row.scope);
@@ -180,8 +186,42 @@ export async function storyboardWorks(userId: string): Promise<{
         version: row.version,
         shots: row.shots,
         interactive: row.mode === "interactive",
+        updatedAt: row.createdAt.toISOString(),
       },
     ];
   });
   return { works, others };
+}
+
+/** 删掉一份单独的分镜。跟着剧本走的，或已经拿去拍视频的不能删。 */
+export async function deleteStoryboard(userId: string, scope: string) {
+  return prisma.$transaction(async (tx) => {
+    await lockWorkspace(tx, userId, scope);
+    const [found] = await tx.$queryRaw<
+      Array<{ total: number; linked: number; filmed: boolean }>
+    >`
+      SELECT COUNT(*)::int AS "total",
+        COUNT(*) FILTER (WHERE EXISTS (
+          SELECT 1 FROM "WritingWorkspace" w
+          WHERE w."id" = r."document" #>> '{screenplay,workspaceId}'
+            AND w."userId" = ${userId} AND w."deletedAt" IS NULL
+        ))::int AS "linked",
+        EXISTS (
+          SELECT 1 FROM "VideoBoardOperation" o
+          WHERE o."userId" = ${userId} AND o."receipt"->>'revisionId' IN (
+            SELECT "id" FROM "TimedStoryboardRevision"
+            WHERE "userId" = ${userId} AND "scope" = ${scope}
+          )
+        ) AS "filmed"
+      FROM "TimedStoryboardRevision" r
+      WHERE r."userId" = ${userId} AND r."scope" = ${scope}
+    `;
+    if (!found?.total) throw new WritingHttpError("找不到这份分镜", 404);
+    if (found.linked || scope.startsWith("standalone:script-"))
+      throw new WritingHttpError("这份分镜跟着剧本走，请到剧本页处理。", 409);
+    if (found.filmed)
+      throw new WritingHttpError("这份分镜已经拿去拍视频了，不能删。", 409);
+    await tx.timedStoryboardRevision.deleteMany({ where: { userId, scope } });
+    return { deleted: true };
+  });
 }

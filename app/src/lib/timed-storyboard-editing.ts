@@ -328,6 +328,31 @@ function sceneLines(scene: SourceScene) {
   return scene.lines.map(({ kind, text, speaker }) => [kind, text, speaker]);
 }
 
+const sceneLocked = (scene: TimedScene) =>
+  scene.segments.some(({ shots }) => shots.some(({ locked }) => locked));
+
+/** 每一场都有锁定的镜头，整集没有可以重排的地方。 */
+export function everySceneLocked(board?: TimedEpisode) {
+  return !!board && board.scenes.every(sceneLocked);
+}
+
+/** 重做一集时，有锁定镜头的场次整场照旧，其余场次用新的。 */
+export function keepLockedScenes(
+  next: TimedEpisode,
+  previous?: TimedEpisode
+): TimedEpisode {
+  const kept = new Map(
+    previous?.scenes.filter(sceneLocked).map((scene) => [scene.id, scene])
+  );
+  if (!kept.size) return next;
+  if ([...kept.keys()].some((id) => !next.scenes.some((s) => s.id === id)))
+    throw new Error("锁定镜头所在的场次在剧本里找不到了，解锁后才能重做。");
+  return rebaseBoard({
+    ...next,
+    scenes: next.scenes.map((scene) => kept.get(scene.id) ?? scene),
+  });
+}
+
 function sameScene(left: SourceScene, right: SourceScene) {
   return (
     JSON.stringify([

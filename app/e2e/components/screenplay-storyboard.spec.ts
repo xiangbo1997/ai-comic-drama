@@ -362,7 +362,7 @@ for (const width of [375, 1440]) {
     await page.goto(fixture);
     await openTool(page, "分镜设置");
     await page
-      .getByRole("combobox", { name: "分镜类型" })
+      .getByRole("combobox", { name: "拍法" })
       .selectOption("seedance_15");
     await openTool(page, "重做这一集");
     const regenerate = page.getByRole("button", {
