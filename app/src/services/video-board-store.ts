@@ -648,7 +648,11 @@ export async function saveVideoBoardWorkspace(
       WHERE "boardId"=${projectId} AND "inputHash" = ANY(${[...hashes.values()]}::text[]) ORDER BY "version"`;
     const reused = new Map(
       past
-        .filter(({ cardId, inputHash }) => hashes.get(cardId) === inputHash)
+        .filter(
+          // 核过价的重拍按新编号下单，不接着用旧编号。
+          ({ cardId, inputHash }) =>
+            mode !== "revision" && hashes.get(cardId) === inputHash
+        )
         .map((item) => [item.cardId, item.version])
     );
     const latest = new Map(
