@@ -37,6 +37,51 @@ export function readStep(
     return { step: "one_side", episode };
 }
 
+export type EpisodeRange = { from: number; to: number };
+/** “各集进度”里连着做几集的按钮原话。 */
+export const filmRangeMessage = ({ from, to }: EpisodeRange) =>
+  `把第 ${from} 到 ${to} 集连着做到成片`;
+export function readFilmRange(message: string) {
+  const range = episodeRange(message);
+  return range &&
+    message.trim().replace(/[。！!]$/u, "") === filmRangeMessage(range)
+    ? range
+    : undefined;
+}
+
+const digits = "一二三四五六七八九";
+const count = (text: string) => {
+  if (/^\d+$/u.test(text)) return Number(text);
+  const [, tens, ones] =
+    /^([一二三四五六七八九])?十([一二三四五六七八九])?$/u.exec(text) ?? [
+      undefined,
+      undefined,
+      undefined,
+    ];
+  if (text.includes("十"))
+    return (
+      (tens ? digits.indexOf(tens) + 1 : 1) * 10 +
+      (ones ? digits.indexOf(ones) + 1 : 0)
+    );
+  return text === "两" ? 2 : digits.indexOf(text) + 1;
+};
+const number = "(\\d{1,3}|[一二两三四五六七八九十]{1,3})";
+const between = new RegExp(
+  `(?:第\\s*)?${number}\\s*(?:集\\s*)?(?:到|至|[-~～—])\\s*(?:第\\s*)?${number}\\s*集`,
+  "u"
+);
+const firstFew = new RegExp(`前\\s*${number}\\s*集`, "u");
+
+/** “第 2 到 5 集”“前三集”这样只连着做其中几集的说法。 */
+export function episodeRange(message: string): EpisodeRange | undefined {
+  const text = message.normalize("NFKC");
+  const pair = between.exec(text);
+  const few = pair ? undefined : firstFew.exec(text);
+  const from = pair ? count(pair[1]) : 1;
+  const to = pair ? count(pair[2]) : few ? count(few[1]) : 0;
+  return from > 0 && to > from ? { from, to } : undefined;
+}
+
 /** 作者点名第几集时返回集号。“这一集”由打开的页面决定。 */
 export const namedEpisode = (message: string) => directorEpisode(message);
 

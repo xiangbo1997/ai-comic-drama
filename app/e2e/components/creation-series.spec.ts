@@ -297,10 +297,12 @@ for (const width of [375, 1440]) {
       page.getByRole("button", { name, exact: true });
     const input = panel.getByRole("textbox", { name: "输入制作指令" });
     await expect(panel.getByText(/钩子复审/)).toHaveCount(0);
+    await input.fill("规划全剧成片，每集一个 MP4");
+    await panel.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(input).toHaveValue("");
     await input.fill("保留我的修改意见");
     await openManagement(page);
     await expect(page.getByText("第 10 集已通过钩子复审。")).toBeVisible();
-    await button("一次做完全剧，先看计划").click();
     await expect(page.getByText("全剧成片进度", { exact: true })).toBeVisible();
     await expect(status).toBeHidden();
     await returnToChat(page);
@@ -382,9 +384,6 @@ for (const width of [375, 1440]) {
     const panel = page.getByRole("region", { name: "Agent 对话" });
     const input = panel.getByRole("textbox", { name: "输入制作指令" });
     await input.fill("一个修表师穿过夜市追查失踪的信。");
-    await openManagement(page);
-    await page.getByRole("button", { name: "一次做完全剧，先看计划" }).click();
-    await expect(input).toHaveValue(/修表师.*\n规划全剧成片/);
     const receipt = progress("awaiting_confirmation");
     receipt.pending!.seriesId = "older-plan";
     data.series = receipt;

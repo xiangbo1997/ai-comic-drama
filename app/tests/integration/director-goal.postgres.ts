@@ -7,6 +7,10 @@ import {
   readCreationConversation,
   submitCreationTurn,
 } from "@/services/creation-conversation";
+import { filmRangeMessage } from "@/lib/episode-steps";
+import { episodeProgress } from "@/services/director/episode-next";
+import { startGoal } from "@/services/director/goal";
+import { readWritingWorkspace } from "@/services/screenplay/store";
 import { directScene, project } from "./director-goal-fixture";
 import { runOneEpisodeList } from "@/services/assets/episode-worker";
 
@@ -126,6 +130,59 @@ it("F-63 没说连着做时只做第 1 集，做完给出接着做第 2 集的�
   await finish();
   expect(await p.boards()).toHaveLength(2);
   expect(await p.reports()).toHaveLength(2);
+}, 60_000);
+
+it("F-140 点“第 2 到 3 集连着做”只做这两集，报价和进度都写明是哪几集", async () => {
+  const p = await project(4);
+  const turn = await say(p, filmRangeMessage({ from: 2, to: 3 }));
+  expect(turn.receipt?.text).toContain("我会拆好第 2 到 3 集分镜");
+  expect((await p.record())?.goal).toMatchObject({
+    through: "film",
+    range: { from: 2, to: 3 },
+  });
+  expect((await p.record())?.goal?.only).toBeUndefined();
+  // 换成只做分镜，仍是这两集。超出总集数的部分不算。
+  const run = await p.run();
+  expect(
+    await startGoal(
+      p.userId,
+      run,
+      { thread: p.thread },
+      { range: { from: 3, to: 9 }, through: "storyboard" }
+    )
+  ).toMatchObject({ range: { from: 3, to: 4 } });
+  expect(
+    await startGoal(
+      p.userId,
+      run,
+      { thread: p.thread },
+      { range: { from: 5, to: 9 } }
+    )
+  ).toBe(false);
+  chat.mockReset().mockImplementation(directScene);
+  for (let i = 0; i < 3; i++) await p.tick();
+  chat.mockReset().mockResolvedValue('{"items":[]}');
+  while (await runOneEpisodeList(p.userId));
+  await p.tick();
+  expect(await p.boards()).toHaveLength(2);
+  expect((await p.reports()).at(-1)?.receipt?.text).toContain(
+    "第 3 到 4 集已经做到分镜"
+  );
+
+  // 作者没点检查就拆好了分镜的集，按已经用了这版正文算。
+  await prisma.writingReview.deleteMany({
+    where: { revision: { artifact: { workspaceId: p.workspaceId } } },
+  });
+  const progress = await episodeProgress(
+    p.userId,
+    await readWritingWorkspace(p.userId, p.workspaceId)
+  );
+  expect(progress.map((e) => e.stage)).toEqual([
+    "script",
+    "script",
+    expect.not.stringMatching("script"),
+    expect.not.stringMatching("script"),
+  ]);
 }, 60_000);
 
 it("F-64 第 1 集已通过，第 2 集还在写时也能先做第 1 集", async () => {

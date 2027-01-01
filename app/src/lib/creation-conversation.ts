@@ -341,6 +341,16 @@ export type WorkState = {
   missing?: string[];
 };
 
+export type EpisodeRow = Pick<WorkState, "episode" | "stage"> & {
+  title: string;
+  href: string;
+  /** 已经有正文，只是还没检查或定稿。 */
+  written?: boolean;
+  /** 还缺几张参考图。 */
+  missing?: number;
+  film?: { url?: string; changed: boolean };
+};
+
 export type AgentWritingNotice = {
   /** 已保存的成果和查看入口。先给成果，再给下一步。 */
   saved?: { text: string; link: string; href: string };
@@ -385,6 +395,10 @@ export type AgentWritingNotice = {
   quote?: true;
   /** 当前一集做到哪，页面进度线用。 */
   work?: WorkState;
+  /** 多集作品每一集做到哪。 */
+  episodes?: EpisodeRow[];
+  /** 已经交代了要做到哪，正在做或等作者处理。 */
+  making?: boolean;
   askAgain?: AgentWritingRequest;
   selection?: string;
   issues?: { label: string; message: string; suggestion?: string }[];

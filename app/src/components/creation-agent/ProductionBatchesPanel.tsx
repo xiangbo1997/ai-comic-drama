@@ -74,7 +74,7 @@ export function ProductionBatchesPanel({
           href={"/screenplays/" + encodeURIComponent(b.workspaceId) + "/series"}
         >
           <span className="text-sky-200 underline underline-offset-4">
-            第 {b.first}–{b.last} 集制作台 ↗
+            第 {b.first}–{b.last} 集的进度 ↗
           </span>
           <span>
             {b.status === "running"

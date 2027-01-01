@@ -17,6 +17,14 @@ const RENEW_MS = 45_000;
 const WAIT_MS = 15_000;
 
 export type DirectorGoal = NonNullable<RecordState["goal"]>;
+export type GoalScope = Pick<DirectorGoal, "only" | "range">;
+export const inGoal = ({ only, range }: GoalScope, episode: number) =>
+  range
+    ? episode >= range.from && episode <= range.to
+    : !only || episode === only;
+/** 第 3 集、第 2 到 5 集。做全部时为空。 */
+export const goalName = ({ only, range }: GoalScope) =>
+  range ? `第 ${range.from} 到 ${range.to} 集` : only ? `第 ${only} 集` : "";
 export type Db = Parameters<typeof readRecord>[0];
 /** 等待和续租不增加事件序号，否则会让作者手上的按钮提前失效。 */
 export async function saveGoal(db: Db, id: string, cp: RecordState) {

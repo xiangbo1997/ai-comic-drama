@@ -43,6 +43,8 @@ export type RecordState = {
     through: "storyboard" | "images" | "film";
     /** 作者点名只做这一集。不写就是全部。 */
     only?: number;
+    /** 连着做的几集，例如第 2 到 5 集。和 only 只会有一个（文档 F0.12）。 */
+    range?: { from: number; to: number };
     thread: string;
     sessionId?: string;
     made: number[];

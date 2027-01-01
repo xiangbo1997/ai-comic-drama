@@ -110,8 +110,6 @@ type SeriesAction = keyof typeof controls;
 type Props = {
   receipt: CreationReceipt;
   activeMessage?: string;
-  activeAction?: SeriesAction | null;
-  onAction?: (action: SeriesAction) => void;
   stale: boolean;
   refreshing: boolean;
   refresh: () => void;
@@ -122,8 +120,6 @@ type Props = {
 export function CreationSeriesProgress({
   receipt,
   activeMessage,
-  onAction,
-  activeAction,
   stale,
   refreshing,
   refresh,
@@ -154,20 +150,18 @@ export function CreationSeriesProgress({
   const canResume = resumeStatuses.includes(status) && !scriptProcessing;
   const canStop = seriesWorking || status === "awaiting_confirmation";
   const advice = productionAdvice(receipt);
-  const submitting = !!activeMessage || !!activeAction;
+  const submitting = !!activeMessage;
   const control = (key: SeriesAction, busyLabel: string, ongoing = false) => {
     const action = controls[key];
-    const busy = activeAction === key || activeMessage === action || ongoing;
+    const busy = activeMessage === action || ongoing;
     return (
       <button
         key={action}
         type="button"
         className="inline-flex min-h-9 items-center gap-1 rounded-md border border-sky-800 px-2 text-sm text-sky-200 hover:bg-sky-950 disabled:opacity-60"
-        disabled={
-          submitting || stale || refreshing || ongoing || (!send && !onAction)
-        }
+        disabled={submitting || stale || refreshing || ongoing || !send}
         aria-busy={busy || undefined}
-        onClick={() => (onAction ? onAction(key) : send?.(action))}
+        onClick={() => send?.(action)}
       >
         {busy && (
           <Loader2

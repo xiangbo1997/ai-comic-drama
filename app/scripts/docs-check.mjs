@@ -13,7 +13,7 @@ const DOCS_DIR = join(APP_DIR, "../docs/modules");
 
 /** 由创作 Agent 主文档负责的范围，和 docs/modules/README.md 保持一致。 */
 const AGENT_ROUTES =
-  /^\/api\/(creation-agent|producer-runs|screenplays|screenplay-series|writing-[^/]+|market-guidance|admin\/writing-skills)(\/|$)/u;
+  /^\/api\/(creation-agent|producer-runs|screenplays|writing-[^/]+|market-guidance|admin\/writing-skills)(\/|$)/u;
 const AGENT_TABLES =
   /^(Writing|Director)|^(StoryBible|SceneIntent|ArtifactDependency)/u;
 

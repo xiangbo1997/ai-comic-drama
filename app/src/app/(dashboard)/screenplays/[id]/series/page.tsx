@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
-import { ScreenplaySeriesWorkspace } from "@/components/screenplay/ScreenplaySeriesWorkspace";
+import { videoPageHref } from "@/lib/video-page";
+import { openInAgent } from "@/services/director/script-thread";
 
+/** 全剧制作已并入 Agent 创作（文档 F0.12）。旧地址和剧本列表的“做成视频”都从这里过去。 */
 export default async function ScreenplaySeriesPage({
   params,
 }: {
@@ -10,11 +12,6 @@ export default async function ScreenplaySeriesPage({
   const [{ id }, session] = await Promise.all([params, auth()]);
   if (!session?.user?.id || session.user.status === "BANNED")
     redirect("/login");
-  return (
-    <ScreenplaySeriesWorkspace
-      key={session.user.id + ":" + id}
-      workspaceId={id}
-      accountId={session.user.id}
-    />
-  );
+  const target = await openInAgent(session.user.id, id).catch(() => undefined);
+  redirect(target?.href ?? videoPageHref({ work: id }));
 }

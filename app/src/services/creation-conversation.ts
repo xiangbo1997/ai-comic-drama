@@ -34,7 +34,13 @@ import { proposeShots, scriptInstead } from "./storyboard/shot-edit";
 import { editorRange, scriptThread } from "./director/script-thread";
 import { sceneData } from "./screenplay/scene-edit";
 import type { SceneSelection, ScriptEditor } from "@/lib/screenplay/scene-edit";
-import { readStep, stepMessage, wantsEveryEpisode } from "@/lib/episode-steps";
+import {
+  episodeRange,
+  readFilmRange,
+  readStep,
+  stepMessage,
+  wantsEveryEpisode,
+} from "@/lib/episode-steps";
 import { readShootConsent } from "@/lib/clip-quote";
 import { shootAgreed } from "./director/tools/video-page";
 import { adjustBoardLength } from "./storyboard/board-length";
@@ -163,7 +169,7 @@ import {
 } from "@/lib/jimeng-import-request";
 import { importFromConversation } from "./jimeng-canvas/agent";
 import { clipQuestionOf, savedStoryboard } from "./storyboard/saved-parts";
-import { boardHref, boardOf, scriptsOf } from "./director/goal-store";
+import { boardHref, boardOf, inGoal, scriptsOf } from "./director/goal-store";
 import { readFullScript, readProductionBatches } from "./creation-batches";
 import { Prisma, type GenerationTask } from "@prisma/client";
 import {
@@ -736,10 +742,6 @@ function screenplayWorkspaceReceipt(
         label,
         href: `/screenplays/${encodeURIComponent(workspaceId)}?stage=${stage}`,
       })),
-      {
-        label: "打开全剧制作台",
-        href: `/screenplays/${encodeURIComponent(workspaceId)}/series`,
-      },
     ],
   };
 }
@@ -2861,6 +2863,31 @@ async function runTurn(id: string) {
       receipt = await performEpisodeStep(input, run, step);
       break turn;
     }
+    // “各集进度”里连着做几集的按钮。
+    const range =
+      run && !turnGoal && !shortcut && !input.choiceReply
+        ? readFilmRange(input.message)
+        : undefined;
+    if (range && run) {
+      turnGoal = {
+        mode: "discuss",
+        scope: "other",
+        doneWhen: "执行作者点的下一步",
+      };
+      screenplayIntent = "production_status";
+      const saved = await startGoal(
+        input.userId,
+        run,
+        { thread: input.thread, sessionId: input.sessionId },
+        { through: "film", range }
+      );
+      receipt = {
+        text: saved
+          ? goalPromise(run.status === "ready", saved, run.brief.episodeCount)
+          : "这部作品还不能自动接着做，没有提交，也没有扣费。",
+      };
+      break turn;
+    }
     // 报价下面的同意按钮，原话里写明段数和积分，不经过模型。
     const shoot =
       run?.writingWorkspaceId && !turnGoal && !shortcut && !input.choiceReply
@@ -3152,22 +3179,27 @@ async function runTurn(id: string) {
       );
       // 剧本已经写完时不再进入写作分支，直接从分镜接着做。
       const reviewed = writingFullyReviewed(draft) && !draft.activeJob;
-      // 只做一集时，这一集能用就够了，不等其他集和终审。
+      // 只做其中几集时，这几集能用就够了，不等其他集和终审。
+      const progress = await episodeProgress(input.userId, draft);
+      const usable = (n: number) =>
+        progress.some((e) => e.episode === n && e.stage !== "script");
       const episode =
         onlyEpisode(input.message, turnGoal.episode) ??
         (wantsEveryEpisode(input.message)
           ? undefined
-          : currentEpisode(
-              await episodeProgress(input.userId, draft),
-              turnGoal.through
-            ));
+          : currentEpisode(progress, turnGoal.through));
       const script = scriptsOf(draft).find((s) => s.episode === episode);
+      const range = episodeRange(input.message);
+      const ranged =
+        !!range &&
+        draft.units
+          .filter((u) => inGoal({ range }, u.order))
+          .every((u) => usable(u.order));
       if (
         reviewed ||
         scriptsAccepted(draft) ||
         (turnGoal.scope !== "writing" &&
-          script &&
-          scriptUsable(draft, script.revisionId))
+          (ranged || (script && usable(script.episode))))
       ) {
         turnGoal = { ...turnGoal, scope: "other" };
         screenplayIntent = "storyboard";
@@ -6069,6 +6101,7 @@ async function runTurn(id: string) {
         {
           through: turnGoal.through,
           // 没有说要连着做时，一集一集做（文档 F0.4 第 7 条）。
+          range: episodeRange(input.message),
           only:
             onlyEpisode(input.message, turnGoal.episode) ??
             (wantsEveryEpisode(input.message) ? undefined : "next"),
@@ -7695,8 +7728,30 @@ async function withEpisodeStep(
     () => undefined
   );
   if (!step) return notice;
-  const { next, start, work } = step;
-  notice = { ...notice, work };
+  const { start, work, episodes, making } = step;
+  let { next } = step;
+  notice = { ...notice, work, episodes, making };
+  // 作者自己带来整部正文时，不催着从故事需求重写（文档 F0.12）。
+  if (
+    notice.request?.action === "confirm_brief" &&
+    draft.units.length > 0 &&
+    scriptsOf(draft).length === draft.units.length
+  ) {
+    // 已经拆过分镜，就接着往下做。
+    if (next) next = { ...next, rest: false };
+    else
+      notice = {
+        ...notice,
+        options: [
+          ...(notice.options ?? []),
+          {
+            label: "不改写，直接检查定稿",
+            hint: "检查没有大问题，就可以拆分镜、做成视频。",
+            href: `/screenplays/${encodeURIComponent(draft.id)}?stage=review&unit=${encodeURIComponent(draft.units[0].key)}`,
+          },
+        ],
+      };
+  }
   if (!next) {
     const { handoff } = notice;
     return handoff?.confirmed && handoff.adoptedCount === handoff.total && start
@@ -7732,6 +7787,8 @@ async function withEpisodeStep(
   return {
     ...production,
     work,
+    episodes,
+    making,
     stage: card.stage,
     saved: notice.saved,
     issues: notice.issues,
@@ -8562,11 +8619,11 @@ async function directProduction(
     run.result?.episodes.length === 0
   ) {
     return {
-      text: `已保存 ${run.completedEpisodes ?? 0} 集正文，尚未交接成片制作。请先核对并确认分集正文，再到全剧制作台核对计划。`,
+      text: `已保存 ${run.completedEpisodes ?? 0} 集正文，尚未交接成片制作。请先核对并确认分集正文，再说“把第 1 集做到成片”。`,
       suggestions: [
         {
-          label: "查看全剧制作台",
-          href: `/screenplays/${encodeURIComponent(run.writingWorkspaceId)}/series`,
+          label: "核对正文",
+          href: `/screenplays/${encodeURIComponent(run.writingWorkspaceId)}?stage=script`,
         },
       ],
     };

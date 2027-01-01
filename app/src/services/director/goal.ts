@@ -17,6 +17,7 @@ import {
   stopSpending,
 } from "@/lib/goal-approval";
 import { imageMethod } from "@/lib/assets/episode-list";
+import type { EpisodeRange } from "@/lib/episode-steps";
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { listAutoFix, STAGE_STOPS, storyboardStop } from "@/lib/stage-stop";
@@ -55,6 +56,9 @@ import {
   scriptsOf,
   type Claimed,
   type DirectorGoal,
+  goalName,
+  inGoal,
+  type GoalScope,
 } from "./goal-store";
 import {
   askConsent,
@@ -179,23 +183,40 @@ export async function startGoal(
     through?: DirectorGoal["through"];
     /** 不写时做全部，next 表示只做当前一集。 */
     only?: number | "next";
+    /** 只连着做其中几集。 */
+    range?: EpisodeRange;
   } = {}
 ) {
   const workspaceId = workspaceOf(run);
   if (!workspaceId || !goalsEnabled() || !(await available())) return false;
   const wanted = target.through ?? "storyboard";
-  const chosen =
-    run.brief.episodeCount > 1
-      ? target.only === "next"
-        ? await nextEpisode(
-            userId,
-            workspaceId,
-            wanted,
-            (await readRecord(prisma, userId, directorId(userId, run.id))).goal
-          )
-        : target.only
+  const total = run.brief.episodeCount;
+  if (target.range && target.range.from > total) return false;
+  const to = Math.min(target.range?.to ?? 0, total);
+  // 超出总集数的部分不算，覆盖全部时就是做全部。
+  const range =
+    target.range &&
+    target.range.from < to &&
+    !(target.range.from === 1 && to === total)
+      ? { from: target.range.from, to }
       : undefined;
-  let saved: Pick<DirectorGoal, "through" | "only"> | undefined;
+  const chosen =
+    total > 1
+      ? target.range
+        ? target.range.from === to
+          ? to
+          : undefined
+        : target.only === "next"
+          ? await nextEpisode(
+              userId,
+              workspaceId,
+              wanted,
+              (await readRecord(prisma, userId, directorId(userId, run.id)))
+                .goal
+            )
+          : target.only
+      : undefined;
+  let saved: Pick<DirectorGoal, "through" | "only" | "range"> | undefined;
   await prisma.$transaction(async (db) => {
     const id = await beginRun(db, userId, run);
     const cp = await readRecord(db, userId, id, true);
@@ -204,8 +225,12 @@ export async function startGoal(
     // 点名换了一集，就按新的一集来，上一集的同意不带过来。
     const moved =
       !!before &&
-      before.only !== chosen &&
-      (chosen !== undefined || REACH[wanted] > REACH[before.through]);
+      (before.only !== chosen ||
+        before.range?.from !== range?.from ||
+        before.range?.to !== range?.to) &&
+      (chosen !== undefined ||
+        !!range ||
+        REACH[wanted] > REACH[before.through]);
     // 已经在往成片做时，再提一次分镜不会把目标缩回去。
     const through =
       before && !moved && REACH[before.through] > REACH[wanted]
@@ -225,6 +250,7 @@ export async function startGoal(
       }),
       through,
       only: !before || moved ? chosen : before.only,
+      range: !before || moved ? range : before.range,
       waiting: undefined,
       thread: conversation.thread,
       sessionId: conversation.sessionId,
@@ -237,7 +263,7 @@ export async function startGoal(
     // 换了终点，原来问的那笔花费不再对应。
     if (before && before.through !== through) delete cp.goal.quote;
     cp.assetWorkspace = workspaceId;
-    saved = { through, only: cp.goal.only };
+    saved = { through, only: cp.goal.only, range: cp.goal.range };
     await saveGoal(db, id, cp);
   });
   return saved ?? false;
@@ -271,10 +297,8 @@ async function claimGoal() {
   });
 }
 
-const chosenScripts = (
-  { only }: Pick<DirectorGoal, "only">,
-  draft: WritingSnapshot
-) => scriptsOf(draft).filter((s) => !only || s.episode === only);
+const chosenScripts = (goal: GoalScope, draft: WritingSnapshot) =>
+  scriptsOf(draft).filter((s) => inGoal(goal, s.episode));
 
 async function readFacts(
   item: Claimed,
@@ -283,23 +307,36 @@ async function readFacts(
 ): Promise<GoalFacts> {
   const { userId, goal } = item;
   // 作者已经决定采用现有正文时，不再等全剧终审。
-  // 只做一集时，这一集通过就能开始，不等其他集和全剧终审。
-  const own = goal.only
-    ? scriptsOf(draft).find((s) => s.episode === goal.only)
-    : undefined;
-  const unit = draft.units.find((u) => u.order === goal.only)?.key;
-  const scriptReady = goal.only
-    ? !!own &&
-      scriptUsable(draft, own.revisionId) &&
-      draft.activeJob?.unitKey !== unit
+  // 只做其中几集时，这几集通过就能开始，不等其他集和全剧终审。
+  const picked =
+    goal.only || goal.range
+      ? draft.units.filter((u) => inGoal(goal, u.order))
+      : undefined;
+  const scripts = scriptsOf(draft);
+  // 作者没点检查就拆好了分镜的集，按已经用了这版正文算。
+  const boarded = new Set<number>();
+  for (const { episode, revisionId } of scripts)
+    if (await boardOf(userId, revisionId)) boarded.add(episode);
+  const scriptReady = picked
+    ? !!picked.length &&
+      picked.every(({ key, order }) => {
+        const own = scripts.find((s) => s.episode === order);
+        return (
+          !!own &&
+          (boarded.has(order) || scriptUsable(draft, own.revisionId)) &&
+          draft.activeJob?.unitKey !== key
+        );
+      })
     : !draft.activeJob &&
-      (writingFullyReviewed(draft) || scriptsAccepted(draft));
+      (writingFullyReviewed(draft) ||
+        scriptsAccepted(draft) ||
+        draft.units.every((u) => boarded.has(u.order)));
   if (!scriptReady && !goal.step)
     return { scriptReady, busy: false, episodes: [] };
   const episodes = await Promise.all(
     chosenScripts(goal, draft).map(async (e) => ({
       ...e,
-      board: !!(await boardOf(userId, e.revisionId)),
+      board: boarded.has(e.episode),
       list: goal.listsSince
         ? await listOf(userId, draft.id, e.episode)
             .then((list) => list.status)
@@ -314,7 +351,7 @@ async function readFacts(
       (job) =>
         job.id !== goalTask(goal) &&
         // 其他集还在写，不影响已经通过的这一集。
-        !(goal.only && [draft.id, draft.activeJob?.id, run.id].includes(job.id))
+        !(picked && [draft.id, draft.activeJob?.id, run.id].includes(job.id))
     ),
     episodes,
   };
@@ -360,7 +397,9 @@ async function makeStoryboard(
           performCreationCommand(
             item.userId,
             // 其他集还在写时作品版本会变，只核对这一集的正文。
-            item.goal.only ? { ...run, writingVersion: undefined } : run,
+            item.goal.only || item.goal.range
+              ? { ...run, writingVersion: undefined }
+              : run,
             { command: "storyboard", episode },
             `director-goal:${item.goal.id}:${episode}`,
             {
@@ -562,10 +601,11 @@ async function repairWriting(
 
 /** 做完一集后接着做哪一集。其余集还没写出正文时不给按钮。 */
 function followUp(
-  { only, through }: DirectorGoal,
+  { only, range, through }: DirectorGoal,
   draft: WritingSnapshot
 ): NonNullable<CreationReceipt["suggestions"]> {
-  const next = only && scriptsOf(draft).find((s) => s.episode > only);
+  const last = range?.to ?? only;
+  const next = last && scriptsOf(draft).find((s) => s.episode > last);
   return next
     ? [
         {
@@ -617,10 +657,10 @@ async function finishGoal(
     }
   }
   const missing = [...images.values()].filter((ready) => !ready).length;
-  const { only } = item.goal;
+  const which = goalName(item.goal);
   const text = [
-    only
-      ? `《${run.brief.title}》第 ${only} 集已经做到分镜。`
+    which
+      ? `《${run.brief.title}》${which}已经做到分镜。`
       : `《${run.brief.title}》已经从剧本做到分镜，共 ${scripts.length} 集。`,
     ...lines,
     ...(item.goal.notes ?? []),
@@ -773,7 +813,7 @@ async function makeFilm(
   const text = [
     `《${run.brief.title}》${
       sources.length > 1
-        ? `共 ${sources.length} 集都已做成成片`
+        ? `${goalName(item.goal) || `共 ${sources.length} 集`}都已做成成片`
         : `第 ${sources[0].episode} 集已做成成片`
     }。可以在每集的制作进度里观看和下载，发布前请再核对一遍片头和字幕。`,
     ...(item.goal.notes ?? []),
@@ -1048,12 +1088,12 @@ export async function cancelGoal(userId: string, runId: string) {
 
 export const goalPromise = (
   scriptReady: boolean,
-  { through, only }: Pick<DirectorGoal, "through" | "only"> = {
+  { through, only, range }: Pick<DirectorGoal, "through" | "only" | "range"> = {
     through: "storyboard",
   },
   total = 1
 ) => {
-  const which = only && total > 1 ? `第 ${only} 集` : "";
+  const which = total > 1 ? goalName({ only, range }) : "";
   return (
     (scriptReady
       ? "接下来"
@@ -1064,10 +1104,12 @@ export const goalPromise = (
       film: `我会拆好${which || ""}分镜、整理素材清单，再出图、拍摄、合成，一路做到成片。出图和拍摄要扣积分，我马上给你一个大概数目，问你是否同意自动扣。同意前不扣积分，同意后中间不再逐步确认。`,
       images: `我会核对${which || "本集"}的分镜和素材清单，为缺图的项目建好档案并报价。你同意后才出图，做完把图给你看。同意前不扣积分。`,
       storyboard: which
-        ? `我会拆好${which}分镜并更新素材清单，做完先给你看，再接着做下一集。这一段只用文字模型，不出图、不拍摄。`
+        ? `我会拆好${which}分镜并更新素材清单，做完先给你看${only ? "，再接着做下一集" : ""}。这一段只用文字模型，不出图、不拍摄。`
         : "我会拆好每一集分镜并更新素材清单，做完一起交给你。这一段只用文字模型，不出图、不拍摄。",
     }[through] +
-    (which && through !== "images" ? "想连着做完，就说“全部集一起做”。" : "") +
+    (which && only && through !== "images"
+      ? "想连着做完，就说“全部集一起做”。"
+      : "") +
     "随时可以说停。"
   );
 };

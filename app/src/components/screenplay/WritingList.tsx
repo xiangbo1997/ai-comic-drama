@@ -264,6 +264,7 @@ export function WritingList() {
                       "short_drama" && (
                       <Link
                         href={`/screenplays/${workspace.id}/series`}
+                        prefetch={false}
                         aria-describedby={`title-${workspace.id}`}
                         className={`${WRITING_BUTTON} inline-flex min-h-11 flex-1 items-center justify-center`}
                       >

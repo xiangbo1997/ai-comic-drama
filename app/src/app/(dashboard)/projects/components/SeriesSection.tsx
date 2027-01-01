@@ -44,6 +44,7 @@ export function SeriesSection({
             <Link
               className="hover:bg-secondary inline-flex min-h-10 items-center rounded-lg border px-3 text-sm"
               href={`/screenplays/${encodeURIComponent(workspace)}/series`}
+              prefetch={false}
             >
               全剧成片
             </Link>

@@ -23,6 +23,7 @@ import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
 import { takeStart } from "@/lib/home-idea";
 import { readthrough } from "@/lib/screenplay/readthrough";
 import { workSteps, type WorkStep } from "@/lib/work-progress";
+import { EpisodeList } from "./EpisodeList";
 import { WorkProgress } from "./WorkProgress";
 import {
   prepareVideoMessage,
@@ -1010,8 +1011,6 @@ function AccountWorkspace({
     snapshot?.currentScript
   );
   const workspaceId = fullScript?.workspaceId ?? localWorkspace;
-  const singleEpisode =
-    !batches && (fullScript?.total ?? run?.brief.episodeCount) === 1;
   const scriptHref = fullScript
     ? fullScriptHref(fullScript.workspaceId)
     : localWorkspace &&
@@ -1026,7 +1025,6 @@ function AccountWorkspace({
   const doing = steps.find((step) => step.state === "now");
   const planMessage = "规划全剧成片，每集一个 MP4";
   const assetPlanMessage = "素材提取 Agent 分析一下";
-  const planning = activeMessage === planMessage;
   const planningAssets = activeMessage === assetPlanMessage;
   const running = active.has(run?.status ?? "");
   // 当前提问和旧制作任务相互独立。只有相关任务的结果和需要用户决定的事项进入对话。
@@ -1313,52 +1311,6 @@ function AccountWorkspace({
             {managing && (
               <>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
-                  {!series && !batches && !(run && singleEpisode) && (
-                    <button
-                      type="button"
-                      className="inline-flex min-h-10 items-center gap-1 text-sky-200 hover:underline disabled:opacity-60"
-                      disabled={!snapshot || sending || pending || !!readError}
-                      aria-busy={planning || undefined}
-                      onClick={() => {
-                        if (run) {
-                          void send(
-                            planMessage,
-                            undefined,
-                            undefined,
-                            "production"
-                          );
-                          return;
-                        }
-                        setOpen(true);
-                        setMessage((value) =>
-                          value.includes(planMessage)
-                            ? value
-                            : (value ? value + "\n" : "") + planMessage + "。\n"
-                        );
-                        setFocusRequest((value) => value + 1);
-                      }}
-                    >
-                      <Film size={15} aria-hidden="true" />
-                      {planning
-                        ? "正在规划全剧成片…"
-                        : "一次做完全剧，先看计划"}
-                    </button>
-                  )}
-                  {!batches &&
-                    localWorkspace &&
-                    (!singleEpisode || !!series || readingSuccessor) && (
-                      <a
-                        href={`/screenplays/${encodeURIComponent(localWorkspace)}/series`}
-                        className="inline-flex min-h-10 items-center gap-1 text-sky-200 hover:underline"
-                      >
-                        <Layers3 size={15} aria-hidden />
-                        {readingSuccessor
-                          ? "原版的全剧进度和下载"
-                          : fullScript && workspaceId !== localWorkspace
-                            ? "本批的进度和下载"
-                            : "全剧进度和下载"}
-                      </a>
-                    )}
                   {!series && !batches && run?.result && (
                     <button
                       type="button"
@@ -1427,6 +1379,20 @@ function AccountWorkspace({
               />
             )}
             {!open && nextStep}
+            {notice?.episodes && !series && !batches && (
+              <EpisodeList
+                key={"episodes:" + run?.id}
+                episodes={notice.episodes}
+                busy={!!notice.making}
+                disabled={
+                  sending || pending || !!readError || !canHandleWriting
+                }
+                say={(text) => {
+                  openChat();
+                  void send(text);
+                }}
+              />
+            )}
           </div>
         )}
         <div role="region" aria-label="创作画布" className="p-4 pb-24 sm:p-6">

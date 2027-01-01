@@ -7,7 +7,6 @@ import { randomUUID } from "node:crypto";
 import { afterAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import type { CreationBrief } from "@/lib/creation-agent";
-import { controlScreenplaySeries } from "@/services/screenplay/series";
 import {
   persistCreationArtifacts,
   persistCreationAssets,
@@ -649,16 +648,6 @@ it("空制作计划不建任务、不清理画布，旧零集任务也不能假�
   });
   expect(plan.series).toBeUndefined();
   expect(plan.text).toContain("尚未交接");
-  const workspace = await prisma.writingWorkspace.findUniqueOrThrow({
-    where: { id: current.writingWorkspaceId },
-    select: { id: true, version: true },
-  });
-  await expect(
-    controlScreenplaySeries(user, workspace.id, {
-      action: "plan",
-      expectedVersion: workspace.version,
-    })
-  ).rejects.toThrow("尚未交接");
   expect(await readSeriesReceipt(user, current.id)).toBeUndefined();
   const old = await series("planning");
   await stepSeries(old.id);
