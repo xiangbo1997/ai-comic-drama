@@ -635,7 +635,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
           )}
         </div>
         <div
-          className={`min-w-0 lg:col-start-2 xl:col-start-3 xl:row-start-1 ${collapsed ? "xl:hidden" : ""}`}
+          className={`min-w-0 lg:col-start-2 xl:col-start-3 xl:row-start-1 ${collapsed ? "xl:contents" : ""}`}
         >
           <ScreenplayDirectorPanel
             assets

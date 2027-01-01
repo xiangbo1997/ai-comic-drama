@@ -283,10 +283,19 @@ for (const width of [375, 1366]) {
     await list.getByRole("button", { name: "看第 2 段" }).click();
     await page.getByRole("button", { name: "1.25 倍" }).click();
     await expect(list).toContainText("1.25 倍");
-    await page.getByRole("button", { name: "撤销这一段的修改" }).click();
+    await page.getByLabel("滤镜").selectOption("warm");
+    await expect(list).toContainText("有滤镜");
+    const undo = page.getByRole("button", { name: "撤销", exact: true });
+    const redo = page.getByRole("button", { name: "重做", exact: true });
+    await undo.click();
+    await expect(list).not.toContainText("有滤镜");
+    await undo.click();
     await expect(list).not.toContainText("1.25 倍");
-    await page.getByRole("button", { name: "重做这一段的修改" }).click();
+    await expect(undo).toBeHidden();
+    await redo.click();
     await expect(list).toContainText("1.25 倍");
+    await redo.click();
+    await expect(list).toContainText("有滤镜");
 
     const words = page.getByRole("textbox", { name: "字幕" });
     await expect(words).toHaveValue("原台词");
@@ -324,6 +333,10 @@ for (const width of [375, 1366]) {
       videoEditScope: "timeline",
       videoEditVersion: api.data.timeline.version,
     });
+    // 做好了就直接看成片，点片段再回到剪辑。
+    await expect(page.getByRole("region", { name: "成片" })).toBeVisible();
+    await list.getByRole("button", { name: "看第 1 段" }).click();
+    await expect(page.getByRole("button", { name: "播放" })).toBeVisible();
     await page.screenshot({
       path: `test-results/video-edit-${width}.png`,
       fullPage: true,

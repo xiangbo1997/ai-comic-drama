@@ -52,6 +52,14 @@ export function pickEpisode(
   return { work, episode };
 }
 
+/** 重名的作品标上第几个，才分得清。 */
+const sameName = (works: VideoWork[], index: number) => {
+  const before = works
+    .slice(0, index)
+    .filter(({ title }) => title === works[index].title).length;
+  return before ? `，同名第 ${before + 1} 部` : "";
+};
+
 const progress = (board?: { clips: number; done: number }) =>
   !board
     ? ""
@@ -139,9 +147,10 @@ export function VideoPicker({
             onChange={(event) => go(event.target.value)}
           >
             {!current && <option value="">选一部作品</option>}
-            {data.works.map(({ id, title }) => (
+            {data.works.map(({ id, title }, index) => (
               <option key={id} value={id}>
                 {title}
+                {sameName(data.works, index)}
               </option>
             ))}
           </select>

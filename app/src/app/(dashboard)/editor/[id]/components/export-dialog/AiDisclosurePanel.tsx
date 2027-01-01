@@ -63,22 +63,20 @@ export function AiDisclosurePanel({
       {/* ── AI 生成提示标识（第三十四条）── */}
       <div className="space-y-2">
         <ToggleRow
-          label="AI 生成提示标识（法定要求）"
+          label="画面上写明是 AI 做的"
           checked={disclosure.enabled}
           onChange={(v) => patch({ enabled: v })}
         />
         <p className="text-muted-foreground text-[11px] leading-relaxed">
-          《微短剧管理办法》（广电总局令第 16 号，2026-09-01
-          施行）第三十四条要求 AI 生成制作的微短剧在每集明显位置添加提示标识。
-          默认开启；关闭后画面不带标识，合规责任由发布方承担，文件信息里仍会注明
-          AI 生成。
+          平台和主管部门要求 AI
+          做的短剧每集都标明。关掉后画面上不写，出了问题由你自己承担。
         </p>
 
         {disclosure.enabled && (
           <div className="space-y-3 pl-1">
             <div>
               <label className="text-muted-foreground mb-1 block text-sm">
-                提示文案
+                写什么
               </label>
               <input
                 type="text"
@@ -197,10 +195,9 @@ export function AiDisclosurePanel({
       {/* ── 片头信息位编号（第二十七条）── */}
       {showCredentials && (
         <div className="border-border space-y-2 border-t pt-3">
-          <p className="text-sm font-medium">片头信息位（选填）</p>
+          <p className="text-sm font-medium">片头上的编号，没有就空着</p>
           <p className="text-muted-foreground text-[11px] leading-relaxed">
-            第二十七条要求片头标注剧名、许可证号、批准文件编号、节目编号。剧名取自项目名自动标注；
-            节目编号在平台审核通过后取得，其余编号由持证方向主管部门取得，填写后会显示在片头标题卡（需开启片头卡），留空则不显示。
+            只有按短剧上架才需要。节目编号在平台审核通过后拿到，其余两个由有许可证的一方提供。填了会写在片头上，片头要打开。
           </p>
           <div className="space-y-2 pl-1">
             <CredentialInput

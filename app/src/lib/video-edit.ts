@@ -276,13 +276,13 @@ export function videoEditSpeechFits(clip: VideoEditClip, sourceAudioMs = 0) {
 }
 
 export function videoEditTransitions(clips: VideoEditClip[]) {
-  return clips
-    .slice(0, -1)
-    .map((clip, index) =>
-      clip.outgoingTransition?.nextSceneId === clips[index + 1].sceneId
-        ? clip.outgoingTransition.transition
-        : { type: "none" as const, duration: 0 }
-    );
+  return clips.slice(0, -1).map((clip, index) =>
+    // 0 秒的转场看不出来，就是直接切。
+    clip.outgoingTransition?.nextSceneId === clips[index + 1].sceneId &&
+    clip.outgoingTransition.transition.duration > 0
+      ? clip.outgoingTransition.transition
+      : { type: "none" as const, duration: 0 }
+  );
 }
 
 export function applyVideoEditTimeline<T extends { id: string }>(

@@ -97,6 +97,13 @@ it("一步一步剪，每一步都能撤销，也能把撤销的做回来", asyn
     token: back.undo!,
   });
   expect(await order()).toEqual([3, 1, 2]);
+  // 连着改两步，能一步一步退回去。
+  const first = await updateVideoEditTimeline(userId, projectId, {
+    action: "place",
+    sceneId: "scene-1",
+    position: 3,
+    expectedVersion: 4,
+  });
   // 中间改过别的，旧凭据就不能再用，免得把后来的改动盖掉。
   await expect(
     updateVideoEditTimeline(userId, projectId, {
@@ -104,6 +111,21 @@ it("一步一步剪，每一步都能撤销，也能把撤销的做回来", asyn
       token: moved.undo!,
     })
   ).rejects.toMatchObject({ status: 409 });
+  const second = await updateVideoEditTimeline(userId, projectId, {
+    action: "remove",
+    sceneId: "scene-2",
+    expectedVersion: 5,
+  });
+  await updateVideoEditTimeline(userId, projectId, {
+    action: "undo",
+    token: second.undo!,
+  });
+  expect(await order()).toEqual([3, 2, 1]);
+  await updateVideoEditTimeline(userId, projectId, {
+    action: "undo",
+    token: first.undo!,
+  });
+  expect(await order()).toEqual([3, 1, 2]);
   const other = await setup();
   await expect(
     updateVideoEditTimeline(other.userId, other.projectId, {

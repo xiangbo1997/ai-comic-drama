@@ -83,6 +83,8 @@ export function SubtitleOverlay({
         top: `${currentSubtitleXY.y * 100}%`,
         // 以中心点定位：自身偏移 -50% 让坐标对准字幕块中心
         transform: "translate(-50%, -50%)",
+        // 不写的话，靠右的一半放不下就会提前换行，和成片不一样。
+        width: "max-content",
         // 宽度上限落在内层 <p>（与导出端折行宽度同源），此处不限；
         // 不越界由拖拽落点的 clamp 保证。
       }}

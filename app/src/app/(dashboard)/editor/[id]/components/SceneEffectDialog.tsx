@@ -379,13 +379,13 @@ export function SceneEffectDialog({
         <DialogFooter className="border-border shrink-0 justify-end gap-2 border-t px-5 py-3">
           <button
             onClick={onClose}
-            className="hover:bg-secondary rounded-lg px-4 py-2 text-sm"
+            className="hover:bg-secondary min-h-11 rounded-lg px-4 text-sm"
           >
             取消
           </button>
           <button
             onClick={handleSave}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-4 py-2 text-sm"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 min-h-11 rounded-lg px-4 text-sm"
           >
             完成
           </button>

@@ -44,18 +44,12 @@ export function FinishedFilm({
       ? (report.data?.publishPreflight?.lines ?? [])
       : [];
   return (
-    <section
-      aria-label="成片"
-      className="border-border bg-card space-y-3 rounded-xl border p-4"
-    >
-      <h2 className="font-semibold">
-        成片
-        <span className="text-muted-foreground ml-2 text-xs font-normal">
-          {exportedAt(film.createdAt)} 合成
-          {film.quality && `，${film.quality}`}
-          {!film.current && "，之后又改过，要重新导出才是新的"}
-        </span>
-      </h2>
+    <section aria-label="成片" className="space-y-3">
+      <p className="text-muted-foreground text-xs">
+        {exportedAt(film.createdAt)} 合成
+        {film.quality && `，${film.quality}`}
+        {!film.current && "，之后又改过，要重新导出才是新的"}
+      </p>
       {film.videoUrl && (
         <>
           <video
@@ -64,7 +58,7 @@ export function FinishedFilm({
             controls
             playsInline
             preload="metadata"
-            className="max-h-[60dvh] w-full rounded-lg bg-black object-contain"
+            className="max-h-[48dvh] w-full rounded-lg bg-black object-contain lg:max-h-[56dvh]"
           />
           <a
             className={`${button} inline-flex min-h-11 items-center`}

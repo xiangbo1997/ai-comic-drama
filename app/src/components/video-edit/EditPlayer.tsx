@@ -8,7 +8,15 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
+import {
+  Captions,
+  CaptionsOff,
+  Maximize,
+  Pause,
+  Play,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { bgmVolumeAt } from "@/components/preview-bgm-envelope";
 import { DisclosureOverlay } from "@/components/preview-player/disclosure-overlay";
 import {
@@ -57,6 +65,11 @@ import {
 import type { GenerationParams } from "@/types/project";
 
 const none = () => undefined;
+/** 竖屏的画面旁边放得下别的东西。 */
+export const isTall = (aspectRatio: string) => {
+  const [width, height] = aspectRatio.split(":").map(Number);
+  return width / height < 0.7;
+};
 
 /** 这一刻该显示哪句字幕。和导出用同一套分句。 */
 function subtitleAt(clip: VideoEditClip, seconds: number) {
@@ -95,6 +108,8 @@ export function EditPlayer({
   const [muted, setMuted] = useState(false);
   const [subtitles, setSubtitles] = useState(true);
   const [broken, setBroken] = useState("");
+  /** 放不出来的那首配乐 */
+  const [silent, setSilent] = useState("");
   /** 在这一段原片里的毫秒。 */
   const [at, setAt] = useState(current.startMs);
   const videos = useRef(new Map<string, HTMLVideoElement>());
@@ -269,12 +284,22 @@ export function EditPlayer({
   const lut = grade?.enabled ? resolveLutPreset(grade.lutId)?.cssFilter : "";
   const cover = transitionOverlay(transition.type, blend);
   const mark = params?.watermark;
+  const tall = isTall(aspectRatio);
+  const fullscreen = () => {
+    const video = videos.current.get(sceneId) as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | undefined;
+    // 苹果手机只让视频本身全屏，看不到字幕和转场，总比没有好。
+    if (stage.current?.requestFullscreen)
+      void stage.current.requestFullscreen().catch(none);
+    else video?.webkitEnterFullscreen?.();
+  };
   return (
     <div className="space-y-2">
       <div className="grid place-items-center overflow-hidden rounded-lg bg-black">
         <div
           ref={stage}
-          className="relative h-[46dvh] max-w-full overflow-hidden bg-black lg:h-[58dvh] [&:fullscreen]:h-full"
+          className={`relative h-[28dvh] max-w-full overflow-hidden bg-black [&:fullscreen]:h-full ${tall ? "lg:h-[min(56dvh,32rem)]" : "lg:h-[40dvh]"}`}
           style={{ aspectRatio: aspectRatioToCss(aspectRatio) }}
         >
           <SceneFilterDefs />
@@ -392,7 +417,16 @@ export function EditPlayer({
               stageWidth={width}
             />
           )}
-          {song && <audio ref={music} src={song} loop preload="metadata" />}
+          {song && (
+            <audio
+              ref={music}
+              src={song}
+              loop
+              preload="metadata"
+              onLoadedMetadata={() => setSilent("")}
+              onError={() => setSilent(song)}
+            />
+          )}
           {current.audioUrl && (
             <audio key={sceneId} ref={voice} src={current.audioUrl} />
           )}
@@ -413,7 +447,12 @@ export function EditPlayer({
           </button>
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
+      {song && silent === song && (
+        <p role="alert" className="text-destructive text-sm">
+          这首配乐放不出来，导出后也不会有。在“配乐”里换一首。
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <button
           type="button"
           className="bg-primary text-primary-foreground grid size-11 shrink-0 place-items-center rounded-full"
@@ -426,28 +465,29 @@ export function EditPlayer({
           type="range"
           aria-label="看到哪里"
           aria-valuetext={`${formatTime(elapsed)}，共 ${formatTime(total)}`}
-          className="accent-primary min-w-24 flex-1"
+          className="accent-primary order-first h-6 w-full basis-full"
           min={0}
           max={total}
           step={0.05}
           value={Math.min(elapsed, total)}
           onChange={(event) => jump(Number(event.target.value))}
         />
-        <span className="text-muted-foreground text-xs tabular-nums">
+        <span className="text-muted-foreground flex-1 text-xs tabular-nums">
           {formatTime(elapsed)} / {formatTime(total)}
         </span>
         <span className="flex gap-1">
           <button
             type="button"
-            className={`${button} min-h-10`}
-            aria-pressed={subtitles}
+            className={`${button} grid min-h-10 min-w-10 place-items-center px-2`}
+            aria-label={subtitles ? "藏起字幕" : "显示字幕"}
+            title={subtitles ? "藏起字幕" : "显示字幕"}
             onClick={() => setSubtitles(!subtitles)}
           >
-            {subtitles ? "藏起字幕" : "显示字幕"}
+            {subtitles ? <Captions size={18} /> : <CaptionsOff size={18} />}
           </button>
           <button
             type="button"
-            className={`${button} min-h-10`}
+            className={`${button} grid min-h-10 min-w-10 place-items-center px-2`}
             aria-label={muted ? "打开声音" : "静音"}
             onClick={() => setMuted(!muted)}
           >
@@ -455,9 +495,9 @@ export function EditPlayer({
           </button>
           <button
             type="button"
-            className={`${button} min-h-10 max-sm:hidden`}
+            className={`${button} grid min-h-10 min-w-10 place-items-center px-2`}
             aria-label="全屏看"
-            onClick={() => void stage.current?.requestFullscreen?.()}
+            onClick={fullscreen}
           >
             <Maximize size={18} />
           </button>

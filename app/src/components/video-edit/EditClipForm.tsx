@@ -100,6 +100,7 @@ export function EditClipForm({
   const saved = buildSubtitleSourceText(clip);
   const [words, setWords] = useDraft(saved);
   const [hint, setHint] = useState("");
+  const [fast, setFast] = useState("");
   const tail = clip.sourceDurationMs - clip.endMs;
   const sound = !!clip.audioUrl || clip.hasEmbeddedAudio;
   const trim = (change: { startMs?: number; endMs?: number }) => {
@@ -183,7 +184,10 @@ export function EditClipForm({
               type="button"
               aria-pressed={clip.speed === speed}
               className={`${button} aria-pressed:border-primary aria-pressed:bg-primary/10 min-h-11`}
-              onClick={() => onChange({ speed })}
+              onClick={() => {
+                setFast("");
+                onChange({ speed });
+              }}
             >
               {speed === 1 ? "正常" : `${speed} 倍`}
             </button>
@@ -202,8 +206,16 @@ export function EditClipForm({
               defaultValue={SPEEDS.includes(clip.speed) ? "" : clip.speed}
               onBlur={(event) => {
                 const speed = Number(event.target.value);
-                if (speed >= 0.25 && speed <= 4 && speed !== clip.speed)
-                  onChange({ speed });
+                const text = event.target.value;
+                if (!text || speed === clip.speed) return setFast("");
+                if (speed >= 0.25 && speed <= 4) {
+                  setFast("");
+                  return onChange({ speed });
+                }
+                setFast("没有改。只能填 0.25 到 4。");
+                event.target.value = SPEEDS.includes(clip.speed)
+                  ? ""
+                  : String(clip.speed);
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") event.currentTarget.blur();
@@ -212,6 +224,14 @@ export function EditClipForm({
             倍
           </label>
         </div>
+        {fast && (
+          <p
+            role="alert"
+            className="mt-2 text-sm text-amber-700 dark:text-amber-300"
+          >
+            {fast}
+          </p>
+        )}
       </fieldset>
       <div className="space-y-2">
         <label className="block space-y-2">

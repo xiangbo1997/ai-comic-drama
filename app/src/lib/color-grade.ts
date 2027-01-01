@@ -34,24 +34,24 @@ export interface LutPreset {
 export const LUT_PRESETS: LutPreset[] = [
   {
     id: "warm-nostalgic",
-    label: "暖黄怀旧",
-    description: "暖调提升 + 轻褪色，适合情感/回忆/年代题材",
+    label: "暖黄",
+    description: "适合情感、回忆、年代戏",
     cubeFile: "public/luts/warm-nostalgic.cube",
     cssFilter:
       "sepia(0.14) saturate(1.02) brightness(1.03) contrast(1.01) hue-rotate(-4deg)",
   },
   {
     id: "cold-steel",
-    label: "冷峻蓝",
-    description: "冷色降饱和 + 对比增强，适合悬疑/都市/冲突题材",
+    label: "冷蓝",
+    description: "适合悬疑、都市、吵架对峙",
     cubeFile: "public/luts/cold-steel.cube",
     cssFilter:
       "saturate(0.86) brightness(0.99) contrast(1.08) hue-rotate(6deg)",
   },
   {
     id: "vivid-anime",
-    label: "高饱和漫感",
-    description: "饱和度拉满 + S 曲线对比，最贴近日漫成片质感",
+    label: "鲜艳",
+    description: "颜色浓、明暗分明，像日本动画",
     cubeFile: "public/luts/vivid-anime.cube",
     cssFilter: "saturate(1.28) contrast(1.1)",
   },

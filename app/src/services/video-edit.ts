@@ -33,12 +33,23 @@ import { WritingHttpError } from "@/services/screenplay/errors";
 const UNDO_LIMIT = 48 * 1024;
 const undoState = z.object({
   projectId: z.string(),
-  version: z.number().int().positive(),
+  /** 改完以后的样子。现在还是这样，才能退回去；连着撤销几步也对得上。 */
+  after: z.string(),
   clips: videoEditClipsSchema,
 });
-function undoToken(projectId: string, version: number, clips: VideoEditClip[]) {
+const clipsHash = (clips: VideoEditClip[]) =>
+  createHash("sha256")
+    .update(JSON.stringify(videoEditClipsSchema.parse(clips)))
+    .digest("hex");
+function undoToken(
+  projectId: string,
+  after: VideoEditClip[],
+  clips: VideoEditClip[]
+) {
   const { encrypted, iv } = encrypt(
-    gzipSync(JSON.stringify({ projectId, version, clips })).toString("base64")
+    gzipSync(
+      JSON.stringify({ projectId, after: clipsHash(after), clips })
+    ).toString("base64")
   );
   const token = `${iv}:${encrypted}`;
   return token.length <= UNDO_LIMIT ? token : undefined;
@@ -574,7 +585,7 @@ export async function updateVideoEditTimeline(
     }
 
     if (undo) {
-      if (undo.version !== state.version)
+      if (undo.after !== clipsHash(state.clips))
         throw new WritingHttpError("后来又改过，这一步不能撤销了。", 409);
       clips.splice(0, clips.length, ...undo.clips);
     } else if (action.action === "transitions") {
@@ -683,7 +694,7 @@ export async function updateVideoEditTimeline(
       create: { projectId, version, clips },
       update: { version, clips },
     });
-    const token = undoToken(projectId, version, state.clips);
+    const token = undoToken(projectId, clips, state.clips);
     return { version, clips, ...(token && { undo: token }) };
   });
 }

@@ -43,7 +43,7 @@ const ANIMATION_OPTIONS: Array<{
 ];
 
 /** 预览示例文案（带标点，供 typewriter 逐字拆分） */
-const SAMPLE_TEXT = "示例字幕，所见即所得。";
+const SAMPLE_TEXT = "字幕放在这里，看得清吗？";
 /** typewriter 预览的固定时间窗（秒）——面板无真实时轴，取一个观感自然的值 */
 const SAMPLE_TYPEWRITER_WINDOW = 2.5;
 /** 面板字号 UI 范围（与字号滑块一致；服务端另有 8-96 的安全外壳） */
@@ -415,8 +415,8 @@ export function SubtitleStylePanel({
         </div>
         <p className="text-muted-foreground text-[10px]">
           {interactive
-            ? "* 拖动字幕改位置，拖四角改字号；切换动效实时重播。导出效果以最终视频为准"
-            : "* 导出效果以最终视频为准"}
+            ? "拖字幕改位置，拖四角改大小。"
+            : "最终效果看导出的成片。"}
         </p>
       </div>
 
@@ -426,7 +426,7 @@ export function SubtitleStylePanel({
         <div>
           <div className="mb-1 flex items-center justify-between">
             <label className="text-muted-foreground text-sm">字号</label>
-            <span className="text-sm">{value.fontSize}px</span>
+            <span className="text-sm">{value.fontSize}</span>
           </div>
           <input
             type="range"
@@ -440,7 +440,7 @@ export function SubtitleStylePanel({
             className="accent-primary w-full"
           />
           <p className="text-muted-foreground mt-1 text-[10px]">
-            * 基于 1080p 画面的字号；预览与成片按画面比例自动缩放，所见即所得
+            预览里多大，成片里就多大。
           </p>
         </div>
 
@@ -449,7 +449,7 @@ export function SubtitleStylePanel({
           {/* 字体颜色 */}
           <div>
             <label className="text-muted-foreground mb-1 block text-sm">
-              字体颜色
+              字的颜色
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -470,7 +470,7 @@ export function SubtitleStylePanel({
           {/* 描边颜色 */}
           <div>
             <label className="text-muted-foreground mb-1 block text-sm">
-              描边颜色
+              边的颜色
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -492,8 +492,8 @@ export function SubtitleStylePanel({
         {/* 描边宽度 */}
         <div>
           <div className="mb-1 flex items-center justify-between">
-            <label className="text-muted-foreground text-sm">描边宽度</label>
-            <span className="text-sm">{value.outlineWidth}px</span>
+            <label className="text-muted-foreground text-sm">边有多粗</label>
+            <span className="text-sm">{value.outlineWidth}</span>
           </div>
           <input
             type="range"
@@ -511,7 +511,7 @@ export function SubtitleStylePanel({
         {/* 默认位置 — 九宫格（全局默认；单分镜可在预览播放器里拖拽覆盖） */}
         <div>
           <label className="text-muted-foreground mb-1 block text-sm">
-            默认位置
+            位置
           </label>
           <div className="bg-secondary grid grid-cols-3 gap-1 rounded-lg p-1">
             {SUBTITLE_QUICK_POSITIONS.map((pos) => {
@@ -540,14 +540,14 @@ export function SubtitleStylePanel({
             })}
           </div>
           <p className="text-muted-foreground mt-1 text-[10px]">
-            * 这是所有字幕的默认位置；也可直接在上方预览里拖动字幕自由定位
+            整集都放这里。也能直接在画面上拖。
           </p>
         </div>
 
         {/* 入场动效 — segmented control（逐句字幕的出场方式；预览与成片一致） */}
         <div>
           <label className="text-muted-foreground mb-1 block text-sm">
-            入场动效
+            怎么出来
           </label>
           <div className="bg-secondary flex rounded-lg p-1">
             {ANIMATION_OPTIONS.map((opt) => {
@@ -570,14 +570,14 @@ export function SubtitleStylePanel({
             })}
           </div>
           <p className="text-muted-foreground mt-1 text-[10px]">
-            * 每句字幕的出场方式；切换后在上方预览里实时重播
+            每句字幕怎么出来。
           </p>
         </div>
 
         {/* 开关行：加粗 + 底框 */}
         <div className="space-y-2">
           {/* 加粗 */}
-          <label className="flex cursor-pointer items-center justify-between">
+          <label className="flex min-h-11 cursor-pointer items-center justify-between">
             <span className="text-sm">文字加粗</span>
             <button
               type="button"
@@ -597,8 +597,8 @@ export function SubtitleStylePanel({
           </label>
 
           {/* 底框 */}
-          <label className="flex cursor-pointer items-center justify-between">
-            <span className="text-sm">显示底框（提升可读性）</span>
+          <label className="flex min-h-11 cursor-pointer items-center justify-between">
+            <span className="text-sm">字后面垫一块深色，更看得清</span>
             <button
               type="button"
               role="switch"

@@ -32,6 +32,7 @@ import {
   type VideoEditTimelineData,
   type VideoEditWorkspaceData,
 } from "@/lib/video-edit";
+import { buildSubtitleSourceText } from "@/lib/subtitle-segments";
 import { shortFilmNotice } from "@/lib/publish-preflight";
 import type { GenerationParams } from "@/types/project";
 import { ClipMaterials } from "./ClipMaterials";
@@ -47,7 +48,7 @@ import {
   type FilmSettings,
 } from "./edit-api";
 import { EditClipForm, type ClipChange } from "./EditClipForm";
-import { EditPlayer } from "./EditPlayer";
+import { EditPlayer, isTall } from "./EditPlayer";
 import { downloadHref, exportedAt, FinishedFilm } from "./FinishedFilm";
 import { FilmStyle, STYLE_TOOLS, type StyleTool } from "./FilmStyle";
 
@@ -83,7 +84,8 @@ const changed = (clip: VideoEditClip) =>
     .filter(Boolean)
     .join("，");
 
-type Undo = { label: string; run: () => void };
+/** 撤销一步，返回怎么重做。 */
+type Undo = { label: string; run: () => Promise<Undo | undefined> };
 type Quality = "1080p" | "720p" | "480p";
 
 export function EditStudio({
@@ -119,7 +121,10 @@ export function EditStudio({
   const [saving, setSaving] = useState(0);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [undo, setUndo] = useState<Undo>();
+  const [past, setPast] = useState<Undo[]>([]);
+  const [future, setFuture] = useState<Undo[]>([]);
+  /** 看剪辑还是看成片。没选过时，成片是最新的就看成片。 */
+  const [view, setView] = useState<"edit" | "film">();
   const [shorten, setShorten] = useState<VideoEditAction>();
   const [uploads, setUploads] = useState<
     { file: File; operationId: string; message: string }[]
@@ -213,27 +218,42 @@ export function EditStudio({
   );
   const latest = () =>
     client.getQueryData<VideoEditWorkspaceData>(keys.edit)!.timeline;
-  const undoWith = (timeline: VideoEditTimelineData, label: string) => {
-    const token = timeline.undo;
-    setUndo(
-      token
-        ? {
-            label,
-            run: () =>
-              run(async () => {
-                const back = await sendEdit(projectId, {
-                  action: "undo",
-                  token,
-                });
-                put(back);
-                undoWith(
-                  back,
-                  label.startsWith("重做") ? label.slice(2) : `重做${label}`
-                );
-              }),
-          }
-        : undefined
-    );
+  const undoStep = (
+    { undo: token }: VideoEditTimelineData,
+    label: string
+  ): Undo | undefined =>
+    token
+      ? {
+          label,
+          run: async () => {
+            const back = await sendEdit(projectId, { action: "undo", token });
+            put(back);
+            return undoStep(back, label);
+          },
+        }
+      : undefined;
+  /** 做了一件新的事：能撤销它，原来撤掉的就不能再重做了。 */
+  const did = (step?: Undo) => {
+    setPast((steps) => (step ? [...steps, step].slice(-20) : []));
+    setFuture([]);
+  };
+  const forget = () => did();
+  const travel = (back: boolean) => {
+    const from = back ? past : future;
+    const target = from.at(-1);
+    if (!target) return;
+    run(async () => {
+      try {
+        const reverse = await target.run();
+        (back ? setPast : setFuture)((steps) => steps.slice(0, -1));
+        (back ? setFuture : setPast)((steps) =>
+          reverse ? [...steps, reverse] : []
+        );
+      } catch (cause) {
+        forget();
+        throw cause;
+      }
+    });
   };
   const act = (
     label: string,
@@ -248,7 +268,7 @@ export function EditStudio({
         const timeline = await sendEdit(projectId, action);
         setShorten(undefined);
         put(timeline);
-        undoWith(timeline, label);
+        did(undoStep(timeline, label));
         after?.(timeline);
       } catch (cause) {
         if (
@@ -282,38 +302,28 @@ export function EditStudio({
         }
       );
     });
-  const saveSettings = (
-    patch: Partial<GenerationParams>,
+  const patchSettings = async (
     label: string,
-    exact = false
-  ) =>
-    run(async () => {
-      const base =
-        client.getQueryData<FilmSettings>(keys.settings)?.generationParams ??
-        {};
-      const saved = await editRequest<FilmSettings>(
-        projectApi(projectId),
-        {
-          generationParams: exact ? patch : { ...base, ...patch },
-          generationParamsBase: base,
-        },
-        "PATCH"
-      );
-      client.setQueryData<FilmSettings>(
-        keys.settings,
-        (old) => old && { ...old, generationParams: saved.generationParams }
-      );
-      void client.invalidateQueries({ queryKey: keys.page });
-      setUndo({
-        label,
-        run: () =>
-          saveSettings(
-            base,
-            label.startsWith("重做") ? label.slice(2) : `重做${label}`,
-            true
-          ),
-      });
-    });
+    make: (base: Partial<GenerationParams>) => Partial<GenerationParams>
+  ): Promise<Undo> => {
+    const base =
+      client.getQueryData<FilmSettings>(keys.settings)?.generationParams ?? {};
+    const saved = await editRequest<FilmSettings>(
+      projectApi(projectId),
+      { generationParams: make(base), generationParamsBase: base },
+      "PATCH"
+    );
+    client.setQueryData<FilmSettings>(
+      keys.settings,
+      (old) => old && { ...old, generationParams: saved.generationParams }
+    );
+    void client.invalidateQueries({ queryKey: keys.page });
+    return { label, run: () => patchSettings(label, () => base) };
+  };
+  const saveSettings = (patch: Partial<GenerationParams>, label: string) =>
+    run(async () =>
+      did(await patchSettings(label, (base) => ({ ...base, ...patch })))
+    );
 
   const listen = useMutation({
     mutationFn: async (sceneId: string) => {
@@ -325,7 +335,7 @@ export function EditStudio({
     },
     onSuccess: (timeline) => {
       put(timeline);
-      undoWith(timeline, "写字幕");
+      did(undoStep(timeline, "写字幕"));
       setNotice("字幕写好了，对着声音核对一遍。");
     },
     onError: (cause) => {
@@ -340,7 +350,7 @@ export function EditStudio({
         { action: "fill" }
       ),
     onSuccess: async ({ added, checking, notes }) => {
-      if (added) setUndo(undefined);
+      if (added) forget();
       setNotice(
         checking.length
           ? "正在检查画面和声音，检查完自动放进来，大约半分钟。"
@@ -374,7 +384,7 @@ export function EditStudio({
         { action: "use", resultId }
       ),
     onSuccess: async (answer) => {
-      setUndo(undefined);
+      forget();
       setError("");
       setNotice(
         answer.state === "checking"
@@ -406,7 +416,10 @@ export function EditStudio({
         }
       );
     },
-    onSuccess: () => setTool(undefined),
+    onSuccess: () => {
+      setTool(undefined);
+      setView(undefined);
+    },
     onError: (cause) => setError(cause.message),
     onSettled: () => client.invalidateQueries({ queryKey: keys.page }),
   });
@@ -438,7 +451,7 @@ export function EditStudio({
           file
         );
         put(timeline);
-        select(clipId);
+        open(clipId);
         count++;
       } catch (cause) {
         failed.push({
@@ -450,13 +463,17 @@ export function EditStudio({
     }
     setUploading("");
     setUploads(failed);
-    setUndo(undefined);
+    forget();
     if (count) {
       setNotice(`传好了 ${count} 个，放在最后。`);
       if (!failed.length) setTool(undefined);
     }
   };
 
+  const open = (sceneId?: string) => {
+    select(sceneId);
+    setView("edit");
+  };
   const openTool = (next?: Tool) => {
     setMore(false);
     setTool(next);
@@ -494,6 +511,7 @@ export function EditStudio({
   const blocked = state.checks.some(({ stop }) => stop);
   const exporting = film?.status === "processing" || submitted;
   const finished = state.exports.find(({ status }) => status === "completed");
+  const watching = !!finished && (view ? view === "film" : finished.current);
   const main = `${primary} inline-flex min-h-11 w-full items-center justify-center sm:w-auto`;
   const second = `${button} min-h-11 w-full sm:w-auto`;
   const working = !!uploading || adopt.isPending || listen.isPending;
@@ -590,7 +608,7 @@ export function EditStudio({
     };
   else if (film?.current && film.status === "completed" && film.videoUrl)
     step = {
-      text: "成片做好了，在下面看一遍。之后再改，要重新导出。",
+      text: "成片做好了，看一遍，满意就下载。之后再改，要重新导出。",
       action: (
         <a className={main} href={downloadHref(film.videoUrl)} download>
           下载成片
@@ -602,7 +620,7 @@ export function EditStudio({
           className={second}
           onClick={() => openTool("export")}
         >
-          换个清晰度再导
+          重新导出
         </button>
       ),
     };
@@ -641,21 +659,15 @@ export function EditStudio({
           <p className="text-muted-foreground text-sm break-words">
             {work ? `${work.title}，第 ${work.episode} 集` : project.title}
             <span className="ml-2 text-xs" role="status">
-              {saving ? "正在保存…" : undo ? "已保存" : ""}
+              {saving
+                ? "正在保存…"
+                : past.length || future.length
+                  ? "已保存"
+                  : ""}
             </span>
           </p>
         </div>
         <div className="flex gap-2">
-          {undo && (
-            <button
-              type="button"
-              className={`${button} min-h-11`}
-              disabled={!!saving}
-              onClick={undo.run}
-            >
-              {undo.label.startsWith("重做") ? undo.label : `撤销${undo.label}`}
-            </button>
-          )}
           <button
             type="button"
             className={`${button} min-h-11`}
@@ -715,7 +727,7 @@ export function EditStudio({
                             type="button"
                             className="underline"
                             onClick={() => {
-                              select(clips[number - 1]?.sceneId);
+                              open(clips[number - 1]?.sceneId);
                               openTool(undefined);
                             }}
                           >
@@ -911,8 +923,8 @@ export function EditStudio({
                       type="button"
                       aria-label={`看第 ${index + 1} 段`}
                       aria-current={index === at ? "step" : undefined}
-                      className="aria-[current=step]:bg-primary/15 hover:bg-accent min-h-11 min-w-32 shrink-0 rounded-lg px-3 py-1.5 text-left text-sm lg:min-w-0"
-                      onClick={() => select(item.sceneId)}
+                      className="aria-[current=step]:bg-primary/15 hover:bg-accent min-h-11 w-36 shrink-0 rounded-lg px-3 py-1.5 text-left text-sm lg:w-auto"
+                      onClick={() => open(item.sceneId)}
                     >
                       {clipLabel(item, index)}
                       <span className="text-muted-foreground ml-1 text-xs">
@@ -924,9 +936,10 @@ export function EditStudio({
                         {note ||
                           changed(item) ||
                           (item.importedMedia?.name ??
-                            (number && number !== index + 1
-                              ? `视频页的第 ${number} 段`
-                              : "没改过"))}
+                            (buildSubtitleSourceText(item) ||
+                              (number
+                                ? `视频页的第 ${number} 段`
+                                : "没有台词")))}
                       </span>
                     </button>
                   );
@@ -989,7 +1002,7 @@ export function EditStudio({
                   busy={!!saving || fill.isPending}
                   onFill={() => fill.mutate()}
                   onAction={(make) => act("放片段", make)}
-                  onLocate={select}
+                  onLocate={open}
                 />
               )}
               {tool === "verify" && (
@@ -1056,181 +1069,236 @@ export function EditStudio({
             </div>
           )}
           {clip && (
-            <>
+            <div
+              className={`grid items-start gap-4 ${isTall(project.aspectRatio) ? "lg:grid-cols-[20rem_minmax(0,1fr)]" : ""}`}
+            >
               <section
                 aria-label="预览"
-                className="border-border bg-card space-y-3 rounded-xl border p-4"
+                className={`border-border bg-card z-10 min-w-0 space-y-2 rounded-xl border p-3 max-lg:shadow-lg sm:p-4 ${watching ? "" : "sticky top-0 lg:top-20"}`}
               >
-                <EditPlayer
-                  clips={clips}
-                  current={clip}
-                  onCurrent={select}
-                  aspectRatio={project.aspectRatio}
-                  params={settings.data.generationParams}
-                  positionRef={position}
-                />
-                <p className="text-muted-foreground text-xs">
-                  字幕、转场、配乐都按现在的设置放。片头片尾和最终的清晰度，合成以后才看得到。
-                </p>
+                {(finished || past.length > 0 || future.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {finished &&
+                      (
+                        [
+                          [false, "剪辑"],
+                          [true, finished.current ? "成片" : "上次的成片"],
+                        ] as const
+                      ).map(([film, label]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          aria-pressed={watching === film}
+                          className={`${button} aria-pressed:border-primary aria-pressed:bg-primary/10 min-h-10`}
+                          onClick={() => setView(film ? "film" : "edit")}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    <span className="ml-auto flex gap-2">
+                      {!!past.length && (
+                        <button
+                          type="button"
+                          className={`${button} min-h-10`}
+                          disabled={!!saving}
+                          title={`撤销${past.at(-1)!.label}`}
+                          onClick={() => travel(true)}
+                        >
+                          撤销
+                        </button>
+                      )}
+                      {!!future.length && (
+                        <button
+                          type="button"
+                          className={`${button} min-h-10`}
+                          disabled={!!saving}
+                          title={`重做${future.at(-1)!.label}`}
+                          onClick={() => travel(false)}
+                        >
+                          重做
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                )}
+                {watching && finished ? (
+                  <FinishedFilm projectId={projectId} film={finished} />
+                ) : (
+                  <>
+                    <EditPlayer
+                      clips={clips}
+                      current={clip}
+                      onCurrent={select}
+                      aspectRatio={project.aspectRatio}
+                      params={settings.data.generationParams}
+                      positionRef={position}
+                    />
+                    <p className="text-muted-foreground text-xs max-lg:hidden">
+                      字幕、转场、配乐都按现在的设置放。片头片尾导出后才看得到。
+                    </p>
+                  </>
+                )}
               </section>
-              <section
-                aria-label="这一段怎么剪"
-                className="border-border bg-card space-y-4 rounded-xl border p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="font-semibold">
-                    {clipLabel(clip, at)}怎么剪
-                    {!!clip.importedMedia && (
-                      <span className="text-muted-foreground ml-2 text-xs font-normal break-all">
-                        {clip.importedMedia.name}
-                      </span>
-                    )}
-                  </h2>
-                  <div className="flex flex-wrap gap-2">
-                    {(
-                      [
-                        ["往前", "earlier", at === 0],
-                        ["往后", "later", at === clips.length - 1],
-                      ] as const
-                    ).map(([label, direction, off]) => (
+              <div className="min-w-0 space-y-4">
+                <section
+                  aria-label="这一段怎么剪"
+                  className="border-border bg-card space-y-4 rounded-xl border p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-semibold">
+                      {clipLabel(clip, at)}怎么剪
+                      {!!clip.importedMedia && (
+                        <span className="text-muted-foreground ml-2 text-xs font-normal break-all">
+                          {clip.importedMedia.name}
+                        </span>
+                      )}
+                    </h2>
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          ["往前", "earlier", at === 0],
+                          ["往后", "later", at === clips.length - 1],
+                        ] as const
+                      ).map(([label, direction, off]) => (
+                        <button
+                          key={direction}
+                          type="button"
+                          className={`${button} min-h-10`}
+                          disabled={off}
+                          onClick={() =>
+                            act("换顺序", ({ version }) => ({
+                              action: "move",
+                              sceneId: clip.sceneId,
+                              direction,
+                              expectedVersion: version,
+                            }))
+                          }
+                        >
+                          {label}
+                        </button>
+                      ))}
                       <button
-                        key={direction}
                         type="button"
                         className={`${button} min-h-10`}
-                        disabled={off}
+                        onClick={() => {
+                          const copyId = crypto.randomUUID();
+                          act(
+                            "复制",
+                            ({ version }) => ({
+                              action: "duplicate",
+                              sceneId: clip.sceneId,
+                              copyId,
+                              expectedVersion: version,
+                            }),
+                            () => select(`copy:${copyId}`)
+                          );
+                        }}
+                      >
+                        复制一份
+                      </button>
+                      <button
+                        type="button"
+                        className={`${button} text-destructive ml-2 min-h-10`}
+                        onClick={() => {
+                          const next = clips[at + 1] ?? clips[at - 1];
+                          act(
+                            "去掉",
+                            ({ version }) => ({
+                              action: "remove",
+                              sceneId: clip.sceneId,
+                              expectedVersion: version,
+                            }),
+                            () => {
+                              select(next?.sceneId);
+                              setNotice(
+                                clip.importedMedia
+                                  ? "去掉了。点错了就按“撤销”。"
+                                  : "去掉了，视频页里还留着。点错了就按“撤销”。"
+                              );
+                            }
+                          );
+                        }}
+                      >
+                        去掉
+                      </button>
+                    </div>
+                  </div>
+                  {newer.has(clip.sceneId) && (
+                    <p className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm">
+                      视频页里这一段重拍过，这里用的还是旧的。
+                      <button
+                        type="button"
+                        className={`${button} min-h-10`}
+                        disabled={working}
                         onClick={() =>
-                          act("换顺序", ({ version }) => ({
-                            action: "move",
-                            sceneId: clip.sceneId,
-                            direction,
-                            expectedVersion: version,
-                          }))
+                          adopt.mutate(newer.get(clip.sceneId)!.resultId)
                         }
                       >
-                        {label}
+                        换成新拍的
                       </button>
-                    ))}
-                    <button
-                      type="button"
-                      className={`${button} min-h-10`}
-                      onClick={() => {
-                        const copyId = crypto.randomUUID();
-                        act(
-                          "复制",
-                          ({ version }) => ({
-                            action: "duplicate",
-                            sceneId: clip.sceneId,
-                            copyId,
-                            expectedVersion: version,
-                          }),
-                          () => select(`copy:${copyId}`)
-                        );
-                      }}
-                    >
-                      复制一份
-                    </button>
-                    <button
-                      type="button"
-                      className={`${button} text-destructive ml-2 min-h-10`}
-                      onClick={() => {
-                        const next = clips[at + 1] ?? clips[at - 1];
-                        act(
-                          "去掉",
-                          ({ version }) => ({
-                            action: "remove",
-                            sceneId: clip.sceneId,
-                            expectedVersion: version,
-                          }),
-                          () => {
-                            select(next?.sceneId);
-                            setNotice(
-                              clip.importedMedia
-                                ? "去掉了。点错了就按“撤销去掉”。"
-                                : "去掉了，视频页里还留着。点错了就按“撤销去掉”。"
-                            );
-                          }
-                        );
-                      }}
-                    >
-                      去掉
-                    </button>
-                  </div>
-                </div>
-                {newer.has(clip.sceneId) && (
-                  <p className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm">
-                    视频页里这一段重拍过，这里用的还是旧的。
-                    <button
-                      type="button"
-                      className={`${button} min-h-10`}
-                      disabled={working}
-                      onClick={() =>
-                        adopt.mutate(newer.get(clip.sceneId)!.resultId)
-                      }
-                    >
-                      换成新拍的
-                    </button>
-                  </p>
-                )}
-                {state.checks
-                  .filter((check) => check.clip === at + 1)
-                  .map(({ text, stop }) => (
-                    <p
-                      key={text}
-                      className={`rounded-lg border p-3 text-sm ${stop ? "border-destructive/40 text-destructive" : "border-amber-500/50 bg-amber-500/5"}`}
-                    >
-                      {text}
                     </p>
-                  ))}
-                <EditClipForm
-                  key={clip.sceneId}
-                  clip={clip}
-                  disabled={listen.isPending || adopt.isPending}
-                  recognizing={listen.isPending}
-                  positionRef={position}
-                  onChange={(patch) => change(clip.sceneId, patch)}
-                  onRecognize={() => {
-                    setError("");
-                    setNotice("");
-                    listen.mutate(clip.sceneId);
-                  }}
+                  )}
+                  {state.checks
+                    .filter((check) => check.clip === at + 1)
+                    .map(({ text, stop }) => (
+                      <p
+                        key={text}
+                        className={`rounded-lg border p-3 text-sm ${stop ? "border-destructive/40 text-destructive" : "border-amber-500/50 bg-amber-500/5"}`}
+                      >
+                        {text}
+                      </p>
+                    ))}
+                  <EditClipForm
+                    key={clip.sceneId}
+                    clip={clip}
+                    disabled={listen.isPending || adopt.isPending}
+                    recognizing={listen.isPending}
+                    positionRef={position}
+                    onChange={(patch) => change(clip.sceneId, patch)}
+                    onRecognize={() => {
+                      setError("");
+                      setNotice("");
+                      listen.mutate(clip.sceneId);
+                    }}
+                  />
+                </section>
+                <FilmStyle
+                  projectId={projectId}
+                  title={project.title}
+                  aspectRatio={project.aspectRatio}
+                  clips={clips}
+                  current={clip}
+                  settings={settings.data}
+                  still={still}
+                  tool={isStyle(tool) ? tool : undefined}
+                  onTool={openTool}
+                  fixedOpening={full}
+                  shots={!!workspace.data.scenes.length}
+                  onSave={saveSettings}
+                  onTransitions={(transitions) =>
+                    act("转场", ({ version }) => ({
+                      action: "transitions",
+                      transitions,
+                      expectedVersion: version,
+                    }))
+                  }
+                  onCover={() =>
+                    void client.invalidateQueries({ queryKey: keys.settings })
+                  }
                 />
-              </section>
-              <FilmStyle
-                projectId={projectId}
-                title={project.title}
-                aspectRatio={project.aspectRatio}
-                clips={clips}
-                current={clip}
-                settings={settings.data}
-                still={still}
-                tool={isStyle(tool) ? tool : undefined}
-                onTool={openTool}
-                fixedOpening={full}
-                onSave={saveSettings}
-                onTransitions={(transitions) =>
-                  act("转场", ({ version }) => ({
-                    action: "transitions",
-                    transitions,
-                    expectedVersion: version,
-                  }))
-                }
-                onCover={() =>
-                  void client.invalidateQueries({ queryKey: keys.settings })
-                }
-              />
-            </>
+              </div>
+            </div>
           )}
-          {finished && <FinishedFilm projectId={projectId} film={finished} />}
         </div>
         {work && !embedded && (
           <div
-            className={`min-w-0 lg:col-start-2 xl:col-start-3 xl:row-start-1 ${collapsed ? "xl:hidden" : ""}`}
+            className={`min-w-0 lg:col-start-2 xl:col-start-3 xl:row-start-1 ${collapsed ? "xl:contents" : ""}`}
           >
             <ScreenplayDirectorPanel
               edit={{
                 clip: at < 0 ? undefined : at + 1,
                 updated: () => {
-                  setUndo(undefined);
+                  forget();
                   void refresh();
                 },
               }}

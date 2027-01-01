@@ -239,66 +239,80 @@ export function ExportDeliveryPanel({ projectId }: { projectId: string }) {
               </p>
             )}
           </div>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-5">
-            <div>
-              <dt className="text-muted-foreground">资料</dt>
-              <dd className="mt-1 font-medium">
-                {STATUS_LABELS[manifest.status]}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">第几版剪辑</dt>
-              <dd className="mt-1 font-medium">
-                {manifest.timelineVersion ?? "还没有"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">第几版清单</dt>
-              <dd className="mt-1 font-medium">
-                {manifest.manifestRevision ?? "还没有"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">文件检查</dt>
-              <dd className="mt-1 font-medium">
-                {technicalLabel(manifest.verification?.technicalStatus)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">剪辑 / 成片时长</dt>
-              <dd className="mt-1 font-medium">
-                {manifest.output.plannedDurationSec ?? "没记录"} /{" "}
-                {manifest.verification?.observed.durationSec ?? "待检查"} 秒
-              </dd>
-            </div>
-          </dl>
-
-          <div className="text-muted-foreground mt-3 space-y-1 text-xs">
-            <p className="break-all">
-              核对码：{shortHash(manifest.manifestHash)}
-            </p>
-            <p>
-              片段检查：{manifest.quality.approvedCount}/
-              {manifest.quality.reviewCount} 通过
-              {manifest.quality.blockingCount > 0
-                ? `，${manifest.quality.blockingCount} 项有问题`
-                : ""}
-            </p>
-            {manifest.coverage && (
-              <p>
-                镜头：{manifest.coverage.adopted}/{manifest.coverage.planned}
-                {manifest.coverage.complete ? "，完整" : "，有缺失"}
-              </p>
-            )}
-          </div>
-
           {manifest.blockers.length > 0 && (
-            <ul className="mt-3 space-y-1 text-xs text-amber-300">
-              {manifest.blockers.slice(0, 3).map((blocker) => (
-                <li key={blocker.code}>{blocker.message}</li>
-              ))}
+            <ul className="space-y-1 text-sm text-amber-700 dark:text-amber-300">
+              {[
+                ...new Set(
+                  manifest.blockers.map(({ message }) =>
+                    /重新导出/u.test(message)
+                      ? "导出以后又改过。重新导出成片，就能下载资料包。"
+                      : message
+                  )
+                ),
+              ]
+                .slice(0, 3)
+                .map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
             </ul>
           )}
+          <details className="mt-3 text-xs">
+            <summary className="text-muted-foreground cursor-pointer py-1">
+              资料里的检查结果和版本
+            </summary>
+            <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-5">
+              <div>
+                <dt className="text-muted-foreground">资料</dt>
+                <dd className="mt-1 font-medium">
+                  {STATUS_LABELS[manifest.status]}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">第几版剪辑</dt>
+                <dd className="mt-1 font-medium">
+                  {manifest.timelineVersion ?? "还没有"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">第几版清单</dt>
+                <dd className="mt-1 font-medium">
+                  {manifest.manifestRevision ?? "还没有"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">文件检查</dt>
+                <dd className="mt-1 font-medium">
+                  {technicalLabel(manifest.verification?.technicalStatus)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">剪辑 / 成片时长</dt>
+                <dd className="mt-1 font-medium">
+                  {manifest.output.plannedDurationSec ?? "没记录"} /{" "}
+                  {manifest.verification?.observed.durationSec ?? "待检查"} 秒
+                </dd>
+              </div>
+            </dl>
+
+            <div className="text-muted-foreground mt-3 space-y-1 text-xs">
+              <p className="break-all">
+                核对码：{shortHash(manifest.manifestHash)}
+              </p>
+              <p>
+                片段检查：{manifest.quality.approvedCount}/
+                {manifest.quality.reviewCount} 通过
+                {manifest.quality.blockingCount > 0
+                  ? `，${manifest.quality.blockingCount} 项有问题`
+                  : ""}
+              </p>
+              {manifest.coverage && (
+                <p>
+                  镜头：{manifest.coverage.adopted}/{manifest.coverage.planned}
+                  {manifest.coverage.complete ? "，完整" : "，有缺失"}
+                </p>
+              )}
+            </div>
+          </details>
 
           {error && <p className="mt-3 text-xs text-red-400">{error}</p>}
 

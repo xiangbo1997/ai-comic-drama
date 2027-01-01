@@ -43,6 +43,8 @@ export function BgmPanel({
   const [playingId, setPlayingId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** 放不出来的那一首 */
+  const [missing, setMissing] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
@@ -55,9 +57,7 @@ export function BgmPanel({
   // 及 generation-params-normalize 的判据同源——老配置缺此字段时开关必须
   // 显示为「开」，否则 UI 说关、导出实际在分段，两边对不上。
   const autoSegmentsOn = autoSegments !== false;
-  // 用户手动选定内置曲目后，导出端尊重其选曲不再分段——UI 必须如实反映，
-  // 否则开关显示「开」而成片仍是一首，用户会认为功能坏了。
-  const segmentsOverriddenByTrack = Boolean(value.trackId);
+  const auto = !!onAutoSegmentsChange && autoSegmentsOn && !value.trackId;
 
   // 卸载时停止试听，避免音频残留播放
   useEffect(() => {
@@ -79,15 +79,19 @@ export function BgmPanel({
       return;
     }
     audio.src = track.url;
-    audio.play().catch(() => {
-      // 文件缺失/格式不支持时静默失败，不阻塞 UI
+    setMissing(null);
+    audio.play().catch((cause: unknown) => {
+      // 换一首或者点暂停也会打断上一次播放，不算放不出来。
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
       setPlayingId(null);
+      setMissing(track.id);
     });
     setPlayingId(track.id);
   };
 
   /** 选中内置曲目 */
   const selectTrack = (track: BgmTrack) => {
+    onAutoSegmentsChange?.(false);
     onChange({
       ...value,
       trackId: track.id,
@@ -108,6 +112,7 @@ export function BgmPanel({
         fileType: "audio",
         projectId,
       });
+      onAutoSegmentsChange?.(false);
       onChange({ ...value, url: fileUrl, trackId: undefined, enabled: true });
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "上传出错");
@@ -124,7 +129,7 @@ export function BgmPanel({
   return (
     <div className="space-y-4">
       {/* 启用开关 */}
-      <label className="flex cursor-pointer items-center justify-between">
+      <label className="flex min-h-11 cursor-pointer items-center justify-between">
         <span className="text-sm font-medium">加配乐</span>
         <button
           type="button"
@@ -145,104 +150,146 @@ export function BgmPanel({
 
       {value.enabled && (
         <div className="space-y-4">
-          {/* 分类 Tab */}
-          <div className="flex flex-wrap gap-1.5">
-            {BGM_CATEGORIES.map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setActiveCategory(cat.id)}
-                className={`rounded-full px-3 py-1 text-xs transition-colors ${
-                  activeCategory === cat.id
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-secondary hover:bg-border text-muted-foreground"
-                }`}
-              >
-                {cat.label}
-              </button>
-            ))}
-          </div>
-
-          {/* 曲目列表 */}
-          <div className="border-border max-h-52 space-y-1 overflow-y-auto rounded-lg border p-1">
-            {tracks.length === 0 ? (
-              <p className="text-muted-foreground px-2 py-3 text-center text-xs">
-                这一类还没有曲子
-              </p>
-            ) : (
-              tracks.map((track) => {
-                const selected = value.trackId === track.id;
-                const playing = playingId === track.id;
-                return (
-                  <div
-                    key={track.id}
-                    onClick={() => selectTrack(track)}
-                    className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 transition-colors ${
-                      selected ? "bg-primary/15" : "hover:bg-secondary"
+          {onAutoSegmentsChange && (
+            <div className="space-y-1">
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    [true, "跟着剧情自动换"],
+                    [false, "自己选一首"],
+                  ] as const
+                ).map(([choice, label]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-pressed={auto === choice}
+                    onClick={() => {
+                      onAutoSegmentsChange(choice);
+                      if (choice)
+                        onChange({ ...value, url: "", trackId: undefined });
+                    }}
+                    className="border-border aria-pressed:border-primary aria-pressed:bg-primary/10 min-h-11 rounded-lg border text-sm"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {auto && (
+                <p className="text-muted-foreground text-xs">
+                  按每段的情绪配不同的曲子，接的地方自动过渡。导出后才听得到。
+                </p>
+              )}
+            </div>
+          )}
+          {!auto && (
+            <>
+              {/* 分类 Tab */}
+              <div className="flex flex-wrap gap-1.5">
+                {BGM_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setActiveCategory(cat.id)}
+                    className={`min-h-10 rounded-full px-3 text-xs transition-colors ${
+                      activeCategory === cat.id
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-secondary hover:bg-border text-muted-foreground"
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        togglePreview(track);
-                      }}
-                      className="bg-secondary hover:bg-border flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors"
-                      title={playing ? "暂停试听" : "试听"}
-                    >
-                      {playing ? <Pause size={13} /> : <Play size={13} />}
-                    </button>
-                    <Music
-                      size={14}
-                      className="text-muted-foreground shrink-0"
-                    />
-                    <span className="flex-1 truncate text-sm">
-                      {track.title}
-                    </span>
-                    {selected && (
-                      <span className="text-primary text-xs">已选</span>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
 
-          {/* 上传自己的音乐 */}
-          <div className="border-border border-t pt-3">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground text-sm">
-                或上传自己的音乐
-              </span>
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                className="bg-secondary hover:bg-secondary/80 flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm disabled:opacity-50"
-              >
-                {uploading ? (
-                  <Loader2 size={14} className="animate-spin" />
+              {/* 曲目列表 */}
+              <div className="border-border max-h-52 space-y-1 overflow-y-auto rounded-lg border p-1">
+                {tracks.length === 0 ? (
+                  <p className="text-muted-foreground px-2 py-3 text-center text-xs">
+                    这一类还没有曲子
+                  </p>
                 ) : (
-                  <Upload size={14} />
+                  tracks.map((track) => {
+                    const selected = value.trackId === track.id;
+                    const playing = playingId === track.id;
+                    return (
+                      <div
+                        key={track.id}
+                        onClick={() => selectTrack(track)}
+                        className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 transition-colors ${
+                          selected ? "bg-primary/15" : "hover:bg-secondary"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            togglePreview(track);
+                          }}
+                          className="bg-secondary hover:bg-border flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors"
+                          aria-label={`${playing ? "停" : "试听"}${track.title}`}
+                        >
+                          {playing ? <Pause size={13} /> : <Play size={13} />}
+                        </button>
+                        <Music
+                          size={14}
+                          className="text-muted-foreground shrink-0"
+                        />
+                        <span className="flex-1 truncate text-sm">
+                          {track.title}
+                        </span>
+                        {missing === track.id && (
+                          <span
+                            role="alert"
+                            className="text-destructive text-xs"
+                          >
+                            这首放不出来，换一首
+                          </span>
+                        )}
+                        {selected && (
+                          <span className="text-primary text-xs">已选</span>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
-                {uploading ? "上传中..." : "选择音频"}
-              </button>
-            </div>
-            {isUploadedSelected && (
-              <p className="text-primary mt-1 text-xs">用的是上传的音乐</p>
-            )}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="audio/mpeg,audio/mp3,audio/wav,audio/mp4,audio/ogg"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-            {uploadError && (
-              <p className="mt-1 text-xs text-red-400">{uploadError}</p>
-            )}
-          </div>
+              </div>
 
+              {/* 上传自己的音乐 */}
+              <div className="border-border border-t pt-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground text-sm">
+                    或上传自己的音乐
+                  </span>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="bg-secondary hover:bg-secondary/80 flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm disabled:opacity-50"
+                  >
+                    {uploading ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <Upload size={14} />
+                    )}
+                    {uploading ? "正在传…" : "选音乐"}
+                  </button>
+                </div>
+                {isUploadedSelected && (
+                  <p className="text-primary mt-1 text-xs">用的是上传的音乐</p>
+                )}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="audio/mpeg,audio/mp3,audio/wav,audio/mp4,audio/ogg"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+                {uploadError && (
+                  <p className="mt-1 text-xs text-red-400">{uploadError}</p>
+                )}
+              </div>
+            </>
+          )}
           {/* 音量滑块 */}
           <div>
             <div className="mb-1 flex items-center justify-between">
@@ -267,7 +314,7 @@ export function BgmPanel({
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <label className="text-muted-foreground text-sm">淡入</label>
-                <span className="text-sm">{value.fadeIn.toFixed(1)}s</span>
+                <span className="text-sm">{value.fadeIn.toFixed(1)} 秒</span>
               </div>
               <input
                 type="range"
@@ -284,7 +331,7 @@ export function BgmPanel({
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <label className="text-muted-foreground text-sm">淡出</label>
-                <span className="text-sm">{value.fadeOut.toFixed(1)}s</span>
+                <span className="text-sm">{value.fadeOut.toFixed(1)} 秒</span>
               </div>
               <input
                 type="range"
@@ -300,41 +347,8 @@ export function BgmPanel({
             </div>
           </div>
 
-          {/* 跟着剧情自动换曲子（按剧情情绪切换曲目） */}
-          {onAutoSegmentsChange && (
-            <div>
-              <label className="flex cursor-pointer items-center justify-between">
-                <span className="text-sm">跟着剧情自动换曲子</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={autoSegmentsOn}
-                  onClick={() => onAutoSegmentsChange(!autoSegmentsOn)}
-                  className={`relative h-5 w-9 rounded-full transition-colors ${
-                    autoSegmentsOn
-                      ? "bg-primary"
-                      : "bg-secondary border-border border"
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                      autoSegmentsOn ? "translate-x-4" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
-              </label>
-              <p className="text-muted-foreground mt-1 text-xs">
-                {segmentsOverriddenByTrack
-                  ? "已经选了一首，整集都用它。取消选中才会自动换。"
-                  : autoSegmentsOn
-                    ? "按每段的情绪配不同的曲子，接的地方自动过渡。"
-                    : "整集用同一首。"}
-              </p>
-            </div>
-          )}
-
           {/* 循环铺满 */}
-          <label className="flex cursor-pointer items-center justify-between">
+          <label className="flex min-h-11 cursor-pointer items-center justify-between">
             <span className="text-sm">不够长就循环放</span>
             <button
               type="button"
@@ -354,7 +368,7 @@ export function BgmPanel({
           </label>
 
           {/* 有人说话时音乐变轻（ducking） */}
-          <label className="flex cursor-pointer items-center justify-between">
+          <label className="flex min-h-11 cursor-pointer items-center justify-between">
             <div>
               <span className="text-sm">有人说话时音乐变轻</span>
               <p className="text-muted-foreground text-xs">台词听得更清楚</p>

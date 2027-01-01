@@ -50,6 +50,7 @@ function styleNow(
   const params = settings.generationParams ?? {};
   const subtitle = { ...DEFAULT_SUBTITLE_STYLE, ...params.subtitleStyle };
   const bgm = params.backgroundMusic;
+  const auto = params.autoBgmSegments !== false;
   const moves = videoEditTransitions(clips).filter(
     ({ type }) => type !== "none"
   ).length;
@@ -68,9 +69,11 @@ function styleNow(
   return {
     subtitles: `${{ top: "在上面", middle: "在中间", bottom: "在下面" }[subtitle.position]}，${subtitle.fontSize} 号字${subtitle.bold ? "，加粗" : ""}`,
     bgm:
-      bgm?.enabled && (bgm.url || bgm.trackId)
-        ? `加好了，音量 ${Math.round(bgm.volume * 100)}%${bgm.ducking === false ? "" : "，有人说话时自动变轻"}`
-        : "还没加",
+      bgm?.enabled && !bgm.url && auto
+        ? "跟着剧情自动换，导出后才听得到"
+        : bgm?.enabled && (bgm.url || bgm.trackId)
+          ? `加好了，音量 ${Math.round(bgm.volume * 100)}%${bgm.ducking === false ? "" : "，有人说话时自动变轻"}`
+          : "还没加",
     transitions:
       clips.length < 2
         ? "只有一段，用不到"
@@ -84,7 +87,11 @@ function styleNow(
     ].join("，"),
     cover: settings.coverImageUrl ? "做好了" : "还没做",
     disclosure: `${params.aiDisclosure?.enabled === false ? "标识关掉了" : "自动加在画面上"}${numbered ? `，填了 ${numbered} 个编号` : ""}`,
-    watermark: params.watermark?.enabled ? "加好了" : "没加",
+    watermark: !params.watermark?.enabled
+      ? "没加"
+      : params.watermark.imageUrl
+        ? "加好了"
+        : "开着，还没选图片",
     stickers: params.stickers?.length ? `${params.stickers.length} 个` : "没加",
   };
 }
@@ -101,6 +108,7 @@ export function FilmStyle({
   tool,
   onTool,
   fixedOpening,
+  shots,
   onSave,
   onTransitions,
   onCover,
@@ -117,6 +125,8 @@ export function FilmStyle({
   onTool: (tool?: StyleTool) => void;
   /** 完整成片的片头在导出前单独核对。 */
   fixedOpening?: boolean;
+  /** 按镜头拍的作品记着每个镜头的情绪，才能跟着剧情自动换曲子。 */
+  shots: boolean;
   onSave: (patch: Partial<GenerationParams>, label: string) => void;
   onTransitions: (transitions: Transition[]) => void;
   onCover: () => void;
@@ -140,7 +150,7 @@ export function FilmStyle({
           都有默认，不改也能导出
         </span>
       </h2>
-      <div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-4">
+      <div className="grid gap-2 sm:grid-cols-2">
         {STYLE_TOOLS.map(([key, label]) => (
           <button
             key={key}
@@ -172,6 +182,7 @@ export function FilmStyle({
       {tool === "bgm" && (
         <BgmDialog
           projectId={projectId}
+          automatic={shots}
           initialValue={params.backgroundMusic}
           initialAutoSegments={params.autoBgmSegments}
           onClose={close}
