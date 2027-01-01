@@ -70,3 +70,52 @@ export function machineAction(
       "。保持原台词和剧情。",
   };
 }
+
+const technicalGuidance =
+  "定向重拍：保持受光稳定和自然动作，在本段时长内完成表演，台词清晰说出。保持原台词和剧情。";
+
+/**
+ * 作者同意自动扣积分后，对一段片子的处理（文档 F0.3）。
+ * 有必改问题时重拍一次，再不行就采用能播放的一版并如实列出，不能播放才停下。
+ */
+export function consentVerdict(
+  review: Pick<QualityReview, "report" | "decision" | "status">,
+  round = 1,
+  acceptExisting = false
+):
+  | { kind: "approve"; doubt?: string }
+  | { kind: "repair"; guidance: string; doubt: string; usable: boolean }
+  | { kind: "stop"; doubt: string }
+  | undefined {
+  const { report, decision } = review;
+  if (review.status !== "completed" || !report || decision) return;
+  const visual = report.directorReview;
+  const wrong = visual?.status === "failed" || visual?.intent === "failed";
+  if (!reviewBlocked(report) && !wrong) return { kind: "approve" };
+  const silent = report.metrics?.dialogueCheck === "missing_or_silent";
+  const playable =
+    report.duration > 0 &&
+    report.metrics?.decodeStatus === "passed" &&
+    report.metrics.visualCheck === "sampled";
+  const serious = report.findings.find(
+    (f) => f.severity === "P0" || f.severity === "P1"
+  );
+  const doubt = (
+    !playable
+      ? "片子无法完整播放"
+      : silent
+        ? "该有对白却没有声音"
+        : (serious?.description ?? visual?.note ?? "画面与分镜不符")
+  ).slice(0, 120);
+  const usable = playable && (!silent || acceptExisting);
+  if (round === 1 && !acceptExisting) {
+    const action = machineAction(review);
+    return {
+      kind: "repair",
+      guidance: action?.kind === "repair" ? action.guidance : technicalGuidance,
+      doubt,
+      usable,
+    };
+  }
+  return usable ? { kind: "approve", doubt } : { kind: "stop", doubt };
+}

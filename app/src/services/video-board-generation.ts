@@ -10,10 +10,10 @@ import { videoConfigIdentity } from "./director/tools/shooting";
 import { readApprovedPilot, type Reuse } from "./director-reuse";
 import {
   reserveRepair,
+  repairAction,
   repairKey,
   type Automation,
 } from "./director-automation";
-import { machineAction } from "@/lib/director-automation";
 import {
   generateStartFrame,
   type StartFrame,
@@ -567,7 +567,10 @@ export async function submitVideoBoardGeneration(
     const current = cards[0]!;
     originalResult = result;
     const base = result.snapshot;
+    const auto = agent?.automation;
     if (
+      // 作者同意自动重拍时整段一起重来，不用指定是哪一镜。
+      !auto?.consent &&
       Math.max(
         current.direction?.shots.length ?? 0,
         current.shotSources?.length ?? 0
@@ -577,12 +580,8 @@ export async function submitVideoBoardGeneration(
         "多镜片段请在审片中选择实际失败镜号，单独生成修复卡。",
         409
       );
-    const auto = agent?.automation;
-    const action = auto ? machineAction(row, auto.round) : undefined;
     const guidance = auto
-      ? action?.kind === "repair"
-        ? action.guidance
-        : ""
+      ? (repairAction(row, auto)?.guidance ?? "")
       : qualityGuidance(row);
     if (
       auto &&
@@ -1004,7 +1003,7 @@ export async function submitVideoBoardGeneration(
           latest[0]?.id !== repair.reviewId ||
           latest[0].decision?.approved ||
           (agent?.automation
-            ? machineAction(latest[0], agent.automation.round)?.guidance
+            ? repairAction(latest[0], agent.automation)?.guidance
             : qualityGuidance(latest[0])) !== repair.guidance
         )
           throw new WritingHttpError("审核已变化，请按最新意见修复", 409);

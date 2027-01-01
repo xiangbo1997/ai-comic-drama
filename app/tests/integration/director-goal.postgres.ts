@@ -25,7 +25,6 @@ vi.mock("@/services/director/turn-goal", async (original) => ({
   judgeTurnGoal: judge,
 }));
 beforeAll(() => {
-  vi.stubEnv("DIRECTOR_RUNTIME", "1");
   vi.stubEnv("SCREENPLAY_WRITING_ENABLED", "true");
 });
 beforeEach(async () => {

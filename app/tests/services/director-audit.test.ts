@@ -27,7 +27,6 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 it("核对定妆图、起始画面与采样时刻，未授权的历史任务不能调用模型", async () => {
-  vi.stubEnv("DIRECTOR_AUDIT", "1");
   const verdict = {
     identity: true,
     people: true,

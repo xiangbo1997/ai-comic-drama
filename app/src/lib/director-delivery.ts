@@ -37,6 +37,8 @@ export type DeliveryProgress = {
     decision?: "approved" | "changes";
   };
   openingProjectId?: string;
+  /** 自动采用但仍有疑点的片段，交片时告诉作者。 */
+  doubts?: string[];
   status: DeliveryStatus;
   completed: number;
   total: number;
@@ -101,5 +103,7 @@ export type DeliveryReceipt = DeliveryProgress & {
   active: boolean;
   canAuthorize?: boolean;
   automated?: boolean;
+  /** 作者已同意自动扣积分，由导演做到成片。 */
+  consent?: boolean;
   events: { sequence: number; message: string }[];
 };

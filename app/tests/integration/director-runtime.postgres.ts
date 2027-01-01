@@ -21,9 +21,7 @@ vi.mock("@/lib/ai-config", async (original) => ({
 beforeEach(() => {
   chat.mockReset();
 });
-beforeAll(() => {
-  vi.stubEnv("DIRECTOR_RUNTIME", "1");
-});
+beforeAll(() => {});
 afterAll(async () => {
   vi.unstubAllEnvs();
   await prisma.$disconnect();

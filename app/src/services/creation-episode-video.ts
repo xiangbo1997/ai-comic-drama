@@ -3,7 +3,6 @@ import { currentStoryboard, scopeFor } from "./assets/episode-source";
 import { pendingSource } from "@/lib/assets/episode-list";
 import { readApprovedPilot } from "./director-reuse";
 import { selectSample } from "@/lib/director-sample";
-import { runtimeEnabled } from "./director/plan";
 import { readShotIntents } from "./director/tools/shot-intent";
 import { readReviewStorage } from "./director/reviewers/storage";
 import { auditConfig } from "./director-audit";
@@ -628,9 +627,7 @@ export async function directEpisodeVideo(
     !pilot &&
     !adoptedScenes &&
     !history.groups.length &&
-    intent.command === "video" &&
-    runtimeEnabled() &&
-    process.env.DIRECTOR_RUNS === "1"
+    intent.command === "video"
       ? selectSample(allCards)
       : undefined;
   const pilotSceneIds = pilot
@@ -804,7 +801,6 @@ export async function directEpisodeVideo(
     intent.wholeEpisode &&
     !pilotSceneIds &&
     intent.command === "video" &&
-    process.env.DIRECTOR_RUNS === "1" &&
     history.groups.length
       ? await readApprovedPilot(
           prisma,
@@ -1107,10 +1103,7 @@ export async function directEpisodeVideo(
       text: "审片服务尚未完成数据库升级，已保留画板。请联系管理员完成迁移后重新核价，未提交或扣费。",
     };
   const shotIntents = await readShotIntents(userId, doc);
-  const audit =
-    process.env.DIRECTOR_AUDIT === "1" && !pilotRetry
-      ? await auditConfig(userId)
-      : undefined;
+  const audit = !pilotRetry ? await auditConfig(userId) : undefined;
   const auditSummary = audit
     ? `使用已配置的 ${audit.config.model} 和 ${audit.speechModel} 辅助核对画面及对白，每段至多 1 次起画核对、2 次画面分析和 1 次转写，模型服务用量另计，仍由你确认候选。`
     : "";
@@ -1131,7 +1124,7 @@ export async function directEpisodeVideo(
     ...(reuse ? [reuse] : []),
     ...(frames.length ? [frames] : []),
     ...(audit ? [audit.hash] : []),
-    ...(process.env.DIRECTOR_RUNS === "1" ? ["director-runs-v1"] : []),
+    "director-runs-v1",
     workspace.version,
     videoConfig.protocol,
     videoConfig.model,
@@ -1149,7 +1142,7 @@ export async function directEpisodeVideo(
         ]
       : []),
   ]);
-  const follow = process.env.DIRECTOR_RUNS === "1" && !pilotRetry;
+  const follow = !pilotRetry;
   const fullEpisode =
     !pilotSceneIds && cards.length + (reuse?.length ?? 0) === allCards.length;
   if (!intent.episodeVideoHash && pilot) {

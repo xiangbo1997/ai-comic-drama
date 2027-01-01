@@ -4,6 +4,8 @@ import {
   approvalMessage,
   matchesQuote,
   readApproval,
+  declineSpending,
+  readPlainAnswer,
 } from "@/lib/goal-approval";
 import {
   asksForFilm,
@@ -86,7 +88,6 @@ describe("跨阶段目标按产物决定下一步", () => {
   it("F-22 只有作者原话提到分镜才算交代，开关可停用", () => {
     expect(asksForStoryboard("写完接着拆分镜")).toBe(true);
     expect(asksForStoryboard("写完这一集")).toBe(false);
-    vi.stubEnv("DIRECTOR_RUNTIME", "1");
     expect(goalsEnabled()).toBe(true);
     vi.stubEnv("DIRECTOR_GOALS", "0");
     expect(goalsEnabled()).toBe(false);
@@ -128,12 +129,50 @@ describe("F-35 批准花费只认完整原话", () => {
     expect(answer(approvalMessage(1, "all", 126))).toBe(true);
     expect(answer(approvalMessage(1, "all", 63))).toBe(true);
     expect(answer(approvalMessage(1, "all", 200))).toBe(false);
-    expect(answer(approvalMessage(2, "all", 126))).toBe(false);
+    const stage = { ...quote, stage: "images" as const };
+    for (const [episode, ok] of [
+      [1, true],
+      [2, false],
+    ] as const)
+      expect(
+        matchesQuote(
+          stage,
+          readApproval(approvalMessage(episode, "images", 126))!
+        )
+      ).toBe(ok);
     expect(answer(approvalMessage(1, "images", 126))).toBe(false);
     expect(readApproval("同意")).toBeUndefined();
     expect(
       readApproval(approvalMessage(1, "all", 126) + "，另外把结局改掉")
     ).toBeUndefined();
+  });
+  it("F-46 F-50 作者直接打字的同意和不同意按固定规则认", () => {
+    for (const text of [
+      "同意",
+      "我同意。",
+      "同意自动扣积分",
+      "好的，同意自动扣积分，一路做到成片",
+      "可以，同意",
+    ])
+      expect(readPlainAnswer(text), text).toEqual({ kind: "yes", weak: false });
+    expect(readPlainAnswer("同意，上限 300 积分")).toEqual({
+      kind: "yes",
+      weak: false,
+      limit: 300,
+    });
+    for (const text of ["可以", "好的", "没问题", "开始吧"])
+      expect(readPlainAnswer(text), text).toEqual({ kind: "yes", weak: true });
+    for (const text of ["不同意", "先不扣积分", declineSpending])
+      expect(readPlainAnswer(text), text).toEqual({ kind: "no" });
+    for (const text of [
+      "同意改结局",
+      "可以先看看剧本吗",
+      "上限 300 积分",
+      "同意，上限 0 积分",
+      "成片要多久",
+      "",
+    ])
+      expect(readPlainAnswer(text), text).toBeUndefined();
   });
   it("拍成片要作者自己说出来，点名一集时只做那一集", () => {
     expect(asksForFilm("把这一集拍出来")).toBe(true);

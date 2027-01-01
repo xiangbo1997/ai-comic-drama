@@ -61,7 +61,6 @@ async function setup() {
 afterAll(() => prisma.$disconnect());
 
 it("片头仅作者可见，保存并唤醒一次，不丢失已有设置", async () => {
-  vi.stubEnv("DIRECTOR_RUNS", "1");
   try {
     const { userId, projectId, id, read } = await setup();
     const current = await readOpening(userId, projectId);
