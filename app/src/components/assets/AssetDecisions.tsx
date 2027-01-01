@@ -1,13 +1,31 @@
 import type { AssetDecision } from "@/lib/assets/importance";
 import { ASSET_LABEL } from "./asset-api";
 
-function readableShot(shot: string) {
-  // 旧分镜回执可能包含编码后的场次名，原文中的百分号也要保留。
-  try {
-    return decodeURIComponent(shot);
-  } catch {
-    return shot;
+/** 把镜头来源写成“第 1 集第 1、2 场”。认不出集和场的旧记录保留原文。 */
+export function shotPlaces(shots: string[]) {
+  const scenes = new Map<string, Set<number>>();
+  const others = new Set<string>();
+  for (const shot of shots) {
+    let text = shot;
+    try {
+      // 旧分镜回执可能包含编码后的场次名，原文中的百分号也要保留。
+      text = decodeURIComponent(shot);
+    } catch {}
+    const place = /^\d+\/(\d+)-(\d+)(?:\/|$)/u.exec(text);
+    if (!place) {
+      others.add(text);
+      continue;
+    }
+    const list = scenes.get(place[1]) ?? new Set();
+    scenes.set(place[1], list.add(Number(place[2])));
   }
+  return [
+    ...[...scenes].map(
+      ([episode, list]) =>
+        `第 ${episode} 集第 ${[...list].sort((a, b) => a - b).join("、")} 场`
+    ),
+    ...others,
+  ].join("，");
 }
 
 export function AssetDecisions({ decisions }: { decisions?: AssetDecision[] }) {
@@ -16,7 +34,7 @@ export function AssetDecisions({ decisions }: { decisions?: AssetDecision[] }) {
   return (
     <details className="border-border min-w-0 rounded-lg border px-3 text-sm">
       <summary className="min-h-11 cursor-pointer py-3 font-medium break-words">
-        提取依据 · 保留 {kept} 项 · 略过 {decisions.length - kept} 项
+        为什么画这些 · 保留 {kept} 项 · 略过 {decisions.length - kept} 项
       </summary>
       {decisions.length ? (
         <ul
@@ -41,12 +59,14 @@ export function AssetDecisions({ decisions }: { decisions?: AssetDecision[] }) {
                 <span className="text-muted-foreground text-xs">
                   {ASSET_LABEL[kind]}
                 </span>
-                <span className="min-w-0 font-medium">{name}</span>
+                <span className="min-w-0 font-medium">
+                  {name.replace(/[CSP]\d{2,}$/u, "")}
+                </span>
               </div>
               <p>{reason}</p>
               {shots.length > 0 && (
                 <p className="text-muted-foreground text-xs leading-5">
-                  来源 · {[...new Set(shots.map(readableShot))].join("、")}
+                  出现在 {shotPlaces(shots)}
                 </p>
               )}
             </li>

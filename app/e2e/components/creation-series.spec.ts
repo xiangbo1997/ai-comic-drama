@@ -37,7 +37,7 @@ function progress(status: string, completed = 0): CreationReceipt {
 async function openManagement(page: Page) {
   if (page.viewportSize()!.width < 768)
     await page.getByRole("button", { name: "收起对话" }).click();
-  await page.getByRole("button", { name: "制作管理" }).click();
+  await page.getByRole("button", { name: "更多设置" }).click();
 }
 
 async function openSeriesProgress(page: Page) {
@@ -300,7 +300,7 @@ for (const width of [375, 1440]) {
     await input.fill("保留我的修改意见");
     await openManagement(page);
     await expect(page.getByText("第 10 集已通过钩子复审。")).toBeVisible();
-    await button("规划全剧成片").click();
+    await button("一次做完全剧，先看计划").click();
     await expect(page.getByText("全剧成片进度", { exact: true })).toBeVisible();
     await expect(status).toBeHidden();
     await returnToChat(page);
@@ -383,7 +383,7 @@ for (const width of [375, 1440]) {
     const input = panel.getByRole("textbox", { name: "输入制作指令" });
     await input.fill("一个修表师穿过夜市追查失踪的信。");
     await openManagement(page);
-    await page.getByRole("button", { name: "规划全剧成片" }).click();
+    await page.getByRole("button", { name: "一次做完全剧，先看计划" }).click();
     await expect(input).toHaveValue(/修表师.*\n规划全剧成片/);
     const receipt = progress("awaiting_confirmation");
     receipt.pending!.seriesId = "older-plan";
@@ -522,9 +522,6 @@ for (const width of [375, 1440]) {
     });
     await expect(start).toBeVisible();
     const whole = "/screenplays/whole?stage=script&view=full";
-    await expect(
-      page.getByRole("link", { name: "阅读全 20 集正文" })
-    ).toHaveAttribute("href", whole);
     const script = page.getByRole("region", { name: "剧本", exact: true });
     await expect(script.getByText("20 集正文", { exact: true })).toBeVisible();
     await expect(
@@ -533,12 +530,9 @@ for (const width of [375, 1440]) {
     await expect(
       script.getByRole("link", { name: "打开首集拍摄版" })
     ).toHaveAttribute("href", "/screenplays/old?stage=script");
-    await expect(
-      page.getByRole("link", { name: "打开完整剧本（20 集）" })
-    ).toHaveAttribute("href", whole);
-    await expect(page.getByRole("link", { name: "分集写作" })).toHaveAttribute(
+    await expect(page.getByRole("link", { name: "下载剧本" })).toHaveAttribute(
       "href",
-      "/screenplays/whole?stage=script"
+      "/screenplays/whole?stage=review"
     );
     await expect(page.locator('a[href="/screenplays/old/series"]')).toHaveCount(
       0

@@ -147,13 +147,14 @@ function goalNotice(goal: DirectorGoal, notice?: string): AgentWritingNotice {
   if (quote)
     return {
       stage: "script",
+      quote: true,
       title:
         quote.stage === "refs"
           ? `等你确认第 ${quote.episode} 集参考图`
           : quote.episode || goal.only
             ? `等你确认第 ${quote.episode || goal.only} 集的花费`
             : "等你确认花费",
-      text: "明细在上面的报价里。同意之前不扣积分。",
+      text: "明细在对话的报价里。同意之前不扣积分。",
       options: [
         ...quote.amounts.map((limit, i) =>
           button(
@@ -332,6 +333,48 @@ export function productionNotice(
   }
 }
 
+/** 正文都已定稿、还没有分镜时的下一步。 */
+export function storyboardNotice(
+  progress: EpisodeProgress[]
+): NonNullable<AgentWritingNotice["production"]> | undefined {
+  const next = progress.find((e) => e.stage === "storyboard");
+  if (!next) return;
+  const n = next.episode;
+  return {
+    title: "剧本已定稿，下一步是分镜",
+    text: "把每一场拆成镜头，写清画面、台词和时长。",
+    options: [
+      button(
+        `拆第 ${n} 集分镜`,
+        "只用文字模型。",
+        stepMessage("storyboard", n)
+      ),
+      button(
+        `把第 ${n} 集做到成片`,
+        "先报总价，你同意后才扣积分。",
+        stepMessage("film", n)
+      ),
+    ],
+  };
+}
+
+/** 页面进度线用的当前一集：先看做到一半的，再看下一集，都做完时看最后一集。 */
+export function episodeWork(
+  progress: EpisodeProgress[],
+  total: number
+): AgentWritingNotice["work"] {
+  const now =
+    progress.find((e) => !["script", "storyboard", "done"].includes(e.stage)) ??
+    progress.find((e) => e.stage !== "done") ??
+    progress.at(-1);
+  return now && { total, ...pick(now) };
+}
+const pick = ({ episode, stage, missing }: EpisodeProgress) => ({
+  episode,
+  stage,
+  ...(missing && { missing }),
+});
+
 export async function productionStep(
   userId: string,
   runId: string,
@@ -342,5 +385,9 @@ export async function productionStep(
   const { goal, notice } = (await available())
     ? await readRecord(prisma, userId, directorId(userId, runId))
     : {};
-  return productionNotice(progress, draft.units.length, goal, notice);
+  return {
+    work: episodeWork(progress, draft.units.length),
+    next: productionNotice(progress, draft.units.length, goal, notice),
+    start: storyboardNotice(progress),
+  };
 }

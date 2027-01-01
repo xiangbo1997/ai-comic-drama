@@ -84,11 +84,14 @@ for (const width of [375, 1440])
         });
       });
       await page.goto("/creation-conversation.html");
-      const panel = page.getByRole("region", { name: "导演制作进度" });
-      const expand = panel.getByText("制作计划与导演记忆");
-      if (width < 768)
-        await page.getByRole("button", { name: /查看导演计划/ }).click();
-      else await expand.click();
+      const panel = page.getByRole("region", { name: "更多设置" });
+      const openPreferences = async () => {
+        if (width < 768)
+          await page.getByRole("button", { name: "收起对话" }).click();
+        await page.getByRole("button", { name: "更多设置" }).click();
+        await panel.getByText("创作偏好与记忆").click();
+      };
+      await openPreferences();
       const field = panel.getByLabel("记忆内容");
       await field.fill(preference);
       await panel.getByLabel("记忆范围").selectOption("author");
@@ -107,12 +110,10 @@ for (const width of [375, 1440])
       const waiting = panel.getByRole("button", { name: "正在整理场次意图…" });
       await expect(waiting).toBeDisabled();
       await page.reload();
-      if (width < 768)
-        await page.getByRole("button", { name: /查看导演计划/ }).click();
-      else await expand.click();
+      await openPreferences();
       await expect(waiting).toBeDisabled();
       await expect(
-        panel.getByRole("button", { name: "停止本次整理" })
+        page.getByRole("button", { name: "停止本次整理" })
       ).toBeEnabled();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth)

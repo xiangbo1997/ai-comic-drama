@@ -372,9 +372,9 @@ test("上传剧本的候选保存到本剧，并能回到剧内列表", async ({
     buffer: Buffer.from(script),
   });
   await page.getByRole("button", { name: "分析剧本", exact: true }).click();
-  await page.getByText("提取依据 · 保留 1 项 · 略过 1 项").click();
+  await page.getByText("为什么画这些 · 保留 1 项 · 略过 1 项").click();
   await expect(page.getByText("贯穿开门动作并在两镜出现。")).toBeVisible();
-  await expect(page.getByText("来源 · 第一集/1-1、第一集/1-2")).toBeVisible();
+  await expect(page.getByText("出现在 第一集/1-1，第一集/1-2")).toBeVisible();
   await page.getByRole("button", { name: "勾选全部待保存候选" }).click();
   await page.getByRole("button", { name: "保存所选资产（2）" }).click();
   await expect(

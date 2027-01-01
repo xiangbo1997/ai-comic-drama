@@ -26,7 +26,7 @@ export function ClipLimit({
   const [checked, setChecked] = useState(false);
   const changed = !!retained && seconds !== initial;
 
-  const label = episode ? "第 " + episode + " 集生成段上限" : "生成段规划上限";
+  const label = episode ? "第 " + episode + " 集每段最长" : "每段视频最长";
   return (
     <div className="min-w-0 space-y-1 rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-xs text-zinc-200">
       {episode && (
@@ -97,7 +97,7 @@ export function ClipLimit({
                 : "按此上限生成第 " + episode + " 集分镜"
             : waiting
               ? "正在保存上限…"
-              : "保存项目上限"}
+              : "保存"}
         </button>
       </div>
       {!episode && (

@@ -435,7 +435,7 @@ for (const width of [390, 1366]) {
       page.getByRole("button", { name: "正在识别分镜资产…" })
     ).toBeDisabled();
     task = { ...initial, status: "COMPLETED", assets: [asset] };
-    const decisions = page.getByText("提取依据 · 保留 1 项 · 略过 1 项");
+    const decisions = page.getByText("为什么画这些 · 保留 1 项 · 略过 1 项");
     await expect(decisions).toHaveCount(1);
     await decisions.click();
     await expect(page.getByText("镜头摊开并持续使用。")).toBeVisible();

@@ -174,10 +174,21 @@ export const directorRequest = z
   })
   .strict();
 
+// 先拆分镜，再出参考图。
+const order: Stage[] = [
+  "brief",
+  "script",
+  "board",
+  "look",
+  "sample",
+  "video",
+  "film",
+];
+
 /** 现在要做的阶段。已经有分镜时不再退回故事和剧本，和进度卡说同一件事。 */
 export const currentStage = (steps: ProductionState["stages"]) => {
   const boarded = !!steps.board && steps.board.status !== "missing";
-  return (Object.keys(stages) as Stage[])
+  return order
     .filter((k) => !boarded || (k !== "brief" && k !== "script"))
     .map((k) => steps[k])
     .find((s) => s && s.status !== "ready");

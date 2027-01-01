@@ -66,13 +66,11 @@ export function scriptHandoff(
     report: report?.text ?? draft.finalReview.summary,
     summary: "建议确认本版定稿，保留当前故事和节奏。",
     next:
-      pending.length > 1
-        ? "确认后继续核对下一集。"
-        : "定稿后，先确定主角造型和画风，再准备分镜。",
+      pending.length > 1 ? "确认后继续核对下一集。" : "定稿后，下一步拆分镜。",
     highlights: report?.highlights,
   };
   if (confirmed) {
-    card.summary = "正文已定稿。";
+    card.summary = "";
     card.next = production
       ? directorGuide(production).next
       : "请刷新制作计划，核对下一步。";

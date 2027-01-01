@@ -3747,7 +3747,7 @@ it.each(["旧会话作者稿定稿", "旧会话优化", "新会话优化"])(
         const refreshed = await read();
         expect(refreshed.writingNotice?.handoff?.adopt).toBeUndefined();
         expect(refreshed.production).toMatchObject({
-          current: "主角和画风",
+          current: "分镜与起画",
           inFlight: [],
           budget: { charged: 0, reserved: 0 },
           stages: { script: { status: "ready" } },

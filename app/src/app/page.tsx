@@ -1,117 +1,172 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { auth } from "@/lib/auth";
+import { getRuntimeEnv } from "@/lib/env";
+import { StartStory } from "@/components/home/StartStory";
+import { hasWritingModel, recentWorks } from "@/services/recent-works";
+import DashboardShell from "./(dashboard)/dashboard-shell";
 
-const starts = [
-  {
-    name: "模型配置",
-    href: "/settings/ai-models",
-    description:
-      "第一次使用先到这里，填好文字、图像、视频和配音模型的密钥并测试连接。",
-  },
-  {
-    name: "Agent 创作",
-    href: "/creation-agent",
-    description: "说出故事想法，由创作 Agent 带着完成剧本、素材、分镜和成片。",
-  },
-];
-
-// 顺序就是手动制作一集的步骤。
-const modules = [
-  {
-    name: "剧本撰写",
-    href: "/screenplays",
-    description: "写作和审核剧本，定稿后可直接做分镜。",
-  },
-  {
-    name: "时间分镜",
-    href: "/storyboards",
-    description: "用写好的或上传的剧本，生成按时间排列的镜头。",
-  },
+// 顺序就是制作一集的步骤。
+const steps = [
+  { name: "剧本撰写", href: "/screenplays", description: "写作、审核和定稿" },
+  { name: "时间分镜", href: "/storyboards", description: "把剧本拆成镜头" },
   {
     name: "素材制作",
     href: "/asset-creation",
-    description: "从分镜识别角色、场景和道具，生成参考图并选定。",
+    description: "画人物、场景和道具",
   },
   {
     name: "视频生成",
     href: "/video-generation",
-    description: "从分镜打开本集画板，生成、看片并采用视频片段。",
+    description: "逐段拍摄和挑选",
   },
-  {
-    name: "视频剪辑",
-    href: "/video-edit",
-    description: "调整片段、字幕和配乐，导出整集成片。",
-  },
+  { name: "视频剪辑", href: "/video-edit", description: "配乐、字幕和导出" },
 ];
 
 export default async function Home() {
   const session = await auth();
-  const isLoggedIn = Boolean(session?.user?.id);
-
+  const user = session?.user;
+  if (user?.id && user.status !== "BANNED")
+    return (
+      <DashboardShell commit={getRuntimeEnv().commit}>
+        <div className="container mx-auto space-y-12 px-4 py-8 sm:px-6 sm:py-10">
+          <h1 className="sr-only">AI 漫剧工作台</h1>
+          <Suspense
+            fallback={
+              <p role="status" className="text-muted-foreground">
+                正在读取最近的作品…
+              </p>
+            }
+          >
+            <Workbench userId={user.id} />
+          </Suspense>
+          <Steps title="单独做某一步" />
+        </div>
+      </DashboardShell>
+    );
   return (
     <div className="bg-background text-foreground min-h-screen">
-      <div className="container mx-auto space-y-12 px-4 py-16 sm:px-6">
-        <header className="space-y-4">
-          <h1 className="text-4xl font-bold">AI 漫剧工作台</h1>
-          <p className="text-muted-foreground max-w-xl">
-            可以交给创作 Agent
-            一路做完，也可以按下面五步手动制作。每一步的结果都会带到下一步，也能下载文件带走。
+      <div className="container mx-auto px-4 sm:px-6">
+        <header className="flex items-center justify-between py-4">
+          <p className="text-lg font-bold">
+            AI 漫剧<span className="text-primary">工作台</span>
           </p>
-          {!isLoggedIn && (
-            <div className="flex flex-wrap gap-3">
-              <Link
-                href="/login?mode=register"
-                className="bg-primary text-primary-foreground rounded-lg px-5 py-2.5 font-medium"
-              >
-                注册
-              </Link>
-              <Link
-                href="/login"
-                className="bg-secondary rounded-lg px-5 py-2.5 font-medium"
-              >
-                登录
-              </Link>
-            </div>
-          )}
+          <nav aria-label="账号" className="flex items-center gap-1">
+            <Link
+              href="/login"
+              className="hover:bg-secondary inline-flex min-h-11 items-center rounded-lg px-4"
+            >
+              登录
+            </Link>
+            <Link
+              href="/login?mode=register"
+              className="bg-secondary inline-flex min-h-11 items-center rounded-lg px-4"
+            >
+              注册
+            </Link>
+          </nav>
         </header>
-        <ModuleLinks title="从这里开始" items={starts} />
-        <ModuleLinks title="手动制作五步" items={modules} numbered />
+        <main className="space-y-16 py-8 lg:py-14">
+          <StartStory withSamples />
+          <Steps title="一集漫剧分五步完成" />
+        </main>
+        <footer className="text-muted-foreground flex gap-5 py-6 text-sm">
+          <Link href="/terms" className="hover:text-foreground">
+            服务条款
+          </Link>
+          <Link href="/privacy" className="hover:text-foreground">
+            隐私政策
+          </Link>
+        </footer>
       </div>
     </div>
   );
 }
 
-function ModuleLinks({
-  title,
-  items,
-  numbered,
-}: {
-  title: string;
-  items: typeof modules;
-  numbered?: boolean;
-}) {
+async function Workbench({ userId }: { userId: string }) {
+  const [works, modelReady] = await Promise.all([
+    recentWorks(userId),
+    hasWritingModel(userId),
+  ]);
+  const [latest, ...others] = works;
   return (
-    <nav aria-label={title} className="space-y-3">
+    <div
+      className={
+        latest
+          ? "grid gap-10 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-14"
+          : "max-w-2xl"
+      }
+    >
+      {latest && (
+        <section aria-label="最近的作品" className="space-y-4">
+          <h2 className="text-xl font-semibold">最近的作品</h2>
+          <div className="border-border bg-card flex flex-wrap items-center gap-x-6 gap-y-4 rounded-xl border p-5">
+            <div className="min-w-0 flex-1 basis-56 space-y-1">
+              <h3 className="text-lg font-semibold break-words">
+                {latest.title}
+              </h3>
+              <p className="text-muted-foreground">{latest.step}</p>
+            </div>
+            <Link
+              href={latest.href}
+              className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex min-h-11 items-center rounded-lg px-6 font-semibold"
+            >
+              接着做
+            </Link>
+          </div>
+          {others.length > 0 && (
+            <ul className="divide-border divide-y">
+              {others.map((work) => (
+                <li key={work.id}>
+                  <Link
+                    href={work.href}
+                    className="hover:bg-secondary/50 flex min-h-14 flex-wrap items-center gap-x-4 rounded-lg px-5 py-3"
+                  >
+                    <span className="min-w-0 break-words">{work.title}</span>
+                    <span className="text-muted-foreground text-sm">
+                      {work.step}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      <section aria-label="新建作品" className="space-y-4">
+        <h2 className="text-xl font-semibold">
+          {latest ? "新建作品" : "说一个故事，做成一集漫剧"}
+        </h2>
+        <StartStory userId={userId} modelReady={modelReady} quiet={!!latest} />
+      </section>
+    </div>
+  );
+}
+
+function Steps({ title }: { title: string }) {
+  return (
+    <nav aria-label={title} className="space-y-4">
       <h2 className="text-lg font-semibold">{title}</h2>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {items.map(({ name, href, description }, index) => (
-          <Link
-            key={href}
-            href={href}
-            className="border-border bg-card hover:border-primary/60 block space-y-2 rounded-xl border p-5"
-          >
-            <h3 className="font-semibold">
-              {numbered && (
-                <span className="text-primary mr-2 tabular-nums">
-                  {index + 1}
-                </span>
-              )}
-              {name}
-            </h3>
-            <p className="text-muted-foreground text-sm">{description}</p>
-          </Link>
+      <ol className="border-border grid border-t sm:grid-cols-5">
+        {steps.map(({ name, href, description }, index) => (
+          <li key={href} className="border-border border-b sm:border-b-0">
+            <Link
+              href={href}
+              className="group flex items-baseline gap-3 py-4 sm:block sm:space-y-1 sm:pr-4"
+            >
+              <span className="text-primary font-semibold tabular-nums">
+                {index + 1}
+              </span>
+              <span className="font-medium group-hover:underline sm:block">
+                {name}
+              </span>
+              <span className="text-muted-foreground text-sm sm:block">
+                {description}
+              </span>
+            </Link>
+          </li>
         ))}
-      </div>
+      </ol>
     </nav>
   );
 }

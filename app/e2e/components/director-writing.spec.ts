@@ -172,9 +172,7 @@ for (const width of [375, 1440]) {
         card.getByText(/妹妹把旧表交还给父亲/).first()
       ).toBeVisible();
       await expect(card.getByText(/只看台词和声音/)).toBeVisible();
-      await expect(
-        card.getByRole("link", { name: "打开剧本正文" })
-      ).toHaveAttribute("href", "/screenplays/draft?stage=script");
+      await expect(card.getByRole("link")).toHaveCount(0);
       const field = page.getByLabel("输入制作指令");
       await card.getByRole("button", { name: "改一处" }).click();
       await expect(field).toHaveValue(/我想改/);

@@ -333,6 +333,14 @@ export type AgentWritingRequest = {
   candidateReviewId?: string;
 };
 
+export type WorkState = {
+  episode: number;
+  total: number;
+  stage: import("@/services/director/episode-next").EpisodeStage;
+  /** 还没有参考图的人物、场景和道具。 */
+  missing?: string[];
+};
+
 export type AgentWritingNotice = {
   /** 已保存的成果和查看入口。先给成果，再给下一步。 */
   saved?: { text: string; link: string; href: string };
@@ -371,8 +379,12 @@ export type AgentWritingNotice = {
   /** 已有分镜时按产物给的下一步。交稿卡还在时单独显示，其余情况直接替换进度卡。 */
   production?: Pick<
     AgentWritingNotice,
-    "title" | "text" | "options" | "running"
+    "title" | "text" | "options" | "running" | "quote"
   >;
+  /** 有报价等作者同意，明细在对话里。 */
+  quote?: true;
+  /** 当前一集做到哪，页面进度线用。 */
+  work?: WorkState;
   askAgain?: AgentWritingRequest;
   selection?: string;
   issues?: { label: string; message: string; suggestion?: string }[];

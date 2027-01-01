@@ -226,10 +226,7 @@ export async function callDirectorTool(
             { artifactId: a.id, confirmed: true, expectedVersion: w.version },
             db
           );
-          summary =
-            "第 " +
-            episode.episode +
-            " 集已按当前审核版定稿，下一步可核对主角和画风。";
+          summary = "第 " + episode.episode + " 集已定稿。";
         } else if (op.name === "write_scene_intent") {
           if (Number(op.content.scene) > episode.scenes) return conflict();
           await saveIntents(db, id, episode.revisionId, cp.sequence + 1, [

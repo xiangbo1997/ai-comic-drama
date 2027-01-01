@@ -21,6 +21,7 @@
 | [13 部署与运维](13-deploy-ops.md) | 环境变量、发布、后台服务、备份、清理 |
 | [14 旧版制作管线](14-legacy-pipeline.md) | 旧编辑器和七步自动流程 |
 | [15 未完成功能清单](15-backlog.md) | 已核对的缺口、本次开发范围、待决定事项 |
+| [16 入口页](16-home.md) | 首页、最近作品、一句话开始创作 |
 
 创作智能体和剧本写作由[创作 Agent 完整开发说明](../创作Agent-完整开发说明%20(3).md)负责，本目录不重复。对应接口是 `/api/creation-agent/**`、`/api/producer-runs/**`、`/api/screenplays/**`、`/api/screenplay-series/**`、`/api/writing-*/**`、`/api/market-guidance` 和 `/api/admin/writing-skills`，对应数据表以 `Writing`、`Director` 开头，另有 `StoryBible`、`SceneIntent`、`ArtifactDependency`。
 

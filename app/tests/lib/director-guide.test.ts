@@ -1,15 +1,21 @@
 import { expect, it } from "vitest";
 import { directorGuide } from "@/lib/director-guide";
-import {
-  stages,
-  type Stage,
-  type ProductionState,
-} from "@/lib/director-production";
+import { type Stage, type ProductionState } from "@/lib/director-production";
+// 先拆分镜，再出参考图。
+const order: Stage[] = [
+  "brief",
+  "script",
+  "board",
+  "look",
+  "sample",
+  "video",
+  "film",
+];
 function fixture(next?: Stage) {
   let done = true;
   return {
     stages: Object.fromEntries(
-      (Object.keys(stages) as Stage[]).map((target) => {
+      order.map((target) => {
         if (target === next) done = false;
         return [
           target,
@@ -33,8 +39,8 @@ function fixture(next?: Stage) {
 it.each([
   ["brief", "writing"],
   ["script", "writing"],
-  ["look", "assets"],
   ["board", "storyboard"],
+  ["look", "assets"],
   ["sample", "review"],
   ["video", "review"],
   ["film", "delivery"],

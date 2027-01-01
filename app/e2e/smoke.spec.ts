@@ -36,20 +36,42 @@ async function fillWhenReady(
   }).toPass({ timeout: 30_000 });
 }
 
-test("落地页展示独立创作模块", async ({ page }) => {
+test("首页说一句故事就能开始，注册后内容还在", async ({ page }) => {
+  // 首次访问时登录校验码可能被同时进行的请求换掉，注册后仍要能自动登录。
+  await page.route(
+    "**/api/auth/csrf",
+    (route) => route.fulfill({ json: { csrfToken: "stale" } }),
+    { times: 1 }
+  );
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "AI 漫剧工作台" })
+    page.getByRole("heading", { name: "说一个故事， 做成一集漫剧" })
   ).toBeVisible();
   await expect(
-    page.getByRole("navigation", { name: "从这里开始" }).getByRole("link")
-  ).toHaveCount(2);
-  const steps = page
-    .getByRole("navigation", { name: "手动制作五步" })
-    .getByRole("link");
-  await expect(steps).toHaveCount(5);
-  await expect(steps.first()).toContainText("剧本撰写");
-  await expect(steps.last()).toContainText("视频剪辑");
+    page
+      .getByRole("navigation", { name: "一集漫剧分五步完成" })
+      .getByRole("link")
+  ).toHaveCount(5);
+  await fillWhenReady(page, "故事想法", "女儿回老家卖房", "开始创作");
+  // 作者写过的内容不会被题材样例覆盖。
+  await page.getByRole("button", { name: /^古装/ }).click();
+  await expect(page.getByLabel("故事想法")).toHaveValue("女儿回老家卖房");
+  await page.getByRole("button", { name: "开始创作" }).click();
+  await expect(page).toHaveURL(/\/login\?mode=register/);
+  await page
+    .getByPlaceholder("example@studio.com")
+    .fill(`e2e-${Date.now()}@test.local`);
+  await page.getByPlaceholder("设置密码（至少6位）").fill("e2e-password-123");
+  await page.locator('form button[type="submit"]').click();
+  await expect(
+    page.getByRole("button", { name: "先接入文字模型" })
+  ).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByLabel("故事想法")).toHaveValue("女儿回老家卖房");
+  await expect(page.getByRole("region", { name: "最近的作品" })).toHaveCount(0);
+  // 合在一条里，避免多注册一次触发每分钟的登录限流。
+  await page.goto("/screenplays");
+  await expect(page.getByRole("heading", { name: "剧本撰写" })).toBeVisible();
+  await expect(page.getByLabel("导入剧本文件")).toBeAttached();
 });
 
 test("登录页渲染：双 Tab、表单字段与条款链接可达", async ({ page }) => {
@@ -73,18 +95,10 @@ test("未登录访问受保护页被踢到登录页并携带 callbackUrl", async
   await expect(page).toHaveURL(/\/login\?callbackUrl=/);
 });
 
-test("注册后自动登录到剧本撰写", async ({ page }) => {
-  await page.goto("/login");
-  await registerFreshUser(page);
-  await expect(page).toHaveURL(/\/screenplays/, { timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "剧本撰写" })).toBeVisible();
-  await expect(page.getByLabel("导入剧本文件")).toBeAttached();
-});
-
 test("登录后直达创作页，首屏与浏览器网络状态一致", async ({ page }) => {
   await page.goto("/login");
   await registerFreshUser(page);
-  await expect(page).toHaveURL(/\/screenplays/, { timeout: 30_000 });
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   for (const width of [390, 1366]) {
@@ -121,7 +135,7 @@ test("登录尊重 callbackUrl：深链登录后回到原页面", async ({ page 
 test("视频生成和剪辑各自创建作品", async ({ page }) => {
   await page.goto("/login");
   await registerFreshUser(page);
-  await expect(page).toHaveURL(/\/screenplays/, { timeout: 30_000 });
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 });
 
   await page.goto("/video-generation");
   await fillWhenReady(page, "视频画板名称", "分镜生成试片", "创建视频画板");

@@ -10,7 +10,7 @@ import { TopicResearchCard } from "./TopicResearchCard";
 import type { TopicAction } from "@/lib/creation-research";
 import { DirectorScreening } from "./DirectorScreening";
 import { DirectorOpening } from "./DirectorOpening";
-import { ProductionPanel } from "./ProductionPanel";
+import { ProductionPanel, ProductionStatus } from "./ProductionPanel";
 import type { GuideIntent } from "@/lib/director-guide";
 import { DirectorDelivery } from "./DirectorDelivery";
 import { MusePerformance } from "./MusePerformance";
@@ -20,7 +20,10 @@ import { creationStepLink } from "@/lib/screenplay/creation-requirements";
 import { DirectorPanel } from "@/components/project-assistant/DirectorPanel";
 import { AssistantMarkdown } from "@/components/project-assistant/AssistantMarkdown";
 import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
+import { takeStart } from "@/lib/home-idea";
 import { readthrough } from "@/lib/screenplay/readthrough";
+import { workSteps, type WorkStep } from "@/lib/work-progress";
+import { WorkProgress } from "./WorkProgress";
 import {
   prepareVideoMessage,
   wholeQuoteMessage,
@@ -36,6 +39,7 @@ import {
 import {
   memo,
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -124,28 +128,18 @@ function turnProgress(turn: CreationTurn, readError: string) {
 
 const stages = [
   { type: "script", label: "剧本", icon: FileText },
-  { type: "asset", label: "共享资产", icon: ImageIcon },
-  { type: "storyboard", label: "分集故事板", icon: Layers3 },
-  { type: "video", label: "片段视频", icon: Clapperboard },
+  { type: "storyboard", label: "分镜", icon: Layers3 },
+  { type: "asset", label: "参考图", icon: ImageIcon },
+  { type: "video", label: "视频", icon: Clapperboard },
   { type: "export", label: "成片", icon: Film },
 ] as const;
+const stageLabels = Object.fromEntries(
+  stages.map(({ type, label }) => [type, label])
+) as Record<WorkStep, string>;
 
 const planReadError = "请先读取当前全剧计划，核对集数后再确认制作。";
 const endpoint = "/api/creation-agent/conversation";
 const active = new Set(["queued", "writing", "saving"]);
-const screenplayStageLinks = [
-  ["requirements", "故事需求"],
-  ["skeleton", "骨架与人物"],
-  ["plan", "全剧规划"],
-  ["script", "分集写作"],
-  ["review", "审阅与下载"],
-] as const;
-const singleStageLinks = [
-  ["requirements", "故事"],
-  ["script", "剧本"],
-  ["review", "下载"],
-] as const;
-
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const timeout = AbortSignal.timeout(15_000);
   const signal = options?.signal
@@ -157,6 +151,22 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   if (!response.ok || !data)
     throw new Error(data?.error ?? "创作工作区暂时无法响应，请稍后重试。");
   return data as T;
+}
+
+/** 已经有分镜或定稿，且对话里没有等作者回答的问题、报价和处理中的消息。 */
+function restsOnWork({ writingNotice: notice, turns }: CreationConversation) {
+  const last = turns.findLast((turn) => turn.role !== "director");
+  const receipt = last?.receipt;
+  const made =
+    !!notice?.work && !["script", "storyboard"].includes(notice.work.stage);
+  return (
+    (made || !!notice?.production) &&
+    !(notice?.production?.quote || notice?.quote) &&
+    (!last || last.status === "ready") &&
+    !(receipt?.questions && !last?.choicesExpired) &&
+    !receipt?.pending &&
+    !receipt?.clipQuestion
+  );
 }
 
 function newThread() {
@@ -230,6 +240,8 @@ function AccountWorkspace({
   const [expandedAssets, setExpandedAssets] = useState<string>();
   const [selected, setSelected] = useState("");
   const openedClipLink = useRef(false);
+  const [reveal, setReveal] = useState<{ id: string }>();
+  const arrived = useRef(false);
   const draftScope = draftKey + sessionId;
   const [message, setMessage] = useState(() => handoffDraft(draftScope));
   useEffect(() => {
@@ -324,6 +336,10 @@ function AccountWorkspace({
         );
         if (controller.signal.aborted || version !== syncGeneration.current)
           return;
+        // 手机打开已进入制作的作品时，先看进度和下一步，对话留在下面。
+        if (!arrived.current && window.innerWidth < 768 && restsOnWork(current))
+          setOpen(false);
+        arrived.current = true;
         setSnapshot(current);
         setLastReadAt(Date.now());
         setReadError("");
@@ -503,6 +519,19 @@ function AccountWorkspace({
       focusNode(target);
     }
   }, [snapshot]);
+  // 收起对话后滚动区域会变，等新布局生效再滚动。
+  useEffect(() => {
+    const node =
+      reveal && document.getElementById("creation-node-" + reveal.id);
+    if (!node) return;
+    node.scrollIntoView({
+      // 只滚到标题会将播放器留在视口外。
+      block: reveal.id.startsWith("video:") ? "start" : "nearest",
+      inline: "nearest",
+      behavior: "smooth",
+    });
+    node.focus({ preventScroll: true });
+  }, [reveal]);
   useEffect(() => {
     const list = log.current;
     const reply = latestReply.current;
@@ -538,12 +567,28 @@ function AccountWorkspace({
     return () => window.removeEventListener("resize", onResize);
   }, [position]);
 
+  // 首页点过“开始创作”就是提交，新会话读到后直接发送一次。
+  const beginFromHome = useEffectEvent(() => {
+    const text = takeStart(thread);
+    if (!text) return;
+    setMessage(text);
+    void send(text);
+  });
+  const loaded = !!snapshot && !snapshot.turns.length && !snapshot.run;
+  useEffect(() => {
+    if (!loaded) return;
+    const timer = setTimeout(beginFromHome);
+    return () => clearTimeout(timer);
+  }, [loaded]);
+
   function chooseThread(id: string) {
     syncGeneration.current++;
     const url = new URL(window.location.href);
     url.searchParams.set("project", id);
     url.searchParams.delete("session");
     window.history.replaceState(null, "", url);
+    arrived.current = false;
+    setOpen(true);
     setSessionId("");
     setThread(id);
     setSnapshot(undefined);
@@ -793,8 +838,10 @@ function AccountWorkspace({
 
   // 这里只定位到已有回执、画布或准备讨论的输入框，不提交制作请求。
   function guideProduction(intent: GuideIntent) {
-    if (intent === "plan")
+    if (intent === "plan") {
+      setManaging(true);
       return showProductionTarget("director-production-plan");
+    }
     const target =
       intent === "assets"
         ? "asset"
@@ -852,17 +899,9 @@ function AccountWorkspace({
 
   function focusNode(id: string) {
     setSelected(id);
-    const node = document.getElementById("creation-node-" + id);
-    if (!node) return;
-    // 手机长画布上只滚到标题会将播放器留在视口外，预留导航栏和选镜空间。
-    const showPlayer = id.startsWith("video:");
-    if (window.innerWidth < 768 || showPlayer) setOpen(false);
-    node.scrollIntoView({
-      block: showPlayer && window.innerWidth < 768 ? "start" : "nearest",
-      inline: "nearest",
-      behavior: "smooth",
-    });
-    node.focus({ preventScroll: true });
+    if (!document.getElementById("creation-node-" + id)) return;
+    if (window.innerWidth < 768 || id.startsWith("video:")) setOpen(false);
+    setReveal({ id });
   }
 
   function startDrag(event: PointerEvent<HTMLDivElement>) {
@@ -981,6 +1020,10 @@ function AccountWorkspace({
     fullScript?.finalVersion &&
     workspaceId !== localWorkspace &&
     !!run?.serialProgress;
+  const work = notice?.work;
+  const showWork = !!run || nodes.length > 0;
+  const steps = workSteps(work, nodes, !!handoff && !handoff.confirmed);
+  const doing = steps.find((step) => step.state === "now");
   const planMessage = "规划全剧成片，每集一个 MP4";
   const assetPlanMessage = "资产提取 Agent 分析一下";
   const planning = activeMessage === planMessage;
@@ -1095,13 +1138,58 @@ function AccountWorkspace({
     </>
   );
 
+  const card =
+    notice && !readError ? (handoff ? notice.production : notice) : undefined;
+  const openChat = () => {
+    setOpen(true);
+    setDocked(true);
+  };
+  // 整页只有这一处给下一步。对话打开时放在输入框上方，收起时放在进度线下面。
+  const nextStep = card ? (
+    <WritingNoticeCard
+      panelRef={noticePanel}
+      key={thread + ":" + notice?.title + ":" + notice?.request?.version}
+      notice={card}
+      inPage={!open}
+      say={(text) => {
+        openChat();
+        void send(text);
+      }}
+      disabled={pending || sending || !canHandleWriting}
+      busy={activeMessage}
+      choose={
+        !canHandleWriting
+          ? () => {
+              if (!open) return openChat();
+              latestReply.current?.scrollIntoView({ block: "start" });
+            }
+          : undefined
+      }
+      onDetails={!open && card.quote ? openChat : undefined}
+      submit={(request) => {
+        openChat();
+        submitWriting(request);
+      }}
+    />
+  ) : !open && handoff && !handoff.confirmed ? (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <p className="text-amber-200">{notice?.title}</p>
+      <Button
+        className="bg-sky-300 text-[#101820] hover:bg-sky-200"
+        onClick={openChat}
+      >
+        看交稿并定稿
+      </Button>
+    </div>
+  ) : null;
+
   return (
     <div
       className={`relative min-h-full bg-[#101318] text-zinc-100 ${open && docked ? "md:grid md:h-full md:min-h-[420px] md:grid-cols-[minmax(0,1fr)_clamp(360px,35vw,560px)] md:grid-rows-[minmax(0,1fr)]" : ""}`}
     >
       <div className={`min-w-0 ${open && docked ? "md:overflow-auto" : ""}`}>
         <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-zinc-800 px-4 py-3 sm:px-6">
-          <div className="mr-auto min-w-0">
+          <div className="mr-auto min-w-0 max-sm:basis-full">
             <h1 className="truncate text-lg font-semibold">
               {(!series && fullScript?.title) ||
                 run?.brief.title ||
@@ -1113,69 +1201,18 @@ function AccountWorkspace({
               </p>
             )}
           </div>
-          {workspaceId && (
-            <div className="order-last flex w-full flex-wrap items-center gap-x-3 gap-y-1">
-              <a
-                href={scriptHref}
-                className="inline-flex min-h-9 items-center gap-1 text-sm text-sky-200 hover:underline"
-              >
-                <FileText size={15} aria-hidden /> 打开完整剧本
-                {fullScript && `（${fullScript.total} 集）`}
-              </a>
-              <nav
-                aria-label="剧本撰写阶段"
-                className="flex min-w-0 flex-wrap gap-x-1"
-              >
-                {(singleEpisode ? singleStageLinks : screenplayStageLinks).map(
-                  ([stage, label]) => (
-                    <a
-                      key={stage}
-                      href={`/screenplays/${encodeURIComponent(workspaceId)}?stage=${stage}`}
-                      className="inline-flex min-h-9 items-center rounded-md px-2 text-sm text-zinc-300 hover:bg-zinc-800"
-                    >
-                      {label}
-                    </a>
-                  )
-                )}
-              </nav>
-              {batches
-                ? batches.batches.map((b) => (
-                    <a
-                      key={b.workspaceId}
-                      href={`/screenplays/${encodeURIComponent(b.workspaceId)}/series`}
-                      className="inline-flex min-h-9 items-center gap-1 text-sm text-sky-200 hover:underline"
-                    >
-                      <Film size={15} aria-hidden /> 第 {b.first}–{b.last}{" "}
-                      集制作台
-                    </a>
-                  ))
-                : localWorkspace && (
-                    <a
-                      href={`/screenplays/${encodeURIComponent(localWorkspace)}/series`}
-                      className="inline-flex min-h-9 items-center gap-1 text-sm text-sky-200 hover:underline"
-                    >
-                      <Film size={15} aria-hidden />{" "}
-                      {readingSuccessor
-                        ? "打开原版制作台"
-                        : fullScript && workspaceId !== localWorkspace
-                          ? "打开本批制作台"
-                          : "打开全剧制作台"}
-                    </a>
-                  )}
-            </div>
-          )}
           <button
             type="button"
             className="inline-flex min-h-10 items-center gap-1 rounded-md px-2 text-sm text-zinc-300 hover:bg-zinc-800"
             aria-expanded={managing}
             onClick={() => setManaging(!managing)}
           >
-            制作管理{" "}
+            更多设置{" "}
             <ChevronDown size={14} className={managing ? "rotate-180" : ""} />
           </button>
           {snapshot?.projects.length ? (
             <select
-              className="max-w-48 rounded-lg border border-zinc-700 bg-[#181c23] px-3 py-2 text-sm"
+              className="min-w-0 rounded-lg border border-zinc-700 bg-[#181c23] px-3 py-2 text-sm max-sm:flex-1 sm:max-w-48"
               aria-label="切换创作项目"
               value={projectSelected}
               onChange={(event) => {
@@ -1206,97 +1243,126 @@ function AccountWorkspace({
             新项目
           </Button>
         </header>
-        {run && snapshot?.production && (
-          <ProductionPanel
-            key={run.id}
-            state={snapshot.production}
-            runId={run.id}
-            handoffAvailable={!!handoff}
-            onGuide={guideProduction}
-            disabled={sending || pending || !!readError}
-            refresh={() => setRefreshToken((v) => v + 1)}
-          />
-        )}
-
-        {managing && (
+        {(managing || (run && snapshot?.production)) && (
           <section
             ref={management}
-            aria-label="制作管理"
+            aria-label="更多设置"
             tabIndex={-1}
+            hidden={!managing}
             className="space-y-3 border-b border-zinc-700 px-4 py-3 outline-none sm:px-6"
           >
-            <div className="flex flex-wrap items-center gap-3">
-              <ModelSelector
-                category="LLM"
-                size="sm"
-                value={model?.configId ?? ""}
-                placeholder="默认对话模型"
-                onChange={(configId, modelId) =>
-                  setModel({ configId, modelId })
-                }
-              />
-              {run && (
-                <ClipLimit
-                  key={run.id}
-                  initial={run.clipSec ?? 15}
-                  disabled={sending || pending || !!readError}
-                  onApply={async (clipSec) => {
-                    await request(endpoint, {
-                      method: "PATCH",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        runId: run.id,
-                        previous: run.clipSec ?? 15,
-                        clipSec,
-                      }),
-                    });
-                    setSnapshot((s) =>
-                      s?.run?.id === run.id
-                        ? { ...s, run: { ...s.run, clipSec } }
-                        : s
-                    );
-                    setRefreshToken((t) => t + 1);
-                  }}
-                />
-              )}
-              {!series && !batches && (
-                <div className="flex flex-wrap items-center gap-x-4 text-xs">
-                  <button
-                    type="button"
-                    title={
-                      run
-                        ? "先看计划，再确认制作"
-                        : "补充故事和集数，每集一个 MP4"
+            {managing && (
+              <>
+                <div className="flex flex-wrap items-center gap-3">
+                  <ModelSelector
+                    category="LLM"
+                    size="sm"
+                    value={model?.configId ?? ""}
+                    placeholder="默认对话模型"
+                    onChange={(configId, modelId) =>
+                      setModel({ configId, modelId })
                     }
-                    className="inline-flex min-h-8 items-center gap-1 text-sky-200 hover:underline disabled:opacity-60"
-                    disabled={!snapshot || sending || pending || !!readError}
-                    aria-busy={planning || undefined}
-                    onClick={() => {
-                      if (run) {
-                        void send(
-                          planMessage,
-                          undefined,
-                          undefined,
-                          "production"
+                  />
+                  {run && (
+                    <ClipLimit
+                      key={run.id}
+                      initial={run.clipSec ?? 15}
+                      disabled={sending || pending || !!readError}
+                      onApply={async (clipSec) => {
+                        await request(endpoint, {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            runId: run.id,
+                            previous: run.clipSec ?? 15,
+                            clipSec,
+                          }),
+                        });
+                        setSnapshot((s) =>
+                          s?.run?.id === run.id
+                            ? { ...s, run: { ...s.run, clipSec } }
+                            : s
                         );
-                        return;
-                      }
-                      setOpen(true);
-                      setMessage((value) =>
-                        value.includes(planMessage)
-                          ? value
-                          : (value ? value + "\n" : "") + planMessage + "。\n"
-                      );
-                      setFocusRequest((value) => value + 1);
-                    }}
-                  >
-                    <Film size={14} aria-hidden="true" />
-                    {planning ? "正在规划全剧成片…" : "规划全剧成片"}
-                  </button>
-                  {run?.result && (
+                        setRefreshToken((t) => t + 1);
+                      }}
+                    />
+                  )}
+                </div>
+                {!open && feedback}
+                {runNotice}
+                {seriesNotice && (
+                  <details ref={seriesDetails} className="text-sm">
+                    <summary className="min-h-10 cursor-pointer py-2.5 text-sky-200">
+                      全剧成片进度
+                    </summary>
+                    {seriesNotice}
+                  </details>
+                )}
+              </>
+            )}
+            {run && snapshot?.production && (
+              <ProductionPanel
+                key={run.id}
+                state={snapshot.production}
+                runId={run.id}
+                handoffAvailable={!!handoff}
+                disabled={sending || pending || !!readError}
+                refresh={() => setRefreshToken((v) => v + 1)}
+              />
+            )}
+            {managing && (
+              <>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+                  {!series && !batches && !(run && singleEpisode) && (
                     <button
                       type="button"
-                      className="inline-flex min-h-8 items-center gap-1 text-sky-200 hover:underline disabled:opacity-60"
+                      className="inline-flex min-h-10 items-center gap-1 text-sky-200 hover:underline disabled:opacity-60"
+                      disabled={!snapshot || sending || pending || !!readError}
+                      aria-busy={planning || undefined}
+                      onClick={() => {
+                        if (run) {
+                          void send(
+                            planMessage,
+                            undefined,
+                            undefined,
+                            "production"
+                          );
+                          return;
+                        }
+                        setOpen(true);
+                        setMessage((value) =>
+                          value.includes(planMessage)
+                            ? value
+                            : (value ? value + "\n" : "") + planMessage + "。\n"
+                        );
+                        setFocusRequest((value) => value + 1);
+                      }}
+                    >
+                      <Film size={15} aria-hidden="true" />
+                      {planning
+                        ? "正在规划全剧成片…"
+                        : "一次做完全剧，先看计划"}
+                    </button>
+                  )}
+                  {!batches &&
+                    localWorkspace &&
+                    (!singleEpisode || !!series || readingSuccessor) && (
+                      <a
+                        href={`/screenplays/${encodeURIComponent(localWorkspace)}/series`}
+                        className="inline-flex min-h-10 items-center gap-1 text-sky-200 hover:underline"
+                      >
+                        <Layers3 size={15} aria-hidden />
+                        {readingSuccessor
+                          ? "原版的全剧进度和下载"
+                          : fullScript && workspaceId !== localWorkspace
+                            ? "本批的进度和下载"
+                            : "全剧进度和下载"}
+                      </a>
+                    )}
+                  {!series && !batches && run?.result && (
+                    <button
+                      type="button"
+                      className="inline-flex min-h-10 items-center gap-1 text-sky-200 hover:underline disabled:opacity-60"
                       disabled={sending || pending || !!readError}
                       aria-busy={planningAssets || undefined}
                       onClick={() =>
@@ -1308,212 +1374,265 @@ function AccountWorkspace({
                         )
                       }
                     >
-                      <ImageIcon size={14} aria-hidden />
-                      {planningAssets ? "正在分析资产…" : "分析关键资产"}
+                      <ImageIcon size={15} aria-hidden />
+                      {planningAssets ? "正在核对…" : "重新核对要画哪些"}
                     </button>
                   )}
                 </div>
-              )}
-            </div>
-            {!open && feedback}
-            {runNotice}
-            {seriesNotice && (
-              <details ref={seriesDetails} className="text-sm">
-                <summary className="min-h-10 cursor-pointer py-2.5 text-sky-200">
-                  全剧成片进度
-                </summary>
-                {seriesNotice}
-              </details>
-            )}
-            {!series && <AssetDecisions decisions={decisions} />}
-            {run && (
-              <DirectorPanel
-                key={thread + run.id}
-                query={"thread=" + encodeURIComponent(thread)}
-                revision={
-                  last?.id +
-                  "-" +
-                  last?.status +
-                  "-" +
-                  run.status +
-                  "-" +
-                  series?.status
-                }
-                disabled={sending || pending || !!readError}
-                activeMessage={activeMessage}
-                onCommand={(content) => void send(content)}
-              />
+                {!series && <AssetDecisions decisions={decisions} />}
+                {run && (
+                  <DirectorPanel
+                    key={thread + run.id}
+                    query={"thread=" + encodeURIComponent(thread)}
+                    revision={
+                      last?.id +
+                      "-" +
+                      last?.status +
+                      "-" +
+                      run.status +
+                      "-" +
+                      series?.status
+                    }
+                    disabled={sending || pending || !!readError}
+                    activeMessage={activeMessage}
+                    inspectOnly
+                    onCommand={(content) => void send(content)}
+                  />
+                )}
+              </>
             )}
           </section>
         )}
-        <div
-          role="region"
-          aria-label="创作画布"
-          className="min-h-[65vh] overflow-auto [background-image:radial-gradient(#303744_1px,transparent_1px)] [background-size:22px_22px] p-4 sm:p-6"
-        >
-          {nodes.length ? (
-            <div
-              className={`grid gap-3 md:min-w-[880px] ${fullScript?.episodeTitles?.length ? "md:grid-cols-[minmax(19rem,1.6fr)_minmax(10.5rem,1fr)_repeat(3,minmax(0,1fr))]" : "md:grid-cols-5"}`}
-            >
-              {stages.map(({ type, label, icon: Icon }) => (
-                <section
-                  key={type}
-                  id={"director-stage-" + type}
-                  tabIndex={-1}
-                  aria-label={label}
-                  className="rounded-xl border border-zinc-800 bg-[#13171e]/95 p-3"
-                >
-                  <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-zinc-200">
-                    <Icon size={16} className="text-sky-300" />
-                    {label}
-                    {type === "asset" &&
-                      savedAssets.length > 0 &&
-                      `（${shownAssets.length}）`}
-                  </h2>
-                  {type === "asset" && savedAssets.length > 0 && (
-                    <div className="mb-3 space-y-2 text-xs leading-5 text-zinc-300">
-                      <p role="status">
-                        {shownAssets.length
-                          ? `已有图片 ${pictured}/${shownAssets.length}`
-                          : "本次筛选没有保留项"}
-                      </p>
-                      {currentSkipped === null && (
-                        <p className="text-amber-200" role="status">
-                          筛选结果暂时无法读取，先显示全部档案。正在自动重试。
+        {showWork && (
+          <div className="space-y-4 border-b border-zinc-800 px-4 py-4 sm:px-6">
+            <WorkProgress
+              steps={steps}
+              labels={stageLabels}
+              episode={
+                work && work.total > 1 ? `第 ${work.episode} 集` : undefined
+              }
+            />
+            {run && snapshot?.production && (
+              <ProductionStatus
+                key={run.id}
+                state={snapshot.production}
+                runId={run.id}
+                disabled={sending || pending || !!readError}
+                refresh={() => setRefreshToken((v) => v + 1)}
+                onGuide={
+                  !notice || (handoff && handoff.confirmed && !card)
+                    ? guideProduction
+                    : undefined
+                }
+              />
+            )}
+            {!open && nextStep}
+          </div>
+        )}
+        <div role="region" aria-label="创作画布" className="p-4 pb-24 sm:p-6">
+          {showWork ? (
+            <div className="space-y-3">
+              {stages.map(({ type, label, icon: Icon }, index) => {
+                const { state, note } = steps[index];
+                const list = visibleNodes.filter((node) => node.type === type);
+                const empty =
+                  !list.length &&
+                  !(type === "asset" && savedAssets.length) &&
+                  !(type === "script" && scriptHref);
+                return (
+                  <section
+                    key={type}
+                    id={"director-stage-" + type}
+                    tabIndex={-1}
+                    aria-label={label}
+                    className={`rounded-xl border px-4 py-3 outline-none ${empty && state !== "now" ? "border-zinc-800 bg-transparent text-zinc-400" : "border-zinc-700 bg-[#181c23]"}`}
+                  >
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <h2
+                        className={`flex items-center gap-2 text-sm font-semibold ${empty && state !== "now" ? "text-zinc-300" : "text-zinc-100"}`}
+                      >
+                        <Icon size={16} aria-hidden className="text-sky-300" />
+                        {label}
+                        {type === "asset" &&
+                          savedAssets.length > 0 &&
+                          `（${shownAssets.length}）`}
+                      </h2>
+                      {note && (empty || state === "now") && (
+                        <p className="min-w-0 flex-1 basis-40 text-sm text-zinc-300">
+                          {note}
                         </p>
                       )}
-                      {optional.length > 0 && (
-                        <p>
-                          保留 {retained.length} 项 · 略过 {optional.length} 项
-                        </p>
-                      )}
-                      {!showAll &&
-                        optional.some((node) => node.imageStatus) && (
-                          <p className="text-amber-200">
-                            略过的资产有出图任务或待处理结果，请展开查看。
-                          </p>
-                        )}
-                      {uncertain > 0 && (
-                        <p className="text-amber-200">
-                          {uncertain} 项结果待核对，请打开对应资产查看回执。
-                        </p>
-                      )}
-                      {imageQuote !== undefined ? (
-                        <p className="break-words">
-                          {quoteTurn?.receipt?.text}
-                        </p>
-                      ) : (
-                        missingImages.length > 0 &&
-                        !drawing && (
-                          <p>
-                            仅为筛选保留项补图，人物用四栏图。普通道具随镜生成，可在对话中点名核价。
-                          </p>
-                        )
-                      )}
-                      {optional.length > 0 &&
-                        retained.length > 0 &&
-                        !missingImages.length &&
-                        !drawing &&
-                        imageQuote === undefined && (
-                          <p>
-                            筛选保留项无需补图。略过的档案仍可在对话中点名核价。
-                          </p>
-                        )}
-                      {(imageQuote !== undefined ||
-                        missingImages.some(
-                          (n) => n.imageStatus !== "UNKNOWN"
-                        ) ||
-                        drawing > 0) && (
-                        <button
-                          type="button"
-                          className="min-h-10 w-full rounded-md border border-sky-800 px-1 py-1 text-sky-200 disabled:opacity-70"
-                          disabled={
-                            !!readError || pending || sending || drawing > 0
-                          }
-                          aria-busy={
-                            drawing > 0 ||
-                            pricingImages ||
-                            confirmingImages ||
-                            undefined
-                          }
-                          onClick={() =>
-                            void send(
-                              imageQuote !== undefined
-                                ? (redrawMessage ??
-                                    `确认共享资产补图 ${imageQuote} 积分`)
-                                : sharedImagesMessage,
-                              undefined,
-                              undefined,
-                              imageQuote !== undefined
-                                ? "confirm_quote"
-                                : "asset_images"
-                            )
-                          }
+                      {type === "script" && workspaceId && hasScript && (
+                        <a
+                          href={`/screenplays/${encodeURIComponent(workspaceId)}?stage=review`}
+                          className="ml-auto inline-flex min-h-9 items-center text-xs text-zinc-300 hover:underline"
                         >
-                          {drawing
-                            ? `正在生成 ${drawing} 项…`
-                            : pricingImages
-                              ? "正在核算补图费用…"
-                              : confirmingImages
-                                ? redrawNames
-                                  ? "正在提交重画…"
-                                  : "正在提交补图…"
-                                : imageQuote !== undefined
-                                  ? redrawNames
-                                    ? `确认重画${redrawNames} · 最多 ${imageQuote} 积分`
-                                    : `确认补图 · 最多 ${imageQuote} 积分`
-                                  : "核算筛选后补图费用"}
-                        </button>
+                          下载剧本
+                        </a>
                       )}
-                      {(readError || sendError) && (
-                        <p className="text-amber-200">
-                          {readError || sendError}
-                        </p>
-                      )}
-                      {!open &&
-                        (last?.message === sharedImagesMessage ||
-                          last?.message.startsWith("确认共享资产补图 ")) &&
-                        imageQuote === undefined &&
-                        last.receipt?.text && <p>{last.receipt.text}</p>}
                     </div>
-                  )}
-                  {type === "asset" && optional.length > 0 && (
-                    <button
-                      type="button"
-                      className="mb-2 min-h-11 w-full rounded-md border border-zinc-700 px-2 text-xs text-sky-200 hover:bg-zinc-800"
-                      aria-expanded={showAll}
-                      onClick={() =>
-                        setExpandedAssets(showAll ? undefined : assetScope)
-                      }
-                    >
-                      {showAll
-                        ? "收起略过的资产"
-                        : "查看略过的 " + optional.length + " 项资产"}
-                    </button>
-                  )}
-                  <div className="space-y-2">
-                    {visibleNodes
-                      .filter((node) => node.type === type)
-                      .map((node) => (
-                        <CanvasCard
-                          key={node.id}
-                          node={node}
-                          episodeTitles={
-                            node.type === "script" && node.href === scriptHref
-                              ? fullScript?.episodeTitles
-                              : undefined
-                          }
-                          skipped={skipped.has(node.id)}
-                          active={selected === node.id}
-                          related={visibleNodes
-                            .find(({ id }) => id === selected)
-                            ?.dependsOn?.includes(node.id)}
-                          onSelect={() => setSelected(node.id)}
-                        />
-                      ))}
-                  </div>
-                </section>
-              ))}
+                    {type === "script" && !list.length && scriptHref && (
+                      <a
+                        href={scriptHref}
+                        className="mt-2 inline-flex min-h-9 items-center gap-1 text-sm text-sky-300 hover:underline"
+                      >
+                        {hasScript ? "阅读完整剧本" : "打开剧本"}
+                        <ExternalLink size={12} aria-hidden />
+                      </a>
+                    )}
+                    {type === "asset" && savedAssets.length > 0 && (
+                      <div className="my-3 space-y-2 text-xs leading-5 text-zinc-300">
+                        <p role="status">
+                          {shownAssets.length
+                            ? `已有图片 ${pictured}/${shownAssets.length}`
+                            : "本次筛选没有保留项"}
+                        </p>
+                        {currentSkipped === null && (
+                          <p className="text-amber-200" role="status">
+                            筛选结果暂时无法读取，先显示全部档案。正在自动重试。
+                          </p>
+                        )}
+                        {optional.length > 0 && (
+                          <p>
+                            保留 {retained.length} 项 · 略过 {optional.length}{" "}
+                            项
+                          </p>
+                        )}
+                        {!showAll &&
+                          optional.some((node) => node.imageStatus) && (
+                            <p className="text-amber-200">
+                              略过的资产有出图任务或待处理结果，请展开查看。
+                            </p>
+                          )}
+                        {uncertain > 0 && (
+                          <p className="text-amber-200">
+                            {uncertain} 项结果待核对，请打开对应资产查看回执。
+                          </p>
+                        )}
+                        {imageQuote !== undefined ? (
+                          <p className="break-words">
+                            {quoteTurn?.receipt?.text}
+                          </p>
+                        ) : (
+                          missingImages.length > 0 &&
+                          !drawing &&
+                          !work && (
+                            <p>
+                              只补要画的这几项。其他道具照镜头描述直接拍，想单独画可以在对话里说。
+                            </p>
+                          )
+                        )}
+                        {optional.length > 0 &&
+                          retained.length > 0 &&
+                          !missingImages.length &&
+                          !drawing &&
+                          imageQuote === undefined && (
+                            <p>要画的都有图了。略过的想画，可以在对话里说。</p>
+                          )}
+                        {(imageQuote !== undefined ||
+                          (!work &&
+                            missingImages.some(
+                              (n) => n.imageStatus !== "UNKNOWN"
+                            )) ||
+                          drawing > 0) && (
+                          <button
+                            type="button"
+                            className="min-h-10 rounded-md border border-sky-800 px-3 py-1 text-sky-200 disabled:opacity-70"
+                            disabled={
+                              !!readError || pending || sending || drawing > 0
+                            }
+                            aria-busy={
+                              drawing > 0 ||
+                              pricingImages ||
+                              confirmingImages ||
+                              undefined
+                            }
+                            onClick={() =>
+                              void send(
+                                imageQuote !== undefined
+                                  ? (redrawMessage ??
+                                      `确认共享资产补图 ${imageQuote} 积分`)
+                                  : sharedImagesMessage,
+                                undefined,
+                                undefined,
+                                imageQuote !== undefined
+                                  ? "confirm_quote"
+                                  : "asset_images"
+                              )
+                            }
+                          >
+                            {drawing
+                              ? `正在生成 ${drawing} 项…`
+                              : pricingImages
+                                ? "正在核算补图费用…"
+                                : confirmingImages
+                                  ? redrawNames
+                                    ? "正在提交重画…"
+                                    : "正在提交补图…"
+                                  : imageQuote !== undefined
+                                    ? redrawNames
+                                      ? `确认重画${redrawNames} · 最多 ${imageQuote} 积分`
+                                      : `确认补图 · 最多 ${imageQuote} 积分`
+                                    : "给缺的图报价"}
+                          </button>
+                        )}
+                        {(readError || sendError) && (
+                          <p className="text-amber-200">
+                            {readError || sendError}
+                          </p>
+                        )}
+                        {!open &&
+                          (last?.message === sharedImagesMessage ||
+                            last?.message.startsWith("确认共享资产补图 ")) &&
+                          imageQuote === undefined &&
+                          last.receipt?.text && <p>{last.receipt.text}</p>}
+                      </div>
+                    )}
+                    {type === "asset" && optional.length > 0 && (
+                      <button
+                        type="button"
+                        className="mb-2 min-h-11 rounded-md border border-zinc-700 px-3 text-xs text-sky-200 hover:bg-zinc-800"
+                        aria-expanded={showAll}
+                        onClick={() =>
+                          setExpandedAssets(showAll ? undefined : assetScope)
+                        }
+                      >
+                        {showAll
+                          ? "收起略过的资产"
+                          : "查看略过的 " + optional.length + " 项资产"}
+                      </button>
+                    )}
+                    {list.length > 0 && (
+                      <div
+                        className={
+                          type === "script" || type === "storyboard"
+                            ? "mt-1 space-y-3"
+                            : "mt-2 grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-3"
+                        }
+                      >
+                        {list.map((node) => (
+                          <CanvasCard
+                            key={node.id}
+                            node={node}
+                            plain={type === "script" || type === "storyboard"}
+                            episodeTitles={
+                              node.type === "script" && node.href === scriptHref
+                                ? fullScript?.episodeTitles
+                                : undefined
+                            }
+                            skipped={skipped.has(node.id)}
+                            active={selected === node.id}
+                            related={visibleNodes
+                              .find(({ id }) => id === selected)
+                              ?.dependsOn?.includes(node.id)}
+                            onSelect={() => setSelected(node.id)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
             </div>
           ) : (
             <div className="max-w-sm rounded-xl border border-zinc-800 bg-[#181c23] p-5">
@@ -1539,7 +1658,7 @@ function AccountWorkspace({
 
       {!open && (
         <Button
-          className="fixed right-5 bottom-5 z-40 bg-sky-300 text-[#101820] hover:bg-sky-200"
+          className={`fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 z-40 h-11 md:left-auto ${nextStep ? "border border-sky-700 bg-[#1b2532] text-sky-100 hover:bg-[#243246]" : "bg-sky-300 text-[#101820] hover:bg-sky-200"}`}
           onClick={() => {
             if (seriesDetails.current) seriesDetails.current.open = false;
             setOpen(true);
@@ -1564,7 +1683,7 @@ function AccountWorkspace({
                 } as React.CSSProperties)
               : undefined
           }
-          className={`fixed inset-0 z-40 flex min-w-0 flex-col bg-[#181c23] text-zinc-100 md:inset-auto ${docked ? "md:static md:z-auto md:border-l md:border-zinc-700" : "md:h-[min(690px,calc(100dvh-7rem))] md:w-[410px] md:rounded-2xl md:border md:border-zinc-700 md:shadow-2xl " + (position ? "md:top-[var(--agent-top)] md:left-[var(--agent-left)]" : "md:right-6 md:bottom-5")}`}
+          className={`fixed inset-x-0 top-4 bottom-0 z-40 flex min-w-0 flex-col rounded-t-2xl border-t border-zinc-600 bg-[#181c23] text-zinc-100 shadow-2xl md:inset-auto md:rounded-none md:border-t-0 md:shadow-none ${snapshot || readError ? "" : "max-md:hidden"} ${docked ? "md:static md:z-auto md:border-l md:border-zinc-700" : "md:h-[min(690px,calc(100dvh-7rem))] md:w-[410px] md:rounded-2xl md:border md:border-zinc-700 md:shadow-2xl " + (position ? "md:top-[var(--agent-top)] md:left-[var(--agent-left)]" : "md:right-6 md:bottom-5")}`}
         >
           <header className="flex shrink-0 items-center gap-1 border-b border-zinc-700/70 px-2 py-1.5">
             <div
@@ -1649,12 +1768,13 @@ function AccountWorkspace({
             <button
               type="button"
               className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-zinc-700 px-3 text-xs text-sky-200 md:hidden"
-              onClick={() => showProductionTarget("director-production-plan")}
+              onClick={() => setOpen(false)}
             >
               <span className="truncate">
-                {snapshot.production.current} · {snapshot.production.activity}
+                {work && work.total > 1 ? `第 ${work.episode} 集 · ` : ""}
+                {doing ? `正在做${stageLabels[doing.type]}` : "已经做完"}
               </span>
-              <span className="shrink-0">查看导演计划</span>
+              <span className="shrink-0">看作品进度</span>
             </button>
           )}
           <div
@@ -2113,6 +2233,7 @@ function AccountWorkspace({
                           )}
                         {turn.receipt.href &&
                           !turn.receipt.writingAction &&
+                          turn.writingAction !== "adopt_script" &&
                           !(
                             turn.receipt.episodeBoard?.projectId &&
                             turn.receipt.href ===
@@ -2132,7 +2253,11 @@ function AccountWorkspace({
                                 : turn.receipt.episodeBoard &&
                                     !turn.receipt.exportTaskId
                                   ? "打开本集视频画板"
-                                  : "打开产物"}
+                                  : turn.receipt.href.startsWith(
+                                        "/screenplays/"
+                                      )
+                                    ? "打开剧本"
+                                    : "打开产物"}
                             </a>
                           )}
                         {last?.id === turn.id &&
@@ -2417,7 +2542,6 @@ function AccountWorkspace({
                 handoff={handoff}
                 hasProduction={!!snapshot?.production}
                 script={currentScript}
-                workspaceId={localWorkspace}
                 showStatus={
                   notice?.title !== currentScript.state.label &&
                   notice?.text !== currentScript.state.label
@@ -2448,7 +2572,7 @@ function AccountWorkspace({
                     }
                     submit={submitWriting}
                     onNext={
-                      snapshot?.production
+                      snapshot?.production && !notice.production
                         ? () => showProductionTarget("director-next-step")
                         : undefined
                     }
@@ -2588,17 +2712,14 @@ function AccountWorkspace({
                     )}
                   {run.writingWorkspaceId &&
                     stepLink?.stage !== "script" &&
-                    (hasScript || !stepLink) &&
-                    (!currentScript || readingSuccessor) && (
+                    !stepLink &&
+                    !hasScript &&
+                    !currentScript && (
                       <a
                         href={scriptHref}
                         className="inline-flex min-h-10 items-center text-sky-200 underline"
                       >
-                        {fullScript
-                          ? `阅读全 ${fullScript.total} 集正文`
-                          : hasScript
-                            ? "阅读分集剧本"
-                            : "核对故事需求"}
+                        核对故事需求
                       </a>
                     )}
                   {savedAssets.length > 0 && (
@@ -2610,7 +2731,7 @@ function AccountWorkspace({
                       }
                     >
                       {shownAssets.length
-                        ? `查看共享资产（${shownAssets.length}）`
+                        ? `查看参考图（${shownAssets.length}）`
                         : `查看略过的资产（${optional.length}）`}
                     </button>
                   )}
@@ -2723,15 +2844,6 @@ function AccountWorkspace({
                 </button>
               </div>
             )}
-            {fullScript && !screenplayProgressVisible && (
-              <a
-                className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-sky-200 underline underline-offset-4"
-                href={scriptHref}
-              >
-                <FileText size={15} aria-hidden /> 阅读全 {fullScript.total}{" "}
-                集正文
-              </a>
-            )}
             {batches && (
               <div
                 ref={batchPanel}
@@ -2749,23 +2861,7 @@ function AccountWorkspace({
             )}
           </div>
 
-          {notice && (!handoff || notice.production) && !readError && (
-            <WritingNoticeCard
-              panelRef={noticePanel}
-              key={thread + ":" + notice.title + ":" + notice.request?.version}
-              notice={handoff && notice.production ? notice.production : notice}
-              say={(text) => void send(text)}
-              disabled={pending || sending || !canHandleWriting}
-              busy={activeMessage}
-              choose={
-                !canHandleWriting
-                  ? () =>
-                      latestReply.current?.scrollIntoView({ block: "start" })
-                  : undefined
-              }
-              submit={submitWriting}
-            />
-          )}
+          {nextStep}
           <form
             onSubmit={submit}
             className="shrink-0 space-y-1 border-t border-zinc-700/70 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
@@ -2941,13 +3037,18 @@ function WritingOption({
 function WritingNoticeCard({
   panelRef,
   notice,
+  inPage,
   disabled,
   busy,
   choose,
+  onDetails,
   submit,
   say,
 }: {
   panelRef: React.RefObject<HTMLElement | null>;
+  /** 对话收起时显示在进度线下面，不限高度。 */
+  inPage?: boolean;
+  onDetails?: () => void;
   notice: AgentWritingNotice;
   say: (message: string) => void;
   disabled: boolean;
@@ -2968,7 +3069,7 @@ function WritingNoticeCard({
       ref={panelRef}
       tabIndex={-1}
       aria-label="剧本进度与选择"
-      className="max-h-[min(34dvh,16rem)] shrink-0 overflow-y-auto overscroll-contain border-t border-zinc-700 bg-[#20262f] px-3 py-2 text-[13px] leading-5 [overflow-wrap:anywhere]"
+      className={`bg-[#20262f] text-[13px] leading-5 [overflow-wrap:anywhere] ${inPage ? "rounded-xl border border-zinc-700 px-4 py-3" : "max-h-[min(34dvh,16rem)] shrink-0 overflow-y-auto overscroll-contain border-t border-zinc-700 px-3 py-2"}`}
     >
       {notice.saved && (
         <p className="flex flex-wrap items-center gap-x-3 text-emerald-200">
@@ -3015,6 +3116,15 @@ function WritingNoticeCard({
         )}
       </div>
       <p className="whitespace-pre-wrap text-zinc-200">{notice.text}</p>
+      {onDetails && (
+        <button
+          type="button"
+          className="min-h-10 text-sky-200 underline"
+          onClick={onDetails}
+        >
+          看报价明细
+        </button>
+      )}
       {notice.stopReason && (
         <p className="text-xs text-zinc-400">停下原因：{notice.stopReason}</p>
       )}
@@ -3490,6 +3600,7 @@ function ClipPlayer({
 
 function CanvasCard({
   node,
+  plain,
   skipped,
   episodeTitles,
   active,
@@ -3497,6 +3608,8 @@ function CanvasCard({
   onSelect,
 }: {
   node: CreationNode;
+  /** 一块里只有一两项时不再套边框。 */
+  plain?: boolean;
   skipped: boolean;
   episodeTitles?: string[];
   active: boolean;
@@ -3505,7 +3618,7 @@ function CanvasCard({
 }) {
   return (
     <article
-      className={`rounded-lg border p-2.5 ${active || related ? "border-sky-400 bg-[#172c3b]" : "border-zinc-700 bg-[#202530]"}`}
+      className={`min-w-0 rounded-lg ${active || related ? "border border-sky-400 bg-[#172c3b] p-2.5" : plain ? "flex flex-wrap items-center gap-x-4" : "border border-zinc-700 bg-[#202530] p-2.5"}`}
     >
       {skipped && (
         <p className="mb-1 text-xs text-zinc-400">已略过 · 默认不补图</p>
@@ -3525,19 +3638,21 @@ function CanvasCard({
         id={"creation-node-" + node.id}
         aria-pressed={active}
         onClick={onSelect}
-        className="block w-full scroll-mt-24 rounded text-left text-sm font-medium break-words hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-300"
+        className={`block scroll-mt-24 rounded text-left text-sm font-medium break-words hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-300 ${plain ? "" : "w-full"}`}
       >
         {node.title}
       </button>
       {node.detail && (
-        <p className="mt-1 text-xs leading-relaxed text-zinc-300">
+        <p
+          className={`text-xs leading-relaxed text-zinc-300 ${plain ? "mr-auto" : "mt-1"}`}
+        >
           {node.detail}
         </p>
       )}
       {!!episodeTitles?.length && node.href && (
         <nav
           aria-label="分集剧本"
-          className="mt-2 divide-y divide-zinc-700 border-y border-zinc-700"
+          className="order-last mt-2 w-full divide-y divide-zinc-700 border-y border-zinc-700"
         >
           {episodeTitles.map((title, i) => (
             <a
@@ -3559,7 +3674,7 @@ function CanvasCard({
       {node.href && (
         <a
           href={node.href}
-          className="mt-2 inline-flex items-center gap-1 text-xs text-sky-300 underline-offset-2 hover:underline"
+          className={`inline-flex items-center gap-1 text-sky-300 underline-offset-2 hover:underline ${plain ? "min-h-9 shrink-0 text-sm" : "mt-2 text-xs"}`}
         >
           {node.type === "script" && node.title === "完整剧本"
             ? "阅读完整剧本"
@@ -3773,7 +3888,7 @@ function ScriptHandoff({
           定稿进度 · {adoptedCount}/{total} 集
         </p>
       )}
-      <p>{handoff.summary}</p>
+      {handoff.summary && <p>{handoff.summary}</p>}
       {!confirmed && advice && (
         <div className="space-y-1 border-l-2 border-sky-300 pl-3">
           <p className="font-medium text-sky-200">
@@ -3869,7 +3984,6 @@ function ScriptReading({
   children,
   script,
   title,
-  workspaceId,
   showStatus,
   assumptions,
   disabled,
@@ -3881,63 +3995,15 @@ function ScriptReading({
   children?: React.ReactNode;
   script: NonNullable<CreationConversation["currentScript"]>;
   title: string;
-  workspaceId?: string;
   showStatus: boolean;
   assumptions?: { text: string; reason: string }[];
   disabled: boolean;
   onDraft: (text: string) => void;
 }) {
   const review = readthrough(script.text, script.seconds, script.silent);
-  return (
-    <section
-      ref={panelRef}
-      tabIndex={-1}
-      aria-label={handoff ? "终审交稿" : "单集剧本"}
-      className="my-3 rounded-xl border border-zinc-700 px-4 py-3 text-sm text-zinc-100"
-    >
-      <h3 className="font-medium break-words">
-        《{title}》
-        {handoff && handoff.total > 1 && ` · 第 ${handoff.episode} 集`} · 第{" "}
-        {script.version} 版 · 约 {script.seconds} 秒
-      </h3>
-      {children}
-      {!handoff && showStatus && (
-        <p role="status" className="text-sky-200">
-          {script.state.label}
-        </p>
-      )}
-      {!script.highlight &&
-        !handoff?.confirmed &&
-        handoff?.highlights?.map((item, i) => (
-          <p key={i} className="my-2 border-l-2 border-sky-300 pl-3 leading-6">
-            {item}
-          </p>
-        ))}
-      {script.highlight && (
-        <div className="my-3 border-l-2 border-sky-300 pl-3 leading-6 break-words">
-          <p className="font-medium text-sky-200">
-            最值得看的是第 {script.highlight.scene} 场
-          </p>
-          <blockquote>“{script.highlight.quote}”</blockquote>
-          <p>{script.highlight.reason}</p>
-        </div>
-      )}
-      <details>
-        <summary className="cursor-pointer py-2 text-sky-200">
-          展开《{title}》全文
-        </summary>
-        <p className="my-3 leading-7 break-words whitespace-pre-wrap">
-          {script.text}
-        </p>
-      </details>
-      {workspaceId && (
-        <a
-          className="inline-flex min-h-10 items-center text-sky-200 underline"
-          href={`/screenplays/${encodeURIComponent(workspaceId)}?stage=script`}
-        >
-          打开剧本正文
-        </a>
-      )}
+  // 定稿后只在全文里保留，交稿卡不再逐项展开。
+  const more = (
+    <>
       {!!assumptions?.length && (
         <details>
           <summary className="cursor-pointer py-2">我替你定的几处</summary>
@@ -3970,6 +4036,52 @@ function ScriptReading({
           ))}
         </details>
       )}
+    </>
+  );
+  return (
+    <section
+      ref={panelRef}
+      tabIndex={-1}
+      aria-label={handoff ? "终审交稿" : "单集剧本"}
+      className="my-3 rounded-xl border border-zinc-700 px-4 py-3 text-sm text-zinc-100"
+    >
+      <h3 className="font-medium break-words">
+        《{title}》
+        {handoff && handoff.total > 1 && ` · 第 ${handoff.episode} 集`} · 第{" "}
+        {script.version} 版 · 约 {script.seconds} 秒
+      </h3>
+      {children}
+      {!handoff && showStatus && (
+        <p role="status" className="text-sky-200">
+          {script.state.label}
+        </p>
+      )}
+      {!script.highlight &&
+        !handoff?.confirmed &&
+        handoff?.highlights?.map((item, i) => (
+          <p key={i} className="my-2 border-l-2 border-sky-300 pl-3 leading-6">
+            {item}
+          </p>
+        ))}
+      {script.highlight && !handoff?.confirmed && (
+        <div className="my-3 border-l-2 border-sky-300 pl-3 leading-6 break-words">
+          <p className="font-medium text-sky-200">
+            最值得看的是第 {script.highlight.scene} 场
+          </p>
+          <blockquote>“{script.highlight.quote}”</blockquote>
+          <p>{script.highlight.reason}</p>
+        </div>
+      )}
+      <details>
+        <summary className="cursor-pointer py-2 text-sky-200">
+          展开《{title}》全文
+        </summary>
+        <p className="my-3 leading-7 break-words whitespace-pre-wrap">
+          {script.text}
+        </p>
+        {handoff?.confirmed && more}
+      </details>
+      {!handoff?.confirmed && more}
       <div className="mt-2 flex flex-wrap gap-2">
         {Object.entries({
           改一处: "我想改这一处：",
