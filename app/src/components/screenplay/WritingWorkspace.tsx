@@ -87,6 +87,7 @@ import { WritingReferences } from "./WritingReferences";
 import { EpisodeProductionPanel } from "./EpisodeProductionPanel";
 import { WritingArtifactEditor } from "./WritingArtifactEditor";
 import { SingleEpisodeProgress } from "./SingleEpisodeProgress";
+import { WritingStopNotice } from "./WritingStopNotice";
 import { WritingActionButton } from "./WritingActionButton";
 import { WritingReviewPanel } from "./WritingReviewPanel";
 import {
@@ -1439,6 +1440,7 @@ export function WritingWorkspace({
               />
             </label>
           </div>
+          <WritingStopNotice snapshot={snapshot} />
           {snapshot.activeJob && (
             <p role="status" className="text-muted-foreground text-xs">
               {snapshot.activeJob.directRepair

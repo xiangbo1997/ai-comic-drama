@@ -40,7 +40,11 @@ export async function POST(
   );
   if (!parsed.success)
     return NextResponse.json(
-      { error: "请填写至少两个有效的时间点，百分比在 0 到 100 之间" },
+      {
+        error:
+          parsed.error.issues.find(({ code }) => code === "custom")?.message ??
+          "填写的数据超出范围，请检查后重试",
+      },
       { status: 400 }
     );
   const result = await prisma.$transaction(async (tx) => {

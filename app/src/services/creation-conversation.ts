@@ -1,4 +1,7 @@
-import { WRITING_STOP_REASONS } from "@/lib/screenplay/stop-reason";
+import {
+  currentWritingStop,
+  writingStopText,
+} from "@/lib/screenplay/stop-reason";
 import { writingAutoFix } from "@/lib/stage-stop";
 import {
   authorAccepted,
@@ -7474,14 +7477,7 @@ function describeWritingNotice(
           runId,
           process.env.SCREENPLAY_WRITING_ENABLED === "true"
         );
-  const stop = draft.jobs[0]?.stop;
-  // 作者之后改过稿或核对过未知调用时，旧原因不再适用。
-  const current =
-    stop &&
-    stop.code !== "completed" &&
-    !notice.running &&
-    (draft.status !== "paused" ||
-      ["author_paused", "candidate", "changed"].includes(stop.code));
+  const current = notice.running ? undefined : currentWritingStop(draft);
   const next =
     notice.request?.action === "resume"
       ? nextWritingStep(writingWorkflowSnapshot(draft))
@@ -7491,14 +7487,7 @@ function describeWritingNotice(
     ...notice,
     ...(saved && { saved }),
     ...(next && { nextOperation: writingOperation(next) }),
-    ...(current && {
-      stopReason:
-        (stop.stage === "final_review"
-          ? "全剧终审"
-          : (writingNames[stop.stage as keyof typeof writingNames] ?? "写作")) +
-        "，" +
-        WRITING_STOP_REASONS[stop.code],
-    }),
+    ...(current && { stopReason: writingStopText(current) }),
   };
 }
 function matchesWritingRequest(

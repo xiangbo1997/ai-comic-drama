@@ -49,6 +49,38 @@ describe("发布后数据复盘", () => {
     expect(readPerformanceReviews(null)).toEqual([]);
   });
 
+  it("没有留存曲线时也能只记后台数据并和上次比较", () => {
+    const input = { points: [], threeSecondPercent: 40 };
+    expect(performanceInputSchema.safeParse(input).success).toBe(true);
+    const first = reviewPerformance(input, [], meta);
+    expect(first.biggestDrop).toBeNull();
+    expect(first.recommendation).toContain("补充留存时间点");
+    const second = reviewPerformance(
+      { points: [], threeSecondPercent: 46, averageWatchSeconds: 21 },
+      [{ ...first, averageWatchSeconds: 18 }],
+      meta
+    );
+    expect(second.recommendation).toContain(
+      "3 秒以上播放率比上次高 6 个百分点"
+    );
+    expect(second.recommendation).toContain("平均停留时长比上次高 3 秒");
+    expect(readPerformanceReviews({ performanceReviews: [second] })).toEqual([
+      second,
+    ]);
+  });
+
+  it("全部留空或只有一个时间点时不保存", () => {
+    expect(performanceInputSchema.safeParse({ points: [] }).success).toBe(
+      false
+    );
+    expect(
+      performanceInputSchema.safeParse({
+        points: [{ second: 3, percent: 80 }],
+        sharePercent: 1,
+      }).success
+    ).toBe(false);
+  });
+
   it("拒绝超出范围的转发率", () => {
     expect(
       performanceInputSchema.safeParse({ points, sharePercent: 101 }).success

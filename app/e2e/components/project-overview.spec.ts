@@ -198,3 +198,57 @@ for (const width of [375, 1440]) {
     await expect(page.getByRole("heading", { name: "测试项目" })).toBeVisible();
   });
 }
+
+test("375px 发布后复盘没有曲线时也能记录后台数据", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.route("**/api/projects/overview-project/overview", (route) =>
+    route.fulfill({ json: overview })
+  );
+  await page.route(
+    "**/api/projects/overview-project/video-board/preflight",
+    (route) => route.fulfill({ json: { preflight } })
+  );
+  const bodies: unknown[] = [];
+  await page.route(
+    "**/api/projects/overview-project/performance",
+    async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { reviews: [] } });
+      const body = route.request().postDataJSON();
+      bodies.push(body);
+      return route.fulfill({
+        json: {
+          review: {
+            ...body,
+            id: "r1",
+            biggestDrop: null,
+            recommendation: "已记录这次数据。",
+            createdAt: "2027-01-01T00:00:00Z",
+            baseVersion: "v1",
+          },
+        },
+      });
+    }
+  );
+  await page.goto("/project-overview.html");
+  const panel = page.getByRole("region", { name: "发布后数据复盘" });
+  const save = panel.getByRole("button", { name: /保存数据/ });
+  await save.click();
+  await expect(panel.getByRole("status")).toContainText("至少一项后台数据");
+  await panel.getByLabel("3 秒以上播放率").fill("120");
+  await save.click();
+  await expect(panel.getByRole("status")).toContainText("0 到 100");
+  expect(bodies).toEqual([]);
+  await panel.getByLabel("3 秒以上播放率").fill("46");
+  await panel.getByLabel("平均停留时长").fill("21.5");
+  await save.click();
+  await expect(panel.getByRole("article")).toContainText(
+    "3 秒以上播放率 46% · 平均停留时长 21.5秒"
+  );
+  expect(bodies).toEqual([
+    { points: [], threeSecondPercent: 46, averageWatchSeconds: 21.5 },
+  ]);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth)
+  ).toBeLessThanOrEqual(375);
+});

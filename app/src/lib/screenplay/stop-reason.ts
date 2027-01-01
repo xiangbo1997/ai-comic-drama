@@ -24,6 +24,25 @@ export const WRITING_STOP_REASONS = {
   config: "所选文字模型不可用",
   changed: "稿件或上游在写作途中有改动",
 } as const;
+/** 停下后作者该做什么。页面和对话都用这一份，不另写提示。 */
+export const WRITING_STOP_NEXT: Record<WritingStopCode, string> = {
+  completed: "通读后定稿，就可以去做分镜。",
+  scope_completed: "可以继续写剩余内容，或先做已写好的几集。",
+  author_paused: "点继续，会从保存处接着写。",
+  budget_exhausted: "把累计文字调用上限调高，再继续。",
+  author_decision: "打开最近的写作任务，选好处理方式再继续。",
+  requirements: "核对故事需求并确认，再继续。",
+  locked: "需要改这一份时先解锁，不改就从下一份继续。",
+  candidate: "对比修改稿和原稿，选定一份再继续。",
+  issues_left: "打开审核意见，自己改或按意见再修一次。",
+  evidence_missing: "重新审核这一份，仍不通过就自己核对原文。",
+  readthrough: "重新审核一次，补上没完成的读演。",
+  output_truncated: "重试这一步，或缩短每集篇幅。",
+  invalid_output: "重试这一步，反复出现时换一个文字模型。",
+  outcome_unknown: "先到模型通道核对这次调用，不要直接重试，以免重复计费。",
+  config: "到模型配置里检查文字模型，再继续。",
+  changed: "核对最新稿件，再继续。",
+};
 export type WritingStopCode = keyof typeof WRITING_STOP_REASONS;
 export interface WritingStop {
   code: WritingStopCode;
@@ -91,4 +110,29 @@ export function writingStopCode(
   if (report?.status === "unknown") return "evidence_missing";
   // 剩下的是续写前置条件不成立，例如依赖过期或稿件版本变化。
   return "changed";
+}
+
+const STAGE_NAMES: Record<string, string> = {
+  final_review: "全剧终审",
+  idea: "故事需求",
+  skeleton: "骨架与人物",
+  plan: "全剧规划",
+  outline: "分集大纲",
+  beats: "节拍",
+  script: "正文",
+};
+export const writingStopText = (stop: WritingStop) =>
+  `${STAGE_NAMES[stop.stage] ?? "写作"}，${WRITING_STOP_REASONS[stop.code]}`;
+
+/** 仍然有效的停止原因。作者之后改过稿或核对过未知调用时，旧原因不再适用。 */
+export function currentWritingStop(
+  snapshot: Pick<WritingSnapshot, "activeJob" | "jobs" | "status">
+): WritingStop | undefined {
+  const stop = snapshot.jobs[0]?.stop;
+  if (!stop || stop.code === "completed" || snapshot.activeJob)
+    return undefined;
+  return snapshot.status !== "paused" ||
+    ["author_paused", "candidate", "changed"].includes(stop.code)
+    ? stop
+    : undefined;
 }

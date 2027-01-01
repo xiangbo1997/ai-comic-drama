@@ -18,6 +18,23 @@ export const TaskStatusZ = z.enum([
 ]);
 export type TaskStatus = z.infer<typeof TaskStatusZ>;
 
+/**
+ * 页面显示的文字。对外只有六种状态：等待（排队、待确认）、进行中（提交、处理、
+ * 等回执）、完成、失败、结果不明、已停止。结果不明显示为“结果待核对”，
+ * 不能当作失败重试。
+ */
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  CONFIRM: "待确认",
+  QUEUED: "排队中",
+  SUBMITTING: "提交中",
+  PROCESSING: "处理中",
+  CALLBACK_PENDING: "等待回执",
+  SUCCEEDED: "已完成",
+  FAILED: "失败",
+  UNKNOWN: "结果待核对",
+  CANCELED: "已停止",
+};
+
 export const TaskSourceZ = z.enum([
   "generation",
   "writing",
