@@ -922,7 +922,7 @@ export async function commitWritingResult(
           reviewPlan ||
           (!scopedCandidate && w.runMode === "auto"))
       ) {
-        const step = candidateReviewId
+        const planned = candidateReviewId
           ? {
               action: "review" as const,
               artifactKind: "skeleton" as const,
@@ -944,6 +944,23 @@ export async function commitWritingResult(
                 }
               : (repair ??
                 nextWritingStep(writingWorkflowSnapshot(after), scope));
+        // 含糊的复审只自动重审一次。再次指不出位置就停下，由作者决定重审或采用本版。
+        const repeated =
+          !supplementKey &&
+          !candidateReviewId &&
+          !repair &&
+          job.action === "review" &&
+          planned?.action === "review" &&
+          planned.artifactKind === job.artifactKind &&
+          planned.unitKey === job.unitKey &&
+          after.jobs.filter(
+            (item) =>
+              item.action === "review" &&
+              item.status === "SUCCEEDED" &&
+              !item.reviewCandidateRevisionId &&
+              item.targetRevisionId === job.targetRevisionId
+          ).length > 1;
+        const step = repeated ? null : planned;
         if (step && after.budgetUsed < after.budgetLimit) {
           // 后续步骤的业务校验失败时，保留本次已经保存的稿件和审核。
           await tx.$executeRaw`SAVEPOINT writing_continuation`;
@@ -1030,9 +1047,11 @@ export async function commitWritingResult(
                     ? "文字调用预算已用完，已保存稿件；调整累计总上限后可继续"
                     : blocked?.locked
                       ? "当前稿件已锁定。如需改动，请先在剧本页解锁。"
-                      : issue
-                        ? issue.message + "。建议" + issue.proposedChange
-                        : "已保存当前稿。请查看写作过程中的检查结果，再继续写。",
+                      : repeated
+                        ? "两次审核都说有问题，却没有指出是哪一处。正文已保留，可以再审一次，或直接采用这一版。"
+                        : issue
+                          ? issue.message + "。建议" + issue.proposedChange
+                          : "已保存当前稿。请查看写作过程中的检查结果，再继续写。",
             },
           });
         }

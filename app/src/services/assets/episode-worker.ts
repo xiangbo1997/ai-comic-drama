@@ -46,7 +46,8 @@ export async function runOneEpisodeList(user?: string) {
           },
           select: { id: true },
         }));
-      if (delegated || event.manual) await judgeEpisode(userId, d);
+      if (delegated || event.manual)
+        await judgeEpisode(userId, d, undefined, !!event.retry);
     }
     await prisma.generationTask.update({
       where: { id: task.id },

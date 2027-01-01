@@ -6,7 +6,7 @@ import { prepareScreenplayStoryboard } from "@/services/screenplay/storyboard";
 import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
 import type { QualityReviewOutput } from "@/lib/screenplay/quality-review";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
   writingRequestMessages,
@@ -14,6 +14,7 @@ import {
 } from "@/lib/creation-conversation";
 import { wakeDirector, observationVersion } from "@/services/director/runtime";
 import { directorId } from "@/services/director/plan";
+import { advanceGoal, startGoal } from "@/services/director/goal";
 import {
   callDirectorTool,
   DirectorConflict,
@@ -1524,6 +1525,25 @@ it("米缸里的红袋：补评后仍只说有问题却指不出哪一处，记�
   expect((await state()).status).toBe("completed");
 });
 
+it("普通自动写作复审只说有旧问题却指不出位置时，最多自动重审一次就停下", async () => {
+  const { userId, id, state, recheck } = await reviseAfterScriptSupplement();
+  await prisma.writingWorkspace.update({
+    where: { id },
+    data: { operationId: "manual:" + randomUUID() },
+  });
+  const before = (await state()).budgetUsed;
+  let calls = 0;
+  while ((await state()).activeJob && calls < 6) {
+    classify.mockResolvedValueOnce(recheck("矛盾"));
+    await runOneWritingJob(userId);
+    calls++;
+  }
+  const stopped = await state();
+  expect(calls).toBe(2);
+  expect(stopped.activeJob).toBeNull();
+  expect(stopped.budgetUsed).toBe(before + 2);
+});
+
 it("停在正文待核对时有主按钮，采用这一版后能打开分镜，重放和旧版本不能再采用", async () => {
   const { userId, id, thread, state, read, send, revised, checking, recheck } =
     await reviseAfterScriptSupplement();
@@ -1610,63 +1630,109 @@ it("停在正文待核对时有主按钮，采用这一版后能打开分镜，�
   ).rejects.toThrow();
 });
 
-it("终审指出正文里的具体问题时，主按钮改正文、复审，再终审到完成", async () => {
-  const { userId, state, read, send, revised, recheck, quote } =
-    await reviseAfterScriptSupplement();
-  const readings = () => {
-    for (const excerpt of [quote, "你还愿意修吗？"])
-      classify.mockResolvedValueOnce(
-        JSON.stringify({
-          conflict: "修表",
-          answer: "姐姐请妹妹修表",
-          quote: excerpt,
-          fix: "",
-        })
-      );
-  };
-  classify.mockResolvedValueOnce(recheck("矛盾"));
-  await runOneWritingJob(userId);
-  classify.mockResolvedValueOnce(recheck("通过"));
-  readings();
-  await runOneWritingJob(userId);
-  expect((await state()).activeJob?.action).toBe("final_review");
-  const final = JSON.parse(recheck("有缺陷"));
-  delete final.recheck;
-  classify.mockResolvedValueOnce(JSON.stringify(final));
-  await runOneWritingJob(userId);
-  const stopped = await state();
-  expect(stopped.activeJob).toBeNull();
-  expect(stopped.finalReview?.status).toBe("needs_review");
-  const notice = (await read()).writingNotice!;
-  expect(notice.request).toBeUndefined();
-  expect(notice.options?.[0]).toMatchObject({
-    label: "自动修好并继续",
-    request: { action: "fix", revisionId: revised.revisionId },
-  });
-  await send({
-    message: writingRequestMessages.fix,
-    writingRequest: notice.options![0].request,
-  });
-  expect((await state()).activeJob).toMatchObject({
-    action: "revise",
-    artifactKind: "script",
-  });
-  const calls = classify.mock.calls.length;
-  classify.mockResolvedValueOnce(
-    JSON.stringify({
-      ...revised.content,
-      text: revised.text.replace("妹妹转动发条。", "妹妹接过表，转动发条。"),
-    })
-  );
-  await runOneWritingJob(userId);
-  expect(JSON.stringify(classify.mock.calls[calls])).toContain(
-    "转发条前先接表"
-  );
-  const fixed = await state();
-  const script = fixed.artifacts.find((a) => a.kind === "script")!;
-  expect(script.text, fixed.error ?? "").toContain("妹妹接过表");
-  expect(fixed.activeJob?.action).toBe("review");
-});
+it.each([false, true])(
+  "终审指出正文里的具体问题时，主按钮改正文、复审，再终审到完成（F-30 目标自动修 %s）",
+  async (goal) => {
+    const { userId, id, thread, state, read, send, revised, recheck, quote } =
+      await reviseAfterScriptSupplement();
+    const readings = () => {
+      for (const excerpt of [quote, "你还愿意修吗？"])
+        classify.mockResolvedValueOnce(
+          JSON.stringify({
+            conflict: "修表",
+            answer: "姐姐请妹妹修表",
+            quote: excerpt,
+            fix: "",
+          })
+        );
+    };
+    classify.mockResolvedValueOnce(recheck("矛盾"));
+    await runOneWritingJob(userId);
+    classify.mockResolvedValueOnce(recheck("通过"));
+    readings();
+    await runOneWritingJob(userId);
+    expect((await state()).activeJob?.action).toBe("final_review");
+    const final = JSON.parse(recheck("有缺陷"));
+    delete final.recheck;
+    classify.mockResolvedValueOnce(JSON.stringify(final));
+    await runOneWritingJob(userId);
+    const stopped = await state();
+    expect(stopped.activeJob).toBeNull();
+    expect(stopped.finalReview?.status).toBe("needs_review");
+    const notice = (await read()).writingNotice!;
+    expect(notice.request).toBeUndefined();
+    expect(notice.options?.[0]).toMatchObject({
+      label: "自动修好并继续",
+      request: { action: "fix", revisionId: revised.revisionId },
+    });
+    const tick = async () => {
+      await prisma.$executeRaw`UPDATE "DirectorRun" SET checkpoint=checkpoint-'goal' WHERE "userId"<>${userId}`;
+      await prisma.$executeRaw`UPDATE "DirectorRun" SET checkpoint=jsonb_set(checkpoint,'{goal,nextAt}','0') WHERE "userId"=${userId} AND checkpoint ? 'goal'`;
+      await advanceGoal();
+    };
+    const repairs = async () =>
+      (await read()).turns.filter((t) => t.id.startsWith("director-goal:"));
+    if (goal) {
+      vi.stubEnv("DIRECTOR_RUNTIME", "1");
+      onTestFinished(() => void vi.stubEnv("DIRECTOR_RUNTIME", undefined));
+      const run = (await read()).run!;
+      await startGoal(userId, run, { thread });
+      // F-31 作者暂停时不替作者动手。
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { status: "paused" },
+      });
+      await tick();
+      expect((await state()).activeJob).toBeNull();
+      await prisma.writingWorkspace.update({
+        where: { id },
+        data: { status: "needs_review" },
+      });
+      await tick();
+      await tick();
+      expect(await repairs()).toHaveLength(1);
+      expect((await repairs())[0].receipt?.text).toContain("只自动处理一次");
+    } else
+      await send({
+        message: writingRequestMessages.fix,
+        writingRequest: notice.options![0].request,
+      });
+    expect((await state()).activeJob).toMatchObject({
+      action: "revise",
+      artifactKind: "script",
+    });
+    const calls = classify.mock.calls.length;
+    classify.mockResolvedValueOnce(
+      JSON.stringify({
+        ...revised.content,
+        text: revised.text.replace("妹妹转动发条。", "妹妹接过表，转动发条。"),
+      })
+    );
+    await runOneWritingJob(userId);
+    expect(JSON.stringify(classify.mock.calls[calls])).toContain(
+      "转发条前先接表"
+    );
+    const fixed = await state();
+    const script = fixed.artifacts.find((a) => a.kind === "script")!;
+    expect(script.text, fixed.error ?? "").toContain("妹妹接过表");
+    expect(fixed.activeJob?.action).toBe("review");
+    if (!goal) return;
+    // 同一份正文再停下时交给作者，不再自动修。
+    const stop = {
+      code: "issues_left",
+      stage: "script",
+      at: new Date().toISOString(),
+    };
+    await prisma.$executeRaw`UPDATE "WritingJob" SET status='CANCELLED',snapshot=snapshot||jsonb_build_object('stop',${JSON.stringify(stop)}::jsonb) WHERE id=${fixed.activeJob!.id}`;
+    await prisma.writingWorkspace.update({
+      where: { id },
+      data: { status: "needs_review" },
+    });
+    await tick();
+    expect(await repairs()).toHaveLength(1);
+    expect((await state()).activeJob).toBeNull();
+  }
+);
 
 it.each(["具体问题", "说不清"] as const)(
   "自动修改次数用完后，%s 也有主按钮能继续到终审",

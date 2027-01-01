@@ -8,6 +8,7 @@ import { sweepSeries } from "./creation-series";
 import { exportCreationEpisode } from "./creation-conversation-production";
 import { readAssistantExecution } from "./assistant-execution/store";
 import { runOneDirectorStep } from "./director-run";
+import { advanceGoal, goalsEnabled } from "./director/goal";
 import { wakeDirector } from "./director/runtime";
 
 const log = createLogger("production-scheduler");
@@ -309,6 +310,9 @@ export function productionSchedulerTick() {
     runUntrackedJob("directorRuns", () => runOneDirectorStep());
   if (creationAgentEnabled() && process.env.DIRECTOR_RUNTIME === "1")
     runUntrackedJob("directorRuntime", wakeDirector);
+  // 拆一集分镜要几分钟，单独领取，不挡住汇报、导出和其他作品的目标。
+  if (creationAgentEnabled() && goalsEnabled())
+    runUntrackedJob("directorGoals", advanceGoal);
 }
 
 export function startProductionScheduler() {

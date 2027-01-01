@@ -1734,7 +1734,9 @@ export function nextWritingStep(
       return { action: "review", artifactKind: kind, unitKey: key };
     // 复审字段若标记仍有旧问题，却没有列出任何当前正文改稿项，
     // 不能把含糊回执当成修订依据，先重新审核当前正文以取得可定位报告。
+    // 创作 Agent 的稿件已有一次补评，之后由进度卡给出重审和采用两种选择，见 A17、A18。
     if (
+      snapshot.origin !== "creation_agent" &&
       a.review.status === "needs_review" &&
       Object.values(a.review.quality?.recheck ?? {}).includes("issues") &&
       !a.review.issues.some(

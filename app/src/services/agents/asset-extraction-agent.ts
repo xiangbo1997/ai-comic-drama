@@ -20,7 +20,7 @@ export async function planCreationAssets(
   productionProjectIds?: string[],
   request?: PlanAction
 ): Promise<AssetExtractionPlan> {
-  if (!run.result)
+  if (!run.result && !run.writingWorkspaceId)
     return {
       decisions: [],
       selectedAssetIds: [],

@@ -942,8 +942,13 @@ export async function performCreationCommand(
     };
   }
 
-  if (!result) throw new Error("该项目还没有可操作的产物。");
-  if (intent.command === "status" && episode === undefined) {
+  // 剧本写作的作品只要有工作区就能按清单出图，不必先交接制作项目。
+  if (
+    !result &&
+    !(intent.command === "assets" && workingRun.writingWorkspaceId)
+  )
+    throw new Error("该项目还没有可操作的产物。");
+  if (result && intent.command === "status" && episode === undefined) {
     const snapshots = await Promise.allSettled(
       result.episodes.map(({ projectId }) =>
         readVideoEditWorkspace(userId, projectId)
@@ -1227,6 +1232,7 @@ export async function performCreationCommand(
     };
   }
 
+  if (!result) throw new Error("该项目还没有可操作的产物。");
   if (!target && episode !== undefined)
     return {
       text: `当前作品有 ${result.episodes.length} 集，第 ${episode} 集没有制作项目。`,
