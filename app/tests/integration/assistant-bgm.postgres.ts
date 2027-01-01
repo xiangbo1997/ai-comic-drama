@@ -16,6 +16,8 @@ import { createAssistantTools } from "@/services/assistant-tools";
 import { runAssistantAgent } from "@/services/assistant-agent";
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
+// 曲库音频不进仓库；文件校验由 tests/lib/bgm-files.test.ts 覆盖。
+vi.mock("@/lib/bgm-files.mjs", () => ({ isUsableBgmFile: async () => true }));
 vi.mock("@/lib/url-guard", () => ({ safeFetch: mocks.fetch }));
 vi.mock("@/lib/observability/langfuse", () => ({
   observeLLM: async (_: unknown, action: () => Promise<unknown>) => action(),

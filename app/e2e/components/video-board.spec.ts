@@ -386,7 +386,7 @@ for (const width of [390, 1366])
     const prompt = page.getByRole("textbox", { name: "卡片提示词" });
     await expect(prompt).toHaveValue(original);
     await page.screenshot({
-      path: `../.codex/artifacts/video-board-implementation-20261209/frontend-${width}.png`,
+      path: `test-results/video-board-${width}.png`,
       fullPage: true,
     });
     await expect(

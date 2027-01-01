@@ -204,9 +204,7 @@ for (const [kind, name, label, width] of [
   });
 }
 
-test("项目时间分镜先关联整套资产，保存后恢复套装和分场引用", async ({
-  page,
-}) => {
+test("没有资产套装也能生成、保存并恢复时序草稿", async ({ page }) => {
   let document: TimedDocument = { ...emptyTimedDocument, source: script };
   let version = 0;
   await page.route("**/api/**", async (route) => {
@@ -231,9 +229,10 @@ test("项目时间分镜先关联整套资产，保存后恢复套装和分场�
     if (url.pathname === "/api/timed-storyboard") {
       if (route.request().method() === "POST") {
         document = route.request().postDataJSON().document;
-        expect(document.assetSet?.id).toBe(set.id);
-        expect(document.boards[0].scenes[0].assetIds).toEqual(["prop-1"]);
-        expect(document.boards[0].assetSet?.id).toBe(set.id);
+        // 资产在画板和逐镜编辑页关联，草稿只写原文内容。
+        expect(JSON.stringify(document.boards[0].scenes)).toContain(
+          "林秀兰取出铜钥匙。"
+        );
         return route.fulfill({ json: { version: ++version } });
       }
       return route.fulfill({
@@ -244,20 +243,12 @@ test("项目时间分镜先关联整套资产，保存后恢复套装和分场�
   });
   await page.goto("/project-assets.html?mode=storyboard");
   const generate = page.getByRole("button", { name: "全部生成分镜" });
-  await expect(generate).toBeDisabled();
-  await page.getByLabel("关联资产套装").selectOption(set.id);
-  await expect(
-    page.getByText(`已关联「${set.name}」 · 1 项资产`)
-  ).toBeVisible();
   await generate.click();
   await expect(page.getByText(/已生成 1 集时序草稿/)).toBeVisible();
-  await page.getByRole("button", { name: "保存版本", exact: true }).click();
+  await page.getByRole("button", { name: "保存分镜更改" }).click();
   await expect(page.getByText("已保存版本 1")).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel("关联资产套装")).toHaveValue(set.id);
-  await expect(
-    page.getByText(`已关联「${set.name}」 · 1 项资产`)
-  ).toBeVisible();
+  await expect(page.getByText(/全剧已生成 .* 1\/1 集/)).toBeVisible();
 });
 
 test("上传剧本的候选保存到本剧，并能回到剧内列表", async ({ page }) => {

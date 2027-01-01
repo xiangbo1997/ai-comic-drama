@@ -1157,10 +1157,9 @@ for (const width of [375, 1440]) {
       ["分集写作", "script"],
       ["审阅与下载", "review"],
     ]) {
-      await expect(page.getByRole("link", { name: label })).toHaveAttribute(
-        "href",
-        `/screenplays/writing-1?stage=${stage}`
-      );
+      await expect(
+        page.getByRole("link", { name: label, exact: true })
+      ).toHaveAttribute("href", `/screenplays/writing-1?stage=${stage}`);
     }
   });
 }

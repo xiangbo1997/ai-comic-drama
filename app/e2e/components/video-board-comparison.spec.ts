@@ -82,6 +82,7 @@ for (const width of [375, 1366]) {
             manifestRevision: 3,
             manifestHash: "0".repeat(64),
             status: "blocked",
+            cards: [],
             sources: {
               boardVersion: 3,
               timelineVersion: 2,

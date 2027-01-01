@@ -391,7 +391,7 @@ test("未知生成结果不允许继续，保留查看结果入口", async ({ pa
   ).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "查看本集结果" })
-  ).toHaveAttribute("href", "/editor/project-a");
+  ).toHaveAttribute("href", "/editor/project-a?legacy=1");
 });
 
 test("计划有阻塞条件或确认遇到素材变化，都禁止直接执行", async ({ page }) => {
@@ -521,7 +521,7 @@ test("切集时隔离尚未返回的执行状态", async ({ page }) => {
   await expect(page.getByText("12 / 100", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("link", { name: "查看本集结果" })
-  ).toHaveAttribute("href", "/editor/episode-b");
+  ).toHaveAttribute("href", "/editor/episode-b?legacy=1");
 });
 
 test("进度连接失败提示状态未知，恢复后从后台读取真实结果", async ({ page }) => {

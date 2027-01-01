@@ -122,6 +122,8 @@ beforeAll(async () => {
     .filter(Boolean)) {
     await prisma.$executeRawUnsafe(statement);
   }
+  // 本文件验证全局最早的任务，同一测试库里其他文件留下的排队和待退款任务要先收尾
+  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status='FAILED',charged=false WHERE status IN ('QUEUED','WAITING') OR (status='FAILED' AND charged)`;
 });
 beforeEach(() => {
   vi.mocked(generatePrivateShotVideo)
@@ -259,6 +261,8 @@ describe("定向画板runner真实隔离PG，视频供应商模拟", () => {
   it("无参仍执行全局最早候选", async () => {
     const { own, other } = await projects();
     const foreign = await candidate(await group(other, "foreign"));
+    // 创建时间只精确到毫秒，连续写入可能相同，这里明确拉开先后
+    await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET "createdAt"="createdAt" - INTERVAL '1 second' WHERE id=${foreign}`;
     const selected = await candidate(await group(own, "own"));
     await runOneVideoBoardGeneration();
     expect((await result(foreign)).status).toBe("COMPLETED");
