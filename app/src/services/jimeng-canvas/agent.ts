@@ -1,3 +1,4 @@
+import { stepMessage } from "@/lib/episode-steps";
 import { jimengCliAccessIssue } from "@/lib/jimeng-cli-settings";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 import { prisma } from "@/lib/prisma";
@@ -159,7 +160,7 @@ async function prepareBoard(
         suggestions: [
           {
             label: "为缺图的资产核价",
-            message: `按资产清单为第${episode}集缺图的资产核价，先不要出图`,
+            message: stepMessage("images", episode),
           },
           again,
         ],

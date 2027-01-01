@@ -2749,11 +2749,12 @@ function AccountWorkspace({
             )}
           </div>
 
-          {notice && !handoff && !readError && (
+          {notice && (!handoff || notice.production) && !readError && (
             <WritingNoticeCard
               panelRef={noticePanel}
               key={thread + ":" + notice.title + ":" + notice.request?.version}
-              notice={notice}
+              notice={handoff && notice.production ? notice.production : notice}
+              say={(text) => void send(text)}
               disabled={pending || sending || !canHandleWriting}
               busy={activeMessage}
               choose={
@@ -2878,8 +2879,10 @@ function WritingOption({
   busy,
   choose,
   submit,
+  say,
 }: {
   option: AgentWritingOption;
+  say: (message: string) => void;
   recommended?: boolean;
   disabled: boolean;
   busy: string;
@@ -2887,8 +2890,10 @@ function WritingOption({
   submit: (request: AgentWritingRequest) => void;
 }) {
   const hintId = useId();
-  const { request, href, label, hint } = option;
-  const waiting = !!request && busy === writingRequestMessages[request.action];
+  const { request, href, label, hint, message } = option;
+  const waiting = request
+    ? busy === writingRequestMessages[request.action]
+    : !!message && busy === message;
   const style =
     "my-1 inline-flex min-h-10 items-center rounded-md px-3 font-medium disabled:opacity-60 " +
     (recommended
@@ -2906,16 +2911,20 @@ function WritingOption({
     ) : null;
   return (
     <>
-      {request ? (
+      {request || message ? (
         <button
           type="button"
           disabled={disabled || waiting}
           aria-busy={waiting}
           aria-describedby={hintId}
           className={style}
-          onClick={() => submit(request)}
+          onClick={() => (request ? submit(request) : say(message!))}
         >
-          {waiting ? requestLabels[request.action][1] : label}
+          {!waiting
+            ? label
+            : request
+              ? requestLabels[request.action][1]
+              : "正在提交…"}
         </button>
       ) : (
         <a href={href} aria-describedby={hintId} className={style}>
@@ -2936,9 +2945,11 @@ function WritingNoticeCard({
   busy,
   choose,
   submit,
+  say,
 }: {
   panelRef: React.RefObject<HTMLElement | null>;
   notice: AgentWritingNotice;
+  say: (message: string) => void;
   disabled: boolean;
   busy: string;
   choose?: () => void;
@@ -3036,7 +3047,7 @@ function WritingNoticeCard({
             {notice.call.model} · 本次占用 {notice.call.budgetUnits} 次
           </p>
           <p className="text-amber-200">
-            通道是否扣费尚未确认，重试可能重复计费。允许重试只记录选择，继续剧本时才会重新调用。
+            通道是否扣费尚未确认，重试可能重复计费。点“允许重试并接着写”会马上重新调用一次。
           </p>
         </div>
       )}
@@ -3115,6 +3126,7 @@ function WritingNoticeCard({
                 busy={busy}
                 choose={choose}
                 submit={submit}
+                say={say}
               />
             </div>
           ))}
@@ -3666,7 +3678,7 @@ const writingActionLabel: Record<keyof typeof writingRequestMessages, string> =
     final_review: "检查全剧",
     reuse_script: "保存并检查新版",
     retry_script: "重新修订正文",
-    allow_retry: "允许重试",
+    allow_retry: "允许重试并接着写",
     stop_unknown: "停止写作",
     ask: "只提问，不改稿",
     repair: "修订并检查",
@@ -3961,7 +3973,8 @@ function ScriptReading({
       <div className="mt-2 flex flex-wrap gap-2">
         {Object.entries({
           改一处: "我想改这一处：",
-          ...(!handoff && { 拆成分镜: "请按当前正文拆成分镜。" }),
+          ...(!handoff &&
+            !script.boarded && { 拆成分镜: "请按当前正文拆成分镜。" }),
           ...(handoff?.confirmed &&
             !hasProduction &&
             handoff.adoptedCount === handoff.total && {

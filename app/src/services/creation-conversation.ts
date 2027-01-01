@@ -33,6 +33,15 @@ import { proposeShots, scriptInstead } from "./storyboard/shot-edit";
 import { editorRange, scriptThread } from "./director/script-thread";
 import { sceneData } from "./screenplay/scene-edit";
 import type { SceneSelection, ScriptEditor } from "@/lib/screenplay/scene-edit";
+import { readStep, stepMessage, wantsEveryEpisode } from "@/lib/episode-steps";
+import { adjustBoardLength } from "./storyboard/board-length";
+import { watchWriting } from "./director/writing-continue";
+import {
+  currentEpisode,
+  episodeProgress,
+  productionStep,
+  scriptUsable,
+} from "./director/episode-next";
 import { guardTurn, observationVersion, recordTurn } from "./director/runtime";
 import { getProductionState } from "./director/state";
 import { directorContext as productionContext } from "@/services/director/context";
@@ -80,6 +89,7 @@ import {
   asksForFilm,
   asksForStoryboard,
   goalPromise,
+  relistGoal,
   goalsEnabled,
   onlyEpisode,
   cancelGoal,
@@ -150,7 +160,7 @@ import {
 } from "@/lib/jimeng-import-request";
 import { importFromConversation } from "./jimeng-canvas/agent";
 import { clipQuestionOf, savedStoryboard } from "./storyboard/saved-parts";
-import { boardOf } from "./director/goal-store";
+import { boardHref, boardOf, scriptsOf } from "./director/goal-store";
 import { readFullScript, readProductionBatches } from "./creation-batches";
 import { Prisma, type GenerationTask } from "@prisma/client";
 import {
@@ -227,6 +237,7 @@ import {
   type CreationControl,
   type AgentWritingRequest,
   type AgentWritingNotice,
+  type AgentWritingOption,
   writingRequestMessages,
   type CreationNode,
   type CreationReceipt,
@@ -1286,7 +1297,7 @@ async function dispatchWriting(
     !!verified ||
     (goal?.mode === "execute" &&
       goal.scope === (revision ? "revision" : "writing"));
-  return (await callDirectorTool(
+  const result = (await callDirectorTool(
     input.userId,
     {
       runId: run.id,
@@ -1321,6 +1332,34 @@ async function dispatchWriting(
         }),
     }
   )) as DirectorToolReceipt;
+  if (
+    name !== "continue_writing" ||
+    result.status !== "blocked" ||
+    result.confirmation ||
+    !authorized ||
+    !run.writingWorkspaceId
+  )
+    return result;
+  // 作者说“继续”“按你的来”，而没有能直接续写的一步时，执行进度卡上的主按钮（文档 F0.4 第 2 条）。
+  const draft = await readWritingWorkspace(
+    input.userId,
+    run.writingWorkspaceId
+  );
+  const next = await writingContinuation(input.userId, run, draft, {
+    thread: input.thread,
+    sessionId: input.sessionId,
+  });
+  if (!next || !(await next().catch(() => false))) return result;
+  const { activeJob, version } = await readWritingWorkspace(
+    input.userId,
+    run.writingWorkspaceId
+  );
+  return {
+    status: "queued",
+    version,
+    workspaceId: run.writingWorkspaceId,
+    ...(activeJob && { taskId: activeJob.id }),
+  };
 }
 const textBudgets = new WeakMap<
   TurnInput,
@@ -2799,6 +2838,22 @@ async function runTurn(id: string) {
       receipt = { text: goalAnswer };
       break turn;
     }
+    // 进度卡和回执里的下一步按钮，原话完全一致才算，不经过模型（文档 F0.4）。
+    const step =
+      run && !turnGoal && !shortcut && !input.choiceReply
+        ? readStep(input.message)
+        : undefined;
+    if (step && run) {
+      turnGoal = {
+        mode: "discuss",
+        scope: "other",
+        doneWhen: "执行作者点的下一步",
+      };
+      screenplayIntent = "production_status";
+      await renewClaim("正在核对本集现状…");
+      receipt = await performEpisodeStep(input, run, step);
+      break turn;
+    }
     // 导入即梦只搬运已有成果，不花积分，由固定规则识别，和画板按钮共用一套流程。
     const plainText =
       !turnGoal && !shortcut && !input.choiceReply && !input.clipSelection;
@@ -3065,11 +3120,32 @@ async function runTurn(id: string) {
         run.writingWorkspaceId!
       );
       // 剧本已经写完时不再进入写作分支，直接从分镜接着做。
-      if (writingFullyReviewed(draft) && !draft.activeJob) {
+      const reviewed = writingFullyReviewed(draft) && !draft.activeJob;
+      // 只做一集时，这一集能用就够了，不等其他集和终审。
+      const episode =
+        onlyEpisode(input.message, turnGoal.episode) ??
+        (wantsEveryEpisode(input.message)
+          ? undefined
+          : currentEpisode(
+              await episodeProgress(input.userId, draft),
+              turnGoal.through
+            ));
+      const script = scriptsOf(draft).find((s) => s.episode === episode);
+      if (
+        reviewed ||
+        scriptsAccepted(draft) ||
+        (turnGoal.scope !== "writing" &&
+          script &&
+          scriptUsable(draft, script.revisionId))
+      ) {
         turnGoal = { ...turnGoal, scope: "other" };
         screenplayIntent = "storyboard";
         receipt = {
-          text: `剧本已通过终审，共 ${draft.units.length} 集。`,
+          text: reviewed
+            ? `剧本已通过终审，共 ${draft.units.length} 集。`
+            : script
+              ? `第 ${script.episode} 集正文可以用了。`
+              : "正文可以用了。",
         };
         break turn;
       }
@@ -5340,7 +5416,7 @@ async function runTurn(id: string) {
                 : undefined,
           }
         : undefined;
-      const { decisions, summary, ready } = await currentAssetPlan(
+      const { decisions, summary, ready, suggestions } = await currentAssetPlan(
         input.userId,
         source ?? run,
         series,
@@ -5376,6 +5452,7 @@ async function runTurn(id: string) {
           .join("\n"),
         decisions,
         decisionSummary: summary,
+        ...(suggestions && { suggestions }),
       };
     } else if (extract) {
       receipt = {
@@ -5912,6 +5989,19 @@ async function runTurn(id: string) {
       "\n\n" + choiceFallbackText(receipt.questions, !!receipt.canvasGoal);
   if (receipt.questions && screenplayIntent === "asset_images")
     screenplayIntent = "clarify";
+  // 本集缺参考图时直接接着建档和核价，不让作者回到原来的按钮（文档 F0.4 第 4 条）。
+  if (run && status === "COMPLETED" && receipt.needsImages) {
+    const saved = await startGoal(
+      input.userId,
+      run,
+      { thread: input.thread, sessionId: input.sessionId },
+      { through: "images", only: receipt.needsImages }
+    ).catch(() => false as const);
+    if (saved)
+      receipt = {
+        text: `第 ${receipt.needsImages} 集还没有参考图，我来准备。${goalPromise(true, saved, run.brief.episodeCount)}`,
+      };
+  }
   if (run && status === "COMPLETED" && !blocked) {
     if (
       turnGoal?.mode === "execute" &&
@@ -5925,14 +6015,18 @@ async function runTurn(id: string) {
         { thread: input.thread, sessionId: input.sessionId },
         {
           through: turnGoal.through,
+          // 没有说要连着做时，一集一集做（文档 F0.4 第 7 条）。
           only:
-            run.brief.episodeCount > 1
-              ? onlyEpisode(input.message, turnGoal.episode)
-              : undefined,
+            onlyEpisode(input.message, turnGoal.episode) ??
+            (wantsEveryEpisode(input.message) ? undefined : "next"),
         }
       ).catch(() => false as const);
       if (saved) {
-        const promise = goalPromise(turnGoal.scope === "other", saved);
+        const promise = goalPromise(
+          turnGoal.scope === "other",
+          saved,
+          run.brief.episodeCount
+        );
         // 全剧制作的回执里已经说过一遍。
         if (!receipt.text.includes("同意前不扣积分"))
           receipt.text += "\n\n" + promise;
@@ -6723,9 +6817,6 @@ async function canvasWritingNotice(
         episode,
         sourceId: accepted.revisionId,
       });
-      const canReview =
-        process.env.SCREENPLAY_WRITING_ENABLED === "true" &&
-        draft.budgetLimit > draft.budgetUsed;
       return {
         stage: "script",
         title: `已采用第 ${episode} 集正文第 ${accepted.revisionNumber ?? 1} 版`,
@@ -6745,20 +6836,7 @@ async function canvasWritingNotice(
               reviewId: accepted.review!.id,
             },
           },
-          ...(canReview
-            ? [
-                {
-                  label: "先做全剧终审",
-                  hint: "可选。再检查一遍全剧，用 1 次文字调用。",
-                  request: {
-                    ...base,
-                    action: "final_review" as const,
-                    revisionId: accepted.revisionId,
-                    reviewId: accepted.review!.id,
-                  },
-                },
-              ]
-            : []),
+          ...finalReviewOption(run, draft),
         ],
       };
     }
@@ -7509,6 +7587,80 @@ async function canvasWritingNotice(
   };
 }
 
+/** 每一集都能用了，全剧终审就是可选的。 */
+function finalReviewOption(
+  run: CreationRun,
+  draft: WritingSnapshot
+): AgentWritingOption[] {
+  const script =
+    scriptAcceptedSince(draft) ??
+    draft.artifacts.find((a) => a.kind === "script" && currentReview(a));
+  return script?.review &&
+    process.env.SCREENPLAY_WRITING_ENABLED === "true" &&
+    draft.budgetLimit > draft.budgetUsed &&
+    scriptsAccepted(draft) &&
+    !writingFullyReviewed(draft)
+    ? [
+        {
+          label: "先做全剧终审",
+          hint: "可选。再检查一遍全剧，用 1 次文字调用。",
+          request: {
+            runId: run.id,
+            workspaceId: draft.id,
+            version: draft.version,
+            action: "final_review",
+            revisionId: script.revisionId,
+            reviewId: script.review.id,
+          },
+        },
+      ]
+    : [];
+}
+
+/** 有分镜以后，进度卡只按产物给下一步（文档 F0.4 第 3 条）。读不到时保留写作进度。 */
+async function withEpisodeStep(
+  userId: string,
+  run: CreationRun,
+  draft: WritingSnapshot,
+  notice: AgentWritingNotice
+): Promise<AgentWritingNotice> {
+  const next = await productionStep(userId, run.id, draft).catch(
+    () => undefined
+  );
+  if (!next) return notice;
+  const { rest, ...card } = next;
+  // 正文还没写完，或有调用结果待核对，写作的按钮仍是主按钮。
+  if (notice.call || (rest && !card.running))
+    return {
+      ...notice,
+      options: [...(notice.options ?? []), ...(card.options ?? [])],
+    };
+  if (rest && !notice.running)
+    return { ...notice, text: `${notice.text}\n${card.title}。` };
+  const production = {
+    title: card.title,
+    text: card.text,
+    options: card.options,
+    running: card.running,
+  };
+  if (notice.handoff)
+    return {
+      ...notice,
+      handoff: { ...notice.handoff, next: undefined },
+      production,
+    };
+  return {
+    ...production,
+    stage: card.stage,
+    saved: notice.saved,
+    issues: notice.issues,
+    options: [
+      ...(card.options ?? []),
+      ...(card.running ? [] : finalReviewOption(run, draft)),
+    ],
+  };
+}
+
 // 选择按作品、稿件和审核保存，长对话滚出最近一页也能恢复，换稿不能沿用。
 async function currentWritingNotice(
   userId: string,
@@ -7542,6 +7694,7 @@ async function currentWritingNotice(
       /* 交稿卡读取失败时保留原进度提示 */
     }
   }
+  if (notice) notice = await withEpisodeStep(userId, run, draft, notice);
   if (notice?.request?.action !== "ask" || rows.length < historyPageSize)
     return notice;
   const previous = await prisma.generationTask.findFirst({
@@ -7717,6 +7870,78 @@ export async function pausedWritingRepair(
   };
 }
 
+/**
+ * 进度卡主按钮对应的那一步。导演后台接着写、作者说“继续”、允许重试后接着写共用。
+ * 需要作者选择、解锁或调额度时没有这一步，返回 undefined。
+ */
+export async function writingContinuation(
+  userId: string,
+  run: CreationRun,
+  draft: WritingSnapshot,
+  conversation: { thread: string; sessionId?: string }
+): Promise<((auto?: boolean) => Promise<boolean>) | undefined> {
+  if (
+    draft.activeJob ||
+    draft.status === "unknown" ||
+    draft.version !== run.writingVersion
+  )
+    return;
+  const original = await canvasWritingNotice(userId, run, draft, []);
+  const notice = original && describeWritingNotice(original, draft, run.id);
+  const request =
+    notice?.request ??
+    notice?.options?.find((o) => o.request && o.request.action !== "use_script")
+      ?.request;
+  if (!request || notice?.call) return;
+  if (["fix", "review_again", "final_review"].includes(request.action))
+    return async (auto = false) => {
+      const undo = await watchWriting(
+        userId,
+        run,
+        draft.id,
+        conversation,
+        auto
+      );
+      try {
+        await startWritingRepair(userId, draft, request);
+        return true;
+      } catch (cause) {
+        await undo();
+        throw cause;
+      }
+    };
+  const revise = request.action === "retry_script";
+  if (!revise && !["resume", "adopt"].includes(request.action)) return;
+  return async (auto = false) => {
+    if (request.action === "adopt")
+      await editWritingArtifact(userId, draft.id, {
+        artifactId: draft.artifacts.find((a) => a.kind === "skeleton")!.id,
+        expectedVersion: draft.version,
+        applyCandidateRevisionId: request.candidateId,
+      });
+    const current = await readCreationRun(userId, run.id);
+    if (!current) return false;
+    const result = (await callDirectorTool(
+      userId,
+      {
+        runId: run.id,
+        baseVersion: await observationVersion(userId, current),
+        operation: { name: revise ? "revise_script" : "continue_writing" },
+      },
+      {
+        ...conversation,
+        auto,
+        executionGoal: true,
+        scriptRecovery: request.scriptRecovery,
+        ...(revise && { retryCandidateId: request.candidateId }),
+        ...(request.action === "resume" &&
+          !request.reviewId && { recoveryJobId: request.jobId }),
+      }
+    )) as DirectorToolReceipt;
+    return result.status === "queued" || result.status === "in_progress";
+  };
+}
+
 async function staleButtonText(
   input: TurnInput,
   runId: string,
@@ -7781,10 +8006,22 @@ async function performWritingRequest(
       jobId: request.jobId,
       decision: retry ? "retry" : "stop",
     });
+    if (!retry) return { text: "已停止写作，原稿和调用记录已保留。" };
+    // 作者已经看过可能重复计费的提示，点一次就接着写。
+    const current = await readCreationRun(input.userId, run.id);
+    const next =
+      current &&
+      (await writingContinuation(
+        input.userId,
+        current,
+        await readWritingWorkspace(input.userId, draft.id),
+        { thread: input.thread, sessionId: input.sessionId }
+      ));
+    const started = await next?.().catch(() => false);
     return {
-      text: retry
-        ? "已记录允许重试，尚未重新调用文字模型。"
-        : "已停止写作，原稿和调用记录已保留。",
+      text: started
+        ? "好，已重新提交这一步，写完会接着往下做。原稿和上次的调用记录都保留。"
+        : "已记录允许重试，这一步还没有重新提交。请按下方剧本进度里的按钮接着做。",
     };
   }
   if (request.action === "ask") {
@@ -7866,10 +8103,20 @@ async function performWritingRequest(
     request.action === "fix" ||
     request.action === "review_again" ||
     request.action === "final_review"
-  )
-    return writingFeedback(
-      await startWritingRepair(input.userId, draft, request)
-    );
+  ) {
+    const undo = await watchWriting(input.userId, run, draft.id, {
+      thread: input.thread,
+      sessionId: input.sessionId,
+    });
+    try {
+      return writingFeedback(
+        await startWritingRepair(input.userId, draft, request)
+      );
+    } catch (cause) {
+      await undo();
+      throw cause;
+    }
+  }
   if (request.action === "reuse_script") {
     const script = draft.artifacts.find(
       (a) => a.kind === "script" && a.revisionId === request.revisionId
@@ -8110,6 +8357,74 @@ function currentAssetPlan(
     : planCreationAssets(userId, run, undefined, request);
 }
 
+/** 进度卡和回执里的下一步按钮。做到哪一步交给目标，调时长和改左右手就在这里完成。 */
+async function performEpisodeStep(
+  input: TurnInput,
+  run: CreationRun,
+  { step, episode }: NonNullable<ReturnType<typeof readStep>>
+): Promise<CreationReceipt> {
+  const { userId } = input;
+  const workspaceId = run.writingWorkspaceId ?? run.result?.screenplayId;
+  if (!workspaceId || episode > run.brief.episodeCount)
+    return { text: `当前作品没有第 ${episode} 集，请核对集数。` };
+  if (step === "storyboard" || step === "images" || step === "film") {
+    const draft = await readWritingWorkspace(userId, workspaceId);
+    const script = scriptsOf(draft).find((s) => s.episode === episode);
+    const saved = await startGoal(
+      userId,
+      run,
+      { thread: input.thread, sessionId: input.sessionId },
+      { through: step, only: episode }
+    );
+    return {
+      text: saved
+        ? goalPromise(
+            !!script && scriptUsable(draft, script.revisionId),
+            saved,
+            run.brief.episodeCount
+          )
+        : "这部作品还不能自动接着做，没有提交，也没有扣费。请在分镜页继续。",
+      ...(!saved && script && { href: boardHref(script) }),
+    };
+  }
+  if (step === "one_side")
+    return proposeShots({
+      userId,
+      workspaceId,
+      episode,
+      requestId: input.requestId,
+      message:
+        input.message +
+        "。只改佩戴或持物的左右，画面、动作、台词和时长都不变。",
+      configId: input.configId,
+      modelId: input.modelId,
+      range: { whole: true },
+    });
+  const script = scriptsOf(
+    await readWritingWorkspace(userId, workspaceId)
+  ).find((s) => s.episode === episode);
+  if (!script) return { text: `第 ${episode} 集还没有正文。` };
+  const { changed, ...receipt } = await adjustBoardLength(
+    userId,
+    script.revisionId,
+    episode,
+    step
+  );
+  if (!changed) return receipt;
+  await relistGoal(userId, run.id);
+  return {
+    ...receipt,
+    href: boardHref(script),
+    suggestions: [
+      ...(receipt.suggestions ?? []),
+      {
+        label: "出参考图，先报价",
+        message: stepMessage("images", episode),
+      },
+    ],
+  };
+}
+
 /** 全剧可能使用按正文版本建立的制作副本，不能拿原项目的进度代替。 */
 async function directProduction(
   input: TurnInput,
@@ -8121,6 +8436,29 @@ async function directProduction(
   assetPlan?: import("./agents/asset-extraction-agent").AssetExtractionPlan
 ): Promise<CreationReceipt> {
   const series = current?.series;
+  // 缺参考图时直接去建档、报价。采用正文、还没终审的作品也能这样接着做（文档 F0.4 第 4 条）。
+  if (
+    intent.command === "video" &&
+    !intent.episodeAssetHash &&
+    !intent.episodeVideoHash &&
+    !intent.performancePreview &&
+    run.workflow === "screenplay" &&
+    run.writingWorkspaceId &&
+    !series
+  ) {
+    const progress = await episodeProgress(
+      input.userId,
+      await readWritingWorkspace(input.userId, run.writingWorkspaceId)
+    );
+    const episode =
+      intent.episode ?? (run.brief.episodeCount === 1 ? 1 : undefined);
+    const now = progress.find((e) => e.episode === episode);
+    if (now && ["images", "list_failed"].includes(now.stage))
+      return {
+        text: `第 ${now.episode} 集还没有参考图，要先出图才能核价。未扣费。`,
+        needsImages: now.episode,
+      };
+  }
   // 还没有连载计划的剧本作品，全剧制作改由目标逐集推进。已有的连载照旧跑完。
   if (
     intent.seriesAction === "plan" &&
@@ -8131,9 +8469,9 @@ async function directProduction(
       run,
       { thread: input.thread, sessionId: input.sessionId },
       { through: "film" }
-    )) === "film"
+    ))
   )
-    return { text: goalPromise(run.status === "ready", "film") };
+    return { text: goalPromise(run.status === "ready", { through: "film" }) };
   // 连续写作完成时已有分集正文，但还没有可供旧制作队列使用的项目。
   if (
     intent.seriesAction === "plan" &&
@@ -9105,13 +9443,34 @@ export async function readCreationConversation(
         ))) &&
     (!preparing || inputOf(latest).quoteTurnId === offerTurn.id)
   ) {
+    const imagesStep = {
+      label: "出参考图，先报价",
+      message: stepMessage("images", 1),
+    };
+    const missingImages = await readWritingWorkspace(
+      userId,
+      run.writingWorkspaceId ?? run.result!.screenplayId
+    )
+      .then((draft) => episodeProgress(userId, draft))
+      .then(([e]) => ["images", "list_failed", "listing"].includes(e?.stage))
+      .catch(() => false);
     // 只更新展示，保留老会话的历史回执。读取页面不得重发指令。
     const legacy =
       offerTurn.receipt.episodeBoard &&
       /costume_reference|仅允许查看 Muse V2/u.test(offerTurn.receipt.text);
     offerTurn.receipt = {
       ...offerTurn.receipt,
-      prepareVideo: true,
+      // 参考图还没齐时，先去出图，不给只会报“没有参考图”的按钮。
+      ...(missingImages
+        ? {
+            suggestions: [
+              ...(offerTurn.receipt.suggestions ?? []).filter(
+                (s) => s.label !== imagesStep.label
+              ),
+              imagesStep,
+            ],
+          }
+        : { prepareVideo: true }),
       ...(legacy
         ? {
             text: "上次首场素材核对中断，视频尚未提交。我可以直接复核已选定妆图和原稿，给出本场报价。",
@@ -9682,6 +10041,7 @@ export async function readCreationConversation(
               : run.brief.seconds,
           silent:
             writingSnapshot.settings.storyBrief?.dialogueMode === "silent",
+          boarded: !!(await boardOf(userId, currentScript.revisionId!)),
         },
       }),
     ...(writingNotice && { writingNotice }),

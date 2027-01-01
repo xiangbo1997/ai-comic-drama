@@ -124,6 +124,28 @@ const STAGE_NAMES: Record<string, string> = {
 export const writingStopText = (stop: WritingStop) =>
   `${STAGE_NAMES[stop.stage] ?? "写作"}，${WRITING_STOP_REASONS[stop.code]}`;
 
+const REPEATABLE: WritingStopCode[] = [
+  "issues_left",
+  "evidence_missing",
+  "readthrough",
+  "output_truncated",
+  "invalid_output",
+];
+/** 从最近一次任务往回数，同一步、同一集、同一原因连着停了几次。作者自己点的暂停不算。 */
+export function repeatedStops(snapshot: Pick<WritingSnapshot, "jobs">) {
+  const [last] = snapshot.jobs;
+  if (!last?.stop || !REPEATABLE.includes(last.stop.code)) return 0;
+  let times = 0;
+  for (const job of snapshot.jobs) {
+    if (job.artifactKind !== last.artifactKind || job.unitKey !== last.unitKey)
+      break;
+    if (!job.stop || job.stop.code === "author_paused") continue;
+    if (job.stop.code !== last.stop.code) break;
+    times++;
+  }
+  return times;
+}
+
 /** 仍然有效的停止原因。作者之后改过稿或核对过未知调用时，旧原因不再适用。 */
 export function currentWritingStop(
   snapshot: Pick<WritingSnapshot, "activeJob" | "jobs" | "status">

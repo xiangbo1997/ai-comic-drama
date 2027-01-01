@@ -34,10 +34,13 @@ export type RecordState = {
   watch?: string;
   assetWorkspace?: string;
   conversation?: { thread: string; sessionId?: string };
+  /** 写作停下后自动接着做的次数，作者重新委托时清零（文档 F0.4 第 1 条）。 */
+  auto?: { total: number; at: Record<string, number>; job?: string };
   /** 作者交代的跨阶段目标。作品现状每次重新读取，这里只记做到哪和正在做的一步。 */
   goal?: {
     id: string;
-    through: "storyboard" | "film";
+    /** images 做到参考图备齐就停，给作者看图（文档 F0.4）。 */
+    through: "storyboard" | "images" | "film";
     /** 作者点名只做这一集。不写就是全部。 */
     only?: number;
     thread: string;
@@ -58,6 +61,10 @@ export type RecordState = {
     used?: Record<string, Record<string, number>>;
     /** 已经提醒过的事，每件只说一次。 */
     told?: string[];
+    /** 停下来等作者处理，不是正在做。 */
+    waiting?: boolean;
+    /** 做的过程中替作者处理过的事，结果里写明。 */
+    notes?: string[];
     /** 作者同意后由导演做到底的整集交付。 */
     deliveries?: string[];
     /** 作者在画板自己拍的集，由目标接着合成的任务编号。 */

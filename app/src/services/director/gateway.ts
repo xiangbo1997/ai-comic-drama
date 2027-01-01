@@ -83,6 +83,8 @@ type WritingAuthority = {
   selection?: import("@/lib/screenplay/scene-edit").SceneSelection;
   turnClaim?: { id: string; claim: string };
   executionGoal?: boolean;
+  /** 后台替作者接着写，不算重新委托。 */
+  auto?: boolean;
   requirementsRevisionId?: string;
   directorGuidance?: DirectorWritingGuidance;
   revisionInstruction?: string;
@@ -168,6 +170,7 @@ export async function callDirectorTool(
             thread: options.thread,
             sessionId: options.sessionId,
           };
+          if (!options.auto) delete cp.auto;
           await event(db, id, cp, op.name, "已提交剧本写作任务。", result);
         }
         return result;

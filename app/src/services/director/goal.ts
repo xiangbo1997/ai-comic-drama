@@ -2,7 +2,9 @@ import { withModelCallContext } from "@/services/ai/model-call";
 import { scriptsAccepted } from "@/lib/screenplay/writing-options";
 import { randomUUID } from "node:crypto";
 import type { CreationRun } from "@/lib/creation-agent";
+import type { CreationReceipt } from "@/lib/creation-conversation";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
+import { stepMessage } from "@/lib/episode-steps";
 import { creationAgentEnabled } from "@/lib/creation-agent-toggle";
 import {
   acceptExisting,
@@ -17,6 +19,7 @@ import { imageMethod } from "@/lib/assets/episode-list";
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { listAutoFix, STAGE_STOPS, storyboardStop } from "@/lib/stage-stop";
+import { adjustBoardLength, lengthOptions } from "../storyboard/board-length";
 import { queueEpisodeEvent } from "../assets/episode-events";
 import { episodeList } from "../assets/episode-list";
 import { readEpisodeSource } from "../assets/episode-source";
@@ -54,10 +57,14 @@ import {
 } from "./goal-store";
 import {
   askConsent,
+  pictures,
   resumeDelivery,
   produceEpisodes,
   type EpisodeSource,
 } from "./goal-production";
+import { currentEpisode, episodeProgress, scriptUsable } from "./episode-next";
+import { triedEnough } from "./writing-continue";
+import { imagesMade } from "./asset-images";
 import { productionSnapshot } from "./state";
 import { revokeDeliveryConsent } from "../director-run-store";
 import { REPORT_KIND } from "./script-handoff";
@@ -124,7 +131,12 @@ export function nextGoalStep(
     (facts.episodes.every((e) => e.list === "ready" || e.list === "failed") ||
       now - goal.listsSince > LIST_WAIT_MS);
   // 出图和拍摄会一直占着在途名单，由各自的步骤核对，不能拿来当作“别人在忙”。
-  if (goal.through === "film" && !missing && listed) return { kind: "finish" };
+  if (
+    (goal.through === "film" || goal.through === "images") &&
+    !missing &&
+    listed
+  )
+    return { kind: "finish" };
   if (facts.busy) return { kind: "wait" };
   if (missing)
     return {
@@ -140,29 +152,79 @@ export function nextGoalStep(
 const workspaceOf = (run: CreationRun) =>
   run.workflow === "screenplay" ? run.writingWorkspaceId : undefined;
 
+const REACH = { storyboard: 0, images: 1, film: 2 };
+/** 没点名第几集时，接着原来的安排，或做第一集还没做到这个终点的（文档 F0.4 第 7 条）。 */
+async function nextEpisode(
+  userId: string,
+  workspaceId: string,
+  through: DirectorGoal["through"],
+  goal?: DirectorGoal
+) {
+  if (goal) return goal.only;
+  return currentEpisode(
+    await episodeProgress(
+      userId,
+      await readWritingWorkspace(userId, workspaceId)
+    ),
+    through
+  );
+}
+
 export async function startGoal(
   userId: string,
   run: CreationRun,
   conversation: { thread: string; sessionId?: string },
-  target: { through?: DirectorGoal["through"]; only?: number } = {}
+  target: {
+    through?: DirectorGoal["through"];
+    /** 不写时做全部，next 表示只做当前一集。 */
+    only?: number | "next";
+  } = {}
 ) {
   const workspaceId = workspaceOf(run);
   if (!workspaceId || !goalsEnabled() || !(await available())) return false;
-  const through = target.through ?? "storyboard";
+  const wanted = target.through ?? "storyboard";
+  const chosen =
+    run.brief.episodeCount > 1
+      ? target.only === "next"
+        ? await nextEpisode(
+            userId,
+            workspaceId,
+            wanted,
+            (await readRecord(prisma, userId, directorId(userId, run.id))).goal
+          )
+        : target.only
+      : undefined;
+  let saved: Pick<DirectorGoal, "through" | "only"> | undefined;
   await prisma.$transaction(async (db) => {
     const id = await beginRun(db, userId, run);
     const cp = await readRecord(db, userId, id, true);
     // 同一作品只有一个目标。重复交代沿用原目标，不打断正在拆的那一集。
+    const before = cp.goal;
+    // 点名换了一集，就按新的一集来，上一集的同意不带过来。
+    const moved =
+      !!before &&
+      before.only !== chosen &&
+      (chosen !== undefined || REACH[wanted] > REACH[before.through]);
+    // 已经在往成片做时，再提一次分镜不会把目标缩回去。
+    const through =
+      before && !moved && REACH[before.through] > REACH[wanted]
+        ? before.through
+        : wanted;
     cp.goal = {
       id: randomUUID(),
-      through,
       made: [],
-      ...cp.goal,
-      // 已经在往成片做时，再提一次分镜不会把目标缩回去。
-      ...((through === "film" || !cp.goal) && {
-        through,
-        only: target.only,
+      ...before,
+      ...(moved && {
+        made: [],
+        budget: undefined,
+        used: undefined,
+        quote: undefined,
+        listsSince: undefined,
+        notes: undefined,
       }),
+      through,
+      only: !before || moved ? chosen : before.only,
+      waiting: undefined,
       thread: conversation.thread,
       sessionId: conversation.sessionId,
       nextAt: 0,
@@ -171,10 +233,13 @@ export async function startGoal(
       // 等着处理的事重新说一遍。
       told: [],
     };
+    // 换了终点，原来问的那笔花费不再对应。
+    if (before && before.through !== through) delete cp.goal.quote;
     cp.assetWorkspace = workspaceId;
+    saved = { through, only: cp.goal.only };
     await saveGoal(db, id, cp);
   });
-  return through;
+  return saved ?? false;
 }
 
 async function claimGoal() {
@@ -217,8 +282,17 @@ async function readFacts(
 ): Promise<GoalFacts> {
   const { userId, goal } = item;
   // 作者已经决定采用现有正文时，不再等全剧终审。
-  const scriptReady =
-    !draft.activeJob && (writingFullyReviewed(draft) || scriptsAccepted(draft));
+  // 只做一集时，这一集通过就能开始，不等其他集和全剧终审。
+  const own = goal.only
+    ? scriptsOf(draft).find((s) => s.episode === goal.only)
+    : undefined;
+  const unit = draft.units.find((u) => u.order === goal.only)?.key;
+  const scriptReady = goal.only
+    ? !!own &&
+      scriptUsable(draft, own.revisionId) &&
+      draft.activeJob?.unitKey !== unit
+    : !draft.activeJob &&
+      (writingFullyReviewed(draft) || scriptsAccepted(draft));
   if (!scriptReady && !goal.step)
     return { scriptReady, busy: false, episodes: [] };
   const episodes = await Promise.all(
@@ -235,7 +309,12 @@ async function readFacts(
   const { state } = await productionSnapshot(userId, run, draft);
   return {
     scriptReady,
-    busy: state.inFlight.some((job) => job.id !== goalTask(goal)),
+    busy: state.inFlight.some(
+      (job) =>
+        job.id !== goalTask(goal) &&
+        // 其他集还在写，不影响已经通过的这一集。
+        !(goal.only && [draft.id, draft.activeJob?.id, run.id].includes(job.id))
+    ),
     episodes,
   };
 }
@@ -279,7 +358,8 @@ async function makeStoryboard(
         () =>
           performCreationCommand(
             item.userId,
-            run,
+            // 其他集还在写时作品版本会变，只核对这一集的正文。
+            item.goal.only ? { ...run, writingVersion: undefined } : run,
             { command: "storyboard", episode },
             `director-goal:${item.goal.id}:${episode}`,
             {
@@ -317,9 +397,18 @@ async function makeStoryboard(
     }
     if (!(await boardOf(item.userId, revisionId)))
       throw Error("分镜没有保存成功，正文未改动。");
+    // 超出目标时长时先收紧一次，仍然超出就按现有时长做，并在结果里写明。
+    const fitted = await adjustBoardLength(
+      item.userId,
+      revisionId,
+      episode,
+      "auto"
+    ).catch(() => undefined);
     await changeGoal(item, async (cp, goal, db) => {
       delete goal.step;
       goal.made = [...new Set([...goal.made, episode])];
+      if (fitted?.changed)
+        goal.notes = [...(goal.notes ?? []), fitted.text].slice(-40);
       goal.nextAt = 0;
       await event(
         db,
@@ -366,8 +455,12 @@ async function requestLists(item: Claimed, workspaceId: string) {
   );
   await changeGoal(item, async (cp, goal, db) => {
     // 委托前就有的分镜当时没有整理清单，这里补一次。编号由版本算出，重复提交只算一次。
-    for (const { source, list } of sources)
-      if (list.status === "pending")
+    for (const { source, list } of sources) {
+      const key = "list:" + source.source.episode;
+      // 作者重新交代后，上次没整理好的清单再整理一次。
+      const again = list.status === "failed" && !goal.fixed?.includes(key);
+      if (again) goal.fixed = [...(goal.fixed ?? []), key];
+      if (list.status === "pending" || again)
         await queueEpisodeEvent(db, {
           userId,
           workspaceId,
@@ -375,9 +468,14 @@ async function requestLists(item: Claimed, workspaceId: string) {
           revisionId: source.source.revisionId,
           ...(source.source.boardId && { boardId: source.source.boardId }),
           manual: true,
+          ...(again && { retry: true }),
         });
+    }
     goal.listsSince = Date.now();
-    goal.nextAt = Date.now() + WAIT_MS;
+    // 清单都整理过了就不用再等。
+    goal.nextAt = sources.every(({ list }) => list.status === "ready")
+      ? 0
+      : Date.now() + WAIT_MS;
     await saveGoal(db, item.id, cp);
   });
 }
@@ -421,7 +519,12 @@ async function repairWriting(
 ) {
   const { pausedWritingRepair } = await import("../creation-conversation");
   const repair = await pausedWritingRepair(item.userId, run, draft);
-  if (!repair || item.goal.fixed?.includes(repair.key)) return false;
+  if (
+    !repair ||
+    item.goal.fixed?.includes(repair.key) ||
+    (await triedEnough(item.userId, run.id, draft))
+  )
+    return false;
   // 和任务结果竞争时宁可多等一轮，所以先登记跟进，再提交任务。
   const claimed = await claimFix(item, repair.key, (cp) => {
     cp.watch = draft.id;
@@ -456,6 +559,25 @@ async function repairWriting(
   return true;
 }
 
+/** 做完一集后接着做哪一集。其余集还没写出正文时不给按钮。 */
+function followUp(
+  { only, through }: DirectorGoal,
+  draft: WritingSnapshot
+): NonNullable<CreationReceipt["suggestions"]> {
+  const next = only && scriptsOf(draft).find((s) => s.episode > only);
+  return next
+    ? [
+        {
+          label: `接着做第 ${next.episode} 集`,
+          message: stepMessage(
+            through === "film" ? "film" : "storyboard",
+            next.episode
+          ),
+        },
+      ]
+    : [];
+}
+
 async function finishGoal(
   item: Claimed,
   run: CreationRun,
@@ -465,28 +587,42 @@ async function finishGoal(
   const lines: string[] = [];
   const images = new Map<string, boolean>();
   const unlisted: number[] = [];
+  let lacking: number | undefined;
+  let tooLong: ReturnType<typeof lengthOptions>["suggestions"] = [];
   const scripts = chosenScripts(item.goal, draft);
   for (const { episode, revisionId } of scripts) {
     const board = await boardOf(userId, revisionId);
     if (!board) return;
     const segments = board.scenes.flatMap((scene) => scene.segments);
     const shots = segments.reduce((sum, s) => sum + s.shots.length, 0);
+    const long = lengthOptions(episode, board);
+    if (!tooLong.length) tooLong = long.suggestions;
     lines.push(
-      `第 ${episode} 集${item.goal.made.includes(episode) ? "" : "沿用已有分镜"}，${board.scenes.length} 个场次、${segments.length} 个片段、${shots} 镜，约 ${Math.round(board.durationMs / 1000)} 秒，每段上限 ${board.options.clipSec} 秒。`
+      `第 ${episode} 集${item.goal.made.includes(episode) ? "" : "沿用已有分镜"}，${board.scenes.length} 个场次、${segments.length} 个片段、${shots} 镜，约 ${Math.round(board.durationMs / 1000)} 秒，每段上限 ${board.options.clipSec} 秒。${long.text}`
     );
     const list = await listOf(userId, draft.id, episode).catch(() => undefined);
     if (list?.status !== "ready") {
       unlisted.push(episode);
       continue;
     }
-    for (const asset of list.items)
-      if (asset.selected && imageMethod(asset.method))
-        images.set(asset.id, !!images.get(asset.id) || !!asset.mediaId);
+    const wanted = list.items.filter(
+      (asset) => asset.selected && imageMethod(asset.method)
+    );
+    const made = await imagesMade(userId, wanted);
+    for (const asset of wanted) {
+      const ready = !!images.get(asset.id) || made.has(asset.id);
+      images.set(asset.id, ready);
+      if (!ready) lacking ??= episode;
+    }
   }
   const missing = [...images.values()].filter((ready) => !ready).length;
+  const { only } = item.goal;
   const text = [
-    `《${run.brief.title}》已经从剧本做到分镜，共 ${scripts.length} 集。`,
+    only
+      ? `《${run.brief.title}》第 ${only} 集已经做到分镜。`
+      : `《${run.brief.title}》已经从剧本做到分镜，共 ${scripts.length} 集。`,
     ...lines,
+    ...(item.goal.notes ?? []),
     images.size
       ? `资产清单里有 ${images.size} 项要用设定图，${missing ? `其中 ${missing} 项还没有主图` : "都已有主图"}。`
       : "",
@@ -494,7 +630,9 @@ async function finishGoal(
       ? `第 ${unlisted.join("、")} 集的资产清单还没整理好，分镜不受影响，可以在分镜页的资产清单里更新。`
       : "",
     "这次只用了文字模型，没有出图或拍摄。",
-    missing ? "建议下一步先为缺图的资产核价，核价不扣积分。" : "",
+    lacking
+      ? `建议下一步先为${scripts.length > 1 ? `第 ${lacking} 集` : ""}缺图的资产核价，核价不扣积分。`
+      : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -514,6 +652,14 @@ async function finishGoal(
     await report(db, item, {
       text,
       suggestions: [
+        ...(lacking
+          ? [
+              {
+                label: "为缺图的资产核价",
+                message: stepMessage("images", lacking),
+              },
+            ]
+          : []),
         {
           label: "打开分镜",
           href: boardHref(first),
@@ -528,14 +674,89 @@ async function finishGoal(
               },
             ]
           : []),
-        ...(missing
-          ? [
-              {
-                label: "为缺图的资产核价",
-                message: "按资产清单为缺图的资产核价，先不要出图",
-              },
-            ]
-          : []),
+        ...tooLong,
+        ...followUp(goal, draft),
+      ],
+    });
+  });
+}
+
+/** 出图和拍摄都从已整理好的清单开始。没整理好时停下说明。 */
+async function listedSources(item: Claimed, draft: WritingSnapshot) {
+  const sources: EpisodeSource[] = [];
+  for (const script of chosenScripts(item.goal, draft)) {
+    const board = await boardOf(item.userId, script.revisionId);
+    const list = await listOf(item.userId, draft.id, script.episode).catch(
+      () => undefined
+    );
+    const boardId = list?.source.boardId;
+    if (!board || !boardId || list.status !== "ready") {
+      await haltGoal(
+        item,
+        "list_failed",
+        `第 ${script.episode} 集的资产清单还没整理好，没有出图。剧本和分镜都已保留。${list?.error ?? ""}`,
+        [
+          {
+            label: "重新整理并报价",
+            message: stepMessage("images", script.episode),
+          },
+          { label: "打开资产清单", href: boardHref(script) },
+        ]
+      );
+      return;
+    }
+    sources.push({ ...script, board, boardId });
+  }
+  return sources;
+}
+
+/** 做到参考图就停，把图交给作者看（文档 F0.4 第 4 条）。 */
+async function makeImagesOnly(
+  item: Claimed,
+  run: CreationRun,
+  draft: WritingSnapshot
+) {
+  const sources = await listedSources(item, draft);
+  if (!sources || !(await produceEpisodes(item, run, draft, sources, true)))
+    return;
+  const images = await pictures(item.userId, draft.id, sources);
+  const spent = Object.values(item.goal.used ?? {})
+    .flatMap((costs) => Object.values(costs))
+    .reduce((sum, n) => sum + n, 0);
+  const first = sources[0].episode;
+  const text = [
+    images.length
+      ? `第 ${sources.map((s) => s.episode).join("、")} 集参考图已备齐，共 ${images.length} 张。${spent ? "" : "这次没有新出图，也没有扣积分。"}`
+      : `第 ${first} 集没有需要出图的资产，可以直接开始拍。`,
+    ...(item.goal.notes ?? []),
+    images.length
+      ? "请先看图。不满意的可以在资产制作里换掉，满意就接着往下做。"
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  await changeGoal(item, async (cp, goal, db) => {
+    delete cp.goal;
+    cp.notice = "参考图已备齐。";
+    await event(
+      db,
+      item.id,
+      cp,
+      "goal_done",
+      cp.notice,
+      { goalId: goal.id, through: "images" },
+      "RESULT_RECEIVED"
+    );
+    await report(db, item, {
+      text,
+      ...(images.length && { episodeImages: images }),
+      suggestions: [
+        {
+          label: `把第 ${first} 集做到成片`,
+          message: stepMessage("film", first),
+        },
+        { label: "换图", href: "/asset-creation" },
+        ...followUp(goal, draft),
       ],
     });
   });
@@ -546,28 +767,16 @@ async function makeFilm(
   run: CreationRun,
   draft: WritingSnapshot
 ) {
-  const sources: EpisodeSource[] = [];
-  for (const script of chosenScripts(item.goal, draft)) {
-    const board = await boardOf(item.userId, script.revisionId);
-    const list = await listOf(item.userId, draft.id, script.episode).catch(
-      () => undefined
-    );
-    const boardId = list?.source.boardId;
-    if (!board || !boardId || list.status !== "ready")
-      return haltGoal(
-        item,
-        "list_failed",
-        `第 ${script.episode} 集的资产清单还没整理好，没有出图。剧本和分镜都已保留。${list?.error ?? ""}`,
-        [{ label: "打开资产清单", href: boardHref(script) }]
-      );
-    sources.push({ ...script, board, boardId });
-  }
-  if (!(await produceEpisodes(item, run, draft, sources))) return;
-  const text = `《${run.brief.title}》${
-    sources.length > 1
-      ? `共 ${sources.length} 集都已做成成片`
-      : `第 ${sources[0].episode} 集已做成成片`
-  }。可以在每集的制作进度里观看和下载，发布前请再核对一遍片头和字幕。`;
+  const sources = await listedSources(item, draft);
+  if (!sources || !(await produceEpisodes(item, run, draft, sources))) return;
+  const text = [
+    `《${run.brief.title}》${
+      sources.length > 1
+        ? `共 ${sources.length} 集都已做成成片`
+        : `第 ${sources[0].episode} 集已做成成片`
+    }。可以在每集的制作进度里观看和下载，发布前请再核对一遍片头和字幕。`,
+    ...(item.goal.notes ?? []),
+  ].join("\n");
   await changeGoal(item, async (cp, goal, db) => {
     delete cp.goal;
     cp.notice = "已做到成片。";
@@ -582,7 +791,10 @@ async function makeFilm(
     );
     await report(db, item, {
       text,
-      suggestions: [{ label: "查看成片", href: "/video-edit" }],
+      suggestions: [
+        { label: "查看成片", href: "/video-edit" },
+        ...followUp(goal, draft),
+      ],
     });
   });
 }
@@ -779,9 +991,12 @@ export async function advanceGoal() {
   if (step.kind === "lists") return requestLists(item, workspaceId);
   if (step.kind === "finish") {
     if (await retryLists(item, draft)) return;
-    return item.goal.through === "film"
-      ? makeFilm(item, run, draft)
-      : finishGoal(item, run, draft);
+    const finish = {
+      storyboard: finishGoal,
+      images: makeImagesOnly,
+      film: makeFilm,
+    }[item.goal.through];
+    return finish(item, run, draft);
   }
   if (step.kind === "unknown")
     return haltGoal(
@@ -789,6 +1004,18 @@ export async function advanceGoal() {
       "storyboard_unknown",
       `第 ${step.episode} 集拆分镜时服务中断，结果没有保存，文字模型可能已经计费。没有自动重试，剧本和其他集的分镜都已保留。`
     );
+}
+
+/** 分镜换了版本，正在进行的目标要按新版重新核对清单。 */
+export async function relistGoal(userId: string, runId: string) {
+  if (!goalsEnabled() || !(await available())) return;
+  await prisma.$transaction(async (db) => {
+    const id = directorId(userId, runId);
+    const cp = await readRecord(db, userId, id, true);
+    if (!cp.goal) return;
+    delete cp.goal.listsSince;
+    await saveGoal(db, id, cp);
+  });
 }
 
 /** 作者叫停。已发出的那次文字调用可能仍会保存，但不会再开始下一集。 */
@@ -807,9 +1034,26 @@ export async function cancelGoal(userId: string, runId: string) {
 
 export const goalPromise = (
   scriptReady: boolean,
-  through: DirectorGoal["through"] = "storyboard"
-) =>
-  (scriptReady ? "接下来" : "剧本通过终审后，") +
-  (through === "film"
-    ? "我会拆好分镜、整理资产清单，再出图、拍摄、合成，一路做到成片。出图和拍摄要扣积分，我马上给你一个大概数目，问你是否同意自动扣。同意前不扣积分，同意后中间不再逐步确认。随时可以说停。"
-    : "我会拆好每一集分镜并更新资产清单，做完一起交给你。这一段只用文字模型，不出图、不拍摄。随时可以说停。");
+  { through, only }: Pick<DirectorGoal, "through" | "only"> = {
+    through: "storyboard",
+  },
+  total = 1
+) => {
+  const which = only && total > 1 ? `第 ${only} 集` : "";
+  return (
+    (scriptReady
+      ? "接下来"
+      : which
+        ? which + "正文通过后，"
+        : "剧本通过终审后，") +
+    {
+      film: `我会拆好${which || ""}分镜、整理资产清单，再出图、拍摄、合成，一路做到成片。出图和拍摄要扣积分，我马上给你一个大概数目，问你是否同意自动扣。同意前不扣积分，同意后中间不再逐步确认。`,
+      images: `我会核对${which || "本集"}的分镜和资产清单，为缺图的项目建好档案并报价。你同意后才出图，做完把图给你看。同意前不扣积分。`,
+      storyboard: which
+        ? `我会拆好${which}分镜并更新资产清单，做完先给你看，再接着做下一集。这一段只用文字模型，不出图、不拍摄。`
+        : "我会拆好每一集分镜并更新资产清单，做完一起交给你。这一段只用文字模型，不出图、不拍摄。",
+    }[through] +
+    (which && through !== "images" ? "想连着做完，就说“全部集一起做”。" : "") +
+    "随时可以说停。"
+  );
+};

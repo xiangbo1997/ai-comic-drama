@@ -11,6 +11,7 @@ import {
 import { parseTraditionalScript } from "@/lib/timed-storyboard";
 import { screenplayStoryboardBlock } from "@/lib/screenplay/storyboard-source";
 import {
+  currentStage,
   stages,
   type Bible,
   type PlanStep,
@@ -651,7 +652,7 @@ export async function productionSnapshot(
     unknown ? "原单待核对" : "需要对应版本的起画、审批和额度",
     "先核对原任务，再确认本次报价。"
   );
-  const first = Object.values(plan).find((s) => s.status !== "ready");
+  const first = currentStage(plan);
   const decision = unknown
     ? "请先核对原任务，暂不重复提交。"
     : d?.progress === "review" && d.approved < d.total
@@ -728,7 +729,7 @@ export async function productionSnapshot(
           (cp.goal
             ? cp.goal.quote
               ? `等你批准第 ${cp.goal.quote.episode} 集的报价`
-              : `会接着做到${cp.goal.through === "film" ? "成片" : "分镜"}`
+              : `会接着做到${{ storyboard: "分镜", images: "参考图", film: "成片" }[cp.goal.through]}`
             : "暂无在途任务"))),
     decision,
     working,

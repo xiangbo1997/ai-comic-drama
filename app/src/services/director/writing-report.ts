@@ -150,6 +150,7 @@ type PendingReport = {
     workspaceId: string;
     version: number;
     status: string;
+    jobId?: string;
   };
   nextSteps: { attempt?: number; cycle?: string };
 };
@@ -226,6 +227,21 @@ export async function deliverWritingReport() {
   }
   if (!creationAgentEnabled()) return false;
   if (!(await exists())) return closeDeleted();
+  if (result.status !== "completed") {
+    // 能自己处理的停顿先接着做，不逐条打扰作者（文档 F0.4 第 1 条）。
+    const { continueStoppedWriting } = await import("./writing-continue");
+    const { started, note } = await continueStoppedWriting(
+      userId,
+      creationId,
+      await readWritingWorkspace(userId, result.workspaceId),
+      result
+    );
+    if (started) {
+      await prisma.$executeRaw`UPDATE "DirectorEvent" SET "nextSteps"='{"continued":true}'::jsonb WHERE id=${id} AND "nextSteps"->>'token'=${token}`;
+      return true;
+    }
+    if (note) message += "\n" + note;
+  }
   await prisma.$transaction(async (db) => {
     const requestId =
       "director-wake:" +

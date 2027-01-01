@@ -173,3 +173,12 @@ export const directorRequest = z
     operation: operationSchema,
   })
   .strict();
+
+/** 现在要做的阶段。已经有分镜时不再退回故事和剧本，和进度卡说同一件事。 */
+export const currentStage = (steps: ProductionState["stages"]) => {
+  const boarded = !!steps.board && steps.board.status !== "missing";
+  return (Object.keys(stages) as Stage[])
+    .filter((k) => !boarded || (k !== "brief" && k !== "script"))
+    .map((k) => steps[k])
+    .find((s) => s && s.status !== "ready");
+};

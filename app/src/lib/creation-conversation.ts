@@ -171,6 +171,8 @@ export type CreationReceipt = {
     /** 当前视频委托实际覆盖的场次。缺省表示整集。 */
     sceneIds?: string[];
   };
+  /** 本集还缺参考图，由目标接着建档、核价。 */
+  needsImages?: number;
   /** 导入即梦画布的卡片。进度由画板接口读取，不写进回执。 */
   jimengImport?: { projectId: string; episode: number };
   series?: {
@@ -291,8 +293,7 @@ export const writingRequestMessages = {
     "请创作 Agent 核验已返回的正文，保存为新版并复审，保留原稿，不重新调用模型改写。",
   retry_script:
     "请创作 Agent 从当前正文按审核意见和上限重新修订，校验通过后保存为新版并复审，在现有文字预算内继续单集剧本。",
-  allow_retry:
-    "我了解重复计费风险。请创作 Agent 记录允许重试，暂不发起新调用。",
+  allow_retry: "我了解可能重复计费。请创作 Agent 重试这一步并接着写。",
   stop_unknown: "请创作 Agent 保留上次调用记录并停止写作。",
   ask: "请创作 Agent 按当前审核列出待定问题和选项，由我决定。只提问，不改稿。",
   repair:
@@ -311,6 +312,8 @@ export type AgentWritingOption = {
   hint: string;
   request?: AgentWritingRequest;
   href?: string;
+  /** 直接替作者发送的一句话，由固定规则识别。 */
+  message?: string;
 };
 
 export type AgentWritingRequest = {
@@ -365,6 +368,11 @@ export type AgentWritingNotice = {
   request?: AgentWritingRequest;
   /** 没有 request 时第一项是主按钮，其余是备选。 */
   options?: AgentWritingOption[];
+  /** 已有分镜时按产物给的下一步。交稿卡还在时单独显示，其余情况直接替换进度卡。 */
+  production?: Pick<
+    AgentWritingNotice,
+    "title" | "text" | "options" | "running"
+  >;
   askAgain?: AgentWritingRequest;
   selection?: string;
   issues?: { label: string; message: string; suggestion?: string }[];
@@ -382,6 +390,8 @@ export type CreationConversation = {
     state: ReturnType<typeof import("./screenplay/contracts").scriptStatus>;
     seconds: number;
     silent: boolean;
+    /** 本集已有分镜，不再推荐拆分镜。 */
+    boarded?: boolean;
   };
   production?: import("./director-production").ProductionState;
   writingNotice?: AgentWritingNotice;
@@ -650,7 +660,7 @@ export const requestLabels = {
   final_review: ["开始全剧终审", "正在提交全剧终审…"],
   reuse_script: ["保存已返回的正文并复审", "正在提交已返回的正文…"],
   retry_script: ["按上限重修正文并继续", "正在提交正文修订…"],
-  allow_retry: ["允许重试", "正在记录重试选择…"],
+  allow_retry: ["允许重试并接着写", "正在重试…"],
   stop_unknown: ["保留记录并停止", "正在停止写作…"],
   ask: ["让创作 Agent 提问", "正在请创作 Agent 提问…"],
   repair: ["生成修订候选并复审", "正在提交修订与复审…"],

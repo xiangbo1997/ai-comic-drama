@@ -13,6 +13,8 @@ import {
   SourceConflict,
   type Db,
 } from "./episode-source";
+import { listSummary, sideConflicts } from "@/lib/assets/list-summary";
+import { oneSideMessage, stepMessage } from "@/lib/episode-steps";
 import { creationAssetScope } from "../director/asset-scope";
 import {
   changeList,
@@ -21,6 +23,7 @@ import {
   type Choice,
 } from "./episode-list";
 
+const imagesLabel = "出参考图，先报价";
 export type PlanAction = {
   action: "judge" | "explain" | "include" | "exclude";
   episode?: number;
@@ -113,7 +116,8 @@ export async function episodePlan(
   if (!units.length) throw new SourceConflict();
   const sources: EpisodeQuoteSource[] = [],
     decisions: EpisodeItem[] = [],
-    lines: string[] = [];
+    lines: string[] = [],
+    suggestions: { label: string; message: string }[] = [];
   let ready = true;
   const editing =
     request?.action === "include" || request?.action === "exclude";
@@ -207,9 +211,36 @@ export async function episodePlan(
             : "清单待更新。请在资产清单选择「更新本集清单」。")
       );
     }
+    if (!request?.name && list.items.length) {
+      lines.push(...listSummary(list.items));
+      for (const { name, sides } of sideConflicts(list.items, d.shots)) {
+        lines.push(
+          `「${name}」在不同镜头里左右不一致：${sides.map((s) => `${s.shots.slice(0, 4).join("、")}${s.shots.length > 4 ? "等" : ""}写${s.side}`).join("，")}。建议统一，免得画面穿帮。`
+        );
+        suggestions.push(
+          ...sides.map((s) => ({
+            label: `${name}统一成${s.side}`,
+            message: oneSideMessage(unit.order, name, s.side),
+          }))
+        );
+      }
+      if (
+        list.status === "ready" &&
+        d.source.boardId &&
+        list.items.some(
+          (i) => i.selected && imageMethod(i.method) && !i.mediaId
+        ) &&
+        !suggestions.some((s) => s.label === imagesLabel)
+      )
+        suggestions.unshift({
+          label: imagesLabel,
+          message: stepMessage("images", unit.order),
+        });
+    }
     for (const item of list.items) {
       decisions.push(item);
-      if (request?.name && item.name !== request.name) continue;
+      // 单问某一项时才给逐镜依据，其余只写分组结论。
+      if (item.name !== request?.name) continue;
       lines.push(
         item.name +
           " · " +
@@ -253,6 +284,7 @@ export async function episodePlan(
     sources,
     summary: lines.join("\n"),
     ready,
+    ...(suggestions.length && { suggestions }),
   };
 }
 export const pendingPlan = {

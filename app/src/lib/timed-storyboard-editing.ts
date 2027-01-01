@@ -183,7 +183,7 @@ export function verifyStoryboardContinuity(
   };
 }
 
-function rebaseBoard(board: TimedEpisode): TimedEpisode {
+export function rebaseBoard(board: TimedEpisode): TimedEpisode {
   let cursor = 0;
   const cap = board.options.clipSec * 1000;
   const scenes = board.scenes.map((scene): TimedScene => {
