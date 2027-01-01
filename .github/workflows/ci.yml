@@ -239,6 +239,14 @@ jobs:
         working-directory: ./app
         run: pnpm e2e
 
+      # 直接在日志里看到失败时的页面和请求，不用先下载录像
+      - name: Show failed page
+        if: failure()
+        working-directory: ./app
+        run: |
+          find test-results -name error-context.md -exec cat {} +
+          find test-results -name trace.zip -print -exec sh -c 'unzip -p "$1" "*.network" | jq -r "select(.snapshot.request.url | test(\"/_next/static/\") | not) | [.snapshot.startedDateTime, .snapshot.time, .snapshot.request.method, .snapshot.request.url, .snapshot.response.status] | @tsv"' _ {} \;
+
       - name: Upload traces on failure
         if: failure()
         uses: actions/upload-artifact@v4
