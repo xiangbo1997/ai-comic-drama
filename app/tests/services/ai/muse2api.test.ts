@@ -474,39 +474,53 @@ describe("Muse2API 视频适配", () => {
   });
 
   it.each([
+    // 以下返回结构来自网关维护方 2027-01-01 的说明。
     [
-      "任务失败，错误码在原文里",
-      () => [
-        Response.json({ id: "task_123", status: "queued" }),
-        Response.json({
-          status: "failed",
-          error:
-            "affinity_account_unavailable: 账号 d7b423df7dc7 someone@example.com，最早约 6.6 天后（01-08 00:00）可重试",
-        }),
-      ],
-      "最早约 6.6 天后（01-08 00:00）可重试",
-    ],
-    [
-      "任务失败，错误码单独返回",
-      () => [
-        Response.json({ id: "task_123", status: "queued" }),
-        Response.json({
-          status: "failed",
-          error: "绑定账号不可用",
-          error_code: "affinity_account_unavailable",
-        }),
-      ],
-      "换账号继续",
-    ],
-    [
-      "创建时就拒绝",
+      "创建时返回 503",
       () => [
         Response.json(
-          { error: { code: "affinity_account_unavailable" } },
+          {
+            detail: {
+              error_code: "affinity_account_unavailable",
+              message:
+                "affinity_account_unavailable: 绑定账号视频额度处于冷却中，可重试时间 01-08 00:00",
+              retry_at: 1799366400,
+              retry_at_iso: "2027-01-08T00:00:00Z",
+            },
+          },
           { status: 503 }
         ),
       ],
-      "换账号继续",
+      "预计北京时间 1月8日 08:00 以后可以重试",
+    ],
+    [
+      "入队后任务失败",
+      () => [
+        Response.json({ id: "task_123", status: "queued" }),
+        Response.json({
+          status: "failed",
+          error_code: "affinity_account_unavailable",
+          retry_at: 1799366400,
+          retry_at_iso: "2027-01-08T00:00:00Z",
+          error:
+            "affinity_account_unavailable: 绑定账号额度已用完，可重试时间 01-08 00:00",
+        }),
+      ],
+      "预计北京时间 1月8日 08:00 以后可以重试",
+    ],
+    [
+      "没有确定的恢复时间",
+      () => [
+        Response.json({ id: "task_123", status: "queued" }),
+        Response.json({
+          status: "failed",
+          error_code: "affinity_account_unavailable",
+          retry_at: null,
+          retry_at_iso: null,
+          error: "affinity_account_unavailable: 账号 d7b423df7dc7 登录失效",
+        }),
+      ],
+      "登录失效。可以等它恢复后重试，或换账号继续。",
     ],
   ])("固定账号不可用：%s", async (_, responses, text) => {
     for (const response of responses())

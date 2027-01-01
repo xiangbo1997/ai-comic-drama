@@ -160,6 +160,20 @@ function buildPayload(options: MuseOptions, configuredModel?: string) {
 }
 
 const ACCOUNT_UNAVAILABLE = "affinity_account_unavailable";
+/** 网关的 retry_at 是 UTC 秒，没有确定时间时为 null。给作者看北京时间。 */
+function retryTime(seconds: unknown) {
+  if (typeof seconds !== "number" || !(seconds > 0) || seconds > 1e11)
+    return "";
+  const at = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    month: "long",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(seconds * 1000));
+  return `预计北京时间 ${at} 以后可以重试。`;
+}
 /** 只取网关写明的可重试时间，不透出其余原文。 */
 function retryHint(text: string) {
   const at = text.match(
@@ -168,14 +182,26 @@ function retryHint(text: string) {
   return at ? `网关提示最早${at}可重试。` : "";
 }
 
+function rejectedRetryAt(body: string): unknown {
+  try {
+    return JSON.parse(body)?.detail?.retry_at;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 网关错误原文可能带账号信息，只按已知类型换成可操作的说明。 */
-export function museFailureReason(error: unknown, code?: unknown): string {
+export function museFailureReason(
+  error: unknown,
+  code?: unknown,
+  retryAt?: unknown
+): string {
   const text =
     typeof error === "string" ? error : error ? JSON.stringify(error) : "";
   if (code === ACCOUNT_UNAVAILABLE || text.includes(ACCOUNT_UNAVAILABLE))
     return (
       MUSE_ACCOUNT_UNAVAILABLE +
-      retryHint(text) +
+      (retryTime(retryAt) || retryHint(text)) +
       "可以等它恢复后重试，或换账号继续。"
     );
   if (typeof error !== "string") return "";
@@ -255,7 +281,7 @@ async function requestMuseVideo(
         const body = (await response.text().catch(() => "")).slice(0, 4000);
         if (body.includes(ACCOUNT_UNAVAILABLE))
           throw new MuseTerminalFailure(
-            `Muse 视频任务已结束（failed）。${museFailureReason(body)}`
+            `Muse 视频任务已结束（failed）。${museFailureReason(body, undefined, rejectedRetryAt(body))}`
           );
         throw new Error(`HTTP ${response.status}`);
       }
@@ -326,7 +352,8 @@ async function requestMuseVideo(
           if (FAILED.has(status)) {
             const reason = museFailureReason(
               task.error,
-              task.error_code ?? task.code
+              task.error_code ?? task.code,
+              task.retry_at
             );
             throw new MuseTerminalFailure(
               `Muse 视频任务已结束（${status}）。${reason}`
