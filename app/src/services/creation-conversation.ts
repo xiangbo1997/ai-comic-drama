@@ -137,7 +137,10 @@ import {
 } from "./creation-audience";
 import { performSeriesCommand, readSeriesReceipt } from "./creation-series";
 import { randomUUID } from "node:crypto";
-import { jimengImportRequest } from "@/lib/jimeng-import-request";
+import {
+  jimengCollectRequest,
+  jimengImportRequest,
+} from "@/lib/jimeng-import-request";
 import { importFromConversation } from "./jimeng-canvas/agent";
 import { readFullScript, readProductionBatches } from "./creation-batches";
 import { Prisma, type GenerationTask } from "@prisma/client";
@@ -2772,15 +2775,21 @@ export async function runCreationTurn(id: string) {
       break turn;
     }
     // 导入即梦只搬运已有成果，不花积分，由固定规则识别，和画板按钮共用一套流程。
+    const plainText =
+      !turnGoal && !shortcut && !input.choiceReply && !input.clipSelection;
+    const jimengCollect = plainText
+      ? jimengCollectRequest(input.message)
+      : undefined;
     const jimengImport =
-      !turnGoal && !shortcut && !input.choiceReply && !input.clipSelection
-        ? jimengImportRequest(input.message)
-        : undefined;
+      jimengCollect ??
+      (plainText ? jimengImportRequest(input.message) : undefined);
     if (jimengImport) {
       turnGoal = {
         mode: "discuss",
         scope: "other",
-        doneWhen: "开始把本集导入即梦画布",
+        doneWhen: jimengCollect
+          ? "给出取回即梦视频的入口"
+          : "开始把本集导入即梦画布",
       };
       screenplayIntent = "production_status";
       receipt = await importFromConversation(
@@ -2792,7 +2801,8 @@ export async function runCreationTurn(id: string) {
             run?.result?.screenplayId,
           total: facts.full?.total ?? run?.brief.episodeCount,
         },
-        jimengImport.episode ?? input.editor?.episode
+        jimengImport.episode ?? input.editor?.episode,
+        !!jimengCollect
       );
       break turn;
     }

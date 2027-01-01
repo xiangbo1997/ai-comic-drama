@@ -179,3 +179,85 @@ test("即梦登录失效时给出授权链接，过期能换新，授权后接�
   expect(actions).toEqual(["start", "step", "start", "step"]);
   await panel.screenshot({ path: test.info().outputPath("done.png") });
 });
+
+test("逐段取回，登录失效后从停下的那一段继续", async ({ page }) => {
+  const clip = (key: string, cardId: string, video: string) => ({
+    ...check.clips[0],
+    issues: [],
+    key,
+    cardId,
+    video,
+  });
+  const clips = [
+    clip("E01/S01", "card-a", "unchecked"),
+    clip("E01/S02", "card-b", "unchecked"),
+  ];
+  let loggedIn = false;
+  let reads = 0;
+  const collected: string[] = [];
+  const body = () => ({
+    available: true,
+    version: 1,
+    ready: true,
+    clips,
+    progress: {
+      status: "done",
+      done: 4,
+      total: 4,
+      notes: [],
+      url: "https://jimeng.jianying.com/novel/1",
+    },
+  });
+  await page.route("**/api/**", (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === "/api/jimeng-auth") {
+      loggedIn = true;
+      return route.fulfill({ json: { state: "ok" } });
+    }
+    if (pathname === `${endpoint}/jimeng-canvas`) {
+      if (request.method() !== "POST") return route.fulfill({ json: body() });
+      const { cardId } = request.postDataJSON();
+      collected.push(cardId);
+      if (cardId === "card-b" && !loggedIn)
+        return route.fulfill({
+          json: {
+            ...body(),
+            collectIssue: { login: true, message: "即梦登录已失效" },
+          },
+        });
+      clips.find((item) => item.cardId === cardId)!.video =
+        cardId === "card-a" ? "done" : "generating";
+      return route.fulfill({ json: body() });
+    }
+    if (pathname === `${endpoint}/video-board/generate`) reads++;
+    if (pathname === `${endpoint}/video-board`)
+      return route.fulfill({
+        json: {
+          board: {
+            id: "board",
+            version: 1,
+            document: {
+              name: "测试",
+              cards: [card],
+              defaults: { duration: 8, aspectRatio: "9:16" },
+            },
+            history: [],
+            assets: [],
+          },
+        },
+      });
+    return route.fulfill({ json: { configs: [], groups: [] } });
+  });
+  await page.goto("/video-board.html");
+  const panel = page.getByRole("region", { name: "导入即梦画布" });
+  await panel.getByRole("button", { name: "取回视频" }).click();
+  await panel.getByRole("button", { name: "重新授权" }).click();
+  const list = panel.getByRole("list", { name: "各段取回情况" });
+  await expect(list).toContainText("E01/S02 · 排队或生成中");
+  await expect(list).toContainText("E01/S01 · 已取回");
+  expect(collected).toEqual(["card-a", "card-b", "card-b"]);
+  expect(reads).toBeGreaterThan(1);
+  await expect(panel.getByRole("button", { name: "取回视频" })).toBeEnabled();
+  await panel.screenshot({ path: test.info().outputPath("collect.png") });
+});

@@ -67,8 +67,9 @@
 2. 逐步写入剧本、资产图、分镜和顺序，最后读回核对。只导入，不在即梦提交生成，不扣站内积分。
 3. 关掉页面会暂停，回来点“继续导入”。内容没变的步骤跳过，不重复建卡。作者在即梦网页上改过的片段不覆盖。
 4. 即梦登录失效时停在当前步骤，页面给出授权链接。链接约 10 分钟过期，可以换新，授权后接着导入。
+5. 在即梦网页生成后点“取回视频”。逐段查询，完成一条取一条，存成本段候选，站内积分记 0，再走现有的审片和采用。只下载，不重新生成。
 
-状态：已实现，并用真实即梦账号在测试画布上验证。需要即梦命令行 1.0.27。取回视频尚未开发。方案见[自有剧本、资产、分镜导入即梦画布](../jimeng-canvas-import-design.md)。
+状态：导入已用真实即梦账号在测试画布上验证，需要即梦命令行 1.0.27。取回用模拟即梦测试，尚未用真实成片核对。方案见[自有剧本、资产、分镜导入即梦画布](../jimeng-canvas-import-design.md)。
 
 ## 接口
 
@@ -84,7 +85,7 @@
 | `/api/projects/[id]/video-board/optimize` | GET POST | 提示词优化 |
 | `/api/projects/[id]/video-board/download` | POST | 打包选定结果 |
 | `/api/projects/[id]/video-board/manifest` | GET | 合成清单 |
-| `/api/projects/[id]/jimeng-canvas` | GET POST | 导入即梦画布：核对、进度、开始、推进一步、暂停、重新新建 |
+| `/api/projects/[id]/jimeng-canvas` | GET POST | 导入即梦画布：核对、进度、开始、推进一步、暂停、重新新建、取回一段视频 |
 | `/api/jimeng-auth` | GET POST | 即梦登录状态、发起授权 |
 | `/api/video-board-results/[id]/content`、`/api/video-board-artifacts/[id]/content` | GET HEAD | 播放结果和合成产物 |
 

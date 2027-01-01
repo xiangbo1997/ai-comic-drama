@@ -1182,6 +1182,7 @@ export function VideoBoardWorkspace({
         version={board.version}
         dirty={dirty}
         onLocate={setFocus}
+        onCollected={() => void refreshGroups().catch(() => {})}
       />
       {!studio && assetPanel}
       <details className="border-border rounded-xl border p-4 text-sm">

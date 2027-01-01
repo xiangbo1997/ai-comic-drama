@@ -1,7 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   afterAll,
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -13,12 +18,18 @@ import { emptyVideoBoardDocument } from "@/lib/video-board";
 import type { JimengCanvasCheck } from "@/lib/jimeng-canvas-plan";
 import { JimengCliError } from "@/services/ai/providers/jimeng-cli-command";
 import { importFromConversation } from "@/services/jimeng-canvas/agent";
+import { collectJimengVideo } from "@/services/jimeng-canvas/collect";
 import {
   pauseJimengImport,
   readJimengCanvas,
   startJimengImport,
   stepJimengImport,
 } from "@/services/jimeng-canvas/import";
+import { adoptVideoBoardResult } from "@/services/video-board-adoption";
+import {
+  listVideoBoardGenerations,
+  readVideoBoardResult,
+} from "@/services/video-board-generation";
 import {
   readVideoBoardWorkspace,
   saveVideoBoardWorkspace,
@@ -30,6 +41,8 @@ const canvas = vi.hoisted(() => ({
   boards: new Map<string, string[]>(),
   projects: 0,
   calls: [] as string[][],
+  states: new Map<string, { status: string; selectedAssetId?: string }>(),
+  video: "",
   fail: undefined as undefined | ((args: string[]) => Error | undefined),
 }));
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
@@ -73,11 +86,19 @@ vi.mock("@/services/ai/providers/jimeng-cli-command", async (original) => {
       }
       const view = (name: string) => ({
         key: name,
+        state: canvas.states.get(name) ?? { status: "ready" },
         config: { generation: { prompt: canvas.nodes.get(name)!.prompt } },
       });
       if (group === "node" && action === "get") {
         if (!canvas.nodes.has(key)) throw missing;
         return ok(view(key));
+      }
+      if (group === "node" && action === "download") {
+        await copyFile(canvas.video, all("--out")[0]);
+        return ok({
+          assetId: canvas.states.get(key)!.selectedAssetId,
+          localPath: all("--out")[0],
+        });
       }
       if (group === "node" && action === "list")
         return ok({
@@ -126,8 +147,20 @@ async function edit(change: (prompt: string, index: number) => string) {
   });
 }
 
+let directory: string;
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), "jimeng-test-"));
+  canvas.video = join(directory, "clip.mp4");
+  const source = "testsrc=size=90x160:rate=10:duration=6";
+  execFileSync("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i", source],
+    ...["-pix_fmt", "yuv420p", canvas.video],
+  ]);
+});
 beforeEach(async () => {
+  vi.stubEnv("ASSET_PRIVATE_DERIVED_DIR", join(directory, "derived"));
   canvas.nodes.clear();
+  canvas.states.clear();
   canvas.boards.clear();
   canvas.projects = 0;
   canvas.calls = [];
@@ -182,6 +215,8 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllEnvs();
   await prisma.jimengCanvasLink.deleteMany({ where: { userId } });
+  await prisma.$executeRaw`DELETE FROM "VideoBoardCandidate" WHERE "groupId" IN (SELECT id FROM "VideoBoardGeneration" WHERE "userId"=${userId})`;
+  await prisma.$executeRaw`DELETE FROM "VideoBoardGeneration" WHERE "userId"=${userId}`;
   await prisma.$executeRaw`DELETE FROM "VideoBoardUpload" WHERE "projectId"=${projectId}`;
   await prisma.$executeRaw`DELETE FROM "VideoBoardOperation" WHERE "boardId"=${projectId}`;
   await prisma.$executeRaw`DELETE FROM "VideoBoardRevision" WHERE "boardId"=${projectId}`;
@@ -189,7 +224,10 @@ afterEach(async () => {
   await prisma.project.deleteMany({ where: { userId } });
   await prisma.user.delete({ where: { id: userId } });
 });
-afterAll(() => prisma.$disconnect());
+afterAll(async () => {
+  await rm(directory, { recursive: true, force: true });
+  await prisma.$disconnect();
+});
 
 describe("一键导入即梦画布，即梦命令完全模拟", () => {
   it("逐步写入资产、分镜和顺序，全程不提交生成", async () => {
@@ -347,5 +385,131 @@ describe("一键导入即梦画布，即梦命令完全模拟", () => {
     expect(progress(await readJimengCanvas(userId, projectId))?.status).toBe(
       "running"
     );
+  });
+});
+
+describe("从即梦取回视频", () => {
+  const collect = (cardId: string) =>
+    collectJimengVideo(userId, projectId, cardId);
+  const videoOf = async (cardId: string) => {
+    const check = await collect(cardId);
+    if (!check.available) throw new Error("不可用");
+    return {
+      video: check.clips.find((clip) => clip.cardId === cardId)!.video,
+      issue: check.collectIssue,
+    };
+  };
+  const groups = async () =>
+    (await listVideoBoardGenerations(userId, projectId)).groups;
+  const importAll = async () => {
+    await startJimengImport(userId, projectId);
+    await finish();
+  };
+  const select = (key: string, selectedAssetId: string, status = "success") =>
+    canvas.states.set(key, { status, selectedAssetId });
+
+  it("完成一条取一条，不扣积分，同一条不重复", async () => {
+    await importAll();
+    select("E01/S01", "v1");
+    canvas.states.set("E01/S02", { status: "running" });
+    canvas.calls = [];
+    expect(await videoOf("a")).toEqual({ video: "done" });
+    expect(await videoOf("b")).toEqual({ video: "generating" });
+    expect(await videoOf("a")).toEqual({ video: "done" });
+    expect(canvas.calls.map(([, action]) => action)).toEqual([
+      "get",
+      "download",
+      "get",
+      "get",
+    ]);
+    const [group, ...others] = await groups();
+    expect(others).toEqual([]);
+    expect(group).toMatchObject({
+      cardId: "a",
+      status: "COMPLETED",
+      model: "seedance2.0_fast_vision",
+      results: [{ duration: 6, cost: 0, status: "COMPLETED" }],
+    });
+    const result = await readVideoBoardResult(userId, group.results[0].id);
+    expect(result).toMatchObject({ charged: false, upstreamTaskId: "v1" });
+    // 和本站生成的候选一样，没有审核不能直接采用。
+    await expect(
+      adoptVideoBoardResult(userId, projectId, {
+        operationId: randomUUID(),
+        resultId: result.id,
+        expectedTimelineVersion: 0,
+      })
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("作者换选另一条时再存一个候选", async () => {
+    await importAll();
+    select("E01/S01", "v1");
+    await collect("a");
+    select("E01/S01", "v2");
+    await collect("a");
+    expect(await groups()).toHaveLength(2);
+  });
+
+  it("分镜改过后，旧视频不当成新分镜的成片", async () => {
+    await importAll();
+    select("E01/S01", "old");
+    await edit((prompt) => prompt + "他坐下。");
+    await importAll();
+    expect((await videoOf("a")).video).toBe("outdated");
+    expect(await groups()).toEqual([]);
+    select("E01/S01", "new");
+    expect((await videoOf("a")).video).toBe("done");
+    expect((await groups())[0].sourcePrompt).toContain("他坐下。");
+  });
+
+  it("导入后画板又改过，视频归到导入时的版本", async () => {
+    await importAll();
+    await edit((prompt) => prompt + "他坐下。");
+    select("E01/S01", "v1");
+    expect((await videoOf("a")).video).toBe("done");
+    expect((await groups())[0].sourcePrompt).not.toContain("他坐下。");
+  });
+
+  it("首版导入没有记录画板版本，分镜没改过时照样能取回", async () => {
+    await importAll();
+    await prisma.$executeRaw`UPDATE "JimengCanvasLink" SET steps=steps-'sources'-'videos' WHERE "userId"=${userId}`;
+    select("E01/S01", "v1");
+    expect((await videoOf("a")).video).toBe("done");
+    expect(await groups()).toHaveLength(1);
+  });
+
+  it("没点生成、失败和登录失效分开说明，不影响导入状态", async () => {
+    await importAll();
+    expect((await videoOf("a")).video).toBe("idle");
+    canvas.states.set("E01/S01", { status: "failed" });
+    expect((await videoOf("a")).video).toBe("failed");
+    canvas.fail = () => new JimengCliError("AUTH_REQUIRED", "not_logged_in");
+    expect((await videoOf("a")).issue).toMatchObject({ login: true });
+    canvas.fail = undefined;
+    expect(progress(await readJimengCanvas(userId, projectId))?.status).toBe(
+      "done"
+    );
+  });
+
+  it("下载不完整时不入库，可以再取", async () => {
+    await importAll();
+    select("E01/S01", "v1");
+    const good = canvas.video;
+    canvas.video = __filename;
+    expect((await videoOf("a")).issue?.message).toContain("不完整");
+    expect(await groups()).toEqual([]);
+    canvas.video = good;
+    expect((await videoOf("a")).video).toBe("done");
+  });
+
+  it("没导入过、正在导入和其他账号都不能取回", async () => {
+    await expect(collect("a")).rejects.toMatchObject({ status: 409 });
+    await importAll();
+    await edit((prompt) => prompt + "他坐下。");
+    await startJimengImport(userId, projectId);
+    await expect(collect("a")).rejects.toMatchObject({ status: 409 });
+    vi.stubEnv("JIMENG_CLI_OWNER_USER_ID", "someone-else");
+    await expect(collect("a")).rejects.toMatchObject({ status: 403 });
   });
 });

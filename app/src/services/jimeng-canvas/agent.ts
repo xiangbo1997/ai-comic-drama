@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { currentStoryboard } from "@/services/assets/episode-source";
 import { findEpisodeWorkbench } from "@/services/episode-workbench";
 import { WritingHttpError } from "@/services/screenplay/errors";
-import { startJimengImport } from "./import";
+import { readJimengCanvas, startJimengImport } from "./import";
 
 /** 先找当前分镜对应的画板，没有再找本集最近建立的画板。 */
 async function episodeBoard(
@@ -53,7 +53,8 @@ async function episodeBoard(
 export async function importFromConversation(
   userId: string,
   scope: { workspaceId?: string; total?: number },
-  requested?: number
+  requested?: number,
+  collect = false
 ): Promise<CreationReceipt> {
   if (jimengCliAccessIssue(userId))
     return { text: "当前账号没有开通即梦导入，需要管理员先绑定即梦账号。" };
@@ -62,7 +63,9 @@ export async function importFromConversation(
   const episode = requested ?? (scope.total === 1 ? 1 : undefined);
   if (!episode)
     return {
-      text: "这部作品有多集，请告诉我导入第几集，例如“把第2集导入即梦”。",
+      text: `这部作品有多集，请告诉我是第几集，例如“${
+        collect ? "取回第2集的即梦视频" : "把第2集导入即梦"
+      }”。`,
     };
   const projectId = await episodeBoard(userId, scope.workspaceId, episode);
   if (!projectId)
@@ -73,6 +76,17 @@ export async function importFromConversation(
     href: `/video-generation/${projectId}`,
     jimengImport: { projectId, episode },
   };
+  if (collect) {
+    const check = await readJimengCanvas(userId, projectId);
+    const imported =
+      check.available && check.clips.some((clip) => clip.video !== undefined);
+    return {
+      ...receipt,
+      text: imported
+        ? `在卡片上点“取回视频”。第 ${episode} 集已经生成好的会逐段取回，还在排队的下次再取，不会重新生成。`
+        : `第 ${episode} 集还没有导入即梦画布。请先在卡片上导入，到即梦网页生成后再取回。`,
+    };
+  }
   try {
     await startJimengImport(userId, projectId);
     return {

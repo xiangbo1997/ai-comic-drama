@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import type {
   JimengAuth,
   JimengCanvasCheck,
   JimengImportProgress,
+  JimengVideoState,
 } from "@/lib/jimeng-canvas-plan";
 
 async function request<T>(url: string, body?: unknown): Promise<T> {
@@ -35,6 +36,15 @@ const headline: Record<JimengImportProgress["status"], string> = {
   done: "已导入即梦画布",
 };
 
+const videoLabel: Record<JimengVideoState, string> = {
+  unchecked: "还没查过",
+  idle: "还没在即梦点生成",
+  generating: "排队或生成中",
+  failed: "即梦生成失败，请在即梦网页查看原因",
+  outdated: "视频是按旧分镜生成的，请在即梦重新生成",
+  done: "已取回",
+};
+
 /**
  * 一键导入即梦画布。视频画板和创作对话共用这个组件，授权、进度和继续都一样。
  * 只有即梦登录所属的账号能看到。
@@ -44,11 +54,14 @@ export function JimengCanvasPanel({
   version,
   dirty = false,
   onLocate,
+  onCollected,
 }: {
   projectId: string;
   version?: number;
   dirty?: boolean;
   onLocate?: (cardId: string) => void;
+  /** 取回一轮结束，画板需要重新读取候选。 */
+  onCollected?: () => void;
 }) {
   const endpoint = `/api/projects/${encodeURIComponent(projectId)}/jimeng-canvas`;
   const client = useQueryClient();
@@ -77,6 +90,55 @@ export function JimengCanvasPanel({
     } finally {
       setBusy(false);
     }
+  };
+
+  // 逐段取回。停下时记住位置，授权后从这一段继续。
+  const [collecting, setCollecting] = useState("");
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const resumeAt = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const imported =
+    check?.available === true
+      ? check.clips.filter((clip) => clip.video !== undefined)
+      : [];
+  const collect = async (from: number) => {
+    setError("");
+    setNeedsLogin(false);
+    const failures: string[] = [];
+    for (let index = from; index < imported.length; index++) {
+      if (!mounted.current) return;
+      const clip = imported[index];
+      setCollecting(`${index + 1}/${imported.length} · ${clip.key}`);
+      try {
+        const next = await request<JimengCanvasCheck>(endpoint, {
+          action: "collect",
+          cardId: clip.cardId,
+        });
+        client.setQueryData([...queryKey, version], next);
+        const issue = next.available ? next.collectIssue : undefined;
+        if (issue?.login) {
+          resumeAt.current = index;
+          setNeedsLogin(true);
+          break;
+        }
+        if (issue) failures.push(`${clip.key}：${issue.message}`);
+      } catch (cause) {
+        failures.push(`${clip.key}：${messageOf(cause)}`);
+        break;
+      }
+      if (index + 1 < imported.length)
+        await new Promise((resolve) => setTimeout(resolve, 1_200));
+    }
+    if (!mounted.current) return;
+    setCollecting("");
+    setError(failures.join("\n"));
+    onCollected?.();
   };
 
   // 逐步推进。出错后放慢重试，别的页面正在写入时服务端只返回进度。
@@ -128,7 +190,7 @@ export function JimengCanvasPanel({
     >
       <h2 className="font-semibold">导入即梦画布</h2>
       <p className="text-muted-foreground text-xs">
-        只导入剧本、资产图和分镜，不生成视频，不扣积分。导入后在即梦网页上点生成。
+        只导入剧本、资产图和分镜，不生成视频，不扣积分。导入后在即梦网页上点生成，再回来取回视频。
       </p>
       <p role="status" className={blocked.length ? "text-destructive" : ""}>
         {!check.clips.length
@@ -167,11 +229,16 @@ export function JimengCanvasPanel({
       )}
       {status === "needs_login" ? (
         <JimengLogin onReady={() => void send("start")} />
+      ) : needsLogin ? (
+        <JimengLogin onReady={() => void collect(resumeAt.current)} />
       ) : (
-        !running && <JimengLogin idle />
+        !running && !collecting && <JimengLogin idle />
       )}
       {error && (
-        <p role="alert" className="text-destructive text-xs">
+        <p
+          role="alert"
+          className="text-destructive text-xs whitespace-pre-line"
+        >
           {error}
         </p>
       )}
@@ -182,11 +249,38 @@ export function JimengCanvasPanel({
           </a>
         </Button>
       )}
+      {imported.length > 0 && !running && (
+        <div className="space-y-2">
+          <Button
+            variant="outline"
+            className="min-h-10 w-full"
+            disabled={busy || !!collecting || needsLogin}
+            onClick={() => void collect(0)}
+          >
+            {collecting ? `正在取回 ${collecting}` : "取回视频"}
+          </Button>
+          <p className="text-muted-foreground text-xs">
+            在即梦生成好一条就能取一条，排队中的下次再取。只下载，不重新生成，不扣积分。取回后在视频画板里审片和采用。
+          </p>
+          {imported.some((clip) => clip.video !== "unchecked") && (
+            <ul
+              aria-label="各段取回情况"
+              className="max-h-60 space-y-1 overflow-y-auto text-xs"
+            >
+              {imported.map((clip) => (
+                <li key={clip.cardId}>
+                  {clip.key} · {videoLabel[clip.video!]}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {primary && status !== "needs_login" && (
         <Button
           className="min-h-10 w-full"
           variant={progress?.url ? "outline" : "default"}
-          disabled={busy || dirty || !check.ready}
+          disabled={busy || !!collecting || dirty || !check.ready}
           onClick={() => void send("start")}
         >
           {primary}
@@ -343,7 +437,7 @@ function JimengLogin({
       </button>
     );
   if (auth.state === "ok")
-    return <p>{idle ? "即梦登录正常。" : "授权成功，正在继续导入。"}</p>;
+    return <p>{idle ? "即梦登录正常。" : "授权成功，正在继续。"}</p>;
   if (auth.state === "waiting")
     return (
       <div className="space-y-2">
@@ -368,9 +462,9 @@ function JimengLogin({
       </div>
     );
   const text = {
-    needed: "即梦需要重新授权，授权后可以接着导入。",
+    needed: "即梦需要重新授权，授权后会从停下的地方继续。",
     expired: "授权链接已过期，请换一条新的。",
-    denied: "授权没有通过。需要导入时，请重新授权。",
+    denied: "授权没有通过。需要继续时，请重新授权。",
     fault: auth.state === "fault" ? auth.message : "",
   }[auth.state];
   return (
