@@ -1,3 +1,4 @@
+import { scriptAcceptedSince } from "@/lib/screenplay/writing-options";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
@@ -419,8 +420,11 @@ async function writeDirectorTool(
   }
   const idempotencyKey = `director-${name}:${workspaceId}:${draft.version}:${draft.runEpoch}`;
 
+  // 作者之后采用了这一版，或已有新的审核结论时，不再补上次的读演。
   const readthroughRetry =
-    retryReview && failed?.error?.includes("独立读演未完成");
+    retryReview &&
+    failed?.error?.includes("独立读演未完成") &&
+    !scriptAcceptedSince(draft);
   if (name === "continue_writing" && readthroughRetry) {
     const target = draft.artifacts.find(
       (a) =>

@@ -254,11 +254,13 @@ it("截断和格式补正共用一次重试，超长或空稿不会造成重复�
     finishReason: "length",
     partialContent: "不可用半稿",
   });
+  // 只剩一处原文时不能再切小，和格式补正共用一次重试。
+  const single = "第1集 回信\n1-1 站台\n△她转身。";
   chat.mockRejectedValueOnce(truncated).mockResolvedValueOnce('{"scenes":[]}');
-  await expect(generate(short)).rejects.toThrow("返回格式");
+  await expect(generate(single)).rejects.toThrow("返回格式");
   expect(chat).toHaveBeenCalledTimes(2);
   chat.mockResolvedValueOnce('{"scenes":[]}').mockRejectedValueOnce(truncated);
-  await expect(generate(short)).rejects.toThrow("未保存");
+  await expect(generate(single)).rejects.toThrow("未保存");
   expect(chat).toHaveBeenCalledTimes(4);
   await expect(generate("第1集 回信")).rejects.toThrow("没有可用的场次");
   await expect(generate("第2集 回信")).rejects.toThrow("集号不一致");
@@ -521,6 +523,74 @@ it("密集段用同一调用上限，失败与补正不会逐小段放大支出"
   });
   expect(chat).toHaveBeenCalledTimes(2);
   expect(checkpoint).toHaveBeenCalledOnce();
+});
+
+it("第 6 场写不完时自动切小接着做，不丢前 5 场；中断后从第 6 场的剩余部分继续", async () => {
+  const source = [
+    "第1集 回信",
+    ...Array.from({ length: 8 }, (_, i) => [
+      `1-${i + 1} 站台`,
+      ...Array.from({ length: 8 }, (_, j) =>
+        j % 2 ? `小林：第${j}封呢？` : "△她把信翻过来。"
+      ),
+    ]).flat(),
+  ].join("\n");
+  type Part = import("@/services/creation-storyboard-director").StoryboardPart;
+  let saved: Part[] = [];
+  const history: Part[][] = [];
+  const runOnce = (resumeParts?: Part[], message = "按原文") =>
+    directScreenplayEpisode(
+      "owner",
+      run,
+      { ...emptyTimedDocument, source },
+      1,
+      [],
+      {
+        message,
+        resumeParts,
+        resumeIfCurrent: true,
+        checkpoint: async (parts) => {
+          saved = [...parts];
+          history.push(saved);
+        },
+      }
+    );
+  // 第 6 场超过 2 处原文就写不完。
+  chat.mockImplementation(async (messages) => {
+    const [scene] = JSON.parse(messages[1].content).scenes;
+    if (scene.id === "1-6" && scene.units.length > 2)
+      throw new TruncatedOutputError({
+        finishReason: "length",
+        partialContent: "半稿",
+      });
+    return answer(messages[1].content);
+  });
+  const board = await runOnce();
+  const shots = board.scenes.flatMap((s) => s.segments.flatMap((g) => g.shots));
+  expect(shots).toHaveLength(64);
+  const sizes = chat.mock.calls
+    .map(([m]) => JSON.parse(m[1].content).scenes[0])
+    .filter((s) => s.id === "1-6")
+    .map((s) => s.units.length);
+  expect(sizes).toEqual([8, 4, 2, 2, 2, 2]);
+  validateStoryboardDocument({
+    ...emptyTimedDocument,
+    source,
+    boards: [board],
+  });
+  // 中断在第 6 场中间，接着做时前面的 7 段不再调用模型。
+  const calls = chat.mock.calls.length;
+  chat.mockClear();
+  const again = await runOnce(history[6]);
+  expect(again).toEqual(board);
+  expect(chat.mock.calls.length).toBeLessThan(calls);
+  const first = JSON.parse(chat.mock.calls[0][0][1].content).scenes[0];
+  expect(first.id).toBe("1-6");
+  expect(first.units[0].id).toMatch(/5$/);
+  // 资料变化时自动从头设计，不让作者重新委托。
+  chat.mockClear();
+  await runOnce(history[6], "改成冷色调");
+  expect(JSON.parse(chat.mock.calls[0][0][1].content).scenes[0].id).toBe("1-1");
 });
 
 it("严谨处理控制字符与容器边界，不能误合并数值、补写半句话或吞掉另一对象", async () => {

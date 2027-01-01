@@ -371,7 +371,7 @@ describe("一键导入即梦画布，即梦命令完全模拟", () => {
       workspaceId,
       total: 1,
     });
-    expect(missing.text).toContain("还没有视频画板");
+    expect(missing.text).toContain("还没有正文");
     expect(missing.jimengImport).toBeUndefined();
 
     const receipt = JSON.stringify({ evidence: { workspaceId, episode: 2 } });

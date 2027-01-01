@@ -147,6 +147,34 @@ export const authorAccepted = (review?: WritingReview | null) =>
   review.editorialReviewer.name === AUTHOR_ACCEPTED;
 export const AUTHOR_ACCEPTED = "作者采用本版";
 
+/** 最近一次正文任务之后，作者已经决定采用这一版。那次任务的失败和停止原因不再适用。 */
+export function scriptAcceptedSince(draft: WritingSnapshot) {
+  const job = draft.jobs[0];
+  if (draft.activeJob || job?.artifactKind !== "script") return;
+  return draft.artifacts.find(
+    (a) =>
+      a.kind === "script" &&
+      a.unitKey === job.unitKey &&
+      currentReview(a) &&
+      authorAccepted(a.review) &&
+      Date.parse(a.review!.createdAt) >= Date.parse(job.createdAt)
+  );
+}
+
+/** 每一集正文都已通过或由作者采用，其中至少一集是作者自己决定采用的。这时可以直接做分镜。 */
+export function scriptsAccepted(draft: WritingSnapshot) {
+  const scripts = draft.units.map((unit) =>
+    draft.artifacts.find((a) => a.kind === "script" && a.unitKey === unit.key)
+  );
+  return (
+    !draft.activeJob &&
+    draft.status !== "unknown" &&
+    scripts.length > 0 &&
+    scripts.every((a) => a && currentReview(a)) &&
+    scripts.some((a) => authorAccepted(a!.review))
+  );
+}
+
 const page = (draft: WritingSnapshot, stage: string) =>
   `/screenplays/${encodeURIComponent(draft.id)}?stage=${stage}`;
 const stageOf = (kind?: string) =>
@@ -162,7 +190,7 @@ export function withWritingOptions(
   runId: string,
   enabled: boolean
 ): AgentWritingNotice {
-  if (notice.running || draft.activeJob) return notice;
+  if (notice.running || notice.options || draft.activeJob) return notice;
   const base = { runId, workspaceId: draft.id, version: draft.version };
   const request = (
     value: Omit<AgentWritingRequest, "runId" | "workspaceId" | "version">
