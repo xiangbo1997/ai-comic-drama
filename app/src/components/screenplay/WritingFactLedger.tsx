@@ -2,6 +2,10 @@
 
 import { useState } from "react";
 import type { WritingSnapshot, WritingStoryFact } from "@/lib/screenplay/types";
+import {
+  storyCharacterNames,
+  storyFactText,
+} from "@/lib/screenplay/story-facts";
 import { WRITING_BUTTON, WRITING_INPUT } from "./writing-api";
 
 const kinds: Record<WritingStoryFact["kind"], string> = {
@@ -13,10 +17,10 @@ const kinds: Record<WritingStoryFact["kind"], string> = {
   event: "事件",
 };
 const sources: Record<WritingStoryFact["source"]["kind"], string> = {
-  user_setting: "用户设定",
-  confirmed_stage: "阶段确认",
-  ai_inference: "AI 推断",
-  pending_confirmation: "待确认来源",
+  user_setting: "你写的",
+  confirmed_stage: "已核对的稿子",
+  ai_inference: "导演推断",
+  pending_confirmation: "还没核对",
 };
 
 export function WritingFactLedger({
@@ -34,6 +38,7 @@ export function WritingFactLedger({
       (!kind || fact.kind === kind) &&
       (!unitKey || fact.unitKey === "global" || fact.unitKey === unitKey)
   );
+  const names = storyCharacterNames(snapshot);
   const units = new Map(snapshot.units.map((unit) => [unit.key, unit.title]));
   const links = (snapshot.causalLinks ?? []).filter(
     (link) =>
@@ -68,7 +73,7 @@ export function WritingFactLedger({
   return (
     <section
       className="border-border space-y-3 rounded-xl border p-4 text-sm"
-      aria-label="故事事实与依赖"
+      aria-label="人物和设定"
     >
       <button
         type="button"
@@ -76,7 +81,7 @@ export function WritingFactLedger({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        {open ? "收起故事事实与依赖" : "查看故事事实与依赖"}
+        {open ? "收起人物和设定" : "查看人物和设定"}
       </button>
       {open && (
         <>
@@ -88,10 +93,10 @@ export function WritingFactLedger({
                 {links.slice(0, visibleLinks).map((link) => (
                   <li key={`${link.causeEventId}:${link.effectEventId}`}>
                     {units.get(link.causeUnitKey)} ·{" "}
-                    {events.get(link.causeEventId) ?? link.causeEventId}
+                    {events.get(link.causeEventId) ?? "前面的事"}
                     {" → "}
                     {units.get(link.effectUnitKey)} ·{" "}
-                    {events.get(link.effectEventId) ?? link.effectEventId}
+                    {events.get(link.effectEventId) ?? "后面的事"}
                   </li>
                 ))}
               </ol>
@@ -113,7 +118,7 @@ export function WritingFactLedger({
             </p>
           )}
           <label className="flex flex-wrap items-center gap-2">
-            事实类别
+            类别
             <select
               className={WRITING_INPUT}
               value={kind}
@@ -131,7 +136,7 @@ export function WritingFactLedger({
             </select>
           </label>
           {facts.length === 0 && (
-            <p className="text-muted-foreground">当前范围没有此类事实记录。</p>
+            <p className="text-muted-foreground">当前范围没有这类内容。</p>
           )}
           <ul className="space-y-3">
             {facts.slice(0, limit).map((fact) => {
@@ -148,13 +153,11 @@ export function WritingFactLedger({
                     {units.get(fact.unitKey) ?? "全剧"}
                   </p>
                   <p className="text-muted-foreground text-xs">
-                    {sources[fact.source.kind]} · 修订 {fact.source.revisionId}
+                    {sources[fact.source.kind]}
                   </p>
-                  <pre className="mt-1 font-sans text-xs break-words whitespace-pre-wrap">
-                    {typeof fact.value === "string"
-                      ? fact.value
-                      : JSON.stringify(fact.value, null, 2)}
-                  </pre>
+                  <p className="mt-1 leading-7 break-words whitespace-pre-wrap">
+                    {storyFactText(fact, names)}
+                  </p>
                   {fact.evidence && (
                     <blockquote className="text-muted-foreground mt-1 text-xs">
                       {fact.evidence}
@@ -170,7 +173,7 @@ export function WritingFactLedger({
               className={WRITING_BUTTON}
               onClick={() => setLimit(limit + 12)}
             >
-              查看更多事实
+              查看更多
             </button>
           )}
         </>

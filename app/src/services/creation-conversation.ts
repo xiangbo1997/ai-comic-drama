@@ -172,6 +172,7 @@ import {
   type DirectorDecision,
   type DecisionResult,
 } from "./creation-director-decision";
+import { pageActionPolicy, runPageAction } from "./director/tools/registry";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
 import {
@@ -713,10 +714,10 @@ function screenplayWorkspaceReceipt(
   const href = `/screenplays/${encodeURIComponent(workspaceId)}?stage=${stage}`;
   const stageLinks = [
     ["requirements", "故事需求"],
-    ["skeleton", "骨架与人物"],
-    ["plan", "全剧规划"],
+    ["skeleton", "故事结构和人物"],
+    ["plan", "分集安排"],
     ["script", "分集写作"],
-    ["review", "审阅与下载"],
+    ["review", "检查和下载"],
   ] as const;
   return {
     text: [
@@ -1689,7 +1690,9 @@ async function inferDirectorDecision(
             {
               role: "system",
               content:
-                directorIntentPolicy + (enabled ? observationPolicy : ""),
+                directorIntentPolicy +
+                (run?.writingWorkspaceId ? pageActionPolicy : "") +
+                (enabled ? observationPolicy : ""),
             },
             {
               role: "user",
@@ -3393,6 +3396,7 @@ async function runTurn(id: string) {
         turnGoal.scope !== "other" &&
         (["discussion", "status"].includes(decision.intent) ||
           (turnGoal.scope === "revision" &&
+            decision.intent !== "page_action" &&
             decision.intent !== "clarify" &&
             canWrite))
       ) {
@@ -3402,6 +3406,26 @@ async function runTurn(id: string) {
           "未取得写作任务、稿件新版本或确认卡。请核对当前剧本和文字模型后重试。"
         );
       }
+    }
+    if (decision.intent === "page_action") {
+      screenplayIntent = "page_action";
+      const writingId = run?.writingWorkspaceId;
+      receipt =
+        !writingId ||
+        decision.confidence < 0.75 ||
+        freeRequest ||
+        !decision.action
+          ? { text: "没有改动。请说清要改哪部作品的哪一处。" }
+          : await runPageAction(
+              {
+                userId: input.userId,
+                workspaceId: writingId,
+                message: input.message,
+              },
+              decision.action,
+              turnGoal.mode === "execute"
+            );
+      break turn;
     }
     if (
       decision.intent === "edit_storyboard" &&
@@ -5563,7 +5587,7 @@ async function runTurn(id: string) {
           href: intent.screenplayStage ? path + intent.screenplayStage : href,
           suggestions: [
             { label: "打开完整剧本", href },
-            { label: "审阅与下载", href: path + "review" },
+            { label: "检查和下载", href: path + "review" },
           ],
         };
       } else receipt = screenplayWorkspaceReceipt(run, intent.screenplayStage);
@@ -5602,7 +5626,7 @@ async function runTurn(id: string) {
           href: `/screenplays/${encodeURIComponent(workspaceId)}?stage=review`,
           suggestions: [
             {
-              label: "打开审阅与下载",
+              label: "打开检查和下载",
               href: `/screenplays/${encodeURIComponent(workspaceId)}?stage=review`,
             },
             {
@@ -6783,6 +6807,20 @@ async function canvasWritingNotice(
       ]
         .filter(Boolean)
         .join(" "),
+    };
+  if (
+    draft.units.length > 0 &&
+    draft.units.every((unit) =>
+      artifacts.some(
+        (a) => a.kind === "script" && a.unitKey === unit.key && a.confirmed
+      )
+    )
+  )
+    // 作者在剧本撰写里已经定稿，不再提示解锁或继续写。
+    return {
+      title: "剧本已定稿",
+      text: "接着拆分镜，就告诉我“把剧本拆成分镜”。",
+      options: [],
     };
   const locked = artifacts.find(
     (a) => a.kind !== "idea" && (a.locked || a.confirmed)

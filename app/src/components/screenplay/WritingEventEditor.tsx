@@ -254,9 +254,7 @@ export function WritingEventEditor({
     >
       <div>
         <h4 className="font-medium">编辑事件 · {event.id}</h4>
-        <p className="text-muted-foreground mt-1 text-xs">
-          归属 {event.unitKey} · ID与归属单元保持不变
-        </p>
+        <p className="text-muted-foreground mt-1 text-xs">保存后仍属于这一集</p>
       </div>
       <p className="text-muted-foreground text-xs leading-relaxed">
         保存后会保留历史版本并锁定全局规划。短剧事件修改会检查关联并启动当前版本的规划审核。

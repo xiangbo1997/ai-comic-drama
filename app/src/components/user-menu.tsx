@@ -3,7 +3,7 @@
 import { useSession, signOut } from "next-auth/react";
 import Link from "next/link";
 import { useState, useRef, useEffect } from "react";
-import { LogOut, User, CreditCard, Settings, ShieldCheck } from "lucide-react";
+import { LogOut, Cpu, CreditCard, Plug, ShieldCheck } from "lucide-react";
 
 export function UserMenu() {
   const { data: session, status } = useSession();
@@ -73,28 +73,28 @@ export function UserMenu() {
           {/* Menu Items */}
           <div className="py-1">
             <Link
-              href="/profile"
-              className="text-foreground hover:bg-secondary flex items-center gap-3 px-4 py-2 text-sm transition"
-              onClick={() => setIsOpen(false)}
-            >
-              <User size={16} />
-              个人中心
-            </Link>
-            <Link
               href="/credits"
               className="text-foreground hover:bg-secondary flex items-center gap-3 px-4 py-2 text-sm transition"
               onClick={() => setIsOpen(false)}
             >
               <CreditCard size={16} />
-              积分充值
+              积分
             </Link>
             <Link
-              href="/settings"
+              href="/settings/ai-models"
               className="text-foreground hover:bg-secondary flex items-center gap-3 px-4 py-2 text-sm transition"
               onClick={() => setIsOpen(false)}
             >
-              <Settings size={16} />
-              设置
+              <Cpu size={16} />
+              模型配置
+            </Link>
+            <Link
+              href="/settings/mcp"
+              className="text-foreground hover:bg-secondary flex items-center gap-3 px-4 py-2 text-sm transition"
+              onClick={() => setIsOpen(false)}
+            >
+              <Plug size={16} />
+              连接外部工具
             </Link>
             {/* 后台入口只对管理员显示。这只是**入口显隐**，不是权限判据——
                 真正的闸门在 (dashboard)/admin/layout.tsx 与各 admin API。 */}

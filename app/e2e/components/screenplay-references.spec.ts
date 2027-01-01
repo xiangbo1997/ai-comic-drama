@@ -63,7 +63,7 @@ test("粘贴保存后重新打开，并从 DOCX 替换同一份参考资料", as
       json: { error: `Unexpected ${path}` },
     });
   });
-  await page.goto("/screenplay.html");
+  await page.goto("/screenplay.html?advanced=1");
   const editor = page.getByLabel("参考资料原文");
   await page.getByLabel("参考资料名称（可选）").fill("第一份原文");
   await editor.fill("第一章\n老店开门了。");

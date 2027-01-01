@@ -271,7 +271,7 @@ export function WritingRequirementsPanel({
               {specificationLabel({ ...settings, specification })}
               {specification.medium === "short_drama" &&
                 ` · 单集 ${timingLabel(specification)}`}
-              {` · ${previewSettings.wordsPerUnit} 字/单元`}
+              {` · ${previewSettings.wordsPerUnit} 字/集`}
             </p>
           </div>
           <p className="break-words whitespace-pre-wrap">

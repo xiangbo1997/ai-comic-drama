@@ -97,13 +97,9 @@ export function WritingArtifactEditor({
     (a) => a.kind === kind && a.unitKey === unitKey
   );
   const [text, setText] = useState(artifact?.text ?? "");
-  const [structured, setStructured] = useState(
-    artifact ? JSON.stringify(artifact.content, null, 2) : "{}"
-  );
   const [dirty, setDirty] = useState(false);
   const [savingAction, setSavingAction] = useState<string | null>(null);
   const saving = savingAction !== null;
-  const [advanced, setAdvanced] = useState(false);
   const [candidateOpen, setCandidateOpen] = useState(false);
   const [repairPlan, setRepairPlan] = useState<{
     reviewKey: string;
@@ -156,7 +152,6 @@ export function WritingArtifactEditor({
   useEffect(() => {
     if (!dirtyRef.current) {
       setText(artifact?.text ?? "");
-      setStructured(JSON.stringify(artifact?.content ?? {}, null, 2));
       baseVersion.current = snapshot.version;
     }
   }, [revision, snapshot.version, artifact?.text, artifact?.content]);
@@ -275,23 +270,7 @@ export function WritingArtifactEditor({
     }
   };
   const save = async () => {
-    let content: Record<string, unknown> | undefined;
-    if (advanced) {
-      try {
-        const parsed: unknown = JSON.parse(structured);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-          throw Error();
-        content = parsed as Record<string, unknown>;
-      } catch {
-        onError("结构化内容应为有效 JSON 对象，本地修改仍保留");
-        return;
-      }
-    }
-    await patch(
-      { text, ...(content ? { content } : {}), locked: true },
-      "save",
-      true
-    );
+    await patch({ text, locked: true }, "save", true);
   };
   const pass = !!artifact && hasCurrentReview(artifact);
   const needsParse = hasCurrent && artifact?.projectionStatus === "stale";
@@ -442,13 +421,24 @@ export function WritingArtifactEditor({
   }
   const editorField = (
     <label className="block text-sm">
-      {label}编辑区
+      <span className={compact ? "sr-only" : undefined}>{label}编辑区</span>
       <textarea
         ref={textArea}
         aria-label={`${label}编辑区`}
-        className={`${WRITING_INPUT} mt-2 min-h-72 font-mono leading-7`}
+        className={`${WRITING_INPUT} mt-2 min-h-72 ${compact ? "field-sizing-content resize-none p-4 text-base leading-8" : "font-mono leading-7"}`}
         value={text}
         readOnly={saving}
+        onBlur={() => {
+          // 三步页面里离开正文就保存；版本冲突时留着输入，不自动覆盖。
+          if (
+            compact &&
+            dirty &&
+            !busy &&
+            text.trim() &&
+            editBaseVersion === snapshot.version
+          )
+            void save();
+        }}
         onSelect={announceSelection}
         onMouseUp={announceSelection}
         onKeyUp={announceSelection}
@@ -466,7 +456,7 @@ export function WritingArtifactEditor({
     return (
       <section aria-label={label} className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-medium">剧本正文 · 第 {artifact.version} 版</h2>
+          <h2 className="font-medium">剧本正文</h2>
           {dirty && (
             <WritingActionButton
               className={WRITING_BUTTON}
@@ -477,7 +467,7 @@ export function WritingArtifactEditor({
               }
               onClick={() => void save()}
             >
-              保存并锁定
+              保存正文
             </WritingActionButton>
           )}
         </div>
@@ -492,8 +482,9 @@ export function WritingArtifactEditor({
         {editorField}
         {draftError && <p role="alert">{draftError}</p>}
         <p className="text-muted-foreground text-xs leading-relaxed">
-          {artifact.locked ? "当前稿已锁定。" : "手动保存会锁定当前稿。"}
-          在「高级」里可审核、润色和对比版本。
+          {artifact.locked
+            ? "这集你自己改过，导演不会再自动改。"
+            : "可以直接改，也可以告诉导演怎么改。"}
         </p>
       </section>
     );
@@ -754,28 +745,7 @@ export function WritingArtifactEditor({
                         : `确认并锁定${label}`}
                   </WritingActionButton>
                 )}
-                <button
-                  className={WRITING_BUTTON}
-                  disabled={saving}
-                  onClick={() => setAdvanced(!advanced)}
-                >
-                  {advanced ? "收起结构化编辑" : "结构化内容"}
-                </button>
               </div>
-              {advanced && (
-                <label className="block text-xs">
-                  结构化内容（修改后需重新核对）
-                  <textarea
-                    aria-label={`${label}结构化内容`}
-                    className={`${WRITING_INPUT} mt-2 min-h-64 font-mono text-xs`}
-                    value={structured}
-                    onChange={(e) => {
-                      markDirty();
-                      setStructured(e.target.value);
-                    }}
-                  />
-                </label>
-              )}
             </>
           )}
           {!!artifact.skeletonCandidates?.length && (

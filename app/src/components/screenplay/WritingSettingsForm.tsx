@@ -1,6 +1,6 @@
 "use client";
 
-import { timingLabel } from "@/lib/creation-duration";
+import { VISUAL_STYLES } from "@/lib/screenplay/visual-styles";
 import { useState, type ReactNode } from "react";
 
 import {
@@ -61,12 +61,6 @@ const [shortDramaSpec, filmSpec, adSpec] = WritingSpecificationZ.options;
 const constraintFields = Object.keys(
   STORY_CONSTRAINT_FIELDS
 ) as (keyof typeof STORY_CONSTRAINT_FIELDS)[];
-const visualStyles = [
-  { value: "anime", label: "日漫风格" },
-  { value: "realistic", label: "真人写实" },
-  { value: "3d", label: "3D 动画" },
-  { value: "chinese_anime", label: "国漫风格" },
-];
 
 export const writingRequirementsFieldId = (field: string) =>
   `writing-requirements-${field}`;
@@ -229,14 +223,14 @@ export function WritingSettingsForm({
   };
 
   const sections = [
-    ["specification", "01 项目规格"],
-    ["idea", "02 故事创意"],
-    ["constraints", "03 创作要求"],
+    ["specification", quickStart ? "作品类型和字数" : "01 项目规格"],
+    ["idea", quickStart ? "编剧方向" : "02 故事创意"],
+    ["constraints", quickStart ? "题材标签和限制" : "03 创作要求"],
     ["references", "04 参考资料"],
     ["review", "05 需求审核与确认"],
   ].slice(0, reviewControls ? 5 : 3);
   const [expanded, setExpanded] = useState<string[]>(() =>
-    quickStart ? ["specification", "idea"] : sections.map(([id]) => id)
+    quickStart ? [] : sections.map(([id]) => id)
   );
   const renderSection = (id: string, body: ReactNode) => (
     <details
@@ -256,14 +250,6 @@ export function WritingSettingsForm({
     >
       <summary className="text-primary cursor-pointer p-4 font-medium">
         {sections.find(([key]) => key === id)?.[1]}
-        {quickStart &&
-          id === "specification" &&
-          spec.medium === "short_drama" && (
-            <span className="text-muted-foreground ml-2 text-xs font-normal">
-              {WRITING_TECHNIQUES[value.technique ?? "live_drama"].label} ·{" "}
-              {spec.episodeCount} 集 · 每集 {timingLabel(spec)}
-            </span>
-          )}
       </summary>
       <div className="space-y-4 px-4 pb-4">{body}</div>
     </details>
@@ -274,7 +260,7 @@ export function WritingSettingsForm({
   };
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap justify-between gap-2">
+      {!quickStart && (
         <nav
           aria-label="故事需求区域"
           className="flex flex-wrap gap-x-3 gap-y-2 text-sm"
@@ -300,7 +286,7 @@ export function WritingSettingsForm({
             </a>
           ))}
         </nav>
-      </div>
+      )}
       {renderSection(
         "specification",
         <>
@@ -330,7 +316,7 @@ export function WritingSettingsForm({
             ))}
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            {spec.medium === "short_drama" && (
+            {!quickStart && spec.medium === "short_drama" && (
               <>
                 <NumberField
                   label="全剧集数"
@@ -421,7 +407,7 @@ export function WritingSettingsForm({
               label={
                 spec.medium === "short_drama"
                   ? "单集目标字数"
-                  : "每单元目标字数"
+                  : "每场或每段目标字数"
               }
               value={value.wordsPerUnit}
               min={WritingSettingsZ.shape.wordsPerUnit.minValue!}
@@ -470,58 +456,64 @@ export function WritingSettingsForm({
               )}
             </label>
           )}
-          <label className="block text-sm font-medium">
-            故事梗概
-            <textarea
-              id={writingRequirementsFieldId("requirements")}
-              aria-label="故事需求"
-              aria-describedby={
-                value.requirements.trim() ? undefined : "writing-brief-hint"
-              }
-              placeholder="主角面对什么处境？想达成什么？什么人或力量阻碍了主角？"
-              value={value.requirements}
-              maxLength={20000}
-              disabled={disabled}
-              onChange={(event) => update({ requirements: event.target.value })}
-              className={`${WRITING_INPUT} mt-2 min-h-32 leading-7`}
-            />
-          </label>
-          {!value.requirements.trim() && (
-            <p
-              id="writing-brief-hint"
-              className="text-muted-foreground text-xs"
-            >
-              先写一段故事梗概。受众、人物目标和创作约束可按需补充。
-            </p>
-          )}
-          <details className="border-border rounded-lg border p-3">
-            <summary className="cursor-pointer text-sm font-medium">
-              细化故事创意
-              {filledCreative.length > 0 && (
-                <span className="text-muted-foreground ml-2 text-xs font-normal">
-                  {filledCreative.join("、")}
-                </span>
-              )}
-            </summary>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              {creativeFields.map((key) => (
-                <TextField
-                  key={key}
-                  id={writingRequirementsFieldId(key)}
-                  label={STORY_BRIEF_FIELDS[key]}
-                  multiline
-                  maxLength={2000}
-                  disabled={disabled}
-                  value={value.storyBrief?.[key] ?? ""}
-                  onChange={(field) =>
-                    update({
-                      storyBrief: { ...value.storyBrief, [key]: field },
-                    })
+          {!quickStart && (
+            <>
+              <label className="block text-sm font-medium">
+                故事梗概
+                <textarea
+                  id={writingRequirementsFieldId("requirements")}
+                  aria-label="故事需求"
+                  aria-describedby={
+                    value.requirements.trim() ? undefined : "writing-brief-hint"
                   }
+                  placeholder="主角面对什么处境？想达成什么？什么人或力量阻碍了主角？"
+                  value={value.requirements}
+                  maxLength={20000}
+                  disabled={disabled}
+                  onChange={(event) =>
+                    update({ requirements: event.target.value })
+                  }
+                  className={`${WRITING_INPUT} mt-2 min-h-32 leading-7`}
                 />
-              ))}
-            </div>
-          </details>
+              </label>
+              {!value.requirements.trim() && (
+                <p
+                  id="writing-brief-hint"
+                  className="text-muted-foreground text-xs"
+                >
+                  先写一段故事梗概。受众、人物目标和创作约束可按需补充。
+                </p>
+              )}
+              <details className="border-border rounded-lg border p-3">
+                <summary className="cursor-pointer text-sm font-medium">
+                  细化故事创意
+                  {filledCreative.length > 0 && (
+                    <span className="text-muted-foreground ml-2 text-xs font-normal">
+                      {filledCreative.join("、")}
+                    </span>
+                  )}
+                </summary>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  {creativeFields.map((key) => (
+                    <TextField
+                      key={key}
+                      id={writingRequirementsFieldId(key)}
+                      label={STORY_BRIEF_FIELDS[key]}
+                      multiline
+                      maxLength={2000}
+                      disabled={disabled}
+                      value={value.storyBrief?.[key] ?? ""}
+                      onChange={(field) =>
+                        update({
+                          storyBrief: { ...value.storyBrief, [key]: field },
+                        })
+                      }
+                    />
+                  ))}
+                </div>
+              </details>
+            </>
+          )}
           {ideaActions}
           {analysis && (
             <section
@@ -849,52 +841,58 @@ export function WritingSettingsForm({
         className="border-border rounded-xl border p-4"
       >
         <summary className="cursor-pointer text-sm font-medium">
-          高级生产设置
+          {quickStart ? "作者和写作方法" : "高级生产设置"}
         </summary>
         {productionOpen && (
           <div className="mt-4 space-y-4" aria-label="高级生产设置">
             <div className="grid gap-4 sm:grid-cols-3">
               {!quickStart && modelPicker}
-              <label className="block text-sm">
-                制作视觉风格
-                <select
-                  className={`${WRITING_INPUT} mt-2`}
-                  value={productionValue.style}
-                  disabled={productionDisabled}
-                  onChange={(e) => updateProduction({ style: e.target.value })}
-                >
-                  {!visualStyles.some(
-                    ({ value }) => value === productionValue.style
-                  ) && (
-                    <option value={productionValue.style}>
-                      {productionValue.style}
-                    </option>
-                  )}
-                  {visualStyles.map(({ value, label }) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-sm">
-                画幅
-                <select
-                  className={`${WRITING_INPUT} mt-2`}
-                  value={productionValue.aspectRatio}
-                  disabled={productionDisabled}
-                  onChange={(e) =>
-                    updateProduction({
-                      aspectRatio: e.target
-                        .value as WritingSettings["aspectRatio"],
-                    })
-                  }
-                >
-                  <option value="9:16">9:16 竖屏</option>
-                  <option value="16:9">16:9 横屏</option>
-                  <option value="1:1">1:1 方形</option>
-                </select>
-              </label>
+              {!quickStart && (
+                <>
+                  <label className="block text-sm">
+                    制作视觉风格
+                    <select
+                      className={`${WRITING_INPUT} mt-2`}
+                      value={productionValue.style}
+                      disabled={productionDisabled}
+                      onChange={(e) =>
+                        updateProduction({ style: e.target.value })
+                      }
+                    >
+                      {!VISUAL_STYLES.some(
+                        ({ value }) => value === productionValue.style
+                      ) && (
+                        <option value={productionValue.style}>
+                          {productionValue.style}
+                        </option>
+                      )}
+                      {VISUAL_STYLES.map(({ value, label }) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block text-sm">
+                    画幅
+                    <select
+                      className={`${WRITING_INPUT} mt-2`}
+                      value={productionValue.aspectRatio}
+                      disabled={productionDisabled}
+                      onChange={(e) =>
+                        updateProduction({
+                          aspectRatio: e.target
+                            .value as WritingSettings["aspectRatio"],
+                        })
+                      }
+                    >
+                      <option value="9:16">9:16 竖屏</option>
+                      <option value="16:9">16:9 横屏</option>
+                      <option value="1:1">1:1 方形</option>
+                    </select>
+                  </label>
+                </>
+              )}
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">

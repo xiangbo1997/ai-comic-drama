@@ -21,7 +21,7 @@ for (const width of [375, 1440]) {
       })
     );
     await page.goto("/screenplay.html?mode=list");
-    await expect(page.getByRole("link", { name: "全剧成片" })).toHaveAttribute(
+    await expect(page.getByRole("link", { name: "做成视频" })).toHaveAttribute(
       "href",
       "/screenplays/writing-1/series"
     );

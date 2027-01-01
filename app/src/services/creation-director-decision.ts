@@ -18,6 +18,7 @@ const DecisionZ = z.object({
     "continue_screenplay",
     "rewrite_screenplay",
     "open_screenplay",
+    "page_action",
     "status",
     "confirm_requirements",
     "skeleton",
@@ -47,6 +48,14 @@ const DecisionZ = z.object({
     "clarify",
     "other",
   ]),
+  /** 页面上的功能。名字和参数由 director/tools 的清单校验。 */
+  action: z
+    .object({
+      name: z.string().min(1).max(60),
+      input: z.record(z.string(), z.unknown()).default({}),
+    })
+    .strict()
+    .nullish(),
   confirmBrief: z.literal(true).optional(),
   briefAdvice: z.string().trim().min(1).max(220).optional(),
   wholeEpisode: z.literal(true).optional(),
@@ -320,6 +329,12 @@ export function parseDirectorDecision(
       ],
     };
   if (d.questions?.length) d.questions = [d.questions[0]];
+  if (d.intent === "page_action" && !d.action)
+    return {
+      intent: "clarify",
+      confidence: d.confidence,
+      questions: [{ question: "你想改哪一处，改成什么？", options: [] }],
+    };
   const ask = (question: string, options: string[] = []): DirectorDecision => ({
     intent: "clarify",
     confidence: d.confidence,
@@ -550,6 +565,7 @@ const focusByIntent: Partial<Record<DirectorDecision["intent"], Gate>> = {
   rewrite_screenplay: "G5",
   open_screenplay: "G5",
   status: "G5",
+  page_action: "G5",
   confirm_quote: "G10",
 };
 const stages: Record<Gate, DirectorStage> = {
@@ -601,6 +617,7 @@ export function directorRole(d: DirectorDecision) {
                   "storyboard_revision",
                   "skeleton",
                   "confirm_requirements",
+                  "page_action",
                 ].includes(d.intent)
               ? "mutate"
               : "inspect";
@@ -642,6 +659,8 @@ export function activityFor(d: DirectorDecision) {
     case "status":
     case "open_screenplay":
       return "正在读取已保存的剧本…";
+    case "page_action":
+      return "正在按你说的操作…";
     case "clarify":
       return "正在整理需要你决定的问题…";
     case "compose_canvas":

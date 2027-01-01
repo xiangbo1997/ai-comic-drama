@@ -3,17 +3,19 @@ import type { ScriptEditor } from "@/lib/screenplay/scene-edit";
 import type { WritingSettings } from "@/lib/screenplay/types";
 import { resolveScene, reselect } from "../screenplay/scene-range";
 import { snapshotWritingWorkspace } from "../screenplay/store";
+import { WritingHttpError } from "../screenplay/errors";
 import { creationAgentEnabled } from "@/lib/creation-agent-toggle";
 
 // 浏览时只查询。同一手动作业的第一条消息串行绑定，不更换原工作区的 operationId。
 export async function scriptThread(
   userId: string,
   workspaceId: string,
-  editor?: ScriptEditor
+  editor?: ScriptEditor,
+  create = !!editor
 ) {
   if (!creationAgentEnabled()) throw Error("创作 Agent 已关闭");
   return prisma.$transaction(async (tx) => {
-    if (editor)
+    if (create)
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"script-thread:" + workspaceId},0))`;
     const w = await tx.writingWorkspace.findFirst({
       where: { id: workspaceId, userId, deletedAt: null },
@@ -71,7 +73,7 @@ export async function scriptThread(
         sessionId: input?.sessionId,
       };
     }
-    if (!editor) return;
+    if (!create) return;
     const s = w.settings as unknown as WritingSettings;
     const spec = s.specification;
     const brief = {
@@ -81,7 +83,8 @@ export async function scriptThread(
           ? s.requirements.slice(0, 30000)
           : "请参照当前工作区保存的剧本及需求。" + s.requirements,
       style: s.style?.slice(0, 100) || "沿用原稿",
-      aspectRatio: "9:16",
+      // Agent 创作只做竖屏和横屏，方形按竖屏接。
+      aspectRatio: s.aspectRatio === "16:9" ? "16:9" : "9:16",
       audience: "沿用原稿",
       episodeCount: spec.medium === "short_drama" ? spec.episodeCount : 1,
       seconds: spec.medium === "short_drama" ? spec.targetEpisodeSeconds : 60,
@@ -117,6 +120,14 @@ export async function scriptThread(
     });
     return { thread: task.id, sessionId: undefined };
   });
+}
+
+/** 从剧本页去 Agent 创作。没有会话时建立关联，重复点击回到同一个会话。 */
+export async function openInAgent(userId: string, workspaceId: string) {
+  if (!creationAgentEnabled())
+    throw new WritingHttpError("Agent 创作暂时关闭，请稍后再试");
+  const bound = await scriptThread(userId, workspaceId, undefined, true);
+  return { href: "/creation-agent?project=" + bound!.thread };
 }
 
 export function editorRange(
