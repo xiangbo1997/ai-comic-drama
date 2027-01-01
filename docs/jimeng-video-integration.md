@@ -1,5 +1,7 @@
 # 即梦官方 CLI 视频接入
 
+把整集剧本、资产和分镜导入即梦画布的方案见 [jimeng-canvas-import-design.md](jimeng-canvas-import-design.md)。
+
 2026-12-10。已发布版本 `jimeng-video-cf157d80dc64`。使用官方 `jimeng-novel 1.0.15` 的 `generate-video --no-canvas`，只调用视频模型。官方安装入口：[novel-cli](https://jimeng.jianying.com/novel-cli)，接口来源见[调研记录](research/jimeng-cli-research-2026-12-09.md)。
 
 ## 使用入口
