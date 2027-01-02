@@ -45,7 +45,8 @@ export type VideoBoardReferenceIssue = {
 };
 const hash = assetHash;
 export const videoBoardCardInputHash = (card: VideoBoardCard) => {
-  const { version: _version, ...document } = card;
+  // 只挪了导演台、没改文字时，出片内容没有变。
+  const { version: _version, stage: _stage, ...document } = card;
   return hash(document);
 };
 

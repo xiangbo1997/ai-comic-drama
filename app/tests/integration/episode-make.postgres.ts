@@ -481,6 +481,36 @@ it("在对话里拍视频：查缺图、换衣服、去掉一样、改秒数，�
   expect((await refs()).join()).not.toContain("儿子");
   expect((await cards()).every(({ duration }) => duration === 8)).toBe(true);
 
+  // 站位和镜头也在对话里改，改的就是导演台里那一份。
+  const placed = await run("stage_clip", {
+    clip: 1,
+    shot: 1,
+    who: "母亲",
+    move: "closer",
+    face: "镜头",
+  });
+  expect(placed.text).toContain("母亲");
+  expect(placed.suggestions![0]).toMatchObject({
+    href: expect.stringContaining("tool=stage"),
+  });
+  const filmed = await run("stage_camera", {
+    clip: 1,
+    shot: 1,
+    subject: "母亲",
+    size: "近景",
+    move: "push",
+  });
+  expect(filmed.suggestions![0]).toMatchObject({
+    href: expect.stringContaining("tool=shoot"),
+  });
+  const [set] = await cards();
+  expect(set.stage!.shots[0].move).toBe("push");
+  expect(set.direction!.shots[0].size).toContain("近景");
+  await expect(
+    run("stage_clip", { clip: 1, shot: 1, who: "没有这个人", move: "left" })
+  ).rejects.toThrow("没有这个人");
+  await expect(run("stage_camera", { clip: 1 })).rejects.toThrow("怎么改");
+
   const before = (
     await prisma.user.findUniqueOrThrow({ where: { id: userId } })
   ).credits;

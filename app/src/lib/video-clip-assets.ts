@@ -290,6 +290,26 @@ export function directClip(
   }
 }
 
+/** 导演台改好站位和镜头后写回。作者亲手改过的字先留着，同意重排（overwrite）才换掉。 */
+export function stageClip(
+  card: VideoBoardCard,
+  change: Pick<VideoBoardCard, "direction" | "stage">,
+  overwrite = false
+): { card: VideoBoardCard; kept: boolean } {
+  const own = ownWords(card);
+  const next = { ...card, ...change };
+  if (!card.generationPlan || (own && !overwrite))
+    return { card: next, kept: own };
+  try {
+    return { card: restoreDirectorText(next), kept: false };
+  } catch {
+    return { card: next, kept: false };
+  }
+}
+/** 编排写的文字被作者改过。 */
+export const ownWords = (card: VideoBoardCard) =>
+  !!card.generationPlan && !planned(card);
+
 /** 给这一段里自己传的图改名，句子里的名字一起变。 */
 export function renameClipAsset(
   card: VideoBoardCard,

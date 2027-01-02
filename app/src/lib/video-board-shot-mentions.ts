@@ -63,7 +63,12 @@ export function episodeMentionIssue(card: VideoBoardCard) {
   if (!hasEpisodeMentions(card.prompt)) return;
   const lines = card.prompt.split(/\r?\n/u);
   const shots = card.direction?.shots;
-  if (!shots) {
+  // 整段共用参考图的正文，补了站位和镜头以后还是整段核对。
+  const whole =
+    lines[0].startsWith(segmentLabel) &&
+    !lines.some((line) => line.startsWith(shotLabel)) &&
+    !shots?.some(({ referenceIds }) => referenceIds);
+  if (!shots || whole) {
     if (!sameImages(lines[0], assetLine(card)))
       return "请核对本段资产行的 @ 引用与已选参考图。";
     return;

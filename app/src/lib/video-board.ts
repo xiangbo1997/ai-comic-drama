@@ -1,5 +1,6 @@
 import { museBoardSchema } from "./video-board-muse";
 import { z } from "zod";
+import { directorStageSchema } from "@/lib/director-stage-schema";
 import {
   VIDEO_BOARD_MAX_SHOTS,
   videoBoardDirectionSchema,
@@ -88,6 +89,8 @@ export const videoBoardCardSchema = z
       .strict()
       .optional(),
     version: z.number().int().positive().optional(),
+    // 导演台里人、家具和镜头摆在哪。只用来预演，写回文字后才影响出片。
+    stage: directorStageSchema.optional(),
     // 作者说过这一段不用的素材，自动补图时跳过。
     unusedAssets: z
       .array(

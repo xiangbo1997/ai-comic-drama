@@ -84,12 +84,14 @@ const MORE: [StudioTool | "add", string, string][] = [
   ["jimeng", "即梦画布", "拿到即梦网页去拍，再收回来"],
   ["defaults", "新片段默认设置", "名称、时长、画面比例和模型"],
 ];
-/** 从“这一段拍什么”打开的导演台。at 每点一次加一，才能重复打开。 */
-export type Desk = { name: "blocking" | "camera"; at: number };
+/** 从“这一段拍什么”打开的导演台。 */
 const DESKS = [
-  ["blocking", "站位导演台", "人物和道具站哪、往哪走"],
-  ["camera", "拍摄导演台", "机位、景别和镜头怎么动"],
+  ["stage", "站位导演台", "谁站哪里、朝哪边、镜头从哪拍"],
+  ["shoot", "拍摄导演台", "人怎么走、镜头怎么动，先播一遍看看"],
 ] as const;
+/** 网址里带的导演台。 */
+export const deskTool = (name?: string) =>
+  DESKS.find(([key]) => key === name)?.[0];
 /** 网址里带的功能名，认不出就不展开。 */
 export const studioTool = (name?: string) =>
   MORE.flatMap(([key]) => (key !== "add" && key === name ? [key] : []))[0];
@@ -140,6 +142,8 @@ export function VideoStudio({
   save,
   generate,
   refresh,
+  onDesk,
+  desk,
   tool,
   onTool,
 }: {
@@ -151,7 +155,7 @@ export function VideoStudio({
   active?: VideoBoardCard;
   onActivate: (id: string) => void;
   /** 片段各块内容，连同这一段能不能拍。 */
-  describe: (card: VideoBoardCard, desk?: Desk) => Described;
+  describe: (card: VideoBoardCard) => Described;
   hasModel: boolean;
   saving: string;
   alerts: ReactNode;
@@ -175,6 +179,10 @@ export function VideoStudio({
   /** 正在用的“更多”功能。 */
   tool?: StudioTool;
   onTool: (tool?: StudioTool) => void;
+  /** 打开站位导演台或拍摄导演台。 */
+  onDesk: (mode: "stage" | "shoot") => void;
+  /** 打开着的导演台。 */
+  desk?: ReactNode;
 }) {
   const router = useRouter();
   const client = useQueryClient();
@@ -183,7 +191,6 @@ export function VideoStudio({
   const work = evidence?.workspaceId;
   const episode = evidence?.episode;
   const [more, setMore] = useState(false);
-  const [desk, setDesk] = useState<Desk>();
   const [director, showDirector] = useState(false);
   const [collapsed, collapse] = useState(false);
   const [picks, setPicks] = useState<Record<string, string>>({});
@@ -393,10 +400,6 @@ export function VideoStudio({
       area?.scrollIntoView({ block: "center" });
       area?.focus({ preventScroll: true });
     });
-  const openDesk = (name: Desk["name"]) => {
-    if (details.current) details.current.open = true;
-    setDesk((last) => ({ name, at: (last?.at ?? 0) + 1 }));
-  };
   const openVoice = (id: string) => {
     if (records.current) records.current.open = true;
     const voice = document.getElementById(`voice-${id}`);
@@ -629,7 +632,7 @@ export function VideoStudio({
       action: edit("去剪辑"),
     };
 
-  const parts = active && describe(active, desk);
+  const parts = active && describe(active);
   const attached = parts?.input.compiled?.attachments;
   const sentIds = attached && new Set(attached.map(({ id }) => id));
   const issue = parts?.gate?.conflicts[0] ?? parts?.input.issue;
@@ -643,6 +646,7 @@ export function VideoStudio({
       aria-label="视频画板"
       className={`text-foreground mx-auto max-w-[110rem] space-y-4 px-4 pt-6 pb-44 sm:px-6 lg:pb-8 ${embedded ? "pt-4" : ""}`}
     >
+      {desk}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold">视频</h1>
@@ -1058,9 +1062,9 @@ export function VideoStudio({
                           type="button"
                           title={hint}
                           className={`${button} border-primary/50 inline-flex min-h-11 items-center gap-2`}
-                          onClick={() => openDesk(name)}
+                          onClick={() => onDesk(name)}
                         >
-                          {name === "blocking" ? (
+                          {name === "stage" ? (
                             <Users size={16} aria-hidden />
                           ) : (
                             <Clapperboard size={16} aria-hidden />
