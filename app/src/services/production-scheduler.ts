@@ -10,6 +10,7 @@ import { readAssistantExecution } from "./assistant-execution/store";
 import { runOneDirectorStep } from "./director-run";
 import { advanceGoal, goalsEnabled } from "./director/goal";
 import { wakeDirector } from "./director/runtime";
+import { deliverTakes } from "./director/take-watch";
 
 const log = createLogger("production-scheduler");
 const TICK_MS = 5000;
@@ -308,6 +309,7 @@ export function productionSchedulerTick() {
   runJob("exports", reconcileCreationExports);
   runUntrackedJob("directorRuns", () => runOneDirectorStep());
   if (creationAgentEnabled()) runUntrackedJob("directorRuntime", wakeDirector);
+  if (creationAgentEnabled()) runUntrackedJob("directorTakes", deliverTakes);
   // 拆一集分镜要几分钟，单独领取，不挡住汇报、导出和其他作品的目标。
   if (creationAgentEnabled() && goalsEnabled())
     runUntrackedJob("directorGoals", advanceGoal);

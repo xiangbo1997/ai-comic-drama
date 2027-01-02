@@ -1,5 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { getUserImageConfig } from "@/lib/ai-config";
 import { itemState, variantState } from "@/lib/assets/episode-progress";
 import { prisma } from "@/lib/prisma";
@@ -23,8 +26,15 @@ import {
   readEpisodeAssets,
 } from "@/services/assets/episode-make";
 import { readEpisodeSource } from "@/services/assets/episode-source";
-import { runPageAction } from "@/services/director/tools/registry";
-import { shootConsent } from "@/lib/clip-quote";
+import {
+  runPageAction,
+  runPageActions,
+} from "@/services/director/tools/registry";
+import { REPORT_KIND } from "@/services/director/script-handoff";
+import { deliverTakes } from "@/services/director/take-watch";
+import { clipText } from "@/lib/clip-prompt";
+import { readReviewRequest, shootConsent } from "@/lib/clip-quote";
+import type { CreationReceipt } from "@/lib/creation-conversation";
 import {
   buildTimedEpisode,
   storyboardSource,
@@ -41,6 +51,24 @@ import { readVideoBoardWorkspace } from "@/services/video-board-store";
 import { videoPage } from "@/services/video-page";
 
 const model = vi.hoisted(() => vi.fn());
+const vision = vi.hoisted(() => vi.fn());
+vi.mock("@/services/ai/vision-chat", async (original) => ({
+  ...(await original<typeof import("@/services/ai/vision-chat")>()),
+  visionChat: vision,
+}));
+vi.mock("@/services/assets/derived-media", async (original) => ({
+  ...(await original<typeof import("@/services/assets/derived-media")>()),
+  privateDerivedFilePath: async () => ({ file: clipFile, size: 1 }),
+}));
+const clipFile = join(tmpdir(), `take-${randomUUID()}.mp4`);
+beforeAll(() => {
+  execFileSync(
+    "ffmpeg",
+    `-v error -f lavfi -i testsrc=size=90x160:rate=10:duration=2 -pix_fmt yuv420p -y ${clipFile}`.split(
+      " "
+    )
+  );
+});
 vi.mock("@/services/ai", async (original) => ({
   ...(await original<typeof import("@/services/ai")>()),
   chatCompletion: model,
@@ -533,12 +561,15 @@ it("在对话里拍视频：查缺图、换衣服、去掉一样、改秒数，�
   );
   expect(lower.text).toContain("价钱变了");
   expect(await balance()).toBe(before);
+  const operationId = randomUUID();
+  const conversation = { thread: "t", sessionId: "s", runId: "r" };
   const started = await shootAgreed(
-    context,
+    { ...context, conversation },
     { credits, episode: 1, clips: [1] },
-    randomUUID()
+    operationId
   );
   expect(started.text).toContain("开拍了");
+  expect(started.text).toContain("拍好我会看一遍");
   expect(await balance()).toBe(before - credits);
   const again = await shootAgreed(
     context,
@@ -547,6 +578,124 @@ it("在对话里拍视频：查缺图、换衣服、去掉一样、改秒数，�
   );
   expect(again.text).toContain("没有重复提交");
   expect(await balance()).toBe(before - credits);
+
+  // 拍完、检查完以后，导演自己看一遍，回到对话里说一次。
+  const reports = () =>
+    prisma.generationTask.findMany({
+      where: {
+        AND: [
+          { input: { path: ["kind"], equals: REPORT_KIND } },
+          { input: { path: ["userId"], equals: userId } },
+        ],
+      },
+    });
+  await deliverTakes();
+  expect(await reports()).toHaveLength(0);
+  const [take] = await prisma.$queryRaw<{ id: string }[]>`
+    UPDATE "VideoBoardCandidate" c SET status='COMPLETED',"outputKey"='take.mp4',"contentHash"='hash',"mimeType"='video/mp4',duration=8
+    FROM "VideoBoardGeneration" g WHERE g.id=c."groupId" AND g."projectId"=${projectId} RETURNING c.id`;
+  // 还没自动检查完，再等等。
+  await deliverTakes();
+  expect(await reports()).toHaveLength(0);
+  const report = { duration: 2, issues: [], metrics: {} };
+  await prisma.$executeRaw`INSERT INTO "VideoQualityReview" (id,"userId","projectId",kind,"targetId","operationId","inputHash","contentHash",status,report)
+    VALUES (${randomUUID()},${userId},${projectId},'candidate',${take.id},${randomUUID()},'input','hash','completed',${JSON.stringify(report)}::jsonb)`;
+  vision.mockResolvedValue(
+    JSON.stringify({
+      verdict: "rewrite",
+      good: "光线好看",
+      problem: "碗没端起来",
+      atMs: 900,
+      change: "把端碗改成先端起碗再转身",
+    })
+  );
+  await deliverTakes();
+  await deliverTakes();
+  const [said, ...more] = await reports();
+  expect(more).toHaveLength(0);
+  expect(said.input).toMatchObject({ thread: "t", sessionId: "s" });
+  const { runId, receipt } = said.output as unknown as {
+    runId: string;
+    receipt: CreationReceipt;
+  };
+  expect(runId).toBe("r");
+  expect(receipt.text).toContain("碗没端起来");
+  expect(receipt.text).toContain(`一共 ${credits} 积分，还没有提交`);
+  const notes = receipt.suggestions![0] as { message: string };
+  expect(readReviewRequest(notes.message)).toEqual({
+    apply: true,
+    episode: 1,
+    clips: [1],
+  });
+  // 同一条只看一次。
+  const looks = vision.mock.calls.length;
+  expect((await run("review_clips", { clips: [1] })).text).toContain(
+    "碗没端起来"
+  );
+  expect(vision).toHaveBeenCalledTimes(looks);
+
+  // 按建议改好文字再报价，不扣积分；再点一次不重复改。
+  const wrote = (await cards())[0].prompt;
+  const rewrite = (from: string, to: string) => {
+    model.mockImplementationOnce(async ([, { content }]) =>
+      JSON.parse(content).拍摄说明.replace(from, to)
+    );
+    model.mockResolvedValueOnce('{"done":true,"problem":null}');
+  };
+  const [line] = clipText(wrote)
+    .text.split("\n")
+    .filter((text) => /[一-龥]{4}$/u.test(text.replace(/。$/u, "")))
+    .slice(-1);
+  rewrite(line, `${line}先端起碗再转身。`);
+  const applied = await run("apply_review", { clips: [1] });
+  expect(applied.text).toContain("按建议改好了");
+  expect(applied.text).toContain("还没有提交");
+  expect((await cards())[0].prompt).toContain("先端起碗再转身");
+  const calls = model.mock.calls.length;
+  expect((await run("apply_review", { clips: [1] })).text).toContain(
+    "已经改过"
+  );
+  expect(model).toHaveBeenCalledTimes(calls);
+
+  // 一句话做几件事：改文字、改秒数、报价，报价只算刚改的那一段。
+  rewrite("先端起碗再转身", "先放下碗再转身");
+  const chain = await runPageActions(
+    { userId, workspaceId, message: "" },
+    [
+      {
+        name: "edit_clip_text",
+        input: { episode: 1, clip: 1, change: "改成先放下碗再转身" },
+        say: "第一段改成先放下碗再转身",
+      },
+      { name: "clip_settings", input: { seconds: 6 }, say: "拍 6 秒" },
+      { name: "shoot_clips", input: {}, say: "报个价" },
+    ],
+    true
+  );
+  expect(chain.text).toContain("3 步都做好了");
+  expect(chain.text).toContain("拍 1 段");
+  expect((await cards())[0].duration).toBe(6);
+  // 停在做不成的那一步，前面的留着，后面的不做。
+  const halted = await runPageActions(
+    { userId, workspaceId, message: "" },
+    [
+      { name: "clip_settings", input: { clip: 1, seconds: 7 }, say: "拍 7 秒" },
+      {
+        name: "use_clip_asset",
+        input: { clip: 1, name: "母亲", look: "婚纱" },
+        say: "让母亲穿婚纱",
+      },
+      { name: "shoot_clips", input: {}, say: "报个价" },
+    ],
+    true
+  );
+  expect(halted.text).toContain("停在第 2 步");
+  expect(halted.suggestions!.at(-1)).toMatchObject({
+    message: "接着做：让母亲穿婚纱；报个价",
+  });
+  expect((await cards())[0].duration).toBe(7);
+  expect(await balance()).toBe(before - credits);
+
   await prisma.$executeRaw`UPDATE "VideoBoardCandidate" c SET status='FAILED' FROM "VideoBoardGeneration" g WHERE g.id=c."groupId" AND g."projectId"=${projectId}`;
   expect((await run("use_takes")).text).toContain("都已经放进剪辑");
   expect(
