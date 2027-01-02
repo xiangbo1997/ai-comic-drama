@@ -1,3 +1,4 @@
+import { assetsHref } from "@/lib/assets/library";
 import { framesOf } from "@/lib/storyboard-edit";
 import {
   ASPECT_LABELS,
@@ -303,6 +304,20 @@ export const STORYBOARD_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     input: inputs.open_storyboard_tool,
     run: async (context, input) => {
       const found = await boardOf(context, input.episode);
+      if (input.tool === "assets")
+        return {
+          text: "这一集的清单和每样东西的原文出处在素材页，点下面的按钮。",
+          suggestions: [
+            {
+              label: "看清单",
+              href: assetsHref({
+                work: context.workspaceId,
+                episode: found.episode,
+                tool: "list",
+              }),
+            },
+          ],
+        };
       return {
         text: "在分镜页里打开，点下面的按钮。",
         suggestions: link(found, input.tool),

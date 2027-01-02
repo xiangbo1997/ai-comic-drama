@@ -5,11 +5,15 @@ import {
   type EditPage,
 } from "@/lib/edit-page";
 import { BGM_CATEGORIES, BGM_TRACKS } from "@/lib/bgm-library";
+import { SFX_CATEGORIES, SFX_LIBRARY } from "@/lib/sfx-library";
+import { canEmphasize } from "@/lib/subtitle-segments";
+import type { CreationReceipt } from "@/lib/creation-conversation";
 import { LUT_PRESETS } from "@/lib/color-grade";
 import { prisma } from "@/lib/prisma";
 import { resolveTitleCardsEnabled } from "@/lib/title-cards";
 import { videoBoardHref } from "@/lib/video-page";
 import {
+  MAX_SFX_PER_CLIP,
   videoEditDuration,
   type VideoEditAction,
   type VideoEditClip,
@@ -32,6 +36,7 @@ import { videoPage } from "@/services/video-page";
 import {
   DEFAULT_BACKGROUND_MUSIC,
   DEFAULT_SUBTITLE_STYLE,
+  type SceneSfx,
 } from "@/types/export-style";
 import {
   editActionInputs as inputs,
@@ -111,6 +116,66 @@ function clipAt(cut: Cut, context: PageActionContext, number?: number) {
   const clip = cut.clips[at - 1];
   if (!clip) throw new Error(`${cut.label}的剪辑一共 ${cut.clips.length} 段。`);
   return { clip, at };
+}
+
+/** 按作者说的声音找音效库里的一个，加在这一段上。 */
+async function setSound(
+  cut: Cut,
+  clip: VideoEditClip,
+  { at, sound, offset }: { at: number; sound: string; offset: number }
+): Promise<{ changed: string; suggestions?: CreationReceipt["suggestions"] }> {
+  const change = (next: (mine: SceneSfx[]) => SceneSfx[]) =>
+    saveFilmStyle(cut.userId, cut.projectId, ({ sfx = [] }) => ({
+      sfx: [
+        ...sfx.filter(({ sceneId }) => sceneId !== clip.sceneId),
+        ...next(sfx.filter(({ sceneId }) => sceneId === clip.sceneId)),
+      ],
+    }));
+  if (sound === "none") {
+    await change(() => []);
+    return { changed: "去掉音效" };
+  }
+  const exact = SFX_LIBRARY.filter(({ label }) => label === sound);
+  const near = SFX_LIBRARY.filter(({ label }) => label.includes(sound));
+  const group = SFX_CATEGORIES.find(({ label }) =>
+    label
+      .split(" / ")
+      .some((name) => name.includes(sound) || sound.includes(name))
+  );
+  const found = exact.length
+    ? exact
+    : near.length
+      ? near
+      : SFX_LIBRARY.filter(({ category }) => category === group?.id);
+  const number = `第 ${cut.episode} 集剪辑里的第 ${at} 段`;
+  if (found.length !== 1)
+    return {
+      changed: found.length
+        ? "音效有几个都像，要哪一个？"
+        : `音效库里没有“${sound}”。现有的有${SFX_CATEGORIES.map(({ label }) => label.replaceAll(" / ", "、")).join("、")}。`,
+      suggestions: found.length
+        ? found.slice(0, 4).map(({ label }) => ({
+            label,
+            message: `${number}${offset ? `第 ${offset} 秒` : ""}加音效“${label}”`,
+          }))
+        : [look(cut, "自己去听着选", { clip: at })],
+    };
+  const length = videoEditDuration(clip);
+  if (offset >= length)
+    throw new Error(
+      `第 ${at} 段只有 ${length.toFixed(1)} 秒，放不到第 ${offset} 秒。`
+    );
+  await change((mine) => {
+    if (mine.length >= MAX_SFX_PER_CLIP)
+      throw new Error(
+        `第 ${at} 段已经有 ${MAX_SFX_PER_CLIP} 个音效了，再多听不清台词。先说“不要音效”，再加新的。`
+      );
+    return [
+      ...mine,
+      { sceneId: clip.sceneId, sfxId: found[0].id, offsetSec: offset },
+    ];
+  });
+  return { changed: `第 ${offset} 秒加上“${found[0].label}”` };
 }
 
 const ENABLE = { on: true, off: false } as const;
@@ -219,8 +284,8 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     },
   }),
   edit_clip: pageAction({
-    when: "作者要改剪辑里某一段时用：掐掉开头或结尾几秒、放快放慢、改这一段的字幕文字、不显示字幕、加滤镜、换顺序、复制、去掉。只改字幕显示的字，不改台词的声音。",
-    needs: `${episodeNeed}；${cutNeed}；cutStart 开头一共掐掉几秒；cutEnd 结尾一共掐掉几秒；speed 放几倍快，1 是正常；subtitle 改成的字幕，要去掉字幕就填空文字；filter 为 none 不加、bw 黑白、vivid 鲜艳、sepia 棕褐、cold 冷色、warm 暖色、vignette 暗角、blur 模糊、oldfilm 老电影、sharpen 锐化、vintage 复古、tealorange 青橙或 dreampurple 梦幻紫；moveTo 放到第几个；copy 要复制时填 true；remove 要从剪辑里去掉时填 true`,
+    when: "作者要改剪辑里某一段时用：掐掉开头或结尾几秒、放快放慢、改这一段的字幕文字、不显示字幕、加滤镜、加音效、把台词做成花字、换顺序、复制、去掉。只改字幕显示的字，不改台词的声音。",
+    needs: `${episodeNeed}；${cutNeed}；cutStart 开头一共掐掉几秒；cutEnd 结尾一共掐掉几秒；speed 放几倍快，1 是正常；subtitle 改成的字幕，要去掉字幕就填空文字；filter 为 none 不加、bw 黑白、vivid 鲜艳、sepia 棕褐、cold 冷色、warm 暖色、vignette 暗角、blur 模糊、oldfilm 老电影、sharpen 锐化、vintage 复古、tealorange 青橙或 dreampurple 梦幻紫；sound 音效，填作者说的声音，比如“玻璃碎”“心跳”“鼓掌”，不要音效填 none；soundAt 音效在这一段第几秒响，没说就不填；bigWords 台词做成花字填 true，不做填 false；moveTo 放到第几个；copy 要复制时填 true；remove 要从剪辑里去掉时填 true`,
     cost: "不花积分",
     input: inputs.edit_clip,
     run: async (context, input) => {
@@ -334,6 +399,40 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
           version
         );
         changes.push(`挪到第 ${position} 个`);
+      }
+      if (input.sound) {
+        const { changed, suggestions } = await setSound(cut, clip, {
+          at,
+          sound: input.sound,
+          offset: input.soundAt ?? 0,
+        });
+        if (suggestions)
+          return {
+            text: `${changes.length ? `第 ${at} 段别的改好了：${changes.join("，")}。` : ""}${changed}`,
+            suggestions,
+          };
+        changes.push(changed);
+      }
+      if (input.bigWords !== undefined) {
+        if (
+          input.bigWords &&
+          !canEmphasize({
+            ...clip,
+            ...(input.subtitle !== undefined && {
+              subtitleText: input.subtitle,
+            }),
+          })
+        )
+          throw new Error(`第 ${at} 段没有台词，做不了花字。`);
+        await saveFilmStyle(context.userId, cut.projectId, (current) => {
+          const rest = (current.emphasis ?? []).filter(
+            (id) => id !== clip.sceneId
+          );
+          return {
+            emphasis: input.bigWords ? [...rest, clip.sceneId] : rest,
+          };
+        });
+        changes.push(input.bigWords ? "台词做成花字" : "不做花字了");
       }
       if (!changes.length)
         return {
@@ -498,7 +597,7 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
   }),
   export_film: pageAction({
     when: "作者要把某集导出、合成成片时用。先自动检查，没问题直接合成；有问题会列出来，作者说就这样导出时 anyway 填 true。",
-    needs: `${episodeNeed}；quality 为 1080p、720p 或 480p，没说就不填；subtitles 不要字幕时填 false；anyway 作者看过问题仍要导出时填 true`,
+    needs: `${episodeNeed}；quality 为 1080p、720p 或 480p，没说就不填；subtitles 不要字幕时填 false；audio 不要声音时填 false；format 为 mp4 或 webm，没说就不填；anyway 作者看过问题仍要导出时填 true`,
     cost: "不花积分",
     input: inputs.export_film,
     run: async (context, input) => {
@@ -551,6 +650,8 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         async () => ({
           quality,
           ...(input.subtitles === false && { includeSubtitles: false }),
+          ...(input.audio === false && { includeAudio: false }),
+          ...(input.format && { format: input.format }),
           videoEditVersion: cut.version,
           videoEditScope: "timeline",
         })
@@ -562,7 +663,7 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         throw new Error(error || "没有提交成，请再试一次。");
       }
       return {
-        text: `${label}开始合成了，${clips.length} 段，一共 ${total(clips)} 秒，${quality}。一般几分钟，关掉页面也会接着做。`,
+        text: `${label}开始合成了，${clips.length} 段，一共 ${total(clips)} 秒，${quality}${input.format === "webm" ? "，WebM 格式" : ""}${input.audio === false ? "，不带声音" : ""}。一般几分钟，关掉页面也会接着做。`,
         suggestions: [
           look(cut, "看合成到哪了"),
           { label: "好了没有", message: `第 ${episode} 集成片合成好了吗` },
@@ -612,8 +713,8 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     },
   }),
   open_edit_tool: pageAction({
-    when: "作者要自己传视频来剪、用自己的音乐、加贴图、加水印、做封面、填许可证号、导出到剪映、下载交付资料、做制作证明视频、看以前的成片，或者听声音写字幕时用，只给入口。",
-    needs: `${episodeNeed}；tool 为 page 剪辑页、upload 传视频、bgm 配乐、stickers 贴图、watermark 水印、cover 封面、disclosure AI 标识和编号、draft 剪映草稿、delivery 交付资料和制作证明或 exports 以前的成片`,
+    when: "作者要自己传视频来剪、用自己的音乐、加贴图、加水印、做封面、填许可证号、导出到剪映、下载交付资料、做制作证明视频、看以前的成片、自己填播放数据，或者听声音写字幕时用，只给入口。",
+    needs: `${episodeNeed}；tool 为 page 剪辑页、upload 传视频、bgm 配乐、stickers 贴图、watermark 水印、cover 封面、disclosure AI 标识和编号、draft 剪映草稿、delivery 交付资料和制作证明、exports 以前的成片或 data 播放数据`,
     cost: "不花积分",
     readOnly: true,
     input: inputs.open_edit_tool,
