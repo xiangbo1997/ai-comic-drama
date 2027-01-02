@@ -897,6 +897,56 @@ it("导演补写仅限本版、完整审读、有可定位原句的虚构情节�
     matched: [quote],
     actionable: true,
   });
+  const beats = currentOneUnit().artifacts.find((a) => a.kind === "beats")!;
+  const crossQuote = "妹妹把表交还给姐姐。";
+  beats.text = crossQuote;
+  beats.revisionNumber = 1;
+  beats.review = {
+    ...beats.review!,
+    id: "review-1",
+    action: "review",
+    status: "needs_review",
+    quality: {
+      protocol: 2,
+      version: 1,
+      revisionId: beats.revisionId,
+      nextStage: "repair_required",
+      chains: [],
+      coveredEpisodes: [1, 2],
+      repairOrder: [],
+      counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+      keyIssueIds: [],
+    },
+    readManifest: [
+      { id: beats.revisionId, hash: beats.contentHash, scope: "full" },
+    ],
+    issues: [
+      {
+        status: "INSUFFICIENT_EVIDENCE",
+        priority: "P1",
+        dimensionKey: "continuity",
+        crossEpisode: true,
+        episodes: [1, 2],
+        repairEpisodes: [1],
+        location: "第 1 集交接",
+        severity: "suggestion",
+        message: "下一集直接使用这件道具",
+        proposedChange: "补上当前集交接动作",
+        acceptance: "下一集能看出道具来源",
+        evidence: crossQuote,
+        citations: [
+          { revisionId: beats.revisionId, episode: 1, quote: crossQuote },
+          { revisionId: "beats-e2", episode: 2, quote: "姐姐拿起旧表。" },
+        ],
+      },
+    ],
+  };
+  const { units } = currentOneUnit();
+  units.push({ ...units[0], key: "e2", order: 2 });
+  expect(directorDraftIssues(beats, beats.review, units)[0]).toMatchObject({
+    dimensionKey: "continuity",
+    actionable: true,
+  });
   for (const props of [
     { locked: true },
     { confirmed: true },

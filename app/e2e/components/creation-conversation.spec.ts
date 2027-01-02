@@ -4057,3 +4057,104 @@ for (const width of [375, 1440])
       "/video-edit/p1?tool=data"
     );
   });
+
+for (const width of [375, 1440])
+  test(
+    width + "px 跨集衔接只提交本集改稿，刷新后显示复审",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      const request = {
+        action: "fix" as const,
+        runId: "run",
+        workspaceId: "ws",
+        version: 12,
+        revisionId: "beats-1",
+        reviewId: "review-1",
+      };
+      const label = "按建议改第 1 集节拍并继续";
+      const data: CreationConversation = {
+        nodes: [],
+        projects: [],
+        run: null,
+        turns: [
+          {
+            status: "ready",
+            message: "进展如何",
+            id: "turn",
+            receipt: { text: "请核对道具交接。" },
+          },
+        ],
+        writingNotice: {
+          title: "节拍待核对",
+          text: "请补上姐姐递表的动作。",
+          options: [
+            {
+              label,
+              hint: "只改这一集，保留原稿。改稿和复审各用 1 次文字调用，通过后接着写。",
+              request,
+            },
+          ],
+        },
+      };
+      const posts: unknown[] = [];
+      let submit!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        submit = resolve;
+      });
+      await page.route(
+        "**/api/creation-agent/conversation**",
+        async (route) => {
+          if (route.request().method() !== "POST")
+            return route.fulfill({ json: data });
+          const input = route.request().postDataJSON();
+          posts.push(input.writingRequest);
+          await wait;
+          data.turns.push({
+            id: input.requestId,
+            status: "ready",
+            message: input.message,
+            receipt: { text: "已保存新节拍。" },
+          });
+          data.writingNotice = {
+            title: "复审第 1 集节拍",
+            running: true,
+            text: "正在核对交接动作。",
+          };
+          return route.fulfill({ status: 202, json: { id: input.requestId } });
+        }
+      );
+      await page.goto("/creation-conversation.html");
+      const panel = page.getByRole("region", { name: "剧本进度与选择" });
+      const fix = panel.getByRole("button", { name: label });
+      await expect(fix).toBeEnabled();
+      await expect(panel).toContainText("补上姐姐递表");
+      await fix.click();
+      await expect(
+        panel.getByRole("button", { name: "正在提交修改…" })
+      ).toBeDisabled();
+      submit();
+      await expect(panel).toContainText("复审第 1 集节拍");
+      await page.reload();
+      await expect(panel).toContainText("复审第 1 集节拍");
+      await expect(fix).toHaveCount(0);
+      data.writingNotice = {
+        title: "节拍待核对",
+        text: "两集都要改，请核对交接动作。",
+        options: [
+          {
+            label: "打开剧本核对",
+            hint: "请在审核详情核对涉及各集的衔接，修改当前稿后再审核。",
+            href: "/screenplays/ws?stage=plan",
+          },
+        ],
+      };
+      await page.reload();
+      const check = panel.getByRole("link", { name: "打开剧本核对" });
+      await expect(check).toBeVisible();
+      await expect(check).toHaveAttribute("href", "/screenplays/ws?stage=plan");
+      await expect(panel).toContainText("两集都要改");
+      await expect(fix).toHaveCount(0);
+      await expect(panel.getByText("重新审核并继续")).toHaveCount(0);
+      expect(posts).toEqual([request]);
+    }
+  );

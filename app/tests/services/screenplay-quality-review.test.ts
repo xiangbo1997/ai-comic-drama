@@ -1,6 +1,12 @@
+import {
+  keptOriginalReview,
+  reminderReview,
+} from "@/services/screenplay/kept-draft";
 import { describe, expect, it } from "vitest";
 import {
   SCRIPT_RECHECK_LABEL,
+  directorDraftIssues,
+  defaultWritingSettings,
   STORY_DOCTOR_DIMENSIONS,
 } from "@/lib/screenplay/contracts";
 import {
@@ -141,6 +147,58 @@ function scriptSupplement(
   };
   return { ...script, review };
 }
+
+it.each(
+  [[1], [1, 2], [], undefined].map((repairEpisodes) => ({ repairEpisodes }))
+)(
+  "跨集缺引文保留审核结论，按实际修订集数判断能否补写 $repairEpisodes",
+  ({ repairEpisodes }) => {
+    const script = scriptSupplement((r) => {
+      r.issues.push({
+        dimensionKey: "continuity",
+        priority: "P1",
+        status: "FIX_REQUIRED",
+        location: "门口",
+        episodes: [1, 2],
+        repairEpisodes,
+        evidence: [{ revisionId: "draft-1", episode: 1, quote }],
+        message: "下一集的钥匙来源缺一环",
+        why: "没有交接",
+        impact: "人物行动缺依据",
+        proposedChange: "补上递钥匙",
+        crossEpisode: true,
+        acceptance: "接手的人下一集可开门",
+        comparison: { before: quote, after: "林秀兰把备用钥匙交给女儿。" },
+      });
+    });
+    const units = [1, 2].map((order) => ({
+      id: "unit" + order,
+      key: "e" + order,
+      order,
+      title: "",
+      unitType: "episode" as const,
+      parentKey: null,
+      summary: "",
+    }));
+    const draft = {
+      units,
+      settings: defaultWritingSettings(),
+      artifacts: [script],
+    };
+    const issue = script.review.issues.find((i) => i.crossEpisode);
+    expect(issue).toMatchObject({
+      status: "INSUFFICIENT_EVIDENCE",
+      severity: "suggestion",
+      repairEpisodes: repairEpisodes ?? [],
+    });
+    expect(directorDraftIssues(script, script.review, units)).toHaveLength(
+      repairEpisodes?.length === 1 ? 1 : 0
+    );
+    expect(finishScriptSupplement(script, [1])).toBe(script.review);
+    expect(keptOriginalReview(draft, script)).toBeUndefined();
+    expect(reminderReview(draft, script)).toBeUndefined();
+  }
+);
 
 describe("正文补评", () => {
   const clear = {

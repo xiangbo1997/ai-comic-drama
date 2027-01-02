@@ -36,6 +36,7 @@ import type {
   WritingRunScope,
   WritingSnapshot,
   WritingSpecification,
+  WritingIssue,
 } from "./types";
 
 export const SCRIPT_RECHECK_LABEL = "前次修订与必保设定";
@@ -1263,7 +1264,61 @@ const directorCreativeDimensions = new Set([
   "causality",
   "emotion",
   "completeness",
+  "continuity",
 ]);
+
+export const crossEpisodeIssue = (issue: WritingIssue) =>
+  !!issue.crossEpisode || (issue.episodes?.length ?? 0) > 1;
+
+export const blockingCrossEpisodeIssue = (issue: WritingIssue) =>
+  crossEpisodeIssue(issue) &&
+  !issue.followUp &&
+  issue.status !== "VERIFY_REQUIRED" &&
+  (issue.priority === "P0" || issue.priority === "P1");
+
+// 引文所在集和实际修订范围必须分别核对。旧报告没有 repairEpisodes，
+// 仅接受唯一一条本集引文和与之对应的明确替换，不能靠涉及集数猜要改哪一集。
+function localDirectorRepair(
+  target: WritingArtifactSnapshot,
+  issue: WritingIssue,
+  episode: number,
+  units: WritingSnapshot["units"]
+) {
+  const { episodes, repairEpisodes, comparison } = issue;
+  if (
+    !blockingCrossEpisodeIssue(issue) ||
+    !episodes?.includes(episode) ||
+    new Set(episodes).size < 2 ||
+    !episodes.every((n) =>
+      units.some((u) => u.unitType === "episode" && u.order === n)
+    ) ||
+    (issue.status !== "INSUFFICIENT_EVIDENCE" &&
+      issue.status !== "FIX_REQUIRED") ||
+    (issue.repair && issue.repair !== "automatic") ||
+    !directorCreativeDimensions.has(issue.dimensionKey ?? "") ||
+    !issue.proposedChange.trim() ||
+    !issue.acceptance?.trim()
+  )
+    return false;
+  const citations = issue.citations?.filter(
+    (c) => c.revisionId === target.revisionId
+  );
+  if (
+    !citations?.length ||
+    !citations.every(
+      (c) => c.episode === episode && uniqueRepairMatch(target.text, c.quote)
+    )
+  )
+    return false;
+  if (repairEpisodes !== undefined)
+    return repairEpisodes.length === 1 && repairEpisodes[0] === episode;
+  return (
+    issue.citations?.length === 1 &&
+    comparison?.before === citations[0].quote &&
+    !!comparison.after.trim() &&
+    comparison.after.trim() !== comparison.before.trim()
+  );
+}
 
 /**
  * 结构阶段的节奏意见有时没有一个可逐字引用的句子，但审核已经给出
@@ -1313,7 +1368,8 @@ function isEvidenceBackedCreativeSuggestion(
 // 不能据此认定原情节已经成立，也不替作者决定事实、金额、权属或创作方向。
 export function directorDraftIssues(
   target: WritingArtifactSnapshot | null | undefined,
-  review = target?.review
+  review = target?.review,
+  units: WritingSnapshot["units"] = []
 ) {
   if (
     !target ||
@@ -1344,6 +1400,35 @@ export function directorDraftIssues(
     )
   )
     return [];
+  const cross = review.issues.filter(
+    (i) => crossEpisodeIssue(i) && !i.followUp && i.status !== "VERIFY_REQUIRED"
+  );
+  if (cross.length) {
+    const episode = units.find(
+      (u) => u.key === target.unitKey && u.unitType === "episode"
+    )?.order;
+    if (
+      !episode ||
+      !["outline", "beats", "script"].includes(target.kind) ||
+      !review.id ||
+      review.action !== "review" ||
+      review.editorialReviewer ||
+      target.evidencePending ||
+      review.readthroughPending?.length ||
+      review.quality.version !== target.revisionNumber ||
+      !review.quality.coveredEpisodes.includes(episode) ||
+      review.issues.some(
+        (i) =>
+          i.repair === "author" ||
+          (!i.followUp &&
+            i.status === "FIX_REQUIRED" &&
+            i.episodes?.length &&
+            !i.episodes.includes(episode))
+      ) ||
+      !cross.every((i) => localDirectorRepair(target, i, episode, units))
+    )
+      return [];
+  }
   const issues = writingRevisionIssues(target, review)
     .filter(
       (i) =>
@@ -1354,6 +1439,7 @@ export function directorDraftIssues(
         (i.actionable ||
           isEvidenceBackedCreativeSuggestion(target, i) ||
           isStructuredRhythmRepair(target, i) ||
+          crossEpisodeIssue(i) ||
           (i.status === "INSUFFICIENT_EVIDENCE" &&
             directorCreativeDimensions.has(i.dimensionKey ?? "")))
     )
@@ -1364,7 +1450,8 @@ export function directorDraftIssues(
       actionable:
         issue.actionable ||
         isEvidenceBackedCreativeSuggestion(target, issue) ||
-        isStructuredRhythmRepair(target, issue),
+        isStructuredRhythmRepair(target, issue) ||
+        crossEpisodeIssue(issue),
     }));
   if (
     !issues.length ||
@@ -1374,7 +1461,6 @@ export function directorDraftIssues(
     issues.some(
       (i) =>
         i.repair === "author" ||
-        i.crossEpisode ||
         !i.proposedChange.trim() ||
         !(
           i.actionable ||
@@ -1388,6 +1474,7 @@ export function directorDraftIssues(
     ) ||
     !issues.some(
       (i) =>
+        crossEpisodeIssue(i) ||
         i.status === "INSUFFICIENT_EVIDENCE" ||
         ((target.automaticRevisionDepth ?? 0) === 2 &&
           directorCreativeDimensions.has(i.dimensionKey ?? "") &&
@@ -1439,7 +1526,7 @@ export function writingReviewCanContinue(
   return review.issues.every((issue) => {
     if (
       issue.repair === "author" ||
-      issue.crossEpisode ||
+      crossEpisodeIssue(issue) ||
       (issue.status === "FIX_REQUIRED" && !isMinorWritingIssue(issue)) ||
       (issue.source === "validation" &&
         !issue.followUp &&
@@ -1728,9 +1815,15 @@ export function nextWritingStep(
       repair &&
       repair.revisionId === a.revisionId &&
       repair.reviewId === a.review.id &&
-      directorDraftIssues(a).length
+      directorDraftIssues(a, a.review, snapshot.units).length
     )
       return { action: "revise", artifactKind: kind, unitKey: key };
+    // 跨集修改不能退回普通自动修订，绕过本集范围和授权校验。
+    if (
+      a.unitKey !== "global" &&
+      a.review.issues.some(blockingCrossEpisodeIssue)
+    )
+      return null;
     const supplement = snapshot.directorScriptSupplement;
     if (
       kind === "script" &&

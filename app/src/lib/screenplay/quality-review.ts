@@ -85,6 +85,7 @@ export const QualityReviewOutputZ = z.object({
         location: text,
         requirementField: WritingRequirementsSuggestionFieldZ.optional(),
         episodes: z.array(episode).max(100),
+        repairEpisodes: z.array(episode).max(100).optional(),
         evidence: citations,
         message: text,
         why: text,

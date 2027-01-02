@@ -679,6 +679,18 @@ async function writeDirectorTool(
       )
     : draft;
   const step = nextWritingStep(writingWorkflowSnapshot(current));
+  if (
+    step?.action === "revise" &&
+    current.directorDraftRepair &&
+    options.episode !== undefined &&
+    step.unitKey !== "global" &&
+    current.units.find((u) => u.key === step.unitKey)?.order !== options.episode
+  )
+    return {
+      ...base,
+      status: "blocked",
+      failure: "指定集数与当前待修订的稿件不一致，请核对分集。",
+    };
   if (!step)
     return {
       ...base,

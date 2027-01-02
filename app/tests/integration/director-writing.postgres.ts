@@ -39,11 +39,14 @@ import {
 } from "@/services/screenplay/generation";
 import { directorStructureEvidence } from "@/services/screenplay/quality-review";
 import {
+  pausedWritingRepair,
+  writingContinuation,
   readCreationConversation,
   recordBriefDisplay,
   submitCreationTurn,
 } from "@/services/creation-conversation";
 import {
+  startWritingJob,
   pauseWritingWorkspace,
   readWritingWorkspace,
   buildWritingGenerationContext,
@@ -210,6 +213,14 @@ async function drain(
         summary: "姐妹和好",
       },
     ];
+    const spec = draft.settings.specification;
+    if (spec.medium === "short_drama" && spec.episodeCount === 2)
+      units.push({
+        ...units[0],
+        key: "episode-2",
+        order: 2,
+        title: "归还旧表",
+      });
     const weak =
       repair &&
       !steps.includes("revise:script") &&
@@ -640,8 +651,8 @@ const readNote = {
     fix: "推门前让她停半拍再抬头。",
   },
 };
-async function showBrief() {
-  const project = await setup();
+async function showBrief(episodeCount = 1) {
+  const project = await setup(false, episodeCount);
   classify.mockResolvedValueOnce(tool).mockResolvedValueOnce(finish);
   await project.send({ message: "写完这集" });
   const view = await project.read();
@@ -2204,8 +2215,12 @@ it.each(["第二次正常", "两次都截断", "额度不够重试"] as const)(
 
 describe("A-184 A-185 A-186 改稿比不出更好", () => {
   const hold = "两次比较未能确认改稿更好，已保留原稿。可打开历史核对改动。";
-  async function heldAt(kind: "plan" | "outline" | "beats" | "script") {
-    const c = await showBrief();
+  async function reviewAt(
+    kind: "plan" | "outline" | "beats" | "script",
+    crossEpisode = false,
+    legacy = false
+  ) {
+    const c = await showBrief(crossEpisode ? 2 : 1);
     const { userId, state } = c;
     await c.send({
       message: writingRequestMessages.confirm_brief,
@@ -2220,16 +2235,37 @@ describe("A-184 A-185 A-186 改稿比不出更好", () => {
     );
     const draft = (await state()).artifacts.find((a) => a.kind === kind)!;
     const job = (await claimWritingJob(userId))!;
+    // 旧版会话当时没有自动续写标记。用相同报告复现尚未排队的旧稿。
+    if (legacy)
+      await prisma.writingJob.update({
+        where: { id: job.id },
+        data: {
+          snapshot: {
+            ...(job.snapshot as Record<string, string>),
+            directorContinuation: false,
+          },
+        },
+      });
     const quote = kind === "plan" ? "姐妹和好" : "妹妹转动发条";
     const issue = {
-      dimensionKey: "causality",
+      dimensionKey: crossEpisode ? "continuity" : "causality",
+      crossEpisode,
       status: "INSUFFICIENT_EVIDENCE" as const,
       severity: "suggestion" as const,
       priority: "P1" as const,
       location: "第1集交接",
       message: "接受旧表缺少动机",
-      proposedChange: "补一个前置动作",
-      episodes: [1],
+      proposedChange: crossEpisode ? "让姐姐把表递给妹妹" : "补一个前置动作",
+      episodes: crossEpisode ? [1, 2] : [1],
+      ...(crossEpisode &&
+        (legacy
+          ? {
+              comparison: {
+                before: quote,
+                after: "姐姐递过旧表，妹妹转动发条",
+              },
+            }
+          : { repairEpisodes: [1] })),
       acceptance: "可以看出原因",
       why: "缺少铺垫",
       evidence: quote,
@@ -2263,6 +2299,160 @@ describe("A-184 A-185 A-186 改稿比不出更好", () => {
         },
       },
     });
+    return { ...c, draft };
+  }
+
+  it.each(["自动", "点击", "口语"])(
+    "跨集缺证只改本集并独立复审，随后接着写正文（%s）",
+    async (way) => {
+      const { userId, state, read, send, thread, draft } = await reviewAt(
+        "beats",
+        true,
+        way !== "自动"
+      );
+      const before = await state();
+      expect(before.units).toHaveLength(2);
+      const report = before.artifacts.find((a) => a.id === draft.id)!.review!;
+      const message =
+        "按意见把交接补上，姐姐说‘你来上弦’，把表放进妹妹手里。再接着写完。";
+      if (way !== "自动") {
+        const view = await read();
+        const request = view.writingNotice?.options?.[0]?.request;
+        expect(before.activeJob).toBeNull();
+        expect(request).toMatchObject({
+          action: "fix",
+          revisionId: draft.revisionId,
+        });
+        expect(
+          await pausedWritingRepair(userId, view.run!, {
+            ...before,
+            status: "paused",
+          })
+        ).toBeUndefined();
+        expect(
+          await writingContinuation(userId, view.run!, before, { thread })
+        ).toBeTypeOf("function");
+        expect(
+          await writingContinuation(
+            userId,
+            view.run!,
+            before,
+            { thread },
+            { instruction: "只改第二集", advice: "补上交接" },
+            2
+          )
+        ).toBeUndefined();
+        await expect(
+          startWritingJob(userId, before.id, {
+            action: "revise",
+            artifactKind: "beats",
+            unitKey: draft.unitKey,
+            expectedVersion: before.version,
+            auto: true,
+            directorContinuation: true,
+            revisionInstruction: "改写全剧",
+            idempotencyKey: "wrong-instruction",
+          })
+        ).rejects.toThrow("本集修改建议已变化");
+        expect((await state()).budgetUsed).toBe(before.budgetUsed);
+        if (way === "点击") {
+          await send({
+            message: writingRequestMessages.fix,
+            writingRequest: request,
+          });
+        } else {
+          judge.mockResolvedValueOnce(
+            JSON.stringify({
+              mode: "execute",
+              scope: "writing",
+              episode: 1,
+              revisionAdvice: "补上姐姐递表的动作",
+              doneWhen: "改好节拍再写完",
+            })
+          );
+          classify.mockResolvedValueOnce(
+            JSON.stringify({ intent: "continue_screenplay", confidence: 0.99 })
+          );
+          await send({ message });
+        }
+      } else {
+        expect(before.activeJob).toMatchObject({
+          action: "revise",
+          targetRevisionId: draft.revisionId,
+        });
+      }
+      const job = (await claimWritingJob(userId))!;
+      expect(job).toMatchObject({
+        action: "revise",
+        artifactKind: "beats",
+        unitKey: draft.unitKey,
+        targetRevisionId: draft.revisionId,
+      });
+      const info = readWritingRevisionJob(job.snapshot);
+      expect(info.directorDraftRepair).toBe("revise");
+      if (way === "口语")
+        expect(info.directorGuidance?.instruction).toBe(message);
+      expect(job.snapshot).toMatchObject({ baseReviewId: report.id });
+      const context = await buildWritingGenerationContext(
+        prisma,
+        userId,
+        before.id,
+        "revise",
+        "beats",
+        draft.unitKey
+      );
+      context.directorDraftRepair = info.directorDraftRepair;
+      context.directorGuidance = info.directorGuidance;
+      const prepared = preflightWritingGeneration(context);
+      expect(prepared.built.payload.revisionIssues).toMatchObject([
+        {
+          matched: ["妹妹转动发条"],
+          actionable: true,
+          proposedChange: "让姐姐把表递给妹妹",
+          acceptance: "可以看出原因",
+        },
+      ]);
+      if (way === "口语")
+        expect(prepared.built.payload.directorGuidance?.instruction).toBe(
+          message
+        );
+      await commitWritingResult(job.id, job.leaseToken!, job.fence, {
+        text: draft.text.replace("妹妹转动发条", "姐姐递过旧表，妹妹转动发条"),
+        content: { ...draft.content, action: "姐姐递过旧表，妹妹转动发条" },
+      });
+      const after = await state();
+      const saved = after.artifacts.find((a) => a.id === draft.id)!;
+      expect(saved.revisionId).not.toBe(draft.revisionId);
+      expect(saved.text).toContain("姐姐递过旧表");
+      expect(after.activeJob).toMatchObject({
+        action: "review",
+        targetRevisionId: saved.revisionId,
+      });
+      expect(
+        await prisma.writingReview.count({
+          where: { id: report.id, revisionId: draft.revisionId },
+        })
+      ).toBe(1);
+      await drain(userId, state, undefined, false, "beforeScript");
+      const continued = await state();
+      expect(continued.activeJob).toMatchObject({
+        action: "script",
+        unitKey: draft.unitKey,
+      });
+      expect(
+        continued.artifacts.some(
+          (a) => a.kind === "beats" && a.unitKey === "episode-2"
+        )
+      ).toBe(false);
+    }
+  );
+
+  async function heldAt(
+    kind: "plan" | "outline" | "beats" | "script",
+    crossEpisode = false
+  ) {
+    const c = await reviewAt(kind, crossEpisode);
+    const { userId, draft } = c;
     const revise = (await claimWritingJob(userId))!;
     expect(revise).toMatchObject({ action: "revise", artifactKind: kind });
     const commit = () =>
@@ -2273,6 +2463,20 @@ describe("A-184 A-185 A-186 改稿比不出更好", () => {
       });
     return { ...c, draft, revise, commit };
   }
+
+  it("跨集断点比稿没有改善时原稿不放行，旧会话不重复修同一个问题", async () => {
+    const { draft, state, read, commit } = await heldAt("beats", true);
+    await commit();
+    const after = await state();
+    expect(after.activeJob).toBeNull();
+    expect(after.artifacts.find((a) => a.id === draft.id)).toMatchObject({
+      revisionId: draft.revisionId,
+      automaticRevisionFailed: true,
+      review: { status: "needs_review" },
+    });
+    const notice = (await read()).writingNotice;
+    expect(notice?.options?.some((o) => o.request)).toBe(false);
+  });
 
   it.each(["plan", "outline", "beats", "script"] as const)(
     "%s 用原稿接着写完，不让作者挑稿",

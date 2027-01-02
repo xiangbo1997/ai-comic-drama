@@ -6,6 +6,7 @@ import {
 import { discussionBudget } from "@/lib/discussion-history";
 import {
   currentWritingStop,
+  repeatedStops,
   writingStopText,
 } from "@/lib/screenplay/stop-reason";
 import { writingAutoFix } from "@/lib/stage-stop";
@@ -1365,6 +1366,8 @@ async function dispatchWriting(
       turnClaim: control.turnClaim,
       requirementsRevisionId: control.shown,
       executionGoal: authorized,
+      ...(name === "continue_writing" &&
+        !verified && { episode: goal?.episode }),
       directorGuidance: verified
         ? verified.directorGuidance
         : writingGuidance(input, goal),
@@ -1399,10 +1402,17 @@ async function dispatchWriting(
     input.userId,
     run.writingWorkspaceId
   );
-  const next = await writingContinuation(input.userId, run, draft, {
-    thread: input.thread,
-    sessionId: input.sessionId,
-  });
+  const next = await writingContinuation(
+    input.userId,
+    run,
+    draft,
+    {
+      thread: input.thread,
+      sessionId: input.sessionId,
+    },
+    verified ? undefined : writingGuidance(input, goal),
+    goal?.episode
+  );
   if (!next || !(await next().catch(() => false))) return result;
   const { activeJob, version } = await readWritingWorkspace(
     input.userId,
@@ -8054,7 +8064,7 @@ async function canvasWritingNotice(
   ) {
     const name = writingNames[target.kind];
     const rewrite = repair.mode === "rewrite";
-    const issues = directorDraftIssues(target);
+    const issues = directorDraftIssues(target, target.review, draft.units);
     const problem = available(2);
     return {
       stage: writingStage(target.kind),
@@ -8545,7 +8555,8 @@ function matchesWritingRequest(
 async function startWritingRepair(
   userId: string,
   draft: WritingSnapshot,
-  request: Pick<AgentWritingRequest, "action" | "revisionId">
+  request: Pick<AgentWritingRequest, "action" | "revisionId" | "reviewId">,
+  guidance?: DirectorWritingGuidance
 ) {
   // 终审没有指出具体问题，意见留作提醒，不再花一次调用。
   if (request.action === "final_review" && draft.directorReminder?.final)
@@ -8568,7 +8579,8 @@ async function startWritingRepair(
   if (
     !target ||
     target.revisionId !== request.revisionId ||
-    (request.action === "fix" && !fix)
+    (request.action === "fix" &&
+      (!fix || target.review?.id !== request.reviewId))
   )
     throw Error(changedWriting);
   return startWritingJob(userId, draft.id, {
@@ -8577,15 +8589,17 @@ async function startWritingRepair(
     unitKey: target.unitKey,
     auto: true,
     directorContinuation: true,
-    // 沿用上一次写作任务的创作要求。
-    directorGuidance: readWritingRevisionJob(
-      (
-        await prisma.writingJob.findFirst({
-          where: { id: draft.jobs[0]?.id, userId },
-          select: { snapshot: true },
-        })
-      )?.snapshot ?? null
-    ).directorGuidance,
+    // 本轮明确的改稿要求优先，按钮续写才沿用上次要求。
+    directorGuidance:
+      guidance ??
+      readWritingRevisionJob(
+        (
+          await prisma.writingJob.findFirst({
+            where: { id: draft.jobs[0]?.id, userId, workspaceId: draft.id },
+            select: { snapshot: true },
+          })
+        )?.snapshot ?? null
+      ).directorGuidance,
     ...(fix?.instruction && {
       revisionInstruction: fix.instruction,
       revisionAdvice: fix.issue.proposedChange,
@@ -8618,6 +8632,7 @@ export async function pausedWritingRepair(
   const request = !notice?.request && option?.request;
   if (
     !request ||
+    (request.action === "review_again" && repeatedStops(draft) >= 3) ||
     !["fix", "review_again", "final_review"].includes(request.action)
   )
     return;
@@ -8641,7 +8656,9 @@ export async function writingContinuation(
   userId: string,
   run: CreationRun,
   draft: WritingSnapshot,
-  conversation: { thread: string; sessionId?: string }
+  conversation: { thread: string; sessionId?: string },
+  guidance?: DirectorWritingGuidance,
+  episode?: number
 ): Promise<((auto?: boolean) => Promise<boolean>) | undefined> {
   if (
     draft.activeJob ||
@@ -8656,6 +8673,9 @@ export async function writingContinuation(
     notice?.options?.find((o) => o.request && o.request.action !== "use_script")
       ?.request;
   if (!request || notice?.call) return;
+  if (request.action === "review_again" && repeatedStops(draft) >= 3) return;
+  const localEpisode = episode !== undefined && writingFix(draft)?.localEpisode;
+  if (localEpisode && episode !== localEpisode) return;
   if (["fix", "review_again", "final_review"].includes(request.action))
     return async (auto = false) => {
       const undo = await watchWriting(
@@ -8666,7 +8686,7 @@ export async function writingContinuation(
         auto
       );
       try {
-        await startWritingRepair(userId, draft, request);
+        await startWritingRepair(userId, draft, request, guidance);
         return true;
       } catch (cause) {
         await undo();
@@ -8695,6 +8715,8 @@ export async function writingContinuation(
         ...conversation,
         auto,
         executionGoal: true,
+        directorGuidance: guidance,
+        episode,
         scriptRecovery: request.scriptRecovery,
         ...(revise && { retryCandidateId: request.candidateId }),
         ...(request.action === "resume" &&

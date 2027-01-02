@@ -11,6 +11,8 @@ import { recordWritingStop } from "./stop-record";
 import {
   AUTHOR_ACCEPTED,
   acceptableScript,
+  writingFix,
+  hasCrossEpisodeGap,
 } from "@/lib/screenplay/writing-options";
 import {
   selectWritingSkills,
@@ -85,6 +87,8 @@ import {
   answeredSkeletonIssues,
   guidedSkeletonIssues,
   directorDraftIssues,
+  crossEpisodeIssue,
+  blockingCrossEpisodeIssue,
   directorFinalReviewIssues,
   writingReviewCanContinue,
   skeletonCandidateArtifact,
@@ -965,6 +969,12 @@ export async function snapshotWritingWorkspace(
           ? undefined
           : newest;
       const manifest = jsonObject(candidate?.inputManifest ?? null);
+      // 比稿未能解决跨集断点时保留原稿，禁止旧会话对同一份报告重复提交。
+      const held =
+        heldRevision(newest?.inputManifest) &&
+        review?.issues.some(blockingCrossEpisodeIssue)
+          ? jsonObject(newest.inputManifest)
+          : undefined;
       const currentIdeaCandidate =
         a.kind !== "idea" ||
         (manifest.targetRevisionId === rev?.id &&
@@ -1034,9 +1044,11 @@ export async function snapshotWritingWorkspace(
           ? { automaticRevisionDepth: priorDepth }
           : {}),
         ...(rev &&
-        manifest.automaticRevisionFailed === true &&
-        manifest.targetRevisionId === rev.id &&
-        manifest.baseReviewId === review?.id
+        ((manifest.automaticRevisionFailed === true &&
+          manifest.targetRevisionId === rev.id &&
+          manifest.baseReviewId === review?.id) ||
+          (held?.targetRevisionId === rev.id &&
+            held.baseReviewId === review?.id))
           ? { automaticRevisionFailed: true }
           : {}),
         skeletonCandidates,
@@ -1339,15 +1351,17 @@ export async function snapshotWritingWorkspace(
           revisionId: target.revisionId,
           reviewId: report.id,
         };
-      const issues = directorDraftIssues(target);
+      const issues = directorDraftIssues(target, report, projection.units);
       if (
+        !projection.jobs.some((j) => j.status === "UNKNOWN") &&
         episodes.length &&
         issues.length &&
         episodes.every((n) => report.quality!.coveredEpisodes.includes(n)) &&
         issues.every((i) =>
           !i.episodes?.length
             ? episodes.length === 1
-            : i.episodes.every((n) => episodes.includes(n))
+            : i.episodes.every((n) => episodes.includes(n)) ||
+              crossEpisodeIssue(i)
         )
       )
         projection.directorDraftRepair = {
@@ -2830,6 +2844,25 @@ async function startFromStory(
       replacesActive: true,
     }),
   };
+  // 作者在剧本页恢复旧稿时沿用跨集修订判定，避免重审同一稿或直接重写整集。
+  const blocked = directed && blockedDraft(draft);
+  if (blocked && hasCrossEpisodeGap(blocked.artifact)) {
+    const fix = writingFix(draft);
+    if (
+      !fix?.localEpisode ||
+      fix.target.revisionId !== blocked.artifact.revisionId
+    )
+      throw new WritingStoreError("跨集衔接需要核对，请查看当前稿的审核详情。");
+    return enqueueWritingJob(tx, userId, id, {
+      ...request,
+      ...delegated,
+      auto: true,
+      action: "revise",
+      artifactKind: fix.target.kind,
+      unitKey: fix.target.unitKey,
+      expectedVersion: draft.version,
+    });
+  }
   if (input.acceptAdvice) {
     const stuck = blockedDraft(draft);
     if (!stuck?.issue)
@@ -4344,6 +4377,42 @@ export async function enqueueWritingJob(
     !revisionInstruction
       ? snapshot.directorDraftRepair
       : undefined;
+  // 恢复旧稿时在工作区锁内重算可改范围，按同一个 directorDraftRepair
+  // 生成和复审。调用方不能用自由指令替换审核，也不能绕过 actionable 校验。
+  const localFix =
+    !draftRepair &&
+    revising &&
+    request.auto &&
+    request.directorContinuation &&
+    hasCrossEpisodeGap(target) &&
+    !request.scope &&
+    !request.preserveScript &&
+    !request.selection &&
+    !revisionIssueNumbers &&
+    !repairSelection &&
+    !revisionInstruction
+      ? writingFix(snapshot)
+      : undefined;
+  const draftRepairMode =
+    draftRepair?.mode ??
+    (localFix?.localEpisode && localFix.target.revisionId === target?.revisionId
+      ? (target.automaticRevisionDepth ?? 0) === 2
+        ? "rewrite"
+        : "revise"
+      : undefined);
+  if (
+    (revisionInstruction && request.artifactKind !== "script") ||
+    (revising &&
+      request.auto &&
+      hasCrossEpisodeGap(target) &&
+      !request.preserveScript &&
+      !request.handoffOptimization &&
+      !draftRepairMode)
+  )
+    throw new WritingStoreError(
+      "本集修改建议已变化，请刷新后核对当前审核",
+      409
+    );
   const finalRepair =
     revising &&
     request.auto &&
@@ -4387,8 +4456,8 @@ export async function enqueueWritingJob(
   const issues = revising
     ? finalRepair
       ? directorFinalReviewIssues(target, snapshot.finalReview)
-      : draftRepair
-        ? directorDraftIssues(target)
+      : draftRepairMode
+        ? directorDraftIssues(target, target?.review, snapshot.units)
         : agentAnswer
           ? answeredSkeletonIssues(target, target?.review)
           : guided && directorGuidance
@@ -4522,7 +4591,7 @@ export async function enqueueWritingJob(
           baseReviewId: supplement.reviewId,
         }),
         ...(directorGuidance && { directorGuidance }),
-        ...(draftRepair && { directorDraftRepair: draftRepair.mode }),
+        ...(draftRepairMode && { directorDraftRepair: draftRepairMode }),
         ...(finalRepair && { directorFinalRepair: finalRepair }),
         ...(request.reviewAfterParse ? { reviewAfterParse: true } : {}),
         ...(revisionInstruction ? { revisionInstruction, revisionAdvice } : {}),

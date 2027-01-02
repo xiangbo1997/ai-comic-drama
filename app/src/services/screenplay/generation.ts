@@ -178,7 +178,7 @@ function revisionIssuesForDraft(ctx: WritingGenerationContext) {
   return ctx.directorFinalRepair && ctx.finalReview
     ? finalReviewRevisionIssues(ctx.target, ctx.finalReview)
     : ctx.directorDraftRepair
-      ? directorDraftIssues(ctx.target, ctx.review)
+      ? directorDraftIssues(ctx.target, ctx.review, ctx.units)
       : writingRevisionIssues(ctx.target, ctx.review, ctx.revisionIssueNumbers);
 }
 const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
@@ -189,7 +189,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2027-01-02-v33";
+export const WRITING_PROMPT_VERSION = "screenplay-2027-01-02-v34";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -1120,7 +1120,7 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
             (ctx.directorDraftRepair === "rewrite"
               ? "连续两轮修订仍有同类问题。这次从已确认的上游内容重新组织本阶段稿件，换用不同的动作与因果安排。"
               : "本次按复审意见补足虚构情节的铺垫与后果。") +
-            "只解决 revisionIssues 中可定位的创作缺口。matched 是本版逐字原句，未能定位的引文不能当作事实。先写人物可见的动机或选择，再写行动及后果，联动同集前后事件。保留已解决的情节、所有标识、结局、作者选择、事实和其他集。读演、制作、金额、权属等待核事项保留到相应环节，不编造结论。",
+            "只解决 revisionIssues 中可定位的创作缺口。跨集意见只补当前集缺少的铺垫、行动或后果，其他集只读。按本轮 directorGuidance 中的作者原话落实细节，逐项对照 acceptance，不提前兑现后续集的结果。matched 是本版逐字原句，未能定位的引文不能当作事实。先写人物可见的动机或选择，再写行动及后果，联动同集前后事件。保留已解决的情节、所有标识、结局、作者选择、事实和其他集。读演、制作、金额、权属等待核事项保留到相应环节，不编造结论。",
         }
       : {}),
     ...(ctx.directorFinalRepair
@@ -2152,7 +2152,7 @@ function prepareWritingContext(
     ctx.directorDraftRepair &&
     (ctx.action !== "revise" ||
       ctx.repairSelection ||
-      !directorDraftIssues(ctx.target, ctx.review).length)
+      !directorDraftIssues(ctx.target, ctx.review, ctx.units).length)
   )
     throw new WritingGenerationError(
       "补写依据已变化，请核对当前稿和审核。",

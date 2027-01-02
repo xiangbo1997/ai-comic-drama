@@ -186,6 +186,8 @@ export interface WritingIssue {
   why?: string;
   impact?: string;
   crossEpisode?: boolean;
+  /** 涉及集数见 episodes。这里仅列真正要改的集，空数组表示范围未定。 */
+  repairEpisodes?: number[];
   acceptance?: string;
   severity: "critical" | "warning" | "suggestion";
   dimensionKey?: string;

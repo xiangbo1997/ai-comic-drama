@@ -5,8 +5,12 @@ import type {
 } from "@/lib/creation-conversation";
 import {
   currentReview,
+  directorWrites,
   finalReviewMatchesScripts,
   finishedDirectorScripts,
+  directorDraftIssues,
+  crossEpisodeIssue,
+  blockingCrossEpisodeIssue,
   writingReviewMatchesArtifact,
   writingRevisionIssues,
   writingUpstreamReady,
@@ -83,6 +87,8 @@ export interface WritingFix {
   /** 审核意见不能直接定位到替换原句时，把意见整理成对本稿的修改要求。 */
   instruction?: string;
   finalReviewId?: string;
+  /** 跨集意见只允许在本集证据充分时补写当前集，其他集仍留作核对。 */
+  localEpisode?: number;
 }
 
 const instructionFor = (issues: WritingIssue[]) =>
@@ -91,10 +97,43 @@ const instructionFor = (issues: WritingIssue[]) =>
     .join("\n")
     .slice(0, 3000);
 
+export function hasCrossEpisodeGap(target?: WritingArtifactSnapshot) {
+  return (
+    target?.unitKey !== "global" &&
+    target?.review?.issues.some(
+      (i) => crossEpisodeIssue(i) && i.status !== "VERIFY_REQUIRED"
+    )
+  );
+}
+
+// 旧会话从进度卡或口语恢复，使用和后台续写相同的报告及范围校验。
+function localCrossEpisodeFix(
+  draft: WritingSnapshot,
+  target: WritingArtifactSnapshot
+): WritingFix | undefined {
+  if (
+    !directorWrites(draft) ||
+    draft.runMode !== "auto" ||
+    draft.activeJob ||
+    draft.runScope ||
+    draft.status === "unknown" ||
+    draft.jobs.some((j) => j.status === "UNKNOWN") ||
+    !draft.requirementsBaseline ||
+    draft.artifacts.some((a) => a.kind !== "idea" && (a.locked || a.confirmed))
+  )
+    return;
+  const issue = directorDraftIssues(target, target.review, draft.units).find(
+    crossEpisodeIssue
+  );
+  const localEpisode = draft.units.find((u) => u.key === target.unitKey)?.order;
+  if (issue && localEpisode) return { target, issue, localEpisode };
+}
+
 /** 作者点“自动修好并继续”时改哪一稿、按哪些意见改。页面和提交共用同一判断。 */
 export function writingFix(draft: WritingSnapshot): WritingFix | undefined {
   const final = draft.finalReview;
   if (final && final.status !== "pass" && finalReviewMatchesScripts(draft)) {
+    if (final.issues.some(blockingCrossEpisodeIssue)) return;
     for (const target of draft.artifacts) {
       if (target.kind !== "script" || isProtected(target)) continue;
       const issues = final.issues.filter((i) => locatedFix(i, target));
@@ -117,6 +156,7 @@ export function writingFix(draft: WritingSnapshot): WritingFix | undefined {
     !writingReviewMatchesArtifact(target)
   )
     return;
+  if (hasCrossEpisodeGap(target)) return localCrossEpisodeFix(draft, target);
   const actionable = writingRevisionIssues(target).find((i) => i.actionable);
   if (actionable) return { target, issue: actionable };
   const issues = target.review!.issues.filter(fixable);
@@ -198,6 +238,9 @@ export function withWritingOptions(
   const { request } = next;
   if (next.running || next.call || times < 3) return next;
   const options = next.options ?? [];
+  // 这次可以实际改稿，保留作者确认按钮在首位。
+  if (options[0]?.request?.action === "fix" && writingFix(draft)?.localEpisode)
+    return next;
   const accept = options.filter((o) => o.request?.action === "use_script");
   const again = [
     ...(request && ["resume", "retry_script"].includes(request.action)
@@ -334,8 +377,12 @@ function writingOptions(
       .join(" ");
     return done(
       {
-        label: "自动修好并继续",
-        hint: "按这条意见修改，再自动复审，原稿保留。各用 1 次文字调用。",
+        label: fix.localEpisode
+          ? `按建议改第 ${fix.localEpisode} 集${fix.target.kind === "beats" ? "节拍" : fix.target.kind === "script" ? "正文" : "大纲"}并继续`
+          : "自动修好并继续",
+        hint: fix.localEpisode
+          ? "只改这一集，保留原稿。改稿和复审各用 1 次文字调用，通过后接着写。"
+          : "按这条意见修改，再自动复审，原稿保留。各用 1 次文字调用。",
         request: request({
           action: "fix",
           revisionId: fix.target.revisionId,
@@ -355,12 +402,28 @@ function writingOptions(
       },
       "剧本都写好了。全剧检查没有指出具体要改哪里，所以不用改稿。"
     );
+  if (
+    !target &&
+    draft.finalReview?.status !== "pass" &&
+    draft.finalReview?.issues.some(blockingCrossEpisodeIssue)
+  )
+    return done(
+      link("打开剧本核对", "请核对终审标出的跨集问题和涉及的稿件。", "script")
+    );
   if (!target && draft.finalReview && draft.finalReview.status !== "pass")
     return done({
       label: "重新终审",
       hint: "终审没有指出能在正文里找到的问题。再检查一次全剧，用 1 次文字调用。",
       request: request({ action: "final_review" }),
     });
+  if (hasCrossEpisodeGap(target))
+    return done(
+      link(
+        "打开剧本核对",
+        "请在审核详情核对涉及各集的衔接，修改当前稿后再审核。",
+        stageOf(target?.kind)
+      )
+    );
   if (target?.kind === "script" && isProtected(target))
     return done(
       link("打开剧本核对", "这一集有你改过的原文，不会自动改动。", "script")

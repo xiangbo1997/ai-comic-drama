@@ -1,5 +1,6 @@
 import {
   SCRIPT_RECHECK_LABEL,
+  blockingCrossEpisodeIssue,
   directorDraftIssues,
   STORY_DOCTOR_DIMENSIONS,
   WritingOutlineZ,
@@ -266,7 +267,8 @@ function reviewedStructure(
  * 其余意见没有指出具体哪一处，只补评或留作提醒，不能拦住正文（文档 A17）。
  */
 function isConcreteScriptIssue(issue: WritingIssue) {
-  if (issue.repair === "author") return true;
+  if (issue.repair === "author" || blockingCrossEpisodeIssue(issue))
+    return true;
   if (issue.severity === "suggestion" || issue.followUp) return false;
   if (issue.status === "VERIFY_REQUIRED") return false;
   if (issue.status === "INSUFFICIENT_EVIDENCE") return false;
@@ -673,7 +675,7 @@ ${stage === "skeleton" && ctx.directorGuidance ? "导演已收到作者对创作
 十维独立规则：${JSON.stringify(QUALITY_RULES)}
 本阶段重点维度 ${reviewPriorities[stage].join("、")} 按双倍权重计入已评总分，并逐项给出依据。${scope}
 每个维度给五种状态之一。PASS 引用支持结论的当前稿逐字原文。FIX_REQUIRED 指出已证实且需要改稿的问题。VERIFY_REQUIRED 说明具体待外部核实的问题及所需资料；如属读演或制作事项，给对应 followUp。INSUFFICIENT_EVIDENCE 说明缺少哪项本阶段必要信息或哪些提供的片段不足以判断。NOT_APPLICABLE 说明此阶段不承担的审核职责；finance 仅在当前材料没有影响剧情的收支、资金来源或经营约束时可标不适用。通过和修复状态可给证据支持的分数，其他状态 score=null。
-每个问题仅归到最相关的维度，按根因合并。${stage === "idea" ? "" : "本阶段不填写 requirementField。"}非分集文本的全局引用省略 episode。引用必须是同一来源中的逐字连续原句，逐条给 artifacts.id 对应 revisionId、可确认的集号和 quote，不能自行加【第N集】或省略号。涉及多集分别引各集并标 crossEpisode；同一稿的多个位置可一并修复，缺其他稿证据则说明。timingEvidence 是正文各场的最低口播估计和行数，不含实际表演停顿、动作与转场；审核 rhythm 时另行估量这些时间，引用具体超载段落。P0 为主线或交付失效，P1 为关键因果或人物转折断裂，P2 为局部实质问题，P3 为轻微改善。违反 mustKeep 或 avoid、动机或因果断裂、观众看不懂的问题一律标 P0 或 P1，不能降级。P2 和 P3 只在同时有更严重的问题时一并修改，否则作为建议保留。为什么是问题、影响、改法与验收标准分别给出；需要改稿时 comparison.before 取当前目标中可唯一定位的逐字原句，after 写最小替换建议。
+每个问题仅归到最相关的维度，按根因合并。${stage === "idea" ? "" : "本阶段不填写 requirementField。"}非分集文本的全局引用省略 episode。引用必须是同一来源中的逐字连续原句，逐条给 artifacts.id 对应 revisionId、可确认的集号和 quote，不能自行加【第N集】或省略号。涉及多集分别引各集并标 crossEpisode；同一稿的多个位置可一并修复，缺其他稿证据则说明。episodes 列出涉及的集，repairEpisodes 只列真正需要修改的集。能在当前集补全铺垫、选择或后果时，仅列当前集并引用该集原句，说明如何验收。必须联动改稿时列全要改的集，范围不明确、需要作者决定或外部核验时填 []。timingEvidence 是正文各场的最低口播估计和行数，不含实际表演停顿、动作与转场；审核 rhythm 时另行估量这些时间，引用具体超载段落。P0 为主线或交付失效，P1 为关键因果或人物转折断裂，P2 为局部实质问题，P3 为轻微改善。违反 mustKeep 或 avoid、动机或因果断裂、观众看不懂的问题一律标 P0 或 P1，不能降级。P2 和 P3 只在同时有更严重的问题时一并修改，否则作为建议保留。为什么是问题、影响、改法与验收标准分别给出；需要改稿时 comparison.before 取当前目标中可唯一定位的逐字原句，after 写最小替换建议。
 跟踪影响主线的事件、道具、秘密、承诺、债务、资金流、关系与伏笔。chains.kind 按事件性质分类，收支和资金流向用 finance，债权债务用 debt，不照抄维度名。给已有的首次建立、触发事件、产生后果、证据出现、反转兑现、最终解决，各步必须有可核原文。阶段还未发生的环节将待核事项填在因果链的 openQuestion 字段，与 steps 同级。steps 只填带原文证据的事件。不补写事实。看到漏埋、漏收或结果无原因时，同时生成一条问题。coveredEpisodes 只列实际核对过的集。priorRepairReview 为旧问题清单，复审结合当前原文和相邻事件验证验收标准，已修复事项无需重复报错。
 ${recheck}`;
 }
@@ -751,6 +753,7 @@ export function projectQualityReview({
       issue.status,
       issue.comparison?.after ?? issue.proposedChange,
       ...(issue.requirementField ? [issue.requirementField] : []),
+      ...(issue.crossEpisode ? [issue.episodes, issue.repairEpisodes] : []),
     ]);
     if (seen.has(signature)) return;
     seen.add(signature);
@@ -895,6 +898,10 @@ export function projectQualityReview({
       impact: raw.impact,
       proposedChange: raw.proposedChange,
       episodes,
+      ...(crossEpisode && {
+        // 新报告必须明确说明可修改范围。漏填时不能按旧报告推断。
+        repairEpisodes: raw.followUp ? [] : (raw.repairEpisodes ?? []),
+      }),
       crossEpisode,
       acceptance: raw.acceptance,
     });

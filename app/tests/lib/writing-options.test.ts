@@ -232,3 +232,196 @@ describe("停下时总有下一步", () => {
       expect(acceptableScript(d)).toBeUndefined();
   });
 });
+
+describe("跨集衔接缺证时只补本集", () => {
+  function stopped() {
+    const beats = artifact("beats", "e1", "needs_review", [
+      {
+        id: "continuity-1",
+        status: "INSUFFICIENT_EVIDENCE",
+        severity: "suggestion",
+        priority: "P1",
+        dimensionKey: "continuity",
+        crossEpisode: true,
+        episodes: [1, 2],
+        repairEpisodes: [1],
+        citations: [
+          { revisionId: "beats-e1", episode: 1, quote: "老太太把红袋塞进米缸" },
+        ],
+        acceptance: "下一集能交代红袋的来源",
+      },
+    ]);
+    beats.review!.quality = {
+      protocol: 2,
+      revisionId: beats.revisionId,
+      version: 4,
+      nextStage: "repair_required",
+      coveredEpisodes: [1],
+      chains: [],
+      counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+      repairOrder: [],
+      keyIssueIds: [],
+    };
+    beats.review!.readManifest = [
+      { id: beats.revisionId, hash: "c", scope: "full" },
+    ];
+    const d = draft(beats, { artifacts: [beats] });
+    d.units.push({ ...d.units[0], key: "finale", order: 2 });
+    d.jobs = Array.from({ length: 9 }, () => ({
+      artifactKind: "beats",
+      unitKey: "e1",
+      action: "review",
+      stop: { code: "issues_left", stage: "beats", at: "2027-01-01T00:00:00Z" },
+    })) as WritingSnapshot["jobs"];
+    return { d, beats };
+  }
+
+  it("同一稿连续九次审核后，给出本集改稿入口并绑定原稿和报告", () => {
+    const { d } = stopped();
+    const result = options(d);
+    expect(result.options?.[0]).toMatchObject({
+      label: "按建议改第 1 集节拍并继续",
+      request: {
+        action: "fix",
+        revisionId: "beats-e1",
+        reviewId: "review-beats-e1",
+        version: 9,
+      },
+    });
+    expect(
+      result.options?.some((o) => o.request?.action === "review_again")
+    ).toBe(false);
+    expect(result.text).toContain("补一句老太太松手");
+  });
+
+  it.each(["causality", "character", "emotion", "completeness"] as const)(
+    "不依赖具体题材，按 %s 维度定位本集跨集缺口",
+    (dimensionKey) => {
+      const { d, beats } = stopped();
+      Object.assign(beats.review!.issues[0], {
+        dimensionKey,
+        proposedChange: "补上当前集的承接动作",
+      });
+      const fix = writingFix(d);
+      expect(fix).toMatchObject({
+        localEpisode: 1,
+        target: { revisionId: "beats-e1" },
+        issue: { dimensionKey },
+      });
+      expect(options(d).options?.[0]?.request).toMatchObject({
+        action: "fix",
+        revisionId: "beats-e1",
+        reviewId: "review-beats-e1",
+      });
+    }
+  );
+
+  it.each(["outline", "beats", "script"] as const)(
+    "用实际分集顺序绑定第2集 %s，拒绝回落到普通改稿",
+    (kind) => {
+      const { d, beats } = stopped();
+      beats.kind = kind;
+      beats.unitKey = "finale";
+      const review = beats.review!;
+      const issue = review.issues[0];
+      Object.assign(issue, {
+        crossEpisode: false,
+        status: "FIX_REQUIRED",
+        severity: "warning",
+        repairEpisodes: [2],
+      });
+      issue.citations![0].episode = 2;
+      review.quality!.coveredEpisodes = [2];
+      expect(writingFix(d)?.localEpisode).toBe(2);
+      expect(options(d).options?.[0]?.label).toContain(
+        kind === "script" ? "正文" : kind === "beats" ? "节拍" : "大纲"
+      );
+      review.issues.push({ ...issue, repair: "author" });
+      expect(writingFix(d)).toBeUndefined();
+      review.issues.pop();
+      issue.repairEpisodes = [1, 2];
+      expect(writingFix(d)).toBeUndefined();
+      expect(options(d).options?.[0]?.href).toContain(
+        kind === "script" ? "stage=script" : "stage=plan"
+      );
+    }
+  );
+
+  it("额度不足时给出调整入口，不发起单次改稿", () => {
+    const { d } = stopped();
+    d.budgetLimit = d.budgetUsed + 1;
+    expect(options(d).options?.[0]?.label).toBe("去调整文字额度");
+  });
+
+  it("只消费旧报告中唯一匹配的本集替换，拒绝旧版本、非全文及未知回执", () => {
+    const { d, beats } = stopped();
+    const review = beats.review!;
+    const issue = review.issues[0];
+    delete issue.repairEpisodes;
+    issue.comparison = {
+      before: issue.citations![0].quote,
+      after: "老太太打开米缸，把红袋交给儿子。",
+    };
+    expect(writingFix(d)?.localEpisode).toBe(1);
+    expect(writingFix({ ...d, status: "unknown" })).toBeUndefined();
+    expect(writingFix({ ...d, runMode: "step" })).toBeUndefined();
+    review.readManifest[0].scope = "excerpt";
+    expect(writingFix(d)).toBeUndefined();
+    review.readManifest[0].scope = "full";
+    review.quality!.version = 3;
+    expect(writingFix(d)).toBeUndefined();
+    review.quality!.version = 4;
+    issue.comparison.before = "不存在的原文";
+    expect(writingFix(d)).toBeUndefined();
+  });
+
+  it("不能定位本集、需要作者决定或稿件受保护时，不能改稿或循环重审", () => {
+    for (const change of [
+      { repairEpisodes: [] },
+      { repairEpisodes: [1, 2] },
+      { repairEpisodes: [2] },
+      { repairEpisodes: undefined },
+      { episodes: [1, 3] },
+      { acceptance: "" },
+      { repair: "follow_up" },
+      { dimensionKey: "finance" },
+      {
+        citations: [
+          { revisionId: "old", episode: 1, quote: "老太太把红袋塞进米缸" },
+        ],
+      },
+      {
+        citations: [
+          { revisionId: "beats-e1", episode: 2, quote: "老太太把红袋塞进米缸" },
+        ],
+      },
+      {
+        citations: [
+          { revisionId: "beats-e1", episode: 1, quote: "原文中找不到" },
+        ],
+      },
+      { repair: "author" },
+      { proposedChange: "" },
+      { followUp: "production" },
+      { dimensionKey: "facts" },
+    ] as Partial<WritingIssue>[]) {
+      const { d, beats } = stopped();
+      Object.assign(beats.review!.issues[0], change);
+      expect(writingFix(d)).toBeUndefined();
+      expect(options(d).options?.some((o) => o.request)).toBe(false);
+    }
+    for (const change of [
+      { locked: true },
+      { automaticRevisionDepth: 3 },
+      { automaticRevisionFailed: true },
+      { text: text + text },
+      { authorProtected: true },
+      { stale: true },
+      { confirmed: true },
+    ]) {
+      const { d, beats } = stopped();
+      Object.assign(beats, change);
+      expect(writingFix(d)).toBeUndefined();
+    }
+  });
+});
