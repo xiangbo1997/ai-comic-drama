@@ -116,6 +116,8 @@ export type CreationReceipt = {
     episode: number;
     sourceId: string;
     suggested: number;
+    /** 现在的视频模型一次最多拍几秒。 */
+    max?: number;
     retained?: number;
     confirmUsage?: boolean;
   };

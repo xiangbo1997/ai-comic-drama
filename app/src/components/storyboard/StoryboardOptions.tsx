@@ -1,9 +1,10 @@
 "use client";
 
+import type { VideoClipLimit } from "@/lib/segment-planning";
+import { ClipSecondsField } from "./ClipSecondsField";
 import { WRITING_INPUT as input } from "@/components/screenplay/writing-api";
 import {
   additionalTimedSkills,
-  timedClipDurations,
   timedSkills,
   type TimedOptions,
 } from "@/lib/timed-storyboard";
@@ -11,8 +12,10 @@ import {
 export function StoryboardOptions({
   options,
   onChange,
+  videoLimit,
 }: {
   options: TimedOptions;
+  videoLimit?: VideoClipLimit;
   onChange: (patch: Partial<TimedOptions>) => void;
 }) {
   return (
@@ -75,25 +78,12 @@ export function StoryboardOptions({
             <option value="cinematic">电影叙事</option>
           </select>
         </label>
-        <label>
-          每段最长
-          <select
-            className={input}
-            value={options.clipSec}
-            disabled={options.skill === "seedance_15"}
-            onChange={(event) =>
-              onChange({
-                clipSec: Number(event.target.value) as TimedOptions["clipSec"],
-              })
-            }
-          >
-            {timedClipDurations.map((key) => (
-              <option key={key} value={key}>
-                {key} 秒
-              </option>
-            ))}
-          </select>
-        </label>
+        <ClipSecondsField
+          value={options.clipSec}
+          limit={videoLimit}
+          disabled={options.skill === "seedance_15"}
+          onChange={(clipSec) => onChange({ clipSec })}
+        />
         <label>
           节奏
           <select
@@ -192,7 +182,7 @@ export function StoryboardOptions({
         )}
       </div>
       <p className="text-muted-foreground text-xs">
-        台词和内心独白始终用原文。每段不超过所选秒数，视频模型能拍多长以实际通道为准。
+        台词和内心独白始终用原文。
       </p>
     </div>
   );

@@ -1,3 +1,5 @@
+import { clipWithin } from "@/lib/segment-planning";
+import { readVideoClipLimit } from "./storyboard/clip-limit";
 import { editPageHref } from "@/lib/edit-page";
 import { isTimedDurationWarning } from "@/lib/timed-storyboard";
 import { stepMessage } from "@/lib/episode-steps";
@@ -431,6 +433,7 @@ export async function buildCreationStoryboard(
       })
     : undefined;
   const initial = base && timedDocumentSchema.parse(base.document);
+  const videoLimit = await readVideoClipLimit(userId);
   if (initial && !initial.boards.length && request?.clipSec) {
     if (initial.options.skill === "seedance_15" && request.clipSec !== 15)
       throw Error(
@@ -438,6 +441,12 @@ export async function buildCreationStoryboard(
       );
     initial.options.clipSec = clipLimit.parse(request.clipSec);
   }
+  if (
+    initial &&
+    !initial.boards.length &&
+    initial.options.skill !== "seedance_15"
+  )
+    initial.options.clipSec = clipWithin(videoLimit, initial.options.clipSec);
   // 旧版在模型失败后会留下按单值推算的空白首版。只纠正这一种默认值，后续手动设置不动。
   const { seconds, secondsRange } = run.brief;
   if (
@@ -502,6 +511,7 @@ export async function buildCreationStoryboard(
           mode: isOriginal ? "table" : "script",
           options: originalBoard?.options ?? {
             ...timedDefaults,
+            clipSec: clipWithin(videoLimit),
             aspect: run.brief.aspectRatio,
           },
           screenplay: {
@@ -903,13 +913,12 @@ export async function performCreationCommand(
               episode,
               sourceId: script.id,
             });
+        const limit = await readVideoClipLimit(userId);
         const clipQuestion = clipQuestionOf(
           kept,
           { episode, sourceId: script.id },
-          request.clipSec ??
-            request.projectLimit ??
-            existing?.options.clipSec ??
-            timedDefaults.clipSec
+          request.clipSec ?? request.projectLimit ?? existing?.options.clipSec,
+          limit
         );
         if (workingRun.workflow === "screenplay" && !target) {
           const review = await storyboardReviewStep(
@@ -928,9 +937,11 @@ export async function performCreationCommand(
                 : "") +
               "第 " +
               episode +
-              " 集分镜，每个生成段最长安排多少秒？项目上限为 " +
-              (request.projectLimit ?? 15) +
-              " 秒，这次可单独选 4–30 秒。" +
+              " 集分镜，每段视频最长几秒？这是一次生成的整段视频的长度，不是一个镜头的长度，里面连着放几镜。推荐 " +
+              clipQuestion.suggested +
+              " 秒，这次可选 4–" +
+              (clipQuestion.max ?? 30) +
+              " 秒。" +
               paceGuide +
               "超过所选上限的区间会缩短。确认后只生成分镜。",
           };

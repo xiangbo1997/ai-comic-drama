@@ -2179,6 +2179,7 @@ function AccountWorkspace({
                                 pendingTurn?.clipSelection?.clipSec ??
                                 turn.receipt.clipQuestion.suggested
                               }
+                              max={turn.receipt.clipQuestion.max}
                               episode={turn.receipt.clipQuestion.episode}
                               retained={turn.receipt.clipQuestion.retained}
                               confirmUsage={

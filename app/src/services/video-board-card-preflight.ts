@@ -3,6 +3,8 @@ import { prepareDirectorCard } from "@/lib/director-preparation";
 import {
   compileMuseTaskPrompt,
   museShotLines,
+  museUnitMaxSeconds,
+  museUnitPromptLimit,
   planMuseGeneration,
 } from "@/lib/muse-task-planner";
 import {
@@ -238,11 +240,11 @@ export function createVideoBoardCardPreflight(
     }
     if (card.generationPlan?.shootingUnit && config.protocol === "muse2api") {
       if (
-        seconds > 10 ||
+        seconds > museUnitMaxSeconds(card) ||
         seconds < 4 ||
-        compiled.submissionPrompt.length > 400
+        compiled.submissionPrompt.length > museUnitPromptLimit(card)
       ) {
-        input.capabilityIssue = "拍摄单元需要 4–10 秒和不超过 400 字的执行稿。";
+        input.capabilityIssue = `这一条需要 4–${museUnitMaxSeconds(card)} 秒，执行稿不超过 ${museUnitPromptLimit(card)} 字。`;
         return { input, prepared: null };
       }
       if (!card.startImageReferenceId && !card.predecessorCardId) {

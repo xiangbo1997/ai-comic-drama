@@ -48,6 +48,7 @@ import {
 } from "@/lib/subtitle-css";
 import {
   allocateSubtitleWindows,
+  cueSubtitleWindows,
   buildSubtitleSourceText,
   splitSubtitleSegments,
   typewriterDelays,
@@ -75,6 +76,11 @@ export const isTall = (aspectRatio: string) => {
 function subtitleAt(clip: VideoEditClip, seconds: number) {
   const text = buildSubtitleSourceText(clip);
   if (!text) return;
+  const cues = cueSubtitleWindows(text, clip);
+  if (cues) {
+    const shown = cues.findIndex((w) => seconds >= w.start && seconds < w.end);
+    return shown < 0 ? undefined : { index: shown, ...cues[shown] };
+  }
   const delay = (clip.speechStartMs ?? 0) / 1_000;
   const windows = allocateSubtitleWindows(
     splitSubtitleSegments(text),

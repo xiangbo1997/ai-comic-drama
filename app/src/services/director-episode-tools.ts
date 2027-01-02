@@ -1,3 +1,5 @@
+import { clipWithin } from "@/lib/segment-planning";
+import { readVideoClipLimit } from "./storyboard/clip-limit";
 import type { CreationRun } from "@/lib/creation-agent";
 import type {
   CreationIntent,
@@ -77,7 +79,10 @@ export async function prepareEpisode(input: Context): Promise<CreationReceipt> {
           clipSec:
             doc?.options.skill === "seedance_15"
               ? 15
-              : Math.min(request.projectLimit ?? 10, 10),
+              : clipWithin(
+                  await readVideoClipLimit(userId),
+                  request.projectLimit
+                ),
           progress: (activity) => progress(activity, "storyboard"),
         }
       );

@@ -77,6 +77,17 @@ export const videoEditClipSchema = z.object({
   filter: filterSchema.nullish(),
   /** 本片段单独使用的字幕。空文本表示隐藏，没有该字段时用旁白和对白。 */
   subtitleText: z.string().max(MAX_SUBTITLE_TEXT_LENGTH).optional(),
+  /** 几镜一条时每句台词在原片里的计划起止。字幕文字改过后不再使用。 */
+  subtitleCues: z
+    .array(
+      z.object({
+        text: z.string().min(1).max(MAX_SUBTITLE_TEXT_LENGTH),
+        startMs: milliseconds,
+        endMs: milliseconds,
+      })
+    )
+    .max(200)
+    .optional(),
   outgoingTransition: z
     .object({ nextSceneId: sceneId, transition: transitionSchema })
     .optional(),

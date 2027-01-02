@@ -11,6 +11,56 @@ export const clipLimits = Array.from(
   { length: MUSE_MAX_SECONDS - MUSE_MIN_SECONDS + 1 },
   (_, i) => i + MUSE_MIN_SECONDS
 );
+/** 一次生成的整段视频推荐几秒。试拍里 15 秒四镜两人三句全对，更长的还没有验证。 */
+export const RECOMMENDED_CLIP_SECONDS = 15;
+/** Muse 官方说明超过 20 秒画质会下降。 */
+export const CLIP_QUALITY_SECONDS = 20;
+export type VideoClipLimit = { model: string; maxSec: number };
+export const videoLimitOf = (
+  model: string,
+  nativeSeconds: number
+): VideoClipLimit => ({
+  model,
+  maxSec: Math.min(
+    MUSE_MAX_SECONDS,
+    Math.max(MUSE_MIN_SECONDS, Math.floor(nativeSeconds))
+  ),
+});
+/** 作者选的秒数以模型能拍的为上限。没选时用推荐值。 */
+export const clipWithin = (limit?: VideoClipLimit, chosen?: number) =>
+  Math.min(
+    chosen ?? RECOMMENDED_CLIP_SECONDS,
+    limit?.maxSec ?? MUSE_MAX_SECONDS
+  );
+export const CLIP_LIMIT_LABEL = "每段视频最长几秒";
+/** 可选的秒数。已选的超出模型上限时也列出来，让作者看得到再改。 */
+export const clipLimitChoices = (value: number, limit?: VideoClipLimit) =>
+  clipLimits
+    .filter((s) => s === value || s <= (limit?.maxSec ?? MUSE_MAX_SECONDS))
+    .map((seconds) => ({
+      seconds,
+      text:
+        seconds +
+        " 秒" +
+        (limit && seconds > limit.maxSec
+          ? "（模型拍不到）"
+          : seconds === clipWithin(limit)
+            ? "（推荐）"
+            : ""),
+    }));
+export const clipLimitHelp = (value: number, limit?: VideoClipLimit) =>
+  [
+    "一次生成的整段视频的长度，不是一个镜头的长度。一段里连着放几镜，由导演按剧情定，不会硬凑满。",
+    limit && value > limit.maxSec
+      ? `现在的视频模型 ${limit.model} 一次最多拍 ${limit.maxSec} 秒，会按 ${limit.maxSec} 秒分段。`
+      : limit &&
+        `现在的视频模型 ${limit.model} 一次最多拍 ${limit.maxSec} 秒。`,
+    value > CLIP_QUALITY_SECONDS &&
+      (limit?.maxSec ?? MUSE_MAX_SECONDS) > CLIP_QUALITY_SECONDS &&
+      `超过 ${CLIP_QUALITY_SECONDS} 秒画质可能下降。`,
+  ]
+    .filter(Boolean)
+    .join("");
 export const paceSchema = z.enum(["dense", "dialogue", "action", "atmosphere"]);
 export type Pace = z.infer<typeof paceSchema>;
 const ranges = {

@@ -1,3 +1,5 @@
+import { clipWithin } from "@/lib/segment-planning";
+import { readVideoClipLimit } from "../storyboard/clip-limit";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { writingProductionManifest } from "@/lib/screenplay/production-manifest";
@@ -119,6 +121,7 @@ export async function prepareScreenplayStoryboard(
   revisionId: string,
   expectedVersion?: number
 ) {
+  const limit = await readVideoClipLimit(userId);
   return prisma.$transaction(async (tx) => {
     await lockWritingWorkspace(tx, userId, workspaceId);
     const snapshot = writingWorkflowSnapshot(
@@ -158,6 +161,7 @@ export async function prepareScreenplayStoryboard(
         },
         options: {
           ...emptyTimedDocument.options,
+          clipSec: clipWithin(limit),
           aspect: settings.aspectRatio,
           minSec:
             spec.secondsRange?.min ??

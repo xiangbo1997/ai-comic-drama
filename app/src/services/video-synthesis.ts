@@ -54,6 +54,7 @@ import {
   buildSubtitleSourceText,
   splitSubtitleSegments,
   allocateSubtitleWindows,
+  type SubtitleWindow,
   resolveMaxCharsPerLine,
 } from "@/lib/subtitle-segments";
 import type { SubtitleAnimation } from "@/types/export-style";
@@ -158,6 +159,8 @@ export interface SceneMedia {
     speed: number;
   };
   subtitleText?: string;
+  /** 几镜一条时按台词计划时间排好的字幕，相对本片段起点，秒。 */
+  subtitleWindows?: SubtitleWindow[];
   id: string;
   order: number;
   duration: number;
@@ -648,12 +651,14 @@ async function generateSubtitleFile(
         voiceDuration !== undefined
           ? optionsSpeechStart(scene, effDuration)
           : 0;
-      const windows = allocateSubtitleWindows(
-        segments,
-        effDuration - startOffset,
-        voiceDuration,
-        secondOnsets?.[i]
-      );
+      const windows =
+        (voiceDuration === undefined && scene.subtitleWindows) ||
+        allocateSubtitleWindows(
+          segments,
+          effDuration - startOffset,
+          voiceDuration,
+          secondOnsets?.[i]
+        );
       for (const win of windows) {
         const start = formatAssTime(currentTime + startOffset + win.start);
         const end = formatAssTime(currentTime + startOffset + win.end);

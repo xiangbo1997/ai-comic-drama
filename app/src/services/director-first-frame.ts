@@ -54,11 +54,22 @@ function framing(shot: NonNullable<VideoBoardCard["direction"]>["shots"][0]) {
     .join("，");
   return [text && text + "。", camera].filter(Boolean).join("\n");
 }
+/** 几镜一条时，开场画面只放第 1 镜里的人、场景和道具。 */
+const inFirstShot = (card: VideoBoardCard, ref: VideoBoardReference) => {
+  const shots = card.direction?.shots ?? [];
+  return (
+    !blockPrompt(card) ||
+    shots.length < 2 ||
+    !shots[0].referenceIds?.length ||
+    shots[0].referenceIds.includes(ref.id)
+  );
+};
 export function compileStartFrame(
   card: VideoBoardCard,
-  refs: VideoBoardReference[],
+  all: VideoBoardReference[],
   config: AIServiceConfig
 ) {
+  const refs = all.filter((ref) => inFirstShot(card, ref));
   const shot = card.direction?.shots[0];
   if (
     !shot?.stateBefore ||
@@ -170,7 +181,12 @@ export async function generateStartFrame(input: {
   auditHash?: string;
   intent?: import("./director/tools/shot-intent").ShotIntent;
 }) {
-  const { userId, card, refs, resolved, plan, candidateId, token } = input;
+  const { userId, card, plan, candidateId, token } = input;
+  const used = input.refs.flatMap((ref, i) =>
+    inFirstShot(card, ref) ? [{ ref, image: input.resolved[i] }] : []
+  );
+  const refs = used.map(({ ref }) => ref);
+  const resolved = used.map(({ image }) => image);
   const config = await getUserImageConfig(userId);
   if (!config) throw Error("起画图配置不存在");
   const compiled = compileStartFrame(card, refs, config);

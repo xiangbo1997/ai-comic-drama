@@ -16,6 +16,7 @@ export function canAlignEmbeddedDialogue(scene: SceneMedia, duration: number) {
     scene.audioUrl ||
     scene.narration?.trim() ||
     scene.subtitleText !== undefined ||
+    scene.subtitleWindows ||
     scene.speechStartSec !== undefined ||
     !scene.dialogue?.trim() ||
     !(duration >= 2.4 && duration <= maxSeconds)

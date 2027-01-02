@@ -28,6 +28,26 @@ export function directorEdit(
     evidenceLayers,
   };
 }
+/** 几镜一条时，每句台词落在整条里的时间。单镜沿用原来的分配。 */
+export function takeSubtitleCues(
+  card: VideoBoardCard
+): VideoEditClip["subtitleCues"] {
+  const shots = card.direction?.shots ?? [];
+  if (!card.generationPlan?.shootingUnit || shots.length < 2) return;
+  let offset = 0;
+  const cues = shots.flatMap((shot, i) => {
+    const start = offset;
+    offset += Math.round((shot.seconds ?? 0) * 1000);
+    return museShotLines(shot, card.shotSources?.[i]?.shotId ?? "").map(
+      (line) => ({
+        text: line.text,
+        startMs: Math.round(start + line.startMs),
+        endMs: Math.round(start + line.endMs),
+      })
+    );
+  });
+  return cues.length ? cues : undefined;
+}
 function editWindow(card: VideoBoardCard, duration: number) {
   const unchanged = { endMs: duration, dialogue: null, narration: null };
   if (!card.generationPlan?.shootingUnit || !card.direction?.shots.length)

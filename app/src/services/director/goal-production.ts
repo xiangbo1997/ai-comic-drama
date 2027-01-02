@@ -237,7 +237,11 @@ export async function askConsent(item: Claimed, run: CreationRun) {
     : goal.only
       ? 1
       : run.brief.episodeCount;
-  const clip = run.clipSec ?? timedDefaults.clipSec;
+  const clip = Math.min(
+    run.clipSec ?? timedDefaults.clipSec,
+    getVideoModelCapability(config.protocol ?? "", config.model)
+      .nativeClipSeconds
+  );
   const segments = Math.max(1, Math.ceil(run.brief.seconds / clip));
   const video =
     episodes *

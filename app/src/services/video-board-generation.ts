@@ -20,6 +20,7 @@ import {
   type FramePlan,
 } from "./director-first-frame";
 import { createDirectorRun } from "./director-run-store";
+import { museUnitPromptLimit } from "@/lib/muse-task-planner";
 import { requeuePilot } from "./muse-pilot-recovery";
 import {
   compilePilotExecution,
@@ -723,7 +724,7 @@ export async function submitVideoBoardGeneration(
     if (
       card.generationPlan?.shootingUnit &&
       config.protocol === "muse2api" &&
-      compiled.submissionPrompt.length > 400
+      compiled.submissionPrompt.length > museUnitPromptLimit(card)
     )
       throw new WritingHttpError(
         "本次重拍说明超过单段上限，请先精简动作或拆分。",

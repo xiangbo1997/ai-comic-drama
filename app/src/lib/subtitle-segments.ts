@@ -401,3 +401,57 @@ export function allocateSubtitleWindows(
   }
   return windows;
 }
+
+/** 原片里一句台词的计划起止，毫秒，按原片计。 */
+export interface SubtitleCue {
+  text: string;
+  startMs: number;
+  endMs: number;
+}
+
+/**
+ * 几镜一条的片段按每句台词的计划时间出字幕，没人说话时不显示。
+ * 作者改过字幕、另配了音或没有计划时间时返回空，由调用方按原来的方式分配。
+ */
+export function cueSubtitleWindows(
+  text: string,
+  clip?: {
+    subtitleCues?: SubtitleCue[];
+    startMs: number;
+    endMs: number;
+    speed: number;
+    audioUrl?: string | null;
+  }
+): SubtitleWindow[] | undefined {
+  const cues = clip?.subtitleCues;
+  const bare = (value: string) => value.replace(/\s+/gu, "");
+  if (
+    !clip ||
+    !cues?.length ||
+    clip.audioUrl ||
+    bare(cues.map((cue) => cue.text).join("")) !== bare(text)
+  )
+    return;
+  const at = (ms: number) =>
+    (Math.min(Math.max(ms, clip.startMs), clip.endMs) - clip.startMs) /
+    (1000 * clip.speed);
+  const total = at(clip.endMs);
+  const windows = cues.flatMap((cue, i) => {
+    if (cue.endMs <= clip.startMs || cue.startMs >= clip.endMs) return [];
+    const start = at(cue.startMs);
+    const limit = cues[i + 1] ? at(cues[i + 1].startMs) : total;
+    const end = Math.min(
+      Math.max(at(cue.endMs), start + MIN_WINDOW_DURATION),
+      Math.max(limit, at(cue.endMs))
+    );
+    return allocateSubtitleWindows(
+      splitSubtitleSegments(cue.text),
+      end - start
+    ).map((win) => ({
+      text: win.text,
+      start: start + win.start,
+      end: start + win.end,
+    }));
+  });
+  return windows;
+}

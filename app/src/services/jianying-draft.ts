@@ -41,6 +41,7 @@ import { getMediaDuration } from "@/services/video-synthesis";
 import {
   splitSubtitleSegments,
   allocateSubtitleWindows,
+  cueSubtitleWindows,
   buildSubtitleSourceText,
 } from "@/lib/subtitle-segments";
 import {
@@ -457,11 +458,14 @@ export async function assembleJianyingDraft(
       const subtitleText = buildSubtitleSourceText(scene);
       if (subtitleText) {
         const pieces = splitSubtitleSegments(subtitleText);
-        const windows = allocateSubtitleWindows(
-          pieces,
-          shotDurationSec - speechStartUs / 1_000_000,
-          voiceDurationSec
-        );
+        const windows =
+          (voiceDurationSec === undefined &&
+            cueSubtitleWindows(subtitleText, scene.videoEdit)) ||
+          allocateSubtitleWindows(
+            pieces,
+            shotDurationSec - speechStartUs / 1_000_000,
+            voiceDurationSec
+          );
         for (const w of windows) {
           if (!w.text.trim()) continue;
           subtitles.push({

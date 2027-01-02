@@ -184,10 +184,14 @@ export function museShotAssessment(shot: VideoBoardShot) {
 }
 
 /**
- * 新导入的画板是否把两人一问一答合成一段。首轮试拍视线和站位不对，
- * 改完写法还没复拍，先关着。记录见 docs/muse-video-quality-2027-01-01.md。
+ * 第五版起，分镜的一段就是一条，同一场戏的几镜一次拍完。段长由分镜设置决定，
+ * 这里只管一条里放得下什么。依据见 docs/modules/06-video-board.md「一场戏连续拍」。
  */
-export const DIALOGUE_PAIR_READY: boolean = false;
+const TAKE_MAX_SHOTS = 8;
+const TAKE_MAX_SPEAKERS = 2;
+const TAKE_SHOT_MAX_MS = 12000;
+
+// 旧的两人同段写法，只用来复算已保存的计划。
 const PAIR_MAX_MS = 10000;
 const PAIR_MAX_SHOTS = 3;
 const isPilotShot = (source?: NonNullable<VideoBoardCard["shotSources"]>[0]) =>
@@ -228,6 +232,102 @@ function isDialoguePair(
   }
 }
 
+/** 哪些相连的镜头放进一条。先求条数最少，再求长短接近，切点只落在两镜之间。 */
+function takeGroups(card: VideoBoardCard, ids: string[]): number[][] {
+  const shots = card.direction!.shots;
+  const draft: VideoBoardCard = {
+    ...card,
+    generationPlan: {
+      version: 1,
+      speechTiming: true,
+      shootingUnit: true,
+      promptVersion: 5,
+      mode: "multi-shot-continuous",
+      tasks: [],
+      warnings: [],
+    },
+  };
+  const breaks = shots.map((s, i) => {
+    const from = shots[i - 1]?.stateAfter,
+      to = s.stateBefore;
+    const differ = (a?: string, b?: string) => !!a && !!b && a !== b;
+    return (
+      !i ||
+      !!to?.resetReason ||
+      differ(from?.locationId, to?.locationId) ||
+      differ(from?.continuityGroupId, to?.continuityGroupId) ||
+      shots[i - 1].continuityPlan?.audioMode !== s.continuityPlan?.audioMode
+    );
+  });
+  const fits = (from: number, to: number) => {
+    const indexes = shots.slice(from, to).map((_, k) => from + k);
+    if (indexes.length === 1) return true;
+    const group = indexes.map((i) => shots[i]);
+    const total = group.reduce((t, s) => t + lengthMs(s), 0);
+    const speakers = new Set(
+      indexes.flatMap((i) =>
+        museShotLines(shots[i], ids[i]).map((l) => l.speakerId)
+      )
+    );
+    const pictures = new Set(group.flatMap((s) => s.referenceIds ?? [])).size;
+    if (
+      indexes.length > TAKE_MAX_SHOTS ||
+      total > MUSE_MAX_SECONDS * 1000 ||
+      indexes.slice(1).some((i) => breaks[i]) ||
+      group.some((s) => lengthMs(s) > TAKE_SHOT_MAX_MS) ||
+      speakers.size > TAKE_MAX_SPEAKERS ||
+      pictures +
+        (card.muse?.media.length ?? 0) +
+        Number(from > 0 || !card.startImageReferenceId) >
+        MUSE_VIDEO_MAX_REFERENCES
+    )
+      return false;
+    try {
+      takePrompt(
+        draft,
+        {
+          taskId: card.id,
+          shotIndexes: indexes,
+          shotIds: indexes.map((i) => ids[i]),
+          requestedSeconds: Math.ceil(total / 1000),
+          risk: "low",
+          reason: "试排",
+        },
+        true
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const best: { count: number; spread: number; from: number }[] = [
+    { count: 0, spread: 0, from: 0 },
+  ];
+  for (let to = 1; to <= shots.length; to++)
+    for (let from = to - 1; from >= Math.max(0, to - TAKE_MAX_SHOTS); from--) {
+      if (!fits(from, to)) break;
+      const total = shots.slice(from, to).reduce((t, s) => t + lengthMs(s), 0);
+      const next = {
+        count: best[from].count + 1,
+        spread: best[from].spread + total ** 2,
+        from,
+      };
+      const now = best[to];
+      if (
+        !now ||
+        next.count < now.count ||
+        (next.count === now.count && next.spread < now.spread)
+      )
+        best[to] = next;
+    }
+  const groups: number[][] = [];
+  for (let to = shots.length; to > 0; to = best[to].from)
+    groups.unshift(
+      shots.slice(best[to].from, to).map((_, k) => best[to].from + k)
+    );
+  return groups;
+}
+
 export function planMuseGeneration(
   card: VideoBoardCard,
   shootingUnit = !!card.generationPlan?.shootingUnit,
@@ -243,6 +343,12 @@ export function planMuseGeneration(
   const warnings: string[] = [];
   const tasks: MuseGenerationTask[] = [];
   let paired = false;
+  const takes =
+    shootingUnit &&
+    !dialoguePair &&
+    (!card.generationPlan || (card.generationPlan.promptVersion ?? 0) >= 5)
+      ? takeGroups(card, ids)
+      : undefined;
   for (const [i, s] of shots.entries()) {
     const score = scores[i],
       id = ids[i];
@@ -268,47 +374,52 @@ export function planMuseGeneration(
       shootingUnit &&
       !s.stateBefore?.axisChangeReason &&
       isDialoguePair(card, trial, ids);
-    const join =
-      last &&
-      match &&
-      (pair ||
-        !shootingUnit ||
-        (total <= MUSE_GROUPING_MAX_MS &&
-          trial.length <= MUSE_GROUPING_MAX_SHOTS &&
-          prev.position === s.position &&
-          prev.size === s.size &&
-          prev.movement === s.movement &&
-          prev.lens === s.lens &&
-          !!prev.continuityPlan?.action?.trim() &&
-          prev.continuityPlan.action === s.continuityPlan?.action &&
-          !s.stateBefore?.axisChangeReason)) &&
-      last.risk !== "high" &&
-      score.risk !== "high" &&
-      (pair || lines.length <= 1) &&
-      new Set(trial.flatMap((j) => shots[j].continuityPlan!.visible)).size <=
-        2 &&
-      total <= MUSE_MAX_SECONDS * 1000 &&
-      refs.size +
-        (card.muse?.media.length ?? 0) +
-        Number(
-          !!card.predecessorCardId ||
-            (shootingUnit && !card.startImageReferenceId)
-        ) <=
-        MUSE_VIDEO_MAX_REFERENCES;
+    const join = takes
+      ? last && takes.some((g) => g[0] !== i && g.includes(i))
+      : last &&
+        match &&
+        (pair ||
+          !shootingUnit ||
+          (total <= MUSE_GROUPING_MAX_MS &&
+            trial.length <= MUSE_GROUPING_MAX_SHOTS &&
+            prev.position === s.position &&
+            prev.size === s.size &&
+            prev.movement === s.movement &&
+            prev.lens === s.lens &&
+            !!prev.continuityPlan?.action?.trim() &&
+            prev.continuityPlan.action === s.continuityPlan?.action &&
+            !s.stateBefore?.axisChangeReason)) &&
+        last.risk !== "high" &&
+        score.risk !== "high" &&
+        (pair || lines.length <= 1) &&
+        new Set(trial.flatMap((j) => shots[j].continuityPlan!.visible)).size <=
+          2 &&
+        total <= MUSE_MAX_SECONDS * 1000 &&
+        refs.size +
+          (card.muse?.media.length ?? 0) +
+          Number(
+            !!card.predecessorCardId ||
+              (shootingUnit && !card.startImageReferenceId)
+          ) <=
+          MUSE_VIDEO_MAX_REFERENCES;
     const seconds = Math.max(
       MUSE_MIN_SECONDS,
       Math.ceil((join ? total : lengthMs(s)) / 1000)
     );
     if (seconds > MUSE_MAX_SECONDS)
       warnings.push(id + " 超出 Muse 上限，请导演拆镜");
-    if (join) {
+    if (last && join) {
       last.shotIndexes.push(i);
       last.shotIds.push(id);
       last.requestedSeconds = seconds;
-      if (score.risk === "medium") last.risk = score.risk;
-      last.reason = pair
-        ? "同一空间和轴线，两人一问一答，每镜一句"
-        : "同一空间和轴线，接点通过核对，至多一轮对白";
+      if (score.risk === "medium" && last.risk === "low")
+        last.risk = score.risk;
+      if (score.risk === "high") last.risk = score.risk;
+      last.reason = takes
+        ? "同一场戏，几镜连着一次拍完"
+        : pair
+          ? "同一空间和轴线，两人一问一答，每镜一句"
+          : "同一空间和轴线，接点通过核对，至多一轮对白";
       paired ||= !!pair;
     } else
       tasks.push({
@@ -334,7 +445,8 @@ export function planMuseGeneration(
         }),
     // 模式表达执行策略。单镜头的低风险任务也沿用连续模式，便于后续追加同场镜头。
     mode:
-      tasks.length === 1 && tasks[0].risk !== "high"
+      tasks.length === 1 &&
+      (tasks[0].risk !== "high" || (takes && tasks[0].shotIndexes.length > 1))
         ? "multi-shot-continuous"
         : "single-shot",
     tasks,
@@ -350,9 +462,9 @@ export const eyelinePrompt = (card: VideoBoardCard) =>
   (card.generationPlan?.promptVersion ?? 0) >= 4;
 
 /** 第五版拍摄单元按“场景与落位、镜头序列、声音要求”三块写，素材写进句子。 */
-export const blockPrompt = (card: VideoBoardCard) =>
+export const blockPrompt = (card: Pick<VideoBoardCard, "generationPlan">) =>
   !!card.generationPlan?.shootingUnit &&
-  (card.generationPlan.promptVersion ?? 0) >= 5;
+  (card.generationPlan?.promptVersion ?? 0) >= 5;
 
 const placement = { left: "画左", right: "画右", center: "画中", out: "画外" };
 type StateActor = NonNullable<
@@ -746,7 +858,7 @@ function splitPerformance(card: VideoBoardCard) {
     shot = card.direction?.shots[0];
   const plan = shot?.continuityPlan;
   const fail = () => {
-    throw Error("单个表演超过 10 秒，请先按动作或换气点拆分。");
+    throw Error("单个镜头太长，请先按动作或换气点拆分。");
   };
   if (
     !source ||
@@ -882,7 +994,12 @@ export function museTaskCards(
   shootingUnit = !!card.generationPlan?.shootingUnit,
   dialoguePair = !!card.generationPlan?.dialoguePair
 ): VideoBoardCard[] {
-  const plan = planMuseGeneration(card, shootingUnit, dialoguePair);
+  // 重新编排按当前规则分条，不沿用旧计划的分法。
+  const plan = planMuseGeneration(
+    { ...card, generationPlan: undefined },
+    shootingUnit,
+    dialoguePair
+  );
   if (!plan) return [card];
   const shots = card.direction!.shots;
   if (card.shotSources?.length !== shots.length)
@@ -918,7 +1035,12 @@ export function museTaskCards(
       predecessorCardId: k ? undefined : card.predecessorCardId,
       startImageReferenceId: k ? undefined : card.startImageReferenceId,
     };
-    if (shootingUnit && next.duration > 10) return splitPerformance(next);
+    if (
+      shootingUnit &&
+      indexes.length === 1 &&
+      lengthMs(direction.shots[0]) > (dialoguePair ? 10000 : TAKE_SHOT_MAX_MS)
+    )
+      return splitPerformance(next);
     next.generationPlan = planMuseGeneration(next, shootingUnit, dialoguePair);
     next.prompt = compileMuseTaskPrompt(next, next.generationPlan!.tasks[0]);
     return next;
@@ -1014,8 +1136,13 @@ export function museExecutionIssue(
     )
       return prefix + "请补场景空间参考图。";
   }
-  // 两人同段的条件在编译时已按计划复算，此处只认带标记的计划。
-  if (speakers.size > (card.generationPlan?.dialoguePair ? 2 : 1))
+  // 同段的条件在编译时已按计划复算，此处只认第五版和带标记的计划。
+  if (
+    speakers.size >
+    (blockPrompt(card) || card.generationPlan?.dialoguePair
+      ? TAKE_MAX_SPEAKERS
+      : 1)
+  )
     return "请将不同说话人的对白分开生成。";
   for (const media of card.muse?.media ?? []) {
     if (media.kind !== "audio") continue;
@@ -1034,9 +1161,20 @@ export function museExecutionIssue(
 }
 
 export const MUSE_UNIT_PROMPT_MAX = 400;
-/** 第五版写全布景、站位和声音，放宽到 600 字。 */
-export const museUnitPromptMax = (card: VideoBoardCard) =>
-  blockPrompt(card) ? 600 : MUSE_UNIT_PROMPT_MAX;
+/** 第五版写全布景、站位和声音，放宽到 600 字，同一条里每多一镜加 300 字。 */
+export const museUnitPromptLimit = (card: VideoBoardCard) =>
+  blockPrompt(card)
+    ? 600 + 300 * Math.max(0, (card.direction?.shots.length ?? 1) - 1)
+    : MUSE_UNIT_PROMPT_MAX;
+/** 拍摄单元一次最长几秒。几镜一条时由分镜设置决定，只受模型上限约束。 */
+export const museUnitMaxSeconds = (
+  card: Pick<VideoBoardCard, "direction" | "generationPlan">
+) =>
+  !blockPrompt(card)
+    ? 10
+    : (card.direction?.shots.length ?? 1) > 1
+      ? MUSE_MAX_SECONDS
+      : TAKE_SHOT_MAX_MS / 1000;
 type ShootingDetail = Partial<
   Record<
     | "movement"
@@ -1278,7 +1416,10 @@ function shootingPrompt(
   task: MuseGenerationTask,
   concise = false
 ) {
-  if (blockPrompt(card)) return blockUnitPrompt(card, task, concise);
+  if (blockPrompt(card))
+    return task.shotIndexes.length > 1
+      ? takePrompt(card, task, concise)
+      : blockUnitPrompt(card, task, concise);
   const shots = task.shotIndexes.map((i) => card.direction!.shots[i]);
   const first = shots[0];
   const lines = shots.flatMap((s, i) => museShotLines(s, task.shotIds[i]));
@@ -1518,6 +1659,272 @@ function mentionAssets(
 
 const sentence = (text?: string | false) =>
   text ? text.replace(/[，。；\s]+$/gu, "") + "。" : "";
+// 系统补的“仅保留现场声”不是导演写的声音。
+const boiler = (text?: string) =>
+  text && /^仅保留|不重复台词/u.test(text) ? "" : text;
+/** 没有单独设计灯光的镜头，用场景状态里的光线，不把占位的话发给模型。 */
+const shotLight = (shot: VideoBoardShot, clean: (text?: string) => string) =>
+  clean(
+    !shot.light || /^沿用/u.test(shot.light)
+      ? shot.stateBefore?.light
+      : shot.light
+  );
+/** 人物开场在哪、什么姿势。站位句已写朝向和视线的人不再写一遍，免得两处说法打架。 */
+function actorPlace(
+  actor: StateActor,
+  sight: string,
+  clean: (text?: string) => string
+) {
+  const where = [
+    actor.position,
+    actor.pose,
+    ...(sight.includes(actor.name)
+      ? []
+      : [faceText(actor.facing), actorLook(actor)]),
+  ]
+    .map(clean)
+    .filter((text, i, all) => !blank(text) && all.indexOf(text) === i);
+  return where.length ? actor.name + "，" + where.join("，") : "";
+}
+
+/** 同一场戏的几镜一次拍完。布景和人物位置写一次，逐镜写谁入画、机位、动作和台词。 */
+function takePrompt(
+  card: VideoBoardCard,
+  task: MuseGenerationTask,
+  concise: boolean
+) {
+  const shots = task.shotIndexes.map((i) => card.direction!.shots[i]);
+  const first = shots[0];
+  const lines = shots.flatMap((s, i) => museShotLines(s, task.shotIds[i]));
+  const clean = shotCleaner(shots, lines);
+  const dub = first.continuityPlan!.audioMode === "post_dub";
+  const light = shotLight(first, clean);
+  const place = card.references.find(
+    (r) =>
+      r.type === "image" &&
+      r.kind === "location" &&
+      shots.some((s) => s.referenceIds?.includes(r.id))
+  )?.name;
+  const scenes = shots.map((s, i) => {
+    const plan = s.continuityPlan!;
+    const own = museShotLines(s, task.shotIds[i]);
+    const action = clean(plan.action) || clean(plan.visual);
+    if (!action) throw Error("缺少可拍的动作，请重新规划本段。");
+    const hands = handsOnly(s);
+    const staging = eyeline(s);
+    const details = new Map(
+      shootingDetails([s], own, [action], clean, staging.text, true)
+    );
+    const speaker = own.find((l) => l.delivery === "onscreen");
+    const camera = [
+      s.size,
+      s.lens,
+      eyelinePosition(s, speaker && museSpeaker(s, speaker)),
+    ]
+      .map((text) => clean(text || undefined))
+      .filter(Boolean)
+      .join("，");
+    const quiet = (line?: DialogueLine) =>
+      hands
+        ? []
+        : plan.visible.filter(
+            (name) =>
+              line?.delivery !== "onscreen" ||
+              resolveIdentity(name, plan.cast)?.id !== line.speakerId
+          );
+    const closed = (names: string[]) =>
+      names.length ? names.join("、") + "闭口" : "";
+    const voice = own.length
+      ? own
+          .map((l) =>
+            dub
+              ? l.lipSync
+                ? museSpeaker(s, l) + "按原句做口型，不发声"
+                : closed(plan.visible)
+              : [spokenLine(s, l), closed(quiet(l))].filter(Boolean).join("，")
+          )
+          .join("。")
+      : closed(quiet());
+    return { s, plan, own, action, hands, staging, details, camera, voice };
+  });
+  // 每个人、每件道具只在第一次出现时写位置。
+  const seen = new Set<string>();
+  const people = scenes
+    .flatMap(({ s, plan, staging, hands }) =>
+      hands
+        ? []
+        : (s.stateBefore?.characters ?? []).flatMap((a) => {
+            if (
+              seen.has(a.name) ||
+              a.screenSide === "out" ||
+              !plan.visible.some((n) => sameActor(n, a.name, plan.cast))
+            )
+              return [];
+            seen.add(a.name);
+            return [actorPlace(a, staging.text, clean)];
+          })
+    )
+    .filter(Boolean)
+    .join("；");
+  const props = new Map<string, string>();
+  for (const { s } of scenes)
+    for (const p of s.stateBefore?.props ?? [])
+      if (!props.has(p.instanceId ?? p.name))
+        props.set(
+          p.instanceId ?? p.name,
+          p.name + "，" + clean(propPlacement(p))
+        );
+  const heading = "【镜头序列】";
+  type Key =
+    | keyof ShootingDetail
+    | "people"
+    | "objects"
+    | "decor"
+    | "visual"
+    | "sight"
+    | "light";
+  const render = (extra: Map<string, string>) => {
+    const at = (key: Key, i = 0) => extra.get(key + i);
+    const sounds = scenes.flatMap((_, i) =>
+      at("sfx", i) ? ["镜头 " + (i + 1) + " " + at("sfx", i)] : []
+    );
+    return mentionAssets(
+      card,
+      shots,
+      [
+        "真人实拍，共 " +
+          shots.length +
+          " 镜，是同一场戏，按顺序直接切换，动作和声音连着走。",
+        "【场景与落位】",
+        sentence([place, at("decor"), light].filter(Boolean).join("，")),
+        sentence(at("people")),
+        sentence(at("objects")),
+        "切镜后人物左右和位置不变，写明走动的除外。",
+        heading,
+        ...scenes.map(
+          ({ s, plan, action, hands, camera, voice }, i) =>
+            "镜头 " +
+            (i + 1) +
+            "（约 " +
+            Math.round(lengthMs(s) / 100) / 10 +
+            " 秒）：" +
+            [
+              sentence(
+                [
+                  i && camera === scenes[i - 1].camera
+                    ? "机位不变，接着拍"
+                    : camera,
+                  at("movement", i),
+                  at("focus", i),
+                ]
+                  .filter(Boolean)
+                  .join("，")
+              ),
+              hands
+                ? "只拍到" + hands + "，不拍脸，没有其他人。"
+                : plan.visible.length
+                  ? "画面里只有" + plan.visible.join("、") + "。"
+                  : "空镜，没有人。",
+              sentence(at("light", i)),
+              sentence(at("sight", i)),
+              sentence(action),
+              sentence(at("visual", i)),
+              sentence(at("performance", i)),
+              plan.evidenceLayers?.length
+                ? "单据正面朝向镜头，保持无字底板平稳、无遮挡。"
+                : "",
+              sentence(voice),
+              sentence(at("main", i)),
+              sentence(at("reaction", i)),
+              sentence(at("reaction2", i)),
+              sentence(at("ending", i)),
+            ].join("")
+        ),
+        "【声音要求】",
+        (dub && lines.length
+          ? "人物不发声，只录现场声"
+          : lines.length
+            ? "只有对白和现场声，每句台词只说一次"
+            : "没有对白，只有现场声") + "，没有配乐和字幕。",
+        sentence(sounds.length > 0 && "现场声：" + sounds.join("；")),
+        sentence(at("ambient") && "环境底声是" + at("ambient")),
+        "人物造型、服装和房间布局前后一致。最后一镜动作做完后自然停住。",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      heading
+    );
+  };
+  const each = (
+    key: Key,
+    pick: (scene: (typeof scenes)[number], i: number) => string | undefined
+  ) => scenes.map((scene, i) => ({ key: key + i, options: [pick(scene, i)] }));
+  const detail = (key: keyof ShootingDetail, faces = false) =>
+    each(key, ({ details, hands }) =>
+      faces && hands ? "" : boiler(details.get(key))
+    );
+  const whole = (key: Key, text?: string) => [
+    { key: key + "0", options: [text] },
+  ];
+  // 先保住站位、视线和运镜，再按对画面的影响补细节。放不下的整项略去。
+  const must = [
+    ...scenes.map(({ staging, hands }, i) => ({
+      key: "sight" + i,
+      options: hands ? [] : [staging.text, staging.brief],
+    })),
+    ...detail("movement"),
+    ...each("light", ({ s }, i) => {
+      const own = shotLight(s, clean);
+      return i && own && own !== light ? own : "";
+    }),
+    ...whole("people", people),
+  ];
+  const more = [
+    ...detail("main", true),
+    ...detail("reaction", true),
+    ...detail("ending"),
+    ...detail("sfx"),
+    ...whole("objects", [...props.values()].join("；")),
+    ...whole(
+      "decor",
+      freshClauses(
+        clean(first.stateBefore?.background),
+        (place ?? "") + "，" + light
+      )
+    ),
+    ...each("visual", ({ plan, action, details }) =>
+      freshClauses(
+        clean(plan.visual),
+        [action, details.get("main"), details.get("reaction"), light].join("，")
+      )
+    ),
+    ...detail("focus"),
+    ...detail("reaction2", true),
+    ...each("performance", ({ details, action }) =>
+      freshClauses(details.get("performance") ?? "", action)
+    ),
+    ...whole(
+      "ambient",
+      scenes.map(({ details }) => details.get("ambient")).find(Boolean)
+    ),
+  ];
+  const limit = 600 + 300 * (shots.length - 1);
+  const room = limit - submissionOverhead(card, shots) - card.references.length;
+  const chosen = new Map<string, string>();
+  let prompt = render(chosen);
+  for (const { key, options } of concise ? must : [...must, ...more])
+    for (const option of options) {
+      if (!option) continue;
+      const next = render(new Map(chosen).set(key, option));
+      if (next.length > room) continue;
+      chosen.set(key, option);
+      prompt = next;
+      break;
+    }
+  if (prompt.length > limit)
+    throw Error("本段动作或对白较长，需要拆分后再拍。");
+  return prompt;
+}
 
 /** 第五版。三块各写一次，人物、场景和道具在句子里带上参考图。 */
 function blockUnitPrompt(
@@ -1571,7 +1978,7 @@ function blockUnitPrompt(
       r.kind === "location" &&
       first.referenceIds?.includes(r.id)
   )?.name;
-  const light = clean(first.light ?? before?.light);
+  const light = shotLight(first, clean);
   const decor = freshClauses(
     clean(before?.background),
     (place ?? "") + "，" + light
@@ -1584,26 +1991,12 @@ function blockUnitPrompt(
             a.screenSide !== "out" &&
             actors.some((n) => sameActor(n, a.name, plan.cast))
         )
-        .map((a) => {
-          const where = [
-            a.position,
-            a.pose,
-            // 站位句已写朝向和视线的人不再写一遍，免得两处说法打架。
-            ...(staging.text.includes(a.name)
-              ? []
-              : [faceText(a.facing), actorLook(a)]),
-          ]
-            .map(clean)
-            .filter((text, i, all) => !blank(text) && all.indexOf(text) === i);
-          return where.length ? a.name + "，" + where.join("，") : "";
-        })
+        .map((a) => actorPlace(a, staging.text, clean))
         .filter(Boolean)
         .join("；");
   const objects = (before?.props ?? [])
     .map((p) => p.name + "，" + clean(propPlacement(p)))
     .join("；");
-  const boiler = (text?: string) =>
-    text && /^仅保留|不重复台词/u.test(text) ? "" : text;
   const seconds = task.requestedSeconds;
   const heading = "【镜头序列】";
   type Extra = ShootingDetail &
@@ -1674,7 +2067,7 @@ function blockUnitPrompt(
         .join("\n"),
       heading
     );
-  const limit = museUnitPromptMax(card);
+  const limit = museUnitPromptLimit(card);
   const room = limit - submissionOverhead(card, shots) - card.references.length;
   const details = new Map(
     shootingDetails(shots, lines, actions, clean, staging.text, true)

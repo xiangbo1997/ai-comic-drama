@@ -3,7 +3,7 @@ import type { VideoBoardCard } from "./video-board";
 import { compileVideoBoardPrompt } from "./video-board-references";
 import {
   compileMuseTaskPrompt,
-  museUnitPromptMax,
+  museUnitPromptLimit,
   planMuseGeneration,
   withoutSampledVoices,
 } from "./muse-task-planner";
@@ -205,7 +205,7 @@ export function museRepairSubmission(
   const full = submissionPrompt + "\n" + guidance;
   const plan = card.generationPlan;
   if (
-    full.length <= museUnitPromptMax(card) ||
+    full.length <= museUnitPromptLimit(card) ||
     !plan?.shootingUnit ||
     !plan.promptVersion
   )
