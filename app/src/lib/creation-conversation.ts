@@ -212,7 +212,25 @@ export type CreationReceipt = {
   >;
 };
 
+export type TaskMessage = {
+  id: string;
+  mode: "ask" | "supplement";
+  message: string;
+  state:
+    | "queued"
+    | "answering"
+    | "answered"
+    | "received"
+    | "included"
+    | "unused"
+    | "unknown"
+    | "failed";
+  text: string;
+};
+
 export type CreationTurn = {
+  during?: { storyboardEpisode?: number };
+  messages?: TaskMessage[];
   writingAction?: keyof typeof writingRequestMessages;
   role?: "director";
   id: string;
@@ -349,7 +367,11 @@ export type WorkState = {
 export type EpisodeRow = Pick<WorkState, "episode" | "stage"> & {
   title: string;
   href: string;
-  /** 已经有正文，只是还没检查或定稿。 */
+  /** 仅用于展示本集审核状态，不作为制作或计费授权。 */
+  scriptReview?: ReturnType<
+    typeof import("./screenplay/desk").episodeScriptReview
+  >;
+  /** 已经有正文。 */
   written?: boolean;
   /** 还缺几张参考图。 */
   missing?: number;

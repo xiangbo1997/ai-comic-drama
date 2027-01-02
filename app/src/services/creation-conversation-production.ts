@@ -482,7 +482,7 @@ export async function buildCreationStoryboard(
                 .aliases
             : undefined
         ).catch(async (error) => {
-          await interruptStoryboard(progress, request?.trace);
+          await interruptStoryboard(progress, request?.trace, request?.inbox);
           throw error;
         })
       : undefined;
@@ -491,6 +491,7 @@ export async function buildCreationStoryboard(
     await request?.progress?.(`正在核对第 ${episode} 集的正文版本并保存分镜…`);
   const board = await prisma.$transaction(async (tx) => {
     const workspace = await lockWritingWorkspace(tx, userId, workspaceId);
+    if (directed) await request?.inbox?.verify(tx);
     if (expectedVersion !== undefined && workspace.version !== expectedVersion)
       throw new Error("剧本版本已变化，请刷新后重新核对本集分镜。");
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`timed-storyboard:${userId}:${scope}`}, 0))`;

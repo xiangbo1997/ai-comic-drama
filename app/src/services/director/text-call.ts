@@ -164,6 +164,8 @@ export function plainReply(raw: string) {
 }
 // 只重试纯文字调用。回执落库、工具动作、联网查询不进入重试体。
 export type TextOptions = {
+  /** 任务内问答只使用一次原模型，结果不明不重发。 */
+  singleAttempt?: boolean;
   deadline?: number;
   report?: (activity: string) => Promise<void>;
   userId?: string;
@@ -318,7 +320,7 @@ export async function directorText<T>(
         reason: failure.reason,
         fields: failure.fields,
       });
-      if (attempt === 3) break;
+      if (options.singleAttempt || attempt === 3) break;
       const retry = creationRetry(err);
       if (failure.reason === "timeout" || failure.reason === "rate_limit") {
         if (attempt === 1) await new Promise((r) => setTimeout(r, 500));

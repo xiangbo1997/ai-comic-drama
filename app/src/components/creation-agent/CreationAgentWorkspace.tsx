@@ -99,6 +99,7 @@ import { CreationSeriesProgress } from "./CreationSeriesProgress";
 import { AssetDecisions } from "@/components/assets/AssetDecisions";
 import { StoryboardComparison } from "./StoryboardComparison";
 import { CreationChoices } from "./CreationChoices";
+import { TaskComposer } from "./TaskComposer";
 import { RetryReport } from "../screenplay/RetryReport";
 import { ShotEditCard } from "../storyboard/ShotEditCard";
 import { SceneEditCard } from "../screenplay/SceneEditCard";
@@ -300,6 +301,8 @@ function AccountWorkspace({
     ({ status }) => status === "queued" || status === "processing"
   );
   const pending = !!pendingTurn || !!snapshot?.busyElsewhere;
+  const during =
+    pendingTurn?.during && !snapshot?.busyElsewhere ? pendingTurn : undefined;
   const batches = snapshot?.productionBatches;
   const batchPanel = useRef<HTMLDivElement>(null);
   const run = snapshot?.run;
@@ -549,6 +552,14 @@ function AccountWorkspace({
     list.scrollTop +=
       reply.getBoundingClientRect().top - list.getBoundingClientRect().top - 16;
   }, [open, last?.id, last?.status]);
+
+  const latestMessage = during?.messages?.at(-1);
+  useEffect(() => {
+    if (!open || !latestMessage?.id) return;
+    document
+      .getElementById("task-message-" + latestMessage.id)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [open, latestMessage?.id, latestMessage?.state]);
 
   // 交稿或切换待定稿集时定位到本版决定。轮询同一版时保留作者的阅读位置。
   useEffect(() => {
@@ -1027,10 +1038,31 @@ function AccountWorkspace({
     fullScript?.finalVersion &&
     workspaceId !== localWorkspace &&
     !!run?.serialProgress;
-  const work = notice?.work;
+  // 另一集还有待办时，进度线仍跟随当前真正执行的分镜，整集落库后再切到后续制作。
+  const directing = notice?.episodes?.find(
+    (e) =>
+      e.episode === during?.during?.storyboardEpisode &&
+      e.stage === "storyboard"
+  )?.episode;
+  const work =
+    directing && notice?.work
+      ? {
+          episode: directing,
+          total: notice.work.total,
+          stage: "storyboard" as const,
+        }
+      : notice?.work;
   const projectNames = workNames(snapshot?.projects ?? []);
   const showWork = !!run || nodes.length > 0;
-  const steps = workSteps(work, nodes, !!handoff && !handoff.confirmed);
+  const steps = workSteps(
+    work,
+    nodes,
+    !directing && !!handoff && !handoff.confirmed
+  ).map((step) =>
+    directing && step.type === "storyboard"
+      ? { ...step, note: "正在拆第 " + directing + " 集分镜。" }
+      : step
+  );
   const doing = steps.find((step) => step.state === "now");
   const planMessage = "规划全剧成片，每集一个 MP4";
   const assetPlanMessage = "素材提取 Agent 分析一下";
@@ -1152,43 +1184,44 @@ function AccountWorkspace({
     setDocked(true);
   };
   // 整页只有这一处给下一步。对话打开时放在输入框上方，收起时放在进度线下面。
-  const nextStep = card ? (
-    <WritingNoticeCard
-      panelRef={noticePanel}
-      key={thread + ":" + notice?.title + ":" + notice?.request?.version}
-      notice={card}
-      inPage={!open}
-      say={(text) => {
-        openChat();
-        void send(text);
-      }}
-      disabled={pending || sending || !canHandleWriting}
-      busy={activeMessage}
-      choose={
-        !canHandleWriting
-          ? () => {
-              if (!open) return openChat();
-              latestReply.current?.scrollIntoView({ block: "start" });
-            }
-          : undefined
-      }
-      onDetails={!open && card.quote ? openChat : undefined}
-      submit={(request) => {
-        openChat();
-        submitWriting(request);
-      }}
-    />
-  ) : !open && handoff && !handoff.confirmed ? (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-      <p className="text-amber-200">{notice?.title}</p>
-      <Button
-        className="bg-sky-300 text-[#101820] hover:bg-sky-200"
-        onClick={openChat}
-      >
-        看交稿并定稿
-      </Button>
-    </div>
-  ) : null;
+  const nextStep =
+    card && !directing ? (
+      <WritingNoticeCard
+        panelRef={noticePanel}
+        key={thread + ":" + notice?.title + ":" + notice?.request?.version}
+        notice={card}
+        inPage={!open}
+        say={(text) => {
+          openChat();
+          void send(text);
+        }}
+        disabled={pending || sending || !canHandleWriting}
+        busy={activeMessage}
+        choose={
+          !canHandleWriting
+            ? () => {
+                if (!open) return openChat();
+                latestReply.current?.scrollIntoView({ block: "start" });
+              }
+            : undefined
+        }
+        onDetails={!open && card.quote ? openChat : undefined}
+        submit={(request) => {
+          openChat();
+          submitWriting(request);
+        }}
+      />
+    ) : !open && handoff && !handoff.confirmed ? (
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <p className="text-amber-200">{notice?.title}</p>
+        <Button
+          className="bg-sky-300 text-[#101820] hover:bg-sky-200"
+          onClick={openChat}
+        >
+          看交稿并定稿
+        </Button>
+      </div>
+    ) : null;
 
   return (
     <div
@@ -1411,6 +1444,15 @@ function AccountWorkspace({
                 <EpisodeList
                   key={"episodes:" + run?.id}
                   episodes={notice.episodes}
+                  directing={directing}
+                  openChat={() => {
+                    openChat();
+                    requestAnimationFrame(() =>
+                      document
+                        .getElementById("director-turn-" + during?.id)
+                        ?.scrollIntoView({ block: "start" })
+                    );
+                  }}
                   busy={!!notice.making}
                   disabled={
                     sending || pending || !!readError || !canHandleWriting
@@ -2525,6 +2567,26 @@ function AccountWorkspace({
                       </p>
                     )}
                   </div>
+                  {turn.messages?.map((item) => (
+                    <div
+                      key={item.id}
+                      id={"task-message-" + item.id}
+                      className="space-y-2"
+                    >
+                      <SentMessage message={item.message} />
+                      <p className="text-xs text-sky-200">
+                        {item.mode === "ask"
+                          ? "导演 · 只读问答"
+                          : "后续分镜补充"}
+                      </p>
+                      <p
+                        role="status"
+                        className={`text-sm leading-relaxed whitespace-pre-wrap ${item.state === "failed" || item.state === "unknown" || item.state === "unused" ? "text-amber-200" : "text-zinc-200"}`}
+                      >
+                        {item.text}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               )
             )}
@@ -2888,36 +2950,59 @@ function AccountWorkspace({
             {draftAction}
             {snapshot?.busyElsewhere && (
               <p role="status" className="text-sm text-zinc-300">
-                本项目的另一条消息还在处理，完成后即可发送。
+                本项目的另一条消息还在处理，可回原会话提问或等任务结束。
               </p>
             )}
-            <div className="flex items-end gap-2">
-              <textarea
-                ref={input}
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-                aria-label="输入制作指令"
-                maxLength={6000}
-                placeholder="告诉我你想怎么创作…"
-                rows={2}
-                className="block min-w-0 flex-1 resize-none rounded-lg border border-zinc-700 bg-[#101318] px-3 py-2 text-base text-white placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-sky-300 md:text-sm"
-              />
-              <Button
-                type="submit"
-                disabled={!snapshot || !message.trim() || sending || pending}
-                aria-busy={sending || pending || undefined}
-                className="h-auto self-stretch bg-sky-300 text-[#101820] hover:bg-sky-200"
-              >
-                <Send size={15} />
-                {sending
-                  ? "正在发送…"
-                  : pendingTurn?.storyboardEpisode
-                    ? "正在制作分镜…"
-                    : pending
-                      ? "正在处理…"
-                      : "发送"}
-              </Button>
-            </div>
+            <TaskComposer
+              key={draftScope}
+              scope={draftScope}
+              turn={during}
+              turns={turns}
+              input={input}
+              reading={reading}
+              blocked={!!readError || offline || sending}
+              refresh={refresh}
+              send={(data) =>
+                request(endpoint, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    thread,
+                    sessionId: sessionId || undefined,
+                    ...data,
+                  }),
+                })
+              }
+            />
+            {!during && (
+              <div className="flex items-end gap-2">
+                <textarea
+                  ref={input}
+                  value={message}
+                  onChange={(event) => setMessage(event.target.value)}
+                  aria-label="输入制作指令"
+                  maxLength={6000}
+                  placeholder="告诉我你想怎么创作…"
+                  rows={2}
+                  className="block min-w-0 flex-1 resize-none rounded-lg border border-zinc-700 bg-[#101318] px-3 py-2 text-base text-white placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-sky-300 md:text-sm"
+                />
+                <Button
+                  type="submit"
+                  disabled={!snapshot || !message.trim() || sending || pending}
+                  aria-busy={sending || pending || undefined}
+                  className="h-auto self-stretch bg-sky-300 text-[#101820] hover:bg-sky-200"
+                >
+                  <Send size={15} />
+                  {sending
+                    ? "正在发送…"
+                    : pendingTurn?.storyboardEpisode
+                      ? "正在制作分镜…"
+                      : pending
+                        ? "正在处理…"
+                        : "发送"}
+                </Button>
+              </div>
+            )}
           </form>
         </aside>
       )}

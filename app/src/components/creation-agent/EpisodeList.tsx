@@ -13,10 +13,26 @@ const button =
 const field =
   "min-h-11 rounded-lg border border-zinc-700 bg-[#181c23] px-2 text-sm text-zinc-100";
 
-function state({ stage, written, missing, film }: EpisodeRow) {
+const reviewText: Record<NonNullable<EpisodeRow["scriptReview"]>, string> = {
+  issues: "正文已审核，意见待处理",
+  pictures: "正文画面待复核",
+  checking_pictures: "正在复核正文画面",
+  checking: "正在审核正文",
+  editing: "正在更新正文",
+  stale: "正文或上游已更新，待重新核对",
+  incomplete: "正文审核尚未完成",
+  unknown: "上次调用结果待核对",
+  unchecked: "正文已保存，待审核",
+};
+
+function state({ stage, written, missing, film, scriptReview }: EpisodeRow) {
   switch (stage) {
     case "script":
-      return written ? "剧本写好了，还没检查" : "还没写剧本";
+      return scriptReview
+        ? reviewText[scriptReview]
+        : written
+          ? "正文已保存"
+          : "还没写剧本";
     case "storyboard":
       return "剧本好了，还没拆分镜";
     case "listing":
@@ -46,17 +62,26 @@ const open = {
   done: "看成片",
 };
 
-const label = ({ stage, written }: EpisodeRow) =>
-  stage === "script" && written ? "去检查" : open[stage];
+const label = ({ stage, written, scriptReview }: EpisodeRow) => {
+  if (stage !== "script" || !written) return open[stage];
+  if (scriptReview === "issues" || scriptReview === "pictures")
+    return "查看审核意见";
+  if (scriptReview === "unchecked") return "去检查";
+  return "查看本集";
+};
 
 /** 多集作品每一集做到哪，以及一集一集做、连着做几集（文档 F0.12）。 */
 export function EpisodeList({
   episodes,
+  directing,
+  openChat,
   busy,
   disabled,
   say,
 }: {
   episodes: EpisodeRow[];
+  directing?: number;
+  openChat: () => void;
   /** 已经交代了要做的集，正在做或等作者处理。 */
   busy: boolean;
   disabled: boolean;
@@ -67,12 +92,17 @@ export function EpisodeList({
   const last = todo.at(-1)?.episode ?? 0;
   const [all, setAll] = useState(false);
   const [picked, setPicked] = useState<{ from: number; to: number }>();
+  const saved = episodes.filter(
+    (e) => e.written || e.stage !== "script"
+  ).length;
   const done = episodes.filter((e) => e.stage === "done").length;
   // 集数多时先显示正在做的那几集。
   const at = Math.max(
     0,
     Math.min(
-      episodes.findIndex((e) => e.stage !== "done") - 1,
+      episodes.findIndex((e) =>
+        directing ? e.episode === directing : e.stage !== "done"
+      ) - 1,
       episodes.length - SHOWN
     )
   );
@@ -108,7 +138,8 @@ export function EpisodeList({
       <h2 className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold text-zinc-100">
         各集进度
         <span className="text-xs font-normal text-zinc-400">
-          共 {episodes.length} 集，做好 {done} 集
+          正文已保存 {saved}/{episodes.length} 集 · 成片已完成 {done}/
+          {episodes.length} 集
           {!busy && !!todo.length && "。做到成片都先报价，你同意后才扣积分"}
         </span>
       </h2>
@@ -128,17 +159,30 @@ export function EpisodeList({
               <p
                 className={`text-xs ${row.stage === "done" ? "text-emerald-300" : row.stage === "script" ? "text-zinc-400" : "text-amber-200"}`}
               >
-                {state(row)}
+                {row.episode === directing
+                  ? "正在拆分镜，整集尚未保存"
+                  : state(row)}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <a
-                className={`${button} text-sky-200 hover:underline`}
-                href={row.href}
-                aria-label={`第 ${row.episode} 集，${label(row)}`}
-              >
-                {label(row)}
-              </a>
+              {row.episode === directing ? (
+                <button
+                  type="button"
+                  className={`${button} border border-sky-600 text-sky-100`}
+                  onClick={openChat}
+                  aria-label={`看第 ${row.episode} 集进度，发消息`}
+                >
+                  看进度，发消息
+                </button>
+              ) : (
+                <a
+                  className={`${button} text-sky-200 hover:underline`}
+                  href={row.href}
+                  aria-label={`第 ${row.episode} 集，${label(row)}`}
+                >
+                  {label(row)}
+                </a>
+              )}
               {row.film?.url && (
                 <a
                   className={`${button} border border-zinc-600 text-zinc-100 hover:bg-zinc-800`}
@@ -150,17 +194,19 @@ export function EpisodeList({
                   下载
                 </a>
               )}
-              {!busy && !["script", "done"].includes(row.stage) && (
-                <button
-                  type="button"
-                  className={`${button} border border-zinc-600 text-zinc-100 hover:bg-zinc-800`}
-                  disabled={disabled}
-                  aria-label={`把第 ${row.episode} 集做到成片`}
-                  onClick={() => say(stepMessage("film", row.episode))}
-                >
-                  做到成片
-                </button>
-              )}
+              {!busy &&
+                row.episode !== directing &&
+                !["script", "done"].includes(row.stage) && (
+                  <button
+                    type="button"
+                    className={`${button} border border-zinc-600 text-zinc-100 hover:bg-zinc-800`}
+                    disabled={disabled}
+                    aria-label={`把第 ${row.episode} 集做到成片`}
+                    onClick={() => say(stepMessage("film", row.episode))}
+                  >
+                    做到成片
+                  </button>
+                )}
             </div>
           </li>
         ))}

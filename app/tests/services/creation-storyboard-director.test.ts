@@ -629,3 +629,43 @@ it("先留动作再加对白和停顿，超时给出逐场建议，实测只替�
   expect(y.locked).toBe(true);
   expect(beatSummary(measured).scenes[0].measured).toBe(1);
 });
+
+it("新增分镜要求从下段开始，重放按各段原快照校验，补正不多读或重复计费", async () => {
+  type Part = import("@/services/creation-storyboard-director").StoryboardPart;
+  const doc = {
+    ...emptyTimedDocument,
+    source: short + "\n1-2 候车室\n△她接过信。\n小林：是它。",
+  };
+  let saved: Part[] = [];
+  const notes = [
+    { id: "a", message: "只拍背影" },
+    { id: "b", message: "还是露脸，手不要松开" },
+  ];
+  const snapshot = vi.fn(async () => (saved.length ? notes : []));
+  const runOnce = () =>
+    directScreenplayEpisode("owner", run, doc, 1, [], {
+      message: "按原文",
+      resumeParts: saved,
+      inbox: { snapshot, verify: vi.fn() },
+      checkpoint: async (parts) => {
+        saved = parts;
+      },
+    });
+  chat
+    .mockImplementationOnce(async (messages) => answer(messages[1].content))
+    .mockResolvedValueOnce("{}");
+  await runOnce();
+  expect(snapshot).toHaveBeenCalledTimes(2);
+  expect(chat).toHaveBeenCalledTimes(3);
+  const inputs = chat.mock.calls.map(([m]) => JSON.parse(m[1].content));
+  expect(inputs[0]).not.toHaveProperty("authorNotes");
+  expect(inputs[1].authorNotes).toEqual(notes.map((n) => n.message));
+  expect(inputs[2].authorNotes).toEqual(inputs[1].authorNotes);
+  expect(saved[1].notes).toEqual(notes);
+  await runOnce();
+  expect(snapshot).toHaveBeenCalledTimes(2);
+  expect(chat).toHaveBeenCalledTimes(3);
+  saved[1] = { ...saved[1], notes: [notes[1]] };
+  await expect(runOnce()).rejects.toThrow(/已变化/);
+  expect(chat).toHaveBeenCalledTimes(3);
+});

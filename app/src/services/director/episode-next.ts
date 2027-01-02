@@ -10,6 +10,7 @@ import {
   stopSpending,
 } from "@/lib/goal-approval";
 import { prisma } from "@/lib/prisma";
+import { episodeScriptReview } from "@/lib/screenplay/desk";
 import { currentReview } from "@/lib/screenplay/contracts";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
 import { readDirectorRuns } from "../director-run-store";
@@ -388,7 +389,7 @@ export function storyboardNotice(
 /** “各集进度”，没写的集也列出来（文档 F0.12）。 */
 export function episodeRows(
   progress: EpisodeProgress[],
-  draft: Pick<WritingSnapshot, "id" | "units">
+  draft: WritingSnapshot
 ): AgentWritingNotice["episodes"] {
   return draft.units.map(({ key, order, title }) => {
     const now = progress.find((e) => e.episode === order);
@@ -398,6 +399,10 @@ export function episodeRows(
       title,
       stage,
       ...(now && { written: true }),
+      ...(now &&
+        stage === "script" && {
+          scriptReview: episodeScriptReview(draft, key, now.revisionId),
+        }),
       href:
         stage === "script"
           ? `/screenplays/${encodeURIComponent(draft.id)}?stage=${now ? "review" : "script"}&unit=${encodeURIComponent(key)}`

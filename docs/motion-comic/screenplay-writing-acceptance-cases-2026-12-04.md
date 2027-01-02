@@ -79,6 +79,7 @@ TXT保留当前确认内容，DOCX须为实际OOXML文档，台词蓝色只作�
 - 两轮修改后用新旧两份独立审读报告对照。检查新问题的原文依据、上次复核、原设定保护和次数上限。原审核不降级，重复问题不能循环扣费。
 - 在 `app` 运行 `pnpm test writing-options episode-steps`，隔离库运行 `pnpm test:postgres tests/integration/director-writing -t '已审的上游节拍|两轮修订解决旧问题'`。桌面和手机运行 `pnpm exec playwright test --config playwright.components.config.ts creation-conversation.spec.ts -g 只写第`，验证只提交一次、等待时禁用、刷新恢复、完成后直达所选集。
 - 画面单独复核用 `pnpm test readthrough writing-options`，隔离库用 `pnpm test:postgres tests/integration/director-writing -t 复核画面`，手机和桌面用 `pnpm exec playwright test --config playwright.components.config.ts creation-conversation.spec.ts -g 复核画面`。核对道具文字、口播隔离、本集按钮、旧调用摘要、提交和刷新，以及通过、仍有意见或回执无效时的稿件版本、历史报告与调用次数。
+- 在以上用例中增加「各集进度」，对照两集均有意见、后集已通过、过期、审核中和未审核的展示。前集查看已有审核时不提交请求，不能显示成片已完成。
 - 不用生产作品发起模型调用。只读回放用于核对卡片、范围和下一步，实际文稿质量与终审仍以本版审核结果为准。
 
 ## 专用编剧 Agent 与已有作品补齐

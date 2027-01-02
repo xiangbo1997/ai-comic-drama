@@ -1,3 +1,4 @@
+import { TaskMessageZ } from "@/services/director/task-messages";
 import { StoryAngleZ } from "@/lib/story-proposal";
 import { EditChoiceZ, ScriptEditorZ } from "@/lib/screenplay/scene-edit";
 import { scriptThread } from "@/services/director/script-thread";
@@ -17,6 +18,7 @@ import {
   recordBriefDisplay,
   readCreationConversation,
   submitCreationTurn,
+  submitTaskMessage,
 } from "@/services/creation-conversation";
 import {
   CREATION_AGENT_DISABLED_MESSAGE,
@@ -171,13 +173,24 @@ export async function POST(request: NextRequest) {
       { error: CREATION_AGENT_DISABLED_MESSAGE },
       { status: 503 }
     );
-  const limited = await rateLimiters.strictPerUser(request, session.user.id);
+  const body = z
+    .union([MessageZ, TaskMessageZ])
+    .safeParse(await request.json().catch(() => null));
+  // 原制作、问答、分镜补充分开计数，避免选完段长就发不出补充。严格校验后才允许分流。
+  const bucket =
+    body.success && "during" in body.data
+      ? session.user.id + ":during:" + body.data.during.mode
+      : session.user.id;
+  const limited = await rateLimiters.strictPerUser(request, bucket);
   if (!limited.success)
     return NextResponse.json(
-      { error: "请求过于频繁，请稍后重试" },
+      {
+        error: limited.retryAfter
+          ? `发送过于频繁，请在 ${limited.retryAfter} 秒后重试。`
+          : "请求过于频繁，请稍后重试",
+      },
       { status: 429, headers: rateLimitHeaders(limited) }
     );
-  const body = MessageZ.safeParse(await request.json().catch(() => null));
   if (!body.success)
     return NextResponse.json({ error: "消息参数无效" }, { status: 400 });
   if (!checkTextSafety(body.data.message).safe)
@@ -187,7 +200,9 @@ export async function POST(request: NextRequest) {
     );
   try {
     return NextResponse.json(
-      await submitCreationTurn(session.user.id, body.data),
+      "during" in body.data
+        ? await submitTaskMessage(session.user.id, body.data)
+        : await submitCreationTurn(session.user.id, body.data),
       { status: 202 }
     );
   } catch (error) {

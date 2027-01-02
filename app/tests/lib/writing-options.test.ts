@@ -1,3 +1,4 @@
+import { episodeScriptReview } from "@/lib/screenplay/desk";
 import { canRepairReadthrough } from "@/lib/screenplay/contracts";
 import { describe, expect, it } from "vitest";
 import type { AgentWritingNotice } from "@/lib/creation-conversation";
@@ -568,4 +569,33 @@ it("局部委托只允许采用范围内的当前正文，范围变化后不退�
   d.runScope.planRevisionId = "old";
   expect(acceptableScript(d)).toBeUndefined();
   expect(options(d).options?.some((o) => !!o.request)).toBe(false);
+});
+
+it("各集进度核对本集正文版本，区分未审、审核意见、画面复核和后台任务", () => {
+  const script = vague(),
+    d = draft(script);
+  const read = () => episodeScriptReview(d, script.unitKey, script.revisionId);
+  expect(read()).toBe("issues");
+  d.pictureRecheck = {
+    jobId: "j",
+    revisionId: script.revisionId,
+    unitKey: script.unitKey,
+    episode: 1,
+    reviewId: script.review!.id!,
+  };
+  expect(read()).toBe("pictures");
+  d.activeJob = {
+    action: "review",
+    unitKey: script.unitKey,
+    artifactKind: "script",
+    targetRevisionId: script.revisionId,
+    pictureRecheck: true,
+  } as NonNullable<WritingSnapshot["activeJob"]>;
+  expect(read()).toBe("checking_pictures");
+  d.activeJob = null;
+  script.review!.dependenciesHash = "old";
+  expect(read()).toBe("stale");
+  script.review = null;
+  expect(read()).toBe("unchecked");
+  expect(episodeScriptReview(d, "another", "other")).toBeUndefined();
 });

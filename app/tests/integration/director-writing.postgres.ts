@@ -5755,9 +5755,17 @@ it.each(episodeCases)(
     if (needs) {
       expect(steps).not.toContain("final_review:plan");
       expect(after.status).toBe("scope_completed");
-      expect((await read()).writingNotice?.title).toContain(
-        "第 2 集正文已写完"
-      );
+      const complete = (await read()).writingNotice!;
+      expect(complete.title).toContain("第 2 集正文已写完");
+      expect(complete.options?.[0]).toMatchObject({
+        label: "查看第 1 集审核意见",
+        href: expect.stringContaining("stage=review&unit=episode-1"),
+      });
+      expect(complete.options?.[0].request).toBeUndefined();
+      expect(complete.episodes?.map((e) => e.stage)).toEqual([
+        "script",
+        "storyboard",
+      ]);
       expect(
         await prisma.directorEvent.count({
           where: {

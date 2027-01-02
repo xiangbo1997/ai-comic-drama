@@ -105,6 +105,62 @@ export function reviewHighlight(review: WritingReview) {
   return { weakest, issue };
 }
 
+/** 生产进度只知道正文能否用于分镜，审核进度还要看本集原稿、报告和后台任务。 */
+export function episodeScriptReview(
+  draft: Pick<
+    WritingSnapshot,
+    "artifacts" | "activeJob" | "pictureRecheck" | "jobs"
+  >,
+  unitKey: string,
+  revisionId?: string
+) {
+  const script = draft.artifacts.find(
+    (a) =>
+      a.kind === "script" &&
+      a.unitKey === unitKey &&
+      a.revisionId === revisionId
+  );
+  if (!script?.revisionId) return;
+  const active = draft.activeJob;
+  if (
+    active?.artifactKind === "script" &&
+    active.unitKey === unitKey &&
+    active.targetRevisionId === revisionId
+  ) {
+    if (active.pictureRecheck) return "checking_pictures";
+    return active.action === "review" ? "checking" : "editing";
+  }
+  if (
+    draft.jobs.some(
+      (j) =>
+        j.status === "UNKNOWN" &&
+        j.unitKey === unitKey &&
+        j.targetRevisionId === revisionId
+    )
+  )
+    return "unknown";
+  if (
+    script.stale ||
+    script.projectionStatus !== "current" ||
+    (script.review && !writingReviewMatchesArtifact(script))
+  )
+    return "stale";
+  if (!script.review) return "unchecked";
+  if (
+    script.review.readthroughPending?.length ||
+    script.review.status === "unknown"
+  )
+    return "incomplete";
+  if (script.review.status === "needs_review") {
+    const check = draft.pictureRecheck;
+    return check?.unitKey === unitKey &&
+      check.revisionId === revisionId &&
+      check.reviewId === script.review.id
+      ? "pictures"
+      : "issues";
+  }
+}
+
 export function scriptCheck(script: WritingArtifactSnapshot | undefined) {
   const review = writingReviewMatchesArtifact(script)
     ? script?.review

@@ -146,7 +146,7 @@ export async function resumableStoryboard(
     resumeIfCurrent: true,
   };
   const id = idOf(scope);
-  const keep = async (parts: StoryboardPart[]) => {
+  const keep = async (parts: StoryboardPart[], label: string) => {
     const output = JSON.parse(
       JSON.stringify({
         message: current.message,
@@ -156,23 +156,31 @@ export async function resumableStoryboard(
         parts,
       } satisfies Saved)
     ) as Prisma.InputJsonValue;
-    await prisma.generationTask.upsert({
-      where: { id },
-      create: {
-        id,
-        type: "SCRIPT_PARSE",
-        status: "COMPLETED",
-        input: { kind: KIND, ...scope },
-        output,
-        completedAt: new Date(),
-      },
-      update: { output },
+    const save = (db: Prisma.TransactionClient) =>
+      db.generationTask.upsert({
+        where: { id },
+        create: {
+          id,
+          type: "SCRIPT_PARSE",
+          status: "COMPLETED",
+          input: { kind: KIND, ...scope },
+          output,
+          completedAt: new Date(),
+        },
+        update: { output },
+      });
+    const inbox = request.inbox;
+    if (!inbox) return save(prisma);
+    // 领取权、分段和首个带入位置在同一事务确认，避免旧执行者晚到覆盖。
+    return prisma.$transaction(async (tx) => {
+      await inbox.verify(tx, { notes: parts.at(-1)?.notes ?? [], label });
+      return save(tx);
     });
   };
   return {
     ...current,
     checkpoint: async (parts, count, label) => {
-      await keep(parts);
+      await keep(parts, label);
       await request.checkpoint?.(parts, count, label);
     },
   };
@@ -181,10 +189,20 @@ export async function resumableStoryboard(
 /** 中断时记下最后一次调用是否结果不明。 */
 export async function interruptStoryboard(
   scope: Scope,
-  trace: StoryboardRequest["trace"]
+  trace: StoryboardRequest["trace"],
+  inbox?: StoryboardRequest["inbox"]
 ) {
   if (trace?.events.at(-1)?.outcome !== "unknown") return;
-  await prisma.$executeRaw`UPDATE "GenerationTask" SET output=output || '{"uncertain":true}'::jsonb WHERE id=${idOf(scope)}`;
+  const mark = (db: Prisma.TransactionClient) =>
+    db.$executeRaw`UPDATE "GenerationTask" SET output=output || '{"uncertain":true}'::jsonb WHERE id=${idOf(scope)}`;
+  if (!inbox) {
+    await mark(prisma);
+    return;
+  }
+  await prisma.$transaction(async (tx) => {
+    await inbox.verify(tx);
+    await mark(tx);
+  });
 }
 
 /** 分镜段长卡片的内容。有拆到一半的分镜时带上保留的镜数。 */

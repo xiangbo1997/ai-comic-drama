@@ -3926,7 +3926,7 @@ for (const width of [375, 1440])
           row(2, "ready"),
           row(3, "images", { missing: 2 }),
           row(4, "storyboard"),
-          row(5, "script", { written: true }),
+          row(5, "script", { written: true, scriptReview: "issues" }),
           row(6, "storyboard"),
           row(7, "script"),
           row(8, "script"),
@@ -3949,7 +3949,10 @@ for (const width of [375, 1440])
     });
     await page.goto("/creation-conversation.html");
     const list = page.getByRole("region", { name: "各集进度" });
-    await expect(list).toContainText("共 8 集，做好 1 集");
+    await expect(list).toContainText("正文已保存 6/8 集");
+    await expect(list).toContainText("成片已完成 1/8 集");
+    await expect(list).toContainText("正文已审核，意见待处理");
+    await expect(list).not.toContainText("还没检查");
     await expect(list.getByRole("listitem")).toHaveCount(6);
     await expect(list.getByRole("listitem").first()).toContainText(
       "成片好了，之后又改过剪辑"
@@ -3967,7 +3970,7 @@ for (const width of [375, 1440])
     await list.getByRole("button", { name: "看全部 8 集" }).click();
     await expect(list.getByRole("listitem")).toHaveCount(8);
     await expect(
-      list.getByRole("link", { name: "第 5 集，去检查" })
+      list.getByRole("link", { name: "第 5 集，查看审核意见" })
     ).toBeVisible();
     await expect(
       list.getByRole("link", { name: "第 7 集，看剧本" })
@@ -3994,6 +3997,12 @@ for (const width of [375, 1440])
       await page.getByRole("button", { name: "收起对话" }).click();
     await list.getByRole("button", { name: "把第 4 集做到成片" }).click();
     await expect.poll(() => sent.at(-1)).toBe("把第 4 集一路做到成片");
+    // 等第二次提交写入界面，避免刷新时仍恢复为提交中的对话。
+    await expect(
+      page.getByRole("region", { name: "Agent 对话" })
+    ).toContainText("把第 4 集一路做到成片");
+    if (width < 768)
+      await page.getByRole("button", { name: "收起对话" }).click();
     // 已经在做时不再给这些按钮。
     data.writingNotice!.making = true;
     await page.reload();
@@ -4001,6 +4010,26 @@ for (const width of [375, 1440])
     await expect(list.getByRole("button", { name: /做到成片/ })).toHaveCount(0);
     await list.getByRole("button", { name: "停下，不再花积分" }).click();
     await expect.poll(() => sent.at(-1)).toBe("先停在这里，不要继续花费");
+    data.writingNotice!.making = false;
+    data.turns.push({
+      id: crypto.randomUUID(),
+      status: "processing",
+      message: "拆第四集",
+      activity: "第 4 集已核对 8 镜",
+      storyboardEpisode: 4,
+      during: { storyboardEpisode: 4 },
+    });
+    await page.reload();
+    if (width < 768) {
+      await expect(page.getByLabel("任务中发消息")).toBeVisible();
+      await page.getByRole("button", { name: "收起对话" }).click();
+    }
+    const active = list.getByRole("listitem").filter({ hasText: "第 4 集" });
+    await expect(active).toContainText("正在拆分镜");
+    await expect(active).not.toContainText("还没拆分镜");
+    await active.getByRole("button", { name: "看第 4 集进度，发消息" }).click();
+    await expect(page.getByLabel("任务中发消息")).toBeVisible();
+    await expect(page.getByRole("log")).toContainText("第 4 集已核对 8 镜");
   });
 
 for (const width of [375, 1440])
@@ -4184,7 +4213,26 @@ for (const width of [375, 1440])
         const data: CreationConversation = {
           nodes: [],
           projects: [],
-          run: null,
+          run: pictures
+            ? {
+                id: "lamp",
+                brief: {
+                  title: "修灯人",
+                  episodeCount: 2,
+                  seconds: 60,
+                  requirements: "修灯人重逢。",
+                  style: "写实",
+                  aspectRatio: "9:16",
+                  audience: "家庭",
+                },
+                workflow: "screenplay",
+                status: "ready",
+                configId: "cfg",
+                modelId: "model",
+                writingWorkspaceId: "writing-1",
+                error: null,
+              }
+            : null,
           turns: [
             {
               status: "ready",
@@ -4194,6 +4242,17 @@ for (const width of [375, 1440])
             },
           ],
           writingNotice: {
+            ...(pictures && {
+              episodes: [1, 2].map((episode) => ({
+                episode,
+                stage: "script" as const,
+                title: "夜市",
+                href: "/screenplays/ws?stage=review&unit=e" + episode,
+                written: true,
+                scriptReview:
+                  episode === 1 ? ("issues" as const) : ("pictures" as const),
+              })),
+            }),
             title: pictures ? "第 2 集正文画面待复核" : "第 1 集正文审读待修订",
             text: "画面或声音单独审读时有歧义。",
             request: pictures
@@ -4251,6 +4310,17 @@ for (const width of [375, 1440])
         await expect(panel).toContainText(
           pictures ? "只用 1 次文字调用" : "保留前集正文"
         );
+        if (pictures) {
+          const list = page.getByRole("region", { name: "各集进度" });
+          await expect(list).toContainText("正文已保存 2/2 集");
+          await expect(list).toContainText("成片已完成 0/2 集");
+          await expect(list).toContainText("正文已审核，意见待处理");
+          await expect(list).toContainText("正文画面待复核");
+          await expect(
+            list.getByRole("link", { name: "第 1 集，查看审核意见" })
+          ).toHaveAttribute("href", "/screenplays/ws?stage=review&unit=e1");
+          expect(posts).toEqual([]);
+        }
         await single.click();
         await expect(
           panel.getByRole("button", {
@@ -4302,3 +4372,215 @@ for (const width of [375, 1440])
         expect(posts).toEqual([request]);
       }
     );
+
+for (const width of [375, 1440]) {
+  test(`${width}px 任务中发消息，边问边补充，回复与整集回执各自更新`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "c1f816e0-38fa-4181-9317-4791bfc5654c",
+          message: "先做第二集的分镜",
+          status: "processing",
+          activity: "第 2 集第 1 场，已核对 7 镜",
+          storyboardEpisode: 2,
+          during: { storyboardEpisode: 2 },
+          messages: [],
+        },
+      ],
+    };
+    const turn = data.turns[0];
+    const messages = turn.messages!;
+    const posts: unknown[] = [];
+    const session = "84140952-42ba-4aa5-b59d-5ca1aef1f841";
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/creation-agent/conversation**", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: data });
+      const body = route.request().postDataJSON();
+      posts.push(body);
+      if (posts.length === 1) await wait;
+      const question = body.during.mode === "ask";
+      messages.push({
+        id: body.requestId,
+        mode: body.during.mode,
+        message: body.message,
+        state: question ? "answering" : "received",
+        text: question ? "正在核对本集审核记录" : "已收到，等下一段",
+      });
+      return route.fulfill({ status: 202, json: { id: body.requestId } });
+    });
+    await page.goto(
+      "/creation-conversation.html?project=film&session=" + session
+    );
+    const log = page.getByRole("log");
+    const box = page.getByRole("textbox", { name: "任务中发消息" });
+    const add = page.getByRole("button", { name: "补充第 2 集后续分镜" });
+    const ask = page.getByRole("button", { name: "问导演", exact: true });
+    const refresh = page.getByRole("button", { name: "刷新进度", exact: true });
+    await expect(log).toContainText("已核对 7 镜");
+    await expect(page.getByText("提问只讨论，可能产生文字费用")).toBeVisible();
+    turn.activity = "第 2 集第 1 场，已核对 9 镜";
+    await refresh.click();
+    await expect(log).toContainText("已核对 9 镜");
+    expect(posts).toHaveLength(0);
+    const question = "前面那集怎么还没过？先别动它。";
+    await box.fill(question);
+    await ask.click();
+    await expect(
+      page.getByRole("button", { name: "正在提问…" })
+    ).toBeDisabled();
+    await expect(add).toBeDisabled();
+    release();
+    await expect(log).toContainText("正在核对本集审核记录");
+    await expect(
+      page.getByRole("button", { name: "导演回答中…" })
+    ).toBeDisabled();
+    const supplement = "后面他俩的手机各拿各的";
+    await box.fill(supplement);
+    await expect(add).toBeInViewport();
+    await add.click();
+    await expect(log).toContainText("已收到，等下一段");
+    await page.reload();
+    await expect(log).toContainText(question);
+    await expect(log).toContainText(supplement);
+    await expect(box).toHaveValue("");
+    const expected = {
+      thread: "film",
+      sessionId: session,
+      requestId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+    };
+    expect(posts).toEqual([
+      {
+        ...expected,
+        message: question,
+        during: { turnId: "c1f816e0-38fa-4181-9317-4791bfc5654c", mode: "ask" },
+      },
+      {
+        ...expected,
+        message: supplement,
+        during: {
+          turnId: "c1f816e0-38fa-4181-9317-4791bfc5654c",
+          mode: "supplement",
+        },
+      },
+    ]);
+    messages[0].state = "answered";
+    messages[0].text = "第 1 集声音和画面各有一条意见，正文未改。";
+    messages[1].state = "included";
+    messages[1].text = "已带入第 2 集第 1 场第 3 段";
+    await expect(log).toContainText(messages[0].text);
+    await expect(log).toContainText(messages[1].text);
+    await expect(log).toContainText("已核对 9 镜");
+    await box.fill("改一下，后面别切特写");
+    await add.click();
+    await expect(log).toContainText("改一下，后面别切特写");
+    await box.fill("上一场也能这么拍吗？");
+    await ask.click();
+    await expect(log).toContainText("正在核对本集审核记录");
+    const unsent = "不要把这个讨论变成新指令";
+    await box.fill(unsent);
+    turn.status = "ready";
+    turn.receipt = { text: "第 2 集分镜已保存。" };
+    turn.during = undefined;
+    messages[2].state = "unused";
+    messages[2].text = "没有新段，本次未带入";
+    await expect(log).toContainText(messages[2].text);
+    await expect(log).toContainText(turn.receipt.text);
+    await expect(box).toHaveCount(0);
+    await expect(page.getByLabel("输入制作指令")).toHaveValue("");
+    await page.getByText("原任务已结束或切换，查看保留的草稿").click();
+    await expect(page.getByText(unsent, { exact: true })).toBeVisible();
+    messages[3].state = "answered";
+    messages[3].text = "上一场已经核对，原镜头没改。";
+    await expect(log).toContainText(messages[3].text);
+    await page.reload();
+    await expect(log).toContainText(messages[3].text);
+    await expect(page.getByLabel("输入制作指令")).toHaveValue("");
+    expect(posts).toHaveLength(4);
+  });
+
+  test(`${width}px 任务中发消息，失败保留原请求，会话隔离且后台写作仍可对话`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [],
+      nodes: [],
+      turns: [
+        {
+          id: "0fb44982-6221-4202-8f95-062a7043f638",
+          status: "processing",
+          message: "给我三个方向",
+          during: {},
+        },
+      ],
+    };
+    const posts: unknown[] = [];
+    await page.route("**/api/creation-agent/conversation**", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: data });
+      const body = route.request().postDataJSON();
+      posts.push(body);
+      if (posts.length === 1)
+        return route.fulfill({
+          status: 503,
+          json: { error: "暂时无法接收，稍后重试" },
+        });
+      data.turns[0].messages = [
+        {
+          id: body.requestId,
+          mode: "ask",
+          message: body.message,
+          state: "unknown",
+          text: "回答结果待核对，请勿重复发送",
+        },
+      ];
+      return route.abort();
+    });
+    await page.goto("/creation-conversation.html?project=film");
+    const box = page.getByLabel("任务中发消息");
+    const question = "刚才说的那个呢？";
+    const ask = page.getByRole("button", { name: "问导演", exact: true });
+    await box.fill(question);
+    await expect(page.getByRole("button", { name: /补充第/ })).toHaveCount(0);
+    await ask.click();
+    await expect(page.getByRole("alert")).toContainText("暂时无法接收");
+    await expect(box).toHaveValue(question);
+    await page.reload();
+    await expect(box).toHaveValue(question);
+    await ask.click();
+    await expect(page.getByRole("log")).toContainText("回答结果待核对");
+    await expect(box).toHaveValue("");
+    expect(posts).toHaveLength(2);
+    expect(posts[0]).toEqual(posts[1]);
+    data.busyElsewhere = true;
+    data.turns = [];
+    await page.reload();
+    await expect(page.getByText(/另一条消息还在处理/)).toBeVisible();
+    await expect(box).toHaveCount(0);
+    data.busyElsewhere = false;
+    data.writingNotice = {
+      title: "正在写第 2 集",
+      text: "正在检查节拍",
+      running: true,
+    };
+    await page.reload();
+    await expect(page.getByText("正在写第 2 集")).toBeVisible();
+    await expect(box).toHaveCount(0);
+    await page.getByLabel("输入制作指令").fill("这场戏的节奏怎么样？");
+    await expect(
+      page.getByRole("button", { name: "发送", exact: true })
+    ).toBeEnabled();
+    expect(posts).toHaveLength(2);
+  });
+}

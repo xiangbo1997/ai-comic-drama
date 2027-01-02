@@ -37,6 +37,7 @@ import { persistCreationArtifacts } from "@/services/creation-agent-artifacts";
 import {
   readCreationConversation,
   submitCreationTurn,
+  submitTaskMessage,
 } from "@/services/creation-conversation";
 
 const classify = vi.hoisted(() => vi.fn());
@@ -940,7 +941,7 @@ async function directScene(messages: { content: string }[]) {
   });
 }
 
-it("分镜中断保留已核对分段，原选择绑定当前稿和会话，接续只设计缺失的场次", async () => {
+async function prepareTwoScenes() {
   const { userId, thread, read } = await canvasProject();
   await seedConversationDraft(
     userId,
@@ -986,6 +987,137 @@ it("分镜中断保留已核对分段，原选择绑定当前稿和会话，接�
   });
   await expect.poll(async () => (await latest()).status).toBe("ready");
   const message = "这集每个生成段最多 30 秒，按这个上限生成分镜。";
+  return { userId, thread, read, latest, rev, run, questionId, message };
+}
+
+it("分镜期间问导演与补充要求独立收发，首个带入段可查，迟到不改投", async () => {
+  const { userId, thread, latest, questionId, message } =
+    await prepareTwoScenes();
+  const turnId = randomUUID();
+  const ask = {
+    thread,
+    requestId: randomUUID(),
+    message: "这集审核怎么样？先别动稿",
+    during: { turnId, mode: "ask" as const },
+  };
+  const note = {
+    thread,
+    requestId: randomUUID(),
+    message: "后面都用逆光",
+    during: { turnId, mode: "supplement" as const },
+  };
+  let release!: () => void, finish!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const ending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  classify
+    .mockImplementationOnce(async (messages) => {
+      await paused;
+      return directScene(messages);
+    })
+    .mockResolvedValueOnce("当前审核通过。")
+    .mockImplementationOnce(async (messages) => {
+      await ending;
+      return directScene(messages);
+    });
+  await submitCreationTurn(userId, {
+    thread,
+    requestId: turnId,
+    message,
+    clipSelection: { turnId: questionId, clipSec: 30 },
+  });
+  try {
+    await expect
+      .poll(async () => (await latest()).activity, { timeout: 9000 })
+      .toContain("第 1/2 场");
+    expect((await latest()).during).toEqual({ storyboardEpisode: 1 });
+    await expect(submitTaskMessage(randomUUID(), note)).rejects.toThrow();
+    await expect(
+      submitTaskMessage(userId, { ...note, sessionId: randomUUID() })
+    ).rejects.toThrow();
+    await expect(
+      submitTaskMessage(userId, { ...note, control: "confirm_quote" })
+    ).rejects.toThrow();
+    await Promise.all([
+      submitTaskMessage(userId, ask),
+      submitTaskMessage(userId, ask),
+    ]);
+    await expect
+      .poll(async () => (await latest()).messages?.[0].state, { timeout: 9000 })
+      .toBe("answered");
+    expect((await latest()).status).toBe("processing");
+    expect(
+      JSON.parse(classify.mock.calls[2][0][1].content).episodes[0].review
+    ).toBe("pass");
+    await Promise.all([
+      submitTaskMessage(userId, note),
+      submitTaskMessage(userId, note),
+    ]);
+    await expect(
+      submitTaskMessage(userId, { ...note, message: "换一个" })
+    ).rejects.toThrow();
+    await submitTaskMessage(userId, {
+      ...note,
+      requestId: randomUUID(),
+      message: "改用侧光",
+    });
+    expect((await latest()).messages?.map((m) => m.state)).toEqual([
+      "answered",
+      "received",
+      "received",
+    ]);
+    release();
+    await expect
+      .poll(async () => (await latest()).activity, { timeout: 9000 })
+      .toContain("第 2/2 场");
+    expect(JSON.parse(classify.mock.calls[1][0][1].content)).not.toHaveProperty(
+      "authorNotes"
+    );
+    expect(
+      JSON.parse(classify.mock.calls[3][0][1].content).authorNotes
+    ).toEqual(["后面都用逆光", "改用侧光"]);
+    await submitTaskMessage(userId, {
+      ...note,
+      requestId: randomUUID(),
+      message: "已来不及",
+    });
+  } finally {
+    release();
+    finish();
+  }
+  await expect
+    .poll(async () => (await latest()).status, { timeout: 9000 })
+    .toBe("ready");
+  const done = await latest();
+  expect(done.messages?.map((m) => m.state)).toEqual([
+    "answered",
+    "included",
+    "included",
+    "unused",
+  ]);
+  expect(done.messages?.[1].text).toContain("第 2/2 场");
+  expect(done.during).toBeUndefined();
+  expect(JSON.stringify(done)).not.toContain("逆光里，小雪");
+  await submitTaskMessage(userId, note);
+  await expect(
+    submitTaskMessage(userId, { ...note, requestId: randomUUID() })
+  ).rejects.toThrow();
+  await expect(
+    submitCreationTurn(userId, {
+      thread,
+      requestId: note.requestId,
+      message: note.message,
+    })
+  ).rejects.toThrow();
+  expect(classify).toHaveBeenCalledTimes(4);
+});
+
+it("分镜中断保留已核对分段，原选择绑定当前稿和会话，接续只设计缺失的场次", async () => {
+  const { userId, thread, read, latest, rev, run, questionId, message } =
+    await prepareTwoScenes();
   const failedId = randomUUID();
   await prisma.generationTask.create({
     data: {
@@ -2384,3 +2516,145 @@ it.each([
     }
   }
 );
+
+it("任务问答只读同会话，父任务结束后仍答复，超时不重发", async () => {
+  const { userId, thread } = await canvasProject();
+  const sessionId = randomUUID();
+  const turnId = randomUUID();
+  const parent = await prisma.generationTask.create({
+    data: {
+      type: "SCRIPT_PARSE",
+      status: "PROCESSING",
+      startedAt: new Date(),
+      input: {
+        kind: "creation_conversation_turn",
+        userId,
+        thread,
+        requestId: turnId,
+        sessionId,
+        message: "帮我看看这个场景",
+      },
+      output: { activity: "正在按原稿核对场景…", claim: randomUUID() },
+    },
+  });
+  const last = async () =>
+    (await readCreationConversation(userId, thread, sessionId)).turns.at(-1)!;
+  const question = {
+    thread,
+    sessionId,
+    requestId: randomUUID(),
+    during: { turnId, mode: "ask" },
+    message: "之前提到哪个场景？",
+  };
+  await expect(
+    submitTaskMessage(userId, { ...question, sessionId: undefined })
+  ).rejects.toThrow();
+  await expect(
+    submitTaskMessage(userId, {
+      ...question,
+      during: { turnId, mode: "supplement" },
+    })
+  ).rejects.toThrow();
+  classify.mockRejectedValueOnce(
+    Error("LLM chatCompletion timeout (100000ms)")
+  );
+  await submitTaskMessage(userId, question);
+  await expect
+    .poll(async () => (await last()).messages?.[0].state)
+    .toBe("unknown");
+  expect(classify).toHaveBeenCalledTimes(1);
+  expect((await readCreationConversation(userId, thread)).turns).toHaveLength(
+    0
+  );
+  let release!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  classify.mockImplementationOnce(async () => {
+    await paused;
+    return "只讨论表演。";
+  });
+  const followup = {
+    ...question,
+    message: "那先讨论表演",
+    requestId: randomUUID(),
+  };
+  await submitTaskMessage(userId, followup);
+  try {
+    await expect.poll(() => classify.mock.calls.length).toBe(2);
+    await expect(
+      submitTaskMessage(userId, { ...followup, requestId: randomUUID() })
+    ).rejects.toThrow("正在答复");
+    await prisma.generationTask.update({
+      where: { id: parent.id },
+      data: {
+        status: "COMPLETED",
+        completedAt: new Date(),
+        output: { receipt: { text: "核对完成。" } },
+      },
+    });
+    const finished = await last();
+    expect(finished.status).toBe("ready");
+    expect(finished.messages?.[1].state).toBe("answering");
+  } finally {
+    release();
+  }
+  await expect
+    .poll(async () => (await last()).messages?.[1].text)
+    .toBe("只讨论表演。");
+  await submitTaskMessage(userId, followup);
+  expect(classify).toHaveBeenCalledTimes(2);
+  expect((await last()).receipt?.text).toBe("核对完成。");
+});
+
+it("分镜期间上游已变但正文编号不变，不能暂存旧结果或请求下一段", async () => {
+  const { userId, thread, questionId, message, latest, rev } =
+    await prepareTwoScenes();
+  const turnId = randomUUID();
+  let release!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  classify.mockImplementationOnce(async (messages) => {
+    await paused;
+    return directScene(messages);
+  });
+  await submitCreationTurn(userId, {
+    thread,
+    requestId: turnId,
+    message,
+    clipSelection: { turnId: questionId, clipSec: 30 },
+  });
+  try {
+    await expect
+      .poll(async () => (await latest()).activity, { timeout: 9000 })
+      .toContain("第 1/2 场");
+    await submitTaskMessage(userId, {
+      thread,
+      requestId: randomUUID(),
+      message: "注意手机",
+      during: { turnId, mode: "supplement" },
+    });
+    await prisma.writingArtifact.update({
+      where: { currentRevisionId: rev.id },
+      data: { stale: true },
+    });
+  } finally {
+    release();
+  }
+  await expect
+    .poll(async () => (await latest()).status, { timeout: 9000 })
+    .toBe("failed");
+  expect(classify).toHaveBeenCalledTimes(2);
+  expect((await latest()).messages?.[0].state).toBe("unused");
+  expect(
+    await prisma.generationTask.count({
+      where: {
+        AND: [
+          { input: { path: ["kind"], equals: "storyboard_parts" } },
+          { input: { path: ["sourceId"], equals: rev.id } },
+        ],
+      },
+    })
+  ).toBe(0);
+});
