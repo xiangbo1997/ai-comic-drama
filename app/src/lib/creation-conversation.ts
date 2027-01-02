@@ -564,6 +564,35 @@ export function episodeNumber(value: string) {
   }
 }
 
+/** 作者说的总集数，例如“写两集”“分为上下两集”。“第 2 集”“前两集”“一集 90 秒”都不算。 */
+export function askedEpisodeCount(message: string) {
+  const text = message
+    .normalize("NFKC")
+    .replace(/\s+/gu, "")
+    .replace(/上下(?=[两二2]集)|上中下(?=[三3]集)/gu, "");
+  const counts = new Set<number>();
+  for (const found of text.matchAll(
+    /(\d{1,3}|[一二两三四五六七八九十]{1,3})集/gu
+  )) {
+    const before = text.slice(Math.max(0, found.index - 4), found.index);
+    const count = episodeNumber(found[1]);
+    if (
+      !count ||
+      count > 20 ||
+      /[第前后头每几再下上这那到至~–—-]$|最后$|[不别甭]/u.test(before)
+    )
+      continue;
+    // “一集大概 90 秒”说的是每集时长，只有明确说写一集才算总数。
+    if (
+      count === 1 &&
+      !/(?:写|做|拍|共|只要?|就|改成|改为|总共)$/u.test(before)
+    )
+      continue;
+    counts.add(count);
+  }
+  return counts.size === 1 ? [...counts][0] : undefined;
+}
+
 /** 只接明确要求写完多集正文的祈使句。单集、询问、规划和成片均留在原入口。 */
 export function serialEpisodeCount(content: string) {
   const normalized = content.normalize("NFKC").replace(/\s+/gu, "");

@@ -94,7 +94,8 @@ export function writingStopCode(
   }
   if (blocked?.locked || blocked?.confirmed) return "locked";
   const report =
-    job.action === "final_review" && snapshot.finalReview?.status !== "pass"
+    (job.action === "final_review" || !blocked) &&
+    snapshot.finalReview?.status !== "pass"
       ? snapshot.finalReview
       : blocked?.review;
   if (

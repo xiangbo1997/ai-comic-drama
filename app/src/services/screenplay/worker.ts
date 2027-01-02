@@ -85,6 +85,9 @@ import {
 } from "./store";
 import { recordWritingEvent } from "../director/plan";
 import { recordWritingStop } from "./stop-record";
+import { keptOriginalReview } from "./kept-draft";
+import { readRejectedNames } from "../rejected-names";
+import { activeRejections, nameSwaps } from "@/lib/screenplay/rejected-names";
 import { directorSkeletonStep } from "../director/tools/writing";
 import type {
   WritingArtifactKind,
@@ -386,10 +389,10 @@ export async function commitWritingResult(
         !changed && job.action === "revise"
           ? result.comparison?.hold
           : undefined;
+      // 比不出改稿更好就用原稿接着写，改稿只留在历史里。
+      const kept = hold ? keptOriginalReview(snapshot, current) : undefined;
       const candidate =
-        !!hold ||
-        changed ||
-        (!reviewing && job.action !== "parse" && artifact.locked);
+        changed || (!reviewing && job.action !== "parse" && artifact.locked);
       const alternatives = result.skeletonAlternatives;
       const scopedRevision =
         result.skeletonRevision && parentRevisionId
@@ -513,6 +516,7 @@ export async function commitWritingResult(
               jobId,
               candidate:
                 candidate ||
+                !!hold ||
                 !!alternatives ||
                 !!scopedCandidate ||
                 scriptCandidate ||
@@ -585,8 +589,20 @@ export async function commitWritingResult(
           },
         });
       }
+      if (kept && current)
+        await tx.writingReview.create({
+          data: {
+            revisionId: current.revisionId,
+            contentHash: kept.contentHash,
+            dependenciesHash: kept.dependenciesHash,
+            createdAt: new Date(kept.createdAt),
+            status: "pass",
+            report: writingJson(kept),
+          },
+        });
       if (
         !candidate &&
+        !hold &&
         !alternatives &&
         !scopedCandidate &&
         !scriptCandidate &&
@@ -762,11 +778,9 @@ export async function commitWritingResult(
           leaseUntil: null,
           leaseToken: null,
           error: candidate
-            ? hold
-              ? hold
-              : repairedDraft
-                ? "稿件、上游设定、人工锁或任务状态已变化，请刷新后核对当前稿件。"
-                : "上游、人工锁或暂停状态已变化，结果保留为候选"
+            ? repairedDraft
+              ? "稿件、上游设定、人工锁或任务状态已变化，请刷新后核对当前稿件。"
+              : "上游、人工锁或暂停状态已变化，结果保留为候选"
             : null,
         },
       });
@@ -778,11 +792,9 @@ export async function commitWritingResult(
           ...(candidate
             ? {
                 status: "paused",
-                error: hold
-                  ? hold
-                  : repairedDraft
-                    ? "本次修复未写入，请刷新后核对当前稿件。"
-                    : "本次结果已保留为候选，请审阅差异",
+                error: repairedDraft
+                  ? "本次修复未写入，请刷新后核对当前稿件。"
+                  : "本次结果已保留为候选，请审阅差异",
               }
             : { error: null }),
         },
@@ -861,7 +873,8 @@ export async function commitWritingResult(
       }
       const candidateReviewId = supplementKey
         ? candidateId
-        : !candidateId &&
+        : !hold &&
+            !candidateId &&
             scopedCandidate &&
             (plannedRepair ||
               workflow.settings.specification.medium === "short_drama" ||
@@ -917,7 +930,8 @@ export async function commitWritingResult(
         (!candidateId || adopting || supplementKey || repair) &&
         !requirementsCandidate &&
         !scriptCandidate &&
-        (reviewEdit ||
+        (hold ||
+          reviewEdit ||
           supplementKey ||
           adopting ||
           repair ||
@@ -926,28 +940,33 @@ export async function commitWritingResult(
           reviewPlan ||
           (!scopedCandidate && w.runMode === "auto"))
       ) {
-        const planned = candidateReviewId
-          ? {
-              action: "review" as const,
-              artifactKind: "skeleton" as const,
-              unitKey: "global",
-              reviewCandidateRevisionId: candidateReviewId,
-              ...(agentAnswer && { agentAnswer }),
-            }
-          : supplementKey || repairedDraft || reviewEdit
+        const planned = hold
+          ? // 原稿仍不能放行时停下说明原因，不拿同一份意见再改一遍。
+            kept
+            ? nextWritingStep(writingWorkflowSnapshot(after), scope)
+            : null
+          : candidateReviewId
             ? {
                 action: "review" as const,
-                artifactKind: job.artifactKind as WritingArtifactKind,
-                unitKey: job.unitKey,
+                artifactKind: "skeleton" as const,
+                unitKey: "global",
+                reviewCandidateRevisionId: candidateReviewId,
+                ...(agentAnswer && { agentAnswer }),
               }
-            : reviewPlan
+            : supplementKey || repairedDraft || reviewEdit
               ? {
                   action: "review" as const,
-                  artifactKind: "plan" as const,
-                  unitKey: "global",
+                  artifactKind: job.artifactKind as WritingArtifactKind,
+                  unitKey: job.unitKey,
                 }
-              : (repair ??
-                nextWritingStep(writingWorkflowSnapshot(after), scope));
+              : reviewPlan
+                ? {
+                    action: "review" as const,
+                    artifactKind: "plan" as const,
+                    unitKey: "global",
+                  }
+                : (repair ??
+                  nextWritingStep(writingWorkflowSnapshot(after), scope));
         // 含糊的复审只自动重审一次。再次指不出位置就停下，由作者决定重审或采用本版。
         const repeated =
           !supplementKey &&
@@ -987,7 +1006,7 @@ export async function commitWritingResult(
                   (!supplementKey || w.runMode === "auto") &&
                   !reviewEdit &&
                   !reviewPlan &&
-                  (!repairedDraft || w.runMode === "auto"),
+                  (!repairedDraft || !!hold || w.runMode === "auto"),
                 budgetLimit: w.budgetLimit,
                 directorContinuation: director,
                 directorGuidance,
@@ -1002,7 +1021,7 @@ export async function commitWritingResult(
                 (supplementKey || scopedCandidate || job.action === "plan")
                 ? readWritingExecution(job.snapshot)
                 : undefined,
-              repairedDraft
+              repairedDraft && !hold
             );
           } catch (error) {
             if (!(error instanceof WritingStoreError)) throw error;
@@ -1011,9 +1030,10 @@ export async function commitWritingResult(
               where: { id: w.id },
               data: {
                 status: "needs_review",
-                error: repairedDraft
-                  ? `修复已保存。自动审核未启动，${error.message}。可审核当前版本。`
-                  : error.message,
+                error:
+                  repairedDraft && !hold
+                    ? `修复已保存。自动审核未启动，${error.message}。可审核当前版本。`
+                    : error.message,
               },
             });
           }
@@ -1030,7 +1050,9 @@ export async function commitWritingResult(
                 (item.review?.status !== "pass" &&
                   !writingReviewCanContinue(item)))
           );
-          const issue = blocked?.review?.issues.find(
+          const issue = (
+            blocked?.review ?? (hold ? after.finalReview : undefined)
+          )?.issues.find(
             (item) =>
               !item.followUp &&
               (item.severity !== "suggestion" ||
@@ -1170,7 +1192,12 @@ async function prepareAttempt(
       _max: { number: true },
     });
     // 恢复已返回的报告时按同一份材料重算摘要，日志编号和执行标记不能算进去。
-    const { traceId: _trace, compactFinal: _final, ...material } = context;
+    const {
+      traceId: _trace,
+      compactFinal: _final,
+      nameSwaps: _names,
+      ...material
+    } = context;
     const reserve = (offset: number, check?: ReadthroughCheck) =>
       tx.writingAttempt.create({
         data: {
@@ -1403,6 +1430,16 @@ async function runNextWritingJob(userId?: string) {
       readWritingExecution(job.snapshot)
     );
     context.traceId = job.id;
+    const { requirements } = context.settings;
+    // 作者自己写进故事的名字和已经保存的人物照用。
+    const unwanted = activeRejections(await readRejectedNames(job.userId), [
+      requirements,
+      ...context.artifacts.filter((a) => a.kind !== "idea").map((a) => a.text),
+      ...context.referenceExcerpts.map((r) => r.text),
+      context.target?.text ?? "",
+    ]);
+    if (unwanted.length)
+      context.nameSwaps = nameSwaps(unwanted, job.workspaceId, requirements);
     if (job.action === "skeleton")
       context.workspaceTitle =
         readWritingJobTitle(job.snapshot) ?? context.workspaceTitle;

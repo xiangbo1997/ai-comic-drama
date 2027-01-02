@@ -30,6 +30,7 @@ interface HistoryRevision {
   dependenciesHash?: string;
   review?: WritingReview;
   candidate: boolean;
+  held?: boolean;
   skeletonOption?: number;
   isCurrent: boolean;
   requirementsConfirmedAt?: string;
@@ -278,9 +279,11 @@ export function WritingHistory({
                             : "曾确认的基准"
                           : revision.id === artifact.revisionId
                             ? "当前稿"
-                            : revision.source === "human"
-                              ? "人工稿"
-                              : revision.source}{" "}
+                            : revision.held
+                              ? "改稿，未采用"
+                              : revision.source === "human"
+                                ? "人工稿"
+                                : revision.source}{" "}
                       · {new Date(revision.createdAt).toLocaleString("zh-CN")}
                     </option>
                   ))}

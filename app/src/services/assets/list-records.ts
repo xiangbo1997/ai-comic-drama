@@ -24,7 +24,7 @@ const mentions = (profile: string, name: string) =>
     .filter((line) => line.includes(name) && line.length >= 6)
     .slice(0, 4);
 
-/** 小传写成“沈桂兰，六十多岁”时，改成能认出性别年龄的写法。 */
+/** 小传写成“何月珍，六十多岁”时，改成能认出性别年龄的写法。 */
 function ownLine(name: string, profile: string) {
   const line = mentions(profile, name)[0] ?? "";
   const rest = line.slice(line.indexOf(name) + name.length);

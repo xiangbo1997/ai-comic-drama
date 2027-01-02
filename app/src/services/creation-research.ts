@@ -9,6 +9,7 @@ import {
 import {
   SCREENPLAY_RESEARCH_PLATFORMS,
   ScreenplayResearchInputZ,
+  plainTitle,
   screenplayDirectionBrief,
   type ScreenplayDirection,
   type ScreenplayResearchPlatform,
@@ -26,6 +27,11 @@ import {
 } from "./screenplay/research-task";
 import type { AIServiceConfig } from "@/types";
 import { stableHash } from "@/lib/stable-hash";
+import {
+  rejectedNameRule,
+  swapNamesDeep,
+} from "@/lib/screenplay/rejected-names";
+import { unwantedNames } from "./rejected-names";
 
 type Platform = ScreenplayResearchPlatform;
 const platforms = Object.keys(SCREENPLAY_RESEARCH_PLATFORMS) as Platform[];
@@ -134,7 +140,7 @@ export function topicBrief(
   direction: ScreenplayDirection
 ): CreationBrief {
   return {
-    title: direction.title,
+    title: plainTitle(direction.title),
     requirements: [scope.requirements, screenplayDirectionBrief(direction)]
       .filter(Boolean)
       .join("\n\n"),
@@ -166,7 +172,7 @@ export function directionHistory(
         (selected === i ? "已采用的选题 " : "未确认的选题 ") +
           (i + 1) +
           "《" +
-          d.title +
+          plainTitle(d.title) +
           "》",
         d.premise,
         d.opening,
@@ -193,11 +199,11 @@ export function researchReceipt(
         ? "以下是原创方向，来源仅支持可核实的公开信息，无法验证实际完播率。"
         : "没有可引用的公开来源。以下为独立构思，未采用未经核实的热度或完播率。",
       "首推《" +
-        report.directions[0].title +
+        plainTitle(report.directions[0].title) +
         "》。" +
         report.directions[0].rationale,
       card.canCreate
-        ? "采用方向只更新对话中的故事需求，创建草稿需另行操作。"
+        ? "采用一个方向后，直接说“写两集，每集 90 秒”就会开始写。"
         : "当前作品保持原稿，可继续讨论选题。",
     ].join("\n"),
   };
@@ -224,6 +230,11 @@ export async function runTopicResearch(
   };
   const operationId = "conversation-" + stableHash(binding);
   const card = { ...topicCard(scope, !run), operationId };
+  const unwanted = await unwantedNames(
+    input.userId,
+    input.sessionId ?? input.thread,
+    [scope.requirements]
+  );
   await progress(
     { ...card, evidence: reuse },
     reuse
@@ -233,7 +244,14 @@ export async function runTopicResearch(
   const start = await startScreenplayResearch(
     input.userId,
     operationId,
-    topicInput(scope),
+    topicInput(
+      unwanted.names.length
+        ? {
+            ...scope,
+            requirements: scope.requirements + rejectedNameRule(unwanted.names),
+          }
+        : scope
+    ),
     {
       binding,
       config,
@@ -248,7 +266,10 @@ export async function runTopicResearch(
   if (start) await start();
   const result = await readScreenplayResearch(input.userId, operationId);
   if (result.status === "completed")
-    return researchReceipt(card, result.report);
+    return researchReceipt(card, {
+      ...result.report,
+      directions: swapNamesDeep(result.report.directions, unwanted.swaps),
+    });
   if (result.status === "processing")
     throw Error("选题任务仍在处理，请稍后读取原任务。");
   return {

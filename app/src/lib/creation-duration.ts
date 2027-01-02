@@ -59,9 +59,10 @@ function parseTiming(
     return;
   // 只认故事的目标时长，不从开场、单镜、对白或全剧总时长推算单集。
   const targets: number[] = [];
-  for (const part of text.split(/[,。;!、]/u)) {
+  for (const clause of text.split(/[,。;!、]/u)) {
+    const part = clause.replace(/(\d{2,3})s(?![a-z])/giu, "$1秒");
     const length = part.match(
-      /(?:^|每集|单集|一集|短剧|故事|片长|时长|拍个|做个|拍一条|控制在|改为|改成)(?:大概|大约|约|为|在|固定|控制在|是)?(?:(\d{1,2}(?:\.\d+)?|[一二两三四五六七八九十])分(?:钟)?(?:(半)|(\d{1,2})秒)?|(\d{2,3})秒)(?=左右|上下|以内|的|家庭|短剧|完结|讲|吧|即可|就行|$)/u
+      /(?:^|每集|单集|一集|短剧|故事|片长|时长|拍个|做个|拍一条|控制在|改为|改成)(?:大概|大约|约|为|在|固定|控制在|是)?(?:(\d{1,2}(?:\.\d+)?|[一二两三四五六七八九十])分(?:钟)?(?:(半)|(\d{1,2})秒)?|(\d{2,3})秒)(?=左右|上下|以内|的|家庭|短剧|完结|讲|吧|也|都|就|即可|就行|可以|$)/u
     );
     if (
       !length ||
@@ -103,6 +104,17 @@ function parseTiming(
   if (!SecondsRangeZ.safeParse({ min, max }).success) return;
   // 兼容只接收单值的接口。中点不作为审核阈值。
   return { seconds: Math.round((min + max) / 2), secondsRange: { min, max } };
+}
+
+/** 整句认不出时再逐个分句看，例如前面还说了集数和剧情要求。 */
+export function spokenTiming(message: string) {
+  return (
+    episodeTiming(message) ??
+    message
+      .split(/[,，。；]/u)
+      .map((part) => episodeTiming(part))
+      .find(Boolean)
+  );
 }
 
 export function applyEpisodeTiming<T extends EpisodeTiming>(

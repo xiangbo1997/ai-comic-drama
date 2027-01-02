@@ -7,7 +7,11 @@ import {
   type TopicAction,
   type TopicCard,
 } from "@/lib/creation-research";
-import { SCREENPLAY_RESEARCH_PLATFORMS } from "@/lib/screenplay/research";
+import {
+  plainTitle,
+  SCREENPLAY_RESEARCH_PLATFORMS,
+  type ScreenplayDirection,
+} from "@/lib/screenplay/research";
 export function TopicResearchCard({
   card,
   turnId,
@@ -69,6 +73,110 @@ export function TopicResearchCard({
       </button>
     );
   }
+  const content = (d: ScreenplayDirection, index: number) => (
+    <>
+      <p>{d.premise}</p>
+      <p>
+        <span className="text-sky-200">开场　</span>
+        {d.opening}
+      </p>
+      <p>
+        <span className="text-sky-200">推进与兑现　</span>
+        {d.progression}
+      </p>
+      {index !== 0 && <p>{d.rationale}</p>}
+      {d.sourceIds.length ? (
+        evidence?.platforms.flatMap((p) =>
+          p.sources
+            .filter((s) => d.sourceIds.includes(s.id))
+            .map((s) => (
+              <a
+                key={s.id}
+                className="block py-1 text-xs text-sky-200 underline"
+                href={s.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {s.kind === "news" ? "参考报道" : "参考链接"} · {s.title}
+              </a>
+            ))
+        )
+      ) : (
+        <p className="text-xs text-zinc-400">独立构思，无直接引用</p>
+      )}
+    </>
+  );
+  const article = (d: ScreenplayDirection, index: number) => (
+    <article className="border-t border-zinc-700 py-2" key={index}>
+      <h5 className="mb-1 font-semibold">
+        {card.selected === index
+          ? "已采用"
+          : index === 0
+            ? "首推"
+            : "方向 " + (index + 1)}
+        《{plainTitle(d.title)}》
+      </h5>
+      {card.selected === index ? (
+        <details className="text-zinc-300">
+          <summary className="cursor-pointer py-2 text-sky-200">
+            查看方向内容
+          </summary>
+          {content(d, index)}
+        </details>
+      ) : (
+        content(d, index)
+      )}
+      {current &&
+        card.canCreate &&
+        card.selected === index &&
+        (!card.seconds || !card.episodeCount) && (
+          <fieldset
+            className="mt-2 space-y-1 border-t border-zinc-700 pt-2"
+            disabled={disabled}
+          >
+            <legend className="text-sm text-sky-200">核对写作规格</legend>
+            {!card.episodeCount && (
+              <label className="flex items-center justify-between gap-2">
+                集数（1–20）
+                <input
+                  type="number"
+                  min="1"
+                  max="20"
+                  value={count}
+                  onChange={(event) => setCount(event.target.value)}
+                  className="min-h-11 w-20 rounded border border-zinc-600 bg-zinc-950 px-2"
+                />
+              </label>
+            )}
+            {!card.seconds && (
+              <label className="flex items-center justify-between gap-2">
+                每集秒数（10–600）
+                <input
+                  type="number"
+                  min="10"
+                  max="600"
+                  value={seconds}
+                  onChange={(event) => setSeconds(event.target.value)}
+                  className="min-h-11 w-20 rounded border border-zinc-600 bg-zinc-950 px-2"
+                />
+              </label>
+            )}
+            {!valid && (
+              <p role="status" className="text-xs text-amber-200">
+                请按范围填写集数和单集时长，再创建写作草稿。
+              </p>
+            )}
+          </fieldset>
+        )}
+      {button(
+        card.selected === index ? "create" : "adopt",
+        card.selected === index ? undefined : index
+      )}
+    </article>
+  );
+  const directions = card.report?.directions ?? [];
+  const adopted =
+    card.selected === undefined ? undefined : directions[card.selected];
   return (
     <section
       aria-label="选题搜索 Agent"
@@ -138,93 +246,23 @@ export function TopicResearchCard({
           ))}
         </details>
       )}
-      {card.report?.directions.map((d, index) => (
-        <article className="border-t border-zinc-700 py-2" key={index}>
-          <h5 className="mb-1 font-semibold">
-            {card.selected === index
-              ? "已采用"
-              : index === 0
-                ? "首推"
-                : "方向 " + (index + 1)}
-            《{d.title}》
-          </h5>
-          <p>{d.premise}</p>
-          <p>
-            <span className="text-sky-200">开场　</span>
-            {d.opening}
-          </p>
-          <p>
-            <span className="text-sky-200">推进与兑现　</span>
-            {d.progression}
-          </p>
-          {index !== 0 && <p>{d.rationale}</p>}
-          {d.sourceIds.length ? (
-            evidence?.platforms.flatMap((p) =>
-              p.sources
-                .filter((s) => d.sourceIds.includes(s.id))
-                .map((s) => (
-                  <a
-                    key={s.id}
-                    className="block py-1 text-xs text-sky-200 underline"
-                    href={s.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {s.kind === "news" ? "参考报道" : "参考链接"} · {s.title}
-                  </a>
-                ))
-            )
-          ) : (
-            <p className="text-xs text-zinc-400">独立构思，无直接引用</p>
+      {adopted ? (
+        <>
+          {article(adopted, card.selected!)}
+          {directions.length > 1 && (
+            <details>
+              <summary className="cursor-pointer py-2 text-sky-200">
+                其他 {directions.length - 1} 个方向
+              </summary>
+              {directions.map((d, index) =>
+                index === card.selected ? null : article(d, index)
+              )}
+            </details>
           )}
-          {current &&
-            card.canCreate &&
-            card.selected === index &&
-            (!card.seconds || !card.episodeCount) && (
-              <fieldset
-                className="mt-2 space-y-1 border-t border-zinc-700 pt-2"
-                disabled={disabled}
-              >
-                <legend className="text-sm text-sky-200">核对写作规格</legend>
-                {!card.episodeCount && (
-                  <label className="flex items-center justify-between gap-2">
-                    集数（1–20）
-                    <input
-                      type="number"
-                      min="1"
-                      max="20"
-                      value={count}
-                      onChange={(event) => setCount(event.target.value)}
-                      className="min-h-11 w-20 rounded border border-zinc-600 bg-zinc-950 px-2"
-                    />
-                  </label>
-                )}
-                {!card.seconds && (
-                  <label className="flex items-center justify-between gap-2">
-                    每集秒数（10–600）
-                    <input
-                      type="number"
-                      min="10"
-                      max="600"
-                      value={seconds}
-                      onChange={(event) => setSeconds(event.target.value)}
-                      className="min-h-11 w-20 rounded border border-zinc-600 bg-zinc-950 px-2"
-                    />
-                  </label>
-                )}
-                {!valid && (
-                  <p role="status" className="text-xs text-amber-200">
-                    请按范围填写集数和单集时长，再创建写作草稿。
-                  </p>
-                )}
-              </fieldset>
-            )}
-          {button(
-            card.selected === index ? "create" : "adopt",
-            card.selected === index ? undefined : index
-          )}
-        </article>
-      ))}
+        </>
+      ) : (
+        directions.map(article)
+      )}
       {current && (
         <>
           <p className="text-xs text-zinc-400">
