@@ -1,6 +1,7 @@
 import { StoryProposalZ } from "./story-proposal";
 import { SecondsRangeZ, episodeSeconds } from "./creation-duration";
 import { z } from "zod";
+import { WRITING_AGENT_CHOICES } from "./screenplay/writing-agents";
 
 /** 主 Agent 写作与逐集成片共用的全剧集数上限。每集制作仍由成片队列独立推进。 */
 export const MAX_CREATION_EPISODES = 20;
@@ -19,6 +20,8 @@ export const CreationBriefZ = z.object({
     .optional(),
   title: z.string().trim().min(1).max(200),
   requirements: z.string().trim().min(10).max(30_000),
+  /** 作者说的短剧类型，general 是通用编剧。没有时从文字里认。 */
+  writingAgentId: z.enum(WRITING_AGENT_CHOICES).optional(),
   audience: z.string().trim().min(1).max(100).default("大众现实向"),
   style: z.string().trim().min(1).max(100).default("anime"),
   aspectRatio: z.enum(["9:16", "16:9", "1:1"]).default("9:16"),

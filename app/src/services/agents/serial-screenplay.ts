@@ -8,7 +8,6 @@ import { directorPolicy } from "../director-pipeline";
 import {
   audienceDirection,
   audienceSearchMode,
-  audienceProfile,
   researchAudience,
   type AudienceResearch,
 } from "../creation-audience";
@@ -40,7 +39,7 @@ import {
   serialMeetsTarget,
 } from "@/lib/serial-screenplay";
 import {
-  COMEDY_WRITING_AGENT,
+  briefWritingAgent,
   type WritingAgentId,
 } from "@/lib/screenplay/writing-agents";
 import { stableHash } from "@/lib/stable-hash";
@@ -198,7 +197,7 @@ export async function directSerialStory(
   source: string,
   research?: AudienceResearch
 ) {
-  const profile = audienceProfile(brief.audience + " " + brief.requirements);
+  const profile = briefWritingAgent(brief);
   const result = await serialScreenplayCall(model, "director", {
     assignment: `你是主 Agent。先以总导演身份分析受众、核验用户历次意图、原稿、上轮问题和创作取舍，负责本轮全部创作决策。${research ? audienceDirection : "不声称已联网。"}按最新要求写成${brief.episodeCount}集独立候选。先用简洁的话交代哪些选择有公开资料支持，哪些是创作判断。给编剧锁定人物口吻、情感主轴、关键物件、不可改动的事实、片长和结局。再依次每行以第N集开头（N用阿拉伯数字，行首不用列表符、空格、加粗）写出标题、开场、阻力、主动选择、情绪后果和下一集承接。每集只占一行。若作者要求保留原话，在全部分集规划后按出场顺序逐句另起行写【原话N】角色名：原台词（N为该集阿拉伯数字，逐字取自原稿，无此要求不要写）。交代关键物件及知情者，安排阻力方主动行动、动机和当场付出的代价。不得跳集或提前透支，末集兑现。不要空转、口号、重复问账或强行洗白。规划控制在5000字内，不写正文。资料按最新作者要求优先。`,
     brief,
@@ -289,7 +288,7 @@ export async function nextSerialStep(
 ) {
   const { plan, drafts, reports, pending } = state;
   // 写和审都按同一个编剧方向，不只靠规划转述。
-  const agent = audienceProfile(brief.audience + " " + brief.requirements);
+  const agent = briefWritingAgent(brief);
   model.writingAgentId ??= agent?.id;
   const total = brief.episodeCount;
   if (!plan) {
@@ -297,8 +296,7 @@ export async function nextSerialStep(
     const audience = brief.audience + " " + brief.requirements;
     if (
       !state.research &&
-      ((agent && agent.id !== COMEDY_WRITING_AGENT) ||
-        audienceSearchMode(audience) === "required") &&
+      (agent?.searchFirst || audienceSearchMode(audience) === "required") &&
       audienceSearchMode(audience) !== "off"
     ) {
       const research = await researchAudience(

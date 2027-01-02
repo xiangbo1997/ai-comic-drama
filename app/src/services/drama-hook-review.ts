@@ -11,6 +11,7 @@ import type {
   DramaHookDimensionReview,
 } from "@/types/drama";
 import type { AIServiceConfig } from "@/types";
+import { getWritingAgentProfile } from "@/lib/screenplay/writing-agents";
 
 const REVIEW_RULES = `你是独立审核短剧的编剧顾问，不参与这份稿件的写作。
 只审核实际提供的脚本文本（scope: script_text），不评价真实视频、声音、留存或爆款概率。
@@ -130,8 +131,13 @@ function resolveEvidenceReferences(
 export async function reviewDramaHooks(
   script: DramaScriptArtifact,
   config?: AIServiceConfig,
-  repairInvalidReport = false
+  repairInvalidReport = false,
+  writingAgentId?: string
 ): Promise<DramaHookReview> {
+  const ending = getWritingAgentProfile(writingAgentId)?.ending;
+  const closed = ending
+    ? `\n本剧属于讲完就收的类型：${ending}\nending_bridge 改为核对反转是否由前面的铺垫和本集结果带出，最后的话或动作是否收住，仍引用兑现镜和末镜原文。没有留下新问题不扣分，hookPlan 里写“本集已讲完”是对的。causal_escalation 里同一件事反复重来、一次比一次离谱，算升级。荒唐的结果不合常理不扣分。`
+    : "";
   const meta = {
     reviewedAt: new Date().toISOString(),
     model: config?.model ?? null,
@@ -145,9 +151,9 @@ export async function reviewDramaHooks(
       [
         {
           role: "system",
-          content: evidence
-            ? REFERENCE_REVIEW_SYSTEM
-            : DRAMA_HOOK_REVIEW_SYSTEM,
+          content:
+            (evidence ? REFERENCE_REVIEW_SYSTEM : DRAMA_HOOK_REVIEW_SYSTEM) +
+            closed,
         },
         {
           role: "user",

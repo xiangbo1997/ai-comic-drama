@@ -18,6 +18,7 @@ import {
 } from "./drama-market-research";
 import { reviewDramaHooks } from "./drama-hook-review";
 import { hasCurrentPassingDramaHookReview } from "@/lib/drama-hook-review";
+import { audienceProfile } from "@/lib/screenplay/writing-agents";
 import type { WorkflowContext } from "./agents/types";
 import type { AIServiceConfig } from "@/types";
 import type {
@@ -83,6 +84,10 @@ export async function generateDramaScript(
         ? await getUserDramaSearchConfig(options.userId)
         : undefined
     ));
+  // 直接填类型名的入口没有单独的类型字段，从“类型”里认。
+  const writingAgentId =
+    input.writingAgentId ?? audienceProfile(input.genre ?? "")?.id;
+  input = { ...input, writingAgentId };
   const agent = new DramaScriptAgent();
   const ctx = buildStandaloneContext(config);
   const marketGuidance = options?.hookRevision?.draft
@@ -110,9 +115,14 @@ export async function generateDramaScript(
   };
   // 全剧调度器会保存每一份原稿、审核意见和重试记录。避免在同一轮内重复改稿。
   if (options?.repairInvalidReport || options?.hookRevision)
-    return reviewDramaScript(artifact, config, options.repairInvalidReport);
+    return reviewDramaScript(
+      artifact,
+      config,
+      options.repairInvalidReport,
+      writingAgentId
+    );
   try {
-    return await reviewDramaScript(artifact, config);
+    return await reviewDramaScript(artifact, config, false, writingAgentId);
   } catch (error) {
     if (!(error instanceof DramaScriptReviewError)) throw error;
     const review = error.artifact.hookReview;
@@ -151,7 +161,9 @@ export async function generateDramaScript(
         marketResearch,
         ...(marketGuidance ? { marketGuidance } : {}),
       },
-      config
+      config,
+      false,
+      writingAgentId
     );
   }
 }
@@ -159,12 +171,14 @@ export async function generateDramaScript(
 export async function reviewDramaScript(
   artifact: DramaScriptArtifact,
   config?: AIServiceConfig,
-  repairInvalidReport = false
+  repairInvalidReport = false,
+  writingAgentId: string | undefined = audienceProfile(artifact.genre ?? "")?.id
 ): Promise<DramaScriptArtifact> {
   const hookReview = await reviewDramaHooks(
     artifact,
     config,
-    repairInvalidReport
+    repairInvalidReport,
+    writingAgentId
   );
   const reviewed = { ...artifact, hookReview };
   if (!hookReview.pass || hookReview.status !== "PASS")

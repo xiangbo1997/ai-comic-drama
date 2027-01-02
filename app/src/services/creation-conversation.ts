@@ -156,16 +156,18 @@ import {
 } from "@/lib/creation-duration";
 import {
   audienceDirection,
-  audienceProfile,
   audienceSearchMode,
   audienceSearchQuery,
   reusableAudienceResearch,
   type SavedAudienceResearch,
   researchAudience,
 } from "./creation-audience";
+import { workAgentGuidance } from "./screenplay/skill-selection";
 import {
-  COMEDY_WRITING_AGENT,
-  WECHAT_FAMILY_WRITING_AGENT,
+  askedWritingAgent,
+  GENERAL_WRITING_AGENT_ID,
+  withAskedWritingAgent,
+  type WritingAgentId,
 } from "@/lib/screenplay/writing-agents";
 import { performSeriesCommand, readSeriesReceipt } from "./creation-series";
 import { randomUUID } from "node:crypto";
@@ -2621,6 +2623,13 @@ async function runTurn(id: string) {
         chosen && outputOf(chosen).turnGoal?.dialogueMode,
         selected,
         sources
+      );
+      brief = withAskedWritingAgent(
+        brief,
+        sources
+          .filter(({ source }) => source === "author")
+          .map(({ text }) => text)
+          .join("\n")
       );
       const project = await createCreationRun(
         input.userId,
@@ -5624,7 +5633,6 @@ async function runTurn(id: string) {
           ...context.turns.map((t) => t.question),
           input.message,
         ].join("\n");
-        const profile = audienceProfile(preferences);
         const source = JSON.stringify({
           scripts,
           history: context.turns,
@@ -5632,23 +5640,30 @@ async function runTurn(id: string) {
         });
         if (source.length > 90000)
           throw Error("原稿和讨论篇幅过长，请在剧本撰写中分集处理。");
+        // 这句话没说类型时，用原作品现在选的，作者可能在剧本页换过。
+        const settings = original
+          ? ((
+              await prisma.writingWorkspace.findFirst({
+                where: {
+                  id: original,
+                  userId: input.userId,
+                  deletedAt: null,
+                },
+                select: { settings: true },
+              })
+            )?.settings as { writingAgentId?: WritingAgentId } | undefined)
+          : undefined;
+        const agent =
+          askedWritingAgent(input.message) ??
+          settings?.writingAgentId ??
+          (settings && run.brief.writingAgentId
+            ? GENERAL_WRITING_AGENT_ID
+            : askedWritingAgent(preferences));
         brief = {
-          ...run.brief,
+          ...withAskedWritingAgent(run.brief, preferences, agent),
           title:
             run.brief.title.slice(0, 180) + "（" + serialCount + "集重组稿）",
           episodeCount: serialCount,
-          ...(profile?.id === COMEDY_WRITING_AGENT && {
-            audience: [profile.name, run.brief.audience]
-              .join("，")
-              .slice(0, 100),
-          }),
-          ...(profile?.id === WECHAT_FAMILY_WRITING_AGENT && {
-            audience: [
-              profile.audience,
-              "女频家庭伦理",
-              ...new Set(preferences.match(/乡镇|县城|农村|下沉/gu)),
-            ].join("，"),
-          }),
           requirements: [
             run.brief.requirements,
             audienceSearchMode(preferences) === "off"
@@ -5775,7 +5790,7 @@ async function runTurn(id: string) {
           throw new Error("创作要求超出长度，请精简后重新发送。");
         run = await createCreationRun(
           input.userId,
-          revisedBrief,
+          withAskedWritingAgent(revisedBrief, input.message),
           run.configId,
           run.modelId,
           input.requestId,
@@ -5866,7 +5881,14 @@ async function runTurn(id: string) {
         renewClaim
       );
       brief = {
-        ...applyEpisodeTiming(result.brief, timing),
+        // 整理要求的模型可能把前后说的类型都写进去，以作者自己的话为准。
+        ...withAskedWritingAgent(
+          applyEpisodeTiming(result.brief, timing),
+          [
+            ...context.turns.map(({ question }) => question),
+            input.message,
+          ].join("\n")
+        ),
         ...(goal?.seriesCount && { episodeCount: goal.seriesCount }),
       };
       if (result.questions || result.question) {
@@ -6417,7 +6439,16 @@ async function discussCreation(
           ...(shooting
             ? {}
             : { skillExcerpt: skill?.content.slice(0, SKILL_EXCERPT) }),
-          directing: craftFor("talk", input.message).text || undefined,
+          directing:
+            [
+              craftFor("talk", input.message).text,
+              shooting &&
+                (await workAgentGuidance(input.userId, {
+                  workspaceId: full?.workspaceId ?? run?.writingWorkspaceId,
+                })),
+            ]
+              .filter(Boolean)
+              .join("\n") || undefined,
           brief:
             full && run
               ? { ...run.brief, title: full.title, episodeCount: full.total }

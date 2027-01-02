@@ -174,7 +174,8 @@ export async function viewTake(
   projectId: string,
   resultId: string,
   check: TakeCheck | undefined,
-  takes: number
+  takes: number,
+  agent = ""
 ): Promise<TakeView | undefined> {
   const settings = await auditConfig(userId);
   if (!settings) return;
@@ -231,7 +232,9 @@ export async function viewTake(
         signal: AbortSignal.timeout(60_000),
         purpose: "director_take_review",
         maxTokens: 1500,
-        system: system(craftFor("review", text).text),
+        system: system(
+          [craftFor("review", text).text, agent].filter(Boolean).join("\n")
+        ),
         text: JSON.stringify({
           图片顺序: labels,
           采样时间: seen,

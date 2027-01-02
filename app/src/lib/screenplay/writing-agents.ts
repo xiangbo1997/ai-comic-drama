@@ -4,17 +4,38 @@ export const COMEDY_WRITING_AGENT = "comedy-misread-reversal";
 /** 没选编剧方向时显示的名字。 */
 export const GENERAL_WRITING_AGENT = "通用编剧";
 
+/** 一种短剧类型。新增类型只在下面登记一项，识别、写作、审稿、分镜、改片段和看片都从这里取。 */
 type WritingAgentProfile = {
   id: string;
   name: string;
   description: string;
   audience: string;
+  /** 写进创作要求和公开搜索的题材词。 */
+  topic: string;
+  /** 作者说到这些话时选它。排在前面的类型优先。 */
+  words: string;
+  /** 没有直说类型，但这几样都提到了，也选它。 */
+  fits?: readonly RegExp[];
   instructions: readonly string[];
-  /** 下面几项只给和通用剧情要求不一样的方向用，分别说明冲突时按什么写、审、拍。 */
+  /** 下面几项说明和通用要求不一样的地方，没填就沿用通用做法。 */
   writing?: string;
   review?: string;
   storyboard?: string;
+  /** 改片段、优化提示词、讨论拍法和看片时用。 */
+  clip?: string;
   readthrough?: Record<"pictures" | "sound", string>;
+  /** 结尾不留钩子的类型，写清怎么收住。 */
+  ending?: string;
+  /** 反复回到同一个地方，后面照第一次的机位拍。 */
+  repeatsPlaces?: boolean;
+  /** 写之前先查受众，以及默认查哪些平台。 */
+  searchFirst?: boolean;
+  platforms?: readonly (
+    | "wechat_channels"
+    | "xiaohongshu"
+    | "douyin"
+    | "kuaishou"
+  )[];
 };
 
 export const WRITING_AGENT_PROFILES = [
@@ -23,6 +44,11 @@ export const WRITING_AGENT_PROFILES = [
     name: "视频号·中老年女频家庭伦理",
     description: "服务微信视频号中老年女性观众的现实家庭伦理、养老和亲情题材。",
     audience: "微信视频号，45—65 岁中老年女性为主",
+    topic: "女频家庭伦理",
+    words: "家庭伦理(?!元素)|(?:婆媳|家长里短)的?(?:短剧|题材|剧(?![情本]))",
+    fits: [/视频号/u, /银发|中老年|老年女性/u, /女频|女性|婆媳|家庭伦理/u],
+    searchFirst: true,
+    platforms: ["wechat_channels"],
     instructions: [
       "按已保存的集数、时长和作者必保项组织故事。每集前 3 秒给出可表演的矛盾、发现或冲击性对白，前 15 秒让观众明白谁在争什么。",
       "每集安排人物在压力下主动选择，至少有一场家庭关系的当面冲突或生活选择。相邻各集的冲突要改变利益、关系或行动条件。中段推进，安排一个可见的戏剧高潮。终集前以当前结果引出下一集，终集兑现开篇承诺。",
@@ -30,6 +56,11 @@ export const WRITING_AGENT_PROFILES = [
       "事实资料仍需核对金额、权属、账户主体、用途与实际到账，区分借款、担保、联系人和房屋处分权限，正文不要逐笔念账。关键证据先铺垫再回收，审核须引用当前稿，缺少专业依据的内容标为待核对。",
       "写出女性角色各自的利益、决定和代价。用她们如何处理财产、亲情与照护体现成长。",
     ],
+    review:
+      "本剧是家庭伦理短剧。在通用标准之外核对这几处：冲突是不是家里人当面发生的，争的是谁的利益或选择；有没有连续几场靠查账、手续、条款或流程解释往前推；女性角色是不是自己作决定并承担结果；和解或反击有没有前面的行为作依据。在当前稿里找得到具体原句才列为问题，不因为题材常见、冲突不够激烈扣分。",
+    storyboard:
+      "本剧是家庭伦理短剧，优先拍人物关系。冲突通过谁先行动、谁被迫回应、谁付出代价、谁改变选择来呈现。关键对白之后优先给有动作的听者反应或关系距离变化。节奏贴近生活，不套用固定快切秒数，让观众看清人物、道具和家庭空间，给能看懂因果的停顿和反应留出时间。",
+    clip: "本剧是家庭伦理短剧。表演克制、贴近生活，重点是谁看着谁、谁停住、谁先让开。要紧的话说完，留出听的人的反应。动作用家里常见的事来做，例如放碗、收钱、关门，不加夸张的表情和炫技的镜头。",
   },
   {
     id: COMEDY_WRITING_AGENT,
@@ -37,6 +68,13 @@ export const WRITING_AGENT_PROFILES = [
     description:
       "写 1 到 2 分钟的搞笑短剧。一方反复纠正，另一方总把话照字面听歪，越改越离谱，最后反转。",
     audience: "抖音、快手、视频号上爱看轻松搞笑短视频的观众",
+    topic: "搞笑反转短剧",
+    words:
+      "搞笑的?反转|反转的?(?:搞笑|喜剧)|(?<![轻悲情漫爱])喜剧(?!效果|元素|成分|色彩|桥段|感|演员)|(?:搞笑|沙雕|爆笑|无厘头|幽默|好笑)的?(?:小?短剧|短片|段子|剧(?![情本])|故事)|误会喜剧|照(?:着)?字面|(?:听|理解)歪|越(?:纠正|改|教)越(?:离谱|歪|错)",
+    repeatsPlaces: true,
+    ending:
+      "这种剧一集讲完就收，结尾不留悬念、危机或没回答的问题。最后先反转，把开头那件小事办成或者让两个人的强弱调换，再用一句短话和一个动作收住。还有下一集时，下一集换一件新事，不在本集末尾预告。",
+    clip: "本剧是误会喜剧。荒唐的动作和结果是笑点，不改得合情合理，也不判成穿帮，只看一眼能不能看懂、和拍摄说明写的是不是一样。照做的人始终一本正经，急的是发指令的人。荒唐的结果要在画面里看全，露出后停一下再切。动作里写了“重来”的，道具从完好状态开始，和上一次的损坏接不上是对的。",
     instructions: [
       "先定三样：发指令的人急着办成什么小事，照做的人为什么总会听歪，最后谁拿谁没办法。两边都很认真，笑点来自一本正经地做错，不靠装傻、骂人或旁白解说。角色和题材按作者的来，师傅和学徒、家长和智能音箱、导演和群演都能用。",
       "每次翻车都照着上一句话里的某几个字做，字面上没错，意思全错。例如上一句是“从车门下来”，他就把整扇车门拆下来。写之前先列出原话、被抓住的字和做出来的荒唐画面，上一句里找不到这几个字就重写。纠正的话要像真人着急时说的，同时给下一次留出新的歧义。",
@@ -71,29 +109,116 @@ export function getWritingAgentProfile(
   return WRITING_AGENT_PROFILES.find((profile) => profile.id === id);
 }
 
+export type WritingAgentStage = "writing" | "review" | "storyboard" | "clip";
+
 /** 没有专门要求的编剧方向返回空串，原有提示词不变。 */
 export function writingAgentGuidance(
   id: string | undefined,
-  stage: "writing" | "review" | "storyboard"
+  stage: WritingAgentStage
 ) {
   return getWritingAgentProfile(id)?.[stage] ?? "";
 }
 
-const COMEDY_WORDS =
-  "搞笑的?反转|反转的?(?:搞笑|喜剧)|喜剧反转|(?:搞笑|沙雕|爆笑|无厘头)的?(?:短剧|小短剧|短片)|误会喜剧|照(?:着)?字面|(?:听|理解)歪|越(?:纠正|改|教)越(?:离谱|歪|错)";
-const COMEDY_ASK = new RegExp(COMEDY_WORDS, "u");
-const COMEDY_REFUSED = new RegExp(
-  `(?:不要|不想|不写|不是|别|避免|拒绝|禁止)[^，。！？；\\n]{0,8}(?:${COMEDY_WORDS})`,
-  "gu"
-);
+/** 作者明确要用没有专门写法的类型。 */
+export const GENERAL_WRITING_AGENT_ID = "general";
+export const WRITING_AGENT_CHOICES = [
+  ...WRITING_AGENT_PROFILES.map(({ id }) => id),
+  GENERAL_WRITING_AGENT_ID,
+] as const;
+export type WritingAgentChoice = (typeof WRITING_AGENT_CHOICES)[number];
+
+const matchers = WRITING_AGENT_PROFILES.map(({ id, words }) => ({
+  id,
+  asked: new RegExp(words, "u"),
+  refused: new RegExp(
+    `(?:不要|不想|不写|不是|不用|别|避免|拒绝|禁止)[^，]{0,8}?(?:${words})|(?:不要|不想|别)(?:再|太)?(?:搞笑|喜剧)`,
+    "gu"
+  ),
+}));
+// 有题材但还没有专门编剧的说法。只认“写个……短剧”“改成……”这类要求，剧情里提到的不算。
+const OTHER =
+  /(?:写|改|换|来|做|想要|创作)[^，]{0,12}?(?:悬疑|推理|甜宠|言情|爱情|恋爱|霸总|玄幻|修仙|仙侠|古装|武侠|科幻|末世|异能|规则怪谈|恐怖|惊悚|萌宝|重生|复仇|逆袭|战神|神豪|职场|校园|年代|谍战|历史|都市|励志|虐恋|现实)[^，]{0,6}(?:短剧|题材|类型|剧(?![情本]))|正剧|通用编剧/u;
+const SWITCH = /改成|换成|改为|换为|改写成|改做|变成/u;
+
+/** 按先后逐句看作者说的话，以最后说的类型为准。没提过类型时返回 undefined。 */
+export function askedWritingAgent(
+  context: string
+): WritingAgentChoice | undefined {
+  let current: WritingAgentChoice | undefined;
+  for (const line of context.split(/[\n。！？!?；;]/u)) {
+    const pick = (text: string): WritingAgentChoice | undefined => {
+      const found = matchers.find(({ asked, refused }) =>
+        asked.test(text.replace(refused, ""))
+      );
+      return (
+        found?.id ?? (OTHER.test(text) ? GENERAL_WRITING_AGENT_ID : undefined)
+      );
+    };
+    const changed = line.match(SWITCH);
+    const target = changed && "改成" + line.split(SWITCH).at(-1);
+    const next = (target && pick(target)) || pick(line);
+    if (next) current = next;
+    else if (
+      matchers.some(
+        ({ id, refused }) => id === current && line.search(refused) >= 0
+      )
+    )
+      current = GENERAL_WRITING_AGENT_ID;
+  }
+  return (
+    current ??
+    WRITING_AGENT_PROFILES.find(
+      (profile) =>
+        "fits" in profile && profile.fits.every((part) => part.test(context))
+    )?.id
+  );
+}
 
 export function audienceProfile(context: string) {
-  if (
-    /视频号/u.test(context) &&
-    /银发|中老年|老年女性/u.test(context) &&
-    /女频|女性|婆媳|家庭伦理/u.test(context)
-  )
-    return getWritingAgentProfile(WECHAT_FAMILY_WRITING_AGENT);
-  if (COMEDY_ASK.test(context.replace(COMEDY_REFUSED, "")))
-    return getWritingAgentProfile(COMEDY_WRITING_AGENT);
+  return getWritingAgentProfile(askedWritingAgent(context));
+}
+
+type BriefAgent = {
+  audience: string;
+  requirements: string;
+  writingAgentId?: WritingAgentChoice;
+};
+/** 这次创作用哪种编剧。旧任务没有记录时，从受众和要求里认。 */
+export function briefWritingAgent(brief: BriefAgent) {
+  return brief.writingAgentId
+    ? getWritingAgentProfile(brief.writingAgentId)
+    : audienceProfile(brief.audience + "\n" + brief.requirements);
+}
+
+/** 把作者最后说的类型记进创作要求。换了类型，原来那一类的受众不再沿用。 */
+export function withAskedWritingAgent<T extends BriefAgent>(
+  brief: T,
+  said: string,
+  asked = askedWritingAgent(said)
+): T {
+  if (!asked) return brief;
+  const profile = getWritingAgentProfile(asked);
+  const former = audienceProfile(brief.audience ?? "");
+  const stale = !!former && former.id !== asked;
+  const next = { ...brief, writingAgentId: asked };
+  if (!profile) return stale ? { ...next, audience: "大众现实向" } : next;
+  const own =
+    stale ||
+    brief.audience === "大众现实向" ||
+    !!profile.fits?.every((part) => part.test(said));
+  const regions = profile.searchFirst
+    ? new Set(said.match(/乡镇|县城|农村|下沉/gu))
+    : [];
+  return {
+    ...next,
+    audience: [
+      ...new Set([
+        ...(own ? [profile.audience, profile.topic] : [profile.topic]),
+        ...regions,
+        ...(own ? [] : [brief.audience]),
+      ]),
+    ]
+      .join("，")
+      .slice(0, 100),
+  };
 }

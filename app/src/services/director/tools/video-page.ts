@@ -45,6 +45,7 @@ import {
   type PageAction,
   type PageActionContext,
 } from "./page-actions";
+import { workAgentGuidance } from "@/services/screenplay/skill-selection";
 
 const episodeNeed = "episode 第几集，没说就不填";
 const clipNeed = "clip 第几段，没说就不填";
@@ -480,7 +481,8 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       const { card: next, ...change } = await rewriteClipText(
         context.userId,
         card,
-        input.change
+        input.change,
+        await workAgentGuidance(context.userId, context)
       );
       await found.save(
         found.cards.map((item) => (item.id === card.id ? next : item))

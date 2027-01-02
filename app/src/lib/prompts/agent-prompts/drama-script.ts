@@ -21,6 +21,7 @@ import {
   NARRATION_DISCIPLINE_RULES,
 } from "../adaptation-rules";
 import { buildGenreContextBlock } from "@/lib/genre-matrix";
+import { getWritingAgentProfile } from "@/lib/screenplay/writing-agents";
 
 import { SHOT_DIRECTION_RULES } from "../shot-direction";
 
@@ -106,8 +107,16 @@ ${NARRATION_DISCIPLINE_RULES}
 - 直白宣告情绪的台词（"我很生气""我不会原谅你"）一律改写成带潜台词的说法（"你今天穿得挺精神" / "这杯茶，我替你喝了"）。
 - 例外：高潮宣言镜（emphasis: true）允许直给，那是爽点释放不是日常对白。`;
 
+/** 讲完就收的类型放在通用规则最后，说明结尾和计划怎么填。 */
+export const closedEndingRule = (ending: string) => `
+
+【本剧怎么结尾，优先于上面所有留钩子的要求】
+${ending}
+返回格式不变，结尾几项这样填：hookType 填“反转”。hookPlan.ending 的 triggerSceneIndex 指向反转那一镜，causedByResult 写反转怎样引出最后一句话或动作，nextQuestion 写“本集已讲完”。beatSheet 的“断口”写收住的那个动作。`;
+
 export function buildDramaScriptUserPrompt(input: DramaScriptInput): string {
   const durationSec = input.durationSec ?? 90;
+  const ending = getWritingAgentProfile(input.writingAgentId)?.ending;
   const aspectRatio = input.aspectRatio ?? "9:16";
   const style = input.style ?? "anime";
 
@@ -277,7 +286,10 @@ ${input.platformContext}
     : "";
   // 续集专属承接要求；结尾留钩已在下方无条件要求里，这里只补「开场承接前情」。
   const recapRequirement = input.previousEpisodeRecap
-    ? "\n7. 本集是系列续集：开场自然承接系列记忆里的结尾钩子，遵守既定人物状态/世界观/未回收伏笔，推进新的冲突与剧情，结尾再留下引向下一集的悬念钩子（不得与「近 N 集钩子类型」重复）"
+    ? "\n7. 本集是系列续集：开场自然承接系列记忆里的结尾钩子，遵守既定人物状态/世界观/未回收伏笔，推进新的冲突与剧情" +
+      (ending
+        ? ""
+        : "，结尾再留下引向下一集的悬念钩子（不得与「近 N 集钩子类型」重复）")
     : "";
 
   return `请根据以下世界观，生成一版结构化 AI 短剧脚本：
@@ -298,10 +310,10 @@ ${input.secondsRange ? timingGuidance(input.secondsRange) : `目标时长：约 
 
 要求：
 1. 整体基调统一、节奏紧凑，适合短视频平台
-2. 按情绪节拍切分场景，不按固定数量凑：开场 0-3 秒建立可理解的钩子，中段冲突递进，末段先兑现本集承诺再留新钩子；各段按${input.secondsRange ? "实际剧情需要" : ` ${durationSec} 秒目标`}分配，每分钟约 15-25 镜仅作参考
+2. 按情绪节拍切分场景，不按固定数量凑：开场 0-3 秒建立可理解的钩子，中段冲突递进，${ending ? "末段兑现本集承诺并收住" : "末段先兑现本集承诺再留新钩子"}；各段按${input.secondsRange ? "实际剧情需要" : ` ${durationSec} 秒目标`}分配，每分钟约 15-25 镜仅作参考
 3. 每镜按动作、信息呈现和必要反应停顿分配时长；2-4 秒只作常见参考，超过 5 秒写清叙事理由，不为开场/高潮/结尾标签强制等长或快切。${input.secondsRange ? "durationSec 按镜头实际合计填写，节拍时间随之调整" : `总时长与目标（约 ${durationSec} 秒）偏差 ±20% 可接受`}；禁止拉长镜头凑时长，宁可多切镜头
 4. 每个场景 description 要视觉化（环境 + 光线 + 人物动作/表情），适合 AI 生成
-5. 结尾必须留钩：从悬念/反转/情绪/信息/危机五类中选一，并把类型写入顶层 hookType；若系列上下文给出「近 N 集钩子类型」，本集必须选不同类型
+5. ${ending ?? "结尾必须留钩：从悬念/反转/情绪/信息/危机五类中选一，并把类型写入顶层 hookType；若系列上下文给出「近 N 集钩子类型」，本集必须选不同类型"}
 6. 保留必要对白与旁白，无则置 null${recapRequirement}
 ${input.previousEpisodeRecap ? 8 : 7}. 下方 JSON 仅示范字段和四个阶段锚点，正式输出须按目标补齐整集分镜，不得固定为示例镜数；节拍与hookPlan说明须换成本集具体事件，镜号随正式分镜更新；长片中段按需要增加节拍，不得照搬示例桥段或通用空话
 

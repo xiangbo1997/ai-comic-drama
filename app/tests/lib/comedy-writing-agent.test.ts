@@ -46,19 +46,20 @@ it.each([
 );
 it.each([
   "不要搞笑反转，写正剧",
-  "家庭伦理轻喜剧，结尾有反转",
+  "家庭伦理短剧里加一点喜剧效果",
+  "写个爱情轻喜剧",
   "写个悬疑反转短剧",
   "不是搞笑短剧",
 ])("不误用搞笑反转：%s", (text) =>
-  expect(audienceProfile(text)).toBeUndefined()
+  expect(audienceProfile(text)?.id).not.toBe(COMEDY_WRITING_AGENT)
 );
-it("视频号中老年女频仍用原来的编剧，没有额外要求", () => {
+it("一句里说到两种时按登记的先后，没选类型的没有额外要求", () => {
   const id = audienceProfile("视频号中老年女频，家庭伦理，搞笑反转")?.id;
   expect(id).toBe(WECHAT_FAMILY_WRITING_AGENT);
-  for (const stage of ["writing", "review", "storyboard"] as const) {
-    expect(writingAgentGuidance(id, stage)).toBe("");
+  for (const stage of ["review", "storyboard", "clip"] as const) {
+    expect(writingAgentGuidance(id, stage)).toContain("家庭伦理");
     expect(writingAgentGuidance(undefined, stage)).toBe("");
-    expect(writingAgentGuidance(COMEDY_WRITING_AGENT, stage)).not.toBe("");
+    expect(writingAgentGuidance(COMEDY_WRITING_AGENT, stage)).toContain("喜剧");
   }
 });
 

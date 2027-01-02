@@ -15,7 +15,10 @@ import {
   type ScreenplayEvidence,
   type ScreenplayResearchReport,
 } from "@/lib/screenplay/research";
-import { audienceProfile } from "@/lib/screenplay/writing-agents";
+import {
+  askedWritingAgent,
+  getWritingAgentProfile,
+} from "@/lib/screenplay/writing-agents";
 import { checkTextSafety } from "@/lib/content-safety";
 import {
   readScreenplayResearch,
@@ -94,10 +97,10 @@ export function buildTopicScope(
 }
 
 const topicAgent = (scope: TopicScope) =>
-  audienceProfile(scope.audience) ?? audienceProfile(scope.requirements);
+  askedWritingAgent(scope.requirements) ?? askedWritingAgent(scope.audience);
 
 export function topicInput(scope: TopicScope) {
-  const agent = topicAgent(scope);
+  const agent = getWritingAgentProfile(topicAgent(scope));
   return ScreenplayResearchInputZ.parse({
     platforms: scope.platforms,
     keywords: scope.keywords,
@@ -136,6 +139,7 @@ export function topicBrief(
       .filter(Boolean)
       .join("\n\n"),
     audience: scope.audience || "按故事需求确认受众",
+    writingAgentId: topicAgent(scope),
     style: "现实向短剧",
     aspectRatio: "9:16",
     episodeCount: scope.episodeCount ?? 1,
@@ -148,7 +152,7 @@ export function topicCard(scope: TopicScope, canCreate: boolean): TopicCard {
     platforms: scope.platforms,
     seconds: scope.timing?.seconds,
     episodeCount: scope.episodeCount,
-    agent: topicAgent(scope)?.name,
+    agent: getWritingAgentProfile(topicAgent(scope))?.name,
     canCreate,
   };
 }

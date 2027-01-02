@@ -28,6 +28,7 @@ import {
 import { chatCompletion } from "./ai";
 import {
   DIRECTOR_CRAFT_RULES,
+  LEGACY_DIRECTOR_CRAFT_RULES,
   STAGING_RULES,
 } from "@/lib/prompts/director-craft";
 import {
@@ -808,7 +809,7 @@ export async function directScreenplayEpisode(
   const system =
     `你是分镜导演，只为 scenes 提供的当前场次片段设计机位和切点。只输出符合结构的 JSON 对象。描述字段用简短具体的中文，枚举值必须照抄结构里的英文或指定字符。
 ${JSON.stringify(protocol.json)}
-${DIRECTOR_CRAFT_RULES}
+${beats ? DIRECTOR_CRAFT_RULES : LEGACY_DIRECTOR_CRAFT_RULES}
 ${
   beats
     ? `${selected.instructions}
@@ -875,7 +876,9 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
     const shots: TimedShot[] = [];
     let purpose: TimedScene["scenePurpose"];
     let continuity: { anchor: string; axis: string } | undefined;
-    const place = selected.agentDirection ? directorLocation(original) : "";
+    const place = selected.agent?.repeatsPlaces
+      ? directorLocation(original)
+      : "";
     const firstTake = firstTakes.get(place);
     for (let p = 0; p < parts; p++) {
       const group = units.slice(

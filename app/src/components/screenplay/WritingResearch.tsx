@@ -12,7 +12,7 @@ import {
 } from "@/lib/screenplay/research";
 import { upgradeWritingRequirements } from "@/lib/screenplay/story-requirements";
 import type { WritingSettings } from "@/lib/screenplay/types";
-import { WECHAT_FAMILY_WRITING_AGENT } from "@/lib/screenplay/writing-agents";
+import { getWritingAgentProfile } from "@/lib/screenplay/writing-agents";
 import { WritingActionButton } from "./WritingActionButton";
 import { WRITING_BUTTON, WRITING_INPUT, writingRequest } from "./writing-api";
 
@@ -81,9 +81,8 @@ export function WritingResearch({
   };
   const platforms =
     draft.platforms ??
-    (current.writingAgentId === WECHAT_FAMILY_WRITING_AGENT
-      ? ["wechat_channels" as const]
-      : defaultPlatforms);
+    getWritingAgentProfile(current.writingAgentId)?.platforms ??
+    defaultPlatforms;
   const input = {
     keywords: draft.keywords.trim(),
     requirements: current.requirements.trim(),
