@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { WritingSettings } from "./types";
+import { WRITING_AGENT_PROFILES } from "./writing-agents";
 
 const line = z.string().trim().min(1).max(400);
 
@@ -42,6 +43,7 @@ export const StoryCardInputZ = z.object({
   modelId: z.string().max(200).default(""),
   /** 换一批时带上看过的书名和主角，避免又给同样的方向。 */
   seen: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
+  writingAgentId: z.enum(WRITING_AGENT_PROFILES.map(({ id }) => id)).optional(),
 });
 export type StoryCardInput = z.infer<typeof StoryCardInputZ>;
 

@@ -163,6 +163,10 @@ import {
   type SavedAudienceResearch,
   researchAudience,
 } from "./creation-audience";
+import {
+  COMEDY_WRITING_AGENT,
+  WECHAT_FAMILY_WRITING_AGENT,
+} from "@/lib/screenplay/writing-agents";
 import { performSeriesCommand, readSeriesReceipt } from "./creation-series";
 import { randomUUID } from "node:crypto";
 import {
@@ -5633,7 +5637,12 @@ async function runTurn(id: string) {
           title:
             run.brief.title.slice(0, 180) + "（" + serialCount + "集重组稿）",
           episodeCount: serialCount,
-          ...(profile && {
+          ...(profile?.id === COMEDY_WRITING_AGENT && {
+            audience: [profile.name, run.brief.audience]
+              .join("，")
+              .slice(0, 100),
+          }),
+          ...(profile?.id === WECHAT_FAMILY_WRITING_AGENT && {
             audience: [
               profile.audience,
               "女频家庭伦理",

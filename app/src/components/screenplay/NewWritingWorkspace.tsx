@@ -233,6 +233,7 @@ function NewWritingForm({ accountId }: { accountId: string }) {
         configId: settings.configId,
         modelId: settings.modelId,
         seen: nextSeen,
+        writingAgentId: settings.writingAgentId,
       });
       queryClient.setQueryData(taskKey(id), started);
       changeCard({ operationId: id, seen: nextSeen });

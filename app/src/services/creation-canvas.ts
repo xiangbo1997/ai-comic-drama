@@ -12,6 +12,7 @@ import {
 import type { AIServiceConfig } from "@/types";
 import { parseModelBrief } from "./creation-brief";
 import { completeCreationText } from "./creation-model-budget";
+import { audienceProfile } from "@/lib/screenplay/writing-agents";
 import { projectSkills, type SkillUse } from "./screenplay/skill-selection";
 import { saveCreationWritingEpisode } from "./screenplay/store";
 import {
@@ -66,6 +67,12 @@ export async function composeCanvasDraft(
   const { instructions, versions } = await projectSkills({
     userId: context.userId,
     workspaceId: context.workspaceId,
+    writingAgentId: audienceProfile(
+      [
+        ...context.history.map(({ question }) => question),
+        context.request,
+      ].join("\n")
+    )?.id,
   });
   const raw = await completeCreationText(
     [

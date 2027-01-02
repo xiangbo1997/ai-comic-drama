@@ -1,4 +1,21 @@
 export const WECHAT_FAMILY_WRITING_AGENT = "wechat-older-women-family";
+export const COMEDY_WRITING_AGENT = "comedy-misread-reversal";
+
+/** 没选编剧方向时显示的名字。 */
+export const GENERAL_WRITING_AGENT = "通用编剧";
+
+type WritingAgentProfile = {
+  id: string;
+  name: string;
+  description: string;
+  audience: string;
+  instructions: readonly string[];
+  /** 下面几项只给和通用剧情要求不一样的方向用，分别说明冲突时按什么写、审、拍。 */
+  writing?: string;
+  review?: string;
+  storyboard?: string;
+  readthrough?: Record<"pictures" | "sound", string>;
+};
 
 export const WRITING_AGENT_PROFILES = [
   {
@@ -14,13 +31,61 @@ export const WRITING_AGENT_PROFILES = [
       "写出女性角色各自的利益、决定和代价。用她们如何处理财产、亲情与照护体现成长。",
     ],
   },
-] as const;
+  {
+    id: COMEDY_WRITING_AGENT,
+    name: "搞笑反转短剧",
+    description:
+      "写 1 到 2 分钟的搞笑短剧。一方反复纠正，另一方总把话照字面听歪，越改越离谱，最后反转。",
+    audience: "抖音、快手、视频号上爱看轻松搞笑短视频的观众",
+    instructions: [
+      "先定三样：发指令的人急着办成什么小事，照做的人为什么总会听歪，最后谁拿谁没办法。两边都很认真，笑点来自一本正经地做错，不靠装傻、骂人或旁白解说。角色和题材按作者的来，师傅和学徒、家长和智能音箱、导演和群演都能用。",
+      "每次翻车都照着上一句话里的某几个字做，字面上没错，意思全错。例如上一句是“从车门下来”，他就把整扇车门拆下来。写之前先列出原话、被抓住的字和做出来的荒唐画面，上一句里找不到这几个字就重写。纠正的话要像真人着急时说的，同时给下一次留出新的歧义。",
+      "一件事重来两到三次，再换下一件。一次纠正加一次翻车约 8 到 10 秒，60 秒左右写两件事，90 到 120 秒写三件事。同一件事里一次比一次离谱，每次错法不同。换事时用一句话带过。",
+      "发指令的人火气一级级往上加，每次换一个看得见的动作，例如自信、愣住、拍桌、扶额、哀求，到全片约八成处爆发。照做的人从头到尾表情不变。",
+      "爆发后立刻反差，再反转。让大家一直办不成的事，用意想不到的简单办法一次办成，或者两个人的强弱当场调换。反转用前面出现过的人、东西或习惯，开头就埋好。最后一句短话点破谁拿谁没办法，留一个动作或一声当尾巴。单集讲完就收，多集时每集换一件新事。",
+      "第一句就下指令，不介绍背景，3 秒内看懂谁要办什么，10 秒内出现第一次翻车。一句话一般不超过 20 个字，照做的人每次只说一句。不解释笑点。",
+      "两边不在同一个地方时，例如书房和屏幕里的戏，每切一次就另起一场，场号连续，一场只有一组动作和一句话，约 4 到 6 秒。同一个地方的场头除编号外逐字一样。两边在同一个地方时写在一场里。每次重来，动作行开头写“重来”和什么东西恢复原样，例如“重来，车门完好”，衣服和站的位置不变。看镜头说话、换成特别的嗓音，都写在动作行里。",
+      "正文最后单独一行以“制作注：”开头，用这一行写清哪几场要打“第几次”的字、哪些被听歪的字要放大、音乐在哪里停。其他地方不写字幕和剪辑说明。",
+      "荒唐的画面要一眼看懂，一个镜头拍得完，没有人受伤。不拿长相、残疾、地域、性别取笑。",
+    ],
+    writing:
+      "作者选了“搞笑反转短剧”，按这个方向的写法组织故事。它和其他写作要求冲突时这样办：人物可以一直不成长，用火气一级级加和结尾强弱调换，代替成长、两难和沉重的代价。同一种误会重来几次是故意的，每次结果更离谱，不合并。来回切同一个地方也是故意的，不合并场次。荒唐的结果不用符合现实，误会的来由必须说得通。结构里要填的目标、弱点、变化和代价照样填，写成执着的小目标、较真的毛病、情绪变化和丢掉的面子。返回格式、集数、时长、作者的必保和禁止内容、事实核对和安全要求不变。",
+    review:
+      "作者选了“搞笑反转短剧”，按误会喜剧来审。这些不算问题：人物没有成长，没有沉重的代价，同一件事重来几次，来回切同一个地方，荒唐的结果不合常理，单集结尾没有留悬念。人物看情绪有没有一级级变化，阻力看听歪的人是不是一直认真，情绪看爆发和反差。这些才要改：某次翻车在上一句话里找不到被听歪的字；后一次没有比前一次更离谱，或者错法重复；火气没有变化；反转没有前面的铺垫；台词在解释笑点；荒唐的画面一个镜头看不懂；重来时没有写东西恢复原样；同一个地方的场头写法不一样；画面会让人受伤或取笑弱者。建议改法时保留重来的次数，不要求合并。作者的必保和禁止内容、事实和安全照常审。",
+    storyboard:
+      "本剧是误会喜剧，同一个地方会反复出现。只有一组动作和一句话的场次用一个镜头拍完，动作和台词放在同一镜，约 4 到 6 秒。有 firstTake 时，它是这个地方第一次的拍法，机位、景别、灯光和人物开始的位置都照它来，只换这次的荒唐动作。动作里写了“重来”的，道具和环境从完好状态开始，不接上一次的损坏。荒唐的结果用全景或中景一次看全，照做的人表情始终认真，笑点露出后 pauseMs 留 500 左右再切。发指令的人用固定机位近景，每次的情绪动作要看得清。全片只在爆发那一下慢慢推近。动作写了看镜头时才看镜头。",
+    readthrough: {
+      pictures:
+        "这是误会喜剧，只看可见的动作和画面。每次重来，荒唐的结果一眼看得懂吗？一次比一次离谱吗？结尾谁占了上风？误会的来由在台词里，看不出来不算缺口。只有画面看不懂或没有变得更离谱时，才给出补动作的建议。",
+      sound:
+        "这是误会喜剧，只听台词和声音。谁要谁办什么事？纠正的人是不是越来越急？最后谁拿谁没办法？荒唐的结果在画面里，听不出来不算缺口。只有听不懂要办什么事或结尾谁赢了时，才给出补台词的建议。",
+    },
+  },
+] as const satisfies readonly WritingAgentProfile[];
 
 export type WritingAgentId = (typeof WRITING_AGENT_PROFILES)[number]["id"];
 
-export function getWritingAgentProfile(id?: string) {
+export function getWritingAgentProfile(
+  id?: string
+): (WritingAgentProfile & { id: WritingAgentId }) | undefined {
   return WRITING_AGENT_PROFILES.find((profile) => profile.id === id);
 }
+
+/** 没有专门要求的编剧方向返回空串，原有提示词不变。 */
+export function writingAgentGuidance(
+  id: string | undefined,
+  stage: "writing" | "review" | "storyboard"
+) {
+  return getWritingAgentProfile(id)?.[stage] ?? "";
+}
+
+const COMEDY_WORDS =
+  "搞笑的?反转|反转的?(?:搞笑|喜剧)|喜剧反转|(?:搞笑|沙雕|爆笑|无厘头)的?(?:短剧|小短剧|短片)|误会喜剧|照(?:着)?字面|(?:听|理解)歪|越(?:纠正|改|教)越(?:离谱|歪|错)";
+const COMEDY_ASK = new RegExp(COMEDY_WORDS, "u");
+const COMEDY_REFUSED = new RegExp(
+  `(?:不要|不想|不写|不是|别|避免|拒绝|禁止)[^，。！？；\\n]{0,8}(?:${COMEDY_WORDS})`,
+  "gu"
+);
 
 export function audienceProfile(context: string) {
   if (
@@ -29,4 +94,6 @@ export function audienceProfile(context: string) {
     /女频|女性|婆媳|家庭伦理/u.test(context)
   )
     return getWritingAgentProfile(WECHAT_FAMILY_WRITING_AGENT);
+  if (COMEDY_ASK.test(context.replace(COMEDY_REFUSED, "")))
+    return getWritingAgentProfile(COMEDY_WRITING_AGENT);
 }

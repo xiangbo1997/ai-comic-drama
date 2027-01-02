@@ -79,6 +79,7 @@ export const screenplayActionInputs = {
       addTags: z.array(text.max(60)).min(1).max(12).optional(),
       removeTags: z.array(text.max(60)).min(1).max(12).optional(),
       author: text.max(80).optional(),
+      writingAgent: text.max(40).optional(),
     })
     .strict(),
   write_from_story: z.object({}).strict(),

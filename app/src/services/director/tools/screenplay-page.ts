@@ -27,6 +27,10 @@ import {
   updateWritingWorkspace,
 } from "@/services/screenplay/store";
 import {
+  GENERAL_WRITING_AGENT,
+  WRITING_AGENT_PROFILES,
+} from "@/lib/screenplay/writing-agents";
+import {
   pageAction,
   screenplayActionInputs as inputs,
   type PageAction,
@@ -157,8 +161,8 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     },
   }),
   edit_settings: pageAction({
-    when: "作者要改集数、每集多少秒、画风、横竖屏、题材标签或用哪位作者的文风时用。",
-    needs: `episodeCount 集数、episodeSeconds 每集秒数、style 画风（${VISUAL_STYLES.map(({ label }) => label).join("、")}，也可以是作者自己的说法）、aspectRatio（9:16、16:9 或 1:1）、addTags 和 removeTags 标签名数组、author 作者名`,
+    when: "作者要改集数、每集多少秒、画风、横竖屏、题材标签、编剧方向或用哪位作者的文风时用。",
+    needs: `episodeCount 集数、episodeSeconds 每集秒数、style 画风（${VISUAL_STYLES.map(({ label }) => label).join("、")}，也可以是作者自己的说法）、aspectRatio（9:16、16:9 或 1:1）、addTags 和 removeTags 标签名数组、author 作者名、writingAgent 编剧方向（${[GENERAL_WRITING_AGENT, ...WRITING_AGENT_PROFILES.map(({ name }) => name)].join("、")}，照抄名字）`,
     cost: "不花积分",
     input: inputs.edit_settings,
     run: async (context, input) => {
@@ -213,6 +217,19 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
           );
         settings.authorId = author.id;
         changed.push(`文风：${author.name}`);
+      }
+      if (input.writingAgent) {
+        if (settings.specification.medium !== "short_drama")
+          throw new Error("只有短剧能选编剧方向。");
+        const agent = WRITING_AGENT_PROFILES.find(
+          ({ name }) => name === input.writingAgent
+        );
+        if (!agent && input.writingAgent !== GENERAL_WRITING_AGENT)
+          throw new Error(
+            `没有“${input.writingAgent}”这个编剧。可以选${[GENERAL_WRITING_AGENT, ...WRITING_AGENT_PROFILES.map(({ name }) => name)].join("、")}。`
+          );
+        settings.writingAgentId = agent?.id;
+        changed.push(`编剧：${agent?.name ?? GENERAL_WRITING_AGENT}`);
       }
       await updateWritingWorkspace(context.userId, draft.id, {
         expectedVersion: draft.version,

@@ -138,6 +138,16 @@ it("对 Agent 说改故事和设置，剧本页的数据一起变；页面改了
     style: "realistic",
     specification: { targetEpisodeSeconds: 60 },
   });
+  await say("这部换成搞笑反转编剧", "edit_settings", {
+    writingAgent: "搞笑反转短剧",
+  });
+  draft = await state();
+  expect(draft.settings.writingAgentId).toBe("comedy-misread-reversal");
+  expect(draft.settings.aspectRatio).toBe("16:9");
+  await say("换个编剧", "edit_settings", { writingAgent: "没有的" }, "failed");
+  expect((await state()).version).toBe(draft.version);
+  await say("还是用通用编剧", "edit_settings", { writingAgent: "通用编剧" });
+  expect((await state()).settings.writingAgentId).toBeUndefined();
   // 导演的提示词里写明了每个功能什么时候用、费用是什么。
   expect(model.prompts.at(-1)).toContain("delete_script：");
   expect(model.prompts.at(-1)).toContain("用一次文字模型");

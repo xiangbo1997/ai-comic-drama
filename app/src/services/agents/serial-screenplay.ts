@@ -39,6 +39,10 @@ import {
   readSerialRatingGroup,
   serialMeetsTarget,
 } from "@/lib/serial-screenplay";
+import {
+  COMEDY_WRITING_AGENT,
+  type WritingAgentId,
+} from "@/lib/screenplay/writing-agents";
 import { stableHash } from "@/lib/stable-hash";
 import { QUALITY_RULES } from "@/lib/screenplay/quality-review";
 
@@ -49,6 +53,7 @@ export type SerialModel = {
   configId: string;
   modelId: string;
   retry?: CreationRetry;
+  writingAgentId?: WritingAgentId;
 };
 export async function serialScreenplayCall(
   model: SerialModel,
@@ -66,6 +71,7 @@ export async function serialScreenplayCall(
   const skill = await projectSkills({
     userId: model.userId,
     workspaceId: model.workspaceId,
+    writingAgentId: model.writingAgentId,
     kind:
       phase === "director" ? "plan" : phase === "rate" ? "skeleton" : "script",
     action:
@@ -282,13 +288,16 @@ export async function nextSerialStep(
   retryIssue?: string
 ) {
   const { plan, drafts, reports, pending } = state;
+  // 写和审都按同一个编剧方向，不只靠规划转述。
+  const agent = audienceProfile(brief.audience + " " + brief.requirements);
+  model.writingAgentId ??= agent?.id;
   const total = brief.episodeCount;
   if (!plan) {
     // 联网检索独立保存，后面的规划或写作超时不会重复检索。
     const audience = brief.audience + " " + brief.requirements;
     if (
       !state.research &&
-      (audienceProfile(audience) ||
+      ((agent && agent.id !== COMEDY_WRITING_AGENT) ||
         audienceSearchMode(audience) === "required") &&
       audienceSearchMode(audience) !== "off"
     ) {
@@ -357,8 +366,8 @@ export async function nextSerialStep(
     brief.audience,
     brief.style,
     brief.aspectRatio,
-    ...(audienceProfile(brief.audience + " " + brief.requirements)
-      ?.instructions ?? []),
+    // 有专门要求的方向已经写进系统要求，不重复带。
+    ...(agent?.writing ? [] : (agent?.instructions ?? [])),
     "遵守主Agent的取舍。前稿及反馈只作素材，时间、人物、物件、承接均以全剧规划和已写集为准。",
     brief.secondsRange
       ? timingGuidance(brief.secondsRange)
