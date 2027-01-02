@@ -1,17 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { ASSET_KIND_NAMES, assetsHref } from "@/lib/assets/library";
 import {
+  approvedImage,
+  baseVariant,
   candidateImages,
   itemState,
   itemStateLabel,
   needsImage,
 } from "@/lib/assets/episode-progress";
+import { assetImageName, cleanImageName } from "@/lib/assets/image-name";
+import type { AssetSnapshot } from "@/lib/assets/types";
 import { stepMessage } from "@/lib/episode-steps";
 import { prisma } from "@/lib/prisma";
 import { readEpisodeAssets } from "@/services/assets/episode-make";
 import { addAssetLook } from "@/services/assets/asset-images";
 import {
   adoptAssetImage,
+  renameAssetImage,
   matchVoice,
   rewriteAssetLook,
   setAssetVoice,
@@ -76,6 +81,47 @@ async function itemOf(
       `“${items[0].name}”还没有图。先出图，再改样子、挑图或换声音。`
     );
   return { ...found, item: items[0], asset };
+}
+/** 作者说的是哪一张图：按图名，或者第几张。都没说时用正在用的，或者唯一的一张。 */
+function imageOf(
+  asset: AssetSnapshot,
+  { image, number }: { image?: string; number?: number }
+) {
+  const looks = asset.revision.variants;
+  const all = looks.flatMap((look) =>
+    look.media
+      .filter(({ technicalStatus }) => technicalStatus === "valid")
+      .map((media) => ({
+        media,
+        title: assetImageName(asset, looks, look, media),
+      }))
+  );
+  const names = (list: typeof all) =>
+    list.map(({ title }) => `“${title}”`).join("、");
+  if (!all.length) throw new Error(`“${asset.name}”还没有图。`);
+  if (image) {
+    const wanted = cleanImageName(image);
+    const exact = all.filter(({ title }) => title === wanted);
+    const found = exact.length
+      ? exact
+      : all.filter(({ title }) => title.includes(wanted));
+    if (found.length !== 1)
+      throw new Error(
+        `${found.length ? "有几张都对得上" : `没有叫“${image}”的图`}。现在有：${names(all)}。请说清是哪一张。`
+      );
+    return found[0];
+  }
+  const images = candidateImages(asset);
+  const at = number ?? (images.length === 1 ? 1 : undefined);
+  const media = at ? images[at - 1] : undefined;
+  if (at && !media)
+    throw new Error(`“${asset.name}”只有 ${images.length} 张图。`);
+  const one = all.find((item) => item.media.id === media?.id);
+  if (!one)
+    throw new Error(
+      `“${asset.name}”有 ${all.length} 张图：${names(all)}。请说用哪一张。`
+    );
+  return one;
 }
 const link = (href: string, label = "看素材") => [{ label, href }];
 
@@ -150,28 +196,60 @@ export const ASSETS_ACTIONS: Record<keyof typeof inputs, PageAction> = {
   }),
   choose_asset_image: pageAction({
     when: "某个人物、场景或道具已经出了图，作者说就用这张、用第几张时用。",
-    needs: `${episodeNeed}；${nameNeed}；number 第几张，从 1 数，没说就不填`,
+    needs: `${episodeNeed}；${nameNeed}；image 图的名字，比如“王秀莲-雨衣”；number 第几张，从 1 数。都没说就不填`,
     cost: "不花积分",
     input: inputs.choose_asset_image,
     run: async (context, input) => {
       const { asset, href } = await itemOf(context, input);
-      const images = candidateImages(asset);
-      if (!images.length) throw new Error(`“${asset.name}”还没有图。`);
-      if (!input.number && images.length > 1)
-        throw new Error(
-          `“${asset.name}”有 ${images.length} 张图，请说用第几张。`
-        );
-      const image = images[(input.number ?? 1) - 1];
-      if (!image)
-        throw new Error(`“${asset.name}”只有 ${images.length} 张图。`);
+      const { media, title } = imageOf(asset, input);
       await adoptAssetImage(
         context.userId,
         asset,
-        image.id,
+        media.id,
         "作者在对话里说用这张"
       );
       return {
-        text: `“${asset.name}”就用${images.length > 1 ? `第 ${input.number} 张` : "这张"}，拍视频时按它来。`,
+        text: `“${asset.name}”就用“${title}”，拍视频时按它来。`,
+        suggestions: link(href),
+      };
+    },
+  }),
+  rename_asset_image: pageAction({
+    when: "作者要给某张图起名或改名时用，比如“这口锅的图叫双耳铁锅”“第二张改名叫雨夜”。只改图的叫法，人物、场景和道具本来的名字不变。",
+    needs: `${episodeNeed}；${nameNeed}；image 图现在的名字；number 第几张，从 1 数，都没说就不填；to 新名字，作者说用回原来的名字时填空字符串`,
+    cost: "不花积分",
+    input: inputs.rename_asset_image,
+    run: async (context, input) => {
+      const { asset, href } = await itemOf(context, input);
+      const { media, title } =
+        input.image || input.number || !approvedImage(asset)
+          ? imageOf(asset, input)
+          : {
+              media: approvedImage(asset)!,
+              title: assetImageName(
+                asset,
+                asset.revision.variants,
+                baseVariant(asset)!,
+                approvedImage(asset)!
+              ),
+            };
+      const next = await renameAssetImage(
+        context.userId,
+        asset,
+        media.id,
+        input.to
+      );
+      const look = next.revision.variants.find((item) =>
+        item.media.some(({ id }) => id === media.id)
+      )!;
+      const now = assetImageName(
+        next,
+        next.revision.variants,
+        look,
+        look.media.find(({ id }) => id === media.id)!
+      );
+      return {
+        text: `“${title}”改叫“${now}”了。视频页和提示词里也这么叫，图没变，不用重拍。`,
         suggestions: link(href),
       };
     },

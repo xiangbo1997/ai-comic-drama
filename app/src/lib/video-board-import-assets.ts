@@ -324,6 +324,7 @@ function bindCatalog(
           revisionId: member.revisionId,
           variantId: image.variantId,
           purpose: image.variantName,
+          title: image.title,
           mediaId: image.mediaId,
           contentHash: image.contentHash,
           imageLayout: image.imageLayout,

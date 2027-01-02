@@ -290,3 +290,11 @@
 - 播放数据按集填，存在这一集的画板项目上，写下一集时会读到。对话里说数字用 `record_performance`，和页面同一份。
 - 同名作品在各页标出第几部，按建立先后编号，每页一致。
 - 验证：`project-home.postgres.ts`、`edit-page.postgres.ts`，本机电脑和手机尺寸逐个地址点过。模型能否从日常说法选中 `record_performance` 没有用真实模型试。
+
+### 2027-01-02 F0.13 每张图有名字，提示词直接改
+
+- 先写 `docs/modules/05-assets.md`、`06-video-board.md`、主文档 F0.13 和用例 F-145 至 F-150，再开发。数据库只加一个可以为空的 `LibraryAssetMedia.name`，旧图不补数据。画板卡片多一个可选的 `promptEdited`。
+- 素材库每张图自动叫“谁-什么样”，能改名，素材页、视频页、提示词和 Agent 用同一个名字。
+- 视频页的文字放到播放器旁边直接改，输入 `@` 选素材，点小图换造型，和“这一段用到的”同步。加了“站位导演台”“拍摄导演台”两个入口。
+- Agent 新增 `rename_asset_image`、`edit_clip_text`，`choose_asset_image` 能按图名挑。
+- 验证：单元、数据库用例、组件用例，电脑和手机尺寸逐个点过。真实模型按新写法拍片没有试。

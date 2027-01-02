@@ -240,6 +240,7 @@ export function assetSnapshot(a: AssetRow): AssetSnapshot {
       selectionVersion: v.selectionVersion,
       media: v.media.map((m) => ({
         id: m.id,
+        ...(m.name && { name: m.name }),
         variantId: m.variantId,
         contentHash: m.contentHash,
         width: m.width,

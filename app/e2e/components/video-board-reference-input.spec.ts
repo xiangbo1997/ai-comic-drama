@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openClip, saveByHand } from "./video-studio-page";
+import { openClip, saveByHand, expectWords } from "./video-studio-page";
 for (const width of [390, 1366]) {
   test(`${width}px 预览图片用途与起画顺序，保留原稿`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -79,9 +79,7 @@ for (const width of [390, 1366]) {
     await expect(list.locator("..").locator("pre")).toContainText(
       '[图1] 角色参考："秀兰"；用途："背面全身"'
     );
-    await expect(
-      page.getByRole("textbox", { name: "这一段的文字" })
-    ).toHaveValue(prompt);
+    await expectWords(page, prompt);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth

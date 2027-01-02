@@ -66,7 +66,15 @@ export function attachStageImage(
 ): VideoBoardCard {
   const gone = new Set(
     card.references
-      .filter(({ purpose }) => purpose && purpose === reference.purpose)
+      .filter(
+        ({ id, purpose }) =>
+          (purpose && purpose === reference.purpose) ||
+          // 换上新的开场画面，以前在这里画的那张就不留了。
+          (start &&
+            id === card.startImageReferenceId &&
+            purpose?.startsWith(STAGE_FRAME_PURPOSE)) ||
+          id === reference.id
+      )
       .map(({ id }) => id)
   );
   const references = card.references.filter(({ id }) => !gone.has(id));
@@ -74,7 +82,10 @@ export function attachStageImage(
   const base = reference.name.slice(0, 120);
   let n = 1;
   while (names.has(`${base}-${n}`)) n++;
-  const added = { ...reference, alias: `@${base}-${n}` };
+  // 换回旧图时名字不变，文字里的引用才对得上。
+  const added = names.has(reference.alias.slice(1))
+    ? { ...reference, alias: `@${base}-${n}` }
+    : reference;
   const shots = card.direction?.shots;
   // 逐镜勾过参考图的片段，要放进这一镜才会发出去。起始画面单独发，不用勾。
   const picked = shots?.some(({ referenceIds }) => referenceIds);

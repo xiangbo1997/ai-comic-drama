@@ -20,7 +20,7 @@ const PIXEL = Buffer.from(
 );
 async function open(
   page: Page,
-  options: { muse?: boolean; tool?: string } = {}
+  options: { muse?: boolean; tool?: string; slow?: number } = {}
 ) {
   const card = stageCard();
   let saved: VideoBoardDocument = {
@@ -46,7 +46,9 @@ async function open(
         },
       });
     }
-    if (path.endsWith("/stage-frame"))
+    if (path.endsWith("/stage-frame")) {
+      if (request.postDataJSON().action === "create" && options.slow)
+        await new Promise((done) => setTimeout(done, options.slow));
       return route.fulfill({
         json:
           request.postDataJSON().action === "quote"
@@ -71,6 +73,7 @@ async function open(
                 },
               },
       });
+    }
     if (path.endsWith("/video-board/media")) {
       if (request.method() === "GET")
         return route.fulfill({ contentType: "image/png", body: PIXEL });
@@ -149,7 +152,7 @@ test("电脑上按分镜摆好，拖人、改镜头后只写回改过的镜头",
   await page.setViewportSize({ width: 1440, height: 900 });
   const { desk, saved } = await open(page);
   await snap(page, "站位导演台-电脑");
-  await expect(desk.getByRole("button", { name: "已保存" })).toBeDisabled();
+  await expect(desk.getByRole("button", { name: "没有改动" })).toBeDisabled();
   // 拖小满。
   const box = (await desk
     .getByRole("button", { name: "小满，可以拖" })
@@ -166,7 +169,7 @@ test("电脑上按分镜摆好，拖人、改镜头后只写回改过的镜头",
   await snap(page, "站位导演台-选中人物");
   // 一次拖动算一步。
   await desk.getByRole("button", { name: "撤销" }).click();
-  await expect(desk.getByRole("button", { name: "已保存" })).toBeVisible();
+  await expect(desk.getByRole("button", { name: "没有改动" })).toBeVisible();
   await desk.getByRole("button", { name: "重做" }).click();
   await desk.getByLabel("姿势").selectOption("fold");
   await desk.getByRole("button", { name: "镜头 2" }).click();
@@ -197,7 +200,7 @@ test("没改就关不留痕迹，改了会先问", async ({ page }) => {
   await desk.getByRole("button", { name: "小满，可以拖" }).focus();
   await page.keyboard.press("ArrowLeft");
   await desk.getByRole("button", { name: "关闭导演台" }).click();
-  await expect(desk.getByText("摆位还没保存")).toBeVisible();
+  await expect(desk.getByText("改动还没保存")).toBeVisible();
   await desk.getByRole("button", { name: "不要这些改动" }).click();
   await expect(desk).toHaveCount(0);
   expect(saved().cards[0].stage).toBeUndefined();
@@ -245,7 +248,7 @@ test("拍摄导演台：安排走位和推镜头，播放，出白模视频", as
       .click();
     await desk.getByLabel(`镜头 ${shot} 拍几秒`).fill("0.5");
   }
-  await desk.getByRole("button", { name: "当运镜参考发给 Muse" }).click();
+  await desk.getByRole("button", { name: "让 Muse 照着这样拍" }).click();
   await expect(desk.getByText("会一起发给 Muse")).toBeVisible({
     timeout: 25_000,
   });
@@ -285,4 +288,62 @@ test("打不开 3D 时用简图，照样能摆", async ({ page }) => {
     desk.getByRole("button", { name: "保存", exact: true })
   ).toBeEnabled();
   await snap(page, "打不开3D");
+});
+
+test("首帧画着的时候接着挪人，画好后不把摆位盖回去", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { desk, saved } = await open(page, { slow: 6000 });
+  await desk.getByRole("button", { name: "生成真实首帧，先报价" }).click();
+  await desk.getByRole("button", { name: "同意，花 12 积分" }).click();
+  await expect(desk.getByText("正在画，大约一分钟")).toBeVisible();
+  await desk.getByRole("button", { name: "小满，可以拖" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await desk.getByRole("button", { name: "保存", exact: true }).click();
+  await expect.poll(() => saved().cards[0].stage?.version).toBe(1);
+  const place = () => saved().cards[0].stage!.shots[0].people[0].from.z;
+  const moved = place();
+  await desk.getByRole("button", { name: "关闭导演台" }).click();
+  await expect(desk.getByText("首帧还在画")).toBeVisible();
+  await desk.getByRole("button", { name: "先关掉" }).click();
+  await expect(desk).toHaveCount(0);
+  await expect.poll(() => saved().cards[0].startImageReferenceId).toBe("frame");
+  expect(place()).toBe(moved);
+});
+
+test("播到哪一镜就改哪一镜，秒数能撤销", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { desk } = await open(page, { tool: "拍摄导演台" });
+  const clip = (shot: number) =>
+    desk
+      .getByRole("group", { name: "镜头", exact: true })
+      .getByRole("button", { name: new RegExp(`^镜头 ${shot}`) });
+  await desk.getByRole("slider", { name: "播到哪里" }).fill("4");
+  await expect(clip(2)).toHaveAttribute("aria-pressed", "true");
+  await desk.getByRole("tab", { name: "站位" }).click();
+  await expect(clip(2)).toHaveAttribute("aria-pressed", "true");
+  await desk.getByRole("tab", { name: "拍摄" }).click();
+  const seconds = desk.getByLabel("镜头 2 拍几秒");
+  await seconds.fill("");
+  await seconds.pressSequentially("12");
+  await expect(seconds).toHaveValue("12");
+  await expect(clip(2)).toContainText("12 秒");
+  await expect(desk.getByText("超过这一段的")).toBeVisible();
+  await seconds.blur();
+  await desk.getByRole("button", { name: "撤销" }).click();
+  await expect(clip(2)).toContainText("3 秒");
+  // 拖过时间轴以后，直接按住人就能接着摆。
+  await desk.getByRole("slider", { name: "播到哪里" }).fill("1");
+  const box = (await desk
+    .getByRole("button", { name: "小满，可以拖" })
+    .boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 50, {
+    steps: 4,
+  });
+  await page.mouse.up();
+  await expect(
+    desk.getByRole("button", { name: "保存", exact: true })
+  ).toBeEnabled();
+  await expect(clip(1)).toHaveAttribute("aria-pressed", "true");
 });

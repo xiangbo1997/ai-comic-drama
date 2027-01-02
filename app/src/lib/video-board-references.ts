@@ -21,6 +21,8 @@ export const VideoBoardReferenceZ = z.object({
     .max(240)
     .regex(/^[@＠][^@＠\r\n]+$/u),
   name: z.string().min(1).max(160),
+  // 素材库里这张图的名字。旧引用没有，按原来的写法。
+  title: z.string().min(1).max(160).optional(),
   assetId: id.optional(),
   revisionId: id.optional(),
   variantId: id.optional(),
@@ -56,6 +58,7 @@ export function assetSetMemberCandidates(
         mediaId: image.mediaId,
         contentHash: image.contentHash,
         purpose: image.variantName,
+        ...(image.title && { title: image.title }),
         ...(image.imageLayout && { imageLayout: image.imageLayout }),
       })
     );
@@ -85,6 +88,10 @@ export interface CompiledVideoBoardMention extends VideoBoardMention {
   mediaId?: string;
   contentHash?: string;
 }
+
+/** 图名里没有人物或东西的名字时一起写，模型才知道图里是谁。 */
+const titled = ({ name, title }: { name: string; title?: string }) =>
+  !title || title.includes(name) ? (title ?? name) : `${name}（${title}）`;
 
 const canonicalAlias = (alias: string) => `@${alias.slice(1)}`;
 
@@ -290,6 +297,7 @@ export function compileVideoBoardPrompt(
     revisionId: reference.revisionId,
     variantId: reference.variantId,
     name: reference.name,
+    ...(reference.title && { title: reference.title }),
     kind: reference.kind,
     ...(reference.imageLayout && { imageLayout: reference.imageLayout }),
     purpose: reference.purpose ?? "外观参考",
@@ -315,7 +323,7 @@ export function compileVideoBoardPrompt(
       reference.imageLayout === CHARACTER_SHEET_INTENT
         ? CHARACTER_SHEET_VIDEO_DUTY
         : storyboardReferenceDuty(reference.kind, firstFrame);
-    return `[图${reference.slot}] ${role}参考：${JSON.stringify(reference.name)}；用途：${JSON.stringify(reference.purpose)}；${use}${compilerVersion !== "video-board-mentions-v2" ? `；${duty}` : ""}。`;
+    return `[图${reference.slot}] ${role}参考：${JSON.stringify(titled(reference))}；用途：${JSON.stringify(reference.purpose)}；${use}${compilerVersion !== "video-board-mentions-v2" ? `；${duty}` : ""}。`;
   });
   if (slotOffset)
     instructions.unshift(
@@ -357,14 +365,6 @@ export function allocateVideoBoardReference(
   existing: VideoBoardReference[],
   candidate: VideoBoardReferenceCandidate
 ): VideoBoardReference {
-  return allocateReference(existing, candidate);
-}
-
-function allocateReference(
-  existing: VideoBoardReference[],
-  candidate: VideoBoardReferenceCandidate,
-  reserved: string[] = []
-): VideoBoardReference {
   validateReferences(existing);
   const key = resourceKey(candidate);
   const reused = key
@@ -374,65 +374,21 @@ function allocateReference(
   const name = candidate.name.trim();
   if (!name || /[@＠\r\n]/u.test(name))
     throw new Error("素材名称无法作为引用别名，请先调整名称。");
-  const base = candidate.type === "voice" ? `@使用${name}的声音` : `@${name}`;
-  const aliases = new Set([
-    ...existing.map((item) => canonicalAlias(item.alias)),
-    ...reserved.map(canonicalAlias),
-  ]);
-  let sequence = candidate.type === "voice" ? 0 : 1;
-  let alias = sequence ? `${base}-${sequence}` : base;
-  while (aliases.has(alias)) {
-    sequence = Math.max(2, sequence + 1);
-    alias = `${base}-${sequence}`;
-  }
+  const title = candidate.title?.replace(/[@＠\r\n]/gu, " ").trim();
+  const base =
+    candidate.type === "voice"
+      ? `@使用${name}的声音`
+      : `@${title || `${name}-1`}`;
+  const aliases = new Set(existing.map((item) => canonicalAlias(item.alias)));
+  // 有图名时直接用图名，重名才加编号。没有图名的仍叫“@名字-1”。
+  const stem = candidate.type === "voice" || title ? base : `@${name}`;
+  let alias = base;
+  for (let sequence = 2; aliases.has(alias); sequence++)
+    alias = `${stem}-${sequence}`;
   return VideoBoardReferenceZ.parse({
     ...candidate,
     name,
     id: crypto.randomUUID(),
     alias,
   });
-}
-
-export function replaceVideoBoardMention(
-  prompt: string,
-  references: VideoBoardReference[],
-  start: number,
-  replacement: VideoBoardReferenceCandidate,
-  all = false
-) {
-  const parsed = parseVideoBoardMentions(prompt, references);
-  const occurrence = parsed.occurrences.find((item) => item.start === start);
-  if (!occurrence) throw new Error("引用位置已变化，请重新定位后替换。");
-  if (occurrence.type !== replacement.type)
-    throw new Error("图片和音色引用须分别替换。");
-  if (all) {
-    const old = references.find((item) => item.id === occurrence.referenceId);
-    const reference = VideoBoardReferenceZ.parse({
-      ...replacement,
-      id: old?.id ?? crypto.randomUUID(),
-      alias: old?.alias ?? canonicalAlias(occurrence.alias),
-    });
-    return {
-      prompt,
-      references: old
-        ? references.map((item) => (item.id === old.id ? reference : item))
-        : [...references, reference],
-    };
-  }
-  const reference = allocateReference(
-    references,
-    replacement,
-    parsed.unresolved
-      .filter((item) => item.start !== start)
-      .map((item) => item.alias)
-  );
-  return {
-    prompt:
-      prompt.slice(0, occurrence.start) +
-      reference.alias +
-      prompt.slice(occurrence.end),
-    references: references.some((item) => item.id === reference.id)
-      ? references
-      : [...references, reference],
-  };
 }

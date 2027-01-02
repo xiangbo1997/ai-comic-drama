@@ -23,10 +23,10 @@ import type {
 } from "@/lib/video-board";
 import { assetsHref } from "@/lib/assets/library";
 import { VIDEO_BOARD_MAX_IMAGES } from "@/lib/video-board-generation";
-import { clipShotViews } from "@/lib/video-clip-view";
 import type { QualityReview } from "@/lib/video-quality";
 import { ClipAssets } from "./ClipAssets";
-import { ClipShotEditor } from "./ClipShotEditor";
+import { ClipPrompt } from "./ClipPrompt";
+import { Clapperboard, Users } from "lucide-react";
 import { ClipPlayer, type Take } from "./ClipPlayer";
 import { boardApi, quoteClips, readQualityData } from "./studio-api";
 import { LAST_VIDEO, VideoPicker } from "./VideoPicker";
@@ -51,7 +51,6 @@ export type StudioTool =
 type Parts = Record<
   | "head"
   | "director"
-  | "prompt"
   | "settings"
   | "notes"
   | "muse"
@@ -83,6 +82,14 @@ const MORE: [StudioTool | "add", string, string][] = [
   ["jimeng", "即梦画布", "拿到即梦网页去拍，再收回来"],
   ["defaults", "新片段默认设置", "名称、时长、画面比例和模型"],
 ];
+/** 从“这一段拍什么”打开的导演台。 */
+const DESKS = [
+  ["stage", "站位导演台", "谁站哪里、朝哪边、镜头从哪拍"],
+  ["shoot", "拍摄导演台", "人怎么走、镜头怎么动，先播一遍看看"],
+] as const;
+/** 网址里带的导演台。 */
+export const deskTool = (name?: string) =>
+  DESKS.find(([key]) => key === name)?.[0];
 /** 网址里带的功能名，认不出就不展开。 */
 export const studioTool = (name?: string) =>
   MORE.flatMap(([key]) => (key !== "add" && key === name ? [key] : []))[0];
@@ -109,10 +116,6 @@ const PLAIN: Record<string, string> = {
 };
 const EMPTY: StudioGroup[] = [];
 
-/** 两个导演台单独占一个窗口，不在“更多”里。 */
-export const deskTool = (name?: string): "stage" | "shoot" | undefined =>
-  name === "stage" || name === "shoot" ? name : undefined;
-
 export function VideoStudio({
   projectId,
   board,
@@ -137,9 +140,10 @@ export function VideoStudio({
   save,
   generate,
   refresh,
+  onDesk,
+  desk,
   tool,
   onTool,
-  onDesk,
 }: {
   projectId: string;
   board: Board;
@@ -173,7 +177,10 @@ export function VideoStudio({
   /** 正在用的“更多”功能。 */
   tool?: StudioTool;
   onTool: (tool?: StudioTool) => void;
+  /** 打开站位导演台或拍摄导演台。 */
   onDesk: (mode: "stage" | "shoot") => void;
+  /** 打开着的导演台。 */
+  desk?: ReactNode;
 }) {
   const router = useRouter();
   const client = useQueryClient();
@@ -182,7 +189,6 @@ export function VideoStudio({
   const work = evidence?.workspaceId;
   const episode = evidence?.episode;
   const [more, setMore] = useState(false);
-  const [editing, setEditing] = useState(false);
   const [director, showDirector] = useState(false);
   const [collapsed, collapse] = useState(false);
   const [picks, setPicks] = useState<Record<string, string>>({});
@@ -384,6 +390,12 @@ export function VideoStudio({
         toolArea.current?.scrollIntoView({ block: "start" })
       );
   };
+  const focusText = () =>
+    requestAnimationFrame(() => {
+      const area = document.querySelector<HTMLElement>("[data-clip-text]");
+      area?.scrollIntoView({ block: "center" });
+      area?.focus({ preventScroll: true });
+    });
   const showSettings = () => {
     if (!details.current) return;
     details.current.open = true;
@@ -527,7 +539,7 @@ export function VideoStudio({
           className={main}
           onClick={() => {
             onActivate(blank.card.id);
-            setEditing(true);
+            focusText();
           }}
         >
           去写第 {Number(blank.number)} 段
@@ -610,10 +622,7 @@ export function VideoStudio({
   const parts = active && describe(active);
   const attached = parts?.input.compiled?.attachments;
   const sentIds = attached && new Set(attached.map(({ id }) => id));
-  // 有导演编排的片段，文字由编排算出来，不能直接改字。
-  const planned = !!active?.generationPlan && !!parts?.input.muse;
   const issue = parts?.gate?.conflicts[0] ?? parts?.input.issue;
-  const shots = active ? clipShotViews(active.prompt) : [];
   const error = ask.error ?? shoot.error ?? use.error ?? download.error;
   const done = items.filter((entry) => takeOf(entry));
   const saveIds = done
@@ -624,6 +633,7 @@ export function VideoStudio({
       aria-label="视频画板"
       className={`text-foreground mx-auto max-w-[110rem] space-y-4 px-4 pt-6 pb-44 sm:px-6 lg:pb-8 ${embedded ? "pt-4" : ""}`}
     >
+      {desk}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold">视频</h1>
@@ -659,7 +669,7 @@ export function VideoStudio({
                 if (key === "add") {
                   addClip();
                   setMore(false);
-                  setEditing(true);
+                  focusText();
                 } else {
                   if (key === "download") choose({});
                   ask.reset();
@@ -899,243 +909,179 @@ export function VideoStudio({
           )}
           {item && active && parts && (
             <>
-              <ClipPlayer
-                projectId={projectId}
-                item={item}
-                playable={playable}
-                take={take}
-                takes={allTakes(item)}
-                numbers={numbers}
-                usedId={used.get(active.id)}
-                takeOf={takeOf}
-                onTake={(id) => setPicks({ ...picks, [active.id]: id })}
-                onActivate={onActivate}
-              >
-                {failure && !item.busy && (
-                  <p role="alert" className="text-destructive text-sm">
-                    上次没拍成：{failure} 积分已退回。
-                  </p>
-                )}
-                {take && item.older.some(({ id }) => id === take.id) && (
-                  <p className="rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm">
-                    这条是改内容之前拍的。觉得还行就接着用，想按现在的内容来就重拍。改回原来的内容，它就重新算数。
-                  </p>
-                )}
-                {take && (
-                  <TakeNotes
-                    review={review}
-                    loading={quality.isPending}
-                    onCheck={() => openTool("check")}
-                  />
-                )}
-                <div className="flex flex-wrap gap-2">
-                  {take &&
-                    (used.get(active.id) === take.id ? (
-                      <span className="inline-flex min-h-11 items-center text-sm text-emerald-700 dark:text-emerald-300">
-                        已经放进剪辑
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className={`${button} min-h-11`}
-                        disabled={busy || waiting.includes(take.id)}
-                        onClick={() => use.mutate([take.id])}
+              <div className="@container">
+                <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(0,1fr)_19rem] @5xl:grid-cols-[minmax(0,1fr)_24rem]">
+                  <div className="min-w-0 space-y-4 @3xl:sticky @3xl:top-20 @3xl:col-start-2 @3xl:row-start-1">
+                    <ClipPlayer
+                      projectId={projectId}
+                      item={item}
+                      playable={playable}
+                      take={take}
+                      takes={allTakes(item)}
+                      numbers={numbers}
+                      usedId={used.get(active.id)}
+                      takeOf={takeOf}
+                      onTake={(id) => setPicks({ ...picks, [active.id]: id })}
+                      onActivate={onActivate}
+                    >
+                      {failure && !item.busy && (
+                        <p role="alert" className="text-destructive text-sm">
+                          上次没拍成：{failure} 积分已退回。
+                        </p>
+                      )}
+                      {take && item.older.some(({ id }) => id === take.id) && (
+                        <p className="rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm">
+                          这条是改内容之前拍的。觉得还行就接着用，想按现在的内容来就重拍。改回原来的内容，它就重新算数。
+                        </p>
+                      )}
+                      {take && (
+                        <TakeNotes
+                          review={review}
+                          loading={quality.isPending}
+                          onCheck={() => openTool("check")}
+                        />
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        {take &&
+                          (used.get(active.id) === take.id ? (
+                            <span className="inline-flex min-h-11 items-center text-sm text-emerald-700 dark:text-emerald-300">
+                              已经放进剪辑
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className={`${button} min-h-11`}
+                              disabled={busy || waiting.includes(take.id)}
+                              onClick={() => use.mutate([take.id])}
+                            >
+                              {waiting.includes(take.id)
+                                ? "检查完自动用上…"
+                                : "就用这条"}
+                            </button>
+                          ))}
+                        {!!playable.length && !quote && (
+                          <button
+                            type="button"
+                            className={`${button} min-h-11`}
+                            disabled={busy || item.busy || busyCard || !!issue}
+                            title={issue ?? undefined}
+                            onClick={() => ask.mutate([active.id])}
+                          >
+                            {take ? "重拍这一段，先报价" : "只拍这一段，先报价"}
+                          </button>
+                        )}
+                        {take && (
+                          <a
+                            className={`${button} inline-flex min-h-11 items-center`}
+                            href={`/api/video-board-results/${encodeURIComponent(take.id)}/content?download=1`}
+                            download
+                          >
+                            下载
+                          </a>
+                        )}
+                      </div>
+                    </ClipPlayer>
+                    {issue && !item.busy && (
+                      <p
+                        role="alert"
+                        className="rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm"
                       >
-                        {waiting.includes(take.id)
-                          ? "检查完自动用上…"
-                          : "就用这条"}
-                      </button>
-                    ))}
-                  {!!playable.length && !quote && (
-                    <button
-                      type="button"
-                      className={`${button} min-h-11`}
-                      disabled={busy || item.busy || busyCard || !!issue}
-                      title={issue ?? undefined}
-                      onClick={() => ask.mutate([active.id])}
-                    >
-                      {take ? "重拍这一段，先报价" : "只拍这一段，先报价"}
-                    </button>
-                  )}
-                  {take && (
-                    <a
-                      className={`${button} inline-flex min-h-11 items-center`}
-                      href={`/api/video-board-results/${encodeURIComponent(take.id)}/content?download=1`}
-                      download
-                    >
-                      下载
-                    </a>
-                  )}
-                </div>
-              </ClipPlayer>
-              {issue && !item.busy && (
-                <p
-                  role="alert"
-                  className="rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm"
-                >
-                  这一段还不能拍：{issue}{" "}
-                  {!hasModel ? (
-                    <Link
-                      className="underline"
-                      href="/settings/ai-models#video"
-                    >
-                      去模型配置
-                    </Link>
-                  ) : /图/u.test(issue) && !/开场画面/u.test(issue) ? (
-                    "在下面“这一段用到的”里加。"
-                  ) : !active.prompt.trim() ? (
-                    <button
-                      type="button"
-                      className="underline"
-                      onClick={() => setEditing(true)}
-                    >
-                      去写
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="underline"
-                      onClick={showSettings}
-                    >
-                      去“怎么拍”里改
-                    </button>
-                  )}
-                </p>
-              )}
-              {parts.notes}
-              <ClipAssets
-                projectId={projectId}
-                card={active}
-                members={board.assets}
-                warnings={[
-                  ...(board.episodeSource?.warnings ?? []),
-                  ...(board.document.importWarnings ?? []),
-                ]}
-                unlisted={board.episodeSource?.assetsUnlisted}
-                sentIds={sentIds}
-                limit={parts.input.limit ?? VIDEO_BOARD_MAX_IMAGES}
-                work={work}
-                episode={episode}
-                disabled={item.busy || busyCard}
-                uploading={upload.message}
-                uploadError={upload.error}
-                onUpload={upload.run}
-                onChange={changeCard}
-                onError={onError}
-              />
-              <section
-                aria-label="这一段拍什么"
-                className="border-border bg-card space-y-3 rounded-xl border p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="font-semibold">这一段拍什么</h2>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className={`${button} min-h-11`}
-                      title="谁站哪里、朝哪边、镜头从哪拍"
-                      onClick={() => onDesk("stage")}
-                    >
-                      站位导演台
-                    </button>
-                    <button
-                      type="button"
-                      className={`${button} min-h-11`}
-                      title="人怎么走、镜头怎么动，先播一遍看看"
-                      onClick={() => onDesk("shoot")}
-                    >
-                      拍摄导演台
-                    </button>
-                    <button
-                      type="button"
-                      className={`${button} min-h-11`}
-                      aria-expanded={editing}
-                      onClick={() => setEditing(!editing)}
-                    >
-                      {editing ? "收起" : "改一改"}
-                    </button>
-                  </div>
-                </div>
-                {!editing &&
-                  (shots.length ? (
-                    <ol className="grid gap-3 text-sm leading-6 md:grid-cols-2">
-                      {shots.map((shot) => (
-                        <li
-                          key={shot.title}
-                          className="bg-background rounded-lg p-3"
-                        >
-                          <p className="text-muted-foreground text-xs">
-                            {shot.title}
-                          </p>
-                          {shot.lines.map((line) => (
-                            <p key={line} className="break-words">
-                              {line}
-                            </p>
-                          ))}
-                          {shot.dialogue.map(({ speaker, text }, index) => (
-                            <p key={index} className="break-words">
-                              <strong>{speaker}</strong>：{text}
-                            </p>
-                          ))}
-                        </li>
-                      ))}
-                    </ol>
-                  ) : (
-                    <p className="text-sm leading-6 break-words whitespace-pre-wrap">
-                      {active.prompt.trim() ||
-                        "还没写。点“改一改”，写清谁在哪里、做什么、说什么。"}
-                    </p>
-                  ))}
-                {editing && (
-                  <div className="space-y-3">
-                    {board.episodeSource && (
-                      <p className="text-muted-foreground text-sm">
-                        要改剧情、台词或动作，最好到分镜里改，剧本和视频才对得上。{" "}
-                        <Link
-                          className="underline"
-                          href={board.episodeSource.href}
-                        >
-                          去分镜改
-                        </Link>
-                      </p>
-                    )}
-                    {planned ? (
-                      <p className="text-sm">
-                        这一段的文字由导演按分镜排好，不能直接改字。站位、机位和表演可以在下面“怎么拍”里调。
-                      </p>
-                    ) : (
-                      <>
-                        {shots.length > 0 && (
-                          <ClipShotEditor
-                            key={active.id}
-                            prompt={active.prompt}
-                            titles={shots.map(({ title }) => title)}
-                            disabled={item.busy || busyCard}
-                            onChange={(prompt) =>
-                              changeCard({ ...active, prompt })
-                            }
-                          />
-                        )}
-                        {parts.optimize}
-                        {parts.compare}
-                        {shots.length ? (
-                          <details className="border-border rounded border p-3">
-                            <summary className="cursor-pointer text-sm">
-                              发给模型的整段文字
-                            </summary>
-                            <p className="text-muted-foreground my-2 text-xs">
-                              除了镜头，还有画风、声音和衔接的要求。一般不用改。
-                            </p>
-                            {parts.prompt}
-                          </details>
+                        这一段还不能拍：{issue}{" "}
+                        {!hasModel ? (
+                          <Link
+                            className="underline"
+                            href="/settings/ai-models#video"
+                          >
+                            去模型配置
+                          </Link>
+                        ) : /图/u.test(issue) && !/开场画面/u.test(issue) ? (
+                          "在“这一段用到的”里加。"
+                        ) : !active.prompt.trim() ? (
+                          <button
+                            type="button"
+                            className="underline"
+                            onClick={focusText}
+                          >
+                            去写
+                          </button>
                         ) : (
-                          parts.prompt
+                          <button
+                            type="button"
+                            className="underline"
+                            onClick={showSettings}
+                          >
+                            去“怎么拍”里改
+                          </button>
                         )}
-                      </>
+                      </p>
                     )}
+                    {parts.notes}
                   </div>
-                )}
-              </section>
+                  <div className="min-w-0 space-y-4 @3xl:col-start-1 @3xl:row-start-1">
+                    <ClipPrompt
+                      key={active.id}
+                      projectId={projectId}
+                      card={active}
+                      members={board.assets}
+                      disabled={item.busy || busyCard}
+                      onChange={changeCard}
+                      onError={onError}
+                      tools={DESKS.map(([name, label, hint]) => (
+                        <button
+                          key={name}
+                          type="button"
+                          title={hint}
+                          className={`${button} border-primary/50 inline-flex min-h-11 items-center gap-2`}
+                          onClick={() => onDesk(name)}
+                        >
+                          {name === "stage" ? (
+                            <Users size={16} aria-hidden />
+                          ) : (
+                            <Clapperboard size={16} aria-hidden />
+                          )}
+                          {label}
+                        </button>
+                      ))}
+                    >
+                      {board.episodeSource && (
+                        <p className="text-muted-foreground text-xs">
+                          这里只改这一段怎么拍。剧情和台词要一起改时，
+                          <Link
+                            className="underline"
+                            href={board.episodeSource.href}
+                          >
+                            去分镜改
+                          </Link>
+                          。
+                        </p>
+                      )}
+                      {parts.optimize}
+                      {parts.compare}
+                    </ClipPrompt>
+                    <ClipAssets
+                      projectId={projectId}
+                      card={active}
+                      members={board.assets}
+                      warnings={[
+                        ...(board.episodeSource?.warnings ?? []),
+                        ...(board.document.importWarnings ?? []),
+                      ]}
+                      unlisted={board.episodeSource?.assetsUnlisted}
+                      sentIds={sentIds}
+                      limit={parts.input.limit ?? VIDEO_BOARD_MAX_IMAGES}
+                      shot={!!item.result}
+                      work={work}
+                      episode={episode}
+                      disabled={item.busy || busyCard}
+                      uploading={upload.message}
+                      uploadError={upload.error}
+                      onUpload={upload.run}
+                      onChange={changeCard}
+                      onError={onError}
+                    />
+                  </div>
+                </div>
+              </div>
               <details
                 ref={details}
                 className="border-border bg-card scroll-mt-20 rounded-xl border p-4"

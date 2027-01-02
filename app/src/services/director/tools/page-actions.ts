@@ -154,7 +154,19 @@ export const assetsActionInputs = {
   check_assets: z.object({ episode: episode.optional() }).strict(),
   edit_asset: z.object({ ...asset, change: text.max(1000) }).strict(),
   choose_asset_image: z
-    .object({ ...asset, number: z.number().int().min(1).max(20).optional() })
+    .object({
+      ...asset,
+      number: z.number().int().min(1).max(20).optional(),
+      image: text.max(60).optional(),
+    })
+    .strict(),
+  rename_asset_image: z
+    .object({
+      ...asset,
+      number: z.number().int().min(1).max(20).optional(),
+      image: text.max(60).optional(),
+      to: z.string().trim().max(40),
+    })
     .strict(),
   set_asset_voice: z.object({ ...asset, voice: text.max(120) }).strict(),
   add_asset_look: z
@@ -181,6 +193,13 @@ export const videoActionInputs = {
     .object({ ...clipAsset, look: text.max(120).optional() })
     .strict(),
   drop_clip_asset: z.object(clipAsset).strict(),
+  edit_clip_text: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      change: text.max(1000),
+    })
+    .strict(),
   clip_settings: z
     .object({
       episode: episode.optional(),

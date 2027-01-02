@@ -1025,6 +1025,8 @@ model LibraryAssetMedia {
   source          String
   receipt         Json                 @default("{}")
   attemptId       String?              @unique
+  /// 作者给这张图起的名字，空着时按素材和样子自动起。
+  name            String?
   createdAt       DateTime             @default(now())
   variant         LibraryAssetVariant  @relation(fields: [variantId], references: [id])
   reviews         LibraryAssetReview[]

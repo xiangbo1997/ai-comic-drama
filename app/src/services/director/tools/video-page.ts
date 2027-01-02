@@ -13,9 +13,10 @@ import {
 import {
   addClipAsset,
   linkClipAssets,
-  lookLabel,
+  imageLabel,
   removeClipAsset,
   swapClipAsset,
+  syncImageNames,
 } from "@/lib/video-clip-assets";
 import { MOVES, POSES } from "@/lib/director-stage-schema";
 import { orderStage, type StageOrder } from "@/lib/stage-change";
@@ -29,6 +30,7 @@ import {
   readVideoBoardWorkspace,
   saveVideoBoardWorkspace,
 } from "@/services/video-board-store";
+import { rewriteClipText } from "@/services/clip-text";
 import { readVideoBoardPreflight } from "@/services/video-composition-preflight";
 import { videoEditTimelineData } from "@/services/video-edit";
 import {
@@ -78,10 +80,15 @@ async function clipsOf(
     prisma.videoEditTimeline.findUnique({ where: { projectId } }),
   ]);
   const warnings = board.episodeSource?.warnings ?? [];
-  const { cards } = linkClipAssets(
-    board.document.cards,
-    [...warnings, ...(board.document.importWarnings ?? [])],
-    board.assets
+  // 和页面一样：补上新做好的图，再用上素材库里现在的图名。
+  const cards = syncImageNames(
+    linkClipAssets(
+      board.document.cards,
+      [...warnings, ...(board.document.importWarnings ?? [])],
+      board.assets
+    ).cards,
+    assetSetMemberCandidates(board.assets),
+    new Set(groups.map(({ cardId }) => cardId))
   );
   const save = (next: VideoBoardCard[]) =>
     saveVideoBoardWorkspace(userId, projectId, {
@@ -115,7 +122,7 @@ async function clipsOf(
     label,
     board,
     cards,
-    linked: cards !== board.document.cards,
+    linked: cards.some((card, index) => card !== board.document.cards[index]),
     save,
     items,
     numbers: takeNumbers(takes),
@@ -370,10 +377,13 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         };
       if (new Set(owned.map(({ assetId }) => assetId)).size > 1)
         throw new Error(`有几样都对得上：${names(owned)}。请说清是哪一样。`);
-      const label = (item: VideoBoardReferenceCandidate) =>
-        lookLabel(item.purpose, !!item.imageLayout);
+      const label = (item: VideoBoardReferenceCandidate) => imageLabel(item);
       const looks = input.look
-        ? owned.filter((item) => label(item).includes(input.look!))
+        ? owned.filter((item) =>
+            [label(item), item.purpose].some((name) =>
+              name?.includes(input.look!)
+            )
+          )
         : owned;
       if (!looks.length)
         return {
@@ -389,7 +399,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       );
       if (current && (!input.look || current.mediaId === looks[0].mediaId))
         return {
-          text: `第 ${at} 段已经在用“${current.name}”的${label(current)}。${owned.length > 1 ? `还有这些样子可以换：${owned.map(label).join("、")}。` : ""}`,
+          text: `第 ${at} 段已经在用“${label(current)}”。${owned.length > 1 ? `还有这些样子可以换：${owned.map(label).join("、")}。` : ""}`,
           suggestions: [{ label: "看这一段", href: atClip(found.href, at) }],
         };
       const next = current
@@ -399,7 +409,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         found.cards.map((item) => (item.id === card.id ? next : item))
       );
       return {
-        text: `第 ${at} 段${current ? "换成" : "加上"}“${looks[0].name}”的${label(looks[0])}了。${result ? "以前拍的是旧样子，要重拍才会变。" : ""}`,
+        text: `第 ${at} 段${current ? "换成" : "加上"}“${label(looks[0])}”了。${result ? "以前拍的是旧样子，要重拍才会变。" : ""}`,
         suggestions: [
           {
             label: `拍第 ${at} 段，先报价`,
@@ -436,6 +446,37 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       return {
         text: `第 ${at} 段不用“${refs[0].name}”了，素材还在。想加回来直接说。`,
         suggestions: [{ label: "看这一段", href: atClip(found.href, at) }],
+      };
+    },
+  }),
+  edit_clip_text: pageAction({
+    when: "作者要改某一段视频的文字时用，比如“第二段开头加一句，王秀莲先看门口”“掀锅盖的改成王秀莲的手”。只改这一段怎么拍，不改剧本和分镜。换衣服、换图用 use_clip_asset。",
+    needs: `${episodeNeed}；${clipNeed}；change 怎么改，照作者原话`,
+    cost: "用作者自己的文字模型",
+    input: inputs.edit_clip_text,
+    run: async (context, input) => {
+      const found = await clipsOf(context, input.episode);
+      const { card, at, result, busy } = clipAt(found, context, input.clip);
+      if (busy) throw new Error(`第 ${at} 段正在拍，拍完再改。`);
+      const { card: next, ...change } = await rewriteClipText(
+        context.userId,
+        card,
+        input.change
+      );
+      await found.save(
+        found.cards.map((item) => (item.id === card.id ? next : item))
+      );
+      const quote = (lines: string[]) =>
+        lines.map((line) => `> ${line}`).join("\n") || "> （没有）";
+      return {
+        text: `第 ${at} 段改好了。\n\n原来的：\n${quote(change.before)}\n\n现在的：\n${quote(change.after)}\n\n${result ? "以前拍的是旧内容，要重拍才会变。" : "别的字没动。"}不满意可以在视频页“更多”的“历史版本”里回到上一版。`,
+        suggestions: [
+          {
+            label: `拍第 ${at} 段，先报价`,
+            message: `拍第 ${found.episode} 集第 ${at} 段，先报价`,
+          },
+          { label: "看这一段", href: atClip(found.href, at) },
+        ],
       };
     },
   }),

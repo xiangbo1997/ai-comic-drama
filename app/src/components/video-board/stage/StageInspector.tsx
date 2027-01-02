@@ -24,6 +24,7 @@ import {
   setMark,
   shapeNames,
   stageSummary,
+  walkSpot,
   type CameraAngle,
   type CameraChange,
   type CameraHeight,
@@ -79,8 +80,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
     </label>
   );
 }
-function NumberField({
+export function NumberField({
   label,
+  hideLabel,
   value,
   step = 0.1,
   min,
@@ -88,6 +90,7 @@ function NumberField({
   onChange,
 }: {
   label: string;
+  hideLabel?: boolean;
   value: number;
   step?: number;
   min: number;
@@ -96,31 +99,31 @@ function NumberField({
 }) {
   // 输入到一半（空、负号）时先留着，合法了才改。
   const [text, setText] = useState<string>();
-  return (
-    <Row label={label}>
-      <input
-        type="number"
-        inputMode="decimal"
-        className={field}
-        value={text ?? value}
-        step={step}
-        min={min}
-        max={max}
-        onChange={(event) => {
-          setText(event.target.value);
-          const next = Number(event.target.value);
-          if (
-            event.target.value &&
-            Number.isFinite(next) &&
-            next >= min &&
-            next <= max
-          )
-            onChange(next);
-        }}
-        onBlur={() => setText(undefined)}
-      />
-    </Row>
+  const input = (
+    <input
+      type="number"
+      aria-label={label}
+      inputMode="decimal"
+      className={field}
+      value={text ?? value}
+      step={step}
+      min={min}
+      max={max}
+      onChange={(event) => {
+        setText(event.target.value);
+        const next = Number(event.target.value);
+        if (
+          event.target.value &&
+          Number.isFinite(next) &&
+          next >= min &&
+          next <= max
+        )
+          onChange(next);
+      }}
+      onBlur={() => setText(undefined)}
+    />
   );
+  return hideLabel ? input : <Row label={label}>{input}</Row>;
 }
 
 /** 右边的设置。选中什么就显示什么，镜头是默认项。 */
@@ -131,6 +134,7 @@ export function StageInspector({
   mode,
   picked,
   only,
+  cast: written,
   pictures,
   onOnly,
   onPick,
@@ -143,6 +147,8 @@ export function StageInspector({
   mode: "stage" | "shoot";
   picked: Picked;
   only: boolean;
+  /** 分镜里写了的人。改名会对不上台词，所以不给改。 */
+  cast: string[];
   pictures: VideoBoardReference[];
   onOnly: (value: boolean) => void;
   onPick: (pick: Picked) => void;
@@ -234,7 +240,7 @@ export function StageInspector({
       ...others.map(({ id }) => stage.people.find((one) => one.id === id)!),
       ...stage.props,
     ];
-    const extra = !pictures.some(({ name }) => name === person.name);
+    const extra = !written.includes(person.name);
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-2">
@@ -278,25 +284,7 @@ export function StageInspector({
               value={end ? "to" : "from"}
               onPick={(key) => {
                 if (key === "to" && !item.to) {
-                  // 先给一个看得见的终点，再让作者拖。
-                  const spots = [
-                    [1.2, 0],
-                    [-1.2, 0],
-                    [0, 1.2],
-                    [0, -1.2],
-                  ].map(([x, z]) => ({
-                    x: item.from.x + x,
-                    z: item.from.z + z,
-                  }));
-                  // 挑一个不撞到别人的地方。
-                  const away = ({ x, z }: { x: number; z: number }) =>
-                    Math.min(
-                      3,
-                      ...others.map(({ from }) =>
-                        Math.hypot(from.x - x, from.z - z)
-                      )
-                    );
-                  const spot = spots.sort((a, b) => away(b) - away(a))[0];
+                  const spot = walkSpot(stage, index, person.id, ratio);
                   onChange(
                     setMark(
                       stage,
@@ -341,7 +329,7 @@ export function StageInspector({
         )}
         <div className="space-y-1">
           <p className="text-muted-foreground text-xs">
-            挪一挪，也可以直接在俯视图里拖
+            挪一挪，也可以在俯视图里拖，或者用方向键
           </p>
           <div className="grid grid-cols-4 gap-1">
             {(

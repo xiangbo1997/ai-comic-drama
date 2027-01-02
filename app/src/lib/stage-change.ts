@@ -11,7 +11,7 @@ import {
   type DirectorStage,
   type PersonChange,
 } from "./director-stage";
-import { directClip } from "./video-clip-assets";
+import { stageClip } from "./video-clip-assets";
 import type { VideoBoardCard } from "./video-board";
 
 /** 保存导演台：摆位存进片段，改过的地方写回文字。页面和创作 Agent 共用。 */
@@ -25,7 +25,7 @@ export function saveStage(
   const empty =
     !card.direction &&
     direction.shots.every((shot) => !Object.keys(shot).length);
-  return directClip(
+  return stageClip(
     card,
     { stage: after, ...(!empty && { direction }) },
     overwrite

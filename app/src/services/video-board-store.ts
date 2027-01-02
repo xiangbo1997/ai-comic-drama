@@ -17,6 +17,7 @@ import {
   linkedBoardAssets,
 } from "./video-board-assets";
 import { assetSetVoice, type AssetSetMember } from "@/lib/assets/sets";
+import { assetImageName } from "@/lib/assets/image-name";
 import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import { assetVoiceDefinition, readAssetVoice } from "@/lib/assets/voice";
 import { assetApprovedForScope, assetHash } from "@/lib/assets/contracts";
@@ -114,7 +115,10 @@ async function assets(
     include: {
       revisions: {
         include: {
-          variants: { include: { media: { orderBy: { createdAt: "desc" } } } },
+          variants: {
+            orderBy: { createdAt: "asc" },
+            include: { media: { orderBy: { createdAt: "desc" } } },
+          },
         },
       },
     },
@@ -125,6 +129,14 @@ async function assets(
     );
     if (!revision || !["character", "location", "prop"].includes(asset.kind))
       return [];
+    const named = {
+      kind: asset.kind as AssetSetMember["kind"],
+      name: asset.name,
+    };
+    const looks = revision.variants.map((variant) => ({
+      ...variant,
+      axes: variant.axes as Record<string, unknown>,
+    }));
     return [
       {
         assetId: asset.id,
@@ -135,8 +147,8 @@ async function assets(
           revision.definition as Record<string, unknown>,
           readAssetVoice(asset.voice)
         ),
-        images: revision.variants.flatMap((variant) => {
-          const axes = variant.axes as Record<string, unknown>;
+        images: looks.flatMap((variant) => {
+          const { axes } = variant;
           const imageLayout =
             asset.kind === "character" && axes.intent === CHARACTER_SHEET_INTENT
               ? CHARACTER_SHEET_INTENT
@@ -146,6 +158,7 @@ async function assets(
             .map((media) => ({
               variantId: variant.id,
               variantName: variant.name,
+              title: assetImageName(named, looks, variant, media),
               mediaId: media.id,
               contentHash: media.contentHash,
               ...(imageLayout && { imageLayout }),

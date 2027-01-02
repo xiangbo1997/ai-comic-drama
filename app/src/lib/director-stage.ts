@@ -17,7 +17,6 @@ import {
   videoBoardShotSections,
   type VideoBoardShot,
 } from "./video-board-direction";
-import { clipShotViews } from "./video-clip-view";
 
 export * from "./director-stage-schema";
 
@@ -339,7 +338,7 @@ export type StageLine = {
 /** 每一镜的台词，时间按秒。没有时间窗的按字数排开。 */
 export function stageLines(card: VideoBoardCard, count: number): StageLine[][] {
   const seconds = stageSeconds(card, count);
-  const views = clipShotViews(card.prompt);
+  const views = videoBoardShotSections(card.prompt).map(spokenLines);
   return seconds.map((length, i) => {
     const plan = card.direction?.shots[i]?.continuityPlan;
     if (plan?.dialogueLines?.length)
@@ -352,7 +351,7 @@ export function stageLines(card: VideoBoardCard, count: number): StageLine[][] {
         end: line.endMs / 1000,
       }));
     const spoken =
-      views[i]?.dialogue ??
+      views[i] ??
       (plan?.dialogue
         ? [{ speaker: plan.speaker ?? "", text: plan.dialogue }]
         : []);
@@ -363,6 +362,21 @@ export function stageLines(card: VideoBoardCard, count: number): StageLine[][] {
       at += (length * text.length) / total;
       return { speaker, text, start, end: at };
     });
+  });
+}
+
+/** 正文里“小满：这块表是谁的？”这样的台词行。 */
+const LABEL =
+  /^(?:场景|人物|道具|画面|动作|机位|景别|运镜|光线|声音|音效|时长|构图|站位|情绪|台词|对白|字幕|衔接|结束状态|镜头|分镜|空间锚点|初始站位|视线|表演|全片|本镜|本段|参考图)/u;
+function spokenLines(section: string) {
+  return section.split(/\r?\n/u).flatMap((line) => {
+    const said =
+      /^([^，。：:“”「」\s]{1,16}?)(?:[（(][^）)]{0,20}[）)])?[：:]\s*(.+)$/u.exec(
+        line.trim()
+      );
+    return said && !LABEL.test(said[1])
+      ? [{ speaker: said[1], text: said[2] }]
+      : [];
   });
 }
 
@@ -1389,7 +1403,10 @@ export function stageDirection(
         return JSON.stringify(past) === JSON.stringify(item) ? [] : [item.id];
       })
     );
+    // 作者自己加的路人不在分镜人物表里，单独写一句。
+    const listed = new Set(was.stateBefore?.characters.map(({ name }) => name));
     const moved = [...to].filter(([id, now]) => {
+      if (was.stateBefore && !listed.has(now.name)) return false;
       const past = from.get(id);
       return (
         !past ||
@@ -1407,7 +1424,10 @@ export function stageDirection(
       ...state,
       characters: state.characters.map((actor) => {
         const found = [...now].find(([, told]) => told.name === actor.name);
-        if (!found) return actor;
+        if (!found)
+          return gone.has(actor.name)
+            ? { ...actor, screenSide: "out" as const, position: "不在画面里" }
+            : actor;
         const [id, told] = found;
         const last = past.get(id);
         const result = { ...actor };
@@ -1425,8 +1445,56 @@ export function stageDirection(
         return result;
       }),
     });
+    const gone = new Set(
+      [...from].flatMap(([id, { name }]) => (to.has(id) ? [] : [name]))
+    );
+    const back = [...to].flatMap(([id, { name }]) =>
+      from.has(id) ? [] : [name]
+    );
+    const plan = was.continuityPlan;
+    if (plan && (gone.size || back.length)) {
+      const speaking = new Set(
+        plan.dialogueLines?.flatMap(({ delivery, speakerId }) =>
+          delivery === "onscreen" ? [speakerId] : []
+        )
+      );
+      const who = (name: string) => plan.cast.find((one) => one.name === name);
+      // 这一镜要开口的人留在出镜名单里，页面会提醒作者。
+      const left = [...gone].filter(
+        (name) =>
+          plan.visible.includes(name) &&
+          name !== plan.speaker &&
+          !speaking.has(who(name)?.id ?? "")
+      );
+      const visible = [
+        ...plan.visible.filter((name) => !left.includes(name)),
+        ...back.filter((name) => who(name) && !plan.visible.includes(name)),
+      ];
+      const picture = (name: string) =>
+        card.references.flatMap((ref) =>
+          ref.kind === "character" && ref.type === "image" && ref.name === name
+            ? [ref.id]
+            : []
+        );
+      if (JSON.stringify(visible) !== JSON.stringify(plan.visible)) {
+        next.continuityPlan = { ...plan, visible };
+        // 不出现的人不用带图，放回来时再带上。
+        if (was.referenceIds) {
+          const drop = new Set(left.flatMap(picture));
+          next.referenceIds = [
+            ...new Set([
+              ...was.referenceIds.filter((id) => !drop.has(id)),
+              ...back.flatMap((name) =>
+                who(name) ? picture(name).slice(0, 1) : []
+              ),
+            ]),
+          ];
+        }
+        changed = true;
+      }
+    }
     const ends = JSON.stringify([...endFrom]) !== JSON.stringify([...endTo]);
-    if (was.stateBefore && moved.length) {
+    if (was.stateBefore && (moved.length || gone.size)) {
       next.stateBefore = patchState(was.stateBefore, from, to, false);
       changed = true;
     }
@@ -1440,9 +1508,9 @@ export function stageDirection(
       );
       changed = true;
     }
-    if (moved.length && (!was.stateBefore || was.blocking)) {
+    if ((moved.length || gone.size) && (!was.stateBefore || was.blocking)) {
       // 去掉说这几个人旧位置的句子，别的话留着。
-      const names = moved.map(([, { name }]) => name);
+      const names = [...moved.map(([, { name }]) => name), ...gone];
       const kept = (was.blocking ?? "")
         .split(/[。；\n]+/u)
         .filter(
@@ -1467,11 +1535,28 @@ export function stageDirection(
       );
       changed = true;
     }
-    if (JSON.stringify(walkedBefore) !== JSON.stringify(walked)) {
-      const kept = (was.performance ?? "").replace(/^走位：[^。]*。?/u, "");
+    const extras = (told: Map<string, Told>) =>
+      was.stateBefore
+        ? [...told.values()]
+            .filter(({ name, side }) => side !== "out" && !listed.has(name))
+            .map(
+              ({ name, side, position, pose }) =>
+                `${name}在${SIDES[side]}，${position}，${pose}`
+            )
+        : [];
+    const others = extras(to);
+    if (
+      JSON.stringify([walkedBefore, extras(from)]) !==
+      JSON.stringify([walked, others])
+    ) {
+      const kept = (was.performance ?? "")
+        .replace(/^走位：[^。]*。?/u, "")
+        .replace(/^画面里还有：[^。]*。?/u, "");
       next.performance =
         clean(
-          (walked.length ? `走位：${walked.join("，")}。` : "") + kept,
+          (walked.length ? `走位：${walked.join("，")}。` : "") +
+            (others.length ? `画面里还有：${others.join("；")}。` : "") +
+            kept,
           1200
         ) || undefined;
       changed = true;
@@ -1513,8 +1598,14 @@ export function stageIssues(
       issues.push({ shot: i, message, ...(person && { person }) });
     const told = tell(stage, shot, aspect, false);
     const plan = card.direction?.shots[i]?.continuityPlan;
+    const ends = tell(stage, shot, aspect, true);
+    for (const { id, name } of stage.people)
+      if (!told.has(id) && plan?.visible.includes(name))
+        add(`分镜写了这一镜要拍到${name}，现在台上没有。`, id);
     for (const [id, { name, side }] of told) {
       const item = personAt(shot, id)!;
+      if (item.to && side !== "out" && ends.get(id)?.side === "out")
+        add(`${name}走到一半就出画了。本来就要走出去的话，不用改。`, id);
       if (side === "out" && plan?.visible.includes(name))
         add(`${name}不在画面里，分镜写了要拍到。`, id);
       else if (
@@ -1701,6 +1792,43 @@ export function changePerson(
     end: change.walk,
     only: change.only,
   });
+}
+
+/** 刚点“走到别处”时先给一个看得见、不撞人的终点，再让作者拖。 */
+export function walkSpot(
+  stage: DirectorStage,
+  index: number,
+  id: string,
+  ratio: string
+) {
+  const shot = stage.shots[index];
+  const { from } = personAt(shot, id)!;
+  const score = (spot: { x: number; z: number }, far: number) => {
+    // 镜头也在动时，按停下来那一刻看。
+    const at = project(cameraEnd(shot), aspectOf(ratio), { ...spot, y: 1 });
+    const near = Math.min(
+      9,
+      ...shot.people
+        .filter((item) => item.id !== id)
+        .map((item) => gap(item.to ?? item.from, spot))
+    );
+    return (
+      (at.depth > 0.5 && Math.abs(at.x) < 0.75 ? 4 : 0) +
+      (near > 0.6 ? 2 : 0) +
+      far
+    );
+  };
+  return [1.2, 0.8, 0.5]
+    .flatMap((far) =>
+      [90, -90, 0, 180, 45, -45, 135, -135].map((way) => {
+        const spot = {
+          x: round(from.x + Math.sin(way * RAD) * far),
+          z: round(from.z + Math.cos(way * RAD) * far),
+        };
+        return { spot, score: score(spot, far) };
+      })
+    )
+    .sort((a, b) => b.score - a.score)[0].spot;
 }
 
 /** 镜头要把这一镜里的人都拍进去时，用这个名字。 */

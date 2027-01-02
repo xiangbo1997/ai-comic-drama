@@ -1,6 +1,7 @@
 import { assertBoardAssetScope, isGenerationBoard } from "./video-board-assets";
 import { assertEpisodeAsset } from "./episode-assets";
 import { assetVariantScope } from "@/lib/assets/authoring";
+import { cleanImageName, uploadImageName } from "@/lib/assets/image-name";
 import {
   CHARACTER_SHEET_INTENT,
   CHARACTER_SHEET_LABEL,
@@ -37,7 +38,8 @@ export async function uploadVideoBoardImage(
   userId: string,
   projectId: string,
   file: File,
-  imageLayout?: VideoBoardReference["imageLayout"]
+  imageLayout?: VideoBoardReference["imageLayout"],
+  title?: string
 ) {
   await requireVideoBoardProject(userId, projectId);
   if (file.size > 20 * 1024 * 1024 || !file.size)
@@ -48,21 +50,16 @@ export async function uploadVideoBoardImage(
     file.type
   );
   const id = randomUUID();
-  const stem = file.name.replace(/\.[^.]+$/, "");
+  const own = file.name.replace(` · ${CHARACTER_SHEET_LABEL}`, "");
   const name =
-    (imageLayout
-      ? stem.replace(new RegExp(` · ${CHARACTER_SHEET_LABEL}$`), "")
-      : stem
-    )
-      .replace(/[@＠\r\n]/gu, " ")
-      .trim()
-      .slice(0, 120) || "上传图片";
+    cleanImageName(title ?? "") || uploadImageName(own, "自己传的参考图");
   await prisma.$executeRaw`INSERT INTO "VideoBoardUpload" (id,"userId","projectId",name,"objectKey","contentHash","mimeType") VALUES (${id},${userId},${projectId},${name},${media.objectKey},${media.contentHash},${media.mimeType})`;
   const reference: VideoBoardReference = {
     id: randomUUID(),
     type: "image",
-    alias: `@${name}-1`,
+    alias: `@${name}`,
     name,
+    title: name,
     mediaId: `upload:${id}`,
     contentHash: media.contentHash,
     manual: true,

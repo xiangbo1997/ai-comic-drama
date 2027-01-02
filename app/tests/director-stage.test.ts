@@ -14,6 +14,7 @@ import {
   stageDirection,
   stageIssues,
   stageSummary,
+  walkSpot,
 } from "@/lib/director-stage";
 import { directorStageSchema } from "@/lib/director-stage-schema";
 import { videoBoardCardSchema, type VideoBoardCard } from "@/lib/video-board";
@@ -372,5 +373,87 @@ describe("白模图和首帧放进片段", () => {
     );
     expect(used.map(({ name }) => name)).toEqual(["小满", "客厅"]);
     expect(skipped.map(({ name }) => name)).toEqual(["妈妈"]);
+  });
+});
+
+describe("人进出画面都写进文字", () => {
+  it("这一镜不出现：标成不在画面里，不带图，也不算出镜", () => {
+    const card = stageCard();
+    const before = openStage(card);
+    const mom = before.people.find(({ name }) => name === "妈妈")!.id;
+    const without = {
+      ...before,
+      shots: before.shots.map((shot, i) =>
+        i
+          ? shot
+          : { ...shot, people: shot.people.filter(({ id }) => id !== mom) }
+      ),
+    };
+    const [first, second] = stageDirection(card, before, without).shots;
+    expect(
+      first.stateBefore!.characters.find(({ name }) => name === "妈妈")
+    ).toMatchObject({ screenSide: "out", position: "不在画面里" });
+    expect(first.continuityPlan!.visible).toEqual(["小满"]);
+    expect(first.referenceIds).toEqual(["a"]);
+    expect(second).toEqual(card.direction!.shots[1]);
+    // 放回来就恢复。
+    const gone = { ...card, direction: stageDirection(card, before, without) };
+    const [back] = stageDirection(gone, without, before).shots;
+    expect(back.continuityPlan!.visible).toEqual(["小满", "妈妈"]);
+    expect(back.referenceIds).toEqual(["a", "b"]);
+    expect(
+      back.stateBefore!.characters.find(({ name }) => name === "妈妈")!
+        .screenSide
+    ).toBe("right");
+  });
+  it("加的路人写一句，去掉路人那句也去掉", () => {
+    const card = stageCard();
+    const before = openStage(card);
+    const extra = {
+      ...before,
+      people: [
+        ...before.people,
+        { id: "x", name: "路人1", color: "#00aa00", height: 1.7 },
+      ],
+      shots: before.shots.map((shot, i) =>
+        i
+          ? shot
+          : {
+              ...shot,
+              people: [
+                ...shot.people,
+                {
+                  id: "x",
+                  from: { x: 0.2, z: -1, turn: 0, pose: "stand" as const },
+                },
+              ],
+            }
+      ),
+    };
+    const direction = stageDirection(card, before, extra);
+    expect(direction.shots[0].performance).toMatch(/^画面里还有：路人1在/u);
+    expect(direction.shots[0].performance).toContain("停半拍再开口");
+    const cleared = stageDirection({ ...card, direction }, extra, before);
+    expect(cleared.shots[0].performance).toBe("停半拍再开口");
+  });
+  it("走到别处的默认终点在画面里，走出画会提醒", () => {
+    const card = stageCard();
+    const stage = openStage(card);
+    const { id } = stage.people[0];
+    const { from } = stage.shots[0].people.find((item) => item.id === id)!;
+    const spot = walkSpot(stage, 0, id, card.aspectRatio);
+    const good = setMark(stage, 0, id, { ...from, ...spot }, { end: true });
+    expect(
+      stageIssues(good, card)
+        .filter(({ shot }) => !shot)
+        .map(({ message }) => message)
+        .join()
+    ).not.toMatch(/出画|太近/u);
+    const out = setMark(stage, 0, id, { ...from, x: -9 }, { end: true });
+    expect(
+      stageIssues(out, card)
+        .map(({ message }) => message)
+        .join()
+    ).toContain("出画");
   });
 });

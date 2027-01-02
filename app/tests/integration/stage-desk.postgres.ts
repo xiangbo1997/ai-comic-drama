@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { draftStage } from "@/lib/director-stage";
 import { prisma } from "@/lib/prisma";
 import { PREVIS_FPS } from "@/lib/stage-media";
+import { privateDerivedFilePath } from "@/services/assets/derived-media";
 import { submitAssetImageRequest } from "@/services/assets/generation-provider";
 import {
   createStageFrame,
@@ -48,6 +49,7 @@ let directory: string;
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "stage-desk-"));
   vi.stubEnv("ASSET_PRIVATE_MEDIA_DIR", directory);
+  vi.stubEnv("ASSET_PRIVATE_DERIVED_DIR", directory);
 });
 afterAll(async () => {
   vi.unstubAllEnvs();
@@ -62,15 +64,17 @@ async function project(credits: number) {
     data: { userId, title: "导演台" },
   });
   const upload = async (color: string) =>
-    uploadVideoBoardImage(
-      userId,
-      projectId,
-      new File(
-        [new Uint8Array(await picture(color).png().toBuffer())],
-        color + ".png",
-        { type: "image/png" }
+    (
+      await uploadVideoBoardImage(
+        userId,
+        projectId,
+        new File(
+          [new Uint8Array(await picture(color).png().toBuffer())],
+          color + ".png",
+          { type: "image/png" }
+        )
       )
-    );
+    ).reference;
   const credit = async () =>
     (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).credits;
   return { userId, projectId, upload, credit };
@@ -172,18 +176,16 @@ it("白模预演：逐帧图合成能播的 MP4，别的文件不收", async () 
     projectId,
     file(Buffer.concat(frames))
   );
-  expect(saved.name).toContain("白模预演");
+  expect(saved.media.name).toContain("白模预演");
   const [row] = await prisma.$queryRaw<
-    { objectKey: string; mimeType: string }[]
-  >`SELECT "objectKey","mimeType" FROM "VideoBoardUpload" WHERE "projectId"=${projectId}`;
+    { objectKey: string; contentHash: string; mimeType: string }[]
+  >`SELECT "objectKey","contentHash","mimeType" FROM "VideoBoardUpload" WHERE "projectId"=${projectId}`;
   expect(row.mimeType).toBe("video/mp4");
-  const path = execFileSync("find", [
-    directory,
-    "-name",
-    row.objectKey.split("/").pop()!,
-  ])
-    .toString()
-    .trim();
+  const { file: path } = await privateDerivedFilePath(
+    userId,
+    row.objectKey,
+    row.contentHash
+  );
   const info = JSON.parse(
     execFileSync("ffprobe", [
       "-v",

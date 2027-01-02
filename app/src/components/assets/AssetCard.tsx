@@ -20,6 +20,7 @@ import type { AssetKind, AssetSnapshot } from "@/lib/assets/types";
 import { ASSET_INPUT, assetRequest, assetUrl, textField } from "./asset-api";
 import { AssetVoiceSettings } from "./AssetVoicePicker";
 import { DrawButton } from "./DrawButton";
+import { ImageName } from "./ImageName";
 
 const MAKE = "/api/assets/episode-make";
 const MAX_FILE = 20 * 1024 * 1024;
@@ -180,6 +181,14 @@ export function AssetCard({
             </p>
           )}
         </div>
+        {asset && shown && (
+          <ImageName
+            asset={asset}
+            look={baseVariant(asset)!}
+            image={shown}
+            onChanged={settle}
+          />
+        )}
         {asset && (
           <p className="line-clamp-4 text-sm break-words">
             {textField(asset.revision.definition.description)}

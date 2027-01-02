@@ -1,6 +1,13 @@
 "use client";
 
-import { useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import {
   angle,
   cameraEnd,
@@ -84,6 +91,19 @@ export function PlanView({
   };
   const w = (view.right - view.left) / zoom;
   const h = (view.bottom - view.top) / zoom;
+  // 手机上图小，字也不能跟着小到看不清。
+  const svg = useRef<SVGSVGElement>(null);
+  const hint = useId();
+  const [box, setBox] = useState({ w: 600, h: 600 });
+  useEffect(() => {
+    const observer = new ResizeObserver(([{ contentRect }]) =>
+      setBox({ w: contentRect.width || 1, h: contentRect.height || 1 })
+    );
+    observer.observe(svg.current!);
+    return () => observer.disconnect();
+  }, []);
+  const pixel = 1 / Math.min(box.w / w, box.h / h);
+  const font = (size: number, least = 11) => Math.max(size, least * pixel);
 
   function spotOf(event: PointerEvent<SVGElement>) {
     const { currentTarget: item } = event;
@@ -115,7 +135,6 @@ export function PlanView({
     pick: Picked,
     mode: Drag["mode"]
   ) {
-    if (frame) return;
     event.stopPropagation();
     onPick(pick);
     event.currentTarget.ownerSVGElement!.setPointerCapture(event.pointerId);
@@ -245,8 +264,10 @@ export function PlanView({
   return (
     <div className="relative h-full min-h-0 w-full">
       <svg
+        ref={svg}
         role="group"
         aria-label="俯视图"
+        aria-describedby={hint}
         viewBox={`${middle.x - w / 2} ${middle.z - h / 2} ${w} ${h}`}
         className="bg-muted/40 h-full w-full select-none"
         onPointerMove={(event) => follow(event)}
@@ -317,7 +338,7 @@ export function PlanView({
                   x={prop.x + (prop.d > 0.6 ? 0.1 - prop.w / 2 : 0)}
                   y={prop.z + (prop.d > 0.6 ? prop.d / 2 - 0.09 : 0.3)}
                   textAnchor={prop.d > 0.6 ? "start" : "middle"}
-                  fontSize={0.19}
+                  fontSize={font(0.19)}
                   className="fill-foreground/75 pointer-events-none"
                 >
                   {prop.name}
@@ -392,7 +413,7 @@ export function PlanView({
                       x={to.x}
                       y={to.z + 0.62}
                       textAnchor="middle"
-                      fontSize={0.19}
+                      fontSize={font(0.19)}
                       className="fill-foreground/75 pointer-events-none"
                     >
                       走到这里
@@ -408,7 +429,7 @@ export function PlanView({
                   x={now.x}
                   y={now.z - 0.48}
                   textAnchor="middle"
-                  fontSize={0.23}
+                  fontSize={font(0.23, 13)}
                   fontWeight={600}
                   className="fill-foreground stroke-background pointer-events-none"
                   strokeWidth={0.06}
@@ -469,13 +490,16 @@ export function PlanView({
             x={camera.x}
             y={camera.z + 0.55}
             textAnchor="middle"
-            fontSize={0.2}
+            fontSize={font(0.2)}
             className="fill-primary pointer-events-none"
           >
             镜头
           </text>
         </g>
       </svg>
+      <p id={hint} className="sr-only">
+        选中后按方向键挪，按中括号转，按住 Shift 挪得更远。
+      </p>
       <div className="absolute right-2 bottom-2 flex gap-1">
         {(
           [

@@ -85,7 +85,8 @@ export function POST(request: NextRequest, { params }: Context) {
         userId,
         (await params).id,
         file,
-        layout ?? undefined
+        layout ?? undefined,
+        form.get("name")?.toString()
       );
     },
     "storyboard"

@@ -10,6 +10,7 @@ import {
 import {
   adoptAssetImage,
   describeAssetChange,
+  renameAssetImage,
 } from "@/services/assets/episode-item";
 import {
   addAssetLook,
@@ -41,6 +42,14 @@ const ActionZ = z.discriminatedUnion("action", [
       action: z.literal("adopt"),
       assetId,
       mediaId: z.string().min(1).max(128),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("rename-image"),
+      assetId,
+      mediaId: z.string().min(1).max(128),
+      name: z.string().trim().max(40),
     })
     .strict(),
   z
@@ -113,6 +122,13 @@ export function POST(request: NextRequest) {
           await readAsset(userId, input.assetId),
           input.mediaId,
           "作者看图后采用"
+        );
+      case "rename-image":
+        return renameAssetImage(
+          userId,
+          await readAsset(userId, input.assetId),
+          input.mediaId,
+          input.name
         );
       case "rewrite":
         return {

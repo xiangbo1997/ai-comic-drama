@@ -68,6 +68,7 @@ import {
   requireVideoBoardCardPreflight,
 } from "./video-board-card-preflight";
 import { unknownResultNotice } from "@/lib/billing";
+import { museUnitPromptLimit } from "@/lib/muse-task-planner";
 import { museAccountBlocked } from "@/lib/muse2api-settings";
 import { WritingHttpError } from "@/services/screenplay/errors";
 import {
@@ -723,7 +724,7 @@ export async function submitVideoBoardGeneration(
     if (
       card.generationPlan?.shootingUnit &&
       config.protocol === "muse2api" &&
-      compiled.submissionPrompt.length > 400
+      compiled.submissionPrompt.length > museUnitPromptLimit(card)
     )
       throw new WritingHttpError(
         "本次重拍说明超过单段上限，请先精简动作或拆分。",

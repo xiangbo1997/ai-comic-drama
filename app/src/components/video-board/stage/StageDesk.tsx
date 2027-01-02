@@ -32,12 +32,12 @@ import {
   type StageCamera,
 } from "@/lib/director-stage";
 import { saveStage } from "@/lib/stage-change";
-import { directClip } from "@/lib/video-clip-assets";
+import { ownWords } from "@/lib/video-clip-assets";
 import type { VideoBoardCard } from "@/lib/video-board";
 import { PlanView, samePick, type Picked } from "./PlanView";
 import { SceneView, useStageScene } from "./SceneView";
 import { StageActions, type StageChannel } from "./StageActions";
-import { StageInspector } from "./StageInspector";
+import { NumberField, StageInspector } from "./StageInspector";
 import type { StageView } from "./scene";
 
 export type DeskMode = "stage" | "shoot";
@@ -52,16 +52,18 @@ const VIEWS: ["plan" | StageView, string][] = [
   ["side", "侧面"],
 ];
 
+/** 一次改动：摆位和每镜几秒一起存，撤销时一起退。 */
+type Draft = { stage: DirectorStage; seconds: number[] };
 /** 撤销和重做。拖动、拉滑块时同一个 key 算一步。 */
-function useHistory(first: () => DirectorStage) {
+function useHistory(first: () => Draft) {
   const [state, setState] = useState(() => ({
-    past: [] as DirectorStage[],
+    past: [] as Draft[],
     now: first(),
-    next: [] as DirectorStage[],
+    next: [] as Draft[],
     key: undefined as string | undefined,
   }));
   const change = useCallback(
-    (now: DirectorStage, key?: string) =>
+    (now: Draft, key?: string) =>
       setState((old) =>
         JSON.stringify(old.now) === JSON.stringify(now)
           ? { ...old, key }
@@ -103,20 +105,18 @@ function useHistory(first: () => DirectorStage) {
 }
 
 /** 作者在拍摄导演台改过的秒数先叠在片段上，保存时才写回。 */
-function withSeconds(card: VideoBoardCard, seconds: Record<number, number>) {
-  const keys = Object.keys(seconds).map(Number);
-  if (!keys.length) return card;
-  const shots = [...(card.direction?.shots ?? [])];
-  for (let i = shots.length; i <= Math.max(...keys); i++) shots.push({});
+function withSeconds(card: VideoBoardCard, seconds: number[]) {
+  if (same(stageSeconds(card, seconds.length), seconds)) return card;
+  const shots = card.direction?.shots ?? [];
   return {
     ...card,
     direction: {
-      shots: shots.map((shot, i) =>
-        seconds[i] === undefined ? shot : { ...shot, seconds: seconds[i] }
-      ),
+      shots: seconds.map((value, i) => ({ ...shots[i], seconds: value })),
     },
   };
 }
+const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * 站位导演台和拍摄导演台。站位定一个画面，拍摄定一个过程，
@@ -143,23 +143,32 @@ export function StageDesk({
   onClose: () => void;
   onUpdate: (change: (card: VideoBoardCard) => VideoBoardCard) => void;
 }) {
-  const history = useHistory(() => openStage(card, previous));
-  const { now: stage, change } = history;
+  const history = useHistory(() => {
+    const stage = openStage(card, previous);
+    return { stage, seconds: stageSeconds(card, stage.shots.length) };
+  });
+  const { now: draft, change } = history;
+  const { stage, seconds } = draft;
   // 写回文字时和它比，只写真正改过的。
-  const [base, setBase] = useState(stage);
-  const [times, setTimes] = useState<Record<number, number>>({});
-  const [index, setIndex] = useState(0);
+  const [base, setBase] = useState(draft);
+  const [resting, setIndex] = useState(0);
   const [picked, setPicked] = useState<Picked>({ kind: "camera" });
   const [view, setView] = useState<"plan" | StageView>("plan");
   const [only, setOnly] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
-  const [asking, setAsking] = useState<"close" | "words">();
+  const [asking, setAsking] = useState<"close" | "words" | "drawing">();
+  // 问完文字要不要重排以后，接着把窗口关上。
+  const leaving = useRef(false);
+  const [drawing, setDrawing] = useState(false);
   const { scene, failed, loaded } = useStageScene();
-  const live = useMemo(() => withSeconds(card, times), [card, times]);
+  const live = useMemo(() => withSeconds(card, seconds), [card, seconds]);
+  const written = useMemo(() => {
+    const { stage: _stage, ...plain } = card;
+    return draftStage(plain).people.map(({ name }) => name);
+  }, [card]);
   const aspect = aspectOf(card.aspectRatio);
   const count = stage.shots.length;
-  const seconds = useMemo(() => stageSeconds(live, count), [live, count]);
   const lines = useMemo(() => stageLines(live, count), [live, count]);
   const issues = useMemo(() => stageIssues(stage, live), [stage, live]);
   const total = seconds.reduce((sum, item) => sum + item, 0);
@@ -169,29 +178,28 @@ export function StageDesk({
   // 没在播、也没拖过时间轴时为空，显示这一镜的开头。
   const [at, setAt] = useState<number>();
   const [playing, setPlaying] = useState(false);
-  const dirty =
-    JSON.stringify(base) !== JSON.stringify(stage) ||
-    Object.keys(times).length > 0;
+  const dirty = !same(base, draft);
 
-  const shown =
+  // 播到哪一镜，改的就是哪一镜。
+  const index =
     at === undefined
-      ? index
+      ? resting
       : Math.max(
           0,
           starts.findLastIndex((start) => at >= start - 0.001)
         );
-  const inside = at === undefined ? 0 : at - starts[shown];
+  const inside = at === undefined ? 0 : at - starts[index];
   const editing = picked.kind === "person" && !!picked.end;
   const frame = useMemo(
     () =>
       stageAt(
         stage,
-        shown,
-        at === undefined ? (editing ? 1 : 0) : inside / seconds[shown]
+        index,
+        at === undefined ? (editing ? 1 : 0) : inside / seconds[index]
       ),
-    [stage, shown, at, inside, seconds, editing]
+    [stage, index, at, inside, seconds, editing]
   );
-  const line = lines[shown]?.find(
+  const line = lines[index]?.find(
     ({ start, end }) => inside >= start && inside < end
   );
 
@@ -218,7 +226,6 @@ export function StageDesk({
   function play() {
     if (playing) {
       setPlaying(false);
-      setIndex(shown);
       return;
     }
     clock.current.at = at ?? starts[index];
@@ -229,12 +236,12 @@ export function StageDesk({
     setPlaying(false);
     setAt(value);
     clock.current.at = value;
-    setIndex(
-      Math.max(
-        0,
-        starts.findLastIndex((start) => value >= start - 0.001)
-      )
-    );
+  }
+  /** 停在正在看的这一镜，回到它的开头，接着改。 */
+  function hold() {
+    setIndex(index);
+    setAt(undefined);
+    setPlaying(false);
   }
   function goShot(next: number) {
     setPlaying(false);
@@ -246,13 +253,14 @@ export function StageDesk({
     )
       setPicked({ kind: "camera" });
   }
-  const update = (next: DirectorStage, key?: string) => {
+  const put = (next: Partial<Draft>, key?: string) => {
     setError("");
     setSaved("");
-    setAt(undefined);
-    setPlaying(false);
-    change(next, key);
+    hold();
+    change({ ...draft, ...next }, key);
   };
+  const update = (next: DirectorStage, key?: string) =>
+    put({ stage: next }, key);
   const setCamera = (camera: StageCamera, key?: string) =>
     update(
       {
@@ -266,28 +274,37 @@ export function StageDesk({
   const shot = stage.shots[index];
 
   function save(overwrite?: boolean) {
-    const own = directClip(live, {});
     // 作者亲手改过整段文字，问过再重排，不悄悄盖掉。
-    if (own.kept && overwrite === undefined) {
+    if (ownWords(card) && overwrite === undefined) {
       setAsking("words");
-      return false;
+      return;
     }
-    onUpdate(
-      (current) =>
-        saveStage(withSeconds(current, times), base, stage, overwrite).card
-    );
-    setBase(stage);
-    setTimes({});
+    store(overwrite);
     setAsking(undefined);
     setError("");
     setSaved(
-      overwrite === false
-        ? "存好了。整段文字没动，站位和镜头只写进了“站位和镜头”里。"
-        : "存好了，这一段的文字已经跟着改。"
+      (overwrite === false
+        ? "存好了。拍的时候照你写的文字，新站位没有写进去。想用新站位，再点一次保存，选“重新排文字”。"
+        : "存好了，这一段的文字已经跟着改。") +
+        (canTime && total > card.duration + 0.01
+          ? `不过每镜加起来 ${total.toFixed(1)} 秒，超过这一段的 ${card.duration} 秒，要改短才能拍。`
+          : "")
     );
-    return true;
+    if (leaving.current) onClose();
   }
-  const close = () => (dirty ? setAsking("close") : onClose());
+  function store(overwrite?: boolean) {
+    onUpdate(
+      (current) =>
+        saveStage(withSeconds(current, seconds), base.stage, stage, overwrite)
+          .card
+    );
+    setBase(draft);
+  }
+  const close = () => {
+    if (dirty) setAsking("close");
+    else if (drawing) setAsking("drawing");
+    else onClose();
+  };
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
@@ -373,11 +390,13 @@ export function StageDesk({
       )}
       <span className="pointer-events-none absolute top-2 left-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white">
         镜头里，{card.aspectRatio}
+        {editing && at === undefined && "，这一镜的结尾"}
       </span>
     </>
   );
-  const scenes = { scene, failed, loaded, stage, index: shown, frame };
+  const scenes = { scene, failed, loaded, stage, index, frame };
   const motion = at ?? 0.4;
+  const clockAt = at ?? starts[index] + (editing ? seconds[index] : 0);
   const canTime = !card.shotSources?.length;
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
@@ -414,6 +433,7 @@ export function StageDesk({
                 aria-selected={mode === key}
                 className={`min-h-9 rounded-md px-3 text-sm ${mode === key ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
                 onClick={() => {
+                  hold();
                   if (picked.kind === "person" && picked.end)
                     setPicked({ kind: "person", id: picked.id });
                   onMode(key);
@@ -448,7 +468,7 @@ export function StageDesk({
               disabled={!dirty}
               onClick={() => save()}
             >
-              {dirty ? "保存" : "已保存"}
+              {dirty ? "保存" : card.stage ? "已保存" : "没有改动"}
             </button>
             <button
               type="button"
@@ -463,16 +483,47 @@ export function StageDesk({
         {asking && (
           <div
             role="alertdialog"
-            aria-label={asking === "close" ? "还没保存" : "整段文字改过"}
+            key={asking}
+            aria-label={
+              {
+                close: "还没保存",
+                words: "整段文字改过",
+                drawing: "首帧还在画",
+              }[asking]
+            }
             className="border-primary/40 bg-primary/5 flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm"
           >
-            {asking === "close" ? (
+            {asking === "drawing" ? (
               <>
-                <p className="min-w-0 flex-1">摆位还没保存。</p>
+                <p className="min-w-0 flex-1">
+                  首帧还在画。现在关掉也行，画好会自己放进这一段。
+                </p>
                 <button
                   type="button"
+                  autoFocus
                   className={primary}
-                  onClick={() => save() && onClose()}
+                  onClick={() => setAsking(undefined)}
+                >
+                  在这里等
+                </button>
+                <button type="button" className={button} onClick={onClose}>
+                  先关掉
+                </button>
+              </>
+            ) : asking === "close" ? (
+              <>
+                <p className="min-w-0 flex-1">
+                  改动还没保存。
+                  {drawing && "首帧还在画，关掉后画好会自己放进这一段。"}
+                </p>
+                <button
+                  type="button"
+                  autoFocus
+                  className={primary}
+                  onClick={() => {
+                    leaving.current = true;
+                    save();
+                  }}
                 >
                   保存再关
                 </button>
@@ -494,6 +545,7 @@ export function StageDesk({
                 </p>
                 <button
                   type="button"
+                  autoFocus
                   className={primary}
                   onClick={() => save(true)}
                 >
@@ -587,16 +639,45 @@ export function StageDesk({
                 </select>
               )}
             </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-2">
+              <div
+                role="group"
+                aria-label="从哪看"
+                className="border-border flex rounded-lg border p-0.5"
+              >
+                {VIEWS.filter(([key]) => key === "plan" || !failed).map(
+                  ([key, name]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={view === key}
+                      className={`min-h-8 rounded-md px-2.5 text-xs ${view === key ? "bg-primary text-primary-foreground" : ""}`}
+                      onClick={() => setView(key)}
+                    >
+                      {name}
+                    </button>
+                  )
+                )}
+              </div>
+              <p className="text-muted-foreground min-w-0 flex-1 basis-40 text-xs">
+                {mode === "stage"
+                  ? "已按分镜先摆了一版。拖人、拖镜头来改。"
+                  : "点一个人，再点“走到别处”，就能安排走动。"}
+              </p>
+            </div>
             <div className="relative h-[36dvh] min-h-60 lg:h-auto lg:flex-1">
               {view === "plan" ? (
                 <PlanView
                   stage={stage}
-                  index={shown}
+                  index={index}
                   aspect={aspect}
                   picked={picked}
                   frame={at === undefined ? undefined : frame}
                   walking={mode === "shoot"}
-                  onPick={setPicked}
+                  onPick={(pick) => {
+                    hold();
+                    setPicked(pick);
+                  }}
                   onMove={(pick, spot, key) => {
                     if (pick.kind === "camera" || pick.kind === "target") {
                       const { camera } = shot;
@@ -670,32 +751,13 @@ export function StageDesk({
                   label={`${VIEWS.find(([key]) => key === view)![1]}看`}
                 />
               )}
-              <div
-                role="group"
-                aria-label="从哪看"
-                className="bg-background/90 border-border absolute top-2 left-2 flex rounded-lg border p-0.5"
-              >
-                {VIEWS.filter(([key]) => key === "plan" || !failed).map(
-                  ([key, name]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      aria-pressed={view === key}
-                      className={`min-h-8 rounded-md px-2.5 text-xs ${view === key ? "bg-primary text-primary-foreground" : ""}`}
-                      onClick={() => setView(key)}
-                    >
-                      {name}
-                    </button>
-                  )
-                )}
-              </div>
             </div>
           </section>
           <section
             aria-label="镜头里的画面"
             className="border-border bg-background sticky top-0 z-10 order-first flex shrink-0 flex-col border-b lg:static lg:order-none lg:min-h-0 lg:border-r lg:border-b-0"
           >
-            <div className="h-[33dvh] p-1.5 lg:h-auto lg:flex-1 lg:p-2">
+            <div className="h-[26dvh] p-1.5 lg:h-auto lg:flex-1 lg:p-2">
               <SceneView
                 {...scenes}
                 time={motion}
@@ -776,6 +838,7 @@ export function StageDesk({
               mode={mode}
               picked={picked}
               only={only}
+              cast={written}
               pictures={card.references.filter(({ type }) => type === "image")}
               onOnly={setOnly}
               onPick={setPicked}
@@ -803,19 +866,9 @@ export function StageDesk({
                 scene={scene}
                 endpoint={endpoint}
                 channel={channel}
-                onAttach={(attach) => {
-                  const before = base;
-                  const after = stage;
-                  const length = times;
-                  onUpdate((current) =>
-                    attach(
-                      saveStage(withSeconds(current, length), before, after)
-                        .card
-                    )
-                  );
-                  setBase(after);
-                  setTimes({});
-                }}
+                onStart={() => dirty && store()}
+                onAttach={onUpdate}
+                onBusy={setDrawing}
               />
               <button
                 type="button"
@@ -851,11 +904,11 @@ export function StageDesk({
                 min={0}
                 max={Math.round(total * 100) / 100}
                 step={0.05}
-                value={at ?? starts[index]}
+                value={clockAt}
                 onChange={(event) => seek(Number(event.target.value))}
               />
               <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
-                {(at ?? starts[index]).toFixed(1)} / {total.toFixed(1)} 秒
+                {clockAt.toFixed(1)} / {total.toFixed(1)} 秒
               </span>
             </div>
           )}
@@ -870,12 +923,12 @@ export function StageDesk({
               return (
                 <div
                   key={i}
-                  className={`relative min-w-28 rounded-lg border ${shown === i ? "border-primary bg-primary/10" : "border-border"}`}
+                  className={`relative min-w-28 rounded-lg border ${index === i ? "border-primary bg-primary/10" : "border-border"}`}
                   style={{ flexGrow: seconds[i], flexBasis: 0 }}
                 >
                   <button
                     type="button"
-                    aria-pressed={shown === i}
+                    aria-pressed={index === i}
                     className="w-full min-w-0 px-2.5 py-1.5 text-left"
                     onClick={() => goShot(i)}
                   >
@@ -905,27 +958,31 @@ export function StageDesk({
             <p className="text-muted-foreground mt-1.5 flex flex-wrap items-center gap-2 text-xs">
               {canTime ? (
                 <>
-                  <label className="flex items-center gap-1.5">
+                  <span className="flex items-center gap-1.5">
                     镜头 {index + 1} 拍
-                    <input
-                      type="number"
-                      aria-label={`镜头 ${index + 1} 拍几秒`}
-                      className="border-border bg-background min-h-8 w-20 rounded border px-2"
-                      min={0.5}
-                      max={60}
-                      step={0.5}
-                      value={seconds[index]}
-                      onChange={(event) => {
-                        const value = Number(event.target.value);
-                        if (value >= 0.5 && value <= 60) {
-                          setSaved("");
-                          setAt(undefined);
-                          setTimes((old) => ({ ...old, [index]: value }));
+                    <span className="w-20">
+                      <NumberField
+                        key={index}
+                        hideLabel
+                        label={`镜头 ${index + 1} 拍几秒`}
+                        value={seconds[index]}
+                        step={0.5}
+                        min={0.5}
+                        max={60}
+                        onChange={(value) =>
+                          put(
+                            {
+                              seconds: seconds.map((old, i) =>
+                                i === index ? value : old
+                              ),
+                            },
+                            "seconds" + index
+                          )
                         }
-                      }}
-                    />
+                      />
+                    </span>
                     秒
-                  </label>
+                  </span>
                   {total > card.duration + 0.01 && (
                     <span className="text-destructive">
                       加起来 {total.toFixed(1)} 秒，超过这一段的 {card.duration}{" "}

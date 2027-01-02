@@ -8,6 +8,7 @@ import {
 } from "@/components/screenplay/writing-api";
 import { aspectOf, type DirectorStage } from "@/lib/director-stage";
 import {
+  STAGE_FRAME_PURPOSE,
   STAGE_IMAGE_PURPOSE,
   attachStageImage,
   type StageFrameQuote,
@@ -41,7 +42,9 @@ export function StageActions({
   scene,
   endpoint,
   channel,
+  onStart,
   onAttach,
+  onBusy,
 }: {
   mode: "stage" | "shoot";
   card: VideoBoardCard;
@@ -51,8 +54,12 @@ export function StageActions({
   scene?: StageScene;
   endpoint: string;
   channel: StageChannel;
-  /** 先把没保存的摆位存好，再改这一段的素材。 */
+  /** 开始画的那一刻先把摆位存好，后面接着改也不会被盖回来。 */
+  onStart: () => void;
+  /** 画好了，只把图或视频放进这一段。 */
   onAttach: (change: (card: VideoBoardCard) => VideoBoardCard) => void;
+  /** 正在画首帧，这时关掉要先说一声。 */
+  onBusy: (busy: boolean) => void;
 }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -62,7 +69,13 @@ export function StageActions({
   const [quote, setQuote] = useState<
     StageFrameQuote & { balance?: number; stage: DirectorStage; shot: number }
   >();
-  const [made, setMade] = useState<{ url: string; start: boolean }>();
+  const [made, setMade] = useState<{
+    url: string;
+    start: boolean;
+    shot: number;
+    /** 被换下来的那张，能换回去。 */
+    last?: VideoBoardReference;
+  }>();
   const operation = useRef("");
   const stopped = useRef(false);
   useEffect(
@@ -99,6 +112,7 @@ export function StageActions({
     });
   const sendImage = () =>
     run("attach", async () => {
+      onStart();
       const image = await stageImage(scene!, stage, index, aspect);
       const { reference } = await uploadStageImage(
         endpoint,
@@ -117,6 +131,13 @@ export function StageActions({
         "放进这一段了，拍的时候会一起发给模型。不想用就在“这一段用到的”里去掉。"
       );
     });
+  const opening = index === 0 && channel.startFrame;
+  // 画好后会换掉哪一张：开场画面只有一张，同一镜的首帧也只留一张。
+  const replaced = card.references.find(
+    ({ id, purpose }) =>
+      purpose === `${STAGE_FRAME_PURPOSE}，第 ${index + 1} 镜首帧` ||
+      (opening && id === card.startImageReferenceId)
+  );
   const askPrice = () =>
     run("quote", async () => {
       const [price, credits] = await Promise.all([
@@ -134,6 +155,8 @@ export function StageActions({
     });
   const draw = () =>
     run("frame", async () => {
+      onBusy(true);
+      onStart();
       const image = await stageImage(scene!, stage, index, aspect);
       const guide = await uploadStageImage(endpoint, image, `${label}白模`);
       const { reference } = await assetRequest<{
@@ -148,18 +171,20 @@ export function StageActions({
         expectedCost: current!.cost,
         hash: current!.hash,
       });
-      const start = index === 0 && channel.startFrame;
       onAttach((now) =>
-        attachStageImage(now, reference, { start, shot: index })
+        attachStageImage(now, reference, { start: opening, shot: index })
       );
       setQuote(undefined);
       setMade({
         url: `${endpoint}/media?id=${encodeURIComponent(reference.mediaId!.slice("upload:".length))}`,
-        start,
+        start: opening,
+        shot: index,
+        last: replaced,
       });
-    });
+    }).finally(() => onBusy(false));
   const video = (send: boolean) =>
     run(send ? "send" : "video", async () => {
+      if (send) onStart();
       stopped.current = false;
       setProgress(0);
       const frames = await stageVideo(
@@ -242,7 +267,7 @@ export function StageActions({
                 disabled={!!busy || !scene}
                 onClick={() => void sendImage()}
               >
-                {busy === "attach" ? "正在放进去…" : "白模图当构图参考"}
+                {busy === "attach" ? "正在放进去…" : "把这张图发给视频模型参考"}
               </button>
             )}
           </div>
@@ -263,8 +288,14 @@ export function StageActions({
                   : "这一镜里的人还没有素材图，只能按文字画，长相会不稳。"}
                 {current.skipped.length > 0 &&
                   `图片模型一次收不了那么多图，${current.skipped.join("、")} 只写进文字。`}
-                {index === 0 &&
-                  channel.startFrame &&
+              </p>
+              <p className="text-muted-foreground text-xs leading-5">
+                画好后
+                {opening
+                  ? "会设成这一段的开场画面"
+                  : `只当第 ${index + 1} 镜的参考图，不当开场画面`}
+                {replaced && "，换掉现在这张，不满意还能换回来"}。
+                {opening &&
                   card.predecessorCardId &&
                   "这一段原来接着上一段的最后画面拍，会改成用这张开头。"}
               </p>
@@ -304,11 +335,27 @@ export function StageActions({
                 alt="刚画好的首帧"
                 className="max-h-40 rounded"
               />
-              <p>
+              <div>
                 画好了，已经
                 {made.start ? "设成这一段的开场画面" : "放进这一段当参考图"}。
-                不满意可以挪一挪再画。
-              </p>
+                不满意可以挪一挪再画，再画要重新报价。
+                {made.last && (
+                  <button
+                    type="button"
+                    className="mt-1 block min-h-9 underline"
+                    onClick={() => {
+                      const { last, start, shot } = made;
+                      onAttach((now) =>
+                        attachStageImage(now, last!, { start, shot })
+                      );
+                      setMade(undefined);
+                      setNotice("换回原来那张了。");
+                    }}
+                  >
+                    换回原来那张
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </>
@@ -324,8 +371,8 @@ export function StageActions({
               {busy === "send"
                 ? `正在画 ${Math.round(progress * 100)}%`
                 : attached
-                  ? "换成现在这版当运镜参考"
-                  : "当运镜参考发给 Muse"}
+                  ? "换成现在这版让 Muse 照着拍"
+                  : "让 Muse 照着这样拍"}
             </button>
             <button
               type="button"

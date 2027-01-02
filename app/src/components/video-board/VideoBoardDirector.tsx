@@ -9,6 +9,7 @@ import { VideoBoardContinuity } from "./VideoBoardContinuity";
 import { ChevronLeft, ChevronRight, Users, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VideoBoardCard } from "@/lib/video-board";
+import { imageLabel } from "@/lib/video-clip-assets";
 import {
   VIDEO_BOARD_MAX_SHOTS,
   axisLabels,
@@ -290,10 +291,7 @@ export function VideoBoardDirector({
                         })
                       }
                     />
-                    <span className="min-w-0 break-all">
-                      {ref.alias}
-                      {ref.purpose ? ` · ${ref.purpose}` : ""}
-                    </span>
+                    <span className="min-w-0 break-all">{imageLabel(ref)}</span>
                   </label>
                 ))}
               </div>

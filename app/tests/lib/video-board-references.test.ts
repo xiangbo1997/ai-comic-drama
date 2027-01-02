@@ -4,7 +4,6 @@ import {
   allocateVideoBoardReference,
   compileVideoBoardPrompt,
   parseVideoBoardMentions,
-  replaceVideoBoardMention,
   VideoBoardReferenceZ,
   type VideoBoardReference,
 } from "@/lib/video-board-references";
@@ -335,69 +334,25 @@ describe("video board media references", () => {
       }).alias
     ).toBe("@使用林秀兰的声音-2");
   });
-  it("replaces only one of five mentions and survives reparse", () => {
-    const changed = replaceVideoBoardMention(
-      prompt,
-      refs,
-      prompt.indexOf("@林秀兰-1围裙"),
-      image("林秀兰", 1, "side")
+  it("有图名时引用就写图名，同一段重名才加编号", () => {
+    const main = allocateVideoBoardReference([], {
+      ...image("王秀莲", 1),
+      title: "王秀莲-常态",
+    });
+    expect(main.alias).toBe("@王秀莲-常态");
+    const again = allocateVideoBoardReference([main], {
+      ...image("王秀莲", 1, "other"),
+      title: "王秀莲-常态",
+    });
+    expect(again.alias).toBe("@王秀莲-常态-2");
+    const { occurrences } = parseVideoBoardMentions(
+      "王秀莲（@王秀莲-常态）看@王秀莲-常态-2",
+      [main, again]
     );
-    expect(changed.prompt).toContain("@林秀兰-2围裙");
-    const parsed = parseVideoBoardMentions(changed.prompt, changed.references);
-    expect(
-      parsed.occurrences.filter((item) => item.referenceId === refs[1].id)
-    ).toHaveLength(4);
-    expect(parsed.unresolved).toEqual([]);
-    expect(
-      compileVideoBoardPrompt(changed.prompt, changed.references).attachments
-    ).toHaveLength(5);
-    expect(changed.prompt.replace("@林秀兰-2围裙", "@林秀兰-1围裙")).toBe(
-      prompt
-    );
-  });
-  it("replaces all occurrences atomically and preserves stable aliases", () => {
-    const changed = replaceVideoBoardMention(
-      prompt,
-      refs,
-      prompt.indexOf("@林秀兰-1"),
-      image("林秀兰", 7, "side"),
-      true
-    );
-    expect(changed.prompt).toBe(prompt);
-    expect(
-      changed.references.find((item) => item.id === refs[1].id)
-    ).toMatchObject({ alias: "@林秀兰-1", mediaId: "side" });
-    expect(
-      parseVideoBoardMentions(
-        changed.prompt,
-        changed.references
-      ).occurrences.filter((item) => item.referenceId === refs[1].id)
-    ).toHaveLength(5);
-  });
-  it("resolves one or all pasted unknown aliases by explicit choice", () => {
-    const source = "@股权转让协议-2。@股权转让协议-2";
-    const one = replaceVideoBoardMention(source, [], 0, refs[3]);
-    expect(one.prompt).toBe("@股权转让协议-1。@股权转让协议-2");
-    expect(
-      parseVideoBoardMentions(one.prompt, one.references).unresolved
-    ).toHaveLength(1);
-    const all = replaceVideoBoardMention(source, [], 0, refs[3], true);
-    expect(all.prompt).toBe(source);
-    expect(
-      parseVideoBoardMentions(all.prompt, all.references).unresolved
-    ).toEqual([]);
-  });
-  it("does not bind another pasted alias when replacing only one unresolved occurrence", () => {
-    const changed = replaceVideoBoardMention(
-      "@林秀兰-1；@林秀兰-2",
-      [],
-      "@林秀兰-1；".length,
-      refs[1]
-    );
-    expect(changed.prompt).toBe("@林秀兰-1；@林秀兰-2");
-    expect(
-      parseVideoBoardMentions(changed.prompt, changed.references).unresolved
-    ).toHaveLength(1);
+    expect(occurrences.map(({ referenceId }) => referenceId)).toEqual([
+      main.id,
+      again.id,
+    ]);
   });
   it("does not truncate a numbered voice alias into an existing base voice alias", () => {
     const parsed = parseVideoBoardMentions("@使用林秀兰的声音-2的声音", [
@@ -405,12 +360,11 @@ describe("video board media references", () => {
     ]);
     expect(parsed.unresolved[0].alias).toBe("@使用林秀兰的声音-2");
   });
-  it("validates shape and refuses replacement away from marker", () => {
+  it("validates shape", () => {
     expect(VideoBoardReferenceZ.parse(refs[0])).toEqual(refs[0]);
     expect(() =>
       VideoBoardReferenceZ.parse({ ...refs[0], alias: "missing-at" })
     ).toThrow();
-    expect(() => replaceVideoBoardMention(prompt, refs, 0, refs[0])).toThrow();
   });
 });
 
