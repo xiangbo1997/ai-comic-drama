@@ -14,7 +14,6 @@ import {
 } from "@/components/ui/dialog";
 import { ASSET_INPUT } from "@/components/assets/asset-api";
 import { WRITING_BUTTON as button } from "@/components/screenplay/writing-api";
-import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import { ASSET_KIND_NAMES, assetsHref } from "@/lib/assets/library";
 import { assetSetVoice, type AssetSetMember } from "@/lib/assets/sets";
 import type { AssetKind } from "@/lib/assets/types";
@@ -27,16 +26,18 @@ import {
   assetSetMemberCandidates,
   type VideoBoardReferenceCandidate,
 } from "@/lib/video-board-references";
+import { EditableName } from "@/components/assets/ImageName";
 import { assetNameKey } from "@/lib/video-board-import-assets";
 import {
   addClipAsset,
   markUnused,
   removeClipAsset,
   swapClipAsset,
-  lookLabel,
+  imageLabel,
+  renameClipAsset,
 } from "@/lib/video-clip-assets";
 import { VideoBoardImage } from "./VideoBoardImage";
-import { boardReferenceImageHref } from "./VideoBoardPrompt";
+import { boardReferenceImageHref } from "./references";
 
 const KINDS = ["character", "location", "prop"] as const;
 /** 这一段用到的人物、场景、道具：看得见、能换、能加，并写明哪几张真的会发给模型。 */
@@ -48,6 +49,7 @@ export function ClipAssets({
   unlisted,
   sentIds,
   limit,
+  shot,
   work,
   episode,
   disabled,
@@ -66,6 +68,8 @@ export function ClipAssets({
   /** 按当前模型真正会发出去的图。算不出来时不写。 */
   sentIds?: Set<string>;
   limit: number;
+  /** 这一段已经按现在的内容拍好了，不再改图名，免得要重拍。 */
+  shot: boolean;
   work?: string;
   episode?: number;
   disabled: boolean;
@@ -228,7 +232,7 @@ export function ClipAssets({
           {uploading ?? uploadError}
         </p>
       )}
-      <ul className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+      <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(16rem,100%),1fr))] gap-3">
         {[...images]
           .sort((a, b) => order(a) - order(b))
           .map((ref) => {
@@ -240,7 +244,9 @@ export function ClipAssets({
             );
             const voice = member && assetSetVoice(member);
             const own = ref.mediaId?.startsWith("upload:");
-            const label = lookLabel(ref.purpose, !!ref.imageLayout);
+            const label = imageLabel(
+              looks.find(({ mediaId }) => mediaId === ref.mediaId) ?? ref
+            );
             return (
               <li
                 key={ref.id}
@@ -259,9 +265,26 @@ export function ClipAssets({
                   </span>
                 )}
                 <div className="min-w-0 flex-1 space-y-1 text-sm">
-                  <p className="font-medium break-words">
-                    {ref.name}
-                    <span className="text-muted-foreground ml-1 text-xs font-normal">
+                  {own && (
+                    <EditableName
+                      name={ref.title ?? ref.name}
+                      disabled={disabled || shot}
+                      onSave={async (name) =>
+                        onChange(renameClipAsset(card, ref.id, name))
+                      }
+                    />
+                  )}
+                  <p
+                    className={
+                      own
+                        ? "text-muted-foreground text-xs"
+                        : "font-medium break-words"
+                    }
+                  >
+                    {!own && ref.name}
+                    <span
+                      className={`text-muted-foreground text-xs font-normal ${own ? "" : "ml-1"}`}
+                    >
                       {own
                         ? "自己传的图"
                         : ref.kind && ASSET_KIND_NAMES[ref.kind]}
@@ -290,7 +313,7 @@ export function ClipAssets({
                       )}
                       {looks.map((item) => (
                         <option key={item.mediaId} value={item.mediaId}>
-                          {lookLabel(item.purpose, !!item.imageLayout)}
+                          {imageLabel(item)}
                         </option>
                       ))}
                     </select>
@@ -511,7 +534,7 @@ export function ClipAssets({
                       type="button"
                       className="border-border hover:border-primary w-full rounded-lg border p-2 text-left text-sm disabled:opacity-50"
                       disabled={held}
-                      aria-label={`用${item.name}，${lookLabel(item.purpose, item.imageLayout === CHARACTER_SHEET_INTENT)}`}
+                      aria-label={`用${imageLabel(item)}`}
                       onClick={() =>
                         change(() =>
                           picking?.swap
@@ -527,12 +550,10 @@ export function ClipAssets({
                         className="bg-muted aspect-square w-full rounded object-contain"
                       />
                       <span className="mt-1 block break-words">
-                        {item.name}
+                        {imageLabel(item)}
                       </span>
                       <span className="text-muted-foreground block text-xs">
-                        {held
-                          ? "已经在这一段里"
-                          : lookLabel(item.purpose, !!item.imageLayout)}
+                        {held && "已经在这一段里"}
                       </span>
                     </button>
                   </li>

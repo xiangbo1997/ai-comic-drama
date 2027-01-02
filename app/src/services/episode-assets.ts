@@ -300,6 +300,7 @@ export async function bindEpisodeAssets(
         revisionId: entry.revisionId,
         variantId: entry.variantId,
         purpose: entry.variant,
+        title: entry.title,
         mediaId: entry.mediaId,
         contentHash: entry.contentHash,
         ...(entry.isSheet && { imageLayout: CHARACTER_SHEET_INTENT }),

@@ -9,6 +9,7 @@ import { VideoBoardContinuity } from "./VideoBoardContinuity";
 import { ChevronLeft, ChevronRight, Users, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VideoBoardCard } from "@/lib/video-board";
+import { imageLabel } from "@/lib/video-clip-assets";
 import {
   VIDEO_BOARD_MAX_SHOTS,
   axisLabels,
@@ -67,11 +68,14 @@ export function VideoBoardDirector({
   card,
   previousCard,
   checks,
+  desk,
   onChange,
 }: {
   card: VideoBoardCard;
   previousCard?: VideoBoardCard;
   checks: ContinuityReview[];
+  /** 从“站位导演台”“拍摄导演台”按钮打开。 */
+  desk?: { name: "blocking" | "camera"; at: number };
   onChange: (direction?: VideoBoardDirection) => void;
 }) {
   const [selected, setSelected] = useState(0);
@@ -114,6 +118,17 @@ export function VideoBoardDirector({
     field.focus({ preventScroll: true });
     field.scrollIntoView({ block: "center" });
   }
+
+  const jump = useRef(jumpTo);
+  useEffect(() => {
+    jump.current = jumpTo;
+  });
+  useEffect(() => {
+    if (desk)
+      jump.current(
+        desk.name === "blocking" ? blockingField.current : cameraField.current
+      );
+  }, [desk]);
 
   function padded(length: number) {
     return Array.from({ length }, (_, i) => shots[i] ?? {});
@@ -290,10 +305,7 @@ export function VideoBoardDirector({
                         })
                       }
                     />
-                    <span className="min-w-0 break-all">
-                      {ref.alias}
-                      {ref.purpose ? ` · ${ref.purpose}` : ""}
-                    </span>
+                    <span className="min-w-0 break-all">{imageLabel(ref)}</span>
                   </label>
                 ))}
               </div>

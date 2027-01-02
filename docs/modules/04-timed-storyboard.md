@@ -74,7 +74,7 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 分镜设置 | 拍法、节奏、每段时长、每集时长、画幅、灯光、运镜、导演说明和附加规则。画风跟着剧本走，这里只显示 |
+| 分镜设置 | 拍法、故事类型、节奏、每段视频最长几秒、每集时长、画幅、灯光、运镜、导演说明和附加规则。画风跟着剧本走，这里只显示。各项怎样影响成片见 [06](06-video-board.md)“分镜设置怎样影响成片” |
 | 重做这一集 | 用文字模型重拆，或按规则重排。先看结果再换 |
 | 一次做多集 | 只在一份分镜有多集时出现 |
 | 历史版本 | 列出每一版，直接点“换回”，或和现在这版比 |
@@ -253,7 +253,7 @@ Agent 用的是同一份分镜和同一套服务。拆分镜、改镜头沿用�
 
 | 接口 | 方法 | 说明 |
 | --- | --- | --- |
-| `/api/timed-storyboard` | GET | 读取当前版、指定版本、作品和各集进度（`works`）、工作区列表、版本列表、导演回执、批次、下载（`download`） |
+| `/api/timed-storyboard` | GET | 读取当前版、指定版本、作品和各集进度（`works`）、工作区列表、版本列表、导演回执、批次、下载（`download`）。读工作区时附 `videoLimit`，是现在的视频模型名和一次最多几秒 |
 | `/api/timed-storyboard` | POST | `save`、`zip`、`direct`、`direct-batch`、`control-batch`、`prepare-screenplay`、`prepare-video-board` |
 | `/api/timed-storyboard/sources` | GET | 可导入的剧本和项目来源 |
 | `/api/projects/[id]/storyboard-import` | GET POST | 把分镜写入项目镜头，读取提示词预览 |

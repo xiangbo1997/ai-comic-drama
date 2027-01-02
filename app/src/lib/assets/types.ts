@@ -44,6 +44,8 @@ export interface AssetPlanRequest {
 }
 export interface AssetMediaSnapshot {
   id: string;
+  /** 作者起的名字。空着时用 assetImageName 自动起。 */
+  name?: string;
   variantId: string;
   contentHash: string;
   width: number;

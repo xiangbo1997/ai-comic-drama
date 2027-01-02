@@ -34,6 +34,8 @@ export interface AssetSetMember {
   images: Array<{
     variantId: string;
     variantName: string;
+    /** 素材库里这张图的名字，“王秀莲-常态”。 */
+    title?: string;
     mediaId: string;
     contentHash: string;
     imageLayout?: "character-sheet";

@@ -16,7 +16,7 @@ it("新拍摄单元不混入镜号和毫秒，不改对白和来源", () => {
   expect(unit.duration).toBeLessThanOrEqual(10);
   expect(unit.prompt.length).toBeLessThanOrEqual(400);
 });
-it("断点上不能把不同机位拼成一条，超长镜也不能静默截短", () => {
+it("不同机位连着拍成一条，换地点就分开，超长镜不静默截短", () => {
   const { cards } = pilot();
   const card = cards[0];
   card.title = "病房";
@@ -25,8 +25,12 @@ it("断点上不能把不同机位拼成一条，超长镜也不能静默截短"
     position: "另一侧",
   });
   card.shotSources!.push(cards[1].shotSources![0]);
-  expect(museTaskCards(card, false, true)).toHaveLength(2);
-  card.direction!.shots[0].seconds = 11;
+  expect(museTaskCards(card, false, true)).toHaveLength(1);
+  expect(museTaskCards(card, true, true)).toHaveLength(2);
+  const moved = structuredClone(card);
+  moved.direction!.shots[1].stateBefore!.resetReason = "换到走廊";
+  expect(museTaskCards(moved, false, true)).toHaveLength(2);
+  card.direction!.shots[0].seconds = 13;
   expect(() => museTaskCards(card, false, true)).toThrow(/拆分/);
 });
 it("为起画图保留首槽，普通图片顺序、对白与冻结复算一致", async () => {

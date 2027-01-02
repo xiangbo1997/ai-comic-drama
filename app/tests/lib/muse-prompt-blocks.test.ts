@@ -9,8 +9,12 @@ import {
   compileMuseTaskPrompt,
   handsOnly,
   museTaskCards,
+  museUnitMaxSeconds,
+  museUnitPromptLimit,
   planMuseGeneration,
 } from "@/lib/muse-task-planner";
+import { takeSubtitleCues } from "@/lib/director-edit";
+import { cueSubtitleWindows } from "@/lib/subtitle-segments";
 import { emptyTimedDocument } from "@/lib/timed-storyboard";
 import {
   emptyVideoBoardDocument,
@@ -24,8 +28,13 @@ import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
 import { compileStartFrame } from "@/services/director-first-frame";
 import { episodeVideoCards } from "@/services/creation-episode-direction";
 
-function units(edit?: (card: VideoBoardCard) => void, staged = true) {
-  const episode = dumplingEpisode();
+/** 默认逐镜拆开看单镜写法，independent 为假时按一场戏连续拍。 */
+function units(
+  edit?: (card: VideoBoardCard) => void,
+  staged = true,
+  independent = true,
+  episode = dumplingEpisode()
+) {
   const [raw] = episodeVideoCards(
     { ...emptyTimedDocument, boards: [episode] },
     emptyVideoBoardDocument().defaults,
@@ -46,7 +55,7 @@ function units(edit?: (card: VideoBoardCard) => void, staged = true) {
     ]
   );
   edit?.(card);
-  return museTaskCards(card, false, true);
+  return museTaskCards(card, independent, true);
 }
 
 describe("Muse 提示词第五版", () => {
@@ -171,5 +180,100 @@ describe("Muse 提示词第五版", () => {
         "人物造型、服装和房间布局前后一致。声音只有对白和现场声，没有配乐和字幕。动作做完后自然停住。",
       ].join("\n")
     );
+  });
+
+  it("同一场戏的五镜放进一条，布景写一次，每句台词只出现一次", () => {
+    const cards = units(undefined, true, false);
+    expect(cards).toHaveLength(1);
+    const [card] = cards;
+    const text = card.prompt;
+    expect(card.direction!.shots).toHaveLength(5);
+    expect(text).toContain("共 5 镜，是同一场戏");
+    for (let i = 1; i <= 5; i++) expect(text).toContain("镜头 " + i + "（约 ");
+    expect(text.split("深棕老木八仙桌")).toHaveLength(2);
+    expect(text.split("今儿这饺子，是我亲手包的。")).toHaveLength(2);
+    expect(text.split("（@王秀莲-常态）")).toHaveLength(2);
+    expect(text).toContain("只拍到王秀莲的右手，不拍脸");
+    expect(text).toContain("切镜后人物左右和位置不变");
+    const sent = compileVideoBoardCardPrompt(card, "muse2api");
+    expect(sent.unresolved).toEqual([]);
+    expect(museUnitPromptLimit(card)).toBe(1800);
+    expect(sent.submissionPrompt.length).toBeLessThanOrEqual(1800);
+    expect(museUnitMaxSeconds(card)).toBe(30);
+    // 保存后重新核对，仍是同一条、同一段文字。
+    const saved = JSON.parse(JSON.stringify(card)) as VideoBoardCard;
+    expect(planMuseGeneration(saved)).toEqual(card.generationPlan);
+    expect(compileVideoBoardCardPrompt(saved, "muse2api")).toEqual(sent);
+  });
+
+  it("换连戏段、第三个人开口时分开，旧计划仍按原来的分法", () => {
+    const split = (edit: (card: VideoBoardCard) => void) =>
+      units(edit, true, false).map((c) => c.direction!.shots.length);
+    expect(
+      split((card) => {
+        card.direction!.shots[2].stateBefore!.resetReason = "换到院子";
+      })
+    ).toEqual([2, 3]);
+    expect(
+      split((card) => {
+        const shots = card.direction!.shots;
+        const line = shots[3].continuityPlan!.dialogueLines![0];
+        ["c1", "c2"].forEach((speakerId, i) => {
+          const plan = shots[i + 1].continuityPlan!;
+          plan.dialogue = "嗯。";
+          plan.dialogueLines = [
+            { ...line, id: "x" + i, speakerId, text: "嗯。" },
+          ];
+        });
+      }).length
+    ).toBe(2);
+    const [card] = units(undefined, true, false);
+    const old = {
+      ...card,
+      generationPlan: { ...card.generationPlan!, promptVersion: 4 as const },
+    };
+    expect(planMuseGeneration(old)!.tasks.length).toBe(5);
+  });
+
+  it("开场画面只用第一镜的参考图", () => {
+    const [card] = units(undefined, true, false);
+    const config = {
+      provider: "test",
+      model: "test",
+      protocol: "openai",
+      apiKey: "test",
+      baseUrl: "https://example.com",
+    } as never;
+    const frame = compileStartFrame(card, card.references, config);
+    const names = frame.references.map(
+      (r) => card.references.find((x) => x.mediaId === r.mediaId)!.id
+    );
+    expect(names.sort()).toEqual(
+      [...card.direction!.shots[0].referenceIds!].sort()
+    );
+    expect(names.length).toBeLessThan(card.references.length);
+  });
+
+  it("字幕按每句台词落在哪一镜出现，改过字幕就不再用", () => {
+    const [card] = units(undefined, true, false);
+    const subtitleCues = takeSubtitleCues(card)!;
+    const shots = card.direction!.shots;
+    const before = shots.slice(0, 3).reduce((t, s) => t + s.seconds! * 1000, 0);
+    expect(subtitleCues).toHaveLength(2);
+    expect(subtitleCues[0].startMs).toBeGreaterThanOrEqual(before);
+    const clip = { subtitleCues, startMs: 1000, endMs: 18000, speed: 1 };
+    const text = subtitleCues.map((c) => c.text).join("");
+    const windows = cueSubtitleWindows(text, clip)!;
+    expect(windows[0].start).toBeCloseTo(
+      (subtitleCues[0].startMs - 1000) / 1000
+    );
+    expect(windows.every((w, i) => !i || w.start >= windows[i - 1].end)).toBe(
+      true
+    );
+    expect(cueSubtitleWindows("改过的字幕", clip)).toBeUndefined();
+    expect(
+      cueSubtitleWindows(text, { ...clip, audioUrl: "/voice.mp3" })
+    ).toBeUndefined();
+    expect(takeSubtitleCues(units()[3])).toBeUndefined();
   });
 });

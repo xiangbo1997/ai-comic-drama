@@ -112,7 +112,11 @@ export function createVideoBoardCardPreflight(
         card.generationPlan = planMuseGeneration(card);
         if (card.generationPlan?.tasks.length !== 1)
           throw Error("需要重新核对分段。");
-        card.prompt = compileMuseTaskPrompt(card, card.generationPlan.tasks[0]);
+        if (!card.promptEdited)
+          card.prompt = compileMuseTaskPrompt(
+            card,
+            card.generationPlan.tasks[0]
+          );
       }
       compiled = compileVideoBoardCardPrompt(card, config.protocol);
       input.references =
@@ -244,7 +248,7 @@ export function createVideoBoardCardPreflight(
         seconds < 4 ||
         compiled.submissionPrompt.length > museUnitPromptLimit(card)
       ) {
-        input.capabilityIssue = `这一条需要 4–${museUnitMaxSeconds(card)} 秒，执行稿不超过 ${museUnitPromptLimit(card)} 字。`;
+        input.capabilityIssue = `这一段要在 4 到 ${museUnitMaxSeconds(card)} 秒之间，文字不超过 ${museUnitPromptLimit(card)} 字。`;
         return { input, prepared: null };
       }
       if (!card.startImageReferenceId && !card.predecessorCardId) {

@@ -20,7 +20,6 @@ import {
   type FramePlan,
 } from "./director-first-frame";
 import { createDirectorRun } from "./director-run-store";
-import { museUnitPromptLimit } from "@/lib/muse-task-planner";
 import { requeuePilot } from "./muse-pilot-recovery";
 import {
   compilePilotExecution,
@@ -69,6 +68,7 @@ import {
   requireVideoBoardCardPreflight,
 } from "./video-board-card-preflight";
 import { unknownResultNotice } from "@/lib/billing";
+import { museUnitPromptLimit } from "@/lib/muse-task-planner";
 import { museAccountBlocked } from "@/lib/muse2api-settings";
 import { WritingHttpError } from "@/services/screenplay/errors";
 import {

@@ -1050,7 +1050,12 @@ export function museTaskCards(
 export function museExecutionIssue(
   card: Pick<
     VideoBoardCard,
-    "direction" | "shotSources" | "duration" | "muse" | "generationPlan"
+    | "direction"
+    | "shotSources"
+    | "duration"
+    | "muse"
+    | "generationPlan"
+    | "promptEdited"
   >,
   refs: VideoBoardCard["references"]
 ) {
@@ -1119,7 +1124,8 @@ export function museExecutionIssue(
         )
           return prefix + name + " 身份或服装图版本不符。";
     }
-    for (const r of used) {
+    // 作者在句子里点名要的图，不再按原来的出镜名单拦下。
+    for (const r of card.promptEdited ? [] : used) {
       if (
         r.kind === "character" &&
         !p.visible.some(
@@ -1161,11 +1167,15 @@ export function museExecutionIssue(
 }
 
 export const MUSE_UNIT_PROMPT_MAX = 400;
-/** 第五版写全布景、站位和声音，放宽到 600 字，同一条里每多一镜加 300 字。 */
-export const museUnitPromptLimit = (card: VideoBoardCard) =>
-  blockPrompt(card)
-    ? 600 + 300 * Math.max(0, (card.direction?.shots.length ?? 1) - 1)
-    : MUSE_UNIT_PROMPT_MAX;
+/** 作者自己改的字照发，只挡明显写多了的。第五版写全布景、站位和声音，放宽到 600 字，同一条里每多一镜加 300 字。 */
+export const museUnitPromptLimit = (
+  card: Pick<VideoBoardCard, "direction" | "generationPlan" | "promptEdited">
+) =>
+  card.promptEdited
+    ? 3000
+    : blockPrompt(card)
+      ? 600 + 300 * Math.max(0, (card.direction?.shots.length ?? 1) - 1)
+      : MUSE_UNIT_PROMPT_MAX;
 /** 拍摄单元一次最长几秒。几镜一条时由分镜设置决定，只受模型上限约束。 */
 export const museUnitMaxSeconds = (
   card: Pick<VideoBoardCard, "direction" | "generationPlan">

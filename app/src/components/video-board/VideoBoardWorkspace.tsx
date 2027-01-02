@@ -12,8 +12,21 @@ import {
 } from "@/lib/muse-voice-samples";
 
 import { VideoBoardImage } from "./VideoBoardImage";
-import { linkClipAssets, lookLabel } from "@/lib/video-clip-assets";
-import { studioTool, VideoStudio, type StudioTool } from "./VideoStudio";
+import { uploadImageName } from "@/lib/assets/image-name";
+import { clipText, writeClipText } from "@/lib/clip-prompt";
+import {
+  addClipAsset,
+  directClip,
+  imageLabel,
+  linkClipAssets,
+  syncImageNames,
+} from "@/lib/video-clip-assets";
+import {
+  studioTool,
+  VideoStudio,
+  type Desk,
+  type StudioTool,
+} from "./VideoStudio";
 
 import { videoPageHref } from "@/lib/video-page";
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
@@ -35,7 +48,10 @@ import {
   videoBoardInputCheck,
   VIDEO_BOARD_MAX_IMAGES,
 } from "@/lib/video-board-generation";
-import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
+import {
+  CHARACTER_SHEET_INTENT,
+  CHARACTER_SHEET_LABEL,
+} from "@/lib/assets/character-sheet";
 import { VideoBoardVoice } from "./VideoBoardVoice";
 import { VideoQualityPanel } from "./VideoQualityPanel";
 import {
@@ -58,16 +74,8 @@ import type {
   VideoBoardDocument,
   VideoBoardWorkspace as Workspace,
 } from "@/lib/video-board";
-import {
-  parseVideoBoardMentions,
-  allocateVideoBoardReference,
-} from "@/lib/video-board-references";
-import {
-  VideoBoardPrompt,
-  mentionLabel,
-  referenceLabels,
-  boardReferenceImageHref,
-} from "./VideoBoardPrompt";
+import { parseVideoBoardMentions } from "@/lib/video-board-references";
+import { referenceLabels, boardReferenceImageHref } from "./references";
 
 type Result = {
   cost?: number;
@@ -346,7 +354,7 @@ export function VideoBoardWorkspace({
         cardId: card.id,
         original: card.prompt,
         direction: operation.direction,
-        candidate: result.prompt,
+        candidate: clipText(result.prompt).text,
       });
       setOptimizing(null);
       setOptimizationOperation(null);
@@ -365,6 +373,7 @@ export function VideoBoardWorkspace({
     !!document &&
     JSON.stringify(document) !== JSON.stringify(board.document);
   const unknownKey = "video-board-unverified/" + projectId;
+  const shotCards = useRef<Set<string>>(undefined);
   const unverified = useRef<Record<string, string>>({});
   const refreshGroups = useCallback(async () => {
     const data = await api<{ groups: Group[] }>(endpoint + "/generate").catch(
@@ -379,6 +388,9 @@ export function VideoBoardWorkspace({
     if (mounted.current) {
       setTaskError("");
       setGroups(data.groups ?? []);
+      shotCards.current = new Set(
+        (data.groups ?? []).map(({ cardId }) => cardId)
+      );
       // 按提交操作核对，旧候选或无关卡片的版本号不能代替这一次请求的回执。
       for (const g of data.groups ?? [])
         if (g.operationId && unverified.current[g.cardId] === g.operationId)
@@ -556,6 +568,10 @@ export function VideoBoardWorkspace({
           card.id === id ? { ...card, ...patch } : card
         ),
       });
+  }
+  function patchDirection(id: string, direction: VideoBoardCard["direction"]) {
+    const card = documentRef.current?.cards.find((item) => item.id === id);
+    if (card) patchCard(id, directClip(card, direction));
   }
   function addCard() {
     if (!document) return;
@@ -804,7 +820,7 @@ export function VideoBoardWorkspace({
       boardRef.current = next;
       setBoard(next);
       const current = documentRef.current;
-      const { added, cards } = linkClipAssets(
+      const linked = linkClipAssets(
         current?.cards ?? [],
         [
           ...(next.episodeSource?.warnings ?? []),
@@ -812,7 +828,17 @@ export function VideoBoardWorkspace({
         ],
         next.assets
       );
-      if (current && added) update({ ...current, cards });
+      const { added } = linked;
+      // 拍过的片段不改名字，还没读到拍摄记录时也不改。
+      const cards = shotCards.current
+        ? syncImageNames(
+            linked.cards,
+            assetSetMemberCandidates(next.assets),
+            shotCards.current
+          )
+        : linked.cards;
+      if (current && cards.some((card, index) => card !== current.cards[index]))
+        update({ ...current, cards });
       setRefreshStatus(
         added ? `刚做好的图已经放进片段，一共 ${added} 处。` : ""
       );
@@ -1001,17 +1027,31 @@ export function VideoBoardWorkspace({
     uploadingCards.current.add(card.id);
     const messages: string[] = [];
     setUploadErrors((previous) => ({ ...previous, [card.id]: "" }));
-    for (const file of Array.from(files)) {
+    const list = Array.from(files);
+    const number = (documentRef.current?.cards ?? []).findIndex(
+      ({ id }) => id === card.id
+    );
+    for (const [done, file] of list.entries()) {
       setUploads((previous) => ({
         ...previous,
         [card.id]: {
-          message: imageLayout ? "正在上传人物拼图…" : `正在上传 ${file.name}…`,
+          message: imageLayout
+            ? "正在上传人物拼图…"
+            : `正在上传第 ${done + 1} 张…`,
           imageLayout,
         },
       }));
       try {
         const body = new FormData();
         body.set("file", file);
+        // 相机和截图自动起的文件名看不懂，按第几段起名。
+        body.set(
+          "name",
+          uploadImageName(
+            file.name.replace(` · ${CHARACTER_SHEET_LABEL}`, ""),
+            `第 ${number + 1} 段参考图`
+          )
+        );
         if (imageLayout) body.set("imageLayout", imageLayout);
         const response = await fetch(`${endpoint}/media`, {
           method: "POST",
@@ -1024,30 +1064,25 @@ export function VideoBoardWorkspace({
         );
         if (current) {
           const { id: _id, alias: _alias, ...candidate } = result.reference;
-          const reference = allocateVideoBoardReference(current.references, {
-            ...candidate,
-            manual: true,
-          });
-          patchCard(card.id, {
-            references: current.references.some(
-              (item) => item.id === reference.id
-            )
-              ? current.references
-              : [...current.references, reference],
-          });
+          const next = addClipAsset(current, candidate);
+          patchCard(card.id, next);
+          messages.push(
+            `“${next.references.at(-1)?.alias.slice(1) ?? candidate.name}”放进来了。`
+          );
         }
-        messages.push(`${file.name}：上传成功`);
       } catch (cause) {
-        messages.push(`${file.name}：${(cause as Error).message}`);
+        messages.push(
+          `${list.length > 1 ? `第 ${done + 1} 张` : "图"}没传上：${(cause as Error).message}`
+        );
         setUploadErrors((previous) => ({
           ...previous,
-          [card.id]: messages.join("；"),
+          [card.id]: messages.join(" "),
         }));
       }
     }
     uploadingCards.current.delete(card.id);
     setUploads((previous) => ({ ...previous, [card.id]: undefined }));
-    setNotice(messages.join("；"));
+    setNotice(messages.join(" "));
   }
   /** 先露出来再滚过去，它可能收在折叠区里。 */
   function reveal(id: string) {
@@ -1103,7 +1138,6 @@ export function VideoBoardWorkspace({
     chosen: {},
     projectId,
   };
-  const catalog = assetSetMemberCandidates(board.assets);
   const importButton = (
     <label className="bg-secondary block cursor-pointer rounded px-3 py-2 text-center text-sm">
       {importing ? "正在读取分镜文件…" : "导入分镜文件"}
@@ -1341,7 +1375,7 @@ export function VideoBoardWorkspace({
       <BlockingPreviewPanel
         cards={document.cards}
         onChangeShot={(cardId, _shotIndex, direction) =>
-          patchCard(cardId, { direction })
+          patchDirection(cardId, direction)
         }
       />
     </>
@@ -1393,7 +1427,7 @@ export function VideoBoardWorkspace({
       )}
     </>
   );
-  const cardParts = (card: VideoBoardCard, index: number) => {
+  const cardParts = (card: VideoBoardCard, index: number, desk?: Desk) => {
     const input = cardInput(card, document.defaults.videoConfigId);
     const checks = reviews.filter((r) => r.cardId === card.id);
     const gate = gates.get(card.id);
@@ -1410,10 +1444,6 @@ export function VideoBoardWorkspace({
     const unknown =
       generationUnknown.includes(card.id) ||
       history.some((group) => group.status === "UNKNOWN");
-    const unresolved = parseVideoBoardMentions(
-      card.prompt,
-      card.references
-    ).unresolved;
     return {
       input,
       gate,
@@ -1473,6 +1503,7 @@ export function VideoBoardWorkspace({
       director: (
         <>
           <VideoBoardDirector
+            desk={desk}
             checks={checks}
             previousCard={
               card.predecessorCardId
@@ -1480,20 +1511,8 @@ export function VideoBoardWorkspace({
                 : document.cards[index - 1]
             }
             card={card}
-            onChange={(direction) => patchCard(card.id, { direction })}
-          />
-        </>
-      ),
-      prompt: (
-        <>
-          <VideoBoardPrompt
-            projectId={projectId}
-            usage={input.usage}
-            prompt={card.prompt}
-            references={card.references}
-            candidates={catalog}
-            onChange={(prompt, references) =>
-              patchCard(card.id, { prompt, references })
+            onChange={(direction) =>
+              patchCard(card.id, directClip(card, direction))
             }
           />
         </>
@@ -1537,11 +1556,6 @@ export function VideoBoardWorkspace({
           {card.references.some((reference) => reference.type === "voice") && (
             <p className="text-muted-foreground text-sm">
               选好的声音不会直接发给视频模型。想让同一个人每段声音一样，用“更多”里的“声音样本”，或者剪辑时再配音。
-            </p>
-          )}
-          {!!unresolved.length && (
-            <p className="text-primary text-sm">
-              有 {unresolved.length} 处 @ 还没选图，点“改一改”选好才能拍。
             </p>
           )}
           {unknown && (
@@ -1678,7 +1692,7 @@ export function VideoBoardWorkspace({
                 <div>
                   <h3 className="mb-2 text-sm">原来的</h3>
                   <pre className="bg-background max-h-96 overflow-auto rounded p-3 text-sm break-words whitespace-pre-wrap">
-                    {structure.original}
+                    {clipText(structure.original).text}
                   </pre>
                 </div>
                 <label className="text-sm">
@@ -1709,7 +1723,10 @@ export function VideoBoardWorkspace({
                       setError("原文刚才又改了，请重新改写。");
                       return;
                     }
-                    patchCard(card.id, { prompt: structure.candidate });
+                    patchCard(
+                      card.id,
+                      writeClipText(card, { text: structure.candidate })
+                    );
                     setStructure(null);
                   }}
                 >
@@ -1751,7 +1768,7 @@ export function VideoBoardWorkspace({
                     )
                     .map((reference) => (
                       <option key={reference.id} value={reference.id}>
-                        {mentionLabel(reference.alias)}
+                        {imageLabel(reference)}
                       </option>
                     ))}
                 </select>
@@ -1994,8 +2011,8 @@ export function VideoBoardWorkspace({
       active={activeCard}
       onActivate={setFocus}
       hasModel={configs.length > 0}
-      describe={(card: VideoBoardCard) =>
-        cardParts(card, document.cards.indexOf(card))
+      describe={(card: VideoBoardCard, desk?: Desk) =>
+        cardParts(card, document.cards.indexOf(card), desk)
       }
       saving={
         saving
@@ -2320,7 +2337,7 @@ function RequestPreview({
             <span className="min-w-0 break-words">
               图 {reference.slot}，{reference.name}
               <span className="text-muted-foreground block">
-                {lookLabel(reference.purpose, !!reference.imageLayout)}
+                {reference.title ?? reference.purpose}
                 {reference.inputRole === "first-frame" && "，当开场画面"}
               </span>
             </span>

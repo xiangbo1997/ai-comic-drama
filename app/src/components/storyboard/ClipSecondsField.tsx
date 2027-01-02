@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { WRITING_INPUT as input } from "@/components/screenplay/writing-api";
 import {
   CLIP_LIMIT_LABEL,
@@ -20,24 +21,28 @@ export function ClipSecondsField({
   disabled?: boolean;
   onChange: (seconds: number) => void;
 }) {
+  const help = useId();
   return (
-    <label>
-      {CLIP_LIMIT_LABEL}
-      <select
-        className={input}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(Number(event.target.value))}
-      >
-        {clipLimitChoices(value, limit).map(({ seconds, text }) => (
-          <option key={seconds} value={seconds}>
-            {text}
-          </option>
-        ))}
-      </select>
-      <span className="text-muted-foreground mt-1 block text-xs">
+    <div>
+      <label>
+        {CLIP_LIMIT_LABEL}
+        <select
+          aria-describedby={help}
+          className={input}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(Number(event.target.value))}
+        >
+          {clipLimitChoices(value, limit).map(({ seconds, text }) => (
+            <option key={seconds} value={seconds}>
+              {text}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p id={help} className="text-muted-foreground mt-1 text-xs">
         {clipLimitHelp(value, limit)}
-      </span>
-    </label>
+      </p>
+    </div>
   );
 }

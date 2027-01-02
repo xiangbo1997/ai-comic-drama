@@ -81,7 +81,7 @@ export async function prepareEpisode(input: Context): Promise<CreationReceipt> {
               ? 15
               : clipWithin(
                   await readVideoClipLimit(userId),
-                  request.projectLimit
+                  request.projectLimit ?? doc?.options.clipSec
                 ),
           progress: (activity) => progress(activity, "storyboard"),
         }

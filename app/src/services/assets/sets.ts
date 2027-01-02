@@ -11,6 +11,7 @@ import {
   lockAsset,
   snapshotInclude,
 } from "./store";
+import { assetImageName } from "@/lib/assets/image-name";
 import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 
 function view(row: LibraryAssetSet): AssetSet {
@@ -98,6 +99,12 @@ export async function saveProjectAssetSet(
                 {
                   variantId: variant.id,
                   variantName: variant.name,
+                  title: assetImageName(
+                    { kind, name },
+                    revision.variants,
+                    variant,
+                    image
+                  ),
                   mediaId: image.id,
                   contentHash: image.contentHash,
                   ...(kind === "character" &&

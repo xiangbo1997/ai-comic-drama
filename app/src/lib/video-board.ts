@@ -77,6 +77,8 @@ export const videoBoardCardSchema = z
     muse: museBoardSchema.optional(),
     // 由导演卡和复杂度评估派生。它是可重算的编排信息，不覆盖原始分镜。
     generationPlan: museGenerationPlanSchema.optional(),
+    // 作者直接改过编排写的文字，拍的时候照作者的字。
+    promptEdited: z.literal(true).optional(),
     taskOrigin: z
       .object({
         cardId: id,

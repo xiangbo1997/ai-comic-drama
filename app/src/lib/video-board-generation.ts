@@ -36,6 +36,7 @@ export function videoBoardInputCheck(
     | "predecessorCardId"
     | "direction"
     | "generationPlan"
+    | "promptEdited"
     | "shotSources"
   > & { references?: VideoBoardReference[] },
   compiled: { attachments: VideoBoardReference[]; submissionPrompt?: string },

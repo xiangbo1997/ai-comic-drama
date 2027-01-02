@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
-  editWords,
   openMore,
   saveByHand,
   saveChanges,
+  expectWords,
 } from "./video-studio-page";
 import {
   emptyTimedDocument,
@@ -107,9 +107,11 @@ for (const width of [375, 1440]) {
     }
     await used.getByRole("button", { name: "这一段不用怀表" }).click();
     await expect(used).toContainText("这一段不用：怀表");
-    await editWords(page);
-    await page.getByRole("button", { name: /在正文插入场景引用/ }).click();
-    await expect(page.getByLabel("这一段的文字")).toHaveValue(/@旧戏院-1/);
+    const words = page.getByRole("textbox", { name: "这一段的文字" });
+    await words.press("End");
+    await words.pressSequentially("@旧戏");
+    await picker.getByRole("button", { name: "旧戏院，主图" }).click();
+    await expectWords(page, /@旧戏院-1/);
     await saveChanges(page);
     await expect.poll(() => state().version).toBe(2);
     expect(state().saved.cards[0].references).toEqual([]);

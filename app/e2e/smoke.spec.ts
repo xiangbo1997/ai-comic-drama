@@ -143,7 +143,6 @@ test("视频生成和剪辑各自创建作品", async ({ page }) => {
 
   await page.goto("/video-edit");
   await expect(page.getByText("单独片段")).toHaveCount(0);
-  await fillWhenReady(page, "剪辑时间线名称", "剪辑试片", "创建剪辑时间线");
-  await page.getByRole("button", { name: "创建剪辑时间线" }).click();
+  await page.getByRole("button", { name: "传视频来剪" }).click();
   await expect(page).toHaveURL(/\/video-edit\//);
 });

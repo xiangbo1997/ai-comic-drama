@@ -19,6 +19,7 @@ import { LOOK_CHOICES, type LookKind } from "@/lib/assets/looks";
 import type { AssetSnapshot, AssetVariantSnapshot } from "@/lib/assets/types";
 import { ASSET_INPUT, assetRequest, textField } from "./asset-api";
 import { DrawButton } from "./DrawButton";
+import { ImageName } from "./ImageName";
 
 const MAKE = "/api/assets/episode-make";
 const TITLES = {
@@ -298,7 +299,16 @@ function Look({
       </div>
       <div className="space-y-3 p-4">
         <div>
-          <h3 className="font-semibold break-words">{look.name}</h3>
+          {shown ? (
+            <ImageName
+              asset={asset}
+              look={look}
+              image={shown}
+              onChanged={onChanged}
+            />
+          ) : (
+            <h3 className="font-semibold break-words">{look.name}</h3>
+          )}
           {detail && detail !== look.name && (
             <p className="text-muted-foreground mt-1 line-clamp-3 text-sm break-words">
               {detail}
