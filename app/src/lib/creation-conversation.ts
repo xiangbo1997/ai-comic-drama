@@ -665,6 +665,7 @@ const continueActions: readonly AgentWritingRequest["action"][] = [
 export const continuesWriting = (request: AgentWritingRequest) =>
   continueActions.includes(request.action);
 
+export const READTHROUGH_RETRY = "画面和声音";
 /** 按钮旁说明这次“继续”具体做什么、用几次文字调用。 */
 export function writingNextStep(
   notice: AgentWritingNotice,
@@ -699,8 +700,8 @@ export function writingNextStep(
   if (notice.continueStage) return step("写" + notice.continueStage);
   if (notice.draftRepair)
     return step(notice.draftRepair + "，再自动复审", "各用 1 次文字调用");
-  if (notice.retryReview === "独立读演")
-    return step("重试没完成的读演", "按实际路数计费");
+  if (notice.retryReview === READTHROUGH_RETRY)
+    return step("补上没做成的检查，再往下写", "最多用 4 次文字调用");
   if (notice.retryReview)
     return step("重新审核" + notice.retryReview, "用 1 次文字调用");
   if (request.jobId && !request.reviewId)

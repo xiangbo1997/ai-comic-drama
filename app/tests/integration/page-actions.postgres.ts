@@ -188,14 +188,22 @@ it("下载给链接，没检查过的不能定稿，检查会排一个任务", a
   const check = await say("帮我检查一遍剧本", "check_script");
   const draft = await state();
   expect(draft.activeJob?.id).toBe(check.writingJobId);
-  // 写作途中不改故事，说清先暂停。
-  const busy = await say(
-    "书名改成新表",
-    "edit_story",
-    { title: "新表" },
-    "failed"
+  // A-203 写作途中说要改，自动停下、改完、接着写，不要作者先说暂停。
+  const busy = await say("书名改成新表", "edit_story", { title: "新表" });
+  expect(busy.text).not.toContain("先说");
+  const edited = await state();
+  expect(edited.title).toBe("新表");
+  expect(edited.activeJob).not.toBeNull();
+  // 停的是单独检查，只重做检查，不顺带写整部。
+  expect(edited.activeJob).toMatchObject({
+    action: draft.activeJob!.action,
+    artifactKind: "script",
+  });
+  expect(edited.activeJob!.auto).toBeFalsy();
+  expect(edited.activeJob!.id).not.toBe(draft.activeJob!.id);
+  expect(edited.jobs.find((j) => j.id === draft.activeJob!.id)?.status).toBe(
+    "CANCELLED"
   );
-  expect(busy.text).toContain("暂停");
 });
 
 it("分镜页的设置、锁镜、检查、退回和下载，Agent 用的是同一份分镜", async () => {

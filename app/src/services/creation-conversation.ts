@@ -149,14 +149,29 @@ import { listVideoBoardGenerations } from "./video-board-generation";
 import { directEpisodeVideo } from "./creation-episode-video";
 import { plainTitle } from "@/lib/screenplay/research";
 import { chooseStory } from "./creation-story-choice";
+import {
+  confirmResizeMessage,
+  episodePlan,
+  episodeResize,
+  resizedRequirements,
+  unsavedPlan,
+  type EpisodeResize,
+} from "@/lib/creation-resize";
 import { unwantedNames, withoutRejectedNames } from "./rejected-names";
+import { renameWritingNames } from "./screenplay/rename";
 import {
   freshNames,
   rejectedNameRule,
+  askedSwaps,
+  nameRules,
+  nameSwaps,
   swapNames,
+  unwantedInWork,
+  type NameSwap,
 } from "@/lib/screenplay/rejected-names";
 import { timedDocumentSchema } from "@/lib/timed-storyboard";
 import { z } from "zod";
+import { parseLooseJSON } from "@/lib/json-repair";
 import {
   applyEpisodeTiming,
   episodeTiming,
@@ -260,6 +275,7 @@ import {
   reextractSeriesMessage,
   seriesConfirmation,
   isScreenplayProgressQuestion,
+  READTHROUGH_RETRY,
   screenplayProgressReceipt,
   screenplayAuthorAction,
   type CreationConversation,
@@ -345,6 +361,9 @@ import {
   findRecheckedScript,
   findRecheckedReview,
   recoverWritingReview,
+  resizeNeedsConsent,
+  resizeWritingWorkspace,
+  resumeWritingWorkspace,
   acceptWritingScript,
   computeWritingDependencies,
   editWritingArtifact,
@@ -404,6 +423,8 @@ type TurnInput = {
 type TurnOutput = {
   turnGoal?: TurnGoal;
   segment?: LoopSegment;
+  /** 本轮已经换过名字。分段接续时保留说明，写作也要接着走。 */
+  renamed?: { text?: string; interrupted: boolean };
   writingResult?: DirectorToolReceipt;
   outcome?: "discussion" | "needs_author" | "blocked" | "queued" | "done";
   displayedRevisionId?: string;
@@ -1469,6 +1490,10 @@ async function answerWithoutActions(
     sources: NonNullable<CreationBrief["storySources"]>;
   }
 ): Promise<CreationReceipt> {
+  const resize =
+    run && writingCanvas(run)
+      ? episodeResize(input.message, run.brief.episodeCount)
+      : undefined;
   // 这条提示只撤销执行预期，永远不能用来授予工具权限。
   function readonlyReceipt(receipt: CreationReceipt): CreationReceipt {
     const signal = receipt.text.startsWith("【请求执行】");
@@ -1491,7 +1516,11 @@ async function answerWithoutActions(
       text:
         "这次还没有开始写。" +
         reason +
-        "，未能确认执行授权。请点“重试”。\n" +
+        "，没能确认要不要动手。" +
+        (resize
+          ? `现在后台写的和审的还是原来的 ${run!.brief.episodeCount} 集版，${resize.count} 集的要求没有生效。点“重试”就会改成 ${resize.count} 集。`
+          : "请点“重试”。") +
+        "\n" +
         answer,
       retryDecision: true,
     };
@@ -1673,6 +1702,166 @@ async function answerWithoutActions(
     throw e;
   }
 }
+/** 这部作品里还留着的、作者在本作品对话里说过不要的名字（文档 A21 第 3 条）。 */
+function namesToSwap(
+  run: CreationRun,
+  draft: WritingSnapshot,
+  said: string,
+  history: GenerationTask[]
+): NameSwap[] {
+  const messages = [
+    ...history
+      .filter((row) => {
+        const { runId } = outputOf(row);
+        return !runId || runId === run.id;
+      })
+      .map((row) => inputOf(row).message ?? "")
+      .reverse(),
+    said,
+  ].filter((text) => text.length <= 3000);
+  const texts = [
+    draft.title,
+    draft.settings.requirements,
+    JSON.stringify(run.brief),
+    ...draft.artifacts.map((a) => a.text + "\n" + JSON.stringify(a.content)),
+  ];
+  const names = unwantedInWork(messages, texts);
+  const asked = messages
+    .flatMap(askedSwaps)
+    .filter(({ from }) => names.some((name) => from.includes(name)));
+  // 同一个名字以最后一次指定的为准。长的先换，免得只换了简称。
+  const chosen = new Map(asked.map((swap) => [swap.from, swap]));
+  for (const swap of nameSwaps(
+    names.filter((name) => !chosen.has(name)),
+    draft.id,
+    draft.settings.requirements
+  ))
+    chosen.set(swap.from, swap);
+  return [...chosen.values()].sort((a, b) => b.from.length - a.from.length);
+}
+/** 这句话除了说名字，还有没有别的要求。 */
+const asksMore = (message: string) =>
+  message
+    .split(/[\s，。！？；、,.!?;：:]+/u)
+    .some(
+      (part) =>
+        part.length > 1 &&
+        !nameRules(part).rejected.length &&
+        !askedSwaps(part).length &&
+        !/说过|讲过|说了|怎么(?:还|又)|名字|名称|^(?:我|你|请|麻烦|谢谢|好的?|还有|另外)+$/u.test(
+          part
+        )
+    );
+
+/** 作者一句话改集数（文档 A20 第 2 条）。没改成时不提交任务，旧稿不动。 */
+async function resizeEpisodes(
+  input: TurnInput,
+  run: CreationRun,
+  { count, confirmed }: EpisodeResize,
+  said: string,
+  history: GenerationTask[]
+): Promise<{ receipt: CreationReceipt; result?: DirectorToolReceipt }> {
+  const id = run.writingWorkspaceId!;
+  const draft = await readWritingWorkspace(input.userId, id);
+  const rows = history.filter(
+    (row) =>
+      inputOf(row)?.sessionId === input.sessionId &&
+      (!outputOf(row).runId || outputOf(row).runId === run.id)
+  );
+  // 点确认按钮或选项时，具体要求在上一句话里。
+  const before = rows[0] && inputOf(rows[0]).message;
+  const indirect = confirmed || !!input.choiceReply;
+  const words = [...(indirect && before ? [before] : []), said];
+  const timing = words.map(spokenTiming).find(Boolean);
+  const spec = draft.settings.specification;
+  const seconds =
+    timing?.seconds ??
+    (spec.medium === "short_drama"
+      ? spec.targetEpisodeSeconds
+      : run.brief.seconds);
+  if (!confirmed && resizeNeedsConsent(draft)) {
+    return {
+      receipt: {
+        text: `要把《${draft.title}》改成 ${count} 集，得从头重新分集，现有正文不再当作当前稿，会留在历史里。这部已经写了几集，或有你定稿、锁定、亲自写的稿子，所以先问一句。确认就点下面，不点就什么都不动。`,
+        suggestions: [
+          {
+            label: `改成 ${count} 集`,
+            message: confirmResizeMessage(count, seconds),
+          },
+        ],
+      },
+    };
+  }
+  const found = episodePlan(
+    rows.map((row) => ({
+      author: inputOf(row).message,
+      director: outputOf(row).receipt?.text,
+    })),
+    count,
+    said
+  );
+  const scripts = draft.artifacts
+    .filter((a) => a.kind === "script" && a.text.trim())
+    .map((a) => a.text)
+    .join("\n\n");
+  const unwanted = await unwantedNames(
+    input.userId,
+    input.sessionId ?? input.thread,
+    [draft.settings.requirements, found?.text ?? "", scripts],
+    [said]
+  );
+  const requirements = resizedRequirements({
+    requirements: draft.settings.requirements,
+    count,
+    seconds,
+    words: [...(found ? [found.author] : []), ...words],
+    plan: found && swapNames(found.text, unwanted.swaps),
+    scripts: swapNames(scripts, unwanted.swaps),
+  });
+  if (!requirements)
+    throw new LoopBlocked(
+      "故事要求已经很长，放不下新的分集方案。请先在故事卡里精简，再说一次。"
+    );
+  const undo = await watchWriting(input.userId, run, id, {
+    thread: input.thread,
+    sessionId: input.sessionId,
+  });
+  const next = await resizeWritingWorkspace(input.userId, id, {
+    expectedVersion: draft.version,
+    episodeCount: count,
+    timing,
+    requirements,
+    instruction: words.join("\n"),
+    confirmed,
+  }).catch(async (error) => {
+    await undo();
+    throw error;
+  });
+  const result: DirectorToolReceipt = {
+    status: "queued",
+    version: next.version,
+    workspaceId: id,
+    taskId: next.activeJob?.id,
+  };
+  return {
+    result,
+    receipt: {
+      ...directorWritingReceipt(result),
+      text: [
+        `《${draft.title}》改成 ${count} 集了，每集约 ${seconds} 秒，已经开始写。`,
+        found
+          ? `按前面给过的那份 ${count} 集方案分集。`
+          : scripts
+            ? "会沿用原稿的人物、关键动作和好台词，重新分集。"
+            : undefined,
+        draft.activeJob && "原来那一版的写作和审核已经停下。",
+        scripts && "原来的正文留在历史里，随时能看。",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    },
+  };
+}
 async function inferDirectorDecision(
   input: TurnInput,
   run: CreationRun | null,
@@ -1844,10 +2033,8 @@ async function inferDirectorDecision(
             },
           ],
           (response) => {
-            const clean = response
-              .trim()
-              .replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/giu, "");
-            const value = JSON.parse(clean);
+            const value = parseLooseJSON(response);
+            const clean = JSON.stringify(value);
             if (validDirectorTool(value)) return clean;
             if (value && typeof value === "object" && "tool" in value)
               throw new DirectorTextError("invalid_schema", ["tool"]);
@@ -2511,6 +2698,9 @@ async function runTurn(id: string) {
           director,
           turnGoal,
           segment: next,
+          ...((doneFirst || interrupted) && {
+            renamed: { text: doneFirst, interrupted },
+          }),
           writingResult,
           runId: run?.id,
           activity: "正在接续上一段，核对实际任务和稿件版本…",
@@ -2519,6 +2709,12 @@ async function runTurn(id: string) {
     });
   };
   let blocked = false;
+  /** 已经替作者做完的事，写在本轮回复最前面。 */
+  let doneFirst = outputOf(row).renamed?.text;
+  let interrupted = outputOf(row).renamed?.interrupted ?? false;
+  /** 改集数前先问作者，不算没做成。 */
+  let asksConsent = false;
+  let resizedText: string | undefined;
   textBudgets.set(input, {
     deadline: (row.createdAt?.getTime() ?? Date.now()) + 300000,
     report: renewClaim,
@@ -2527,6 +2723,76 @@ async function runTurn(id: string) {
   turn: try {
     run = await projectForThread(input.userId, input.thread, history);
     noteWork();
+    const button =
+      !!input.writingRequest &&
+      ["resume", "review_again", "fix", "final_review"].includes(
+        input.writingRequest.action
+      );
+    if (
+      run?.writingWorkspaceId &&
+      writingCanvas(run) &&
+      !input.topicAction &&
+      !input.clipSelection &&
+      !input.editor?.selection &&
+      !input.editor?.board &&
+      (button ||
+        nameRules(input.message).rejected.length > 0 ||
+        episodeResize(input.message, run.brief.episodeCount) ||
+        /继续|接着|开始写|写吧/u.test(input.message))
+    ) {
+      const draft = await readWritingWorkspace(
+        input.userId,
+        run.writingWorkspaceId
+      );
+      const swaps = namesToSwap(run, draft, input.message, history);
+      if (swaps.length) {
+        await renewClaim("正在把你不要的名字从整部剧本里换掉…");
+        const renamed = await renameWritingNames(input.userId, draft.id, {
+          expectedVersion: draft.version,
+          swaps,
+        });
+        interrupted = renamed.running;
+        doneFirst =
+          swaps.map(({ from, to }) => `“${from}”都换成了“${to}”`).join("，") +
+          "，片名、人物、台词和说明一起换的，别的字没动。旧版在历史里。";
+        if (run.result?.episodes.length)
+          doneFirst += "已经拆好的分镜还是旧名字，要用新名字需要重新拆。";
+        run = (await readCreationRun(input.userId, run.id)) ?? run;
+        if (button || !asksMore(input.message)) {
+          if (button || interrupted)
+            await watchWriting(input.userId, run, draft.id, {
+              thread: input.thread,
+              sessionId: input.sessionId,
+            });
+          let held = "";
+          const next =
+            button || interrupted
+              ? await resumeWritingWorkspace(input.userId, draft.id, {
+                  expectedVersion: renamed.draft.version,
+                  director: true,
+                  interrupted: interrupted && !button,
+                }).catch((error) => {
+                  if (error?.name !== "WritingStoreError") throw error;
+                  held = `刚才那一步已经停下，还没有接着写：${error.message}`;
+                  return undefined;
+                })
+              : undefined;
+          interrupted = false;
+          run = (await readCreationRun(input.userId, run.id)) ?? run;
+          turnGoal = {
+            mode: "execute",
+            scope: "other",
+            doneWhen: "把作者不要的名字从整部剧本里换掉",
+          };
+          screenplayIntent = "continue_screenplay";
+          receipt = {
+            text: next?.activeJob ? "换好后已经接着往下写。" : held,
+            ...(next?.activeJob && { writingJobId: next.activeJob.id }),
+          };
+          break turn;
+        }
+      }
+    }
     // 调整方向时保留作者原话和后续讨论。上一张卡的方向决定由新选择取代。
     const proposalSources = (
       chosen: GenerationTask,
@@ -3109,6 +3375,24 @@ async function runTurn(id: string) {
       );
       break turn;
     }
+    const said = choiceText ?? input.message;
+    const resize =
+      run &&
+      writingCanvas(run) &&
+      !shortcut &&
+      !topicAction &&
+      !input.clipSelection &&
+      !input.editor?.selection &&
+      !input.editor?.board
+        ? episodeResize(said, run.brief.episodeCount)
+        : undefined;
+    // 确认按钮的原话完全一致才算，不经过模型。
+    if (resize?.confirmed)
+      turnGoal ??= {
+        mode: "execute",
+        scope: "writing",
+        doneWhen: `把作品改成 ${resize.count} 集并提交写作任务`,
+      };
     if (!turnGoal) {
       // 按钮已有精确协议和版本，不能让模型重新解释或扩权。
       if (
@@ -3185,7 +3469,6 @@ async function runTurn(id: string) {
           : unavailableGoal;
       }
       // 目标必须来自作者原话。模型填了但作者没提分镜时，不能据此往下做。
-      const said = choiceText ?? input.message;
       if (turnGoal.through === "film" && !asksForFilm(said))
         turnGoal = { ...turnGoal, through: "storyboard" };
       if (turnGoal.through === "storyboard" && !asksForStoryboard(said))
@@ -3208,6 +3491,38 @@ async function runTurn(id: string) {
         receipt = chooseDirection(chosen, turnGoal.storyChoice);
         break turn;
       }
+    }
+    if (
+      run &&
+      resize &&
+      (resize.confirmed ||
+        (turnGoal.mode === "execute" &&
+          !turnGoal.needsAnswer &&
+          !turnGoal.unresolved) ||
+        // 格式一直读不出来，但作者原话已经写明集数又要求动手。
+        (resize.go &&
+          (turnGoal.mode === "uncertain" ||
+            (turnGoal.mode === "unavailable" &&
+              ["invalid_json", "invalid_schema"].includes(
+                turnGoal.failure?.reason ?? ""
+              )))))
+    ) {
+      turnGoal = {
+        mode: "execute",
+        scope: "writing",
+        through: turnGoal.through,
+        doneWhen: `把作品改成 ${resize.count} 集并提交写作任务`,
+      };
+      screenplayIntent = "continue_screenplay";
+      await renewClaim(`正在改成 ${resize.count} 集，旧稿留在历史里…`);
+      const changed = await resizeEpisodes(input, run, resize, said, history);
+      receipt = changed.receipt;
+      writingResult = changed.result;
+      resizedText = receipt.text;
+      asksConsent = !writingResult;
+      if (writingResult)
+        run = (await readCreationRun(input.userId, run.id)) ?? run;
+      break turn;
     }
     const firstIdea =
       turnGoal.mode !== "unavailable" &&
@@ -4082,6 +4397,7 @@ async function runTurn(id: string) {
     let serialCount: number | undefined;
     let continueExisting = false;
     let scopeQuestion: string | undefined;
+    let resizeCount: number | undefined;
     if (
       screenplayDecision?.intent === "write_screenplay" ||
       screenplayDecision?.intent === "continue_screenplay"
@@ -4105,7 +4421,9 @@ async function runTurn(id: string) {
       ) {
         scopeQuestion = `你指定了第 ${single} 集。接下来只处理这一集，还是继续全剧？`;
       } else if (run && continueExisting && total !== run.brief.episodeCount) {
-        scopeQuestion = `当前任务是 ${run.brief.episodeCount} 集，这次提到 ${total} 集。要保留当前集数，还是先讨论调整集数？`;
+        scopeQuestion = `当前任务是 ${run.brief.episodeCount} 集，这次提到 ${total} 集。要改吗？`;
+        if (total && writingCanvas(run) && total <= MAX_CREATION_EPISODES)
+          resizeCount = total;
       } else if (
         !run &&
         screenplayDecision.intent === "continue_screenplay" &&
@@ -4884,7 +5202,11 @@ async function runTurn(id: string) {
               screenplayDecision.episode != null
                 ? ["只处理指定集", "继续全剧"]
                 : run
-                  ? ["保留当前集数", "先讨论调整集数"]
+                  ? [
+                      ...(resizeCount ? [`改成 ${resizeCount} 集`] : []),
+                      "保留当前集数",
+                      "先讨论调整集数",
+                    ]
                   : ["先讨论原稿", "从已有资料开始写作"],
           },
         ],
@@ -6157,7 +6479,43 @@ async function runTurn(id: string) {
       writingResult.failure && !writingResult.confirmation
         ? "FAILED"
         : "COMPLETED";
+    if (resizedText && status === "COMPLETED") receipt.text = resizedText;
   }
+  if (
+    run &&
+    writingCanvas(run) &&
+    !writingResult &&
+    !receipt.writingJobId &&
+    turnGoal?.mode !== "execute" &&
+    screenplayIntent !== "production_status"
+  ) {
+    const plan = unsavedPlan(
+      receipt.text,
+      run.brief.episodeCount,
+      spokenTiming(input.message)?.seconds ?? run.brief.seconds
+    );
+    if (plan) {
+      receipt.text = plan.text;
+      receipt.suggestions = [plan.suggestion, ...(receipt.suggestions ?? [])];
+    }
+  }
+  // 换名字时停下的写作，本轮没有另外提交任务就接着写。
+  if (interrupted && run?.writingWorkspaceId && !receipt.writingJobId) {
+    const current = await readWritingWorkspace(
+      input.userId,
+      run.writingWorkspaceId
+    ).catch(() => null);
+    if (current && !current.activeJob && current.status === "paused") {
+      const next = await resumeWritingWorkspace(input.userId, current.id, {
+        expectedVersion: current.version,
+        director: true,
+        interrupted: true,
+      }).catch(() => null);
+      if (next?.activeJob) receipt.writingJobId = next.activeJob.id;
+    }
+  }
+  if (doneFirst)
+    receipt.text = [doneFirst, receipt.text].filter(Boolean).join("\n");
   if (
     created &&
     run &&
@@ -6180,6 +6538,7 @@ async function runTurn(id: string) {
     }
   }
   const awaiting = !!(
+    asksConsent ||
     receipt.writingApproval ||
     receipt.questions?.length ||
     receipt.pending ||
@@ -7438,6 +7797,22 @@ async function canvasWritingNotice(
     };
   }
   const next = nextWritingStep(writingWorkflowSnapshot(draft));
+  const reminder = draft.directorReminder;
+  if (reminder && !reminder.final && next) {
+    const script = artifacts.find((a) => a.revisionId === reminder.revisionId);
+    const episode = draft.units.find((u) => u.key === script?.unitKey);
+    const problem = available(1);
+    return {
+      stage: writingStage(next.artifactKind, next.action === "final_review"),
+      title:
+        (episode && draft.units.length > 1 ? `第 ${episode.order} 集` : "") +
+        "正文写好了，可以接着往下走",
+      text:
+        problem || "检查时没有指出具体要改哪里，所以不用改稿。意见会留作提醒。",
+      issues: noticeIssues(script?.review?.issues ?? []),
+      request: problem ? undefined : { ...base, action: "resume" },
+    };
+  }
   const supplement = draft.directorScriptSupplement;
   if (supplement) {
     const { jobId, revisionId, reviewId, dimensions, requiredBudget, retry } =
@@ -7754,19 +8129,13 @@ async function canvasWritingNotice(
   if (readthroughFailure && target) {
     const channels = target.review?.readthroughPending ?? ["pictures", "sound"];
     const labels = channels.map((channel) =>
-      channel === "pictures" ? "画面" : "声音"
+      channel === "pictures" ? "只看画面看不看得懂" : "只听声音听不听得懂"
     );
     return {
       stage: "script",
-      retryReview: "独立读演",
-      title: "正文审核已保存，独立读演待重试",
-      text: `正文主审核已保存，当前只缺${labels.join("和")}审读。重试只调用未完成的独立读演，不重复正文主审核。`,
-      issues: [
-        {
-          label: "独立读演",
-          message: `待重试：${labels.join("、")}。`,
-        },
-      ],
+      retryReview: READTHROUGH_RETRY,
+      title: "正文写好了，还差一次检查",
+      text: `稿子已经保存，也检查过了。只有“${labels.join("”和“")}”这项检查没做成。点继续会再检查一次，仍然不成就留个提醒，接着往下写。`,
       request: {
         ...base,
         action: "resume",
@@ -8178,6 +8547,11 @@ async function startWritingRepair(
   draft: WritingSnapshot,
   request: Pick<AgentWritingRequest, "action" | "revisionId">
 ) {
+  // 终审没有指出具体问题，意见留作提醒，不再花一次调用。
+  if (request.action === "final_review" && draft.directorReminder?.final)
+    return resumeWritingWorkspace(userId, draft.id, {
+      expectedVersion: draft.version,
+    });
   if (request.action === "final_review")
     return startWritingJob(userId, draft.id, {
       action: "final_review",

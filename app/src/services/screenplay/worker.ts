@@ -31,6 +31,7 @@ import { isTimeoutAbortError } from "@/services/ai/abort";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { getUserLLMConfig } from "@/lib/ai-config";
+import type { WritingJob } from "@prisma/client";
 import { stableHash } from "@/lib/stable-hash";
 import {
   nextWritingStep,
@@ -72,9 +73,11 @@ import {
   computeWritingDependencies,
   editWritingArtifact,
   enqueueWritingJob,
+  saveReminderReview,
   lockWritingWorkspace,
   preserveWritingUnit,
   snapshotWritingWorkspace,
+  type WritingTransaction,
   WRITING_LEASE_MS,
   WritingStoreError,
   writingJson,
@@ -87,7 +90,11 @@ import { recordWritingEvent } from "../director/plan";
 import { recordWritingStop } from "./stop-record";
 import { keptOriginalReview } from "./kept-draft";
 import { readRejectedNames } from "../rejected-names";
-import { activeRejections, nameSwaps } from "@/lib/screenplay/rejected-names";
+import {
+  activeRejections,
+  nameSwaps,
+  rejectedNames,
+} from "@/lib/screenplay/rejected-names";
 import { directorSkeletonStep } from "../director/tools/writing";
 import type {
   WritingArtifactKind,
@@ -274,6 +281,67 @@ export async function heartbeatWritingJob(
   return updated.count === 1;
 }
 const autoFinished = writingFullyReviewed;
+/** 作者换了集数，新任务已经排上。旧结果只留在历史里，不改作品状态（文档 A20 第 2 条）。 */
+async function closeReplacedJob(
+  tx: WritingTransaction,
+  job: WritingJob,
+  result: WritingEngineResult
+) {
+  const artifact = await tx.writingArtifact.findUnique({
+    where: {
+      workspaceId_kind_unitKey: {
+        workspaceId: job.workspaceId,
+        kind: job.artifactKind,
+        unitKey: job.unitKey,
+      },
+    },
+    select: { id: true },
+  });
+  let resultRevisionId: string | undefined;
+  if (
+    artifact &&
+    job.artifactKind !== "idea" &&
+    !["review", "final_review", "parse"].includes(job.action) &&
+    result.text.trim()
+  ) {
+    const last = await tx.writingRevision.aggregate({
+      where: { artifactId: artifact.id },
+      _max: { number: true },
+    });
+    const { text, content } = result;
+    resultRevisionId = (
+      await tx.writingRevision.create({
+        data: {
+          artifactId: artifact.id,
+          number: (last._max.number ?? 0) + 1,
+          text,
+          content: writingJson(content),
+          contentHash: stableHash({ content, text }),
+          dependenciesHash: job.dependenciesHash,
+          inputManifest: writingJson({
+            jobId: job.id,
+            action: job.action,
+            targetRevisionId: job.targetRevisionId,
+            schemaVersion: 1,
+          }),
+          source: "ai",
+          jobId: job.id,
+        },
+      })
+    ).id;
+  }
+  await tx.writingJob.update({
+    where: { id: job.id },
+    data: {
+      status: "CANCELLED",
+      resultRevisionId,
+      leaseUntil: null,
+      leaseToken: null,
+      error: "作者已改写作要求，旧结果只留在历史里",
+    },
+  });
+  return snapshotWritingWorkspace(tx, job.userId, job.workspaceId);
+}
 export async function commitWritingResult(
   jobId: string,
   token: string,
@@ -297,6 +365,12 @@ export async function commitWritingResult(
         !activeStatuses.includes(job.status)
       )
         return null;
+      if (
+        job.runEpoch !== w.runEpoch &&
+        w.activeJobId &&
+        w.activeJobId !== job.id
+      )
+        return closeReplacedJob(tx, job, result);
       const snapshot = await snapshotWritingWorkspace(tx, w.userId, w.id);
       const current = snapshot.artifacts.find(
         (a) => a.kind === job.artifactKind && a.unitKey === job.unitKey
@@ -644,17 +718,24 @@ export async function commitWritingResult(
               part.kind,
               part.unitKey
             );
-            const child = await tx.writingArtifact.create({
-              data: {
-                workspaceId: w.id,
-                kind: part.kind,
-                unitKey: part.unitKey,
+            // 换故事或集数后稿件条目还在，只是没有当前稿。
+            const key = {
+              workspaceId: w.id,
+              kind: part.kind,
+              unitKey: part.unitKey,
+            };
+            const child = await tx.writingArtifact.upsert({
+              where: { workspaceId_kind_unitKey: key },
+              create: key,
+              update: {},
+              include: {
+                revisions: { orderBy: { number: "desc" }, take: 1 },
               },
             });
             const revision = await tx.writingRevision.create({
               data: {
                 artifactId: child.id,
-                number: 1,
+                number: (child.revisions[0]?.number ?? 0) + 1,
                 text: part.text,
                 content: writingJson(part.content),
                 contentHash: stableHash({
@@ -800,6 +881,11 @@ export async function commitWritingResult(
         },
       });
       let after = await snapshotWritingWorkspace(tx, w.userId, w.id);
+      // 终审没有指出具体问题时算写完，意见留作提醒。
+      if (director && !candidate && after.directorReminder?.final) {
+        await saveReminderReview(tx, after);
+        after = await snapshotWritingWorkspace(tx, w.userId, w.id);
+      }
       // 后续入队和状态变更全部结束后才判断是否真正停下。
       const finish = async () => {
         const saved = await recordWritingStop(
@@ -924,6 +1010,7 @@ export async function commitWritingResult(
             after.directorScriptSupplement?.jobId === job.id &&
             !after.directorScriptSupplement.retry) ||
           (director && after.directorCarryForward?.jobId === job.id) ||
+          (director && !!after.directorReminder) ||
           repair ||
           (director && after.directorStructureCheck?.jobId === job.id) ||
           (director && after.directorDraftRepair?.jobId === job.id)) &&
@@ -1378,8 +1465,7 @@ async function runNextWritingJob(userId?: string) {
   let attemptId: string | undefined;
   let responseSaved = false;
   let pending = false;
-  let pendingReadthroughResult: WritingEngineResult | undefined;
-  let readthroughInFlight = false;
+  const unclearAttempts: string[] = [];
   let outputRetried = false;
   let retryBlocked: string | undefined;
   const skeletonOptionCount = readWritingSkeletonOptionCount(job.snapshot);
@@ -1432,12 +1518,18 @@ async function runNextWritingJob(userId?: string) {
     context.traceId = job.id;
     const { requirements } = context.settings;
     // 作者自己写进故事的名字和已经保存的人物照用。
-    const unwanted = activeRejections(await readRejectedNames(job.userId), [
+    const names = await readRejectedNames(job.userId);
+    // 需求里写明不用的，就算参考资料里有也不用。
+    const banned = rejectedNames([requirements]);
+    const active = activeRejections(names, [
       requirements,
       ...context.artifacts.filter((a) => a.kind !== "idea").map((a) => a.text),
       ...context.referenceExcerpts.map((r) => r.text),
       context.target?.text ?? "",
     ]);
+    const unwanted = names.filter(
+      (name) => banned.includes(name) || active.includes(name)
+    );
     if (unwanted.length)
       context.nameSwaps = nameSwaps(unwanted, job.workspaceId, requirements);
     if (job.action === "skeleton")
@@ -1687,232 +1779,131 @@ async function runNextWritingJob(userId?: string) {
         context.settings.storyBrief?.dialogueMode === "silent",
         context.settings.writingAgentId
       );
-      const pendingChannels = readthroughOnly
+      const channels = readthroughOnly
         ? (target.review?.readthroughPending ??
           allChecks.map((check) => check.channel))
         : allChecks.map((check) => check.channel);
-      const checks = allChecks.filter((check) =>
-        pendingChannels.includes(check.channel)
-      );
-      for (const [checkIndex, check] of checks.entries()) {
-        const label = check.channel === "pictures" ? "画面" : "声音";
-        const pendingReview: WritingReview = {
-          ...result.review,
-          status: "unknown",
-          summary: result.review.summary + "\n" + label + "审读尚未完成。",
-          readthroughPending: checks
-            .slice(checkIndex)
-            .map((item) => item.channel),
-          ...(result.review.quality && {
-            quality: {
-              ...result.review.quality,
-              nextStage: "evidence_required",
-            },
+      type Channel = (typeof channels)[number];
+      // 没做成的检查留给提交时记成提醒，不停下等作者（文档 A21 第 2 条）。
+      const missed: Channel[] = [];
+      const waiting = allChecks
+        .filter((check) => channels.includes(check.channel))
+        .flatMap((check) => {
+          if (check.material.trim()) return [{ check, retried: false }];
+          missed.push(check.channel);
+          return [];
+        });
+      const withPending = (): WritingReview => {
+        const review = result.review!;
+        const readthroughPending = [
+          ...missed,
+          ...waiting.map(({ check }) => check.channel),
+        ];
+        if (!readthroughPending.length) return review;
+        const passed = review.status === "pass";
+        return {
+          ...review,
+          readthroughPending,
+          ...(passed && {
+            status: "unknown",
+            ...(review.quality && {
+              quality: { ...review.quality, nextStage: "evidence_required" },
+            }),
           }),
         };
-        if (!check.material.trim()) {
-          result.review = {
-            ...pendingReview,
-            summary:
-              pendingReview.summary + "请补充可核对的" + label + "材料。",
-          };
-          pendingReadthroughResult = { ...result, review: result.review };
-          readthroughInFlight = true;
-          throw new WritingGenerationError("独立读演缺少本版可核对的材料", "", [
-            "invalid_readthrough",
-          ]);
-        }
-        const second =
+      };
+      while (waiting.length) {
+        const [first, second] = waiting;
+        const together =
           (singleFinal || readthroughFinal) &&
-          checkIndex === 0 &&
-          checks[1]?.material.trim()
-            ? checks[1]
+          !first.retried &&
+          !second?.retried
+            ? second
             : undefined;
-        let parallelId: string | undefined;
-        // 任意两次请求之间发生中断，恢复时只能提交已核对部分，不能将未审读项记为通过。
-        if (readthroughOnly) {
-          const extra = await prepareAttempt(
-            job.id,
-            job.leaseToken!,
-            job.fence,
-            context,
-            check,
-            second
-          );
-          parallelId = extra.parallelId;
-          attemptId = extra.id;
-          responseSaved = false;
-        }
-        pendingReadthroughResult = { ...result, review: pendingReview };
-        await saveReceipt({ ...result, review: pendingReview });
-        try {
-          if (readthroughOnly) {
-            // 上面已为独立读演预留本次调用，不能再次创建主审核调用。
-          } else {
-            const extra = await prepareAttempt(
-              job.id,
-              job.leaseToken!,
-              job.fence,
-              context,
-              check,
-              second
-            );
-            parallelId = extra.parallelId;
-            attemptId = extra.id;
-            responseSaved = false;
-          }
-        } catch (error) {
-          if (!(error instanceof Error) || error.message !== "BUDGET_EXHAUSTED")
-            throw error;
-          result.review = {
-            ...pendingReview,
-            summary:
-              pendingReview.summary +
-              "文字调用预算已用完，请调整预算后重新审核。",
-          };
-          break;
-        }
-        if (parallelId && second) {
-          readthroughInFlight = true;
-          const outcomes = await Promise.allSettled([
-            generateReadthrough(check, config),
-            generateReadthrough(second, config),
-          ]);
-          const ids = [attemptId, parallelId];
-          const failures: Array<{ id: string; error: unknown }> = [];
-          for (const [i, outcome] of outcomes.entries()) {
-            try {
-              if (outcome.status === "rejected") throw outcome.reason;
-              result.review = recordReadthrough(
-                result.review,
-                target,
-                checks[i],
-                outcome.value
-              );
-            } catch (error) {
-              failures.push({ id: ids[i]!, error });
-            }
-          }
-          // 最新回执是恢复依据。两路合并前，即使一边已返回也只允许恢复为未完成。
-          if (failures.length) {
-            const failure =
-              failures.find(
-                (f) => !(f.error instanceof WritingGenerationError)
-              ) ?? failures[0];
-            const other = ids.find((id) => id !== failure.id)!;
-            const failed = failures.find((f) => f.id === other);
-            if (failed) {
-              const invalid = failed.error instanceof WritingGenerationError;
-              await prisma.writingAttempt.update({
-                where: { id: other },
-                data: invalid
-                  ? {
-                      status: "RESPONSE_SAVED",
-                      errorCode: "CONTENT_VALIDATION",
-                      responseSavedAt: new Date(),
-                      response: writingJson({
-                        ...result,
-                        review: pendingReview,
-                      }),
-                    }
-                  : { status: "UNKNOWN", errorCode: "UPSTREAM_UNKNOWN" },
-              });
-            } else {
-              attemptId = other;
-              await saveReceipt({
-                ...result,
-                review: {
-                  ...pendingReview,
-                  summary: result.review.summary + "\n独立审读未全部完成。",
-                },
-              });
-            }
-            attemptId = failure.id;
-            responseSaved = false;
-            throw failure.error;
-          }
-          await saveReceipt({ ...result, review: pendingReview });
-          attemptId = parallelId;
-          responseSaved = false;
-          readthroughInFlight = false;
-          break;
-        }
-        readthroughInFlight = true;
-        result.review = recordReadthrough(
-          result.review,
-          target,
-          check,
-          await generateReadthrough(check, config)
-        );
-        readthroughInFlight = false;
-      }
-      if ((singleFinal || readthroughFinal) && result.review?.status === "pass")
-        result.episodeFinal = true;
-    }
-    await saveReceipt(result);
-    await commitWritingResult(job.id, job.leaseToken!, job.fence, result);
-  } catch (error) {
-    const invalidReadthrough =
-      error instanceof WritingGenerationError &&
-      error.issues.includes("invalid_readthrough");
-    if (readthroughInFlight && pendingReadthroughResult) {
-      // 主审核已经成功。先提交 unknown 报告，再把任务标成读演失败或未知，
-      // 让页面按错误类型恢复，而不是重新生成或丢掉正文主审核。
-      try {
-        await commitWritingResult(
+        // 两次请求之间发生中断时，恢复只能提交已核对的部分，不能把没检查的记为通过。
+        if (attemptId) await saveReceipt({ ...result, review: withPending() });
+        const extra = await prepareAttempt(
           job.id,
           job.leaseToken!,
           job.fence,
-          pendingReadthroughResult
-        );
-        await prisma.$transaction(async (tx) => {
-          if (attemptId)
-            await tx.writingAttempt.update({
-              where: { id: attemptId },
-              data: {
-                status: "RESPONSE_SAVED",
-                errorCode: "CONTENT_VALIDATION",
-                responseSavedAt: new Date(),
-                response: writingJson(pendingReadthroughResult),
-              },
-            });
-          await tx.writingJob.update({
-            where: { id: job.id },
-            data: {
-              status: invalidReadthrough ? "FAILED_CONTENT" : "UNKNOWN",
-              leaseToken: null,
-              leaseUntil: null,
-              error: invalidReadthrough
-                ? "独立读演未完成：正文主审核已保存，只需重试未完成的画面或声音审读。"
-                : "独立读演结果未知：正文主审核已保存，请先核对本次调用和用量。",
-            },
-          });
-          await tx.writingWorkspace.update({
-            where: { id: job.workspaceId },
-            data: {
-              status: invalidReadthrough ? "needs_review" : "unknown",
-              error: invalidReadthrough
-                ? "正文主审核已保存，独立读演未完成。请重试未完成的画面或声音审读。"
-                : "正文主审核已保存，独立读演结果未知。请先核对调用记录和用量。",
-            },
-          });
-          await recordWritingStop(
-            tx,
-            await snapshotWritingWorkspace(tx, job.userId, job.workspaceId),
-            job,
-            invalidReadthrough ? "readthrough" : "outcome_unknown"
-          );
-          if (!invalidReadthrough && attemptId)
-            await tx.writingAttempt.update({
-              where: { id: attemptId },
-              data: { status: "UNKNOWN", errorCode: "UPSTREAM_UNKNOWN" },
-            });
+          context,
+          first.check,
+          together?.check
+        ).catch((error) => {
+          if (error instanceof Error && error.message === "BUDGET_EXHAUSTED")
+            return null;
+          throw error;
         });
-        return true;
-      } catch {
-        // 提交失败继续走原有错误处理，避免吞掉租约或版本冲突。
+        if (!extra) {
+          result.review = {
+            ...result.review!,
+            summary:
+              result.review!.summary +
+              "\n文字调用预算已用完，还有检查没做。可以增加预算后重新审核。",
+          };
+          break;
+        }
+        responseSaved = false;
+        const group = extra.parallelId
+          ? [
+              { ...first, id: extra.id },
+              { ...together!, id: extra.parallelId },
+            ]
+          : [{ ...first, id: extra.id }];
+        waiting.splice(0, group.length);
+        const answers = await Promise.allSettled(
+          group.map(({ check }) => generateReadthrough(check, config))
+        );
+        const received: string[] = [];
+        for (const [i, answer] of answers.entries()) {
+          const { check, retried, id } = group[i];
+          try {
+            if (answer.status === "rejected") throw answer.reason;
+            result.review = recordReadthrough(
+              result.review!,
+              target,
+              check,
+              answer.value
+            );
+            received.push(id);
+          } catch (error) {
+            if (error instanceof WritingGenerationError) {
+              // 明确收到但不能用，只把这一项再检查一次。
+              received.push(id);
+              if (retried) missed.push(check.channel);
+              else waiting.push({ check, retried: true });
+              await prisma.writingAttempt.update({
+                where: { id },
+                data: {
+                  status: "RESPONSE_SAVED",
+                  errorCode: "CONTENT_VALIDATION",
+                  responseSavedAt: new Date(),
+                },
+              });
+            } else {
+              // 结果不明不重发。收尾以后仍按不明登记用量。
+              missed.push(check.channel);
+              unclearAttempts.push(id);
+            }
+          }
+        }
+        for (const id of received) {
+          attemptId = id;
+          await saveReceipt({ ...result, review: withPending() });
+        }
       }
+      result.review = withPending();
+      if ((singleFinal || readthroughFinal) && result.review?.status === "pass")
+        result.episodeFinal = true;
     }
+    if (attemptId) await saveReceipt(result);
+    await commitWritingResult(job.id, job.leaseToken!, job.fence, result);
+    if (unclearAttempts.length)
+      await prisma.writingAttempt.updateMany({
+        where: { id: { in: unclearAttempts } },
+        data: { status: "UNKNOWN", errorCode: "UPSTREAM_UNKNOWN" },
+      });
+  } catch (error) {
     if (responseSaved) {
       // 响应已落盘时仅待补提交，不把已知返回改成未知或再次调用模型。
       await prisma.writingJob.updateMany({
@@ -2218,6 +2209,37 @@ async function runNextWritingJob(userId?: string) {
           await tx.$executeRaw`ROLLBACK TO SAVEPOINT script_rewrite`;
         } finally {
           await tx.$executeRaw`RELEASE SAVEPOINT script_rewrite`;
+        }
+      }
+      // 补评只是补充。没拿到能用的结果时意见留作提醒，接着写下一步。
+      const next =
+        scriptSupplement &&
+        invalidResponse &&
+        after.directorReminder &&
+        w.activeJobId === job.id &&
+        w.status === "running" &&
+        !current.stopRequestedAt &&
+        after.budgetUsed < after.budgetLimit
+          ? nextWritingStep(writingWorkflowSnapshot(after))
+          : null;
+      if (next) {
+        await tx.$executeRaw`SAVEPOINT supplement_skip`;
+        try {
+          await enqueueWritingJob(tx, w.userId, w.id, {
+            ...next,
+            auto: true,
+            directorContinuation: true,
+            directorGuidance,
+            expectedVersion: after.version,
+            preserveScript: preserveWritingUnit(after, next.unitKey),
+            idempotencyKey: "supplement-skip:" + job.id,
+          });
+          return;
+        } catch (cause) {
+          if (!(cause instanceof WritingStoreError)) throw cause;
+          await tx.$executeRaw`ROLLBACK TO SAVEPOINT supplement_skip`;
+        } finally {
+          await tx.$executeRaw`RELEASE SAVEPOINT supplement_skip`;
         }
       }
       if (!sceneData(job).selection)

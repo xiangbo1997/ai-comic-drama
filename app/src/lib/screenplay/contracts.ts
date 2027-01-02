@@ -1692,6 +1692,17 @@ export function nextWritingStep(
     if (a.projectionStatus === "stale")
       return { action: "parse", artifactKind: kind, unitKey: key };
     if (currentReview(a)) return undefined;
+    // 入队时在同一事务里另存提醒记录，这里只用来算下一步。
+    const reminder = snapshot.directorReminder;
+    if (
+      !scope &&
+      reminder &&
+      !reminder.final &&
+      reminder.revisionId === a.revisionId &&
+      reminder.reviewId === a.review?.id &&
+      writingReviewMatchesArtifact(a)
+    )
+      return undefined;
     // 只有导演同版审读的只读预检能提供此标记。真正入队前仍须在事务内保存补核结果。
     const checked = snapshot.directorStructureCheck;
     if (

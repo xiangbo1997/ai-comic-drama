@@ -21,6 +21,7 @@ import {
   editWritingArtifact,
   listWritingAuthors,
   readWritingWorkspace,
+  pauseWritingWorkspace,
   resumeWritingWorkspace,
   startWritingFromStory,
   startWritingJob,
@@ -41,10 +42,70 @@ const page = (id: string, query = "") =>
   `/screenplays/${encodeURIComponent(id)}${query}`;
 const read = ({ userId, workspaceId }: PageActionContext) =>
   readWritingWorkspace(userId, workspaceId);
-const assertIdle = (draft: WritingSnapshot) => {
-  if (draft.activeJob)
-    throw new Error("导演正在写这部剧本。先说“暂停写作”，停下后再改。");
-};
+/**
+ * 正在写时先停下当前一步，改好再接着写，作者不用自己喊暂停（文档 A21 第 4 条）。
+ * 已经发出的那次调用照常收尾，结果不影响新任务。没改成也会接着写。
+ */
+async function whilePaused<T>(
+  context: PageActionContext,
+  change: (draft: WritingSnapshot) => Promise<T>
+) {
+  let draft = await read(context);
+  const interrupted = !!draft.activeJob;
+  const { userId } = context;
+  if (interrupted)
+    draft = await pauseWritingWorkspace(userId, draft.id, draft.version);
+  const resume = async () => {
+    const now = await read(context);
+    if (now.activeJob) return now;
+    const idea = now.artifacts.find(({ kind }) => kind === "idea");
+    const storyChanged =
+      !!idea?.revisionId &&
+      !!draft.requirementsBaseline &&
+      draft.requirementsBaseline.revisionId !== idea.revisionId;
+    return storyChanged && draft.jobs[0]?.auto
+      ? startWritingFromStory(userId, now.id, {
+          expectedVersion: now.version,
+          revisionId: idea.revisionId,
+          replacesActive: true,
+        })
+      : resumeWritingWorkspace(userId, now.id, {
+          expectedVersion: now.version,
+          director: true,
+          interrupted: true,
+        });
+  };
+  let result: T;
+  try {
+    result = await change(draft);
+  } catch (error) {
+    if (interrupted) await resume().catch(() => undefined);
+    throw error;
+  }
+  if (!interrupted) return { draft, result, resumed: undefined };
+  const next = await resume().catch((error: Error) => error.message);
+  return {
+    draft,
+    result,
+    resumed:
+      typeof next === "string"
+        ? { text: `刚才那一步已经停下，还没有接着写：${next}` }
+        : next.activeJob
+          ? {
+              text: "刚才那一步先停下了，已经按新的接着写，不用等。",
+              writingJobId: next.activeJob.id,
+            }
+          : { text: "刚才那一步先停下了，现在没有要接着写的内容。" },
+  };
+}
+/** 接在“改好了”后面的说明。没有打断写作时按原来的提示。 */
+const afterEdit = (
+  draft: WritingSnapshot,
+  resumed?: { text: string; writingJobId?: string }
+) => ({
+  hint: resumed?.text ?? rewriteHint(draft),
+  job: resumed?.writingJobId ? { writingJobId: resumed.writingJobId } : {},
+});
 const scriptOf = (draft: WritingSnapshot, order?: number) => {
   if (!order && draft.units.length > 1)
     throw new Error("这部剧本有好几集，请说清是第几集。");
@@ -128,24 +189,25 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     cost: "不花积分",
     input: inputs.edit_story,
     run: async (context, input) => {
-      const draft = await read(context);
-      assertIdle(draft);
       const { title, idea, must, ...card } = input;
       if (!Object.keys(input).length) throw new Error("请说清要改成什么。");
-      const current = upgradeWritingRequirements(draft.settings);
-      const settings = applyStoryCard(current, idea ?? current.requirements, {
-        ...readStoryCard(current),
-        ...card,
+      const { draft, resumed } = await whilePaused(context, async (draft) => {
+        const current = upgradeWritingRequirements(draft.settings);
+        const settings = applyStoryCard(current, idea ?? current.requirements, {
+          ...readStoryCard(current),
+          ...card,
+        });
+        if (must)
+          settings.mustKeep = [current.mustKeep.trim(), must]
+            .filter(Boolean)
+            .join("\n");
+        await updateWritingWorkspace(context.userId, draft.id, {
+          expectedVersion: draft.version,
+          title,
+          settings,
+        });
       });
-      if (must)
-        settings.mustKeep = [current.mustKeep.trim(), must]
-          .filter(Boolean)
-          .join("\n");
-      await updateWritingWorkspace(context.userId, draft.id, {
-        expectedVersion: draft.version,
-        title,
-        settings,
-      });
+      const { hint, job } = afterEdit(draft, resumed);
       const changed = [
         title && `书名：${title}`,
         ...STORY_CARD_KEYS.map(
@@ -155,7 +217,8 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         must && `一定要或不要的：${must}`,
       ].filter(Boolean);
       return {
-        text: `故事改好了。\n${changed.join("\n")}\n\n${rewriteHint(draft)}`,
+        text: `故事改好了。\n${changed.join("\n")}\n\n${hint}`,
+        ...job,
         suggestions: openStory(draft.id),
       };
     },
@@ -166,77 +229,79 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     cost: "不花积分",
     input: inputs.edit_settings,
     run: async (context, input) => {
-      const draft = await read(context);
-      assertIdle(draft);
       if (!Object.keys(input).length) throw new Error("请说清要改成什么。");
-      let settings = { ...draft.settings };
       const changed: string[] = [];
-      if (input.episodeCount || input.episodeSeconds) {
-        const spec = settings.specification;
-        if (spec.medium !== "short_drama")
-          throw new Error("只有短剧能改集数和每集时长。");
-        settings.specification = {
-          ...spec,
-          ...(input.episodeCount && { episodeCount: input.episodeCount }),
-          ...(input.episodeSeconds && {
-            targetEpisodeSeconds: input.episodeSeconds,
-            secondsRange: undefined,
-          }),
-        };
-        if (input.episodeCount) changed.push(`一共 ${input.episodeCount} 集`);
-        if (input.episodeSeconds) {
-          settings.wordsPerUnit = wordsForSeconds(input.episodeSeconds);
-          changed.push(`每集 ${input.episodeSeconds} 秒`);
+      const { draft, resumed } = await whilePaused(context, async (draft) => {
+        let settings = { ...draft.settings };
+        if (input.episodeCount || input.episodeSeconds) {
+          const spec = settings.specification;
+          if (spec.medium !== "short_drama")
+            throw new Error("只有短剧能改集数和每集时长。");
+          settings.specification = {
+            ...spec,
+            ...(input.episodeCount && { episodeCount: input.episodeCount }),
+            ...(input.episodeSeconds && {
+              targetEpisodeSeconds: input.episodeSeconds,
+              secondsRange: undefined,
+            }),
+          };
+          if (input.episodeCount) changed.push(`一共 ${input.episodeCount} 集`);
+          if (input.episodeSeconds) {
+            settings.wordsPerUnit = wordsForSeconds(input.episodeSeconds);
+            changed.push(`每集 ${input.episodeSeconds} 秒`);
+          }
         }
-      }
-      if (input.style) {
-        const style = VISUAL_STYLES.find(
-          ({ label, value }) => input.style === label || input.style === value
-        );
-        settings.style = style?.value ?? input.style;
-        changed.push(`画风：${style?.label ?? input.style}`);
-      }
-      if (input.aspectRatio) {
-        settings.aspectRatio = input.aspectRatio;
-        changed.push(`画面：${input.aspectRatio}`);
-      }
-      if (input.addTags || input.removeTags) {
-        settings = withTags(settings, input.addTags, input.removeTags);
-        if (input.addTags)
-          changed.push(`加上标签：${input.addTags.join("、")}`);
-        if (input.removeTags)
-          changed.push(`去掉标签：${input.removeTags.join("、")}`);
-      }
-      if (input.author) {
-        const author = (await listWritingAuthors(context.userId)).find(
-          ({ name }) => name === input.author
-        );
-        if (!author)
-          throw new Error(
-            `“我的作者”里没有“${input.author}”，可以先到“更多”里新建。`
+        if (input.style) {
+          const style = VISUAL_STYLES.find(
+            ({ label, value }) => input.style === label || input.style === value
           );
-        settings.authorId = author.id;
-        changed.push(`文风：${author.name}`);
-      }
-      if (input.writingAgent) {
-        if (settings.specification.medium !== "short_drama")
-          throw new Error("只有短剧能选编剧方向。");
-        const agent = WRITING_AGENT_PROFILES.find(
-          ({ name }) => name === input.writingAgent
-        );
-        if (!agent && input.writingAgent !== GENERAL_WRITING_AGENT)
-          throw new Error(
-            `没有“${input.writingAgent}”这个编剧。可以选${[GENERAL_WRITING_AGENT, ...WRITING_AGENT_PROFILES.map(({ name }) => name)].join("、")}。`
+          settings.style = style?.value ?? input.style;
+          changed.push(`画风：${style?.label ?? input.style}`);
+        }
+        if (input.aspectRatio) {
+          settings.aspectRatio = input.aspectRatio;
+          changed.push(`画面：${input.aspectRatio}`);
+        }
+        if (input.addTags || input.removeTags) {
+          settings = withTags(settings, input.addTags, input.removeTags);
+          if (input.addTags)
+            changed.push(`加上标签：${input.addTags.join("、")}`);
+          if (input.removeTags)
+            changed.push(`去掉标签：${input.removeTags.join("、")}`);
+        }
+        if (input.author) {
+          const author = (await listWritingAuthors(context.userId)).find(
+            ({ name }) => name === input.author
           );
-        settings.writingAgentId = agent?.id;
-        changed.push(`编剧：${agent?.name ?? GENERAL_WRITING_AGENT}`);
-      }
-      await updateWritingWorkspace(context.userId, draft.id, {
-        expectedVersion: draft.version,
-        settings,
+          if (!author)
+            throw new Error(
+              `“我的作者”里没有“${input.author}”，可以先到“更多”里新建。`
+            );
+          settings.authorId = author.id;
+          changed.push(`文风：${author.name}`);
+        }
+        if (input.writingAgent) {
+          if (settings.specification.medium !== "short_drama")
+            throw new Error("只有短剧能选编剧方向。");
+          const agent = WRITING_AGENT_PROFILES.find(
+            ({ name }) => name === input.writingAgent
+          );
+          if (!agent && input.writingAgent !== GENERAL_WRITING_AGENT)
+            throw new Error(
+              `没有“${input.writingAgent}”这个编剧。可以选${[GENERAL_WRITING_AGENT, ...WRITING_AGENT_PROFILES.map(({ name }) => name)].join("、")}。`
+            );
+          settings.writingAgentId = agent?.id;
+          changed.push(`编剧：${agent?.name ?? GENERAL_WRITING_AGENT}`);
+        }
+        await updateWritingWorkspace(context.userId, draft.id, {
+          expectedVersion: draft.version,
+          settings,
+        });
       });
+      const { hint, job } = afterEdit(draft, resumed);
       return {
-        text: `改好了。\n${changed.join("\n")}\n\n${rewriteHint(draft)}`,
+        text: `改好了。\n${changed.join("\n")}\n\n${hint}`,
+        ...job,
         suggestions: openStory(draft.id),
       };
     },
@@ -247,13 +312,20 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     cost: "用作者自己的文字模型",
     input: inputs.write_from_story,
     run: async (context) => {
-      const draft = await read(context);
-      assertIdle(draft);
+      let draft = await read(context);
       const idea = draft.artifacts.find(({ kind }) => kind === "idea");
       if (!idea?.revisionId) throw new Error("还没有故事，请先说说想写什么。");
+      const interrupted = !!draft.activeJob;
+      if (interrupted)
+        draft = await pauseWritingWorkspace(
+          context.userId,
+          draft.id,
+          draft.version
+        );
       const next = await startWritingFromStory(context.userId, draft.id, {
         expectedVersion: draft.version,
         revisionId: idea.revisionId,
+        replacesActive: interrupted,
       });
       return {
         text: "开始按新故事写了。旧稿都留在历史里，可以关掉页面，写好会自动保存。",
@@ -269,7 +341,11 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     input: inputs.check_script,
     run: async (context, input) => {
       const draft = await read(context);
-      assertIdle(draft);
+      if (draft.activeJob)
+        return {
+          text: "导演正在写这部剧本，每写完一份都会自动检查，不用另外查。",
+          suggestions: [{ label: "看进度", href: page(draft.id) }],
+        };
       const { unit, script, name } = scriptOf(draft, input.episode);
       const next = await startWritingJob(context.userId, draft.id, {
         action: script.projectionStatus === "current" ? "review" : "parse",
@@ -295,7 +371,6 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     input: inputs.confirm_script,
     run: async (context, input) => {
       const draft = await read(context);
-      assertIdle(draft);
       const { script, name } = scriptOf(draft, input.episode);
       const suggestions = [
         { label: "去定稿页", href: page(draft.id, "?stage=review") },
@@ -309,13 +384,18 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
             : `${name}还没检查。说“检查剧本”，没问题再定稿。`,
           suggestions,
         };
-      await editWritingArtifact(context.userId, draft.id, {
-        artifactId: script.id,
-        expectedVersion: draft.version,
-        confirmed: true,
-      });
+      const { resumed } = await whilePaused(context, (current) =>
+        editWritingArtifact(context.userId, draft.id, {
+          artifactId: script.id,
+          expectedVersion: current.version,
+          confirmed: true,
+        })
+      );
       return {
-        text: `${name}已定稿。接下来可以拆分镜。`,
+        text: [`${name}已定稿。接下来可以拆分镜。`, resumed?.text]
+          .filter(Boolean)
+          .join("\n"),
+        ...(resumed?.writingJobId && { writingJobId: resumed.writingJobId }),
         suggestions: [
           {
             label: "拆分镜",
@@ -334,7 +414,6 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     input: inputs.restore_script,
     run: async (context, input) => {
       const draft = await read(context);
-      assertIdle(draft);
       const { script, name } = scriptOf(draft, input.episode);
       const { revisions } = await readWritingHistory(context.userId, draft.id, {
         artifactId: script.id,
@@ -357,13 +436,21 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
             ? `没有找到${name}的第 ${input.version} 版。`
             : `${name}没有更早的版本。`
         );
-      await restoreWritingRevision(context.userId, draft.id, {
-        artifactId: script.id,
-        revisionId: target.id,
-        expectedVersion: draft.version,
-      });
+      const { resumed } = await whilePaused(context, (current) =>
+        restoreWritingRevision(context.userId, draft.id, {
+          artifactId: script.id,
+          revisionId: target.id,
+          expectedVersion: current.version,
+        })
+      );
       return {
-        text: `${name}已退回第 ${target.version} 版。刚才那一版还在历史里。`,
+        text: [
+          `${name}已退回第 ${target.version} 版。刚才那一版还在历史里。`,
+          resumed?.text,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        ...(resumed?.writingJobId && { writingJobId: resumed.writingJobId }),
         suggestions: [
           { label: "看正文", href: page(draft.id, "?stage=script") },
         ],
@@ -419,7 +506,11 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
     input: inputs.add_writing_calls,
     run: async (context) => {
       const draft = await read(context);
-      assertIdle(draft);
+      if (draft.activeJob)
+        return {
+          text: "导演还在写，次数够用。快用完时会停下来告诉你，到时再加。",
+          suggestions: [{ label: "看进度", href: page(draft.id) }],
+        };
       const budgetLimit = Math.min(MAX_WRITING_CALLS, draft.budgetUsed + 50);
       if (budgetLimit <= draft.budgetUsed)
         throw new Error("次数已经加到上限，不能再加了。");

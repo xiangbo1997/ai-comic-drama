@@ -1,5 +1,6 @@
 import { blockedDraft, questionForAuthor } from "@/lib/screenplay/desk";
-import { storyCardAdvice } from "@/lib/screenplay/story-card";
+import { storyCardAdvice, wordsForSeconds } from "@/lib/screenplay/story-card";
+import type { EpisodeTiming } from "@/lib/creation-duration";
 import { directorSkeletonStep } from "../director/tools/writing";
 import {
   readPerformanceReviews,
@@ -126,7 +127,7 @@ import type {
 } from "@/lib/screenplay/types";
 
 import type { WritingScriptImport } from "@/lib/screenplay/script-file";
-import { heldRevision } from "./kept-draft";
+import { heldRevision, reminderReview } from "./kept-draft";
 import { WritingGenerationError } from "./errors";
 import {
   readWritingDraftResponse,
@@ -318,7 +319,7 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
       : undefined,
   };
 }
-const liveJobs = [
+export const liveJobs = [
   "QUEUED",
   "CLAIMED",
   "SUBMITTING",
@@ -1403,6 +1404,18 @@ export async function snapshotWritingWorkspace(
       };
     }
   }
+  if (
+    directorWrites(projection) &&
+    !projection.activeJob &&
+    !projection.runScope &&
+    projection.status !== "unknown" &&
+    !projection.jobs.some((job) => job.status === "UNKNOWN") &&
+    !projection.directorDraftRepair &&
+    !projection.directorFinalRepair &&
+    (!projection.directorScriptSupplement ||
+      projection.directorScriptSupplement.retry)
+  )
+    projection.directorReminder = directorReminder(projection);
   const previous = parents.size
     ? await db.writingRevision.findMany({
         where: {
@@ -2619,29 +2632,140 @@ export async function confirmAndStartWriting(
   });
 }
 
+/** 集数和现有分集对不上时，旧结构和正文都不能接着用（文档 A20 第 3 条）。 */
+const unitsChanged = (draft: WritingSnapshot) =>
+  draft.settings.specification.medium === "short_drama" &&
+  draft.units.length > 0 &&
+  draft.units.length !== writingUnitCount(draft.settings);
+
 /** 故事变了、正文还没写时，按旧故事写的结构和规划不再沿用。旧稿留在历史里。 */
 async function clearUnwrittenStructure(
   tx: WritingTransaction,
-  draft: WritingSnapshot
+  draft: WritingSnapshot,
+  /** 作者确认过，已写的正文也一起换掉。 */
+  replaceScripts = false
 ) {
   if (
-    draft.artifacts.some(
+    !replaceScripts &&
+    (draft.artifacts.some(
       (a) => a.kind === "script" && (a.revisionId || a.candidate)
     ) ||
-    draft.artifacts.some(
-      (a) => a.kind !== "idea" && (a.locked || a.confirmed || a.authorProtected)
-    )
+      draft.artifacts.some(
+        (a) =>
+          a.kind !== "idea" && (a.locked || a.confirmed || a.authorProtected)
+      ))
   )
     return;
-  const ids = draft.artifacts.filter((a) => a.kind !== "idea").map((a) => a.id);
+  const rows = await tx.writingArtifact.findMany({
+    where: { workspaceId: draft.id, kind: { not: "idea" } },
+    select: { id: true },
+  });
+  const ids = rows.map((a) => a.id);
   await tx.writingRevision.updateMany({
     where: { artifactId: { in: ids }, candidate: true },
     data: { candidate: false },
   });
   await tx.writingArtifact.updateMany({
     where: { id: { in: ids } },
-    data: { currentRevisionId: null },
+    data: {
+      currentRevisionId: null,
+      ...(replaceScripts && { locked: false, confirmed: false }),
+    },
   });
+}
+
+/** 作者定稿、锁定或自己写过的正文，以及已经写了几集，换集数前先确认。 */
+export const resizeNeedsConsent = (draft: WritingSnapshot) => {
+  const written = draft.artifacts.filter(
+    (a) => a.kind === "script" && !!a.revisionId
+  );
+  return (
+    written.length > 1 ||
+    draft.artifacts.some(
+      (a) =>
+        a.kind !== "idea" &&
+        (a.locked ||
+          a.confirmed ||
+          a.authorProtected ||
+          !!a.protectedScenes?.length)
+    )
+  );
+};
+
+/**
+ * 一句话改集数（文档 A20 第 2 条）。停旧任务、改规格、清旧结构和开写在同一事务里。
+ * 已经发出的调用照常收尾，结果不影响新任务。
+ */
+export async function resizeWritingWorkspace(
+  userId: string,
+  id: string,
+  input: {
+    expectedVersion: number;
+    episodeCount: number;
+    timing?: EpisodeTiming;
+    requirements: string;
+    /** 作者这句原话，交给导演。 */
+    instruction: string;
+    confirmed: boolean;
+  }
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      const w = await lockWritingWorkspace(tx, userId, id);
+      checkVersion(w.version, input.expectedVersion);
+      const before = await snapshotWritingWorkspace(tx, userId, id);
+      const spec = before.settings.specification;
+      if (spec.medium !== "short_drama")
+        throw new WritingStoreError("只有短剧能改集数。");
+      if (!input.confirmed && resizeNeedsConsent(before))
+        throw new WritingStoreError("请先确认是否换掉已有正文。");
+      await tx.writingJob.updateMany({
+        where: { workspaceId: id, status: { in: liveJobs } },
+        data: { stopRequestedAt: new Date() },
+      });
+      await tx.writingJob.updateMany({
+        where: { workspaceId: id, status: "QUEUED" },
+        data: { status: "CANCELLED", error: "作者改了集数，按新集数重新排队" },
+      });
+      await tx.writingWorkspace.update({
+        where: { id },
+        data: { runEpoch: { increment: 1 }, activeJobId: null },
+      });
+      const stopped = { ...w, activeJobId: null };
+      const settings = WritingSettingsZ.parse({
+        ...before.settings,
+        requirements: input.requirements,
+        specification: {
+          ...spec,
+          episodeCount: input.episodeCount,
+          ...(input.timing && {
+            targetEpisodeSeconds: input.timing.seconds,
+            secondsRange: input.timing.secondsRange,
+          }),
+        },
+        ...(input.timing && {
+          wordsPerUnit: wordsForSeconds(input.timing.seconds),
+        }),
+      });
+      const changed = await persistWritingRequirementsDraft(tx, stopped, {
+        title: before.title,
+        settings,
+        author: w.authorSnapshot,
+      });
+      const idea = changed.artifacts.find((a) => a.kind === "idea");
+      if (!idea) throw new WritingStoreError("还没有故事，请先说说想写什么。");
+      return startFromStory(tx, userId, id, {
+        expectedVersion: changed.version,
+        revisionId: idea.revisionId,
+        replaceScripts: true,
+        directorGuidance: {
+          instruction: input.instruction.slice(0, 4000),
+          advice: `改成共 ${input.episodeCount} 集，从故事骨架重新分集。故事需求里“改集数后的最新要求”优先，旧稿的好台词和关键动作可以沿用。`,
+        },
+      });
+    },
+    { maxWait: 10_000, timeout: 20_000 }
+  );
 }
 
 /**
@@ -2657,126 +2781,144 @@ export async function startWritingFromStory(
     budgetLimit?: number;
     /** 作者看过卡住的那个问题，同意按建议改。 */
     acceptAdvice?: boolean;
+    /** 已经替作者停下旧任务，不等它收尾就排新的。 */
+    replacesActive?: boolean;
   }
 ) {
-  return prisma.$transaction(async (tx) => {
-    await lockWritingWorkspace(tx, userId, id);
-    const before = await snapshotWritingWorkspace(tx, userId, id);
-    let draft = await confirmWritingRequirementsInTransaction(tx, userId, id, {
-      ...input,
-      authorConfirmed: true,
-    });
-    if (before.requirementsBaseline?.revisionId !== input.revisionId) {
-      await clearUnwrittenStructure(tx, draft);
-      draft = await snapshotWritingWorkspace(tx, userId, id);
-    }
-    const spec = draft.settings.specification;
-    // 与创作 Agent 的委托范围一致。更长的作品、电影和广告仍逐步核对。
-    const directed = spec.medium === "short_drama" && spec.episodeCount <= 20;
-    const directorGuidance = {
-      instruction:
-        "作者已确认故事卡，把剧本交给导演写。没写明的虚构细节由导演按故事卡补全。",
-      advice: storyCardAdvice(draft.settings),
-    };
-    const delegated = directed
-      ? { directorContinuation: true, directorGuidance }
-      : {};
-    const request = {
-      budgetLimit: input.budgetLimit,
-      idempotencyKey: `story-start:${id}:${draft.version}`,
-    };
-    if (input.acceptAdvice) {
-      const stuck = blockedDraft(draft);
-      if (!stuck?.issue)
-        throw new WritingStoreError("这个问题已经处理了，请刷新后接着写。");
-      const { artifact, issue } = stuck;
-      if (artifact.locked || artifact.confirmed)
-        throw new WritingStoreError(
-          "这份稿子你自己改过，导演不会动。请直接告诉导演怎么改。"
-        );
-      const advice = `${issue.message} ${issue.proposedChange}`.slice(0, 4000);
-      const target = {
-        artifactKind: artifact.kind,
-        unitKey: artifact.unitKey,
-        expectedVersion: draft.version,
-      };
-      // 正文只改有问题的地方。正文之前的稿子按建议重写，旧稿留在历史里。
-      return enqueueWritingJob(
-        tx,
-        userId,
-        id,
-        artifact.kind === "script"
-          ? {
-              ...request,
-              ...target,
-              ...delegated,
-              auto: true,
-              action: "revise",
-              revisionInstruction: `作者同意按审核意见修改。${advice}`,
-            }
-          : {
-              ...request,
-              ...target,
-              ...delegated,
-              auto: true,
-              action: artifact.kind as WritingJobRequest["action"],
-              ...(directed && {
-                directorGuidance: {
-                  instruction: "作者看过审核意见，同意按建议重写这一份。",
-                  advice,
-                },
-              }),
-            }
-      );
-    }
-    const skeleton = directed ? directorSkeletonStep(draft) : undefined;
-    if (skeleton && skeleton.action !== "adopt")
-      return enqueueWritingJob(tx, userId, id, {
-        ...skeleton,
-        ...request,
-        expectedVersion: draft.version,
-        ...delegated,
-      });
-    if (skeleton)
-      draft = await editWritingArtifact(
-        userId,
-        id,
-        {
-          artifactId: skeleton.artifactId,
-          expectedVersion: draft.version,
-          applyCandidateRevisionId: skeleton.applyCandidateRevisionId,
-        },
-        tx
-      );
-    let step = nextWritingStep(writingWorkflowSnapshot(draft));
-    const stuck = step ? undefined : blockedDraft(draft);
-    // 以前逐步点出来的审核没有授权导演往下写。再查一遍，能补的由导演补上。
-    if (
-      stuck &&
-      directed &&
-      !stuck.artifact.locked &&
-      !stuck.artifact.candidate &&
-      !questionForAuthor(draft)
-    )
-      step = {
-        action: "review",
-        artifactKind: stuck.artifact.kind,
-        unitKey: stuck.artifact.unitKey,
-      };
-    if (!step)
+  return prisma.$transaction((tx) => startFromStory(tx, userId, id, input));
+}
+async function startFromStory(
+  tx: WritingTransaction,
+  userId: string,
+  id: string,
+  input: Parameters<typeof startWritingFromStory>[2] & {
+    /** 换集数时作者已经同意换掉正文。 */
+    replaceScripts?: boolean;
+    directorGuidance?: WritingJobRequest["directorGuidance"];
+  }
+) {
+  await lockWritingWorkspace(tx, userId, id);
+  const before = await snapshotWritingWorkspace(tx, userId, id);
+  let draft = await confirmWritingRequirementsInTransaction(tx, userId, id, {
+    ...input,
+    authorConfirmed: true,
+  });
+  const resized = input.replaceScripts || unitsChanged(draft);
+  if (!input.replaceScripts && resized && resizeNeedsConsent(draft))
+    throw new WritingStoreError(
+      `集数改了，现有正文要重新分集。已有几集正文，或有你定稿、锁定、亲自写的稿子，不会直接换掉。到创作对话里说“改成 ${writingUnitCount(draft.settings)} 集”，确认后再写，旧稿会留在历史里。`
+    );
+  if (resized || before.requirementsBaseline?.revisionId !== input.revisionId) {
+    await clearUnwrittenStructure(tx, draft, resized);
+    draft = await snapshotWritingWorkspace(tx, userId, id);
+  }
+  const spec = draft.settings.specification;
+  // 与创作 Agent 的委托范围一致。更长的作品、电影和广告仍逐步核对。
+  const directed = spec.medium === "short_drama" && spec.episodeCount <= 20;
+  const directorGuidance = input.directorGuidance ?? {
+    instruction:
+      "作者已确认故事卡，把剧本交给导演写。没写明的虚构细节由导演按故事卡补全。",
+    advice: storyCardAdvice(draft.settings),
+  };
+  const delegated = directed
+    ? { directorContinuation: true, directorGuidance }
+    : {};
+  const request = {
+    budgetLimit: input.budgetLimit,
+    idempotencyKey: `story-start:${id}:${draft.version}`,
+    ...((input.replaceScripts || input.replacesActive) && {
+      replacesActive: true,
+    }),
+  };
+  if (input.acceptAdvice) {
+    const stuck = blockedDraft(draft);
+    if (!stuck?.issue)
+      throw new WritingStoreError("这个问题已经处理了，请刷新后接着写。");
+    const { artifact, issue } = stuck;
+    if (artifact.locked || artifact.confirmed)
       throw new WritingStoreError(
-        stuck?.issue?.message ??
-          draft.error ??
-          "现有稿件需要你先核对，再接着写。"
+        "这份稿子你自己改过，导演不会动。请直接告诉导演怎么改。"
       );
-    return enqueueWritingJob(tx, userId, id, {
-      ...step,
-      ...request,
-      auto: true,
-      ...delegated,
+    const advice = `${issue.message} ${issue.proposedChange}`.slice(0, 4000);
+    const target = {
+      artifactKind: artifact.kind,
+      unitKey: artifact.unitKey,
       expectedVersion: draft.version,
-      preserveScript: preserveWritingUnit(draft, step.unitKey),
+    };
+    // 正文只改有问题的地方。正文之前的稿子按建议重写，旧稿留在历史里。
+    return enqueueWritingJob(
+      tx,
+      userId,
+      id,
+      artifact.kind === "script"
+        ? {
+            ...request,
+            ...target,
+            ...delegated,
+            auto: true,
+            action: "revise",
+            revisionInstruction: `作者同意按审核意见修改。${advice}`,
+          }
+        : {
+            ...request,
+            ...target,
+            ...delegated,
+            auto: true,
+            action: artifact.kind as WritingJobRequest["action"],
+            ...(directed && {
+              directorGuidance: {
+                instruction: "作者看过审核意见，同意按建议重写这一份。",
+                advice,
+              },
+            }),
+          }
+    );
+  }
+  const skeleton = directed ? directorSkeletonStep(draft) : undefined;
+  if (skeleton && skeleton.action !== "adopt")
+    return enqueueWritingJob(tx, userId, id, {
+      ...skeleton,
+      ...request,
+      expectedVersion: draft.version,
+      ...delegated,
     });
+  if (skeleton)
+    draft = await editWritingArtifact(
+      userId,
+      id,
+      {
+        artifactId: skeleton.artifactId,
+        expectedVersion: draft.version,
+        applyCandidateRevisionId: skeleton.applyCandidateRevisionId,
+      },
+      tx
+    );
+  let step = nextWritingStep(writingWorkflowSnapshot(draft));
+  const stuck = step ? undefined : blockedDraft(draft);
+  // 以前逐步点出来的审核没有授权导演往下写。再查一遍，能补的由导演补上。
+  if (
+    stuck &&
+    directed &&
+    !stuck.artifact.locked &&
+    !stuck.artifact.candidate &&
+    !questionForAuthor(draft)
+  )
+    step = {
+      action: "review",
+      artifactKind: stuck.artifact.kind,
+      unitKey: stuck.artifact.unitKey,
+    };
+  if (!step)
+    throw new WritingStoreError(
+      stuck?.issue?.message ?? draft.error ?? "现有稿件需要你先核对，再接着写。"
+    );
+  return enqueueWritingJob(tx, userId, id, {
+    ...step,
+    ...request,
+    auto: true,
+    ...delegated,
+    expectedVersion: draft.version,
+    preserveScript: preserveWritingUnit(draft, step.unitKey),
   });
 }
 
@@ -3658,6 +3800,58 @@ async function bindDirectorRepair(
   return rebound.id;
 }
 
+/** 第一份没通过的正文，或没通过的终审，是否可以记成提醒往下走（文档 A21 第 1 条）。 */
+function directorReminder(
+  draft: WritingSnapshot
+): WritingSnapshot["directorReminder"] {
+  const script = [...draft.units]
+    .sort((a, b) => a.order - b.order)
+    .map((unit) =>
+      draft.artifacts.find((a) => a.kind === "script" && a.unitKey === unit.key)
+    )
+    .find((a) => !a || !currentReview(a));
+  if (script)
+    return reminderReview(draft, script)
+      ? { revisionId: script.revisionId, reviewId: script.review!.id! }
+      : undefined;
+  const plan = draft.artifacts.find((a) => a.kind === "plan");
+  const final = draft.finalReview;
+  return plan &&
+    final &&
+    finalReviewMatchesScripts(draft) &&
+    reminderReview(draft, plan, final)
+    ? { revisionId: plan.revisionId, reviewId: final.id!, final: true }
+    : undefined;
+}
+
+/** 在工作区锁内另存提醒记录。原审核、稿件和调用记录都不改。 */
+export async function saveReminderReview(
+  tx: WritingTransaction,
+  draft: WritingSnapshot
+) {
+  const { directorReminder: mark } = draft;
+  const artifact = draft.artifacts.find(
+    (a) => a.revisionId === mark?.revisionId
+  );
+  const kept = reminderReview(
+    draft,
+    artifact,
+    mark?.final ? draft.finalReview : artifact?.review
+  );
+  if (!mark || kept?.sourceReviewId !== mark.reviewId)
+    throw new WritingStoreError("稿件或审核已变化，请刷新后继续。");
+  await tx.writingReview.create({
+    data: {
+      revisionId: mark.revisionId,
+      contentHash: kept.contentHash,
+      dependenciesHash: kept.dependenciesHash,
+      createdAt: new Date(kept.createdAt),
+      status: "pass",
+      report: writingJson(kept),
+    },
+  });
+}
+
 export async function enqueueWritingJob(
   tx: WritingTransaction,
   userId: string,
@@ -3692,7 +3886,7 @@ export async function enqueueWritingJob(
       request.preserveScript
     )
   )
-    throw new WritingStoreError("独立读演重试必须绑定当前正文版本", 400);
+    throw new WritingStoreError("补做检查必须绑定当前正文版本", 400);
   const w = await lockWritingWorkspace(tx, userId, id);
   let snapshot = await snapshotWritingWorkspace(tx, userId, id);
   const {
@@ -3820,12 +4014,35 @@ export async function enqueueWritingJob(
     return snapshot;
   }
   checkVersion(w.version, request.expectedVersion);
+  const reminder = snapshot.directorReminder;
+  if (
+    reminder &&
+    !reminder.final &&
+    request.auto &&
+    request.directorContinuation &&
+    !request.scope &&
+    !(
+      request.artifactKind === "script" &&
+      snapshot.artifacts.some(
+        (a) =>
+          a.revisionId === reminder.revisionId && a.unitKey === request.unitKey
+      )
+    )
+  ) {
+    await saveReminderReview(tx, snapshot);
+    snapshot = await snapshotWritingWorkspace(tx, userId, id);
+  }
   if (
     await tx.writingJob.count({ where: { workspaceId: id, status: "UNKNOWN" } })
   )
     throw new WritingStoreError("有调用结果未知，请先核对，不能自动重复提交");
+  // 换集数时旧调用已叫停。它收尾以后，后台才会领取新任务。
   const active = await tx.writingJob.findFirst({
-    where: { workspaceId: id, status: { in: liveJobs } },
+    where: {
+      workspaceId: id,
+      status: { in: liveJobs },
+      ...(request.replacesActive && { runEpoch: w.runEpoch }),
+    },
   });
   if (active) throw new WritingStoreError("本工作区已有写作任务，请等待或暂停");
   // 只读时不改报告。沿用工作区锁，补核与下一步入队同时成功或一起回滚。
@@ -4405,7 +4622,14 @@ export async function pauseWritingWorkspace(
 export async function resumeWritingWorkspace(
   userId: string,
   id: string,
-  input: { expectedVersion: number; budgetLimit?: number }
+  input: {
+    expectedVersion: number;
+    budgetLimit?: number;
+    /** 导演替作者停下又接着写，沿用原委托。 */
+    director?: boolean;
+    /** 刚替作者停下了一步。停的是单独检查时只重做检查，不顺带写整部。 */
+    interrupted?: boolean;
+  }
 ) {
   return prisma.$transaction(async (tx) => {
     const w = await lockWritingWorkspace(tx, userId, id);
@@ -4418,12 +4642,35 @@ export async function resumeWritingWorkspace(
       throw new WritingStoreError(
         "有上游结果未知的调用，请先核对任务；不能自动重复计费"
       );
-    const snapshot = writingWorkflowSnapshot(
-      await snapshotWritingWorkspace(tx, userId, id)
-    );
+    let draft = await snapshotWritingWorkspace(tx, userId, id);
+    if (draft.directorReminder?.final) {
+      await saveReminderReview(tx, draft);
+      draft = await snapshotWritingWorkspace(tx, userId, id);
+    }
+    const stopped = input.interrupted ? draft.jobs[0] : undefined;
+    if (stopped && !stopped.auto) {
+      const { action, artifactKind, unitKey } = stopped;
+      if (action !== "review" && action !== "parse")
+        throw new WritingStoreError("那一步是你单独点的，要接着做请再点一次。");
+      return enqueueWritingJob(tx, userId, id, {
+        action,
+        artifactKind,
+        unitKey,
+        auto: false,
+        replacesActive: true,
+        expectedVersion: w.version,
+        idempotencyKey: `resume:${id}:${w.version}`,
+      });
+    }
+    const snapshot = writingWorkflowSnapshot(draft);
     const scope = snapshot.runScope ?? null;
     if (scope) assertWritingRunScope(snapshot, scope);
     const step = nextWritingStep(snapshot, scope);
+    const last = await tx.writingJob.findFirst({
+      where: { workspaceId: id },
+      orderBy: { createdAt: "desc" },
+      select: { snapshot: true },
+    });
     if (!step) {
       const scopeComplete =
         !!scope && writingScopeFullyReviewed(snapshot, scope);
@@ -4452,6 +4699,13 @@ export async function resumeWritingWorkspace(
       auto: true,
       budgetLimit: input.budgetLimit ?? w.budgetLimit,
       scope,
+      ...((input.director || draft.directorReminder) && {
+        directorContinuation: true,
+        replacesActive: true,
+        directorGuidance: readWritingRevisionJob(last?.snapshot ?? null)
+          .directorGuidance,
+        preserveScript: preserveWritingUnit(draft, step.unitKey),
+      }),
     });
   });
 }
