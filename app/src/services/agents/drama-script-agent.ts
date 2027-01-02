@@ -13,6 +13,7 @@ import {
 } from "@/services/ai";
 import {
   DRAMA_SCRIPT_SYSTEM,
+  closedEndingRule,
   buildDramaScriptUserPrompt,
   buildDramaScriptRepairPrompt,
 } from "@/lib/prompts/agent-prompts";
@@ -25,6 +26,7 @@ import type { DramaScriptInput, DramaScriptArtifact } from "@/types/drama";
 import { HOOK_TYPES } from "@/types/series-bible";
 import { CAMERA_MOVEMENTS } from "@/lib/prompts";
 import { DramaHookPlanZ } from "@/lib/drama-hook-review";
+import { getWritingAgentProfile } from "@/lib/screenplay/writing-agents";
 
 const log = createLogger("agent:drama-script");
 
@@ -137,6 +139,9 @@ export class DramaScriptAgent implements Agent<
     let lastZodError: z.ZodError | null = null;
     let lastNonZodError: string | null = null;
 
+    const ending = getWritingAgentProfile(input.writingAgentId)?.ending;
+    const system =
+      DRAMA_SCRIPT_SYSTEM + (ending ? closedEndingRule(ending) : "");
     const userPrompt =
       buildDramaScriptUserPrompt(input) +
       (revision
@@ -155,7 +160,7 @@ export class DramaScriptAgent implements Agent<
       const messages =
         attempt === 1 || restart
           ? [
-              { role: "system" as const, content: DRAMA_SCRIPT_SYSTEM },
+              { role: "system" as const, content: system },
               {
                 role: "user" as const,
                 content: restart
@@ -165,7 +170,7 @@ export class DramaScriptAgent implements Agent<
               },
             ]
           : [
-              { role: "system" as const, content: DRAMA_SCRIPT_SYSTEM },
+              { role: "system" as const, content: system },
               { role: "user" as const, content: userPrompt },
               {
                 role: "assistant" as const,

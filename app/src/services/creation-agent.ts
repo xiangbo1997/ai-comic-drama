@@ -56,6 +56,7 @@ import {
   creationWritingSettings,
   persistCreationArtifacts,
 } from "./creation-agent-artifacts";
+import { GENERAL_WRITING_AGENT_ID } from "@/lib/screenplay/writing-agents";
 import {
   readWritingWorkspace,
   writingFullyReviewed,
@@ -1087,6 +1088,7 @@ ${reason.slice(0, 500)}`);
       const selected = await projectSkills({
         settings: workspace?.settings ?? settings,
       });
+      const agentId: string = selected.agent?.id ?? GENERAL_WRITING_AGENT_ID;
       // 技能版本独立记录，复审保持原候选与指纹不变。
       const reuse =
         brief.secondsRange &&
@@ -1101,7 +1103,7 @@ ${reason.slice(0, 500)}`);
         reuse && draft
           ? draft
           : draft && review?.status === "UNKNOWN"
-            ? reviewDramaScript(draft, config ?? undefined, true)
+            ? reviewDramaScript(draft, config ?? undefined, true, agentId)
             : generateDramaScript(
                 {
                   worldview:
@@ -1109,12 +1111,15 @@ ${reason.slice(0, 500)}`);
                     `\n请生成第${episode}集（共${brief.episodeCount}集）。` +
                     (episode === brief.episodeCount
                       ? "收束全剧核心冲突，按用户的结尾要求保留余味。"
-                      : "本集结尾留下可继续的戏剧钩子。"),
+                      : selected.agent?.ending
+                        ? "本集讲完就收。"
+                        : "本集结尾留下可继续的戏剧钩子。"),
                   // 前情只供编剧衔接，避免占用市场调研的世界观字数或进入检索。
                   ...(previous?.length && {
                     platformContext: previous.join("\n\n"),
                   }),
                   writingGuidance: selected.instructions,
+                  writingAgentId: agentId,
                   filmTitle: brief.title,
                   genre: brief.audience,
                   durationSec: brief.seconds,

@@ -10,6 +10,9 @@ import {
   parseTraditionalScript,
   type TimedDocument,
 } from "@/lib/timed-storyboard";
+import { defaultWritingSettings } from "@/lib/screenplay/contracts";
+import { COMEDY_WRITING_AGENT } from "@/lib/screenplay/writing-agents";
+import { workAgentGuidance } from "@/services/screenplay/skill-selection";
 import { openEpisodeWorkbench } from "@/services/episode-workbench";
 import * as boardStore from "@/services/video-board-store";
 
@@ -159,6 +162,35 @@ it("同一版同一集并发进入只建一个项目，保留手动修改与来�
   expect(next.projectId).not.toBe(projectId);
   expect(await prisma.project.count({ where: { userId: user } })).toBe(3);
 });
+it("从视频项目找到剧本选的类型，没有剧本或别人的作品不给", async () => {
+  const user = await createOwner();
+  const scope = `standalone:${randomUUID()}`;
+  const document = { ...localDraft(), filename: "追光.第二季.md" };
+  await archive(user, scope, document);
+  const other = await createOwner();
+  const { projectId } = await openEpisodeWorkbench(user, scope, request);
+  const guide = (owner = user) => workAgentGuidance(owner, { projectId });
+  expect(await guide()).toBe("");
+  const work = await prisma.writingWorkspace.create({
+    data: {
+      userId: user,
+      operationId: randomUUID(),
+      title: "搞笑剧",
+      settings: JSON.parse(
+        JSON.stringify({
+          ...defaultWritingSettings(),
+          writingAgentId: COMEDY_WRITING_AGENT,
+        })
+      ),
+    },
+  });
+  await prisma.$executeRaw`UPDATE "TimedStoryboardRevision"
+    SET "document"="document"||jsonb_build_object('screenplay',jsonb_build_object('workspaceId',${work.id}::text))
+    WHERE "userId"=${user} AND "scope"=${scope}`;
+  expect(await guide()).toContain("误会喜剧");
+  expect(await guide(other)).toBe("");
+});
+
 it("拒绝跨用户来源、缺集、失效正文和原文覆盖错误，失败不产生空画板", async () => {
   const user = await createOwner();
   const other = await createOwner();

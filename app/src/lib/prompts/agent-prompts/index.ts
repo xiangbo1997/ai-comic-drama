@@ -10,6 +10,7 @@ export {
 
 export {
   DRAMA_SCRIPT_SYSTEM,
+  closedEndingRule,
   buildDramaScriptUserPrompt,
   buildDramaScriptRepairPrompt,
 } from "./drama-script";

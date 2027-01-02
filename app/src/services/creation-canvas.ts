@@ -12,7 +12,10 @@ import {
 import type { AIServiceConfig } from "@/types";
 import { parseModelBrief } from "./creation-brief";
 import { completeCreationText } from "./creation-model-budget";
-import { audienceProfile } from "@/lib/screenplay/writing-agents";
+import {
+  audienceProfile,
+  withAskedWritingAgent,
+} from "@/lib/screenplay/writing-agents";
 import { projectSkills, type SkillUse } from "./screenplay/skill-selection";
 import { saveCreationWritingEpisode } from "./screenplay/store";
 import {
@@ -64,15 +67,14 @@ export async function composeCanvasDraft(
   },
   renew: () => Promise<void>
 ) {
+  const said = [
+    ...context.history.map(({ question }) => question),
+    context.request,
+  ].join("\n");
   const { instructions, versions } = await projectSkills({
     userId: context.userId,
     workspaceId: context.workspaceId,
-    writingAgentId: audienceProfile(
-      [
-        ...context.history.map(({ question }) => question),
-        context.request,
-      ].join("\n")
-    )?.id,
+    writingAgentId: audienceProfile(said)?.id,
   });
   const raw = await completeCreationText(
     [
@@ -130,7 +132,12 @@ export async function composeCanvasDraft(
   } catch {
     throw Error(invalid);
   }
-  return { ...parseCanvasDraft(value, scope), skills: versions };
+  const draft = parseCanvasDraft(value, scope);
+  return {
+    ...draft,
+    brief: withAskedWritingAgent(draft.brief, said),
+    skills: versions,
+  };
 }
 
 // 兼容已有的 Markdown 档案。只读文档结构，不从对话措辞、拟议方案或报价推导执行权限。

@@ -22,6 +22,7 @@ import {
   WRITING_AGENT_PROFILES,
   writingAgentGuidance,
   type WritingAgentId,
+  type WritingAgentStage,
 } from "@/lib/screenplay/writing-agents";
 import { timedSkills } from "@/lib/timed-storyboard";
 import { skills, loadSkills } from "../director/skills";
@@ -86,6 +87,35 @@ export function selectWritingSkills(
     ? resolveBuiltinWritingSkills(db, ids).then(select)
     : select(ids.filter(isBundledWritingSkillId).map(bundledWritingSkill));
 }
+/** 作品选的类型对改片段和看片的要求。视频项目从导入的分镜找到剧本。 */
+export async function workAgentGuidance(
+  userId: string,
+  from: { workspaceId?: string } | { projectId: string },
+  stage: WritingAgentStage = "clip"
+) {
+  let workspaceId = "workspaceId" in from ? from.workspaceId : undefined;
+  if ("projectId" in from) {
+    const [row] = await prisma.$queryRaw<{ workspaceId: string | null }[]>`
+      SELECT s."document" #>> '{screenplay,workspaceId}' AS "workspaceId"
+      FROM "VideoBoard" b
+      JOIN "VideoBoardOperation" o ON o."boardId" = b."id"
+        AND o."userId" = ${userId} AND o."action" = 'timed-import'
+      JOIN "TimedStoryboardRevision" s
+        ON s."id" = o."receipt"->>'revisionId' AND s."userId" = ${userId}
+      WHERE b."projectId" = ${from.projectId}
+      LIMIT 1`;
+    workspaceId = row?.workspaceId ?? undefined;
+  }
+  if (!workspaceId) return "";
+  const work = await prisma.writingWorkspace.findFirst({
+    where: { id: workspaceId, userId, deletedAt: null },
+    select: { settings: true },
+  });
+  const settings = work?.settings as unknown as WritingSettings | undefined;
+  return settings?.specification.medium === "short_drama"
+    ? writingAgentGuidance(settings.writingAgentId, stage)
+    : "";
+}
 export async function projectSkills(
   opts: {
     userId?: string;
@@ -139,6 +169,7 @@ export async function projectSkills(
     direction: board?.direction,
     /** 编剧方向对拆镜和改镜头的专门要求，没有时为空。 */
     agentDirection,
+    agent: getWritingAgentProfile(agentId),
     instructions: [
       priority,
       ...(selection.personalSkills ?? []).map((s) => s.content),

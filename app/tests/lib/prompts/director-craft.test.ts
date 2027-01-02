@@ -14,7 +14,7 @@ describe("导演制作契约", () => {
     expect(DIRECTOR_CRAFT_RULES).toContain("起点→动作路径→结束状态");
     expect(DIRECTOR_CRAFT_RULES).toContain("反应镜");
     expect(DIRECTOR_CRAFT_RULES).toContain("连续性锚点");
-    expect(DIRECTOR_CRAFT_RULES).toContain("视频号家庭伦理");
+    expect(DIRECTOR_CRAFT_RULES).not.toMatch(/家庭|伦理|视频号/u);
     expect(DIRECTOR_CRAFT_RULES).not.toContain("0.7–2 秒");
   });
 

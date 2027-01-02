@@ -25,6 +25,7 @@ import {
   VIDEO_ACTIONS,
   type Clips,
 } from "./video-page";
+import { workAgentGuidance } from "@/services/screenplay/skill-selection";
 
 /** 一次最多新看几条，看过的不算。再多这一轮会等太久。 */
 const MAX_NEW = 8;
@@ -161,9 +162,12 @@ export async function reviewClips(
   const now = able ? todo.slice(0, MAX_NEW) : todo;
   const later = new Set(todo.slice(now.length).map(({ id }) => id));
   let done = 0;
+  const agent = now.length
+    ? await workAgentGuidance(context.userId, context)
+    : "";
   await inTurns(now, async ({ id, check, taken }) => {
     const view = able
-      ? await viewTake(context.userId, found.projectId, id, check, taken)
+      ? await viewTake(context.userId, found.projectId, id, check, taken, agent)
       : undefined;
     views.set(id, view ?? unseenView(check));
     await context.progress?.(
@@ -326,6 +330,9 @@ export async function applyReview(
   );
   const notes = new Map<number, string>();
   const failed = new Set<number>();
+  const agent = edits.length
+    ? await workAgentGuidance(context.userId, context)
+    : "";
   const changed = new Map<string, Clips["cards"][number]>();
   await inTurns(edits, async ({ card, at, view }) => {
     try {
@@ -334,7 +341,7 @@ export async function applyReview(
         before,
         after,
         check,
-      } = await rewriteClipText(context.userId, card, view!.change!);
+      } = await rewriteClipText(context.userId, card, view!.change!, agent);
       changed.set(card.id, next);
       const quoted = (lines: string[]) =>
         lines.map((text) => `> ${text}`).join("\n") || "> （没有）";

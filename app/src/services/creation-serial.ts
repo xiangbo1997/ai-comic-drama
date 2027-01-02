@@ -11,7 +11,7 @@ import {
   type SerialState,
   type SerialModel,
 } from "./agents/serial-screenplay";
-import { audienceProfile } from "./creation-audience";
+import { briefWritingAgent } from "@/lib/screenplay/writing-agents";
 import { creationRetry, type CreationRetry } from "./creation-model-budget";
 import { creationWritingSettings } from "./creation-agent-artifacts";
 import { isTruncatedOutputError } from "./ai/errors";
@@ -83,14 +83,15 @@ export async function saveSerialDrafts(
     )
       throw Error("剧本已另行修改或已有任务，请打开当前稿核对。");
   }
-  const profile = audienceProfile(brief.audience + " " + brief.requirements);
+  const profile = briefWritingAgent(brief);
   const settings = {
     ...creationWritingSettings(
       { ...brief, requirements: next.plan },
       model.configId,
       model.modelId
     ),
-    ...(profile && { writingAgentId: profile.id }),
+    // 规划是模型写的，不从里面认类型。
+    writingAgentId: profile?.id,
   };
   for (const draft of next.drafts) {
     const former = prior.drafts[draft.episode - 1];

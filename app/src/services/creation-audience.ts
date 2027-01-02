@@ -1,4 +1,3 @@
-export { audienceProfile } from "@/lib/screenplay/writing-agents";
 import { getUserDramaSearchConfig } from "./drama-market-research";
 import { searchWebWithModel } from "./ai/web-search";
 
