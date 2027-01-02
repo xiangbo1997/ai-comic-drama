@@ -1,4 +1,5 @@
 import { GENRE_OPTIONS } from "@/lib/genre-matrix";
+import { rejectedNames } from "@/lib/screenplay/rejected-names";
 import { checkTextSafety } from "@/lib/content-safety";
 import { describe, expect, it } from "vitest";
 import {
@@ -123,4 +124,24 @@ it("每种类型的拍法和审稿都填了，也能通过内容检查", () => {
       expect(text, id).toBeTruthy();
       expect(checkTextSafety(text), id).toMatchObject({ safe: true });
     }
+});
+
+it("换类型的话不会被当成不要某个人名，说不要某个名字也不会换类型", () => {
+  for (const text of [
+    "不要搞笑",
+    "不要悬疑了，改成萌宝的",
+    "不要团宠，换成修仙短剧",
+    "把规则怪谈换成家庭伦理",
+    "把萌宝改成玄幻",
+  ])
+    expect(rejectedNames([text]), text).toEqual([]);
+  for (const { id, topic } of WRITING_AGENT_PROFILES)
+    expect(
+      askedWritingAgent(`写个${topic}\n不要叫桂兰这个名字\n名字不用桂兰。`)
+    ).toBe(id);
+});
+
+it("各类型的写法里没有固定人名", () => {
+  for (const profile of WRITING_AGENT_PROFILES)
+    expect(JSON.stringify(profile)).not.toMatch(/桂兰|桂芳|王秀|林昭/u);
 });
