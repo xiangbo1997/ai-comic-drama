@@ -9,6 +9,7 @@ const appRoot = fileURLToPath(new URL("../../", import.meta.url));
 const server = await createServer({
   configFile: false,
   root: fileURLToPath(new URL("./", import.meta.url)),
+  publicDir: `${appRoot}public`,
   resolve: {
     alias: {
       "next/link": fileURLToPath(

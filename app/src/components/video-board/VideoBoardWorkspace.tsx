@@ -22,14 +22,22 @@ import {
   syncImageNames,
 } from "@/lib/video-clip-assets";
 import {
+  deskTool,
   studioTool,
   VideoStudio,
-  type Desk,
   type StudioTool,
 } from "./VideoStudio";
 
 import { videoPageHref } from "@/lib/video-page";
-import { useCallback, useEffect, useRef, useState, useMemo } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useMemo,
+} from "react";
 import {
   MUSE_DURATION_TIERS,
   museRequestDuration,
@@ -156,6 +164,10 @@ function localRead(
     return null;
   }
 }
+// 3D 只在打开导演台时下载。
+const StageDesk = lazy(() =>
+  import("./stage/StageDesk").then((file) => ({ default: file.StageDesk }))
+);
 function localWrite(key: string, value: unknown) {
   try {
     if (value === undefined) localStorage.removeItem(key);
@@ -193,6 +205,7 @@ export function VideoBoardWorkspace({
   const [tool, setTool] = useState<StudioTool | undefined>(() =>
     studioTool(openedTool)
   );
+  const [desk, setDesk] = useState(() => deskTool(openedTool));
   const [taskError, setTaskError] = useState("");
   const [board, setBoard] = useState<Workspace | null>(null);
   const [document, setDocument] = useState<VideoBoardDocument | null>(null);
@@ -1427,7 +1440,7 @@ export function VideoBoardWorkspace({
       )}
     </>
   );
-  const cardParts = (card: VideoBoardCard, index: number, desk?: Desk) => {
+  const cardParts = (card: VideoBoardCard, index: number) => {
     const input = cardInput(card, document.defaults.videoConfigId);
     const checks = reviews.filter((r) => r.cardId === card.id);
     const gate = gates.get(card.id);
@@ -1506,7 +1519,6 @@ export function VideoBoardWorkspace({
       director: (
         <>
           <VideoBoardDirector
-            desk={desk}
             checks={checks}
             previousCard={
               card.predecessorCardId
@@ -2003,6 +2015,48 @@ export function VideoBoardWorkspace({
       ),
     };
   };
+  const activeInput =
+    activeCard && cardInput(activeCard, document.defaults.videoConfigId);
+  const activeConfig = configs.find(
+    ({ id }) =>
+      id ===
+      (activeCard?.videoConfigId ??
+        document.defaults.videoConfigId ??
+        defaultConfig?.id)
+  );
+  const stageDesk = desk && activeCard && (
+    <Suspense fallback={null}>
+      <StageDesk
+        key={activeCard.id}
+        mode={desk}
+        card={activeCard}
+        previous={document.cards[document.cards.indexOf(activeCard) - 1]}
+        number={document.cards.indexOf(activeCard) + 1}
+        endpoint={endpoint}
+        channel={{
+          muse: !!activeInput?.muse,
+          startFrame:
+            (activeConfig?.apiProtocol ||
+              activeConfig?.provider.apiProtocol) !== "jimeng-cli",
+        }}
+        onMode={setDesk}
+        onClose={() => setDesk(undefined)}
+        onUpdate={(change) => {
+          const current = documentRef.current?.cards.find(
+            ({ id }) => id === activeCard.id
+          );
+          if (!current) return;
+          const next = change(current);
+          update({
+            ...documentRef.current!,
+            cards: documentRef.current!.cards.map((item) =>
+              item.id === next.id ? next : item
+            ),
+          });
+        }}
+      />
+    </Suspense>
+  );
   return (
     <VideoStudio
       key={projectId}
@@ -2014,8 +2068,8 @@ export function VideoBoardWorkspace({
       active={activeCard}
       onActivate={setFocus}
       hasModel={configs.length > 0}
-      describe={(card: VideoBoardCard, desk?: Desk) =>
-        cardParts(card, document.cards.indexOf(card), desk)
+      describe={(card: VideoBoardCard) =>
+        cardParts(card, document.cards.indexOf(card))
       }
       saving={
         saving
@@ -2168,6 +2222,8 @@ export function VideoBoardWorkspace({
       save={save}
       generate={generate}
       refresh={reload}
+      onDesk={setDesk}
+      desk={stageDesk}
     />
   );
 }
