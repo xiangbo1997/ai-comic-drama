@@ -13,6 +13,7 @@ import {
   museUnitPromptLimit,
   planMuseGeneration,
 } from "@/lib/muse-task-planner";
+import { clipText, mentionClipAsset, writeClipText } from "@/lib/clip-prompt";
 import { takeSubtitleCues } from "@/lib/director-edit";
 import { cueSubtitleWindows } from "@/lib/subtitle-segments";
 import { emptyTimedDocument } from "@/lib/timed-storyboard";
@@ -206,6 +207,33 @@ describe("Muse 提示词第五版", () => {
     expect(compileVideoBoardCardPrompt(saved, "muse2api")).toEqual(sent);
   });
 
+  it("作者在第 2 镜那一行 @ 一样东西，只有第 2 镜多一张图，别的字不变", () => {
+    const [card] = units(undefined, true, false);
+    const { text } = clipText(card.prompt);
+    expect(clipText(writeClipText(card, { text }).prompt).text).toBe(text);
+    const added = mentionClipAsset(card, {
+      type: "image",
+      name: "铁锅",
+      title: "铁锅",
+      kind: "prop",
+      assetId: "pot",
+      revisionId: "r",
+      variantId: "pot",
+      mediaId: "pot",
+      contentHash: "pot",
+      purpose: "主参考",
+    });
+    const pot = added.card.references.at(-1)!.id;
+    const written = writeClipText(added.card, {
+      text: text.replace(
+        /^(镜头 2（.*)$/mu,
+        (line) => line + "旁边是" + added.alias + "。"
+      ),
+    });
+    expect(
+      written.direction!.shots.map((s) => !!s.referenceIds?.includes(pot))
+    ).toEqual([false, true, false, false, false]);
+  });
   it("换连戏段、第三个人开口时分开，旧计划仍按原来的分法", () => {
     const split = (edit: (card: VideoBoardCard) => void) =>
       units(edit, true, false).map((c) => c.direction!.shots.length);
