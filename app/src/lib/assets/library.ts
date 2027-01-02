@@ -38,7 +38,7 @@ export function assetsHref(
     episode?: number | string;
     tab?: "all";
     kind?: AssetKind;
-    tool?: "sets" | "import";
+    tool?: "sets" | "import" | "list";
     assetId?: string;
     q?: string;
   } = {}

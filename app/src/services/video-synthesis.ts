@@ -52,6 +52,7 @@ import { type CardLine } from "@/lib/title-cards";
 // 有内嵌原声证据时导出可额外校正第二句分界）。
 import {
   buildSubtitleSourceText,
+  canEmphasize,
   splitSubtitleSegments,
   allocateSubtitleWindows,
   resolveMaxCharsPerLine,
@@ -618,8 +619,7 @@ async function generateSubtitleFile(
       const px = Math.round(x * width);
       const py = Math.round(y * height);
       // 金句花字分镜：仅有对白时生效（用 scene.dialogue 判定，旁白不上花字）。
-      const isEmphasis =
-        emphasisSet.has(scene.id) && Boolean(scene.dialogue?.trim());
+      const isEmphasis = emphasisSet.has(scene.id) && canEmphasize(scene);
       // 花字用 Emphasis 样式（大字号），字号随之放大，需按放大后字号折行。
       const effectiveFontSize = isEmphasis
         ? (subtitleStyle?.fontSize ?? 24) * EMPHASIS_STYLE.fontScale

@@ -10,7 +10,7 @@ import { AMBIENT_DEFAULT_VOLUME } from "@/services/video-synthesis/filters/audio
 
 interface SfxSchedulerArgs {
   sfx: SceneSfx[] | undefined;
-  scenes: ScenePreview[];
+  scenes: Pick<ScenePreview, "id" | "locationKey">[];
   prefixDurations: number[];
   effDurs: number[];
   transitions: Transition[] | undefined;

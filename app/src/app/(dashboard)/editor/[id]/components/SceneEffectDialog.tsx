@@ -1,5 +1,6 @@
 "use client";
 
+import { MAX_SFX_PER_CLIP } from "@/lib/video-edit";
 import { useState } from "react";
 import type {
   SceneEffect,
@@ -43,9 +44,6 @@ const EFFECT_OPTIONS: { value: SceneEffectId | ""; label: string }[] = [
   { value: "tealorange", label: "青橙" },
   { value: "dreampurple", label: "梦幻紫" },
 ];
-
-/** 每镜音效上限（与解析层克制规则、scenes 聚合端一致） */
-const MAX_SFX_PER_SCENE = 2;
 
 /**
  * 运镜三态选项（批4）："default" = 字段缺席（图片镜由导出端默认缓推 zoomIn），
@@ -114,7 +112,7 @@ export function SceneEffectDialog({
     for (const sc of scenes) {
       map[sc.id] = (initialSfx ?? [])
         .filter((s) => s.sceneId === sc.id)
-        .slice(0, MAX_SFX_PER_SCENE);
+        .slice(0, MAX_SFX_PER_CLIP);
     }
     return map;
   });
@@ -362,7 +360,7 @@ export function SceneEffectDialog({
                       </button>
                     </div>
                   ))}
-                  {sfxRows.length < MAX_SFX_PER_SCENE && (
+                  {sfxRows.length < MAX_SFX_PER_CLIP && (
                     <button
                       onClick={() => addSfxRow(sc.id)}
                       className="text-muted-foreground hover:text-foreground text-xs underline-offset-2 hover:underline"

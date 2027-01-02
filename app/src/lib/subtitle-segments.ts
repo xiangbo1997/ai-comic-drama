@@ -11,6 +11,12 @@
  *   3) allocateSubtitleWindows：把分镜时长按各句视觉宽度比例分给每句
  */
 
+/** 有人说的话才能做成花字，纯旁白不做。预览和导出都用它判断。 */
+export const canEmphasize = (scene: {
+  subtitleText?: string;
+  dialogue?: string | null;
+}) => !!(scene.subtitleText ?? scene.dialogue)?.trim();
+
 /**
  * 字幕源文本的单一真源：旁白 + 对白都要显示。
  *

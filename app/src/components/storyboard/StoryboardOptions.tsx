@@ -1,22 +1,26 @@
 "use client";
 
 import { WRITING_INPUT as input } from "@/components/screenplay/writing-api";
+import { StoryboardBasics } from "./StoryboardBasics";
 import {
   additionalTimedSkills,
-  timedClipDurations,
   timedSkills,
   type TimedOptions,
 } from "@/lib/timed-storyboard";
 
 export function StoryboardOptions({
   options,
+  basics = true,
   onChange,
 }: {
   options: TimedOptions;
+  /** 常用的三样已经在页面上时，这里不再放一遍。 */
+  basics?: boolean;
   onChange: (patch: Partial<TimedOptions>) => void;
 }) {
   return (
     <div className="space-y-3 border-t pt-3 text-sm">
+      {basics && <StoryboardBasics options={options} onChange={onChange} />}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label>
           拍法
@@ -76,39 +80,6 @@ export function StoryboardOptions({
           </select>
         </label>
         <label>
-          每段最长
-          <select
-            className={input}
-            value={options.clipSec}
-            disabled={options.skill === "seedance_15"}
-            onChange={(event) =>
-              onChange({
-                clipSec: Number(event.target.value) as TimedOptions["clipSec"],
-              })
-            }
-          >
-            {timedClipDurations.map((key) => (
-              <option key={key} value={key}>
-                {key} 秒
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          节奏
-          <select
-            className={input}
-            value={options.rhythm}
-            onChange={(event) =>
-              onChange({ rhythm: event.target.value as TimedOptions["rhythm"] })
-            }
-          >
-            <option value="standard">标准</option>
-            <option value="quick">紧凑</option>
-            <option value="hold">留白</option>
-          </select>
-        </label>
-        <label>
           每集最短秒数
           <input
             id="timed-min-seconds"
@@ -135,21 +106,6 @@ export function StoryboardOptions({
               onChange({ maxSec: Number(event.target.value) })
             }
           />
-        </label>
-        <label>
-          画幅
-          <select
-            className={input}
-            value={options.aspect}
-            onChange={(event) =>
-              onChange({
-                aspect: event.target.value === "16:9" ? "16:9" : "9:16",
-              })
-            }
-          >
-            <option value="9:16">竖屏 9:16</option>
-            <option value="16:9">横屏 16:9</option>
-          </select>
         </label>
       </div>
       <div className="flex flex-wrap gap-4">

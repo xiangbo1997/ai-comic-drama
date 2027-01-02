@@ -3,7 +3,9 @@
 import { VISUAL_STYLES } from "@/lib/screenplay/visual-styles";
 import { framesOf } from "@/lib/storyboard-edit";
 import { ScreenplayDirectorPanel } from "../screenplay/ScreenplayDirectorPanel";
-import { EpisodeListPanel } from "../assets/EpisodeListPanel";
+import { assetsHref } from "@/lib/assets/library";
+import { DefaultModel } from "@/components/ai-models/DefaultModel";
+import { StoryboardBasics } from "./StoryboardBasics";
 import {
   useEffect,
   useEffectEvent,
@@ -59,6 +61,7 @@ import {
   WRITING_PRIMARY as primary,
 } from "@/components/screenplay/writing-api";
 import {
+  ASPECT_LABELS,
   assertBoardTiming,
   buildTimedEpisode,
   boardTableCsv,
@@ -86,6 +89,10 @@ type Workspace = {
   version: number;
   document: TimedDocument;
   references?: ScreenplayStoryboardReferences;
+  /** 剧本里现在定的画风、画幅和每集时长。 */
+  work?: { style: string } & Partial<
+    Pick<TimedOptions, "aspect" | "minSec" | "maxSec">
+  >;
 };
 type DirectorReceipt = {
   checkpoint?: string;
@@ -105,7 +112,6 @@ type Tool =
   | "history"
   | "search"
   | "source"
-  | "assets"
   | "code";
 const tools: Record<Tool, { label: string; hint: string }> = {
   settings: { label: "分镜设置", hint: "拍法、节奏、时长、画幅、导演说明" },
@@ -114,7 +120,6 @@ const tools: Record<Tool, { label: string; hint: string }> = {
   history: { label: "历史版本", hint: "找回旧版，对比两版" },
   search: { label: "搜索", hint: "在原文和分镜里找" },
   source: { label: "原文", hint: "看原文，或换一份" },
-  assets: { label: "这一集要用的素材", hint: "人物、场景、道具和出处" },
   code: { label: "编辑分镜代码", hint: "熟悉格式的人用" },
 };
 
@@ -782,6 +787,20 @@ function BoardEditor({
     !!episode?.scenes.some((scene) => scene.lines.length) &&
     !sourceChanged &&
     !hasOpenEdit;
+  const work = initial.work;
+  /** 剧本改了画幅或每集时长，这份分镜还是原来的。 */
+  const outdated = !readOnly &&
+    work && {
+      ...(work.aspect &&
+        work.aspect !== current.options.aspect && { aspect: work.aspect }),
+      ...(work.minSec &&
+        work.maxSec &&
+        (work.minSec !== current.options.minSec ||
+          work.maxSec !== current.options.maxSec) && {
+          minSec: work.minSec,
+          maxSec: work.maxSec,
+        }),
+    };
   const lockedShot = frameList.find(({ shot }) => shot.locked)?.shot;
   const editBlock = sourceChanged
     ? "原文改了还没用上，请先点“用这份原文”。"
@@ -804,6 +823,13 @@ function BoardEditor({
     (!seedance && !episodeDirector && (dirty || !version)
       ? "先保存分镜，再让导演细化。"
       : undefined);
+  /** 只改了设置就直接生成，生成前会一起存上。 */
+  const generateDirty =
+    dirty &&
+    canGenerateSelected &&
+    !!model.configId &&
+    !directorBlock &&
+    !error;
   const replanBlock = editBlock ?? lockBlock;
   const productionBlock =
     editBlock ??
@@ -853,6 +879,7 @@ function BoardEditor({
     element?.focus({ preventScroll: true });
   };
   const running = pending === "direct" || directorRunning;
+  const choosing = canGenerateSelected && !running && !readOnly;
   const shotCount = board
     ? board.scenes.reduce(
         (sum, scene) =>
@@ -891,7 +918,6 @@ function BoardEditor({
     ...(version > 1 && !readOnly ? (["history"] as const) : []),
     ...(ids.length ? (["search"] as const) : []),
     ...(ids.length ? (["source"] as const) : []),
-    ...(board && current.screenplay ? (["assets"] as const) : []),
     ...(board && !readOnly ? (["code"] as const) : []),
   ];
   const openedTool = tool && allTools.includes(tool) ? tool : "";
@@ -1043,7 +1069,7 @@ function BoardEditor({
                     </button>
                   ),
                 }
-              : dirty
+              : dirty && !generateDirty
                 ? {
                     text:
                       settingsChanged && !error
@@ -1092,6 +1118,17 @@ function BoardEditor({
                               }
                             >
                               {resumable ? "接着拆没拆完的" : "生成这集分镜"}
+                            </button>
+                          ),
+                          side: dirty && (
+                            <button
+                              type="button"
+                              className={`${button} min-h-11`}
+                              disabled={busy}
+                              aria-busy={pending === "save" || undefined}
+                              onClick={() => void handle(() => save(), "save")}
+                            >
+                              保存分镜更改
                             </button>
                           ),
                         }
@@ -1302,6 +1339,24 @@ function BoardEditor({
               </span>
             </button>
           ))}
+          {current.screenplay && selected && (
+            <Link
+              className="hover:bg-accent rounded-lg px-3 py-2 text-left text-sm"
+              href={assetsHref({
+                work: current.screenplay.workspaceId,
+                episode: selected,
+                tool: "list",
+              })}
+              onClick={(event) => {
+                if (!leave()) event.preventDefault();
+              }}
+            >
+              这一集要用的素材
+              <span className="text-muted-foreground block text-xs">
+                去素材页看清单和原文出处
+              </span>
+            </Link>
+          )}
           {!readOnly && (
             <button
               type="button"
@@ -1348,10 +1403,54 @@ function BoardEditor({
             {main.action}
           </div>
         </div>
-        {canGenerateSelected && !running && !dirty && (
-          <div className="text-muted-foreground mt-2 flex flex-wrap items-center gap-2 text-xs">
-            <span>文字模型</span>
-            {directorModel}
+      </section>
+
+      {outdated && !!Object.keys(outdated).length && (
+        <p
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/50 bg-amber-500/5 p-3 text-sm"
+        >
+          <span className="min-w-0 flex-1">
+            剧本现在定的是
+            {[
+              outdated.aspect && ASPECT_LABELS[outdated.aspect],
+              outdated.minSec &&
+                `每集 ${outdated.minSec} 到 ${outdated.maxSec} 秒`,
+            ]
+              .filter(Boolean)
+              .join("，")}
+            ，和这份分镜的设置不一样。
+            {board && "改过来不动现在的镜头，重做时才按新的来。"}
+          </span>
+          <button
+            type="button"
+            className={`${button} min-h-10`}
+            disabled={busy || running}
+            onClick={() => setOptions(outdated)}
+          >
+            改成和剧本一样
+          </button>
+        </p>
+      )}
+      {choosing && (
+        <section aria-label="怎么拆" className={`${panel} space-y-3 text-sm`}>
+          <StoryboardBasics
+            options={current.options}
+            disabled={busy}
+            onChange={setOptions}
+          />
+          <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <span className="inline-flex items-center gap-2">
+              文字模型 {directorModel}
+            </span>
+            <DefaultModel category="VIDEO" disabled={busy} />
+            <button
+              type="button"
+              className="min-h-9 underline underline-offset-4"
+              onClick={() => openTool("settings")}
+            >
+              更多分镜设置
+            </button>
             {model.configId && (
               <button
                 type="button"
@@ -1365,8 +1464,8 @@ function BoardEditor({
               </button>
             )}
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       {(error || productionError) && (
         <p
@@ -1443,13 +1542,17 @@ function BoardEditor({
                 <p className="text-sm">
                   画风跟着剧本走，现在是“
                   {VISUAL_STYLES.find(
-                    ({ value }) => value === current.screenplay?.style
-                  )?.label ?? current.screenplay.style}
+                    ({ value }) =>
+                      value === (work?.style ?? current.screenplay?.style)
+                  )?.label ??
+                    work?.style ??
+                    current.screenplay.style}
                   ”，出图和拍视频都用它。
                 </p>
               )}
               <StoryboardOptions
                 options={current.options}
+                basics={!choosing}
                 onChange={setOptions}
               />
               <div className="flex flex-wrap gap-2">
@@ -1492,6 +1595,11 @@ function BoardEditor({
                 {lockedShot && !lockBlock && "有锁定镜头的场次整场保持不动。"}
                 做好先给你看，同意才换。
               </p>
+              <StoryboardBasics
+                options={current.options}
+                disabled={busy || running}
+                onChange={setOptions}
+              />
               <div className="flex flex-wrap items-center gap-2">
                 <span>文字模型</span>
                 {directorModel}
@@ -1714,14 +1822,6 @@ function BoardEditor({
                 )
               )}
             </div>
-          )}
-          {openedTool === "assets" && current.screenplay && selected && (
-            <EpisodeListPanel
-              workspaceId={current.screenplay.workspaceId}
-              episode={Number(selected)}
-              version={version}
-              blocked={dirty || hasOpenEdit || sourceChanged}
-            />
           )}
           {openedTool === "code" && board && (
             <div className="space-y-3">

@@ -14,6 +14,11 @@ const TABS = [
   ["all", "我的全部素材"],
 ] as const;
 const MORE = [
+  [
+    "/assets?tool=list",
+    "清单和原文出处",
+    "每样东西出自原文哪一句，怎么处理，重新找一遍",
+  ],
   ["/assets?tab=all&tool=import", "导入、导出素材", "换电脑或备份时用"],
   ["/assets?tab=all&tool=sets", "素材套装", "一部戏的整套人物、场景、道具"],
   [
@@ -66,7 +71,11 @@ export function AssetsHome({
           {MORE.map(([href, label, hint]) => (
             <Link
               key={href}
-              href={href}
+              href={
+                href.endsWith("tool=list")
+                  ? assetsHref({ work, episode, tool: "list" })
+                  : href
+              }
               className="hover:bg-accent rounded-lg px-3 py-2 text-sm"
               onClick={() => setMore(false)}
             >
@@ -115,7 +124,7 @@ export function AssetsHome({
           episode={episode}
         />
       ) : (
-        <EpisodeAssets work={work} episode={episode} />
+        <EpisodeAssets work={work} episode={episode} list={tool === "list"} />
       )}
     </main>
   );

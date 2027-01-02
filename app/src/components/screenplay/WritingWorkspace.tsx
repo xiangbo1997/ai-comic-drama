@@ -105,7 +105,7 @@ import {
   writingUrl,
   unitLabel,
   snapshotProgress,
-  specificationLabel,
+  workLabel,
   WRITING_BUTTON,
   WRITING_PRIMARY,
   WRITING_INPUT,
@@ -235,6 +235,10 @@ export function WritingWorkspace({
     () =>
       params.get("advanced") === "1" ||
       ["skeleton", "plan"].includes(params.get("stage") ?? "")
+  );
+  /** 点了画风、画幅旁边的“改”，打开设置时直接展开这一块。 */
+  const [changingLook, setChangingLook] = useState(
+    params.get("set") === "look"
   );
   const [initializing, setInitializing] = useState(false);
   const [supplementing, setSupplementing] = useState(false);
@@ -1079,6 +1083,7 @@ export function WritingWorkspace({
       return;
     }
     setAdvanced(compact);
+    setChangingLook(false);
     if (!compact && (stage === 1 || stage === 2)) setStage(0);
   };
   const stages = compact
@@ -1097,7 +1102,23 @@ export function WritingWorkspace({
         <div className="min-w-0">
           <h1 className="text-2xl font-bold break-words">{snapshot.title}</h1>
           <p className="text-muted-foreground mt-2 text-xs">
-            {specificationLabel(snapshot.settings)}
+            {workLabel(snapshot.settings)}
+            {!changingLook && (
+              <button
+                type="button"
+                className="text-primary mx-1 min-h-9 px-1 underline underline-offset-4"
+                aria-label="改集数、时长、画风和画幅"
+                onClick={() => {
+                  if (hasUnsaved)
+                    return error("请先保存当前修改，再改这些设置。");
+                  setChangingLook(true);
+                  setAdvanced(true);
+                  setStage(0);
+                }}
+              >
+                改
+              </button>
+            )}
             {!compact && ` · 版本 ${snapshot.version}`} · 最近保存{" "}
             {new Date(snapshot.updatedAt).toLocaleString("zh-CN")}
           </p>
@@ -1639,7 +1660,8 @@ export function WritingWorkspace({
           )}
           {stage === 0 && !compact && (
             <SettingsStage
-              key={id}
+              key={`${id}:${changingLook}`}
+              changingLook={changingLook}
               draftKey={`screenplay:requirements:${accountId}:${id}`}
               snapshot={draftSnapshot}
               authors={authors.data ?? []}
@@ -2355,6 +2377,7 @@ function SettingsStage({
   onOpenSkeleton,
   onDirtyChange,
   onReferencesDirtyChange,
+  changingLook,
 }: {
   draftKey: string;
   snapshot: WritingSnapshot;
@@ -2381,6 +2404,7 @@ function SettingsStage({
   onOpenSkeleton: () => void;
   onDirtyChange: (dirty: boolean) => void;
   onReferencesDirtyChange: (dirty: boolean) => void;
+  changingLook: boolean;
 }) {
   const [restored] = useState(() => readWritingDraft(draftKey));
   const [title, setTitle] = useState(restored?.title ?? snapshot.title);
@@ -2395,7 +2419,13 @@ function SettingsStage({
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
   const [referencesDirty, setReferencesDirty] = useState(false);
-  const [productionOpen, setProductionOpen] = useState(false);
+  const [productionOpen, setProductionOpen] = useState(changingLook);
+  useEffect(() => {
+    if (changingLook)
+      document
+        .getElementById("writing-production-settings")
+        ?.scrollIntoView({ block: "center" });
+  }, [changingLook]);
   const [productionDraft, setProductionDraft] = useState<{
     value: WritingSettings;
     version: number;

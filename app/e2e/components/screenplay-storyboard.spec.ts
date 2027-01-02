@@ -228,7 +228,7 @@ for (const viewport of [
 
     await page.goto(fixture, { waitUntil: "domcontentloaded" });
     await openTool(page, "分镜设置");
-    const cap = page.getByLabel("每段最长");
+    const cap = page.getByLabel("每段视频最长几秒");
     for (const tier of ["5", "6", "8", "10", "30", "15"]) {
       await cap.selectOption(tier);
       await expect(cap).toHaveValue(tier);
