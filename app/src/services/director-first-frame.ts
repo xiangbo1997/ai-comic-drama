@@ -17,7 +17,9 @@ import {
 } from "./assets/private-media";
 import { eyeline, eyelinePosition, faceText } from "@/lib/eyeline";
 import {
+  blockPrompt,
   eyelinePrompt,
+  handsOnly,
   museShotLines,
   museSpeaker,
 } from "@/lib/muse-task-planner";
@@ -93,13 +95,17 @@ export function compileStartFrame(
       required: true,
     };
   });
+  // 第五版只拍到手时，起画图也不把整个人画进来。
+  const hands = blockPrompt(card) ? handsOnly(shot) : undefined;
   const prompt = [
     "制作一张真人实拍电影的起始画面，定格在动作开始之前。严格匹配同场场景定位、定妆发型、服装和光线。多视图参考只表示一人，不要分栏、字幕、水印或额外人物。",
     refs
       .map((r, i) => `图${i + 1} ${r.name}（${r.purpose ?? "外观"}）`)
       .join("，"),
-    "仅以下人物入画：" + (shot.continuityPlan.visible.join("、") || "无人"),
-    eyelinePrompt(card)
+    hands
+      ? "只拍到" + hands + "，不拍脸，没有其他人"
+      : "仅以下人物入画：" + (shot.continuityPlan.visible.join("、") || "无人"),
+    eyelinePrompt(card) && !hands
       ? framing(shot)
       : [shot.size, shot.position, shot.lens, shot.composition, shot.light]
           .filter(Boolean)

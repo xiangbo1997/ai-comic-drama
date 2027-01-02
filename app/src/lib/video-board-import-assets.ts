@@ -12,6 +12,7 @@ import type {
   TimedEpisode,
   TimedScene,
   TimedSegment,
+  TimedShot,
 } from "./timed-storyboard";
 import type { VideoBoardCard, EpisodeBoardSource } from "./video-board";
 import { MUSE_VIDEO_MAX_REFERENCES } from "./muse2api-settings";
@@ -96,6 +97,24 @@ export function speakersIn(
   );
 }
 
+/** 整个镜头就是拍它的道具。焦点落在人身上的特写不算，拿在手里的小物件不必都做图。 */
+function featuredProps(shot: TimedShot) {
+  const d = shot.direction;
+  if (
+    !d?.props.length ||
+    d.props.length > 3 ||
+    !/特写/u.test(shot.shotSize) ||
+    /脸|面部|眼神|嘴|表情|神情|背影/u.test(d.focus)
+  )
+    return [];
+  const named = d.props.filter((name) => d.focus.includes(name));
+  if (named.length) return named;
+  return /手/u.test(d.focus) ||
+    d.characters.some(({ name }) => d.focus.includes(name))
+    ? []
+    : d.props;
+}
+
 // 时间分镜交接和文件导入使用同一套逐镜名单，连戏价值按整份分镜计算。
 export function videoBoardAssetRequests(episodes: TimedEpisode[]) {
   const scenes = episodes.flatMap((episode) => episode.scenes);
@@ -124,7 +143,10 @@ export function videoBoardAssetRequests(episodes: TimedEpisode[]) {
             ? visibleSpeakerName(shot.speaker ?? "")
             : undefined,
           location: locationIdentity(scene.location).name,
-          important: shot.evidenceLayers?.map(({ prop }) => prop),
+          important: [
+            ...(shot.evidenceLayers?.map(({ prop }) => prop) ?? []),
+            ...featuredProps(shot),
+          ],
         }))
       )
     )

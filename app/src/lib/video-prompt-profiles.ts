@@ -1,5 +1,6 @@
 import type { VideoBoardCard } from "./video-board";
 import {
+  blockPrompt,
   compileMuseTaskPrompt,
   eyelinePrompt,
   museShotLines,
@@ -60,6 +61,8 @@ export function directedPrompt(
 ) {
   const shots = card.direction?.shots;
   if (!shots?.length || !machineWritten(card)) return;
+  // 第五版正文已经分块写好并带素材引用，即梦直接沿用。
+  if (profile === "seedance" && blockPrompt(card)) return card.prompt;
   const ids = shots.map((_, i) => card.shotSources?.[i]?.shotId ?? "");
   const all = shots.flatMap((s, i) => museShotLines(s, ids[i]));
   const clean = shotCleaner(shots, all);
