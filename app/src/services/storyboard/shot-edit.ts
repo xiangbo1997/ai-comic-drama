@@ -337,9 +337,11 @@ export async function proposeShots(input: Input): Promise<CreationReceipt> {
       " 集 · " +
       ids.length +
       " 镜候选，原分镜未变。请逐镜选择。" +
-      (check && !check.ok
-        ? `我核对了一遍，还有一处没做好：${check.problem!.replace(/。$/u, "")}。`
-        : ""),
+      (!check
+        ? "这次没能自动核对，请自己看一眼。"
+        : check.ok
+          ? ""
+          : `我核对了一遍，还有一处没做好：${check.problem!.replace(/。$/u, "")}。`),
     shotEdit: card,
     href:
       "/storyboards?board=script-" + card.revisionId + "&episodeId=" + episode,

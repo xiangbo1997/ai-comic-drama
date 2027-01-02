@@ -647,6 +647,8 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
       shots: [{ id: selected[0].shot.id, visual: "特写门锁。" }],
     });
   });
+  // 改完另外核对一次，没改到位的写在候选说明里。
+  directing.mockResolvedValueOnce('{"done":false,"problem":"没写门锁换过"}');
   const edited = await performCreationCommand(
     owner.id,
     done!,
@@ -658,7 +660,8 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
     randomUUID()
   );
   expect(edited.href).toBe(saved.href);
-  expect(directing).toHaveBeenCalledTimes(1);
+  expect(directing).toHaveBeenCalledTimes(2);
+  expect(edited.text).toContain("没写门锁换过");
   expect(edited.shotEdit?.status).toBe("candidate");
   expect(await revisions()).toEqual(existing);
   const { resolveShots } = await import("@/services/storyboard/shot-edit");

@@ -696,7 +696,7 @@ it("在对话里拍视频：查缺图、换衣服、去掉一样、改秒数，�
   expect((await cards())[0].duration).toBe(7);
   expect(await balance()).toBe(before - credits);
 
-  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" c SET status='FAILED' FROM "VideoBoardGeneration" g WHERE g.id=c."groupId" AND g."projectId"=${projectId}`;
+  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" c SET status='FAILED',charged=false FROM "VideoBoardGeneration" g WHERE g.id=c."groupId" AND g."projectId"=${projectId}`;
   expect((await run("use_takes")).text).toContain("都已经放进剪辑");
   expect(
     (await run("open_video_tool", { clip: 1, tool: "voices" })).suggestions
