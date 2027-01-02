@@ -1065,7 +1065,7 @@ export function VideoStudio({
                       unlisted={board.episodeSource?.assetsUnlisted}
                       sentIds={sentIds}
                       limit={parts.input.limit ?? VIDEO_BOARD_MAX_IMAGES}
-                      shot={groups.some(({ cardId }) => cardId === active.id)}
+                      shot={!!item.result}
                       work={work}
                       episode={episode}
                       disabled={item.busy || busyCard}

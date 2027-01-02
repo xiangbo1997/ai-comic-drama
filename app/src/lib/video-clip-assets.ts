@@ -276,6 +276,20 @@ export function syncImageNames(
   });
 }
 
+/** 改站位、镜头和每一镜参考哪几张图。编排写的文字跟着重写，作者改过的字不动。 */
+export function directClip(
+  card: VideoBoardCard,
+  direction: VideoBoardCard["direction"]
+): VideoBoardCard {
+  const next = { ...card, direction };
+  try {
+    return settle(next, planned(card));
+  } catch {
+    // 正在填、还没填完时先存下来，检查会说明缺什么。
+    return next;
+  }
+}
+
 /** 给这一段里自己传的图改名，句子里的名字一起变。 */
 export function renameClipAsset(
   card: VideoBoardCard,

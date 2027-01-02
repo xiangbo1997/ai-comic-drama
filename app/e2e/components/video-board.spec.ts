@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 import {
-  editWords,
   openClip,
   openMore,
   saveByHand,
   saveChanges,
   unfold,
+  expectWords,
 } from "./video-studio-page";
 import {
   emptyTimedDocument,
@@ -121,24 +121,17 @@ test("AI优化与配音UI：原稿保留、角色隔离和刷新恢复", async (
   });
   await page.goto("/video-board.html");
   await saveByHand(page);
-  await editWords(page);
   await page.getByText("让 AI 帮忙改写", { exact: true }).click();
   await page.getByRole("button", { name: "改写一版看看", exact: true }).click();
   await expect(page.getByRole("button", { name: "正在改写…" })).toBeDisabled();
-  await expect(page.getByRole("textbox", { name: "这一段的文字" })).toHaveValue(
-    prompt
-  );
+  await expectWords(page, prompt);
   finishOptimize();
   await expect(page.getByRole("textbox", { name: "改写的文字" })).toHaveValue(
     /结束状态/
   );
-  await expect(page.getByRole("textbox", { name: "这一段的文字" })).toHaveValue(
-    prompt
-  );
+  await expectWords(page, prompt);
   await page.getByRole("button", { name: "用改写的" }).click();
-  await expect(page.getByRole("textbox", { name: "这一段的文字" })).toHaveValue(
-    /结束状态/
-  );
+  await expectWords(page, /结束状态/);
   await unfold(page, "这一段的拍摄记录");
   await page.getByText("给这一条配音", { exact: true }).click();
   await expect(
@@ -259,13 +252,11 @@ for (const width of [390, 1366]) {
       });
     });
     await page.goto("/video-board.html");
-    await editWords(page);
     await page.getByText("让 AI 帮忙改写", { exact: true }).click();
     await expect(
       page.getByRole("button", { name: "正在改写…", exact: true })
     ).toBeDisabled();
     await page.reload();
-    await editWords(page);
     await page.getByText("让 AI 帮忙改写", { exact: true }).click();
     await expect(
       page.getByRole("button", { name: "正在改写…", exact: true })
@@ -278,9 +269,7 @@ for (const width of [390, 1366]) {
     await expect(page.getByRole("textbox", { name: "改写的文字" })).toHaveValue(
       original + "缓慢推近。"
     );
-    await expect(
-      page.getByRole("textbox", { name: "这一段的文字" })
-    ).toHaveValue(original);
+    await expectWords(page, original);
     expect(posts).toBe(0);
     expect(
       await page.evaluate(
@@ -406,8 +395,7 @@ for (const width of [390, 1366])
     );
     await page.goto("/video-board.html");
     const prompt = page.getByRole("textbox", { name: "这一段的文字" });
-    await editWords(page);
-    await expect(prompt).toHaveValue(original);
+    await expectWords(page, original);
     await page.screenshot({
       path: `test-results/video-board-${width}.png`,
       fullPage: true,
@@ -422,7 +410,7 @@ for (const width of [390, 1366])
     await prompt.fill(original + "\n结束状态：三人未移动。");
     await saveChanges(page);
     await expect(page.getByRole("alert")).toContainText("其他页面");
-    await expect(prompt).toHaveValue(/三人未移动/);
+    await expectWords(page, /三人未移动/);
     failSave = false;
     await saveChanges(page);
     await expect(page.getByText("已保存", { exact: true })).toBeVisible();
@@ -435,8 +423,7 @@ for (const width of [390, 1366])
     await expect(page.getByRole("button", { name: "正在拍…" })).toBeDisabled();
     await page.reload();
     await expect(page.getByRole("button", { name: "正在拍…" })).toBeDisabled();
-    await editWords(page);
-    await expect(prompt).toHaveValue(/三人未移动/);
+    await expectWords(page, /三人未移动/);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth
@@ -492,27 +479,25 @@ test("粘贴引用选择具体图，单处替换与原文保真", async ({ page 
   );
   await page.goto("/video-board.html");
   await saveByHand(page);
-  await editWords(page);
-  await page.getByText("看看文字里用了哪些图", { exact: true }).click();
-  await page
-    .getByRole("button", { name: "替换此处", exact: true })
-    .first()
-    .click();
-  await page.getByRole("button", { name: /林秀兰.*图片 · 侧面/ }).click();
   const prompt = page.getByRole("textbox", { name: "这一段的文字" });
-  await expect(prompt).toHaveValue(
+  await prompt.getByRole("button", { name: "林秀兰" }).first().click();
+  await page.getByRole("button", { name: "换成别的" }).first().click();
+  await page
+    .getByRole("dialog", { name: "选一样素材" })
+    .getByRole("button", { name: "林秀兰，侧面" })
+    .click();
+  await expectWords(
+    page,
     "人物：林秀兰@林秀兰-2。\n初始站位：林秀兰@林秀兰-1围裙立主桌边。\n镜头一：近景，推。"
   );
   await prompt.fill(
     "道具：股权转让协议@股权转让协议-2。\n结束状态：三人未移动。"
   );
-  await expect(
-    page.getByText("下面这些 @ 还没选图，选好才能拍：")
-  ).toBeVisible();
-  await page.getByRole("button", { name: "去掉 @" }).click();
-  await expect(prompt).toHaveValue(
-    "道具：股权转让协议。\n结束状态：三人未移动。"
-  );
+  await prompt.blur();
+  await expect(page.getByText("有 1 处红色的 @ 还没选图")).toBeVisible();
+  await prompt.getByRole("button", { name: /还没选图/ }).click();
+  await page.getByRole("button", { name: "从句子里去掉" }).click();
+  await expectWords(page, "道具：股权转让协议。\n结束状态：三人未移动。");
   await unfold(page, "怎么拍");
   await page.getByRole("button", { name: "复制这一段", exact: true }).click();
   await expect(page.getByLabel("看第 2 段")).toHaveAttribute(
@@ -592,10 +577,7 @@ test("新卡数量、导入差异与图片上传失败反馈", async ({ page }) 
     buffer: Buffer.from("bad"),
   });
   await expect(page.getByText(/图片解码失败/).first()).toBeVisible();
-  await editWords(page);
-  await expect(page.getByRole("textbox", { name: "这一段的文字" })).toHaveValue(
-    /林秀兰站在主桌边/
-  );
+  await expectWords(page, /林秀兰站在主桌边/);
   expect(projectReads).toEqual([]);
 });
 
@@ -806,9 +788,7 @@ for (const width of [375, 1440]) {
         .getByRole("listitem", { name: "周敏" })
     ).toBeVisible();
     await openClip(page);
-    await expect(
-      page.getByRole("textbox", { name: "这一段的文字" })
-    ).toHaveValue("周敏转身离开。");
+    await expectWords(page, "周敏转身离开。");
     await page.getByText("看看会发给模型什么", { exact: true }).click();
     await expect(page.getByText(/四栏均为同一人物/).first()).toBeVisible();
     await page.getByText("开场画面和接着上一段拍", { exact: true }).click();

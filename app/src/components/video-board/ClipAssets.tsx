@@ -68,7 +68,7 @@ export function ClipAssets({
   /** 按当前模型真正会发出去的图。算不出来时不写。 */
   sentIds?: Set<string>;
   limit: number;
-  /** 拍过的片段不改图名，免得要重拍。 */
+  /** 这一段已经按现在的内容拍好了，不再改图名，免得要重拍。 */
   shot: boolean;
   work?: string;
   episode?: number;
@@ -232,7 +232,7 @@ export function ClipAssets({
           {uploading ?? uploadError}
         </p>
       )}
-      <ul className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+      <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(16rem,100%),1fr))] gap-3">
         {[...images]
           .sort((a, b) => order(a) - order(b))
           .map((ref) => {

@@ -16,15 +16,21 @@ export async function saveByHand(page: Page) {
   await page.getByRole("button", { name: "收起", exact: true }).first().click();
 }
 
-/** 展开“这一段拍什么”的改字区，有分镜时连整段文字一起展开。 */
-export async function editWords(page: Page) {
-  await page.getByRole("button", { name: "改一改", exact: true }).click();
-  const whole = page.locator("summary", { hasText: "发给模型的整段文字" });
-  const words = page.getByRole("textbox", { name: "这一段的文字" });
-  const planned = page.getByText("这一段的文字由导演按分镜排好");
-  await expect(whole.or(words).or(planned).first()).toBeVisible();
-  if (await whole.count()) await whole.click();
-}
+/** “这一段拍什么”里的文字，小图还原成它的 @ 名字，空行不计。 */
+export const wordsIn = (page: Page) =>
+  page.getByRole("textbox", { name: "这一段的文字" }).evaluate((area) => {
+    const copy = area.cloneNode(true) as HTMLElement;
+    for (const chip of copy.querySelectorAll<HTMLElement>("[data-alias]"))
+      chip.replaceWith(chip.dataset.alias!);
+    return copy
+      .textContent!.replace(/\u200b/gu, "")
+      .replace(/\n{2,}/gu, "\n")
+      .trim();
+  });
+export const expectWords = (page: Page, text: string | RegExp) =>
+  typeof text === "string"
+    ? expect.poll(() => wordsIn(page)).toBe(text.replace(/\n{2,}/gu, "\n"))
+    : expect.poll(() => wordsIn(page)).toMatch(text);
 
 /** 展开“站位和镜头”里平时收起的专业设置。 */
 export async function openPro(page: Page) {
@@ -41,9 +47,11 @@ export const unfold = (page: Page, name: "怎么拍" | "这一段的拍摄记录
 export const saveChanges = (page: Page) =>
   page.getByRole("button", { name: "保存这些改动", exact: true }).click();
 
-/** 打开改字区和“怎么拍”。刷新页面后要再打开一次。 */
+/** 等片段出来，打开“怎么拍”。刷新页面后要再打开一次。 */
 export async function openClip(page: Page) {
-  await editWords(page);
+  await expect(
+    page.getByRole("textbox", { name: "这一段的文字" })
+  ).toBeVisible();
   await unfold(page, "怎么拍");
 }
 

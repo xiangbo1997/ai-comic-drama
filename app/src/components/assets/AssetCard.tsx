@@ -181,6 +181,14 @@ export function AssetCard({
             </p>
           )}
         </div>
+        {asset && shown && (
+          <ImageName
+            asset={asset}
+            look={baseVariant(asset)!}
+            image={shown}
+            onChanged={settle}
+          />
+        )}
         {asset && (
           <p className="line-clamp-4 text-sm break-words">
             {textField(asset.revision.definition.description)}
@@ -190,14 +198,6 @@ export function AssetCard({
           <p className="text-muted-foreground text-xs">
             声音：{asset.voice?.voiceName || "还没配"}
           </p>
-        )}
-        {asset && shown && (
-          <ImageName
-            asset={asset}
-            look={baseVariant(asset)!}
-            image={shown}
-            onChanged={settle}
-          />
         )}
         {state === "failed" && failure && (
           <p role="alert" className="text-destructive text-xs">

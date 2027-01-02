@@ -8,6 +8,7 @@ import {
 import {
   clipPieces,
   clipText,
+  clipView,
   mentionClipAsset,
   writeClipText,
 } from "@/lib/clip-prompt";
@@ -104,6 +105,25 @@ describe("给作者改的文字", () => {
   it("删掉一个镜头标题也不拦着，改用整段的图", () => {
     const written = writeClipText(card, { text: "王秀莲掀开锅盖。" });
     expect(written.prompt).not.toContain("本镜资产");
+  });
+  it("名字也画成小图，一镜一次，那一镜不用它的图就不画", () => {
+    const text =
+      "王秀莲进门。\n镜头 1：\n王秀莲看王秀莲。\n镜头 2：\n王秀莲走。";
+    const pieces = clipView(text, card);
+    expect(pieces.map((piece) => piece.text).join("")).toBe(text);
+    expect(
+      pieces.flatMap((piece, index) =>
+        piece.referenceId ? [[index, piece.text]] : []
+      )
+    ).toEqual([
+      [0, "王秀莲"],
+      [3, "王秀莲"],
+    ]);
+    expect(
+      clipView("王秀莲（@王秀莲-常态）笑。", card).filter(
+        ({ mention }) => mention
+      )
+    ).toHaveLength(1);
   });
   it("没认出来的 @ 单独标出来", () => {
     expect(

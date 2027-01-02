@@ -45,7 +45,8 @@ export function clipText(prompt: string) {
   return {
     rules: block(rules),
     text: [
-      block(intro),
+      // 开头几行短句之间不留空行，看着更紧凑。
+      block(intro).replace(/\n{2,}/gu, "\n"),
       ...shots.map(({ head, body }) => `${head}\n${block(body)}`.trimEnd()),
     ]
       .filter(Boolean)
@@ -154,8 +155,7 @@ export function mentionClipAsset(
 
 /** 把文字切成普通字和素材引用，用来画小图。 */
 export function clipPieces(text: string, references: VideoBoardReference[]) {
-  const pieces: { text: string; mention?: boolean; referenceId?: string }[] =
-    [];
+  const pieces: ClipPiece[] = [];
   let at = 0;
   for (const { start, end, referenceId } of parseVideoBoardMentions(
     text,
@@ -167,6 +167,70 @@ export function clipPieces(text: string, references: VideoBoardReference[]) {
   }
   if (at < text.length) pieces.push({ text: text.slice(at) });
   return pieces;
+}
+
+type ClipPiece = {
+  text: string;
+  mention?: boolean;
+  referenceId?: string;
+};
+/**
+ * 编辑框里画什么。除了 @ 的，每一镜里第一次写到人物、场景或道具的名字，而且这一镜
+ * 真的会用它的图时，也画成小图。文字本身不变。
+ */
+export function clipView(
+  text: string,
+  { references, direction }: Pick<VideoBoardCard, "references" | "direction">
+): ClipPiece[] {
+  const shots = direction?.shots;
+  const byShot = shots?.some(({ referenceIds }) => referenceIds);
+  const images = references
+    .filter(({ type, name }) => type === "image" && name.length > 1)
+    .sort((a, b) => b.name.length - a.name.length);
+  const result: ClipPiece[] = [];
+  let shot = -1;
+  let seen = new Set<string>();
+  // 同名的两张图分不清是哪一张，不画。
+  const usable = () =>
+    images.filter(
+      ({ id, name }) =>
+        !seen.has(name) &&
+        images.filter((item) => item.name === name).length === 1 &&
+        (shot < 0 || !byShot || shots?.[shot]?.referenceIds?.includes(id))
+    );
+  for (const line of text.split(/(?<=\n)/u)) {
+    const head = videoBoardShotLine(line);
+    if (head) {
+      shot++;
+      seen = new Set();
+    }
+    const pieces: ClipPiece[] = clipPieces(line, references);
+    // 这一行已经 @ 了它，名字就不再画一遍。
+    for (const { referenceId } of pieces) {
+      const ref = references.find(({ id }) => id === referenceId);
+      if (ref) seen.add(ref.name);
+    }
+    for (const piece of pieces) {
+      let rest = piece.text;
+      while (!piece.mention && rest) {
+        const next = usable()
+          .map((ref) => ({ ref, at: rest.indexOf(ref.name) }))
+          .filter(({ at }) => at >= 0)
+          .sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        seen.add(next.ref.name);
+        if (next.at) result.push({ text: rest.slice(0, next.at) });
+        result.push({
+          text: next.ref.name,
+          mention: true,
+          referenceId: next.ref.id,
+        });
+        rest = rest.slice(next.at + next.ref.name.length);
+      }
+      if (rest) result.push({ ...piece, text: rest });
+    }
+  }
+  return result;
 }
 
 /** 句子里的引用怎么显示：人、地方和东西用图名，声音写明是谁的。 */

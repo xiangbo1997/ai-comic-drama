@@ -5,6 +5,7 @@ import {
   openPro,
   saveByHand,
   saveChanges,
+  expectWords,
 } from "./video-studio-page";
 import type { VideoBoardDocument } from "../../src/lib/video-board";
 
@@ -121,7 +122,7 @@ async function mockDirectorBoard(page: Page, agent = false) {
 }
 
 for (const width of [375, 1440]) {
-  test(`创作画板 ${width} 默认 Muse 逐镜 @ 编号、引用冲突拦截与刷新恢复`, async ({
+  test(`创作画板 ${width} 默认 Muse 逐镜 @ 编号、取消勾选后跟着变与刷新恢复`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -130,9 +131,7 @@ for (const width of [375, 1440]) {
     const card = page.getByRole("region", { name: "视频画板" });
     const check = async () => {
       await openClip(page);
-      await expect(card.getByLabel("这一段的文字")).toHaveValue(
-        /本镜资产：@钥匙-1 @渡口-1/
-      );
+      await expectWords(page, "镜头 1：\n手持钥匙。");
       await card.getByText("看看会发给模型什么", { exact: true }).click();
       const list = card.getByRole("list", { name: "送出图片与用途" });
       await expect(list).toContainText("图 1，渡口");
@@ -150,8 +149,13 @@ for (const width of [375, 1440]) {
     await saveByHand(page);
     await card.getByText("站位和镜头", { exact: false }).first().click();
     await card.getByRole("checkbox", { name: /渡口/ }).uncheck();
-    await expect(card).toContainText("引用和导演设置不一致");
-    await expectReady(page, false);
+    await expect(
+      card
+        .getByRole("list", { name: "送出图片与用途" })
+        .locator("..")
+        .locator("pre")
+    ).toContainText("本镜资产：@Image2\n");
+    await expectReady(page, true);
     await card.getByRole("checkbox", { name: /渡口/ }).check();
     await expectReady(page, true);
     await expect
@@ -215,7 +219,7 @@ for (const width of [375, 1440]) {
     await expect(preview).toContainText(
       "景别：大特写；机位：俯拍；运镜：缓推；焦段：85mm"
     );
-    await expect(card.getByLabel("这一段的文字")).toHaveValue(original);
+    await expectWords(page, original);
     await saveChanges(page);
     await expect.poll(() => state().version).toBe(2);
     expect(
@@ -269,7 +273,7 @@ test("优化遵从逐镜导演设置，过期的候选保留比较但不能覆�
     page.getByRole("button", { name: "用改写的", exact: true })
   ).toBeDisabled();
   await expect(page.getByText(/站位或图刚改过/)).toBeVisible();
-  await expect(page.getByLabel("这一段的文字")).toHaveValue(original);
+  await expectWords(page, original);
   await expect(page.getByLabel("导演意图")).toHaveValue("改为突出表情");
 });
 

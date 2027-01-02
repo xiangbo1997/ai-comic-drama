@@ -16,6 +16,7 @@ import { uploadImageName } from "@/lib/assets/image-name";
 import { clipText, writeClipText } from "@/lib/clip-prompt";
 import {
   addClipAsset,
+  directClip,
   imageLabel,
   linkClipAssets,
   syncImageNames,
@@ -567,6 +568,10 @@ export function VideoBoardWorkspace({
           card.id === id ? { ...card, ...patch } : card
         ),
       });
+  }
+  function patchDirection(id: string, direction: VideoBoardCard["direction"]) {
+    const card = documentRef.current?.cards.find((item) => item.id === id);
+    if (card) patchCard(id, directClip(card, direction));
   }
   function addCard() {
     if (!document) return;
@@ -1370,7 +1375,7 @@ export function VideoBoardWorkspace({
       <BlockingPreviewPanel
         cards={document.cards}
         onChangeShot={(cardId, _shotIndex, direction) =>
-          patchCard(cardId, { direction })
+          patchDirection(cardId, direction)
         }
       />
     </>
@@ -1506,7 +1511,9 @@ export function VideoBoardWorkspace({
                 : document.cards[index - 1]
             }
             card={card}
-            onChange={(direction) => patchCard(card.id, { direction })}
+            onChange={(direction) =>
+              patchCard(card.id, directClip(card, direction))
+            }
           />
         </>
       ),

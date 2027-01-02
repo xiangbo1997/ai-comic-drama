@@ -299,21 +299,22 @@ function Look({
       </div>
       <div className="space-y-3 p-4">
         <div>
-          <h3 className="font-semibold break-words">{look.name}</h3>
+          {shown ? (
+            <ImageName
+              asset={asset}
+              look={look}
+              image={shown}
+              onChanged={onChanged}
+            />
+          ) : (
+            <h3 className="font-semibold break-words">{look.name}</h3>
+          )}
           {detail && detail !== look.name && (
             <p className="text-muted-foreground mt-1 line-clamp-3 text-sm break-words">
               {detail}
             </p>
           )}
         </div>
-        {shown && (
-          <ImageName
-            asset={asset}
-            look={look}
-            image={shown}
-            onChanged={onChanged}
-          />
-        )}
         {state === "failed" && failure && (
           <p role="alert" className="text-destructive text-xs">
             {failure.error ||

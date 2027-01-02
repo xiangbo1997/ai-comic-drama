@@ -17,6 +17,7 @@ import type { AssetKind } from "@/lib/assets/types";
 import {
   clipPieces,
   clipText,
+  clipView,
   mentionClipAsset,
   mentionName,
   writeClipText,
@@ -95,6 +96,9 @@ function placeCaret(root: HTMLElement, offset: number) {
   selection?.addRange(range);
 }
 
+const reveal = (node: HTMLElement | null) =>
+  node?.scrollIntoView({ block: "nearest" });
+
 type Spot = { top: number; left: number };
 type Picking = {
   start: number;
@@ -147,7 +151,17 @@ export function ClipPrompt({
     spot: Spot;
   }>();
   const shown = clipText(card.prompt);
-  const catalog = useMemo(() => assetSetMemberCandidates(members), [members]);
+  // 自己传的图不在素材库里，也要能写进句子。
+  const catalog = useMemo(() => {
+    const library = assetSetMemberCandidates(members);
+    const known = new Set(library.map(({ mediaId }) => mediaId));
+    return [
+      ...card.references
+        .filter(({ mediaId }) => mediaId && !known.has(mediaId))
+        .map(({ id: _id, alias: _alias, ...item }) => item),
+      ...library,
+    ];
+  }, [members, card.references]);
   const titles = useMemo(
     () =>
       new Map(
@@ -165,17 +179,18 @@ export function ClipPrompt({
 
   /** 重画编辑框。只在内容从外面变了，或者要把 @ 变成小图时用，免得打断输入。 */
   const draw = useCallback(
-    (value: string, references: VideoBoardReference[]) => {
+    (value: string, { references, direction }: VideoBoardCard) => {
       const root = area.current;
       if (!root) return;
       text.current = value;
       root.replaceChildren(
-        ...clipPieces(value, references).map((piece) => {
+        ...clipView(value, { references, direction }).map((piece) => {
           if (!piece.mention) return document.createTextNode(piece.text);
           const ref = references.find(({ id }) => id === piece.referenceId);
           const node = document.createElement("span");
           node.contentEditable = "false";
           node.dataset.alias = piece.text;
+          if (ref) node.dataset.ref = ref.id;
           node.className = `${CHIP} ${ref ? "border-primary/40" : "border-destructive text-destructive"}`;
           node.role = "button";
           node.tabIndex = 0;
@@ -211,8 +226,8 @@ export function ClipPrompt({
       return;
     sent.current = card.prompt;
     named.current = label;
-    draw(clipText(card.prompt).text, card.references);
-  }, [card.prompt, card.references, draw, label]);
+    draw(clipText(card.prompt).text, card);
+  }, [card, draw, label]);
   useEffect(() => {
     if (!picking && !chip) return;
     const close = (event: PointerEvent) => {
@@ -240,7 +255,7 @@ export function ClipPrompt({
       setChip(undefined);
       setPicking(undefined);
       if (value.prompt === card.prompt)
-        draw(clipText(value.prompt).text, value.references);
+        draw(clipText(value.prompt).text, value);
     } catch (error) {
       onError((error as Error).message);
     }
@@ -290,7 +305,7 @@ export function ClipPrompt({
     const next =
       text.current.slice(0, at.start) + value + text.current.slice(at.end);
     write(card, next);
-    draw(next, card.references);
+    draw(next, card);
     root.focus();
     placeCaret(root, at.start + value.length);
     caret.current = {
@@ -298,20 +313,40 @@ export function ClipPrompt({
       end: at.start + value.length,
     };
   }
+  /** 换一张图。这一段已经有的，只换这一处；没有的，整段都换。 */
+  function replace(
+    reference: VideoBoardReference,
+    candidate: VideoBoardReferenceCandidate,
+    at: { start: number; alias: string }
+  ) {
+    const held = card.references.find(
+      ({ type, mediaId, voiceId }) =>
+        type === candidate.type &&
+        mediaId === candidate.mediaId &&
+        voiceId === candidate.voiceId
+    );
+    if (!held)
+      return change(() => swapClipAsset(card, reference.id, candidate));
+    const value =
+      text.current.slice(0, at.start) +
+      held.alias +
+      text.current.slice(at.start + at.alias.length);
+    draw(value, write(card, value));
+    setChip(undefined);
+    setPicking(undefined);
+  }
   function choose(candidate: VideoBoardReferenceCandidate) {
     if (!picking) return;
     const { swap, start, end } = picking;
-    if (swap?.reference) {
-      const { id } = swap.reference;
-      return change(() => swapClipAsset(card, id, candidate));
-    }
+    if (swap?.reference)
+      return replace(swap.reference, candidate, { start, alias: swap.alias });
     try {
       const { card: next, alias } = mentionClipAsset(card, candidate);
       const value = swap
         ? text.current.replaceAll(swap.alias, alias)
         : text.current.slice(0, start) + alias + text.current.slice(end);
       const written = write(next, value);
-      draw(value, written.references);
+      draw(value, written);
       setPicking(undefined);
       const root = area.current!;
       root.focus();
@@ -333,11 +368,10 @@ export function ClipPrompt({
     before.selectNodeContents(area.current!);
     before.setEndBefore(node);
     const start = read(before.cloneContents()).length;
-    const piece = clipPieces(node.dataset.alias!, card.references)[0];
     setPicking(undefined);
     setChip({
       alias: node.dataset.alias!,
-      reference: card.references.find(({ id }) => id === piece?.referenceId),
+      reference: card.references.find(({ id }) => id === node.dataset.ref),
       start,
       spot: spotOf(node.getBoundingClientRect()),
     });
@@ -377,8 +411,15 @@ export function ClipPrompt({
   const unresolved = clipPieces(shown.text, card.references).filter(
     ({ mention, referenceId }) => mention && !referenceId
   ).length;
-  const panel =
-    "border-border bg-card absolute z-40 w-[min(21rem,calc(100%-1rem))] space-y-2 rounded-xl border p-3 text-sm shadow-lg";
+  // 手机上从底部弹出来。打字找的时候键盘占着底部，仍跟着光标。
+  const panel = (typing = false) =>
+    `border-border bg-card z-40 space-y-2 overflow-y-auto rounded-xl border p-3 text-sm shadow-lg ${
+      typing
+        ? "absolute top-(--top) left-(--left) w-[min(21rem,calc(100%-1rem))]"
+        : "fixed inset-x-3 bottom-3 max-h-[75dvh] sm:absolute sm:inset-x-auto sm:top-(--top) sm:bottom-auto sm:left-(--left) sm:max-h-none sm:w-[min(21rem,calc(100%-1rem))]"
+    }`;
+  const place = ({ top, left }: Spot) =>
+    ({ "--top": `${top}px`, "--left": `${left}px` }) as React.CSSProperties;
   return (
     <section
       ref={box}
@@ -407,7 +448,7 @@ export function ClipPrompt({
         spellCheck={false}
         data-empty={!shown.text || undefined}
         data-placeholder="写清谁在哪里、做什么、说什么。输入 @ 可以放进人物、场景和道具。"
-        className="border-border bg-background focus:ring-primary data-empty:before:text-muted-foreground max-h-[60dvh] min-h-64 w-full overflow-y-auto rounded-lg border p-3 text-sm leading-8 break-words whitespace-pre-wrap focus:ring-2 focus:outline-none aria-disabled:opacity-60 data-empty:before:pointer-events-none data-empty:before:float-left data-empty:before:h-0 data-empty:before:content-[attr(data-placeholder)]"
+        className="border-border bg-background focus:ring-primary data-empty:before:text-muted-foreground max-h-[55dvh] min-h-64 w-full overflow-y-auto rounded-lg border p-3 text-sm leading-7 break-words whitespace-pre-wrap focus:ring-2 focus:outline-none aria-disabled:opacity-60 data-empty:before:pointer-events-none data-empty:before:float-left data-empty:before:h-0 data-empty:before:content-[attr(data-placeholder)]"
         onInput={() => !composing.current && typed()}
         onCompositionStart={() => {
           composing.current = true;
@@ -424,7 +465,7 @@ export function ClipPrompt({
         onBlur={(event) => {
           // 手打的“@王秀莲-常态”离开时变成小图。
           if (!box.current?.contains(event.relatedTarget))
-            draw(text.current, card.references);
+            draw(text.current, card);
         }}
         onPaste={(event) => {
           event.preventDefault();
@@ -467,8 +508,9 @@ export function ClipPrompt({
         <div
           role="dialog"
           aria-label={chip.reference ? label(chip.reference) : chip.alias}
-          className={panel}
-          style={chip.spot}
+          ref={reveal}
+          className={panel()}
+          style={place(chip.spot)}
         >
           <div className="flex items-start gap-3">
             {chip.reference?.mediaId && (
@@ -499,9 +541,7 @@ export function ClipPrompt({
                       onClick={() =>
                         item.mediaId === chip.reference?.mediaId
                           ? setChip(undefined)
-                          : change(() =>
-                              swapClipAsset(card, chip.reference!.id, item)
-                            )
+                          : replace(chip.reference!, item, chip)
                       }
                     >
                       <VideoBoardImage
@@ -548,7 +588,7 @@ export function ClipPrompt({
                 const next =
                   text.current.slice(0, chip.start) +
                   text.current.slice(chip.start + chip.alias.length);
-                draw(next, write(card, next).references);
+                draw(next, write(card, next));
                 setChip(undefined);
               }}
             >
@@ -566,8 +606,8 @@ export function ClipPrompt({
         <div
           role="dialog"
           aria-label="选一样素材"
-          className={panel}
-          style={picking.spot}
+          className={panel(picking.typing)}
+          style={place(picking.spot)}
         >
           {!(picking.typing && query) && (
             <div role="tablist" aria-label="种类" className="flex gap-1">
