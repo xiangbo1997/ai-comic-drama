@@ -1,21 +1,21 @@
 {
   "version": 1,
-  "deployedAt": "2027-01-02T14:30:18.625Z",
-  "commit": "4f59ea06a6aa4c2fed51a1fd823050955a29c0fe",
-  "buildId": "tR-KwGkALmvgb010GsX4-",
+  "deployedAt": "2027-01-02T15:17:55.940Z",
+  "commit": "4da07ea449d53c66a417e3475f6f9ad14ce2c6af",
+  "buildId": "xJgw8bV1q39YMeB4wr2av",
   "schemaHash": "ab9063e1627bacb29a6ad94653d67e9d8b7f50d9b4f3d5f9fd232bd93dacaa19",
   "services": [
     {
       "name": "ai-comic-drama",
       "state": "active",
       "restarts": 0,
-      "artifactSha256": "eba50aa81ed651d5da9ee6d995a06eb3906cf78323e90779992ed0b9da72b5c3"
+      "artifactSha256": "688af0658ecae7315de47343d0f1488ec0641ec5ce5be0039314ab661a76e180"
     },
     {
       "name": "ai-comic-asset-worker",
       "state": "active",
       "restarts": 0,
-      "artifactSha256": "cbf38b84217ca5582092bfa18ed86e5ce6dfa18ed138407bdb7f1462c7649026"
+      "artifactSha256": "c8a3fe0033ec818a03a7d2a7c905f9eb9cae9336019a88dda429c5591e5f78fc"
     },
     {
       "name": "ai-comic-screenplay-worker",
@@ -24,22 +24,23 @@
       "artifactSha256": "2af4c22c6b0d8ea312cf94d603160a2897653e7d11664d87f4acc840cf17e06a"
     }
   ],
-  "healthCommit": "4f59ea06a6aa4c2fed51a1fd823050955a29c0fe",
-  "rollbackDir": "/software/.comic-releases/previous-20270102T142614Z",
-  "rollbackCommit": "685085576ff0eaba758a98da6595338263083efa",
+  "healthCommit": "4da07ea449d53c66a417e3475f6f9ad14ce2c6af",
+  "rollbackDir": "/software/.comic-releases/previous-20270102T151345Z",
+  "rollbackCommit": "4f59ea06a6aa4c2fed51a1fd823050955a29c0fe",
   "checks": {
     "Build": "success",
-    "Components (1/3)": "in_progress",
-    "Components (2/3)": "in_progress",
-    "Components (3/3)": "in_progress",
+    "Components (1/3)": "success",
+    "Components (2/3)": "success",
+    "Components (3/3)": "success",
     "E2E Smoke (Playwright)": "success",
-    "Lint & Type Check": "in_progress",
+    "Lint & Type Check": "success",
     "PostgreSQL (1/4)": "success",
     "PostgreSQL (2/4)": "success",
-    "PostgreSQL (3/4)": "in_progress",
-    "PostgreSQL (4/4)": "in_progress",
+    "PostgreSQL (3/4)": "success",
+    "PostgreSQL (4/4)": "success",
     "Unit": "success",
-    "判断改动范围": "success"
+    "判断改动范围": "success",
+    "合并门槛": "success"
   },
   "openItems": [
     "这一版发布时还没有发布清单，三个程序的摘要未记录，下次用 deploy.sh 发布后自动补上",
