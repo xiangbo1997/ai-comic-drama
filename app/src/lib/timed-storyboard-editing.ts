@@ -1,3 +1,4 @@
+import { segmentShots } from "./segment-planning";
 import { resolveIdentity } from "./episode-identity";
 import { inspectShotCut, inspectShotState } from "./shot-continuity";
 import { estimateSpeechSeconds } from "./shot-timing";
@@ -225,6 +226,34 @@ export function rebaseBoard(board: TimedEpisode): TimedEpisode {
     scenes,
     durationMs: cursor,
     warnings,
+  });
+  assertBoardTiming(result);
+  return result;
+}
+
+/** 只重新决定哪几镜放一段。镜头内容、时长和编号都不动，也不调用模型。 */
+export function resegmentBoard(
+  board: TimedEpisode,
+  clipSec: number
+): TimedEpisode {
+  const long = board.scenes
+    .flatMap(({ segments }) => segments.flatMap(({ shots }) => shots))
+    .find((shot) => duration(shot) > clipSec * 1000);
+  if (long)
+    throw new Error(
+      `${long.id} 一镜就有 ${duration(long) / 1000} 秒，放不进 ${clipSec} 秒的一段。请先把这一镜改短或拆开。`
+    );
+  const result = timedEpisodeSchema.parse({
+    ...board,
+    options: { ...board.options, clipSec },
+    scenes: board.scenes.map((scene) => ({
+      ...scene,
+      segments: segmentShots(
+        scene.id,
+        scene.segments.flatMap(({ shots }) => shots),
+        clipSec
+      ),
+    })),
   });
   assertBoardTiming(result);
   return result;

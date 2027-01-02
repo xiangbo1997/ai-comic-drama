@@ -144,6 +144,8 @@ Muse 依据 Meta 官方的[写法指南](https://dev.meta.ai/docs/skills/muse-vi
 
 ### 4. 两人对白放进一条
 
+**2027-01-02 更新：** 作者要求同一场戏连续拍，改由“一场戏连续拍”代替本节，不再等复拍。规则见 [06](modules/06-video-board.md)。
+
 暂不启用，复拍达标后在代码里打开，作者不用配置。原来的 `MUSE_DIALOGUE_PAIR` 已删除。
 
 相邻镜头同时满足这些条件才合并：

@@ -3,6 +3,7 @@ import { pilot } from "../fixtures/muse-performance";
 import {
   compileMuseTaskPrompt,
   museGenerationPlanSchema,
+  museExecutionIssue,
   museTaskCards,
 } from "@/lib/muse-task-planner";
 import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
@@ -89,8 +90,16 @@ function exchange(): VideoBoardCard {
 const config = { protocol: "muse2api", model: "muse-video-2.0" };
 
 describe("两人对白同段", () => {
-  it("默认逐人拆开，指定时合成一段", () => {
-    expect(museTaskCards(exchange(), false, true)).toHaveLength(2);
+  it("新卡按一场戏连续拍，旧的两人同段写法仍可复算", () => {
+    const [take] = museTaskCards(exchange(), false, true);
+    expect(take.generationPlan?.promptVersion).toBe(5);
+    expect(take.direction!.shots).toHaveLength(2);
+    expect(museExecutionIssue(take, take.references)).toBe(
+      museExecutionIssue(
+        museTaskCards(exchange(), false, true, true)[0],
+        take.references
+      )
+    );
     const cards = museTaskCards(exchange(), false, true, true);
     expect(cards).toHaveLength(1);
     const [card] = cards;
@@ -186,7 +195,7 @@ describe("两人对白同段", () => {
   });
 
   it("第三版声音说明简短，第二版卡片仍用原说明", () => {
-    const [card] = museTaskCards(exchange(), false, true);
+    const [card] = museTaskCards(exchange(), true, true);
     const old: VideoBoardCard = {
       ...card,
       generationPlan: { ...card.generationPlan!, promptVersion: 2 },

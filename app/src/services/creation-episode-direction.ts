@@ -30,6 +30,16 @@ export function screenStyle(style: string) {
     : "全片沿用同一画风：" + style + "。";
 }
 
+/** 音效里抄了台词时，成片会把同一句说两遍。 */
+function repeatsDialogue(sfx: string, dialogue: string) {
+  const plain = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
+  const sound = plain(sfx);
+  return dialogue
+    .split(/[，。！？；、,.!?;…\n]/u)
+    .map(plain)
+    .some((part) => part.length > 1 && sound.includes(part));
+}
+
 // 仅处理导演提供的场景说明。原稿、对白、表演和资产名称从不做全局替换。
 export function episodeVideoCards(
   document: TimedDocument,
@@ -64,9 +74,14 @@ export function episodeVideoCards(
                     audio: {
                       ...audio,
                       music: "无",
-                      sfx: shot.dialogue
-                        ? "仅保留与动作同步的自然声，不重复台词"
-                        : audio.sfx,
+                      sfx:
+                        shot.dialogue &&
+                        !(
+                          options?.staged &&
+                          !repeatsDialogue(audio.sfx, shot.dialogue)
+                        )
+                          ? "仅保留与动作同步的自然声，不重复台词"
+                          : audio.sfx,
                     },
                   }
                 : d,

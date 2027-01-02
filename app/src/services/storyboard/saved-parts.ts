@@ -1,3 +1,4 @@
+import { clipWithin, type VideoClipLimit } from "@/lib/segment-planning";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
 import { jimengImportRequest } from "@/lib/jimeng-import-request";
@@ -190,11 +191,13 @@ export async function interruptStoryboard(
 export const clipQuestionOf = (
   saved: Awaited<ReturnType<typeof savedStoryboard>>,
   scope: Pick<Scope, "episode" | "sourceId">,
-  fallback: number
+  fallback: number | undefined,
+  limit?: VideoClipLimit
 ) => ({
   episode: scope.episode,
   sourceId: scope.sourceId,
-  suggested: saved?.clipSec ?? fallback,
+  suggested: clipWithin(limit, saved?.clipSec ?? fallback),
+  ...(limit && { max: limit.maxSec }),
   ...(saved?.shots && { retained: saved.shots }),
   ...(saved?.shots && saved.uncertain && { confirmUsage: true }),
 });

@@ -10,6 +10,10 @@ import type { Prisma } from "@prisma/client";
 import { stableHash } from "@/lib/stable-hash";
 import { compositionBinding } from "./video-composition-manifest";
 import type { RenderPlan } from "@/lib/video-cue-sheet";
+import {
+  buildSubtitleSourceText,
+  cueSubtitleWindows,
+} from "@/lib/subtitle-segments";
 import { prisma } from "@/lib/prisma";
 import { AssetStoreError } from "@/services/assets/store";
 import { NextResponse } from "next/server";
@@ -556,6 +560,10 @@ export async function exportProjectVideo(
         ...(scene.videoEdit.speechStartMs && {
           speechStartSec: scene.videoEdit.speechStartMs / 1_000,
         }),
+        subtitleWindows: cueSubtitleWindows(
+          buildSubtitleSourceText(scene),
+          scene.videoEdit
+        ),
         videoTrim: {
           startMs: scene.videoEdit.startMs,
           endMs: scene.videoEdit.endMs,

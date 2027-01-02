@@ -17,7 +17,9 @@ import {
 } from "./assets/private-media";
 import { eyeline, eyelinePosition, faceText } from "@/lib/eyeline";
 import {
+  blockPrompt,
   eyelinePrompt,
+  handsOnly,
   museShotLines,
   museSpeaker,
 } from "@/lib/muse-task-planner";
@@ -52,11 +54,22 @@ function framing(shot: NonNullable<VideoBoardCard["direction"]>["shots"][0]) {
     .join("，");
   return [text && text + "。", camera].filter(Boolean).join("\n");
 }
+/** 几镜一条时，开场画面只放第 1 镜里的人、场景和道具。 */
+const inFirstShot = (card: VideoBoardCard, ref: VideoBoardReference) => {
+  const shots = card.direction?.shots ?? [];
+  return (
+    !blockPrompt(card) ||
+    shots.length < 2 ||
+    !shots[0].referenceIds?.length ||
+    shots[0].referenceIds.includes(ref.id)
+  );
+};
 export function compileStartFrame(
   card: VideoBoardCard,
-  refs: VideoBoardReference[],
+  all: VideoBoardReference[],
   config: AIServiceConfig
 ) {
+  const refs = all.filter((ref) => inFirstShot(card, ref));
   const shot = card.direction?.shots[0];
   if (
     !shot?.stateBefore ||
@@ -93,13 +106,17 @@ export function compileStartFrame(
       required: true,
     };
   });
+  // 第五版只拍到手时，起画图也不把整个人画进来。
+  const hands = blockPrompt(card) ? handsOnly(shot) : undefined;
   const prompt = [
     "制作一张真人实拍电影的起始画面，定格在动作开始之前。严格匹配同场场景定位、定妆发型、服装和光线。多视图参考只表示一人，不要分栏、字幕、水印或额外人物。",
     refs
       .map((r, i) => `图${i + 1} ${r.name}（${r.purpose ?? "外观"}）`)
       .join("，"),
-    "仅以下人物入画：" + (shot.continuityPlan.visible.join("、") || "无人"),
-    eyelinePrompt(card)
+    hands
+      ? "只拍到" + hands + "，不拍脸，没有其他人"
+      : "仅以下人物入画：" + (shot.continuityPlan.visible.join("、") || "无人"),
+    eyelinePrompt(card) && !hands
       ? framing(shot)
       : [shot.size, shot.position, shot.lens, shot.composition, shot.light]
           .filter(Boolean)
@@ -164,7 +181,12 @@ export async function generateStartFrame(input: {
   auditHash?: string;
   intent?: import("./director/tools/shot-intent").ShotIntent;
 }) {
-  const { userId, card, refs, resolved, plan, candidateId, token } = input;
+  const { userId, card, plan, candidateId, token } = input;
+  const used = input.refs.flatMap((ref, i) =>
+    inFirstShot(card, ref) ? [{ ref, image: input.resolved[i] }] : []
+  );
+  const refs = used.map(({ ref }) => ref);
+  const resolved = used.map(({ image }) => image);
   const config = await getUserImageConfig(userId);
   if (!config) throw Error("起画图配置不存在");
   const compiled = compileStartFrame(card, refs, config);

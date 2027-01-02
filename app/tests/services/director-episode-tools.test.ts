@@ -65,7 +65,7 @@ it("先读正文、补分镜，查到正确版本才继续到核价", async () =
     input.run,
     { command: "storyboard", episode: 1 },
     "req",
-    expect.objectContaining({ clipSec: 10, sourceId: "script" })
+    expect.objectContaining({ clipSec: 15, sourceId: "script" })
   );
   expect(services.quote).toHaveBeenCalledTimes(1);
 });

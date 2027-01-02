@@ -10,7 +10,10 @@ export function ClipLimit({
   onApply,
   retained,
   confirmUsage,
+  max = 30,
 }: {
+  /** 现在的视频模型一次最多拍几秒。 */
+  max?: number;
   initial: number;
   episode: number;
   retained?: number;
@@ -26,7 +29,7 @@ export function ClipLimit({
   const [checked, setChecked] = useState(false);
   const changed = !!retained && seconds !== initial;
 
-  const label = "第 " + episode + " 集每段最长";
+  const label = "第 " + episode + " 集每段视频最长";
   return (
     <div className="min-w-0 space-y-1 rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-xs text-zinc-200">
       <p className="pb-2 leading-5 text-zinc-300">
@@ -60,11 +63,13 @@ export function ClipLimit({
               setFeedback("");
             }}
           >
-            {clipLimits.map((s) => (
-              <option key={s} value={s}>
-                {s} 秒
-              </option>
-            ))}
+            {clipLimits
+              .filter((s) => s <= max || s === seconds)
+              .map((s) => (
+                <option key={s} value={s}>
+                  {s} 秒
+                </option>
+              ))}
           </select>
         </label>
         <button

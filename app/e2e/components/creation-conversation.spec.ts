@@ -604,7 +604,7 @@ for (const width of [375, 1440]) {
     expect(sent).toBe(0);
     receipt.scriptReview = undefined;
     receipt.text = "第 1 集正文已核对，可以生成分镜。";
-    await expect(log.getByLabel("第 1 集每段最长")).toHaveValue("30");
+    await expect(log.getByLabel("第 1 集每段视频最长")).toHaveValue("30");
     expect(sent).toBe(0);
     await log.getByRole("button", { name: "按此上限生成第 1 集分镜" }).click();
     await expect(log).toContainText("分镜已保存");
@@ -2408,7 +2408,7 @@ for (const width of [375, 1440]) {
         },
       ];
       await page.reload();
-      const one = page.getByLabel("第 2 集每段最长");
+      const one = page.getByLabel("第 2 集每段视频最长");
       await expect(one).toHaveValue("25");
       await one.selectOption("30");
       await page
@@ -2985,7 +2985,7 @@ for (const width of [375, 1440])
         0
       );
       await page.reload();
-      await expect(page.getByLabel("第 1 集每段最长")).toHaveValue("30");
+      await expect(page.getByLabel("第 1 集每段视频最长")).toHaveValue("30");
       const button = page.getByRole("button", {
         name: "按此上限生成第 1 集分镜",
       });
@@ -3057,7 +3057,7 @@ for (const width of [375, 1440])
       });
       await check.check();
       await expect(button).toBeEnabled();
-      await page.getByLabel("第 1 集每段最长").selectOption("15");
+      await page.getByLabel("第 1 集每段视频最长").selectOption("15");
       await expect(
         page.getByRole("button", { name: "重新生成第 1 集分镜" })
       ).toBeVisible();

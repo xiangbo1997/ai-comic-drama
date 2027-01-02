@@ -6,7 +6,7 @@ import {
 import { episodeList } from "./assets/episode-list";
 import { pendingSource } from "@/lib/assets/episode-list";
 import { prepareDirectorCard } from "@/lib/director-preparation";
-import { DIALOGUE_PAIR_READY, museTaskCards } from "@/lib/muse-task-planner";
+import { museTaskCards } from "@/lib/muse-task-planner";
 import { getUserVideoConfig } from "@/lib/ai-config";
 import { resolveStyleId } from "@/lib/prompts/style-packs";
 import { randomUUID } from "node:crypto";
@@ -312,14 +312,8 @@ export async function openEpisodeWorkbench(
           ? originals.flatMap((c) => {
               const prepared = prepareDirectorCard(c);
               preparation.push(...prepared.changes);
-              // 两人同段先不启用，复拍达标后改 DIALOGUE_PAIR_READY，不交给作者配置。
               const units = process.env.DIRECTOR_SHOOTING_UNITS === "1";
-              return museTaskCards(
-                prepared.card,
-                false,
-                units,
-                units && DIALOGUE_PAIR_READY
-              );
+              return museTaskCards(prepared.card, false, units);
             })
           : originals;
       if (cards.length > 100)
