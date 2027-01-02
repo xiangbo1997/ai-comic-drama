@@ -21,15 +21,15 @@ import {
 export * from "./director-stage-schema";
 
 const RAD = Math.PI / 180;
-const round = (value: number) => Math.round(value * 100) / 100;
+export const round = (value: number) => Math.round(value * 100) / 100;
 /** 归到 -180 到 180 度。 */
 export const angle = (value: number) =>
   round(((((value + 180) % 360) + 360) % 360) - 180);
-const clamp = (value: number, low: number, high: number) =>
+export const clamp = (value: number, low: number, high: number) =>
   Math.min(high, Math.max(low, value));
-type Spot = { x: number; z: number };
-const gap = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
-const toward = (from: Spot, to: Spot) =>
+export type Spot = { x: number; z: number };
+export const gap = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
+export const toward = (from: Spot, to: Spot) =>
   angle(Math.atan2(to.x - from.x, to.z - from.z) / RAD);
 
 export const STAGE_COLORS = [
@@ -97,7 +97,7 @@ export function lift(stage: DirectorStage, mark: StageMark) {
   if (!seat) return 0;
   return mark.pose === "lie" ? (seat.shape === "bed" ? seat.h : 0.45) : 0;
 }
-function inside(prop: StageProp, spot: Spot, margin = 0) {
+export function inside(prop: StageProp, spot: Spot, margin = 0) {
   const turn = -prop.turn * RAD;
   const dx = spot.x - prop.x;
   const dz = spot.z - prop.z;
@@ -382,7 +382,7 @@ function spokenLines(section: string) {
 
 // ---------- 按分镜自动摆 ----------
 
-const FURNITURE: [RegExp, Shape, string][] = [
+export const FURNITURE: [RegExp, Shape, string][] = [
   [/病床|床(?!单|头柜)/u, "bed", "床"],
   [/沙发/u, "sofa", "沙发"],
   [/柜台|吧台|前台|收银台|灶台/u, "counter", "柜台"],
@@ -398,7 +398,7 @@ const FURNITURE: [RegExp, Shape, string][] = [
   [/轿车|汽车|车门|车旁|出租车/u, "car", "车"],
 ];
 const SEATED = /坐/u;
-function poseOf(text: string): Pose | undefined {
+export function poseOf(text: string): Pose | undefined {
   if (/躺|卧床|昏迷/u.test(text)) return "lie";
   if (SEATED.test(text)) return "sit";
   if (/跪/u.test(text)) return "kneel";
@@ -416,18 +416,21 @@ function sideOf(actor: Actor) {
   if (/右/u.test(text)) return "right";
   return undefined;
 }
-const size = (shape: Shape) => {
+export const size = (shape: Shape) => {
   const [w, h, d] = SHAPES[shape].size;
   return { w, h, d };
 };
+/** 占地方、不能走过去的家具。 */
+export const solid = ({ shape, holder }: StageProp) =>
+  !holder && !["item", "door", "window", "wall"].includes(shape);
 /** 坐着的人腿要垂在前沿外面，躺着就在正中。 */
-const seatBack = (shape: Shape, pose: string) =>
+export const seatBack = (shape: Shape, pose: string) =>
   /躺/u.test(pose) ? 0 : SHAPES[shape].size[2] / 2 + 0.05;
-const nextId = (taken: { id: string }[], prefix: string) => {
+export const nextId = (taken: { id: string }[], prefix: string) => {
   for (let n = 1; ; n++)
     if (!taken.some(({ id }) => id === prefix + n)) return prefix + n;
 };
-const childHeight = (text: string) =>
+export const childHeight = (text: string) =>
   /婴儿|宝宝/u.test(text)
     ? 0.7
     : /小孩|孩子|男孩|女孩|儿童|孙子|孙女/u.test(text)
@@ -1049,7 +1052,7 @@ export function readCamera(
 
 // ---------- 写回文字 ----------
 
-const nameOf = (stage: DirectorStage, id?: string) =>
+export const nameOf = (stage: DirectorStage, id?: string) =>
   id === "camera"
     ? "镜头"
     : (stage.people.find((item) => item.id === id)?.name ??
@@ -1136,14 +1139,31 @@ function facingText(
       ? "侧身朝画面" + side
       : "侧背朝画面" + side + "后方";
 }
-type Side = "left" | "center" | "right" | "out";
-const SIDES: Record<Side, string> = {
+export type Side = "left" | "center" | "right" | "out";
+/** 画面里的左、中、右。看不到就是画外。 */
+export function screenSide(
+  camera: StageCamera,
+  aspect: number,
+  at: { x: number; y: number; z: number }
+): Side {
+  const seen = project(camera, aspect, at);
+  return !(seen.depth > 0.1) ||
+    Math.abs(seen.x) > 1.08 ||
+    Math.abs(seen.y) > 1.2
+    ? "out"
+    : seen.x < -0.2
+      ? "left"
+      : seen.x > 0.2
+        ? "right"
+        : "center";
+}
+export const SIDES: Record<Side, string> = {
   left: "画面左侧",
   center: "画面中间",
   right: "画面右侧",
   out: "画面外",
 };
-type Told = {
+export type Told = {
   name: string;
   side: Side;
   position: string;
@@ -1151,7 +1171,7 @@ type Told = {
   pose: string;
   look?: string;
 };
-function tell(
+export function tell(
   stage: DirectorStage,
   shot: StageShot,
   aspect: number,
@@ -1164,19 +1184,11 @@ function tell(
       const person = cast.get(item.id);
       if (!person) return [];
       const mark = end ? (item.to ?? item.from) : item.from;
-      const at = project(camera, aspect, {
+      const side = screenSide(camera, aspect, {
         x: mark.x,
         y: headTop(stage, person, mark) - 0.15,
         z: mark.z,
       });
-      const side: Side =
-        !(at.depth > 0.1) || Math.abs(at.x) > 1.08 || Math.abs(at.y) > 1.2
-          ? "out"
-          : at.x < -0.2
-            ? "left"
-            : at.x > 0.2
-              ? "right"
-              : "center";
       return [
         [
           item.id,
@@ -1192,6 +1204,80 @@ function tell(
       ];
     })
   );
+}
+/** 家具和东西在画面哪里、在谁手里。看不到的不说。 */
+export function propText(
+  stage: DirectorStage,
+  shot: StageShot,
+  aspect: number,
+  prop: StageProp
+) {
+  const holder = prop.holder && personAt(shot, prop.holder);
+  if (prop.holder && !holder) return;
+  const spot = holder ? holder.from : prop;
+  const side = screenSide(shot.camera, aspect, {
+    x: spot.x,
+    y: holder ? 1 : (prop.y ?? 0) + prop.h / 2,
+    z: spot.z,
+  });
+  if (side === "out") return;
+  return holder
+    ? `${prop.name}在${nameOf(stage, prop.holder)}手里`
+    : `${prop.name}在${SIDES[side]}`;
+}
+
+type State = NonNullable<VideoBoardShot["stateBefore"]>;
+/** 换个人拿着，或者放下。两边手里的记录一起改，免得一件东西在两个人手里。 */
+export function handProp(
+  state: State,
+  name: string,
+  to: { holder: string | null; position?: string; state?: string }
+): State {
+  const prop = state.props.find((item) => item.name === name);
+  if (!prop) return state;
+  const mine = (value: string) =>
+    value === prop.instanceId || value.includes(name);
+  const taken = state.props
+    .filter((item) => item !== prop && item.holder === to.holder)
+    .map(({ hand }) => hand);
+  const hand = !to.holder
+    ? ("none" as const)
+    : taken.includes("right") || taken.includes("both")
+      ? ("left" as const)
+      : ("right" as const);
+  const { holders: _holders, ...rest } = prop;
+  return {
+    ...state,
+    props: state.props.map((item) =>
+      item === prop
+        ? {
+            ...rest,
+            holder: to.holder,
+            hand,
+            position: to.position ?? (to.holder ? "手里" : "放在旁边"),
+            state: to.state ?? prop.state,
+          }
+        : item
+    ),
+    characters: state.characters.map((actor) => {
+      const next = { ...actor };
+      for (const [key, side] of [
+        ["leftHand", "left"],
+        ["rightHand", "right"],
+      ] as const) {
+        const held = next[key];
+        if (held === undefined) continue;
+        const gains = actor.name === to.holder && hand === side;
+        if (Array.isArray(held)) {
+          const others = held.filter((value) => !mine(value));
+          next[key] =
+            gains && prop.instanceId ? [...others, prop.instanceId] : others;
+        } else if (gains) next[key] = "拿着" + name;
+        else if (mine(held)) next[key] = "空手";
+      }
+      return next;
+    }),
+  };
 }
 const MOVE_TEXT: Record<CameraMove, string> = {
   fixed: "固定",
@@ -1365,6 +1451,21 @@ export function stageDirection(
   const shots = after.shots.map(
     (_, i): VideoBoardShot => card.direction?.shots[i] ?? {}
   );
+  const { stage: _stage, ...plain } = card;
+  const drafted = draftStage(plain);
+  /** 作者自己加的、挪过的、换人拿的东西。分镜里记着的道具另外改持有人。 */
+  const added = (stage: DirectorStage, shot: StageShot, listed: Set<string>) =>
+    stage.props
+      .filter((prop) => {
+        const first = drafted.props.find(({ name }) => name === prop.name);
+        if (listed.has(prop.name)) return false;
+        return (
+          !first ||
+          nameOf(stage, prop.holder) !== nameOf(drafted, first.holder) ||
+          (!prop.holder && gap(first, prop) > 0.3)
+        );
+      })
+      .flatMap((prop) => propText(stage, shot, aspect, prop) ?? []);
   const direction = after.shots.map((shot, i) => {
     const old = before.shots[i];
     const was = shots[i];
@@ -1493,6 +1594,19 @@ export function stageDirection(
         changed = true;
       }
     }
+    // 分镜里记着的道具，在台上换了人拿，交接状态跟着改。
+    const handed = after.props.filter((prop) => {
+      const past = before.props.find(({ id }) => id === prop.id);
+      return past && past.holder !== prop.holder;
+    });
+    const hand = (state: State) =>
+      handed.reduce(
+        (now, prop) =>
+          handProp(now, prop.name, {
+            holder: nameOf(after, prop.holder) ?? null,
+          }),
+        state
+      );
     const ends = JSON.stringify([...endFrom]) !== JSON.stringify([...endTo]);
     if (was.stateBefore && (moved.length || gone.size)) {
       next.stateBefore = patchState(was.stateBefore, from, to, false);
@@ -1506,6 +1620,15 @@ export function stageDirection(
         endTo,
         true
       );
+      changed = true;
+    }
+    if (
+      handed.some(({ name }) =>
+        was.stateBefore?.props.some((prop) => prop.name === name)
+      )
+    ) {
+      next.stateBefore = hand(next.stateBefore!);
+      if (next.stateAfter) next.stateAfter = hand(next.stateAfter);
       changed = true;
     }
     if ((moved.length || gone.size) && (!was.stateBefore || was.blocking)) {
@@ -1535,18 +1658,25 @@ export function stageDirection(
       );
       changed = true;
     }
-    const extras = (told: Map<string, Told>) =>
-      was.stateBefore
+    const noted = new Set(was.stateBefore?.props.map(({ name }) => name));
+    const extras = (
+      told: Map<string, Told>,
+      stage: DirectorStage,
+      one: StageShot
+    ) => [
+      ...(was.stateBefore
         ? [...told.values()]
             .filter(({ name, side }) => side !== "out" && !listed.has(name))
             .map(
               ({ name, side, position, pose }) =>
                 `${name}在${SIDES[side]}，${position}，${pose}`
             )
-        : [];
-    const others = extras(to);
+        : []),
+      ...added(stage, one, noted),
+    ];
+    const others = extras(to, after, shot);
     if (
-      JSON.stringify([walkedBefore, extras(from)]) !==
+      JSON.stringify([walkedBefore, extras(from, before, old)]) !==
       JSON.stringify([walked, others])
     ) {
       const kept = (was.performance ?? "")
@@ -1573,18 +1703,26 @@ const walkText = (stage: DirectorStage, shot: StageShot) =>
   stageSummary({ ...stage, shots: [shot] }, 0, "9:16").walks;
 
 /** 镜头在两人连线的哪一侧。离得太近或只有一个人时不算。 */
-function lineSide(shot: StageShot, stage: DirectorStage, pair?: string[]) {
+export function lineSide(
+  shot: StageShot,
+  stage: DirectorStage,
+  pair?: string[],
+  end = false
+) {
   const ids = pair ?? shot.people.slice(0, 2).map(({ id }) => id);
-  const [a, b] = ids.map((id) => personAt(shot, id)?.from);
+  const [a, b] = ids.map((id) => {
+    const item = personAt(shot, id);
+    return end ? (item?.to ?? item?.from) : item?.from;
+  });
   if (!a || !b || gap(a, b) < 0.3 || !stage.people.length) return 0;
-  const { camera } = shot;
+  const camera = end ? cameraEnd(shot) : shot.camera;
   const cross = (b.x - a.x) * (camera.z - a.z) - (b.z - a.z) * (camera.x - a.x);
   const away = cross / gap(a, b);
   return Math.abs(away) < 0.25 ? 0 : Math.sign(away);
 }
 
 export type StageIssue = { shot: number; message: string; person?: string };
-/** 只提醒，不挡。 */
+/** 一镜里的问题，只提醒，不挡。前后两镜接不接得上见 stage-cuts。 */
 export function stageIssues(
   stage: DirectorStage,
   card: VideoBoardCard
@@ -1647,19 +1785,6 @@ export function stageIssues(
     );
     const last = stage.shots[i - 1];
     if (!last) return;
-    for (const item of shot.people) {
-      const old = personAt(last, item.id);
-      if (old && gap(old.to ?? old.from, item.from) > 0.4)
-        add(`换到这一镜时，${nameOf(stage, item.id)}突然换了地方。`, item.id);
-    }
-    const pair = shot.people
-      .filter(({ id }) => personAt(last, id))
-      .slice(0, 2)
-      .map(({ id }) => id);
-    const x = pair.length === 2 ? lineSide(last, stage, pair) : 0;
-    const y = pair.length === 2 ? lineSide(shot, stage, pair) : 0;
-    if (x && y && x !== y && last.move !== "orbit")
-      add("镜头跨到了两人的另一侧，左右会反过来。");
     const a = readCamera(stage, last, aspect, cameraEnd(last));
     const b = readCamera(stage, shot, aspect);
     const step = (name: SizeName) => SIZES.findIndex(([item]) => item === name);

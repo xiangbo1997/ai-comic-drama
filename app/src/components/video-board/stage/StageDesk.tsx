@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Pause, Play, Plus, Redo2, Undo2, X } from "lucide-react";
 import {
   Dialog,
@@ -23,6 +30,7 @@ import {
   personAt,
   setMark,
   shapeNames,
+  stageDirection,
   stageAt,
   stageIssues,
   stageLines,
@@ -31,13 +39,15 @@ import {
   type Shape,
   type StageCamera,
 } from "@/lib/director-stage";
-import { saveStage } from "@/lib/stage-change";
+import { clipCuts, mendCuts } from "@/lib/stage-cuts";
+import { saveStage } from "@/lib/stage-save";
 import { ownWords } from "@/lib/video-clip-assets";
 import type { VideoBoardCard } from "@/lib/video-board";
 import { PlanView, samePick, type Picked } from "./PlanView";
 import { SceneView, useStageScene } from "./SceneView";
 import { StageActions, type StageChannel } from "./StageActions";
 import { NumberField, StageInspector } from "./StageInspector";
+import { StageWords } from "./StageWords";
 import type { StageView } from "./scene";
 
 export type DeskMode = "stage" | "shoot";
@@ -124,6 +134,7 @@ const same = (a: unknown, b: unknown) =>
  */
 export function StageDesk({
   mode,
+  shot: opened = 0,
   card,
   previous,
   number,
@@ -134,6 +145,8 @@ export function StageDesk({
   onUpdate,
 }: {
   mode: DeskMode;
+  /** 打开时先看第几镜，从 0 数。 */
+  shot?: number;
   card: VideoBoardCard;
   previous?: VideoBoardCard;
   number: number;
@@ -151,7 +164,9 @@ export function StageDesk({
   const { stage, seconds } = draft;
   // 写回文字时和它比，只写真正改过的。
   const [base, setBase] = useState(draft);
-  const [resting, setIndex] = useState(0);
+  const [resting, setIndex] = useState(() =>
+    Math.min(opened, draft.stage.shots.length - 1)
+  );
   const [picked, setPicked] = useState<Picked>({ kind: "camera" });
   const [view, setView] = useState<"plan" | StageView>("plan");
   const [only, setOnly] = useState(false);
@@ -171,6 +186,22 @@ export function StageDesk({
   const count = stage.shots.length;
   const lines = useMemo(() => stageLines(live, count), [live, count]);
   const issues = useMemo(() => stageIssues(stage, live), [stage, live]);
+  // 和前后两镜接不接得上，按保存以后的样子查。拖动时晚一点再算。
+  const settled = useDeferredValue(stage);
+  const cuts = useMemo(
+    () =>
+      clipCuts(
+        {
+          ...live,
+          stage: settled,
+          ...(live.direction && {
+            direction: stageDirection(live, base.stage, settled),
+          }),
+        },
+        previous
+      ),
+    [live, settled, base.stage, previous]
+  );
   const total = seconds.reduce((sum, item) => sum + item, 0);
   const starts = seconds.map((_, i) =>
     seconds.slice(0, i).reduce((sum, item) => sum + item, 0)
@@ -378,6 +409,14 @@ export function StageDesk({
     setPicked({ kind: "prop", id: "o" + n });
   }
   const own = issues.filter((issue) => issue.shot === index);
+  const ownCuts = cuts.issues.filter(({ to }) => to.shot === index);
+  function mend(id: string) {
+    const { cards } = mendCuts(cuts.cards, [id]);
+    const next = cards.at(-1)!.stage!;
+    if (same(next, stage))
+      setError("这一处在台上改不了，请在视频页的“镜头衔接”里改。");
+    else update(next);
+  }
   const chip = (active: boolean) =>
     `flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm ${active ? "border-primary bg-primary/10 font-medium" : "border-border bg-background hover:bg-secondary"}`;
   const overlay = (
@@ -570,6 +609,13 @@ export function StageDesk({
             {error || saved}
           </p>
         )}
+        <StageWords
+          endpoint={endpoint}
+          card={live}
+          stage={stage}
+          index={index}
+          onChange={(next) => update(next)}
+        />
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_21rem] lg:overflow-hidden">
           <section
             aria-label="摆位"
@@ -815,13 +861,29 @@ export function StageDesk({
             aria-label="设置"
             className="border-border border-t p-3 lg:min-h-0 lg:overflow-y-auto lg:border-t-0"
           >
-            {own.length > 0 && (
+            {own.length + ownCuts.length > 0 && (
               <ul
                 aria-label="这一镜的提醒"
                 className="mb-3 space-y-1 rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5 text-sm"
               >
                 {own.map(({ message }, i) => (
                   <li key={i}>{message}</li>
+                ))}
+                {ownCuts.map((cut) => (
+                  <li key={cut.id}>
+                    {cut.from.clip === cut.to.clip ? "" : "接上一段："}
+                    {cut.message}
+                    {cut.fixable && (
+                      <button
+                        type="button"
+                        className="ml-1 min-h-8 underline"
+                        aria-label={`改好：${cut.message}`}
+                        onClick={() => mend(cut.id)}
+                      >
+                        帮我改
+                      </button>
+                    )}
+                  </li>
                 ))}
               </ul>
             )}
@@ -918,7 +980,9 @@ export function StageDesk({
             className="flex items-stretch gap-1.5 overflow-x-auto"
           >
             {stage.shots.map((_, i) => {
-              const warn = issues.some((issue) => issue.shot === i);
+              const warn =
+                issues.some((issue) => issue.shot === i) ||
+                cuts.issues.some(({ to }) => to.shot === i);
               const words = lines[i].map(({ text }) => text).join(" ");
               return (
                 <div

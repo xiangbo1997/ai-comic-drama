@@ -39,6 +39,7 @@ import {
   videoPage,
   withClipNeeds,
 } from "@/services/video-page";
+import { cutNotice } from "./cut-words";
 import {
   pageAction,
   videoActionInputs as inputs,
@@ -604,6 +605,11 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       });
       const balance = user?.credits ?? 0;
       const notes = [...new Set(ready.flatMap((row) => row.notes))].slice(0, 3);
+      const cuts = cutNotice(
+        found.cards,
+        found.episode,
+        ready.map(({ number }) => number)
+      );
       return {
         ...(!ready.length && { undone: true as const }),
         text: [
@@ -619,6 +625,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
               .map(({ number, issue }) => `第 ${number} 段：${issue}`)
               .join("\n")}`,
           notes.length && `提醒：${notes.join("；")}`,
+          cuts?.text,
           ready.length &&
             (balance < total
               ? `你现在有 ${balance} 积分，不够。没有提交。`
@@ -642,6 +649,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
           ...(ready.length && balance < total
             ? [{ label: "看积分", href: "/credits" }]
             : []),
+          ...(cuts ? [cuts.suggestion] : []),
           {
             label: "先看看片段",
             href: atClip(found.href, (ready[0] ?? stuck[0]).number),

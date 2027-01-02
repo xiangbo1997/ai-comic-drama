@@ -3,7 +3,6 @@ import {
   changePerson,
   draftStage,
   openStage,
-  stageDirection,
   stageIssues,
   stageShotCount,
   stageSummary,
@@ -11,26 +10,9 @@ import {
   type DirectorStage,
   type PersonChange,
 } from "./director-stage";
-import { stageClip } from "./video-clip-assets";
+import { clipCuts } from "./stage-cuts";
+import { saveStage } from "./stage-save";
 import type { VideoBoardCard } from "./video-board";
-
-/** 保存导演台：摆位存进片段，改过的地方写回文字。页面和创作 Agent 共用。 */
-export function saveStage(
-  card: VideoBoardCard,
-  before: DirectorStage,
-  after: DirectorStage,
-  overwrite = false
-) {
-  const direction = stageDirection(card, before, after);
-  const empty =
-    !card.direction &&
-    direction.shots.every((shot) => !Object.keys(shot).length);
-  return stageClip(
-    card,
-    { stage: after, ...(!empty && { direction }) },
-    overwrite
-  );
-}
 
 export type StageOrder = {
   /** 第几镜，从 1 数。 */
@@ -66,10 +48,25 @@ export function orderStage(
       } = stageSummary(after, i, card.aspectRatio);
       return `第 ${i + 1} 镜：${[...people, ...walks].join("；") || "没有人"}。镜头 ${lens}。`;
     }),
-    issues: stageIssues(after, saved.card)
-      .filter((issue) => shots.includes(issue.shot))
-      .map(({ shot: at, message }) =>
-        shots.length > 1 ? `第 ${at + 1} 镜，${message}` : message
-      ),
+    issues: stageNotes(after, saved.card, previous, shots),
   };
+}
+
+/** 摆好以后要留意的：这几镜自己的问题，和前后两镜接不上的地方。 */
+export function stageNotes(
+  stage: DirectorStage,
+  card: VideoBoardCard,
+  previous: VideoBoardCard | undefined,
+  shots: number[]
+) {
+  const say = (shot: number, message: string) =>
+    shots.length > 1 ? `第 ${shot + 1} 镜，${message}` : message;
+  return [
+    ...stageIssues(stage, card).flatMap(({ shot, message }) =>
+      shots.includes(shot) ? [say(shot, message)] : []
+    ),
+    ...clipCuts(card, previous).issues.flatMap(({ to, message }) =>
+      shots.includes(to.shot) ? [say(to.shot, message)] : []
+    ),
+  ];
 }
