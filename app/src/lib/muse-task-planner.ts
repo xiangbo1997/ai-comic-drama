@@ -1300,7 +1300,9 @@ function shootingDetails(
     .filter(Boolean)
     .join("；");
   const performance = clean(
-    first.performance?.split(/，(?:表演\d|停顿\d|语速每秒)/u)[0]
+    (full ? stageNotes(first).rest : first.performance)?.split(
+      /，(?:表演\d|停顿\d|语速每秒)/u
+    )[0]
   );
   const action = actions.join("，");
   const audio = first.cues?.audio;
@@ -1679,6 +1681,16 @@ const shotLight = (shot: VideoBoardShot, clean: (text?: string) => string) =>
       ? shot.stateBefore?.light
       : shot.light
   );
+/** 作者在导演台安排的走位和加的路人，写在表演开头。单独取出来，先保住。 */
+function stageNotes(shot: VideoBoardShot) {
+  const [, walk = "", others = "", rest = ""] =
+    shot.performance?.match(
+      /^(?:走位：([^。]*)。?)?(?:画面里还有：([^。]*)。?)?([\s\S]*)$/u
+    ) ?? [];
+  return { walk, others, rest };
+}
+const inFrame = (names: string[], others = "") =>
+  [names.join("、"), others].filter(Boolean).join("，还有");
 /** 人物开场在哪、什么姿势。站位句已写朝向和视线的人不再写一遍，免得两处说法打架。 */
 function actorPlace(
   actor: StateActor,
@@ -1757,6 +1769,35 @@ function takePrompt(
       : closed(quiet());
     return { s, plan, own, action, hands, staging, details, camera, voice };
   });
+  // 人和前一次出现时不在一处、姿势变了，才在这一镜再写一次。
+  const last = new Map<string, StateActor[]>();
+  const moved = scenes.map(({ s, plan, staging, hands }) => {
+    const now = (s.stateBefore?.characters ?? []).filter(
+      (a) =>
+        !hands &&
+        a.screenSide !== "out" &&
+        plan.visible.some((n) => sameActor(n, a.name, plan.cast))
+    );
+    const text = now
+      .filter((a) => {
+        const past = last.get(a.name);
+        return (
+          past &&
+          (["position", "pose"] as const).some(
+            (key) => !blank(a[key]) && past.every((b) => b[key] !== a[key])
+          )
+        );
+      })
+      .map((a) => actorPlace(a, staging.text, clean))
+      .filter(Boolean)
+      .join("；");
+    for (const a of now)
+      last.set(a.name, [
+        a,
+        ...(s.stateAfter?.characters ?? []).filter((b) => b.name === a.name),
+      ]);
+    return text;
+  });
   // 每个人、每件道具只在第一次出现时写位置。
   const seen = new Set<string>();
   const people = scenes
@@ -1792,6 +1833,9 @@ function takePrompt(
     | "decor"
     | "visual"
     | "sight"
+    | "place"
+    | "walk"
+    | "others"
     | "light";
   const render = (extra: Map<string, string>) => {
     const at = (key: Key, i = 0) => extra.get(key + i);
@@ -1809,7 +1853,7 @@ function takePrompt(
         sentence([place, at("decor"), light].filter(Boolean).join("，")),
         sentence(at("people")),
         sentence(at("objects")),
-        "切镜后人物左右和位置不变，写明走动的除外。",
+        "切镜后人物左右和位置不变，写明改变的除外。",
         heading,
         ...scenes.map(
           ({ s, plan, action, hands, camera, voice }, i) =>
@@ -1832,9 +1876,11 @@ function takePrompt(
               ),
               hands
                 ? "只拍到" + hands + "，不拍脸，没有其他人。"
-                : plan.visible.length
-                  ? "画面里只有" + plan.visible.join("、") + "。"
+                : plan.visible.length || at("others", i)
+                  ? "画面里只有" + inFrame(plan.visible, at("others", i)) + "。"
                   : "空镜，没有人。",
+              sentence(at("place", i)),
+              sentence(at("walk", i)),
               sentence(at("light", i)),
               sentence(at("sight", i)),
               sentence(action),
@@ -1878,6 +1924,10 @@ function takePrompt(
   ];
   // 先保住站位、视线和运镜，再按对画面的影响补细节。放不下的整项略去。
   const must = [
+    ...each("walk", ({ s }) => clean(stageNotes(s).walk)),
+    ...each("others", ({ s, hands }) =>
+      hands ? "" : clean(stageNotes(s).others)
+    ),
     ...scenes.map(({ staging, hands }, i) => ({
       key: "sight" + i,
       options: hands ? [] : [staging.text, staging.brief],
@@ -1888,6 +1938,7 @@ function takePrompt(
       return i && own && own !== light ? own : "";
     }),
     ...whole("people", people),
+    ...each("place", (_, i) => moved[i]),
   ];
   const more = [
     ...detail("main", true),
@@ -2011,7 +2062,10 @@ function blockUnitPrompt(
   const heading = "【镜头序列】";
   type Extra = ShootingDetail &
     Partial<
-      Record<"people" | "objects" | "decor" | "visual" | "sight", string>
+      Record<
+        "people" | "objects" | "decor" | "visual" | "sight" | "walk" | "others",
+        string
+      >
     >;
   const render = (extra: Extra) =>
     mentionAssets(
@@ -2023,8 +2077,8 @@ function blockUnitPrompt(
         sentence([place, extra.decor, light].filter(Boolean).join("，")),
         hands
           ? "只拍到" + hands + "，不拍脸，没有其他人。"
-          : actors.length
-            ? "画面中只有" + actors.join("、") + "。"
+          : actors.length || extra.others
+            ? "画面中只有" + inFrame(actors, extra.others) + "。"
             : "保持空镜。",
         sentence(extra.people),
         sentence(extra.sight),
@@ -2049,6 +2103,7 @@ function blockUnitPrompt(
                 .filter(Boolean)
                 .join("，")
             ),
+            sentence(extra.walk),
             sentence(action),
             sentence(extra.visual),
             sentence(extra.performance),
@@ -2088,7 +2143,10 @@ function blockUnitPrompt(
     [action, details.get("main"), details.get("reaction"), light].join("，")
   );
   // 先保住站位和视线，再按对画面的影响补细节。放不下的整项略去。
+  const notes = stageNotes(first);
   const order: [keyof Extra, string | undefined][] = [
+    ["walk", clean(notes.walk)],
+    ["others", hands ? "" : clean(notes.others)],
     ["sight", hands ? "" : staging.text],
     ["movement", moving],
     ["ending", details.get("ending")],
@@ -2106,7 +2164,7 @@ function blockUnitPrompt(
   ];
   const chosen: Extra = {};
   let prompt = render(chosen);
-  for (const [key, text] of concise ? order.slice(0, 3) : order) {
+  for (const [key, text] of concise ? order.slice(0, 5) : order) {
     const options = key === "sight" ? [text, staging.brief] : [text];
     for (const option of options) {
       if (!option || (hands && key === "sight")) continue;

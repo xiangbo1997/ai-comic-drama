@@ -263,6 +263,29 @@ describe("Muse 提示词第五版", () => {
     expect(planMuseGeneration(old)!.tasks.length).toBe(5);
   });
 
+  it("导演台改的站位、走位和加的路人都写进那一镜", () => {
+    const edit = (card: VideoBoardCard) => {
+      const [, second, , , fifth] = card.direction!.shots;
+      second.performance =
+        "走位：林春霞从桌角走到门口。画面里还有：路人1在画面左侧，门边，站着。" +
+        (second.performance ?? "");
+      fifth.stateBefore!.characters[0].position = "大门门槛外";
+    };
+    const [card] = units(edit, true, false);
+    const shot = (n: number) =>
+      card.prompt.split("\n").find((line) => line.startsWith("镜头 " + n))!;
+    expect(shot(2)).toContain("林春霞从桌角走到门口");
+    expect(shot(2)).toMatch(/画面里只有林春霞.*，还有路人1在画面左侧/u);
+    expect(shot(5)).toContain("大门门槛外");
+    expect(shot(4)).not.toContain("主位圈椅，坐直");
+    expect(card.prompt).not.toMatch(/走位：|画面里还有：/u);
+    expect(
+      planMuseGeneration(JSON.parse(JSON.stringify(card)) as VideoBoardCard)
+    ).toEqual(card.generationPlan);
+    const single = units(edit)[1].prompt;
+    expect(single).toContain("林春霞从桌角走到门口");
+    expect(single).toMatch(/画面中只有林春霞.*，还有路人1/u);
+  });
   it("开场画面只用第一镜的参考图", () => {
     const [card] = units(undefined, true, false);
     const config = {
