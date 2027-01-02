@@ -20,6 +20,7 @@ import type {
 import { WRITING_AGENT_PROFILES } from "@/lib/screenplay/writing-agents";
 import { timedSkills } from "@/lib/timed-storyboard";
 import { skills, loadSkills } from "../director/skills";
+import { craft } from "../director/skills/craft";
 import {
   bundledWritingSkill,
   resolveBuiltinWritingSkills,
@@ -179,6 +180,15 @@ export const writingCatalog = [
   ),
   ...Object.entries(skills).map(([id, [name]]) =>
     describe(id, name, "导演", "作品与阶段", "导演建议")
+  ),
+  ...Object.entries(craft).map(([id, { name }]) =>
+    describe(
+      "craft:" + id,
+      name,
+      "拍摄",
+      "作者的要求和片段",
+      "改片段、讨论和看片的做法"
+    )
   ),
   ...Object.entries(timedSkills).map(([id, s]) =>
     describe(id, s.label, "分镜", "场次正文", "镜头调度要求")

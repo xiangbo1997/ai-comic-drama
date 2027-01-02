@@ -451,6 +451,7 @@ export const SCREENPLAY_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         said !== `确认删除《${draft.title.replace(/\s/gu, "")}》`
       )
         return {
+          undone: true,
           text: `要删掉《${draft.title}》吗？剧本会从列表里消失，在这里也打不开。已经做好的分镜、图片和视频还在。\n\n确定要删，就回复“确认删除”。`,
           suggestions: [{ label: "先看看剧本", href: page(draft.id) }],
         };

@@ -3,6 +3,9 @@ import { moveNames, poseNames } from "@/lib/director-stage-schema";
 import { LOOK_KINDS } from "@/lib/assets/looks";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 
+/** undone 表示这一步没做成，连着做几步时后面的不再做。 */
+export type PageActionReceipt = CreationReceipt & { undone?: true };
+
 export type PageActionContext = {
   userId: string;
   workspaceId: string;
@@ -16,6 +19,10 @@ export type PageActionContext = {
     /** 剪辑里从头数的第几段。 */
     cut?: number;
   };
+  /** 在哪段对话里说的。拍完以后导演回到这里说结果。 */
+  conversation?: { thread: string; sessionId?: string; runId: string };
+  /** 前面几步改到哪了，显示给作者看。 */
+  progress?: (activity: string) => Promise<void>;
 };
 
 /** 一个页面功能交给创作 Agent 用时的说明。界面和 Agent 调用同一个服务。 */
@@ -31,7 +38,7 @@ export type PageAction<S extends z.ZodObject = z.ZodObject> = {
   run: (
     context: PageActionContext,
     input: z.output<S>
-  ) => Promise<CreationReceipt>;
+  ) => Promise<PageActionReceipt>;
 };
 
 export const pageAction = <S extends z.ZodObject>(action: PageAction<S>) =>
@@ -284,6 +291,17 @@ export const videoActionInputs = {
       ]),
     })
     .strict(),
+};
+
+const someClips = z
+  .object({
+    episode: episode.optional(),
+    clips: z.array(clip).min(1).max(100).optional(),
+  })
+  .strict();
+export const reviewActionInputs = {
+  review_clips: someClips,
+  apply_review: someClips,
 };
 
 const toggle = z.enum(["on", "off"]);

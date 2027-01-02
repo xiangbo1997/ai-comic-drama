@@ -10,6 +10,18 @@ import type { DirectorMode, DirectorStage } from "@/lib/director";
 import { GateZ, type Gate } from "@/lib/director-stages";
 
 const episode = z.number().int().min(1).max(100).nullish();
+const pageStep = z
+  .object({
+    name: z.string().min(1).max(60),
+    input: z.record(z.string(), z.unknown()).default({}),
+    /** 作者要做这一步的那半句原话，写进回话。 */
+    say: z
+      .string()
+      .trim()
+      .transform((text) => text.slice(0, 80))
+      .nullish(),
+  })
+  .strict();
 const DecisionZ = z.object({
   intent: z.enum([
     "compose_canvas",
@@ -49,12 +61,14 @@ const DecisionZ = z.object({
     "other",
   ]),
   /** 页面上的功能。名字和参数由 director/tools 的清单校验。 */
-  action: z
-    .object({
-      name: z.string().min(1).max(60),
-      input: z.record(z.string(), z.unknown()).default({}),
-    })
-    .strict()
+  action: pageStep.nullish(),
+  /** 一句话里要连着做的几步，按先后排。 */
+  actions: z.array(pageStep).min(1).max(12).nullish(),
+  /** 作者说了、页面功能里没有的要求。 */
+  rest: z
+    .string()
+    .trim()
+    .transform((text) => text.slice(0, 200))
     .nullish(),
   confirmBrief: z.literal(true).optional(),
   briefAdvice: z.string().trim().min(1).max(220).optional(),
@@ -329,7 +343,7 @@ export function parseDirectorDecision(
       ],
     };
   if (d.questions?.length) d.questions = [d.questions[0]];
-  if (d.intent === "page_action" && !d.action)
+  if (d.intent === "page_action" && !d.action && !d.actions)
     return {
       intent: "clarify",
       confidence: d.confidence,

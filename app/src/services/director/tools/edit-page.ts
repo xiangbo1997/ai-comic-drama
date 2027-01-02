@@ -306,6 +306,7 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         // 传上来的去掉就要重传，所以都先问一句，只认作者的原话。
         if (!/确认去掉/u.test(context.message))
           return {
+            undone: true,
             text: `要从剪辑里去掉第 ${at} 段吗？${clip.importedMedia ? "这是传上来的视频，去掉以后想要得重新传。" : "视频页里还留着，想要可以再放回来。"}`,
             suggestions: [
               {
@@ -436,6 +437,7 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       }
       if (!changes.length)
         return {
+          undone: true,
           text: "没有改动。请说清这一段要怎么剪，比如“结尾掐掉两秒”。",
           suggestions: [look(cut, "看这一段", { clip: at })],
         };
@@ -588,6 +590,7 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         );
       }
       return {
+        ...(!changes.length && { undone: true as const }),
         text: changes.length
           ? `改好了：${changes.join("，")}。从头看一遍，觉得合适再导出。`
           : "没有改动。请说清想改成什么样，比如“配乐轻一点”。",
@@ -605,6 +608,7 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       const { page, clips, label, episode } = cut;
       if (!clips.length)
         return {
+          undone: true,
           text: `${label}的剪辑里还没有片段，没有导出。`,
           suggestions: fillButton(cut).length
             ? fillButton(cut)
@@ -629,6 +633,7 @@ export const EDIT_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       const stop = page.checks.find(({ stop }) => stop);
       if (stop || (concerns.length && !input.anyway))
         return {
+          undone: true,
           text: `先没有导出，有 ${concerns.length} 处要看一眼：\n${concerns.join("\n")}`,
           suggestions: [
             ...fillButton(cut),

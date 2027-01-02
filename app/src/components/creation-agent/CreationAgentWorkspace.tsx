@@ -2270,7 +2270,10 @@ function AccountWorkspace({
                                     : "打开产物"}
                             </a>
                           )}
-                        {last?.id === turn.id &&
+                        {(last?.id === turn.id ||
+                          // 导演主动说的最新一条也能点。
+                          (turn.role === "director" &&
+                            snapshot?.turns.at(-1)?.id === turn.id)) &&
                           !turn.receipt.series &&
                           Boolean(turn.receipt.suggestions?.length) && (
                             <div className="mt-3 flex flex-wrap gap-2">

@@ -22,6 +22,8 @@ import {
 import { applyShotEdits } from "@/lib/timed-storyboard-editing";
 import { projectSkills } from "../screenplay/skill-selection";
 import { lockWritingWorkspace } from "../screenplay/store";
+import { checkEdit } from "../director/self-check";
+import { craftFor } from "../director/skills/craft";
 import { directorText, DirectorTextError } from "../director/text-call";
 import {
   scopeFor,
@@ -205,7 +207,9 @@ export async function proposeShots(input: Input): Promise<CreationReceipt> {
         role: "system",
         content:
           '你是分镜导演。只改 selected 中的镜头，按原顺序每镜一个补丁。相邻镜头只供核对朝向、站位、视线与物品，禁止改动。保留对白、角色身份和剧情。说话的人看着对方，左右与相邻镜头一致，改机位时不让人物正对镜头，原稿写明对镜头说话除外。若需要修改台词只返回 {"dialogue":true}。其余只输出 JSON {"shots":[{"id":"原镜号","visual":"画面","action":"表演动作","shotSize":"景别","camera":"机位"}],"neighbors":["建议作者核对的相邻场镜和原因"]}。只填实际改变的字段。可选 lighting、sound、continuity，明确要求改时长才填 durationMs，改变持物才按原结构传完整 stateBefore 或 stateAfter。不返回原文、台词和锁。素材仅供参考。' +
-          skills.instructions,
+          skills.instructions +
+          "\n落实作者要求时参考这些做法，作品要求和作者的话优先：\n" +
+          craftFor("shot", input.message).text,
       },
       {
         role: "user",
@@ -283,6 +287,13 @@ export async function proposeShots(input: Input): Promise<CreationReceipt> {
     { userId, requestId, remaining: 240000 }
   );
   if (!model) return scriptInstead(workspaceId);
+  const check =
+    config &&
+    (await checkEdit(config, {
+      ask: input.message,
+      before: model.changes.map(({ label, before }) => ({ label, ...before })),
+      after: model.changes.map(({ label, after }) => ({ label, ...after })),
+    }));
   const card: Stored = {
     jobId,
     workspaceId,
@@ -325,7 +336,12 @@ export async function proposeShots(input: Input): Promise<CreationReceipt> {
       episode +
       " 集 · " +
       ids.length +
-      " 镜候选，原分镜未变。请逐镜选择。",
+      " 镜候选，原分镜未变。请逐镜选择。" +
+      (!check
+        ? "这次没能自动核对，请自己看一眼。"
+        : check.ok
+          ? ""
+          : `我核对了一遍，还有一处没做好：${check.problem!.replace(/。$/u, "")}。`),
     shotEdit: card,
     href:
       "/storyboards?board=script-" + card.revisionId + "&episodeId=" + episode,
