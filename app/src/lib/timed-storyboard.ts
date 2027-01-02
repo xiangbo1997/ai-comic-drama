@@ -79,6 +79,11 @@ export const additionalTimedSkills = {
 /** 没有单独设计运镜或灯光时写入镜头的值。 */
 export const FIXED_CAMERA = "static";
 export const BASE_LIGHT = "沿用场景基础光";
+const ASPECT_RULES = {
+  "9:16": "竖屏，人物居中偏上，下方给字幕留空",
+  "16:9": "横屏，看得清人物之间的位置",
+  "1:1": "方形画面，人物居中，下方给字幕留空",
+};
 const ROUTE_RULES = {
   standard: "普通剧情，按事件推进切镜。",
   family_business:
@@ -108,7 +113,7 @@ export function directorSettingsText(
 ) {
   return [
     "【作者选的分镜设置】",
-    `画幅：${options.aspect === "9:16" ? "竖屏，人物居中偏上，下方给字幕留空" : "横屏，看得清人物之间的位置"}。`,
+    `画幅：${ASPECT_RULES[options.aspect]}。`,
     `每段视频最长 ${options.clipSec} 秒。这是一次生成的整段视频，不是一个镜头，里面连着放几镜。同一场戏的相邻镜头动作、视线和声音要接得上，不为了拆而拆。`,
     `故事类型：${ROUTE_RULES[options.route]}`,
     `节奏：${RHYTHM_RULES[options.rhythm]}`,
@@ -147,7 +152,7 @@ const timedOptionsObject = z.object({
   minSec: z.number().int().min(1).max(600),
   maxSec: z.number().int().min(1).max(600),
   rhythm: z.enum(["standard", "quick", "hold"]),
-  aspect: z.enum(["9:16", "16:9"]),
+  aspect: z.enum(["9:16", "16:9", "1:1"]),
   lighting: z.boolean(),
   camera: z.boolean(),
   dynamic: z.boolean(),
@@ -168,6 +173,11 @@ export const timedDirectorOptionsSchema = timedOptionsObject.pick({
 export type TimedDirectorOptions = z.infer<typeof timedDirectorOptionsSchema>;
 
 export type TimedOptions = z.infer<typeof timedOptionsSchema>;
+export const ASPECT_LABELS = {
+  "9:16": "竖屏",
+  "16:9": "横屏",
+  "1:1": "方形",
+} as const;
 export const timedDefaults: TimedOptions = {
   skill: "standard",
   additional: ["continuity"],
@@ -248,7 +258,7 @@ export const timedShotSchema = z.object({
     .object({
       sceneSeed: z.number().int().nonnegative(),
       requestSeconds: z.number().int().min(3).max(5),
-      aspect: z.enum(["9:16", "16:9"]),
+      aspect: z.enum(["9:16", "16:9", "1:1"]),
       reference: z.enum(["assets", "previous_tail"]),
     })
     .optional(),
@@ -947,7 +957,9 @@ export function buildTimedEpisode(
       const framing =
         options.aspect === "9:16"
           ? "竖屏，人物居中，下方给字幕留空"
-          : "横屏，看得清人物之间的位置";
+          : options.aspect === "1:1"
+            ? "方形画面，人物居中，下方给字幕留空"
+            : "横屏，看得清人物之间的位置";
       const focus =
         options.skill === "commerce_story"
           ? "商品与操作区域可读"

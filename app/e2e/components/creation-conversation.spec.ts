@@ -2388,15 +2388,14 @@ for (const width of [375, 1440]) {
         }
       );
       await page.goto("/creation-conversation.html?project=clip-run");
-      await openManagement(page);
+      // 就在作品名下面，选了就保存，没存上回到原来的。
       const limit = page.getByLabel("每段视频最长");
       await limit.selectOption("25");
-      const save = page.getByRole("button", { name: "保存" });
-      await save.click();
       await expect(page.getByText("保存失败，请重试")).toBeVisible();
+      await expect(limit).toHaveValue("15");
+      await limit.selectOption("25");
+      await expect(page.getByText("已保存，下次拆分镜时用。")).toBeVisible();
       await expect(limit).toHaveValue("25");
-      await save.click();
-      await expect(page.getByText("已保存，每段最多 25 秒。")).toBeVisible();
       data.turns = [
         {
           id: turnId,
@@ -4005,7 +4004,7 @@ for (const width of [375, 1440])
   });
 
 for (const width of [375, 1440])
-  test(`${width}px 发布后的播放数据按集填，填错说清，存好给建议`, async ({
+  test(`${width}px 做好成片的集，从更多设置去剪辑页填播放数据`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -4037,34 +4036,12 @@ for (const width of [375, 1440])
             href: "/2",
             projectId: "p2",
           },
-          { episode: 3, stage: "script", title: "夜市", href: "/3" },
         ],
       },
     };
     await page.route("**/api/creation-agent/conversation**", (route) =>
       route.fulfill({ json: data })
     );
-    let posted: unknown;
-    await page.route("**/api/projects/*/performance", (route) => {
-      if (route.request().method() === "GET")
-        return route.fulfill({ json: { reviews: [] } });
-      posted = [
-        new URL(route.request().url()).pathname,
-        route.request().postDataJSON(),
-      ];
-      return route.fulfill({
-        json: {
-          review: {
-            ...route.request().postDataJSON(),
-            id: "r1",
-            biggestDrop: null,
-            recommendation: "只改开场第一句。",
-            createdAt: "2027-01-01T00:00:00.000Z",
-            baseVersion: "v",
-          },
-        },
-      });
-    });
     await page.goto("/creation-conversation.html");
     await expect(
       page.getByLabel("换一部作品").getByRole("option").nth(1)
@@ -4072,38 +4049,11 @@ for (const width of [375, 1440])
     const close = page.getByRole("button", { name: "收起对话" });
     if (width < 768 && (await close.isVisible())) await close.click();
     await page.getByRole("button", { name: "更多设置" }).click();
-    await page.getByText("发布后的播放数据").click();
-    // 没开拍的集不能填，默认是已经有成片的那一集。
-    await expect(page.getByLabel("哪一集").getByRole("option")).toHaveText([
-      "第 1 集",
-      "第 2 集",
-    ]);
-    await expect(page.getByLabel("哪一集")).toHaveValue("1");
-    const save = page.getByRole("button", { name: "保存，看看哪里该改" });
-    await save.click();
-    await expect(page.getByText("至少填一样。")).toBeVisible();
-    await page.getByLabel("看完比例（%）").fill("132");
-    await save.click();
-    await expect(page.getByText("看完比例填 0 到 100")).toBeVisible();
-    await page.getByLabel("看完比例（%）").fill("32%");
-    await page.getByLabel(/^留存曲线/).fill("3，80\n15 41");
-    await save.click();
-    await expect(page.getByText("存好了。只改开场第一句。")).toBeVisible();
-    expect(posted).toEqual([
-      "/api/projects/p1/performance",
-      {
-        episode: 1,
-        completedPercent: 32,
-        points: [
-          { second: 3, percent: 80 },
-          { second: 15, percent: 41 },
-        ],
-      },
-    ]);
-    await expect(page.getByRole("list", { name: "以前填的" })).toContainText(
-      "看完比例 32%"
+    await expect(page.getByRole("link", { name: /^填第 \d+ 集$/ })).toHaveCount(
+      1
     );
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth)
-    ).toBeLessThanOrEqual(width);
+    await expect(page.getByRole("link", { name: "填第 1 集" })).toHaveAttribute(
+      "href",
+      "/video-edit/p1?tool=data"
+    );
   });

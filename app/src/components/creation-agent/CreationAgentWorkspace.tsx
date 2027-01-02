@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { JimengCanvasPanel } from "@/components/video-board/JimengCanvasPanel";
 import { StoryDirectionCard } from "./StoryDirectionCard";
 import {
@@ -14,9 +15,11 @@ import { ProductionPanel, ProductionStatus } from "./ProductionPanel";
 import type { GuideIntent } from "@/lib/director-guide";
 import { DirectorDelivery } from "./DirectorDelivery";
 import { MusePerformance } from "./MusePerformance";
-import { ClipLimit } from "./ClipLimit";
+import { ClipDefault, ClipLimit } from "./ClipLimit";
 import { STYLE_PACK_OPTIONS } from "@/lib/prompts/style-packs";
 import { clipAnswer, type ClipSelection } from "@/lib/segment-planning";
+import { editPageHref } from "@/lib/edit-page";
+import { ASPECT_LABELS } from "@/lib/timed-storyboard";
 import { creationStepLink } from "@/lib/screenplay/creation-requirements";
 import { DirectorPanel } from "@/components/project-assistant/DirectorPanel";
 import { AssistantMarkdown } from "@/components/project-assistant/AssistantMarkdown";
@@ -25,7 +28,6 @@ import { takeStart } from "@/lib/home-idea";
 import { readthrough } from "@/lib/screenplay/readthrough";
 import { workSteps, type WorkStep } from "@/lib/work-progress";
 import { workNames } from "@/lib/same-name";
-import { PerformancePanel } from "./PerformancePanel";
 import { EpisodeList, EpisodeMade } from "./EpisodeList";
 import { WorkProgress } from "./WorkProgress";
 import {
@@ -411,6 +413,9 @@ function AccountWorkspace({
   );
   const last = snapshot?.turns.findLast((turn) => turn.role !== "director");
   const notice = snapshot?.writingNotice;
+  const filmed = (notice?.episodes ?? []).filter(
+    ({ stage, projectId }) => stage === "done" && projectId
+  );
   const currentScript = run && !readError ? snapshot?.currentScript : undefined;
   const handoff = currentScript && notice?.handoff;
   const readingPanel = useRef<HTMLElement>(null);
@@ -1198,11 +1203,35 @@ function AccountWorkspace({
                 "Agent 创作"}
             </h1>
             {run && (
-              <p className="mt-1 text-xs text-zinc-400">
-                {run.brief.aspectRatio === "16:9" ? "横屏" : "竖屏"} ·{" "}
-                {STYLE_PACK_OPTIONS.find((o) => o.value === run.brief.style)
-                  ?.label ?? run.brief.style}
-              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-400">
+                <span>
+                  {ASPECT_LABELS[run.brief.aspectRatio]} ·{" "}
+                  {STYLE_PACK_OPTIONS.find((o) => o.value === run.brief.style)
+                    ?.label ?? run.brief.style}
+                </span>
+                <ClipDefault
+                  key={run.id}
+                  value={run.clipSec ?? 15}
+                  disabled={sending || pending || !!readError}
+                  onApply={async (clipSec) => {
+                    await request(endpoint, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        runId: run.id,
+                        previous: run.clipSec ?? 15,
+                        clipSec,
+                      }),
+                    });
+                    setSnapshot((s) =>
+                      s?.run?.id === run.id
+                        ? { ...s, run: { ...s.run, clipSec } }
+                        : s
+                    );
+                    setRefreshToken((t) => t + 1);
+                  }}
+                />
+              </div>
             )}
           </div>
           <button
@@ -1267,30 +1296,6 @@ function AccountWorkspace({
                       setModel({ configId, modelId })
                     }
                   />
-                  {run && (
-                    <ClipLimit
-                      key={run.id}
-                      initial={run.clipSec ?? 15}
-                      disabled={sending || pending || !!readError}
-                      onApply={async (clipSec) => {
-                        await request(endpoint, {
-                          method: "PATCH",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            runId: run.id,
-                            previous: run.clipSec ?? 15,
-                            clipSec,
-                          }),
-                        });
-                        setSnapshot((s) =>
-                          s?.run?.id === run.id
-                            ? { ...s, run: { ...s.run, clipSec } }
-                            : s
-                        );
-                        setRefreshToken((t) => t + 1);
-                      }}
-                    />
-                  )}
                 </div>
                 {!open && feedback}
                 {runNotice}
@@ -1338,10 +1343,20 @@ function AccountWorkspace({
                   )}
                 </div>
                 {!series && <AssetDecisions decisions={decisions} />}
-                <PerformancePanel
-                  key={"performance:" + run?.id}
-                  episodes={notice?.episodes ?? []}
-                />
+                {filmed.length > 0 && (
+                  <p className="flex flex-wrap items-center gap-x-4 text-sm">
+                    发布后的播放数据
+                    {filmed.map(({ episode, projectId }) => (
+                      <Link
+                        key={projectId}
+                        className="inline-flex min-h-10 items-center text-sky-200 hover:underline"
+                        href={editPageHref(projectId!, { tool: "data" })}
+                      >
+                        填第 {episode} 集
+                      </Link>
+                    ))}
+                  </p>
+                )}
                 {run && (
                   <DirectorPanel
                     key={thread + run.id}

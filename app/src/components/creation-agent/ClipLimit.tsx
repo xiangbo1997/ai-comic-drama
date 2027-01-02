@@ -15,7 +15,7 @@ export function ClipLimit({
   /** 现在的视频模型一次最多拍几秒。 */
   max?: number;
   initial: number;
-  episode?: number;
+  episode: number;
   retained?: number;
   confirmUsage?: boolean;
   disabled: boolean;
@@ -29,14 +29,12 @@ export function ClipLimit({
   const [checked, setChecked] = useState(false);
   const changed = !!retained && seconds !== initial;
 
-  const label = episode ? "第 " + episode + " 集每段视频最长" : "每段视频最长";
+  const label = "第 " + episode + " 集每段视频最长";
   return (
     <div className="min-w-0 space-y-1 rounded-lg border border-zinc-700 bg-zinc-900 p-3 text-xs text-zinc-200">
-      {episode && (
-        <p className="pb-2 leading-5 text-zinc-300">
-          复杂段落会拆小处理，补正也可能计费。本轮文字请求上限为剩余原分段数的两倍。
-        </p>
-      )}
+      <p className="pb-2 leading-5 text-zinc-300">
+        复杂段落会拆小处理，补正也可能计费。本轮文字请求上限为剩余原分段数的两倍。
+      </p>
       {confirmUsage && (
         <label className="flex items-center gap-2 pb-2">
           <input
@@ -83,8 +81,6 @@ export function ClipLimit({
             setSaving(true);
             try {
               await onApply(seconds);
-              if (!episode)
-                setFeedback("已保存，每段最多 " + seconds + " 秒。");
             } catch (error) {
               setFeedback(
                 error instanceof Error ? error.message : "保存失败，请重试。"
@@ -94,23 +90,63 @@ export function ClipLimit({
             }
           }}
         >
-          {episode
-            ? waiting
-              ? "正在生成第 " + episode + " 集分镜…"
-              : retained
-                ? (changed ? "重新生成第 " : "接续第 ") + episode + " 集分镜"
-                : "按此上限生成第 " + episode + " 集分镜"
-            : waiting
-              ? "正在保存上限…"
-              : "保存"}
+          {waiting
+            ? "正在生成第 " + episode + " 集分镜…"
+            : retained
+              ? (changed ? "重新生成第 " : "接续第 ") + episode + " 集分镜"
+              : "按此上限生成第 " + episode + " 集分镜"}
         </button>
       </div>
-      {!episode && (
-        <p className="leading-5 text-zinc-300">
-          用于新分镜，生成前仍会询问。已有分镜保持不变。{paceGuide}
-        </p>
-      )}
       {feedback && <p role="status">{feedback}</p>}
     </div>
+  );
+}
+
+/** 作品名下面的每段视频最长几秒。选了就保存，只管以后拆的分镜。 */
+export function ClipDefault({
+  value,
+  disabled,
+  onApply,
+}: {
+  value: number;
+  disabled: boolean;
+  onApply: (seconds: number) => Promise<void>;
+}) {
+  const [saving, setSaving] = useState<number>();
+  const [feedback, setFeedback] = useState("");
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2">
+      <label className="inline-flex items-center gap-1">
+        每段视频最长
+        <select
+          className="min-h-9 rounded border border-zinc-700 bg-[#181c23] px-1.5"
+          title={paceGuide}
+          disabled={disabled || saving !== undefined}
+          value={saving ?? value}
+          onChange={async (event) => {
+            const seconds = Number(event.target.value);
+            setSaving(seconds);
+            setFeedback("");
+            try {
+              await onApply(seconds);
+              setFeedback("已保存，下次拆分镜时用。");
+            } catch (error) {
+              setFeedback(
+                error instanceof Error ? error.message : "没存上，请再选一次。"
+              );
+            } finally {
+              setSaving(undefined);
+            }
+          }}
+        >
+          {clipLimits.map((seconds) => (
+            <option key={seconds} value={seconds}>
+              {seconds} 秒
+            </option>
+          ))}
+        </select>
+      </label>
+      {feedback && <span role="status">{feedback}</span>}
+    </span>
   );
 }

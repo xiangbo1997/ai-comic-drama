@@ -1,5 +1,6 @@
 import { clipWithin } from "@/lib/segment-planning";
 import { readVideoClipLimit } from "@/services/storyboard/clip-limit";
+import { workSettings } from "@/services/storyboard/work-settings";
 import { latest, checkDocument, save } from "@/services/storyboard/versions";
 import { directorReceipt } from "@/services/storyboard/director-receipt";
 import { direct } from "@/services/storyboard/page-direction";
@@ -230,6 +231,7 @@ export async function GET(request: NextRequest) {
         document,
         ...(videoLimit && { videoLimit }),
         ...(document.screenplay && {
+          work: await workSettings(prisma, userId, document),
           references: await screenplayStoryboardReferences(
             userId,
             document.source

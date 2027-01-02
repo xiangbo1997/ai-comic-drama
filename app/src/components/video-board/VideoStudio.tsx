@@ -69,6 +69,8 @@ type Described = Parts & {
     muse?: boolean;
   };
   gate?: { conflicts: string[] };
+  /** 会说话、还没有声音样本的人。 */
+  voiceless?: string[];
 };
 
 const MORE: [StudioTool | "add", string, string][] = [
@@ -201,6 +203,8 @@ export function VideoStudio({
   });
   const toolArea = useRef<HTMLDivElement>(null);
   const details = useRef<HTMLDetailsElement>(null);
+  const settings = useRef<HTMLElement>(null);
+  const records = useRef<HTMLDetailsElement>(null);
   const href = editPageHref(projectId);
 
   useEffect(() => {
@@ -393,10 +397,19 @@ export function VideoStudio({
     if (details.current) details.current.open = true;
     setDesk((last) => ({ name, at: (last?.at ?? 0) + 1 }));
   };
+  const openVoice = (id: string) => {
+    if (records.current) records.current.open = true;
+    const voice = document.getElementById(`voice-${id}`);
+    if (!voice) return setNotice("这一条没有记下台词，不能配音。");
+    (voice as HTMLDetailsElement).open = true;
+    voice.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
   const showSettings = () => {
-    if (!details.current) return;
-    details.current.open = true;
-    details.current.scrollIntoView({ block: "start", behavior: "smooth" });
+    if (/开场画面|接着/u.test(issue ?? "") && details.current) {
+      details.current.open = true;
+      details.current.scrollIntoView({ block: "start", behavior: "smooth" });
+    } else
+      settings.current?.scrollIntoView({ block: "center", behavior: "smooth" });
   };
 
   const main = `${primary} min-h-11 w-full sm:w-auto`;
@@ -907,7 +920,7 @@ export function VideoStudio({
             <>
               <div className="@container">
                 <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(0,1fr)_19rem] @5xl:grid-cols-[minmax(0,1fr)_24rem]">
-                  <div className="min-w-0 space-y-4 @3xl:sticky @3xl:top-20 @3xl:col-start-2 @3xl:row-start-1">
+                  <div className="min-w-0 space-y-4 @3xl:sticky @3xl:top-20 @3xl:z-10 @3xl:col-start-2 @3xl:row-start-1">
                     <ClipPlayer
                       projectId={projectId}
                       item={item}
@@ -967,6 +980,16 @@ export function VideoStudio({
                           </button>
                         )}
                         {take && (
+                          <button
+                            type="button"
+                            className={`${button} min-h-11`}
+                            title="觉得声音不对，给每句台词换成选好的音色"
+                            onClick={() => openVoice(take.id)}
+                          >
+                            给这条配音
+                          </button>
+                        )}
+                        {take && (
                           <a
                             className={`${button} inline-flex min-h-11 items-center`}
                             href={`/api/video-board-results/${encodeURIComponent(take.id)}/content?download=1`}
@@ -977,6 +1000,13 @@ export function VideoStudio({
                         )}
                       </div>
                     </ClipPlayer>
+                    <section
+                      ref={settings}
+                      aria-label="这一段怎么拍"
+                      className="border-border bg-card scroll-mt-20 rounded-xl border p-3"
+                    >
+                      {parts.settings}
+                    </section>
                     {issue && !item.busy && (
                       <p
                         role="alert"
@@ -1006,7 +1036,7 @@ export function VideoStudio({
                             className="underline"
                             onClick={showSettings}
                           >
-                            去“怎么拍”里改
+                            去改
                           </button>
                         )}
                       </p>
@@ -1075,6 +1105,19 @@ export function VideoStudio({
                       onChange={changeCard}
                       onError={onError}
                     />
+                    {!!parts.voiceless?.length && (
+                      <p className="rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm">
+                        {parts.voiceless.join("、")}
+                        还没有声音样本，每段的声音可能不一样。
+                        <button
+                          type="button"
+                          className="ml-1 underline"
+                          onClick={() => openTool("voices")}
+                        >
+                          去配一个
+                        </button>
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1085,11 +1128,10 @@ export function VideoStudio({
                 <summary className="cursor-pointer font-semibold">
                   怎么拍
                   <span className="text-muted-foreground ml-2 text-xs font-normal">
-                    模型、时长、比例、站位机位和衔接，不改也能拍
+                    站位机位、开场画面、和上一段的衔接，不改也能拍
                   </span>
                 </summary>
                 <div className="mt-4 space-y-4">
-                  {parts.settings}
                   {parts.director}
                   {parts.anchors}
                   {parts.muse}
@@ -1099,6 +1141,7 @@ export function VideoStudio({
               </details>
               {groups.some(({ cardId }) => cardId === active.id) && (
                 <details
+                  ref={records}
                   className="border-border bg-card rounded-xl border p-4"
                   open={lost?.card.id === active.id || undefined}
                 >

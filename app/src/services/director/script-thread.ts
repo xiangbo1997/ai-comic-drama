@@ -83,8 +83,7 @@ export async function scriptThread(
           ? s.requirements.slice(0, 30000)
           : "请参照当前工作区保存的剧本及需求。" + s.requirements,
       style: s.style?.slice(0, 100) || "沿用原稿",
-      // Agent 创作只做竖屏和横屏，方形按竖屏接。
-      aspectRatio: s.aspectRatio === "16:9" ? "16:9" : "9:16",
+      aspectRatio: s.aspectRatio,
       audience: "沿用原稿",
       episodeCount: spec.medium === "short_drama" ? spec.episodeCount : 1,
       seconds: spec.medium === "short_drama" ? spec.targetEpisodeSeconds : 60,

@@ -1,3 +1,4 @@
+import { withWorkStyle } from "./storyboard/work-settings";
 import { stepMessage } from "@/lib/episode-steps";
 import { requireWritingEpisodeKey } from "./screenplay/episode-keys";
 import { currentStoryboard, scopeFor } from "./assets/episode-source";
@@ -372,7 +373,10 @@ export async function directEpisodeVideo(
     };
   const assets = await creationAssets(userId, run);
   const assetIds = new Set(assets.map((a) => a.id));
-  const style = episodeStyle(run.brief.style, doc.screenplay.style);
+  const style = episodeStyle(
+    run.brief.style,
+    (await withWorkStyle(prisma, userId, doc)).screenplay?.style
+  );
   const live = resolveStyleId(style) === "realistic";
   const { ages: voiceAges, aliases } = await characterDetails(
     prisma,

@@ -302,7 +302,7 @@ for (const width of [375, 1440]) {
       });
     });
     await page.goto(fixture, { waitUntil: "domcontentloaded" });
-    await openTool(page, "分镜设置");
+    await openTool(page, "重做这一集");
     await expect(
       page.getByText(/一次最多拍 10 秒，会按 10 秒分段/)
     ).toBeVisible();

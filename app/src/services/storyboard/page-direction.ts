@@ -1,5 +1,6 @@
 import { clipWithin } from "@/lib/segment-planning";
 import { readVideoClipLimit } from "./clip-limit";
+import { withWorkStyle } from "./work-settings";
 import { withModelCallContext } from "@/services/ai/model-call";
 import { screenplayStoryboardReferences } from "@/services/screenplay/storyboard-references";
 import {
@@ -137,8 +138,10 @@ export async function startDirection(
       "分镜版本已变化，请重新打开已保存版本。",
       DIRECTOR_VERSION_CHANGED
     );
-  const document = portableTimedDocument(
-    timedDocumentSchema.parse(archived.document)
+  const document = await withWorkStyle(
+    prisma,
+    userId,
+    portableTimedDocument(timedDocumentSchema.parse(archived.document))
   );
   checkDocument(document);
   const source =

@@ -369,9 +369,11 @@ export async function exportProjectVideo(
     // 仅显式存 false 才回到「全片一首」。
     const resolvedAutoBgmSegments = genParams.autoBgmSegments !== false;
     // 音效（SFX，批1）：从 generationParams 读取，缺省时合成端零音效（存量零回归）。
-    const resolvedSfx = Array.isArray(genParams.sfx)
-      ? genParams.sfx
-      : undefined;
+    // 音效全去掉以后和没加过一样，不再自动补转场声。
+    const resolvedSfx =
+      Array.isArray(genParams.sfx) && genParams.sfx.length
+        ? genParams.sfx
+        : undefined;
     // 金句花字（批6）：从 generationParams 读取金句分镜 id 列表，缺省时无花字（存量零回归）。
     const resolvedEmphasis = Array.isArray(genParams.emphasis)
       ? (genParams.emphasis as string[])

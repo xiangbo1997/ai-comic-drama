@@ -1,5 +1,6 @@
 import { clipWithin } from "@/lib/segment-planning";
 import { readVideoClipLimit } from "../storyboard/clip-limit";
+import { episodeRange } from "../storyboard/work-settings";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { writingProductionManifest } from "@/lib/screenplay/production-manifest";
@@ -163,15 +164,7 @@ export async function prepareScreenplayStoryboard(
           ...emptyTimedDocument.options,
           clipSec: clipWithin(limit),
           aspect: settings.aspectRatio,
-          minSec:
-            spec.secondsRange?.min ??
-            Math.max(
-              1,
-              Math.min(600, Math.round(spec.targetEpisodeSeconds * 0.9))
-            ),
-          maxSec:
-            spec.secondsRange?.max ??
-            Math.min(600, Math.round(spec.targetEpisodeSeconds * 1.1)),
+          ...episodeRange(spec),
           skill: settings.technique ?? "live_drama",
         },
       });

@@ -118,6 +118,7 @@ beforeEach(() => {
 
 const changes: [string, Partial<TimedOptions>, string][] = [
   ["画幅", { aspect: "16:9" }, "横屏，看得清人物之间的位置"],
+  ["方形画幅", { aspect: "1:1" }, "方形画面，人物居中"],
   ["每段视频最长几秒", { clipSec: 10 }, "每段视频最长 10 秒"],
   ["节奏紧凑", { rhythm: "quick" }, "每分钟约 22–32 镜"],
   ["节奏留白", { rhythm: "hold" }, "每分钟约 8–14 镜"],

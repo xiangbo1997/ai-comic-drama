@@ -36,6 +36,7 @@ import {
   transitionOverlay,
 } from "@/components/preview-transitions";
 import { SceneFilterDefs, sceneFilterCss } from "@/components/scene-filters";
+import { useSfxScheduler } from "@/components/preview-player/use-sfx-scheduler";
 import { WRITING_BUTTON as button } from "@/components/screenplay/writing-api";
 import {
   isDisclosureVisibleAt,
@@ -50,6 +51,7 @@ import {
   allocateSubtitleWindows,
   cueSubtitleWindows,
   buildSubtitleSourceText,
+  canEmphasize,
   splitSubtitleSegments,
   typewriterDelays,
 } from "@/lib/subtitle-segments";
@@ -60,6 +62,7 @@ import {
 } from "@/lib/video-edit";
 import {
   DEFAULT_SUBTITLE_STYLE,
+  EMPHASIS_STYLE,
   resolveSubtitleFontPx,
   resolveSubtitleXY,
 } from "@/types/export-style";
@@ -147,6 +150,24 @@ export function EditPlayer({
     next && transition.duration > 0 && remaining < transition.duration
       ? Math.min(1, 1 - remaining / transition.duration)
       : 0;
+
+  const sounds = useMemo(
+    () => ({
+      scenes: clips.map(({ sceneId: id }) => ({ id })),
+      effDurs: clips.map(videoEditDuration),
+      transitions: videoEditTransitions(clips),
+    }),
+    [clips]
+  );
+  useSfxScheduler({
+    ...sounds,
+    sfx: params?.sfx?.length ? params.sfx : undefined,
+    prefixDurations: starts,
+    currentIndex: index,
+    progress: seconds / videoEditDuration(current),
+    isPlaying: playing,
+    isMuted: muted,
+  });
 
   const place = useCallback(
     (ms: number) => {
@@ -283,7 +304,10 @@ export function EditPlayer({
   const style = { ...DEFAULT_SUBTITLE_STYLE, ...params?.subtitleStyle };
   const fontPx = resolveSubtitleFontPx(style.fontSize, height);
   const line = subtitles ? subtitleAt(current, seconds) : undefined;
-  const animation = style.animation ?? "fade";
+  const big = !!params?.emphasis?.includes(sceneId) && canEmphasize(current);
+  const animation = big
+    ? EMPHASIS_STYLE.animation
+    : (style.animation ?? "fade");
   const typed = animation === "typewriter" && line;
   const disclosure = resolveAiDisclosure(params?.aiDisclosure);
   const grade = params?.colorGrade;
@@ -372,8 +396,10 @@ export function EditPlayer({
               )}
               activeSubtitleIndex={line.index}
               activeSubtitleText={line.text}
-              emphasisFontPx={fontPx}
-              isEmphasisScene={false}
+              emphasisFontPx={
+                big ? Math.round(fontPx * EMPHASIS_STYLE.fontScale) : fontPx
+              }
+              isEmphasisScene={big}
               stageHeight={height}
               stageWidth={width}
               subtitleAnimationCss={getSubtitleAnimationCss(animation)}

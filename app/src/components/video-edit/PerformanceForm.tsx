@@ -1,78 +1,28 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
-import type { EpisodeRow } from "@/lib/creation-conversation";
+import {
+  WRITING_BUTTON as button,
+  WRITING_PRIMARY as primary,
+} from "@/components/screenplay/writing-api";
+import { ASSET_INPUT } from "@/components/assets/asset-api";
 import {
   PERFORMANCE_METRICS,
   performanceLine,
   type PerformanceReview,
 } from "@/lib/performance-review";
 
-const field =
-  "mt-1 min-h-11 w-full rounded-lg border border-zinc-700 bg-[#181c23] px-3 text-sm text-zinc-100";
+const field = `${ASSET_INPUT} mt-1 min-h-11`;
 const url = (projectId: string) =>
   `/api/projects/${encodeURIComponent(projectId)}/performance`;
 
 /** 发布后的播放数据，按集填（文档 03）。写下一集时会参考。 */
-export function PerformancePanel({ episodes }: { episodes: EpisodeRow[] }) {
-  const shot = episodes.filter((row) => row.projectId);
-  const done = shot.filter(({ stage }) => stage === "done");
-  const [picked, setPicked] = useState<number>();
-  const [open, setOpen] = useState(false);
-  const row =
-    shot.find(({ episode }) => episode === picked) ??
-    done.at(-1) ??
-    shot.at(-1);
-  if (!row) return null;
-  return (
-    <details
-      className="text-sm"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="min-h-10 cursor-pointer py-2.5 text-sky-200">
-        发布后的播放数据
-      </summary>
-      {open && (
-        <div className="max-w-2xl space-y-3 pb-3">
-          <p className="text-zinc-400">
-            照平台后台显示的数填，没有的空着。会指出哪里掉人最多，写下一集时也会参考。
-          </p>
-          {shot.length === 1 ? (
-            <p className="text-zinc-200">第 {row.episode} 集</p>
-          ) : (
-            <label className="block text-zinc-300">
-              哪一集
-              <select
-                className={field}
-                value={row.episode}
-                onChange={(event) => setPicked(Number(event.target.value))}
-              >
-                {shot.map(({ episode }) => (
-                  <option key={episode} value={episode}>
-                    第 {episode} 集
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <PerformanceForm
-            key={row.projectId}
-            projectId={row.projectId!}
-            episode={row.episode}
-          />
-        </div>
-      )}
-    </details>
-  );
-}
-
-function PerformanceForm({
+export function PerformanceForm({
   projectId,
   episode,
 }: {
   projectId: string;
-  episode: number;
+  episode?: number;
 }) {
   const form = useRef<HTMLFormElement>(null);
   const [reviews, setReviews] = useState<PerformanceReview[]>([]);
@@ -173,11 +123,14 @@ function PerformanceForm({
   }
 
   return (
-    <>
+    <div className="max-w-2xl space-y-3 text-sm">
+      <p className="text-muted-foreground">
+        照平台后台显示的数填，没有的空着。会指出哪里掉人最多，写下一集时也会参考。
+      </p>
       <form
         ref={form}
-        aria-label={`第 ${episode} 集播放数据`}
-        className="space-y-3 text-zinc-300"
+        aria-label={`${episode ? `第 ${episode} 集` : ""}播放数据`}
+        className="space-y-3"
         onSubmit={(event) => {
           event.preventDefault();
           void submit(new FormData(event.currentTarget));
@@ -203,44 +156,41 @@ function PerformanceForm({
           这次发布前改了什么
           <input name="change" className={field} maxLength={500} />
         </label>
-        <Button type="submit" disabled={busy}>
+        <button type="submit" className={`${primary} min-h-11`} disabled={busy}>
           {busy ? "正在保存" : "保存，看看哪里该改"}
-        </Button>
+        </button>
       </form>
       {message && (
         <p
           role={message.bad ? "alert" : "status"}
-          className={message.bad ? "text-red-300" : "text-emerald-300"}
+          className={message.bad ? "text-destructive" : "text-primary"}
         >
           {message.text}
         </p>
       )}
       {loadError && (
-        <p role="alert" className="text-red-300">
+        <p role="alert" className="text-destructive">
           以前填的没有读出来，刷新页面再看。现在填的仍能保存。
         </p>
       )}
       {!!reviews.length && (
-        <ul aria-label="以前填的" className="divide-y divide-zinc-800">
+        <ul aria-label="以前填的" className="divide-border divide-y">
           {reviews
             .slice(-5)
             .reverse()
             .map((item) => (
-              <li
-                key={item.id}
-                className="flex items-start gap-2 py-2 text-zinc-300"
-              >
+              <li key={item.id} className="flex items-start gap-2 py-2">
                 <p className="min-w-0 flex-1">
                   {new Date(item.createdAt).toLocaleDateString("zh-CN")}，
                   {performanceLine(item)}
-                  <span className="block text-xs text-zinc-400">
+                  <span className="text-muted-foreground block text-xs">
                     {item.recommendation}
                     {item.change && `当时改了：${item.change}`}
                   </span>
                 </p>
                 <button
                   type="button"
-                  className="min-h-11 shrink-0 px-2 text-xs text-zinc-400 hover:text-red-300"
+                  className={`${button} min-h-10 shrink-0`}
                   aria-label={`删除 ${performanceLine(item)}`}
                   onClick={() => void remove(item.id)}
                 >
@@ -250,6 +200,6 @@ function PerformanceForm({
             ))}
         </ul>
       )}
-    </>
+    </div>
   );
 }

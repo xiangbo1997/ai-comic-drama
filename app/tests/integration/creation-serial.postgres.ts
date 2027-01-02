@@ -857,7 +857,7 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
       expect(group.references.map((r) => r.name)).toContain("母亲");
       expect(group.soundStrategy).toBe("native");
       expect(group.compiledPrompt).toContain("原生音轨");
-      expect(group.sourcePrompt).toContain("本镜资产：@母亲-1");
+      expect(group.sourcePrompt).toContain("本镜资产：@母亲-常态");
       expect(group.compiledPrompt).toContain("本镜资产：@Image1");
       expect(group.compiledPrompt).not.toContain("仅生成无声画面");
       await runOneVideoBoardGeneration({ projectId });
@@ -924,7 +924,7 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
     const plan = await reprice();
     expect(plan.pending?.episodeVideoHash, plan.text).toBeTruthy();
     expect(plan.text).toContain("新增费用");
-    expect(plan.text).toContain("@母亲-1");
+    expect(plan.text).toContain("@母亲-常态");
     expect((await readVideoBoardWorkspace(userId, projectId)).version).toBe(
       legacy.version
     );
@@ -948,7 +948,7 @@ it("20集分批保存，失败从缺集重试，按全剧引文修一集再审�
     const updated = await readVideoBoardWorkspace(userId, projectId);
     expect(updated.version).toBe(legacy.version + 1);
     expect(updated.document.cards[0].prompt).toContain("原生音轨");
-    expect(updated.document.cards[0].prompt).toContain("本镜资产：@母亲-1");
+    expect(updated.document.cards[0].prompt).toContain("本镜资产：@母亲-常态");
     expect(updated.document.cards[0].references).toEqual(
       legacy.document.cards[0].references
     );
