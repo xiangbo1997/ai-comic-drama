@@ -68,6 +68,23 @@ describe("改一段视频的文字", () => {
     );
     expect(model).toHaveBeenCalledTimes(2);
   });
+  it("丢了画面里有谁的那句，要写回来", async () => {
+    const staged = {
+      ...card,
+      prompt: prompt.replace(
+        "母亲端着碗。",
+        "画面里只有母亲，还有路人1。母亲端着碗。"
+      ),
+    };
+    const kept = staged.prompt.replace("端着碗", "攥紧碗边");
+    model
+      .mockResolvedValueOnce(kept.replace("，还有路人1", ""))
+      .mockResolvedValueOnce(kept)
+      .mockResolvedValueOnce(ok);
+    const done = await rewriteClipText("u", staged, "再紧张一点");
+    expect(done.card.prompt).toContain("还有路人1");
+    expect(model.mock.calls[1][0][1].content).toContain("画面里有谁");
+  });
   it("意思还差一点就保存，并照实说", async () => {
     model
       .mockResolvedValueOnce(good)
