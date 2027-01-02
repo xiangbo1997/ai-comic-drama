@@ -26,7 +26,10 @@ import type {
   WritingArtifactSnapshot,
 } from "@/lib/screenplay/types";
 import { writingPlanningImpact } from "@/lib/screenplay/planning-impact";
-import { WECHAT_FAMILY_WRITING_AGENT } from "@/lib/screenplay/writing-agents";
+import {
+  COMEDY_WRITING_AGENT,
+  WECHAT_FAMILY_WRITING_AGENT,
+} from "@/lib/screenplay/writing-agents";
 import { computeWritingDependencies } from "@/services/screenplay/store";
 import {
   writingIdeaContent,
@@ -648,6 +651,32 @@ it("只为已选择视频号家庭伦理 Agent 的作品提供专用写作和审
       ]),
     });
   }
+});
+it("搞笑反转编剧的写稿和审稿要求放在通用要求后面，其他编剧不带", () => {
+  const ctx = context();
+  for (const id of [undefined, WECHAT_FAMILY_WRITING_AGENT] as const) {
+    ctx.settings.writingAgentId = id;
+    expect(preflightWritingGeneration(ctx).system).not.toContain("搞笑反转");
+  }
+  ctx.settings.writingAgentId = COMEDY_WRITING_AGENT;
+  const draft = preflightWritingGeneration(ctx);
+  expect(draft.system.indexOf("同一种误会重来几次是故意的")).toBeGreaterThan(
+    draft.system.indexOf("先确定人物要什么")
+  );
+  expect(draft.system).not.toContain("按误会喜剧来审");
+  const { writingAgent } = JSON.parse(draft.built.serialized);
+  expect(Object.keys(writingAgent)).toEqual([
+    "id",
+    "name",
+    "description",
+    "audience",
+    "instructions",
+  ]);
+  ctx.action = "review";
+  ctx.target = artifact();
+  const review = preflightWritingGeneration(ctx).system;
+  expect(review).toContain("按误会喜剧来审");
+  expect(review).not.toContain("同一种误会重来几次是故意的");
 });
 it("生成一次只提交一个显式禁重试且隐藏正文观测的文字调用", async () => {
   vi.mocked(chatCompletion).mockResolvedValue(JSON.stringify(skeleton));

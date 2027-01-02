@@ -1647,7 +1647,8 @@ async function runNextWritingJob(userId?: string) {
       const target = context.target;
       const allChecks = readthroughChecks(
         target.text,
-        context.settings.storyBrief?.dialogueMode === "silent"
+        context.settings.storyBrief?.dialogueMode === "silent",
+        context.settings.writingAgentId
       );
       const pendingChannels = readthroughOnly
         ? (target.review?.readthroughPending ??

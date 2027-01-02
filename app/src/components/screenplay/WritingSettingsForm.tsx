@@ -17,6 +17,7 @@ import {
   upgradeWritingRequirements,
 } from "@/lib/screenplay/story-requirements";
 import {
+  GENERAL_WRITING_AGENT,
   getWritingAgentProfile,
   WRITING_AGENT_PROFILES,
 } from "@/lib/screenplay/writing-agents";
@@ -439,7 +440,7 @@ export function WritingSettingsForm({
                   })
                 }
               >
-                <option value="">通用编剧</option>
+                <option value="">{GENERAL_WRITING_AGENT}</option>
                 {WRITING_AGENT_PROFILES.map(({ id, name }) => (
                   <option key={id} value={id}>
                     {name}

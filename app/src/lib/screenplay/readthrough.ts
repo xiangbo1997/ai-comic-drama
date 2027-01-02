@@ -1,19 +1,29 @@
 import { SPEECH_RATE_MAX, SPEECH_RATE_PLAN } from "../speech-rate";
 import { screenplayScenes } from "./scenes";
 import { screenplayBody } from "./continuity";
+import { getWritingAgentProfile } from "./writing-agents";
 
 export type ReadthroughCheck = {
   channel: "pictures" | "sound";
   material: string;
+  /** 编剧方向规定的问法。不带剧情和别的判断。 */
+  question?: string;
 };
 
-export function readthroughChecks(text: string, silent: boolean) {
+export function readthroughChecks(
+  text: string,
+  silent: boolean,
+  writingAgentId?: string
+) {
   const tracks = readthrough(text, 0, silent);
   const checks: ReadthroughCheck[] = [
     { channel: "pictures", material: tracks.pictures },
   ];
   if (!silent) checks.push({ channel: "sound", material: tracks.sound });
-  return checks;
+  const questions = getWritingAgentProfile(writingAgentId)?.readthrough;
+  return questions
+    ? checks.map((check) => ({ ...check, question: questions[check.channel] }))
+    : checks;
 }
 
 export function dialogueCapacity(

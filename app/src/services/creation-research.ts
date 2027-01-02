@@ -93,8 +93,11 @@ export function buildTopicScope(
   };
 }
 
+const topicAgent = (scope: TopicScope) =>
+  audienceProfile(scope.audience) ?? audienceProfile(scope.requirements);
+
 export function topicInput(scope: TopicScope) {
-  const agent = audienceProfile(scope.audience);
+  const agent = topicAgent(scope);
   return ScreenplayResearchInputZ.parse({
     platforms: scope.platforms,
     keywords: scope.keywords,
@@ -145,7 +148,7 @@ export function topicCard(scope: TopicScope, canCreate: boolean): TopicCard {
     platforms: scope.platforms,
     seconds: scope.timing?.seconds,
     episodeCount: scope.episodeCount,
-    agent: audienceProfile(scope.audience)?.name,
+    agent: topicAgent(scope)?.name,
     canCreate,
   };
 }

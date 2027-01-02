@@ -859,6 +859,8 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
   );
   const scenes: TimedScene[] = [];
   let previousShot: TimedShot | undefined;
+  // 反复回到同一个地方的剧，后面每次都照第一次的机位拍。
+  const firstTakes = new Map<string, object>();
   // 已经写不完的段长。后面同样长的段直接切小，不再先失败一次。
   let longest = Infinity;
   let resumeParts = request?.resumeParts;
@@ -873,6 +875,8 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
     const shots: TimedShot[] = [];
     let purpose: TimedScene["scenePurpose"];
     let continuity: { anchor: string; axis: string } | undefined;
+    const place = selected.agentDirection ? directorLocation(original) : "";
+    const firstTake = firstTakes.get(place);
     for (let p = 0; p < parts; p++) {
       const group = units.slice(
         Math.floor((p * units.length) / parts),
@@ -961,6 +965,7 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
             )
           ),
           continuity,
+          ...(firstTake && { firstTake }),
           previousShot: previousShot && {
             visual: previousShot.visual,
             continuity: previousShot.continuity,
@@ -1125,6 +1130,17 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
           await request?.checkpoint?.([...partsChecked], count, label);
       }
     }
+    if (place && !firstTake && shots[0])
+      firstTakes.set(place, {
+        anchor: continuity?.anchor,
+        axis: continuity?.axis,
+        shots: shots.map(({ visual, shotSize, camera, lighting }) => ({
+          visual,
+          shotSize,
+          camera,
+          lighting,
+        })),
+      });
     scenes.push({
       ...scene,
       ...continuity,

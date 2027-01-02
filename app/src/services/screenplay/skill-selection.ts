@@ -17,7 +17,12 @@ import type {
   WritingAction,
   WritingSkillSnapshot,
 } from "@/lib/screenplay/types";
-import { WRITING_AGENT_PROFILES } from "@/lib/screenplay/writing-agents";
+import {
+  getWritingAgentProfile,
+  WRITING_AGENT_PROFILES,
+  writingAgentGuidance,
+  type WritingAgentId,
+} from "@/lib/screenplay/writing-agents";
 import { timedSkills } from "@/lib/timed-storyboard";
 import { skills, loadSkills } from "../director/skills";
 import {
@@ -89,6 +94,8 @@ export async function projectSkills(
     action?: WritingAction;
     director?: (keyof typeof skills)[];
     storyboard?: keyof typeof timedSkills;
+    /** 作品还没定编剧方向时，按作者在对话里说的来。 */
+    writingAgentId?: WritingAgentId;
   } = {}
 ) {
   const w =
@@ -106,6 +113,16 @@ export async function projectSkills(
     { settings, kind: opts.kind ?? "script", action: opts.action ?? "script" },
     prisma
   );
+  const agentId = settings.writingAgentId ?? opts.writingAgentId;
+  const stage = opts.storyboard
+    ? "storyboard"
+    : opts.action === "review" || opts.action === "final_review"
+      ? "review"
+      : "writing";
+  const agentDirection =
+    settings.specification.medium === "short_drama"
+      ? writingAgentGuidance(agentId, stage)
+      : "";
   const methods = opts.director ? loadSkills(opts.director) : undefined;
   const board = opts.storyboard ? timedSkills[opts.storyboard] : undefined;
   const versions = skillVersions(selection);
@@ -119,11 +136,17 @@ export async function projectSkills(
     versions,
     methods,
     direction: board?.direction,
+    /** 编剧方向对拆镜和改镜头的专门要求，没有时为空。 */
+    agentDirection,
     instructions: [
       priority,
       ...(selection.personalSkills ?? []).map((s) => s.content),
       ...selection.builtinSkills.map((s) => s.content),
       board?.direction,
+      ...(agentDirection && stage === "writing"
+        ? (getWritingAgentProfile(agentId)?.instructions ?? [])
+        : []),
+      agentDirection,
     ]
       .filter(Boolean)
       .join("\n"),

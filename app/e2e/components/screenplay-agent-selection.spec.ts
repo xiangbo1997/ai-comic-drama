@@ -10,8 +10,13 @@ import type { WritingSettings } from "../../src/lib/screenplay/types";
 
 const profile = WRITING_AGENT_PROFILES[0];
 
-for (const width of [375, 1280]) {
-  test(`短剧编剧 Agent 可选，切换体裁保留创作文本（${width}px）`, async ({
+// 手机和电脑各走一个编剧方向，两个方向都选得到、存得下。
+for (const [width, profile] of [
+  [375, WRITING_AGENT_PROFILES[1]],
+  [1280, WRITING_AGENT_PROFILES[0]],
+  [1280, WRITING_AGENT_PROFILES[1]],
+] as const) {
+  test(`短剧编剧 Agent 可选“${profile.name}”，切换体裁保留创作文本（${width}px）`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -28,7 +33,7 @@ for (const width of [375, 1280]) {
       });
     });
 
-    await mockStoryCard(page);
+    const { asked } = await mockStoryCard(page);
     await page.goto("/screenplay.html?mode=new");
     await openMore(page, "作品类型和字数", "编剧方向", "题材标签和限制");
     const brief = page.getByLabel("你的故事");
@@ -62,6 +67,8 @@ for (const width of [375, 1280]) {
         storyBrief: { protagonistGoal: storyCard.goal },
         mustKeep: "桂芳保住老房。",
       });
+    // 故事卡也按选中的编剧写。
+    expect(asked[0]).toMatchObject({ writingAgentId: profile.id });
   });
 }
 
