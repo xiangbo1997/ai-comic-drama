@@ -4,6 +4,7 @@ import {
   type VideoBoardDirection,
 } from "./video-board-direction";
 import { assetSetVoice, type AssetSetMember } from "./assets/sets";
+import { STAGE_IMAGE_DUTY, STAGE_IMAGE_PURPOSE } from "./stage-media";
 import { storyboardReferenceDuty } from "./storyboard-reference-duty";
 import {
   CHARACTER_SHEET_INTENT,
@@ -303,6 +304,8 @@ export function compileVideoBoardPrompt(
       ? { character: "角色", location: "场景", prop: "道具" }[reference.kind]
       : "图片";
     const firstFrame = reference.inputRole === "first-frame";
+    if (!firstFrame && reference.purpose === STAGE_IMAGE_PURPOSE)
+      return `[图${reference.slot}] 构图参考：${STAGE_IMAGE_DUTY}。`;
     if (reference.referenceId === options.endImageId)
       return "@Image2 作为结束画面的构图引导。";
     const use = firstFrame
@@ -327,7 +330,9 @@ export function compileVideoBoardPrompt(
           ? `是场景${r.name}，保持空间布局和光线方向`
           : r.kind === "prop"
             ? `是道具${r.name}，保持形状和材质`
-            : `参考${r.name}的${r.purpose}`)
+            : r.purpose === STAGE_IMAGE_PURPOSE
+              ? `是构图参考，${STAGE_IMAGE_DUTY}`
+              : `参考${r.name}的${r.purpose}`)
   );
   const submissionPrompt = frame
     ? (slotOffset ? "从上一段的最后画面接着演。\n" : "") + compiledPrompt

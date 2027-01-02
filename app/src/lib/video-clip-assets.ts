@@ -43,6 +43,19 @@ function settle(next: VideoBoardCard, recompute: boolean): VideoBoardCard {
   return { ...next, prompt: syncAssetLines(next) };
 }
 
+/** 导演台改好站位和镜头后写回。Muse 编排的文字跟着重算，作者亲手改过的字不盖掉。 */
+export function directClip(
+  card: VideoBoardCard,
+  change: Pick<VideoBoardCard, "direction" | "stage">,
+  overwrite = false
+): { card: VideoBoardCard; kept: boolean } {
+  const own = !!card.generationPlan && !planned(card);
+  const next = { ...card, ...change };
+  if (!card.generationPlan || (own && !overwrite))
+    return { card: next, kept: own };
+  return { card: settle(next, true), kept: false };
+}
+
 /** 新加的图放进提到它的镜头。哪一镜都没提到时，整段都参考。 */
 function joinShots(card: VideoBoardCard, added: VideoBoardReference[]) {
   const shots = card.direction?.shots;

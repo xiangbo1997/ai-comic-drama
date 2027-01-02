@@ -109,6 +109,10 @@ const PLAIN: Record<string, string> = {
 };
 const EMPTY: StudioGroup[] = [];
 
+/** 两个导演台单独占一个窗口，不在“更多”里。 */
+export const deskTool = (name?: string): "stage" | "shoot" | undefined =>
+  name === "stage" || name === "shoot" ? name : undefined;
+
 export function VideoStudio({
   projectId,
   board,
@@ -135,6 +139,7 @@ export function VideoStudio({
   refresh,
   tool,
   onTool,
+  onDesk,
 }: {
   projectId: string;
   board: Board;
@@ -168,6 +173,7 @@ export function VideoStudio({
   /** 正在用的“更多”功能。 */
   tool?: StudioTool;
   onTool: (tool?: StudioTool) => void;
+  onDesk: (mode: "stage" | "shoot") => void;
 }) {
   const router = useRouter();
   const client = useQueryClient();
@@ -1023,14 +1029,32 @@ export function VideoStudio({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-semibold">这一段拍什么</h2>
-                  <button
-                    type="button"
-                    className={`${button} min-h-11`}
-                    aria-expanded={editing}
-                    onClick={() => setEditing(!editing)}
-                  >
-                    {editing ? "收起" : "改一改"}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={`${button} min-h-11`}
+                      title="谁站哪里、朝哪边、镜头从哪拍"
+                      onClick={() => onDesk("stage")}
+                    >
+                      站位导演台
+                    </button>
+                    <button
+                      type="button"
+                      className={`${button} min-h-11`}
+                      title="人怎么走、镜头怎么动，先播一遍看看"
+                      onClick={() => onDesk("shoot")}
+                    >
+                      拍摄导演台
+                    </button>
+                    <button
+                      type="button"
+                      className={`${button} min-h-11`}
+                      aria-expanded={editing}
+                      onClick={() => setEditing(!editing)}
+                    >
+                      {editing ? "收起" : "改一改"}
+                    </button>
+                  </div>
                 </div>
                 {!editing &&
                   (shots.length ? (

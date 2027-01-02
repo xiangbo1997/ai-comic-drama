@@ -1,4 +1,5 @@
 import { privateDerivedAssetResponse } from "@/services/assets/derived-media";
+import { uploadStagePrevis } from "@/services/stage-previs";
 import { uploadMuseReference } from "@/services/video-board-muse";
 import { requireVideoBoardProject } from "@/services/video-board-store";
 import type { NextRequest } from "next/server";
@@ -75,6 +76,8 @@ export function POST(request: NextRequest, { params }: Context) {
           throw new WritingHttpError("请先确认素材使用授权。", 400);
         return uploadMuseReference(userId, projectId, file);
       }
+      if (form.get("use") === "previs")
+        return uploadStagePrevis(userId, projectId, file);
       const layout = form.get("imageLayout");
       if (layout !== null && layout !== CHARACTER_SHEET_INTENT)
         throw new WritingHttpError("请选择有效的参考图用途", 400);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { moveNames, poseNames } from "@/lib/director-stage-schema";
 import { LOOK_KINDS } from "@/lib/assets/looks";
 import type { CreationReceipt } from "@/lib/creation-conversation";
 
@@ -205,6 +206,45 @@ export const videoActionInputs = {
       take: z.number().int().min(1).max(50).optional(),
     })
     .strict(),
+  stage_clip: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      shot: clip.optional(),
+      redo: z.boolean().optional(),
+      who: text.max(100).optional(),
+      move: z
+        .enum(["closer", "farther", "left", "right", "beside", "swap"])
+        .optional(),
+      target: text.max(100).optional(),
+      steps: z.number().min(0.2).max(6).optional(),
+      face: text.max(100).optional(),
+      pose: z.enum(poseNames).optional(),
+      walk: z.boolean().optional(),
+    })
+    .strict(),
+  stage_camera: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      shot: clip.optional(),
+      subject: text.max(100).optional(),
+      size: z
+        .enum(["远景", "全景", "中景", "中近景", "近景", "特写", "大特写"])
+        .optional(),
+      zoom: z.enum(["closer", "farther"]).optional(),
+      height: z
+        .enum(["low", "eye", "high", "top", "lower", "higher"])
+        .optional(),
+      angle: z
+        .enum(["front", "threeQuarter", "side", "back", "over"])
+        .optional(),
+      side: z.enum(["left", "right"]).optional(),
+      mm: z.number().int().min(12).max(300).optional(),
+      move: z.enum(moveNames).optional(),
+      amount: z.number().min(0.3).max(2).optional(),
+    })
+    .strict(),
   open_video_tool: z
     .object({
       episode: episode.optional(),
@@ -212,6 +252,8 @@ export const videoActionInputs = {
       tool: z.enum([
         "page",
         "words",
+        "stage",
+        "shoot",
         "voices",
         "check",
         "blocking",

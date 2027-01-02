@@ -17,6 +17,8 @@ import {
   removeClipAsset,
   swapClipAsset,
 } from "@/lib/video-clip-assets";
+import { MOVES, POSES } from "@/lib/director-stage-schema";
+import { orderStage, type StageOrder } from "@/lib/stage-change";
 import { videoBoardHref, videoPageHref } from "@/lib/video-page";
 import { pickVideoBoardResult } from "@/services/video-board-adoption";
 import {
@@ -216,6 +218,47 @@ export async function shootAgreed(
     ],
   };
 }
+
+/** 改好站位或镜头，说清现在是什么样。 */
+async function restage(
+  context: PageActionContext,
+  input: { episode?: number; clip?: number },
+  order: StageOrder,
+  tool: "stage" | "shoot"
+) {
+  const found = await clipsOf(context, input.episode);
+  const { card, at, result } = clipAt(found, context, input.clip);
+  const done = orderStage(card, found.cards[at - 2], order);
+  await found.save(
+    found.cards.map((item) => (item.id === card.id ? done.card : item))
+  );
+  const changed =
+    JSON.stringify(done.card.direction) !== JSON.stringify(card.direction);
+  return {
+    text: [
+      `第 ${at} 段${changed ? "改好了" : "摆好了"}。`,
+      ...done.words.slice(0, 12),
+      done.issues.length && `要留意：${done.issues.slice(0, 5).join(" ")}`,
+      done.kept &&
+        "这一段发给模型的文字你亲手改过，我没有动。要按现在的站位重排，在导演台里点保存会问你。",
+      changed && result && "以前拍的是旧站位，要重拍才会变。",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    suggestions: [
+      { label: "打开导演台看看", href: atClip(found.href, at, tool) },
+      ...(changed
+        ? [
+            {
+              label: `拍第 ${at} 段，先报价`,
+              message: `拍第 ${found.episode} 集第 ${at} 段，先报价`,
+            },
+          ]
+        : []),
+    ],
+  };
+}
+const shotNeed = "shot 第几镜，没说就不填";
 
 /** 视频页的功能清单。 */
 export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
@@ -610,9 +653,62 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       };
     },
   }),
+  stage_clip: pageAction({
+    when: "作者要给某一段视频摆站位，或者改某个人站哪里、靠近谁、走到哪里、朝哪边、看谁、坐着还是站着，也包括两个人换位置时用。",
+    needs: `${episodeNeed}；${clipNeed}；${shotNeed}；redo 作者说重新摆一版时填 true；who 改谁；move 为 closer 靠近、farther 远离、left 画面左、right 画面右、beside 到某人或某家具旁边、swap 和某人换位置；target 靠近、远离谁，到谁旁边，和谁换，没说靠近谁就是靠近镜头；steps 挪多少，一点填 0.5，一般填 1，很多填 2；face 看着谁，或“镜头”“背对镜头”“左”“右”；pose 为 ${Object.entries(
+      POSES
+    )
+      .map(([key, name]) => `${key} ${name}`)
+      .join("、")}；walk 作者说走过去、走到时填 true。只说“摆一下”时后面都不填`,
+    cost: "不花积分",
+    input: inputs.stage_clip,
+    run: (
+      context,
+      { episode, clip, shot, redo, who, move, target, steps, face, pose, walk }
+    ) => {
+      const asked = move || face || pose;
+      if (!who && asked) throw new Error("请说清要改谁。");
+      if (who && !asked)
+        throw new Error(`请说清${who}要挪到哪里、看谁，还是换个姿势。`);
+      return restage(
+        context,
+        { episode, clip },
+        {
+          shot,
+          redo,
+          ...(who && {
+            person: { who, move, target, steps, face, pose, walk },
+          }),
+        },
+        walk ? "shoot" : "stage"
+      );
+    },
+  }),
+  stage_camera: pageAction({
+    when: "作者要改某一镜镜头拍多近、多高、从哪边拍、用什么焦段，或者镜头怎么动，比如推近、跟着人走、环绕时用。",
+    needs: `${episodeNeed}；${clipNeed}；${shotNeed}；subject 主要拍谁，都拍进去填“所有人”；size 景别；zoom 为 closer 近一点或 farther 远一点；height 为 low 仰拍、eye 平视、high 俯拍、top 正俯拍、lower 低一点、higher 高一点；angle 为 front 正面、threeQuarter 侧前方、side 侧面、back 背后、over 过肩；side 镜头往 left 或 right 绕一点；mm 焦段；move 为 ${Object.entries(
+      MOVES
+    )
+      .map(([key, name]) => `${key} ${name}`)
+      .join("、")}；amount 动多少，轻微 0.5，一般 1，明显 1.6。只填说到的`,
+    cost: "不花积分",
+    input: inputs.stage_camera,
+    run: (context, { episode, clip, shot, ...camera }) => {
+      if (!Object.values(camera).some((value) => value !== undefined))
+        throw new Error(
+          "请说清镜头要怎么改，比如拍近一点、低一点、慢慢推过去。"
+        );
+      return restage(
+        context,
+        { episode, clip },
+        { shot, camera },
+        camera.move ? "shoot" : "stage"
+      );
+    },
+  }),
   open_video_tool: pageAction({
-    when: "作者要自己改某段拍什么的文字、固定人物声音、逐项核对、看走位、回到旧版、导入文件、去即梦拍、下载片段时用，只给入口。",
-    needs: `${episodeNeed}；${clipNeed}；tool 为 page 视频页、words 改这一段的文字、voices 声音样本、check 逐项核对、blocking 走位预演、history 历史版本、import 导入分镜文件、jimeng 即梦画布、download 下载片段或 defaults 新片段默认设置`,
+    when: "作者要自己改某段拍什么的文字、固定人物声音、自己摆站位、看动态预演、逐项核对、看走位、回到旧版、导入文件、去即梦拍、下载片段时用，只给入口。",
+    needs: `${episodeNeed}；${clipNeed}；tool 为 page 视频页、words 改这一段的文字、stage 站位导演台、shoot 拍摄导演台、voices 声音样本、check 逐项核对、blocking 走位预演、history 历史版本、import 导入分镜文件、jimeng 即梦画布、download 下载片段或 defaults 新片段默认设置`,
     cost: "不花积分",
     readOnly: true,
     input: inputs.open_video_tool,

@@ -13,10 +13,23 @@ import {
 
 import { VideoBoardImage } from "./VideoBoardImage";
 import { linkClipAssets, lookLabel } from "@/lib/video-clip-assets";
-import { studioTool, VideoStudio, type StudioTool } from "./VideoStudio";
+import {
+  deskTool,
+  studioTool,
+  VideoStudio,
+  type StudioTool,
+} from "./VideoStudio";
 
 import { videoPageHref } from "@/lib/video-page";
-import { useCallback, useEffect, useRef, useState, useMemo } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useMemo,
+} from "react";
 import {
   MUSE_DURATION_TIERS,
   museRequestDuration,
@@ -148,6 +161,10 @@ function localRead(
     return null;
   }
 }
+// 3D 只在打开导演台时下载。
+const StageDesk = lazy(() =>
+  import("./stage/StageDesk").then((file) => ({ default: file.StageDesk }))
+);
 function localWrite(key: string, value: unknown) {
   try {
     if (value === undefined) localStorage.removeItem(key);
@@ -185,6 +202,7 @@ export function VideoBoardWorkspace({
   const [tool, setTool] = useState<StudioTool | undefined>(() =>
     studioTool(openedTool)
   );
+  const [desk, setDesk] = useState(() => deskTool(openedTool));
   const [taskError, setTaskError] = useState("");
   const [board, setBoard] = useState<Workspace | null>(null);
   const [document, setDocument] = useState<VideoBoardDocument | null>(null);
@@ -1983,172 +2001,217 @@ export function VideoBoardWorkspace({
       ),
     };
   };
+  const activeInput =
+    activeCard && cardInput(activeCard, document.defaults.videoConfigId);
+  const activeConfig = configs.find(
+    ({ id }) =>
+      id ===
+      (activeCard?.videoConfigId ??
+        document.defaults.videoConfigId ??
+        defaultConfig?.id)
+  );
   return (
-    <VideoStudio
-      key={projectId}
-      projectId={projectId}
-      board={board}
-      cards={document.cards}
-      groups={groups}
-      name={document.name}
-      active={activeCard}
-      onActivate={setFocus}
-      hasModel={configs.length > 0}
-      describe={(card: VideoBoardCard) =>
-        cardParts(card, document.cards.indexOf(card))
-      }
-      saving={
-        saving
-          ? "正在保存…"
-          : dirty
-            ? autoSave && !conflict && !error
-              ? "马上自动保存"
-              : "还没保存"
-            : "已保存"
-      }
-      alerts={
-        <>
-          {board.episodeSource?.sourceIssue && (
-            <p
-              role="alert"
-              className="rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm"
-            >
-              分镜改过了，这里还是按原来的分镜拍。
-              {!!board.episodeSource.changedShots?.length &&
-                `变了的镜头：${board.episodeSource.changedShots.slice(0, 8).join("、")}。`}
-              {board.episodeSource.evidence && (
-                <a
-                  className="ml-1 underline"
-                  href={videoPageHref({
-                    work: board.episodeSource.evidence.workspaceId,
-                    episode: board.episodeSource.evidence.episode,
-                  })}
-                >
-                  按新分镜重新准备
-                </a>
-              )}
-            </p>
-          )}
-          {alerts}
-          {dirty && (!autoSave || conflict || error) && (
-            <Button
-              disabled={saving}
-              onClick={() => void save().catch(() => {})}
-            >
-              {saving ? "正在保存…" : "保存这些改动"}
-            </Button>
-          )}
-          {refreshStatus && (
-            <p role="status" className="text-sm">
-              {refreshStatus}
-            </p>
-          )}
-          {importPreview}
-        </>
-      }
-      tools={{
-        import: (
-          <div className="space-y-2">
-            {importButton}
-            <p className="text-muted-foreground text-xs">
-              分镜页“下载”里的 JSON 或 ZIP。读出来先给你看，同意了才加进来。
-            </p>
-          </div>
-        ),
-        jimeng: jimengTool,
-        check: (
+    <>
+      {desk && activeCard && (
+        <Suspense fallback={null}>
+          <StageDesk
+            key={activeCard.id}
+            mode={desk}
+            card={activeCard}
+            previous={document.cards[document.cards.indexOf(activeCard) - 1]}
+            number={document.cards.indexOf(activeCard) + 1}
+            endpoint={endpoint}
+            channel={{
+              muse: !!activeInput?.muse,
+              startFrame:
+                (activeConfig?.apiProtocol ||
+                  activeConfig?.provider.apiProtocol) !== "jimeng-cli",
+            }}
+            onMode={setDesk}
+            onClose={() => setDesk(undefined)}
+            onUpdate={(change) => {
+              const current = documentRef.current?.cards.find(
+                ({ id }) => id === activeCard.id
+              );
+              if (!current) return;
+              const next = change(current);
+              update({
+                ...documentRef.current!,
+                cards: documentRef.current!.cards.map((item) =>
+                  item.id === next.id ? next : item
+                ),
+              });
+            }}
+          />
+        </Suspense>
+      )}
+      <VideoStudio
+        key={projectId}
+        projectId={projectId}
+        board={board}
+        cards={document.cards}
+        groups={groups}
+        name={document.name}
+        active={activeCard}
+        onActivate={setFocus}
+        hasModel={configs.length > 0}
+        describe={(card: VideoBoardCard) =>
+          cardParts(card, document.cards.indexOf(card))
+        }
+        saving={
+          saving
+            ? "正在保存…"
+            : dirty
+              ? autoSave && !conflict && !error
+                ? "马上自动保存"
+                : "还没保存"
+              : "已保存"
+        }
+        alerts={
           <>
-            {qualityTool}
-            {reviewTool}
+            {board.episodeSource?.sourceIssue && (
+              <p
+                role="alert"
+                className="rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-sm"
+              >
+                分镜改过了，这里还是按原来的分镜拍。
+                {!!board.episodeSource.changedShots?.length &&
+                  `变了的镜头：${board.episodeSource.changedShots.slice(0, 8).join("、")}。`}
+                {board.episodeSource.evidence && (
+                  <a
+                    className="ml-1 underline"
+                    href={videoPageHref({
+                      work: board.episodeSource.evidence.workspaceId,
+                      episode: board.episodeSource.evidence.episode,
+                    })}
+                  >
+                    按新分镜重新准备
+                  </a>
+                )}
+              </p>
+            )}
+            {alerts}
+            {dirty && (!autoSave || conflict || error) && (
+              <Button
+                disabled={saving}
+                onClick={() => void save().catch(() => {})}
+              >
+                {saving ? "正在保存…" : "保存这些改动"}
+              </Button>
+            )}
+            {refreshStatus && (
+              <p role="status" className="text-sm">
+                {refreshStatus}
+              </p>
+            )}
+            {importPreview}
           </>
-        ),
-        blocking: blockingTool,
-        voices: voicesTool,
-        history: (
-          <div className="space-y-3">
-            <Button
-              variant="outline"
-              disabled={!undoDocument || saving}
-              onClick={undoEdit}
-            >
-              撤销上一步改动
-            </Button>
-            {historyTool}
-          </div>
-        ),
-        defaults: (
-          <div className="space-y-3">
-            <label className="block text-sm">
-              名称
-              <input
-                aria-label="画板名称"
-                className="border-border bg-card mt-1 block min-h-11 w-full rounded border p-2"
-                value={document.name}
-                onChange={(event) =>
-                  update({ ...document, name: event.target.value })
+        }
+        tools={{
+          import: (
+            <div className="space-y-2">
+              {importButton}
+              <p className="text-muted-foreground text-xs">
+                分镜页“下载”里的 JSON 或 ZIP。读出来先给你看，同意了才加进来。
+              </p>
+            </div>
+          ),
+          jimeng: jimengTool,
+          check: (
+            <>
+              {qualityTool}
+              {reviewTool}
+            </>
+          ),
+          blocking: blockingTool,
+          voices: voicesTool,
+          history: (
+            <div className="space-y-3">
+              <Button
+                variant="outline"
+                disabled={!undoDocument || saving}
+                onClick={undoEdit}
+              >
+                撤销上一步改动
+              </Button>
+              {historyTool}
+            </div>
+          ),
+          defaults: (
+            <div className="space-y-3">
+              <label className="block text-sm">
+                名称
+                <input
+                  aria-label="画板名称"
+                  className="border-border bg-card mt-1 block min-h-11 w-full rounded border p-2"
+                  value={document.name}
+                  onChange={(event) =>
+                    update({ ...document, name: event.target.value })
+                  }
+                />
+              </label>
+              <Settings
+                value={document.defaults}
+                onChange={(patch) =>
+                  update({
+                    ...document,
+                    defaults: { ...document.defaults, ...patch },
+                  })
                 }
               />
-            </label>
-            <Settings
-              value={document.defaults}
-              onChange={(patch) =>
-                update({
-                  ...document,
-                  defaults: { ...document.defaults, ...patch },
-                })
-              }
-            />
-            <p className="text-muted-foreground text-xs">
-              只影响以后新加的片段，已有的在“怎么拍”里改。
-            </p>
-            <label className="flex min-h-9 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                aria-label="自动保存"
-                checked={autoSave}
-                onChange={(event) => setAutoSave(event.target.checked)}
-              />
-              改完自动保存
-            </label>
-          </div>
-        ),
-      }}
-      submitting={submitting}
-      unknown={generationUnknown}
-      busyCard={!!activeCard && mediaBusy.includes(activeCard.id)}
-      upload={{
-        message: activeCard && uploads[activeCard.id]?.message,
-        error: activeCard && uploadErrors[activeCard.id],
-        run: (files, sheet) => {
-          if (activeCard)
-            void upload(
-              activeCard,
-              files,
-              sheet ? CHARACTER_SHEET_INTENT : undefined
-            );
-        },
-      }}
-      onEdit={onEdit}
-      addClip={addCard}
-      tool={tool}
-      onTool={setTool}
-      changeCard={(card) => {
-        const source = boardRef.current;
-        const linked = linkClipAssets(
-          [card],
-          [
-            ...(source?.episodeSource?.warnings ?? []),
-            ...(document.importWarnings ?? []),
-          ],
-          source?.assets ?? []
-        );
-        patchCard(card.id, linked.cards[0]);
-      }}
-      onError={setError}
-      save={save}
-      generate={generate}
-      refresh={reload}
-    />
+              <p className="text-muted-foreground text-xs">
+                只影响以后新加的片段，已有的在“怎么拍”里改。
+              </p>
+              <label className="flex min-h-9 items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  aria-label="自动保存"
+                  checked={autoSave}
+                  onChange={(event) => setAutoSave(event.target.checked)}
+                />
+                改完自动保存
+              </label>
+            </div>
+          ),
+        }}
+        submitting={submitting}
+        unknown={generationUnknown}
+        busyCard={!!activeCard && mediaBusy.includes(activeCard.id)}
+        upload={{
+          message: activeCard && uploads[activeCard.id]?.message,
+          error: activeCard && uploadErrors[activeCard.id],
+          run: (files, sheet) => {
+            if (activeCard)
+              void upload(
+                activeCard,
+                files,
+                sheet ? CHARACTER_SHEET_INTENT : undefined
+              );
+          },
+        }}
+        onEdit={onEdit}
+        addClip={addCard}
+        tool={tool}
+        onTool={setTool}
+        changeCard={(card) => {
+          const source = boardRef.current;
+          const linked = linkClipAssets(
+            [card],
+            [
+              ...(source?.episodeSource?.warnings ?? []),
+              ...(document.importWarnings ?? []),
+            ],
+            source?.assets ?? []
+          );
+          patchCard(card.id, linked.cards[0]);
+        }}
+        onError={setError}
+        save={save}
+        generate={generate}
+        refresh={reload}
+        onDesk={setDesk}
+      />
+    </>
   );
 }
 function Settings({
