@@ -8,6 +8,7 @@ import {
   type CreationConversation,
   type AgentWritingRequest,
 } from "@/lib/creation-conversation";
+import { reviewRequest } from "@/lib/clip-quote";
 import { CreationChoices } from "../creation-agent/CreationChoices";
 import type { ChoiceReply } from "@/lib/creation-choices";
 import type { SceneSelection, ScriptEditor } from "@/lib/screenplay/scene-edit";
@@ -54,8 +55,8 @@ export function ScreenplayDirectorPanel({
   workspaceId: string;
   /** 在素材页里用。 */
   assets?: boolean;
-  /** 在视频页里用。clip 是正在看的第几段。 */
-  video?: { clip?: number; updated: () => void };
+  /** 在视频页里用。clip 是正在看的第几段，shot 表示这一段已经拍好。 */
+  video?: { clip?: number; shot?: boolean; updated: () => void };
   /** 在剪辑页里用。clip 是剪辑里从头数的第几段。 */
   edit?: { clip?: number; updated: () => void };
   storyboard?: {
@@ -115,6 +116,10 @@ export function ScreenplayDirectorPanel({
     chat = view?.conversation,
     turns = chat?.turns ?? [];
   const last = turns.findLast((t) => t.role !== "director");
+  // 导演拍完主动说的结论也带按钮，它后面还没有新消息时能点。
+  const newest = turns.at(-1);
+  const clickable = (id: string) =>
+    id === last?.id || (newest?.role === "director" && id === newest.id);
   const waiting = turns.some(
     (t) => t.status === "processing" || t.status === "queued"
   );
@@ -364,7 +369,7 @@ export function ScreenplayDirectorPanel({
                           </a>
                         ) : (
                           (assets || clips) &&
-                          t.id === last?.id && (
+                          clickable(t.id) && (
                             <button
                               key={s.label}
                               type="button"
@@ -474,6 +479,18 @@ export function ScreenplayDirectorPanel({
                   </button>
                 )}
               </p>
+              {video?.shot && episode && video.clip && (
+                <button
+                  type="button"
+                  className="border-border hover:bg-secondary min-h-9 rounded-lg border px-3 text-sm disabled:opacity-50"
+                  disabled={disabled}
+                  onClick={() =>
+                    void send(reviewRequest(episode, [video.clip!]))
+                  }
+                >
+                  看看第 {video.clip} 段拍得怎么样
+                </button>
+              )}
               {storyboard && dirty && (
                 <p role="alert">分镜尚未保存，请先保存后再改镜头。</p>
               )}

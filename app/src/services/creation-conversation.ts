@@ -41,8 +41,10 @@ import {
   stepMessage,
   wantsEveryEpisode,
 } from "@/lib/episode-steps";
-import { readShootConsent } from "@/lib/clip-quote";
+import { readReviewRequest, readShootConsent } from "@/lib/clip-quote";
 import { shootAgreed } from "./director/tools/video-page";
+import { applyReview, reviewClips } from "./director/tools/video-review";
+import { craftFor } from "./director/skills/craft";
 import { adjustBoardLength } from "./storyboard/board-length";
 import { watchWriting } from "./director/writing-continue";
 import {
@@ -185,7 +187,7 @@ import {
   type DirectorDecision,
   type DecisionResult,
 } from "./creation-director-decision";
-import { pageActionPolicy, runPageAction } from "./director/tools/registry";
+import { pageActionPolicy, runPageActions } from "./director/tools/registry";
 import { prisma } from "@/lib/prisma";
 import { stableHash } from "@/lib/stable-hash";
 import {
@@ -347,6 +349,8 @@ const isNewThread = (thread: string) =>
   thread === "new" || thread.startsWith("new-");
 const staleAfter = 12 * 60_000;
 const historyPageSize = 24;
+/** 讨论写作时带上的技能正文长度，五份编剧技能都放得下。 */
+const SKILL_EXCERPT = 4000;
 const modelTimeout = /^LLM chatCompletion timeout \(\d+ms\)$/u;
 const timeoutMessage = "主模型回复超时，消息已保留。可点“编辑并重试”重新发送。";
 const truncationMessage =
@@ -1225,6 +1229,8 @@ type TurnControl = {
   shown?: string;
   version?: string;
   canWrite: boolean;
+  /** 导演最近主动说的话，例如拍完以后的看片结论。 */
+  report?: string;
   record: (result: DirectorToolReceipt) => Promise<void>;
 };
 function writingGuidance(
@@ -1785,6 +1791,7 @@ async function inferDirectorDecision(
                     ? interruptedDiscussion(history[0])?.slice(0, 700)
                     : undefined,
                 recentConversation,
+                latestDirectorReport: recentReply(control.report),
                 // 问题中的备选项不是作者指令，只解释此次实际提交的答案。
                 answeringClarification:
                   !!input.choiceReply && !input.choiceReply.asMessage,
@@ -2465,6 +2472,7 @@ async function runTurn(id: string) {
   let writingChoice: AgentWritingRequest | undefined;
   let storyboardRetry: StoryboardRetry | undefined;
   let receipt: CreationReceipt;
+  let latestReport: string | undefined;
   const saveSegment = async (next: LoopSegment) => {
     await prisma.generationTask.updateMany({
       where: {
@@ -2907,9 +2915,39 @@ async function runTurn(id: string) {
           userId: input.userId,
           workspaceId: run.writingWorkspaceId,
           message: input.message,
+          conversation: {
+            thread: input.thread,
+            sessionId: input.sessionId,
+            runId: run.id,
+          },
         },
         shoot,
         input.requestId
+      );
+      break turn;
+    }
+    // 看片和“按建议改”的按钮，同样写明第几段，不经过模型。
+    const review =
+      run?.writingWorkspaceId && !turnGoal && !shortcut && !input.choiceReply
+        ? readReviewRequest(input.message)
+        : undefined;
+    if (review && run?.writingWorkspaceId) {
+      const { apply, ...clips } = review;
+      turnGoal = {
+        mode: apply ? "execute" : "discuss",
+        scope: "other",
+        doneWhen: apply ? "按看片建议改好文字并报价" : "看片后给出结论",
+      };
+      screenplayIntent = "page_action";
+      await renewClaim(apply ? "正在按建议改文字…" : "正在看片…");
+      receipt = await (apply ? applyReview : reviewClips)(
+        {
+          userId: input.userId,
+          workspaceId: run.writingWorkspaceId,
+          message: input.message,
+          progress: renewClaim,
+        },
+        clips
       );
       break turn;
     }
@@ -2986,6 +3024,7 @@ async function runTurn(id: string) {
               orderBy: { createdAt: "desc" },
             })
           : null;
+        latestReport = report ? outputOf(report).receipt?.text : undefined;
         if (!config) log.warn("目标登记未配置模型");
         turnGoal = config
           ? await judgeTurnGoal(
@@ -2999,9 +3038,7 @@ async function runTurn(id: string) {
                   dirty: input.editor.dirty,
                 },
                 pendingQuestions,
-                latestDirectorReport: report
-                  ? outputOf(report).receipt?.text
-                  : undefined,
+                latestDirectorReport: latestReport,
                 title: run?.brief.title,
                 savedEpisodes: run?.completedEpisodes,
                 shown: !!shown,
@@ -3267,6 +3304,7 @@ async function runTurn(id: string) {
       segment,
       shown,
       canWrite,
+      report: latestReport,
       version: base?.stateVersion,
       record: async (result) => {
         writingResult = result;
@@ -3471,21 +3509,26 @@ async function runTurn(id: string) {
     if (decision.intent === "page_action") {
       screenplayIntent = "page_action";
       const writingId = run?.writingWorkspaceId;
+      const steps =
+        decision.actions ?? (decision.action ? [decision.action] : undefined);
       receipt =
+        !run ||
         !writingId ||
         decision.confidence < 0.75 ||
         freeRequest ||
-        !decision.action
+        !steps?.length
           ? { text: "没有改动。请说清要改哪部作品的哪一处。" }
-          : await runPageAction(
+          : await runPageActions(
               {
                 userId: input.userId,
                 workspaceId: writingId,
                 message: input.message,
                 page: input.editor,
+                progress: renewClaim,
               },
-              decision.action,
-              turnGoal.mode === "execute"
+              steps,
+              turnGoal.mode === "execute",
+              decision.rest
             );
       break turn;
     }
@@ -6296,6 +6339,7 @@ async function discussCreation(
   const skill = specialist
     ? await readAssistantSkill(specialist.skill).catch(() => null)
     : null;
+  const shooting = Number(report?.focus?.slice(1)) >= 6;
   const context = await discussionHistory(input, history);
   const total = scripts.reduce(
     (sum, item) => sum + (item.currentRevision?.text.length ?? 0),
@@ -6369,7 +6413,11 @@ async function discussCreation(
             kind: n.assetKind,
             state: n.imageStatus ?? n.detail,
           })),
-          skillExcerpt: skill?.content.slice(0, 1800),
+          // 写作类问题读技能正文；镜头、声音类技能的开头多是给程序员看的，改读导演做法。
+          ...(shooting
+            ? {}
+            : { skillExcerpt: skill?.content.slice(0, SKILL_EXCERPT) }),
+          directing: craftFor("talk", input.message).text || undefined,
           brief:
             full && run
               ? { ...run.brief, title: full.title, episodeCount: full.total }

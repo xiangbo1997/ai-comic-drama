@@ -52,6 +52,7 @@ export const MODEL_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       };
       if (!configs.length)
         return {
+          undone: true,
           text: `还没有测试通过的${label}，先去加一个。`,
           suggestions: [settings],
         };
@@ -72,6 +73,7 @@ export const MODEL_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         : configs.filter(({ name }) => plain(name).includes(wanted));
       if (fits.length !== 1)
         return {
+          undone: true,
           text: fits.length
             ? `“${model}”对得上 ${fits.length} 个，没有换。是哪一个？`
             : `测试通过的${label}里没有“${model}”，没有换。`,

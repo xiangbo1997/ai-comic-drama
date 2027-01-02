@@ -1,7 +1,7 @@
 import { editPageHref } from "@/lib/edit-page";
 import { randomUUID } from "node:crypto";
 import { assetsHref } from "@/lib/assets/library";
-import { clipQuotes, shootConsent } from "@/lib/clip-quote";
+import { clipQuotes, reviewRequest, shootConsent } from "@/lib/clip-quote";
 import { buildEpisodeTimeline, takeNumbers } from "@/lib/episode-timeline";
 import { stepMessage } from "@/lib/episode-steps";
 import { prisma } from "@/lib/prisma";
@@ -31,6 +31,7 @@ import {
   saveVideoBoardWorkspace,
 } from "@/services/video-board-store";
 import { rewriteClipText } from "@/services/clip-text";
+import { watchTakes } from "@/services/director/take-review";
 import { readVideoBoardPreflight } from "@/services/video-composition-preflight";
 import { videoEditTimelineData } from "@/services/video-edit";
 import {
@@ -49,7 +50,7 @@ const episodeNeed = "episode 第几集，没说就不填";
 const clipNeed = "clip 第几段，没说就不填";
 
 /** 找到作者说的这一集。打开时和页面一样，先把做好的同名图补进片段。 */
-async function clipsOf(
+export async function clipsOf(
   { userId, workspaceId }: PageActionContext,
   order?: number
 ) {
@@ -125,18 +126,23 @@ async function clipsOf(
     linked: cards.some((card, index) => card !== board.document.cards[index]),
     save,
     items,
+    groups,
     numbers: takeNumbers(takes),
     used,
     warnings,
     href: videoBoardHref(projectId),
   };
 }
-type Clips = Awaited<ReturnType<typeof clipsOf>>;
-const atClip = (href: string, clip: number, tool?: string) =>
+export type Clips = Awaited<ReturnType<typeof clipsOf>>;
+export const atClip = (href: string, clip: number, tool?: string) =>
   `${href}?${new URLSearchParams({ clip: String(clip), ...(tool && { tool }) })}`;
 
 /** 作者说的那一段。没说时用正开着的，再没有就问。 */
-function clipAt(found: Clips, context: PageActionContext, number?: number) {
+export function clipAt(
+  found: Clips,
+  context: PageActionContext,
+  number?: number
+) {
   const opened =
     !context.page?.episode || context.page.episode === found.episode
       ? context.page?.clip
@@ -161,7 +167,7 @@ const names = (items: { name: string }[]) =>
   [...new Set(items.map(({ name }) => `“${name}”`))].join("、");
 
 /** 每段拍之前要多少积分，哪段还不能拍。 */
-async function quote(found: Clips, clips: { card: VideoBoardCard }[]) {
+export async function quote(found: Clips, clips: { card: VideoBoardCard }[]) {
   const { preflight } = await readVideoBoardPreflight(
     found.userId,
     found.projectId
@@ -218,8 +224,18 @@ export async function shootAgreed(
     acceptPending: true,
     maxCost: agreed.credits,
   });
+  const promise =
+    context.conversation &&
+    (await watchTakes({
+      userId: context.userId,
+      workspaceId: context.workspaceId,
+      episode: found.episode,
+      clips: agreed.clips,
+      operationId,
+      ...context.conversation,
+    }));
   return {
-    text: `开拍了，${clips.length} 段，一共 ${total} 积分。一段大约几分钟，关掉页面也会接着拍。没拍成的会退积分。`,
+    text: `开拍了，${clips.length} 段，一共 ${total} 积分。一段大约几分钟，关掉页面也会接着拍。没拍成的会退积分。${promise ?? ""}`,
     suggestions: [
       { label: "看拍到哪了", href: atClip(found.href, agreed.clips[0]) },
     ],
@@ -347,6 +363,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
                   label: "拍好的都用上",
                   message: `第 ${episode} 集拍好的都用上，放进剪辑`,
                 },
+                { label: "看看拍得怎么样", message: reviewRequest(episode) },
               ]
             : []),
           { label: "看视频", href },
@@ -372,6 +389,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       });
       if (!owned.length)
         return {
+          undone: true,
           text: `“${input.name}”还没有做好的图，没有改动。先在素材页做图，做好会自动放进来。`,
           suggestions: [{ label: "去做图", href: make }],
         };
@@ -387,6 +405,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         : owned;
       if (!looks.length)
         return {
+          undone: true,
           text: `“${owned[0].name}”现在有这些样子：${owned.map(label).join("、")}。没有“${input.look}”，没有改动。`,
           suggestions: [{ label: "去加这个样子", href: make }],
         };
@@ -469,7 +488,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       const quote = (lines: string[]) =>
         lines.map((line) => `> ${line}`).join("\n") || "> （没有）";
       return {
-        text: `第 ${at} 段改好了。\n\n原来的：\n${quote(change.before)}\n\n现在的：\n${quote(change.after)}\n\n${result ? "以前拍的是旧内容，要重拍才会变。" : "别的字没动。"}不满意可以在视频页“更多”的“历史版本”里回到上一版。`,
+        text: `第 ${at} 段改好了。\n\n原来的：\n${quote(change.before)}\n\n现在的：\n${quote(change.after)}\n\n${change.check}${result ? "以前拍的是旧内容，要重拍才会变。" : ""}${change.spoken ? "字幕跟着分镜走，没有一起变，要改去分镜页。" : ""}不满意可以在视频页“更多”的“历史版本”里回到上一版。`,
         suggestions: [
           {
             label: `拍第 ${at} 段，先报价`,
@@ -512,6 +531,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
         );
         if (fits.length !== 1)
           return {
+            undone: true,
             text: configs.length
               ? `${fits.length ? "有几个模型都对得上" : `没有叫“${input.model}”的视频模型`}，没有改动。你配置好的有：${configs.map(({ name }) => name).join("、")}。`
               : "还没有配置视频模型，没有改动。",
@@ -564,6 +584,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       );
       if (!open.length)
         return {
+          undone: true,
           text: wanted.length
             ? "这几段正在拍，或者还没收到结果，先等一等，不用重复提交。"
             : `${found.label}每一段都拍好了。想重拍哪一段，说第几段就行。`,
@@ -582,6 +603,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       const balance = user?.credits ?? 0;
       const notes = [...new Set(ready.flatMap((row) => row.notes))].slice(0, 3);
       return {
+        ...(!ready.length && { undone: true as const }),
         text: [
           ready.length &&
             `拍 ${ready.length} 段，一共 ${total} 积分：\n${ready
@@ -672,6 +694,7 @@ export const VIDEO_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       }
       const done = clips.length - checking.length;
       return {
+        ...(checking.length && { undone: true as const }),
         text: [
           done && `${done} 段放进剪辑了。`,
           checking.length &&

@@ -1168,6 +1168,7 @@ export function VideoStudio({
             <ScreenplayDirectorPanel
               video={{
                 clip: item ? Number(item.number) : undefined,
+                shot: !!item?.result,
                 updated: () => void refresh(),
               }}
               workspaceId={work}

@@ -74,3 +74,32 @@ export function readShootConsent(message: string) {
       }
     : undefined;
 }
+
+/** 看片和按建议改的按钮。固定写法直接执行，不经过模型。 */
+export const reviewRequest = (episode: number, clips?: number[]) =>
+  `看看第 ${episode} 集${clips?.length ? `第 ${list(clips)} 段` : ""}拍得怎么样`;
+/** 先按看片建议改好文字，再报价。 */
+export const notesRequest = (episode: number, clips: number[]) =>
+  `按看片建议改第 ${episode} 集第 ${list(clips)} 段，先报价`;
+
+const clipsIn = (text?: string) =>
+  text ? [...new Set(text.split("、").map(Number))] : undefined;
+export function readReviewRequest(message: string) {
+  const text = message.trim().replace(/[。！!]$/u, "");
+  const look =
+    /^看看第 (\d{1,3}) 集(?:第 (\d{1,3}(?:、\d{1,3})*) 段)?拍得怎么样$/u.exec(
+      text
+    );
+  const apply =
+    /^按看片建议改第 (\d{1,3}) 集第 (\d{1,3}(?:、\d{1,3})*) 段，先报价$/u.exec(
+      text
+    );
+  const found = look ?? apply;
+  return found
+    ? {
+        apply: !!apply,
+        episode: Number(found[1]),
+        clips: clipsIn(found[2]),
+      }
+    : undefined;
+}
