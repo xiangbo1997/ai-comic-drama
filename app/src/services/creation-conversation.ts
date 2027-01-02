@@ -332,6 +332,9 @@ import {
 import { readAssistantSkill } from "./assistant-skills";
 import {
   SCRIPT_RECHECK_LABEL,
+  blocksDirectorWriting,
+  groundedReadthroughIssue,
+  isReadthroughIssue,
   currentReview,
   nextWritingStep,
   skeletonCandidateArtifact,
@@ -1331,6 +1334,7 @@ async function dispatchWriting(
   control: Pick<TurnControl, "version" | "shown" | "selection"> &
     Partial<Pick<TurnControl, "goal" | "turnClaim">>,
   verified?: {
+    episodeRequest?: AgentWritingRequest;
     retryCandidateId?: string;
     recoveryJobId?: string;
     scriptRecovery?: AgentWritingRequest["scriptRecovery"];
@@ -1371,6 +1375,7 @@ async function dispatchWriting(
       directorGuidance: verified
         ? verified.directorGuidance
         : writingGuidance(input, goal),
+      episodeRequest: verified?.episodeRequest,
       retryCandidateId: verified?.retryCandidateId,
       recoveryJobId: verified?.recoveryJobId,
       scriptRecovery: verified?.scriptRecovery,
@@ -1393,6 +1398,7 @@ async function dispatchWriting(
     name !== "continue_writing" ||
     result.status !== "blocked" ||
     result.confirmation ||
+    verified?.episodeRequest ||
     !authorized ||
     !run.writingWorkspaceId
   )
@@ -5054,7 +5060,8 @@ async function runTurn(id: string) {
       const writingTool =
         input.writingRequest.action === "confirm_brief"
           ? "start_writing"
-          : input.writingRequest.action === "resume"
+          : input.writingRequest.action === "resume" ||
+              input.writingRequest.action === "write_episode"
             ? "continue_writing"
             : input.writingRequest.action === "retry_script" ||
                 input.writingRequest.action === "optimize_script"
@@ -5136,6 +5143,9 @@ async function runTurn(id: string) {
               history[0],
               current
             ),
+            ...(input.writingRequest.action === "write_episode" && {
+              episodeRequest: input.writingRequest,
+            }),
             scriptRecovery: input.writingRequest.scriptRecovery,
             recoveryJobId:
               input.writingRequest.action === "resume" &&
@@ -7091,7 +7101,7 @@ function noticeIssues(issues: WritingReview["issues"], automatic?: number[]) {
                   ? "可自动修订"
                   : "审核意见",
     message: issue.message,
-    suggestion: issue.proposedChange,
+    suggestion: groundedReadthroughIssue(issue).proposedChange,
   }));
 }
 
@@ -7498,9 +7508,28 @@ async function canvasWritingNotice(
       text: "接着拆分镜，就告诉我“把剧本拆成分镜”。",
       options: [],
     };
-  const locked = artifacts.find(
-    (a) => a.kind !== "idea" && (a.locked || a.confirmed)
-  );
+  const locked = artifacts.find(blocksDirectorWriting);
+  if (draft.status === "scope_completed" && draft.runScope) {
+    const scope = draft.runScope;
+    const unit =
+      scope.unitKeys.length === 1
+        ? draft.units.find((u) => u.key === scope.unitKeys[0])
+        : undefined;
+    return {
+      title: unit
+        ? `第 ${unit.order} 集正文已写完并审核`
+        : "所选分集已写完并审核",
+      text: "已保留其他集的稿件和审核意见。全剧终审尚未完成。",
+      stage: "script",
+      options: [
+        {
+          label: "查看本次写好的正文",
+          href: `/screenplays/${encodeURIComponent(draft.id)}?stage=script&unit=${encodeURIComponent(scope.unitKeys[0])}`,
+          hint: "可在分集写作中核对各集稿件和审核。",
+        },
+      ],
+    };
+  }
   if (locked || draft.runScope)
     return {
       title: "剧本已暂停",
@@ -8065,22 +8094,33 @@ async function canvasWritingNotice(
     const name = writingNames[target.kind];
     const rewrite = repair.mode === "rewrite";
     const issues = directorDraftIssues(target, target.review, draft.units);
+    const episode = draft.units.find((u) => u.key === target.unitKey)?.order;
+    const reading = issues.some(isReadthroughIssue);
     const problem = available(2);
     return {
       stage: writingStage(target.kind),
       draftRepair: (rewrite ? "重写" : "修订") + name,
-      title: name + "需要补写情节",
+      title:
+        reading && episode
+          ? `第 ${episode} 集正文审读待修订`
+          : name + "需要补写情节",
       text: [
-        issues[0]?.message,
+        reading
+          ? "画面或声音单独审读时有歧义。将按已确认的人物关系和事件核对，只改本集正文，保留锁定稿。"
+          : issues[0]?.message,
         problem ||
-          (rewrite ? "将从上一步重写这版稿件" : "将按已确认的方向补写情节") +
-            "并复审，旧稿保留。两步各用 1 次文字调用，通过后继续写作。",
+          (reading
+            ? "修订和复审各用 1 次文字调用，审读和比稿另按实际调用计入。旧稿保留，通过后继续写作。"
+            : (rewrite
+                ? "将从上一步重写这版稿件"
+                : "将按已确认的方向补写情节") +
+              "并复审，旧稿保留。两步各用 1 次文字调用，通过后继续写作。"),
       ]
         .filter(Boolean)
         .join(" "),
       issues: noticeIssues(issues).map((i) => ({
         ...i,
-        label: "按已定方向修订",
+        label: reading ? "审读反馈，按原设定核对" : "按已定方向修订",
       })),
       request: problem
         ? undefined
@@ -8108,10 +8148,12 @@ async function canvasWritingNotice(
     );
     return {
       stage: writingStage(target.kind),
-      title: writingNames[target.kind] + "重写后仍有待处理的问题",
+      title: pending.some(isReadthroughIssue)
+        ? "正文修订后仍有审读意见"
+        : writingNames[target.kind] + "重写后仍有待处理的问题",
       text: [
         pending[0]?.message,
-        pending[0]?.proposedChange,
+        pending[0] && groundedReadthroughIssue(pending[0]).proposedChange,
         "已保留各版稿件。可以在这里和导演讨论新的改法，不会重复审核同一稿。",
       ]
         .filter(Boolean)
@@ -8602,7 +8644,7 @@ async function startWritingRepair(
       ).directorGuidance,
     ...(fix?.instruction && {
       revisionInstruction: fix.instruction,
-      revisionAdvice: fix.issue.proposedChange,
+      revisionAdvice: groundedReadthroughIssue(fix.issue).proposedChange,
     }),
     expectedVersion: draft.version,
     idempotencyKey: `agent-${request.action}:${draft.id}:${draft.version}`,
@@ -8670,12 +8712,27 @@ export async function writingContinuation(
   const notice = original && describeWritingNotice(original, draft, run.id);
   const request =
     notice?.request ??
-    notice?.options?.find((o) => o.request && o.request.action !== "use_script")
-      ?.request;
+    notice?.options?.find(
+      (o) =>
+        o.request &&
+        o.request.action !== "write_episode" &&
+        o.request.action !== "use_script"
+    )?.request;
   if (!request || notice?.call) return;
   if (request.action === "review_again" && repeatedStops(draft) >= 3) return;
-  const localEpisode = episode !== undefined && writingFix(draft)?.localEpisode;
-  if (localEpisode && episode !== localEpisode) return;
+  if (episode !== undefined) {
+    const target = draft.artifacts.find(
+      (a) => a.revisionId && a.revisionId === request.revisionId
+    );
+    if (
+      target &&
+      target.unitKey !== "global" &&
+      draft.units.find((u) => u.key === target.unitKey)?.order !== episode
+    )
+      return;
+    const localEpisode = writingFix(draft)?.localEpisode;
+    if (localEpisode && episode !== localEpisode) return;
+  }
   if (["fix", "review_again", "final_review"].includes(request.action))
     return async (auto = false) => {
       const undo = await watchWriting(

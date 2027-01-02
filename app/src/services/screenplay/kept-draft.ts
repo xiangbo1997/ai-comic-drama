@@ -1,5 +1,6 @@
 import {
   blockingCrossEpisodeIssue,
+  isReadthroughIssue,
   validateEpisodeText,
   writingReviewMatchesArtifact,
 } from "@/lib/screenplay/contracts";
@@ -145,6 +146,9 @@ export function keptOriginalReview(
     artifact.authorProtected ||
     artifact.protectedScenes?.length ||
     review.issues.some(blockingCrossEpisodeIssue) ||
+    review.issues.some(
+      (i) => isReadthroughIssue(i) && i.status === "FIX_REQUIRED" && !i.followUp
+    ) ||
     review.issues.some(
       (i) => i.repair === "author" && !i.followUp && i.severity !== "suggestion"
     ) ||

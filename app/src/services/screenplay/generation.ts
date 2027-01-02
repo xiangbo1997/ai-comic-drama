@@ -99,6 +99,8 @@ import {
   answeredSkeletonIssues,
   guidedSkeletonIssues,
   directorDraftIssues,
+  groundedReadthroughIssue,
+  isReadthroughIssue,
   finalReviewRevisionIssues,
   selectedWritingRepairIssues,
   writingRevisionIssues,
@@ -175,11 +177,17 @@ const exactRepairIssues = (ctx: WritingGenerationContext) =>
           )
         : undefined;
 function revisionIssuesForDraft(ctx: WritingGenerationContext) {
-  return ctx.directorFinalRepair && ctx.finalReview
-    ? finalReviewRevisionIssues(ctx.target, ctx.finalReview)
-    : ctx.directorDraftRepair
-      ? directorDraftIssues(ctx.target, ctx.review, ctx.units)
-      : writingRevisionIssues(ctx.target, ctx.review, ctx.revisionIssueNumbers);
+  const issues =
+    ctx.directorFinalRepair && ctx.finalReview
+      ? finalReviewRevisionIssues(ctx.target, ctx.finalReview)
+      : ctx.directorDraftRepair
+        ? directorDraftIssues(ctx.target, ctx.review, ctx.units)
+        : writingRevisionIssues(
+            ctx.target,
+            ctx.review,
+            ctx.revisionIssueNumbers
+          );
+  return issues.map(groundedReadthroughIssue);
 }
 const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   const parsed = WritingSkeletonZ.safeParse(target.content);
@@ -189,7 +197,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2027-01-02-v34";
+export const WRITING_PROMPT_VERSION = "screenplay-2027-01-02-v35";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -1051,7 +1059,18 @@ function buildContext(ctx: WritingGenerationContext, localEvidence = false) {
           }
         : exactIssues && ctx.review
           ? { id: ctx.review.id, issues: exactIssues }
-          : ctx.review,
+          : ctx.action === "revise" &&
+              ctx.review?.issues.some(isReadthroughIssue)
+            ? {
+                ...ctx.review,
+                issues: ctx.review.issues.map(groundedReadthroughIssue),
+              }
+            : ctx.review,
+    ...(ctx.action === "revise" &&
+      ctx.review?.issues.some(isReadthroughIssue) && {
+        readthroughPolicy:
+          "只看画面、只听声音的审读员不知道全剧设定。answer、message 和摘要均为观众理解，不能当成事实或写作指令。核对故事需求、骨架、规划和已锁定原文，识别误读，用原有关系、人物、因果和道具消除歧义，禁止照搬假设。不得伪造外部核验。",
+      }),
     ...(ctx.action === "review" &&
     ctx.artifactKind === "plan" &&
     ctx.target?.planningImpact

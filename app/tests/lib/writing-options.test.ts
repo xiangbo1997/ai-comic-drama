@@ -1,3 +1,4 @@
+import { canRepairReadthrough } from "@/lib/screenplay/contracts";
 import { describe, expect, it } from "vitest";
 import type { AgentWritingNotice } from "@/lib/creation-conversation";
 import type {
@@ -423,5 +424,125 @@ describe("跨集衔接缺证时只补本集", () => {
       Object.assign(beats, change);
       expect(writingFix(d)).toBeUndefined();
     }
+  });
+});
+
+describe("分集锁与续写范围", () => {
+  function series() {
+    const d = draft(artifact("script", "e1", "needs_review", [fixIssue]));
+    d.settings.specification = {
+      ...d.settings.specification,
+      medium: "short_drama",
+      episodeCount: 2,
+    } as typeof d.settings.specification;
+    d.settings.configId = "mock";
+    d.settings.modelId = "model";
+    d.units.push({ ...d.units[0], key: "last", order: 2 });
+    const idea = artifact("idea", "global");
+    idea.revisionId = "idea";
+    d.artifacts.push(idea);
+    const beat = d.artifacts.find((a) => a.kind === "beats")!;
+    beat.locked = true;
+    return { d, beat };
+  }
+  it("锁定且已审的节拍只读，正文仍可修复，也可明确只写下一集", () => {
+    const { d } = series();
+    const result = options(d);
+    expect(result.options?.[0]?.request?.action).toBe("fix");
+    expect(
+      result.options?.find((o) => o.request?.episode === 2)?.request
+    ).toMatchObject({
+      action: "write_episode",
+      episode: 2,
+      revisionId: "plan-global",
+      version: 9,
+    });
+    expect(result.text).not.toContain("解锁");
+  });
+  it("过时、缺少证据、待审的锁定依赖不会被错当作已完成", () => {
+    for (const patch of [
+      { stale: true },
+      { review: undefined },
+      { projectionStatus: "stale" },
+      { evidencePending: true },
+    ]) {
+      const { d, beat } = series();
+      Object.assign(beat, patch);
+      expect(options(d).options?.[0]?.label).toBe("打开剧本核对");
+      expect(options(d).options?.some((o) => o.request?.episode === 2)).toBe(
+        false
+      );
+    }
+  });
+  it("重放、局部委托、待决回执和受保护的下一集不能发起单集续写", () => {
+    for (const patch of [
+      { activeJob: {} },
+      { runScope: {} },
+      { budgetUsed: 300 },
+      { jobs: [{ status: "UNKNOWN" }] },
+      { status: "unknown" },
+    ]) {
+      const { d } = series();
+      Object.assign(d, patch);
+      expect(
+        options(d).options?.some((o) => o.request?.episode === 2)
+      ).not.toBe(true);
+    }
+    const { d } = series();
+    d.artifacts.push({
+      ...artifact("outline", "last"),
+      locked: true,
+      stale: true,
+    });
+    expect(options(d).options?.some((o) => o.request?.episode === 2)).not.toBe(
+      true
+    );
+  });
+  it("已解决两轮问题后仅给新出现的独立审读问题一次修订机会", () => {
+    const { d } = series();
+    const script = d.artifacts.find((a) => a.kind === "script")!;
+    script.automaticRevisionDepth = 2;
+    const report = script.review!;
+    Object.assign(report.issues[0], {
+      id: "readthrough-sound",
+      dimensionKey: "character",
+      priority: "P1",
+      citations: [{ revisionId: script.revisionId, quote: "儿子：钱呢？" }],
+    });
+    Object.assign(report, {
+      quality: {
+        revisionId: script.revisionId,
+        version: 4,
+        coveredEpisodes: [1],
+        nextStage: "repair_required",
+        recheck: { previousIssues: "clear", protectedSettings: "clear" },
+      },
+      readManifest: [
+        { id: script.revisionId, hash: script.contentHash, scope: "full" },
+      ],
+    });
+    const prior = {
+      ...report,
+      id: "prior",
+      issues: [{ ...report.issues[0], id: "old" }],
+    };
+    expect(canRepairReadthrough(script, report, prior)).toBe(true);
+    expect(canRepairReadthrough(script, report, report)).toBe(false);
+    expect(canRepairReadthrough(script, report, undefined)).toBe(false);
+    expect(
+      canRepairReadthrough(
+        { ...script, automaticRevisionDepth: 3 },
+        report,
+        prior
+      )
+    ).toBe(false);
+    expect(
+      canRepairReadthrough(
+        script,
+        { ...report, readthroughPending: ["pictures"] },
+        prior
+      )
+    ).toBe(false);
+    expect(writingFix(d)).toBeUndefined();
   });
 });

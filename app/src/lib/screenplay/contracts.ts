@@ -828,6 +828,20 @@ export function reviewScoreSummary(dimensions: WritingDimension[]) {
 export function currentReview(a: WritingArtifactSnapshot): boolean {
   return a.review?.status === "pass" && writingReviewMatchesArtifact(a);
 }
+// 已通过且仍有效的锁定稿可以作为只读依据。写入时仍逐份检查实际目标。
+export function blocksDirectorWriting(a: WritingArtifactSnapshot) {
+  return (
+    a.kind !== "idea" &&
+    (a.locked || a.confirmed) &&
+    (!a.revisionId ||
+      !a.text.trim() ||
+      !currentReview(a) ||
+      a.evidencePending ||
+      !!a.candidate ||
+      !!a.skeletonCandidates?.some((c) => !c.stale))
+  );
+}
+
 export function writingReviewMatchesArtifact(
   a: WritingArtifactSnapshot | null | undefined,
   review = a?.review
@@ -1364,6 +1378,62 @@ function isEvidenceBackedCreativeSuggestion(
   );
 }
 
+export const isReadthroughIssue = (issue: WritingIssue) =>
+  issue.id === "readthrough-sound" || issue.id === "readthrough-pictures";
+
+// 独立审读只见一路材料，其推断不能成为新的角色关系或专业事实。
+export function groundedReadthroughIssue<T extends WritingIssue>(issue: T): T {
+  if (!isReadthroughIssue(issue) || issue.followUp) return issue;
+  const sound = issue.id === "readthrough-sound";
+  return {
+    ...issue,
+    proposedChange: sound
+      ? "按已确认的人物关系和事件，用一句称呼或对白澄清听不清的关系与动机。不要按听者推测添加身份或责任。"
+      : "依据已有事件和道具，用可见动作交代因果与交接。不得虚构凭证、交易路径或已核实的事实。",
+  };
+}
+
+// 两轮后仅在上一版已解决、这一轮首次暴露独立审读问题时使用剩余的一次机会。
+export function canRepairReadthrough(
+  target: WritingArtifactSnapshot,
+  report: WritingReview,
+  prior?: WritingReview
+) {
+  const quality = report.quality;
+  const check = quality?.recheck;
+  const live = report.issues.filter(
+    (i) => !i.followUp && i.status !== "VERIFY_REQUIRED"
+  );
+  return (
+    target.kind === "script" &&
+    target.automaticRevisionDepth === 2 &&
+    !!prior &&
+    prior.id !== report.id &&
+    quality?.version === target.revisionNumber &&
+    check?.previousIssues === "clear" &&
+    check.protectedSettings === "clear" &&
+    !Object.values(check).some((v) => v === "issues" || v === "unknown") &&
+    !report.readthroughPending?.length &&
+    !target.evidencePending &&
+    live.length > 0 &&
+    live.every(
+      (i) =>
+        isReadthroughIssue(i) &&
+        !crossEpisodeIssue(i) &&
+        i.status === "FIX_REQUIRED" &&
+        i.repair === "automatic" &&
+        i.priority === "P1" &&
+        i.citations?.some(
+          (c) =>
+            c.revisionId === target.revisionId &&
+            c.quote.trim().length >= 4 &&
+            target.text.includes(c.quote)
+        ) &&
+        !prior.issues.some((p) => p.id === i.id && !p.followUp)
+    )
+  );
+}
+
 // 复审可能把多条引文中的一条判为失配。已核对的本版引文仍可用于补写虚构情节，
 // 不能据此认定原情节已经成立，也不替作者决定事实、金额、权属或创作方向。
 export function directorDraftIssues(
@@ -1477,7 +1547,8 @@ export function directorDraftIssues(
         crossEpisodeIssue(i) ||
         i.status === "INSUFFICIENT_EVIDENCE" ||
         ((target.automaticRevisionDepth ?? 0) === 2 &&
-          directorCreativeDimensions.has(i.dimensionKey ?? "") &&
+          (directorCreativeDimensions.has(i.dimensionKey ?? "") ||
+            isReadthroughIssue(i)) &&
           i.matched.length)
     )
   )
@@ -1776,6 +1847,7 @@ export function nextWritingStep(
         a.skeletonCandidates?.some((candidate) => !candidate.stale)
         ? null
         : { action: kind, artifactKind: kind, unitKey: key };
+    if (blocksDirectorWriting(a)) return null;
     if (a.projectionStatus === "stale")
       return { action: "parse", artifactKind: kind, unitKey: key };
     if (currentReview(a)) return undefined;
@@ -1873,7 +1945,8 @@ export function nextWritingStep(
         return undefined;
       return null;
     }
-    if (a.locked || (kind === "skeleton" && a.review.quality)) return null;
+    if (a.locked || a.confirmed || (kind === "skeleton" && a.review.quality))
+      return null;
     if (a.automaticRevisionFailed || (a.automaticRevisionDepth ?? 0) >= 2)
       return null;
     const actionable = writingRevisionIssues(a).some(

@@ -13,6 +13,7 @@ import {
   acceptableScript,
   writingFix,
   hasCrossEpisodeGap,
+  readthroughLimit,
 } from "@/lib/screenplay/writing-options";
 import {
   selectWritingSkills,
@@ -90,6 +91,10 @@ import {
   crossEpisodeIssue,
   blockingCrossEpisodeIssue,
   directorFinalReviewIssues,
+  blocksDirectorWriting,
+  canRepairReadthrough,
+  groundedReadthroughIssue,
+  isReadthroughIssue,
   writingReviewCanContinue,
   skeletonCandidateArtifact,
   planningCandidateArtifact,
@@ -777,7 +782,7 @@ function candidateRepairSource(
 }
 
 // 旧报告未持久化逐项复核。核对本集的修订任务和实际采用的上一版审核，不能仅凭摘要恢复委托。
-async function verifiedScriptRepairReviewId(
+async function verifiedScriptRepairReview(
   db: WritingTransaction | PrismaClient,
   workspaceId: string,
   userId: string,
@@ -840,7 +845,7 @@ async function verifiedScriptRepairReviewId(
     prior.quality?.revisionId === manifest.targetRevisionId &&
     prior.quality.version === previous.revision.number
   )
-    return previous.id;
+    return prior;
 }
 
 export async function snapshotWritingWorkspace(
@@ -969,10 +974,14 @@ export async function snapshotWritingWorkspace(
           ? undefined
           : newest;
       const manifest = jsonObject(candidate?.inputManifest ?? null);
-      // 比稿未能解决跨集断点时保留原稿，禁止旧会话对同一份报告重复提交。
+      // 比稿未能解决跨集断点或审读问题时保留原稿，禁止旧会话对同一份报告重复提交。
       const held =
         heldRevision(newest?.inputManifest) &&
-        review?.issues.some(blockingCrossEpisodeIssue)
+        review?.issues.some(
+          (i) =>
+            blockingCrossEpisodeIssue(i) ||
+            (isReadthroughIssue(i) && !i.followUp)
+        )
           ? jsonObject(newest.inputManifest)
           : undefined;
       const currentIdeaCandidate =
@@ -1265,9 +1274,7 @@ export async function snapshotWritingWorkspace(
     jsonObject(latest.snapshot).auto === true &&
     jsonObject(latest.snapshot).directorContinuation === true &&
     !readWritingRevisionJob(latest.snapshot).candidateId &&
-    !projection.artifacts.some(
-      (a) => a.kind !== "idea" && (a.locked || a.confirmed)
-    )
+    !projection.artifacts.some(blocksDirectorWriting)
   ) {
     const target = projection.artifacts.find(
       (a) =>
@@ -1297,9 +1304,10 @@ export async function snapshotWritingWorkspace(
           : undefined;
       const repaired =
         revision && jsonObject(revision.inputManifest).action === "revise";
-      const priorRepairReviewId = repaired
-        ? await verifiedScriptRepairReviewId(db, id, userId, target, revision)
+      const priorRepairReview = repaired
+        ? await verifiedScriptRepairReview(db, id, userId, target, revision)
         : undefined;
+      const priorRepairReviewId = priorRepairReview?.id;
       // 来源核实不了时照样补评，只是不对照上次意见。
       const missing = directorScriptMissingDimensions(target, episodes);
       if (
@@ -1352,10 +1360,14 @@ export async function snapshotWritingWorkspace(
           reviewId: report.id,
         };
       const issues = directorDraftIssues(target, report, projection.units);
+      const reading = issues.some(isReadthroughIssue);
       if (
         !projection.jobs.some((j) => j.status === "UNKNOWN") &&
         episodes.length &&
         issues.length &&
+        (!reading ||
+          (target.automaticRevisionDepth ?? 0) < 2 ||
+          canRepairReadthrough(target, report, priorRepairReview)) &&
         episodes.every((n) => report.quality!.coveredEpisodes.includes(n)) &&
         issues.every((i) =>
           !i.episodes?.length
@@ -1369,7 +1381,9 @@ export async function snapshotWritingWorkspace(
           revisionId: target.revisionId,
           reviewId: report.id,
           mode:
-            (target.automaticRevisionDepth ?? 0) === 2 ? "rewrite" : "revise",
+            !reading && (target.automaticRevisionDepth ?? 0) === 2
+              ? "rewrite"
+              : "revise",
         };
     }
   }
@@ -2863,6 +2877,15 @@ async function startFromStory(
       expectedVersion: draft.version,
     });
   }
+  if (
+    blocked &&
+    readthroughLimit(blocked.artifact) &&
+    (!draft.directorDraftRepair ||
+      draft.directorDraftRepair.revisionId !== blocked.artifact.revisionId)
+  )
+    throw new WritingStoreError(
+      "当前正文审读意见需要核对，请查看原稿和本版审核详情。"
+    );
   if (input.acceptAdvice) {
     const stuck = blockedDraft(draft);
     if (!stuck?.issue)
@@ -2872,7 +2895,11 @@ async function startFromStory(
       throw new WritingStoreError(
         "这份稿子你自己改过，导演不会动。请直接告诉导演怎么改。"
       );
-    const advice = `${issue.message} ${issue.proposedChange}`.slice(0, 4000);
+    const advice =
+      `${issue.message} ${groundedReadthroughIssue(issue).proposedChange}`.slice(
+        0,
+        4000
+      );
     const target = {
       artifactKind: artifact.kind,
       unitKey: artifact.unitKey,
@@ -2933,6 +2960,7 @@ async function startFromStory(
     stuck &&
     directed &&
     !stuck.artifact.locked &&
+    !stuck.artifact.confirmed &&
     !stuck.artifact.candidate &&
     !questionForAuthor(draft)
   )
@@ -3698,7 +3726,7 @@ function requireAction(
   )
     throw new WritingStoreError("请先生成或保存当前稿件");
   if (
-    target?.locked &&
+    (target?.locked || (target?.confirmed && request.action === "revise")) &&
     !request.selection &&
     !["review", "final_review", "parse"].includes(request.action)
   )
@@ -5691,8 +5719,8 @@ async function projectFirstScriptRecovery(
     draft.artifacts.some(
       (a) =>
         a !== script &&
-        ((a.kind !== "idea" &&
-          (a.locked || a.confirmed || a.authorProtected)) ||
+        (blocksDirectorWriting(a) ||
+          (a.kind !== "idea" && a.authorProtected) ||
           (a.candidate &&
             !a.candidate.skeletonRevision?.stale &&
             !a.candidate.planningRevision?.stale) ||
@@ -5875,7 +5903,7 @@ export async function findRecheckedReview(
     (latest.action !== "review" && latest.action !== "final_review") ||
     latest.reviewCandidateRevisionId ||
     draft.jobs.some((j) => j.status === "UNKNOWN") ||
-    draft.artifacts.some((a) => a.kind !== "idea" && (a.locked || a.confirmed))
+    draft.artifacts.some(blocksDirectorWriting)
   )
     return;
   const { action, artifactKind, unitKey, targetRevisionId } = latest;

@@ -4,6 +4,10 @@ import type {
   AgentWritingRequest,
 } from "@/lib/creation-conversation";
 import {
+  blocksDirectorWriting,
+  isReadthroughIssue,
+  groundedReadthroughIssue,
+  nextWritingStep,
   currentReview,
   directorWrites,
   finalReviewMatchesScripts,
@@ -81,6 +85,80 @@ function blockedArtifact(draft: WritingSnapshot) {
   );
 }
 
+// 只为已保存前集后的第一个空缺集提供单独委托。请求只带集号，范围由服务端重建。
+export function nextEpisodeWriting(draft: WritingSnapshot) {
+  if (
+    !directorWrites(draft) ||
+    draft.settings.specification.medium !== "short_drama" ||
+    draft.units.length < 2 ||
+    draft.activeJob ||
+    draft.runScope ||
+    draft.status === "unknown" ||
+    draft.jobs.some((j) => j.status === "UNKNOWN") ||
+    draft.budgetLimit - draft.budgetUsed < 2 ||
+    !draft.settings.configId ||
+    !draft.settings.modelId ||
+    draft.units.length > 20 ||
+    draft.artifacts.some(
+      (a) =>
+        blocksDirectorWriting(a) ||
+        choiceCandidate(a) ||
+        a.skeletonCandidates?.some((c) => !c.stale)
+    )
+  )
+    return;
+  const idea = draft.artifacts.find((a) => a.kind === "idea");
+  const plan = draft.artifacts.find((a) => a.kind === "plan");
+  if (
+    !idea?.revisionId ||
+    idea.stale ||
+    draft.requirementsBaseline?.revisionId !== idea.revisionId ||
+    !plan?.revisionId ||
+    !currentReview(plan)
+  )
+    return;
+  for (const unit of [...draft.units].sort((a, b) => a.order - b.order)) {
+    const own = draft.artifacts.filter((a) => a.unitKey === unit.key);
+    const script = own.find((a) => a.kind === "script");
+    if (
+      unit.unitType !== "episode" ||
+      own.some(
+        (a) =>
+          a.stale ||
+          a.evidencePending ||
+          a.projectionStatus !== "current" ||
+          a.review?.issues.some(blockingCrossEpisodeIssue)
+      )
+    )
+      return;
+    if (script?.revisionId && script.text.trim()) {
+      if (
+        !writingReviewMatchesArtifact(script) ||
+        script.review?.status === "unknown" ||
+        script.review?.readthroughPending?.length
+      )
+        return;
+      continue;
+    }
+    if (
+      unit.order === 1 ||
+      own.some(
+        (a) => a.locked || a.confirmed || a.authorProtected || a.candidate
+      )
+    )
+      return;
+    const scope = { planRevisionId: plan.revisionId, unitKeys: [unit.key] };
+    const step = nextWritingStep(draft, scope);
+    if (
+      !step ||
+      step.unitKey !== unit.key ||
+      !["outline", "beats", "script", "review"].includes(step.action)
+    )
+      return;
+    return { episode: unit.order, scope, step };
+  }
+}
+
 export interface WritingFix {
   target: WritingArtifactSnapshot;
   issue: WritingIssue;
@@ -93,6 +171,7 @@ export interface WritingFix {
 
 const instructionFor = (issues: WritingIssue[]) =>
   issues
+    .map(groundedReadthroughIssue)
     .map((i) => `${i.location}：${i.message} 改法：${i.proposedChange}`)
     .join("\n")
     .slice(0, 3000);
@@ -119,7 +198,7 @@ function localCrossEpisodeFix(
     draft.status === "unknown" ||
     draft.jobs.some((j) => j.status === "UNKNOWN") ||
     !draft.requirementsBaseline ||
-    draft.artifacts.some((a) => a.kind !== "idea" && (a.locked || a.confirmed))
+    draft.artifacts.some(blocksDirectorWriting)
   )
     return;
   const issue = directorDraftIssues(target, target.review, draft.units).find(
@@ -157,12 +236,22 @@ export function writingFix(draft: WritingSnapshot): WritingFix | undefined {
   )
     return;
   if (hasCrossEpisodeGap(target)) return localCrossEpisodeFix(draft, target);
+  if (readthroughLimit(target)) return;
   const actionable = writingRevisionIssues(target).find((i) => i.actionable);
   if (actionable) return { target, issue: actionable };
   const issues = target.review!.issues.filter(fixable);
   return target.kind === "script" && issues.length
     ? { target, issue: issues[0], instruction: instructionFor(issues) }
     : undefined;
+}
+
+export function readthroughLimit(target?: WritingArtifactSnapshot) {
+  return (
+    target?.kind === "script" &&
+    ((target.automaticRevisionDepth ?? 0) >= 2 ||
+      target.automaticRevisionFailed) &&
+    target.review?.issues.some((i) => isReadthroughIssue(i) && !i.followUp)
+  );
 }
 
 /** 正文已保存、是当前版本，只差审核没通过。作者可以决定直接采用。 */
@@ -233,10 +322,44 @@ export function withWritingOptions(
   runId: string,
   enabled: boolean
 ): AgentWritingNotice {
-  const next = writingOptions(notice, draft, runId, enabled);
+  const basic = writingOptions(notice, draft, runId, enabled);
+  const single =
+    enabled &&
+    !basic.running &&
+    !basic.call &&
+    !basic.selection &&
+    !basic.handoff &&
+    !basic.askAgain &&
+    nextEpisodeWriting(draft);
+  const next: AgentWritingNotice = single
+    ? {
+        ...basic,
+        options: [
+          ...(basic.options ?? []).filter(
+            (o) => o.request?.action !== "use_script"
+          ),
+          {
+            label: `只写第 ${single.episode} 集`,
+            hint: "保留前集正文、锁定和待核对意见。只在现有文字额度内写这一集并审核，不做全剧终审。",
+            request: {
+              action: "write_episode",
+              runId,
+              workspaceId: draft.id,
+              version: draft.version,
+              episode: single.episode,
+              revisionId: single.scope.planRevisionId,
+            },
+          },
+          ...(basic.options ?? []).filter(
+            (o) => o.request?.action === "use_script"
+          ),
+        ],
+      }
+    : basic;
   const times = repeatedStops(draft);
   const { request } = next;
-  if (next.running || next.call || times < 3) return next;
+  if (next.running || next.call || times < 3 || draft.directorDraftRepair)
+    return next;
   const options = next.options ?? [];
   // 这次可以实际改稿，保留作者确认按钮在首位。
   if (options[0]?.request?.action === "fix" && writingFix(draft)?.localEpisode)
@@ -330,9 +453,7 @@ function writingOptions(
       a.kind !== "idea" &&
       (choiceCandidate(a) || a.skeletonCandidates?.some((c) => !c.stale))
   );
-  const held = draft.artifacts.find(
-    (a) => a.kind !== "idea" && (a.locked || a.confirmed)
-  );
+  const held = draft.artifacts.find(blocksDirectorWriting);
   if (!enabled)
     return done(
       link("打开剧本查看", "剧本撰写暂不可用，已保存的稿件可以查看。", "script")
@@ -344,7 +465,9 @@ function writingOptions(
         held
           ? "解除锁定或确认后，可以继续自动写作。"
           : "当前只允许局部写作，在剧本页调整范围。",
-        stageOf(held?.kind ?? "script")
+        held && held.unitKey !== "global"
+          ? "script&advanced=1&unit=" + encodeURIComponent(held.unitKey)
+          : stageOf(held?.kind ?? "script")
       )
     );
   if (chosen)
@@ -390,7 +513,7 @@ function writingOptions(
           finalReviewId: fix.finalReviewId,
         }),
       },
-      `停在${where}：${issue.message}\n怎么改：${issue.proposedChange}`
+      `停在${where}：${issue.message}\n怎么改：${groundedReadthroughIssue(issue).proposedChange}`
     );
   }
   if (!target && draft.directorReminder?.final)
@@ -416,6 +539,14 @@ function writingOptions(
       hint: "终审没有指出能在正文里找到的问题。再检查一次全剧，用 1 次文字调用。",
       request: request({ action: "final_review" }),
     });
+  if (readthroughLimit(target))
+    return done(
+      link(
+        "核对正文审读意见",
+        "已保留当前正文和审读意见。请核对原稿后再决定如何改。",
+        "script"
+      )
+    );
   if (hasCrossEpisodeGap(target))
     return done(
       link(

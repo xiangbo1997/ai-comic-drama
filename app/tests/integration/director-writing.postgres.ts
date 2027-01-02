@@ -201,7 +201,9 @@ async function drain(
     const job = (await claimWritingJob(userId))!;
     expect(job.id).toBe(draft.activeJob.id);
     steps.push(job.action + ":" + job.artifactKind);
-    const item = draft.artifacts.find((a) => a.kind === job.artifactKind);
+    const item = draft.artifacts.find(
+      (a) => a.kind === job.artifactKind && a.unitKey === job.unitKey
+    );
     const reviewing = job.action === "review" || job.action === "final_review";
     const units = [
       {
@@ -5441,4 +5443,214 @@ it("同次构思给两份不同方案，选第二份只存决定，不调用模�
   await expect(
     submitCreationTurn(userId, { ...select, requestId: randomUUID() })
   ).rejects.toThrow();
+});
+
+it.each(["单集", "全剧"])(
+  "已审的上游节拍保留锁，导演按当前审核续写%s",
+  async (mode) => {
+    const { userId, thread, state, read, send, card } = await showBrief(2);
+    await send({
+      message: writingRequestMessages.confirm_brief,
+      writingRequest: card,
+    });
+    await drain(userId, state, undefined, false, true);
+    const before = await state();
+    const beat = before.artifacts.find((a) => a.kind === "beats")!;
+    const first = before.artifacts.find((a) => a.kind === "script")!;
+    await prisma.writingArtifact.update({
+      where: { id: beat.id },
+      data: { locked: true },
+    });
+    const job = (await claimWritingJob(userId))!;
+    const quote = "妹妹转动发条";
+    const needs = mode === "单集";
+    await commitWritingResult(job.id, job.leaseToken!, job.fence, {
+      text: first.text,
+      content: first.content,
+      review: {
+        status: needs ? "needs_review" : "pass",
+        summary: "请核对妹妹的动机",
+        dimensions: [],
+        issues: needs
+          ? [
+              {
+                severity: "warning",
+                location: "第1集",
+                message: "动机需要作者决定",
+                repair: "author",
+                status: "FIX_REQUIRED",
+                evidence: quote,
+                proposedChange: "请核对妹妹的动机",
+              },
+            ]
+          : [],
+        contentHash: first.contentHash,
+        dependenciesHash: job.dependenciesHash,
+        model: "test",
+        createdAt: new Date().toISOString(),
+        readManifest: [
+          { id: first.revisionId, hash: first.contentHash, scope: "full" },
+        ],
+      },
+    });
+    if (needs) {
+      const draft = await state();
+      expect(draft.error).not.toContain("锁定");
+      const notice = (await read()).writingNotice!;
+      expect(notice.text).not.toContain("解锁");
+      const request = notice.options?.find(
+        (o) => o.request?.action === "write_episode"
+      )?.request;
+      expect(request).toMatchObject({
+        action: "write_episode",
+        episode: 2,
+        version: draft.version,
+      });
+      const run = await readCreationRun(userId, thread);
+      const op = {
+        runId: thread,
+        operation: { name: "continue_writing" as const },
+        baseVersion: await observationVersion(userId, run),
+      };
+      await expect(
+        callDirectorTool(userId, op, {
+          executionGoal: true,
+          episodeRequest: { ...request!, episode: 1 },
+        })
+      ).rejects.toThrow("范围");
+      expect((await state()).activeJob).toBeNull();
+      await send({
+        message: writingRequestMessages.write_episode,
+        writingRequest: request,
+      });
+      expect((await state()).runScope?.unitKeys).toEqual(["episode-2"]);
+      await expect(
+        callDirectorTool(userId, op, {
+          executionGoal: true,
+          episodeRequest: request,
+        })
+      ).rejects.toThrow();
+    }
+    const active = await state();
+    expect(active.activeJob).toMatchObject({
+      action: "outline",
+      unitKey: "episode-2",
+    });
+    const steps = await drain(userId, state);
+    expect(steps).toContain("script:script");
+    const after = await state();
+    expect(after.artifacts.find((a) => a.id === beat.id)).toMatchObject({
+      locked: true,
+      revisionId: beat.revisionId,
+    });
+    expect(after.artifacts.find((a) => a.id === first.id)).toMatchObject({
+      revisionId: first.revisionId,
+      review: { status: needs ? "needs_review" : "pass" },
+    });
+    expect(
+      after.artifacts.some(
+        (a) => a.unitKey === "episode-2" && a.kind === "script" && a.text
+      )
+    ).toBe(true);
+    if (needs) {
+      expect(steps).not.toContain("final_review:plan");
+      expect(after.status).toBe("scope_completed");
+      expect((await read()).writingNotice?.title).toContain(
+        "第 2 集正文已写完"
+      );
+      expect(
+        await prisma.directorEvent.count({
+          where: {
+            directorRunId: directorId(userId, thread),
+            actionTaken: "writing_scope_completed",
+          },
+        })
+      ).toBe(1);
+    } else expect(steps).toContain("final_review:plan");
+  }
+);
+
+it("两轮修订解决旧问题后，独立审读的新歧义只再局部修订一次", async () => {
+  const { userId, state, revised, recheck, quote } =
+    await reviseAfterScriptSupplement();
+  const beat = (await state()).artifacts.find((a) => a.kind === "beats")!;
+  await prisma.writingArtifact.update({
+    where: { id: beat.id },
+    data: { locked: true },
+  });
+  classify.mockResolvedValueOnce(recheck("有缺陷"));
+  await runOneWritingJob(userId);
+  const edit = (await claimWritingJob(userId))!;
+  expect(edit.action).toBe("revise");
+  const text = revised.text.replace("妹妹转动发条。", "妹妹接过表，转动发条。");
+  await commitWritingResult(edit.id, edit.leaseToken!, edit.fence, {
+    text,
+    content: { ...revised.content, text },
+  });
+  const second = (await state()).artifacts.find((a) => a.kind === "script")!;
+  expect(second.automaticRevisionDepth).toBe(2);
+  const review = async (revisionId: string) => {
+    classify.mockResolvedValueOnce(
+      recheck("通过").replaceAll(revised.revisionId, revisionId)
+    );
+    for (const excerpt of [quote, "你还愿意修吗？"])
+      classify.mockResolvedValueOnce(
+        JSON.stringify({
+          conflict: "修表",
+          answer: "听众无法判断两人的关系",
+          quote: excerpt,
+          fix: excerpt === quote ? "" : "将两人改为师徒",
+        })
+      );
+    await runOneWritingJob(userId);
+  };
+  await review(second.revisionId);
+  const third = await state();
+  expect(third.activeJob, third.error ?? "").toMatchObject({
+    action: "revise",
+    artifactKind: "script",
+    targetRevisionId: second.revisionId,
+  });
+  const job = (await claimWritingJob(userId))!;
+  expect(readWritingRevisionJob(job.snapshot).directorDraftRepair).toBe(
+    "revise"
+  );
+  const context = await buildWritingGenerationContext(
+    prisma,
+    userId,
+    third.id,
+    "revise",
+    "script",
+    second.unitKey
+  );
+  const payload = preflightWritingGeneration({
+    ...context,
+    directorDraftRepair: "revise",
+  }).built.payload;
+  expect(JSON.stringify(payload.revisionIssues)).toContain("已确认的人物关系");
+  expect(JSON.stringify(payload.previousReview)).not.toContain(
+    "将两人改为师徒"
+  );
+  expect(
+    third.artifacts.find((a) => a.id === second.id)?.review?.issues.at(-1)
+      ?.proposedChange
+  ).toBe("将两人改为师徒");
+  const changed = text.replace("你还愿意修吗？", "妹妹，你还愿意修吗？");
+  await commitWritingResult(job.id, job.leaseToken!, job.fence, {
+    text: changed,
+    content: { ...second.content, text: changed },
+  });
+  const last = (await state()).artifacts.find((a) => a.id === second.id)!;
+  expect(last.automaticRevisionDepth).toBe(3);
+  await review(last.revisionId);
+  const done = await state();
+  expect(done.activeJob).toBeNull();
+  expect(done.directorDraftRepair).toBeUndefined();
+  expect(done.artifacts.find((a) => a.id === beat.id)).toMatchObject({
+    locked: true,
+    revisionId: beat.revisionId,
+  });
+  expect(done.artifacts.find((a) => a.id === second.id)?.review?.status).toBe(
+    "needs_review"
+  );
 });

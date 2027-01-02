@@ -1,5 +1,6 @@
 import {
   canAdoptSkeletonRepair,
+  blocksDirectorWriting,
   currentReview,
   hasCurrentFinalReview,
   nextWritingStep,
@@ -175,10 +176,7 @@ export function writingHandoff(draft: WritingSnapshot): WritingHandoff {
     };
   if (!acceptsWritingScope(draft))
     return blocked("请在原剧本工作区核对分集范围后继续，现有稿件保留。");
-  if (
-    draft.runScope ||
-    draft.artifacts.some((a) => a.kind !== "idea" && (a.locked || a.confirmed))
-  )
+  if (draft.runScope || draft.artifacts.some(blocksDirectorWriting))
     return blocked("当前有局部委托或人工锁定，请在剧本页核对范围和锁定状态。");
   if (!baseline) {
     if (idea?.candidate)

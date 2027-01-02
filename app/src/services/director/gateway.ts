@@ -1,4 +1,7 @@
-import { scriptAcceptedSince } from "@/lib/screenplay/writing-options";
+import {
+  nextEpisodeWriting,
+  scriptAcceptedSince,
+} from "@/lib/screenplay/writing-options";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type { z } from "zod";
@@ -92,6 +95,7 @@ type WritingAuthority = {
   retryCandidateId?: string;
   recoveryJobId?: string;
   scriptRecovery?: "reuse" | "rewrite";
+  episodeRequest?: AgentWritingRequest;
   episode?: number;
   thread?: string;
   sessionId?: string;
@@ -329,6 +333,39 @@ async function writeDirectorTool(
       failure: "上次文字调用结果未知，已停在原任务，未自动重试。",
       recover: "请先在剧本页核对原任务和用量。",
     };
+  // 仅显式点击当前版本的单集按钮才能限定范围。口语、偏好或后台恢复不能代点。
+  if (options.episodeRequest) {
+    const req = options.episodeRequest;
+    const single = nextEpisodeWriting(draft);
+    if (
+      name !== "continue_writing" ||
+      !options.executionGoal ||
+      options.auto ||
+      process.env.SCREENPLAY_WRITING_ENABLED !== "true" ||
+      !single ||
+      req.action !== "write_episode" ||
+      req.runId !== runId ||
+      req.workspaceId !== workspaceId ||
+      req.version !== draft.version ||
+      req.episode !== single.episode ||
+      req.revisionId !== single.scope.planRevisionId
+    )
+      return conflict("分集范围或稿件有变化，请刷新后重新选择要写的集。");
+    const saved = await enqueueWritingJob(db, userId, workspaceId, {
+      ...single.step,
+      scope: single.scope,
+      auto: true,
+      directorContinuation: true,
+      expectedVersion: draft.version,
+      idempotencyKey: `director-episode:${workspaceId}:${draft.version}:${single.episode}`,
+    });
+    return {
+      ...base,
+      version: saved.version,
+      status: "queued",
+      taskId: saved.activeJob!.id,
+    };
+  }
   if (!allowed) {
     const reason = state.blockedActions.find((a) => a.tool === name);
     return {
@@ -680,8 +717,7 @@ async function writeDirectorTool(
     : draft;
   const step = nextWritingStep(writingWorkflowSnapshot(current));
   if (
-    step?.action === "revise" &&
-    current.directorDraftRepair &&
+    step &&
     options.episode !== undefined &&
     step.unitKey !== "global" &&
     current.units.find((u) => u.key === step.unitKey)?.order !== options.episode
@@ -689,7 +725,7 @@ async function writeDirectorTool(
     return {
       ...base,
       status: "blocked",
-      failure: "指定集数与当前待修订的稿件不一致，请核对分集。",
+      failure: "指定集数与当前待处理稿件不一致，请在进度卡上核对分集。",
     };
   if (!step)
     return {

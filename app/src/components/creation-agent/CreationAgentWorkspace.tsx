@@ -3829,6 +3829,7 @@ const writingActionLabel: Record<keyof typeof writingRequestMessages, string> =
     repair: "修订并检查",
     recheck: "重新检查",
     adopt: "采用新版并继续写",
+    write_episode: "只写指定集",
     resume: "继续写",
     fix: "自动修好并继续",
     review_again: "重新审核并继续",

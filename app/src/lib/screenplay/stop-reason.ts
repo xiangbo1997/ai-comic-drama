@@ -1,6 +1,7 @@
 import {
   canAdoptSkeletonRepair,
   skeletonCandidateArtifact,
+  blocksDirectorWriting,
   writingReviewCanContinue,
 } from "./contracts";
 import type { WritingSnapshot } from "./types";
@@ -82,7 +83,8 @@ export function writingStopCode(
     (a) =>
       a &&
       (a.candidate ||
-        a.locked ||
+        (a === artifact && (a.locked || a.confirmed)) ||
+        blocksDirectorWriting(a) ||
         (a.review?.status !== "pass" && !writingReviewCanContinue(a)))
   );
   if (job.artifactKind === "idea") return "requirements";
@@ -141,7 +143,13 @@ export function repeatedStops(snapshot: Pick<WritingSnapshot, "jobs">) {
     if (job.artifactKind !== last.artifactKind || job.unitKey !== last.unitKey)
       break;
     if (!job.stop || job.stop.code === "author_paused") continue;
-    if (job.stop.code !== last.stop.code) break;
+    if (
+      job.stop.code !== last.stop.code ||
+      (last.targetRevisionId &&
+        job.targetRevisionId &&
+        last.targetRevisionId !== job.targetRevisionId)
+    )
+      break;
     times++;
   }
   return times;

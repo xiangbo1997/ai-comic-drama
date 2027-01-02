@@ -103,6 +103,14 @@ it("同一步同一原因连停才算，中间的修订和作者暂停不打断"
     count(job("issues_left"), job(undefined, "e2"), job("issues_left"))
   ).toBe(1);
   expect(count(job("outcome_unknown"))).toBe(0);
+  expect(
+    repeatedStops({
+      jobs: [
+        { ...job("issues_left"), targetRevisionId: "new" },
+        { ...job("issues_left"), targetRevisionId: "old" },
+      ],
+    } as never)
+  ).toBe(1);
 });
 
 describe("连着做几集", () => {

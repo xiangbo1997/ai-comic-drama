@@ -73,6 +73,13 @@ TXT保留当前确认内容，DOCX须为实际OOXML文档，台词蓝色只作�
 - 在 `app` 目录运行 `pnpm test screenplay writing-document writing-options`。使用隔离数据库运行 `pnpm test:postgres tests/integration/screenplay tests/integration/director-writing`。
 - 运行 `pnpm exec playwright test --config playwright.components.config.ts creation-conversation.spec.ts -g 跨集衔接` 检查 375px 和 1440px 的提交反馈及刷新恢复。另跑上文的 `screenplay.spec.ts` 核对原有修订流程。
 
+### 已审锁定稿与单集续写（2027-01-02）
+
+- 覆盖 A-213 至 A-216。锁住已通过的前集节拍，让正文待修订。分别执行全剧继续和单集委托，核对前集版本、锁、报告、后台任务范围及完成事件。切换过期审核、受保护目标、跨集必改、未知结果和过期按钮，核对不会入队或扩大委托。
+- 两轮修改后用新旧两份独立审读报告对照。检查新问题的原文依据、上次复核、原设定保护和次数上限。原审核不降级，重复问题不能循环扣费。
+- 在 `app` 运行 `pnpm test writing-options episode-steps`，隔离库运行 `pnpm test:postgres tests/integration/director-writing -t '已审的上游节拍|两轮修订解决旧问题'`。桌面和手机运行 `pnpm exec playwright test --config playwright.components.config.ts creation-conversation.spec.ts -g 只写第`，验证只提交一次、等待时禁用、刷新恢复、完成后直达所选集。
+- 不用生产作品发起模型调用。只读回放用于核对卡片、范围和下一步，实际文稿质量与终审仍以本版审核结果为准。
+
 ## 专用编剧 Agent 与已有作品补齐
 
 - 短剧的故事需求可以选择编剧 Agent。通用编剧沿用现有工作流。选用「视频号·中老年女频家庭伦理」的作品在写作与审稿时带入该 Agent 的受众、节奏和证据要求。切换体裁后保留作者已填的故事内容。

@@ -1,4 +1,5 @@
 import {
+  groundedReadthroughIssue,
   scriptStatus,
   skeletonCandidateArtifact,
   canAdoptSkeletonRepair,
@@ -168,7 +169,13 @@ export async function recordWritingEvent(
 ) {
   if (
     draft.activeJob ||
-    !["completed", "needs_review", "unknown", "failed"].includes(draft.status)
+    ![
+      "completed",
+      "scope_completed",
+      "needs_review",
+      "unknown",
+      "failed",
+    ].includes(draft.status)
   )
     return;
   const rows = await db.$queryRaw<
@@ -181,6 +188,19 @@ export async function recordWritingEvent(
     delete cp.watch;
     delete cp.conversation;
     if (!conversation) continue;
+    if (draft.status === "scope_completed") {
+      cp.notice = "所选分集已写完并审核，其他集和全剧终审保持原状。";
+      await event(
+        db,
+        id,
+        cp,
+        "writing_scope_completed",
+        cp.notice,
+        { jobId: job.id, workspaceId: draft.id, version: draft.version },
+        "RESULT_RECEIVED"
+      );
+      continue;
+    }
     if (draft.status === "completed") {
       cp.assetWorkspace = draft.id;
       if (cp.goal) cp.goal.nextAt = 0;
@@ -293,7 +313,8 @@ export async function recordWritingEvent(
                               ? "审核仍需处理。" +
                                 reviewIssue.message +
                                 " 建议" +
-                                reviewIssue.proposedChange +
+                                groundedReadthroughIssue(reviewIssue)
+                                  .proposedChange +
                                 " 请核对当前稿件。"
                               : missing
                                 ? "的“" +

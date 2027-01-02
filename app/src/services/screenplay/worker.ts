@@ -36,6 +36,7 @@ import { stableHash } from "@/lib/stable-hash";
 import {
   nextWritingStep,
   currentReview,
+  blocksDirectorWriting,
   writingReviewCanContinue,
   WritingPlanZ,
   writingRevisionIssues,
@@ -465,8 +466,12 @@ export async function commitWritingResult(
           : undefined;
       // 比不出改稿更好就用原稿接着写，改稿只留在历史里。
       const kept = hold ? keptOriginalReview(snapshot, current) : undefined;
+      const director = sceneData(job).directorContinuation === true;
       const candidate =
-        changed || (!reviewing && job.action !== "parse" && artifact.locked);
+        changed ||
+        (!reviewing &&
+          job.action !== "parse" &&
+          (artifact.locked || (director && artifact.confirmed)));
       const alternatives = result.skeletonAlternatives;
       const scopedRevision =
         result.skeletonRevision && parentRevisionId
@@ -604,7 +609,6 @@ export async function commitWritingResult(
           }
         }
       }
-      const director = sceneData(job).directorContinuation === true;
       let supplementKey: string | undefined;
       if (result.review && revisionId && !(candidateId && changed)) {
         const targetHash = candidateId
@@ -1129,14 +1133,23 @@ export async function commitWritingResult(
           const scopeComplete =
             !!scope && writingScopeFullyReviewed(after, scope);
           const complete = !scope && autoFinished(after);
-          const blocked = after.artifacts.find(
-            (item) =>
-              item.kind !== "idea" &&
-              (!scope || scope.unitKeys.includes(item.unitKey)) &&
-              (item.locked ||
-                (item.review?.status !== "pass" &&
-                  !writingReviewCanContinue(item)))
-          );
+          // 优先解释刚审完的稿件，不能让已经通过的上游锁遮住本集问题。
+          const blocked = [...after.artifacts]
+            .sort(
+              (a, b) =>
+                Number(
+                  b.kind === job.artifactKind && b.unitKey === job.unitKey
+                ) -
+                Number(a.kind === job.artifactKind && a.unitKey === job.unitKey)
+            )
+            .find(
+              (item) =>
+                item.kind !== "idea" &&
+                (!scope || scope.unitKeys.includes(item.unitKey)) &&
+                (blocksDirectorWriting(item) ||
+                  (item.review?.status !== "pass" &&
+                    !writingReviewCanContinue(item)))
+            );
           const issue = (
             blocked?.review ?? (hold ? after.finalReview : undefined)
           )?.issues.find(
@@ -1158,8 +1171,8 @@ export async function commitWritingResult(
                   ? null
                   : step && after.budgetUsed >= after.budgetLimit
                     ? "文字调用预算已用完，已保存稿件；调整累计总上限后可继续"
-                    : blocked?.locked
-                      ? "当前稿件已锁定。如需改动，请先在剧本页解锁。"
+                    : blocked && blocksDirectorWriting(blocked)
+                      ? "当前稿件已锁定或确认。如需改动，请先在剧本页核对。"
                       : repeated
                         ? "两次审核都说有问题，却没有指出是哪一处。正文已保留，可以再审一次，或直接采用这一版。"
                         : issue
