@@ -50,6 +50,8 @@ import {
 import { EditClipForm, type ClipChange } from "./EditClipForm";
 import { EditPlayer, isTall } from "./EditPlayer";
 import { downloadHref, exportedAt, FinishedFilm } from "./FinishedFilm";
+import { ClipSound } from "./ClipSound";
+import { PerformanceForm } from "./PerformanceForm";
 import { FilmStyle, STYLE_TOOLS, type StyleTool } from "./FilmStyle";
 
 const MORE = [
@@ -59,6 +61,7 @@ const MORE = [
   ["draft", "导出到剪映", "打成剪映草稿，用剪映接着剪"],
   ["delivery", "交付资料和制作证明", "送平台审核时要用的资料"],
   ["exports", "以前导出的成片", "看一看，或者再下载"],
+  ["data", "发布以后的播放数据", "填一填哪里掉人，写下一集时会参考"],
 ] as const;
 type MoreTool = (typeof MORE)[number][0];
 type Tool = MoreTool | StyleTool | "export";
@@ -611,7 +614,7 @@ export function EditStudio({
     };
   else if (film?.current && film.status === "completed" && film.videoUrl)
     step = {
-      text: "成片做好了，看一遍，满意就下载。之后再改，要重新导出。",
+      text: "成片做好了，看一遍，满意就下载。之后再改，要重新导出。发布以后，可以在“更多”里填播放数据。",
       action: (
         <a className={main} href={downloadHref(film.videoUrl)} download>
           下载成片
@@ -647,6 +650,7 @@ export function EditStudio({
     ([key]) =>
       (key !== "materials" || workspace.data.scenes.length) &&
       (key !== "exports" || state.exports.length) &&
+      (key !== "data" || finished) &&
       (key !== "verify" || clips.some(({ importedMedia }) => importedMedia)) &&
       (key === "upload" || key === "materials" || clips.length)
   );
@@ -811,6 +815,17 @@ export function EditStudio({
                     </select>
                   </label>
                 </div>
+                <p className="text-muted-foreground text-xs">
+                  想在剪映里接着剪，可以{" "}
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => openTool("draft")}
+                  >
+                    导出到剪映
+                  </button>
+                  ，不用先合成。
+                </p>
                 {full && (
                   <DirectorOpening
                     projectId={projectId}
@@ -1025,6 +1040,12 @@ export function EditStudio({
               )}
               {tool === "delivery" && (
                 <ExportDeliveryPanel projectId={projectId} />
+              )}
+              {tool === "data" && (
+                <PerformanceForm
+                  projectId={projectId}
+                  episode={work?.episode}
+                />
               )}
               {tool === "exports" && (
                 <ul className="divide-border divide-y text-sm">
@@ -1263,6 +1284,14 @@ export function EditStudio({
                       setNotice("");
                       listen.mutate(clip.sceneId);
                     }}
+                  />
+                  <ClipSound
+                    key={`sound:${clip.sceneId}`}
+                    clip={clip}
+                    params={settings.data.generationParams}
+                    disabled={!!saving}
+                    positionRef={position}
+                    onSave={saveSettings}
                   />
                 </section>
                 <FilmStyle

@@ -1459,6 +1459,9 @@ export function VideoBoardWorkspace({
       history.some((group) => group.status === "UNKNOWN");
     return {
       input,
+      voiceless: input.muse
+        ? missingVoiceSpeakers([card], board.assets).map(({ name }) => name)
+        : undefined,
       gate,
       conflict,
       history,

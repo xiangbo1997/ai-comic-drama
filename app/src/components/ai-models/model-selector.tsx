@@ -256,7 +256,7 @@ export function ModelSelector({
 
 // 导出一个 hook 用于获取当前选中的模型配置
 export function useSelectedModel(category: "LLM" | "IMAGE" | "VIDEO" | "TTS") {
-  const { data } = useQuery({
+  const { data, isPending } = useQuery({
     queryKey: ["ai-configs"],
     queryFn: fetchUserConfigs,
     staleTime: 30000,
@@ -264,12 +264,15 @@ export function useSelectedModel(category: "LLM" | "IMAGE" | "VIDEO" | "TTS") {
 
   const configs: UserConfig[] = (data?.configs || []).filter(
     (c: UserConfig) =>
-      c.provider.category === category && c.testStatus === "SUCCESS"
+      c.provider.category === category &&
+      c.testStatus === "SUCCESS" &&
+      c.isEnabled !== false
   );
 
   const defaultConfig = configs.find((c) => c.isDefault) || configs[0];
 
   return {
+    isPending,
     configs,
     defaultConfig,
     hasConfigs: configs.length > 0,

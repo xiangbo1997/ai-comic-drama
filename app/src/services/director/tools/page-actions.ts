@@ -108,7 +108,7 @@ export const storyboardActionInputs = {
   storyboard_settings: z
     .object({
       episode: episode.optional(),
-      aspect: z.enum(["9:16", "16:9"]).optional(),
+      aspect: z.enum(["9:16", "16:9", "1:1"]).optional(),
       clipSeconds: z.number().int().min(1).max(60).optional(),
       minSeconds: z.number().int().min(1).max(600).optional(),
       maxSeconds: z.number().int().min(1).max(600).optional(),

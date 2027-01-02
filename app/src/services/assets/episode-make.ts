@@ -21,7 +21,12 @@ import {
   readAssetsByIds,
 } from "./store";
 
-export type EpisodeAssets = { list: EpisodeList; assets: AssetSnapshot[] };
+export type EpisodeAssets = {
+  list: EpisodeList;
+  assets: AssetSnapshot[];
+  /** 剧本现在定的画风，出图都按它画。 */
+  style: string;
+};
 export type ImageQuote = {
   /** 确认时原样带回。清单、单价或模型变了就对不上，要重新报价。 */
   token: string;
@@ -38,12 +43,23 @@ export const readEpisodeAssets = async (userId: string, target: Target) =>
   (await load(userId, target)).view;
 
 async function load(userId: string, { workspaceId, episode }: Target) {
-  const source = await readEpisodeSource(userId, workspaceId, episode);
+  const [source, work] = await Promise.all([
+    readEpisodeSource(userId, workspaceId, episode),
+    prisma.writingWorkspace.findFirstOrThrow({
+      where: { id: workspaceId, userId },
+      select: { settings: true, operationId: true },
+    }),
+  ]);
   const list = await episodeList(userId, source);
+  const { style = "anime" } = work.settings as { style?: string };
   const ids = list.items.flatMap(({ assetId }) => assetId ?? []);
   const { items } = await readAssetsByIds(userId, undefined, ids);
-  const view: EpisodeAssets = { list, assets: items };
-  return { view, text: source.text };
+  const view: EpisodeAssets = {
+    list,
+    assets: items,
+    style: VISUAL_STYLES.find(({ value }) => value === style)?.label ?? style,
+  };
+  return { view, text: source.text, operationId: work.operationId };
 }
 
 async function prepare(
@@ -52,8 +68,9 @@ async function prepare(
   only: string[] | undefined
 ) {
   const {
-    view: { list, assets },
+    view: { list, assets, style },
     text,
+    operationId,
   } = await load(userId, target);
   if (list.status !== "ready")
     throw new AssetStoreError("先找出这一集要准备的，再出图。", 409);
@@ -71,20 +88,15 @@ async function prepare(
       only ? "这一样正在出图，等它出来再说。" : "这一集不缺图。",
       409
     );
-  const [{ configId, config }, { COST_IMAGE_NORMAL: price }, work, user] =
+  const [{ configId, config }, { COST_IMAGE_NORMAL: price }, user] =
     await Promise.all([
       defaultAssetImageModel(userId),
       getSystemConfigs(),
-      prisma.writingWorkspace.findFirstOrThrow({
-        where: { id: target.workspaceId, userId },
-        select: { settings: true, operationId: true },
-      }),
       prisma.user.findUniqueOrThrow({
         where: { id: userId },
         select: { credits: true },
       }),
     ]);
-  const { style = "anime" } = work.settings as { style?: string };
   const hashes = new Map(
     picked.flatMap((item) => {
       const asset = byId.get(item.assetId ?? "");
@@ -121,8 +133,8 @@ async function prepare(
     hashes,
     quote,
     configId,
-    style: VISUAL_STYLES.find(({ value }) => value === style)?.label ?? style,
-    runId: runOf(work.operationId),
+    style,
+    runId: runOf(operationId),
   };
 }
 

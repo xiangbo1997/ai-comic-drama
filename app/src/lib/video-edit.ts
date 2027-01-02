@@ -45,6 +45,9 @@ const filterSchema = z.enum([
   "dreampurple",
 ]);
 
+/** 一段最多放几个音效。再多就听不清台词。 */
+export const MAX_SFX_PER_CLIP = 2;
+
 export const videoEditClipSchema = z.object({
   clipId: z.string().min(1).max(200).optional(),
   cardId: z.string().min(1).max(160).optional(),

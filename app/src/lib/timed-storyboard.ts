@@ -94,7 +94,7 @@ const timedOptionsObject = z.object({
   minSec: z.number().int().min(1).max(600),
   maxSec: z.number().int().min(1).max(600),
   rhythm: z.enum(["standard", "quick", "hold"]),
-  aspect: z.enum(["9:16", "16:9"]),
+  aspect: z.enum(["9:16", "16:9", "1:1"]),
   lighting: z.boolean(),
   camera: z.boolean(),
   dynamic: z.boolean(),
@@ -115,6 +115,11 @@ export const timedDirectorOptionsSchema = timedOptionsObject.pick({
 export type TimedDirectorOptions = z.infer<typeof timedDirectorOptionsSchema>;
 
 export type TimedOptions = z.infer<typeof timedOptionsSchema>;
+export const ASPECT_LABELS = {
+  "9:16": "竖屏",
+  "16:9": "横屏",
+  "1:1": "方形",
+} as const;
 export const timedDefaults: TimedOptions = {
   skill: "standard",
   additional: ["continuity"],
@@ -195,7 +200,7 @@ export const timedShotSchema = z.object({
     .object({
       sceneSeed: z.number().int().nonnegative(),
       requestSeconds: z.number().int().min(3).max(5),
-      aspect: z.enum(["9:16", "16:9"]),
+      aspect: z.enum(["9:16", "16:9", "1:1"]),
       reference: z.enum(["assets", "previous_tail"]),
     })
     .optional(),
@@ -894,7 +899,9 @@ export function buildTimedEpisode(
       const framing =
         options.aspect === "9:16"
           ? "竖屏，人物居中，下方给字幕留空"
-          : "横屏，看得清人物之间的位置";
+          : options.aspect === "1:1"
+            ? "方形画面，人物居中，下方给字幕留空"
+            : "横屏，看得清人物之间的位置";
       const focus =
         options.skill === "commerce_story"
           ? "商品与操作区域可读"

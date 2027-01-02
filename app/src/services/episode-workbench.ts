@@ -1,3 +1,4 @@
+import { withWorkStyle } from "./storyboard/work-settings";
 import {
   readEpisodeSource as currentSource,
   boardSummary,
@@ -206,6 +207,8 @@ export async function openEpisodeWorkbench(
             document.screenplay.workspaceId,
             list?.items.flatMap((item) => item.assetId ?? [])
           )));
+      const savedStyle =
+        (await withWorkStyle(tx, userId, document)).screenplay?.style ?? "";
       const making = agent
         ? {
             style: agent.style,
@@ -214,10 +217,7 @@ export async function openEpisodeWorkbench(
             planMuse: agent.planMuse,
           }
         : document.screenplay && {
-            style: episodeStyle(
-              work?.style ?? document.screenplay.style,
-              document.screenplay.style
-            ),
+            style: episodeStyle(work?.style ?? savedStyle, savedStyle),
             ages: work?.ages ?? new Map<string, string>(),
             aliases: work?.aliases,
             planMuse: false,

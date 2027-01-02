@@ -1,3 +1,4 @@
+import { withWorkStyle } from "./storyboard/work-settings";
 import { editPageHref } from "@/lib/edit-page";
 import { isTimedDurationWarning } from "@/lib/timed-storyboard";
 import { stepMessage } from "@/lib/episode-steps";
@@ -430,7 +431,13 @@ export async function buildCreationStoryboard(
         orderBy: { version: "desc" },
       })
     : undefined;
-  const initial = base && timedDocumentSchema.parse(base.document);
+  const initial =
+    base &&
+    (await withWorkStyle(
+      prisma,
+      userId,
+      timedDocumentSchema.parse(base.document)
+    ));
   if (initial && !initial.boards.length && request?.clipSec) {
     if (initial.options.skill === "seedance_15" && request.clipSec !== 15)
       throw Error(

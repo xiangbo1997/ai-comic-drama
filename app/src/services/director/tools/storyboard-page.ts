@@ -1,5 +1,6 @@
 import { framesOf } from "@/lib/storyboard-edit";
 import {
+  ASPECT_LABELS,
   timedClipDurations,
   timedDocumentSchema,
   timedDurationWarning,
@@ -101,8 +102,8 @@ const rhythmNames = { standard: "标准", quick: "紧凑", hold: "留白" };
 /** 分镜页的功能清单。拆分镜、改镜头内容沿用导演原有的工具。 */
 export const STORYBOARD_ACTIONS: Record<keyof typeof inputs, PageAction> = {
   storyboard_settings: pageAction({
-    when: "已经有分镜或准备拆分镜时，作者要改某集分镜的画幅、每段最长几秒、每集时长、节奏、要不要运镜或灯光设计、动作强弱，或给导演留一句拍摄要求时用。不改现有镜头，重拆时生效。",
-    needs: `${episodeNeed}；aspect 为 9:16 或 16:9；clipSeconds 每段最长秒数；minSeconds、maxSeconds 每集秒数范围；rhythm 为 standard、quick 紧凑或 hold 留白；camera、lighting、dynamic 为 true 或 false；note 拍摄要求原话`,
+    when: "已经有分镜或准备拆分镜时，作者要改某集分镜的画幅、每段视频最长几秒、每集时长、节奏、要不要运镜或灯光设计、动作强弱，或给导演留一句拍摄要求时用。不改现有镜头，重拆时生效。",
+    needs: `${episodeNeed}；aspect 为 9:16、16:9 或 1:1；clipSeconds 每段最长秒数；minSeconds、maxSeconds 每集秒数范围；rhythm 为 standard、quick 紧凑或 hold 留白；camera、lighting、dynamic 为 true 或 false；note 拍摄要求原话`,
     cost: "不花积分",
     input: inputs.storyboard_settings,
     run: async (context, input) => {
@@ -111,8 +112,7 @@ export const STORYBOARD_ACTIONS: Record<keyof typeof inputs, PageAction> = {
       const { episode: _, ...simple } = rest;
       const patch: Partial<TimedOptions> = { ...simple };
       const changed: string[] = [];
-      if (simple.aspect)
-        changed.push(simple.aspect === "16:9" ? "画幅：横屏" : "画幅：竖屏");
+      if (simple.aspect) changed.push(`画幅：${ASPECT_LABELS[simple.aspect]}`);
       if (clipSeconds) {
         // 每段时长只有几档，取不超过作者所说的最大一档。
         const tier = [...timedClipDurations]
@@ -123,7 +123,7 @@ export const STORYBOARD_ACTIONS: Record<keyof typeof inputs, PageAction> = {
             `每段最短只能到 ${Math.min(...timedClipDurations)} 秒。`
           );
         patch.clipSec = tier;
-        changed.push(`每段最长：${tier} 秒`);
+        changed.push(`每段视频最长：${tier} 秒`);
       }
       if (minSeconds) patch.minSec = minSeconds;
       if (maxSeconds) patch.maxSec = maxSeconds;
