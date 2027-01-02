@@ -451,7 +451,7 @@ async function writeDirectorTool(
         reviewStatus: script?.review?.status,
         reasons,
       });
-      return conflict("正文主审核或版本已变化，请刷新后核对独立读演状态。");
+      return conflict("正文或检查结果已经更新，请刷新后再继续。");
     }
     return submitted(
       await enqueueWritingJob(db, userId, workspaceId, {

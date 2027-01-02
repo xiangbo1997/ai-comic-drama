@@ -386,6 +386,8 @@ export interface WritingSnapshot {
     reviewId: string;
     revisionId: string;
   };
+  /** 审核没有指出哪里要改，意见记成提醒，接着写下一步。final 为全剧终审。 */
+  directorReminder?: { revisionId: string; reviewId: string; final?: true };
   directorStructureCheck?: {
     jobId: string;
     reviewId: string;
@@ -610,6 +612,8 @@ export interface WritingJobRequest {
   preserveScript?: boolean;
   /** 只重试当前正文尚未完成的独立读演，不重复主审核。 */
   readthroughOnly?: boolean;
+  /** 仅供换集数时使用。上一轮的调用已叫停，新任务排在它后面。 */
+  replacesActive?: boolean;
   directorContinuation?: boolean;
   directorGuidance?: DirectorWritingGuidance;
   reviewAfterParse?: boolean;

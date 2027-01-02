@@ -39,6 +39,19 @@ const fixable = (issue: WritingIssue) =>
   issue.repair !== "author" &&
   !!issue.proposedChange.trim();
 
+/** 能在这一稿里找到原句的修改意见。 */
+export const locatedFix = (
+  i: WritingIssue,
+  target: Pick<WritingArtifactSnapshot, "revisionId" | "text">
+) =>
+  fixable(i) &&
+  (i.citations?.length
+    ? i.citations.some(
+        (c) =>
+          c.revisionId === target.revisionId && target.text.includes(c.quote)
+      )
+    : i.evidence.trim().length >= 4 && target.text.includes(i.evidence.trim()));
+
 /** 按写作顺序找出第一份没有通过的稿件。正文写完后不回头看大纲和节拍。 */
 function blockedArtifact(draft: WritingSnapshot) {
   const find = (kind: string, key: string) =>
@@ -84,18 +97,7 @@ export function writingFix(draft: WritingSnapshot): WritingFix | undefined {
   if (final && final.status !== "pass" && finalReviewMatchesScripts(draft)) {
     for (const target of draft.artifacts) {
       if (target.kind !== "script" || isProtected(target)) continue;
-      const issues = final.issues.filter(
-        (i) =>
-          fixable(i) &&
-          (i.citations?.length
-            ? i.citations.some(
-                (c) =>
-                  c.revisionId === target.revisionId &&
-                  target.text.includes(c.quote)
-              )
-            : i.evidence.trim().length >= 4 &&
-              target.text.includes(i.evidence.trim()))
-      );
+      const issues = final.issues.filter((i) => locatedFix(i, target));
       if (issues.length)
         return {
           target,
@@ -344,6 +346,15 @@ function writingOptions(
       `停在${where}：${issue.message}\n怎么改：${issue.proposedChange}`
     );
   }
+  if (!target && draft.directorReminder?.final)
+    return done(
+      {
+        label: "就按这版写完",
+        hint: "不改稿，不用文字调用。意见留作提醒，接着可以拆分镜。",
+        request: request({ action: "final_review" }),
+      },
+      "剧本都写好了。全剧检查没有指出具体要改哪里，所以不用改稿。"
+    );
   if (!target && draft.finalReview && draft.finalReview.status !== "pass")
     return done({
       label: "重新终审",

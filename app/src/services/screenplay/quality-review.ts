@@ -278,7 +278,7 @@ function isConcreteScriptIssue(issue: WritingIssue) {
   );
 }
 
-function scriptHasConcreteIssue(review: WritingReview) {
+export function scriptHasConcreteIssue(review: WritingReview) {
   return (
     review.quality?.beatReview?.verdict === "broken" ||
     review.issues.some(isConcreteScriptIssue)
