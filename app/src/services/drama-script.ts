@@ -18,7 +18,7 @@ import {
 } from "./drama-market-research";
 import { reviewDramaHooks } from "./drama-hook-review";
 import { hasCurrentPassingDramaHookReview } from "@/lib/drama-hook-review";
-import { audienceProfile } from "@/lib/screenplay/writing-agents";
+import { genreWritingAgent } from "@/lib/screenplay/writing-agents";
 import type { WorkflowContext } from "./agents/types";
 import type { AIServiceConfig } from "@/types";
 import type {
@@ -85,8 +85,7 @@ export async function generateDramaScript(
         : undefined
     ));
   // 直接填类型名的入口没有单独的类型字段，从“类型”里认。
-  const writingAgentId =
-    input.writingAgentId ?? audienceProfile(input.genre ?? "")?.id;
+  const writingAgentId = input.writingAgentId ?? genreWritingAgent(input.genre);
   input = { ...input, writingAgentId };
   const agent = new DramaScriptAgent();
   const ctx = buildStandaloneContext(config);
@@ -172,7 +171,7 @@ export async function reviewDramaScript(
   artifact: DramaScriptArtifact,
   config?: AIServiceConfig,
   repairInvalidReport = false,
-  writingAgentId: string | undefined = audienceProfile(artifact.genre ?? "")?.id
+  writingAgentId: string | undefined = genreWritingAgent(artifact.genre)
 ): Promise<DramaScriptArtifact> {
   const hookReview = await reviewDramaHooks(
     artifact,

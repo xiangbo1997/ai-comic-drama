@@ -1,3 +1,4 @@
+import { WRITING_AGENT_TOPIC_WORDS } from "@/lib/screenplay/writing-agents";
 import { getUserDramaSearchConfig } from "./drama-market-research";
 import { searchWebWithModel } from "./ai/web-search";
 
@@ -24,7 +25,10 @@ export function audienceSearchQuery(context: string) {
   const terms = [
     ...new Set(
       context.match(
-        /微信视频号|视频号|抖音|快手|红果|中老年|银发|女性|女频|家庭伦理|婆媳|养老|婚姻|亲情|县城|下沉|农村|乡镇|都市|喜剧/gu
+        new RegExp(
+          `微信视频号|视频号|抖音|快手|红果|中老年|银发|女性|女频|家庭伦理|婆媳|养老|婚姻|亲情|县城|下沉|农村|乡镇|都市|喜剧|${WRITING_AGENT_TOPIC_WORDS}`,
+          "gu"
+        )
       )
     ),
   ];

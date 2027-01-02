@@ -3,6 +3,7 @@ import { defaultWritingSettings } from "@/lib/screenplay/contracts";
 import {
   COMEDY_WRITING_AGENT as COMEDY,
   WECHAT_FAMILY_WRITING_AGENT as FAMILY,
+  WRITING_AGENT_PROFILES,
 } from "@/lib/screenplay/writing-agents";
 import { chatCompletion } from "@/services/ai";
 import { rewriteClipText } from "@/services/clip-text";
@@ -52,6 +53,19 @@ it("家庭伦理审稿和拆分镜带自己的要求，通用编剧不带", asyn
   use();
   expect(await get("review")).toBe("");
   expect(await get("storyboard")).toBe("");
+});
+
+it("同一地点照第一次拍只给需要的类型", async () => {
+  for (const { id, ...profile } of WRITING_AGENT_PROFILES) {
+    use(id);
+    const { agent, agentDirection } = await projectSkills({
+      userId: "u",
+      ...from,
+      storyboard: "motion_comic",
+    });
+    expect(!!agent?.repeatsPlaces).toBe(agentDirection.includes("firstTake"));
+    expect(agentDirection).toBe(profile.storyboard);
+  }
 });
 
 it("改片段时带上这部剧类型的拍法", async () => {

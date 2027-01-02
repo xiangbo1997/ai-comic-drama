@@ -177,6 +177,7 @@ import {
   GENERAL_WRITING_AGENT_ID,
   withAskedWritingAgent,
   type WritingAgentId,
+  WRITING_AGENT_TOPIC_WORDS,
 } from "@/lib/screenplay/writing-agents";
 import { performSeriesCommand, readSeriesReceipt } from "./creation-series";
 import { randomUUID } from "node:crypto";
@@ -1141,7 +1142,10 @@ async function searchCreationTopics(
   const terms = [
     ...new Set(
       context.match(
-        /微信视频号|视频号|抖音|快手|红果|小红书|中老年|女性|女频|家庭伦理|婆媳|养老|婚姻|亲情|都市|悬疑|职场|农村|古装|喜剧/gu
+        new RegExp(
+          `微信视频号|视频号|抖音|快手|红果|小红书|中老年|女性|女频|家庭伦理|婆媳|养老|婚姻|亲情|都市|悬疑|职场|农村|古装|喜剧|${WRITING_AGENT_TOPIC_WORDS}`,
+          "gu"
+        )
       )
     ),
   ];

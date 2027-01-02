@@ -1,8 +1,15 @@
+import { GENRE_OPTIONS } from "@/lib/genre-matrix";
+import { rejectedNames } from "@/lib/screenplay/rejected-names";
+import { checkTextSafety } from "@/lib/content-safety";
 import { describe, expect, it } from "vitest";
 import {
   askedWritingAgent,
   briefWritingAgent,
   COMEDY_WRITING_AGENT as COMEDY,
+  CUTE_KID_WRITING_AGENT as KID,
+  FANTASY_WRITING_AGENT as FANTASY,
+  genreWritingAgent,
+  RULES_SUSPENSE_WRITING_AGENT as SUSPENSE,
   WECHAT_FAMILY_WRITING_AGENT as FAMILY,
   WRITING_AGENT_PROFILES,
   withAskedWritingAgent,
@@ -17,7 +24,16 @@ describe("从作者的话里认类型", () => {
     ["来个婆媳短剧", FAMILY],
     ["家庭伦理轻喜剧", FAMILY],
     ["做个视频号短剧。给中老年人看。女频的", FAMILY],
-    ["写个悬疑短剧", "general"],
+    ["写个规则怪谈", SUSPENSE],
+    ["写个悬疑短剧", SUSPENSE],
+    ["写个萌宝短剧", KID],
+    ["三岁团宠小师妹题材", KID],
+    ["来个修仙短剧", FANTASY],
+    ["都市异能短剧", FANTASY],
+    ["写个重生复仇短剧", "general"],
+    ["写个职场逆袭短剧", "general"],
+    ["她突然觉醒了异能，推开门", undefined],
+    ["这部悬疑小说放在床头", undefined],
     ["写个甜宠短剧", "general"],
     ["写个爱情喜剧短剧", "general"],
     ["写个 3 集短剧", undefined],
@@ -28,7 +44,11 @@ describe("从作者的话里认类型", () => {
     ["视频号中老年女频家庭伦理\n改成搞笑反转短剧", COMEDY],
     ["写个搞笑短剧\n换成家庭伦理的", FAMILY],
     ["把家庭伦理短剧改成搞笑短剧", COMEDY],
-    ["写个搞笑反转短剧\n改成悬疑短剧", "general"],
+    ["写个搞笑反转短剧\n改成甜宠短剧", "general"],
+    ["写个搞笑反转短剧\n改成悬疑吧", SUSPENSE],
+    ["写个悬疑短剧\n换成萌宝的", KID],
+    ["写个家庭伦理短剧\n不要搞笑", FAMILY],
+    ["写个规则怪谈\n不要太恐怖", SUSPENSE],
     ["写个搞笑反转短剧\n不要搞笑了，认真一点", "general"],
     ["写个家庭伦理短剧\n第二集加一点喜剧效果", FAMILY],
     ["写个搞笑短剧\n结尾再快一点", COMEDY],
@@ -48,7 +68,7 @@ describe("记进创作要求", () => {
     expect(next.writingAgentId).toBe(COMEDY);
     expect(next.audience).not.toContain("中老年");
     expect(briefWritingAgent(next)?.id).toBe(COMEDY);
-    const general = withAskedWritingAgent(brief, "改成悬疑短剧");
+    const general = withAskedWritingAgent(brief, "改成甜宠短剧");
     expect(general.audience).toBe("大众现实向");
     expect(briefWritingAgent(general)).toBeUndefined();
   });
@@ -83,4 +103,45 @@ it("讲完就收的类型不要求留钩子，其他类型照旧", () => {
     expect(buildDramaScriptUserPrompt({ ...input, writingAgentId })).toContain(
       "结尾必须留钩"
     );
+});
+
+it("项目里选的题材对应到编剧", () => {
+  const ids = new Set<string>(GENRE_OPTIONS.map(({ id }) => id));
+  for (const profile of WRITING_AGENT_PROFILES)
+    if ("genres" in profile)
+      for (const genre of profile.genres) {
+        expect(ids).toContain(genre);
+        expect(genreWritingAgent(genre)).toBe(profile.id);
+      }
+  expect(genreWritingAgent("悬疑")).toBe(SUSPENSE);
+  expect(genreWritingAgent("甜宠")).toBeUndefined();
+  expect(genreWritingAgent()).toBeUndefined();
+});
+
+it("每种类型的拍法和审稿都填了，也能通过内容检查", () => {
+  for (const { id, review, storyboard, clip } of WRITING_AGENT_PROFILES)
+    for (const text of [review, storyboard, clip]) {
+      expect(text, id).toBeTruthy();
+      expect(checkTextSafety(text), id).toMatchObject({ safe: true });
+    }
+});
+
+it("换类型的话不会被当成不要某个人名，说不要某个名字也不会换类型", () => {
+  for (const text of [
+    "不要搞笑",
+    "不要悬疑了，改成萌宝的",
+    "不要团宠，换成修仙短剧",
+    "把规则怪谈换成家庭伦理",
+    "把萌宝改成玄幻",
+  ])
+    expect(rejectedNames([text]), text).toEqual([]);
+  for (const { id, topic } of WRITING_AGENT_PROFILES)
+    expect(
+      askedWritingAgent(`写个${topic}\n不要叫桂兰这个名字\n名字不用桂兰。`)
+    ).toBe(id);
+});
+
+it("各类型的写法里没有固定人名", () => {
+  for (const profile of WRITING_AGENT_PROFILES)
+    expect(JSON.stringify(profile)).not.toMatch(/桂兰|桂芳|王秀|林昭/u);
 });

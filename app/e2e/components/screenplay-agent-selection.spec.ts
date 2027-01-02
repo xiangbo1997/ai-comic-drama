@@ -10,11 +10,14 @@ import type { WritingSettings } from "../../src/lib/screenplay/types";
 
 const profile = WRITING_AGENT_PROFILES[0];
 
-// 手机和电脑各走一个编剧方向，两个方向都选得到、存得下。
+// 每个编剧方向都选得到、存得下，手机和电脑都走到。
 for (const [width, profile] of [
   [375, WRITING_AGENT_PROFILES[1]],
   [1280, WRITING_AGENT_PROFILES[0]],
   [1280, WRITING_AGENT_PROFILES[1]],
+  [375, WRITING_AGENT_PROFILES[2]],
+  [1280, WRITING_AGENT_PROFILES[3]],
+  [375, WRITING_AGENT_PROFILES[4]],
 ] as const) {
   test(`短剧编剧 Agent 可选“${profile.name}”，切换体裁保留创作文本（${width}px）`, async ({
     page,

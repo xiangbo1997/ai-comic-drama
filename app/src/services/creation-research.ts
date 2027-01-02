@@ -19,6 +19,7 @@ import {
 import {
   askedWritingAgent,
   getWritingAgentProfile,
+  WRITING_AGENT_TOPIC_WORDS,
 } from "@/lib/screenplay/writing-agents";
 import { checkTextSafety } from "@/lib/content-safety";
 import {
@@ -49,7 +50,10 @@ export function publicTopicTerms(text: string) {
   return [
     ...new Set(
       text.match(
-        /中老年|老年女性|银发|女性|女频|男性|男频|家庭伦理|家庭|婆媳|养老|照护|陪护|婚姻|亲子|亲情|夫妻|兄妹|继承|邻里|县城|下沉|乡镇|都市|悬疑|职场|农村|古装|喜剧|校园|爱情|情感|创业|年代|逆袭|重生|科幻|武侠|短剧/gu
+        new RegExp(
+          `中老年|老年女性|银发|女性|女频|男性|男频|家庭伦理|家庭|婆媳|养老|照护|陪护|婚姻|亲子|亲情|夫妻|兄妹|继承|邻里|县城|下沉|乡镇|都市|悬疑|职场|农村|古装|喜剧|校园|爱情|情感|创业|年代|逆袭|重生|科幻|武侠|短剧|${WRITING_AGENT_TOPIC_WORDS}`,
+          "gu"
+        )
       )
     ),
   ].slice(0, 16);
